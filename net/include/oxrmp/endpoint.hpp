@@ -2,7 +2,7 @@
 #include "oxrmp/protocol.hpp"
 #include <memory>
 namespace oxrmp {
-// Single owner thread only. Experimental loopback transport; no Internet exposure.
+// Single owner thread only. Experimental private LAN transport; no Internet exposure.
 bool local_ipv4(const char* address);
 class Endpoint {
 public:

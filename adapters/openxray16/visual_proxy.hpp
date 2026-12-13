@@ -17,6 +17,7 @@
 namespace oxrmp::visual {
 class Proxy final : public SpatialBase, public RenderableBase {
     bool initialized=false, moving=false;
+    float heading=0;
 public:
     explicit Proxy(IRenderVisual* model):SpatialBase(g_pGamePersistent->SpatialSpace) {
         spatial.type |= STYPE_RENDERABLE;
@@ -39,7 +40,7 @@ public:
     bool update(const native::RemoteView& view) {
         if(!renderable.visual) return false;
         const auto& p=view.position; const auto& d=view.look;
-        float heading=std::atan2(d[0],d[2]);
+        if(d[0]*d[0]+d[2]*d[2]>0.0001f) heading=std::atan2(d[0],d[2]);
         renderable.xform.rotateY(heading);
         renderable.xform.c.set(p[0],p[1],p[2]);
         spatial.sphere.P.set(p[0],p[1]+0.9f,p[2]);
@@ -56,7 +57,7 @@ public:
             anim->UpdateTracks();
         }
         if(auto* k=renderable.visual->dcast_PKinematics()) k->CalculateBones();
-        if(!initialized) spatial_register(); else spatial_move();
+        if(!initialized || !spatial.node_ptr) spatial_register(); else spatial_move();
         initialized=true; moving=view.moving; return true;
     }
 };
@@ -73,11 +74,11 @@ inline void update(IRenderVisual* local) {
     auto& items=proxies();
     for(auto it=items.begin();it!=items.end();) {
         bool seen=false; for(const auto& v:views) if(v.id==it->first) { seen=true; break; }
-        if(!seen) it=items.erase(it); else ++it;
+        if(!seen) { Msg("OXRMP: visual proxy removed for %llu",static_cast<unsigned long long>(it->first)); it=items.erase(it); } else ++it;
     }
     for(const auto& v:views) {
         auto& item=items[v.id];
-        if(!item) item=std::make_unique<Proxy>(local);
+        if(!item) { item=std::make_unique<Proxy>(local); Msg("OXRMP: visual proxy created for %llu",static_cast<unsigned long long>(v.id)); }
         if(!item->update(v)) items.erase(v.id);
     }
 }

@@ -2,13 +2,16 @@
 #include <chrono>
 #include <thread>
 #include <iostream>
+#include <cstdlib>
 using namespace oxrmp;
 int main() {
     Profile p{Game::call_of_pripyat,"openxray16","test",1};
     Endpoint server,a,b,bad;
+    const char* address=std::getenv("OXRMP_TEST_ADDRESS");
+    if(!address) address="127.0.0.1";
     std::uint16_t port=29860;
-    while(port<29900 && !server.listen(port,p)) ++port;
-    if(!server.active() || !a.connect(port,p) || !b.connect(port,p)) return 1;
+    while(port<29900 && !server.listen(port,p,address)) ++port;
+    if(!server.active() || !a.connect(port,p,address) || !b.connect(port,p,address)) return 1;
     auto until=[&](auto condition,auto event) {
         const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(3);
         while(std::chrono::steady_clock::now()<end) {
@@ -34,7 +37,7 @@ int main() {
     seen=false;
     if(!until([&]{return seen;},[&](int side,const Message& m){if(side==2 && m.kind==Kind::pose && m.id==server.id()) seen=true;})) return 11;
     auto q=p; q.manifest="wrong";
-    if(!bad.connect(port,q)) return 5;
+    if(!bad.connect(port,q,address)) return 5;
     bool rejected=false;
     if(!until([&]{return rejected;},[&](int side,const Message& m){if(side==3 && m.kind==Kind::reject) rejected=true;})) return 6;
     a.close(); seen=false;

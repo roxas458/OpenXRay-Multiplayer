@@ -67,7 +67,9 @@ void tick(Logger log,const char* level,const float* position,const float* look) 
         }
         if(norm<0.0001 || !std::isfinite(norm)) return;
         for(unsigned i=0;i<3;++i) pose.look[i]=static_cast<std::int32_t>(std::lround(look[i]/std::sqrt(norm)*1000));
-        pose.moving=sequence && pose.position!=last.position;
+        double travel2=0;
+        for(unsigned i=0;i<3;++i) { const auto delta=double(pose.position[i])-last.position[i]; travel2+=delta*delta; }
+        pose.moving=sequence && travel2>=(last.moving?4.0:16.0);
         if(endpoint->publish(pose)) { last=pose; sequence=pose.sequence; last_send=now; }
     } catch(...) { endpoint.reset(); replicas.clear(); log("OXRMP: bridge stopped after error"); }
 }

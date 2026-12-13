@@ -14,7 +14,20 @@ bool Replicas::apply(const Message& m,double now) {
     auto& t=it->second;
     if(m.kind==Kind::ready) { t.ready=true; return true; }
     if(m.kind!=Kind::pose || !t.ready || !valid_pose(m.pose) || (t.has && (m.pose.sequence<=t.to.sequence || now<t.arrival))) return false;
-    t.from=t.has?t.to:m.pose; t.to=m.pose; t.arrival=now; t.has=true;
+    Sample target;
+    for(unsigned i=0;i<3;++i) {
+        target.position[i]=m.pose.position[i]/100.f;
+        target.look[i]=m.pose.look[i]/1000.f;
+    }
+    target.moving=m.pose.moving!=0;
+    auto previous=t.has?sample(m.id,now):std::nullopt;
+    float distance2=0;
+    if(previous) for(unsigned i=0;i<3;++i) {
+        auto delta=target.position[i]-previous->position[i]; distance2+=delta*delta;
+    }
+    t.from=previous && distance2<=625.f?*previous:target;
+    t.duration=t.has?std::clamp(now-t.arrival,0.06,0.15):0.10;
+    t.to=m.pose; t.arrival=now; t.has=true;
     return true;
 }
 std::vector<std::pair<std::uint64_t,Sample>> Replicas::visible(double now) const {
@@ -26,11 +39,11 @@ std::optional<Sample> Replicas::sample(std::uint64_t id,double now) const {
     auto it=peers_.find(id);
     if(it==peers_.end() || !std::isfinite(now) || !it->second.has || now-it->second.arrival>2.0) return std::nullopt;
     const auto& t=it->second;
-    auto a=static_cast<float>(std::clamp((now-t.arrival)/0.10,0.0,1.0));
+    auto a=static_cast<float>(std::clamp((now-t.arrival)/t.duration,0.0,1.0));
     Sample s; float norm=0;
     for(unsigned i=0;i<3;++i) {
-        s.position[i]=(float(t.from.position[i])+(float(t.to.position[i])-float(t.from.position[i]))*a)/100.f;
-        s.look[i]=(float(t.from.look[i])+(float(t.to.look[i])-float(t.from.look[i]))*a)/1000.f;
+        s.position[i]=t.from.position[i]+(t.to.position[i]/100.f-t.from.position[i])*a;
+        s.look[i]=t.from.look[i]+(t.to.look[i]/1000.f-t.from.look[i])*a;
         norm+=s.look[i]*s.look[i];
     }
     if(norm>0.0001f) { for(auto& x:s.look) x/=std::sqrt(norm); }

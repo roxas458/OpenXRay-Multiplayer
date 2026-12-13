@@ -1,6 +1,6 @@
-# OpenXRay Multiplayer (OXRMP)
+# OpenXRay-Multiplayer (OXRMP)
 
-**0.4.0-dev — Remote Actor Integration & First Cooperative Runtime**
+**0.4.1-dev — Native Runtime Validation & Remote Player Stability**
 
 Independent, non-commercial fan project led by roxas458. Not affiliated with GSC Game World or OpenXRay.
 
@@ -8,8 +8,8 @@ Goal: cooperative campaigns for the original S.T.A.L.K.E.R. trilogy and compatib
 
 ## Implemented source
 - C++17 session admission and versioned binary control protocol.
-- Optional ENet loopback listener/client, server-issued session IDs, admission, presence/readiness and position/look replication.
-- Experimental local OpenXRay 1.6 source overlay (unverified in an engine build).
+- Optional ENet private LAN listener/client, server-issued session IDs, admission, presence/readiness and position/look replication.
+- Experimental OpenXRay 1.6 source overlay; previous 0.4.0 Linux xrGame build passed, new version pending validation.
 - Original source references retained as pinned Git submodules.
 
 ## Standalone build

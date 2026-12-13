@@ -15,7 +15,7 @@ public:
     std::vector<std::pair<std::uint64_t,Sample>> visible(double now) const;
     std::size_t size() const { return peers_.size(); }
 private:
-    struct Track { bool ready=false, has=false; Pose from{},to{}; double arrival=0; };
+    struct Track { bool ready=false, has=false; Sample from{}; Pose to{}; double arrival=0, duration=0.10; };
     std::map<std::uint64_t,Track> peers_;
 };
 }
