@@ -1,0 +1,9 @@
+# Remote visual proxy experiment
+
+0.3.0 core CI run 49136903808 passed Windows and Linux; patched engine run 49136903865 was still executing at the start of this change.
+
+0.4.0 introduces renderer-only proxies keyed by server-issued player ID. The pinned OpenXRay APIs SpatialBase, RenderableBase, model_Duplicate, add_Visual and skeletal tracks are used. Proxy transform and visibility are updated from interpolated data. Removal occurs on leave, stale samples, map/actor changes, net_Stop and level destruction. No remote CActor or ALife entity is spawned; proxies have no collision, inventory, combat, AI, quest or save behavior. Each uses the observer's locally loaded actor visual, not the remote outfit. Optional idle/move cycles are selected locally using OXRMP_IDLE_CYCLE and OXRMP_MOVE_CYCLE; cycle names depend on the model. This is not full animation replication. The engine overlay is unverified until the native compile and actual runtime test pass.
+
+LAN is opt-in: OXRMP_ADDRESS is the host's private IPv4 address on both machines (host must own that address). If omitted, 127.0.0.1 remains the default. Only loopback and RFC1918 IPv4 addresses are accepted. Use only a trusted local network: no authentication or encryption, do not port forward. No public Internet or matchmaking. Server port remains 29860 UDP. Ensure matching game, level, manifest label and protocol.
+
+Test on legally installed Call of Pripyat: start separate game instances/save directories, load same level, set host/client environment as in docs/native-test.md plus optional OXRMP_ADDRESS. Confirm logs, visibility, movement, idle cycle, disconnect cleanup, and level teardown. A missing model or unsupported animation must not be reported as a successful runtime test. No gameplay validation or binary is provided.

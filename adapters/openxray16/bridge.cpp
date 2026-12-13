@@ -35,11 +35,13 @@ void tick(Logger log,const char* level,const float* position,const float* look) 
             else return;
             Profile p{target,"openxray16:"+map,manifest,3};
             endpoint=std::make_unique<Endpoint>();
+            const char* address=std::getenv("OXRMP_ADDRESS");
+            if(!address) address="127.0.0.1";
             bool ok=false;
-            if(std::strcmp(mode,"host")==0) { ok=endpoint->listen(29860,p); if(ok) endpoint->ready(); }
-            else if(std::strcmp(mode,"client")==0) ok=endpoint->connect(29860,p);
+            if(std::strcmp(mode,"host")==0) { ok=endpoint->listen(29860,p,address); if(ok) endpoint->ready(); }
+            else if(std::strcmp(mode,"client")==0) ok=endpoint->connect(29860,p,address);
             if(!ok) { endpoint.reset(); log("OXRMP: transport initialization failed"); return; }
-            log("OXRMP: level-scoped loopback transport started");
+            log("OXRMP: level-scoped local transport started");
         }
         if(!endpoint) return;
         auto now=Clock::now(); double t=time_now();
@@ -68,6 +70,12 @@ void tick(Logger log,const char* level,const float* position,const float* look) 
         pose.moving=sequence && pose.position!=last.position;
         if(endpoint->publish(pose)) { last=pose; sequence=pose.sequence; last_send=now; }
     } catch(...) { endpoint.reset(); replicas.clear(); log("OXRMP: bridge stopped after error"); }
+}
+std::vector<RemoteView> visible() {
+    std::vector<RemoteView> result;
+    for(const auto& entry:replicas.visible(time_now()))
+        result.push_back({entry.first,entry.second.position,entry.second.look,entry.second.moving});
+    return result;
 }
 void stop() noexcept { endpoint.reset(); replicas.clear(); attempted=false; map.clear(); sequence=0; last={}; last_send={}; last_log={}; }
 }

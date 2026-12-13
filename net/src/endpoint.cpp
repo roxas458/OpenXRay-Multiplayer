@@ -27,6 +27,23 @@ bool send(ENetPeer* peer, const Message& m) {
     return true;
 }
 }
+bool local_ipv4(const char* address) {
+    if(!address) return false;
+    unsigned parts[4]{};
+    const char* s=address;
+    for(unsigned i=0;i<4;++i) {
+        unsigned digits=0;
+        while(*s>='0' && *s<='9') {
+            if(++digits>3) return false;
+            parts[i]=parts[i]*10+unsigned(*s++-'0');
+        }
+        if(!digits || parts[i]>255) return false;
+        if(i<3) { if(*s!='.') return false; ++s; }
+    }
+    if(*s) return false;
+    return parts[0]==127 || parts[0]==10 || (parts[0]==192 && parts[1]==168)
+        || (parts[0]==172 && parts[1]>=16 && parts[1]<=31);
+}
 struct Endpoint::Impl {
     struct Member { std::uint64_t id=0; bool ready=false; Clock::time_point since=Clock::now(); std::uint32_t sequence=0; Clock::time_point last{}; };
     ENetHost* host=nullptr;
@@ -55,13 +72,13 @@ void Endpoint::close() {
     if(p_->acquired) release();
     *p_=Impl{};
 }
-bool Endpoint::listen(std::uint16_t port,const Profile& profile) {
-    if(active() || !port || encode({Kind::hello,0,profile}).empty()) return false;
+bool Endpoint::listen(std::uint16_t port,const Profile& profile,const char* ip) {
+    if(active() || !port || !local_ipv4(ip) || encode({Kind::hello,0,profile}).empty()) return false;
     if(!acquire()) return false;
     p_->acquired=true;
     ENetAddress address{};
     address.port=port;
-    if(enet_address_set_host_ip(&address,"127.0.0.1")!=0) { close(); return false; }
+    if(enet_address_set_host_ip(&address,ip)!=0) { close(); return false; }
     p_->host=enet_host_create(&address,7,1,0,0);
     if(!p_->host) { close(); return false; }
     p_->host->maximumPacketSize=max_packet;
@@ -70,13 +87,13 @@ bool Endpoint::listen(std::uint16_t port,const Profile& profile) {
     p_->self=1; p_->session->join(1,profile);
     return true;
 }
-bool Endpoint::connect(std::uint16_t port,const Profile& profile) {
-    if(active() || !port || encode({Kind::hello,0,profile}).empty()) return false;
+bool Endpoint::connect(std::uint16_t port,const Profile& profile,const char* ip) {
+    if(active() || !port || !local_ipv4(ip) || encode({Kind::hello,0,profile}).empty()) return false;
     if(!acquire()) return false;
     p_->acquired=true;
     ENetAddress address{};
     address.port=port;
-    if(enet_address_set_host_ip(&address,"127.0.0.1")!=0) { close(); return false; }
+    if(enet_address_set_host_ip(&address,ip)!=0) { close(); return false; }
     p_->host=enet_host_create(nullptr,1,1,0,0);
     if(!p_->host) { close(); return false; }
     p_->host->maximumPacketSize=max_packet;

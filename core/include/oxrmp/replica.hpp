@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/protocol.hpp"
 #include <map>
+#include <utility>
 namespace oxrmp {
 struct Sample {
     std::array<float,3> position{}, look{};
@@ -11,6 +12,7 @@ public:
     bool apply(const Message&, double now);
     std::optional<Sample> sample(std::uint64_t id,double now) const;
     void clear() { peers_.clear(); }
+    std::vector<std::pair<std::uint64_t,Sample>> visible(double now) const;
     std::size_t size() const { return peers_.size(); }
 private:
     struct Track { bool ready=false, has=false; Pose from{},to{}; double arrival=0; };

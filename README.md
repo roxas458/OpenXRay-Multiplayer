@@ -1,6 +1,6 @@
 # OpenXRay Multiplayer (OXRMP)
 
-**0.3.0-dev — Native Player Synchronization & Engine Runtime**
+**0.4.0-dev — Remote Actor Integration & First Cooperative Runtime**
 
 Independent, non-commercial fan project led by roxas458. Not affiliated with GSC Game World or OpenXRay.
 
@@ -28,4 +28,4 @@ ctest --test-dir build-net -C Debug --output-on-failure
 
 See [native test guide](docs/native-test.md), [RayLink review](docs/raylink-audit.md), [adapter status](adapters/README.md), and [third-party attribution](THIRD_PARTY_NOTICES.md).
 
-See [player replication status](docs/player-replication.md). Remote players are in-memory replicas only, not spawned actors. No third-party history rewritten. No game assets or combined binaries distributed. LAN/Internet, actual actor/world replication and automatic mod hashing are not implemented.
+See [player replication status](docs/player-replication.md). Experimental visual proxies are implemented in the native overlay, not full actors. See [proxy and LAN test guide](docs/remote-proxies.md). No third-party history rewritten. No game assets or combined binaries distributed. Public Internet, actual actor/world replication and automatic mod hashing are not implemented.

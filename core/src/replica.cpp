@@ -17,6 +17,11 @@ bool Replicas::apply(const Message& m,double now) {
     t.from=t.has?t.to:m.pose; t.to=m.pose; t.arrival=now; t.has=true;
     return true;
 }
+std::vector<std::pair<std::uint64_t,Sample>> Replicas::visible(double now) const {
+    std::vector<std::pair<std::uint64_t,Sample>> result;
+    for(const auto& entry:peers_) if(auto s=sample(entry.first,now)) result.emplace_back(entry.first,*s);
+    return result;
+}
 std::optional<Sample> Replicas::sample(std::uint64_t id,double now) const {
     auto it=peers_.find(id);
     if(it==peers_.end() || !std::isfinite(now) || !it->second.has || now-it->second.arrival>2.0) return std::nullopt;

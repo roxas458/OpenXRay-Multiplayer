@@ -9,6 +9,7 @@ int main() {
     m.pose.sequence=2; m.pose.position[0]=1000; m.pose.moving=1;
     if(!r.apply(m,1) || r.apply(m,1)) return 3;
     auto s=r.sample(2,1.05); if(!s || std::abs(s->position[0]-5)>0.01 || !s->moving) return 4;
+    if(r.visible(1.05).size()!=1 || !r.visible(4).empty()) return 6;
     if(r.sample(2,4) || !r.apply({Kind::left,2},4) || r.size()) return 5;
     return 0;
 }

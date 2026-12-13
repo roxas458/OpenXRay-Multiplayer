@@ -12,10 +12,12 @@ def main():
     if subprocess.check_output(["git","-C",str(ENGINE),"status","--porcelain"],text=True).strip():
         raise SystemExit("OpenXRay working tree must be clean")
     level=ENGINE/"src/xrGame/Level.cpp"
+    network=ENGINE/"src/xrGame/Level_network.cpp"
     cmake=ENGINE/"src/xrGame/CMakeLists.txt"
     data=level.read_bytes()
     nl=b"\r\n" if b"\r\n" in data else b"\n"
     edits=[
+        (b'#include "Actor.h"',b'#include "Actor.h"'+nl+b'#include "oxrmp_visual_proxy.hpp"'),
         (b'#include "pch_script.h"',b'#include "pch_script.h"'+nl+b'#include "oxrmp_native_bridge.hpp"'+nl+b'#include "xrEngine/CameraBase.h"'),
         (b"inherited::OnFrame();",b"inherited::OnFrame();"+nl+b'''    if (!GEnv.isDedicatedServer && bReady && GameID() == eGameIDSingle)
     {
@@ -27,17 +29,31 @@ def main():
             const float p[] = {pos.x, pos.y, pos.z};
             const float d[] = {dir.x, dir.y, dir.z};
             oxrmp::native::tick([](const char* s) { Msg("%s", s); }, name().c_str(), p, d);
+            oxrmp::visual::update(actor->Visual());
         }
         else
+        {
+            oxrmp::visual::clear();
             oxrmp::native::stop();
+        }
     }
     else
-        oxrmp::native::stop();'''.replace(b"\n",nl)),
-        (b"CLevel::~CLevel()"+nl+b"{",b"CLevel::~CLevel()"+nl+b"{"+nl+b"    oxrmp::native::stop();"),
+    {
+        oxrmp::visual::clear();
+        oxrmp::native::stop();
+    }'''.replace(b"\n",nl)),
+        (b"CLevel::~CLevel()"+nl+b"{",b"CLevel::~CLevel()"+nl+b"{"+nl+b"    oxrmp::visual::clear();"+nl+b"    oxrmp::native::stop();"),
     ]
     for old,new in edits:
         if data.count(old)!=1: raise SystemExit("Unexpected Level.cpp context")
         data=data.replace(old,new,1)
+    net=network.read_bytes()
+    nn=b"\r\n" if b"\r\n" in net else b"\n"
+    old=b"void CLevel::net_Stop()"+nn+b"{"
+    if net.count(old)!=1 or net.count(b'#include "pch_script.h"')!=1:
+        raise SystemExit("Unexpected Level_network.cpp context")
+    net=net.replace(b'#include "pch_script.h"',b'#include "pch_script.h"'+nn+b'#include "oxrmp_visual_proxy.hpp"',1)
+    net=net.replace(old,old+nn+b"    oxrmp::visual::clear();"+nn+b"    oxrmp::native::stop();",1)
     cm=cmake.read_bytes()
     append=b"""
 # OXRMP experimental integration (local overlay)
@@ -52,6 +68,7 @@ target_link_libraries(xrGame PRIVATE oxrmp_net)
     if not (ROOT/"third_party/enet/CMakeLists.txt").exists(): raise SystemExit("Initialize ENet first")
     # Use a unique include name to avoid colliding with an engine header.
     level.write_bytes(data)
+    network.write_bytes(net)
     cmake.write_bytes(cm+append)
     print("Local overlay applied; build with upstream CMake instructions.")
 if __name__=="__main__":
