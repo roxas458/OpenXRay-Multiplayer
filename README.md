@@ -1,6 +1,6 @@
 # OpenXRay Multiplayer (OXRMP)
 
-**0.2.0-dev — Native Engine Integration & Multiplayer Core**
+**0.3.0-dev — Native Player Synchronization & Engine Runtime**
 
 Independent, non-commercial fan project led by roxas458. Not affiliated with GSC Game World or OpenXRay.
 
@@ -8,7 +8,7 @@ Goal: cooperative campaigns for the original S.T.A.L.K.E.R. trilogy and compatib
 
 ## Implemented source
 - C++17 session admission and versioned binary control protocol.
-- Optional ENet loopback listener/client, server-issued session IDs, admission and presence/readiness events.
+- Optional ENet loopback listener/client, server-issued session IDs, admission, presence/readiness and position/look replication.
 - Experimental local OpenXRay 1.6 source overlay (unverified in an engine build).
 - Original source references retained as pinned Git submodules.
 
@@ -28,4 +28,4 @@ ctest --test-dir build-net -C Debug --output-on-failure
 
 See [native test guide](docs/native-test.md), [RayLink review](docs/raylink-audit.md), [adapter status](adapters/README.md), and [third-party attribution](THIRD_PARTY_NOTICES.md).
 
-No third-party history rewritten. No game assets or combined binaries distributed. LAN/Internet, actual actor/world replication and automatic mod hashing are not implemented.
+See [player replication status](docs/player-replication.md). Remote players are in-memory replicas only, not spawned actors. No third-party history rewritten. No game assets or combined binaries distributed. LAN/Internet, actual actor/world replication and automatic mod hashing are not implemented.

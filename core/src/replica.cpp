@@ -1,0 +1,36 @@
+#include "oxrmp/replica.hpp"
+#include <algorithm>
+#include <cmath>
+namespace oxrmp {
+bool Replicas::apply(const Message& m,double now) {
+    if(!m.id || !std::isfinite(now)) return false;
+    if(m.kind==Kind::joined) {
+        if(peers_.size()>=8) return false;
+        return peers_.try_emplace(m.id).second;
+    }
+    auto it=peers_.find(m.id);
+    if(it==peers_.end()) return false;
+    if(m.kind==Kind::left) { peers_.erase(it); return true; }
+    auto& t=it->second;
+    if(m.kind==Kind::ready) { t.ready=true; return true; }
+    if(m.kind!=Kind::pose || !t.ready || !valid_pose(m.pose) || (t.has && (m.pose.sequence<=t.to.sequence || now<t.arrival))) return false;
+    t.from=t.has?t.to:m.pose; t.to=m.pose; t.arrival=now; t.has=true;
+    return true;
+}
+std::optional<Sample> Replicas::sample(std::uint64_t id,double now) const {
+    auto it=peers_.find(id);
+    if(it==peers_.end() || !std::isfinite(now) || !it->second.has || now-it->second.arrival>2.0) return std::nullopt;
+    const auto& t=it->second;
+    auto a=static_cast<float>(std::clamp((now-t.arrival)/0.10,0.0,1.0));
+    Sample s; float norm=0;
+    for(unsigned i=0;i<3;++i) {
+        s.position[i]=(float(t.from.position[i])+(float(t.to.position[i])-float(t.from.position[i]))*a)/100.f;
+        s.look[i]=(float(t.from.look[i])+(float(t.to.look[i])-float(t.from.look[i]))*a)/1000.f;
+        norm+=s.look[i]*s.look[i];
+    }
+    if(norm>0.0001f) { for(auto& x:s.look) x/=std::sqrt(norm); }
+    else { for(unsigned i=0;i<3;++i) s.look[i]=t.to.look[i]/1000.f; }
+    s.moving=t.to.moving!=0;
+    return s;
+}
+}

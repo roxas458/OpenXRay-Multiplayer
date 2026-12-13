@@ -1,0 +1,19 @@
+#pragma once
+#include "oxrmp/protocol.hpp"
+#include <map>
+namespace oxrmp {
+struct Sample {
+    std::array<float,3> position{}, look{};
+    bool moving=false;
+};
+class Replicas {
+public:
+    bool apply(const Message&, double now);
+    std::optional<Sample> sample(std::uint64_t id,double now) const;
+    void clear() { peers_.clear(); }
+    std::size_t size() const { return peers_.size(); }
+private:
+    struct Track { bool ready=false, has=false; Pose from{},to{}; double arrival=0; };
+    std::map<std::uint64_t,Track> peers_;
+};
+}

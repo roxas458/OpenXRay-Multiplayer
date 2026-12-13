@@ -13,6 +13,7 @@ public:
     bool connect(std::uint16_t port, const Profile&);
     std::vector<Message> poll();
     bool ready();
+    bool publish(const Pose&);
     void close();
     std::uint64_t id() const;
     bool active() const;

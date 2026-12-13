@@ -28,14 +28,16 @@ bool send(ENetPeer* peer, const Message& m) {
 }
 }
 struct Endpoint::Impl {
-    struct Member { std::uint64_t id=0; bool ready=false; Clock::time_point since=Clock::now(); };
+    struct Member { std::uint64_t id=0; bool ready=false; Clock::time_point since=Clock::now(); std::uint32_t sequence=0; Clock::time_point last{}; };
     ENetHost* host=nullptr;
     ENetPeer* remote=nullptr;
     bool acquired=false, server=false, sent_ready=false;
     Profile profile{Game::custom,"","",1};
     std::unique_ptr<Session> session;
     std::unordered_map<ENetPeer*,Member> members;
-    std::uint64_t next=1, self=0;
+    std::uint64_t next=2, self=0;
+    std::uint32_t local_sequence=0;
+    Clock::time_point last_publish{};
     Clock::time_point started;
     void broadcast(const Message& m, ENetPeer* except=nullptr) {
         for(auto& entry:members)
@@ -60,11 +62,12 @@ bool Endpoint::listen(std::uint16_t port,const Profile& profile) {
     ENetAddress address{};
     address.port=port;
     if(enet_address_set_host_ip(&address,"127.0.0.1")!=0) { close(); return false; }
-    p_->host=enet_host_create(&address,8,1,0,0);
+    p_->host=enet_host_create(&address,7,1,0,0);
     if(!p_->host) { close(); return false; }
     p_->host->maximumPacketSize=max_packet;
     p_->host->maximumWaitingData=64*1024;
     p_->server=true; p_->profile=profile; p_->session=std::make_unique<Session>(profile,8);
+    p_->self=1; p_->session->join(1,profile);
     return true;
 }
 bool Endpoint::connect(std::uint16_t port,const Profile& profile) {
@@ -86,9 +89,19 @@ bool Endpoint::connect(std::uint16_t port,const Profile& profile) {
 bool Endpoint::active() const { return p_->host!=nullptr; }
 std::uint64_t Endpoint::id() const { return p_->self; }
 bool Endpoint::ready() {
-    if(!active() || p_->server || !p_->self || p_->sent_ready) return false;
+    if(!active() || !p_->self || p_->sent_ready) return false;
+    if(p_->server) { p_->sent_ready=true; p_->broadcast({Kind::ready,p_->self}); return true; }
     p_->sent_ready=send(p_->remote,{Kind::ready,p_->self});
     return p_->sent_ready;
+}
+bool Endpoint::publish(const Pose& pose) {
+    if(!active() || !p_->self || !p_->sent_ready || !valid_pose(pose) || pose.sequence<=p_->local_sequence) return false;
+    const auto now=Clock::now();
+    if(now-p_->last_publish<std::chrono::milliseconds(65)) return false;
+    Message m{Kind::pose,p_->self}; m.pose=pose;
+    if(p_->server) p_->broadcast(m); else if(!send(p_->remote,m)) return false;
+    p_->local_sequence=pose.sequence; p_->last_publish=now;
+    return true;
 }
 std::vector<Message> Endpoint::poll() {
     std::vector<Message> out;
@@ -137,6 +150,8 @@ std::vector<Message> Endpoint::poll() {
                 }
                 member.id=p_->next++;
                 if(!send(e.peer,{Kind::welcome,member.id})) { reject(e.peer); continue; }
+                send(e.peer,{Kind::joined,p_->self});
+                if(p_->sent_ready) send(e.peer,{Kind::ready,p_->self});
                 for(auto& other:p_->members) if(other.first!=e.peer && other.second.id) {
                     send(e.peer,{Kind::joined,other.second.id});
                     if(other.second.ready) send(e.peer,{Kind::ready,other.second.id});
@@ -144,6 +159,11 @@ std::vector<Message> Endpoint::poll() {
                 Message joined{Kind::joined,member.id}; p_->broadcast(joined,e.peer); out.push_back(joined);
             } else if(m->kind==Kind::ready && m->id==member.id && !member.ready) {
                 member.ready=true; p_->broadcast(*m); out.push_back(*m);
+            } else if(m->kind==Kind::pose && m->id==member.id && member.ready) {
+                auto now=Clock::now();
+                if(m->pose.sequence<=member.sequence || now-member.last<std::chrono::milliseconds(40)) continue;
+                member.sequence=m->pose.sequence; member.last=now;
+                p_->broadcast(*m,e.peer); out.push_back(*m);
             } else { reject(e.peer); }
         }
     }

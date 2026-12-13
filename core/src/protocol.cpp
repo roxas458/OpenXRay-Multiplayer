@@ -14,10 +14,17 @@ bool profile_ok(const Profile& p) {
         && p.protocol!=0 && text_ok(p.adapter) && text_ok(p.manifest);
 }
 }
+bool valid_pose(const Pose& p) {
+    if(!p.sequence || p.moving>1) return false;
+    for(auto x:p.position) if(x < -100000000 || x > 100000000) return false;
+    int norm=0;
+    for(auto x:p.look) { if(x < -1000 || x > 1000) return false; norm+=x*x; }
+    return norm>=810000 && norm<=1210000;
+}
 Bytes encode(const Message& m) {
     auto k=static_cast<unsigned>(m.kind);
-    if(k<1 || k>6) return {};
-    Bytes b{'O','X',2,static_cast<std::uint8_t>(k)};
+    if(k<1 || k>7) return {};
+    Bytes b{'O','X',3,static_cast<std::uint8_t>(k)};
     if(m.kind==Kind::hello) {
         if(m.id || !profile_ok(m.profile)) return {};
         b.push_back(static_cast<std::uint8_t>(m.profile.game));
@@ -29,11 +36,18 @@ Bytes encode(const Message& m) {
     } else {
         if(!m.id) return {};
         put(b,m.id,8);
+        if(m.kind==Kind::pose) {
+            if(!valid_pose(m.pose)) return {};
+            put(b,m.pose.sequence,4);
+            for(auto x:m.pose.position) put(b,static_cast<std::uint32_t>(x+100000000),4);
+            for(auto x:m.pose.look) put(b,static_cast<std::uint32_t>(x+1000),2);
+            b.push_back(m.pose.moving);
+        }
     }
     return b;
 }
 std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
-    if(!d || n<4 || n>max_packet || d[0]!='O' || d[1]!='X' || d[2]!=2 || d[3]<1 || d[3]>6)
+    if(!d || n<4 || n>max_packet || d[0]!='O' || d[1]!='X' || d[2]!=3 || d[3]<1 || d[3]>7)
         return std::nullopt;
     Message m{static_cast<Kind>(d[3])};
     std::size_t i=4;
@@ -54,9 +68,16 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
         }
         if(i!=n || !profile_ok(m.profile)) return std::nullopt;
     } else {
-        if(n!=12) return std::nullopt;
+        if(n!=(m.kind==Kind::pose?35u:12u)) return std::nullopt;
         m.id=get(8);
         if(!m.id) return std::nullopt;
+        if(m.kind==Kind::pose) {
+            m.pose.sequence=static_cast<std::uint32_t>(get(4));
+            for(auto& x:m.pose.position) { auto v=get(4); if(v>200000000) return std::nullopt; x=static_cast<std::int32_t>(v)-100000000; }
+            for(auto& x:m.pose.look) { auto v=get(2); if(v>2000) return std::nullopt; x=static_cast<std::int32_t>(v)-1000; }
+            m.pose.moving=static_cast<std::uint8_t>(get(1));
+            if(!valid_pose(m.pose)) return std::nullopt;
+        }
     }
     return m;
 }

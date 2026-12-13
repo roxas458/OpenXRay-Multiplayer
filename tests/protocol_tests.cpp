@@ -13,5 +13,10 @@ int main() {
     b[2]=0; if(decode(b.data(),b.size())) return 5;
     p.adapter=std::string(129,'x'); if(!encode({Kind::hello,0,p}).empty()) return 6;
     if(!encode({Kind::ready,0}).empty()) return 7;
+    Message pose{Kind::pose,42}; pose.pose={9,{-100,200,-300},{0,0,1000},1};
+    b=encode(pose); m=decode(b.data(),b.size());
+    if(!m || m->pose.position!=pose.pose.position || m->pose.sequence!=9 || m->id!=42) return 8;
+    for(std::size_t i=0;i<b.size();++i) if(decode(b.data(),i)) return 9;
+    pose.pose.look={0,0,0}; if(!encode(pose).empty()) return 10;
     return 0;
 }

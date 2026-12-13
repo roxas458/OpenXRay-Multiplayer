@@ -26,6 +26,13 @@ int main() {
     if(!a.ready()) return 3;
     bool seen=false;
     if(!until([&]{return seen;},[&](int side,const Message& m){if(side==2 && m.kind==Kind::ready && m.id==aid) seen=true;})) return 4;
+    Pose pose{1,{100,-200,300},{0,0,1000},1};
+    if(!a.publish(pose)) return 8;
+    seen=false;
+    if(!until([&]{return seen;},[&](int side,const Message& m){if(side==2 && m.kind==Kind::pose && m.id==aid && m.pose.position==pose.position) seen=true;})) return 9;
+    if(!server.ready() || !server.publish(pose)) return 10;
+    seen=false;
+    if(!until([&]{return seen;},[&](int side,const Message& m){if(side==2 && m.kind==Kind::pose && m.id==server.id()) seen=true;})) return 11;
     auto q=p; q.manifest="wrong";
     if(!bad.connect(port,q)) return 5;
     bool rejected=false;
