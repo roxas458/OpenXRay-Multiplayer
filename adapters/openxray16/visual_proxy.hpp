@@ -78,8 +78,14 @@ inline void update(IRenderVisual* local) {
     }
     for(const auto& v:views) {
         auto& item=items[v.id];
-        if(!item) { item=std::make_unique<Proxy>(local); Msg("OXRMP: visual proxy created for %llu",static_cast<unsigned long long>(v.id)); }
-        if(!item->update(v)) items.erase(v.id);
+        const bool created=!item;
+        if(created) item=std::make_unique<Proxy>(local);
+        if(!item->update(v)) {
+            Msg("OXRMP: visual proxy initialization failed for %llu",static_cast<unsigned long long>(v.id));
+            items.erase(v.id);
+        } else if(created) {
+            Msg("OXRMP: visual proxy created for %llu",static_cast<unsigned long long>(v.id));
+        }
     }
 }
 }

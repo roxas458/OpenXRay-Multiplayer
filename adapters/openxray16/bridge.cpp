@@ -41,6 +41,9 @@ void tick(Logger log,const char* level,const float* position,const float* look) 
             if(std::strcmp(mode,"host")==0) { ok=endpoint->listen(29860,p,address); if(ok) endpoint->ready(); }
             else if(std::strcmp(mode,"client")==0) ok=endpoint->connect(29860,p,address);
             if(!ok) { endpoint.reset(); log("OXRMP: transport initialization failed"); return; }
+            char message[256];
+            std::snprintf(message,sizeof message,"OXRMP: 0.4.2-dev mode=%s level=%s protocol=3",mode,map.c_str());
+            log(message);
             log("OXRMP: level-scoped local transport started");
         }
         if(!endpoint) return;
@@ -49,6 +52,9 @@ void tick(Logger log,const char* level,const float* position,const float* look) 
             if(m.kind==Kind::welcome) { log("OXRMP: session admitted"); endpoint->ready(); }
             else if(m.kind==Kind::reject) log("OXRMP: session rejected");
             else if(m.id!=endpoint->id()) {
+                if(m.kind==Kind::joined) log("OXRMP: participant joined");
+                if(m.kind==Kind::left) log("OXRMP: participant left");
+                if(m.kind==Kind::ready) log("OXRMP: participant ready");
                 replicas.apply(m,t);
                 if(m.kind==Kind::pose && now-last_log>std::chrono::seconds(1)) {
                     auto s=replicas.sample(m.id,t);

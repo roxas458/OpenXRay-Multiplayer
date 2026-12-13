@@ -5,3 +5,7 @@
 /.idea/
 *.user
 *.log
+
+/playtest-local/
+/build-win/
+/build-engine/
