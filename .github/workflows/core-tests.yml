@@ -22,3 +22,23 @@ jobs:
         run: cmake --build build-net --config Debug
       - name: Run tests
         run: ctest --test-dir build-net -C Debug --output-on-failure
+      - name: Validate private IPv4 binding on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          address=$(python3 - <<'PY'
+          import ipaddress, json, subprocess
+          networks = [ipaddress.ip_network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')]
+          for iface in json.loads(subprocess.check_output(['ip','-j','-4','addr','show','scope','global'])):
+              for item in iface.get('addr_info', []):
+                  addr = ipaddress.ip_address(item['local'])
+                  if any(addr in net for net in networks):
+                      print(addr)
+                      raise SystemExit(0)
+          PY
+          )
+          if [ -z "$address" ]; then
+            echo "::warning::No private IPv4 assigned; LAN binding test skipped"
+          else
+            OXRMP_TEST_ADDRESS="$address" ctest --test-dir build-net -C Debug -R '^loopback_tests$' --output-on-failure
+          fi
