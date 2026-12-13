@@ -1,11 +1,10 @@
-# Experimental local OpenXRay integration
+# Experimental OpenXRay integration
 
-1. Review upstream license and build instructions. Initialize only the required submodules:
-   git submodule update --init engines/openxray16 third_party/enet
-2. Initialize reviewed nested engine dependencies if required by upstream.
-3. Run python tools/patch_openxray.py on a clean pinned engine checkout.
-4. Configure and compile OpenXRay through its CMake build system. This overlay has not yet been compiled in an engine build.
-5. On one machine start two separate game instances with separate writable game-data/save paths and legal game data. Set OXRMP_MODE=host for one, OXRMP_MODE=client for the other; set OXRMP_GAME=cop and the same OXRMP_MANIFEST=test-local on both. Start/load levels; inspect engine logs for transport startup and admission. No actors or world replication exist.
-6. Restore upstream working tree after testing only if you have no other local edits: git -C engines/openxray16 restore src/xrGame/Level.cpp src/xrGame/CMakeLists.txt
+1. Review upstream license and build instructions. Initialize engines/openxray16 and third_party/enet with git submodule update --init, then initialize reviewed nested engine dependencies if required by upstream.
+2. Run python tools/patch_openxray.py on a clean pinned engine checkout.
+3. Configure and compile OpenXRay through its CMake build system. Verify the patched xrGame workflow before runtime testing.
+4. For local testing, use two independent game instances with legal game data and separate writable save/config paths. Set OXRMP_MODE=host for one, OXRMP_MODE=client for the other; OXRMP_GAME=cop and OXRMP_MANIFEST=test-local on both. Load the same level. Inspect logs and look for the experimental visual proxy.
+5. For trusted private LAN testing, see remote-proxies.md. No authentication or encryption; do not expose the port to the Internet.
+6. Restore upstream working tree after testing only if you have no other local edits: git -C engines/openxray16 restore src/xrGame/Level.cpp src/xrGame/Level_network.cpp src/xrGame/CMakeLists.txt
 
-The listener is strictly loopback (127.0.0.1:29860). Manifest is an operator-entered label, not a content hash. No authentication, encryption, dedicated game server, internet play, player persistence, or NPC synchronization. The host instance is a listener only, not a registered player. Do not forward ports. If two game instances cannot run, use the standalone loopback test instead.
+The default is loopback (127.0.0.1:29860). Manifest is an operator-entered label, not a content hash. Host is player ID 1. No full actor, NPC, quest, save or world replication exists. No engine binary or actual game test is supplied.
