@@ -1,24 +1,111 @@
-# OpenXRay-Multiplayer (OXRMP)
+<div align="center">
 
-**0.4.2-dev — First Windows Build & Cooperative Gameplay Validation**
+# OpenXRay-Multiplayer
 
-Independent, non-commercial fan project led by roxas458. Not affiliated with GSC Game World or OpenXRay.
+### One Zone. Multiple Players. Endless Possibilities.
 
-Goal: cooperative campaigns for the original S.T.A.L.K.E.R. trilogy and compatible mods. No playable cooperative engine build exists yet.
+**OXRMP — a cooperative multiplayer framework for the original S.T.A.L.K.E.R. trilogy and X-Ray Engine modifications.**
 
-## Implemented source
-- C++17 session admission and versioned binary control protocol.
-- Optional ENet private LAN listener/client, server-issued session IDs, admission, presence/readiness and position/look replication.
-- Experimental OpenXRay 1.6 source overlay; 0.4.1 Windows x64 full solution and Linux xrGame compiled successfully; 0.4.2 validation pending.
-- Original source references retained as pinned Git submodules.
+[![Core tests](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/core-tests.yml/badge.svg)](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/core-tests.yml)
+[![Windows x64](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/windows-native.yml/badge.svg)](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/windows-native.yml)
+[![Linux native](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/native-build.yml/badge.svg)](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/native-build.yml)
 
-## Standalone build
+![Development](https://img.shields.io/badge/version-0.4.2--dev-64748b)
+![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C)
+![ENet](https://img.shields.io/badge/network-ENet-64748b)
+[![MIT (OXRMP code)](https://img.shields.io/badge/OXRMP%20code-MIT-2ea44f)](LICENSE)
+
+[Overview](#overview) · [Compatibility](#compatibility) · [Architecture](#architecture) · [Build](#build-from-source) · [Roadmap](#roadmap) · [Русский](docs/README.ru.md)
+
+</div>
+
+> [!IMPORTANT]
+> **Experimental development — not a playable cooperative release.** The previous 0.4.1 modified Windows x64 solution and Linux xrGame compiled successfully. The 0.4.2 core CI passed; native builds and in-game validation are separate milestones. No downloadable game release or verified two-player gameplay is available yet. Workflow badges reflect the latest runs, not runtime compatibility.
+
+## Overview
+
+OpenXRay-Multiplayer is an independent fan project that aims to bring cooperative campaign play to the classic S.T.A.L.K.E.R. games through a shared multiplayer core and game-specific engine adapters. The long-term goal is to support compatible X-Ray-based modifications without merging incompatible engine trees or requiring a single universal game-data format.
+
+The current development target is Call of Pripyat 1.6.02 using a pinned OpenXRay 1.6 revision. Shadow of Chernobyl, Clear Sky and mod-specific engines will receive separate validation and adapters.
+
+### Current capabilities
+
+| Subsystem | Development status |
+| :--- | :--- |
+| Session management, versioned protocol and server-issued player IDs | Implemented; automated core tests |
+| ENet local/private LAN transport | Implemented; same-machine tests passed |
+| Position, direction and movement state replication | Implemented in network core |
+| Interpolation, stale sample expiry and participant lifecycle | Implemented; regression tests |
+| Remote model display through OpenXRay | Experimental visual proxy; not verified in-game |
+| Idle/movement animation selection | Experimental, model-dependent |
+| Native Windows x64 and Linux integration | Previous build verified; see Actions for latest |
+| Full game actors, inventory, NPC/A-Life, quests and shared saves | Planned |
+| Internet multiplayer and public matchmaking | Not implemented |
+
+The current remote representation is a render-only proxy, not a fully interactive game actor. The session core supports up to eight participants, but real gameplay with that number has not been validated. LAN is intended for trusted local networks only; authentication and encryption are not implemented.
+
+## Compatibility
+
+| Game / engine family | Target |
+| :--- | :--- |
+| **Call of Pripyat — X-Ray 1.6** | Primary experimental target |
+| **Clear Sky — X-Ray 1.5** | Planned dedicated adapter |
+| **Shadow of Chernobyl — X-Ray 1.0 / OGSR** | Planned dedicated adapter |
+| **Call of Chernobyl / Anomaly / GAMMA** | Future mod compatibility research |
+| **Other X-Ray-based modifications** | Evaluated individually |
+
+A listed game or modification is not a claim of working compatibility.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    H["Host"] <-->|ENet| N["OXRMP session and replication core"]
+    C["Client"] <-->|ENet| N
+    N --> B["OpenXRay 1.6 native bridge"]
+    B --> V["Remote visual proxies"]
+    V --> R["OpenXRay renderer"]
+    N -. future .-> A["X-Ray 1.0 / 1.5 adapters"]
+    N -. future .-> M["Mod compatibility adapters"]
+```
+
+The core owns session admission and wire-format validation. ENet provides transport. The native bridge samples the local character and updates independent remote visual proxies; it does not yet replicate the campaign simulation.
+
+### Repository layout
+
+| Directory | Contents |
+| :--- | :--- |
+| [core/](core/) | Original C++ session, protocol and interpolation logic |
+| [net/](net/) | ENet endpoint and connection management |
+| [adapters/](adapters/) | Engine integration, including the OpenXRay native bridge |
+| [engines/](engines/) | Eight pinned upstream engine references |
+| [upstream/](upstream/) | Three multiplayer research references |
+| [third_party/](third_party/) | Five external library references |
+| [tests/](tests/) | Unit, loopback and two-process smoke tests |
+| [tools/](tools/) | Source overlays, build and playtest scripts |
+| [docs/](docs/) | Architecture, compatibility and validation documentation |
+| [.github/workflows/](.github/workflows/) | Windows/Linux build and test automation |
+
+### Why the repository looks smaller than the engine
+
+The 16 external repositories are attached as **Git submodules**, not copied into the main commit history. GitHub displays pinned references instead of thousands of upstream files. This is intentional: it keeps upstream history, attribution and licenses intact. Some references are research candidates and are not linked into the active build. A normal ZIP of this repository does not include their source trees.
+
+See [the full upstream catalog](THIRD_PARTY_NOTICES.md) for all projects and exact revisions.
+
+## Build from source
+
+Requirements for the standalone core: Git, CMake 3.16+, and a C++17 compiler. Python 3 enables the separate-process smoke test.
+
 ```sh
+git clone https://github.com/roxas458/OpenXRay-Multiplayer.git
+cd OpenXRay-Multiplayer
 cmake -S . -B build
 cmake --build build --config Debug
 ctest --test-dir build -C Debug --output-on-failure
 ```
-For transport tests, initialize only the reviewed ENet dependency and configure a separate build:
+
+For the experimental network tests, initialize only the required reviewed ENet dependency:
+
 ```sh
 git submodule update --init third_party/enet
 cmake -S . -B build-net -DOXRMP_ENET=ON
@@ -26,6 +113,56 @@ cmake --build build-net --config Debug
 ctest --test-dir build-net -C Debug --output-on-failure
 ```
 
-See [native test guide](docs/native-test.md), [RayLink review](docs/raylink-audit.md), [adapter status](adapters/README.md), and [third-party attribution](THIRD_PARTY_NOTICES.md).
+For the native engine, review upstream terms and dependency notices before initializing the pinned OpenXRay tree or building its nested dependencies.
 
-See [player replication status](docs/player-replication.md). Experimental visual proxies are implemented in the native overlay, not full actors. See [proxy and LAN test guide](docs/remote-proxies.md). See [Windows playtest preparation](docs/playtest-0.4.2.md). No third-party history rewritten. No game assets or combined binaries distributed. Public Internet, actual actor/world replication and automatic mod hashing are not implemented.
+| Guide | Purpose |
+| :--- | :--- |
+| [Windows x64 build](docs/windows-build.md) | Visual Studio 2022 native build |
+| [Native integration](docs/native-test.md) | Engine overlay and test configuration |
+| [First Windows playtest](docs/playtest-0.4.2.md) | Local test kit and diagnostics |
+| [Remote proxies and LAN](docs/remote-proxies.md) | Current limitations and test scope |
+| [Actions](https://github.com/roxas458/OpenXRay-Multiplayer/actions) | Build and automated validation results |
+
+A legal copy of the supported game is required for in-game testing. Game archives and proprietary game assets are not included. Do not expose the experimental server to the Internet.
+
+## Roadmap
+
+| Milestone | Focus | Status |
+| :--- | :--- | :--- |
+| 0.1.0 | Source references and session foundation | Implemented |
+| 0.2.0 | Native integration and network core | Implemented |
+| 0.3.0 | Player state replication | Implemented in core |
+| 0.4.0–0.4.2 | Visual proxies and native build validation | In development |
+| 0.4.3 | First verified in-game two-player test | Next milestone |
+| 0.5.0 | NPC and A-Life synchronization | Planned |
+| 0.6.0 | World state and inventory synchronization | Planned |
+| 0.7.0 | Quest, dialogue and campaign state | Planned |
+| 0.8.0 | Trilogy and mod-specific adapters | Planned |
+| 0.9.0 | Launcher and stability | Planned |
+| 1.0.0 Alpha | First experimental cooperative release | Goal |
+
+Milestones are development goals, not release dates or guarantees. See [CHANGELOG.md](CHANGELOG.md) for the recorded changes.
+
+## Development & credits
+
+**Project founder and maintainer:** [roxas458](https://github.com/roxas458).
+
+OXRMP builds on the work of GSC Game World, the OpenXRay community, ENet and other upstream projects. Their work remains separately attributed. Reference projects such as RayLink and the other engine forks are not presented as original OXRMP code or as fully integrated dependencies.
+
+For a reproducible issue report, include the OXRMP commit, game version, operating system, relevant log excerpts and steps to reproduce. Do not attach private information or proprietary game archives. Use [GitHub Issues](https://github.com/roxas458/OpenXRay-Multiplayer/issues).
+
+## License
+
+The **original OXRMP code** is offered under the [MIT License](LICENSE), only to the extent that the project has rights to license it. This does not relicense upstream X-Ray/OpenXRay code, submodules, third-party SDKs, game resources or any incorporated third-party material. Each remains subject to its own terms. See [license scope](LICENSE_SCOPE.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
+
+The combined engine is an independent non-commercial fan project. Review the applicable upstream licenses and GSC Game World [EULA](https://www.gsc-game.com/eula/) and [fan content guidelines](https://www.gsc-game.com/guidelines/) before distributing any combined build.
+
+---
+
+<div align="center">
+
+**OpenXRay-Multiplayer · OXRMP**
+
+Independent fan project. Not affiliated with GSC Game World or the OpenXRay team.
+
+</div>

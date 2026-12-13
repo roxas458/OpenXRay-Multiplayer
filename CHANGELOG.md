@@ -1,0 +1,42 @@
+# Changelog
+
+Development milestones are recorded here. They are source updates, not promises of playable releases.
+
+## 0.4.2-dev — First Windows Build & Cooperative Gameplay Validation
+
+- Verified the previous Windows x64 full-solution build and Linux native component build.
+- Added a separate-process host/client smoke test.
+- Added local Windows playtest preparation, start and diagnostic scripts.
+- Improved model initialization and participant diagnostics.
+- Core CI passed; native 0.4.2 and actual game runtime validation are separate checks.
+- Added project documentation and MIT licensing for original OXRMP code.
+
+## 0.4.1-dev — Native Runtime Validation & Remote Player Stability
+
+- Adaptive interpolation and stale/teleport recovery.
+- Movement hysteresis and heading stability.
+- Private IPv4 binding tests and Windows MSBuild integration.
+- Windows x64 solution and Linux xrGame compile verified; no actual gameplay verified.
+
+## 0.4.0-dev — Remote Actor Integration & First Cooperative Runtime
+
+- Experimental render-only remote player proxies.
+- Private LAN address support, proxy lifecycle and optional animation cycle selection.
+- First successful Linux native compile after pinning Ubuntu 24.04.
+
+## 0.3.0-dev — Native Player Synchronization & Engine Runtime
+
+- Player position, look direction, movement hint and sequence replication.
+- Host player ID, interpolation, presence and stale sample handling.
+- Native actor sampling and patched engine CI.
+
+## 0.2.0-dev — Native Engine Integration & Multiplayer Core
+
+- ENet local endpoints, binary control protocol and readiness events.
+- Initial native bridge and focused RayLink architecture review.
+
+## 0.1.0-dev — Source Integration & Session Foundation
+
+- Sixteen pinned external references as submodules.
+- Original C++ session foundation and tests.
+- Source attribution and initial architecture documentation.

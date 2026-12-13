@@ -1,5 +1,7 @@
 # Upstream attribution and review status
 
+The root [MIT license](LICENSE) covers original OXRMP contributions only. See [LICENSE_SCOPE.md](LICENSE_SCOPE.md) for the distinction between original code and upstream material. This catalog is not a declaration that all references are integrated or cleared for redistribution.
+
 Each source remains a separate Git repository. The URLs and revision pins below are reference links, not a declaration of license compatibility or permission to redistribute a combined build. Original notices and history must be retained. X-Ray code is generally subject to GSC Game World non-commercial terms; verify the exact license and any separately licensed files at every pinned revision. Review transitive dependencies as well. If a license cannot be established, do not copy, modify or distribute that component. No upstream source has been merged into the OXRMP core.
 
 | Path | Original project | Pinned revision | Status |
