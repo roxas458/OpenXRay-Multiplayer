@@ -1,0 +1,36 @@
+#include "oxrmp/endpoint.hpp"
+#include <chrono>
+#include <thread>
+#include <iostream>
+using namespace oxrmp;
+int main() {
+    Profile p{Game::call_of_pripyat,"openxray16","test",1};
+    Endpoint server,a,b,bad;
+    std::uint16_t port=29860;
+    while(port<29900 && !server.listen(port,p)) ++port;
+    if(!server.active() || !a.connect(port,p) || !b.connect(port,p)) return 1;
+    auto until=[&](auto condition,auto event) {
+        const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+        while(std::chrono::steady_clock::now()<end) {
+            for(auto& m:server.poll()) event(0,m);
+            for(auto& m:a.poll()) event(1,m);
+            for(auto& m:b.poll()) event(2,m);
+            for(auto& m:bad.poll()) event(3,m);
+            if(condition()) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        } return false;
+    };
+    auto ignore=[](int,const Message&){};
+    if(!until([&]{return a.id() && b.id();},ignore) || a.id()==b.id()) return 2;
+    const auto aid=a.id();
+    if(!a.ready()) return 3;
+    bool seen=false;
+    if(!until([&]{return seen;},[&](int side,const Message& m){if(side==2 && m.kind==Kind::ready && m.id==aid) seen=true;})) return 4;
+    auto q=p; q.manifest="wrong";
+    if(!bad.connect(port,q)) return 5;
+    bool rejected=false;
+    if(!until([&]{return rejected;},[&](int side,const Message& m){if(side==3 && m.kind==Kind::reject) rejected=true;})) return 6;
+    a.close(); seen=false;
+    if(!until([&]{return seen;},[&](int side,const Message& m){if(side==2 && m.kind==Kind::left && m.id==aid) seen=true;})) return 7;
+    return 0;
+}

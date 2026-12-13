@@ -1,4 +1,5 @@
 /build/
+/build-net/
 /out/
 /.vs/
 /.idea/

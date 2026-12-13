@@ -1,0 +1,7 @@
+# Focused upstream review (0.2.0)
+
+Reviewed pinned RayLink README, License.txt and src/xrCoop/coop_transport.cpp at d93cb50cddead4ecfb1858665d47d0975586f3c3. RayLink separates transport and gameplay integration; it uses ENet, reliable and unreliable channels, bounded owner inbox and a helper thread to isolate network latency from game frame rate. The reference implementation also accounts for peer-slot reuse and tracks traffic. Its game-side layer and external RayLink-Coop scripts/configs are not yet audited. No RayLink code copied. Our initial endpoint instead has one owner thread, a bounded poll budget and reliable control messages only. This is a deliberate minimal milestone, not performance parity.
+
+Reviewed OpenXRay src/xrGame/Level.h, Level.cpp and CMakeLists.txt at e973013044fd9afcfa4eb214a811988d14b71a0d. CLevel has an existing IPureClient, game-event queue and lifecycle callbacks. Do not mix OXRMP packets with original game packets. Our bridge calls an independent endpoint from OnFrame and stops it on destruction. Existing single-player simulation and network code are untouched by the overlay.
+
+Licenses: ENet's pinned LICENSE is MIT-style; preserve it. OpenXRay's License.txt applies MIT to contributors' new code and directs game modifications to GSC EULA/guidelines; original engine terms remain separate. RayLink's License.txt explicitly restricts redistribution to non-commercial use and requires original notices. Full license review remains pending; no combined binary is distributed.

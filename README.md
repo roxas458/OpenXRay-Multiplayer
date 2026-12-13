@@ -1,33 +1,31 @@
 # OpenXRay Multiplayer (OXRMP)
 
-**0.1.0-dev — Source Integration & Session Foundation**
+**0.2.0-dev — Native Engine Integration & Multiplayer Core**
 
-Independent, non-commercial fan project led by roxas458. Not affiliated with GSC Game World or the OpenXRay team.
+Independent, non-commercial fan project led by roxas458. Not affiliated with GSC Game World or OpenXRay.
 
-Goal: cooperative campaigns for the original S.T.A.L.K.E.R. trilogy and compatible X-Ray modifications. No playable cooperative engine build exists yet.
+Goal: cooperative campaigns for the original S.T.A.L.K.E.R. trilogy and compatible mods. No playable cooperative engine build exists yet.
 
-## Source layout
-- `engines/`: upstream engine snapshots, separate Git submodules.
-- `upstream/`: existing multiplayer implementations, research only pending audit.
-- `third_party/`: candidate external libraries.
-- `core/`: original transport-independent session validation code.
-- `tests/`: standalone tests.
+## Implemented source
+- C++17 session admission and versioned binary control protocol.
+- Optional ENet loopback listener/client, server-issued session IDs, admission and presence/readiness events.
+- Experimental local OpenXRay 1.6 source overlay (unverified in an engine build).
+- Original source references retained as pinned Git submodules.
 
-See [source catalog](THIRD_PARTY_NOTICES.md) and [architecture](docs/architecture.md). Upstream sources retain original authorship, history, and licenses. No upstream code is relicensed by this repository.
-
-## Build standalone core (no game or dependencies needed)
-
+## Standalone build
 ```sh
 cmake -S . -B build
 cmake --build build --config Debug
 ctest --test-dir build -C Debug --output-on-failure
 ```
-
-The test target exercises in-memory session admission only. It is not a network server or game adapter.
-
-## Optional source checkout
-After reviewing the upstream license and code, fetch a selected reference:
+For transport tests, initialize only the reviewed ENet dependency and configure a separate build:
 ```sh
-git submodule update --init engines/openxray16
+git submodule update --init third_party/enet
+cmake -S . -B build-net -DOXRMP_ENET=ON
+cmake --build build-net --config Debug
+ctest --test-dir build-net -C Debug --output-on-failure
 ```
-Nested dependencies are intentionally not fetched automatically. No assets, builds, or third-party code bundles are distributed here. Do not run external build scripts before reviewing them.
+
+See [native test guide](docs/native-test.md), [RayLink review](docs/raylink-audit.md), [adapter status](adapters/README.md), and [third-party attribution](THIRD_PARTY_NOTICES.md).
+
+No third-party history rewritten. No game assets or combined binaries distributed. LAN/Internet, actual actor/world replication and automatic mod hashing are not implemented.
