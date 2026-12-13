@@ -1,0 +1,24 @@
+name: OXRMP core and loopback tests
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Fetch pinned ENet only
+        run: git submodule update --init third_party/enet
+      - name: Configure
+        run: cmake -S . -B build-net -DOXRMP_ENET=ON
+      - name: Build
+        run: cmake --build build-net --config Debug
+      - name: Run tests
+        run: ctest --test-dir build-net -C Debug --output-on-failure
