@@ -1,0 +1,34 @@
+name: Patched OpenXRay native compile
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'adapters/**'
+      - 'core/**'
+      - 'net/**'
+      - 'tools/patch_openxray.py'
+      - 'CMakeLists.txt'
+      - '.github/workflows/native-build.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Fetch engine and ENet
+        run: |
+          git submodule update --init engines/openxray16 third_party/enet
+          git -C engines/openxray16 submodule update --init --recursive
+      - name: Install upstream build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libsdl2-dev liblzo2-dev libjpeg-dev libopenal-dev libogg-dev libtheora-dev libvorbis-dev
+      - name: Apply native overlay
+        run: python3 tools/patch_openxray.py
+      - name: Configure patched engine
+        run: cmake -S engines/openxray16 -B build-engine -DCMAKE_BUILD_TYPE=Debug -DCMAKE_UNITY_BUILD=ON
+      - name: Compile xrGame with OXRMP
+        run: cmake --build build-engine --target xrGame --parallel 2

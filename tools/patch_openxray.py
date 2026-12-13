@@ -17,7 +17,7 @@ def main():
     nl=b"\r\n" if b"\r\n" in data else b"\n"
     edits=[
         (b'#include "pch_script.h"',b'#include "pch_script.h"'+nl+b'#include "oxrmp_native_bridge.hpp"'+nl+b'#include "xrEngine/CameraBase.h"'),
-        (b"inherited::OnFrame();",b"inherited::OnFrame();"+nl+b'''    if (!GEnv.isDedicatedServer && bReady)
+        (b"inherited::OnFrame();",b"inherited::OnFrame();"+nl+b'''    if (!GEnv.isDedicatedServer && bReady && GameID() == eGameIDSingle)
     {
         auto* actor = smart_cast<CActor*>(CurrentEntity());
         if (actor && actor->cam_Active())
@@ -30,7 +30,9 @@ def main():
         }
         else
             oxrmp::native::stop();
-    }'''.replace(b"\n",nl)),
+    }
+    else
+        oxrmp::native::stop();'''.replace(b"\n",nl)),
         (b"CLevel::~CLevel()"+nl+b"{",b"CLevel::~CLevel()"+nl+b"{"+nl+b"    oxrmp::native::stop();"),
     ]
     for old,new in edits:
@@ -43,7 +45,6 @@ set(OXRMP_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../..")
 set(OXRMP_ENET ON CACHE BOOL "" FORCE)
 set(OXRMP_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${OXRMP_ROOT}" "${CMAKE_BINARY_DIR}/oxrmp")
-target_sources(xrGame PRIVATE "${OXRMP_ROOT}/adapters/openxray16/bridge.cpp")
 target_include_directories(xrGame PRIVATE "${OXRMP_ROOT}/adapters/openxray16")
 target_link_libraries(xrGame PRIVATE oxrmp_net)
 """
