@@ -20,7 +20,7 @@
 </div>
 
 > [!IMPORTANT]
-> **Experimental development — not a playable cooperative release.** The previous 0.4.1 modified Windows x64 solution and Linux xrGame compiled successfully. The 0.4.2 core CI passed; native builds and in-game validation are separate milestones. No downloadable game release or verified two-player gameplay is available yet. Workflow badges reflect the latest runs, not runtime compatibility.
+> **Experimental development — not a playable cooperative release.** The previous 0.4.1 modified Windows x64 solution and Linux xrGame compiled successfully. The 0.4.2 core CI passed; the 0.4.2 native builds also passed; in-game validation is a separate milestone. No downloadable game release or verified two-player gameplay is available yet. Workflow badges reflect the latest runs, not runtime compatibility.
 
 ## Overview
 
@@ -118,6 +118,7 @@ For the native engine, review upstream terms and dependency notices before initi
 | Guide | Purpose |
 | :--- | :--- |
 | [Windows x64 build](docs/windows-build.md) | Visual Studio 2022 native build |
+| [Local ZIP packaging](docs/playtest-packaging.md) | One-command Windows build and local test kit |
 | [Native integration](docs/native-test.md) | Engine overlay and test configuration |
 | [First Windows playtest](docs/playtest-0.4.2.md) | Local test kit and diagnostics |
 | [Remote proxies and LAN](docs/remote-proxies.md) | Current limitations and test scope |

@@ -48,3 +48,6 @@ jobs:
           if (!(Test-Path "$bin/xrGame.dll")) { throw "xrGame.dll missing" }
           Get-ChildItem $bin -Filter *.exe
           Get-ChildItem $bin -Filter *.dll
+      - name: Validate local playtest packaging (no binary upload)
+        shell: pwsh
+        run: ./tools/prepare-playtest.ps1

@@ -7,9 +7,8 @@ $bin = Join-Path $engine 'bin/x64/Release'
 foreach ($file in @('xrEngine.exe','xrGame.dll','utils/xrCompress.exe')) {
     if (!(Test-Path (Join-Path $bin $file))) { throw "Missing $file. Build the patched Release x64 solution first." }
 }
-if (!(Get-Command 7z -ErrorAction SilentlyContinue)) { throw '7z must be installed and on PATH (required by upstream packaging).' }
 $out = Join-Path $root 'playtest-local'
-$stage = Join-Path $out ('OXRMP-0.4.2-win64-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$stage = Join-Path $out ('OXRMP-0.4.2.1-win64-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 if (Test-Path $stage) { throw 'Output already exists; retry with a new timestamp.' }
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 # Stage only built engine files and pinned upstream patch resources. Never read or copy installed game assets.
@@ -19,6 +18,8 @@ Copy-Item (Join-Path $engine 'res/fsgame.ltx') $stage
 Copy-Item (Join-Path $engine 'License.txt') (Join-Path $stage 'OpenXRay-License.txt')
 Copy-Item (Join-Path $root 'third_party/enet/LICENSE') (Join-Path $stage 'ENet-LICENSE.txt')
 Copy-Item (Join-Path $root 'THIRD_PARTY_NOTICES.md') $stage
+Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'OXRMP-LICENSE.txt')
+Copy-Item (Join-Path $root 'LICENSE_SCOPE.md') $stage
 Copy-Item (Join-Path $root 'docs/playtest-0.4.2.md') $stage
 Copy-Item (Join-Path $root 'tools/start-playtest.ps1') $stage
 Copy-Item (Join-Path $root 'tools/collect-playtest.ps1') $stage
@@ -26,12 +27,15 @@ Copy-Item (Join-Path $root 'tools/collect-playtest.ps1') $stage
 $patchName = 'xpatch_openxray_plus.db'
 $res = Join-Path $engine 'res'
 $temporaryPatch = Join-Path $res ('oxrmp-playtest-' + [guid]::NewGuid().ToString('N') + '.db')
+$oldPath = $env:PATH
 Push-Location $res
 try {
+    $env:PATH = "$bin;$oldPath"
     & (Join-Path $bin 'utils/xrCompress.exe') gamedata -ltx openxray_plus.ltx -filename ([IO.Path]::GetFileName($temporaryPatch))
     if ($LASTEXITCODE -ne 0 -or !(Test-Path $temporaryPatch)) { throw 'Upstream patch compression failed.' }
     Move-Item $temporaryPatch (Join-Path $stage ('patches/' + $patchName))
 } finally {
+    $env:PATH = $oldPath
     Pop-Location
     if (Test-Path $temporaryPatch) { Remove-Item $temporaryPatch }
 }
@@ -40,5 +44,11 @@ Get-ChildItem $stage -Recurse -File | Sort-Object FullName | ForEach-Object {
     $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $relative"
 } | Set-Content (Join-Path $stage 'SHA256SUMS.txt') -Encoding utf8
+foreach ($file in @('bin/xrEngine.exe','bin/xrGame.dll','patches/xpatch_openxray_plus.db','fsgame.ltx','OXRMP-LICENSE.txt','OpenXRay-License.txt','ENet-LICENSE.txt','SHA256SUMS.txt')) {
+    if (!(Test-Path (Join-Path $stage $file) -PathType Leaf)) { throw "Incomplete kit: $file" }
+}
+$zip = "$stage.zip"
+Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip
 Write-Host "Local test kit: $stage"
+Write-Host "Local ZIP: $zip"
 Write-Host 'Not a public distribution. Follow the license notices and use separate game copies.'

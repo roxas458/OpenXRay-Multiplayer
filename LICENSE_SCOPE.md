@@ -11,6 +11,6 @@ OpenXRay's pinned license describes its own new code and modifications as MIT-li
 
 OXRMP is an unofficial non-commercial fan project. No additional commercial-use restriction is imposed on the project's original MIT-licensed contributions by this notice. The distinction between original code and third-party rights must be preserved.
 
-For local test-kit preparation, retain the root LICENSE and this scope notice along with all applicable upstream notices; the existing preparation script predates the root license. A complete distribution audit remains pending.
+For local test-kit preparation, retain the root LICENSE and this scope notice along with all applicable upstream notices; the preparation script now includes both root files. A complete distribution audit remains pending.
 
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for pinned revisions and [OpenXRay's license](https://github.com/OpenXRay/xray-16/blob/e973013044fd9afcfa4eb214a811988d14b71a0d/License.txt) for upstream details.

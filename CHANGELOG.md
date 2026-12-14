@@ -2,6 +2,12 @@
 
 Development milestones are recorded here. They are source updates, not promises of playable releases.
 
+## 0.4.2.1 — Windows Playtest Packaging
+
+- One-command local Windows build and ZIP preparation, with original and upstream notices.
+- CI packaging validation without public binary upload.
+- Engine remains 0.4.2-dev; actual gameplay test pending.
+
 ## 0.4.2-dev — First Windows Build & Cooperative Gameplay Validation
 
 - Verified the previous Windows x64 full-solution build and Linux native component build.
