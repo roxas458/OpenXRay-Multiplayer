@@ -5,7 +5,8 @@ Development milestones are recorded here. They are source updates, not promises 
 ## 0.4.2.1 — Windows Playtest Packaging
 
 - One-command local Windows build and ZIP preparation, with original and upstream notices.
-- CI packaging validation without public binary upload.
+- CI full-kit packaging validation without full-kit upload.
+- Experimental single-DLL mod overlay artifact, with matching upstream build reference and notices.
 - Engine remains 0.4.2-dev; actual gameplay test pending.
 
 ## 0.4.2-dev — First Windows Build & Cooperative Gameplay Validation

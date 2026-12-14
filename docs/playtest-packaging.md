@@ -2,7 +2,7 @@
 
 This is a packaging revision of the 0.4.2-dev engine, not a new game-runtime release. Prior 0.4.2 Windows, Linux and core workflows passed. The new packaging step still requires validation.
 
-The CI workflow creates and checks a temporary local ZIP on the runner. It intentionally does not upload the combined binary as a public artifact until the distribution review is complete. A local build creates the same type of ZIP on your own computer, without accessing installed game files.
+The CI workflow creates and checks a temporary local ZIP on the runner. It does not upload the full kit. The experimental overlay workflow stages only the modified xrGame.dll with source references, license notices and test scripts; the matching upstream base is obtained directly from its author. See [overlay test instructions](overlay-playtest.md). A local build creates the same type of ZIP on your own computer, without accessing installed game files.
 
 Requirements: Windows x64, Visual Studio 2022 Desktop development with C++, Git, CMake, Python 3 and NuGet CLI on PATH. Use a fresh clone.
 

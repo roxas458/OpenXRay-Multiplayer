@@ -1,0 +1,33 @@
+[CmdletBinding()]
+param()
+$ErrorActionPreference='Stop'
+$root=Split-Path $PSScriptRoot -Parent
+$engine=Join-Path $root 'engines/openxray16'
+$pin='e973013044fd9afcfa4eb214a811988d14b71a0d'
+$head=(& git -C $engine rev-parse HEAD).Trim()
+if ($LASTEXITCODE -ne 0 -or $head -ne $pin) { throw 'Unexpected engine revision' }
+$dll=Join-Path $engine 'bin/x64/Release/xrGame.dll'
+if (!(Test-Path -LiteralPath $dll -PathType Leaf)) { throw 'Build modified xrGame.dll first' }
+$stage=Join-Path $root 'playtest-local/overlay'
+if (Test-Path -LiteralPath $stage) { throw 'Overlay staging directory already exists; use a fresh checkout' }
+New-Item -ItemType Directory -Path (Join-Path $stage 'bin') -Force | Out-Null
+Copy-Item -LiteralPath $dll -Destination (Join-Path $stage 'bin/xrGame.dll')
+Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'OXRMP-LICENSE.txt')
+Copy-Item (Join-Path $engine 'License.txt') (Join-Path $stage 'OpenXRay-License.txt')
+Copy-Item (Join-Path $root 'third_party/enet/LICENSE') (Join-Path $stage 'ENet-LICENSE.txt')
+foreach ($name in @('LICENSE_SCOPE.md','THIRD_PARTY_NOTICES.md')) {
+    Copy-Item (Join-Path $root $name) $stage
+}
+Copy-Item (Join-Path $root 'docs/overlay-playtest.md') (Join-Path $stage 'README.md')
+foreach ($name in @('start-playtest.ps1','collect-playtest.ps1')) {
+    Copy-Item (Join-Path $root "tools/$name") $stage
+}
+$source=(& git -C $root rev-parse HEAD).Trim()
+@("OXRMP source: $source","OpenXRay source: $pin","Configuration: Release x64","Upstream base CI run: 45090650370","Upstream base artifact: 14780814377") | Set-Content (Join-Path $stage 'BUILD-INFO.txt') -Encoding utf8
+Get-ChildItem $stage -Recurse -File | Sort-Object FullName | ForEach-Object {
+    $relative=$_.FullName.Substring($stage.Length+1).Replace('\','/')
+    "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $relative"
+} | Set-Content (Join-Path $stage 'SHA256SUMS.txt') -Encoding utf8
+$binary=@(Get-ChildItem $stage -Recurse -File | Where-Object Extension -in @('.dll','.exe','.db','.7z'))
+if ($binary.Count -ne 1 -or $binary[0].Name -ne 'xrGame.dll') { throw 'Unexpected files in overlay' }
+Write-Host 'Experimental overlay staged; base engine and retail game data are not included.'

@@ -48,6 +48,16 @@ jobs:
           if (!(Test-Path "$bin/xrGame.dll")) { throw "xrGame.dll missing" }
           Get-ChildItem $bin -Filter *.exe
           Get-ChildItem $bin -Filter *.dll
-      - name: Validate local playtest packaging (no binary upload)
+      - name: Stage minimal experimental mod overlay
+        shell: pwsh
+        run: ./tools/stage-overlay.ps1
+      - name: Upload experimental mod overlay (no base game or SDK files)
+        uses: actions/upload-artifact@v4
+        with:
+          name: OXRMP-0.4.2.1-x64-overlay
+          path: playtest-local/overlay/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Validate local full-kit packaging (no full-kit upload)
         shell: pwsh
         run: ./tools/prepare-playtest.ps1

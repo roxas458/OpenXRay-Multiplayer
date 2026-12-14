@@ -1,0 +1,27 @@
+# OXRMP 0.4.2.1 — experimental Windows overlay
+
+Unofficial, non-commercial fan modification for the original Call of Pripyat 1.6.02. Not affiliated with GSC Game World or OpenXRay. No original retail game assets, executable, unrelated SDK DLLs or full engine package are included in this overlay. The single modified binary is xrGame.dll, built from the pinned OpenXRay source and original OXRMP/ENet changes. It is not a standalone game.
+
+## Required base
+
+Obtain the original OpenXRay Release x64 package from the upstream project, **not** an unrelated nightly:
+
+- Source: https://github.com/OpenXRay/xray-16/commit/e973013044fd9afcfa4eb214a811988d14b71a0d
+- Upstream build: https://github.com/OpenXRay/xray-16/actions/runs/45090650370
+- Artifact: **OpenXRay.Release x64 (github-6848).7z**, https://github.com/OpenXRay/xray-16/actions/runs/45090650370/artifacts/14780814377
+
+GitHub sign-in is required for Actions artifact downloads. Artifacts expire; do not substitute a different build if unavailable. Use the local build script from the source repository instead.
+
+## Test
+
+1. Close the game. Keep the original legal retail installation untouched. Prepare separate writable test copies.
+2. Extract the upstream ZIP, then the inner 7z archive. Install its bin, patches and fsgame.ltx into a test copy using upstream instructions. Check ordinary OpenXRay startup before applying OXRMP.
+3. Save a backup of the upstream xrGame.dll, then copy this overlay's bin/xrGame.dll into the test copy's bin directory. Use identical builds in both copies. Do not mix other engine versions or replace unrelated DLLs.
+4. Start the host and client using the included start-playtest.ps1 in PowerShell, with -Mode host/client and -GameRoot set to the respective copy. Default address is 127.0.0.1. Use separate _appdata_ directories and test saves. Load the same level. Do not expose the server to the Internet.
+5. Check appearance, movement, animation and disconnect behavior. Save both logs with collect-playtest.ps1. If startup fails, restore the backed-up upstream DLL and report the error; ABI and in-game compatibility are not verified yet.
+
+## Notices
+
+Original OXRMP contributions: MIT (OXRMP-LICENSE.txt). Upstream OpenXRay and ENet notices are included. Original game rights and applicable third-party terms remain unchanged. The modification is intended only for non-commercial use with a legally installed original game, consistent with https://www.gsc-game.com/guidelines/ and https://www.gsc-game.com/eula/. Full combined-engine redistribution is not being attempted and a complete dependency licensing review remains outstanding. Do not redistribute unrelated SDKs or game assets.
+
+Source: https://github.com/roxas458/OpenXRay-Multiplayer . See BUILD-INFO.txt and SHA256SUMS.txt.
