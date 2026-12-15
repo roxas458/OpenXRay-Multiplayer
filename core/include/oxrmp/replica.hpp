@@ -10,6 +10,7 @@ struct Sample {
     Motion motion=Motion::idle;
     Direction direction=Direction::forward;
     std::uint64_t appearance=0;
+    Equipment equipment{};
     Action action{};
 };
 class Replicas {

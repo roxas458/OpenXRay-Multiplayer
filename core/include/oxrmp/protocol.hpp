@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/session.hpp"
 #include "oxrmp/motion.hpp"
+#include "oxrmp/equipment.hpp"
 #include <vector>
 #include <optional>
 #include <array>
@@ -15,6 +16,7 @@ struct Pose {
     Motion motion=Motion::idle;
     Direction direction=Direction::forward;
     std::uint64_t appearance=0; // local catalog fingerprint, zero means fallback
+    Equipment equipment{};
 };
 bool valid_pose(const Pose&);
 struct Action { std::uint32_t sequence=0; Motion motion=Motion::idle; };

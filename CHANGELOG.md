@@ -2,6 +2,15 @@
 
 Development milestones are recorded here. They are source updates, not promises of playable releases.
 
+## 0.5.1-dev — Remote Actor Lifecycle & Collision Queries
+
+- Protocol v6 adds read-only outfit, helmet and backpack section fingerprints to pose snapshots.
+- Session-owned RemoteActor stores identity, appearance, equipment and geometry independently of its replaceable visual.
+- Add stance-sensitive overlap checks and native ObjectSpace static ground probes; query-only, no physics response.
+- Capture actual local inventory slots without creating remote inventory items.
+- Audit CGameObject registration, script binding, spawn flags and CPHMovementControl ownership requirements. No native registered CActor, solver body or object interaction replication yet.
+- Extend codec, replica, relay and bounds regression coverage; manual-only builds remain disabled by default.
+
 ## 0.5.0-dev — Remote Appearance & Reliable Action Foundation
 
 - Protocol v5: model appearance fingerprints and separate sequenced jump/landing messages over reliable ENet.

@@ -17,7 +17,7 @@ def main():
     data=level.read_bytes()
     nl=b"\r\n" if b"\r\n" in data else b"\n"
     edits=[
-        (b'#include "Actor.h"',b'#include "Actor.h"'+nl+b'#include "oxrmp_visual_proxy.hpp"'),
+        (b'#include "Actor.h"',b'#include "Actor.h"'+nl+b'#include "Inventory.h"'+nl+b'#include "oxrmp_visual_proxy.hpp"'),
         (b'#include "pch_script.h"',b'#include "pch_script.h"'+nl+b'#include "oxrmp_native_bridge.hpp"'+nl+b'#include "xrEngine/CameraBase.h"'),
         (b"inherited::OnFrame();",b"inherited::OnFrame();"+nl+b'''    if (!GEnv.isDedicatedServer && bReady && GameID() == eGameIDSingle)
     {
@@ -45,8 +45,16 @@ def main():
             if (state & mcBack) direction = oxrmp::Direction::backward;
             else if (!(state & mcFwd) && (state & mcLStrafe)) direction = oxrmp::Direction::left;
             else if (!(state & mcFwd) && (state & mcRStrafe)) direction = oxrmp::Direction::right;
-            oxrmp::native::tick([](const char* s) { Msg("%s", s); }, name().c_str(), p, d, body.x, body.z, motion, direction, moving, actor->cNameVisual().c_str());
-            oxrmp::visual::update(actor->cNameVisual().c_str(), pos);
+            oxrmp::Equipment equipment{};
+            const u16 slots[] = {OUTFIT_SLOT, HELMET_SLOT, BACKPACK_SLOT};
+            for (unsigned index = 0; index < equipment.size(); ++index) {
+                if (auto* item = actor->inventory().ItemFromSlot(slots[index])) {
+                    const char* section = item->object().cNameSect().c_str();
+                    if (section) equipment[index] = oxrmp::section_id(section);
+                }
+            }
+            oxrmp::native::tick([](const char* s) { Msg("%s", s); }, name().c_str(), p, d, body.x, body.z, motion, direction, moving, actor->cNameVisual().c_str(), equipment);
+            oxrmp::visual::update(actor->cNameVisual().c_str(), pos, motion);
         }
         else
         {

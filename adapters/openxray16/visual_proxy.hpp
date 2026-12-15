@@ -2,6 +2,8 @@
 // Included only in the pinned OpenXRay xrGame translation units.
 #include "bridge.hpp"
 #include "oxrmp/appearance.hpp"
+#include "oxrmp/actor_bounds.hpp"
+#include "xrEngine/IGame_Level.h"
 #include "xrEngine/IRenderable.h"
 #include "xrEngine/Render.h"
 #include "xrEngine/IGame_Persistent.h"
@@ -139,13 +141,67 @@ public:
         initialized=true; previous_motion=motion; previous_direction=view.direction; return true;
     }
 };
-inline std::map<std::uint64_t,std::unique_ptr<Proxy>>& proxies() {
-    static std::map<std::uint64_t,std::unique_ptr<Proxy>> items;
+// Session-owned remote actor; no CGameObject, ALife registration, script binder,
+// inventory ownership, local control or physics-shell side effects.
+class RemoteActor final {
+    using Clock=std::chrono::steady_clock;
+    const std::uint64_t id_;
+    std::unique_ptr<Proxy> visual_;
+    ActorBounds bounds_{};
+    Equipment equipment_{};
+    bool equipment_known_=false;
+    Clock::time_point next_probe_{};
+public:
+    explicit RemoteActor(std::uint64_t id):id_(id) {}
+    const ActorBounds& bounds() const { return bounds_; }
+    const Equipment& equipment() const { return equipment_; }
+    bool update(const native::RemoteView& view,const Fvector& observer,Motion observer_motion,
+                const std::string& known_model,const char* fallback) {
+        if(view.id!=id_) return false;
+        bounds_=bounds_for(view.position,view.motion);
+        if(!bounds_.valid()) return false;
+        if(!equipment_known_ || equipment_!=view.equipment) {
+            equipment_known_=true; equipment_=view.equipment;
+            Msg("OXRMP: equipment id=%llu outfit=%llu helmet=%llu backpack=%llu",
+                static_cast<unsigned long long>(id_),static_cast<unsigned long long>(equipment_[0]),
+                static_cast<unsigned long long>(equipment_[1]),static_cast<unsigned long long>(equipment_[2]));
+        }
+        const std::string desired=!known_model.empty()?known_model:(visual_?visual_->model():std::string(fallback));
+        bool updated=false;
+        if(!visual_ || visual_->model()!=desired) {
+            auto replacement=std::make_unique<Proxy>(desired.c_str());
+            if(visual_) replacement->inherit_action(*visual_);
+            if(replacement->loaded() && replacement->update(view,observer)) {
+                visual_=std::move(replacement); updated=true;
+                Msg("OXRMP: actor visual ready id=%llu model=%s",static_cast<unsigned long long>(id_),desired.c_str());
+            } else if(!visual_) return false;
+        }
+        if(!updated && !visual_->update(view,observer)) return false;
+        const auto now=Clock::now();
+        if(g_pGameLevel && now>=next_probe_) {
+            next_probe_=now+std::chrono::seconds(2);
+            const auto local=bounds_for({observer.x,observer.y,observer.z},observer_motion);
+            Fvector origin,down;
+            origin.set(bounds_.feet[0],bounds_.feet[1]+0.35f,bounds_.feet[2]);
+            down.set(0.f,-1.f,0.f);
+            collide::rq_result result{};
+            // Query static world geometry only. Do not modify the remote pose or
+            // register the cylinder with the solver before native ownership is safe.
+            const bool ground=g_pGameLevel->ObjectSpace.RayPick(origin,down,2.5f,collide::rqtStatic,result,nullptr);
+            Msg("OXRMP: actor collision probe id=%llu local_overlap=%d ground=%d ground_delta=%.3f",
+                static_cast<unsigned long long>(id_),int(bounds_.overlaps(local)),int(ground),
+                ground?result.range-0.35f:0.f);
+        }
+        return true;
+    }
+};
+inline std::map<std::uint64_t,std::unique_ptr<RemoteActor>>& actors() {
+    static std::map<std::uint64_t,std::unique_ptr<RemoteActor>> items;
     return items;
 }
 inline AppearanceCatalog& catalog() { static AppearanceCatalog value; return value; }
 inline bool& catalog_initialized() { static bool value=false; return value; }
-inline void clear() { proxies().clear(); catalog().clear(); catalog_initialized()=false; }
+inline void clear() { actors().clear(); catalog().clear(); catalog_initialized()=false; }
 inline bool local_mesh_exists(const std::string& name) {
     string_path filename;
     const auto ogf=name+".ogf";
@@ -167,36 +223,26 @@ inline void configure_catalog() {
         start=end+1;
     }
 }
-inline void update(const char* model,const Fvector& observer) {
+inline void update(const char* model,const Fvector& observer,Motion observer_motion) {
     if(!model || !*model || !g_pGamePersistent || !g_pGamePersistent->SpatialSpace.m_root || !GEnv.Render) { clear(); return; }
     configure_catalog();
     // Learn the current local actor mesh; never load a peer-supplied path.
     catalog().add(model);
     const auto views=native::visible();
-    auto& items=proxies();
+    auto& items=actors();
     for(auto it=items.begin();it!=items.end();) {
         bool seen=false; for(const auto& v:views) if(v.id==it->first) { seen=true; break; }
-        if(!seen) { Msg("OXRMP: visual proxy removed for %llu",static_cast<unsigned long long>(it->first)); it=items.erase(it); } else ++it;
+        if(!seen) { Msg("OXRMP: remote actor removed for %llu",static_cast<unsigned long long>(it->first)); it=items.erase(it); } else ++it;
     }
     for(const auto& v:views) {
         auto resolved=catalog().resolve(v.appearance);
         if(!resolved.empty() && !local_mesh_exists(resolved)) resolved.clear();
-        // Keep a stable fallback if an appearance is unknown; a local outfit change
-        // must not rebuild every existing remote replica.
         auto& item=items[v.id];
-        const std::string desired=!resolved.empty()?resolved:(item?item->model():std::string(model));
-        if(!item || item->model()!=desired) {
-            auto replacement=std::make_unique<Proxy>(desired.c_str());
-            if(item) replacement->inherit_action(*item);
-            if(replacement->loaded() && replacement->update(v,observer)) {
-                item=std::move(replacement);
-                Msg("OXRMP: visual proxy ready id=%llu appearance=%llu model=%s",
-                    static_cast<unsigned long long>(v.id),static_cast<unsigned long long>(v.appearance),desired.c_str());
-            } else if(!item) {
-                items.erase(v.id); continue;
-            }
+        if(!item) item=std::make_unique<RemoteActor>(v.id);
+        if(!item->update(v,observer,observer_motion,resolved,model)) {
+            Msg("OXRMP: remote actor update failed id=%llu",static_cast<unsigned long long>(v.id));
+            items.erase(v.id);
         }
-        if(item && !item->update(v,observer)) items.erase(v.id);
     }
 }
 }
