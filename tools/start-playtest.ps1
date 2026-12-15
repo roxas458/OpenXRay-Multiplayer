@@ -8,7 +8,8 @@ param(
     [switch]$NativeObjects,
     [switch]$NativeMovement,
     [string]$WorldCatalog='',
-    [switch]$DiscoverWorldObjects
+    [switch]$DiscoverWorldObjects,
+    [switch]$NativeInventory
 )
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path -LiteralPath $GameRoot).Path
@@ -18,7 +19,7 @@ $ip=$null
 if (![Net.IPAddress]::TryParse($Address,[ref]$ip) -or $ip.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or $ip.ToString() -ne $Address) { throw 'Use a canonical private IPv4 address.' }
 $oct=$ip.GetAddressBytes()
 if (!($oct[0] -eq 127 -or $oct[0] -eq 10 -or ($oct[0] -eq 192 -and $oct[1] -eq 168) -or ($oct[0] -eq 172 -and $oct[1] -ge 16 -and $oct[1] -le 31))) { throw 'Private or loopback IPv4 only.' }
-$keys=@('OXRMP_MODE','OXRMP_GAME','OXRMP_ADDRESS','OXRMP_MANIFEST','OXRMP_MODEL_CATALOG','OXRMP_NATIVE_OBJECTS','OXRMP_NATIVE_MOVEMENT','OXRMP_WORLD_CATALOG','OXRMP_WORLD_DISCOVERY')
+$keys=@('OXRMP_MODE','OXRMP_GAME','OXRMP_ADDRESS','OXRMP_MANIFEST','OXRMP_MODEL_CATALOG','OXRMP_NATIVE_OBJECTS','OXRMP_NATIVE_MOVEMENT','OXRMP_WORLD_CATALOG','OXRMP_WORLD_DISCOVERY','OXRMP_NATIVE_INVENTORY')
 $old=@{}
 foreach ($key in $keys) { $old[$key]=[Environment]::GetEnvironmentVariable($key,'Process') }
 try {
@@ -31,6 +32,7 @@ try {
     $env:OXRMP_NATIVE_MOVEMENT=if ($NativeMovement) {'1'} else {'0'}
     $env:OXRMP_WORLD_CATALOG=$WorldCatalog
     $env:OXRMP_WORLD_DISCOVERY=if ($DiscoverWorldObjects) {'1'} else {'0'}
+    $env:OXRMP_NATIVE_INVENTORY=if ($NativeInventory) {'1'} else {'0'}
     Start-Process -FilePath $exe -WorkingDirectory $root -Wait
 } finally {
     foreach ($key in $keys) { [Environment]::SetEnvironmentVariable($key,$old[$key],'Process') }

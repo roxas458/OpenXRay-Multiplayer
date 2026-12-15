@@ -2,6 +2,14 @@
 
 Development milestones are recorded here. They are source updates, not promises of playable releases.
 
+## 0.5.7-dev — Native Inventory Ownership Observation & Item Replication
+
+- Protocol v10 adds distinct host-only native item records (token, identity, section, revision, location and condition).
+- Observe successful GE_OWNERSHIP_TAKE/REJECT for the local actor, retire bindings on object destruction and scan actual host inventory/previously dropped items.
+- Bounded session token registry; stale or duplicate snapshots rejected; late join/reconnect receives current records and unavailable tombstones.
+- Opt-in NativeInventory switch; never write native item lists, execute remote ownership packets or spawn duplicates.
+- Add native codec, registry, token reuse and loopback recovery regression tests. No builds/tests executed.
+
 ## 0.5.6-dev — Shared Inventory & Native Interaction Foundation
 
 - Protocol v9 adds item transfers, host item snapshots and bounded native container section-count snapshots.

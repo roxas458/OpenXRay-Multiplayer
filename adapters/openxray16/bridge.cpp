@@ -4,6 +4,7 @@
 #include "oxrmp/retry.hpp"
 #include "oxrmp/appearance.hpp"
 #include <deque>
+#include <set>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -15,6 +16,8 @@ namespace {
 using Clock=std::chrono::steady_clock;
 std::unique_ptr<Endpoint> endpoint;
 Replicas replicas;
+NativeItemRegistry native_registry;
+std::set<std::uint16_t> ownership_candidates;
 std::string map;
 Retry retry;
 bool configured=false, enabled=false, hosting=false;
@@ -31,6 +34,7 @@ Clock::time_point last_send{}, last_log{};
 double time_now() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
 void clear_connection() noexcept {
     if(endpoint) ++epoch;
+    native_registry=NativeItemRegistry{}; ownership_candidates.clear();
     endpoint.reset(); replicas.clear(); sequence=0; action_sequence=0; interaction_sequence=0; pending.clear(); motion_initialized=false; previous_motion=Motion::idle; last={}; last_send={}; last_log={};
 }
 void retry_later(Logger log,Clock::time_point now) {
@@ -66,7 +70,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             enabled=true;
             char message[256];
-            std::snprintf(message,sizeof message,"OXRMP: 0.5.6-dev mode=%s level=%s protocol=9",mode,map.c_str());
+            std::snprintf(message,sizeof message,"OXRMP: 0.5.7-dev mode=%s level=%s protocol=10",mode,map.c_str());
             log(message);
         }
         if(!enabled) return;
@@ -96,6 +100,13 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
                 std::snprintf(message,sizeof message,"OXRMP: container contents id=%llu revision=%u sections=%u",
                     static_cast<unsigned long long>(m.contents.container),static_cast<unsigned>(m.contents.revision),
                     static_cast<unsigned>(m.contents.sections.size()));
+                log(message);
+            }
+            else if(m.kind==Kind::native_item) {
+                char message[192];
+                std::snprintf(message,sizeof message,"OXRMP: native item token=%llu revision=%u location=%u condition=%u",
+                    static_cast<unsigned long long>(m.native.token),static_cast<unsigned>(m.native.revision),
+                    static_cast<unsigned>(m.native.location),static_cast<unsigned>(m.native.condition));
                 log(message);
             }
             else if(m.kind==Kind::item_snapshot) {
@@ -178,6 +189,35 @@ bool observe_contents(std::uint64_t id,const std::vector<SectionCount>& sections
 std::optional<ContentsSnapshot> container_contents(std::uint64_t id) {
     return endpoint?endpoint->container_contents(id):std::nullopt;
 }
+bool native_inventory_enabled() noexcept {
+    const char* value=std::getenv("OXRMP_NATIVE_INVENTORY");
+    return endpoint && endpoint->active() && endpoint->id() && value && std::strcmp(value,"1")==0;
+}
+void note_ownership(std::uint16_t local) noexcept {
+    try {
+        if(native_inventory_enabled() && hosting && local!=0xffffu && ownership_candidates.size()<128)
+            ownership_candidates.insert(local);
+    } catch(...) {}
+}
+void retire_native_item(std::uint16_t local) noexcept {
+    try {
+        ownership_candidates.erase(local);
+        if(!hosting || !endpoint || !endpoint->active()) return;
+        if(auto item=native_registry.retire(local)) endpoint->observe_native_item(*item);
+    } catch(...) {}
+}
+std::vector<std::uint16_t> native_item_candidates() {
+    auto result=native_registry.active_ids();
+    result.insert(result.end(),ownership_candidates.begin(),ownership_candidates.end());
+    ownership_candidates.clear(); return result;
+}
+void observe_native_item(std::uint16_t local,std::uint64_t identity,std::uint64_t section,NativeLocation location,std::uint16_t condition) {
+    if(!native_inventory_enabled() || !hosting) return;
+    if(auto old=native_registry.current(local))
+        if(old->identity!=identity || old->section!=section) retire_native_item(local);
+    if(auto item=native_registry.observe(local,identity,section,location,condition)) endpoint->observe_native_item(*item);
+}
+std::optional<NativeItem> native_item(std::uint64_t token) { return endpoint?endpoint->native_item(token):std::nullopt; }
 std::vector<RemoteView> visible() {
     std::vector<RemoteView> result;
     for(const auto& entry:replicas.visible(time_now()))

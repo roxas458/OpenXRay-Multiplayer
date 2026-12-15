@@ -63,6 +63,7 @@ struct Endpoint::Impl {
     InventoryLedger inventory;
     InventoryMirror item_mirror;
     ContentsMirror contents;
+    NativeItemMirror native_items;
     std::map<std::uint64_t,std::array<std::int32_t,3>> item_positions;
     std::map<std::uint64_t,std::array<std::int32_t,3>> container_positions;
     std::uint32_t local_transfer=0;
@@ -231,6 +232,11 @@ bool Endpoint::observe_contents(std::uint64_t id,const std::vector<SectionCount>
     Message m{Kind::contents_snapshot,1}; m.contents=state; p_->broadcast(m); return true;
 }
 std::optional<ContentsSnapshot> Endpoint::container_contents(std::uint64_t id) const { return p_->contents.get(id); }
+bool Endpoint::observe_native_item(const NativeItem& item) {
+    if(!active() || !p_->server || !p_->native_items.apply(item)) return false;
+    Message m{Kind::native_item,1}; m.native=item; p_->broadcast(m); return true;
+}
+std::optional<NativeItem> Endpoint::native_item(std::uint64_t id) const { return p_->native_items.get(id); }
 std::vector<Message> Endpoint::poll() {
     std::vector<Message> out;
     if(!active()) return out;
@@ -267,6 +273,7 @@ std::vector<Message> Endpoint::poll() {
                 if(m->kind==Kind::world_snapshot && !p_->mirror.apply(m->world)) continue;
                 if(m->kind==Kind::item_snapshot && !p_->item_mirror.apply(m->item)) continue;
                 if(m->kind==Kind::contents_snapshot && !p_->contents.apply(m->contents)) continue;
+                if(m->kind==Kind::native_item && !p_->native_items.apply(m->native)) continue;
                 out.push_back(*m);
                 if(m->kind==Kind::reject) { close(); return out; }
                 continue;
@@ -298,6 +305,9 @@ std::vector<Message> Endpoint::poll() {
                 }
                 for(const auto& contents:p_->contents.snapshots()) {
                     Message state{Kind::contents_snapshot,1}; state.contents=contents; send(e.peer,state);
+                }
+                for(const auto& item:p_->native_items.snapshots()) {
+                    Message state{Kind::native_item,1}; state.native=item; send(e.peer,state);
                 }
             } else if(m->kind==Kind::pose && m->id==member.id && member.ready) {
                 auto now=Clock::now();

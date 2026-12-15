@@ -24,7 +24,7 @@ bool valid_pose(const Pose& p) {
 }
 Bytes encode(const Message& m) {
     auto k=static_cast<unsigned>(m.kind);
-    if(k<1 || k>13) return {};
+    if(k<1 || k>14) return {};
     Bytes b{'O','X',static_cast<std::uint8_t>(wire_version),static_cast<std::uint8_t>(k)};
     if(m.kind==Kind::hello) {
         if(m.id || !profile_ok(m.profile)) return {};
@@ -75,12 +75,16 @@ Bytes encode(const Message& m) {
             put(b,m.contents.container,8); put(b,m.contents.revision,4);
             b.push_back(static_cast<std::uint8_t>(m.contents.sections.size()));
             for(const auto& e:m.contents.sections) { put(b,e.section,8); put(b,e.count,2); }
+        } else if(m.kind==Kind::native_item) {
+            if(m.id!=1 || !valid_native_item(m.native)) return {};
+            put(b,m.native.token,8); put(b,m.native.identity,8); put(b,m.native.section,8);
+            put(b,m.native.revision,4); b.push_back(static_cast<std::uint8_t>(m.native.location)); put(b,m.native.condition,2);
         }
     }
     return b;
 }
 std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
-    if(!d || n<4 || n>max_packet || d[0]!='O' || d[1]!='X' || d[2]!=wire_version || d[3]<1 || d[3]>13)
+    if(!d || n<4 || n>max_packet || d[0]!='O' || d[1]!='X' || d[2]!=wire_version || d[3]<1 || d[3]>14)
         return std::nullopt;
     Message m{static_cast<Kind>(d[3])};
     std::size_t i=4;
@@ -103,7 +107,7 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
     } else {
         if(m.kind==Kind::contents_snapshot) {
             if(n<25 || (n-25)%10 || (n-25)/10>24) return std::nullopt;
-        } else if(n!=(m.kind==Kind::pose?73u:m.kind==Kind::action?17u:m.kind==Kind::interact?29u:m.kind==Kind::world_snapshot?26u:m.kind==Kind::item_transfer?37u:m.kind==Kind::item_snapshot?41u:12u)) return std::nullopt;
+        } else if(n!=(m.kind==Kind::pose?73u:m.kind==Kind::action?17u:m.kind==Kind::interact?29u:m.kind==Kind::world_snapshot?26u:m.kind==Kind::item_transfer?37u:m.kind==Kind::item_snapshot?41u:m.kind==Kind::native_item?43u:12u)) return std::nullopt;
         m.id=get(8);
         if(!m.id) return std::nullopt;
         if(m.kind==Kind::pose) {
@@ -147,6 +151,11 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
             if(count!=(n-25)/10) return std::nullopt;
             for(unsigned k=0;k<count;++k) m.contents.sections.push_back({get(8),static_cast<std::uint16_t>(get(2))});
             if(m.id!=1 || !valid_contents(m.contents)) return std::nullopt;
+        } else if(m.kind==Kind::native_item) {
+            m.native.token=get(8); m.native.identity=get(8); m.native.section=get(8);
+            m.native.revision=static_cast<std::uint32_t>(get(4));
+            m.native.location=static_cast<NativeLocation>(get(1)); m.native.condition=static_cast<std::uint16_t>(get(2));
+            if(m.id!=1 || !valid_native_item(m.native)) return std::nullopt;
         }
     }
     return m;

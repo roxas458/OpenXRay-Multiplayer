@@ -27,6 +27,8 @@ public:
     bool observe_contents(std::uint64_t,const std::vector<SectionCount>&);
     std::optional<ContentsSnapshot> container_contents(std::uint64_t) const;
     std::optional<WorldObject> world_object(std::uint64_t) const;
+    bool observe_native_item(const NativeItem&);
+    std::optional<NativeItem> native_item(std::uint64_t) const;
     void close();
     std::uint64_t id() const;
     bool active() const;

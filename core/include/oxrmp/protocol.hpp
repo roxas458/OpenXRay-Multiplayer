@@ -4,11 +4,12 @@
 #include "oxrmp/equipment.hpp"
 #include "oxrmp/world_state.hpp"
 #include "oxrmp/inventory_state.hpp"
+#include "oxrmp/native_items.hpp"
 #include <vector>
 #include <optional>
 #include <array>
 namespace oxrmp {
-enum class Kind : std::uint8_t { hello=1, welcome=2, reject=3, joined=4, left=5, ready=6, pose=7, action=8, interact=9, world_snapshot=10, item_transfer=11, item_snapshot=12, contents_snapshot=13 };
+enum class Kind : std::uint8_t { hello=1, welcome=2, reject=3, joined=4, left=5, ready=6, pose=7, action=8, interact=9, world_snapshot=10, item_transfer=11, item_snapshot=12, contents_snapshot=13, native_item=14 };
 struct Pose {
     std::uint32_t sequence=0;
     std::array<std::int32_t,3> position{}; // centimeters
@@ -43,6 +44,7 @@ struct Message {
     ItemTransfer transfer{};
     ItemState item{};
     ContentsSnapshot contents{};
+    NativeItem native{};
 };
 using Bytes = std::vector<std::uint8_t>;
 constexpr std::size_t max_packet = 280;

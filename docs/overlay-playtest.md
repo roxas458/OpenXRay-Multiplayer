@@ -1,4 +1,4 @@
-# OXRMP 0.5.6-dev — experimental Windows overlay
+# OXRMP 0.5.7-dev — experimental Windows overlay
 
 Unofficial, non-commercial fan modification for the original Call of Pripyat 1.6.02. Not affiliated with GSC Game World or OpenXRay. No original retail game assets, executable, unrelated SDK DLLs or full engine package are included in this overlay. The single modified binary is xrGame.dll, built from the pinned OpenXRay source and original OXRMP/ENet changes. It is not a standalone game.
 
@@ -18,7 +18,7 @@ GitHub sign-in is required for Actions artifact downloads. Artifacts expire; do 
 2. Extract the upstream ZIP, then the inner 7z archive. Install its bin, patches and fsgame.ltx into a test copy using upstream instructions. Check ordinary OpenXRay startup before applying OXRMP.
 3. Save a backup of the upstream xrGame.dll, then copy this overlay's bin/xrGame.dll into the test copy's bin directory. Use identical builds in both copies. Do not mix other engine versions or replace unrelated DLLs.
 4. Start the host and client using the included start-playtest.ps1 in PowerShell, with -Mode host/client and -GameRoot set to the respective copy. Default address is 127.0.0.1. Use separate _appdata_ directories and test saves. Load the same level. Do not expose the server to the Internet.
-5. Check appearance, movement, animation and disconnect behavior. Save both logs with collect-playtest.ps1. If startup fails, restore the backed-up upstream DLL and report the error; the previous 0.4.2.1 DLL started and connected on the user's retail game, but visible rendering remains unverified. Retest the 0.5.6 DLL in both copies after a manual build. Transient transport failures retry with bounded backoff; explicit rejection requires level reload. Protocol v9 requires identical OXRMP builds on both peers. Optional -ModelCatalog takes a semicolon-separated list of trusted, locally installed actor mesh names; unknown remote IDs keep the local fallback. The new source is not yet validated.
+5. Check appearance, movement, animation and disconnect behavior. Save both logs with collect-playtest.ps1. If startup fails, restore the backed-up upstream DLL and report the error; the previous 0.4.2.1 DLL started and connected on the user's retail game, but visible rendering remains unverified. Retest the 0.5.7 DLL in both copies after a manual build. Transient transport failures retry with bounded backoff; explicit rejection requires level reload. Protocol v10 requires identical OXRMP builds on both peers. Optional -ModelCatalog takes a semicolon-separated list of trusted, locally installed actor mesh names; unknown remote IDs keep the local fallback. The new source is not yet validated.
 
 ## Notices
 
@@ -30,6 +30,8 @@ Optional experimental `-NativeObjects` enables a private CGameObject/CCF_Shape q
 
 Optional `-NativeMovement` implies `-NativeObjects` and allocates an inactive native character controller. Do not enable until the default and native query modes are validated. No solver body or physical response is enabled.
 
-Protocol v9 now has an optional explicit native catalog. See validation-0.5.5.md in source for discovery, identity format and limitations. Default launch does not bind or modify doors/containers. The network regression harness still uses synthetic entries.
+Protocol v10 now has an optional explicit native catalog. See validation-0.5.5.md in source for discovery, identity format and limitations. Default launch does not bind or modify doors/containers. The network regression harness still uses synthetic entries.
 
-Protocol v9 also mirrors selected container section counts for diagnostics. These snapshots never add, remove or move retail items; logical item transfers are only available for explicitly registered synthetic entries in the network API. See validation-0.5.6.md.
+Protocol v10 also mirrors selected container section counts for diagnostics. These snapshots never add, remove or move retail items; logical item transfers are only available for explicitly registered synthetic entries in the network API. See validation-0.5.6.md.
+
+Optional -NativeInventory observes real host inventory and pickup/drop events. Clients receive read-only item records; no network-driven retail transfers. See validation-0.5.7.md.

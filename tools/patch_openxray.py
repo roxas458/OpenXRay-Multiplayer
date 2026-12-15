@@ -16,10 +16,12 @@ def main():
     cmake=ENGINE/"src/xrGame/CMakeLists.txt"
     door_header=ENGINE/"src/xrGame/PhysicObject.h"
     door_source=ENGINE/"src/xrGame/PhysicObject.cpp"
+    actor_events=ENGINE/"src/xrGame/Actor_Events.cpp"
+    game_object=ENGINE/"src/xrGame/GameObject.cpp"
     data=level.read_bytes()
     nl=b"\r\n" if b"\r\n" in data else b"\n"
     edits=[
-        (b'#include "Actor.h"',b'#include "Actor.h"'+nl+b'#include "Inventory.h"'+nl+b'#include "oxrmp_visual_proxy.hpp"'+nl+b'#include "world_binding.hpp"'),
+        (b'#include "Actor.h"',b'#include "Actor.h"'+nl+b'#include "Inventory.h"'+nl+b'#include "oxrmp_visual_proxy.hpp"'+nl+b'#include "world_binding.hpp"'+nl+b'#include "native_inventory.hpp"'),
         (b'#include "pch_script.h"',b'#include "pch_script.h"'+nl+b'#include "oxrmp_native_bridge.hpp"'+nl+b'#include "xrEngine/CameraBase.h"'),
         (b"inherited::OnFrame();",b"inherited::OnFrame();"+nl+b'''    if (!GEnv.isDedicatedServer && bReady && GameID() == eGameIDSingle)
     {
@@ -58,6 +60,7 @@ def main():
             oxrmp::native::tick([](const char* s) { Msg("%s", s); }, name().c_str(), p, d, body.x, body.z, motion, direction, moving, actor->cNameVisual().c_str(), equipment, actor->GetfHealth());
             oxrmp::visual::update(actor->cNameVisual().c_str(), pos, motion, equipment);
             oxrmp::world_native::update(name().c_str(), actor->inventory());
+            oxrmp::inventory_native::update(*actor, name().c_str());
         }
         else
         {
@@ -117,6 +120,34 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
 }
 '''.replace(b"\n",dn)
     ds=ds.replace(old,methods+dn+old,1)
+    # Observe successful ownership events without consuming or changing the packet.
+    ae=actor_events.read_bytes()
+    an=b"\r\n" if b"\r\n" in ae else b"\n"
+    take=b"            inventory().Take(_GO, false, true);"
+    drop=b"        if (!Obj->getDestroy() && inventory().DropItem(GO, just_before_destroy, dont_create_shell))"+an+b"        {"
+    include=b'#include "Inventory.h"'
+    if any(ae.count(key)!=1 for key in (take,drop,include)):
+        raise SystemExit("Unexpected Actor_Events.cpp context")
+    ae=ae.replace(include,include+an+b'#include "oxrmp_native_bridge.hpp"',1)
+    ae=ae.replace(take,take+an+b'''            if (type == GE_OWNERSHIP_TAKE && Level().CurrentEntity() == this && oxrmp::native::native_inventory_enabled())
+            {
+                oxrmp::native::note_ownership(id);
+                Msg("OXRMP: observed local ownership take item=%u", unsigned(id));
+            }'''.replace(b"\n",an),1)
+    ae=ae.replace(drop,drop+an+b'''            if (type == GE_OWNERSHIP_REJECT && Level().CurrentEntity() == this && oxrmp::native::native_inventory_enabled())
+            {
+                if (just_before_destroy) oxrmp::native::retire_native_item(id);
+                else oxrmp::native::note_ownership(id);
+                Msg("OXRMP: observed local ownership reject item=%u destroy=%d", unsigned(id), int(just_before_destroy));
+            }'''.replace(b"\n",an),1)
+    go=game_object.read_bytes()
+    gn=b"\r\n" if b"\r\n" in go else b"\n"
+    include=b'#include "GameObject.h"'
+    destroy=b"void CGameObject::net_Destroy()"+gn+b"{"
+    if go.count(include)!=1 or go.count(destroy)!=1:
+        raise SystemExit("Unexpected GameObject.cpp context")
+    go=go.replace(include,include+gn+b'#include "oxrmp_native_bridge.hpp"',1)
+    go=go.replace(destroy,destroy+gn+b"    oxrmp::native::retire_native_item(ID());",1)
     cm=cmake.read_bytes()
     append=b"""
 # OXRMP experimental integration (local overlay)
@@ -135,6 +166,8 @@ target_link_libraries(xrGame PRIVATE oxrmp_net)
     cmake.write_bytes(cm+append)
     door_header.write_bytes(dh)
     door_source.write_bytes(ds)
+    actor_events.write_bytes(ae)
+    game_object.write_bytes(go)
     print("Local overlay applied; build with upstream CMake instructions.")
 if __name__=="__main__":
     main()

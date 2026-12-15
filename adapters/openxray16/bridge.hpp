@@ -28,5 +28,11 @@ std::optional<WorldObject> world_object(std::uint64_t);
 bool request_world(std::uint64_t,ObjectAction);
 bool observe_contents(std::uint64_t,const std::vector<SectionCount>&);
 std::optional<ContentsSnapshot> container_contents(std::uint64_t);
+bool native_inventory_enabled() noexcept;
+void note_ownership(std::uint16_t local) noexcept;
+void retire_native_item(std::uint16_t local) noexcept;
+std::vector<std::uint16_t> native_item_candidates();
+void observe_native_item(std::uint16_t local,std::uint64_t identity,std::uint64_t section,NativeLocation,std::uint16_t condition);
+std::optional<NativeItem> native_item(std::uint64_t token);
 void stop() noexcept;
 }
