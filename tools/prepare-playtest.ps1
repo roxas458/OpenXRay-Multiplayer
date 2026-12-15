@@ -8,7 +8,7 @@ foreach ($file in @('xrEngine.exe','xrGame.dll','utils/xrCompress.exe')) {
     if (!(Test-Path (Join-Path $bin $file))) { throw "Missing $file. Build the patched Release x64 solution first." }
 }
 $out = Join-Path $root 'playtest-local'
-$stage = Join-Path $out ('OXRMP-0.4.4-win64-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$stage = Join-Path $out ('OXRMP-0.4.5-win64-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 if (Test-Path $stage) { throw 'Output already exists; retry with a new timestamp.' }
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 # Stage only built engine files and pinned upstream patch resources. Never read or copy installed game assets.

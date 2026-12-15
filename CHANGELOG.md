@@ -2,6 +2,15 @@
 
 Development milestones are recorded here. They are source updates, not promises of playable releases.
 
+## 0.4.5-dev — Advanced Remote Player & Animation Synchronization
+
+- Wire protocol v4 adds bounded body yaw, locomotion and movement direction to pose packets; incompatible with v3.
+- Native adapter samples real actor movement state; proxy selects safe model-dependent directional, crouch, run, jump, fall and landing cycles.
+- Interpolate body yaw across the shortest arc, including the +/-180 degree boundary.
+- Add codec, interpolation and transport regression coverage.
+- Define future equipment and full actor lifecycle contracts; neither is implemented in-game.
+- Manual-only builds; source changes not compiled or tested.
+
 ## 0.4.4-dev — Connection Recovery & Multiplayer Stability
 
 - GitHub Actions is manual-only; no push-triggered builds.
