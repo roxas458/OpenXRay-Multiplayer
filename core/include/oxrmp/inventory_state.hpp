@@ -42,6 +42,19 @@ public:
     std::vector<ItemState> snapshots() const {
         std::vector<ItemState> out; for(const auto& e:items_) out.push_back(e.second); return out;
     }
+    // Recover only logical test items when a player leaves. A native item
+    // cannot enter this ledger; no campaign ownership event is dispatched.
+    std::vector<ItemState> release_player(std::uint64_t player) {
+        std::vector<ItemState> changed;
+        if(!player) return changed;
+        for(auto& entry:items_) {
+            auto& item=entry.second;
+            if(item.owner.kind!=OwnerKind::player || item.owner.id!=player ||
+                item.revision==std::numeric_limits<std::uint32_t>::max()) continue;
+            item.owner={OwnerKind::ground,0}; ++item.revision; changed.push_back(item);
+        }
+        return changed;
+    }
     // Caller supplies validated session, accessibility and recipient checks.
     bool transfer(std::uint64_t sender,const ItemTransfer& t,bool accessible) {
         if(!sender || !accessible || !valid_transfer(t)) return false;

@@ -10,9 +10,11 @@ param(
     [string]$WorldCatalog='',
     [switch]$DiscoverWorldObjects,
     [switch]$NativeInventory,
+    [switch]$ApplyWorldState,
     [ValidatePattern('^[a-zA-Z0-9_.-]{1,128}$')][string]$SpawnTestSection
 )
 $ErrorActionPreference='Stop'
+if ($ApplyWorldState -and ($Mode -ne 'client' -or !$WorldCatalog)) { throw 'World state application requires client mode, an explicit world catalog and a disposable save.' }
 if ($SpawnTestSection -and ($Mode -ne 'host' -or !$NativeInventory)) { throw 'Test item spawning requires host mode and -NativeInventory. Use a disposable save.' }
 $root=(Resolve-Path -LiteralPath $GameRoot).Path
 $exe=Join-Path $root 'bin/xrEngine.exe'
@@ -21,7 +23,7 @@ $ip=$null
 if (![Net.IPAddress]::TryParse($Address,[ref]$ip) -or $ip.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or $ip.ToString() -ne $Address) { throw 'Use a canonical private IPv4 address.' }
 $oct=$ip.GetAddressBytes()
 if (!($oct[0] -eq 127 -or $oct[0] -eq 10 -or ($oct[0] -eq 192 -and $oct[1] -eq 168) -or ($oct[0] -eq 172 -and $oct[1] -ge 16 -and $oct[1] -le 31))) { throw 'Private or loopback IPv4 only.' }
-$keys=@('OXRMP_MODE','OXRMP_GAME','OXRMP_ADDRESS','OXRMP_MANIFEST','OXRMP_MODEL_CATALOG','OXRMP_NATIVE_OBJECTS','OXRMP_NATIVE_MOVEMENT','OXRMP_WORLD_CATALOG','OXRMP_WORLD_DISCOVERY','OXRMP_NATIVE_INVENTORY','OXRMP_SPAWN_TEST_SECTION')
+$keys=@('OXRMP_MODE','OXRMP_GAME','OXRMP_ADDRESS','OXRMP_MANIFEST','OXRMP_MODEL_CATALOG','OXRMP_NATIVE_OBJECTS','OXRMP_NATIVE_MOVEMENT','OXRMP_WORLD_CATALOG','OXRMP_WORLD_DISCOVERY','OXRMP_NATIVE_INVENTORY','OXRMP_SPAWN_TEST_SECTION','OXRMP_APPLY_WORLD')
 $old=@{}
 foreach ($key in $keys) { $old[$key]=[Environment]::GetEnvironmentVariable($key,'Process') }
 try {
@@ -36,6 +38,7 @@ try {
     $env:OXRMP_WORLD_DISCOVERY=if ($DiscoverWorldObjects) {'1'} else {'0'}
     $env:OXRMP_NATIVE_INVENTORY=if ($NativeInventory) {'1'} else {'0'}
     $env:OXRMP_SPAWN_TEST_SECTION=$SpawnTestSection
+    $env:OXRMP_APPLY_WORLD=if ($ApplyWorldState) {'1'} else {'0'}
     Start-Process -FilePath $exe -WorkingDirectory $root -Wait
 } finally {
     foreach ($key in $keys) { [Environment]::SetEnvironmentVariable($key,$old[$key],'Process') }

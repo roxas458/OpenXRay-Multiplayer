@@ -15,6 +15,7 @@
 #include "Include/xrRender/KinematicsAnimated.h"
 #include "Include/xrRender/Kinematics.h"
 #include <map>
+#include <algorithm>
 #include <memory>
 #include <cmath>
 #include <cstdlib>
@@ -182,7 +183,8 @@ public:
                 static_cast<unsigned long long>(id_),static_cast<unsigned long long>(equipment_[0]),
                 static_cast<unsigned long long>(equipment_[1]),static_cast<unsigned long long>(equipment_[2]));
         }
-        const std::string desired=!known_model.empty()?known_model:(visual_?visual_->model():std::string(fallback));
+        const std::string desired=!known_model.empty()?known_model:(visual_?visual_->model():normalize_model(fallback));
+        if(desired.empty()) return false;
         bool updated=false;
         if(!visual_ || visual_->model()!=desired) {
             auto replacement=std::make_unique<Proxy>(desired.c_str());
@@ -241,19 +243,24 @@ inline void configure_catalog() {
     }
 }
 inline void update(const char* model,const Fvector& observer,Motion observer_motion,const Equipment& local_equipment) {
-    if(!model || !*model || !g_pGamePersistent || !g_pGamePersistent->SpatialSpace.m_root || !GEnv.Render) { clear(); return; }
+    if(!native::session_ready() || !g_pGameLevel || !model || !*model || !g_pGamePersistent || !g_pGamePersistent->SpatialSpace.m_root || !GEnv.Render) { clear(); return; }
     const auto epoch=native::connection_epoch();
     if(visual_epoch()!=epoch) { clear(); visual_epoch()=epoch; }
     configure_catalog();
     // Learn the current local actor mesh; never load a peer-supplied path.
-    catalog().add(model);
     const auto local_model=normalize_model(model);
+    if(local_model.empty() || !local_mesh_exists(local_model)) { clear(); return; }
+    catalog().add(local_model);
     if(local_equipment[0] && !local_model.empty() && local_mesh_exists(local_model) && (outfits().size()<64 || outfits().count(local_equipment[0])))
     {
         auto result=outfits().emplace(local_equipment[0],local_model);
         if(!result.second && result.first->second!=local_model) result.first->second.clear();
     }
-    const auto views=native::visible();
+    auto views=native::visible();
+    views.erase(std::remove_if(views.begin(),views.end(),[](const native::RemoteView& v){
+        Fvector pos; pos.set(v.position[0],v.position[1],v.position[2]);
+        return !std::isfinite(v.body_yaw) || !g_pGameLevel->ObjectSpace.GetBoundingVolume().contains(pos);
+    }),views.end());
     auto& items=actors().entries();
     for(auto it=items.begin();it!=items.end();) {
         bool seen=false; for(const auto& v:views) if(v.id==it->first) { seen=true; break; }
@@ -268,7 +275,7 @@ inline void update(const char* model,const Fvector& observer,Motion observer_mot
         }
         auto* entry=actors().ensure(v.id);
         if(!entry) continue;
-        if(!entry->actor->update(v,observer,observer_motion,resolved,model)) {
+        if(!entry->actor->update(v,observer,observer_motion,resolved,local_model.c_str())) {
             Msg("OXRMP: remote actor update failed id=%llu",static_cast<unsigned long long>(v.id));
             items.erase(v.id);
         }

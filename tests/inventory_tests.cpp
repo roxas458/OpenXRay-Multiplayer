@@ -27,5 +27,9 @@ int main() {
     if(!cm.apply(m.contents) || !cm.get(42)->sections.empty()) return 11;
     m.contents.sections={{20,1},{10,1}}; if(!encode(m).empty()) return 12;
     m.id=2; m.contents.sections.clear(); if(!encode(m).empty()) return 13;
+    ItemState held{2,20,{OwnerKind::player,8},1};
+    if(!ledger.add(held)) return 14;
+    auto released=ledger.release_player(8);
+    if(released.size()!=1 || released[0].owner.kind!=OwnerKind::ground || released[0].revision!=2 || !ledger.release_player(8).empty()) return 15;
     return 0;
 }

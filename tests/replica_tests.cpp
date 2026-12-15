@@ -38,5 +38,13 @@ int main() {
     auto expired=turn.sample(3,0.6); if(!expired || expired->action.sequence) return 21;
     action.action={2,Motion::landing}; if(!turn.apply(action,0.61)) return 22;
     if(!turn.apply({Kind::left,3},0.62) || turn.sample(3,0.62)) return 23;
+    Replicas opposite;
+    Message look{Kind::pose,4}; look.pose={1,{0,0,0},{0,0,900},0};
+    if(!opposite.apply({Kind::joined,4},1) || !opposite.apply({Kind::ready,4},1) || !opposite.apply(look,1)) return 24;
+    if(opposite.sample(4,0.9)) return 25;
+    look.pose.sequence=2; look.pose.look={0,0,-900};
+    if(!opposite.apply(look,1.1)) return 26;
+    auto half=opposite.sample(4,1.1+0.1/1.9);
+    if(!half || std::abs(std::abs(half->look[2])-1.f)>0.001f) return 27;
     return 0;
 }

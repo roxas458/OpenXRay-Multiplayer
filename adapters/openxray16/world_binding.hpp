@@ -28,7 +28,7 @@ struct Runtime {
     std::map<std::uint64_t,LocalState> states;
     std::set<std::uint64_t> discovered;
     Clock::time_point next{};
-    bool initialized=false,discover=false;
+    bool initialized=false,discover=false,apply_world=false;
     LocalState actor_inventory;
 };
 inline Runtime& runtime() { static Runtime value; return value; }
@@ -140,7 +140,7 @@ inline void probe_actor_inventory(const CInventory& inventory) {
     }
 }
 inline void update(const char* level,const CInventory& inventory) {
-    if(!level || !*level || !g_pGameLevel) { clear(); return; }
+    if(!native::session_ready() || !level || !*level || !g_pGameLevel) { clear(); return; }
     auto& r=runtime();
     const auto epoch=native::connection_epoch();
     if(!r.initialized || r.epoch!=epoch || r.level!=level) {
@@ -152,6 +152,8 @@ inline void update(const char* level,const CInventory& inventory) {
         }
         const char* discovery=std::getenv("OXRMP_WORLD_DISCOVERY");
         r.discover=discovery && std::string(discovery)=="1";
+        const char* apply=std::getenv("OXRMP_APPLY_WORLD");
+        r.apply_world=apply && std::string(apply)=="1";
     }
     if(r.catalog.empty() && !r.discover) return;
     const auto now=Clock::now();
@@ -201,7 +203,7 @@ inline void update(const char* level,const CInventory& inventory) {
             } else native::observe_world_object(id,open,locked);
         } else {
             auto state=native::world_object(id);
-            if(state && local.applied.needs(epoch,object->ID(),state->revision) && apply(object,binding,*state)) {
+            if(r.apply_world && state && local.applied.needs(epoch,object->ID(),state->revision) && apply(object,binding,*state)) {
                 local.applied.applied(epoch,object->ID(),state->revision);
                 Msg("OXRMP: native world revision applied id=%llu revision=%u",static_cast<unsigned long long>(id),static_cast<unsigned>(state->revision));
             }

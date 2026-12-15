@@ -26,7 +26,7 @@ public:
     ~NativeQueryBody() override { movement_.reset(); }
     void update_movement(const ActorBounds& b) {
         const char* enabled=std::getenv("OXRMP_NATIVE_MOVEMENT");
-        if(!enabled || enabled[0]!='1' || enabled[1]!='\0') return;
+        if(!enabled || enabled[0]!='1' || enabled[1]!='\0') { movement_.reset(); movement_height_=movement_radius_=0.f; return; }
         // Keep unverified native allocations inside the actual loaded level.
         Fvector pos; pos.set(b.feet[0],b.feet[1],b.feet[2]);
         if(!b.valid() || !g_pGameLevel || !g_pGameLevel->ObjectSpace.GetBoundingVolume().contains(pos)) {
@@ -58,7 +58,6 @@ public:
         update_movement(b);
         if(height_==b.height && radius_==b.radius && CForm) return;
         // A bounded chain of spheres approximates an upright capsule for queries.
-        xr_delete(CForm);
         auto* shape=xr_new<CCF_Shape>(this);
         for(unsigned i=0;i<4;++i) {
             Fsphere sphere;
@@ -66,7 +65,8 @@ public:
             sphere.R=b.radius;
             shape->add_sphere(sphere);
         }
-        shape->ComputeBounds(); SetCForm(shape);
+        shape->ComputeBounds();
+        xr_delete(CForm); SetCForm(shape);
         height_=b.height; radius_=b.radius;
     }
     bool probe(const ActorBounds& b) {

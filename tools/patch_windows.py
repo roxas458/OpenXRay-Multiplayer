@@ -9,7 +9,7 @@ PIN = "e973013044fd9afcfa4eb214a811988d14b71a0d"
 def main():
     if subprocess.check_output(["git","-C",str(ENGINE),"rev-parse","HEAD"],text=True).strip()!=PIN:
         raise SystemExit("Unexpected OpenXRay revision")
-    if 'oxrmp_visual_proxy.hpp' not in (ENGINE/"src/xrGame/Level.cpp").read_text(encoding="utf-8"):
+    if 'runtime_impl.hpp' not in (ENGINE/"src/xrGame/Level.cpp").read_text(encoding="utf-8"):
         raise SystemExit("Apply patch_openxray.py first")
     project=ENGINE/"src/xrGame/xrGame.vcxproj"
     text=project.read_text(encoding="utf-8-sig")

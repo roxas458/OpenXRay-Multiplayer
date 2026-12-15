@@ -44,7 +44,7 @@ std::vector<std::pair<std::uint64_t,Sample>> Replicas::visible(double now) const
 }
 std::optional<Sample> Replicas::sample(std::uint64_t id,double now) const {
     auto it=peers_.find(id);
-    if(it==peers_.end() || !std::isfinite(now) || !it->second.has || now-it->second.arrival>2.0) return std::nullopt;
+    if(it==peers_.end() || !std::isfinite(now) || !it->second.has || now<it->second.arrival || now-it->second.arrival>2.0) return std::nullopt;
     const auto& t=it->second;
     auto a=static_cast<float>(std::clamp((now-t.arrival)/t.duration,0.0,1.0));
     Sample s; float norm=0;
@@ -54,7 +54,11 @@ std::optional<Sample> Replicas::sample(std::uint64_t id,double now) const {
         norm+=s.look[i]*s.look[i];
     }
     if(norm>0.0001f) { for(auto& x:s.look) x/=std::sqrt(norm); }
-    else { for(unsigned i=0;i<3;++i) s.look[i]=t.to.look[i]/1000.f; }
+    else {
+        norm=0;
+        for(unsigned i=0;i<3;++i) { s.look[i]=t.to.look[i]/1000.f; norm+=s.look[i]*s.look[i]; }
+        for(auto& x:s.look) x/=std::sqrt(norm);
+    }
     const double yaw=t.to.body_yaw*pi/18000.0;
     const double delta=std::remainder(yaw-t.from.body_yaw,2*pi);
     s.body_yaw=static_cast<float>(std::remainder(t.from.body_yaw+delta*a,2*pi));

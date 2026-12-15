@@ -69,7 +69,7 @@ struct Endpoint::Impl {
     std::uint32_t local_transfer=0;
     Clock::time_point last_transfer{};
     Clock::time_point started;
-    static bool near(const Pose& a,const std::array<std::int32_t,3>& b) {
+    static bool within_interaction_radius(const Pose& a,const std::array<std::int32_t,3>& b) {
         double d2=0; for(unsigned k=0;k<3;++k) { double d=double(a.position[k])-b[k]; d2+=d*d; }
         return valid_pose(a) && a.health && d2<=90000.0;
     }
@@ -79,26 +79,36 @@ struct Endpoint::Impl {
         auto accessible_container=[&](std::uint64_t id) {
             auto pos=container_positions.find(id); auto state=world.snapshot(id);
             return pos!=container_positions.end() && state && state->state.kind==ObjectKind::container
-                && state->state.open && !state->state.locked && near(pose,pos->second);
+                && state->state.open && !state->state.locked && within_interaction_radius(pose,pos->second);
         };
         bool access=false;
         if(item->owner.kind==OwnerKind::ground) {
-            auto pos=item_positions.find(t.item); access=pos!=item_positions.end() && near(pose,pos->second);
+            auto pos=item_positions.find(t.item); access=pos!=item_positions.end() && within_interaction_radius(pose,pos->second);
         } else if(item->owner.kind==OwnerKind::container) access=accessible_container(item->owner.id);
         else if(item->owner.id==sender) {
             if(t.destination.kind==OwnerKind::ground) access=true;
             else if(t.destination.kind==OwnerKind::container) access=accessible_container(t.destination.id);
-            else if(t.destination.id==self) access=sent_ready && Clock::now()-last_publish<=std::chrono::seconds(2) && near(local_pose,pose.position);
+            else if(t.destination.id==self) access=sent_ready && Clock::now()-last_publish<=std::chrono::seconds(2) && within_interaction_radius(local_pose,pose.position);
             else for(const auto& e:members) if(e.second.id==t.destination.id && e.second.ready &&
-                Clock::now()-e.second.last<=std::chrono::seconds(2) && near(e.second.pose,pose.position)) access=true;
+                Clock::now()-e.second.last<=std::chrono::seconds(2) && within_interaction_radius(e.second.pose,pose.position)) access=true;
         }
         if(!inventory.transfer(sender,t,access)) return false;
         if(t.destination.kind==OwnerKind::ground) item_positions[t.item]=pose.position;
         Message state{Kind::item_snapshot,1}; state.item=*inventory.get(t.item); broadcast(state); return true;
     }
+    void release_items(const Member& member) {
+        // A logical pickup/transfer requires a recent valid pose. If none was
+        // ever accepted, do not invent a drop position.
+        if(!member.sequence || !valid_pose(member.pose)) return;
+        for(const auto& item:inventory.release_player(member.id)) {
+            item_positions[item.item]=member.pose.position;
+            Message state{Kind::item_snapshot,1}; state.item=item; broadcast(state);
+        }
+    }
     void broadcast(const Message& m, ENetPeer* except=nullptr) {
+        const bool membership=m.kind==Kind::joined || m.kind==Kind::ready || m.kind==Kind::left;
         for(auto& entry:members)
-            if(entry.first!=except && entry.second.id) send(entry.first,m);
+            if(entry.first!=except && entry.second.id && (membership || entry.second.ready)) send(entry.first,m);
     }
 };
 Endpoint::Endpoint():p_(std::make_unique<Impl>()) {}
@@ -245,7 +255,8 @@ std::vector<Message> Endpoint::poll() {
     auto reject=[&](ENetPeer* peer) {
         auto it=p_->members.find(peer);
         if(it!=p_->members.end() && it->second.id) {
-            auto id=it->second.id; p_->session->leave(id); p_->members.erase(it);
+            auto member=it->second; auto id=member.id; p_->session->leave(id); p_->members.erase(it);
+            p_->release_items(member);
             Message m{Kind::left,id}; p_->broadcast(m); out.push_back(m);
         } else if(it!=p_->members.end()) p_->members.erase(it);
         send(peer,{Kind::reject,1}); enet_peer_disconnect_later(peer,0);
@@ -261,8 +272,8 @@ std::vector<Message> Endpoint::poll() {
             if(!p_->server) { close(); return out; }
             auto it=p_->members.find(e.peer);
             if(it!=p_->members.end()) {
-                auto id=it->second.id; p_->members.erase(it);
-                if(id) { p_->session->leave(id); Message m{Kind::left,id}; p_->broadcast(m); out.push_back(m); }
+                auto member=it->second; auto id=member.id; p_->members.erase(it);
+                if(id) { p_->release_items(member); p_->session->leave(id); Message m{Kind::left,id}; p_->broadcast(m); out.push_back(m); }
             }
         } else if(e.type==ENET_EVENT_TYPE_RECEIVE) {
             auto m=e.channelID==0?decode(e.packet->data,e.packet->dataLength):std::nullopt;
@@ -287,7 +298,7 @@ std::vector<Message> Endpoint::poll() {
                 if(m->kind!=Kind::hello || p_->next==0 || p_->session->join(p_->next,m->profile)!=Admission::accepted) {
                     reject(e.peer); continue;
                 }
-                member.id=p_->next++;
+                member.id=p_->next++; member.since=Clock::now();
                 if(!send(e.peer,{Kind::welcome,member.id})) { reject(e.peer); continue; }
                 send(e.peer,{Kind::joined,p_->self});
                 if(p_->sent_ready) send(e.peer,{Kind::ready,p_->self});
@@ -298,6 +309,15 @@ std::vector<Message> Endpoint::poll() {
                 Message joined{Kind::joined,member.id}; p_->broadcast(joined,e.peer); out.push_back(joined);
             } else if(m->kind==Kind::ready && m->id==member.id && !member.ready) {
                 member.ready=true; p_->broadcast(*m); out.push_back(*m);
+                const auto now=Clock::now();
+                if(p_->sent_ready && p_->local_sequence && now-p_->last_publish<=std::chrono::seconds(2)) {
+                    Message state{Kind::pose,1}; state.pose=p_->local_pose; send(e.peer,state);
+                }
+                for(const auto& other:p_->members) {
+                    if(other.first!=e.peer && other.second.ready && other.second.sequence && now-other.second.last<=std::chrono::seconds(2)) {
+                        Message state{Kind::pose,other.second.id}; state.pose=other.second.pose; send(e.peer,state);
+                    }
+                }
                 for(const auto& snapshot:p_->world.snapshots()) {
                     Message state{Kind::world_snapshot,1}; state.world=snapshot; send(e.peer,state);
                 }
@@ -355,7 +375,7 @@ std::vector<Message> Endpoint::poll() {
     if(p_->server) {
         std::vector<ENetPeer*> expired;
         for(auto& entry:p_->members)
-            if(!entry.second.id && Clock::now()-entry.second.since>std::chrono::seconds(5)) expired.push_back(entry.first);
+            if(!entry.second.ready && Clock::now()-entry.second.since>std::chrono::seconds(5)) expired.push_back(entry.first);
         for(auto* peer:expired) reject(peer);
     } else if(!p_->self && Clock::now()-p_->started>std::chrono::seconds(5)) { close(); return out; }
     enet_host_flush(p_->host);

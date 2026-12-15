@@ -4,6 +4,7 @@
 #include "oxrmp/retry.hpp"
 #include "oxrmp/appearance.hpp"
 #include <deque>
+#include <algorithm>
 #include <set>
 #include <cstdlib>
 #include <cstring>
@@ -70,7 +71,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             enabled=true;
             char message[256];
-            std::snprintf(message,sizeof message,"OXRMP: 0.5.8-dev mode=%s level=%s protocol=11",mode,map.c_str());
+            std::snprintf(message,sizeof message,"OXRMP: 0.6.0-dev mode=%s level=%s protocol=11",mode,map.c_str());
             log(message);
         }
         if(!enabled) return;
@@ -85,15 +86,17 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             log("OXRMP: level-scoped local transport started");
         }
         const double t=time_now();
-        for(const auto& m:endpoint->poll()) {
+        const auto messages=endpoint->poll();
+        if(std::any_of(messages.begin(),messages.end(),[](const Message& m){return m.kind==Kind::reject;})) {
+            log("OXRMP: session rejected; retries stopped until level reload");
+            clear_connection(); retry.reject(); return;
+        }
+        if(!endpoint->active()) { log("OXRMP: session closed"); retry_later(log,now); return; }
+        for(const auto& m:messages) {
             if(m.kind==Kind::welcome) {
                 if(!endpoint->ready()) { log("OXRMP: ready failed"); retry_later(log,now); return; }
                 retry.connected();
                 log("OXRMP: session admitted");
-            }
-            else if(m.kind==Kind::reject) {
-                log("OXRMP: session rejected; retries stopped until level reload");
-                clear_connection(); retry.reject(); return;
             }
             else if(m.kind==Kind::contents_snapshot) {
                 char message[192];
@@ -167,7 +170,8 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
     } catch(...) { clear_connection(); retry.reject(); log("OXRMP: bridge stopped after error; reload level to retry"); }
 }
 std::uint64_t connection_epoch() noexcept { return epoch; }
-bool is_host() noexcept { return hosting && endpoint && endpoint->active(); }
+bool session_ready() noexcept { return endpoint && endpoint->active() && endpoint->id()!=0; }
+bool is_host() noexcept { return hosting && session_ready(); }
 bool register_world_object(std::uint64_t id,ObjectKind kind,const std::array<std::int32_t,3>& position,bool open,bool locked,bool requestable) {
     return hosting && endpoint && endpoint->register_world_object(id,kind,position,open,locked,requestable);
 }

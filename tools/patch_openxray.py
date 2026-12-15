@@ -21,61 +21,13 @@ def main():
     data=level.read_bytes()
     nl=b"\r\n" if b"\r\n" in data else b"\n"
     edits=[
-        (b'#include "Actor.h"',b'#include "Actor.h"'+nl+b'#include "Inventory.h"'+nl+b'#include "oxrmp_visual_proxy.hpp"'+nl+b'#include "world_binding.hpp"'+nl+b'#include "native_inventory.hpp"'),
-        (b'#include "pch_script.h"',b'#include "pch_script.h"'+nl+b'#include "oxrmp_native_bridge.hpp"'+nl+b'#include "xrEngine/CameraBase.h"'),
+        (b'#include "Actor.h"',b'#include "Actor.h"'+nl+b'#include "runtime_impl.hpp"'),
+        (b'#include "pch_script.h"',b'#include "pch_script.h"'+nl+b'#include "runtime_api.hpp"'),
         (b"inherited::OnFrame();",b"inherited::OnFrame();"+nl+b'''    if (!GEnv.isDedicatedServer && bReady && GameID() == eGameIDSingle)
-    {
-        auto* actor = smart_cast<CActor*>(CurrentEntity());
-        if (actor && actor->cam_Active())
-        {
-            const auto pos = actor->Position();
-            const auto dir = actor->cam_Active()->Direction();
-            const float p[] = {pos.x, pos.y, pos.z};
-            const float d[] = {dir.x, dir.y, dir.z};
-            const auto body = actor->XFORM().k;
-            const auto state = actor->MovingState();
-            const bool moving = (state & mcAnyMove) != 0;
-            auto motion = oxrmp::Motion::idle;
-            if (state & mcClimb) motion = oxrmp::Motion::climb;
-            else if (state & (mcLanding | mcLanding2)) motion = oxrmp::Motion::landing;
-            else if (state & mcFall) motion = oxrmp::Motion::fall;
-            else if (state & mcJump) motion = oxrmp::Motion::jump;
-            else if (state & mcCrouch) motion = moving ? oxrmp::Motion::crouch_walk : oxrmp::Motion::crouch_idle;
-            else if (moving) {
-                if (state & mcSprint) motion = oxrmp::Motion::sprint;
-                else motion = isActorAccelerated(state, actor->IsZoomAimingMode()) ? oxrmp::Motion::run : oxrmp::Motion::walk;
-            }
-            auto direction = oxrmp::Direction::forward;
-            if (state & mcBack) direction = oxrmp::Direction::backward;
-            else if (!(state & mcFwd) && (state & mcLStrafe)) direction = oxrmp::Direction::left;
-            else if (!(state & mcFwd) && (state & mcRStrafe)) direction = oxrmp::Direction::right;
-            oxrmp::Equipment equipment{};
-            const u16 slots[] = {OUTFIT_SLOT, HELMET_SLOT, BACKPACK_SLOT};
-            for (unsigned index = 0; index < equipment.size(); ++index) {
-                if (auto* item = actor->inventory().ItemFromSlot(slots[index])) {
-                    const char* section = item->object().cNameSect().c_str();
-                    if (section) equipment[index] = oxrmp::section_id(section);
-                }
-            }
-            oxrmp::native::tick([](const char* s) { Msg("%s", s); }, name().c_str(), p, d, body.x, body.z, motion, direction, moving, actor->cNameVisual().c_str(), equipment, actor->GetfHealth());
-            oxrmp::visual::update(actor->cNameVisual().c_str(), pos, motion, equipment);
-            oxrmp::world_native::update(name().c_str(), actor->inventory());
-            oxrmp::inventory_native::update(*actor, name().c_str());
-        }
-        else
-        {
-            oxrmp::world_native::clear();
-            oxrmp::visual::clear();
-            oxrmp::native::stop();
-        }
-    }
+        oxrmp::runtime::frame(smart_cast<CActor*>(CurrentEntity()), name().c_str());
     else
-    {
-        oxrmp::world_native::clear();
-        oxrmp::visual::clear();
-        oxrmp::native::stop();
-    }'''.replace(b"\n",nl)),
-        (b"CLevel::~CLevel()"+nl+b"{",b"CLevel::~CLevel()"+nl+b"{"+nl+b"    oxrmp::world_native::clear();"+nl+b"    oxrmp::visual::clear();"+nl+b"    oxrmp::native::stop();"),
+        oxrmp::runtime::shutdown();'''.replace(b"\n",nl)),
+        (b"CLevel::~CLevel()"+nl+b"{",b"CLevel::~CLevel()"+nl+b"{"+nl+b"    oxrmp::runtime::shutdown();"),
     ]
     for old,new in edits:
         if data.count(old)!=1: raise SystemExit("Unexpected Level.cpp context")
@@ -85,8 +37,8 @@ def main():
     old=b"void CLevel::net_Stop()"+nn+b"{"
     if net.count(old)!=1 or net.count(b'#include "pch_script.h"')!=1:
         raise SystemExit("Unexpected Level_network.cpp context")
-    net=net.replace(b'#include "pch_script.h"',b'#include "pch_script.h"'+nn+b'#include "oxrmp_visual_proxy.hpp"'+nn+b'#include "world_binding.hpp"',1)
-    net=net.replace(old,old+nn+b"    oxrmp::world_native::clear();"+nn+b"    oxrmp::visual::clear();"+nn+b"    oxrmp::native::stop();",1)
+    net=net.replace(b'#include "pch_script.h"',b'#include "pch_script.h"'+nn+b'#include "runtime_api.hpp"',1)
+    net=net.replace(old,old+nn+b"    oxrmp::runtime::shutdown();",1)
     # Add a narrowly scoped animation endpoint API to the pinned engine class.
     dh=door_header.read_bytes()
     hn=b"\r\n" if b"\r\n" in dh else b"\n"

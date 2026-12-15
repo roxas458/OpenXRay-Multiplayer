@@ -22,6 +22,7 @@ std::vector<RemoteView> visible();
 std::uint64_t connection_epoch() noexcept;
 // Called only from the game owner thread by the trusted local level catalog.
 bool is_host() noexcept;
+bool session_ready() noexcept;
 bool register_world_object(std::uint64_t,ObjectKind,const std::array<std::int32_t,3>&,bool open=false,bool locked=false,bool requestable=true);
 bool observe_world_object(std::uint64_t,bool open,bool locked);
 std::optional<WorldObject> world_object(std::uint64_t);

@@ -127,9 +127,9 @@ inline void update(CActor& actor,const char* level) {
                 && std::string_view(obj->cNameSect().c_str())==section) candidates.insert(obj->ID());
         }
     }
-    for(auto id:native::native_item_candidates()) candidates.insert(id);
     const auto& inventory=actor.inventory();
     if(inventory.m_all.size()>1024) return;
+    for(auto id:native::native_item_candidates()) candidates.insert(id);
     for(const auto* item:inventory.m_all) {
         if(!item) continue;
         const auto id=item->object().ID();

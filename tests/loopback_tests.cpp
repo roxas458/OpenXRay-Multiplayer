@@ -26,7 +26,7 @@ int main() {
     auto ignore=[](int,const Message&){};
     if(!until([&]{return a.id() && b.id();},ignore) || a.id()==b.id()) return 2;
     const auto aid=a.id();
-    if(!a.ready()) return 3;
+    if(!a.ready() || !b.ready()) return 3;
     bool seen=false;
     if(!until([&]{return seen;},[&](int side,const Message& m){if(side==2 && m.kind==Kind::ready && m.id==aid) seen=true;})) return 4;
     Pose pose{1,{100,-200,300},{0,0,1000},1,4500,Motion::run,Direction::right};
@@ -75,11 +75,17 @@ int main() {
     native.revision=2; native.location=NativeLocation::ground; native.condition=800; native.position={100,-200,300};
     if(!server.observe_native_item(native)) return 36;
     if(!until([&]{auto s=b.native_item(1);return s && s->revision==2 && s->location==NativeLocation::ground;},ignore)) return 37;
+    // Refresh poses before checking late join and ownership recovery.
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    pose.sequence=2; if(!a.publish(pose) || !server.publish(pose)) return 39;
+    if(!until([&]{return true;},ignore)) return 40;
     Endpoint late;
     if(!late.connect(port,p,address)) return 25;
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
-    while(std::chrono::steady_clock::now()<deadline && (!late.world_object(42) || !late.item_state(77) || !late.container_contents(43) || !late.native_item(1))) {
-        server.poll(); a.poll(); b.poll(); late.poll();
+    bool late_pose=false;
+    while(std::chrono::steady_clock::now()<deadline && (!late.world_object(42) || !late.item_state(77) || !late.container_contents(43) || !late.native_item(1) || !late_pose)) {
+        server.poll(); a.poll(); b.poll();
+        for(const auto& m:late.poll()) if(m.kind==Kind::pose && m.id==1 && m.pose.sequence==2) late_pose=true;
         if(late.id()) late.ready();
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
@@ -89,5 +95,8 @@ int main() {
     if(!late_item || late_item->revision!=2 || late_item->owner.id!=renewed || !late_contents || late_contents->revision!=2) return 33;
     auto native_late=late.native_item(1);
     if(!native_late || native_late->revision!=2 || native_late->condition!=800 || native_late->position!=native.position) return 38;
+    if(!late_pose) return 41;
+    a.close();
+    if(!until([&]{auto item=b.item_state(77); return item && item->owner.kind==OwnerKind::ground && item->revision==3;},ignore)) return 42;
     return 0;
 }

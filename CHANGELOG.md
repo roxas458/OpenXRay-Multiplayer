@@ -2,6 +2,18 @@
 
 Development milestones are recorded here. They are source updates, not promises of playable releases.
 
+## 0.6.0-dev — Unified Native Runtime & Integration Audit
+
+- Consolidate frame and teardown entry points into a single Level.cpp implementation with a narrow API in Level_network.cpp.
+- Skip native presentation/world scans before admission; clear the session when the local actor ID changes.
+- Fix rejection/closed-connection ordering, filter unready peer state traffic, expire unready members, send recent poses on ready.
+- Return logical test items to the last accepted player position on departure; never alter native inventory.
+- Validate loaded level bounds and locally installed model names before remote visual creation; replace native shape only after construction.
+- Make native world state application separately opt-in with -ApplyWorldState; keep observation/diagnostics available.
+- Fix loopback readiness assumptions and add regression cases for interpolation, late join and item recovery.
+- Check 14 exact pinned upstream edit anchors, update MSBuild overlay marker, avoid legacy Windows near macro, latch native frame errors until teardown.
+- Wire v11 retained. No build or runtime test performed. Native remote actor registration and solver integration remain pending.
+
 ## 0.5.8-dev — Native Item Spawn & Identity Foundation
 
 - Protocol v11 adds ground coordinates to native item snapshots; held and unavailable records have zero coordinates.
