@@ -72,7 +72,7 @@ int main() {
     NativeItem native{1,123,20,1,NativeLocation::host_inventory,900};
     if(!server.observe_native_item(native) || server.observe_native_item(native) || a.observe_native_item(native)) return 34;
     if(!until([&]{return a.native_item(1).has_value() && b.native_item(1).has_value();},ignore)) return 35;
-    native.revision=2; native.location=NativeLocation::ground; native.condition=800;
+    native.revision=2; native.location=NativeLocation::ground; native.condition=800; native.position={100,-200,300};
     if(!server.observe_native_item(native)) return 36;
     if(!until([&]{auto s=b.native_item(1);return s && s->revision==2 && s->location==NativeLocation::ground;},ignore)) return 37;
     Endpoint late;
@@ -88,6 +88,6 @@ int main() {
     auto late_item=late.item_state(77); auto late_contents=late.container_contents(43);
     if(!late_item || late_item->revision!=2 || late_item->owner.id!=renewed || !late_contents || late_contents->revision!=2) return 33;
     auto native_late=late.native_item(1);
-    if(!native_late || native_late->revision!=2 || native_late->condition!=800) return 38;
+    if(!native_late || native_late->revision!=2 || native_late->condition!=800 || native_late->position!=native.position) return 38;
     return 0;
 }

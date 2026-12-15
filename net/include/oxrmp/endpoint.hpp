@@ -29,6 +29,7 @@ public:
     std::optional<WorldObject> world_object(std::uint64_t) const;
     bool observe_native_item(const NativeItem&);
     std::optional<NativeItem> native_item(std::uint64_t) const;
+    std::vector<NativeItem> native_item_snapshots() const;
     void close();
     std::uint64_t id() const;
     bool active() const;

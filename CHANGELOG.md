@@ -2,6 +2,15 @@
 
 Development milestones are recorded here. They are source updates, not promises of playable releases.
 
+## 0.5.8-dev — Native Item Spawn & Identity Foundation
+
+- Protocol v11 adds ground coordinates to native item snapshots; held and unavailable records have zero coordinates.
+- Terminal retirement records prevent resurrection of obsolete tokens; unique identity matching rejects ambiguous local or host records.
+- Experimental explicit host-only test spawn through CLevel::spawn_item and the engine spawn packet. One request per process; no network-triggered spawning.
+- Native clients compare loaded item identity and condition without modifying inventory.
+- Actual remote native ownership transfers, client spawning and applying condition remain pending.
+- Extend codec, matching and late-join regression tests; no builds or tests executed.
+
 ## 0.5.7-dev — Native Inventory Ownership Observation & Item Replication
 
 - Protocol v10 adds distinct host-only native item records (token, identity, section, revision, location and condition).

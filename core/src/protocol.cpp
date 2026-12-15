@@ -79,6 +79,7 @@ Bytes encode(const Message& m) {
             if(m.id!=1 || !valid_native_item(m.native)) return {};
             put(b,m.native.token,8); put(b,m.native.identity,8); put(b,m.native.section,8);
             put(b,m.native.revision,4); b.push_back(static_cast<std::uint8_t>(m.native.location)); put(b,m.native.condition,2);
+            for(auto x:m.native.position) put(b,static_cast<std::uint32_t>(x+100000000),4);
         }
     }
     return b;
@@ -107,7 +108,7 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
     } else {
         if(m.kind==Kind::contents_snapshot) {
             if(n<25 || (n-25)%10 || (n-25)/10>24) return std::nullopt;
-        } else if(n!=(m.kind==Kind::pose?73u:m.kind==Kind::action?17u:m.kind==Kind::interact?29u:m.kind==Kind::world_snapshot?26u:m.kind==Kind::item_transfer?37u:m.kind==Kind::item_snapshot?41u:m.kind==Kind::native_item?43u:12u)) return std::nullopt;
+        } else if(n!=(m.kind==Kind::pose?73u:m.kind==Kind::action?17u:m.kind==Kind::interact?29u:m.kind==Kind::world_snapshot?26u:m.kind==Kind::item_transfer?37u:m.kind==Kind::item_snapshot?41u:m.kind==Kind::native_item?55u:12u)) return std::nullopt;
         m.id=get(8);
         if(!m.id) return std::nullopt;
         if(m.kind==Kind::pose) {
@@ -155,6 +156,7 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
             m.native.token=get(8); m.native.identity=get(8); m.native.section=get(8);
             m.native.revision=static_cast<std::uint32_t>(get(4));
             m.native.location=static_cast<NativeLocation>(get(1)); m.native.condition=static_cast<std::uint16_t>(get(2));
+            for(auto& x:m.native.position) { auto v=get(4); if(v>200000000) return std::nullopt; x=static_cast<std::int32_t>(v)-100000000; }
             if(m.id!=1 || !valid_native_item(m.native)) return std::nullopt;
         }
     }

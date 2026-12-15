@@ -70,7 +70,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             enabled=true;
             char message[256];
-            std::snprintf(message,sizeof message,"OXRMP: 0.5.7-dev mode=%s level=%s protocol=10",mode,map.c_str());
+            std::snprintf(message,sizeof message,"OXRMP: 0.5.8-dev mode=%s level=%s protocol=11",mode,map.c_str());
             log(message);
         }
         if(!enabled) return;
@@ -211,12 +211,13 @@ std::vector<std::uint16_t> native_item_candidates() {
     result.insert(result.end(),ownership_candidates.begin(),ownership_candidates.end());
     ownership_candidates.clear(); return result;
 }
-void observe_native_item(std::uint16_t local,std::uint64_t identity,std::uint64_t section,NativeLocation location,std::uint16_t condition) {
+void observe_native_item(std::uint16_t local,std::uint64_t identity,std::uint64_t section,NativeLocation location,std::uint16_t condition,const std::array<std::int32_t,3>& position) {
     if(!native_inventory_enabled() || !hosting) return;
     if(auto old=native_registry.current(local))
         if(old->identity!=identity || old->section!=section) retire_native_item(local);
-    if(auto item=native_registry.observe(local,identity,section,location,condition)) endpoint->observe_native_item(*item);
+    if(auto item=native_registry.observe(local,identity,section,location,condition,position)) endpoint->observe_native_item(*item);
 }
+std::vector<NativeItem> native_item_snapshots() { return endpoint?endpoint->native_item_snapshots():std::vector<NativeItem>{}; }
 std::optional<NativeItem> native_item(std::uint64_t token) { return endpoint?endpoint->native_item(token):std::nullopt; }
 std::vector<RemoteView> visible() {
     std::vector<RemoteView> result;

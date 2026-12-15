@@ -237,6 +237,7 @@ bool Endpoint::observe_native_item(const NativeItem& item) {
     Message m{Kind::native_item,1}; m.native=item; p_->broadcast(m); return true;
 }
 std::optional<NativeItem> Endpoint::native_item(std::uint64_t id) const { return p_->native_items.get(id); }
+std::vector<NativeItem> Endpoint::native_item_snapshots() const { return p_->native_items.snapshots(); }
 std::vector<Message> Endpoint::poll() {
     std::vector<Message> out;
     if(!active()) return out;

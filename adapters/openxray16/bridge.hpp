@@ -32,7 +32,8 @@ bool native_inventory_enabled() noexcept;
 void note_ownership(std::uint16_t local) noexcept;
 void retire_native_item(std::uint16_t local) noexcept;
 std::vector<std::uint16_t> native_item_candidates();
-void observe_native_item(std::uint16_t local,std::uint64_t identity,std::uint64_t section,NativeLocation,std::uint16_t condition);
+void observe_native_item(std::uint16_t local,std::uint64_t identity,std::uint64_t section,NativeLocation,std::uint16_t condition,const std::array<std::int32_t,3>& position);
+std::vector<NativeItem> native_item_snapshots();
 std::optional<NativeItem> native_item(std::uint64_t token);
 void stop() noexcept;
 }
