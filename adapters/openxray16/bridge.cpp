@@ -20,7 +20,8 @@ Retry retry;
 bool configured=false, enabled=false, hosting=false;
 std::string address;
 Profile profile{Game::custom,"","",wire_version};
-std::uint32_t sequence=0, action_sequence=0;
+std::uint32_t sequence=0, action_sequence=0, interaction_sequence=0;
+std::uint64_t epoch=0;
 Motion previous_motion=Motion::idle;
 bool motion_initialized=false;
 struct PendingAction { Motion motion; Clock::time_point at; };
@@ -29,7 +30,8 @@ Pose last{};
 Clock::time_point last_send{}, last_log{};
 double time_now() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
 void clear_connection() noexcept {
-    endpoint.reset(); replicas.clear(); sequence=0; action_sequence=0; pending.clear(); motion_initialized=false; previous_motion=Motion::idle; last={}; last_send={}; last_log={};
+    if(endpoint) ++epoch;
+    endpoint.reset(); replicas.clear(); sequence=0; action_sequence=0; interaction_sequence=0; pending.clear(); motion_initialized=false; previous_motion=Motion::idle; last={}; last_send={}; last_log={};
 }
 void retry_later(Logger log,Clock::time_point now) {
     clear_connection();
@@ -64,13 +66,13 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             enabled=true;
             char message[256];
-            std::snprintf(message,sizeof message,"OXRMP: 0.5.3-dev mode=%s level=%s protocol=7",mode,map.c_str());
+            std::snprintf(message,sizeof message,"OXRMP: 0.5.4-dev mode=%s level=%s protocol=8",mode,map.c_str());
             log(message);
         }
         if(!enabled) return;
         if(!endpoint) {
             if(!retry.due(now)) return;
-            endpoint=std::make_unique<Endpoint>();
+            endpoint=std::make_unique<Endpoint>(); ++epoch;
             const bool ok=hosting?endpoint->listen(29860,profile,address.c_str()):endpoint->connect(29860,profile,address.c_str());
             if(!ok || (hosting && !endpoint->ready())) {
                 log("OXRMP: transport initialization failed"); retry_later(log,now); return;
@@ -88,6 +90,13 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             else if(m.kind==Kind::reject) {
                 log("OXRMP: session rejected; retries stopped until level reload");
                 clear_connection(); retry.reject(); return;
+            }
+            else if(m.kind==Kind::world_snapshot) {
+                char message[192];
+                std::snprintf(message,sizeof message,"OXRMP: world snapshot id=%llu revision=%u kind=%u open=%d locked=%d",
+                    static_cast<unsigned long long>(m.world.object),static_cast<unsigned>(m.world.state.revision),
+                    static_cast<unsigned>(m.world.state.kind),int(m.world.state.open),int(m.world.state.locked));
+                log(message);
             }
             else if(m.id!=endpoint->id()) {
                 if(m.kind==Kind::joined) log("OXRMP: participant joined");
@@ -135,6 +144,19 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
         pose.health=static_cast<std::uint16_t>(std::lround((health<0.f?0.f:health>1.f?1.f:health)*1000.f));
         if(endpoint->publish(pose)) { last=pose; sequence=pose.sequence; last_send=now; }
     } catch(...) { clear_connection(); retry.reject(); log("OXRMP: bridge stopped after error; reload level to retry"); }
+}
+std::uint64_t connection_epoch() noexcept { return epoch; }
+bool register_world_object(std::uint64_t id,ObjectKind kind,const std::array<std::int32_t,3>& position,bool open,bool locked) {
+    return hosting && endpoint && endpoint->register_world_object(id,kind,position,open,locked);
+}
+std::optional<WorldObject> world_object(std::uint64_t id) {
+    return endpoint?endpoint->world_object(id):std::nullopt;
+}
+bool request_world(std::uint64_t id,ObjectAction action) {
+    if(!endpoint || interaction_sequence==0xffffffffu) return false;
+    auto state=endpoint->world_object(id);
+    if(!state || !endpoint->interact({interaction_sequence+1,id,state->revision,action})) return false;
+    ++interaction_sequence; return true;
 }
 std::vector<RemoteView> visible() {
     std::vector<RemoteView> result;

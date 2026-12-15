@@ -34,5 +34,15 @@ int main() {
     for(std::size_t i=0;i<b.size();++i) if(decode(b.data(),i)) return 18;
     b.back()=static_cast<std::uint8_t>(Motion::run); if(decode(b.data(),b.size())) return 19;
     action.action.sequence=0; if(!encode(action).empty()) return 20;
+    Message request{Kind::interact,2}; request.interaction={7,42,1,ObjectAction::open};
+    b=encode(request); m=decode(b.data(),b.size());
+    if(b.size()!=29 || !m || m->interaction.object!=42 || m->interaction.sequence!=7) return 23;
+    for(std::size_t n=0;n<b.size();++n) if(decode(b.data(),n)) return 24;
+    b.back()=255; if(decode(b.data(),b.size())) return 25;
+    Message state{Kind::world_snapshot,1}; state.world={42,{ObjectKind::container,true,false,2}};
+    b=encode(state); m=decode(b.data(),b.size());
+    if(b.size()!=26 || !m || !m->world.state.open || m->world.state.revision!=2) return 26;
+    b.back()=4; if(decode(b.data(),b.size())) return 27;
+    state.id=2; if(!encode(state).empty()) return 28;
     return 0;
 }

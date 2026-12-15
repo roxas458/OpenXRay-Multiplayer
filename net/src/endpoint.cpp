@@ -1,4 +1,5 @@
 #include "oxrmp/endpoint.hpp"
+#include "oxrmp/world_runtime.hpp"
 #include <enet/enet.h>
 #include <chrono>
 #include <unordered_map>
@@ -45,7 +46,7 @@ bool local_ipv4(const char* address) {
         || (parts[0]==172 && parts[1]>=16 && parts[1]<=31);
 }
 struct Endpoint::Impl {
-    struct Member { std::uint64_t id=0; bool ready=false; Clock::time_point since=Clock::now(); std::uint32_t sequence=0; Clock::time_point last{}; std::uint32_t action_sequence=0; Clock::time_point action_window{}; unsigned action_count=0; };
+    struct Member { std::uint64_t id=0; bool ready=false; Clock::time_point since=Clock::now(); std::uint32_t sequence=0; Clock::time_point last{}; std::uint32_t action_sequence=0; Clock::time_point action_window{}; unsigned action_count=0; Pose pose{}; std::uint32_t interaction_sequence=0; Clock::time_point last_interaction{}; };
     ENetHost* host=nullptr;
     ENetPeer* remote=nullptr;
     bool acquired=false, server=false, sent_ready=false;
@@ -54,7 +55,11 @@ struct Endpoint::Impl {
     std::unordered_map<ENetPeer*,Member> members;
     std::uint64_t next=2, self=0;
     std::uint32_t local_sequence=0, local_action=0;
-    Clock::time_point last_publish{};
+    Clock::time_point last_publish{}, last_interaction{};
+    Pose local_pose{};
+    std::uint32_t local_interaction=0;
+    WorldRuntime world;
+    WorldMirror mirror;
     Clock::time_point started;
     void broadcast(const Message& m, ENetPeer* except=nullptr) {
         for(auto& entry:members)
@@ -117,7 +122,7 @@ bool Endpoint::publish(const Pose& pose) {
     if(now-p_->last_publish<std::chrono::milliseconds(65)) return false;
     Message m{Kind::pose,p_->self}; m.pose=pose;
     if(p_->server) p_->broadcast(m); else if(!send(p_->remote,m)) return false;
-    p_->local_sequence=pose.sequence; p_->last_publish=now;
+    p_->local_sequence=pose.sequence; p_->last_publish=now; p_->local_pose=pose;
     return true;
 }
 bool Endpoint::publish_action(const Action& action) {
@@ -126,6 +131,30 @@ bool Endpoint::publish_action(const Action& action) {
     if(p_->server) p_->broadcast(m); else if(!send(p_->remote,m)) return false;
     p_->local_action=action.sequence;
     return true;
+}
+bool Endpoint::register_world_object(std::uint64_t id,ObjectKind kind,const std::array<std::int32_t,3>& pos,bool open,bool locked) {
+    if(!active() || !p_->server || !p_->world.add(id,kind,pos,open,locked)) return false;
+    Message m{Kind::world_snapshot,1}; m.world=*p_->world.snapshot(id); p_->broadcast(m); return true;
+}
+std::optional<WorldObject> Endpoint::world_object(std::uint64_t id) const {
+    if(p_->server) { auto s=p_->world.snapshot(id); if(s) return s->state; return std::nullopt; }
+    return p_->mirror.get(id);
+}
+bool Endpoint::interact(const Interaction& request) {
+    if(!active() || !p_->self || !p_->sent_ready || !valid_interaction(request)
+       || request.sequence<=p_->local_interaction) return false;
+    const auto now=Clock::now();
+    if(now-p_->last_interaction<std::chrono::milliseconds(100)) return false;
+    if(p_->server) {
+        if(now-p_->last_publish>std::chrono::seconds(2)) return false;
+        const auto result=p_->world.apply(request,p_->local_pose);
+        if(result!=InteractionResult::applied) return false;
+        Message m{Kind::world_snapshot,1}; m.world=*p_->world.snapshot(request.object); p_->broadcast(m);
+    } else {
+        Message m{Kind::interact,p_->self}; m.interaction=request;
+        if(!send(p_->remote,m)) return false;
+    }
+    p_->local_interaction=request.sequence; p_->last_interaction=now; return true;
 }
 std::vector<Message> Endpoint::poll() {
     std::vector<Message> out;
@@ -157,9 +186,10 @@ std::vector<Message> Endpoint::poll() {
             auto m=e.channelID==0?decode(e.packet->data,e.packet->dataLength):std::nullopt;
             enet_packet_destroy(e.packet);
             if(!p_->server) {
-                if(!m || m->kind==Kind::hello || (m->kind==Kind::welcome && p_->self)
+                if(!m || m->kind==Kind::hello || m->kind==Kind::interact || (m->kind==Kind::welcome && p_->self)
                     || (!p_->self && m->kind!=Kind::welcome && m->kind!=Kind::reject)) { close(); return out; }
                 if(m->kind==Kind::welcome) p_->self=m->id;
+                if(m->kind==Kind::world_snapshot && !p_->mirror.apply(m->world)) continue;
                 out.push_back(*m);
                 if(m->kind==Kind::reject) { close(); return out; }
                 continue;
@@ -183,10 +213,13 @@ std::vector<Message> Endpoint::poll() {
                 Message joined{Kind::joined,member.id}; p_->broadcast(joined,e.peer); out.push_back(joined);
             } else if(m->kind==Kind::ready && m->id==member.id && !member.ready) {
                 member.ready=true; p_->broadcast(*m); out.push_back(*m);
+                for(const auto& snapshot:p_->world.snapshots()) {
+                    Message state{Kind::world_snapshot,1}; state.world=snapshot; send(e.peer,state);
+                }
             } else if(m->kind==Kind::pose && m->id==member.id && member.ready) {
                 auto now=Clock::now();
                 if(m->pose.sequence<=member.sequence || now-member.last<std::chrono::milliseconds(40)) continue;
-                member.sequence=m->pose.sequence; member.last=now;
+                member.sequence=m->pose.sequence; member.last=now; member.pose=m->pose;
                 p_->broadcast(*m,e.peer); out.push_back(*m);
             } else if(m->kind==Kind::action && m->id==member.id && member.ready) {
                 if(m->action.sequence<=member.action_sequence) continue;
@@ -197,6 +230,23 @@ std::vector<Message> Endpoint::poll() {
                 if(++member.action_count>20) { reject(e.peer); continue; }
                 member.action_sequence=m->action.sequence;
                 p_->broadcast(*m,e.peer); out.push_back(*m);
+            } else if(m->kind==Kind::interact && m->id==member.id && member.ready) {
+                const auto now=Clock::now();
+                const auto& r=m->interaction;
+                if(r.sequence<=member.interaction_sequence) continue;
+                member.interaction_sequence=r.sequence;
+                if(now-member.last_interaction<std::chrono::milliseconds(100)) continue;
+                member.last_interaction=now;
+                if(!member.sequence || now-member.last>std::chrono::seconds(2)) continue;
+                const auto result=p_->world.apply(r,member.pose);
+                if(result==InteractionResult::applied) {
+                    Message state{Kind::world_snapshot,1}; state.world=*p_->world.snapshot(r.object);
+                    p_->broadcast(state); out.push_back(state);
+                } else if(result==InteractionResult::stale || result==InteractionResult::unchanged || result==InteractionResult::locked) {
+                    if(auto snapshot=p_->world.snapshot(r.object)) {
+                        Message state{Kind::world_snapshot,1}; state.world=*snapshot; send(e.peer,state);
+                    }
+                }
             } else { reject(e.peer); }
         }
     }

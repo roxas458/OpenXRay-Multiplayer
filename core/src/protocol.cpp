@@ -24,7 +24,7 @@ bool valid_pose(const Pose& p) {
 }
 Bytes encode(const Message& m) {
     auto k=static_cast<unsigned>(m.kind);
-    if(k<1 || k>8) return {};
+    if(k<1 || k>10) return {};
     Bytes b{'O','X',static_cast<std::uint8_t>(wire_version),static_cast<std::uint8_t>(k)};
     if(m.kind==Kind::hello) {
         if(m.id || !profile_ok(m.profile)) return {};
@@ -53,12 +53,21 @@ Bytes encode(const Message& m) {
             if(!valid_action(m.action)) return {};
             put(b,m.action.sequence,4);
             b.push_back(static_cast<std::uint8_t>(m.action.motion));
+        } else if(m.kind==Kind::interact) {
+            if(!valid_interaction(m.interaction)) return {};
+            put(b,m.interaction.sequence,4); put(b,m.interaction.object,8); put(b,m.interaction.revision,4);
+            b.push_back(static_cast<std::uint8_t>(m.interaction.action));
+        } else if(m.kind==Kind::world_snapshot) {
+            if(m.id!=1 || !valid_snapshot(m.world)) return {};
+            put(b,m.world.object,8); put(b,m.world.state.revision,4);
+            b.push_back(static_cast<std::uint8_t>(m.world.state.kind));
+            b.push_back((m.world.state.open?1:0)|(m.world.state.locked?2:0));
         }
     }
     return b;
 }
 std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
-    if(!d || n<4 || n>max_packet || d[0]!='O' || d[1]!='X' || d[2]!=wire_version || d[3]<1 || d[3]>8)
+    if(!d || n<4 || n>max_packet || d[0]!='O' || d[1]!='X' || d[2]!=wire_version || d[3]<1 || d[3]>10)
         return std::nullopt;
     Message m{static_cast<Kind>(d[3])};
     std::size_t i=4;
@@ -79,7 +88,7 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
         }
         if(i!=n || !profile_ok(m.profile)) return std::nullopt;
     } else {
-        if(n!=(m.kind==Kind::pose?73u:m.kind==Kind::action?17u:12u)) return std::nullopt;
+        if(n!=(m.kind==Kind::pose?73u:m.kind==Kind::action?17u:m.kind==Kind::interact?29u:m.kind==Kind::world_snapshot?26u:12u)) return std::nullopt;
         m.id=get(8);
         if(!m.id) return std::nullopt;
         if(m.kind==Kind::pose) {
@@ -99,6 +108,15 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
             m.action.sequence=static_cast<std::uint32_t>(get(4));
             m.action.motion=static_cast<Motion>(get(1));
             if(!valid_action(m.action)) return std::nullopt;
+        } else if(m.kind==Kind::interact) {
+            m.interaction.sequence=static_cast<std::uint32_t>(get(4)); m.interaction.object=get(8);
+            m.interaction.revision=static_cast<std::uint32_t>(get(4)); m.interaction.action=static_cast<ObjectAction>(get(1));
+            if(!valid_interaction(m.interaction)) return std::nullopt;
+        } else if(m.kind==Kind::world_snapshot) {
+            m.world.object=get(8); m.world.state.revision=static_cast<std::uint32_t>(get(4));
+            m.world.state.kind=static_cast<ObjectKind>(get(1)); const auto flags=get(1);
+            if(flags>3 || m.id!=1 || !valid_snapshot(m.world)) return std::nullopt;
+            m.world.state.open=(flags&1)!=0; m.world.state.locked=(flags&2)!=0;
         }
     }
     return m;

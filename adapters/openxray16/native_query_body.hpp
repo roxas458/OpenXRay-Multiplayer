@@ -13,6 +13,7 @@ namespace oxrmp::visual {
 class NativeQueryBody final : public CPhysicsShellHolder {
     float height_=0.f, radius_=0.f;
     std::unique_ptr<CPHMovementControl> movement_;
+    float movement_height_=0.f, movement_radius_=0.f;
 public:
     NativeQueryBody() {
         setID(u16(-1)); // deliberately not an engine network object ID
@@ -26,16 +27,23 @@ public:
     void update_movement(const ActorBounds& b) {
         const char* enabled=std::getenv("OXRMP_NATIVE_MOVEMENT");
         if(!enabled || enabled[0]!='1' || enabled[1]!='\0') return;
+        // Keep unverified native allocations inside the actual loaded level.
+        Fvector pos; pos.set(b.feet[0],b.feet[1],b.feet[2]);
+        if(!b.valid() || !g_pGameLevel || !g_pGameLevel->ObjectSpace.GetBoundingVolume().contains(pos)) {
+            movement_.reset(); movement_height_=movement_radius_=0.f; return;
+        }
         if(!movement_) {
             movement_=std::make_unique<CPHMovementControl>(this);
             movement_->AllocateCharacterObject(CPHMovementControl::ai);
             Msg("OXRMP: private movement controller allocated; solver inactive");
         }
-        Fbox box;
-        box.set(-b.radius,0.f,-b.radius,b.radius,b.height,b.radius);
-        movement_->SetBox(0,box);
-        movement_->ActivateBox(0);
-        Fvector pos; pos.set(b.feet[0],b.feet[1],b.feet[2]);
+        if(movement_height_!=b.height || movement_radius_!=b.radius) {
+            Fbox box;
+            box.set(-b.radius,0.f,-b.radius,b.radius,b.height,b.radius);
+            movement_->SetBox(0,box);
+            movement_->ActivateBox(0);
+            movement_height_=b.height; movement_radius_=b.radius;
+        }
         movement_->SetPosition(pos);
     }
     bool register_schedule() const override { return false; }

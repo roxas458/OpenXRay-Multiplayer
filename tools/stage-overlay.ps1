@@ -23,7 +23,7 @@ foreach ($name in @('start-playtest.ps1','collect-playtest.ps1')) {
     Copy-Item (Join-Path $root "tools/$name") $stage
 }
 $source=(& git -C $root rev-parse HEAD).Trim()
-@("OXRMP source: $source","OpenXRay source: $pin","OXRMP version: 0.5.3-dev","Configuration: Release x64","Upstream base CI run: 45090650370","Upstream base artifact: 14780814377") | Set-Content (Join-Path $stage 'BUILD-INFO.txt') -Encoding utf8
+@("OXRMP source: $source","OpenXRay source: $pin","OXRMP version: 0.5.4-dev","Configuration: Release x64","Upstream base CI run: 45090650370","Upstream base artifact: 14780814377") | Set-Content (Join-Path $stage 'BUILD-INFO.txt') -Encoding utf8
 Get-ChildItem $stage -Recurse -File | Sort-Object FullName | ForEach-Object {
     $relative=$_.FullName.Substring($stage.Length+1).Replace('\','/')
     "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $relative"

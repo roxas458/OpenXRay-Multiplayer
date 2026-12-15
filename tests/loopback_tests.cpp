@@ -56,5 +56,20 @@ int main() {
     if(!a.publish(pose)) return 16;
     seen=false;
     if(!until([&]{return seen;},[&](int side,const Message& m){if(side==2 && m.kind==Kind::pose && m.id==renewed && m.pose.sequence==1) seen=true;})) return 17;
+    if(!server.register_world_object(42,ObjectKind::door,pose.position)) return 20;
+    if(!until([&]{return a.world_object(42).has_value() && b.world_object(42).has_value();},ignore)) return 21;
+    if(!a.interact({1,42,1,ObjectAction::open}) || a.interact({1,42,1,ObjectAction::open})) return 22;
+    if(!until([&]{auto state=b.world_object(42); return state && state->open && state->revision==2;},ignore)) return 23;
+    auto state=server.world_object(42); if(!state || !state->open || state->revision!=2) return 24;
+    Endpoint late;
+    if(!late.connect(port,p,address)) return 25;
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+    while(std::chrono::steady_clock::now()<deadline && !late.world_object(42)) {
+        server.poll(); a.poll(); b.poll(); late.poll();
+        if(late.id()) late.ready();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    auto late_state=late.world_object(42);
+    if(!late_state || !late_state->open || late_state->revision!=2) return 26;
     return 0;
 }

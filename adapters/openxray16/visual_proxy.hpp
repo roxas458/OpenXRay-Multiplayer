@@ -218,6 +218,7 @@ inline std::map<std::uint64_t,std::string>& outfits() { static std::map<std::uin
 inline AppearanceCatalog& catalog() { static AppearanceCatalog value; return value; }
 inline bool& catalog_initialized() { static bool value=false; return value; }
 inline void clear() { contacts().clear(); actors().clear(); outfits().clear(); catalog().clear(); catalog_initialized()=false; }
+inline std::uint64_t& visual_epoch() { static std::uint64_t value=0; return value; }
 inline bool local_mesh_exists(const std::string& name) {
     string_path filename;
     const auto ogf=name+".ogf";
@@ -241,6 +242,8 @@ inline void configure_catalog() {
 }
 inline void update(const char* model,const Fvector& observer,Motion observer_motion,const Equipment& local_equipment) {
     if(!model || !*model || !g_pGamePersistent || !g_pGamePersistent->SpatialSpace.m_root || !GEnv.Render) { clear(); return; }
+    const auto epoch=native::connection_epoch();
+    if(visual_epoch()!=epoch) { clear(); visual_epoch()=epoch; }
     configure_catalog();
     // Learn the current local actor mesh; never load a peer-supplied path.
     catalog().add(model);

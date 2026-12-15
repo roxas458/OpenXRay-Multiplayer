@@ -2,6 +2,16 @@
 
 Development milestones are recorded here. They are source updates, not promises of playable releases.
 
+## 0.5.4-dev — Host World Synchronization & Interaction Runtime
+
+- Protocol v8 adds interaction requests and host world snapshots.
+- Host-owned bounded door/container catalog, revision checks, proximity checks using recent reported player poses, duplicate and rate filtering.
+- Clients maintain a revision-checked mirror; late joiners receive current snapshots.
+- Native bridge exposes trusted registration, query and request APIs; no stock game object hooks or mutation yet.
+- Gate inactive native movement allocation by loaded level bounds, cache stance dimensions, clear remote actors on connection epoch change.
+- Review pinned RayLink architecture; no source copied or linked.
+- Add codec, world runtime and loopback/late-join regression tests. No builds or tests executed.
+
 ## 0.5.3-dev — Character Controller & World State Foundation
 
 - Protocol v7: normalized read-only game health in pose snapshots, bounded at 1000.

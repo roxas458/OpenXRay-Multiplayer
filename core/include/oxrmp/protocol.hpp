@@ -2,11 +2,12 @@
 #include "oxrmp/session.hpp"
 #include "oxrmp/motion.hpp"
 #include "oxrmp/equipment.hpp"
+#include "oxrmp/world_state.hpp"
 #include <vector>
 #include <optional>
 #include <array>
 namespace oxrmp {
-enum class Kind : std::uint8_t { hello=1, welcome=2, reject=3, joined=4, left=5, ready=6, pose=7, action=8 };
+enum class Kind : std::uint8_t { hello=1, welcome=2, reject=3, joined=4, left=5, ready=6, pose=7, action=8, interact=9, world_snapshot=10 };
 struct Pose {
     std::uint32_t sequence=0;
     std::array<std::int32_t,3> position{}; // centimeters
@@ -22,12 +23,22 @@ struct Pose {
 bool valid_pose(const Pose&);
 struct Action { std::uint32_t sequence=0; Motion motion=Motion::idle; };
 inline bool valid_action(const Action& a) { return a.sequence && (a.motion==Motion::jump || a.motion==Motion::landing); }
+struct Interaction { std::uint32_t sequence=0; std::uint64_t object=0; std::uint32_t revision=0; ObjectAction action=ObjectAction::open; };
+struct WorldSnapshot { std::uint64_t object=0; WorldObject state{ObjectKind::door,false,false,1}; };
+inline bool valid_interaction(const Interaction& r) {
+    return r.sequence && r.object && r.revision && (r.action==ObjectAction::open || r.action==ObjectAction::close);
+}
+inline bool valid_snapshot(const WorldSnapshot& s) {
+    return s.object && s.state.revision && (s.state.kind==ObjectKind::door || s.state.kind==ObjectKind::container);
+}
 struct Message {
     Kind kind;
     std::uint64_t id = 0;
     Profile profile{Game::custom,"","",1};
     Pose pose{};
     Action action{};
+    Interaction interaction{};
+    WorldSnapshot world{};
 };
 using Bytes = std::vector<std::uint8_t>;
 constexpr std::size_t max_packet = 280;

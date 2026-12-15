@@ -19,5 +19,10 @@ struct RemoteView {
     Action action;
 };
 std::vector<RemoteView> visible();
+std::uint64_t connection_epoch() noexcept;
+// Called only from the game owner thread by a future trusted level catalog.
+bool register_world_object(std::uint64_t,ObjectKind,const std::array<std::int32_t,3>&,bool open=false,bool locked=false);
+std::optional<WorldObject> world_object(std::uint64_t);
+bool request_world(std::uint64_t,ObjectAction);
 void stop() noexcept;
 }
