@@ -154,6 +154,8 @@ class RemoteActor final {
     ActorBounds bounds_{};
     Equipment equipment_{};
     bool equipment_known_=false;
+    std::uint16_t health_=1000;
+    bool health_known_=false;
     Clock::time_point next_probe_{};
 public:
     explicit RemoteActor(std::uint64_t id,std::uint64_t token):id_(id),token_(token) {
@@ -169,6 +171,11 @@ public:
         bounds_=bounds_for(view.position,view.motion);
         if(!bounds_.valid()) return false;
         if(body_) body_->update_shape(bounds_,view.body_yaw);
+        if(!health_known_ || health_!=view.health) {
+            health_known_=true; health_=view.health;
+            Msg("OXRMP: remote game health id=%llu value=%u/1000",
+                static_cast<unsigned long long>(id_),static_cast<unsigned>(health_));
+        }
         if(!equipment_known_ || equipment_!=view.equipment) {
             equipment_known_=true; equipment_=view.equipment;
             Msg("OXRMP: equipment id=%llu outfit=%llu helmet=%llu backpack=%llu",
@@ -239,7 +246,10 @@ inline void update(const char* model,const Fvector& observer,Motion observer_mot
     catalog().add(model);
     const auto local_model=normalize_model(model);
     if(local_equipment[0] && !local_model.empty() && local_mesh_exists(local_model) && (outfits().size()<64 || outfits().count(local_equipment[0])))
-        outfits()[local_equipment[0]]=local_model;
+    {
+        auto result=outfits().emplace(local_equipment[0],local_model);
+        if(!result.second && result.first->second!=local_model) result.first->second.clear();
+    }
     const auto views=native::visible();
     auto& items=actors().entries();
     for(auto it=items.begin();it!=items.end();) {
@@ -251,7 +261,7 @@ inline void update(const char* model,const Fvector& observer,Motion observer_mot
         if(!resolved.empty() && !local_mesh_exists(resolved)) resolved.clear();
         if(resolved.empty() && v.equipment[0]) {
             auto outfit=outfits().find(v.equipment[0]);
-            if(outfit!=outfits().end() && local_mesh_exists(outfit->second)) resolved=outfit->second;
+            if(outfit!=outfits().end() && !outfit->second.empty() && local_mesh_exists(outfit->second)) resolved=outfit->second;
         }
         auto* entry=actors().ensure(v.id);
         if(!entry) continue;

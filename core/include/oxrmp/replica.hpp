@@ -11,6 +11,7 @@ struct Sample {
     Direction direction=Direction::forward;
     std::uint64_t appearance=0;
     Equipment equipment{};
+    std::uint16_t health=1000;
     Action action{};
 };
 class Replicas {

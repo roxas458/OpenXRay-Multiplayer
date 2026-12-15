@@ -39,7 +39,7 @@ void retry_later(Logger log,Clock::time_point now) {
     log(message);
 }
 }
-void tick(Logger log,const char* level,const float* position,const float* look,float body_x,float body_z,Motion motion,Direction direction,bool moving,const char* model,const Equipment& equipment) noexcept {
+void tick(Logger log,const char* level,const float* position,const float* look,float body_x,float body_z,Motion motion,Direction direction,bool moving,const char* model,const Equipment& equipment,float health) noexcept {
     try {
         if(!level || !*level || !position || !look) { if(endpoint) stop(); return; }
         if(map!=level) { stop(); map=level; }
@@ -64,7 +64,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             enabled=true;
             char message[256];
-            std::snprintf(message,sizeof message,"OXRMP: 0.5.2-dev mode=%s level=%s protocol=6",mode,map.c_str());
+            std::snprintf(message,sizeof message,"OXRMP: 0.5.3-dev mode=%s level=%s protocol=7",mode,map.c_str());
             log(message);
         }
         if(!enabled) return;
@@ -131,13 +131,15 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
         pose.motion=motion; pose.direction=direction; pose.moving=moving?1:0;
         pose.appearance=model?model_id(model):0;
         pose.equipment=equipment;
+        if(!std::isfinite(health)) return;
+        pose.health=static_cast<std::uint16_t>(std::lround((health<0.f?0.f:health>1.f?1.f:health)*1000.f));
         if(endpoint->publish(pose)) { last=pose; sequence=pose.sequence; last_send=now; }
     } catch(...) { clear_connection(); retry.reject(); log("OXRMP: bridge stopped after error; reload level to retry"); }
 }
 std::vector<RemoteView> visible() {
     std::vector<RemoteView> result;
     for(const auto& entry:replicas.visible(time_now()))
-        result.push_back({entry.first,entry.second.position,entry.second.look,entry.second.moving,entry.second.body_yaw,entry.second.motion,entry.second.direction,entry.second.appearance,entry.second.equipment,entry.second.action});
+        result.push_back({entry.first,entry.second.position,entry.second.look,entry.second.moving,entry.second.body_yaw,entry.second.motion,entry.second.direction,entry.second.appearance,entry.second.equipment,entry.second.health,entry.second.action});
     return result;
 }
 void stop() noexcept { clear_connection(); retry.reset(); configured=false; enabled=false; hosting=false; map.clear(); address.clear(); }

@@ -2,6 +2,15 @@
 
 Development milestones are recorded here. They are source updates, not promises of playable releases.
 
+## 0.5.3-dev — Character Controller & World State Foundation
+
+- Protocol v7: normalized read-only game health in pose snapshots, bounded at 1000.
+- Optional private CPhysicsShellHolder and CPHMovementControl allocation, stance box and position updates; no active solver body or callback binding.
+- Standalone revision-checked door/container state model; no networking or live object mutations yet.
+- Reject ambiguous local outfit-to-model mappings; preserve the exact appearance priority.
+- Extend codec, replica, relay and world-state regression tests.
+- Manual-only builds; no compilation or runtime test performed.
+
 ## 0.5.2-dev — Native Query Object & Contact Lifecycle
 
 - Private per-participant registry with nonreused tokens and bounded capacity.

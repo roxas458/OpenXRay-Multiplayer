@@ -5,7 +5,8 @@ param(
     [string]$Address='127.0.0.1',
     [ValidatePattern('^[!-~]{1,96}$')][string]$Manifest='cop-local-test',
     [string]$ModelCatalog='',
-    [switch]$NativeObjects
+    [switch]$NativeObjects,
+    [switch]$NativeMovement
 )
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path -LiteralPath $GameRoot).Path
@@ -15,7 +16,7 @@ $ip=$null
 if (![Net.IPAddress]::TryParse($Address,[ref]$ip) -or $ip.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or $ip.ToString() -ne $Address) { throw 'Use a canonical private IPv4 address.' }
 $oct=$ip.GetAddressBytes()
 if (!($oct[0] -eq 127 -or $oct[0] -eq 10 -or ($oct[0] -eq 192 -and $oct[1] -eq 168) -or ($oct[0] -eq 172 -and $oct[1] -ge 16 -and $oct[1] -le 31))) { throw 'Private or loopback IPv4 only.' }
-$keys=@('OXRMP_MODE','OXRMP_GAME','OXRMP_ADDRESS','OXRMP_MANIFEST','OXRMP_MODEL_CATALOG','OXRMP_NATIVE_OBJECTS')
+$keys=@('OXRMP_MODE','OXRMP_GAME','OXRMP_ADDRESS','OXRMP_MANIFEST','OXRMP_MODEL_CATALOG','OXRMP_NATIVE_OBJECTS','OXRMP_NATIVE_MOVEMENT')
 $old=@{}
 foreach ($key in $keys) { $old[$key]=[Environment]::GetEnvironmentVariable($key,'Process') }
 try {
@@ -24,7 +25,8 @@ try {
     $env:OXRMP_ADDRESS=$Address
     $env:OXRMP_MANIFEST=$Manifest
     $env:OXRMP_MODEL_CATALOG=$ModelCatalog
-    $env:OXRMP_NATIVE_OBJECTS=if ($NativeObjects) {'1'} else {'0'}
+    $env:OXRMP_NATIVE_OBJECTS=if ($NativeObjects -or $NativeMovement) {'1'} else {'0'}
+    $env:OXRMP_NATIVE_MOVEMENT=if ($NativeMovement) {'1'} else {'0'}
     Start-Process -FilePath $exe -WorkingDirectory $root -Wait
 } finally {
     foreach ($key in $keys) { [Environment]::SetEnvironmentVariable($key,$old[$key],'Process') }

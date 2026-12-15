@@ -15,7 +15,7 @@ bool profile_ok(const Profile& p) {
 }
 }
 bool valid_pose(const Pose& p) {
-    if(!p.sequence || p.moving>1 || p.body_yaw < -18000 || p.body_yaw > 18000
+    if(!p.sequence || p.health>1000 || p.moving>1 || p.body_yaw < -18000 || p.body_yaw > 18000
         || !valid_motion(p.motion,p.direction)) return false;
     for(auto x:p.position) if(x < -100000000 || x > 100000000) return false;
     int norm=0;
@@ -48,6 +48,7 @@ Bytes encode(const Message& m) {
             b.push_back(static_cast<std::uint8_t>(m.pose.direction));
             put(b,m.pose.appearance,8);
             for(auto slot:m.pose.equipment) put(b,slot,8);
+            put(b,m.pose.health,2);
         } else if(m.kind==Kind::action) {
             if(!valid_action(m.action)) return {};
             put(b,m.action.sequence,4);
@@ -78,7 +79,7 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
         }
         if(i!=n || !profile_ok(m.profile)) return std::nullopt;
     } else {
-        if(n!=(m.kind==Kind::pose?71u:m.kind==Kind::action?17u:12u)) return std::nullopt;
+        if(n!=(m.kind==Kind::pose?73u:m.kind==Kind::action?17u:12u)) return std::nullopt;
         m.id=get(8);
         if(!m.id) return std::nullopt;
         if(m.kind==Kind::pose) {
@@ -92,6 +93,7 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
             m.pose.direction=static_cast<Direction>(get(1));
             m.pose.appearance=get(8);
             for(auto& slot:m.pose.equipment) slot=get(8);
+            m.pose.health=static_cast<std::uint16_t>(get(2));
             if(!valid_pose(m.pose)) return std::nullopt;
         } else if(m.kind==Kind::action) {
             m.action.sequence=static_cast<std::uint32_t>(get(4));

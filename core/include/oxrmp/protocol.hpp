@@ -17,6 +17,7 @@ struct Pose {
     Direction direction=Direction::forward;
     std::uint64_t appearance=0; // local catalog fingerprint, zero means fallback
     Equipment equipment{};
+    std::uint16_t health=1000; // normalized game health, thousandths; observational only
 };
 bool valid_pose(const Pose&);
 struct Action { std::uint32_t sequence=0; Motion motion=Motion::idle; };
