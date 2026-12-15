@@ -1,6 +1,9 @@
 name: Experimental Windows x64 native build
 on:
   workflow_dispatch:
+  push:
+    branches: ['build/0.6.2-win64-once']
+    paths: ['.github/workflows/windows-native.yml']
 permissions:
   contents: read
 jobs:
