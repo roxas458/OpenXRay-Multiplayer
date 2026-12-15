@@ -48,6 +48,7 @@ struct Message {
 };
 using Bytes = std::vector<std::uint8_t>;
 constexpr std::size_t max_packet = 280;
+static_assert(max_packet>=267 && max_packet>=25+24*10,"Largest v11 messages must fit");
 Bytes encode(const Message&);
 std::optional<Message> decode(const std::uint8_t*, std::size_t);
 }

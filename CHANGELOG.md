@@ -2,6 +2,14 @@
 
 Development milestones are recorded here. They are source updates, not promises of playable releases.
 
+## 0.6.1-dev — Advanced Native Runtime Stability & Pre-Build Validation
+
+- Enforce packet length and host control-message identities; own incoming ENet packets with RAII and require the actual ready flag.
+- Align private address parsing with the launcher; add boundary and round-trip tests across all wire v11 message types.
+- Avoid restarting already consumed one-shot actions after model replacement, cache local mesh checks per session and back off failed model creation.
+- Add read-only patch and MSBuild XML preflight flags; invoke them before the manual Windows build steps. No push-triggered workflows.
+- No build or gameplay test executed; full CActor registration and physics remain pending.
+
 ## 0.6.0-dev — Unified Native Runtime & Integration Audit
 
 - Consolidate frame and teardown entry points into a single Level.cpp implementation with a narrow API in Level_network.cpp.

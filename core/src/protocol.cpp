@@ -1,4 +1,5 @@
 #include "oxrmp/protocol.hpp"
+#include <utility>
 namespace oxrmp {
 namespace {
 void put(Bytes& b, std::uint64_t n, unsigned count) {
@@ -35,7 +36,7 @@ Bytes encode(const Message& m) {
             b.insert(b.end(),s->begin(),s->end());
         }
     } else {
-        if(!m.id) return {};
+        if(!m.id || (m.kind==Kind::welcome && m.id==1) || (m.kind==Kind::reject && m.id!=1)) return {};
         put(b,m.id,8);
         if(m.kind==Kind::pose) {
             if(!valid_pose(m.pose)) return {};
@@ -82,14 +83,16 @@ Bytes encode(const Message& m) {
             for(auto x:m.native.position) put(b,static_cast<std::uint32_t>(x+100000000),4);
         }
     }
-    return b;
+    return b.size()<=max_packet?std::move(b):Bytes{};
 }
 std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
     if(!d || n<4 || n>max_packet || d[0]!='O' || d[1]!='X' || d[2]!=wire_version || d[3]<1 || d[3]>14)
         return std::nullopt;
     Message m{static_cast<Kind>(d[3])};
     std::size_t i=4;
-    auto get=[&](unsigned count) {
+    bool read_ok=true;
+    auto get=[&](unsigned count) -> std::uint64_t {
+        if(count>8 || i>n || count>n-i) { read_ok=false; return 0; }
         std::uint64_t x=0;
         for(unsigned j=0;j<count;++j) x|=std::uint64_t(d[i++])<<(8*j);
         return x;
@@ -110,7 +113,7 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
             if(n<25 || (n-25)%10 || (n-25)/10>24) return std::nullopt;
         } else if(n!=(m.kind==Kind::pose?73u:m.kind==Kind::action?17u:m.kind==Kind::interact?29u:m.kind==Kind::world_snapshot?26u:m.kind==Kind::item_transfer?37u:m.kind==Kind::item_snapshot?41u:m.kind==Kind::native_item?55u:12u)) return std::nullopt;
         m.id=get(8);
-        if(!m.id) return std::nullopt;
+        if(!m.id || (m.kind==Kind::welcome && m.id==1) || (m.kind==Kind::reject && m.id!=1)) return std::nullopt;
         if(m.kind==Kind::pose) {
             m.pose.sequence=static_cast<std::uint32_t>(get(4));
             for(auto& x:m.pose.position) { auto v=get(4); if(v>200000000) return std::nullopt; x=static_cast<std::int32_t>(v)-100000000; }
@@ -160,6 +163,7 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
             if(m.id!=1 || !valid_native_item(m.native)) return std::nullopt;
         }
     }
+    if(!read_ok || i!=n) return std::nullopt;
     return m;
 }
 }

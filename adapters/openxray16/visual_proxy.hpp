@@ -29,7 +29,7 @@ class Proxy final : public SpatialBase, public RenderableBase {
     bool initialized=false;
     Motion previous_motion=Motion::idle;
     Direction previous_direction=Direction::forward;
-    std::uint32_t played_action=0;
+    std::uint32_t played_action=0, active_action=0;
     std::string model_name;
     std::atomic<unsigned> submissions{0};
     Clock::time_point last_report{};
@@ -105,13 +105,14 @@ public:
         renderable.xform.c.set(p[0],p[1],p[2]);
         spatial.sphere.P.set(p[0],p[1]+0.9f,p[2]);
         spatial.sphere.R=2.f;
-        const auto motion=view.action.sequence?view.action.motion:view.motion;
         const bool fresh_action=view.action.sequence && view.action.sequence>played_action;
+        const bool keep_action=view.action.sequence && view.action.sequence==active_action;
+        const auto motion=(fresh_action || keep_action)?view.action.motion:view.motion;
         if(auto* anim=renderable.visual->dcast_PKinematicsAnimated()) {
             if(!initialized || previous_motion!=motion || previous_direction!=view.direction || fresh_action) {
                 const auto standard=legs_cycle(motion,view.direction);
                 const bool crouched=motion==Motion::crouch_idle || motion==Motion::crouch_walk;
-                const char* override_cycle=view.action.sequence?nullptr:std::getenv(view.moving?"OXRMP_MOVE_CYCLE":"OXRMP_IDLE_CYCLE");
+                const char* override_cycle=(fresh_action || keep_action)?nullptr:std::getenv(view.moving?"OXRMP_MOVE_CYCLE":"OXRMP_IDLE_CYCLE");
                 const bool legs=play(anim,override_cycle,initialized) || play(anim,standard.c_str(),initialized)
                     || play(anim,crouched?"cr_idle_0":"norm_idle_0",initialized) || play(anim,"norm_idle_0",initialized);
                 const bool torso=play(anim,crouched?"cr_torso_0_aim_0":"norm_torso_0_aim_0",initialized)
@@ -141,7 +142,8 @@ public:
                 k?static_cast<unsigned>(k->LL_BoneCount()):0u,rendered);
             last_report=now;
         }
-        if(fresh_action) played_action=view.action.sequence;
+        if(fresh_action) { played_action=view.action.sequence; active_action=view.action.sequence; }
+        else if(!keep_action) active_action=0;
         initialized=true; previous_motion=motion; previous_direction=view.direction; return true;
     }
 };
@@ -157,7 +159,8 @@ class RemoteActor final {
     bool equipment_known_=false;
     std::uint16_t health_=1000;
     bool health_known_=false;
-    Clock::time_point next_probe_{};
+    Clock::time_point next_probe_{}, retry_model_at_{};
+    std::string failed_model_;
 public:
     explicit RemoteActor(std::uint64_t id,std::uint64_t token):id_(id),token_(token) {
         const char* native_objects=std::getenv("OXRMP_NATIVE_OBJECTS");
@@ -186,14 +189,18 @@ public:
         const std::string desired=!known_model.empty()?known_model:(visual_?visual_->model():normalize_model(fallback));
         if(desired.empty()) return false;
         bool updated=false;
-        if(!visual_ || visual_->model()!=desired) {
+        if((!visual_ || visual_->model()!=desired) && (failed_model_!=desired || Clock::now()>=retry_model_at_)) {
             auto replacement=std::make_unique<Proxy>(desired.c_str());
             if(visual_) replacement->inherit_action(*visual_);
             if(replacement->loaded() && replacement->update(view,observer)) {
-                visual_=std::move(replacement); updated=true;
+                visual_=std::move(replacement); updated=true; failed_model_.clear();
                 Msg("OXRMP: actor visual ready id=%llu model=%s",static_cast<unsigned long long>(id_),desired.c_str());
-            } else if(!visual_) return false;
+            } else {
+                failed_model_=desired; retry_model_at_=Clock::now()+std::chrono::seconds(2);
+                Msg("OXRMP: model creation failed; retry delayed id=%llu",static_cast<unsigned long long>(id_));
+            }
         }
+        if(!visual_) return true; // retain bounded actor entry and retry cooldown
         if(!updated && !visual_->update(view,observer)) return false;
         const auto now=Clock::now();
         if(g_pGameLevel && now>=next_probe_) {
@@ -219,12 +226,18 @@ inline Contacts& contacts() { static Contacts value; return value; }
 inline std::map<std::uint64_t,std::string>& outfits() { static std::map<std::uint64_t,std::string> value; return value; }
 inline AppearanceCatalog& catalog() { static AppearanceCatalog value; return value; }
 inline bool& catalog_initialized() { static bool value=false; return value; }
-inline void clear() { contacts().clear(); actors().clear(); outfits().clear(); catalog().clear(); catalog_initialized()=false; }
+inline std::map<std::string,bool>& mesh_cache() { static std::map<std::string,bool> value; return value; }
+inline void clear() { contacts().clear(); actors().clear(); outfits().clear(); catalog().clear(); mesh_cache().clear(); catalog_initialized()=false; }
 inline std::uint64_t& visual_epoch() { static std::uint64_t value=0; return value; }
 inline bool local_mesh_exists(const std::string& name) {
+    auto& cache=mesh_cache();
+    const auto found=cache.find(name);
+    if(found!=cache.end()) return found->second;
     string_path filename;
     const auto ogf=name+".ogf";
-    return FS.exist(filename,"$game_meshes$",ogf.c_str()) || FS.exist(filename,"$level$",ogf.c_str());
+    const bool exists=FS.exist(filename,"$game_meshes$",ogf.c_str()) || FS.exist(filename,"$level$",ogf.c_str());
+    if(cache.size()<128) cache.emplace(name,exists);
+    return exists;
 }
 inline void configure_catalog() {
     if(catalog_initialized()) return;

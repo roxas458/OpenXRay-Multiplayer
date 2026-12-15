@@ -33,6 +33,7 @@ public:
     void close();
     std::uint64_t id() const;
     bool active() const;
+    bool is_ready() const;
 private:
     struct Impl;
     std::unique_ptr<Impl> p_;

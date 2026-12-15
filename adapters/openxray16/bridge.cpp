@@ -71,7 +71,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             enabled=true;
             char message[256];
-            std::snprintf(message,sizeof message,"OXRMP: 0.6.0-dev mode=%s level=%s protocol=11",mode,map.c_str());
+            std::snprintf(message,sizeof message,"OXRMP: 0.6.1-dev mode=%s level=%s protocol=11",mode,map.c_str());
             log(message);
         }
         if(!enabled) return;
@@ -170,7 +170,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
     } catch(...) { clear_connection(); retry.reject(); log("OXRMP: bridge stopped after error; reload level to retry"); }
 }
 std::uint64_t connection_epoch() noexcept { return epoch; }
-bool session_ready() noexcept { return endpoint && endpoint->active() && endpoint->id()!=0; }
+bool session_ready() noexcept { return endpoint && endpoint->is_ready(); }
 bool is_host() noexcept { return hosting && session_ready(); }
 bool register_world_object(std::uint64_t id,ObjectKind kind,const std::array<std::int32_t,3>& position,bool open,bool locked,bool requestable) {
     return hosting && endpoint && endpoint->register_world_object(id,kind,position,open,locked,requestable);
@@ -195,7 +195,7 @@ std::optional<ContentsSnapshot> container_contents(std::uint64_t id) {
 }
 bool native_inventory_enabled() noexcept {
     const char* value=std::getenv("OXRMP_NATIVE_INVENTORY");
-    return endpoint && endpoint->active() && endpoint->id() && value && std::strcmp(value,"1")==0;
+    return session_ready() && value && std::strcmp(value,"1")==0;
 }
 void note_ownership(std::uint16_t local) noexcept {
     try {

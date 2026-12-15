@@ -34,11 +34,12 @@ bool local_ipv4(const char* address) {
     const char* s=address;
     for(unsigned i=0;i<4;++i) {
         unsigned digits=0;
+        const char* first=s;
         while(*s>='0' && *s<='9') {
             if(++digits>3) return false;
             parts[i]=parts[i]*10+unsigned(*s++-'0');
         }
-        if(!digits || parts[i]>255) return false;
+        if(!digits || parts[i]>255 || (digits>1 && *first=='0')) return false;
         if(i<3) { if(*s!='.') return false; ++s; }
     }
     if(*s) return false;
@@ -154,6 +155,7 @@ bool Endpoint::connect(std::uint16_t port,const Profile& profile,const char* ip)
     return true;
 }
 bool Endpoint::active() const { return p_->host!=nullptr; }
+bool Endpoint::is_ready() const { return active() && p_->self && p_->sent_ready; }
 std::uint64_t Endpoint::id() const { return p_->self; }
 bool Endpoint::ready() {
     if(!active() || !p_->self || p_->sent_ready) return false;
@@ -276,8 +278,8 @@ std::vector<Message> Endpoint::poll() {
                 if(id) { p_->release_items(member); p_->session->leave(id); Message m{Kind::left,id}; p_->broadcast(m); out.push_back(m); }
             }
         } else if(e.type==ENET_EVENT_TYPE_RECEIVE) {
-            auto m=e.channelID==0?decode(e.packet->data,e.packet->dataLength):std::nullopt;
-            enet_packet_destroy(e.packet);
+            std::unique_ptr<ENetPacket,decltype(&enet_packet_destroy)> packet(e.packet,&enet_packet_destroy);
+            auto m=e.channelID==0 && packet?decode(packet->data,packet->dataLength):std::nullopt;
             if(!p_->server) {
                 if(!m || m->kind==Kind::hello || m->kind==Kind::interact || m->kind==Kind::item_transfer || (m->kind==Kind::welcome && p_->self)
                     || (!p_->self && m->kind!=Kind::welcome && m->kind!=Kind::reject)) { close(); return out; }

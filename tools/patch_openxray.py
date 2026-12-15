@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Opt-in local source integration; never rewrite upstream history."""
+import argparse
 import pathlib
 import subprocess
 import sys
@@ -7,6 +8,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 ENGINE = ROOT / "engines" / "openxray16"
 PIN = "e973013044fd9afcfa4eb214a811988d14b71a0d"
 def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check',action='store_true',help='Validate pinned source contexts without writing files')
+    args=parser.parse_args()
     if subprocess.check_output(["git","-C",str(ENGINE),"rev-parse","HEAD"],text=True).strip() != PIN:
         raise SystemExit("Unexpected OpenXRay revision")
     if subprocess.check_output(["git","-C",str(ENGINE),"status","--porcelain"],text=True).strip():
@@ -112,6 +116,12 @@ target_link_libraries(xrGame PRIVATE oxrmp_net)
 """
     # xrGame is at engines/openxray16/src/xrGame; four parents reach project root.
     if not (ROOT/"third_party/enet/CMakeLists.txt").exists(): raise SystemExit("Initialize ENet first")
+    required=('runtime_api.hpp','runtime_impl.hpp','oxrmp_native_bridge.hpp','bridge.hpp','visual_proxy.hpp','native_query_body.hpp','world_binding.hpp','native_inventory.hpp')
+    missing=[name for name in required if not (ROOT/'adapters/openxray16'/name).is_file()]
+    if missing: raise SystemExit('Missing adapter headers: '+', '.join(missing))
+    if args.check:
+        print('Pinned source contexts and adapter headers validated; no files modified.')
+        return
     # Use a unique include name to avoid colliding with an engine header.
     level.write_bytes(data)
     network.write_bytes(net)
