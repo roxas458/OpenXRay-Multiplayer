@@ -1,0 +1,52 @@
+#pragma once
+// Experimental private IGameObject with a native collision form. It must not
+// enter Objects, ALife, script binding, the scheduler, or the dynamic solver.
+#include "GameObject.h"
+#include "xrEngine/xr_collide_form.h"
+#include "xrEngine/IGame_Level.h"
+#include "oxrmp/actor_bounds.hpp"
+#include <cstdint>
+namespace oxrmp::visual {
+class NativeQueryBody final : public CGameObject {
+    float height_=0.f, radius_=0.f;
+public:
+    NativeQueryBody() {
+        setID(u16(-1)); // deliberately not an engine network object ID
+        setLocal(false); setReady(false); setEnabled(false); setVisible(false);
+        cName_set("oxrmp_private_query"); cNameSect_set("oxrmp_private_query");
+        spatial.type=0;
+    }
+    bool register_schedule() const override { return false; }
+    bool IsVisibleForZones() override { return false; }
+    bool UsedAI_Locations() override { return false; }
+    bool net_Relevant() override { return false; }
+    bool net_Spawn(CSE_Abstract*) override { return false; }
+    void OnEvent(NET_Packet&,u16) override {}
+    void update_shape(const ActorBounds& b,float yaw) {
+        XFORM().rotateY(yaw);
+        XFORM().c.set(b.feet[0],b.feet[1],b.feet[2]);
+        if(height_==b.height && radius_==b.radius && CForm) return;
+        // A bounded chain of spheres approximates an upright capsule for queries.
+        xr_delete(CForm);
+        auto* shape=xr_new<CCF_Shape>(this);
+        for(unsigned i=0;i<4;++i) {
+            Fsphere sphere;
+            sphere.P.set(0.f,b.radius+(b.height-2*b.radius)*float(i)/3.f,0.f);
+            sphere.R=b.radius;
+            shape->add_sphere(sphere);
+        }
+        shape->ComputeBounds(); SetCForm(shape);
+        height_=b.height; radius_=b.radius;
+    }
+    bool probe(const ActorBounds& b) {
+        if(!CForm || !g_pGameLevel) return false;
+        Fvector origin,down;
+        origin.set(b.feet[0],b.feet[1]+b.height+0.5f,b.feet[2]);
+        down.set(0.f,-1.f,0.f);
+        collide::ray_defs ray(origin,down,b.height+1.f,CDB::OPT_ONLYNEAREST,collide::rqtShape);
+        collide::rq_results result;
+        // Explicit query of this private collision form, not a global spatial query.
+        return g_pGameLevel->ObjectSpace.RayQuery(result,CForm,ray);
+    }
+};
+}

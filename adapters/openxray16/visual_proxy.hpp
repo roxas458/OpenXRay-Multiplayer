@@ -3,6 +3,9 @@
 #include "bridge.hpp"
 #include "oxrmp/appearance.hpp"
 #include "oxrmp/actor_bounds.hpp"
+#include "oxrmp/actor_registry.hpp"
+#include "oxrmp/contacts.hpp"
+#include "native_query_body.hpp"
 #include "xrEngine/IGame_Level.h"
 #include "xrEngine/IRenderable.h"
 #include "xrEngine/Render.h"
@@ -141,18 +144,23 @@ public:
         initialized=true; previous_motion=motion; previous_direction=view.direction; return true;
     }
 };
-// Session-owned remote actor; no CGameObject, ALife registration, script binder,
-// inventory ownership, local control or physics-shell side effects.
+// Session-owned remote actor. Optional private native query body is never spawned
+// into the campaign or registered with the dynamic physics solver.
 class RemoteActor final {
     using Clock=std::chrono::steady_clock;
-    const std::uint64_t id_;
+    const std::uint64_t id_, token_;
+    std::unique_ptr<NativeQueryBody> body_;
     std::unique_ptr<Proxy> visual_;
     ActorBounds bounds_{};
     Equipment equipment_{};
     bool equipment_known_=false;
     Clock::time_point next_probe_{};
 public:
-    explicit RemoteActor(std::uint64_t id):id_(id) {}
+    explicit RemoteActor(std::uint64_t id,std::uint64_t token):id_(id),token_(token) {
+        const char* native_objects=std::getenv("OXRMP_NATIVE_OBJECTS");
+        if(native_objects && std::string(native_objects)=="1") body_=std::make_unique<NativeQueryBody>();
+        Msg("OXRMP: actor created peer=%llu token=%llu native_query=%d",static_cast<unsigned long long>(id_),static_cast<unsigned long long>(token_),int(bool(body_)));
+    }
     const ActorBounds& bounds() const { return bounds_; }
     const Equipment& equipment() const { return equipment_; }
     bool update(const native::RemoteView& view,const Fvector& observer,Motion observer_motion,
@@ -160,6 +168,7 @@ public:
         if(view.id!=id_) return false;
         bounds_=bounds_for(view.position,view.motion);
         if(!bounds_.valid()) return false;
+        if(body_) body_->update_shape(bounds_,view.body_yaw);
         if(!equipment_known_ || equipment_!=view.equipment) {
             equipment_known_=true; equipment_=view.equipment;
             Msg("OXRMP: equipment id=%llu outfit=%llu helmet=%llu backpack=%llu",
@@ -191,17 +200,17 @@ public:
             Msg("OXRMP: actor collision probe id=%llu local_overlap=%d ground=%d ground_delta=%.3f",
                 static_cast<unsigned long long>(id_),int(bounds_.overlaps(local)),int(ground),
                 ground?result.range-0.35f:0.f);
+            if(body_) Msg("OXRMP: native shape probe peer=%llu token=%llu hit=%d",static_cast<unsigned long long>(id_),static_cast<unsigned long long>(token_),int(body_->probe(bounds_)));
         }
         return true;
     }
 };
-inline std::map<std::uint64_t,std::unique_ptr<RemoteActor>>& actors() {
-    static std::map<std::uint64_t,std::unique_ptr<RemoteActor>> items;
-    return items;
-}
+inline ActorRegistry<RemoteActor>& actors() { static ActorRegistry<RemoteActor> value; return value; }
+inline Contacts& contacts() { static Contacts value; return value; }
+inline std::map<std::uint64_t,std::string>& outfits() { static std::map<std::uint64_t,std::string> value; return value; }
 inline AppearanceCatalog& catalog() { static AppearanceCatalog value; return value; }
 inline bool& catalog_initialized() { static bool value=false; return value; }
-inline void clear() { actors().clear(); catalog().clear(); catalog_initialized()=false; }
+inline void clear() { contacts().clear(); actors().clear(); outfits().clear(); catalog().clear(); catalog_initialized()=false; }
 inline bool local_mesh_exists(const std::string& name) {
     string_path filename;
     const auto ogf=name+".ogf";
@@ -223,13 +232,16 @@ inline void configure_catalog() {
         start=end+1;
     }
 }
-inline void update(const char* model,const Fvector& observer,Motion observer_motion) {
+inline void update(const char* model,const Fvector& observer,Motion observer_motion,const Equipment& local_equipment) {
     if(!model || !*model || !g_pGamePersistent || !g_pGamePersistent->SpatialSpace.m_root || !GEnv.Render) { clear(); return; }
     configure_catalog();
     // Learn the current local actor mesh; never load a peer-supplied path.
     catalog().add(model);
+    const auto local_model=normalize_model(model);
+    if(local_equipment[0] && !local_model.empty() && local_mesh_exists(local_model) && (outfits().size()<64 || outfits().count(local_equipment[0])))
+        outfits()[local_equipment[0]]=local_model;
     const auto views=native::visible();
-    auto& items=actors();
+    auto& items=actors().entries();
     for(auto it=items.begin();it!=items.end();) {
         bool seen=false; for(const auto& v:views) if(v.id==it->first) { seen=true; break; }
         if(!seen) { Msg("OXRMP: remote actor removed for %llu",static_cast<unsigned long long>(it->first)); it=items.erase(it); } else ++it;
@@ -237,12 +249,23 @@ inline void update(const char* model,const Fvector& observer,Motion observer_mot
     for(const auto& v:views) {
         auto resolved=catalog().resolve(v.appearance);
         if(!resolved.empty() && !local_mesh_exists(resolved)) resolved.clear();
-        auto& item=items[v.id];
-        if(!item) item=std::make_unique<RemoteActor>(v.id);
-        if(!item->update(v,observer,observer_motion,resolved,model)) {
+        if(resolved.empty() && v.equipment[0]) {
+            auto outfit=outfits().find(v.equipment[0]);
+            if(outfit!=outfits().end() && local_mesh_exists(outfit->second)) resolved=outfit->second;
+        }
+        auto* entry=actors().ensure(v.id);
+        if(!entry) continue;
+        if(!entry->actor->update(v,observer,observer_motion,resolved,model)) {
             Msg("OXRMP: remote actor update failed id=%llu",static_cast<unsigned long long>(v.id));
             items.erase(v.id);
         }
+    }
+    std::map<std::uint64_t,ActorBounds> bounds;
+    bounds.emplace(0,bounds_for({observer.x,observer.y,observer.z},observer_motion));
+    for(const auto& entry:items) bounds.emplace(entry.second.token,entry.second.actor->bounds());
+    for(const auto& event:contacts().update(bounds)) {
+        Msg("OXRMP: contact %s tokens=%llu/%llu",event.entered?"enter":"exit",
+            static_cast<unsigned long long>(event.pair.first),static_cast<unsigned long long>(event.pair.second));
     }
 }
 }

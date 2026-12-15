@@ -2,6 +2,15 @@
 
 Development milestones are recorded here. They are source updates, not promises of playable releases.
 
+## 0.5.2-dev — Native Query Object & Contact Lifecycle
+
+- Private per-participant registry with nonreused tokens and bounded capacity.
+- Optional independent CGameObject with native CCF_Shape, updated per pose and queried explicitly; never registered in campaign or solver.
+- Local/remote and remote/remote contact enter/exit detection; no force response.
+- Learn trusted local outfit-to-model mappings for fallback appearance.
+- Repair malformed PowerShell launcher parameter block; add opt-in NativeObjects switch.
+- Add registry and contact lifecycle tests. Protocol v6 retained. No builds or tests executed.
+
 ## 0.5.1-dev — Remote Actor Lifecycle & Collision Queries
 
 - Protocol v6 adds read-only outfit, helmet and backpack section fingerprints to pose snapshots.
