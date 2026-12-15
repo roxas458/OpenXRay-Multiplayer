@@ -71,7 +71,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             enabled=true;
             char message[256];
-            std::snprintf(message,sizeof message,"OXRMP: 0.6.1-dev mode=%s level=%s protocol=11",mode,map.c_str());
+            std::snprintf(message,sizeof message,"OXRMP: 0.6.2-dev mode=%s level=%s protocol=11",mode,map.c_str());
             log(message);
         }
         if(!enabled) return;

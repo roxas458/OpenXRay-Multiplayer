@@ -2,6 +2,12 @@
 
 Development milestones are recorded here. They are source updates, not promises of playable releases.
 
+## 0.6.2-dev — First Unified Native Windows Build Candidate
+
+- Prepare versioned Windows x64 build and core regression candidate from 0.6.1.
+- Build/test results pending; no claim of successful compilation or gameplay.
+- Main workflows remain manual-only.
+
 ## 0.6.1-dev — Advanced Native Runtime Stability & Pre-Build Validation
 
 - Enforce packet length and host control-message identities; own incoming ENet packets with RAII and require the actual ready flag.
