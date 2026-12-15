@@ -1,5 +1,6 @@
 #pragma once
 #include "oxrmp/session.hpp"
+#include "oxrmp/motion.hpp"
 #include <vector>
 #include <optional>
 #include <array>
@@ -10,6 +11,9 @@ struct Pose {
     std::array<std::int32_t,3> position{}; // centimeters
     std::array<std::int32_t,3> look{}; // direction, thousandths
     std::uint8_t moving=0;
+    std::int16_t body_yaw=0; // signed centidegrees in [-18000,18000]
+    Motion motion=Motion::idle;
+    Direction direction=Direction::forward;
 };
 bool valid_pose(const Pose&);
 struct Message {

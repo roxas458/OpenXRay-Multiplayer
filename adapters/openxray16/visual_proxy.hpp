@@ -19,10 +19,34 @@
 namespace oxrmp::visual {
 class Proxy final : public SpatialBase, public RenderableBase {
     using Clock=std::chrono::steady_clock;
-    bool initialized=false, moving=false;
-    float heading=0;
+    bool initialized=false;
+    Motion previous_motion=Motion::idle;
+    Direction previous_direction=Direction::forward;
     std::atomic<unsigned> submissions{0};
     Clock::time_point last_report{};
+    static const char* suffix(Direction direction) {
+        switch(direction) {
+            case Direction::backward: return "back";
+            case Direction::left: return "ls";
+            case Direction::right: return "rs";
+            default: return "fwd";
+        }
+    }
+    static std::string legs_cycle(Motion motion,Direction direction) {
+        switch(motion) {
+            case Motion::walk: return std::string("norm_walk_")+suffix(direction)+"_0";
+            case Motion::run: return std::string("norm_run_")+suffix(direction)+"_0";
+            case Motion::sprint:
+                return direction==Direction::left?"norm_escape_ls_00":direction==Direction::right?"norm_escape_rs_00":"norm_escape_00";
+            case Motion::crouch_idle: return "cr_idle_0";
+            case Motion::crouch_walk: return std::string("cr_walk_")+suffix(direction)+"_0";
+            case Motion::jump: return "norm_jump_begin";
+            case Motion::fall: return "norm_jump_idle";
+            case Motion::landing: return "norm_jump_end";
+            case Motion::climb: return std::string("cl_run_")+suffix(direction)+"_0";
+            default: return "norm_idle_0";
+        }
+    }
     static bool play(IKinematicsAnimated* anim,const char* cycle,bool mix) {
         if(!cycle || !*cycle) return false;
         const auto motion=anim->ID_Cycle_Safe(cycle);
@@ -64,22 +88,24 @@ public:
     }
     bool update(const native::RemoteView& view,const Fvector& observer) {
         if(!renderable.visual) return false;
-        const auto& p=view.position; const auto& d=view.look;
-        if(d[0]*d[0]+d[2]*d[2]>0.0001f) heading=std::atan2(d[0],d[2]);
-        renderable.xform.rotateY(heading);
+        const auto& p=view.position;
+        renderable.xform.rotateY(view.body_yaw);
         renderable.xform.c.set(p[0],p[1],p[2]);
         spatial.sphere.P.set(p[0],p[1]+0.9f,p[2]);
         spatial.sphere.R=2.f;
         if(auto* anim=renderable.visual->dcast_PKinematicsAnimated()) {
-            if(!initialized || moving!=view.moving) {
+            if(!initialized || previous_motion!=view.motion || previous_direction!=view.direction) {
+                const auto standard=legs_cycle(view.motion,view.direction);
+                const bool crouched=view.motion==Motion::crouch_idle || view.motion==Motion::crouch_walk;
                 const char* override_cycle=std::getenv(view.moving?"OXRMP_MOVE_CYCLE":"OXRMP_IDLE_CYCLE");
-                const char* standard=view.moving?"norm_walk_fwd_0":"norm_idle_0";
-                const bool legs=play(anim,override_cycle,initialized) || play(anim,standard,initialized)
-                    || play(anim,"norm_idle_0",initialized);
-                const bool torso=play(anim,"norm_torso_0_aim_0",initialized);
+                const bool legs=play(anim,override_cycle,initialized) || play(anim,standard.c_str(),initialized)
+                    || play(anim,crouched?"cr_idle_0":"norm_idle_0",initialized) || play(anim,"norm_idle_0",initialized);
+                const bool torso=play(anim,crouched?"cr_torso_0_aim_0":"norm_torso_0_aim_0",initialized)
+                    || play(anim,"norm_torso_0_aim_0",initialized);
                 const bool head=play(anim,"head_idle_0",initialized);
-                Msg("OXRMP: cycles id=%llu moving=%d legs=%d torso=%d head=%d",
-                    static_cast<unsigned long long>(view.id),int(view.moving),int(legs),int(torso),int(head));
+                Msg("OXRMP: cycles id=%llu motion=%u direction=%u legs=%d torso=%d head=%d",
+                    static_cast<unsigned long long>(view.id),static_cast<unsigned>(view.motion),
+                    static_cast<unsigned>(view.direction),int(legs),int(torso),int(head));
             }
             anim->UpdateTracks();
         }
@@ -101,7 +127,7 @@ public:
                 k?static_cast<unsigned>(k->LL_BoneCount()):0u,rendered);
             last_report=now;
         }
-        initialized=true; moving=view.moving; return true;
+        initialized=true; previous_motion=view.motion; previous_direction=view.direction; return true;
     }
 };
 inline std::map<std::uint64_t,std::unique_ptr<Proxy>>& proxies() {

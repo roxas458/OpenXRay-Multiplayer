@@ -28,7 +28,24 @@ def main():
             const auto dir = actor->cam_Active()->Direction();
             const float p[] = {pos.x, pos.y, pos.z};
             const float d[] = {dir.x, dir.y, dir.z};
-            oxrmp::native::tick([](const char* s) { Msg("%s", s); }, name().c_str(), p, d);
+            const auto body = actor->XFORM().k;
+            const auto state = actor->MovingState();
+            const bool moving = (state & mcAnyMove) != 0;
+            auto motion = oxrmp::Motion::idle;
+            if (state & mcClimb) motion = oxrmp::Motion::climb;
+            else if (state & (mcLanding | mcLanding2)) motion = oxrmp::Motion::landing;
+            else if (state & mcFall) motion = oxrmp::Motion::fall;
+            else if (state & mcJump) motion = oxrmp::Motion::jump;
+            else if (state & mcCrouch) motion = moving ? oxrmp::Motion::crouch_walk : oxrmp::Motion::crouch_idle;
+            else if (moving) {
+                if (state & mcSprint) motion = oxrmp::Motion::sprint;
+                else motion = isActorAccelerated(state, actor->IsZoomAimingMode()) ? oxrmp::Motion::run : oxrmp::Motion::walk;
+            }
+            auto direction = oxrmp::Direction::forward;
+            if (state & mcBack) direction = oxrmp::Direction::backward;
+            else if (!(state & mcFwd) && (state & mcLStrafe)) direction = oxrmp::Direction::left;
+            else if (!(state & mcFwd) && (state & mcRStrafe)) direction = oxrmp::Direction::right;
+            oxrmp::native::tick([](const char* s) { Msg("%s", s); }, name().c_str(), p, d, body.x, body.z, motion, direction, moving);
             oxrmp::visual::update(actor->cNameVisual().c_str(), pos);
         }
         else

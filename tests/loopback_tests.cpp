@@ -29,10 +29,10 @@ int main() {
     if(!a.ready()) return 3;
     bool seen=false;
     if(!until([&]{return seen;},[&](int side,const Message& m){if(side==2 && m.kind==Kind::ready && m.id==aid) seen=true;})) return 4;
-    Pose pose{1,{100,-200,300},{0,0,1000},1};
+    Pose pose{1,{100,-200,300},{0,0,1000},1,4500,Motion::run,Direction::right};
     if(!a.publish(pose)) return 8;
     seen=false;
-    if(!until([&]{return seen;},[&](int side,const Message& m){if(side==2 && m.kind==Kind::pose && m.id==aid && m.pose.position==pose.position) seen=true;})) return 9;
+    if(!until([&]{return seen;},[&](int side,const Message& m){if(side==2 && m.kind==Kind::pose && m.id==aid && m.pose.position==pose.position && m.pose.body_yaw==pose.body_yaw && m.pose.motion==pose.motion && m.pose.direction==pose.direction) seen=true;})) return 9;
     if(!server.ready() || !server.publish(pose)) return 10;
     seen=false;
     if(!until([&]{return seen;},[&](int side,const Message& m){if(side==2 && m.kind==Kind::pose && m.id==server.id()) seen=true;})) return 11;

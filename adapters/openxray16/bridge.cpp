@@ -17,7 +17,7 @@ std::string map;
 Retry retry;
 bool configured=false, enabled=false, hosting=false;
 std::string address;
-Profile profile{Game::custom,"","",3};
+Profile profile{Game::custom,"","",wire_version};
 std::uint32_t sequence=0;
 Pose last{};
 Clock::time_point last_send{}, last_log{};
@@ -33,7 +33,7 @@ void retry_later(Logger log,Clock::time_point now) {
     log(message);
 }
 }
-void tick(Logger log,const char* level,const float* position,const float* look) noexcept {
+void tick(Logger log,const char* level,const float* position,const float* look,float body_x,float body_z,Motion motion,Direction direction,bool moving) noexcept {
     try {
         if(!level || !*level || !position || !look) { if(endpoint) stop(); return; }
         if(map!=level) { stop(); map=level; }
@@ -50,7 +50,7 @@ void tick(Logger log,const char* level,const float* position,const float* look) 
             else { log("OXRMP: unsupported game configuration"); return; }
             hosting=std::strcmp(mode,"host")==0;
             if(!hosting && std::strcmp(mode,"client")!=0) { log("OXRMP: invalid mode"); return; }
-            profile={target,"openxray16:"+map,manifest,3};
+            profile={target,"openxray16:"+map,manifest,wire_version};
             const char* ip=std::getenv("OXRMP_ADDRESS");
             address=ip?ip:"127.0.0.1";
             if(!local_ipv4(address.c_str()) || encode({Kind::hello,0,profile}).empty()) {
@@ -58,7 +58,7 @@ void tick(Logger log,const char* level,const float* position,const float* look) 
             }
             enabled=true;
             char message[256];
-            std::snprintf(message,sizeof message,"OXRMP: 0.4.4-dev mode=%s level=%s protocol=3",mode,map.c_str());
+            std::snprintf(message,sizeof message,"OXRMP: 0.4.5-dev mode=%s level=%s protocol=4",mode,map.c_str());
             log(message);
         }
         if(!enabled) return;
@@ -105,16 +105,18 @@ void tick(Logger log,const char* level,const float* position,const float* look) 
         }
         if(norm<0.0001 || !std::isfinite(norm)) return;
         for(unsigned i=0;i<3;++i) pose.look[i]=static_cast<std::int32_t>(std::lround(look[i]/std::sqrt(norm)*1000));
-        double travel2=0;
-        for(unsigned i=0;i<3;++i) { const auto delta=double(pose.position[i])-last.position[i]; travel2+=delta*delta; }
-        pose.moving=sequence && travel2>=(last.moving?4.0:16.0);
+        if(!std::isfinite(body_x) || !std::isfinite(body_z) || !valid_motion(motion,direction)) return;
+        const double yaw=std::abs(body_x)+std::abs(body_z)>0.0001f
+            ? std::atan2(double(body_x),double(body_z)) : last.body_yaw*pi/18000.0;
+        pose.body_yaw=static_cast<std::int16_t>(std::lround(yaw*18000.0/pi));
+        pose.motion=motion; pose.direction=direction; pose.moving=moving?1:0;
         if(endpoint->publish(pose)) { last=pose; sequence=pose.sequence; last_send=now; }
     } catch(...) { clear_connection(); retry.reject(); log("OXRMP: bridge stopped after error; reload level to retry"); }
 }
 std::vector<RemoteView> visible() {
     std::vector<RemoteView> result;
     for(const auto& entry:replicas.visible(time_now()))
-        result.push_back({entry.first,entry.second.position,entry.second.look,entry.second.moving});
+        result.push_back({entry.first,entry.second.position,entry.second.look,entry.second.moving,entry.second.body_yaw,entry.second.motion,entry.second.direction});
     return result;
 }
 void stop() noexcept { clear_connection(); retry.reset(); configured=false; enabled=false; hosting=false; map.clear(); address.clear(); }

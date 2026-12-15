@@ -2,13 +2,17 @@
 #include <cstdint>
 #include <vector>
 #include <array>
+#include "oxrmp/motion.hpp"
 namespace oxrmp::native {
 using Logger=void(*)(const char*);
-void tick(Logger,const char* level,const float* position,const float* look) noexcept;
+void tick(Logger,const char* level,const float* position,const float* look,float body_x,float body_z,Motion motion,Direction direction,bool moving) noexcept;
 struct RemoteView {
     std::uint64_t id;
     std::array<float,3> position,look;
     bool moving;
+    float body_yaw;
+    Motion motion;
+    Direction direction;
 };
 std::vector<RemoteView> visible();
 void stop() noexcept;

@@ -6,6 +6,9 @@ namespace oxrmp {
 struct Sample {
     std::array<float,3> position{}, look{};
     bool moving=false;
+    float body_yaw=0;
+    Motion motion=Motion::idle;
+    Direction direction=Direction::forward;
 };
 class Replicas {
 public:

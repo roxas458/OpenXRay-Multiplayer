@@ -20,6 +20,8 @@ bool Replicas::apply(const Message& m,double now) {
         target.look[i]=m.pose.look[i]/1000.f;
     }
     target.moving=m.pose.moving!=0;
+    target.body_yaw=static_cast<float>(m.pose.body_yaw*pi/18000.0);
+    target.motion=m.pose.motion; target.direction=m.pose.direction;
     auto previous=t.has?sample(m.id,now):std::nullopt;
     float distance2=0;
     if(previous) for(unsigned i=0;i<3;++i) {
@@ -48,7 +50,10 @@ std::optional<Sample> Replicas::sample(std::uint64_t id,double now) const {
     }
     if(norm>0.0001f) { for(auto& x:s.look) x/=std::sqrt(norm); }
     else { for(unsigned i=0;i<3;++i) s.look[i]=t.to.look[i]/1000.f; }
-    s.moving=t.to.moving!=0;
+    const double yaw=t.to.body_yaw*pi/18000.0;
+    const double delta=std::remainder(yaw-t.from.body_yaw,2*pi);
+    s.body_yaw=static_cast<float>(std::remainder(t.from.body_yaw+delta*a,2*pi));
+    s.moving=t.to.moving!=0; s.motion=t.to.motion; s.direction=t.to.direction;
     return s;
 }
 }

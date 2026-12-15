@@ -21,5 +21,14 @@ int main() {
     if(!r.apply(m,4)) return 12;
     s=r.sample(2,4); if(!s || std::abs(s->position[0]-101)>0.01) return 13;
     if(!r.apply({Kind::left,2},4) || r.size()) return 5;
+    Replicas turn;
+    Message rot{Kind::pose,3}; rot.pose={1,{0,0,0},{0,0,1000},0,17900,Motion::idle,Direction::forward};
+    if(!turn.apply({Kind::joined,3},0) || !turn.apply({Kind::ready,3},0) || !turn.apply(rot,0)) return 14;
+    rot.pose.sequence=2; rot.pose.body_yaw=-17900; rot.pose.motion=Motion::crouch_walk; rot.pose.direction=Direction::left;
+    if(!turn.apply(rot,0.1)) return 15;
+    auto mid=turn.sample(3,0.15);
+    if(!mid || std::abs(std::abs(mid->body_yaw)-pi)>0.01 || mid->motion!=Motion::crouch_walk || mid->direction!=Direction::left) return 16;
+    auto end=turn.sample(3,0.21);
+    if(!end || std::abs(end->body_yaw+179*pi/180)>0.01) return 17;
     return 0;
 }
