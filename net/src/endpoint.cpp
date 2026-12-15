@@ -45,7 +45,7 @@ bool local_ipv4(const char* address) {
         || (parts[0]==172 && parts[1]>=16 && parts[1]<=31);
 }
 struct Endpoint::Impl {
-    struct Member { std::uint64_t id=0; bool ready=false; Clock::time_point since=Clock::now(); std::uint32_t sequence=0; Clock::time_point last{}; };
+    struct Member { std::uint64_t id=0; bool ready=false; Clock::time_point since=Clock::now(); std::uint32_t sequence=0; Clock::time_point last{}; std::uint32_t action_sequence=0; Clock::time_point action_window{}; unsigned action_count=0; };
     ENetHost* host=nullptr;
     ENetPeer* remote=nullptr;
     bool acquired=false, server=false, sent_ready=false;
@@ -53,7 +53,7 @@ struct Endpoint::Impl {
     std::unique_ptr<Session> session;
     std::unordered_map<ENetPeer*,Member> members;
     std::uint64_t next=2, self=0;
-    std::uint32_t local_sequence=0;
+    std::uint32_t local_sequence=0, local_action=0;
     Clock::time_point last_publish{};
     Clock::time_point started;
     void broadcast(const Message& m, ENetPeer* except=nullptr) {
@@ -120,6 +120,13 @@ bool Endpoint::publish(const Pose& pose) {
     p_->local_sequence=pose.sequence; p_->last_publish=now;
     return true;
 }
+bool Endpoint::publish_action(const Action& action) {
+    if(!active() || !p_->self || !p_->sent_ready || !valid_action(action) || action.sequence<=p_->local_action) return false;
+    Message m{Kind::action,p_->self}; m.action=action;
+    if(p_->server) p_->broadcast(m); else if(!send(p_->remote,m)) return false;
+    p_->local_action=action.sequence;
+    return true;
+}
 std::vector<Message> Endpoint::poll() {
     std::vector<Message> out;
     if(!active()) return out;
@@ -180,6 +187,15 @@ std::vector<Message> Endpoint::poll() {
                 auto now=Clock::now();
                 if(m->pose.sequence<=member.sequence || now-member.last<std::chrono::milliseconds(40)) continue;
                 member.sequence=m->pose.sequence; member.last=now;
+                p_->broadcast(*m,e.peer); out.push_back(*m);
+            } else if(m->kind==Kind::action && m->id==member.id && member.ready) {
+                if(m->action.sequence<=member.action_sequence) continue;
+                const auto now=Clock::now();
+                if(now-member.action_window>=std::chrono::seconds(1)) {
+                    member.action_window=now; member.action_count=0;
+                }
+                if(++member.action_count>20) { reject(e.peer); continue; }
+                member.action_sequence=m->action.sequence;
                 p_->broadcast(*m,e.peer); out.push_back(*m);
             } else { reject(e.peer); }
         }

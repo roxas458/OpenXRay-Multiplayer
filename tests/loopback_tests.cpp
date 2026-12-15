@@ -30,9 +30,13 @@ int main() {
     bool seen=false;
     if(!until([&]{return seen;},[&](int side,const Message& m){if(side==2 && m.kind==Kind::ready && m.id==aid) seen=true;})) return 4;
     Pose pose{1,{100,-200,300},{0,0,1000},1,4500,Motion::run,Direction::right};
+    pose.appearance=987654321ull;
     if(!a.publish(pose)) return 8;
     seen=false;
-    if(!until([&]{return seen;},[&](int side,const Message& m){if(side==2 && m.kind==Kind::pose && m.id==aid && m.pose.position==pose.position && m.pose.body_yaw==pose.body_yaw && m.pose.motion==pose.motion && m.pose.direction==pose.direction) seen=true;})) return 9;
+    if(!until([&]{return seen;},[&](int side,const Message& m){if(side==2 && m.kind==Kind::pose && m.id==aid && m.pose.position==pose.position && m.pose.body_yaw==pose.body_yaw && m.pose.motion==pose.motion && m.pose.direction==pose.direction && m.pose.appearance==pose.appearance) seen=true;})) return 9;
+    if(!a.publish_action({1,Motion::jump}) || a.publish_action({1,Motion::jump})) return 18;
+    seen=false;
+    if(!until([&]{return seen;},[&](int side,const Message& m){if(side==2 && m.kind==Kind::action && m.id==aid && m.action.sequence==1 && m.action.motion==Motion::jump) seen=true;})) return 19;
     if(!server.ready() || !server.publish(pose)) return 10;
     seen=false;
     if(!until([&]{return seen;},[&](int side,const Message& m){if(side==2 && m.kind==Kind::pose && m.id==server.id()) seen=true;})) return 11;

@@ -2,6 +2,8 @@
 #include "oxrmp/endpoint.hpp"
 #include "oxrmp/replica.hpp"
 #include "oxrmp/retry.hpp"
+#include "oxrmp/appearance.hpp"
+#include <deque>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -18,12 +20,16 @@ Retry retry;
 bool configured=false, enabled=false, hosting=false;
 std::string address;
 Profile profile{Game::custom,"","",wire_version};
-std::uint32_t sequence=0;
+std::uint32_t sequence=0, action_sequence=0;
+Motion previous_motion=Motion::idle;
+bool motion_initialized=false;
+struct PendingAction { Motion motion; Clock::time_point at; };
+std::deque<PendingAction> pending;
 Pose last{};
 Clock::time_point last_send{}, last_log{};
 double time_now() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
 void clear_connection() noexcept {
-    endpoint.reset(); replicas.clear(); sequence=0; last={}; last_send={}; last_log={};
+    endpoint.reset(); replicas.clear(); sequence=0; action_sequence=0; pending.clear(); motion_initialized=false; previous_motion=Motion::idle; last={}; last_send={}; last_log={};
 }
 void retry_later(Logger log,Clock::time_point now) {
     clear_connection();
@@ -33,7 +39,7 @@ void retry_later(Logger log,Clock::time_point now) {
     log(message);
 }
 }
-void tick(Logger log,const char* level,const float* position,const float* look,float body_x,float body_z,Motion motion,Direction direction,bool moving) noexcept {
+void tick(Logger log,const char* level,const float* position,const float* look,float body_x,float body_z,Motion motion,Direction direction,bool moving,const char* model) noexcept {
     try {
         if(!level || !*level || !position || !look) { if(endpoint) stop(); return; }
         if(map!=level) { stop(); map=level; }
@@ -58,7 +64,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             enabled=true;
             char message[256];
-            std::snprintf(message,sizeof message,"OXRMP: 0.4.5-dev mode=%s level=%s protocol=4",mode,map.c_str());
+            std::snprintf(message,sizeof message,"OXRMP: 0.5.0-dev mode=%s level=%s protocol=5",mode,map.c_str());
             log(message);
         }
         if(!enabled) return;
@@ -95,6 +101,19 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
         }
         if(!endpoint->active()) { log("OXRMP: session closed"); retry_later(log,now); return; }
+        // Capture discrete transitions every game frame, independently of pose cadence.
+        if(endpoint->id() && valid_motion(motion,direction)) {
+            if(motion_initialized && previous_motion!=motion && (motion==Motion::jump || motion==Motion::landing)) {
+                if(pending.size()<8) pending.push_back({motion,now});
+                else log("OXRMP: action queue full");
+            }
+            previous_motion=motion; motion_initialized=true;
+            while(!pending.empty() && now-pending.front().at>std::chrono::seconds(1)) pending.pop_front();
+            while(!pending.empty() && action_sequence!=0xffffffffu) {
+                if(!endpoint->publish_action({action_sequence+1,pending.front().motion})) break;
+                ++action_sequence; pending.pop_front();
+            }
+        }
         if(now-last_send<std::chrono::milliseconds(75) || sequence==0xffffffffu) return;
         Pose pose; pose.sequence=sequence+1;
         double norm=0;
@@ -110,13 +129,14 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             ? std::atan2(double(body_x),double(body_z)) : last.body_yaw*pi/18000.0;
         pose.body_yaw=static_cast<std::int16_t>(std::lround(yaw*18000.0/pi));
         pose.motion=motion; pose.direction=direction; pose.moving=moving?1:0;
+        pose.appearance=model?model_id(model):0;
         if(endpoint->publish(pose)) { last=pose; sequence=pose.sequence; last_send=now; }
     } catch(...) { clear_connection(); retry.reject(); log("OXRMP: bridge stopped after error; reload level to retry"); }
 }
 std::vector<RemoteView> visible() {
     std::vector<RemoteView> result;
     for(const auto& entry:replicas.visible(time_now()))
-        result.push_back({entry.first,entry.second.position,entry.second.look,entry.second.moving,entry.second.body_yaw,entry.second.motion,entry.second.direction});
+        result.push_back({entry.first,entry.second.position,entry.second.look,entry.second.moving,entry.second.body_yaw,entry.second.motion,entry.second.direction,entry.second.appearance,entry.second.action});
     return result;
 }
 void stop() noexcept { clear_connection(); retry.reset(); configured=false; enabled=false; hosting=false; map.clear(); address.clear(); }

@@ -15,6 +15,7 @@ public:
     std::vector<Message> poll();
     bool ready();
     bool publish(const Pose&);
+    bool publish_action(const Action&);
     void close();
     std::uint64_t id() const;
     bool active() const;

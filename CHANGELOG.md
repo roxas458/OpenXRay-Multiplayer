@@ -2,6 +2,16 @@
 
 Development milestones are recorded here. They are source updates, not promises of playable releases.
 
+## 0.5.0-dev — Remote Appearance & Reliable Action Foundation
+
+- Protocol v5: model appearance fingerprints and separate sequenced jump/landing messages over reliable ENet.
+- Capture short motion transitions before periodic pose sampling; deduplicate, bound and expire pending events.
+- Resolve appearance only through a local bounded mesh catalog; retain fallback for unknown assets.
+- Replace a remote player's visual instance without resetting unrelated peers; preserve action sequence on model replacement.
+- Audit native CActor spawn/destruction: local player identity, camera, news and inventory registries need isolation before full actor integration.
+- Add appearance, codec, replica and transport regression cases.
+- Physical collision, synchronized inventory and full native actors remain pending. No new builds or tests executed.
+
 ## 0.4.5-dev — Advanced Remote Player & Animation Synchronization
 
 - Wire protocol v4 adds bounded body yaw, locomotion and movement direction to pose packets; incompatible with v3.

@@ -9,6 +9,8 @@ struct Sample {
     float body_yaw=0;
     Motion motion=Motion::idle;
     Direction direction=Direction::forward;
+    std::uint64_t appearance=0;
+    Action action{};
 };
 class Replicas {
 public:
@@ -18,7 +20,7 @@ public:
     std::vector<std::pair<std::uint64_t,Sample>> visible(double now) const;
     std::size_t size() const { return peers_.size(); }
 private:
-    struct Track { bool ready=false, has=false; Sample from{}; Pose to{}; double arrival=0, duration=0.10; };
+    struct Track { bool ready=false, has=false; Sample from{}; Pose to{}; double arrival=0, duration=0.10; Action action{}; double action_at=0; };
     std::map<std::uint64_t,Track> peers_;
 };
 }

@@ -13,6 +13,11 @@ bool Replicas::apply(const Message& m,double now) {
     if(m.kind==Kind::left) { peers_.erase(it); return true; }
     auto& t=it->second;
     if(m.kind==Kind::ready) { t.ready=true; return true; }
+    if(m.kind==Kind::action) {
+        if(!t.ready || !valid_action(m.action) || m.action.sequence<=t.action.sequence
+            || (t.action.sequence && now<t.action_at)) return false;
+        t.action=m.action; t.action_at=now; return true;
+    }
     if(m.kind!=Kind::pose || !t.ready || !valid_pose(m.pose) || (t.has && (m.pose.sequence<=t.to.sequence || now<t.arrival))) return false;
     Sample target;
     for(unsigned i=0;i<3;++i) {
@@ -54,6 +59,8 @@ std::optional<Sample> Replicas::sample(std::uint64_t id,double now) const {
     const double delta=std::remainder(yaw-t.from.body_yaw,2*pi);
     s.body_yaw=static_cast<float>(std::remainder(t.from.body_yaw+delta*a,2*pi));
     s.moving=t.to.moving!=0; s.motion=t.to.motion; s.direction=t.to.direction;
+    s.appearance=t.to.appearance;
+    if(t.action.sequence && now>=t.action_at && now-t.action_at<=0.25) s.action=t.action;
     return s;
 }
 }

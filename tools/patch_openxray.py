@@ -45,7 +45,7 @@ def main():
             if (state & mcBack) direction = oxrmp::Direction::backward;
             else if (!(state & mcFwd) && (state & mcLStrafe)) direction = oxrmp::Direction::left;
             else if (!(state & mcFwd) && (state & mcRStrafe)) direction = oxrmp::Direction::right;
-            oxrmp::native::tick([](const char* s) { Msg("%s", s); }, name().c_str(), p, d, body.x, body.z, motion, direction, moving);
+            oxrmp::native::tick([](const char* s) { Msg("%s", s); }, name().c_str(), p, d, body.x, body.z, motion, direction, moving, actor->cNameVisual().c_str());
             oxrmp::visual::update(actor->cNameVisual().c_str(), pos);
         }
         else

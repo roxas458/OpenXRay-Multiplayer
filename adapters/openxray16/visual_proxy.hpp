@@ -1,6 +1,7 @@
 #pragma once
 // Included only in the pinned OpenXRay xrGame translation units.
 #include "bridge.hpp"
+#include "oxrmp/appearance.hpp"
 #include "xrEngine/IRenderable.h"
 #include "xrEngine/Render.h"
 #include "xrEngine/IGame_Persistent.h"
@@ -22,6 +23,8 @@ class Proxy final : public SpatialBase, public RenderableBase {
     bool initialized=false;
     Motion previous_motion=Motion::idle;
     Direction previous_direction=Direction::forward;
+    std::uint32_t played_action=0;
+    std::string model_name;
     std::atomic<unsigned> submissions{0};
     Clock::time_point last_report{};
     static const char* suffix(Direction direction) {
@@ -55,7 +58,7 @@ class Proxy final : public SpatialBase, public RenderableBase {
         return true;
     }
 public:
-    explicit Proxy(const char* model):SpatialBase(g_pGamePersistent->SpatialSpace) {
+    explicit Proxy(const char* model):SpatialBase(g_pGamePersistent->SpatialSpace),model_name(model) {
         spatial.type |= STYPE_RENDERABLE;
         // Obtain a separate model-pool instance from the named resource,
         // never clone the live first-person actor's visibility and pose.
@@ -79,6 +82,9 @@ public:
         }
     }
     ~Proxy() override { spatial_unregister(); }
+    const std::string& model() const { return model_name; }
+    bool loaded() const { return renderable.visual!=nullptr; }
+    void inherit_action(const Proxy& previous) { played_action=previous.played_action; }
     IRenderable* dcast_Renderable() override { return this; }
     void renderable_Render(u32 context, IRenderable* root) override {
         if(renderable.visual && !renderable.invisible) {
@@ -93,18 +99,20 @@ public:
         renderable.xform.c.set(p[0],p[1],p[2]);
         spatial.sphere.P.set(p[0],p[1]+0.9f,p[2]);
         spatial.sphere.R=2.f;
+        const auto motion=view.action.sequence?view.action.motion:view.motion;
+        const bool fresh_action=view.action.sequence && view.action.sequence>played_action;
         if(auto* anim=renderable.visual->dcast_PKinematicsAnimated()) {
-            if(!initialized || previous_motion!=view.motion || previous_direction!=view.direction) {
-                const auto standard=legs_cycle(view.motion,view.direction);
-                const bool crouched=view.motion==Motion::crouch_idle || view.motion==Motion::crouch_walk;
-                const char* override_cycle=std::getenv(view.moving?"OXRMP_MOVE_CYCLE":"OXRMP_IDLE_CYCLE");
+            if(!initialized || previous_motion!=motion || previous_direction!=view.direction || fresh_action) {
+                const auto standard=legs_cycle(motion,view.direction);
+                const bool crouched=motion==Motion::crouch_idle || motion==Motion::crouch_walk;
+                const char* override_cycle=view.action.sequence?nullptr:std::getenv(view.moving?"OXRMP_MOVE_CYCLE":"OXRMP_IDLE_CYCLE");
                 const bool legs=play(anim,override_cycle,initialized) || play(anim,standard.c_str(),initialized)
                     || play(anim,crouched?"cr_idle_0":"norm_idle_0",initialized) || play(anim,"norm_idle_0",initialized);
                 const bool torso=play(anim,crouched?"cr_torso_0_aim_0":"norm_torso_0_aim_0",initialized)
                     || play(anim,"norm_torso_0_aim_0",initialized);
                 const bool head=play(anim,"head_idle_0",initialized);
                 Msg("OXRMP: cycles id=%llu motion=%u direction=%u legs=%d torso=%d head=%d",
-                    static_cast<unsigned long long>(view.id),static_cast<unsigned>(view.motion),
+                    static_cast<unsigned long long>(view.id),static_cast<unsigned>(motion),
                     static_cast<unsigned>(view.direction),int(legs),int(torso),int(head));
             }
             anim->UpdateTracks();
@@ -127,18 +135,43 @@ public:
                 k?static_cast<unsigned>(k->LL_BoneCount()):0u,rendered);
             last_report=now;
         }
-        initialized=true; previous_motion=view.motion; previous_direction=view.direction; return true;
+        if(fresh_action) played_action=view.action.sequence;
+        initialized=true; previous_motion=motion; previous_direction=view.direction; return true;
     }
 };
 inline std::map<std::uint64_t,std::unique_ptr<Proxy>>& proxies() {
     static std::map<std::uint64_t,std::unique_ptr<Proxy>> items;
     return items;
 }
-inline std::string& source_model() { static std::string model; return model; }
-inline void clear() { proxies().clear(); source_model().clear(); }
+inline AppearanceCatalog& catalog() { static AppearanceCatalog value; return value; }
+inline bool& catalog_initialized() { static bool value=false; return value; }
+inline void clear() { proxies().clear(); catalog().clear(); catalog_initialized()=false; }
+inline bool local_mesh_exists(const std::string& name) {
+    string_path filename;
+    const auto ogf=name+".ogf";
+    return FS.exist(filename,"$game_meshes$",ogf.c_str()) || FS.exist(filename,"$level$",ogf.c_str());
+}
+inline void configure_catalog() {
+    if(catalog_initialized()) return;
+    catalog_initialized()=true;
+    const char* configured=std::getenv("OXRMP_MODEL_CATALOG");
+    if(!configured) return;
+    std::string names(configured);
+    if(names.size()>8192) return;
+    std::size_t start=0;
+    for(unsigned count=0;count<64 && start<names.size();++count) {
+        const auto end=names.find(';',start);
+        const auto candidate=normalize_model(names.substr(start,end==std::string::npos?end:end-start));
+        if(!candidate.empty() && local_mesh_exists(candidate)) catalog().add(candidate);
+        if(end==std::string::npos) break;
+        start=end+1;
+    }
+}
 inline void update(const char* model,const Fvector& observer) {
     if(!model || !*model || !g_pGamePersistent || !g_pGamePersistent->SpatialSpace.m_root || !GEnv.Render) { clear(); return; }
-    if(source_model()!=model) { clear(); source_model()=model; }
+    configure_catalog();
+    // Learn the current local actor mesh; never load a peer-supplied path.
+    catalog().add(model);
     const auto views=native::visible();
     auto& items=proxies();
     for(auto it=items.begin();it!=items.end();) {
@@ -146,15 +179,24 @@ inline void update(const char* model,const Fvector& observer) {
         if(!seen) { Msg("OXRMP: visual proxy removed for %llu",static_cast<unsigned long long>(it->first)); it=items.erase(it); } else ++it;
     }
     for(const auto& v:views) {
+        auto resolved=catalog().resolve(v.appearance);
+        if(!resolved.empty() && !local_mesh_exists(resolved)) resolved.clear();
+        // Keep a stable fallback if an appearance is unknown; a local outfit change
+        // must not rebuild every existing remote replica.
         auto& item=items[v.id];
-        const bool created=!item;
-        if(created) item=std::make_unique<Proxy>(model);
-        if(!item->update(v,observer)) {
-            Msg("OXRMP: visual proxy initialization failed for %llu",static_cast<unsigned long long>(v.id));
-            items.erase(v.id);
-        } else if(created) {
-            Msg("OXRMP: visual proxy created for %llu model=%s",static_cast<unsigned long long>(v.id),model);
+        const std::string desired=!resolved.empty()?resolved:(item?item->model():std::string(model));
+        if(!item || item->model()!=desired) {
+            auto replacement=std::make_unique<Proxy>(desired.c_str());
+            if(item) replacement->inherit_action(*item);
+            if(replacement->loaded() && replacement->update(v,observer)) {
+                item=std::move(replacement);
+                Msg("OXRMP: visual proxy ready id=%llu appearance=%llu model=%s",
+                    static_cast<unsigned long long>(v.id),static_cast<unsigned long long>(v.appearance),desired.c_str());
+            } else if(!item) {
+                items.erase(v.id); continue;
+            }
         }
+        if(item && !item->update(v,observer)) items.erase(v.id);
     }
 }
 }

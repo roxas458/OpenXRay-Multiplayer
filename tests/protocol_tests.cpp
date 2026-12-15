@@ -14,15 +14,22 @@ int main() {
     p.adapter=std::string(129,'x'); if(!encode({Kind::hello,0,p}).empty()) return 6;
     if(!encode({Kind::ready,0}).empty()) return 7;
     Message pose{Kind::pose,42}; pose.pose={9,{-100,200,-300},{0,0,1000},1,-17950,Motion::crouch_walk,Direction::left};
+    pose.pose.appearance=0x123456789abcdef0ull;
     b=encode(pose); m=decode(b.data(),b.size());
     if(!m || m->pose.position!=pose.pose.position || m->pose.sequence!=9 || m->id!=42) return 8;
     for(std::size_t i=0;i<b.size();++i) if(decode(b.data(),i)) return 9;
-    if(b.size()!=39 || m->pose.body_yaw!=-17950 || m->pose.motion!=Motion::crouch_walk || m->pose.direction!=Direction::left) return 11;
+    if(b.size()!=47 || m->pose.body_yaw!=-17950 || m->pose.motion!=Motion::crouch_walk || m->pose.direction!=Direction::left || m->pose.appearance!=pose.pose.appearance) return 11;
     auto bad=b; bad[2]=3; if(decode(bad.data(),bad.size())) return 12;
     bad=b; bad[37]=255; if(decode(bad.data(),bad.size())) return 13;
     bad=b; bad[38]=255; if(decode(bad.data(),bad.size())) return 14;
     bad=b; bad[35]=255; bad[36]=255; if(decode(bad.data(),bad.size())) return 15;
     auto invalid=pose; invalid.pose.body_yaw=18001; if(!encode(invalid).empty()) return 16;
     pose.pose.look={0,0,0}; if(!encode(pose).empty()) return 10;
+    Message action{Kind::action,42}; action.action={1,Motion::jump};
+    b=encode(action); m=decode(b.data(),b.size());
+    if(b.size()!=17 || !m || m->action.sequence!=1 || m->action.motion!=Motion::jump) return 17;
+    for(std::size_t i=0;i<b.size();++i) if(decode(b.data(),i)) return 18;
+    b.back()=static_cast<std::uint8_t>(Motion::run); if(decode(b.data(),b.size())) return 19;
+    action.action.sequence=0; if(!encode(action).empty()) return 20;
     return 0;
 }

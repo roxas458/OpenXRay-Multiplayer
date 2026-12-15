@@ -24,7 +24,7 @@ bool valid_pose(const Pose& p) {
 }
 Bytes encode(const Message& m) {
     auto k=static_cast<unsigned>(m.kind);
-    if(k<1 || k>7) return {};
+    if(k<1 || k>8) return {};
     Bytes b{'O','X',static_cast<std::uint8_t>(wire_version),static_cast<std::uint8_t>(k)};
     if(m.kind==Kind::hello) {
         if(m.id || !profile_ok(m.profile)) return {};
@@ -46,12 +46,17 @@ Bytes encode(const Message& m) {
             put(b,static_cast<std::uint32_t>(int(m.pose.body_yaw)+18000),2);
             b.push_back(static_cast<std::uint8_t>(m.pose.motion));
             b.push_back(static_cast<std::uint8_t>(m.pose.direction));
+            put(b,m.pose.appearance,8);
+        } else if(m.kind==Kind::action) {
+            if(!valid_action(m.action)) return {};
+            put(b,m.action.sequence,4);
+            b.push_back(static_cast<std::uint8_t>(m.action.motion));
         }
     }
     return b;
 }
 std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
-    if(!d || n<4 || n>max_packet || d[0]!='O' || d[1]!='X' || d[2]!=wire_version || d[3]<1 || d[3]>7)
+    if(!d || n<4 || n>max_packet || d[0]!='O' || d[1]!='X' || d[2]!=wire_version || d[3]<1 || d[3]>8)
         return std::nullopt;
     Message m{static_cast<Kind>(d[3])};
     std::size_t i=4;
@@ -72,7 +77,7 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
         }
         if(i!=n || !profile_ok(m.profile)) return std::nullopt;
     } else {
-        if(n!=(m.kind==Kind::pose?39u:12u)) return std::nullopt;
+        if(n!=(m.kind==Kind::pose?47u:m.kind==Kind::action?17u:12u)) return std::nullopt;
         m.id=get(8);
         if(!m.id) return std::nullopt;
         if(m.kind==Kind::pose) {
@@ -84,7 +89,12 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
             m.pose.body_yaw=static_cast<std::int16_t>(static_cast<int>(yaw)-18000);
             m.pose.motion=static_cast<Motion>(get(1));
             m.pose.direction=static_cast<Direction>(get(1));
+            m.pose.appearance=get(8);
             if(!valid_pose(m.pose)) return std::nullopt;
+        } else if(m.kind==Kind::action) {
+            m.action.sequence=static_cast<std::uint32_t>(get(4));
+            m.action.motion=static_cast<Motion>(get(1));
+            if(!valid_action(m.action)) return std::nullopt;
         }
     }
     return m;
