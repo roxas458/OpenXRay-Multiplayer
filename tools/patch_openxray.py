@@ -57,7 +57,7 @@ def main():
             }
             oxrmp::native::tick([](const char* s) { Msg("%s", s); }, name().c_str(), p, d, body.x, body.z, motion, direction, moving, actor->cNameVisual().c_str(), equipment, actor->GetfHealth());
             oxrmp::visual::update(actor->cNameVisual().c_str(), pos, motion, equipment);
-            oxrmp::world_native::update(name().c_str());
+            oxrmp::world_native::update(name().c_str(), actor->inventory());
         }
         else
         {

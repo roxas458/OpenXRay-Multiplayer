@@ -26,5 +26,7 @@ bool register_world_object(std::uint64_t,ObjectKind,const std::array<std::int32_
 bool observe_world_object(std::uint64_t,bool open,bool locked);
 std::optional<WorldObject> world_object(std::uint64_t);
 bool request_world(std::uint64_t,ObjectAction);
+bool observe_contents(std::uint64_t,const std::vector<SectionCount>&);
+std::optional<ContentsSnapshot> container_contents(std::uint64_t);
 void stop() noexcept;
 }

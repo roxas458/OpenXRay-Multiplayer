@@ -61,15 +61,25 @@ int main() {
     if(!a.interact({1,42,1,ObjectAction::open}) || a.interact({1,42,1,ObjectAction::open})) return 22;
     if(!until([&]{auto state=b.world_object(42); return state && state->open && state->revision==2;},ignore)) return 23;
     auto state=server.world_object(42); if(!state || !state->open || state->revision!=2) return 24;
+    if(!server.register_world_object(43,ObjectKind::container,pose.position,true,false,false)
+        || !server.observe_contents(43,{{10,2},{20,1}})
+        || !server.register_item({77,20,{OwnerKind::ground,0},1},pose.position)) return 27;
+    if(!until([&]{return a.item_state(77).has_value() && b.container_contents(43).has_value();},ignore)) return 28;
+    if(!a.transfer_item({1,77,1,{OwnerKind::player,renewed}}) || a.transfer_item({1,77,1,{OwnerKind::player,renewed}})) return 29;
+    if(!until([&]{auto item=b.item_state(77); return item && item->owner.id==renewed && item->revision==2;},ignore)) return 30;
+    if(!server.observe_contents(43,{})) return 31;
+    if(!until([&]{auto s=b.container_contents(43); return s && s->revision==2 && s->sections.empty();},ignore)) return 32;
     Endpoint late;
     if(!late.connect(port,p,address)) return 25;
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
-    while(std::chrono::steady_clock::now()<deadline && !late.world_object(42)) {
+    while(std::chrono::steady_clock::now()<deadline && (!late.world_object(42) || !late.item_state(77) || !late.container_contents(43))) {
         server.poll(); a.poll(); b.poll(); late.poll();
         if(late.id()) late.ready();
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     auto late_state=late.world_object(42);
     if(!late_state || !late_state->open || late_state->revision!=2) return 26;
+    auto late_item=late.item_state(77); auto late_contents=late.container_contents(43);
+    if(!late_item || late_item->revision!=2 || late_item->owner.id!=renewed || !late_contents || late_contents->revision!=2) return 33;
     return 0;
 }

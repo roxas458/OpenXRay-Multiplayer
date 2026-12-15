@@ -45,7 +45,7 @@ jobs:
       - name: Upload experimental mod overlay (no base game or SDK files)
         uses: actions/upload-artifact@v4
         with:
-          name: OXRMP-0.5.5-x64-overlay
+          name: OXRMP-0.5.6-x64-overlay
           path: playtest-local/overlay/
           if-no-files-found: error
           retention-days: 7

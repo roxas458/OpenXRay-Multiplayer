@@ -66,7 +66,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             enabled=true;
             char message[256];
-            std::snprintf(message,sizeof message,"OXRMP: 0.5.5-dev mode=%s level=%s protocol=8",mode,map.c_str());
+            std::snprintf(message,sizeof message,"OXRMP: 0.5.6-dev mode=%s level=%s protocol=9",mode,map.c_str());
             log(message);
         }
         if(!enabled) return;
@@ -90,6 +90,16 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             else if(m.kind==Kind::reject) {
                 log("OXRMP: session rejected; retries stopped until level reload");
                 clear_connection(); retry.reject(); return;
+            }
+            else if(m.kind==Kind::contents_snapshot) {
+                char message[192];
+                std::snprintf(message,sizeof message,"OXRMP: container contents id=%llu revision=%u sections=%u",
+                    static_cast<unsigned long long>(m.contents.container),static_cast<unsigned>(m.contents.revision),
+                    static_cast<unsigned>(m.contents.sections.size()));
+                log(message);
+            }
+            else if(m.kind==Kind::item_snapshot) {
+                // Synthetic ledger entries are not native game objects.
             }
             else if(m.kind==Kind::world_snapshot) {
                 char message[192];
@@ -161,6 +171,12 @@ bool request_world(std::uint64_t id,ObjectAction action) {
     auto state=endpoint->world_object(id);
     if(!state || !endpoint->interact({interaction_sequence+1,id,state->revision,action})) return false;
     ++interaction_sequence; return true;
+}
+bool observe_contents(std::uint64_t id,const std::vector<SectionCount>& sections) {
+    return hosting && endpoint && endpoint->observe_contents(id,sections);
+}
+std::optional<ContentsSnapshot> container_contents(std::uint64_t id) {
+    return endpoint?endpoint->container_contents(id):std::nullopt;
 }
 std::vector<RemoteView> visible() {
     std::vector<RemoteView> result;

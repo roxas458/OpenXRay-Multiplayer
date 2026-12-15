@@ -3,6 +3,8 @@
 #include "oxrmp/world_binding.hpp"
 #include "PhysicObject.h"
 #include "InventoryBox.h"
+#include "Inventory.h"
+#include "inventory_item.h"
 #include "xrEngine/IGame_Level.h"
 #include <chrono>
 #include <cstdlib>
@@ -16,6 +18,8 @@ struct LocalState {
     AppliedWorldRevision applied;
     bool inventory_known=false;
     std::uint64_t inventory_signature=0;
+    std::uint32_t compared_revision=0;
+    bool contents_equal=false, compared=false;
 };
 struct Runtime {
     std::uint64_t epoch=0;
@@ -25,6 +29,7 @@ struct Runtime {
     std::set<std::uint64_t> discovered;
     Clock::time_point next{};
     bool initialized=false,discover=false;
+    LocalState actor_inventory;
 };
 inline Runtime& runtime() { static Runtime value; return value; }
 inline void clear() { runtime()=Runtime{}; }
@@ -89,6 +94,23 @@ inline void inventory_probe(CInventoryBox* box,LocalState& local,std::uint64_t i
         sections.push_back(hash);
     }
     std::sort(sections.begin(),sections.end());
+    std::vector<SectionCount> counts;
+    for(auto hash:sections) {
+        if(counts.empty() || counts.back().section!=hash) counts.push_back({hash,1});
+        else ++counts.back().count;
+    }
+    // Fail closed on oversized inventories; never transmit a truncated snapshot.
+    if(counts.size()<=24) {
+        if(native::is_host()) native::observe_contents(id,counts);
+        else if(auto state=native::container_contents(id)) {
+            const bool equal=state->sections==counts;
+            if(!local.compared || local.compared_revision!=state->revision || local.contents_equal!=equal) {
+                local.compared=true; local.compared_revision=state->revision; local.contents_equal=equal;
+                Msg("OXRMP: native contents comparison id=%llu revision=%u match=%d",
+                    static_cast<unsigned long long>(id),static_cast<unsigned>(state->revision),int(equal));
+            }
+        }
+    }
     std::uint64_t signature=14695981039346656037ull;
     for(auto hash:sections) for(unsigned i=0;i<8;++i) { signature^=(hash>>(8*i))&255u; signature*=1099511628211ull; }
     if(!local.inventory_known || local.inventory_signature!=signature) {
@@ -97,7 +119,27 @@ inline void inventory_probe(CInventoryBox* box,LocalState& local,std::uint64_t i
             static_cast<unsigned long long>(id),static_cast<unsigned>(sections.size()),static_cast<unsigned long long>(signature));
     }
 }
-inline void update(const char* level) {
+inline void probe_actor_inventory(const CInventory& inventory) {
+    auto& local=runtime().actor_inventory;
+    if(inventory.m_all.size()>1024) return;
+    std::vector<std::uint64_t> sections;
+    for(const auto* item:inventory.m_all) {
+        if(!item || item->object().getDestroy()) return;
+        const auto section=item->object().cNameSect();
+        if(!section.c_str()) return;
+        auto id=section_id(section.c_str()); if(!id) return;
+        sections.push_back(id);
+    }
+    std::sort(sections.begin(),sections.end());
+    std::uint64_t signature=14695981039346656037ull;
+    for(auto hash:sections) for(unsigned i=0;i<8;++i) { signature^=(hash>>(8*i))&255u; signature*=1099511628211ull; }
+    if(!local.inventory_known || local.inventory_signature!=signature) {
+        local.inventory_known=true; local.inventory_signature=signature;
+        Msg("OXRMP: local actor inventory count=%u signature=%llu",
+            static_cast<unsigned>(sections.size()),static_cast<unsigned long long>(signature));
+    }
+}
+inline void update(const char* level,const CInventory& inventory) {
     if(!level || !*level || !g_pGameLevel) { clear(); return; }
     auto& r=runtime();
     const auto epoch=native::connection_epoch();
@@ -115,6 +157,7 @@ inline void update(const char* level) {
     const auto now=Clock::now();
     if(now<r.next) return;
     r.next=now+std::chrono::milliseconds(500);
+    probe_actor_inventory(inventory);
     // Re-resolve every scan. No engine pointer persists beyond this frame.
     std::map<std::uint64_t,CGameObject*> matches;
     std::set<std::uint64_t> ambiguous;

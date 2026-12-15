@@ -2,6 +2,16 @@
 
 Development milestones are recorded here. They are source updates, not promises of playable releases.
 
+## 0.5.6-dev — Shared Inventory & Native Interaction Foundation
+
+- Protocol v9 adds item transfers, host item snapshots and bounded native container section-count snapshots.
+- Host logical ledger validates unique item identity, current owner, revision, recipient, proximity and request sequence. Synthetic test items only; no native ownership events.
+- Observe explicitly selected CInventoryBox contents, send changes and late-join snapshots; compare local copies without mutating contents.
+- Read local CInventory/CInventoryItem section fingerprints for diagnostics in opt-in catalog/discovery mode.
+- Review pinned RayLink ownership and inventory-state architecture; independent implementation.
+- Add codec, ledger, mirror and loopback/late-join regression tests. No automatic builds or tests executed.
+- Native pickup/drop/transfer and actual client use hooks remain pending.
+
 ## 0.5.5-dev — Native World Object Binding & Shared Environment
 
 - Add explicit level/name/section/visual catalog and stable object fingerprints; reject ambiguous entries.

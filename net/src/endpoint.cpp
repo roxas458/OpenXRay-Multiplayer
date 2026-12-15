@@ -46,7 +46,7 @@ bool local_ipv4(const char* address) {
         || (parts[0]==172 && parts[1]>=16 && parts[1]<=31);
 }
 struct Endpoint::Impl {
-    struct Member { std::uint64_t id=0; bool ready=false; Clock::time_point since=Clock::now(); std::uint32_t sequence=0; Clock::time_point last{}; std::uint32_t action_sequence=0; Clock::time_point action_window{}; unsigned action_count=0; Pose pose{}; std::uint32_t interaction_sequence=0; Clock::time_point last_interaction{}; };
+    struct Member { std::uint64_t id=0; bool ready=false; Clock::time_point since=Clock::now(); std::uint32_t sequence=0; Clock::time_point last{}; std::uint32_t action_sequence=0; Clock::time_point action_window{}; unsigned action_count=0; Pose pose{}; std::uint32_t interaction_sequence=0; Clock::time_point last_interaction{}; std::uint32_t transfer_sequence=0; Clock::time_point last_transfer{}; };
     ENetHost* host=nullptr;
     ENetPeer* remote=nullptr;
     bool acquired=false, server=false, sent_ready=false;
@@ -60,7 +60,41 @@ struct Endpoint::Impl {
     std::uint32_t local_interaction=0;
     WorldRuntime world;
     WorldMirror mirror;
+    InventoryLedger inventory;
+    InventoryMirror item_mirror;
+    ContentsMirror contents;
+    std::map<std::uint64_t,std::array<std::int32_t,3>> item_positions;
+    std::map<std::uint64_t,std::array<std::int32_t,3>> container_positions;
+    std::uint32_t local_transfer=0;
+    Clock::time_point last_transfer{};
     Clock::time_point started;
+    static bool near(const Pose& a,const std::array<std::int32_t,3>& b) {
+        double d2=0; for(unsigned k=0;k<3;++k) { double d=double(a.position[k])-b[k]; d2+=d*d; }
+        return valid_pose(a) && a.health && d2<=90000.0;
+    }
+    bool transfer(std::uint64_t sender,const Pose& pose,const ItemTransfer& t) {
+        if(!valid_pose(pose) || !pose.health) return false;
+        auto item=inventory.get(t.item); if(!item) return false;
+        auto accessible_container=[&](std::uint64_t id) {
+            auto pos=container_positions.find(id); auto state=world.snapshot(id);
+            return pos!=container_positions.end() && state && state->state.kind==ObjectKind::container
+                && state->state.open && !state->state.locked && near(pose,pos->second);
+        };
+        bool access=false;
+        if(item->owner.kind==OwnerKind::ground) {
+            auto pos=item_positions.find(t.item); access=pos!=item_positions.end() && near(pose,pos->second);
+        } else if(item->owner.kind==OwnerKind::container) access=accessible_container(item->owner.id);
+        else if(item->owner.id==sender) {
+            if(t.destination.kind==OwnerKind::ground) access=true;
+            else if(t.destination.kind==OwnerKind::container) access=accessible_container(t.destination.id);
+            else if(t.destination.id==self) access=sent_ready && Clock::now()-last_publish<=std::chrono::seconds(2) && near(local_pose,pose.position);
+            else for(const auto& e:members) if(e.second.id==t.destination.id && e.second.ready &&
+                Clock::now()-e.second.last<=std::chrono::seconds(2) && near(e.second.pose,pose.position)) access=true;
+        }
+        if(!inventory.transfer(sender,t,access)) return false;
+        if(t.destination.kind==OwnerKind::ground) item_positions[t.item]=pose.position;
+        Message state{Kind::item_snapshot,1}; state.item=*inventory.get(t.item); broadcast(state); return true;
+    }
     void broadcast(const Message& m, ENetPeer* except=nullptr) {
         for(auto& entry:members)
             if(entry.first!=except && entry.second.id) send(entry.first,m);
@@ -134,6 +168,7 @@ bool Endpoint::publish_action(const Action& action) {
 }
 bool Endpoint::register_world_object(std::uint64_t id,ObjectKind kind,const std::array<std::int32_t,3>& pos,bool open,bool locked,bool requestable) {
     if(!active() || !p_->server || !p_->world.add(id,kind,pos,open,locked,requestable)) return false;
+    if(kind==ObjectKind::container && requestable) p_->container_positions.emplace(id,pos);
     Message m{Kind::world_snapshot,1}; m.world=*p_->world.snapshot(id); p_->broadcast(m); return true;
 }
 bool Endpoint::observe_world_object(std::uint64_t id,bool open,bool locked) {
@@ -163,6 +198,39 @@ bool Endpoint::interact(const Interaction& request) {
     }
     p_->local_interaction=request.sequence; p_->last_interaction=now; return true;
 }
+bool Endpoint::register_item(const ItemState& item,const std::array<std::int32_t,3>& pos) {
+    if(!active() || !p_->server || item.owner.kind!=OwnerKind::ground) return false;
+    for(auto x:pos) if(x < -100000000 || x > 100000000) return false;
+    if(!p_->inventory.add(item)) return false;
+    p_->item_positions.emplace(item.item,pos);
+    Message m{Kind::item_snapshot,1}; m.item=item; p_->broadcast(m); return true;
+}
+std::optional<ItemState> Endpoint::item_state(std::uint64_t id) const {
+    return p_->server?p_->inventory.get(id):p_->item_mirror.get(id);
+}
+bool Endpoint::transfer_item(const ItemTransfer& t) {
+    if(!active() || !p_->self || !p_->sent_ready || !valid_transfer(t) || t.sequence<=p_->local_transfer) return false;
+    const auto now=Clock::now();
+    if(now-p_->last_transfer<std::chrono::milliseconds(100)) return false;
+    if(p_->server) {
+        if(now-p_->last_publish>std::chrono::seconds(2) || !p_->transfer(p_->self,p_->local_pose,t)) return false;
+    } else {
+        Message m{Kind::item_transfer,p_->self}; m.transfer=t; if(!send(p_->remote,m)) return false;
+    }
+    p_->local_transfer=t.sequence; p_->last_transfer=now; return true;
+}
+bool Endpoint::observe_contents(std::uint64_t id,const std::vector<SectionCount>& sections) {
+    if(!active() || !p_->server) return false;
+    auto world=p_->world.snapshot(id);
+    if(!world || world->state.kind!=ObjectKind::container || p_->container_positions.count(id)) return false;
+    auto old=p_->contents.get(id);
+    if(old && old->sections==sections) return true;
+    if(old && old->revision==0xffffffffu) return false;
+    ContentsSnapshot state{id,old?old->revision+1:1,sections};
+    if(!p_->contents.apply(state)) return false;
+    Message m{Kind::contents_snapshot,1}; m.contents=state; p_->broadcast(m); return true;
+}
+std::optional<ContentsSnapshot> Endpoint::container_contents(std::uint64_t id) const { return p_->contents.get(id); }
 std::vector<Message> Endpoint::poll() {
     std::vector<Message> out;
     if(!active()) return out;
@@ -193,10 +261,12 @@ std::vector<Message> Endpoint::poll() {
             auto m=e.channelID==0?decode(e.packet->data,e.packet->dataLength):std::nullopt;
             enet_packet_destroy(e.packet);
             if(!p_->server) {
-                if(!m || m->kind==Kind::hello || m->kind==Kind::interact || (m->kind==Kind::welcome && p_->self)
+                if(!m || m->kind==Kind::hello || m->kind==Kind::interact || m->kind==Kind::item_transfer || (m->kind==Kind::welcome && p_->self)
                     || (!p_->self && m->kind!=Kind::welcome && m->kind!=Kind::reject)) { close(); return out; }
                 if(m->kind==Kind::welcome) p_->self=m->id;
                 if(m->kind==Kind::world_snapshot && !p_->mirror.apply(m->world)) continue;
+                if(m->kind==Kind::item_snapshot && !p_->item_mirror.apply(m->item)) continue;
+                if(m->kind==Kind::contents_snapshot && !p_->contents.apply(m->contents)) continue;
                 out.push_back(*m);
                 if(m->kind==Kind::reject) { close(); return out; }
                 continue;
@@ -222,6 +292,12 @@ std::vector<Message> Endpoint::poll() {
                 member.ready=true; p_->broadcast(*m); out.push_back(*m);
                 for(const auto& snapshot:p_->world.snapshots()) {
                     Message state{Kind::world_snapshot,1}; state.world=snapshot; send(e.peer,state);
+                }
+                for(const auto& item:p_->inventory.snapshots()) {
+                    Message state{Kind::item_snapshot,1}; state.item=item; send(e.peer,state);
+                }
+                for(const auto& contents:p_->contents.snapshots()) {
+                    Message state{Kind::contents_snapshot,1}; state.contents=contents; send(e.peer,state);
                 }
             } else if(m->kind==Kind::pose && m->id==member.id && member.ready) {
                 auto now=Clock::now();
@@ -254,6 +330,14 @@ std::vector<Message> Endpoint::poll() {
                         Message state{Kind::world_snapshot,1}; state.world=*snapshot; send(e.peer,state);
                     }
                 }
+            } else if(m->kind==Kind::item_transfer && m->id==member.id && member.ready) {
+                const auto now=Clock::now();
+                const auto& t=m->transfer;
+                if(t.sequence<=member.transfer_sequence) continue;
+                member.transfer_sequence=t.sequence;
+                if(now-member.last_transfer<std::chrono::milliseconds(100)) continue;
+                member.last_transfer=now;
+                if(member.sequence && now-member.last<=std::chrono::seconds(2)) p_->transfer(member.id,member.pose,t);
             } else { reject(e.peer); }
         }
     }

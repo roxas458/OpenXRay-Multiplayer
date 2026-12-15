@@ -20,6 +20,12 @@ public:
     bool register_world_object(std::uint64_t,ObjectKind,const std::array<std::int32_t,3>&,bool open=false,bool locked=false,bool requestable=true);
     bool observe_world_object(std::uint64_t,bool open,bool locked);
     bool interact(const Interaction&);
+    // Explicit synthetic entries only; not connected to native inventory ownership.
+    bool register_item(const ItemState&,const std::array<std::int32_t,3>& position);
+    bool transfer_item(const ItemTransfer&);
+    std::optional<ItemState> item_state(std::uint64_t) const;
+    bool observe_contents(std::uint64_t,const std::vector<SectionCount>&);
+    std::optional<ContentsSnapshot> container_contents(std::uint64_t) const;
     std::optional<WorldObject> world_object(std::uint64_t) const;
     void close();
     std::uint64_t id() const;
