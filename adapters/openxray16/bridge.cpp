@@ -66,7 +66,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             enabled=true;
             char message[256];
-            std::snprintf(message,sizeof message,"OXRMP: 0.5.4-dev mode=%s level=%s protocol=8",mode,map.c_str());
+            std::snprintf(message,sizeof message,"OXRMP: 0.5.5-dev mode=%s level=%s protocol=8",mode,map.c_str());
             log(message);
         }
         if(!enabled) return;
@@ -146,8 +146,12 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
     } catch(...) { clear_connection(); retry.reject(); log("OXRMP: bridge stopped after error; reload level to retry"); }
 }
 std::uint64_t connection_epoch() noexcept { return epoch; }
-bool register_world_object(std::uint64_t id,ObjectKind kind,const std::array<std::int32_t,3>& position,bool open,bool locked) {
-    return hosting && endpoint && endpoint->register_world_object(id,kind,position,open,locked);
+bool is_host() noexcept { return hosting && endpoint && endpoint->active(); }
+bool register_world_object(std::uint64_t id,ObjectKind kind,const std::array<std::int32_t,3>& position,bool open,bool locked,bool requestable) {
+    return hosting && endpoint && endpoint->register_world_object(id,kind,position,open,locked,requestable);
+}
+bool observe_world_object(std::uint64_t id,bool open,bool locked) {
+    return hosting && endpoint && endpoint->observe_world_object(id,open,locked);
 }
 std::optional<WorldObject> world_object(std::uint64_t id) {
     return endpoint?endpoint->world_object(id):std::nullopt;

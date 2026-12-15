@@ -32,6 +32,14 @@ public:
         if(object.revision==std::numeric_limits<std::uint32_t>::max()) return InteractionResult::exhausted;
         object.open=open; ++object.revision; return InteractionResult::applied;
     }
+    // Only the trusted host adapter may report an observed native state.
+    InteractionResult observe(std::uint64_t id,bool open,bool locked) {
+        auto i=objects_.find(id); if(i==objects_.end()) return InteractionResult::unknown;
+        auto& object=i->second;
+        if(object.open==open && object.locked==locked) return InteractionResult::unchanged;
+        if(object.revision==std::numeric_limits<std::uint32_t>::max()) return InteractionResult::exhausted;
+        object.open=open; object.locked=locked; ++object.revision; return InteractionResult::applied;
+    }
     void clear() { objects_.clear(); }
 };
 }

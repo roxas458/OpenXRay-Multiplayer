@@ -17,7 +17,8 @@ public:
     bool publish(const Pose&);
     bool publish_action(const Action&);
     // Host-only registration of explicitly selected test/catalog objects.
-    bool register_world_object(std::uint64_t,ObjectKind,const std::array<std::int32_t,3>&,bool open=false,bool locked=false);
+    bool register_world_object(std::uint64_t,ObjectKind,const std::array<std::int32_t,3>&,bool open=false,bool locked=false,bool requestable=true);
+    bool observe_world_object(std::uint64_t,bool open,bool locked);
     bool interact(const Interaction&);
     std::optional<WorldObject> world_object(std::uint64_t) const;
     void close();

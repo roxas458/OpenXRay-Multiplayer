@@ -16,5 +16,11 @@ int main() {
     pose.health=1000;
     if(host.apply(req,pose)!=InteractionResult::applied || !mirror.apply(*host.snapshot(42)) || mirror.apply(*snapshot)) return 7;
     if(mirror.get(42)->open || mirror.get(42)->revision!=3) return 8;
+    if(!host.add(43,ObjectKind::container,{0,0,0},false,true,false)) return 9;
+    req={2,43,1,ObjectAction::open};
+    if(host.apply(req,pose)!=InteractionResult::invalid || host.snapshot(43)->state.revision!=1) return 10;
+    if(host.observe(43,true,false)!=InteractionResult::applied || host.observe(43,true,false)!=InteractionResult::unchanged) return 11;
+    if(host.snapshot(43)->state.revision!=2 || !host.snapshot(43)->state.open || host.snapshot(43)->state.locked) return 12;
+    if(host.observe(42,true,false)!=InteractionResult::invalid) return 13;
     return 0;
 }

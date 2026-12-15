@@ -2,6 +2,16 @@
 
 Development milestones are recorded here. They are source updates, not promises of playable releases.
 
+## 0.5.5-dev — Native World Object Binding & Shared Environment
+
+- Add explicit level/name/section/visual catalog and stable object fingerprints; reject ambiguous entries.
+- Bind CPhysicObject animation endpoints and CInventoryBox status flags to the existing host snapshot protocol.
+- Native entries are observation-only at the host; client requests cannot mutate their logical records independently of real engine state.
+- Apply confirmed revisions once per local binding/session; retry unresolved or in-use objects and restore snapshots on reconnect.
+- Add local section-multiset inventory diagnostics, not item replication or ownership changes.
+- Add candidate discovery, launcher catalog option, binding and observed-state regression tests.
+- Protocol v8 retained; no build or runtime test executed.
+
 ## 0.5.4-dev — Host World Synchronization & Interaction Runtime
 
 - Protocol v8 adds interaction requests and host world snapshots.

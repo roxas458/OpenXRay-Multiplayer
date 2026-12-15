@@ -132,8 +132,15 @@ bool Endpoint::publish_action(const Action& action) {
     p_->local_action=action.sequence;
     return true;
 }
-bool Endpoint::register_world_object(std::uint64_t id,ObjectKind kind,const std::array<std::int32_t,3>& pos,bool open,bool locked) {
-    if(!active() || !p_->server || !p_->world.add(id,kind,pos,open,locked)) return false;
+bool Endpoint::register_world_object(std::uint64_t id,ObjectKind kind,const std::array<std::int32_t,3>& pos,bool open,bool locked,bool requestable) {
+    if(!active() || !p_->server || !p_->world.add(id,kind,pos,open,locked,requestable)) return false;
+    Message m{Kind::world_snapshot,1}; m.world=*p_->world.snapshot(id); p_->broadcast(m); return true;
+}
+bool Endpoint::observe_world_object(std::uint64_t id,bool open,bool locked) {
+    if(!active() || !p_->server) return false;
+    const auto result=p_->world.observe(id,open,locked);
+    if(result==InteractionResult::unchanged) return true;
+    if(result!=InteractionResult::applied) return false;
     Message m{Kind::world_snapshot,1}; m.world=*p_->world.snapshot(id); p_->broadcast(m); return true;
 }
 std::optional<WorldObject> Endpoint::world_object(std::uint64_t id) const {

@@ -2,17 +2,19 @@
 #include "oxrmp/protocol.hpp"
 #include <map>
 #include <array>
+#include <set>
 namespace oxrmp {
 // Small session-scoped catalog. Positions are host supplied, in centimeters.
 class WorldRuntime {
     WorldState state_;
+    std::set<std::uint64_t> observed_only_;
     std::map<std::uint64_t,std::array<std::int32_t,3>> positions_;
 public:
-    bool add(std::uint64_t id,ObjectKind kind,const std::array<std::int32_t,3>& pos,bool open=false,bool locked=false) {
+    bool add(std::uint64_t id,ObjectKind kind,const std::array<std::int32_t,3>& pos,bool open=false,bool locked=false,bool requestable=true) {
         if(positions_.size()>=32) return false;
         for(auto x:pos) if(x < -100000000 || x > 100000000) return false;
         if(!state_.add(id,kind,open,locked)) return false;
-        positions_.emplace(id,pos); return true;
+        positions_.emplace(id,pos); if(!requestable) observed_only_.insert(id); return true;
     }
     std::optional<WorldSnapshot> snapshot(std::uint64_t id) const {
         auto s=state_.get(id); if(!s) return std::nullopt; return WorldSnapshot{id,*s};
@@ -22,7 +24,12 @@ public:
         for(const auto& e:positions_) if(auto s=snapshot(e.first)) result.push_back(*s);
         return result;
     }
+    InteractionResult observe(std::uint64_t id,bool open,bool locked) {
+        if(!observed_only_.count(id)) return InteractionResult::invalid;
+        return state_.observe(id,open,locked);
+    }
     InteractionResult apply(const Interaction& request,const Pose& last_pose) {
+        if(observed_only_.count(request.object)) return InteractionResult::invalid;
         if(!valid_interaction(request) || !valid_pose(last_pose) || !last_pose.health) return InteractionResult::invalid;
         auto i=positions_.find(request.object);
         if(i==positions_.end()) return InteractionResult::unknown;
