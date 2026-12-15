@@ -42,5 +42,15 @@ int main() {
     if(!until([&]{return rejected;},[&](int side,const Message& m){if(side==3 && m.kind==Kind::reject) rejected=true;})) return 6;
     a.close(); seen=false;
     if(!until([&]{return seen;},[&](int side,const Message& m){if(side==2 && m.kind==Kind::left && m.id==aid) seen=true;})) return 7;
+    // A reconnect must get a fresh server ID and permit sequence 1 again.
+    if(!a.connect(port,p,address)) return 12;
+    if(!until([&]{return a.id()!=0;},ignore) || a.id()==aid || a.id()==b.id()) return 13;
+    const auto renewed=a.id();
+    if(!a.ready()) return 14;
+    seen=false;
+    if(!until([&]{return seen;},[&](int side,const Message& m){if(side==2 && m.kind==Kind::ready && m.id==renewed) seen=true;})) return 15;
+    if(!a.publish(pose)) return 16;
+    seen=false;
+    if(!until([&]{return seen;},[&](int side,const Message& m){if(side==2 && m.kind==Kind::pose && m.id==renewed && m.pose.sequence==1) seen=true;})) return 17;
     return 0;
 }

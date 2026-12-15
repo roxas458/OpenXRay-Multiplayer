@@ -1,15 +1,6 @@
 name: Experimental Windows x64 native build
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'adapters/**'
-      - 'core/**'
-      - 'net/**'
-      - 'tools/**'
-      - 'CMakeLists.txt'
-      - '.github/workflows/windows-native.yml'
 permissions:
   contents: read
 jobs:
@@ -54,7 +45,7 @@ jobs:
       - name: Upload experimental mod overlay (no base game or SDK files)
         uses: actions/upload-artifact@v4
         with:
-          name: OXRMP-0.4.3-x64-overlay
+          name: OXRMP-0.4.4-x64-overlay
           path: playtest-local/overlay/
           if-no-files-found: error
           retention-days: 7

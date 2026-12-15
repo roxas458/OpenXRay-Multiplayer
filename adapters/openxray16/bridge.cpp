@@ -1,6 +1,7 @@
 #include "bridge.hpp"
 #include "oxrmp/endpoint.hpp"
 #include "oxrmp/replica.hpp"
+#include "oxrmp/retry.hpp"
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -13,18 +14,32 @@ using Clock=std::chrono::steady_clock;
 std::unique_ptr<Endpoint> endpoint;
 Replicas replicas;
 std::string map;
-bool attempted=false;
+Retry retry;
+bool configured=false, enabled=false, hosting=false;
+std::string address;
+Profile profile{Game::custom,"","",3};
 std::uint32_t sequence=0;
 Pose last{};
 Clock::time_point last_send{}, last_log{};
 double time_now() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
+void clear_connection() noexcept {
+    endpoint.reset(); replicas.clear(); sequence=0; last={}; last_send={}; last_log={};
+}
+void retry_later(Logger log,Clock::time_point now) {
+    clear_connection();
+    const auto seconds=retry.failed(now);
+    char message[128];
+    std::snprintf(message,sizeof message,"OXRMP: transport retry scheduled in %u s",seconds);
+    log(message);
+}
 }
 void tick(Logger log,const char* level,const float* position,const float* look) noexcept {
     try {
         if(!level || !*level || !position || !look) { if(endpoint) stop(); return; }
         if(map!=level) { stop(); map=level; }
-        if(!attempted) {
-            attempted=true;
+        const auto now=Clock::now();
+        if(!configured) {
+            configured=true;
             const char* mode=std::getenv("OXRMP_MODE");
             const char* manifest=std::getenv("OXRMP_MANIFEST");
             const char* game=std::getenv("OXRMP_GAME");
@@ -32,25 +47,42 @@ void tick(Logger log,const char* level,const float* position,const float* look) 
             Game target;
             if(std::strcmp(game,"cop")==0) target=Game::call_of_pripyat;
             else if(std::strcmp(game,"cs")==0) target=Game::clear_sky;
-            else return;
-            Profile p{target,"openxray16:"+map,manifest,3};
-            endpoint=std::make_unique<Endpoint>();
-            const char* address=std::getenv("OXRMP_ADDRESS");
-            if(!address) address="127.0.0.1";
-            bool ok=false;
-            if(std::strcmp(mode,"host")==0) { ok=endpoint->listen(29860,p,address); if(ok) endpoint->ready(); }
-            else if(std::strcmp(mode,"client")==0) ok=endpoint->connect(29860,p,address);
-            if(!ok) { endpoint.reset(); log("OXRMP: transport initialization failed"); return; }
+            else { log("OXRMP: unsupported game configuration"); return; }
+            hosting=std::strcmp(mode,"host")==0;
+            if(!hosting && std::strcmp(mode,"client")!=0) { log("OXRMP: invalid mode"); return; }
+            profile={target,"openxray16:"+map,manifest,3};
+            const char* ip=std::getenv("OXRMP_ADDRESS");
+            address=ip?ip:"127.0.0.1";
+            if(!local_ipv4(address.c_str()) || encode({Kind::hello,0,profile}).empty()) {
+                log("OXRMP: invalid local connection configuration"); return;
+            }
+            enabled=true;
             char message[256];
-            std::snprintf(message,sizeof message,"OXRMP: 0.4.3-dev mode=%s level=%s protocol=3",mode,map.c_str());
+            std::snprintf(message,sizeof message,"OXRMP: 0.4.4-dev mode=%s level=%s protocol=3",mode,map.c_str());
             log(message);
+        }
+        if(!enabled) return;
+        if(!endpoint) {
+            if(!retry.due(now)) return;
+            endpoint=std::make_unique<Endpoint>();
+            const bool ok=hosting?endpoint->listen(29860,profile,address.c_str()):endpoint->connect(29860,profile,address.c_str());
+            if(!ok || (hosting && !endpoint->ready())) {
+                log("OXRMP: transport initialization failed"); retry_later(log,now); return;
+            }
+            if(hosting) retry.connected();
             log("OXRMP: level-scoped local transport started");
         }
-        if(!endpoint) return;
-        auto now=Clock::now(); double t=time_now();
+        const double t=time_now();
         for(const auto& m:endpoint->poll()) {
-            if(m.kind==Kind::welcome) { log("OXRMP: session admitted"); endpoint->ready(); }
-            else if(m.kind==Kind::reject) log("OXRMP: session rejected");
+            if(m.kind==Kind::welcome) {
+                if(!endpoint->ready()) { log("OXRMP: ready failed"); retry_later(log,now); return; }
+                retry.connected();
+                log("OXRMP: session admitted");
+            }
+            else if(m.kind==Kind::reject) {
+                log("OXRMP: session rejected; retries stopped until level reload");
+                clear_connection(); retry.reject(); return;
+            }
             else if(m.id!=endpoint->id()) {
                 if(m.kind==Kind::joined) log("OXRMP: participant joined");
                 if(m.kind==Kind::left) log("OXRMP: participant left");
@@ -62,7 +94,7 @@ void tick(Logger log,const char* level,const float* position,const float* look) 
                 }
             }
         }
-        if(!endpoint->active()) { log("OXRMP: session closed"); endpoint.reset(); replicas.clear(); return; }
+        if(!endpoint->active()) { log("OXRMP: session closed"); retry_later(log,now); return; }
         if(now-last_send<std::chrono::milliseconds(75) || sequence==0xffffffffu) return;
         Pose pose; pose.sequence=sequence+1;
         double norm=0;
@@ -77,7 +109,7 @@ void tick(Logger log,const char* level,const float* position,const float* look) 
         for(unsigned i=0;i<3;++i) { const auto delta=double(pose.position[i])-last.position[i]; travel2+=delta*delta; }
         pose.moving=sequence && travel2>=(last.moving?4.0:16.0);
         if(endpoint->publish(pose)) { last=pose; sequence=pose.sequence; last_send=now; }
-    } catch(...) { endpoint.reset(); replicas.clear(); log("OXRMP: bridge stopped after error"); }
+    } catch(...) { clear_connection(); retry.reject(); log("OXRMP: bridge stopped after error; reload level to retry"); }
 }
 std::vector<RemoteView> visible() {
     std::vector<RemoteView> result;
@@ -85,5 +117,5 @@ std::vector<RemoteView> visible() {
         result.push_back({entry.first,entry.second.position,entry.second.look,entry.second.moving});
     return result;
 }
-void stop() noexcept { endpoint.reset(); replicas.clear(); attempted=false; map.clear(); sequence=0; last={}; last_send={}; last_log={}; }
+void stop() noexcept { clear_connection(); retry.reset(); configured=false; enabled=false; hosting=false; map.clear(); address.clear(); }
 }

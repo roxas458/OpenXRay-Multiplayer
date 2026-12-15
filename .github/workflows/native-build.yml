@@ -1,14 +1,5 @@
 name: Patched OpenXRay native compile
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'adapters/**'
-      - 'core/**'
-      - 'net/**'
-      - 'tools/patch_openxray.py'
-      - 'CMakeLists.txt'
-      - '.github/workflows/native-build.yml'
   workflow_dispatch:
 permissions:
   contents: read
