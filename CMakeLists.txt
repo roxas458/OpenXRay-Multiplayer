@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(OXRMP VERSION 0.4.2 LANGUAGES C CXX)
+project(OXRMP VERSION 0.4.3 LANGUAGES C CXX)
 option(OXRMP_ENET "Build experimental local ENet transport" OFF)
 option(OXRMP_TESTS "Build OXRMP tests" ON)
 add_library(oxrmp_core STATIC core/src/session.cpp core/src/protocol.cpp core/src/replica.cpp)

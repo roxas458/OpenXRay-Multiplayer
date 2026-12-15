@@ -42,7 +42,7 @@ void tick(Logger log,const char* level,const float* position,const float* look) 
             else if(std::strcmp(mode,"client")==0) ok=endpoint->connect(29860,p,address);
             if(!ok) { endpoint.reset(); log("OXRMP: transport initialization failed"); return; }
             char message[256];
-            std::snprintf(message,sizeof message,"OXRMP: 0.4.2-dev mode=%s level=%s protocol=3",mode,map.c_str());
+            std::snprintf(message,sizeof message,"OXRMP: 0.4.3-dev mode=%s level=%s protocol=3",mode,map.c_str());
             log(message);
             log("OXRMP: level-scoped local transport started");
         }

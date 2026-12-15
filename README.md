@@ -10,7 +10,7 @@
 [![Windows x64](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/windows-native.yml/badge.svg)](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/windows-native.yml)
 [![Linux native](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/native-build.yml/badge.svg)](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/native-build.yml)
 
-![Development](https://img.shields.io/badge/version-0.4.2--dev-64748b)
+![Development](https://img.shields.io/badge/version-0.4.3--dev-64748b)
 ![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C)
 ![ENet](https://img.shields.io/badge/network-ENet-64748b)
 [![MIT (OXRMP code)](https://img.shields.io/badge/OXRMP%20code-MIT-2ea44f)](LICENSE)
@@ -20,7 +20,7 @@
 </div>
 
 > [!IMPORTANT]
-> **Experimental development — not a playable cooperative release.** The previous 0.4.1 modified Windows x64 solution and Linux xrGame compiled successfully. The 0.4.2 core CI passed; the 0.4.2 native builds also passed; in-game validation is a separate milestone. No verified two-player gameplay or full game release is available yet. An experimental single-DLL overlay is prepared by Windows CI; see the test instructions and latest artifacts. Workflow badges reflect the latest runs, not runtime compatibility.
+> **Experimental development — not a playable cooperative release.** The previous 0.4.1 modified Windows x64 solution and Linux xrGame compiled successfully. The 0.4.2 core CI passed; the 0.4.2 native builds also passed; in-game validation is a separate milestone. A real Call of Pripyat test confirmed client admission and host position reception, but the remote character was not visible. Version 0.4.3 addresses model creation and rendering diagnostics; the fix still requires in-game verification. No verified cooperative gameplay or full game release is available yet. An experimental single-DLL overlay is prepared by Windows CI; see the test instructions and latest artifacts. Workflow badges reflect the latest runs, not runtime compatibility.
 
 ## Overview
 
@@ -135,7 +135,7 @@ A legal copy of the supported game is required for in-game testing. Game archive
 | 0.2.0 | Native integration and network core | Implemented |
 | 0.3.0 | Player state replication | Implemented in core |
 | 0.4.0–0.4.2 | Visual proxies and native build validation | In development |
-| 0.4.3 | First verified in-game two-player test | Next milestone |
+| 0.4.3 | First in-game connection and remote rendering fix | In development; visual retest pending |
 | 0.5.0 | NPC and A-Life synchronization | Planned |
 | 0.6.0 | World state and inventory synchronization | Planned |
 | 0.7.0 | Quest, dialogue and campaign state | Planned |

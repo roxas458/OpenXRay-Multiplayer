@@ -29,7 +29,7 @@ def main():
             const float p[] = {pos.x, pos.y, pos.z};
             const float d[] = {dir.x, dir.y, dir.z};
             oxrmp::native::tick([](const char* s) { Msg("%s", s); }, name().c_str(), p, d);
-            oxrmp::visual::update(actor->Visual());
+            oxrmp::visual::update(actor->cNameVisual().c_str(), pos);
         }
         else
         {

@@ -2,6 +2,14 @@
 
 Development milestones are recorded here. They are source updates, not promises of playable releases.
 
+## 0.4.3-dev — Remote Player Rendering Fix
+
+- Actual Call of Pripyat test: successful client admission, host pose reception, proxy creation and teardown; no visible remote player.
+- Create separate named model-pool instances instead of duplicating the active actor model.
+- Restore skeleton bone visibility; select safe default idle/walk, torso and head cycles.
+- Retry invalid sector lookup and report registered state, sector validity, visible bones, distance and render submissions.
+- Preserve protocol v3. New binary and actual rendering validation pending.
+
 ## 0.4.2.1 — Windows Playtest Packaging
 
 - One-command local Windows build and ZIP preparation, with original and upstream notices.

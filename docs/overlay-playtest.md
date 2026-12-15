@@ -1,4 +1,4 @@
-# OXRMP 0.4.2.1 — experimental Windows overlay
+# OXRMP 0.4.3-dev — experimental Windows overlay
 
 Unofficial, non-commercial fan modification for the original Call of Pripyat 1.6.02. Not affiliated with GSC Game World or OpenXRay. No original retail game assets, executable, unrelated SDK DLLs or full engine package are included in this overlay. The single modified binary is xrGame.dll, built from the pinned OpenXRay source and original OXRMP/ENet changes. It is not a standalone game.
 
@@ -18,7 +18,7 @@ GitHub sign-in is required for Actions artifact downloads. Artifacts expire; do 
 2. Extract the upstream ZIP, then the inner 7z archive. Install its bin, patches and fsgame.ltx into a test copy using upstream instructions. Check ordinary OpenXRay startup before applying OXRMP.
 3. Save a backup of the upstream xrGame.dll, then copy this overlay's bin/xrGame.dll into the test copy's bin directory. Use identical builds in both copies. Do not mix other engine versions or replace unrelated DLLs.
 4. Start the host and client using the included start-playtest.ps1 in PowerShell, with -Mode host/client and -GameRoot set to the respective copy. Default address is 127.0.0.1. Use separate _appdata_ directories and test saves. Load the same level. Do not expose the server to the Internet.
-5. Check appearance, movement, animation and disconnect behavior. Save both logs with collect-playtest.ps1. If startup fails, restore the backed-up upstream DLL and report the error; ABI and in-game compatibility are not verified yet.
+5. Check appearance, movement, animation and disconnect behavior. Save both logs with collect-playtest.ps1. If startup fails, restore the backed-up upstream DLL and report the error; the previous 0.4.2.1 DLL started and connected on the user's retail game, but visible rendering remains unverified. Retest the 0.4.3 DLL in both copies.
 
 ## Notices
 
