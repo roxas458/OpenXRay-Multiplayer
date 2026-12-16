@@ -170,6 +170,8 @@ bool Endpoint::publish(const Pose& pose) {
     Message m{Kind::pose,p_->self}; m.pose=pose;
     if(p_->server) p_->broadcast(m); else if(!send(p_->remote,m)) return false;
     p_->local_sequence=pose.sequence; p_->last_publish=now; p_->local_pose=pose;
+    // Do not depend on the next game frame to put the pose on the wire.
+    enet_host_flush(p_->host);
     return true;
 }
 bool Endpoint::publish_action(const Action& action) {

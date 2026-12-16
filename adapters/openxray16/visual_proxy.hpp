@@ -256,13 +256,21 @@ inline void configure_catalog() {
     }
 }
 inline void update(const char* model,const Fvector& observer,Motion observer_motion,const Equipment& local_equipment) {
-    if(!native::session_ready() || !g_pGameLevel || !model || !*model || !g_pGamePersistent || !g_pGamePersistent->SpatialSpace.m_root || !GEnv.Render) { clear(); return; }
+    using VisualClock=std::chrono::steady_clock;
+    static VisualClock::time_point next_report{};
+    const auto now=VisualClock::now();
+    const bool report=now>=next_report;
+    if(report) next_report=now+std::chrono::seconds(2);
+    if(!native::session_ready() || !g_pGameLevel || !model || !*model || !g_pGamePersistent || !g_pGamePersistent->SpatialSpace.m_root || !GEnv.Render) {
+        if(report) Msg("OXRMP: visual gate ready=%d level=%d model=%d persistent=%d renderer=%d",int(native::session_ready()),int(g_pGameLevel!=nullptr),int(model && *model),int(g_pGamePersistent!=nullptr),int(GEnv.Render!=nullptr));
+        clear(); return;
+    }
     const auto epoch=native::connection_epoch();
     if(visual_epoch()!=epoch) { clear(); visual_epoch()=epoch; }
     configure_catalog();
     // Learn the current local actor mesh; never load a peer-supplied path.
     const auto local_model=normalize_model(model);
-    if(local_model.empty() || !local_mesh_exists(local_model)) { clear(); return; }
+    if(local_model.empty() || !local_mesh_exists(local_model)) { if(report) Msg("OXRMP: visual gate local mesh unavailable"); clear(); return; }
     catalog().add(local_model);
     if(local_equipment[0] && !local_model.empty() && local_mesh_exists(local_model) && (outfits().size()<64 || outfits().count(local_equipment[0])))
     {
@@ -270,11 +278,13 @@ inline void update(const char* model,const Fvector& observer,Motion observer_mot
         if(!result.second && result.first->second!=local_model) result.first->second.clear();
     }
     auto views=native::visible();
+    const auto received_views=views.size();
     views.erase(std::remove_if(views.begin(),views.end(),[](const native::RemoteView& v){
         Fvector pos; pos.set(v.position[0],v.position[1],v.position[2]);
         return !std::isfinite(v.body_yaw) || !g_pGameLevel->ObjectSpace.GetBoundingVolume().contains(pos);
     }),views.end());
     auto& items=actors().entries();
+    if(report) Msg("OXRMP: visual candidates received=%u in_bounds=%u registered=%u",unsigned(received_views),unsigned(views.size()),unsigned(items.size()));
     for(auto it=items.begin();it!=items.end();) {
         bool seen=false; for(const auto& v:views) if(v.id==it->first) { seen=true; break; }
         if(!seen) { Msg("OXRMP: remote actor removed for %llu",static_cast<unsigned long long>(it->first)); it=items.erase(it); } else ++it;

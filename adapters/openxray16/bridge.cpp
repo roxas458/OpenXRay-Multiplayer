@@ -31,12 +31,19 @@ bool motion_initialized=false;
 struct PendingAction { Motion motion; Clock::time_point at; };
 std::deque<PendingAction> pending;
 Pose last{};
-Clock::time_point last_send{}, last_log{};
+Clock::time_point last_send{}, last_log{}, last_report{}, last_blocked{};
+unsigned rx_poses=0, accepted_poses=0;
+void blocked(Logger log,Clock::time_point now,const char* reason) {
+    if(now-last_blocked<std::chrono::seconds(1)) return;
+    char buf[192];
+    std::snprintf(buf,sizeof buf,"OXRMP: pose not published: %s",reason);
+    log(buf); last_blocked=now;
+}
 double time_now() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
 void clear_connection() noexcept {
     if(endpoint) ++epoch;
     native_registry=NativeItemRegistry{}; ownership_candidates.clear();
-    endpoint.reset(); replicas.clear(); sequence=0; action_sequence=0; interaction_sequence=0; pending.clear(); motion_initialized=false; previous_motion=Motion::idle; last={}; last_send={}; last_log={};
+    endpoint.reset(); replicas.clear(); sequence=0; action_sequence=0; interaction_sequence=0; pending.clear(); motion_initialized=false; previous_motion=Motion::idle; last={}; last_send={}; last_log={}; last_report={}; last_blocked={}; rx_poses=0; accepted_poses=0;
 }
 void retry_later(Logger log,Clock::time_point now) {
     clear_connection();
@@ -71,7 +78,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             enabled=true;
             char message[256];
-            std::snprintf(message,sizeof message,"OXRMP: 0.6.2-dev mode=%s level=%s protocol=11",mode,map.c_str());
+            std::snprintf(message,sizeof message,"OXRMP: 0.6.3-dev mode=%s level=%s protocol=11",mode,map.c_str());
             log(message);
         }
         if(!enabled) return;
@@ -83,7 +90,9 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
                 log("OXRMP: transport initialization failed"); retry_later(log,now); return;
             }
             if(hosting) retry.connected();
-            log("OXRMP: level-scoped local transport started");
+            char started[192];
+            std::snprintf(started,sizeof started,"OXRMP: level-scoped local transport started mode=%s address=%s port=29860",hosting?"host":"client",address.c_str());
+            log(started);
         }
         const double t=time_now();
         const auto messages=endpoint->poll();
@@ -126,14 +135,28 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
                 if(m.kind==Kind::joined) log("OXRMP: participant joined");
                 if(m.kind==Kind::left) log("OXRMP: participant left");
                 if(m.kind==Kind::ready) log("OXRMP: participant ready");
-                replicas.apply(m,t);
-                if(m.kind==Kind::pose && now-last_log>std::chrono::seconds(1)) {
-                    auto s=replicas.sample(m.id,t);
-                    if(s) { char buf[192]; std::snprintf(buf,sizeof buf,"OXRMP remote %llu: %.2f %.2f %.2f",static_cast<unsigned long long>(m.id),s->position[0],s->position[1],s->position[2]); log(buf); last_log=now; }
+                const bool applied=replicas.apply(m,t);
+                if(m.kind==Kind::pose) {
+                    ++rx_poses;
+                    if(applied) ++accepted_poses;
+                    if(rx_poses==1 || now-last_log>=std::chrono::seconds(1)) {
+                        char buf[256];
+                        std::snprintf(buf,sizeof buf,"OXRMP: pose RX peer=%llu seq=%u accepted=%d xyz=%.2f %.2f %.2f",
+                            static_cast<unsigned long long>(m.id),unsigned(m.pose.sequence),int(applied),
+                            m.pose.position[0]/100.0,m.pose.position[1]/100.0,m.pose.position[2]/100.0);
+                        log(buf); last_log=now;
+                    }
                 }
             }
         }
         if(!endpoint->active()) { log("OXRMP: session closed"); retry_later(log,now); return; }
+        if(now-last_report>=std::chrono::seconds(2)) {
+            char buf[256];
+            std::snprintf(buf,sizeof buf,"OXRMP: network heartbeat role=%s id=%llu ready=%d tx_seq=%u rx=%u accepted=%u visible=%u",
+                hosting?"host":"client",static_cast<unsigned long long>(endpoint->id()),int(endpoint->is_ready()),
+                unsigned(sequence),rx_poses,accepted_poses,unsigned(replicas.visible(t).size()));
+            log(buf); last_report=now;
+        }
         // Capture discrete transitions every game frame, independently of pose cadence.
         if(endpoint->id() && valid_motion(motion,direction)) {
             if(motion_initialized && previous_motion!=motion && (motion==Motion::jump || motion==Motion::landing)) {
@@ -147,26 +170,31 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
                 ++action_sequence; pending.pop_front();
             }
         }
+        if(!endpoint->is_ready()) { blocked(log,now,"endpoint not ready"); return; }
         if(now-last_send<std::chrono::milliseconds(75) || sequence==0xffffffffu) return;
         Pose pose; pose.sequence=sequence+1;
         double norm=0;
         for(unsigned i=0;i<3;++i) {
-            if(!std::isfinite(position[i]) || std::abs(position[i])>1000000.f || !std::isfinite(look[i])) return;
+            if(!std::isfinite(position[i]) || std::abs(position[i])>1000000.f || !std::isfinite(look[i])) { blocked(log,now,"invalid position/look"); return; }
             norm+=double(look[i])*look[i];
             pose.position[i]=static_cast<std::int32_t>(std::lround(double(position[i])*100));
         }
-        if(norm<0.0001 || !std::isfinite(norm)) return;
+        if(norm<0.0001 || !std::isfinite(norm)) { blocked(log,now,"invalid look norm"); return; }
         for(unsigned i=0;i<3;++i) pose.look[i]=static_cast<std::int32_t>(std::lround(look[i]/std::sqrt(norm)*1000));
-        if(!std::isfinite(body_x) || !std::isfinite(body_z) || !valid_motion(motion,direction)) return;
+        if(!std::isfinite(body_x) || !std::isfinite(body_z) || !valid_motion(motion,direction)) { blocked(log,now,"invalid body/motion"); return; }
         const double yaw=std::abs(body_x)+std::abs(body_z)>0.0001f
             ? std::atan2(double(body_x),double(body_z)) : last.body_yaw*pi/18000.0;
         pose.body_yaw=static_cast<std::int16_t>(std::lround(yaw*18000.0/pi));
         pose.motion=motion; pose.direction=direction; pose.moving=moving?1:0;
         pose.appearance=model?model_id(model):0;
         pose.equipment=equipment;
-        if(!std::isfinite(health)) return;
+        if(!std::isfinite(health)) { blocked(log,now,"invalid health"); return; }
         pose.health=static_cast<std::uint16_t>(std::lround((health<0.f?0.f:health>1.f?1.f:health)*1000.f));
-        if(endpoint->publish(pose)) { last=pose; sequence=pose.sequence; last_send=now; }
+        if(!valid_pose(pose)) { blocked(log,now,"protocol pose validation"); return; }
+        if(endpoint->publish(pose)) {
+            last=pose; sequence=pose.sequence; last_send=now;
+            if(sequence==1) log("OXRMP: first local pose published");
+        } else blocked(log,now,"Endpoint::publish rejected pose");
     } catch(...) { clear_connection(); retry.reject(); log("OXRMP: bridge stopped after error; reload level to retry"); }
 }
 std::uint64_t connection_epoch() noexcept { return epoch; }

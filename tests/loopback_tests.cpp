@@ -38,8 +38,14 @@ int main() {
     seen=false;
     if(!until([&]{return seen;},[&](int side,const Message& m){if(side==2 && m.kind==Kind::action && m.id==aid && m.action.sequence==1 && m.action.motion==Motion::jump) seen=true;})) return 19;
     if(!server.ready() || !server.publish(pose)) return 10;
+    // After publish, the first packet must not require another host poll/frame.
     seen=false;
-    if(!until([&]{return seen;},[&](int side,const Message& m){if(side==2 && m.kind==Kind::pose && m.id==server.id()) seen=true;})) return 11;
+    const auto pose_deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(500);
+    while(std::chrono::steady_clock::now()<pose_deadline && !seen) {
+        for(const auto& m:b.poll()) if(m.kind==Kind::pose && m.id==server.id()) seen=true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    if(!seen) return 11;
     auto q=p; q.manifest="wrong";
     if(!bad.connect(port,q,address)) return 5;
     bool rejected=false;

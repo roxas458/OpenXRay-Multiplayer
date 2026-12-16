@@ -23,7 +23,7 @@ $ip=$null
 if (![Net.IPAddress]::TryParse($Address,[ref]$ip) -or $ip.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or $ip.ToString() -ne $Address) { throw 'Use a canonical private IPv4 address.' }
 $oct=$ip.GetAddressBytes()
 if (!($oct[0] -eq 127 -or $oct[0] -eq 10 -or ($oct[0] -eq 192 -and $oct[1] -eq 168) -or ($oct[0] -eq 172 -and $oct[1] -ge 16 -and $oct[1] -le 31))) { throw 'Private or loopback IPv4 only.' }
-$keys=@('OXRMP_MODE','OXRMP_GAME','OXRMP_ADDRESS','OXRMP_MANIFEST','OXRMP_MODEL_CATALOG','OXRMP_NATIVE_OBJECTS','OXRMP_NATIVE_MOVEMENT','OXRMP_WORLD_CATALOG','OXRMP_WORLD_DISCOVERY','OXRMP_NATIVE_INVENTORY','OXRMP_SPAWN_TEST_SECTION','OXRMP_APPLY_WORLD')
+$keys=@('OXRMP_MODE','OXRMP_GAME','OXRMP_ADDRESS','OXRMP_MANIFEST','OXRMP_MODEL_CATALOG','OXRMP_NATIVE_OBJECTS','OXRMP_NATIVE_MOVEMENT','OXRMP_WORLD_CATALOG','OXRMP_WORLD_DISCOVERY','OXRMP_NATIVE_INVENTORY','OXRMP_SPAWN_TEST_SECTION','OXRMP_APPLY_WORLD','OXRMP_DIAGNOSTIC_LOG')
 $old=@{}
 foreach ($key in $keys) { $old[$key]=[Environment]::GetEnvironmentVariable($key,'Process') }
 try {
@@ -39,7 +39,12 @@ try {
     $env:OXRMP_NATIVE_INVENTORY=if ($NativeInventory) {'1'} else {'0'}
     $env:OXRMP_SPAWN_TEST_SECTION=$SpawnTestSection
     $env:OXRMP_APPLY_WORLD=if ($ApplyWorldState) {'1'} else {'0'}
-    Start-Process -FilePath $exe -WorkingDirectory $root -Wait
+    $diagDir=Join-Path $root 'oxrmp-diagnostics'
+    New-Item -ItemType Directory -Path $diagDir -Force | Out-Null
+    $env:OXRMP_DIAGNOSTIC_LOG=Join-Path $diagDir ("$Mode-"+(Get-Date -Format 'yyyyMMdd-HHmmss')+"-"+[guid]::NewGuid().ToString('N')+'.log')
+    "OXRMP: launcher role=$Mode address=$Address port=29860" | Set-Content -LiteralPath $env:OXRMP_DIAGNOSTIC_LOG -Encoding ascii
+    Write-Host "OXRMP diagnostic log: $env:OXRMP_DIAGNOSTIC_LOG"
+    Start-Process -FilePath $exe -ArgumentList '-force_flushlog','-unique_logs' -WorkingDirectory $root -Wait
 } finally {
     foreach ($key in $keys) { [Environment]::SetEnvironmentVariable($key,$old[$key],'Process') }
 }

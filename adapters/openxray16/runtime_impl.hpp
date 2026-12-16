@@ -11,31 +11,85 @@
 #include "visual_proxy.hpp"
 #include "world_binding.hpp"
 #include "native_inventory.hpp"
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
 namespace oxrmp::runtime {
 namespace {
 bool local_bound=false, faulted=false;
 u16 local_id=u16(-1);
+using FrameClock=std::chrono::steady_clock;
+FrameClock::time_point last_valid{}, last_frame_report{};
+bool background_override=false;
+unsigned frames=0;
+bool playtest_enabled() {
+    const char* mode=std::getenv("OXRMP_MODE");
+    return mode && (std::strcmp(mode,"host")==0 || std::strcmp(mode,"client")==0);
+}
+void diagnostic(const char* line) {
+    Msg("%s",line);
+    // Independent per-launch file, even if both copies share engine log paths.
+    try {
+        if(const char* path=std::getenv("OXRMP_DIAGNOSTIC_LOG")) {
+            std::ofstream out(path,std::ios::app);
+            if(out) out << line << '\n';
+        }
+    } catch(...) {}
+}
 void clear_components() {
     world_native::clear();
     visual::clear();
 }
 }
 void shutdown() noexcept {
+    if(local_bound) diagnostic("OXRMP: level runtime shutdown");
     clear_components();
     native::stop();
+    if(background_override) {
+        psDeviceFlags.set(rsAlwaysActive,false);
+        background_override=false;
+    }
     local_bound=false; faulted=false;
-    local_id=u16(-1);
+    local_id=u16(-1); last_valid={}; last_frame_report={}; frames=0;
 }
 void frame(CActor* actor,const char* level) {
-    if(!actor || !level || !*level || !actor->getReady() || actor->getDestroy() || !actor->cam_Active()) {
-        shutdown(); return;
+    if(!playtest_enabled()) return;
+    const auto now=FrameClock::now();
+    if(faulted) return;
+    if(!level || !*level) { shutdown(); return; }
+    if(!actor || !actor->getReady() || actor->getDestroy()) {
+        if(now-last_frame_report>=std::chrono::seconds(2)) {
+            diagnostic("OXRMP: frame waiting for ready local actor");
+            last_frame_report=now;
+        }
+        // Do not tear down the transport for a single transient invalid frame.
+        if(local_bound && now-last_valid>=std::chrono::seconds(1)) shutdown();
+        return;
     }
     if(local_bound && local_id!=actor->ID()) shutdown();
-    local_bound=true; local_id=actor->ID();
-    if(faulted) return;
+    if(!local_bound) {
+        diagnostic("OXRMP: level runtime bound to local actor");
+        if(!psDeviceFlags.test(rsAlwaysActive)) {
+            psDeviceFlags.set(rsAlwaysActive,true);
+            background_override=true;
+        }
+    }
+    local_bound=true; local_id=actor->ID(); last_valid=now; ++frames;
+    if(now-last_frame_report>=std::chrono::seconds(2)) {
+        char status[256];
+        std::snprintf(status,sizeof status,"OXRMP: frame heartbeat level=%s frames=%u focused=%d active=%d paused=%d always_active=%d",
+            level,frames,int(Device.b_is_InFocus),int(Device.b_is_Active),int(Device.Paused()),int(psDeviceFlags.test(rsAlwaysActive)));
+        diagnostic(status); frames=0; last_frame_report=now;
+    }
     try {
         const auto pos = actor->Position();
-        const auto dir = actor->cam_Active()->Direction();
+        // Camera can be transiently unavailable; use local actor orientation instead.
+        auto dir = actor->cam_Active()?actor->cam_Active()->Direction():actor->XFORM().k;
+        if(!std::isfinite(dir.x) || !std::isfinite(dir.y) || !std::isfinite(dir.z) ||
+            double(dir.x)*dir.x+double(dir.y)*dir.y+double(dir.z)*dir.z<0.0001)
+            dir=actor->XFORM().k;
         const float p[] = {pos.x, pos.y, pos.z};
         const float d[] = {dir.x, dir.y, dir.z};
         const auto body = actor->XFORM().k;
@@ -63,13 +117,13 @@ void frame(CActor* actor,const char* level) {
                 if (section) equipment[index] = oxrmp::section_id(section);
             }
         }
-        oxrmp::native::tick([](const char* s) { Msg("%s", s); }, level, p, d, body.x, body.z, motion, direction, moving, actor->cNameVisual().c_str(), equipment, actor->GetfHealth());
+        oxrmp::native::tick(diagnostic, level, p, d, body.x, body.z, motion, direction, moving, actor->cNameVisual().c_str(), equipment, actor->GetfHealth());
         if(!native::session_ready()) { clear_components(); return; }
         oxrmp::visual::update(actor->cNameVisual().c_str(), pos, motion, equipment);
         oxrmp::world_native::update(level, actor->inventory());
         oxrmp::inventory_native::update(*actor, level);
     } catch(...) {
-        Msg("OXRMP: native frame stopped after C++ exception; reload level to retry");
+        diagnostic("OXRMP: native frame stopped after C++ exception; reload level to retry");
         clear_components();
         native::stop();
         faulted=true;

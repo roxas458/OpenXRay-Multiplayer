@@ -1,4 +1,4 @@
-# OXRMP 0.6.2-dev — experimental Windows overlay
+# OXRMP 0.6.3-dev — experimental Windows overlay
 
 Unofficial, non-commercial fan modification for the original Call of Pripyat 1.6.02. Not affiliated with GSC Game World or OpenXRay. No original retail game assets, executable, unrelated SDK DLLs or full engine package are included in this overlay. The single modified binary is xrGame.dll, built from the pinned OpenXRay source and original OXRMP/ENet changes. It is not a standalone game.
 

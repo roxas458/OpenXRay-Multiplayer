@@ -2,6 +2,15 @@
 
 Development milestones are recorded here. They are source updates, not promises of playable releases.
 
+## 0.6.3-dev — Critical Remote Player Visibility & Network Runtime Fix
+
+- Enable the pinned engine's existing always-active flag during an OXRMP level session and restore an override on teardown. Record focus, pause and frame heartbeat.
+- Avoid disconnecting on a single transient invalid actor frame; use body orientation when the camera is temporarily unavailable.
+- Flush published poses immediately; report first TX, raw RX, accepted samples, visibility and pose rejection reasons.
+- Add independent per-launch transport logs and enable upstream forced/unique logs. Report native visual gates and level-bound filtering.
+- Extend loopback and replica expiry/recovery coverage. Preserve protocol v11, existing rendering bounds, licenses and manual-only workflows.
+- Windows compilation and in-game visibility still require validation; this is a source candidate, not a confirmed gameplay fix.
+
 ## 0.6.2-dev — First Unified Native Windows Build Candidate
 
 - Prepare versioned Windows x64 build and core regression candidate from 0.6.1.

@@ -46,5 +46,14 @@ int main() {
     if(!opposite.apply(look,1.1)) return 26;
     auto half=opposite.sample(4,1.1+0.1/1.9);
     if(!half || std::abs(std::abs(half->look[2])-1.f)>0.001f) return 27;
+    // A paused/stalled participant expires; a newer pose recreates its sample.
+    Replicas stall;
+    Message fresh{Kind::pose,5}; fresh.pose={1,{100,200,300},{0,0,1000},0};
+    if(!stall.apply({Kind::joined,5},10) || !stall.apply({Kind::ready,5},10) || !stall.apply(fresh,10)) return 28;
+    if(stall.visible(11.9).size()!=1 || !stall.visible(12.1).empty()) return 29;
+    if(stall.apply(fresh,12.2)) return 30;
+    fresh.pose.sequence=2;
+    if(!stall.apply(fresh,12.2) || stall.visible(12.2).size()!=1) return 31;
+    stall.clear(); if(!stall.visible(12.2).empty()) return 32;
     return 0;
 }
