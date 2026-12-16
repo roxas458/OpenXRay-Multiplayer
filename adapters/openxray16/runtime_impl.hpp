@@ -21,7 +21,7 @@ namespace {
 bool local_bound=false, faulted=false;
 u16 local_id=u16(-1);
 using FrameClock=std::chrono::steady_clock;
-FrameClock::time_point last_valid{}, last_frame_report{};
+FrameClock::time_point last_valid{}, last_frame_report{}, last_visual_error{};
 bool background_override=false;
 unsigned frames=0;
 bool playtest_enabled() {
@@ -52,7 +52,7 @@ void shutdown() noexcept {
         background_override=false;
     }
     local_bound=false; faulted=false;
-    local_id=u16(-1); last_valid={}; last_frame_report={}; frames=0;
+    local_id=u16(-1); last_valid={}; last_frame_report={}; last_visual_error={}; frames=0;
 }
 void frame(CActor* actor,const char* level) {
     if(!playtest_enabled()) return;
@@ -65,7 +65,12 @@ void frame(CActor* actor,const char* level) {
             last_frame_report=now;
         }
         // Do not tear down the transport for a single transient invalid frame.
-        if(local_bound && now-last_valid>=std::chrono::seconds(1)) shutdown();
+        if(local_bound && now-last_valid>=std::chrono::seconds(3)) shutdown();
+        else if(local_bound) {
+            const auto epoch=native::connection_epoch();
+            native::tick(diagnostic,level,nullptr,nullptr,0.f,0.f,Motion::idle,Direction::forward,false,nullptr,Equipment{},0.f);
+            if(!native::session_ready() || epoch!=native::connection_epoch()) clear_components();
+        }
         return;
     }
     if(local_bound && local_id!=actor->ID()) shutdown();
@@ -119,7 +124,16 @@ void frame(CActor* actor,const char* level) {
         }
         oxrmp::native::tick(diagnostic, level, p, d, body.x, body.z, motion, direction, moving, actor->cNameVisual().c_str(), equipment, actor->GetfHealth());
         if(!native::session_ready()) { clear_components(); return; }
-        oxrmp::visual::update(actor->cNameVisual().c_str(), pos, motion, equipment);
+        // Presentation failure must not stop transport or discard session state.
+        try {
+            oxrmp::visual::update(actor->cNameVisual().c_str(), pos, motion, equipment);
+        } catch(...) {
+            if(now-last_visual_error>=std::chrono::seconds(2)) {
+                diagnostic("OXRMP: visual update exception; transport retained");
+                last_visual_error=now;
+            }
+            visual::clear();
+        }
         oxrmp::world_native::update(level, actor->inventory());
         oxrmp::inventory_native::update(*actor, level);
     } catch(...) {

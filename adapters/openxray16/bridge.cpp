@@ -22,6 +22,7 @@ std::set<std::uint16_t> ownership_candidates;
 std::string map;
 Retry retry;
 bool configured=false, enabled=false, hosting=false;
+std::uint16_t port=29860;
 std::string address;
 Profile profile{Game::custom,"","",wire_version};
 std::uint32_t sequence=0, action_sequence=0, interaction_sequence=0;
@@ -55,7 +56,11 @@ void retry_later(Logger log,Clock::time_point now) {
 }
 void tick(Logger log,const char* level,const float* position,const float* look,float body_x,float body_z,Motion motion,Direction direction,bool moving,const char* model,const Equipment& equipment,float health) noexcept {
     try {
-        if(!level || !*level || !position || !look) { if(endpoint) stop(); return; }
+        if(!level || !*level) { stop(); return; }
+        const bool has_pose=position && look;
+        // A temporary missing actor may service an existing level session, but
+        // may not start a session, switch levels, or publish invented poses.
+        if(!has_pose && (!configured || map!=level || !endpoint)) return;
         if(map!=level) { stop(); map=level; }
         const auto now=Clock::now();
         if(!configured) {
@@ -73,25 +78,34 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             profile={target,"openxray16:"+map,manifest,wire_version};
             const char* ip=std::getenv("OXRMP_ADDRESS");
             address=ip?ip:"127.0.0.1";
+            if(const char* raw=std::getenv("OXRMP_PORT")) {
+                unsigned value=0;
+                for(const char* c=raw;*c;++c) {
+                    if(*c<'0' || *c>'9' || value>6553) { value=0; break; }
+                    value=value*10+unsigned(*c-'0');
+                }
+                if(!value || value>65535) { log("OXRMP: invalid UDP port"); return; }
+                port=static_cast<std::uint16_t>(value);
+            }
             if(!local_ipv4(address.c_str()) || encode({Kind::hello,0,profile}).empty()) {
                 log("OXRMP: invalid local connection configuration"); return;
             }
             enabled=true;
             char message[256];
-            std::snprintf(message,sizeof message,"OXRMP: 0.6.3-dev mode=%s level=%s protocol=11",mode,map.c_str());
+            std::snprintf(message,sizeof message,"OXRMP: 0.7.0-dev mode=%s level=%s protocol=11",mode,map.c_str());
             log(message);
         }
         if(!enabled) return;
         if(!endpoint) {
             if(!retry.due(now)) return;
             endpoint=std::make_unique<Endpoint>(); ++epoch;
-            const bool ok=hosting?endpoint->listen(29860,profile,address.c_str()):endpoint->connect(29860,profile,address.c_str());
+            const bool ok=hosting?endpoint->listen(port,profile,address.c_str()):endpoint->connect(port,profile,address.c_str());
             if(!ok || (hosting && !endpoint->ready())) {
                 log("OXRMP: transport initialization failed"); retry_later(log,now); return;
             }
             if(hosting) retry.connected();
             char started[192];
-            std::snprintf(started,sizeof started,"OXRMP: level-scoped local transport started mode=%s address=%s port=29860",hosting?"host":"client",address.c_str());
+            std::snprintf(started,sizeof started,"OXRMP: level-scoped local transport started mode=%s address=%s port=%u",hosting?"host":"client",address.c_str(),unsigned(port));
             log(started);
         }
         const double t=time_now();
@@ -156,6 +170,11 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
                 hosting?"host":"client",static_cast<unsigned long long>(endpoint->id()),int(endpoint->is_ready()),
                 unsigned(sequence),rx_poses,accepted_poses,unsigned(replicas.visible(t).size()));
             log(buf); last_report=now;
+        }
+        if(!has_pose) {
+            pending.clear(); motion_initialized=false;
+            blocked(log,now,"local actor temporarily unavailable; transport serviced");
+            return;
         }
         // Capture discrete transitions every game frame, independently of pose cadence.
         if(endpoint->id() && valid_motion(motion,direction)) {
@@ -257,5 +276,5 @@ std::vector<RemoteView> visible() {
         result.push_back({entry.first,entry.second.position,entry.second.look,entry.second.moving,entry.second.body_yaw,entry.second.motion,entry.second.direction,entry.second.appearance,entry.second.equipment,entry.second.health,entry.second.action});
     return result;
 }
-void stop() noexcept { clear_connection(); retry.reset(); configured=false; enabled=false; hosting=false; map.clear(); address.clear(); }
+void stop() noexcept { clear_connection(); retry.reset(); configured=false; enabled=false; hosting=false; port=29860; map.clear(); address.clear(); }
 }

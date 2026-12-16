@@ -55,5 +55,16 @@ int main() {
     fresh.pose.sequence=2;
     if(!stall.apply(fresh,12.2) || stall.visible(12.2).size()!=1) return 31;
     stall.clear(); if(!stall.visible(12.2).empty()) return 32;
+    Replicas gaps;
+    fresh.pose.sequence=1; fresh.pose.moving=1; fresh.pose.motion=Motion::crouch_walk;
+    if(!gaps.apply({Kind::joined,5},20) || !gaps.apply({Kind::ready,5},20) || !gaps.apply(fresh,20)) return 33;
+    auto moving=gaps.sample(5,20.2), frozen=gaps.sample(5,20.5);
+    if(!moving || !moving->moving || !frozen || frozen->moving || frozen->motion!=Motion::crouch_idle) return 34;
+    if(gaps.sample(5,22.1)) return 35;
+    fresh.pose.sequence=2;
+    if(!gaps.apply(fresh,22.2)) return 36;
+    auto resumed=gaps.sample(5,22.2);
+    if(!resumed || !resumed->moving) return 36;
+    if(!gaps.apply({Kind::left,5},22.3) || !gaps.visible(22.3).empty()) return 37;
     return 0;
 }

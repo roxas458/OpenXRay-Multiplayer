@@ -63,6 +63,13 @@ std::optional<Sample> Replicas::sample(std::uint64_t id,double now) const {
     const double delta=std::remainder(yaw-t.from.body_yaw,2*pi);
     s.body_yaw=static_cast<float>(std::remainder(t.from.body_yaw+delta*a,2*pi));
     s.moving=t.to.moving!=0; s.motion=t.to.motion; s.direction=t.to.direction;
+    // Freeze the last known position during short packet gaps instead of
+    // playing a walk/run cycle in place. The existing two-second expiry stays.
+    if(now-t.arrival>0.35) {
+        s.moving=false;
+        if(s.motion==Motion::crouch_walk) s.motion=Motion::crouch_idle;
+        else s.motion=Motion::idle;
+    }
     s.appearance=t.to.appearance; s.equipment=t.to.equipment; s.health=t.to.health;
     if(t.action.sequence && now>=t.action_at && now-t.action_at<=0.25) s.action=t.action;
     return s;

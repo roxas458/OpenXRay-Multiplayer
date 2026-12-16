@@ -10,7 +10,7 @@
 [![Windows x64](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/windows-native.yml/badge.svg)](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/windows-native.yml)
 [![Linux native](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/native-build.yml/badge.svg)](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/native-build.yml)
 
-![Development](https://img.shields.io/badge/version-0.6.3--dev-64748b)
+![Development](https://img.shields.io/badge/version-0.7.0--dev-64748b)
 ![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C)
 ![ENet](https://img.shields.io/badge/network-ENet-64748b)
 [![MIT (OXRMP code)](https://img.shields.io/badge/OXRMP%20code-MIT-2ea44f)](LICENSE)
@@ -170,3 +170,5 @@ The combined engine is an independent non-commercial fan project. Review the app
 Independent fan project. Not affiliated with GSC Game World or the OpenXRay team.
 
 </div>
+
+0.7.0-dev adds transport continuity during transient actor unavailability, trusted visual fallback recovery, and a two-process bridge regression. Native gameplay validation remains pending.

@@ -2,6 +2,14 @@
 
 Development milestones are recorded here. They are source updates, not promises of playable releases.
 
+## 0.7.0-dev — Cooperative Runtime Continuity & Remote Presentation
+
+- Service existing ENet sessions when the local actor pose is transiently unavailable; never publish fabricated coordinates. Keep the existing level and actor teardown boundaries.
+- Keep transport alive on presentation exceptions; retain trusted local mesh fallback and resolve remote models against the local catalog even when the current local model is unavailable.
+- Freeze stale movement animation after a short gap while retaining the two-second expiry.
+- Add an isolated two-process bridge runtime regression with a temporary host pose outage, plus replica recovery tests. Optional OXRMP_PORT supports isolated tests; default remains UDP 29860.
+- Wire v11 and manual workflows retained. Windows build and in-game visibility are not verified.
+
 ## 0.6.3-dev — Critical Remote Player Visibility & Network Runtime Fix
 
 - Enable the pinned engine's existing always-active flag during an OXRMP level session and restore an override on teardown. Record focus, pause and frame heartbeat.

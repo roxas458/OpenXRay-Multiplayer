@@ -187,7 +187,7 @@ public:
                 static_cast<unsigned long long>(equipment_[1]),static_cast<unsigned long long>(equipment_[2]));
         }
         const std::string desired=!known_model.empty()?known_model:(visual_?visual_->model():normalize_model(fallback));
-        if(desired.empty()) return false;
+        if(desired.empty()) return true; // keep registry entry until a trusted model becomes available
         bool updated=false;
         if((!visual_ || visual_->model()!=desired) && (failed_model_!=desired || Clock::now()>=retry_model_at_)) {
             auto replacement=std::make_unique<Proxy>(desired.c_str());
@@ -227,7 +227,8 @@ inline std::map<std::uint64_t,std::string>& outfits() { static std::map<std::uin
 inline AppearanceCatalog& catalog() { static AppearanceCatalog value; return value; }
 inline bool& catalog_initialized() { static bool value=false; return value; }
 inline std::map<std::string,bool>& mesh_cache() { static std::map<std::string,bool> value; return value; }
-inline void clear() { contacts().clear(); actors().clear(); outfits().clear(); catalog().clear(); mesh_cache().clear(); catalog_initialized()=false; }
+inline std::string& last_local_model() { static std::string value; return value; }
+inline void clear() { contacts().clear(); actors().clear(); outfits().clear(); catalog().clear(); mesh_cache().clear(); last_local_model().clear(); catalog_initialized()=false; }
 inline std::uint64_t& visual_epoch() { static std::uint64_t value=0; return value; }
 inline bool local_mesh_exists(const std::string& name) {
     auto& cache=mesh_cache();
@@ -236,7 +237,8 @@ inline bool local_mesh_exists(const std::string& name) {
     string_path filename;
     const auto ogf=name+".ogf";
     const bool exists=FS.exist(filename,"$game_meshes$",ogf.c_str()) || FS.exist(filename,"$level$",ogf.c_str());
-    if(cache.size()<128) cache.emplace(name,exists);
+    // Do not permanently cache missing assets while the level is loading.
+    if(exists && cache.size()<128) cache.emplace(name,true);
     return exists;
 }
 inline void configure_catalog() {
@@ -261,7 +263,7 @@ inline void update(const char* model,const Fvector& observer,Motion observer_mot
     const auto now=VisualClock::now();
     const bool report=now>=next_report;
     if(report) next_report=now+std::chrono::seconds(2);
-    if(!native::session_ready() || !g_pGameLevel || !model || !*model || !g_pGamePersistent || !g_pGamePersistent->SpatialSpace.m_root || !GEnv.Render) {
+    if(!native::session_ready() || !g_pGameLevel || !g_pGamePersistent || !g_pGamePersistent->SpatialSpace.m_root || !GEnv.Render) {
         if(report) Msg("OXRMP: visual gate ready=%d level=%d model=%d persistent=%d renderer=%d",int(native::session_ready()),int(g_pGameLevel!=nullptr),int(model && *model),int(g_pGamePersistent!=nullptr),int(GEnv.Render!=nullptr));
         clear(); return;
     }
@@ -269,9 +271,13 @@ inline void update(const char* model,const Fvector& observer,Motion observer_mot
     if(visual_epoch()!=epoch) { clear(); visual_epoch()=epoch; }
     configure_catalog();
     // Learn the current local actor mesh; never load a peer-supplied path.
-    const auto local_model=normalize_model(model);
-    if(local_model.empty() || !local_mesh_exists(local_model)) { if(report) Msg("OXRMP: visual gate local mesh unavailable"); clear(); return; }
-    catalog().add(local_model);
+    const auto candidate=normalize_model(model?model:"");
+    if(!candidate.empty() && local_mesh_exists(candidate)) {
+        last_local_model()=candidate;
+        catalog().add(candidate);
+    }
+    const auto& local_model=last_local_model();
+    if(local_model.empty() && report) Msg("OXRMP: local fallback mesh unavailable; trying trusted catalog");
     if(local_equipment[0] && !local_model.empty() && local_mesh_exists(local_model) && (outfits().size()<64 || outfits().count(local_equipment[0])))
     {
         auto result=outfits().emplace(local_equipment[0],local_model);
@@ -298,6 +304,8 @@ inline void update(const char* model,const Fvector& observer,Motion observer_mot
         }
         auto* entry=actors().ensure(v.id);
         if(!entry) continue;
+        if(resolved.empty() && local_model.empty() && report)
+            Msg("OXRMP: no trusted fallback for peer=%llu",static_cast<unsigned long long>(v.id));
         if(!entry->actor->update(v,observer,observer_motion,resolved,local_model.c_str())) {
             Msg("OXRMP: remote actor update failed id=%llu",static_cast<unsigned long long>(v.id));
             items.erase(v.id);

@@ -1,4 +1,4 @@
-# OXRMP 0.6.3-dev — experimental Windows overlay
+# OXRMP 0.7.0-dev — experimental Windows overlay
 
 Unofficial, non-commercial fan modification for the original Call of Pripyat 1.6.02. Not affiliated with GSC Game World or OpenXRay. No original retail game assets, executable, unrelated SDK DLLs or full engine package are included in this overlay. The single modified binary is xrGame.dll, built from the pinned OpenXRay source and original OXRMP/ENet changes. It is not a standalone game.
 
@@ -41,3 +41,5 @@ Optional host-only -SpawnTestSection with -NativeInventory requests one tagged n
 0.6.0: -WorldCatalog alone observes/compares states. Native client world mutation additionally requires -ApplyWorldState (client only, disposable save). See validation-0.6.0.md. All builds remain manual-only.
 
 For a read-only preflight after initializing the pinned submodules: `python tools/patch_openxray.py --check` and `python tools/patch_windows.py --check`. These do not build or modify files. The Windows build remains manual-only.
+
+0.7.0: the existing transport is serviced for short local actor outages without publishing invented poses. The default port is 29860. Verify the default launch with two windowed instances before enabling experimental options. Build/gameplay validation pending.
