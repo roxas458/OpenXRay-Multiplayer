@@ -26,5 +26,14 @@ int main() {
     if(!c.update(bounds).empty()) return 10;
     bounds.erase(1); e=c.update(bounds);
     if(e.size()!=1 || e[0].entered || !c.update(bounds).empty()) return 11;
+    registry.clear();
+    auto* a2=registry.ensure(2); auto* a3=registry.ensure(3);
+    if(!a2 || !a3) return 13;
+    auto keep_token=a2->token, removed_token=a3->token;
+    unsigned removed=0;
+    registry.retain([](std::uint64_t peer){return peer==2;},
+        [&](std::uint64_t peer,std::uint64_t token){if(peer==3 && token==removed_token) ++removed;});
+    if(removed!=1 || Actor::living!=1 || !registry.resolve(2,keep_token) || registry.resolve(3,removed_token)) return 14;
+    if(registry.ensure(3)->token==removed_token) return 15;
     registry.clear(); return Actor::living?12:0;
 }

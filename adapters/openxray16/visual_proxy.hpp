@@ -26,7 +26,8 @@
 namespace oxrmp::visual {
 class Proxy final : public SpatialBase, public RenderableBase {
     using Clock=std::chrono::steady_clock;
-    bool initialized=false;
+    bool initialized=false, legs_ready=false;
+    Clock::time_point retry_cycles_at{};
     Motion previous_motion=Motion::idle;
     Direction previous_direction=Direction::forward;
     std::uint32_t played_action=0, active_action=0;
@@ -109,12 +110,16 @@ public:
         const bool keep_action=view.action.sequence && view.action.sequence==active_action;
         const auto motion=(fresh_action || keep_action)?view.action.motion:view.motion;
         if(auto* anim=renderable.visual->dcast_PKinematicsAnimated()) {
-            if(!initialized || previous_motion!=motion || previous_direction!=view.direction || fresh_action) {
+            const auto animation_now=Clock::now();
+            if(!initialized || previous_motion!=motion || previous_direction!=view.direction || fresh_action ||
+                (!legs_ready && animation_now>=retry_cycles_at && !fresh_action && !keep_action)) {
                 const auto standard=legs_cycle(motion,view.direction);
                 const bool crouched=motion==Motion::crouch_idle || motion==Motion::crouch_walk;
                 const char* override_cycle=(fresh_action || keep_action)?nullptr:std::getenv(view.moving?"OXRMP_MOVE_CYCLE":"OXRMP_IDLE_CYCLE");
                 const bool legs=play(anim,override_cycle,initialized) || play(anim,standard.c_str(),initialized)
                     || play(anim,crouched?"cr_idle_0":"norm_idle_0",initialized) || play(anim,"norm_idle_0",initialized);
+                legs_ready=legs;
+                retry_cycles_at=animation_now+std::chrono::seconds(2);
                 const bool torso=play(anim,crouched?"cr_torso_0_aim_0":"norm_torso_0_aim_0",initialized)
                     || play(anim,"norm_torso_0_aim_0",initialized);
                 const bool head=play(anim,"head_idle_0",initialized);
@@ -147,8 +152,22 @@ public:
         initialized=true; previous_motion=motion; previous_direction=view.direction; return true;
     }
 };
-// Session-owned remote actor. Optional private native query body is never spawned
-// into the campaign or registered with the dynamic physics solver.
+// A separate engine spatial database is owned by the session and query bodies.
+inline std::shared_ptr<ISpatial_DB>& native_query_space() {
+    static std::shared_ptr<ISpatial_DB> value; return value;
+}
+inline std::shared_ptr<ISpatial_DB> acquire_query_space() {
+    const char* mode=std::getenv("OXRMP_NATIVE_SPATIAL");
+    if(!mode || std::string(mode)!="1" || !g_pGameLevel) return {};
+    auto& space=native_query_space();
+    if(!space) {
+        auto candidate=std::make_shared<ISpatial_DB>("OXRMP private actors");
+        candidate->initialize(g_pGameLevel->ObjectSpace.GetBoundingVolume());
+        space=std::move(candidate);
+    }
+    return space;
+}
+// Session-owned remote actor; no campaign spawn or dynamic solver registration.
 class RemoteActor final {
     using Clock=std::chrono::steady_clock;
     const std::uint64_t id_, token_;
@@ -164,7 +183,10 @@ class RemoteActor final {
 public:
     explicit RemoteActor(std::uint64_t id,std::uint64_t token):id_(id),token_(token) {
         const char* native_objects=std::getenv("OXRMP_NATIVE_OBJECTS");
-        if(native_objects && std::string(native_objects)=="1") body_=std::make_unique<NativeQueryBody>();
+        if(native_objects && std::string(native_objects)=="1") {
+            try { body_=std::make_unique<NativeQueryBody>(acquire_query_space()); }
+            catch(...) { Msg("OXRMP: optional native body allocation failed; visual-only fallback"); }
+        }
         Msg("OXRMP: actor created peer=%llu token=%llu native_query=%d",static_cast<unsigned long long>(id_),static_cast<unsigned long long>(token_),int(bool(body_)));
     }
     const ActorBounds& bounds() const { return bounds_; }
@@ -174,7 +196,14 @@ public:
         if(view.id!=id_) return false;
         bounds_=bounds_for(view.position,view.motion);
         if(!bounds_.valid()) return false;
-        if(body_) body_->update_shape(bounds_,view.body_yaw);
+        if(body_) {
+            try {
+                if(!body_->update_shape(bounds_,view.body_yaw)) body_.reset();
+            } catch(...) {
+                body_.reset();
+                Msg("OXRMP: optional native body update failed; visual-only fallback");
+            }
+        }
         if(!health_known_ || health_!=view.health) {
             health_known_=true; health_=view.health;
             Msg("OXRMP: remote game health id=%llu value=%u/1000",
@@ -216,7 +245,9 @@ public:
             Msg("OXRMP: actor collision probe id=%llu local_overlap=%d ground=%d ground_delta=%.3f",
                 static_cast<unsigned long long>(id_),int(bounds_.overlaps(local)),int(ground),
                 ground?result.range-0.35f:0.f);
-            if(body_) Msg("OXRMP: native shape probe peer=%llu token=%llu hit=%d",static_cast<unsigned long long>(id_),static_cast<unsigned long long>(token_),int(body_->probe(bounds_)));
+            if(body_) Msg("OXRMP: native shape probe peer=%llu token=%llu hit=%d spatial_registered=%d spatial_found=%d",
+                static_cast<unsigned long long>(id_),static_cast<unsigned long long>(token_),int(body_->probe(bounds_)),
+                int(body_->spatial_registered()),int(body_->spatial_probe()));
         }
         return true;
     }
@@ -228,7 +259,7 @@ inline AppearanceCatalog& catalog() { static AppearanceCatalog value; return val
 inline bool& catalog_initialized() { static bool value=false; return value; }
 inline std::map<std::string,bool>& mesh_cache() { static std::map<std::string,bool> value; return value; }
 inline std::string& last_local_model() { static std::string value; return value; }
-inline void clear() { contacts().clear(); actors().clear(); outfits().clear(); catalog().clear(); mesh_cache().clear(); last_local_model().clear(); catalog_initialized()=false; }
+inline void clear() { contacts().clear(); actors().clear(); native_query_space().reset(); outfits().clear(); catalog().clear(); mesh_cache().clear(); last_local_model().clear(); catalog_initialized()=false; }
 inline std::uint64_t& visual_epoch() { static std::uint64_t value=0; return value; }
 inline bool local_mesh_exists(const std::string& name) {
     auto& cache=mesh_cache();
@@ -278,7 +309,7 @@ inline void update(const char* model,const Fvector& observer,Motion observer_mot
     }
     const auto& local_model=last_local_model();
     if(local_model.empty() && report) Msg("OXRMP: local fallback mesh unavailable; trying trusted catalog");
-    if(local_equipment[0] && !local_model.empty() && local_mesh_exists(local_model) && (outfits().size()<64 || outfits().count(local_equipment[0])))
+    if(local_equipment[0] && !candidate.empty() && candidate==local_model && local_mesh_exists(candidate) && (outfits().size()<64 || outfits().count(local_equipment[0])))
     {
         auto result=outfits().emplace(local_equipment[0],local_model);
         if(!result.second && result.first->second!=local_model) result.first->second.clear();
@@ -291,10 +322,11 @@ inline void update(const char* model,const Fvector& observer,Motion observer_mot
     }),views.end());
     auto& items=actors().entries();
     if(report) Msg("OXRMP: visual candidates received=%u in_bounds=%u registered=%u",unsigned(received_views),unsigned(views.size()),unsigned(items.size()));
-    for(auto it=items.begin();it!=items.end();) {
-        bool seen=false; for(const auto& v:views) if(v.id==it->first) { seen=true; break; }
-        if(!seen) { Msg("OXRMP: remote actor removed for %llu",static_cast<unsigned long long>(it->first)); it=items.erase(it); } else ++it;
-    }
+    actors().retain([&](std::uint64_t id){
+        return std::any_of(views.begin(),views.end(),[&](const native::RemoteView& v){ return v.id==id; });
+    },[](std::uint64_t id,std::uint64_t token){
+        Msg("OXRMP: remote actor removed peer=%llu token=%llu",static_cast<unsigned long long>(id),static_cast<unsigned long long>(token));
+    });
     for(const auto& v:views) {
         auto resolved=catalog().resolve(v.appearance);
         if(!resolved.empty() && !local_mesh_exists(resolved)) resolved.clear();
@@ -306,7 +338,10 @@ inline void update(const char* model,const Fvector& observer,Motion observer_mot
         if(!entry) continue;
         if(resolved.empty() && local_model.empty() && report)
             Msg("OXRMP: no trusted fallback for peer=%llu",static_cast<unsigned long long>(v.id));
-        if(!entry->actor->update(v,observer,observer_motion,resolved,local_model.c_str())) {
+        bool updated=false;
+        try { updated=entry->actor->update(v,observer,observer_motion,resolved,local_model.c_str()); }
+        catch(...) { Msg("OXRMP: remote actor exception id=%llu",static_cast<unsigned long long>(v.id)); }
+        if(!updated) {
             Msg("OXRMP: remote actor update failed id=%llu",static_cast<unsigned long long>(v.id));
             items.erase(v.id);
         }

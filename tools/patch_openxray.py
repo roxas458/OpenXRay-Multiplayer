@@ -28,7 +28,7 @@ def main():
         (b'#include "Actor.h"',b'#include "Actor.h"'+nl+b'#include "runtime_impl.hpp"'),
         (b'#include "pch_script.h"',b'#include "pch_script.h"'+nl+b'#include "runtime_api.hpp"'),
         (b"inherited::OnFrame();",b"inherited::OnFrame();"+nl+b'''    if (!GEnv.isDedicatedServer && bReady && GameID() == eGameIDSingle)
-        oxrmp::runtime::frame(smart_cast<CActor*>(CurrentEntity()), name().c_str());
+        oxrmp::runtime::frame(g_actor, name().c_str());
     else
         oxrmp::runtime::shutdown();'''.replace(b"\n",nl)),
         (b"CLevel::~CLevel()"+nl+b"{",b"CLevel::~CLevel()"+nl+b"{"+nl+b"    oxrmp::runtime::shutdown();"),

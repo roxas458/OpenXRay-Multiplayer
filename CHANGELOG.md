@@ -2,6 +2,15 @@
 
 Development milestones are recorded here. They are source updates, not promises of playable releases.
 
+## 0.8.0-dev — Native Actor & Physics Foundation
+
+- Bind the single-player local pose to the engine's actual g_actor rather than the current camera/control entity.
+- Add an opt-in isolated native ISpatial_DB for private CPhysicsShellHolder/CCF_Shape proxies. Register, move, query and unregister these objects with per-session ownership. This is not the campaign CObjectList.
+- Validate capsule-like query bounds, compute enclosing spheres, preserve actor tokens while present and isolate per-peer update errors.
+- Retry missing locomotion cycles, retain visual fallback on native body allocation errors, and avoid learning a new outfit against an obsolete local mesh.
+- Add registry reconciliation and shape bounds regressions; add -NativeSpatial, independent from the existing inactive movement-controller mode.
+- Full remote CActor spawn, active dynamic physics and campaign object registration are deferred: pinned CActor::net_Spawn touches singleton, script, map and scheduler state. No build or gameplay verification. Protocol v11, license notices and manual workflows retained.
+
 ## 0.7.0-dev — Cooperative Runtime Continuity & Remote Presentation
 
 - Service existing ENet sessions when the local actor pose is transiently unavailable; never publish fabricated coordinates. Keep the existing level and actor teardown boundaries.

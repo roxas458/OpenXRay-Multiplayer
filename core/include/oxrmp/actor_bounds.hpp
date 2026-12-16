@@ -10,7 +10,11 @@ struct ActorBounds {
     float height=1.8f;
     bool valid() const noexcept {
         return std::isfinite(feet[0]) && std::isfinite(feet[1]) && std::isfinite(feet[2])
-            && std::isfinite(radius) && std::isfinite(height) && radius>0 && height>0;
+            && std::isfinite(radius) && std::isfinite(height) && radius>0 && height>=2.f*radius;
+    }
+    std::array<float,3> center() const noexcept { return {feet[0],feet[1]+height*0.5f,feet[2]}; }
+    float enclosing_radius() const noexcept {
+        return std::hypot(radius,height*0.5f);
     }
     bool overlaps(const ActorBounds& other) const noexcept {
         if(!valid() || !other.valid()) return false;
