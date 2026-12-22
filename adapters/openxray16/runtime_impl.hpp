@@ -143,7 +143,7 @@ void frame(CActor* actor,const char* level) {
         catch(...) {
             // Failure in the optional observer must not stop co-op or reseed incarnation IDs mid-session.
             campaign_native::state().enabled=false;
-            std::atomic_store(&campaign_native::display(),std::shared_ptr<const campaign_view::Lines>{});
+            campaign_native::display().store({});
             diagnostic("OXRMP: campaign observer disabled for this session; player transport retained");
         }
         oxrmp::world_native::update(level, actor->inventory());

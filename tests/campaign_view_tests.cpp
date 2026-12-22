@@ -1,4 +1,5 @@
 #include "campaign_view.hpp"
+#include "oxrmp/snapshot_slot.hpp"
 #include <limits>
 using namespace oxrmp;
 using namespace oxrmp::campaign_view;
@@ -29,5 +30,13 @@ int main() {
     if(rows[2].find("host_story")==std::string::npos) return 12;
     rows=panel(false,{},{},7,sections,tasks,names,{0,0,0},0);
     if(rows.size()!=2 || rows.back().find("No host records received")==std::string::npos) return 13;
+    SnapshotSlot<Lines> display;
+    if(display.load()) return 14;
+    display.store(std::make_shared<const Lines>(rows));
+    const auto frame=display.load();
+    display.store(std::make_shared<const Lines>());
+    if(!frame || *frame!=rows || !display.load()->empty()) return 15;
+    display.store({});
+    if(display.load() || *frame!=rows) return 16;
     return 0;
 }

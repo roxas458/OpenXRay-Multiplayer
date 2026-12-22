@@ -9,7 +9,7 @@
 #include "xrUICore/ui_base.h"
 #include "xrUICore/FontManager/FontManager.h"
 #include "xrEngine/GameFont.h"
-#include <atomic>
+#include "oxrmp/snapshot_slot.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -29,12 +29,12 @@ struct State {
     std::size_t xml_offset=0;
 };
 inline State& state() { static State s;return s; }
-inline std::shared_ptr<const campaign_view::Lines>& display() {
-    static std::shared_ptr<const campaign_view::Lines> lines;return lines;
+inline SnapshotSlot<campaign_view::Lines>& display() {
+    static SnapshotSlot<campaign_view::Lines> lines;return lines;
 }
 inline void clear() {
     auto& s=state(); if(!s.initialized) return;
-    s=State{}; std::atomic_store(&display(),std::shared_ptr<const campaign_view::Lines>{});
+    s=State{}; display().store({});
 }
 // May run between observations. Never hold a game pointer or publish a packet
 // from net_Destroy; flag the slot before the engine can recycle its numeric ID.
@@ -120,15 +120,15 @@ inline void update(CActor& actor) {
     const bool host=native::is_host(); StoryLabels stories; collect_agents(s,actor,host,stories); collect_tasks(s,host);
     const auto& p=actor.Position();
     if(!g_pGameLevel->ObjectSpace.GetBoundingVolume().contains(p)) {
-        std::atomic_store(&display(),std::shared_ptr<const campaign_view::Lines>{}); return;
+        display().store({}); return;
     }
     const auto page=static_cast<unsigned>(std::chrono::duration_cast<std::chrono::seconds>(now-s.start).count()/6);
     auto rows=campaign_view::panel(host,native::agent_snapshots(),native::quest_snapshots(),s.level,s.sections,s.tasks,stories,{p.x,p.y,p.z},page);
-    auto output=std::make_shared<const campaign_view::Lines>(std::move(rows)); std::atomic_store(&display(),output);
+    display().store(std::make_shared<const campaign_view::Lines>(std::move(rows)));
 }
 inline void draw() {
     // Render reads an immutable snapshot, not Level().Objects or the ENet endpoint.
-    const auto rows=std::atomic_load(&display()); if(!rows || rows->empty()) return;
+    const auto rows=display().load(); if(!rows || rows->empty()) return;
     auto* font=UI().Font().pFontLetterica16Russian; if(!font) return;
     const auto old=font->GetColor(); font->SetColor(0xffe2e8cc);
     const float h=std::max(12.f,font->CurrentHeight_());
