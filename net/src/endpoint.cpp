@@ -83,7 +83,7 @@ struct Endpoint::Impl {
     Clock::time_point last_publish{}, last_interaction{};
     Pose local_pose{};
     std::uint32_t local_interaction=0;
-    CampaignState campaign;
+    CampaignState campaign{};
     WorldRuntime world;
     void queue_campaign(Member& m) const {
         for(const auto& e:campaign.agents()) m.agents.note(e.first);
