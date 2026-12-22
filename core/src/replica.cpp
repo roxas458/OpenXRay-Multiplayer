@@ -19,22 +19,12 @@ bool Replicas::apply(const Message& m,double now) {
         t.action=m.action; t.action_at=now; return true;
     }
     if(m.kind!=Kind::pose || !t.ready || !valid_pose(m.pose) || (t.has && (m.pose.sequence<=t.to.sequence || now<t.arrival))) return false;
-    Sample target;
-    for(unsigned i=0;i<3;++i) {
-        target.position[i]=m.pose.position[i]/100.f;
-        target.look[i]=m.pose.look[i]/1000.f;
+    MotionPoint point;for(unsigned i=0;i<3;++i){
+        point.p[i]=m.pose.position[i]/100.;point.look[i]=m.pose.look[i]/1000.;
     }
-    target.moving=m.pose.moving!=0;
-    target.body_yaw=static_cast<float>(m.pose.body_yaw*pi/18000.0);
-    target.motion=m.pose.motion; target.direction=m.pose.direction;
-    auto previous=t.has?sample(m.id,now):std::nullopt;
-    float distance2=0;
-    if(previous) for(unsigned i=0;i<3;++i) {
-        auto delta=target.position[i]-previous->position[i]; distance2+=delta*delta;
-    }
-    t.from=previous && distance2<=625.f?*previous:target;
-    t.duration=t.has?std::clamp(now-t.arrival,0.06,0.15):0.10;
-    t.to=m.pose; t.arrival=now; t.has=true;
+    point.yaw=m.pose.body_yaw*pi/18000.;
+    if(!t.stream.push(point,m.pose.sequence,m.pose.capture_ms,now))return false;
+    t.to=m.pose;t.arrival=now;t.has=true;
     return true;
 }
 std::vector<std::pair<std::uint64_t,Sample>> Replicas::visible(double now) const {
@@ -46,22 +36,9 @@ std::optional<Sample> Replicas::sample(std::uint64_t id,double now) const {
     auto it=peers_.find(id);
     if(it==peers_.end() || !std::isfinite(now) || !it->second.has || now<it->second.arrival || now-it->second.arrival>2.0) return std::nullopt;
     const auto& t=it->second;
-    auto a=static_cast<float>(std::clamp((now-t.arrival)/t.duration,0.0,1.0));
-    Sample s; s.pose_age_s=now-t.arrival; float norm=0;
-    for(unsigned i=0;i<3;++i) {
-        s.position[i]=t.from.position[i]+(t.to.position[i]/100.f-t.from.position[i])*a;
-        s.look[i]=t.from.look[i]+(t.to.look[i]/1000.f-t.from.look[i])*a;
-        norm+=s.look[i]*s.look[i];
-    }
-    if(norm>0.0001f) { for(auto& x:s.look) x/=std::sqrt(norm); }
-    else {
-        norm=0;
-        for(unsigned i=0;i<3;++i) { s.look[i]=t.to.look[i]/1000.f; norm+=s.look[i]*s.look[i]; }
-        for(auto& x:s.look) x/=std::sqrt(norm);
-    }
-    const double yaw=t.to.body_yaw*pi/18000.0;
-    const double delta=std::remainder(yaw-t.from.body_yaw,2*pi);
-    s.body_yaw=static_cast<float>(std::remainder(t.from.body_yaw+delta*a,2*pi));
+    const auto p=t.stream.sample(now,.100);if(!p)return {};
+    Sample s;s.pose_age_s=now-t.arrival;s.body_yaw=float(p->yaw);
+    for(unsigned i=0;i<3;++i){s.position[i]=float(p->p[i]);s.look[i]=float(p->look[i]);}
     s.moving=t.to.moving!=0; s.motion=t.to.motion; s.direction=t.to.direction;
     // Freeze the last known position during short packet gaps instead of
     // playing a walk/run cycle in place. The existing two-second expiry stays.

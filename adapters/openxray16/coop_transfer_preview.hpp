@@ -1,5 +1,7 @@
 #pragma once
 #include "Actor.h"
+#include "handoff_item.hpp"
+#include "dialogue_transport.hpp"
 #include "coop_peer_view.hpp"
 #include "dialogue_view.hpp"
 #include "oxrmp/handoff.hpp"
@@ -7,33 +9,26 @@
 #include "xrEngine/StringTable/StringTable.h"
 #include <cstdlib>
 namespace oxrmp::transfer_preview {
+// Tags select transient rows by index, never a borrowed script or engine pointer.
+constexpr u32 tag_base=0x48540000u;
+struct Rows {std::array<std::uint64_t,8> targets{};std::uint64_t epoch{},cookie{};std::optional<handoff_item::Candidate> expected;bool ru{};};
+inline Rows& menu_rows(){static Rows value;return value;}
+inline bool clicked(u32 tag,CInventoryItem& item,bool single_cell){
+    if(tag<tag_base||tag>=tag_base+8)return false;
+    auto r=menu_rows();menu_rows()={};auto index=tag-tag_base;
+    auto f=peer_view::mailbox().read();auto c=single_cell?handoff_item::inspect(item):std::nullopt;
+    if(!r.epoch||r.epoch!=f.epoch||!c||!r.expected||!native::handoff_same_item(c->local,r.cookie)||
+       c->local!=r.expected->local||c->type!=r.expected->type||c->condition!=r.expected->condition||
+       c->remaining!=r.expected->remaining||c->maximum!=r.expected->maximum||!r.targets[index]||!handoff_item::near(r.targets[index])||
+       !native::handoff_offer(r.targets[index],c->local,c->type,c->condition,c->remaining,c->maximum,r.ru))
+       native::talk_local(r.ru?"\xd0\x9f\xd1\x80\xd0\xb5\xd0\xb4\xd0\xbb\xd0\xbe\xd0\xb6\xd0\xb5\xd0\xbd\xd0\xb8\xd0\xb5\x20\xd0\xbd\xd0\xb5\xd0\xb4\xd0\xbe\xd1\x81\xd1\x82\xd1\x83\xd0\xbf\xd0\xbd\xd0\xbe\x2e\x20\xd0\xa0\xd1\x8e\xd0\xba\xd0\xb7\xd0\xb0\xd0\xba\x20\xd0\xbd\xd0\xb5\x20\xd0\xb8\xd0\xb7\xd0\xbc\xd0\xb5\xd0\xbd\xd1\x91\xd0\xbd\x2e":"Offer unavailable. Backpack unchanged.");
+    return true;
+}
 inline bool add_rows(CUIPropertiesBox& box,CInventoryItem& item,bool single_cell) {
-    const char* opt=std::getenv("OXRMP_TRANSFER_PREVIEW");
-    if(!opt || std::string_view(opt)!="1" || !single_cell || !g_actor || !g_pGameLevel)return false;
-    const auto frame=peer_view::mailbox().read();
-    if(!frame.count || !g_pGameLevel->name().c_str() || !peer_view::current(frame,g_pGameLevel->name().c_str()))return false;
-    auto& object=item.object();
-    const auto* name=object.cNameSect().c_str();
-    if(!name || !pSettings || !pSettings->section_exist(name) || !pSettings->line_exist(name,"class") ||
-       !g_actor->getReady() || !g_actor->g_Alive() || g_actor->getDestroy() || g_actor!=Level().CurrentEntity() ||
-       object.getDestroy() || !object.getReady())return false;
-    handoff::Facts facts;
-    facts.type=handoff::section(name);
-    if(facts.type==handoff::Section::unknown)return false;
-    auto& inv=g_actor->inventory();
-    facts.in_own_ruck=object.H_Parent()==g_actor && item.m_pInventory==&inv &&
-        item.CurrPlace()==eItemPlaceRuck && std::find(inv.m_all.begin(),inv.m_all.end(),&item)!=inv.m_all.end();
-    if(!facts.in_own_ruck)return false;
-    const auto* edible=item.cast_eatable_item();
-    const float condition=item.GetCondition();
-    facts.metadata_complete=edible && edible->GetRemainingUses()>0 && edible->GetRemainingUses()<=edible->GetMaxUses()
-        && std::isfinite(condition) && condition>=0.f && condition<=1.f;
-    facts.quest=item.IsQuestItem()!=0 || (pSettings->line_exist(name,"quest_item")&&pSettings->r_bool(name,"quest_item"));
-    facts.story=object.story_id()!=INVALID_STORY_ID;
-    facts.script=object.GetScriptBinderObject()!=nullptr || object.spawn_ini()!=nullptr || pSettings->line_exist(name,"script_binding");
-    facts.special=item.is_helper_item() || item.has_any_upgrades();
-    facts.trading_allowed=item.CanTake() && item.CanTrade();
-    if(!handoff::previewable(facts))return false;
+    auto& rows=menu_rows();rows={};if(!native::handoff_enabled()||!single_cell)return false;
+    auto c=handoff_item::inspect(item);if(!c)return false;
+    auto frame=peer_view::mailbox().read();if(!frame.count||!g_pGameLevel->name().c_str()||
+        !peer_view::current(frame,g_pGameLevel->name().c_str()))return false;
     const auto lang=StringTable().GetCurrentLanguage();const std::string_view l=lang.c_str()?lang.c_str():"";
     const bool ru=l=="rus"||l=="ru"||l=="russian"||l=="Russian";
     const auto actor=g_actor->Position();const auto now=peer_view::Clock::now();
@@ -47,19 +42,20 @@ inline bool add_rows(CUIPropertiesBox& box,CInventoryItem& item,bool single_cell
         }
     }
     if(!list)return false;
+    rows.epoch=frame.epoch;rows.expected=c;rows.cookie=native::handoff_watch_item(c->local);rows.ru=ru;
+    if(!rows.cookie)return false;
     bool added=false;
     for(std::size_t i=0;i<frame.count;++i){
         auto& p=frame.peers[i];if(!peer_view::nearby({actor.x,actor.y,actor.z},p,now))continue;
-        std::string label=ru?"\xd0\x9f\xd0\xb5\xd1\x80\xd0\xb5\xd0\xb4\xd0\xb0\xd1\x82\xd1\x8c\x20\xd0\xb8\xd0\xb3\xd1\x80\xd0\xbe\xd0\xba\xd1\x83\x20\x50":"Give to player P";
-        label+=std::to_string(p.id);label+=ru?"\x20\x28\xd0\xbd\xd0\xb5\xd0\xb4\xd0\xbe\xd1\x81\xd1\x82\xd1\x83\xd0\xbf\xd0\xbd\xd0\xbe\x29":" (unavailable)";
-        // This is a read-only status row, not a clickable inventory operation.
+        std::string label=ru?"\xd0\x9f\xd1\x80\xd0\xb5\xd0\xb4\xd0\xbb\xd0\xbe\xd0\xb6\xd0\xb8\xd1\x82\xd1\x8c\x20\xd0\xb8\xd0\xb3\xd1\x80\xd0\xbe\xd0\xba\xd1\x83\x20\x50":"Offer to P";
+        label+=std::to_string(p.id);label+=ru?"\x20\x28\xd0\xb1\xd0\xb5\xd0\xb7\x20\xd0\xbf\xd0\xb5\xd1\x80\xd0\xb5\xd0\xbc\xd0\xb5\xd1\x89\xd0\xb5\xd0\xbd\xd0\xb8\xd1\x8f\x29":" (consent only)";
+        rows.targets[i]=p.id;
         auto* row=list->AddItem();
         auto* font=row->GetFont();
         const auto text=dialogue_view::for_font(label,font&&font->IsMultibyte(),ru);
         row->SetText(text.c_str());
-        row->SetTAG(0xffffffffu);
-        row->SetTextColor(0xff9ca5a5u);
-        row->Enable(false);
+        row->SetTAG(tag_base+static_cast<u32>(i));
+        row->SetTextColor(0xffb0e6cbu);
         added=true;
     }
     return added;

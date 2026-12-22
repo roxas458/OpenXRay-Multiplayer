@@ -9,6 +9,17 @@ enum class Section : std::uint8_t { unknown,bandage,medkit,antirad };
 inline Section section(std::string_view s) {
     return s=="bandage"?Section::bandage:s=="medkit"?Section::medkit:s=="antirad"?Section::antirad:Section::unknown;
 }
+// CALifeSimulatorBase::spawn_item/create calls set_name_replace with
+// section + decimal native ID, zero-padded to at least four digits. A
+// designer's named instance is not an ordinary transferable candidate.
+inline bool generated_name(std::string_view type,std::string_view name,std::uint16_t local) {
+    if(type.empty()||local==UINT16_MAX||name.size()<=type.size()||name.substr(0,type.size())!=type)return false;
+    auto suffix=name.substr(type.size());const std::size_t n=local<10000?4u:5u;
+    if(suffix.size()!=n)return false;
+    unsigned value=local;
+    for(std::size_t i=n;i>0;--i){if(suffix[i-1]!=static_cast<char>('0'+value%10))return false;value/=10;}
+    return value==0;
+}
 struct Facts {
     Section type{};
     bool in_own_ruck{},trading_allowed{},metadata_complete{},quest{},script{},story{},special{};

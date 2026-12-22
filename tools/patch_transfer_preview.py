@@ -1,8 +1,8 @@
-"""Opt-in, visibly disabled native inventory preview; never emits an ownership event."""
-def transfer_preview_edits(engine):
+"""Native opt-in consent negotiation, no inventory mutation or patched xrUICore."""
+def transfer_preview_edits(engine, prior=None):
     result={}
     def edit(path, replacements):
-        p=engine/path;data=p.read_bytes()
+        p=engine/path;data=prior[p] if prior and p in prior else p.read_bytes()
         nl=b'\r\n' if b'\r\n' in data else b'\n'
         for old,new in replacements:
             a,b=(s.encode('ascii').replace(b'\n',nl) for s in (old,new))
@@ -11,6 +11,9 @@ def transfer_preview_edits(engine):
         result[p]=data
     edit('src/xrGame/ui/UIActorMenuInventory.cpp',[
       ('#include "script_game_object_impl.h"','#include "script_game_object_impl.h"\n#include "coop_transfer_preview.hpp"'),
+      ('    switch (m_UIPropertiesBox->GetClickedItem()->GetTAG())',
+       '    if(m_currMenuMode==mmInventory && oxrmp::transfer_preview::clicked(m_UIPropertiesBox->GetClickedItem()->GetTAG(),*item,cell_item->ChildsCount()==0)) return;\n'
+       '    switch (m_UIPropertiesBox->GetClickedItem()->GetTAG())'),
       ('        if (m_currMenuMode == mmInventory)\n            PropertiesBoxForDrop(cell_item, item, b_show);',
        '''        if (m_currMenuMode == mmInventory)
         {
@@ -18,4 +21,15 @@ def transfer_preview_edits(engine):
             if (cell_item && oxrmp::transfer_preview::add_rows(*m_UIPropertiesBox, *item, cell_item->ChildsCount() == 0))
                 b_show = true;
         }''')])
+    edit('src/xrGame/ui/UIActorMenu_action.cpp',[
+      ('#include "UIActorMenu.h"','#include "UIActorMenu.h"\n#include "handoff_transport.hpp"'),
+      ('bool CUIActorMenu::OnKeyboardAction(int dik, EUIMessages keyboard_action)\n{',
+       'bool CUIActorMenu::OnKeyboardAction(int dik, EUIMessages keyboard_action)\n{\n'
+       '    if (m_currMenuMode==mmInventory && keyboard_action==WINDOW_KEY_PRESSED && pInput &&\n'
+       '        pInput->iGetAsyncKeyState(SDL_SCANCODE_LCTRL) && (dik==SDL_SCANCODE_Y || dik==SDL_SCANCODE_N) &&\n'
+       '        oxrmp::native::handoff_answer(dik==SDL_SCANCODE_Y)) return true;')])
+    edit('src/xrGame/alife_update_manager.cpp',[
+      ('#include "alife_update_manager.h"','#include "alife_update_manager.h"\n#include "oxrmp/handoff_receipts.hpp"'),
+      ('void CALifeUpdateManager::new_game(LPCSTR save_name)\n{',
+       'void CALifeUpdateManager::new_game(LPCSTR save_name)\n{\n    oxrmp::handoff_receipts::replace({}, false);')])
     return result

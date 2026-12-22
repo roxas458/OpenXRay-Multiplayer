@@ -41,7 +41,10 @@ std::optional<NativeItem> native_item(std::uint64_t token);
 std::uint64_t campaign_level() noexcept;
 bool observe_agent(const AgentState& state);
 bool observe_quest(const QuestState& state);
+bool observe_journal(JournalBook);
+JournalPtr journal();
 std::vector<AgentState> agent_snapshots();
+std::vector<AgentState> agent_presentations();
 std::vector<QuestState> quest_snapshots();
 void stop() noexcept;
 }

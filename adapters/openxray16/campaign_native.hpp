@@ -1,5 +1,6 @@
 #pragma once
 #include "campaign_capture.hpp"
+#include "host_field.hpp"
 #include "dialogue_transport.hpp"
 #include "bridge.hpp"
 #include "GameTask.h"
@@ -23,7 +24,9 @@ using Occurrence=std::pair<std::string,std::uint64_t>;
 struct State {
     std::uint64_t epoch=0,level=0;
     bool initialized=false,enabled=false,panel_enabled=false;
-    Clock::time_point next{},start{};
+    Clock::time_point next{},next_tasks{},next_view{},start{};
+    std::vector<host_identity::Local> local_stories;
+    bool marker_enabled=true,russian=false;
     campaign_view::AgentSlots agents;
     campaign_view::Labels sections,tasks;
     std::map<Occurrence,std::uint64_t> quest_ids;
@@ -35,22 +38,24 @@ inline SnapshotSlot<campaign_view::Lines>& display() {
 }
 inline void clear() {
     auto& s=state(); if(!s.initialized) return;
-    s=State{}; display().store({});
+    s=State{}; display().store({}); host_field::clear();
 }
 // May run between observations. Never hold a game pointer or publish a packet
 // from net_Destroy; flag the slot before the engine can recycle its numeric ID.
 inline void destroyed(std::uint16_t local) noexcept {
+    host_field::forget(local);
+    auto& locals=state().local_stories;locals.erase(std::remove_if(locals.begin(),locals.end(),[local](const auto& l){return l.local==local;}),locals.end());
     auto& slots=state().agents.slots;
     const auto it=slots.find(local); if(it!=slots.end()) { it->second.life=AgentLife::retired; it->second.health=0; }
 }
-using StoryLabels=std::map<campaign_view::StoryKey,std::string>;
-inline void collect_agents(State& s,CActor& actor,bool host,StoryLabels& stories) {
+inline void collect_agents(State& s,CActor& actor,bool host) {
     auto submit=[](const AgentState& a){native::observe_agent(a);};
     for(auto it=s.agents.slots.begin();it!=s.agents.slots.end();) {
         if(it->second.life!=AgentLife::retired) {++it;continue;}
         const auto id=it++->first; s.agents.remove(id,submit);
     }
     auto& objects=g_pGameLevel->Objects;
+    s.local_stories.clear();
     const u32 count=objects.o_count();
     if(count>8192) return; // incomplete scans must not infer mass retirement
     std::set<std::uint16_t> present;
@@ -66,15 +71,11 @@ inline void collect_agents(State& s,CActor& actor,bool host,StoryLabels& stories
         auto* living=obj->cast_entity_alive(); if(!living) continue;
         a.level=s.level; a.section=s.sections.learn(obj->cNameSect().c_str()); a.story=obj->story_id();
         if(!a.section) continue;
-        if(a.story!=UINT32_MAX) {
-            const auto name=obj->cName(); const char* text=name.c_str();
-            // Require one local object matching level, story, kind and section;
-            // an ambiguous duplicate cannot contribute a display name.
-            const auto key=campaign_view::story_key(a);
-            auto ins=stories.emplace(key,(text && section_id(text))?std::string(text).substr(0,42):std::string{});
-            if(!ins.second) ins.first->second.clear();
+        if(!host) {
+            if(a.story!=UINT32_MAX) s.local_stories.push_back({local,campaign_view::story_key(a)});
+            continue; // An independent A-Life is never overwritten by a name or coordinate.
         }
-        if(!host) continue; // NO receiver-side AI writes, damage or simulation
+        if(a.kind==AgentKind::stalker) a.name=host_field::capture_name(*obj,s.russian);
         const auto& p=obj->Position(); const auto& k=obj->XFORM().k;
         if(!g_pGameLevel->ObjectSpace.GetBoundingVolume().contains(p) ||
            !campaign_view::pose(p.x,p.y,p.z,k.x,k.z,living->GetfHealth(),a)) continue;
@@ -115,17 +116,25 @@ inline void update(CActor& actor) {
     if(!s.initialized || s.level!=level || s.epoch!=epoch) {
         clear(); s.initialized=true; s.level=level; s.epoch=epoch; s.start=Clock::now();
         const char* flag=std::getenv("OXRMP_CAMPAIGN_SYNC"); s.panel_enabled=flag && std::strcmp(flag,"1")==0; s.enabled=s.panel_enabled||native::talk_enabled();
+        s.russian=dialogue_hud::russian();const char* markers=std::getenv("OXRMP_HOST_MARKERS");
+        s.marker_enabled=!markers || std::strcmp(markers,"0")!=0;
     }
-    const auto now=Clock::now(); if(!s.enabled || now<s.next) return;
-    s.next=now+std::chrono::milliseconds(250);
-    const bool host=native::is_host(); StoryLabels stories; collect_agents(s,actor,host,stories); collect_tasks(s,host);
+    const auto now=Clock::now(); if(!s.enabled) return;
+    const bool host=native::is_host();
+    if(now>=s.next) { collect_agents(s,actor,host); s.next=now+std::chrono::milliseconds(host?100:250); }
+    if(!host && now>=s.next_view) {
+        host_field::publish(s.local_stories,native::agent_snapshots(),native::agent_presentations(),level,s.russian,actor,s.marker_enabled);
+        s.next_view=now+std::chrono::milliseconds(50);
+    }
+    if(now<s.next_tasks)return;
+    collect_tasks(s,host);s.next_tasks=now+std::chrono::milliseconds(250);
     if(!s.panel_enabled)return;
     const auto& p=actor.Position();
     if(!g_pGameLevel->ObjectSpace.GetBoundingVolume().contains(p)) {
         display().store({}); return;
     }
     const auto page=static_cast<unsigned>(std::chrono::duration_cast<std::chrono::seconds>(now-s.start).count()/6);
-    auto rows=campaign_view::panel(host,native::agent_snapshots(),native::quest_snapshots(),s.level,s.sections,s.tasks,stories,{p.x,p.y,p.z},page);
+    auto rows=campaign_view::panel(host,native::agent_snapshots(),native::quest_snapshots(),s.level,s.sections,s.tasks,{p.x,p.y,p.z},page);
     display().store(std::make_shared<const campaign_view::Lines>(std::move(rows)));
 }
 inline void draw() {
@@ -135,7 +144,8 @@ inline void draw() {
     const auto old=font->GetColor(); font->SetColor(0xffe2e8cc);
     const float h=std::max(12.f,font->CurrentHeight_());
     float y=Device.dwHeight*0.16f; const float x=Device.dwWidth*0.50f;
-    for(const auto& row:*rows) {font->Out(x,y,"%s",row.c_str()); y+=h;}
+    const bool ru=dialogue_hud::russian();
+    for(const auto& row:*rows) {auto printable=dialogue_view::for_font(row,font->IsMultibyte(),ru);font->Out(x,y,"%s",printable.c_str()); y+=h;}
     font->SetColor(old);
 }
 }

@@ -1,0 +1,127 @@
+#pragma once
+#include "oxrmp/campaign.hpp"
+#include "oxrmp/dialogue.hpp"
+#include <algorithm>
+#include <memory>
+#include <set>
+#include <string>
+#include <tuple>
+#include <vector>
+
+namespace oxrmp {
+// Host-authored text only, never native handles, script names, or a request
+// to set a quest state on a guest. Repeated grants retain separate identities.
+constexpr std::size_t journal_rows_max=4096, journal_title_max=144, journal_description_max=384;
+struct JournalKey {
+    std::uint64_t task=0,received=0;
+    std::uint16_t occurrence=0;
+    auto tuple() const { return std::tie(task,received,occurrence); }
+    bool operator==(const JournalKey& b) const {return tuple()==b.tuple();}
+    bool operator!=(const JournalKey& b) const {return !(*this==b);}
+    bool operator<(const JournalKey& b) const {return tuple()<b.tuple();}
+};
+struct JournalRow {
+    JournalKey key{};
+    std::uint16_t objective=0; // 0 is the quest; positive values index its native objectives
+    QuestPhase phase=QuestPhase::active;
+    bool selected=false;
+    std::string title,description;
+    bool operator==(const JournalRow& b)const{
+        return std::tie(key,objective,phase,selected,title,description)==
+               std::tie(b.key,b.objective,b.phase,b.selected,b.title,b.description);
+    }
+};
+struct JournalBook {
+    std::uint32_t revision=0,omitted=0; // omitted counts whole tasks, never partial objectives
+    std::vector<JournalRow> rows;
+};
+using JournalPtr=std::shared_ptr<const JournalBook>;
+inline bool valid_journal_row(const JournalRow& r){
+    return r.key.task && valid_phase(r.phase) && r.objective<journal_rows_max &&
+           (r.title.empty()||valid_dialogue_label(r.title,journal_title_max)) &&
+           (r.description.empty()||valid_dialogue_label(r.description,journal_description_max));
+}
+inline bool valid_journal(const JournalBook& b){
+    if(b.rows.size()>journal_rows_max)return false;
+    std::set<JournalKey> seen;
+    const JournalRow* prev=nullptr;
+    for(const auto& r:b.rows){
+        if(!valid_journal_row(r))return false;
+        if(!r.objective){if(!seen.insert(r.key).second)return false;}
+        else if(!prev || r.key!=prev->key || r.objective!=prev->objective+1)return false;
+        prev=&r;
+    }
+    return true;
+}
+class JournalStore {
+    JournalPtr book_;
+public:
+    const JournalPtr& book()const{return book_;}
+    bool observe(JournalBook book){
+        if(book.revision || (book_&&(book_->revision==UINT32_MAX ||
+            (book_->omitted==book.omitted&&book_->rows==book.rows))) || !valid_journal(book))return false;
+        book.revision=book_?book_->revision+1:1;
+        book_=std::make_shared<const JournalBook>(std::move(book));return true;
+    }
+};
+// The receiver displays the last COMPLETE edition until all changed rows
+// arrive. Common prefix and suffix are reused on reliable, ordered channel 0.
+struct JournalHeader {
+    std::uint64_t level=0;
+    std::uint32_t revision=0,base=0,omitted=0;
+    std::uint16_t count=0,prefix=0,suffix=0;
+};
+struct JournalPiece{
+    std::uint64_t level=0;
+    std::uint32_t revision=0;
+    std::uint16_t index=0;
+    JournalRow row{};
+};
+inline bool valid_journal_header(const JournalHeader& h){
+    return h.level&&h.revision&&h.base<h.revision&&h.count<=journal_rows_max&&h.prefix+h.suffix<=h.count&&
+           (h.base||(!h.prefix&&!h.suffix));
+}
+inline bool valid_journal_piece(const JournalPiece& p){
+    return p.level&&p.revision&&p.index<journal_rows_max&&valid_journal_row(p.row);
+}
+inline JournalHeader journal_plan(std::uint64_t level,const JournalPtr& old,const JournalPtr& next){
+    if(!next)return {};
+    JournalHeader h{level,next->revision,old?old->revision:0,next->omitted,static_cast<std::uint16_t>(next->rows.size())};
+    if(old){
+        const auto n=std::min(next->rows.size(),old->rows.size());
+        while(h.prefix<n&&next->rows[h.prefix]==old->rows[h.prefix])++h.prefix;
+        while(h.suffix<n-h.prefix&&next->rows[next->rows.size()-1-h.suffix]==old->rows[old->rows.size()-1-h.suffix])++h.suffix;
+    }
+    return h;
+}
+class JournalReceiver {
+    JournalPtr visible_;
+    JournalHeader pending_{};
+    std::vector<JournalRow> work_;
+    bool finish(){
+        if(work_.size()!=std::size_t(pending_.count-pending_.suffix))return true;
+        if(pending_.suffix)work_.insert(work_.end(),visible_->rows.end()-pending_.suffix,visible_->rows.end());
+        JournalBook next{pending_.revision,pending_.omitted,std::move(work_)};
+        pending_={};work_.clear();
+        if(!valid_journal(next))return false;
+        visible_=std::make_shared<const JournalBook>(std::move(next));return true;
+    }
+public:
+    const JournalPtr& book()const{return visible_;}
+    bool begin(std::uint64_t level,const JournalHeader& h){
+        const auto last=visible_?visible_->revision:0;
+        if(!valid_journal_header(h)||h.level!=level||h.revision<=last||
+           (pending_.revision&&h.revision<=pending_.revision)||
+           (h.base&&h.base!=last)||((h.prefix||h.suffix)&&
+           (!visible_||std::size_t(h.prefix+h.suffix)>visible_->rows.size())))return false;
+        pending_=h;work_.clear();work_.reserve(h.count);
+        if(h.prefix)work_.insert(work_.end(),visible_->rows.begin(),visible_->rows.begin()+h.prefix);
+        return finish();
+    }
+    bool append(std::uint64_t level,const JournalPiece& p){
+        if(!valid_journal_piece(p)||level!=p.level||pending_.level!=p.level||
+           pending_.revision!=p.revision||p.index!=work_.size()||p.index>=pending_.count-pending_.suffix)return false;
+        work_.push_back(p.row);return finish();
+    }
+};
+}

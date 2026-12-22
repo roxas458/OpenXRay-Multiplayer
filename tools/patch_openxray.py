@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Opt-in local source integration; never rewrite upstream history."""
 from patch_transfer_preview import transfer_preview_edits
+from patch_host_identity import host_identity_edits
 from patch_coop_markers import coop_marker_edits
 from patch_dialogue import dialogue_edits
 from patch_player_collision import prepare as prepare_player_collision
 from patch_coop_menu import menu_edits
+from patch_checkpoints import checkpoint_edits
 import argparse
 import pathlib
 import subprocess
@@ -20,10 +22,26 @@ def main():
         raise SystemExit("Unexpected OpenXRay revision")
     if subprocess.check_output(["git","-C",str(ENGINE),"status","--porcelain"],text=True).strip():
         raise SystemExit("OpenXRay working tree must be clean")
-    marker_files=coop_marker_edits(ENGINE)
-    marker_files.update(transfer_preview_edits(ENGINE))
+    checkpoint_files=checkpoint_edits(ENGINE)
+    # Both features hook ALife: build one source image, never let a later
+    # dictionary write silently drop the other feature's functional hooks.
+    shared=ENGINE/"src/xrGame/alife_update_manager.cpp"
+    transfer_files=transfer_preview_edits(ENGINE,checkpoint_files)
+    if set(checkpoint_files).intersection(transfer_files)!={shared}:
+        raise SystemExit("Unexpected checkpoint/handoff source overlap")
+    combined=transfer_files.pop(shared)
+    for required_hook in (b"confirmed_route(net_packet)",b"checkpoints::travel_slot()",b"oxrmp_checkpoint(autoave_name,false)",b"handoff_receipts::replace({}, false)"):
+        if combined.count(required_hook)!=1: raise SystemExit("Lost ALife hook: "+str(required_hook))
+    checkpoint_files[shared]=combined
+    marker_files={}
+    for edits in (coop_marker_edits(ENGINE),host_identity_edits(ENGINE),transfer_files):
+        if set(edits).intersection(marker_files):raise SystemExit("Unexpected map/UI source overlap")
+        marker_files.update(edits)
     talk_files=dialogue_edits(ENGINE)
     coop_files=menu_edits(ENGINE)
+    aspects=[checkpoint_files,marker_files,talk_files,coop_files]
+    if sum(map(len,aspects))!=len(set().union(*aspects)):
+        raise SystemExit("Unexpected overlapping ALife/UI patch writers")
     level=ENGINE/"src/xrGame/Level.cpp"
     network=ENGINE/"src/xrGame/Level_network.cpp"
     cmake=ENGINE/"src/xrGame/CMakeLists.txt"
@@ -122,6 +140,9 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
     if hd.count(header)!=1 or hd.count(draw)!=1: raise SystemExit("Unexpected HUDManager.cpp context")
     hd=hd.replace(header,header+nh+b'#include "runtime_api.hpp"',1)
     hd=hd.replace(draw,b"        oxrmp::runtime::draw_campaign();"+nh+draw,1)
+    reticle=b"    m_pHUDTarget->Render();"
+    if hd.count(reticle)!=1: raise SystemExit("Unexpected journal HUD render context")
+    hd=hd.replace(reticle,reticle+nh+b"    oxrmp::runtime::draw_journal(m_pHUDTarget->GetHUDCrosshair().OXRMP_PanelShader());",1)
     cm=cmake.read_bytes()
     append=b"""
 # OXRMP experimental integration (local overlay)
@@ -135,7 +156,10 @@ target_link_libraries(xrGame PRIVATE oxrmp_net)
     # xrGame is at engines/openxray16/src/xrGame; four parents reach project root.
     if not (ROOT/"third_party/enet/CMakeLists.txt").exists(): raise SystemExit("Initialize ENet first")
     required=('runtime_api.hpp','runtime_impl.hpp','oxrmp_native_bridge.hpp','bridge.hpp','visual_proxy.hpp','actor_spatial.hpp','native_query_body.hpp','world_binding.hpp','native_inventory.hpp','campaign_native.hpp','campaign_capture.hpp','campaign_view.hpp','player_collision.hpp','collision_math.hpp','held_visual.hpp','held_attachment.hpp','held_asset.hpp','dialogue_native.inc','dialogue_runtime.hpp','dialogue_transport.hpp','dialogue_transport.inc','dialogue_hud.hpp','dialogue_view.hpp')
+    required+=('host_identity.hpp','host_field.hpp','remote_gaze.hpp')
     required+=('coop_map_draw.hpp','coop_peer_view.hpp','coop_transfer_preview.hpp')
+    required+=('journal_capture.hpp','journal_runtime.hpp','journal_view_native.hpp','journal_view.hpp')
+    required+=('checkpoint_file.hpp','checkpoint_hooks.hpp','checkpoint_options.hpp','checkpoint_runtime.inc','checkpoint_transport.hpp','checkpoint_transport.inc','handoff_save_chunks.hpp')
     required+=('coop_menu.hpp','menu_entry.hpp','menu_text.hpp','menu_session.hpp','menu_session.inc')
     missing=[name for name in required if not (ROOT/'adapters/openxray16'/name).is_file()]
     if missing: raise SystemExit('Missing adapter headers: '+', '.join(missing))
@@ -143,6 +167,7 @@ target_link_libraries(xrGame PRIVATE oxrmp_net)
         print('Pinned source contexts and adapter headers validated; no files modified.')
         return
     # Use a unique include name to avoid colliding with an engine header.
+    for file,updated in checkpoint_files.items(): file.write_bytes(updated)
     for file,updated in coop_files.items(): file.write_bytes(updated)
     level.write_bytes(data)
     network.write_bytes(net)

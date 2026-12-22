@@ -51,4 +51,22 @@ void CUITalkWnd::OXRMP_OriginalAskQuestion()''')
         return;
     if (!g_bDisableAllInput && !Device.Paused() && g_actor && pInput &&
         key >= SDL_SCANCODE_1''')
+    change('Level_input.cpp','    if (!g_bDisableAllInput && !Device.Paused() && g_actor && pInput &&\n        key == SDL_SCANCODE_RETURN', '''    if (!g_bDisableAllInput && !Device.Paused() && g_actor && pInput &&
+        oxrmp::runtime::journal_key(key,pInput->iGetAsyncKeyState(SDL_SCANCODE_LALT))) return;
+    if (!g_bDisableAllInput && !Device.Paused() && g_actor && pInput &&
+        key == SDL_SCANCODE_RETURN''')
+    # Do not fire end-of-action callbacks for presses consumed by the journal.
+    # A key already held before opening can still receive its normal release.
+    for sig, guard in (('IR_OnKeyboardHold(int key)','if (oxrmp::runtime::journal_hold(key)) return;'),
+                       ('IR_OnKeyboardRelease(int key)','if (oxrmp::runtime::journal_release(key)) return;'),
+                       ('IR_OnDeactivate()','oxrmp::runtime::journal_blur();')):
+        anchor='void CLevel::'+sig+'\n{'
+        change('Level_input.cpp',anchor,anchor+'\n    '+guard)
+    for signature in ('IR_OnMouseMove(int dx, int dy)',
+                      'IR_OnMouseWheel(float x, float y)', 'IR_OnControllerPress(int key, const ControllerAxisState& state)',
+                      'IR_OnControllerHold(int key, const ControllerAxisState& state)', 'IR_OnControllerAttitudeChange(Fvector change)'):
+        anchor='void CLevel::'+signature+'\n{'
+        change('Level_input.cpp',anchor,anchor+'\n    if (oxrmp::runtime::journal_open()) return;')
+    change('HUDCrosshair.h','    u32 cross_color;', '    u32 cross_color;\n    IUIShader& OXRMP_PanelShader() {return *hShader;}')
+    change('../xrEngine/GameFont.h','    virtual void SetAligment(EAligment aligment) override', '    friend EAligment OXRMP_Alignment(const CGameFont& f) { return f.eCurrentAlignment; }\n    virtual void SetAligment(EAligment aligment) override')
     return files

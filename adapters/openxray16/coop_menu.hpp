@@ -1,6 +1,7 @@
 #pragma once
 // Native CoP dialog; assets are looked up in the player's existing installation.
 #include "menu_session.hpp"
+#include "checkpoint_options.hpp"
 #include "menu_text.hpp"
 #include "runtime_api.hpp"
 #include "ui/UIDialogWnd.h"
@@ -15,7 +16,7 @@ class Dialog final: public CUIDialogWnd {
     using Link=menu_session::Link;
     bool ru_=russian(), error_=false;
     CUIEditBox *ip_,*port_;
-    CUI3tButton *host_,*join_,*solo_,*back_;
+    CUI3tButton *host_,*join_,*solo_,*back_,*shared_;
     CUIStatic* status_;
     CUIStatic* label(float x,float y,float w,float h,const char* text,u32 color,bool title=false) {
         auto* s=xr_new<CUIStatic>("OXRMP label");
@@ -81,6 +82,7 @@ public:
         bg->SetAutoDelete(true); AttachChild(bg); bg->SetWndPos({182,160}); bg->SetWndSize({660,430});
         bg->SetStretchTexture(true); bg->InitTexture("ui_inGame2_main_window_small",false); bg->Enable(false);
         label(226,184,570,40,menu_text::title(ru_),0xffeee3c5,true);
+        shared_=button(518,191,274,checkpoint_options::shared()?menu_text::checkpoints_on(ru_):menu_text::checkpoints_off(ru_));
         label(226,227,565,22,menu_text::subtitle(ru_),0xffb5aa90);
         label(226,264,285,23,menu_text::ip(ru_),0xffd5cdbb);
         label(540,264,200,23,menu_text::port(ru_),0xffd5cdbb);
@@ -105,6 +107,11 @@ public:
     void Update() override { CUIDialogWnd::Update(); refresh(); }
     void SendMessage(CUIWindow* from,s16 msg,void* data=nullptr) override {
         if(msg==BUTTON_CLICKED) {
+            if(from==shared_) {
+                auto& enabled=checkpoint_options::shared(); enabled=!enabled;
+                shared_->SetText(enabled?menu_text::checkpoints_on(ru_):menu_text::checkpoints_off(ru_));
+                return;
+            }
             if(from==back_) { HideDialog(); return; }
             if(from==host_) { submit(Role::host); return; }
             if(from==join_) { submit(Role::client); return; }

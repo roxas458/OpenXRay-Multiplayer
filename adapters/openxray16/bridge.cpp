@@ -1,5 +1,8 @@
 #include "bridge.hpp"
+#include "checkpoint_transport.hpp"
 #include "dialogue_transport.hpp"
+#include "handoff_transport.hpp"
+#include "oxrmp/handoff_receipts.hpp"
 #include "oxrmp/endpoint.hpp"
 #include "oxrmp/replica.hpp"
 #include "oxrmp/retry.hpp"
@@ -25,8 +28,11 @@ std::optional<TalkInvite> talk_invited;
 Clock::time_point invite_received{};
 std::deque<std::string> dialogue_rows;
 std::uint32_t talk_sequence=0;
+std::vector<std::pair<std::uint64_t,SyncFrame>> sync_inbox;
 NativeItemRegistry native_registry;
 std::set<std::uint16_t> ownership_candidates;
+std::uint64_t arrival_level=0;
+Clock::time_point arrival_until{};
 std::string map;
 Retry retry;
 bool configured=false, enabled=false, hosting=false;
@@ -49,7 +55,12 @@ void blocked(Logger log,Clock::time_point now,const char* reason) {
     log(buf); last_blocked=now;
 }
 double time_now() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
+void handoff_reset() noexcept;
+void handoff_retire(std::uint16_t) noexcept;
+void handoff_observe(const handoff_wire::Packet&);
 void clear_connection() noexcept {
+    handoff_reset();
+    sync_inbox.clear();
     talk_requested.reset();talk_invited.reset();dialogue_rows.clear();talk_sequence=0;
     if(endpoint) ++epoch;
     native_registry=NativeItemRegistry{}; ownership_candidates.clear();
@@ -102,7 +113,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             enabled=true;
             char message[256];
-            std::snprintf(message,sizeof message,"OXRMP: 0.10.0-dev mode=%s level=%s protocol=%u",mode,map.c_str(),unsigned(wire_version));
+            std::snprintf(message,sizeof message,"OXRMP: 0.11.0-dev mode=%s level=%s protocol=%u",mode,map.c_str(),unsigned(wire_version));
             log(message);
         }
         if(!enabled) return;
@@ -122,17 +133,27 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
         const double t=time_now();
         const auto messages=endpoint->poll();
         if(std::any_of(messages.begin(),messages.end(),[](const Message& m){return m.kind==Kind::reject;})) {
+            if(!hosting && arrival_level && arrival_level==campaign_level_id(profile.adapter) && now<=arrival_until) {
+                log("OXRMP: party host may still be unloading the previous level; bounded retry");
+                retry_later(log,now);return;
+            }
             log("OXRMP: session rejected; retries stopped until level reload");
             clear_connection(); retry.reject(); menu_session::current_link=menu_session::Link::rejected; return;
         }
         if(!endpoint->active()) { log("OXRMP: session closed"); retry_later(log,now); return; }
         for(const auto& m:messages) {
+            if(m.kind==Kind::sync_command || m.kind==Kind::sync_reply) {
+                if(sync_inbox.size()<64)sync_inbox.emplace_back(m.id,m.sync);
+                continue;
+            }
             if(m.kind==Kind::welcome) {
                 if(!endpoint->ready()) { log("OXRMP: ready failed"); retry_later(log,now); return; }
                 retry.connected();
                 menu_session::current_link=menu_session::Link::connected;
+                arrival_level=0;
                 log("OXRMP: session admitted");
             }
+            else if(m.kind==Kind::handoff_event){handoff_observe(m.handoff);}
             else if(m.kind==Kind::dialogue_invite && hosting) {
                 talk_invited=TalkInvite{m.id,m.invite};invite_received=Clock::now();
             }
@@ -227,7 +248,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
         }
         if(!endpoint->is_ready()) { blocked(log,now,"endpoint not ready"); return; }
-        if(now-last_send<std::chrono::milliseconds(75) || sequence==0xffffffffu) return;
+        if(now-last_send<std::chrono::milliseconds(50) || sequence==0xffffffffu) return;
         Pose pose; pose.sequence=sequence+1;
         double norm=0;
         for(unsigned i=0;i<3;++i) {
@@ -288,6 +309,7 @@ void note_ownership(std::uint16_t local) noexcept {
     } catch(...) {}
 }
 void retire_native_item(std::uint16_t local) noexcept {
+    handoff_retire(local);
     try {
         ownership_candidates.erase(local);
         if(!hosting || !endpoint || !endpoint->active()) return;
@@ -316,9 +338,16 @@ std::vector<RemoteView> visible() {
 std::uint64_t campaign_level() noexcept { return session_ready()?campaign_level_id(profile.adapter):0; }
 bool observe_agent(const AgentState& state) { return is_host() && endpoint->observe_agent(state); }
 bool observe_quest(const QuestState& state) { return is_host() && endpoint->observe_quest(state); }
+bool observe_journal(JournalBook b){ return is_host() && endpoint->observe_journal(std::move(b)); }
+JournalPtr journal(){return session_ready()?endpoint->journal():JournalPtr{};}
 std::vector<AgentState> agent_snapshots() { return session_ready()?endpoint->agent_snapshots():std::vector<AgentState>{}; }
+std::vector<AgentState> agent_presentations() { return session_ready()?endpoint->agent_presentations():std::vector<AgentState>{}; }
 std::vector<QuestState> quest_snapshots() { return session_ready()?endpoint->quest_snapshots():std::vector<QuestState>{}; }
 void stop() noexcept { menu_session::current_link=menu_session::Link::waiting; clear_connection(); retry.reset(); configured=false; enabled=false; hosting=false; port=29860; map.clear(); address.clear(); }
 }
 
 #include "dialogue_transport.inc"
+
+#include "checkpoint_transport.inc"
+
+#include "handoff_transport.inc"

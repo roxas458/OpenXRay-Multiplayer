@@ -25,12 +25,14 @@
 #include <atomic>
 #include <chrono>
 #include "held_visual.hpp"
+#include "remote_gaze.hpp"
 #include "player_collision.hpp"
 
 namespace oxrmp::visual {
 class Proxy final : public SpatialBase, public RenderableBase {
     using Clock=std::chrono::steady_clock;
     bool initialized=false, legs_ready=false;
+    gaze::Rig gaze_;
     held::Visual held_; unsigned previous_slot_=0;
     Clock::time_point retry_cycles_at{};
     Motion previous_motion=Motion::idle;
@@ -85,6 +87,7 @@ public:
                     const u64 mask=count==64?~u64(0):(u64(1)<<count)-1;
                     k->LL_SetBonesVisible(mask);
                 }
+                gaze_.bind(*k);
                 k->CalculateBones_Invalidate();
             }
             if(auto* anim=renderable.visual->dcast_PKinematicsAnimated()) {
@@ -93,7 +96,7 @@ public:
             }
         }
     }
-    ~Proxy() override { spatial_unregister(); }
+    ~Proxy() override { spatial_unregister(); if(renderable.visual) if(auto* k=renderable.visual->dcast_PKinematics()) gaze_.release(*k); }
     const std::string& model() const { return model_name; }
     bool loaded() const { return renderable.visual!=nullptr; }
     void inherit_action(const Proxy& previous) { played_action=previous.played_action; }
@@ -142,7 +145,10 @@ public:
             anim->UpdateTracks();
         }
         previous_slot_=held_slot;
-        if(k) k->CalculateBones();
+        if(k) {
+            if(gaze_.update(view.health?gaze::relative(view.body_yaw,view.look):gaze::Angles{})) k->CalculateBones_Invalidate();
+            k->CalculateBones();
+        }
         try { held_.position(k,renderable.xform); } catch(...) {held_.hide();}
         auto& vis=renderable.visual->getVisData();
         prepare_actor_bounds(vis.box,vis.sphere);

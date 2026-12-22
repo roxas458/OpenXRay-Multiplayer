@@ -14,6 +14,8 @@
 #include "world_binding.hpp"
 #include "campaign_native.hpp"
 #include "dialogue_runtime.hpp"
+#include "journal_runtime.hpp"
+#include "handoff_item.hpp"
 #include "native_inventory.hpp"
 #include "coop_peer_view.hpp"
 #include <chrono>
@@ -21,6 +23,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include "checkpoint_runtime.inc"
 namespace oxrmp::runtime {
 namespace {
 bool local_bound=false, faulted=false;
@@ -45,6 +48,7 @@ void diagnostic(const char* line) {
 }
 void clear_components() {
     peer_view::mailbox().publish({});
+    journal_runtime::clear();
     clear_dialogue();
     campaign_native::clear();
     world_native::clear();
@@ -52,10 +56,18 @@ void clear_components() {
 }
 }
 void campaign_destroyed(std::uint16_t id) noexcept { campaign_native::destroyed(id); }
-void draw_campaign() { campaign_native::draw(); dialogue_hud::draw(); }
+bool host_name(CGameObject* object,CGameFont* font,std::string& display) { return host_field::name(object,font,display); }
+void draw_campaign() { host_field::draw(); campaign_native::draw(); dialogue_hud::draw(); }
+void draw_journal(IUIShader& shader) { journal_view_native::draw(shader); }
+bool journal_key(int key,bool alt){return journal_runtime::key(key,alt);}
+bool journal_open(){return journal_view_native::visible();}
+bool journal_hold(int key){const auto& h=journal_runtime::state().swallowed;return journal_open()||(key>=0&&std::size_t(key)<h.size()&&h[key]);}
+bool journal_release(int key){auto& h=journal_runtime::state().swallowed;if(key<0||std::size_t(key)>=h.size()||!h[key])return false;h[key]=false;return true;}
+void journal_blur(){journal_runtime::state().swallowed.fill(false);}
 void shutdown() noexcept {
     if(local_bound) diagnostic("OXRMP: level runtime shutdown");
     clear_components();
+    checkpoints::disconnected();
     native::stop();
     if(background_override) {
         psDeviceFlags.set(rsAlwaysActive,false);
@@ -101,11 +113,10 @@ void frame(CActor* actor,const char* level) {
     }
     try {
         const auto pos = actor->Position();
-        // Camera can be transiently unavailable; use local actor orientation instead.
-        auto dir = actor->cam_Active()?actor->cam_Active()->Direction():actor->XFORM().k;
-        if(!std::isfinite(dir.x) || !std::isfinite(dir.y) || !std::isfinite(dir.z) ||
-            double(dir.x)*dir.x+double(dir.y)*dir.y+double(dir.z)*dir.z<0.0001)
-            dir=actor->XFORM().k;
+        // CActor::g_cl_Orientate deliberately ignores the orbit camera during free look.
+        // Match ActorAnimation's torso yaw and negative pitch, not the spectator's view.
+        const auto orientation=actor->Orientation();
+        const auto dir=gaze::actor_direction(orientation.yaw,orientation.pitch,actor->XFORM().k);
         const float p[] = {pos.x, pos.y, pos.z};
         const float d[] = {dir.x, dir.y, dir.z};
         const auto body = actor->XFORM().k;
@@ -143,6 +154,7 @@ void frame(CActor* actor,const char* level) {
             }
         }
         oxrmp::native::tick(diagnostic, level, p, d, body.x, body.z, motion, direction, moving, actor->cNameVisual().c_str(), equipment, actor->GetfHealth());
+        checkpoints::update();
         if(!native::session_ready()) { clear_components(); return; }
         peer_view::mailbox().publish(peer_view::capture(native::connection_epoch(),level,{p[0],p[1],p[2]},native::visible(),now));
         // Presentation failure must not stop transport or discard session state.
@@ -159,11 +171,20 @@ void frame(CActor* actor,const char* level) {
         try { campaign_native::update(*actor); update_dialogue(); }
         catch(...) {
             // Failure in the optional observer must not stop co-op or reseed incarnation IDs mid-session.
-            campaign_native::state().enabled=false;
+            campaign_native::state().enabled=false;host_field::clear();
             campaign_native::display().store({});
             diagnostic("OXRMP: campaign observer disabled for this session; player transport retained");
         }
+        try { journal_runtime::update(); }
+        catch(...) {
+            journal_runtime::clear();
+            if(now-last_visual_error>=std::chrono::seconds(2)) {
+                diagnostic("OXRMP: journal capture/display error; player transport retained");
+                last_visual_error=now;
+            }
+        }
         oxrmp::world_native::update(level, actor->inventory());
+        if(native::handoff_enabled()){ native::handoff_locale(dialogue_hud::russian()); handoff_item::update(); }
         oxrmp::inventory_native::update(*actor, level);
     } catch(...) {
         diagnostic("OXRMP: native frame stopped after C++ exception; reload level to retry");

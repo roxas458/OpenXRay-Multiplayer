@@ -78,7 +78,7 @@ int main(int argc,char** argv) try {
         if(host) {AgentState sample;sample.id=30;sample.level=level;sample.section=7;sample.story=9;sample.health=1000;ep.observe_agent(sample);}
         if(ep.is_ready() && now-lastPose>=std::chrono::milliseconds(85)){
             Pose p;p.sequence=++poseSequence;p.position={first?(near?100:1900):0,0,0};p.look={0,0,1000};
-            p.equipment[3]=host?42:first?81:0;require(ep.publish(p),"pose");lastPose=now;
+            p.equipment[3]=host?42:first?81:0;require(ep.publish(p),"pose");lastPose=Clock::now();
         }
         if(!host && !first && !late && !invited && got_held && !ep.agent_snapshots().empty() && poseSequence>=2){
             require(ep.invite_dialogue(level,30),"initiate from guest");invited=true;

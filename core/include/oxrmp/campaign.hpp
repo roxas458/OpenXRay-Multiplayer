@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/dialogue.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -34,6 +35,7 @@ struct AgentState {
     std::uint16_t health=0; // thousandths, zero when dead/retired
     bool hostile_to_host=false; // observational: never sets guest AI disposition
     std::uint32_t story=UINT32_MAX; // optional local story ID; never a live engine handle
+    std::string name{}; // actual host display name; optional, bounded plain UTF-8
 };
 enum class QuestPhase:std::uint8_t { active=1,completed=2,failed=3 };
 struct QuestState {
@@ -50,6 +52,7 @@ inline bool valid_agent(const AgentState& s) noexcept {
        (s.life!=AgentLife::alive && s.life!=AgentLife::dead && s.life!=AgentLife::retired) ||
        s.health>1000 || (s.life==AgentLife::alive)!=(s.health!=0) ||
        s.yaw < -18000 || s.yaw > 18000) return false;
+    if(!s.name.empty() && (!valid_dialogue_label(s.name,64) || s.name.find("%c[")!=std::string::npos)) return false;
     for(auto x:s.position) if(x < -100000000 || x > 100000000) return false;
     return true;
 }
@@ -67,8 +70,8 @@ class CampaignState {
     std::map<std::uint64_t,AgentState> agents_;
     std::map<std::uint64_t,QuestState> quests_;
     static bool same(const AgentState& a,const AgentState& b) {
-        return std::tie(a.section,a.level,a.kind,a.story,a.life,a.position,a.yaw,a.health,a.hostile_to_host)==
-               std::tie(b.section,b.level,b.kind,b.story,b.life,b.position,b.yaw,b.health,b.hostile_to_host);
+        return std::tie(a.section,a.level,a.kind,a.story,a.life,a.position,a.yaw,a.health,a.hostile_to_host,a.name)==
+               std::tie(b.section,b.level,b.kind,b.story,b.life,b.position,b.yaw,b.health,b.hostile_to_host,b.name);
     }
     static bool same(const QuestState& a,const QuestState& b) {
         return a.task==b.task && a.phase==b.phase && a.objectives==b.objectives;

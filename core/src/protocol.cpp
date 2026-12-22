@@ -1,5 +1,6 @@
 #include "oxrmp/protocol.hpp"
 #include <utility>
+#include "oxrmp/journal_wire.hpp"
 namespace oxrmp {
 namespace {
 void put(Bytes& b, std::uint64_t n, unsigned count) {
@@ -37,7 +38,8 @@ bool valid_pose(const Pose& p) {
 }
 Bytes encode(const Message& m) {
     auto k=static_cast<unsigned>(m.kind);
-    if(k<1 || k>22) return {};
+    if(journal_wire::kind(k))return journal_wire::encode_packet(m);
+    if(!wire_kind(k)) return {};
     Bytes b{'O','X',static_cast<std::uint8_t>(wire_version),static_cast<std::uint8_t>(k)};
     if(m.kind==Kind::hello) {
         if(m.id || !profile_ok(m.profile)) return {};
@@ -61,7 +63,7 @@ Bytes encode(const Message& m) {
             b.push_back(static_cast<std::uint8_t>(m.pose.direction));
             put(b,m.pose.appearance,8);
             for(auto slot:m.pose.equipment) put(b,slot,8);
-            put(b,m.pose.health,2);
+            put(b,m.pose.health,2);put(b,m.pose.capture_ms,4);
         } else if(m.kind==Kind::action) {
             if(!valid_action(m.action)) return {};
             put(b,m.action.sequence,4);
@@ -112,6 +114,21 @@ Bytes encode(const Message& m) {
             if(m.id!=1 || !valid_dialogue_event(m.event)) return {};
             put(b,m.event.speaker,8);put_choice(b,m.event.choice);put(b,m.event.task,8);
             put_label(b,m.event.label);put_label(b,m.event.npc_label);
+        } else if(m.kind==Kind::sync_command || m.kind==Kind::sync_reply) {
+            if(!sync_encode(b,m.kind==Kind::sync_command,m.id,m.sync))return {};
+        } else if(m.kind==Kind::handoff_request || m.kind==Kind::handoff_event) {
+            if(!handoff_wire::valid(m.kind==Kind::handoff_event,m.id,m.handoff))return {};
+            handoff_wire::write(m.handoff,[&](std::uint64_t x,unsigned n){put(b,x,n);});
+        } else if(m.kind==Kind::agent_motion) {
+            if(m.id!=1 || m.motions.empty() || m.motions.size()>agent_motion_batch_size)return {};
+            put(b,m.motions.size(),1);
+            for(std::size_t i=0;i<m.motions.size();++i){const auto& x=m.motions[i];
+                if(!valid_agent_motion(x))return {};
+                for(std::size_t j=0;j<i;++j)if(m.motions[j].id==x.id)return {};
+                put(b,x.id,8);put(b,x.revision,4);put(b,x.baseline,4);put(b,x.stamp,4);
+                for(auto v:x.position)put(b,std::uint32_t(v+100000000),4);
+                put(b,unsigned(x.yaw+18000),2);
+            }
         } else if(m.kind==Kind::agent_batch) {
             if(m.id!=1 || !unique_rows(m.agents)) return {};
             put(b,m.agents.size(),1);
@@ -120,7 +137,7 @@ Bytes encode(const Message& m) {
                 put(b,a.id,8);put(b,a.section,8);put(b,a.level,8);put(b,a.revision,4);
                 put(b,static_cast<std::uint8_t>(a.kind),1);put(b,static_cast<std::uint8_t>(a.life),1);
                 for(auto x:a.position) put(b,static_cast<std::uint32_t>(x+100000000),4);
-                put(b,static_cast<unsigned>(a.yaw+18000),2);put(b,a.health,2);put(b,a.story,4);put(b,a.hostile_to_host?1:0,1);
+                put(b,static_cast<unsigned>(a.yaw+18000),2);put(b,a.health,2);put(b,a.story,4);put(b,a.hostile_to_host?1:0,1);put_label(b,a.name);
             }
         } else if(m.kind==Kind::quest_batch) {
             if(m.id!=1 || m.quests.size()>campaign_quest_batch_size || !unique_rows(m.quests)) return {};
@@ -141,7 +158,8 @@ Bytes encode(const Message& m) {
     return b.size()<=max_packet?std::move(b):Bytes{};
 }
 std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
-    if(!d || n<4 || n>max_packet || d[0]!='O' || d[1]!='X' || d[2]!=wire_version || d[3]<1 || d[3]>22)
+    if(d && n>=4 && journal_wire::kind(d[3]))return journal_wire::decode_packet(d,n);
+    if(!d || n<4 || n>max_packet || d[0]!='O' || d[1]!='X' || d[2]!=wire_version || !wire_kind(d[3]))
         return std::nullopt;
     Message m{static_cast<Kind>(d[3])};
     std::size_t i=4;
@@ -186,13 +204,19 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
             if(n!=17) return std::nullopt;
         } else if(m.kind==Kind::dialogue_reply) {
             if(n!=21) return std::nullopt;
+        } else if(m.kind==Kind::sync_command || m.kind==Kind::sync_reply) {
+            if(n!=49)return std::nullopt;
+        } else if(m.kind==Kind::handoff_request || m.kind==Kind::handoff_event) {
+            if(n!=12+handoff_wire::size)return std::nullopt;
+        } else if(m.kind==Kind::agent_motion) {
+            if(n<47 || (n-13)%34 || (n-13)/34>agent_motion_batch_size)return std::nullopt;
         } else if(m.kind==Kind::agent_batch) {
-            if(n<64 || (n-13)%51 || (n-13)/51>campaign_batch_size) return std::nullopt;
+            if(n<65 || n>13+campaign_batch_size*116) return std::nullopt;
         } else if(m.kind==Kind::quest_batch) {
             if(n<35 || n>13+campaign_quest_batch_size*(22+max_campaign_objectives)) return std::nullopt;
         } else if(m.kind==Kind::contents_snapshot) {
             if(n<25 || (n-25)%10 || (n-25)/10>24) return std::nullopt;
-        } else if(n!=(m.kind==Kind::pose?81u:m.kind==Kind::action?17u:m.kind==Kind::interact?29u:m.kind==Kind::world_snapshot?26u:m.kind==Kind::item_transfer?37u:m.kind==Kind::item_snapshot?41u:m.kind==Kind::native_item?55u:12u)) return std::nullopt;
+        } else if(n!=(m.kind==Kind::pose?85u:m.kind==Kind::action?17u:m.kind==Kind::interact?29u:m.kind==Kind::world_snapshot?26u:m.kind==Kind::item_transfer?37u:m.kind==Kind::item_snapshot?41u:m.kind==Kind::native_item?55u:12u)) return std::nullopt;
         m.id=get(8);
         if(!m.id || (m.kind==Kind::welcome && m.id==1) || (m.kind==Kind::reject && m.id!=1)) return std::nullopt;
         if(m.kind==Kind::pose) {
@@ -206,7 +230,7 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
             m.pose.direction=static_cast<Direction>(get(1));
             m.pose.appearance=get(8);
             for(auto& slot:m.pose.equipment) slot=get(8);
-            m.pose.health=static_cast<std::uint16_t>(get(2));
+            m.pose.health=static_cast<std::uint16_t>(get(2));m.pose.capture_ms=static_cast<std::uint32_t>(get(4));
             if(!valid_pose(m.pose)) return std::nullopt;
         } else if(m.kind==Kind::action) {
             m.action.sequence=static_cast<std::uint32_t>(get(4));
@@ -260,9 +284,22 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
             auto& ev=m.event;ev.speaker=get(8);ev.choice=get_choice();ev.task=get(8);
             if(m.id!=1 || !get_label(ev.label,dialogue_label_max) || !get_label(ev.npc_label,dialogue_name_max) ||
                !valid_dialogue_event(ev)) return std::nullopt;
+        } else if(m.kind==Kind::sync_command || m.kind==Kind::sync_reply) {
+            if(!sync_decode(d+i,n-i,m.kind==Kind::sync_command,m.id,m.sync))return std::nullopt;
+            i=n;
+        } else if(m.kind==Kind::handoff_request || m.kind==Kind::handoff_event) {
+            m.handoff=handoff_wire::read(get);if(!handoff_wire::valid(m.kind==Kind::handoff_event,m.id,m.handoff))return std::nullopt;
+        } else if(m.kind==Kind::agent_motion) {
+            const auto count=get(1);if(m.id!=1 || count!=(n-13)/34)return std::nullopt;
+            for(unsigned j=0;j<count;++j){AgentMotion x;x.id=get(8);x.revision=std::uint32_t(get(4));x.baseline=std::uint32_t(get(4));x.stamp=std::uint32_t(get(4));
+                for(auto& v:x.position){const auto u=get(4);if(u>200000000)return std::nullopt;v=std::int32_t(u)-100000000;}
+                const auto yaw=get(2);if(yaw>36000)return std::nullopt;x.yaw=std::int16_t(int(yaw)-18000);if(!valid_agent_motion(x))return std::nullopt;
+                for(const auto& old:m.motions)if(old.id==x.id)return std::nullopt;
+                m.motions.push_back(x);
+            }
         } else if(m.kind==Kind::agent_batch) {
             const auto count=get(1);
-            if(m.id!=1 || count!=(n-13)/51 || !count || count>campaign_batch_size) return std::nullopt;
+            if(m.id!=1 || !count || count>campaign_batch_size) return std::nullopt;
             for(unsigned j=0;j<count;++j) {
                 AgentState a;
                 a.id=get(8);a.section=get(8);a.level=get(8);a.revision=static_cast<std::uint32_t>(get(4));
@@ -271,7 +308,7 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
                 const auto yaw=get(2);if(yaw>36000) return std::nullopt;
                 a.yaw=static_cast<std::int16_t>(static_cast<int>(yaw)-18000);a.health=static_cast<std::uint16_t>(get(2));a.story=static_cast<std::uint32_t>(get(4));
                 auto hostile=get(1); if(hostile>1) return std::nullopt;a.hostile_to_host=hostile!=0;
-                if(!valid_agent(a)) return std::nullopt;
+                if(!get_label(a.name,64) || !valid_agent(a)) return std::nullopt;
                 m.agents.push_back(a);
             }
             if(!unique_rows(m.agents)) return std::nullopt;

@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/protocol.hpp"
 #include <map>
+#include "oxrmp/motion_stream.hpp"
 #include <utility>
 namespace oxrmp {
 struct Sample {
@@ -23,7 +24,7 @@ public:
     std::vector<std::pair<std::uint64_t,Sample>> visible(double now) const;
     std::size_t size() const { return peers_.size(); }
 private:
-    struct Track { bool ready=false, has=false; Sample from{}; Pose to{}; double arrival=0, duration=0.10; Action action{}; double action_at=0; };
+    struct Track { bool ready=false, has=false; MotionStream stream{}; Pose to{}; double arrival=0; Action action{}; double action_at=0; };
     std::map<std::uint64_t,Track> peers_;
 };
 }

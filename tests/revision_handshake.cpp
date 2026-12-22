@@ -56,7 +56,7 @@ static bool check(bool newHost,std::uint8_t version) {
 }
 int main() {
     if(enet_initialize()!=0)return 1;
-    const bool ok=check(true,11)&&check(false,11)&&check(true,12)&&check(false,12);enet_deinitialize();
+    const bool ok=check(true,11)&&check(false,11)&&check(true,12)&&check(false,12)&&check(true,13)&&check(false,13);enet_deinitialize();
     if(!ok)std::cerr<<"legacy refusal was not explicit in both directions\n";
     return ok?0:2;
 }

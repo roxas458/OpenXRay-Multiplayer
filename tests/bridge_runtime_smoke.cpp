@@ -49,17 +49,8 @@ int main(int argc,char** argv) {
         if(!dropped || (marked("host.clear") && marked("guest1.clear")))
             native::tick(log,"smoke",paused?nullptr:p,paused?nullptr:look,0.f,1.f,Motion::idle,
                          Direction::forward,false,"actors\\test",equipment,1.f);
-        // Keep servicing other processes after reaching the final barrier. A
-        // host which already observed all .done flags may now close normally.
-        if(done) {
-            if(all("done")) {
-                std::cout<<"BRIDGE_RUNTIME_OK "<<role<<std::endl; native::stop(); return 0;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(4));
-            continue;
-        }
         if(!initial_epoch && native::session_ready()) initial_epoch=native::connection_epoch();
-        if(initial_epoch && !dropped && initial_epoch!=native::connection_epoch()) return 2;
+        if(!done && initial_epoch && !dropped && initial_epoch!=native::connection_epoch()) return 2;
         auto visible=native::visible();
         std::array<std::uint64_t,4> remote{},props{};
         for(const auto& v:visible) {
@@ -75,17 +66,30 @@ int main(int argc,char** argv) {
         if(native::session_ready()) {
             AgentState a; a.id=77; a.section=section_id("test_mutant"); a.level=native::campaign_level();
             if(a.level!=campaign_level_id("openxray16:smoke")) return 5;
-            a.health=750; a.kind=AgentKind::mutant; a.hostile_to_host=true;
+            a.health=750; a.kind=AgentKind::stalker; a.hostile_to_host=true;
+            a.name=host?"Fox":"Different local nickname"; a.position={100,0,500};
             QuestState q; q.id=88; q.task=section_id("test_survey"); q.objectives={QuestPhase::completed,QuestPhase::active};
             if(host) {native::observe_agent(a);native::observe_quest(q);}
             else if(native::observe_agent(a) || native::observe_quest(q)) return 6;
             auto agents=native::agent_snapshots(); auto quests=native::quest_snapshots();
             if(agents.size()==1 && quests.size()==1) {
                 campaign_view::Labels sections,tasks;sections.learn("test_mutant");tasks.learn("test_survey");
-                const auto rows=campaign_view::panel(host,agents,quests,a.level,sections,tasks,{}, {0,0,0},0);
-                campaign=rows.size()==5 && rows[2].find("test_mutant #77  hostile  75%")!=std::string::npos &&
+                const auto rows=campaign_view::panel(host,agents,quests,a.level,sections,tasks,{0,0,0},0);
+                const auto fresh=native::agent_presentations();
+                campaign=fresh.size()==1 && fresh[0].name=="Fox" && fresh[0].position==a.position && rows.size()==5 && rows[2].find("Fox #77  hostile  75%")!=std::string::npos &&
                     rows.back()=="test_survey: active [+o]";
             }
+        }
+        // Keep servicing other processes after reaching the final barrier.
+        // Continue observing the stationary NPC too: its fresh motion heartbeat,
+        // not an old reliable baseline, makes it visible to a rejoining guest. A
+        // host which already observed all .done flags may now close normally.
+        if(done) {
+            if(all("done")) {
+                std::cout<<"BRIDGE_RUNTIME_OK "<<role<<std::endl; native::stop(); return 0;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(4));
+            continue;
         }
         bool all_drawn=true; for(int i=1;i<=3;++i) if(i!=self && props[i]!=original[i]) all_drawn=false;
         if(!initial && all_drawn && visible.size()==2 && native::session_ready() && campaign) {

@@ -1,11 +1,22 @@
 #pragma once
 #include <cstdint>
+#include <string>
 class CActor;
+class CGameFont;
+class CGameObject;
+class IUIShader;
 namespace oxrmp::runtime {
 // Implemented in the patched Level.cpp translation unit only.
 void frame(CActor*,const char*);
 void campaign_destroyed(std::uint16_t id) noexcept;
 void draw_campaign();
+bool host_name(CGameObject* object,CGameFont* font,std::string& display);
+void draw_journal(IUIShader&);
+bool journal_key(int scancode,bool left_alt);
+bool journal_open();
+bool journal_hold(int key);
+bool journal_release(int key);
+void journal_blur();
 void talk_scene_seen() noexcept;
 std::uint64_t talk_agent(std::uint16_t local) noexcept;
 bool talk_shortcut(unsigned row);

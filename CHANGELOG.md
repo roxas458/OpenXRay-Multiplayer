@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased — 0.10.0-dev, co-op interactions
+## Unreleased — 0.11.0-dev, host world presentation and campaign coordination
+
+- Use the actual host's localized NPC name; show a world-space host-position tag and override native guest UI names only for a fresh, unique story match. Leave gameplay AI, local hits and saves alone.
+- Separate ENet player/NPC motion from reliable controls, buffer source times, preserve reliable lifecycle and repair lost final updates. Apply gaze on remote animated humanoid bones without rotating the feet.
+- Add a navigable host quest journal, verified local checkpoint cooperation, and consent-based native travel. Optional ordinary-item offers persist consent receipts; physical delivery is not implemented.
+- Keep manual-only workflows and Windows 0.10 portability fix. [Acceptance, architecture and limits](docs/coop-0.11.md).
+
+## 0.10.0-dev, co-op interactions
 
 - Added a native Cooperative / Кооператив launcher, Host/Join fields and live transport status without PowerShell. No retail UI resources are copied.
 - Added same-level player markers to the native radar and PDA map without writing persistent spots.

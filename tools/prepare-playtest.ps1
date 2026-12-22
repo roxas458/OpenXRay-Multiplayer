@@ -8,7 +8,7 @@ foreach ($file in @('xrEngine.exe','xrGame.dll','utils/xrCompress.exe')) {
     if (!(Test-Path (Join-Path $bin $file))) { throw "Missing $file. Build the patched Release x64 solution first." }
 }
 $out = Join-Path $root 'playtest-local'
-$stage = Join-Path $out ('OXRMP-0.10.0-win64-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$stage = Join-Path $out ('OXRMP-0.11.0-win64-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 if (Test-Path $stage) { throw 'Output already exists; retry with a new timestamp.' }
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 # Stage only built engine files and pinned upstream patch resources. Never read or copy installed game assets.
@@ -21,7 +21,7 @@ Copy-Item (Join-Path $root 'THIRD_PARTY_NOTICES.md') $stage
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'OXRMP-LICENSE.txt')
 Copy-Item (Join-Path $root 'LICENSE_SCOPE.md') $stage
 Copy-Item (Join-Path $root 'docs/playtest-0.4.2.md') $stage
-foreach ($guide in @('cooperative-menu.md','coop-0.10.md','native-shared-dialogue-0.10.md','coop-map-handoff.md')) { Copy-Item (Join-Path $root "docs/$guide") $stage }
+foreach ($guide in @('cooperative-menu.md','coop-0.10.md','native-shared-dialogue-0.10.md','coop-map-handoff.md','coop-0.11.md','shared-journal-0.11.md','checkpoints-travel.md','handoff-0.11.md','motion-v14.md')) { Copy-Item (Join-Path $root "docs/$guide") $stage }
 Copy-Item (Join-Path $root 'tools/start-playtest.ps1') $stage
 Copy-Item (Join-Path $root 'tools/collect-playtest.ps1') $stage
 # Use the original compressor and packing configuration from the pinned engine tree.

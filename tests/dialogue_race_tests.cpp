@@ -44,7 +44,7 @@ struct Fixture {
         for(auto& m:a.poll()) {if(m.kind==Kind::welcome) REQUIRE(a.ready());one.push_back(m);}
         for(auto& m:b.poll()) {if(m.kind==Kind::welcome) REQUIRE(b.ready());two.push_back(m);}
         if(now-last_publish>=std::chrono::milliseconds(80) && a.is_ready() && b.is_ready()){
-            Pose p;p.sequence=++seq;p.look={0,0,1000};REQUIRE(a.publish(p));p.position[0]=bx;REQUIRE(b.publish(p));last_publish=now;
+            Pose p;p.sequence=++seq;p.look={0,0,1000};REQUIRE(a.publish(p));p.position[0]=bx;REQUIRE(b.publish(p));last_publish=Clock::now();
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }

@@ -1,0 +1,112 @@
+"""Transactional, checked edits only against the pinned engine tree."""
+def checkpoint_edits(engine):
+    root=engine/'src/xrGame'
+    files={}
+    def change(path,old,new):
+        f=root/path; data=files.get(f,f.read_bytes())
+        nl=b'\r\n' if b'\r\n' in data else b'\n'
+        a=old.encode().replace(b'\n',nl);b=new.encode().replace(b'\n',nl)
+        if data.count(a)!=1: raise ValueError(f"{path}: unexpected checkpoint context: {old[:70]}")
+        files[f]=data.replace(a,b,1)
+    h='alife_storage_manager.h'; c='alife_storage_manager.cpp'; u='alife_update_manager.cpp'
+    change(h,'    void prepare_objects_for_save();','    bool oxrmp_write(LPCSTR name, bool update, bool verify, bool exclusive);\n    void prepare_objects_for_save();')
+    change(h,'    void save(NET_Packet& net_packet);','    void save(NET_Packet& net_packet);\n    bool oxrmp_checkpoint(LPCSTR slot, bool prepare);')
+    change(c,'#include "autosave_manager.h"','#include "autosave_manager.h"\n#include "checkpoint_hooks.hpp"\n#include "checkpoint_file.hpp"\n#include "handoff_save_chunks.hpp"')
+    change(c,'void CALifeStorageManager::save(LPCSTR save_name_no_check, bool update_name)\n{','''void CALifeStorageManager::save(LPCSTR name, bool update)
+{
+    oxrmp_write(name,update,false,false);
+}
+bool CALifeStorageManager::oxrmp_checkpoint(LPCSTR slot,bool prepare)
+{
+    if (!slot || !oxrmp::checkpoint_file::valid_slot(slot)) return false;
+    string_path previousLast; xr_strcpy(previousLast,g_last_saved_game);
+    if (prepare) prepare_objects_for_save();
+    const bool ok=oxrmp_write(slot,false,true,true);
+    xr_strcpy(g_last_saved_game,previousLast);
+    return ok;
+}
+bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_name, bool verify, bool exclusive)
+{''')
+    change(c,'    xr_strcpy(g_last_saved_game, save_name);\n\n    string_path saveBackup;', '    if (exclusive && xr_strcmp(save_name,save_name_no_check)) return false;\n    xr_strcpy(g_last_saved_game, save_name);\n\n    string_path saveBackup;')
+    change(c,'            Log("There is no file name specified!");\n            return;', '            Log("There is no file name specified!");\n            return false;')
+    change(c,'        registry().save(stream);','        registry().save(stream);\n        oxrmp::handoff_runtime::save_chunk(stream);')
+    change(c,'    IWriter* writer = FS.w_open(temp);','''    oxrmp::checkpoint_file::Header headerBytes{u32(-1),ALIFE_VERSION,source_count};
+    bool published=false;
+    if (exclusive)
+    {
+        string_path normalized; xr_strcpy(normalized,temp); convert_path_separators(normalized);
+        const auto directory=std::filesystem::path(normalized).parent_path();
+        published=oxrmp::checkpoint_file::publish(directory,save_name,headerBytes,dest_data,dest_count);
+        if (published) FS.rescan_path(game_saves_path,false);
+    }
+    else
+    {
+    IWriter* writer = FS.w_open(temp);''')
+    change(c,'            xr_strcpy(m_save_name, saveBackup);\n        return;','            xr_strcpy(m_save_name, saveBackup);\n        return false;')
+    change(c,'    xr_free(dest_data);\n    FS.w_close(writer);','''    FS.w_close(writer);
+    published=true;
+    if (verify)
+    {
+        string_path normalized; xr_strcpy(normalized,temp); convert_path_separators(normalized);
+        try { published=oxrmp::checkpoint_file::verify(normalized,headerBytes,dest_data,dest_count); }
+        catch (...) { published=false; }
+    }
+    }
+    if (published && verify && oxrmp::handoff_runtime::audit_enabled())
+    {
+        auto id=oxrmp::checkpoint_file::fingerprint(headerBytes.data(),sizeof(headerBytes));
+        oxrmp::handoff_runtime::checkpoint_saved(oxrmp::checkpoint_file::fingerprint(dest_data,dest_count,id));
+    }
+    xr_free(dest_data);
+    if (!published)
+    {
+        Msg("! OXRMP save verification failed: %s",temp);
+        if (!update_name) xr_strcpy(m_save_name, saveBackup);
+        return false;
+    }''')
+    change(c,'    if (!update_name)\n        xr_strcpy(m_save_name, saveBackup);\n}', '    if (!update_name)\n        xr_strcpy(m_save_name, saveBackup);\n    return true;\n}')
+    change(c,'    registry().load(source);','    registry().load(source);\n    oxrmp::handoff_runtime::load_chunk(source);')
+    change(c,'    unload();\n    reload(m_section);','''    const auto receipt_content=oxrmp::handoff_runtime::audit_enabled() ?
+        oxrmp::checkpoint_file::fingerprint(stream->begin(),stream->length()) : 0;
+    unload();
+    reload(m_section);''')
+    change(c,'    groups().on_after_game_load();','    groups().on_after_game_load();\n    if(receipt_content) oxrmp::handoff_runtime::checkpoint_loaded(receipt_content);')
+    change(c,'    save(game_name.c_str(), !!net_packet.r_u8());','''    const bool update=!!net_packet.r_u8();
+    if (oxrmp::checkpoints::watch_save())
+    {
+        if (oxrmp_write(game_name.c_str(),update,true,false)) oxrmp::checkpoints::host_saved();
+    }
+    else save(game_name.c_str(),update);''')
+    change('game_sv_single.cpp','#include "game_sv_single.h"','#include "game_sv_single.h"\n#include "checkpoint_hooks.hpp"')
+    change('game_sv_single.cpp','    if (ai().get_alife())\n        return (alife().change_level(net_packet));','''    if (ai().get_alife())
+    {
+        if (oxrmp::checkpoints::gate_exit(net_packet)) return false;
+        const bool ok=alife().change_level(net_packet);
+        oxrmp::checkpoints::travel_outcome(ok);
+        return ok;
+    }''')
+    change(u,'#include "alife_update_manager.h"','#include "alife_update_manager.h"\n#include "checkpoint_hooks.hpp"')
+    change(u,'        funct(&net_packet);','        funct(&net_packet);\n    if (!oxrmp::checkpoints::confirmed_route(net_packet)) return false;')
+    change(u,'    strconcat(sizeof(autoave_name), autoave_name, Core.UserName, " - ", "autosave");','''    const char* coop_slot=oxrmp::checkpoints::travel_slot();
+    if (coop_slot) xr_strcpy(autoave_name,coop_slot);
+    else strconcat(sizeof(autoave_name), autoave_name, Core.UserName, " - ", "autosave");''')
+    change(u,'    *m_server_command_line = strconcat(sizeof(temp), temp, autoave_name, temp0);\n\n    save(autoave_name);','''    const auto old_options=*m_server_command_line;
+    *m_server_command_line = strconcat(sizeof(temp), temp, autoave_name, temp0);
+    const bool coop_saved=coop_slot ? oxrmp_checkpoint(autoave_name,false) : true;
+    if (!coop_slot) save(autoave_name);''')
+    change(u,'    return (true);\n}\n\n#include "xrEngine/IGame_Persistent.h"','''    if (!coop_saved)
+    {
+        *m_server_command_line=old_options;
+        m_changing_level=false;
+        return false;
+    }
+    return (true);
+}
+
+#include "xrEngine/IGame_Persistent.h"''')
+    m='Level_network_messages.cpp'
+    change(m,'#include "Level.h"', '#include "Level.h"\n#include "checkpoint_hooks.hpp"')
+    change(m,'void CLevel::ClientReceive()\n{','void CLevel::ClientReceive()\n{\n    if (oxrmp::checkpoints::take_reconnect()) { MakeReconnect(); return; }')
+    change(m,'            MakeReconnect();\n        }\n        break;',
+              '            if (m_type != M_CHANGE_LEVEL || !oxrmp::checkpoints::hold_reconnect())\n                MakeReconnect();\n        }\n        break;')
+    return files

@@ -65,27 +65,23 @@ inline const char* phase(QuestPhase s) { return s==QuestPhase::active?"active":s
 using StoryKey=std::tuple<std::uint64_t,std::uint32_t,AgentKind,std::uint64_t>;
 inline StoryKey story_key(const AgentState& a) { return {a.level,a.story,a.kind,a.section}; }
 inline Lines panel(bool host,const std::vector<AgentState>& agents,const std::vector<QuestState>& quests,
-                   std::uint64_t level,const Labels& sections,const Labels& tasks,const std::map<StoryKey,std::string>& stories,
+                   std::uint64_t level,const Labels& sections,const Labels& tasks,
                    const std::array<float,3>& viewer,unsigned page) {
     if(!host && agents.empty() && quests.empty()) return {"OXRMP | HOST CAMPAIGN (read-only)","No host records received. Enable -CampaignSync on host."};
     using Near=std::pair<double,const AgentState*>;
     std::vector<Near> nearby;
-    std::map<StoryKey,unsigned> host_story_counts;
     unsigned stalkers=0,mutants=0,enemies=0;
     for(const auto& a:agents) {
         if(a.level!=level || a.life==AgentLife::retired) continue;
         double sq=0; for(unsigned i=0;i<3;++i) { const double d=double(a.position[i])*0.01-viewer[i]; sq+=d*d; }
         nearby.emplace_back(sq,&a);
-        if(a.story!=UINT32_MAX) ++host_story_counts[story_key(a)];
         (a.kind==AgentKind::stalker?stalkers:mutants)++; if(a.life==AgentLife::alive && a.hostile_to_host) ++enemies;
     }
     std::sort(nearby.begin(),nearby.end(),[](const Near& a,const Near& b){return std::tie(a.first,a.second->id)<std::tie(b.first,b.second->id);});
     Lines out={host?"OXRMP | HOST CAMPAIGN":"OXRMP | HOST CAMPAIGN (read-only)",
         "Observed: Stalkers "+std::to_string(stalkers)+"  Mutants "+std::to_string(mutants)+"  Hostile "+std::to_string(enemies)};
     for(std::size_t i=0;i<nearby.size() && i<3;++i) {
-        const auto& a=*nearby[i].second; auto name=sections.get(a.section);
-        auto story=stories.find(story_key(a));
-        if(a.story!=UINT32_MAX && host_story_counts.at(story_key(a))==1 && story!=stories.end() && !story->second.empty()) name=story->second;
+        const auto& a=*nearby[i].second; auto name=a.name.empty()?sections.get(a.section):a.name;
         if(name.empty()) name=a.kind==AgentKind::stalker?"Stalker":"Mutant";
         const auto state=a.life==AgentLife::dead?"dead":(a.hostile_to_host?"hostile":"alive");
         out.push_back(name+" #"+std::to_string(a.id)+"  "+state+"  "+std::to_string(a.life==AgentLife::alive?std::max(1,(a.health+5)/10):0)+"%  "+std::to_string(std::lround(std::sqrt(nearby[i].first)))+" m");

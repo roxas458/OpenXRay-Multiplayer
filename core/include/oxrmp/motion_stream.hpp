@@ -1,0 +1,64 @@
+#pragma once
+#include "oxrmp/motion.hpp"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <deque>
+#include <optional>
+namespace oxrmp {
+// Local render time is mapped to source time; an arrival burst must not turn
+// two evenly spaced capture times into two tiny interpolation segments.
+struct MotionPoint {std::array<double,3> p{},look{0,0,1};double yaw=0;};
+inline double angular_delta(double from,double to) {
+    double d=std::remainder(to-from,2*pi);
+    return std::abs(std::abs(d)-pi)<1.e-7?pi:d; // deterministic direction for exactly opposite headings
+}
+inline MotionPoint interpolate(const MotionPoint& a,const MotionPoint& b,double t) {
+    MotionPoint r;for(unsigned i=0;i<3;++i)r.p[i]=a.p[i]+(b.p[i]-a.p[i])*t;
+    r.yaw=std::remainder(a.yaw+angular_delta(a.yaw,b.yaw)*t,2*pi);
+    const auto pitch=[](const auto& d){return std::atan2(d[1],std::hypot(d[0],d[2]));};
+    auto h1=std::atan2(a.look[0],a.look[2]),h2=std::atan2(b.look[0],b.look[2]);
+    if(std::hypot(a.look[0],a.look[2])<1.e-7)h1=h2;
+    if(std::hypot(b.look[0],b.look[2])<1.e-7)h2=h1;
+    const auto h=h1+angular_delta(h1,h2)*t,v=pitch(a.look)+(pitch(b.look)-pitch(a.look))*t;
+    r.look={std::cos(v)*std::sin(h),std::sin(v),std::cos(v)*std::cos(h)};return r;
+}
+class MotionStream {
+    struct Frame{MotionPoint pt;double time;};
+    std::deque<Frame> frames_;
+    std::uint32_t seq_=0,stamp_=0;
+    double arrival_=0,offset_=0;
+public:
+    void clear(){frames_.clear();seq_=stamp_=0;arrival_=offset_=0;}
+    double age(double now)const{return now-arrival_;}
+    bool push(const MotionPoint& p,std::uint32_t seq,std::uint32_t ms,double now) {
+        if(!seq || !std::isfinite(now) || (!frames_.empty()&&(seq<=seq_ || now<arrival_)))return false;
+        const auto dt=std::uint32_t(ms-stamp_); // wrap defined by unsigned arithmetic
+        const bool stale=frames_.empty() || now-arrival_>1.0;
+        if(!stale && dt>=0x80000000u)return false;
+        double time=stale?now:frames_.back().time+double(dt)*.001;
+        double d2=0;if(!frames_.empty())for(unsigned i=0;i<3;++i){const auto d=p.p[i]-frames_.back().pt.p[i];d2+=d*d;}
+        if(stale || d2>625. || dt>1000 || std::abs(now-time-offset_)>.75) {
+            frames_.clear();time=now;offset_=0;
+        } else {
+            // Track the fast path (least transit delay); a late sample does not
+            // shift the whole render clock. Slew slowly to allow oscillator drift.
+            offset_+=std::clamp(now-time-offset_,-.015,(now-arrival_)*.001);
+        }
+        if(!frames_.empty() && time<=frames_.back().time)frames_.pop_back();
+        if(frames_.size()==16)frames_.pop_front();
+        frames_.push_back({p,time});seq_=seq;stamp_=ms;arrival_=now;return true;
+    }
+    std::optional<MotionPoint> sample(double now,double delay)const {
+        if(frames_.empty() || !std::isfinite(now) || now<arrival_ || age(now)>2.)return {};
+        const auto emit=now-offset_-delay;
+        if(emit<=frames_.front().time)return interpolate(frames_.front().pt,frames_.front().pt,0.);
+        for(std::size_t n=1;n<frames_.size();++n)if(emit<frames_[n].time){
+            const auto& a=frames_[n-1];const auto& b=frames_[n];
+            return interpolate(a.pt,b.pt,(emit-a.time)/(b.time-a.time));
+        }
+        return interpolate(frames_.back().pt,frames_.back().pt,0.);
+    }
+};
+}

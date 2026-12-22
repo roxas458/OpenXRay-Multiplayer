@@ -10,7 +10,7 @@
 [![Windows x64](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/windows-native.yml/badge.svg)](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/windows-native.yml)
 [![Linux native](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/native-build.yml/badge.svg)](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/native-build.yml)
 
-![Development](https://img.shields.io/badge/version-0.10.0--dev-64748b)
+![Development](https://img.shields.io/badge/version-0.11.0--dev-64748b)
 ![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C)
 ![ENet](https://img.shields.io/badge/network-ENet-64748b)
 [![MIT (OXRMP code)](https://img.shields.io/badge/OXRMP%20code-MIT-2ea44f)](LICENSE)
@@ -22,9 +22,9 @@
 > [!IMPORTANT]
 > **Experimental CoP 1.6.02 build.** In a two-copy Windows playtest of **0.8**, a player confirmed seeing the other humanoid. The held weapon was missing and players could walk through one another. Those observations are about 0.8, not proof that the new 0.10 behavior works in retail gameplay.
 
-**0.10.0-dev · Co-op interactions (wire v13).** Start from the native **Cooperative** menu: choose Host or Join, then start/resume the same level. [Menu and connection status](docs/cooperative-menu.md). Teammate markers appear on the native radar and matching PDA level map. The remote player can now hold the installed third-person weapon mesh, and fresh, visible living peers can block local character movement. A nearby guest may invite the host to speak to a matching story NPC and select a real offered phrase. The host retains its campaign scripts, quest grants, and rewards; guests don't get duplicate grants in their solo saves. See the [two-copy checklist and limits](docs/coop-0.10.md) and [shared dialogue controls](docs/native-shared-dialogue-0.10.md).
+**0.11.0-dev · Host names, movement and shared campaign controls (wire v14).** Start from the native **Cooperative** menu, select Host or Join, and load the same level. The guest sees host-reported NPC nicknames and position tags; a uniquely matched story NPC also shows the same name in the native crosshair and character card. Player proxies turn their heads and torso toward replicated gaze. These changes do not replace either machine’s A-Life or create an extra hit target.
 
-The optional [0.9 campaign HUD](docs/campaign-0.9.md) still mirrors the host’s online stalkers/mutants and PDA objectives. Use the same 0.10 build and compatible game data on all participants; wire v12/v11 builds cannot join.
+Open **Left Alt + J** to read the host’s localized quest journal. The party can coordinate separate checked native saves and the same locally confirmed level exit. Ordinary item offers support consent, not physical transfer. [0.11 controls, limits and two-copy test](docs/coop-0.11.md) · [Menu](docs/cooperative-menu.md) · [Dialogues](docs/native-shared-dialogue-0.10.md). Use matching v14 builds: v13 and older peers cannot join.
 
 ## Overview
 
@@ -39,12 +39,12 @@ The current development target is Call of Pripyat 1.6.02 using a pinned OpenXRay
 | Session management, versioned protocol and server-issued player IDs | Implemented; automated core tests |
 | ENet local/private LAN transport | Implemented; same-machine tests passed |
 | Connection recovery | Verified in host/two-client transport tests (not a campaign playtest) |
-| Position, body heading, look and locomotion replication | Protocol v13; pose and lifecycle regressions tested |
+| Position, body heading, look and locomotion replication | Protocol v14; dedicated motion channels, late join and loss/reorder tested |
 | Interpolation, stale sample expiry and participant lifecycle | Implemented; regression tests |
 | Remote model display through OpenXRay | 0.8 two-copy visibility user-confirmed; 0.10 held visuals need their own retail test |
 | Idle/movement animation selection | Experimental, model-dependent |
 | Native Windows x64 and Linux integration | Windows build for this revision still requires VS2022 validation; [native checks](docs/validation-0.8.0.md) |
-| Host online stalkers, mutants and PDA task/objective HUD | Experimental read-only replication; [limits and test](docs/campaign-0.9.md) |
+| Host online stalkers, mutants and PDA task/objective HUD | Translated host names, host-position tags and [native quest journal](docs/shared-journal-0.11.md); guest AI remains independent |
 | Radar/PDA markers and item hand-off | Live teammate markers; no actual transfer between solo inventories. [Details](docs/coop-map-handoff.md) |
 | Player contact and held third-person prop | Local movement blocker and installed weapon mesh; model-dependent |
 | Full remote actors, shared AI/combat and interchangeable solo saves | Not implemented |
@@ -151,6 +151,7 @@ A legal copy of the supported game is required for in-game testing. Game archive
 | 0.8.0 | Remote actor visibility and native query bodies on OpenXRay 1.6 | Source and manual Windows build; two-copy Windows visibility reported |
 | 0.9.0-dev | World and campaign monitor | Opt-in online NPC/mutant and PDA state mirror; not guest-side AI or quest execution |
 | 0.10.0-dev | Co-op interactions | Native held props, player movement blocker and host-authorized shared dialogue |
+| 0.11.0-dev | Host world presentation and campaign coordination | v14 movement, matched names, party journal, checked checkpoints and native route consent |
 | Future | Additional adapters and shared campaign gameplay | Planned |
 | 1.0.0 Alpha | First experimental cooperative release | Goal |
 

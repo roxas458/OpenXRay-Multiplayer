@@ -33,7 +33,10 @@ public:
     // Host-only, unversioned game observations. Guests can only read the mirror.
     bool observe_agent(const AgentState&);
     bool observe_quest(const QuestState&);
+    bool observe_journal(JournalBook);
+    JournalPtr journal() const;
     std::vector<AgentState> agent_snapshots() const;
+    std::vector<AgentState> agent_presentations() const; // fresh, interpolated live samples only
     std::vector<QuestState> quest_snapshots() const;
     // Offer observations have generation zero; endpoint issues visit-scoped generations.
     // Passing {} closes the offer. Only a host may publish or resolve an action.
@@ -46,6 +49,9 @@ public:
     bool claim_dialogue(std::uint64_t peer,std::uint32_t sequence);
     bool resolve_dialogue(std::uint64_t peer,std::uint32_t sequence,DialogueResult,std::uint64_t task=0);
     bool announce_dialogue(const DialogueChoice&,const std::string& label,std::uint64_t task=0,const std::string& npc_label={});
+    std::vector<std::uint64_t> sync_members() const;
+    bool sync_send(std::uint64_t recipient,const SyncFrame&);
+    bool handoff_send(const handoff_wire::Packet&);
     void close();
     std::uint64_t id() const;
     bool active() const;
