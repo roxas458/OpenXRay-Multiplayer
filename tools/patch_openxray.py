@@ -22,6 +22,7 @@ def main():
     door_source=ENGINE/"src/xrGame/PhysicObject.cpp"
     actor_events=ENGINE/"src/xrGame/Actor_Events.cpp"
     game_object=ENGINE/"src/xrGame/GameObject.cpp"
+    hud=ENGINE/"src/xrGame/HUDManager.cpp"
     data=level.read_bytes()
     nl=b"\r\n" if b"\r\n" in data else b"\n"
     edits=[
@@ -102,8 +103,15 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
     destroy=b"void CGameObject::net_Destroy()"+gn+b"{"
     if go.count(include)!=1 or go.count(destroy)!=1:
         raise SystemExit("Unexpected GameObject.cpp context")
-    go=go.replace(include,include+gn+b'#include "oxrmp_native_bridge.hpp"',1)
-    go=go.replace(destroy,destroy+gn+b"    oxrmp::native::retire_native_item(ID());",1)
+    go=go.replace(include,include+gn+b'#include "oxrmp_native_bridge.hpp"'+gn+b'#include "runtime_api.hpp"',1)
+    go=go.replace(destroy,destroy+gn+b"    oxrmp::native::retire_native_item(ID());"+gn+b"    oxrmp::runtime::campaign_destroyed(ID());",1)
+    hd=hud.read_bytes()
+    nh=b"\r\n" if b"\r\n" in hd else b"\n"
+    header=b'#include "HUDManager.h"'
+    draw=b"        UI().RenderFont();"
+    if hd.count(header)!=1 or hd.count(draw)!=1: raise SystemExit("Unexpected HUDManager.cpp context")
+    hd=hd.replace(header,header+nh+b'#include "runtime_api.hpp"',1)
+    hd=hd.replace(draw,b"        oxrmp::runtime::draw_campaign();"+nh+draw,1)
     cm=cmake.read_bytes()
     append=b"""
 # OXRMP experimental integration (local overlay)
@@ -116,7 +124,7 @@ target_link_libraries(xrGame PRIVATE oxrmp_net)
 """
     # xrGame is at engines/openxray16/src/xrGame; four parents reach project root.
     if not (ROOT/"third_party/enet/CMakeLists.txt").exists(): raise SystemExit("Initialize ENet first")
-    required=('runtime_api.hpp','runtime_impl.hpp','oxrmp_native_bridge.hpp','bridge.hpp','visual_proxy.hpp','actor_spatial.hpp','native_query_body.hpp','world_binding.hpp','native_inventory.hpp')
+    required=('runtime_api.hpp','runtime_impl.hpp','oxrmp_native_bridge.hpp','bridge.hpp','visual_proxy.hpp','actor_spatial.hpp','native_query_body.hpp','world_binding.hpp','native_inventory.hpp','campaign_native.hpp','campaign_capture.hpp','campaign_view.hpp')
     missing=[name for name in required if not (ROOT/'adapters/openxray16'/name).is_file()]
     if missing: raise SystemExit('Missing adapter headers: '+', '.join(missing))
     if args.check:
@@ -129,6 +137,7 @@ target_link_libraries(xrGame PRIVATE oxrmp_net)
     door_header.write_bytes(dh)
     door_source.write_bytes(ds)
     actor_events.write_bytes(ae)
+    hud.write_bytes(hd)
     game_object.write_bytes(go)
     print("Local overlay applied; build with upstream CMake instructions.")
 if __name__=="__main__":

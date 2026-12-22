@@ -36,5 +36,11 @@ std::vector<std::uint16_t> native_item_candidates();
 void observe_native_item(std::uint16_t local,std::uint64_t identity,std::uint64_t section,NativeLocation,std::uint16_t condition,const std::array<std::int32_t,3>& position);
 std::vector<NativeItem> native_item_snapshots();
 std::optional<NativeItem> native_item(std::uint64_t token);
+// Bounded, read-only host campaign snapshots. No native object IDs on the wire.
+std::uint64_t campaign_level() noexcept;
+bool observe_agent(const AgentState& state);
+bool observe_quest(const QuestState& state);
+std::vector<AgentState> agent_snapshots();
+std::vector<QuestState> quest_snapshots();
 void stop() noexcept;
 }

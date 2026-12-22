@@ -5,11 +5,12 @@
 #include "oxrmp/world_state.hpp"
 #include "oxrmp/inventory_state.hpp"
 #include "oxrmp/native_items.hpp"
+#include "oxrmp/campaign.hpp"
 #include <vector>
 #include <optional>
 #include <array>
 namespace oxrmp {
-enum class Kind : std::uint8_t { hello=1, welcome=2, reject=3, joined=4, left=5, ready=6, pose=7, action=8, interact=9, world_snapshot=10, item_transfer=11, item_snapshot=12, contents_snapshot=13, native_item=14 };
+enum class Kind : std::uint8_t { hello=1, welcome=2, reject=3, joined=4, left=5, ready=6, pose=7, action=8, interact=9, world_snapshot=10, item_transfer=11, item_snapshot=12, contents_snapshot=13, native_item=14, agent_batch=15, quest_batch=16 };
 struct Pose {
     std::uint32_t sequence=0;
     std::array<std::int32_t,3> position{}; // centimeters
@@ -45,10 +46,12 @@ struct Message {
     ItemState item{};
     ContentsSnapshot contents{};
     NativeItem native{};
+    std::vector<AgentState> agents{};
+    std::vector<QuestState> quests{};
 };
 using Bytes = std::vector<std::uint8_t>;
 constexpr std::size_t max_packet = 280;
-static_assert(max_packet>=267 && max_packet>=25+24*10,"Largest v11 messages must fit");
+static_assert(max_packet>=13+campaign_batch_size*51 && max_packet>=13+campaign_quest_batch_size*(22+max_campaign_objectives) && max_packet>=267 && max_packet>=25+24*10,"Largest v12 messages must fit");
 Bytes encode(const Message&);
 std::optional<Message> decode(const std::uint8_t*, std::size_t);
 }

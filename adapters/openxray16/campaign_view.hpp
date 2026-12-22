@@ -1,0 +1,107 @@
+#pragma once
+// Owner-thread native bookkeeping; never serialize a campaign object pointer or its local u16 ID.
+#include "oxrmp/campaign.hpp"
+#include "oxrmp/equipment.hpp"
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <string>
+#include <tuple>
+#include <vector>
+
+namespace oxrmp::campaign_view {
+using Lines=std::vector<std::string>;
+struct AgentSlots {
+    std::map<std::uint16_t,AgentState> slots;
+    std::uint64_t issued=0;
+    template<class Retire> void remove(std::uint16_t local,Retire retire) {
+        auto it=slots.find(local); if(it==slots.end()) return;
+        auto final=it->second; final.life=AgentLife::retired; final.health=0;
+        retire(final); slots.erase(it);
+    }
+    template<class Retire> bool assign(std::uint16_t local,AgentState& sample,Retire retire) {
+        auto it=slots.find(local);
+        if(it!=slots.end() && (it->second.section!=sample.section || it->second.kind!=sample.kind ||
+            it->second.story!=sample.story || it->second.level!=sample.level ||
+            (it->second.life==AgentLife::dead && sample.life==AgentLife::alive))) {
+            remove(local,retire); it=slots.end();
+        }
+        if(it!=slots.end()) sample.id=it->second.id;
+        else if(issued<max_campaign_agents) sample.id=++issued;
+        else return false;
+        slots[local]=sample; return true;
+    }
+};
+// Content labels come only from this installation. Never bind two spellings to
+// the same hash, even if a mod uses case-sensitive native quest identifiers.
+class Labels {
+    std::map<std::uint64_t,std::string> labels_;
+public:
+    std::uint64_t learn(const char* raw) {
+        if(!raw) return 0;
+        const auto key=section_id(raw); if(!key) return 0;
+        auto it=labels_.find(key);
+        if(it==labels_.end()) { if(labels_.size()<2048) labels_.emplace(key,raw); else return 0; }
+        else if(it->second!=raw) { it->second.clear(); return 0; }
+        return key;
+    }
+    std::string get(std::uint64_t key) const {
+        auto it=labels_.find(key); return it==labels_.end()?std::string{}:it->second.substr(0,42);
+    }
+};
+inline bool pose(float x,float y,float z,float forward_x,float forward_z,float health,AgentState& out) {
+    const float p[]={x,y,z};
+    if(!std::isfinite(health) || !std::isfinite(forward_x) || !std::isfinite(forward_z)) return false;
+    for(std::size_t i=0;i<3;++i) {
+        if(!std::isfinite(p[i]) || std::abs(p[i])>1000000.f) return false;
+        out.position[i]=static_cast<std::int32_t>(std::lround(static_cast<double>(p[i])*100.));
+    }
+    out.yaw=static_cast<std::int16_t>(std::lround(std::atan2(double(forward_x),double(forward_z))*18000./3.14159265358979323846));
+    out.life=health>0.f?AgentLife::alive:AgentLife::dead;
+    out.health=health>0.f?static_cast<std::uint16_t>(std::max(1L,std::lround(std::min(1.f,health)*1000.f))):0;
+    return true;
+}
+inline const char* phase(QuestPhase s) { return s==QuestPhase::active?"active":s==QuestPhase::completed?"done":"failed"; }
+using StoryKey=std::tuple<std::uint64_t,std::uint32_t,AgentKind,std::uint64_t>;
+inline StoryKey story_key(const AgentState& a) { return {a.level,a.story,a.kind,a.section}; }
+inline Lines panel(bool host,const std::vector<AgentState>& agents,const std::vector<QuestState>& quests,
+                   std::uint64_t level,const Labels& sections,const Labels& tasks,const std::map<StoryKey,std::string>& stories,
+                   const std::array<float,3>& viewer,unsigned page) {
+    if(!host && agents.empty() && quests.empty()) return {"OXRMP | HOST CAMPAIGN (read-only)","No host records received. Enable -CampaignSync on host."};
+    using Near=std::pair<double,const AgentState*>;
+    std::vector<Near> nearby;
+    std::map<StoryKey,unsigned> host_story_counts;
+    unsigned stalkers=0,mutants=0,enemies=0;
+    for(const auto& a:agents) {
+        if(a.level!=level || a.life==AgentLife::retired) continue;
+        double sq=0; for(unsigned i=0;i<3;++i) { const double d=double(a.position[i])*0.01-viewer[i]; sq+=d*d; }
+        nearby.emplace_back(sq,&a);
+        if(a.story!=UINT32_MAX) ++host_story_counts[story_key(a)];
+        (a.kind==AgentKind::stalker?stalkers:mutants)++; if(a.life==AgentLife::alive && a.hostile_to_host) ++enemies;
+    }
+    std::sort(nearby.begin(),nearby.end(),[](const Near& a,const Near& b){return std::tie(a.first,a.second->id)<std::tie(b.first,b.second->id);});
+    Lines out={host?"OXRMP | HOST CAMPAIGN":"OXRMP | HOST CAMPAIGN (read-only)",
+        "Observed: Stalkers "+std::to_string(stalkers)+"  Mutants "+std::to_string(mutants)+"  Hostile "+std::to_string(enemies)};
+    for(std::size_t i=0;i<nearby.size() && i<3;++i) {
+        const auto& a=*nearby[i].second; auto name=sections.get(a.section);
+        auto story=stories.find(story_key(a));
+        if(a.story!=UINT32_MAX && host_story_counts.at(story_key(a))==1 && story!=stories.end() && !story->second.empty()) name=story->second;
+        if(name.empty()) name=a.kind==AgentKind::stalker?"Stalker":"Mutant";
+        const auto state=a.life==AgentLife::dead?"dead":(a.hostile_to_host?"hostile":"alive");
+        out.push_back(name+" #"+std::to_string(a.id)+"  "+state+"  "+std::to_string(a.life==AgentLife::alive?std::max(1,(a.health+5)/10):0)+"%  "+std::to_string(std::lround(std::sqrt(nearby[i].first)))+" m");
+    }
+    if(quests.empty()) {out.push_back("Tasks: no host records"); return out;}
+    std::vector<const QuestState*> sorted; for(const auto& q:quests) sorted.push_back(&q);
+    std::sort(sorted.begin(),sorted.end(),[](const QuestState* a,const QuestState* b){ return std::tie(a->phase,a->id)<std::tie(b->phase,b->id); });
+    const auto pages=(sorted.size()+1)/2, first=(page%pages)*2;
+    out.push_back("Tasks "+std::to_string(quests.size())+"  ["+std::to_string(first/2+1)+"/"+std::to_string(pages)+"]");
+    for(auto i=first;i<std::min(first+2,sorted.size());++i) {
+        const auto& q=*sorted[i]; auto name=tasks.get(q.task);
+        if(name.empty()) name="Task #"+std::to_string(q.id);
+        std::string row=name+": "+phase(q.phase);
+        if(!q.objectives.empty()) { row+=" ["; for(auto objective:q.objectives) row+=objective==QuestPhase::active?'o':objective==QuestPhase::completed?'+':'x'; row+=']'; }
+        out.push_back(std::move(row));
+    }
+    return out;
+}
+}

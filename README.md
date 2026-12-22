@@ -10,7 +10,7 @@
 [![Windows x64](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/windows-native.yml/badge.svg)](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/windows-native.yml)
 [![Linux native](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/native-build.yml/badge.svg)](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/native-build.yml)
 
-![Development](https://img.shields.io/badge/version-0.8.0--dev-64748b)
+![Development](https://img.shields.io/badge/version-0.9.0--dev-64748b)
 ![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C)
 ![ENet](https://img.shields.io/badge/network-ENet-64748b)
 [![MIT (OXRMP code)](https://img.shields.io/badge/OXRMP%20code-MIT-2ea44f)](LICENSE)
@@ -21,6 +21,8 @@
 
 > [!IMPORTANT]
 > **Experimental: not a playable campaign release.** The current target is Call of Pripyat 1.6.02. The last reported retail test received host positions but did not show the other player. Since then the renderer and network path have changed. The host/two-client socket test and native spatial test exercise those paths without retail assets; a two-player Windows game run is still required. See the [validation steps and limits](docs/validation-0.8.0.md).
+
+**0.9.0-dev · Host campaign monitor (opt-in).** With `-CampaignSync`, a guest's HUD can display the host's online stalkers/mutants, hostile units, observed health and PDA task/objective states. It is read-only: client AI, quest scripts, rewards and saves are not overwritten. Protocol 12 requires matching installations. [Enable and test the campaign HUD](docs/campaign-0.9.md).
 
 ## Overview
 
@@ -35,12 +37,13 @@ The current development target is Call of Pripyat 1.6.02 using a pinned OpenXRay
 | Session management, versioned protocol and server-issued player IDs | Implemented; automated core tests |
 | ENet local/private LAN transport | Implemented; same-machine tests passed |
 | Connection recovery | Verified in host/two-client transport tests (not a campaign playtest) |
-| Position, body heading, look and locomotion replication | Protocol v11; pose and lifecycle regressions tested |
+| Position, body heading, look and locomotion replication | Protocol v12; pose and lifecycle regressions tested |
 | Interpolation, stale sample expiry and participant lifecycle | Implemented; regression tests |
 | Remote model display through OpenXRay | Experimental visual proxy; not verified in-game |
 | Idle/movement animation selection | Experimental, model-dependent |
 | Native Windows x64 and Linux integration | Windows build for this revision still requires VS2022 validation; [native checks](docs/validation-0.8.0.md) |
-| Full game actors, inventory, NPC/A-Life, quests and shared saves | Planned |
+| Host online stalkers, mutants and PDA task/objective HUD | Experimental read-only replication; [limits and test](docs/campaign-0.9.md) |
+| Full remote actors, shared AI/combat, quest scripts and saves | Not implemented |
 | Internet multiplayer and public matchmaking | Not implemented |
 
 The current remote representation is a render-only proxy, not a fully interactive game actor. The session core supports up to eight participants, but real gameplay with that number has not been validated. LAN is intended for trusted local networks only; authentication and encryption are not implemented.
@@ -141,8 +144,9 @@ A legal copy of the supported game is required for in-game testing. Game archive
 | 0.6.0 | Unified native runtime and integration audit | Source integration |
 | 0.6.2 | Pre-build validation and stability | Source integration; manual build pending |
 | 0.7.0 | Quest, dialogue and campaign state | Planned |
-| 0.8.0 | Trilogy and mod-specific adapters | Planned |
-| 0.9.0 | Launcher and stability | Planned |
+| 0.8.0 | Remote actor visibility and native query bodies on OpenXRay 1.6 | Source and manual Windows build; retail visibility retest outstanding |
+| 0.9.0-dev | World and campaign monitor | Opt-in online NPC/mutant and PDA state mirror; not guest-side AI or quest execution |
+| Future | Launcher, additional adapters and shared campaign gameplay | Planned |
 | 1.0.0 Alpha | First experimental cooperative release | Goal |
 
 Milestones are development goals, not release dates or guarantees. See [CHANGELOG.md](CHANGELOG.md) for the recorded changes.

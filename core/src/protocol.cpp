@@ -5,6 +5,12 @@ namespace {
 void put(Bytes& b, std::uint64_t n, unsigned count) {
     for(unsigned i=0;i<count;++i) b.push_back(static_cast<std::uint8_t>(n>>(8*i)));
 }
+template<class Rows> bool unique_rows(const Rows& rows) {
+    if(rows.empty() || rows.size()>campaign_batch_size) return false;
+    for(std::size_t i=0;i<rows.size();++i)
+        for(std::size_t j=0;j<i;++j) if(rows[i].id==rows[j].id) return false;
+    return true;
+}
 bool text_ok(const std::string& s) {
     if(s.empty() || s.size()>128) return false;
     for(unsigned char c:s) if(c<33 || c>126) return false;
@@ -25,7 +31,7 @@ bool valid_pose(const Pose& p) {
 }
 Bytes encode(const Message& m) {
     auto k=static_cast<unsigned>(m.kind);
-    if(k<1 || k>14) return {};
+    if(k<1 || k>16) return {};
     Bytes b{'O','X',static_cast<std::uint8_t>(wire_version),static_cast<std::uint8_t>(k)};
     if(m.kind==Kind::hello) {
         if(m.id || !profile_ok(m.profile)) return {};
@@ -76,6 +82,25 @@ Bytes encode(const Message& m) {
             put(b,m.contents.container,8); put(b,m.contents.revision,4);
             b.push_back(static_cast<std::uint8_t>(m.contents.sections.size()));
             for(const auto& e:m.contents.sections) { put(b,e.section,8); put(b,e.count,2); }
+        } else if(m.kind==Kind::agent_batch) {
+            if(m.id!=1 || !unique_rows(m.agents)) return {};
+            put(b,m.agents.size(),1);
+            for(const auto& a:m.agents) {
+                if(!valid_agent(a)) return {};
+                put(b,a.id,8);put(b,a.section,8);put(b,a.level,8);put(b,a.revision,4);
+                put(b,static_cast<std::uint8_t>(a.kind),1);put(b,static_cast<std::uint8_t>(a.life),1);
+                for(auto x:a.position) put(b,static_cast<std::uint32_t>(x+100000000),4);
+                put(b,static_cast<unsigned>(a.yaw+18000),2);put(b,a.health,2);put(b,a.story,4);put(b,a.hostile_to_host?1:0,1);
+            }
+        } else if(m.kind==Kind::quest_batch) {
+            if(m.id!=1 || m.quests.size()>campaign_quest_batch_size || !unique_rows(m.quests)) return {};
+            put(b,m.quests.size(),1);
+            for(const auto& q:m.quests) {
+                if(!valid_quest(q)) return {};
+                put(b,q.id,8);put(b,q.task,8);put(b,q.revision,4);put(b,static_cast<std::uint8_t>(q.phase),1);
+                put(b,q.objectives.size(),1);
+                for(auto phase:q.objectives) put(b,static_cast<std::uint8_t>(phase),1);
+            }
         } else if(m.kind==Kind::native_item) {
             if(m.id!=1 || !valid_native_item(m.native)) return {};
             put(b,m.native.token,8); put(b,m.native.identity,8); put(b,m.native.section,8);
@@ -86,7 +111,7 @@ Bytes encode(const Message& m) {
     return b.size()<=max_packet?std::move(b):Bytes{};
 }
 std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
-    if(!d || n<4 || n>max_packet || d[0]!='O' || d[1]!='X' || d[2]!=wire_version || d[3]<1 || d[3]>14)
+    if(!d || n<4 || n>max_packet || d[0]!='O' || d[1]!='X' || d[2]!=wire_version || d[3]<1 || d[3]>16)
         return std::nullopt;
     Message m{static_cast<Kind>(d[3])};
     std::size_t i=4;
@@ -109,7 +134,11 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
         }
         if(i!=n || !profile_ok(m.profile)) return std::nullopt;
     } else {
-        if(m.kind==Kind::contents_snapshot) {
+        if(m.kind==Kind::agent_batch) {
+            if(n<64 || (n-13)%51 || (n-13)/51>campaign_batch_size) return std::nullopt;
+        } else if(m.kind==Kind::quest_batch) {
+            if(n<35 || n>13+campaign_quest_batch_size*(22+max_campaign_objectives)) return std::nullopt;
+        } else if(m.kind==Kind::contents_snapshot) {
             if(n<25 || (n-25)%10 || (n-25)/10>24) return std::nullopt;
         } else if(n!=(m.kind==Kind::pose?73u:m.kind==Kind::action?17u:m.kind==Kind::interact?29u:m.kind==Kind::world_snapshot?26u:m.kind==Kind::item_transfer?37u:m.kind==Kind::item_snapshot?41u:m.kind==Kind::native_item?55u:12u)) return std::nullopt;
         m.id=get(8);
@@ -155,6 +184,34 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
             if(count!=(n-25)/10) return std::nullopt;
             for(unsigned k=0;k<count;++k) m.contents.sections.push_back({get(8),static_cast<std::uint16_t>(get(2))});
             if(m.id!=1 || !valid_contents(m.contents)) return std::nullopt;
+        } else if(m.kind==Kind::agent_batch) {
+            const auto count=get(1);
+            if(m.id!=1 || count!=(n-13)/51 || !count || count>campaign_batch_size) return std::nullopt;
+            for(unsigned j=0;j<count;++j) {
+                AgentState a;
+                a.id=get(8);a.section=get(8);a.level=get(8);a.revision=static_cast<std::uint32_t>(get(4));
+                a.kind=static_cast<AgentKind>(get(1));a.life=static_cast<AgentLife>(get(1));
+                for(auto& x:a.position) {const auto v=get(4);if(v>200000000)return std::nullopt;x=static_cast<std::int32_t>(v)-100000000;}
+                const auto yaw=get(2);if(yaw>36000) return std::nullopt;
+                a.yaw=static_cast<std::int16_t>(static_cast<int>(yaw)-18000);a.health=static_cast<std::uint16_t>(get(2));a.story=static_cast<std::uint32_t>(get(4));
+                auto hostile=get(1); if(hostile>1) return std::nullopt;a.hostile_to_host=hostile!=0;
+                if(!valid_agent(a)) return std::nullopt;
+                m.agents.push_back(a);
+            }
+            if(!unique_rows(m.agents)) return std::nullopt;
+        } else if(m.kind==Kind::quest_batch) {
+            const auto count=get(1);
+            if(m.id!=1 || !count || count>campaign_quest_batch_size) return std::nullopt;
+            for(unsigned j=0;j<count;++j) {
+                if(n-i<22) return std::nullopt;
+                QuestState q; q.id=get(8);q.task=get(8);q.revision=static_cast<std::uint32_t>(get(4));
+                q.phase=static_cast<QuestPhase>(get(1));
+                const auto objectives=get(1);if(objectives>max_campaign_objectives || objectives>n-i) return std::nullopt;
+                for(unsigned o=0;o<objectives;++o) q.objectives.push_back(static_cast<QuestPhase>(get(1)));
+                if(!valid_quest(q)) return std::nullopt;
+                m.quests.push_back(std::move(q));
+            }
+            if(!unique_rows(m.quests)) return std::nullopt;
         } else if(m.kind==Kind::native_item) {
             m.native.token=get(8); m.native.identity=get(8); m.native.section=get(8);
             m.native.revision=static_cast<std::uint32_t>(get(4));

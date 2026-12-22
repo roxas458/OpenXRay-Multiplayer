@@ -1,4 +1,5 @@
 #include "bridge.hpp"
+#include "campaign_view.hpp"
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -63,7 +64,25 @@ int main(int argc,char** argv) {
                std::abs(v.position[2]-3.f)>0.01f || (slot==1)!=(v.id==1)) return 3;
             remote[slot]=v.id;
         }
-        if(!initial && visible.size()==2 && native::session_ready()) {
+        // Through the same bridge called by xrGame itself: initial publication,
+        // guest authority boundary, HUD projection and late rejoin replay.
+        bool campaign=false;
+        if(native::session_ready()) {
+            AgentState a; a.id=77; a.section=section_id("test_mutant"); a.level=native::campaign_level();
+            if(a.level!=campaign_level_id("openxray16:smoke")) return 5;
+            a.health=750; a.kind=AgentKind::mutant; a.hostile_to_host=true;
+            QuestState q; q.id=88; q.task=section_id("test_survey"); q.objectives={QuestPhase::completed,QuestPhase::active};
+            if(host) {native::observe_agent(a);native::observe_quest(q);}
+            else if(native::observe_agent(a) || native::observe_quest(q)) return 6;
+            auto agents=native::agent_snapshots(); auto quests=native::quest_snapshots();
+            if(agents.size()==1 && quests.size()==1) {
+                campaign_view::Labels sections,tasks;sections.learn("test_mutant");tasks.learn("test_survey");
+                const auto rows=campaign_view::panel(host,agents,quests,a.level,sections,tasks,{}, {0,0,0},0);
+                campaign=rows.size()==5 && rows[2].find("test_mutant #77  hostile  75%")!=std::string::npos &&
+                    rows.back()=="test_survey: active [+o]";
+            }
+        }
+        if(!initial && visible.size()==2 && native::session_ready() && campaign) {
             previous_guest=remote[3]; initial=true; mark(role+".initial");
         }
         // Beyond the normal 2 s pose expiry, a missing host actor disappears,
@@ -78,7 +97,7 @@ int main(int argc,char** argv) {
         if(!rejoining && !cleared && marked("guest2.left") && !remote[3] && visible.size()==1) {
             cleared=true; mark(role+".clear");
         }
-        if(!done && visible.size()==2 && native::session_ready() &&
+        if(!done && campaign && visible.size()==2 && native::session_ready() &&
            (rejoining ? dropped && native::connection_epoch()!=initial_epoch : cleared && remote[3]!=previous_guest)) {
             done=true; mark(role+".done");
         }

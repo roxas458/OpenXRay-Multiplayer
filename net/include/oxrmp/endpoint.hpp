@@ -30,6 +30,11 @@ public:
     bool observe_native_item(const NativeItem&);
     std::optional<NativeItem> native_item(std::uint64_t) const;
     std::vector<NativeItem> native_item_snapshots() const;
+    // Host-only, unversioned game observations. Guests can only read the mirror.
+    bool observe_agent(const AgentState&);
+    bool observe_quest(const QuestState&);
+    std::vector<AgentState> agent_snapshots() const;
+    std::vector<QuestState> quest_snapshots() const;
     void close();
     std::uint64_t id() const;
     bool active() const;

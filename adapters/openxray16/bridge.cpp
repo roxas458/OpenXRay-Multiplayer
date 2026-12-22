@@ -92,7 +92,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             enabled=true;
             char message[256];
-            std::snprintf(message,sizeof message,"OXRMP: 0.8.0-dev mode=%s level=%s protocol=11",mode,map.c_str());
+            std::snprintf(message,sizeof message,"OXRMP: 0.9.0-dev mode=%s level=%s protocol=%u",mode,map.c_str(),unsigned(wire_version));
             log(message);
         }
         if(!enabled) return;
@@ -276,5 +276,10 @@ std::vector<RemoteView> visible() {
         result.push_back({entry.first,entry.second.position,entry.second.look,entry.second.moving,entry.second.body_yaw,entry.second.motion,entry.second.direction,entry.second.appearance,entry.second.equipment,entry.second.health,entry.second.action});
     return result;
 }
+std::uint64_t campaign_level() noexcept { return session_ready()?campaign_level_id(profile.adapter):0; }
+bool observe_agent(const AgentState& state) { return is_host() && endpoint->observe_agent(state); }
+bool observe_quest(const QuestState& state) { return is_host() && endpoint->observe_quest(state); }
+std::vector<AgentState> agent_snapshots() { return session_ready()?endpoint->agent_snapshots():std::vector<AgentState>{}; }
+std::vector<QuestState> quest_snapshots() { return session_ready()?endpoint->quest_snapshots():std::vector<QuestState>{}; }
 void stop() noexcept { clear_connection(); retry.reset(); configured=false; enabled=false; hosting=false; port=29860; map.clear(); address.clear(); }
 }

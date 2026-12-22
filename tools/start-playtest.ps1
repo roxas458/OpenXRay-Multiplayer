@@ -6,6 +6,7 @@ param(
     [ValidateRange(1,65535)][int]$Port=29860,
     [ValidatePattern('^[!-~]{1,96}$')][string]$Manifest='cop-local-test',
     [string]$ModelCatalog='',
+    [switch]$CampaignSync,
     [switch]$NativeObjects,
     [switch]$NativeMovement,
     [switch]$NativeSpatial,
@@ -25,7 +26,7 @@ $ip=$null
 if (![Net.IPAddress]::TryParse($Address,[ref]$ip) -or $ip.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or $ip.ToString() -ne $Address) { throw 'Use a canonical private IPv4 address.' }
 $oct=$ip.GetAddressBytes()
 if (!($oct[0] -eq 127 -or $oct[0] -eq 10 -or ($oct[0] -eq 192 -and $oct[1] -eq 168) -or ($oct[0] -eq 172 -and $oct[1] -ge 16 -and $oct[1] -le 31))) { throw 'Private or loopback IPv4 only.' }
-$keys=@('OXRMP_MODE','OXRMP_GAME','OXRMP_ADDRESS','OXRMP_MANIFEST','OXRMP_MODEL_CATALOG','OXRMP_NATIVE_OBJECTS','OXRMP_NATIVE_MOVEMENT','OXRMP_NATIVE_SPATIAL','OXRMP_WORLD_CATALOG','OXRMP_WORLD_DISCOVERY','OXRMP_NATIVE_INVENTORY','OXRMP_SPAWN_TEST_SECTION','OXRMP_APPLY_WORLD','OXRMP_DIAGNOSTIC_LOG','OXRMP_PORT')
+$keys=@('OXRMP_MODE','OXRMP_GAME','OXRMP_ADDRESS','OXRMP_MANIFEST','OXRMP_MODEL_CATALOG','OXRMP_NATIVE_OBJECTS','OXRMP_NATIVE_MOVEMENT','OXRMP_NATIVE_SPATIAL','OXRMP_WORLD_CATALOG','OXRMP_WORLD_DISCOVERY','OXRMP_NATIVE_INVENTORY','OXRMP_SPAWN_TEST_SECTION','OXRMP_APPLY_WORLD','OXRMP_DIAGNOSTIC_LOG','OXRMP_PORT','OXRMP_CAMPAIGN_SYNC')
 $old=@{}
 foreach ($key in $keys) { $old[$key]=[Environment]::GetEnvironmentVariable($key,'Process') }
 try {
@@ -35,6 +36,7 @@ try {
     $env:OXRMP_PORT=[string]$Port
     $env:OXRMP_MANIFEST=$Manifest
     $env:OXRMP_MODEL_CATALOG=$ModelCatalog
+    $env:OXRMP_CAMPAIGN_SYNC=if ($CampaignSync) {'1'} else {'0'}
     $env:OXRMP_NATIVE_OBJECTS=if ($NativeObjects -or $NativeMovement -or $NativeSpatial) {'1'} else {'0'}
     $env:OXRMP_NATIVE_MOVEMENT=if ($NativeMovement) {'1'} else {'0'}
     $env:OXRMP_NATIVE_SPATIAL=if ($NativeSpatial) {'1'} else {'0'}

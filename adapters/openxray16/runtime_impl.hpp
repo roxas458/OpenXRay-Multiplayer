@@ -10,6 +10,7 @@
 #include "xrEngine/CameraBase.h"
 #include "visual_proxy.hpp"
 #include "world_binding.hpp"
+#include "campaign_native.hpp"
 #include "native_inventory.hpp"
 #include <chrono>
 #include <cstdio>
@@ -39,10 +40,13 @@ void diagnostic(const char* line) {
     } catch(...) {}
 }
 void clear_components() {
+    campaign_native::clear();
     world_native::clear();
     visual::clear();
 }
 }
+void campaign_destroyed(std::uint16_t id) noexcept { campaign_native::destroyed(id); }
+void draw_campaign() { campaign_native::draw(); }
 void shutdown() noexcept {
     if(local_bound) diagnostic("OXRMP: level runtime shutdown");
     clear_components();
@@ -134,6 +138,13 @@ void frame(CActor* actor,const char* level) {
                 last_visual_error=now;
             }
             visual::clear();
+        }
+        try { campaign_native::update(*actor); }
+        catch(...) {
+            // Failure in the optional observer must not stop co-op or reseed incarnation IDs mid-session.
+            campaign_native::state().enabled=false;
+            std::atomic_store(&campaign_native::display(),std::shared_ptr<const campaign_view::Lines>{});
+            diagnostic("OXRMP: campaign observer disabled for this session; player transport retained");
         }
         oxrmp::world_native::update(level, actor->inventory());
         oxrmp::inventory_native::update(*actor, level);

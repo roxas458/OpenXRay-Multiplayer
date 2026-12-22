@@ -2,6 +2,12 @@
 
 Development milestones are recorded here. They are source updates, not promises of playable releases.
 
+## 0.9.0-dev — Host campaign monitor
+
+- Opt-in native host observations of online stalkers and mutants: new incarnation on ID reuse/respawn, position, yaw, normalized health, hostility to the host, death and retirement.
+- Read actual PDA task occurrences and child goals, and show bounded read-only host records in a guest HUD with local content labels. No guest AI/physics or quest/reward callbacks.
+- Protocol 12: bounded authority, revisions, deltas, late-join snapshots and reconnect. Old peers are rejected. Added transport, native capture, bridge-to-HUD and identity tests. [Manual validation and limitations](docs/campaign-0.9.md).
+
 ## Unreleased — 0.8.0-dev co-op playtest fixes
 
 - Deliver the newest valid pose per sender after a burst. Exercise host and two guests over real local ENet, including stale poses, recovery, departure and rejoin.
