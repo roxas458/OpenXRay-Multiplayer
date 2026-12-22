@@ -3,6 +3,7 @@
 #include <string>
 #include <string_view>
 #include <map>
+#include <vector>
 namespace oxrmp {
 // Only locally supplied mesh names are registered. Network peers send IDs, never paths.
 // FNV-1a is a lookup fingerprint, not a cryptographic identity or proof of ownership.
@@ -29,6 +30,7 @@ inline std::uint64_t model_id(std::string_view input) {
 }
 class AppearanceCatalog {
     std::map<std::uint64_t,std::string> entries_;
+    std::vector<std::uint64_t> order_; // preserve locally configured preference, not hash order
 public:
     bool add(std::string_view local) {
         auto name=normalize_model(local);
@@ -41,12 +43,19 @@ public:
             return false;
         }
         if(entries_.size()>=64) return false;
-        entries_.emplace(id,name); return true;
+        entries_.emplace(id,name); order_.push_back(id); return true;
     }
     std::string resolve(std::uint64_t id) const {
         auto it=entries_.find(id);
         return it==entries_.end()?std::string{}:it->second;
     }
-    void clear() { entries_.clear(); }
+    std::string fallback() const {
+        for(const auto id:order_) {
+            const auto& local=entries_.at(id);
+            if(!local.empty()) return local; // never resurrect an ambiguous entry
+        }
+        return {};
+    }
+    void clear() { entries_.clear(); order_.clear(); }
 };
 }

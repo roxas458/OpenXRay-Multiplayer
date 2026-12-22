@@ -102,6 +102,22 @@ int main() {
     auto native_late=late.native_item(1);
     if(!native_late || native_late->revision!=2 || native_late->condition!=800 || native_late->position!=native.position) return 38;
     if(!late_pose) return 41;
+    // Two normal, well-spaced updates can reach the game in one host frame
+    // (level streaming, a breakpoint or an unfocused host). With no more
+    // updates the final position must still reach host and observer.
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    ++pose.sequence; pose.position[0]+=100;
+    if(!a.publish(pose)) return 43;
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    ++pose.sequence; pose.position[0]+=100;
+    if(!a.publish(pose)) return 44;
+    bool latest_host=false, latest_observer=false;
+    if(!until([&]{return latest_host && latest_observer;},[&](int side,const Message& m){
+        if(m.kind==Kind::pose && m.id==renewed && m.pose.sequence==pose.sequence && m.pose.position==pose.position) {
+            if(side==0) latest_host=true;
+            if(side==2) latest_observer=true;
+        }
+    })) { std::cerr<<"Final pose lost after host frame gap: host="<<latest_host<<" observer="<<latest_observer<<'\n'; return 45; }
     a.close();
     if(!until([&]{auto item=b.item_state(77); return item && item->owner.kind==OwnerKind::ground && item->revision==3;},ignore)) return 42;
     return 0;

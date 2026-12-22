@@ -83,3 +83,15 @@ if(OXRMP_TESTS)
     set_tests_properties(loopback_tests PROPERTIES TIMEOUT 60)
   endif()
 endif()
+
+# Local opt-in check against the actual pinned engine's spatial DB, not a mock.
+# Only available when building through the OpenXRay CMake source overlay.
+if(TARGET xrCDB AND TARGET xrMiscMath)
+  add_executable(oxrmp_native_spatial_test EXCLUDE_FROM_ALL tests/native_actor_spatial.cpp)
+  target_include_directories(oxrmp_native_spatial_test PRIVATE adapters/openxray16
+    "${XRAY_SOURCE_DIR}/src" "${XRAY_SOURCE_DIR}/Externals")
+  target_link_libraries(oxrmp_native_spatial_test PRIVATE xrCDB xrCore xrMiscMath)
+  add_custom_target(oxrmp_check_actor_spatial
+    COMMAND $<TARGET_FILE:oxrmp_native_spatial_test>
+    DEPENDS oxrmp_native_spatial_test VERBATIM)
+endif()

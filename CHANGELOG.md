@@ -2,6 +2,13 @@
 
 Development milestones are recorded here. They are source updates, not promises of playable releases.
 
+## Unreleased — 0.8.0-dev co-op playtest fixes
+
+- Deliver the newest valid pose per sender after a burst. Exercise host and two guests over real local ENet, including stale poses, recovery, departure and rejoin.
+- Fall back to the local actor's default outfit or an installed catalog mesh when the current local skin is missing. No peer can supply a file path.
+- Register the remote model using its current animated bounds, repair uninitialized visual bounds, and preserve the renderer's main/auxiliary pass contract. Added a headless pinned-engine frustum/teardown test. Still a visual proxy, not a second campaign `CActor`.
+- Wire protocol and manual-only build policy are unchanged. See [validation](docs/validation-0.8.0.md) for what still requires two retail installations.
+
 ## 0.8.0-dev — Native Actor & Physics Foundation
 
 - Bind the single-player local pose to the engine's actual g_actor rather than the current camera/control entity.

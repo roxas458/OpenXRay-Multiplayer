@@ -116,7 +116,7 @@ target_link_libraries(xrGame PRIVATE oxrmp_net)
 """
     # xrGame is at engines/openxray16/src/xrGame; four parents reach project root.
     if not (ROOT/"third_party/enet/CMakeLists.txt").exists(): raise SystemExit("Initialize ENet first")
-    required=('runtime_api.hpp','runtime_impl.hpp','oxrmp_native_bridge.hpp','bridge.hpp','visual_proxy.hpp','native_query_body.hpp','world_binding.hpp','native_inventory.hpp')
+    required=('runtime_api.hpp','runtime_impl.hpp','oxrmp_native_bridge.hpp','bridge.hpp','visual_proxy.hpp','actor_spatial.hpp','native_query_body.hpp','world_binding.hpp','native_inventory.hpp')
     missing=[name for name in required if not (ROOT/'adapters/openxray16'/name).is_file()]
     if missing: raise SystemExit('Missing adapter headers: '+', '.join(missing))
     if args.check:

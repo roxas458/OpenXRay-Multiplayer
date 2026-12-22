@@ -126,7 +126,8 @@ void frame(CActor* actor,const char* level) {
         if(!native::session_ready()) { clear_components(); return; }
         // Presentation failure must not stop transport or discard session state.
         try {
-            oxrmp::visual::update(actor->cNameVisual().c_str(), pos, motion, equipment);
+            const auto base_outfit=actor->GetDefaultVisualOutfit();
+            oxrmp::visual::update(actor->cNameVisual().c_str(), base_outfit.c_str(), pos, motion, equipment);
         } catch(...) {
             if(now-last_visual_error>=std::chrono::seconds(2)) {
                 diagnostic("OXRMP: visual update exception; transport retained");

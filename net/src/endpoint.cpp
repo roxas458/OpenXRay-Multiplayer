@@ -47,7 +47,7 @@ bool local_ipv4(const char* address) {
         || (parts[0]==172 && parts[1]>=16 && parts[1]<=31);
 }
 struct Endpoint::Impl {
-    struct Member { std::uint64_t id=0; bool ready=false; Clock::time_point since=Clock::now(); std::uint32_t sequence=0; Clock::time_point last{}; std::uint32_t action_sequence=0; Clock::time_point action_window{}; unsigned action_count=0; Pose pose{}; std::uint32_t interaction_sequence=0; Clock::time_point last_interaction{}; std::uint32_t transfer_sequence=0; Clock::time_point last_transfer{}; };
+    struct Member { std::uint64_t id=0; bool ready=false; Clock::time_point since=Clock::now(); std::uint32_t sequence=0; Clock::time_point last{}, last_pose_relay{}; bool pose_pending=false; std::uint32_t action_sequence=0; Clock::time_point action_window{}; unsigned action_count=0; Pose pose{}; std::uint32_t interaction_sequence=0; Clock::time_point last_interaction{}; std::uint32_t transfer_sequence=0; Clock::time_point last_transfer{}; };
     ENetHost* host=nullptr;
     ENetPeer* remote=nullptr;
     bool acquired=false, server=false, sent_ready=false;
@@ -336,9 +336,13 @@ std::vector<Message> Endpoint::poll() {
                 }
             } else if(m->kind==Kind::pose && m->id==member.id && member.ready) {
                 auto now=Clock::now();
-                if(m->pose.sequence<=member.sequence || now-member.last<std::chrono::milliseconds(40)) continue;
+                if(m->pose.sequence<=member.sequence) continue;
+                // Arrival time is not the sender's frame clock. A slow host
+                // can receive several valid, well-spaced updates in one poll.
+                // Retain the newest position, including for game interactions
+                // later in this batch; limit *relay* rate, not state acceptance.
                 member.sequence=m->pose.sequence; member.last=now; member.pose=m->pose;
-                p_->broadcast(*m,e.peer); out.push_back(*m);
+                member.pose_pending=true;
             } else if(m->kind==Kind::action && m->id==member.id && member.ready) {
                 if(m->action.sequence<=member.action_sequence) continue;
                 const auto now=Clock::now();
@@ -377,6 +381,16 @@ std::vector<Message> Endpoint::poll() {
         }
     }
     if(p_->server) {
+        const auto now=Clock::now();
+        for(auto& entry:p_->members) {
+            auto& member=entry.second;
+            if(!member.pose_pending) continue;
+            if(now-member.last>std::chrono::seconds(2)) { member.pose_pending=false; continue; }
+            if(now-member.last_pose_relay<std::chrono::milliseconds(40)) continue;
+            Message newest{Kind::pose,member.id}; newest.pose=member.pose;
+            p_->broadcast(newest,entry.first); out.push_back(newest);
+            member.last_pose_relay=now; member.pose_pending=false;
+        }
         std::vector<ENetPeer*> expired;
         for(auto& entry:p_->members)
             if(!entry.second.ready && Clock::now()-entry.second.since>std::chrono::seconds(5)) expired.push_back(entry.first);

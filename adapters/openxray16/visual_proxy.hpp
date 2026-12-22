@@ -8,6 +8,8 @@
 #include "native_query_body.hpp"
 #include "xrEngine/IGame_Level.h"
 #include "xrEngine/IRenderable.h"
+#include "xrEngine/vis_common.h"
+#include "actor_spatial.hpp"
 #include "xrEngine/Render.h"
 #include "xrEngine/IGame_Persistent.h"
 #include "xrCDB/ISpatial.h"
@@ -32,7 +34,7 @@ class Proxy final : public SpatialBase, public RenderableBase {
     Direction previous_direction=Direction::forward;
     std::uint32_t played_action=0, active_action=0;
     std::string model_name;
-    std::atomic<unsigned> submissions{0};
+    std::atomic<unsigned> submissions{0}; // main scene only, never shadow passes
     Clock::time_point last_report{};
     static const char* suffix(Direction direction) {
         switch(direction) {
@@ -95,8 +97,9 @@ public:
     IRenderable* dcast_Renderable() override { return this; }
     void renderable_Render(u32 context, IRenderable* root) override {
         if(renderable.visual && !renderable.invisible) {
-            GEnv.Render->add_Visual(context,root?root:this,renderable.visual,renderable.xform);
-            submissions.fetch_add(1,std::memory_order_relaxed);
+            // Secondary (e.g. shadow) passes intentionally pass a null root.
+            GEnv.Render->add_Visual(context,root,renderable.visual,renderable.xform);
+            if(root) submissions.fetch_add(1,std::memory_order_relaxed);
         }
     }
     bool update(const native::RemoteView& view,const Fvector& observer) {
@@ -104,8 +107,6 @@ public:
         const auto& p=view.position;
         renderable.xform.rotateY(view.body_yaw);
         renderable.xform.c.set(p[0],p[1],p[2]);
-        spatial.sphere.P.set(p[0],p[1]+0.9f,p[2]);
-        spatial.sphere.R=2.f;
         const bool fresh_action=view.action.sequence && view.action.sequence>played_action;
         const bool keep_action=view.action.sequence && view.action.sequence==active_action;
         const auto motion=(fresh_action || keep_action)?view.action.motion:view.motion;
@@ -131,10 +132,9 @@ public:
         }
         auto* k=renderable.visual->dcast_PKinematics();
         if(k) k->CalculateBones();
-        if(!initialized || !spatial.node_ptr) spatial_register(); else spatial_move();
-        // An unsuccessful sector lookup must not permanently hide a stationary model.
-        if(spatial.sector_id==IRender_Sector::INVALID_SECTOR_ID)
-            spatial.type |= STYPEFLAG_INVALIDSECTOR;
+        auto& vis=renderable.visual->getVisData();
+        prepare_actor_bounds(vis.box,vis.sphere);
+        sync_actor_spatial(*this,renderable.xform,vis.sphere);
         const auto now=Clock::now();
         if(!initialized || now-last_report>=std::chrono::seconds(2)) {
             const auto rendered=submissions.exchange(0,std::memory_order_relaxed);
@@ -288,7 +288,7 @@ inline void configure_catalog() {
         start=end+1;
     }
 }
-inline void update(const char* model,const Fvector& observer,Motion observer_motion,const Equipment& local_equipment) {
+inline void update(const char* model,const char* default_outfit,const Fvector& observer,Motion observer_motion,const Equipment& local_equipment) {
     using VisualClock=std::chrono::steady_clock;
     static VisualClock::time_point next_report{};
     const auto now=VisualClock::now();
@@ -308,7 +308,15 @@ inline void update(const char* model,const Fvector& observer,Motion observer_mot
         catalog().add(candidate);
     }
     const auto& local_model=last_local_model();
-    if(local_model.empty() && report) Msg("OXRMP: local fallback mesh unavailable; trying trusted catalog");
+    // A changed/missing outfit, or another install with a different skin, is not
+    // a reason to leave a valid peer permanently invisible. Only trust this
+    // install's meshes. GetDefaultVisualOutfit is also the engine's unequip fallback.
+    std::string fallback=local_model;
+    if(fallback.empty()) {
+        const auto base=normalize_model(default_outfit?default_outfit:"");
+        if(!base.empty() && local_mesh_exists(base)) fallback=base;
+        else fallback=catalog().fallback();
+    }
     if(local_equipment[0] && !candidate.empty() && candidate==local_model && local_mesh_exists(candidate) && (outfits().size()<64 || outfits().count(local_equipment[0])))
     {
         auto result=outfits().emplace(local_equipment[0],local_model);
@@ -336,10 +344,10 @@ inline void update(const char* model,const Fvector& observer,Motion observer_mot
         }
         auto* entry=actors().ensure(v.id);
         if(!entry) continue;
-        if(resolved.empty() && local_model.empty() && report)
+        if(resolved.empty() && fallback.empty() && report)
             Msg("OXRMP: no trusted fallback for peer=%llu",static_cast<unsigned long long>(v.id));
         bool updated=false;
-        try { updated=entry->actor->update(v,observer,observer_motion,resolved,local_model.c_str()); }
+        try { updated=entry->actor->update(v,observer,observer_motion,resolved,fallback.c_str()); }
         catch(...) { Msg("OXRMP: remote actor exception id=%llu",static_cast<unsigned long long>(v.id)); }
         if(!updated) {
             Msg("OXRMP: remote actor update failed id=%llu",static_cast<unsigned long long>(v.id));
