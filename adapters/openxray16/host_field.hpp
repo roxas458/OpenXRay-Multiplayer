@@ -29,7 +29,7 @@ inline void publish(const std::vector<host_identity::Local>& locals,const std::v
  auto f=std::make_shared<Frame>();f->russian=russian;f->level=level;f->stamp=Clock::now();f->aliases=host_identity::live_bind(level,locals,catalogue,samples);
  if(markers){
   const auto eye=Device.vCameraPosition;const auto forward=Device.vCameraDirection;
-  for(const auto& m:host_identity::near(level,samples,{eye.x,eye.y,eye.z},{forward.x,forward.y,forward.z})){
+  for(const auto& m:host_identity::nearby_marks(level,samples,{eye.x,eye.y,eye.z},{forward.x,forward.y,forward.z})){
    if(f->marks.size()>=2)break;
    Fvector target;target.set(m.at[0],m.at[1],m.at[2]);
    if(!Level().ObjectSpace.GetBoundingVolume().contains(target))continue;

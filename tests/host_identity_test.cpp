@@ -14,8 +14,8 @@ int main(){
  if(!live_bind(7,locals,std::vector<Record>{a},std::vector<Record>{dup}).empty())return 9; // replacement token not admitted
  dup.life=AgentLife::retired;if(bind(7,locals,std::vector<Record>{dup,a}).size()!=1)return 4;
  a.story=UINT32_MAX;if(!bind(7,std::vector<Local>{{9,campaign_view::story_key(a)}},std::vector<Record>{a}).empty())return 5;
- wrong.position[2]=-500;auto far=a;far.position[2]=4000;auto retired=a;retired.life=AgentLife::retired;auto other=a;other.level=3;
- auto marks=near(7,std::vector<Record>{a,wrong,far,retired,other},{0,1.8f,0},{0,0,1});
+ wrong.position[2]=-500;auto distant=a;distant.position[2]=4000;auto retired=a;retired.life=AgentLife::retired;auto other=a;other.level=3;
+ auto marks=nearby_marks(7,std::vector<Record>{a,wrong,distant,retired,other},{0,1.8f,0},{0,0,1});
  if(marks.size()!=1||marks[0].id!=9||marks[0].at[2]!=5.f||marks[0].text!=a.name)return 6;
  const char cp[]={char(0xcb),char(0xe8),char(0xf1),0};if(dialogue_view::label(cp,true,64)!=a.name||dialogue_view::for_font(a.name,false,true)!=cp)return 7;
  std::puts("host labels: bilingual font, exact-level unique keys, recycled/ambiguous/absent IDs and visible host coordinates passed");return 0;

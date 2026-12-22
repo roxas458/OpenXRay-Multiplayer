@@ -19,7 +19,7 @@ inline bool clicked(u32 tag,CInventoryItem& item,bool single_cell){
     auto f=peer_view::mailbox().read();auto c=single_cell?handoff_item::inspect(item):std::nullopt;
     if(!r.epoch||r.epoch!=f.epoch||!c||!r.expected||!native::handoff_same_item(c->local,r.cookie)||
        c->local!=r.expected->local||c->type!=r.expected->type||c->condition!=r.expected->condition||
-       c->remaining!=r.expected->remaining||c->maximum!=r.expected->maximum||!r.targets[index]||!handoff_item::near(r.targets[index])||
+       c->remaining!=r.expected->remaining||c->maximum!=r.expected->maximum||!r.targets[index]||!handoff_item::target_in_range(r.targets[index])||
        !native::handoff_offer(r.targets[index],c->local,c->type,c->condition,c->remaining,c->maximum,r.ru))
        native::talk_local(r.ru?"\xd0\x9f\xd1\x80\xd0\xb5\xd0\xb4\xd0\xbb\xd0\xbe\xd0\xb6\xd0\xb5\xd0\xbd\xd0\xb8\xd0\xb5\x20\xd0\xbd\xd0\xb5\xd0\xb4\xd0\xbe\xd1\x81\xd1\x82\xd1\x83\xd0\xbf\xd0\xbd\xd0\xbe\x2e\x20\xd0\xa0\xd1\x8e\xd0\xba\xd0\xb7\xd0\xb0\xd0\xba\x20\xd0\xbd\xd0\xb5\x20\xd0\xb8\xd0\xb7\xd0\xbc\xd0\xb5\xd0\xbd\xd1\x91\xd0\xbd\x2e":"Offer unavailable. Backpack unchanged.");
     return true;

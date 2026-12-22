@@ -36,7 +36,7 @@ inline const std::string* name(const Bindings& bindings,std::uint16_t local,cons
  auto i=bindings.find(local);return i==bindings.end()||i->second.key!=actual?nullptr:&i->second.name;
 }
 struct Mark {std::uint64_t id;std::array<float,3> at;float distance;std::string text;AgentKind kind;};
-template<class R> std::vector<Mark> near(std::uint64_t level,const std::vector<R>& samples,
+template<class R> std::vector<Mark> nearby_marks(std::uint64_t level,const std::vector<R>& samples,
  const std::array<float,3>& eye,const std::array<float,3>& forward){
  std::vector<Mark> out;
  for(const auto& a:samples){

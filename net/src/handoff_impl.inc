@@ -25,13 +25,13 @@ void handoff_emit(const handoff_wire::Packet& p){
 bool handoff_request(std::uint64_t id,const handoff_wire::Packet& request,Clock::time_point now){
  using S=handoff_wire::Stage;
  if(!server||!sent_ready||!handoff_wire::valid(false,id,request))return false;
- bool near=handoff_range(request.source,request.target,now);
+ bool in_range=handoff_range(request.source,request.target,now);
  if(request.stage==S::propose){
-  if(auto event=handoffs.propose(request,handoff_ms(now),near)){handoff_emit(*event);return true;}
+  if(auto event=handoffs.propose(request,handoff_ms(now),in_range)){handoff_emit(*event);return true;}
   // A refused unsolicited retransmission must never generate traffic to other peers.
   return false;
  }
- if(auto event=handoffs.react(request,id,handoff_ms(now),near)){handoff_emit(*event);return true;}return false;
+ if(auto event=handoffs.react(request,id,handoff_ms(now),in_range)){handoff_emit(*event);return true;}return false;
 }
 void handoff_tick(Clock::time_point now){handoffs.tick(handoff_ms(now),0,[&](const auto& e){handoff_emit(e);});}
 void handoff_left(std::uint64_t id){if(id)handoffs.tick(handoff_ms(Clock::now()),id,[&](const auto& e){handoff_emit(e);});}

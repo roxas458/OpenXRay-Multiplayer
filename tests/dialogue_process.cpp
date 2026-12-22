@@ -26,7 +26,7 @@ int main(int argc,char** argv) try {
         AgentState a;a.id=30;a.level=level;a.section=7;a.story=9;a.health=1000;
         require(ep.observe_agent(a),"host setup");
     }
-    bool near=!first,got_held=false,reconnected=false,hostAnnounced=false,invited=false,invite_ack=false;
+    bool in_range=!first,got_held=false,reconnected=false,hostAnnounced=false,invited=false,invite_ack=false;
     unsigned accepted=0,own=0,nativeCalls=0,stage=0;
     std::uint32_t poseSequence=0;
     std::uint64_t initial=0;
@@ -61,7 +61,7 @@ int main(int argc,char** argv) try {
             if(m.kind==Kind::dialogue_reply) {
                 require(first && m.id==ep.id(),"private result");
                 const auto seq=m.reply.sequence;
-                if(seq==1){require(m.reply.result==DialogueResult::too_far,"too far");near=true;stage=2;}
+                if(seq==1){require(m.reply.result==DialogueResult::too_far,"too far");in_range=true;stage=2;}
                 if(seq==2){require(m.reply.result==DialogueResult::unsupported,"unsupported");stage=4;}
                 if(seq==3){require(m.reply.result==DialogueResult::stale,"old generation");stage=6;}
                 if(seq==4){require(m.reply.result==DialogueResult::accepted,"accepted");stage=8;}
@@ -77,7 +77,7 @@ int main(int argc,char** argv) try {
         auto now=Clock::now();
         if(host) {AgentState sample;sample.id=30;sample.level=level;sample.section=7;sample.story=9;sample.health=1000;ep.observe_agent(sample);}
         if(ep.is_ready() && now-lastPose>=std::chrono::milliseconds(85)){
-            Pose p;p.sequence=++poseSequence;p.position={first?(near?100:1900):0,0,0};p.look={0,0,1000};
+            Pose p;p.sequence=++poseSequence;p.position={first?(in_range?100:1900):0,0,0};p.look={0,0,1000};
             p.equipment[3]=host?42:first?81:0;require(ep.publish(p),"pose");lastPose=Clock::now();
         }
         if(!host && !first && !late && !invited && got_held && !ep.agent_snapshots().empty() && poseSequence>=2){

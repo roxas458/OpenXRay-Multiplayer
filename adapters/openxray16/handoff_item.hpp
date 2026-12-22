@@ -29,7 +29,7 @@ inline std::optional<Candidate> inspect(CInventoryItem& item){
  std::uint32_t bits=0;static_assert(sizeof(bits)==sizeof(condition),"32-bit float required");std::memcpy(&bits,&condition,sizeof bits);
  return Candidate{object.ID(),f.type,bits,eat->GetRemainingUses(),eat->GetMaxUses()};
 }
-inline bool near(std::uint64_t target){
+inline bool target_in_range(std::uint64_t target){
  if(!g_actor||!g_pGameLevel||!g_pGameLevel->name().c_str())return false;
  auto f=peer_view::mailbox().read();if(!peer_view::current(f,g_pGameLevel->name().c_str()))return false;
  const auto a=g_actor->Position();
@@ -43,6 +43,6 @@ inline void update(){
  auto* item=object?smart_cast<CInventoryItem*>(object):nullptr;
  auto now=item?inspect(*item):std::nullopt;
  native::handoff_validate(now&&now->local==r->local&&now->type==r->p.type&&now->condition==r->p.condition&&
-    now->remaining==r->p.remaining&&now->maximum==r->p.maximum&&near(r->p.target));
+    now->remaining==r->p.remaining&&now->maximum==r->p.maximum&&target_in_range(r->p.target));
 }
 }

@@ -17,7 +17,7 @@ int main(){
  auto response=*a;response.stage=Stage::accept;CK(!book.react(response,1,100,true));response.condition--;CK(!book.react(response,7,100,true));response.condition++;
  auto rec=book.react(response,7,100,true);CK(rec&&rec->stage==Stage::recheck&&!book.react(response,7,100,true));
  auto yes=*rec;yes.stage=Stage::verify;CK(!book.react(yes,7,120,true));auto done=book.react(yes,1,120,true);CK(done&&done->stage==Stage::consented&&book.count()==0&&!book.react(yes,1,121,true));
- CK(!book.propose(q,130,true));q.seq++;CK(!book.propose(q,130,false));auto b=book.propose(q,2000,true);CK(b);auto lose=*b;lose.stage=Stage::accept;auto far=book.react(lose,7,2100,false);CK(far&&far->stage==Stage::blocked&&book.count()==0);
+ CK(!book.propose(q,130,true));q.seq++;CK(!book.propose(q,130,false));auto b=book.propose(q,2000,true);CK(b);auto lose=*b;lose.stage=Stage::accept;auto blocked=book.react(lose,7,2100,false);CK(blocked&&blocked->stage==Stage::blocked&&book.count()==0);
  q.seq++;auto c=book.propose(q,4000,true);CK(c);unsigned n=0;book.tick(20000,0,[&](Packet x){if(x.stage==Stage::expired)++n;});CK(n==1&&!book.count());
  q.seq++;auto d=book.propose(q,21000,true);CK(d);book.tick(21001,7,[&](Packet x){if(x.stage==Stage::expired)++n;});CK(n==2&&!book.count());
  q.seq++;auto e=book.propose(q,22000,true);CK(e);auto no=*e;no.stage=Stage::decline;auto stop=book.react(no,7,22200,true);CK(stop&&stop->stage==Stage::declined);
