@@ -11,7 +11,7 @@ OXTasks ox_tasks(){
 u64 ox_new_task(const OXTasks& before,const OXTasks& after){
  u64 one=0;for(const auto& p:after)if(!before.count(p)){if(one)return 0;one=oxrmp::section_id(p.first);}return one;
 }
-bool ox_russian(){const auto lang=StringTable().GetCurrentLanguage();return lang.size()&&(lang=="rus"||lang=="ru");}
+bool ox_russian(){const auto lang=StringTable().GetCurrentLanguage();return lang.size()&&(lang=="rus"||lang=="ru"||lang=="russian"||lang=="Russian");}
 }
 void CUITalkWnd::OXRMP_Close(){
  // A final answer can synchronously hide its own window from a native action.
@@ -66,7 +66,9 @@ bool CUITalkWnd::OXRMP_Commit(bool remote){
  // This is the local, validated, currently offered ID (never an incoming string).
  UITalkDialogWnd->m_ClickedQuestionID=id;m_oxrmpBusy=true;
  try{
-  OXRMP_OriginalAskQuestion(); // native graph executes normal scripts, dialogue and historical tasks
+  if(!OXRMP_OriginalAskQuestion()){
+   m_oxrmpBusy=false;return reject(DialogueResult::stale);
+  } // native graph has now executed its own dialogue and scripts
   const auto task=ox_new_task(before,ox_tasks());
   if(req)native::talk_finish(*req,DialogueResult::accepted,task);
   else native::talk_announce(choice,speakerText,npcText,task);
@@ -89,6 +91,33 @@ void CUITalkWnd::OXRMP_Update(){
  if(offer.options.empty()||!offer.dialogue){OXRMP_Close();return;}
  native::talk_publish(offer);OXRMP_Commit(true);
 }
+void CUITalkWnd::OXRMP_ObserveOriginal(){
+ using namespace oxrmp;
+ // Only a deliberate native answer interpreted by this specific talk window.
+ // Automatic greetings/dummy phrases call SayPhrase directly, never this path.
+ if(m_bNeedToUpdateQuestions||!m_pActor||m_pActor!=Actor()||!m_pActor->g_Alive()||!m_pActor->IsTalking()||
+    !m_pOthersInvOwner||!m_pOurDialogManager||!UITalkDialogWnd||!UITalkDialogWnd->m_ClickedQuestionID.size()||
+    m_pActor->GetTalkPartner()!=m_pOthersInvOwner)return;
+ const shared_str selected=UITalkDialogWnd->m_ClickedQuestionID;
+ shared_str caption;
+ if(TopicMode()){
+  if(!m_pOurDialogManager->HaveAvailableDialog(selected))return;
+  auto dialog=m_pOurDialogManager->GetDialogByID(selected);if(!dialog)return;
+  caption=dialog->DialogCaption();
+ }else{
+  if(!m_pCurrentDialog->IsWeSpeaking(m_pOurDialogManager))return;
+  bool found=false;for(auto* p:m_pCurrentDialog->PhraseList())if(p&&!p->IsDummy()&&p->GetID()==selected){found=true;break;}
+  if(!found)return;
+  caption=m_pCurrentDialog->GetPhraseText(selected);
+ }
+ // Resolve visible text before scripts can close or rebuild the original UI;
+ // the report itself is produced only after native execution returns success.
+ const auto lu=ox_russian();const auto speaker=m_pOthersInvOwner->Name();
+ const auto name=speaker&&*speaker?dialogue_view::label(StringTable().translate(speaker).c_str(),lu,64):std::string{};
+ const auto line=caption.size()?dialogue_view::label(StringTable().translate(caption).c_str(),lu,dialogue_observed_text_max):std::string{};
+ dialogue_feed::after_native(name.empty()?"NPC":name,line,[this]{return OXRMP_OriginalAskQuestion();},
+    [](const std::string& npc,const std::string& phrase){native::talk_observe(npc,phrase);});
+}
 void CUITalkWnd::AskQuestion(){
  using namespace oxrmp;if(m_oxrmpBusy)return;
  if(!native::talk_enabled()){OXRMP_OriginalAskQuestion();return;}
@@ -99,18 +128,19 @@ void CUITalkWnd::AskQuestion(){
   // of a represented option that went stale.
   auto current=native::talk_offer();const auto selected=section_id(UITalkDialogWnd->m_ClickedQuestionID.c_str());
   for(const auto& o:current.options)if(o.phrase==selected){OXRMP_Commit(false);return;}
-  OXRMP_OriginalAskQuestion();OXRMP_Close();return;
+  OXRMP_ObserveOriginal();OXRMP_Close();return;
  }
  // Guests never execute local quest script side effects from a shared answer.
  // Only bind the local native button for an unambiguous story NPC; ambient
  // NPCs without stable identity are still selectable via the host offer hotkey.
- if(OXRMP_Context()&&UITalkDialogWnd->m_ClickedQuestionID.size()){
+ if(m_pOthersInvOwner&&UITalkDialogWnd&&UITalkDialogWnd->m_ClickedQuestionID.size()){
   auto offer=native::talk_offer();auto* npc=smart_cast<CGameObject*>(m_pOthersInvOwner);
   if(npc&&npc->story_id()!=UINT32_MAX){
    std::uint64_t token=0;unsigned matches=0;const auto level=native::campaign_level();
    for(const auto& a:native::agent_snapshots())if(a.level==level&&a.life==AgentLife::alive&&a.story==npc->story_id()&&a.kind==AgentKind::stalker&&a.section==section_id(npc->cNameSect().c_str())){
     ++matches;token=a.id;}
-   if(matches==1){
+   if(matches){
+    if(matches!=1||!OXRMP_Context()){native::talk_local("Shared conversation changed or is out of range.");return;}
     const u64 ctx=TopicMode()?section_id("oxrmp_topic"):section_id(m_pCurrentDialog->GetDialogID().c_str());
     if(token==offer.npc&&level==offer.level&&offer.dialogue==ctx)for(std::size_t i=0;i<offer.options.size();++i)
      if(offer.options[i].phrase==section_id(UITalkDialogWnd->m_ClickedQuestionID.c_str())){native::talk_request(i);return;}
@@ -118,6 +148,5 @@ void CUITalkWnd::AskQuestion(){
    }
   }
  }
- native::talk_local("Local dialogue only. To change the party campaign, use a host offer.");
- OXRMP_OriginalAskQuestion();
+ OXRMP_ObserveOriginal(); // reports spoken text only; cannot confirm a host quest
 }

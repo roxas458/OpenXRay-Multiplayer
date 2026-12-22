@@ -9,7 +9,7 @@
 namespace oxrmp::peer_view {
 using Clock=std::chrono::steady_clock;
 using Point=std::array<float,3>;
-struct Peer { std::uint64_t id{}; Point pos{}; Clock::time_point sampled{}; };
+struct Peer { std::uint64_t id{}; Point pos{}; Clock::time_point sampled{}; std::uint16_t health{}; };
 struct Frame {
     std::array<char,96> level{};
     Point actor{};
@@ -33,7 +33,7 @@ Frame capture(std::uint64_t epoch,std::string_view level,Point actor,const Range
     for(const auto& v:visible) {
         if(f.count==f.peers.size()) break;
         if(!v.id || !finite(v.position) || !std::isfinite(v.pose_age_s) || v.pose_age_s<0. || v.pose_age_s>2.) continue;
-        f.peers[f.count++]={v.id,v.position,now-std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(v.pose_age_s))};
+        f.peers[f.count++]={v.id,v.position,now-std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(v.pose_age_s)),v.health};
     }
     return f;
 }
@@ -46,7 +46,7 @@ public:
 };
 inline Mailbox& mailbox() { static Mailbox box; return box; }
 inline bool nearby(const Point& a,const Peer& p,Clock::time_point now) {
-    if(!finite(a)||!finite(p.pos)||!fresh(p,now,350)) return false;
+    if(!p.health||!finite(a)||!finite(p.pos)||!fresh(p,now,350)) return false;
     double d=0.;for(unsigned i=0;i<3;++i){const double dx=double(a[i])-p.pos[i];d+=dx*dx;}
     return d<=9.; // true 3 m in 3D, not X/Z (floors matter)
 }

@@ -13,7 +13,9 @@ struct Sample {
     std::uint64_t appearance=0;
     Equipment equipment{};
     std::uint16_t health=1000;
+    LoadoutDetail detail{};
     Action action{};
+    double buffer_s=.100;
     double pose_age_s=10.; // local monotonic receive age, not supplied on wire
 };
 class Replicas {

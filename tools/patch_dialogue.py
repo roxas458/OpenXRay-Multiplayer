@@ -9,7 +9,8 @@ def dialogue_edits(engine):
         if data.count(find)!=1:raise SystemExit('Unexpected dialogue source context: '+path+' '+repr(find[:70]))
         files[p]=data.replace(find,repl,1)
     change('ui/UITalkWnd.h','    void AskQuestion();','''    void AskQuestion();
-    void OXRMP_OriginalAskQuestion();
+    bool OXRMP_OriginalAskQuestion();
+    void OXRMP_ObserveOriginal();
     bool OXRMP_Context();
     bool OXRMP_Commit(bool remote);
     void OXRMP_Update();
@@ -19,6 +20,7 @@ def dialogue_edits(engine):
     change('ui/UITalkWnd.cpp','#include "UITalkDialogWnd.h"','''#include "UITalkDialogWnd.h"
 #include "dialogue_transport.hpp"
 #include "dialogue_view.hpp"
+#include "dialogue_feed.hpp"
 #include "runtime_api.hpp"
 #include "bridge.hpp"
 #include "oxrmp/equipment.hpp"
@@ -27,6 +29,11 @@ def dialogue_edits(engine):
 #include <set>''')
     change('ui/UITalkWnd.cpp','void CUITalkWnd::AskQuestion()','''#include "dialogue_native.inc"
 void CUITalkWnd::OXRMP_OriginalAskQuestion()''')
+    change('ui/UITalkWnd.cpp','void CUITalkWnd::OXRMP_OriginalAskQuestion()','bool CUITalkWnd::OXRMP_OriginalAskQuestion()')
+    change('ui/UITalkWnd.cpp','        return; // quick dblclick:(','        return false; // no native selection')
+    change('ui/UITalkWnd.cpp','    SayPhrase(phrase_id);\n    NeedUpdateQuestions();','    SayPhrase(phrase_id);\n    NeedUpdateQuestions();\n    return true; // only after the native player phrase actually ran')
+    # A finalizer can hide its own native talk dialog during SayPhrase.
+    change('ui/UITalkWnd.cpp','    if (m_pCurrentDialog->IsFinished())\n        ToTopicMode();','    if (!m_pCurrentDialog || m_pCurrentDialog->IsFinished())\n        ToTopicMode();')
     change('ui/UITalkWnd.cpp','    UITalkDialogWnd->ClearQuestions();','    m_oxrmpRows.clear();\n    UITalkDialogWnd->ClearQuestions();')
     change('ui/UITalkWnd.cpp','    UITalkDialogWnd->AddQuestion(StringTable().translate(text).c_str(), value.c_str(), number, b_finalizer);','''    const shared_str localized=StringTable().translate(text);
     if(oxrmp::native::talk_enabled() && m_oxrmpRows.size()<64 && value.size())

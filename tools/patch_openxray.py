@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Opt-in local source integration; never rewrite upstream history."""
 from patch_transfer_preview import transfer_preview_edits
+from patch_environment import environment_edits
 from patch_host_identity import host_identity_edits
 from patch_coop_markers import coop_marker_edits
 from patch_dialogue import dialogue_edits
@@ -34,7 +35,7 @@ def main():
         if combined.count(required_hook)!=1: raise SystemExit("Lost ALife hook: "+str(required_hook))
     checkpoint_files[shared]=combined
     marker_files={}
-    for edits in (coop_marker_edits(ENGINE),host_identity_edits(ENGINE),transfer_files):
+    for edits in (coop_marker_edits(ENGINE),host_identity_edits(ENGINE),environment_edits(ENGINE),transfer_files):
         if set(edits).intersection(marker_files):raise SystemExit("Unexpected map/UI source overlap")
         marker_files.update(edits)
     talk_files=dialogue_edits(ENGINE)
@@ -156,10 +157,11 @@ target_link_libraries(xrGame PRIVATE oxrmp_net)
     # xrGame is at engines/openxray16/src/xrGame; four parents reach project root.
     if not (ROOT/"third_party/enet/CMakeLists.txt").exists(): raise SystemExit("Initialize ENet first")
     required=('runtime_api.hpp','runtime_impl.hpp','oxrmp_native_bridge.hpp','bridge.hpp','visual_proxy.hpp','actor_spatial.hpp','native_query_body.hpp','world_binding.hpp','native_inventory.hpp','campaign_native.hpp','campaign_capture.hpp','campaign_view.hpp','player_collision.hpp','collision_math.hpp','held_visual.hpp','held_attachment.hpp','held_asset.hpp','dialogue_native.inc','dialogue_runtime.hpp','dialogue_transport.hpp','dialogue_transport.inc','dialogue_hud.hpp','dialogue_view.hpp')
-    required+=('host_identity.hpp','host_field.hpp','remote_gaze.hpp')
+    required+=('host_identity.hpp','host_field.hpp','remote_gaze.hpp','loadout_projection.hpp','gadget_visual.hpp')
     required+=('coop_map_draw.hpp','coop_peer_view.hpp','coop_transfer_preview.hpp')
     required+=('journal_capture.hpp','journal_runtime.hpp','journal_view_native.hpp','journal_view.hpp')
     required+=('checkpoint_file.hpp','checkpoint_hooks.hpp','checkpoint_options.hpp','checkpoint_runtime.inc','checkpoint_transport.hpp','checkpoint_transport.inc','handoff_save_chunks.hpp')
+    required+=('peer_nickname.hpp','peer_aim.hpp','peer_label_native.hpp','peer_name_edit.hpp','peer_identity_native.hpp','peer_identity_transport.hpp','peer_identity_transport.inc')
     required+=('coop_menu.hpp','menu_entry.hpp','menu_text.hpp','menu_session.hpp','menu_session.inc')
     missing=[name for name in required if not (ROOT/'adapters/openxray16'/name).is_file()]
     if missing: raise SystemExit('Missing adapter headers: '+', '.join(missing))

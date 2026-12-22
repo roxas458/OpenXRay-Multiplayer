@@ -32,7 +32,7 @@ bool send_bytes(ENetPeer* peer,const Bytes& b,unsigned channel=0) {
 }
 bool send(ENetPeer* peer,const Message& m) { return send_bytes(peer,encode(m),wire_channel(m.kind)); }
 bool legacy_header(const ENetPacket& p,Kind kind) {
-    return p.dataLength>=4 && p.data[0]=='O' && p.data[1]=='X' && (p.data[2]>=11 && p.data[2]<=13) &&
+    return p.dataLength>=4 && p.data[0]=='O' && p.data[1]=='X' && (p.data[2]>=11 && p.data[2]<wire_version) &&
            p.data[3]==static_cast<unsigned>(kind);
 }
 // Old peers can exchange only a handshake refusal, never session state.
@@ -74,6 +74,8 @@ struct Endpoint::Impl {
     #include "journal_sender.inc"
     struct Member {
         JournalStream journal;
+        std::uint32_t sky_revision=0;std::optional<PartyIdentity> desired_identity;Clock::time_point next_identity{};
+        std::uint32_t last_report_sequence=0; unsigned report_count=0; Clock::time_point report_window{};
         std::uint32_t dialogue_sequence=0;
         Clock::time_point last_dialogue{},last_invite{};
         std::uint32_t invite_sequence=0;Clock::time_point sync_window{};unsigned sync_count=0;
@@ -89,6 +91,15 @@ struct Endpoint::Impl {
     std::uint32_t local_sequence=0, local_action=0;
     Clock::time_point last_publish{}, last_interaction{};
     Pose local_pose{};
+    std::map<std::uint64_t,PartyIdentity> roster;
+    std::optional<PartyIdentity> last_identity;
+    std::optional<EnvironmentState> sky;Clock::time_point sky_at{};
+    Clock::time_point next_identity{};
+    void snapshot_identity(std::uint64_t who,const PartyIdentity& identity) {
+        auto i=roster.find(who);if(i!=roster.end()&&i->second==identity)return;
+        roster[who]=identity;Message msg{Kind::identity,who};msg.identity=identity;
+        for(auto& row:members)if(row.second.ready)send(row.first,msg);
+    }
     std::uint32_t local_interaction=0;
     CampaignState campaign{};
     JournalStore journal_host{};
@@ -165,6 +176,7 @@ struct Endpoint::Impl {
 
     WorldRuntime world;
     #include "journal_flush.inc"
+#include "dialogue_observation_impl.inc"
     void queue_campaign(Member& m) const {
         for(const auto& e:campaign.agents()){m.agents.note(e.first);if(e.second.life==AgentLife::alive)m.movement.note(e.first);}
         for(const auto& e:campaign.quests()) m.quests.note(e.first);
@@ -310,12 +322,42 @@ JournalPtr Endpoint::journal()const {
     if(!is_ready())return {};
     return p_->server?p_->journal_host.book():p_->journal_guest.book();
 }
+std::map<std::uint64_t,PartyIdentity> Endpoint::identities()const{return is_ready()?p_->roster:std::map<std::uint64_t,PartyIdentity>{};}
+bool Endpoint::set_identity(const PartyIdentity& value){
+ if(!is_ready()||!valid_party_identity(value))return false;
+ if(p_->last_identity&&*p_->last_identity==value)return true;
+ const auto now=Clock::now();if(now<p_->next_identity)return false;
+ if(p_->server)p_->snapshot_identity(id(),value);
+ else {Message msg{Kind::identity_request,id()};msg.identity=value;if(!send(p_->remote,msg))return false;}
+ p_->last_identity=value;p_->next_identity=now+std::chrono::seconds(1);return true;
+}
+std::optional<EnvironmentState> Endpoint::environment()const {
+ if(!is_ready()||!p_->sky||Clock::now()-p_->sky_at>std::chrono::milliseconds(environment_ttl))return {};
+ return p_->sky;
+}
+bool Endpoint::observe_environment(const EnvironmentState& v){
+ if(!is_ready()||!p_->server||v.level!=p_->level()||!valid_environment(v))return false;
+ const auto now=Clock::now();
+ if(p_->sky && (v.revision<=p_->sky->revision||now-p_->sky_at<std::chrono::milliseconds(200)))return false;
+ // One replaceable unsent observation per peer. Never append a backlog of
+ // weather clocks behind a stalled connection's reliable control queue.
+ p_->sky=v;p_->sky_at=now;
+ return true;
+}
+LinkStats Endpoint::link_stats()const{
+ LinkStats s;if(!is_ready())return s;
+ auto scan=[&](ENetPeer* peer){if(!peer||peer->state!=ENET_PEER_STATE_CONNECTED||!peer->lastReceiveTime)return;
+  s.available=true;s.rtt_ms=(std::max)(s.rtt_ms,peer->roundTripTime);s.jitter_ms=(std::max)(s.jitter_ms,peer->roundTripTimeVariance);};
+ if(p_->server){for(const auto& row:p_->members)if(row.second.ready)scan(row.first);}else scan(p_->remote);
+ return s;
+}
 bool Endpoint::active() const { return p_->host!=nullptr; }
+#include "dialogue_observation_endpoint.inc"
 bool Endpoint::is_ready() const { return active() && p_->self && p_->sent_ready; }
 std::uint64_t Endpoint::id() const { return p_->self; }
 bool Endpoint::ready() {
     if(!active() || !p_->self || p_->sent_ready) return false;
-    if(p_->server) { p_->sent_ready=true; p_->broadcast({Kind::ready,p_->self}); return true; }
+    if(p_->server) { p_->sent_ready=true; p_->roster.emplace(id(),PartyIdentity{});p_->broadcast({Kind::ready,p_->self}); return true; }
     p_->sent_ready=send(p_->remote,{Kind::ready,p_->self});
     return p_->sent_ready;
 }
@@ -526,7 +568,7 @@ std::vector<Message> Endpoint::poll() {
             auto member=it->second; auto id=member.id;
             if(p_->pending && p_->pending->peer==id)p_->pending.reset();
             if(p_->invitation && p_->invitation->peer==id)p_->invitation.reset();
-            p_->handoff_left(id);p_->session->leave(id); p_->members.erase(it);
+            p_->roster.erase(id);p_->handoff_left(id);p_->session->leave(id); p_->members.erase(it);
             p_->release_items(member);
             Message m{Kind::left,id}; p_->broadcast(m); out.push_back(m);
         } else if(it!=p_->members.end()) p_->members.erase(it);
@@ -548,7 +590,7 @@ std::vector<Message> Endpoint::poll() {
                 auto member=it->second; auto id=member.id; p_->members.erase(it);
                 if(p_->pending && p_->pending->peer==id)p_->pending.reset();
                 if(p_->invitation && p_->invitation->peer==id)p_->invitation.reset();
-                if(id) { p_->handoff_left(id);p_->release_items(member); p_->session->leave(id); Message m{Kind::left,id}; p_->broadcast(m); out.push_back(m); }
+                if(id) { p_->roster.erase(id);p_->handoff_left(id);p_->release_items(member); p_->session->leave(id); Message m{Kind::left,id}; p_->broadcast(m); out.push_back(m); }
             }
         } else if(e.type==ENET_EVENT_TYPE_RECEIVE) {
             std::unique_ptr<ENetPacket,decltype(&enet_packet_destroy)> packet(e.packet,&enet_packet_destroy);
@@ -569,7 +611,21 @@ std::vector<Message> Endpoint::poll() {
                 if(!m || m->kind==Kind::hello || m->kind==Kind::dialogue_invite || m->kind==Kind::dialogue_request || m->kind==Kind::interact || m->kind==Kind::item_transfer || (m->kind==Kind::welcome && p_->self)
                     || (!p_->self && m->kind!=Kind::welcome && m->kind!=Kind::reject)) { close(); return out; }
                 if(m->kind==Kind::welcome) p_->self=m->id;
-                if(m->kind==Kind::left) p_->last_event.erase(m->id);
+                if(m->kind==Kind::left) { p_->last_event.erase(m->id);p_->seen_reports.erase(m->id);p_->roster.erase(m->id); }
+                if(m->kind==Kind::ready && p_->roster.size()<8)p_->roster.try_emplace(m->id);
+                if(m->kind==Kind::environment){
+                    if(p_->sent_ready&&m->environment.level==p_->level()&&(!p_->sky||m->environment.revision>p_->sky->revision)){
+                        p_->sky=m->environment;p_->sky_at=Clock::now();
+                    }
+                    continue;
+                }
+                if(m->kind==Kind::identity_request){close();return out;}
+                if(m->kind==Kind::identity){
+                    auto i=p_->roster.find(m->id);
+                    if(p_->sent_ready&&i!=p_->roster.end())i->second=m->identity;
+                    continue;
+                }
+                if(m->kind==Kind::dialogue_observation&&!p_->receive_report(*m))continue;
                 if(m->kind==Kind::dialogue_offer) {
                     if(!p_->sent_ready || m->offer.level!=p_->level() || m->offer.generation<=p_->offer.generation)continue;
                     p_->offer=m->offer;
@@ -643,6 +699,8 @@ std::vector<Message> Endpoint::poll() {
                 Message joined{Kind::joined,member.id}; p_->broadcast(joined,e.peer); out.push_back(joined);
             } else if(m->kind==Kind::ready && m->id==member.id && !member.ready) {
                 member.ready=true; p_->queue_campaign(member); p_->broadcast(*m); out.push_back(*m);
+                p_->roster.try_emplace(member.id);
+                for(const auto& row:p_->roster){Message state{Kind::identity,row.first};state.identity=row.second;send(e.peer,state);}
                 if(p_->offer.npc) { Message current{Kind::dialogue_offer,1};current.offer=p_->offer;send(e.peer,current); }
                 const auto now=Clock::now();
                 if(p_->sent_ready && p_->local_sequence && now-p_->last_publish<=std::chrono::seconds(2)) {
@@ -665,12 +723,16 @@ std::vector<Message> Endpoint::poll() {
                 for(const auto& item:p_->native_items.snapshots()) {
                     Message state{Kind::native_item,1}; state.native=item; send(e.peer,state);
                 }
+            } else if(m->kind==Kind::identity_request&&member.ready&&m->id==member.id) {
+                member.desired_identity=m->identity; // keep the newest; bounded to one pending change per slot
             } else if(m->kind==Kind::sync_reply && m->id==member.id && member.ready) {
                 if(!p_->sent_ready || m->sync.level!=p_->level())continue;
                 auto now=Clock::now();if(now-member.sync_window>=std::chrono::seconds(1)){member.sync_window=now;member.sync_count=0;}
                 if(member.sync_count<16){++member.sync_count;out.push_back(*m);}
             } else if(m->kind==Kind::handoff_request && m->id==member.id && member.ready) {
                 p_->handoff_request(member.id,m->handoff,Clock::now());
+            } else if(m->kind==Kind::dialogue_observation && m->id==member.id && member.ready) {
+                if(p_->admit_report(member,*m,Clock::now())){p_->broadcast(*m,e.peer);out.push_back(*m);}
             } else if(m->kind==Kind::dialogue_invite && m->id==member.id && member.ready) {
                 const auto& v=m->invite;const auto now=Clock::now();
                 auto status=DialogueResult::duplicate;
@@ -766,6 +828,13 @@ std::vector<Message> Endpoint::poll() {
         }
         for(auto& entry:p_->members) {
             auto& member=entry.second;
+            if(member.ready&&p_->sky&&p_->sky->revision!=member.sky_revision&&
+               now-p_->sky_at<=std::chrono::milliseconds(environment_ttl)&&entry.first->reliableDataInTransit<12288&&
+               enet_list_size(&entry.first->outgoingCommands)<32) {
+                Message m{Kind::environment,1};m.environment=*p_->sky;if(send(entry.first,m))member.sky_revision=m.environment.revision;
+            }
+            if(member.desired_identity&&now>=member.next_identity){p_->snapshot_identity(member.id,*member.desired_identity);
+                member.desired_identity.reset();member.next_identity=now+std::chrono::seconds(1);}
             p_->flush_movement(entry.first,member,now);
             p_->flush_campaign(entry.first,member,now);
             p_->flush_journal(entry.first,member,now);

@@ -29,9 +29,17 @@ class MotionStream {
     std::deque<Frame> frames_;
     std::uint32_t seq_=0,stamp_=0;
     double arrival_=0,offset_=0;
+    double delay_=.100,goal_=.100,cadence_=.050,jitter_=0.;
 public:
-    void clear(){frames_.clear();seq_=stamp_=0;arrival_=offset_=0;}
+    void clear(){frames_.clear();seq_=stamp_=0;arrival_=offset_=0;delay_=goal_=.100;cadence_=.050;jitter_=0;}
     double age(double now)const{return now-arrival_;}
+    // Buffer capture spacing plus observed *variation*, not total RTT; a stable
+    // 200ms round trip does not need another 200ms of artificial delay.
+    // Slew both ways so rendering time cannot run backwards after a late burst.
+    double render_delay(double now)const {
+        const double age=std::clamp(now-arrival_,0.,.5);
+        return delay_+std::clamp(goal_-delay_,-.060*age,.30*age);
+    }
     bool push(const MotionPoint& p,std::uint32_t seq,std::uint32_t ms,double now) {
         if(!seq || !std::isfinite(now) || (!frames_.empty()&&(seq<=seq_ || now<arrival_)))return false;
         const auto dt=std::uint32_t(ms-stamp_); // wrap defined by unsigned arithmetic
@@ -41,10 +49,20 @@ public:
         double d2=0;if(!frames_.empty())for(unsigned i=0;i<3;++i){const auto d=p.p[i]-frames_.back().pt.p[i];d2+=d*d;}
         if(stale || d2>625. || dt>1000 || std::abs(now-time-offset_)>.75) {
             frames_.clear();time=now;offset_=0;
+            cadence_=.050;jitter_=0;delay_=goal_=.100;
         } else {
             // Track the fast path (least transit delay); a late sample does not
             // shift the whole render clock. Slew slowly to allow oscillator drift.
             offset_+=std::clamp(now-time-offset_,-.015,(now-arrival_)*.001);
+            delay_=render_delay(now);
+            const auto gap=seq-seq_;
+            if(gap&&dt){
+                const double elapsed=double(dt)*.001;
+                cadence_+=.12*(std::clamp(elapsed/gap,.025,.10)-cadence_);
+                jitter_+=.12*(std::clamp(std::abs(now-arrival_-elapsed),0.,.20)-jitter_);
+                // Warm up on four actual frames before leaving the conservative starting buffer.
+                if(frames_.size()>=3)goal_=std::clamp(.009+cadence_+2.7*jitter_,.055,.165);
+            }
         }
         if(!frames_.empty() && time<=frames_.back().time)frames_.pop_back();
         if(frames_.size()==16)frames_.pop_front();

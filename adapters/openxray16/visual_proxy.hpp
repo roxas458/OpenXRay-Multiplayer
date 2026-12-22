@@ -25,6 +25,7 @@
 #include <atomic>
 #include <chrono>
 #include "held_visual.hpp"
+#include "gadget_visual.hpp"
 #include "remote_gaze.hpp"
 #include "player_collision.hpp"
 
@@ -33,7 +34,8 @@ class Proxy final : public SpatialBase, public RenderableBase {
     using Clock=std::chrono::steady_clock;
     bool initialized=false, legs_ready=false;
     gaze::Rig gaze_;
-    held::Visual held_; unsigned previous_slot_=0;
+    held::Visual held_;unsigned previous_slot_=0;
+    loadout::GadgetVisual detector_{loadout::Gadget::detector},torch_{loadout::Gadget::torch};
     Clock::time_point retry_cycles_at{};
     Motion previous_motion=Motion::idle;
     Direction previous_direction=Direction::forward;
@@ -105,11 +107,11 @@ public:
         if(renderable.visual && !renderable.invisible) {
             // Secondary (e.g. shadow) passes intentionally pass a null root.
             GEnv.Render->add_Visual(context,root,renderable.visual,renderable.xform);
-            held_.submit(context,root);
+            held_.submit(context,root);detector_.submit(context,root);torch_.submit(context,root);
             if(root) submissions.fetch_add(1,std::memory_order_relaxed);
         }
     }
-    bool update(const native::RemoteView& view,const Fvector& observer) {
+    bool update(const native::RemoteView& view,const Fvector& observer,bool light_budget) {
         if(!renderable.visual) return false;
         const auto& p=view.position;
         renderable.xform.rotateY(view.body_yaw);
@@ -119,7 +121,7 @@ public:
         const auto motion=(fresh_action || keep_action)?view.action.motion:view.motion;
         auto* k=renderable.visual->dcast_PKinematics();
         unsigned held_slot=0;
-        try { held_slot=held_.select(view.health?view.equipment[static_cast<unsigned>(EquipmentSlot::held)]:0,k); }
+        try { held_slot=held_.select(view.health&&view.pose_age_s<=.75?view.equipment[static_cast<unsigned>(EquipmentSlot::held)]:0,k,view.detail.addons_known,view.detail.addons); }
         catch(...) { held_.hide(); }
         if(auto* anim=renderable.visual->dcast_PKinematicsAnimated()) {
             const auto animation_now=Clock::now();
@@ -150,6 +152,11 @@ public:
             k->CalculateBones();
         }
         try { held_.position(k,renderable.xform); } catch(...) {held_.hide();}
+        const bool present=view.health && view.pose_age_s<=.75;
+        try {detector_.update(present && view.detail.detector_active?view.detail.detector:0,k,renderable.xform,view.look,false,false);}
+        catch(...) {detector_.clear();}
+        try {torch_.update(present?view.detail.torch:0,k,renderable.xform,view.look,present && view.detail.torch_on,light_budget);}
+        catch(...) {torch_.clear();}
         auto& vis=renderable.visual->getVisData();
         prepare_actor_bounds(vis.box,vis.sphere);
         sync_actor_spatial(*this,renderable.xform,vis.sphere);
@@ -211,7 +218,7 @@ public:
     const ActorBounds& bounds() const { return bounds_; }
     const Equipment& equipment() const { return equipment_; }
     bool update(const native::RemoteView& view,const Fvector& observer,Motion observer_motion,
-                const std::string& known_model,const char* fallback) {
+                const std::string& reported,const std::string& section_model,const std::string& base,const std::string& fallback,bool light_budget) {
         if(view.id!=id_) return false;
         bounds_=bounds_for(view.position,view.motion);
         if(!bounds_.valid()) return false;
@@ -234,22 +241,25 @@ public:
                 static_cast<unsigned long long>(id_),static_cast<unsigned long long>(equipment_[0]),
                 static_cast<unsigned long long>(equipment_[1]),static_cast<unsigned long long>(equipment_[2]));
         }
-        const std::string desired=!known_model.empty()?known_model:(visual_?visual_->model():normalize_model(fallback));
-        if(desired.empty()) return true; // keep registry entry until a trusted model becomes available
+        const auto desired=loadout::body_model(view.detail.outfit,reported,section_model,base,visual_?visual_->model():std::string{},fallback);
+        // Do not continue drawing the obsolete outfit if an authoritative replacement is missing/corrupt.
+        if(desired.empty()){if(view.detail.outfit!=OutfitState::unknown) visual_.reset();return true;} // keep registry entry until a trusted model becomes available
         bool updated=false;
         if((!visual_ || visual_->model()!=desired) && (failed_model_!=desired || Clock::now()>=retry_model_at_)) {
             auto replacement=std::make_unique<Proxy>(desired.c_str());
             if(visual_) replacement->inherit_action(*visual_);
-            if(replacement->loaded() && replacement->update(view,observer)) {
+            if(replacement->loaded() && replacement->update(view,observer,light_budget)) {
                 visual_=std::move(replacement); updated=true; failed_model_.clear();
                 Msg("OXRMP: actor visual ready id=%llu model=%s",static_cast<unsigned long long>(id_),desired.c_str());
             } else {
+                if(view.detail.outfit!=OutfitState::unknown)visual_.reset();
                 failed_model_=desired; retry_model_at_=Clock::now()+std::chrono::seconds(2);
                 Msg("OXRMP: model creation failed; retry delayed id=%llu",static_cast<unsigned long long>(id_));
             }
         }
+        if(visual_ && view.detail.outfit!=OutfitState::unknown && visual_->model()!=desired)visual_.reset();
         if(!visual_) return true; // retain bounded actor entry and retry cooldown
-        if(!updated && !visual_->update(view,observer)) return false;
+        if(!updated && !visual_->update(view,observer,light_budget)) return false;
         const auto now=Clock::now();
         if(g_pGameLevel && now>=next_probe_) {
             next_probe_=now+std::chrono::seconds(2);
@@ -332,12 +342,11 @@ inline void update(const char* model,const char* default_outfit,const Fvector& o
     // A changed/missing outfit, or another install with a different skin, is not
     // a reason to leave a valid peer permanently invisible. Only trust this
     // install's meshes. GetDefaultVisualOutfit is also the engine's unequip fallback.
-    std::string fallback=local_model;
-    if(fallback.empty()) {
-        const auto base=normalize_model(default_outfit?default_outfit:"");
-        if(!base.empty() && local_mesh_exists(base)) fallback=base;
-        else fallback=catalog().fallback();
-    }
+    auto base=normalize_model(default_outfit?default_outfit:"");
+    if(!base.empty()&&!local_mesh_exists(base))base.clear();
+    if(base.empty() && local_equipment[0]==0) base=candidate;
+    if(!base.empty()&&local_mesh_exists(base))catalog().add(base);else base.clear();
+    const auto fallback=!base.empty()?base:(!local_model.empty()?local_model:catalog().fallback());
     if(local_equipment[0] && !candidate.empty() && candidate==local_model && local_mesh_exists(candidate) && (outfits().size()<64 || outfits().count(local_equipment[0])))
     {
         auto result=outfits().emplace(local_equipment[0],local_model);
@@ -347,7 +356,9 @@ inline void update(const char* model,const char* default_outfit,const Fvector& o
     const auto received_views=views.size();
     views.erase(std::remove_if(views.begin(),views.end(),[](const native::RemoteView& v){
         Fvector pos; pos.set(v.position[0],v.position[1],v.position[2]);
-        return !std::isfinite(v.body_yaw) || !g_pGameLevel->ObjectSpace.GetBoundingVolume().contains(pos);
+        // This is a living, animated proxy, not a networked corpse. Retire its
+        // spatial/query body, props and lights; a later live sample recreates it.
+        return !v.health || !std::isfinite(v.body_yaw) || !g_pGameLevel->ObjectSpace.GetBoundingVolume().contains(pos);
     }),views.end());
     auto& items=actors().entries();
     if(report) Msg("OXRMP: visual candidates received=%u in_bounds=%u registered=%u",unsigned(received_views),unsigned(views.size()),unsigned(items.size()));
@@ -356,20 +367,35 @@ inline void update(const char* model,const char* default_outfit,const Fvector& o
     },[](std::uint64_t id,std::uint64_t token){
         Msg("OXRMP: remote actor removed peer=%llu token=%llu",static_cast<unsigned long long>(id),static_cast<unsigned long long>(token));
     });
+    // Nearest three lit fixtures within 32 m; inactive/far peers own no active lights.
+    std::vector<std::pair<float,std::uint64_t>> lamps;
+    for(const auto& v:views) if(v.health && v.detail.torch && v.detail.torch_on && v.pose_age_s<=.75){
+        const auto& p=v.position;const float sq=observer.distance_to_sqr(Fvector().set(p[0],p[1],p[2]));
+        if(sq<=32.f*32.f)lamps.emplace_back(sq,v.id);
+    }
+    std::sort(lamps.begin(),lamps.end());if(lamps.size()>3)lamps.resize(3);
     std::vector<native::RemoteView> solid;
     for(const auto& v:views) {
         auto resolved=catalog().resolve(v.appearance);
         if(!resolved.empty() && !local_mesh_exists(resolved)) resolved.clear();
-        if(resolved.empty() && v.equipment[0]) {
-            auto outfit=outfits().find(v.equipment[0]);
-            if(outfit!=outfits().end() && !outfit->second.empty() && local_mesh_exists(outfit->second)) resolved=outfit->second;
+        std::string item_model;
+        if(v.equipment[0]){
+            const auto& cat=held::catalog();auto sec=cat.sections.find(v.equipment[0]);
+            if(cat.settings && sec!=cat.sections.end() && !sec->second.empty() && cat.settings->line_exist(sec->second.c_str(),"actor_visual")){
+                const auto* src=cat.settings->r_string(sec->second.c_str(),"actor_visual");
+                item_model=normalize_model(src?src:"");if(!item_model.empty()&&!local_mesh_exists(item_model))item_model.clear();
+            }
+            if(item_model.empty()){
+                auto observed=outfits().find(v.equipment[0]);if(observed!=outfits().end()&&!observed->second.empty()&&local_mesh_exists(observed->second))item_model=observed->second;
+            }
         }
+        const bool budget=std::any_of(lamps.begin(),lamps.end(),[&](const auto& l){return l.second==v.id;});
         auto* entry=actors().ensure(v.id);
         if(!entry) continue;
         if(resolved.empty() && fallback.empty() && report)
             Msg("OXRMP: no trusted fallback for peer=%llu",static_cast<unsigned long long>(v.id));
         bool updated=false;
-        try { updated=entry->actor->update(v,observer,observer_motion,resolved,fallback.c_str()); }
+        try { updated=entry->actor->update(v,observer,observer_motion,resolved,item_model,base,fallback,budget); }
         catch(...) { Msg("OXRMP: remote actor exception id=%llu",static_cast<unsigned long long>(v.id)); }
         if(!updated) {
             Msg("OXRMP: remote actor update failed id=%llu",static_cast<unsigned long long>(v.id));

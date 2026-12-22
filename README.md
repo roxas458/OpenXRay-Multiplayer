@@ -10,7 +10,7 @@
 [![Windows x64](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/windows-native.yml/badge.svg)](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/windows-native.yml)
 [![Linux native](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/native-build.yml/badge.svg)](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/native-build.yml)
 
-![Development](https://img.shields.io/badge/version-0.11.0--dev-64748b)
+![Development](https://img.shields.io/badge/version-0.12.0--dev-64748b)
 ![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C)
 ![ENet](https://img.shields.io/badge/network-ENet-64748b)
 [![MIT (OXRMP code)](https://img.shields.io/badge/OXRMP%20code-MIT-2ea44f)](LICENSE)
@@ -20,11 +20,11 @@
 </div>
 
 > [!IMPORTANT]
-> **Experimental CoP 1.6.02 build.** In a two-copy Windows playtest of **0.8**, a player confirmed seeing the other humanoid. The held weapon was missing and players could walk through one another. Those observations are about 0.8, not proof that the new 0.10 behavior works in retail gameplay.
+> **Experimental CoP 1.6.02 build.** A user confirmed that a remote character was visible in a two-copy Windows test. Later playtesting exposed stale clothing and incorrect or absent prop visuals. The new changes need a Windows test with the same v15 build on both machines.
 
-**0.11.0-dev · Host names, movement and shared campaign controls (wire v14).** Start from the native **Cooperative** menu, select Host or Join, and load the same level. The guest sees host-reported NPC nicknames and position tags; a uniquely matched story NPC also shows the same name in the native crosshair and character card. Player proxies turn their heads and torso toward replicated gaze. These changes do not replace either machine’s A-Life or create an extra hit target.
+**0.12.0-dev · Party presentation and player feedback (wire v15).** Equip and remove a suit, toggle an attachment on a pistol, draw a detector or turn on the head torch: the remote presentation now follows the observed item state rather than a pooled mesh's defaults. Players can use a nickname in the Cooperative menu; aiming at a teammate shows the party card. Dialogue, environment presentation and high-latency motion have separate tests. [Two-PC test procedure and exact limits](docs/coop-0.12.md).
 
-Open **Left Alt + J** to read the host’s localized quest journal. The party can coordinate separate checked native saves and the same locally confirmed level exit. Ordinary item offers support consent, not physical transfer. [0.11 controls, limits and two-copy test](docs/coop-0.11.md) · [Menu](docs/cooperative-menu.md) · [Dialogues](docs/native-shared-dialogue-0.10.md). Use matching v14 builds: v13 and older peers cannot join.
+The host NPC name/position display, **Left Alt + J** party quest journal, separate verified saves and route agreement remain available. Neither guest A-Life nor independent inventories become host-authoritative. [Previous party controls](docs/coop-0.11.md) · [Menu](docs/cooperative-menu.md). Use matching v15 builds; v14 and older peers cannot join.
 
 ## Overview
 
@@ -39,9 +39,9 @@ The current development target is Call of Pripyat 1.6.02 using a pinned OpenXRay
 | Session management, versioned protocol and server-issued player IDs | Implemented; automated core tests |
 | ENet local/private LAN transport | Implemented; same-machine tests passed |
 | Connection recovery | Verified in host/two-client transport tests (not a campaign playtest) |
-| Position, body heading, look and locomotion replication | Protocol v14; dedicated motion channels, late join and loss/reorder tested |
+| Position, body heading, look and locomotion replication | Protocol v15; adaptive buffering, dedicated motion channels, late join and loss/reorder tested |
 | Interpolation, stale sample expiry and participant lifecycle | Implemented; regression tests |
-| Remote model display through OpenXRay | 0.8 two-copy visibility user-confirmed; 0.10 held visuals need their own retail test |
+| Remote model display through OpenXRay | Visible in a user two-copy test; updated outfit, held item, detector and torch need retail validation |
 | Idle/movement animation selection | Experimental, model-dependent |
 | Native Windows x64 and Linux integration | Windows build for this revision still requires VS2022 validation; [native checks](docs/validation-0.8.0.md) |
 | Host online stalkers, mutants and PDA task/objective HUD | Translated host names, host-position tags and [native quest journal](docs/shared-journal-0.11.md); guest AI remains independent |

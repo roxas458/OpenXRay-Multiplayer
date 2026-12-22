@@ -1,6 +1,8 @@
 #include "bridge.hpp"
 #include "checkpoint_transport.hpp"
+#include "peer_identity_transport.hpp"
 #include "dialogue_transport.hpp"
+#include "peer_identity_transport.hpp"
 #include "handoff_transport.hpp"
 #include "oxrmp/handoff_receipts.hpp"
 #include "oxrmp/endpoint.hpp"
@@ -27,6 +29,11 @@ std::optional<TalkRequest> talk_requested;
 std::optional<TalkInvite> talk_invited;
 Clock::time_point invite_received{};
 std::deque<std::string> dialogue_rows;
+std::vector<dialogue_feed::Line> spoken;
+void spoken_line(std::uint64_t speaker,const std::string& npc,const std::string& phrase,bool local){
+    if(spoken.size()>=8)spoken.erase(spoken.begin());
+    spoken.push_back(dialogue_feed::make(peer_name(speaker),npc.empty()?"NPC":npc,phrase,local));
+}
 std::uint32_t talk_sequence=0;
 std::vector<std::pair<std::uint64_t,SyncFrame>> sync_inbox;
 NativeItemRegistry native_registry;
@@ -61,7 +68,7 @@ void handoff_observe(const handoff_wire::Packet&);
 void clear_connection() noexcept {
     handoff_reset();
     sync_inbox.clear();
-    talk_requested.reset();talk_invited.reset();dialogue_rows.clear();talk_sequence=0;
+    talk_requested.reset();talk_invited.reset();dialogue_rows.clear();spoken.clear();talk_sequence=0;
     if(endpoint) ++epoch;
     native_registry=NativeItemRegistry{}; ownership_candidates.clear();
     endpoint.reset(); replicas.clear(); sequence=0; action_sequence=0; interaction_sequence=0; pending.clear(); motion_initialized=false; previous_motion=Motion::idle; last={}; last_send={}; last_log={}; last_report={}; last_blocked={}; rx_poses=0; accepted_poses=0;
@@ -75,7 +82,7 @@ void retry_later(Logger log,Clock::time_point now) {
     log(message);
 }
 }
-void tick(Logger log,const char* level,const float* position,const float* look,float body_x,float body_z,Motion motion,Direction direction,bool moving,const char* model,const Equipment& equipment,float health) noexcept {
+void tick(Logger log,const char* level,const float* position,const float* look,float body_x,float body_z,Motion motion,Direction direction,bool moving,const char* model,const Equipment& equipment,float health,const LoadoutDetail& detail) noexcept {
     try {
         if(!level || !*level) { stop(); return; }
         const bool has_pose=position && look;
@@ -113,7 +120,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             enabled=true;
             char message[256];
-            std::snprintf(message,sizeof message,"OXRMP: 0.11.0-dev mode=%s level=%s protocol=%u",mode,map.c_str(),unsigned(wire_version));
+            std::snprintf(message,sizeof message,"OXRMP: 0.12.0-dev mode=%s level=%s protocol=%u",mode,map.c_str(),unsigned(wire_version));
             log(message);
         }
         if(!enabled) return;
@@ -170,8 +177,10 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             else if(m.kind==Kind::dialogue_event) {
                 const auto& e=m.event;
-                talk_local("P"+std::to_string(e.speaker)+" > "+(e.npc_label.empty()?std::string("NPC"):e.npc_label)+": "+e.label);
+                spoken_line(e.speaker,e.npc_label,e.label,false);
                 if(e.task)talk_local("P"+std::to_string(e.speaker)+" | New shared task in host journal.");
+            } else if(m.kind==Kind::dialogue_observation) {
+                spoken_line(m.id,m.observation.npc_label,m.observation.label,true);
             } else if(m.kind==Kind::dialogue_reply && m.reply.result!=DialogueResult::accepted) {
                 const char* why=m.reply.result==DialogueResult::too_far?"Move closer to the host's NPC.":
                     m.reply.result==DialogueResult::busy?"Another player is choosing.":
@@ -224,9 +233,10 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
         if(!endpoint->active()) { log("OXRMP: session closed"); retry_later(log,now); return; }
         if(now-last_report>=std::chrono::seconds(2)) {
             char buf[256];
-            std::snprintf(buf,sizeof buf,"OXRMP: network heartbeat role=%s id=%llu ready=%d tx_seq=%u rx=%u accepted=%u visible=%u",
+            const auto stats=endpoint->link_stats();
+            std::snprintf(buf,sizeof buf,"OXRMP: network heartbeat role=%s id=%llu ready=%d tx_seq=%u rx=%u accepted=%u visible=%u link_estimate=%d rtt_ms=%u jitter_ms=%u",
                 hosting?"host":"client",static_cast<unsigned long long>(endpoint->id()),int(endpoint->is_ready()),
-                unsigned(sequence),rx_poses,accepted_poses,unsigned(replicas.visible(t).size()));
+                unsigned(sequence),rx_poses,accepted_poses,unsigned(replicas.visible(t).size()),int(stats.available),unsigned(stats.rtt_ms),unsigned(stats.jitter_ms));
             log(buf); last_report=now;
         }
         if(!has_pose) {
@@ -264,7 +274,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
         pose.body_yaw=static_cast<std::int16_t>(std::lround(yaw*18000.0/pi));
         pose.motion=motion; pose.direction=direction; pose.moving=moving?1:0;
         pose.appearance=model?model_id(model):0;
-        pose.equipment=equipment;
+        pose.equipment=equipment;pose.detail=detail;
         if(!std::isfinite(health)) { blocked(log,now,"invalid health"); return; }
         pose.health=static_cast<std::uint16_t>(std::lround((health<0.f?0.f:health>1.f?1.f:health)*1000.f));
         if(!valid_pose(pose)) { blocked(log,now,"protocol pose validation"); return; }
@@ -332,7 +342,7 @@ std::optional<NativeItem> native_item(std::uint64_t token) { return endpoint?end
 std::vector<RemoteView> visible() {
     std::vector<RemoteView> result;
     for(const auto& entry:replicas.visible(time_now()))
-        result.push_back({entry.first,entry.second.position,entry.second.look,entry.second.moving,entry.second.body_yaw,entry.second.motion,entry.second.direction,entry.second.appearance,entry.second.equipment,entry.second.health,entry.second.action,entry.second.pose_age_s});
+        result.push_back({entry.first,entry.second.position,entry.second.look,entry.second.moving,entry.second.body_yaw,entry.second.motion,entry.second.direction,entry.second.appearance,entry.second.equipment,entry.second.health,entry.second.action,entry.second.pose_age_s,entry.second.detail});
     return result;
 }
 std::uint64_t campaign_level() noexcept { return session_ready()?campaign_level_id(profile.adapter):0; }
@@ -351,3 +361,8 @@ void stop() noexcept { menu_session::current_link=menu_session::Link::waiting; c
 #include "checkpoint_transport.inc"
 
 #include "handoff_transport.inc"
+
+#include "peer_identity_transport.inc"
+
+#include "environment_transport.hpp"
+#include "environment_transport.inc"

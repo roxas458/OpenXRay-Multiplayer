@@ -10,6 +10,8 @@ namespace oxrmp::runtime {
 void frame(CActor*,const char*);
 void campaign_destroyed(std::uint16_t id) noexcept;
 void draw_campaign();
+void pick_peer_target(float stock_range);
+bool draw_peer_target(CGameFont*,std::uint32_t color);
 bool host_name(CGameObject* object,CGameFont* font,std::string& display);
 void draw_journal(IUIShader&);
 bool journal_key(int scancode,bool left_alt);

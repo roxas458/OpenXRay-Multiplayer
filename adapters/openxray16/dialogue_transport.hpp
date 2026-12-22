@@ -1,5 +1,7 @@
 #pragma once
 #include "oxrmp/dialogue.hpp"
+#include "oxrmp/dialogue_observation.hpp"
+#include "dialogue_feed.hpp"
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -19,5 +21,7 @@ bool talk_claim(const TalkRequest&);
 void talk_finish(const TalkRequest&,DialogueResult,std::uint64_t task=0);
 void talk_announce(const DialogueChoice&,const std::string&,const std::string&,std::uint64_t);
 std::vector<std::string> talk_notices();
+bool talk_observe(const std::string& npc,const std::string& phrase);
+std::vector<dialogue_feed::Line> talk_spoken();
 void talk_local(std::string notice);
 }

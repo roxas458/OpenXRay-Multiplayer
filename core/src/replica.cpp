@@ -36,8 +36,8 @@ std::optional<Sample> Replicas::sample(std::uint64_t id,double now) const {
     auto it=peers_.find(id);
     if(it==peers_.end() || !std::isfinite(now) || !it->second.has || now<it->second.arrival || now-it->second.arrival>2.0) return std::nullopt;
     const auto& t=it->second;
-    const auto p=t.stream.sample(now,.100);if(!p)return {};
-    Sample s;s.pose_age_s=now-t.arrival;s.body_yaw=float(p->yaw);
+    const auto delay=t.stream.render_delay(now);const auto p=t.stream.sample(now,delay);if(!p)return {};
+    Sample s;s.buffer_s=delay;s.pose_age_s=now-t.arrival;s.body_yaw=float(p->yaw);
     for(unsigned i=0;i<3;++i){s.position[i]=float(p->p[i]);s.look[i]=float(p->look[i]);}
     s.moving=t.to.moving!=0; s.motion=t.to.motion; s.direction=t.to.direction;
     // Freeze the last known position during short packet gaps instead of
@@ -47,7 +47,7 @@ std::optional<Sample> Replicas::sample(std::uint64_t id,double now) const {
         if(s.motion==Motion::crouch_walk) s.motion=Motion::crouch_idle;
         else s.motion=Motion::idle;
     }
-    s.appearance=t.to.appearance; s.equipment=t.to.equipment; s.health=t.to.health;
+    s.detail=t.to.detail;s.appearance=t.to.appearance; s.equipment=t.to.equipment; s.health=t.to.health;
     if(t.action.sequence && now>=t.action_at && now-t.action_at<=0.25) s.action=t.action;
     return s;
 }

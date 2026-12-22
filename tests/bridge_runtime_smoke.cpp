@@ -46,9 +46,15 @@ int main(int argc,char** argv) {
         }
         // Observe removal on both remaining machines before reusing this game process.
         Equipment equipment{}; equipment[held]=host && marked("resume")?0:(rejoining && dropped?replacement:original[self]);
+        const bool bare=host && !equipment[held];LoadoutDetail detail;
+        detail.outfit=bare?OutfitState::unequipped:OutfitState::equipped;
+        equipment[0]=bare?0:section_id("coat");
+        detail.addons_known=!bare;detail.addons=bare?0:std::uint8_t(self%3+1);
+        detail.detector=section_id("detector");detail.detector_active=!bare;
+        detail.torch=section_id("lamp");detail.torch_on=!bare;
         if(!dropped || (marked("host.clear") && marked("guest1.clear")))
             native::tick(log,"smoke",paused?nullptr:p,paused?nullptr:look,0.f,1.f,Motion::idle,
-                         Direction::forward,false,"actors\\test",equipment,1.f);
+                         Direction::forward,false,"actors\\test",equipment,1.f,detail);
         if(!initial_epoch && native::session_ready()) initial_epoch=native::connection_epoch();
         if(!done && initial_epoch && !dropped && initial_epoch!=native::connection_epoch()) return 2;
         auto visible=native::visible();
@@ -58,6 +64,12 @@ int main(int argc,char** argv) {
             if(slot<1 || slot>3 || slot==self || remote[slot] || std::abs(v.position[0]-slot)>0.01f ||
                std::abs(v.position[2]-3.f)>0.01f || (slot==1)!=(v.id==1)) return 3;
             if(!std::isfinite(v.pose_age_s) || v.pose_age_s<0 || v.pose_age_s>2.0) return 9;
+            const bool removed=slot==1&&!v.equipment[held];
+            if(v.detail.outfit!=(removed?OutfitState::unequipped:OutfitState::equipped) ||
+               v.equipment[0]!=(removed?0:section_id("coat")) ||
+               v.detail.addons!=(removed?0:slot%3+1) || v.detail.addons_known==removed ||
+               v.detail.detector!=section_id("detector") || v.detail.detector_active==removed ||
+               v.detail.torch!=section_id("lamp") || v.detail.torch_on==removed)return 10;
             props[slot]=v.equipment[held]; remote[slot]=v.id;
         }
         // Through the same bridge called by xrGame itself: initial publication,

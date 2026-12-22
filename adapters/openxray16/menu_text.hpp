@@ -22,7 +22,7 @@ inline const char* host(bool ru) { static constexpr auto r=russian(u"Созда�
 inline const char* client(bool ru) { static constexpr auto r=russian(u"Подключиться"); return ru?r.data():"Join"; }
 inline const char* solo(bool ru) { static constexpr auto r=russian(u"Одиночная игра"); return ru?r.data():"Single player"; }
 inline const char* back(bool ru) { static constexpr auto r=russian(u"Назад [Esc]"); return ru?r.data():"Back [Esc]"; }
-inline const char* keys(bool ru) { static constexpr auto r=russian(u"Tab: адрес / порт   |   F1: создать   F2: войти   F3: одному"); return ru?r.data():"Tab: edit address / port   |   F1: host   F2: join   F3: solo"; }
+inline const char* keys(bool ru) { static constexpr auto r=russian(u"Tab: адрес / порт / ник   |   F1: создать   F2: войти   F3: одному"); return ru?r.data():"Tab: address / port / name   |   F1: host   F2: join   F3: solo"; }
 inline const char* bad_ip(bool ru) { static constexpr auto r=russian(u"Введи локальный IPv4-адрес или адрес 127.0.0.1."); return ru?r.data():"Enter a private LAN or loopback IPv4 address."; }
 inline const char* bad_port(bool ru) { static constexpr auto r=russian(u"Введи номер порта UDP от 1 до 65535."); return ru?r.data():"Enter a UDP port from 1 to 65535."; }
 inline const char* off(bool ru) { static constexpr auto r=russian(u"Одиночная игра: кооператив выключен."); return ru?r.data():"Single player: co-op is off."; }
@@ -36,4 +36,15 @@ inline const char* rejected(bool ru) { static constexpr auto r=russian(u"Вхо�
 inline const char* failed(bool ru) { static constexpr auto r=russian(u"Ошибка сети. Проверь настройки и выбери режим ещё раз."); return ru?r.data():"Network stopped. Check settings, then select the role again."; }
 inline const char* checkpoints_on(bool ru) { static constexpr auto r=russian(u"Копии при сохранении: вкл."); return ru?r.data():"Save with host: ON"; }
 inline const char* checkpoints_off(bool ru) { static constexpr auto r=russian(u"Копии при сохранении: выкл."); return ru?r.data():"Save with host: OFF"; }
+inline const char* nickname(bool ru) { static constexpr auto r=russian(u"Имя в отряде"); return ru?r.data():"Party nickname"; }
+inline const char* apply_name(bool ru) { static constexpr auto r=russian(u"Сохранить имя"); return ru?r.data():"Save nickname"; }
+inline const char* nick_hint(bool ru) { static constexpr auto r=russian(u"До 24 знаков. Пустое имя: P1, P2..."); return ru?r.data():"Up to 24 characters. Empty uses P1, P2..."; }
+inline const char* nick_bad(bool ru) { static constexpr auto r=russian(u"Нужны буквы, цифры, пробел, дефис или _. Ники P1, P2... заняты."); return ru?r.data():"Use letters, digits, space, - or _. P1, P2... are reserved."; }
+inline const char* nick_saved(bool ru) { static constexpr auto r=russian(u"Имя сохранено. Вернись в игру, чтобы отряд увидел изменение."); return ru?r.data():"Nickname saved. Resume the game to update your party."; }
+inline const char* nick_failed(bool ru) { static constexpr auto r=russian(u"Не удалось сохранить имя в профиле. Проверь доступ к папке."); return ru?r.data():"Could not save your nickname. Check profile folder permissions."; }
+inline const char* latency(bool ru,bool host) {
+    static constexpr auto r=russian(u"Пинг / разброс (мс): ");
+    static constexpr auto h=russian(u"Макс. пинг / разброс (мс): ");
+    return host?(ru?h.data():"Max RTT / jitter (ms): "):(ru?r.data():"RTT / jitter (ms): ");
+}
 }

@@ -14,6 +14,11 @@ public:
     bool connect(std::uint16_t port, const Profile&, const char* address="127.0.0.1");
     std::vector<Message> poll();
     bool ready();
+    bool set_identity(const PartyIdentity&);
+    std::map<std::uint64_t,PartyIdentity> identities() const;
+    bool observe_environment(const EnvironmentState&);
+    std::optional<EnvironmentState> environment() const; // absent if stale, unready, or disconnected
+    LinkStats link_stats() const; // Worst ready peer on host; direct server link on guest.
     bool publish(const Pose&);
     bool publish_action(const Action&);
     // Host-only registration of explicitly selected test/catalog objects.
@@ -42,6 +47,7 @@ public:
     // Passing {} closes the offer. Only a host may publish or resolve an action.
     bool set_dialogue_offer(const DialogueOffer&);
     DialogueOffer dialogue_offer() const;
+    bool report_dialogue(const std::string& npc,const std::string& line);
     bool request_dialogue(const DialogueChoice&);
     // Invite a story NPC; only host's explicit, revalidated UI consent may open talk.
     bool invite_dialogue(std::uint64_t level,std::uint64_t npc);

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — 0.12.0-dev, party visuals and feedback
+- Distinguish an empty outfit slot from unresolved appearance. Resolve local outfit actor visuals, removable prop bones, an active off-hand detector and a head-mounted torch against installed models.
+- Add party nicknames, teammate aim cards and a dialogue feed; replicate bounded display information without running guest quest effects.
+- Wire v15 uses adaptive motion buffering and measured ENet latency. Environment presentation remains separate from guest AI, damage and saves.
+- Manual Windows workflow only; no base-game data included. See [retail acceptance steps](docs/coop-0.12.md).
+
 ## Unreleased — 0.11.0-dev, host world presentation and campaign coordination
 
 - Use the actual host's localized NPC name; show a world-space host-position tag and override native guest UI names only for a fresh, unique story match. Leave gameplay AI, local hits and saves alone.

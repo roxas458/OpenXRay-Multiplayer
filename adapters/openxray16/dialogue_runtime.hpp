@@ -83,6 +83,7 @@ inline void update_dialogue(){
    dialogue_hud::push("P"+std::to_string(i->peer)+" > "+name+" | Look at this NPC, Left Alt + Enter to talk.");
   }
  }
+ for(auto& row:native::talk_spoken())dialogue_hud::say(std::move(row));
  for(auto& text:native::talk_notices())dialogue_hud::push(std::move(text));
  dialogue_hud::update(o,!native::is_host());
 }

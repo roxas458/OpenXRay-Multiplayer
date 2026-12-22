@@ -30,7 +30,7 @@ bool profile_ok(const Profile& p) {
 }
 bool valid_pose(const Pose& p) {
     if(!p.sequence || p.health>1000 || p.moving>1 || p.body_yaw < -18000 || p.body_yaw > 18000
-        || !valid_motion(p.motion,p.direction)) return false;
+        || !valid_loadout(p.equipment,p.detail) || !valid_motion(p.motion,p.direction)) return false;
     for(auto x:p.position) if(x < -100000000 || x > 100000000) return false;
     int norm=0;
     for(auto x:p.look) { if(x < -1000 || x > 1000) return false; norm+=x*x; }
@@ -64,6 +64,16 @@ Bytes encode(const Message& m) {
             put(b,m.pose.appearance,8);
             for(auto slot:m.pose.equipment) put(b,slot,8);
             put(b,m.pose.health,2);put(b,m.pose.capture_ms,4);
+            const auto& d=m.pose.detail;
+            put(b,unsigned(d.outfit)|(d.addons_known?4u:0u)|(d.detector_active?8u:0u)|(d.torch_on?16u:0u),1);
+            put(b,d.addons|(d.detector?8u:0u)|(d.torch?16u:0u),1);
+            if(d.detector) put(b,d.detector,8);
+            if(d.torch) put(b,d.torch,8);
+        } else if(m.kind==Kind::environment) {
+            if(m.id!=1||!encode_environment(b,m.environment))return {};
+        } else if(m.kind==Kind::identity_request||m.kind==Kind::identity) {
+            if((m.kind==Kind::identity_request&&m.id==1)||!valid_party_identity(m.identity))return {};
+            put(b,m.identity.faction,8);put_label(b,m.identity.nickname);
         } else if(m.kind==Kind::action) {
             if(!valid_action(m.action)) return {};
             put(b,m.action.sequence,4);
@@ -90,6 +100,8 @@ Bytes encode(const Message& m) {
             put(b,m.contents.container,8); put(b,m.contents.revision,4);
             b.push_back(static_cast<std::uint8_t>(m.contents.sections.size()));
             for(const auto& e:m.contents.sections) { put(b,e.section,8); put(b,e.count,2); }
+        } else if(m.kind==Kind::dialogue_observation) {
+            if(!write_dialogue_observation(m.observation,[&](std::uint64_t v,unsigned n){put(b,v,n);},[&](const std::string& t){put_label(b,t);}))return {};
         } else if(m.kind==Kind::dialogue_offer) {
             if(m.id!=1 || !valid_dialogue_offer(m.offer)) return {};
             const auto& o=m.offer;
@@ -192,7 +204,15 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
         }
         if(i!=n || !profile_ok(m.profile)) return std::nullopt;
     } else {
-        if(m.kind==Kind::dialogue_offer) {
+        if(m.kind==Kind::environment){
+            if(n<71||n>167)return {};
+        }else if(m.kind==Kind::dialogue_observation){
+            if(n<28||n>26+dialogue_name_max+dialogue_observed_text_max)return {};
+        }else if(m.kind==Kind::identity_request||m.kind==Kind::identity) {
+            if(n<21||n>69)return {};
+        } else if(m.kind==Kind::pose) {
+            if(n!=87&&n!=95&&n!=103)return {};
+        } else if(m.kind==Kind::dialogue_offer) {
             if(n<42 || n>42+dialogue_name_max+dialogue_options_max*(9+dialogue_label_max)) return std::nullopt;
         } else if(m.kind==Kind::dialogue_event) {
             if(n<71 || n>70+dialogue_label_max+dialogue_name_max) return std::nullopt;
@@ -216,10 +236,15 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
             if(n<35 || n>13+campaign_quest_batch_size*(22+max_campaign_objectives)) return std::nullopt;
         } else if(m.kind==Kind::contents_snapshot) {
             if(n<25 || (n-25)%10 || (n-25)/10>24) return std::nullopt;
-        } else if(n!=(m.kind==Kind::pose?85u:m.kind==Kind::action?17u:m.kind==Kind::interact?29u:m.kind==Kind::world_snapshot?26u:m.kind==Kind::item_transfer?37u:m.kind==Kind::item_snapshot?41u:m.kind==Kind::native_item?55u:12u)) return std::nullopt;
+        } else if(n!=(m.kind==Kind::action?17u:m.kind==Kind::interact?29u:m.kind==Kind::world_snapshot?26u:m.kind==Kind::item_transfer?37u:m.kind==Kind::item_snapshot?41u:m.kind==Kind::native_item?55u:12u)) return std::nullopt;
         m.id=get(8);
         if(!m.id || (m.kind==Kind::welcome && m.id==1) || (m.kind==Kind::reject && m.id!=1)) return std::nullopt;
-        if(m.kind==Kind::pose) {
+        if(m.kind==Kind::environment){
+            if(m.id!=1||!decode_environment(d+i,n-i,m.environment))return {};
+            i=n;
+        }else if(m.kind==Kind::dialogue_observation){
+            if(!read_dialogue_observation(m.observation,get,get_label))return {};
+        }else if(m.kind==Kind::pose) {
             m.pose.sequence=static_cast<std::uint32_t>(get(4));
             for(auto& x:m.pose.position) { auto v=get(4); if(v>200000000) return std::nullopt; x=static_cast<std::int32_t>(v)-100000000; }
             for(auto& x:m.pose.look) { auto v=get(2); if(v>2000) return std::nullopt; x=static_cast<std::int32_t>(v)-1000; }
@@ -231,7 +256,15 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
             m.pose.appearance=get(8);
             for(auto& slot:m.pose.equipment) slot=get(8);
             m.pose.health=static_cast<std::uint16_t>(get(2));m.pose.capture_ms=static_cast<std::uint32_t>(get(4));
+            auto& d=m.pose.detail;const auto state=get(1),slots=get(1);
+            if(state>31||slots>31)return {};
+            d.outfit=static_cast<OutfitState>(state&3);d.addons_known=bool(state&4);d.detector_active=bool(state&8);d.torch_on=bool(state&16);
+            d.addons=std::uint8_t(slots&7);
+            if(slots&8){d.detector=get(8);if(!d.detector)return {};}
+            if(slots&16){d.torch=get(8);if(!d.torch)return {};}
             if(!valid_pose(m.pose)) return std::nullopt;
+        }else if(m.kind==Kind::identity_request||m.kind==Kind::identity){
+            m.identity.faction=get(8);if((m.kind==Kind::identity_request&&m.id==1)||!get_label(m.identity.nickname,48)||!valid_party_identity(m.identity))return {};
         } else if(m.kind==Kind::action) {
             m.action.sequence=static_cast<std::uint32_t>(get(4));
             m.action.motion=static_cast<Motion>(get(1));

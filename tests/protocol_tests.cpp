@@ -19,7 +19,7 @@ int main() {
     b=encode(pose); m=decode(b.data(),b.size());
     if(!m || m->pose.position!=pose.pose.position || m->pose.sequence!=9 || m->id!=42) return 8;
     for(std::size_t i=0;i<b.size();++i) if(decode(b.data(),i)) return 9;
-    if(b.size()!=85 || m->pose.body_yaw!=-17950 || m->pose.motion!=Motion::crouch_walk || m->pose.direction!=Direction::left || m->pose.appearance!=pose.pose.appearance || m->pose.equipment!=pose.pose.equipment || m->pose.health!=450) return 11;
+    if(b.size()!=87 || m->pose.body_yaw!=-17950 || m->pose.motion!=Motion::crouch_walk || m->pose.direction!=Direction::left || m->pose.appearance!=pose.pose.appearance || m->pose.equipment!=pose.pose.equipment || m->pose.health!=450) return 11;
     auto bad=b; bad[2]=3; if(decode(bad.data(),bad.size())) return 12;
     bad=b; bad[37]=255; if(decode(bad.data(),bad.size())) return 13;
     bad=b; bad[38]=255; if(decode(bad.data(),bad.size())) return 14;

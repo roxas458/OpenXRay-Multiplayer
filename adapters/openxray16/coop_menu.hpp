@@ -3,11 +3,14 @@
 #include "menu_session.hpp"
 #include "checkpoint_options.hpp"
 #include "menu_text.hpp"
+#include "peer_name_edit.hpp"
+#include "peer_identity_native.hpp"
 #include "runtime_api.hpp"
 #include "ui/UIDialogWnd.h"
 #include "xrUICore/Buttons/UI3tButton.h"
 #include "xrUICore/EditBox/UIEditBox.h"
 #include <string>
+#include <chrono>
 namespace oxrmp::coop_menu {
 using menu_session::Role;
 inline void restore_root();
@@ -15,9 +18,10 @@ inline bool russian() { auto lang=StringTable().GetCurrentLanguage(); return lan
 class Dialog final: public CUIDialogWnd {
     using Link=menu_session::Link;
     bool ru_=russian(), error_=false;
-    CUIEditBox *ip_,*port_;
-    CUI3tButton *host_,*join_,*solo_,*back_,*shared_;
-    CUIStatic* status_;
+    CUIEditBox *ip_,*port_,*nick_;
+    CUI3tButton *host_,*join_,*solo_,*back_,*shared_,*apply_;
+    CUIStatic *status_,*latency_;
+    std::chrono::steady_clock::time_point next_stats_{};
     CUIStatic* label(float x,float y,float w,float h,const char* text,u32 color,bool title=false) {
         auto* s=xr_new<CUIStatic>("OXRMP label");
         s->SetAutoDelete(true); AttachChild(s);
@@ -26,8 +30,8 @@ class Dialog final: public CUIDialogWnd {
         s->SetTextColor(color); s->SetVTextAlignment(valCenter); s->SetText(text); s->Enable(false);
         return s;
     }
-    CUIEditBox* edit(float x,float y,float w) {
-        auto* e=xr_new<CUIEditBox>(); e->SetAutoDelete(true); AttachChild(e);
+    CUIEditBox* edit(float x,float y,float w,bool name=false) {
+        CUIEditBox* e=name?static_cast<CUIEditBox*>(xr_new<NameEdit>()):xr_new<CUIEditBox>(); e->SetAutoDelete(true); AttachChild(e);
         // Allow extra input so invalid suffixes are rejected, not silently truncated to a valid endpoint.
         e->Init(64); e->InitCustomEdit({x,y},{w,25});
         e->InitTexture("ui_inGame2_edit_box_1",false);
@@ -43,8 +47,18 @@ class Dialog final: public CUIDialogWnd {
     }
     void release_edit() {
         if(auto* e=GetKeyboardCapturer()) {
-            if(e==ip_||e==port_) { static_cast<CUIEditBox*>(e)->CaptureFocus(false); SetKeyboardCapture(e,false); }
+            if(e==ip_||e==port_||e==nick_) { static_cast<CUIEditBox*>(e)->CaptureFocus(false); SetKeyboardCapture(e,false); }
         }
+    }
+    bool save_name(bool notify){
+        auto name=peer_nick::normalize(peer_nick::from_edit(nick_->GetText()));
+        if(!name||(*name!=identity_native::desired()&&!identity_native::persist(*name))){
+            error_=true;status_->SetTextColor(0xffffa281);
+            status_->SetText(name?menu_text::nick_failed(ru_):menu_text::nick_bad(ru_));return false;
+        }
+        nick_->SetText(peer_nick::edit_bytes(*name).c_str());
+        if(notify){release_edit();error_=true;status_->SetTextColor(0xffe9cf95);status_->SetText(menu_text::nick_saved(ru_));}
+        return true;
     }
     void submit(Role role) {
         menu_session::Settings next;
@@ -54,10 +68,18 @@ class Dialog final: public CUIDialogWnd {
             status_->SetText(validation==menu_session::Input::bad_address?menu_text::bad_ip(ru_):menu_text::bad_port(ru_));
             return;
         }
+        if(role!=Role::solo&&!save_name(false))return;
         release_edit();
         // Clear replicas/physics/HUD and restore background flags before replacing a live role.
         runtime::shutdown(); menu_session::select(next);
         error_=false; refresh();
+    }
+    void refresh_stats(){
+        const auto now=std::chrono::steady_clock::now();if(now<next_stats_)return;
+        next_stats_=now+std::chrono::milliseconds(500);
+        auto stats=native::session_latency();
+        if(!stats.empty())stats=std::string(menu_text::latency(ru_,menu_session::effective().role==Role::host))+stats;
+        latency_->SetText(stats.c_str());
     }
     void refresh() {
         if(error_) return;
@@ -79,7 +101,7 @@ public:
         m_bWorkInPause=true;
         SetWndPos({0,0}); SetWndSize({1024,768});
         auto* bg=xr_new<CUIStatic>("OXRMP frame");
-        bg->SetAutoDelete(true); AttachChild(bg); bg->SetWndPos({182,160}); bg->SetWndSize({660,430});
+        bg->SetAutoDelete(true); AttachChild(bg); bg->SetWndPos({182,148}); bg->SetWndSize({660,505});
         bg->SetStretchTexture(true); bg->InitTexture("ui_inGame2_main_window_small",false); bg->Enable(false);
         label(226,184,570,40,menu_text::title(ru_),0xffeee3c5,true);
         shared_=button(518,191,274,checkpoint_options::shared()?menu_text::checkpoints_on(ru_):menu_text::checkpoints_off(ru_));
@@ -87,13 +109,17 @@ public:
         label(226,264,285,23,menu_text::ip(ru_),0xffd5cdbb);
         label(540,264,200,23,menu_text::port(ru_),0xffd5cdbb);
         ip_=edit(226,290,285); port_=edit(540,290,190);
-        label(226,330,575,24,menu_text::localhost(ru_),0xffe0d9c8);
-        label(226,355,575,24,menu_text::lan(ru_),0xffe0d9c8);
-        label(226,380,575,24,menu_text::world(ru_),0xffe0d9c8);
-        status_=label(226,419,580,30,"",0xffe9cf95);
-        host_=button(225,465,178,menu_text::host(ru_)); join_=button(420,465,178,menu_text::client(ru_));
-        solo_=button(615,465,178,menu_text::solo(ru_)); back_=button(615,505,178,menu_text::back(ru_));
-        label(226,545,580,20,menu_text::keys(ru_),0xffbeb49e);
+        label(226,323,280,23,menu_text::nickname(ru_),0xffd5cdbb);
+        nick_=edit(226,348,285,true);apply_=button(540,347,190,menu_text::apply_name(ru_));
+        label(226,377,560,20,menu_text::nick_hint(ru_),0xffbeb49e);
+        label(226,405,575,24,menu_text::localhost(ru_),0xffe0d9c8);
+        label(226,430,575,24,menu_text::lan(ru_),0xffe0d9c8);
+        label(226,455,575,24,menu_text::world(ru_),0xffe0d9c8);
+        status_=label(226,490,580,30,"",0xffe9cf95);
+        host_=button(225,532,178,menu_text::host(ru_)); join_=button(420,532,178,menu_text::client(ru_));
+        solo_=button(615,532,178,menu_text::solo(ru_)); back_=button(615,569,178,menu_text::back(ru_));
+        latency_=label(226,570,370,23,"",0xffbeb49e);
+        label(226,609,580,20,menu_text::keys(ru_),0xffbeb49e);
     }
     void Show(bool value) override {
         if(!value) { release_edit(); restore_root(); }
@@ -101,10 +127,11 @@ public:
         if(value) {
             const auto cfg=menu_session::effective();
             const auto port_text=std::to_string(cfg.port);
+            nick_->SetText(peer_nick::edit_bytes(identity_native::desired()).c_str());
             ip_->SetText(cfg.address); port_->SetText(port_text.c_str()); error_=false; refresh();
         }
     }
-    void Update() override { CUIDialogWnd::Update(); refresh(); }
+    void Update() override { CUIDialogWnd::Update(); refresh();refresh_stats(); }
     void SendMessage(CUIWindow* from,s16 msg,void* data=nullptr) override {
         if(msg==BUTTON_CLICKED) {
             if(from==shared_) {
@@ -112,6 +139,7 @@ public:
                 shared_->SetText(enabled?menu_text::checkpoints_on(ru_):menu_text::checkpoints_off(ru_));
                 return;
             }
+            if(from==apply_){save_name(true);return;}
             if(from==back_) { HideDialog(); return; }
             if(from==host_) { submit(Role::host); return; }
             if(from==join_) { submit(Role::client); return; }
@@ -124,7 +152,7 @@ public:
             switch(key) {
             case SDL_SCANCODE_ESCAPE: HideDialog(); return true;
             case SDL_SCANCODE_TAB: {
-                auto* next=GetKeyboardCapturer()==ip_?port_:ip_;
+                auto* next=GetKeyboardCapturer()==ip_?port_:(GetKeyboardCapturer()==port_?nick_:ip_);
                 release_edit(); next->CaptureFocus(true); return true;
             }
             case SDL_SCANCODE_F1: submit(Role::host); return true;

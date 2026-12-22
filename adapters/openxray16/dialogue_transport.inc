@@ -29,5 +29,9 @@ void talk_finish(const TalkRequest& r,DialogueResult result,std::uint64_t task){
 void talk_announce(const DialogueChoice& c,const std::string& line,const std::string& npc,std::uint64_t task){
  if(talk_enabled()&&is_host())endpoint->announce_dialogue(c,line,task,npc);
 }
+bool talk_observe(const std::string& npc,const std::string& phrase){
+ return talk_enabled()&&endpoint->report_dialogue(npc,phrase);
+}
+std::vector<dialogue_feed::Line> talk_spoken(){auto out=std::move(spoken);spoken.clear();return out;}
 std::vector<std::string> talk_notices(){std::vector<std::string> out(dialogue_rows.begin(),dialogue_rows.end());dialogue_rows.clear();return out;}
 }

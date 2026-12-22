@@ -30,7 +30,7 @@ struct Catalog {
         }
     }
 };
-struct Asset {std::string mesh; Fmatrix offset{}; unsigned slot=0; bool one_hand=false;};
+struct Asset {std::string mesh; Fmatrix offset{}; unsigned slot=0; bool one_hand=false; std::array<int,3> addon_status{};};
 template<class Installed> inline bool resolve(const Catalog& c,std::uint64_t id,Asset& out,Installed installed) {
     const auto it=c.sections.find(id);
     if(!id || it==c.sections.end() || it->second.empty() || !c.settings) return false;
@@ -47,6 +47,8 @@ template<class Installed> inline bool resolve(const Catalog& c,std::uint64_t id,
     out.one_hand=ini.r_s32(local,"hand_dependence")==1;
     int slot=ini.line_exist(local,"animation_slot")?ini.r_s32(local,"animation_slot"):0;
     out.slot=(slot>0 && slot<=13)?static_cast<unsigned>(slot):0;
+    const char* keys[]={"scope_status","silencer_status","grenade_launcher_status"};
+    for(unsigned i=0;i<3;++i) out.addon_status[i]=ini.line_exist(local,keys[i])?ini.r_s32(local,keys[i]):0;
     return finite_matrix(out.offset);
 }
 }

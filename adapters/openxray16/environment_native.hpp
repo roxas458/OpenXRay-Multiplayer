@@ -1,0 +1,53 @@
+#pragma once
+#include "environment_view.hpp"
+#include "environment_transport.hpp"
+#include "environment_assets.hpp"
+#include "bridge.hpp"
+#include "dialogue_hud.hpp"
+#include "Level.h"
+#include "xrEngine/IGame_Persistent.h"
+namespace oxrmp::environment_native {
+struct Session{std::uint64_t epoch=0,level=0,last=0;std::uint32_t revision=0;std::string announced;};
+inline Session& session(){static Session s;return s;}
+inline void clear(){session()={};environment_view::clear();}
+inline void update(){
+    auto& cache=session();const auto epoch=native::connection_epoch(),level=native::campaign_level();
+    if(!native::session_ready()||!level||!g_pGamePersistent){clear();return;}
+    if(cache.epoch!=epoch||cache.level!=level){clear();cache.epoch=epoch;cache.level=level;}
+    if(!native::is_host()){
+        if(auto s=native::environment();s&&environment_view::update(epoch,level,*s)&&s->effect!=cache.announced){
+            const bool ru=dialogue_hud::russian();
+            if(s->effect.empty())dialogue_hud::push(ru?"\xd0\x9f\xd0\xbe\xd0\xb3\xd0\xbe\xd0\xb4\xd0\xbd\xd1\x8b\xd0\xb9\x20\xd1\x8d\xd1\x84\xd1\x84\xd0\xb5\xd0\xba\xd1\x82\x20\xd1\x85\xd0\xbe\xd1\x81\xd1\x82\xd0\xb0\x20\xd0\xb7\xd0\xb0\xd0\xba\xd0\xbe\xd0\xbd\xd1\x87\xd0\xb8\xd0\xbb\xd1\x81\xd1\x8f\x2e":"Host weather effect ended.");
+            else{
+                std::string label=ru?"\xd0\x9f\xd0\xbe\xd0\xb3\xd0\xbe\xd0\xb4\xd0\xbd\xd1\x8b\xd0\xb9\x20\xd1\x8d\xd1\x84\xd1\x84\xd0\xb5\xd0\xba\xd1\x82\x20\xd1\x85\xd0\xbe\xd1\x81\xd1\x82\xd0\xb0\x3a\x20":"Host weather effect: ";
+                label+=s->effect;
+                if(s->factor_milli){ // estimate in real seconds at the current host weather rate
+                    const auto seconds=(std::uint64_t(s->remaining_ms)+s->factor_milli-1)/s->factor_milli;
+                    label+=(ru?"\x20\x2f\x20\x7e":" / ~")+std::to_string(seconds)+(ru?"\x20\xd1\x81\xd0\xb5\xd0\xba\x2e\x20\xd0\xb4\xd0\xbe\x20\xd0\xba\xd0\xbe\xd0\xbd\xd1\x86\xd0\xb0":" sec left");
+                }
+                dialogue_hud::push(std::move(label));
+            }
+            cache.announced=s->effect;
+        }
+        return;
+    }
+    auto now=environment_view::now_ms();if(now-cache.last<400||cache.revision==UINT32_MAX)return;
+    cache.last=now;
+    auto& e=g_pGamePersistent->Environment();
+    if(!e.CurrentWeather||!e.Current[0]||!e.Current[1]||e.CurrentCycleName.empty()||e.CurrentWeatherName.empty())return;
+    const auto sky=environment_assets::day_ms(e.GetGameTime()), a=environment_assets::day_ms(e.Current[0]->exec_time),
+        b=environment_assets::day_ms(e.Current[1]->exec_time),speed=environment_assets::factor(e.fTimeFactor),
+        clock_speed=environment_assets::factor(Level().GetGameTimeFactor());
+    if(!sky||!a||!b||!speed||!clock_speed)return;
+    EnvironmentState s;s.level=level;s.revision=cache.revision+1;s.cycle=e.CurrentCycleName.c_str();
+    s.sky_ms=*sky;s.clock_ms=Level().GetGameDayTimeMS();
+    s.factor_milli=Device.Paused()?0:*speed;s.clock_factor_milli=Device.Paused()?0:*clock_speed;
+    s.frame_key={environment_assets::key(e.Current[0]),environment_assets::key(e.Current[1])};
+    s.frame_ms={*a,*b};s.soc_style=e.CurrentEnv.soc_style;
+    if(e.bWFX){
+        if(!std::isfinite(e.wfx_time)||e.wfx_time<0.f||e.wfx_time>86400.f)return;
+        s.effect=e.CurrentWeatherName.c_str();s.remaining_ms=static_cast<std::uint32_t>(std::llround(double(e.wfx_time)*1000.));
+    }
+    if(valid_environment(s)&&native::observe_environment(s))++cache.revision;
+}
+}

@@ -5,7 +5,7 @@
 #include "oxrmp/protocol.hpp"
 namespace oxrmp::native {
 using Logger=void(*)(const char*);
-void tick(Logger,const char* level,const float* position,const float* look,float body_x,float body_z,Motion motion,Direction direction,bool moving,const char* model,const Equipment& equipment,float health) noexcept;
+void tick(Logger,const char* level,const float* position,const float* look,float body_x,float body_z,Motion motion,Direction direction,bool moving,const char* model,const Equipment& equipment,float health,const LoadoutDetail& detail={}) noexcept;
 struct RemoteView {
     std::uint64_t id;
     std::array<float,3> position,look;
@@ -18,6 +18,7 @@ struct RemoteView {
     std::uint16_t health;
     Action action;
     double pose_age_s=10.;
+    LoadoutDetail detail{};
 };
 std::vector<RemoteView> visible();
 std::uint64_t connection_epoch() noexcept;

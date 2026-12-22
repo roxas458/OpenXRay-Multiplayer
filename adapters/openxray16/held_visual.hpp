@@ -1,5 +1,5 @@
 #pragma once
-#include "held_asset.hpp"
+#include "loadout_projection.hpp"
 namespace oxrmp::held {
 inline Catalog& catalog() {static Catalog c;return c;}
 // One owned third-person model per peer, outside Level.Objects/ALife/inventory.
@@ -8,17 +8,26 @@ class Visual {
     std::uint64_t current_=0; IRenderVisual* model_=nullptr; Fmatrix world_{}; Asset asset_;
     bool visible_=false; u16 right_=u16(-1),support_=u16(-1);
     std::chrono::steady_clock::time_point retry_{};
+    u64 authored_=0; bool saved_mask_=false,applied_=false,known_=false;std::uint8_t mask_=0;
     void release() {
+        if(model_ && saved_mask_) if(auto* bones=model_->dcast_PKinematics()) {bones->LL_SetBonesVisible(authored_);bones->CalculateBones_Invalidate();}
+        saved_mask_=applied_=false;
         visible_=false; if(model_ && GEnv.Render) GEnv.Render->model_Delete(model_);
         model_=nullptr;asset_=Asset{};right_=support_=u16(-1);
     }
 public:
     Visual()=default; Visual(const Visual&)=delete; Visual& operator=(const Visual&)=delete;
     ~Visual() { release(); }
-    unsigned select(std::uint64_t id,IKinematics* skeleton) {
+    unsigned select(std::uint64_t id,IKinematics* skeleton,bool known,std::uint8_t mask) {
         const auto now=std::chrono::steady_clock::now();
         if(id!=current_) {release();current_=id;retry_={};}
-        if(!id || !skeleton || model_ || now<retry_) return model_?asset_.slot:0;
+        if(model_){
+            if(!applied_||known!=known_||mask!=mask_) if(auto* bones=model_->dcast_PKinematics()){
+                loadout::project_addons(*bones,asset_.addon_status,known,mask);known_=known;mask_=mask;applied_=true;
+            }
+            return asset_.slot;
+        }
+        if(!id || !skeleton || now<retry_)return 0;
         retry_=now+std::chrono::seconds(2);
         if(!resolve(catalog(),id,asset_,[](const std::string& mesh){
             string_path filename; const auto path=mesh+".ogf"; return static_cast<bool>(FS.exist(filename,"$game_meshes$",path.c_str()));
@@ -28,7 +37,15 @@ public:
         right_=skeleton->LL_BoneID(names[0].c_str()); support_=skeleton->LL_BoneID(names[ref].c_str());
         if(right_>=skeleton->LL_BoneCount() || support_>=skeleton->LL_BoneCount() || right_==support_) return 0;
         model_=GEnv.Render->model_Create(asset_.mesh.c_str());
-        return model_?asset_.slot:0;
+        if(model_){
+            if(auto* bones=model_->dcast_PKinematics()) if(bones->LL_BoneCount()<=64){
+                authored_=bones->LL_GetBonesVisible(); saved_mask_=true;
+                loadout::project_addons(*bones,asset_.addon_status,known,mask);
+                known_=known;mask_=mask;applied_=true;
+            }
+            return asset_.slot;
+        }
+        return 0;
     }
     void position(IKinematics* skeleton,const Fmatrix& body) {
         visible_=false; if(!model_||!skeleton||right_>=skeleton->LL_BoneCount()||support_>=skeleton->LL_BoneCount()) return;

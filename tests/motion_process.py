@@ -8,21 +8,25 @@ def udp():
     s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.bind((IP,0));return s
 def main():
     count=int(sys.argv[2]) if len(sys.argv)>2 else 4
+    nominal=int(sys.argv[3]) if len(sys.argv)>3 else 0
+    if nominal not in (0,150,200): raise ValueError("fixed loopback link profiles only")
     if count not in (4,8):raise ValueError("fixed four/eight-process fixtures only")
     binary=str(pathlib.Path(sys.argv[1]).resolve());reserve=udp();port=reserve.getsockname()[1];reserve.close()
     fronts=[udp() for _ in range(count-1)];backs=[udp() for _ in range(count-1)]
-    latest=[None]*(count-1);pending=[];serial=0;dropped=0;delayed=0;withheld=0;children=[];counter={}
+    latest=[None]*(count-1);pending=[];serial=0;dropped=0;delayed=0;withheld=0;children=[];counter={};reordered=0;last_delivery={}
     with tempfile.TemporaryDirectory(prefix="oxrmp-motion-") as work:
         try:
             for role in range(count):
                 p=port if role==0 else fronts[role-1].getsockname()[1]
-                children.append(subprocess.Popen([binary,str(role),str(p),work,str(count)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True))
+                children.append(subprocess.Popen([binary,str(role),str(p),work,str(count),str(nominal)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True))
             limit=time.monotonic()+22
             while time.monotonic()<limit and any(p.poll() is None for p in children):
                 if any(p.poll() not in (0,None) for p in children):break
                 current=time.monotonic()
                 while pending and pending[0][0]<=current:
-                    _,_,s,data,dst=heapq.heappop(pending);s.sendto(data,dst)
+                    _,_,s,data,dst,key,ordinal=heapq.heappop(pending);s.sendto(data,dst)
+                    if ordinal<last_delivery.get(key,0):reordered+=1
+                    last_delivery[key]=max(last_delivery.get(key,0),ordinal)
                 for s in select.select(fronts+backs,[],[],.002)[0]:
                     data,source=s.recvfrom(65535)
                     if source[0]!=IP:continue
@@ -35,19 +39,25 @@ def main():
                     key=(i,down);n=counter.get(key,0)+1;counter[key]=n
                     # Only this fixture's final NPC motion datagrams to player 1;
                     # a reliable periodic baseline must repair its final position.
-                    if down and i==0 and b"OX\x0e\x17" in data and (pathlib.Path(work)/"withhold-final-motion").exists():
+                    if down and i==0 and b"OX\x0f\x17" in data and (pathlib.Path(work)/"withhold-final-motion").exists():
                         withheld+=1;continue
-                    if n>15 and n%11==0:dropped+=1;continue
+                    if n>15 and n%(23 if nominal else 11)==0:dropped+=1;continue
                     delay=(.080 if n%7==2 else .025 if n%7==3 else .003)
-                    if n%7==2:delayed+=1
-                    serial+=1;heapq.heappush(pending,(current+delay,serial,out,data,dst))
+                    if nominal:
+                        # Both host->guest AND guest->host have 75 or 100 ms of
+                        # baseline transit. Variations include spikes and reordering.
+                        skew=(-10,5,0,45,-8,-12,7,-14,-13)[(n+i)%9]
+                        delay=(nominal/2+skew)*.001
+                        if skew==45:delayed+=1
+                    elif n%7==2:delayed+=1
+                    serial+=1;heapq.heappush(pending,(current+delay,serial,out,data,dst,key,n))
             ok=True
             for i,p in enumerate(children):
                 if p.poll() is None:p.kill()
                 output=p.communicate()[0];print(output.strip())
                 ok=ok and p.returncode==0 and f"MOTION_PROCESS_OK {i}" in output
-            print(f"loopback impairment: dropped {dropped} actual ENet datagrams; {delayed} delayed 80 ms; {withheld} last NPC-motion datagrams withheld")
-            if not ok or dropped<10 or delayed<10 or withheld<1:raise SystemExit(1)
+            print(f"loopback impairment: dropped {dropped} actual ENet datagrams; {delayed} extra-delayed; {reordered} delivered out of order; nominal host/guest RTT {nominal} ms; {withheld} last NPC-motion datagrams withheld")
+            if not ok or dropped<10 or delayed<10 or withheld<1 or (nominal and reordered<1):raise SystemExit(1)
         finally:
             for p in children:
                 if p.poll() is None:p.kill();p.wait()

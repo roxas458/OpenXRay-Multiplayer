@@ -7,6 +7,9 @@
 #include "Inventory.h"
 #include "inventory_item.h"
 #include "HudItem.h"
+#include "Weapon.h"
+#include "CustomDetector.h"
+#include "Torch.h"
 #include "xrServerEntities/inventory_space.h"
 #include "Level.h"
 #include "xrEngine/CameraBase.h"
@@ -24,6 +27,8 @@
 #include <cstring>
 #include <fstream>
 #include "checkpoint_runtime.inc"
+#include "environment_native.hpp"
+#include "peer_label_native.hpp"
 namespace oxrmp::runtime {
 namespace {
 bool local_bound=false, faulted=false;
@@ -47,6 +52,8 @@ void diagnostic(const char* line) {
     } catch(...) {}
 }
 void clear_components() {
+    environment_native::clear();
+    peer_label::clear();
     peer_view::mailbox().publish({});
     journal_runtime::clear();
     clear_dialogue();
@@ -57,8 +64,10 @@ void clear_components() {
 }
 void campaign_destroyed(std::uint16_t id) noexcept { campaign_native::destroyed(id); }
 bool host_name(CGameObject* object,CGameFont* font,std::string& display) { return host_field::name(object,font,display); }
-void draw_campaign() { host_field::draw(); campaign_native::draw(); dialogue_hud::draw(); }
-void draw_journal(IUIShader& shader) { journal_view_native::draw(shader); }
+void pick_peer_target(float distance){peer_label::choose(distance);}
+bool draw_peer_target(CGameFont* f,std::uint32_t color){return peer_label::draw(f,color);}
+void draw_campaign() { host_field::draw(); campaign_native::draw(); }
+void draw_journal(IUIShader& shader) { journal_view_native::draw(shader); dialogue_hud::draw(shader); }
 bool journal_key(int key,bool alt){return journal_runtime::key(key,alt);}
 bool journal_open(){return journal_view_native::visible();}
 bool journal_hold(int key){const auto& h=journal_runtime::state().swallowed;return journal_open()||(key>=0&&std::size_t(key)<h.size()&&h[key]);}
@@ -88,6 +97,7 @@ void frame(CActor* actor,const char* level) {
         }
         // Do not tear down the transport for a single transient invalid frame.
         peer_view::mailbox().publish({});
+        peer_label::clear();
         if(local_bound && now-last_valid>=std::chrono::seconds(3)) shutdown();
         else if(local_bound) {
             const auto epoch=native::connection_epoch();
@@ -136,12 +146,30 @@ void frame(CActor* actor,const char* level) {
         if (state & mcBack) direction = oxrmp::Direction::backward;
         else if (!(state & mcFwd) && (state & mcLStrafe)) direction = oxrmp::Direction::left;
         else if (!(state & mcFwd) && (state & mcRStrafe)) direction = oxrmp::Direction::right;
-        oxrmp::Equipment equipment{};
+        oxrmp::Equipment equipment{}; oxrmp::LoadoutDetail detail{};
         const u16 slots[] = {OUTFIT_SLOT, HELMET_SLOT, BACKPACK_SLOT};
         for (unsigned index = 0; index < sizeof(slots)/sizeof(slots[0]); ++index) {
             if (auto* item = actor->inventory().ItemFromSlot(slots[index])) {
                 const char* section = item->object().cNameSect().c_str();
                 if (section) equipment[index] = oxrmp::section_id(section);
+            }
+        }
+        const auto* outfit=actor->inventory().ItemFromSlot(OUTFIT_SLOT);
+        detail.outfit=!outfit?OutfitState::unequipped:(equipment[0]?OutfitState::equipped:OutfitState::unknown);
+        if(actor->g_Alive()){
+            if(auto* item=actor->inventory().ItemFromSlot(DETECTOR_SLOT)){
+                auto* det=smart_cast<CCustomDetector*>(item);
+                if(det && !det->getDestroy() && det->H_Parent()==actor){
+                    const auto* section=det->cNameSect().c_str();detail.detector=section?section_id(section):0;
+                    detail.detector_active=detail.detector && det->IsWorking() && !det->IsHidden() && !det->IsHiding();
+                }
+            }
+            if(auto* item=actor->inventory().ItemFromSlot(TORCH_SLOT)){
+                auto* torch=smart_cast<CTorch*>(item);
+                if(torch && !torch->getDestroy() && torch->H_Parent()==actor){
+                    const auto* section=torch->cNameSect().c_str();detail.torch=section?section_id(section):0;
+                    detail.torch_on=detail.torch && torch->torch_active();
+                }
             }
         }
         // Use the actually active third-person prop, never whatever happens to occupy a slot.
@@ -151,10 +179,17 @@ void frame(CActor* actor,const char* level) {
                 !active->object().getDestroy() && active->object().H_Parent()==actor) {
                 const auto* name=active->object().cNameSect().c_str();
                 if(name) equipment[static_cast<unsigned>(oxrmp::EquipmentSlot::held)]=oxrmp::section_id(name);
+                if(equipment[static_cast<unsigned>(EquipmentSlot::held)]){
+                    const auto* w=active->cast_weapon();detail.addons_known=true;
+                    detail.addons=loadout::addon_mask(w->IsScopeAttached(),w->IsSilencerAttached(),w->IsGrenadeLauncherAttached());
+                }
             }
         }
-        oxrmp::native::tick(diagnostic, level, p, d, body.x, body.z, motion, direction, moving, actor->cNameVisual().c_str(), equipment, actor->GetfHealth());
+        const auto initial_model=actor->GetDefaultVisualOutfit();
+        const auto* transmitted=detail.outfit==OutfitState::unequipped?initial_model.c_str():actor->cNameVisual().c_str();
+        oxrmp::native::tick(diagnostic, level, p, d, body.x, body.z, motion, direction, moving, transmitted, equipment, actor->GetfHealth(),detail);
         checkpoints::update();
+        environment_native::update();
         if(!native::session_ready()) { clear_components(); return; }
         peer_view::mailbox().publish(peer_view::capture(native::connection_epoch(),level,{p[0],p[1],p[2]},native::visible(),now));
         // Presentation failure must not stop transport or discard session state.
@@ -168,13 +203,16 @@ void frame(CActor* actor,const char* level) {
             }
             visual::clear();
         }
-        try { campaign_native::update(*actor); update_dialogue(); }
+        try { peer_label::capture(*actor); }catch(...){ peer_label::clear(); }
+        try { campaign_native::update(*actor); }
         catch(...) {
             // Failure in the optional observer must not stop co-op or reseed incarnation IDs mid-session.
             campaign_native::state().enabled=false;host_field::clear();
             campaign_native::display().store({});
             diagnostic("OXRMP: campaign observer disabled for this session; player transport retained");
         }
+        // A broken optional campaign observer must not prevent speech rendering.
+        try { update_dialogue(); } catch(...) { clear_dialogue(); }
         try { journal_runtime::update(); }
         catch(...) {
             journal_runtime::clear();
