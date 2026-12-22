@@ -30,7 +30,7 @@ int main() {
     if(!mid || std::abs(std::abs(mid->body_yaw)-pi)>0.01 || mid->motion!=Motion::crouch_walk || mid->direction!=Direction::left) return 16;
     auto end=turn.sample(3,0.21);
     if(!end || std::abs(end->body_yaw+179*pi/180)>0.01) return 17;
-    rot.pose.sequence=3; rot.pose.appearance=987; rot.pose.equipment={101,0,303}; rot.pose.health=320; if(!turn.apply(rot,0.22)) return 18;
+    rot.pose.sequence=3; rot.pose.appearance=987; rot.pose.equipment={101,0,303,777}; rot.pose.health=320; if(!turn.apply(rot,0.22)) return 18;
     Message action{Kind::action,3}; action.action={1,Motion::jump};
     if(!turn.apply(action,0.23) || turn.apply(action,0.24)) return 19;
     auto active=turn.sample(3,0.24);

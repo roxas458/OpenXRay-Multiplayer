@@ -2,7 +2,7 @@
 param([Parameter(Mandatory)][string]$HostLog,[Parameter(Mandatory)][string]$ClientLog,[Parameter(Mandatory)][string]$Output)
 $ErrorActionPreference='Stop'
 if (Test-Path -LiteralPath $Output) { throw 'Output already exists.' }
-$lines=@('OXRMP 0.9.0 playtest diagnostic summary','Review for private information before sharing. Only matching OXRMP markers are included.')
+$lines=@('OXRMP 0.10.0 playtest diagnostic summary','Review for private information before sharing. Only matching OXRMP markers are included.')
 foreach ($role in @('host','client')) {
     $path=if ($role -eq 'host') { $HostLog } else { $ClientLog }
     $lines+="--- $role ---"

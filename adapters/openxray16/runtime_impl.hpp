@@ -2,16 +2,20 @@
 // Only Level.cpp includes this implementation. Level_network.cpp sees the API
 // declarations, avoiding a second compilation of every engine-specific header.
 #include "runtime_api.hpp"
+#include "menu_session.hpp"
 #include "Actor.h"
 #include "Inventory.h"
 #include "inventory_item.h"
+#include "HudItem.h"
 #include "xrServerEntities/inventory_space.h"
 #include "Level.h"
 #include "xrEngine/CameraBase.h"
 #include "visual_proxy.hpp"
 #include "world_binding.hpp"
 #include "campaign_native.hpp"
+#include "dialogue_runtime.hpp"
 #include "native_inventory.hpp"
+#include "coop_peer_view.hpp"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -26,7 +30,7 @@ FrameClock::time_point last_valid{}, last_frame_report{}, last_visual_error{};
 bool background_override=false;
 unsigned frames=0;
 bool playtest_enabled() {
-    const char* mode=std::getenv("OXRMP_MODE");
+    const char* mode=menu_session::launch_value("OXRMP_MODE");
     return mode && (std::strcmp(mode,"host")==0 || std::strcmp(mode,"client")==0);
 }
 void diagnostic(const char* line) {
@@ -40,13 +44,15 @@ void diagnostic(const char* line) {
     } catch(...) {}
 }
 void clear_components() {
+    peer_view::mailbox().publish({});
+    clear_dialogue();
     campaign_native::clear();
     world_native::clear();
     visual::clear();
 }
 }
 void campaign_destroyed(std::uint16_t id) noexcept { campaign_native::destroyed(id); }
-void draw_campaign() { campaign_native::draw(); }
+void draw_campaign() { campaign_native::draw(); dialogue_hud::draw(); }
 void shutdown() noexcept {
     if(local_bound) diagnostic("OXRMP: level runtime shutdown");
     clear_components();
@@ -69,6 +75,7 @@ void frame(CActor* actor,const char* level) {
             last_frame_report=now;
         }
         // Do not tear down the transport for a single transient invalid frame.
+        peer_view::mailbox().publish({});
         if(local_bound && now-last_valid>=std::chrono::seconds(3)) shutdown();
         else if(local_bound) {
             const auto epoch=native::connection_epoch();
@@ -120,18 +127,28 @@ void frame(CActor* actor,const char* level) {
         else if (!(state & mcFwd) && (state & mcRStrafe)) direction = oxrmp::Direction::right;
         oxrmp::Equipment equipment{};
         const u16 slots[] = {OUTFIT_SLOT, HELMET_SLOT, BACKPACK_SLOT};
-        for (unsigned index = 0; index < equipment.size(); ++index) {
+        for (unsigned index = 0; index < sizeof(slots)/sizeof(slots[0]); ++index) {
             if (auto* item = actor->inventory().ItemFromSlot(slots[index])) {
                 const char* section = item->object().cNameSect().c_str();
                 if (section) equipment[index] = oxrmp::section_id(section);
             }
         }
+        // Use the actually active third-person prop, never whatever happens to occupy a slot.
+        if(actor->g_Alive()) if(auto* active=actor->inventory().ActiveItem()) {
+            auto* hud=active->cast_hud_item();
+            if(active->cast_weapon() && hud && !hud->IsHidden() && !hud->IsHiding() &&
+                !active->object().getDestroy() && active->object().H_Parent()==actor) {
+                const auto* name=active->object().cNameSect().c_str();
+                if(name) equipment[static_cast<unsigned>(oxrmp::EquipmentSlot::held)]=oxrmp::section_id(name);
+            }
+        }
         oxrmp::native::tick(diagnostic, level, p, d, body.x, body.z, motion, direction, moving, actor->cNameVisual().c_str(), equipment, actor->GetfHealth());
         if(!native::session_ready()) { clear_components(); return; }
+        peer_view::mailbox().publish(peer_view::capture(native::connection_epoch(),level,{p[0],p[1],p[2]},native::visible(),now));
         // Presentation failure must not stop transport or discard session state.
         try {
             const auto base_outfit=actor->GetDefaultVisualOutfit();
-            oxrmp::visual::update(actor->cNameVisual().c_str(), base_outfit.c_str(), pos, motion, equipment);
+            oxrmp::visual::update(actor->cNameVisual().c_str(), base_outfit.c_str(), pos, motion, equipment, actor->cNameSect().c_str());
         } catch(...) {
             if(now-last_visual_error>=std::chrono::seconds(2)) {
                 diagnostic("OXRMP: visual update exception; transport retained");
@@ -139,7 +156,7 @@ void frame(CActor* actor,const char* level) {
             }
             visual::clear();
         }
-        try { campaign_native::update(*actor); }
+        try { campaign_native::update(*actor); update_dialogue(); }
         catch(...) {
             // Failure in the optional observer must not stop co-op or reseed incarnation IDs mid-session.
             campaign_native::state().enabled=false;

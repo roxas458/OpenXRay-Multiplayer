@@ -1,0 +1,19 @@
+#pragma once
+#include <cstdint>
+namespace oxrmp::menu_session {
+// Owner-thread state. Until the menu is explicitly used, preserve the CLI
+// launch configuration, including its manifest. Never modify process/user env.
+enum class Role { solo, host, client };
+enum class Input { ok, bad_address, bad_port };
+enum class Link { waiting, connecting, listening, connected, retrying, rejected, failed };
+struct Settings {
+    Role role=Role::solo;
+    char address[16]="127.0.0.1";
+    std::uint16_t port=29860;
+};
+Input parse(Role, const char* ip, const char* port, Settings&) noexcept;
+Settings effective() noexcept;
+Link status() noexcept;
+void select(const Settings&) noexcept; // resets transport; game UI clears native world/UI first
+const char* launch_value(const char* key) noexcept;
+}

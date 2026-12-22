@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — 0.10.0-dev, co-op interactions
+
+- Added a native Cooperative / Кооператив launcher, Host/Join fields and live transport status without PowerShell. No retail UI resources are copied.
+- Added same-level player markers to the native radar and PDA map without writing persistent spots.
+- Added v13 held-section replication, installed world-model attachment to the animated peer rig, and a real local movement response against fresh peer poses. Unrelated AI/physics and ordinary single player are not globally intercepted.
+- Added host-authorized invitations and actual dialogue choice selection, participant attribution in a transient HUD feed, and detection of a newly granted host quest. Guest campaign display is a read-only mirror, not a copy of the stock solo save.
+- Preserved the 0.9 MSVC endpoint reset fix and manual-only Windows build. See [retail acceptance and restrictions](docs/coop-0.10.md).
+
+
 Development milestones are recorded here. They are source updates, not promises of playable releases.
 
 ## 0.9.0-dev — Host campaign monitor

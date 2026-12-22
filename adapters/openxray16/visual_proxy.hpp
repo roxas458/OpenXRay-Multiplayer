@@ -24,11 +24,14 @@
 #include <string>
 #include <atomic>
 #include <chrono>
+#include "held_visual.hpp"
+#include "player_collision.hpp"
 
 namespace oxrmp::visual {
 class Proxy final : public SpatialBase, public RenderableBase {
     using Clock=std::chrono::steady_clock;
     bool initialized=false, legs_ready=false;
+    held::Visual held_; unsigned previous_slot_=0;
     Clock::time_point retry_cycles_at{};
     Motion previous_motion=Motion::idle;
     Direction previous_direction=Direction::forward;
@@ -99,6 +102,7 @@ public:
         if(renderable.visual && !renderable.invisible) {
             // Secondary (e.g. shadow) passes intentionally pass a null root.
             GEnv.Render->add_Visual(context,root,renderable.visual,renderable.xform);
+            held_.submit(context,root);
             if(root) submissions.fetch_add(1,std::memory_order_relaxed);
         }
     }
@@ -110,9 +114,13 @@ public:
         const bool fresh_action=view.action.sequence && view.action.sequence>played_action;
         const bool keep_action=view.action.sequence && view.action.sequence==active_action;
         const auto motion=(fresh_action || keep_action)?view.action.motion:view.motion;
+        auto* k=renderable.visual->dcast_PKinematics();
+        unsigned held_slot=0;
+        try { held_slot=held_.select(view.health?view.equipment[static_cast<unsigned>(EquipmentSlot::held)]:0,k); }
+        catch(...) { held_.hide(); }
         if(auto* anim=renderable.visual->dcast_PKinematicsAnimated()) {
             const auto animation_now=Clock::now();
-            if(!initialized || previous_motion!=motion || previous_direction!=view.direction || fresh_action ||
+            if(!initialized || previous_motion!=motion || previous_direction!=view.direction || previous_slot_!=held_slot || fresh_action ||
                 (!legs_ready && animation_now>=retry_cycles_at && !fresh_action && !keep_action)) {
                 const auto standard=legs_cycle(motion,view.direction);
                 const bool crouched=motion==Motion::crouch_idle || motion==Motion::crouch_walk;
@@ -121,7 +129,10 @@ public:
                     || play(anim,crouched?"cr_idle_0":"norm_idle_0",initialized) || play(anim,"norm_idle_0",initialized);
                 legs_ready=legs;
                 retry_cycles_at=animation_now+std::chrono::seconds(2);
-                const bool torso=play(anim,crouched?"cr_torso_0_aim_0":"norm_torso_0_aim_0",initialized)
+                const auto stance=crouched?"cr":"norm";
+                const auto suffix=motion==Motion::sprint?"_escape_0":motion==Motion::run?"_aim_3":view.moving?"_aim_2":"_aim_1";
+                const auto held_cycle=std::string(stance)+"_torso_"+std::to_string(held_slot)+suffix;
+                const bool torso=(held_slot && play(anim,held_cycle.c_str(),initialized)) || play(anim,crouched?"cr_torso_0_aim_0":"norm_torso_0_aim_0",initialized)
                     || play(anim,"norm_torso_0_aim_0",initialized);
                 const bool head=play(anim,"head_idle_0",initialized);
                 Msg("OXRMP: cycles id=%llu motion=%u direction=%u legs=%d torso=%d head=%d",
@@ -130,8 +141,9 @@ public:
             }
             anim->UpdateTracks();
         }
-        auto* k=renderable.visual->dcast_PKinematics();
+        previous_slot_=held_slot;
         if(k) k->CalculateBones();
+        try { held_.position(k,renderable.xform); } catch(...) {held_.hide();}
         auto& vis=renderable.visual->getVisData();
         prepare_actor_bounds(vis.box,vis.sphere);
         sync_actor_spatial(*this,renderable.xform,vis.sphere);
@@ -189,6 +201,7 @@ public:
         }
         Msg("OXRMP: actor created peer=%llu token=%llu native_query=%d",static_cast<unsigned long long>(id_),static_cast<unsigned long long>(token_),int(bool(body_)));
     }
+    bool has_visual() const { return visual_ && visual_->loaded(); }
     const ActorBounds& bounds() const { return bounds_; }
     const Equipment& equipment() const { return equipment_; }
     bool update(const native::RemoteView& view,const Fvector& observer,Motion observer_motion,
@@ -259,7 +272,7 @@ inline AppearanceCatalog& catalog() { static AppearanceCatalog value; return val
 inline bool& catalog_initialized() { static bool value=false; return value; }
 inline std::map<std::string,bool>& mesh_cache() { static std::map<std::string,bool> value; return value; }
 inline std::string& last_local_model() { static std::string value; return value; }
-inline void clear() { contacts().clear(); actors().clear(); native_query_space().reset(); outfits().clear(); catalog().clear(); mesh_cache().clear(); last_local_model().clear(); catalog_initialized()=false; }
+inline void clear() { player_collision::clear(); held::catalog()=held::Catalog{}; contacts().clear(); actors().clear(); native_query_space().reset(); outfits().clear(); catalog().clear(); mesh_cache().clear(); last_local_model().clear(); catalog_initialized()=false; }
 inline std::uint64_t& visual_epoch() { static std::uint64_t value=0; return value; }
 inline bool local_mesh_exists(const std::string& name) {
     auto& cache=mesh_cache();
@@ -288,7 +301,7 @@ inline void configure_catalog() {
         start=end+1;
     }
 }
-inline void update(const char* model,const char* default_outfit,const Fvector& observer,Motion observer_motion,const Equipment& local_equipment) {
+inline void update(const char* model,const char* default_outfit,const Fvector& observer,Motion observer_motion,const Equipment& local_equipment,const char* actor_section) {
     using VisualClock=std::chrono::steady_clock;
     static VisualClock::time_point next_report{};
     const auto now=VisualClock::now();
@@ -301,6 +314,8 @@ inline void update(const char* model,const char* default_outfit,const Fvector& o
     const auto epoch=native::connection_epoch();
     if(visual_epoch()!=epoch) { clear(); visual_epoch()=epoch; }
     configure_catalog();
+    try { held::catalog().configure(pSettings,actor_section); }
+    catch(...) { held::catalog()=held::Catalog{}; }
     // Learn the current local actor mesh; never load a peer-supplied path.
     const auto candidate=normalize_model(model?model:"");
     if(!candidate.empty() && local_mesh_exists(candidate)) {
@@ -335,6 +350,7 @@ inline void update(const char* model,const char* default_outfit,const Fvector& o
     },[](std::uint64_t id,std::uint64_t token){
         Msg("OXRMP: remote actor removed peer=%llu token=%llu",static_cast<unsigned long long>(id),static_cast<unsigned long long>(token));
     });
+    std::vector<native::RemoteView> solid;
     for(const auto& v:views) {
         auto resolved=catalog().resolve(v.appearance);
         if(!resolved.empty() && !local_mesh_exists(resolved)) resolved.clear();
@@ -352,8 +368,9 @@ inline void update(const char* model,const char* default_outfit,const Fvector& o
         if(!updated) {
             Msg("OXRMP: remote actor update failed id=%llu",static_cast<unsigned long long>(v.id));
             items.erase(v.id);
-        }
+        } else if(entry->actor->has_visual()) solid.push_back(v);
     }
+    player_collision::publish(solid,epoch,g_pGameLevel,g_actor);
     std::map<std::uint64_t,ActorBounds> bounds;
     bounds.emplace(0,bounds_for({observer.x,observer.y,observer.z},observer_motion));
     for(const auto& entry:items) bounds.emplace(entry.second.token,entry.second.actor->bounds());

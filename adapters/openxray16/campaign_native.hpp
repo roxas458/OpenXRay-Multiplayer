@@ -1,5 +1,6 @@
 #pragma once
 #include "campaign_capture.hpp"
+#include "dialogue_transport.hpp"
 #include "bridge.hpp"
 #include "GameTask.h"
 #include "GametaskManager.h"
@@ -21,7 +22,7 @@ using Clock=std::chrono::steady_clock;
 using Occurrence=std::pair<std::string,std::uint64_t>;
 struct State {
     std::uint64_t epoch=0,level=0;
-    bool initialized=false,enabled=false;
+    bool initialized=false,enabled=false,panel_enabled=false;
     Clock::time_point next{},start{};
     campaign_view::AgentSlots agents;
     campaign_view::Labels sections,tasks;
@@ -113,11 +114,12 @@ inline void update(CActor& actor) {
     if(!level || !native::session_ready() || !g_pGameLevel) {clear();return;}
     if(!s.initialized || s.level!=level || s.epoch!=epoch) {
         clear(); s.initialized=true; s.level=level; s.epoch=epoch; s.start=Clock::now();
-        const char* flag=std::getenv("OXRMP_CAMPAIGN_SYNC"); s.enabled=flag && std::strcmp(flag,"1")==0;
+        const char* flag=std::getenv("OXRMP_CAMPAIGN_SYNC"); s.panel_enabled=flag && std::strcmp(flag,"1")==0; s.enabled=s.panel_enabled||native::talk_enabled();
     }
     const auto now=Clock::now(); if(!s.enabled || now<s.next) return;
     s.next=now+std::chrono::milliseconds(250);
     const bool host=native::is_host(); StoryLabels stories; collect_agents(s,actor,host,stories); collect_tasks(s,host);
+    if(!s.panel_enabled)return;
     const auto& p=actor.Position();
     if(!g_pGameLevel->ObjectSpace.GetBoundingVolume().contains(p)) {
         display().store({}); return;

@@ -13,6 +13,7 @@ struct Sample {
     Equipment equipment{};
     std::uint16_t health=1000;
     Action action{};
+    double pose_age_s=10.; // local monotonic receive age, not supplied on wire
 };
 class Replicas {
 public:

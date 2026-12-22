@@ -47,7 +47,7 @@ std::optional<Sample> Replicas::sample(std::uint64_t id,double now) const {
     if(it==peers_.end() || !std::isfinite(now) || !it->second.has || now<it->second.arrival || now-it->second.arrival>2.0) return std::nullopt;
     const auto& t=it->second;
     auto a=static_cast<float>(std::clamp((now-t.arrival)/t.duration,0.0,1.0));
-    Sample s; float norm=0;
+    Sample s; s.pose_age_s=now-t.arrival; float norm=0;
     for(unsigned i=0;i<3;++i) {
         s.position[i]=t.from.position[i]+(t.to.position[i]/100.f-t.from.position[i])*a;
         s.look[i]=t.from.look[i]+(t.to.look[i]/1000.f-t.from.look[i])*a;

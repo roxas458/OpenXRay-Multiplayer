@@ -1,0 +1,23 @@
+#pragma once
+#include "oxrmp/dialogue.hpp"
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <vector>
+namespace oxrmp::native {
+struct TalkRequest {std::uint64_t peer=0; DialogueChoice choice{};};
+struct TalkInvite {std::uint64_t peer=0;DialogueInvite invite{};};
+std::optional<TalkInvite> talk_invitation();
+bool talk_invite(std::uint64_t level,std::uint64_t npc);
+bool talk_accept_invite(const TalkInvite&);
+bool talk_enabled() noexcept;
+DialogueOffer talk_offer();
+bool talk_publish(const DialogueOffer&);
+bool talk_request(std::size_t row);
+std::optional<TalkRequest> talk_next();
+bool talk_claim(const TalkRequest&);
+void talk_finish(const TalkRequest&,DialogueResult,std::uint64_t task=0);
+void talk_announce(const DialogueChoice&,const std::string&,const std::string&,std::uint64_t);
+std::vector<std::string> talk_notices();
+void talk_local(std::string notice);
+}

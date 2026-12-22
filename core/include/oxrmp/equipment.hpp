@@ -4,7 +4,7 @@
 #include <string_view>
 namespace oxrmp {
 // Observational appearance slots, not authoritative inventory transactions.
-enum class EquipmentSlot : unsigned { outfit, helmet, backpack, count };
+enum class EquipmentSlot : unsigned { outfit, helmet, backpack, held, count };
 using Equipment = std::array<std::uint64_t,static_cast<unsigned>(EquipmentSlot::count)>;
 inline std::uint64_t section_id(std::string_view input) noexcept {
     if(input.empty() || input.size()>128) return 0;

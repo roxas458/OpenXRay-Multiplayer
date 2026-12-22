@@ -11,6 +11,12 @@ template<class Rows> bool unique_rows(const Rows& rows) {
         for(std::size_t j=0;j<i;++j) if(rows[i].id==rows[j].id) return false;
     return true;
 }
+void put_label(Bytes& b,const std::string& text) {
+    put(b,text.size(),1); b.insert(b.end(),text.begin(),text.end());
+}
+void put_choice(Bytes& b,const DialogueChoice& c) {
+    put(b,c.sequence,4);put(b,c.generation,4);put(b,c.level,8);put(b,c.npc,8);put(b,c.dialogue,8);put(b,c.phrase,8);
+}
 bool text_ok(const std::string& s) {
     if(s.empty() || s.size()>128) return false;
     for(unsigned char c:s) if(c<33 || c>126) return false;
@@ -31,7 +37,7 @@ bool valid_pose(const Pose& p) {
 }
 Bytes encode(const Message& m) {
     auto k=static_cast<unsigned>(m.kind);
-    if(k<1 || k>16) return {};
+    if(k<1 || k>22) return {};
     Bytes b{'O','X',static_cast<std::uint8_t>(wire_version),static_cast<std::uint8_t>(k)};
     if(m.kind==Kind::hello) {
         if(m.id || !profile_ok(m.profile)) return {};
@@ -82,6 +88,30 @@ Bytes encode(const Message& m) {
             put(b,m.contents.container,8); put(b,m.contents.revision,4);
             b.push_back(static_cast<std::uint8_t>(m.contents.sections.size()));
             for(const auto& e:m.contents.sections) { put(b,e.section,8); put(b,e.count,2); }
+        } else if(m.kind==Kind::dialogue_offer) {
+            if(m.id!=1 || !valid_dialogue_offer(m.offer)) return {};
+            const auto& o=m.offer;
+            put(b,o.generation,4);put(b,o.level,8);put(b,o.npc,8);put(b,o.dialogue,8);
+            put_label(b,o.npc_label);put(b,o.options.size(),1);
+            for(const auto& x:o.options) {put(b,x.phrase,8);put_label(b,x.label);}
+        } else if(m.kind==Kind::dialogue_request) {
+            if(m.id==1 || !valid_dialogue_choice(m.choice)) return {};
+            put_choice(b,m.choice);
+        } else if(m.kind==Kind::dialogue_invite) {
+            const auto& v=m.invite;
+            if(m.id==1 || !v.sequence || !v.level || !v.npc) return {};
+            put(b,v.sequence,4);put(b,v.level,8);put(b,v.npc,8);
+        } else if(m.kind==Kind::dialogue_invite_reply) {
+            const auto& v=m.invite_reply;
+            if(m.id==1 || !v.sequence || v.result<DialogueResult::accepted || v.result>DialogueResult::duplicate) return {};
+            put(b,v.sequence,4);put(b,static_cast<unsigned>(v.result),1);
+        } else if(m.kind==Kind::dialogue_reply) {
+            if(m.id==1 || !valid_dialogue_reply(m.reply)) return {};
+            put(b,m.reply.sequence,4);put(b,m.reply.generation,4);put(b,static_cast<unsigned>(m.reply.result),1);
+        } else if(m.kind==Kind::dialogue_event) {
+            if(m.id!=1 || !valid_dialogue_event(m.event)) return {};
+            put(b,m.event.speaker,8);put_choice(b,m.event.choice);put(b,m.event.task,8);
+            put_label(b,m.event.label);put_label(b,m.event.npc_label);
         } else if(m.kind==Kind::agent_batch) {
             if(m.id!=1 || !unique_rows(m.agents)) return {};
             put(b,m.agents.size(),1);
@@ -111,7 +141,7 @@ Bytes encode(const Message& m) {
     return b.size()<=max_packet?std::move(b):Bytes{};
 }
 std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
-    if(!d || n<4 || n>max_packet || d[0]!='O' || d[1]!='X' || d[2]!=wire_version || d[3]<1 || d[3]>16)
+    if(!d || n<4 || n>max_packet || d[0]!='O' || d[1]!='X' || d[2]!=wire_version || d[3]<1 || d[3]>22)
         return std::nullopt;
     Message m{static_cast<Kind>(d[3])};
     std::size_t i=4;
@@ -121,6 +151,16 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
         std::uint64_t x=0;
         for(unsigned j=0;j<count;++j) x|=std::uint64_t(d[i++])<<(8*j);
         return x;
+    };
+    auto get_choice=[&]() {
+        DialogueChoice c;
+        c.sequence=static_cast<std::uint32_t>(get(4));c.generation=static_cast<std::uint32_t>(get(4));
+        c.level=get(8);c.npc=get(8);c.dialogue=get(8);c.phrase=get(8);return c;
+    };
+    auto get_label=[&](std::string& out,std::size_t max) {
+        const auto len=get(1);
+        if(!read_ok || len>max || len>n-i) return false;
+        out.assign(reinterpret_cast<const char*>(d+i),static_cast<std::size_t>(len));i+=len;return true;
     };
     if(m.kind==Kind::hello) {
         if(n<11) return std::nullopt;
@@ -134,13 +174,25 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
         }
         if(i!=n || !profile_ok(m.profile)) return std::nullopt;
     } else {
-        if(m.kind==Kind::agent_batch) {
+        if(m.kind==Kind::dialogue_offer) {
+            if(n<42 || n>42+dialogue_name_max+dialogue_options_max*(9+dialogue_label_max)) return std::nullopt;
+        } else if(m.kind==Kind::dialogue_event) {
+            if(n<71 || n>70+dialogue_label_max+dialogue_name_max) return std::nullopt;
+        } else if(m.kind==Kind::dialogue_request) {
+            if(n!=52) return std::nullopt;
+        } else if(m.kind==Kind::dialogue_invite) {
+            if(n!=32) return std::nullopt;
+        } else if(m.kind==Kind::dialogue_invite_reply) {
+            if(n!=17) return std::nullopt;
+        } else if(m.kind==Kind::dialogue_reply) {
+            if(n!=21) return std::nullopt;
+        } else if(m.kind==Kind::agent_batch) {
             if(n<64 || (n-13)%51 || (n-13)/51>campaign_batch_size) return std::nullopt;
         } else if(m.kind==Kind::quest_batch) {
             if(n<35 || n>13+campaign_quest_batch_size*(22+max_campaign_objectives)) return std::nullopt;
         } else if(m.kind==Kind::contents_snapshot) {
             if(n<25 || (n-25)%10 || (n-25)/10>24) return std::nullopt;
-        } else if(n!=(m.kind==Kind::pose?73u:m.kind==Kind::action?17u:m.kind==Kind::interact?29u:m.kind==Kind::world_snapshot?26u:m.kind==Kind::item_transfer?37u:m.kind==Kind::item_snapshot?41u:m.kind==Kind::native_item?55u:12u)) return std::nullopt;
+        } else if(n!=(m.kind==Kind::pose?81u:m.kind==Kind::action?17u:m.kind==Kind::interact?29u:m.kind==Kind::world_snapshot?26u:m.kind==Kind::item_transfer?37u:m.kind==Kind::item_snapshot?41u:m.kind==Kind::native_item?55u:12u)) return std::nullopt;
         m.id=get(8);
         if(!m.id || (m.kind==Kind::welcome && m.id==1) || (m.kind==Kind::reject && m.id!=1)) return std::nullopt;
         if(m.kind==Kind::pose) {
@@ -184,6 +236,30 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
             if(count!=(n-25)/10) return std::nullopt;
             for(unsigned k=0;k<count;++k) m.contents.sections.push_back({get(8),static_cast<std::uint16_t>(get(2))});
             if(m.id!=1 || !valid_contents(m.contents)) return std::nullopt;
+        } else if(m.kind==Kind::dialogue_offer) {
+            auto& o=m.offer;o.generation=static_cast<std::uint32_t>(get(4));o.level=get(8);o.npc=get(8);o.dialogue=get(8);
+            if(m.id!=1 || !get_label(o.npc_label,dialogue_name_max)) return std::nullopt;
+            const auto count=get(1);if(count>dialogue_options_max) return std::nullopt;
+            for(unsigned j=0;j<count;++j) {
+                DialogueOption x;x.phrase=get(8);if(!get_label(x.label,dialogue_label_max))return std::nullopt;
+                o.options.push_back(std::move(x));
+            }
+            if(!valid_dialogue_offer(o)) return std::nullopt;
+        } else if(m.kind==Kind::dialogue_request) {
+            m.choice=get_choice();if(m.id==1 || !valid_dialogue_choice(m.choice)) return std::nullopt;
+        } else if(m.kind==Kind::dialogue_invite) {
+            auto& v=m.invite;v.sequence=static_cast<std::uint32_t>(get(4));v.level=get(8);v.npc=get(8);
+            if(m.id==1 || !v.sequence || !v.level || !v.npc) return std::nullopt;
+        } else if(m.kind==Kind::dialogue_invite_reply) {
+            auto& v=m.invite_reply;v.sequence=static_cast<std::uint32_t>(get(4));v.result=static_cast<DialogueResult>(get(1));
+            if(m.id==1 || !v.sequence || v.result<DialogueResult::accepted || v.result>DialogueResult::duplicate) return std::nullopt;
+        } else if(m.kind==Kind::dialogue_reply) {
+            m.reply.sequence=static_cast<std::uint32_t>(get(4));m.reply.generation=static_cast<std::uint32_t>(get(4));
+            m.reply.result=static_cast<DialogueResult>(get(1));if(m.id==1 || !valid_dialogue_reply(m.reply)) return std::nullopt;
+        } else if(m.kind==Kind::dialogue_event) {
+            auto& ev=m.event;ev.speaker=get(8);ev.choice=get_choice();ev.task=get(8);
+            if(m.id!=1 || !get_label(ev.label,dialogue_label_max) || !get_label(ev.npc_label,dialogue_name_max) ||
+               !valid_dialogue_event(ev)) return std::nullopt;
         } else if(m.kind==Kind::agent_batch) {
             const auto count=get(1);
             if(m.id!=1 || count!=(n-13)/51 || !count || count>campaign_batch_size) return std::nullopt;

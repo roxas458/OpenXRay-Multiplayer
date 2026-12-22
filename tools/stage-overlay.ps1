@@ -19,12 +19,13 @@ foreach ($name in @('LICENSE_SCOPE.md','THIRD_PARTY_NOTICES.md')) {
     Copy-Item (Join-Path $root $name) $stage
 }
 Copy-Item (Join-Path $root 'docs/campaign-0.9.md') (Join-Path $stage 'campaign-0.9.md')
+foreach ($guide in @('cooperative-menu.md','coop-0.10.md','native-shared-dialogue-0.10.md','coop-map-handoff.md')) { Copy-Item (Join-Path $root "docs/$guide") (Join-Path $stage $guide) }
 Copy-Item (Join-Path $root 'docs/overlay-playtest.md') (Join-Path $stage 'README.md')
 foreach ($name in @('start-playtest.ps1','collect-playtest.ps1')) {
     Copy-Item (Join-Path $root "tools/$name") $stage
 }
 $source=(& git -C $root rev-parse HEAD).Trim()
-@("OXRMP source: $source","OpenXRay source: $pin","OXRMP version: 0.9.0-dev","Configuration: Release x64","Upstream base CI run: 45090650370","Upstream base artifact: 14780814377") | Set-Content (Join-Path $stage 'BUILD-INFO.txt') -Encoding utf8
+@("OXRMP source: $source","OpenXRay source: $pin","OXRMP version: 0.10.0-dev","Configuration: Release x64","Upstream base CI run: 45090650370","Upstream base artifact: 14780814377") | Set-Content (Join-Path $stage 'BUILD-INFO.txt') -Encoding utf8
 Get-ChildItem $stage -Recurse -File | Sort-Object FullName | ForEach-Object {
     $relative=$_.FullName.Substring($stage.Length+1).Replace('\','/')
     "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $relative"

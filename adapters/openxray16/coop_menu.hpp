@@ -1,0 +1,152 @@
+#pragma once
+// Native CoP dialog; assets are looked up in the player's existing installation.
+#include "menu_session.hpp"
+#include "menu_text.hpp"
+#include "runtime_api.hpp"
+#include "ui/UIDialogWnd.h"
+#include "xrUICore/Buttons/UI3tButton.h"
+#include "xrUICore/EditBox/UIEditBox.h"
+#include <cstdio>
+namespace oxrmp::coop_menu {
+using menu_session::Role;
+inline void restore_root();
+inline bool russian() { auto lang=StringTable().GetCurrentLanguage(); return lang.c_str() && !xr_strcmp(lang.c_str(),"rus"); }
+class Dialog final: public CUIDialogWnd {
+    using Link=menu_session::Link;
+    bool ru_=russian(), error_=false;
+    CUIEditBox *ip_,*port_;
+    CUI3tButton *host_,*join_,*solo_,*back_;
+    CUIStatic* status_;
+    CUIStatic* label(float x,float y,float w,float h,const char* text,u32 color,bool title=false) {
+        auto* s=xr_new<CUIStatic>("OXRMP label");
+        s->SetAutoDelete(true); AttachChild(s);
+        s->SetWndPos({x,y}); s->SetWndSize({w,h}); s->TextureOff();
+        s->SetFont(title?UI().Font().pFontGraffiti32Russian:UI().Font().pFontLetterica18Russian);
+        s->SetTextColor(color); s->SetVTextAlignment(valCenter); s->SetText(text); s->Enable(false);
+        return s;
+    }
+    CUIEditBox* edit(float x,float y,float w) {
+        auto* e=xr_new<CUIEditBox>(); e->SetAutoDelete(true); AttachChild(e);
+        // Allow extra input so invalid suffixes are rejected, not silently truncated to a valid endpoint.
+        e->Init(64); e->InitCustomEdit({x,y},{w,25});
+        e->InitTexture("ui_inGame2_edit_box_1",false);
+        e->SetTextOffset(6,0); e->SetFont(UI().Font().pFontLetterica18Russian); e->SetTextColor(0xffeee6ce);
+        return e;
+    }
+    CUI3tButton* button(float x,float y,float w,const char* text) {
+        auto* b=xr_new<CUI3tButton>(); b->SetAutoDelete(true); AttachChild(b);
+        b->InitButton({x,y},{w,28}); b->InitTexture("ui_inGame2_Mp_bigbuttone",false);
+        b->SetFont(UI().Font().pFontLetterica18Russian); b->SetTextAlignment(CGameFont::alCenter);
+        b->SetVTextAlignment(valCenter); b->SetText(text); b->SetTextColor(0xffe6ddc8);
+        b->SetStateTextColor(0xffffd990,S_Highlighted); return b;
+    }
+    void release_edit() {
+        if(auto* e=GetKeyboardCapturer()) {
+            if(e==ip_||e==port_) { static_cast<CUIEditBox*>(e)->CaptureFocus(false); SetKeyboardCapture(e,false); }
+        }
+    }
+    void submit(Role role) {
+        menu_session::Settings next;
+        const auto validation=menu_session::parse(role,ip_->GetText(),port_->GetText(),next);
+        if(validation!=menu_session::Input::ok) {
+            error_=true; status_->SetTextColor(0xffffa281);
+            status_->SetText(validation==menu_session::Input::bad_address?menu_text::bad_ip(ru_):menu_text::bad_port(ru_));
+            return;
+        }
+        release_edit();
+        // Clear replicas/physics/HUD and restore background flags before replacing a live role.
+        runtime::shutdown(); menu_session::select(next);
+        error_=false; refresh();
+    }
+    void refresh() {
+        if(error_) return;
+        const auto cfg=menu_session::effective(); const char* s=nullptr;
+        if(cfg.role==Role::solo) s=menu_text::off(ru_);
+        else switch(menu_session::status()) {
+        case Link::waiting: s=cfg.role==Role::host?menu_text::host_wait(ru_):menu_text::client_wait(ru_); break;
+        case Link::connecting: s=menu_text::connecting(ru_); break;
+        case Link::listening: s=menu_text::listening(ru_); break;
+        case Link::connected: s=menu_text::connected(ru_); break;
+        case Link::retrying: s=menu_text::retrying(ru_); break;
+        case Link::rejected: s=menu_text::rejected(ru_); break;
+        case Link::failed: s=menu_text::failed(ru_); break;
+        }
+        status_->SetTextColor(0xffe9cf95); status_->SetText(s?s:"");
+    }
+public:
+    Dialog():CUIDialogWnd("OXRMP cooperative setup") {
+        m_bWorkInPause=true;
+        SetWndPos({0,0}); SetWndSize({1024,768});
+        auto* bg=xr_new<CUIStatic>("OXRMP frame");
+        bg->SetAutoDelete(true); AttachChild(bg); bg->SetWndPos({182,160}); bg->SetWndSize({660,430});
+        bg->SetStretchTexture(true); bg->InitTexture("ui_inGame2_main_window_small",false); bg->Enable(false);
+        label(226,184,570,40,menu_text::title(ru_),0xffeee3c5,true);
+        label(226,227,565,22,menu_text::subtitle(ru_),0xffb5aa90);
+        label(226,264,285,23,menu_text::ip(ru_),0xffd5cdbb);
+        label(540,264,200,23,menu_text::port(ru_),0xffd5cdbb);
+        ip_=edit(226,290,285); port_=edit(540,290,190);
+        label(226,330,575,24,menu_text::localhost(ru_),0xffe0d9c8);
+        label(226,355,575,24,menu_text::lan(ru_),0xffe0d9c8);
+        label(226,380,575,24,menu_text::world(ru_),0xffe0d9c8);
+        status_=label(226,419,580,30,"",0xffe9cf95);
+        host_=button(225,465,178,menu_text::host(ru_)); join_=button(420,465,178,menu_text::client(ru_));
+        solo_=button(615,465,178,menu_text::solo(ru_)); back_=button(615,505,178,menu_text::back(ru_));
+        label(226,545,580,20,menu_text::keys(ru_),0xffbeb49e);
+    }
+    void Show(bool value) override {
+        if(!value) { release_edit(); restore_root(); }
+        CUIDialogWnd::Show(value);
+        if(value) {
+            const auto cfg=menu_session::effective(); char p[6];
+            std::snprintf(p,sizeof p,"%u",unsigned(cfg.port));
+            ip_->SetText(cfg.address); port_->SetText(p); error_=false; refresh();
+        }
+    }
+    void Update() override { CUIDialogWnd::Update(); refresh(); }
+    void SendMessage(CUIWindow* from,s16 msg,void* data=nullptr) override {
+        if(msg==BUTTON_CLICKED) {
+            if(from==back_) { HideDialog(); return; }
+            if(from==host_) { submit(Role::host); return; }
+            if(from==join_) { submit(Role::client); return; }
+            if(from==solo_) { submit(Role::solo); return; }
+        }
+        CUIDialogWnd::SendMessage(from,msg,data);
+    }
+    bool OnKeyboardAction(int key,EUIMessages event) override {
+        if(event==WINDOW_KEY_PRESSED) {
+            switch(key) {
+            case SDL_SCANCODE_ESCAPE: HideDialog(); return true;
+            case SDL_SCANCODE_TAB: {
+                auto* next=GetKeyboardCapturer()==ip_?port_:ip_;
+                release_edit(); next->CaptureFocus(true); return true;
+            }
+            case SDL_SCANCODE_F1: submit(Role::host); return true;
+            case SDL_SCANCODE_F2: submit(Role::client); return true;
+            case SDL_SCANCODE_F3: submit(Role::solo); return true;
+            }
+        }
+        return CUIDialogWnd::OnKeyboardAction(key,event);
+    }
+};
+}
+
+// Included by MainMenu.cpp only: its UI owns this modal for the same lifetime
+// as its stock Lua dialog. No engine class layout/retail script is changed.
+#include "menu_entry.hpp"
+#include "ui/UIMMShniaga.h"
+namespace oxrmp::coop_menu {
+namespace { Dialog* dialog=nullptr; CUIMMShniaga* underlying=nullptr; }
+const char* entry_text() { return menu_text::title(russian()); }
+void open(CUIMMShniaga& menu) {
+    if(!dialog) dialog=xr_new<Dialog>();
+    if(dialog->IsShown()) return;
+    underlying=&menu; underlying->SetVisibleMagnifier(false);
+    MainMenu()->StartDialog(dialog,false);
+}
+inline void restore_root() {
+    if(underlying) { underlying->SetVisibleMagnifier(true); underlying=nullptr; }
+}
+inline void clear_dialog() {
+    if(dialog) { dialog->HideDialog(); restore_root(); xr_delete(dialog); }
+}
+}

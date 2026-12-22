@@ -1,5 +1,7 @@
 # Native actor and physics foundation (0.8.0)
 
+**Subsequent user playtest (Windows, 0.8):** a two-copy session showed the other humanoid. The equipped weapon was not visible and characters passed through each other. No screenshot is included. This does not validate the later 0.10 changes.
+
 Pinned upstream: [OpenXRay e973013](https://github.com/OpenXRay/xray-16/commit/e973013044fd9afcfa4eb214a811988d14b71a0d).
 
 ## Architecture and limits

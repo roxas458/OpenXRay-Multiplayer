@@ -1,0 +1,51 @@
+// Compiled once, inside the portable bridge's translation unit.
+namespace oxrmp::menu_session {
+namespace {
+Settings selected{};
+char service[6]="29860";
+bool explicitly_selected=false;
+Link current_link=Link::waiting;
+}
+Input parse(Role role,const char* ip,const char* raw,Settings& out) noexcept {
+    Settings result;
+    result.role=role;
+    if(role!=Role::solo) {
+        if(!local_ipv4(ip)) return Input::bad_address;
+        if(!raw || !*raw || *raw=='0') return Input::bad_port;
+        unsigned n=0;
+        for(const char* p=raw;*p;++p) {
+            if(*p<'0'||*p>'9') return Input::bad_port;
+            n=n*10+unsigned(*p-'0');
+            if(n>65535) return Input::bad_port;
+        }
+        result.port=static_cast<std::uint16_t>(n);
+        std::snprintf(result.address,sizeof result.address,"%s",ip);
+    }
+    out=result;
+    return Input::ok;
+}
+const char* launch_value(const char* key) noexcept {
+    if(!explicitly_selected) return std::getenv(key);
+    if(std::strcmp(key,"OXRMP_MODE")==0)
+        return selected.role==Role::host?"host":(selected.role==Role::client?"client":nullptr);
+    if(std::strcmp(key,"OXRMP_GAME")==0) return "cop";
+    if(std::strcmp(key,"OXRMP_MANIFEST")==0) return "cop-local-test";
+    if(std::strcmp(key,"OXRMP_ADDRESS")==0) return selected.address;
+    if(std::strcmp(key,"OXRMP_PORT")==0) return service;
+    return std::getenv(key);
+}
+Settings effective() noexcept {
+    if(explicitly_selected) return selected;
+    Settings result;
+    const char* role=std::getenv("OXRMP_MODE"),*ip=std::getenv("OXRMP_ADDRESS"),*port=std::getenv("OXRMP_PORT");
+    if(role && (!std::strcmp(role,"host") || !std::strcmp(role,"client")))
+        parse(!std::strcmp(role,"host")?Role::host:Role::client,ip?ip:"127.0.0.1",port?port:"29860",result);
+    return result;
+}
+Link status() noexcept { return current_link; }
+void select(const Settings& config) noexcept {
+    native::stop(); // release even when retry was latched by a rejected handshake
+    selected=config; explicitly_selected=true;
+    std::snprintf(service,sizeof service,"%u",unsigned(selected.port));
+}
+}

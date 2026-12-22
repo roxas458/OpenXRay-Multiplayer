@@ -8,6 +8,7 @@ import tempfile
 import time
 
 def main():
+    label = sys.argv[2] if len(sys.argv)>2 else "campaign"
     binary = str(pathlib.Path(sys.argv[1]).resolve())
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.bind(("127.0.0.1", 0))
@@ -29,7 +30,7 @@ def main():
                     p.kill()
                 output = p.communicate()[0]
                 print(role, p.returncode, output)
-                ok = ok and p.returncode == 0 and "campaign OK: " + role in output
+                ok = ok and p.returncode == 0 and label + " OK: " + role in output
             if not ok:
                 print("Reached phases:", sorted(os.listdir(directory)))
                 raise SystemExit(1)

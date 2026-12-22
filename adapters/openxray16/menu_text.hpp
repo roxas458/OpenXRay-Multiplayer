@@ -1,0 +1,37 @@
+﻿#pragma once
+// The retail Russian font reads Windows-1251 bytes. Keep readable UTF-16
+// literals, converted at compile time (ASCII+Cyrillic; no system locale/ACP).
+#include <array>
+namespace oxrmp::menu_text {
+template<std::size_t N> constexpr std::array<char,N> russian(const char16_t (&s)[N]) {
+    std::array<char,N> out{};
+    for(std::size_t i=0;i<N;++i) {
+        const auto c=s[i];
+        out[i]=static_cast<char>(c<128?c:(c>=0x410&&c<=0x44f?0xc0+c-0x410:(c==0x401?0xa8:(c==0x451?0xb8:'?'))));
+    }
+    return out;
+}
+inline const char* title(bool ru) { static constexpr auto r=russian(u"Кооператив"); return ru?r.data():"Cooperative"; }
+inline const char* subtitle(bool ru) { static constexpr auto r=russian(u"OXRMP  /  ЛОКАЛЬНАЯ СЕТЬ"); return ru?r.data():"OXRMP  /  PRIVATE NETWORK"; }
+inline const char* ip(bool ru) { static constexpr auto r=russian(u"IPv4-адрес хоста"); return ru?r.data():"Host IPv4 address"; }
+inline const char* port(bool ru) { static constexpr auto r=russian(u"Порт UDP"); return ru?r.data():"UDP port"; }
+inline const char* localhost(bool ru) { static constexpr auto r=russian(u"Два окна на одном ПК: в обоих укажи 127.0.0.1."); return ru?r.data():"Two windows on one PC: use 127.0.0.1 in both."; }
+inline const char* lan(bool ru) { static constexpr auto r=russian(u"Два ПК: в обоих окнах укажи локальный IP хоста."); return ru?r.data():"Two PCs: enter the host PC's LAN address on both."; }
+inline const char* world(bool ru) { static constexpr auto r=russian(u"Затем продолжи или загрузи одну локацию в обоих окнах."); return ru?r.data():"Then resume, start or load the same level on both PCs."; }
+inline const char* host(bool ru) { static constexpr auto r=russian(u"Создать игру"); return ru?r.data():"Host"; }
+inline const char* client(bool ru) { static constexpr auto r=russian(u"Подключиться"); return ru?r.data():"Join"; }
+inline const char* solo(bool ru) { static constexpr auto r=russian(u"Одиночная игра"); return ru?r.data():"Single player"; }
+inline const char* back(bool ru) { static constexpr auto r=russian(u"Назад [Esc]"); return ru?r.data():"Back [Esc]"; }
+inline const char* keys(bool ru) { static constexpr auto r=russian(u"Tab: адрес / порт   |   F1: создать   F2: войти   F3: одному"); return ru?r.data():"Tab: edit address / port   |   F1: host   F2: join   F3: solo"; }
+inline const char* bad_ip(bool ru) { static constexpr auto r=russian(u"Введи локальный IPv4-адрес или адрес 127.0.0.1."); return ru?r.data():"Enter a private LAN or loopback IPv4 address."; }
+inline const char* bad_port(bool ru) { static constexpr auto r=russian(u"Введи номер порта UDP от 1 до 65535."); return ru?r.data():"Enter a UDP port from 1 to 65535."; }
+inline const char* off(bool ru) { static constexpr auto r=russian(u"Одиночная игра: кооператив выключен."); return ru?r.data():"Single player: co-op is off."; }
+inline const char* host_wait(bool ru) { static constexpr auto r=russian(u"Режим хоста выбран. Вернись в игру или загрузи локацию."); return ru?r.data():"Host selected. Return to the game or load a level."; }
+inline const char* client_wait(bool ru) { static constexpr auto r=russian(u"Вход выбран. Вернись в игру или загрузи локацию."); return ru?r.data():"Join selected. Return to the game or load a level."; }
+inline const char* connecting(bool ru) { static constexpr auto r=russian(u"Подключение к хосту..."); return ru?r.data():"Connecting to host..."; }
+inline const char* listening(bool ru) { static constexpr auto r=russian(u"Хост запущен и ждёт игроков."); return ru?r.data():"Host is listening for players."; }
+inline const char* connected(bool ru) { static constexpr auto r=russian(u"Соединение с хостом установлено."); return ru?r.data():"Connected to host."; }
+inline const char* retrying(bool ru) { static constexpr auto r=russian(u"Нет связи. Проверь хост, адрес и порт. Повторяем попытку."); return ru?r.data():"Network unavailable. Check the host, address and port; retrying."; }
+inline const char* rejected(bool ru) { static constexpr auto r=russian(u"Вход отклонён. Проверь версию и локацию и повтори вход."); return ru?r.data():"Session rejected. Match builds and level, then select Join again."; }
+inline const char* failed(bool ru) { static constexpr auto r=russian(u"Ошибка сети. Проверь настройки и выбери режим ещё раз."); return ru?r.data():"Network stopped. Check settings, then select the role again."; }
+}

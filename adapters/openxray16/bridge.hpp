@@ -17,6 +17,7 @@ struct RemoteView {
     Equipment equipment;
     std::uint16_t health;
     Action action;
+    double pose_age_s=10.;
 };
 std::vector<RemoteView> visible();
 std::uint64_t connection_epoch() noexcept;

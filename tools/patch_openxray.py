@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
 """Opt-in local source integration; never rewrite upstream history."""
+from patch_transfer_preview import transfer_preview_edits
+from patch_coop_markers import coop_marker_edits
+from patch_dialogue import dialogue_edits
+from patch_player_collision import prepare as prepare_player_collision
+from patch_coop_menu import menu_edits
 import argparse
 import pathlib
 import subprocess
@@ -15,6 +20,10 @@ def main():
         raise SystemExit("Unexpected OpenXRay revision")
     if subprocess.check_output(["git","-C",str(ENGINE),"status","--porcelain"],text=True).strip():
         raise SystemExit("OpenXRay working tree must be clean")
+    marker_files=coop_marker_edits(ENGINE)
+    marker_files.update(transfer_preview_edits(ENGINE))
+    talk_files=dialogue_edits(ENGINE)
+    coop_files=menu_edits(ENGINE)
     level=ENGINE/"src/xrGame/Level.cpp"
     network=ENGINE/"src/xrGame/Level_network.cpp"
     cmake=ENGINE/"src/xrGame/CMakeLists.txt"
@@ -23,6 +32,7 @@ def main():
     actor_events=ENGINE/"src/xrGame/Actor_Events.cpp"
     game_object=ENGINE/"src/xrGame/GameObject.cpp"
     hud=ENGINE/"src/xrGame/HUDManager.cpp"
+    actor_cpp,player_collision_bytes=prepare_player_collision(ENGINE)
     data=level.read_bytes()
     nl=b"\r\n" if b"\r\n" in data else b"\n"
     edits=[
@@ -124,19 +134,25 @@ target_link_libraries(xrGame PRIVATE oxrmp_net)
 """
     # xrGame is at engines/openxray16/src/xrGame; four parents reach project root.
     if not (ROOT/"third_party/enet/CMakeLists.txt").exists(): raise SystemExit("Initialize ENet first")
-    required=('runtime_api.hpp','runtime_impl.hpp','oxrmp_native_bridge.hpp','bridge.hpp','visual_proxy.hpp','actor_spatial.hpp','native_query_body.hpp','world_binding.hpp','native_inventory.hpp','campaign_native.hpp','campaign_capture.hpp','campaign_view.hpp')
+    required=('runtime_api.hpp','runtime_impl.hpp','oxrmp_native_bridge.hpp','bridge.hpp','visual_proxy.hpp','actor_spatial.hpp','native_query_body.hpp','world_binding.hpp','native_inventory.hpp','campaign_native.hpp','campaign_capture.hpp','campaign_view.hpp','player_collision.hpp','collision_math.hpp','held_visual.hpp','held_attachment.hpp','held_asset.hpp','dialogue_native.inc','dialogue_runtime.hpp','dialogue_transport.hpp','dialogue_transport.inc','dialogue_hud.hpp','dialogue_view.hpp')
+    required+=('coop_map_draw.hpp','coop_peer_view.hpp','coop_transfer_preview.hpp')
+    required+=('coop_menu.hpp','menu_entry.hpp','menu_text.hpp','menu_session.hpp','menu_session.inc')
     missing=[name for name in required if not (ROOT/'adapters/openxray16'/name).is_file()]
     if missing: raise SystemExit('Missing adapter headers: '+', '.join(missing))
     if args.check:
         print('Pinned source contexts and adapter headers validated; no files modified.')
         return
     # Use a unique include name to avoid colliding with an engine header.
+    for file,updated in coop_files.items(): file.write_bytes(updated)
     level.write_bytes(data)
     network.write_bytes(net)
     cmake.write_bytes(cm+append)
     door_header.write_bytes(dh)
     door_source.write_bytes(ds)
     actor_events.write_bytes(ae)
+    for file,content in marker_files.items(): file.write_bytes(content)
+    for file,data in talk_files.items(): file.write_bytes(data)
+    actor_cpp.write_bytes(player_collision_bytes)
     hud.write_bytes(hd)
     game_object.write_bytes(go)
     print("Local overlay applied; build with upstream CMake instructions.")

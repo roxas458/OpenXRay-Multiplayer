@@ -1,0 +1,58 @@
+// Headless command capture around the same draw adapter used by pinned UIMap.cpp.
+// Not a game screenshot: supplies a test map projector and records emitted geometry.
+#include <cstdint>
+#include <vector>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <memory>
+#include <string>
+using u32=std::uint32_t;
+struct Fvector2{float x,y;};
+struct Frect{float x1,y1,x2,y2;};
+struct MapName{const char* n;const char* c_str()const{return n;}};
+struct CUICustomMap {
+    const char* level="zaton";
+    Frect area{0,0,100,100}, rect{0,0,100,100};
+    bool rotation{};int projected{};
+    ::MapName MapName(){return {level};}
+    Frect WorkingArea(){return area;}
+    void GetAbsolutePos(Fvector2& p){p={rect.x1,rect.y1};}
+    void GetAbsoluteRect(Frect& r){r=rect;}
+    Fvector2 ConvertRealToLocal(Fvector2 p,bool draw){++projected;if(!draw)return {-9999,-9999};return rotation?Fvector2{50+p.y,50-p.x}:Fvector2{50+p.x,50-p.y};}
+};
+constexpr float UI_BASE_WIDTH=1024,UI_BASE_HEIGHT=768;
+struct {unsigned dwWidth=1024,dwHeight=768;} Device;
+struct Data{int m_currentPointType{};float get_current_kx()const{return 1.f;}};
+inline Data& UI(){static Data d;return d;}
+struct IShader{bool active{};bool inited()const{return active;}void create(const char*){active=true;}};
+using ui_shader=std::shared_ptr<IShader>;
+struct IUIRender{enum{ptTriList};};
+struct Render{unsigned batches{},capacity{},count{};bool over{};std::vector<std::array<float,2>> inner;std::uint32_t wanted{};
+ void SetShader(IShader&){} void StartPrimitive(unsigned n,int,int){++batches;capacity=n;count=0;}
+ void PushPoint(float x,float y,float,std::uint32_t color,int,int){if(color==wanted)inner.push_back({x,y});if(++count>capacity)over=true;}
+ void FlushPrimitive(){} };
+struct {Render* UIRender{};} GEnv;
+#define DELIMITER "/"
+#include "coop_map_draw.hpp"
+#define CHECK(x) do{if(!(x))return __LINE__;}while(false)
+int main(){
+ using namespace oxrmp;using namespace peer_view;
+ Render r;GEnv.UIRender=&r;ui_shader shader=std::make_shared<IShader>();CUICustomMap m;
+ Frame f{};f.epoch=3;std::copy_n("zaton",6,f.level.data());f.count=1;auto now=Clock::now();
+ f.peers[0]={12,{10,777,7},now};mailbox().publish(f);r.wanted=color(12);
+ coop_map::draw(m,shader,true,false);
+ CHECK(m.projected==1 && r.batches==1 && r.count>18 && !r.over && r.inner.size()>6);
+ CHECK(std::abs(r.inner[0][0]-60.f)<.01f && std::abs(r.inner[0][1]-(43.f-2.8f))<.01f);
+ r.inner.clear();m.rotation=true;coop_map::draw(m,shader,true,false);CHECK(r.batches==2 && std::abs(r.inner[0][0]-57.f)<.01f);
+ m.level="jupiter";coop_map::draw(m,shader,false,true);CHECK(r.batches==2);
+ m.level="zaton";f.peers[0].sampled-=std::chrono::seconds(3);mailbox().publish(f);coop_map::draw(m,shader,true,false);CHECK(r.batches==2);
+ f.peers[0]={12,{-46,0,46},now};mailbox().publish(f);m.rotation=false;coop_map::draw(m,shader,true,false);CHECK(r.batches==2);
+ coop_map::draw(m,shader,false,true);CHECK(r.batches==3);
+ m.area={45,45,95,95};coop_map::draw(m,shader,false,true);CHECK(r.batches==3);
+ f.peers[0]={0xffffffffffffffffull,{0,0,0},now};m.area={-2000,-2000,2000,2000};m.rect=m.area;
+ // Wide rectangular viewport with full 20-digit peer ID: geometry stays in reservation.
+ m.rect={0,0,1024,768};m.area=m.rect;f.peers[0].pos={200,0,-200};mailbox().publish(f);
+ coop_map::draw(m,shader,false,true);CHECK(r.batches==4 && !r.over);
+ mailbox().publish({});coop_map::draw(m,shader,false,false);CHECK(r.batches==4);
+}

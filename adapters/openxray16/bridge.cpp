@@ -1,4 +1,5 @@
 #include "bridge.hpp"
+#include "dialogue_transport.hpp"
 #include "oxrmp/endpoint.hpp"
 #include "oxrmp/replica.hpp"
 #include "oxrmp/retry.hpp"
@@ -12,11 +13,18 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include "menu_session.hpp"
+#include "menu_session.inc"
 namespace oxrmp::native {
 namespace {
 using Clock=std::chrono::steady_clock;
 std::unique_ptr<Endpoint> endpoint;
 Replicas replicas;
+std::optional<TalkRequest> talk_requested;
+std::optional<TalkInvite> talk_invited;
+Clock::time_point invite_received{};
+std::deque<std::string> dialogue_rows;
+std::uint32_t talk_sequence=0;
 NativeItemRegistry native_registry;
 std::set<std::uint16_t> ownership_candidates;
 std::string map;
@@ -42,12 +50,14 @@ void blocked(Logger log,Clock::time_point now,const char* reason) {
 }
 double time_now() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
 void clear_connection() noexcept {
+    talk_requested.reset();talk_invited.reset();dialogue_rows.clear();talk_sequence=0;
     if(endpoint) ++epoch;
     native_registry=NativeItemRegistry{}; ownership_candidates.clear();
     endpoint.reset(); replicas.clear(); sequence=0; action_sequence=0; interaction_sequence=0; pending.clear(); motion_initialized=false; previous_motion=Motion::idle; last={}; last_send={}; last_log={}; last_report={}; last_blocked={}; rx_poses=0; accepted_poses=0;
 }
 void retry_later(Logger log,Clock::time_point now) {
     clear_connection();
+    menu_session::current_link=menu_session::Link::retrying;
     const auto seconds=retry.failed(now);
     char message[128];
     std::snprintf(message,sizeof message,"OXRMP: transport retry scheduled in %u s",seconds);
@@ -65,9 +75,9 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
         const auto now=Clock::now();
         if(!configured) {
             configured=true;
-            const char* mode=std::getenv("OXRMP_MODE");
-            const char* manifest=std::getenv("OXRMP_MANIFEST");
-            const char* game=std::getenv("OXRMP_GAME");
+            const char* mode=menu_session::launch_value("OXRMP_MODE");
+            const char* manifest=menu_session::launch_value("OXRMP_MANIFEST");
+            const char* game=menu_session::launch_value("OXRMP_GAME");
             if(!mode || !manifest || !game) return;
             Game target;
             if(std::strcmp(game,"cop")==0) target=Game::call_of_pripyat;
@@ -76,9 +86,9 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             hosting=std::strcmp(mode,"host")==0;
             if(!hosting && std::strcmp(mode,"client")!=0) { log("OXRMP: invalid mode"); return; }
             profile={target,"openxray16:"+map,manifest,wire_version};
-            const char* ip=std::getenv("OXRMP_ADDRESS");
+            const char* ip=menu_session::launch_value("OXRMP_ADDRESS");
             address=ip?ip:"127.0.0.1";
-            if(const char* raw=std::getenv("OXRMP_PORT")) {
+            if(const char* raw=menu_session::launch_value("OXRMP_PORT")) {
                 unsigned value=0;
                 for(const char* c=raw;*c;++c) {
                     if(*c<'0' || *c>'9' || value>6553) { value=0; break; }
@@ -92,7 +102,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             enabled=true;
             char message[256];
-            std::snprintf(message,sizeof message,"OXRMP: 0.9.0-dev mode=%s level=%s protocol=%u",mode,map.c_str(),unsigned(wire_version));
+            std::snprintf(message,sizeof message,"OXRMP: 0.10.0-dev mode=%s level=%s protocol=%u",mode,map.c_str(),unsigned(wire_version));
             log(message);
         }
         if(!enabled) return;
@@ -103,6 +113,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             if(!ok || (hosting && !endpoint->ready())) {
                 log("OXRMP: transport initialization failed"); retry_later(log,now); return;
             }
+            menu_session::current_link=hosting?menu_session::Link::listening:menu_session::Link::connecting;
             if(hosting) retry.connected();
             char started[192];
             std::snprintf(started,sizeof started,"OXRMP: level-scoped local transport started mode=%s address=%s port=%u",hosting?"host":"client",address.c_str(),unsigned(port));
@@ -112,14 +123,40 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
         const auto messages=endpoint->poll();
         if(std::any_of(messages.begin(),messages.end(),[](const Message& m){return m.kind==Kind::reject;})) {
             log("OXRMP: session rejected; retries stopped until level reload");
-            clear_connection(); retry.reject(); return;
+            clear_connection(); retry.reject(); menu_session::current_link=menu_session::Link::rejected; return;
         }
         if(!endpoint->active()) { log("OXRMP: session closed"); retry_later(log,now); return; }
         for(const auto& m:messages) {
             if(m.kind==Kind::welcome) {
                 if(!endpoint->ready()) { log("OXRMP: ready failed"); retry_later(log,now); return; }
                 retry.connected();
+                menu_session::current_link=menu_session::Link::connected;
                 log("OXRMP: session admitted");
+            }
+            else if(m.kind==Kind::dialogue_invite && hosting) {
+                talk_invited=TalkInvite{m.id,m.invite};invite_received=Clock::now();
+            }
+            else if(m.kind==Kind::dialogue_invite_reply && !hosting) {
+                const auto code=m.invite_reply.result;
+                if(code==DialogueResult::accepted)talk_local("Invitation delivered. Waiting for the host to accept.");
+                else if(code==DialogueResult::too_far)talk_local("Invite refused: move closer to the host's NPC.");
+                else if(code==DialogueResult::busy)talk_local("Host already has an invitation or a conversation.");
+                else if(code==DialogueResult::rate_limited)talk_local("Please wait before inviting again.");
+                else talk_local("This shared conversation is unavailable.");
+            }
+            else if(m.kind==Kind::dialogue_request) {
+                if(hosting)talk_requested=TalkRequest{m.id,m.choice};
+            }
+            else if(m.kind==Kind::dialogue_event) {
+                const auto& e=m.event;
+                talk_local("P"+std::to_string(e.speaker)+" > "+(e.npc_label.empty()?std::string("NPC"):e.npc_label)+": "+e.label);
+                if(e.task)talk_local("P"+std::to_string(e.speaker)+" | New shared task in host journal.");
+            } else if(m.kind==Kind::dialogue_reply && m.reply.result!=DialogueResult::accepted) {
+                const char* why=m.reply.result==DialogueResult::too_far?"Move closer to the host's NPC.":
+                    m.reply.result==DialogueResult::busy?"Another player is choosing.":
+                    m.reply.result==DialogueResult::rate_limited?"Please wait.":
+                    m.reply.result==DialogueResult::stale?"That dialogue choice has expired.":"Choice is not available.";
+                talk_local(why);
             }
             else if(m.kind==Kind::contents_snapshot) {
                 char message[192];
@@ -214,7 +251,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             last=pose; sequence=pose.sequence; last_send=now;
             if(sequence==1) log("OXRMP: first local pose published");
         } else blocked(log,now,"Endpoint::publish rejected pose");
-    } catch(...) { clear_connection(); retry.reject(); log("OXRMP: bridge stopped after error; reload level to retry"); }
+    } catch(...) { clear_connection(); retry.reject(); menu_session::current_link=menu_session::Link::failed; log("OXRMP: bridge stopped after error; reload level to retry"); }
 }
 std::uint64_t connection_epoch() noexcept { return epoch; }
 bool session_ready() noexcept { return endpoint && endpoint->is_ready(); }
@@ -273,7 +310,7 @@ std::optional<NativeItem> native_item(std::uint64_t token) { return endpoint?end
 std::vector<RemoteView> visible() {
     std::vector<RemoteView> result;
     for(const auto& entry:replicas.visible(time_now()))
-        result.push_back({entry.first,entry.second.position,entry.second.look,entry.second.moving,entry.second.body_yaw,entry.second.motion,entry.second.direction,entry.second.appearance,entry.second.equipment,entry.second.health,entry.second.action});
+        result.push_back({entry.first,entry.second.position,entry.second.look,entry.second.moving,entry.second.body_yaw,entry.second.motion,entry.second.direction,entry.second.appearance,entry.second.equipment,entry.second.health,entry.second.action,entry.second.pose_age_s});
     return result;
 }
 std::uint64_t campaign_level() noexcept { return session_ready()?campaign_level_id(profile.adapter):0; }
@@ -281,5 +318,7 @@ bool observe_agent(const AgentState& state) { return is_host() && endpoint->obse
 bool observe_quest(const QuestState& state) { return is_host() && endpoint->observe_quest(state); }
 std::vector<AgentState> agent_snapshots() { return session_ready()?endpoint->agent_snapshots():std::vector<AgentState>{}; }
 std::vector<QuestState> quest_snapshots() { return session_ready()?endpoint->quest_snapshots():std::vector<QuestState>{}; }
-void stop() noexcept { clear_connection(); retry.reset(); configured=false; enabled=false; hosting=false; port=29860; map.clear(); address.clear(); }
+void stop() noexcept { menu_session::current_link=menu_session::Link::waiting; clear_connection(); retry.reset(); configured=false; enabled=false; hosting=false; port=29860; map.clear(); address.clear(); }
 }
+
+#include "dialogue_transport.inc"

@@ -35,6 +35,17 @@ public:
     bool observe_quest(const QuestState&);
     std::vector<AgentState> agent_snapshots() const;
     std::vector<QuestState> quest_snapshots() const;
+    // Offer observations have generation zero; endpoint issues visit-scoped generations.
+    // Passing {} closes the offer. Only a host may publish or resolve an action.
+    bool set_dialogue_offer(const DialogueOffer&);
+    DialogueOffer dialogue_offer() const;
+    bool request_dialogue(const DialogueChoice&);
+    // Invite a story NPC; only host's explicit, revalidated UI consent may open talk.
+    bool invite_dialogue(std::uint64_t level,std::uint64_t npc);
+    bool claim_dialogue_invite(std::uint64_t peer,std::uint32_t sequence);
+    bool claim_dialogue(std::uint64_t peer,std::uint32_t sequence);
+    bool resolve_dialogue(std::uint64_t peer,std::uint32_t sequence,DialogueResult,std::uint64_t task=0);
+    bool announce_dialogue(const DialogueChoice&,const std::string& label,std::uint64_t task=0,const std::string& npc_label={});
     void close();
     std::uint64_t id() const;
     bool active() const;

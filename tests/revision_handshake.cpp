@@ -14,11 +14,11 @@ static bool send_fixture(ENetPeer* peer,const Bytes& bytes) {
     if(enet_peer_send(peer,0,packet)!=0){enet_packet_destroy(packet);return false;}
     return true;
 }
-static bool check(bool newHost) {
+static bool check(bool newHost,std::uint8_t version) {
     ENetAddress ip{};if(enet_address_set_host_ip(&ip,"127.0.0.1")!=0) return false;
     Profile profile{Game::call_of_pripyat,"openxray16:zaton","revision-test",wire_version};
-    Bytes v11reject{'O','X',11,3,1,0,0,0,0,0,0,0};
-    auto old=profile;old.protocol=11;auto v11hello=encode({Kind::hello,0,old});v11hello[2]=11;
+    Bytes v11reject{'O','X',version,3,1,0,0,0,0,0,0,0};
+    auto old=profile;old.protocol=version;auto v11hello=encode({Kind::hello,0,old});v11hello[2]=version;
     Endpoint modern;
     NativeHost legacy(nullptr,enet_host_destroy);
     if(newHost) {
@@ -56,7 +56,7 @@ static bool check(bool newHost) {
 }
 int main() {
     if(enet_initialize()!=0)return 1;
-    const bool ok=check(true)&&check(false);enet_deinitialize();
-    if(!ok)std::cerr<<"v11/v12 refusal was not explicit in both directions\n";
+    const bool ok=check(true,11)&&check(false,11)&&check(true,12)&&check(false,12);enet_deinitialize();
+    if(!ok)std::cerr<<"legacy refusal was not explicit in both directions\n";
     return ok?0:2;
 }

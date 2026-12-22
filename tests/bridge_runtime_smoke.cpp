@@ -29,6 +29,9 @@ int main(int argc,char** argv) {
         return marked("host."+phase) && marked("guest1."+phase) && marked("guest2."+phase);
     };
     const float p[]={float(self),0.f,3.f}, look[]={0.f,0.f,1.f};
+    const std::array<std::uint64_t,4> original={0,section_id("host_prop"),section_id("peer_one_prop"),section_id("peer_two_prop")};
+    const auto replacement=section_id("new_peer_two_prop");
+    const auto held=static_cast<unsigned>(EquipmentSlot::held);
     using Clock=std::chrono::steady_clock;
     const auto deadline=Clock::now()+std::chrono::seconds(19);
     std::uint64_t initial_epoch=0, previous_guest=0;
@@ -42,9 +45,10 @@ int main(int argc,char** argv) {
             native::stop(); dropped=true; mark("guest2.left");
         }
         // Observe removal on both remaining machines before reusing this game process.
+        Equipment equipment{}; equipment[held]=host && marked("resume")?0:(rejoining && dropped?replacement:original[self]);
         if(!dropped || (marked("host.clear") && marked("guest1.clear")))
             native::tick(log,"smoke",paused?nullptr:p,paused?nullptr:look,0.f,1.f,Motion::idle,
-                         Direction::forward,false,"actors\\test",Equipment{},1.f);
+                         Direction::forward,false,"actors\\test",equipment,1.f);
         // Keep servicing other processes after reaching the final barrier. A
         // host which already observed all .done flags may now close normally.
         if(done) {
@@ -57,12 +61,13 @@ int main(int argc,char** argv) {
         if(!initial_epoch && native::session_ready()) initial_epoch=native::connection_epoch();
         if(initial_epoch && !dropped && initial_epoch!=native::connection_epoch()) return 2;
         auto visible=native::visible();
-        std::array<std::uint64_t,4> remote{};
+        std::array<std::uint64_t,4> remote{},props{};
         for(const auto& v:visible) {
             const int slot=int(std::lround(v.position[0]));
             if(slot<1 || slot>3 || slot==self || remote[slot] || std::abs(v.position[0]-slot)>0.01f ||
                std::abs(v.position[2]-3.f)>0.01f || (slot==1)!=(v.id==1)) return 3;
-            remote[slot]=v.id;
+            if(!std::isfinite(v.pose_age_s) || v.pose_age_s<0 || v.pose_age_s>2.0) return 9;
+            props[slot]=v.equipment[held]; remote[slot]=v.id;
         }
         // Through the same bridge called by xrGame itself: initial publication,
         // guest authority boundary, HUD projection and late rejoin replay.
@@ -82,7 +87,8 @@ int main(int argc,char** argv) {
                     rows.back()=="test_survey: active [+o]";
             }
         }
-        if(!initial && visible.size()==2 && native::session_ready() && campaign) {
+        bool all_drawn=true; for(int i=1;i<=3;++i) if(i!=self && props[i]!=original[i]) all_drawn=false;
+        if(!initial && all_drawn && visible.size()==2 && native::session_ready() && campaign) {
             previous_guest=remote[3]; initial=true; mark(role+".initial");
         }
         // Beyond the normal 2 s pose expiry, a missing host actor disappears,
@@ -91,13 +97,13 @@ int main(int argc,char** argv) {
            !remote[1] && remote[5-self] && native::session_ready()) {
             signalled_hidden=true; mark(role+".hidden");
         }
-        if(!resumed && marked("resume") && visible.size()==2 && native::session_ready()) {
+        if(!resumed && (host || (remote[1] && !props[1])) && marked("resume") && visible.size()==2 && native::session_ready()) {
             resumed=true; mark(role+".resumed");
         }
         if(!rejoining && !cleared && marked("guest2.left") && !remote[3] && visible.size()==1) {
             cleared=true; mark(role+".clear");
         }
-        if(!done && campaign && visible.size()==2 && native::session_ready() &&
+        if(!done && (host || !props[1]) && (rejoining || props[3]==replacement) && campaign && visible.size()==2 && native::session_ready() &&
            (rejoining ? dropped && native::connection_epoch()!=initial_epoch : cleared && remote[3]!=previous_guest)) {
             done=true; mark(role+".done");
         }

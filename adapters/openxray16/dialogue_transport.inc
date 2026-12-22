@@ -1,0 +1,33 @@
+// Included once, after bridge.cpp's owner-thread Endpoint and helpers.
+namespace oxrmp::native {
+bool talk_enabled() noexcept {return session_ready()&&profile.game==Game::call_of_pripyat;}
+std::optional<TalkInvite> talk_invitation(){
+ if(talk_invited&&Clock::now()-invite_received>std::chrono::seconds(8))talk_invited.reset();
+ return talk_invited;
+}
+bool talk_invite(std::uint64_t level,std::uint64_t npc){return talk_enabled()&&!is_host()&&endpoint->invite_dialogue(level,npc);}
+bool talk_accept_invite(const TalkInvite& i){
+ if(!is_host()||!talk_invitation()||i.peer!=talk_invited->peer||i.invite.sequence!=talk_invited->invite.sequence)return false;
+ talk_invited.reset();return endpoint->claim_dialogue_invite(i.peer,i.invite.sequence);
+}
+DialogueOffer talk_offer(){return talk_enabled()?endpoint->dialogue_offer():DialogueOffer{};}
+bool talk_publish(const DialogueOffer& offer){return talk_enabled()&&is_host()&&endpoint->set_dialogue_offer(offer);}
+void talk_local(std::string notice){if(dialogue_rows.size()>=8)dialogue_rows.pop_front();dialogue_rows.push_back(std::move(notice));}
+bool talk_request(std::size_t row){
+ if(!talk_enabled()||is_host())return false;
+ const auto o=talk_offer();if(!o.npc||row>=o.options.size())return false;
+ if(talk_sequence==UINT32_MAX)return false;
+ const DialogueChoice choice{++talk_sequence,o.generation,o.level,o.npc,o.dialogue,o.options[row].phrase};
+ if(!endpoint->request_dialogue(choice)){talk_local("Dialogue request unavailable.");return false;}
+ return true;
+}
+std::optional<TalkRequest> talk_next(){auto value=std::move(talk_requested);talk_requested.reset();return value;}
+bool talk_claim(const TalkRequest& r){return talk_enabled()&&is_host()&&endpoint->claim_dialogue(r.peer,r.choice.sequence);}
+void talk_finish(const TalkRequest& r,DialogueResult result,std::uint64_t task){
+ if(talk_enabled()&&is_host())endpoint->resolve_dialogue(r.peer,r.choice.sequence,result,task);
+}
+void talk_announce(const DialogueChoice& c,const std::string& line,const std::string& npc,std::uint64_t task){
+ if(talk_enabled()&&is_host())endpoint->announce_dialogue(c,line,task,npc);
+}
+std::vector<std::string> talk_notices(){std::vector<std::string> out(dialogue_rows.begin(),dialogue_rows.end());dialogue_rows.clear();return out;}
+}
