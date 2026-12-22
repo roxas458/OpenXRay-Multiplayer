@@ -6,7 +6,7 @@
 #include "ui/UIDialogWnd.h"
 #include "xrUICore/Buttons/UI3tButton.h"
 #include "xrUICore/EditBox/UIEditBox.h"
-#include <cstdio>
+#include <string>
 namespace oxrmp::coop_menu {
 using menu_session::Role;
 inline void restore_root();
@@ -97,9 +97,9 @@ public:
         if(!value) { release_edit(); restore_root(); }
         CUIDialogWnd::Show(value);
         if(value) {
-            const auto cfg=menu_session::effective(); char p[6];
-            std::snprintf(p,sizeof p,"%u",unsigned(cfg.port));
-            ip_->SetText(cfg.address); port_->SetText(p); error_=false; refresh();
+            const auto cfg=menu_session::effective();
+            const auto port_text=std::to_string(cfg.port);
+            ip_->SetText(cfg.address); port_->SetText(port_text.c_str()); error_=false; refresh();
         }
     }
     void Update() override { CUIDialogWnd::Update(); refresh(); }
