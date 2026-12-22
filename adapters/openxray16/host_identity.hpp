@@ -25,7 +25,7 @@ template<class R> Bindings bind(std::uint64_t level,const std::vector<Local>& lo
 // catalogue, then require a fresh pose for the exact surviving incarnation.
 template<class R> Bindings live_bind(std::uint64_t level,const std::vector<Local>& locals,
  const std::vector<R>& catalogue,const std::vector<R>& fresh){
- auto out=bind(level,locals,catalogue);std::map<std::uint64_t,Key> seen;
+ auto out=host_identity::bind(level,locals,catalogue);std::map<std::uint64_t,Key> seen;
  for(const auto& a:fresh) if(a.life==AgentLife::alive&&a.level==level&&a.story!=UINT32_MAX)
   seen.emplace(a.id,Key{a.level,a.story,a.kind,a.section});
  for(auto i=out.begin();i!=out.end();){auto k=seen.find(i->second.incarnation);
