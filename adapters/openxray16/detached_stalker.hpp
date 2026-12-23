@@ -3,6 +3,7 @@
 // ALife registry, game scripts, global actor control or admission receipts.
 #include "host_stalker_projection.hpp"
 #include "registry_origin.hpp"
+#include "oxrmp/local_lifetime.hpp"
 #include "clsid_game.h"
 #include "object_factory.h"
 #include <algorithm>
@@ -84,6 +85,7 @@ class Detached;
 inline std::optional<Detached> prepare(const CGameGraph&,const registry_origin::Bound&,const host_stalker::Record&,const Permit&);
 class Detached {
     detail::Handle npc_;
+    lifetime::Owner birth_;
     registry_origin::Bound key_;
     std::uint64_t revision_;
     Detached(detail::Handle n,const Permit& p):npc_(std::move(n)),key_(p.origin),revision_(p.revision){}
@@ -93,6 +95,7 @@ public:
     Detached& operator=(Detached&&)=default;
     Detached(const Detached&)=delete;
     Detached& operator=(const Detached&)=delete;
+    lifetime::Mark lifetime()const{return birth_.mark();}
     const registry_origin::Bound& identity()const{return key_;}
     const CSE_ALifeHumanStalker* inspect(const registry_origin::Bound& active,std::uint64_t revision)const{
         return npc_ && revision==revision_ && registry_origin::same_origin(active,key_)?npc_.get():nullptr;
@@ -106,7 +109,7 @@ private:
         detail::assign_pose(*npc_,row);return true;
     }
 public:
-    void discard(){npc_.reset();}
+    void discard(){birth_.retire();npc_.reset();}
 };
 inline std::optional<Detached> prepare(const CGameGraph& graph,const registry_origin::Bound& observed,
     const host_stalker::Record& row,const Permit& p) {

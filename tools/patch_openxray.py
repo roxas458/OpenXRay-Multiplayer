@@ -11,7 +11,9 @@ from patch_coop_markers import coop_marker_edits
 from patch_dialogue import dialogue_edits
 from patch_player_collision import prepare as prepare_player_collision
 from patch_coop_menu import menu_edits
+from patch_packed_guid import packed_guid_edits
 from patch_checkpoints import checkpoint_edits
+import patch_remote_scene as scene_witness
 import argparse
 import pathlib
 import subprocess
@@ -43,11 +45,15 @@ def main():
     if set(authority_files).intersection(marker_files):raise SystemExit("Unexpected remote authority source overlap")
     marker_files.update(authority_files)
     save_world_edits(ENGINE,checkpoint_files,marker_files)
+    scene_src=ENGINE/"src/xrGame/Level_network_spawn.cpp"
+    if scene_src in marker_files: raise SystemExit("Overlapping stock scene witness")
+    marker_files[scene_src]=scene_witness.spawn(scene_src.read_bytes())
     for edits in (coop_marker_edits(ENGINE),host_identity_edits(ENGINE),environment_edits(ENGINE),transfer_files):
         if set(edits).intersection(marker_files):raise SystemExit("Unexpected map/UI source overlap")
         marker_files.update(edits)
     talk_files=dialogue_edits(ENGINE)
     coop_files=menu_edits(ENGINE)
+    coop_files.update(packed_guid_edits(ENGINE))
     aspects=[checkpoint_files,marker_files,talk_files,coop_files]
     if sum(map(len,aspects))!=len(set().union(*aspects)):
         raise SystemExit("Unexpected overlapping ALife/UI patch writers")
@@ -144,6 +150,9 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
     go=go.replace(include,include+gn+b'#include "oxrmp_native_bridge.hpp"'+gn+b'#include "runtime_api.hpp"',1)
     go=go.replace(destroy,destroy+gn+b"    oxrmp::native::retire_native_item(ID());"+gn+b"    oxrmp::runtime::campaign_destroyed(ID());",1)
     ae,go=ground_loot_hooks(ae,go)
+    go=scene_witness.gameobject(go)
+    data=scene_witness.level(data,b"CLevel::~CLevel()")
+    net=scene_witness.level(net,b"void CLevel::net_Stop()")
     hd=hud.read_bytes()
     nh=b"\r\n" if b"\r\n" in hd else b"\n"
     header=b'#include "HUDManager.h"'
@@ -162,7 +171,7 @@ set(OXRMP_ENET ON CACHE BOOL "" FORCE)
 set(OXRMP_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${OXRMP_ROOT}" "${CMAKE_BINARY_DIR}/oxrmp")
 target_include_directories(xrGame PRIVATE "${OXRMP_ROOT}/adapters/openxray16")
-target_link_libraries(xrGame PRIVATE oxrmp_net)
+target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
 """
     # xrGame is at engines/openxray16/src/xrGame; four parents reach project root.
     if not (ROOT/"third_party/enet/CMakeLists.txt").exists(): raise SystemExit("Initialize ENet first")

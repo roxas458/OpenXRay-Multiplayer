@@ -2,7 +2,9 @@
 #include "oxrmp/protocol.hpp"
 #include "oxrmp/dropin_bootstrap.hpp"
 #include "oxrmp/entity_probe.hpp"
+#include "oxrmp/local_lifetime.hpp"
 #include "oxrmp/companion.hpp"
+#include "oxrmp/companion_input.hpp"
 #include <memory>
 namespace oxrmp {
 // Single owner thread only. Experimental private LAN transport; no Internet exposure.
@@ -20,6 +22,7 @@ public:
     bool connect_dropin(std::uint16_t port,const Profile& installed,const char* ip="127.0.0.1");
     bool publish_dropin(const Profile& native_target,party_profile::Guid campaign,const bootstrap::BaselineId& exact_native_image);
     void fence_dropin();
+    lifetime::Mark dropin_link_lifetime()const noexcept; // local pending guest socket only, not membership/ready
     // Optional single-stalker read-only stream. Host input must come from the verified native origin.
     bool observe_entity(const entity_probe::Source&,const entity_probe::Stalker&);
     bool retire_entity(const entity_probe::Source&,std::uint16_t entity,std::uint32_t ordinal);
@@ -27,6 +30,16 @@ public:
     std::optional<entity_probe::Frame> entity_view() const; // no native pointer, constructor or gameplay action
     std::optional<bootstrap::Offer> dropin_offer() const;
     bool dropin_snapshot_complete() const;
+    // Explicit, loopback-only input lab for a separately enrolled host-owned companion.
+    // No production path applies one of these intents or turns a use pulse into a quest action.
+    bool enable_control_host(std::uint64_t unique_session);
+    bool request_control();
+    bool arm_control(const companion::Lease&,const companion::Evidence&,const personal::Binding&);
+    bool retire_control(const companion::Lease&);
+    bool has_control() const;
+    bool submit_control(const companion_input::Move&);
+    bool submit_use();
+    std::optional<companion_input::Intent> read_control(const companion::Lease&,const companion::Evidence&,const personal::Binding&);
     std::vector<Message> poll();
     bool ready();
     bool set_identity(const PartyIdentity&);
@@ -102,6 +115,7 @@ public:
     bool active() const;
     bool is_ready() const;
 private:
+    bool control_alive(const companion::Evidence&)const;
     struct Impl;
     std::unique_ptr<Impl> p_;
 };

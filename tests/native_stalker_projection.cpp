@@ -82,6 +82,9 @@ int main(){
             // Real stock UPDATE_Write, in memory only. Compare the native
             // positional fields and torso orientation to the *owned* record.
             NET_Packet update;update.w_begin(0);npc.UPDATE_Write(update);
+            // The real stock CSE begins with health, not a commerce prefix.
+            u16 type=UINT16_MAX;update.r_begin(type);
+            if(type!=0||update.r_float()!=npc.get_health()||update.r_u32()!=npc.timestamp)result=18;
             if(!out)result=11;
             else{
                 const float expected[]{out->x,out->y,out->z,out->body_yaw,out->look_yaw,out->look_pitch,out->look_roll};

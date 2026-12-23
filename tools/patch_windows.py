@@ -22,6 +22,14 @@ def main():
     if text.count(marker)!=1 or "OXRMP native integration" in text:
         raise SystemExit("Unexpected MSBuild project context")
     ET.fromstring(text)
+    # This optional export is built by the existing xrCore project. The overlay's
+    # xrGame must remain loadable with the original xrCore and need no extra .lib.
+    core_xml=ET.parse(ENGINE/"src/xrCore/xrCore.vcxproj").getroot()
+    ns={"m":"http://schemas.microsoft.com/developer/msbuild/2003"}
+    source=core_xml.findall(".//m:ClCompile",ns)
+    if sum(node.get("Include")==r"Compression\rt_compressor.cpp" for node in source)!=1 or not any(
+        "lzo.lib" in (node.text or "").split(";") for node in core_xml.findall(".//m:AdditionalDependencies",ns)):
+        raise SystemExit("Unexpected pinned xrCore archive codec project")
     if args.check:
         print('Pinned MSBuild project XML and import marker validated; no files modified.')
         return

@@ -38,3 +38,50 @@ python3 tests/run_native_companion.py --factory --network-build /path/to/oxrmp-e
 ```
 
 This separate executable stages **temporary pinned source copies**: a single server-only catalog entry in stock `CObjectFactory::register_classes`, plus a test-only friend for the private entity map. It calls real `F_entity_Create`/CSE `init`, registers the typed object in a private `xrServer`, checks lookup and stock ID allocation/release, and calls `F_entity_Destroy` on retirement. The one in-memory story actor stays the stock server client's owner and canonical graph actor. Two real OXRMP ENet guest sessions drive inclusion, duplicate rejection, passive save, rollback, disconnect/reconnect and stale-handle checks. There is deliberately **no** preexisting world here: no Level, AI space, persistent game frontend, script engine, client actor, retail data, packet-based spawn, or item ownership event. The compressor's single-player game-mode query is substituted in this executable only because the normal implementation dereferences the absent frontend. No other stock compressor behavior is replaced. No production class, config or spawn path is installed.
+
+
+### Ordinary medkit ownership in the cold registry
+
+The same executable now creates an ordinary medkit through the pinned stock
+`F_entity_Create("medkit",true)` registration (`II_MEDKI → CSE_ALifeItem`), not
+a DTO and not a rendered proxy. The in-memory fixture configuration admits only
+the exact three fixed medkit keys; custom/quest/script sections, arbitrary class
+names and imported item IDs cannot enter. One baseline medkit belongs to the
+reference story actor; two different guest actors each have their own distinct
+private item. Every lookup checks the current link/member, actor lifetime, exact
+stock registry pointers, both sides of the parent–child relationship and item
+properties. The guest items, like their actors, are not ALife-controlled or
+saveable. Feeding both into a temporary real stock save yields zero records. The
+reference story medkit retains its ordinary stock flags and ownership.
+
+A `MedkitReceipt` is an observation scoped to that lab and actor. A single
+`consume_medkit` can destroy only its holder's verified private stock object and
+returns a separate `SpentMedkit`; repeated, stale or cross-identity spends
+cannot redeem it or the host's medkit. The cold realm grants at most one kit to
+each of seven distinct members; reconnecting or replacing an actor cannot mint
+a second. Retirement detaches and destroys the exact verified guest child
+before its parent. All allocations and observations are owner-thread-only test
+operations. No real/player save, backpack, Lua or pickup event is altered.
+These receipts are **not production quest authority** or a persistent atomic
+inventory/quest transaction, and no retail quest or frontend is run here.
+
+### Drop and pick up the same server object (cold lab)
+
+A guest can now relinquish its single ordinary medkit into the lab's bounded
+ground registry. The exact same allocated stock object remains in `xrServer`;
+only the parent link, actor child list, position and custody generation change.
+Another enrolled guest can query nearby ground items (32 m) and claim one if
+within 2 m by the stock actor/item world positions. Position arguments are not
+accepted in a pickup. The fixture director alone stages synthetic actor poses;
+there is no network movement authority here. Only the original living actor
+may cancel an unclaimed drop. A dropped medkit survives donor disconnect in the
+same host world; a destructive epoch change discards it instead of leaking an
+old item into the next world. Passive save sealing does not discard it.
+
+Neither a retry nor recycling the same stock ID, or even returning the same
+medkit to the same actor, reopens old custody/ground receipts. One closed
+fixture slot per actor and seven ground slots are deliberate limits. The
+reference story item is never eligible for this exchange. Tests also feed the
+unparented guest item to a real stock save and assert zero guest records. This
+is a **server-side ownership and visibility query**, not a rendered retail item,
+physics, network-delivered pickup, persistent restore or public gameplay hook.

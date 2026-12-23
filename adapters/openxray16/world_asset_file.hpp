@@ -59,8 +59,15 @@ public:
 #else
     template<class T>bool same_open_archive(T)const{return false;}std::uint64_t length()const{return 0;}bool stable()const{return false;}
 #endif
+    bool same_file(const File& other)const{
+#if defined(_WIN32) || defined(__linux__)
+        return identical(initial_,other.initial_);
+#else
+        (void)other;return false;
+#endif
+    }
     bool at(std::uint64_t off,void* out,std::size_t n)const{
-        if(!out||!n||n>44||off>length()||n>length()-off)return false;
+        if(!out||!n||n>1024u*1024u||off>length()||n>length()-off)return false;
 #ifdef _WIN32
         LARGE_INTEGER pos{};pos.QuadPart=static_cast<LONGLONG>(off);DWORD got=0;
         return SetFilePointerEx(fd_,pos,nullptr,FILE_BEGIN)&&ReadFile(fd_,out,static_cast<DWORD>(n),&got,nullptr)&&got==n;

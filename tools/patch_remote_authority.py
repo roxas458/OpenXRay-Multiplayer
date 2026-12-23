@@ -1,4 +1,6 @@
 """Narrow stock guards for a future remote-only SP client; does not enable its admission."""
+from patch_remote_stalker_tick import patch_stalker
+
 def edit(data, old, new):
     nl=b'\r\n' if b'\r\n' in data else b'\n'
     old=old.replace(b'\n', nl); new=new.replace(b'\n',nl)
@@ -42,4 +44,5 @@ def clock_guard(data):
 
 def source_edits(engine):
     base=engine/'src/xrGame'; load=base/'Level_load.cpp'; clock=base/'game_cl_single.cpp'
-    return {load:load_guard(load.read_bytes()),clock:clock_guard(clock.read_bytes())}
+    stalker=base/'ai/stalker/ai_stalker.cpp'
+    return {load:load_guard(load.read_bytes()),clock:clock_guard(clock.read_bytes()),stalker:patch_stalker(stalker.read_bytes())}

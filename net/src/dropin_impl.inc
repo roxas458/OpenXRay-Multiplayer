@@ -2,6 +2,7 @@
 // Session membership, a gameplay player id, permissions, a roster entry or a
 // ready signal. Even an OB ACK/Admit (or a legacy OX ready) cannot change that.
 bool dropin=false;
+std::optional<lifetime::Owner> observer_link;
 std::optional<bootstrap::Host> probe_host;
 std::optional<bootstrap::Guest> probe_guest;
 struct Probe {

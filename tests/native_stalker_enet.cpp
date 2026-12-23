@@ -2,7 +2,7 @@
 // The only out-of-band signals are empty synchronization files, never game data.
 #include "StdAfx.h"
 #include "entity_probe_stock_row.hpp"
-#include "detached_stalker_observer.hpp"
+#include "remote_stalker_update.hpp"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -86,6 +86,9 @@ int run_guest(Trial& t,const CGameGraph& graph,unsigned short port){
     registry_origin::Lease local;auto key=t.local_key(local,3);CHECK(key);
     detached_stalker::Permit permit{*key,t.base.generation,0,9,512,"test_stalker",t.world,4};
     detached_stalker::Observer observer;const CSE_ALifeHumanStalker* identity=nullptr;
+    remote_stalker::Preview preview;
+    auto sample=[&](float f){return preview.sample(t.net,graph,t.profile,permit,f);};
+    CHECK(remote_stalker::stock_dispatch()==remote_stalker::Block::incompatible_updates);
     auto read=[&](const detached_stalker::Permit& p,int step,bool keep){
         bool seen=false;
         const bool ok=observer.visit(t.net,graph,t.profile,p,[&](const CSE_ALifeHumanStalker& n){
@@ -99,11 +102,17 @@ int run_guest(Trial& t,const CGameGraph& graph,unsigned short port){
     };
     CHECK(t.net.subscribe_entity()&&t.wait([&]{return bool(t.net.entity_view());}));
     auto wrong=permit;++wrong.origin.origin.ordinal;CHECK(!read(wrong,0,false));
-    CHECK(read(permit,0,true)&&read(permit,0,true));t.mark("created");
+    CHECK(read(permit,0,true)&&read(permit,0,true));
+    auto a=sample(.5f);CHECK(a&&a->x==1.25f&&a->body_yaw==.25f);
+    CHECK(remote_stalker::target_boundary(t.net,t.profile,permit)==remote_stalker::Block::no_client_world);
+    t.mark("created");
     CHECK(t.wait([&]{return t.net.entity_view()&&t.net.entity_view()->op==entity_probe::Op::update;}));
-    CHECK(read(permit,1,true));t.mark("updated");const auto first=t.net.dropin_offer()->token;
+    CHECK(read(permit,1,true));
+    auto middle=sample(.5f),end=sample(1.f);CHECK(middle&&end&&std::abs(middle->x-1.75f)<.0001f&&
+        std::abs(middle->body_yaw-.75f)<.0001f&&std::abs(middle->look_yaw-1.25f)<.0001f&&end->x==2.25f);
+    CHECK(!sample(std::numeric_limits<float>::quiet_NaN()));t.mark("updated");const auto first=t.net.dropin_offer()->token;
     CHECK(t.wait([&]{return !t.net.entity_view();})&&t.net.dropin_snapshot_complete()&&!read(permit,1,true));
-    identity=nullptr;t.mark("despawned");
+    CHECK(!sample(.5f));identity=nullptr;t.mark("despawned");
     CHECK(t.wait([&]{return !t.net.dropin_offer();})&&!read(permit,1,false));t.mark("fenced");
     CHECK(t.wait([&]{return t.net.dropin_snapshot_complete();})&&!(t.net.dropin_offer()->token==first));
     CHECK(t.net.subscribe_entity()&&t.wait([&]{return bool(t.net.entity_view());}));
@@ -116,7 +125,9 @@ int run_guest(Trial& t,const CGameGraph& graph,unsigned short port){
     CHECK(!read(wrong,2,false));
     wrong=permit;wrong.origin.scope.base.receipt=old_scope.base.receipt;CHECK(!read(wrong,2,false));
     wrong=permit;wrong.origin.origin.ordinal=3;CHECK(!read(wrong,2,false));
-    CHECK(read(permit,2,true)&&!t.net.id()&&!t.net.is_ready());t.mark("rebound");return 0;
+    CHECK(read(permit,2,true)&&!t.net.id()&&!t.net.is_ready());
+    auto replacement=sample(.5f);CHECK(replacement&&replacement->x==3.25f); // no blending across save/lifetime
+    t.mark("rebound");return 0;
 }
 }
 int main(int argc,char** argv){

@@ -63,6 +63,11 @@ class Evidence final {
 };
 class Lease final {
     friend class HostBook;
+    friend class ::oxrmp::Endpoint;
+    bool same_lifetime(const Lease& b)const{
+        return peer_==b.peer_&&!scope_.owner_before(b.scope_)&&!b.scope_.owner_before(scope_)&&
+          !instance_.owner_before(b.instance_)&&!b.instance_.owner_before(instance_);
+    }
     std::weak_ptr<Incarnation> instance_;
     std::weak_ptr<const unsigned char> scope_;
     std::uint64_t peer_;

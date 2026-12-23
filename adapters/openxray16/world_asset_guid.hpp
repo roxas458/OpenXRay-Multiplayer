@@ -6,12 +6,15 @@
 // prefixes of chunks 0 and 4, skipping entity, waypoint and traversal data.
 namespace oxrmp::world_asset {
 using World=party_profile::World;
-enum class Status {unverified,compressed,mismatch,matched};
+enum class Status {unverified,compressed,mismatch,matched,checking};
 inline constexpr bool matched(Status s) noexcept{return s==Status::matched;}
 inline Status compare(const std::optional<World>& local,const World& offer) noexcept {
     return !local||!offer.valid()?Status::unverified:*local==offer?Status::matched:Status::mismatch;
 }
 inline constexpr unsigned version=10;
+inline bool bounded_entry(std::uint64_t real,std::uint64_t packed) noexcept {
+    return real>=112&&packed&&packed<real&&packed<=32ull*1024*1024&&real<=64ull*1024*1024&&real<=packed*128;
+}
 inline constexpr std::uint64_t cap=128ull*1024*1024;
 inline std::uint64_t le(const std::uint8_t* src,unsigned bytes){
     std::uint64_t v=0;for(unsigned i=0;i<bytes;++i)v|=std::uint64_t(src[i])<<(8u*i);return v;

@@ -2,6 +2,7 @@
 #include "oxrmp/world_runtime.hpp"
 #include "oxrmp/dropin_bootstrap_wire.hpp"
 #include "oxrmp/entity_probe_wire.hpp"
+#include "oxrmp/companion_input_wire.hpp"
 #include <cstring>
 #include "oxrmp/party_profile.hpp"
 #include <enet/enet.h>
@@ -79,8 +80,12 @@ struct Endpoint::Impl {
         void pop(std::size_t n) { while(n--){known.erase(queue.front());queue.pop_front();} }
     };
     #include "journal_sender.inc"
+    #include "companion_input_types.inc"
     struct Member {
         std::optional<personal::Guid> cold_member; // local enrollment for this real connection only
+        bool control_wanted=false;
+        std::optional<BoundInput> input;
+        std::optional<companion::Lease> previous_input;
         JournalStream journal;
         std::pair<std::uint32_t,std::uint32_t> agent_roster_sent{};Clock::time_point agent_roster_next{};
         std::uint32_t ground_gate_sent=0;
@@ -300,11 +305,13 @@ struct Endpoint::Impl {
     #include "ground_impl.inc"
     #include "agent_roster_impl.inc"
     #include "dropin_impl.inc"
+    #include "companion_input_impl.inc"
     #include "handoff_impl.inc"
 };
 #include "ground_endpoint.inc"
 #include "dropin_endpoint.inc"
 #include "companion_endpoint.inc"
+#include "companion_input_endpoint.inc"
 #include "agent_roster_endpoint.inc"
 #include "handoff_endpoint.inc"
 #include "rescue_endpoint.inc"
@@ -313,7 +320,7 @@ bool Endpoint::freeze_travel(const std::vector<std::uint64_t>& expected) {
        p_->travel_frozen || p_->members.size()!=expected.size()) return false;
     auto ids=expected;std::sort(ids.begin(),ids.end());
     if(ids!=sync_members()) return false;
-    p_->travel_frozen=true;p_->invalidate_probe();return true;
+    p_->travel_frozen=true;p_->invalidate_probe();for(auto& x:p_->members)p_->retire_input(x.first,x.second);return true;
 }
 void Endpoint::thaw_travel() {p_->travel_frozen=false;}
 std::vector<std::uint64_t> Endpoint::sync_members() const {
@@ -354,6 +361,7 @@ bool Endpoint::listen(std::uint16_t port,const Profile& profile,const char* ip) 
     if(!p_->host) { close(); return false; }
     p_->host->maximumPacketSize=max_offer_packet;
     p_->host->maximumWaitingData=64*1024;
+    p_->local_control_address=std::strcmp(ip,"127.0.0.1")==0;
     p_->server=true; p_->profile=profile; p_->session=std::make_unique<Session>(profile,8);
     p_->self=1; p_->session->join(1,profile);
     return true;
@@ -372,6 +380,7 @@ bool Endpoint::connect(std::uint16_t port,const Profile& profile,const char* ip)
     p_->host->maximumWaitingData=64*1024;
     p_->remote=enet_host_connect(p_->host,&address,wire_channels,0);
     if(!p_->remote) { close(); return false; }
+    p_->local_control_address=std::strcmp(ip,"127.0.0.1")==0;
     p_->profile=profile; p_->started=Clock::now();
     return true;
 }
@@ -592,7 +601,7 @@ void Endpoint::dialogue_barrier(bool blocked,bool passive_seal) {
     const bool reset_ground=blocked && !passive_seal;
     if(p_->ground_blocked!=reset_ground){
         p_->ground_blocked=reset_ground;
-        if(reset_ground)p_->invalidate_probe();
+        if(reset_ground){p_->invalidate_probe();p_->guest_permit.reset();for(auto& x:p_->members)p_->retire_input(x.first,x.second);}
         if(p_->server || reset_ground)p_->invalidate_journal();
         if(p_->server && p_->sent_ready){
             // Odd generations are open, even are sealed. Exhaustion stays sealed.
@@ -738,6 +747,9 @@ std::vector<Message> Endpoint::poll() {
             }
         } else if(e.type==ENET_EVENT_TYPE_RECEIVE) {
             std::unique_ptr<ENetPacket,decltype(&enet_packet_destroy)> packet(e.packet,&enet_packet_destroy);
+            if(packet&&companion_input::wire::prefix(packet->data,packet->dataLength)){
+                p_->service_input(*this,e,*packet);continue;
+            }
             // Only the host can send a large, fragmented dialogue or agent roster.
             auto m=packet && (!p_->server || packet->dataLength<=max_packet)?
                 decode(packet->data,packet->dataLength):std::nullopt;
@@ -1066,6 +1078,7 @@ std::vector<Message> Endpoint::poll() {
                 Message state{Kind::reserve_snapshot,1};state.reserve_counts=*p_->reserve_view;
                 if(send(entry.first,state))member.reserve_sent=state.reserve_counts;
             }
+            p_->flush_input(*this,entry.first,member,now);
             p_->ground_flush(entry.first,member);
             p_->flush_movement(entry.first,member,now);
             p_->flush_campaign(entry.first,member,now);

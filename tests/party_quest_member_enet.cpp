@@ -30,7 +30,9 @@ int main(){
     auto run=[&](const personal::Binding& member,Endpoint& g,unsigned n,q::Action action,unsigned meds){
         auto peers=server.sync_members();if(std::find(peers.begin(),peers.end(),g.id())==peers.end())return q::Result::denied;
         const q::Request r{scope,domain.revision(),91,n,action};
-        return domain.apply(member,g.id(),r,[&](const auto&,const auto&){
+        const auto identity=[&](const personal::Binding& bound,std::uint64_t peer,const auto& current){
+            return current==scope&&((bound.player()==a->player()&&peer==fox.id())||(bound.player()==b->player()&&peer==raven.id()));};
+        return domain.apply(member,g.id(),r,identity,[&](const auto&,const auto&){
             return std::optional<q::Contact>{{scope,member.player(),g.id(),91,std::uint16_t(g.id()+20),81,88,54,meds}};});
     };
     auto base=std::make_shared<JournalBook>();base->revision=base->epoch=1;

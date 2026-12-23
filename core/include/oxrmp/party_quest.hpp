@@ -24,11 +24,14 @@ struct Contact{Scope scope;Guid member;std::uint64_t peer,token;std::uint16_t ac
 inline unsigned count(const personal::State& s,personal::Kind k){unsigned n=0;for(const auto& row:s.items)if(row.kind==k)n+=row.count;return n;}
 class Host final{
     using Kind=personal::Kind;
-    struct Member{personal::Record r;std::uint64_t last=0;};
+    struct Member{personal::Record r;};
     struct Frame{std::uint32_t revision=1;std::map<Guid,Member> roster;std::optional<Guid> taken,reward;};
     Profile profile_;Scope scope_;Rule rule_;bool usable_,busy_=false;
     std::shared_ptr<const unsigned char> instance_=std::make_shared<const unsigned char>(0);
     std::shared_ptr<const Frame> frame_=std::make_shared<const Frame>();
+    // Bound attempts, not gameplay state. A refusal must not become payment later.
+    // Key by durable member, not the current socket. Maximum eight entries.
+    std::map<Guid,std::uint64_t> consumed_;
     bool bound(const personal::Binding& b)const{return usable_&&b.campaign()==scope_.campaign&&b.manifest()==profile_.manifest;}
     bool writable()const{return usable_&&frame_->revision!=UINT32_MAX;}
     bool publish(std::shared_ptr<Frame> next){++next->revision;frame_=std::move(next);return true;}
@@ -66,7 +69,7 @@ public:
     // Local host seeding only. An absent profile is NOT a reason to grant a starter kit.
     bool enroll(const personal::Binding& b,const personal::Record& r){
         if(busy_||!bound(b)||!writable()||!r.revision||!personal::valid(r.state)||frame_->roster.size()>=8||frame_->roster.count(b.player()))return false;
-        auto next=std::make_shared<Frame>(*frame_);next->roster.emplace(b.player(),Member{r,0});return publish(std::move(next));
+        auto next=std::make_shared<Frame>(*frame_);next->roster.emplace(b.player(),Member{r});return publish(std::move(next));
     }
     // Local host-authorized external edit with CAS; never reachable from a guest.
     bool replace_inventory(const personal::Binding& b,std::uint32_t expected,const personal::State& state){
@@ -75,15 +78,30 @@ public:
            !personal::valid(state)||state==i->second.r.state)return false;
         auto next=std::make_shared<Frame>(*frame_);next->roster.at(b.player()).r={expected+1,state};return publish(std::move(next));
     }
-    template<class Inspect> Result apply(const personal::Binding& bound_member,std::uint64_t actual_peer,const Request& intent,Inspect&& inspect){
+    // Return this floor only to the independently authenticated member. The last
+    // processed intent survives replacement of that member's connection in this epoch.
+    std::uint64_t next_sequence(const personal::Binding& member)const{
+        if(!bound(member)||!frame_->roster.count(member.player()))return 0;
+        const auto i=consumed_.find(member.player());
+        if(i==consumed_.end())return 1;
+        return i->second==UINT64_MAX?0:i->second+1;
+    }
+    template<class Identify,class Inspect>
+    Result apply(const personal::Binding& bound_member,std::uint64_t actual_peer,const Request& intent,Identify&& identify,Inspect&& inspect){
         if(busy_)return Result::busy;
         if(!writable()||!bound(bound_member))return Result::unavailable;
-        if(!(intent.scope==scope_)||intent.revision!=revision())return Result::stale;
+        if(!(intent.scope==scope_))return Result::stale;
         const auto i=frame_->roster.find(bound_member.player());
-        if(!actual_peer||!intent.npc_token||!intent.sequence||i==frame_->roster.end()||intent.sequence<=i->second.last||
-           (intent.action!=Action::take&&intent.action!=Action::turn_in))return Result::denied;
-        if(frame_->reward||(intent.action==Action::take)==bool(frame_->taken))return Result::stale;
+        if(!actual_peer||!intent.sequence||i==frame_->roster.end())return Result::denied;
         struct Guard{bool& flag;~Guard(){flag=false;}}guard{busy_};busy_=true;
+        // A failed actor/NPC distance or inventory proof is not a failed player
+        // identity proof. Only the authenticated member can consume their nonce.
+        if(!identify(bound_member,actual_peer,scope_))return Result::denied;
+        if(intent.sequence!=next_sequence(bound_member))return Result::denied;
+        consumed_[bound_member.player()]=intent.sequence;
+        if(intent.revision!=revision())return Result::stale;
+        if(!intent.npc_token||(intent.action!=Action::take&&intent.action!=Action::turn_in))return Result::denied;
+        if(frame_->reward||(intent.action==Action::take)==bool(frame_->taken))return Result::stale;
         const auto proof=inspect(intent,rule_); // Resolve actual registry/interaction NOW. Never cache for next tick.
         if(!proof||!(proof->scope==scope_)||proof->member!=bound_member.player()||proof->peer!=actual_peer||
            proof->token!=intent.npc_token||proof->actor==UINT16_MAX||proof->npc==UINT16_MAX||proof->actor==proof->npc||
@@ -99,7 +117,7 @@ public:
             const auto outcome=exchange(member.r.state);if(outcome!=Result::committed)return outcome;
             ++member.r.revision;next->reward=bound_member.player();
         }
-        member.last=intent.sequence;publish(std::move(next));return Result::committed;
+        publish(std::move(next));return Result::committed;
     }
     JournalPtr journal()const{
         auto book=std::make_shared<JournalBook>();book->revision=revision();book->epoch=scope_.epoch;
@@ -130,7 +148,7 @@ public:
         if(busy_||!usable_||!cp.state_||cp.owner_.lock()!=instance_||!(new_epoch&1u)||new_epoch<=scope_.epoch||
            cp.scope_.session!=scope_.session||cp.scope_.campaign!=scope_.campaign||cp.scope_.level!=scope_.level||
            cp.scope_.epoch>scope_.epoch)return false;
-        scope_.epoch=new_epoch;frame_=cp.state_;return true;
+        scope_.epoch=new_epoch;frame_=cp.state_;consumed_.clear();return true;
     }
 };
 }

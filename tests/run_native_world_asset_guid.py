@@ -23,6 +23,9 @@ def main():
     parser.add_argument("--build-dir", type=Path, required=True)
     parser.add_argument("--library-dir", type=Path, required=True)
     parser.add_argument("--dependency-dir", type=Path, action="append", default=[])
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument("--require-base", action="store_true", help="Require a stock xrCore without the optional export")
+    mode.add_argument("--require-packed", action="store_true", help="Require a rebuilt xrCore exporting the optional bounded codec")
     args = parser.parse_args()
     if not sys.platform.startswith("linux"):
         raise SystemExit("This fixture uses the Linux engine build, not a Windows playtest.")
@@ -56,8 +59,8 @@ def main():
                        cwd=entry["directory"], check=True, env=env)
         subprocess.run([compiler, str(obj), "-Wl,--no-as-needed", "-L"+str(libs), "-Wl,-rpath,"+str(libs),
                         *["-Wl,-rpath-link,"+str(p) for p in dep_paths], *["-l:"+o+".so" for o in objects],
-                        "-o", str(exe)], check=True, env=env)
-        subprocess.run([str(exe)], cwd=tmp, check=True, env=env)
+                        "-ldl", "-o", str(exe)], check=True, env=env)
+        subprocess.run([str(exe)]+(["--with-packed"] if args.require_packed else ["--without-packed"] if args.require_base else []), cwd=tmp, check=True, env=env)
 
 
 if __name__ == "__main__":

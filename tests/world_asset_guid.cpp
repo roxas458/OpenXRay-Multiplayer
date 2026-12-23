@@ -26,6 +26,10 @@ int main(){
     CHECK(w::compare(result,expected)==w::Status::matched);
     CHECK(w::compare(result,{{11,12},{99,22}})==w::Status::mismatch);
     CHECK(w::compare({},expected)==w::Status::unverified);
-    for(auto s:{w::Status::unverified,w::Status::compressed,w::Status::mismatch})CHECK(!w::matched(s));
+    CHECK(w::bounded_entry(64ull<<20,32ull<<20)&&w::bounded_entry(128u<<10,1024));
+    CHECK(!w::bounded_entry((64ull<<20)+1,32ull<<20)&&!w::bounded_entry(64ull<<20,(32ull<<20)+1));
+    CHECK(!w::bounded_entry((128u<<10)+1,1024)&&!w::bounded_entry(1024,0)&&!w::bounded_entry(112,112));
+    CHECK(!w::bounded_entry(UINT64_MAX,UINT64_MAX));
+    for(auto s:{w::Status::unverified,w::Status::compressed,w::Status::mismatch,w::Status::checking})CHECK(!w::matched(s));
     std::cout<<"FIXED_LOCAL_COP_WORLD_GUIDS_TWO_HEADERS_BOUNDED_READS_NEGATIVES_OK\n";
 }

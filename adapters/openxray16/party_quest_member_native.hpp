@@ -50,14 +50,20 @@ inline std::optional<unsigned> medkits(xrServer& host,const companion_native::Tr
     }
     return n;
 }
+// The member's identity alone must be checked before recording any request
+// nonce, even if the actor is subsequently found too far away or lacking stock.
+inline bool bound(xrServer& host,const companion::Lease& lease,const personal::Binding& binding,
+    std::uint64_t actual_peer,std::uint16_t actor_id,const party_quest::Scope& scope){
+    const auto a=native::companion_authority();
+    if(!a.open()||a.session!=scope.session||a.world!=scope.epoch||native::campaign_level()!=scope.level||
+       binding.campaign()!=scope.campaign||runtime::campaign_actions_blocked())return false;
+    const auto e=companion_native::Inspect::observe(host,actor_id);
+    return e&&native::companion_member_matches(lease,actual_peer,*e,binding);
+}
 inline std::optional<party_quest::Contact> observe(xrServer& host,const companion::Lease& lease,const personal::Binding& binding,
     std::uint64_t actual_peer,std::uint16_t actor_id,std::uint16_t npc_id,const party_quest::Request& req,const party_quest::Rule& rule){
-    const auto a=native::companion_authority();
-    if(!a.open()||a.session!=req.scope.session||a.world!=req.scope.epoch||native::campaign_level()!=req.scope.level||
-       binding.campaign()!=req.scope.campaign||actor_id==npc_id||npc_id==UINT16_MAX||!req.npc_token||
-       runtime::campaign_actions_blocked()||runtime::talk_agent(npc_id)!=req.npc_token)return {};
-    const auto e=companion_native::Inspect::observe(host,actor_id);
-    if(!e||!native::companion_member_matches(lease,actual_peer,*e,binding))return {};
+    if(!bound(host,lease,binding,actual_peer,actor_id,req.scope)||actor_id==npc_id||npc_id==UINT16_MAX||
+       !req.npc_token||runtime::talk_agent(npc_id)!=req.npc_token)return {};
     auto* actor=smart_cast<CActor*>(Level().Objects.net_Find(actor_id));
     auto* actor_se=dynamic_cast<const companion_native::TransientActor*>(host.ID_to_entity(actor_id));
     auto* npc=smart_cast<CGameObject*>(Level().Objects.net_Find(npc_id));

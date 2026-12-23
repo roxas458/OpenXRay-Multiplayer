@@ -4,7 +4,11 @@ bool Endpoint::listen_dropin(std::uint16_t port,const Profile& p,std::uint64_t s
 }
 bool Endpoint::connect_dropin(std::uint16_t port,const Profile& p,const char* ip){
     if(!ip||std::strcmp(ip,"127.0.0.1")||!bootstrap::campaign_profile(p)||!connect(port,p,ip))return false;
+    try{p_->observer_link.emplace();}catch(...){close();return false;}
     p_->dropin=true;return true;
+}
+lifetime::Mark Endpoint::dropin_link_lifetime()const noexcept{
+    return active()&&p_->dropin&&!p_->server&&p_->observer_link?p_->observer_link->mark():lifetime::Mark{};
 }
 void Endpoint::fence_dropin(){p_->invalidate_probe();}
 std::optional<bootstrap::Offer> Endpoint::dropin_offer()const{

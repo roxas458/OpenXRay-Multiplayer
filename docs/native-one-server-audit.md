@@ -89,3 +89,54 @@ are fixture data; this is not a real CoP campaign save, real running
 `xrServer`, Windows gameplay, or proof of a retail NPC life cycle. The
 visitor is not called by the retail game. Do not retain native references
 beyond a visitor callback; the next poll may retire the object.
+
+### Why the stock stalker importer is not a movement bridge
+
+The pinned engine's two stock writers (`CAI_Stalker::net_Export` and the
+CSE update) start with health. The corresponding client importer expects two
+other fields before health and updates commerce, team, dialog, visibility and
+enabled state as well as movement. Do not copy the CSE packet, fill absent
+fields with zeros, or call that importer with a reduced typed pose.
+
+There is genuine stock transform interpolation: `CCustomMonster::UpdateCL`
+uses `net_update::lerp` and applies an interpolated pose to a live, non-
+animation-controlled monster. That is not an isolated motion API. The stock
+stalker also runs object handling, sound/script and animation callbacks,
+agent memory, and physics. A `Remote()` flag alone neither disables those
+effects nor proves a particular scene object lifetime. Our typed observation
+has no authoritative stock simulation timestamp. No data are put into a
+scene NPC's stock queue; no game object health, inventory or AI is changed.
+
+The read-only two-process fixture instead links the real `net_update::lerp`
+from xrGame to sample successive verified detached poses at an explicit
+blend fraction. It checks halfway position and facing, rejects invalid
+fractions, removes the sample after despawn, and starts a fresh track on
+a new checkpoint. The stock interpolator does not set torso roll, so the
+preview does not expose a fabricated interpolated roll. This is a numeric
+test and diagnostic, **not an NPC moving on screen**. The build fixture also
+checks the pinned active source contracts and reads the real host CSE
+update prefix from its own valid native packet.
+
+### Narrow witnessed remote stalker AI fences (not gameplay admission)
+
+The optional native overlay now guards two decision-making paths: starting
+or enqueueing the local object planner in the client/scheduled update, and
+running the scheduled agent, perception, enemy and memory updates. The guard
+can apply only inside an explicit synchronous scope for that exact stalker
+on the engine thread. It rechecks the peer ticket, native scene-birth
+evidence and live remote object. A local host, legacy co-op, normal MP,
+demo, client with CALife, a look-alike/reused slot, or a worker thread
+cannot opt in. With no scope, stock behavior is unchanged.
+
+This is not a replacement for the native tick and does not add a caller
+that starts a scene, schedules gameplay or arms a scope. The stock
+interpolator/render path, queue maintenance, animation/lifetime callbacks,
+sound, physics, inherited updates and inventory update are deliberately
+preserved. That means scripts/animation callbacks and previously queued
+jobs still need a separate lifecycle design; the ready gate remains closed.
+
+Run `python3 tests/native_remote_stalker_tick.py <pinned-engine> --build-dir <xrGame-build>`.
+The test compiles the actual modified stock planner/perception blocks, checks
+that render, scheduling and teardown code outside them was not rewritten,
+exercises scoped/default/nested/foreign-thread roles with fixture evidence,
+and compiles the complete patched `ai_stalker.cpp` with the native build flags.

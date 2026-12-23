@@ -8,6 +8,7 @@ Add --net-build-dir /path/to/oxrmp-build (OXRMP_ENET=ON, oxrmp_net built)
 to run the native host and observing guest as separate UDP loopback processes.
 """
 import argparse
+from check_native_stalker_update_layout import check as verify_update_layout
 import json
 import os
 from pathlib import Path
@@ -37,6 +38,7 @@ def main():
     sha = subprocess.check_output(["git", "-C", str(engine), "rev-parse", "HEAD"], text=True).strip()
     if sha != PIN:
         raise SystemExit("Unexpected engine revision.")
+    verify_update_layout(engine)
     commands = json.loads((args.build_dir / "compile_commands.json").read_text())
     entry = next((e for e in commands if "xrGame.dir/" in e["command"] and "cmake_pch.hxx.cxx" not in e["file"]), None)
     if entry is None:

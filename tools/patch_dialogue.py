@@ -1,5 +1,6 @@
 """Checked byte substitutions against e9730130; as with the rest of the overlay,
 the vendor checkout is an input and the modifications are never committed there."""
+from patch_quest_condition import patch_phrase_context
 def dialogue_edits(engine):
     root=engine/'src/xrGame'
     files={}
@@ -8,6 +9,7 @@ def dialogue_edits(engine):
         find=find.encode().replace(b'\n',nl);repl=repl.encode().replace(b'\n',nl)
         if data.count(find)!=1:raise SystemExit('Unexpected dialogue source context: '+path+' '+repr(find[:70]))
         files[p]=data.replace(find,repl,1)
+    patch_phrase_context(change)
     change('ui/UITalkWnd.h','    void AskQuestion();','''    void AskQuestion();
     bool OXRMP_OriginalAskQuestion();
     void OXRMP_ObserveOriginal();

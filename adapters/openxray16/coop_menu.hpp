@@ -25,7 +25,8 @@ class Dialog final: public CUIDialogWnd {
     CUIEditBox *ip_,*port_,*nick_;
     CUI3tButton *host_,*join_,*solo_,*back_,*shared_,*apply_,*mode_;
     CUIStatic *status_,*latency_,*help_,*map_assets_,*world_assets_;
-    bool probe_controls_=false;
+    bool probe_controls_=false,map_present_=false;
+    std::uint64_t guid_job_=0;
     dropin_menu::Probe probe_;
     dropin_menu::Flow<dropin_menu::Probe> check_{probe_};
     dropin_menu::Result shown_=dropin_menu::Result::off;
@@ -69,7 +70,7 @@ class Dialog final: public CUIDialogWnd {
         return true;
     }
     void stop_probe(){
-        check_.cancel();shown_=dropin_menu::Result::off;
+        check_.cancel();shown_=dropin_menu::Result::off;guid_job_=0;map_present_=false;
         if(probe_controls_){map_assets_->SetText("");world_assets_->SetText("");}
     }
     void paint_probe(){
@@ -77,16 +78,17 @@ class Dialog final: public CUIDialogWnd {
         if(r==shown_||r==dropin_menu::Result::idle)return;
         shown_=r;
         std::string info=dropin_menu::message(r,ru_);
-        bool checks_match=false;
+        guid_job_=0;map_present_=false;
         if(r==dropin_menu::Result::verified_locked){
             info+=probe_.observed_level();
             const auto assets=remote_entry::inspect_mounted(probe_.observed_level());
             map_assets_->SetText(remote_entry::text(assets,ru_));
-            const auto local=world_asset::inspect(probe_.observed_world());
+            guid_job_=world_asset::archive_job().start(probe_.observed_world());
+            const auto local=guid_job_?world_asset::Status::checking:world_asset::Status::unverified;
             world_assets_->SetText(world_asset::text(local,ru_));
-            checks_match=assets==remote_entry::Assets::present&&world_asset::matched(local);
+            map_present_=assets==remote_entry::Assets::present;
         }else if(probe_controls_){map_assets_->SetText("");world_assets_->SetText("");}
-        status_->SetTextColor(checks_match?0xffb5dcc1:0xffe9cf95);
+        status_->SetTextColor(0xffe9cf95);
         status_->SetText(info.c_str());
     }
     void start_probe(){
@@ -104,10 +106,17 @@ class Dialog final: public CUIDialogWnd {
         }catch(...){stop_probe();error_=true;status_->SetText(dropin_menu::message(dropin_menu::Result::bad_package,ru_));}
     }
     void tick_probe(){
-        if(!check_.busy())return;
+        if(!check_.busy()&&!guid_job_)return;
         try{
             if(g_pGameLevel){stop_probe();error_=true;status_->SetText(dropin_menu::message(dropin_menu::Result::front_only,ru_));return;}
             check_.tick(dropin_menu::time_ms());paint_probe();
+            if(guid_job_){
+                const auto local=world_asset::archive_job().result(guid_job_);
+                if(local){
+                    guid_job_=0;world_assets_->SetText(world_asset::text(*local,ru_));
+                    status_->SetTextColor(map_present_&&world_asset::matched(*local)?0xffb5dcc1:0xffe9cf95);
+                }
+            }
         }catch(...){stop_probe();error_=true;status_->SetText(dropin_menu::message(dropin_menu::Result::bad_package,ru_));}
     }
     void submit(Role role) {
