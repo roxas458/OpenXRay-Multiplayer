@@ -1,0 +1,121 @@
+#pragma once
+#include "oxrmp/party_profile.hpp"
+#include <algorithm>
+#include <limits>
+#include <optional>
+#include <vector>
+
+// Personal data is NOT host world's A-Life save, party reserve, or permission to
+// create an engine object. The caller must independently enroll a durable member
+// in a specific campaign: neither a nickname, endpoint slot nor session nonce is one.
+namespace oxrmp::personal {
+using Guid=party_profile::Guid;
+class Binding {
+    std::string manifest_;
+    Guid campaign_,player_;
+    Binding(const Profile& profile,Guid campaign,Guid player)
+        :manifest_(profile.manifest),campaign_(campaign),player_(player){}
+    friend std::optional<Binding> bind_guest(const Profile&,Guid,Guid);
+public:
+    const std::string& manifest() const noexcept{return manifest_;}
+    const Guid& campaign() const noexcept{return campaign_;}
+    const Guid& player() const noexcept{return player_;}
+};
+inline std::optional<Binding> bind_guest(const Profile& profile,Guid campaign,Guid player){
+    if(!party_profile::is_campaign(profile)||campaign==Guid{}||player==Guid{})return {};
+    return Binding(profile,campaign,player);
+}
+
+// Closed, versioned capacity-limited inventory. IDs are local to THIS profile;
+// they never identify ALife objects or authorize world/inventory transfers.
+// Ammo is counted in cartridges, consumables in complete units.
+enum class Kind:std::uint8_t { medkit=1,bandage,antirad,bread,sausage,tin,pm,ammo9x18,jacket,echo };
+struct Item {
+    std::uint16_t id{};
+    Kind kind{};
+    std::uint16_t count{},condition{}; // 0..1000 (wear); stackables must be pristine
+    std::uint8_t rounds{}; // loaded PM rounds, not included in loose ammunition count
+};
+inline bool operator==(const Item& a,const Item& b){
+    return a.id==b.id&&a.kind==b.kind&&a.count==b.count&&a.condition==b.condition&&a.rounds==b.rounds;
+}
+struct State {
+    std::uint16_t health{1000},hand{},outfit{},detector{}; // 0 means no item equipped
+    std::vector<Item> items;
+};
+inline bool operator==(const State& a,const State& b){
+    return a.health==b.health&&a.hand==b.hand&&a.outfit==b.outfit&&a.detector==b.detector&&a.items==b.items;
+}
+inline constexpr unsigned capacity=64;
+inline bool valid(const State& s){
+    if(s.health>1000||s.items.size()>capacity)return false;
+    bool hand=!s.hand,outfit=!s.outfit,detector=!s.detector;
+    unsigned previous=0,total=0;
+    for(const auto& i:s.items){
+        if(i.id<=previous||i.kind<Kind::medkit||i.kind>Kind::echo||!i.count||i.count>1024||i.condition>1000)return false;
+        previous=i.id;total+=i.count;if(total>4096)return false;
+        const bool single=i.kind==Kind::pm||i.kind==Kind::jacket||i.kind==Kind::echo;
+        if((single&&i.count!=1)||(!single&&i.condition!=1000)||i.rounds>(i.kind==Kind::pm?8u:0u))return false;
+        if(i.id==s.hand)hand=i.kind==Kind::pm;
+        if(i.id==s.outfit)outfit=i.kind==Kind::jacket;
+        if(i.id==s.detector)detector=i.kind==Kind::echo;
+    }
+    return hand&&outfit&&detector;
+}
+// OXRMP starter kit v1, a project rule rather than a copy of the stock actor.
+// No host inventory (or other actor state) is an argument to enrollment.
+inline State starter(){
+    return {1000,1,0,0,{{1,Kind::pm,1,1000,0},{2,Kind::ammo9x18,16,1000,0},
+        {3,Kind::medkit,1,1000,0},{4,Kind::bandage,2,1000,0},{5,Kind::bread,1,1000,0}}};
+}
+struct Record{std::uint32_t revision{};State state;};
+using Bytes=std::vector<std::uint8_t>;
+inline constexpr std::size_t fixed_bytes=8+32+4+8+4,row_bytes=8,max_bytes=fixed_bytes+128+capacity*row_bytes;
+namespace detail {
+inline void put(Bytes& b,std::uint64_t x,unsigned n){
+    while(n--){b.push_back(static_cast<std::uint8_t>(x));x>>=8;}
+}
+inline std::uint64_t get(const Bytes& b,std::size_t& pos,unsigned n){
+    std::uint64_t value=0;
+    for(unsigned i=0;i<n;++i)value|=std::uint64_t(b[pos++])<<(8*i);
+    return value;
+}
+// Detect accidental truncation/bit errors only. Not an authentication tag.
+inline std::uint32_t check(const Bytes& b,std::size_t n){
+    std::uint32_t v=2166136261u;for(std::size_t i=0;i<n;++i){v^=b[i];v*=16777619u;}return v;
+}
+}
+inline Bytes encode(const Binding& key,const Record& r){
+    if(!r.revision||!valid(r.state)||key.manifest().empty()||key.manifest().size()>128)return {};
+    Bytes b{'O','P','R','F',1,static_cast<std::uint8_t>(key.manifest().size()),static_cast<std::uint8_t>(r.state.items.size()),0};
+    for(const auto& id:{key.campaign(),key.player()})for(auto v:id)detail::put(b,v,8);
+    b.insert(b.end(),key.manifest().begin(),key.manifest().end());
+    detail::put(b,r.revision,4);
+    for(auto x:{r.state.health,r.state.hand,r.state.outfit,r.state.detector})detail::put(b,x,2);
+    for(const auto& i:r.state.items){
+        detail::put(b,i.id,2);detail::put(b,static_cast<unsigned>(i.kind),1);detail::put(b,i.count,2);
+        detail::put(b,i.condition,2);detail::put(b,i.rounds,1);
+    }
+    detail::put(b,detail::check(b,b.size()),4);return b;
+}
+inline std::optional<Record> decode(const Binding& key,const Bytes& b){
+    if(b.size()<fixed_bytes||b.size()>max_bytes||b[0]!='O'||b[1]!='P'||b[2]!='R'||b[3]!='F'||
+       b[4]!=1||b[5]!=key.manifest().size()||b[6]>capacity||b[7]||b.size()!=fixed_bytes+b[5]+row_bytes*b[6])return {};
+    std::size_t tail=b.size()-4;
+    const auto checksum=detail::check(b,tail);
+    if(checksum!=detail::get(b,tail,4))return {};
+    std::size_t pos=8;
+    for(const auto& id:{key.campaign(),key.player()})for(auto v:id)if(v!=detail::get(b,pos,8))return {};
+    if(!std::equal(key.manifest().begin(),key.manifest().end(),b.begin()+pos))return {};
+    pos+=b[5];
+    auto u16=[&](){return static_cast<std::uint16_t>(detail::get(b,pos,2));};
+    Record r;r.revision=static_cast<std::uint32_t>(detail::get(b,pos,4));
+    r.state.health=u16();r.state.hand=u16();r.state.outfit=u16();r.state.detector=u16();
+    for(unsigned i=0;i<b[6];++i){
+        Item entry;entry.id=u16();entry.kind=static_cast<Kind>(detail::get(b,pos,1));entry.count=u16();
+        entry.condition=u16();entry.rounds=static_cast<std::uint8_t>(detail::get(b,pos,1));r.state.items.push_back(entry);
+    }
+    if(!r.revision||!valid(r.state))return {};
+    return r;
+}
+}
