@@ -37,11 +37,17 @@ struct DialogueReply {
     std::uint32_t sequence=0,generation=0;
     DialogueResult result=DialogueResult::denied;
 };
+enum class TaskChange : std::uint8_t { none, accepted, completed, failed };
+struct TaskCard {
+    TaskChange change=TaskChange::none;
+    std::string title{};
+};
 struct DialogueEvent {
     std::uint64_t speaker=0;
     DialogueChoice choice{};
     std::uint64_t task=0; // optional known content fingerprint; never an instruction
     std::string label,npc_label;
+    TaskCard card{};
 };
 inline bool valid_dialogue_label(std::string_view s,std::size_t limit=dialogue_label_max) {
     if(s.empty() || s.size()>limit) return false;
@@ -83,7 +89,10 @@ inline bool valid_dialogue_reply(const DialogueReply& x) {
     return x.sequence && x.generation && x.result>=DialogueResult::accepted && x.result<=DialogueResult::duplicate;
 }
 inline bool valid_dialogue_event(const DialogueEvent& x) {
-    return x.speaker && valid_dialogue_choice(x.choice) && valid_dialogue_label(x.label) &&
+    return x.card.change<=TaskChange::failed &&
+        (x.card.change==TaskChange::none ? x.card.title.empty() :
+            x.task && valid_dialogue_label(x.card.title)) &&
+        x.speaker && valid_dialogue_choice(x.choice) && valid_dialogue_label(x.label) &&
         (x.npc_label.empty() || valid_dialogue_label(x.npc_label,dialogue_name_max));
 }
 inline const DialogueOption* dialogue_option(const DialogueOffer& o,const DialogueChoice& c) {

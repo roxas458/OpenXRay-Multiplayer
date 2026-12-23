@@ -51,6 +51,13 @@ void CUITalkWnd::OXRMP_OriginalAskQuestion()''')
         return;
 
     bool b_ui_exist''')
+    # CActor::ActorUse calls the generic object's use(this) BEFORE TryToTalk.
+    # A guest talking to an unsupported stalker must never fall through there.
+    change('ActorInput.cpp','#include "Actor.h"','#include "Actor.h"\n#include "runtime_api.hpp"')
+    change('ActorInput.cpp','    if (!psActorFlags.test(AF_MULTI_ITEM_PICKUP))\n        m_bPickupMode = true;',
+           '    if (oxrmp::runtime::campaign_guest_use(this)) return;\n    if (!psActorFlags.test(AF_MULTI_ITEM_PICKUP))\n        m_bPickupMode = true;')
+    change('actor_communication.cpp','void CActor::RunTalkDialog(CInventoryOwner* talk_partner, bool disable_break)\n{',
+           'void CActor::RunTalkDialog(CInventoryOwner* talk_partner, bool disable_break)\n{\n    if (this==g_actor && oxrmp::runtime::campaign_guest()) return;')
     change('actor_communication.cpp','#include "Actor.h"','#include "Actor.h"\n#include "runtime_api.hpp"')
     change('actor_communication.cpp','void CActor::TryToTalk()\n{','void CActor::TryToTalk()\n{\n    if (oxrmp::runtime::guest_invite_talk(this)) return;')
     change('Level_input.cpp','    if (!g_bDisableAllInput && !Device.Paused() && g_actor && pInput &&\n        key >= SDL_SCANCODE_1','''    if (!g_bDisableAllInput && !Device.Paused() && g_actor && pInput &&

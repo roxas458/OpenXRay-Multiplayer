@@ -22,6 +22,8 @@
 > [!IMPORTANT]
 > **Experimental CoP 1.6.02 build.** A user confirmed that a remote character was visible in a two-copy Windows test. Later playtesting exposed stale clothing and incorrect or absent prop visuals. The new changes need a Windows test with the same v15 build on both machines.
 
+**Feature branch: 0.13 development checkpoint.** [Shared Campaign mode and verification status](docs/shared-campaign-0.13.md). Not a Windows release.
+
 **0.12.0-dev · Party presentation and player feedback (wire v15).** Equip and remove a suit, toggle an attachment on a pistol, draw a detector or turn on the head torch: the remote presentation now follows the observed item state rather than a pooled mesh's defaults. Players can use a nickname in the Cooperative menu; aiming at a teammate shows the party card. Dialogue, environment presentation and high-latency motion have separate tests. [Two-PC test procedure and exact limits](docs/coop-0.12.md).
 
 The host NPC name/position display, **Left Alt + J** party quest journal, separate verified saves and route agreement remain available. Neither guest A-Life nor independent inventories become host-authoritative. [Previous party controls](docs/coop-0.11.md) · [Menu](docs/cooperative-menu.md). Use matching v15 builds; v14 and older peers cannot join.

@@ -3,6 +3,7 @@
 // declarations, avoiding a second compilation of every engine-specific header.
 #include "runtime_api.hpp"
 #include "menu_session.hpp"
+#include "campaign_world.hpp"
 #include "Actor.h"
 #include "Inventory.h"
 #include "inventory_item.h"
@@ -187,7 +188,7 @@ void frame(CActor* actor,const char* level) {
         }
         const auto initial_model=actor->GetDefaultVisualOutfit();
         const auto* transmitted=detail.outfit==OutfitState::unequipped?initial_model.c_str():actor->cNameVisual().c_str();
-        oxrmp::native::tick(diagnostic, level, p, d, body.x, body.z, motion, direction, moving, transmitted, equipment, actor->GetfHealth(),detail);
+        oxrmp::native::tick(diagnostic, level, p, d, body.x, body.z, motion, direction, moving, transmitted, equipment, actor->GetfHealth(),detail,menu_session::wants_campaign()?campaign_world::capture():party_profile::World{});
         checkpoints::update();
         environment_native::update();
         if(!native::session_ready()) { clear_components(); return; }

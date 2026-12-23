@@ -39,6 +39,8 @@ public:
     bool observe_agent(const AgentState&);
     bool observe_quest(const QuestState&);
     bool observe_journal(JournalBook);
+    bool observe_reserve(reserve::Counts); // host read-only view, no inventory mutations
+    std::optional<reserve::Counts> party_reserve() const;
     JournalPtr journal() const;
     std::vector<AgentState> agent_snapshots() const;
     std::vector<AgentState> agent_presentations() const; // fresh, interpolated live samples only
@@ -53,9 +55,11 @@ public:
     bool invite_dialogue(std::uint64_t level,std::uint64_t npc);
     bool claim_dialogue_invite(std::uint64_t peer,std::uint32_t sequence);
     bool claim_dialogue(std::uint64_t peer,std::uint32_t sequence);
-    bool resolve_dialogue(std::uint64_t peer,std::uint32_t sequence,DialogueResult,std::uint64_t task=0);
-    bool announce_dialogue(const DialogueChoice&,const std::string& label,std::uint64_t task=0,const std::string& npc_label={});
+    bool resolve_dialogue(std::uint64_t peer,std::uint32_t sequence,DialogueResult,std::uint64_t task=0,const TaskCard& card={});
+    bool announce_dialogue(const DialogueChoice&,const std::string& label,std::uint64_t task=0,const std::string& npc_label={},const TaskCard& card={});
     std::vector<std::uint64_t> sync_members() const;
+    void rescue_observe_health(std::uint16_t health);
+    bool rescue_send(std::uint64_t recipient,const RescueFrame&);
     bool sync_send(std::uint64_t recipient,const SyncFrame&);
     bool handoff_send(const handoff_wire::Packet&);
     void close();

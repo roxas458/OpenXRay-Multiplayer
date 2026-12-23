@@ -17,9 +17,9 @@ inline void restore_root();
 inline bool russian() { auto lang=StringTable().GetCurrentLanguage(); return lang.c_str() && !xr_strcmp(lang.c_str(),"rus"); }
 class Dialog final: public CUIDialogWnd {
     using Link=menu_session::Link;
-    bool ru_=russian(), error_=false;
+    bool ru_=russian(), error_=false, campaign_=false;
     CUIEditBox *ip_,*port_,*nick_;
-    CUI3tButton *host_,*join_,*solo_,*back_,*shared_,*apply_;
+    CUI3tButton *host_,*join_,*solo_,*back_,*shared_,*apply_,*mode_;
     CUIStatic *status_,*latency_;
     std::chrono::steady_clock::time_point next_stats_{};
     CUIStatic* label(float x,float y,float w,float h,const char* text,u32 color,bool title=false) {
@@ -69,6 +69,7 @@ class Dialog final: public CUIDialogWnd {
             return;
         }
         if(role!=Role::solo&&!save_name(false))return;
+        next.shared_campaign=role!=Role::solo && campaign_;
         release_edit();
         // Clear replicas/physics/HUD and restore background flags before replacing a live role.
         runtime::shutdown(); menu_session::select(next);
@@ -105,7 +106,8 @@ public:
         bg->SetStretchTexture(true); bg->InitTexture("ui_inGame2_main_window_small",false); bg->Enable(false);
         label(226,184,570,40,menu_text::title(ru_),0xffeee3c5,true);
         shared_=button(518,191,274,checkpoint_options::shared()?menu_text::checkpoints_on(ru_):menu_text::checkpoints_off(ru_));
-        label(226,227,565,22,menu_text::subtitle(ru_),0xffb5aa90);
+        label(226,227,275,22,menu_text::subtitle(ru_),0xffb5aa90);
+        mode_=button(518,225,274,menu_text::mode(ru_,false));
         label(226,264,285,23,menu_text::ip(ru_),0xffd5cdbb);
         label(540,264,200,23,menu_text::port(ru_),0xffd5cdbb);
         ip_=edit(226,290,285); port_=edit(540,290,190);
@@ -126,6 +128,7 @@ public:
         CUIDialogWnd::Show(value);
         if(value) {
             const auto cfg=menu_session::effective();
+            campaign_=cfg.shared_campaign;mode_->SetText(menu_text::mode(ru_,campaign_));
             const auto port_text=std::to_string(cfg.port);
             nick_->SetText(peer_nick::edit_bytes(identity_native::desired()).c_str());
             ip_->SetText(cfg.address); port_->SetText(port_text.c_str()); error_=false; refresh();
@@ -134,6 +137,7 @@ public:
     void Update() override { CUIDialogWnd::Update(); refresh();refresh_stats(); }
     void SendMessage(CUIWindow* from,s16 msg,void* data=nullptr) override {
         if(msg==BUTTON_CLICKED) {
+            if(from==mode_) { campaign_=!campaign_; mode_->SetText(menu_text::mode(ru_,campaign_));return; }
             if(from==shared_) {
                 auto& enabled=checkpoint_options::shared(); enabled=!enabled;
                 shared_->SetText(enabled?menu_text::checkpoints_on(ru_):menu_text::checkpoints_off(ru_));

@@ -1,0 +1,66 @@
+#include "shared_task_native_fixture.hpp"
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <thread>
+namespace fs=std::filesystem;
+using namespace oxrmp;
+int main(int argc,char** argv)try{
+ if(argc!=3)return 1;
+ const std::string role=argv[1], nick=role=="host"?"Hare":role=="guest1"?"Fox":"Raven";
+ const bool host=role=="host",first=role=="guest1";
+ fs::path d=argv[2];
+ auto mark=[&](const std::string& k){std::ofstream f(d/k);f<<"ok";};
+ auto seen=[&](const std::string& k){return fs::exists(d/k);};
+ auto all=[&](const std::string& k){return seen("host."+k)&&seen("guest1."+k)&&seen("guest2."+k);};
+ auto need=[&](bool ok,const char* why){if(!ok)throw std::runtime_error(role+": "+why);};
+ const float pos[]={0.f,0.f,0.f},look[]={0.f,0.f,1.f}; const party_profile::World world{{11,12},{31,32}};
+ CUITalkWnd ui;CurrentGameUI()->top=&ui;
+ unsigned stage=0,accepted=0,completed=0;
+ using Clock=std::chrono::steady_clock;
+ Clock::time_point retry{},until=Clock::now()+std::chrono::seconds(15);
+ while(Clock::now()<until){
+  if(all("done")){
+   need(accepted==1&&completed==1,"missing cards");
+   need(scripts==(host?2u:0u)&&rewards==(host?1u:0u),"native side effects");
+   std::cout<<"BRIDGE_RUNTIME_OK "<<role<<": accepted=1 completed=1 native scripts="<<scripts<<" rewards="<<rewards<<"\n";
+   native::stop();return 0;
+  }
+  native::tick([](const char*){},"zaton",pos,look,0,1,Motion::idle,Direction::forward,false,"actors/stalker",{},1.f,{},world);
+  if(!native::shared_campaign()){std::this_thread::sleep_for(std::chrono::milliseconds(3));continue;}
+  native::publish_identity({nick,0});
+  bool fox=false,raven=false,hare=false;
+  for(auto& row:native::peer_identities()){fox|=row.second.nickname=="Fox";raven|=row.second.nickname=="Raven";hare|=row.second.nickname=="Hare";}
+  if(fox&&raven&&hare&&!seen(role+".joined"))mark(role+".joined");
+  AgentState a;a.id=71;a.level=native::campaign_level();a.section=section_id("stalker_guide");a.story=7;a.health=1000;a.name="Guide";
+  if(host){native::observe_agent(a);if(auto i=native::talk_invitation()){
+   need(i->invite.npc==a.id&&native::talk_accept_invite(*i)&&!native::talk_accept_invite(*i),"lease accepted just once");actor.talking=true;
+  }
+   if(actor.talking){ui.rows();ui.OXRMP_Update();}
+   if(seen("missing")&&!has_item&&task.phase==eTaskStateInProgress)has_item=true;
+  }
+  const auto offer=native::talk_offer();
+  if(all("joined")&&first&&!stage&&!native::agent_snapshots().empty()){
+   need(native::talk_invite(a.level,a.id),"guest invite");stage=1;
+  }
+  if(first&&stage==1&&offer.npc&&!offer.options.empty()&&offer.options.front().phrase==section_id("accept")){
+   need(native::talk_request(0),"guest accept");stage=2;
+  }
+  if(!first&&!host&&accepted&&offer.npc&&!offer.options.empty()&&offer.options.front().phrase==section_id("turn_in")){
+   if(!stage){need(native::talk_request(0),"missing-item request");stage=1;}
+   else if(stage==2&&Clock::now()>=retry){need(native::talk_request(0),"turn in");stage=3;}
+  }
+  for(const auto& row:native::talk_notices())if(!first&&!host&&stage==1&&row=="Choice is not available."){
+   stage=2;mark("missing");retry=Clock::now()+std::chrono::milliseconds(400);
+  }
+  for(const auto& [who,c]:native::talk_task_cards()){
+   need(c.title=="Mechanic's errand","native journal title");
+   if(c.change==TaskChange::accepted){need(who=="Fox"&&++accepted==1,"accept by Fox");}
+   else if(c.change==TaskChange::completed){need(who=="Raven"&&++completed==1&&seen("missing"),"turn-in by Raven");}
+   else need(false,"wrong journal transition");
+  }
+  if(accepted&&completed&&!seen(role+".done"))mark(role+".done");
+  std::this_thread::sleep_for(std::chrono::milliseconds(3));
+ }
+ std::cerr<<role<<" timed out stage "<<stage<<" cards "<<accepted<<"/"<<completed<<"\n";return 2;
+}catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 3;}

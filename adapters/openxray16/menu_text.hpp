@@ -11,6 +11,10 @@ template<std::size_t N> constexpr std::array<char,N> russian(const char16_t (&s)
     }
     return out;
 }
+inline const char* mode(bool ru,bool shared) {
+    static constexpr auto f=russian(u"Режим: свободная игра"); static constexpr auto c=russian(u"Режим: общая кампания");
+    return shared?(ru?c.data():"Mode: Shared Campaign"):(ru?f.data():"Mode: Free Play");
+}
 inline const char* title(bool ru) { static constexpr auto r=russian(u"Кооператив"); return ru?r.data():"Cooperative"; }
 inline const char* subtitle(bool ru) { static constexpr auto r=russian(u"OXRMP  /  ЛОКАЛЬНАЯ СЕТЬ"); return ru?r.data():"OXRMP  /  PRIVATE NETWORK"; }
 inline const char* ip(bool ru) { static constexpr auto r=russian(u"IPv4-адрес хоста"); return ru?r.data():"Host IPv4 address"; }

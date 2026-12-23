@@ -1,0 +1,15 @@
+# OXRMP 0.13 development checkpoint (not a Windows release)
+
+The `feature/0.13-party-checkpoints` branch is under development. Do not install its source archive as a game overlay. Never mix v15 and v16 clients. `main` and its 0.12.0-dev Windows overlay are unchanged.
+
+## What the source checkpoint contains
+
+* Free Play is the default. Shared Campaign must be selected on **both** machines. Select the same mode before choosing Host / Join. The optional Windows launcher flag is `-SharedCampaign`; `-CampaignSync` is the older observation panel, not the campaign switch.
+* Both the exact 128-bit all.spawn GUID and the loaded game graph GUID are incorporated into admission, alongside the level, game, protocol and profile label. They identify world data, not a byte-for-byte identical save or all mod scripts. Use matching installations; use trusted private networks only.
+* Guest conversation choices go to the host. A nearby guest may request a unique reachable NPC while the host is nearby; the host need not aim at the NPC. The host checks validity and runs the native dialogue and rewards. Party quest cards describe observed host task changes, not remote copies of a reward.
+* The reserve ledger and count messages are read-only for guests. They are **not** physical item transfers, not changes to quest-item ownership, and not a way to make guest items satisfy host quest requirements.
+* The host checkpoint coordinator distinguishes sealing, countdown, preparation, commit, receipts, and abort/recovery. Each member needs their **own** sealed local save. Incomplete native integration is not a working automatic reload. Do not test with irreplaceable saves.
+
+## Before calling this a playable build
+
+Verify the combined native hooks, complete all portable/native regression checks and complete a two-instance retail CoP 1.6.02 Windows playtest with separate writable profiles. Specifically try guest A taking a task, guest B attempting to turn it in without the required item, and guest B turning it in after the host obtains it. The reward must be delivered once on the host. Seal a common checkpoint and test both guest and host deaths; a missing or changed member save must prevent loading. A source checkpoint or green headless fixture does not establish these retail outcomes.

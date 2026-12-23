@@ -1,10 +1,12 @@
+#include "oxrmp/party_profile.hpp"
 #include "oxrmp/session.hpp"
 #include <stdexcept>
 #include <utility>
 namespace oxrmp {
 namespace {
 bool valid(const Profile& p) {
-    return static_cast<unsigned>(p.game) <= static_cast<unsigned>(Game::custom)
+    return (!party_profile::reserved(p.manifest)||party_profile::is_campaign(p))
+        && static_cast<unsigned>(p.game) <= static_cast<unsigned>(Game::custom)
         && p.protocol != 0 && !p.adapter.empty() && p.adapter.size() <= 128
         && !p.manifest.empty() && p.manifest.size() <= 128;
 }

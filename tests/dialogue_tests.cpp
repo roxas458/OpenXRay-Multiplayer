@@ -3,7 +3,7 @@
 using namespace oxrmp;
 #define CHECK(x) do{if(!(x)){std::cerr<<"dialogue failure at "<<__LINE__<<": " #x "\n";return 1;}}while(false)
 int main(){
-    CHECK(wire_version==15 && static_cast<unsigned>(EquipmentSlot::held)==3);
+    CHECK(wire_version==16 && static_cast<unsigned>(EquipmentSlot::held)==3);
     DialogueOffer offer{3,42,18,19,{{100,"\u0415\u0441\u0442\u044c \u0440\u0430\u0431\u043e\u0442\u0430?"},{101,"Goodbye"}},"\u0421\u044b\u0447"};
     CHECK(valid_dialogue_offer(offer));
     auto bad=offer;bad.options[1].phrase=100;CHECK(!valid_dialogue_offer(bad));

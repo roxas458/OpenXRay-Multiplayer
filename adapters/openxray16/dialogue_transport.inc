@@ -23,14 +23,17 @@ bool talk_request(std::size_t row){
 }
 std::optional<TalkRequest> talk_next(){auto value=std::move(talk_requested);talk_requested.reset();return value;}
 bool talk_claim(const TalkRequest& r){return talk_enabled()&&is_host()&&endpoint->claim_dialogue(r.peer,r.choice.sequence);}
-void talk_finish(const TalkRequest& r,DialogueResult result,std::uint64_t task){
- if(talk_enabled()&&is_host())endpoint->resolve_dialogue(r.peer,r.choice.sequence,result,task);
+void talk_finish(const TalkRequest& r,DialogueResult result,std::uint64_t task,const TaskCard& card){
+ if(talk_enabled()&&is_host())endpoint->resolve_dialogue(r.peer,r.choice.sequence,result,task,card);
 }
-void talk_announce(const DialogueChoice& c,const std::string& line,const std::string& npc,std::uint64_t task){
- if(talk_enabled()&&is_host())endpoint->announce_dialogue(c,line,task,npc);
+void talk_announce(const DialogueChoice& c,const std::string& line,const std::string& npc,std::uint64_t task,const TaskCard& card){
+ if(talk_enabled()&&is_host())endpoint->announce_dialogue(c,line,task,npc,card);
 }
 bool talk_observe(const std::string& npc,const std::string& phrase){
  return talk_enabled()&&endpoint->report_dialogue(npc,phrase);
+}
+std::vector<std::pair<std::string,TaskCard>> talk_task_cards(){
+ auto out=std::move(task_cards);task_cards.clear();return out;
 }
 std::vector<dialogue_feed::Line> talk_spoken(){auto out=std::move(spoken);spoken.clear();return out;}
 std::vector<std::string> talk_notices(){std::vector<std::string> out(dialogue_rows.begin(),dialogue_rows.end());dialogue_rows.clear();return out;}

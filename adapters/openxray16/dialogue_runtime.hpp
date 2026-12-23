@@ -4,7 +4,18 @@
 #include "campaign_native.hpp"
 #include "UIGameSP.h"
 #include "InventoryOwner.h"
+#include "menu_session.hpp"
+#include "peer_identity_transport.hpp"
+extern bool g_bDisableAllInput;
 namespace oxrmp::runtime {
+bool campaign_guest() noexcept {
+ return menu_session::wants_campaign() && menu_session::effective().role==menu_session::Role::client;
+}
+inline bool talk_input(CActor* actor){
+ return g_pGameLevel && actor && actor==g_actor && Level().CurrentEntity()==actor && actor->g_Alive() &&
+    !actor->Remote() && !actor->Holder() && !actor->input_external_handler_installed() &&
+    !g_bDisableAllInput && !Device.dwPrecacheFrame && !Device.Paused() && actor->IsTalkEnabled();
+}
 using TalkClock=std::chrono::steady_clock;
 inline TalkClock::time_point& talk_seen_stamp(){static TalkClock::time_point seen{};return seen;}
 inline std::uint64_t& talk_epoch(){static std::uint64_t e=0;return e;}
@@ -30,9 +41,40 @@ inline CGameObject* invite_target(CActor* actor){
  }
  return matches==1?npc:nullptr;
 }
+bool campaign_talk_access(std::uint16_t local){
+ auto* actor=g_actor;
+ if(!native::shared_campaign()||!native::is_host()||!talk_input(actor))return false;
+ auto* npc=smart_cast<CGameObject*>(Level().Objects.net_Find(local));
+ auto* owner=smart_cast<CInventoryOwner*>(npc);
+ if(!npc||!owner||npc->getDestroy()||!npc->getReady()||!npc->cast_stalker()||!npc->cast_entity_alive()||
+    !npc->cast_entity_alive()->g_Alive()||!owner->IsTalkEnabled()||npc->story_id()==UINT32_MAX||
+    !(actor->Position().distance_to_sqr(npc->Position())<=4.f))return false;
+ auto& objects=Level().Objects;
+ if(objects.o_count()>8192)return false;
+ unsigned matches=0;
+ for(u32 j=0;j<objects.o_count();++j){
+  auto* o=smart_cast<CGameObject*>(objects.o_get_by_iterator(j));
+  if(o&&o->getReady()&&!o->getDestroy()&&o->cast_stalker()&&o->story_id()==npc->story_id())++matches;
+ }
+ if(matches!=1)return false;
+ Fvector eye,dest,dir;actor->Center(eye);npc->Center(dest);dir.sub(dest,eye);
+ const float range=dir.magnitude();
+ if(!std::isfinite(range)||range<0.001f)return false;
+ dir.mul(1.f/range);collide::rq_result blocker{};
+ return !Level().ObjectSpace.RayPick(eye,dir,range,collide::rqtBoth,blocker,actor)||blocker.O==npc;
+}
+bool campaign_guest_use(CActor* actor){
+ if(!campaign_guest()||!g_pGameLevel||!actor||actor!=g_actor)return false;
+ auto* npc=actor->ObjectWeLookingAt();
+ if(!npc||!npc->cast_stalker()||!npc->cast_entity_alive()||!npc->cast_entity_alive()->g_Alive())return false;
+ if(native::shared_campaign() && talk_input(actor) && guest_invite_talk(actor))return true;
+ native::talk_local("Shared NPC unavailable. No local dialogue or quest started.");
+ return true;
+}
 bool guest_invite_talk(CActor* actor){
  if(!native::talk_enabled()||native::is_host())return false;
  auto* npc=invite_target(actor);if(!npc)return false;
+ if(campaign_guest() && !native::shared_campaign())return false;
  const auto level=native::campaign_level(),section=section_id(npc->cNameSect().c_str());std::uint64_t token=0;
  for(const auto& a:native::agent_snapshots())if(a.level==level&&a.kind==AgentKind::stalker&&a.life==AgentLife::alive&&a.story==npc->story_id()&&a.section==section){
   if(token) return false;
@@ -41,11 +83,24 @@ bool guest_invite_talk(CActor* actor){
  if(!token)return false;
  auto offer=native::talk_offer();if(offer.npc==token){native::talk_local("This is the party conversation. Hold Left Alt to choose.");return true;}
  if(offer.npc||!native::talk_invite(level,token)){native::talk_local("Party conversation or invitation pending. No local quest started.");return true;}
- native::talk_local("Invitation sent. Host must look at this NPC and press Left Alt + Enter.");return true;
+ native::talk_local(native::shared_campaign()?"Conversation requested. The host must be near this NPC.":"Invitation sent. Host must look at this NPC and press Left Alt + Enter.");return true;
 }
 bool host_accept_talk(){
  if(!native::talk_enabled()||!native::is_host())return false;
  const auto request=native::talk_invitation();if(!request)return false;
+ if(native::shared_campaign()){
+  if(!talk_input(g_actor)||g_actor->IsTalking()||!CurrentGameUI()||CurrentGameUI()->TopInputReceiver()||
+     !smart_cast<CUIGameSP*>(CurrentGameUI())||journal_open()||request->invite.level!=native::campaign_level())return false;
+  for(const auto& [id,v]:campaign_native::state().agents.slots){
+   if(v.id!=request->invite.npc||v.hostile_to_host||v.story==UINT32_MAX||talk_agent(id)!=v.id||!campaign_talk_access(id))continue;
+   auto* npc=smart_cast<CGameObject*>(Level().Objects.net_Find(id));auto* owner=smart_cast<CInventoryOwner*>(npc);
+   if(!npc||!owner||owner->IsTalking()||npc->story_id()!=v.story||section_id(npc->cNameSect().c_str())!=v.section)return false;
+   if(!native::talk_accept_invite(*request))return false; // revalidates the guest lease and distance
+   g_actor->RunTalkDialog(owner,false); // stock OfferTalk; no change to gaze, position, scripts, or inventory
+   return true;
+  }
+  return false;
+ }
  auto* a=Actor();auto* npc=invite_target(a);if(!npc||request->invite.level!=native::campaign_level()||request->invite.npc!=talk_agent(npc->ID())){
   native::talk_local("Look at the requested NPC from talking distance.");return true;
  }
@@ -80,10 +135,20 @@ inline void update_dialogue(){
         name=dialogue_view::label(owner->Name(),dialogue_hud::russian(),64);
      break;
    }
-   dialogue_hud::push("P"+std::to_string(i->peer)+" > "+name+" | Look at this NPC, Left Alt + Enter to talk.");
+   if(native::shared_campaign()){
+    if(!host_accept_talk())dialogue_hud::push(native::peer_name(i->peer)+" > "+name+" | Stand within 2 m of the NPC and try again.");
+   }else dialogue_hud::push("P"+std::to_string(i->peer)+" > "+name+" | Look at this NPC, Left Alt + Enter to talk.");
   }
  }
  for(auto& row:native::talk_spoken())dialogue_hud::say(std::move(row));
+ for(auto& row:native::talk_task_cards()){
+  const bool ru=dialogue_hud::russian();
+  const auto& c=row.second;
+  const auto status=c.change==TaskChange::accepted?journal_view::tr(ru,"Quest accepted",u8"Задание принято"):
+     c.change==TaskChange::completed?journal_view::tr(ru,"Quest completed",u8"Задание выполнено"):
+     journal_view::tr(ru,"Quest failed",u8"Задание провалено");
+  dialogue_hud::push(row.first+" | "+status+": "+c.title);
+ }
  for(auto& text:native::talk_notices())dialogue_hud::push(std::move(text));
  dialogue_hud::update(o,!native::is_host());
 }

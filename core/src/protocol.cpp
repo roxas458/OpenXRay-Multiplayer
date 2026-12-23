@@ -1,3 +1,4 @@
+#include "oxrmp/party_profile.hpp"
 #include "oxrmp/protocol.hpp"
 #include <utility>
 #include "oxrmp/journal_wire.hpp"
@@ -24,7 +25,8 @@ bool text_ok(const std::string& s) {
     return true;
 }
 bool profile_ok(const Profile& p) {
-    return static_cast<unsigned>(p.game)<=static_cast<unsigned>(Game::custom)
+    return (!party_profile::reserved(p.manifest)||party_profile::is_campaign(p))
+        && static_cast<unsigned>(p.game)<=static_cast<unsigned>(Game::custom)
         && p.protocol!=0 && text_ok(p.adapter) && text_ok(p.manifest);
 }
 }
@@ -74,6 +76,10 @@ Bytes encode(const Message& m) {
         } else if(m.kind==Kind::identity_request||m.kind==Kind::identity) {
             if((m.kind==Kind::identity_request&&m.id==1)||!valid_party_identity(m.identity))return {};
             put(b,m.identity.faction,8);put_label(b,m.identity.nickname);
+        } else if(m.kind==Kind::reserve_snapshot) {
+            if(m.id!=1||!reserve::valid(m.reserve_counts))return {};
+            for(auto v:m.reserve_counts.general)b.push_back(v);
+            for(auto v:m.reserve_counts.task)b.push_back(v);
         } else if(m.kind==Kind::action) {
             if(!valid_action(m.action)) return {};
             put(b,m.action.sequence,4);
@@ -126,6 +132,10 @@ Bytes encode(const Message& m) {
             if(m.id!=1 || !valid_dialogue_event(m.event)) return {};
             put(b,m.event.speaker,8);put_choice(b,m.event.choice);put(b,m.event.task,8);
             put_label(b,m.event.label);put_label(b,m.event.npc_label);
+            put(b,static_cast<std::uint8_t>(m.event.card.change),1);put_label(b,m.event.card.title);
+        } else if(m.kind==Kind::rescue_command || m.kind==Kind::rescue_reply) {
+            const bool command=m.kind==Kind::rescue_command;
+            if(command!=(m.id==1)||!write_rescue(command,m.rescue,[&](std::uint64_t x,unsigned size){put(b,x,size);}))return {};
         } else if(m.kind==Kind::sync_command || m.kind==Kind::sync_reply) {
             if(!sync_encode(b,m.kind==Kind::sync_command,m.id,m.sync))return {};
         } else if(m.kind==Kind::handoff_request || m.kind==Kind::handoff_event) {
@@ -216,6 +226,8 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
             if(n<42 || n>42+dialogue_name_max+dialogue_options_max*(9+dialogue_label_max)) return std::nullopt;
         } else if(m.kind==Kind::dialogue_event) {
             if(n<71 || n>70+dialogue_label_max+dialogue_name_max) return std::nullopt;
+        } else if(m.kind==Kind::reserve_snapshot) {
+            if(n!=18)return {};
         } else if(m.kind==Kind::dialogue_request) {
             if(n!=52) return std::nullopt;
         } else if(m.kind==Kind::dialogue_invite) {
@@ -226,6 +238,8 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
             if(n!=21) return std::nullopt;
         } else if(m.kind==Kind::sync_command || m.kind==Kind::sync_reply) {
             if(n!=49)return std::nullopt;
+        } else if(m.kind==Kind::rescue_command || m.kind==Kind::rescue_reply) {
+            if(n!=12+rescue_payload_bytes)return {};
         } else if(m.kind==Kind::handoff_request || m.kind==Kind::handoff_event) {
             if(n!=12+handoff_wire::size)return std::nullopt;
         } else if(m.kind==Kind::agent_motion) {
@@ -244,6 +258,11 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
             i=n;
         }else if(m.kind==Kind::dialogue_observation){
             if(!read_dialogue_observation(m.observation,get,get_label))return {};
+        }else if(m.kind==Kind::reserve_snapshot){
+            if(m.id!=1)return {};
+            for(auto& v:m.reserve_counts.general)v=static_cast<std::uint8_t>(get(1));
+            for(auto& v:m.reserve_counts.task)v=static_cast<std::uint8_t>(get(1));
+            if(!reserve::valid(m.reserve_counts))return {};
         }else if(m.kind==Kind::pose) {
             m.pose.sequence=static_cast<std::uint32_t>(get(4));
             for(auto& x:m.pose.position) { auto v=get(4); if(v>200000000) return std::nullopt; x=static_cast<std::int32_t>(v)-100000000; }
@@ -315,8 +334,12 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
             m.reply.result=static_cast<DialogueResult>(get(1));if(m.id==1 || !valid_dialogue_reply(m.reply)) return std::nullopt;
         } else if(m.kind==Kind::dialogue_event) {
             auto& ev=m.event;ev.speaker=get(8);ev.choice=get_choice();ev.task=get(8);
-            if(m.id!=1 || !get_label(ev.label,dialogue_label_max) || !get_label(ev.npc_label,dialogue_name_max) ||
-               !valid_dialogue_event(ev)) return std::nullopt;
+            if(m.id!=1 || !get_label(ev.label,dialogue_label_max) || !get_label(ev.npc_label,dialogue_name_max)) return std::nullopt;
+            ev.card.change=static_cast<TaskChange>(get(1));
+            if(!get_label(ev.card.title,dialogue_label_max) || !valid_dialogue_event(ev)) return std::nullopt;
+        } else if(m.kind==Kind::rescue_command || m.kind==Kind::rescue_reply) {
+            const bool command=m.kind==Kind::rescue_command;
+            if(command!=(m.id==1)||!read_rescue(command,m.rescue,get))return {};
         } else if(m.kind==Kind::sync_command || m.kind==Kind::sync_reply) {
             if(!sync_decode(d+i,n-i,m.kind==Kind::sync_command,m.id,m.sync))return std::nullopt;
             i=n;

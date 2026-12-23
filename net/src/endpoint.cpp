@@ -1,5 +1,6 @@
 #include "oxrmp/endpoint.hpp"
 #include "oxrmp/world_runtime.hpp"
+#include "oxrmp/party_profile.hpp"
 #include <enet/enet.h>
 #include "oxrmp/motion_stream.hpp"
 #include <chrono>
@@ -74,6 +75,8 @@ struct Endpoint::Impl {
     #include "journal_sender.inc"
     struct Member {
         JournalStream journal;
+        std::uint32_t rescue_dead_seen=0;Clock::time_point rescue_window{};unsigned rescue_count=0;
+        std::optional<reserve::Counts> reserve_sent;
         std::uint32_t sky_revision=0;std::optional<PartyIdentity> desired_identity;Clock::time_point next_identity{};
         std::uint32_t last_report_sequence=0; unsigned report_count=0; Clock::time_point report_window{};
         std::uint32_t dialogue_sequence=0;
@@ -91,6 +94,7 @@ struct Endpoint::Impl {
     std::uint32_t local_sequence=0, local_action=0;
     Clock::time_point last_publish{}, last_interaction{};
     Pose local_pose{};
+    struct RescueHealth {std::uint32_t serial=0,alive=0,dead=0; bool watching=false,positive=false;RescueFrame key{}; } rescue_health;
     std::map<std::uint64_t,PartyIdentity> roster;
     std::optional<PartyIdentity> last_identity;
     std::optional<EnvironmentState> sky;Clock::time_point sky_at{};
@@ -103,6 +107,7 @@ struct Endpoint::Impl {
     std::uint32_t local_interaction=0;
     CampaignState campaign{};
     JournalStore journal_host{};
+    std::optional<reserve::Counts> reserve_view;
     JournalReceiver journal_guest{};
     std::map<std::uint64_t,Clock::time_point> agent_observed;
     #include "movement_impl.inc"
@@ -167,8 +172,8 @@ struct Endpoint::Impl {
         Message msg{Kind::dialogue_offer,1};msg.offer=offer;broadcast(msg);
     }
     void committed(std::uint64_t speaker,const DialogueChoice& c,std::uint64_t task,
-                   const std::string& label,const std::string& name) {
-        Message event{Kind::dialogue_event,1};event.event={speaker,c,task,label,name};
+                   const std::string& label,const std::string& name,const TaskCard& card) {
+        Message event{Kind::dialogue_event,1};event.event={speaker,c,task,label,name,card};
         broadcast(event);
         if(local_feed.size()==32) local_feed.erase(local_feed.begin());
         local_feed.push_back(std::move(event));
@@ -257,6 +262,7 @@ struct Endpoint::Impl {
     #include "handoff_impl.inc"
 };
 #include "handoff_endpoint.inc"
+#include "rescue_endpoint.inc"
 std::vector<std::uint64_t> Endpoint::sync_members() const {
     std::vector<std::uint64_t> ids;if(!p_->server || !is_ready())return ids;
     for(const auto& e:p_->members)if(e.second.ready)ids.push_back(e.second.id);
@@ -323,6 +329,13 @@ JournalPtr Endpoint::journal()const {
     return p_->server?p_->journal_host.book():p_->journal_guest.book();
 }
 std::map<std::uint64_t,PartyIdentity> Endpoint::identities()const{return is_ready()?p_->roster:std::map<std::uint64_t,PartyIdentity>{};}
+bool Endpoint::observe_reserve(reserve::Counts value){
+    if(!p_->server||!is_ready()||!party_profile::is_campaign(p_->profile)||!reserve::valid(value))return false;
+    p_->reserve_view=value;return true;
+}
+std::optional<reserve::Counts> Endpoint::party_reserve()const{
+    return is_ready()&&party_profile::is_campaign(p_->profile)?p_->reserve_view:std::nullopt;
+}
 bool Endpoint::set_identity(const PartyIdentity& value){
  if(!is_ready()||!valid_party_identity(value))return false;
  if(p_->last_identity&&*p_->last_identity==value)return true;
@@ -364,6 +377,7 @@ bool Endpoint::ready() {
 bool Endpoint::publish(const Pose& pose) {
     if(!active() || !p_->self || !p_->sent_ready || !valid_pose(pose) || pose.sequence<=p_->local_sequence) return false;
     const auto now=Clock::now();
+    rescue_observe_health(pose.health);
     if(now-p_->last_publish<std::chrono::milliseconds(45)) return false;
     Message m{Kind::pose,p_->self}; m.pose=pose;m.pose.capture_ms=Impl::capture_ms(now);
     if(p_->server) p_->broadcast(m); else if(!send(p_->remote,m)) return false;
@@ -536,26 +550,29 @@ bool Endpoint::claim_dialogue(std::uint64_t peer,std::uint32_t seq) {
     if(status!=DialogueResult::accepted) {p_->cancel_choice(status); return false;}
     p->claimed=true;return true;
 }
-bool Endpoint::resolve_dialogue(std::uint64_t peer,std::uint32_t seq,DialogueResult status,std::uint64_t task) {
+bool Endpoint::resolve_dialogue(std::uint64_t peer,std::uint32_t seq,DialogueResult status,std::uint64_t task,const TaskCard& card) {
     if(!p_->server || !p_->pending || p_->pending->peer!=peer || p_->pending->choice.sequence!=seq ||
        status<DialogueResult::accepted || status>DialogueResult::duplicate ||
-       (status==DialogueResult::accepted && !p_->pending->claimed) || (status!=DialogueResult::accepted && task))return false;
+       (status==DialogueResult::accepted && !p_->pending->claimed) || (status!=DialogueResult::accepted && task) ||
+       (card.change!=TaskChange::none && (!task || !valid_dialogue_label(card.title))) ||
+       card.change>TaskChange::failed || (card.change==TaskChange::none && !card.title.empty()))return false;
     const auto entry=*p_->pending;
     // A native call may itself close/switch the talk window. Once claimed, the
     // receipt and feed use its captured offer; never reinterpret it in a new one.
     if(status==DialogueResult::accepted) {
-        p_->committed(peer,entry.choice,task,entry.label,entry.npc_label);
+        p_->committed(peer,entry.choice,task,entry.label,entry.npc_label,card);
         if(p_->offer.generation==entry.choice.generation) p_->close_offer();
     }
     p_->cancel_choice(status);return true;
 }
-bool Endpoint::announce_dialogue(const DialogueChoice& observed,const std::string& label,std::uint64_t task,const std::string& npc_label) {
+bool Endpoint::announce_dialogue(const DialogueChoice& observed,const std::string& label,std::uint64_t task,const std::string& npc_label,const TaskCard& card) {
     if(!p_->server || !is_ready() || (p_->pending && p_->pending->claimed) || p_->host_event_sequence==UINT32_MAX)return false;
     auto c=observed;c.sequence=p_->host_event_sequence+1;
     const auto* option=dialogue_option(p_->offer,c);
+    if(card.change>TaskChange::failed || (card.change==TaskChange::none ? !card.title.empty() : !task || !valid_dialogue_label(card.title)))return false;
     if(!option || option->label!=label || (!npc_label.empty()&&npc_label!=p_->offer.npc_label))return false;
     if(p_->pending)p_->cancel_choice(DialogueResult::stale);
-    p_->host_event_sequence=c.sequence;p_->committed(1,c,task,option->label,p_->offer.npc_label);p_->close_offer();return true;
+    p_->host_event_sequence=c.sequence;p_->committed(1,c,task,option->label,p_->offer.npc_label,card);p_->close_offer();return true;
 }
 std::vector<Message> Endpoint::poll() {
     std::vector<Message> out;
@@ -619,6 +636,10 @@ std::vector<Message> Endpoint::poll() {
                     }
                     continue;
                 }
+                if(m->kind==Kind::reserve_snapshot){
+                    if(p_->sent_ready&&party_profile::is_campaign(p_->profile))p_->reserve_view=m->reserve_counts;
+                    continue;
+                }
                 if(m->kind==Kind::identity_request){close();return out;}
                 if(m->kind==Kind::identity){
                     auto i=p_->roster.find(m->id);
@@ -643,6 +664,15 @@ std::vector<Message> Endpoint::poll() {
                     if(last==p_->last_event.end() && p_->last_event.size()>=8)continue;
                     if(last!=p_->last_event.end() && ev.choice.sequence<=last->second)continue;
                     p_->last_event[ev.speaker]=ev.choice.sequence;
+                }
+                if(m->kind==Kind::rescue_reply){close();return out;}
+                if(m->kind==Kind::rescue_command){
+                    if(!p_->sent_ready||!party_profile::is_campaign(p_->profile)||m->rescue.level!=p_->level())continue;
+                    auto& health=p_->rescue_health;
+                    // Bound to this reliable arm, never an old life or generation.
+                    if(m->rescue.verb==RescueVerb::armed||m->rescue.verb==RescueVerb::finish){
+                        health.watching=true;health.alive=health.dead=0;health.positive=false;health.key=m->rescue;
+                    }else health.watching=false;
                 }
                 if(m->kind==Kind::sync_reply){close();return out;}
                 if(m->kind==Kind::sync_command && (!p_->sent_ready || m->sync.level!=p_->level()))continue;
@@ -725,6 +755,17 @@ std::vector<Message> Endpoint::poll() {
                 }
             } else if(m->kind==Kind::identity_request&&member.ready&&m->id==member.id) {
                 member.desired_identity=m->identity; // keep the newest; bounded to one pending change per slot
+            } else if(m->kind==Kind::rescue_reply && m->id==member.id && member.ready) {
+                if(!p_->sent_ready || !party_profile::is_campaign(p_->profile) || m->rescue.level!=p_->level())continue;
+                const auto now=Clock::now();
+                if(now-member.rescue_window>=std::chrono::seconds(1)){member.rescue_window=now;member.rescue_count=0;}
+                if(member.rescue_count>=24)continue;
+                ++member.rescue_count;
+                if(m->rescue.verb==RescueVerb::death){
+                    if(m->rescue.dead_sample<=member.rescue_dead_seen)continue;
+                    member.rescue_dead_seen=m->rescue.dead_sample;
+                }
+                out.push_back(*m);
             } else if(m->kind==Kind::sync_reply && m->id==member.id && member.ready) {
                 if(!p_->sent_ready || m->sync.level!=p_->level())continue;
                 auto now=Clock::now();if(now-member.sync_window>=std::chrono::seconds(1)){member.sync_window=now;member.sync_count=0;}
@@ -835,6 +876,11 @@ std::vector<Message> Endpoint::poll() {
             }
             if(member.desired_identity&&now>=member.next_identity){p_->snapshot_identity(member.id,*member.desired_identity);
                 member.desired_identity.reset();member.next_identity=now+std::chrono::seconds(1);}
+            if(member.ready&&p_->reserve_view&&(!member.reserve_sent||!(*member.reserve_sent==*p_->reserve_view))&&
+               entry.first->reliableDataInTransit<12288&&enet_list_size(&entry.first->outgoingCommands)<32){
+                Message state{Kind::reserve_snapshot,1};state.reserve_counts=*p_->reserve_view;
+                if(send(entry.first,state))member.reserve_sent=state.reserve_counts;
+            }
             p_->flush_movement(entry.first,member,now);
             p_->flush_campaign(entry.first,member,now);
             p_->flush_journal(entry.first,member,now);

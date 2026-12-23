@@ -8,11 +8,13 @@ enum class Input { ok, bad_address, bad_port };
 enum class Link { waiting, connecting, listening, connected, retrying, rejected, failed };
 struct Settings {
     Role role=Role::solo;
+    bool shared_campaign=false;
     char address[16]="127.0.0.1";
     std::uint16_t port=29860;
 };
 Input parse(Role, const char* ip, const char* port, Settings&) noexcept;
 Settings effective() noexcept;
+bool wants_campaign() noexcept;
 Link status() noexcept;
 void select(const Settings&) noexcept; // resets transport; game UI clears native world/UI first
 const char* launch_value(const char* key) noexcept;

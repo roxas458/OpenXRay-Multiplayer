@@ -1,5 +1,6 @@
 // Compiled in the pinned CUITalkWnd.cpp. Only this live native UI instance owns
 // the approved answer IDs; never resolve a script function or quest ID from the wire.
+#include "shared_task_delta.hpp"
 namespace {
 using OXTasks=std::set<std::pair<std::string,u64>>;
 OXTasks ox_tasks(){
@@ -10,6 +11,31 @@ OXTasks ox_tasks(){
 }
 u64 ox_new_task(const OXTasks& before,const OXTasks& after){
  u64 one=0;for(const auto& p:after)if(!before.count(p)){if(one)return 0;one=oxrmp::section_id(p.first);}return one;
+}
+bool ox_russian();
+std::optional<oxrmp::shared_tasks::Book> ox_party_tasks(){
+ using namespace oxrmp;
+ if(!g_pGameLevel)return {};
+ const auto& list=Level().GameTaskManager().GetGameTasks();if(list.size()>4096)return {};
+ shared_tasks::Book book;
+ for(const auto& row:list){
+  auto* t=row.game_task;
+  if(!t||!t->m_ID.size()||row.task_id!=t->m_ID||!t->GetObjectivesCount(false))continue;
+  TaskChange phase;
+  switch(t->ObjectiveState(ROOT_TASK_OBJECTIVE)){
+   case eTaskStateInProgress: phase=TaskChange::accepted;break;
+   case eTaskStateCompleted: phase=TaskChange::completed;break;
+   case eTaskStateFail: phase=TaskChange::failed;break;
+   default:continue;
+  }
+  const auto& key=t->Objective(ROOT_TASK_OBJECTIVE).m_Title;
+  const shared_str name=key.size()?key:t->m_ID; shared_str title;
+  if(!StringTable().translate(name,title))title=name;
+  shared_tasks::Key identity{t->m_ID.c_str(),t->m_ReceiveTime};
+  auto inserted=book.emplace(identity,shared_tasks::Entry{phase,dialogue_view::label(title.c_str(),ox_russian(),dialogue_label_max)});
+  if(!inserted.second)inserted.first->second.state=TaskChange::none;
+ }
+ return book;
 }
 bool ox_russian(){const auto lang=StringTable().GetCurrentLanguage();return lang.size()&&(lang=="rus"||lang=="ru"||lang=="russian"||lang=="Russian");}
 }
@@ -61,17 +87,20 @@ bool CUITalkWnd::OXRMP_Commit(bool remote){
   if(!found||found->IsDummy()||!found->GetScriptHelper()->Precondition(m_pActor,npc,m_pCurrentDialog->GetDialogID().c_str(),
     m_pCurrentDialog->GetLastPhraseID().c_str(),id.c_str()))return reject(DialogueResult::unavailable);
  }
+ const bool campaign=native::shared_campaign();
+ if(req&&campaign&&!runtime::campaign_talk_access(m_pOthersInvOwner->object_id()))return reject(DialogueResult::unavailable);
  if(req&&!native::talk_claim(*req))return false;
- const auto before=ox_tasks();const auto speakerText=approved->label;const auto npcText=offer.npc_label;
+ const auto before=campaign?OXTasks{}:ox_tasks();const auto party_before=campaign?ox_party_tasks():std::nullopt;const auto speakerText=approved->label;const auto npcText=offer.npc_label;
  // This is the local, validated, currently offered ID (never an incoming string).
  UITalkDialogWnd->m_ClickedQuestionID=id;m_oxrmpBusy=true;
  try{
   if(!OXRMP_OriginalAskQuestion()){
    m_oxrmpBusy=false;return reject(DialogueResult::stale);
   } // native graph has now executed its own dialogue and scripts
-  const auto task=ox_new_task(before,ox_tasks());
-  if(req)native::talk_finish(*req,DialogueResult::accepted,task);
-  else native::talk_announce(choice,speakerText,npcText,task);
+  const auto outcome=campaign?shared_tasks::delta(party_before,ox_party_tasks(),[](const std::string& k){return section_id(k);}):shared_tasks::Result{};
+  const auto task=campaign?outcome.task:ox_new_task(before,ox_tasks());
+  if(req)native::talk_finish(*req,DialogueResult::accepted,task,outcome.card);
+  else native::talk_announce(choice,speakerText,npcText,task,outcome.card);
  }catch(...){if(req)native::talk_finish(*req,DialogueResult::denied);m_oxrmpBusy=false;OXRMP_Close();throw;}
  m_oxrmpBusy=false;OXRMP_Close();return true;
 }
@@ -81,7 +110,7 @@ void CUITalkWnd::OXRMP_Update(){
  if(!OXRMP_Context()){OXRMP_Close();return;}
  runtime::talk_scene_seen();
  DialogueOffer offer{};offer.level=native::campaign_level();offer.npc=runtime::talk_agent(m_pOthersInvOwner->object_id());
- if(!offer.npc||m_oxrmpRows.empty()||(!TopicMode()&&(!m_pCurrentDialog->IsWeSpeaking(m_pOurDialogManager)||m_pCurrentDialog->allIsDummy()))){OXRMP_Close();return;}
+ if((native::shared_campaign() && !runtime::campaign_talk_access(m_pOthersInvOwner->object_id()))||!offer.npc||m_oxrmpRows.empty()||(!TopicMode()&&(!m_pCurrentDialog->IsWeSpeaking(m_pOurDialogManager)||m_pCurrentDialog->allIsDummy()))){OXRMP_Close();return;}
  offer.dialogue=TopicMode()?section_id("oxrmp_topic"):section_id(m_pCurrentDialog->GetDialogID().c_str());
  std::set<u64> ids;const bool russian=ox_russian();offer.npc_label=dialogue_view::label(m_pOthersInvOwner->Name(),russian,64);
  for(const auto& row:m_oxrmpRows){
@@ -120,7 +149,7 @@ void CUITalkWnd::OXRMP_ObserveOriginal(){
 }
 void CUITalkWnd::AskQuestion(){
  using namespace oxrmp;if(m_oxrmpBusy)return;
- if(!native::talk_enabled()){OXRMP_OriginalAskQuestion();return;}
+ if(!native::talk_enabled()){if(!runtime::campaign_guest())OXRMP_OriginalAskQuestion();return;}
  if(native::is_host()){
   if(!OXRMP_Context()||!UITalkDialogWnd->m_ClickedQuestionID.size())return;
   // Original UI remains usable for valid options not shareable (non-stalker,
@@ -148,5 +177,6 @@ void CUITalkWnd::AskQuestion(){
    }
   }
  }
+ if(runtime::campaign_guest()){native::talk_local("No shared choice available. No local quest started.");return;}
  OXRMP_ObserveOriginal(); // reports spoken text only; cannot confirm a host quest
 }

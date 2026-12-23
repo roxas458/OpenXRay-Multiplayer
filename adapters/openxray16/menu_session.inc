@@ -34,12 +34,18 @@ const char* launch_value(const char* key) noexcept {
     if(std::strcmp(key,"OXRMP_PORT")==0) return service;
     return std::getenv(key);
 }
+bool wants_campaign() noexcept {
+    if(explicitly_selected) return selected.role!=Role::solo && selected.shared_campaign;
+    const char* mode=std::getenv("OXRMP_MODE"),*flag=std::getenv("OXRMP_SHARED_CAMPAIGN");
+    return mode && (!std::strcmp(mode,"host")||!std::strcmp(mode,"client")) && flag&&!std::strcmp(flag,"1");
+}
 Settings effective() noexcept {
     if(explicitly_selected) return selected;
     Settings result;
     const char* role=std::getenv("OXRMP_MODE"),*ip=std::getenv("OXRMP_ADDRESS"),*port=std::getenv("OXRMP_PORT");
     if(role && (!std::strcmp(role,"host") || !std::strcmp(role,"client")))
         parse(!std::strcmp(role,"host")?Role::host:Role::client,ip?ip:"127.0.0.1",port?port:"29860",result);
+    result.shared_campaign=wants_campaign();
     return result;
 }
 Link status() noexcept { return current_link; }

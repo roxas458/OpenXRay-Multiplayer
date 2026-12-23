@@ -1,0 +1,109 @@
+// Controlled substitutes for proprietary CoP scene/quest data. The actual
+// CUITalkWnd overlay below reads these API-shaped objects. Only the original
+// engine action (native graph script) is replaced by a deterministic fixture.
+#pragma once
+#include "bridge.hpp"
+#include "dialogue_transport.hpp"
+#include "peer_identity_transport.hpp"
+#include "oxrmp/equipment.hpp"
+#include <set>
+#include <stdexcept>
+using u64=std::uint64_t;
+struct shared_str : std::string {using std::string::string;};
+struct Translations {
+ shared_str GetCurrentLanguage(){return "eng";}
+ shared_str translate(const shared_str& s){return s;}
+ bool translate(const shared_str& s,shared_str& out){out=s;return true;}
+};
+inline Translations StringTable(){return {};}
+enum { ROOT_TASK_OBJECTIVE=0,eTaskStateInProgress=1,eTaskStateCompleted=2,eTaskStateFail=3 };
+struct Task {
+ shared_str m_ID="test_errand"; u64 m_ReceiveTime=101; int phase=eTaskStateInProgress;
+ struct ObjectiveData {shared_str m_Title="Mechanic's errand";} root;
+ const auto& Objective(int)const{return root;}
+ int ObjectiveState(int)const{return phase;}
+ int GetObjectivesCount(bool)const{return 1;}
+};
+struct Registry {
+ struct Key {shared_str task_id;Task* game_task;};
+ std::vector<Key> rows;
+ const auto& GetGameTasks()const{return rows;}
+};
+struct Pos {float distance_to_sqr(const Pos&)const{return 1.f;}};
+struct CGameObject {
+ bool getReady(){return true;} bool getDestroy(){return false;} bool g_Alive(){return true;}
+ CGameObject* cast_entity_alive(){return this;} int ID(){return 15;}std::uint16_t object_id(){return 15;}
+ unsigned story_id(){return 7;} shared_str cNameSect(){return "stalker_guide";}
+ Pos Position(){return {};}const char* Name(){return "Guide";}
+};
+inline CGameObject npc;
+template<class P> P smart_cast(CGameObject* o){return static_cast<P>(o);}
+struct CActor {
+ bool talking=false;bool g_Alive(){return true;}bool IsTalking(){return talking;}
+ CGameObject* GetTalkPartner(){return &npc;}Pos Position(){return {};}
+};
+inline CActor actor;
+inline CActor* Actor(){return &actor;}
+struct CLevel {
+ struct ObjectsT {CGameObject* net_Find(int){return &npc;}} Objects;
+ Registry tasks;Registry& GameTaskManager(){return tasks;}
+};
+inline CLevel level;
+inline CLevel* g_pGameLevel=&level;
+inline CLevel& Level(){return level;}
+struct UI {void* top=nullptr;void* TopInputReceiver(){return top;}};
+inline UI* CurrentGameUI(){static UI u;return &u;}
+inline bool has_item=false;
+inline unsigned scripts=0,rewards=0;
+inline Task task;
+struct DialogManager;
+struct CPhrase {
+ shared_str id;
+ bool IsDummy(){return false;}shared_str GetID(){return id;}CPhrase* GetScriptHelper(){return this;}
+ bool Precondition(CActor*,CGameObject*,const char*,const char*,const char*){return id=="accept"?level.tasks.rows.empty():has_item&&task.phase==eTaskStateInProgress;}
+};
+struct Dialog {
+ CPhrase phrase{"accept"};
+ DialogManager* other=nullptr;
+ bool IsInited(){return true;}bool IsFinished(){return false;}bool IsWeSpeaking(DialogManager*){return true;}
+ DialogManager* OtherSpeaker(){return other;}shared_str GetDialogID(){return "quest_dialog";}shared_str GetLastPhraseID(){return "reply";}
+ std::vector<CPhrase*> PhraseList(){return {&phrase};}
+ bool allIsDummy(){return false;}
+ shared_str GetPhraseText(const shared_str& s){return s;}
+ bool Precondition(CActor*,CGameObject*){return true;}shared_str DialogCaption(){return "Guide";}
+};
+struct DialogManager {
+ Dialog* dialog;bool HaveAvailableDialog(const shared_str&){return false;}Dialog* GetDialogByID(const shared_str&){return dialog;}
+};
+struct TalkBox {shared_str m_ClickedQuestionID;bool IsShown(){return true;}};
+struct CUITalkWnd {
+ CActor* m_pActor=&actor;CGameObject* m_pOthersInvOwner=&npc;
+ Dialog dialog{}; DialogManager our{&dialog},other{&dialog}; DialogManager* m_pOurDialogManager=&our,*m_pOthersDialogManager=&other;
+ Dialog* m_pCurrentDialog=&dialog;TalkBox box;TalkBox* UITalkDialogWnd=&box;
+ bool m_bNeedToUpdateQuestions=false,m_oxrmpBusy=false;
+ std::vector<std::pair<shared_str,shared_str>> m_oxrmpRows;
+ CUITalkWnd(){dialog.other=&other;}
+ bool IsShown(){return actor.talking;}bool TopicMode(){return false;}
+ bool OXRMP_OriginalAskQuestion(){
+  ++scripts;
+  if(box.m_ClickedQuestionID=="accept"&&level.tasks.rows.empty()){level.tasks.rows.push_back({task.m_ID,&task});return true;}
+  if(box.m_ClickedQuestionID=="turn_in"&&!level.tasks.rows.empty()&&has_item&&task.phase==eTaskStateInProgress){
+   has_item=false;task.phase=eTaskStateCompleted;++rewards;return true;
+  }
+  throw std::runtime_error("unapproved native script invoked");
+ }
+ bool OXRMP_Context();bool OXRMP_Commit(bool);void AskQuestion();void OXRMP_Update();void OXRMP_Close();void OXRMP_ObserveOriginal();
+ void rows(){
+  const bool active=!level.tasks.rows.empty();
+  dialog.phrase.id=active?"turn_in":"accept";
+  m_oxrmpRows={{dialog.phrase.id,active?"Turn in the sample":"Accept the errand"}};
+  if(active&&task.phase==eTaskStateCompleted)m_oxrmpRows.clear();
+ }
+};
+namespace oxrmp::runtime{
+inline bool campaign_guest()noexcept{return !native::is_host();}
+inline u64 talk_agent(std::uint16_t){return 71;}
+inline void talk_scene_seen(){}
+inline bool campaign_talk_access(std::uint16_t){return true;} // LOS tested on the engine, not simulated here
+}
+#include "dialogue_native.inc"

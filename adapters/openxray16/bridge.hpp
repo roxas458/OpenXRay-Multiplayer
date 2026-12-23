@@ -3,9 +3,10 @@
 #include <vector>
 #include <array>
 #include "oxrmp/protocol.hpp"
+#include "oxrmp/party_profile.hpp"
 namespace oxrmp::native {
 using Logger=void(*)(const char*);
-void tick(Logger,const char* level,const float* position,const float* look,float body_x,float body_z,Motion motion,Direction direction,bool moving,const char* model,const Equipment& equipment,float health,const LoadoutDetail& detail={}) noexcept;
+void tick(Logger,const char* level,const float* position,const float* look,float body_x,float body_z,Motion motion,Direction direction,bool moving,const char* model,const Equipment& equipment,float health,const LoadoutDetail& detail={},const party_profile::World& world={}) noexcept;
 struct RemoteView {
     std::uint64_t id;
     std::array<float,3> position,look;
@@ -25,6 +26,8 @@ std::uint64_t connection_epoch() noexcept;
 // Called only from the game owner thread by the trusted local level catalog.
 bool is_host() noexcept;
 bool session_ready() noexcept;
+bool shared_campaign() noexcept;
+const std::string& campaign_manifest() noexcept;
 bool register_world_object(std::uint64_t,ObjectKind,const std::array<std::int32_t,3>&,bool open=false,bool locked=false,bool requestable=true);
 bool observe_world_object(std::uint64_t,bool open,bool locked);
 std::optional<WorldObject> world_object(std::uint64_t);

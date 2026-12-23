@@ -30,6 +30,7 @@ std::optional<TalkInvite> talk_invited;
 Clock::time_point invite_received{};
 std::deque<std::string> dialogue_rows;
 std::vector<dialogue_feed::Line> spoken;
+std::vector<std::pair<std::string,TaskCard>> task_cards;
 void spoken_line(std::uint64_t speaker,const std::string& npc,const std::string& phrase,bool local){
     if(spoken.size()>=8)spoken.erase(spoken.begin());
     spoken.push_back(dialogue_feed::make(peer_name(speaker),npc.empty()?"NPC":npc,phrase,local));
@@ -45,6 +46,7 @@ Retry retry;
 bool configured=false, enabled=false, hosting=false;
 std::uint16_t port=29860;
 std::string address;
+party_profile::World active_world{};
 Profile profile{Game::custom,"","",wire_version};
 std::uint32_t sequence=0, action_sequence=0, interaction_sequence=0;
 std::uint64_t epoch=0;
@@ -68,7 +70,7 @@ void handoff_observe(const handoff_wire::Packet&);
 void clear_connection() noexcept {
     handoff_reset();
     sync_inbox.clear();
-    talk_requested.reset();talk_invited.reset();dialogue_rows.clear();spoken.clear();talk_sequence=0;
+    talk_requested.reset();talk_invited.reset();dialogue_rows.clear();spoken.clear();task_cards.clear();talk_sequence=0;
     if(endpoint) ++epoch;
     native_registry=NativeItemRegistry{}; ownership_candidates.clear();
     endpoint.reset(); replicas.clear(); sequence=0; action_sequence=0; interaction_sequence=0; pending.clear(); motion_initialized=false; previous_motion=Motion::idle; last={}; last_send={}; last_log={}; last_report={}; last_blocked={}; rx_poses=0; accepted_poses=0;
@@ -82,13 +84,18 @@ void retry_later(Logger log,Clock::time_point now) {
     log(message);
 }
 }
-void tick(Logger log,const char* level,const float* position,const float* look,float body_x,float body_z,Motion motion,Direction direction,bool moving,const char* model,const Equipment& equipment,float health,const LoadoutDetail& detail) noexcept {
+void tick(Logger log,const char* level,const float* position,const float* look,float body_x,float body_z,Motion motion,Direction direction,bool moving,const char* model,const Equipment& equipment,float health,const LoadoutDetail& detail,const party_profile::World& world) noexcept {
     try {
         if(!level || !*level) { stop(); return; }
         const bool has_pose=position && look;
         // A temporary missing actor may service an existing level session, but
         // may not start a session, switch levels, or publish invented poses.
         if(!has_pose && (!configured || map!=level || !endpoint)) return;
+        const bool shared=menu_session::wants_campaign();
+        if(shared && has_pose && (!world.valid() || (configured && !(active_world==world)))){
+            if(configured)stop();
+            if(!world.valid())return; // retry after native all.spawn and graph are loaded
+        }
         if(map!=level) { stop(); map=level; }
         const auto now=Clock::now();
         if(!configured) {
@@ -103,7 +110,10 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             else { log("OXRMP: unsupported game configuration"); return; }
             hosting=std::strcmp(mode,"host")==0;
             if(!hosting && std::strcmp(mode,"client")!=0) { log("OXRMP: invalid mode"); return; }
-            profile={target,"openxray16:"+map,manifest,wire_version};
+            if(party_profile::reserved(manifest)){log("OXRMP: reserved campaign manifest label");return;}
+            profile={target,"openxray16:"+map,shared?party_profile::manifest(world,manifest):manifest,wire_version};
+            if(shared && !party_profile::is_campaign(profile)){log("OXRMP: invalid shared campaign configuration");return;}
+            active_world=world;
             const char* ip=menu_session::launch_value("OXRMP_ADDRESS");
             address=ip?ip:"127.0.0.1";
             if(const char* raw=menu_session::launch_value("OXRMP_PORT")) {
@@ -120,7 +130,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             enabled=true;
             char message[256];
-            std::snprintf(message,sizeof message,"OXRMP: 0.12.0-dev mode=%s level=%s protocol=%u",mode,map.c_str(),unsigned(wire_version));
+            std::snprintf(message,sizeof message,"OXRMP: 0.13.0-dev mode=%s level=%s protocol=%u",mode,map.c_str(),unsigned(wire_version));
             log(message);
         }
         if(!enabled) return;
@@ -166,7 +176,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             else if(m.kind==Kind::dialogue_invite_reply && !hosting) {
                 const auto code=m.invite_reply.result;
-                if(code==DialogueResult::accepted)talk_local("Invitation delivered. Waiting for the host to accept.");
+                if(code==DialogueResult::accepted)talk_local(shared_campaign()?"Request delivered. Waiting for the host game.":"Invitation delivered. Waiting for the host to accept.");
                 else if(code==DialogueResult::too_far)talk_local("Invite refused: move closer to the host's NPC.");
                 else if(code==DialogueResult::busy)talk_local("Host already has an invitation or a conversation.");
                 else if(code==DialogueResult::rate_limited)talk_local("Please wait before inviting again.");
@@ -178,7 +188,10 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             else if(m.kind==Kind::dialogue_event) {
                 const auto& e=m.event;
                 spoken_line(e.speaker,e.npc_label,e.label,false);
-                if(e.task)talk_local("P"+std::to_string(e.speaker)+" | New shared task in host journal.");
+                if(e.card.change!=TaskChange::none && shared_campaign()){
+                    if(task_cards.size()>=8)task_cards.erase(task_cards.begin());
+                    task_cards.emplace_back(peer_name(e.speaker),e.card);
+                }else if(e.task && !shared_campaign())talk_local("P"+std::to_string(e.speaker)+" | New shared task in host journal.");
             } else if(m.kind==Kind::dialogue_observation) {
                 spoken_line(m.id,m.observation.npc_label,m.observation.label,true);
             } else if(m.kind==Kind::dialogue_reply && m.reply.result!=DialogueResult::accepted) {
@@ -286,6 +299,8 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
 }
 std::uint64_t connection_epoch() noexcept { return epoch; }
 bool session_ready() noexcept { return endpoint && endpoint->is_ready(); }
+bool shared_campaign() noexcept { return session_ready() && party_profile::is_campaign(profile); }
+const std::string& campaign_manifest() noexcept { static const std::string empty; return shared_campaign()?profile.manifest:empty; }
 bool is_host() noexcept { return hosting && session_ready(); }
 bool register_world_object(std::uint64_t id,ObjectKind kind,const std::array<std::int32_t,3>& position,bool open,bool locked,bool requestable) {
     return hosting && endpoint && endpoint->register_world_object(id,kind,position,open,locked,requestable);

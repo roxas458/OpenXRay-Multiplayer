@@ -1,0 +1,5 @@
+if(OXRMP_TESTS)
+  add_executable(oxrmp_rescue_state_test tests/rescue_state_test.cpp)
+  target_link_libraries(oxrmp_rescue_state_test PRIVATE oxrmp_core)
+  add_test(NAME rescue_state COMMAND oxrmp_rescue_state_test)
+endif()

@@ -5,7 +5,7 @@
 using namespace oxrmp;
 #define CHECK(x) do{if(!(x)){std::cerr<<"motion stream failed "<<__LINE__<<": " #x "\n";return 1;}}while(false)
 int main(){
-    CHECK(wire_version==15 && wire_channel(Kind::pose)==1 && wire_channel(Kind::agent_motion)==2);
+    CHECK(wire_version==16 && wire_channel(Kind::pose)==1 && wire_channel(Kind::agent_motion)==2);
     CHECK(wire_channel(Kind::quest_batch)==0 && wire_channel(Kind::agent_batch)==0 && wire_channel(Kind::ready)==0);
     MotionStream s;MotionPoint p{};
     p.look={0,0,1};p.yaw=179*pi/180.;CHECK(s.push(p,1,1000,1.0));

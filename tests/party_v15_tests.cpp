@@ -3,7 +3,7 @@
 using namespace oxrmp;
 #define CHECK(v) do{if(!(v)){std::cerr<<"v15 failure "<<__LINE__<<'\n';return 1;}}while(false)
 int main(){
- CHECK(wire_version==15);
+ CHECK(wire_version==16);
  Message m{Kind::identity_request,2};m.identity={"\xd0\xa2\xd0\xb8\xd0\xbc\xd1\x83\xd1\x80_1",42};auto b=encode(m);auto z=decode(b.data(),b.size());
  CHECK(z&&z->identity.nickname==m.identity.nickname&&z->identity.faction==42);
  for(std::size_t n=0;n<b.size();++n)CHECK(!decode(b.data(),n));
