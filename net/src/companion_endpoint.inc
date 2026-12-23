@@ -28,6 +28,12 @@ std::optional<companion::LabLink> Endpoint::companion_lab_link(std::uint64_t pee
     const auto loop=ENET_HOST_TO_NET_32(0x7f000001u);
     const auto row=p_->member_by_id(peer);
     if(p_->host->address.host!=loop||row==p_->members.end()||row->first->address.host!=loop)return {};
+    // First trusted local enrollment fixes a one-to-one binding for the life
+    // of this real connection. A later call cannot rename it or borrow a
+    // still-connected member, even if its cold fixture object was retired.
+    if(row->second.cold_member&&*row->second.cold_member!=b.player())return {};
+    for(const auto& other:p_->members)if(other.first!=row->first&&other.second.cold_member==b.player())return {};
+    row->second.cold_member=b.player();
     return companion::LabLink(this,book.scope_,peer,world,b);
 }
 bool Endpoint::companion_lab_current(const companion::LabLink& link,const personal::Binding& b){

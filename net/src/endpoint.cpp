@@ -80,6 +80,7 @@ struct Endpoint::Impl {
     };
     #include "journal_sender.inc"
     struct Member {
+        std::optional<personal::Guid> cold_member; // local enrollment for this real connection only
         JournalStream journal;
         std::pair<std::uint32_t,std::uint32_t> agent_roster_sent{};Clock::time_point agent_roster_next{};
         std::uint32_t ground_gate_sent=0;

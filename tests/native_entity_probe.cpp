@@ -8,6 +8,7 @@
 #include "dropin_authority_transport.hpp"
 #include "environment_transport.hpp"
 #include "oxrmp/endpoint.hpp"
+#include "host_snapshot_route.hpp"
 #include <thread>
 #include <iostream>
 #ifndef MASTER_GOLD
@@ -69,19 +70,39 @@ int run(){
     CHECK(found->source.world==world&&found->source.base==scope.base&&found->source.campaign==scope.campaign);
     EnvironmentState sky;sky.level=scope.base.level;sky.revision=1;sky.cycle="mist";sky.frame_key={22,29};
     CHECK(native::observe_environment(sky)&&native::publish_agent_scan(true,{})&&native::observe_journal({}));
-    Endpoint guest;CHECK(guest.connect_dropin(port,profile));native::stage_dropin_base(profile,scope.campaign,scope.base);
+    Endpoint guest,second;CHECK(guest.connect_dropin(port,profile)&&second.connect_dropin(port,profile));native::stage_dropin_base(profile,scope.campaign,scope.base);
     auto wait=[&](auto ok){const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(3);
-        do{sample();tick();guest.poll();if(ok())return true;std::this_thread::sleep_for(std::chrono::milliseconds(2));}
+        do{sample();tick();guest.poll();second.poll();if(ok())return true;std::this_thread::sleep_for(std::chrono::milliseconds(2));}
         while(std::chrono::steady_clock::now()<end);return false;};
-    CHECK(wait([&]{return guest.dropin_snapshot_complete();})&&guest.subscribe_entity());
+    CHECK(wait([&]{return guest.dropin_snapshot_complete()&&second.dropin_snapshot_complete();}));
+    CHECK(guest.subscribe_entity()&&second.subscribe_entity());
+    CHECK(wait([&]{return guest.entity_view()&&second.entity_view();}));
+    // These are actual per-recipient tickets over two distinct native-bridge
+    // ENet connections; never cast or promote their IDs to gameplay members.
+    auto left=guest.dropin_offer(),right=second.dropin_offer();
+    CHECK(left&&right&&left->token.peer!=right->token.peer&&left->token.serial!=right->token.serial);
+    namespace hr=host_snapshot_route;
+    auto ls=std::make_shared<hr::Link>();auto rs=std::make_shared<hr::Link>();hr::Host router;
+    CHECK(router.install(left->token.session,profile,found->source));
+    if(left->token.serial<right->token.serial){CHECK(router.bind(ls,*left)&&router.bind(rs,*right));}
+    else{CHECK(router.bind(rs,*right)&&router.bind(ls,*left));}
+    auto native_capture=router.capture();CHECK(native_capture);
+    auto lv=router.for_peer(ls,*native_capture),rv=router.for_peer(rs,*native_capture);CHECK(lv&&rv);
+    CHECK(guest.entity_view()->token==lv->offer().token&&second.entity_view()->token==rv->offer().token);
+    CHECK(router.still_current(ls,*lv)&&!router.still_current(rs,*lv));
+    bool seen=false;
+    CHECK(router.visit(rs,*rv,[&](const auto& to,const auto& row){seen=to==right->token&&row.entity==npc.ID&&row.values[7]==.625f;}));
+    CHECK(seen);
     CHECK(wait([&]{return guest.entity_view()&&guest.entity_view()->row.values[7]==.625f;}));
     npc.set_health(.375f);npc.o_Position.x=12.5f;
     CHECK(wait([&]{return guest.entity_view()&&guest.entity_view()->row.values[7]==.375f&&guest.entity_view()->row.values[0]==12.5f;}));
-    CHECK(!guest.is_ready()&&!guest.id());
+    CHECK(wait([&]{return second.entity_view()&&second.entity_view()->row.values[7]==.375f;}));
+    CHECK(!router.still_current(ls,*lv)&&!router.still_current(rs,*rv)); // delayed pose cannot escape on either socket
+    CHECK(!guest.is_ready()&&!guest.id()&&!second.is_ready()&&!second.id());
     // Erasure/recycling from the actual patched stock registry withdraws this
     // exact save ordinal, even if a freshly constructed CSE copies its number.
     stock.objects().emplace(npc.ID,nullptr);stock.remove(npc.ID);CHECK(!stock_probe::current());sample();CHECK(!stock_probe::current());
-    CHECK(wait([&]{return !guest.entity_view();}));
+    CHECK(wait([&]{return !guest.entity_view()&&!second.entity_view();})&&!router.capture());
     auto next=scope;next.base.generation++;next.base.receipt++;CHECK(seed(next));sample();
     auto again=stock_probe::current();CHECK(again&&again->source.base==next.base);
     origin::scene_gone(npc.ID);CHECK(!stock_probe::current());

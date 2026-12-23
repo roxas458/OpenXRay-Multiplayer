@@ -19,6 +19,7 @@ int main(){
     CHECK(!host.companion_lab_link(member,*personal::bind_guest(p,campaign,story)));
     auto ticket=host.companion_lab_link(member,fox);CHECK(ticket&&host.companion_lab_current(*ticket,fox));
     CHECK(!host.companion_lab_current(*ticket,raven)&&!guest.companion_lab_current(*ticket,fox));
+    CHECK(!host.companion_lab_link(member,raven)); // one enrolled player per actual connection
     host.dialogue_barrier(true,true);CHECK(host.companion_lab_current(*ticket,fox));
     host.dialogue_barrier(true);host.dialogue_barrier(false);CHECK(!host.companion_lab_current(*ticket,fox));
     ticket=host.companion_lab_link(member,fox);CHECK(ticket);guest.close();
