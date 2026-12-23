@@ -6,7 +6,7 @@ namespace oxrmp::remote_entry {
 // Unlike IGame_Persistent::Level_ID(name,ver,false), never calls LoadArchive,
 // Level_Scan, Level_Set or OnAssetsChanged.
 inline Assets inspect_mounted(std::string_view target){
-    if(g_pGameLevel||!component(target))return Assets::unsupported;
+    if(g_pGameLevel||!component(target)||FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_levels$"))return Assets::unsupported;
     auto* list=FS.file_list_open("$game_levels$",FS_ListFolders|FS_RootOnly);
     if(!list)return Assets::not_mounted;
     struct Close {decltype(list) p;~Close(){FS.file_list_close(p);}} close{list};

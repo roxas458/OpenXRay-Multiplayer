@@ -13,15 +13,17 @@ def main():
         sock.bind(("127.0.0.1", 0))
         port = str(sock.getsockname()[1])
     with tempfile.TemporaryDirectory(prefix="oxrmp-bridge-") as sync:
-        run(exe, port, sync)
+        run(exe, port, sync, len(sys.argv)>2 and sys.argv[2]=="--late-quest")
 
-def run(exe, port, sync):
+def run(exe, port, sync, late_quest=False):
     children = []
     try:
-        for role in ("host", "guest1", "guest2"):
+        for role in (("host", "guest1", "guest2", "late") if late_quest else ("host", "guest1", "guest2")):
             env = dict(os.environ, OXRMP_MODE="host" if role == "host" else "client", OXRMP_GAME="cop",
                        OXRMP_ADDRESS="127.0.0.1", OXRMP_MANIFEST="bridge-smoke",
                        OXRMP_PORT=port)
+            if late_quest:
+                env["OXRMP_QUEST_TEST_LATE"] = "1"
             children.append(subprocess.Popen([exe, role, sync], env=env, stdout=subprocess.PIPE,
                                              stderr=subprocess.STDOUT, text=True))
             time.sleep(0.1)

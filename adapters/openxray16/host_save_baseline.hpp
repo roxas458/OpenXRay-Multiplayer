@@ -4,6 +4,8 @@
 #include "oxrmp/party_profile.hpp"
 #include <optional>
 
+#include <memory>
+namespace oxrmp::save_world_witness {struct Sample;}
 namespace oxrmp::host_save_baseline {
 // Pinned CoP ALife source stream *before* rtc_compress. Read only a few
 // bounded stock fields; never deserialize an entity, invoke Lua, reconstruct
@@ -14,6 +16,7 @@ struct SourceFacts {
     std::uint64_t game_time=0;
     std::uint32_t objects=0,source_size=0;
     party_profile::Guid lineage{};
+    std::shared_ptr<const save_world_witness::Sample> world_sample{};
 };
 namespace detail {
 struct View {

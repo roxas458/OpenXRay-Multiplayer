@@ -1,3 +1,4 @@
+#include "shared_task_delta.hpp"
 #include "shared_task_native_fixture.hpp"
 #include "dialogue_pages.hpp"
 #include "dialogue_invite_window.hpp"
@@ -41,13 +42,27 @@ int main(int argc,char** argv)try{
   // Guest before admission or with no host offer: no stock action may run.
   ui.box.m_ClickedQuestionID="unknown";ui.AskQuestion();need(scripts==0,"pending guest fallback");
  }
- unsigned stage=0,accepted=0,completed=0;
+ unsigned stage=0,accepted=0,completed=0;std::uint32_t active_edition=0;
  std::uint32_t blocked_generation=0;
  using Clock=std::chrono::steady_clock;
  dialogue_invites::Window prompt;Clock::time_point approach{};unsigned missed=0;
  Clock::time_point retry{},freeze_after{},until=Clock::now()+std::chrono::seconds(15);
  while(Clock::now()<until){
-  if(all("done")){
+  if(role=="late"){
+   if(all("done")){ // do not even initiate the fourth connection until after the reward and journal were committed
+    native::tick([](const char*){},"zaton",pos,look,0,1,Motion::idle,Direction::forward,false,"actors/stalker",{},1.f,{},world);
+    const auto b=native::journal();
+    if(native::shared_campaign()&&b&&b->revision&&(b->epoch&1u)&&!b->omitted&&b->rows.size()==1&&
+       b->rows.front().phase==QuestPhase::completed&&b->rows.front().key.task==journal_capture::content("test_errand")&&
+       b->rows.front().key.received==task.m_ReceiveTime&&b->rows.front().title=="Mechanic's errand"){
+     need(!scripts&&!rewards,"late join must not replay old reward");
+     mark("late.seen");std::cout<<"BRIDGE_RUNTIME_OK late: confirmed full completed journal; native scripts=0 rewards=0\n";
+     native::stop();return 0;
+    }
+   }
+   std::this_thread::sleep_for(std::chrono::milliseconds(3));continue;
+  }
+  if(all("done")&&(!std::getenv("OXRMP_QUEST_TEST_LATE")||seen("late.seen"))){
    need(accepted==1&&completed==1,"missing cards");
    need(scripts==(host?2u:0u)&&rewards==(host?1u:0u),"native side effects");
    std::cout<<"BRIDGE_RUNTIME_OK "<<role<<": accepted=1 completed=1 native scripts="<<scripts<<" rewards="<<rewards<<"\n";
@@ -112,7 +127,12 @@ int main(int argc,char** argv)try{
   if(first&&stage==2&&all("unlocked")&&offer.npc&&offer.generation>blocked_generation){
    need(request_quest(),"fresh choice after rollback barrier");stage=3;
   }
-  if(!first&&!host&&accepted&&offer.npc&&offer.options.size()==17&&offer.options[16].phrase==section_id("turn_in")){
+  const auto current_book=native::journal();
+  if(current_book&&current_book->rows.size()==1 && (current_book->epoch&1u) &&
+     current_book->rows.front().phase==QuestPhase::active){
+      active_edition=current_book->revision;if(!seen(role+".journal-active"))mark(role+".journal-active");
+  }
+  if(!first&&!host&&accepted&&all("journal-active")&&offer.npc&&offer.options.size()==17&&offer.options[16].phrase==section_id("turn_in")){
    if(!stage){need(request_quest(),"missing-item request");stage=1;}
    else if(stage==2&&Clock::now()>=retry){need(request_quest(),"turn in");stage=3;}
   }
@@ -125,7 +145,9 @@ int main(int argc,char** argv)try{
    else if(c.change==TaskChange::completed){need(who=="Raven"&&++completed==1&&seen("missing"),"turn-in by Raven");}
    else need(false,"wrong journal transition");
   }
-  if(accepted&&completed&&!seen(role+".done"))mark(role+".done");
+  if(accepted&&completed&&current_book&&active_edition&&current_book->revision>active_edition&&
+     current_book->rows.size()==1&&!current_book->omitted&&current_book->rows.front().phase==QuestPhase::completed&&
+     current_book->rows.front().key.task==journal_capture::content("test_errand")&&!seen(role+".done"))mark(role+".done");
   std::this_thread::sleep_for(std::chrono::milliseconds(3));
  }
  std::cerr<<role<<" timed out stage "<<stage<<" cards "<<accepted<<"/"<<completed<<"\n";return 2;

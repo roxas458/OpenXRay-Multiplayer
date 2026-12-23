@@ -44,5 +44,7 @@ bool Endpoint::publish_dropin(const Profile& target,party_profile::Guid campaign
     // quest command, engine object id, or identity transferred to another era.
     for(auto& task:tasks){task.second.id=snap.quests.size()+1;snap.quests.push_back(std::move(task.second));}
     if(!p_->probe_host->publish(target,base,snap,campaign,bootstrap::Basis::live_after_save))return false;
-    p_->revoke_probes();return true;
+    p_->revoke_probes();p_->entity_base=base;p_->entity_campaign=campaign;return true;
 }
+
+#include "entity_probe_endpoint.inc"

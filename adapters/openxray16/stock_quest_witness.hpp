@@ -1,0 +1,109 @@
+#pragma once
+#include "oxrmp/journal.hpp"
+#include "oxrmp/party_profile.hpp"
+#include "journal_capture.hpp"
+#include <map>
+#include <optional>
+// Single stock host actor, single already-approved native phrase. All address
+// cookies are compared locally only; never dereferenced or sent to another peer.
+namespace oxrmp::stock_quest {
+struct Context {
+    party_profile::World world; std::uint64_t epoch{},level{};std::uint32_t generation{};
+    const void* actor{};const void* registry{};
+    bool valid()const noexcept{return world.valid()&&epoch&&level&&(generation&1u)&&actor&&registry;}
+};
+inline bool operator==(const Context& a,const Context& b)noexcept{return a.world==b.world&&a.epoch==b.epoch&&
+    a.level==b.level&&a.generation==b.generation&&a.actor==b.actor&&a.registry==b.registry;}
+struct Caller {
+    std::uint64_t peer{};DialogueChoice choice{};
+    auto key()const noexcept{return std::tie(peer,choice.sequence,choice.generation,choice.level,choice.npc,choice.dialogue,choice.phrase);}
+    bool valid()const noexcept{return peer&&(peer==1||choice.sequence)&&choice.generation&&choice.level&&choice.npc&&choice.dialogue&&choice.phrase;}
+};
+struct View {
+    Context context;JournalBook book;
+    std::map<JournalKey,const void*> roots; // native task continuity, not an item or reward proof
+    bool valid()const{
+        if(!context.valid()||book.omitted||book.revision||book.epoch||!valid_journal(book))return false;
+        std::size_t count=0;
+        for(const auto& row:book.rows)if(!row.objective){auto it=roots.find(row.key);
+            // Same-tick duplicate native grants cannot be attributed by registry order alone.
+            if(row.key.occurrence||it==roots.end()||!it->second)return false;
+            ++count;}
+        return count==roots.size();
+    }
+};
+// The exact actor-0 ALife registry, never the independent manager fallback.
+// Missing owner 0 is an empty canonical journal; never allocate one to observe it.
+template<class Registry,class Read> std::optional<View> capture_registry(Context c,const Registry& registry,Read&& read){
+    View v{c,{},{}};
+    if(!c.valid()||c.registry!=&registry)return {};
+    const auto& owners=registry.objects();auto it=owners.find(0);if(it==owners.end())return v;
+    if(it->second.size()>journal_rows_max)return {};
+    for(const auto& row:it->second){
+        const auto* t=row.game_task;
+        if(!t||!t->m_ID.size()||row.task_id!=t->m_ID||!t->GetObjectivesCount(false))return {};
+        JournalKey key{journal_capture::content(t->m_ID.c_str()),t->m_ReceiveTime,0};
+        if(!key.task||!v.roots.emplace(key,t).second)return {};
+    }
+    auto book=read(it->second);if(!book)return {};v.book=std::move(*book);
+    if(!v.valid())return {};
+    return v;
+}
+// At most one verified dialogue action on the owner thread, including a
+// different native window entered recursively by an engine/script callback.
+class Window {
+    static inline thread_local Window* owner_=nullptr;
+    bool enabled_,entered_=false,clean_=true;
+public:
+    explicit Window(bool enabled):enabled_(enabled){
+        if(!enabled)return;
+        if(owner_){owner_->clean_=false;return;}
+        owner_=this;entered_=true;
+    }
+    ~Window(){if(entered_)owner_=nullptr;}
+    Window(const Window&)=delete;Window& operator=(const Window&)=delete;
+    bool permitted()const{return !enabled_||entered_;}
+    bool clean()const{return entered_&&clean_;}
+};
+struct Proof {Context context;Caller caller;JournalKey key;TaskCard card;JournalBook journal;};
+// Local-only once gate. No API in this component can grant, turn in, pay or undo a task.
+class Pass {
+    std::optional<View> before_;Caller caller_;
+public:
+    Pass(std::optional<View> before,Caller caller):before_(std::move(before)),caller_(caller){}
+    Pass(const Pass&)=delete;Pass& operator=(const Pass&)=delete;
+    std::optional<Proof> finish(std::optional<View> after,const Caller& who)noexcept{
+        auto before=std::move(before_);before_.reset();
+        try{
+            if(!before||!after||!who.valid()||caller_.key()!=who.key()||!before->valid()||!after->valid()||
+                !(before->context==after->context)||who.choice.level!=after->context.level)return {};
+            std::map<JournalKey,QuestPhase> previous;
+            for(const auto& r:before->book.rows)if(!r.objective)previous.emplace(r.key,r.phase);
+            for(const auto& [key,instance]:before->roots){
+                auto found=after->roots.find(key);if(found==after->roots.end()||found->second!=instance)return {};
+            }
+            const JournalRow* changed=nullptr;TaskChange transition=TaskChange::none;
+            for(const auto& row:after->book.rows){
+                if(row.objective)continue;
+                auto it=previous.find(row.key);
+                if(it!=previous.end()&&it->second==row.phase)continue;
+                if(changed)return {};
+                if(it==previous.end()){
+                    if(row.phase!=QuestPhase::active)return {};
+                    transition=TaskChange::accepted;
+                }else if(it->second==QuestPhase::active&&row.phase!=QuestPhase::active){
+                    transition=row.phase==QuestPhase::completed?TaskChange::completed:TaskChange::failed;
+                }else return {};
+                changed=&row;
+            }
+            if(!changed)return {};
+            auto label=changed->title;
+            while(label.size()>dialogue_label_max || (!label.empty()&&!valid_dialogue_label(label)))label.pop_back();
+            if(label.empty())return {};
+            return Proof{after->context,who,changed->key,{transition,std::move(label)},std::move(after->book)};
+        }catch(...){return {};}
+    }
+};
+std::optional<View> current(const Caller&) noexcept;
+bool publish(const Proof&) noexcept;
+}

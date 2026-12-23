@@ -4,6 +4,7 @@
 #include <array>
 #include "oxrmp/protocol.hpp"
 #include "oxrmp/party_profile.hpp"
+#include "oxrmp/companion.hpp"
 namespace oxrmp::native {
 using Logger=void(*)(const char*);
 void tick(Logger,const char* level,const float* position,const float* look,float body_x,float body_z,Motion motion,Direction direction,bool moving,const char* model,const Equipment& equipment,float health,const LoadoutDetail& detail={},const party_profile::World& world={}) noexcept;
@@ -25,6 +26,8 @@ std::vector<RemoteView> visible();
 std::uint64_t connection_epoch() noexcept;
 // Called only from the game owner thread by the trusted local level catalog.
 bool is_host() noexcept;
+bool companion_member_matches(const companion::Lease&,std::uint64_t actual_peer,const companion::Evidence&,const personal::Binding&);
+companion::Authority companion_authority() noexcept; // owner thread, never serialized
 bool session_ready() noexcept;
 bool shared_campaign() noexcept;
 const std::string& campaign_manifest() noexcept;

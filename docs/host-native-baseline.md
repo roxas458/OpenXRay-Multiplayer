@@ -17,3 +17,30 @@ On the first verified save attempt, the host claims a random persistent campaign
 Only after stock disk verification does the host publish the exact local bytes, checked manifest, and one fixed discovery hint; these are not a network transfer. The hint is **not** an active host. The menu must get the live loopback offer, compare session, campaign, map, both GUIDs, epoch, generation, receipt and size, then reread the exact committed package. A fresh save (even one that fails), actual load, rollback, route or teardown fences earlier offers. Native host packages are bounded to 24 immutable snapshots / 512 MiB per folder and 32 MiB remaining free; old files are not automatically deleted. Keep a backup of your normal save and periodically archive old package files when the session is closed.
 
 Guest staging, when explicitly requested, compares every written byte against a pinned image and uses **only** a private non-stock `.pending` file in a quarantine subdirectory. A staged snapshot is not in the stock Load list, not a loaded actor, and not a grant of host inventory or quest script authority. Real guest dispatch stays blocked pending proven personal-state isolation. This is a same-PC interoperability test; it is not internet drop-in or a completed retail campaign.
+
+### What was in the actual host save?
+
+In the opt-in same-PC host, the native save writer can issue a **local read-only
+witness**. It records the active actor, ready session members, the entire ordered
+roster of objects actually written by ALife (including offline objects and
+inventory children), elapsed game time and the complete stock task registry's
+exact byte count, owner and task counts, digest and scope-local revision.
+Object IDs/parents/spawn IDs come from stock v128 spawn packets in the final
+uncompressed object chunk, not a later observation of the scene. The full
+stock object packet block is fingerprinted as well. The task registry marks
+its own start/end in that same CMemoryWriter; identical task bytes keep their
+revision at subsequent saves in the same scope. Numeric IDs are only local
+to that immutable image; none is permission to address a guest object.
+
+The native writer runs after the stock before-save Lua callback and freezes
+the observation before compression/after-save scripts. It checks actor,
+members, level, host epoch and both loaded world GUIDs again when binding to
+the post-close receipt/generation and only exposes a proof for the matching
+published package. A nested/wrong writer, unsupported layout, absent actor,
+changed membership/world or partial journal gives **no proof**; the ordinary
+game save is unaffected. The party list is a game-thread observation, not a
+claim that remote players' unsaved backpacks are part of the stock file.
+External Lua sidecars, weather render state, local quest HUD text, current
+live agent AI and guest personal inventory are **not** certified. Network
+offers based on later observations remain live-after-save and cannot admit
+a guest. A digest here checks consistency, not identity or authenticity.

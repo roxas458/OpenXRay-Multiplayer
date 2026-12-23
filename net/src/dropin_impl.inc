@@ -5,13 +5,14 @@ bool dropin=false;
 std::optional<bootstrap::Host> probe_host;
 std::optional<bootstrap::Guest> probe_guest;
 struct Probe {
-    std::uint64_t id{};
+    std::uint64_t id{};bool entity_subscribed=false;std::uint32_t entity_sent=0;
     std::optional<Profile> requested;
     std::optional<bootstrap::Token> offered;
     Clock::time_point started=Clock::now(),last_response{};std::uint32_t query_mark{};
 };
 std::map<ENetPeer*,Probe> probes;
 std::optional<bootstrap::Offer> remote_offer;
+    #include "entity_probe_impl.inc"
 static constexpr auto probe_ttl=std::chrono::milliseconds(2500);
 Clock::time_point last_probe_frame{},probe_queried{},probe_confirmed{};
 std::uint32_t query_number{};bool query_pending=false,live_confirmed=false;
@@ -30,12 +31,13 @@ void probe_left(ENetPeer* peer){
 }
 void drop_probe(ENetPeer* p){probe_left(p);enet_peer_disconnect_now(p,0);}
 void revoke_probes(){
+    entity_base.reset();entity_row.reset();entity_campaign={};entity_seq=0;entity_retired=false;
     if(!probe_host)return;
     for(auto it=probes.begin();it!=probes.end();){
         auto curr=it++;auto& x=curr->second;
         if(!x.offered)continue;
         if(!send_bytes(curr->first,bootstrap::wire::control(bootstrap::wire::Control::revoke,*x.offered))){drop_probe(curr->first);continue;}
-        x.offered.reset();x.query_mark=0;x.last_response={};
+        x.entity_subscribed=false;x.entity_sent=0;x.offered.reset();x.query_mark=0;x.last_response={};
     }
     enet_host_flush(host);
 }
@@ -72,14 +74,25 @@ bool service_probe(const ENetEvent& e){
             if(!send_bytes(e.peer,wire::query(wire::Query::response,*m.offered,q->second)))drop_probe(e.peer);
             return true;
         }
+        if(auto t=entity_probe::wire::subscribed(d,n)){
+            if(it==probes.end()||!it->second.requested){drop_probe(e.peer);return true;}
+            auto& m=it->second;
+            if(!m.offered||!(*t==*m.offered)||!m.query_mark||ground_blocked||travel_frozen)return true;
+            m.entity_subscribed=true;return true;
+        }
         auto req=wire::requested(d,n);
         if(it==probes.end()||it->second.requested||!req||!compatible_world(profile,*req)){drop_probe(e.peer);return true;}
         it->second.requested=std::move(*req);return true;
     }
+    if(e.peer!=remote)return false;
+    if(auto frame=entity_probe::wire::decode(d,n)){
+        if(!remote_offer||!entity_requested||!probe_guest||!probe_guest->complete())return false;
+        return entity_mirror.apply(remote_offer->token,*frame);
+    }
     const auto valid_control=[&](wire::Control c){auto t=wire::controlled(d,n,c);return t&&remote_offer&&remote_offer->token==*t;};
     if(valid_control(wire::Control::revoke)){
         if(probe_guest)probe_guest->fence();
-        remote_offer.reset();last_probe_frame={};query_pending=live_confirmed=false;return true;
+        entity_requested=false;entity_mirror={};remote_offer.reset();last_probe_frame={};query_pending=live_confirmed=false;return true;
     }
     if(auto q=wire::queried(d,n,wire::Query::response)){
         if(!remote_offer||!(remote_offer->token==q->first))return true; // prior revoked offer
@@ -91,7 +104,7 @@ bool service_probe(const ENetEvent& e){
         if(o->basis!=Basis::live_after_save)return false;
         if(!probe_guest)probe_guest.emplace(o->token.session,o->token.peer);
         if(!probe_guest->begin(*o,profile))return false;
-        remote_offer=*o;last_probe_frame=now;query_pending=live_confirmed=false;return true;
+        entity_requested=false;entity_mirror={};remote_offer=*o;last_probe_frame=now;query_pending=live_confirmed=false;return true;
     }
     if(auto row=std::get_if<Piece>(&*f)){
         if(!probe_guest||!remote_offer||!probe_guest->receive(*row))return false;
@@ -119,6 +132,7 @@ void flush_probes(Clock::time_point now){
             if(!send_bytes(peer,wire::pack(*row))){failed=true;break;}
         }
         if(failed){drop_probe(peer);continue;}
+        if(writable()&&!flush_entity(peer,m))drop_probe(peer);
 
     }
 }

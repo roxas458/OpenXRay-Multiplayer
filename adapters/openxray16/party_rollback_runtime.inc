@@ -30,6 +30,7 @@ struct Runtime {
     party_disk::Previous previous;
     host_save_baseline::Stage baseline;
     std::optional<dropin_local::Manifest> package;
+    std::optional<save_world_witness::Proof> proof;
     party_profile::Guid recorded_lineage{};
     std::string slot,writing;
 } r;
@@ -39,8 +40,10 @@ struct Manual {
 } manual;
 // Native ALife lineage follows a verified stock load/new-game, not a TCP/ENet session.
 dropin_lineage::State loaded_lineage{};
+save_world_witness::Ledger world_ledger;
+thread_local std::uint64_t owner_epoch=0; // set only by CLevel::OnFrame, never by a save callback
 void fence_local(bool loading=false)noexcept{
-    r.package.reset();r.recorded_lineage={};
+    r.package.reset();r.proof.reset();r.recorded_lineage={};
     native::fence_dropin_base();if(loading)origin::native_load_fence();else origin::invalidate();
 }
 std::uint32_t baseline_sequence=0; // process-local monotonic generation; never reuse on a native reset
@@ -232,6 +235,26 @@ std::optional<dropin_local::Manifest> host_local_package() noexcept{
         return r.package; // only the network-ready candidate; not an acknowledgment of guest state
     }catch(...){return {};}
 }
+save_world_witness::Scope host_writer_scope() noexcept{
+    using namespace impl;
+    try{
+        if(!owner_epoch||!dropin_local::opt_in()||owner_epoch!=native::connection_epoch())return {};
+        const auto ctx=host_context();if(!ctx.valid()||owner_epoch!=ctx.epoch)return {};
+        auto peers=native::sync_members(); // ready guests only, sorted; host excluded by this API
+        if(peers.size()>7)return {};
+        peers.insert(peers.begin(),1);
+        return {ctx.world,ctx.epoch,ctx.level,g_actor->ID(),std::move(peers)};
+    }catch(...){return {};}
+}
+std::optional<save_world_witness::Proof> host_world_proof() noexcept{
+    using namespace impl;
+    try{
+        const auto m=host_local_package();
+        if(!m||!r.proof||!(m->base==r.proof->base)||m->campaign!=r.proof->campaign||
+            !(r.proof->data->party==host_writer_scope()))return {};
+        return r.proof; // read-only native save facts, NOT a world install receipt
+    }catch(...){return {};}
+}
 bool watch_host_baseline() noexcept {
     return native::shared_campaign()&&native::is_host();
 }
@@ -260,6 +283,8 @@ void saved_bytes(const char* local_slot,bool exclusive,const std::uint32_t* head
             const auto context=host_context();
             if(r.baseline.remember(context,++baseline_sequence,*baseline,r.incoming)){
                 r.recorded_lineage=baseline->lineage;
+                r.proof=world_ledger.seal(baseline->world_sample,host_writer_scope(),r.recorded_lineage,
+                    {context.epoch,context.level,r.incoming->receipt,r.incoming->bytes.size(),baseline_sequence},baseline->objects);
                 if(dropin_local::opt_in())origin::writer_verified(context.world,context.epoch,context.level,baseline_sequence,
                     r.incoming->receipt,r.incoming->bytes.size(),baseline->objects);
             }
@@ -286,6 +311,11 @@ void publish_local()noexcept{
                 return false;
             }
             r.package=*m;
+            if(r.proof && r.proof->base==b){
+                const auto& w=*r.proof->data;
+                Msg("OXRMP: stock checkpoint %u: %u party, %u saved objects, %u tasks, journal rev %u (local writer proof only)",
+                    b.generation,unsigned(w.party.members.size()),unsigned(w.objects.size()),w.journal.tasks,r.proof->journal_revision);
+            }
             origin::capture_verified(target,ctx.world,r.recorded_lineage,b);
             native::stage_dropin_base(target,r.recorded_lineage,b);
             Msg("OXRMP: same-PC host package verified (generation %u); guest gameplay NOT authorized",meta.generation);
@@ -340,7 +370,7 @@ void loaded(const char* slot,const party_disk::Pinned& bytes,bool matched) noexc
     if(r.authorized&&r.held==bytes&&slot&&r.slot==slot)r.observed_load=true;
 }
 void event_ended() noexcept{using namespace impl;r.authorized=false;r.event_returned=true;}
-void reset() noexcept{using namespace impl;fence_local();try{if(uncertain_departure())lock();r=Runtime{};}catch(...){r.ticket=0;r.authorized=false;}}
+void reset() noexcept{using namespace impl;owner_epoch=0;fence_local();try{if(uncertain_departure())lock();r=Runtime{};}catch(...){r.ticket=0;r.authorized=false;}}
 bool recovery_required() noexcept {
     using namespace impl;
     return menu_session::wants_campaign() && (bool(manual.held) || (!session()&&uncertain_departure()));
@@ -381,6 +411,7 @@ bool awaiting_actor() noexcept{
 void tick(){
     using namespace impl;
     if(!bind()){if(r.epoch)reset();return;}
+    owner_epoch=(native::is_host()&&session())?r.epoch:0;
     const auto t=now();
     if(native::ordinary_host_pending())native::ordinary_load_actor(matching_host_actor());
     if(native::is_host())r.host.tick(native::sync_members(),t);

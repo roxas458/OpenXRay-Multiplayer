@@ -1,11 +1,14 @@
 #pragma once
 #include "host_save_baseline.hpp"
 #include "dropin_local_package.hpp"
+#include "save_world_witness.hpp"
 namespace oxrmp::party_rollback {
 // Distinguishes our main-thread deferred event from every ordinary/solo QuickLoad.
 constexpr std::uint64_t tag=UINT64_C(0x4f58524d00000000);
 // Local capture/staging interface. Only the metadata leaves this component.
 bool watch_host_baseline() noexcept;
+save_world_witness::Scope host_writer_scope() noexcept;
+std::optional<save_world_witness::Proof> host_world_proof() noexcept;
 void host_save_started() noexcept;
 std::optional<dropin_lineage::Payload> local_lineage_for_write(bool may_enroll) noexcept;
 void local_lineage_loaded(const void* p,std::size_t n) noexcept;

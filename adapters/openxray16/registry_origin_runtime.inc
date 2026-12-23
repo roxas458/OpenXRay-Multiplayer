@@ -16,7 +16,8 @@ struct Book {
     registry_origin::Trace scan;registry_origin::Lease live;
     registry_origin::Scope partial{},current{};
     party_disk::Pinned expected;bool observed_reader=false;
-    void reset(){serial=0;phase=Phase::none;owner=nullptr;scan.reset();live.clear();partial={};current={};expected.reset();observed_reader=false;}
+    bool authority_image=false; // only the verified host writer, never an imported guest image
+    void reset(){authority_image=false;serial=0;phase=Phase::none;owner=nullptr;scan.reset();live.clear();partial={};current={};expected.reset();observed_reader=false;}
 };
 inline Book& book(){static Book b;return b;}
 inline thread_local std::uint64_t local_serial=0;
@@ -83,7 +84,7 @@ bool capture_verified(const Profile& profile,const party_profile::World& world,c
         const registry_origin::Scope scope{world,campaign,base};
         if(!detail::compatible(profile,scope)||!b.owner||b.expected||!b.scan.sealed()||!(b.partial.world==world)||!(b.partial.base==base))return false;
         if(!b.live.install(scope,b.scan))return false;
-        b.current=scope;b.partial={};b.scan.reset();return true;
+        b.authority_image=true;b.current=scope;b.partial={};b.scan.reset();return true;
     }catch(...){b.reset();detail::watching.store(false);return false;}
 }
 ImportObservation::ImportObservation(const std::filesystem::path& saves,const dropin_local::Staged& staged) noexcept {

@@ -2,6 +2,7 @@
 // Only Level.cpp includes this implementation. Level_network.cpp sees the API
 // declarations, avoiding a second compilation of every engine-specific header.
 #include "runtime_api.hpp"
+#include "entity_probe_hooks.hpp"
 #include "menu_session.hpp"
 #include "campaign_world.hpp"
 #include "Actor.h"
@@ -33,6 +34,8 @@
 #include "environment_native.hpp"
 #include "peer_label_native.hpp"
 #include "personal_native.hpp"
+#include "companion_native.hpp" // compiled stock preflight; intentionally no factory or gameplay hook
+#include "stock_quest_native.inc"
 namespace oxrmp::runtime {
 namespace {
 bool local_bound=false, faulted=false;
@@ -87,6 +90,7 @@ bool journal_hold(int key){const auto& h=journal_runtime::state().swallowed;retu
 bool journal_release(int key){auto& h=journal_runtime::state().swallowed;if(key<0||std::size_t(key)>=h.size()||!h[key])return false;h[key]=false;return true;}
 void journal_blur(){journal_runtime::state().swallowed.fill(false);}
 void shutdown() noexcept {
+    stock_quest::owner_frame=false;
     origin::invalidate();
     if(local_bound) diagnostic("OXRMP: level runtime shutdown");
     clear_components();
@@ -101,9 +105,13 @@ void shutdown() noexcept {
 }
 void frame(CActor* actor,const char* level) {
     if(!playtest_enabled()) return;
+    stock_quest::owner_frame=true;
     const auto now=FrameClock::now();
     if(faulted) return;
     if(!level || !*level) { shutdown(); return; }
+    // The source is revalidated by the registry owner before presenting each
+    // detached observation. Never walk Level().Server's entity map here.
+    if(native::is_host()&&native::shared_campaign())native::submit_stock_probe(stock_probe::current());
     if(!actor || !actor->getReady() || actor->getDestroy()) {
         if(now-last_frame_report>=std::chrono::seconds(2)) {
             diagnostic("OXRMP: frame waiting for ready local actor");

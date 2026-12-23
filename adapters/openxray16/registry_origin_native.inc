@@ -35,3 +35,5 @@ std::optional<Inspection> inspect(const registry_origin::Scope& expected,CGameOb
     return {};
 }
 }
+
+#include "entity_probe_native.inc"

@@ -1,0 +1,45 @@
+// Real pinned CGameTaskRegistry/CGameTask and stock root-state serializer.
+// Fixture mutates only its in-memory test task, not a loaded game or scripts.
+#include "Common/Common.hpp"
+#include "xrCore/xrCore.h"
+#include "xrServerEntities/alife_space.h"
+#include "xrScriptEngine/ScriptExporter.hpp"
+#include "xrGame/GameTask.h"
+#include "stock_quest_witness.hpp"
+#include <cstdio>
+using namespace oxrmp;namespace q=stock_quest;
+bool phase(ETaskState s,QuestPhase& out){
+ if(s==eTaskStateInProgress)out=QuestPhase::active;else if(s==eTaskStateCompleted)out=QuestPhase::completed;
+ else if(s==eTaskStateFail)out=QuestPhase::failed;else return false;
+ return true;
+}
+void fixture_phase(CGameTask& task,ETaskState phase){
+ // Init a fixture through the genuine base serialization layout, not the
+ // manager's SetTaskState or its Lua/reward handlers. Only our private buffer.
+ CMemoryWriter w;task.SGameTaskObjective::save(w);w.seek(0);w.w_u32(phase);
+ IReader r(w.pointer(),static_cast<int>(w.size()));task.SGameTaskObjective::load(r);
+}
+int main(){
+ Memory._initialize();
+ struct Cleanup{~Cleanup(){Memory._destroy();}} cleanup;
+ int owner=0;CGameTaskRegistry registry;
+ q::Context c{{{1,2},{3,4}},81,15,3,&owner,&registry};
+ auto scan=[&](){return q::capture_registry(c,registry,[](const vGameTasks& rows)->std::optional<JournalBook>{
+    return journal_capture::capture(rows,[](const SGameTaskKey& r){return r.game_task;},
+      [](const shared_str& s,std::size_t){return s.size()?std::string(s.c_str()):std::string();},phase,[](CGameTask*){return false;});
+ });};
+ const q::Caller fox{2,{17,8,15,9,10,12}},raven{3,{41,12,15,9,10,15}};
+ const auto before=scan();if(!before||!before->book.rows.empty())return 1;
+ auto* t=xr_new<CGameTask>();t->m_ID="st_test_stock";t->m_ReceiveTime=119;t->m_Title="Medicine for the mechanic";t->m_icon_rect.set(0,0,1,1);
+ fixture_phase(*t,eTaskStateInProgress);
+ vGameTasks rows;rows.emplace_back(t->m_ID);rows.back().game_task=t;registry.add(0,rows);
+ const auto active=scan();q::Pass take(before,fox);auto a=take.finish(active,fox);
+ if(!a||a->caller.peer!=2||a->key.received!=119||a->card.change!=TaskChange::accepted)return 2;
+ q::Pass unchanged(active,raven);if(unchanged.finish(scan(),raven))return 3;
+ fixture_phase(*t,eTaskStateCompleted);q::Pass submit(active,raven);auto d=submit.finish(scan(),raven);
+ if(!d||d->caller.peer!=3||d->key!=a->key||d->journal.rows.size()!=1||d->journal.rows[0].phase!=QuestPhase::completed)return 4;
+ if(submit.finish(scan(),raven))return 5;
+ fixture_phase(*t,eTaskStateFail);q::Pass fail(active,raven);auto f=fail.finish(scan(),raven);
+ if(!f||f->card.change!=TaskChange::failed)return 6;
+ std::puts("actual CoP task registry: accepted/completed/failed from stock actor 0; independent callers, no extra scripts");
+}

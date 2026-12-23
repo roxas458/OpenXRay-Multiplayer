@@ -5,6 +5,7 @@ from patch_transfer_preview import transfer_preview_edits
 from patch_environment import environment_edits
 from patch_host_identity import host_identity_edits
 from patch_registry_origin import registry_origin_edits
+from patch_save_world_witness import save_world_edits
 from patch_coop_markers import coop_marker_edits
 from patch_dialogue import dialogue_edits
 from patch_player_collision import prepare as prepare_player_collision
@@ -37,6 +38,7 @@ def main():
         if combined.count(required_hook)!=1: raise SystemExit("Lost ALife hook: "+str(required_hook))
     checkpoint_files[shared]=combined
     marker_files=registry_origin_edits(ENGINE,checkpoint_files)
+    save_world_edits(ENGINE,checkpoint_files,marker_files)
     for edits in (coop_marker_edits(ENGINE),host_identity_edits(ENGINE),environment_edits(ENGINE),transfer_files):
         if set(edits).intersection(marker_files):raise SystemExit("Unexpected map/UI source overlap")
         marker_files.update(edits)

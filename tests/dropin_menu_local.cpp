@@ -48,7 +48,7 @@ int main(){
             host.poll();dialog.tick(dm::time_ms());std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }host.poll();return dialog.result();
     };
-    CHECK(run()==dm::Result::verified_locked&&probe.observed_level()=="zaton");
+    CHECK(run()==dm::Result::verified_locked&&probe.observed_level()=="zaton"&&probe.observed_world()==world);
     CHECK(host.sync_members().empty()); // no gameplay receipt or player appeared
     // A plausible file/metadata name is not proof: same-length corrupt bytes must fail.
     const auto path=dir/(m->slot+".scop");

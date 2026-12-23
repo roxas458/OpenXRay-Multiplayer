@@ -1,5 +1,5 @@
 if(OXRMP_TESTS)
-  foreach(name IN ITEMS party_rollback_file party_rollback_session host_save_baseline dropin_local_package dropin_local_lineage)
+  foreach(name IN ITEMS party_rollback_file party_rollback_session save_world_witness stock_quest_witness host_save_baseline dropin_local_package dropin_local_lineage)
     add_executable(oxrmp_${name}_test tests/${name}.cpp)
     target_include_directories(oxrmp_${name}_test PRIVATE adapters/openxray16)
     target_link_libraries(oxrmp_${name}_test PRIVATE oxrmp_core)
@@ -13,4 +13,26 @@ if(TARGET xrCore AND TARGET xrCDB)
   target_link_libraries(oxrmp_native_host_save_baseline PRIVATE oxrmp_core xrCore)
   add_custom_target(oxrmp_check_host_native_save COMMAND $<TARGET_FILE:oxrmp_native_host_save_baseline>
     DEPENDS oxrmp_native_host_save_baseline VERBATIM)
+endif()
+
+# Pinned Linux xrGame exports task-class symbols; the Windows DLL does not.
+# The same hooks are compiled into xrGame on all platforms.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET xrGame AND TARGET xrCore AND BUILD_SHARED_LIBS)
+  add_executable(oxrmp_native_stock_journal_witness EXCLUDE_FROM_ALL tests/native_stock_journal_witness.cpp)
+  target_include_directories(oxrmp_native_stock_journal_witness PRIVATE adapters/openxray16
+    "$<TARGET_PROPERTY:xrGame,INCLUDE_DIRECTORIES>" "${XRAY_SOURCE_DIR}/Externals")
+  target_compile_definitions(oxrmp_native_stock_journal_witness PRIVATE XRGAME_EXPORTS DECLARE_SPECIALIZATION PURE_DYNAMIC_CAST)
+  target_link_libraries(oxrmp_native_stock_journal_witness PRIVATE xrGame oxrmp_core "$<TARGET_PROPERTY:xrGame,LINK_LIBRARIES>")
+  add_custom_target(oxrmp_check_stock_journal_witness COMMAND $<TARGET_FILE:oxrmp_native_stock_journal_witness>
+    DEPENDS oxrmp_native_stock_journal_witness VERBATIM)
+endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET xrGame AND TARGET xrCore AND BUILD_SHARED_LIBS)
+  add_executable(oxrmp_native_stock_quest_witness EXCLUDE_FROM_ALL tests/native_stock_quest_witness.cpp)
+  target_include_directories(oxrmp_native_stock_quest_witness PRIVATE adapters/openxray16
+    "$<TARGET_PROPERTY:xrGame,INCLUDE_DIRECTORIES>" "${XRAY_SOURCE_DIR}/Externals")
+  target_compile_definitions(oxrmp_native_stock_quest_witness PRIVATE XRGAME_EXPORTS DECLARE_SPECIALIZATION PURE_DYNAMIC_CAST)
+  target_link_libraries(oxrmp_native_stock_quest_witness PRIVATE xrGame oxrmp_core "$<TARGET_PROPERTY:xrGame,LINK_LIBRARIES>")
+  add_custom_target(oxrmp_check_stock_quest_witness COMMAND $<TARGET_FILE:oxrmp_native_stock_quest_witness>
+    DEPENDS oxrmp_native_stock_quest_witness VERBATIM)
 endif()

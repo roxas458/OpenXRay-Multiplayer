@@ -6,6 +6,7 @@
 #include "xrServer.h"
 #include "xrMessages.h"
 #include "host_stalker_projection.hpp"
+#include "native_detached_stalker.inc"
 #include <iostream>
 #include <cstring>
 #include <algorithm>
@@ -14,25 +15,7 @@
 extern SFillPropData fp_data;
 #endif
 namespace {
-// No xrServer registration, AI or socket. The real CGameGraph decodes a tiny
-// fixture using the pinned graph header/vertex layouts.
-void graph_fixture(CMemoryWriter& w){
-    const xrGUID guid{{1,2}};Fvector pos{};pos.set(0,0,0);
-    w.w_u8(XRAI_CURRENT_VERSION);w.w_u16(4);w.w_u32(0);w.w_u32(0);w.w(&guid,sizeof(guid));w.w_u8(1);
-    w.w_stringZ("fixture");w.w_fvector3(pos);w.w_u8(4);w.w_stringZ("fixture");w.w(&guid,sizeof(guid));
-    for(unsigned i=0;i<4;i++){const auto start=w.tell();
-        w.w_fvector3(pos);w.w_fvector3(pos);w.w_u32((42u<<8)|4u);
-        for(unsigned j=0;j<GameGraph::LOCATION_TYPE_COUNT;j++)w.w_u8(0);
-        w.w_u32(0);w.w_u32(0);w.w_u8(0);w.w_u8(0);
-        if(w.tell()-start!=sizeof(CGameGraph::CGameVertex))std::abort();
-    }
-    w.w_u32(0);
-}
-struct RegistryFixture {
-    xrClientData* host;CSE_Abstract* member;
-    IClient* GetServerClient(){return host;}
-    CSE_Abstract* ID_to_entity(u16 id){return member && id==member->ID?member:nullptr;}
-};
+#include "native_stalker_graph_fixture.inc"
 // Only the sacrificial stock base writer gets a synthetic STATE payload: the
 // stock full stalker STATE writer requires a running AI brain. Not a game load.
 struct ScratchStalker final:CSE_ALifeHumanStalker {
@@ -50,7 +33,10 @@ int main(){
             "[test_stalker]\nclass = AI_STL\nmax_item_mass = 35\nef_creature_type = 1\n"
             "going_speed = 2\nterrain = 0,0,0,0\nMaxHealthValue = 1\neye_range = 40\n"
             "[monsters_common]\nstay_after_death_time_interval = 1\n"
-            "[script]\ncurrent_server_entity_version = 1\n";
+            "[script]\ncurrent_server_entity_version = 1\n"
+            "[wrong_native_class]:test_stalker\nclass = AI_TRADE\n"
+            "[script_backed_stalker]:test_stalker\nclass = AI_STL_S\n"
+            "[custom_data_section]:test_stalker\ncustom_data = not_a_file\n";
         IReader reader(ini,sizeof(ini)-1);CInifile cfg(&reader);pSettings=&cfg;
         // The class catalog itself is real. No script registrations are needed
         // for the built-in AI_STL class; no editor-property assets are requested.
@@ -109,6 +95,7 @@ int main(){
             if(!scratch.s_flags.is(M_SPAWN_VERSION)||!probe.B.count)result=13;
             // Returned record did not copy/alias either actor's private client_data.
             npc.s_name="renamed";npc.o_Position.x=999;
+            if(out && !exercise_detached(graph,*out))result=17;
             if(out && (std::string(out->section.data())!="test_stalker"||out->x!=1.25f))result=14;
         }
 #ifndef MASTER_GOLD
@@ -117,6 +104,6 @@ int main(){
         xr_delete(g_object_factory);pSettings=nullptr;
     }
     Memory._destroy();
-    if(!result)std::cout<<"NATIVE_HOST_STALKER_PROJECTION_OK\n";
+    if(!result)std::cout<<"NATIVE_HOST_STALKER_PROJECTION_OK\nNATIVE_DETACHED_STALKER_PREFLIGHT_OK\n";
     return result;
 }

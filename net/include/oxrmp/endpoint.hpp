@@ -1,6 +1,8 @@
 #pragma once
 #include "oxrmp/protocol.hpp"
 #include "oxrmp/dropin_bootstrap.hpp"
+#include "oxrmp/entity_probe.hpp"
+#include "oxrmp/companion.hpp"
 #include <memory>
 namespace oxrmp {
 // Single owner thread only. Experimental private LAN transport; no Internet exposure.
@@ -18,6 +20,11 @@ public:
     bool connect_dropin(std::uint16_t port,const Profile& installed,const char* ip="127.0.0.1");
     bool publish_dropin(const Profile& native_target,party_profile::Guid campaign,const bootstrap::BaselineId& exact_native_image);
     void fence_dropin();
+    // Optional single-stalker read-only stream. Host input must come from the verified native origin.
+    bool observe_entity(const entity_probe::Source&,const entity_probe::Stalker&);
+    bool retire_entity(const entity_probe::Source&,std::uint16_t entity,std::uint32_t ordinal);
+    bool subscribe_entity(); // issued on this socket's current, live-confirmed ticket only
+    std::optional<entity_probe::Frame> entity_view() const; // no native pointer, constructor or gameplay action
     std::optional<bootstrap::Offer> dropin_offer() const;
     bool dropin_snapshot_complete() const;
     std::vector<Message> poll();
@@ -33,6 +40,11 @@ public:
     bool publish(const Pose&);
     bool publish_action(const Action&);
     // Host-only registration of explicitly selected test/catalog objects.
+    // Local owner-thread read-only companion-domain contract; no native spawn, item transfer or remote login.
+    bool companion_configure(personal::Guid campaign,personal::Guid story_player);
+    std::optional<companion::Lease> companion_enroll(std::uint64_t ready_peer,const personal::Binding&,const companion::Evidence&);
+    bool companion_matches(const companion::Lease&,std::uint64_t actual_peer,const companion::Evidence&);
+    bool companion_matches(const companion::Lease&,std::uint64_t actual_peer,const companion::Evidence&,const personal::Binding& expected_member);
     bool register_world_object(std::uint64_t,ObjectKind,const std::array<std::int32_t,3>&,bool open=false,bool locked=false,bool requestable=true);
     bool observe_world_object(std::uint64_t,bool open,bool locked);
     bool interact(const Interaction&);

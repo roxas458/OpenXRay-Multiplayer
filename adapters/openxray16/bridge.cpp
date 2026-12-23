@@ -1,6 +1,7 @@
 #include "bridge.hpp"
 #include "ordinary_load.hpp"
 #include "dropin_authority_transport.hpp"
+#include "entity_probe_hooks.hpp"
 #include <random>
 #include "ground_loot_transport.hpp"
 #include "checkpoint_transport.hpp"
@@ -62,6 +63,7 @@ std::uint64_t epoch=0;
 bool host_probe=false;
 struct PendingProbe {Profile target;party_profile::Guid campaign;bootstrap::BaselineId base;};
 std::optional<PendingProbe> pending_probe;
+std::optional<stock_probe::Sample> last_stock;
 Clock::time_point next_probe_capture{};
 std::uint64_t new_probe_session(){
     // Per-listener incarnation, unrelated to user identity or campaign GUID.
@@ -90,7 +92,7 @@ void handoff_reset() noexcept;
 void handoff_retire(std::uint16_t) noexcept;
 void handoff_observe(const handoff_wire::Packet&);
 void clear_connection() noexcept {
-    host_load=LoadStage::idle;pending_probe.reset();next_probe_capture={};
+    host_load=LoadStage::idle;last_stock.reset();pending_probe.reset();next_probe_capture={};
     rescue_inbox.clear();
     reserve::local_store().disconnect();
     handoff_reset();
@@ -359,6 +361,12 @@ bool session_ready() noexcept { return endpoint && endpoint->is_ready(); }
 bool shared_campaign() noexcept { return session_ready() && party_profile::is_campaign(profile); }
 const std::string& campaign_manifest() noexcept { static const std::string empty; return shared_campaign()?profile.manifest:empty; }
 bool is_host() noexcept { return hosting && session_ready(); }
+bool companion_member_matches(const companion::Lease& lease,std::uint64_t peer,const companion::Evidence& actor,const personal::Binding& member) {
+    return is_host()&&shared_campaign()&&endpoint->companion_matches(lease,peer,actor,member);
+}
+companion::Authority companion_authority() noexcept {
+    return is_host()&&shared_campaign()?companion::Authority{endpoint.get(),epoch,endpoint->ground_generation()}:companion::Authority{};
+}
 bool register_world_object(std::uint64_t id,ObjectKind kind,const std::array<std::int32_t,3>& position,bool open,bool locked,bool requestable) {
     return hosting && endpoint && endpoint->register_world_object(id,kind,position,open,locked,requestable);
 }
@@ -437,7 +445,17 @@ JournalPtr journal(){return session_ready()?endpoint->journal():JournalPtr{};}
 std::vector<AgentState> agent_snapshots() { return session_ready()?endpoint->agent_snapshots():std::vector<AgentState>{}; }
 std::vector<AgentState> agent_presentations() { return session_ready()?endpoint->agent_presentations():std::vector<AgentState>{}; }
 std::vector<QuestState> quest_snapshots() { return session_ready()?endpoint->quest_snapshots():std::vector<QuestState>{}; }
+void submit_stock_probe(const std::optional<stock_probe::Sample>& s) noexcept {
+    if(!host_probe||!shared_campaign()||!is_host()||!endpoint)return;
+    try{
+        if(last_stock&&(!s||!entity_probe::same(s->source,last_stock->source))){
+            (void)endpoint->retire_entity(last_stock->source,last_stock->row.entity,last_stock->row.ordinal);last_stock.reset();
+        }
+        if(s&&endpoint->observe_entity(s->source,s->row)&&!last_stock)last_stock=s;
+    }catch(...){fence_dropin_base();}
+}
 void fence_dropin_base() noexcept {
+    last_stock.reset();
     pending_probe.reset();next_probe_capture={};
     try{if(host_probe&&endpoint)endpoint->fence_dropin();}catch(...){clear_connection();}
 }

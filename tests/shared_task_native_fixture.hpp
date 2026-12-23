@@ -117,4 +117,24 @@ inline u64 talk_agent(std::uint16_t){return 71;}
 inline void talk_scene_seen(){}
 inline bool campaign_talk_access(std::uint16_t,bool=true){return true;} // LOS is an engine check, not simulated here
 }
+#include "stock_quest_witness.hpp"
+#include "journal_capture.hpp"
+#include "ground_loot_transport.hpp"
+namespace oxrmp::stock_quest {
+inline std::optional<View> current(const Caller& c)noexcept{
+ if(!native::is_host()||!native::session_ready()||!native::shared_campaign()||runtime::campaign_actions_blocked())return {};
+ View v{{{{1,2},{3,4}},native::connection_epoch(),c.choice.level,native::ground_generation(),&actor,&level.tasks},{},{}};
+ for(auto& row:level.tasks.rows){
+  auto* t=row.game_task;JournalKey k{journal_capture::content(t->m_ID),t->m_ReceiveTime,0};
+  v.roots.emplace(k,t);
+  const auto phase=t->phase==eTaskStateCompleted?QuestPhase::completed:t->phase==eTaskStateFail?QuestPhase::failed:QuestPhase::active;
+  v.book.rows.push_back({k,0,phase,false,t->root.m_Title,{}});
+ }
+ return v;
+}
+inline bool publish(const Proof& p)noexcept{
+ native::observe_journal(p.journal);auto b=native::journal();
+ return b&&b->epoch==p.context.generation&&b->rows==p.journal.rows;
+}
+}
 #include "dialogue_native.inc"

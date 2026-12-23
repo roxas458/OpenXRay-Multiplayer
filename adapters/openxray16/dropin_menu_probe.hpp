@@ -5,6 +5,7 @@
 #include "oxrmp/personal_apply.hpp"
 #include <chrono>
 #include <cstdlib>
+#include <cstdio>
 #include <filesystem>
 #include <future>
 #include <memory>
@@ -53,13 +54,15 @@ class Probe {
     std::filesystem::path dir_;
     std::optional<dropin_local::Manifest> candidate_;
     std::unique_ptr<Endpoint> socket_;
-    std::uint64_t job_=0;
+    std::uint64_t job_=0;bool entity_log_=false;
     std::string observed_level_;
+    party_profile::World observed_world_{};
 public:
     using Ticket=bootstrap::Offer;
     const std::string& observed_level()const noexcept{return observed_level_;}
+    const party_profile::World& observed_world()const noexcept{return observed_world_;}
     Result begin(std::uint16_t port){
-        stop();observed_level_.clear();dir_=dropin_local::configured();
+        stop();observed_level_.clear();observed_world_={};dir_=dropin_local::configured();
         if(!dir_.is_absolute())return Result::no_candidate;
         candidate_=dropin_local::discover(dir_);
         if(!candidate_)return Result::no_candidate;
@@ -68,17 +71,27 @@ public:
         // authorize a level load, or provide an address/name for a stock console command.
         return socket_->connect_dropin(port,candidate_->target,"127.0.0.1")?Result::connecting:Result::offline;
     }
-    void stop(){socket_.reset();candidate_.reset();dir_.clear();job_=0;}
+    void stop(){entity_log_=false;socket_.reset();candidate_.reset();dir_.clear();job_=0;}
     bool poll(){
         if(!socket_)return false;
         for(const auto& m:socket_->poll())if(m.kind==Kind::reject)return false;
+        // Optional observation during the existing preflight only; never hold
+        // the dialog open, press Play, or make file verification depend on an NPC.
+        const auto* flag=std::getenv("OXRMP_LOCAL_ENTITY_PROBE");
+        if(flag&&std::string_view(flag)=="1"&&socket_->dropin_snapshot_complete()){
+            (void)socket_->subscribe_entity();
+            if(!entity_log_)if(auto sample=socket_->entity_view()){
+                entity_log_=true;std::fprintf(stderr,"OXRMP: read-only host stalker %s, id %u, save ordinal %u (no guest actor)\n",
+                    sample->row.section.c_str(),unsigned(sample->row.entity),unsigned(sample->row.ordinal));
+            }
+        }
         return socket_->active();
     }
     std::optional<Ticket> current()const{return socket_?socket_->dropin_offer():std::nullopt;}
     bool same(const Ticket& a,const Ticket& b)const{return bootstrap::same(a,b);}
     bool match(const Ticket& t){
         if(!candidate_||!exact(*candidate_,t))return false;
-        observed_level_=t.target.adapter.substr(11);return true; // validated ASCII map label
+        observed_world_=candidate_->world;observed_level_=t.target.adapter.substr(11);return true; // validated ASCII map label
     }
     bool complete()const{return socket_&&socket_->dropin_snapshot_complete();}
     bool verify(const Ticket& t){if(!candidate_)return false;job_=file_check().start(dir_,*candidate_,t);return job_!=0;}

@@ -9,6 +9,12 @@ def registry_origin_edits(engine,checkpoints):
         src=old.encode().replace(b'\n',nl)
         if data.count(src)!=1:raise ValueError(path+' origin: '+old[:80])
         dest[f]=data.replace(src,new.encode().replace(b'\n',nl),1)
+    # Typed observation AFTER the stock UPDATE_Read consumes exactly its subrecord;
+    # never forward the NET_Packet, raw bytes or the source pointer.
+    u='xrServer_process_update.cpp'
+    change(u,'#include "xrServer_Objects.h"','#include "xrServer_Objects.h"\n#include "entity_probe_hooks.hpp"')
+    change(u,'CL->ID.value(), P.r_tell(), _pos, E->ID);\n            }',
+        'CL->ID.value(), P.r_tell(), _pos, E->ID);\n            }\n            else oxrmp::stock_probe::updated(*this,CL,*E);')
     c='alife_object_registry.cpp'
     change(c,'#include "xrServerEntities/xrMessages.h"','#include "xrServerEntities/xrMessages.h"\n#include "registry_origin_native.inc"')
     change(c,'CALifeObjectRegistry::~CALifeObjectRegistry()\n{','CALifeObjectRegistry::~CALifeObjectRegistry()\n{\n    oxrmp::origin::registry_gone(this);')

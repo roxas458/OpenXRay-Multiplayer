@@ -38,7 +38,7 @@ Requires the pinned Git object and a C++17 GCC/Clang-compatible compiler. The te
 
 `adapters/openxray16/host_stalker_projection.hpp` now exposes `capture` for a **const** `CSE_ALifeHumanStalker` in the running single-player host's `xrServer`. It returns an owned fixed-size record only when the host client is the accepted owner, the registry lookup returns that exact NPC, and the graph GUID, vertex and source level agree. The NPC must be online and ALife-controlled, have no parent or phantom ID, and not carry the stock player/phantom flags. Attached items, inventory, opaque client data, behavior scripts, names and children are not exported. The caller must provide a current owner-thread host revision; the helper does not mint epochs or persistent object identities.
 
-The record contains a validated section name, native ID and graph/node, position, body yaw, torso yaw/pitch/roll and health. These are **server-entity** observations rather than proof of the most recent rendered animation. This is a local callable adapter, not yet invoked by the normal frame loop. No admission, transport, packet dispatch, guest entity, camera or second AI simulation is created.
+The record contains a validated section name, native ID and graph/node, position, body yaw, torso yaw/pitch/roll and health. These are **server-entity** observations rather than proof of the most recent rendered animation. In explicit local preflight the [typed one-entity stream](local-native-entity-probe.md) calls this projection from the completed stock server update, then copies a detached observation to the network owner. No admission, transport, packet dispatch, guest entity, camera or second AI simulation is created.
 
 `Spawn_Write(packet, FALSE)` on a live entity is not a const alternative: the stock base method marks `M_SPAWN_VERSION` on the source, calls `assign_script_values()`, and includes opaque client data. The human STATE writer also calls its AI brain. The new exporter never calls those paths, temporarily flips flags, steals ownership or clears/restores payloads.
 
@@ -54,3 +54,38 @@ python3 tests/run_native_stalker_projection.py \
 ```
 
 The fixture constructs a real native stalker, two native client objects, and a real `CGameGraph` from a small synthetic INI/graph. The registry lookup itself is a test stand-in: no gameplay server or network is started. It compares the typed pose with the real stalker's `UPDATE_Write` into local memory, checks its owner, flags, children, processed bit and client-data storage contents/identity before and after projection, rejects invalid inputs, and checks the returned record does not alias source strings. A separate disposable native stalker with a stub STATE payload demonstrates that the real base `Spawn_Write(FALSE)` changes its version flag. No claim is made about executing the stock AI brain or rendering this record on another computer.
+
+## Detached stalker construction: no native spawn
+
+`adapters/openxray16/detached_stalker.hpp` permits a **local engine-thread preflight**, not the creation of a visible NPC. It compares a host sample with independently verified native object origin (`registry_origin::Bound`). The immutable save/campaign/world scope, save ordinal, original server ID, spawn template, kind, class and section must all agree. An unchanged u16 ID alone does not establish an incarnation. The local map must independently confirm both installed world GUIDs, level ID and a valid range of navigation nodes. A stale revision, wrong map or reserved actor ID yields no candidate.
+
+Only an **explicitly locally approved section** whose installed class is the built-in `AI_STL` and which has the constructor's required configuration is accepted. Unknown entries, script subclasses such as `AI_STL_S` and sections with `custom_data` are refused. That narrow filter is intentional: we have not established which, if any, retail/mod NPC sections satisfy it. There is no generic section factory dispatch or script initialization. In non-Master-Gold builds the native editor property catalogue must already be initialized; preflight will not bootstrap it.
+
+The result owns a detached, non-controlled `CSE_ALifeHumanStalker` with no owner, native ID, children, opaque client payload, `LOCAL` or `ASPLAYER` flags. The host ID remains in a separate provenance key; the pose, facing and health are copied by value. Dropping the handle destroys only that test entity. Access requires the same live origin and revision; callers must discard it when observation or map provenance is revoked. There is **no** `F_entity_Create`, `net_Spawn`, `Spawn_Read`, world-registry registration, socket dispatch, inventory copy or gameplay-ready receipt.
+
+The native fixture above now also projects a real host CSE, constructs a **different real stock CSE** from its typed fields with the synthetic local section, and verifies pose/health round-trip, independent ownership and unchanged global actor. Wrong ordinals, campaign/save/graph/map, local or story actor IDs, unsupported classes, custom data, stale/fenced state, malformed sections, bad navigation references and nonfinite positions are rejected. This does not test a retail actor, online AI, rendering or automatic guest entry.
+
+### Two independent native processes: one detached NPC
+
+Optionally run `tests/run_native_stalker_projection.py` with
+`--net-build-dir <matching OXRMP_ENET=ON build>` in addition to the pinned
+Linux xrGame arguments above. It starts two processes using separate native
+object factories, memory and graphs. Only empty phase acknowledgements use
+temporary files; the entity identity, position, orientation and health travel
+through the real OXRMP loopback ENet endpoints under the guest’s current
+read-only offer. The guest has no gameplay ID.
+
+The host projects one real, host-owned stock stalker. A diagnostic visitor
+in the guest validates the current offer and an independently provided local
+allowlist/save-origin permit before constructing a detached stock CSE. Two
+pose samples update **the same CSE**; a tombstone removes it, and the old
+save cannot admit an unrelated stock allocation occupying precisely the same
+numeric ID. The test only allows that replacement after fencing both ends
+and independently installing a new checkpoint origin. No stock spawn packet,
+ALife insertion, scene render, AI, player attachment or damage dispatch is used.
+
+The small graph, INI sections, checkpoint ordering and host registry lookup
+are fixture data; this is not a real CoP campaign save, real running
+`xrServer`, Windows gameplay, or proof of a retail NPC life cycle. The
+visitor is not called by the retail game. Do not retain native references
+beyond a visitor callback; the next poll may retire the object.

@@ -1,6 +1,6 @@
 // Compiled in the pinned CUITalkWnd.cpp. Only this live native UI instance owns
 // the approved answer IDs; never resolve a script function or quest ID from the wire.
-#include "shared_task_delta.hpp"
+#include "stock_quest_witness.hpp"
 namespace {
 using OXTasks=std::set<std::pair<std::string,u64>>;
 OXTasks ox_tasks(){
@@ -13,30 +13,6 @@ u64 ox_new_task(const OXTasks& before,const OXTasks& after){
  u64 one=0;for(const auto& p:after)if(!before.count(p)){if(one)return 0;one=oxrmp::section_id(p.first);}return one;
 }
 bool ox_russian();
-std::optional<oxrmp::shared_tasks::Book> ox_party_tasks(){
- using namespace oxrmp;
- if(!g_pGameLevel)return {};
- const auto& list=Level().GameTaskManager().GetGameTasks();if(list.size()>4096)return {};
- shared_tasks::Book book;
- for(const auto& row:list){
-  auto* t=row.game_task;
-  if(!t||!t->m_ID.size()||row.task_id!=t->m_ID||!t->GetObjectivesCount(false))continue;
-  TaskChange phase;
-  switch(t->ObjectiveState(ROOT_TASK_OBJECTIVE)){
-   case eTaskStateInProgress: phase=TaskChange::accepted;break;
-   case eTaskStateCompleted: phase=TaskChange::completed;break;
-   case eTaskStateFail: phase=TaskChange::failed;break;
-   default:continue;
-  }
-  const auto& key=t->Objective(ROOT_TASK_OBJECTIVE).m_Title;
-  const shared_str name=key.size()?key:t->m_ID; shared_str title;
-  if(!StringTable().translate(name,title))title=name;
-  shared_tasks::Key identity{t->m_ID.c_str(),t->m_ReceiveTime};
-  auto inserted=book.emplace(identity,shared_tasks::Entry{phase,dialogue_view::label(title.c_str(),ox_russian(),dialogue_label_max)});
-  if(!inserted.second)inserted.first->second.state=TaskChange::none;
- }
- return book;
-}
 bool ox_russian(){const auto lang=StringTable().GetCurrentLanguage();return lang.size()&&(lang=="rus"||lang=="ru"||lang=="russian"||lang=="Russian");}
 }
 bool CUITalkWnd::OXRMP_Blocked(){
@@ -63,6 +39,7 @@ bool CUITalkWnd::OXRMP_Context(){
 }
 bool CUITalkWnd::OXRMP_Commit(bool remote){
  using namespace oxrmp;if(OXRMP_Blocked())return false;
+ stock_quest::Window action(native::is_host()&&native::shared_campaign());if(!action.permitted())return false;
  auto req=remote?native::talk_next():std::optional<native::TalkRequest>{};
  auto reject=[&](DialogueResult code){if(req)native::talk_finish(*req,code);return false;};
  if(remote&&!req)return false;
@@ -99,17 +76,21 @@ bool CUITalkWnd::OXRMP_Commit(bool remote){
  const bool campaign=native::shared_campaign();
  if(req&&campaign&&!runtime::campaign_talk_access(m_pOthersInvOwner->object_id()))return reject(DialogueResult::unavailable);
  if(req&&!native::talk_claim(*req))return false;
- const auto before=campaign?OXTasks{}:ox_tasks();const auto party_before=campaign?ox_party_tasks():std::nullopt;const auto speakerText=approved->label;const auto npcText=offer.npc_label;
+ const auto before=campaign?OXTasks{}:ox_tasks();const stock_quest::Caller caller{req?req->peer:1,choice};
+ stock_quest::Pass pass(campaign?stock_quest::current(caller):std::nullopt,caller);
+ const auto speakerText=approved->label;const auto npcText=offer.npc_label;
  // This is the local, validated, currently offered ID (never an incoming string).
  UITalkDialogWnd->m_ClickedQuestionID=id;m_oxrmpBusy=true;
  try{
   if(!OXRMP_OriginalAskQuestion()){
    m_oxrmpBusy=false;return reject(DialogueResult::stale);
   } // native graph has now executed its own dialogue and scripts
-  const auto outcome=campaign?shared_tasks::delta(party_before,ox_party_tasks(),[](const std::string& k){return section_id(k);}):shared_tasks::Result{};
-  const auto task=campaign?outcome.task:ox_new_task(before,ox_tasks());
-  if(req)native::talk_finish(*req,DialogueResult::accepted,task,outcome.card);
-  else native::talk_announce(choice,speakerText,npcText,task,outcome.card);
+  auto witness=action.clean()?pass.finish(stock_quest::current(caller),caller):std::nullopt;
+  if(witness&&!stock_quest::publish(*witness))witness.reset();
+  const auto task=campaign?(witness?witness->key.task:0):ox_new_task(before,ox_tasks());
+  const TaskCard card=witness?witness->card:TaskCard{};
+  if(req)native::talk_finish(*req,DialogueResult::accepted,task,card);
+  else native::talk_announce(choice,speakerText,npcText,task,card);
  }catch(...){if(req)native::talk_finish(*req,DialogueResult::denied);m_oxrmpBusy=false;OXRMP_Close();throw;}
  m_oxrmpBusy=false;OXRMP_Close();return true;
 }
@@ -133,6 +114,7 @@ void CUITalkWnd::OXRMP_Update(){
 void CUITalkWnd::OXRMP_ObserveOriginal(){
  using namespace oxrmp;
  if(OXRMP_Blocked())return;
+ stock_quest::Window action(native::is_host()&&native::shared_campaign());if(!action.permitted())return;
  // Only a deliberate native answer interpreted by this specific talk window.
  // Automatic greetings/dummy phrases call SayPhrase directly, never this path.
  if(m_bNeedToUpdateQuestions||!m_pActor||m_pActor!=Actor()||!m_pActor->g_Alive()||!m_pActor->IsTalking()||

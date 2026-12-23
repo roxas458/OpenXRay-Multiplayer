@@ -1,6 +1,7 @@
 #include "oxrmp/endpoint.hpp"
 #include "oxrmp/world_runtime.hpp"
 #include "oxrmp/dropin_bootstrap_wire.hpp"
+#include "oxrmp/entity_probe_wire.hpp"
 #include <cstring>
 #include "oxrmp/party_profile.hpp"
 #include <enet/enet.h>
@@ -184,6 +185,12 @@ struct Endpoint::Impl {
     auto member_by_id(std::uint64_t id) {
         return std::find_if(members.begin(),members.end(),[&](const auto& entry){return entry.second.id==id;});
     }
+
+    companion::HostBook companion_book;
+    bool companion_live_link(std::uint64_t id) {
+        auto row=member_by_id(id);
+        return row!=members.end()&&row->second.ready&&row->first&&row->first->state==ENET_PEER_STATE_CONNECTED;
+    }
     void reply_to(ENetPeer* peer,Member& m,const DialogueChoice& c,DialogueResult why) {
         Message result{Kind::dialogue_reply,m.id}; result.reply={c.sequence,c.generation,why};
         if(c.sequence==m.dialogue_sequence) m.last_reply=result.reply;
@@ -296,6 +303,7 @@ struct Endpoint::Impl {
 };
 #include "ground_endpoint.inc"
 #include "dropin_endpoint.inc"
+#include "companion_endpoint.inc"
 #include "agent_roster_endpoint.inc"
 #include "handoff_endpoint.inc"
 #include "rescue_endpoint.inc"
