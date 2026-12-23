@@ -72,7 +72,7 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
         a.level=s.level; a.section=s.sections.learn(obj->cNameSect().c_str()); a.story=obj->story_id();
         if(!a.section) continue;
         if(!host) {
-            if(a.story!=UINT32_MAX) s.local_stories.push_back({local,campaign_view::story_key(a)});
+            if(a.story!=UINT32_MAX) s.local_stories.push_back({local,campaign_view::story_key(a),living->g_Alive()?AgentLife::alive:AgentLife::dead});
             continue; // An independent A-Life is never overwritten by a name or coordinate.
         }
         if(a.kind==AgentKind::stalker) a.name=host_field::capture_name(*obj,s.russian);
@@ -123,7 +123,7 @@ inline void update(CActor& actor) {
     const bool host=native::is_host();
     if(now>=s.next) { collect_agents(s,actor,host); s.next=now+std::chrono::milliseconds(host?100:250); }
     if(!host && now>=s.next_view) {
-        host_field::publish(s.local_stories,native::agent_snapshots(),native::agent_presentations(),level,s.russian,actor,s.marker_enabled);
+        host_field::publish(s.local_stories,native::agent_snapshots(),native::agent_presentations(),level,s.russian,actor,s.marker_enabled,native::shared_campaign());
         s.next_view=now+std::chrono::milliseconds(50);
     }
     if(now<s.next_tasks)return;

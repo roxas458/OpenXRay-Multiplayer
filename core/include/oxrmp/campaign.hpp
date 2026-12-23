@@ -14,6 +14,11 @@ namespace oxrmp {
 // content fingerprints/incarnation tokens, never remote engine object handles.
 constexpr std::size_t max_campaign_agents=256, max_campaign_quests=128;
 constexpr std::size_t max_campaign_objectives=32, campaign_batch_size=5, campaign_quest_batch_size=4;
+// IDs are full incarnation tokens, never a reusable object handle. Within
+// each bounded stream slot, a larger token supersedes all previous lifetimes.
+constexpr std::size_t campaign_agent_slot(std::uint64_t token) noexcept {
+    return static_cast<std::size_t>((token-1)%max_campaign_agents); // token != 0
+}
 inline std::uint64_t campaign_level_id(std::string_view adapter) noexcept {
     if(adapter.empty() || adapter.size()>128) return 0;
     std::uint64_t h=14695981039346656037ull;
@@ -68,6 +73,7 @@ inline bool valid_quest(const QuestState& s) noexcept {
 class CampaignState {
     std::uint64_t level_;
     std::map<std::uint64_t,AgentState> agents_;
+    std::array<std::uint64_t,max_campaign_agents> slot_tokens_{};
     std::map<std::uint64_t,QuestState> quests_;
     static bool same(const AgentState& a,const AgentState& b) {
         return std::tie(a.section,a.level,a.kind,a.story,a.life,a.position,a.yaw,a.health,a.hostile_to_host,a.name)==
@@ -78,6 +84,9 @@ class CampaignState {
     }
 public:
     explicit CampaignState(std::uint64_t level=0):level_(level) {}
+    std::uint64_t slot_token(std::uint64_t id) const noexcept {
+        return id ? slot_tokens_[campaign_agent_slot(id)] : 0;
+    }
     const auto& agents() const { return agents_; }
     const auto& quests() const { return quests_; }
     std::optional<AgentState> agent(std::uint64_t id) const {
@@ -90,8 +99,15 @@ public:
         if(!valid_agent(s) || s.level!=level_) return false;
         auto it=agents_.find(s.id);
         if(it==agents_.end()) {
-            if(agents_.size()>=max_campaign_agents) return false;
-            agents_.emplace(s.id,s); return true;
+            auto& current=slot_tokens_[campaign_agent_slot(s.id)];
+            // Only reliable authoritative metadata (never a motion or a
+            // client request) may establish a new incarnation on the mirror.
+            // A peer may not have received an intermediate retirement.
+            if(s.id<=current)return false;
+            agents_.emplace(s.id,s);
+            if(current)agents_.erase(current);
+            current=s.id;
+            return true;
         }
         const auto& old=it->second;
         if(s.revision<=old.revision || s.section!=old.section || s.kind!=old.kind || s.story!=old.story ||
@@ -116,6 +132,10 @@ public:
     bool observe(AgentState s) {
         if(s.revision) return false;
         auto it=agents_.find(s.id);
+        if(it==agents_.end()){
+            const auto prior=agents_.find(slot_token(s.id));
+            if(prior!=agents_.end() && prior->second.life!=AgentLife::retired)return false;
+        }
         if(it!=agents_.end() && (same(it->second,s) || it->second.revision==UINT32_MAX)) return false;
         s.revision=it==agents_.end()?1:it->second.revision+1;return apply(s);
     }

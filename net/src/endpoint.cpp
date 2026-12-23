@@ -70,11 +70,17 @@ struct Endpoint::Impl {
         std::deque<std::uint64_t> queue;
         std::set<std::uint64_t> known;
         void note(std::uint64_t id) { if(known.insert(id).second) queue.push_back(id); }
+        void erase(std::uint64_t id) {
+            if(known.erase(id))queue.erase(std::remove(queue.begin(),queue.end(),id),queue.end());
+        }
         void pop(std::size_t n) { while(n--){known.erase(queue.front());queue.pop_front();} }
     };
     #include "journal_sender.inc"
     struct Member {
         JournalStream journal;
+        std::uint32_t ground_gate_sent=0;
+        std::map<std::uint64_t,std::uint32_t> ground_sent;
+        Clock::time_point ground_admit_at{};
         std::uint32_t rescue_dead_seen=0;Clock::time_point rescue_window{};unsigned rescue_count=0;
         std::optional<reserve::Counts> reserve_sent;
         std::uint32_t sky_revision=0;std::optional<PartyIdentity> desired_identity;Clock::time_point next_identity{};
@@ -111,6 +117,21 @@ struct Endpoint::Impl {
     JournalReceiver journal_guest{};
     std::map<std::uint64_t,Clock::time_point> agent_observed;
     #include "movement_impl.inc"
+    // Coalesce superseded lifetimes before a flush can look up an evicted
+    // token. On the guest discard its path as well, even when no retirement
+    // reached this peer (join/backpressure). Never transfer paths to a new ID.
+    void discard_agent(std::uint64_t old) {
+        agent_observed.erase(old);actor_base.erase(old);actor_emitted.erase(old);actor_tracks.erase(old);
+        for(auto& row:members){
+            row.second.agents.erase(old);row.second.repairs.erase(old);row.second.movement.erase(old);
+        }
+    }
+    bool apply_agent_lifecycle(const AgentState& state) {
+        const auto old=campaign.slot_token(state.id);
+        if(!campaign.apply(state))return false;
+        if(old && old!=state.id)discard_agent(old);
+        return true;
+    }
     struct PendingChoice {
         std::uint64_t peer; DialogueChoice choice; std::string label,npc_label;
         Clock::time_point expires; bool claimed=false;
@@ -261,8 +282,10 @@ struct Endpoint::Impl {
         for(auto& entry:members)
             if(entry.first!=except && entry.second.id && (membership || entry.second.ready)) send(entry.first,m);
     }
+    #include "ground_impl.inc"
     #include "handoff_impl.inc"
 };
+#include "ground_endpoint.inc"
 #include "handoff_endpoint.inc"
 #include "rescue_endpoint.inc"
 std::vector<std::uint64_t> Endpoint::sync_members() const {
@@ -372,7 +395,7 @@ bool Endpoint::is_ready() const { return active() && p_->self && p_->sent_ready;
 std::uint64_t Endpoint::id() const { return p_->self; }
 bool Endpoint::ready() {
     if(!active() || !p_->self || p_->sent_ready) return false;
-    if(p_->server) { p_->sent_ready=true; p_->roster.emplace(id(),PartyIdentity{});p_->broadcast({Kind::ready,p_->self}); return true; }
+    if(p_->server) { p_->ground_generation=1;p_->sent_ready=true; p_->roster.emplace(id(),PartyIdentity{});p_->broadcast({Kind::ready,p_->self}); return true; }
     p_->sent_ready=send(p_->remote,{Kind::ready,p_->self});
     return p_->sent_ready;
 }
@@ -468,12 +491,14 @@ std::optional<NativeItem> Endpoint::native_item(std::uint64_t id) const { return
 std::vector<NativeItem> Endpoint::native_item_snapshots() const { return p_->native_items.snapshots(); }
 bool Endpoint::observe_agent(const AgentState& state) {
     if(!p_->server || !is_ready() || state.revision) return false;
+    const auto prior=p_->campaign.slot_token(state.id);
     const auto old=p_->campaign.agent(state.id);
     const auto now=Clock::now();
     if(!p_->campaign.observe(state)){
         if(old && Impl::same_metadata(*old,state) && old->position==state.position && old->yaw==state.yaw)p_->mark_motion(*old,false,false,now);
         return false;
     }
+    if(prior && prior!=state.id)p_->discard_agent(prior);
     p_->mark_motion(*p_->campaign.agent(state.id),!old || !Impl::same_metadata(*old,state),true,now);
     return true;
 }
@@ -493,9 +518,15 @@ std::vector<AgentState> Endpoint::agent_presentations() const {
         auto a=e.second;if(a.life!=AgentLife::alive)continue;
         if(p_->server){auto seen=p_->agent_observed.find(a.id);if(seen==p_->agent_observed.end() || now-seen->second>std::chrono::seconds(2))continue;}
         else{auto it=p_->actor_tracks.find(a.id);if(it==p_->actor_tracks.end())continue;
-            const auto point=it->second.path.sample(Impl::seconds(now),.150);if(!point)continue;
-            for(unsigned i=0;i<3;++i)a.position[i]=std::int32_t(std::lround(point->p[i]*100.));
-            a.yaw=std::int16_t(std::lround(point->yaw*18000./pi));
+            const auto& track=it->second;const auto at=Impl::seconds(now);
+            const auto point=track.path.sample(at,Impl::npc_render_delay_s);if(!point)continue;
+            // Keep the stream's visibility/expiry rules; a repair cannot create
+            // or revive an actor. If the motion channel stalled, the accepted
+            // reliable row already contains a more recent position and yaw.
+            if(!track.use_repair(a.revision,at)){
+                for(unsigned i=0;i<3;++i)a.position[i]=std::int32_t(std::lround(point->p[i]*100.));
+                a.yaw=std::int16_t(std::lround(point->yaw*18000./pi));
+            }
         }
         out.push_back(std::move(a));
     }
@@ -511,6 +542,12 @@ std::vector<QuestState> Endpoint::quest_snapshots() const {
 void Endpoint::dialogue_barrier(bool blocked) {
     if(!party_profile::is_campaign(p_->profile) || p_->dialogue_blocked==blocked)return;
     p_->dialogue_blocked=blocked;
+    if(p_->server){
+        // Odd generations are open, even are sealed. Exhaustion stays sealed.
+        if(p_->ground_generation<UINT32_MAX-1)++p_->ground_generation;
+        p_->ground_clear();
+    }
+
     if(p_->server){
         p_->invitation.reset();p_->cancel_choice(DialogueResult::stale);p_->close_offer(true);
     }else{
@@ -598,7 +635,7 @@ std::vector<Message> Endpoint::poll() {
             auto member=it->second; auto id=member.id;
             if(p_->pending && p_->pending->peer==id)p_->pending.reset();
             if(p_->invitation && p_->invitation->peer==id)p_->invitation.reset();
-            p_->roster.erase(id);p_->handoff_left(id);p_->session->leave(id); p_->members.erase(it);
+            p_->ground_leave(id);p_->roster.erase(id);p_->handoff_left(id);p_->session->leave(id); p_->members.erase(it);
             p_->release_items(member);
             Message m{Kind::left,id}; p_->broadcast(m); out.push_back(m);
         } else if(it!=p_->members.end()) p_->members.erase(it);
@@ -620,7 +657,7 @@ std::vector<Message> Endpoint::poll() {
                 auto member=it->second; auto id=member.id; p_->members.erase(it);
                 if(p_->pending && p_->pending->peer==id)p_->pending.reset();
                 if(p_->invitation && p_->invitation->peer==id)p_->invitation.reset();
-                if(id) { p_->roster.erase(id);p_->handoff_left(id);p_->release_items(member); p_->session->leave(id); Message m{Kind::left,id}; p_->broadcast(m); out.push_back(m); }
+                if(id) { p_->ground_leave(id);p_->roster.erase(id);p_->handoff_left(id);p_->release_items(member); p_->session->leave(id); Message m{Kind::left,id}; p_->broadcast(m); out.push_back(m); }
             }
         } else if(e.type==ENET_EVENT_TYPE_RECEIVE) {
             std::unique_ptr<ENetPacket,decltype(&enet_packet_destroy)> packet(e.packet,&enet_packet_destroy);
@@ -641,11 +678,30 @@ std::vector<Message> Endpoint::poll() {
                 if(!m || m->kind==Kind::hello || m->kind==Kind::dialogue_invite || m->kind==Kind::dialogue_request || m->kind==Kind::interact || m->kind==Kind::item_transfer || (m->kind==Kind::welcome && p_->self)
                     || (!p_->self && m->kind!=Kind::welcome && m->kind!=Kind::reject)) { close(); return out; }
                 if(m->kind==Kind::welcome) p_->self=m->id;
-                if(m->kind==Kind::left) { p_->last_event.erase(m->id);p_->seen_reports.erase(m->id);p_->roster.erase(m->id); }
+                if(m->kind==Kind::left) { p_->ground_leave(m->id);p_->last_event.erase(m->id);p_->seen_reports.erase(m->id);p_->roster.erase(m->id); }
                 if(m->kind==Kind::ready && p_->roster.size()<8)p_->roster.try_emplace(m->id);
                 if(m->kind==Kind::environment){
                     if(p_->sent_ready&&m->environment.level==p_->level()&&(!p_->sky||m->environment.revision>p_->sky->revision)){
                         p_->sky=m->environment;p_->sky_at=Clock::now();
+                    }
+                    continue;
+                }
+                if(m->kind==Kind::ground_report){close();return out;}
+                if(m->kind==Kind::ground_gate){
+                    if(p_->sent_ready && party_profile::is_campaign(p_->profile) && m->ground.level==p_->level()
+                       && m->ground.generation>p_->ground_generation){
+                        p_->ground_clear();p_->ground_generation=m->ground.generation;
+                    }
+                    continue;
+                }
+                if(m->kind==Kind::ground_snapshot){
+                    const auto& f=m->ground;
+                    // Accept the new post-load baseline even if this guest's
+                    // native loading UI is slower. No scene can render until
+                    // ground_generation() also sees the local fence open.
+                    if(p_->sent_ready && party_profile::is_campaign(p_->profile) && f.generation==p_->ground_generation
+                       && f.level==p_->level()&&f.owner!=p_->self&&p_->roster.count(f.owner)){
+                        auto& row=p_->ground_mirror[f.owner];if(f.revision>row.revision)row=f;
                     }
                     continue;
                 }
@@ -707,7 +763,7 @@ std::vector<Message> Endpoint::poll() {
                     // Keep the accepted event view and the inspectable mirror in agreement.
                     if(m->kind==Kind::agent_batch) {
                         auto& rows=m->agents;
-                        rows.erase(std::remove_if(rows.begin(),rows.end(),[&](const AgentState& s){if(!p_->campaign.apply(s))return true;if(s.life!=AgentLife::alive)p_->actor_tracks.erase(s.id);return false;}),rows.end());
+                        rows.erase(std::remove_if(rows.begin(),rows.end(),[&](const AgentState& s){if(!p_->apply_agent_lifecycle(s))return true;if(s.life!=AgentLife::alive)p_->actor_tracks.erase(s.id);return false;}),rows.end());
                         if(rows.empty()) continue;
                     } else {
                         auto& rows=m->quests;
@@ -775,6 +831,12 @@ std::vector<Message> Endpoint::poll() {
                 }
                 for(const auto& item:p_->native_items.snapshots()) {
                     Message state{Kind::native_item,1}; state.native=item; send(e.peer,state);
+                }
+            } else if(m->kind==Kind::ground_report && member.ready && m->id==member.id) {
+                const auto now=Clock::now();
+                if(now>=member.ground_admit_at){
+                    member.ground_admit_at=now+std::chrono::milliseconds(100);
+                    p_->ground_observe(m->ground,member.pose,member.sequence&&now-member.last<=std::chrono::seconds(2));
                 }
             } else if(m->kind==Kind::identity_request&&member.ready&&m->id==member.id) {
                 member.desired_identity=m->identity; // keep the newest; bounded to one pending change per slot
@@ -880,7 +942,7 @@ std::vector<Message> Endpoint::poll() {
     }
     if(p_->server) {
         const auto now=Clock::now();
-        p_->handoff_tick(now);
+        p_->handoff_tick(now);p_->ground_expire(now);
         if(p_->invitation && (now>p_->invitation->expires || !p_->live_npc(p_->invitation->target.npc)))p_->invitation.reset();
         if(p_->pending && now>p_->pending->expires) {
             if(p_->pending->claimed && p_->pending->choice.generation==p_->offer.generation) p_->close_offer();
@@ -904,6 +966,7 @@ std::vector<Message> Endpoint::poll() {
                 Message state{Kind::reserve_snapshot,1};state.reserve_counts=*p_->reserve_view;
                 if(send(entry.first,state))member.reserve_sent=state.reserve_counts;
             }
+            p_->ground_flush(entry.first,member);
             p_->flush_movement(entry.first,member,now);
             p_->flush_campaign(entry.first,member,now);
             p_->flush_journal(entry.first,member,now);

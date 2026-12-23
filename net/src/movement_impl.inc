@@ -1,5 +1,13 @@
 // Included in Endpoint::Impl; reliable membership precedes use of every actor token.
-struct ActorStream {MotionStream path{};std::uint32_t ordinal=0,last_stamp=0,revision=0;};
+static constexpr double npc_render_delay_s=.150;
+struct ActorStream {
+    MotionStream path{};std::uint32_t ordinal=0,last_stamp=0,revision=0;
+    bool use_repair(std::uint32_t reliable_revision,double now) const {
+        // Give normal cross-channel reordering one render buffer to settle.
+        // Never allow an older, stalled path to override a newer reliable fix.
+        return ordinal && reliable_revision>revision && path.age(now)>npc_render_delay_s;
+    }
+};
 std::map<std::uint64_t,ActorStream> actor_tracks;
 std::map<std::uint64_t,std::uint32_t> actor_base;
 std::map<std::uint64_t,Clock::time_point> actor_emitted;
@@ -54,8 +62,10 @@ void accept_motions(const std::vector<AgentMotion>& batch,Clock::time_point now)
         auto& t=actor_tracks[x.id];if(x.revision<t.revision || (t.ordinal && (x.stamp==t.last_stamp || std::uint32_t(x.stamp-t.last_stamp)>=0x80000000u)))continue;
         MotionPoint point;for(unsigned i=0;i<3;++i) point.p[i]=x.position[i]/100.;
         point.yaw=x.yaw*pi/18000.;
+        const double at=seconds(now);
         if(t.ordinal==UINT32_MAX)t=ActorStream{};
-        if(!t.path.push(point,t.ordinal+1,x.stamp,seconds(now)))continue;
+        else if(t.use_repair(a->revision,at))t.path.clear(); // never interpolate back through a superseded path
+        if(!t.path.push(point,t.ordinal+1,x.stamp,at))continue;
         ++t.ordinal;t.last_stamp=x.stamp;t.revision=x.revision;
         if(x.revision>a->revision){a->position=x.position;a->yaw=x.yaw;a->revision=x.revision;campaign.apply(*a);}
     }

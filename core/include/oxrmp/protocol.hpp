@@ -7,6 +7,7 @@
 #include "oxrmp/world_state.hpp"
 #include "oxrmp/inventory_state.hpp"
 #include "oxrmp/native_items.hpp"
+#include "oxrmp/ground_loot.hpp"
 #include "oxrmp/party_reserve.hpp"
 #include "oxrmp/campaign.hpp"
 #include "oxrmp/dialogue.hpp"
@@ -19,8 +20,8 @@
 #include <optional>
 #include <array>
 namespace oxrmp {
-enum class Kind : std::uint8_t { hello=1, welcome=2, reject=3, joined=4, left=5, ready=6, pose=7, action=8, interact=9, world_snapshot=10, item_transfer=11, item_snapshot=12, contents_snapshot=13, native_item=14, agent_batch=15, quest_batch=16, dialogue_offer=17, dialogue_request=18, dialogue_reply=19, dialogue_event=20, dialogue_invite=21, dialogue_invite_reply=22, agent_motion=23, sync_command=25, sync_reply=26, journal_header=31, journal_row=32, handoff_request=35, handoff_event=36, identity_request=37, identity=38,environment=39,dialogue_observation=40,rescue_command=41,rescue_reply=42,reserve_snapshot=43 };
-inline constexpr bool wire_kind(unsigned k) {return (k>=1 && k<=23) || k==25 || k==26 || k==31 || k==32 || (k>=35 && k<=43);}
+enum class Kind : std::uint8_t { hello=1, welcome=2, reject=3, joined=4, left=5, ready=6, pose=7, action=8, interact=9, world_snapshot=10, item_transfer=11, item_snapshot=12, contents_snapshot=13, native_item=14, agent_batch=15, quest_batch=16, dialogue_offer=17, dialogue_request=18, dialogue_reply=19, dialogue_event=20, dialogue_invite=21, dialogue_invite_reply=22, agent_motion=23, sync_command=25, sync_reply=26, journal_header=31, journal_row=32, handoff_request=35, handoff_event=36, identity_request=37, identity=38,environment=39,dialogue_observation=40,rescue_command=41,rescue_reply=42,reserve_snapshot=43,ground_gate=44,ground_report=45,ground_snapshot=46 };
+inline constexpr bool wire_kind(unsigned k) {return (k>=1 && k<=23) || k==25 || k==26 || k==31 || k==32 || (k>=35 && k<=46);}
 // Channel zero is reliable ordered. Independent sequenced state channels carry
 // disposable motion; missing a pose never delays a quest, membership or save.
 inline constexpr unsigned wire_channel(Kind k) noexcept {return k==Kind::pose?1:k==Kind::agent_motion?2:0;}
@@ -69,6 +70,7 @@ struct Message {
     ItemState item{};
     ContentsSnapshot contents{};
     NativeItem native{};
+    ground_loot::Frame ground{};
     std::vector<AgentState> agents{};
     std::vector<QuestState> quests{};
     std::vector<AgentMotion> motions{};

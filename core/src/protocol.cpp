@@ -71,6 +71,17 @@ Bytes encode(const Message& m) {
             put(b,d.addons|(d.detector?8u:0u)|(d.torch?16u:0u),1);
             if(d.detector) put(b,d.detector,8);
             if(d.torch) put(b,d.torch,8);
+        } else if(m.kind==Kind::ground_gate) {
+            if(m.id!=1||!m.ground.level||!m.ground.generation||m.ground.owner||m.ground.revision||!m.ground.drops.empty())return {};
+            put(b,m.ground.level,8);put(b,m.ground.generation,4);
+        } else if(m.kind==Kind::ground_report||m.kind==Kind::ground_snapshot) {
+            const auto& f=m.ground;
+            if(!ground_loot::valid(f)||(m.kind==Kind::ground_report?(m.id==1||m.id!=f.owner):m.id!=1))return {};
+            put(b,f.level,8);put(b,f.generation,4);put(b,f.revision,4);put(b,f.owner,8);put(b,f.drops.size(),1);
+            for(const auto& d:f.drops){
+                put(b,d.token,4);put(b,d.section,8);
+                for(auto x:d.position)put(b,std::uint32_t(x+100000000),4);
+            }
         } else if(m.kind==Kind::environment) {
             if(m.id!=1||!encode_environment(b,m.environment))return {};
         } else if(m.kind==Kind::identity_request||m.kind==Kind::identity) {
@@ -214,7 +225,11 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
         }
         if(i!=n || !profile_ok(m.profile)) return std::nullopt;
     } else {
-        if(m.kind==Kind::environment){
+        if(m.kind==Kind::ground_gate){
+            if(n!=24)return {};
+        }else if(m.kind==Kind::ground_report||m.kind==Kind::ground_snapshot){
+            if(n<37 || (n-37)%24 || (n-37)/24>ground_loot::max_drops)return {};
+        }else if(m.kind==Kind::environment){
             if(n<71||n>167)return {};
         }else if(m.kind==Kind::dialogue_observation){
             if(n<28||n>26+dialogue_name_max+dialogue_observed_text_max)return {};
@@ -253,7 +268,20 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
         } else if(n!=(m.kind==Kind::action?17u:m.kind==Kind::interact?29u:m.kind==Kind::world_snapshot?26u:m.kind==Kind::item_transfer?37u:m.kind==Kind::item_snapshot?41u:m.kind==Kind::native_item?55u:12u)) return std::nullopt;
         m.id=get(8);
         if(!m.id || (m.kind==Kind::welcome && m.id==1) || (m.kind==Kind::reject && m.id!=1)) return std::nullopt;
-        if(m.kind==Kind::environment){
+        if(m.kind==Kind::ground_gate){
+            auto& f=m.ground;f.level=get(8);f.generation=std::uint32_t(get(4));
+            if(m.id!=1||!f.level||!f.generation)return {};
+        }else if(m.kind==Kind::ground_report||m.kind==Kind::ground_snapshot){
+            auto& f=m.ground;f.level=get(8);f.generation=std::uint32_t(get(4));f.revision=std::uint32_t(get(4));f.owner=get(8);
+            const auto count=get(1);
+            if(count!=(n-37)/24)return {};
+            f.drops.resize(static_cast<std::size_t>(count));
+            for(auto& d:f.drops){
+                d.token=std::uint32_t(get(4));d.section=get(8);
+                for(auto& x:d.position){const auto v=get(4);if(v>200000000)return {};x=std::int32_t(v)-100000000;}
+            }
+            if(!ground_loot::valid(f)||(m.kind==Kind::ground_report?(m.id==1||m.id!=f.owner):m.id!=1))return {};
+        }else if(m.kind==Kind::environment){
             if(m.id!=1||!decode_environment(d+i,n-i,m.environment))return {};
             i=n;
         }else if(m.kind==Kind::dialogue_observation){

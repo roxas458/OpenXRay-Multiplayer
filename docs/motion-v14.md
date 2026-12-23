@@ -43,3 +43,23 @@ datagram loss, delay and reordering; they assert remote visibility, reliable
 quest/action, NPC motion/name, and convergence after dropping a recipient's
 final NPC motion stream. Retail animation alignment, actual save/travel and
 real quests still need repeatable tests with matching licensed installations.
+
+### Late entry and final-position repair
+
+A late join can receive a cached pose immediately before a live pose with a
+much later capture time. If that difference would put the received pose more
+than the maximum 165 ms playout buffer into the local future, the receiver
+reanchors the existing sample timeline instead of slowly replaying the
+backlog. This does not predict unobserved positions or accept out-of-order
+sequence numbers.
+
+A newer reliable NPC row supersedes an older motion path after a single
+150 ms interpolation window without fresh motion. The renderer then uses the
+row's position **and yaw**; when motion resumes it does not interpolate back
+through the replaced path. A reliable row alone cannot fabricate motion
+freshness or prevent the existing two-second expiry. This corrects the
+presentation/marker of an observed NPC, not the independent AI on a guest.
+
+The four- and eight-process network fixtures verify the rendered position
+and yaw of 24 NPCs after the final motion datagrams are withheld from one
+guest. The check is on presentation as well as authoritative snapshot state.

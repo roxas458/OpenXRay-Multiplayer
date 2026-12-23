@@ -1,5 +1,6 @@
 #pragma once
 #include "oxrmp/session.hpp"
+#include "oxrmp/motion.hpp"
 #include <array>
 #include <string_view>
 namespace oxrmp::party_profile {
@@ -26,7 +27,7 @@ inline std::string manifest(const World& world,std::string_view label){
 }
 inline bool is_campaign(const Profile& p) noexcept {
     std::string_view m=p.manifest,adapter=p.adapter;
-    if(p.game!=Game::call_of_pripyat || p.protocol!=16 || adapter.size()<=11 || adapter.substr(0,11)!="openxray16:" || !reserved(m))return false;
+    if(p.game!=Game::call_of_pripyat || p.protocol!=wire_version || adapter.size()<=11 || adapter.substr(0,11)!="openxray16:" || !reserved(m))return false;
     m.remove_prefix(prefix.size());
     for(unsigned i=0;i<2;++i){
         if(m.size()<33||m[32]!=':')return false;

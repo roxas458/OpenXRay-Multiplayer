@@ -16,6 +16,25 @@ int main() {
     if(!slots.assign(33,dead,rm) || dead.id!=1 || !retired.empty()) return 6;
     AgentState live=a; if(!slots.assign(33,live,rm) || live.id!=2 || retired.size()!=1 || retired[0].life!=AgentLife::retired) return 7;
     slots.remove(33,rm); if(!slots.assign(33,live,rm) || live.id!=3 || slots.slots.size()!=1) return 8;
+    // A long session can see more than 256 lifetimes, but never more than
+    // 256 simultaneous actors. Keep 255 old residents while one slot churns.
+    {
+        AgentSlots busy; AgentState sample=a;
+        const auto cap=static_cast<std::uint16_t>(max_campaign_agents);
+        for(std::uint16_t i=0;i<cap;++i)
+            if(!busy.assign(i,sample,rm)||sample.id!=std::uint64_t(i)+1)return 17;
+        if(busy.assign(cap,sample,rm))return 18;
+        std::uint64_t prev=busy.slots.at(11).id;
+        for(unsigned n=0;n<12;++n){
+            busy.remove(11,rm);
+            if(!busy.assign(11,sample,rm)||sample.id<=prev||
+               (sample.id-1)%cap!=(prev-1)%cap||busy.slots.size()!=cap)return 19;
+            prev=sample.id;
+        }
+        // Every untouched incarnation is identical, not reset at a boundary.
+        for(std::uint16_t i=0;i<cap;++i)
+            if(i!=11&&busy.slots.at(i).id!=std::uint64_t(i)+1)return 20;
+    }
     AgentState wrong=live; wrong.level=8; wrong.id=4; AgentState absent=live; absent.life=AgentLife::retired;
     QuestState q; q.id=3; q.task=qname; q.phase=QuestPhase::active; q.objectives={QuestPhase::completed,QuestPhase::active,QuestPhase::failed};
     auto rows=panel(false,{wrong,absent,live},{q},7,sections,tasks,{1,0,3},0);

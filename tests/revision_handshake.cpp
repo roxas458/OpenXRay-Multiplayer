@@ -60,7 +60,7 @@ static bool check(bool newHost,std::uint8_t version) {
 int main() {
     if(enet_initialize()!=0)return 1;
     bool ok=true;
-    for(std::uint8_t version=11;version<=15;++version) {
+    for(std::uint8_t version=11;version<wire_version;++version) {
         const bool as_host=check(true,version),as_guest=check(false,version);
         if(!as_host||!as_guest) {
             std::cerr<<"legacy v"<<unsigned(version)<<" host check="<<as_host<<" guest check="<<as_guest<<'\n';

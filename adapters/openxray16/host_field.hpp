@@ -5,10 +5,11 @@
 #include "Actor.h"
 #include "Level.h"
 #include "InventoryOwner.h"
+#include "entity_alive.h"
 #include <chrono>
 namespace oxrmp::host_field {
 using Clock=std::chrono::steady_clock;
-struct Frame {host_identity::Bindings aliases;std::vector<host_identity::Mark> marks;Clock::time_point stamp;bool russian=false;std::uint64_t level=0;};
+struct Frame {host_identity::Bindings aliases;std::vector<host_identity::Mark> marks;Clock::time_point stamp;bool russian=false,shared=false;std::uint64_t level=0;};
 inline SnapshotSlot<Frame>& box(){static SnapshotSlot<Frame> s;return s;}
 inline void clear(){box().store({});}
 inline void forget(std::uint16_t local){auto f=box().load();if(f&&f->aliases.count(local))clear();}
@@ -22,14 +23,15 @@ inline bool name(CGameObject* obj,CGameFont* font,std::string& out){
  auto f=box().load();if(!f||!current(*f)||!font||!obj||obj->getDestroy()||!obj->getReady()||!obj->cast_stalker()||obj->story_id()==UINT32_MAX)return false;
  const auto* sect=obj->cNameSect().c_str();if(!sect)return false;
  host_identity::Key actual{f->level,obj->story_id(),AgentKind::stalker,section_id(sect)};
- const auto* label=host_identity::name(f->aliases,obj->ID(),actual);if(!label)return false;
+ const auto* living=obj->cast_entity_alive();if(!living)return false;
+ const auto* label=host_identity::name(f->aliases,obj->ID(),actual,living->g_Alive()?AgentLife::alive:AgentLife::dead);if(!label)return false;
  out=dialogue_view::for_font(*label,font->IsMultibyte(),f->russian);return !out.empty();
 }
-inline void publish(const std::vector<host_identity::Local>& locals,const std::vector<AgentState>& catalogue,const std::vector<AgentState>& samples,std::uint64_t level,bool russian,CActor& actor,bool markers){
- auto f=std::make_shared<Frame>();f->russian=russian;f->level=level;f->stamp=Clock::now();f->aliases=host_identity::live_bind(level,locals,catalogue,samples);
+inline void publish(const std::vector<host_identity::Local>& locals,const std::vector<AgentState>& catalogue,const std::vector<AgentState>& samples,std::uint64_t level,bool russian,CActor& actor,bool markers,bool shared){
+ auto f=std::make_shared<Frame>();f->russian=russian;f->shared=shared;f->level=level;f->stamp=Clock::now();f->aliases=host_identity::live_bind(level,locals,catalogue,samples,shared);
  if(markers){
   const auto eye=Device.vCameraPosition;const auto forward=Device.vCameraDirection;
-  for(const auto& m:host_identity::nearby_marks(level,samples,{eye.x,eye.y,eye.z},{forward.x,forward.y,forward.z})){
+  for(const auto& m:host_identity::nearby_marks(level,samples,{eye.x,eye.y,eye.z},{forward.x,forward.y,forward.z},shared?&catalogue:nullptr)){
    if(f->marks.size()>=2)break;
    Fvector target;target.set(m.at[0],m.at[1],m.at[2]);
    if(!Level().ObjectSpace.GetBoundingVolume().contains(target))continue;
@@ -50,7 +52,12 @@ inline void draw(){
   if(std::abs(x-last_x)<float(Device.dwWidth)*.30f&&std::abs(y-last_y)<font->CurrentHeight_()*1.5f)continue;
   std::string label=m.text.empty()?(m.kind==AgentKind::mutant?(f->russian?"\xd0\x9c\xd1\x83\xd1\x82\xd0\xb0\xd0\xbd\xd1\x82":"Mutant"):"NPC"):m.text;
   const char* prefix=f->russian?"\xd0\xa5\xd0\xbe\xd1\x81\xd1\x82":"Host";
-  auto row=dialogue_view::for_font(std::string("[")+prefix+"] "+label+" #"+std::to_string(m.id)+" | "+std::to_string(std::lround(m.distance))+" m",font->IsMultibyte(),f->russian);
+  std::string detail;
+  if(f->shared){
+   if(m.life==AgentLife::dead)detail=f->russian?" | \xd0\xbc\xd1\x91\xd1\x80\xd1\x82\xd0\xb2":" | dead";
+   else detail=" | "+std::to_string(std::max(1,(m.health+5)/10))+"%";
+  }
+  auto row=dialogue_view::for_font(std::string("[")+prefix+"] "+label+" #"+std::to_string(m.id)+detail+" | "+std::to_string(std::lround(m.distance))+" m",font->IsMultibyte(),f->russian);
   font->Out(x,y,"%s",row.c_str());last_x=x;last_y=y;
  }
  font->SetColor(old);

@@ -23,7 +23,7 @@ int main(int argc,char** argv) try {
     const auto level=campaign_level_id(p.adapter);
     REQUIRE(host?ep.listen(port,p):ep.connect(port,p));if(host) REQUIRE(ep.ready());
     Replicas reps;std::uint32_t seq=0;auto last=Clock::time_point{},until=Clock::now()+std::chrono::seconds(20);
-    int steps=0,seen_live=0;unsigned actions=0;bool started=false,done=false;
+    int steps=0,seen_live=0;unsigned actions=0;bool started=false,done=false,final_visual=false;
     bool spoke=false,requested=false,renamed=false;unsigned reports=0,authority=0,phases=0,sky_rev=0;
     auto last_sky=Clock::time_point{};std::vector<std::uint32_t> rtts,variations;
     unsigned welcomed=0,joined=0,left=0,ready_events=0,rejected=0;
@@ -94,7 +94,15 @@ int main(int argc,char** argv) try {
         if(!started && everyone("ready",0))started=true;
         if(!host && started){
             auto view=ep.agent_presentations();if(view.size()==24 && view[0].position[0]>25 && view[0].position[0]<610)++seen_live;
-            if(has("end_motion") && seen_live>=10&&actions==1 && ep.quest_snapshots().size()==1) {
+            // The first guest loses the final lossy NPC-motion datagrams. A
+            // reliable repair must correct actual presentation, not just the journal.
+            if(has("end_motion") && view.size()==24) {
+                bool exact=true;
+                for(const auto& row:view)
+                    exact=exact && row.revision==51 && row.position[0]==51*13+int(row.id-10)*5 && row.yaw==51*99;
+                final_visual=final_visual||exact;
+            }
+            if(has("end_motion") && seen_live>=10&&actions==1 && ep.quest_snapshots().size()==1 && (role!=1||final_visual)) {
                 auto a=ep.agent_snapshots();bool ok=a.size()==24;
                 for(auto& row:a)ok=ok&&row.revision==51&&row.position[0]==51*13+int(row.id-10)*5&&row.name==((row.id-10)%2?"Fang":(row.id==10?"Guide Two":"Guide"));
                 if(ok&&extra&&!done){mark("done"+std::to_string(role));done=true;}
@@ -110,5 +118,5 @@ int main(int argc,char** argv) try {
     }
     std::cerr<<"role="<<role<<" active="<<ep.active()<<" id="<<ep.id()<<" ready="<<ep.is_ready()
              <<" welcome/join/ready/left/reject="<<welcomed<<"/"<<joined<<"/"<<ready_events<<"/"<<left<<"/"<<rejected
-             <<" visible="<<reps.visible(std::chrono::duration<double>(Clock::now().time_since_epoch()).count()).size()<<" steps="<<steps<<" live="<<seen_live<<" actions="<<actions<<" reports="<<reports<<" event="<<authority<<" equipment="<<phases<<" roster="<<ep.identities().size()<<" rows="<<ep.agent_snapshots().size()<<"\n";return 2;
+             <<" final_visual="<<final_visual<<" visible="<<reps.visible(std::chrono::duration<double>(Clock::now().time_since_epoch()).count()).size()<<" steps="<<steps<<" live="<<seen_live<<" actions="<<actions<<" reports="<<reports<<" event="<<authority<<" equipment="<<phases<<" roster="<<ep.identities().size()<<" rows="<<ep.agent_snapshots().size()<<"\n";return 2;
 } catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 3;}

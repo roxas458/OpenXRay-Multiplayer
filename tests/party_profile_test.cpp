@@ -5,7 +5,7 @@ using namespace oxrmp;
 #define CHECK(x) do{if(!(x)){std::cerr<<"profile failed line "<<__LINE__<<'\n';return 1;}}while(false)
 int main(){
  party_profile::World a{{0x1234,8},{7,0x9999}};
- const auto label=std::string(54,'a');Profile host{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(a,label),16};
+ const auto label=std::string(54,'a');Profile host{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(a,label),wire_version};
  CHECK(host.manifest.size()==128&&party_profile::is_campaign(host));
  Session party(host,2); CHECK(party.join(1,host)==Admission::accepted);
  auto other=host;other.manifest="cop-local-test";CHECK(!party_profile::is_campaign(other)&&party.join(2,other)==Admission::incompatible);

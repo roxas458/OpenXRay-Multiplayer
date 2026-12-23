@@ -25,6 +25,25 @@ int main() {
     a.id=2; a.life=AgentLife::alive; a.health=1000;
     for(std::size_t n=1;n<max_campaign_agents;n++){a.id=1000+n; CHECK(host.observe(a));}
     a.id=10000; CHECK(!host.observe(a));
+    {
+        CampaignState sender(level), live_peer(level), late_peer(level);
+        auto resident=first; resident.id=17; resident.revision=0;
+        CHECK(sender.observe(resident));
+        auto old_alive=*sender.agent(resident.id); CHECK(live_peer.apply(old_alive));
+        auto newcomer=resident; newcomer.id+=max_campaign_agents; newcomer.section++;
+        CHECK(!sender.observe(newcomer)); // a live resident cannot be evicted by the host
+        resident.life=AgentLife::retired;resident.health=0;
+        CHECK(sender.observe(resident));auto old_retired=*sender.agent(resident.id);
+        CHECK(sender.observe(newcomer));auto replacement=*sender.agent(newcomer.id);
+        CHECK(!sender.agent(resident.id) && sender.agents().size()==1);
+        // Retirement may coalesce before the reliable queue is flushed.
+        CHECK(live_peer.apply(replacement) && late_peer.apply(replacement));
+        ++old_alive.revision;old_retired.revision=UINT32_MAX;
+        CHECK(!live_peer.apply(old_alive) && !live_peer.apply(old_retired));
+        CHECK(!late_peer.apply(old_alive) && !late_peer.apply(old_retired));
+        CHECK(!sender.observe(resident) && live_peer.agents().size()==1);
+        CHECK(live_peer.agent(newcomer.id)->section==newcomer.section);
+    }
     CampaignState limits(level);
     auto maxrev=first;maxrev.revision=UINT32_MAX;CHECK(limits.apply(maxrev));
     a=first;a.revision=0;a.position[0]++;CHECK(!limits.observe(a));

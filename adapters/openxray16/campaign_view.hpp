@@ -14,10 +14,11 @@ using Lines=std::vector<std::string>;
 struct AgentSlots {
     std::map<std::uint16_t,AgentState> slots;
     std::uint64_t issued=0;
+    std::array<bool,max_campaign_agents> occupied{};
     template<class Retire> void remove(std::uint16_t local,Retire retire) {
         auto it=slots.find(local); if(it==slots.end()) return;
         auto final=it->second; final.life=AgentLife::retired; final.health=0;
-        retire(final); slots.erase(it);
+        retire(final); occupied[campaign_agent_slot(final.id)]=false; slots.erase(it);
     }
     template<class Retire> bool assign(std::uint16_t local,AgentState& sample,Retire retire) {
         auto it=slots.find(local);
@@ -27,8 +28,16 @@ struct AgentSlots {
             remove(local,retire); it=slots.end();
         }
         if(it!=slots.end()) sample.id=it->second.id;
-        else if(issued<max_campaign_agents) sample.id=++issued;
-        else return false;
+        else {
+            if(slots.size()>=max_campaign_agents)return false;
+            // Keep a unique live slot while never reusing an incarnation
+            // token, even when the engine recycles the same local object ID.
+            do {
+                if(issued==UINT64_MAX)return false;
+                ++issued;
+            } while(occupied[campaign_agent_slot(issued)]);
+            sample.id=issued; occupied[campaign_agent_slot(issued)]=true;
+        }
         slots[local]=sample; return true;
     }
 };

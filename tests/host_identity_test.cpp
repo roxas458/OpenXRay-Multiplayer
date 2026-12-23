@@ -18,5 +18,22 @@ int main(){
  auto marks=nearby_marks(7,std::vector<Record>{a,wrong,distant,retired,other},{0,1.8f,0},{0,0,1});
  if(marks.size()!=1||marks[0].id!=9||marks[0].at[2]!=5.f||marks[0].text!=a.name)return 6;
  const char cp[]={char(0xcb),char(0xe8),char(0xf1),0};if(dialogue_view::label(cp,true,64)!=a.name||dialogue_view::for_font(a.name,false,true)!=cp)return 7;
+ // A corpse does not emit live motion. Its authoritative identity may
+ // annotate only an equally dead, unique local story actor in Shared Campaign.
+ Record corpse=a;corpse.story=12;corpse.life=AgentLife::dead;corpse.health=0;
+ const std::vector<Record> body{corpse},no_motion;
+ std::vector<Local> dead_local{{135,key,AgentLife::dead}};
+ auto corpse_b=live_bind(7,dead_local,body,no_motion,true);
+ if(!name(corpse_b,135,key,AgentLife::dead)||name(corpse_b,135,key,AgentLife::alive))return 10;
+ if(!live_bind(7,locals,body,no_motion,true).empty()||!live_bind(7,dead_local,body,no_motion).empty())return 11;
+ auto other_body=corpse;other_body.id+=1;
+ if(!live_bind(7,dead_local,std::vector<Record>{corpse,other_body},no_motion,true).empty())return 12;
+ // A delayed live pose for a now-dead/retired NPC must not paint a second marker.
+ auto stale=corpse;stale.life=AgentLife::alive;stale.health=1000;
+ auto bodies=nearby_marks(7,std::vector<Record>{stale},{0,.4f,0},{0,0,1},&body);
+ if(bodies.size()!=1||bodies[0].life!=AgentLife::dead||bodies[0].health||bodies[0].text!=corpse.name||bodies[0].at[1]>.6f)return 13;
+ auto removed=body;removed[0].life=AgentLife::retired;
+ if(!nearby_marks(7,std::vector<Record>{stale},{0,.4f,0},{0,0,1},&removed).empty()||
+    !live_bind(7,dead_local,removed,no_motion,true).empty())return 14;
  std::puts("host labels: bilingual font, exact-level unique keys, recycled/ambiguous/absent IDs and visible host coordinates passed");return 0;
 }

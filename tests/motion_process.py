@@ -39,7 +39,7 @@ def main():
                     key=(i,down);n=counter.get(key,0)+1;counter[key]=n
                     # Only this fixture's final NPC motion datagrams to player 1;
                     # a reliable periodic baseline must repair its final position.
-                    if down and i==0 and b"OX\x10\x17" in data and (pathlib.Path(work)/"withhold-final-motion").exists():
+                    if down and i==0 and b"OX\x11\x17" in data and (pathlib.Path(work)/"withhold-final-motion").exists():
                         withheld+=1;continue
                     if n>15 and n%(23 if nominal else 11)==0:dropped+=1;continue
                     delay=(.080 if n%7==2 else .025 if n%7==3 else .003)

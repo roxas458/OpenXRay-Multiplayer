@@ -16,7 +16,7 @@ def bound_socket():
 def carries(data, kind, verb):
     # All fields below are fixed by the test transaction. Do not confuse an
     # ENet-level ACK or an unrelated sync message with the application receipt.
-    prefix = bytes((79, 88, 16, kind))
+    prefix = bytes((79, 88, 17, kind))
     start = data.find(prefix)
     while start >= 0:
         body = data[start + 12:start + 49]

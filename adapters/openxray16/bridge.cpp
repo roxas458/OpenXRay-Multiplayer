@@ -1,4 +1,5 @@
 #include "bridge.hpp"
+#include "ground_loot_transport.hpp"
 #include "checkpoint_transport.hpp"
 #include "rescue_transport.hpp"
 #include "peer_identity_transport.hpp"
@@ -335,6 +336,9 @@ bool observe_contents(std::uint64_t id,const std::vector<SectionCount>& sections
 std::optional<ContentsSnapshot> container_contents(std::uint64_t id) {
     return endpoint?endpoint->container_contents(id):std::nullopt;
 }
+std::uint32_t ground_generation() noexcept {return endpoint?endpoint->ground_generation():0;}
+bool ground_publish(const ground_loot::List& drops){return endpoint && endpoint->ground_publish(drops);}
+std::vector<ground_loot::OwnedDrop> ground_peers(){return endpoint?endpoint->ground_peers():std::vector<ground_loot::OwnedDrop>{};}
 bool native_inventory_enabled() noexcept {
     const char* value=std::getenv("OXRMP_NATIVE_INVENTORY");
     return session_ready() && value && std::strcmp(value,"1")==0;

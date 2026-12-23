@@ -29,6 +29,7 @@ class MotionStream {
     std::deque<Frame> frames_;
     std::uint32_t seq_=0,stamp_=0;
     double arrival_=0,offset_=0;
+    static constexpr double max_render_delay=.165;
     double delay_=.100,goal_=.100,cadence_=.050,jitter_=0.;
 public:
     void clear(){frames_.clear();seq_=stamp_=0;arrival_=offset_=0;delay_=goal_=.100;cadence_=.050;jitter_=0;}
@@ -53,7 +54,15 @@ public:
         } else {
             // Track the fast path (least transit delay); a late sample does not
             // shift the whole render clock. Slew slowly to allow oscillator drift.
-            offset_+=std::clamp(now-time-offset_,-.015,(now-arrival_)*.001);
+            const double error=now-(time+offset_);
+            // The first pose on late join can be a cached pose. If the next
+            // captures appear more than a full buffer in the local future,
+            // the clock anchor was late, not the player. A sample we already
+            // received cannot be in transit: move the anchor forward in
+            // playout time, retaining both samples, rather than spending
+            // many 20 Hz ticks replaying that old backlog.
+            if(error < -max_render_delay) offset_=now-time;
+            else offset_+=std::clamp(error,-.015,(now-arrival_)*.001);
             delay_=render_delay(now);
             const auto gap=seq-seq_;
             if(gap&&dt){
@@ -61,7 +70,7 @@ public:
                 cadence_+=.12*(std::clamp(elapsed/gap,.025,.10)-cadence_);
                 jitter_+=.12*(std::clamp(std::abs(now-arrival_-elapsed),0.,.20)-jitter_);
                 // Warm up on four actual frames before leaving the conservative starting buffer.
-                if(frames_.size()>=3)goal_=std::clamp(.009+cadence_+2.7*jitter_,.055,.165);
+                if(frames_.size()>=3)goal_=std::clamp(.009+cadence_+2.7*jitter_,.055,max_render_delay);
             }
         }
         if(!frames_.empty() && time<=frames_.back().time)frames_.pop_back();

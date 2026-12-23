@@ -16,6 +16,9 @@ public:
     bool ready();
     bool set_identity(const PartyIdentity&);
     std::map<std::uint64_t,PartyIdentity> identities() const;
+    std::uint32_t ground_generation() const;
+    bool ground_publish(const ground_loot::List&);
+    std::vector<ground_loot::OwnedDrop> ground_peers() const;
     bool observe_environment(const EnvironmentState&);
     std::optional<EnvironmentState> environment() const; // absent if stale, unready, or disconnected
     LinkStats link_stats() const; // Worst ready peer on host; direct server link on guest.

@@ -61,6 +61,16 @@ int main(int argc,char** argv) {
             if(!ep.observe_agent(dead)) return 12;
             auto retired=a;retired.id+=2;retired.life=AgentLife::retired;retired.health=0;
             if(!ep.observe_agent(retired))return 13;
+            // Simulate turnover faster than one transport flush: the same
+            // stream slot cycles repeatedly before its next reliable batch.
+            auto churn=a; churn.id+=79;churn.kind=AgentKind::mutant;
+            for(unsigned generation=0;generation<8;++generation){
+                churn.life=AgentLife::retired;churn.health=0;
+                if(!ep.observe_agent(churn))return 23;
+                churn.id+=max_campaign_agents;churn.life=AgentLife::alive;
+                churn.health=800;churn.position={int(generation+1)*100,0,500};
+                if(!ep.observe_agent(churn))return 24;
+            }
             auto advanced=q;advanced.objectives[0]=QuestPhase::completed;if(!ep.observe_quest(advanced))return 14;
             auto finished=q;finished.id++;finished.phase=QuestPhase::failed;if(!ep.observe_quest(finished))return 15;
             if(!ep.observe_world_object(666,true,false))return 16;
@@ -77,7 +87,8 @@ int main(int argc,char** argv) {
                     mark(role+".seed");
                 }
                 if(agents[0].revision==39 && agents[0].position[0]==1038 && agents[1].life==AgentLife::dead &&
-                   agents[2].life==AgentLife::retired && quests[0].objectives[0]==QuestPhase::completed &&
+                   agents[2].life==AgentLife::retired && agents.back().id==a.id+79+8*max_campaign_agents &&
+                   agents.back().life==AgentLife::alive && agents.back().position[0]==800 && quests[0].objectives[0]==QuestPhase::completed &&
                    quests[1].phase==QuestPhase::failed && ep.world_object(666)->open) {
                     if(!seen(role+".updated")) mark(role+".updated");
                     if(returning && departed && ep.id()!=initial && !rejoined) {
