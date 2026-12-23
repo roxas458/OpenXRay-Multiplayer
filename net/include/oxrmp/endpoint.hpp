@@ -1,5 +1,6 @@
 #pragma once
 #include "oxrmp/protocol.hpp"
+#include "oxrmp/dropin_bootstrap.hpp"
 #include <memory>
 namespace oxrmp {
 // Single owner thread only. Experimental private LAN transport; no Internet exposure.
@@ -12,6 +13,13 @@ public:
     Endpoint& operator=(const Endpoint&)=delete;
     bool listen(std::uint16_t port, const Profile&, const char* address="127.0.0.1");
     bool connect(std::uint16_t port, const Profile&, const char* address="127.0.0.1");
+    // Explicit, loopback-only experiment. A probe is NOT an admitted player.
+    bool listen_dropin(std::uint16_t port,const Profile&,std::uint64_t unique_session,const char* ip="127.0.0.1");
+    bool connect_dropin(std::uint16_t port,const Profile& installed,const char* ip="127.0.0.1");
+    bool publish_dropin(const Profile& native_target,party_profile::Guid campaign,const bootstrap::BaselineId& exact_native_image);
+    void fence_dropin();
+    std::optional<bootstrap::Offer> dropin_offer() const;
+    bool dropin_snapshot_complete() const;
     std::vector<Message> poll();
     bool ready();
     bool set_identity(const PartyIdentity&);

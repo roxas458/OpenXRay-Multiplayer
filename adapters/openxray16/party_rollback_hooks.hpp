@@ -1,10 +1,16 @@
 #pragma once
 #include "host_save_baseline.hpp"
+#include "dropin_local_package.hpp"
 namespace oxrmp::party_rollback {
 // Distinguishes our main-thread deferred event from every ordinary/solo QuickLoad.
 constexpr std::uint64_t tag=UINT64_C(0x4f58524d00000000);
 // Local capture/staging interface. Only the metadata leaves this component.
 bool watch_host_baseline() noexcept;
+void host_save_started() noexcept;
+std::optional<dropin_lineage::Payload> local_lineage_for_write(bool may_enroll) noexcept;
+void local_lineage_loaded(const void* p,std::size_t n) noexcept;
+void local_lineage_new_game() noexcept;
+std::optional<dropin_local::Manifest> host_local_package() noexcept;
 std::optional<host_save_baseline::Metadata> host_baseline() noexcept;
 void saved_bytes(const char* local_slot,bool exclusive,const std::uint32_t* header,const void* compressed,std::size_t count,
     const std::optional<host_save_baseline::SourceFacts>& baseline) noexcept;

@@ -32,6 +32,7 @@
 #include "ground_loot_native.inc"
 #include "environment_native.hpp"
 #include "peer_label_native.hpp"
+#include "personal_native.hpp"
 namespace oxrmp::runtime {
 namespace {
 bool local_bound=false, faulted=false;
@@ -86,6 +87,7 @@ bool journal_hold(int key){const auto& h=journal_runtime::state().swallowed;retu
 bool journal_release(int key){auto& h=journal_runtime::state().swallowed;if(key<0||std::size_t(key)>=h.size()||!h[key])return false;h[key]=false;return true;}
 void journal_blur(){journal_runtime::state().swallowed.fill(false);}
 void shutdown() noexcept {
+    origin::invalidate();
     if(local_bound) diagnostic("OXRMP: level runtime shutdown");
     clear_components();
     checkpoints::disconnected();
@@ -242,6 +244,7 @@ void frame(CActor* actor,const char* level) {
         reserve_native::update();
         if(native::handoff_enabled()){ native::handoff_locale(dialogue_hud::russian()); handoff_item::update(); }
         oxrmp::inventory_native::update(*actor, level);
+        personal_native::diagnostic(actor,diagnostic);
         try { ground_native::update(pos); } catch(...) { ground_native::clear(); }
     } catch(...) {
         diagnostic("OXRMP: native frame stopped after C++ exception; reload level to retry");

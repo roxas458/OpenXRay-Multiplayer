@@ -13,7 +13,7 @@ def menu_edits(engine):
         return data
     main_changes=[
         ('#include "ui/UIDialogWnd.h"','#include "ui/UIDialogWnd.h"\n#include "coop_menu.hpp"'),
-        ('CMainMenu::~CMainMenu()\n{','CMainMenu::~CMainMenu()\n{\n    oxrmp::coop_menu::clear_dialog();'),
+        ('CMainMenu::~CMainMenu()\n{','CMainMenu::~CMainMenu()\n{\n    oxrmp::coop_menu::clear_dialog();\n    oxrmp::dropin_menu::file_check().drain();'),
         ('bool CMainMenu::ReloadUI()\n{','bool CMainMenu::ReloadUI()\n{\n    oxrmp::coop_menu::clear_dialog();'),
         ('        m_deactivated_frame = Device.dwFrame;','        oxrmp::coop_menu::clear_dialog();\n        m_deactivated_frame = Device.dwFrame;'),
         ('        m_startDialog->HideDialog();\n        xr_delete(m_startDialog);','        oxrmp::coop_menu::clear_dialog();\n        m_startDialog->HideDialog();\n        xr_delete(m_startDialog);')]

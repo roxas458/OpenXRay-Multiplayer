@@ -1,5 +1,7 @@
 #include "bridge.hpp"
 #include "ordinary_load.hpp"
+#include "dropin_authority_transport.hpp"
+#include <random>
 #include "ground_loot_transport.hpp"
 #include "checkpoint_transport.hpp"
 #include "rescue_transport.hpp"
@@ -57,6 +59,17 @@ party_profile::World active_world{};
 Profile profile{Game::custom,"","",wire_version};
 std::uint32_t sequence=0, action_sequence=0, interaction_sequence=0;
 std::uint64_t epoch=0;
+bool host_probe=false;
+struct PendingProbe {Profile target;party_profile::Guid campaign;bootstrap::BaselineId base;};
+std::optional<PendingProbe> pending_probe;
+Clock::time_point next_probe_capture{};
+std::uint64_t new_probe_session(){
+    // Per-listener incarnation, unrelated to user identity or campaign GUID.
+    static const std::uint64_t salt=[](){std::random_device rd;return (std::uint64_t(rd())<<32)^rd();}();
+    static std::uint64_t serial=0;
+    while(serial!=UINT64_MAX){const auto value=salt^(++serial);if(value)return value;}
+    return 0;
+}
 enum class LoadStage { idle,reading,verified };
 LoadStage host_load=LoadStage::idle;
 Motion previous_motion=Motion::idle;
@@ -77,7 +90,7 @@ void handoff_reset() noexcept;
 void handoff_retire(std::uint16_t) noexcept;
 void handoff_observe(const handoff_wire::Packet&);
 void clear_connection() noexcept {
-    host_load=LoadStage::idle;
+    host_load=LoadStage::idle;pending_probe.reset();next_probe_capture={};
     rescue_inbox.clear();
     reserve::local_store().disconnect();
     handoff_reset();
@@ -141,6 +154,15 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             if(!local_ipv4(address.c_str()) || encode({Kind::hello,0,profile}).empty()) {
                 log("OXRMP: invalid local connection configuration"); return;
             }
+            const auto* probe=menu_session::launch_value("OXRMP_LOCAL_DROPIN");
+            host_probe=hosting&&probe&&std::strcmp(probe,"1")==0;
+            if(host_probe){
+                const auto* dir=menu_session::launch_value("OXRMP_LOCAL_DROPIN_DIR");
+                if(!shared||address!="127.0.0.1"||!dir||!*dir){
+                    log("OXRMP: local drop-in preflight requires Shared Campaign, 127.0.0.1 and a configured local package directory");
+                    return; // never silently downgrade an explicitly selected probe listener
+                }
+            }
             enabled=true;
             char message[256];
             std::snprintf(message,sizeof message,"OXRMP: 0.15.0-dev mode=%s level=%s protocol=%u",mode,map.c_str(),unsigned(wire_version));
@@ -150,7 +172,8 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
         if(!endpoint) {
             if(!retry.due(now)) return;
             endpoint=std::make_unique<Endpoint>(); ++epoch;
-            const bool ok=hosting?endpoint->listen(port,profile,address.c_str()):endpoint->connect(port,profile,address.c_str());
+            const bool ok=host_probe?endpoint->listen_dropin(port,profile,new_probe_session(),address.c_str()):
+                hosting?endpoint->listen(port,profile,address.c_str()):endpoint->connect(port,profile,address.c_str());
             if(!ok || (hosting && !endpoint->ready())) {
                 log("OXRMP: transport initialization failed"); retry_later(log,now); return;
             }
@@ -161,6 +184,14 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             log(started);
         }
         const double t=time_now();
+        if(host_probe&&pending_probe&&now>=next_probe_capture){
+            next_probe_capture=now+std::chrono::milliseconds(300);
+            const auto& base=*pending_probe;
+            if(base.base.epoch!=epoch)pending_probe.reset();
+            else if(endpoint->publish_dropin(base.target,base.campaign,base.base)){
+                pending_probe.reset();log("OXRMP: verified local preflight offer published (no guest actor admission)");
+            }
+        }
         const auto messages=endpoint->poll();
         if(std::any_of(messages.begin(),messages.end(),[](const Message& m){return m.kind==Kind::reject;})) {
             if(!hosting && arrival_level && arrival_level==campaign_level_id(profile.adapter) && now<=arrival_until) {
@@ -398,6 +429,19 @@ JournalPtr journal(){return session_ready()?endpoint->journal():JournalPtr{};}
 std::vector<AgentState> agent_snapshots() { return session_ready()?endpoint->agent_snapshots():std::vector<AgentState>{}; }
 std::vector<AgentState> agent_presentations() { return session_ready()?endpoint->agent_presentations():std::vector<AgentState>{}; }
 std::vector<QuestState> quest_snapshots() { return session_ready()?endpoint->quest_snapshots():std::vector<QuestState>{}; }
+void fence_dropin_base() noexcept {
+    pending_probe.reset();next_probe_capture={};
+    try{if(host_probe&&endpoint)endpoint->fence_dropin();}catch(...){clear_connection();}
+}
+void stage_dropin_base(const Profile& target,party_profile::Guid campaign,const bootstrap::BaselineId& base) noexcept {
+    try{
+        fence_dropin_base();
+        if(!host_probe||!shared_campaign()||!is_host()||host_load!=LoadStage::idle||base.epoch!=epoch||
+            campaign==party_profile::Guid{}||target.adapter!=profile.adapter||!bootstrap::compatible_world(target,profile)||
+            !bootstrap::valid_base(target,base))return;
+        pending_probe=PendingProbe{target,campaign,base};
+    }catch(...){fence_dropin_base();}
+}
 bool ordinary_host_pending() noexcept {return host_load!=LoadStage::idle;}
 void ordinary_load_begin() noexcept {
     if(!shared_campaign())return;
@@ -405,7 +449,7 @@ void ordinary_load_begin() noexcept {
         // May outlive CLevel, native::stop(), a map or world change. Only menu selection clears it.
         menu_session::guest_load_quarantine=true;stop();return;
     }
-    host_load=LoadStage::reading;
+    fence_dropin_base();host_load=LoadStage::reading;
     try {talk_barrier(true,false);endpoint->flush_world_fence();}
     catch(...) {menu_session::guest_load_quarantine=true;stop();} // no authority after a failed pre-load fence
 }
@@ -415,7 +459,7 @@ void ordinary_load_verified() noexcept {
 void ordinary_load_actor(bool matching) noexcept {
     if(matching && host_load==LoadStage::verified)host_load=LoadStage::idle;
 }
-void stop() noexcept { menu_session::current_link=menu_session::guest_load_quarantine?menu_session::Link::local_load:menu_session::Link::waiting; clear_connection(); retry.reset(); configured=false; enabled=false; hosting=false; port=29860; map.clear(); address.clear(); }
+void stop() noexcept { menu_session::current_link=menu_session::guest_load_quarantine?menu_session::Link::local_load:menu_session::Link::waiting; clear_connection(); retry.reset(); configured=false; enabled=false; hosting=false; host_probe=false; port=29860; map.clear(); address.clear(); }
 }
 
 #include "dialogue_transport.inc"

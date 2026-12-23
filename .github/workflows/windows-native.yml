@@ -9,6 +9,12 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Verify isolated Windows playtest launcher (disposable fixtures, no retail data)
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -File ./tests/local_dropin_launcher.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./tests/local_dropin_launcher.ps1
       - name: Fetch engine and ENet
         run: |
           git submodule update --init engines/openxray16 third_party/enet

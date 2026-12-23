@@ -4,6 +4,7 @@ from patch_ground_loot import hooks as ground_loot_hooks
 from patch_transfer_preview import transfer_preview_edits
 from patch_environment import environment_edits
 from patch_host_identity import host_identity_edits
+from patch_registry_origin import registry_origin_edits
 from patch_coop_markers import coop_marker_edits
 from patch_dialogue import dialogue_edits
 from patch_player_collision import prepare as prepare_player_collision
@@ -35,7 +36,7 @@ def main():
     for required_hook in (b"begin_native_route(net_packet)",b"confirmed_route(net_packet)",b"checkpoints::travel_slot()",b"oxrmp_checkpoint(autoave_name,false)",b"handoff_receipts::replace({}, false)"):
         if combined.count(required_hook)!=1: raise SystemExit("Lost ALife hook: "+str(required_hook))
     checkpoint_files[shared]=combined
-    marker_files={}
+    marker_files=registry_origin_edits(ENGINE,checkpoint_files)
     for edits in (coop_marker_edits(ENGINE),host_identity_edits(ENGINE),environment_edits(ENGINE),transfer_files):
         if set(edits).intersection(marker_files):raise SystemExit("Unexpected map/UI source overlap")
         marker_files.update(edits)
@@ -164,6 +165,7 @@ target_link_libraries(xrGame PRIVATE oxrmp_net)
     required+=('journal_capture.hpp','journal_runtime.hpp','journal_view_native.hpp','journal_view.hpp','shared_quest_panel.hpp')
     required+=('checkpoint_file.hpp','checkpoint_hooks.hpp','checkpoint_options.hpp','checkpoint_runtime.inc','checkpoint_transport.hpp','checkpoint_transport.inc','handoff_save_chunks.hpp')
     required+=('peer_nickname.hpp','peer_aim.hpp','peer_label_native.hpp','peer_name_edit.hpp','peer_identity_native.hpp','peer_identity_transport.hpp','peer_identity_transport.inc')
+    required+=('personal_native.hpp','personal_native_body.inc')
     required+=('coop_menu.hpp','menu_entry.hpp','menu_text.hpp','menu_session.hpp','menu_session.inc')
     required+=('ground_loot_hooks.hpp','ground_save_gate.hpp','ground_loot_native.inc','ground_loot_render.hpp','ground_loot_tracking.hpp','ground_loot_spatial.hpp','ground_loot_transport.hpp')
     missing=[name for name in required if not (ROOT/'adapters/openxray16'/name).is_file()]

@@ -37,7 +37,10 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     change(c,'        void* source_data = stream.pointer();','''        void* source_data = stream.pointer();
         if (verify && !exclusive && oxrmp::party_rollback::watch_host_baseline())
             baselineFacts=oxrmp::host_save_baseline::inspect(source_data,source_count);''')
-    change(c,'        registry().save(stream);','        registry().save(stream);\n        oxrmp::handoff_runtime::save_chunk(stream);')
+    change(c,'        registry().save(stream);','''        registry().save(stream);
+        oxrmp::handoff_runtime::save_chunk(stream);
+        if (auto lineage=oxrmp::party_rollback::local_lineage_for_write(verify && !exclusive))
+            stream.w_chunk(oxrmp::dropin_lineage::tag,lineage->data(),lineage->size());''')
     change(c,'    IWriter* writer = FS.w_open(temp);','''    oxrmp::checkpoint_file::Header headerBytes{u32(-1),ALIFE_VERSION,source_count};
     bool published=false;
     if (exclusive)
@@ -83,7 +86,9 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     IReader* stream = party_image ? &party_reader : FS.r_open(file_name);''')
     change(c,'    FS.r_close(stream);\n    load(source_data', '    if (!party_image) FS.r_close(stream);\n    load(source_data')
     change(c,'    VERIFY(graph().actor());','    VERIFY(graph().actor());\n    oxrmp::party_rollback::loaded(save_name,party_image,party_recovery_match);')
-    change(c,'    registry().load(source);','    registry().load(source);\n    oxrmp::handoff_runtime::load_chunk(source);')
+    change(c,'    registry().load(source);','''    registry().load(source);
+    oxrmp::handoff_runtime::load_chunk(source);
+    oxrmp::party_rollback::local_lineage_loaded(source.begin(),source.length());''')
     change(c,'    unload();\n    reload(m_section);','''    const bool party_recovery_match=oxrmp::party_rollback::recovery_image(save_name,stream->begin(),stream->length(),bool(party_image));
     const auto receipt_content=oxrmp::handoff_runtime::audit_enabled() ?
         oxrmp::checkpoint_file::fingerprint(stream->begin(),stream->length()) : 0;
@@ -93,6 +98,7 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     change(c,'    save(game_name.c_str(), !!net_packet.r_u8());','''    const bool update=!!net_packet.r_u8();
     if (oxrmp::checkpoints::watch_save())
     {
+        oxrmp::party_rollback::host_save_started();
         if (oxrmp_write(game_name.c_str(),update,true,false)) oxrmp::checkpoints::host_saved();
     }
     else save(game_name.c_str(),update);''')

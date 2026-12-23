@@ -1,5 +1,5 @@
 if(OXRMP_TESTS)
-  foreach(name IN ITEMS party_rollback_file party_rollback_session host_save_baseline)
+  foreach(name IN ITEMS party_rollback_file party_rollback_session host_save_baseline dropin_local_package dropin_local_lineage)
     add_executable(oxrmp_${name}_test tests/${name}.cpp)
     target_include_directories(oxrmp_${name}_test PRIVATE adapters/openxray16)
     target_link_libraries(oxrmp_${name}_test PRIVATE oxrmp_core)

@@ -35,7 +35,7 @@ def transfer_preview_edits(engine, prior=None):
       ('    pIItem->m_pInventory = NULL;',
        '    pIItem->m_pInventory = NULL;\n    if(g_actor && &g_actor->inventory()==this) oxrmp::native::lost_reserve_item(pObj->ID());')])
     edit('src/xrGame/alife_update_manager.cpp',[
-      ('#include "alife_update_manager.h"','#include "alife_update_manager.h"\n#include "oxrmp/handoff_receipts.hpp"\n#include "oxrmp/party_reserve_store.hpp"'),
+      ('#include "alife_update_manager.h"','#include "alife_update_manager.h"\n#include "oxrmp/handoff_receipts.hpp"\n#include "oxrmp/party_reserve_store.hpp"\n#include "party_rollback_hooks.hpp"'),
       ('void CALifeUpdateManager::new_game(LPCSTR save_name)\n{',
-       'void CALifeUpdateManager::new_game(LPCSTR save_name)\n{\n    oxrmp::handoff_receipts::replace({}, false);\n    oxrmp::reserve::local_store().loaded({});')])
+       'void CALifeUpdateManager::new_game(LPCSTR save_name)\n{\n    oxrmp::handoff_receipts::replace({}, false);\n    oxrmp::reserve::local_store().loaded({});\n    oxrmp::party_rollback::local_lineage_new_game();')])
     return result

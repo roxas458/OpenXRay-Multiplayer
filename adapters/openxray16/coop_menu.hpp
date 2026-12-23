@@ -1,6 +1,8 @@
 #pragma once
 // Native CoP dialog; assets are looked up in the player's existing installation.
 #include "menu_session.hpp"
+#include "dropin_menu_probe.hpp"
+#include "dropin_menu_text.hpp"
 #include "checkpoint_options.hpp"
 #include "menu_text.hpp"
 #include "peer_name_edit.hpp"
@@ -20,7 +22,11 @@ class Dialog final: public CUIDialogWnd {
     bool ru_=russian(), error_=false, campaign_=false;
     CUIEditBox *ip_,*port_,*nick_;
     CUI3tButton *host_,*join_,*solo_,*back_,*shared_,*apply_,*mode_;
-    CUIStatic *status_,*latency_;
+    CUIStatic *status_,*latency_,*help_;
+    bool probe_controls_=false;
+    dropin_menu::Probe probe_;
+    dropin_menu::Flow<dropin_menu::Probe> check_{probe_};
+    dropin_menu::Result shown_=dropin_menu::Result::off;
     std::chrono::steady_clock::time_point next_stats_{};
     CUIStatic* label(float x,float y,float w,float h,const char* text,u32 color,bool title=false) {
         auto* s=xr_new<CUIStatic>("OXRMP label");
@@ -60,7 +66,42 @@ class Dialog final: public CUIDialogWnd {
         if(notify){release_edit();error_=true;status_->SetTextColor(0xffe9cf95);status_->SetText(menu_text::nick_saved(ru_));}
         return true;
     }
+    void stop_probe(){
+        check_.cancel();shown_=dropin_menu::Result::off;
+    }
+    void paint_probe(){
+        const auto r=check_.result();
+        if(r==shown_||r==dropin_menu::Result::idle)return;
+        shown_=r;
+        std::string info=dropin_menu::message(r,ru_);
+        if(r==dropin_menu::Result::verified_locked)info+=probe_.observed_level();
+        status_->SetTextColor(r==dropin_menu::Result::verified_locked?0xffb5dcc1:0xffe9cf95);
+        status_->SetText(info.c_str());
+    }
+    void start_probe(){
+        if(!probe_controls_ || check_.busy())return;
+        release_edit();error_=false;
+        const auto ip=ip_->GetText(), port=port_->GetText();
+        menu_session::Settings cfg;
+        auto code=menu_session::parse(Role::client,"127.0.0.1",port,cfg);
+        const auto parsed=code==menu_session::Input::ok?cfg.port:std::uint16_t(0);
+        const char* configured=std::getenv("OXRMP_MODE"); // role of this explicitly launched test copy
+        try{
+            check_.start({dropin_menu::opted_in(),!g_pGameLevel,campaign_,configured&&!std::strcmp(configured,"client"),
+                ip?ip:"",parsed},dropin_menu::time_ms());
+            shown_=dropin_menu::Result::off;paint_probe();
+        }catch(...){stop_probe();error_=true;status_->SetText(dropin_menu::message(dropin_menu::Result::bad_package,ru_));}
+    }
+    void tick_probe(){
+        if(!check_.busy())return;
+        try{
+            if(g_pGameLevel){stop_probe();error_=true;status_->SetText(dropin_menu::message(dropin_menu::Result::front_only,ru_));return;}
+            check_.tick(dropin_menu::time_ms());paint_probe();
+        }catch(...){stop_probe();error_=true;status_->SetText(dropin_menu::message(dropin_menu::Result::bad_package,ru_));}
+    }
     void submit(Role role) {
+        if(role==Role::client&&probe_controls_){start_probe();return;} // do not downgrade to ordinary Join in the opt-in lab
+        stop_probe();
         menu_session::Settings next;
         const auto validation=menu_session::parse(role,ip_->GetText(),port_->GetText(),next);
         if(validation!=menu_session::Input::ok) {
@@ -83,7 +124,7 @@ class Dialog final: public CUIDialogWnd {
         latency_->SetText(stats.c_str());
     }
     void refresh() {
-        if(error_) return;
+        if(error_||check_.result()!=dropin_menu::Result::idle) return;
         const auto cfg=menu_session::effective(); const char* s=nullptr;
         if(cfg.role==Role::solo) s=menu_text::off(ru_);
         else switch(menu_session::status()) {
@@ -117,15 +158,22 @@ public:
         label(226,377,560,20,menu_text::nick_hint(ru_),0xffbeb49e);
         label(226,405,575,24,menu_text::localhost(ru_),0xffe0d9c8);
         label(226,430,575,24,menu_text::lan(ru_),0xffe0d9c8);
-        label(226,455,575,24,menu_text::world(ru_),0xffe0d9c8);
+        help_=label(226,455,575,24,menu_text::world(ru_),0xffe0d9c8);
         status_=label(226,490,580,30,"",0xffe9cf95);
         host_=button(225,532,178,menu_text::host(ru_)); join_=button(420,532,178,menu_text::client(ru_));
         solo_=button(615,532,178,menu_text::solo(ru_)); back_=button(615,569,178,menu_text::back(ru_));
         latency_=label(226,570,370,23,"",0xffbeb49e);
-        label(226,609,580,20,menu_text::keys(ru_),0xffbeb49e);
+        label(226,609,580,20,dropin_menu::opted_in()?dropin_menu::probe_keys(ru_):menu_text::keys(ru_),0xffbeb49e);
+        if(dropin_menu::opted_in()){
+            latency_->Show(false);
+            probe_controls_=true;join_->SetText(dropin_menu::probe_label(ru_));
+            auto* unavailable=button(225,569,373,dropin_menu::load_label(ru_));
+            unavailable->SetStateTextColor(0xffa99e8a,S_Disabled);unavailable->Enable(false);
+            help_->SetText(dropin_menu::disabled_reason(ru_));
+        }
     }
     void Show(bool value) override {
-        if(!value) { release_edit(); restore_root(); }
+        if(!value) { stop_probe();release_edit(); restore_root(); }
         CUIDialogWnd::Show(value);
         if(value) {
             const auto cfg=menu_session::effective();
@@ -135,10 +183,10 @@ public:
             ip_->SetText(cfg.address); port_->SetText(port_text.c_str()); error_=false; refresh();
         }
     }
-    void Update() override { CUIDialogWnd::Update(); refresh();refresh_stats(); }
+    void Update() override { CUIDialogWnd::Update(); tick_probe();refresh();if(!probe_controls_)refresh_stats(); }
     void SendMessage(CUIWindow* from,s16 msg,void* data=nullptr) override {
         if(msg==BUTTON_CLICKED) {
-            if(from==mode_) { campaign_=!campaign_; mode_->SetText(menu_text::mode(ru_,campaign_));return; }
+            if(from==mode_) { stop_probe();campaign_=!campaign_; mode_->SetText(menu_text::mode(ru_,campaign_));return; }
             if(from==shared_) {
                 auto& enabled=checkpoint_options::shared(); enabled=!enabled;
                 shared_->SetText(enabled?menu_text::checkpoints_on(ru_):menu_text::checkpoints_off(ru_));
@@ -163,6 +211,7 @@ public:
             case SDL_SCANCODE_F1: submit(Role::host); return true;
             case SDL_SCANCODE_F2: submit(Role::client); return true;
             case SDL_SCANCODE_F3: submit(Role::solo); return true;
+            case SDL_SCANCODE_F4: if(probe_controls_){start_probe();return true;}break;
             }
         }
         return CUIDialogWnd::OnKeyboardAction(key,event);

@@ -1,0 +1,31 @@
+"""Checked read-only provenance hooks; never alter stock object data or simulation."""
+def registry_origin_edits(engine,checkpoints):
+    root=engine/'src/xrGame'
+    files={}
+    def change(path,old,new,shared=False):
+        f=root/path; dest=checkpoints if shared else files
+        data=dest[f] if f in dest else f.read_bytes()
+        nl=b'\r\n' if b'\r\n' in data else b'\n'
+        src=old.encode().replace(b'\n',nl)
+        if data.count(src)!=1:raise ValueError(path+' origin: '+old[:80])
+        dest[f]=data.replace(src,new.encode().replace(b'\n',nl),1)
+    c='alife_object_registry.cpp'
+    change(c,'#include "xrServerEntities/xrMessages.h"','#include "xrServerEntities/xrMessages.h"\n#include "registry_origin_native.inc"')
+    change(c,'CALifeObjectRegistry::~CALifeObjectRegistry()\n{','CALifeObjectRegistry::~CALifeObjectRegistry()\n{\n    oxrmp::origin::registry_gone(this);')
+    change(c,'    ALife::OBJECT_VECTOR::const_iterator I = object->children.begin();',
+      '    oxrmp::origin::detail::row(this,object,object_count,oxrmp::origin::detail::Phase::writer);\n    ALife::OBJECT_VECTOR::const_iterator I = object->children.begin();')
+    change(c,'    Msg("* Saving objects...");','    oxrmp::origin::detail::start(this,oxrmp::origin::detail::Phase::writer);\n    Msg("* Saving objects...");')
+    change(c,'    Msg("* %d objects are successfully saved", object_count);','    oxrmp::origin::detail::finish(this,object_count,oxrmp::origin::detail::Phase::writer);\n    Msg("* %d objects are successfully saved", object_count);')
+    change(c,'    m_objects.clear();','    oxrmp::origin::registry_gone(this);\n    oxrmp::origin::detail::start(this,oxrmp::origin::detail::Phase::import);\n    m_objects.clear();')
+    change(c,'        add(*I);','        add(*I);\n        oxrmp::origin::detail::row(this,*I,static_cast<u32>(I-objects+1),oxrmp::origin::detail::Phase::import);')
+    change(c,'    Msg("* %d objects are successfully loaded", count);','    oxrmp::origin::detail::finish(this,count,oxrmp::origin::detail::Phase::import);\n    Msg("* %d objects are successfully loaded", count);')
+    change('alife_object_registry_inline.h','#pragma once','#pragma once\n#include "registry_origin_lifecycle.hpp"')
+    change('alife_object_registry_inline.h','    m_objects.erase(I);','    oxrmp::origin::removed(this,id);\n    m_objects.erase(I);')
+    change('alife_switch_manager.cpp','#include "alife_switch_manager.h"','#include "alife_switch_manager.h"\n#include "registry_origin_lifecycle.hpp"')
+    change('alife_switch_manager.cpp','    object->m_bOnline = false;', '    oxrmp::origin::scene_gone(object->ID);\n    object->m_bOnline = false;')
+    s='alife_storage_manager.cpp'
+    change(s,'#include "party_rollback_hooks.hpp"','#include "party_rollback_hooks.hpp"\n#include "registry_origin_hooks.hpp"',True)
+    change(s,'    std::optional<oxrmp::host_save_baseline::SourceFacts> baselineFacts;', '    oxrmp::origin::WriterPass originPass(verify && !exclusive && oxrmp::party_rollback::watch_host_baseline());\n    std::optional<oxrmp::host_save_baseline::SourceFacts> baselineFacts;',True)
+    change(s,'    const bool party_recovery_match=', '    oxrmp::origin::load_input(stream->begin(),stream->length());\n    const bool party_recovery_match=',True)
+    change(s,'    VERIFY(graph().actor());','    VERIFY(graph().actor());\n    if(graph().actor()) oxrmp::origin::stock_load_completed();',True)
+    return files

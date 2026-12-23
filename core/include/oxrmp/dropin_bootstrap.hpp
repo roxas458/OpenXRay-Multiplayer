@@ -7,7 +7,8 @@
 #include <optional>
 #include <variant>
 
-// Portable admission coordinator, NOT the gameplay endpoint. One host instance
+// Portable admission coordinator; the live loopback preflight only READS the
+// snapshot and cannot admit a native actor. One host instance
 // per live transport session; peers must be taken from transport, not payloads.
 // There is no save stream, path, spawn, inventory or script action in this API.
 namespace oxrmp::bootstrap {
@@ -53,10 +54,11 @@ struct Offer {
     BaselineId base;
     std::uint16_t agents{},quests{};
     std::uint64_t checksum{};
+    party_profile::Guid campaign{}; // installed local campaign, not a peer slot or transport nonce
     std::size_t count()const {return std::size_t(1)+agents+quests;}
 };
 inline bool same(const Offer& a,const Offer& b){
-    return a.token==b.token && a.base==b.base && a.agents==b.agents && a.quests==b.quests && a.checksum==b.checksum &&
+    return a.token==b.token && a.base==b.base && a.campaign==b.campaign && a.agents==b.agents && a.quests==b.quests && a.checksum==b.checksum &&
         std::tie(a.target.game,a.target.protocol,a.target.adapter,a.target.manifest)==
         std::tie(b.target.game,b.target.protocol,b.target.adapter,b.target.manifest);
 }
@@ -106,16 +108,17 @@ class Host {
     struct Slot {Offer offer;std::uint64_t start{};std::size_t sent{};bool ready{};};
     std::uint64_t session_,serial_{},checksum_{};
     Profile target_{};
+    party_profile::Guid campaign_{};
     BaselineId last_{};
     std::optional<Snapshot> snapshot_;
     std::map<std::uint64_t,Slot> slots_;
 public:
     explicit Host(std::uint64_t session):session_(session){}
     void fence(){snapshot_.reset();slots_.clear();}
-    bool publish(const Profile& target,const BaselineId& base,const Snapshot& snap){
-        if(!session_||!valid_base(target,base)||!newer(base,last_)||!detail::valid(snap,base.level))return false;
+    bool publish(const Profile& target,const BaselineId& base,const Snapshot& snap,const party_profile::Guid& campaign){
+        if(!session_||campaign==party_profile::Guid{}||(campaign_!=party_profile::Guid{}&&campaign_!=campaign)||!valid_base(target,base)||!newer(base,last_)||!detail::valid(snap,base.level))return false;
         const auto sum=detail::checksum(snap);if(!sum)return false;
-        fence();target_=target;last_=base;snapshot_=snap;checksum_=sum;return true;
+        fence();campaign_=campaign;target_=target;last_=base;snapshot_=snap;checksum_=sum;return true;
     }
     void expire(std::uint64_t now){
         for(auto it=slots_.begin();it!=slots_.end();){
@@ -129,7 +132,7 @@ public:
         const auto old=slots_.find(peer);if(old!=slots_.end())return old->second.offer;
         if(slots_.size()>=max_guests||serial_==UINT64_MAX)return {};
         Offer o{{session_,last_.epoch,peer,++serial_},target_,last_,static_cast<std::uint16_t>(snapshot_->agents.size()),
-            static_cast<std::uint16_t>(snapshot_->quests.size()),checksum_};
+            static_cast<std::uint16_t>(snapshot_->quests.size()),checksum_,campaign_};
         slots_.emplace(peer,Slot{o,now,0,false});return o;
     }
     // Reliable ordered transport takes one typed piece at a time. If enqueue
@@ -155,8 +158,8 @@ class Guest {
     std::optional<Offer> plan_;
     Snapshot pending_;
     std::size_t received_{};
-    bool installed_{},ready_{};
-    void clear(){plan_.reset();pending_={};received_=0;installed_=ready_=false;}
+    bool installed_{},ready_{},complete_{};
+    void clear(){plan_.reset();pending_={};received_=0;installed_=ready_=complete_=false;}
 public:
     Guest(std::uint64_t transport_session,std::uint64_t assigned_peer):session_(transport_session),peer_(assigned_peer){}
     // Drop any private staging on destructive transition/disconnect. Keep the
@@ -165,7 +168,7 @@ public:
     bool begin(const Offer& o,const Profile& local){
         if(!session_||peer_<2||o.token.session!=session_||o.token.peer!=peer_||!o.token.serial||
            o.token.epoch!=o.base.epoch||!valid_base(o.target,o.base)||!compatible_world(o.target,local)||
-           o.agents>max_campaign_agents||o.quests>max_campaign_quests||!o.checksum)return false;
+           o.campaign==party_profile::Guid{}||o.agents>max_campaign_agents||o.quests>max_campaign_quests||!o.checksum)return false;
         if(plan_&&same(*plan_,o))return true;
         if(o.token.serial<=serial_||!newer(o.base,invalidated_)||(!(o.base==last_)&&!newer(o.base,last_)))return false;
         clear();plan_=o;last_=o.base;serial_=o.token.serial;return true;
@@ -183,8 +186,11 @@ public:
             auto q=std::get_if<QuestState>(&p.row);if(!q||!valid_quest(*q)||(!pending_.quests.empty()&&pending_.quests.back().id>=q->id))return false;
             pending_.quests.push_back(*q);
         }
-        ++received_;return true;
+        ++received_;
+        if(received_==plan_->count())complete_=detail::valid(pending_,plan_->base.level)&&detail::checksum(pending_)==plan_->checksum;
+        return true;
     }
+    bool complete()const{return complete_;} // integrity checked, NOT a native install
     // Only the trusted native adapter may supply the independently verified
     // local target context and install callback. A positive return means the
     // complete typed snapshot is staged/applied atomically. No receipt is
@@ -193,7 +199,7 @@ public:
         if(!plan_||received_!=plan_->count()||!(verified==plan_->base)||!compatible_world(plan_->target,loaded)||
            plan_->target.adapter!=loaded.adapter)return {};
         if(!installed_){
-            if(!detail::valid(pending_,verified.level)||detail::checksum(pending_)!=plan_->checksum||
+            if(!complete_||
                !apply(static_cast<const Snapshot&>(pending_)))return {};
             installed_=true;
         }

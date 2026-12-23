@@ -1,0 +1,63 @@
+#include "dropin_menu_probe.hpp"
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <random>
+#include <thread>
+using namespace oxrmp;
+namespace dm=dropin_menu;
+namespace fs=std::filesystem;
+#define CHECK(b) do{if(!(b)){std::cerr<<"menu live failure at "<<__LINE__<<": " #b "\n";return 1;}}while(false)
+int main(){
+    const fs::path home=fs::temp_directory_path()/("oxrmp-menu-"+std::to_string(dm::time_ms())+"-"+std::to_string(std::random_device{}()));
+    if(!fs::create_directory(home))return 1;
+    struct Remove{fs::path p;~Remove(){std::error_code e;fs::remove_all(p,e);}} cleanup{home};
+    const auto dir=home/"trusted",saves=home/"guest-saves";fs::create_directory(saves);
+    {std::ofstream f(saves/"sentinel.scop");f<<"untouched";}
+#ifdef _WIN32
+    CHECK(!_putenv_s("OXRMP_LOCAL_DROPIN","1")&&!_putenv_s("OXRMP_ADDRESS","localhost"));
+    CHECK(!dm::opted_in()); // Explicit loopback IP, not a local-looking host name.
+    CHECK(!_putenv_s("OXRMP_ADDRESS","127.0.0.1")&&!_wputenv_s(L"OXRMP_LOCAL_DROPIN_DIR",dir.c_str()));
+#else
+    CHECK(!setenv("OXRMP_LOCAL_DROPIN","1",1)&&!setenv("OXRMP_ADDRESS","localhost",1));
+    CHECK(!dm::opted_in());
+    CHECK(!setenv("OXRMP_ADDRESS","127.0.0.1",1)&&!setenv("OXRMP_LOCAL_DROPIN_DIR",dir.c_str(),1));
+#endif
+    CHECK(dm::opted_in());
+    const auto campaign=dropin_local::initialize(dir);CHECK(campaign&&dropin_local::claim(dir,*campaign));
+    const party_profile::World world{{11,12},{15,16}};
+    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,"lab"),wire_version};
+    const checkpoint_file::Header h{UINT32_MAX,7,90};const std::uint8_t fixture[]={2,3,4,5};
+    const auto image=party_disk::capture(h.data(),fixture,sizeof(fixture));CHECK(image);
+    const auto level=campaign_level_id(profile.adapter);
+    bootstrap::BaselineId base{71,level,image->receipt,image->bytes.size(),1};
+    auto m=dropin_local::describe(profile,world,*campaign,base);CHECK(m&&dropin_local::publish(dir,*m,image));
+    Endpoint host;std::uint16_t port=38370;while(port<38410&&!host.listen_dropin(port,profile,723))++port;
+    CHECK(port<38410&&host.ready());
+    EnvironmentState sky;sky.level=level;sky.revision=1;sky.cycle="mist";sky.frame_key={77,78};CHECK(host.observe_environment(sky));
+    AgentState agent;agent.id=4;agent.section=5;agent.health=1000;agent.level=level;
+    CHECK(host.observe_agent(agent)&&host.publish_agent_scan(true,{{4,AgentLife::alive}}));
+    JournalBook book;book.rows={{{4,1,0},0,QuestPhase::failed,false,"Old job","Lost"}};
+    CHECK(host.observe_journal(book)&&host.publish_dropin(profile,*campaign,base));
+    dm::Request req{true,true,true,true,"127.0.0.1",port};
+    dm::Probe probe;dm::Flow<dm::Probe> dialog(probe);
+    auto run=[&]{
+        dialog.start(req,dm::time_ms());
+        auto until=std::chrono::steady_clock::now()+std::chrono::seconds(4);
+        while(dialog.busy()&&std::chrono::steady_clock::now()<until){
+            host.poll();dialog.tick(dm::time_ms());std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }host.poll();return dialog.result();
+    };
+    CHECK(run()==dm::Result::verified_locked&&probe.observed_level()=="zaton");
+    CHECK(host.sync_members().empty()); // no gameplay receipt or player appeared
+    // A plausible file/metadata name is not proof: same-length corrupt bytes must fail.
+    const auto path=dir/(m->slot+".scop");
+    {std::fstream f(path,std::ios::in|std::ios::out|std::ios::binary);f.seekp(-1,std::ios::end);f.put('x');}
+    CHECK(run()==dm::Result::bad_package&&host.sync_members().empty());
+    // Changing only the on-disk advertisement can't switch the current host ticket.
+    ++base.generation;m=dropin_local::describe(profile,world,*campaign,base);
+    CHECK(m&&dropin_local::publish(dir,*m,image)&&run()==dm::Result::changed);
+    CHECK(std::distance(fs::directory_iterator(saves),fs::directory_iterator{})==1);
+    std::ifstream f(saves/"sentinel.scop");std::string value;f>>value;CHECK(value=="untouched");
+    std::cout<<"Main menu preflight/real loopback: correct offer, stale offer, altered bytes, no gameplay member/guest files\n";
+}

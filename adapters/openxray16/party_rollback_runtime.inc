@@ -1,5 +1,7 @@
 ﻿// Included exactly once from Level.cpp's native adapter; no game object escapes its frame.
 #include "party_rollback_hooks.hpp"
+#include "dropin_authority_transport.hpp"
+#include "registry_origin_hooks.hpp"
 #include "ordinary_load.hpp"
 #include "ground_save_gate.hpp"
 #include "alife_graph_registry.h"
@@ -27,12 +29,20 @@ struct Runtime {
     party_disk::Pinned incoming,held; // incoming is only a verified native write, held is the immutable receipt
     party_disk::Previous previous;
     host_save_baseline::Stage baseline;
+    std::optional<dropin_local::Manifest> package;
+    party_profile::Guid recorded_lineage{};
     std::string slot,writing;
 } r;
 struct Manual {
     bool verified=false;std::uint64_t epoch=0,announced=0;
     std::string slot;party_disk::Pinned held;
 } manual;
+// Native ALife lineage follows a verified stock load/new-game, not a TCP/ENet session.
+dropin_lineage::State loaded_lineage{};
+void fence_local(bool loading=false)noexcept{
+    r.package.reset();r.recorded_lineage={};
+    native::fence_dropin_base();if(loading)origin::native_load_fence();else origin::invalidate();
+}
 std::uint32_t baseline_sequence=0; // process-local monotonic generation; never reuse on a native reset
 std::uint32_t ticket_id=0;
 std::uint64_t now(){return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -63,7 +73,7 @@ bool uncertain_departure(){
 bool bind(){
     if(!native::shared_campaign()||!native::campaign_level()||!CallOfPripyatMode)return false;
     const auto epoch=native::connection_epoch(),level=native::campaign_level();
-    if(r.epoch!=epoch||r.level!=level){if(uncertain_departure())lock();r=Runtime{};r.epoch=epoch;r.level=level;}
+    if(r.epoch!=epoch||r.level!=level){if(uncertain_departure())lock();fence_local();r=Runtime{};r.epoch=epoch;r.level=level;}
     if(manual.held&&manual.verified&&manual.epoch!=epoch)manual={};
     if(manual.held&&!manual.verified&&manual.announced!=epoch&&g_pGameLevel&&g_pGameLevel->bReady){
         manual.announced=epoch;
@@ -161,7 +171,7 @@ void command(const RescueFrame& f){
         r.previous={};r.busy=false;
         notify("Common checkpoint confirmed by everyone.",u8"Общее сохранение подтверждено всеми игроками.");break;
     case V::countdown:
-        r.baseline.clear();
+        fence_local();r.baseline.clear();
         r.life.stop();r.busy=true;notify("A player died. Checking the party checkpoint in 3 seconds.",u8"Игрок погиб. Через 3 секунды проверим общее сохранение.");break;
     case V::prepare:
         if(!engine()||!file_ready(f))missing();else reply(V::ready,r.held->receipt);
@@ -187,6 +197,41 @@ void command(const RescueFrame& f){
     }
 }
 }
+void host_save_started() noexcept {
+    using namespace impl;
+    if(dropin_local::opt_in()&&native::is_host()){fence_local();r.baseline.clear();}
+}
+void local_lineage_new_game() noexcept {
+    impl::loaded_lineage={dropin_lineage::Kind::unmarked,{}};
+}
+void local_lineage_loaded(const void* bytes,std::size_t n) noexcept {
+    // No disk or network call while stock ALife restores objects. This is a label,
+    // NOT evidence that a guest has loaded/applied the correct world or gear.
+    impl::loaded_lineage=dropin_local::opt_in()?dropin_lineage::inspect(bytes,n):dropin_lineage::State{};
+}
+std::optional<dropin_lineage::Payload> local_lineage_for_write(bool may_enroll) noexcept{
+    using namespace impl;
+    try{
+        const auto dir=dropin_local::configured();
+        if(dir.empty()||!native::shared_campaign()||!native::is_host()||!dropin_local::io::separate_candidate(dir,directory()))return {};
+        const bool first=may_enroll&&bind()&&host_context().valid();
+        auto campaign=first?dropin_local::initialize(dir):dropin_local::marker(dir);
+        if(!campaign)return {};
+        if(loaded_lineage.kind==dropin_lineage::Kind::marked&&!dropin_local::seeded(dir))return {};
+        const auto id=dropin_lineage::bind(loaded_lineage,*campaign,first,[&]{return dropin_local::claim(dir,*campaign);});
+        if(!id)return {};
+        return dropin_lineage::encode(*id);
+    }catch(...){return {};}
+}
+std::optional<dropin_local::Manifest> host_local_package() noexcept{
+    using namespace impl;
+    try{
+        if(!r.package||!dropin_local::opt_in())return {};
+        const auto ctx=host_context();
+        if(!ctx.valid()||r.package->base.epoch!=ctx.epoch||r.package->base.level!=ctx.level||!(r.package->world==ctx.world))return {};
+        return r.package; // only the network-ready candidate; not an acknowledgment of guest state
+    }catch(...){return {};}
+}
 bool watch_host_baseline() noexcept {
     return native::shared_campaign()&&native::is_host();
 }
@@ -211,13 +256,52 @@ void saved_bytes(const char* local_slot,bool exclusive,const std::uint32_t* head
     }catch(...){r.incoming.reset();r.baseline.clear();return;}
     try{
         // Share the existing immutable allocation, never duplicate the save buffer.
-        if(!exclusive&&baseline&&r.incoming&&baseline_sequence!=UINT32_MAX)
-            r.baseline.remember(host_context(),++baseline_sequence,*baseline,r.incoming);
+        if(!exclusive&&baseline&&r.incoming&&baseline_sequence!=UINT32_MAX){
+            const auto context=host_context();
+            if(r.baseline.remember(context,++baseline_sequence,*baseline,r.incoming)){
+                r.recorded_lineage=baseline->lineage;
+                if(dropin_local::opt_in())origin::writer_verified(context.world,context.epoch,context.level,baseline_sequence,
+                    r.incoming->receipt,r.incoming->bytes.size(),baseline->objects);
+            }
+        }
     }catch(...){r.baseline.clear();}
+}
+namespace impl {
+void publish_local()noexcept{
+    try{
+        const auto dir=dropin_local::configured();
+        if(dir.empty()||r.recorded_lineage==party_profile::Guid{}||loaded_lineage.kind!=dropin_lineage::Kind::marked||
+            loaded_lineage.id!=r.recorded_lineage||!dropin_local::io::separate(dir,directory()))return;
+        const auto ctx=host_context();if(!ctx.valid())return;
+        const Profile target{Game::call_of_pripyat,std::string("openxray16:")+g_pGameLevel->name().c_str(),native::campaign_manifest(),wire_version};
+        r.baseline.publish_local(ctx,[&](const host_save_baseline::Metadata& meta,const party_disk::Pinned& image){
+            const bootstrap::BaselineId b{meta.epoch,meta.level,meta.receipt,meta.byte_count,meta.generation};
+            auto m=dropin_local::describe(target,ctx.world,r.recorded_lineage,b);
+            if(!m)return false;
+            dropin_local::ExportError why{};
+            if(!dropin_local::publish(dir,*m,image,&why)){
+                if(why==dropin_local::ExportError::quota)notify("Host export limit or free-space reserve reached. No new join snapshot.",
+                    u8"Лимит снимков или свободного места исчерпан. Новый снимок не опубликован.");
+                else Msg("! OXRMP: same-PC host package not published (reason %u); guest join fenced",static_cast<unsigned>(why));
+                return false;
+            }
+            r.package=*m;
+            origin::capture_verified(target,ctx.world,r.recorded_lineage,b);
+            native::stage_dropin_base(target,r.recorded_lineage,b);
+            Msg("OXRMP: same-PC host package verified (generation %u); guest gameplay NOT authorized",meta.generation);
+            return true;
+        });
+    }catch(...){fence_local();}
+}
 }
 void host_save_completed(){
     using namespace impl;
     if(!bind()||!native::is_host()||!r.incoming||manual.held||r.busy||!safe_save())return;
+    if(dropin_local::opt_in()&&r.recorded_lineage==party_profile::Guid{}){
+        notify("No local join snapshot: check the private campaign folder and load its marked host save, or start with a new empty folder.",
+               u8"Снимок входа не опубликован: проверьте папку кампании и загрузите её помеченное сохранение либо выберите новую пустую папку.");
+    }
+    impl::publish_local(); // before rescue seal moves r.incoming; works while hosting alone
     if(!r.issuer){std::random_device d;r.issuer=(std::uint64_t(d())<<32)^std::uint64_t(d());if(!r.issuer)r.issuer=1;}
     if(r.generation==UINT32_MAX||!r.host.seal(r.issuer,r.level,++r.generation,native::sync_members(),now())){
         r.incoming.reset();return;}
@@ -240,7 +324,7 @@ party_disk::Pinned loading(const char* slot) noexcept {
 bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged) noexcept{
     using namespace impl;
     // This callback runs before unloading ALife even for ordinary same-map QuickLoad.
-    r.baseline.clear();
+    fence_local(true);r.baseline.clear();loaded_lineage={}; // no inherited authorization during a native restore
     if(!tagged)native::ordinary_load_begin(); // also covers direct native loads not using QuickLoad
     return slot&&bytes&&manual.held&&manual.slot==slot&&manual.held->bytes.size()==n&&
         std::memcmp(bytes,manual.held->bytes.data(),n)==0;
@@ -256,7 +340,7 @@ void loaded(const char* slot,const party_disk::Pinned& bytes,bool matched) noexc
     if(r.authorized&&r.held==bytes&&slot&&r.slot==slot)r.observed_load=true;
 }
 void event_ended() noexcept{using namespace impl;r.authorized=false;r.event_returned=true;}
-void reset() noexcept{using namespace impl;try{if(uncertain_departure())lock();r=Runtime{};}catch(...){r.ticket=0;r.authorized=false;}}
+void reset() noexcept{using namespace impl;fence_local();try{if(uncertain_departure())lock();r=Runtime{};}catch(...){r.ticket=0;r.authorized=false;}}
 bool recovery_required() noexcept {
     using namespace impl;
     return menu_session::wants_campaign() && (bool(manual.held) || (!session()&&uncertain_departure()));
@@ -282,7 +366,7 @@ bool begin_travel(){
     using namespace impl;
     if(!native::shared_campaign())return true;
     if(!native::is_host()||blocks_travel()||!disarm_travel(r.host,r.guest,now()))return false;
-    r.baseline.clear(); // the confirmed native route no longer names this snapshot
+    fence_local();r.baseline.clear(); // the confirmed native route no longer names this snapshot
     r.life.stop();
     // Send invalidation on the reliable channel before the local route request.
     for(const auto& row:r.host.take())if(row.first!=1)native::rescue_send(row.first,row.second);

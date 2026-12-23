@@ -2,6 +2,8 @@
 #include "campaign_capture.hpp"
 #include "shared_quest_panel.hpp"
 #include "host_field.hpp"
+#include "registry_origin_hooks.hpp"
+#include "registry_origin_lifecycle.hpp"
 #include "dialogue_transport.hpp"
 #include "bridge.hpp"
 #include "GameTask.h"
@@ -27,6 +29,7 @@ struct State {
     bool initialized=false,enabled=false,panel_enabled=false,local_scan_complete=false;
     Clock::time_point next{},next_tasks{},next_view{},start{};
     std::vector<host_identity::Local> local_stories;
+    std::size_t baseline_matches=0;
     bool marker_enabled=true,russian=false;
     campaign_view::AgentSlots agents;
     campaign_view::Labels sections,tasks;
@@ -44,6 +47,7 @@ inline void clear() {
 // May run between observations. Never hold a game pointer or publish a packet
 // from net_Destroy; flag the slot before the engine can recycle its numeric ID.
 inline void destroyed(std::uint16_t local) noexcept {
+    origin::scene_gone(local);
     host_field::forget(local);
     auto& locals=state().local_stories;locals.erase(std::remove_if(locals.begin(),locals.end(),[local](const auto& l){return l.local==local;}),locals.end());
     auto& slots=state().agents.slots;
@@ -57,6 +61,8 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
     }
     auto& objects=g_pGameLevel->Objects;
     s.local_stories.clear();
+    const auto origin_scope=origin::current_scope();
+    std::size_t origin_matches=0;
     const u32 count=objects.o_count();
     s.local_scan_complete=false;
     const bool shared=native::shared_campaign();
@@ -76,6 +82,7 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
         auto* living=obj->cast_entity_alive(); if(!living){complete=false;continue;}
         a.level=s.level; a.section=s.sections.learn(obj->cNameSect().c_str()); a.story=obj->story_id();
         if(!a.section){complete=false;continue;}
+        if(origin_scope && a.story==UINT32_MAX && origin::inspect(*origin_scope,*obj))++origin_matches;
         if(!host) {
             if(a.story!=UINT32_MAX) s.local_stories.push_back({local,campaign_view::story_key(a),living->g_Alive()?AgentLife::alive:AgentLife::dead});
             continue; // An independent A-Life is never overwritten by a name or coordinate.
@@ -92,6 +99,10 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
     }
     if(host) for(auto it=s.agents.slots.begin();it!=s.agents.slots.end();) {
         const auto local=it++->first; if(!present.count(local)) s.agents.remove(local,submit);
+    }
+    if(s.baseline_matches!=origin_matches){
+        s.baseline_matches=origin_matches;
+        Msg("OXRMP: same-image provenance preflight: %u non-story agents, no AI/transform/health write",unsigned(origin_matches));
     }
     s.local_scan_complete=complete;
     if(host&&shared)native::publish_agent_scan(complete,std::move(roster));

@@ -19,9 +19,9 @@ foreach ($name in @('LICENSE_SCOPE.md','THIRD_PARTY_NOTICES.md')) {
     Copy-Item (Join-Path $root $name) $stage
 }
 Copy-Item (Join-Path $root 'docs/campaign-0.9.md') (Join-Path $stage 'campaign-0.9.md')
-foreach ($guide in @('authoritative-world-0.15-ru.md','online-agent-catalogue.md','personal-guest-state.md','dropin-bootstrap.md','quest-baseline-ru.md','host-native-baseline.md','coop-0.14-ru.md','ground-loot-playtest-ru.md','shared-dialogue-pages-ru.md','shared-shelter-objective.md','alife-incarnations.md','shared-campaign-0.13.md','shared-quest-actions.md','party-reserve-0.13.md','party-rollback-0.13.md','coop-0.13-ru.md','cooperative-menu.md','coop-0.11.md','coop-0.12.md','party-nicknames.md','dialogue-feed-0.12.md','host-weather-0.12.md','transport-v15.md','shared-journal-0.11.md','checkpoints-travel.md','handoff-0.11.md','motion-v14.md','coop-0.10.md','native-shared-dialogue-0.10.md','coop-map-handoff.md')) { Copy-Item (Join-Path $root "docs/$guide") (Join-Path $stage $guide) }
+foreach ($guide in @('local-dropin-playtest-ru.md','dropin-menu-ru.md','authoritative-world-0.15-ru.md','online-agent-catalogue.md','personal-guest-state.md','dropin-bootstrap.md','quest-baseline-ru.md','host-native-baseline.md','coop-0.14-ru.md','ground-loot-playtest-ru.md','shared-dialogue-pages-ru.md','shared-shelter-objective.md','alife-incarnations.md','shared-campaign-0.13.md','shared-quest-actions.md','party-reserve-0.13.md','party-rollback-0.13.md','coop-0.13-ru.md','cooperative-menu.md','coop-0.11.md','coop-0.12.md','party-nicknames.md','dialogue-feed-0.12.md','host-weather-0.12.md','transport-v15.md','shared-journal-0.11.md','checkpoints-travel.md','handoff-0.11.md','motion-v14.md','coop-0.10.md','native-shared-dialogue-0.10.md','coop-map-handoff.md')) { Copy-Item (Join-Path $root "docs/$guide") (Join-Path $stage $guide) }
 Copy-Item (Join-Path $root 'docs/overlay-playtest.md') (Join-Path $stage 'README.md')
-foreach ($name in @('start-playtest.ps1','collect-playtest.ps1')) {
+foreach ($name in @('start-playtest.ps1','collect-playtest.ps1','start-local-dropin.ps1','local-dropin-fsgame.ltx')) {
     Copy-Item (Join-Path $root "tools/$name") $stage
 }
 $source=(& git -C $root rev-parse HEAD).Trim()

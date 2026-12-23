@@ -1,0 +1,89 @@
+#pragma once
+#include "dropin_menu_flow.hpp"
+#include "dropin_local_package.hpp"
+#include "oxrmp/endpoint.hpp"
+#include "oxrmp/personal_apply.hpp"
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <future>
+#include <memory>
+#include <string>
+
+namespace oxrmp::dropin_menu {
+using Mono=std::chrono::steady_clock;
+inline std::uint64_t time_ms(){return static_cast<std::uint64_t>(
+    std::chrono::duration_cast<std::chrono::milliseconds>(Mono::now().time_since_epoch()).count());}
+inline bool opted_in(){return dropin_local::opt_in();}
+inline bool exact(const dropin_local::Manifest& m,const bootstrap::Offer& o){
+    return bootstrap::compatible_world(m.target,o.target)&&m.target.adapter==o.target.adapter&&m.campaign==o.campaign&&m.base==o.base;
+}
+// At most one bounded read-only disk job. No game/UI objects or sockets on its thread.
+// Closing a dialog cannot block on a large local read, and a stale job cannot finish a
+// new attempt. The process-static future joins on DLL exit, not after every cancel.
+class FileCheck {
+    std::future<bool> work_;
+    std::uint64_t id_=0;
+public:
+    void drain() noexcept {try{if(work_.valid())(void)work_.get();}catch(...){} }
+    bool available() {
+        if(!work_.valid())return true;
+        if(work_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+        (void)work_.get();return true;
+    }
+    std::uint64_t start(std::filesystem::path root,dropin_local::Manifest m,bootstrap::Offer offer){
+        if(!available()||id_==UINT64_MAX)return 0;
+        work_=std::async(std::launch::async,[root=std::move(root),m=std::move(m),offer=std::move(offer)]()noexcept{
+            try{
+                auto rec=dropin_local::read(root,offer.target,offer.base);
+                if(!rec||!exact(*rec,offer)||!dropin_local::same(m,*rec)||!dropin_local::verify_export(root,*rec))return false;
+                const auto current=dropin_local::discover(root);
+                return current&&dropin_local::same(*current,*rec);
+            }catch(...){return false;}
+        });return ++id_;
+    }
+    std::optional<bool> result(std::uint64_t id){
+        if(!id||id!=id_||!work_.valid())return false;
+        if(work_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return {};
+        return work_.get();
+    }
+};
+inline FileCheck& file_check(){static FileCheck job;return job;}
+class Probe {
+    std::filesystem::path dir_;
+    std::optional<dropin_local::Manifest> candidate_;
+    std::unique_ptr<Endpoint> socket_;
+    std::uint64_t job_=0;
+    std::string observed_level_;
+public:
+    using Ticket=bootstrap::Offer;
+    const std::string& observed_level()const noexcept{return observed_level_;}
+    Result begin(std::uint16_t port){
+        stop();observed_level_.clear();dir_=dropin_local::configured();
+        if(!dir_.is_absolute())return Result::no_candidate;
+        candidate_=dropin_local::discover(dir_);
+        if(!candidate_)return Result::no_candidate;
+        socket_=std::make_unique<Endpoint>();
+        // The metadata selects which world to ask about. It does NOT prove membership,
+        // authorize a level load, or provide an address/name for a stock console command.
+        return socket_->connect_dropin(port,candidate_->target,"127.0.0.1")?Result::connecting:Result::offline;
+    }
+    void stop(){socket_.reset();candidate_.reset();dir_.clear();job_=0;}
+    bool poll(){
+        if(!socket_)return false;
+        for(const auto& m:socket_->poll())if(m.kind==Kind::reject)return false;
+        return socket_->active();
+    }
+    std::optional<Ticket> current()const{return socket_?socket_->dropin_offer():std::nullopt;}
+    bool same(const Ticket& a,const Ticket& b)const{return bootstrap::same(a,b);}
+    bool match(const Ticket& t){
+        if(!candidate_||!exact(*candidate_,t))return false;
+        observed_level_=t.target.adapter.substr(11);return true; // validated ASCII map label
+    }
+    bool complete()const{return socket_&&socket_->dropin_snapshot_complete();}
+    bool verify(const Ticket& t){if(!candidate_)return false;job_=file_check().start(dir_,*candidate_,t);return job_!=0;}
+    std::optional<bool> verified(){return file_check().result(job_);}
+};
+static_assert(!personal_apply::native_isolation_available(),
+    "Audit native isolation, world application and host acknowledgement before adding any stock Load action here");
+}

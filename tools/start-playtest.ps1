@@ -28,10 +28,13 @@ $ip=$null
 if (![Net.IPAddress]::TryParse($Address,[ref]$ip) -or $ip.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or $ip.ToString() -ne $Address) { throw 'Use a canonical private IPv4 address.' }
 $oct=$ip.GetAddressBytes()
 if (!($oct[0] -eq 127 -or $oct[0] -eq 10 -or ($oct[0] -eq 192 -and $oct[1] -eq 168) -or ($oct[0] -eq 172 -and $oct[1] -ge 16 -and $oct[1] -le 31))) { throw 'Private or loopback IPv4 only.' }
-$keys=@('OXRMP_MODE','OXRMP_GAME','OXRMP_ADDRESS','OXRMP_MANIFEST','OXRMP_MODEL_CATALOG','OXRMP_NATIVE_OBJECTS','OXRMP_NATIVE_MOVEMENT','OXRMP_NATIVE_SPATIAL','OXRMP_WORLD_CATALOG','OXRMP_WORLD_DISCOVERY','OXRMP_NATIVE_INVENTORY','OXRMP_SPAWN_TEST_SECTION','OXRMP_APPLY_WORLD','OXRMP_DIAGNOSTIC_LOG','OXRMP_PORT','OXRMP_CAMPAIGN_SYNC','OXRMP_SHARED_CAMPAIGN')
+$keys=@('OXRMP_MODE','OXRMP_GAME','OXRMP_ADDRESS','OXRMP_MANIFEST','OXRMP_MODEL_CATALOG','OXRMP_NATIVE_OBJECTS','OXRMP_NATIVE_MOVEMENT','OXRMP_NATIVE_SPATIAL','OXRMP_WORLD_CATALOG','OXRMP_WORLD_DISCOVERY','OXRMP_NATIVE_INVENTORY','OXRMP_SPAWN_TEST_SECTION','OXRMP_APPLY_WORLD','OXRMP_DIAGNOSTIC_LOG','OXRMP_PORT','OXRMP_CAMPAIGN_SYNC','OXRMP_SHARED_CAMPAIGN','OXRMP_LOCAL_DROPIN','OXRMP_LOCAL_DROPIN_DIR')
 $old=@{}
 foreach ($key in $keys) { $old[$key]=[Environment]::GetEnvironmentVariable($key,'Process') }
 try {
+    # Local package exchange requires a pair of disposable profiles from the dedicated launcher.
+    [Environment]::SetEnvironmentVariable('OXRMP_LOCAL_DROPIN',$null,'Process')
+    [Environment]::SetEnvironmentVariable('OXRMP_LOCAL_DROPIN_DIR',$null,'Process')
     $env:OXRMP_MODE=$Mode
     $env:OXRMP_GAME='cop'
     $env:OXRMP_ADDRESS=$Address

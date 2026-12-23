@@ -1,5 +1,7 @@
 #include "oxrmp/endpoint.hpp"
 #include "oxrmp/world_runtime.hpp"
+#include "oxrmp/dropin_bootstrap_wire.hpp"
+#include <cstring>
 #include "oxrmp/party_profile.hpp"
 #include <enet/enet.h>
 #include "oxrmp/motion_stream.hpp"
@@ -289,9 +291,11 @@ struct Endpoint::Impl {
     }
     #include "ground_impl.inc"
     #include "agent_roster_impl.inc"
+    #include "dropin_impl.inc"
     #include "handoff_impl.inc"
 };
 #include "ground_endpoint.inc"
+#include "dropin_endpoint.inc"
 #include "agent_roster_endpoint.inc"
 #include "handoff_endpoint.inc"
 #include "rescue_endpoint.inc"
@@ -300,7 +304,7 @@ bool Endpoint::freeze_travel(const std::vector<std::uint64_t>& expected) {
        p_->travel_frozen || p_->members.size()!=expected.size()) return false;
     auto ids=expected;std::sort(ids.begin(),ids.end());
     if(ids!=sync_members()) return false;
-    p_->travel_frozen=true;return true;
+    p_->travel_frozen=true;p_->invalidate_probe();return true;
 }
 void Endpoint::thaw_travel() {p_->travel_frozen=false;}
 std::vector<std::uint64_t> Endpoint::sync_members() const {
@@ -323,6 +327,7 @@ void Endpoint::close() {
     if(p_->host) {
         if(p_->remote) enet_peer_disconnect_now(p_->remote,0);
         for(auto& e:p_->members) enet_peer_disconnect_now(e.first,0);
+        for(auto& e:p_->probes) enet_peer_disconnect_now(e.first,0);
         enet_host_destroy(p_->host);
     }
     if(p_->acquired) release();
@@ -421,7 +426,7 @@ bool Endpoint::active() const { return p_->host!=nullptr; }
 bool Endpoint::is_ready() const { return active() && p_->self && p_->sent_ready; }
 std::uint64_t Endpoint::id() const { return p_->self; }
 bool Endpoint::ready() {
-    if(!active() || !p_->self || p_->sent_ready) return false;
+    if(!active() || !p_->self || p_->sent_ready || (p_->dropin&&!p_->server)) return false;
     if(p_->server) { p_->ground_generation=p_->ground_blocked?2u:1u;p_->sent_ready=true; p_->roster.emplace(id(),PartyIdentity{});p_->broadcast({Kind::ready,p_->self}); return true; }
     p_->sent_ready=send(p_->remote,{Kind::ready,p_->self});
     return p_->sent_ready;
@@ -578,6 +583,7 @@ void Endpoint::dialogue_barrier(bool blocked,bool passive_seal) {
     const bool reset_ground=blocked && !passive_seal;
     if(p_->ground_blocked!=reset_ground){
         p_->ground_blocked=reset_ground;
+        if(reset_ground)p_->invalidate_probe();
         if(p_->server || reset_ground)p_->invalidate_journal();
         if(p_->server && p_->sent_ready){
             // Odd generations are open, even are sealed. Exhaustion stays sealed.
@@ -703,6 +709,7 @@ std::vector<Message> Endpoint::poll() {
         const auto rc=enet_host_service(p_->host,&e,0);
         if(rc<0) { close(); return out; }
         if(rc==0) break;
+        if(p_->dropin){if(!p_->service_probe(e)){close();return {};}continue;}
         if(e.type==ENET_EVENT_TYPE_CONNECT) {
             if(p_->server && p_->travel_frozen){enet_peer_disconnect_now(e.peer,0);continue;}
             if(p_->server) p_->members.emplace(e.peer,Impl::Member{});
@@ -1010,6 +1017,15 @@ std::vector<Message> Endpoint::poll() {
                 if(member.sequence && now-member.last<=std::chrono::seconds(2)) p_->transfer(member.id,member.pose,t);
             } else { reject(e.peer); }
         }
+    }
+    if(p_->dropin){
+        auto now=Clock::now();
+        if(p_->server)p_->flush_probes(now);
+        else if(now-p_->started>=std::chrono::milliseconds(bootstrap::pending_ms) ||
+                (p_->remote_offer&&now-p_->last_probe_frame>std::chrono::milliseconds(2500))){
+            close();return {};
+        }
+        enet_host_flush(p_->host);return {};
     }
     if(p_->server) {
         const auto now=Clock::now();

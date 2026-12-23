@@ -1,0 +1,36 @@
+#pragma once
+#include "dropin_menu_flow.hpp"
+#include "menu_text.hpp"
+namespace oxrmp::dropin_menu {
+inline const char* probe_label(bool ru){static constexpr auto r=menu_text::russian(u"Проверить хост [F2]");return ru?r.data():"Check host [F2]";}
+inline const char* probe_keys(bool ru){static constexpr auto r=menu_text::russian(u"F2 / F4: проверить хост   |   Esc: назад");return ru?r.data():"F2 / F4: check host   |   Esc: back";}
+inline const char* load_label(bool ru){static constexpr auto r=menu_text::russian(u"Загрузить мир");return ru?r.data():"Load host world";}
+inline const char* disabled_reason(bool ru){
+    static constexpr auto r=menu_text::russian(u"Загрузка мира закрыта: рюкзак гостя пока нельзя отделить от рюкзака хоста.");
+    return ru?r.data():"World load is disabled: a guest cannot yet keep a separate inventory.";
+}
+inline const char* message(Result result,bool ru){
+#define OXRMP_MENU_LINE(code,russian_text,english) case Result::code:{static constexpr auto r=menu_text::russian(u##russian_text);return ru?r.data():english;}
+    switch(result){
+    OXRMP_MENU_LINE(idle,"Проверка хоста не подключает игрока.","Checking the host does not join the game.")
+    OXRMP_MENU_LINE(off,"Локальная проверка не включена.","Local preflight is not enabled.")
+    OXRMP_MENU_LINE(front_only,"Открой главное меню до загрузки уровня.","Open the main menu before loading a level.")
+    OXRMP_MENU_LINE(shared_only,"Выбери режим общей кампании.","Select Shared Campaign mode first.")
+    OXRMP_MENU_LINE(guest_only,"Запусти проверку в клиентской копии игры.","Use the client instance to check the host.")
+    OXRMP_MENU_LINE(loopback_only,"Для проверки на одном ПК нужен адрес 127.0.0.1.","Same-PC preflight requires 127.0.0.1.")
+    OXRMP_MENU_LINE(bad_port,"Укажи корректный порт хоста.","Enter the host's valid UDP port.")
+    OXRMP_MENU_LINE(no_candidate,"Нет описания сохранения. Хосту нужно сохранить игру.","No local export found. Save the game on the host first.")
+    OXRMP_MENU_LINE(connecting,"Ожидание предложения от хоста...","Waiting for a live offer from the host...")
+    OXRMP_MENU_LINE(receiving,"Принимаем снимок уровня от хоста...","Receiving the host's level snapshot...")
+    OXRMP_MENU_LINE(checking_file,"Сверяем экспорт хоста. Файлы клиента не меняются.","Checking the host export. Client files are unchanged.")
+    OXRMP_MENU_LINE(offline,"Хост недоступен. Проверь порт и версию сборки.","Host unavailable. Check port and build.")
+    OXRMP_MENU_LINE(changed,"Хост сменил снимок. Повтори проверку.","Host offer changed. Check again.")
+    OXRMP_MENU_LINE(file_busy,"Предыдущая проверка ещё читает файл. Повтори позже.","Previous file check is finishing. Try again.")
+    OXRMP_MENU_LINE(bad_package,"Файл не совпадает с текущим снимком хоста.","Local export does not match the live host offer.")
+    OXRMP_MENU_LINE(timeout,"Хост не подтвердил снимок вовремя. Повтори проверку.","Host snapshot timed out. Check again.")
+    OXRMP_MENU_LINE(verified_locked,"Последняя проверка: снимок и файл совпали. Карта: ","Last check: snapshot and file matched. Map: ")
+    }
+#undef OXRMP_MENU_LINE
+    return "";
+}
+}

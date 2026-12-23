@@ -1,0 +1,47 @@
+bool Endpoint::listen_dropin(std::uint16_t port,const Profile& p,std::uint64_t session,const char* ip){
+    if(!ip||std::strcmp(ip,"127.0.0.1")||!session||!bootstrap::campaign_profile(p)||!listen(port,p,ip))return false;
+    p_->dropin=true;p_->probe_host.emplace(session);return true;
+}
+bool Endpoint::connect_dropin(std::uint16_t port,const Profile& p,const char* ip){
+    if(!ip||std::strcmp(ip,"127.0.0.1")||!bootstrap::campaign_profile(p)||!connect(port,p,ip))return false;
+    p_->dropin=true;return true;
+}
+void Endpoint::fence_dropin(){p_->invalidate_probe();}
+std::optional<bootstrap::Offer> Endpoint::dropin_offer()const{
+    if(!active()||!p_->dropin||p_->server||!p_->remote_offer||
+       Clock::now()-p_->last_probe_frame>std::chrono::milliseconds(2500))return {};
+    return p_->remote_offer;
+}
+bool Endpoint::dropin_snapshot_complete()const{
+    return dropin_offer()&&p_->probe_guest&&p_->probe_guest->complete();
+}
+bool Endpoint::publish_dropin(const Profile& target,party_profile::Guid campaign,const bootstrap::BaselineId& base){
+    if(!p_->probe_host||!is_ready()||p_->travel_frozen||!ground_generation()||
+       !bootstrap::compatible_world(target,p_->profile)||target.adapter!=p_->profile.adapter||
+       !bootstrap::valid_base(target,base)||!agent_scan_verified())return false;
+    const auto sky=environment();const auto journal=campaign_quest_baseline(target,ground_generation());
+    if(!sky||!journal)return false;
+    bootstrap::Snapshot snap;snap.sky=*sky;
+    // The verified roster is a COMPLETE online census, not the previously
+    // observed/retired actors which also exist in the backing dictionary.
+    for(const auto& row:p_->agent_roster_host.rows)snap.agents.push_back(p_->campaign.agents().at(row.first));
+    // Compact Free Play quest telemetry is intentionally turned OFF in Shared
+    // Campaign. Project the complete current host journal, not that empty list.
+    std::map<JournalKey,QuestState> tasks;
+    for(const auto& row:journal->rows){
+        if(!row.objective){
+            if(tasks.size()>=max_campaign_quests)return false;
+            QuestState q;q.revision=journal->revision;q.phase=row.phase;q.task=row.key.task;
+            if(!tasks.emplace(row.key,std::move(q)).second)return false;
+        }else{
+            auto i=tasks.find(row.key);
+            if(i==tasks.end()||row.objective!=i->second.objectives.size()+1||row.objective>max_campaign_objectives)return false;
+            i->second.objectives.push_back(row.phase);
+        }
+    }
+    // Snapshot-scoped, deterministic ordinal for repeated grants; never a
+    // quest command, engine object id, or identity transferred to another era.
+    for(auto& task:tasks){task.second.id=snap.quests.size()+1;snap.quests.push_back(std::move(task.second));}
+    if(!p_->probe_host->publish(target,base,snap,campaign))return false;
+    p_->revoke_probes();return true;
+}

@@ -1,5 +1,6 @@
 #pragma once
 #include "party_rollback_file.hpp"
+#include "dropin_lineage.hpp"
 #include "oxrmp/party_profile.hpp"
 #include <optional>
 
@@ -12,6 +13,7 @@ struct SourceFacts {
     party_profile::Guid spawn{};
     std::uint64_t game_time=0;
     std::uint32_t objects=0,source_size=0;
+    party_profile::Guid lineage{};
 };
 namespace detail {
 struct View {
@@ -58,6 +60,13 @@ inline std::optional<SourceFacts> inspect(const void* ptr,std::size_t n) noexcep
         std::uint32_t raw=0;detail::View c{};
         if(i>=64||!root.next(raw,c))return {};
         const auto tag=raw&0x7fffffffu;
+        if(tag==dropin_lineage::tag){
+            if(raw!=tag||f.lineage!=party_profile::Guid{}||c.n!=24)return {};
+            detail::View payload=c;c.skip(8);f.lineage[0]=c.le(8);c.skip(8);f.lineage[1]=c.le(8);
+            const auto expected=dropin_lineage::encode(f.lineage);
+            if(f.lineage==party_profile::Guid{}||!std::equal(expected.begin(),expected.end(),payload.p))return {};
+            continue;
+        }
         if(tag!=0&&tag!=1&&tag!=2&&tag!=5&&tag!=9)continue; // unrelated optional stock/mod chunks opaque
         if(raw!=tag||(seen&(1u<<tag)))return {};
         seen|=1u<<tag;
@@ -116,6 +125,11 @@ public:
         static_cast<Context&>(value_)=c;
         value_.receipt=image->receipt;value_.byte_count=image->bytes.size();value_.game_time=f.game_time;
         value_.objects=f.objects;value_.generation=gen;image_=image;return true;
+    }
+    // Only the local trusted publisher uses this visitor, synchronously on the engine
+    // thread. No accessor is exposed to the network for reading save bytes.
+    template<class LocalPublish> bool publish_local(const Context& live,LocalPublish&& fn) const{
+        return image_&&live==value_&&fn(value_,image_);
     }
     std::optional<Metadata> prepare(const Context& live,std::uint64_t issuer,const std::filesystem::path& dir) noexcept {
         if(!image_||!issuer||!(live==value_)||(published_by_&&issuer!=published_by_))return {};
