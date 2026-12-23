@@ -1,0 +1,83 @@
+#pragma once
+#include "oxrmp/equipment.hpp"
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <set>
+#include <vector>
+
+namespace oxrmp::ground_tracking {
+// The origin is a successful local CActor ownership-reject event, not a scan of all
+// objects in an independent save. The native object is revalidated on every sample.
+struct Context {
+    std::uint64_t epoch{}, level{};
+    std::uint32_t generation{};
+};
+inline bool same(Context a,Context b) noexcept {
+    return a.epoch==b.epoch && a.level==b.level && a.generation==b.generation;
+}
+struct Facts {
+    bool generated{},takeable{},live{},eatable{},quest{},story{},script{},special{};
+};
+inline bool ordinary(Facts f) noexcept {
+    return f.generated && f.takeable && f.live && f.eatable &&
+        !f.quest && !f.story && !f.script && !f.special;
+}
+inline bool foreign(std::uint64_t owner,std::uint64_t local,std::uint32_t token) noexcept {
+    return owner && local && owner!=local && token;
+}
+struct Binding {
+    std::uint16_t local=UINT16_MAX;
+    std::uint32_t token{};
+    std::uint64_t section{};
+};
+template<std::size_t Capacity> class Tracker {
+    std::array<Binding,Capacity> slots_{};
+    std::uint32_t next_{};
+    Context scope_{};
+public:
+    bool enter(Context c) noexcept {
+        if(same(c,scope_)) return false;
+        scope_=c; slots_={};
+        // Keep the high-water mark across rebind; a late local callback cannot
+        // accidentally pair a new incarnation with a recently retired token.
+        return true;
+    }
+    void gone(std::uint16_t local) noexcept {
+        for(auto& row:slots_) if(row.local==local) row={};
+    }
+    bool note(std::uint16_t local,std::uint64_t section) noexcept {
+        if(!scope_.epoch || !scope_.level || !scope_.generation || !section || local==UINT16_MAX) return false;
+        for(auto& row:slots_) if(row.local==local) {
+            if(row.section==section) return true;
+            row={}; break;
+        }
+        if(next_==UINT32_MAX) return false;
+        // Preserve token order at creation time (tombstones can leave holes).
+        // Even a full snapshot needs no sort or scratch allocation at sample time.
+        std::size_t n=0;
+        for(std::size_t i=0;i<Capacity;++i) if(slots_[i].token) {
+            if(n!=i)slots_[n]=slots_[i];
+            ++n;
+        }
+        if(n==Capacity)return false;
+        slots_[n++]={local,++next_,section};
+        while(n<Capacity) slots_[n++]={};
+        return true;
+    }
+    template<class Alive> std::vector<Binding> collect(Alive alive) {
+        std::vector<Binding> rows;
+        for(auto& row:slots_) if(row.token) {
+            if(alive(row)) rows.push_back(row);
+            else row={};
+        }
+        return rows;
+    }
+};
+template<class Map,class Keys> void prune(Map& entries,const Keys& desired) {
+    for(auto it=entries.begin();it!=entries.end();) {
+        if(!desired.count(it->first)) it=entries.erase(it); else ++it;
+    }
+}
+}

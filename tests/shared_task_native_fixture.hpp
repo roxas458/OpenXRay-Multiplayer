@@ -80,7 +80,7 @@ struct CUITalkWnd {
  CActor* m_pActor=&actor;CGameObject* m_pOthersInvOwner=&npc;
  Dialog dialog{}; DialogManager our{&dialog},other{&dialog}; DialogManager* m_pOurDialogManager=&our,*m_pOthersDialogManager=&other;
  Dialog* m_pCurrentDialog=&dialog;TalkBox box;TalkBox* UITalkDialogWnd=&box;
- bool m_bNeedToUpdateQuestions=false,m_oxrmpBusy=false,m_oxrmpRestart=false;
+ bool m_bNeedToUpdateQuestions=false,m_oxrmpBusy=false,m_oxrmpRestart=false,m_oxrmpRowsOverflow=false;
  std::vector<std::pair<shared_str,shared_str>> m_oxrmpRows;
  CUITalkWnd(){dialog.other=&other;}
  bool IsShown(){return actor.talking;}bool TopicMode(){return false;}
@@ -96,7 +96,15 @@ struct CUITalkWnd {
  void rows(){
   const bool active=!level.tasks.rows.empty();
   dialog.phrase.id=active?"turn_in":"accept";
-  m_oxrmpRows={{dialog.phrase.id,active?"Turn in the sample":"Accept the errand"}};
+  // Many visible stock replies; the quest is deliberately beyond the first
+  // eight. Long labels force ENet fragmentation of the published offer.
+  m_oxrmpRows.clear();
+  for(unsigned i=0;i<16;++i){
+   shared_str id="filler_";id+=std::to_string(i);
+   shared_str label="Unrelated topic ";label+=std::to_string(i);label.append(75,'x');
+   m_oxrmpRows.emplace_back(id,label);
+  }
+  m_oxrmpRows.emplace_back(dialog.phrase.id,active?"Turn in the sample":"Accept the errand");
   if(active&&task.phase==eTaskStateCompleted)m_oxrmpRows.clear();
  }
 };

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.14.0-dev — Shared World & Cooperative Continuity (feature branch)
+
+- Wire v17 admits only compatible builds. Both roles report real, ordinary dropped supplies in Shared Campaign; the host checks bounded, level-scoped observations and relays non-interactive world meshes from installed game assets. Six stock consumables are supported; owner pickup removes the view. No native item cloning or cross-backpack ownership transfer.
+- Recycle retired host NPC/mutant observation slots and distinguish living HP from corpse markers; do not mutate guest AI.
+- Page through up to 64 actual host dialogue options, with host authorization retained and no guest reward scripts.
+- Display the host’s live shelter objective and verified map point to guests; damage and emission scripts are still local.
+- Correct late-entry motion clocks and use reliable final NPC position/yaw after missing movement updates.
+- [Russian two-instance acceptance guide](docs/coop-0.14-ru.md). Retail Windows gameplay must still be verified.
+
 ## 0.13.0-dev — Shared Campaign & Party Checkpoints (feature branch)
 
 - Opt-in campaign admission uses both real spawn and graph GUIDs; wire v16 rejects older builds. Free Play remains separate.

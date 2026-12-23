@@ -12,6 +12,15 @@ int main(){
     bad=offer;bad.options[0].label=std::string("\xc0\xaf",2);CHECK(!valid_dialogue_offer(bad));
     bad=offer;bad.options[0].label="a\xe2\x80\xae" "b";CHECK(!valid_dialogue_offer(bad));
     Message published{Kind::dialogue_offer,1};published.offer=offer;
+    auto full=published;full.offer.npc_label.assign(64,'n');full.offer.options.clear();
+    for(unsigned i=0;i<64;++i)full.offer.options.push_back({i+1,std::string(96,'a')});
+    CHECK(valid_dialogue_offer(full.offer));
+    auto big=encode(full);CHECK(big.size()==42+64+64*(9+96) && big.size()>max_packet);
+    auto round=decode(big.data(),big.size());CHECK(round && round->offer.options==full.offer.options);
+    CHECK(!decode(big.data(),big.size()-1));
+    auto over=big;over.push_back(0);CHECK(!decode(over.data(),over.size()));
+    auto other=big;other[3]=static_cast<std::uint8_t>(Kind::dialogue_request);CHECK(!decode(other.data(),other.size()));
+    full.offer.options.push_back({65,"too many"});CHECK(encode(full).empty());
     Message request{Kind::dialogue_request,2}; request.choice={7,3,42,18,19,100};
     Message reply{Kind::dialogue_reply,2};reply.reply={7,3,DialogueResult::accepted};
     Message event{Kind::dialogue_event,1};event.event={2,request.choice,12,"\u0415\u0441\u0442\u044c \u0440\u0430\u0431\u043e\u0442\u0430?","\u0421\u044b\u0447"};

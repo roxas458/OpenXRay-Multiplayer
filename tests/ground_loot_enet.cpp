@@ -57,6 +57,10 @@ int main(){
     CHECK(wait([&]{fox.ground_publish({b});return view(host,fox.id(),b)&&view(raven,fox.id(),b);}));
     CHECK(wait([&]{return host.ground_peers().empty()&&raven.ground_peers().empty();},7200));
     CHECK(wait([&]{fox.ground_publish({b});return view(host,fox.id(),b)&&view(raven,fox.id(),b);}));
+    // A native host can die/lose its local actor while still servicing ENet.
+    // Stop only its samples: remote viewers must retire that host drop too.
+    CHECK(wait([&]{host.ground_publish({a});fox.ground_publish({b});return view(raven,1,a)&&view(raven,fox.id(),b);}));
+    CHECK(wait([&]{fox.ground_publish({b});return !view(raven,1,a)&&view(raven,fox.id(),b);},7200));
     // Free play remains unmodified.
     host.close();fox.close();raven.close();
     p.manifest="solo";CHECK(host.listen(port,p)&&host.ready());

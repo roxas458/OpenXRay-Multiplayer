@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/shelter.hpp"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -19,9 +20,10 @@ struct EnvironmentState {
     std::array<std::uint32_t,2> frame_ms{};
     bool soc_style=false;
     std::string cycle,effect; // active effect empty during an ordinary cycle
+    ShelterGuide shelter{};
     bool operator==(const EnvironmentState& b)const{
-        return std::tie(level,revision,sky_ms,clock_ms,factor_milli,clock_factor_milli,remaining_ms,frame_key,frame_ms,soc_style,cycle,effect)==
-               std::tie(b.level,b.revision,b.sky_ms,b.clock_ms,b.factor_milli,b.clock_factor_milli,b.remaining_ms,b.frame_key,b.frame_ms,b.soc_style,b.cycle,b.effect);
+        return std::tie(level,revision,sky_ms,clock_ms,factor_milli,clock_factor_milli,remaining_ms,frame_key,frame_ms,soc_style,cycle,effect,shelter)==
+               std::tie(b.level,b.revision,b.sky_ms,b.clock_ms,b.factor_milli,b.clock_factor_milli,b.remaining_ms,b.frame_key,b.frame_ms,b.soc_style,b.cycle,b.effect,b.shelter);
     }
 };
 inline bool environment_label(const std::string& v){
@@ -33,7 +35,7 @@ inline bool valid_environment(const EnvironmentState& s){
     return s.level&&s.revision&&s.sky_ms<environment_day&&s.clock_ms<environment_day&&
         s.factor_milli<=1000000&&s.clock_factor_milli<=1000000&&s.frame_key[0]&&s.frame_key[1]&&
         s.frame_ms[0]<environment_day&&s.frame_ms[1]<environment_day&&s.remaining_ms<=environment_day&&
-        environment_label(s.cycle)&&(s.effect.empty()?!s.remaining_ms:environment_label(s.effect));
+        valid_shelter(s.shelter)&&environment_label(s.cycle)&&(s.effect.empty()?!s.remaining_ms:environment_label(s.effect));
 }
 inline bool encode_environment(std::vector<std::uint8_t>& b,const EnvironmentState& s){
     if(!valid_environment(s))return false;
@@ -44,10 +46,14 @@ inline bool encode_environment(std::vector<std::uint8_t>& b,const EnvironmentSta
     for(auto t:s.frame_ms)put(t,4);
     put(s.soc_style?1:0,1);
     for(auto p:{&s.cycle,&s.effect}){put(p->size(),1);b.insert(b.end(),p->begin(),p->end());}
+    put(static_cast<std::uint8_t>(s.shelter.phase),1);
+    if(s.shelter.phase==ShelterPhase::target)for(auto x:s.shelter.point)put(static_cast<std::uint32_t>(x+shelter_coord_limit),4);
     return true;
 }
+// Fixed fields 57 + two lengths + nonempty cycle + shelter state.
+constexpr std::size_t environment_payload_min=61, environment_payload_max=168;
 inline bool decode_environment(const std::uint8_t* b,std::size_t n,EnvironmentState& dst){
-    if(!b||n<59||n>155)return false;
+    if(!b||n<environment_payload_min||n>environment_payload_max)return false;
     std::size_t i=0;
     const auto get=[&](unsigned bytes){std::uint64_t v=0;for(unsigned k=0;k<bytes;++k)v|=std::uint64_t(b[i++])<<(8*k);return v;};
     const auto u32=[&](){return static_cast<std::uint32_t>(get(4));};
@@ -60,6 +66,15 @@ inline bool decode_environment(const std::uint8_t* b,std::size_t n,EnvironmentSt
         if(i==n)return false;
         auto len=b[i++];if(len>48||len>n-i)return false;
         p->assign(reinterpret_cast<const char*>(b+i),len);i+=len;
+    }
+    if(i==n)return false;
+    s.shelter.phase=static_cast<ShelterPhase>(b[i++]);
+    if(s.shelter.phase==ShelterPhase::target){
+        if(n-i!=12)return false;
+        for(auto& x:s.shelter.point){
+            const auto v=u32();if(v>2u*static_cast<std::uint32_t>(shelter_coord_limit))return false;
+            x=static_cast<std::int32_t>(v)-shelter_coord_limit;
+        }
     }
     if(i!=n||!valid_environment(s))return false;
     dst=std::move(s);return true;

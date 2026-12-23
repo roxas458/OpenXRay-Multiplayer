@@ -8,7 +8,7 @@
 namespace oxrmp {
 // Host-authored UTF-8 is for display only. Choices never carry text, paths,
 // Lua identifiers, arbitrary task IDs, or native pointers from a guest.
-constexpr std::size_t dialogue_options_max=8, dialogue_label_max=96, dialogue_name_max=64;
+constexpr std::size_t dialogue_options_max=64, dialogue_label_max=96, dialogue_name_max=64;
 struct DialogueOption {
     std::uint64_t phrase=0;
     std::string label;

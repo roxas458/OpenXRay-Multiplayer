@@ -323,7 +323,7 @@ bool Endpoint::listen(std::uint16_t port,const Profile& profile,const char* ip) 
     if(enet_address_set_host_ip(&address,ip)!=0) { close(); return false; }
     p_->host=enet_host_create(&address,7,wire_channels,0,0);
     if(!p_->host) { close(); return false; }
-    p_->host->maximumPacketSize=max_packet;
+    p_->host->maximumPacketSize=max_offer_packet;
     p_->host->maximumWaitingData=64*1024;
     p_->server=true; p_->profile=profile; p_->session=std::make_unique<Session>(profile,8);
     p_->self=1; p_->session->join(1,profile);
@@ -339,7 +339,7 @@ bool Endpoint::connect(std::uint16_t port,const Profile& profile,const char* ip)
     if(enet_address_set_host_ip(&address,ip)!=0) { close(); return false; }
     p_->host=enet_host_create(nullptr,1,wire_channels,0,0);
     if(!p_->host) { close(); return false; }
-    p_->host->maximumPacketSize=max_packet;
+    p_->host->maximumPacketSize=max_offer_packet;
     p_->host->maximumWaitingData=64*1024;
     p_->remote=enet_host_connect(p_->host,&address,wire_channels,0);
     if(!p_->remote) { close(); return false; }
@@ -661,7 +661,9 @@ std::vector<Message> Endpoint::poll() {
             }
         } else if(e.type==ENET_EVENT_TYPE_RECEIVE) {
             std::unique_ptr<ENetPacket,decltype(&enet_packet_destroy)> packet(e.packet,&enet_packet_destroy);
-            auto m=packet?decode(packet->data,packet->dataLength):std::nullopt;
+            // Only the host can send a large, fragmented list of dialogue answers.
+            auto m=packet && (!p_->server || packet->dataLength<=max_packet)?
+                decode(packet->data,packet->dataLength):std::nullopt;
             if(m && wire_channel(m->kind)!=e.channelID)m.reset();
             // Disposable traffic can race welcome/ready or a leave on channel 0.
             // Never use it to create membership, admit/mutate an unknown NPC or disconnect a healthy peer.

@@ -37,7 +37,7 @@ bool ground_observe(const ground_loot::Frame& f,const Pose& pose,bool fresh){
 void ground_expire(Clock::time_point now){
     for(auto& entry:ground_owners){
         auto& src=entry.second;
-        if(entry.first!=self && !src.canonical.drops.empty() && now-src.sampled>=std::chrono::seconds(6)
+        if(!src.canonical.drops.empty() && now-src.sampled>=std::chrono::seconds(6)
            && src.canonical.revision<UINT32_MAX){
             src.canonical.drops.clear();++src.canonical.revision;
         }

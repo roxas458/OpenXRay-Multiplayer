@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "dialogue_view.hpp"
+#include "dialogue_pages.hpp"
 #include "dialogue_feed.hpp"
 #include "journal_view.hpp"
 #include "Include/xrRender/UIShader.h"
@@ -29,6 +30,7 @@ struct Snapshot {
  std::vector<dialogue_feed::Entry> speech;
  std::vector<dialogue_view::Notice> notices;
  std::vector<std::string> options;
+ dialogue_pages::Page page;
  std::string npc;
  bool russian=false;
 };
@@ -37,37 +39,66 @@ struct Writer {
  dialogue_view::Notices notices;
  bool dirty=false,guest=false;
  std::uint32_t generation=0;
+ dialogue_pages::Page page;
 };
 inline Writer& state(){static Writer s;return s;}
 inline SnapshotSlot<Snapshot>& display(){static SnapshotSlot<Snapshot> s;return s;}
+// A numeric key must name a row from the actual HUD pass, not an offer
+// received between drawing and input. Only the few rows that fit are clickable.
+struct PaintedMenu {
+ std::mutex mutex;
+ std::weak_ptr<const Snapshot> snapshot;
+ std::size_t visible=0;
+ void note(const std::shared_ptr<const Snapshot>& v,std::size_t count){
+  std::lock_guard<std::mutex> guard(mutex);snapshot=v;visible=count;
+ }
+ bool has(const std::shared_ptr<const Snapshot>& v,std::size_t row){
+  std::lock_guard<std::mutex> guard(mutex);return v && snapshot.lock()==v && row<visible;
+ }
+};
+inline PaintedMenu& painted(){static PaintedMenu m;return m;}
 inline void push(std::string utf8){auto& s=state();s.notices.add(utf8,now());s.dirty=true;}
 inline void say(dialogue_feed::Line row){auto& s=state();s.speech.add(std::move(row),now());s.dirty=true;}
 inline bool pending(){return !state().notices.items().empty()||!state().speech.rows().empty();}
 inline void clear(){
- state()=Writer{};display().store({});
+ state()=Writer{};display().store({});painted().note({},0);
 }
 inline void update(const DialogueOffer& offer,bool guest){
  auto& s=state();auto count=s.notices.items().size()+s.speech.rows().size();s.notices.expire(now());s.speech.expire(now());
  const bool show=guest&&offer.generation&&offer.npc&&!offer.options.empty();
  if(!s.dirty&&s.guest==show&&s.generation==offer.generation&&count==s.notices.items().size()+s.speech.rows().size())return;
  s.dirty=false;s.guest=show;s.generation=offer.generation;
+ if(show)s.page.bind(offer);else s.page={};
  if(s.speech.rows().empty()&&s.notices.items().empty()&&!show){display().store({});return;}
  auto next=std::make_shared<Snapshot>();next->russian=russian();
  next->speech.assign(s.speech.rows().begin(),s.speech.rows().end());
  next->notices.assign(s.notices.items().begin(),s.notices.items().end());
  if(show){
   next->npc=dialogue_view::wire(offer.npc_label,64);
-  for(auto& o:offer.options){
-   if(next->options.size()==8)break;
-   next->options.push_back(dialogue_view::wire(o.label,96));
-  }
+  next->page=s.page;
+  for(std::size_t n=0;n<s.page.size();++n)
+   next->options.push_back(dialogue_view::wire(offer.options[s.page.first()+n].label,96));
  }
  display().store(std::move(next));
 }
+template<class Choose>
+bool shortcut(const DialogueOffer& offer,unsigned key,Choose choose){
+ if(!offer.npc||key>=10)return false;
+ if(key>=8&&offer.options.size()<=dialogue_pages::per_page)return false;
+ const auto shown=display().load();auto& s=state();
+ if(!shown||!shown->page.matches(offer)||!s.page.matches(offer)||shown->page.number!=s.page.number)return true;
+ if(key>=8){
+  // Alt+9 = previous, Alt+0 = next; each guest browses independently.
+  if(painted().has(shown,0)&&s.page.turn(key==9)){s.dirty=true;update(offer,true);}
+ }else if(painted().has(shown,key)){
+  if(const auto row=shown->page.row(offer,key))choose(*row);
+ }
+ return true; // never also switch local equipment on a party reply press
+}
 inline void draw(IUIShader& shader){
- auto data=display().load();if(!data)return;
+ auto data=display().load();if(!data){painted().note({},0);return;}
  auto* font=UI().Font().pFontLetterica16Russian;
- if(!font||!GEnv.UIRender||!shader.inited()||Device.dwWidth<160||Device.dwHeight<100)return;
+ if(!font||!GEnv.UIRender||!shader.inited()||Device.dwWidth<160||Device.dwHeight<100){painted().note({},0);return;}
  // Last HUD layer, after native dialogue, PDA/journal, reticle, and fonts.
  // Borrow the existing HUD flat shader. No static renderer/font/engine pointers.
  const float w=float(Device.dwWidth),height=float(Device.dwHeight);
@@ -83,8 +114,26 @@ inline void draw(IUIShader& shader){
    lines.push_back({journal_view::font_bytes(part,multi,ru),color,alpha});
   }
  };
- // Keep the newest peer choice in view, even on a small screen or when failed
- // requests/system notices arrive in a burst while the host's talk window is up.
+ const bool reveal=!data->options.empty()&&pInput&&pInput->iGetAsyncKeyState(SDL_SCANCODE_LALT);
+ std::size_t shownRows=0;
+ auto menu_title=[&](){
+  auto title=(data->npc.empty()?std::string("NPC"):data->npc)+journal_view::tr(ru," / Left Alt: replies",u8" / Левый Alt: ответы");
+  append(title,0xacdfcau,255,1);
+ };
+ // While selecting, show replies first. A burst of party notices must not
+ // push the quest answers off the bottom of the screen.
+ if(reveal){
+  menu_title();
+  if(data->page.pages()>1)
+   append(std::to_string(data->page.number+1)+"/"+std::to_string(data->page.pages())+
+      journal_view::tr(ru,"   Alt+9: back   Alt+0: next",u8"   Alt+9: назад   Alt+0: далее"),0xacdfcau,255,1);
+  for(std::size_t i=0;i<data->options.size();++i){
+   const auto before=lines.size();append(std::to_string(i+1)+". "+data->options[i],0xe2e8ccu,250,1);
+   if(lines.size()==before)break;
+   ++shownRows;
+  }
+ }
+ // Otherwise the newest peer choice stays first.
  for(auto it=data->speech.rbegin();it!=data->speech.rend();++it){
   const auto a=dialogue_feed::Recent::alpha(*it,stamp);if(!a)continue;
   const auto& s=it->line;
@@ -93,12 +142,8 @@ inline void draw(IUIShader& shader){
   if(s.local)append(journal_view::tr(ru,"Local conversation",u8"Личный диалог"),0x9db6b0u,a,1);
  }
  for(const auto& notice:data->notices){auto a=dialogue_view::Notices::alpha(notice,stamp);if(a)append(notice.text,0xd7deccu,a,2);}
- if(!data->options.empty()){
-  const bool reveal=pInput&&pInput->iGetAsyncKeyState(SDL_SCANCODE_LALT);
-  append((data->npc.empty()?std::string("NPC"):data->npc)+journal_view::tr(ru," / Left Alt: replies",u8" / Левый Alt: ответы"),0xacdfcau,255,1);
-  if(reveal)for(std::size_t i=0;i<data->options.size();++i)append(std::to_string(i+1)+". "+data->options[i],0xe2e8ccu,250,1);
- }
- if(lines.empty())return;
+ if(!reveal&&!data->options.empty())menu_title();
+ if(lines.empty()){painted().note({},0);return;}
  auto& render=*GEnv.UIRender;render.SetShader(shader);
  render.StartPrimitive(12,IUIRender::ptTriList,UI().m_currentPointType);
  const auto bottom=top+pad*2+h*static_cast<float>(lines.size());
@@ -110,5 +155,6 @@ inline void draw(IUIShader& shader){
  const auto oldColor=font->GetColor();const auto oldAlign=OXRMP_Alignment(*font);font->SetAligment(CGameFont::alLeft);
  float y=top+pad;for(const auto& row:lines){font->SetColor((row.alpha<<24)|row.rgb);font->Out(left+pad,y,"%s",row.text.c_str());y+=h;}
  font->SetAligment(oldAlign);font->SetColor(oldColor);font->OnRender();
+ painted().note(data,shownRows);
 }
 }

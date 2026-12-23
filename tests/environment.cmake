@@ -1,4 +1,7 @@
 if(OXRMP_TESTS)
+  add_executable(oxrmp_shelter_test tests/shelter_test.cpp)
+  target_link_libraries(oxrmp_shelter_test PRIVATE oxrmp_core)
+  add_test(NAME environment_shelter COMMAND oxrmp_shelter_test)
   add_executable(oxrmp_environment_tests tests/environment_tests.cpp)
   target_link_libraries(oxrmp_environment_tests PRIVATE oxrmp_core)
   add_test(NAME environment_tests COMMAND oxrmp_environment_tests)

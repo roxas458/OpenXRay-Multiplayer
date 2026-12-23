@@ -2,12 +2,15 @@
 // Included from pinned UIMap.cpp. No MapManager registration, actor ID, retail
 // texture or global font queue. Draw above this map but below overlapping UI.
 #include "coop_peer_view.hpp"
+#include "shelter_map.hpp"
 #include <charconv>
 namespace oxrmp::coop_map {
 using peer_view::Clip;
 inline void draw(CUICustomMap& map,ui_shader& shader,bool round,bool pda) {
     auto f=peer_view::mailbox().read();
-    if(!f.count || !map.MapName().c_str() || !peer_view::current(f,map.MapName().c_str()) || !Device.dwWidth || !Device.dwHeight)return;
+    if(!map.MapName().c_str() || !peer_view::current(f,map.MapName().c_str()) || !Device.dwWidth || !Device.dwHeight)return;
+    draw_shelter(map,shader,f,round,pda);
+    if(!f.count)return;
     const Frect clip=map.WorkingArea();
     Clip c{clip.x1,clip.y1,clip.x2,clip.y2};
     Fvector2 origin;map.GetAbsolutePos(origin);

@@ -1,9 +1,40 @@
+#include "../adapters/openxray16/dialogue_pages.hpp"
+#include "../adapters/openxray16/dialogue_invite_window.hpp"
 #include "../adapters/openxray16/dialogue_view.hpp"
 #include <iostream>
 using namespace oxrmp::dialogue_view;
 static int check(bool ok,int line){if(!ok)std::cerr<<"dialogue_view_test.cpp:"<<line<<" failed\n";return ok?0:1;}
 #define TEST(expr) do{if(check(bool(expr),__LINE__))return 1;}while(false)
 int main(){
+ // The first host arrival check can fail while walking up to the NPC.
+ // Free Play stays manual; changing NPC/peer/session never stores an action.
+ {
+  using W=oxrmp::dialogue_invites::Window;using namespace std::chrono;
+  W w;const auto t=W::Clock::time_point{};
+  auto first=w.observe(2,1,t,true);TEST(first.first&&first.attempt);
+  TEST(!w.observe(2,1,t+milliseconds(249),true).attempt);
+  auto again=w.observe(2,1,t+milliseconds(250),true);TEST(!again.first&&again.attempt);
+  TEST(!w.observe(2,1,t+seconds(8),true).attempt);
+  auto other=w.observe(3,1,t+seconds(8),false);TEST(other.first&&!other.attempt);
+  TEST(!w.observe(3,1,t+seconds(9),false).attempt);
+  TEST(!w.observe(0,0,t+seconds(9),true).attempt);
+  TEST(w.observe(4,1,t+seconds(10),true).first);
+ }
+
+ // Native row 17 is the first choice on page 3. A changed offer never
+ // reinterprets this page as a choice in the next conversation.
+ {
+  oxrmp::DialogueOffer o{7,2,3,4,{},"Guide"};
+  for(unsigned i=0;i<17;++i)o.options.push_back({i+1,"Answer"});
+  oxrmp::dialogue_pages::Page p;p.bind(o);
+  if(p.pages()!=3||p.row(o,0)!=0u||p.turn(false)||!p.turn(true)||p.row(o,7)!=15u||
+     !p.turn(true)||p.row(o,0)!=16u||p.row(o,1)||p.turn(true))return 10;
+  auto next=o;++next.generation;
+  if(p.row(next,0))return 11;
+  p.bind(next);if(p.number||p.row(next,7)!=7u)return 12;
+  p.bind({});if(p.size()||p.row(next,0)||p.turn(true))return 13;
+ }
+
  const std::string rus="\xc2\xfb\xe1\xee\xf0: \xb8\xe6. 100%"; // CP1251
  const std::string utf="\xd0\x92\xd1\x8b\xd0\xb1\xd0\xbe\xd1\x80: \xd1\x91\xd0\xb6. 100%";
  TEST(label(rus.c_str(),true,96)==utf);

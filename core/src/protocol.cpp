@@ -188,11 +188,11 @@ Bytes encode(const Message& m) {
             for(auto x:m.native.position) put(b,static_cast<std::uint32_t>(x+100000000),4);
         }
     }
-    return b.size()<=max_packet?std::move(b):Bytes{};
+    return b.size()<=packet_limit(m.kind)?std::move(b):Bytes{};
 }
 std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
     if(d && n>=4 && journal_wire::kind(d[3]))return journal_wire::decode_packet(d,n);
-    if(!d || n<4 || n>max_packet || d[0]!='O' || d[1]!='X' || d[2]!=wire_version || !wire_kind(d[3]))
+    if(!d || n<4 || n>packet_limit(static_cast<Kind>(d[3])) || d[0]!='O' || d[1]!='X' || d[2]!=wire_version || !wire_kind(d[3]))
         return std::nullopt;
     Message m{static_cast<Kind>(d[3])};
     std::size_t i=4;
@@ -230,7 +230,7 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
         }else if(m.kind==Kind::ground_report||m.kind==Kind::ground_snapshot){
             if(n<37 || (n-37)%24 || (n-37)/24>ground_loot::max_drops)return {};
         }else if(m.kind==Kind::environment){
-            if(n<71||n>167)return {};
+            if(n<12+environment_payload_min||n>12+environment_payload_max)return {};
         }else if(m.kind==Kind::dialogue_observation){
             if(n<28||n>26+dialogue_name_max+dialogue_observed_text_max)return {};
         }else if(m.kind==Kind::identity_request||m.kind==Kind::identity) {
@@ -238,7 +238,7 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
         } else if(m.kind==Kind::pose) {
             if(n!=87&&n!=95&&n!=103)return {};
         } else if(m.kind==Kind::dialogue_offer) {
-            if(n<42 || n>42+dialogue_name_max+dialogue_options_max*(9+dialogue_label_max)) return std::nullopt;
+            if(n<42 || n>max_offer_packet) return std::nullopt;
         } else if(m.kind==Kind::dialogue_event) {
             if(n<73 || n>72+2*dialogue_label_max+dialogue_name_max) return std::nullopt;
         } else if(m.kind==Kind::reserve_snapshot) {

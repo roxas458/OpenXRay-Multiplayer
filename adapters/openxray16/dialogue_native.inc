@@ -66,7 +66,7 @@ bool CUITalkWnd::OXRMP_Commit(bool remote){
  auto req=remote?native::talk_next():std::optional<native::TalkRequest>{};
  auto reject=[&](DialogueResult code){if(req)native::talk_finish(*req,code);return false;};
  if(remote&&!req)return false;
- if(!OXRMP_Context())return reject(DialogueResult::unavailable);
+ if(!OXRMP_Context()||(native::shared_campaign()&&m_oxrmpRowsOverflow))return reject(DialogueResult::unavailable);
  auto offer=native::talk_offer();
  if(!offer.npc||offer.level!=native::campaign_level()||runtime::talk_agent(m_pOthersInvOwner->object_id())!=offer.npc)
   return reject(DialogueResult::stale);
@@ -119,12 +119,13 @@ void CUITalkWnd::OXRMP_Update(){
  if(!OXRMP_Context()){OXRMP_Close();return;}
  runtime::talk_scene_seen();
  DialogueOffer offer{};offer.level=native::campaign_level();offer.npc=runtime::talk_agent(m_pOthersInvOwner->object_id());
- if((native::shared_campaign() && !runtime::campaign_talk_access(m_pOthersInvOwner->object_id(),false))||!offer.npc||m_oxrmpRows.empty()||(!TopicMode()&&(!m_pCurrentDialog->IsWeSpeaking(m_pOurDialogManager)||m_pCurrentDialog->allIsDummy()))){OXRMP_Close();return;}
+ if((native::shared_campaign() && !runtime::campaign_talk_access(m_pOthersInvOwner->object_id(),false))||!offer.npc||(native::shared_campaign()&&m_oxrmpRowsOverflow)||m_oxrmpRows.empty()||(!TopicMode()&&(!m_pCurrentDialog->IsWeSpeaking(m_pOurDialogManager)||m_pCurrentDialog->allIsDummy()))){OXRMP_Close();return;}
  offer.dialogue=TopicMode()?section_id("oxrmp_topic"):section_id(m_pCurrentDialog->GetDialogID().c_str());
+ const std::size_t limit=native::shared_campaign()?dialogue_options_max:8;
  std::set<u64> ids;const bool russian=ox_russian();offer.npc_label=dialogue_view::label(m_pOthersInvOwner->Name(),russian,64);
  for(const auto& row:m_oxrmpRows){
   const u64 h=section_id(row.first.c_str());if(!h||!ids.insert(h).second){OXRMP_Close();return;}
-  if(offer.options.size()<8){auto text=dialogue_view::label(row.second.c_str(),russian,96);if(!text.empty())offer.options.push_back({h,std::move(text)});}
+  if(offer.options.size()<limit){auto text=dialogue_view::label(row.second.c_str(),russian,96);if(!text.empty())offer.options.push_back({h,std::move(text)});}
  }
  if(offer.options.empty()||!offer.dialogue){OXRMP_Close();return;}
  native::talk_publish(offer);OXRMP_Commit(true);
@@ -163,7 +164,7 @@ void CUITalkWnd::AskQuestion(){
  if(native::is_host()){
   if(!OXRMP_Context()||!UITalkDialogWnd->m_ClickedQuestionID.size())return;
   // Original UI remains usable for valid options not shareable (non-stalker,
-  // >8 entries, nonstandard identifiers); never fall back following a refusal
+  // unrepresentable rows, nonstandard identifiers); never fall back following a refusal
   // of a represented option that went stale.
   auto current=native::talk_offer();const auto selected=section_id(UITalkDialogWnd->m_ClickedQuestionID.c_str());
   for(const auto& o:current.options)if(o.phrase==selected){OXRMP_Commit(false);return;}

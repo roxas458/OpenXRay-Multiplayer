@@ -17,7 +17,7 @@ def dialogue_edits(engine):
     void OXRMP_Update();
     void OXRMP_Close();
     xr_vector<std::pair<shared_str,shared_str>> m_oxrmpRows;
-    bool m_oxrmpBusy=false,m_oxrmpRestart=false;''')
+    bool m_oxrmpBusy=false,m_oxrmpRestart=false,m_oxrmpRowsOverflow=false;''')
     change('ui/UITalkWnd.cpp','#include "UITalkDialogWnd.h"','''#include "UITalkDialogWnd.h"
 #include "dialogue_transport.hpp"
 #include "dialogue_view.hpp"
@@ -35,10 +35,12 @@ void CUITalkWnd::OXRMP_OriginalAskQuestion()''')
     change('ui/UITalkWnd.cpp','    SayPhrase(phrase_id);\n    NeedUpdateQuestions();','    SayPhrase(phrase_id);\n    NeedUpdateQuestions();\n    return true; // only after the native player phrase actually ran')
     # A finalizer can hide its own native talk dialog during SayPhrase.
     change('ui/UITalkWnd.cpp','    if (m_pCurrentDialog->IsFinished())\n        ToTopicMode();','    if (!m_pCurrentDialog || m_pCurrentDialog->IsFinished())\n        ToTopicMode();')
-    change('ui/UITalkWnd.cpp','    UITalkDialogWnd->ClearQuestions();','    m_oxrmpRows.clear();\n    UITalkDialogWnd->ClearQuestions();')
+    change('ui/UITalkWnd.cpp','    UITalkDialogWnd->ClearQuestions();','    m_oxrmpRows.clear();m_oxrmpRowsOverflow=false;\n    UITalkDialogWnd->ClearQuestions();')
     change('ui/UITalkWnd.cpp','    UITalkDialogWnd->AddQuestion(StringTable().translate(text).c_str(), value.c_str(), number, b_finalizer);','''    const shared_str localized=StringTable().translate(text);
-    if(oxrmp::native::talk_enabled() && m_oxrmpRows.size()<64 && value.size())
-        m_oxrmpRows.emplace_back(value,localized);
+    if(oxrmp::native::talk_enabled() && value.size()){
+        if(m_oxrmpRows.size()<oxrmp::dialogue_options_max)m_oxrmpRows.emplace_back(value,localized);
+        else m_oxrmpRowsOverflow=true;
+    }
     UITalkDialogWnd->AddQuestion(localized.c_str(), value.c_str(), number, b_finalizer);''')
     change('ui/UITalkWnd.cpp','        m_sound.set_position(P);\n    }\n}', '        m_sound.set_position(P);\n    }\n    OXRMP_Update();\n}')
     change('ui/UITalkWnd.cpp','    inherited::Show(status);','    if (status && oxrmp::runtime::campaign_actions_blocked()) { OXRMP_Blocked(); return; }\n    m_oxrmpRestart=false;\n    if (!status) { OXRMP_Close(); m_oxrmpRows.clear(); }\n    inherited::Show(status);')
@@ -47,7 +49,7 @@ void CUITalkWnd::OXRMP_OriginalAskQuestion()''')
            '''    if (Device.dwPrecacheFrame)
         return;
     if (!g_bDisableAllInput && !Device.Paused() && g_actor && pInput &&
-        key >= SDL_SCANCODE_1 && key <= SDL_SCANCODE_8 && pInput->iGetAsyncKeyState(SDL_SCANCODE_LALT) &&
+        key >= SDL_SCANCODE_1 && key <= SDL_SCANCODE_0 && pInput->iGetAsyncKeyState(SDL_SCANCODE_LALT) &&
         oxrmp::runtime::talk_shortcut(static_cast<unsigned>(key-SDL_SCANCODE_1)))
         return;
 

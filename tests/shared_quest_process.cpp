@@ -1,4 +1,6 @@
 #include "shared_task_native_fixture.hpp"
+#include "dialogue_pages.hpp"
+#include "dialogue_invite_window.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -42,6 +44,7 @@ int main(int argc,char** argv)try{
  unsigned stage=0,accepted=0,completed=0;
  std::uint32_t blocked_generation=0;
  using Clock=std::chrono::steady_clock;
+ dialogue_invites::Window prompt;Clock::time_point approach{};unsigned missed=0;
  Clock::time_point retry{},freeze_after{},until=Clock::now()+std::chrono::seconds(15);
  while(Clock::now()<until){
   if(all("done")){
@@ -58,8 +61,14 @@ int main(int argc,char** argv)try{
   if(fox&&raven&&hare&&!seen(role+".joined"))mark(role+".joined");
   AgentState a;a.id=71;a.level=native::campaign_level();a.section=section_id("stalker_guide");a.story=7;a.health=1000;a.name="Guide";
   if(host){native::observe_agent(a);if(auto i=native::talk_invitation()){
-   need(i->invite.npc==a.id&&native::talk_accept_invite(*i)&&!native::talk_accept_invite(*i),"lease accepted just once");actor.talking=true;
-  }
+   const auto at=Clock::now();
+   auto step=prompt.observe(i->peer,i->invite.sequence,at,true);
+   if(step.first)approach=at+std::chrono::milliseconds(400); // host still walking toward NPC
+   if(step.attempt && at<approach)++missed;
+   else if(step.attempt){
+    need(missed>=1 && i->invite.npc==a.id && native::talk_accept_invite(*i) && !native::talk_accept_invite(*i),"same live lease after approach, accepted only once");actor.talking=true;
+   }
+  }else prompt.observe(0,0,Clock::now(),true);
    if(actor.talking && (!seen("offered")||all("unlocked"))){
     ui.rows();ui.OXRMP_Update();if(!seen("offered"))mark("offered");
    }
@@ -86,19 +95,26 @@ int main(int argc,char** argv)try{
    mark(role+".unlocked");
   }
   const auto offer=native::talk_offer();
+  // Same page-to-offer mapping as the guest HUD; no script name, object
+  // address or loose index is ever accepted from a remote player.
+  auto request_quest=[&](){
+   dialogue_pages::Page shown;shown.bind(offer);
+   if(!shown.turn(true)||!shown.turn(true))return false;
+   auto row=shown.row(offer,0);return row&&*row==16&&native::talk_request(*row);
+  };
   if(all("joined")&&first&&!stage&&!native::agent_snapshots().empty()){
    need(native::talk_invite(a.level,a.id),"guest invite");stage=1;
   }
-  if(first&&stage==1&&offer.npc&&!offer.options.empty()&&offer.options.front().phrase==section_id("accept")){
+  if(first&&stage==1&&offer.npc&&offer.options.size()==17&&offer.options[16].phrase==section_id("accept")){
    blocked_generation=offer.generation;
-   need(native::talk_request(0),"queue before campaign barrier");stage=2;mark("in-flight");
+   need(request_quest(),"queue before campaign barrier");stage=2;mark("in-flight");
   }
   if(first&&stage==2&&all("unlocked")&&offer.npc&&offer.generation>blocked_generation){
-   need(native::talk_request(0),"fresh choice after rollback barrier");stage=3;
+   need(request_quest(),"fresh choice after rollback barrier");stage=3;
   }
-  if(!first&&!host&&accepted&&offer.npc&&!offer.options.empty()&&offer.options.front().phrase==section_id("turn_in")){
-   if(!stage){need(native::talk_request(0),"missing-item request");stage=1;}
-   else if(stage==2&&Clock::now()>=retry){need(native::talk_request(0),"turn in");stage=3;}
+  if(!first&&!host&&accepted&&offer.npc&&offer.options.size()==17&&offer.options[16].phrase==section_id("turn_in")){
+   if(!stage){need(request_quest(),"missing-item request");stage=1;}
+   else if(stage==2&&Clock::now()>=retry){need(request_quest(),"turn in");stage=3;}
   }
   for(const auto& row:native::talk_notices())if(!first&&!host&&stage==1&&row=="Choice is not available."){
    stage=2;mark("missing");retry=Clock::now()+std::chrono::milliseconds(400);

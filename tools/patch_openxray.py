@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Opt-in local source integration; never rewrite upstream history."""
+from patch_ground_loot import hooks as ground_loot_hooks
 from patch_transfer_preview import transfer_preview_edits
 from patch_environment import environment_edits
 from patch_host_identity import host_identity_edits
@@ -134,6 +135,7 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
         raise SystemExit("Unexpected GameObject.cpp context")
     go=go.replace(include,include+gn+b'#include "oxrmp_native_bridge.hpp"'+gn+b'#include "runtime_api.hpp"',1)
     go=go.replace(destroy,destroy+gn+b"    oxrmp::native::retire_native_item(ID());"+gn+b"    oxrmp::runtime::campaign_destroyed(ID());",1)
+    ae,go=ground_loot_hooks(ae,go)
     hd=hud.read_bytes()
     nh=b"\r\n" if b"\r\n" in hd else b"\n"
     header=b'#include "HUDManager.h"'
@@ -163,6 +165,7 @@ target_link_libraries(xrGame PRIVATE oxrmp_net)
     required+=('checkpoint_file.hpp','checkpoint_hooks.hpp','checkpoint_options.hpp','checkpoint_runtime.inc','checkpoint_transport.hpp','checkpoint_transport.inc','handoff_save_chunks.hpp')
     required+=('peer_nickname.hpp','peer_aim.hpp','peer_label_native.hpp','peer_name_edit.hpp','peer_identity_native.hpp','peer_identity_transport.hpp','peer_identity_transport.inc')
     required+=('coop_menu.hpp','menu_entry.hpp','menu_text.hpp','menu_session.hpp','menu_session.inc')
+    required+=('ground_loot_hooks.hpp','ground_loot_native.inc','ground_loot_render.hpp','ground_loot_tracking.hpp','ground_loot_spatial.hpp','ground_loot_transport.hpp')
     missing=[name for name in required if not (ROOT/'adapters/openxray16'/name).is_file()]
     if missing: raise SystemExit('Missing adapter headers: '+', '.join(missing))
     if args.check:

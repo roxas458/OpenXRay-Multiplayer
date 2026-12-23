@@ -22,10 +22,19 @@ inline bool operator==(const Drop& a,const Drop& b) noexcept {
 struct OwnedDrop {std::uint64_t owner{};Drop item{};};
 using List=std::vector<Drop>;
 struct Frame {std::uint64_t level{};std::uint32_t generation{},revision{};std::uint64_t owner{};List drops{};};
-inline bool allowed(std::uint64_t id) noexcept {
-    static const std::array<std::uint64_t,3> ids{section_id("medkit"),section_id("bandage"),section_id("antirad")};
-    return std::find(ids.begin(),ids.end(),id)!=ids.end();
+// Closed local catalogue: the network never supplies model paths or spawn sections.
+// The native adapter also checks the actual object type, ordinary metadata,
+// local config and presence of the world mesh in the installed game data.
+inline const char* local_section(std::uint64_t id) noexcept {
+    struct Entry {const char* name;std::uint64_t id;};
+    static const std::array<Entry,6> catalog{{
+        {"bandage",section_id("bandage")},{"medkit",section_id("medkit")},{"antirad",section_id("antirad")},
+        {"bread",section_id("bread")},{"kolbasa",section_id("kolbasa")},{"conserva",section_id("conserva")}
+    }};
+    for(const auto& e:catalog)if(e.id==id)return e.name;
+    return nullptr;
 }
+inline bool allowed(std::uint64_t id) noexcept {return local_section(id)!=nullptr;}
 inline bool valid(const List& rows) noexcept {
     if(rows.size()>max_drops)return false;
     std::uint32_t last=0;
@@ -49,17 +58,25 @@ inline bool within_cm(const A& a,const B& b,std::int64_t radius) noexcept {
 // introduce an incarnation. Removal is an empty/shorter full snapshot, never a
 // packet-triggered ownership event. Rejected entries cannot pin other removals in a full snapshot.
 class Book {
-    List rows_;
+    List rows_,pending_;
     std::uint32_t seq_{},highest_{};
 public:
     const List& rows() const noexcept{return rows_;}
     bool accept(const Frame& f,const std::array<std::int32_t,3>& pose,bool fresh){
         if(!valid(f)||f.revision<=seq_)return false;
-        List accepted;accepted.reserve(f.drops.size());
+        List accepted,pending;
+        accepted.reserve(f.drops.size());pending.reserve(f.drops.size());
         for(const auto& row:f.drops){
             auto old=std::find_if(rows_.begin(),rows_.end(),[&](const Drop& x){return x.token==row.token;});
             if(old==rows_.end()){
-                if(row.token>highest_&&fresh&&within_cm(pose,row.position,700))accepted.push_back(row);
+                // Remember only provisional identities in the immediately
+                // preceding full report. A higher accepted token cannot erase
+                // a still-present older drop waiting on its separate pose.
+                auto prior=std::find_if(pending_.begin(),pending_.end(),[&](const Drop& x){return x.token==row.token;});
+                if(row.token<=highest_&&prior==pending_.end())continue; // absent: retired
+                const auto type=prior==pending_.end()?row.section:prior->section;
+                if(row.section==type&&fresh&&within_cm(pose,row.position,700))accepted.push_back(row);
+                else pending.push_back({row.token,type,{}});
             }else if(old->section==row.section && (within_cm(old->position,row.position,400)
                      || (fresh&&within_cm(pose,row.position,700))))accepted.push_back(row);
             else accepted.push_back(*old); // keep proven identity/location, never accept a substitution
@@ -67,8 +84,8 @@ public:
         // A newly reported item may be temporarily unverifiable, e.g. pose and
         // drop arrived on different channels. It must not pin another picked-up
         // item's old view. Commit the verified subset, including all removals.
-        if(!accepted.empty())highest_=(std::max)(highest_,accepted.back().token);
-        seq_=f.revision;rows_=std::move(accepted);return true;
+        if(!f.drops.empty())highest_=(std::max)(highest_,f.drops.back().token);
+        pending_=std::move(pending);seq_=f.revision;rows_=std::move(accepted);return true;
     }
 };
 }

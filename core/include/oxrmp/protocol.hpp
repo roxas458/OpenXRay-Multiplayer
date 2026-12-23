@@ -93,7 +93,11 @@ struct Message {
 using Bytes = std::vector<std::uint8_t>;
 constexpr std::size_t max_packet = 1024;
 static_assert(max_packet>=13+campaign_batch_size*(52+64) && max_packet>=13+campaign_quest_batch_size*(22+max_campaign_objectives) && max_packet>=267 && max_packet>=25+24*10,"Largest v15 messages must fit");
-static_assert(43+dialogue_name_max+dialogue_options_max*(9+dialogue_label_max)<=max_packet,"Dialogue offer must fit");
+// Everything except the host's reliable list of answers remains limited to one
+// 1 KiB message. Long lists are occasional, bounded ENet-fragmented snapshots.
+constexpr std::size_t max_offer_packet=42+dialogue_name_max+dialogue_options_max*(9+dialogue_label_max);
+constexpr std::size_t packet_limit(Kind k) noexcept {return k==Kind::dialogue_offer?max_offer_packet:max_packet;}
+static_assert(max_offer_packet<=8*1024,"Bound reliable reply list and reassembly");
 Bytes encode(const Message&);
 std::optional<Message> decode(const std::uint8_t*, std::size_t);
 }

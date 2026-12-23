@@ -55,4 +55,24 @@ int main(){
  m.rect={0,0,1024,768};m.area=m.rect;f.peers[0].pos={200,0,-200};mailbox().publish(f);
  coop_map::draw(m,shader,false,true);CHECK(r.batches==4 && !r.over);
  mailbox().publish({});coop_map::draw(m,shader,false,false);CHECK(r.batches==4);
+ // Logged-in guest with no nearby players still sees the host's real goal on this level.
+ f.count=0;mailbox().publish(f);m.area=m.rect={0,0,100,100};m.rotation=false;
+ EnvironmentState sky{};sky.level=campaign_level_id("openxray16:zaton");sky.cycle="clear";sky.frame_key={5,6};sky.revision=1;
+ sky.shelter={ShelterPhase::target,{1000,0,700}};
+ CHECK(environment_view::update(f.epoch,sky.level,sky,true));r.inner.clear();r.wanted=0xffffbf58u;
+ coop_map::draw(m,shader,true,false);CHECK(r.batches==5&&r.count==12&&!r.over&&r.inner.size()==9);
+ CHECK(std::abs(r.inner[1][0]-60.f)<.01f&&std::abs(r.inner[1][1]-(43.f-4.7f))<.01f);
+ m.level="jupiter";coop_map::draw(m,shader,false,true);CHECK(r.batches==5);
+ m.level="zaton";f.epoch=4;mailbox().publish(f);coop_map::draw(m,shader,false,true);CHECK(r.batches==5);
+ f.epoch=3;mailbox().publish(f);environment_view::hide_shelter();
+ CHECK(!environment_view::update(f.epoch,sky.level,sky,true)); // a replay cannot resurrect a masked pre-rollback goal
+ coop_map::draw(m,shader,false,true);CHECK(r.batches==5);
+ ++sky.revision;CHECK(environment_view::update(f.epoch,sky.level,sky,false));coop_map::draw(m,shader,false,true);CHECK(r.batches==5);
+ ++sky.revision;sky.shelter={ShelterPhase::unlocated,{}};CHECK(environment_view::update(f.epoch,sky.level,sky,true));
+ coop_map::draw(m,shader,false,true);CHECK(r.batches==5);
+ ++sky.revision;sky.shelter={ShelterPhase::target,{-4600,0,4600}};CHECK(environment_view::update(f.epoch,sky.level,sky,true));
+ coop_map::draw(m,shader,true,false);CHECK(r.batches==5); // minimap clipped
+ sky.shelter={};++sky.revision;CHECK(environment_view::update(f.epoch,sky.level,sky,true));
+ coop_map::draw(m,shader,false,true);CHECK(r.batches==5);environment_view::clear();
+
 }

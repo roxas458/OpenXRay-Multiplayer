@@ -29,6 +29,7 @@
 #include <cstring>
 #include <fstream>
 #include "checkpoint_runtime.inc"
+#include "ground_loot_native.inc"
 #include "environment_native.hpp"
 #include "peer_label_native.hpp"
 namespace oxrmp::runtime {
@@ -54,6 +55,7 @@ void diagnostic(const char* line) {
     } catch(...) {}
 }
 void clear_components() {
+    ground_native::clear();
     environment_native::clear();
     peer_label::clear();
     peer_view::mailbox().publish({});
@@ -104,6 +106,7 @@ void frame(CActor* actor,const char* level) {
             diagnostic("OXRMP: frame waiting for ready local actor");
             last_frame_report=now;
         }
+        ground_native::suspend();
         // Do not tear down the transport for a single transient invalid frame.
         peer_view::mailbox().publish({});
         peer_label::clear();
@@ -237,6 +240,7 @@ void frame(CActor* actor,const char* level) {
         reserve_native::update();
         if(native::handoff_enabled()){ native::handoff_locale(dialogue_hud::russian()); handoff_item::update(); }
         oxrmp::inventory_native::update(*actor, level);
+        try { ground_native::update(pos); } catch(...) { ground_native::clear(); }
     } catch(...) {
         diagnostic("OXRMP: native frame stopped after C++ exception; reload level to retry");
         clear_components();

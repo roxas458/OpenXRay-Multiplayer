@@ -31,7 +31,7 @@ int main(){
  for(std::size_t n=0;n<b.size();++n)CHECK(!decode_environment(b.data(),n,d));
  for(const auto& bad:{"../surge","a/b","x\\y","NAME%0","a:"," "}){auto x=s;x.effect=bad;CHECK(!valid_environment(x));}
  auto x=s;x.sky_ms=86400000;CHECK(!valid_environment(x));x=s;x.effect.clear();CHECK(!valid_environment(x));x=s;x.frame_key[1]=0;CHECK(!valid_environment(x));
- auto extra=b;extra.push_back(1);CHECK(!decode_environment(extra.data(),extra.size(),d));extra=b;extra.back()=0;CHECK(!decode_environment(extra.data(),extra.size(),d));
+ auto extra=b;extra.push_back(1);CHECK(!decode_environment(extra.data(),extra.size(),d));extra=b;extra[extra.size()-2]=0; /* final effect byte, before shelter status */CHECK(!decode_environment(extra.data(),extra.size(),d));
  EnvironmentMirror mirror;CHECK(!mirror.sample(1,99,500));CHECK(!mirror.accept(1,22,s,500));CHECK(mirror.accept(1,99,s,500));
  auto p=mirror.sample(1,99,700);CHECK(p&&p->sky_ms==1000&&p->clock_ms==1600&&p->remaining_ms==10000);
  CHECK(!mirror.accept(1,99,s,1400));CHECK(!mirror.sample(1,99,3101));CHECK(!mirror.sample(2,99,700));CHECK(!mirror.sample(1,14,700));

@@ -9,6 +9,8 @@ def udp():
 def main():
     count=int(sys.argv[2]) if len(sys.argv)>2 else 4
     nominal=int(sys.argv[3]) if len(sys.argv)>3 else 0
+    mode=sys.argv[4] if len(sys.argv)>4 else "motion"
+    if mode not in ("motion","ground"):raise ValueError("fixed scenario only")
     if nominal not in (0,150,200): raise ValueError("fixed loopback link profiles only")
     if count not in (4,8):raise ValueError("fixed four/eight-process fixtures only")
     binary=str(pathlib.Path(sys.argv[1]).resolve());reserve=udp();port=reserve.getsockname()[1];reserve.close()
@@ -39,7 +41,12 @@ def main():
                     key=(i,down);n=counter.get(key,0)+1;counter[key]=n
                     # Only this fixture's final NPC motion datagrams to player 1;
                     # a reliable periodic baseline must repair its final position.
-                    if down and i==0 and b"OX\x11\x17" in data and (pathlib.Path(work)/"withhold-final-motion").exists():
+                    # The loot scenario instead discards one real reliable host
+                    # snapshot addressed to guest #1. Normal ENet recovery must
+                    # deliver one copy, followed by the authoritative withdrawal.
+                    if mode=="ground" and down and i==0 and not withheld and b"OX\x11\x2e" in data:
+                        withheld+=1;continue
+                    if mode=="motion" and down and i==0 and b"OX\x11\x17" in data and (pathlib.Path(work)/"withhold-final-motion").exists():
                         withheld+=1;continue
                     if n>15 and n%(23 if nominal else 11)==0:dropped+=1;continue
                     delay=(.080 if n%7==2 else .025 if n%7==3 else .003)
@@ -66,9 +73,9 @@ def main():
             for i,p in enumerate(children):
                 if p.poll() is None:p.kill()
                 output=p.communicate()[0];print(output.strip())
-                ok=ok and p.returncode==0 and f"MOTION_PROCESS_OK {i}" in output
-            print(f"loopback impairment: dropped {dropped} actual ENet datagrams; {delayed} extra-delayed; {reordered} delivered out of order; nominal host/guest RTT {nominal} ms; {withheld} last NPC-motion datagrams withheld")
-            if not ok or dropped<10 or delayed<10 or withheld<1 or (nominal and reordered<1):raise SystemExit(1)
+                ok=ok and p.returncode==0 and f"{mode.upper()}_PROCESS_OK {i}" in output
+            print(f"loopback impairment: dropped {dropped} actual ENet datagrams; {delayed} extra-delayed; {reordered} delivered out of order; nominal host/guest RTT {nominal} ms; {withheld} target {mode} datagrams withheld")
+            if not ok or dropped<(2 if mode=="ground" else 10) or delayed<10 or withheld<1 or (nominal and reordered<1):raise SystemExit(1)
         finally:
             for p in children:
                 if p.poll() is None:p.kill();p.wait()

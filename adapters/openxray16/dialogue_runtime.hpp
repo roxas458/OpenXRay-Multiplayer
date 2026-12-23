@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "dialogue_transport.hpp"
 #include "dialogue_hud.hpp"
+#include "dialogue_invite_window.hpp"
 #include "campaign_native.hpp"
 #include "UIGameSP.h"
 #include "InventoryOwner.h"
@@ -106,7 +107,7 @@ bool host_accept_talk(){
    if(!npc||!owner||owner->IsTalking()||npc->story_id()!=v.story||section_id(npc->cNameSect().c_str())!=v.section)return false;
    if(!native::talk_accept_invite(*request))return false; // revalidates the guest lease and distance
    g_actor->RunTalkDialog(owner,false); // stock OfferTalk; no change to gaze, position, scripts, or inventory
-   return true;
+   return g_actor&&g_actor->IsTalking()&&g_actor->GetTalkPartner()==owner;
   }
   return false;
  }
@@ -122,11 +123,15 @@ bool talk_shortcut(unsigned row) {
  if(campaign_actions_blocked()){native::talk_barrier(true);return true;}
  if(!native::talk_enabled()||native::is_host())return false;
  const auto o=native::talk_offer();if(!o.npc)return false;
- if(row<o.options.size())native::talk_request(row);
- return true; // do not also switch weapon or fire a second command
+ if(!native::shared_campaign()){
+  if(row>=dialogue_pages::per_page)return false;
+  if(row<o.options.size())native::talk_request(row);
+  return true;
+ }
+ return dialogue_hud::shortcut(o,row,[](std::size_t which){native::talk_request(which);});
 }
-inline std::pair<std::uint64_t,std::uint32_t>& invite_displayed(){static std::pair<std::uint64_t,std::uint32_t> v{};return v;}
-inline void clear_dialogue(){invite_displayed()={};talk_seen_stamp()={};talk_epoch()=0;dialogue_hud::clear();}
+inline dialogue_invites::Window& pending_talk(){static dialogue_invites::Window window;return window;}
+inline void clear_dialogue(){pending_talk()={};talk_seen_stamp()={};talk_epoch()=0;dialogue_hud::clear();}
 inline void update_dialogue(){
  if(!native::talk_enabled()){clear_dialogue();return;}
  if(talk_epoch()!=native::connection_epoch()){clear_dialogue();talk_epoch()=native::connection_epoch();}
@@ -134,10 +139,15 @@ inline void update_dialogue(){
  auto o=blocked?DialogueOffer{}:native::talk_offer();if(native::is_host()&&o.npc&&(TalkClock::now()-talk_seen_stamp())>std::chrono::seconds(1)){
   native::talk_publish({});o={};
  }
+ if(blocked)pending_talk()={};
  if(!blocked&&native::is_host()){
-  const auto i=native::talk_invitation();
-  if(i && invite_displayed()!=std::make_pair(i->peer,i->invite.sequence)){
-   invite_displayed()={i->peer,i->invite.sequence};
+  const auto i=native::talk_invitation();const bool campaign=native::shared_campaign();
+  const auto poll=pending_talk().observe(i?i->peer:0,i?i->invite.sequence:0,TalkClock::now(),campaign);
+  // A first unsuccessful proximity/UI check is not a permanent rejection.
+  // Try again only while the bridge still holds this exact guest's request.
+  const bool opened=poll.attempt&&host_accept_talk();
+  const bool consumed=poll.attempt&&!opened&&!native::talk_invitation();
+  if(i && !opened && (poll.first||consumed)){
    std::string name="NPC";
    for(const auto& v:campaign_native::state().agents.slots)if(v.second.id==i->invite.npc&&v.second.life==AgentLife::alive){
      auto* obj=smart_cast<CGameObject*>(Level().Objects.net_Find(v.first));
@@ -146,8 +156,11 @@ inline void update_dialogue(){
         name=dialogue_view::label(owner->Name(),dialogue_hud::russian(),64);
      break;
    }
-   if(native::shared_campaign()){
-    if(!host_accept_talk())dialogue_hud::push(native::peer_name(i->peer)+" > "+name+" | "+journal_view::tr(dialogue_hud::russian(),"Stand within 2 m of the NPC and try again.",u8"Подойдите к NPC на 2 м и повторите запрос."));
+   if(campaign){
+    const auto ru=dialogue_hud::russian();
+    auto tip=consumed?journal_view::tr(ru,"Conversation unavailable; ask the guest to try again.",u8"Диалог недоступен. Пусть напарник повторит запрос."):
+      journal_view::tr(ru,"Approach within 2 m while the invitation is active.",u8"Подойдите к NPC на 2 м, пока действует приглашение.");
+    dialogue_hud::push(native::peer_name(i->peer)+" > "+name+" | "+tip);
    }else dialogue_hud::push("P"+std::to_string(i->peer)+" > "+name+" | Look at this NPC, Left Alt + Enter to talk.");
   }
  }
