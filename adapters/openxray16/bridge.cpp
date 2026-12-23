@@ -155,7 +155,15 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
                 log("OXRMP: invalid local connection configuration"); return;
             }
             const auto* probe=menu_session::launch_value("OXRMP_LOCAL_DROPIN");
-            host_probe=hosting&&probe&&std::strcmp(probe,"1")==0;
+            const bool local_probe=probe&&std::strcmp(probe,"1")==0;
+            if(local_probe&&!hosting){
+                // The menu owns an independent read-only probe socket. A
+                // manually loaded local actor may not fall back to OX ready,
+                // even if an ordinary host happens to own the configured port.
+                log("OXRMP: local drop-in preflight is menu-only; guest gameplay is not enabled");
+                return;
+            }
+            host_probe=hosting&&local_probe;
             if(host_probe){
                 const auto* dir=menu_session::launch_value("OXRMP_LOCAL_DROPIN_DIR");
                 if(!shared||address!="127.0.0.1"||!dir||!*dir){

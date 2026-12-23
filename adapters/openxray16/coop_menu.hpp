@@ -3,6 +3,7 @@
 #include "menu_session.hpp"
 #include "dropin_menu_probe.hpp"
 #include "dropin_menu_text.hpp"
+#include "remote_level_entry_native.hpp"
 #include "checkpoint_options.hpp"
 #include "menu_text.hpp"
 #include "peer_name_edit.hpp"
@@ -22,7 +23,7 @@ class Dialog final: public CUIDialogWnd {
     bool ru_=russian(), error_=false, campaign_=false;
     CUIEditBox *ip_,*port_,*nick_;
     CUI3tButton *host_,*join_,*solo_,*back_,*shared_,*apply_,*mode_;
-    CUIStatic *status_,*latency_,*help_;
+    CUIStatic *status_,*latency_,*help_,*map_assets_;
     bool probe_controls_=false;
     dropin_menu::Probe probe_;
     dropin_menu::Flow<dropin_menu::Probe> check_{probe_};
@@ -68,13 +69,18 @@ class Dialog final: public CUIDialogWnd {
     }
     void stop_probe(){
         check_.cancel();shown_=dropin_menu::Result::off;
+        if(probe_controls_)map_assets_->SetText("");
     }
     void paint_probe(){
         const auto r=check_.result();
         if(r==shown_||r==dropin_menu::Result::idle)return;
         shown_=r;
         std::string info=dropin_menu::message(r,ru_);
-        if(r==dropin_menu::Result::verified_locked)info+=probe_.observed_level();
+        if(r==dropin_menu::Result::verified_locked){
+            info+=probe_.observed_level();
+            const auto assets=remote_entry::inspect_mounted(probe_.observed_level());
+            map_assets_->SetText(remote_entry::text(assets,ru_));
+        }else if(probe_controls_)map_assets_->SetText("");
         status_->SetTextColor(r==dropin_menu::Result::verified_locked?0xffb5dcc1:0xffe9cf95);
         status_->SetText(info.c_str());
     }
@@ -157,7 +163,7 @@ public:
         nick_=edit(226,348,285,true);apply_=button(540,347,190,menu_text::apply_name(ru_));
         label(226,377,560,20,menu_text::nick_hint(ru_),0xffbeb49e);
         label(226,405,575,24,menu_text::localhost(ru_),0xffe0d9c8);
-        label(226,430,575,24,menu_text::lan(ru_),0xffe0d9c8);
+        map_assets_=label(226,430,575,24,menu_text::lan(ru_),0xffe0d9c8);
         help_=label(226,455,575,24,menu_text::world(ru_),0xffe0d9c8);
         status_=label(226,490,580,30,"",0xffe9cf95);
         host_=button(225,532,178,menu_text::host(ru_)); join_=button(420,532,178,menu_text::client(ru_));
@@ -165,7 +171,7 @@ public:
         latency_=label(226,570,370,23,"",0xffbeb49e);
         label(226,609,580,20,dropin_menu::opted_in()?dropin_menu::probe_keys(ru_):menu_text::keys(ru_),0xffbeb49e);
         if(dropin_menu::opted_in()){
-            latency_->Show(false);
+            latency_->Show(false);map_assets_->SetText("");
             probe_controls_=true;join_->SetText(dropin_menu::probe_label(ru_));
             auto* unavailable=button(225,569,373,dropin_menu::load_label(ru_));
             unavailable->SetStateTextColor(0xffa99e8a,S_Disabled);unavailable->Enable(false);

@@ -48,6 +48,11 @@ struct Token {
 inline bool operator==(const Token& a,const Token& b) noexcept {
     return std::tie(a.session,a.epoch,a.peer,a.serial)==std::tie(b.session,b.epoch,b.peer,b.serial);
 }
+// Exact native save bytes and the latest observed gameplay rows do NOT
+// establish that the rows belonged to that save tick. Preserve this
+// distinction across wire, host acknowledgement, and guest installation.
+enum class Basis:std::uint8_t { checkpoint_bound=1,live_after_save=2 };
+inline bool valid(Basis b){return b==Basis::checkpoint_bound||b==Basis::live_after_save;}
 struct Offer {
     Token token;
     Profile target;
@@ -55,10 +60,11 @@ struct Offer {
     std::uint16_t agents{},quests{};
     std::uint64_t checksum{};
     party_profile::Guid campaign{}; // installed local campaign, not a peer slot or transport nonce
+    Basis basis=Basis::checkpoint_bound;
     std::size_t count()const {return std::size_t(1)+agents+quests;}
 };
 inline bool same(const Offer& a,const Offer& b){
-    return a.token==b.token && a.base==b.base && a.campaign==b.campaign && a.agents==b.agents && a.quests==b.quests && a.checksum==b.checksum &&
+    return a.token==b.token && a.base==b.base && a.basis==b.basis && a.campaign==b.campaign && a.agents==b.agents && a.quests==b.quests && a.checksum==b.checksum &&
         std::tie(a.target.game,a.target.protocol,a.target.adapter,a.target.manifest)==
         std::tie(b.target.game,b.target.protocol,b.target.adapter,b.target.manifest);
 }
@@ -109,16 +115,17 @@ class Host {
     std::uint64_t session_,serial_{},checksum_{};
     Profile target_{};
     party_profile::Guid campaign_{};
+    Basis basis_=Basis::checkpoint_bound;
     BaselineId last_{};
     std::optional<Snapshot> snapshot_;
     std::map<std::uint64_t,Slot> slots_;
 public:
     explicit Host(std::uint64_t session):session_(session){}
     void fence(){snapshot_.reset();slots_.clear();}
-    bool publish(const Profile& target,const BaselineId& base,const Snapshot& snap,const party_profile::Guid& campaign){
-        if(!session_||campaign==party_profile::Guid{}||(campaign_!=party_profile::Guid{}&&campaign_!=campaign)||!valid_base(target,base)||!newer(base,last_)||!detail::valid(snap,base.level))return false;
+    bool publish(const Profile& target,const BaselineId& base,const Snapshot& snap,const party_profile::Guid& campaign,Basis basis){
+        if(!valid(basis)||!session_||campaign==party_profile::Guid{}||(campaign_!=party_profile::Guid{}&&campaign_!=campaign)||!valid_base(target,base)||!newer(base,last_)||!detail::valid(snap,base.level))return false;
         const auto sum=detail::checksum(snap);if(!sum)return false;
-        fence();campaign_=campaign;target_=target;last_=base;snapshot_=snap;checksum_=sum;return true;
+        fence();basis_=basis;campaign_=campaign;target_=target;last_=base;snapshot_=snap;checksum_=sum;return true;
     }
     void expire(std::uint64_t now){
         for(auto it=slots_.begin();it!=slots_.end();){
@@ -132,7 +139,7 @@ public:
         const auto old=slots_.find(peer);if(old!=slots_.end())return old->second.offer;
         if(slots_.size()>=max_guests||serial_==UINT64_MAX)return {};
         Offer o{{session_,last_.epoch,peer,++serial_},target_,last_,static_cast<std::uint16_t>(snapshot_->agents.size()),
-            static_cast<std::uint16_t>(snapshot_->quests.size()),checksum_,campaign_};
+            static_cast<std::uint16_t>(snapshot_->quests.size()),checksum_,campaign_,basis_};
         slots_.emplace(peer,Slot{o,now,0,false});return o;
     }
     // Reliable ordered transport takes one typed piece at a time. If enqueue
@@ -145,7 +152,7 @@ public:
     std::optional<Admit> accept(std::uint64_t peer,const Ack& ack,std::uint64_t now){
         expire(now);auto it=slots_.find(peer);if(it==slots_.end())return {};
         auto& s=it->second;
-        if(s.sent!=s.offer.count()||!same(s.offer,ack.offer)||ack.checksum!=s.offer.checksum)return {};
+        if(s.offer.basis!=Basis::checkpoint_bound||s.sent!=s.offer.count()||!same(s.offer,ack.offer)||ack.checksum!=s.offer.checksum)return {};
         s.ready=true;return Admit{s.offer.token};
     }
     bool ready(std::uint64_t peer)const{auto it=slots_.find(peer);return it!=slots_.end()&&it->second.ready;}
@@ -166,7 +173,7 @@ public:
     // serial AND invalidated baseline, including an unseen higher retry ticket.
     void fence(){if(newer(last_,invalidated_))invalidated_=last_;clear();}
     bool begin(const Offer& o,const Profile& local){
-        if(!session_||peer_<2||o.token.session!=session_||o.token.peer!=peer_||!o.token.serial||
+        if(!valid(o.basis)||!session_||peer_<2||o.token.session!=session_||o.token.peer!=peer_||!o.token.serial||
            o.token.epoch!=o.base.epoch||!valid_base(o.target,o.base)||!compatible_world(o.target,local)||
            o.campaign==party_profile::Guid{}||o.agents>max_campaign_agents||o.quests>max_campaign_quests||!o.checksum)return false;
         if(plan_&&same(*plan_,o))return true;
@@ -196,7 +203,7 @@ public:
     // complete typed snapshot is staged/applied atomically. No receipt is
     // issued on false. The caller must fence before changing that native world.
     template<class Apply> std::optional<Ack> install(const Profile& loaded,const BaselineId& verified,Apply&& apply){
-        if(!plan_||received_!=plan_->count()||!(verified==plan_->base)||!compatible_world(plan_->target,loaded)||
+        if(!plan_||plan_->basis!=Basis::checkpoint_bound||received_!=plan_->count()||!(verified==plan_->base)||!compatible_world(plan_->target,loaded)||
            plan_->target.adapter!=loaded.adapter)return {};
         if(!installed_){
             if(!complete_||

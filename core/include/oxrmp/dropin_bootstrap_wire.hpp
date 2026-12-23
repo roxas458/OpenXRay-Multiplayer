@@ -11,7 +11,7 @@ constexpr std::size_t limit=max_packet+38;
 constexpr std::uint8_t version=2;
 namespace codec {
 inline bool token_ok(const Token& t){return t.session&&t.epoch&&t.peer>=2&&t.serial;}
-inline bool offer_ok(const Offer& o){return token_ok(o.token)&&o.campaign!=party_profile::Guid{}&&o.base.epoch==o.token.epoch&&valid_base(o.target,o.base)&&
+inline bool offer_ok(const Offer& o){return valid(o.basis)&&token_ok(o.token)&&o.campaign!=party_profile::Guid{}&&o.base.epoch==o.token.epoch&&valid_base(o.target,o.base)&&
     o.agents<=max_campaign_agents&&o.quests<=max_campaign_quests&&o.checksum;}
 inline void put(Bytes& b,std::uint64_t v,unsigned n){while(n--){b.push_back(static_cast<std::uint8_t>(v));v>>=8;}}
 inline void put_token(Bytes& b,const Token& t){for(auto x:{t.session,t.epoch,t.peer,t.serial})put(b,x,8);}
@@ -19,7 +19,7 @@ inline bool put_offer(Bytes& b,const Offer& o){
     if(!offer_ok(o))return false;
     Message msg{Kind::hello};msg.profile=o.target;auto profile=oxrmp::encode(msg);if(profile.empty())return false;
     put_token(b,o.token);put(b,o.base.level,8);put(b,o.base.receipt,8);put(b,o.base.byte_count,8);
-    put(b,o.base.generation,4);put(b,o.agents,2);put(b,o.quests,2);put(b,o.checksum,8);for(auto word:o.campaign)put(b,word,8);b.insert(b.end(),profile.begin(),profile.end());return true;
+    put(b,o.base.generation,4);put(b,o.agents,2);put(b,o.quests,2);put(b,o.checksum,8);for(auto word:o.campaign)put(b,word,8);put(b,static_cast<std::uint8_t>(o.basis),1);b.insert(b.end(),profile.begin(),profile.end());return true;
 }
 inline Bytes encoded_row(const Row& r){
     if(auto e=std::get_if<EnvironmentState>(&r)){Message m{Kind::environment,1};m.environment=*e;return oxrmp::encode(m);}
@@ -32,9 +32,9 @@ struct Reader {
     std::uint64_t get(unsigned count){std::uint64_t v=0;for(unsigned i=0;i<count;++i)v|=std::uint64_t(*d++)<<(8*i);n-=count;return v;}
     Token token(){return {get(8),get(8),get(8),get(8)};}
     bool offer(Offer& out){
-        if(n<92)return false; // token + base fields/counts/checksum + inner magic/type
+        if(n<93)return false; // token + base fields/counts/checksum + inner magic/type
         out.token=token();out.base={out.token.epoch,get(8),get(8),get(8),static_cast<std::uint32_t>(get(4))};
-        out.agents=static_cast<std::uint16_t>(get(2));out.quests=static_cast<std::uint16_t>(get(2));out.checksum=get(8);for(auto& word:out.campaign)word=get(8);
+        out.agents=static_cast<std::uint16_t>(get(2));out.quests=static_cast<std::uint16_t>(get(2));out.checksum=get(8);for(auto& word:out.campaign)word=get(8);out.basis=static_cast<Basis>(get(1));
         if(d[3]!=static_cast<unsigned>(Kind::hello))return false;
         auto inner=oxrmp::decode(d,n);if(!inner||inner->kind!=Kind::hello)return false;
         out.target=std::move(inner->profile);return offer_ok(out);
@@ -81,7 +81,8 @@ inline std::optional<Frame> unpack(const std::uint8_t* d,std::size_t n){
 
 // Probe-only frames (not coordinator ACK/Admit). One closed typed profile
 // request; host-originated revoke/keepalive only identify an existing ticket.
-enum class Control:std::uint8_t { revoke=6,lease=7 };
+enum class Control:std::uint8_t { revoke=6 };
+enum class Query:std::uint8_t { challenge=8,response=9 };
 inline bool header(const std::uint8_t* d,std::size_t n,std::uint8_t tag){
     return d&&n>=4&&n<=limit&&d[0]=='O'&&d[1]=='B'&&d[2]==version&&d[3]==tag;
 }
@@ -102,5 +103,15 @@ inline Bytes control(Control c,const Token& t){
 inline std::optional<Token> controlled(const std::uint8_t* d,std::size_t n,Control c){
     if(n!=36||!header(d,n,static_cast<std::uint8_t>(c)))return {};
     codec::Reader r{d+4,n-4};auto t=r.token();return codec::token_ok(t)?std::optional<Token>(t):std::nullopt;
+}
+inline Bytes query(Query c,const Token& t,std::uint32_t serial){
+    if(!codec::token_ok(t)||!serial)return {};
+    Bytes b{'O','B',version,static_cast<std::uint8_t>(c)};codec::put_token(b,t);codec::put(b,serial,4);return b;
+}
+inline std::optional<std::pair<Token,std::uint32_t>> queried(const std::uint8_t* d,std::size_t n,Query c){
+    if(n!=40||!header(d,n,static_cast<std::uint8_t>(c)))return {};
+    codec::Reader r{d+4,n-4};auto t=r.token();auto s=static_cast<std::uint32_t>(r.get(4));
+    if(!codec::token_ok(t)||!s)return {};
+    return std::make_pair(t,s);
 }
 }

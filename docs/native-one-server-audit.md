@@ -33,3 +33,24 @@ python3 tests/native_stock_spawn_contract.py engines/openxray16
 ```
 
 Requires the pinned Git object and a C++17 GCC/Clang-compatible compiler. The test compiles the **unaltered function bodies** of `Perform_connect_spawn` and `SendConnectionData` from that commit with explicit stand-ins for entities, client state and packet recording. It exercises parent ordering, phantom suppression, initial host ownership, a second client with no local actor, and a newly online unowned object. It neither links a complete engine nor runs a retail client.
+
+## First native read-only export: one stalker
+
+`adapters/openxray16/host_stalker_projection.hpp` now exposes `capture` for a **const** `CSE_ALifeHumanStalker` in the running single-player host's `xrServer`. It returns an owned fixed-size record only when the host client is the accepted owner, the registry lookup returns that exact NPC, and the graph GUID, vertex and source level agree. The NPC must be online and ALife-controlled, have no parent or phantom ID, and not carry the stock player/phantom flags. Attached items, inventory, opaque client data, behavior scripts, names and children are not exported. The caller must provide a current owner-thread host revision; the helper does not mint epochs or persistent object identities.
+
+The record contains a validated section name, native ID and graph/node, position, body yaw, torso yaw/pitch/roll and health. These are **server-entity** observations rather than proof of the most recent rendered animation. This is a local callable adapter, not yet invoked by the normal frame loop. No admission, transport, packet dispatch, guest entity, camera or second AI simulation is created.
+
+`Spawn_Write(packet, FALSE)` on a live entity is not a const alternative: the stock base method marks `M_SPAWN_VERSION` on the source, calls `assign_script_values()`, and includes opaque client data. The human STATE writer also calls its AI brain. The new exporter never calls those paths, temporarily flips flags, steals ownership or clears/restores payloads.
+
+### Native test, not a retail playthrough
+
+Build pinned Linux Debug xrGame with `CMAKE_EXPORT_COMPILE_COMMANDS=ON`. Then run:
+
+```sh
+python3 tests/run_native_stalker_projection.py \
+  --engine engines/openxray16 \
+  --build-dir /path/to/engine-build \
+  --library-dir engines/openxray16/bin/x86_64/Debug
+```
+
+The fixture constructs a real native stalker, two native client objects, and a real `CGameGraph` from a small synthetic INI/graph. The registry lookup itself is a test stand-in: no gameplay server or network is started. It compares the typed pose with the real stalker's `UPDATE_Write` into local memory, checks its owner, flags, children, processed bit and client-data storage contents/identity before and after projection, rejects invalid inputs, and checks the returned record does not alias source strings. A separate disposable native stalker with a stub STATE payload demonstrates that the real base `Spawn_Write(FALSE)` changes its version flag. No claim is made about executing the stock AI brain or rendering this record on another computer.

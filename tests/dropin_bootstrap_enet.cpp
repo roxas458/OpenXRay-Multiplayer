@@ -37,7 +37,7 @@ int main(){
     const auto level=campaign_level_id(z.adapter);BaselineId base{71,level,90201,4011,3};
     Snapshot book;book.sky.level=level;book.sky.revision=1;book.sky.cycle="mist";book.sky.frame_key={77,78};
     QuestState q;q.id=81;q.task=4000;q.revision=2;q.phase=QuestPhase::active;book.quests.push_back(q);
-    Host h(21015);CHECK(h.publish(z,base,book,campaign));
+    Host h(21015);CHECK(h.publish(z,base,book,campaign,Basis::checkpoint_bound));
     Client first(2,z),late(3,j);CHECK(first.socket&&late.socket);
     std::map<ENetPeer*,std::uint64_t> ids;std::uint64_t serial=1;
     std::optional<Piece> stale;std::optional<Ack> previous;
@@ -106,7 +106,7 @@ int main(){
     CHECK(wait([&]{return late.pieces==1;})&&!h.ready(3)&&!late.gate.ready()&&late.applied==0);
     h.fence();first.gate.fence();late.gate.fence();CHECK(!h.ready(2)&&!h.ready(3)&&!first.gate.ready());
     ++base.epoch;base.generation=1;++base.receipt;book.quests[0].phase=QuestPhase::completed;book.sky.cycle="storm";
-    CHECK(h.publish(z,base,book,campaign));
+    CHECK(h.publish(z,base,book,campaign,Basis::checkpoint_bound));
     for(auto& peer:ids){
         auto o=h.offer(peer.second,z,20);CHECK(o&&send_frame(peer.first,*o));
         auto old=*stale;old.token.peer=peer.second;CHECK(send_frame(peer.first,old)&&rows(peer.first,peer.second));

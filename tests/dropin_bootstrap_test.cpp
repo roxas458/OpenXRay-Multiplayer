@@ -17,7 +17,7 @@ int main(){
     s.agents.push_back(a);
     QuestState q;q.id=81;q.task=4000;q.revision=2;q.phase=QuestPhase::completed;s.quests.push_back(q);
     Host h(1903); Guest g(1903,2);
-    CHECK(!h.publish(freeplay,base,s,campaign)); CHECK(h.publish(z,base,s,campaign));
+    CHECK(!h.publish(freeplay,base,s,campaign,Basis::checkpoint_bound)); CHECK(h.publish(z,base,s,campaign,Basis::checkpoint_bound));
     CHECK(!h.offer(2,other,0)&&!h.offer(2,freeplay,0)&&!h.offer(1,z,0));
     // Negotiation can locate the host from a different installed map in the SAME world.
     auto offer=h.offer(2,j,0);CHECK(offer&&!h.ready(2)&&!g.ready());
@@ -25,7 +25,7 @@ int main(){
     // never a request to allocate the claimed size. Test both producer and decoder.
     for(const std::uint64_t size:std::array<std::uint64_t,7>{1,12,13,134217740,134217741,UINT64_MAX,0}){
         auto id=base;id.byte_count=size;Host check(1904);const bool valid=size==13||size==134217740;
-        CHECK(check.publish(z,id,s,campaign)==valid);
+        CHECK(check.publish(z,id,s,campaign,Basis::checkpoint_bound)==valid);
         Offer changed=*offer;changed.base=id;CHECK(!wire::pack(changed).empty()==valid);
         auto bytes=wire::pack(*offer);CHECK(bytes.size()>60);
         for(unsigned j=0;j<8;++j)bytes[52+j]=static_cast<std::uint8_t>(size>>(j*8));
@@ -48,7 +48,7 @@ int main(){
     // A previously unseen retry ticket from the invalidated baseline is
     // equally stale, even if its serial is newer than the last seen offer.
     auto in_flight=*offer;++in_flight.token.serial;CHECK(!g.begin(in_flight,z));
-    CHECK(!h.publish(z,base,s,campaign));++base.generation;CHECK(h.publish(z,base,s,campaign));
+    CHECK(!h.publish(z,base,s,campaign,Basis::checkpoint_bound));++base.generation;CHECK(h.publish(z,base,s,campaign,Basis::checkpoint_bound));
     auto next=h.offer(2,z,13);CHECK(next&&g.begin(*next,z)&&!g.receive(*e)&&!h.accept(2,*ack,14));
     CHECK(!h.accept(2,Ack{*next,next->checksum},14)); // no host rows sent yet
     // A changed but plausible typed payload cannot be installed or acknowledged.
@@ -59,11 +59,17 @@ int main(){
     for(std::uint64_t id=2;id<=8;++id)CHECK(h.offer(id,z,150000));
     CHECK(!h.offer(9,z,150000));h.leave(7);CHECK(h.offer(9,z,150000));
     Host malformed(911);auto broken=s;auto alias=a;alias.id+=max_campaign_agents;broken.agents.push_back(alias);
-    CHECK(!malformed.publish(z,base,broken,campaign));broken=s;broken.sky.level++;CHECK(!malformed.publish(z,base,broken,campaign));
-    broken=s;broken.quests.push_back(q);CHECK(!malformed.publish(z,base,broken,campaign));
-    broken=s;broken.agents.resize(max_campaign_agents+1);CHECK(!malformed.publish(z,base,broken,campaign));
+    CHECK(!malformed.publish(z,base,broken,campaign,Basis::checkpoint_bound));broken=s;broken.sky.level++;CHECK(!malformed.publish(z,base,broken,campaign,Basis::checkpoint_bound));
+    broken=s;broken.quests.push_back(q);CHECK(!malformed.publish(z,base,broken,campaign,Basis::checkpoint_bound));
+    broken=s;broken.agents.resize(max_campaign_agents+1);CHECK(!malformed.publish(z,base,broken,campaign,Basis::checkpoint_bound));
     // Same checkpoint generation numbers are legal in a genuinely new host epoch, never the reverse.
-    h.fence();auto newer=base;++newer.epoch;newer.generation=1;CHECK(h.publish(z,newer,s,campaign));h.fence();CHECK(!h.publish(z,base,s,campaign));
+    h.fence();auto newer=base;++newer.epoch;newer.generation=1;CHECK(h.publish(z,newer,s,campaign,Basis::checkpoint_bound));h.fence();CHECK(!h.publish(z,base,s,campaign,Basis::checkpoint_bound));
+    // A verified save receipt plus independently sampled newer poses/quest
+    // state is never a checkpoint-consistent apply, even through the core.
+    Host live(333);Guest observer(333,2);
+    CHECK(live.publish(z,base,s,campaign,Basis::live_after_save));auto o=live.offer(2,z,0);
+    CHECK(o&&observer.begin(*o,z));while(auto p=live.next(2))CHECK(observer.receive(*p));
+    CHECK(observer.complete()&&!observer.install(z,base,apply)&&!live.accept(2,Ack{*o,o->checksum},1));
     // A new connection cannot re-use the old host confirmations or guest identity.
     Guest different_session(999,2),different_peer(1903,3);
     CHECK(!different_session.begin(*offer,z)&&!different_peer.begin(*offer,z));

@@ -9,11 +9,12 @@ bool Endpoint::connect_dropin(std::uint16_t port,const Profile& p,const char* ip
 void Endpoint::fence_dropin(){p_->invalidate_probe();}
 std::optional<bootstrap::Offer> Endpoint::dropin_offer()const{
     if(!active()||!p_->dropin||p_->server||!p_->remote_offer||
-       Clock::now()-p_->last_probe_frame>std::chrono::milliseconds(2500))return {};
+       Clock::now()-p_->last_probe_frame>=Impl::probe_ttl)return {};
     return p_->remote_offer;
 }
 bool Endpoint::dropin_snapshot_complete()const{
-    return dropin_offer()&&p_->probe_guest&&p_->probe_guest->complete();
+    return active()&&!p_->server&&p_->remote_offer&&p_->probe_guest&&p_->probe_guest->complete()&&
+        p_->live_confirmed&&Clock::now()-p_->probe_confirmed<Impl::probe_ttl;
 }
 bool Endpoint::publish_dropin(const Profile& target,party_profile::Guid campaign,const bootstrap::BaselineId& base){
     if(!p_->probe_host||!is_ready()||p_->travel_frozen||!ground_generation()||
@@ -42,6 +43,6 @@ bool Endpoint::publish_dropin(const Profile& target,party_profile::Guid campaign
     // Snapshot-scoped, deterministic ordinal for repeated grants; never a
     // quest command, engine object id, or identity transferred to another era.
     for(auto& task:tasks){task.second.id=snap.quests.size()+1;snap.quests.push_back(std::move(task.second));}
-    if(!p_->probe_host->publish(target,base,snap,campaign))return false;
+    if(!p_->probe_host->publish(target,base,snap,campaign,bootstrap::Basis::live_after_save))return false;
     p_->revoke_probes();return true;
 }

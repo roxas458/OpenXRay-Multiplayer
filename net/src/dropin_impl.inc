@@ -8,11 +8,21 @@ struct Probe {
     std::uint64_t id{};
     std::optional<Profile> requested;
     std::optional<bootstrap::Token> offered;
-    Clock::time_point started=Clock::now(),lease{};
+    Clock::time_point started=Clock::now(),last_response{};std::uint32_t query_mark{};
 };
 std::map<ENetPeer*,Probe> probes;
 std::optional<bootstrap::Offer> remote_offer;
-Clock::time_point last_probe_frame{};
+static constexpr auto probe_ttl=std::chrono::milliseconds(2500);
+Clock::time_point last_probe_frame{},probe_queried{},probe_confirmed{};
+std::uint32_t query_number{};bool query_pending=false,live_confirmed=false;
+bool refresh_probe(Clock::time_point now){
+    if(!remote_offer||!probe_guest||!probe_guest->complete())return true;
+    if(query_pending)return now-probe_queried<probe_ttl;
+    if(live_confirmed&&now-probe_confirmed<std::chrono::milliseconds(600))return true;
+    if(query_number==UINT32_MAX)return false;
+    query_pending=true;probe_queried=now;
+    return send_bytes(remote,bootstrap::wire::query(bootstrap::wire::Query::challenge,remote_offer->token,++query_number));
+}
 static std::uint64_t millis(Clock::time_point now){return std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();}
 void probe_left(ENetPeer* peer){
     auto it=probes.find(peer);
@@ -25,7 +35,7 @@ void revoke_probes(){
         auto curr=it++;auto& x=curr->second;
         if(!x.offered)continue;
         if(!send_bytes(curr->first,bootstrap::wire::control(bootstrap::wire::Control::revoke,*x.offered))){drop_probe(curr->first);continue;}
-        x.offered.reset();
+        x.offered.reset();x.query_mark=0;x.last_response={};
     }
     enet_host_flush(host);
 }
@@ -53,6 +63,15 @@ bool service_probe(const ENetEvent& e){
         auto it=probes.find(e.peer);
         // No production path accepts peer claims of native install. Staging
         // does not prove that the private actor inventory has been isolated.
+        if(auto q=wire::queried(d,n,wire::Query::challenge)){
+            if(it==probes.end()||!it->second.requested){drop_probe(e.peer);return true;}
+            auto& m=it->second;
+            if(!m.offered||!(q->first==*m.offered)||ground_blocked||travel_frozen)return true; // fenced in transit
+            if(q->second<=m.query_mark||now-m.last_response<std::chrono::milliseconds(100))return true;
+            m.query_mark=q->second;m.last_response=now;
+            if(!send_bytes(e.peer,wire::query(wire::Query::response,*m.offered,q->second)))drop_probe(e.peer);
+            return true;
+        }
         auto req=wire::requested(d,n);
         if(it==probes.end()||it->second.requested||!req||!compatible_world(profile,*req)){drop_probe(e.peer);return true;}
         it->second.requested=std::move(*req);return true;
@@ -60,14 +79,19 @@ bool service_probe(const ENetEvent& e){
     const auto valid_control=[&](wire::Control c){auto t=wire::controlled(d,n,c);return t&&remote_offer&&remote_offer->token==*t;};
     if(valid_control(wire::Control::revoke)){
         if(probe_guest)probe_guest->fence();
-        remote_offer.reset();last_probe_frame={};return true;
+        remote_offer.reset();last_probe_frame={};query_pending=live_confirmed=false;return true;
     }
-    if(valid_control(wire::Control::lease)){last_probe_frame=now;return true;}
+    if(auto q=wire::queried(d,n,wire::Query::response)){
+        if(!remote_offer||!(remote_offer->token==q->first))return true; // prior revoked offer
+        if(!query_pending||query_number!=q->second||now-probe_queried>=probe_ttl)return false;
+        last_probe_frame=probe_confirmed=now;query_pending=false;live_confirmed=true;return true;
+    }
     auto f=wire::unpack(d,n);if(!f)return false;
     if(auto o=std::get_if<Offer>(&*f)){
+        if(o->basis!=Basis::live_after_save)return false;
         if(!probe_guest)probe_guest.emplace(o->token.session,o->token.peer);
         if(!probe_guest->begin(*o,profile))return false;
-        remote_offer=*o;last_probe_frame=now;return true;
+        remote_offer=*o;last_probe_frame=now;query_pending=live_confirmed=false;return true;
     }
     if(auto row=std::get_if<Piece>(&*f)){
         if(!probe_guest||!remote_offer||!probe_guest->receive(*row))return false;
@@ -87,7 +111,7 @@ void flush_probes(Clock::time_point now){
         if(!m.offered){
             auto o=probe_host->offer(m.id,*m.requested,millis(now));if(!o)continue;
             if(!send_bytes(peer,wire::pack(*o))){drop_probe(peer);continue;}
-            m.offered=o->token;m.lease=now;
+            m.offered=o->token;
         }
         bool failed=false;
         for(unsigned i=0;i<8&&writable();++i){
@@ -95,9 +119,6 @@ void flush_probes(Clock::time_point now){
             if(!send_bytes(peer,wire::pack(*row))){failed=true;break;}
         }
         if(failed){drop_probe(peer);continue;}
-        if(writable()&&now-m.lease>=std::chrono::milliseconds(600)){
-            if(!send_bytes(peer,wire::control(wire::Control::lease,*m.offered))){drop_probe(peer);continue;}
-            m.lease=now;
-        }
+
     }
 }

@@ -29,7 +29,15 @@ const char* launch_value(const char* key) noexcept {
     if(std::strcmp(key,"OXRMP_MODE")==0)
         return selected.role==Role::host?"host":(selected.role==Role::client?"client":nullptr);
     if(std::strcmp(key,"OXRMP_GAME")==0) return "cop";
-    if(std::strcmp(key,"OXRMP_MANIFEST")==0) return "cop-local-test";
+    if(std::strcmp(key,"OXRMP_MANIFEST")==0) {
+        // The isolated launcher chooses a stable label for BOTH installations.
+        // Selecting Host again must not rename that campaign. The normal
+        // profile builder still validates the supplied label and both GUIDs.
+        const char* probe=std::getenv("OXRMP_LOCAL_DROPIN");
+        if(selected.shared_campaign&&selected.role!=Role::solo&&probe&&!std::strcmp(probe,"1"))
+            if(const char* label=std::getenv(key))return label;
+        return "cop-local-test";
+    }
     if(std::strcmp(key,"OXRMP_ADDRESS")==0) return selected.address;
     if(std::strcmp(key,"OXRMP_PORT")==0) return service;
     return std::getenv(key);

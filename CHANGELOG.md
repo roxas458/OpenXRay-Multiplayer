@@ -2,11 +2,12 @@
 
 ## 0.15.0-dev — Authoritative Shared World & Drop-in Campaign foundation (feature branch)
 
-- Typed drop-in offer, snapshot pieces, acknowledgement and admission commit: exercised independently over ENet, **not enabled in live gameplay yet**.
+- Typed drop-in offer and snapshot pieces are exercised through an explicit loopback-only read-only preflight. Experimental menu checks the live host and local immutable export; **native gameplay admission/loading remains disabled**.
 - Independent bounded durable guest profiles; starter state is enrolled once per campaign/guest identity, with compare-and-swap updates. No native actor inventory application yet.
-- Capture and locally stage verified host-native save metadata; no raw guest import or automatic guest load.
+- Capture and locally stage verified host-native save metadata. Opt-in trusted same-PC packages have a durable campaign lineage, immutable generated files, disk quota and guest non-loadable quarantine. No remote save import, no automatic guest load.
 - Complete online host NPC roster verifies same-world/epoch observation integrity before matching unique story NPCs. Separate local AI and physical simulation are still present.
-- Quest journal includes the host world epoch; partial/stale baselines cannot complete the campaign bootstrap after rollback.
+- Quest journal includes the host world epoch; partial/stale baselines cannot complete the campaign bootstrap after rollback. Ordinary same-map QuickLoad fences the journal; controlled travel freezes the ready roster.
+- Captured online NPC provenance is tied to actual save and stock registry lifetime. Read-only host-native stalker export does not mutate stock owner, flags or client data; native guest replica creation is not implemented.
 - [Acceptance requirements (Russian)](docs/authoritative-world-0.15-ru.md). Older wire builds are incompatible; retail Windows drop-in not yet implemented or tested.
 
 ## 0.14.0-dev — Shared World & Cooperative Continuity (feature branch)

@@ -689,6 +689,10 @@ bool Endpoint::announce_dialogue(const DialogueChoice& observed,const std::strin
 std::vector<Message> Endpoint::poll() {
     std::vector<Message> out;
     if(!active()) return out;
+    // A resumed menu must not make queued, pre-pause traffic fresh again.
+    if(p_->dropin&&!p_->server&&p_->remote_offer&&Clock::now()-p_->last_probe_frame>=Impl::probe_ttl){
+        close();return {};
+    }
     out.swap(p_->local_feed);
     ENetEvent e{};
     auto reject=[&](ENetPeer* peer,unsigned legacy=0) {
@@ -1022,7 +1026,7 @@ std::vector<Message> Endpoint::poll() {
         auto now=Clock::now();
         if(p_->server)p_->flush_probes(now);
         else if(now-p_->started>=std::chrono::milliseconds(bootstrap::pending_ms) ||
-                (p_->remote_offer&&now-p_->last_probe_frame>std::chrono::milliseconds(2500))){
+                (p_->remote_offer&&now-p_->last_probe_frame>=Impl::probe_ttl)||!p_->refresh_probe(now)){
             close();return {};
         }
         enet_host_flush(p_->host);return {};
