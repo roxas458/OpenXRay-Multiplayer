@@ -113,7 +113,7 @@ void frame(CActor* actor,const char* level) {
             native::tick(diagnostic,level,nullptr,nullptr,0.f,0.f,Motion::idle,Direction::forward,false,nullptr,Equipment{},0.f);
             // Stock QuickLoad can take several seconds to respawn the local CActor.
             // Pump receipts/timeouts without inventing health/pose or stopping the transport.
-            if(native::shared_campaign()) party_rollback::tick();
+            if(native::shared_campaign()){party_rollback::tick();native::talk_barrier(campaign_actions_blocked());}
             if(!native::session_ready() || epoch!=native::connection_epoch()) clear_components();
         }
         return;

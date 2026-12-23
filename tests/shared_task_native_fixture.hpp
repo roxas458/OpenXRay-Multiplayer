@@ -80,7 +80,7 @@ struct CUITalkWnd {
  CActor* m_pActor=&actor;CGameObject* m_pOthersInvOwner=&npc;
  Dialog dialog{}; DialogManager our{&dialog},other{&dialog}; DialogManager* m_pOurDialogManager=&our,*m_pOthersDialogManager=&other;
  Dialog* m_pCurrentDialog=&dialog;TalkBox box;TalkBox* UITalkDialogWnd=&box;
- bool m_bNeedToUpdateQuestions=false,m_oxrmpBusy=false;
+ bool m_bNeedToUpdateQuestions=false,m_oxrmpBusy=false,m_oxrmpRestart=false;
  std::vector<std::pair<shared_str,shared_str>> m_oxrmpRows;
  CUITalkWnd(){dialog.other=&other;}
  bool IsShown(){return actor.talking;}bool TopicMode(){return false;}
@@ -92,7 +92,7 @@ struct CUITalkWnd {
   }
   throw std::runtime_error("unapproved native script invoked");
  }
- bool OXRMP_Context();bool OXRMP_Commit(bool);void AskQuestion();void OXRMP_Update();void OXRMP_Close();void OXRMP_ObserveOriginal();
+ bool OXRMP_Blocked();bool OXRMP_Context();bool OXRMP_Commit(bool);void AskQuestion();void OXRMP_Update();void OXRMP_Close();void OXRMP_ObserveOriginal();
  void rows(){
   const bool active=!level.tasks.rows.empty();
   dialog.phrase.id=active?"turn_in":"accept";
@@ -101,6 +101,8 @@ struct CUITalkWnd {
  }
 };
 namespace oxrmp::runtime{
+inline bool fixture_blocked=false;
+inline bool campaign_actions_blocked()noexcept{return fixture_blocked;}
 inline bool campaign_guest()noexcept{return !native::is_host();}
 inline u64 talk_agent(std::uint16_t){return 71;}
 inline void talk_scene_seen(){}

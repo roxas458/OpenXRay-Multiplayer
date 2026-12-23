@@ -12,11 +12,12 @@ def dialogue_edits(engine):
     bool OXRMP_OriginalAskQuestion();
     void OXRMP_ObserveOriginal();
     bool OXRMP_Context();
+    bool OXRMP_Blocked();
     bool OXRMP_Commit(bool remote);
     void OXRMP_Update();
     void OXRMP_Close();
     xr_vector<std::pair<shared_str,shared_str>> m_oxrmpRows;
-    bool m_oxrmpBusy=false;''')
+    bool m_oxrmpBusy=false,m_oxrmpRestart=false;''')
     change('ui/UITalkWnd.cpp','#include "UITalkDialogWnd.h"','''#include "UITalkDialogWnd.h"
 #include "dialogue_transport.hpp"
 #include "dialogue_view.hpp"
@@ -40,7 +41,7 @@ void CUITalkWnd::OXRMP_OriginalAskQuestion()''')
         m_oxrmpRows.emplace_back(value,localized);
     UITalkDialogWnd->AddQuestion(localized.c_str(), value.c_str(), number, b_finalizer);''')
     change('ui/UITalkWnd.cpp','        m_sound.set_position(P);\n    }\n}', '        m_sound.set_position(P);\n    }\n    OXRMP_Update();\n}')
-    change('ui/UITalkWnd.cpp','    inherited::Show(status);','    if (!status) { OXRMP_Close(); m_oxrmpRows.clear(); }\n    inherited::Show(status);')
+    change('ui/UITalkWnd.cpp','    inherited::Show(status);','    if (status && oxrmp::runtime::campaign_actions_blocked()) { OXRMP_Blocked(); return; }\n    m_oxrmpRestart=false;\n    if (!status) { OXRMP_Close(); m_oxrmpRows.clear(); }\n    inherited::Show(status);')
     change('Level_input.cpp','#include "xrEngine/xr_level_controller.h"','#include "xrEngine/xr_level_controller.h"\n#include "runtime_api.hpp"')
     change('Level_input.cpp','    if (Device.dwPrecacheFrame)\n        return;\n\n    bool b_ui_exist',
            '''    if (Device.dwPrecacheFrame)
@@ -51,6 +52,10 @@ void CUITalkWnd::OXRMP_OriginalAskQuestion()''')
         return;
 
     bool b_ui_exist''')
+    # During rollback, freeze before the stock UpdateQuestions can run automatic
+    # phrases. After release dismiss the obsolete window, never replay its rows.
+    change('ui/UITalkWnd.cpp','void CUITalkWnd::Update()\n{',
+           'void CUITalkWnd::Update()\n{\n    if (OXRMP_Blocked()) { if (!oxrmp::runtime::campaign_actions_blocked()) HideDialog(); return; }')
     # Opening the native PDA's list of tasks shows a view of the host journal,
     # never writes CGameTask objects into a guest save. Don't mask the PDA map.
     change('ui/UITaskWnd.cpp','#include "UITaskWnd.h"','#include "UITaskWnd.h"\n#include "runtime_api.hpp"')
@@ -62,7 +67,7 @@ void CUITalkWnd::OXRMP_OriginalAskQuestion()''')
     change('ActorInput.cpp','    if (!psActorFlags.test(AF_MULTI_ITEM_PICKUP))\n        m_bPickupMode = true;',
            '    if (oxrmp::runtime::campaign_guest_use(this)) return;\n    if (!psActorFlags.test(AF_MULTI_ITEM_PICKUP))\n        m_bPickupMode = true;')
     change('actor_communication.cpp','void CActor::RunTalkDialog(CInventoryOwner* talk_partner, bool disable_break)\n{',
-           'void CActor::RunTalkDialog(CInventoryOwner* talk_partner, bool disable_break)\n{\n    if (this==g_actor && oxrmp::runtime::campaign_guest()) return;')
+           'void CActor::RunTalkDialog(CInventoryOwner* talk_partner, bool disable_break)\n{\n    if (this==g_actor && (oxrmp::runtime::campaign_guest() || oxrmp::runtime::campaign_actions_blocked())) return;')
     change('actor_communication.cpp','#include "Actor.h"','#include "Actor.h"\n#include "runtime_api.hpp"')
     change('actor_communication.cpp','void CActor::TryToTalk()\n{','void CActor::TryToTalk()\n{\n    if (oxrmp::runtime::guest_invite_talk(this)) return;')
     change('Level_input.cpp','    if (!g_bDisableAllInput && !Device.Paused() && g_actor && pInput &&\n        key >= SDL_SCANCODE_1','''    if (!g_bDisableAllInput && !Device.Paused() && g_actor && pInput &&

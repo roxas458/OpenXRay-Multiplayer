@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "party_reserve_native.hpp"
+#include "runtime_api.hpp"
 #include "dialogue_view.hpp"
 #include "journal_view.hpp"
 #include "xrEngine/GameFont.h"
@@ -11,7 +12,7 @@ inline Choice& choice(){static Choice state;return state;}
 inline bool clicked(u32 tag,CInventoryItem& item){
     if(tag<first||tag>first+2)return false;
     auto c=choice();choice()={};auto& store=reserve::local_store();
-    if(!native::shared_campaign()||!native::is_host()||c.epoch!=native::connection_epoch()||c.generation!=store.generation())return true;
+    if(!native::shared_campaign()||!native::is_host()||runtime::campaign_actions_blocked()||c.epoch!=native::connection_epoch()||c.generation!=store.generation())return true;
     auto now=reserve_native::inspect(item);
     if(!c.item||!now||!(*now==*c.item)||!native::handoff_same_item(now->local,c.cookie))return true;
     if(tag==first+2 && c.remove)store.erase(now->local);
@@ -22,7 +23,7 @@ inline bool clicked(u32 tag,CInventoryItem& item){
 // A grouped UI cell represents a stack of native items, not one item with a
 // manipulable count. This menu marks only its actual displayed representative.
 inline bool rows(CUIPropertiesBox& box,CInventoryItem& item){
-    auto& c=choice();c={};if(!native::shared_campaign()||!native::is_host())return false;
+    auto& c=choice();c={};if(!native::shared_campaign()||!native::is_host()||runtime::campaign_actions_blocked())return false;
     reserve_native::update(true);
     c.item=reserve_native::inspect(item);if(!c.item)return false;
     CUIListBox* list=nullptr;

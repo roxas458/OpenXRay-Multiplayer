@@ -26,8 +26,13 @@ int main(int argc,char** argv) try {
     int steps=0,seen_live=0;unsigned actions=0;bool started=false,done=false;
     bool spoke=false,requested=false,renamed=false;unsigned reports=0,authority=0,phases=0,sky_rev=0;
     auto last_sky=Clock::time_point{};std::vector<std::uint32_t> rtts,variations;
-    while(Clock::now()<until){const auto now=Clock::now();const auto time=std::chrono::duration<double>(now.time_since_epoch()).count();
-        for(const auto& m:ep.poll()){if(m.kind==Kind::welcome)REQUIRE(ep.ready());
+    unsigned welcomed=0,joined=0,left=0,ready_events=0,rejected=0;
+    while(Clock::now()<until && !has("dump-failure-state")){const auto now=Clock::now();const auto time=std::chrono::duration<double>(now.time_since_epoch()).count();
+        for(const auto& m:ep.poll()){if(m.kind==Kind::welcome){++welcomed;REQUIRE(ep.ready());}
+            if(m.kind==Kind::joined)++joined;
+            if(m.kind==Kind::ready)++ready_events;
+            if(m.kind==Kind::left)++left;
+            if(m.kind==Kind::reject)++rejected;
             if(m.id!=ep.id())reps.apply(m,time);
             if(wan&&m.kind==Kind::dialogue_observation){REQUIRE(role!=1&&m.observation.label=="Hello from the guest"&&m.observation.level==level&&++reports==1);}
             if(wan&&m.kind==Kind::dialogue_request){REQUIRE(host&&ep.claim_dialogue(m.id,m.choice.sequence)&&ep.resolve_dialogue(m.id,m.choice.sequence,DialogueResult::accepted));}
@@ -103,5 +108,7 @@ int main(int argc,char** argv) try {
             std::cout<<"MOTION_PROCESS_OK "<<role<<" presentation_frames="<<seen_live<<"\n";return 0;}
         std::this_thread::sleep_for(std::chrono::milliseconds(3));
     }
-    std::cerr<<"role="<<role<<" steps="<<steps<<" live="<<seen_live<<" actions="<<actions<<" reports="<<reports<<" event="<<authority<<" equipment="<<phases<<" roster="<<ep.identities().size()<<" rows="<<ep.agent_snapshots().size()<<"\n";return 2;
+    std::cerr<<"role="<<role<<" active="<<ep.active()<<" id="<<ep.id()<<" ready="<<ep.is_ready()
+             <<" welcome/join/ready/left/reject="<<welcomed<<"/"<<joined<<"/"<<ready_events<<"/"<<left<<"/"<<rejected
+             <<" visible="<<reps.visible(std::chrono::duration<double>(Clock::now().time_since_epoch()).count()).size()<<" steps="<<steps<<" live="<<seen_live<<" actions="<<actions<<" reports="<<reports<<" event="<<authority<<" equipment="<<phases<<" roster="<<ep.identities().size()<<" rows="<<ep.agent_snapshots().size()<<"\n";return 2;
 } catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 3;}

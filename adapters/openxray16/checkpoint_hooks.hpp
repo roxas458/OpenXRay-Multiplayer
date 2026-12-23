@@ -5,6 +5,7 @@ namespace oxrmp::checkpoints {
 // All state and engine I/O are confined to the game owner thread.
 void host_saved(); // checked native M_SAVE_GAME, never an attempted or travel save
 bool watch_save() noexcept;
+bool travel_active() noexcept;
 bool gate_exit(NET_Packet&); // true=handled; false=stock route
 const char* travel_slot();  // nonnull only for this process's authorized transition
 bool confirmed_route(NET_Packet&);

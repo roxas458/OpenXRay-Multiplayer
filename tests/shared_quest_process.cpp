@@ -40,8 +40,9 @@ int main(int argc,char** argv)try{
   ui.box.m_ClickedQuestionID="unknown";ui.AskQuestion();need(scripts==0,"pending guest fallback");
  }
  unsigned stage=0,accepted=0,completed=0;
+ std::uint32_t blocked_generation=0;
  using Clock=std::chrono::steady_clock;
- Clock::time_point retry{},until=Clock::now()+std::chrono::seconds(15);
+ Clock::time_point retry{},freeze_after{},until=Clock::now()+std::chrono::seconds(15);
  while(Clock::now()<until){
   if(all("done")){
    need(accepted==1&&completed==1,"missing cards");
@@ -59,15 +60,41 @@ int main(int argc,char** argv)try{
   if(host){native::observe_agent(a);if(auto i=native::talk_invitation()){
    need(i->invite.npc==a.id&&native::talk_accept_invite(*i)&&!native::talk_accept_invite(*i),"lease accepted just once");actor.talking=true;
   }
-   if(actor.talking){ui.rows();ui.OXRMP_Update();}
+   if(actor.talking && (!seen("offered")||all("unlocked"))){
+    ui.rows();ui.OXRMP_Update();if(!seen("offered"))mark("offered");
+   }
    if(seen("missing")&&!has_item&&task.phase==eTaskStateInProgress)has_item=true;
+  }
+  if(host&&seen("in-flight")&&!seen("freeze")){
+   if(freeze_after==Clock::time_point{})freeze_after=Clock::now()+std::chrono::milliseconds(400);
+   if(Clock::now()>=freeze_after)mark("freeze");
+  }
+  if(seen("freeze")&&!seen(role+".blocked")){
+   runtime::fixture_blocked=true;
+   // These production CUI paths must neither run the original callback nor
+   // consume a pending network choice as a native action. The barrier also
+   // drops the invitation lease and sends a new (empty) offer generation.
+   ui.box.m_ClickedQuestionID="accept";ui.AskQuestion();ui.OXRMP_ObserveOriginal();
+   need(!ui.OXRMP_Commit(true)&&!native::talk_next()&&!scripts,"blocked talk replay");
+   if(!host)need(!native::talk_request(0)&&!native::talk_invite(a.level,a.id),"blocked guest request");
+   mark(role+".blocked");
+  }
+  if(all("blocked")&&!seen(role+".unlocked")){
+   runtime::fixture_blocked=false;native::talk_barrier(false);
+   ui.AskQuestion();ui.OXRMP_ObserveOriginal();need(!scripts,"stale local selection after resume");
+   ui.m_oxrmpRestart=false; // stock HideDialog/Show closes old window and a fresh talk opens
+   mark(role+".unlocked");
   }
   const auto offer=native::talk_offer();
   if(all("joined")&&first&&!stage&&!native::agent_snapshots().empty()){
    need(native::talk_invite(a.level,a.id),"guest invite");stage=1;
   }
   if(first&&stage==1&&offer.npc&&!offer.options.empty()&&offer.options.front().phrase==section_id("accept")){
-   need(native::talk_request(0),"guest accept");stage=2;
+   blocked_generation=offer.generation;
+   need(native::talk_request(0),"queue before campaign barrier");stage=2;mark("in-flight");
+  }
+  if(first&&stage==2&&all("unlocked")&&offer.npc&&offer.generation>blocked_generation){
+   need(native::talk_request(0),"fresh choice after rollback barrier");stage=3;
   }
   if(!first&&!host&&accepted&&offer.npc&&!offer.options.empty()&&offer.options.front().phrase==section_id("turn_in")){
    if(!stage){need(native::talk_request(0),"missing-item request");stage=1;}

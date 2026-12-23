@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.13.0-dev — Shared Campaign & Party Checkpoints (feature branch)
+
+- Opt-in campaign admission uses both real spawn and graph GUIDs; wire v16 rejects older builds. Free Play remains separate.
+- Guests can initiate eligible nearby NPC dialogue without the host aiming at that NPC. The host executes the real dialogue choice and publishes observed task changes. Quest items and rewards stay with the native host actor.
+- Group checkpoint rollback on a player's death, with per-member immutable saves, prepare/commit/loaded receipts, verified recovery of a previously sealed checkpoint and no automatic overwrite of a solo slot.
+- Read-only squad supply reserve in the host's backpack; `Alt+U` shows counts. No physical inventory transfers.
+- [Russian Windows two-instance acceptance checklist](docs/coop-0.13-ru.md). No retail Windows or full-campaign pass is claimed by this branch.
+
+
 ## Unreleased — 0.12.0-dev, party visuals and feedback
 - Distinguish an empty outfit slot from unresolved appearance. Resolve local outfit actor visuals, removable prop bones, an active off-hand detector and a head-mounted torch against installed models.
 - Add party nicknames, teammate aim cards and a dialogue feed; replicate bounded display information without running guest quest effects.

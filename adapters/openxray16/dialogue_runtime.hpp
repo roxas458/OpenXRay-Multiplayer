@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "dialogue_transport.hpp"
 #include "dialogue_hud.hpp"
 #include "campaign_native.hpp"
@@ -69,14 +69,17 @@ bool campaign_talk_access(std::uint16_t local,bool unique){
  return !Level().ObjectSpace.RayPick(eye,dir,range,collide::rqtBoth,blocker,actor)||blocker.O==npc;
 }
 bool campaign_guest_use(CActor* actor){
- if(!campaign_guest()||!g_pGameLevel||!actor||actor!=g_actor)return false;
+ const bool locked=campaign_actions_blocked();
+ if((!locked&&!campaign_guest())||!g_pGameLevel||!actor||actor!=g_actor)return false;
  auto* npc=actor->ObjectWeLookingAt();
  if(!npc||!npc->cast_stalker()||!npc->cast_entity_alive()||!npc->cast_entity_alive()->g_Alive())return false;
+ if(locked){native::talk_barrier(true);return true;}
  if(native::shared_campaign() && talk_input(actor) && guest_invite_talk(actor))return true;
  native::talk_local("Shared NPC unavailable. No local dialogue or quest started.");
  return true;
 }
 bool guest_invite_talk(CActor* actor){
+ if(campaign_actions_blocked()){native::talk_barrier(true);return true;}
  if(!native::talk_enabled()||native::is_host())return false;
  auto* npc=invite_target(actor);if(!npc)return false;
  if(campaign_guest() && !native::shared_campaign())return false;
@@ -91,6 +94,7 @@ bool guest_invite_talk(CActor* actor){
  native::talk_local(native::shared_campaign()?"Conversation requested. The host must be near this NPC.":"Invitation sent. Host must look at this NPC and press Left Alt + Enter.");return true;
 }
 bool host_accept_talk(){
+ if(campaign_actions_blocked()){native::talk_barrier(true);return false;}
  if(!native::talk_enabled()||!native::is_host())return false;
  const auto request=native::talk_invitation();if(!request)return false;
  if(native::shared_campaign()){
@@ -115,6 +119,7 @@ bool host_accept_talk(){
  return true;
 }
 bool talk_shortcut(unsigned row) {
+ if(campaign_actions_blocked()){native::talk_barrier(true);return true;}
  if(!native::talk_enabled()||native::is_host())return false;
  const auto o=native::talk_offer();if(!o.npc)return false;
  if(row<o.options.size())native::talk_request(row);
@@ -125,10 +130,11 @@ inline void clear_dialogue(){invite_displayed()={};talk_seen_stamp()={};talk_epo
 inline void update_dialogue(){
  if(!native::talk_enabled()){clear_dialogue();return;}
  if(talk_epoch()!=native::connection_epoch()){clear_dialogue();talk_epoch()=native::connection_epoch();}
- auto o=native::talk_offer();if(native::is_host()&&o.npc&&(TalkClock::now()-talk_seen_stamp())>std::chrono::seconds(1)){
+ const bool blocked=campaign_actions_blocked();native::talk_barrier(blocked);
+ auto o=blocked?DialogueOffer{}:native::talk_offer();if(native::is_host()&&o.npc&&(TalkClock::now()-talk_seen_stamp())>std::chrono::seconds(1)){
   native::talk_publish({});o={};
  }
- if(native::is_host()){
+ if(!blocked&&native::is_host()){
   const auto i=native::talk_invitation();
   if(i && invite_displayed()!=std::make_pair(i->peer,i->invite.sequence)){
    invite_displayed()={i->peer,i->invite.sequence};

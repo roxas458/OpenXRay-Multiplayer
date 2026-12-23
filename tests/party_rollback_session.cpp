@@ -1,4 +1,5 @@
 #include "party_rollback_file.hpp"
+#include "party_rollback_travel.hpp"
 #include "oxrmp/rescue.hpp"
 #include <chrono>
 #include <fstream>
@@ -36,7 +37,13 @@ int main(){
         h.tick(peers,t+2999);if(h.phase()!=Phase::countdown)return false;
         t+=3000;h.tick(peers,t);return h.phase()==Phase::preparing;
     };
-    CHECK(die());
+    { // Travel may invalidate an armed checkpoint, but never interrupt a death rollback.
+        auto stable=h;auto host_gate=g[0];
+        CHECK(party_rollback::disarm_travel(stable,host_gate,t));CHECK(stable.phase()==Phase::idle);
+        auto cancelled=stable.take();CHECK(cancelled.size()==3);
+        for(const auto& row:cancelled)CHECK(row.second.verb==V::abort&&!row.second.recovery);
+    }
+    CHECK(die());CHECK(!party_rollback::disarm_travel(h,g[0],t));
     {std::ofstream f(dir/(party_disk::slot_name(123,generation,3)+".scop"),std::ios::app|std::ios::binary);f.put('!');}
     for(auto& row:h.take()){
         const auto i=row.first-1;CHECK(g[i].receive(row.second));

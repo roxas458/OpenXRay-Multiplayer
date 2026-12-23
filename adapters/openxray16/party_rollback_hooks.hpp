@@ -12,6 +12,7 @@ void event_ended() noexcept;
 void host_save_completed();
 void tick();
 void reset() noexcept;
+bool begin_travel();
 bool blocks_travel() noexcept;
 bool awaiting_actor() noexcept;
 bool recovery_required() noexcept;

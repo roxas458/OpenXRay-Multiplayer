@@ -1,5 +1,10 @@
 // Included once, after bridge.cpp's owner-thread Endpoint and helpers.
 namespace oxrmp::native {
+void talk_barrier(bool blocked){
+ if(!shared_campaign())return;
+ endpoint->dialogue_barrier(blocked);
+ if(blocked){talk_requested.reset();talk_invited.reset();}
+}
 bool talk_enabled() noexcept {return session_ready()&&profile.game==Game::call_of_pripyat;}
 std::optional<TalkInvite> talk_invitation(){
  if(talk_invited&&Clock::now()-invite_received>std::chrono::seconds(8))talk_invited.reset();

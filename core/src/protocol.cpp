@@ -120,7 +120,7 @@ Bytes encode(const Message& m) {
         } else if(m.kind==Kind::dialogue_invite) {
             const auto& v=m.invite;
             if(m.id==1 || !v.sequence || !v.level || !v.npc) return {};
-            put(b,v.sequence,4);put(b,v.level,8);put(b,v.npc,8);
+            put(b,v.sequence,4);put(b,v.level,8);put(b,v.npc,8);put(b,v.generation,4);
         } else if(m.kind==Kind::dialogue_invite_reply) {
             const auto& v=m.invite_reply;
             if(m.id==1 || !v.sequence || v.result<DialogueResult::accepted || v.result>DialogueResult::duplicate) return {};
@@ -225,13 +225,13 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
         } else if(m.kind==Kind::dialogue_offer) {
             if(n<42 || n>42+dialogue_name_max+dialogue_options_max*(9+dialogue_label_max)) return std::nullopt;
         } else if(m.kind==Kind::dialogue_event) {
-            if(n<71 || n>70+dialogue_label_max+dialogue_name_max) return std::nullopt;
+            if(n<73 || n>72+2*dialogue_label_max+dialogue_name_max) return std::nullopt;
         } else if(m.kind==Kind::reserve_snapshot) {
             if(n!=18)return {};
         } else if(m.kind==Kind::dialogue_request) {
             if(n!=52) return std::nullopt;
         } else if(m.kind==Kind::dialogue_invite) {
-            if(n!=32) return std::nullopt;
+            if(n!=36) return std::nullopt;
         } else if(m.kind==Kind::dialogue_invite_reply) {
             if(n!=17) return std::nullopt;
         } else if(m.kind==Kind::dialogue_reply) {
@@ -324,7 +324,7 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
         } else if(m.kind==Kind::dialogue_request) {
             m.choice=get_choice();if(m.id==1 || !valid_dialogue_choice(m.choice)) return std::nullopt;
         } else if(m.kind==Kind::dialogue_invite) {
-            auto& v=m.invite;v.sequence=static_cast<std::uint32_t>(get(4));v.level=get(8);v.npc=get(8);
+            auto& v=m.invite;v.sequence=static_cast<std::uint32_t>(get(4));v.level=get(8);v.npc=get(8);v.generation=static_cast<std::uint32_t>(get(4));
             if(m.id==1 || !v.sequence || !v.level || !v.npc) return std::nullopt;
         } else if(m.kind==Kind::dialogue_invite_reply) {
             auto& v=m.invite_reply;v.sequence=static_cast<std::uint32_t>(get(4));v.result=static_cast<DialogueResult>(get(1));

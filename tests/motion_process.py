@@ -19,10 +19,10 @@ def main():
             for role in range(count):
                 p=port if role==0 else fronts[role-1].getsockname()[1]
                 children.append(subprocess.Popen([binary,str(role),str(p),work,str(count),str(nominal)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True))
-            limit=time.monotonic()+22
+            last_tick=time.monotonic();limit=last_tick+22;max_gap=0
             while time.monotonic()<limit and any(p.poll() is None for p in children):
                 if any(p.poll() not in (0,None) for p in children):break
-                current=time.monotonic()
+                current=time.monotonic();max_gap=max(max_gap,current-last_tick);last_tick=current
                 while pending and pending[0][0]<=current:
                     _,_,s,data,dst,key,ordinal=heapq.heappop(pending);s.sendto(data,dst)
                     if ordinal<last_delivery.get(key,0):reordered+=1
@@ -51,7 +51,18 @@ def main():
                         if skew==45:delayed+=1
                     elif n%7==2:delayed+=1
                     serial+=1;heapq.heappush(pending,(current+delay,serial,out,data,dst,key,n))
-            ok=True
+            # A failing child previously caused its siblings to be killed before
+            # they could report admission state. This grace is diagnostic only:
+            # the result is already fixed, and the payload/RTT deadlines do not move.
+            failed = any(p.poll()!=0 for p in children)
+            if failed:
+                (pathlib.Path(work)/"dump-failure-state").touch()
+                stop=time.monotonic()+.75
+                for p in children:
+                    try:p.wait(timeout=max(0.,stop-time.monotonic()))
+                    except subprocess.TimeoutExpired:pass
+                print(f"failure snapshot: max proxy scheduling gap={max_gap*1000:.0f}ms; datagrams per (guest,down)={counter}")
+            ok=not failed
             for i,p in enumerate(children):
                 if p.poll() is None:p.kill()
                 output=p.communicate()[0];print(output.strip())

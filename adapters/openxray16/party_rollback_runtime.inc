@@ -1,11 +1,13 @@
-// Included exactly once from Level.cpp's native adapter; no game object escapes its frame.
+﻿// Included exactly once from Level.cpp's native adapter; no game object escapes its frame.
 #include "party_rollback_hooks.hpp"
 #include "party_life.hpp"
+#include "party_rollback_travel.hpp"
 #include "rescue_transport.hpp"
 #include "saved_game_wrapper.h"
 #include "xrEngine/Engine.h"
 #include "xrAICore/Navigation/level_graph.h"
 #include "dialogue_hud.hpp"
+#include "journal_view.hpp"
 namespace oxrmp::party_rollback {
 namespace impl {
 using V=RescueVerb;
@@ -33,8 +35,8 @@ std::filesystem::path directory(){
     string_path local;FS.update_path(local,"$game_saves$","oxrmp.local");convert_path_separators(local);
     return std::filesystem::path(local).parent_path();
 }
-void notify(const char* en,const char* ru){
-    const char* text=dialogue_hud::russian()?ru:en;Msg("OXRMP: %s",text);native::talk_local(text);
+template<class T> void notify(const char* en,const T* ru){
+    const char* text=journal_view::tr(dialogue_hud::russian(),en,ru);Msg("OXRMP: %s",text);native::talk_local(text);
 }
 void lock(){
     if(!manual.held&&r.held){
@@ -60,7 +62,7 @@ bool bind(){
     if(manual.held&&!manual.verified&&manual.announced!=epoch&&g_pGameLevel&&g_pGameLevel->bReady){
         manual.announced=epoch;
         notify("Previous rollback uncertain. Load your listed party slot and rejoin.",
-               "Прошлый откат прерван. Загрузите указанный слот и подключитесь заново.");
+               u8"Прошлый откат прерван. Загрузите указанный слот и подключитесь заново.");
         native::talk_local(manual.slot);Msg("OXRMP: required party recovery slot: %s",manual.slot.c_str());
     }
     return true;
@@ -81,7 +83,7 @@ void missing(){
     if(r.committed)lock();
     reply(V::missing,0);r.busy=false;r.ticket=0;r.authorized=false;r.observed_load=false;r.event_returned=false;
 }
-bool safe_save(){return engine()&&g_actor->g_Alive()&&g_actor->GetfHealth()>0.f&&!g_actor->IsTalking();}
+bool safe_save(){return !checkpoints::travel_active()&&engine()&&g_actor->g_Alive()&&g_actor->GetfHealth()>0.f&&!g_actor->IsTalking();}
 void command(const RescueFrame& f){
     if(!session()||r.level!=f.level)return;
     const auto prior=r.guest.current();
@@ -117,7 +119,7 @@ void command(const RescueFrame& f){
             }
         }
         if(ok&&r.held&&party_disk::matches_disk(directory(),r.slot,*r.held)){reply(V::sealed,r.held->receipt);}
-        else{missing();notify("Party checkpoint not sealed.","Не удалось подтвердить общее сохранение.");}
+        else{missing();notify("Party checkpoint not sealed.",u8"Не удалось подтвердить общее сохранение.");}
         r.incoming.reset();break;
     }
     case V::rebind:{
@@ -129,13 +131,13 @@ void command(const RescueFrame& f){
         r.slot=expected;r.held=std::move(restored);r.incoming.reset();r.previous={};r.busy=true;
         reply(V::sealed,r.held->receipt);
         notify("New save incomplete. Rechecking the previous common checkpoint.",
-               "Новое сохранение не общее. Проверяем предыдущую точку у всех игроков.");break;
+               u8"Новое сохранение не общее. Проверяем предыдущую точку у всех игроков.");break;
     }
     case V::armed:
         r.previous={};r.busy=false;
-        notify("Common checkpoint confirmed by everyone.","Общее сохранение подтверждено всеми игроками.");break;
+        notify("Common checkpoint confirmed by everyone.",u8"Общее сохранение подтверждено всеми игроками.");break;
     case V::countdown:
-        r.life.stop();r.busy=true;notify("A player died. Checking the party checkpoint in 3 seconds.","Игрок погиб. Через 3 секунды проверим общее сохранение.");break;
+        r.life.stop();r.busy=true;notify("A player died. Checking the party checkpoint in 3 seconds.",u8"Игрок погиб. Через 3 секунды проверим общее сохранение.");break;
     case V::prepare:
         if(!engine()||!file_ready(f))missing();else reply(V::ready,r.held->receipt);
         break;
@@ -148,13 +150,13 @@ void command(const RescueFrame& f){
     }
     case V::finish:
         r.life.start();r.busy=false;r.committed=false;r.ticket=0;
-        notify("Everyone loaded their confirmed checkpoint.","Все игроки загрузили подтверждённое сохранение.");break;
+        notify("Everyone loaded their confirmed checkpoint.",u8"Все игроки загрузили подтверждённое сохранение.");break;
     case V::abort:
         r.life.stop();
         if(r.committed||f.recovery){lock();
-            notify("Recovery required: load your listed party slot and rejoin.","Нужно восстановление: загрузите свой слот отряда и подключитесь заново.");
+            notify("Recovery required: load your listed party slot and rejoin.",u8"Нужно восстановление: загрузите свой слот отряда и подключитесь заново.");
             native::talk_local(r.slot);Msg("OXRMP: manual recovery slot: %s",r.slot.c_str());
-        }else notify("Checkpoint invalidated. The host must save again.","Общее сохранение недействительно. Хосту нужно сохраниться заново.");
+        }else notify("Checkpoint invalidated. The host must save again.",u8"Общее сохранение недействительно. Хосту нужно сохраниться заново.");
         r.previous={};r.busy=false;r.committed=false;r.ticket=0;r.authorized=false;r.event_returned=false;break;
     default:break;
     }
@@ -164,7 +166,7 @@ void saved_bytes(const char* local_slot,bool exclusive,const std::uint32_t* head
     using namespace impl;
     if(!native::shared_campaign()||!local_slot)return;
     try{
-        if(!bind()||manual.held)return;
+        if(!bind()||manual.held||checkpoints::travel_active())return;
         if((!exclusive&&native::is_host()&&!r.busy)||(exclusive&&!r.writing.empty()&&r.writing==local_slot))
             r.incoming=party_disk::capture(header,compressed,count);
     }catch(...){r.incoming.reset();}
@@ -211,11 +213,24 @@ bool recovery_required() noexcept {
     using namespace impl;
     return menu_session::wants_campaign() && (bool(manual.held) || (!session()&&uncertain_departure()));
 }
-bool actions_blocked() noexcept {
+bool blocks_travel() noexcept {
     using namespace impl;
     return menu_session::wants_campaign() && (r.busy||r.committed||recovery_required());
 }
-bool blocks_travel() noexcept {return actions_blocked();}
+bool actions_blocked() noexcept {
+    return blocks_travel() || (menu_session::wants_campaign() && checkpoints::travel_active());
+}
+bool begin_travel(){
+    using namespace impl;
+    if(!native::shared_campaign())return true;
+    if(!native::is_host()||blocks_travel()||!disarm_travel(r.host,r.guest,now()))return false;
+    r.life.stop();
+    // Send invalidation on the reliable channel before the local route request.
+    for(const auto& row:r.host.take())if(row.first!=1)native::rescue_send(row.first,row.second);
+    if(r.held)notify("Location change: save again after arrival to enable party rollback.",
+                     u8"Переход: после прибытия сохранитесь снова для общего отката.");
+    r.held.reset();r.previous={};r.slot.clear();return true;
+}
 bool awaiting_actor() noexcept{
     using namespace impl;
     return session()&&r.committed&&r.busy&&!manual.held&&now()<r.actor_until;

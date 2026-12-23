@@ -120,6 +120,7 @@ struct Endpoint::Impl {
     std::uint32_t local_invite=0,awaiting_invite=0;
     DialogueOffer offer{};
     std::optional<PendingChoice> pending;
+    bool dialogue_blocked=false;
     std::uint32_t local_dialogue_sequence=0,host_event_sequence=0;
     std::map<std::uint32_t,std::uint32_t> outstanding;
     std::map<std::uint64_t,std::uint32_t> last_event;
@@ -141,11 +142,12 @@ struct Endpoint::Impl {
         return d2<=400.0*400.0 ? DialogueResult::accepted : DialogueResult::too_far;
     }
     DialogueResult check_choice(const Member& m,const DialogueChoice& c,Clock::time_point now) const {
-        if(!dialogue_option(offer,c) || c.level!=level()) return DialogueResult::stale;
+        if(dialogue_blocked || !dialogue_option(offer,c) || c.level!=level()) return DialogueResult::stale;
         return proximity(m,c.npc,now);
     }
     DialogueResult check_invite(const Member& m,const DialogueInvite& v,Clock::time_point now) const {
-        if(v.level!=level()) return DialogueResult::stale;
+        if(dialogue_blocked || v.level!=level() ||
+            (party_profile::is_campaign(profile) && v.generation!=offer.generation))return DialogueResult::stale;
         if(offer.npc || pending) return DialogueResult::busy;
         const auto npc=campaign.agent(v.npc);
         if(!npc || npc->story==UINT32_MAX || npc->hostile_to_host) return DialogueResult::unavailable;
@@ -165,10 +167,10 @@ struct Endpoint::Impl {
         if(it!=members.end())reply_to(it->first,it->second,pending->choice,reason);
         pending.reset();
     }
-    void close_offer() {
-        if(!offer.npc) return;
+    void close_offer(bool force=false) {
+        if(!offer.npc && !force)return;
         const auto gen=offer.generation;offer=DialogueOffer{};
-        offer.generation=gen+1;offer.level=level();
+        offer.generation=gen==UINT32_MAX?gen:gen+1;offer.level=level();
         Message msg{Kind::dialogue_offer,1};msg.offer=offer;broadcast(msg);
     }
     void committed(std::uint64_t speaker,const DialogueChoice& c,std::uint64_t task,
@@ -504,8 +506,19 @@ std::vector<QuestState> Endpoint::quest_snapshots() const {
     for(const auto& e:p_->campaign.quests()) rows.push_back(e.second);
     return rows;
 }
+// Only owning gameplay code can raise the fence. Never execute an action while
+// discarding a lease. Rotate even an empty offer so in-flight invites are stale.
+void Endpoint::dialogue_barrier(bool blocked) {
+    if(!party_profile::is_campaign(p_->profile) || p_->dialogue_blocked==blocked)return;
+    p_->dialogue_blocked=blocked;
+    if(p_->server){
+        p_->invitation.reset();p_->cancel_choice(DialogueResult::stale);p_->close_offer(true);
+    }else{
+        p_->outstanding.clear();p_->awaiting_invite=0;
+    }
+}
 bool Endpoint::set_dialogue_offer(const DialogueOffer& sample) {
-    if(!p_->server || !is_ready() || sample.generation) return false;
+    if(!p_->server || !is_ready() || sample.generation || p_->dialogue_blocked) return false;
     if(sample.options.empty()) {
         if(sample.npc || sample.dialogue || !sample.npc_label.empty() || (sample.level && sample.level!=p_->level()) || !p_->offer.npc) return false;
         if(p_->pending && !p_->pending->claimed) p_->cancel_choice(DialogueResult::stale);
@@ -522,15 +535,15 @@ bool Endpoint::set_dialogue_offer(const DialogueOffer& sample) {
 }
 DialogueOffer Endpoint::dialogue_offer() const { return p_->offer; }
 bool Endpoint::request_dialogue(const DialogueChoice& c) {
-    if(p_->server || !is_ready() || !valid_dialogue_choice(c) || c.sequence<=p_->local_dialogue_sequence ||
+    if(p_->server || p_->dialogue_blocked || !is_ready() || !valid_dialogue_choice(c) || c.sequence<=p_->local_dialogue_sequence ||
        p_->outstanding.size()>=4) return false;
     Message request{Kind::dialogue_request,id()};request.choice=c;
     if(!send(p_->remote,request)) return false;
     p_->local_dialogue_sequence=c.sequence;p_->outstanding[c.sequence]=c.generation;enet_host_flush(p_->host);return true;
 }
 bool Endpoint::invite_dialogue(std::uint64_t level,std::uint64_t npc) {
-    if(p_->server || !is_ready() || !level || !npc || p_->awaiting_invite || p_->local_invite==UINT32_MAX) return false;
-    Message msg{Kind::dialogue_invite,id()};msg.invite={p_->local_invite+1,level,npc};
+    if(p_->server || p_->dialogue_blocked || !is_ready() || !level || !npc || p_->awaiting_invite || p_->local_invite==UINT32_MAX) return false;
+    Message msg{Kind::dialogue_invite,id()};msg.invite={p_->local_invite+1,level,npc,p_->offer.generation};
     if(!send(p_->remote,msg)) return false;
     p_->awaiting_invite=++p_->local_invite;enet_host_flush(p_->host);return true;
 }
@@ -566,7 +579,7 @@ bool Endpoint::resolve_dialogue(std::uint64_t peer,std::uint32_t seq,DialogueRes
     p_->cancel_choice(status);return true;
 }
 bool Endpoint::announce_dialogue(const DialogueChoice& observed,const std::string& label,std::uint64_t task,const std::string& npc_label,const TaskCard& card) {
-    if(!p_->server || !is_ready() || (p_->pending && p_->pending->claimed) || p_->host_event_sequence==UINT32_MAX)return false;
+    if(!p_->server || p_->dialogue_blocked || !is_ready() || (p_->pending && p_->pending->claimed) || p_->host_event_sequence==UINT32_MAX)return false;
     auto c=observed;c.sequence=p_->host_event_sequence+1;
     const auto* option=dialogue_option(p_->offer,c);
     if((card.change!=TaskChange::none && !party_profile::is_campaign(p_->profile)) || card.change>TaskChange::failed || (card.change==TaskChange::none ? !card.title.empty() : !task || !valid_dialogue_label(card.title)))return false;
@@ -741,7 +754,7 @@ std::vector<Message> Endpoint::poll() {
                 member.ready=true; p_->queue_campaign(member); p_->broadcast(*m); out.push_back(*m);
                 p_->roster.try_emplace(member.id);
                 for(const auto& row:p_->roster){Message state{Kind::identity,row.first};state.identity=row.second;send(e.peer,state);}
-                if(p_->offer.npc) { Message current{Kind::dialogue_offer,1};current.offer=p_->offer;send(e.peer,current); }
+                if(p_->offer.generation) { Message current{Kind::dialogue_offer,1};current.offer=p_->offer;send(e.peer,current); }
                 const auto now=Clock::now();
                 if(p_->sent_ready && p_->local_sequence && now-p_->last_publish<=std::chrono::seconds(2)) {
                     Message state{Kind::pose,1}; state.pose=p_->local_pose; send(e.peer,state);

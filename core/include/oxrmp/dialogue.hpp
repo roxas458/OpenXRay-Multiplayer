@@ -28,6 +28,7 @@ enum class DialogueResult:std::uint8_t {accepted=1,stale,unavailable,too_far,bus
 struct DialogueInvite {
     std::uint32_t sequence=0;
     std::uint64_t level=0,npc=0;
+    std::uint32_t generation=0; // fence invitations that cross a rollback or travel barrier
 };
 struct DialogueInviteReply {
     std::uint32_t sequence=0;

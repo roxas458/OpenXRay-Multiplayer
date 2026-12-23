@@ -75,6 +75,7 @@ bool begin(SyncVerb verb,const Exit* x=nullptr) {
     if(s.host.phase!=checkpoint::Phase::idle||sequence==UINT32_MAX){notice("Another party operation is active; this action was not shared.");return false;}
     SyncFrame f{nonce(),++sequence,native::campaign_level(),x?x->target:0,x?x->key:0,verb};
     if(!s.host.begin(f,peers))return false;
+    if(x && !party_rollback::begin_travel()){s.host={};return false;}
     s.until=Clock::now()+std::chrono::seconds(x?90:35);send_all(f);return true;
 }
 void launch(const SyncFrame& f) {
@@ -84,6 +85,10 @@ void launch(const SyncFrame& f) {
     p.w(&x.graph,sizeof(x.graph));p.w(&x.node,sizeof(x.node));p.w_vec3(x.pos);p.w_vec3(x.angle);
     Level().Send(p,net_flags(TRUE)); // only local, previously accepted stock data
 }
+}
+bool travel_active() noexcept {
+    return barrier.active||s.permit||s.replaying||s.host.phase==checkpoint::Phase::preparing||
+        s.host.phase==checkpoint::Phase::committing||(!s.guest.closed&&s.guest.last.target);
 }
 bool watch_save() noexcept {return native::is_host()&&CallOfPripyatMode;}
 void host_saved(){if(native::shared_campaign()){party_rollback::host_save_completed();return;}if(local_ready()&&native::is_host()&&begin(SyncVerb::save))notice("Host save verified. Waiting for each guest's own checkpoint.");}

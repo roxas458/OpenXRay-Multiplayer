@@ -39,6 +39,14 @@ std::optional<oxrmp::shared_tasks::Book> ox_party_tasks(){
 }
 bool ox_russian(){const auto lang=StringTable().GetCurrentLanguage();return lang.size()&&(lang=="rus"||lang=="ru"||lang=="russian"||lang=="Russian");}
 }
+bool CUITalkWnd::OXRMP_Blocked(){
+ if(oxrmp::runtime::campaign_actions_blocked()){
+  oxrmp::native::talk_barrier(true);
+  m_oxrmpRestart=true;
+  return true;
+ }
+ return m_oxrmpRestart;
+}
 void CUITalkWnd::OXRMP_Close(){
  // A final answer can synchronously hide its own window from a native action.
  // Defer invalidation until after that action is confirmed, never replay it.
@@ -54,7 +62,8 @@ bool CUITalkWnd::OXRMP_Context(){
    Level().Objects.net_Find(npc->ID())==npc&&m_pActor->Position().distance_to_sqr(npc->Position())<=16.f;
 }
 bool CUITalkWnd::OXRMP_Commit(bool remote){
- using namespace oxrmp;auto req=remote?native::talk_next():std::optional<native::TalkRequest>{};
+ using namespace oxrmp;if(OXRMP_Blocked())return false;
+ auto req=remote?native::talk_next():std::optional<native::TalkRequest>{};
  auto reject=[&](DialogueResult code){if(req)native::talk_finish(*req,code);return false;};
  if(remote&&!req)return false;
  if(!OXRMP_Context())return reject(DialogueResult::unavailable);
@@ -106,7 +115,7 @@ bool CUITalkWnd::OXRMP_Commit(bool remote){
 }
 void CUITalkWnd::OXRMP_Update(){
  using namespace oxrmp;
- if(m_oxrmpBusy||!native::is_host()||!native::talk_enabled())return;
+ if(OXRMP_Blocked()||m_oxrmpBusy||!native::is_host()||!native::talk_enabled())return;
  if(!OXRMP_Context()){OXRMP_Close();return;}
  runtime::talk_scene_seen();
  DialogueOffer offer{};offer.level=native::campaign_level();offer.npc=runtime::talk_agent(m_pOthersInvOwner->object_id());
@@ -122,6 +131,7 @@ void CUITalkWnd::OXRMP_Update(){
 }
 void CUITalkWnd::OXRMP_ObserveOriginal(){
  using namespace oxrmp;
+ if(OXRMP_Blocked())return;
  // Only a deliberate native answer interpreted by this specific talk window.
  // Automatic greetings/dummy phrases call SayPhrase directly, never this path.
  if(m_bNeedToUpdateQuestions||!m_pActor||m_pActor!=Actor()||!m_pActor->g_Alive()||!m_pActor->IsTalking()||
@@ -148,7 +158,7 @@ void CUITalkWnd::OXRMP_ObserveOriginal(){
     [](const std::string& npc,const std::string& phrase){native::talk_observe(npc,phrase);});
 }
 void CUITalkWnd::AskQuestion(){
- using namespace oxrmp;if(m_oxrmpBusy)return;
+ using namespace oxrmp;if(OXRMP_Blocked()||m_oxrmpBusy)return;
  if(!native::talk_enabled()){if(!runtime::campaign_guest())OXRMP_OriginalAskQuestion();return;}
  if(native::is_host()){
   if(!OXRMP_Context()||!UITalkDialogWnd->m_ClickedQuestionID.size())return;
