@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "journal_capture.hpp"
+#include "shared_quest_panel.hpp"
 #include "party_reserve_bridge.hpp"
 #include "journal_view_native.hpp"
 #include "dialogue_hud.hpp"
@@ -15,7 +16,7 @@ namespace oxrmp::journal_runtime {
 using Clock=std::chrono::steady_clock;
 struct State{std::uint64_t epoch=0,level=0;Clock::time_point next{};std::array<bool,1024> swallowed{};};
 inline State& state(){static State s;return s;}
-inline void clear(){state()={};journal_view_native::clear();}
+inline void clear(){state()={};journal_view_native::clear();shared_quest_panel::local().clear();}
 inline void update(){
     if(!native::session_ready()||!g_pGameLevel){clear();return;}
     auto& s=state();const auto epoch=native::connection_epoch(), level=native::campaign_level();
@@ -44,6 +45,7 @@ inline void update(){
         native::observe_journal(std::move(book));
     }
     auto book=native::journal();
+    shared_quest_panel::local().update(native::shared_campaign(),book,ru);
     static const JournalBook waiting{};
     journal_view_native::update(book?*book:waiting,ru);
 }

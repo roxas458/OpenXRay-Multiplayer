@@ -75,8 +75,8 @@ using StoryKey=std::tuple<std::uint64_t,std::uint32_t,AgentKind,std::uint64_t>;
 inline StoryKey story_key(const AgentState& a) { return {a.level,a.story,a.kind,a.section}; }
 inline Lines panel(bool host,const std::vector<AgentState>& agents,const std::vector<QuestState>& quests,
                    std::uint64_t level,const Labels& sections,const Labels& tasks,
-                   const std::array<float,3>& viewer,unsigned page) {
-    if(!host && agents.empty() && quests.empty()) return {"OXRMP | HOST CAMPAIGN (read-only)","No host records received. Enable -CampaignSync on host."};
+                   const std::array<float,3>& viewer,unsigned page,bool legacy_tasks=true) {
+    if(legacy_tasks && !host && agents.empty() && quests.empty()) return {"OXRMP | HOST CAMPAIGN (read-only)","No host records received. Enable -CampaignSync on host."};
     using Near=std::pair<double,const AgentState*>;
     std::vector<Near> nearby;
     unsigned stalkers=0,mutants=0,enemies=0;
@@ -95,6 +95,7 @@ inline Lines panel(bool host,const std::vector<AgentState>& agents,const std::ve
         const auto state=a.life==AgentLife::dead?"dead":(a.hostile_to_host?"hostile":"alive");
         out.push_back(name+" #"+std::to_string(a.id)+"  "+state+"  "+std::to_string(a.life==AgentLife::alive?std::max(1,(a.health+5)/10):0)+"%  "+std::to_string(std::lround(std::sqrt(nearby[i].first)))+" m");
     }
+    if(!legacy_tasks)return out; // Shared Campaign appends a live journal projection instead.
     if(quests.empty()) {out.push_back("Tasks: no host records"); return out;}
     std::vector<const QuestState*> sorted; for(const auto& q:quests) sorted.push_back(&q);
     std::sort(sorted.begin(),sorted.end(),[](const QuestState* a,const QuestState* b){ return std::tie(a->phase,a->id)<std::tie(b->phase,b->id); });

@@ -5,7 +5,7 @@ namespace oxrmp::menu_session {
 // launch configuration, including its manifest. Never modify process/user env.
 enum class Role { solo, host, client };
 enum class Input { ok, bad_address, bad_port };
-enum class Link { waiting, connecting, listening, connected, retrying, rejected, failed };
+enum class Link { waiting, connecting, listening, connected, retrying, rejected, failed, local_load };
 struct Settings {
     Role role=Role::solo;
     bool shared_campaign=false;

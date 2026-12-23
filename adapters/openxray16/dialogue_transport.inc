@@ -2,6 +2,7 @@
 namespace oxrmp::native {
 void talk_barrier(bool blocked,bool passive_seal){
  if(!shared_campaign())return;
+ if(ordinary_host_pending()){blocked=true;passive_seal=false;}
  endpoint->dialogue_barrier(blocked,passive_seal);
  if(blocked){talk_requested.reset();talk_invited.reset();}
 }

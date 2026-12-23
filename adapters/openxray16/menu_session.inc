@@ -3,7 +3,7 @@ namespace oxrmp::menu_session {
 namespace {
 Settings selected{};
 char service[6]="29860";
-bool explicitly_selected=false;
+bool explicitly_selected=false,guest_load_quarantine=false;
 Link current_link=Link::waiting;
 }
 Input parse(Role role,const char* ip,const char* raw,Settings& out) noexcept {
@@ -50,6 +50,7 @@ Settings effective() noexcept {
 }
 Link status() noexcept { return current_link; }
 void select(const Settings& config) noexcept {
+    guest_load_quarantine=false;
     native::stop(); // release even when retry was latched by a rejected handshake
     selected=config; explicitly_selected=true;
     std::snprintf(service,sizeof service,"%u",unsigned(selected.port));

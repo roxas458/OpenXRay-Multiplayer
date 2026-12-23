@@ -1,5 +1,6 @@
 #pragma once
 #include "campaign_capture.hpp"
+#include "shared_quest_panel.hpp"
 #include "host_field.hpp"
 #include "dialogue_transport.hpp"
 #include "bridge.hpp"
@@ -136,14 +137,16 @@ inline void update(CActor& actor) {
         s.next_view=now+std::chrono::milliseconds(50);
     }
     if(now<s.next_tasks)return;
-    collect_tasks(s,host);s.next_tasks=now+std::chrono::milliseconds(250);
+    const bool shared=native::shared_campaign();
+    if(!shared) collect_tasks(s,host);
+    s.next_tasks=now+std::chrono::milliseconds(250);
     if(!s.panel_enabled)return;
     const auto& p=actor.Position();
     if(!g_pGameLevel->ObjectSpace.GetBoundingVolume().contains(p)) {
         display().store({}); return;
     }
     const auto page=static_cast<unsigned>(std::chrono::duration_cast<std::chrono::seconds>(now-s.start).count()/6);
-    auto rows=campaign_view::panel(host,native::agent_snapshots(),native::quest_snapshots(),s.level,s.sections,s.tasks,{p.x,p.y,p.z},page);
+    auto rows=campaign_view::panel(host,native::agent_snapshots(),shared?std::vector<QuestState>{}:native::quest_snapshots(),s.level,s.sections,s.tasks,{p.x,p.y,p.z},page,!shared);
     display().store(std::make_shared<const campaign_view::Lines>(std::move(rows)));
 }
 inline void draw() {
@@ -154,7 +157,9 @@ inline void draw() {
     const float h=std::max(12.f,font->CurrentHeight_());
     float y=Device.dwHeight*0.16f; const float x=Device.dwWidth*0.50f;
     const bool ru=dialogue_hud::russian();
-    for(const auto& row:*rows) {auto printable=dialogue_view::for_font(row,font->IsMultibyte(),ru);font->Out(x,y,"%s",printable.c_str()); y+=h;}
+    auto paint=[&](const auto& lines){for(const auto& row:lines){auto printable=dialogue_view::for_font(row,font->IsMultibyte(),ru);font->Out(x,y,"%s",printable.c_str());y+=h;}};
+    paint(*rows);
+    if(auto quest=shared_quest_panel::local().lines())paint(*quest);
     font->SetColor(old);
 }
 }

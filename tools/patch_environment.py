@@ -10,14 +10,15 @@ def environment_edits(engine):
         return data
     renderer=root/"GamePersistent.cpp";clock=root/"ui/UIInventoryUtilities.cpp"
     return {renderer:change(renderer,[
-        ('#include "game_sv_single.h"','#include "game_sv_single.h"\n#include "party_rollback_hooks.hpp"'),
+        ('#include "game_sv_single.h"','#include "game_sv_single.h"\n#include "party_rollback_hooks.hpp"\n#include "ordinary_load.hpp"'),
         ('    if (E == eQuickLoad)\n    {','''    if (E == eQuickLoad)
     {
         const bool party_event=(P2 & UINT64_C(0xffffffff00000000))==oxrmp::party_rollback::tag;
         if (party_event && !oxrmp::party_rollback::authorize(reinterpret_cast<const char*>(P1),P2))
         {
             pstr rejected=reinterpret_cast<pstr>(P1); xr_free(rejected); return;
-        }'''),
+        }
+        if (!party_event) oxrmp::native::ordinary_load_begin();'''),
         ('        game->restart_simulator(saved_name);','        game->restart_simulator(saved_name);\n        if (party_event) oxrmp::party_rollback::event_ended();'),
         ('#include "GamePersistent.h"', '#include "GamePersistent.h"\n#include "environment_render.hpp"'),
         ("    inherited::OnFrame();", """    {

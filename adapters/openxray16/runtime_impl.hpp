@@ -123,7 +123,7 @@ void frame(CActor* actor,const char* level) {
         }
         return;
     }
-    if(local_bound && local_id!=actor->ID()) shutdown();
+    if(local_bound && local_id!=actor->ID() && !native::ordinary_host_pending()) shutdown();
     if(!local_bound) {
         diagnostic("OXRMP: level runtime bound to local actor");
         if(!psDeviceFlags.test(rsAlwaysActive)) {

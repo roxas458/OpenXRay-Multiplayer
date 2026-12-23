@@ -12,8 +12,7 @@ struct Image {
 };
 using Pinned=std::shared_ptr<const Image>;
 inline Pinned capture(const std::uint32_t* header,const void* compressed,std::size_t n) noexcept {
-    constexpr std::size_t cap=128u*1024u*1024u;
-    if(!header||!compressed||!n||n>cap||header[0]!=UINT32_MAX||!header[1]||!header[2]||header[2]>512u*1024u*1024u)return {};
+    if(!header||!compressed||!n||n>checkpoint_size::compressed_max||header[0]!=UINT32_MAX||!header[1]||!header[2]||header[2]>512u*1024u*1024u)return {};
     try {
         auto image=std::make_shared<Image>();
         image->bytes.resize(sizeof(checkpoint_file::Header)+n);

@@ -93,6 +93,7 @@ class Dialog final: public CUIDialogWnd {
         case Link::connected: s=menu_text::connected(ru_); break;
         case Link::retrying: s=menu_text::retrying(ru_); break;
         case Link::rejected: s=menu_text::rejected(ru_); break;
+        case Link::local_load: s=menu_text::local_load(ru_); break;
         case Link::failed: s=menu_text::failed(ru_); break;
         }
         status_->SetTextColor(0xffe9cf95); status_->SetText(s?s:"");

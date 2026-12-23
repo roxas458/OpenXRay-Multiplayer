@@ -54,6 +54,7 @@ public:
     std::vector<QuestState> quest_snapshots() const;
     // Offer observations have generation zero; endpoint issues visit-scoped generations.
     // Passing {} closes the offer. Only a host may publish or resolve an action.
+    void flush_world_fence(); // host-only; dispatch an already sealed gate before blocking stock I/O
     void dialogue_barrier(bool blocked,bool passive_seal=false);
     bool set_dialogue_offer(const DialogueOffer&);
     DialogueOffer dialogue_offer() const;

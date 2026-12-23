@@ -1,5 +1,6 @@
 #pragma once
 #include "oxrmp/party_profile.hpp"
+#include "oxrmp/checkpoint_size.hpp"
 #include "oxrmp/protocol.hpp"
 #include <bitset>
 #include <map>
@@ -32,7 +33,7 @@ inline bool compatible_world(const Profile& a,const Profile& b){
     return campaign_profile(a)&&campaign_profile(b)&&a.manifest==b.manifest;
 }
 inline bool valid_base(const Profile& p,const BaselineId& b){
-    return campaign_profile(p)&&b.epoch&&b.receipt&&b.byte_count&&b.generation&&b.level&&b.level==campaign_level_id(p.adapter);
+    return campaign_profile(p)&&b.epoch&&b.receipt&&checkpoint_size::valid_image(b.byte_count)&&b.generation&&b.level&&b.level==campaign_level_id(p.adapter);
 }
 struct Snapshot {
     EnvironmentState sky;

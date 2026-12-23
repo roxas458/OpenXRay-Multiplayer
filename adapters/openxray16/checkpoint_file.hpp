@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/checkpoint_size.hpp"
 #include <array>
 #include <algorithm>
 #include <cstring>
@@ -20,6 +21,7 @@ inline bool valid_slot(const std::string& slot) {
     return slot.find_first_not_of("0123456789_",9)==std::string::npos;
 }
 using Header=std::array<std::uint32_t,3>;
+static_assert(sizeof(Header)==checkpoint_size::header_bytes,"native save and admission header sizes differ");
 inline bool verify(const fs::path& file,const Header& header,const void* compressed,std::size_t n) {
     if(!n||!compressed)return false;
     std::ifstream in(file,std::ios::binary);Header disk{};
@@ -36,7 +38,7 @@ inline bool publish(const fs::path& dir,const std::string& slot,const Header& h,
     // All paths are assembled locally from engine VFS / strict generated slot. Do not truncate an existing save.
     try {
         constexpr std::uintmax_t cap=1024ull*1024*1024;
-        if(!valid_slot(slot)||!n||n>128*1024*1024||!data)return false;
+        if(!valid_slot(slot)||!n||n>checkpoint_size::compressed_max||!data)return false;
         fs::create_directories(dir);
         std::size_t count=0;std::uintmax_t used=0;
         for(const auto& e:fs::directory_iterator(dir)){

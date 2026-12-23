@@ -1,4 +1,4 @@
-#include "oxrmp/dropin_bootstrap.hpp"
+#include "oxrmp/dropin_bootstrap_wire.hpp"
 #include <iostream>
 using namespace oxrmp;
 using namespace oxrmp::bootstrap;
@@ -20,6 +20,16 @@ int main(){
     CHECK(!h.offer(2,other,0)&&!h.offer(2,freeplay,0)&&!h.offer(1,z,0));
     // Negotiation can locate the host from a different installed map in the SAME world.
     auto offer=h.offer(2,j,0);CHECK(offer&&!h.ready(2)&&!g.ready());
+    // Metadata only: these are lengths of the native [3 x u32 + nonempty RTC] file,
+    // never a request to allocate the claimed size. Test both producer and decoder.
+    for(const std::uint64_t size:std::array<std::uint64_t,7>{1,12,13,134217740,134217741,UINT64_MAX,0}){
+        auto id=base;id.byte_count=size;Host check(1904);const bool valid=size==13||size==134217740;
+        CHECK(check.publish(z,id,s)==valid);
+        Offer changed=*offer;changed.base=id;CHECK(!wire::pack(changed).empty()==valid);
+        auto bytes=wire::pack(*offer);CHECK(bytes.size()>60);
+        for(unsigned j=0;j<8;++j)bytes[52+j]=static_cast<std::uint8_t>(size>>(j*8));
+        CHECK(wire::unpack(bytes.data(),bytes.size()).has_value()==valid);
+    }
     CHECK(!g.begin(*offer,other)&&!g.begin(*offer,freeplay)&&g.begin(*offer,j));
     auto apply=[](const Snapshot& book){return book.agents.size()==1&&book.quests.size()==1&&book.sky.cycle=="rain";};
     CHECK(!g.install(z,base,apply));

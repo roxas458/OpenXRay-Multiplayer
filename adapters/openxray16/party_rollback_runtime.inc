@@ -1,5 +1,6 @@
 ﻿// Included exactly once from Level.cpp's native adapter; no game object escapes its frame.
 #include "party_rollback_hooks.hpp"
+#include "ordinary_load.hpp"
 #include "ground_save_gate.hpp"
 #include "alife_graph_registry.h"
 #include "xrServerEntities/xrServer_Objects_ALife_Monsters.h"
@@ -89,18 +90,22 @@ void missing(){
     reply(V::missing,0);r.busy=false;r.ticket=0;r.authorized=false;r.observed_load=false;r.event_returned=false;
 }
 bool safe_save(){return !checkpoints::travel_active()&&engine()&&g_actor->g_Alive()&&g_actor->GetfHealth()>0.f&&!g_actor->IsTalking();}
-host_save_baseline::Context host_context(){
-    if(!session()||!native::is_host()||!safe_save()||manual.held||r.busy||r.committed||r.ticket||r.unmanaged_load)return {};
+bool matching_host_actor(){
+    if(!session()||!native::is_host()||!engine())return false;
     const auto* graph=ai().get_game_graph();
     const auto* native_actor=ai().get_alife()->graph().actor();
-    if(!graph||!native_actor||!graph->valid_vertex_id(native_actor->m_tGraphID))return {};
+    if(!graph||!native_actor||native_actor->ID!=g_actor->ID()||!graph->valid_vertex_id(native_actor->m_tGraphID))return false;
     const auto& levels=graph->header().levels();
     const auto it=levels.find(graph->vertex(native_actor->m_tGraphID)->level_id());
-    if(it==levels.end())return {};
+    if(it==levels.end())return false;
     const auto* graph_name=it->second.name().c_str();
     const auto* live_name=g_pGameLevel->name().c_str();
     if(!graph_name||!live_name||std::strcmp(graph_name,live_name)||
-       campaign_level_id(std::string("openxray16:")+graph_name)!=r.level)return {};
+       campaign_level_id(std::string("openxray16:")+graph_name)!=r.level)return false;
+    return true;
+}
+host_save_baseline::Context host_context(){
+    if(native::ordinary_host_pending()||!safe_save()||manual.held||r.busy||r.committed||r.ticket||r.unmanaged_load||!matching_host_actor())return {};
     return {campaign_world::capture(),r.epoch,r.level};
 }
 void command(const RescueFrame& f){
@@ -232,16 +237,18 @@ party_disk::Pinned loading(const char* slot) noexcept {
     using namespace impl;
     return slot&&r.authorized&&r.ticket&&r.slot==slot?r.held:party_disk::Pinned{};
 }
-bool recovery_image(const char* slot,const void* bytes,std::size_t n) noexcept{
+bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged) noexcept{
     using namespace impl;
     // This callback runs before unloading ALife even for ordinary same-map QuickLoad.
     r.baseline.clear();
+    if(!tagged)native::ordinary_load_begin(); // also covers direct native loads not using QuickLoad
     return slot&&bytes&&manual.held&&manual.slot==slot&&manual.held->bytes.size()==n&&
         std::memcmp(bytes,manual.held->bytes.data(),n)==0;
 }
 void loaded(const char* slot,const party_disk::Pinned& bytes,bool matched) noexcept {
     using namespace impl;
     if(!bytes){
+        native::ordinary_load_verified(); // after stock load(), groups and VERIFY(graph().actor())
         if(matched){manual.verified=true;manual.epoch=native::connection_epoch();}
         if(r.guest.current().session)r.unmanaged_load=true;
         return;
@@ -256,7 +263,7 @@ bool recovery_required() noexcept {
 }
 bool blocks_travel() noexcept {
     using namespace impl;
-    return menu_session::wants_campaign() && (r.busy||r.committed||recovery_required());
+    return menu_session::wants_campaign() && (native::ordinary_host_pending()||r.busy||r.committed||recovery_required());
 }
 bool actions_blocked() noexcept {
     return blocks_travel() || (menu_session::wants_campaign() && checkpoints::travel_active());
@@ -285,12 +292,13 @@ bool begin_travel(){
 }
 bool awaiting_actor() noexcept{
     using namespace impl;
-    return session()&&r.committed&&r.busy&&!manual.held&&now()<r.actor_until;
+    return native::ordinary_host_pending() || (session()&&r.committed&&r.busy&&!manual.held&&now()<r.actor_until);
 }
 void tick(){
     using namespace impl;
     if(!bind()){if(r.epoch)reset();return;}
     const auto t=now();
+    if(native::ordinary_host_pending())native::ordinary_load_actor(matching_host_actor());
     if(native::is_host())r.host.tick(native::sync_members(),t);
     if(r.unmanaged_load){r.unmanaged_load=false;missing();}
     if(r.retry){

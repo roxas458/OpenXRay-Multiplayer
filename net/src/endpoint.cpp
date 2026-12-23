@@ -530,7 +530,9 @@ bool Endpoint::observe_agent(const AgentState& state) {
     return true;
 }
 bool Endpoint::observe_quest(const QuestState& state) {
-    if(!p_->server || !is_ready() || !p_->campaign.observe(state)) return false;
+    // An unversioned compact observation cannot describe a same-level rewind.
+    // Shared Campaign uses the epoch-bound host journal instead.
+    if(!p_->server || !is_ready() || party_profile::is_campaign(p_->profile) || !p_->campaign.observe(state)) return false;
     for(auto& e:p_->members) if(e.second.ready) e.second.quests.note(state.id);
     return true;
 }
@@ -560,6 +562,7 @@ std::vector<AgentState> Endpoint::agent_presentations() const {
     return out;
 }
 std::vector<QuestState> Endpoint::quest_snapshots() const {
+    if(party_profile::is_campaign(p_->profile))return {}; // Free Play compact telemetry only
     std::vector<QuestState> rows; rows.reserve(p_->campaign.quests().size());
     for(const auto& e:p_->campaign.quests()) rows.push_back(e.second);
     return rows;
@@ -595,6 +598,17 @@ void Endpoint::dialogue_barrier(bool blocked,bool passive_seal) {
     }else{
         p_->outstanding.clear();p_->awaiting_invite=0;
     }
+}
+void Endpoint::flush_world_fence(){
+    if(!p_->server || !is_ready() || !p_->ground_blocked || (p_->ground_generation&1u) ||
+       !p_->ground_generation || !party_profile::is_campaign(p_->profile))return;
+    Message gate{Kind::ground_gate,1};gate.ground.level=p_->level();gate.ground.generation=p_->ground_generation;
+    for(auto& row:p_->members){
+        auto& m=row.second;
+        if(m.ready && m.ground_gate_sent!=p_->ground_generation && send(row.first,gate))
+            m.ground_gate_sent=p_->ground_generation;
+    }
+    enet_host_flush(p_->host);
 }
 bool Endpoint::set_dialogue_offer(const DialogueOffer& sample) {
     if(!p_->server || !is_ready() || sample.generation || p_->dialogue_blocked) return false;
@@ -818,6 +832,7 @@ std::vector<Message> Endpoint::poll() {
                         rows.erase(std::remove_if(rows.begin(),rows.end(),[&](const AgentState& s){if(!p_->apply_agent_lifecycle(s))return true;if(s.life!=AgentLife::alive)p_->actor_tracks.erase(s.id);return false;}),rows.end());
                         if(rows.empty()) continue;
                     } else {
+                        if(party_profile::is_campaign(p_->profile))continue;
                         auto& rows=m->quests;
                         rows.erase(std::remove_if(rows.begin(),rows.end(),[&](const QuestState& s){return !p_->campaign.apply(s);}),rows.end());
                         if(rows.empty()) continue;

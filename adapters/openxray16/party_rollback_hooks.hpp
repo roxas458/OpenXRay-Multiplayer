@@ -10,7 +10,7 @@ void saved_bytes(const char* local_slot,bool exclusive,const std::uint32_t* head
     const std::optional<host_save_baseline::SourceFacts>& baseline) noexcept;
 bool authorize(const char* local_slot,std::uint64_t ticket);
 party_disk::Pinned loading(const char* local_slot) noexcept;
-bool recovery_image(const char* slot,const void* bytes,std::size_t n) noexcept;
+bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged) noexcept;
 void loaded(const char* slot,const party_disk::Pinned& bytes,bool recovery_match) noexcept;
 void event_ended() noexcept;
 void host_save_completed();

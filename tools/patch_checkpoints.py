@@ -84,7 +84,7 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     change(c,'    FS.r_close(stream);\n    load(source_data', '    if (!party_image) FS.r_close(stream);\n    load(source_data')
     change(c,'    VERIFY(graph().actor());','    VERIFY(graph().actor());\n    oxrmp::party_rollback::loaded(save_name,party_image,party_recovery_match);')
     change(c,'    registry().load(source);','    registry().load(source);\n    oxrmp::handoff_runtime::load_chunk(source);')
-    change(c,'    unload();\n    reload(m_section);','''    const bool party_recovery_match=oxrmp::party_rollback::recovery_image(save_name,stream->begin(),stream->length());
+    change(c,'    unload();\n    reload(m_section);','''    const bool party_recovery_match=oxrmp::party_rollback::recovery_image(save_name,stream->begin(),stream->length(),bool(party_image));
     const auto receipt_content=oxrmp::handoff_runtime::audit_enabled() ?
         oxrmp::checkpoint_file::fingerprint(stream->begin(),stream->length()) : 0;
     unload();

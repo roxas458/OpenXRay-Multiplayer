@@ -1,5 +1,6 @@
 #include "oxrmp/endpoint.hpp"
 #include "oxrmp/party_profile.hpp"
+#include "../adapters/openxray16/shared_quest_panel.hpp"
 #include <chrono>
 #include <iostream>
 #include <thread>
@@ -27,9 +28,17 @@ int main(){
     first.rows.push_back(active);
     auto completed=active;completed.key.task=2;completed.phase=QuestPhase::completed;first.rows.push_back(completed);
     auto failed=active;failed.key.task=3;failed.phase=QuestPhase::failed;first.rows.push_back(failed);
+    // A compact completed record from the future must not survive QuickLoad in
+    // the optional HUD or poison later recapture. Only the canonical journal
+    // is a source in Shared Campaign; Free Play still has compact quest_batch.
+    QuestState legacy;legacy.id=2;legacy.task=2;legacy.phase=QuestPhase::completed;
+    const bool old_compact_accepted=host.observe_quest(legacy);
     CHECK(host.observe_journal(first));
     CHECK(wait([&]{return early.journal() && early.journal()->rows==first.rows;}));
     CHECK(early.campaign_quest_baseline(profile,1)&&host.campaign_quest_baseline(profile,1));
+    shared_quest_panel::View hud;
+    hud.update(true,early.journal(),false);
+    CHECK(hud.lines()->at(0)=="Party quests: active 1 | done 1 | failed 1");
     CHECK(!early.campaign_quest_baseline(profile,3));
     auto wrong=profile;wrong.adapter="openxray16:jupiter";CHECK(!early.campaign_quest_baseline(wrong,1));
     wrong=profile;wrong.manifest=party_profile::manifest({{1,2},{3,5}},"quest-join");
@@ -46,6 +55,7 @@ int main(){
     host.dialogue_barrier(false);
     CHECK(!host.journal()); // do not resend previous future before fresh capture
     JournalBook past;past.rows={active};past.rows[0].title="Find the guide";
+    auto rolled_back=completed;rolled_back.phase=QuestPhase::active;past.rows.push_back(rolled_back);
     for(unsigned i=0;i<48;++i){auto row=completed;row.key.task=4+i;past.rows.push_back(row);}
     past.rows.push_back(failed);
     CHECK(host.observe_journal(past));
@@ -55,9 +65,15 @@ int main(){
         return b && b->rows==past.rows;
     })&&!partial);
     CHECK(!early.journal());
+    hud.update(true,early.journal(),false);CHECK(hud.lines()->at(0)=="Party quests: waiting for host journal");
     early.dialogue_barrier(false);
     CHECK(wait([&]{return early.journal()&&early.journal()->rows==past.rows;}));
     CHECK(early.campaign_quest_baseline(profile,3)&&!early.campaign_quest_baseline(profile,1));
+    CHECK(!old_compact_accepted&&host.quest_snapshots().empty()&&early.quest_snapshots().empty()&&late.quest_snapshots().empty());
+    for(const auto* peer:{&early,&late}){
+        hud.update(true,peer->journal(),false);
+        CHECK(hud.lines()->at(0)=="Party quests: active 2 | done 48 | failed 1");
+    }
     // A second edition is deliberately slow. A visible, older edition may still be read,
     // but cannot satisfy bootstrap once the new header arrived.
     auto next=past;for(auto& row:next.rows)row.description+=" (new)";
@@ -72,6 +88,10 @@ int main(){
     // Canonical empty is distinct from a missing/incomplete book.
     CHECK(host.observe_journal({}));
     CHECK(wait([&]{auto b=late.campaign_quest_baseline(profile,3);return b && b->rows.empty();}));
+    hud.update(true,late.journal(),false);CHECK(hud.lines()->at(0)=="Party quests: active 0 | done 0 | failed 0");
+    auto omitted=std::make_shared<JournalBook>(*host.journal());omitted->omitted=4;
+    hud.update(true,omitted,false);CHECK(hud.lines()->at(1)=="Tasks omitted: 4");
+    hud.update(false,{},false);CHECK(!hud.lines()); // ordinary compact HUD remains responsible in Free Play
     CHECK(!early.observe_journal(first)); // read-only; the guest cannot set tasks or award anything
     std::cout<<"Quest join: active/completed/failed, sealed late join, atomic rollback and delayed guest passed\n";
 }

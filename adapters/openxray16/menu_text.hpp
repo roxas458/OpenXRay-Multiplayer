@@ -37,6 +37,7 @@ inline const char* listening(bool ru) { static constexpr auto r=russian(u"Хос
 inline const char* connected(bool ru) { static constexpr auto r=russian(u"Соединение с хостом установлено."); return ru?r.data():"Connected to host."; }
 inline const char* retrying(bool ru) { static constexpr auto r=russian(u"Нет связи. Проверь хост, адрес и порт. Повторяем попытку."); return ru?r.data():"Network unavailable. Check the host, address and port; retrying."; }
 inline const char* rejected(bool ru) { static constexpr auto r=russian(u"Вход отклонён. Проверь версию и локацию и повтори вход."); return ru?r.data():"Session rejected. Match builds and level, then select Join again."; }
+inline const char* local_load(bool ru) { static constexpr auto r=russian(u"Загружена личная игра. Для возврата выбери подключение."); return ru?r.data():"Local save loaded. Select Join to reconnect."; }
 inline const char* failed(bool ru) { static constexpr auto r=russian(u"Ошибка сети. Проверь настройки и выбери режим ещё раз."); return ru?r.data():"Network stopped. Check settings, then select the role again."; }
 inline const char* checkpoints_on(bool ru) { static constexpr auto r=russian(u"Копии при сохранении: вкл."); return ru?r.data():"Save with host: ON"; }
 inline const char* checkpoints_off(bool ru) { static constexpr auto r=russian(u"Копии при сохранении: выкл."); return ru?r.data():"Save with host: OFF"; }

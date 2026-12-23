@@ -1,4 +1,5 @@
 #include "bridge.hpp"
+#include "ordinary_load.hpp"
 #include "ground_loot_transport.hpp"
 #include "checkpoint_transport.hpp"
 #include "rescue_transport.hpp"
@@ -56,6 +57,8 @@ party_profile::World active_world{};
 Profile profile{Game::custom,"","",wire_version};
 std::uint32_t sequence=0, action_sequence=0, interaction_sequence=0;
 std::uint64_t epoch=0;
+enum class LoadStage { idle,reading,verified };
+LoadStage host_load=LoadStage::idle;
 Motion previous_motion=Motion::idle;
 bool motion_initialized=false;
 struct PendingAction { Motion motion; Clock::time_point at; };
@@ -74,6 +77,7 @@ void handoff_reset() noexcept;
 void handoff_retire(std::uint16_t) noexcept;
 void handoff_observe(const handoff_wire::Packet&);
 void clear_connection() noexcept {
+    host_load=LoadStage::idle;
     rescue_inbox.clear();
     reserve::local_store().disconnect();
     handoff_reset();
@@ -94,6 +98,7 @@ void retry_later(Logger log,Clock::time_point now) {
 }
 void tick(Logger log,const char* level,const float* position,const float* look,float body_x,float body_z,Motion motion,Direction direction,bool moving,const char* model,const Equipment& equipment,float health,const LoadoutDetail& detail,const party_profile::World& world) noexcept {
     try {
+        if(menu_session::guest_load_quarantine)return; // explicitly select Join after loading a private save
         if(!level || !*level) { stop(); return; }
         const bool has_pose=position && look;
         // A temporary missing actor may service an existing level session, but
@@ -393,7 +398,24 @@ JournalPtr journal(){return session_ready()?endpoint->journal():JournalPtr{};}
 std::vector<AgentState> agent_snapshots() { return session_ready()?endpoint->agent_snapshots():std::vector<AgentState>{}; }
 std::vector<AgentState> agent_presentations() { return session_ready()?endpoint->agent_presentations():std::vector<AgentState>{}; }
 std::vector<QuestState> quest_snapshots() { return session_ready()?endpoint->quest_snapshots():std::vector<QuestState>{}; }
-void stop() noexcept { menu_session::current_link=menu_session::Link::waiting; clear_connection(); retry.reset(); configured=false; enabled=false; hosting=false; port=29860; map.clear(); address.clear(); }
+bool ordinary_host_pending() noexcept {return host_load!=LoadStage::idle;}
+void ordinary_load_begin() noexcept {
+    if(!shared_campaign())return;
+    if(!is_host()){
+        // May outlive CLevel, native::stop(), a map or world change. Only menu selection clears it.
+        menu_session::guest_load_quarantine=true;stop();return;
+    }
+    host_load=LoadStage::reading;
+    try {talk_barrier(true,false);endpoint->flush_world_fence();}
+    catch(...) {menu_session::guest_load_quarantine=true;stop();} // no authority after a failed pre-load fence
+}
+void ordinary_load_verified() noexcept {
+    if(host_load==LoadStage::reading)host_load=LoadStage::verified;
+}
+void ordinary_load_actor(bool matching) noexcept {
+    if(matching && host_load==LoadStage::verified)host_load=LoadStage::idle;
+}
+void stop() noexcept { menu_session::current_link=menu_session::guest_load_quarantine?menu_session::Link::local_load:menu_session::Link::waiting; clear_connection(); retry.reset(); configured=false; enabled=false; hosting=false; port=29860; map.clear(); address.clear(); }
 }
 
 #include "dialogue_transport.inc"
