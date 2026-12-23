@@ -1,8 +1,16 @@
 if(OXRMP_TESTS)
-  foreach(name IN ITEMS party_rollback_file party_rollback_session)
+  foreach(name IN ITEMS party_rollback_file party_rollback_session host_save_baseline)
     add_executable(oxrmp_${name}_test tests/${name}.cpp)
     target_include_directories(oxrmp_${name}_test PRIVATE adapters/openxray16)
     target_link_libraries(oxrmp_${name}_test PRIVATE oxrmp_core)
     add_test(NAME ${name} COMMAND oxrmp_${name}_test)
   endforeach()
+endif()
+
+if(TARGET xrCore AND TARGET xrCDB)
+  add_executable(oxrmp_native_host_save_baseline EXCLUDE_FROM_ALL tests/native_host_save_baseline.cpp)
+  target_include_directories(oxrmp_native_host_save_baseline PRIVATE adapters/openxray16 "${XRAY_SOURCE_DIR}/src" "${XRAY_SOURCE_DIR}/Externals")
+  target_link_libraries(oxrmp_native_host_save_baseline PRIVATE oxrmp_core xrCore)
+  add_custom_target(oxrmp_check_host_native_save COMMAND $<TARGET_FILE:oxrmp_native_host_save_baseline>
+    DEPENDS oxrmp_native_host_save_baseline VERBATIM)
 endif()

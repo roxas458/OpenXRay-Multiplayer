@@ -150,23 +150,24 @@ public:
 
 class Guest {
     std::uint64_t session_,peer_,serial_{};
-    BaselineId last_{};
+    BaselineId last_{},invalidated_{};
     std::optional<Offer> plan_;
     Snapshot pending_;
     std::size_t received_{};
     bool installed_{},ready_{};
+    void clear(){plan_.reset();pending_={};received_=0;installed_=ready_=false;}
 public:
     Guest(std::uint64_t transport_session,std::uint64_t assigned_peer):session_(transport_session),peer_(assigned_peer){}
     // Drop any private staging on destructive transition/disconnect. Keep the
-    // serial watermark so a delayed offer/commit can't reopen the prior world.
-    void fence(){plan_.reset();pending_={};received_=0;installed_=ready_=false;}
+    // serial AND invalidated baseline, including an unseen higher retry ticket.
+    void fence(){if(newer(last_,invalidated_))invalidated_=last_;clear();}
     bool begin(const Offer& o,const Profile& local){
         if(!session_||peer_<2||o.token.session!=session_||o.token.peer!=peer_||!o.token.serial||
            o.token.epoch!=o.base.epoch||!valid_base(o.target,o.base)||!compatible_world(o.target,local)||
            o.agents>max_campaign_agents||o.quests>max_campaign_quests||!o.checksum)return false;
         if(plan_&&same(*plan_,o))return true;
-        if(o.token.serial<=serial_||(!(o.base==last_)&&!newer(o.base,last_)))return false;
-        fence();plan_=o;last_=o.base;serial_=o.token.serial;return true;
+        if(o.token.serial<=serial_||!newer(o.base,invalidated_)||(!(o.base==last_)&&!newer(o.base,last_)))return false;
+        clear();plan_=o;last_=o.base;serial_=o.token.serial;return true;
     }
     bool receive(const Piece& p){
         if(!plan_||!(p.token==plan_->token)||p.index!=received_||received_>=plan_->count())return false;

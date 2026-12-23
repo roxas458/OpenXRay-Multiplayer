@@ -19,7 +19,7 @@ struct Exit {
 struct State {
     checkpoint::Host host; checkpoint::Guest guest; std::optional<Exit> exit;
     Clock::time_point until{},queued_at{},last_guest_save{};
-    std::string slot; bool permit=false,replaying=false;
+    std::string slot; bool permit=false,replaying=false,frozen=false,unaccompanied=false,native_started=false;
     std::uint64_t epoch=0;
 };
 State s;
@@ -28,6 +28,7 @@ std::uint64_t expected_arrival=0,departure_epoch=0;
 std::string expected_name;
 std::uint64_t issuer=0;
 std::uint32_t sequence=0;
+template<class T> const char* tr(const char* en,const T* ru){return journal_view::tr(dialogue_hud::russian(),en,ru);}
 void notice(const std::string& msg){Msg("OXRMP: %s",msg.c_str());native::talk_local(msg);}
 std::uint64_t nonce() {
     if(!issuer){std::random_device r;issuer=std::uint64_t(r())<<32;issuer^=r();if(!issuer)issuer=1;}
@@ -66,19 +67,31 @@ void reply(SyncVerb v){
 void send_all(const SyncFrame& f){
     for(auto& row:s.host.peers)if(!native::sync_send(row.first,f)&&f.verb!=SyncVerb::commit)row.second=SyncVerb::failed;
 }
+void release_fence() {
+    if(s.frozen && s.epoch==native::connection_epoch())native::sync_thaw_travel();
+    s.frozen=false;s.unaccompanied=false;s.native_started=false;
+}
+bool freeze(const std::vector<std::uint64_t>& peers) {
+    if(!native::sync_freeze_travel(peers)){notice(tr("A player is still joining or the party changed. Wait, then choose the exit again.",u8"Кто-то подключается или состав группы изменился. Подождите и выберите выход ещё раз."));return false;}
+    s.epoch=native::connection_epoch();s.frozen=true;return true;
+}
 void cancel(const char* why) {
     if(s.host.phase!=checkpoint::Phase::idle){auto f=s.host.frame;f.verb=SyncVerb::cancel;send_all(f);}
-    s.host={};s.exit.reset();s.permit=false;s.replaying=false;s.slot.clear();notice(why);
+    release_fence();s.host={};s.exit.reset();s.permit=false;s.replaying=false;s.slot.clear();notice(why);
 }
 bool begin(SyncVerb verb,const Exit* x=nullptr) {
     auto peers=native::sync_members();if(peers.empty())return false;
     if(s.host.phase!=checkpoint::Phase::idle||sequence==UINT32_MAX){notice("Another party operation is active; this action was not shared.");return false;}
     SyncFrame f{nonce(),++sequence,native::campaign_level(),x?x->target:0,x?x->key:0,verb};
     if(!s.host.begin(f,peers))return false;
-    if(x && !party_rollback::begin_travel()){s.host={};return false;}
+    if(x && native::shared_campaign() && !freeze(peers)){s.host={};return false;}
+    if(x && !party_rollback::begin_travel()){release_fence();s.host={};return false;}
     s.until=Clock::now()+std::chrono::seconds(x?90:35);send_all(f);return true;
 }
 void launch(const SyncFrame& f) {
+    if(native::shared_campaign() && native::is_host() && (!s.frozen || !s.host.agreed_roster(native::sync_members()))){
+        cancel(tr("Party changed before departure. Choose the exit together again.",u8"Состав группы изменился. Снова выберите один выход всей группой."));return;
+    }
     if(!local_ready()||!s.exit||!matches(*s.exit,f)) {if(native::is_host())cancel("Departure cancelled; local exit expired.");else reply(SyncVerb::failed);return;}
     s.slot=slot_for(f,true);s.permit=true;s.queued_at=Clock::now();
     auto x=*s.exit;NET_Packet p;p.w_begin(M_CHANGE_LEVEL);
@@ -87,26 +100,43 @@ void launch(const SyncFrame& f) {
 }
 }
 bool travel_active() noexcept {
-    return barrier.active||s.permit||s.replaying||s.host.phase==checkpoint::Phase::preparing||
+    return barrier.active||s.unaccompanied||s.permit||s.replaying||s.host.phase==checkpoint::Phase::preparing||
         s.host.phase==checkpoint::Phase::committing||(!s.guest.closed&&s.guest.last.target);
 }
 bool watch_save() noexcept {return native::is_host()&&CallOfPripyatMode;}
 void host_saved(){if(native::shared_campaign()){party_rollback::host_save_completed();return;}if(local_ready()&&native::is_host()&&begin(SyncVerb::save))notice("Host save verified. Waiting for each guest's own checkpoint.");}
-void disconnected(){party_rollback::reset();s=State{};barrier={};} // actual level teardown, not a transient network drop
+void disconnected(){release_fence();party_rollback::reset();s=State{};barrier={};} // actual level teardown, not a transient network drop
 const char* travel_slot(){return s.replaying&&!s.slot.empty()?s.slot.c_str():nullptr;}
+bool requires_shared_world(){return CallOfPripyatMode && (menu_session::wants_campaign() || native::shared_campaign());}
 bool gate_exit(NET_Packet& p) {
     if(party_rollback::blocks_travel())return true;
     if(barrier.active)return true; // one already staged local arrival; do not run the guide twice
-    if(!CallOfPripyatMode||!native::session_ready())return false;
+    if(!CallOfPripyatMode)return false;
+    if(!native::session_ready()){
+        if(!menu_session::wants_campaign())return false;
+        notice(tr("Shared Campaign is not connected. Reconnect before travelling, or select Solo to leave the party.",u8"Нет связи с общей кампанией. Подключитесь снова или выберите одиночную игру."));
+        return true;
+    }
+    if(s.unaccompanied || s.replaying)return true;
     const auto peers=native::is_host()?native::sync_members():std::vector<std::uint64_t>{};
     auto x=local_exit(p);
     if(s.permit) {
+        if(native::shared_campaign() && native::is_host() &&
+           (!s.frozen || s.epoch!=native::connection_epoch() || !s.host.agreed_roster(peers))){
+            cancel(tr("Party changed while departure was queued. No guest was sent onward.",u8"Состав группы изменился. Переход отменён, гости остались на месте."));return true;
+        }
         if(x&&s.exit&&x->key==s.exit->key&&x->target==s.exit->target&&x->level==s.exit->level){
             s.permit=false;s.replaying=true;return false;
         }
         notice("Departure differs from the accepted route; not changing level.");return true;
     }
-    if(native::is_host()&&peers.empty()&&s.host.phase==checkpoint::Phase::idle)return false;
+    if(native::is_host()&&peers.empty()&&s.host.phase==checkpoint::Phase::idle){
+        if(!native::shared_campaign())return false;
+        if(!freeze(peers))return true;
+        if(!party_rollback::begin_travel()){release_fence();return true;}
+        s.unaccompanied=true;
+        return false;
+    }
     if(!x){notice("Unsupported co-op route; leave the party to use this transition alone.");return true;}
     if(native::is_host()) {
         if(s.host.phase==checkpoint::Phase::idle&&begin(SyncVerb::prepare,&*x)){
@@ -122,11 +152,24 @@ bool gate_exit(NET_Packet& p) {
     return true;
 }
 bool confirmed_route(NET_Packet& p) {
+    if(requires_shared_world()){
+        // Both normal and direct stock calls pass here, also after the native
+        // pre-change script. No connected shared guest may stage an unagreed save.
+        if(!checkpoint::may_stage(native::shared_campaign(),s.epoch==native::connection_epoch(),
+            native::is_host(),s.frozen,s.unaccompanied,s.replaying,s.host,s.guest,native::sync_members()))return false;
+    }
     if(!s.replaying)return true;
     const auto x=local_exit(p);
     return x&&s.exit&&x->key==s.exit->key&&x->level==s.exit->level&&x->target==s.exit->target;
 }
+bool begin_native_route(NET_Packet& p) {
+    if(!requires_shared_world())return true;
+    if(s.native_started || !confirmed_route(p))return false;
+    s.native_started=true;return true;
+}
 void travel_outcome(bool ok) {
+    if(s.unaccompanied){if(!ok)release_fence();return;} // keep source closed until level teardown
+    s.native_started=false;
     if(!s.replaying)return;
     const auto host=native::is_host();
     if(ok&&s.exit){

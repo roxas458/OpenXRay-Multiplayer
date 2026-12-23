@@ -10,7 +10,7 @@
 [![Windows x64](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/windows-native.yml/badge.svg)](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/windows-native.yml)
 [![Linux native](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/native-build.yml/badge.svg)](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/native-build.yml)
 
-![Development](https://img.shields.io/badge/version-0.14.0--dev-64748b)
+![Development](https://img.shields.io/badge/version-0.15.0--dev-64748b)
 ![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C)
 ![ENet](https://img.shields.io/badge/network-ENet-64748b)
 [![MIT (OXRMP code)](https://img.shields.io/badge/OXRMP%20code-MIT-2ea44f)](LICENSE)
@@ -20,7 +20,9 @@
 </div>
 
 > [!IMPORTANT]
-> **Experimental CoP 1.6.02 build.** A user confirmed that a remote character was visible in a two-copy Windows test. Later playtesting exposed stale clothing and incorrect or absent prop visuals. The new changes need a Windows test with the same v17 build on both machines.
+> **Experimental CoP 1.6.02 build.** A user confirmed that a remote character was visible in a two-copy Windows test. Later playtesting exposed stale clothing and incorrect or absent prop visuals. The new changes need a Windows test with the same v18 build on both machines.
+
+**Feature branch: 0.15.0-dev — Authoritative Shared World & Drop-in Campaign foundation (wire v18).** Host world/checkpoint metadata, bounded typed drop-in admission and personal player persistence are being developed. The new bootstrap is **not yet activated in the native gameplay entry point**. Host roster and quest epoch consistency improve current Shared Campaign, but stock guest A-Life remains separate. [Requirements and acceptance gates (Russian)](docs/authoritative-world-0.15-ru.md). Do not treat this branch as a completed common world.
 
 **Feature branch: 0.14.0-dev — Shared World & Cooperative Continuity (wire v17).** Builds on the 0.13 campaign and party rollback. Two-way dropped-supply world meshes, longer guest dialogue lists, recycled host A-Life observation slots, host shelter objectives on guest maps, and reliable final NPC pose repair. [Two-window acceptance guide (Russian)](docs/coop-0.14-ru.md). These are incremental native features, not a fully host-authoritative campaign or an in-game-validated release.
 
@@ -28,7 +30,7 @@
 
 **0.12.0-dev · Party presentation and player feedback (wire v15).** Equip and remove a suit, toggle an attachment on a pistol, draw a detector or turn on the head torch: the remote presentation now follows the observed item state rather than a pooled mesh's defaults. Players can use a nickname in the Cooperative menu; aiming at a teammate shows the party card. Dialogue, environment presentation and high-latency motion have separate tests. [Two-PC test procedure and exact limits](docs/coop-0.12.md).
 
-The host NPC name/position display, **Left Alt + J** party quest journal, separate verified saves and route agreement remain available. Neither guest A-Life nor independent inventories become host-authoritative. [Previous party controls](docs/coop-0.11.md) · [Menu](docs/cooperative-menu.md). Use matching v17 builds on this branch; v16 and older peers cannot join.
+The host NPC name/position display, **Left Alt + J** party quest journal, separate verified saves and route agreement remain available. Neither guest A-Life nor independent inventories become host-authoritative. [Previous party controls](docs/coop-0.11.md) · [Menu](docs/cooperative-menu.md). Use matching v18 builds on this branch; v17 and older peers cannot join.
 
 ## Overview
 
@@ -43,7 +45,7 @@ The current development target is Call of Pripyat 1.6.02 using a pinned OpenXRay
 | Session management, versioned protocol and server-issued player IDs | Implemented; automated core tests |
 | ENet local/private LAN transport | Implemented; same-machine tests passed |
 | Connection recovery | Verified in host/two-client transport tests (not a campaign playtest) |
-| Position, body heading, look and locomotion replication | Protocol v17; adaptive buffering, dedicated motion channels, late entry and reliable final snapshot repair |
+| Position, body heading, look and locomotion replication | Protocol v18; adaptive buffering, dedicated motion channels, late entry and reliable final snapshot repair |
 | Interpolation, stale sample expiry and participant lifecycle | Implemented; regression tests |
 | Remote model display through OpenXRay | Visible in a user two-copy test; updated outfit, held item, detector and torch need retail validation |
 | Idle/movement animation selection | Experimental, model-dependent |
@@ -161,6 +163,7 @@ A legal copy of the supported game is required for in-game testing. Game archive
 | 0.12.0-dev | Party presentation, environment and player feedback | Native build; retail validation pending |
 | 0.13.0-dev | Shared Campaign & Party Checkpoints | Windows build passed; retail quest/rollback test pending |
 | 0.14.0-dev | Shared World & Cooperative Continuity | Development candidate; retail validation pending |
+| 0.15.0-dev | Authoritative world and drop-in foundation | Development; native drop-in not enabled |
 | Future | True unified AI, inventory, combat and world simulation; additional adapters | Planned |
 | 1.0.0 Alpha | First experimental cooperative release | Goal |
 

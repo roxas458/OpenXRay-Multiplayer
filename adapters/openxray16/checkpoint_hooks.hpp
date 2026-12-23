@@ -8,6 +8,8 @@ bool watch_save() noexcept;
 bool travel_active() noexcept;
 bool gate_exit(NET_Packet&); // true=handled; false=stock route
 const char* travel_slot();  // nonnull only for this process's authorized transition
+bool requires_shared_world();
+bool begin_native_route(NET_Packet&);
 bool confirmed_route(NET_Packet&);
 void travel_outcome(bool);
 // Hold only the stock M_CHANGE_LEVEL reconnect for a locally staged arrival.

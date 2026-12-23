@@ -1,4 +1,4 @@
-# OXRMP 0.14.0-dev — experimental Windows overlay
+# OXRMP 0.15.0-dev — experimental Windows overlay
 
 Unofficial, non-commercial fan modification for the original Call of Pripyat 1.6.02. Not affiliated with GSC Game World or OpenXRay. No original retail game assets, executable, unrelated SDK DLLs or full engine package are included in this overlay. The single modified binary is xrGame.dll, built from the pinned OpenXRay source and original OXRMP/ENet changes. It is not a standalone game.
 
@@ -18,7 +18,7 @@ GitHub sign-in is required for Actions artifact downloads. Artifacts expire; do 
 2. Extract the upstream ZIP, then the inner 7z archive. Install its bin, patches and fsgame.ltx into a test copy using upstream instructions. Check ordinary OpenXRay startup before applying OXRMP.
 3. Save a backup of the upstream xrGame.dll, then copy this overlay's bin/xrGame.dll into the test copy's bin directory. Use identical builds in both copies. Do not mix other engine versions or replace unrelated DLLs.
 4. In the native **Cooperative / Кооператив** menu choose Host on one copy and Join on the other (127.0.0.1 for loopback). Start/resume the same level in both. The included start-playtest.ps1 remains an alternative. Keep independent writable app-data paths, backup saves, and use a private LAN only.
-5. For the new campaign test, select **Shared Campaign** on both copies and follow [the two-window checklist (Russian)](coop-0.14-ru.md). For Free Play tests select **Free Play** on both. Use matching protocol v17 binaries and different writable save folders. Physical item transfer is not implemented. To uninstall, close both copies and restore each backed-up DLL.
+5. This branch contains the new foundation only; native drop-in is not enabled. Follow the [0.15 development requirements](authoritative-world-0.15-ru.md). For regression testing, select **Shared Campaign** on both copies and follow [the two-window checklist (Russian)](coop-0.14-ru.md). For Free Play tests select **Free Play** on both. Use matching protocol v18 binaries and different writable save folders. Physical item transfer is not implemented. To uninstall, close both copies and restore each backed-up DLL.
 
 ## Notices
 

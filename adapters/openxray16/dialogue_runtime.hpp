@@ -42,7 +42,8 @@ inline CGameObject* invite_target(CActor* actor){
  // Reject ambiguous modded story IDs instead of targeting the wrong character.
  auto& objects=g_pGameLevel->Objects;if(objects.o_count()>8192)return nullptr;
  unsigned matches=0;for(u32 i=0;i<objects.o_count();++i){
-  auto* o=smart_cast<CGameObject*>(objects.o_get_by_iterator(i));if(o&&!o->getDestroy()&&o->getReady()&&o->cast_stalker()&&o->story_id()==npc->story_id()&&o->cNameSect()==npc->cNameSect())++matches;
+  auto* o=smart_cast<CGameObject*>(objects.o_get_by_iterator(i));if(o&&!o->getDestroy()&&o->getReady()&&o->story_id()==npc->story_id()&&
+      (native::shared_campaign()||(o->cast_stalker()&&o->cNameSect()==npc->cNameSect())))++matches;
  }
  return matches==1?npc:nullptr;
 }
@@ -85,8 +86,13 @@ bool guest_invite_talk(CActor* actor){
  if(!native::talk_enabled()||native::is_host())return false;
  auto* npc=invite_target(actor);if(!npc)return false;
  if(campaign_guest() && !native::shared_campaign())return false;
+ // A partial host replay can temporarily make duplicate story actors look unique.
+ // The local look target is re-scanned immediately by invite_target above.
+ if(native::shared_campaign()&&(!campaign_native::state().local_scan_complete||!native::agent_scan_verified()))return false;
  const auto level=native::campaign_level(),section=section_id(npc->cNameSect().c_str());std::uint64_t token=0;
- for(const auto& a:native::agent_snapshots())if(a.level==level&&a.kind==AgentKind::stalker&&a.life==AgentLife::alive&&a.story==npc->story_id()&&a.section==section){
+ const auto catalogue=native::agent_snapshots();
+ if(native::shared_campaign())token=agent_roster::living_story(catalogue,level,npc->story_id(),section,AgentKind::stalker);
+ else for(const auto& a:catalogue)if(a.level==level&&a.kind==AgentKind::stalker&&a.life==AgentLife::alive&&a.story==npc->story_id()&&a.section==section){
   if(token) return false;
   token=a.id;
  }

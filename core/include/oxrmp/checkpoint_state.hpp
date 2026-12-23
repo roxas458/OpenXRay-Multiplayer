@@ -25,6 +25,13 @@ struct Host {
         i->second=f.verb;return true;
     }
     unsigned count(SyncVerb v) const {return static_cast<unsigned>(std::count_if(peers.begin(),peers.end(),[v](const auto& p){return p.second==v;}));}
+    bool agreed_roster(const std::vector<std::uint64_t>& live) const {
+        if(phase!=Phase::preparing || peers.empty() || live.size()!=peers.size() ||
+           count(SyncVerb::ready)!=peers.size()) return false;
+        const std::set<std::uint64_t> unique(live.begin(),live.end());
+        return unique.size()==peers.size() && std::all_of(unique.begin(),unique.end(),
+            [this](std::uint64_t id){return peers.count(id)!=0;});
+    }
     bool commit() {
         if(phase!=Phase::preparing||count(SyncVerb::ready)!=peers.size())return false;
         frame.verb=SyncVerb::commit;phase=Phase::committing;return true;
@@ -59,6 +66,17 @@ struct Guest {
         return false;
     }
 };
+
+// The pinned stock ALife callback can edit a route. Evaluate this guard at
+// both native boundaries; packet bytes are checked independently by the adapter.
+inline bool may_stage(bool bound, bool same_epoch, bool is_host, bool frozen, bool unaccompanied,
+    bool replaying, const Host& host, const Guest& guest, const std::vector<std::uint64_t>& live) {
+    if(!bound || !same_epoch)return false;
+    if(unaccompanied)return is_host && frozen && live.empty();
+    if(!replaying)return false;
+    return is_host ? frozen && host.agreed_roster(live)
+        : !guest.closed && guest.last.verb==SyncVerb::commit;
+}
 
 // Armed only AFTER successful native verification of this instance's immutable
 // arrival save. One native reconnect per committed local departure, even if a

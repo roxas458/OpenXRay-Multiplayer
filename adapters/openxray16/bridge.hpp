@@ -43,6 +43,8 @@ std::vector<NativeItem> native_item_snapshots();
 std::optional<NativeItem> native_item(std::uint64_t token);
 // Bounded, read-only host campaign snapshots. No native object IDs on the wire.
 std::uint64_t campaign_level() noexcept;
+bool publish_agent_scan(bool complete,agent_roster::List rows);
+bool agent_scan_verified();
 bool observe_agent(const AgentState& state);
 bool observe_quest(const QuestState& state);
 bool observe_journal(JournalBook);

@@ -34,6 +34,7 @@ struct JournalRow {
 struct JournalBook {
     std::uint32_t revision=0,omitted=0; // omitted counts whole tasks, never partial objectives
     std::vector<JournalRow> rows;
+    std::uint32_t epoch=0; // 0: Free Play; nonzero odd: admitted host campaign world generation
 };
 using JournalPtr=std::shared_ptr<const JournalBook>;
 inline bool valid_journal_row(const JournalRow& r){
@@ -57,10 +58,10 @@ class JournalStore {
     JournalPtr book_;
 public:
     const JournalPtr& book()const{return book_;}
-    bool observe(JournalBook book){
-        if(book.revision || (book_&&(book_->revision==UINT32_MAX ||
+    bool observe(JournalBook book,std::uint32_t epoch=0){
+        if(book.revision || book.epoch || (epoch && !(epoch&1u)) || (book_&&(book_->epoch!=epoch || book_->revision==UINT32_MAX ||
             (book_->omitted==book.omitted&&book_->rows==book.rows))) || !valid_journal(book))return false;
-        book.revision=book_?book_->revision+1:1;
+        book.revision=book_?book_->revision+1:1;book.epoch=epoch;
         book_=std::make_shared<const JournalBook>(std::move(book));return true;
     }
 };
@@ -70,23 +71,26 @@ struct JournalHeader {
     std::uint64_t level=0;
     std::uint32_t revision=0,base=0,omitted=0;
     std::uint16_t count=0,prefix=0,suffix=0;
+    std::uint32_t epoch=0;
 };
 struct JournalPiece{
     std::uint64_t level=0;
     std::uint32_t revision=0;
     std::uint16_t index=0;
     JournalRow row{};
+    std::uint32_t epoch=0;
 };
 inline bool valid_journal_header(const JournalHeader& h){
-    return h.level&&h.revision&&h.base<h.revision&&h.count<=journal_rows_max&&h.prefix+h.suffix<=h.count&&
+    return (!h.epoch||(h.epoch&1u))&&h.level&&h.revision&&h.base<h.revision&&h.count<=journal_rows_max&&h.prefix+h.suffix<=h.count&&
            (h.base||(!h.prefix&&!h.suffix));
 }
 inline bool valid_journal_piece(const JournalPiece& p){
-    return p.level&&p.revision&&p.index<journal_rows_max&&valid_journal_row(p.row);
+    return (!p.epoch||(p.epoch&1u))&&p.level&&p.revision&&p.index<journal_rows_max&&valid_journal_row(p.row);
 }
 inline JournalHeader journal_plan(std::uint64_t level,const JournalPtr& old,const JournalPtr& next){
-    if(!next)return {};
+    if(!next || (old && old->epoch!=next->epoch))return {};
     JournalHeader h{level,next->revision,old?old->revision:0,next->omitted,static_cast<std::uint16_t>(next->rows.size())};
+    h.epoch=next->epoch;
     if(old){
         const auto n=std::min(next->rows.size(),old->rows.size());
         while(h.prefix<n&&next->rows[h.prefix]==old->rows[h.prefix])++h.prefix;
@@ -96,30 +100,32 @@ inline JournalHeader journal_plan(std::uint64_t level,const JournalPtr& old,cons
 }
 class JournalReceiver {
     JournalPtr visible_;
+    bool current_=false; // an older complete edition can be painted, but is not a join baseline
     JournalHeader pending_{};
     std::vector<JournalRow> work_;
     bool finish(){
         if(work_.size()!=std::size_t(pending_.count-pending_.suffix))return true;
         if(pending_.suffix)work_.insert(work_.end(),visible_->rows.end()-pending_.suffix,visible_->rows.end());
-        JournalBook next{pending_.revision,pending_.omitted,std::move(work_)};
+        JournalBook next{pending_.revision,pending_.omitted,std::move(work_),pending_.epoch};
         pending_={};work_.clear();
         if(!valid_journal(next))return false;
-        visible_=std::make_shared<const JournalBook>(std::move(next));return true;
+        visible_=std::make_shared<const JournalBook>(std::move(next));current_=true;return true;
     }
 public:
     const JournalPtr& book()const{return visible_;}
-    bool begin(std::uint64_t level,const JournalHeader& h){
+    JournalPtr complete_book()const{return current_&&visible_&&!visible_->omitted?visible_:JournalPtr{};}
+    bool begin(std::uint64_t level,const JournalHeader& h,std::uint32_t epoch=0){
         const auto last=visible_?visible_->revision:0;
-        if(!valid_journal_header(h)||h.level!=level||h.revision<=last||
+        if(!valid_journal_header(h)||h.epoch!=epoch||(visible_&&visible_->epoch!=epoch)||h.level!=level||h.revision<=last||
            (pending_.revision&&h.revision<=pending_.revision)||
            (h.base&&h.base!=last)||((h.prefix||h.suffix)&&
            (!visible_||std::size_t(h.prefix+h.suffix)>visible_->rows.size())))return false;
-        pending_=h;work_.clear();work_.reserve(h.count);
+        current_=false;pending_=h;work_.clear();work_.reserve(h.count);
         if(h.prefix)work_.insert(work_.end(),visible_->rows.begin(),visible_->rows.begin()+h.prefix);
         return finish();
     }
-    bool append(std::uint64_t level,const JournalPiece& p){
-        if(!valid_journal_piece(p)||level!=p.level||pending_.level!=p.level||
+    bool append(std::uint64_t level,const JournalPiece& p,std::uint32_t epoch=0){
+        if(!valid_journal_piece(p)||p.epoch!=epoch||pending_.epoch!=p.epoch||level!=p.level||pending_.level!=p.level||
            pending_.revision!=p.revision||p.index!=work_.size()||p.index>=pending_.count-pending_.suffix)return false;
         work_.push_back(p.row);return finish();
     }

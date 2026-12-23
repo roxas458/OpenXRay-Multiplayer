@@ -108,6 +108,7 @@ void frame(CActor* actor,const char* level) {
             last_frame_report=now;
         }
         ground_native::suspend();
+        journal_runtime::clear(); // never render prior campaign progress over stock reload
         // Do not tear down the transport for a single transient invalid frame.
         peer_view::mailbox().publish({});
         peer_label::clear();

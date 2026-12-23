@@ -34,6 +34,9 @@ int main(){
     auto admitted=h.accept(2,*ack,10);CHECK(admitted&&h.ready(2)&&g.confirm(*admitted)&&g.ready());
     CHECK(h.accept(2,*ack,11)&&g.confirm(*admitted)); // reliable retry doesn't apply twice
     h.fence();g.fence();CHECK(!h.ready(2)&&!g.ready()&&!h.offer(2,z,12)&&!g.begin(*offer,z)&&!g.confirm(*admitted));
+    // A previously unseen retry ticket from the invalidated baseline is
+    // equally stale, even if its serial is newer than the last seen offer.
+    auto in_flight=*offer;++in_flight.token.serial;CHECK(!g.begin(in_flight,z));
     CHECK(!h.publish(z,base,s));++base.generation;CHECK(h.publish(z,base,s));
     auto next=h.offer(2,z,13);CHECK(next&&g.begin(*next,z)&&!g.receive(*e)&&!h.accept(2,*ack,14));
     CHECK(!h.accept(2,Ack{*next,next->checksum},14)); // no host rows sent yet

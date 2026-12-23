@@ -4,3 +4,26 @@
 * **Travel:** The host confirms a stock exit or guide. Each guest sees the target level and must select **the same native route in their own game** within 90 seconds; going there together in advance is easiest. A prior local confirmation within that window can count. A guest cannot make the host move, and no peer supplies spawn coordinates, scripts or graph IDs. Route comparison includes source and destination, local graph GUIDs and the exact stock target/spawn arguments. A guide that selects different dynamic landings will not match. Eligibility, payment, quest restrictions and any guide script side effects remain local; they are not rolled back.
 * After everyone accepts, each instance uses its own approved stock change-level path and writes a new verified `oxrmp_tr_*.scop` arrival save instead of replacing its regular autosave. The host first verifies **its own** immutable arrival save. Only then does it commit the route and authorize guests to write theirs; a failed host save leaves everyone on the source level. Once a guest verifies its own arrival save, it keeps the old connection alive and waits for an application-level host receipt before reloading. The host services reliable retransmissions while guests leave, for up to 15 seconds; a staged guest waits up to 8 seconds for its receipt. A disconnect or missing receipt never cancels a committed local arrival. Only explicit guest save confirmations count: the host reports verified, failed and unconfirmed separately, **not** that players have finished loading. Persistent loss can still separate the group. On a guest that never received the commit there is no new arrival save: select the same route again after disconnecting from the old session, then rejoin the host at the destination. On a guest that staged successfully, use its own matching party arrival slot if necessary. After each native reload the previous transport/entities are discarded; the saved role/address are reused. The guest retries a temporary profile mismatch for up to three minutes after a confirmed departure, without ignoring compatibility checks. Reaching the agreed level is verified locally, not by assuming an old player ID survived reconnection.
 * No file is silently overwritten or deleted. New slots are capped at 128 files / 1 GiB per save directory, reserve 32 MiB free, with 128 MiB maximum compressed payload per checkpoint. If a directory is full, archive unused party slots yourself. Disk-full, opt-out, stale/mismatched routes and timed-out/disconnected guests must not be reported as successes. Same PC tests should use independent writable game profiles.
+
+## Shared Campaign: одна локация на группу
+
+Штатный переход запускает хост. Гости выбирают тот же выход или того же
+проводника у себя; другой маршрут не считается согласием. Если кто-то только
+подключается, хост ждёт, пока у него появится участник, и снова выбирает выход.
+Пока идёт голосование или хост завершает переход, новый клиент не может
+войти на прежнюю локацию. Уход участника до сохранения прибытия отменяет
+переход. Гость без соединения не уходит через штатный выход самостоятельно;
+чтобы играть отдельно, нужно явно выбрать Solo. Для обычной одиночной игры и
+Free Play эти новые блокировки не включаются.
+
+**Проверка на двух копиях CoP:** подключить гостя на Затоне; попробовать у
+гостя другой выход; затем выбрать один маршрут у обоих. До решения хоста
+оба должны остаться на Затоне. Повторить с обрывом связи до подтверждения:
+у хоста не должно быть перехода, гость не должен уйти через выход во время
+переподключения. Отдельно проверить обычный одиночный переход.
+
+Это не перенос сохранения на новый компьютер и не автоматическая телепортация
+позднего игрока. При обрыве связи **после** подтверждённого сохранения прибытия
+игрокам может понадобиться загрузить свои проверенные сохранения прибытия и
+заново подключиться на общей локации. У модовых скриптов, загружающих
+произвольное сохранение в обход штатного перехода, другой путь исполнения.

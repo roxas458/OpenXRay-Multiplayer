@@ -32,7 +32,7 @@ def main():
     if set(checkpoint_files).intersection(transfer_files)!={shared}:
         raise SystemExit("Unexpected checkpoint/handoff source overlap")
     combined=transfer_files.pop(shared)
-    for required_hook in (b"confirmed_route(net_packet)",b"checkpoints::travel_slot()",b"oxrmp_checkpoint(autoave_name,false)",b"handoff_receipts::replace({}, false)"):
+    for required_hook in (b"begin_native_route(net_packet)",b"confirmed_route(net_packet)",b"checkpoints::travel_slot()",b"oxrmp_checkpoint(autoave_name,false)",b"handoff_receipts::replace({}, false)"):
         if combined.count(required_hook)!=1: raise SystemExit("Lost ALife hook: "+str(required_hook))
     checkpoint_files[shared]=combined
     marker_files={}

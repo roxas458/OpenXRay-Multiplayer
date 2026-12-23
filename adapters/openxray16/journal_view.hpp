@@ -22,8 +22,8 @@ public:
     }
     void clear() { *this=Model{}; }
     bool update(const JournalBook& b) {
-        if(book_ && book_->revision==b.revision) return false;
-        const auto* old=item();
+        if(book_ && book_->epoch==b.epoch && book_->revision==b.revision) return false;
+        const auto* old=book_&&book_->epoch==b.epoch?item():nullptr;
         std::size_t at=0; bool found=false;
         if(!b.rows.empty()) {
             if(old) {

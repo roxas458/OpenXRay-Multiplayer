@@ -1,6 +1,8 @@
 ﻿// Included exactly once from Level.cpp's native adapter; no game object escapes its frame.
 #include "party_rollback_hooks.hpp"
 #include "ground_save_gate.hpp"
+#include "alife_graph_registry.h"
+#include "xrServerEntities/xrServer_Objects_ALife_Monsters.h"
 #include "party_life.hpp"
 #include "party_rollback_travel.hpp"
 #include "rescue_transport.hpp"
@@ -23,12 +25,14 @@ struct Runtime {
     std::optional<RescueFrame> retry;
     party_disk::Pinned incoming,held; // incoming is only a verified native write, held is the immutable receipt
     party_disk::Previous previous;
+    host_save_baseline::Stage baseline;
     std::string slot,writing;
 } r;
 struct Manual {
     bool verified=false;std::uint64_t epoch=0,announced=0;
     std::string slot;party_disk::Pinned held;
 } manual;
+std::uint32_t baseline_sequence=0; // process-local monotonic generation; never reuse on a native reset
 std::uint32_t ticket_id=0;
 std::uint64_t now(){return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
     std::chrono::steady_clock::now().time_since_epoch()).count());}
@@ -85,6 +89,20 @@ void missing(){
     reply(V::missing,0);r.busy=false;r.ticket=0;r.authorized=false;r.observed_load=false;r.event_returned=false;
 }
 bool safe_save(){return !checkpoints::travel_active()&&engine()&&g_actor->g_Alive()&&g_actor->GetfHealth()>0.f&&!g_actor->IsTalking();}
+host_save_baseline::Context host_context(){
+    if(!session()||!native::is_host()||!safe_save()||manual.held||r.busy||r.committed||r.ticket||r.unmanaged_load)return {};
+    const auto* graph=ai().get_game_graph();
+    const auto* native_actor=ai().get_alife()->graph().actor();
+    if(!graph||!native_actor||!graph->valid_vertex_id(native_actor->m_tGraphID))return {};
+    const auto& levels=graph->header().levels();
+    const auto it=levels.find(graph->vertex(native_actor->m_tGraphID)->level_id());
+    if(it==levels.end())return {};
+    const auto* graph_name=it->second.name().c_str();
+    const auto* live_name=g_pGameLevel->name().c_str();
+    if(!graph_name||!live_name||std::strcmp(graph_name,live_name)||
+       campaign_level_id(std::string("openxray16:")+graph_name)!=r.level)return {};
+    return {campaign_world::capture(),r.epoch,r.level};
+}
 void command(const RescueFrame& f){
     if(!session()||r.level!=f.level)return;
     const auto prior=r.guest.current();
@@ -138,6 +156,7 @@ void command(const RescueFrame& f){
         r.previous={};r.busy=false;
         notify("Common checkpoint confirmed by everyone.",u8"Общее сохранение подтверждено всеми игроками.");break;
     case V::countdown:
+        r.baseline.clear();
         r.life.stop();r.busy=true;notify("A player died. Checking the party checkpoint in 3 seconds.",u8"Игрок погиб. Через 3 секунды проверим общее сохранение.");break;
     case V::prepare:
         if(!engine()||!file_ready(f))missing();else reply(V::ready,r.held->receipt);
@@ -163,14 +182,33 @@ void command(const RescueFrame& f){
     }
 }
 }
-void saved_bytes(const char* local_slot,bool exclusive,const std::uint32_t* header,const void* compressed,std::size_t count) noexcept {
+bool watch_host_baseline() noexcept {
+    return native::shared_campaign()&&native::is_host();
+}
+std::optional<host_save_baseline::Metadata> host_baseline() noexcept{
+    using namespace impl;
+    try{
+        const auto ctx=host_context();
+        if(!ctx.valid()||!r.issuer)return {};
+        return r.baseline.prepare(ctx,r.issuer,directory());
+    }catch(...){return {};}
+}
+void saved_bytes(const char* local_slot,bool exclusive,const std::uint32_t* header,const void* compressed,std::size_t count,
+    const std::optional<host_save_baseline::SourceFacts>& baseline) noexcept {
     using namespace impl;
     if(!native::shared_campaign()||!local_slot)return;
     try{
-        if(!bind()||manual.held||checkpoints::travel_active())return;
+        if(!bind())return;
+        if(!exclusive&&native::is_host())r.baseline.clear(); // never fall back to an older save as "current"
+        if(manual.held||checkpoints::travel_active())return;
         if((!exclusive&&native::is_host()&&!r.busy)||(exclusive&&!r.writing.empty()&&r.writing==local_slot))
             r.incoming=party_disk::capture(header,compressed,count);
-    }catch(...){r.incoming.reset();}
+    }catch(...){r.incoming.reset();r.baseline.clear();return;}
+    try{
+        // Share the existing immutable allocation, never duplicate the save buffer.
+        if(!exclusive&&baseline&&r.incoming&&baseline_sequence!=UINT32_MAX)
+            r.baseline.remember(host_context(),++baseline_sequence,*baseline,r.incoming);
+    }catch(...){r.baseline.clear();}
 }
 void host_save_completed(){
     using namespace impl;
@@ -196,6 +234,8 @@ party_disk::Pinned loading(const char* slot) noexcept {
 }
 bool recovery_image(const char* slot,const void* bytes,std::size_t n) noexcept{
     using namespace impl;
+    // This callback runs before unloading ALife even for ordinary same-map QuickLoad.
+    r.baseline.clear();
     return slot&&bytes&&manual.held&&manual.slot==slot&&manual.held->bytes.size()==n&&
         std::memcmp(bytes,manual.held->bytes.data(),n)==0;
 }
@@ -235,6 +275,7 @@ bool begin_travel(){
     using namespace impl;
     if(!native::shared_campaign())return true;
     if(!native::is_host()||blocks_travel()||!disarm_travel(r.host,r.guest,now()))return false;
+    r.baseline.clear(); // the confirmed native route no longer names this snapshot
     r.life.stop();
     // Send invalidation on the reliable channel before the local route request.
     for(const auto& row:r.host.take())if(row.first!=1)native::rescue_send(row.first,row.second);

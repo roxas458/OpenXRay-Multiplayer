@@ -36,6 +36,18 @@ template<class R> Bindings live_bind(std::uint64_t level,const std::vector<Local
   if(i->second.life!=AgentLife::alive||k==seen.end()||k->second!=i->second.key)i=out.erase(i);else ++i;}
  return out;
 }
+// A story ID is a singleton across the authoritative campaign even if a mod
+// changed its section or kind on one machine. Never label either duplicate.
+template<class R> void unique_stories(Bindings& out,std::uint64_t level,const std::vector<Local>& locals,
+ const std::vector<R>& catalogue){
+ std::map<std::uint32_t,unsigned> native,host;
+ for(const auto& l:locals)if(std::get<0>(l.key)==level)++native[std::get<1>(l.key)];
+ for(const auto& h:catalogue)if(h.level==level&&h.story!=UINT32_MAX&&h.life!=AgentLife::retired)++host[h.story];
+ for(auto i=out.begin();i!=out.end();){
+  const auto story=std::get<1>(i->second.key);
+  if(native[story]!=1||host[story]!=1)i=out.erase(i);else ++i;
+ }
+}
 inline const std::string* name(const Bindings& bindings,std::uint16_t local,const Key& actual,AgentLife actual_life=AgentLife::alive){
  auto i=bindings.find(local);return i==bindings.end()||i->second.key!=actual||i->second.life!=actual_life?nullptr:&i->second.name;
 }

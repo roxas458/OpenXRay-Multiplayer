@@ -71,6 +71,10 @@ Bytes encode(const Message& m) {
             put(b,d.addons|(d.detector?8u:0u)|(d.torch?16u:0u),1);
             if(d.detector) put(b,d.detector,8);
             if(d.torch) put(b,d.torch,8);
+        } else if(m.kind==Kind::agent_roster) {
+            const auto& f=m.agent_roster;if(m.id!=1||!agent_roster::valid(f))return {};
+            put(b,f.level,8);put(b,f.epoch,4);put(b,f.revision,4);put(b,f.complete,1);put(b,f.rows.size(),2);
+            for(const auto& r:f.rows){put(b,r.first,8);put(b,unsigned(r.second),1);}
         } else if(m.kind==Kind::ground_gate) {
             if(m.id!=1||!m.ground.level||!m.ground.generation||m.ground.owner||m.ground.revision||!m.ground.drops.empty())return {};
             put(b,m.ground.level,8);put(b,m.ground.generation,4);
@@ -225,7 +229,9 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
         }
         if(i!=n || !profile_ok(m.profile)) return std::nullopt;
     } else {
-        if(m.kind==Kind::ground_gate){
+        if(m.kind==Kind::agent_roster){
+            if(n<agent_roster::header||(n-agent_roster::header)%9)return {};
+        }else if(m.kind==Kind::ground_gate){
             if(n!=24)return {};
         }else if(m.kind==Kind::ground_report||m.kind==Kind::ground_snapshot){
             if(n<37 || (n-37)%24 || (n-37)/24>ground_loot::max_drops)return {};
@@ -268,7 +274,14 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
         } else if(n!=(m.kind==Kind::action?17u:m.kind==Kind::interact?29u:m.kind==Kind::world_snapshot?26u:m.kind==Kind::item_transfer?37u:m.kind==Kind::item_snapshot?41u:m.kind==Kind::native_item?55u:12u)) return std::nullopt;
         m.id=get(8);
         if(!m.id || (m.kind==Kind::welcome && m.id==1) || (m.kind==Kind::reject && m.id!=1)) return std::nullopt;
-        if(m.kind==Kind::ground_gate){
+        if(m.kind==Kind::agent_roster){
+            if(m.id!=1)return {};
+            auto& f=m.agent_roster;f.level=get(8);f.epoch=std::uint32_t(get(4));f.revision=std::uint32_t(get(4));
+            const auto complete=get(1),count=get(2);if(complete>1||count!=(n-agent_roster::header)/9)return {};
+            f.complete=complete!=0;f.rows.reserve(std::size_t(count));
+            for(unsigned j=0;j<count;++j){const auto token=get(8);f.rows.emplace_back(token,static_cast<AgentLife>(get(1)));}
+            if(!agent_roster::valid(f))return {};
+        }else if(m.kind==Kind::ground_gate){
             auto& f=m.ground;f.level=get(8);f.generation=std::uint32_t(get(4));
             if(m.id!=1||!f.level||!f.generation)return {};
         }else if(m.kind==Kind::ground_report||m.kind==Kind::ground_snapshot){

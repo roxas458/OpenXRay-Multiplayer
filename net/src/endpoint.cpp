@@ -78,6 +78,7 @@ struct Endpoint::Impl {
     #include "journal_sender.inc"
     struct Member {
         JournalStream journal;
+        std::pair<std::uint32_t,std::uint32_t> agent_roster_sent{};Clock::time_point agent_roster_next{};
         std::uint32_t ground_gate_sent=0;
         std::map<std::uint64_t,std::uint32_t> ground_sent;
         Clock::time_point ground_admit_at{};
@@ -92,7 +93,7 @@ struct Endpoint::Impl {
         Dirty agents,quests,repairs,movement; Clock::time_point next_campaign{},next_motion{},next_repair{}; std::uint64_t id=0; bool ready=false; Clock::time_point since=Clock::now(); std::uint32_t sequence=0; Clock::time_point last{}, last_pose_relay{}; bool pose_pending=false; std::uint32_t action_sequence=0; Clock::time_point action_window{}; unsigned action_count=0; Pose pose{}; std::uint32_t interaction_sequence=0; Clock::time_point last_interaction{}; std::uint32_t transfer_sequence=0; Clock::time_point last_transfer{}; };
     ENetHost* host=nullptr;
     ENetPeer* remote=nullptr;
-    bool acquired=false, server=false, sent_ready=false;
+    bool acquired=false, server=false, sent_ready=false, travel_frozen=false;
     Profile profile{Game::custom,"","",1};
     std::unique_ptr<Session> session;
     std::unordered_map<ENetPeer*,Member> members;
@@ -115,6 +116,10 @@ struct Endpoint::Impl {
     JournalStore journal_host{};
     std::optional<reserve::Counts> reserve_view;
     JournalReceiver journal_guest{};
+    void invalidate_journal(){
+        journal_guest=JournalReceiver{};journal_host=JournalStore{};
+        for(auto& row:members)row.second.journal=JournalStream{};
+    }
     std::map<std::uint64_t,Clock::time_point> agent_observed;
     #include "movement_impl.inc"
     // Coalesce superseded lifetimes before a flush can look up an evicted
@@ -283,11 +288,21 @@ struct Endpoint::Impl {
             if(entry.first!=except && entry.second.id && (membership || entry.second.ready)) send(entry.first,m);
     }
     #include "ground_impl.inc"
+    #include "agent_roster_impl.inc"
     #include "handoff_impl.inc"
 };
 #include "ground_endpoint.inc"
+#include "agent_roster_endpoint.inc"
 #include "handoff_endpoint.inc"
 #include "rescue_endpoint.inc"
+bool Endpoint::freeze_travel(const std::vector<std::uint64_t>& expected) {
+    if(!p_->server || !is_ready() || !party_profile::is_campaign(p_->profile) ||
+       p_->travel_frozen || p_->members.size()!=expected.size()) return false;
+    auto ids=expected;std::sort(ids.begin(),ids.end());
+    if(ids!=sync_members()) return false;
+    p_->travel_frozen=true;return true;
+}
+void Endpoint::thaw_travel() {p_->travel_frozen=false;}
 std::vector<std::uint64_t> Endpoint::sync_members() const {
     std::vector<std::uint64_t> ids;if(!p_->server || !is_ready())return ids;
     for(const auto& e:p_->members)if(e.second.ready)ids.push_back(e.second.id);
@@ -347,11 +362,23 @@ bool Endpoint::connect(std::uint16_t port,const Profile& profile,const char* ip)
     return true;
 }
 bool Endpoint::observe_journal(JournalBook book) {
-    return p_->server && is_ready() && p_->journal_host.observe(std::move(book));
+    if(!p_->server || !is_ready())return false;
+    const bool party=party_profile::is_campaign(p_->profile);
+    const auto epoch=party?ground_generation():0u;
+    return (!party||epoch) && p_->journal_host.observe(std::move(book),epoch);
 }
 JournalPtr Endpoint::journal()const {
-    if(!is_ready())return {};
+    if(!is_ready() || (party_profile::is_campaign(p_->profile)&&!ground_generation()))return {};
     return p_->server?p_->journal_host.book():p_->journal_guest.book();
+}
+JournalPtr Endpoint::campaign_quest_baseline(const Profile& expected,std::uint32_t epoch)const {
+    // Exact world GUIDs and adapter/level were checked by Session on this connection.
+    // Never use a previous edition, truncated native capture or New Game's local task list for admission.
+    if(!epoch || ground_generation()!=epoch || expected.game!=p_->profile.game ||
+       expected.protocol!=p_->profile.protocol || expected.adapter!=p_->profile.adapter ||
+       expected.manifest!=p_->profile.manifest)return {};
+    const auto b=p_->server?p_->journal_host.book():p_->journal_guest.complete_book();
+    return b && b->epoch==epoch && !b->omitted?b:JournalPtr{};
 }
 std::map<std::uint64_t,PartyIdentity> Endpoint::identities()const{return is_ready()?p_->roster:std::map<std::uint64_t,PartyIdentity>{};}
 bool Endpoint::observe_reserve(reserve::Counts value){
@@ -548,6 +575,7 @@ void Endpoint::dialogue_barrier(bool blocked,bool passive_seal) {
     const bool reset_ground=blocked && !passive_seal;
     if(p_->ground_blocked!=reset_ground){
         p_->ground_blocked=reset_ground;
+        if(p_->server || reset_ground)p_->invalidate_journal();
         if(p_->server && p_->sent_ready){
             // Odd generations are open, even are sealed. Exhaustion stays sealed.
             if(p_->ground_generation<UINT32_MAX-1)++p_->ground_generation;
@@ -662,6 +690,7 @@ std::vector<Message> Endpoint::poll() {
         if(rc<0) { close(); return out; }
         if(rc==0) break;
         if(e.type==ENET_EVENT_TYPE_CONNECT) {
+            if(p_->server && p_->travel_frozen){enet_peer_disconnect_now(e.peer,0);continue;}
             if(p_->server) p_->members.emplace(e.peer,Impl::Member{});
             else if(!send(e.peer,{Kind::hello,0,p_->profile})) { close(); return out; }
         } else if(e.type==ENET_EVENT_TYPE_DISCONNECT) {
@@ -675,7 +704,7 @@ std::vector<Message> Endpoint::poll() {
             }
         } else if(e.type==ENET_EVENT_TYPE_RECEIVE) {
             std::unique_ptr<ENetPacket,decltype(&enet_packet_destroy)> packet(e.packet,&enet_packet_destroy);
-            // Only the host can send a large, fragmented list of dialogue answers.
+            // Only the host can send a large, fragmented dialogue or agent roster.
             auto m=packet && (!p_->server || packet->dataLength<=max_packet)?
                 decode(packet->data,packet->dataLength):std::nullopt;
             if(m && wire_channel(m->kind)!=e.channelID)m.reset();
@@ -702,11 +731,18 @@ std::vector<Message> Endpoint::poll() {
                     }
                     continue;
                 }
+                if(m->kind==Kind::agent_roster){
+                    // Store while locally loading, but never expose before the matching gate opens.
+                    if(p_->sent_ready&&party_profile::is_campaign(p_->profile)&&
+                       p_->agent_roster_guest.receive(m->agent_roster,p_->level(),p_->ground_generation))
+                        p_->agent_roster_sampled=Clock::now();
+                    continue;
+                }
                 if(m->kind==Kind::ground_report){close();return out;}
                 if(m->kind==Kind::ground_gate){
                     if(p_->sent_ready && party_profile::is_campaign(p_->profile) && m->ground.level==p_->level()
                        && m->ground.generation>p_->ground_generation){
-                        p_->ground_clear();p_->ground_generation=m->ground.generation;
+                        p_->ground_clear();p_->ground_generation=m->ground.generation;p_->invalidate_journal();
                     }
                     continue;
                 }
@@ -788,9 +824,13 @@ std::vector<Message> Endpoint::poll() {
                     }
                 }
                 if(m->kind==Kind::journal_header || m->kind==Kind::journal_row) {
-                    if(p_->sent_ready) {
-                        if(m->kind==Kind::journal_header)p_->journal_guest.begin(p_->level(),m->journal_header);
-                        else p_->journal_guest.append(p_->level(),m->journal_piece);
+                    const bool party=party_profile::is_campaign(p_->profile);
+                    const auto epoch=party?p_->ground_generation:0u;
+                    // Stage a strictly newer world behind a slow local load fence. journal() and
+                    // campaign_quest_baseline() remain empty until the stock recovery completes.
+                    if(p_->sent_ready && (!party || ((epoch&1u) && epoch>p_->guest_ground_floor))) {
+                        if(m->kind==Kind::journal_header)p_->journal_guest.begin(p_->level(),m->journal_header,epoch);
+                        else p_->journal_guest.append(p_->level(),m->journal_piece,epoch);
                     }
                     continue;
                 }
@@ -985,6 +1025,7 @@ std::vector<Message> Endpoint::poll() {
             p_->ground_flush(entry.first,member);
             p_->flush_movement(entry.first,member,now);
             p_->flush_campaign(entry.first,member,now);
+            p_->flush_agent_roster(entry.first,member,now);
             p_->flush_journal(entry.first,member,now);
             if(!member.pose_pending) continue;
             if(now-member.last>std::chrono::seconds(2)) { member.pose_pending=false; continue; }

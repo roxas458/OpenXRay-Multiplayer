@@ -10,6 +10,7 @@
 #include "oxrmp/ground_loot.hpp"
 #include "oxrmp/party_reserve.hpp"
 #include "oxrmp/campaign.hpp"
+#include "oxrmp/agent_roster.hpp"
 #include "oxrmp/dialogue.hpp"
 #include "oxrmp/dialogue_observation.hpp"
 #include "oxrmp/handoff_wire.hpp"
@@ -20,8 +21,8 @@
 #include <optional>
 #include <array>
 namespace oxrmp {
-enum class Kind : std::uint8_t { hello=1, welcome=2, reject=3, joined=4, left=5, ready=6, pose=7, action=8, interact=9, world_snapshot=10, item_transfer=11, item_snapshot=12, contents_snapshot=13, native_item=14, agent_batch=15, quest_batch=16, dialogue_offer=17, dialogue_request=18, dialogue_reply=19, dialogue_event=20, dialogue_invite=21, dialogue_invite_reply=22, agent_motion=23, sync_command=25, sync_reply=26, journal_header=31, journal_row=32, handoff_request=35, handoff_event=36, identity_request=37, identity=38,environment=39,dialogue_observation=40,rescue_command=41,rescue_reply=42,reserve_snapshot=43,ground_gate=44,ground_report=45,ground_snapshot=46 };
-inline constexpr bool wire_kind(unsigned k) {return (k>=1 && k<=23) || k==25 || k==26 || k==31 || k==32 || (k>=35 && k<=46);}
+enum class Kind : std::uint8_t { hello=1, welcome=2, reject=3, joined=4, left=5, ready=6, pose=7, action=8, interact=9, world_snapshot=10, item_transfer=11, item_snapshot=12, contents_snapshot=13, native_item=14, agent_batch=15, quest_batch=16, dialogue_offer=17, dialogue_request=18, dialogue_reply=19, dialogue_event=20, dialogue_invite=21, dialogue_invite_reply=22, agent_motion=23, sync_command=25, sync_reply=26, journal_header=31, journal_row=32, handoff_request=35, handoff_event=36, identity_request=37, identity=38,environment=39,dialogue_observation=40,rescue_command=41,rescue_reply=42,reserve_snapshot=43,ground_gate=44,ground_report=45,ground_snapshot=46,agent_roster=47 };
+inline constexpr bool wire_kind(unsigned k) {return (k>=1 && k<=23) || k==25 || k==26 || k==31 || k==32 || (k>=35 && k<=47);}
 // Channel zero is reliable ordered. Independent sequenced state channels carry
 // disposable motion; missing a pose never delays a quest, membership or save.
 inline constexpr unsigned wire_channel(Kind k) noexcept {return k==Kind::pose?1:k==Kind::agent_motion?2:0;}
@@ -71,6 +72,7 @@ struct Message {
     ContentsSnapshot contents{};
     NativeItem native{};
     ground_loot::Frame ground{};
+    agent_roster::Frame agent_roster{};
     std::vector<AgentState> agents{};
     std::vector<QuestState> quests{};
     std::vector<AgentMotion> motions{};
@@ -93,10 +95,10 @@ struct Message {
 using Bytes = std::vector<std::uint8_t>;
 constexpr std::size_t max_packet = 1024;
 static_assert(max_packet>=13+campaign_batch_size*(52+64) && max_packet>=13+campaign_quest_batch_size*(22+max_campaign_objectives) && max_packet>=267 && max_packet>=25+24*10,"Largest v15 messages must fit");
-// Everything except the host's reliable list of answers remains limited to one
-// 1 KiB message. Long lists are occasional, bounded ENet-fragmented snapshots.
+// Only host answer lists and online agent roster receipts may exceed 1 KiB.
 constexpr std::size_t max_offer_packet=42+dialogue_name_max+dialogue_options_max*(9+dialogue_label_max);
-constexpr std::size_t packet_limit(Kind k) noexcept {return k==Kind::dialogue_offer?max_offer_packet:max_packet;}
+constexpr std::size_t packet_limit(Kind k) noexcept {return k==Kind::dialogue_offer?max_offer_packet:k==Kind::agent_roster?agent_roster::max_packet:max_packet;}
+static_assert(agent_roster::max_packet<=max_offer_packet);
 static_assert(max_offer_packet<=8*1024,"Bound reliable reply list and reassembly");
 Bytes encode(const Message&);
 std::optional<Message> decode(const std::uint8_t*, std::size_t);

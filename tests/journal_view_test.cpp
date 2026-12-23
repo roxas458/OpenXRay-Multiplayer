@@ -72,5 +72,8 @@ int main() {
     CHECK(has(page(m,false,168,8,glyphs),"FINISH"));
     m.press(Action::first,rp.nav_step,rp.detail_last);CHECK(m.line()==0);
     full.rows.clear();++full.revision;CHECK(m.update(full));CHECK(!m.item()&&!m.detailed());
+    JournalBook before;before.epoch=1;before.revision=1;before.rows.push_back({{4,5,0},0,QuestPhase::failed,false,"Too late",""});
+    auto after=before;after.epoch=3;after.rows[0].phase=QuestPhase::active;
+    CHECK(m.update(before)&&m.update(after)&&m.item()->phase==QuestPhase::active);
     std::cout<<"Journal view: navigation, resync, localized layout and read-only states passed\n";
 }

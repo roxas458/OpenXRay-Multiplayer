@@ -29,6 +29,14 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
 {''')
     change(c,'    xr_strcpy(g_last_saved_game, save_name);\n\n    string_path saveBackup;', '    if (exclusive && xr_strcmp(save_name,save_name_no_check)) return false;\n    xr_strcpy(g_last_saved_game, save_name);\n\n    string_path saveBackup;')
     change(c,'            Log("There is no file name specified!");\n            return;', '            Log("There is no file name specified!");\n            return false;')
+    change(c,'    u32 source_count;', '''    static_assert(ALIFE_VERSION == 7 && ALIFE_CHUNK_DATA == 0 && SPAWN_CHUNK_DATA == 1 &&
+        OBJECT_CHUNK_DATA == 2 && GAME_TIME_CHUNK_DATA == 5 && REGISTRY_CHUNK_DATA == 9,
+        "Re-audit the host baseline layout before changing the pinned CoP serializer");
+    std::optional<oxrmp::host_save_baseline::SourceFacts> baselineFacts;
+    u32 source_count;''')
+    change(c,'        void* source_data = stream.pointer();','''        void* source_data = stream.pointer();
+        if (verify && !exclusive && oxrmp::party_rollback::watch_host_baseline())
+            baselineFacts=oxrmp::host_save_baseline::inspect(source_data,source_count);''')
     change(c,'        registry().save(stream);','        registry().save(stream);\n        oxrmp::handoff_runtime::save_chunk(stream);')
     change(c,'    IWriter* writer = FS.w_open(temp);','''    oxrmp::checkpoint_file::Header headerBytes{u32(-1),ALIFE_VERSION,source_count};
     bool published=false;
@@ -53,7 +61,7 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     }
     }
     if (published && verify)
-        oxrmp::party_rollback::saved_bytes(save_name,exclusive,headerBytes.data(),dest_data,dest_count);
+        oxrmp::party_rollback::saved_bytes(save_name,exclusive,headerBytes.data(),dest_data,dest_count,baselineFacts);
     if (published && verify && oxrmp::handoff_runtime::audit_enabled())
     {
         auto id=oxrmp::checkpoint_file::fingerprint(headerBytes.data(),sizeof(headerBytes));
@@ -89,14 +97,15 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     }
     else save(game_name.c_str(),update);''')
     change('game_sv_single.cpp','#include "game_sv_single.h"','#include "game_sv_single.h"\n#include "checkpoint_hooks.hpp"')
-    change('game_sv_single.cpp','    if (ai().get_alife())\n        return (alife().change_level(net_packet));','''    if (ai().get_alife())
-    {
-        if (oxrmp::checkpoints::gate_exit(net_packet)) return false;
-        const bool ok=alife().change_level(net_packet);
-        oxrmp::checkpoints::travel_outcome(ok);
-        return ok;
-    }''')
+    change('game_sv_single.cpp','    if (ai().get_alife())\n        return (alife().change_level(net_packet));\n    else\n        return (true);','''    if (!ai().get_alife())
+        return !oxrmp::checkpoints::requires_shared_world();
+    if (oxrmp::checkpoints::gate_exit(net_packet)) return false;
+    const bool ok=alife().change_level(net_packet);
+    oxrmp::checkpoints::travel_outcome(ok);
+    return ok;''')
     change(u,'#include "alife_update_manager.h"','#include "alife_update_manager.h"\n#include "checkpoint_hooks.hpp"')
+    route_entry='bool CALifeUpdateManager::change_level(NET_Packet& net_packet)\n{\n    if (m_changing_level)\n        return (false);'
+    change(u,route_entry,route_entry+'\n    if (!oxrmp::checkpoints::begin_native_route(net_packet)) return false;')
     change(u,'        funct(&net_packet);','        funct(&net_packet);\n    if (!oxrmp::checkpoints::confirmed_route(net_packet)) return false;')
     change(u,'    strconcat(sizeof(autoave_name), autoave_name, Core.UserName, " - ", "autosave");','''    const char* coop_slot=oxrmp::checkpoints::travel_slot();
     if (coop_slot) xr_strcpy(autoave_name,coop_slot);

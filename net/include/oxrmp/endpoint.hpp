@@ -39,12 +39,16 @@ public:
     std::optional<NativeItem> native_item(std::uint64_t) const;
     std::vector<NativeItem> native_item_snapshots() const;
     // Host-only, unversioned game observations. Guests can only read the mirror.
+    bool publish_agent_scan(bool complete,agent_roster::List rows);
+    bool agent_scan_verified() const;
     bool observe_agent(const AgentState&);
     bool observe_quest(const QuestState&);
     bool observe_journal(JournalBook);
     bool observe_reserve(reserve::Counts); // host read-only view, no inventory mutations
     std::optional<reserve::Counts> party_reserve() const;
     JournalPtr journal() const;
+    // Read-only, fully assembled current host edition. Absence is not an empty task list.
+    JournalPtr campaign_quest_baseline(const Profile& expected,std::uint32_t epoch) const;
     std::vector<AgentState> agent_snapshots() const;
     std::vector<AgentState> agent_presentations() const; // fresh, interpolated live samples only
     std::vector<QuestState> quest_snapshots() const;
@@ -61,6 +65,10 @@ public:
     bool claim_dialogue(std::uint64_t peer,std::uint32_t sequence);
     bool resolve_dialogue(std::uint64_t peer,std::uint32_t sequence,DialogueResult,std::uint64_t task=0,const TaskCard& card={});
     bool announce_dialogue(const DialogueChoice&,const std::string& label,std::uint64_t task=0,const std::string& npc_label={},const TaskCard& card={});
+    // Owner-thread fence. Refuse travel while a peer is handshaking and defer new
+    // connects until the source level is cancelled/closed. No protocol rejection.
+    bool freeze_travel(const std::vector<std::uint64_t>& expected);
+    void thaw_travel();
     std::vector<std::uint64_t> sync_members() const;
     void rescue_observe_health(std::uint16_t health);
     bool rescue_send(std::uint64_t recipient,const RescueFrame&);

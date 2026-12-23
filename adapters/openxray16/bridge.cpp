@@ -138,7 +138,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             enabled=true;
             char message[256];
-            std::snprintf(message,sizeof message,"OXRMP: 0.14.0-dev mode=%s level=%s protocol=%u",mode,map.c_str(),unsigned(wire_version));
+            std::snprintf(message,sizeof message,"OXRMP: 0.15.0-dev mode=%s level=%s protocol=%u",mode,map.c_str(),unsigned(wire_version));
             log(message);
         }
         if(!enabled) return;
@@ -384,6 +384,8 @@ std::vector<RemoteView> visible() {
     return result;
 }
 std::uint64_t campaign_level() noexcept { return session_ready()?campaign_level_id(profile.adapter):0; }
+bool publish_agent_scan(bool complete,agent_roster::List rows){return endpoint&&endpoint->publish_agent_scan(complete,std::move(rows));}
+bool agent_scan_verified(){return endpoint&&endpoint->agent_scan_verified();}
 bool observe_agent(const AgentState& state) { return is_host() && endpoint->observe_agent(state); }
 bool observe_quest(const QuestState& state) { return is_host() && endpoint->observe_quest(state); }
 bool observe_journal(JournalBook b){ return is_host() && endpoint->observe_journal(std::move(b)); }

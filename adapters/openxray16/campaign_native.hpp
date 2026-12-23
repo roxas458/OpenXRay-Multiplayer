@@ -23,7 +23,7 @@ using Clock=std::chrono::steady_clock;
 using Occurrence=std::pair<std::string,std::uint64_t>;
 struct State {
     std::uint64_t epoch=0,level=0;
-    bool initialized=false,enabled=false,panel_enabled=false;
+    bool initialized=false,enabled=false,panel_enabled=false,local_scan_complete=false;
     Clock::time_point next{},next_tasks{},next_view{},start{};
     std::vector<host_identity::Local> local_stories;
     bool marker_enabled=true,russian=false;
@@ -57,7 +57,11 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
     auto& objects=g_pGameLevel->Objects;
     s.local_stories.clear();
     const u32 count=objects.o_count();
-    if(count>8192) return; // incomplete scans must not infer mass retirement
+    s.local_scan_complete=false;
+    const bool shared=native::shared_campaign();
+    if(count>8192){if(host&&shared)native::publish_agent_scan(false,{});return;}
+    bool complete=true;
+    agent_roster::List roster;
     std::set<std::uint16_t> present;
     for(u32 i=0;i<count;++i) {
         auto* obj=smart_cast<CGameObject*>(objects.o_get_by_iterator(i));
@@ -67,10 +71,10 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
         else if(obj->cast_base_monster()) a.kind=AgentKind::mutant;
         else continue;
         const auto local=obj->ID(); present.insert(local);
-        if(!obj->getReady()) continue;
-        auto* living=obj->cast_entity_alive(); if(!living) continue;
+        if(!obj->getReady()){complete=false;continue;}
+        auto* living=obj->cast_entity_alive(); if(!living){complete=false;continue;}
         a.level=s.level; a.section=s.sections.learn(obj->cNameSect().c_str()); a.story=obj->story_id();
-        if(!a.section) continue;
+        if(!a.section){complete=false;continue;}
         if(!host) {
             if(a.story!=UINT32_MAX) s.local_stories.push_back({local,campaign_view::story_key(a),living->g_Alive()?AgentLife::alive:AgentLife::dead});
             continue; // An independent A-Life is never overwritten by a name or coordinate.
@@ -78,13 +82,18 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
         if(a.kind==AgentKind::stalker) a.name=host_field::capture_name(*obj,s.russian);
         const auto& p=obj->Position(); const auto& k=obj->XFORM().k;
         if(!g_pGameLevel->ObjectSpace.GetBoundingVolume().contains(p) ||
-           !campaign_view::pose(p.x,p.y,p.z,k.x,k.z,living->GetfHealth(),a)) continue;
+           !campaign_view::pose(p.x,p.y,p.z,k.x,k.z,living->GetfHealth(),a)){complete=false;continue;}
         a.hostile_to_host=a.life==AgentLife::alive && actor.g_Alive() && actor.monster_community && living->monster_community && living->is_relation_enemy(&actor);
-        if(s.agents.assign(local,a,submit)) submit(a);
+        if(s.agents.assign(local,a,submit)){
+            submit(a);
+            if(shared)roster.emplace_back(a.id,a.life);
+        }else complete=false;
     }
     if(host) for(auto it=s.agents.slots.begin();it!=s.agents.slots.end();) {
         const auto local=it++->first; if(!present.count(local)) s.agents.remove(local,submit);
     }
+    s.local_scan_complete=complete;
+    if(host&&shared)native::publish_agent_scan(complete,std::move(roster));
 }
 inline void collect_tasks(State& s,bool host) {
     auto& manager=Level().GameTaskManager(); // constructed for a loaded non-dedicated CLevel
@@ -123,7 +132,7 @@ inline void update(CActor& actor) {
     const bool host=native::is_host();
     if(now>=s.next) { collect_agents(s,actor,host); s.next=now+std::chrono::milliseconds(host?100:250); }
     if(!host && now>=s.next_view) {
-        host_field::publish(s.local_stories,native::agent_snapshots(),native::agent_presentations(),level,s.russian,actor,s.marker_enabled,native::shared_campaign());
+        host_field::publish(s.local_stories,native::agent_snapshots(),native::agent_presentations(),level,s.russian,actor,s.marker_enabled,native::shared_campaign(),s.local_scan_complete&&native::agent_scan_verified());
         s.next_view=now+std::chrono::milliseconds(50);
     }
     if(now<s.next_tasks)return;

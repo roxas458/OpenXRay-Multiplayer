@@ -1,9 +1,37 @@
 #include "oxrmp/checkpoint_state.hpp"
 #include "oxrmp/endpoint.hpp"
+#include "oxrmp/party_profile.hpp"
 #include <chrono>
 #include <thread>
 #include <iostream>
 using namespace oxrmp;
+// A late peer may not become ready in the gap between a vote and location teardown.
+int travel_admission() {
+ Endpoint host,member,late;Profile p{Game::call_of_pripyat,"openxray16:zaton",
+     party_profile::manifest({{1,2},{3,4}},"travel"),wire_version};
+ std::uint16_t port=31700;while(port<31800&&!host.listen(port,p))++port;
+ if(port==31800||!host.ready())return 20;
+ bool rejected=false;
+ auto spin=[&](auto condition){auto until=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+     do{host.poll();member.poll();for(const auto& m:late.poll())rejected|=m.kind==Kind::reject;
+        if(condition())return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+     }while(std::chrono::steady_clock::now()<until);return false;};
+ if(!host.freeze_travel({}) || !late.connect(port,p) || !spin([&]{return !late.active();}) || rejected || late.id())return 21;
+ host.thaw_travel();if(!member.connect(port,p)||!spin([&]{return member.id()!=0;}))return 22;
+ // The member is welcomed but has not called ready(): host-alone cannot leave.
+ if(host.freeze_travel({})||member.freeze_travel({})||!member.ready()||!spin([&]{return host.sync_members().size()==1;}))return 23;
+ auto ids=host.sync_members();
+ if(host.freeze_travel({ids[0]+1}) || !host.freeze_travel(ids) || host.freeze_travel(ids))return 24;
+ if(!late.connect(port,p)||!spin([&]{return !late.active();})||rejected||host.sync_members()!=ids)return 25;
+ checkpoint::Host op;SyncFrame f{42,2,campaign_level_id(p.adapter),campaign_level_id("openxray16:jupiter"),7654,SyncVerb::prepare};
+ if(!op.begin(f,ids))return 26;
+ f.verb=SyncVerb::ready;if(!op.receive(ids[0],f)||!op.agreed_roster(host.sync_members()))return 27;
+ member.close();if(!spin([&]{return host.sync_members().empty();})||op.agreed_roster(host.sync_members()))return 28;
+ host.thaw_travel();if(!late.connect(port,p)||!spin([&]{return late.id()!=0;})||!late.ready()||
+    !spin([&]{return host.sync_members().size()==1;})||rejected)return 29;
+ return 0;
+}
 int main() {
  Endpoint host,one,two; Profile profile{Game::call_of_pripyat,"openxray16:zaton","coop",wire_version};
  std::uint16_t port=31700;while(port<31800&&!host.listen(port,profile))++port;
@@ -40,5 +68,7 @@ int main() {
  for(auto id:host.sync_members())if(!host.sync_send(id,op.frame))return 9;
  if(!spin([&]{return op.count(SyncVerb::departing)==2;})||departs[0]!=1||departs[1]!=1)return 10;
  two.close();if(!spin([&]{return host.sync_members().size()==1;}))return 11;
+ if(host.freeze_travel(host.sync_members()))return 12; // Free Play has no admission fence
+ if(auto error=travel_admission())return error;
  std::cout<<"CHECKPOINT_ENET_HOST_TWO_CLIENTS_OK\n";
 }

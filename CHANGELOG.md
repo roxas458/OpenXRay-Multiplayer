@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.15.0-dev — Authoritative Shared World & Drop-in Campaign foundation (feature branch)
+
+- Typed drop-in offer, snapshot pieces, acknowledgement and admission commit: exercised independently over ENet, **not enabled in live gameplay yet**.
+- Independent bounded durable guest profiles; starter state is enrolled once per campaign/guest identity, with compare-and-swap updates. No native actor inventory application yet.
+- Capture and locally stage verified host-native save metadata; no raw guest import or automatic guest load.
+- Complete online host NPC roster verifies same-world/epoch observation integrity before matching unique story NPCs. Separate local AI and physical simulation are still present.
+- Quest journal includes the host world epoch; partial/stale baselines cannot complete the campaign bootstrap after rollback.
+- [Acceptance requirements (Russian)](docs/authoritative-world-0.15-ru.md). Older wire builds are incompatible; retail Windows drop-in not yet implemented or tested.
+
 ## 0.14.0-dev — Shared World & Cooperative Continuity (feature branch)
 
 - Wire v17 admits only compatible builds. Both roles report real, ordinary dropped supplies in Shared Campaign; the host checks bounded, level-scoped observations and relays non-interactive world meshes from installed game assets. Six stock consumables are supported; owner pickup removes the view. No native item cloning or cross-backpack ownership transfer.

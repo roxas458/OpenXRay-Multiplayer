@@ -24,5 +24,19 @@ int main(){
  auto old=host.book(); b.rows.clear();CHECK(host.observe(b));auto h3=journal_plan(91,old,host.book());CHECK(guest.begin(91,h3));CHECK(guest.book()->rows.empty());CHECK(guest.book()->omitted==2);
  Message header{Kind::journal_header,1};header.journal_header=h3;auto v=encode(header);CHECK(v.size()>12&&decode(v.data(),v.size()));header.journal_header.prefix=9;CHECK(encode(header).empty());
  JournalReceiver late;CHECK(!late.begin(91,h2));CHECK(late.begin(91,journal_plan(91,{},host.book())));CHECK(late.book()->rows.empty());
+ // A delayed row from the pre-load epoch can have the same level, revision, index and key.
+ JournalBook scoped;scoped.rows={r};JournalStore st;CHECK(st.observe(scoped,3));
+ JournalReceiver mir;auto sh=journal_plan(91,{},st.book());CHECK(sh.epoch==3&&!mir.begin(91,sh,1));
+ CHECK(mir.begin(91,sh,3)&&!mir.complete_book());
+ JournalPiece stale{91,1,0,r,1},good{91,1,0,r,3};
+ CHECK(!mir.append(91,stale,3)&&!mir.append(91,stale,1)&&!mir.append(91,good,1));
+ CHECK(mir.append(91,good,3)&&mir.complete_book()&&mir.complete_book()->epoch==3);
+ Message frame{Kind::journal_row,1};frame.journal_piece=good;auto raw=encode(frame);
+ CHECK(raw.size()>4&&decode(raw.data(),raw.size())->journal_piece.epoch==3);
+ raw[raw.size()-4]=2;CHECK(!decode(raw.data(),raw.size()));
+ frame.kind=Kind::journal_header;frame.journal_header=sh;raw=encode(frame);
+ CHECK(raw.size()>4&&decode(raw.data(),raw.size())->journal_header.epoch==3);
+ CHECK(!decode(raw.data(),raw.size()-4)); // a previous generation-less packet isn't a baseline
+ JournalStore later;CHECK(later.observe(scoped,5));CHECK(!valid_journal_header(journal_plan(91,st.book(),later.book())));
  return 0;
 }

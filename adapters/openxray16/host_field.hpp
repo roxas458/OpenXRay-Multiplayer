@@ -7,6 +7,7 @@
 #include "InventoryOwner.h"
 #include "entity_alive.h"
 #include <chrono>
+#include <set>
 namespace oxrmp::host_field {
 using Clock=std::chrono::steady_clock;
 struct Frame {host_identity::Bindings aliases;std::vector<host_identity::Mark> marks;Clock::time_point stamp;bool russian=false,shared=false;std::uint64_t level=0;};
@@ -27,12 +28,20 @@ inline bool name(CGameObject* obj,CGameFont* font,std::string& out){
  const auto* label=host_identity::name(f->aliases,obj->ID(),actual,living->g_Alive()?AgentLife::alive:AgentLife::dead);if(!label)return false;
  out=dialogue_view::for_font(*label,font->IsMultibyte(),f->russian);return !out.empty();
 }
-inline void publish(const std::vector<host_identity::Local>& locals,const std::vector<AgentState>& catalogue,const std::vector<AgentState>& samples,std::uint64_t level,bool russian,CActor& actor,bool markers,bool shared){
- auto f=std::make_shared<Frame>();f->russian=russian;f->shared=shared;f->level=level;f->stamp=Clock::now();f->aliases=host_identity::live_bind(level,locals,catalogue,samples,shared);
+inline void publish(const std::vector<host_identity::Local>& locals,const std::vector<AgentState>& catalogue,const std::vector<AgentState>& samples,std::uint64_t level,bool russian,CActor& actor,bool markers,bool shared,bool verified){
+ auto f=std::make_shared<Frame>();f->russian=russian;f->shared=shared;f->level=level;f->stamp=Clock::now();if(!shared||verified)f->aliases=host_identity::live_bind(level,locals,catalogue,samples,shared);
+ std::set<std::uint64_t> native_targets;
+ if(shared&&verified){
+  host_identity::unique_stories(f->aliases,level,locals,catalogue);
+  for(const auto& row:f->aliases)native_targets.insert(row.second.incarnation);
+ }
  if(markers){
   const auto eye=Device.vCameraPosition;const auto forward=Device.vCameraDirection;
   for(const auto& m:host_identity::nearby_marks(level,samples,{eye.x,eye.y,eye.z},{forward.x,forward.y,forward.z},shared?&catalogue:nullptr)){
    if(f->marks.size()>=2)break;
+   // A verified, uniquely matched stock target already supplies its own
+   // native hover label. Do not draw the same identity again at its host pose.
+   if(native_targets.count(m.id))continue;
    Fvector target;target.set(m.at[0],m.at[1],m.at[2]);
    if(!Level().ObjectSpace.GetBoundingVolume().contains(target))continue;
    Fvector ray;ray.sub(target,eye);const float length=ray.magnitude();if(!(length>.5f))continue;ray.mul(1.f/length);

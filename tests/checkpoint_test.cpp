@@ -15,6 +15,23 @@ int main() {
  SyncFrame dest{123,2,77,88,5,SyncVerb::prepare};h={};if(!h.begin(dest,{2,3})||g.receive(dest)!=A::prepare)return 5;
  auto premature=dest;premature.verb=SyncVerb::commit;if(g.receive(premature)!=A::ignore)return 6;
  if(!g.acknowledge(SyncVerb::ready)||!h.receive(2,g.last)||h.commit()||!h.receive(3,g.last)||!h.commit())return 7;
+ // The set frozen for travel must exactly equal the present ready players.
+ checkpoint::Host roster;if(!roster.begin(dest,{2,3}))return 30;
+ if(roster.agreed_roster({2,3})||!roster.receive(2,g.last)||!roster.receive(3,g.last))return 31;
+ if(!roster.agreed_roster({3,2})||roster.agreed_roster({2})||roster.agreed_roster({2,3,4})||
+    roster.agreed_roster({2,2})||roster.agreed_roster({1,3}))return 32;
+ // The same predicate runs before the stock pre-change callback and after it:
+ // unbound guest, unapproved guest, direct host bypass and stale source epoch all fail.
+ auto may=[&](bool bound,bool epoch,bool host,bool frozen,bool alone,bool replay,std::vector<std::uint64_t> ids){
+     return checkpoint::may_stage(bound,epoch,host,frozen,alone,replay,roster,g,ids);};
+ if(may(false,true,false,false,false,false,{}) || may(true,true,false,false,false,false,{}) ||
+    may(true,true,false,false,false,true,{}) || may(true,true,true,true,false,false,{2,3}) ||
+    may(true,false,true,true,false,true,{2,3}) || !may(true,true,true,true,false,true,{2,3}) ||
+    may(true,true,true,true,false,true,{2}) || !may(true,true,true,true,true,false,{}) ||
+    may(true,true,true,false,true,false,{}) || may(true,true,true,true,true,false,{4}))return 33;
+ checkpoint::Guest authorised=g;if(authorised.receive(h.frame)!=A::commit ||
+    !checkpoint::may_stage(true,true,false,false,false,true,roster,authorised,{}) ||
+     checkpoint::may_stage(true,false,false,false,false,true,roster,authorised,{}))return 34;
  if(g.receive(h.frame)!=A::commit||g.receive(h.frame)!=A::ignore||!g.acknowledge(SyncVerb::departing)||!h.receive(3,g.last))return 8;
  if(g.receive(f)!=A::ignore)return 9;
  // The host decision precedes guest departure. A lost final receipt cannot roll back either staged save.

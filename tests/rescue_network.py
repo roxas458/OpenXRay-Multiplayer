@@ -56,9 +56,9 @@ def main():
                     key=i,down
                     n=counts.get(key,0)+1
                     counts[key]=n
-                    # OX + v17 + rescue_command + sender=host. The RescueVerb
+                    # OX + v18 + rescue_command + sender=host. The RescueVerb
                     # byte is 52 bytes from the OX header (fixed-length schema).
-                    at=data.find(b"OX\x11\x29"+bytes((1,0,0,0,0,0,0,0)))
+                    at=data.find(b"OX\x12\x29"+bytes((1,0,0,0,0,0,0,0)))
                     if down and i==0 and at>=0 and len(data)>at+52 and data[at+52]==5 and not withheld:
                         withheld+=1
                         continue

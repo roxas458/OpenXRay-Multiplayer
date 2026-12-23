@@ -35,5 +35,10 @@ int main(){
  auto removed=body;removed[0].life=AgentLife::retired;
  if(!nearby_marks(7,std::vector<Record>{stale},{0,.4f,0},{0,0,1},&removed).empty()||
     !live_bind(7,dead_local,removed,no_motion,true).empty())return 14;
+ auto twin=corpse;twin.section++;twin.id++;
+ auto matching=corpse_b;host_identity::unique_stories(matching,7,dead_local,std::vector<Record>{corpse,twin});if(!matching.empty())return 15;
+ auto two_locals=dead_local;two_locals.push_back({136,campaign_view::story_key(twin),AgentLife::dead});
+ matching=corpse_b;host_identity::unique_stories(matching,7,two_locals,body);if(!matching.empty())return 16;
+ matching=corpse_b;host_identity::unique_stories(matching,7,dead_local,body);if(matching.size()!=1)return 17;
  std::puts("host labels: bilingual font, exact-level unique keys, recycled/ambiguous/absent IDs and visible host coordinates passed");return 0;
 }
