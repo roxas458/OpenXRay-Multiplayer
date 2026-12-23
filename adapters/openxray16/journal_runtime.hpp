@@ -1,5 +1,6 @@
-#pragma once
+﻿#pragma once
 #include "journal_capture.hpp"
+#include "party_reserve_bridge.hpp"
 #include "journal_view_native.hpp"
 #include "dialogue_hud.hpp"
 #include "campaign_capture.hpp"
@@ -50,7 +51,21 @@ inline bool key(int scancode,bool alt){
     if(!native::session_ready() || !g_pGameLevel || !CurrentGameUI())return false;
     auto* top=CurrentGameUI()->TopInputReceiver();
     if(top&&!smart_cast<CUIPdaWnd*>(top))return false;
-    if(!journal_view_native::key(scancode,alt)&&!journal_view_native::visible())return false;
+    if(alt && scancode==SDL_SCANCODE_U && native::shared_campaign() && !journal_view_native::visible()){
+        const bool ru=dialogue_hud::russian();const auto stock=native::party_reserve();
+        if(!stock)native::talk_local(journal_view::tr(ru,"Waiting for host reserve",u8"Ожидание резерва хоста"));
+        else {
+            auto line=[&](const char* title,const std::array<std::uint8_t,3>& counts){
+                std::string out=title;
+                out+=journal_view::tr(ru,": bandages ",u8": бинты ");out+=std::to_string(counts[0]);
+                out+=journal_view::tr(ru,", medkits ",u8", аптечки ");out+=std::to_string(counts[1]);
+                out+=journal_view::tr(ru,", antirad ",u8", антирад ");out+=std::to_string(counts[2]);
+                native::talk_local(std::move(out));
+            };
+            line(journal_view::tr(ru,"Squad reserve",u8"Резерв отряда"),stock->general);
+            line(journal_view::tr(ru,"Reserved for tasks",u8"Резерв заданий"),stock->task);
+        }
+    }else if(!journal_view_native::key(scancode,alt)&&!journal_view_native::visible())return false;
     auto& held=state().swallowed;
     if(scancode>=0&&std::size_t(scancode)<held.size())held[scancode]=true;
     return true; // never change a weapon or trigger an NPC behind the page

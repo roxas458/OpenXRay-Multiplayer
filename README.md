@@ -10,7 +10,7 @@
 [![Windows x64](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/windows-native.yml/badge.svg)](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/windows-native.yml)
 [![Linux native](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/native-build.yml/badge.svg)](https://github.com/roxas458/OpenXRay-Multiplayer/actions/workflows/native-build.yml)
 
-![Development](https://img.shields.io/badge/version-0.12.0--dev-64748b)
+![Development](https://img.shields.io/badge/version-0.13.0--dev-64748b)
 ![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C)
 ![ENet](https://img.shields.io/badge/network-ENet-64748b)
 [![MIT (OXRMP code)](https://img.shields.io/badge/OXRMP%20code-MIT-2ea44f)](LICENSE)
@@ -20,7 +20,7 @@
 </div>
 
 > [!IMPORTANT]
-> **Experimental CoP 1.6.02 build.** A user confirmed that a remote character was visible in a two-copy Windows test. Later playtesting exposed stale clothing and incorrect or absent prop visuals. The new changes need a Windows test with the same v15 build on both machines.
+> **Experimental CoP 1.6.02 build.** A user confirmed that a remote character was visible in a two-copy Windows test. Later playtesting exposed stale clothing and incorrect or absent prop visuals. The new changes need a Windows test with the same v16 build on both machines.
 
 **Feature branch: 0.13 development checkpoint.** [Shared Campaign mode and verification status](docs/shared-campaign-0.13.md). Not a Windows release.
 

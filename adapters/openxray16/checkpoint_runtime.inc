@@ -7,6 +7,7 @@
 #include "xrAICore/Navigation/game_graph.h"
 #include "xrNetServer/NET_Messages.h"
 #include <random>
+#include "party_rollback_runtime.inc"
 namespace oxrmp::checkpoints {
 namespace {
 using Clock=std::chrono::steady_clock;
@@ -85,10 +86,11 @@ void launch(const SyncFrame& f) {
 }
 }
 bool watch_save() noexcept {return native::is_host()&&CallOfPripyatMode;}
-void host_saved(){if(local_ready()&&native::is_host()&&begin(SyncVerb::save))notice("Host save verified. Waiting for each guest's own checkpoint.");}
-void disconnected(){s=State{};barrier={};} // actual level teardown, not a transient network drop
+void host_saved(){if(native::shared_campaign()){party_rollback::host_save_completed();return;}if(local_ready()&&native::is_host()&&begin(SyncVerb::save))notice("Host save verified. Waiting for each guest's own checkpoint.");}
+void disconnected(){party_rollback::reset();s=State{};barrier={};} // actual level teardown, not a transient network drop
 const char* travel_slot(){return s.replaying&&!s.slot.empty()?s.slot.c_str():nullptr;}
 bool gate_exit(NET_Packet& p) {
+    if(party_rollback::blocks_travel())return true;
     if(barrier.active)return true; // one already staged local arrival; do not run the guide twice
     if(!CallOfPripyatMode||!native::session_ready())return false;
     const auto peers=native::is_host()?native::sync_members():std::vector<std::uint64_t>{};
@@ -161,6 +163,7 @@ bool take_reconnect(){
     return true;
 }
 void update() {
+    party_rollback::tick(); // also on a dead actor; never wait for the legacy alive guard
     // Network failure must not discard a native arrival that is already on disk.
     if(!local_ready()){if(!native::session_ready()&&!barrier.active)s=State{};return;}
     if(s.epoch!=native::connection_epoch()){
@@ -171,6 +174,8 @@ void update() {
     const auto now=Clock::now();
     for(const auto& incoming:native::sync_take()){
         auto peer=incoming.first;auto& f=incoming.second;if(f.level!=native::campaign_level())continue;
+        if(native::shared_campaign() && !f.target) continue; // Shared Campaign uses v16 receipts, not an independent old save request.
+        if(party_rollback::blocks_travel())continue;
         if(native::is_host()){
             if(s.host.receive(peer,f)&&f.verb==SyncVerb::departing&&barrier.active&&barrier.host){
                 // Application receipt goes back while both ENet hosts still service retransmissions.

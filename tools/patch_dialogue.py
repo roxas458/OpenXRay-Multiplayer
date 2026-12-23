@@ -51,6 +51,11 @@ void CUITalkWnd::OXRMP_OriginalAskQuestion()''')
         return;
 
     bool b_ui_exist''')
+    # Opening the native PDA's list of tasks shows a view of the host journal,
+    # never writes CGameTask objects into a guest save. Don't mask the PDA map.
+    change('ui/UITaskWnd.cpp','#include "UITaskWnd.h"','#include "UITaskWnd.h"\n#include "runtime_api.hpp"')
+    change('ui/UITaskWnd.cpp','    m_task_wnd->Show(!m_task_wnd->IsShown());',
+           '    if (oxrmp::runtime::open_party_task_list()) return;\n    m_task_wnd->Show(!m_task_wnd->IsShown());')
     # CActor::ActorUse calls the generic object's use(this) BEFORE TryToTalk.
     # A guest talking to an unsupported stalker must never fall through there.
     change('ActorInput.cpp','#include "Actor.h"','#include "Actor.h"\n#include "runtime_api.hpp"')

@@ -139,6 +139,10 @@ if(OXRMP_TESTS)
       target_link_libraries(oxrmp_dialogue_host_feed PRIVATE oxrmp_net)
       add_test(NAME dialogue_host_feed COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/bridge_runtime_smoke.py" "$<TARGET_FILE:oxrmp_dialogue_host_feed>")
       set_tests_properties(dialogue_host_feed PROPERTIES TIMEOUT 30)
+      add_executable(oxrmp_campaign_admission tests/campaign_admission.cpp)
+      target_include_directories(oxrmp_campaign_admission PRIVATE adapters/openxray16)
+      target_link_libraries(oxrmp_campaign_admission PRIVATE oxrmp_net)
+      add_test(NAME campaign_menu_admission COMMAND oxrmp_campaign_admission)
       add_executable(oxrmp_shared_quest_process tests/shared_quest_process.cpp)
       target_include_directories(oxrmp_shared_quest_process PRIVATE adapters/openxray16)
       target_link_libraries(oxrmp_shared_quest_process PRIVATE oxrmp_net)
@@ -206,6 +210,11 @@ if(TARGET xrCDB AND TARGET xrMiscMath)
 endif()
 
 if(TARGET xrCDB AND TARGET xrMiscMath)
+  add_executable(oxrmp_native_reserve_test EXCLUDE_FROM_ALL tests/native_party_reserve.cpp)
+  target_include_directories(oxrmp_native_reserve_test PRIVATE adapters/openxray16 "${XRAY_SOURCE_DIR}/src" "${XRAY_SOURCE_DIR}/Externals")
+  target_link_libraries(oxrmp_native_reserve_test PRIVATE oxrmp_core xrCore)
+  add_custom_target(oxrmp_check_party_reserve COMMAND $<TARGET_FILE:oxrmp_native_reserve_test>
+    DEPENDS oxrmp_native_reserve_test VERBATIM)
   add_executable(oxrmp_native_campaign_test EXCLUDE_FROM_ALL tests/native_campaign_capture.cpp)
   target_include_directories(oxrmp_native_campaign_test PRIVATE adapters/openxray16
     "${XRAY_SOURCE_DIR}/src" "${XRAY_SOURCE_DIR}/src/xrGame" "${XRAY_SOURCE_DIR}/Externals")
@@ -257,3 +266,5 @@ endif()
 include(tests/environment.cmake)
 
 include(tests/rescue.cmake)
+
+include(tests/party_rollback.cmake)

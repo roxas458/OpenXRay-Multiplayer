@@ -1,5 +1,6 @@
 #pragma once
 #include "oxrmp/handoff_receipts.hpp"
+#include "oxrmp/party_reserve_store.hpp"
 #include "xrCore/FS.h"
 #include <cstdlib>
 namespace oxrmp::handoff_runtime {
@@ -8,6 +9,10 @@ inline bool audit_enabled(){const char* v=std::getenv("OXRMP_TRANSFER_PREVIEW");
 // readers select their own IDs with find_chunk; no vanilla layout is changed.
 inline constexpr u32 receipt_chunk=0x46584f48u;
 inline void save_chunk(IWriter& stream){
+ // One save writer composes both chunks. The reserve contains annotations,
+ // never executable item/quest actions. Solo/guest stores have no active world.
+ auto reserve_bytes=reserve::local_store().save();
+ if(!reserve_bytes.empty())stream.w_chunk(reserve::chunk_tag,reserve_bytes.data(),reserve_bytes.size());
  // Preserve a previously saved audit history when a user later plays with
  // previews off. Ordinary vanilla games have no receipt and write no chunk.
  if(!audit_enabled()&&handoff_receipts::restored_state()==handoff_receipts::Restored::none)return;
@@ -18,6 +23,7 @@ inline void load_chunk(IReader& stream){
  // Inspect the bounded top-level TLV sequence ourselves: do not ask open_chunk
  // to allocate or decompress an unknown format. Preserve the native read cursor.
  const auto size=stream.length();const auto* base=static_cast<const std::uint8_t*>(stream.begin());
+ reserve::local_store().loaded(reserve::load_chunk(base,size));
  std::optional<handoff_receipts::Batch> value;bool present=false,malformed=false;
  for(std::size_t pos=0;pos<size;){
    if(size-pos<8){malformed=true;break;}

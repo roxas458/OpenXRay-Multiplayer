@@ -11,7 +11,7 @@ def checkpoint_edits(engine):
     h='alife_storage_manager.h'; c='alife_storage_manager.cpp'; u='alife_update_manager.cpp'
     change(h,'    void prepare_objects_for_save();','    bool oxrmp_write(LPCSTR name, bool update, bool verify, bool exclusive);\n    void prepare_objects_for_save();')
     change(h,'    void save(NET_Packet& net_packet);','    void save(NET_Packet& net_packet);\n    bool oxrmp_checkpoint(LPCSTR slot, bool prepare);')
-    change(c,'#include "autosave_manager.h"','#include "autosave_manager.h"\n#include "checkpoint_hooks.hpp"\n#include "checkpoint_file.hpp"\n#include "handoff_save_chunks.hpp"')
+    change(c,'#include "autosave_manager.h"','#include "autosave_manager.h"\n#include "checkpoint_hooks.hpp"\n#include "checkpoint_file.hpp"\n#include "party_rollback_hooks.hpp"\n#include "handoff_save_chunks.hpp"')
     change(c,'void CALifeStorageManager::save(LPCSTR save_name_no_check, bool update_name)\n{','''void CALifeStorageManager::save(LPCSTR name, bool update)
 {
     oxrmp_write(name,update,false,false);
@@ -52,6 +52,8 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
         catch (...) { published=false; }
     }
     }
+    if (published && verify)
+        oxrmp::party_rollback::saved_bytes(save_name,exclusive,headerBytes.data(),dest_data,dest_count);
     if (published && verify && oxrmp::handoff_runtime::audit_enabled())
     {
         auto id=oxrmp::checkpoint_file::fingerprint(headerBytes.data(),sizeof(headerBytes));
@@ -65,8 +67,17 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
         return false;
     }''')
     change(c,'    if (!update_name)\n        xr_strcpy(m_save_name, saveBackup);\n}', '    if (!update_name)\n        xr_strcpy(m_save_name, saveBackup);\n    return true;\n}')
+    # For a tagged QuickLoad only, pin the exact bytes verified before any game objects
+    # were removed. Normal loads still open/close via the engine locator.
+    change(c,'    IReader* stream = FS.r_open(file_name);','''    const auto party_image = oxrmp::party_rollback::loading(save_name);
+    IReader party_reader(party_image ? const_cast<std::uint8_t*>(party_image->bytes.data()) : nullptr,
+        party_image ? party_image->bytes.size() : 0);
+    IReader* stream = party_image ? &party_reader : FS.r_open(file_name);''')
+    change(c,'    FS.r_close(stream);\n    load(source_data', '    if (!party_image) FS.r_close(stream);\n    load(source_data')
+    change(c,'    VERIFY(graph().actor());','    VERIFY(graph().actor());\n    oxrmp::party_rollback::loaded(save_name,party_image,party_recovery_match);')
     change(c,'    registry().load(source);','    registry().load(source);\n    oxrmp::handoff_runtime::load_chunk(source);')
-    change(c,'    unload();\n    reload(m_section);','''    const auto receipt_content=oxrmp::handoff_runtime::audit_enabled() ?
+    change(c,'    unload();\n    reload(m_section);','''    const bool party_recovery_match=oxrmp::party_rollback::recovery_image(save_name,stream->begin(),stream->length());
+    const auto receipt_content=oxrmp::handoff_runtime::audit_enabled() ?
         oxrmp::checkpoint_file::fingerprint(stream->begin(),stream->length()) : 0;
     unload();
     reload(m_section);''')

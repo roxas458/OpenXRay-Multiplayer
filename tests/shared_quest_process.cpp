@@ -5,8 +5,27 @@
 #include <thread>
 namespace fs=std::filesystem;
 using namespace oxrmp;
+// These are display inferences only: never invent a completion for a removed,
+// already-complete, ambiguous, or unrelated task in a partially readable save.
+void check_delta(){
+ using namespace shared_tasks;
+ const Key a{"errand",10},later{"errand",11},b{"another",10};
+ const Entry live{TaskChange::accepted,"Errand"},done{TaskChange::completed,"Errand"},failed{TaskChange::failed,"Errand"};
+ const Book active{{a,live}};
+ auto hash=[](const std::string& k){return section_id(k);};
+ auto change=[&](const std::optional<Book>& src,const std::optional<Book>& dst){return delta(src,dst,hash).card.change;};
+ if(change(active,Book{{a,failed}})!=TaskChange::failed||
+    change(Book{{a,done}},Book{{a,done},{later,live}})!=TaskChange::accepted||
+    change(active,Book{})!=TaskChange::none||
+    change(Book{},Book{{a,done}})!=TaskChange::none||
+    change(std::nullopt,active)!=TaskChange::none||
+    change(active,Book{{a,done},{b,live}})!=TaskChange::none||
+    change(Book{{a,{TaskChange::none,"Ambiguous"}}},Book{{a,done}})!=TaskChange::none)
+    throw std::runtime_error("invalid quest outcome classification");
+}
 int main(int argc,char** argv)try{
  if(argc!=3)return 1;
+ check_delta();
  const std::string role=argv[1], nick=role=="host"?"Hare":role=="guest1"?"Fox":"Raven";
  const bool host=role=="host",first=role=="guest1";
  fs::path d=argv[2];
@@ -16,6 +35,10 @@ int main(int argc,char** argv)try{
  auto need=[&](bool ok,const char* why){if(!ok)throw std::runtime_error(role+": "+why);};
  const float pos[]={0.f,0.f,0.f},look[]={0.f,0.f,1.f}; const party_profile::World world{{11,12},{31,32}};
  CUITalkWnd ui;CurrentGameUI()->top=&ui;
+ if(!host){
+  // Guest before admission or with no host offer: no stock action may run.
+  ui.box.m_ClickedQuestionID="unknown";ui.AskQuestion();need(scripts==0,"pending guest fallback");
+ }
  unsigned stage=0,accepted=0,completed=0;
  using Clock=std::chrono::steady_clock;
  Clock::time_point retry{},until=Clock::now()+std::chrono::seconds(15);

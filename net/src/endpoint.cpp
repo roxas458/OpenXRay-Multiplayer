@@ -94,7 +94,7 @@ struct Endpoint::Impl {
     std::uint32_t local_sequence=0, local_action=0;
     Clock::time_point last_publish{}, last_interaction{};
     Pose local_pose{};
-    struct RescueHealth {std::uint32_t serial=0,alive=0,dead=0; bool watching=false,positive=false;RescueFrame key{}; } rescue_health;
+    struct RescueHealth {std::uint32_t serial=0,alive=0,dead=0; bool watching=false,authorized=false,positive=false;RescueFrame key{}; } rescue_health;
     std::map<std::uint64_t,PartyIdentity> roster;
     std::optional<PartyIdentity> last_identity;
     std::optional<EnvironmentState> sky;Clock::time_point sky_at{};
@@ -554,7 +554,7 @@ bool Endpoint::resolve_dialogue(std::uint64_t peer,std::uint32_t seq,DialogueRes
     if(!p_->server || !p_->pending || p_->pending->peer!=peer || p_->pending->choice.sequence!=seq ||
        status<DialogueResult::accepted || status>DialogueResult::duplicate ||
        (status==DialogueResult::accepted && !p_->pending->claimed) || (status!=DialogueResult::accepted && task) ||
-       (card.change!=TaskChange::none && (!task || !valid_dialogue_label(card.title))) ||
+       (card.change!=TaskChange::none && (!party_profile::is_campaign(p_->profile) || !task || !valid_dialogue_label(card.title))) ||
        card.change>TaskChange::failed || (card.change==TaskChange::none && !card.title.empty()))return false;
     const auto entry=*p_->pending;
     // A native call may itself close/switch the talk window. Once claimed, the
@@ -569,7 +569,7 @@ bool Endpoint::announce_dialogue(const DialogueChoice& observed,const std::strin
     if(!p_->server || !is_ready() || (p_->pending && p_->pending->claimed) || p_->host_event_sequence==UINT32_MAX)return false;
     auto c=observed;c.sequence=p_->host_event_sequence+1;
     const auto* option=dialogue_option(p_->offer,c);
-    if(card.change>TaskChange::failed || (card.change==TaskChange::none ? !card.title.empty() : !task || !valid_dialogue_label(card.title)))return false;
+    if((card.change!=TaskChange::none && !party_profile::is_campaign(p_->profile)) || card.change>TaskChange::failed || (card.change==TaskChange::none ? !card.title.empty() : !task || !valid_dialogue_label(card.title)))return false;
     if(!option || option->label!=label || (!npc_label.empty()&&npc_label!=p_->offer.npc_label))return false;
     if(p_->pending)p_->cancel_choice(DialogueResult::stale);
     p_->host_event_sequence=c.sequence;p_->committed(1,c,task,option->label,p_->offer.npc_label,card);p_->close_offer();return true;
@@ -659,7 +659,8 @@ std::vector<Message> Endpoint::poll() {
                     p_->outstanding.erase(wait);
                 } else if(m->kind==Kind::dialogue_event) {
                     auto& ev=m->event;
-                    if(!p_->sent_ready || ev.choice.level!=p_->level())continue;
+                    if(!p_->sent_ready || ev.choice.level!=p_->level() ||
+                       (ev.card.change!=TaskChange::none && !party_profile::is_campaign(p_->profile)))continue;
                     auto last=p_->last_event.find(ev.speaker);
                     if(last==p_->last_event.end() && p_->last_event.size()>=8)continue;
                     if(last!=p_->last_event.end() && ev.choice.sequence<=last->second)continue;
@@ -669,10 +670,19 @@ std::vector<Message> Endpoint::poll() {
                 if(m->kind==Kind::rescue_command){
                     if(!p_->sent_ready||!party_profile::is_campaign(p_->profile)||m->rescue.level!=p_->level())continue;
                     auto& health=p_->rescue_health;
-                    // Bound to this reliable arm, never an old life or generation.
-                    if(m->rescue.verb==RescueVerb::armed||m->rescue.verb==RescueVerb::finish){
-                        health.watching=true;health.alive=health.dead=0;health.positive=false;health.key=m->rescue;
-                    }else health.watching=false;
+                    const auto& f=m->rescue;
+                    const bool same_candidate=health.watching && health.key.session==f.session && health.key.level==f.level &&
+                        health.key.roster==f.roster && health.key.generation==f.generation && health.key.episode==f.episode;
+                    const bool observing=f.verb==RescueVerb::seal||f.verb==RescueVerb::rebind||
+                        f.verb==RescueVerb::armed||f.verb==RescueVerb::finish;
+                    // Motion can stop immediately when a local actor dies while
+                    // a seal is in flight. Preserve a genuinely observed edge
+                    // inside this exact candidate, but never send before quorum.
+                    if(!observing||!same_candidate||f.verb==RescueVerb::finish){
+                        health.alive=health.dead=0;health.positive=false;
+                    }
+                    health.watching=observing;health.authorized=f.verb==RescueVerb::armed||f.verb==RescueVerb::finish;
+                    health.key=f;
                 }
                 if(m->kind==Kind::sync_reply){close();return out;}
                 if(m->kind==Kind::sync_command && (!p_->sent_ready || m->sync.level!=p_->level()))continue;

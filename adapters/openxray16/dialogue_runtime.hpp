@@ -9,7 +9,10 @@
 extern bool g_bDisableAllInput;
 namespace oxrmp::runtime {
 bool campaign_guest() noexcept {
- return menu_session::wants_campaign() && menu_session::effective().role==menu_session::Role::client;
+ // A rejected/bad CLI address leaves effective().role at 'solo'. The
+ // requested role, not the parsed transport settings, guards native scripts.
+ const char* mode=menu_session::launch_value("OXRMP_MODE");
+ return menu_session::wants_campaign() && mode && !std::strcmp(mode,"client");
 }
 inline bool talk_input(CActor* actor){
  return g_pGameLevel && actor && actor==g_actor && Level().CurrentEntity()==actor && actor->g_Alive() &&
@@ -41,7 +44,7 @@ inline CGameObject* invite_target(CActor* actor){
  }
  return matches==1?npc:nullptr;
 }
-bool campaign_talk_access(std::uint16_t local){
+bool campaign_talk_access(std::uint16_t local,bool unique){
  auto* actor=g_actor;
  if(!native::shared_campaign()||!native::is_host()||!talk_input(actor))return false;
  auto* npc=smart_cast<CGameObject*>(Level().Objects.net_Find(local));
@@ -49,6 +52,7 @@ bool campaign_talk_access(std::uint16_t local){
  if(!npc||!owner||npc->getDestroy()||!npc->getReady()||!npc->cast_stalker()||!npc->cast_entity_alive()||
     !npc->cast_entity_alive()->g_Alive()||!owner->IsTalkEnabled()||npc->story_id()==UINT32_MAX||
     !(actor->Position().distance_to_sqr(npc->Position())<=4.f))return false;
+ if(unique){
  auto& objects=Level().Objects;
  if(objects.o_count()>8192)return false;
  unsigned matches=0;
@@ -57,6 +61,7 @@ bool campaign_talk_access(std::uint16_t local){
   if(o&&o->getReady()&&!o->getDestroy()&&o->cast_stalker()&&o->story_id()==npc->story_id())++matches;
  }
  if(matches!=1)return false;
+ }
  Fvector eye,dest,dir;actor->Center(eye);npc->Center(dest);dir.sub(dest,eye);
  const float range=dir.magnitude();
  if(!std::isfinite(range)||range<0.001f)return false;
@@ -136,7 +141,7 @@ inline void update_dialogue(){
      break;
    }
    if(native::shared_campaign()){
-    if(!host_accept_talk())dialogue_hud::push(native::peer_name(i->peer)+" > "+name+" | Stand within 2 m of the NPC and try again.");
+    if(!host_accept_talk())dialogue_hud::push(native::peer_name(i->peer)+" > "+name+" | "+journal_view::tr(dialogue_hud::russian(),"Stand within 2 m of the NPC and try again.",u8"Подойдите к NPC на 2 м и повторите запрос."));
    }else dialogue_hud::push("P"+std::to_string(i->peer)+" > "+name+" | Look at this NPC, Left Alt + Enter to talk.");
   }
  }
@@ -149,7 +154,23 @@ inline void update_dialogue(){
      journal_view::tr(ru,"Quest failed",u8"Задание провалено");
   dialogue_hud::push(row.first+" | "+status+": "+c.title);
  }
- for(auto& text:native::talk_notices())dialogue_hud::push(std::move(text));
+ for(auto& text:native::talk_notices()){
+  if(native::shared_campaign()&&dialogue_hud::russian()){
+   // The portable network layer has no access to the loaded game language.
+   // Translate only our notices; never treat arbitrary player text as a key.
+   if(text=="Conversation requested. The host must be near this NPC.")text=journal_view::tr(true,"",u8"Запрос отправлен. Хост должен находиться рядом с этим NPC.");
+   else if(text=="Request delivered. Waiting for the host game.")text=journal_view::tr(true,"",u8"Запрос доставлен. Ждём диалога на хосте.");
+   else if(text=="Shared NPC unavailable. No local dialogue or quest started.")text=journal_view::tr(true,"",u8"Общий диалог недоступен. Локальное задание не запущено.");
+   else if(text=="Choice is not available.")text=journal_view::tr(true,"",u8"Этот ответ недоступен. Проверьте условия задания на хосте.");
+   else if(text=="That dialogue choice has expired.")text=journal_view::tr(true,"",u8"Диалог изменился. Выберите ответ из нового списка.");
+   else if(text=="This is the party conversation. Hold Left Alt to choose.")text=journal_view::tr(true,"",u8"Это общий диалог. Удерживайте левый Alt для выбора ответа.");
+   else if(text=="Party conversation or invitation pending. No local quest started.")text=journal_view::tr(true,"",u8"Общий диалог или приглашение уже открыты. Локальное задание не запущено.");
+   else if(text=="Move closer to the host's NPC."||text=="Invite refused: move closer to the host's NPC.")text=journal_view::tr(true,"",u8"Подойдите ближе к NPC в мире хоста.");
+   else if(text=="Host already has an invitation or a conversation."||text=="Another player is choosing.")text=journal_view::tr(true,"",u8"Другой игрок уже ведёт диалог. Повторите позже.");
+   else if(text=="Please wait."||text=="Please wait before inviting again.")text=journal_view::tr(true,"",u8"Подождите немного и повторите.");
+  }
+  dialogue_hud::push(std::move(text));
+ }
  dialogue_hud::update(o,!native::is_host());
 }
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include "Actor.h"
 #include "handoff_item.hpp"
+#include "party_reserve_menu.hpp"
 #include "dialogue_transport.hpp"
 #include "coop_peer_view.hpp"
 #include "dialogue_view.hpp"
@@ -14,6 +15,7 @@ constexpr u32 tag_base=0x48540000u;
 struct Rows {std::array<std::uint64_t,8> targets{};std::uint64_t epoch{},cookie{};std::optional<handoff_item::Candidate> expected;bool ru{};};
 inline Rows& menu_rows(){static Rows value;return value;}
 inline bool clicked(u32 tag,CInventoryItem& item,bool single_cell){
+    if(reserve_menu::clicked(tag,item))return true;
     if(tag<tag_base||tag>=tag_base+8)return false;
     auto r=menu_rows();menu_rows()={};auto index=tag-tag_base;
     auto f=peer_view::mailbox().read();auto c=single_cell?handoff_item::inspect(item):std::nullopt;
@@ -25,7 +27,9 @@ inline bool clicked(u32 tag,CInventoryItem& item,bool single_cell){
     return true;
 }
 inline bool add_rows(CUIPropertiesBox& box,CInventoryItem& item,bool single_cell) {
-    auto& rows=menu_rows();rows={};if(!native::handoff_enabled()||!single_cell)return false;
+    auto& rows=menu_rows();rows={};
+    if(native::shared_campaign())return reserve_menu::rows(box,item);
+    if(!native::handoff_enabled()||!single_cell)return false;
     auto c=handoff_item::inspect(item);if(!c)return false;
     auto frame=peer_view::mailbox().read();if(!frame.count||!g_pGameLevel->name().c_str()||
         !peer_view::current(frame,g_pGameLevel->name().c_str()))return false;

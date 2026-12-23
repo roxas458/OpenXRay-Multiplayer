@@ -28,8 +28,14 @@ def transfer_preview_edits(engine, prior=None):
        '    if (m_currMenuMode==mmInventory && keyboard_action==WINDOW_KEY_PRESSED && pInput &&\n'
        '        pInput->iGetAsyncKeyState(SDL_SCANCODE_LCTRL) && (dik==SDL_SCANCODE_Y || dik==SDL_SCANCODE_N) &&\n'
        '        oxrmp::native::handoff_answer(dik==SDL_SCANCODE_Y)) return true;')])
+    # Central native inventory hook covers trade, scripts, drops and same-ID
+    # repicks between presentation frames; it observes, never changes ownership.
+    edit('src/xrGame/Inventory.cpp',[
+      ('#include "Inventory.h"','#include "Inventory.h"\n#include "party_reserve_bridge.hpp"'),
+      ('    pIItem->m_pInventory = NULL;',
+       '    pIItem->m_pInventory = NULL;\n    if(g_actor && &g_actor->inventory()==this) oxrmp::native::lost_reserve_item(pObj->ID());')])
     edit('src/xrGame/alife_update_manager.cpp',[
-      ('#include "alife_update_manager.h"','#include "alife_update_manager.h"\n#include "oxrmp/handoff_receipts.hpp"'),
+      ('#include "alife_update_manager.h"','#include "alife_update_manager.h"\n#include "oxrmp/handoff_receipts.hpp"\n#include "oxrmp/party_reserve_store.hpp"'),
       ('void CALifeUpdateManager::new_game(LPCSTR save_name)\n{',
-       'void CALifeUpdateManager::new_game(LPCSTR save_name)\n{\n    oxrmp::handoff_receipts::replace({}, false);')])
+       'void CALifeUpdateManager::new_game(LPCSTR save_name)\n{\n    oxrmp::handoff_receipts::replace({}, false);\n    oxrmp::reserve::local_store().loaded({});')])
     return result

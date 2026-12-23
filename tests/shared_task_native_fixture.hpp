@@ -104,6 +104,6 @@ namespace oxrmp::runtime{
 inline bool campaign_guest()noexcept{return !native::is_host();}
 inline u64 talk_agent(std::uint16_t){return 71;}
 inline void talk_scene_seen(){}
-inline bool campaign_talk_access(std::uint16_t){return true;} // LOS tested on the engine, not simulated here
+inline bool campaign_talk_access(std::uint16_t,bool=true){return true;} // LOS is an engine check, not simulated here
 }
 #include "dialogue_native.inc"

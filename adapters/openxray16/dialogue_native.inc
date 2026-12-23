@@ -110,7 +110,7 @@ void CUITalkWnd::OXRMP_Update(){
  if(!OXRMP_Context()){OXRMP_Close();return;}
  runtime::talk_scene_seen();
  DialogueOffer offer{};offer.level=native::campaign_level();offer.npc=runtime::talk_agent(m_pOthersInvOwner->object_id());
- if((native::shared_campaign() && !runtime::campaign_talk_access(m_pOthersInvOwner->object_id()))||!offer.npc||m_oxrmpRows.empty()||(!TopicMode()&&(!m_pCurrentDialog->IsWeSpeaking(m_pOurDialogManager)||m_pCurrentDialog->allIsDummy()))){OXRMP_Close();return;}
+ if((native::shared_campaign() && !runtime::campaign_talk_access(m_pOthersInvOwner->object_id(),false))||!offer.npc||m_oxrmpRows.empty()||(!TopicMode()&&(!m_pCurrentDialog->IsWeSpeaking(m_pOurDialogManager)||m_pCurrentDialog->allIsDummy()))){OXRMP_Close();return;}
  offer.dialogue=TopicMode()?section_id("oxrmp_topic"):section_id(m_pCurrentDialog->GetDialogID().c_str());
  std::set<u64> ids;const bool russian=ox_russian();offer.npc_label=dialogue_view::label(m_pOthersInvOwner->Name(),russian,64);
  for(const auto& row:m_oxrmpRows){

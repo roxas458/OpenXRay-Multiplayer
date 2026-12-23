@@ -1,9 +1,13 @@
 #include "bridge.hpp"
 #include "checkpoint_transport.hpp"
+#include "rescue_transport.hpp"
 #include "peer_identity_transport.hpp"
 #include "dialogue_transport.hpp"
 #include "peer_identity_transport.hpp"
 #include "handoff_transport.hpp"
+#include "party_reserve_bridge.hpp"
+#include "oxrmp/party_reserve_store.hpp"
+#include "oxrmp/party_profile.hpp"
 #include "oxrmp/handoff_receipts.hpp"
 #include "oxrmp/endpoint.hpp"
 #include "oxrmp/replica.hpp"
@@ -37,6 +41,7 @@ void spoken_line(std::uint64_t speaker,const std::string& npc,const std::string&
 }
 std::uint32_t talk_sequence=0;
 std::vector<std::pair<std::uint64_t,SyncFrame>> sync_inbox;
+std::vector<std::pair<std::uint64_t,RescueFrame>> rescue_inbox;
 NativeItemRegistry native_registry;
 std::set<std::uint16_t> ownership_candidates;
 std::uint64_t arrival_level=0;
@@ -68,6 +73,8 @@ void handoff_reset() noexcept;
 void handoff_retire(std::uint16_t) noexcept;
 void handoff_observe(const handoff_wire::Packet&);
 void clear_connection() noexcept {
+    rescue_inbox.clear();
+    reserve::local_store().disconnect();
     handoff_reset();
     sync_inbox.clear();
     talk_requested.reset();talk_invited.reset();dialogue_rows.clear();spoken.clear();task_cards.clear();talk_sequence=0;
@@ -159,6 +166,10 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
         }
         if(!endpoint->active()) { log("OXRMP: session closed"); retry_later(log,now); return; }
         for(const auto& m:messages) {
+            if(m.kind==Kind::rescue_command || m.kind==Kind::rescue_reply) {
+                if(rescue_inbox.size()<128)rescue_inbox.emplace_back(m.id,m.rescue);
+                continue;
+            }
             if(m.kind==Kind::sync_command || m.kind==Kind::sync_reply) {
                 if(sync_inbox.size()<64)sync_inbox.emplace_back(m.id,m.sync);
                 continue;
@@ -290,6 +301,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
         pose.equipment=equipment;pose.detail=detail;
         if(!std::isfinite(health)) { blocked(log,now,"invalid health"); return; }
         pose.health=static_cast<std::uint16_t>(std::lround((health<0.f?0.f:health>1.f?1.f:health)*1000.f));
+        if(health>0.f && !pose.health)pose.health=1; // a living actor cannot round down to a death transition
         if(!valid_pose(pose)) { blocked(log,now,"protocol pose validation"); return; }
         if(endpoint->publish(pose)) {
             last=pose; sequence=pose.sequence; last_send=now;
@@ -333,7 +345,14 @@ void note_ownership(std::uint16_t local) noexcept {
             ownership_candidates.insert(local);
     } catch(...) {}
 }
+bool publish_reserve(reserve::Counts c){return is_host()&&endpoint&&endpoint->observe_reserve(c);}
+std::optional<reserve::Counts> party_reserve(){return endpoint?endpoint->party_reserve():std::nullopt;}
+void lost_reserve_item(std::uint16_t local) noexcept {
+    reserve::local_store().erase(local); // Even a same-ID, same-type repick loses the old mark.
+    if(is_host() && party_profile::is_campaign(profile))handoff_retire(local);
+}
 void retire_native_item(std::uint16_t local) noexcept {
+    reserve::local_store().erase(local);
     handoff_retire(local);
     try {
         ownership_candidates.erase(local);
@@ -374,6 +393,7 @@ void stop() noexcept { menu_session::current_link=menu_session::Link::waiting; c
 #include "dialogue_transport.inc"
 
 #include "checkpoint_transport.inc"
+#include "rescue_transport.inc"
 
 #include "handoff_transport.inc"
 

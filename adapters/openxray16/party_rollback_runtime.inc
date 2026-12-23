@@ -1,0 +1,258 @@
+// Included exactly once from Level.cpp's native adapter; no game object escapes its frame.
+#include "party_rollback_hooks.hpp"
+#include "party_life.hpp"
+#include "rescue_transport.hpp"
+#include "saved_game_wrapper.h"
+#include "xrEngine/Engine.h"
+#include "xrAICore/Navigation/level_graph.h"
+#include "dialogue_hud.hpp"
+namespace oxrmp::party_rollback {
+namespace impl {
+using V=RescueVerb;
+struct Runtime {
+    rescue::Host host; rescue::Guest guest;
+    std::uint64_t epoch=0,level=0,issuer=0;
+    std::uint32_t generation=0;
+    party_life::Window life;
+    bool busy=false,committed=false,unmanaged_load=false;
+    bool authorized=false,observed_load=false,event_returned=false;
+    std::uint64_t ticket=0,retry_at=0,actor_until=0;
+    std::optional<RescueFrame> retry;
+    party_disk::Pinned incoming,held; // incoming is only a verified native write, held is the immutable receipt
+    party_disk::Previous previous;
+    std::string slot,writing;
+} r;
+struct Manual {
+    bool verified=false;std::uint64_t epoch=0,announced=0;
+    std::string slot;party_disk::Pinned held;
+} manual;
+std::uint32_t ticket_id=0;
+std::uint64_t now(){return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+    std::chrono::steady_clock::now().time_since_epoch()).count());}
+std::filesystem::path directory(){
+    string_path local;FS.update_path(local,"$game_saves$","oxrmp.local");convert_path_separators(local);
+    return std::filesystem::path(local).parent_path();
+}
+void notify(const char* en,const char* ru){
+    const char* text=dialogue_hud::russian()?ru:en;Msg("OXRMP: %s",text);native::talk_local(text);
+}
+void lock(){
+    if(!manual.held&&r.held){
+        manual.held=r.held;manual.slot=r.slot;manual.epoch=r.epoch;manual.verified=false;
+        Msg("OXRMP: interrupted party rollback; manual recovery slot: %s",manual.slot.c_str());
+    }
+}
+bool session(){return CallOfPripyatMode&&native::shared_campaign()&&native::campaign_level()&&
+    native::connection_epoch()==r.epoch&&native::campaign_level()==r.level;}
+bool engine(){
+    return g_pGameLevel&&g_pGameLevel->bReady&&g_actor&&g_actor->getReady()&&!g_actor->getDestroy()&&ai().get_alife();
+}
+bool uncertain_departure(){
+    // The host may have issued commit to other participants before the
+    // connection failed. Our earlier READY is not proof nobody loaded.
+    return r.committed||r.guest.current().verb==V::ready||r.guest.current().verb==V::commit||r.guest.current().verb==V::loaded;
+}
+bool bind(){
+    if(!native::shared_campaign()||!native::campaign_level()||!CallOfPripyatMode)return false;
+    const auto epoch=native::connection_epoch(),level=native::campaign_level();
+    if(r.epoch!=epoch||r.level!=level){if(uncertain_departure())lock();r=Runtime{};r.epoch=epoch;r.level=level;}
+    if(manual.held&&manual.verified&&manual.epoch!=epoch)manual={};
+    if(manual.held&&!manual.verified&&manual.announced!=epoch&&g_pGameLevel&&g_pGameLevel->bReady){
+        manual.announced=epoch;
+        notify("Previous rollback uncertain. Load your listed party slot and rejoin.",
+               "Прошлый откат прерван. Загрузите указанный слот и подключитесь заново.");
+        native::talk_local(manual.slot);Msg("OXRMP: required party recovery slot: %s",manual.slot.c_str());
+    }
+    return true;
+}
+bool file_ready(const RescueFrame& f){
+    return session()&&r.held&&f.fingerprint==r.held->receipt&&
+        r.slot==party_disk::slot_name(f.session,rescue::slot_generation(f),native::sync_self())&&
+        party_disk::matches_disk(directory(),r.slot,*r.held);
+}
+bool send(const RescueFrame& f){
+    if(native::is_host())return r.host.receive(1,f,now());
+    return native::rescue_send(1,f);
+}
+void reply(V v,std::uint64_t receipt){
+    if(auto f=r.guest.reply(v,receipt)){if(!send(*f)&&!native::is_host()){r.retry=*f;r.retry_at=now();}}
+}
+void missing(){
+    if(r.committed)lock();
+    reply(V::missing,0);r.busy=false;r.ticket=0;r.authorized=false;r.observed_load=false;r.event_returned=false;
+}
+bool safe_save(){return engine()&&g_actor->g_Alive()&&g_actor->GetfHealth()>0.f&&!g_actor->IsTalking();}
+void command(const RescueFrame& f){
+    if(!session()||r.level!=f.level)return;
+    const auto prior=r.guest.current();
+    if(!r.guest.receive(f))return;
+    if(f.verb!=V::abort&&manual.held){missing();return;}
+    r.retry.reset();
+    switch(f.verb){
+    case V::seal:{
+        // Keep only the previously armed generation until the replacement gets
+        // all receipts; never treat an unfinished candidate as recoverable.
+        r.life.start();
+        // Seed the actual alive sample when saving, not an assumed positive
+        // value when the eventual armed packet arrives on a laggy link.
+        if(engine()&&std::isfinite(g_actor->GetfHealth())){
+            const auto alive=g_actor->g_Alive()!=FALSE;
+            r.life.sample(alive);
+            const auto hp=(std::min)(1.f,g_actor->GetfHealth());
+            native::rescue_health(alive?static_cast<std::uint16_t>((std::max)(1l,std::lround(hp*1000.f))):0);
+        }
+        if(prior.verb==V::armed||prior.verb==V::finish)r.previous={r.slot,r.held};else r.previous={};
+        r.slot=party_disk::slot_name(f.session,f.generation,native::sync_self());
+        r.held.reset();r.busy=true;r.committed=false;
+        bool ok=false;
+        if(!r.slot.empty()&&safe_save()&&checkpoint_options::shared()){
+            if(native::is_host()){
+                r.held=std::move(r.incoming);
+                ok=r.held&&party_disk::publish(directory(),r.slot,*r.held);
+                if(ok)FS.rescan_path(FS.get_path("$game_saves$")->m_Path,false);
+            }else{
+                r.incoming.reset();r.writing=r.slot;
+                ok=const_cast<CALifeSimulator*>(ai().get_alife())->oxrmp_checkpoint(r.slot.c_str(),true);
+                r.writing.clear();r.held=std::move(r.incoming);
+            }
+        }
+        if(ok&&r.held&&party_disk::matches_disk(directory(),r.slot,*r.held)){reply(V::sealed,r.held->receipt);}
+        else{missing();notify("Party checkpoint not sealed.","Не удалось подтвердить общее сохранение.");}
+        r.incoming.reset();break;
+    }
+    case V::rebind:{
+        if(prior.session!=f.session||prior.level!=f.level||prior.roster!=f.roster||prior.generation!=f.generation)r.life.start();
+        const auto expected=party_disk::slot_name(f.session,rescue::slot_generation(f),native::sync_self());
+        auto restored=r.previous.challenge(directory(),expected,f.fingerprint);
+        if(!restored)restored=party_disk::Previous{r.slot,r.held}.challenge(directory(),expected,f.fingerprint);
+        if(!restored){missing();break;}
+        r.slot=expected;r.held=std::move(restored);r.incoming.reset();r.previous={};r.busy=true;
+        reply(V::sealed,r.held->receipt);
+        notify("New save incomplete. Rechecking the previous common checkpoint.",
+               "Новое сохранение не общее. Проверяем предыдущую точку у всех игроков.");break;
+    }
+    case V::armed:
+        r.previous={};r.busy=false;
+        notify("Common checkpoint confirmed by everyone.","Общее сохранение подтверждено всеми игроками.");break;
+    case V::countdown:
+        r.life.stop();r.busy=true;notify("A player died. Checking the party checkpoint in 3 seconds.","Игрок погиб. Через 3 секунды проверим общее сохранение.");break;
+    case V::prepare:
+        if(!engine()||!file_ready(f))missing();else reply(V::ready,r.held->receipt);
+        break;
+    case V::commit:{
+        r.committed=true;r.actor_until=now()+60000;
+        if(!engine()||!file_ready(f)||ticket_id==UINT32_MAX){missing();break;}
+        r.ticket=tag|++ticket_id;r.authorized=false;r.observed_load=false;r.event_returned=false;
+        // Never construct a console command. Only our own strictly generated slot can be loaded.
+        Engine.Event.Defer("Game:QuickLoad",size_t(xr_strdup(r.slot.c_str())),r.ticket);break;
+    }
+    case V::finish:
+        r.life.start();r.busy=false;r.committed=false;r.ticket=0;
+        notify("Everyone loaded their confirmed checkpoint.","Все игроки загрузили подтверждённое сохранение.");break;
+    case V::abort:
+        r.life.stop();
+        if(r.committed||f.recovery){lock();
+            notify("Recovery required: load your listed party slot and rejoin.","Нужно восстановление: загрузите свой слот отряда и подключитесь заново.");
+            native::talk_local(r.slot);Msg("OXRMP: manual recovery slot: %s",r.slot.c_str());
+        }else notify("Checkpoint invalidated. The host must save again.","Общее сохранение недействительно. Хосту нужно сохраниться заново.");
+        r.previous={};r.busy=false;r.committed=false;r.ticket=0;r.authorized=false;r.event_returned=false;break;
+    default:break;
+    }
+}
+}
+void saved_bytes(const char* local_slot,bool exclusive,const std::uint32_t* header,const void* compressed,std::size_t count) noexcept {
+    using namespace impl;
+    if(!native::shared_campaign()||!local_slot)return;
+    try{
+        if(!bind()||manual.held)return;
+        if((!exclusive&&native::is_host()&&!r.busy)||(exclusive&&!r.writing.empty()&&r.writing==local_slot))
+            r.incoming=party_disk::capture(header,compressed,count);
+    }catch(...){r.incoming.reset();}
+}
+void host_save_completed(){
+    using namespace impl;
+    if(!bind()||!native::is_host()||!r.incoming||manual.held||r.busy||!safe_save())return;
+    if(!r.issuer){std::random_device d;r.issuer=(std::uint64_t(d())<<32)^std::uint64_t(d());if(!r.issuer)r.issuer=1;}
+    if(r.generation==UINT32_MAX||!r.host.seal(r.issuer,r.level,++r.generation,native::sync_members(),now())){
+        r.incoming.reset();return;}
+    r.busy=true;
+}
+bool authorize(const char* local_slot,std::uint64_t ticket){
+    using namespace impl;
+    if(!ticket||ticket!=r.ticket||!local_slot||r.slot!=local_slot||r.authorized)return false;
+    if(!session()||manual.held||!engine()||!r.committed||!file_ready(r.guest.current())){
+        missing();return false;
+    }
+    // Only same-level pinned images are eligible for stock QuickLoad. The world GUIDs
+    // were matched by admission, and the slot was generated in this very level.
+    r.authorized=true;return true;
+}
+party_disk::Pinned loading(const char* slot) noexcept {
+    using namespace impl;
+    return slot&&r.authorized&&r.ticket&&r.slot==slot?r.held:party_disk::Pinned{};
+}
+bool recovery_image(const char* slot,const void* bytes,std::size_t n) noexcept{
+    using namespace impl;
+    return slot&&bytes&&manual.held&&manual.slot==slot&&manual.held->bytes.size()==n&&
+        std::memcmp(bytes,manual.held->bytes.data(),n)==0;
+}
+void loaded(const char* slot,const party_disk::Pinned& bytes,bool matched) noexcept {
+    using namespace impl;
+    if(!bytes){
+        if(matched){manual.verified=true;manual.epoch=native::connection_epoch();}
+        if(r.guest.current().session)r.unmanaged_load=true;
+        return;
+    }
+    if(r.authorized&&r.held==bytes&&slot&&r.slot==slot)r.observed_load=true;
+}
+void event_ended() noexcept{using namespace impl;r.authorized=false;r.event_returned=true;}
+void reset() noexcept{using namespace impl;try{if(uncertain_departure())lock();r=Runtime{};}catch(...){r.ticket=0;r.authorized=false;}}
+bool recovery_required() noexcept {
+    using namespace impl;
+    return menu_session::wants_campaign() && (bool(manual.held) || (!session()&&uncertain_departure()));
+}
+bool actions_blocked() noexcept {
+    using namespace impl;
+    return menu_session::wants_campaign() && (r.busy||r.committed||recovery_required());
+}
+bool blocks_travel() noexcept {return actions_blocked();}
+bool awaiting_actor() noexcept{
+    using namespace impl;
+    return session()&&r.committed&&r.busy&&!manual.held&&now()<r.actor_until;
+}
+void tick(){
+    using namespace impl;
+    if(!bind()){if(r.epoch)reset();return;}
+    const auto t=now();
+    if(native::is_host())r.host.tick(native::sync_members(),t);
+    if(r.unmanaged_load){r.unmanaged_load=false;missing();}
+    if(r.retry){
+        if(t-r.retry_at>=5000){r.retry.reset();missing();}
+        else if(send(*r.retry))r.retry.reset();
+    }
+    for(const auto& m:native::rescue_take()){
+        if(native::is_host())r.host.receive(m.first,m.second,t);
+        else if(m.first==1)command(m.second);
+    }
+    // Ordered host commands are also consumed by the host's own guest-side file gate.
+    if(native::is_host()){
+        for(auto& row:r.host.take()){
+            if(row.first==1)command(row.second);
+            else native::rescue_send(row.first,row.second); // no sent packet counts as an acknowledgement
+        }
+    }
+    if(r.committed&&r.busy&&r.actor_until&&t>=r.actor_until){missing();return;}
+    if(!engine())return;
+    const float hp=g_actor->GetfHealth();
+    if(!std::isfinite(hp))return;
+    const bool alive=g_actor->g_Alive()&&hp>0.f;
+    native::rescue_health(alive?static_cast<std::uint16_t>((std::max)(1l,std::lround((std::min)(1.f,hp)*1000.f))):0);
+    r.life.sample(alive);
+    const auto v=r.guest.current().verb;
+    if(!manual.held&&r.held&&r.life.take(v==V::armed||v==V::finish))reply(V::death,r.held->receipt);
+    if(r.event_returned){
+        if(!r.observed_load){r.event_returned=false;missing();}
+        else if(alive){r.event_returned=false;r.ticket=0;reply(V::loaded,r.held->receipt);}
+    }
+}
+}

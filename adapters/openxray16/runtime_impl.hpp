@@ -20,6 +20,7 @@
 #include "dialogue_runtime.hpp"
 #include "journal_runtime.hpp"
 #include "handoff_item.hpp"
+#include "party_reserve_native.hpp"
 #include "native_inventory.hpp"
 #include "coop_peer_view.hpp"
 #include <chrono>
@@ -63,6 +64,7 @@ void clear_components() {
     visual::clear();
 }
 }
+bool campaign_actions_blocked() noexcept { return party_rollback::actions_blocked(); }
 void campaign_destroyed(std::uint16_t id) noexcept { campaign_native::destroyed(id); }
 bool host_name(CGameObject* object,CGameFont* font,std::string& display) { return host_field::name(object,font,display); }
 void pick_peer_target(float distance){peer_label::choose(distance);}
@@ -70,6 +72,12 @@ bool draw_peer_target(CGameFont* f,std::uint32_t color){return peer_label::draw(
 void draw_campaign() { host_field::draw(); campaign_native::draw(); }
 void draw_journal(IUIShader& shader) { journal_view_native::draw(shader); dialogue_hud::draw(shader); }
 bool journal_key(int key,bool alt){return journal_runtime::key(key,alt);}
+bool open_party_task_list(){
+    if(!native::shared_campaign()||native::is_host()||!CurrentGameUI()||
+       !smart_cast<CUIPdaWnd*>(CurrentGameUI()->TopInputReceiver()))return false;
+    if(!journal_view_native::visible())journal_view_native::key(SDL_SCANCODE_J,true);
+    return journal_view_native::visible();
+}
 bool journal_open(){return journal_view_native::visible();}
 bool journal_hold(int key){const auto& h=journal_runtime::state().swallowed;return journal_open()||(key>=0&&std::size_t(key)<h.size()&&h[key]);}
 bool journal_release(int key){auto& h=journal_runtime::state().swallowed;if(key<0||std::size_t(key)>=h.size()||!h[key])return false;h[key]=false;return true;}
@@ -99,10 +107,13 @@ void frame(CActor* actor,const char* level) {
         // Do not tear down the transport for a single transient invalid frame.
         peer_view::mailbox().publish({});
         peer_label::clear();
-        if(local_bound && now-last_valid>=std::chrono::seconds(3)) shutdown();
+        if(local_bound && now-last_valid>=std::chrono::seconds(3) && !party_rollback::awaiting_actor()) shutdown();
         else if(local_bound) {
             const auto epoch=native::connection_epoch();
             native::tick(diagnostic,level,nullptr,nullptr,0.f,0.f,Motion::idle,Direction::forward,false,nullptr,Equipment{},0.f);
+            // Stock QuickLoad can take several seconds to respawn the local CActor.
+            // Pump receipts/timeouts without inventing health/pose or stopping the transport.
+            if(native::shared_campaign()) party_rollback::tick();
             if(!native::session_ready() || epoch!=native::connection_epoch()) clear_components();
         }
         return;
@@ -223,6 +234,7 @@ void frame(CActor* actor,const char* level) {
             }
         }
         oxrmp::world_native::update(level, actor->inventory());
+        reserve_native::update();
         if(native::handoff_enabled()){ native::handoff_locale(dialogue_hud::russian()); handoff_item::update(); }
         oxrmp::inventory_native::update(*actor, level);
     } catch(...) {

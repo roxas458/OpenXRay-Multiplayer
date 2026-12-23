@@ -14,7 +14,7 @@ bool Endpoint::rescue_send(std::uint64_t recipient,const RescueFrame& input) {
     if(f.verb==RescueVerb::death){
         // No API accepts externally supplied evidence. A reported edge belongs
         // to this connection, local game instance, sealed slot and episode.
-        if(p_->server||!h.watching||!rescue_key(h.key,f)||f.episode!=h.key.episode||
+        if(p_->server||!h.watching||!h.authorized||!rescue_key(h.key,f)||f.episode!=h.key.episode||
             f.fingerprint!=h.key.fingerprint||!h.alive||h.dead<=h.alive)return false;
         f.alive_sample=h.alive;f.dead_sample=h.dead;
     }
