@@ -9,7 +9,7 @@ using Clock=std::chrono::steady_clock;
 struct Cache {
     std::optional<registry_origin::Bound> first;
     std::optional<Sample> sample;
-    Clock::time_point sampled{};
+    Clock::time_point sampled{};std::uint64_t issuer=0;
 };
 // Protected solely by origin's book mutex, including lifecycle checks. No engine
 // object is ever retained; a later occupied stock slot cannot restore the lease.
@@ -21,6 +21,9 @@ inline void capture_locked(origin::detail::Book& b,const CGameGraph& graph,const
     if(!b.authority_image||!b.owner||!b.current.valid())return;
     auto& c=cache();
     if(c.first&&!(c.first->scope==b.current))c={};
+    // A new native registry traversal of the very same immutable save is
+    // not the old live stock entity. Require a genuinely new host image.
+    if(c.first&&c.issuer!=b.issued)return;
     const auto now=Clock::now();
     if(c.first&&(c.first->origin.server!=npc.ID||now-c.sampled<std::chrono::milliseconds(100)))return;
     // A formerly qualified record can no longer be published if any stock
@@ -36,7 +39,7 @@ inline void capture_locked(origin::detail::Book& b,const CGameGraph& graph,const
     const host_stalker::Context ctx{b.current.base.epoch,b.current.base.generation,b.current.world.graph,level};
     const auto captured=read(ctx);if(!captured){if(c.first)c.sample.reset();return;}
     auto data=pack_row(*captured,*match);if(!data){if(c.first)c.sample.reset();return;}
-    c.first=*match;c.sampled=now;c.sample=Sample{{b.current.world,b.current.campaign,b.current.base},std::move(*data)};
+    c.first=*match;c.issuer=b.issued;c.sampled=now;c.sample=Sample{{b.current.world,b.current.campaign,b.current.base},std::move(*data)};
 }
 }
 void updated(xrServer& host,const xrClientData* sender,const CSE_Abstract& entity) noexcept {
@@ -54,7 +57,7 @@ inline std::optional<Sample> current_at(Clock::time_point now) noexcept {
     if(!origin::detail::watching.load())return {};
     try{
         auto& b=origin::detail::book();std::lock_guard<std::mutex> l(b.mutex);auto& c=detail::cache();
-        if(!b.authority_image||!c.first||!c.sample||now<c.sampled||now-c.sampled>std::chrono::seconds(2)||!(b.current==c.first->scope))return {};
+        if(!b.authority_image||!c.first||!c.sample||c.issuer!=b.issued||now<c.sampled||now-c.sampled>std::chrono::seconds(2)||!(b.current==c.first->scope))return {};
         const auto valid=b.live.lookup(b.current,c.first->origin.server,c.first->origin);
         if(!valid||!registry_origin::same_origin(*c.first,*valid))return {};
         return c.sample;

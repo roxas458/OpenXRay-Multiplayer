@@ -84,7 +84,12 @@ int run(){
     CHECK(wait([&]{return !guest.entity_view();}));
     auto next=scope;next.base.generation++;next.base.receipt++;CHECK(seed(next));sample();
     auto again=stock_probe::current();CHECK(again&&again->source.base==next.base);
-    origin::scene_gone(npc.ID);CHECK(!stock_probe::current());origin::invalidate();CHECK(!stock_probe::current());
+    origin::scene_gone(npc.ID);CHECK(!stock_probe::current());
+    // Re-verifying the exact same bytes in a later registry writer does not
+    // license cached observations or a different incarnation in the old stream.
+    CHECK(seed(next));CHECK(!stock_probe::current());sample();CHECK(!stock_probe::current());
+    auto third=next;++third.base.generation;++third.base.receipt;CHECK(seed(third));sample();CHECK(stock_probe::current());
+    origin::invalidate();CHECK(!stock_probe::current());
     std::cout<<"NATIVE_STOCK_STALKER_SOURCE_OK: actual CSE, pinned graph, detached capture, accepted owner, exact save ordinal, real native bridge + ENet + stock remove + fresh epoch\n";
     return 0;
 }

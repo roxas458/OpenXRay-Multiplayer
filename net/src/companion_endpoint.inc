@@ -18,3 +18,21 @@ bool Endpoint::companion_matches(const companion::Lease& lease,std::uint64_t pee
     return p_->companion_book.matches(ground_generation(),
         [this](std::uint64_t id){return p_->companion_live_link(id);},lease,peer,actor,&member);
 }
+std::optional<companion::LabLink> Endpoint::companion_lab_link(std::uint64_t peer,const personal::Binding& b){
+    const auto world=ground_generation();
+    if(!p_->server||!is_ready()||p_->travel_frozen||!world||peer<=1||!p_->companion_live_link(peer))return {};
+    const auto& book=p_->companion_book;
+    if(!book.scope_||book.manifest_!=b.manifest()||book.campaign_!=b.campaign()||book.host_==b.player())return {};
+    // Both ends must actually use exact IPv4 loopback; a private LAN, wildcard,
+    // a caller-supplied label or an unrelated ready endpoint is not sufficient.
+    const auto loop=ENET_HOST_TO_NET_32(0x7f000001u);
+    const auto row=p_->member_by_id(peer);
+    if(p_->host->address.host!=loop||row==p_->members.end()||row->first->address.host!=loop)return {};
+    return companion::LabLink(this,book.scope_,peer,world,b);
+}
+bool Endpoint::companion_lab_current(const companion::LabLink& link,const personal::Binding& b){
+    if(link.source_!=this||link.scope_.expired()||link.member_.player()!=b.player()||
+       link.member_.campaign()!=b.campaign()||link.member_.manifest()!=b.manifest())return false;
+    const auto current=companion_lab_link(link.peer_,b);
+    return current&&current->world_==link.world_&&current->scope_.lock()==link.scope_.lock();
+}

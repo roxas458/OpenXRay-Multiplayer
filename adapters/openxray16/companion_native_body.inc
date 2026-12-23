@@ -4,6 +4,7 @@ namespace oxrmp::companion_native {
 struct Inspect;
 class TransientActor final : public CSE_ALifeCreatureActor {
     friend struct Inspect;
+    bool dead_seen_=false; // incarnation never reopens after observed native death
     const companion::Authority born_=native::companion_authority();
     std::shared_ptr<companion::Incarnation> lifetime_=std::make_shared<companion::Incarnation>();
 public:
@@ -44,6 +45,8 @@ struct Inspect final {
            c->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||c->s_flags.is(M_SPAWN_OBJECT_LOCAL)||c->s_flags.is(M_SPAWN_OBJECT_PHANTOM)||
            c->ID_Parent!=UINT16_MAX||c->ID_Phantom!=UINT16_MAX||c->RespawnTime||!c->children.empty()||
            c->m_story_id!=INVALID_STORY_ID||c->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||c->m_tSpawnID!=ALife::_SPAWN_ID(-1))return {};
+        if(!c->g_Alive()||!story->g_Alive())c->dead_seen_=true;
+        if(c->dead_seen_)return {};
         static companion::Cohort cohort; // one host game-owner thread, weak lifetimes only
         return companion::Evidence(c->lifetime_,id,&server,story,authority,cohort,&still_valid);
     }

@@ -73,6 +73,9 @@ int main(){
     auto rebound=host.companion_enroll(fox.id(),foxKey,*inspect(20));CHECK(rebound);
     CHECK(!host.companion_matches(*lease,fox.id(),*inspect(20))&&host.companion_matches(*rebound,fox.id(),*inspect(20)));
     host.dialogue_barrier(true,true);CHECK(host.companion_matches(*rebound,fox.id(),*inspect(20)));
+    second->alive=false;CHECK(!host.companion_matches(*ravenLease,rid,*b));second->alive=true;
+    CHECK(!inspect(21)&&!host.companion_matches(*ravenLease,rid,*b));
+    auto orphan=w.make(23);w.story.alive=false;CHECK(!inspect(23));w.story.alive=true;CHECK(!inspect(23));
     const auto old=*inspect(20);auto neverAdmitted=w.make(24);auto oldUnbound=*inspect(24);
     host.dialogue_barrier(true);host.dialogue_barrier(false);
     CHECK(!inspect(20)&&!inspect(24)&&!host.companion_matches(*rebound,fox.id(),old)&&!host.companion_matches(*ravenLease,rid,*b));

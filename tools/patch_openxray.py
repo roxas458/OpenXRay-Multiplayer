@@ -6,6 +6,7 @@ from patch_environment import environment_edits
 from patch_host_identity import host_identity_edits
 from patch_registry_origin import registry_origin_edits
 from patch_save_world_witness import save_world_edits
+from patch_remote_authority import level_guard, source_edits as authority_source_edits
 from patch_coop_markers import coop_marker_edits
 from patch_dialogue import dialogue_edits
 from patch_player_collision import prepare as prepare_player_collision
@@ -38,6 +39,9 @@ def main():
         if combined.count(required_hook)!=1: raise SystemExit("Lost ALife hook: "+str(required_hook))
     checkpoint_files[shared]=combined
     marker_files=registry_origin_edits(ENGINE,checkpoint_files)
+    authority_files=authority_source_edits(ENGINE)
+    if set(authority_files).intersection(marker_files):raise SystemExit("Unexpected remote authority source overlap")
+    marker_files.update(authority_files)
     save_world_edits(ENGINE,checkpoint_files,marker_files)
     for edits in (coop_marker_edits(ENGINE),host_identity_edits(ENGINE),environment_edits(ENGINE),transfer_files):
         if set(edits).intersection(marker_files):raise SystemExit("Unexpected map/UI source overlap")
@@ -70,6 +74,7 @@ def main():
     for old,new in edits:
         if data.count(old)!=1: raise SystemExit("Unexpected Level.cpp context")
         data=data.replace(old,new,1)
+    data=level_guard(data)
     net=network.read_bytes()
     nn=b"\r\n" if b"\r\n" in net else b"\n"
     old=b"void CLevel::net_Stop()"+nn+b"{"
@@ -167,7 +172,7 @@ target_link_libraries(xrGame PRIVATE oxrmp_net)
     required+=('journal_capture.hpp','journal_runtime.hpp','journal_view_native.hpp','journal_view.hpp','shared_quest_panel.hpp')
     required+=('checkpoint_file.hpp','checkpoint_hooks.hpp','checkpoint_options.hpp','checkpoint_runtime.inc','checkpoint_transport.hpp','checkpoint_transport.inc','handoff_save_chunks.hpp')
     required+=('peer_nickname.hpp','peer_aim.hpp','peer_label_native.hpp','peer_name_edit.hpp','peer_identity_native.hpp','peer_identity_transport.hpp','peer_identity_transport.inc')
-    required+=('personal_native.hpp','personal_native_body.inc')
+    required+=('personal_native.hpp','personal_native_body.inc','remote_authority_policy.hpp')
     required+=('coop_menu.hpp','menu_entry.hpp','menu_text.hpp','menu_session.hpp','menu_session.inc')
     required+=('ground_loot_hooks.hpp','ground_save_gate.hpp','ground_loot_native.inc','ground_loot_render.hpp','ground_loot_tracking.hpp','ground_loot_spatial.hpp','ground_loot_transport.hpp')
     missing=[name for name in required if not (ROOT/'adapters/openxray16'/name).is_file()]

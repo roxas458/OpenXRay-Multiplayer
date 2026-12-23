@@ -45,6 +45,8 @@ public:
     std::optional<companion::Lease> companion_enroll(std::uint64_t ready_peer,const personal::Binding&,const companion::Evidence&);
     bool companion_matches(const companion::Lease&,std::uint64_t actual_peer,const companion::Evidence&);
     bool companion_matches(const companion::Lease&,std::uint64_t actual_peer,const companion::Evidence&,const personal::Binding& expected_member);
+    std::optional<companion::LabLink> companion_lab_link(std::uint64_t actual_ready_peer,const personal::Binding&);
+    bool companion_lab_current(const companion::LabLink&,const personal::Binding&);
     bool register_world_object(std::uint64_t,ObjectKind,const std::array<std::int32_t,3>&,bool open=false,bool locked=false,bool requestable=true);
     bool observe_world_object(std::uint64_t,bool open,bool locked);
     bool interact(const Interaction&);

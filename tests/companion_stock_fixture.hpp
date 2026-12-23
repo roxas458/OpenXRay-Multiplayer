@@ -21,6 +21,7 @@ struct CSE_ALifeCreatureActor:CSE_Abstract{
     explicit CSE_ALifeCreatureActor(const char*){m_flags.set(flCanSave,true);}
     enum{flCanSave=1<<9};Flags m_flags;bool m_bDirectControl=true;void* m_alife_simulator{};
     std::uint32_t m_story_id=INVALID_STORY_ID,m_spawn_story_id=INVALID_SPAWN_STORY_ID;
+    bool alive=true;bool g_Alive()const{return alive;}
     virtual bool can_save()const{return true;}virtual void spawn_supplies(){}
 };
 struct xrClientData{int ID=1;CSE_Abstract* owner{};struct{bool bLocal=true,bConnected=true;}flags;};

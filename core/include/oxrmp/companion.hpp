@@ -69,6 +69,21 @@ class Lease final {
     Lease(const std::weak_ptr<Incarnation>& instance,const std::shared_ptr<const unsigned char>& scope,std::uint64_t peer)
         :instance_(instance),scope_(scope),peer_(peer){}
 };
+// Cold factory fixture only: proves an explicitly chosen logical member + true
+// loopback link, never a playable CActor, live lease, ownership or restored bag.
+class LabLink final {
+    friend class ::oxrmp::Endpoint;
+    const Endpoint* source_;
+    std::weak_ptr<const unsigned char> scope_;
+    std::uint64_t peer_;
+    std::uint32_t world_;
+    personal::Binding member_;
+    LabLink(const Endpoint* source,std::weak_ptr<const unsigned char> scope,std::uint64_t peer,
+            std::uint32_t world,const personal::Binding& member)
+        :source_(source),scope_(std::move(scope)),peer_(peer),world_(world),member_(member){}
+public:
+    std::uint64_t peer()const{return peer_;}
+};
 class HostBook final {
     template<class P> static bool same(const P& a,const P& b){return !a.owner_before(b)&&!b.owner_before(a);}
     struct Row {
