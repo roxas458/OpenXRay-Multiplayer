@@ -4,6 +4,7 @@
 #include "dialogue_invite_window.hpp"
 #include "campaign_native.hpp"
 #include "UIGameSP.h"
+#include "HUDManager.h"
 #include "InventoryOwner.h"
 #include "menu_session.hpp"
 #include "peer_identity_transport.hpp"
@@ -74,13 +75,13 @@ bool campaign_guest_use(CActor* actor){
  if((!locked&&!campaign_guest())||!g_pGameLevel||!actor||actor!=g_actor)return false;
  auto* npc=actor->ObjectWeLookingAt();
  if(!npc||!npc->cast_stalker()||!npc->cast_entity_alive()||!npc->cast_entity_alive()->g_Alive())return false;
- if(locked){native::talk_barrier(true);return true;}
+ if(locked){native::talk_barrier(true,campaign_loot_passive_seal());return true;}
  if(native::shared_campaign() && talk_input(actor) && guest_invite_talk(actor))return true;
  native::talk_local("Shared NPC unavailable. No local dialogue or quest started.");
  return true;
 }
 bool guest_invite_talk(CActor* actor){
- if(campaign_actions_blocked()){native::talk_barrier(true);return true;}
+ if(campaign_actions_blocked()){native::talk_barrier(true,campaign_loot_passive_seal());return true;}
  if(!native::talk_enabled()||native::is_host())return false;
  auto* npc=invite_target(actor);if(!npc)return false;
  if(campaign_guest() && !native::shared_campaign())return false;
@@ -95,7 +96,7 @@ bool guest_invite_talk(CActor* actor){
  native::talk_local(native::shared_campaign()?"Conversation requested. The host must be near this NPC.":"Invitation sent. Host must look at this NPC and press Left Alt + Enter.");return true;
 }
 bool host_accept_talk(){
- if(campaign_actions_blocked()){native::talk_barrier(true);return false;}
+ if(campaign_actions_blocked()){native::talk_barrier(true,campaign_loot_passive_seal());return false;}
  if(!native::talk_enabled()||!native::is_host())return false;
  const auto request=native::talk_invitation();if(!request)return false;
  if(native::shared_campaign()){
@@ -119,23 +120,22 @@ bool host_accept_talk(){
  if(!a->IsTalking()||a->GetTalkPartner()!=a->PersonWeLookingAt())native::talk_local("The NPC did not accept the conversation.");
  return true;
 }
+void talk_input_blur() noexcept {dialogue_hud::painted().clear();}
 bool talk_shortcut(unsigned row) {
- if(campaign_actions_blocked()){native::talk_barrier(true);return true;}
+ if(campaign_actions_blocked()){native::talk_barrier(true,campaign_loot_passive_seal());return true;}
  if(!native::talk_enabled()||native::is_host())return false;
  const auto o=native::talk_offer();if(!o.npc)return false;
- if(!native::shared_campaign()){
-  if(row>=dialogue_pages::per_page)return false;
-  if(row<o.options.size())native::talk_request(row);
-  return true;
- }
- return dialogue_hud::shortcut(o,row,[](std::size_t which){native::talk_request(which);});
+ const bool visible=g_pGameLevel&&Level().pHUD&&HUD().OXRMP_CanDrawReplies()&&
+    CurrentGameUI()&&!CurrentGameUI()->TopInputReceiver()&&!journal_open();
+ if(!visible)talk_input_blur();
+ return dialogue_hud::shortcut(o,row,visible,[](std::size_t which){native::talk_request(which);});
 }
 inline dialogue_invites::Window& pending_talk(){static dialogue_invites::Window window;return window;}
 inline void clear_dialogue(){pending_talk()={};talk_seen_stamp()={};talk_epoch()=0;dialogue_hud::clear();}
 inline void update_dialogue(){
  if(!native::talk_enabled()){clear_dialogue();return;}
  if(talk_epoch()!=native::connection_epoch()){clear_dialogue();talk_epoch()=native::connection_epoch();}
- const bool blocked=campaign_actions_blocked();native::talk_barrier(blocked);
+ const bool blocked=campaign_actions_blocked();native::talk_barrier(blocked,campaign_loot_passive_seal());
  auto o=blocked?DialogueOffer{}:native::talk_offer();if(native::is_host()&&o.npc&&(TalkClock::now()-talk_seen_stamp())>std::chrono::seconds(1)){
   native::talk_publish({});o={};
  }

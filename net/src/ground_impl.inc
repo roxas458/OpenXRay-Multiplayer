@@ -8,11 +8,13 @@ struct GroundOwner {
 };
 std::map<std::uint64_t,GroundOwner> ground_owners;
 std::map<std::uint64_t,ground_loot::Frame> ground_mirror;
-std::uint32_t ground_generation{},ground_local_revision{};
+bool ground_blocked=false;
+std::uint32_t ground_generation{},ground_local_revision{},guest_ground_floor{};
 ground_loot::List ground_sent;
 Clock::time_point ground_local_at{};
 bool ground_open() const {
-    return sent_ready && !dialogue_blocked && (ground_generation&1u) && party_profile::is_campaign(profile);
+    return sent_ready && !ground_blocked && (ground_generation&1u) &&
+           (server || ground_generation>guest_ground_floor) && party_profile::is_campaign(profile);
 }
 void ground_clear(){
     ground_owners.clear();ground_mirror.clear();ground_sent.clear();ground_local_at={};ground_local_revision=0;

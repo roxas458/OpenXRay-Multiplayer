@@ -1,5 +1,6 @@
 ﻿// Included exactly once from Level.cpp's native adapter; no game object escapes its frame.
 #include "party_rollback_hooks.hpp"
+#include "ground_save_gate.hpp"
 #include "party_life.hpp"
 #include "party_rollback_travel.hpp"
 #include "rescue_transport.hpp"
@@ -219,6 +220,16 @@ bool blocks_travel() noexcept {
 }
 bool actions_blocked() noexcept {
     return blocks_travel() || (menu_session::wants_campaign() && checkpoints::travel_active());
+}
+bool loot_snapshot_only() noexcept {
+    using namespace impl;
+    if(!r.busy || !session() || !engine() || !g_actor->g_Alive() || !(g_actor->GetfHealth()>0.f))return false;
+    const bool host=native::is_host();
+    // observed_load can be historical after a successful previous episode;
+    // committed/ticket/event_returned cover every still-active native load.
+    const bool unsafe=manual.held || r.committed || r.unmanaged_load || r.authorized ||
+        r.event_returned || r.ticket || checkpoints::travel_active();
+    return ground_gate::passive(host,r.host.phase(),host?r.host.current():r.guest.current(),r.level,true,r.busy,unsafe);
 }
 bool begin_travel(){
     using namespace impl;

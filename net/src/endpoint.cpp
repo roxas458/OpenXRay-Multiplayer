@@ -395,7 +395,7 @@ bool Endpoint::is_ready() const { return active() && p_->self && p_->sent_ready;
 std::uint64_t Endpoint::id() const { return p_->self; }
 bool Endpoint::ready() {
     if(!active() || !p_->self || p_->sent_ready) return false;
-    if(p_->server) { p_->ground_generation=1;p_->sent_ready=true; p_->roster.emplace(id(),PartyIdentity{});p_->broadcast({Kind::ready,p_->self}); return true; }
+    if(p_->server) { p_->ground_generation=p_->ground_blocked?2u:1u;p_->sent_ready=true; p_->roster.emplace(id(),PartyIdentity{});p_->broadcast({Kind::ready,p_->self}); return true; }
     p_->sent_ready=send(p_->remote,{Kind::ready,p_->self});
     return p_->sent_ready;
 }
@@ -539,15 +539,29 @@ std::vector<QuestState> Endpoint::quest_snapshots() const {
 }
 // Only owning gameplay code can raise the fence. Never execute an action while
 // discarding a lease. Rotate even an empty offer so in-flight invites are stale.
-void Endpoint::dialogue_barrier(bool blocked) {
-    if(!party_profile::is_campaign(p_->profile) || p_->dialogue_blocked==blocked)return;
-    p_->dialogue_blocked=blocked;
-    if(p_->server){
-        // Odd generations are open, even are sealed. Exhaustion stays sealed.
-        if(p_->ground_generation<UINT32_MAX-1)++p_->ground_generation;
-        p_->ground_clear();
+void Endpoint::dialogue_barrier(bool blocked,bool passive_seal) {
+    if(!party_profile::is_campaign(p_->profile))return;
+    // Taking an ordinary snapshot freezes quest/ownership actions but does
+    // not replace the game world. A transition directly from sealing to
+    // death/recovery MUST rotate the loot gate, even though dialogue never
+    // reopened between those phases. Unknown callers default to destructive.
+    const bool reset_ground=blocked && !passive_seal;
+    if(p_->ground_blocked!=reset_ground){
+        p_->ground_blocked=reset_ground;
+        if(p_->server && p_->sent_ready){
+            // Odd generations are open, even are sealed. Exhaustion stays sealed.
+            if(p_->ground_generation<UINT32_MAX-1)++p_->ground_generation;
+            p_->ground_clear();
+        }else if(!p_->server && reset_ground){
+            // Local stock recovery can complete before the remote reliable
+            // epoch arrives. Never reopen the pre-load odd generation. A
+            // genuinely newer host baseline may still be cached while loading.
+            p_->guest_ground_floor=p_->ground_generation;
+            p_->ground_clear();
+        }
     }
-
+    if(p_->dialogue_blocked==blocked)return;
+    p_->dialogue_blocked=blocked;
     if(p_->server){
         p_->invitation.reset();p_->cancel_choice(DialogueResult::stale);p_->close_offer(true);
     }else{

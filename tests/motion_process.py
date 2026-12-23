@@ -44,8 +44,13 @@ def main():
                     # The loot scenario instead discards one real reliable host
                     # snapshot addressed to guest #1. Normal ENet recovery must
                     # deliver one copy, followed by the authoritative withdrawal.
-                    if mode=="ground" and down and i==0 and not withheld and b"OX\x11\x2e" in data:
-                        withheld+=1;continue
+                    if mode=="ground" and down and i==0 and not withheld:
+                        header=b"OX\x11\x2e"+bytes((1,0,0,0,0,0,0,0))
+                        at=data.find(header)
+                        # Frame-level count byte: target a report showing at
+                        # least one item, not an empty initial owner snapshot.
+                        if at>=0 and len(data)>at+36 and 1<=data[at+36]<=12:
+                            withheld+=1;continue
                     if mode=="motion" and down and i==0 and b"OX\x11\x17" in data and (pathlib.Path(work)/"withhold-final-motion").exists():
                         withheld+=1;continue
                     if n>15 and n%(23 if nominal else 11)==0:dropped+=1;continue

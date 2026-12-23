@@ -17,4 +17,5 @@ bool blocks_travel() noexcept;
 bool awaiting_actor() noexcept;
 bool recovery_required() noexcept;
 bool actions_blocked() noexcept;
+bool loot_snapshot_only() noexcept;
 }

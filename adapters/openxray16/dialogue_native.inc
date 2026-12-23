@@ -41,7 +41,7 @@ bool ox_russian(){const auto lang=StringTable().GetCurrentLanguage();return lang
 }
 bool CUITalkWnd::OXRMP_Blocked(){
  if(oxrmp::runtime::campaign_actions_blocked()){
-  oxrmp::native::talk_barrier(true);
+  oxrmp::native::talk_barrier(true,oxrmp::runtime::campaign_loot_passive_seal());
   m_oxrmpRestart=true;
   return true;
  }

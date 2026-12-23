@@ -1,4 +1,5 @@
 #include "../adapters/openxray16/dialogue_pages.hpp"
+#include "../adapters/openxray16/dialogue_input.hpp"
 #include "../adapters/openxray16/dialogue_invite_window.hpp"
 #include "../adapters/openxray16/dialogue_view.hpp"
 #include <iostream>
@@ -6,6 +7,44 @@ using namespace oxrmp::dialogue_view;
 static int check(bool ok,int line){if(!ok)std::cerr<<"dialogue_view_test.cpp:"<<line<<" failed\n";return ok?0:1;}
 #define TEST(expr) do{if(check(bool(expr),__LINE__))return 1;}while(false)
 int main(){
+ // Several hidden render frames used to leave live buttons in a hidden HUD;
+ // suppress selection after a skipped pass, modal/hidden flag, resize or blur.
+ {
+  using namespace oxrmp::dialogue_input;
+  Painted<int,int> drawn;const auto owner=std::make_shared<const int>(4),other=std::make_shared<const int>(4);
+  Frame at{20,640,480,100};
+  drawn.note(owner,at,2,3);
+  auto success=drawn.read(owner,{21,640,480,112},true);
+  TEST(success&&success->visible==3&&success->page==2);
+  TEST(!drawn.read(owner,{22,640,480,130},true));
+  TEST(!drawn.read(owner,{21,640,480,111},false));
+  TEST(!drawn.read(owner,{21,800,600,111},true));
+  TEST(!drawn.read(owner,{21,640,480,601},true));
+  TEST(!drawn.read(other,at,true));drawn.clear();TEST(!drawn.read(owner,at,true));
+  drawn.note(owner,{UINT32_MAX,640,480,99},1,2);TEST(drawn.read(owner,{0,640,480,100},true));
+  Presses keys;const int next=39,otherKey=13;
+  TEST(!keys.held(next)&&!keys.release(otherKey)&&!keys.remember(-1));
+  TEST(keys.remember(next)&&keys.held(next)&&!keys.held(otherKey));
+  TEST(!keys.release(otherKey)&&keys.held(next)); // Alt or an unrelated key released first
+  TEST(keys.release(next)&&!keys.held(next)&&!keys.release(next));
+  TEST(keys.remember(next));keys.clear();TEST(!keys.held(next)&&!keys.held(9999));
+ }
+ // Exercise the same per-frame row budget and page navigation as the renderer:
+ // every row remains reachable when only 1, 2, 3 or 4 lines physically fit.
+ {
+  oxrmp::DialogueOffer o{3,2,4,6,{},"Guide"};
+  for(unsigned i=0;i<17;++i)o.options.push_back({i+1,"Answer"});
+  for(unsigned budget=1;budget<=15;++budget){
+   const auto l=oxrmp::dialogue_pages::layout(budget,o.options.size());
+   TEST(l.rows>=1&&l.rows<=8&&l.rows+std::size_t(l.title)+std::size_t(l.pager)<=budget);
+   oxrmp::dialogue_pages::Page p;p.bind(o);p.fit(l.rows);std::size_t next=0;
+   do{for(std::size_t i=0;i<p.size();++i)TEST(p.row(o,i)==next++);}while(p.turn(true));
+   TEST(next==o.options.size());TEST(!p.row(o,p.size()));
+  }
+  TEST(oxrmp::dialogue_pages::layout(0,8).rows==0);
+  TEST(oxrmp::dialogue_pages::layout(3,8).rows==1);
+  TEST(oxrmp::dialogue_pages::layout(12,5).rows==5);
+ }
  // The first host arrival check can fail while walking up to the NPC.
  // Free Play stays manual; changing NPC/peer/session never stores an action.
  {

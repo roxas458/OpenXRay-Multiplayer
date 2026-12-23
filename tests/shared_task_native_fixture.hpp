@@ -111,6 +111,7 @@ struct CUITalkWnd {
 namespace oxrmp::runtime{
 inline bool fixture_blocked=false;
 inline bool campaign_actions_blocked()noexcept{return fixture_blocked;}
+inline bool campaign_loot_passive_seal()noexcept{return false;}
 inline bool campaign_guest()noexcept{return !native::is_host();}
 inline u64 talk_agent(std::uint16_t){return 71;}
 inline void talk_scene_seen(){}

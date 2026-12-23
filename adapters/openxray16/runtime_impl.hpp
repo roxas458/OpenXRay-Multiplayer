@@ -67,6 +67,7 @@ void clear_components() {
 }
 }
 bool campaign_actions_blocked() noexcept { return party_rollback::actions_blocked(); }
+bool campaign_loot_passive_seal() noexcept { return party_rollback::loot_snapshot_only(); }
 void campaign_destroyed(std::uint16_t id) noexcept { campaign_native::destroyed(id); }
 bool host_name(CGameObject* object,CGameFont* font,std::string& display) { return host_field::name(object,font,display); }
 void pick_peer_target(float distance){peer_label::choose(distance);}
@@ -116,7 +117,7 @@ void frame(CActor* actor,const char* level) {
             native::tick(diagnostic,level,nullptr,nullptr,0.f,0.f,Motion::idle,Direction::forward,false,nullptr,Equipment{},0.f);
             // Stock QuickLoad can take several seconds to respawn the local CActor.
             // Pump receipts/timeouts without inventing health/pose or stopping the transport.
-            if(native::shared_campaign()){party_rollback::tick();native::talk_barrier(campaign_actions_blocked());}
+            if(native::shared_campaign()){party_rollback::tick();native::talk_barrier(campaign_actions_blocked(),campaign_loot_passive_seal());}
             if(!native::session_ready() || epoch!=native::connection_epoch()) clear_components();
         }
         return;

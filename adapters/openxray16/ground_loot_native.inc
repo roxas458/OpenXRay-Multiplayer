@@ -23,7 +23,7 @@ void scope(ground_tracking::Context c) {
 }
 bool sync_context() {
     if(!native::ground_enabled() || !native::session_ready() ||
-       !native::shared_campaign() || runtime::campaign_actions_blocked() ||
+       !native::shared_campaign() || (runtime::campaign_actions_blocked() && !runtime::campaign_loot_passive_seal()) ||
        checkpoints::travel_active() || !g_actor || !g_pGameLevel ||
        Level().CurrentEntity()!=g_actor || !g_actor->getReady() ||
        g_actor->getDestroy() || !g_actor->g_Alive()) {

@@ -50,7 +50,7 @@ public:
     std::vector<QuestState> quest_snapshots() const;
     // Offer observations have generation zero; endpoint issues visit-scoped generations.
     // Passing {} closes the offer. Only a host may publish or resolve an action.
-    void dialogue_barrier(bool blocked);
+    void dialogue_barrier(bool blocked,bool passive_seal=false);
     bool set_dialogue_offer(const DialogueOffer&);
     DialogueOffer dialogue_offer() const;
     bool report_dialogue(const std::string& npc,const std::string& line);

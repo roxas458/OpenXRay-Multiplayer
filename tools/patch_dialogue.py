@@ -44,14 +44,18 @@ void CUITalkWnd::OXRMP_OriginalAskQuestion()''')
     UITalkDialogWnd->AddQuestion(localized.c_str(), value.c_str(), number, b_finalizer);''')
     change('ui/UITalkWnd.cpp','        m_sound.set_position(P);\n    }\n}', '        m_sound.set_position(P);\n    }\n    OXRMP_Update();\n}')
     change('ui/UITalkWnd.cpp','    inherited::Show(status);','    if (status && oxrmp::runtime::campaign_actions_blocked()) { OXRMP_Blocked(); return; }\n    m_oxrmpRestart=false;\n    if (!status) { OXRMP_Close(); m_oxrmpRows.clear(); }\n    inherited::Show(status);')
-    change('Level_input.cpp','#include "xrEngine/xr_level_controller.h"','#include "xrEngine/xr_level_controller.h"\n#include "runtime_api.hpp"')
+    change('Level_input.cpp','#include "xrEngine/xr_level_controller.h"','#include "xrEngine/xr_level_controller.h"\n#include "runtime_api.hpp"\n#include "dialogue_input.hpp"')
+    change('HUDManager.h','    void SetRenderable(bool renderable)',
+           '    bool OXRMP_CanDrawReplies() const noexcept { return b_online && psHUD_Flags.is(HUD_DRAW_RT2); }\n    void SetRenderable(bool renderable)')
     change('Level_input.cpp','    if (Device.dwPrecacheFrame)\n        return;\n\n    bool b_ui_exist',
            '''    if (Device.dwPrecacheFrame)
         return;
     if (!g_bDisableAllInput && !Device.Paused() && g_actor && pInput &&
         key >= SDL_SCANCODE_1 && key <= SDL_SCANCODE_0 && pInput->iGetAsyncKeyState(SDL_SCANCODE_LALT) &&
-        oxrmp::runtime::talk_shortcut(static_cast<unsigned>(key-SDL_SCANCODE_1)))
+        oxrmp::runtime::talk_shortcut(static_cast<unsigned>(key-SDL_SCANCODE_1))) {
+        oxrmp::dialogue_input::keys().remember(key);
         return;
+    }
 
     bool b_ui_exist''')
     # During rollback, freeze before the stock UpdateQuestions can run automatic
@@ -73,19 +77,23 @@ void CUITalkWnd::OXRMP_OriginalAskQuestion()''')
     change('actor_communication.cpp','#include "Actor.h"','#include "Actor.h"\n#include "runtime_api.hpp"')
     change('actor_communication.cpp','void CActor::TryToTalk()\n{','void CActor::TryToTalk()\n{\n    if (oxrmp::runtime::guest_invite_talk(this)) return;')
     change('Level_input.cpp','    if (!g_bDisableAllInput && !Device.Paused() && g_actor && pInput &&\n        key >= SDL_SCANCODE_1','''    if (!g_bDisableAllInput && !Device.Paused() && g_actor && pInput &&
-        key == SDL_SCANCODE_RETURN && pInput->iGetAsyncKeyState(SDL_SCANCODE_LALT) && oxrmp::runtime::host_accept_talk())
+        key == SDL_SCANCODE_RETURN && pInput->iGetAsyncKeyState(SDL_SCANCODE_LALT) && oxrmp::runtime::host_accept_talk()) {
+        oxrmp::dialogue_input::keys().remember(key);
         return;
+    }
     if (!g_bDisableAllInput && !Device.Paused() && g_actor && pInput &&
         key >= SDL_SCANCODE_1''')
     change('Level_input.cpp','    if (!g_bDisableAllInput && !Device.Paused() && g_actor && pInput &&\n        key == SDL_SCANCODE_RETURN', '''    if (!g_bDisableAllInput && !Device.Paused() && g_actor && pInput &&
         oxrmp::runtime::journal_key(key,pInput->iGetAsyncKeyState(SDL_SCANCODE_LALT))) return;
     if (!g_bDisableAllInput && !Device.Paused() && g_actor && pInput &&
         key == SDL_SCANCODE_RETURN''')
+    change('Level_input.cpp','void CLevel::IR_OnKeyboardPress(int key)\n{',
+           'void CLevel::IR_OnKeyboardPress(int key)\n{\n    if (oxrmp::dialogue_input::keys().held(key)) return;')
     # Do not fire end-of-action callbacks for presses consumed by the journal.
     # A key already held before opening can still receive its normal release.
-    for sig, guard in (('IR_OnKeyboardHold(int key)','if (oxrmp::runtime::journal_hold(key)) return;'),
-                       ('IR_OnKeyboardRelease(int key)','if (oxrmp::runtime::journal_release(key)) return;'),
-                       ('IR_OnDeactivate()','oxrmp::runtime::journal_blur();')):
+    for sig, guard in (('IR_OnKeyboardHold(int key)','if (oxrmp::dialogue_input::keys().held(key) || oxrmp::runtime::journal_hold(key)) return;'),
+                       ('IR_OnKeyboardRelease(int key)','const bool oxrmpConsumed=oxrmp::dialogue_input::keys().release(key);\n    if (oxrmp::runtime::journal_release(key) || oxrmpConsumed) return;'),
+                       ('IR_OnDeactivate()','oxrmp::dialogue_input::keys().clear();\n    oxrmp::runtime::talk_input_blur();\n    oxrmp::runtime::journal_blur();')):
         anchor='void CLevel::'+sig+'\n{'
         change('Level_input.cpp',anchor,anchor+'\n    '+guard)
     for signature in ('IR_OnMouseMove(int dx, int dy)',

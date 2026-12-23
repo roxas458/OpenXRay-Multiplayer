@@ -13,7 +13,7 @@ std::optional<TalkInvite> talk_invitation();
 bool talk_invite(std::uint64_t level,std::uint64_t npc);
 bool talk_accept_invite(const TalkInvite&);
 bool talk_enabled() noexcept;
-void talk_barrier(bool blocked);
+void talk_barrier(bool blocked,bool passive_seal=false);
 DialogueOffer talk_offer();
 bool talk_publish(const DialogueOffer&);
 bool talk_request(std::size_t row);

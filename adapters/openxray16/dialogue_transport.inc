@@ -1,8 +1,8 @@
 // Included once, after bridge.cpp's owner-thread Endpoint and helpers.
 namespace oxrmp::native {
-void talk_barrier(bool blocked){
+void talk_barrier(bool blocked,bool passive_seal){
  if(!shared_campaign())return;
- endpoint->dialogue_barrier(blocked);
+ endpoint->dialogue_barrier(blocked,passive_seal);
  if(blocked){talk_requested.reset();talk_invited.reset();}
 }
 bool talk_enabled() noexcept {return session_ready()&&profile.game==Game::call_of_pripyat;}
