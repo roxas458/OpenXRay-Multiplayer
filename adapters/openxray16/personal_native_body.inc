@@ -1,4 +1,5 @@
 // Included by the stock Level.cpp adapter or the isolated read-only actor fixture.
+#include "item_script_policy.hpp"
 namespace oxrmp::personal_native {
 using namespace personal_apply;
 // Owner-frame inspection only. Never invoke from a network handler, draw callback
@@ -50,10 +51,8 @@ inline Audit inspect(CActor* actor){
         if(!sect||!name||!pSettings->section_exist(sect)||!pSettings->line_exist(sect,"class"))return {Issue::unsupported_state,{}};
         if(item->IsQuestItem()||obj.story_id()!=INVALID_STORY_ID||obj.spawn_ini()||obj.GetScriptBinderObject()||
            !handoff::generated_name(sect,name,id)||item->is_helper_item()||item->has_any_upgrades()||
-           !item->CanTake()||!item->CanTrade()||pSettings->line_exist(sect,"script_binding")||
+           !item->CanTake()||!item->CanTrade()||item_script_policy::protected_section(pSettings,sect)||
            (pSettings->line_exist(sect,"quest_item")&&pSettings->r_bool(sect,"quest_item")))return {Issue::protected_item,{}};
-        for(auto* key:{"use1_functor","use2_functor","use3_functor","use4_functor","use1_action_functor","use2_action_functor","use3_action_functor","use4_action_functor"})
-            if(pSettings->line_exist(sect,key))return {Issue::protected_item,{}};
         const auto k=kind(sect);if(!k)return {Issue::unknown_section,{}};
         const float condition=item->GetCondition();
         if(!std::isfinite(condition)||condition<0.f||condition>1.f)return {Issue::unsupported_state,{}};

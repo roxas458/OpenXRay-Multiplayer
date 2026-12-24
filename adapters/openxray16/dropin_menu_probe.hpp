@@ -69,7 +69,7 @@ public:
         socket_=std::make_unique<Endpoint>();
         // The metadata selects which world to ask about. It does NOT prove membership,
         // authorize a level load, or provide an address/name for a stock console command.
-        return socket_->connect_dropin(port,candidate_->target,"127.0.0.1")?Result::connecting:Result::offline;
+        return socket_->connect_dropin(port,candidate_->target,"127.0.0.1",true)?Result::connecting:Result::offline;
     }
     void stop(){entity_log_=false;socket_.reset();candidate_.reset();dir_.clear();job_=0;}
     bool poll(){

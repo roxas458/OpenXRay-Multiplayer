@@ -1,0 +1,131 @@
+#pragma once
+// Owned explicitly by the verified serverless map stage. No autonomous scheduler,
+// script, hitbox, AI, Level.Objects registration, control entity or stock spawn.
+#include "oxrmp/endpoint.hpp"
+#include "ground_loot_spatial.hpp"
+#include "Level.h"
+#include "Actor.h"
+#include "ai_space.h"
+#include "xrEngine/IGame_Persistent.h"
+#include "xrEngine/IRenderable.h"
+#include "xrEngine/Render.h"
+#include "xrEngine/vis_common.h"
+#include "Include/xrRender/RenderVisual.h"
+#include "Include/xrRender/Kinematics.h"
+#include "Include/xrRender/KinematicsAnimated.h"
+#include <chrono>
+#include <cmath>
+#include <set>
+
+namespace oxrmp::remote_npc_display {
+using Clock=std::chrono::steady_clock;
+class Models final {
+    std::map<std::uint64_t,std::string> files_;
+    bool built_=false;
+public:
+    void clear(){files_.clear();built_=false;}
+    std::string get(std::uint64_t id){
+        if(!built_){
+            built_=true;if(!FS.path_exist("$game_meshes$")||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return {};
+            // File names come from this already-mounted map's local VFS, not the network.
+            for(const char* root:{"actors\\","monsters\\"}){
+                auto* files=FS.file_list_open("$game_meshes$",root,FS_ListFiles);if(!files)continue;
+                struct Close {decltype(files) p;~Close(){FS.file_list_close(p);}} close{files};
+                if(files->size()>8192){files_.clear();return {};}
+                for(const char* leaf:*files){
+                    if(!leaf)continue;
+                    std::string s(leaf);if(s.size()<5||s.substr(s.size()-4)!=".ogf")continue;
+                    auto name=npc_scene::model(std::string(root)+s);if(name.empty())continue;
+                    const auto h=model_id(name);auto it=files_.emplace(h,name);
+                    if(!it.second&&it.first->second!=name)it.first->second.clear();
+                }
+            }
+        }
+        const auto it=files_.find(id);return it==files_.end()?std::string{}:it->second;
+    }
+};
+class Mesh final:public SpatialBase,public RenderableBase {
+    bool animated_=false,moving_=false;
+public:
+    explicit Mesh(const std::string& local):SpatialBase(g_pGamePersistent->SpatialSpace){
+        spatial.type|=STYPE_RENDERABLE;
+        renderable.visual=GEnv.Render->model_Create(local.c_str());
+        if(renderable.visual){
+            if(auto* bones=renderable.visual->dcast_PKinematics())bones->Callback(nullptr,nullptr);
+            if(auto* anim=renderable.visual->dcast_PKinematicsAnimated()){
+                anim->SetUpdateTracksCalback(nullptr);anim->SetBlendDestroyCallback(nullptr);
+            }
+        }
+    }
+    ~Mesh()override{spatial_unregister();} // RenderableBase releases this separate model instance
+    IRenderable* dcast_Renderable()override{return this;}
+    void renderable_Render(u32 context,IRenderable* root)override{
+        if(renderable.visual)GEnv.Render->add_Visual(context,root,renderable.visual,renderable.xform);
+    }
+    void place(const Fvector& position,float yaw,bool moving){
+        if(!renderable.visual)return;
+        renderable.xform.identity();
+        // Host sends atan2(forward.x,forward.z); form the basis explicitly so
+        // that world yaw does not pick up a second sign flip from the renderer.
+        const float s=std::sin(yaw),c=std::cos(yaw);
+        renderable.xform.i.set(c,0,-s);renderable.xform.k.set(s,0,c);renderable.xform.c=position;
+        if(auto* anim=renderable.visual->dcast_PKinematicsAnimated()){
+            if(!animated_||moving!=moving_){
+                const char* cycles[]={moving?"norm_walk_fwd_0":"norm_idle_0",moving?"walk_0":"stand_idle_0","idle_0"};
+                for(auto* cycle:cycles){auto motion=anim->ID_Cycle_Safe(cycle);
+                    if(motion.valid()){anim->PlayCycle(motion,animated_?TRUE:FALSE);break;}}
+                animated_=true;moving_=moving;
+            }
+            anim->UpdateTracks();
+        }
+        if(auto* bones=renderable.visual->dcast_PKinematics())bones->CalculateBones();
+        const auto& vis=renderable.visual->getVisData();
+        ground_render::place_bounds(*this,renderable.xform,vis.box,vis.sphere);
+    }
+};
+class Scene final {
+    struct Pose {Fvector xyz;float yaw;};
+    struct Entry {std::uint64_t model{};std::uint32_t sequence{};std::unique_ptr<Mesh> mesh;Pose from{},to{};
+        Clock::time_point at{};float blend=.2f;bool moving=false;};
+    std::map<std::uint64_t,Entry> pool_;Models models_;std::optional<bootstrap::Token> token_;lifetime::Mark link_;
+    static Pose sample(const Entry& e,Clock::time_point now){
+        const float d=std::clamp(std::chrono::duration<float>(now-e.at).count()/e.blend,0.f,1.f);
+        Pose p{};p.xyz.lerp(e.from.xyz,e.to.xyz,d);
+        p.yaw=e.from.yaw+d*std::remainder(e.to.yaw-e.from.yaw,6.28318530718f);return p;
+    }
+public:
+    // clear BEFORE destroying the stage's SpatialSpace or unloading the renderer.
+    void clear(){pool_.clear();models_.clear();token_.reset();link_={};}
+    void update(const Endpoint& peer,const bootstrap::Offer& verified){
+        // Called by the map stage only after loading trusted collision + graphics.
+        // Do not run even in ordinary SP (including legacy guest) or network MP.
+        if(!g_pGameLevel||!g_pGamePersistent||!GEnv.Render||GEnv.isDedicatedServer||Level().Server||Level().bReady||
+           g_actor||Level().CurrentControlEntity()||Level().CurrentEntity()||(g_ai_space&&g_ai_space->get_alife())){clear();return;}
+        const auto live=peer.dropin_link_lifetime();const auto rows=peer.npc_scene_view(verified);
+        if(!live.alive()||!rows){clear();return;}
+        if(!token_||!(*token_==verified.token)||!link_.same(live)){clear();token_=verified.token;link_=live;}
+        const auto now=Clock::now();using Near=std::pair<float,const npc_scene::Row*>;
+        std::vector<Near> nearby;const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
+        for(const auto& r:rows->rows){Fvector p;p.set(r.cm[0]*.01f,r.cm[1]*.01f,r.cm[2]*.01f);
+            const float dist=Device.vCameraPosition.distance_to_sqr(p);
+            if(dist<=150.f*150.f&&bounds.contains(p))nearby.emplace_back(dist,&r);}
+        std::sort(nearby.begin(),nearby.end(),[](const Near& a,const Near& b){return std::tie(a.first,a.second->id)<std::tie(b.first,b.second->id);});
+        if(nearby.size()>32)nearby.resize(32);
+        std::set<std::uint64_t> seen;
+        for(const auto& n:nearby){const auto& r=*n.second;seen.insert(r.id);auto& e=pool_[r.id];
+            if(e.model!=r.model){e=Entry{};e.model=r.model;const auto path=models_.get(r.model);
+                if(!path.empty()){string_path file;const auto asset=path+".ogf";
+                    if(FS.exist(file,"$game_meshes$",asset.c_str()))e.mesh=std::make_unique<Mesh>(path);}}
+            if(!e.mesh)continue;
+            if(e.sequence!=rows->sequence){Pose next{};next.xyz.set(r.cm[0]*.01f,r.cm[1]*.01f,r.cm[2]*.01f);
+                next.yaw=float(r.yaw)*.0001745329252f;
+                const bool continuous=e.sequence&&e.to.xyz.distance_to_sqr(next.xyz)<=36.f;
+                e.from=continuous?sample(e,now):next;e.moving=continuous&&e.to.xyz.distance_to_sqr(next.xyz)>.0025f;
+                e.blend=std::clamp(std::chrono::duration<float>(now-e.at).count(),.06f,.32f);
+                e.at=now;e.to=next;e.sequence=rows->sequence;}
+            auto pose=sample(e,now);e.mesh->place(pose.xyz,pose.yaw,e.moving);
+        }
+        for(auto it=pool_.begin();it!=pool_.end();)if(!seen.count(it->first))it=pool_.erase(it);else ++it;
+    }
+};
+}

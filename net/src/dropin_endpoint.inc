@@ -2,8 +2,9 @@ bool Endpoint::listen_dropin(std::uint16_t port,const Profile& p,std::uint64_t s
     if(!ip||std::strcmp(ip,"127.0.0.1")||!session||!bootstrap::campaign_profile(p)||!listen(port,p,ip))return false;
     p_->dropin=true;p_->probe_host.emplace(session);return true;
 }
-bool Endpoint::connect_dropin(std::uint16_t port,const Profile& p,const char* ip){
-    if(!ip||std::strcmp(ip,"127.0.0.1")||!bootstrap::campaign_profile(p)||!connect(port,p,ip))return false;
+bool Endpoint::connect_dropin(std::uint16_t port,const Profile& p,const char* ip,bool observe_scene){
+    if(!ip||std::strcmp(ip,"127.0.0.1")||!bootstrap::campaign_profile(p)||!connect_with_data(port,p,ip,observe_scene?npc_scene::capability:0))return false;
+    p_->scene_requested=observe_scene;
     try{p_->observer_link.emplace();}catch(...){close();return false;}
     p_->dropin=true;return true;
 }
@@ -52,3 +53,4 @@ bool Endpoint::publish_dropin(const Profile& target,party_profile::Guid campaign
 }
 
 #include "entity_probe_endpoint.inc"
+#include "npc_scene_endpoint.inc"

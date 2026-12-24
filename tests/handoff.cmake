@@ -18,3 +18,11 @@ if(TARGET xrCore AND TARGET xrCDB)
   add_custom_target(oxrmp_check_handoff_chunks COMMAND "${CMAKE_COMMAND}" -E env OXRMP_TRANSFER_PREVIEW=1 $<TARGET_FILE:oxrmp_native_handoff_test>
     DEPENDS oxrmp_native_handoff_test VERBATIM)
 endif()
+
+if(TARGET xrCore)
+  add_executable(oxrmp_native_item_script_policy EXCLUDE_FROM_ALL tests/native_item_script_policy.cpp)
+  target_include_directories(oxrmp_native_item_script_policy PRIVATE adapters/openxray16 "${XRAY_SOURCE_DIR}/src" "${XRAY_SOURCE_DIR}/Externals")
+  target_link_libraries(oxrmp_native_item_script_policy PRIVATE xrCore)
+  add_custom_target(oxrmp_check_item_script_policy COMMAND $<TARGET_FILE:oxrmp_native_item_script_policy>
+    DEPENDS oxrmp_native_item_script_policy VERBATIM)
+endif()

@@ -368,7 +368,8 @@ bool Endpoint::listen(std::uint16_t port,const Profile& profile,const char* ip) 
     p_->self=1; p_->session->join(1,profile);
     return true;
 }
-bool Endpoint::connect(std::uint16_t port,const Profile& profile,const char* ip) {
+bool Endpoint::connect(std::uint16_t port,const Profile& profile,const char* ip) {return connect_with_data(port,profile,ip,0);}
+bool Endpoint::connect_with_data(std::uint16_t port,const Profile& profile,const char* ip,std::uint32_t connect_data) {
     if(active() || !port || !local_ipv4(ip) || encode({Kind::hello,0,profile}).empty()) return false;
     if(!acquire()) return false;
     p_->acquired=true;
@@ -380,7 +381,7 @@ bool Endpoint::connect(std::uint16_t port,const Profile& profile,const char* ip)
     if(!p_->host) { close(); return false; }
     p_->host->maximumPacketSize=max_offer_packet;
     p_->host->maximumWaitingData=64*1024;
-    p_->remote=enet_host_connect(p_->host,&address,wire_channels,0);
+    p_->remote=enet_host_connect(p_->host,&address,wire_channels,connect_data);
     if(!p_->remote) { close(); return false; }
     p_->local_control_address=std::strcmp(ip,"127.0.0.1")==0;
     p_->profile=profile; p_->started=Clock::now();

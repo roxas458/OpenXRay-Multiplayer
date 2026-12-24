@@ -1,4 +1,5 @@
 // Included ONCE by Level.cpp. Every operation runs on the stock game-owner thread.
+#include "item_script_policy.hpp"
 #include "ground_loot_hooks.hpp"
 #include "ground_loot_tracking.hpp"
 #include "ground_loot_transport.hpp"
@@ -53,9 +54,7 @@ bool actual(std::uint16_t id,std::uint64_t& section,std::array<std::int32_t,3>& 
     f.takeable=item->CanTake() && item->CanTrade();
     f.quest=item->IsQuestItem() || (pSettings->line_exist(type,"quest_item") && pSettings->r_bool(type,"quest_item"));
     f.story=object.story_id()!=INVALID_STORY_ID;
-    f.script=object.GetScriptBinderObject()!=nullptr || object.spawn_ini()!=nullptr || pSettings->line_exist(type,"script_binding");
-    for(const char* field:{"use1_functor","use2_functor","use3_functor","use4_functor","use1_action_functor","use2_action_functor","use3_action_functor","use4_action_functor"})
-        if(pSettings->line_exist(type,field)) f.script=true;
+    f.script=object.GetScriptBinderObject()!=nullptr || object.spawn_ini()!=nullptr || item_script_policy::protected_section(pSettings,type);
     f.special=item->is_helper_item() || item->has_any_upgrades();
     return ground_tracking::ordinary(f) && inventory_native::ground_position(object,position);
 }

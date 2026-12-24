@@ -2,6 +2,7 @@
 #include "oxrmp/protocol.hpp"
 #include "oxrmp/dropin_bootstrap.hpp"
 #include "oxrmp/entity_probe.hpp"
+#include "oxrmp/npc_scene.hpp"
 #include "oxrmp/local_lifetime.hpp"
 #include "oxrmp/companion.hpp"
 #include "oxrmp/companion_input.hpp"
@@ -19,7 +20,10 @@ public:
     bool connect(std::uint16_t port, const Profile&, const char* address="127.0.0.1");
     // Explicit, loopback-only experiment. A probe is NOT an admitted player.
     bool listen_dropin(std::uint16_t port,const Profile&,std::uint64_t unique_session,const char* ip="127.0.0.1");
-    bool connect_dropin(std::uint16_t port,const Profile& installed,const char* ip="127.0.0.1");
+    bool connect_dropin(std::uint16_t port,const Profile& installed,const char* ip="127.0.0.1",bool observe_scene=false);
+    bool capture_npc_models() const;
+    bool observe_npc_models(const std::map<std::uint64_t,std::uint64_t>& local_mesh_by_incarnation);
+    npc_scene::View npc_scene_view(const bootstrap::Offer& verified) const;
     bool publish_dropin(const Profile& native_target,party_profile::Guid campaign,const bootstrap::BaselineId& exact_native_image);
     void fence_dropin();
     lifetime::Mark dropin_link_lifetime()const noexcept; // local pending guest socket only, not membership/ready
@@ -115,6 +119,7 @@ public:
     bool active() const;
     bool is_ready() const;
 private:
+    bool connect_with_data(std::uint16_t,const Profile&,const char*,std::uint32_t);
     bool control_alive(const companion::Evidence&)const;
     struct Impl;
     std::unique_ptr<Impl> p_;

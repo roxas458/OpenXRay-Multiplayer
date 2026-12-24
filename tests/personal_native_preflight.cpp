@@ -75,6 +75,7 @@ int main(){
     med.quest=true;CHECK(audit().issue==a::Issue::protected_item);med.quest=false;
     med.o.story=23;CHECK(audit().issue==a::Issue::protected_item);med.o.story=INVALID_STORY_ID;
     settings.fields.insert("use2_functor");CHECK(audit().issue==a::Issue::protected_item);settings.fields.clear();
+    settings.fields.insert("custom_data");CHECK(audit().issue==a::Issue::protected_item);settings.fields.clear();
     med.o.script=true;CHECK(audit().issue==a::Issue::protected_item);med.o.script=false;
     med.o.spawn=true;CHECK(audit().issue==a::Issue::protected_item);med.o.spawn=false;
     med.upgraded=true;CHECK(audit().issue==a::Issue::protected_item);med.upgraded=false;

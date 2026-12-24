@@ -1,4 +1,5 @@
 #pragma once
+#include "item_script_policy.hpp"
 #include "Actor.h"
 #include "Inventory.h"
 #include "Level.h"
@@ -22,7 +23,7 @@ inline std::optional<Candidate> inspect(CInventoryItem& item){
    std::isfinite(condition)&&condition>=0.f&&condition<=1.f;
  f.quest=item.IsQuestItem()!=0||(pSettings->line_exist(n,"quest_item")&&pSettings->r_bool(n,"quest_item"));
  f.story=object.story_id()!=INVALID_STORY_ID;
- f.script=object.GetScriptBinderObject()!=nullptr||object.spawn_ini()!=nullptr||pSettings->line_exist(n,"script_binding");
+ f.script=object.GetScriptBinderObject()!=nullptr||object.spawn_ini()!=nullptr||item_script_policy::protected_section(pSettings,n);
  const auto instance=object.cName();
  f.special=item.is_helper_item()||item.has_any_upgrades()||!instance.c_str()||!handoff::generated_name(n,instance.c_str(),object.ID());f.trading_allowed=item.CanTake()&&item.CanTrade();
  if(!handoff::previewable(f))return {};

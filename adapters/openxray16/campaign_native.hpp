@@ -1,5 +1,6 @@
 #pragma once
 #include "campaign_capture.hpp"
+#include "oxrmp/npc_scene.hpp"
 #include "shared_quest_panel.hpp"
 #include "host_field.hpp"
 #include "registry_origin_hooks.hpp"
@@ -66,9 +67,11 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
     const u32 count=objects.o_count();
     s.local_scan_complete=false;
     const bool shared=native::shared_campaign();
-    if(count>8192){if(host&&shared)native::publish_agent_scan(false,{});return;}
+    if(count>8192){if(host&&shared){native::publish_agent_scan(false,{});if(native::capture_npc_models())native::publish_npc_models({});}return;}
     bool complete=true;
     agent_roster::List roster;
+    const bool render_scan=host&&shared&&native::capture_npc_models();
+    std::map<std::uint64_t,std::uint64_t> models;
     std::set<std::uint16_t> present;
     for(u32 i=0;i<count;++i) {
         auto* obj=smart_cast<CGameObject*>(objects.o_get_by_iterator(i));
@@ -95,6 +98,10 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
         if(s.agents.assign(local,a,submit)){
             submit(a);
             if(shared)roster.emplace_back(a.id,a.life);
+            if(render_scan&&a.life==AgentLife::alive&&obj->Visual()){
+                auto name=obj->cNameVisual();
+                if(name.c_str()){const auto mesh=npc_scene::model(name.c_str());if(!mesh.empty())models.emplace(a.id,model_id(mesh));}
+            }
         }else complete=false;
     }
     if(host) for(auto it=s.agents.slots.begin();it!=s.agents.slots.end();) {
@@ -105,7 +112,7 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
         Msg("OXRMP: same-image provenance preflight: %u non-story agents, no AI/transform/health write",unsigned(origin_matches));
     }
     s.local_scan_complete=complete;
-    if(host&&shared)native::publish_agent_scan(complete,std::move(roster));
+    if(host&&shared){native::publish_agent_scan(complete,std::move(roster));if(render_scan)native::publish_npc_models(models);}
 }
 inline void collect_tasks(State& s,bool host) {
     auto& manager=Level().GameTaskManager(); // constructed for a loaded non-dedicated CLevel

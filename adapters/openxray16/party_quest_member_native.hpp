@@ -1,4 +1,5 @@
 #pragma once
+#include "item_script_policy.hpp"
 #include "oxrmp/party_quest.hpp"
 #include "companion_native.hpp"
 #include "runtime_api.hpp"
@@ -43,7 +44,7 @@ inline std::optional<unsigned> medkits(xrServer& host,const companion_native::Tr
            pSettings->r_clsid("medkit","class")!=CLSID_IITEM_MEDKIT||
            !eat||eat->GetRemainingUses()!=1||eat->GetMaxUses()!=1||item->GetCondition()!=1.f||
            item->IsQuestItem()||(pSettings->line_exist("medkit","quest_item")&&pSettings->r_bool("medkit","quest_item"))||
-           o.story_id()!=INVALID_STORY_ID||o.GetScriptBinderObject()||o.spawn_ini()||pSettings->line_exist("medkit","script_binding")||
+           o.story_id()!=INVALID_STORY_ID||o.GetScriptBinderObject()||o.spawn_ini()||item_script_policy::protected_section(pSettings,"medkit")||
            item->is_helper_item()||item->has_any_upgrades()||!label.c_str()||!handoff::generated_name("medkit",label.c_str(),o.ID())||
            !item->CanTake()||!item->CanTrade())return {};
         ++n;
