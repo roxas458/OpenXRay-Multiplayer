@@ -131,6 +131,9 @@ struct Persistent{EnvWeather e;Spatial SpatialSpace,SpatialSpacePhysic;EnvWeathe
 Persistent persistent,*g_pGamePersistent=&persistent;
 bool caps=true,asset=true,live=true,camera=true,valid=true;
 bool mesh=false,lease=false,controlled=false,allowed=true,body_available=false,requested=false;
+bool rendering=false,drain_failure=false,drained=false;
+bool g_bRendering=false; // stock Device::RenderBegin/End guard
+bool native_actor_requested(){return false;}
 bool control_requested(){return controlled;}
 bool actions_opt=false,pair_requested=false,paired=false,pair_revoked=false;
 bool actions_requested(){return controlled&&actions_opt;}
@@ -145,7 +148,7 @@ unsigned sends=0;
 struct Renderer{unsigned renders=0;void DeferredLoad(bool){}void ResourcesDeferredUpload(){}void BeforeWorldRender(){}void Calculate(){}void Render(){assert(allowed);++renders;}void AfterWorldRender(){}};
 Renderer renderer;
 struct GEnvSvc{Renderer* Render=&renderer;}GEnv;
-struct RendererLease{bool acquire(){lease=caps;allowed=!controlled;return caps;}bool live(){return lease;}bool camera_ready(bool ready){allowed=ready;return lease;}bool finish_render(){return lease;}void clear(){assert(!mesh);lease=false;}};
+struct RendererLease{bool acquire(){lease=caps;allowed=!controlled;return caps;}bool live(){return lease;}bool camera_ready(bool ready){allowed=ready;return lease;}bool finish_render(){drained=lease&&!(rendering&&drain_failure);return drained;}void clear(){assert(!mesh);lease=false;}};
 struct Events{bool dis=false;std::string PeekName;bool Peek(const char*s){return dis&&std::string(s)=="KERNEL:disconnect";}void Defer(const char*s,u32=0){if(std::string(s)=="KERNEL:disconnect")dis=true;}};struct {Events Event;} Engine;
 using u64=std::uint64_t;
 std::uintptr_t xr_strdup(const char*){return 0;}
@@ -153,7 +156,7 @@ struct CLevel{};
 namespace bootstrap{struct Offer{};}
 struct Endpoint{std::optional<observer_control::View> observer_control_view(const bootstrap::Offer&)const{return body_available?std::optional<observer_control::View>(host_body):std::nullopt;}};
 struct Ticket{
-    bool control_capable(){return controlled;}bool request_observer_control(){requested=controlled&&live;return requested;}
+    bool native_actor_capable(){return false;}bool control_capable(){return controlled;}bool request_observer_control(){requested=controlled&&live;return requested;}
     bool send_observer_control(const companion_input::Move& m,std::uint64_t grant){
         if(!requested||!body_available||!live||grant!=host_body.grant_serial)return false;
         assert(companion_input::valid(m));last_input=m;++sends;return true;
@@ -178,7 +181,7 @@ struct World{bool current(int,CLevel*){return asset;}};
 struct Pending{std::unique_ptr<Ticket> link;World world;};
 bool level_matches(CLevel&,const Pending&){return valid;}
 bool verified(CLevel&,const Pending&){return valid&&live&&asset;}
-namespace remote_npc_display{struct Scene{bool apply_camera(const Endpoint&,const bootstrap::Offer&){return camera&&!controlled;}bool apply_observer_camera(const Endpoint&,const bootstrap::Offer&){return controlled&&body_available;}void update(const Endpoint&,const bootstrap::Offer&){assert(lease&&(controlled?body_available:camera));mesh=true;}void clear(){mesh=false;}};}
+namespace remote_npc_display{struct Scene{bool apply_camera(const Endpoint&,const bootstrap::Offer&){return camera&&!controlled;}bool apply_observer_camera(const Endpoint&,const bootstrap::Offer&){return controlled&&body_available;}void update(const Endpoint&,const bootstrap::Offer&){assert(lease&&(controlled?body_available:camera));mesh=true;}void clear(){assert(!g_bRendering && "native RenderableBase inverse cannot run during RenderBegin/End");if(mesh)assert(drained && "model inverse must follow actual renderer drain");mesh=false;}};}
 namespace observer_journal_display{struct View{
     void update(const Endpoint&,const bootstrap::Offer&){}
     void draw(){}
@@ -196,16 +199,29 @@ int main(){
  auto start=[&](){return std::make_unique<Viewer>(level,Pending{std::make_unique<Ticket>(),{}});};
  caps=false;{auto v=start();assert(!v->open()&&!Device.seqFrame.owner&&!pInput->current&&!mesh);}caps=true;
  camera=false;{auto v=start();assert(!v->open()&&!Device.seqFrame.owner&&!pInput->current&&!mesh);}camera=true;
+ // Stock Device keeps g_bRendering true until after Viewer::OnRender.
+ // Force the actual renderer-finish failure branch; close may revoke now,
+ // but must not destroy the live renderable before the outer owner cleanup.
+ {auto v=start();assert(v->open());v->OnFrame();assert(mesh);
+  const auto before=renderer.renders;
+  rendering=g_bRendering=true;drain_failure=true;v->OnRender();
+  assert(Engine.Event.dis&&mesh&&renderer.renders==before+1);
+  v->OnRender();assert(renderer.renders==before+1); // closing is never rendered again
+  rendering=g_bRendering=false;drain_failure=false;
+  v.reset();assert(!mesh&&drained&&!lease&&!Device.seqRender.owner&&!Device.seqFrame.owner);
+ }
+ Engine.Event.dis=false;disconnect_requested=false;renderer.renders=0;
+
  {auto v=start();assert(v->open()&&pInput->current==v.get());
   v->OnRender();assert(renderer.renders==0); // no native frame yet
   v->OnFrame();v->OnRender();assert(renderer.renders==1);
   Device.dwFrame++;v->OnRender();assert(renderer.renders==1); // never display a stale frame
-  live=false;v->OnFrame();assert(Engine.Event.dis&&!mesh);v->OnRender();assert(renderer.renders==1);
+  live=false;v->OnFrame();assert(Engine.Event.dis&&mesh);v->OnRender();assert(renderer.renders==1);
  }
  assert(!lease&&!Device.seqFrame.owner&&!Device.seqRender.owner&&!pInput->current&&outcome==Outcome::spectator_closed);
  Engine.Event.dis=false;disconnect_requested=false;live=true;
  {auto v=start();assert(v->open());v->OnFrame();v->IR_OnKeyboardPress(SDL_SCANCODE_ESCAPE);
-  assert(!mesh&&Engine.Event.dis);v->OnRender();assert(renderer.renders==1);}
+  assert(mesh&&Engine.Event.dis);v->OnRender();assert(renderer.renders==1);}
  assert(!lease&&!Device.seqFrame.owner&&!Device.seqRender.owner&&!pInput->current);
  // Explicit controlled body only after native resources (no host camera fallback).
  Engine.Event.dis=false;disconnect_requested=false;controlled=true;camera=false;requested=false;
@@ -224,7 +240,7 @@ int main(){
   v->IR_OnDeactivate();TestClock::at+=std::chrono::milliseconds(34);Device.dwFrame++;v->OnFrame();
   assert(!last_input.forward&&!last_input.side); // input loss sends neutral
   const auto prev=sends;host_body.grant_serial++;
-  Device.dwFrame++;v->OnFrame();v->OnRender();assert(Engine.Event.dis&&!allowed&&!mesh&&sends==prev&&renderer.renders==3);
+  Device.dwFrame++;v->OnFrame();v->OnRender();assert(Engine.Event.dis&&!allowed&&mesh&&sends==prev&&renderer.renders==3);
  }
  assert(!lease&&!input.grabbed&&outcome==Outcome::control_closed&&!Device.seqFrame.owner&&!Device.seqRender.owner);
  // Interaction keys in the real Viewer owner: pairing is explicit and
@@ -257,7 +273,7 @@ int main(){
   tap(SDL_SCANCODE_E);assert(action_requests==4);
   // A queued key before a body/grant replacement must never run.
   v->IR_OnKeyboardPress(SDL_SCANCODE_I);host_body.grant_serial++;step();
-  assert(Engine.Event.dis&&!mesh&&action_requests==4);
+  assert(Engine.Event.dis&&mesh&&action_requests==4);
  }
  assert(!lease&&!input.grabbed&&!Device.seqFrame.owner&&!Device.seqRender.owner);
  {

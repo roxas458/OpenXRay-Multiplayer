@@ -10,6 +10,7 @@ root=Path(__file__).resolve().parents[1]
 source=(root/"adapters/openxray16/persistent_guest_owner.inc").read_text()
 fixture=r'''
 #include "prepared_guest_game_binding.hpp"
+#include "oxrmp/native_guest_role.hpp"
 #include "prepared_guest_view_contract.hpp"
 #include "prepared_guest_pose.hpp"
 #include "observer_action_panel.hpp"
@@ -29,9 +30,10 @@ struct CLevel {
     bool OXRMP_PreparedGuestFrontend()const{return frontend;}
 };
 CLevel* native_level{};
-bool requested=true,fail_row=false,fail_game=false,allow_publish=true;
+bool requested=true,managed_mode=false,fail_row=false,fail_game=false,allow_publish=true;
 std::vector<std::string> steps;
 bool native_persistent_requested(){return requested;}
+bool native_managed_requested(){return managed_mode;}
 bool cold(const CLevel& l){return !l.game&&!l.body&&!l.world&&!l.row;}
 void Msg(const char*){}
 const party_profile::World world{{11,12},{15,16}};
@@ -46,6 +48,16 @@ struct Ticket{
     lifetime::Owner socket;
     ng::View host=base_host;ng::GameView view=base_game;
     bool available=false,requested=false;int reads{},withdraw_after=-1;
+    bool role_requested=false,role_available=false,role_ack=false;std::uint64_t role_step=1;bool ahead=false;
+    bool request_native_role(std::uint64_t grant,const native_guest_role::LocalSource& owner){role_requested=owner.alive()&&owner.socket.same(socket.mark())&&grant==host.grant&&available;return role_requested;}
+    std::optional<native_guest_role::Frame> native_role_view(std::uint64_t grant,const native_guest_role::LocalSource& owner){
+        if(!role_requested||!role_available||!owner.alive()||grant!=host.grant)return {};
+        auto s=native_guest_role::scope(host,view);if(!s)return {};if(ahead)++s->actor_sequence;
+        return native_guest_role::Frame{native_guest_role::Op::grant,*s,1,{77,role_step}};
+    }
+    bool acknowledge_native_role(std::uint64_t grant,const native_guest_role::LocalSource& owner){role_ack=role_requested&&role_available&&owner.alive()&&grant==host.grant;return role_ack;}
+    void release_native_role(){role_requested=false;role_ack=false;}
+
     bool native_actor_capable()const{return true;}
     bool request_native_game(std::uint64_t grant){requested=grant==host.grant&&available;return requested;}
     template<class V>bool visit_native_game(std::uint64_t grant,V visitor){
@@ -155,6 +167,16 @@ int main()try{
     {
         Pending p;p.link->available=true;p.link->withdraw_after=3;PersistentFrontend owner(level);
         CHECK(!owner.frame(p,16,PairingPhase::paired,now));owner.clear();verify_closed();
+    }
+    {
+        managed_mode=true;Pending p;p.link->available=true;PersistentFrontend owner(level);
+        CHECK(owner.frame(p,16,PairingPhase::paired,now)&&owner.context(&level));
+        CHECK(owner.managed_frame(p,16)&&p.link->role_requested&&!owner.managed()&&!p.link->role_ack);
+        p.link->role_available=true;p.link->ahead=true; // newly decoded data not installed in local native body yet
+        CHECK(owner.managed_frame(p,16)&&!owner.managed()&&!p.link->role_ack);
+        p.link->ahead=false;CHECK(owner.managed_frame(p,16)&&owner.managed()&&p.link->role_ack);
+        p.link->role_available=false;CHECK(!owner.managed_frame(p,16)&&!owner.managed()&&!owner.context(&level));
+        owner.release_managed(p);CHECK(!p.link->role_ack&&!p.link->role_requested);owner.clear();verify_closed();managed_mode=false;
     }
     std::cout<<"actual PersistentFrontend orchestration: unique owner/clock, repeated+advanced pose, stale/failure paths and scene→view→row→body→actor→Game→world inverse (native owner spies)\n";
     return 0;

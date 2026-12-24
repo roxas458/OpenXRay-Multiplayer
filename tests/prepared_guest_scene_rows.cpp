@@ -8,6 +8,8 @@ int main(){
     CHECK(actual.add({Kind::host,0,9,&a}));
     CHECK(actual.add({Kind::living,17,8,&b}));
     CHECK(actual.add({Kind::companion,17,8,&c})); // separate grant domain, not NPC identity
+    Inventory<const int*> domains;CHECK(domains.add({Kind::living,17,8,&a})&&domains.add({Kind::ground,17,9,&b}));
+    CHECK(!domains.add({Kind::ground,17,9,&c}));
     CHECK(!actual.add({Kind::dying,17,8,&d})); // cannot double-render a life transition
     CHECK(!actual.add({Kind::corpse,18,8,&b})); // one native instance, one owned identity
     CHECK(!actual.add({Kind::host,2,9,&d}));

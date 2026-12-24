@@ -125,7 +125,7 @@ public:
             next.items.push_back(item);
         }
         if(!allow(Step::stage_loadout,next.items.size()))return Issue::interrupted;
-        next.hand=profile->state.hand;next.outfit=profile->state.outfit;next.detector=profile->state.detector;next.health=profile->state.health;
+        next.hand=profile->state.hand;next.outfit=profile->state.outfit;next.detector=profile->state.detector;next.health=profile->state.health;next.money=profile->state.money;
         if(!allow(Step::verify,next.items.size()))return Issue::interrupted;
         if(!personal::valid(next)||!(next==profile->state))return Issue::profile;
         FixtureReceipt proof(t,profile->revision); // all allocations before publishing

@@ -1,0 +1,67 @@
+# Managed native host movement boundary (0.15 experimental)
+
+The managed host participant is the actual local stock `CActor`, separate
+from the story actor. The private NETID row is deliberately invisible to
+ordinary stock object lookup and never enters stock actor update/schedule,
+view, control, or Ready. This movement owner does not create that actor or
+body and does not change those exclusion rules.
+
+* `HostController::open` requires a Registry-issued managed provisioning
+  ticket, independent current owner proof, exact actual protected CActor
+  row and loaded stock actor condition. The native physics proof requires a
+  genuine `CPHActorCharacter` in the ordinary live stock world with exact
+  owner, real ODE body/space, native physical spatial row and consistent
+  activity membership. A dormant resource, PreparedOnly world, frozen or
+  processing world, and actual MT solver registration cannot qualify.
+* `drive` first accepts neutral input only, permitting a real initial solver
+  step without circularly needing a guest gameplay ACK. Nonzero intent
+  requires current actual managed role ACK; original host receipt time and
+  one-shot jump edge are retained, and ACK loss retires stored input. Native
+  callbacks are followed by exact current actor/body re-resolution before
+  further mutations. No local guest pose is accepted.
+* The closed movement plan uses the real local actor configuration and
+  independent actual inventory/backpack and condition. It calls native
+  `SetCamDir`, `SetMaximumVelocity`, `SetAcceleration`, and actual native
+  `Jump`, with accepted horizontal stock actor orientation and first-eye
+  pitch. A crouch change uses stock dynamic collision box only in an
+  independently verified local stance-probe phase with no unreviewed own
+  collision callbacks; the actual accepted box determines movement. No
+  generic stock `g_Physics`, stock keyboard callback, `SetPosition` on the
+  body, or raw native packet is used.
+* `observe` is separate from application: only a strictly later genuine
+  stock solver step may yield actual foot, look, health, velocity and
+  stance. The actor/controller presentation cache is reconciled to that
+  real solved body, not the command. The Registry owner should observe the
+  previous step, update the exact native CSE/role proof from that observation,
+  consume current input, and drive the next owner frame before native solve.
+* `close` neutralizes while actual ownership is still valid. If a scope was
+  revoked first, its actual body and protected actor row must be removed
+  before retirement. The actor lifetime mark is retired only after actual
+  native resource teardown; the independent CSE/client row remains available
+  for the subsequent ordered retirement.
+
+## Exact own-role transport
+
+OV4 op6 uses disposable channel 2, exclusively on the existing paired
+loopback development session with explicit host managed-role enablement.
+The guest must have a current exact OV4 role grant and have sent its own
+ACK. The host checks a bounded history of actually issued grant receipts
+(the existing clock/role/identity and 750 ms ACK limits remain unchanged).
+It accepts only that exact acknowledged role of its own paired socket. The
+closed fields are normalized axes, centidegree look, walk/run, crouch,
+movement precision and held jump. There is no pose, object target, raw
+stock packet, script, fire, zoom, damage, inventory or quest action field.
+
+One latest sample and one jump edge are retained with original host-local
+arrival. Both expire after the existing 220 ms movement hold, duplicate or
+rate-rejected edges cannot become delayed jumps, and replacing movement
+never renews old edge time. Host polling before the first ACK is neutral;
+no input is admitted until a current exact positive receipt. The host
+Endpoint alone can mint the `AcceptedWish` consumed by the native owner.
+Stale lease/role, new world, missing ACK or proof loss cannot replay it.
+
+This is not standalone gameplay readiness. Stock participant damage,
+condition progression, animation, item/combat actions and interactive
+campaign behavior require their own verified owners. A real Windows CoP
+host+guest test is still necessary; source compilation and local ENet
+fixtures do not establish retail playability.

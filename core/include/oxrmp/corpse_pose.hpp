@@ -7,7 +7,8 @@
 
 namespace oxrmp::corpse_pose {
 // Explicit, movement-only render observer with settled corpse projections.
-// Existing NPSA visual and NPSB native handoff never receive this stream.
+// Legacy NPSA and old NPSB do not receive this stream; explicit OV5 native
+// guest observation may opt into the same grant-bound corpse frames.
 constexpr std::uint32_t capability=0x4e505344; // NPSD
 constexpr std::size_t max_rows=4,max_bones=64;
 using Q=std::array<std::int16_t,4>; // x,y,z,w, normalized canonical sign

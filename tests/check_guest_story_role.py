@@ -43,6 +43,12 @@ def main():
         assert 'owner->inventory().GetOwner()!=owner' in native and 'game.local_player!=s.native_owner' in native
         assert 'game.local_svdpnid.value()!=s.native_client' in native and 'companion->owner->owner!=companion' in native
         assert 'sim->objects().object(s.native_actor,true)' in native and 'registered(exact)&&admission_current&&admission_current(exact)&&registered(exact)' in native
+        managed=native[native.index('std::optional<HostActorView> registered_managed'):native.index('bool registered(const Scope&')]
+        assert managed.index('OXRMP_ExactHostParticipant(row)')<managed.index('smart_cast<CActor*>(row)')
+        assert 'client->flags.bConnected||client->net_Ready' in managed and 'actor->getReady()||actor->is_spawned()' in managed
+        assert 'oxrmp_active_guest_motion_body' in managed and 'proof.admitted(s)' in managed and 'proof.controller(s)' in managed
+        assert 'if(s.role==Role::managed_host_participant)return {}; // cannot use the ordinary verifier as a managed claim' in native
+        assert 'OXRMP_IsHostParticipantID(s.native_actor)||Level().Objects.net_Find(s.native_actor)' in native
         adopt=(ROOT/'adapters/openxray16/guest_story_adopt.hpp').read_text();assert adopt.index('Guard::denied(actual)')<adopt.index('return Base::to_cpp')
         # No production call from optional patch or adapters outside the implementation.
         for f in (ROOT/'adapters/openxray16').glob('*'):

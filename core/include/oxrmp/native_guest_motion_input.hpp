@@ -1,0 +1,89 @@
+#pragma once
+#include "oxrmp/native_guest_role.hpp"
+#include <chrono>
+
+namespace oxrmp::native_guest_motion {
+// Movement intent only. No raw stock key/action, packet, position/velocity,
+// object target, health, item, script, fire or weapon-state operation exists.
+enum class Pace : std::uint8_t { walk, run };
+struct Wish {
+    companion_input::Move axes{};
+    Pace pace=Pace::walk;
+    bool crouch{},aim{},jump{}; // aim is motion precision, not weapon zoom/fire
+};
+inline bool operator==(const Wish& a,const Wish& b){return a.axes==b.axes&&a.pace==b.pace&&a.crouch==b.crouch&&a.aim==b.aim&&a.jump==b.jump;}
+inline bool valid(const Wish& w){return companion_input::valid(w.axes)&&(w.pace==Pace::walk||w.pace==Pace::run);}
+using Scope=native_guest_role::Scope;
+using Solved=native_guest_role::Solved;
+struct Frame {Scope scope;std::uint32_t ack_sequence{};Solved solved;std::uint32_t ordinal{};Wish wish;};
+inline bool valid(const Frame& f){return native_guest_role::valid(f.scope)&&f.ack_sequence&&native_guest_role::valid(f.solved)&&f.ordinal&&valid(f.wish);}
+inline bool exact_scope(const Scope& a,const Scope& b){return native_guest_role::same_owner(a,b)&&a.actor_sequence==b.actor_sequence&&a.game_sequence==b.game_sequence;}
+inline bool exact_ack(const Frame& f,const native_guest_role::Frame& ack){return valid(f)&&native_guest_role::valid(ack)&&
+    (ack.op==native_guest_role::Op::grant||ack.op==native_guest_role::Op::acknowledge)&&f.ack_sequence==ack.sequence&&f.solved==ack.solved&&exact_scope(f.scope,ack.scope);}
+namespace wire {
+namespace nr=native_guest_role;namespace c=bootstrap::wire::codec;
+constexpr std::uint8_t op=6;
+constexpr std::size_t size=nr::wire::size+13;
+inline bool prefix(const std::uint8_t* d,std::size_t n){return nr::wire::prefix(d,n)&&n>=4&&d[3]==op;}
+inline Bytes encode(const Frame& f){
+    if(!valid(f))return {};
+    auto b=nr::wire::encode({nr::Op::acknowledge,f.scope,f.ack_sequence,f.solved});if(b.size()!=nr::wire::size)return {};
+    b[3]=op;c::put(b,f.ordinal,4);c::put(b,int(f.wish.axes.forward)+100,2);c::put(b,int(f.wish.axes.side)+100,2);
+    c::put(b,int(f.wish.axes.yaw)+18000,2);c::put(b,int(f.wish.axes.pitch)+8900,2);
+    b.push_back(std::uint8_t(f.wish.pace==Pace::run)|(f.wish.crouch?2:0)|(f.wish.aim?4:0)|(f.wish.jump?8:0));return b;
+}
+inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
+    if(!prefix(d,n)||n!=size)return {};
+    std::array<std::uint8_t,nr::wire::size> base{};std::copy_n(d,base.size(),base.begin());base[3]=std::uint8_t(nr::Op::acknowledge);
+    const auto ack=nr::wire::decode(base.data(),base.size());if(!ack)return {};
+    c::Reader r{d+base.size(),n-base.size()};const auto ordinal=r.get(4),forward=r.get(2),side=r.get(2),yaw=r.get(2),pitch=r.get(2),flags=r.get(1);
+    if(r.n||forward>200||side>200||yaw>36000||pitch>17800||flags>15)return {};
+    const Frame f{ack->scope,ack->sequence,ack->solved,std::uint32_t(ordinal),{{std::int16_t(int(forward)-100),std::int16_t(int(side)-100),
+        std::int16_t(int(yaw)-18000),std::int16_t(int(pitch)-8900)},flags&1?Pace::run:Pace::walk,bool(flags&2),bool(flags&4),bool(flags&8)}};
+    return valid(f)?std::optional<Frame>(f):std::nullopt;
+}
+}
+using Clock=std::chrono::steady_clock;
+inline std::uint64_t millis(Clock::time_point t=Clock::now()){return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(t.time_since_epoch()).count());}
+struct Sample {Frame frame;std::uint64_t received_at{};std::optional<std::uint64_t> jump_at;};
+// One received sample and one edge per exact role, no deferred action queue.
+// Time is host-local original receipt time, never sender clock/pose. A later
+// movement sample cannot renew a stale jump or recreate a rate-rejected edge.
+class Buffer final {
+    std::optional<Scope> scope_;std::uint64_t role_{};
+    std::uint32_t seen_{};std::uint64_t seen_at_{},accepted_at_{};
+    std::optional<Sample> sample_;std::optional<std::uint64_t> jump_at_;
+    bool held_{},accepted_{},retired_{};
+public:
+    bool push(const Frame& f,std::uint64_t now){
+        if(retired_||!valid(f)||(scope_&&(!native_guest_role::same_owner(*scope_,f.scope)||role_!=f.solved.role))||
+           f.ordinal<=seen_||(seen_&&now<seen_at_))return false;
+        if(!scope_){scope_=f.scope;role_=f.solved.role;}
+        seen_=f.ordinal;seen_at_=now;const bool edge=f.wish.jump&&!held_;held_=f.wish.jump;
+        if(accepted_&&now-accepted_at_<20)return false;
+        if(jump_at_&&(now<*jump_at_||now-*jump_at_>=companion_input::hold_ms))jump_at_.reset();
+        if(edge)jump_at_=now;
+        sample_=Sample{f,now,{}};accepted_at_=now;accepted_=true;return true;
+    }
+    std::optional<Sample> take(std::uint64_t now){
+        if(retired_||!sample_)return {};
+        auto out=*sample_;sample_.reset();
+        if(now<out.received_at||now-out.received_at>=companion_input::hold_ms){jump_at_.reset();return {};}
+        if(jump_at_&&now>=*jump_at_&&now-*jump_at_<companion_input::hold_ms)out.jump_at=jump_at_;
+        jump_at_.reset();return out;
+    }
+    void retire(){retired_=true;sample_.reset();jump_at_.reset();}
+};
+// Only the actual host Endpoint can mint this after exact current local
+// paired lease + acknowledged host role + arrival validation. No peer can
+// submit a prepared actor pose or a fake native solver acknowledgement.
+class AcceptedWish final {
+    friend class ::oxrmp::Endpoint;
+    observer_control::Lease lease_;Sample sample_;
+    AcceptedWish(const observer_control::Lease& lease,const Sample& sample):lease_(lease),sample_(sample){}
+public:
+    const observer_control::Lease& lease()const noexcept{return lease_;}
+    const Sample& sample()const noexcept{return sample_;}
+    bool live(std::uint64_t now)const noexcept{return lease_.alive()&&now>=sample_.received_at&&now-sample_.received_at<companion_input::hold_ms;}
+};
+}

@@ -1,4 +1,13 @@
 if(OXRMP_TESTS)
+  add_executable(oxrmp_native_ruck_transfer tests/native_ruck_transfer.cpp)
+  target_include_directories(oxrmp_native_ruck_transfer PRIVATE adapters/openxray16)
+  target_link_libraries(oxrmp_native_ruck_transfer PRIVATE oxrmp_core Threads::Threads)
+  add_test(NAME native_ruck_transfer COMMAND oxrmp_native_ruck_transfer)
+
+  add_executable(oxrmp_personal_currency_ledger tests/personal_currency_ledger.cpp)
+  target_include_directories(oxrmp_personal_currency_ledger PRIVATE adapters/openxray16)
+  target_link_libraries(oxrmp_personal_currency_ledger PRIVATE oxrmp_core Threads::Threads)
+  add_test(NAME personal_currency_ledger COMMAND oxrmp_personal_currency_ledger)
   add_executable(oxrmp_live_inventory_capture tests/live_inventory_capture.cpp)
   target_include_directories(oxrmp_live_inventory_capture PRIVATE adapters/openxray16)
   target_link_libraries(oxrmp_live_inventory_capture PRIVATE oxrmp_core Threads::Threads)
@@ -37,10 +46,21 @@ if(OXRMP_TESTS AND Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_
     --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
   add_test(NAME prepared_empty_inventory_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_prepared_empty_inventory.py"
     --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
+  add_test(NAME native_ruck_transfer_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_ruck_transfer.py"
+    --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
 endif()
 if(TARGET xrGame AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND BUILD_SHARED_LIBS)
   if(NOT TARGET Threads::Threads)
     find_package(Threads REQUIRED)
+  endif()
+  if(OXRMP_PREPARED_GUEST_ACTOR)
+    add_executable(oxrmp_native_stock_ruck_fields EXCLUDE_FROM_ALL tests/native_stock_ruck_fields.cpp)
+    target_include_directories(oxrmp_native_stock_ruck_fields PRIVATE adapters/openxray16
+      "$<TARGET_PROPERTY:xrGame,INCLUDE_DIRECTORIES>" "${XRAY_SOURCE_DIR}/Externals")
+    target_compile_definitions(oxrmp_native_stock_ruck_fields PRIVATE XRGAME_EXPORTS DECLARE_SPECIALIZATION PURE_DYNAMIC_CAST)
+    target_link_libraries(oxrmp_native_stock_ruck_fields PRIVATE xrGame oxrmp_core Threads::Threads "$<TARGET_PROPERTY:xrGame,LINK_LIBRARIES>")
+    add_custom_target(oxrmp_check_stock_ruck_fields COMMAND $<TARGET_FILE:oxrmp_native_stock_ruck_fields>
+      DEPENDS oxrmp_native_stock_ruck_fields VERBATIM)
   endif()
   add_executable(oxrmp_native_resident_inventory EXCLUDE_FROM_ALL tests/native_resident_inventory.cpp)
   target_include_directories(oxrmp_native_resident_inventory PRIVATE adapters/openxray16

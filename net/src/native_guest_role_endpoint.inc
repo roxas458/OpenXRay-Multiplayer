@@ -1,0 +1,122 @@
+bool Endpoint::enable_native_guest_role_host(){
+    if(!p_->native_guest_actor_host_enabled||!p_->server||!p_->dropin||!p_->local_control_address||!p_->observer_expected_current(Clock::now()))return false;
+    p_->native_guest_role_host_enabled=true;return true;
+}
+void Endpoint::disable_native_guest_role_host(){
+    p_->native_guest_role_host_enabled=false;
+    for(auto& x:p_->probes)if(x.second.control&&x.second.control->native_guest.role.request){
+        auto& r=x.second.control->native_guest.role;r.retired=true;r.motion.retire();
+    }
+}
+std::optional<native_guest_role::Scope> Endpoint::native_guest_role_request(const observer_control::Lease& lease)const{
+    if(!lease.alive())return {};
+    for(const auto& x:p_->probes)if(x.second.control&&x.second.control->lease.same_lifetime(lease)){
+        const auto now=Clock::now();const auto current=p_->host_role_scope(x.first,x.second,now);const auto& r=x.second.control->native_guest.role;
+        return current&&r.request&&!r.retired&&native_guest_role::follows(*r.request,*current)&&(!r.source||p_->host_role_live(x.first,x.second,now))?r.request:std::nullopt;
+    }return {};
+}
+bool Endpoint::publish_native_guest_role(const native_guest_role::HostEvidence& proof){
+    namespace nr=native_guest_role;
+    auto eligible=[&](ENetPeer* peer,Impl::Probe& p,Clock::time_point now){
+        if(!p.control||!p.control->lease.same_lifetime(proof.lease_))return false;
+        auto& a=p.control->native_guest;auto& r=a.role;
+        const auto current=p_->host_role_scope(peer,p,now);const auto binding=observer_action_binding(p.control->lease);
+        if(!current||!binding||!observer_action::same(*binding,proof.member_)||!r.request||r.retired||!a.source||!proof.source_.native(*a.source)||
+           !nr::same_owner(*r.request,proof.owner_)||!nr::follows(proof.owner_,*current))return false;
+        if(r.source&&(!r.source->same(proof.source_)||!p_->host_role_live(peer,p,now))){r.retired=true;return false;}
+        return true;
+    };
+    bool found=false;for(auto& x:p_->probes)if(eligible(x.first,x.second,Clock::now())){found=true;break;}if(!found)return false;
+    // Real native owner-thread proof. May retire/reenter the endpoint; no
+    // probe iterator or native callback kept across it. Revalidate afterward.
+    const auto sample=proof.read();const auto now=Clock::now();
+    for(auto& x:p_->probes)if(eligible(x.first,x.second,now)){
+        auto& r=x.second.control->native_guest.role;const auto current=p_->host_role_scope(x.first,x.second,now);
+        if(!sample||!current||!proof.source_.alive()||!proof.lease_.alive()||(r.solved&&(sample->role!=r.solved->role||sample->step<r.solved->step))){
+            if(r.source)r.retired=true;
+            return false;
+        }
+        if(!r.source)r.source=proof.source_;
+        if(!r.solved||sample->step>r.solved->step)r.step_at=now;
+        r.solved=*sample;r.verified_at=now;
+        if(r.sent&&now-r.sent_at<Impl::native_guest_refresh)return true;
+        if(r.sent&&r.sent->sequence==UINT32_MAX){r.retired=true;return false;}
+        if(x.first->reliableDataInTransit>=12288||enet_list_size(&x.first->outgoingCommands)>=24)return false;
+        const nr::Frame frame{nr::Op::grant,*current,r.sent?r.sent->sequence+1:1,*sample};
+        if(!send_bytes(x.first,nr::wire::encode(frame)))return false;
+        if(!r.sent)r.first_sent=now;
+        r.sent=frame;r.sent_at=now;
+        r.issued[frame.sequence%r.issued.size()]=Impl::NativeGuestStage::RoleStage::SentGrant{frame,now};
+        return true;
+    }return false;
+}
+std::optional<native_guest_role::Frame> Endpoint::native_guest_role_current(const observer_control::Lease& lease)const{
+    if(!lease.alive())return {};
+    for(const auto& x:p_->probes)if(x.second.control&&x.second.control->lease.same_lifetime(lease)){
+        const auto& r=x.second.control->native_guest.role;return p_->host_role_live(x.first,x.second,Clock::now())&&r.ack_sequence?r.sent:std::nullopt;
+    }return {};
+}
+bool Endpoint::request_native_guest_role(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& source){
+    namespace nr=native_guest_role;
+    const auto actor=native_guest_actor_view(verified,local,grant);const auto game=native_guest_game_view(verified,local,grant);
+    if(!actor||!game||!source.alive()||!source.socket.same(dropin_link_lifetime())||!p_->remote||p_->native_guest_role_mirror.retired())return false;
+    const auto scope=nr::scope(*actor,*game);if(!scope)return false;
+    if(p_->native_guest_role_requested)return p_->native_guest_role_local&&p_->native_guest_role_local->same(source)&&nr::follows(*p_->native_guest_role_requested,*scope);
+    if(enet_list_size(&p_->remote->outgoingCommands)>=24||!send_bytes(p_->remote,nr::wire::encode({nr::Op::request,*scope,0,{}})))return false;
+    p_->native_guest_role_requested=scope;p_->native_guest_role_local=source;return true;
+}
+std::optional<native_guest_role::Frame> Endpoint::native_guest_role_view(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& source)const{
+    namespace nr=native_guest_role;
+    const auto actor=native_guest_actor_view(verified,local,grant);const auto game=native_guest_game_view(verified,local,grant);
+    if(!actor||!game||!p_->native_guest_role_local||!p_->native_guest_role_local->same(source)||!source.socket.same(dropin_link_lifetime()))return {};
+    const auto f=p_->native_guest_role_mirror.view();
+    return f&&p_->native_guest_role_requested&&nr::follows(*p_->native_guest_role_requested,f->scope)&&nr::matches(*actor,*game,f->scope)&&
+        Clock::now()-p_->native_guest_role_received<Impl::native_guest_view_ttl?f:std::nullopt;
+}
+bool Endpoint::acknowledge_native_guest_role(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& source){
+    namespace nr=native_guest_role;
+    auto f=native_guest_role_view(verified,local,grant,source);if(!f||!p_->remote)return false;
+    if(f->sequence==p_->native_guest_role_ack)return true; // no stale duplicate extends host TTL
+    if(enet_list_size(&p_->remote->outgoingCommands)>=24)return false;
+    f->op=nr::Op::acknowledge;if(!send_bytes(p_->remote,nr::wire::encode(*f)))return false;
+    p_->native_guest_role_ack=f->sequence;return true;
+}
+void Endpoint::release_native_guest_role(){
+    namespace nr=native_guest_role;
+    if(p_->remote&&p_->native_guest_role_requested&&enet_list_size(&p_->remote->outgoingCommands)<24)
+        send_bytes(p_->remote,nr::wire::encode({nr::Op::release,*p_->native_guest_role_requested,0,{}}));
+    if(p_->native_guest_role_requested)p_->native_guest_role_mirror.expire();
+    p_->native_guest_role_local.reset();
+}
+
+bool Endpoint::submit_native_guest_motion(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,
+    const native_guest_role::LocalSource& source,const native_guest_motion::Wish& wish){
+    namespace nm=native_guest_motion;
+    const auto now=Clock::now();const auto f=native_guest_role_view(verified,local,grant,source);
+    if(!f||!p_->remote||!p_->native_guest_role_ack||p_->native_guest_role_ack!=f->sequence||!nm::valid(wish)||
+       p_->native_guest_motion_seq==UINT32_MAX||(p_->native_guest_motion_seq&&(now<p_->native_guest_motion_sent||now-p_->native_guest_motion_sent<std::chrono::milliseconds(20)))||
+       enet_list_size(&p_->remote->outgoingCommands)>=24)return false;
+    const nm::Frame input{f->scope,f->sequence,f->solved,p_->native_guest_motion_seq+1,wish};
+    if(!send_bytes(p_->remote,nm::wire::encode(input),2))return false;
+    ++p_->native_guest_motion_seq;p_->native_guest_motion_sent=now;return true;
+}
+std::optional<native_guest_motion::AcceptedWish> Endpoint::take_native_guest_motion(const observer_control::Lease& lease){
+    namespace nm=native_guest_motion;
+    if(!lease.alive())return {};
+    for(auto& x:p_->probes)if(x.second.control&&x.second.control->lease.same_lifetime(lease)){
+        const auto now=Clock::now();auto& r=x.second.control->native_guest.role;
+        const auto current=p_->host_role_scope(x.first,x.second,now);
+        // The native controller polls even before the initial role ACK;
+        // absence then is neutral, not a permanent retirement of this grant.
+        if(r.retired){r.motion.retire();return {};}
+        if(!r.acknowledged)return {};
+        if(!current||!p_->host_role_live(x.first,x.second,now)){r.motion.retire();return {};}
+        auto sample=r.motion.take(nm::millis(now));
+        // Already screened against its actual acknowledged grant at receipt;
+        // a newer ACK of this same role does not retroactively lose a fresh
+        // one-shot jump, nor can it renew the original sample arrival time.
+        if(!sample||!r.solved||sample->frame.solved.role!=r.solved->role||!native_guest_role::follows(sample->frame.scope,*current))return {};
+        return nm::AcceptedWish(lease,*sample);
+    }
+    return {};
+}

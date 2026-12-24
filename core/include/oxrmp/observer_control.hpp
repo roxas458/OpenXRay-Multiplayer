@@ -24,6 +24,7 @@ class Lease final {
         :link_(link),body_(std::move(body)),native_session_(native_session){}
 public:
     std::uint64_t peer()const noexcept{return link_.offer.token.peer;} // pending ID only, never OX player
+    lifetime::Mark body_lifetime()const noexcept{return body_;} // weak actual local lease witness, not a wire identifier
     std::uint64_t session()const noexcept{return native_session_;}
     std::uint32_t world()const noexcept{return link_.world;}
     const bootstrap::Offer& offer()const noexcept{return link_.offer;}

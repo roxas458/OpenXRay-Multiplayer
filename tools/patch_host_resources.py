@@ -1,0 +1,122 @@
+"""Explicit host-only native resources; no body/solver/AI publication."""
+from patch_prepared_guest_actor import replace
+
+def edits(root,prior):
+    out={};game=root/'src/xrGame';physics=root/'src/xrPhysics';engine=root/'src/xrEngine'
+    def source(path):return prior[path] if path in prior else path.read_bytes()
+    path=game/'CharacterPhysicsSupport.h';data=replace(source(path),'namespace oxrmp::guest_actor { class Prepared; }',
+        'namespace oxrmp::guest_actor { class Prepared; }\nnamespace oxrmp::native_guest { class HostParticipant; }','native private host controller friend')
+    data=replace(data,'    friend class oxrmp::guest_actor::Prepared;\n    enum class PreparedRole : u8 { ordinary, single_resource };',
+        '    friend class oxrmp::guest_actor::Prepared;\n    friend class oxrmp::native_guest::HostParticipant;\n    enum class PreparedRole : u8 { ordinary, single_resource, host_resource };','separate actual host resource role')
+    out[path]=replace(data,'    static CCharacterPhysicsSupport* prepare_detached_single(CEntityAlive* actor);',
+        '    static CCharacterPhysicsSupport* prepare_detached_single(CEntityAlive* actor);\n    static CCharacterPhysicsSupport* prepare_host_single(CEntityAlive* actor);','private active-world resource allocation')
+    path=game/'CharacterPhysicsSupport.cpp';data=replace(source(path),'CCharacterPhysicsSupport::CCharacterPhysicsSupport(EType atype, CEntityAlive* aentity, PreparedRole role)',
+        '''CCharacterPhysicsSupport* CCharacterPhysicsSupport::prepare_host_single(CEntityAlive* actor)
+{
+    if (!actor || !physics_world() || physics_world()->Processing()) return nullptr;
+    return xr_new<CCharacterPhysicsSupport>(etActor, actor, PreparedRole::host_resource);
+}
+
+CCharacterPhysicsSupport::CCharacterPhysicsSupport(EType atype, CEntityAlive* aentity, PreparedRole role)''','actual host native controller constructor')
+    out[path]=replace(data,'    if (role == PreparedRole::single_resource)\n    {', '''    if (role == PreparedRole::host_resource)
+    {
+        R_ASSERT(atype==etActor && physics_world() && !physics_world()->Processing());
+        m_PhysicMovementControl->AllocatePreparedHostActorCharacter();
+        m_PhysicMovementControl->SetRestrictionType(rtActor);
+        m_PhysicMovementControl->SetPhysicsRefObject(aentity);
+        return;
+    }
+    if (role == PreparedRole::single_resource)
+    {''','no legacy origin SetPosition or body creation')
+    path=game/'PHMovementControl.h';data=replace(source(path),'    friend class oxrmp::guest_actor::Prepared;',
+        '''    friend class oxrmp::guest_actor::Prepared;
+    friend class oxrmp::native_guest::HostParticipant;
+    bool host_resource_dormant(const CPhysicsShellHolder* owner,const Fvector& foot) const noexcept;
+    bool refresh_host_resource_position(const CPhysicsShellHolder* owner,const Fvector& foot) noexcept;''','private exact host dormant controller evidence')
+    data=replace(data,'namespace oxrmp::guest_actor { class Prepared; namespace body_config { struct Config; } }',
+        'namespace oxrmp::guest_actor { class Prepared; namespace body_config { struct Config; } }\nnamespace oxrmp::native_guest { class HostParticipant; }','host owner declaration')
+    out[path]=replace(data,'    void AllocatePreparedSingleActorCharacter();','    void AllocatePreparedSingleActorCharacter();\n    void AllocatePreparedHostActorCharacter();','explicit native host allocator')
+    path=game/'PHMovementControl.cpp';out[path]=replace(source(path),'bool CPHMovementControl::prepared_dormant_single(const CPhysicsShellHolder* owner) const noexcept', '''void CPHMovementControl::AllocatePreparedHostActorCharacter()
+{
+    R_ASSERT(!m_character && physics_world() && !physics_world()->Processing());
+    m_character=create_actor_character(true);
+    eCharacterType=actor;
+    m_character->SetMas(fMass); // no native ODE body, no origin SetPosition
+}
+
+bool CPHMovementControl::host_resource_dormant(const CPhysicsShellHolder* owner,const Fvector& foot) const noexcept
+{
+    if (!owner || pObject!=static_cast<const IGameObject*>(owner) || eCharacterType!=actor || !m_character || !physics_world() ||
+        m_capture || m_character->PhysicsRefObject()!=owner || m_character->RestrictionType()!=rtActor ||
+        m_character->b_exist || m_character->get_body() || m_character->dSpace() || m_character->is_active() ||
+        m_character->GetSpatialData().node_ptr || !g_pGamePersistent ||
+        m_character->GetSpatialData().space!=&g_pGamePersistent->SpatialSpacePhysic) return false;
+    const auto* actor_resource=m_character->CastActorCharacter();
+    return actor_resource && actor_resource->prepared_single_mode() &&
+        _valid(foot) && _valid(vPosition) && vPosition.distance_to_sqr(foot)<=.0005f*.0005f;
+}
+
+bool CPHMovementControl::refresh_host_resource_position(const CPhysicsShellHolder* owner,const Fvector& foot) noexcept
+{
+    if (!host_resource_dormant(owner,vPosition) || !_valid(foot)) return false;
+    vPosition.set(foot);vVelocity.set(0,0,0);fActualVelocity=0.f;
+    trying_times[0]=trying_times[1]=trying_times[2]=trying_times[3]=u32(-1);
+    for(auto& pose:trying_poses)pose.set(vPosition);
+    return host_resource_dormant(owner,foot);
+}
+
+bool CPHMovementControl::prepared_dormant_single(const CPhysicsShellHolder* owner) const noexcept''','real host controller cache, no empty native body position read')
+    path=physics/'IPHWorld.h';out[path]=replace(source(path),'XRPHYSICS_API void destroy_physics_world();',
+        'XRPHYSICS_API void destroy_physics_world();\nXRPHYSICS_API bool OXRMP_host_resource_world_exact(const IPHWorld*,const CObjectSpace*,const CObjectList*) noexcept;','actual non-prepared current host world proof')
+    path=physics/'PHWorld.h';out[path]=replace(source(path),'    bool PreparedOnly() const noexcept { return oxrmp_prepared_only; }',
+        '    bool PreparedOnly() const noexcept { return oxrmp_prepared_only; }\n    bool OXRMP_HostResourcesExact(const CObjectSpace* os,const CObjectList* lo) const noexcept\n    { return !PreparedOnly() && b_exist && oxrmp_frame_registered && !b_processing && !b_world_freezed && os && lo && m_object_space==os && m_level_objects==lo; }','exact existing ordinary solver identity')
+    path=physics/'PHWorld.cpp';out[path]=source(path)+b'\nbool OXRMP_host_resource_world_exact(const IPHWorld* world,const CObjectSpace* os,const CObjectList* lo) noexcept\n{ return ph_world && world==ph_world && ph_world->OXRMP_HostResourcesExact(os,lo); }\n'
+    path=game/'GameObject.h';data=replace(source(path),'namespace oxrmp::guest_actor { class PreparedView; }','namespace oxrmp::guest_actor { class PreparedView; }\nnamespace oxrmp::native_guest { class HostParticipant; }','native model+AI resource owner')
+    out[path]=replace(data,'    friend class oxrmp::guest_actor::PreparedView;', '    friend class oxrmp::guest_actor::PreparedView;\n    friend class oxrmp::native_guest::HostParticipant;','private exact model and AI location')
+    path=engine/'xr_collide_form.h';data=replace(source(path),'class ENGINE_API CCF_Skeleton : public ICollisionForm',
+        'namespace oxrmp::native_guest { class HostParticipant; }\nclass ENGINE_API CCF_Skeleton : public ICollisionForm','native private CForm owner declaration')
+    data=replace(data,'    void BuildState();\n    void BuildTopLevel();',
+        '    void BuildState();\n    void BuildTopLevel();\n    friend class oxrmp::native_guest::HostParticipant;\n    bool OXRMP_PrepareHostOwned(IGameObject* expected);','private explicit native CForm preflight')
+    out[path]=replace(data,'    u32 dwFrame; // The model itself\n    u32 dwFrameTL; // Top level','    u32 dwFrame{u32(-1)}; // The model itself\n    u32 dwFrameTL{u32(-1)}; // Top level','initialize native CForm frame sentinels in matched build')
+    path=engine/'xr_collide_form.cpp';data=source(path)
+    data=replace(data,'#include "xrCore/Animation/Bone.hpp"','#include "xrCore/Animation/Bone.hpp"\n#include "ICollidable.h"\n#include <cmath>','actual local CForm ownership and finite bounds')
+    out[path]=replace(data,'bool CCF_Skeleton::_RayQuery(const collide::ray_defs& Q, collide::rq_results& R)', '''bool CCF_Skeleton::OXRMP_PrepareHostOwned(IGameObject* expected)
+{
+    if (!expected || expected!=owner || owner->getReady() || owner->getDestroy() || owner->getEnabled() ||
+        owner->getVisible() || owner->processing_enabled() || owner->H_Parent()) return false;
+    auto* collidable=dynamic_cast<ICollidable*>(owner);
+    auto* visual=owner->Visual();auto* k=visual?PKinematics(visual):nullptr;
+    if (!collidable || collidable->GetCForm()!=this || !k || !k->LL_BoneCount() || k->LL_BoneCount()>64) return false;
+    const auto& vis=visual->getVisData();
+    if (!_valid(vis.box.vMin)||!_valid(vis.box.vMax)||!_valid(vis.sphere)||vis.sphere.R<=0.f ||
+        vis.box.vMin.x>=vis.box.vMax.x||vis.box.vMin.y>=vis.box.vMax.y||vis.box.vMin.z>=vis.box.vMax.z) return false;
+    auto det=[](const Fmatrix& m){return m.i.dotproduct(Fvector().crossproduct(m.j,m.k));};
+    auto matrix_ok=[&](const Fmatrix& m){return _valid(m)&&std::isfinite(det(m))&&det(m)>EPS;};
+    if (!matrix_ok(owner->XFORM())) return false;
+    unsigned shapes=0;
+    for(u16 i=0;i<k->LL_BoneCount();++i){
+        if(!k->LL_GetBoneVisible(i))continue;
+        const auto& shape=k->LL_GetData(i).shape;
+        if(shape.type==SBoneShape::stNone||shape.flags.is(SBoneShape::sfNoPickable))continue;
+        if(!matrix_ok(k->LL_GetTransform(i)))return false;
+        if(shape.type==SBoneShape::stBox){ Fmatrix m;shape.box.xform_get(m);const auto& h=shape.box.m_halfsize;
+            if(!matrix_ok(m)||!_valid(h)||h.x<=0.f||h.y<=0.f||h.z<=0.f)return false; }
+        else if(shape.type==SBoneShape::stSphere){if(!_valid(shape.sphere)||shape.sphere.R<=0.f)return false;}
+        else if(shape.type==SBoneShape::stCylinder){const auto& c=shape.cylinder;
+            if(!_valid(c.m_center)||!_valid(c.m_direction)||c.m_direction.square_magnitude()<EPS||
+                !std::isfinite(c.m_height)||!std::isfinite(c.m_radius)||c.m_height<=0.f||c.m_radius<=0.f)return false;}
+        else return false;
+        ++shapes;
+    }
+    if(!shapes)return false;
+    // Real stock skeleton shapes built synchronously without a ray query or
+    // spatial publication. Exact finite inputs have been checked above.
+    vis_mask=0;elements.clear(); // rebuild exact current shape set, not prior mask cache
+    BuildTopLevel();BuildState();
+    if(elements.size()!=shapes||!_valid(bv_sphere)||bv_sphere.R<=0.f)return false;
+    for(const auto& e:elements)if(!e.valid()||e.elem_id>=k->LL_BoneCount())return false;
+    return true;
+}
+
+bool CCF_Skeleton::_RayQuery(const collide::ray_defs& Q, collide::rq_results& R)''','actual native CForm initialized without stock callbacks or spatial publication')
+    return out

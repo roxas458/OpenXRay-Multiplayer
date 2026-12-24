@@ -78,3 +78,14 @@ if(OXRMP_PREPARED_GUEST_GAME_CONTEXT AND TARGET xrGame AND CMAKE_SYSTEM_NAME STR
   add_custom_target(oxrmp_check_typed_stock_metadata COMMAND $<TARGET_FILE:oxrmp_native_typed_stock_metadata>
     DEPENDS oxrmp_native_typed_stock_metadata VERBATIM)
 endif()
+
+# Actual linked pinned LuaJIT closure inspection. No retail assets or game VM
+# callback execution; no heavy xrGame compile is required for this fixture.
+if(TARGET xrLuaJIT)
+  add_executable(oxrmp_native_stock_script_shape EXCLUDE_FROM_ALL tests/native_stock_script_shape.cpp)
+  target_include_directories(oxrmp_native_stock_script_shape PRIVATE adapters/openxray16)
+  target_link_libraries(oxrmp_native_stock_script_shape PRIVATE xrLuaJIT)
+  add_custom_target(oxrmp_check_stock_script_shape
+    COMMAND $<TARGET_FILE:oxrmp_native_stock_script_shape>
+    DEPENDS oxrmp_native_stock_script_shape VERBATIM)
+endif()

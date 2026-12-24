@@ -8,10 +8,10 @@
 #include <vector>
 
 namespace oxrmp::guest_actor::scene_rows {
-constexpr std::size_t max_rows=64; // 32 nearby NPCs + host/companions/death/corpse rows
+constexpr std::size_t max_rows=80; // NPCs + host/companions/death/corpse + bounded host ground drops
 // NPC alive/dying/corpse share one host-incarnation domain. Host and private
 // companion rendering are separately typed even if numeric IDs happen to match.
-enum class Kind{host,living,companion,dying,corpse};
+enum class Kind{host,living,companion,dying,corpse,ground};
 inline bool npc(Kind k)noexcept{return k==Kind::living||k==Kind::dying||k==Kind::corpse;}
 template<class Ptr>struct Row{Kind kind;std::uint64_t id,model;Ptr native;};
 template<class Ptr>bool normalize(std::vector<Ptr>& rows){
@@ -40,7 +40,7 @@ template<class Ptr>class Inventory final{
 public:
     bool add(Row<Ptr> row){
         if(rows_.size()>=max_rows||!row.native||!row.model||
-           (row.kind!=Kind::host&&row.kind!=Kind::companion&&!npc(row.kind))||((row.kind==Kind::host)!=(row.id==0)))return false;
+           (row.kind!=Kind::host&&row.kind!=Kind::companion&&row.kind!=Kind::ground&&!npc(row.kind))||((row.kind==Kind::host)!=(row.id==0)))return false;
         for(const auto& r:rows_)if(r.native==row.native||
             (r.id==row.id&&(r.kind==row.kind||(npc(r.kind)&&npc(row.kind)))))return false;
         rows_.push_back(row);return true;

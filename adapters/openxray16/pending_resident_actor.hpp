@@ -11,6 +11,7 @@
 #endif
 #include <thread>
 
+namespace oxrmp::native_guest_host_runtime {class Runtime;}
 namespace oxrmp::resident {
 inline bool observer_walk_enabled()noexcept{
     static const bool flag=[](){const auto* e=std::getenv("OXRMP_HOST_OBSERVER_WALK");return e&&std::strcmp(e,"1")==0;}();
@@ -20,6 +21,7 @@ inline bool observer_walk_enabled()noexcept{
 // native network client and has no ordinary player ID, scene, A-Life entry,
 // inventory, quest side effects, movement physics character or Ready path.
 class PendingResidents final{
+    friend class ::oxrmp::native_guest_host_runtime::Runtime;
     using Clock=std::chrono::steady_clock;
     observer_control::Book<Body> book_;PendingRender render_;
     Clock::time_point last_step_{};
@@ -30,6 +32,34 @@ class PendingResidents final{
     bool frame_live_{};
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
     native_guest_seed::Seeds preparation_;
+    native_guest_seed::Handoff managed_;
+    static Fvector foot(const native_guest_seed::Seed& s){return Fvector().set(s.body.position[0]*.01f,s.body.position[1]*.01f,s.body.position[2]*.01f);}
+    std::optional<observer_control::Presentation> managed_presentation(const observer_control::Lease& lease)const{
+        const auto v=managed_.solved(active_scope_,lease,preparation_time(Clock::now()));
+        return v?std::optional<observer_control::Presentation>({lease,v->solved.seed.body,v->solved.moving,v->solved.direction}):std::nullopt;
+    }
+    bool begin_managed(const observer_control::Lease& lease,const lifetime::Mark& role){
+        if(!current(lease))return false;
+        const auto now=preparation_time(Clock::now());const auto sample=preparation_.current_sample(active_scope_,lease,now);
+        return sample&&managed_.begin(active_scope_,lease,role,*sample,now);
+    }
+    bool managed_feedback(const observer_control::Lease& lease,const lifetime::Mark& role,const native_guest_seed::Solved& actual){
+        if(!current(lease)||!managed_.live(active_scope_,lease,role))return false;
+        const auto now=preparation_time(Clock::now());
+        if(!managed_.record(active_scope_,lease,role,actual,now))return false;
+        // Actual native owner-frame solver sample, never the pending CDB
+        // body/desired movement. Transport feedback is intentionally paced;
+        // retain the last actually reported seed, never refresh it from a
+        // rate-rejected or unreported step.
+        if(native::observer_feedback(lease,actual.seed.body,actual.seed.pitch))
+            return current(lease)&&managed_.live(active_scope_,lease,role)&&preparation_.record(active_scope_,lease,actual.seed,now);
+        return bool(preparation_.current_sample(active_scope_,lease,now));
+    }
+    bool retire_managed(const observer_control::Lease& lease,const lifetime::Mark& role){
+        if(!lease.alive())return true; // Book already consumed this exact native lease
+        if(!managed_.retire(lease,role))return false;
+        preparation_.forget(lease);native::observer_stop_control(lease);return true;
+    }
     static std::uint64_t preparation_time(Clock::time_point t)noexcept{
         return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(t.time_since_epoch()).count());
     }
@@ -62,6 +92,9 @@ class PendingResidents final{
         // locally paired member binding is independently re-read before any
         // native custody/consent action; a missing target is a final result.
         if(!current(lease)||!walk_position(lease))return Result::denied;
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+        if(managed_.held(lease))return Result::denied; // scoped managed actions have their own authority
+#endif
         const auto paired=native::observer_action_binding(lease);
         if(!paired||!observer_action::same(*paired,binding))return Result::denied;
         if(kind==Kind::use_nearby){
@@ -76,7 +109,15 @@ class PendingResidents final{
         dynamic_walk::Reservations out;
         for(std::size_t i=0;i<links.size;++i){
             const auto& token=links.members[i].offer.token;if(except&&token==*except)continue;
-            if(const auto lease=book_.lease(token))book_.observe(*lease,[&](Body& b){out.add(b.reserved_position());return true;});
+            if(const auto lease=book_.lease(token)){
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+                if(managed_.held(*lease)){
+                    if(managed_.live(active_scope_,*lease))if(const auto p=preparation_.current(active_scope_,*lease,preparation_time(Clock::now())))out.add(foot(*p));
+                    continue;
+                }
+#endif
+                book_.observe(*lease,[&](Body& b){out.add(b.reserved_position());return true;});
+            }
         }
         return out;
     }
@@ -90,7 +131,11 @@ class PendingResidents final{
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
         preparation_.clear();
 #endif
-        render_.clear();book_.clear();last_step_={};report(0,note);
+        render_.clear();book_.clear();
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+        if(!managed_.clear())std::abort(); // only after exact pending Book destroys its lease
+#endif
+        last_step_={};report(0,note);
     }
     void present(CActor& actor,const observer_control::Links& links){
         try{
@@ -98,6 +143,9 @@ class PendingResidents final{
             for(std::size_t i=0;i<links.size;++i){
                 const auto lease=book_.lease(links.members[i].offer.token);
                 if(!lease||!native::observer_control_active(*lease))continue;
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+                if(managed_.held(*lease)){if(auto row=managed_presentation(*lease))rows.push_back(*row);continue;}
+#endif
                 book_.observe(*lease,[&](Body& b){
                     if(const auto p=b.walk_pose())rows.push_back({*lease,*p,b.walk_moving(),b.walk_direction()});
                     return true;
@@ -115,6 +163,13 @@ public:
     }
     std::optional<Fvector> walk_position(const observer_control::Lease& lease){
         if(!current(lease))return {};
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+        if(managed_.held(lease)){
+            if(!managed_.live(active_scope_,lease))return {};
+            const auto v=preparation_.current(active_scope_,lease,preparation_time(Clock::now()));
+            return v?std::optional<Fvector>(foot(*v)):std::nullopt;
+        }
+#endif
         std::optional<Fvector> p;book_.observe(lease,[&](Body& b){p=b.walk_position();return bool(p);});
         return p;
     }
@@ -122,6 +177,9 @@ public:
     // The local peer ordinal is not a gameplay player ID or stock entity.
     std::optional<resident::Link> custody_link(const observer_control::Lease& lease)const{
         if(!current(lease))return {};
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+        if(managed_.held(lease))return {};
+#endif
         const auto l=book_.local_link(lease);
         return l?std::optional<resident::Link>({l->offer.token.peer,l->socket}):std::nullopt;
     }
@@ -129,6 +187,9 @@ public:
     // setter or accept an item transform from the incoming action.
     bool reach(const observer_control::Lease& lease,const Fvector& trusted_position){
         if(!current(lease))return false;
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+        if(managed_.held(lease))return false;
+#endif
         return book_.observe(lease,[&](Body& b){
             const auto eye=reach_geometry::from_body(b);
             return eye&&reach_geometry::native_visible(*eye,trusted_position,trusted_position);
@@ -136,6 +197,9 @@ public:
     }
     std::optional<NpcContact> nearest_npc(const observer_control::Lease& lease){
         if(!current(lease))return {};
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+        if(managed_.held(lease))return {};
+#endif
         std::optional<NpcContact> contact;
         book_.observe(lease,[&](Body& b){
             const auto eye=reach_geometry::from_body(b);
@@ -150,6 +214,9 @@ public:
         if(links.size>links.members.size())return rows;
         for(std::size_t i=0;i<links.size;++i){
             const auto lease=current_lease(links.members[i].offer.token);if(!lease)continue;
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+            if(managed_.held(*lease)){if(auto row=managed_presentation(*lease))rows.push_back(*row);continue;}
+#endif
             book_.observe(*lease,[&](Body& b){if(const auto p=b.walk_pose())rows.push_back({*lease,*p,b.walk_moving(),b.walk_direction()});return true;});
         }
         return rows;
@@ -233,6 +300,17 @@ public:
 #endif
                         return true;
                     }
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+                    if(managed_.held(*lease)){
+                        // Arm/consume the legacy input only to retain the same
+                        // scoped transport. The actual host controller owns
+                        // movement; pending CDB, quest/loot and stale render
+                        // state cannot become authority again.
+                        if(!managed_.live(scope,*lease)){preparation_.forget(*lease);native::observer_stop_control(*lease);return true;}
+                        native::handle_observer_action(*lease,[](const personal::Binding&,observer_action::Kind){return observer_action::Outcome{observer_action::Result::denied};});
+                        return true;
+                    }
+#endif
                     const auto neighbors=reservations(links,&links.members[i].offer.token);
                     const auto clear=[&](const Fvector& a,const Fvector& c){return dynamic_walk::host_allows(a,c)&&neighbors.allows(a,c);};
                     // Even a stationary observer has a new native collision-

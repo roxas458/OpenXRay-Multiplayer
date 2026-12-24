@@ -118,6 +118,9 @@ private:
     bool owns_domain_=false;
 #if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
     bool host_participant_fixture_=false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_RESOURCES_FIXTURE)
+    bool host_resources_fixture_=false;
+#endif
 #endif
     lifetime::Owner life_;bool fault_=false;
     // Process-wide serials and weak lease claims survive Registry replacement.
@@ -319,6 +322,9 @@ private:
             row->participant=HostParticipant::create(scope_,static_cast<CSE_Abstract*>(row->actor.get()),row->client,&host_,
                 life_.mark(),row->mark.mark(),row->client_lifetime,*observation);
             if(!row->participant||!row->participant->attach())return false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_RESOURCES_FIXTURE)
+            if(host_resources_fixture_&&!row->participant->prepare_resources())return false;
+#endif
         }
         return row->participant->refresh(*observation)&&row->participant->linked();
     }
@@ -403,8 +409,13 @@ public:
     }
     bool lifecycle_accepting()const noexcept{return thread_==std::this_thread::get_id()&&gate_ready();}
 #if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
-    bool enable_host_participant_fixture()noexcept{
+    bool enable_host_participant_fixture(bool resources=false)noexcept{
         if(!story_anchor()||!gate_ready()||has_prepared_native_state()||host_participant_fixture_)return false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_RESOURCES_FIXTURE)
+        host_resources_fixture_=resources;
+#else
+        if(resources)return false;
+#endif
         host_participant_fixture_=true;return true;
     }
 #endif

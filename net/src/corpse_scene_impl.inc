@@ -4,7 +4,7 @@ std::uint32_t corpse_sequence{};
 corpse_pose::Mirror corpse_mirror;
 bool corpse_requested=false;
 bool flush_corpse_scene(ENetPeer* peer,Probe& p,Clock::time_point now){
-    if(!p.corpse_capable||!p.control||!p.offered||!observer_lease_current(peer,p,p.control->lease,now))return true;
+    if((!p.corpse_capable&&!native_guest_visual_current(peer,p,now))||!p.control||!p.offered||!observer_lease_current(peer,p,p.control->lease,now))return true;
     const auto permit=p.control->input.current(millis(now));if(!permit)return true;
     if(p.corpse_grant!=permit->key.serial){
         // No old cached corpse can acquire a successor body's new grant.

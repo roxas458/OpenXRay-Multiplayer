@@ -69,7 +69,11 @@ std::optional<personal::State> inspect(const Scope& s,const Map& map){
         if(object&&object->H_Parent()==actor){if(!local_children.insert(object->ID()).second||Level().Objects.net_Find(object->ID())!=object)return {};}
     }
     if(ids!=server_children||ids!=local_children)return {};
-    return assemble(s,map,rows,local.observation.health);
+    auto audited=assemble(s,map,rows,local.observation.health);
+    // Native local owner and actual independent canonical CSE must agree.
+    // A v1 profile has UNKNOWN currency; never infer a money grant from it.
+    if(!audited||owner->get_money()!=companion->m_dwMoney)return {};
+    audited->money=owner->get_money();return audited;
 }
 bool accepted(const Proof& witness,const Scope& s){return witness&&witness(s)&&host(s);}
 }

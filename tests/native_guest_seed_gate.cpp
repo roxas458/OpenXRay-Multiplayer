@@ -42,5 +42,17 @@ int main(){
     CHECK(book.sync(scope,links,make)==2);auto second=book.lease(other_offer.token);CHECK(second);
     auto second_at=at;second_at.body.position[0]=999;CHECK(samples.record(scope,*second,second_at,110));
     CHECK(samples.current(scope,*replaced,110)->body.position[0]==120&&samples.current(scope,*second,110)->body.position[0]==999);
+    gs::Handoff handoff;lifetime::Owner role,other_role;
+    CHECK(!handoff.held(*replaced)&&!handoff.solved(scope,*replaced,110));
+    const auto initial=*samples.current_sample(scope,*replaced,110);
+    CHECK(handoff.begin(scope,*replaced,role.mark(),initial,110)&&handoff.held(*replaced)&&!handoff.solved(scope,*replaced,110));
+    CHECK(!handoff.begin(scope,*replaced,other_role.mark(),initial,110)&&!handoff.begin(scope,*second,role.mark(),initial,110));
+    CHECK(!handoff.record(scope,*replaced,other_role.mark(),{at,1,true,Direction::forward},111));
+    CHECK(handoff.record(scope,*replaced,role.mark(),{at,1,true,Direction::forward},111));
+    auto solved=handoff.solved(scope,*replaced,112);CHECK(solved&&solved->solved.step==1&&solved->solved.seed.body==at.body);
+    CHECK(!handoff.record(scope,*replaced,role.mark(),{second_at,1,true,Direction::right},112)); // cannot replace an actual solved step
+    CHECK(handoff.solved(scope,*replaced,260)&&!handoff.solved(scope,*replaced,261));
+    handoff.retire(*replaced,role.mark());CHECK(handoff.held(*replaced)&&!handoff.solved(scope,*replaced,112));
+    CHECK(!handoff.begin(scope,*replaced,other_role.mark(),initial,112)&&!handoff.record(scope,*replaced,role.mark(),{at,2,false,Direction::forward},112));
     std::cout<<"NATIVE_GUEST_SEED_OK exact private native body scope/lease, fresh validated feedback, no stale/foreign pose\n";
 }

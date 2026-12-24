@@ -9,6 +9,7 @@
 #include "ground_loot_spatial.hpp"
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
 #include "prepared_guest_scene_rows.hpp"
+#include "native_ground_display.hpp"
 #include "prepared_guest_view_contract.hpp"
 #include "persistent_guest_frontend.hpp"
 #include "xrEngine/GameFont.h"
@@ -118,7 +119,7 @@ public:
         renderable.xform.i.set(c,0,-s);renderable.xform.k.set(s,0,c);renderable.xform.c=position;
         auto* bones=renderable.visual->dcast_PKinematics();
         unsigned held_slot=0;try{
-            if(overlay&&overlay->held)held_slot=held_.select(overlay->held,bones,false,0);
+            if(overlay&&overlay->held)held_slot=held_.select(overlay->held,bones,overlay->addons_known,overlay->addons);
             else held_.hide();
         }catch(...){held_.hide();}
         const bool held_changed=held_slot!=previous_held_slot_;
@@ -196,6 +197,7 @@ class Scene final {
     const IGame_Level* native_level_{};const IGame_Persistent* native_persistent_{};const IRender* native_renderer_{};
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
     std::string aimed_name_;u32 aimed_frame_=u32(-1);
+    native_ground_display::Pool ground_;
     void choose_npc_name(const Endpoint& peer,const bootstrap::Offer& verified){
         aimed_name_.clear();aimed_frame_=u32(-1);
         if(!g_pGameLevel||!Level().game)return;
@@ -226,7 +228,7 @@ class Scene final {
     std::uint64_t last_reported_=0,last_host_reported_=0,last_companion_reported_=0,last_corpse_reported_=0;
     void clear_presentation(){pool_.clear();companions_.clear();deaths_.clear();corpses_.clear();recently_dead_.clear();suppress_npcs_until_={};host_={};
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        aimed_name_.clear();aimed_frame_=u32(-1);
+        aimed_name_.clear();aimed_frame_=u32(-1);ground_.clear();
 #endif
     }
     bool native_safe()const{
@@ -468,6 +470,7 @@ public:
         for(const auto& [id,e]:companions_)if(!add(sr::Kind::companion,id,e.model,e.mesh.get()))return {};
         for(const auto& [id,e]:deaths_)if(!add(sr::Kind::dying,id,e.model,e.mesh.get()))return {};
         for(const auto& [id,e]:corpses_)if(!add(sr::Kind::corpse,id,e.pose?e.pose->model:0,e.mesh.get()))return {};
+        if(!ground_.registered([&](std::uint32_t id,std::uint64_t model,auto* mesh){return add(sr::Kind::ground,id,model,mesh);}))return {};
         return owned.pointers();
     }
 #endif
@@ -485,6 +488,12 @@ public:
         update_companions(peer,verified,now,created);
         const auto corpses=update_corpses(peer,verified,now,created);
         update_deaths(actions.get(),now,created,corpses);
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        // Independent renderer-only host dropped items, scoped to this exact
+        // persistent owner. Never feed stock or old projected pickup logic.
+        if(Level().game)ground_.update(peer.native_ground_scene_view(verified),Device.vCameraPosition,Level().ObjectSpace.GetBoundingVolume(),created);
+        else ground_.clear();
+#endif
         const auto main=submitted_host_.load(std::memory_order_relaxed);
         if(main&&!last_host_reported_){Msg("OXRMP: spectator first native host player main-pass visual submission");last_host_reported_=main;}
         const auto rows=peer.npc_scene_view(verified);

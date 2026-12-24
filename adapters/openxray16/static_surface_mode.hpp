@@ -48,5 +48,8 @@ inline bool native_persistent_requested()noexcept{
     return false;
 #endif
 }
+// A managed-role request needs retained actual native resources and a separate
+// host proof. Explicit dev opt-in only, not inferred from persistent viewer.
+inline bool native_managed_requested()noexcept{return native_persistent_requested()&&option("OXRMP_LOCAL_MANAGED_GUEST");}
 inline bool spectator_requested()noexcept{return control_requested()||option("OXRMP_LOCAL_SPECTATOR");}
 }

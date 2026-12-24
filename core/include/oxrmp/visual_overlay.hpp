@@ -39,9 +39,11 @@ struct Row {
     std::array<std::int32_t,3> cm{};
     std::int16_t yaw{};
     Kind kind=Kind::idle;
+    bool addons_known=false;std::uint8_t addons=0; // actual stock attached state only
 };
 inline bool valid(const Row& r){
-    if(!r.model||r.yaw < -18000||r.yaw>18000||r.kind<Kind::idle||r.kind>Kind::death)return false;
+    if(!r.model||r.yaw < -18000||r.yaw>18000||r.kind<Kind::idle||r.kind>Kind::death||r.addons>7||
+       (r.addons_known&&!r.held)||(!r.addons_known&&r.addons))return false;
     for(auto x:r.cm)if(x < -100000000||x>100000000)return false;
     if(r.kind==Kind::idle)return !r.clip&&r.held; // only actual visible held item
     if(r.kind==Kind::death)return r.id&&r.clip&&!r.held; // native NPC observed in actual death cycle
@@ -79,6 +81,30 @@ inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
     }
     return valid(f)?std::optional<Frame>(std::move(f)):std::nullopt;
 }
+// ON/type5 v3 is accepted only after explicit OV5 native subscription. Old
+// NPSA/NPSD peers still see byte-identical v2 rows with unknown add-on state.
+constexpr std::uint8_t extended_version=3;
+constexpr std::size_t extended_width=width+2;
+inline bool prefix_extended(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='N'&&d[2]==extended_version&&d[3]==5;}
+inline Bytes encode_extended(const Frame& f){
+    const auto legacy=encode(f);if(legacy.empty())return {};
+    Bytes out(legacy.begin(),legacy.begin()+header);out[2]=extended_version;
+    for(std::size_t i=0;i<f.rows.size();++i){const auto at=legacy.begin()+header+i*width;out.insert(out.end(),at,at+width);
+        out.push_back(f.rows[i].addons_known?1:0);out.push_back(f.rows[i].addons);}
+    return out;
+}
+inline std::optional<Frame> decode_extended(const std::uint8_t* d,std::size_t n){
+    if(!prefix_extended(d,n)||n<header||n>header+max_rows*extended_width||(n-header)%extended_width)return {};
+    const auto count=d[header-1];if(count>max_rows||n!=header+count*extended_width)return {};
+    Bytes legacy(d,d+header);legacy[2]=version;
+    for(std::size_t i=0;i<count;++i){const auto at=d+header+i*extended_width;legacy.insert(legacy.end(),at,at+width);}
+    auto out=decode(legacy.data(),legacy.size());if(!out)return {};
+    for(std::size_t i=0;i<count;++i){const auto at=d+header+i*extended_width+width;
+        if(at[0]>1)return {};
+        out->rows[i].addons_known=at[0]!=0;out->rows[i].addons=at[1];}
+    return valid(*out)?std::move(out):std::nullopt;
+}
+
 }
 class Mirror{
     std::shared_ptr<const Frame> current_;

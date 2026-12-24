@@ -1,0 +1,185 @@
+// Actual stock host resources, still quarantined before a physical body or
+// script-admitted role. Included only in the explicit matched native Actor TU.
+#include "prepared_guest_body_config_native.hpp"
+#include "prepared_guest_view_native.hpp"
+#include "PHMovementControl.h"
+#include "CharacterPhysicsSupport.h"
+#include "PHSoundPlayer.h"
+#include "material_manager.h"
+#include "xrEngine/xr_collide_form.h"
+#include "xrAICore/Navigation/ai_object_location.h"
+#include "xrAICore/Navigation/game_level_cross_table.h"
+#include "xrAICore/Navigation/game_graph.h"
+#include "xrPhysics/IPHWorld.h"
+#include "xrPhysics/PHCharacter.h"
+namespace oxrmp::native_guest {
+struct HostParticipant::Resources {
+    guest_actor::body_config::NativeConfig config;
+    const IPHWorld* world{};
+    Fvector foot;
+    CCharacterPhysicsSupport* support{};CPHMovementControl* movement{};
+    IRender* renderer{};IRenderVisual* model{};CCF_Skeleton* form{};
+    CAI_ObjectLocation* location{};
+    std::string name;shared_str previous_outfit;
+    bool previous_invisible{},complete{};
+    std::array<u16,12> rig{};
+    Resources(guest_actor::body_config::NativeConfig cfg,const IPHWorld* w,const Fvector& p)
+        :config(std::move(cfg)),world(w),foot(p){}
+};
+namespace {
+struct HostAiVertex{u32 level{};GameGraph::_GRAPH_ID game{};};
+std::optional<HostAiVertex> actual_ai_vertex(const Fvector& foot){
+    if(!g_ai_space||!g_ai_space->get_level_graph()||!g_ai_space->get_game_graph()||!g_ai_space->get_cross_table()||!_valid(foot))return {};
+    const auto& graph=ai().level_graph();const auto& cross=ai().cross_table();const auto& game=ai().game_graph();
+    // Stock vertex_id resolves the actual cell and vertical layer, but asserts
+    // on points outside the level-graph bounds. No guessed nearest vertex.
+    if(!graph.valid_vertex_position(foot))return {};
+    const auto id=graph.vertex_id(foot);
+    if(!graph.valid_vertex_id(id)||id>=cross.header().level_vertex_count()||!graph.inside(id,foot))return {};
+    const auto game_id=cross.vertex(id).game_vertex_id();
+    if(!game.valid_vertex_id(game_id)||game.vertex(game_id)->level_id()!=graph.level_id())return {};
+    return HostAiVertex{id,game_id};
+}
+bool actual_host_foot(CLevel& level,const Fvector& foot){
+    const auto& b=level.ObjectSpace.GetBoundingVolume();
+    return _valid(foot)&&_valid(b.vMin)&&_valid(b.vMax)&&foot.x>=b.vMin.x&&foot.y>=b.vMin.y&&foot.z>=b.vMin.z&&
+        foot.x<=b.vMax.x&&foot.y<=b.vMax.y&&foot.z<=b.vMax.z;
+}
+}
+bool HostParticipant::prepare_resources(){
+    auto* level=anchor();auto* world=physics_world();
+    if(!level||!linked()||resources_||resource_busy_||!world||
+       !OXRMP_host_resource_world_exact(world,&level->ObjectSpace,&level->Objects))return false;
+    auto& a=*actor_;const Fvector foot=a.Position();
+    const auto cfg=guest_actor::body_config::capture_local();const auto vertex=actual_ai_vertex(foot);
+    const auto outfit=g_actor->GetDefaultVisualOutfit();
+    const auto name=guest_actor::view_contract::local_model(outfit.c_str()?outfit.c_str():"");
+    if(!cfg||!vertex||name.empty()||!actual_host_foot(*level,foot)||!GEnv.Render||a.m_ai_location||
+       FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$"))return false;
+    string_path filename;if(!FS.exist(filename,"$game_meshes$",(name+".ogf").c_str()))return false;
+    resources_=std::make_unique<Resources>(*cfg,world,foot);
+    auto& r=*resources_;resource_busy_=true;
+    struct Busy{bool& active;~Busy(){active=false;}} busy{resource_busy_};
+    try{
+        // Unlike AllocateCharacterObject, the host resource constructor never
+        // calls SetPosition(origin) in the live non-origin CFORM. Native stock
+        // controller cache is configured only with the verified host foot.
+        a.m_pPhysics_support=CCharacterPhysicsSupport::prepare_host_single(&a);r.support=a.m_pPhysics_support;
+        if(!a.m_pPhysics_support||!a.prepare_detached_material())return false;
+        auto* movement=a.character_physics_support()->movement();r.movement=movement;
+        if(!movement||!movement->configure_prepared_body(&a,r.config.value,foot)||!movement->host_resource_dormant(&a,foot))return false;
+        a.material().Load("actor");a.material().reinit();
+        if(!a.material().prepared_loaded_for(&a,movement,r.config.actor_material,r.config.default_material))return false;
+        a.CPhysicsShellHolder::init();
+        if(a.CStepManager::_construct()!=static_cast<IFactoryObject*>(&a))return false;
+        // Real installed local model from the story actor's default outfit;
+        // never a peer asset path or the pending mesh proxy.
+        auto* renderer=GEnv.Render;IRenderVisual* visual=renderer->model_Create(name.c_str());
+        struct Guard{IRender* owner;IRenderVisual*& ptr;~Guard(){if(ptr)owner->model_Delete(ptr);}} guard{renderer,visual};
+        auto* k=visual?visual->dcast_PKinematics():nullptr;auto* anim=visual?visual->dcast_PKinematicsAnimated():nullptr;
+        if(!k||!anim)return false;
+        const auto rig=guest_actor::PreparedView::rig(*k,*settings_);if(!rig)return false;
+        for(u16 i=0;i<k->LL_BoneCount();++i){auto& bone=k->LL_GetBoneInstance(i);if(bone.callback()||bone.callback_param())return false;}
+        k->Callback(nullptr,nullptr);anim->SetUpdateTracksCalback(nullptr);anim->SetBlendDestroyCallback(nullptr);
+        if(!guest_actor::PreparedView::idle(*anim,*k))return false;
+        k->CalculateBones_Invalidate();k->CalculateBones(TRUE);
+        if(!guest_actor::PreparedView::finite_rig(*k)||!base_dormant()||renderer!=GEnv.Render)return false;
+        r.previous_outfit=a.GetDefaultVisualOutfit();r.previous_invisible=a.renderable.invisible;r.name=name;r.renderer=renderer;r.rig=*rig;
+        const shared_str model_name(name.c_str());
+        r.model=visual;visual=nullptr;a.renderable.visual=r.model;a.NameVisual=model_name;a.SetDefaultVisualOutfit(a.NameVisual);
+        a.m_spine=r.rig[0];a.m_spine1=r.rig[1];a.m_spine2=r.rig[2];a.m_head=r.rig[3];a.m_eye_left=r.rig[4];a.m_eye_right=r.rig[5];
+        a.m_neck=r.rig[6];a.m_l_clavicle=r.rig[7];a.m_r_clavicle=r.rig[8];a.m_r_hand=r.rig[9];a.m_l_finger1=r.rig[10];a.m_r_finger2=r.rig[11];
+        a.renderable.invisible=true;a.SetCallbacks();
+        k->CalculateBones_Invalidate();k->CalculateBones(TRUE);
+        if(!guest_actor::PreparedView::finite_rig(*k)||a.GetCForm())return false;
+        r.form=xr_new<CCF_Skeleton>(static_cast<IGameObject*>(&a));a.SetCForm(r.form);
+        if(!r.form->OXRMP_PrepareHostOwned(&a))return false;
+        // Actual level graph/cross-table identity, without registering with
+        // A-Life or exposing the object to NPC vision or enemy memory.
+        r.location=xr_new<CAI_ObjectLocation>();a.m_ai_location=r.location;
+        r.location->level_vertex(vertex->level);r.location->game_vertex(vertex->game);
+        r.complete=true;
+        if(!resources_intact())return false;
+        controller_life_.emplace();
+        return controller_resource_witness().has_value();
+    }catch(...){return false;}
+}
+bool HostParticipant::resources_intact()const noexcept{
+    try{
+        auto* level=anchor();if(!resources_||!resources_->complete||!level||!base_dormant())return false;
+        auto& a=*actor_;const auto& r=*resources_;
+        auto* support=a.character_physics_support();auto* movement=support?support->movement():nullptr;
+        if(!OXRMP_host_resource_world_exact(r.world,&level->ObjectSpace,&level->Objects)||
+           !guest_actor::body_config::current_local(r.config)||!actual_host_foot(*level,a.Position())||
+           !movement||support!=r.support||movement!=r.movement||support->Type()!=CCharacterPhysicsSupport::etActor||!movement->host_resource_dormant(&a,a.Position())||
+           !a.material().prepared_loaded_for(&a,movement,r.config.actor_material,r.config.default_material)||
+           !a.CStepManager::prepared_for(&a)||!a.m_phSoundPlayer||!a.m_phSoundPlayer->prepared_empty_for(&a)||
+           support->ph_sound_player()==a.m_phSoundPlayer||!support->ph_sound_player()->prepared_empty_for(&a)||a.IsSheduled()||
+           !r.model||r.renderer!=GEnv.Render||a.Visual()!=r.model||!a.NameVisual.c_str()||r.name!=a.NameVisual.c_str()||!a.renderable.invisible||
+           !r.form||a.GetCForm()!=r.form||r.form->Owner()!=static_cast<IGameObject*>(&a)||r.form->_GetElements().empty()||
+           !r.location||a.m_ai_location!=r.location)return false;
+        auto* k=r.model->dcast_PKinematics();auto* anim=r.model->dcast_PKinematicsAnimated();
+        if(!k||!anim||k->GetUpdateCallback()||k->GetUpdateCallbackParam()||anim->GetUpdateTracksCalback()||anim->GetBlendDestroyCallback()||
+           !guest_actor::PreparedView::finite_rig(*k))return false;
+        const BoneCallback look[]{CActor::Spin0Callback,CActor::Spin1Callback,CActor::ShoulderCallback,CActor::HeadCallback};
+        for(u16 i=0;i<k->LL_BoneCount();++i){auto& bone=k->LL_GetBoneInstance(i);bool owned=false;
+            for(unsigned j=0;j<4;++j)if(i==r.rig[j]){if(bone.callback()!=look[j]||bone.callback_param()!=actor_||bone.callback_overwrite())return false;owned=true;break;}
+            if(!owned&&(bone.callback()||bone.callback_param()))return false;}
+        const auto vertex=actual_ai_vertex(a.Position());
+        return vertex&&vertex->level==r.location->level_vertex_id()&&vertex->game==r.location->game_vertex_id()&&
+            a.Position().distance_to_sqr(r.foot)<=.0005f*.0005f;
+    }catch(...){return false;}
+}
+std::optional<lifetime::Mark> HostParticipant::controller_resource_witness()const noexcept{
+    if(!actor_life_||!controller_life_||!actor_life_->mark().alive()||!controller_life_->mark().alive()||
+       actor_life_->mark().same(controller_life_->mark())||!resources_intact())return {};
+    return controller_life_->mark();
+}
+bool HostParticipant::refresh_resources(){
+    if(!resources_||!resources_->complete||resource_busy_||!base_dormant())return false;
+    auto* level=anchor();auto& r=*resources_;auto& a=*actor_;
+    if(!level||!OXRMP_host_resource_world_exact(r.world,&level->ObjectSpace,&level->Objects)||!a.character_physics_support()||
+       !r.location||a.m_ai_location!=r.location||!r.form||a.GetCForm()!=r.form||!r.model||a.Visual()!=r.model||r.renderer!=GEnv.Render||
+       !actual_host_foot(*level,a.Position()))return false;
+    const auto vertex=actual_ai_vertex(a.Position());if(!vertex)return false;
+    auto* movement=a.character_physics_support()->movement();if(!movement||a.character_physics_support()!=r.support||movement!=r.movement||!movement->host_resource_dormant(&a,r.foot))return false;
+    resource_busy_=true;struct Busy{bool& active;~Busy(){active=false;}} busy{resource_busy_};
+    if(!movement->refresh_host_resource_position(&a,a.Position()))return false;
+    r.location->level_vertex(vertex->level);r.location->game_vertex(vertex->game);r.foot=a.Position();
+    auto* k=r.model->dcast_PKinematics();if(!k)return false;
+    k->CalculateBones_Invalidate();k->CalculateBones(TRUE);
+    return guest_actor::PreparedView::finite_rig(*k)&&r.form->OXRMP_PrepareHostOwned(&a)&&resources_intact();
+}
+bool HostParticipant::close_resources()noexcept{
+    if(!resources_)return true;
+    if(resource_busy_||!base_dormant())return false;
+    // Even a partially prepared resource stage has exact owned pointers. CForm
+    // must die before its actual skin/kinematics; actual AI location is never
+    // spatially published. CActor's normal C++ resource destructors handle its
+    // uncreated native controller, material and empty sound.
+    auto& a=*actor_;auto& r=*resources_;
+    if(a.character_physics_support()!=r.support||a.GetCForm()!=r.form||a.Visual()!=r.model||a.m_ai_location!=r.location)return false;
+    if(r.support){auto* movement=r.support->movement();auto* body=movement?movement->PHCharacter():nullptr;
+        if(!movement||!body||(r.movement&&r.movement!=movement)||body->b_exist||body->get_body()||body->dSpace()||
+            body->is_active()||body->GetSpatialData().node_ptr)return false;}
+    resource_busy_=true;struct Busy{bool& active;~Busy(){active=false;}} busy{resource_busy_};
+    if(r.form){if(a.GetCForm()!=r.form||r.form->Owner()!=static_cast<IGameObject*>(&a))return false;a.SetCForm(nullptr);xr_delete(r.form);}
+    if(r.model){
+        if(r.renderer!=GEnv.Render||a.Visual()!=r.model||!a.NameVisual.c_str()||r.name!=a.NameVisual.c_str())return false;
+        auto* k=r.model->dcast_PKinematics();auto* anim=r.model->dcast_PKinematicsAnimated();
+        if(!k||!anim||!k->LL_BoneCount()||k->LL_BoneCount()>64||k->GetUpdateCallback()||k->GetUpdateCallbackParam()||
+            anim->GetUpdateTracksCalback()||anim->GetBlendDestroyCallback())return false;
+        const BoneCallback look[]{CActor::Spin0Callback,CActor::Spin1Callback,CActor::ShoulderCallback,CActor::HeadCallback};
+        for(u16 i=0;i<k->LL_BoneCount();++i){auto& bone=k->LL_GetBoneInstance(i);if(!bone.callback()&&!bone.callback_param())continue;
+            bool own=false;for(unsigned j=0;j<4;++j)if(i==r.rig[j]&&bone.callback()==look[j]&&bone.callback_param()==actor_&&!bone.callback_overwrite())own=true;
+            if(!own)return false;}
+        for(u16 i=0;i<k->LL_BoneCount();++i)k->LL_GetBoneInstance(i).reset_callback();
+        k->Callback(nullptr,nullptr);anim->SetUpdateTracksCalback(nullptr);anim->SetBlendDestroyCallback(nullptr);
+        for(u16 part=0;part<MAX_PARTS;++part)anim->LL_CloseCycle(part,0xff);
+        r.renderer->model_Delete(a.renderable.visual);a.NameVisual=nullptr;a.SetDefaultVisualOutfit(r.previous_outfit);
+        a.renderable.invisible=r.previous_invisible;r.model=nullptr;
+    }
+    if(r.location){if(a.m_ai_location!=r.location)return false;xr_delete(a.m_ai_location);r.location=nullptr;}
+    resources_.reset();return true;
+}
+}

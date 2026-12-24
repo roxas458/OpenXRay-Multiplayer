@@ -1,0 +1,47 @@
+#pragma once
+#include "native_guest_motion.hpp"
+#include "guest_story_native.hpp"
+#include <array>
+#include <memory>
+#include <thread>
+
+namespace oxrmp::guest_motion {
+struct SolvedBody {
+    companion_input::BodyPose body;
+    std::int16_t pitch{};
+    std::array<float,3> velocity{};
+    Box stance=Box::standing;
+    bool jumping{},moving{};
+    std::uint64_t step{};
+};
+// Only the exact managed native host participant owner is the caller.
+// This control owner never registers/adopts a CActor, installs scheduler
+// callbacks, opens a socket, accepts a stock packet or creates a pose.
+// The provisioning witness independently proves real protected native owner,
+// body/resource lifetime and sole movement ownership (ordinary stock actor
+// motion excluded); only neutral input before actual local OV4 ACK. Guest
+// input arrives as exact Endpoint-minted own-role receipt, never directly.
+class HostController final {
+    struct State;
+    std::unique_ptr<State> state_;
+    const std::thread::id thread_=std::this_thread::get_id();
+public:
+    HostController();HostController(const HostController&)=delete;HostController& operator=(const HostController&)=delete;
+    ~HostController();
+    bool open(const guest_story::Book::Ticket&,const guest_story::Book::Witness& owner_current);
+    bool submit(const native_guest_motion::AcceptedWish&,const guest_story::Book::Ticket&,const guest_story::Book::Witness& owner_current);
+    // Owner-thread native frame only, before ordinary active solver step.
+    // A separate local stance-phase witness is needed for stock's dynamic
+    // box probe; absent/failed permission leaves the ACTUAL current box.
+    bool drive(const guest_story::Book::Ticket&,const guest_story::Book::Witness& owner_current,
+               const guest_story::Book::Witness& stance_phase={});
+    // Read actual stock solved state only after the actual solver advances.
+    // No command/wished pose is ever a host authority acknowledgement.
+    std::optional<SolvedBody> observe(const guest_story::Book::Ticket&,const guest_story::Book::Witness& owner_current);
+    // Synchronous before native lease/world/actor loss, while ownership still
+    // proves valid. If false, do NOT keep the body in the solver: the actual
+    // native owner must tear down its lifetime, then retire_after_detach() after actual body/actor/protected row removal.
+    bool close(const guest_story::Book::Ticket&,const guest_story::Book::Witness& owner_current)noexcept;
+    bool retire_after_detach()noexcept;
+};
+}

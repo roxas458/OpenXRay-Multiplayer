@@ -9,7 +9,7 @@ from patch_live_inventory import edits
 def main():
     p=argparse.ArgumentParser();p.add_argument('--engine',type=pathlib.Path,required=True);a=p.parse_args()
     assert subprocess.check_output(['git','-C',str(a.engine),'rev-parse','HEAD'],text=True).strip()==PIN
-    names=('Inventory.cpp','Actor_Events.cpp','xrServer_process_event_ownership.cpp','xrServer_process_event_reject.cpp')
+    names=('Inventory.cpp','InventoryOwner.cpp','xrServer_process_event.cpp','Actor_Events.cpp','xrServer_process_event_ownership.cpp','xrServer_process_event_reject.cpp')
     with tempfile.TemporaryDirectory() as d:
         engine=pathlib.Path(d);root=engine/'src/xrGame';root.mkdir(parents=True)
         prior={}
@@ -25,7 +25,7 @@ def main():
             assert patched.index(b'Events::note();')>patched.index(b'#include "live_inventory_events.hpp"')
             assert patched.replace(b'    oxrmp::live_inventory::Events::note();\n',b'',1).replace(b'#include "live_inventory_events.hpp"\n',b'',1)==prior[file]
     actual=(ROOT/'adapters/openxray16/live_inventory_native.inc').read_text()
-    for gate in ('e.ID_Parent!=actor.ID','e.owner!=actor.owner','sim.objects().object(e.ID,true)','e.m_bALifeControl','ids!=server_children','ids!=local_children','guest_story::native::verified_scope','Events::Watch','load_single','captured_single','inspect_bag'):
+    for gate in ('e.ID_Parent!=actor.ID','e.owner!=actor.owner','sim.objects().object(e.ID,true)','e.m_bALifeControl','ids!=server_children','ids!=local_children','guest_story::native::verified_scope','Events::Watch','load_single','captured_single','inspect_bag','owner->get_money()!=companion->m_dwMoney','audited->money=owner->get_money()'):
         assert gate in actual,gate
     for forbidden in ('u_EventSend','PerformMigration(','inventory().Take(','inventory().DropItem(','Spawn_Write','seal_checkpoint('):assert forbidden not in actual,forbidden
     migration=subprocess.check_output(['git','-C',str(a.engine),'show',PIN+':src/xrGame/xrServer_perform_migration.cpp']).decode()

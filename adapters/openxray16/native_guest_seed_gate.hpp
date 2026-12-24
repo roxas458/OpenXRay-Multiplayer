@@ -61,4 +61,50 @@ public:
         const auto sample=current_sample(scope,lease,now);return sample?std::optional<Seed>{sample->seed}:std::nullopt;
     }
 };
+
+// Actual pending-resident owner stops the kinematic body as soon as its exact
+// native managed role is provisioned. The old offer stays fenced even after
+// role withdrawal (no falling back to an older pending pose or input path).
+struct Solved{Seed seed;std::uint64_t step{};bool moving{};Direction direction=Direction::forward;};
+struct SolvedSample{Solved solved;std::uint64_t sampled_ms{};};
+class Handoff final{
+    struct Row{observer_control::Scope scope;observer_control::Lease lease;lifetime::Mark role;std::optional<SolvedSample> actual;bool retired{};};
+    std::optional<Row> row_;std::thread::id thread_{};
+    bool thread()const noexcept{return thread_==std::this_thread::get_id();}
+    bool exact(const observer_control::Scope& scope,const observer_control::Lease& lease,const lifetime::Mark& role)const noexcept{
+        return thread()&&row_&&!row_->retired&&row_->scope.same(scope)&&row_->lease.same_lifetime(lease)&&row_->role.same(role);
+    }
+public:
+    bool held(const observer_control::Lease& lease)const noexcept{
+        // Immutable offer equality even after native role is dead: a stale
+        // pending body must never become the world authority again.
+        return thread()&&row_&&row_->lease.session()==lease.session()&&row_->lease.world()==lease.world()&&bootstrap::same(row_->lease.offer(),lease.offer());
+    }
+    bool begin(const observer_control::Scope& scope,const observer_control::Lease& lease,const lifetime::Mark& role,const Sample& initial,std::uint64_t now)noexcept{
+        try{
+            if((thread_!=std::thread::id{}&&!thread())||!scope.active()||!lease.alive()||lease.session()!=scope.session||lease.world()!=scope.world||
+               lease.offer().base.level!=scope.level||!role.alive()||role.same(lease.body_lifetime())||!valid(initial.seed)||now<initial.sampled_ms||now-initial.sampled_ms>=150)return false;
+            if(row_){if(held(lease)||row_->lease.alive())return false;row_.reset();}
+            thread_=std::this_thread::get_id();row_.emplace(Row{scope,lease,role,{},false});return true;
+        }catch(...){return false;}
+    }
+    bool live(const observer_control::Scope& scope,const observer_control::Lease& lease,const lifetime::Mark& role)const noexcept{return exact(scope,lease,role);}
+    bool live(const observer_control::Scope& scope,const observer_control::Lease& lease)const noexcept{
+        return thread()&&row_&&exact(scope,lease,row_->role);
+    }
+    bool record(const observer_control::Scope& scope,const observer_control::Lease& lease,const lifetime::Mark& role,const Solved& sample,std::uint64_t now)noexcept{
+        if(!exact(scope,lease,role)||!valid(sample.seed)||!sample.step||sample.direction>Direction::right||
+           (row_->actual&&(sample.step<=row_->actual->solved.step||now<row_->actual->sampled_ms)))return false;
+        row_->actual=SolvedSample{sample,now};return true;
+    }
+    std::optional<SolvedSample> solved(const observer_control::Scope& scope,const observer_control::Lease& lease,std::uint64_t now)const noexcept{
+        return live(scope,lease)&&row_->actual&&now>=row_->actual->sampled_ms&&now-row_->actual->sampled_ms<150?row_->actual:std::nullopt;
+    }
+    bool retire(const observer_control::Lease& lease,const lifetime::Mark& role)noexcept{
+        if(!held(lease)||!row_->role.same(role))return false;
+        row_->retired=true;row_->actual.reset();return true;
+    }
+    // Only after actual Book removal (there is no surviving native lease).
+    bool clear()noexcept{if(row_&&(!thread()||row_->lease.alive()))return false;row_.reset();thread_={};return true;}
+};
 }

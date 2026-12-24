@@ -10,6 +10,11 @@
 #include "alife_object_registry.h"
 #include <cstdlib>
 namespace oxrmp::native_guest {
+#if defined(OXRMP_NATIVE_GUEST_HOST_RESOURCES_FIXTURE)
+}
+#include "native_host_resources.inc"
+namespace oxrmp::native_guest {
+#endif
 HostParticipant::HostParticipant(observer_control::Scope scope,const CSE_Abstract* entity,
     const xrClientData* client,const xrClientData* story_client,lifetime::Mark registry,lifetime::Mark row,
     lifetime::Mark owner,Observation identity):scope_(scope),entity_(entity),native_client_(client),
@@ -45,12 +50,12 @@ CLevel* HostParticipant::anchor()const noexcept{
        cse->ID_Parent!=UINT16_MAX||!cse->children.empty()||sim.objects().object(identity_.id,true))return nullptr;
     return level;
 }
-bool HostParticipant::dormant()const noexcept{
+bool HostParticipant::base_dormant()const noexcept{
     auto* level=anchor();if(!level||!actor_||actor_==g_actor)return false;
     auto& a=*actor_;
     return a.cast_actor()==&a&&a.GetClassId()==CLSID_OBJECT_ACTOR&&a.ID()==identity_.id&&a.story_id()==UINT32_MAX&&
         !a.getReady()&&!a.is_spawned()&&!a.Local()&&!a.processing_enabled()&&!a.getDestroy()&&!a.getEnabled()&&
-        !a.getVisible()&&!a.H_Parent()&&!a.Visual()&&!a.physics_shell()&&!a.character_physics_support()&&!a.m_phSoundPlayer&&
+        !a.getVisible()&&!a.H_Parent()&&!a.physics_shell()&&
         !a.spatial.node_ptr&&a.spatial.space==&persistent_->SpatialSpace&&!a.m_memory&&
         a.cam_FirstEye()&&a.cam_Active()==a.cam_FirstEye()&&a.cam_FirstEye()->GetOwner()==static_cast<IGameObject*>(&a)&&
         &a.inventory()!=&g_actor->inventory()&&a.inventory().GetOwner()==static_cast<CInventoryOwner*>(&a)&&
@@ -60,6 +65,14 @@ bool HostParticipant::dormant()const noexcept{
         &&!Engine.Sheduler.Registered(&a)
 #endif
         ;
+}
+bool HostParticipant::dormant()const noexcept{
+    if(!base_dormant())return false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_RESOURCES_FIXTURE)
+    if(resources_)return controller_life_&&controller_life_->mark().alive()&&resources_intact();
+#endif
+    const auto& a=*actor_;
+    return !a.Visual()&&!a.GetCForm()&&!a.character_physics_support()&&!a.m_phSoundPlayer;
 }
 std::unique_ptr<HostParticipant> HostParticipant::create(observer_control::Scope scope,const CSE_Abstract* entity,
     const xrClientData* native_client,const xrClientData* story_client,lifetime::Mark registry,lifetime::Mark row,
@@ -84,11 +97,16 @@ bool HostParticipant::attach(){
     auto* level=anchor();if(!level||registered_||!dormant()||level->Objects.net_Find(identity_.id)||
         level->Objects.OXRMP_HasHostParticipantRow())return false;
     registered_=level->Objects.OXRMP_RegisterHostParticipant(actor_);
-    return registered_&&linked();
+    if(!registered_)return false;
+    actor_life_.emplace();
+    return linked();
 }
 bool HostParticipant::linked()const noexcept{
-    auto* level=anchor();return level&&registered_&&dormant()&&level->Objects.OXRMP_ExactHostParticipant(actor_)&&
+    auto* level=anchor();return level&&registered_&&actor_life_&&actor_life_->mark().alive()&&dormant()&&level->Objects.OXRMP_ExactHostParticipant(actor_)&&
         !level->Objects.net_Find(identity_.id);
+}
+std::optional<lifetime::Mark> HostParticipant::actor_witness()const noexcept{
+    return linked()?std::optional<lifetime::Mark>(actor_life_->mark()):std::nullopt;
 }
 bool HostParticipant::refresh(const Observation& pose){
     if(!native_guest_actor::valid(pose)||!native_guest_actor::same_identity(identity_,pose)||!dormant()||(registered_&&!linked()))return false;
@@ -99,6 +117,9 @@ bool HostParticipant::refresh(const Observation& pose){
     a.XFORM().rotateY(-rotation.model_yaw);a.XFORM().c.set(foot);a.SetfHealth(pose.body.health*.001f);
     a.cam_FirstEye()->Set(-rotation.torso_yaw,rotation.torso_pitch,0.f);
     Fvector noise;noise.set(0,0,0);a.cam_FirstEye()->Update(foot,noise);
+#if defined(OXRMP_NATIVE_GUEST_HOST_RESOURCES_FIXTURE)
+    if(resources_&&!refresh_resources())return false;
+#endif
     return matches(pose);
 }
 bool HostParticipant::matches(const Observation& pose)const noexcept{
@@ -113,10 +134,32 @@ bool HostParticipant::matches(const Observation& pose)const noexcept{
 bool HostParticipant::close()noexcept{
     if(!actor_)return !registered_;
     if(thread_!=std::this_thread::get_id())return false;
-    if(registered_){auto* level=anchor();if(!level||!dormant()||!level->Objects.OXRMP_UnregisterHostParticipant(actor_))return false;registered_=false;}
+#if defined(OXRMP_NATIVE_GUEST_HOST_RESOURCES_FIXTURE)
+    // Reentrant stock teardown cannot consume an actor while a renderer/model
+    // resource operation is executing. Gate fails closed rather than UAF.
+    if(resource_busy_)return false;
+#endif
+    if(registered_){
+        auto* level=anchor();if(!level||!base_dormant()||!level->Objects.OXRMP_ExactHostParticipant(actor_))return false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_RESOURCES_FIXTURE)
+        if(resources_){if(!close_resources())return false;}
+        else if(!dormant())return false;
+#else
+        if(!dormant())return false;
+#endif
+        if(!level->Objects.OXRMP_UnregisterHostParticipant(actor_))return false;registered_=false;
+    }
     // Fresh failed allocation is never published. The registered path above
     // removes the exact real row before deleting the actor or its inventory.
-    actor_->inventory().m_pOwner=nullptr;actor_->setID(UINT16_MAX);delete actor_;actor_=nullptr;return true;
+    actor_->inventory().m_pOwner=nullptr;actor_->setID(UINT16_MAX);delete actor_;actor_=nullptr;
+    // Any independently installed managed gameplay role must first withdraw
+    // its own grant and Book. Dormant native resource marks live through the
+    // exact local inverse, then expire; no pointer is published asynchronously.
+#if defined(OXRMP_NATIVE_GUEST_HOST_RESOURCES_FIXTURE)
+    if(controller_life_){controller_life_->retire();controller_life_.reset();}
+#endif
+    if(actor_life_){actor_life_->retire();actor_life_.reset();}
+    return true;
 }
 HostParticipant::~HostParticipant(){if(!close())std::abort();}
 }

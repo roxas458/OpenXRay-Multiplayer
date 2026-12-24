@@ -1,0 +1,34 @@
+#include "oxrmp/native_guest_motion_input.hpp"
+#include <iostream>
+using namespace oxrmp;
+namespace nr=native_guest_role;namespace nm=native_guest_motion;
+#define CHECK(x) do{if(!(x)){std::cerr<<"line "<<__LINE__<<": " #x "\n";return 1;}}while(false)
+int main(){
+    const bootstrap::Token token{44,71,2,7};
+    nr::Scope s{token,16,5,3,4,{17,91,3,{5,17}}};
+    nr::Frame grant{nr::Op::grant,s,7,{77,12}};
+    nm::Wish move{{70,70,-18000,8900},nm::Pace::run,true,true,false};auto held=move;held.jump=true;
+    const nm::Frame f{s,7,grant.solved,1,held};
+    const auto bytes=nm::wire::encode(f);CHECK(bytes.size()==nm::wire::size&&nm::wire::prefix(bytes.data(),bytes.size()));
+    const auto d=nm::wire::decode(bytes.data(),bytes.size());CHECK(d&&nm::exact_ack(*d,grant)&&d->ordinal==1&&d->wish==held);
+    CHECK(!nr::wire::decode(bytes.data(),bytes.size())&&!nm::wire::decode(bytes.data(),bytes.size()-1));
+    auto bad=f;bad.wish.axes.forward=100;CHECK(nm::wire::encode(bad).empty());
+    bad=f;bad.solved.role++;CHECK(!nm::exact_ack(bad,grant));bad=f;bad.scope.identity.birth++;CHECK(!nm::exact_ack(bad,grant));
+    bad=f;bad.ack_sequence++;CHECK(!nm::exact_ack(bad,grant));bad=f;bad.scope.game_sequence++;CHECK(!nm::exact_ack(bad,grant));
+    auto malicious=bytes;malicious.back()=0x40;CHECK(!nm::wire::decode(malicious.data(),malicious.size()));
+    nm::Buffer b;CHECK(b.push(f,100));CHECK(!b.push(f,120));
+    auto fresh=f;fresh.ordinal=2;CHECK(b.push(fresh,120));
+    fresh.ordinal=3;fresh.wish=move;CHECK(b.push(fresh,140));
+    auto got=b.take(150);CHECK(got&&got->frame.ordinal==3&&got->received_at==140&&got->jump_at==100);
+    CHECK(!b.take(151)); // one sample, one edge, actual original arrivals
+    fresh.ordinal=4;fresh.wish=held;CHECK(b.push(fresh,160));got=b.take(160);CHECK(got&&got->jump_at==160);
+    fresh.ordinal=5;CHECK(b.push(fresh,180));got=b.take(180);CHECK(got&&!got->jump_at);
+    fresh.ordinal=6;fresh.wish=move;CHECK(b.push(fresh,200));fresh.ordinal=7;fresh.wish=held;CHECK(!b.push(fresh,201));
+    CHECK(!b.push(fresh,260));fresh.ordinal=8;CHECK(b.push(fresh,260));got=b.take(260);CHECK(got&&!got->jump_at);
+    fresh.ordinal=9;fresh.wish=move;CHECK(b.push(fresh,280));fresh.ordinal=10;fresh.wish=held;CHECK(b.push(fresh,300));
+    fresh.ordinal=11;fresh.wish=move;CHECK(b.push(fresh,500));got=b.take(520);CHECK(got&&!got->jump_at&&got->received_at==500);
+    fresh.ordinal=12;CHECK(!b.push(fresh,499));CHECK(b.push(fresh,540));CHECK(!b.take(760));
+    fresh.ordinal=13;fresh.scope.identity.birth++;CHECK(!b.push(fresh,780));fresh.scope.identity.birth--;CHECK(b.push(fresh,780));
+    b.retire();CHECK(!b.take(780)&&!b.push(fresh,800));
+    std::cout<<"typed exact OV4 input receipt, closed axes, bounded sample/edge lifetime and anti-replay\n";
+}

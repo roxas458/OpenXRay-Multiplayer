@@ -12,23 +12,26 @@ inline std::optional<std::vector<std::string>> sequence(const CUIXml& xml,CONST_
     std::vector<std::string> out;out.reserve(n);for(std::size_t i=0;i<n;++i){const auto* p=xml.Read(node,tag,i,nullptr);if(!p||!id(p))return {};out.emplace_back(p);}return out;
 }
 inline bool absent(const CUIXml& xml,CONST_XML_NODE node,std::initializer_list<const char*> tags){for(const auto* tag:tags)if(xml.GetNodesNum(node,tag))return false;return true;}
-struct StaticDialogue{std::string dialogue,text,info;std::vector<std::string> have,lacks;};
+struct StaticDialogue{std::string dialogue,text,info;std::vector<std::string> have,lacks;std::string condition,action;};
 // CPhraseDialog::Load calls Lua init_func when no phrase_list. Inspect the
 // ACTUAL indexed source first, require one static terminal root, unique ID,
 // no automatic replies or unknown action callbacks. No source-root changes.
-inline std::optional<StaticDialogue> dialogue_xml(const CUIXml& xml,CONST_XML_NODE node,std::string dialog){
+inline std::optional<StaticDialogue> dialogue_xml(const CUIXml& xml,CONST_XML_NODE node,std::string dialog,bool inspect_scripts=false){
     if(!node||xml.IsErrored()||!id(dialog)||!same_text(xml.ReadAttrib(node,"id",nullptr),dialog)||
-       !absent(xml,node,{"init_func","precondition","action","give_info","disable_info","script_text"})||xml.GetNodesNum(node,"phrase_list")!=1)return {};
+       !absent(xml,node,{"init_func","action","give_info","disable_info","script_text"})||xml.GetNodesNum(node,"phrase_list")!=1)return {};
     const auto list=xml.NavigateToNode(node,"phrase_list",0);
     if(!list||xml.GetNodesNum(list,"phrase")!=1)return {};
     const auto phrase=xml.NavigateToNode(list,"phrase",0);
-    if(!phrase||!same_text(xml.ReadAttrib(phrase,"id",nullptr),"0")||!absent(xml,phrase,{"next","precondition","action","disable_info","script_text"}))return {};
+    if(!phrase||!same_text(xml.ReadAttrib(phrase,"id",nullptr),"0")||!absent(xml,phrase,{"next","precondition","disable_info","script_text"}))return {};
     const auto* text=xml.Read(phrase,"text",0,nullptr);
     if(!text||!*text||std::string_view(text).size()>journal_description_max||xml.GetNodesNum(phrase,"text")!=1)return {};
     auto give=sequence(xml,phrase,"give_info");auto dh=sequence(xml,node,"has_info"),dl=sequence(xml,node,"dont_has_info"),ph=sequence(xml,phrase,"has_info"),pl=sequence(xml,phrase,"dont_has_info");
     if(!give||give->size()!=1||!dh||!dl||!ph||!pl)return {};
+    auto preconditions=sequence(xml,node,"precondition"),actions=sequence(xml,phrase,"action");
+    if(!preconditions||!actions||preconditions->size()>1||actions->size()>1||
+       (!inspect_scripts&&(!preconditions->empty()||!actions->empty())))return {};
     auto have=std::move(*dh),lacks=std::move(*dl);have.insert(have.end(),ph->begin(),ph->end());lacks.insert(lacks.end(),pl->begin(),pl->end());
-    return StaticDialogue{std::move(dialog),text,(*give)[0],std::move(have),std::move(lacks)};
+    return StaticDialogue{std::move(dialog),text,(*give)[0],std::move(have),std::move(lacks),preconditions->empty()?"":preconditions->front(),actions->empty()?"":actions->front()};
 }
 template<class Rows> std::optional<std::vector<std::string>> strings(const Rows& rows){if(rows.size()>32)return {};std::vector<std::string> out;for(const auto& row:rows){if(!row.c_str()||!id(row.c_str()))return {};out.emplace_back(row.c_str());}return out;}
 inline bool loaded_dialogue(const CPhraseDialog& d,const StaticDialogue& x){
@@ -38,7 +41,10 @@ inline bool loaded_dialogue(const CPhraseDialog& d,const StaticDialogue& x){
     auto* p=root->data();if(!p||typeid(*p)!=typeid(CPhrase)||p->IsDummy()||p->GetID()!="0"||p->OXRMP_HasDynamicText()||!same_text(p->GetText(),x.text))return false;
     const auto& dialog=data->m_ScriptDialogHelper;const auto* phrase=p->GetScriptHelper();
     if(!phrase||typeid(dialog)!=typeid(CDialogScriptHelper)||typeid(*phrase)!=typeid(CDialogScriptHelper)||
-       (dialog.OXRMP_ContextFlags()&~12u)||(phrase->OXRMP_ContextFlags()&~28u))return false;
+       (dialog.OXRMP_ContextFlags()&~13u)||(phrase->OXRMP_ContextFlags()&~30u))return false;
+    const auto pre=strings(dialog.Preconditions()),act=strings(phrase->Actions());
+    if(!pre||!act||*pre!=(x.condition.empty()?std::vector<std::string>{}:std::vector<std::string>{x.condition})||
+       *act!=(x.action.empty()?std::vector<std::string>{}:std::vector<std::string>{x.action}))return false;
     auto give=strings(phrase->OXRMP_GiveInfos());auto dh=strings(dialog.OXRMP_HasInfos()),dl=strings(dialog.OXRMP_LacksInfos()),ph=strings(phrase->OXRMP_HasInfos()),pl=strings(phrase->OXRMP_LacksInfos());
     if(!give||give->size()!=1||give->front()!=x.info||!dh||!dl||!ph||!pl)return false;
     dh->insert(dh->end(),ph->begin(),ph->end());dl->insert(dl->end(),pl->begin(),pl->end());return *dh==x.have&&*dl==x.lacks;

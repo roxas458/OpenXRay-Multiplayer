@@ -1,0 +1,149 @@
+#pragma once
+#include "oxrmp/native_guest_motion_input.hpp"
+#include "oxrmp/local_lifetime.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <optional>
+
+namespace oxrmp::guest_motion {
+// Local closed typed intent. No wire/native entity target, raw keyboard
+// callback, position, velocity, health, item, fire, script or stock packet.
+// A future transport must already have positively verified the actual role's
+// exact session/peer/lease before calling the native owner. This is not a
+// replacement for that proof or admission.
+using native_guest_motion::Pace;
+using native_guest_motion::Wish;
+using native_guest_motion::valid;
+struct Key {
+    std::uint64_t session{},peer{};std::uint32_t world{};
+    std::uint16_t actor{};std::uint32_t client{};lifetime::Mark lease;
+};
+inline bool valid(const Key& k)noexcept{
+    return k.session&&k.peer>1&&(k.world&1u)&&k.actor&&k.actor!=UINT16_MAX&&k.client&&k.client!=UINT32_MAX&&k.lease.alive();
+}
+inline bool same(const Key& a,const Key& b)noexcept{
+    return valid(a)&&valid(b)&&a.session==b.session&&a.peer==b.peer&&a.world==b.world&&a.actor==b.actor&&a.client==b.client&&a.lease.same(b.lease);
+}
+struct Intent{Wish wish;bool jump{};}; // edge consumed once, not permission to jump
+class Inbox final {
+    std::optional<Key> key_;
+    std::optional<Wish> sample_;
+    std::uint32_t seen_{};
+    std::uint64_t seen_at_{},sample_at_{},pulse_at_{};
+    bool held_jump_{},pulse_{},retired_{};
+public:
+    bool bind(const Key& k)noexcept{
+        if(retired_||key_||!valid(k))return false;
+        key_=k;return true;
+    }
+    void retire()noexcept{retired_=true;key_.reset();sample_.reset();pulse_=false;held_jump_=false;}
+    bool push(const Key& k,std::uint32_t seq,const Wish& wish,std::uint64_t now)noexcept{
+        if(retired_||!key_||!same(*key_,k)||!valid(wish)||!seq||seq<=seen_||(seen_&&now<seen_at_))return false;
+        seen_=seq;seen_at_=now;
+        const bool edge=wish.jump&&!held_jump_;held_jump_=wish.jump;
+        // A rate-rejected fresh ordinal and its jump edge are consumed. A
+        // later duplicate/held button cannot become a delayed action.
+        if(sample_&&now-sample_at_<20)return false;
+        sample_=wish;sample_at_=now;
+        if(pulse_&&(now<pulse_at_||now-pulse_at_>=companion_input::hold_ms))pulse_=false;
+        if(edge){pulse_=true;pulse_at_=now;}
+        return true;
+    }
+    // Endpoint already screened the exact own role and the button edge on
+    // original arrival. Never re-time a queued sample at owner-frame read.
+    bool push_received(const Key& k,const native_guest_motion::Sample& s,std::uint64_t now)noexcept{
+        const auto seq=s.frame.ordinal;const auto at=s.received_at;
+        if(retired_||!key_||!same(*key_,k)||!valid(s.frame)||!seq||seq<=seen_||
+           (seen_&&at<seen_at_)||now<at||now-at>=companion_input::hold_ms||
+           (s.jump_at&&(*s.jump_at>at||now<*s.jump_at)))return false;
+        seen_=seq;seen_at_=at;
+        if(pulse_&&(now<pulse_at_||now-pulse_at_>=companion_input::hold_ms))pulse_=false;
+        sample_=s.frame.wish;sample_at_=at;
+        if(s.jump_at&&now-*s.jump_at<companion_input::hold_ms){pulse_=true;pulse_at_=*s.jump_at;}
+        return true;
+    }
+    std::optional<Intent> take(const Key& k,std::uint64_t now)noexcept{
+        if(retired_||!key_||!same(*key_,k))return {};
+        if(!sample_||now<sample_at_||now-sample_at_>=companion_input::hold_ms){sample_.reset();pulse_=false;return {};}
+        const bool current_pulse=pulse_&&now>=pulse_at_&&now-pulse_at_<companion_input::hold_ms;
+        Intent out{*sample_,current_pulse};pulse_=false;return out;
+    }
+};
+// Closed mapping of the actual stock standing/crouch collider ordinals.
+// The requested box is not a state assertion; a failed native dynamic-box
+// transition must keep the actual prior collider and recalculate acceleration.
+enum class Box : std::uint8_t { standing=0,crouch_run=1,crouch_walk=2 };
+inline bool valid(Box b)noexcept{return b==Box::standing||b==Box::crouch_run||b==Box::crouch_walk;}
+struct Factors {
+    float walk{},run{},run_back{},walk_back{},crouch{},walk_strafe{},run_strafe{},jump_speed{},backpack_walk=1.f,overweight=1.f;
+};
+inline bool valid(const Factors& f)noexcept{
+    auto scale=[](float v){return std::isfinite(v)&&v>0.f&&v<=16.f;};
+    return std::isfinite(f.walk)&&f.walk>0.f&&f.walk<=1000.f&&scale(f.run)&&scale(f.run_back)&&scale(f.walk_back)&&
+        scale(f.crouch)&&scale(f.walk_strafe)&&scale(f.run_strafe)&&std::isfinite(f.jump_speed)&&f.jump_speed>0.f&&f.jump_speed<=20.f&&
+        scale(f.backpack_walk)&&scale(f.overweight);
+}
+struct Restrictions {bool move{},run{},jump{},grounded{},actual_aim{};};
+inline bool wants_run(const Wish& w,const Restrictions& r)noexcept{
+    return w.pace==Pace::run&&r.run&&!r.actual_aim&&!w.aim;
+}
+inline Box wanted_box(const Wish& w,const Restrictions& r)noexcept{
+    return w.crouch?(wants_run(w,r)?Box::crouch_run:Box::crouch_walk):Box::standing;
+}
+struct Plan {
+    float local_x{},local_z{},jump_speed{};
+    Box actual_box=Box::standing;
+    bool accelerated{},jump{};
+    std::int16_t yaw{},pitch{};
+};
+// Pinned CoP keyboard movement formula from CActor::g_cl_CheckControls:
+// stock direction bits normalize the digital combination, then actual loaded
+// walk/run/back/crouch/strafe/backpack scales. Bounded axes determine signs;
+// there is no position import or synthesized physics. Sprint/ladder/weapon
+// zoom are intentionally not activated by this narrow role seam.
+inline std::optional<Plan> plan(const Intent& intent,const Factors& f,const Restrictions& r,Box actual)noexcept{
+    const auto& w=intent.wish;
+    if(!valid(w)||!valid(f)||!valid(actual))return {};
+    const bool run=wants_run(w,r)&&actual!=Box::crouch_walk;
+    Plan result{0,0,f.jump_speed,actual,run,false,w.axes.yaw,w.axes.pitch};
+    if(!r.move)return result;
+    const int x=(w.axes.side>0)-(w.axes.side<0),z=(w.axes.forward>0)-(w.axes.forward<0);
+    if(!r.grounded){ // actual stock airborne controls are direction only; native air-control factor applies later
+        result.local_x=float(x);result.local_z=float(z);return result;
+    }
+    if(x||z){
+        float scale=f.walk/std::sqrt(float(x*x+z*z));
+        if(run)scale*=z<0?f.run_back:f.run;
+        else if(z<0)scale*=f.walk_back;
+        if(actual!=Box::standing)scale*=f.crouch;
+        else if(x)scale*=run?f.run_strafe:f.walk_strafe;
+        scale*=f.backpack_walk*f.overweight;
+        if(!std::isfinite(scale)||scale<0||scale>500.f)return {}; // native owner refuses implausible config, no clamp
+        result.local_x=x*scale;result.local_z=z*scale;
+    }
+    result.jump=intent.jump&&r.jump&&r.grounded&&actual==Box::standing&&!w.aim&&!r.actual_aim;
+    return result;
+}
+// Do not label commanded acceleration a completed movement. A native owner
+// may apply once per actual owner frame and observe only a later real world
+// solver step. No stock or peer-supplied time/position is used here.
+class StepFence final {
+    std::optional<std::uint32_t> frame_;
+    std::uint64_t applied_{},observed_{};
+    bool observed_once_{},retired_{};
+public:
+    bool can_apply(std::uint32_t frame,std::uint64_t step)const noexcept{
+        return !retired_&&(!frame_||(frame>*frame_&&step>=applied_))&&(!observed_once_||step>=observed_);
+    }
+    bool apply(std::uint32_t frame,std::uint64_t step)noexcept{
+        if(!can_apply(frame,step))return false;
+        frame_=frame;applied_=step;return true;
+    }
+    bool observe(std::uint64_t step)noexcept{
+        if(retired_||!frame_||step<=applied_||(observed_once_&&step<=observed_))return false;
+        observed_=step;observed_once_=true;return true;
+    }
+    void retire()noexcept{retired_=true;}
+};
+}

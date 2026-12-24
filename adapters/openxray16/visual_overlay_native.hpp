@@ -68,6 +68,8 @@ inline std::optional<Row> observe(CGameObject& object,Row row,bool living){
     if(!weapon||weapon->getDestroy()||weapon->H_Parent()!=&object||weapon->IsHidden()||weapon->IsHiding())return {};
     const auto* name=weapon->cNameSect().c_str();row.held=name?section_id(name):0;
     if(!row.held)return {};
+    // Actual stock world weapon attachment flags, not authored/model default.
+    row.addons_known=true;row.addons=std::uint8_t((weapon->IsScopeAttached()?1u:0u)|(weapon->IsSilencerAttached()?2u:0u)|(weapon->IsGrenadeLauncherAttached()?4u:0u));
     const auto state=weapon->GetState();
     if(state==CWeapon::eFire||state==CWeapon::eFire2)row.kind=Kind::fire;
     else if(state==CWeapon::eReload)row.kind=Kind::reload;

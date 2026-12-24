@@ -29,6 +29,25 @@ struct NativeGuestStage {
         std::optional<native_npc_identity::Scope> scope;
         std::optional<native_npc_identity::Rows> pending,last;
     } names;
+    struct RoleStage {
+        std::optional<native_guest_role::Scope> request;
+        std::optional<native_guest_role::HostSource> source;
+        std::optional<native_guest_role::Frame> sent;
+        struct SentGrant {native_guest_role::Frame frame;Clock::time_point at;};
+        std::array<std::optional<SentGrant>,3> issued{};
+        std::optional<SentGrant> acknowledged;
+        native_guest_motion::Buffer motion;
+
+        std::optional<native_guest_role::Solved> solved;
+        Clock::time_point verified_at{},step_at{},sent_at{},first_sent{},ack_at{};
+        std::uint32_t ack_sequence{};
+        bool retired{},withdrawn{};
+    } role;
+    struct VisualSceneStage {
+        std::optional<native_npc_identity::Scope> request;
+        std::optional<native_ground_scene::Rows> last;
+        std::uint32_t sequence{};Clock::time_point sent{};
+    } observed_scene;
 };
 struct BoundObserverInput {
     observer_control::Lease lease;
@@ -89,6 +108,7 @@ void probe_left(ENetPeer* peer){
 }
 void drop_probe(ENetPeer* p){probe_left(p);enet_peer_disconnect_now(p,0);}
 void revoke_probes(){
+    native_ground_rows.reset();native_ground_sampled={};
     corpse_image.reset();corpse_sampled={};corpse_observed={};
     visual_rows.clear();visual_sampled={};
     companion_scene_bodies.clear();companion_scene_sampled={};
@@ -166,16 +186,18 @@ bool service_probe(const ENetEvent& e){
     }
     if(e.peer!=remote)return false;
     if(corpse_pose::wire::prefix(d,n)){
-        if(!corpse_requested)return false;
+        if(!corpse_requested&&!native_guest_visual_current(now))return native_guest_actor_requested; // retired optional own grant
         const auto f=corpse_pose::wire::decode(d,n);if(!f)return false;
         if(!observer_guest_current(f->token,now)||!observer_permit||f->grant!=observer_permit->key.serial)return true;
         if(!corpse_mirror.apply(f->token,observer_permit->key.serial,*f))return false;
         if(!f->total||f->index+1==f->total)corpse_received=now;
         return true;
     }
-    if(visual_overlay::wire::prefix(d,n)){
-        if(!visual_requested)return false;
-        auto f=visual_overlay::wire::decode(d,n);if(!f)return false;
+    if(visual_overlay::wire::prefix(d,n)||visual_overlay::wire::prefix_extended(d,n)){
+        const bool extended=visual_overlay::wire::prefix_extended(d,n);
+        if(extended&&!native_guest_visual_current(now))return native_guest_actor_requested; // delayed retired optional grant
+        if(!extended&&!visual_requested)return false;
+        auto f=extended?visual_overlay::wire::decode_extended(d,n):visual_overlay::wire::decode(d,n);if(!f)return false;
         if(!observer_guest_current(f->token,now)||!observer_permit||f->grant!=observer_permit->key.serial)return true;
         if(!visual_mirror.apply(f->token,observer_permit->key.serial,std::move(*f)))return false;
         visual_received=now;return true;
@@ -276,7 +298,8 @@ void flush_probes(Clock::time_point now){
         if(writable()&&!flush_visual_overlay(peer,m,now)){drop_probe(peer);continue;}
         if(writable()&&!flush_corpse_scene(peer,m,now)){drop_probe(peer);continue;}
         if(writable()&&!flush_npc(peer,m,now)){drop_probe(peer);continue;}
-        if(writable()&&!flush_native_npc_identity(peer,m,now))drop_probe(peer);
+        if(writable()&&!flush_native_npc_identity(peer,m,now)){drop_probe(peer);continue;}
+        if(writable()&&!flush_native_ground_scene(peer,m,now))drop_probe(peer);
 
     }
 }

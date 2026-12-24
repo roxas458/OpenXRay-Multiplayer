@@ -1,0 +1,271 @@
+// Pinned actual CActor movement owner. No generic IR_/net_Spawn/g_Physics
+// callback, raw peer packet, stock story actor, or manual body placement.
+#include "native_guest_motion_native.hpp"
+#include "native_guest_orientation.hpp"
+#include "prepared_guest_body_config.hpp"
+#include "ActorCondition.h"
+#include "ActorBackpack.h"
+#include "CharacterPhysicsSupport.h"
+#include "PHMovementControl.h"
+#include "xrPhysics/PHActorCharacter.h"
+#include "xrPhysics/IColisiondamageInfo.h"
+#include "xrPhysics/IPHWorld.h"
+#include <chrono>
+#include <atomic>
+#include <cstdlib>
+#include <thread>
+extern ENGINE_API bool g_bRendering;
+namespace oxrmp::guest_motion {
+namespace {
+using Scope=guest_story::Scope;
+using Ticket=guest_story::Book::Ticket;
+using Witness=guest_story::Book::Witness;
+using Clock=std::chrono::steady_clock;
+std::atomic<HostController*> active_owner{}; // single matched host participant role
+Key key_of(const Scope& s){return {s.session,s.peer,s.generation,s.native_actor,s.native_client,s.lease_life};}
+struct Resolved {Scope scope;CActor* actor;CPHMovementControl* movement;CPHCharacter* body;u64 step;};
+bool context(const Scope& s,bool running){
+    return guest_story::live(s)&&s.role==guest_story::Role::managed_host_participant&&s.managed&&g_pGameLevel&&s.scene==&Level()&&Level().Server&&Level().game&&
+        g_pGamePersistent&&!GEnv.isDedicatedServer&&!g_bRendering&&(!running||(!Device.Paused()&&!g_pGamePersistent->IsMainMenuActive()));
+}
+CActor* exact_actor(const Scope& s,bool running){
+    if(!context(s,running))return nullptr;
+    auto* row=static_cast<IGameObject*>(const_cast<void*>(s.managed->row));
+    // Ordinary stock lookup intentionally hides this protected row. Verify
+    // exact current native slot before any typed cast or dereference.
+    if(!row||!Level().Objects.OXRMP_ExactHostParticipant(row)||Level().Objects.net_Find(s.native_actor))return nullptr;
+    auto* a=smart_cast<CActor*>(row);
+    if(!a||s.actor!=a||a->getReady()||a->getDestroy()||!a->g_Alive()||a==g_actor||a->ID()!=s.native_actor||a->ID()==0||a->Holder()||
+       a->physics_shell()||a->IsSheduled()||a->processing_enabled()||!a->cam_FirstEye()||a->cam_FirstEye()->GetOwner()!=static_cast<IGameObject*>(a)||
+       !a->conditions().OXRMP_MotionConditionLoaded(a))return nullptr;
+#ifndef MASTER_GOLD
+    if(Engine.Sheduler.Registered(a))return nullptr; // never run ordinary stock motion concurrently
+#endif
+    return a;
+}
+std::optional<Resolved> resolve(const Ticket& ticket,const Witness& witness,bool running){
+    const auto s=guest_story::native::verified_managed_controller_scope(ticket,witness);if(!s)return {};
+    auto* a=exact_actor(*s,running);if(!a)return {};
+    auto* support=a->character_physics_support();auto* movement=support?support->movement():nullptr;
+    auto* body=movement?movement->PHCharacter():nullptr;u64 step{};
+    if(!movement||!body||movement->ParentObject()!=static_cast<IGameObject*>(a)||movement->PHCapture()||movement->bNonInteractiveMode||
+       body->ForcedPhysicsControl()||!oxrmp_active_guest_motion_body(&Level().ObjectSpace,&Level().Objects,body,a,step))return {};
+    const auto fresh=guest_story::native::verified_managed_controller_scope(ticket,witness);
+    // Witness may synchronously hit lifecycle. Re-resolve current protected
+    // actor/controller/body before touching an old pointer a second time.
+    if(!fresh||!guest_story::same_owner_scope(*s,*fresh)||exact_actor(*fresh,running)!=a)return {};
+    auto* alive_support=a->character_physics_support();auto* alive_movement=alive_support?alive_support->movement():nullptr;
+    if(alive_movement!=movement||movement->PHCharacter()!=body||!oxrmp_active_guest_motion_body(&Level().ObjectSpace,&Level().Objects,body,a,step))return {};
+    return Resolved{*fresh,a,movement,body,step};
+}
+// A managed action witness may synchronously hit lifecycle. Re-resolve the
+// exact native row/controller/body directly afterward, before mutating them.
+// This helper does not invoke another external proof callback after the ACK.
+bool recheck(Resolved& r,bool running){
+    if(exact_actor(r.scope,running)!=r.actor)return false;
+    auto* support=r.actor->character_physics_support();auto* movement=support?support->movement():nullptr;
+    return movement==r.movement&&movement->PHCharacter()==r.body&&!movement->PHCapture()&&!movement->bNonInteractiveMode&&
+        !r.body->ForcedPhysicsControl()&&oxrmp_active_guest_motion_body(&Level().ObjectSpace,&Level().Objects,r.body,r.actor,r.step);
+}
+std::optional<Box> box_of(const Resolved& r){const auto b=r.movement->BoxID();return b<=2?std::optional<Box>(static_cast<Box>(b)):std::nullopt;}
+bool finite(const Fvector& v){return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z);}
+std::uint64_t millis(){return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());}
+std::optional<Factors> factors(CActor& a){
+    // Exact installed local actor section, not external strings or a
+    // constructor's partly unset m_fWalkAccel/etc. All normal coefficients
+    // are read with the same stock CInifile API after strict scalar checks.
+    if(!pSettings||!a.cNameSect().c_str()||std::string_view(a.cNameSect().c_str())!="actor")return {};
+    Factors f;
+    auto get=[&](const char* name,float& target,bool optional=false){
+        if(!pSettings->line_exist("actor",name)){if(optional){target=1.f;return true;}return false;}
+        const auto* raw=pSettings->r_string("actor",name);const auto v=raw?guest_actor::body_config::detail::scalar(raw):std::nullopt;
+        if(!v||pSettings->r_float("actor",name)!=*v)return false;target=*v;return true;
+    };
+    if(!get("walk_accel",f.walk)||!get("run_coef",f.run)||!get("run_back_coef",f.run_back)||!get("walk_back_coef",f.walk_back)||
+       !get("crouch_coef",f.crouch)||!get("walk_strafe_coef",f.walk_strafe,true)||!get("run_strafe_coef",f.run_strafe,true)||!get("jump_speed",f.jump_speed))return {};
+    const float weight=a.inventory().TotalWeight(),carry=a.MaxCarryWeight();
+    if(!std::isfinite(weight)||weight<0||!std::isfinite(carry)||carry<=0)return {};
+    if(const auto* pack=a.GetBackpack()){
+        f.backpack_walk=pack->m_fWalkAccel;f.overweight=weight>carry?pack->m_fOverweightWalkK:1.f;
+        f.jump_speed*=pack->m_fJumpSpeed; // actual own item, never multiply the base repeatedly
+    }
+    return valid(f)?std::optional<Factors>{f}:std::nullopt;
+}
+std::optional<Restrictions> restrictions(Resolved& r){
+    auto& a=*r.actor;auto& c=a.conditions();
+    const float weight=a.inventory().TotalWeight(),max_walk=a.MaxWalkWeight(),power=c.GetPower();
+    const float max_power=c.GetMaxPower();
+    if(!std::isfinite(weight)||weight<0||!std::isfinite(max_walk)||max_walk<=0||!std::isfinite(max_power)||max_power<=0||max_power>1.001f||
+       !std::isfinite(power)||power<0||power>max_power+.001f)return {};
+    const auto env=r.body->CheckInvironment();
+    // Climbing/ladder state needs its own actual registered interaction role.
+    if(env==peAtWall)return Restrictions{false,false,false,false,a.IsZoomAimingMode()};
+    const bool move=!a.IsTalking()&&!c.IsCantWalk()&&weight<=max_walk;
+    const bool run=move&&a.CanAccelerate(); // stock local condition/capture/acceleration lock (not HUD)
+    return Restrictions{move,run,move&&power>0&&!r.body->JumpState(),env==peOnGround,a.IsZoomAimingMode()};
+}
+std::optional<Wish> current_look(CActor& a,Box stance){
+    const float yaw=-a.cam_FirstEye()->GetWorldYaw(),pitch=-a.cam_FirstEye()->GetWorldPitch();
+    if(!std::isfinite(yaw)||!std::isfinite(pitch)||std::abs(pitch)>1.55335f)return {};
+    const double wrapped=std::remainder(double(yaw),2*3.14159265358979323846),rad=native_guest::orientation::rad;
+    return Wish{{0,0,std::int16_t(std::clamp(std::lround(wrapped/rad),-18000L,18000L)),
+        std::int16_t(std::clamp(std::lround(double(pitch)/rad),-8900L,8900L))},Pace::walk,stance!=Box::standing,false,false};
+}
+}
+struct HostController::State {
+    Scope scope;Inbox input;StepFence steps;Wish last_look;
+    std::thread::id thread=std::this_thread::get_id();
+    std::uint64_t last_jump{};bool jumped_once{},admitted_once{},input_retired{};
+    State(Scope proof,Wish look):scope(std::move(proof)),last_look(look){}
+};
+HostController::HostController()=default;
+HostController::~HostController(){if(state_||active_owner.load()==this)std::abort();} // actual owner must close or prove native detach
+bool HostController::open(const Ticket& ticket,const Witness& witness){
+    if(thread_!=std::this_thread::get_id()||state_||active_owner.load())return false;
+    const auto r=resolve(ticket,witness,true);if(!r)return false;
+    const auto box=box_of(*r);if(!box||!factors(*r->actor))return false;
+    const auto look=current_look(*r->actor,*box);if(!look)return false;
+    auto next=std::make_unique<State>(r->scope,*look);if(!next->input.bind(key_of(r->scope)))return false;
+    HostController* empty=nullptr;if(!active_owner.compare_exchange_strong(empty,this))return false;
+    state_=std::move(next);return true;
+}
+bool HostController::submit(const native_guest_motion::AcceptedWish& input,const Ticket& ticket,const Witness& witness){
+    if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id()||state_->input_retired)return false;
+    const auto admitted=guest_story::native::verified_scope(ticket,witness);
+    const auto r=resolve(ticket,witness,true);const auto now=millis();
+    if(!admitted||!r||!guest_story::same_owner_scope(state_->scope,r->scope)||!guest_story::same_owner_scope(*admitted,r->scope)||!input.live(now))return false;
+    const auto& s=r->scope;const auto& f=input.sample().frame;const auto& lease=input.lease();
+    if(!s.managed||f.solved.role!=s.managed->role||f.scope.identity.birth!=s.managed->birth||f.scope.grant!=s.managed->grant||
+       f.scope.identity.id!=s.native_actor||f.scope.identity.native_client!=s.native_client||f.scope.identity.member!=s.member.player()||
+       f.scope.world!=s.generation||lease.peer()!=s.peer||lease.session()!=s.session||lease.world()!=s.generation||!(f.scope.token==lease.offer().token))return false;
+    state_->admitted_once=true;return state_->input.push_received(key_of(s),input.sample(),now);
+}
+bool HostController::drive(const Ticket& ticket,const Witness& witness,const Witness& stance_phase){
+    if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id())return false;
+    const auto admitted=guest_story::native::verified_scope(ticket,witness);
+    auto r=resolve(ticket,witness,true);if(!r||!guest_story::same_owner_scope(state_->scope,r->scope)||!state_->steps.can_apply(Device.dwFrame,r->step))return false;
+    const bool active=admitted&&guest_story::same_owner_scope(*admitted,r->scope)&&!state_->input_retired;
+    if(active)state_->admitted_once=true;
+    else if(state_->admitted_once){state_->input.retire();state_->input_retired=true;} // ACK loss cannot revive held input
+    auto box=box_of(*r);auto limits=restrictions(*r);auto f=factors(*r->actor);if(!box||!limits||!f)return false;
+    const auto now=millis();auto intent=active?state_->input.take(key_of(r->scope),now):std::nullopt;
+    const bool had_input=bool(intent);
+    const auto neutral=[&]{auto idle=state_->last_look;idle.axes.forward=idle.axes.side=0;idle.pace=Pace::walk;idle.jump=idle.aim=false;
+        idle.crouch=*box!=Box::standing;return Intent{idle,false};};
+    if(!intent)intent=neutral();
+    const auto wanted=wanted_box(intent->wish,*limits);
+    if(had_input&&wanted!=*box&&limits->grounded&&stance_phase){
+        // Stock's genuine dynamic box probe freezes/steps its ordinary solver
+        // and calls the saved object contact callback. Never perform it unless
+        // the native owner independently proves this exact safe stance phase;
+        // unreviewed callbacks stay refused rather than pretending crouch.
+        const auto permitted=guest_story::native::verified_managed_controller_scope(ticket,stance_phase);
+        if(permitted&&guest_story::same_owner_scope(state_->scope,*permitted)){
+            auto checked=resolve(ticket,witness,true);if(!checked||!guest_story::same_owner_scope(state_->scope,checked->scope))return false;
+            // Re-resolve the body after the independent phase witness before
+            // dereferencing it. Stock performs its own temporary probe only
+            // in the actual permitted owner phase and without unreviewed
+            // object/collision-hit callbacks on this participant.
+            const auto still_admitted=guest_story::native::verified_scope(ticket,witness);
+            if(!recheck(*checked,true))return false;
+            const auto* damage=checked->body->CollisionDamageInfo();
+            if(still_admitted&&guest_story::same_owner_scope(*still_admitted,checked->scope)&&damage&&
+               !checked->body->ObjectContactCallBack()&&!damage->HitCallback()){
+                checked->movement->EnableCharacter();
+                checked->movement->ActivateBoxDynamic(static_cast<u32>(wanted)); // stock may refuse; use actual box afterward
+            }
+            r=resolve(ticket,witness,true);if(!r||!guest_story::same_owner_scope(state_->scope,r->scope))return false;
+            box=box_of(*r);limits=restrictions(*r);f=factors(*r->actor);if(!box||!limits||!f)return false;
+        }
+    }
+    if(had_input){
+        const auto last_ack=guest_story::native::verified_scope(ticket,witness);
+        if(!recheck(*r,true))return false;
+        // If callbacks/stance probe revoked ACK, zero the command and its
+        // pulse; do not keep an old positive scope across native mutation.
+        box=box_of(*r);limits=restrictions(*r);f=factors(*r->actor);if(!box||!limits||!f)return false;
+        if(!last_ack||!guest_story::same_owner_scope(*last_ack,r->scope)){
+            state_->input.retire();state_->input_retired=true;intent=neutral();
+        }
+    }
+    if(state_->jumped_once&&(now<state_->last_jump||now-state_->last_jump<300))limits->jump=false;
+    const auto command=plan(*intent,*f,*limits,*box);if(!command||!state_->steps.apply(Device.dwFrame,r->step))return false;
+    auto& a=*r->actor;auto* body=r->body;
+    const auto rotation=native_guest::orientation::to_stock({command->yaw,command->pitch});
+    // Native look is actual accepted stock actor orientation, separate from
+    // physical translation. This host participant never owns Device camera.
+    Fvector foot;body->GetPosition(foot);if(!finite(foot))return false;
+    a.r_model_yaw=a.r_model_yaw_dest=rotation.model_yaw;a.r_model_yaw_delta=0.f;
+    a.r_torso=SRotation(rotation.torso_yaw,rotation.torso_pitch,0.f);a.unaffected_r_torso=a.r_torso;a.r_torso_tgt_roll=0.f;
+    a.XFORM().rotateY(-rotation.model_yaw);a.XFORM().c.set(foot);
+    a.cam_FirstEye()->Set(-rotation.torso_yaw,rotation.torso_pitch,0.f);Fvector noise;noise.set(0,0,0);a.cam_FirstEye()->Update(foot,noise);
+    Fvector accel;accel.set(command->local_x,0,command->local_z);a.XFORM().transform_dir(accel);
+    const auto direction=a.cam_FirstEye()->Direction();
+    const auto native_look=current_look(a,*box);
+    if(!native_look||!finite(accel)||!finite(direction)||std::abs(direction.magnitude()-1.f)>.001f||
+       native_look->axes.pitch!=command->pitch||
+       (native_look->axes.yaw!=command->yaw&&std::abs(int(native_look->axes.yaw)-int(command->yaw))!=36000))return false;
+    // Exact physical controller operations used by stock Calculate, but NOT
+    // generic g_Physics/Calculate (border Lua, raw GE_HIT, camera effects,
+    // collision damage callback). Real host solver performs the motion.
+    body->SetCamDir(direction);body->SetMaximumVelocity(accel.magnitude()/10.f);
+    if(accel.square_magnitude()==0.f)body->CastActorCharacter()->CPHSimpleCharacter::SetAcceleration(accel);
+    else body->SetAcceleration(accel);
+    bool jumped=false;
+    if(command->jump){r->movement->SetJumpUpVelocity(command->jump_speed);body->Jump(accel);jumped=body->JumpState();
+        if(jumped){state_->last_jump=now;state_->jumped_once=true;auto& c=a.conditions();c.ConditionJump(a.inventory().TotalWeight()/a.MaxCarryWeight());
+            c.SetPower(c.GetPower());}} // actual native condition clamps own consumed stamina, never host actor0
+    u32 wish=(*box==Box::standing?0u:mcCrouch)|(!command->accelerated?mcAccel:0u);
+    if(command->local_z>0)wish|=mcFwd;else if(command->local_z<0)wish|=mcBack;
+    if(command->local_x>0)wish|=mcRStrafe;else if(command->local_x<0)wish|=mcLStrafe;
+    if(jumped)wish|=mcJump;
+    a.mstate_wishful=wish;a.NET_SavedAccel.set(accel);state_->last_look=intent->wish;state_->last_look.jump=false;
+    return true; // input was applied to real native controller; NOT a solved pose
+}
+std::optional<SolvedBody> HostController::observe(const Ticket& ticket,const Witness& witness){
+    if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id())return {};
+    const auto r=resolve(ticket,witness,true);if(!r||!guest_story::same_owner_scope(state_->scope,r->scope)||!state_->steps.observe(r->step))return {};
+    const auto box=box_of(*r);if(!box)return {};
+    Fvector foot,velocity;r->body->GetPosition(foot);r->body->GetVelocity(velocity);auto& a=*r->actor;
+    if(!finite(foot)||!finite(velocity)||std::abs(foot.x)>100000.f||std::abs(foot.y)>100000.f||std::abs(foot.z)>100000.f||
+       !std::isfinite(a.GetfHealth())||a.GetfHealth()<=0||a.GetfHealth()>1.f)return {};
+    const auto look=current_look(a,*box);if(!look)return {};
+    const auto rotation=native_guest::orientation::to_stock({look->axes.yaw,look->axes.pitch});
+    // Reconcile ONLY the local actor presentation/cache to actual stock ODE
+    // solved position. Never SetPosition/SetVelocity on the physical body.
+    a.XFORM().rotateY(-rotation.model_yaw);a.XFORM().c.set(foot);
+    auto* m=r->movement;m->vPosition.set(foot);m->vVelocity.set(velocity);m->fActualVelocity=velocity.magnitude();
+    m->gcontact_Was=r->body->ContactWas();m->CheckEnvironment(foot);m->bSleep=false;
+    // Do not clear collision-damage info; a separate actual authority owner
+    // must process damage before these roles are enabled for gameplay.
+    const bool jumping=r->body->JumpState(),moving=std::hypot(velocity.x,velocity.z)>=.2f;
+    a.mstate_old=a.mstate_real;a.mstate_real=(moving?(a.mstate_wishful&mcAnyMove):0u)|
+        (*box==Box::standing?0u:mcCrouch)|(a.mstate_wishful&mcAccel)|(jumping?mcJump:0u);
+    if(!jumping&&r->body->CheckInvironment()==peInAir)a.mstate_real|=mcFall;
+    companion_input::BodyPose pose{{std::int32_t(std::lround(foot.x*100.f)),std::int32_t(std::lround(foot.y*100.f)),
+        std::int32_t(std::lround(foot.z*100.f))},look->axes.yaw,std::uint16_t(std::lround(a.GetfHealth()*1000.f))};
+    if(!companion_input::valid(pose))return {};
+    return SolvedBody{pose,look->axes.pitch,{velocity.x,velocity.y,velocity.z},*box,jumping,moving,r->step};
+}
+bool HostController::close(const Ticket& ticket,const Witness& witness)noexcept{
+    try{
+        if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id())return false;
+        const auto r=resolve(ticket,witness,false);if(!r||!guest_story::same_owner_scope(state_->scope,r->scope))return false;
+        Fvector stop;stop.set(0,0,0);r->body->SetMaximumVelocity(0);r->body->CastActorCharacter()->CPHSimpleCharacter::SetAcceleration(stop);
+        r->actor->mstate_wishful&=~(mcAnyMove|mcJump);r->actor->NET_SavedAccel.set(stop);
+        state_->input.retire();state_->steps.retire();state_.reset();active_owner.store(nullptr);return true;
+    }catch(...){return false;}
+}
+bool HostController::retire_after_detach()noexcept{
+    if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id()||state_->scope.actor_life.alive())return false;
+    // Registry retires actor mark only after actual body/model/protected row
+    // teardown. Its independent CSE/client ownership may still be alive so
+    // it can safely retire those stock rows after the movement controller.
+    const auto& s=state_->scope;
+    if(g_pGameLevel&&s.scene==&Level()){
+        if(Level().Objects.OXRMP_IsHostParticipantID(s.native_actor)||Level().Objects.net_Find(s.native_actor)||
+           g_actor==s.actor||Level().CurrentControlEntity()==s.managed->row||Level().CurrentViewEntity()==s.managed->row)return false;
+    }else if(s.scene_life.alive())return false;
+    state_->input.retire();state_->steps.retire();state_.reset();active_owner.store(nullptr);return true;
+}
+}

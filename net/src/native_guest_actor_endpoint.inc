@@ -6,6 +6,7 @@ bool Endpoint::enable_native_guest_actor_host(){
 void Endpoint::disable_native_guest_actor_host(){
     if(!p_->server||!p_->dropin)return;
     p_->native_guest_actor_host_enabled=false;
+    disable_native_guest_role_host();
     for(auto& x:p_->probes)if(x.second.control&&x.second.control->native_guest.source)x.second.control->native_guest.retired=true;
 }
 std::optional<personal::Binding> Endpoint::native_guest_actor_binding(const observer_control::Lease& lease)const{
@@ -129,4 +130,36 @@ native_npc_identity::View Endpoint::native_npc_identity_view(const bootstrap::Of
        Clock::now()-p_->native_npc_identity_received>=Impl::native_npc_identity_ttl||!names::same_owner(*p_->native_npc_identity_request,image->scope))return {};
     const native_guest_actor::View actor{*own->row,own->grant,own->sequence};
     return names::matches(actor,image->scope)?image:names::View{};
+}
+
+#include "native_guest_role_endpoint.inc"
+
+bool Endpoint::request_native_visual_scene(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant){
+    namespace ns=native_ground_scene;
+    const auto own=native_guest_actor_view(verified,local,grant);
+    if(!own||!p_->remote||enet_list_size(&p_->remote->outgoingCommands)>=24)return false;
+    const ns::Scope scope{own->offer,own->grant,own->world,own->sequence,native_guest_actor::game_identity(*own)};
+    if(p_->native_visual_scene_request)return native_npc_identity::same_owner(*p_->native_visual_scene_request,scope);
+    if(!send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe,scope,0,{}})))return false;
+    p_->native_visual_scene_request=scope;return true;
+}
+bool Endpoint::observe_native_ground_scene(const native_ground_scene::Rows& actual){
+    if(!p_->server||!p_->dropin)return false;
+    if(!is_ready()||!p_->ground_open()||!p_->entity_base||!native_ground_scene::valid(actual)){
+        p_->native_ground_rows.reset();p_->native_ground_sampled={};return false;
+    }
+    const auto source=p_->ground_owners.find(id());
+    if(source==p_->ground_owners.end()||source->second.canonical.generation!=p_->ground_generation||source->second.canonical.level!=p_->level()||
+       source->second.canonical.owner!=id()||Clock::now()-source->second.sampled>=std::chrono::milliseconds(1500)||
+       !native_ground_scene::matches_actual(actual,source->second.canonical.drops))return false;
+    // Actual stock ground tracker and exact canonical host census both agree.
+    // No accepted foreign peer observation can become this native source.
+    p_->native_ground_rows=actual;p_->native_ground_sampled=Clock::now();return true;
+}
+native_ground_scene::View Endpoint::native_ground_scene_view(const bootstrap::Offer& verified)const{
+    const auto now=Clock::now();const auto live=dropin_offer();const auto& own=p_->native_guest_actor_mirror.view();const auto& f=p_->native_ground_mirror.view();
+    if(!live||!bootstrap::same(*live,verified)||!p_->native_guest_visual_current(now)||!own||!own->row||!f||
+       !native_npc_identity::same_owner(*p_->native_visual_scene_request,f->scope)||now-p_->native_ground_received>=Impl::native_ground_ttl)return {};
+    const native_guest_actor::View actor{*own->row,own->grant,own->sequence};
+    return native_npc_identity::matches(actor,f->scope)?f:native_ground_scene::View{};
 }

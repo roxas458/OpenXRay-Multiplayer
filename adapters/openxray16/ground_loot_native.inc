@@ -6,6 +6,7 @@
 #include "oxrmp/ground_loot.hpp"
 #include "oxrmp/handoff.hpp"
 #include "ground_loot_render.hpp"
+#include "corpse_rig_native.hpp"
 #include <chrono>
 #include <vector>
 
@@ -58,6 +59,23 @@ bool actual(std::uint16_t id,std::uint64_t& section,std::array<std::int32_t,3>& 
     f.special=item->is_helper_item() || item->has_any_upgrades();
     return ground_tracking::ordinary(f) && inventory_native::ground_position(object,position);
 }
+// The actual independent world item has its own native rigid transform and
+// installed config-backed mesh. A missing/mutated visual is explicitly
+// withheld, never inferred from an inventory icon or a remote model path.
+std::optional<native_ground_scene::Visual> actual_visual(std::uint16_t id,std::uint64_t section,const std::array<std::int32_t,3>& at){
+    std::uint64_t check=0;std::array<std::int32_t,3> position{};
+    if(!actual(id,check,position)||check!=section||position!=at)return {};
+    const auto* object=Level().Objects.net_Find(id);
+    const auto* key=ground_loot::local_section(section);
+    if(!object||!key||!pSettings->line_exist(key,"visual")||!object->Visual()||
+       !Level().ObjectSpace.GetBoundingVolume().contains(object->Position())||FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$"))return {};
+    const auto name=object->cNameVisual();const auto installed=pSettings->r_string(key,"visual");
+    const auto host=normalize_model(name.c_str()?name.c_str():"");
+    if(host.empty()||host!=normalize_model(installed?installed:""))return {};
+    string_path file;if(!FS.exist(file,"$game_meshes$",(host+".ogf").c_str()))return {};
+    const auto q=corpse_pose::native_rig::orientation(object->XFORM());if(!q)return {};
+    const auto model=model_id(host);return model?std::optional<native_ground_scene::Visual>(native_ground_scene::Visual{model,*q}):std::nullopt;
+}
 } // namespace
 void owner_drop(std::uint16_t id) noexcept {
     try {
@@ -95,8 +113,15 @@ void update(const Fvector& observer) {
         positions.emplace(b.local,p);return true;
     });
     ground_loot::List local;local.reserve(rows.size());
-    for(const auto& row:rows) local.push_back({row.token,row.section,positions.at(row.local)});
+    native_ground_scene::Rows visual;visual.reserve(rows.size());
+    for(const auto& row:rows){
+        const auto& at=positions.at(row.local);local.push_back({row.token,row.section,at});
+        if(native::is_host())visual.push_back({row.token,row.section,at,actual_visual(row.local,row.section,at)});
+    }
     native::ground_publish(local); // bridge retries latest state if the link is unavailable
+    // Separate native actual observation. The endpoint also checks the exact
+    // host canonical ground frame; a throttle/changed pose is not withdrawal.
+    if(native::is_host())native::publish_native_ground_scene(visual);
     s.visuals.show(native::ground_peers(),observer,native::sync_self(),now);
 }
 }

@@ -30,6 +30,9 @@
 #include "prepared_guest_world_owner.hpp"
 #endif
 #include <cstring>
+#include <cstdlib>
+// The existing stock render guard also used by RenderableBase's destructor.
+extern ENGINE_API bool g_bRendering;
 namespace oxrmp::static_surface {
 namespace {
 constexpr char route[]="oxrmp-static-map-check-v1"; // local literal; never supplied by a peer
@@ -205,7 +208,7 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
 #endif
     std::uint64_t grant_=0;
     Clock::time_point next_assets_{}, wait_until_{}, next_input_{};
-    bool registered_=false,captured_=false,presented_=false,closing_=false,grab_saved_=false,old_grab_=false;
+    bool renderer_acquired_=false,registered_=false,captured_=false,presented_=false,closing_=false,grab_saved_=false,old_grab_=false;
     u32 render_frame_=u32(-1),waiting_frame_=u32(-1);
     enum class Receipt {waiting, accepted, rejected};
     // Main-thread exact receipt only. Never read desired ObserverInput while
@@ -290,8 +293,9 @@ public:
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         if(source_.frontend.requested()!=persistent_mode_||persistent_mode_!=level_.OXRMP_PreparedGuestFrontend())return false;
 #endif
-        if(!pInput||!Device.b_is_Ready||Device.dwPrecacheFrame||load_screen_renderer.IsActive()||
-           !renderer_.acquire()||!verified(level_,source_)||!environment_valid()||
+        if(!pInput||!Device.b_is_Ready||Device.dwPrecacheFrame||load_screen_renderer.IsActive()||!renderer_.acquire())return false;
+        renderer_acquired_=true;
+        if(!verified(level_,source_)||!environment_valid()||
            source_.link->native_actor_capable()!=native_actor_requested()||
            (control_?!source_.link->control_capable():receive()!=Receipt::accepted))return false;
         // Exact stock texture finalization, but no Game().Load/HUD.Load/actor,
@@ -317,15 +321,18 @@ public:
         closing_=true;
         if(control_){input_.focus(false);if(grant_)source_.link->send_observer_control(input_.sample(),grant_);renderer_.camera_ready(false);}
         renderer_.finish_render();
-        // Do not display stale network NPCs while waiting for the stock
-        // EventAPI to process disconnect at the start of the next frame.
+        // close can run inside Device::DoRender (for example failed task
+        // drain). closing_ blocks every further Viewer frame/render, but
+        // stock RenderableBase::~RenderableBase requires !g_bRendering.
+        // Revoke evidence now and keep native meshes/spatial rows until
+        // the stock deferred disconnect calls the outer owner's clear().
 #if defined(OXRMP_PREPARED_GUEST_ACTOR)
         prepared_.retire();
 #endif
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        persistent_.retire();
+        persistent_.release_managed(source_);persistent_.retire();
 #endif
-        scene_.clear();journal_.clear();actions_.clear();
+        journal_.clear();actions_.clear();
         request_disconnect();
     }
     void IR_OnActivate()override{if(control_)input_.focus(true);}
@@ -367,7 +374,7 @@ public:
                         applied=rows&&persistent_.publish_scene_rows(*rows);
                     });
                 }catch(...){applied=false;}
-                if(!applied){close();return;}
+                if(!applied||!persistent_.managed_frame(source_,grant_)){close();return;}
             }
         }else
 #endif
@@ -377,7 +384,14 @@ public:
 #endif
         if(control_&&now>=next_input_){
             next_input_=now+std::chrono::milliseconds(33);
-            source_.link->send_observer_control(input_.sample(),grant_);
+            auto wish=input_.sample();
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+            // Never drive pending kinematic authority after the host's actual
+            // managed role has been acknowledged. Keep zero axes for the
+            // existing lease heartbeat until typed managed input is available.
+            if(persistent_mode_&&persistent_.managed()){wish.forward=0;wish.side=0;}
+#endif
+            source_.link->send_observer_control(wish,grant_);
         }
         // No CGamePersistent::OnFrame (would be SP scripts/scheduler). This
         // uses only sky renderer assets and physical bounds loaded locally.
@@ -426,20 +440,23 @@ public:
         }
     }
     void clear()noexcept{
+        // Only the stock owner inverse may destroy models. A teardown inside
+        // RenderBegin/End or without our exact drained renderer is invalid.
+        if(g_bRendering)std::abort();
         if(registered_){
             Device.seqFrame.Remove(this);Device.seqRender.Remove(this);registered_=false;
         }
         if(captured_){if(pInput)IR_Release();captured_=false;}
         if(grab_saved_){if(pInput)pInput->GrabInput(old_grab_);grab_saved_=false;}
-        renderer_.finish_render();
+        if(renderer_acquired_&&!renderer_.finish_render())std::abort();
         scene_.clear();journal_.clear();actions_.clear(); // renderer + native spatial space still live
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        persistent_.clear(); // exact actual actor/view/row/body/Game then solver
+        persistent_.release_managed(source_);persistent_.clear(); // exact actual actor/view/row/body/Game then solver
 #endif
 #if defined(OXRMP_PREPARED_GUEST_ACTOR)
         prepared_.clear(); // owner's event teardown, never inside render callback
 #endif
-        renderer_.clear(); // every spectator camera task completed synchronously
+        renderer_.clear();renderer_acquired_=false; // every spectator camera task completed synchronously
         if(g_pGamePersistent==nullptr)return;
         g_pGamePersistent->ShowLoadingScreen(false);
         outcome=control_?(presented_?Outcome::control_closed:Outcome::control_unavailable):

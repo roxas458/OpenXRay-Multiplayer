@@ -624,3 +624,96 @@ shared ordinary item pickup. A future admitted host/guest transaction needs
 real host native actor ownership, binding/phase/ack authority, exact appropriate
 active native controller and story/item callback boundaries before those
 operations or production Ready can be enabled.
+
+### Typed managed-role handshake (OV4; no current native host grant caller)
+
+The extra local-only developer option `OXRMP_LOCAL_MANAGED_GUEST=1`, on top
+of the matched persistent frontend, requests an independent typed managed
+role **only while** the exact actual local actor/body/Game/camera and Scene
+rows are retained. The request names the verified current Offer, pending
+transport grant/world, exact native ID/client/birth/member and actual observed
+actor and Game sequences. It is not a stock packet, installation proof the
+host can trust, or native Ready. The host can see the exact request only when
+its explicit role listener is enabled and current own OV1/OV2/pairing/lease
+remain valid. Requests cannot activate the host on their own.
+
+The host's `native_guest_role::HostEvidence` is privately constructed by the
+actual native Registry; source identity must equal its exact already
+published native actor source, with separate current role and controller
+lifetime marks. Its synchronous owner-thread read callback must check actual
+managed host actor, native independent owner, story exclusions and active
+stock controller, then report a strictly scoped role generation and an
+actual nonzero solved physics-step count. The current native host
+quarantine deliberately **does not call** this grant publisher. The only
+current proof source is test-only; an ordinary native pending CSE or detached
+host actor is not a role. No callback or engine pointer is retained by ENet
+polling, and role source revalidation is required on current frames.
+
+Guest acceptance is separate from stock Game state: it acknowledges only a
+fresh exact own role receipt whose OV1/OV2 sequence is already installed in
+its retained local native body/Game/Scene, not merely received from ENet.
+Host authorization remains absent until a scoped acknowledgement is received,
+and expires unless new receipt sequences are actually acknowledged. A cached
+unchanged solver count cannot extend the separate solved-step freshness window. An old
+receipt, missing current source, stale ACK, socket/pairing/owner/clock loss,
+explicit release, or changed grant/birth withdraws the role without same-grant
+resurrection. Before native managed input is implemented, a locally acknowledged
+managed role suppresses pending kinematic movement (zero axes heartbeat only);
+there is no new gameplay item or quest action, no host pose override, and no
+stock connected/Ready flag.
+
+Portable strict C++17 ENet verification linked the edited actual endpoint
+with matching portable core/ENet libs: exact request, wrong binding/mark/source
+refusal, host candidate not yet acknowledged, new solved-step acknowledgement,
+source withdrawal, new Offer/birth and stale-ACK expiry with no resurrection
+or Ready passed. The codec and lifetime mirror pass C++20 UBSan; extracted
+actual persistent owner sequencing with spies proves waiting without receipt,
+no acknowledgement before the matching local actor/clock sequence is installed,
+acknowledgement only on exact retained context, and withdrawal/retirement.
+This adds the transport and guest owner boundary, not a gameplay host actor.
+
+### Exact managed story exclusion and action witness
+
+A separate `managed_host_participant` Book role uses the verified campaign
+GUID only as a **tagged canonical story-owner key**, not an account, ordinary
+player GUID, or personal inventory Binding. Its actual guest member remains
+independently verified and distinct. The managed identity includes the host's
+native birth, pending grant, separate managed generation and exact protected
+IGameObject row pointer. The ordinary stock role verifier is unchanged and
+cannot claim this managed role merely by setting a wire flag.
+
+Only the native Registry can construct `ManagedEvidence`, with independent
+real role/controller/scene/actor/owner/lease lifetime witnesses. A deny-only
+Book claim must exist before activating the protected actor's native body.
+The matched native verifier resolves the exact private map pointer (before
+casting), independent CActor/CInventoryOwner/CSE/client backreferences, actual
+actor0 story owner, current native host Level/campaign GUID and ALife
+exclusion. It rejects stock guest Connected, Ready, spawn and ordinary
+control/view flags. A separate controller scope requires actual loaded native
+movement condition and a genuine body in the active stock solver, but is
+only for zero-input provisioning and solved native observation before OV4 ACK.
+Typed action scope additionally requires independent current role/ACK evidence;
+`verified_host_actor` returns only that exact actual host actor/inventory/CSE/
+client/Level view. Protected map erase and actor lifetime retirement are
+required before releasing the deny-only Book; ordinary hidden `net_Find`
+absence alone never releases it.
+
+Portable C++17 and C++20 UBSan managed-scope and existing stock role tests pass
+with pinned source audit. The active solver/native movement checks require the
+matching host participant and movement source kit. This stage does not mint a
+host role from the detached resource fixture; actual body installation and
+owner-frame controller bridge are subsequent integrated native verification.
+
+The native pending-resident owner also now has an irrevocable, exact local
+handoff for a single verified managed role. It retains the existing privately
+paired lease, but once the role takes ownership the old CDB body cannot move,
+perform legacy item/dialogue actions, supply contact/custody positions, or
+resume authority after role withdrawal. The existing OC transport heartbeat
+can only be refreshed from actual native solved host state after takeover;
+rate-rejected feedback cannot refresh the old reported seed. Host/remote
+presentation of this private participant uses only a subsequent real solved
+sample, never the older pending pose (the separate renderer proxy remains a
+proxy until genuine managed actor rendering is installed). Portable owner
+contract tests cover exact lease/mark, strictly advancing solved steps, stale
+sample expiry and same-Offer no-fallback. Activation remains contingent on the
+actual managed Registry/host native body/controller transaction.

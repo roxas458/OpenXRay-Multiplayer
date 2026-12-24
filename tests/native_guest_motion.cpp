@@ -1,0 +1,69 @@
+#include "native_guest_motion.hpp"
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+namespace m=oxrmp::guest_motion;
+using oxrmp::companion_input::Move;
+#define CHECK(x) do{if(!(x))throw std::runtime_error(std::string("guest motion line ")+std::to_string(__LINE__)+": " #x);}while(false)
+bool near(float a,float b){return std::abs(a-b)<.0001f;}
+int main()try{
+    oxrmp::lifetime::Owner lease,other;
+    const m::Key key{51,3,7,9,91,lease.mark()},wrong{51,3,7,9,91,other.mark()};
+    m::Inbox box;CHECK(box.bind(key));CHECK(!box.bind(key));
+    const m::Wish forward{{100,0,9000,-500},m::Pace::run,false,false,false};
+    auto held=forward;held.jump=true;
+    CHECK(!box.push(wrong,1,held,100));CHECK(box.push(key,1,held,100));
+    auto take=box.take(key,100);CHECK(take&&take->jump&&take->wish.axes==forward.axes);
+    take=box.take(key,120);CHECK(take&&!take->jump);
+    CHECK(!box.push(key,1,held,120));CHECK(box.push(key,2,held,120));CHECK(!box.take(key,120)->jump);
+    CHECK(box.push(key,3,forward,140));CHECK(!box.push(key,4,held,141)); // rate-rejected jump is never delayed or replayed
+    CHECK(!box.push(key,4,held,190));CHECK(box.push(key,5,held,190));CHECK(!box.take(key,190)->jump);
+    CHECK(box.push(key,6,forward,210));CHECK(box.push(key,7,held,230));CHECK(box.take(key,230)->jump);
+    CHECK(!box.take(key,450));CHECK(!box.take(wrong,240));CHECK(!box.push(key,8,held,229));
+    CHECK(box.push(key,9,forward,450));CHECK(box.take(key,451));lease.retire();CHECK(!box.take(key,451));
+    CHECK(!box.push(key,10,held,470)&&!box.bind(wrong));box.retire();CHECK(!box.bind(wrong));
+    // Continuing fresh movement samples MUST NOT keep an unconsumed ancient
+    // jump edge alive, nor resurrect it after the held input has expired.
+    m::Inbox stale;CHECK(stale.bind(wrong));CHECK(stale.push(wrong,1,held,100));
+    CHECK(stale.push(wrong,2,forward,200));CHECK(stale.push(wrong,3,forward,300));
+    const auto aged=stale.take(wrong,320);CHECK(aged&&!aged->jump);
+    m::Inbox stale2;CHECK(stale2.bind(wrong));CHECK(stale2.push(wrong,1,held,100));
+    CHECK(stale2.push(wrong,2,forward,400));const auto late=stale2.take(wrong,400);CHECK(late&&!late->jump);
+
+
+    // A native controller sees a host Endpoint receipt, not a local clock
+    // reset. Even a fresh move cannot carry an old edge past its own TTL.
+    m::Inbox received;CHECK(received.bind(wrong));
+    const oxrmp::native_guest_role::Scope own{{44,71,2,7},16,5,3,4,{17,91,3,{5,17}}};
+    const oxrmp::native_guest_motion::Frame in{own,1,{77,12},1,forward};
+    const oxrmp::native_guest_motion::Sample sample{in,100,90};
+    CHECK(received.push_received(wrong,sample,290));CHECK(received.take(wrong,309)->jump);CHECK(!received.take(wrong,320));
+    auto in2=in;in2.ordinal=2;CHECK(!received.push_received(wrong,{in2,100,{}},320));
+    CHECK(received.push_received(wrong,{in2,300,90},310));CHECK(!received.take(wrong,320)->jump);
+    CHECK(!received.push_received(wrong,{in2,300,{}},321));
+
+    const m::Factors f{10.f,2.f,1.5f,.5f,.25f,.8f,.9f,5.f,1.f,1.f};
+    m::Restrictions r{true,true,true,true,false}; // can move/run/jump, grounded, actual weapon not aiming
+    auto plan=m::plan({forward,false},f,r,m::Box::standing);CHECK(plan&&near(plan->local_x,0)&&near(plan->local_z,20.f)&&plan->accelerated);
+    auto walk=forward;walk.pace=m::Pace::walk;walk.axes.side=100;walk.axes.forward=0;
+    plan=m::plan({walk,false},f,r,m::Box::standing);CHECK(plan&&near(plan->local_x,8)&&near(plan->local_z,0)&&!plan->accelerated);
+    auto diagonal=forward;diagonal.axes.forward=70;diagonal.axes.side=70;
+    plan=m::plan({diagonal,false},f,r,m::Box::standing);CHECK(plan&&near(std::hypot(plan->local_x,plan->local_z),18.f));
+    auto back=forward;back.axes.forward=-100;plan=m::plan({back,false},f,r,m::Box::standing);CHECK(plan&&near(plan->local_z,-15.f));
+    back.pace=m::Pace::walk;plan=m::plan({back,false},f,r,m::Box::standing);CHECK(plan&&near(plan->local_z,-5.f));
+    auto crouch=forward;crouch.crouch=true;CHECK(m::wanted_box(crouch,r)==m::Box::crouch_run);
+    plan=m::plan({crouch,true},f,r,m::Box::crouch_run);CHECK(plan&&near(plan->local_z,5.f)&&!plan->jump);
+    // Failed standing/accelerated crouch transition uses actual collider, never a fake stance.
+    plan=m::plan({forward,false},f,r,m::Box::crouch_walk);CHECK(plan&&near(plan->local_z,2.5f)&&!plan->accelerated);
+    auto aim=forward;aim.aim=true;plan=m::plan({aim,true},f,r,m::Box::standing);CHECK(plan&&near(plan->local_z,10.f)&&!plan->jump&&!plan->accelerated);
+    plan=m::plan({held,true},f,r,m::Box::standing);CHECK(plan&&plan->jump&&near(plan->jump_speed,5.f));
+    r.grounded=false;plan=m::plan({held,true},f,r,m::Box::standing);CHECK(plan&&!plan->jump&&near(plan->local_z,1.f));r.grounded=true;
+    r.move=false;plan=m::plan({held,true},f,r,m::Box::standing);CHECK(plan&&near(plan->local_z,0)&&!plan->jump);r.move=true;
+    r.actual_aim=true;plan=m::plan({held,true},f,r,m::Box::standing);CHECK(plan&&near(plan->local_z,10.f)&&!plan->jump);
+    auto invalid=forward;invalid.axes.forward=100;invalid.axes.side=100;CHECK(!m::plan({invalid,false},f,r,m::Box::standing));
+    invalid=forward;invalid.pace=static_cast<m::Pace>(99);CHECK(!m::plan({invalid,false},f,r,m::Box::standing));
+    auto malformed=f;malformed.walk=0;CHECK(!m::plan({forward,false},malformed,r,m::Box::standing));
+    m::StepFence steps;CHECK(!steps.observe(9));CHECK(steps.apply(11,10));CHECK(!steps.apply(11,10));CHECK(!steps.observe(10));CHECK(steps.observe(11));CHECK(!steps.observe(11));CHECK(!steps.apply(10,11));CHECK(steps.apply(12,11));CHECK(!steps.observe(11));CHECK(steps.observe(12));steps.retire();CHECK(!steps.apply(13,12)&&!steps.observe(13));
+    std::cout<<"typed exact-role motion held deadline, one-shot jump, stock acceleration/actual collider policy and solved-step fence\n";
+    return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}

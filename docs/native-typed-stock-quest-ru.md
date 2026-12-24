@@ -140,3 +140,5 @@ Lua replacements/canonical script context, не подавлять все callba
   portable + source проверка прошла; дополнительный повтор native TU нужен
   при очередном серийном matched build. Полный native runtime link/playtest
   и retail квестовый проход пока НЕ выполнены.
+
+Продолжение: [проверка точных загруженных Lua-предикатов и личных эффектов](native-stock-script-effects-ru.md).

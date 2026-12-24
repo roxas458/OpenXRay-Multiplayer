@@ -2,6 +2,8 @@
 // no pending observer, script dispatch, invented task or personal payment.
 #include "typed_stock_native.hpp"
 #include "typed_stock_metadata.hpp"
+#include "stock_script_shape_lua.hpp"
+#include "xrServer_Objects_ALife_Items.h"
 #include "pending_observer_reach.hpp"
 #include "xrScriptEngine/script_callback_ex.h"
 #include <atomic>
@@ -82,6 +84,35 @@ std::optional<Bag> bag(CActor& a){
         b.items.push_back({obj.ID(),&obj,item->GetCondition()});}
     std::sort(b.items.begin(),b.items.end(),[](const auto& x,const auto& y){return x.id<y.id;});return b;
 }
+// Read-only member-owned inventory predicate. No global Actor()/host bag
+// lookup. Require a complete actual local CInventory + CSE parent/owner mirror,
+// not a peer count, detached supplies or inventory name guessed from Lua.
+using Supplies=std::set<stock_script_shape::Supply>;
+std::optional<Supplies> member_supplies(CActor& a,const Scope& s){
+    auto* owner=smart_cast<CInventoryOwner*>(&a);auto& inv=a.inventory();
+    if(!owner||owner!=s.info_owner||&inv!=s.inventory||inv.GetOwner()!=owner||&a!=s.actor||&a==g_actor||a.ID()!=s.native_actor||inv.m_all.size()>512||
+       !Level().Server||!g_ai_space||!ai().get_alife())return {};
+    auto& host=*Level().Server;auto& sim=ai().alife();auto* companion=smart_cast<CSE_ALifeCreatureActor*>(host.ID_to_entity(s.native_actor));
+    if(!companion||companion->ID!=a.ID()||!companion->owner||companion->owner!=s.native_owner||companion->owner->owner!=companion||
+       host.ID_to_client(companion->owner->ID)!=companion->owner||!companion->owner->flags.bConnected||companion->m_bALifeControl||
+       sim.objects().object(companion->ID,true)||companion->children.size()!=inv.m_all.size())return {};
+    std::set<u16> ids,children,server_children,local_children;Supplies out;
+    for(const auto* item:inv.m_all){
+        if(!item||item->m_pInventory!=&inv)return {};
+        const auto& obj=item->object();const auto id=obj.ID();const auto* entity=host.ID_to_entity(id);
+        const auto* server_item=dynamic_cast<const CSE_ALifeInventoryItem*>(entity);
+        if(!id||id==UINT16_MAX||!ids.insert(id).second||obj.H_Parent()!=&a||obj.getDestroy()||Level().Objects.net_Find(id)!=&obj||
+           !entity||!server_item||entity->ID!=id||entity->ID_Parent!=a.ID()||entity->owner!=companion->owner||entity->m_bALifeControl||
+           entity->ID_Phantom!=UINT16_MAX||sim.objects().object(id,true)||!entity->s_name.c_str()||!obj.cNameSect().c_str()||obj.cNameSect()!=entity->s_name)return {};
+        for(const auto k:stock_script_shape::supplies)if(stock_script_shape::section(k)==obj.cNameSect().c_str())out.insert(k);
+    }
+    for(auto id:companion->children)if(!children.insert(id).second)return {};
+    for(u32 id=0;id<UINT16_MAX;++id){const auto* e=host.ID_to_entity(static_cast<u16>(id));if(e&&e->ID_Parent==a.ID()){if(e->ID!=id)return {};server_children.insert(static_cast<u16>(id));}}
+    const auto n=Level().Objects.o_count();if(n>UINT16_MAX)return {};
+    for(u32 i=0;i<n;++i){const auto* e=Level().Objects.o_get_by_iterator(i);if(e&&e->H_Parent()==&a){if(Level().Objects.net_Find(e->ID())!=e||!local_children.insert(e->ID()).second)return {};}}
+    if(children!=ids||server_children!=ids||local_children!=ids||!guest_story::live(s))return {};
+    return out;
+}
 bool callbacks_clear(CActor& story){
     return !story.IsTalking()&&!gs::blocked_object(&story)&&story.OXRMP_NoBoundCallback(GameObject::eInventoryInfo)&&
            story.OXRMP_NoBoundCallback(GameObject::eTaskStateChange)&&CurrentGameUI()&&!CurrentGameUI()->TopInputReceiver();
@@ -95,10 +126,10 @@ template<class Indexed>const ITEM_DATA* unique(const shared_str& key){
     for(int i=0;i<=max;++i){const auto* r=Indexed::GetByIndex(i,true);if(r&&r->id==key){if(one)return nullptr;one=r;}}
     return one;
 }
-std::optional<Definition> derive(const shared_str& dialog,CActor& story,const stock_quest::View& view,CGameTask*& root){
+std::optional<Definition> derive(const shared_str& dialog,CActor& story,const stock_quest::View& view,CGameTask*& root,const std::optional<Supplies>& member,Status& denial){
     const auto* source=unique<CPhraseDialog>(dialog);if(!source||!source->_xml)return {};
     auto& xml=*source->_xml;RestoreXmlRoot restore_dialog{xml,xml.GetLocalRoot()};auto node=xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file);
-    const auto shape=metadata::dialogue_xml(xml,node,dialog.c_str());if(!shape)return {};
+    const auto shape=metadata::dialogue_xml(xml,node,dialog.c_str(),true);if(!shape)return {};
     // Only AFTER static source validation: dynamic init_func cannot run here.
     CPhraseDialog actual;actual.Load(dialog);if(!metadata::loaded_dialogue(actual,*shape))return {};
     for(const auto& info:shape->have)if(!story.HasInfo(info.c_str()))return {};
@@ -127,8 +158,32 @@ std::optional<Definition> derive(const shared_str& dialog,CActor& story,const st
     auto unlocks=metadata::strings(portion.DialogNames());if(!unlocks)return {};
     std::vector<std::string> identity{shape->text,text,tx->title,tx->text,std::to_string(tx->priority)};
     identity.insert(identity.end(),unlocks->begin(),unlocks->end());
+    std::optional<stock_script_shape::Plan> condition,action;
+    // The pinned stock UI topic precondition's first speaker is the initiating
+    // actor; the terminal root's action is also spoken by that actor. Only
+    // exact observed direct stock method prototypes are supported. No Lua call
+    // and no story-actor redirect. Already loaded functions only.
+    if(!shape->condition.empty()){
+        if(!GEnv.ScriptEngine)return {};
+        condition=stock_script_shape::review(GEnv.ScriptEngine->lua(),shape->condition,stock_script_shape::Role::dialogue_condition);
+        if(!condition||!condition->required||!member)return {};
+        identity.push_back("condition="+shape->condition);
+        identity.push_back("required="+std::string(stock_script_shape::section(*condition->required)));
+    }
+    if(!shape->action.empty()){
+        if(!GEnv.ScriptEngine)return {};
+        action=stock_script_shape::review(GEnv.ScriptEngine->lua(),shape->action,stock_script_shape::Role::root_action);
+        if(!action)return {};
+    }
     Definition d{grant?Kind::grant:Kind::finish,shape->dialogue,"0",shape->info,task,tx->complete_info,label,shape->have,shape->lacks,root_key,std::move(identity)};
-    return compatible(d,view)?std::optional<Definition>(std::move(d)):std::nullopt;
+    if(!compatible(d,view))return {};
+    if(condition&&!member->count(*condition->required)){denial=Status::missing_member_item;return {};}
+    // Recognized transfer/reward is not a successful quest. Stock TransferItem
+    // queues asynchronous GE_TRADE_SELL/BUY; money needs its own durable state.
+    // The live registered participant transaction provider must prove both
+    // recipients and checkpoint/recovery before any such action can commit.
+    if(action){denial=Status::personal_effect_unavailable;return {};}
+    return d;
 }
 std::optional<Inspection> inspect(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,Status& why){
     why=Status::unavailable;const auto s=gs::verified_scope(ticket,witness);auto view=canonical();if(!s||!view||!g_actor||!callbacks_clear(*g_actor)){
@@ -139,12 +194,19 @@ std::optional<Inspection> inspect(const guest_story::Book::Ticket& ticket,const 
     auto near=contact(*actor,view->context);if(!near){why=Status::no_target;return {};}
     why=Status::unsupported_effect;const auto& names=near->owner->CharacterInfo().ActorDialogs();if(names.empty()||names.size()>64)return {};
     auto guest_bag=bag(*actor),host_bag=bag(*g_actor);if(!guest_bag||!host_bag)return {};
+    const auto member=member_supplies(*actor,*s);
     std::optional<Definition> definition;CGameTask* selected_root=nullptr;
     std::set<std::string> seen;
     for(const auto& name:names){if(!name.c_str()||!seen.insert(name.c_str()).second)continue;CGameTask* root=nullptr;
-        auto candidate=derive(name,*g_actor,*view,root);if(candidate){if(definition)return {};definition=std::move(candidate);selected_root=root;}}
-    if(!definition)return {};
+        Status denied=Status::unsupported_effect;auto candidate=derive(name,*g_actor,*view,root,member,denied);
+        if(denied==Status::personal_effect_unavailable)why=denied;
+        else if(denied==Status::missing_member_item&&why==Status::unsupported_effect)why=denied;
+        if(candidate){if(definition)return {};definition=std::move(candidate);selected_root=root;}}
+    if(!definition||why==Status::personal_effect_unavailable)return {};
     const auto check=gs::verified_scope(ticket,witness);if(!check||check->actor!=s->actor||!check->lease_life.same(s->lease_life))return {};
+    // Reconfirm after native callback inspection. No stale/local fallback for
+    // required supply or member-owned child identities.
+    if(member!=member_supplies(*actor,*check)||!(guest_bag==bag(*actor))||!(host_bag==bag(*g_actor)))return {};
     typed_stock_quest::Scope proof{view->context,s->peer,s->native_actor,s->native_client,near->object->ID(),near->object->story_id(),near->agent,s->member.player(),
         s->lease_life,s->actor_life,s->scene_life,s->owner_life,near->object,s->actor,s->native_owner};
     Snapshot snapshot{proof,std::move(*definition),std::move(*view),BagStamp{std::move(*guest_bag),std::move(*host_bag)}};

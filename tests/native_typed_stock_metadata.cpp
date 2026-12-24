@@ -26,6 +26,22 @@ int run(){
         "<dialog id='typed_fixture'><phrase_list><phrase id='0'><text>no</text><give_info>accepted_info</give_info><action>pay_host</action></phrase></phrase_list></dialog>"}){
         CUIXml bad;CHECK(bad.Set(invalid,false)&&!m::dialogue_xml(bad,bad.GetRoot(),"typed_fixture"));}
     {
+        CUIXml scripted;CHECK(scripted.Set("<dialog id='typed_script_fixture'><precondition>stock_fixture.has_supply</precondition><phrase_list><phrase id='0'><text>Turn in</text><give_info>done_info</give_info><action>stock_fixture.exchange</action></phrase></phrase_list></dialog>",false));
+        CHECK(!m::dialogue_xml(scripted,scripted.GetRoot(),"typed_script_fixture"));
+        const auto candidate=m::dialogue_xml(scripted,scripted.GetRoot(),"typed_script_fixture",true);
+        CHECK(candidate&&candidate->condition=="stock_fixture.has_supply"&&candidate->action=="stock_fixture.exchange");
+        {
+            Builder builder;CHECK(builder.start_load_shared("typed_script_fixture"));
+            builder.get_sd()->m_ScriptDialogHelper.Load(&scripted,scripted.GetRoot());builder.add(scripted);builder.finish_load_shared();
+            CPhraseDialog actual;actual.Load("typed_script_fixture");CHECK(m::loaded_dialogue(actual,*candidate));
+            actual.GetPhrase("0")->GetScriptHelper()->AddAction("another_effect");
+            CHECK(!m::loaded_dialogue(actual,*candidate)); // XML/original loaded metadata must agree exactly
+        }
+        CPhraseDialog::DeleteSharedData();
+        CUIXml invalid;CHECK(invalid.Set("<dialog id='typed_script_fixture'><phrase_list><phrase id='0'><text>No</text><give_info>done_info</give_info><precondition>root_check</precondition></phrase></phrase_list></dialog>",false));
+        CHECK(!m::dialogue_xml(invalid,invalid.GetRoot(),"typed_script_fixture",true));
+    }
+    {
         CInfoPortion portion;CHECK(portion.start_load_shared("typed_info_fixture"));auto* data=portion.get_sd();data->m_GameTasks.emplace_back("typed_fixture_task");portion.finish_load_shared();
         const auto tasks=m::info(portion);CHECK(tasks&&tasks->size()==1&&tasks->front()=="typed_fixture_task");
         data->m_InfoScriptHelper.AddAction("do_not_pay");CHECK(!m::info(portion));

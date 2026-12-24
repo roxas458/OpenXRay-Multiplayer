@@ -30,9 +30,27 @@ class HostParticipant final {
     const CInifile* const settings_;
     CActor* actor_{};
     bool registered_=false;
+    // Native local actor identity is distinct from the committed CSE/owner
+    // marks. Mint only after actual exact native scene row insertion.
+    std::optional<lifetime::Owner> actor_life_;
+    std::optional<lifetime::Mark> actor_witness()const noexcept;
+#if defined(OXRMP_NATIVE_GUEST_HOST_RESOURCES_FIXTURE)
+    struct Resources;
+    std::unique_ptr<Resources> resources_;
+    // Dormant controller resource witness only, NOT an active body or solver
+    // admission. A future body/role has its own independently proven mark.
+    std::optional<lifetime::Owner> controller_life_;
+    std::optional<lifetime::Mark> controller_resource_witness()const noexcept;
+    bool resource_busy_=false;
+    bool prepare_resources();
+    bool refresh_resources();
+    bool resources_intact()const noexcept;
+    bool close_resources()noexcept;
+#endif
     HostParticipant(observer_control::Scope,const CSE_Abstract*,const xrClientData*,const xrClientData*,
         lifetime::Mark,lifetime::Mark,lifetime::Mark,Observation);
     CLevel* anchor()const noexcept;
+    bool base_dormant()const noexcept;
     bool dormant()const noexcept;
     static std::unique_ptr<HostParticipant> create(observer_control::Scope,const CSE_Abstract*,const xrClientData*,
         const xrClientData*,lifetime::Mark,lifetime::Mark,lifetime::Mark,const Observation&);

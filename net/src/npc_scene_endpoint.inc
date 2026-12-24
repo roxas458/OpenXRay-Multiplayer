@@ -87,7 +87,7 @@ bool Endpoint::capture_visual_overlay()const{
     if(!p_->server||!p_->dropin||!p_->observer_host_enabled||!is_ready())return false;
     const auto now=Clock::now();
     for(const auto& it:p_->probes){const auto& to=it.second;
-        if(to.visual_capable&&to.control&&p_->observer_lease_current(it.first,to,to.control->lease,now))return true;}
+        if((to.visual_capable||p_->native_guest_visual_current(it.first,to,now))&&to.control&&p_->observer_lease_current(it.first,to,to.control->lease,now))return true;}
     return false;
 }
 bool Endpoint::publish_visual_overlay(std::vector<visual_overlay::Row> rows){
@@ -111,7 +111,7 @@ bool Endpoint::publish_visual_overlay(std::vector<visual_overlay::Row> rows){
 std::shared_ptr<const visual_overlay::Frame> Endpoint::visual_overlay_view(const bootstrap::Offer& verified)const{
     const auto live=dropin_offer();
     const auto& view=p_->visual_mirror.view();
-    return p_->visual_requested&&live&&bootstrap::same(*live,verified)&&has_observer_control(verified)&&
+    return (p_->visual_requested||p_->native_guest_visual_current(Clock::now()))&&live&&bootstrap::same(*live,verified)&&has_observer_control(verified)&&
        p_->observer_permit&&view&&view->grant==p_->observer_permit->key.serial&&
        Clock::now()-p_->visual_received<std::chrono::milliseconds(500)?view:nullptr;
 }
@@ -120,7 +120,7 @@ bool Endpoint::capture_corpse_scene()const{
     if(!p_->server||!p_->dropin||!p_->observer_host_enabled||!is_ready())return false;
     const auto now=Clock::now();
     for(const auto& it:p_->probes){const auto& to=it.second;
-        if(to.corpse_capable&&to.control&&p_->observer_lease_current(it.first,to,to.control->lease,now))return true;
+        if((to.corpse_capable||p_->native_guest_visual_current(it.first,to,now))&&to.control&&p_->observer_lease_current(it.first,to,to.control->lease,now))return true;
     }
     return false;
 }
@@ -148,7 +148,7 @@ bool Endpoint::publish_corpse_scene(corpse_pose::Rows actual){
 }
 std::shared_ptr<const corpse_pose::Received> Endpoint::corpse_scene_view(const bootstrap::Offer& verified)const{
     const auto& view=p_->corpse_mirror.view();
-    return p_->corpse_requested&&has_observer_control(verified)&&view&&view->token==verified.token&&
+    return (p_->corpse_requested||p_->native_guest_visual_current(Clock::now()))&&has_observer_control(verified)&&view&&view->token==verified.token&&
          p_->observer_permit&&view->grant==p_->observer_permit->key.serial&&
          Clock::now()-p_->corpse_received<std::chrono::milliseconds(1200)?view:nullptr;
 }

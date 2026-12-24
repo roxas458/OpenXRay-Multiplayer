@@ -24,7 +24,7 @@ class Ticket final {
     bool control_capability_=false, control_sent_=false, action_capability_=false,native_actor_capability_=false;
     std::optional<personal::Binding> action_binding_;
     std::uint64_t action_grant_{};
-    bool actions_revoked_=false,paired_once_=false,game_sent_=false,identity_sent_=false;
+    bool actions_revoked_=false,paired_once_=false,game_sent_=false,identity_sent_=false,visual_scene_sent_=false;
     std::chrono::steady_clock::time_point next_binding_check_{},pairing_deadline_{};
     bool grant_current(std::uint64_t expected)const{
         if(!control_sent_||!control_requested()||!expected||!socket_||!link_.alive()||
@@ -89,6 +89,7 @@ public:
             // Optional OV3 metadata; absence on older host never blocks the
             // actual OV2/Game resource. Only exact same native owner requests.
             if(!identity_sent_)identity_sent_=socket_->request_native_npc_identity(offer_,local,grant);
+            if(!visual_scene_sent_)visual_scene_sent_=socket_->request_native_visual_scene(offer_,local,grant);
             sent=game_sent_;
         }))return false;
         return sent;
@@ -104,6 +105,25 @@ public:
         }))return false;
         return seen;
     }
+    bool request_native_role(std::uint64_t grant,const native_guest_role::LocalSource& owner){
+        if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_))return false;
+        bool sent=false;return visit_native_game(grant,[&](const auto&,const auto&,const auto&,const personal::Binding& local,const auto&,const auto&,const auto&){
+            sent=socket_->request_native_guest_role(offer_,local,grant,owner);
+        })&&sent;
+    }
+    std::optional<native_guest_role::Frame> native_role_view(std::uint64_t grant,const native_guest_role::LocalSource& owner){
+        if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_))return {};
+        std::optional<native_guest_role::Frame> frame;
+        if(!visit_native_game(grant,[&](const auto&,const auto&,const auto&,const personal::Binding& local,const auto&,const auto&,const auto&){
+            frame=socket_->native_guest_role_view(offer_,local,grant,owner);
+        }))return {};
+        return frame;
+    }
+    bool acknowledge_native_role(std::uint64_t grant,const native_guest_role::LocalSource& owner){
+        if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_)||!grant_current(grant)||!binding_still_current())return false;
+        return socket_->acknowledge_native_guest_role(offer_,*action_binding_,grant,owner);
+    }
+    void release_native_role(){if(socket_)socket_->release_native_guest_role();}
     // Called only by the locally verified map owner AFTER installing geometry.
     bool request_observer_control(){
         if(!enabled()||!control_requested()||!control_capability_||!current())return false;

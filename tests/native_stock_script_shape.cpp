@@ -1,0 +1,70 @@
+#include "stock_script_shape_lua.hpp"
+#include <iostream>
+using namespace oxrmp::stock_script_shape;
+#define CHECK(x) do{if(!(x)){std::cerr<<"stock script shape "<<__LINE__<<": " #x "\n";return 1;}}while(false)
+namespace { int hooks=0;void hook(lua_State*,lua_Debug*){++hooks;} }
+int main(){
+    auto* vm=luaL_newstate();CHECK(vm);
+    // Original fixture, using the exact stock CScriptGameObject API names.
+    const char* data=R"lua(
+stock_fixture={}
+stock_fixture.has_supply=function(player,npc,dialog,phrase,next_phrase)
+    return player:object("medkit") ~= nil
+end
+stock_fixture.sell=function(player,npc,dialog,phrase)
+    player:transfer_item(player:object("medkit"),npc)
+end
+stock_fixture.exchange=function(player,npc,dialog,phrase)
+    player:transfer_item(player:object("medkit"),npc)
+    npc:transfer_item(npc:object("antirad"),player)
+end
+stock_fixture.pay=function(player,npc,dialog,phrase)
+    npc:transfer_money(500,player)
+end
+stock_fixture.unknown=function(player,npc,dialog,phrase,next_phrase)
+    return db.actor:object("medkit") ~= nil
+end
+stock_fixture.side_effect=function(player,npc,dialog,phrase,next_phrase)
+    player:give_money(100)
+    return player:object("medkit") ~= nil
+end
+local selected="medkit"
+stock_fixture.upvalue=function(player,npc,dialog,phrase,next_phrase)
+    return player:object(selected) ~= nil
+end
+stock_fixture.reversed=function(player,npc,dialog,phrase,next_phrase)
+    return npc:object("medkit") ~= nil
+end
+stock_fixture.nested=function(player,npc,dialog,phrase,next_phrase)
+    local function hidden() return player end
+    return player:object("medkit") ~= nil
+end
+stock_fixture.bad_action=function(player,npc,dialog,phrase)
+    player:transfer_item(player:object("medkit"),npc)
+    npc:transfer_money(500,db.actor)
+end
+setmetatable(stock_fixture,{__index=function() error("must not run") end})
+)lua";
+    // Only the fixture construction chunk executes. No callback executes.
+    luaL_openlibs(vm);CHECK(!luaL_loadbuffer(vm,data,std::strlen(data),"@unrelated/fixture.script")&&!lua_pcall(vm,0,0,0));
+    const auto top=lua_gettop(vm);const auto condition=review(vm,"stock_fixture.has_supply",Role::dialogue_condition);
+    CHECK(condition&&condition->required==Supply::medkit);
+    const auto sell=review(vm,"stock_fixture.sell",Role::root_action);CHECK(sell&&sell->debit==Supply::medkit&&!sell->credit&&!sell->money);
+    const auto exchange=review(vm,"stock_fixture.exchange",Role::root_action);CHECK(exchange&&exchange->debit==Supply::medkit&&exchange->credit==Supply::antirad);
+    const auto reward=review(vm,"stock_fixture.pay",Role::root_action);CHECK(reward&&reward->money==500&&reward->money_transfer);
+    for(const auto* name:{"stock_fixture.unknown","stock_fixture.side_effect","stock_fixture.upvalue","stock_fixture.reversed","stock_fixture.nested","stock_fixture.missing"})
+        CHECK(!review(vm,name,Role::dialogue_condition));
+    CHECK(!review(vm,"stock_fixture.bad_action",Role::root_action));
+    CHECK(!review(vm,"stock_fixture.has_supply",Role::root_action));
+    CHECK(lua_gettop(vm)==top);
+    lua_sethook(vm,hook,LUA_MASKCALL,0);
+    CHECK(!review(vm,"stock_fixture.has_supply",Role::dialogue_condition)&&hooks==0);
+    lua_sethook(vm,nullptr,0,0);
+    lua_gc(vm,LUA_GCSTOP,0);CHECK(!lua_gc(vm,LUA_GCISRUNNING,0));
+    CHECK(review(vm,"stock_fixture.has_supply",Role::dialogue_condition));
+    CHECK(!lua_gc(vm,LUA_GCISRUNNING,0));lua_gc(vm,LUA_GCRESTART,0);
+    // If a script rebinds the name, an old successful review is no capability.
+    lua_pushnil(vm);lua_setglobal(vm,"stock_fixture");CHECK(!review(vm,"stock_fixture.has_supply",Role::dialogue_condition));
+    CHECK(lua_gettop(vm)==top);lua_close(vm);
+    std::cout<<"NATIVE_STOCK_SCRIPT_SHAPE_OK exact loaded LuaJIT prototype; no original callback executed\n";
+}

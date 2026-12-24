@@ -28,6 +28,9 @@ extern ENGINE_API bool g_bRendering;
 namespace oxrmp::guest_actor {
 class PreparedView final {
     friend class Prepared;
+#if defined(OXRMP_NATIVE_GUEST_HOST_RESOURCES_FIXTURE)
+    friend class oxrmp::native_guest::HostParticipant;
+#endif
     CActor* actor_{}; CLevel* level_{}; IGame_Persistent* persistent_{};
     const game_cl_GameState* game_ptr_{};
     const CInifile* settings_{}; CCameraBase* camera_{};

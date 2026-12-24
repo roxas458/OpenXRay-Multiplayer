@@ -9,7 +9,10 @@
 #include "oxrmp/observer_action.hpp"
 #include "oxrmp/native_guest_actor.hpp"
 #include "oxrmp/native_guest_game.hpp"
+#include "oxrmp/native_guest_role.hpp"
+#include "oxrmp/native_guest_motion_input.hpp"
 #include "oxrmp/native_npc_identity.hpp"
+#include "oxrmp/native_ground_scene.hpp"
 #include <functional>
 #include "oxrmp/entity_probe.hpp"
 #include "oxrmp/npc_scene.hpp"
@@ -38,6 +41,10 @@ public:
     // Optional OV3 exact own native guest subscription; observation only.
     bool request_native_npc_identity(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
     native_npc_identity::View native_npc_identity_view(const bootstrap::Offer&)const;
+    // OV5 optional exact own subscription. Host actual observation only.
+    bool request_native_visual_scene(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
+    bool observe_native_ground_scene(const native_ground_scene::Rows&);
+    native_ground_scene::View native_ground_scene_view(const bootstrap::Offer&)const;
     bool observe_npc_camera(std::optional<npc_scene::Camera>);
     std::optional<npc_scene::CameraImage> npc_camera_view(const bootstrap::Offer& verified) const;
     bool capture_npc_host() const;
@@ -99,6 +106,22 @@ public:
     // Subscription neither acknowledges a native install nor grants Ready.
     bool request_native_guest_game(const bootstrap::Offer&,const personal::Binding&,std::uint64_t expected_grant);
     std::optional<native_guest_actor::GameView> native_guest_game_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t expected_grant) const;
+    // OV4 managed-role handshake. No stock client connection or gameplay Ready.
+    bool enable_native_guest_role_host();
+    void disable_native_guest_role_host();
+    std::optional<native_guest_role::Scope> native_guest_role_request(const observer_control::Lease&) const;
+    bool publish_native_guest_role(const native_guest_role::HostEvidence&);
+    std::optional<native_guest_role::Frame> native_guest_role_current(const observer_control::Lease&) const;
+    bool request_native_guest_role(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
+    std::optional<native_guest_role::Frame> native_guest_role_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&)const;
+    bool acknowledge_native_guest_role(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
+    void release_native_guest_role();
+    // Disposable input for own acknowledged native role only; no pose, stock packet or arbitrary entity target.
+    bool submit_native_guest_motion(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,
+        const native_guest_role::LocalSource&,const native_guest_motion::Wish&);
+    // Host owner-thread read; original local receipt time and one-shot jump retained.
+    std::optional<native_guest_motion::AcceptedWish> take_native_guest_motion(const observer_control::Lease&);
+
     JournalPtr dropin_journal_view(const bootstrap::Offer& verified) const; // pending, exact live verified edition only
     // Explicit, loopback-only input lab for a separately enrolled host-owned companion.
     // No production path applies one of these intents or turns a use pulse into a quest action.

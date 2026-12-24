@@ -32,6 +32,7 @@ class Source final {
 public:
     bool alive()const noexcept{return registry_.alive()&&actor_.alive()&&client_.alive();}
     bool same(const Source& b)const noexcept{return registry_.same(b.registry_)&&actor_.same(b.actor_)&&client_.same(b.client_);}
+    bool distinct(const lifetime::Mark& mark)const noexcept{return alive()&&mark.alive()&&!registry_.same(mark)&&!actor_.same(mark)&&!client_.same(mark);}
 };
 // An opaque local observation source, constructed only by the actual native
 // stock Registry after resolving its native owner and CSE. The owner calls

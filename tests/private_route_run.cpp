@@ -14,9 +14,10 @@ int main(){
     const auto a=p::bind_guest(from,campaign,{21,22}),b=p::bind_guest(from,campaign,{23,24});CHECK(a&&b);
     p::Store store(profiles);CHECK(store.join(*a,p::Arrival::first).status==p::Status::created&&store.join(*b,p::Arrival::first).status==p::Status::created);
     p::CheckpointKey old{campaign_level_id(from.adapter),11,500};
-    const std::vector<p::CheckpointMember> previous{{*a,1,p::starter()},{*b,1,p::starter()}};
+    auto first_money=p::starter(),second_money=p::starter();first_money.money=70;second_money.money=0;
+    const std::vector<p::CheckpointMember> previous{{*a,1,first_money},{*b,1,second_money}};
     CHECK(store.seal_checkpoint(from,campaign,old,previous).status==p::Status::created);
-    auto live=previous;live[0].state.items[2].kind=p::Kind::antirad;live[1].state.items[0].condition=750;
+    auto live=previous;live[0].state.money=20;live[0].state.items[2].kind=p::Kind::antirad;live[1].state.items[0].condition=750;
     const pr::Owner source{from,world,campaign,91,3,0,0};
     const rr::Source frozen{{personal_checkpoint_native::CaptureState::captured,from,campaign,live},source,old,profiles};
     const pr::Target target{to,42,99,{1,2,3},{0,1,0}};

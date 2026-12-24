@@ -159,7 +159,10 @@ class Runtime final {
         }
 #if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
         const auto* participant=std::getenv("OXRMP_HOST_NATIVE_PARTICIPANT_FIXTURE");
-        if(participant&&!std::strcmp(participant,"1")&&!registry->enable_host_participant_fixture()){
+        const auto* resources=std::getenv("OXRMP_HOST_NATIVE_PARTICIPANT_RESOURCES_FIXTURE");
+        const bool with_resources=resources&&!std::strcmp(resources,"1");
+        if((with_resources&&(!participant||std::strcmp(participant,"1")))||
+            (participant&&!std::strcmp(participant,"1")&&!registry->enable_host_participant_fixture(with_resources))){
             registry.reset();close();return;
         }
 #endif

@@ -22,9 +22,9 @@ int main(){
     const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest({{1,2},{3,4}},"inventory"),wire_version};
     const personal::Guid campaign{10,11};auto a=personal::bind_guest(profile,campaign,{21,22}),b=personal::bind_guest(profile,campaign,{23,24});CHECK(a&&b);
     lifetime::Owner one,two;resident::Link alice{2,one.mark()},bob{3,two.mark()};
-    auto saved=personal::starter();auto stack=std::find_if(saved.items.begin(),saved.items.end(),[](auto& i){return i.kind==personal::Kind::medkit;});
+    auto saved=personal::starter();saved.money=2000;auto stack=std::find_if(saved.items.begin(),saved.items.end(),[](auto& i){return i.kind==personal::Kind::medkit;});
     CHECK(stack!=saved.items.end());stack->count=32;
-    auto source=personal::starter();auto guard=[](const ri::Scope&){return true;};
+    auto source=personal::starter();source.money=50;auto guard=[](const ri::Scope&){return true;};
     auto pose=[](const resident::Link& link)->std::optional<ri::Point>{if(link.id==2||link.id==3)return ri::Point{1,1,1};return {};};
     auto reach=[](const ri::Point&,const ri::Point&){return true;};
     using Book=ri::Book<Kit>;

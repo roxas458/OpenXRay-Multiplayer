@@ -16,6 +16,18 @@ def main():
     assert 'actor->inventory()' not in native or 'GetOwner()' in native
     assert 'npc->tfGetRelationType' not in native # uses loaded CEntityAlive side only
     assert 'geom::visible' in native and 'obj!=npc&&obj!=&a' in native
+    # New exact loaded original callback discovery; the one supported read
+    # condition uses the participant's complete host-native child ownership.
+    ordered(native,'metadata::dialogue_xml','actual.Load(dialog)','metadata::loaded_dialogue','stock_script_shape::review')
+    assert 'member_supplies(*actor,*s)' in native and 'entity->owner!=companion->owner' in native
+    assert 'server_children!=ids' in native and 'check->actor!=s->actor' in native
+    assert 'Status::personal_effect_unavailable' in native and 'Status::missing_member_item' in native
+    assert 'if(!shape->action.empty())' in native and 'if(!action)return {};' in native
+    assert 'required=' in native
+    classifier=text('adapters/openxray16/stock_script_shape_lua.hpp')
+    assert 'lua_rawget' in classifier and 'lua_dump' in classifier and 'lua_gethook(vm)' in classifier
+    assert 'lua_cpcall(vm,raw_read,&r)' in classifier and 'lua_pcall(scratch' in classifier
+    assert 'lua_pcall(vm,' not in classifier and 'luaL_loadbuffer(vm,' not in classifier
     commit=native[native.index('Status commit('):]
     ordered(commit,'gate().take','story->TransferInfo','const auto immediate=canonical()','metadata::loaded_task(*v->root,*current_xml)','UpdateState()','Level().GameTaskManager().SetTaskState','gate().finish','stock_quest::refresh_canonical_journal()')
     assert not any(x in commit for x in ('db.actor','RunTalkDialog(','SayPhrase(','GiveGameTaskToActor(','get_money()+','set_money(','DropItem(','Take('))

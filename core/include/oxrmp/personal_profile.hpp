@@ -42,9 +42,12 @@ inline bool operator==(const Item& a,const Item& b){
 struct State {
     std::uint16_t health{1000},hand{},outfit{},detector{}; // 0 means no item equipped
     std::vector<Item> items;
+    // Legacy profiles did not record currency. Unknown is NOT zero and
+    // never authorizes a debit, reward or starter money grant.
+    std::optional<std::uint32_t> money{};
 };
 inline bool operator==(const State& a,const State& b){
-    return a.health==b.health&&a.hand==b.hand&&a.outfit==b.outfit&&a.detector==b.detector&&a.items==b.items;
+    return a.health==b.health&&a.hand==b.hand&&a.outfit==b.outfit&&a.detector==b.detector&&a.items==b.items&&a.money==b.money;
 }
 inline constexpr unsigned capacity=64;
 inline bool valid(const State& s){
@@ -70,7 +73,9 @@ inline State starter(){
 }
 struct Record{std::uint32_t revision{};State state;};
 using Bytes=std::vector<std::uint8_t>;
-inline constexpr std::size_t fixed_bytes=8+32+4+8+4,row_bytes=8,max_bytes=fixed_bytes+128+capacity*row_bytes;
+// V1 unknown balance stays byte-for-byte unchanged. V2 stores a known
+// u32 (including zero) after slot/health fields; both retain checksums.
+inline constexpr std::size_t fixed_bytes=8+32+4+8+4,currency_bytes=4,row_bytes=8,max_bytes=fixed_bytes+currency_bytes+128+capacity*row_bytes;
 namespace detail {
 inline void put(Bytes& b,std::uint64_t x,unsigned n){
     while(n--){b.push_back(static_cast<std::uint8_t>(x));x>>=8;}
@@ -87,11 +92,12 @@ inline std::uint32_t check(const Bytes& b,std::size_t n){
 }
 inline Bytes encode(const Binding& key,const Record& r){
     if(!r.revision||!valid(r.state)||key.manifest().empty()||key.manifest().size()>128)return {};
-    Bytes b{'O','P','R','F',1,static_cast<std::uint8_t>(key.manifest().size()),static_cast<std::uint8_t>(r.state.items.size()),0};
+    Bytes b{'O','P','R','F',static_cast<std::uint8_t>(r.state.money?2:1),static_cast<std::uint8_t>(key.manifest().size()),static_cast<std::uint8_t>(r.state.items.size()),0};
     for(const auto& id:{key.campaign(),key.player()})for(auto v:id)detail::put(b,v,8);
     b.insert(b.end(),key.manifest().begin(),key.manifest().end());
     detail::put(b,r.revision,4);
     for(auto x:{r.state.health,r.state.hand,r.state.outfit,r.state.detector})detail::put(b,x,2);
+    if(r.state.money)detail::put(b,*r.state.money,currency_bytes);
     for(const auto& i:r.state.items){
         detail::put(b,i.id,2);detail::put(b,static_cast<unsigned>(i.kind),1);detail::put(b,i.count,2);
         detail::put(b,i.condition,2);detail::put(b,i.rounds,1);
@@ -100,7 +106,9 @@ inline Bytes encode(const Binding& key,const Record& r){
 }
 inline std::optional<Record> decode(const Binding& key,const Bytes& b){
     if(b.size()<fixed_bytes||b.size()>max_bytes||b[0]!='O'||b[1]!='P'||b[2]!='R'||b[3]!='F'||
-       b[4]!=1||b[5]!=key.manifest().size()||b[6]>capacity||b[7]||b.size()!=fixed_bytes+b[5]+row_bytes*b[6])return {};
+       (b[4]!=1&&b[4]!=2)||b[5]!=key.manifest().size()||b[6]>capacity||b[7])return {};
+    const bool known=b[4]==2;
+    if(b.size()!=fixed_bytes+(known?currency_bytes:0)+b[5]+row_bytes*b[6])return {};
     std::size_t tail=b.size()-4;
     const auto checksum=detail::check(b,tail);
     if(checksum!=detail::get(b,tail,4))return {};
@@ -111,6 +119,7 @@ inline std::optional<Record> decode(const Binding& key,const Bytes& b){
     auto u16=[&](){return static_cast<std::uint16_t>(detail::get(b,pos,2));};
     Record r;r.revision=static_cast<std::uint32_t>(detail::get(b,pos,4));
     r.state.health=u16();r.state.hand=u16();r.state.outfit=u16();r.state.detector=u16();
+    if(known)r.state.money=static_cast<std::uint32_t>(detail::get(b,pos,currency_bytes));
     for(unsigned i=0;i<b[6];++i){
         Item entry;entry.id=u16();entry.kind=static_cast<Kind>(detail::get(b,pos,1));entry.count=u16();
         entry.condition=u16();entry.rounds=static_cast<std::uint8_t>(detail::get(b,pos,1));r.state.items.push_back(entry);

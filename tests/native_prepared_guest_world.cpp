@@ -115,18 +115,27 @@ int run(){
         SceneLight light(persistent.SpatialSpace);light.spatial_register();CHECK(persistent.SpatialSpace.Stats.ObjectCount==1);
         auto actor=ActorResource::allocate();auto game=GameResource::allocate(seed);CHECK(actor&&game&&actor->prepare_physics(*game,seed));
         NativeLease lease{space,list};
+#if defined(OXRMP_NATIVE_GUEST_HOST_RESOURCES_FIXTURE)
+        CHECK(!OXRMP_host_resource_world_exact(nullptr,&space,&list));
+#endif
         u64 first_serial{};
         CHECK(oxrmp::guest_world::prove(lease,*actor,*game,[&]{
             first_serial=lease.serial;
             if(inverse()||!physics_world()||physics_world()->Processing()||physics_world()->StepsNum()!=0||
                !lease.current()||oxrmp_prepare_physics_world(&space,&list)||
                oxrmp_prepared_world_exact(first_serial+1,&space,&list)||oxrmp_destroy_prepared_world(first_serial+1,&space,&list))return false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_RESOURCES_FIXTURE)
+            if(OXRMP_host_resource_world_exact(physics_world(),&space,&list))return false;
+#endif
 #ifdef DEBUG
             if(physics_world()->ObjectsNumber()||physics_world()->UpdateObjectsNumber())return false;
 #endif
             return persistent.SpatialSpace.Stats.ObjectCount==1&&persistent.SpatialSpacePhysic.Stats.ObjectCount==0;
         }));
         CHECK(inverse()&&first_serial&&!physics_world()&&!actor->unregistered()&&!game->observe()&&!oxrmp_prepared_world_exact(first_serial,&space,&list));
+#if defined(OXRMP_NATIVE_GUEST_HOST_RESOURCES_FIXTURE)
+        std::puts("native host resource world proof refused absent and actual quiescent guest world");
+#endif
         // Recreate actual core after exact previous destruction; false fresh
         // receipt still destroys resources in owner order, never steps.
         actor=ActorResource::allocate();game=GameResource::allocate(seed);CHECK(actor&&game&&actor->prepare_physics(*game,seed));
