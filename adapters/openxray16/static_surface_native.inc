@@ -16,8 +16,9 @@ std::optional<Pending> pending;
 CLevel* loading=nullptr;Outcome outcome=Outcome::none;
 bool stock_name(std::string_view n){return n=="zaton"||n=="jupiter"||n=="pripyat";}
 bool cold(CLevel& l){
-    return !GEnv.isDedicatedServer&&CallOfPripyatMode&&g_pGamePersistent&&g_pGameLevel==&l&&GEnv.Render&&
-        !l.Server&&!l.game&&!g_actor&&!ai().get_alife()&&!physics_world()&&!l.bReady&&!l.CurrentEntity()&&
+    return !GEnv.isDedicatedServer&&CallOfPripyatMode&&g_pGamePersistent&&g_pGameLevel==&l&&GEnv.Render&&g_pGamePersistent->m_pLoadingScreen&&
+        !g_pGamePersistent->IsMainMenuActive()&&
+        !l.Server&&!l.game&&!g_actor&&!(g_ai_space&&g_ai_space->get_alife())&&!physics_world()&&!l.bReady&&!l.CurrentEntity()&&
         !l.CurrentControlEntity()&&!l.CurrentViewEntity()&&l.Objects.o_count()==0;
 }
 // With no matching unmounted archive, the pinned Level_ID(..., false) only
@@ -46,7 +47,7 @@ bool verified(CLevel& level,const Pending& p){
 Outcome last() noexcept{return outcome;}
 bool queue(std::unique_ptr<Ticket> observed,const world_asset::Match& asset){
     if(!enabled()||!dropin_local::opt_in()||!observed||!stock_name(observed->level())||loading||pending||g_pGameLevel||
-       !g_pGamePersistent||GEnv.isDedicatedServer||!CallOfPripyatMode||!observed->current()||!asset.current(observed->world(),nullptr)||
+       !g_pGamePersistent||!g_pGamePersistent->m_pLoadingScreen||!g_pGamePersistent->IsMainMenuActive()||GEnv.isDedicatedServer||!CallOfPripyatMode||!observed->current()||!asset.current(observed->world(),nullptr)||
        Engine.Event.Peek("KERNEL:start")||Engine.Event.Peek("KERNEL:disconnect")||Engine.Event.Peek("KERNEL:quit"))return false;
     pending.emplace(Pending{std::move(observed),asset});outcome=Outcome::none;
     // Let the application close the title menu, allocate ONE proper CLevel and
@@ -75,6 +76,11 @@ bool start(CLevel& level,const char* server,const char* client){
     }
     if(outcome!=Outcome::loaded)Msg("OXRMP: static surface refused or changed; no Ready");
     if(!Engine.Event.Peek("KERNEL:disconnect"))Engine.Event.Defer("KERNEL:disconnect");
+    // The pinned EventAPI drains newly queued events in the same pass, while
+    // Peek("KERNEL:start") still sees the just-processed start. Its disconnect
+    // can therefore skip main_menu on. Queue stock's same fixed UI command AFTER
+    // destruction (never a peer string), without registering any level frames.
+    if(!Engine.Event.Peek("KERNEL:quit"))Engine.Event.Defer("KERNEL:console",u64(xr_strdup("main_menu on")));
     return true;
 }
 bool stop(CLevel* level) noexcept{return level&&loading==level;}

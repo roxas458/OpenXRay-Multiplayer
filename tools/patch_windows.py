@@ -37,7 +37,7 @@ def main():
     names=["oxrmp_net.lib","oxrmp_core.lib","enet.lib"]
     if not all((libs/n).is_file() for n in names):
         raise SystemExit("Build OXRMP Release static libraries in build-win/lib first")
-    inc=xml.escape(";".join(str(ROOT/p) for p in ("adapters/openxray16","core/include")))
+    inc=xml.escape(";".join(str(ROOT/p) for p in ("adapters/openxray16","core/include","net/include")))
     lib=xml.escape(";".join(str(libs/n) for n in names))
     fragment=f'''  <!-- OXRMP native integration: Release x64 only -->
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">

@@ -35,12 +35,16 @@ try{
     Assert-OxrTest ($p.Roles[0].Saves -ne $p.Roles[1].Saves) 'isolated saves'
     Assert-OxrTest (@([IO.Directory]::EnumerateFileSystemEntries($p.Dir)).Count -eq 0) 'transfer empty; guest cannot create host marker'
     $env:OXRMP_APPLY_WORLD='1';$env:OXRMP_LOCAL_DROPIN_DIR='stale-share';$env:OXRMP_PORT='22'
+    $env:OXRMP_LOCAL_STATIC_MAP='1' # parent environment must NOT opt either child in
+    $checkedClient=Get-OxrLaunch $p client $true
+    Assert-OxrTest ($checkedClient.EnvironmentVariables['OXRMP_LOCAL_STATIC_MAP'] -eq '1') 'explicit local map resource check'
+    Assert-OxrTest (!(Get-OxrLaunch $p host $true).EnvironmentVariables['OXRMP_LOCAL_STATIC_MAP']) 'host never enters static-map check'
     $h=Get-OxrLaunch $p host;$c=Get-OxrLaunch $p client
     foreach($si in @($h,$c)){
         $envs=$si.EnvironmentVariables
         Assert-OxrTest ($envs['OXRMP_LOCAL_DROPIN_DIR'] -ceq $p.Dir -and $envs['OXRMP_LOCAL_DROPIN'] -eq '1' -and
           $envs['OXRMP_ADDRESS'] -ceq '127.0.0.1' -and $envs['OXRMP_PORT'] -ceq '29860' -and
-          $envs['OXRMP_SHARED_CAMPAIGN'] -eq '1' -and !$envs['OXRMP_APPLY_WORLD']) 'explicit loopback-only process settings'
+          $envs['OXRMP_SHARED_CAMPAIGN'] -eq '1' -and !$envs['OXRMP_APPLY_WORLD'] -and !$envs['OXRMP_LOCAL_STATIC_MAP']) 'explicit loopback-only process settings'
         Assert-OxrTest ($si.Arguments -match ' -fsltx oxrmp_local_[0-9a-f]{32}\.ltx$') 'basename without spaces'
         Assert-OxrTest ([IO.File]::ReadAllText((Join-Path $si.WorkingDirectory 'fsgame.ltx')) -ceq 'DO NOT REPLACE') 'original fsgame preserved'
         Assert-OxrTest ([IO.File]::ReadAllText((Join-Path $si.WorkingDirectory '_appdata_/savedgames/solo.scop')) -ceq 'solo') 'solo save preserved'

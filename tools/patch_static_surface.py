@@ -42,5 +42,18 @@ def hooks(engine):
 
 def lifetime(data,method,stop):
     from patch_remote_authority import edit
-    inc=b'#include "remote_scene_hooks.hpp"';data=edit(data,inc,inc+b'\n#include "static_surface_entry.hpp"');old=method+b'\n{\n    oxrmp::remote_scene::level_gone(this);';new=method+b'\n{\n'+(b'    if (oxrmp::static_surface::stop(this)) return;\n' if stop else b'    oxrmp::static_surface::destroyed(this);\n')+b'    oxrmp::remote_scene::level_gone(this);'
-    return edit(data,old,new)
+    inc=b'#include "remote_scene_hooks.hpp"';data=edit(data,inc,inc+b'\n#include "static_surface_entry.hpp"');old=method+b'\n{\n    oxrmp::remote_scene::level_gone(this);';new=method+b'\n{\n'+(b'    if (oxrmp::static_surface::stop(this)) return;\n' if stop else b'    const bool oxrmp_static_only = oxrmp::static_surface::stop(this);\n    oxrmp::static_surface::destroyed(this);\n')+b'    oxrmp::remote_scene::level_gone(this);'
+    data=edit(data,old,new)
+    if not stop:
+        # A fresh CLevel owns HUD/managers, but this path never started scripts,
+        # initialized a level graph/trade/runtime, or touched the existing title AI.
+        a=once(data,b'CLevel::~CLevel()');b=once(data,b'shared_str CLevel::name() const')
+        block=data[a:b]
+        for old,new in [
+            (b'    oxrmp::runtime::shutdown();',b'    if (!oxrmp_static_only) oxrmp::runtime::shutdown();'),
+            (b'if (!GEnv.isDedicatedServer)',b'if (!oxrmp_static_only && !GEnv.isDedicatedServer)'),
+            (b'    ai().unload();',b'    if (!oxrmp_static_only) ai().unload();'),
+            (b'    CTradeParameters::clean();',b'    if (!oxrmp_static_only) CTradeParameters::clean();')
+        ]:block=edit(block,old,new)
+        data=data[:a]+block+data[b:]
+    return data
