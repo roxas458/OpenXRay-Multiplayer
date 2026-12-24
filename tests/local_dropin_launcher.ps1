@@ -34,6 +34,17 @@ try{
        ![IO.File]::Exists((Join-Path $p.Roles[1].Saves 'oxrmp_test_seed.scop'))) 'optional source copied read-only to host alone'
     Assert-OxrTest ($p.Roles[0].Saves -ne $p.Roles[1].Saves) 'isolated saves'
     Assert-OxrTest (@([IO.Directory]::EnumerateFileSystemEntries($p.Dir)).Count -eq 0) 'transfer empty; guest cannot create host marker'
+    $memberFile=Join-Path $sessionDir 'guest.member';$memberText=[IO.File]::ReadAllText($memberFile)
+    Assert-OxrTest ($p.GuestMember -cmatch '^[0-9a-f]{32}$' -and $p.GuestMember -cne $p.Id -and $memberText -ceq ($p.Id+$p.GuestMember)) 'separate durable member identity in private session root'
+    Assert-OxrTest ((Read-OxrParty $sessionDir).GuestMember -ceq $p.GuestMember) 'relaunch preserves exact member'
+    [IO.File]::WriteAllText($memberFile,($p.Id+$p.Id));Reject-OxrTest {Read-OxrParty $sessionDir} 'rewritten durable member'
+    [IO.File]::WriteAllText($memberFile,$memberText);$null=Read-OxrParty $sessionDir
+    $metaFile=Join-Path $sessionDir 'session.json';$metaText=[IO.File]::ReadAllText($metaFile);$legacy=$metaText|ConvertFrom-Json
+    $legacy.Format=1;$legacy.PSObject.Properties.Remove('GuestMember');[IO.File]::WriteAllText($metaFile,($legacy|ConvertTo-Json -Compress))
+    Reject-OxrTest {Read-OxrParty $sessionDir} 'legacy session with inconsistent new marker'
+    [IO.File]::Delete($memberFile);$legacyP=Read-OxrParty $sessionDir
+    Assert-OxrTest (!$legacyP.GuestMember -and ![IO.File]::Exists($memberFile)) 'legacy session does not silently mint a durable identity'
+    [IO.File]::WriteAllText($metaFile,$metaText);Write-OxrNew $memberFile $memberText;$null=Read-OxrParty $sessionDir
     $env:OXRMP_APPLY_WORLD='1';$env:OXRMP_LOCAL_DROPIN_DIR='stale-share';$env:OXRMP_PORT='22'
     $env:OXRMP_LOCAL_STATIC_MAP='1' # parent environment must NOT opt either child in
     $env:OXRMP_LOCAL_SPECTATOR='1'

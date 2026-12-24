@@ -143,7 +143,12 @@ function Initialize-OxrParty([string]$sessionDir,[string]$one,[string]$two,[int]
     if($seed){ # Explicit copy, no overwrite and no copy to the client's profile.
         [IO.File]::Copy($seed,(Join-Path $p.Roles[0].Saves 'oxrmp_test_seed.scop'),$false)
     }
-    $meta=@{Format=1;Id=$id;HostRoot=$p.Roles[0].Root;ClientRoot=$p.Roles[1].Root;Port=$port}
+    # Stable identity of the one invited local profile; never the campaign or a
+    # socket number. Keep transfer empty for native campaign marker enrollment.
+    $member=[guid]::NewGuid().ToString('N')
+    if($member -ceq $id -or $member -ceq '00000000000000000000000000000000'){throw 'Could not allocate distinct member identity; use a new session.'}
+    Write-OxrNew (Join-Path $sessionDir 'guest.member') ($id+$member)
+    $meta=@{Format=2;Id=$id;GuestMember=$member;HostRoot=$p.Roles[0].Root;ClientRoot=$p.Roles[1].Root;Port=$port}
     Write-OxrNew (Join-Path $sessionDir 'session.json') (ConvertTo-Json $meta -Compress)
 }
 function Read-OxrParty([string]$sessionDir){
@@ -151,8 +156,17 @@ function Read-OxrParty([string]$sessionDir){
     Test-OxrPrivateAcl $sessionDir
     if (![IO.File]::Exists($file) -or [IO.FileInfo]::new($file).Length -gt 8192){throw 'No valid setup marker. Run setup with a new session name first.'}
     $m=[IO.File]::ReadAllText($file)|ConvertFrom-Json
-    if ($m.Format -ne 1 -or [int]$m.Port -lt 1 -or [int]$m.Port -gt 65535){throw 'Invalid session configuration.'}
+    if ($m.Format -notin @(1,2) -or [int]$m.Port -lt 1 -or [int]$m.Port -gt 65535){throw 'Invalid session configuration.'}
     $p=Get-OxrLayout $sessionDir $m.HostRoot $m.ClientRoot $m.Id;$p.Port=[int]$m.Port
+    # Old sessions remain a read-only preflight; never silently create an identity
+    # or replace a marker when opening an existing session.
+    $memberFile=Get-OxrPath (Join-Path $sessionDir 'guest.member')
+    if($m.Format -eq 2){
+        if($m.GuestMember -cnotmatch '^[0-9a-f]{32}$' -or $m.GuestMember -ceq $p.Id -or $m.GuestMember -ceq '00000000000000000000000000000000' -or
+           ![IO.File]::Exists($memberFile) -or [IO.FileInfo]::new($memberFile).Length -ne 64 -or
+           [IO.File]::ReadAllText($memberFile) -cne ($p.Id+$m.GuestMember)){throw 'Missing/changed durable member marker; refusing to re-enroll.'}
+        $p.GuestMember=$m.GuestMember
+    }elseif([IO.File]::Exists($memberFile)){throw 'Legacy session has unexpected member marker; use a new session.'}
     Test-OxrPrivateAcl $p.Dir; Assert-OxrTree $p.Dir
     foreach($r in $p.Roles){
         Test-OxrPrivateAcl $r.App; Test-OxrPrivateAcl $r.Saves
