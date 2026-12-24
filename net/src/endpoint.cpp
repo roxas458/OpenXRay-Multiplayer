@@ -688,6 +688,18 @@ bool Endpoint::claim_dialogue(std::uint64_t peer,std::uint32_t seq) {
     if(status!=DialogueResult::accepted) {p_->cancel_choice(status); return false;}
     p->claimed=true;return true;
 }
+bool Endpoint::confirm_dialogue_claim(std::uint64_t peer,const DialogueChoice& c) {
+    auto& p=p_->pending;
+    if(!p_->server||!party_profile::is_campaign(p_->profile)||!p||!p->claimed||p->peer!=peer)return false;
+    const auto& original=p->choice;
+    if(std::tie(original.sequence,original.generation,original.level,original.npc,original.dialogue,original.phrase)!=
+        std::tie(c.sequence,c.generation,c.level,c.npc,c.dialogue,c.phrase))return false;
+    const auto it=p_->member_by_id(peer);const auto now=Clock::now();
+    if(it==p_->members.end()||now>p->expires||!p_->ground_open()) {p_->cancel_choice(DialogueResult::stale);return false;}
+    const auto status=p_->check_choice(it->second,c,now);
+    if(status!=DialogueResult::accepted){p_->cancel_choice(status);return false;}
+    return true; // no second claim, no offer republish, no native callback
+}
 bool Endpoint::resolve_dialogue(std::uint64_t peer,std::uint32_t seq,DialogueResult status,std::uint64_t task,const TaskCard& card) {
     if(!p_->server || !p_->pending || p_->pending->peer!=peer || p_->pending->choice.sequence!=seq ||
        status<DialogueResult::accepted || status>DialogueResult::duplicate ||

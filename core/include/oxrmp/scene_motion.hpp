@@ -1,0 +1,44 @@
+#pragma once
+#include "oxrmp/npc_scene.hpp"
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+
+namespace oxrmp::npc_scene {
+using Clock=std::chrono::steady_clock;
+constexpr float radians_per_cdeg=.0001745329252f, tau=6.28318530718f;
+struct Pose {std::array<float,3> metres{};float yaw{},pitch{};};
+inline Pose pose(const Row& r){return {{r.cm[0]*.01f,r.cm[1]*.01f,r.cm[2]*.01f},r.yaw*radians_per_cdeg,0};}
+inline Pose pose(const Camera& c){return {{c.cm[0]*.01f,c.cm[1]*.01f,c.cm[2]*.01f},c.yaw*radians_per_cdeg,c.pitch*radians_per_cdeg};}
+inline float distance_sq(const Pose& a,const Pose& b){
+    float out=0;for(unsigned i=0;i<3;++i){const float d=a.metres[i]-b.metres[i];out+=d*d;}return out;
+}
+// Interpolate actual sampled poses only, never extrapolate authoritative NPCs.
+// A large jump snaps; wraparound turns take the shortest arc. When there is no
+// new sample (paused actor), the visual animation settles to idle by itself.
+class Track {
+    Pose from_{},to_{};Clock::time_point at_{};
+    std::uint32_t sequence_{};float blend_=.1f;bool moving_{};
+    float fraction(Clock::time_point now)const {
+        return std::clamp(std::chrono::duration<float>(now-at_).count()/blend_,0.f,1.f);
+    }
+public:
+    bool accept(std::uint32_t seq,const Pose& next,Clock::time_point now,float max_jump=6.f){
+        if(!seq||seq<=sequence_)return false;
+        const bool continuous=sequence_&&distance_sq(to_,next)<=max_jump*max_jump;
+        const auto prev=sequence_?sample(now):next;
+        from_=continuous?prev:next;moving_=continuous&&distance_sq(from_,next)>.0025f;
+        blend_=sequence_?std::clamp(std::chrono::duration<float>(now-at_).count(),.06f,.32f):.1f;
+        to_=next;at_=now;sequence_=seq;return true;
+    }
+    Pose sample(Clock::time_point now)const {
+        const auto t=fraction(now);Pose p{};
+        for(unsigned i=0;i<3;++i)p.metres[i]=from_.metres[i]+t*(to_.metres[i]-from_.metres[i]);
+        p.yaw=from_.yaw+t*std::remainder(to_.yaw-from_.yaw,tau);p.pitch=from_.pitch+t*(to_.pitch-from_.pitch);
+        return p;
+    }
+    bool moving(Clock::time_point now)const{return moving_&&fraction(now)<1;}
+    std::uint32_t sequence()const{return sequence_;}
+};
+}

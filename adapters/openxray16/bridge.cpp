@@ -456,6 +456,7 @@ std::vector<RemoteView> visible() {
 std::uint64_t campaign_level() noexcept { return session_ready()?campaign_level_id(profile.adapter):0; }
 bool capture_npc_models() noexcept{return endpoint&&endpoint->capture_npc_models();}
 void publish_npc_models(const std::map<std::uint64_t,std::uint64_t>& models){if(endpoint)endpoint->observe_npc_models(models);}
+void publish_npc_camera(std::optional<npc_scene::Camera> shot){if(endpoint)endpoint->observe_npc_camera(std::move(shot));}
 bool publish_agent_scan(bool complete,agent_roster::List rows){return endpoint&&endpoint->publish_agent_scan(complete,std::move(rows));}
 bool agent_scan_verified(){return endpoint&&endpoint->agent_scan_verified();}
 bool observe_agent(const AgentState& state) { return is_host() && endpoint->observe_agent(state); }

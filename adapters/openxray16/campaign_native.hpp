@@ -15,6 +15,7 @@
 #include "xrUICore/ui_base.h"
 #include "xrUICore/FontManager/FontManager.h"
 #include "xrEngine/GameFont.h"
+#include "xrEngine/IGame_Persistent.h"
 #include "oxrmp/snapshot_slot.hpp"
 #include <chrono>
 #include <cstdlib>
@@ -67,11 +68,22 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
     const u32 count=objects.o_count();
     s.local_scan_complete=false;
     const bool shared=native::shared_campaign();
-    if(count>8192){if(host&&shared){native::publish_agent_scan(false,{});if(native::capture_npc_models())native::publish_npc_models({});}return;}
+    if(count>8192){if(host&&shared){native::publish_agent_scan(false,{});if(native::capture_npc_models()){native::publish_npc_models({});native::publish_npc_camera(std::nullopt);}}return;}
     bool complete=true;
     agent_roster::List roster;
     const bool render_scan=host&&shared&&native::capture_npc_models();
     std::map<std::uint64_t,std::uint64_t> models;
+    if(render_scan){
+        // This is a read-only view of the actual story actor camera, not an
+        // arbitrary peer-supplied point, freelook or independently spawned actor.
+        std::optional<npc_scene::Camera> shot;
+        const auto& p=Device.vCameraPosition;const auto& d=Device.vCameraDirection;
+        if(Level().CurrentViewEntity()==&actor&&actor.g_Alive()&&
+           Level().ObjectSpace.GetBoundingVolume().contains(p)&&p.distance_to_sqr(actor.Position())<=256.f&&
+           !g_pGamePersistent->IsMainMenuActive())
+            shot=npc_scene::capture_camera({p.x,p.y,p.z},{d.x,d.y,d.z});
+        native::publish_npc_camera(std::move(shot));
+    }
     std::set<std::uint16_t> present;
     for(u32 i=0;i<count;++i) {
         auto* obj=smart_cast<CGameObject*>(objects.o_get_by_iterator(i));

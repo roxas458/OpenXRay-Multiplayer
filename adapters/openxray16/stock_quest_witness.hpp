@@ -107,6 +107,9 @@ public:
         }catch(...){return {};}
     }
 };
+// Cheap actor/registry/world identity proof, independent of how many journal
+// rows can be rendered. It supplies no inventory owner or script authority.
+std::optional<Context> context(const Caller&) noexcept;
 std::optional<View> current(const Caller&) noexcept;
 bool publish(const Proof&) noexcept;
 }

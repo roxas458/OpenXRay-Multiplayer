@@ -7,7 +7,18 @@ bool Endpoint::capture_npc_models()const{
 }
 bool Endpoint::observe_npc_models(const std::map<std::uint64_t,std::uint64_t>& models){
     if(!p_->dropin||!p_->server)return false;
-    auto withdraw=[&]{p_->npc_image.reset();for(auto& it:p_->probes){it.second.scene_page.reset();it.second.scene_offset=0;}return false;};
+    auto withdraw=[&]{
+        // One explicit empty generation withdraws the last complete projection
+        // promptly when a host scan is invalid. If the wire is unavailable the
+        // reader's bounded freshness expiry still removes all meshes.
+        if(p_->npc_image&&!p_->npc_image->rows.empty()){
+            p_->npc_image.reset();
+            for(auto& it:p_->probes){it.second.scene_page.reset();it.second.scene_offset=0;}
+            if(p_->npc_sequence!=UINT32_MAX){p_->npc_sampled={};p_->npc_observed=Clock::now();
+                p_->npc_image=std::make_shared<const npc_scene::Image>(npc_scene::Image{++p_->npc_sequence,{}});}
+        }
+        return false;
+    };
     if(!capture_npc_models()||!p_->entity_base||models.size()>max_campaign_agents||!agent_scan_verified()||
        p_->travel_frozen||p_->ground_blocked||p_->npc_sequence==UINT32_MAX)return withdraw();
     const auto now=Clock::now();
@@ -26,4 +37,20 @@ npc_scene::View Endpoint::npc_scene_view(const bootstrap::Offer& verified)const{
     const auto live=dropin_offer();
     return live&&bootstrap::same(*live,verified)&&dropin_snapshot_complete()&&!is_ready()&&!id()&&p_->scene_requested&&
         Clock::now()-p_->npc_received<std::chrono::milliseconds(1400)?p_->npc_mirror.view():npc_scene::View{};
+}
+
+bool Endpoint::observe_npc_camera(std::optional<npc_scene::Camera> pose){
+    if(!p_->dropin||!p_->server)return false;
+    if(!p_->entity_base||!capture_npc_models()||p_->travel_frozen||p_->ground_blocked||
+       p_->camera_sequence==UINT32_MAX||(pose&&!npc_scene::valid_camera(*pose)))pose.reset();
+    if(!pose&&!p_->camera_pose)return false;
+    const auto now=Clock::now();
+    if(pose&&p_->camera_pose&&now-p_->camera_sampled<std::chrono::milliseconds(70))return true;
+    if(p_->camera_sequence==UINT32_MAX){p_->camera_pose.reset();p_->camera_observed={};return false;}
+    ++p_->camera_sequence;p_->camera_pose=pose;p_->camera_sampled=p_->camera_observed=now;return true;
+}
+std::optional<npc_scene::CameraImage> Endpoint::npc_camera_view(const bootstrap::Offer& verified)const{
+    const auto live=dropin_offer();
+    return live&&bootstrap::same(*live,verified)&&dropin_snapshot_complete()&&!is_ready()&&!id()&&p_->scene_requested&&
+        Clock::now()-p_->camera_received<std::chrono::milliseconds(750)?p_->camera_mirror.view():std::nullopt;
 }

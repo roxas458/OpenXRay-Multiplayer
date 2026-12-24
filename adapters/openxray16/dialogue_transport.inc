@@ -34,6 +34,7 @@ bool talk_request(std::size_t row){
 }
 std::optional<TalkRequest> talk_next(){auto value=std::move(talk_requested);talk_requested.reset();return value;}
 bool talk_claim(const TalkRequest& r){return talk_enabled()&&is_host()&&endpoint->claim_dialogue(r.peer,r.choice.sequence);}
+bool talk_claim_current(const TalkRequest& r){return talk_enabled()&&is_host()&&endpoint->confirm_dialogue_claim(r.peer,r.choice);}
 void talk_finish(const TalkRequest& r,DialogueResult result,std::uint64_t task,const TaskCard& card){
  if(talk_enabled()&&is_host())endpoint->resolve_dialogue(r.peer,r.choice.sequence,result,task,card);
 }

@@ -16,7 +16,7 @@ static bool same_owner(const Caller& who){
     if(who.peer!=1){const auto peers=native::sync_members();if(std::find(peers.begin(),peers.end(),who.peer)==peers.end())return false;}
     return true;
 }
-std::optional<View> current(const Caller& who)noexcept{
+std::optional<Context> context(const Caller& who)noexcept{
     try{
         if(!same_owner(who))return {};
         const auto* sim=ai().get_alife();const auto* actor=sim->graph().actor();const auto* graph=ai().get_game_graph();
@@ -28,8 +28,24 @@ std::optional<View> current(const Caller& who)noexcept{
         const auto colon=manifest.rfind(':');
         if(!world.valid()||colon==std::string::npos||party_profile::manifest(world,manifest.substr(colon+1))!=manifest)return {};
         const auto& registry=sim->registry(static_cast<CGameTaskRegistry*>(nullptr));
+        if(who.peer!=1){
+            // A guest may not invoke the stock task manager while its actor-0
+            // owner is missing or while the manager still refers to its old
+            // debug/no-ALife vector. Wait for ordinary host initialization.
+            const auto& owners=registry.objects();const auto entry=owners.find(0);
+            if(entry==owners.end()||&Level().GameTaskManager().GetGameTasks()!=&entry->second||
+               !Level().Server||Level().Server->ID_to_entity(actor->ID)!=actor||sim->objects().object(actor->ID,true)!=actor||
+               Level().Objects.net_Find(g_actor->ID())!=g_actor)return {};
+        }
         Context c{world,native::connection_epoch(),who.choice.level,native::ground_generation(),g_actor,&registry};
-        return capture_registry(c,registry,[](const vGameTasks& rows)->std::optional<JournalBook>{
+        return c.valid()?std::optional<Context>{c}:std::nullopt;
+    }catch(...){return {};}
+}
+std::optional<View> current(const Caller& who)noexcept{
+    try{
+        const auto c=context(who);if(!c)return {};
+        const auto& registry=ai().alife().registry(static_cast<CGameTaskRegistry*>(nullptr));
+        return capture_registry(*c,registry,[](const vGameTasks& rows)->std::optional<JournalBook>{
             auto& m=Level().GameTaskManager();
             if(&m.GetGameTasks()!=&rows)return {}; // rejects independent fallback registry
             return journal_runtime::read_book(m,rows,dialogue_hud::russian());

@@ -3,7 +3,7 @@ bool Endpoint::listen_dropin(std::uint16_t port,const Profile& p,std::uint64_t s
     p_->dropin=true;p_->probe_host.emplace(session);return true;
 }
 bool Endpoint::connect_dropin(std::uint16_t port,const Profile& p,const char* ip,bool observe_scene){
-    if(!ip||std::strcmp(ip,"127.0.0.1")||!bootstrap::campaign_profile(p)||!connect_with_data(port,p,ip,observe_scene?npc_scene::capability:0))return false;
+    if(!ip||std::strcmp(ip,"127.0.0.1")||!bootstrap::campaign_profile(p)||!connect_with_data(port,p,ip,observe_scene?npc_scene::camera_capability:0))return false;
     p_->scene_requested=observe_scene;
     try{p_->observer_link.emplace();}catch(...){close();return false;}
     p_->dropin=true;return true;

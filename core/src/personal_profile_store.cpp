@@ -1,4 +1,6 @@
 #include "oxrmp/personal_profile_store.hpp"
+#include "oxrmp/campaign.hpp"
+#include "oxrmp/checkpoint_size.hpp"
 #include <fstream>
 #include <limits>
 #include <system_error>
@@ -134,11 +136,166 @@ Result Store::access(const Binding& key,Arrival visit,const State* next,std::uin
         if(visit!=Arrival::first||next)return {Status::missing};
         std::size_t files=0,entries=0;
         for(const auto& entry:fs::directory_iterator(dir)){
-            if(++entries>profile_cap+2)return {Status::full};
+            if(++entries>profile_cap+3)return {Status::full};
             if(entry.path().extension()==".oprf"&&++files>=profile_cap)return {Status::full};
         }
         Record rec{1,starter()};
         return publish(final,key,rec)?Result{Status::created,std::move(rec)}:Result{Status::unavailable};
+    }catch(...){return {Status::unavailable};}
+}
+namespace {
+constexpr char checkpoint_folder[]="checkpoints";
+constexpr unsigned member_limit=7, checkpoint_limit=512;
+constexpr std::size_t group_header=8+16+24+1, group_row=16+2;
+constexpr std::size_t group_min=group_header+4, group_max=group_min+128+member_limit*(group_row+max_bytes);
+bool checkpoint_key(const Profile& profile,const Guid& campaign,CheckpointKey key){
+    return party_profile::is_campaign(profile)&&campaign!=Guid{}&&key.receipt&&key.level&&
+        key.level==campaign_level_id(profile.adapter)&&checkpoint_size::valid_image(key.byte_count)&&
+        !profile.manifest.empty()&&profile.manifest.size()<=128;
+}
+std::string word(std::uint64_t w){std::string out;constexpr char hex[]="0123456789abcdef";for(int n=60;n>=0;n-=4)out+=hex[(w>>n)&15];return out;}
+bool same_member(const CheckpointMember& a,const CheckpointMember& b){
+    return a.key.campaign()==b.key.campaign()&&a.key.player()==b.key.player()&&a.key.manifest()==b.key.manifest()&&
+        a.expected_revision==b.expected_revision&&a.state==b.state;
+}
+bool same_set(const std::vector<CheckpointMember>& a,const std::vector<CheckpointMember>& b){
+    return a.size()==b.size()&&std::equal(a.begin(),a.end(),b.begin(),same_member);
+}
+bool canonical_members(const Profile& profile,Guid campaign,std::vector<CheckpointMember>& members){
+    if(members.empty()||members.size()>member_limit)return false;
+    std::sort(members.begin(),members.end(),[](const auto& a,const auto& b){return a.key.player()<b.key.player();});
+    Guid last{};
+    for(const auto& member:members){
+        if(member.key.campaign()!=campaign||member.key.manifest()!=profile.manifest||member.key.player()==Guid{}||
+           member.key.player()==last||!member.expected_revision||!valid(member.state))return false;
+        last=member.key.player();
+    }
+    return true;
+}
+Bytes group_encode(const Profile& profile,Guid campaign,CheckpointKey key,const std::vector<CheckpointMember>& members){
+    Bytes b{'O','P','C','G',1,static_cast<std::uint8_t>(members.size()),0,0};
+    for(auto g:campaign)detail::put(b,g,8);
+    for(auto v:{key.level,key.receipt,key.byte_count})detail::put(b,v,8);
+    b.push_back(static_cast<std::uint8_t>(profile.manifest.size()));b.insert(b.end(),profile.manifest.begin(),profile.manifest.end());
+    for(const auto& member:members){
+        const auto row=encode(member.key,{member.expected_revision,member.state});if(row.empty()||row.size()>max_bytes)return {};
+        for(auto g:member.key.player())detail::put(b,g,8);
+        detail::put(b,row.size(),2);b.insert(b.end(),row.begin(),row.end());
+    }
+    detail::put(b,detail::check(b,b.size()),4);return b;
+}
+std::optional<std::vector<CheckpointMember>> group_decode(const Profile& profile,Guid campaign,CheckpointKey key,const Bytes& b){
+    if(b.size()<group_min||b.size()>group_max||b[0]!='O'||b[1]!='P'||b[2]!='C'||b[3]!='G'||b[4]!=1||
+       !b[5]||b[5]>member_limit||b[6]||b[7])return {};
+    const auto end=b.size()-4;std::size_t at=end;
+    if(detail::check(b,end)!=detail::get(b,at,4))return {};
+    at=8;for(auto g:campaign)if(g!=detail::get(b,at,8))return {};
+    for(auto v:{key.level,key.receipt,key.byte_count})if(v!=detail::get(b,at,8))return {};
+    if(b[at++]!=profile.manifest.size()||end-at<profile.manifest.size()||!std::equal(profile.manifest.begin(),profile.manifest.end(),b.begin()+at))return {};
+    at+=profile.manifest.size();Guid last{};std::vector<CheckpointMember> members;members.reserve(b[5]);
+    for(unsigned i=0;i<b[5];++i){
+        if(end-at<group_row)return {};
+        Guid player{};for(auto& g:player)g=detail::get(b,at,8);
+        const auto n=static_cast<std::size_t>(detail::get(b,at,2));
+        if(player==Guid{}||player<=last||n<fixed_bytes||n>max_bytes||end-at<n)return {};
+        const auto binding=bind_guest(profile,campaign,player);if(!binding)return {};
+        auto record=decode(*binding,Bytes(b.begin()+at,b.begin()+at+n));if(!record)return {};
+        members.push_back({*binding,record->revision,std::move(record->state)});last=player;at+=n;
+    }
+    if(at!=end)return {};
+    return members;
+}
+std::optional<std::vector<CheckpointMember>> read_group(const fs::path& file,const Profile& profile,Guid campaign,CheckpointKey key){
+#if !defined(_WIN32)
+    // The writer holds the same directory lock. A crash between POSIX link and
+    // unlink can leave both exact names. Repair only the prescribed same-inode
+    // pair; unrelated hard links, symlinks and foreign staging files are refused.
+    if(fs::is_regular_file(fs::symlink_status(file))&&fs::hard_link_count(file)==2){
+        const auto stage=file.parent_path()/"checkpoint.pending";
+        if(file!=stage&&fs::is_regular_file(fs::symlink_status(stage))&&fs::hard_link_count(stage)==2&&fs::equivalent(file,stage)){
+            if(!fs::remove(stage))return {};
+            const int dir=::open(file.parent_path().c_str(),O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+            if(dir<0)return {};
+            const bool committed=::fsync(dir)==0;::close(dir);if(!committed)return {};
+        }
+    }
+#endif
+    if(!plain(file,false))return {};
+    const auto n=fs::file_size(file);if(n<group_min||n>group_max)return {};
+    Bytes data(static_cast<std::size_t>(n));std::ifstream in(file,std::ios::binary);
+    if(!in.read(reinterpret_cast<char*>(data.data()),static_cast<std::streamsize>(data.size()))||in.peek()!=std::char_traits<char>::eof()||in.bad())return {};
+    return group_decode(profile,campaign,key,data);
+}
+bool publish_group(const fs::path& final,const Profile& profile,Guid campaign,CheckpointKey key,const std::vector<CheckpointMember>& members){
+    const auto data=group_encode(profile,campaign,key,members);if(data.empty()||data.size()>group_max)return false;
+    const auto stage=final.parent_path()/"checkpoint.pending";
+    if(fs::exists(fs::symlink_status(stage))&&(!plain(stage,false)||!fs::remove(stage)))return false;
+    struct Cleanup{const fs::path& p;~Cleanup(){std::error_code e;fs::remove(p,e);}} cleanup{stage};
+    std::ofstream out(stage,std::ios::binary|std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(data.data()),static_cast<std::streamsize>(data.size()));out.flush();out.close();if(!out)return false;
+    const auto reread=read_group(stage,profile,campaign,key);if(!reread||!same_set(*reread,members))return false;
+#if defined(_WIN32)
+    // Do not replace an already sealed immutable receipt.
+    return MoveFileExW(stage.c_str(),final.c_str(),MOVEFILE_WRITE_THROUGH)!=0;
+#else
+    const int fd=::open(stage.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+    if(fd<0)return false;
+    const bool flushed=::fsync(fd)==0;::close(fd);if(!flushed)return false;
+    // POSIX link gives atomic no-clobber publication in the same private directory.
+    // Remove the staging name before fsync so the finished record has one link.
+    if(::link(stage.c_str(),final.c_str())!=0)return false;
+    if(::unlink(stage.c_str())!=0)return false;
+    const int dir=::open(final.parent_path().c_str(),O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+    if(dir<0)return false;
+    const bool committed=::fsync(dir)==0;::close(dir);return committed;
+#endif
+}
+}
+fs::path Store::checkpoint_file(const Profile& profile,Guid campaign,CheckpointKey key) const{
+    if(!checkpoint_key(profile,campaign,key))return {};
+    return root_/folder/checkpoint_folder/(digits(campaign)+"_"+word(key.level)+"_"+word(key.receipt)+"_"+word(key.byte_count)+".opcg");
+}
+CheckpointResult Store::seal_checkpoint(const Profile& profile,Guid campaign,CheckpointKey key,const std::vector<CheckpointMember>& proposed) const noexcept{
+    try{
+        if(!checkpoint_key(profile,campaign,key)||proposed.empty()||proposed.size()>member_limit)return {Status::invalid};
+        auto members=proposed;if(!canonical_members(profile,campaign,members))return {Status::invalid};
+        if(!root_.is_absolute()||!plain(root_,true))return {Status::unavailable};
+        const auto root=root_/folder;if(!fs::exists(fs::symlink_status(root)))return {Status::missing};
+        if(!plain(root,true))return {Status::unavailable};
+        Guard lock(root/"store.lock");if(!lock)return {Status::unavailable};
+        const auto final=checkpoint_file(profile,campaign,key),dir=final.parent_path();
+        fs::create_directory(dir);if(!plain(dir,true))return {Status::unavailable};
+        if(fs::exists(fs::symlink_status(final))){
+            auto old=read_group(final,profile,campaign,key);if(!old)return {Status::unreadable};
+            return same_set(*old,members)?CheckpointResult{Status::restored,std::move(*old)}:CheckpointResult{Status::conflict};
+        }
+        // Observe every existing independent profile revision under the same lock.
+        // No individual profile is changed: group publication is the sole commit.
+        for(const auto& member:members){
+            const auto path=file_for(member.key);if(!fs::exists(fs::symlink_status(path)))return {Status::missing};
+            auto prior=read(path,member.key);if(!prior)return {Status::unreadable};
+            if(prior->revision!=member.expected_revision)return {Status::conflict};
+        }
+        std::size_t entries=0,files=0;for(const auto& entry:fs::directory_iterator(dir)){
+            if(++entries>checkpoint_limit+1)return {Status::full};
+            if(entry.path().extension()==".opcg"&&++files>=checkpoint_limit)return {Status::full};
+        }
+        return publish_group(final,profile,campaign,key,members)?CheckpointResult{Status::created,std::move(members)}:CheckpointResult{Status::unavailable};
+    }catch(...){return {Status::unavailable};}
+}
+CheckpointResult Store::load_checkpoint(const Profile& profile,Guid campaign,CheckpointKey key) const noexcept{
+    try{
+        if(!checkpoint_key(profile,campaign,key))return {Status::invalid};
+        if(!root_.is_absolute()||!plain(root_,true))return {Status::unavailable};
+        const auto root=root_/folder;if(!fs::exists(fs::symlink_status(root)))return {Status::missing};
+        if(!plain(root,true))return {Status::unavailable};
+        Guard lock(root/"store.lock");if(!lock)return {Status::unavailable};
+        const auto final=checkpoint_file(profile,campaign,key),dir=final.parent_path();
+        if(!fs::exists(fs::symlink_status(dir)))return {Status::missing};
+        if(!plain(dir,true))return {Status::unavailable};
+        if(!fs::exists(fs::symlink_status(final)))return {Status::missing};
+        auto members=read_group(final,profile,campaign,key);
+        return members?CheckpointResult{Status::restored,std::move(*members)}:CheckpointResult{Status::unreadable};
     }catch(...){return {Status::unavailable};}
 }
 }

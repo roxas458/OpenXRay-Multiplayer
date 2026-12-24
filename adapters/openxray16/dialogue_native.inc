@@ -55,36 +55,73 @@ bool CUITalkWnd::OXRMP_Commit(bool remote){
   return reject(DialogueResult::stale);
  const DialogueOption* approved=nullptr;for(auto& o:offer.options)if(o.phrase==choice.phrase)approved=&o;
  if(!approved)return reject(DialogueResult::unavailable);
- shared_str id;for(const auto& row:m_oxrmpRows){if(section_id(row.first.c_str())!=choice.phrase)continue;
+ shared_str id,caption;for(const auto& row:m_oxrmpRows){if(section_id(row.first.c_str())!=choice.phrase)continue;
   if(id.size()) return reject(DialogueResult::unavailable);
-  id=row.first;
+  id=row.first;caption=row.second;
  }
  if(!id.size())return reject(DialogueResult::stale);
  auto* npc=smart_cast<CGameObject*>(m_pOthersInvOwner);
- if(TopicMode()){
+ const bool campaign=native::shared_campaign();
+ const stock_quest::Caller caller{req?req->peer:1,choice};
+ // A guest may initiate a canonical HOST-owned stock reply. Claim its exact
+ // transport participant and stock world before even invoking a native
+ // precondition. This is not a participant inventory or a Lua actor switch.
+ const bool guarded=bool(req)&&campaign;
+ std::optional<stock_quest::Context> scope;
+ if(guarded){
+  if(!runtime::campaign_talk_access(m_pOthersInvOwner->object_id()))return reject(DialogueResult::unavailable);
+  scope=stock_quest::context(caller);if(!scope)return reject(DialogueResult::unavailable);
+  if(!native::talk_claim(*req))return false;
+ }
+ const auto priorActor=m_pActor;const auto priorOwner=m_pOthersInvOwner;
+ const auto priorOur=m_pOurDialogManager;const auto priorOther=m_pOthersDialogManager;
+ const auto priorDialog=m_pCurrentDialog;const bool topic=TopicMode();
+ shared_str last;
+ decltype(m_pCurrentDialog) selectedDialog{};CPhrase* selectedPhrase=nullptr;
+ try{
+ if(topic){
   if(!m_pOurDialogManager->HaveAvailableDialog(id))return reject(DialogueResult::stale);
-  auto dialog=m_pOurDialogManager->GetDialogByID(id);
-  if(!dialog)return reject(DialogueResult::stale);
-  if(!dialog->Precondition(m_pActor,npc))return reject(native::shared_campaign()?DialogueResult::denied:DialogueResult::unavailable);
+  selectedDialog=m_pOurDialogManager->GetDialogByID(id);
+  if(!selectedDialog)return reject(DialogueResult::stale);
+  if(!selectedDialog->Precondition(m_pActor,npc))return reject(native::shared_campaign()?DialogueResult::denied:DialogueResult::unavailable);
  }else{
   if(!m_pCurrentDialog->IsInited()||m_pCurrentDialog->IsFinished()||
     !m_pCurrentDialog->IsWeSpeaking(m_pOurDialogManager)||m_pCurrentDialog->OtherSpeaker()!=m_pOthersDialogManager)
    return reject(DialogueResult::stale);
-  CPhrase* found=nullptr;for(auto* phrase:m_pCurrentDialog->PhraseList())if(phrase&&phrase->GetID()==id)found=phrase;
-  if(!found||found->IsDummy())return reject(DialogueResult::unavailable);
-  if(!found->GetScriptHelper()->Precondition(m_pActor,npc,m_pCurrentDialog->GetDialogID().c_str(),
+  last=m_pCurrentDialog->GetLastPhraseID();
+  for(auto* phrase:m_pCurrentDialog->PhraseList())if(phrase&&phrase->GetID()==id){if(selectedPhrase)return reject(DialogueResult::unavailable);selectedPhrase=phrase;}
+  if(!selectedPhrase||selectedPhrase->IsDummy())return reject(DialogueResult::unavailable);
+  if(!selectedPhrase->GetScriptHelper()->Precondition(m_pActor,npc,m_pCurrentDialog->GetDialogID().c_str(),
     m_pCurrentDialog->GetLastPhraseID().c_str(),id.c_str()))
    return reject(native::shared_campaign()?DialogueResult::denied:DialogueResult::unavailable);
  }
- const bool campaign=native::shared_campaign();
- if(req&&campaign&&!runtime::campaign_talk_access(m_pOthersInvOwner->object_id()))return reject(DialogueResult::unavailable);
- if(req&&!native::talk_claim(*req))return false;
- const auto before=campaign?OXTasks{}:ox_tasks();const stock_quest::Caller caller{req?req->peer:1,choice};
+ // The precondition may synchronously end or rebuild the conversation,
+ // load a different stock registry, or re-enter native UI code. Re-check the
+ // same native graph and the already-claimed participant before the one action.
+ if(guarded){
+  const auto current=stock_quest::context(caller);
+  if(!current||!(*scope==*current)||!action.clean()||OXRMP_Blocked()||!OXRMP_Context()||
+     m_pActor!=priorActor||m_pOthersInvOwner!=priorOwner||m_pOurDialogManager!=priorOur||m_pOthersDialogManager!=priorOther||
+     m_pCurrentDialog!=priorDialog||TopicMode()!=topic)return reject(DialogueResult::stale);
+  if(topic){if(!m_pOurDialogManager->HaveAvailableDialog(id)||m_pOurDialogManager->GetDialogByID(id)!=selectedDialog)return reject(DialogueResult::stale);}
+  else{
+   if(!m_pCurrentDialog->IsInited()||m_pCurrentDialog->IsFinished()||!m_pCurrentDialog->IsWeSpeaking(m_pOurDialogManager)||
+      m_pCurrentDialog->OtherSpeaker()!=m_pOthersDialogManager||m_pCurrentDialog->GetLastPhraseID()!=last||
+      section_id(m_pCurrentDialog->GetDialogID().c_str())!=ctx)return reject(DialogueResult::stale);
+   unsigned exact=0;for(auto* phrase:m_pCurrentDialog->PhraseList())if(phrase&&!phrase->IsDummy()&&phrase->GetID()==id){if(phrase!=selectedPhrase)return reject(DialogueResult::stale);++exact;}
+   if(exact!=1)return reject(DialogueResult::stale);
+  }
+  unsigned rows=0;for(const auto& row:m_oxrmpRows)if(section_id(row.first.c_str())==choice.phrase){if(row.first!=id||row.second!=caption)return reject(DialogueResult::stale);++rows;}
+  if(rows!=1||m_oxrmpRowsOverflow)return reject(DialogueResult::stale);
+  if(runtime::talk_agent(m_pOthersInvOwner->object_id())!=choice.npc||
+     !runtime::campaign_talk_access(m_pOthersInvOwner->object_id()))return reject(DialogueResult::unavailable);
+  if(!native::talk_claim_current(*req))return false;
+ }else if(req&&!native::talk_claim(*req))return false;
+ const auto before=campaign?OXTasks{}:ox_tasks();
  stock_quest::Pass pass(campaign?stock_quest::current(caller):std::nullopt,caller);
  const auto speakerText=approved->label;const auto npcText=offer.npc_label;
  // This is the local, validated, currently offered ID (never an incoming string).
  UITalkDialogWnd->m_ClickedQuestionID=id;m_oxrmpBusy=true;
- try{
   if(!OXRMP_OriginalAskQuestion()){
    m_oxrmpBusy=false;return reject(DialogueResult::stale);
   } // native graph has now executed its own dialogue and scripts

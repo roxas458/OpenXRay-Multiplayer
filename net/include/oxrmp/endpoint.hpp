@@ -25,6 +25,8 @@ public:
     bool capture_npc_models() const;
     bool observe_npc_models(const std::map<std::uint64_t,std::uint64_t>& local_mesh_by_incarnation);
     npc_scene::View npc_scene_view(const bootstrap::Offer& verified) const;
+    bool observe_npc_camera(std::optional<npc_scene::Camera>);
+    std::optional<npc_scene::CameraImage> npc_camera_view(const bootstrap::Offer& verified) const;
     bool publish_dropin(const Profile& native_target,party_profile::Guid campaign,const bootstrap::BaselineId& exact_native_image);
     void fence_dropin();
     lifetime::Mark dropin_link_lifetime()const noexcept; // local pending guest socket only, not membership/ready
@@ -105,6 +107,8 @@ public:
     bool invite_dialogue(std::uint64_t level,std::uint64_t npc);
     bool claim_dialogue_invite(std::uint64_t peer,std::uint32_t sequence);
     bool claim_dialogue(std::uint64_t peer,std::uint32_t sequence);
+    // Revalidate an already claimed Shared Campaign action after a native precondition.
+    bool confirm_dialogue_claim(std::uint64_t peer,const DialogueChoice&);
     bool resolve_dialogue(std::uint64_t peer,std::uint32_t sequence,DialogueResult,std::uint64_t task=0,const TaskCard& card={});
     bool announce_dialogue(const DialogueChoice&,const std::string& label,std::uint64_t task=0,const std::string& npc_label={},const TaskCard& card={});
     // Owner-thread fence. Refuse travel while a peer is handshaking and defer new

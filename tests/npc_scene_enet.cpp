@@ -1,10 +1,63 @@
 #include "oxrmp/endpoint.hpp"
+#include "oxrmp/scene_motion.hpp"
 #include <chrono>
 #include <iostream>
 #include <thread>
 using namespace oxrmp;using namespace std::chrono;
 #define CHECK(x) do{if(!(x)){std::cerr<<"npc scene: "<<__LINE__<<" " #x "\n";return 1;}}while(false)
-int main(){
+int processes(std::string_view role,std::uint16_t port){
+    const party_profile::World world{{5,6},{7,8}};const party_profile::Guid campaign{1,2};
+    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,"fixture"),wire_version};
+    const auto level=campaign_level_id(profile.adapter);
+    Endpoint node;const auto started=steady_clock::now();
+    if(role=="host"){
+        CHECK(node.listen_dropin(port,profile,825)&&node.ready());
+        EnvironmentState sky;sky.level=level;sky.revision=1;sky.cycle="mist";sky.frame_key={77,78};
+        CHECK(node.observe_environment(sky));
+        AgentState a;a.id=1;a.section=20;a.level=level;a.health=1000;a.yaw=20;a.position={-34,500,700};
+        CHECK(node.observe_agent(a)&&node.publish_agent_scan(true,{{1,AgentLife::alive}})&&node.observe_journal({}));
+        CHECK(node.publish_dropin(profile,campaign,{71,level,678,1024,1}));
+        std::cout<<"HOST_UP"<<std::endl;
+        const auto model=model_id("actors/test");
+        bool withdrew=false;
+        while(steady_clock::now()-started<milliseconds(8100)){
+            node.poll();const auto elapsed=steady_clock::now()-started;
+            CHECK(node.publish_agent_scan(true,{{1,AgentLife::alive}}));
+            if(node.capture_npc_models()){
+                if(elapsed<milliseconds(6300)){
+                    const bool moved=elapsed>milliseconds(2600);
+                    if(moved&&a.position[0]!=666){a.position[0]=666;CHECK(node.observe_agent(a));}
+                    CHECK(node.observe_npc_models({{1,model}}));
+                    CHECK(node.observe_npc_camera(npc_scene::capture_camera({moved?4.f:-5.f,1.5f,7.f},{0.f,.5f,.8660254f})));
+                }else if(!withdrew){CHECK(node.observe_npc_camera(std::nullopt));withdrew=true;}
+            }
+            CHECK(node.sync_members().empty());std::this_thread::sleep_for(milliseconds(50));
+        }
+        CHECK(withdrew);std::cout<<"HOST_CLEAN"<<std::endl;return 0;
+    }
+    const bool scene=role=="scene";
+    CHECK(scene||role=="legacy");
+    CHECK(node.connect_dropin(port,profile,"127.0.0.1",scene));
+    bool joined=false,initial=false,moved=false,expired=false;std::optional<bootstrap::Offer> exact;
+    while(steady_clock::now()-started<milliseconds(7400)){
+        node.poll();if(node.dropin_snapshot_complete()&&!exact){exact=node.dropin_offer();joined=exact.has_value();}
+        if(exact){
+            const auto cam=node.npc_camera_view(*exact);const auto rows=node.npc_scene_view(*exact);
+            if(!scene){CHECK(!cam&&!rows);}
+            if(cam&&rows&&rows->rows.size()==1){
+                const auto x=cam->pose.cm[0];const auto agent=rows->rows.front().cm[0];
+                if(x==-500&&agent==-34)initial=true;
+                if(x==400&&agent==666)moved=true;
+            }
+            if(scene&&initial&&moved&&!cam){expired=true;break;}
+        }
+        CHECK(!node.id()&&!node.is_ready());std::this_thread::sleep_for(milliseconds(10));
+    }
+    CHECK(joined&&(!scene||(initial&&moved&&expired)));
+    std::cout<<(scene?"SCENE_FRAME_AND_WITHDRAWAL":"LEGACY_OBSERVATION_ONLY")<<std::endl;return 0;
+}
+int main(int argc,char** argv){
+    if(argc==3)return processes(argv[1],static_cast<std::uint16_t>(std::stoi(argv[2])));
     const party_profile::World world{{5,6},{7,8}};const party_profile::Guid campaign{1,2};
     const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,"fixture"),wire_version};
     const auto level=campaign_level_id(profile.adapter);Endpoint host,guest,old;
@@ -21,6 +74,21 @@ int main(){
     CHECK(wait([&]{return guest.dropin_snapshot_complete()&&old.dropin_snapshot_complete();}));
     const auto verified=*guest.dropin_offer(),legacy=*old.dropin_offer();auto wrong=verified;++wrong.token.serial;
     CHECK(host.capture_npc_models());
+    // A view anchor comes only from the actual host's optional scene stream.
+    const auto camera=npc_scene::capture_camera({-5.0f,20.0f,30.0f},{0.f,.5f,.8660254f});
+    CHECK(camera&&host.observe_npc_camera(camera));
+    CHECK(wait([&]{return guest.npc_camera_view(verified).has_value();}));
+    CHECK(!guest.npc_camera_view(wrong)&&!old.npc_camera_view(legacy)&&!host.npc_camera_view(verified));
+    CHECK(guest.npc_camera_view(verified)->pose==*camera);
+    CHECK(!guest.observe_npc_camera(camera));
+    // A stale or withdrawn host camera must not leave the independent scene view alive forever.
+    CHECK(host.observe_npc_camera(std::nullopt));
+    CHECK(wait([&]{return !guest.npc_camera_view(verified);},1200));
+    CHECK(!npc_scene::capture_camera({0.f,0.f,0.f},{0.f,0.f,0.f}));
+    CHECK(!npc_scene::capture_camera({std::numeric_limits<float>::infinity(),0.f,0.f},{1.f,0.f,0.f}));
+    CHECK(host.observe_npc_camera(camera)&&wait([&]{return guest.npc_camera_view(verified).has_value();}));
+    CHECK(wait([&]{return !guest.npc_camera_view(verified);},1500));
+
     bool partial=false;CHECK(wait([&]{
         if(!host.observe_npc_models(meshes))return false;
         auto x=guest.npc_scene_view(verified);partial|=x&&x->rows.size()!=53;
@@ -48,9 +116,12 @@ int main(){
     CHECK(complete);
     // Without a current complete native scan, do not animate a stale scene indefinitely.
     CHECK(host.publish_agent_scan(false,{}));CHECK(!host.observe_npc_models(meshes));
+    CHECK(wait([&]{auto v=guest.npc_scene_view(verified);return v&&v->rows.empty();},600));
     CHECK(wait([&]{return !guest.npc_scene_view(verified);},2000));
-    CHECK(guest.dropin_snapshot_complete()&&!old.npc_scene_view(legacy));host.fence_dropin();
-    CHECK(wait([&]{return !guest.dropin_offer()&&!old.dropin_offer();}));CHECK(!guest.npc_scene_view(verified)&&host.sync_members().empty());
+    CHECK(guest.dropin_snapshot_complete()&&!old.npc_scene_view(legacy));
+    CHECK(host.observe_npc_camera(camera)&&wait([&]{return guest.npc_camera_view(verified).has_value();}));
+    host.fence_dropin();
+    CHECK(wait([&]{return !guest.dropin_offer()&&!old.dropin_offer();}));CHECK(!guest.npc_scene_view(verified)&&!guest.npc_camera_view(verified)&&host.sync_members().empty());
     CHECK(npc_scene::model("Actors/Fred.ogf")=="actors\\fred"&&npc_scene::model("ui/Fred.ogf").empty()&&npc_scene::model("actors/../wrong").empty());
     // Fragment validation and no mutation of the committed generation while staging.
     npc_scene::Mirror m;const auto t=verified.token;
@@ -63,5 +134,22 @@ int main(){
     alias.rows={{1+max_campaign_agents,2,{0,0,0},0}};
     CHECK(!m.apply(t,alias)&&m.view()->sequence==2);
     CHECK(!m.apply(t,page)&&!npc_scene::wire::decode(valid.data(),valid.size()-1));
+    npc_scene::CameraFrame cf{t,3,camera};const auto cb=npc_scene::wire::camera_encode(cf);
+    CHECK(cb.size()==57&&npc_scene::wire::camera_decode(cb.data(),cb.size()));
+    CHECK(!npc_scene::wire::camera_decode(cb.data(),cb.size()-1));
+    auto bad_camera=cf;bad_camera.pose->pitch=9000;CHECK(npc_scene::wire::camera_encode(bad_camera).empty());
+    auto bad_flag=cb;bad_flag[40]=2;CHECK(!npc_scene::wire::camera_decode(bad_flag.data(),bad_flag.size()));
+    npc_scene::CameraMirror cm;CHECK(cm.apply(t,cf)&&cm.view()->pose==*camera);
+    CHECK(!cm.apply(t,cf));auto stale=cf;stale.sequence++;stale.token.serial++;CHECK(!cm.apply(t,stale));
+    cf.sequence++;cf.pose.reset();CHECK(cm.apply(t,cf)&&!cm.view());
+    // Deterministic interpolation, shortest turn, settle and teleport.
+    npc_scene::Track track;const auto t0=npc_scene::Clock::time_point{}+seconds(1);
+    npc_scene::Row r{1,2,{0,0,0},17900};auto pose=npc_scene::pose(r);CHECK(track.accept(1,pose,t0));
+    CHECK(!track.moving(t0));r.cm[0]=100;r.yaw=-17900;CHECK(track.accept(2,npc_scene::pose(r),t0+milliseconds(100)));
+    auto midpoint=track.sample(t0+milliseconds(150));
+    CHECK(std::abs(midpoint.metres[0]-.5f)<.001f&&std::abs(std::abs(midpoint.yaw)-3.14159265f)<.02f&&track.moving(t0+milliseconds(150)));
+    CHECK(!track.moving(t0+milliseconds(201))&&!track.accept(1,pose,t0+milliseconds(201)));
+    r.cm[0]=10000;CHECK(track.accept(3,npc_scene::pose(r),t0+milliseconds(210)));
+    CHECK(track.sample(t0+milliseconds(210)).metres[0]==100.f&&!track.moving(t0+milliseconds(210)));
     std::cout<<"Verified guest/legacy observer: 53 live NPC model/poses atomically, 255 living NPCs on a 10 FPS host, change, removal, stale expiry, revoke, no gameplay members\n";
 }

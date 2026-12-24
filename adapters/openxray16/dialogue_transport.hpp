@@ -19,6 +19,7 @@ bool talk_publish(const DialogueOffer&);
 bool talk_request(std::size_t row);
 std::optional<TalkRequest> talk_next();
 bool talk_claim(const TalkRequest&);
+bool talk_claim_current(const TalkRequest&);
 void talk_finish(const TalkRequest&,DialogueResult,std::uint64_t task=0,const TaskCard& card={});
 void talk_announce(const DialogueChoice&,const std::string&,const std::string&,std::uint64_t,const TaskCard& card={});
 std::vector<std::pair<std::string,TaskCard>> talk_task_cards();

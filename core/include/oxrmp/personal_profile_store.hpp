@@ -8,12 +8,21 @@ namespace oxrmp::personal {
 enum class Arrival { first,returning };
 enum class Status { created,restored,updated,missing,conflict,invalid,unreadable,unavailable,full };
 struct Result {Status status;std::optional<Record> record{};};
+// Immutable common-save group. A caller must already possess the native save
+// witness and trust the local member roster. IDs identify bytes; they are not
+// credentials. No per-person profile is rewritten and a read never mints gear.
+struct CheckpointKey {std::uint64_t level{},receipt{},byte_count{};};
+struct CheckpointMember {Binding key;std::uint32_t expected_revision{};State state;};
+struct CheckpointResult {Status status;std::vector<CheckpointMember> members{};};
 class Store {
     std::filesystem::path root_; // locally configured private application directory
     Result access(const Binding&,Arrival,const State*,std::uint32_t) const noexcept;
 public:
     explicit Store(std::filesystem::path trusted_local_root):root_(std::move(trusted_local_root)){}
     std::filesystem::path file_for(const Binding&) const;
+    std::filesystem::path checkpoint_file(const Profile&,Guid,CheckpointKey) const;
+    CheckpointResult seal_checkpoint(const Profile&,Guid,CheckpointKey,const std::vector<CheckpointMember>&) const noexcept;
+    CheckpointResult load_checkpoint(const Profile&,Guid,CheckpointKey) const noexcept;
     Result join(const Binding& key,Arrival arrival) const noexcept{return access(key,arrival,nullptr,0);}
     // Caller presents the revision it actually observed. This API has no reset,
     // undo or "overwrite whatever exists" mode.

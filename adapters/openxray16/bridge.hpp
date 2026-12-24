@@ -6,6 +6,7 @@
 #include "oxrmp/protocol.hpp"
 #include "oxrmp/party_profile.hpp"
 #include "oxrmp/companion.hpp"
+#include "oxrmp/npc_scene.hpp"
 namespace oxrmp::native {
 using Logger=void(*)(const char*);
 void tick(Logger,const char* level,const float* position,const float* look,float body_x,float body_z,Motion motion,Direction direction,bool moving,const char* model,const Equipment& equipment,float health,const LoadoutDetail& detail={},const party_profile::World& world={}) noexcept;
@@ -51,6 +52,7 @@ std::uint64_t campaign_level() noexcept;
 bool publish_agent_scan(bool complete,agent_roster::List rows);
 bool capture_npc_models() noexcept;
 void publish_npc_models(const std::map<std::uint64_t,std::uint64_t>& models);
+void publish_npc_camera(std::optional<npc_scene::Camera>);
 bool agent_scan_verified();
 bool observe_agent(const AgentState& state);
 bool observe_quest(const QuestState& state);

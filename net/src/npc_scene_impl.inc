@@ -4,6 +4,17 @@ std::uint32_t npc_sequence{};
 Clock::time_point npc_observed{},npc_sampled{},npc_received{};
 npc_scene::Mirror npc_mirror;
 bool scene_requested=false;
+std::optional<npc_scene::Camera> camera_pose;
+std::uint32_t camera_sequence{};
+Clock::time_point camera_observed{},camera_sampled{},camera_received{};
+npc_scene::CameraMirror camera_mirror;
+bool flush_camera(ENetPeer* peer,Probe& p,Clock::time_point now){
+    if(!p.camera||!p.offered||!p.query_mark||!camera_sequence||p.camera_sent==camera_sequence)return true;
+    // Never refresh a stale coordinate just because a reliable queue drains.
+    auto pose=(now-camera_observed<std::chrono::milliseconds(400))?camera_pose:std::nullopt;
+    if(!send_bytes(peer,npc_scene::wire::camera_encode({*p.offered,camera_sequence,pose})))return false;
+    p.camera_sent=camera_sequence;return true;
+}
 bool flush_npc(ENetPeer* peer,Probe& p,Clock::time_point now){
     if(!p.scene||!p.offered||!p.query_mark||!npc_image||now-npc_observed>std::chrono::milliseconds(600))return true;
     if(p.scene_page&&now-p.scene_started>=std::chrono::milliseconds(600)){p.scene_page.reset();p.scene_offset=0;}
