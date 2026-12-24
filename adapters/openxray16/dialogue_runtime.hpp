@@ -184,6 +184,7 @@ inline void update_dialogue(){
    // The portable network layer has no access to the loaded game language.
    // Translate only our notices; never treat arbitrary player text as a key.
    if(text=="Conversation requested. The host must be near this NPC.")text=journal_view::tr(true,"",u8"Запрос отправлен. Хост должен находиться рядом с этим NPC.");
+   else if(text=="No shared replies yet. Ask the host to stand within 2 m of the NPC, then interact again.")text=journal_view::tr(true,"",u8"Ответов пока нет. Пусть хост подойдёт к NPC на 2 м, затем заговорите снова.");
    else if(text=="Request delivered. Waiting for the host game.")text=journal_view::tr(true,"",u8"Запрос доставлен. Ждём диалога на хосте.");
    else if(text=="Shared NPC unavailable. No local dialogue or quest started.")text=journal_view::tr(true,"",u8"Общий диалог недоступен. Локальное задание не запущено.");
    else if(text=="The host game did not confirm this reply. Check the quest conditions in the host game.")text=journal_view::tr(true,"",u8"Хост не подтвердил ответ. Проверьте условия задания в игре хоста.");

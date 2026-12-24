@@ -4,14 +4,18 @@ void talk_barrier(bool blocked,bool passive_seal){
  if(!shared_campaign())return;
  if(ordinary_host_pending()){blocked=true;passive_seal=false;}
  endpoint->dialogue_barrier(blocked,passive_seal);
- if(blocked){talk_requested.reset();talk_invited.reset();}
+ if(blocked){talk_requested.reset();talk_invited.reset();guest_wait={};}
 }
 bool talk_enabled() noexcept {return session_ready()&&profile.game==Game::call_of_pripyat;}
 std::optional<TalkInvite> talk_invitation(){
  if(talk_invited&&Clock::now()-invite_received>std::chrono::seconds(8))talk_invited.reset();
  return talk_invited;
 }
-bool talk_invite(std::uint64_t level,std::uint64_t npc){return talk_enabled()&&!is_host()&&endpoint->invite_dialogue(level,npc);}
+bool talk_invite(std::uint64_t level,std::uint64_t npc){
+ if(!talk_enabled()||is_host()||!endpoint->invite_dialogue(level,npc))return false;
+ if(shared_campaign())guest_wait.sent(level,npc);
+ return true;
+}
 bool talk_accept_invite(const TalkInvite& i){
  if(!is_host()||!talk_invitation()||i.peer!=talk_invited->peer||i.invite.sequence!=talk_invited->invite.sequence)return false;
  talk_invited.reset();return endpoint->claim_dialogue_invite(i.peer,i.invite.sequence);

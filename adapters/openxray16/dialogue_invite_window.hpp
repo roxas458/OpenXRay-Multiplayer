@@ -20,4 +20,33 @@ struct Window {
         last=now;return {false,true};
     }
 };
+// Guest-only explanation of silence after a forwarded invite. A displayed
+// hint is deliberately not a receipt, refusal, retry or proof of host range.
+class GuestWait {
+public:
+    using Clock=std::chrono::steady_clock;
+private:
+    struct Target {std::uint64_t level=0,npc=0;};
+    Target pending_{},forwarded_{};
+    Clock::time_point deadline_{};
+public:
+    void sent(std::uint64_t level,std::uint64_t npc) noexcept {pending_={level,npc};}
+    // Called only for a reply Endpoint matched to the outstanding sequence.
+    // A denied second request does not invalidate an earlier forwarded one.
+    void reply(bool accepted,Clock::time_point now) noexcept {
+        if(accepted&&pending_.level&&pending_.npc){
+            forwarded_=pending_;deadline_=now+std::chrono::seconds(9);
+        }
+        pending_={};
+    }
+    void offered(std::uint64_t level,std::uint64_t npc) noexcept {
+        if(forwarded_.level==level&&forwarded_.npc==npc)forwarded_={};
+        if(pending_.level==level&&pending_.npc==npc)pending_={};
+    }
+    bool timeout(Clock::time_point now) noexcept {
+        if(!forwarded_.npc||now<deadline_)return false;
+        forwarded_={};return true;
+    }
+};
+
 }

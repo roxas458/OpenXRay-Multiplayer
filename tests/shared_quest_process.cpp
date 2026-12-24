@@ -84,7 +84,7 @@ int main(int argc,char** argv)try{
    const auto at=Clock::now();
    auto step=prompt.observe(i->peer,i->invite.sequence,at,true);
    if(step.first)approach=at+std::chrono::milliseconds(400); // host still walking toward NPC
-   if(step.attempt && at<approach)++missed;
+   if(step.attempt && (at<approach || (std::getenv("OXRMP_QUEST_TEST_UNANSWERED")&&!seen("explicit-retry"))))++missed;
    else if(step.attempt){
     need(missed>=1 && i->invite.npc==a.id && native::talk_accept_invite(*i) && !native::talk_accept_invite(*i),"same live lease after approach, accepted only once");actor.talking=true;
    }
@@ -141,8 +141,17 @@ int main(int argc,char** argv)try{
    if(!stage){need(request_quest(),"missing-item request");stage=1;}
    else if(stage==2&&Clock::now()>=retry){need(request_quest(),"turn in");stage=3;}
   }
-  for(const auto& row:native::talk_notices())if(!first&&!host&&stage==1&&row=="The host game did not confirm this reply. Check the quest conditions in the host game."){
-   stage=2;mark("missing");retry=Clock::now()+std::chrono::milliseconds(400);
+  for(const auto& row:native::talk_notices()){
+   if(row=="No shared replies yet. Ask the host to stand within 2 m of the NPC, then interact again."){
+    need(std::getenv("OXRMP_QUEST_TEST_UNANSWERED")&&first&&stage==1&&!seen("explicit-retry")&&!scripts&&!rewards,
+       "unanswered invite notice belongs only to requester, no script or duplicate");
+    mark("explicit-retry");
+    // Simulate the player's second Use. The notice itself must never resend an invitation.
+    need(native::talk_invite(a.level,a.id),"manual retry");
+   }
+   if(!first&&!host&&stage==1&&row=="The host game did not confirm this reply. Check the quest conditions in the host game."){
+    stage=2;mark("missing");retry=Clock::now()+std::chrono::milliseconds(400);
+   }
   }
   for(const auto& [who,c]:native::talk_task_cards()){
    need(c.title=="Mechanic's errand","native journal title");

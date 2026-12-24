@@ -8,6 +8,7 @@
 #include "rescue_transport.hpp"
 #include "peer_identity_transport.hpp"
 #include "dialogue_transport.hpp"
+#include "dialogue_invite_window.hpp"
 #include "peer_identity_transport.hpp"
 #include "handoff_transport.hpp"
 #include "party_reserve_bridge.hpp"
@@ -37,6 +38,7 @@ Replicas replicas;
 std::optional<TalkRequest> talk_requested;
 std::optional<TalkInvite> talk_invited;
 Clock::time_point invite_received{};
+dialogue_invites::GuestWait guest_wait;
 std::deque<std::string> dialogue_rows;
 std::vector<dialogue_feed::Line> spoken;
 std::vector<std::pair<std::string,TaskCard>> task_cards;
@@ -97,7 +99,7 @@ void clear_connection() noexcept {
     reserve::local_store().disconnect();
     handoff_reset();
     sync_inbox.clear();
-    talk_requested.reset();talk_invited.reset();dialogue_rows.clear();spoken.clear();task_cards.clear();talk_sequence=0;
+    talk_requested.reset();talk_invited.reset();guest_wait={};dialogue_rows.clear();spoken.clear();task_cards.clear();talk_sequence=0;
     if(endpoint) ++epoch;
     native_registry=NativeItemRegistry{}; ownership_candidates.clear();
     endpoint.reset(); replicas.clear(); sequence=0; action_sequence=0; interaction_sequence=0; pending.clear(); motion_initialized=false; previous_motion=Motion::idle; last={}; last_send={}; last_log={}; last_report={}; last_blocked={}; rx_poses=0; accepted_poses=0;
@@ -213,6 +215,8 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
         }
         if(!endpoint->active()) { log("OXRMP: session closed"); retry_later(log,now); return; }
         for(const auto& m:messages) {
+            if(!hosting && m.kind==Kind::dialogue_offer && m.offer.npc)
+                guest_wait.offered(m.offer.level,m.offer.npc);
             if(m.kind==Kind::rescue_command || m.kind==Kind::rescue_reply) {
                 if(rescue_inbox.size()<128)rescue_inbox.emplace_back(m.id,m.rescue);
                 continue;
@@ -234,6 +238,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             else if(m.kind==Kind::dialogue_invite_reply && !hosting) {
                 const auto code=m.invite_reply.result;
+                if(shared_campaign())guest_wait.reply(code==DialogueResult::accepted,now);
                 if(code==DialogueResult::accepted)talk_local(shared_campaign()?"Request delivered. Waiting for the host game.":"Invitation delivered. Waiting for the host to accept.");
                 else if(code==DialogueResult::too_far)talk_local("Invite refused: move closer to the host's NPC.");
                 else if(code==DialogueResult::busy)talk_local("Host already has an invitation or a conversation.");
@@ -304,6 +309,8 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
         }
         if(!endpoint->active()) { log("OXRMP: session closed"); retry_later(log,now); return; }
+        if(!hosting&&shared_campaign()&&guest_wait.timeout(now))
+            talk_local("No shared replies yet. Ask the host to stand within 2 m of the NPC, then interact again.");
         if(now-last_report>=std::chrono::seconds(2)) {
             char buf[256];
             const auto stats=endpoint->link_stats();

@@ -49,7 +49,12 @@ int main(){
  tasks->emplace_back(next->m_ID);tasks->back().game_task=next;
  q::Pass chain(active,raven);auto updated=chain.finish(scan(),raven);
  if(!updated||updated->key.task||updated->card.change!=TaskChange::none||
-    updated->journal.rows.size()!=2||updated->journal.rows[0].phase!=QuestPhase::completed||
-    updated->journal.rows[1].phase!=QuestPhase::active)return 7;
+    updated->journal.rows.size()!=2)return 7;
+ unsigned old_done=0,new_active=0;
+ for(const auto& row:updated->journal.rows){
+  old_done+=row.key==a->key&&row.phase==QuestPhase::completed;
+  new_active+=row.key.task==journal_capture::content("st_test_next")&&row.key.received==120&&row.phase==QuestPhase::active;
+ }
+ if(old_done!=1||new_active!=1)return 8;
  std::puts("actual CoP task registry: accepted/completed/failed from stock actor 0; independent callers, no extra scripts");
 }

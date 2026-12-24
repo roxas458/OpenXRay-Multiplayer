@@ -60,6 +60,18 @@ int main(){
   TEST(w.observe(4,1,t+seconds(10),true).first);
  }
 
+ // The forwarded ACK is not evidence that the remote stock UI actually opened.
+ {
+  using W=oxrmp::dialogue_invites::GuestWait;using namespace std::chrono;
+  W w;const auto t=W::Clock::time_point{};
+  w.sent(2,30);TEST(!w.timeout(t+seconds(20))); // no forwarded ACK yet
+  w.reply(true,t);w.sent(2,31);w.reply(false,t+seconds(1)); // busy second invite must not erase the first
+  w.offered(3,30);w.offered(2,31);TEST(!w.timeout(t+seconds(8)));
+  TEST(w.timeout(t+seconds(9)));TEST(!w.timeout(t+seconds(10)));
+  w.sent(2,31);w.reply(true,t);w.offered(2,31);TEST(!w.timeout(t+seconds(10)));
+  w.sent(2,31);w.reply(true,t);w={};TEST(!w.timeout(t+seconds(10)));
+ }
+
  // Native row 17 is the first choice on page 3. A changed offer never
  // reinterprets this page as a choice in the next conversation.
  {
