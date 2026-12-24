@@ -70,21 +70,26 @@ std::unique_ptr<Prepared> Prepared::allocate(const Seed& seed){
     return out;
 }
 std::optional<Prepared::Observation> Prepared::observe()const noexcept{
-    if(fenced_||!game_)return {};
+    if(thread_!=std::this_thread::get_id()||fenced_||!game_)return {};
     if(!isolated()||persistent_!=g_pGamePersistent||level_!=g_pGameLevel||settings_!=pSettings||!game_->intact()){
-        fenced_=true;return {};
+        retire();return {};
     }
     auto& native=*game_;
     IGameState& game=native;
     Observation result{native.local_player->GameID,native.local_svdpnid.value(),
         {game.GetStartGameTime(),game.GetGameTime(),game.GetEnvironmentGameTime(),game.GetGameTimeFactor(),game.GetEnvironmentGameTimeFactor(),
             game.Phase(),game.Round(),game.StartTime()}};
-    if(result.local_actor!=UINT16_MAX||result.local_client||!(result.clock==seed_.clock)){fenced_=true;return {};}
+    if(result.local_actor!=UINT16_MAX||result.local_client||!(result.clock==seed_.clock)){retire();return {};}
     return result;
 }
 bool Prepared::matches(const Seed& seed)const noexcept {
-    if(!(seed==seed_)){fenced_=true;return false;}
+    if(thread_!=std::this_thread::get_id())return false;
+    if(!(seed==seed_)){retire();return false;}
     return observe().has_value();
 }
-void Prepared::clear()noexcept{fenced_=true;game_.reset();}
+std::optional<lifetime::Mark> Prepared::witness(const Seed& seed)const noexcept {
+    if(!matches(seed))return {};
+    return life_.mark();
+}
+void Prepared::clear()noexcept{retire();game_.reset();}
 }

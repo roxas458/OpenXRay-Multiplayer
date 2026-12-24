@@ -1,5 +1,11 @@
 // Included once from Level.cpp's adapter. Own-thread transport/stock ALife only.
 #include "checkpoint_hooks.hpp"
+#include "arrival_writer_hooks.hpp"
+#include "stock_quest_witness.hpp"
+#include "alife_registry_container.h"
+#include "GameTask.h"
+#include "GametaskManager.h"
+#include "xrServerEntities/clsid_game.h"
 #include "checkpoint_options.hpp"
 #include "checkpoint_transport.hpp"
 #include "oxrmp/checkpoint_state.hpp"
@@ -18,11 +24,13 @@ struct Exit {
 };
 struct State {
     checkpoint::Host host; checkpoint::Guest guest; std::optional<Exit> exit;
+    std::optional<SyncFrame> arrival_frame;
     Clock::time_point until{},queued_at{},last_guest_save{};
     std::string slot; bool permit=false,replaying=false,frozen=false,unaccompanied=false,native_started=false;
     std::uint64_t epoch=0;
 };
 State s;
+std::unique_ptr<native_arrival_writer::Pass> arrival_pass; // same native route owner stack only
 checkpoint::Departure barrier;
 std::uint64_t expected_arrival=0,departure_epoch=0;
 std::string expected_name;
@@ -61,6 +69,66 @@ std::optional<Exit> local_exit(NET_Packet& p){
     mix(p.B.data+start,p.r_elapsed());x.key=h?h:1;x.accepted=Clock::now();return x;
 }
 bool matches(const Exit& x,const SyncFrame& f){return x.key==f.changer&&x.level==f.level&&x.target==f.target&&Clock::now()-x.accepted<std::chrono::seconds(90);}
+// The actual exclusive writer runs with the story CSE temporarily at its
+// destination graph, while the stock CActor remains on the source scene.
+// Do NOT call host_writer_scope()/canonical journal publication here: both
+// intentionally require matching scene/actor graphs and a non-travel owner.
+// The sole allowed observation reads the SAME native registry/literal owner 0
+// roots/phases without allocating a fallback or invoking a script.
+std::optional<native_arrival_writer::Live> arrival_live(){
+    namespace aw=native_arrival_writer;
+    const auto* walk=std::getenv("OXRMP_HOST_OBSERVER_WALK");
+    const auto* items=std::getenv("OXRMP_HOST_OBSERVER_ITEMS");
+    if(!walk||std::strcmp(walk,"1")||!items||(std::strcmp(items,"first")&&std::strcmp(items,"returning"))||
+       !s.unaccompanied||!s.frozen||!s.replaying||!s.native_started||!s.exit||!s.arrival_frame||
+       s.epoch!=native::connection_epoch()||!party_rollback::arrival_owner_frame()||!local_ready()||
+       native::ordinary_host_pending()||!native::sync_members().empty()||native::campaign_level()!=s.exit->level||
+       !Level().Server||!smart_cast<game_sv_Single*>(Level().Server->GetGameState())||g_actor->ID()!=0)return {};
+    auto& host=*Level().Server;auto& sim=ai().alife();
+    auto* story=sim.graph().actor();const auto* graph=ai().get_game_graph();const auto* local=host.GetServerClient();
+    if(!story||typeid(*story)!=typeid(CSE_ALifeCreatureActor)||story->m_tClassID!=CLSID_OBJECT_ACTOR||!graph||!local||!local->flags.bLocal||!local->flags.bConnected||
+       host.ID_to_client(local->ID)!=local||story->owner!=local||local->owner!=story||story->ID!=0||story->ID_Parent!=UINT16_MAX||story->ID_Phantom!=UINT16_MAX||
+       story->m_holderID!=UINT16_MAX||!story->m_bALifeControl||!story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||story->s_flags.is(M_SPAWN_OBJECT_PHANTOM)||!story->can_save()||!story->g_Alive()||
+       Level().Objects.net_Find(story->ID)!=g_actor||host.ID_to_entity(story->ID)!=story||sim.objects().object(story->ID,true)!=story||
+       !graph->valid_vertex_id(story->m_tGraphID)||!graph->valid_vertex_id(s.exit->graph)||story->m_tNodeID==u32(-1)||!story->s_name.c_str()||!story->s_name.size())return {};
+    const auto& levels=graph->header().levels();const auto point=levels.find(graph->vertex(story->m_tGraphID)->level_id());
+    const auto target=levels.find(graph->vertex(s.exit->graph)->level_id());
+    if(point==levels.end()||target==levels.end()||!point->second.name().c_str()||!target->second.name().c_str()||
+       s.exit->target_name!=target->second.name().c_str()||campaign_level_id(std::string("openxray16:")+target->second.name().c_str())!=s.exit->target||
+       !g_pGameLevel->name().c_str()||campaign_level_id(std::string("openxray16:")+g_pGameLevel->name().c_str())!=s.exit->level)return {};
+    const auto at=campaign_level_id(std::string("openxray16:")+point->second.name().c_str());
+    const auto world=campaign_world::capture();const auto manifest=native::campaign_manifest();const auto colon=manifest.rfind(':');
+    if(!at||!world.valid()||colon==std::string::npos||party_profile::manifest(world,manifest.substr(colon+1))!=manifest)return {};
+    const auto dir=dropin_local::configured();const auto campaign=dropin_local::marker(dir);const auto lineage=party_rollback::local_lineage_for_write(false);
+    if(!campaign||!lineage||*lineage!=dropin_lineage::encode(*campaign))return {}; // never seed a route's lineage
+    const auto& registry=sim.registry(static_cast<CGameTaskRegistry*>(nullptr));
+    auto& manager=Level().GameTaskManager();const auto* canonical=stock_quest::owner_rows(registry);
+    if(manager.OXRMP_TaskRows()!=canonical||(canonical&&canonical->size()>256))return {};
+    std::vector<aw::Task> tasks;std::size_t total=0;
+    if(canonical)for(const auto& row:*canonical){
+        const auto* task=row.game_task;if(!task||row.task_id!=task->m_ID||!task->m_ID.size()||task->m_ID.size()>256)return {};
+        const auto n=task->GetObjectivesCount(false);if(!n||n>512-total)return {};total+=n;
+        aw::Task phase{task,task->m_ID.c_str(),task->ActiveObjectiveIdx(),{}};phase.objectives.reserve(n);
+        for(TASK_OBJECTIVE_ID i=0;i<n;++i){const auto& ob=task->Objective(i);phase.objectives.push_back({&ob,static_cast<std::uint32_t>(ob.GetTaskState()),ob.m_ReceiveTime,ob.m_FinishTime});}
+        tasks.push_back(std::move(phase));
+    }
+    aw::Owner owner{{world,s.epoch,s.exit->level,story->ID,{1}},*campaign,native::ground_generation(),&Level(),&host,g_actor,story,&registry,&manager,canonical,std::move(tasks)};
+    const auto section=checkpoint_file::fingerprint(story->s_name.c_str(),story->s_name.size());
+    const aw::Place place{story->ID,section,story->m_tGraphID,story->m_tNodeID,{story->o_Position.x,story->o_Position.y,story->o_Position.z},
+        {story->o_Angle.x,story->o_Angle.y,story->o_Angle.z}};
+    return aw::Live{std::move(owner),at,place};
+}
+void prepare_arrival_witness()noexcept{
+    arrival_pass.reset();
+    try{
+        const auto before=arrival_live();if(!before||!s.exit||!s.arrival_frame)return;
+        const auto& f=*s.arrival_frame;const auto& x=*s.exit;
+        if(!matches(x,f)||slot_for(f,true)!=s.slot)return;
+        const native_arrival_writer::Place target{before->place.actor,before->place.section,x.graph,x.node,{x.pos.x,x.pos.y,x.pos.z},{x.angle.x,x.angle.y,x.angle.z}};
+        const native_arrival_writer::Route route{before->owner,x.target,x.key,f.nonce,f.tx,target};
+        arrival_pass=std::make_unique<native_arrival_writer::Pass>(route,*before);
+    }catch(...){arrival_pass.reset();}
+}
 void reply(SyncVerb v){
     if(s.guest.acknowledge(v)&&!native::sync_send(1,s.guest.last))notice("Could not deliver the checkpoint/travel acknowledgement.");
 }
@@ -68,6 +136,7 @@ void send_all(const SyncFrame& f){
     for(auto& row:s.host.peers)if(!native::sync_send(row.first,f)&&f.verb!=SyncVerb::commit)row.second=SyncVerb::failed;
 }
 void release_fence() {
+    arrival_pass.reset();s.arrival_frame.reset();
     if(s.frozen && s.epoch==native::connection_epoch())native::sync_thaw_travel();
     s.frozen=false;s.unaccompanied=false;s.native_started=false;
 }
@@ -138,7 +207,7 @@ bool gate_exit(NET_Packet& p) {
         // An empty roster still uses the verified, immutable arrival-save path.
         // The source is frozen against late joins until the native teardown.
         const SyncFrame f{nonce(),++sequence,x->level,x->target,x->key,SyncVerb::prepare};
-        s.exit=*x;s.slot=slot_for(f,true);s.queued_at=Clock::now();
+        s.exit=*x;s.slot=slot_for(f,true);s.queued_at=Clock::now();s.arrival_frame=f;
         s.unaccompanied=true;s.replaying=true;
         return false;
     }
@@ -170,9 +239,42 @@ bool confirmed_route(NET_Packet& p) {
 bool begin_native_route(NET_Packet& p) {
     if(!requires_shared_world())return true;
     if(s.native_started || !confirmed_route(p))return false;
-    s.native_started=true;return true;
+    s.native_started=true;prepare_arrival_witness();return true;
+}
+// All following hooks are diagnostic and side-effect free except allocation of
+// ONE immutable verified byte image. The stock exclusive writer's actual bool
+// remains authoritative; no private carry is activated without its provider.
+void begin_arrival_witness(const char* slot) noexcept{
+    try{if(arrival_pass){const auto live=arrival_live();if(!slot||!live||!arrival_pass->begin(slot,*live))arrival_pass.reset();}}
+    catch(...){arrival_pass.reset();}
+}
+save_world_witness::Scope arrival_writer_scope(const char* slot) noexcept{
+    try{if(arrival_pass){const auto live=arrival_live();if(slot&&live)return arrival_pass->enter(slot,*live);arrival_pass.reset();}}
+    catch(...){arrival_pass.reset();}return {};
+}
+void arrival_writer_serialized(const char* slot,const void* bytes,std::size_t n,const host_save_baseline::SourceFacts& facts) noexcept{
+    try{if(arrival_pass){const auto live=arrival_live();if(!slot||!live||!arrival_pass->serialized(slot,*live,bytes,n,facts))arrival_pass.reset();}}
+    catch(...){arrival_pass.reset();}
+}
+void arrival_writer_saved(const char* slot,const std::uint32_t* header,const void* compressed,std::size_t count) noexcept{
+    try{if(arrival_pass){const auto live=arrival_live();if(!slot||!live||!arrival_pass->written(slot,*live,party_rollback::impl::directory(),header,compressed,count))arrival_pass.reset();}}
+    catch(...){arrival_pass.reset();}
+}
+void finish_arrival_witness(bool native_success) noexcept{
+    // CALifeUpdateManager calls immediately after oxrmp_checkpoint, BEFORE
+    // putting the actual story CSE back at the source graph. The image is
+    // released here until a real complete private route provider exists.
+    try{if(arrival_pass){const auto live=arrival_live();if(live)if(const auto proof=arrival_pass->finish(native_success,*live)){
+        Msg("OXRMP: verified stock exclusive arrival writer: target %llu, graph %u node %u, %llu bytes, receipt %llu, journal digest %llu (no private carry)",
+            static_cast<unsigned long long>(proof->scope.level),unsigned(proof->target.graph),unsigned(proof->target.node),
+            static_cast<unsigned long long>(proof->image->bytes.size()),static_cast<unsigned long long>(proof->image->receipt),
+            static_cast<unsigned long long>(proof->world->journal.digest));
+    }}}
+    catch(...){}
+    arrival_pass.reset();
 }
 void travel_outcome(bool ok) {
+    arrival_pass.reset();s.arrival_frame.reset();
     if(s.unaccompanied){
         s.replaying=false;s.permit=false;s.slot.clear();s.exit.reset();
         if(!ok){release_fence();notice("Host arrival save failed; staying on the source level.");}
@@ -222,10 +324,10 @@ bool take_reconnect(){
 void update() {
     party_rollback::tick(); // also on a dead actor; never wait for the legacy alive guard
     // Network failure must not discard a native arrival that is already on disk.
-    if(!local_ready()){if(!native::session_ready()&&!barrier.active)s=State{};return;}
+    if(!local_ready()){if(!native::session_ready()&&!barrier.active){arrival_pass.reset();s=State{};}return;}
     if(s.epoch!=native::connection_epoch()){
         if(barrier.active)return; // ClientReceive fulfils the old durable departure.
-        s=State{};s.epoch=native::connection_epoch();
+        arrival_pass.reset();s=State{};s.epoch=native::connection_epoch();
     }
     if(expected_arrival&&native::connection_epoch()!=departure_epoch){if(native::campaign_level()==expected_arrival)notice("Party destination reached: "+expected_name);else notice("Arrival level differs from the agreed route; check the host's level.");expected_arrival=0;expected_name.clear();}
     const auto now=Clock::now();

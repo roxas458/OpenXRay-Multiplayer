@@ -1,5 +1,7 @@
 #pragma once
 #include "prepared_guest_game_seed.hpp"
+#include "oxrmp/local_lifetime.hpp"
+#include <thread>
 #include <memory>
 #include <optional>
 class IGame_Level;
@@ -19,7 +21,10 @@ class Prepared final {
     IGame_Level* level_{};
     const CInifile* settings_{};
     Seed seed_;
+    const std::thread::id thread_=std::this_thread::get_id();
+    mutable lifetime::Owner life_;
     mutable bool fenced_{};
+    void retire()const noexcept{fenced_=true;life_.retire();}
     explicit Prepared(const Seed&);
 public:
     Prepared(const Prepared&)=delete;
@@ -35,6 +40,7 @@ public:
     };
     std::optional<Observation> observe()const noexcept;
     bool matches(const Seed&)const noexcept;
+    std::optional<lifetime::Mark> witness(const Seed&)const noexcept;
     void clear()noexcept;
 };
 }

@@ -20,6 +20,8 @@ import patch_static_surface as static_surface
 from patch_spectator_render import renderer_edits
 import patch_prepared_guest_actor as prepared_guest_actor
 import patch_prepared_guest_game as prepared_guest_game
+import patch_prepared_guest_tasks as prepared_guest_tasks
+import patch_prepared_guest_physics as prepared_guest_physics
 import patch_native_guest_lifecycle as guest_lifecycle
 import argparse
 import pathlib
@@ -34,7 +36,10 @@ def main():
     parser.add_argument("--prepared-guest-actor",action="store_true",help="Local full-engine native guest preparation fixture only; not compatible with standalone xrGame overlay")
     parser.add_argument("--native-guest-lifecycle-fixture",action="store_true",help="Local full-engine staged native guest lifecycle fixture; never enables live admission")
     parser.add_argument("--prepared-guest-game-context",action="store_true",help="Matched full-engine stock client Game resource fixture; never enables Game/HUD")
+    parser.add_argument("--prepared-guest-physics",action="store_true",help="Matched full-engine dormant actor controller/material/sound/step resources; no world/body registration")
     args=parser.parse_args()
+    if args.prepared_guest_physics and not args.prepared_guest_game_context:
+        parser.error("--prepared-guest-physics requires --prepared-guest-game-context and --prepared-guest-actor")
     if args.prepared_guest_game_context and not args.prepared_guest_actor:
         parser.error("--prepared-guest-game-context requires --prepared-guest-actor and a full matched local rebuild")
     if subprocess.check_output(["git","-C",str(ENGINE),"rev-parse","HEAD"],text=True).strip() != PIN:
@@ -49,8 +54,14 @@ def main():
     if set(checkpoint_files).intersection(transfer_files)!={shared}:
         raise SystemExit("Unexpected checkpoint/handoff source overlap")
     combined=transfer_files.pop(shared)
-    for required_hook in (b"begin_native_route(net_packet)",b"confirmed_route(net_packet)",b"checkpoints::travel_slot()",b"oxrmp_checkpoint(autoave_name,false)",b"handoff_receipts::replace({}, false)"):
+    for required_hook in (b"begin_native_route(net_packet)",b"confirmed_route(net_packet)",b"checkpoints::travel_slot()",b"oxrmp_checkpoint(autoave_name,false)",b"begin_arrival_witness(autoave_name)",b"finish_arrival_witness(coop_saved)",b"handoff_receipts::replace({}, false)"):
         if combined.count(required_hook)!=1: raise SystemExit("Lost ALife hook: "+str(required_hook))
+    # Arrival evidence must remain inside the temporary native actor relocation
+    # window, after the exclusive writer returns but BEFORE restoring graph/node.
+    route_order=(b"begin_arrival_witness(autoave_name)",b"oxrmp_checkpoint(autoave_name,false)",
+        b"finish_arrival_witness(coop_saved)",b"graph().actor()->m_tGraphID = safe_graph_vertex_id;")
+    if any(combined.count(h)!=1 for h in route_order) or list(map(combined.index,route_order))!=sorted(map(combined.index,route_order)):
+        raise SystemExit("Native arrival witness escaped the stock actor relocation window")
     checkpoint_files[shared]=combined
     marker_files=registry_origin_edits(ENGINE,checkpoint_files)
     authority_files=authority_source_edits(ENGINE)
@@ -72,7 +83,20 @@ def main():
         if set(game_files).intersection(marker_files)!={clock_source}:raise SystemExit("Unexpected prepared native Game source overlap")
         if game_files[clock_source].count(b"native_authority::single_clock_write")!=3:raise SystemExit("Lost remote authority clock guard")
         marker_files.update(game_files)
+    if args.prepared_guest_physics:
+        physics_files=prepared_guest_physics.edits(ENGINE,marker_files)
+        actor_alive={ENGINE/"src/xrGame/entity_alive.h",ENGINE/"src/xrGame/entity_alive.cpp"}
+        if set(physics_files).intersection(marker_files)!=actor_alive:raise SystemExit("Unexpected prepared native physics source overlap")
+        marker_files.update(physics_files)
     save_world_edits(ENGINE,checkpoint_files,marker_files)
+    storage=checkpoint_files[ENGINE/"src/xrGame/alife_storage_manager.cpp"]
+    writer_order=(b"arrival_writer_scope(save_name)",b"header().save(stream)",
+        b"arrival_writer_serialized(save_name,source_data,source_count,*arrivalFacts)",
+        b"rtc_compress(dest_data, dest_count, source_data, source_count)",
+        b"checkpoint_file::publish(directory,save_name,headerBytes,dest_data,dest_count)",
+        b"arrival_writer_saved(save_name,headerBytes.data(),dest_data,dest_count)")
+    if any(storage.count(h)!=1 for h in writer_order) or list(map(storage.index,writer_order))!=sorted(map(storage.index,writer_order)):
+        raise SystemExit("Native arrival witness escaped the verified exclusive stock writer")
     scene_src=ENGINE/"src/xrGame/Level_network_spawn.cpp"
     if scene_src in marker_files: raise SystemExit("Overlapping stock scene witness")
     marker_files[scene_src]=scene_witness.spawn(scene_src.read_bytes())
@@ -83,6 +107,10 @@ def main():
     task_files=task_observation_edits(ENGINE)
     if set(task_files).intersection(talk_files):raise SystemExit("Overlapping stock task observation source")
     talk_files.update(task_files)
+    if args.prepared_guest_game_context:
+        guest_task_files=prepared_guest_tasks.manager_edits(ENGINE,talk_files)
+        if set(guest_task_files)!=set(task_files):raise SystemExit("Unexpected prepared native task role source overlap")
+        talk_files.update(guest_task_files)
     coop_files=menu_edits(ENGINE)
     static_surface.other_guards(ENGINE,marker_files,coop_files)
     coop_files.update(packed_guid_edits(ENGINE))
@@ -114,6 +142,7 @@ def main():
         if data.count(old)!=1: raise SystemExit("Unexpected Level.cpp context")
         data=data.replace(old,new,1)
     data=level_guard(data)
+    if args.prepared_guest_game_context: data=prepared_guest_tasks.level(data)
     net=network.read_bytes()
     nn=b"\r\n" if b"\r\n" in net else b"\n"
     old=b"void CLevel::net_Stop()"+nn+b"{"
@@ -221,13 +250,16 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
         append=append.replace(b'add_subdirectory("${OXRMP_ROOT}"',b'set(OXRMP_PREPARED_GUEST_ACTOR ON)\ntarget_compile_definitions(xrGame PRIVATE OXRMP_PREPARED_GUEST_ACTOR=1)\nadd_subdirectory("${OXRMP_ROOT}"',1)
     if args.prepared_guest_game_context:
         append=append.replace(b'add_subdirectory("${OXRMP_ROOT}"',b'set(OXRMP_PREPARED_GUEST_GAME_CONTEXT ON)\ntarget_compile_definitions(xrGame PRIVATE OXRMP_PREPARED_GUEST_GAME_CONTEXT=1)\nadd_subdirectory("${OXRMP_ROOT}"',1)
+    if args.prepared_guest_physics:
+        append=append.replace(b'add_subdirectory("${OXRMP_ROOT}"',b'set(OXRMP_PREPARED_GUEST_PHYSICS ON)\ntarget_compile_definitions(xrGame PRIVATE OXRMP_PREPARED_GUEST_PHYSICS=1)\nadd_subdirectory("${OXRMP_ROOT}"',1)
     if args.native_guest_lifecycle_fixture:
         append+=b"target_compile_definitions(xrGame PRIVATE OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE=1)\ntarget_compile_definitions(oxrmp_net PRIVATE OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE=1)\n"
     # xrGame is at engines/openxray16/src/xrGame; four parents reach project root.
     if not (ROOT/"third_party/enet/CMakeLists.txt").exists(): raise SystemExit("Initialize ENet first")
     required=('runtime_api.hpp','runtime_impl.hpp','oxrmp_native_bridge.hpp','bridge.hpp','visual_proxy.hpp','actor_spatial.hpp','native_query_body.hpp','world_binding.hpp','native_inventory.hpp','campaign_native.hpp','campaign_capture.hpp','campaign_view.hpp','player_collision.hpp','collision_math.hpp','held_visual.hpp','held_attachment.hpp','held_asset.hpp','dialogue_native.inc','dialogue_runtime.hpp','dialogue_transport.hpp','dialogue_transport.inc','dialogue_hud.hpp','dialogue_view.hpp')
-    required+=('prepared_guest_actor.hpp','prepared_guest_actor.inc','prepared_guest_binding.hpp','native_guest_lifecycle.hpp','prepared_guest_game_seed.hpp','prepared_guest_game_context.hpp','prepared_guest_game_context.inc')
+    required+=('prepared_guest_actor.hpp','prepared_guest_actor.inc','prepared_guest_binding.hpp','native_guest_lifecycle.hpp','prepared_guest_game_seed.hpp','prepared_guest_game_context.hpp','prepared_guest_game_context.inc','prepared_guest_physics.inc')
     required+=('native_guest_runtime_bridge.hpp','native_guest_transport_gate.hpp','native_guest_seed_gate.hpp')
+    required+=('prepared_guest_task_role.hpp','prepared_guest_task_role.inc')
     required+=('static_surface_ticket.hpp','static_surface_entry.hpp','static_surface_native.inc','static_surface_layout.hpp','spectator_renderer.hpp','static_surface_mode.hpp','observer_view_input.hpp','observer_action_panel.hpp','observer_action_display.hpp')
     required+=('pending_observer_npc.hpp','pending_observer_reach.hpp','pending_observer_quest_api.hpp','pending_observer_quest_gate.hpp','pending_observer_quest_native.inc','pending_inventory_actions.hpp','pending_inventory_activation.hpp','pending_inventory_hooks.hpp','pending_inventory_native.inc','pending_inventory_startup.hpp','personal_checkpoint_native.hpp')
     required+=('host_identity.hpp','host_field.hpp','remote_gaze.hpp','loadout_projection.hpp','gadget_visual.hpp')
@@ -235,7 +267,7 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
     required+=('corpse_rig_native.hpp','corpse_capture_native.hpp')
     required+=('coop_map_draw.hpp','coop_peer_view.hpp','coop_transfer_preview.hpp')
     required+=('journal_capture.hpp','journal_runtime.hpp','journal_view_native.hpp','journal_view.hpp','shared_quest_panel.hpp')
-    required+=('checkpoint_file.hpp','checkpoint_hooks.hpp','checkpoint_options.hpp','checkpoint_runtime.inc','checkpoint_transport.hpp','checkpoint_transport.inc','handoff_save_chunks.hpp')
+    required+=('checkpoint_file.hpp','checkpoint_hooks.hpp','arrival_writer_hooks.hpp','native_arrival_writer.hpp','checkpoint_options.hpp','checkpoint_runtime.inc','checkpoint_transport.hpp','checkpoint_transport.inc','handoff_save_chunks.hpp')
     required+=('peer_nickname.hpp','peer_aim.hpp','peer_label_native.hpp','peer_name_edit.hpp','peer_identity_native.hpp','peer_identity_transport.hpp','peer_identity_transport.inc')
     required+=('personal_native.hpp','personal_native_body.inc','remote_authority_policy.hpp')
     required+=('coop_menu.hpp','menu_entry.hpp','menu_text.hpp','menu_session.hpp','menu_session.inc')

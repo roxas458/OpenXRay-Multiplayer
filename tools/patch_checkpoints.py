@@ -11,7 +11,7 @@ def checkpoint_edits(engine):
     h='alife_storage_manager.h'; c='alife_storage_manager.cpp'; u='alife_update_manager.cpp'
     change(h,'    void prepare_objects_for_save();','    bool oxrmp_write(LPCSTR name, bool update, bool verify, bool exclusive);\n    void prepare_objects_for_save();')
     change(h,'    void save(NET_Packet& net_packet);','    void save(NET_Packet& net_packet);\n    bool oxrmp_checkpoint(LPCSTR slot, bool prepare);')
-    change(c,'#include "autosave_manager.h"','#include "autosave_manager.h"\n#include "checkpoint_hooks.hpp"\n#include "checkpoint_file.hpp"\n#include "party_rollback_hooks.hpp"\n#include "handoff_save_chunks.hpp"')
+    change(c,'#include "autosave_manager.h"','#include "autosave_manager.h"\n#include "checkpoint_hooks.hpp"\n#include "checkpoint_file.hpp"\n#include "party_rollback_hooks.hpp"\n#include "arrival_writer_hooks.hpp"\n#include "handoff_save_chunks.hpp"')
     change(c,'void CALifeStorageManager::save(LPCSTR save_name_no_check, bool update_name)\n{','''void CALifeStorageManager::save(LPCSTR name, bool update)
 {
     oxrmp_write(name,update,false,false);
@@ -65,6 +65,8 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     }
     if (published && verify)
         oxrmp::party_rollback::saved_bytes(save_name,exclusive,headerBytes.data(),dest_data,dest_count,baselineFacts);
+    if (published && verify && exclusive)
+        oxrmp::checkpoints::arrival_writer_saved(save_name,headerBytes.data(),dest_data,dest_count);
     if (published && verify && oxrmp::handoff_runtime::audit_enabled())
     {
         auto id=oxrmp::checkpoint_file::fingerprint(headerBytes.data(),sizeof(headerBytes));
@@ -114,7 +116,7 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     const bool ok=alife().change_level(net_packet);
     oxrmp::checkpoints::travel_outcome(ok);
     return ok;''')
-    change(u,'#include "alife_update_manager.h"','#include "alife_update_manager.h"\n#include "checkpoint_hooks.hpp"')
+    change(u,'#include "alife_update_manager.h"','#include "alife_update_manager.h"\n#include "checkpoint_hooks.hpp"\n#include "arrival_writer_hooks.hpp"')
     route_entry='bool CALifeUpdateManager::change_level(NET_Packet& net_packet)\n{\n    if (m_changing_level)\n        return (false);'
     change(u,route_entry,route_entry+'\n    if (!oxrmp::checkpoints::begin_native_route(net_packet)) return false;')
     change(u,'        funct(&net_packet);','        funct(&net_packet);\n    if (!oxrmp::checkpoints::confirmed_route(net_packet)) return false;')
@@ -123,7 +125,12 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     else strconcat(sizeof(autoave_name), autoave_name, Core.UserName, " - ", "autosave");''')
     change(u,'    *m_server_command_line = strconcat(sizeof(temp), temp, autoave_name, temp0);\n\n    save(autoave_name);','''    const auto old_options=*m_server_command_line;
     *m_server_command_line = strconcat(sizeof(temp), temp, autoave_name, temp0);
+    if (coop_slot) oxrmp::checkpoints::begin_arrival_witness(autoave_name);
     const bool coop_saved=coop_slot ? oxrmp_checkpoint(autoave_name,false) : true;
+    // Still holding the actual story CSE at the temporary destination before
+    // its original source fields are restored. Observation cannot authorize or
+    // change the stock travel result until an exact private route provider exists.
+    if (coop_slot) oxrmp::checkpoints::finish_arrival_witness(coop_saved);
     if (!coop_slot) save(autoave_name);''')
     change(u,'    return (true);\n}\n\n#include "xrEngine/IGame_Persistent.h"','''    if (!coop_saved)
     {

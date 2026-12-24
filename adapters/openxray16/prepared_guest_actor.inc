@@ -103,19 +103,26 @@ std::unique_ptr<Prepared> Prepared::allocate(){
     a.setID(UINT16_MAX); // no native host owner identity until typed admission
     // Qualified call: initializes CActorCondition through virtual factory,
     // but does not allocate/activate CActor physics support or world objects.
-    if(a.CEntity::_construct()!=static_cast<IFactoryObject*>(&a)||!result->unregistered())return {};
+    if(a.CEntity::_construct()!=static_cast<IFactoryObject*>(&a))return {};
+    result->condition_=&a.conditions();result->camera_=a.cam_FirstEye();
+    if(!result->unregistered())return {};
     return result;
 }
 bool Prepared::unregistered()const noexcept{
-    if(!actor_||!birth_.mark().alive())return false;
+    if(thread_!=std::this_thread::get_id()||!actor_||!birth_.mark().alive())return false;
     if(!isolated()||persistent_!=g_pGamePersistent||level_!=g_pGameLevel||settings_!=pSettings){birth_.retire();return false;}
     auto& a=*actor_;
     auto* cam=a.cam_FirstEye();
     const bool intact=a.cast_actor()==&a&&a.GetClassId()==CLSID_OBJECT_ACTOR&&a.ID()==UINT16_MAX&&a.story_id()==UINT32_MAX&&
            !a.getReady()&&!a.is_spawned()&&!a.Local()&&!a.processing_enabled()&&!a.getDestroy()&&!a.getEnabled()&&
-           !a.getVisible()&&!a.H_Parent()&&!a.Visual()&&!a.character_physics_support()&&!a.physics_shell()&&!a.m_phSoundPlayer&&
+           !a.getVisible()&&!a.H_Parent()&&!a.Visual()&&!a.physics_shell()&&
+#if defined(OXRMP_PREPARED_GUEST_PHYSICS)
+           (physics_?physics_intact():(!a.character_physics_support()&&!a.m_phSoundPlayer))&&
+#else
+           !physics_&&!a.character_physics_support()&&!a.m_phSoundPlayer&&
+#endif
            !a.spatial.node_ptr&&a.spatial.space==&persistent_->SpatialSpace&&
-           !a.m_memory&&cam&&a.cam_Active()==cam&&cam->GetOwner()==static_cast<IGameObject*>(&a)&&
+           !a.m_memory&&condition_==&a.conditions()&&cam&&camera_==cam&&a.cam_Active()==cam&&cam->GetOwner()==static_cast<IGameObject*>(&a)&&
            a.inventory().m_all.empty()&&a.GetfHealth()==1.f
 #ifndef MASTER_GOLD
            &&!Engine.Sheduler.Registered(&a)
@@ -136,6 +143,15 @@ void Prepared::clear()noexcept{
     // Stock net_Destroy asserts and touches Level/game/scheduler, so never call.
     invalidate();
     delete actor_;
-    actor_=nullptr;
+    actor_=nullptr;condition_=nullptr;camera_=nullptr;game_={};physics_=false;
 }
 }
+
+#if defined(OXRMP_PREPARED_GUEST_PHYSICS)
+#include "prepared_guest_physics.inc"
+#else
+namespace oxrmp::guest_actor {
+bool Prepared::prepare_physics(const guest_game::Prepared&,const guest_game::Seed&){return false;}
+bool Prepared::physics_prepared()const noexcept{return false;}
+}
+#endif

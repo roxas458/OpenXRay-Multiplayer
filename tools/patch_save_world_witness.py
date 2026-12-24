@@ -10,13 +10,24 @@ def save_world_edits(engine, checkpoints, extras):
     f='alife_storage_manager.cpp'
     a='        CMemoryWriter stream;\n        header().save(stream);'
     change(checkpoints,f,a,'''        CMemoryWriter stream;
+        const auto arrivalScope=verify && exclusive ? oxrmp::checkpoints::arrival_writer_scope(save_name) : oxrmp::save_world_witness::Scope{};
         oxrmp::save_world_witness::Writer worldPass(static_cast<IWriter*>(&stream),
-            verify && !exclusive ? oxrmp::party_rollback::host_writer_scope() : oxrmp::save_world_witness::Scope{});
+            verify && !exclusive ? oxrmp::party_rollback::host_writer_scope() : arrivalScope);
         header().save(stream);''')
     a='            baselineFacts=oxrmp::host_save_baseline::inspect(source_data,source_count);'
     change(checkpoints,f,a,a+'''
         if(baselineFacts)
-            baselineFacts->world_sample=worldPass.freeze(source_data,source_count,baselineFacts->objects,baselineFacts->game_time);''')
+            baselineFacts->world_sample=worldPass.freeze(source_data,source_count,baselineFacts->objects,baselineFacts->game_time);
+        if(arrivalScope.valid())
+        {
+            // Actual exclusive writer source before compression, not the live
+            // source scene or an old published journal. No extra serialization.
+            if(auto arrivalFacts=oxrmp::host_save_baseline::inspect(source_data,source_count))
+            {
+                arrivalFacts->world_sample=worldPass.freeze(source_data,source_count,arrivalFacts->objects,arrivalFacts->game_time);
+                oxrmp::checkpoints::arrival_writer_serialized(save_name,source_data,source_count,*arrivalFacts);
+            }
+        }''')
     f='alife_registry_container.cpp'
     change(extras,f,'#include "alife_registry_container.h"','#include "alife_registry_container.h"\n#include "save_world_witness.hpp"')
     a='''        if constexpr (isSerializable)

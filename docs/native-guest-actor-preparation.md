@@ -274,8 +274,15 @@ ordinary behavior and no `CLevel::game` installation. The separate
 `oxrmp_check_prepared_guest_game` Linux native target is intended to exercise
 real patched stock Game/PlayerState constructors, no-global-state changes,
 exact sampled clock getters, invalid local IDs, stale configuration fencing
-and repeated destruction. Until that target is built and run against a
-matching full engine, source validation is not a native execution result.
+and repeated destruction. The modified pinned Debug stock translation units (`ISheduled.cpp`,
+`player_account.cpp`, `game_base.cpp`, `game_cl_base.cpp`, `game_cl_single.cpp`)
+and the native fixture were compiled separately and linked with the real
+pinned native Debug libraries. Five repeated fixture executions passed.
+The ordinary and combined optional source overlay audits and portable
+Release/UBSan seed tests also passed. This validates the edited native
+construction/destruction under Debug; it is not a complete optional-engine
+kit build, a native Release execution of the non-DEBUG scheduler path, a
+real host clock receipt, or retail guest admission.
 
 The audited next admission barriers remain concrete:
 
@@ -304,3 +311,68 @@ The audited next admission barriers remain concrete:
 
 No local Game/HUD install, stock actor registration, physics world activation,
 new ALife, generic stock packet dispatch or Ready is enabled here.
+
+## Remaining native CActor resources without a physics world
+
+The optional `--prepared-guest-physics` source fixture requires both
+`--prepared-guest-actor` and `--prepared-guest-game-context`. It extends one
+already-created `guest_actor::Prepared` resource exactly once. It does not
+construct another actor or run `CActor::_construct` a second time (the stock
+chain would replace the existing actor condition), nor call `Load`, `reload`,
+`reinit`, `net_Spawn`, create an ODE body, or register an actor/character.
+
+The internal fixture transition requires an actual matching dormant stock
+Game resource and expected native owner seed; it retains only the Game's
+weak resource lifetime. Source or config retirement and a different Game
+birth invalidate the actor proof. A successful transition checks the same
+original condition and first-eye camera identities. Repeated preparation with
+the same Game returns false without creating duplicate resources. The current
+live NPSB resource owner does not call this transition, and an arbitrary seed
+still cannot establish host ownership, clock or actor admission.
+
+The real `CCharacterPhysicsSupport(etActor)` uses a narrow explicit local
+single-controller role instead of reading or mutating the persistent GameType
+before actual activation. Its stock `CPHMovementControl` owns a genuine
+`CPHActorCharacter(true)` with the stock restrictors and exact actor backpointer.
+It does not run the ordinary allocator's `SetPosition(vPosition)` path, which
+in DEBUG reads global physics boundaries even before a body exists. The
+controller has no body, geometry space, active physics island registration,
+capture, or physics spatial node, and its owning physics world is absent.
+The fixture also builds the real `CMaterialManager` with exact movement and
+actor owners but no loaded physics material, the existing `CStepManager`
+owner, and distinct real holder/support `CPHSoundPlayer` objects with no
+sound handles. The empty sound helper destructor avoids a null Sound manager
+only when there is no real source; regular active sound teardown is unchanged.
+There is no global dedicated, difficulty, camera or GameType mutation.
+
+Both default and combined optional overlay source audits check that the
+ordinary controller and sound paths remain available, the explicit dormant
+path skips world-relative pose application, and previously integrated actor,
+Game and host lifecycle hooks remain present. The separate Linux target
+`oxrmp_check_prepared_guest_physics` is intended to run real patched native
+resource ctor/dtor, verify independent Game lifetimes and exact retained
+actor condition/camera, and confirm empty world/registry/spatial states even
+with the persistent GameType deliberately set to Deathmatch. Eight edited/current pinned Debug stock/test translation units
+(`CharacterPhysicsSupport.cpp`, `PHMovementControl.cpp`, `PHSoundPlayer.cpp`,
+`entity_alive.cpp`, `game_cl_single.cpp`, `Actor.cpp`, `step_manager.cpp` and
+`native_prepared_guest_physics.cpp`) were compiled serially and linked with
+the actual pinned Debug libraries plus the previously verified unchanged
+stock constructor/base objects. The actual native fixture passed five
+repeated executions, including same-Game duplicate rejection, different
+Game birth invalidation, retired Game resource fencing, genuine teardown and
+unchanged persistent type, actor flags and object/physics spatial counts.
+This is edited-native Debug resource execution, not a complete matched
+engine kit, native Release run or active-world/retail playtest.
+
+This is not an active character physics test. The next actual activation
+needs the locally mounted verified collision/material world, the exact typed
+host clock/difficulty/current controller owner, an initialized role-bound
+Game and the local scene's stock dispatch/registration ownership. A stock
+`CPHWorld::Create` installs a Device frame callback before completing the
+world, while `CPHMovementControl::CreateCharacter` activates an ODE character
+and registers its spatial node. They must be separately transacted at a
+quiescent owner boundary. `CPHSimpleCharacter::Destroy` requires an existing
+world that is neither processing nor frozen and a nonfrozen character;
+freezing everything is not a valid destructor prerequisite. The active body
+must be removed before its exact world, not leaked into generic Level cleanup.
+No admission or co-op gameplay is claimed by this resource-only fixture.

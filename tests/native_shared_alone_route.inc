@@ -10,6 +10,11 @@ using u32=std::uint32_t;
 struct Fvector {};
 /*NATIVE_DEFS*/
 State s;
+// Diagnostic witness is independently tested on exact writer packets. This
+// extraction fixture only supplies/counts route-owner start/retire calls.
+struct ArrivalWitnessDouble{unsigned resets{};void reset(){++resets;}}arrival_pass;
+unsigned witness_prepared=0;
+void prepare_arrival_witness(){++witness_prepared;}
 checkpoint::Departure barrier;
 std::uint64_t departure_epoch=0,expected_arrival=0;
 std::string expected_name;
@@ -53,15 +58,15 @@ int main(){
     native::can_freeze=false;CHECK(gate_exit(valid)&&!native::frozen&&!travel_slot());native::can_freeze=true;
     party_rollback::safe=false;CHECK(gate_exit(valid)&&!native::frozen&&!travel_slot());party_rollback::safe=true;
     CHECK(!gate_exit(valid)&&native::frozen&&s.unaccompanied&&travel_slot());
-    const std::string first=travel_slot();CHECK(first=="oxrmp_tr_1234_1_1");
+    const std::string first=travel_slot();CHECK(first=="oxrmp_tr_1234_1_1"&&s.arrival_frame&&s.arrival_frame->tx==1&&s.arrival_frame->changer==x.key);
     CHECK(confirmed_route(valid)&&!confirmed_route(changed)&&!confirmed_route(unsupported));
     // The pinned stock callback may alter the route; recheck after it.
-    CHECK(begin_native_route(valid)&&!begin_native_route(valid)&&!confirmed_route(changed));
+    CHECK(begin_native_route(valid)&&!begin_native_route(valid)&&!confirmed_route(changed)&&witness_prepared==1);
     native::epoch++;CHECK(!confirmed_route(valid));native::epoch--;
     native::peers={2};CHECK(!confirmed_route(valid));native::peers.clear();
-    travel_outcome(false);CHECK(!native::frozen&&!s.unaccompanied&&!travel_slot()&&!confirmed_route(valid));
+    travel_outcome(false);CHECK(!native::frozen&&!s.unaccompanied&&!travel_slot()&&!confirmed_route(valid)&&!s.arrival_frame&&arrival_pass.resets>=2);
     CHECK(!gate_exit(valid)&&travel_slot()&&first!=travel_slot());
-    CHECK(begin_native_route(valid));travel_outcome(true);
+    CHECK(begin_native_route(valid)&&witness_prepared==2);travel_outcome(true);CHECK(!s.arrival_frame);
     // A verified arrival retains the source admission fence through teardown,
     // but no later route can reuse this transaction or the save destination.
     CHECK(native::frozen&&s.unaccompanied&&gate_exit(valid)&&!travel_slot()&&!confirmed_route(valid));

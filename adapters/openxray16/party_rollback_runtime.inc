@@ -305,6 +305,10 @@ save_world_witness::Scope host_writer_scope() noexcept{
         return {ctx.world,ctx.epoch,ctx.level,g_actor->ID(),std::move(peers)};
     }catch(...){return {};}
 }
+bool arrival_owner_frame() noexcept{
+    using namespace impl;
+    return owner_epoch&&owner_epoch==native::connection_epoch()&&owner_epoch==r.epoch&&native::is_host()&&native::shared_campaign()&&dropin_local::opt_in();
+}
 std::optional<save_world_witness::Proof> host_world_proof() noexcept{
     using namespace impl;
     try{

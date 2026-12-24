@@ -16,6 +16,9 @@ bool host_pinned_required() noexcept;
 // Local capture/staging interface. Only the metadata leaves this component.
 bool watch_host_baseline() noexcept;
 save_world_witness::Scope host_writer_scope() noexcept;
+// Native owner-frame continuity only; the arrival witness independently
+// verifies both actual story owner and target graph. Never a save permit.
+bool arrival_owner_frame() noexcept;
 std::optional<save_world_witness::Proof> host_world_proof() noexcept;
 // Actual native loaded-save receipt, not a local candidate file assertion.
 std::optional<pending_inventory::LoadedCheckpoint> host_loaded_checkpoint() noexcept;
