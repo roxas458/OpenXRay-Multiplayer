@@ -92,7 +92,6 @@ struct Endpoint::Impl {
         std::pair<std::uint32_t,std::uint32_t> agent_roster_sent{};Clock::time_point agent_roster_next{};
         std::uint32_t ground_gate_sent=0;
         std::map<std::uint64_t,std::uint32_t> ground_sent;
-        Clock::time_point ground_admit_at{};
         std::uint32_t rescue_dead_seen=0;Clock::time_point rescue_window{};unsigned rescue_count=0;
         std::optional<reserve::Counts> reserve_sent;
         std::uint32_t sky_revision=0;std::optional<PartyIdentity> desired_identity;Clock::time_point next_identity{};
@@ -941,10 +940,7 @@ std::vector<Message> Endpoint::poll() {
                 }
             } else if(m->kind==Kind::ground_report && member.ready && m->id==member.id) {
                 const auto now=Clock::now();
-                if(now>=member.ground_admit_at){
-                    member.ground_admit_at=now+std::chrono::milliseconds(100);
-                    p_->ground_observe(m->ground,member.pose,member.sequence&&now-member.last<=std::chrono::seconds(2));
-                }
+                p_->ground_observe(m->ground,member.pose,member.sequence&&now-member.last<=std::chrono::seconds(2));
             } else if(m->kind==Kind::identity_request&&member.ready&&m->id==member.id) {
                 member.desired_identity=m->identity; // keep the newest; bounded to one pending change per slot
             } else if(m->kind==Kind::rescue_reply && m->id==member.id && member.ready) {
@@ -1058,7 +1054,7 @@ std::vector<Message> Endpoint::poll() {
     }
     if(p_->server) {
         const auto now=Clock::now();
-        p_->handoff_tick(now);p_->ground_expire(now);
+        p_->handoff_tick(now);p_->ground_tick(now);
         if(p_->invitation && (now>p_->invitation->expires || !p_->live_npc(p_->invitation->target.npc)))p_->invitation.reset();
         if(p_->pending && now>p_->pending->expires) {
             if(p_->pending->claimed && p_->pending->choice.generation==p_->offer.generation) p_->close_offer();

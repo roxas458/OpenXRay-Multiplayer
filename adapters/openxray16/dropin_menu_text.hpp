@@ -5,6 +5,13 @@ namespace oxrmp::dropin_menu {
 inline const char* probe_label(bool ru){static constexpr auto r=menu_text::russian(u"Проверить хост [F2]");return ru?r.data():"Check host [F2]";}
 inline const char* probe_keys(bool ru){static constexpr auto r=menu_text::russian(u"F2 / F4: проверить хост   |   Esc: назад");return ru?r.data():"F2 / F4: check host   |   Esc: back";}
 inline const char* load_label(bool ru){static constexpr auto r=menu_text::russian(u"Загрузить мир");return ru?r.data():"Load host world";}
+inline const char* surface_label(bool ru){static constexpr auto r=menu_text::russian(u"Проверить загрузку карты");return ru?r.data():"Check map loading";}
+inline const char* surface_hint(bool ru){static constexpr auto r=menu_text::russian(u"Проверка загрузит карту и вернёт в меню, без входа в игру.");return ru?r.data():"Loads local map resources and returns to the menu. Does not join.";}
+inline const char* surface_result(bool ok,bool ru){
+    static constexpr auto yes=menu_text::russian(u"Карта загружена и выгружена. Игрок в кампанию не входил.");
+    static constexpr auto no=menu_text::russian(u"Загрузка карты не подтверждена. Повтори проверку хоста.");
+    return ok?(ru?yes.data():"Map loaded and unloaded. No player joined."):(ru?no.data():"Map check did not complete. Check the host again.");
+}
 inline const char* disabled_reason(bool ru){
     static constexpr auto r=menu_text::russian(u"Загрузка мира закрыта: рюкзак гостя пока нельзя отделить от рюкзака хоста.");
     return ru?r.data():"World load is disabled: a guest cannot yet keep a separate inventory.";

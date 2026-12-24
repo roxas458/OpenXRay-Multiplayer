@@ -1,0 +1,46 @@
+"""Generate the private read-only map stage from the exact selected engine revision.
+The ordinary engine Load method and its ABI are not modified; this lives in xrGame.
+"""
+def once(s, mark):
+    if s.count(mark)!=1: raise SystemExit('Unexpected static map source context: '+mark.decode()[:85])
+    return s.index(mark)
+
+def resource_inc(engine):
+    data=(engine/'src/xrEngine/IGame_Level.cpp').read_bytes().replace(b'\r\n',b'\n')
+    start=once(data,b'bool IGame_Level::Load(u32 dwNum)');end=once(data,b'int psNET_DedicatedSleep')
+    body=data[start:end]; a=once(body,b'    // Initialize level data');v=once(body,b'    Sound->set_geometry_occ(')
+    g=once(body,b'    GEnv.Render->level_Load(LL_Stream);');stop=once(body,b'    // Objects')
+    if not(a<v<g<stop<once(body,b'    bReady = true;')): raise SystemExit('Re-audit stock map load ordering')
+    # Never install the stock AI-facing sound handler. The real material remappers,
+    # spatial indexes, CFORM and renderer calls are identical to the pinned loader.
+    geometry=body[a:v].replace(b'    IReader& fs = *LL_Stream;',b'    if (!LL_Stream) return false;\n    IReader& fs = *LL_Stream;')
+    fatal=b'        xrDebug::Fatal(DEBUG_INFO, "Can\'t find level configuration file \'%s\'.", temp);'
+    if geometry.count(fatal)!=1:raise SystemExit('Changed stock level configuration loading')
+    geometry=geometry.replace(fatal,b'        return false;')
+    header=b'    hdrLEVEL H;\n    fs.r_chunk_safe(fsL_HEADER, &H, sizeof(H));'
+    if geometry.count(header)!=1:raise SystemExit('Changed stock header chunk reader')
+    geometry=geometry.replace(header,b'    hdrLEVEL H{};\n    if (fs.find_chunk(fsL_HEADER) != sizeof(H)) { FS.r_close(LL_Stream); return false; }\n    fs.r(&H, sizeof(H));')
+    check=b'    R_ASSERT2(XRCL_PRODUCTION_VERSION == H.XRLC_version, "Incompatible level version.");'
+    if geometry.count(check)!=1:raise SystemExit('Changed stock level version check')
+    geometry=geometry.replace(check,b'    if (H.XRLC_version != XRCL_PRODUCTION_VERSION) { FS.r_close(LL_Stream); return false; }')
+    return b'''static bool acquire_static(CLevel& level, u32 dwNum)
+{
+    auto*& pLevel = level.pLevel;
+    auto& ObjectSpace = level.ObjectSpace;
+'''+geometry+body[g:body.index(b'\n',g)+1]+b'    FS.r_close(LL_Stream);\n    return true;\n}\n'
+
+def callback_inc(engine):
+    s=(engine/'src/xrEngine/IGame_Level.cpp').read_bytes().replace(b'\r\n',b'\n');a=once(s,b'void build_callback(');b=once(s,b'} // namespace\n\nbool IGame_Level::Load(')
+    return s[a:b]
+
+def hooks(engine):
+    from patch_remote_authority import edit
+    start=engine/'src/xrGame/Level_start.cpp';data=start.read_bytes();data=edit(data,b'int g_cl_save_demo = 0;',b'#include "static_surface_native.inc"\n\nint g_cl_save_demo = 0;');data=edit(data,b'    net_start_result_total = TRUE;',b'    if (oxrmp::static_surface::start(*this, op_server, op_client)) return true;\n    net_start_result_total = TRUE;')
+    generated=start.parent/'oxrmp_static_assets.generated.inc'
+    if generated.exists():raise SystemExit('Static surface generated include must not preexist')
+    return {start:data,generated:callback_inc(engine)+resource_inc(engine)}
+
+def lifetime(data,method,stop):
+    from patch_remote_authority import edit
+    inc=b'#include "remote_scene_hooks.hpp"';data=edit(data,inc,inc+b'\n#include "static_surface_entry.hpp"');old=method+b'\n{\n    oxrmp::remote_scene::level_gone(this);';new=method+b'\n{\n'+(b'    if (oxrmp::static_surface::stop(this)) return;\n' if stop else b'    oxrmp::static_surface::destroyed(this);\n')+b'    oxrmp::remote_scene::level_gone(this);'
+    return edit(data,old,new)

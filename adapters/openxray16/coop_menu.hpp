@@ -5,6 +5,7 @@
 #include "dropin_menu_text.hpp"
 #include "remote_level_entry_native.hpp"
 #include "world_asset_native.hpp"
+#include "static_surface_entry.hpp"
 #include "checkpoint_options.hpp"
 #include "menu_text.hpp"
 #include "peer_name_edit.hpp"
@@ -27,6 +28,9 @@ class Dialog final: public CUIDialogWnd {
     CUIStatic *status_,*latency_,*help_,*map_assets_,*world_assets_;
     bool probe_controls_=false,map_present_=false;
     std::uint64_t guid_job_=0;
+    CUI3tButton* surface_=nullptr;
+    std::optional<world_asset::Match> asset_;
+    std::chrono::steady_clock::time_point surface_until_{};
     dropin_menu::Probe probe_;
     dropin_menu::Flow<dropin_menu::Probe> check_{probe_};
     dropin_menu::Result shown_=dropin_menu::Result::off;
@@ -69,7 +73,12 @@ class Dialog final: public CUIDialogWnd {
         if(notify){release_edit();error_=true;status_->SetTextColor(0xffe9cf95);status_->SetText(menu_text::nick_saved(ru_));}
         return true;
     }
+    void revoke_surface(){
+        asset_.reset();probe_.forget_surface();
+        if(surface_)surface_->Enable(false);
+    }
     void stop_probe(){
+        revoke_surface();
         check_.cancel();shown_=dropin_menu::Result::off;guid_job_=0;map_present_=false;
         if(probe_controls_){map_assets_->SetText("");world_assets_->SetText("");}
     }
@@ -80,6 +89,7 @@ class Dialog final: public CUIDialogWnd {
         std::string info=dropin_menu::message(r,ru_);
         guid_job_=0;map_present_=false;
         if(r==dropin_menu::Result::verified_locked){
+            surface_until_=std::chrono::steady_clock::now()+std::chrono::seconds(90);
             info+=probe_.observed_level();
             const auto assets=remote_entry::inspect_mounted(probe_.observed_level());
             map_assets_->SetText(remote_entry::text(assets,ru_));
@@ -93,7 +103,7 @@ class Dialog final: public CUIDialogWnd {
     }
     void start_probe(){
         if(!probe_controls_ || check_.busy())return;
-        release_edit();error_=false;
+        revoke_surface();release_edit();error_=false;
         const auto ip=ip_->GetText(), port=port_->GetText();
         menu_session::Settings cfg;
         auto code=menu_session::parse(Role::client,"127.0.0.1",port,cfg);
@@ -106,13 +116,17 @@ class Dialog final: public CUIDialogWnd {
         }catch(...){stop_probe();error_=true;status_->SetText(dropin_menu::message(dropin_menu::Result::bad_package,ru_));}
     }
     void tick_probe(){
-        if(!check_.busy()&&!guid_job_)return;
+        if(!check_.busy()&&!guid_job_&&!(surface_&&probe_.has_surface()))return;
         try{
             if(g_pGameLevel){stop_probe();error_=true;status_->SetText(dropin_menu::message(dropin_menu::Result::front_only,ru_));return;}
             check_.tick(dropin_menu::time_ms());paint_probe();
+            if(surface_&&probe_.has_surface()&&(std::chrono::steady_clock::now()>=surface_until_||!probe_.surface_current())){
+                revoke_surface();guid_job_=0;status_->SetText(dropin_menu::message(dropin_menu::Result::changed,ru_));return;
+            }
             if(guid_job_){
-                const auto local=world_asset::archive_job().result(guid_job_);
+                const auto local=world_asset::archive_job().result(guid_job_,surface_?&asset_:nullptr);
                 if(local){
+                    if(surface_)surface_->Enable(bool(asset_)&&map_present_&&probe_.surface_current());
                     guid_job_=0;world_assets_->SetText(world_asset::text(*local,ru_));
                     status_->SetTextColor(map_present_&&world_asset::matched(*local)?0xffb5dcc1:0xffe9cf95);
                 }
@@ -189,7 +203,11 @@ public:
             probe_controls_=true;join_->SetText(dropin_menu::probe_label(ru_));
             auto* unavailable=button(225,569,373,dropin_menu::load_label(ru_));
             unavailable->SetStateTextColor(0xffa99e8a,S_Disabled);unavailable->Enable(false);
-            help_->SetText(dropin_menu::disabled_reason(ru_));
+            const auto* role=std::getenv("OXRMP_MODE");
+            if(static_surface::enabled()&&role&&std::string_view(role)=="client"){
+                surface_=unavailable;surface_->SetText(dropin_menu::surface_label(ru_));
+                help_->SetText(dropin_menu::surface_hint(ru_));
+            }else help_->SetText(dropin_menu::disabled_reason(ru_));
         }
     }
     void Show(bool value) override {
@@ -200,12 +218,24 @@ public:
             campaign_=cfg.shared_campaign;mode_->SetText(menu_text::mode(ru_,campaign_));
             const auto port_text=std::to_string(cfg.port);
             nick_->SetText(peer_nick::edit_bytes(identity_native::desired()).c_str());
-            ip_->SetText(cfg.address); port_->SetText(port_text.c_str()); error_=false; refresh();
+            ip_->SetText(cfg.address); port_->SetText(port_text.c_str()); error_=false;refresh();
+            if(surface_&&static_surface::last()!=static_surface::Outcome::none)
+                help_->SetText(dropin_menu::surface_result(static_surface::last()==static_surface::Outcome::loaded,ru_));
         }
     }
     void Update() override { CUIDialogWnd::Update(); tick_probe();refresh();if(!probe_controls_)refresh_stats(); }
     void SendMessage(CUIWindow* from,s16 msg,void* data=nullptr) override {
         if(msg==BUTTON_CLICKED) {
+            if(surface_&&from==surface_){
+                menu_session::Settings cfg;
+                const bool valid=campaign_&&asset_&&probe_.has_surface()&&std::chrono::steady_clock::now()<surface_until_&&
+                    std::string_view(ip_->GetText())=="127.0.0.1"&&
+                    menu_session::parse(Role::client,"127.0.0.1",port_->GetText(),cfg)==menu_session::Input::ok&&
+                    cfg.port==probe_.observed_port();
+                const bool queued=valid&&static_surface::queue(probe_.take_surface(),*asset_);
+                revoke_surface();if(!queued)status_->SetText(dropin_menu::message(dropin_menu::Result::changed,ru_));
+                return;
+            }
             if(from==mode_) { stop_probe();campaign_=!campaign_; mode_->SetText(menu_text::mode(ru_,campaign_));return; }
             if(from==shared_) {
                 auto& enabled=checkpoint_options::shared(); enabled=!enabled;

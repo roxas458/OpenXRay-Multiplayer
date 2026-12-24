@@ -3,7 +3,7 @@
 // owner; one water mark per recipient/owner. No per-frame reliable queue growth.
 struct GroundOwner {
     ground_loot::Book observations;
-    Clock::time_point sampled{};
+    Clock::time_point sampled{},next_canonical{};
     ground_loot::Frame canonical{};
 };
 std::map<std::uint64_t,GroundOwner> ground_owners;
@@ -18,11 +18,22 @@ bool ground_open() const {
 }
 void ground_clear(){
     ground_owners.clear();ground_mirror.clear();ground_sent.clear();ground_local_at={};ground_local_revision=0;
-    for(auto& row:members){row.second.ground_sent.clear();row.second.ground_admit_at={};}
+    for(auto& row:members)row.second.ground_sent.clear();
 }
 void ground_leave(std::uint64_t owner){
     ground_owners.erase(owner);ground_mirror.erase(owner);
     for(auto& row:members)row.second.ground_sent.erase(owner);
+}
+// Process ordered observations before rate limiting publication. A queued
+// withdrawal is just as authoritative about absence as a queued addition;
+// do not silently discard it because another report arrived in the same poll.
+// Only the latest verified state is promoted to the visible/canonical view.
+void ground_promote(std::uint64_t owner,GroundOwner& row,Clock::time_point now,bool immediate=false){
+    if(row.canonical.revision==UINT32_MAX||(!immediate&&now<row.next_canonical))return;
+    if(!row.canonical.revision||row.canonical.drops!=row.observations.rows()){
+        row.canonical={level(),ground_generation,row.canonical.revision+1,owner,row.observations.rows()};
+        row.next_canonical=now+std::chrono::milliseconds(100);
+    }
 }
 bool ground_observe(const ground_loot::Frame& f,const Pose& pose,bool fresh){
     if(!ground_open()||f.level!=level()||f.generation!=ground_generation || !roster.count(f.owner))return false;
@@ -30,19 +41,19 @@ bool ground_observe(const ground_loot::Frame& f,const Pose& pose,bool fresh){
     if(row.canonical.revision==UINT32_MAX)return false;
     if(!row.observations.accept(f,pose.position,fresh&&pose.health&&valid_pose(pose)))return false;
     row.sampled=Clock::now();
-    if(!row.canonical.revision || row.canonical.drops!=row.observations.rows()){
-        const auto revision=row.canonical.revision+1;
-        row.canonical=f;row.canonical.revision=revision;row.canonical.drops=row.observations.rows();
-    }
+    // The local host API already limits its own sampling and expects immediate
+    // visibility. Remote owners are promoted once, after all pending events.
+    if(f.owner==self)ground_promote(f.owner,row,row.sampled,true);
     return true;
 }
-void ground_expire(Clock::time_point now){
+void ground_tick(Clock::time_point now){
     for(auto& entry:ground_owners){
         auto& src=entry.second;
-        if(!src.canonical.drops.empty() && now-src.sampled>=std::chrono::seconds(6)
-           && src.canonical.revision<UINT32_MAX){
-            src.canonical.drops.clear();++src.canonical.revision;
-        }
+        if(now-src.sampled>=std::chrono::seconds(6)){
+            if(!src.canonical.drops.empty()&&src.canonical.revision<UINT32_MAX){
+                src.canonical.drops.clear();++src.canonical.revision;
+            }
+        }else if(ground_open())ground_promote(entry.first,src,now);
     }
 }
 void ground_flush(ENetPeer* peer,Member& dest){

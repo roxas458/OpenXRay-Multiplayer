@@ -21,9 +21,9 @@ inline fs::path file_path(const char* local){
 }
 // Own the descriptor lookup on the engine thread; workers see a private file
 // handle and copied bounds, never FS/m_archives, a UI instance, or game objects.
-inline Source capture() noexcept {
+inline Source capture(const IGame_Level* expected_cold=nullptr) noexcept {
     try{
-        if(g_pGameLevel||!CallOfPripyatMode||!dropin_local::opt_in()||
+        if(g_pGameLevel!=expected_cold||!CallOfPripyatMode||!dropin_local::opt_in()||
            FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_spawn$"))return {};
         string_path path{};
         if(!FS.update_path(path,"$game_spawn$","all.spawn",false))return {};
@@ -44,8 +44,16 @@ inline Source capture() noexcept {
     }catch(...){return {};}
 }
 inline Status inspect(const World& offer) noexcept {return read_source(capture(),offer);}
+class Match final {
+    friend class Async;Source source_;World world_;
+    Match(Source source,World world):source_(std::move(source)),world_(world){}
+public:
+    bool current(const World& world,const IGame_Level* expected_cold)const noexcept {
+        return world.valid()&&world==world_&&same(source_,capture(expected_cold))&&source_.f->stable();
+    }
+};
 class Async final {
-    std::future<Status> work_;Source pin_;std::uint64_t id_=0;
+    std::future<Status> work_;World checking_{};Source pin_;std::uint64_t id_=0;
 public:
     void drain()noexcept{try{if(work_.valid())(void)work_.get();}catch(...){}pin_={};}
     std::uint64_t start(World world){
@@ -54,13 +62,16 @@ public:
             if(work_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return 0;
             drain();
         }
-        pin_=capture();if(!pin_.f)return 0;
+        checking_=world;pin_=capture();if(!pin_.f)return 0;
         work_=std::async(std::launch::async,[s=pin_,world]{return read_source(s,world);});return ++id_;
     }
-    std::optional<Status> result(std::uint64_t id){
+    std::optional<Status> result(std::uint64_t id,std::optional<Match>* retained=nullptr){
+        if(retained)retained->reset();
         if(!id||id!=id_||!work_.valid())return Status::unverified;
         if(work_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return {};
-        const auto observed=work_.get();const bool current=same(pin_,capture());pin_={};
+        const auto observed=work_.get();const bool current=same(pin_,capture());
+        if(retained&&current&&matched(observed))*retained=Match(pin_,checking_);
+        pin_={};
         return current?observed:Status::unverified;
     }
 };

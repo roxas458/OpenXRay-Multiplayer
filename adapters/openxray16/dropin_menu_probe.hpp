@@ -3,6 +3,7 @@
 #include "dropin_local_package.hpp"
 #include "oxrmp/endpoint.hpp"
 #include "oxrmp/personal_apply.hpp"
+#include "static_surface_ticket.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <cstdio>
@@ -54,15 +55,18 @@ class Probe {
     std::filesystem::path dir_;
     std::optional<dropin_local::Manifest> candidate_;
     std::unique_ptr<Endpoint> socket_;
+    std::unique_ptr<static_surface::Ticket> checked_;
+    std::optional<bootstrap::Offer> verifying_;
     std::uint64_t job_=0;bool entity_log_=false;
-    std::string observed_level_;
+    std::string observed_level_;std::uint16_t observed_port_=0;
     party_profile::World observed_world_{};
 public:
     using Ticket=bootstrap::Offer;
+    std::uint16_t observed_port()const noexcept{return observed_port_;}
     const std::string& observed_level()const noexcept{return observed_level_;}
     const party_profile::World& observed_world()const noexcept{return observed_world_;}
     Result begin(std::uint16_t port){
-        stop();observed_level_.clear();observed_world_={};dir_=dropin_local::configured();
+        checked_.reset();stop();observed_port_=port;observed_level_.clear();observed_world_={};dir_=dropin_local::configured();
         if(!dir_.is_absolute())return Result::no_candidate;
         candidate_=dropin_local::discover(dir_);
         if(!candidate_)return Result::no_candidate;
@@ -71,7 +75,7 @@ public:
         // authorize a level load, or provide an address/name for a stock console command.
         return socket_->connect_dropin(port,candidate_->target,"127.0.0.1",true)?Result::connecting:Result::offline;
     }
-    void stop(){entity_log_=false;socket_.reset();candidate_.reset();dir_.clear();job_=0;}
+    void stop(){verifying_.reset();entity_log_=false;socket_.reset();candidate_.reset();dir_.clear();job_=0;}
     bool poll(){
         if(!socket_)return false;
         for(const auto& m:socket_->poll())if(m.kind==Kind::reject)return false;
@@ -94,8 +98,19 @@ public:
         observed_world_=candidate_->world;observed_level_=t.target.adapter.substr(11);return true; // validated ASCII map label
     }
     bool complete()const{return socket_&&socket_->dropin_snapshot_complete();}
-    bool verify(const Ticket& t){if(!candidate_)return false;job_=file_check().start(dir_,*candidate_,t);return job_!=0;}
-    std::optional<bool> verified(){return file_check().result(job_);}
+    bool verify(const Ticket& t){if(!candidate_)return false;verifying_=t;job_=file_check().start(dir_,*candidate_,t);return job_!=0;}
+    std::optional<bool> verified(){
+        auto r=file_check().result(job_);
+        if(r&&*r&&static_surface::enabled()){
+            auto now=current();if(!verifying_||!now||!same(*now,*verifying_)||!candidate_||!complete()||!match(*now))return false;
+            checked_.reset(new static_surface::Ticket(std::move(socket_),*now,observed_world_,observed_level_));
+        }
+        return r;
+    }
+    void forget_surface(){checked_.reset();}
+    bool has_surface()const{return bool(checked_);}
+    bool surface_current(){return checked_&&checked_->current();}
+    std::unique_ptr<static_surface::Ticket> take_surface(){return std::move(checked_);}
 };
 static_assert(!personal_apply::native_isolation_available(),
     "Audit native isolation, world application and host acknowledgement before adding any stock Load action here");

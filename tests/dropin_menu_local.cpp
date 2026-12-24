@@ -23,6 +23,11 @@ int main(){
     CHECK(!dm::opted_in());
     CHECK(!setenv("OXRMP_ADDRESS","127.0.0.1",1)&&!setenv("OXRMP_LOCAL_DROPIN_DIR",dir.c_str(),1));
 #endif
+#ifdef _WIN32
+    CHECK(!_putenv_s("OXRMP_LOCAL_STATIC_MAP","0"));
+#else
+    CHECK(!setenv("OXRMP_LOCAL_STATIC_MAP","0",1));
+#endif
     CHECK(dm::opted_in());
     const auto campaign=dropin_local::initialize(dir);CHECK(campaign&&dropin_local::claim(dir,*campaign));
     const party_profile::World world{{11,12},{15,16}};
@@ -50,6 +55,19 @@ int main(){
     };
     CHECK(run()==dm::Result::verified_locked&&probe.observed_level()=="zaton"&&probe.observed_world()==world);
     CHECK(host.sync_members().empty()); // no gameplay receipt or player appeared
+    CHECK(!probe.has_surface()&&!probe.take_surface()); // no retained live socket by default
+#ifdef _WIN32
+    CHECK(!_putenv_s("OXRMP_LOCAL_STATIC_MAP","1"));
+#else
+    CHECK(!setenv("OXRMP_LOCAL_STATIC_MAP","1",1));
+#endif
+    CHECK(run()==dm::Result::verified_locked&&probe.has_surface()&&probe.surface_current());
+    const auto consumed=probe.take_surface();
+    CHECK(consumed&&!probe.take_surface()&&consumed->world()==world&&consumed->level()=="zaton");
+    bool inspected=false;
+    CHECK(consumed->visit([&](const Endpoint& peer,const bootstrap::Offer& exact){
+        inspected=peer.dropin_snapshot_complete()&&exact.campaign==*campaign&&bootstrap::same(exact,*peer.dropin_offer());
+    })&&inspected&&host.sync_members().empty());
     // A plausible file/metadata name is not proof: same-length corrupt bytes must fail.
     const auto path=dir/(m->slot+".scop");
     {std::fstream f(path,std::ios::in|std::ios::out|std::ios::binary);f.seekp(-1,std::ios::end);f.put('x');}
@@ -57,6 +75,10 @@ int main(){
     // Changing only the on-disk advertisement can't switch the current host ticket.
     ++base.generation;m=dropin_local::describe(profile,world,*campaign,base);
     CHECK(m&&dropin_local::publish(dir,*m,image)&&run()==dm::Result::changed);
+    host.fence_dropin();
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+    while(consumed->current()&&std::chrono::steady_clock::now()<deadline){host.poll();std::this_thread::sleep_for(std::chrono::milliseconds(2));}
+    CHECK(!consumed->current()&&!consumed->visit([](const Endpoint&,const bootstrap::Offer&){})&&host.sync_members().empty());
     CHECK(std::distance(fs::directory_iterator(saves),fs::directory_iterator{})==1);
     std::ifstream f(saves/"sentinel.scop");std::string value;f>>value;CHECK(value=="untouched");
     std::cout<<"Main menu preflight/real loopback: correct offer, stale offer, altered bytes, no gameplay member/guest files\n";

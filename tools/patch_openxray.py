@@ -15,6 +15,7 @@ from patch_packed_guid import packed_guid_edits
 from patch_checkpoints import checkpoint_edits
 import patch_remote_scene as scene_witness
 from patch_resident_actor import resident_edits
+import patch_static_surface as static_surface
 import argparse
 import pathlib
 import subprocess
@@ -45,6 +46,9 @@ def main():
     authority_files=authority_source_edits(ENGINE)
     if set(authority_files).intersection(marker_files):raise SystemExit("Unexpected remote authority source overlap")
     marker_files.update(authority_files)
+    surface_files=static_surface.hooks(ENGINE)
+    if set(surface_files).intersection(marker_files):raise SystemExit("Overlapping static surface source")
+    marker_files.update(surface_files)
     save_world_edits(ENGINE,checkpoint_files,marker_files)
     scene_src=ENGINE/"src/xrGame/Level_network_spawn.cpp"
     if scene_src in marker_files: raise SystemExit("Overlapping stock scene witness")
@@ -154,6 +158,8 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
     go=scene_witness.gameobject(go)
     data=scene_witness.level(data,b"CLevel::~CLevel()")
     net=scene_witness.level(net,b"void CLevel::net_Stop()")
+    data=static_surface.lifetime(data,b"CLevel::~CLevel()",False)
+    net=static_surface.lifetime(net,b"void CLevel::net_Stop()",True)
     hd=hud.read_bytes()
     nh=b"\r\n" if b"\r\n" in hd else b"\n"
     header=b'#include "HUDManager.h"'
@@ -177,6 +183,7 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
     # xrGame is at engines/openxray16/src/xrGame; four parents reach project root.
     if not (ROOT/"third_party/enet/CMakeLists.txt").exists(): raise SystemExit("Initialize ENet first")
     required=('runtime_api.hpp','runtime_impl.hpp','oxrmp_native_bridge.hpp','bridge.hpp','visual_proxy.hpp','actor_spatial.hpp','native_query_body.hpp','world_binding.hpp','native_inventory.hpp','campaign_native.hpp','campaign_capture.hpp','campaign_view.hpp','player_collision.hpp','collision_math.hpp','held_visual.hpp','held_attachment.hpp','held_asset.hpp','dialogue_native.inc','dialogue_runtime.hpp','dialogue_transport.hpp','dialogue_transport.inc','dialogue_hud.hpp','dialogue_view.hpp')
+    required+=('static_surface_ticket.hpp','static_surface_entry.hpp','static_surface_native.inc')
     required+=('host_identity.hpp','host_field.hpp','remote_gaze.hpp','loadout_projection.hpp','gadget_visual.hpp')
     required+=('coop_map_draw.hpp','coop_peer_view.hpp','coop_transfer_preview.hpp')
     required+=('journal_capture.hpp','journal_runtime.hpp','journal_view_native.hpp','journal_view.hpp','shared_quest_panel.hpp')

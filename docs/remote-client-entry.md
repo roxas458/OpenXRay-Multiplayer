@@ -1,6 +1,6 @@
 # Remote-only client entry: native CoP boundary
 
-The local preflight **does not start a client, select a new level, or run a second ALife**. It now reads the guest installation's mounted level folders (the same four files used by stock `Level_Append`); the host's exported snapshot alone cannot establish that the guest has even those resources. The four-file map check is not a content match. A separate local check compares the two stock CoP world IDs; geometry, mod scripts and actor state are still not verified. A map inside a currently unmounted archive is reported as *not mounted*, not "missing from disk". No arbitrary target is passed to the filesystem: the adapter must match exactly one existing local folder, names are restricted to ASCII letters, digits, hyphens and underscores, and only four fixed children are queried. No `Level_ID`, archive mounting, downloads or native network packets.
+The default local preflight **does not start a client, select a new level, or run a second ALife**. It now reads the guest installation's mounted level folders (the same four files used by stock `Level_Append`); the host's exported snapshot alone cannot establish that the guest has even those resources. The four-file map check is not a content match. A separate local check compares the two stock CoP world IDs; geometry, mod scripts and actor state are still not verified. A map inside a currently unmounted archive is reported as *not mounted*, not "missing from disk". No arbitrary target is passed to the filesystem: the adapter must match exactly one existing local folder, names are restricted to ASCII letters, digits, hyphens and underscores, and only four fixed children are queried. No `Level_ID`, archive mounting, downloads or native network packets.
 
 ### Independent local spawn and game-graph identities
 
@@ -34,4 +34,37 @@ ctest --test-dir build -R remote_level_entry --output-on-failure
 
 The Python fixture compiles, unchanged from the pin, `net_start1/2`, `net_start_client2/3` and the SP time-factor setter against explicit doubles. It exercises a successful client-only map stage with no local server, missing map/disconnected branches, the in-process local-server assumption, and the unchanged local host path. A checked fake server pointer reports the absent-server access without invoking undefined behavior. It never authenticates a real client or loads an actual map. The C++ test separately covers missing, incomplete, duplicate, large and invalid folder listings, with no lookup outside enumerated local paths.
 
-Remaining milestone: isolate/reuse the graphics/collision load stages while all guest-side stock gameplay callbacks, scripts, input and ordinary Ready are suspended; independently witness the actual mounted world identity and distinct controlled companion before any gameplay frames. This document and probe do not claim that such a loader exists.
+### Optional one-shot native map resource check (same PC)
+
+Start the host normally in its prepared private session. From the repository directory, start
+the client with the **same** session name and the additional client-only switch:
+
+```powershell
+.\tools\start-local-dropin.ps1 -Mode client -Session pair -StaticMapCheck
+```
+
+On the guest title screen open Co-op → Shared Campaign → **Check host**, then
+**Check map loading** (RU: «Проверить загрузку карты»). The latter stays disabled without
+a matching complete host offer, the checked private export, an independently verified local
+spawn/graph ID pair, and an already mounted level. If a packed archive cannot be checked
+with the installed xrCore, the button stays disabled; do not bypass the check. The
+live offer expires or is revoked if the host changes/disconnects; check the host again.
+
+This opt-in path uses the application's own create/destroy lifecycle and a short-lived
+serverless CLevel. It loads the trusted local level INI, validates the level header, loads
+real CFORM/static indexes and renderer resources using the pinned engine's own operations.
+Only the three stock CoP levels are eligible. No archive is mounted or downloaded.
+On completion the app returns to the main menu; reopen Co-op to see the result. The
+stock renderer/collision code may create a cache under the private client profile.
+The socket stays an observer, `bReady` remains false, and no player, native network
+owner, second A-Life, stock object spawn, input handler or guest save is started.
+The typed host NPC mesh consumer is visited **only after** the live offer, world IDs,
+mounted folder and nonempty native collision model still agree; it is released before
+the map is unloaded. This step does **not** present a gameplay frame, control a
+companion, or prove that a second Windows instance displays a shared NPC.
+
+`python3 tests/native_static_surface.py engines/openxray16` compiles the resource
+sequence extracted from the pin against explicit services and checks rejection paths.
+The live loopback test `dropin_menu_local` checks ticket transfer and revocation without
+a gameplay member. Retail map load/unload, display and playable entry still require
+separate testing with the licensed CoP installations.

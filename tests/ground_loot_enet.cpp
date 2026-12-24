@@ -49,6 +49,29 @@ int main(){
     // Stock take/destroy on owner's instance becomes a full snapshot without that token.
     CHECK(wait([&]{fox.ground_publish({});return !view(host,fox.id(),b)&&!view(raven,fox.id(),b);}));
     CHECK(view(raven,1,a));
+    // During a long native frame (e.g. the host leaves a graphics/menu stall),
+    // two legitimate 200ms-spaced reliable reports can arrive in one host poll.
+    // The final full snapshot withdraws BOTH drops; never keep ghosts solely
+    // because a previous report arrived less than 100ms earlier at the server.
+    const Drop queued1{2,section_id("bandage"),{30,0,20}},queued2{3,section_id("antirad"),{15,0,15}};
+    CHECK(wait([&]{fox.ground_publish({queued1});return view(host,fox.id(),queued1)&&view(raven,fox.id(),queued1);}));
+    auto stall_host=[&]{
+        const auto end=steady_clock::now()+milliseconds(240);
+        while(steady_clock::now()<end){fox.poll();std::this_thread::sleep_for(milliseconds(3));}
+    };
+    stall_host();CHECK(fox.ground_publish({queued1,queued2}));fox.poll();
+    stall_host();CHECK(fox.ground_publish({}));fox.poll();
+    // No resubmission or TTL expiry can help this assertion. The actual
+    // last report already reached ENet on the guest; resume host polling.
+    CHECK(wait([&]{return host.ground_peers().empty()&&raven.ground_peers().size()==1&&view(raven,1,a);},800));
+    // Coalescing PUBLICATION may not coalesce away token retirement. Even when
+    // the sender follows a withdrawal in the backlog with a replay of the
+    // old ID, the host must see the intervening absence and keep it retired.
+    const Drop retired{4,section_id("bandage"),{30,0,20}};
+    CHECK(wait([&]{fox.ground_publish({retired});return view(host,fox.id(),retired)&&view(raven,fox.id(),retired);}));
+    stall_host();CHECK(fox.ground_publish({}));fox.poll();
+    stall_host();CHECK(fox.ground_publish({retired}));fox.poll();
+    CHECK(wait([&]{return host.ground_peers().empty()&&raven.ground_peers().size()==1&&view(raven,1,a);},800));
     // Queue a valid old generation report, then raise and lower host rollback fence BEFORE servicing the packet.
     const Drop stale{2,section_id("antirad"),{10,0,15}};
     CHECK(wait([&]{return fox.ground_publish({stale});}));
