@@ -1,4 +1,10 @@
-bool Endpoint::capture_npc_models()const{return p_->server&&p_->dropin&&p_->probe_host&&is_ready();}
+bool Endpoint::capture_npc_models()const{
+    if(!p_->server||!p_->dropin||!p_->probe_host||!is_ready())return false;
+    for(const auto& kv:p_->probes){const auto& peer=kv.second;
+        if(peer.scene&&peer.offered&&peer.query_mark)return true;
+    }
+    return false;
+}
 bool Endpoint::observe_npc_models(const std::map<std::uint64_t,std::uint64_t>& models){
     if(!p_->dropin||!p_->server)return false;
     auto withdraw=[&]{p_->npc_image.reset();for(auto& it:p_->probes){it.second.scene_page.reset();it.second.scene_offset=0;}return false;};

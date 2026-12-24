@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/appearance.hpp"
 #include "oxrmp/dropin_bootstrap_wire.hpp"
+#include <bitset>
 #include <memory>
 
 namespace oxrmp::npc_scene {
@@ -49,13 +50,20 @@ inline std::optional<Page> decode(const std::uint8_t* d,std::size_t n){
 }
 }
 class Mirror {
-    Rows work_;std::uint16_t size_{};std::uint32_t seq_{};View view_;
+    Rows work_;std::uint16_t size_{};std::uint32_t seq_{};std::bitset<max_campaign_agents> used_;View view_;
 public:
     bool apply(const bootstrap::Token& bound,const Page& f){
         if(!shape(f)||!(bound==f.token))return false;
-        if(!f.offset){if(seq_>=f.sequence)return false;seq_=f.sequence;size_=f.size;work_.clear();}
+        if(!f.offset){if(seq_>=f.sequence)return false;seq_=f.sequence;size_=f.size;work_.clear();used_.reset();}
         if(f.sequence!=seq_||size_!=f.size||work_.size()!=f.offset)return false;
-        for(const auto& row:f.rows){if(!valid(row)||(!work_.empty()&&work_.back().id>=row.id))return false;work_.push_back(row);}
+        // One current incarnation per physical campaign slot, even across a page boundary.
+        // Validate the full fragment before mutating any staged row.
+        auto used=used_;auto previous=work_.empty()?std::uint64_t(0):work_.back().id;
+        for(const auto& row:f.rows){
+            if(!valid(row)||row.id<=previous||used.test(campaign_agent_slot(row.id)))return false;
+            previous=row.id;used.set(campaign_agent_slot(row.id));
+        }
+        used_=used;work_.insert(work_.end(),f.rows.begin(),f.rows.end());
         if(work_.size()==size_)view_=std::make_shared<const Image>(Image{seq_,std::move(work_)});
         return true;
     }
