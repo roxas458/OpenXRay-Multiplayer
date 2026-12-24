@@ -1,4 +1,5 @@
 #include "oxrmp/endpoint.hpp"
+#include "agent_repair_schedule.hpp"
 #include "oxrmp/world_runtime.hpp"
 #include "oxrmp/dropin_bootstrap_wire.hpp"
 #include "oxrmp/entity_probe_wire.hpp"
@@ -99,7 +100,8 @@ struct Endpoint::Impl {
         Clock::time_point last_dialogue{},last_invite{};
         std::uint32_t invite_sequence=0;Clock::time_point sync_window{};unsigned sync_count=0;
         DialogueReply last_reply{};
-        Dirty agents,quests,repairs,movement; Clock::time_point next_campaign{},next_motion{},next_repair{}; std::uint64_t id=0; bool ready=false; Clock::time_point since=Clock::now(); std::uint32_t sequence=0; Clock::time_point last{}, last_pose_relay{}; bool pose_pending=false; std::uint32_t action_sequence=0; Clock::time_point action_window{}; unsigned action_count=0; Pose pose{}; std::uint32_t interaction_sequence=0; Clock::time_point last_interaction{}; std::uint32_t transfer_sequence=0; Clock::time_point last_transfer{}; };
+        AgentRepairSchedule repairs;
+        Dirty agents,quests,movement; Clock::time_point next_campaign{},next_motion{}; std::uint64_t id=0; bool ready=false; Clock::time_point since=Clock::now(); std::uint32_t sequence=0; Clock::time_point last{}, last_pose_relay{}; bool pose_pending=false; std::uint32_t action_sequence=0; Clock::time_point action_window{}; unsigned action_count=0; Pose pose{}; std::uint32_t interaction_sequence=0; Clock::time_point last_interaction{}; std::uint32_t transfer_sequence=0; Clock::time_point last_transfer{}; };
     ENetHost* host=nullptr;
     ENetPeer* remote=nullptr;
     bool acquired=false, server=false, sent_ready=false, travel_frozen=false;

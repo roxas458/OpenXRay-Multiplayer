@@ -27,16 +27,14 @@ void mark_motion(const AgentState& s,bool metadata,bool changed,Clock::time_poin
     if(!due)return;
     emitted=now;
     for(auto& e:members) if(e.second.ready) {
-        if(metadata)e.second.agents.note(s.id); // first sight, health, name, death and retirement are durable
-        else if(changed)e.second.repairs.note(s.id); // reliable repair of latest position (even if it stopped moving)
+        if(metadata){e.second.agents.note(s.id);e.second.repairs.erase(s.id);} // reliable row supersedes motion
+        else if(changed)e.second.repairs.changed(s.id,now);
         if(s.life==AgentLife::alive)e.second.movement.note(s.id);
     }
 }
 void flush_movement(ENetPeer* peer,Member& m,Clock::time_point now) {
     if(!m.ready)return;
-    if(now>=m.next_repair){m.next_repair=now+std::chrono::seconds(1);
-        while(!m.repairs.queue.empty()){m.agents.note(m.repairs.queue.front());m.repairs.pop(1);}
-    }
+    m.repairs.promote(now,[&](std::uint64_t id){m.agents.note(id);});
     if(now<m.next_motion || m.movement.queue.empty())return;
     m.next_motion=now+std::chrono::milliseconds(50);
     // Keep at most one pending window of lossy motion. Do not accumulate a

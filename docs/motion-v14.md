@@ -60,6 +60,13 @@ through the replaced path. A reliable row alone cannot fabricate motion
 freshness or prevent the existing two-second expiry. This corrects the
 presentation/marker of an observed NPC, not the independent AI on a guest.
 
+In the v18 sender each recipient retains one pending repair per NPC incarnation.
+When motion changes stop for 200 ms, the host queues that NPC's latest row for
+reliable delivery without waiting for the next one-second periodic repair.
+Other moving NPCs and unchanged heartbeat observations do not postpone it.
+Continuous movement still gets periodic repairs; existing reliable send budgets
+and backpressure can delay delivery. The receiver's visibility expiry is unchanged.
+
 The four- and eight-process network fixtures verify the rendered position
 and yaw of 24 NPCs after the final motion datagrams are withheld from one
 guest. The check is on presentation as well as authoritative snapshot state.

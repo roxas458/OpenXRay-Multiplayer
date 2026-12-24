@@ -11,7 +11,7 @@ def main():
     nominal=int(sys.argv[3]) if len(sys.argv)>3 else 0
     mode=sys.argv[4] if len(sys.argv)>4 else "motion"
     if mode not in ("motion","ground"):raise ValueError("fixed scenario only")
-    if nominal not in (0,150,200): raise ValueError("fixed loopback link profiles only")
+    if nominal not in (0,150,180,200): raise ValueError("fixed loopback link profiles only")
     if count not in (4,8):raise ValueError("fixed four/eight-process fixtures only")
     binary=str(pathlib.Path(sys.argv[1]).resolve());reserve=udp();port=reserve.getsockname()[1];reserve.close()
     fronts=[udp() for _ in range(count-1)];backs=[udp() for _ in range(count-1)]
@@ -40,7 +40,7 @@ def main():
                         latest[i]=source;out=backs[i];dst=(IP,port)
                     key=(i,down);n=counter.get(key,0)+1;counter[key]=n
                     # Only this fixture's final NPC motion datagrams to player 1;
-                    # a reliable periodic baseline must repair its final position.
+                    # a reliable baseline must repair its final position.
                     # The loot scenario instead discards one real reliable host
                     # snapshot addressed to guest #1. Normal ENet recovery must
                     # deliver one copy, followed by the authoritative withdrawal.
@@ -56,7 +56,7 @@ def main():
                     if n>15 and n%(23 if nominal else 11)==0:dropped+=1;continue
                     delay=(.080 if n%7==2 else .025 if n%7==3 else .003)
                     if nominal:
-                        # Both host->guest AND guest->host have 75 or 100 ms of
+                        # Both host->guest AND guest->host have 75, 90 or 100 ms of
                         # baseline transit. Variations include spikes and reordering.
                         skew=(-10,5,0,45,-8,-12,7,-14,-13)[(n+i)%9]
                         delay=(nominal/2+skew)*.001
