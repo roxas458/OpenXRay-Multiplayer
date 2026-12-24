@@ -1,18 +1,22 @@
 // Compiled into the real pinned xrPhysics PHWorld.cpp by the explicit full
 // engine source patch. No body, stepping, callbacks or active Game ownership.
 #include "xrEngine/xr_object_list.h"
+#include "xrEngine/IGame_Persistent.h"
 #include "xrMaterialSystem/GameMtlLib.h"
 #include <cmath>
 #include <cstdlib>
 #include <optional>
 #include <thread>
+#include <vector>
 namespace {
 struct PreparedWorldCapture {
     CObjectSpace* space{};CObjectList* objects{};CPHWorld* native{};
-    const CInifile* settings{};const CDB::TRI* triangles{};const Fvector* vertices{};
+    const CInifile* settings{};const IGame_Persistent* persistent{};const CDB::TRI* triangles{};const Fvector* vertices{};
     u32 triangle_count{},vertex_count{},material_crc{};std::size_t material_count{};const void* material_table{};
+    std::vector<const ISpatial*> lights;
     Fbox bounds,old_bounds;
     float old_damage{},old_step{},old_cfm{},old_erp{},old_spring{},old_damping{};
+    dVector3 old_ode_gravity{};dReal old_ode_erp{},old_ode_cfm{};int old_ode_iterations{},old_ode_auto_enable{};
     std::thread::id thread;
     u64 serial{};
 };
@@ -36,10 +40,54 @@ bool local_params(){
         ph_console::ph_step_time>=0.001f&&ph_console::ph_step_time<=0.1f&&phIterations>=15&&phIterations<=50&&
         std::isfinite(Device.fTimeDelta)&&Device.fTimeDelta>=0.f&&Device.fTimeDelta<=10.f;
 }
+// Renderer level_Load legitimately registers native static light/hemi rows in
+// the ordinary index. No dynamic campaign/model/collidable rows are allowed;
+// compare the complete bounded native tree (not a bounds-limited query).
+template<class Row>
+bool walk_lights(const ISpatial_DB& space,const ISpatial_NODE* node,unsigned depth,u32& nodes,u32& rows,Row& row){
+    if(!node||depth>64||++nodes>2000000u)return false;
+    for(auto* item:node->items){
+        if(!item||++rows>1000000u)return false;
+        auto& sd=item->GetSpatialData();
+        const auto type=sd.type&~u32(STYPEFLAG_INVALIDSECTOR);
+        if(sd.space!=&space||sd.node_ptr!=node||(type!=STYPE_LIGHTSOURCE&&type!=STYPE_LIGHTSOURCEHEMI)||
+            !item->dcast_Light()||item->dcast_GameObject()||item->dcast_Renderable()||item->dcast_FeelSound()||!row(item))return false;
+    }
+    for(auto* child:node->children)if(child&&!walk_lights(space,child,depth+1,nodes,rows,row))return false;
+    return true;
+}
+bool walk_empty_phys(const ISpatial_NODE* node,unsigned depth,u32& nodes)noexcept{
+    if(!node||depth>64||++nodes>2000000u||!node->items.empty())return false;
+    for(auto* child:node->children)if(child&&!walk_empty_phys(child,depth+1,nodes))return false;
+    return true;
+}
+bool physics_spatial_empty(const IGame_Persistent* persistent)noexcept{
+    if(!persistent||persistent!=g_pGamePersistent||!persistent->SpatialSpace.m_root||
+       persistent->SpatialSpacePhysic.Stats.ObjectCount!=0)return false;
+    u32 nodes=0;
+    return walk_empty_phys(persistent->SpatialSpacePhysic.m_root,0,nodes)&&nodes==persistent->SpatialSpacePhysic.Stats.NodeCount;
+}
+template<class Row>
+bool normal_spatial(const IGame_Persistent* persistent,Row row){
+    if(!persistent||persistent!=g_pGamePersistent)return false;
+    const auto& space=persistent->SpatialSpace;u32 nodes=0,rows=0;
+    return walk_lights(space,space.m_root,0,nodes,rows,row)&&rows==persistent->SpatialSpace.Stats.ObjectCount&&nodes==space.Stats.NodeCount;
+}
+bool exact_lights(const PreparedWorldCapture& prior)noexcept{
+    std::size_t next=0;
+    return normal_spatial(prior.persistent,[&](const ISpatial* item)noexcept{
+        return next<prior.lights.size()&&prior.lights[next++]==item;
+    })&&next==prior.lights.size();
+}
+bool empty_spatial(const PreparedWorldCapture& prior)noexcept{
+    return physics_spatial_empty(prior.persistent)&&exact_lights(prior);
+}
 std::optional<PreparedWorldCapture> capture_world(CObjectSpace* space,CObjectList* objects){
-    if(!space||!objects||!objects->OXRMP_EmptyRegistration()||!local_params()||ph_world||prepared_world||prepared_serial==UINT64_MAX||
+    if(!space||!objects||!physics_spatial_empty(g_pGamePersistent)||!objects->OXRMP_EmptyRegistration()||!local_params()||ph_world||prepared_world||prepared_serial==UINT64_MAX||
        dTriListClass!=-1||dCylinderClassUser!=-1||dRayMotionsClassUser!=-1||
        !ContactFeedBacks.OXRMP_PreparedEmpty()||!ContactEffectors.OXRMP_PreparedEmpty())return {};
+    std::vector<const ISpatial*> lights;
+    if(!normal_spatial(g_pGamePersistent,[&](const ISpatial* item){lights.push_back(item);return true;}))return {};
     auto* model=space->GetStaticModel();if(!model)return {};
     if(!model->get_verts_count()||!model->get_tris_count())return {}; // never wait on unloaded CDB
     model->syncronize(); // wait for actual loaded OPCODE tree if built async
@@ -53,21 +101,31 @@ std::optional<PreparedWorldCapture> capture_world(CObjectSpace* space,CObjectLis
     for(u32 i=0;i<nv;++i)if(!finite_vector(v[i])||v[i].x<b.vMin.x-tolerance||v[i].x>b.vMax.x+tolerance||
         v[i].y<b.vMin.y-tolerance||v[i].y>b.vMax.y+tolerance||v[i].z<b.vMin.z-tolerance||v[i].z>b.vMax.z+tolerance)return {};
     for(u32 i=0;i<nt;++i)if(t[i].verts[0]>=nv||t[i].verts[1]>=nv||t[i].verts[2]>=nv||t[i].material>=material_count)return {};
-    return PreparedWorldCapture{space,objects,nullptr,pSettings,t,v,nt,nv,GMLib.GetLibraryCrc32(),material_count,GMLib.Materials().data(),
-        b,phBoundaries,object_damage_factor,fixed_step,world_cfm,world_erp,world_spring,world_damping,std::this_thread::get_id(),++prepared_serial};
+    return PreparedWorldCapture{space,objects,nullptr,pSettings,g_pGamePersistent,t,v,nt,nv,GMLib.GetLibraryCrc32(),material_count,GMLib.Materials().data(),std::move(lights),
+        b,phBoundaries,object_damage_factor,fixed_step,world_cfm,world_erp,world_spring,world_damping,
+        {dxWorld::gravity[0],dxWorld::gravity[1],dxWorld::gravity[2],dxWorld::gravity[3]},
+        dxWorld::global_erp,dxWorld::global_cfm,dxWorld::qs.num_iterations,dWorldGetAutoEnableDepthSF1(nullptr),
+        std::this_thread::get_id(),++prepared_serial};
 }
 bool world_owner(u64 serial,const CObjectSpace* space,const CObjectList* objects)noexcept{
     return prepared_world&&serial&&prepared_world->serial==serial&&prepared_world->space==space&&prepared_world->objects==objects&&
-        prepared_world->thread==std::this_thread::get_id()&&ph_world&&prepared_world->native==ph_world&&ph_world->PreparedOnly();
+        prepared_world->persistent==g_pGamePersistent&&prepared_world->thread==std::this_thread::get_id()&&ph_world&&prepared_world->native==ph_world&&ph_world->PreparedOnly();
 }
 }
-bool CPHWorld::PreparedEmpty(const CObjectSpace* os,const CObjectList* lo)noexcept{
+bool CPHWorld::PreparedRetirable(const CObjectSpace* os,const CObjectList* lo)noexcept{
+#if defined(OXRMP_PREPARED_GUEST_BODY)
+    if(oxrmp_body||oxrmp_body_owner||oxrmp_body_phase!=PreparedBodyPhase::empty)return false;
+#endif
     return PreparedOnly()&&!oxrmp_initializing&&b_exist&&!oxrmp_frame_registered&&!b_processing&&!b_world_freezed&&
+        prepared_world&&physics_spatial_empty(prepared_world->persistent)&&normal_spatial(prepared_world->persistent,[](const ISpatial*)noexcept{return true;})&&
         os&&lo&&m_object_space==os&&m_level_objects==lo&&lo->OXRMP_EmptyRegistration()&&m_steps_num==0&&m_steps_short_num==0&&
         m_objects.count()==0&&m_freezed_objects.count()==0&&m_recently_disabled_objects.count()==0&&m_update_objects.count()==0&&
         m_freezed_update_objects.count()==0&&r_spatial.empty()&&m_commander&&m_commander->OXRMP_PreparedEmpty()&&
         Mesh.GetGeom()&&m_motion_ray&&ContactGroup&&ContactGroup->num==0&&ContactFeedBacks.OXRMP_PreparedEmpty()&&ContactEffectors.OXRMP_PreparedEmpty()&&
         !m_default_contact_shotmark&&!m_default_character_contact_shotmark&&!physics_step_time_callback;
+}
+bool CPHWorld::PreparedEmpty(const CObjectSpace* os,const CObjectList* lo)noexcept{
+    return PreparedRetirable(os,lo)&&empty_spatial(*prepared_world);
 }
 u64 oxrmp_prepare_physics_world(CObjectSpace* os,CObjectList* lo){
     auto checked=capture_world(os,lo);if(!checked)return 0;
@@ -75,11 +133,11 @@ u64 oxrmp_prepare_physics_world(CObjectSpace* os,CObjectList* lo){
     // its static mesh/ray/contact resources. Never fake an active Game/actor.
     // Non-vetoable stock allocation failures cannot be recovered as Ready.
     try{
-        ph_world=xr_new<CPHWorld>();checked->native=ph_world;prepared_world=*checked;
+        ph_world=xr_new<CPHWorld>();checked->native=ph_world;prepared_world=std::move(*checked);
         ph_world->CreatePrepared(os,lo);
     }catch(...){std::abort();}
     if(!ph_world->PreparedEmpty(os,lo))std::abort();
-    return checked->serial;
+    return prepared_world->serial;
 }
 bool oxrmp_prepared_world_exact(u64 serial,const CObjectSpace* os,const CObjectList* lo)noexcept{
     if(!world_owner(serial,os,lo)||!ph_world->PreparedEmpty(os,lo))return false;
@@ -92,12 +150,18 @@ bool oxrmp_prepared_world_exact(u64 serial,const CObjectSpace* os,const CObjectL
 bool oxrmp_destroy_prepared_world(u64 serial,const CObjectSpace* os,const CObjectList* lo)noexcept{
     // Even if fresh receipt/material evidence disappeared, the exact empty
     // native owner must still unwind while its local ObjectSpace/List live.
-    if(!world_owner(serial,os,lo)||!ph_world->PreparedEmpty(os,lo))return false;
-    const auto prior=*prepared_world;
+    if(!world_owner(serial,os,lo)||!ph_world->PreparedRetirable(os,lo))return false;
+    const auto& prior=*prepared_world;
     ph_world->Destroy();xr_delete(ph_world);
     ContactGroup=nullptr; // stock Destroy leaves an idle stale group pointer
     phBoundaries=prior.old_bounds;object_damage_factor=prior.old_damage;fixed_step=prior.old_step;
     world_cfm=prior.old_cfm;world_erp=prior.old_erp;world_spring=prior.old_spring;world_damping=prior.old_damping;
+    for(int i=0;i<4;++i)dxWorld::gravity[i]=prior.old_ode_gravity[i];
+    dxWorld::global_erp=prior.old_ode_erp;dxWorld::global_cfm=prior.old_ode_cfm;
+    dxWorld::qs.num_iterations=prior.old_ode_iterations;
+    dWorldSetAutoEnableDepthSF1(nullptr,prior.old_ode_auto_enable);
+    const bool reset=physics_spatial_empty(prior.persistent)&&normal_spatial(prior.persistent,[](const ISpatial*)noexcept{return true;})&&
+        !ph_world&&dTriListClass==-1&&dCylinderClassUser==-1&&dRayMotionsClassUser==-1;
     prepared_world.reset();
-    return !ph_world&&dTriListClass==-1&&dCylinderClassUser==-1&&dRayMotionsClassUser==-1;
+    return reset;
 }

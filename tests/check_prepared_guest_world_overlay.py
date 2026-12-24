@@ -23,11 +23,21 @@ def main():
     assert "R_ASSERT(ph_world && !ph_world->PreparedOnly());" in world
     assert "R_ASSERT(!ph_world || !ph_world->PreparedOnly());" in char
     for signature in ("void CPHWorld::Step()","void CPHWorld::FrameStep(dReal step)","void CPHWorld::StepTouch()","void CPHWorld::Freeze()","void CPHWorld::AddObject(CPHObject* object)","void CPHWorld::AddCall(CPHCondition* c,CPHAction* a)"):
-        start=world.index(signature);assert "R_ASSERT(!PreparedOnly());" in world[start:start+200],signature
+        start=world.index(signature);expected="R_ASSERT(!PreparedOnly());"
+        if signature=="void CPHWorld::AddObject(CPHObject* object)" and "oxrmp_prepared_body_native.inc" in world:
+            expected="R_ASSERT(!PreparedOnly() || PreparedBodyAdding(object));"
+        assert expected in world[start:start+200],signature
     assert 'bool OXRMP_EmptyRegistration() const noexcept' in objects and 'for (const auto* row : map_NETID)' in objects
     assert 'OXRMP_PREPARED_GUEST_WORLD=1' in cmake and 'prepared_guest_world_native.inc' in world
     # xrGame is configured before the upstream xrPhysics target exists.
     assert 'target_include_directories(xrPhysics' not in cmake
     assert 'target_include_directories(xrPhysics PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../../../adapters/openxray16")' in read("xrPhysics/CMakeLists.txt")
+    native=(Path(__file__).resolve().parents[1]/"adapters/openxray16/prepared_guest_world_native.inc").read_text()
+    # Quiescent world ownership includes actual scene's two spatial indices
+    # and underlying custom ODE globals, not just xrPhysics scalar mirrors.
+    for expected in ("SpatialSpace.Stats.ObjectCount", "SpatialSpacePhysic.Stats.ObjectCount",
+                     "dxWorld::gravity[0]", "dxWorld::global_erp", "dxWorld::global_cfm",
+                     "dxWorld::qs.num_iterations", "dWorldGetAutoEnableDepthSF1", "dWorldSetAutoEnableDepthSF1"):
+        assert expected in native, "missing exact inverse/preflight: "+expected
     print("full-kit-only actual quiescent stock solver role, native callback/body guards and exact empty ObjectList proof")
 if __name__=="__main__":main()

@@ -23,7 +23,7 @@ try {
     Invoke-Checked python @('tools/patch_openxray.py','--check')
     Invoke-Checked python @('tools/patch_windows.py','--check')
     $archive=Join-Path $root 'build-win/lib'
-    Invoke-Checked cmake @('-S','.','-B','build-win','-G','Visual Studio 17 2022','-A','x64','-DOXRMP_ENET=ON','-DOXRMP_TESTS=OFF','-DBUILD_SHARED_LIBS=OFF',"-DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_RELEASE=$archive",'-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL')
+    Invoke-Checked cmake @('-S','.','-B','build-win','-G','Visual Studio 17 2022','-A','x64','-DOXRMP_ENET=ON','-DOXRMP_TESTS=OFF','-DOXRMP_MSBUILD_NATIVE_GUEST_FIXTURE=OFF','-DBUILD_SHARED_LIBS=OFF',"-DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_RELEASE=$archive",'-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL')
     Invoke-Checked cmake @('--build','build-win','--config','Release','--target','oxrmp_net','--parallel',"$Jobs")
     Invoke-Checked python @('tools/patch_openxray.py')
     Invoke-Checked python @('tools/patch_windows.py')

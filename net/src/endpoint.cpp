@@ -135,6 +135,7 @@ struct Endpoint::Impl {
     JournalStore journal_host{};Clock::time_point journal_observed{};
     std::optional<reserve::Counts> reserve_view;
     JournalReceiver journal_guest{};
+    std::optional<lifetime::Owner> admitted_journal_link; // normal campaign guest only
     void invalidate_journal(){
         journal_guest=JournalReceiver{};journal_host=JournalStore{};journal_observed={};
         for(auto& row:members)row.second.journal=JournalStream{};
@@ -376,7 +377,13 @@ bool Endpoint::listen(std::uint16_t port,const Profile& profile,const char* ip) 
     p_->self=1; p_->session->join(1,profile);
     return true;
 }
-bool Endpoint::connect(std::uint16_t port,const Profile& profile,const char* ip) {return connect_with_data(port,profile,ip,0);}
+bool Endpoint::connect(std::uint16_t port,const Profile& profile,const char* ip) {
+    if(!connect_with_data(port,profile,ip,0))return false;
+    if(party_profile::is_campaign(profile)){
+        try{p_->admitted_journal_link.emplace();}catch(...){close();return false;}
+    }
+    return true;
+}
 bool Endpoint::connect_with_data(std::uint16_t port,const Profile& profile,const char* ip,std::uint32_t connect_data) {
     if(active() || !port || !local_ipv4(ip) || encode({Kind::hello,0,profile}).empty()) return false;
     if(!acquire()) return false;
@@ -423,6 +430,14 @@ JournalPtr Endpoint::campaign_quest_baseline(const Profile& expected,std::uint32
     if(p_->server&&(p_->journal_observed==Clock::time_point{}||Clock::now()-p_->journal_observed>=Impl::probe_ttl))return {};
     const auto b=p_->server?p_->journal_host.book():p_->journal_guest.complete_book();
     return b && b->epoch==epoch && !b->omitted?b:JournalPtr{};
+}
+lifetime::Mark Endpoint::admitted_journal_socket(const Profile& expected,std::uint32_t epoch)const noexcept{
+    if(p_->server||p_->dropin||!p_->admitted_journal_link||!p_->remote||p_->remote->state!=ENET_PEER_STATE_CONNECTED||
+       !epoch||ground_generation()!=epoch||id()<=1||!p_->roster.count(id())||!p_->roster.count(1)||
+       expected.game!=p_->profile.game||expected.protocol!=p_->profile.protocol||expected.adapter!=p_->profile.adapter||
+       expected.manifest!=p_->profile.manifest||!p_->remote->lastReceiveTime||
+       enet_uint32(enet_time_get()-p_->remote->lastReceiveTime)>=Impl::probe_ttl.count())return {};
+    return p_->admitted_journal_link->mark();
 }
 std::map<std::uint64_t,PartyIdentity> Endpoint::identities()const{return is_ready()?p_->roster:std::map<std::uint64_t,PartyIdentity>{};}
 bool Endpoint::observe_reserve(reserve::Counts value){

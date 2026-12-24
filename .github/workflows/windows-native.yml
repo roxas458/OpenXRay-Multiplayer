@@ -15,6 +15,9 @@ jobs:
           powershell.exe -NoProfile -File ./tests/local_dropin_launcher.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./tests/local_dropin_launcher.ps1
+          powershell.exe -NoProfile -File ./tests/native_guest_fixture_launcher.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./tests/native_guest_fixture_launcher.ps1
       - name: Fetch engine and ENet
         run: |
           git submodule update --init engines/openxray16 third_party/enet
@@ -26,7 +29,7 @@ jobs:
           python tools/patch_windows.py --check
       - name: Build OXRMP Release static libraries
         run: |
-          cmake -S . -B build-win -G "Visual Studio 17 2022" -A x64 -DOXRMP_ENET=ON -DOXRMP_TESTS=OFF -DBUILD_SHARED_LIBS=OFF "-DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_RELEASE=$pwd/build-win/lib" -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL
+          cmake -S . -B build-win -G "Visual Studio 17 2022" -A x64 -DOXRMP_ENET=ON -DOXRMP_TESTS=OFF -DOXRMP_MSBUILD_NATIVE_GUEST_FIXTURE=OFF -DBUILD_SHARED_LIBS=OFF "-DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_RELEASE=$pwd/build-win/lib" -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-win --config Release --target oxrmp_net --parallel 2
       - name: Apply source and MSBuild overlays

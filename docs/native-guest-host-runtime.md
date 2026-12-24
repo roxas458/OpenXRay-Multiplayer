@@ -1,5 +1,7 @@
 # Matched native host preparation owner (development fixture only)
 
+See [the explicit local matched native build and preparation-only launch procedure](native-guest-matched-build-ru.md).
+
 The normal xrGame overlay, menu, launcher, Solo and Free Play do not install
 this owner or change their stock iteration/packet paths. This optional source
 fixture requires all three explicit build switches:

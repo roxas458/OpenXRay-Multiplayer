@@ -3,6 +3,12 @@ param()
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 $engine=Join-Path $root 'engines/openxray16'
+# Optional native guest development builds may never enter the ordinary
+# overlay/ZIP packaging path, even if a caller bypasses the normal build helper.
+$sourceOptions=[IO.File]::ReadAllText((Join-Path $engine 'src/xrGame/CMakeLists.txt'))
+if((Test-Path -LiteralPath (Join-Path $root 'build-win-native-guest-fixture')) -or $sourceOptions -match 'OXRMP_(PREPARED_GUEST_[A-Z_]+|NATIVE_GUEST_[A-Z_]+)=1'){
+    throw 'Matched native guest development fixture: ordinary overlay/ZIP packaging is forbidden.'
+}
 $pin='e973013044fd9afcfa4eb214a811988d14b71a0d'
 $head=(& git -C $engine rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0 -or $head -ne $pin) { throw 'Unexpected engine revision' }

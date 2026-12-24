@@ -13,3 +13,5 @@ The integration contract is deliberately small:
 The first schema supports a bounded catalog, not arbitrary stock/modded items: PM and its plain 9×18 ammunition, jacket, Echo detector, medkit, bandage, antirad, bread, sausage and canned food. It stores item counts, basic condition, loaded rounds, equipped references, and health. It has no representation for arbitrary upgrades, script/quest effects or unique world objects.
 
 Portable CTest gates: `personal_profile_store` and `personal_profile_process_race`. The latter runs eight competing processes and restarts a reader, verifying that exactly one revision and its writer's actual state survive. These are storage tests, not a Windows retail playtest.
+
+For the proposed transition from detached private custody to a genuinely active native guest inventory, see [Live guest custody boundary](native-guest-live-inventory-boundary.md). This is a prerequisite contract, not an enabled inventory path.

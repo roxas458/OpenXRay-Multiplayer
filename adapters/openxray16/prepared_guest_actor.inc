@@ -142,6 +142,10 @@ void Prepared::clear()noexcept{
     // This candidate never reached net_Spawn: ONLY C++ destruction is legal.
     // Stock net_Destroy asserts and touches Level/game/scheduler, so never call.
     invalidate();
+#if defined(OXRMP_PREPARED_GUEST_BODY)
+    if(body_&&!close_body())std::abort();
+    physics_seed_.reset();
+#endif
     delete actor_;
     actor_=nullptr;condition_=nullptr;camera_=nullptr;game_={};physics_=false;
 }
@@ -149,6 +153,9 @@ void Prepared::clear()noexcept{
 
 #if defined(OXRMP_PREPARED_GUEST_PHYSICS)
 #include "prepared_guest_physics.inc"
+#if defined(OXRMP_PREPARED_GUEST_BODY)
+#include "prepared_guest_body_owner.inc"
+#endif
 #else
 namespace oxrmp::guest_actor {
 bool Prepared::prepare_physics(const guest_game::Prepared&,const guest_game::Seed&){return false;}

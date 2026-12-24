@@ -162,6 +162,10 @@ public:
     JournalPtr journal() const;
     // Read-only, fully assembled current host edition. Absence is not an empty task list.
     JournalPtr campaign_quest_baseline(const Profile& expected,std::uint32_t epoch) const;
+    // Normal campaign guest socket, host acknowledged, current open epoch and
+    // recent transport receive. Never a pending drop-in/observer/host mark,
+    // and never native actor admission or quest execution authority.
+    lifetime::Mark admitted_journal_socket(const Profile& expected,std::uint32_t epoch)const noexcept;
     std::vector<AgentState> agent_snapshots() const;
     std::vector<AgentState> agent_presentations() const; // fresh, interpolated live samples only
     std::vector<QuestState> quest_snapshots() const;

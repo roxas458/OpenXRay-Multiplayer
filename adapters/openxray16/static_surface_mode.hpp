@@ -34,5 +34,12 @@ inline bool native_world_requested()noexcept{
     return false;
 #endif
 }
+inline bool native_body_requested()noexcept{
+#if defined(OXRMP_PREPARED_GUEST_BODY)
+    return native_world_requested()&&option("OXRMP_LOCAL_PREPARED_BODY");
+#else
+    return false;
+#endif
+}
 inline bool spectator_requested()noexcept{return control_requested()||option("OXRMP_LOCAL_SPECTATOR");}
 }

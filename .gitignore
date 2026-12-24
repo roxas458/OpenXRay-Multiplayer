@@ -9,3 +9,8 @@
 /playtest-local/
 /build-win/
 /build-engine/
+/build-native-guest-fixture/
+/build-win-native-guest-fixture/
+/playtest-native-guest-fixture/
+
+/build-native-guest-fixture-portable/

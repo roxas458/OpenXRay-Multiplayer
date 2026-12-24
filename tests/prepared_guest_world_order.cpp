@@ -20,6 +20,19 @@ int main()try{
     };
     verify(false,true,true,false);verify(true,true,true,false);verify(true,false,true,false);
     verify(true,true,false,false);verify(true,true,true,true);
+    auto body_order=[](bool opened,bool exact,bool throws){
+        Resources r;Actor actor{r};Game game{r};World world{r,true,true};
+        bool body=false;
+        r.order.reserve(9);
+        const bool ok=prove(world,actor,game,[&]{
+            return prove_body([&]{r.order.push_back(6);body=opened;return opened;},
+                              [&]{r.order.push_back(7);CHECK(body&&r.actor&&r.game&&r.world);if(throws)throw std::runtime_error("host moved");return exact;},
+                              [&]{r.order.push_back(8);const bool held=body&&r.actor&&r.game&&r.world;body=false;return held;});
+        });
+        CHECK(ok==(opened&&exact&&!throws)&&!body&&!r.actor&&!r.game&&!r.world);
+        CHECK(r.order==(opened?std::vector<int>{1,6,7,8,3,4,5}:std::vector<int>{1,6,3,4,5}));
+    };
+    body_order(true,true,false);body_order(true,false,false);body_order(true,true,true);body_order(false,true,false);
     std::cout<<"quiescent world one-shot order: receipt checked while actual lease held, actor then Game then world on success/failure\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}

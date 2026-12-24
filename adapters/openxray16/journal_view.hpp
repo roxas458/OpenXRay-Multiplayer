@@ -44,6 +44,19 @@ public:
         }
         index_=at;book_=std::make_shared<const JournalBook>(b);return true;
     }
+    // Local view focus, never host's selected/active objective. The exact
+    // receive identity includes occurrence and objective, not array index.
+    bool focus(const JournalKey& key,std::uint16_t objective) {
+        if(!book_)return false;
+        for(std::size_t i=0;i<book_->rows.size();++i){
+            const auto& row=book_->rows[i];
+            if(row.key==key&&row.objective==objective){
+                if(index_!=i){index_=i;details_=false;detail_line_=0;}
+                return true;
+            }
+        }
+        return false;
+    }
     bool press(Action a,std::size_t step,std::size_t last_detail=0) {
         if(a==Action::none) return false;
         if(a==Action::toggle) { open_=!open_;details_=false;detail_line_=0;return true; }

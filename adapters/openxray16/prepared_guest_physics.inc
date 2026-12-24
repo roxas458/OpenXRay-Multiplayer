@@ -33,6 +33,9 @@ bool Prepared::prepare_physics(const guest_game::Prepared& game,const guest_game
         a.CPhysicsShellHolder::init(); // empty helper, no actual sound source
         if(a.CStepManager::_construct()!=static_cast<IFactoryObject*>(&a))return reject();
         game_=*witness;physics_=true;
+#if defined(OXRMP_PREPARED_GUEST_BODY)
+        physics_seed_=seed;
+#endif
         const auto current=game.witness(seed);
         if(!current||!game_.same(*current)||!unregistered())return reject();
         return true;

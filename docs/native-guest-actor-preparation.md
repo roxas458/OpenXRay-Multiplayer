@@ -481,3 +481,66 @@ current native Game/controller fixture binaries ran three times each against
 the pinned libraries, using the common relative-phase GameClock DTO. They
 still validate only resource construction, not a live retail map or actual
 Windows gameplay.
+
+## Exact private native body proof (optional source fixture)
+
+The next matched local full-engine option is `--prepared-guest-body` (requires
+all earlier prepared actor/Game/physics/world options). The internal
+`OXRMP_LOCAL_PREPARED_BODY=1` selects this one-shot path only when the
+existing actor/Game/physics/world local fixture options are all explicitly
+enabled. It is not a normal launcher mode, release build, or stock player
+admission.
+
+On the owner thread, after the exact fresh OV1 native host owner and OV2
+sampled game clock, local scene identity/CFORM and real dormant controller
+resources are verified, the proof reads the installed stock `[actor]`
+configuration and material library. It does not accept a network-defined
+actor section, body size, or local position. Actual standing capsule
+dimensions and local static CDB support/clearance at the host-approved
+centimetre foot are checked conservatively (including the outer wheel
+footprint, local slope/material and interior box). A valid host kinematic
+foot may still be refused by the larger local stock controller. A moving or
+changed host receipt during this synchronous probe is also refused; there
+is no guessed position, local prediction or teleport.
+
+A dedicated stock `CPHActorCharacter` preparation route uses the existing
+native ODE body/space/island and all actor restrictor geometry constructors.
+The true detached CActor horizontal root and first-eye view direction are
+seeded using the stock yaw/pitch convention before publication. The upright
+axisymmetric physics collider retains its stock body orientation. Unlike
+ordinary stock character Create, the explicit path defers native world and
+physics-spatial registration until the body has the host-approved **foot**,
+all local geometry/material parameters have been applied and actual native
+geometry/readback are checked. The prepared world authorizes only this one
+exact native pointer to enter and leave its lists. The normal scene index
+allows only retained static renderer light/hemi entries (no spectator
+projection, campaign object, AI or collision row), and the native physics
+index is checked in full. Stock ObjectList/NETID, stock Game, actor/control/
+view pointers, rendering/AI/story/HUD, packet export, solver stepping,
+physics callbacks and Ready remain unavailable.
+
+The exact native body is destroyed before actor/Game/solver, even when the
+host/asset evidence is withdrawn. The empty solver restores its actual
+custom ODE gravity, ERP, CFM, iteration and auto-enable-depth scalars as
+well as xrPhysics globals; a changed light-only presentation invalidates the
+proof but doesn't strand an otherwise safely retired solver. No physical
+body, participant, inventory or world state is written to a campaign save.
+
+The source fixture extends `oxrmp_check_prepared_guest_world` when this
+option is enabled. Its cold synthetic CDB/material scene tests native initial
+foot, horizontal root basis, positive-up first-eye look, actual health,
+geometry ownership and zero solver ticks, exact body/world inverse and
+bad/retired owner evidence. Pinned Linux Debug verification compiled the
+actual PHWorld, PHSimpleCharacter, PHActorCharacter, PHObject,
+PHMovementControl, Actor, Level_start and native fixture translation units.
+The executable linked the changed real native objects with the already
+fully built matched pre-body engine libraries, then ran the actual native
+body/empty-solver fixture **three times, all passed**. This verifies the
+edited constructor, geometry, registration and inverse paths against the
+stock pin, not a complete newly linked body-enabled engine kit. Portable
+nested owner-order (strict C++17 and C++20 with UBSan), the extracted actual
+Viewer Game owner fixture including body success/withdrawal/moved-receipt
+paths, and pristine default/composed pinned source-context audits passed.
+Neither these tests nor the native cold fixture establish playable retail
+Windows co-op, independent guest input/combat or stock game admission. Those require subsequent real active actor,
+controller, Game/UI and scheduler transactions.

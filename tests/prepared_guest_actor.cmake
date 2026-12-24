@@ -1,3 +1,8 @@
+# Every native fixture must see the same adapter-owned Prepared class layout
+# as the actual xrGame built with this explicit optional role.
+if(OXRMP_PREPARED_GUEST_BODY)
+  add_compile_definitions(OXRMP_PREPARED_GUEST_BODY=1)
+endif()
 # A native Linux source-build fixture, never shipped with the game. It uses
 # the real patched xrGame and xrEngine implementations and a synthetic
 # persistent spatial owner instead of a retail GPU/device.
@@ -9,6 +14,18 @@ if(OXRMP_PREPARED_GUEST_ACTOR AND TARGET xrGame AND CMAKE_SYSTEM_NAME STREQUAL "
   target_link_libraries(oxrmp_native_prepared_guest_actor PRIVATE xrGame oxrmp_core "$<TARGET_PROPERTY:xrGame,LINK_LIBRARIES>")
   add_custom_target(oxrmp_check_prepared_guest_actor COMMAND $<TARGET_FILE:oxrmp_native_prepared_guest_actor>
     DEPENDS oxrmp_native_prepared_guest_actor VERBATIM)
+endif()
+
+if(OXRMP_TESTS)
+  add_executable(oxrmp_prepared_guest_body_config tests/prepared_guest_body_config.cpp)
+  target_include_directories(oxrmp_prepared_guest_body_config PRIVATE adapters/openxray16)
+  target_compile_features(oxrmp_prepared_guest_body_config PRIVATE cxx_std_17)
+  add_test(NAME prepared_guest_body_config COMMAND oxrmp_prepared_guest_body_config)
+endif()
+if(OXRMP_TESTS AND Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16/src/xrGame/Actor.cpp")
+  add_test(NAME prepared_guest_body_config_source
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_prepared_guest_body_config_source.py"
+      --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
 endif()
 
 if(OXRMP_TESTS)
@@ -127,4 +144,39 @@ if(OXRMP_PREPARED_GUEST_WORLD AND OXRMP_PREPARED_GUEST_PHYSICS AND TARGET xrGame
   target_link_libraries(oxrmp_native_prepared_guest_world PRIVATE xrGame oxrmp_core "$<TARGET_PROPERTY:xrGame,LINK_LIBRARIES>")
   add_custom_target(oxrmp_check_prepared_guest_world COMMAND $<TARGET_FILE:oxrmp_native_prepared_guest_world>
     DEPENDS oxrmp_native_prepared_guest_world VERBATIM)
+endif()
+
+
+if(OXRMP_TESTS AND Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16/src/xrPhysics/PHActorCharacter.cpp")
+  if(OXRMP_PREPARED_GUEST_BODY)
+    set(_oxrmp_body_overlay_mode fixture)
+  else()
+    set(_oxrmp_body_overlay_mode default)
+  endif()
+  add_test(NAME prepared_guest_body_overlay_source
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_prepared_guest_body_overlay.py"
+      --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16" --mode "${_oxrmp_body_overlay_mode}")
+endif()
+
+# Future admitted story exclusion contract, no actual runtime role installation.
+if(OXRMP_TESTS)
+  add_executable(oxrmp_guest_story_scope tests/guest_story_scope.cpp)
+  target_include_directories(oxrmp_guest_story_scope PRIVATE adapters/openxray16 core/include)
+  target_compile_features(oxrmp_guest_story_scope PRIVATE cxx_std_17)
+  target_link_libraries(oxrmp_guest_story_scope PRIVATE Threads::Threads)
+  add_test(NAME guest_story_scope_contract COMMAND oxrmp_guest_story_scope)
+endif()
+if(OXRMP_TESTS AND Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16/src/xrGame/actor_communication.cpp")
+  add_test(NAME guest_story_overlay_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_guest_story_role.py"
+    --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
+endif()
+if(OXRMP_PREPARED_GUEST_GAME_CONTEXT AND TARGET xrLuabind AND TARGET xrLuaJIT AND TARGET xrGame AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND BUILD_SHARED_LIBS)
+  add_executable(oxrmp_native_guest_story_adopt EXCLUDE_FROM_ALL tests/guest_story_adopt.cpp)
+  target_include_directories(oxrmp_native_guest_story_adopt PRIVATE adapters/openxray16
+    "${XRAY_SOURCE_DIR}/Externals/luabind" "${XRAY_SOURCE_DIR}/Externals/LuaJIT/src")
+  target_compile_definitions(oxrmp_native_guest_story_adopt PRIVATE LUABIND_DYNAMIC_LINK)
+  target_compile_features(oxrmp_native_guest_story_adopt PRIVATE cxx_std_20)
+  target_link_libraries(oxrmp_native_guest_story_adopt PRIVATE xrLuabind xrLuaJIT)
+  add_custom_target(oxrmp_check_guest_story_adopt COMMAND $<TARGET_FILE:oxrmp_native_guest_story_adopt>
+    DEPENDS oxrmp_native_guest_story_adopt VERBATIM)
 endif()

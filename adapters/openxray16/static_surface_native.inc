@@ -199,7 +199,15 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
                    !scene_.apply_observer_camera(peer,offer))return;
                 grant_=actual->grant_serial;
             }else if(!scene_.apply_camera(peer,offer))return;
-            scene_.update(peer,offer);journal_.update(peer,offer);
+#if defined(OXRMP_PREPARED_GUEST_WORLD)
+            // World proof needs a quiescent scene: don't create registered
+            // spectator models in this explicit one-shot mode. The verified
+            // host camera and canonical read-only journal remain unchanged.
+            if(!native_world_requested())scene_.update(peer,offer);
+#else
+            scene_.update(peer,offer);
+#endif
+            journal_.update(peer,offer);
             receipt=Receipt::accepted;
         }))return Receipt::rejected;
         return receipt;

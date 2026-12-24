@@ -33,6 +33,7 @@ XRPHYSICS_API bool oxrmp_destroy_prepared_world(u64 serial, const CObjectSpace* 
     data=replace(data,"    void Create(bool mt, CObjectSpace* os, CObjectList* lo);", """    void Create(bool mt, CObjectSpace* os, CObjectList* lo);
     void CreatePrepared(CObjectSpace* os, CObjectList* lo);
     bool PreparedOnly() const noexcept { return oxrmp_prepared_only; }
+    bool PreparedRetirable(const CObjectSpace* os, const CObjectList* lo) noexcept;
     bool PreparedEmpty(const CObjectSpace* os, const CObjectList* lo) noexcept;""", "native quiescent core and identity proof")
     data=replace(data,"    void set_default_contact_shotmark(ContactCallbackFun* f) { m_default_contact_shotmark = f; }", "    void set_default_contact_shotmark(ContactCallbackFun* f) { R_ASSERT(!PreparedOnly()); m_default_contact_shotmark = f; }", "no prepared contact callbacks")
     data=replace(data,"    void set_default_character_contact_shotmark(ContactCallbackFun* f) { m_default_character_contact_shotmark = f; }", "    void set_default_character_contact_shotmark(ContactCallbackFun* f) { R_ASSERT(!PreparedOnly()); m_default_character_contact_shotmark = f; }", "no prepared character contact callbacks")
@@ -51,6 +52,11 @@ void CPHWorld::CreatePrepared(CObjectSpace* os, CObjectList* lo)
 void CPHWorld::CreateCore(bool mt, CObjectSpace* os, CObjectList* lo, bool prepared)
 {""", "shared pinned core; separate prepared frame role")
     data=replace(data,"    LoadParams();\n    dWorldID phWorld = 0;", "    oxrmp_prepared_only = prepared;\n    oxrmp_initializing = prepared;\n    LoadParams();\n    dWorldID phWorld = 0;", "prepared role before any native solver work")
+    # The pinned custom ODE globals are static members; do not invoke its
+    # null-world default setter expression for this explicit prepared role.
+    data=replace(data,"    dWorldSetGravity(phWorld, 0, -Gravity(), 0);", "    if (prepared) { dxWorld::gravity[0]=0; dxWorld::gravity[1]=-Gravity(); dxWorld::gravity[2]=0; } else dWorldSetGravity(phWorld, 0, -Gravity(), 0);", "prepared gravity using actual static ODE state")
+    data=replace(data,"    dWorldSetERP(phWorld, ERP(world_spring, world_damping));", "    if (prepared) dxWorld::global_erp=ERP(world_spring, world_damping); else dWorldSetERP(phWorld, ERP(world_spring, world_damping));", "prepared ERP actual ODE state")
+    data=replace(data,"    dWorldSetCFM(phWorld, CFM(world_spring, world_damping));", "    if (prepared) dxWorld::global_cfm=CFM(world_spring, world_damping); else dWorldSetCFM(phWorld, CFM(world_spring, world_damping));", "prepared CFM actual ODE state")
     data=replace(data,"    Device.AddSeqFrame(this, mt);", "    if (!prepared) { Device.AddSeqFrame(this, mt); oxrmp_frame_registered = true; }", "prepared does not register Device callback")
     data=replace(data,"    SetStep(ph_console::ph_step_time);\n}", "    SetStep(ph_console::ph_step_time);\n    oxrmp_initializing = false;\n}", "core initialization complete, no stepping permission")
     data=replace(data,"    Device.RemoveSeqFrame(this);", "    if (oxrmp_frame_registered) { Device.RemoveSeqFrame(this); oxrmp_frame_registered = false; }", "remove only an actually installed Frame callback")
@@ -62,7 +68,7 @@ void CPHWorld::CreateCore(bool mt, CObjectSpace* os, CObjectList* lo, bool prepa
         data=replace(data,"void CPHWorld::"+name+" {", "void CPHWorld::"+name+" { R_ASSERT(!PreparedOnly());", "no prepared private body rows: "+name)
     for sig in ("void CPHWorld::SetStep(float s)","void CPHWorld::SetGravity(float g)"):
         data=replace(data,sig+"\n{",sig+"\n{\n    if (PreparedOnly() && !oxrmp_initializing) return;", "prepared settings frozen after exact core creation: "+sig)
-    data=replace(data,"void CPHWorld::StepNumIterations(int num_it) {", "void CPHWorld::StepNumIterations(int num_it) { if (PreparedOnly() && !oxrmp_initializing) return;", "prepared solver iterations unchanged")
+    data=replace(data,"void CPHWorld::StepNumIterations(int num_it) {", "void CPHWorld::StepNumIterations(int num_it) { if (PreparedOnly()) { if (oxrmp_initializing) dxWorld::qs.num_iterations=num_it; return; }", "prepared solver iterations unchanged")
     data=replace(data,"void CPHWorld::OnFrame()\n{", "void CPHWorld::OnFrame()\n{\n    if (PreparedOnly()) return;", "no prepared frame execution even if unexpectedly invoked")
     data=replace(data,"void CPHWorld::OnRender() {", "void CPHWorld::OnRender() { if (PreparedOnly()) return;", "no prepared debug solver rendering")
     out[path]=data+b'\n#include "prepared_guest_world_native.inc"\n'

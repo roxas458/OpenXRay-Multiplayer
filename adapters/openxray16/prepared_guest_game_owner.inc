@@ -8,6 +8,9 @@ class PreparedGameBinding final {
     const bool physics_=native_physics_requested();
 #if defined(OXRMP_PREPARED_GUEST_WORLD)
     const bool world_=native_world_requested();
+#if defined(OXRMP_PREPARED_GUEST_BODY)
+    const bool body_=native_body_requested();
+#endif
 #endif
     guest_game::binding::Fence fence_;
     std::unique_ptr<guest_game::Prepared> resource_;
@@ -32,6 +35,9 @@ public:
             if(!native_game_requested()||physics_!=native_physics_requested()||fence_.retired()||!level_matches(level,p))return reject();
 #if defined(OXRMP_PREPARED_GUEST_WORLD)
             if(world_!=native_world_requested())return reject();
+#if defined(OXRMP_PREPARED_GUEST_BODY)
+            if(body_!=native_body_requested())return reject();
+#endif
 #endif
             const auto birth=actor.witness();if(!birth)return reject();
             if(wait_==Clock::time_point{})wait_=now+std::chrono::seconds(5);
@@ -71,9 +77,26 @@ public:
                         guest_world::Lease lease(level,again->actor,*birth,*game_birth);
                         const bool complete=guest_world::prove(lease,actor,*resource_,[&]{
                             const auto latest=receipt(level,p,current);
-                            return native_world_requested()&&latest&&p.world.current(latest->actor.world,&level)&&
-                                birth->alive()&&game_birth->alive()&&fence_.refresh(latest->actor,latest->game,*birth,*game_birth);
+                            if(!native_world_requested()||!latest||!p.world.current(latest->actor.world,&level)||
+                                !birth->alive()||!game_birth->alive()||!fence_.refresh(latest->actor,latest->game,*birth,*game_birth))return false;
+#if defined(OXRMP_PREPARED_GUEST_BODY)
+                            if(body_){
+                                if(!native_body_requested())return false;
+                                return lease.prove_body(actor,*seed,latest->actor,[&]{
+                                    const auto still=receipt(level,p,current);
+                                    return native_body_requested()&&still&&p.world.current(still->actor.world,&level)&&
+                                        birth->alive()&&game_birth->alive()&&fence_.refresh(still->actor,still->game,*birth,*game_birth)&&
+                                        actor.body_snapshot(still->actor.host).has_value();
+                                });
+                            }
+#endif
+                            return true;
                         });
+#if defined(OXRMP_PREPARED_GUEST_BODY)
+                        if(body_)Msg(complete?"OXRMP: exact host foot/orientation native actor body proof, body removed before actor/Game/world, no player":
+                            "OXRMP: exact local native actor body proof refused or changed, no player");
+                        else
+#endif
                         Msg(complete?"OXRMP: exact loaded map native quiescent solver proof complete, actor/Game resources retired before world, no player":
                             "OXRMP: quiescent native solver proof refused or changed, no player");
                         return reject(); // close this explicit one-shot test to title
