@@ -1,5 +1,6 @@
 #pragma once
 #include "oxrmp/observer_action.hpp"
+#include "oxrmp/native_guest_clock.hpp"
 #include <functional>
 #include <thread>
 
@@ -45,9 +46,10 @@ class Evidence final{
     Observation identity_;
     std::thread::id thread_;
     std::function<std::optional<Observation>()> read_;
+    std::function<std::optional<GameClock>()> clock_;
     Evidence(Source source,const observer_control::Lease& lease,const personal::Binding& member,Observation initial,
-             std::function<std::optional<Observation>()> read)
-        :source_(source),lease_(lease),member_(member),identity_(std::move(initial)),thread_(std::this_thread::get_id()),read_(std::move(read)){}
+             std::function<std::optional<Observation>()> read,std::function<std::optional<GameClock>()> clock={})
+        :source_(source),lease_(lease),member_(member),identity_(std::move(initial)),thread_(std::this_thread::get_id()),read_(std::move(read)),clock_(std::move(clock)){}
     std::optional<Observation> inspect()const noexcept{
         try{
             if(thread_!=std::this_thread::get_id()||!source_.alive()||!lease_.alive()||!read_||!observer_action::matches(member_,lease_.offer()))return {};
@@ -55,6 +57,16 @@ class Evidence final{
             if(!r||!source_.alive()||!lease_.alive()||!valid(*r)||!same_identity(identity_,*r)||
                !(r->offer==lease_.offer().token)||r->member!=member_.player()||r->world!=lease_.world())return {};
             return r;
+        }catch(...){return {};}
+    }
+    std::optional<GameClock> inspect_clock()const noexcept{
+        try{
+            if(!clock_||!inspect())return {};
+            const auto clock=clock_();
+            // Clock source may hit a native teardown boundary. The actor and
+            // independent owner identity must still resolve after that read.
+            if(!clock||!valid(*clock)||!inspect())return {};
+            return clock;
         }catch(...){return {};}
     }
 };

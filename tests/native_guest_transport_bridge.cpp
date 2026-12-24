@@ -83,6 +83,7 @@ int main(){
     EnvironmentState sky;sky.level=level;sky.revision=1;sky.cycle="mist";sky.frame_key={77,78};
     CHECK(native::observe_environment(sky)&&native::observe_journal({}));
     const auto epoch=native::connection_epoch();native::stage_dropin_base(profile,*campaign,{epoch,level,678,1024,1});
+    const auto witness=native::canonical_journal_scope();CHECK(witness&&native::observe_canonical_journal(*witness,{}));
     CHECK(guest.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true));
     CHECK(wait([&]{return guest.dropin_snapshot_complete();}));const auto offer=guest.dropin_offer();CHECK(offer&&guest.request_observer_control(*offer));
     CHECK(wait([&]{return bool(guest.observer_control_view(*offer));}));const auto lease=book.lease(offer->token);CHECK(lease);
@@ -118,6 +119,7 @@ int main(){
     CHECK(native::observe_environment(sky)&&native::observe_journal({}));
     const auto retry_epoch=native::connection_epoch();CHECK(retry_epoch!=epoch);
     native::stage_dropin_base(profile,*campaign,{retry_epoch,level,679,1024,2});
+    const auto retry_witness=native::canonical_journal_scope();CHECK(retry_witness&&native::observe_canonical_journal(*retry_witness,{}));
     CHECK(guest.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true));
     CHECK(wait([&]{return guest.dropin_snapshot_complete();}));const auto retry_offer=guest.dropin_offer();
     CHECK(retry_offer&&guest.request_observer_control(*retry_offer)&&wait([&]{return bool(guest.observer_control_view(*retry_offer));}));

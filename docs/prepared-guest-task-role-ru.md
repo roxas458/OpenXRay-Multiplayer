@@ -76,10 +76,17 @@ execution boundary обязательна. Подготовленный гост
   default`/`--mode fixture` проверяют фактический подготовленный engine source.
 - Дополнительный native `oxrmp_check_prepared_guest_task_manager`: actual stock
   manager fixture без Level/Game/HUD/ALife, distinct пустые const rows,
-  null/0 queries/mutations и сохранение sentinel global story selection.
-  Этот тест **пока не компилировался/не исполнялся** в новой конфигурации:
-  дополнительный matched-kit native test выполняется отдельно, после
-  интеграции, не под стандартным xrGame overlay.
+  null/0 queries/mutations, explicit invalid/reused pre-Level scope refusal и
+  сохранение sentinel global story selection до/после ctor/dtor.
+  **Нативный isolated fixture проверен**: точные patched `GametaskManager.cpp`
+  и `tests/native_prepared_guest_task_manager.cpp` скомпилированы по одному TU
+  с `-g0`, затем слинкованы с существующими pinned Linux stock engine
+  libraries. В исполняемом файле подтверждены собственные patched ctor,
+  GetGameTasks и stock global active ID symbols; программа вернула
+  `NATIVE_PREPARED_GUEST_TASK_MANAGER_OK`. Это не полная сборка matched-kit:
+  никакой `Level`/Game/HUD не установлены, native wrapper role-before-Level
+  проверен source audit, а Local Scope refusal — внутри native fixture.
+  Полный optional build/Windows прохождение остаются отдельным этапом.
 
 Настоящий guest Game/Level attach, local actor, native player/inventory и
 управляемый HUD требуют отдельных нативных проверок. Этот commit не меняет

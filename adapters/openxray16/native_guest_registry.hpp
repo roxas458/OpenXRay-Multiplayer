@@ -80,6 +80,7 @@ public:
     using Current=std::function<bool()>; // exact native Level, story graph and owner-thread world proof
     using Excluded=std::function<bool(u16,const CSE_Abstract*)>; // exact local stock row must be absent from host ALife
     using Pose=std::function<std::optional<Seed>(const Lease&)>; // actual local native Body, not guest packet pose
+    using GameRead=std::function<std::optional<native_guest_actor::GameClock>(const Lease&)>; // actual native host Level/Game/ALife, no guest clock
 private:
     struct ClientDelete {void operator()(xrClientData* client)const noexcept{xr_delete(client);}};
     using ClientOwner=std::unique_ptr<xrClientData,ClientDelete>;
@@ -104,7 +105,7 @@ private:
     Gate* gate_{};lifetime::Owner lifecycle_life_;bool lifecycle_used_=false,frame_active_=false;
     bool gate_ready()const noexcept{return gate_&&gate_->accepting(lifecycle_life_.mark());}
     Endpoint& endpoint_;xrServer& server_;CSE_ALifeCreatureActor& story_;xrClientData& host_;
-    const Scope scope_;const Current current_;const Excluded excluded_;const Pose pose_;
+    const Scope scope_;const Current current_;const Excluded excluded_;const Pose pose_;const GameRead game_;
     const std::thread::id thread_=std::this_thread::get_id();
     const CInifile* settings_=pSettings;
     // A native X-Ray process has one active server/scene owner. A new endpoint
@@ -331,9 +332,9 @@ private:
 
 public:
     Registry(Endpoint& endpoint,xrServer& server,CSE_ALifeCreatureActor& story,xrClientData& host,
-             Scope scope,Current current,Excluded excluded,Pose pose)
+             Scope scope,Current current,Excluded excluded,Pose pose,GameRead game={})
         :endpoint_(endpoint),server_(server),story_(story),host_(host),scope_(scope),current_(std::move(current)),
-         excluded_(std::move(excluded)),pose_(std::move(pose)){
+         excluded_(std::move(excluded)),pose_(std::move(pose)),game_(std::move(game)){
         bool expected=false;owns_domain_=exclusive_.compare_exchange_strong(expected,true);
     }
     Registry(const Registry&)=delete;Registry& operator=(const Registry&)=delete;
@@ -356,6 +357,13 @@ public:
         if(!gate.install(gate_scope,lifecycle_life_.mark(),this,on_boundary))return false;
         gate_=&gate;lifecycle_used_=true;return true;
     }
+    // Owner teardown wrapper may only destroy a Registry after native rows
+    // (including candidate-only staging) are gone. No stock dereference in
+    // these queries, and a foreign thread cannot certify emptiness.
+    bool has_prepared_native_state()const noexcept{
+        return thread_!=std::this_thread::get_id()||bool(staging_)||std::any_of(rows_.begin(),rows_.end(),[](const auto& r){return bool(r);});
+    }
+    bool lifecycle_accepting()const noexcept{return thread_==std::this_thread::get_id()&&gate_ready();}
     bool detach_lifecycle(){
         if(thread_!=std::this_thread::get_id()||!owns_domain_)return false;
         if(!close_managed(false))return false;
@@ -418,8 +426,15 @@ public:
             if(!v||!row)return {};
             // Guarded read is invoked only by synchronous owner-thread publish,
             // never by a delayed ENet tick. Weak marks retire before teardown.
+            std::function<std::optional<native_guest_actor::GameClock>()> clock;
+            if(row->owned_client&&game_&&gate_ready())clock=[this,h,l,b]()->std::optional<native_guest_actor::GameClock>{
+                if(!gate_ready()||!verify(h,l,b))return {};
+                const auto sample=game_(l);
+                if(!sample||!native_guest_actor::valid(*sample)||!gate_ready()||!verify(h,l,b))return {};
+                return sample;
+            };
             return native_guest_actor::Evidence(native_guest_actor::Source(life_.mark(),row->mark.mark(),row->client_lifetime),
-                l,b,*v,[this,h,l,b](){return resolve(h,l,b);});
+                l,b,*v,[this,h,l,b](){return resolve(h,l,b);},std::move(clock));
         }catch(...){return {};}
     }
     bool retire(const Handle& h){

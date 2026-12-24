@@ -300,3 +300,71 @@ engine hook fixture and endpoint-owner reset boundary must be verified
 before any live runtime installation. In particular retiring a pending
 observer after its privately owned `Endpoint` has already been destroyed
 is not valid.
+
+## Optional actual-host Game context (OV2 on existing NPSB)
+
+The native actor descriptor remains the unchanged OV1 own-row message. A
+new viewer can explicitly subscribe to a separate bounded OV2 clock context
+only after it has a current locally verified own OV1 descriptor. OV2 shares
+the existing `OV` prefix and NPSB connection capability. Old hosts already
+ignore incoming OV messages, and old NPSB viewers never issue this
+subscription, so no additional frame is sent to them. The subscription only
+compares the exact already-published actor/client/birth/member and
+Offer/grant/world plus known sent actor sequence. It is not a guest native
+installation acknowledgement, actor selection, gameplay readiness, or
+native packet ingress. Legacy NPS9 remains ineligible.
+
+`GameClock` carries the actual full 64-bit campaign start, game time and
+host environment time in milliseconds; the exact finite positive IEEE float
+factors; stock single-player type, active phase, round, difficulty; actual
+paused state; and a bounded relative phase elapsed duration. The latter is
+calculated from the actual host's u32 `Level().timeServer()` sample and
+server Game `StartTime()`, with modular subtraction limited to INT32_MAX.
+No host boot tick or modulo-day sky time can be used as the client's local
+phase timestamp. The consumer must project elapsed duration using its own
+verified local clock, and a paused observation cannot activate control.
+
+The production source helper `native_guest_game_host::capture` requires the
+current exact collision-verified `native_guest_seed::Nomination`, native
+host Level/Server and initialized ALife story graph, both actual stock
+client/server Single game types/active phase/round, actual independent host
+ownership and current matching session/world. The full campaign time/start
+and factor come from the initialized stock `CALifeTimeManager`; these are
+checked against the actual host Level getters in that same engine frame.
+Environment time/factor use the host client Game getter (not the server's
+inherited factor fallback); initialized stock Single defines both through
+that same ALife time manager. Difficulty and pause are read from actual
+stock globals. The helper rechecks scope/native pointers/frame/phase and
+returns no sample if any proof is missing; it has no fallback constants,
+guessed calendar or synthetic Game. The future explicitly owned host frame
+supplies this helper as the optional `Registry::GameRead` callback, after
+its exact current own native Body nomination. Until the full native runtime
+owner is authorized/installed this source cannot publish retail gameplay.
+
+`Registry::Evidence` may read the clock only for a managed native row with
+an exact live lifecycle Gate and paired member and after the host has an
+own OV2 subscription. It revalidates the native actor and independent
+client identity before and after the clock callback; the final actual actor
+row is re-read even if the clock callback fails. Neither ENet poll nor the
+viewer has a mutable native callback. Game capture/refresh is bounded to
+four samples/second and remains valid only while actual source freshness
+is within 400 ms and the guest context/underlying OV1/control receipt are
+current. A missing or regressing sample after publication, lost own native
+source, expiry, unpairing, fence or host disable withdraws that Game context
+for the exact grant; it cannot revive on delayed packet replay. Equal times
+and observed factor/difficulty/pause changes are accepted, but a different
+campaign start, backwards full game/environment time or phase elapsed time
+is refused. An otherwise current OV1 actor remains available if only the
+clock context fails. All fields are fixed typed bounded values, no raw
+stock spawn, game-state packet, directory or gameplay admission.
+
+The portable codec and real loopback ENet tests exercise NPSB with and
+without a subscription, full times beyond 32-bit/day limits, exact float
+factors, regress/missing/invalid sample, actor proof invalidation during a
+clock callback even with weak marks still alive, fence and fresh actor birth.
+Their test-only clock source is explicitly synthetic. The native registry
+fixture additionally uses an actual pinned stock `CALifeTimeManager` and
+managed stock CSE/PlayersMonitor owner to transmit full stock clock values;
+with no live Level/A-Life world present the production capture helper must
+refuse (fixture-only phase metadata is explicit). This validates the stock
+clock boundary and does not claim a retail Windows campaign has run.

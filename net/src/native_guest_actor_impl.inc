@@ -8,10 +8,12 @@ bool native_guest_source_current(const BoundObserverInput& c,Clock::time_point n
     const auto& s=c.native_guest;
     return s.source&&s.source->alive()&&now>=s.verified_at&&now-s.verified_at<native_guest_source_ttl;
 }
+#include "native_guest_game_impl.inc"
 void flush_native_guest_actor(ENetPeer* peer,Probe& p,Clock::time_point now){
     if(!p.native_guest_capable||!p.control||!p.control->native_guest.source)return;
     auto& c=*p.control;auto& s=c.native_guest;
     if(!native_guest_actor_host_enabled||!observer_paired(peer,p,now)||!native_guest_source_current(c,now))s.retired=true;
+    flush_native_guest_game(peer,p,now);
     if(!s.retired||s.withdrawn)return;
     // A row that was never queued needs no tombstone. If a link is congested,
     // the guest view expires on its own; don't buffer a new descriptor.
@@ -23,7 +25,8 @@ void flush_native_guest_actor(ENetPeer* peer,Probe& p,Clock::time_point now){
     }
 }
 bool service_native_guest_actor(const ENetEvent& event,const std::uint8_t* d,std::size_t n,Clock::time_point now){
-    // There is deliberately no incoming verb or acknowledgement at the host.
+    if(native_guest_actor::game_wire::prefix(d,n))return service_native_guest_game(event,d,n,now);
+    // OV1 has deliberately no incoming verb or acknowledgement at host.
     if(server||!native_guest_actor_requested||event.peer!=remote||event.channelID!=0||!observer_loopback(remote))return true;
     const auto f=native_guest_actor::wire::decode(d,n);if(!f)return false;
     if(!observer_guest_current(f->token,now)||!observer_permit||f->grant!=observer_permit->key.serial||

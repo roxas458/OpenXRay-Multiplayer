@@ -8,6 +8,7 @@
 #include "oxrmp/corpse_pose.hpp"
 #include "oxrmp/observer_action.hpp"
 #include "oxrmp/native_guest_actor.hpp"
+#include "oxrmp/native_guest_game.hpp"
 #include <functional>
 #include "oxrmp/entity_probe.hpp"
 #include "oxrmp/npc_scene.hpp"
@@ -90,6 +91,10 @@ public:
     std::optional<personal::Binding> native_guest_actor_binding(const observer_control::Lease&) const;
     bool publish_guest_actor(const native_guest_actor::Evidence&);
     std::optional<native_guest_actor::View> native_guest_actor_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t expected_grant) const;
+    // Optional OV2 read-only clock context on an exact own NPSB descriptor.
+    // Subscription neither acknowledges a native install nor grants Ready.
+    bool request_native_guest_game(const bootstrap::Offer&,const personal::Binding&,std::uint64_t expected_grant);
+    std::optional<native_guest_actor::GameView> native_guest_game_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t expected_grant) const;
     JournalPtr dropin_journal_view(const bootstrap::Offer& verified) const; // pending, exact live verified edition only
     // Explicit, loopback-only input lab for a separately enrolled host-owned companion.
     // No production path applies one of these intents or turns a use pulse into a quest action.

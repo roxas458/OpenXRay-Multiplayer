@@ -17,6 +17,12 @@ struct NativeGuestStage {
     std::uint32_t sequence{};
     Clock::time_point verified_at{},sent_at{};
     bool retired=false,withdrawn=false;
+    struct GameStage {
+        bool requested=false,retired=false,withdrawn=false;
+        std::optional<native_guest_actor::GameClock> last;
+        std::uint32_t sequence{};
+        Clock::time_point attempt_at{},verified_at{},sent_at{};
+    } game;
 };
 struct BoundObserverInput {
     observer_control::Lease lease;

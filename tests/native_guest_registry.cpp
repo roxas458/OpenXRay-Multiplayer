@@ -7,6 +7,7 @@
 #include "pending_resident_book.hpp"
 #include "object_factory.h"
 #include "xrCore/_quaternion.h"
+#include "native_guest_game_host.hpp"
 #include <chrono>
 #include <cstdio>
 #include <thread>
@@ -137,6 +138,19 @@ bool run(){
     bool allow=true,reject_post=false;unsigned actual_rollback_checks=0,native_reads=0;
     std::function<void()> current_hook;std::function<void(u16,const CSE_Abstract*)> excluded_hook;
     auto seed=[&](const Lease& l){std::optional<Registry::Seed> p;bodies.observe(l,[&](auto& b){if(auto a=b.walk_pose())p=Registry::Seed{*a,b.walk_pitch()};return bool(p);});return p;};
+    // Real stock ALife time manager in cold fixture config. There is NO live
+    // Level/Game/ALife world, so actual production capture must refuse; the
+    // fixture-only GameRead combines the real stock clock with explicitly
+    // synthetic test phase metadata to exercise ENet without retail assets.
+    CALifeTimeManager stock_clock("oxr_clock_fixture");unsigned cold_clock_refusals=0;
+    auto fixture_clock=[&](const Lease& l)->std::optional<native_guest_actor::GameClock>{
+        const auto p=seed(l);if(!p)return {};
+        const native_guest_seed::Nomination nomination{l,scope,{p->body,p->pitch}};
+        if(native_guest_game_host::capture(nomination))return {}; // never substitute a fake actual host context
+        ++cold_clock_refusals;
+        const auto game=stock_clock.game_time();const auto factor=stock_clock.time_factor();
+        return native_guest_actor::GameClock{stock_clock.start_game_time(),game,game,factor,factor,100,-1,1,1,2,false};
+    };
     auto make_registry=[&]{return std::make_unique<Registry>(host,stock.server(),stock.story(),stock.host(),scope,
         [&]{++native_reads;if(current_hook)current_hook();return allow&&stock.stable();},
         [&](u16 id,const CSE_Abstract* actual){ // This callback makes rollback exercise an actually inserted stock object.
@@ -144,7 +158,7 @@ bool run(){
             if(reject_post&&stock.server().ID_to_entity(id)){++actual_rollback_checks;return false;}
             return true; // fixture has no ALife registry; production must prove actual absence
         },
-        seed);};
+        seed,fixture_clock);};
     using native_guest_lifecycle::Gate;using native_guest_lifecycle::Target;using native_guest_lifecycle::Boundary;
     Gate lifecycle;const native_guest_lifecycle::Scope gate_scope{&stock.server(),static_cast<IPureServer*>(&stock.server()),&scene,static_cast<IClient*>(&stock.host()),static_cast<CSE_Abstract*>(&stock.story()),stock.story().ID};
     auto registry=make_registry();
@@ -319,6 +333,16 @@ bool run(){
     auto* native_body=dynamic_cast<CSE_ALifeCreatureActor*>(stock.server().ID_to_entity(managed_view->id));
     CHECK(native_body&&prepared->owner==native_body&&native_body->owner==prepared&&!native_body->m_bALifeControl&&!native_body->net_Ready);
     CHECK(lifecycle.staged_client(&stock.server(),static_cast<IClient*>(prepared))&&lifecycle.exclude_connect(&stock.server(),managed_view->id,static_cast<CSE_Abstract*>(native_body)));
+    CHECK(cold_clock_refusals==0&&!guest.native_guest_game_view(mo,*member,managed_view->grant));
+    CHECK(guest.request_native_guest_game(mo,*member,managed_view->grant));
+    CHECK(wait([&]{return registry->frame(*managed)&&bool(guest.native_guest_game_view(mo,*member,managed_view->grant));}));
+    const auto context=guest.native_guest_game_view(mo,*member,managed_view->grant);
+    CHECK(context&&context->birth==managed_view->birth&&context->clock.campaign_start_ms==stock_clock.start_game_time()&&
+          context->clock.game_ms==stock_clock.game_time()&&context->clock.environment_ms==stock_clock.game_time()&&
+          context->clock.game_factor==stock_clock.time_factor()&&context->clock.game_ms>UINT32_MAX&&cold_clock_refusals>0);
+    stock_clock.change_game_time(1250); // real stock manager in the isolated native fixture
+    CHECK(wait([&]{if(!registry->frame(*managed))return false;const auto c=guest.native_guest_game_view(mo,*member,managed_view->grant);
+        return c&&c->clock.game_ms==stock_clock.game_time()&&c->sequence>context->sequence;}));
     // Owner-frame refresh must read the actual host CDB Body, not preserve its
     // initial staged pose or accept a guest-reported position.
     CHECK(bodies.observe(*managed,[&](auto& b){return b.drive(mesh,bounds,{100,0,1800,700},.05f);}));
@@ -366,7 +390,7 @@ bool run(){
 int main(){
     Memory._initialize();static char args[]="";Core.Params=args;GEnv.isDedicatedServer=true;
     bool ok=false;{
-        static char config[]="[actor]\nclass=OX_GREG\nef_creature_type=1\nmax_item_mass=35\ncustom_data=not-mounted-in-this-fixture\n";
+        static char config[]="[actor]\nclass=OX_GREG\nef_creature_type=1\nmax_item_mass=35\ncustom_data=not-mounted-in-this-fixture\n[oxr_clock_fixture]\nstart_time=09:00:00\nstart_date=01.05.2012\ntime_factor=9.125\nnormal_time_factor=9.125\n";
         IReader reader(config,sizeof(config)-1);CInifile settings(&reader);pSettings=&settings;
         auto* cat=xr_new<Catalog>();g_object_factory=cat;cat->enable();
 #ifndef MASTER_GOLD

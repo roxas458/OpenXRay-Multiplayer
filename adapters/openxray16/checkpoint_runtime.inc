@@ -87,7 +87,7 @@ std::optional<native_arrival_writer::Live> arrival_live(){
     auto& host=*Level().Server;auto& sim=ai().alife();
     auto* story=sim.graph().actor();const auto* graph=ai().get_game_graph();const auto* local=host.GetServerClient();
     if(!story||typeid(*story)!=typeid(CSE_ALifeCreatureActor)||story->m_tClassID!=CLSID_OBJECT_ACTOR||!graph||!local||!local->flags.bLocal||!local->flags.bConnected||
-       host.ID_to_client(local->ID)!=local||story->owner!=local||local->owner!=story||story->ID!=0||story->ID_Parent!=UINT16_MAX||story->ID_Phantom!=UINT16_MAX||
+       host.ID_to_client(local->ID)!=local||!story->owner||story->owner!=local||story->owner->owner!=story||story->ID!=0||story->ID_Parent!=UINT16_MAX||story->ID_Phantom!=UINT16_MAX||
        story->m_holderID!=UINT16_MAX||!story->m_bALifeControl||!story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||story->s_flags.is(M_SPAWN_OBJECT_PHANTOM)||!story->can_save()||!story->g_Alive()||
        Level().Objects.net_Find(story->ID)!=g_actor||host.ID_to_entity(story->ID)!=story||sim.objects().object(story->ID,true)!=story||
        !graph->valid_vertex_id(story->m_tGraphID)||!graph->valid_vertex_id(s.exit->graph)||story->m_tNodeID==u32(-1)||!story->s_name.c_str()||!story->s_name.size())return {};

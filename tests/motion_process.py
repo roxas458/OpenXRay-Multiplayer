@@ -16,6 +16,11 @@ def main():
     binary=str(pathlib.Path(sys.argv[1]).resolve());reserve=udp();port=reserve.getsockname()[1];reserve.close()
     fronts=[udp() for _ in range(count-1)];backs=[udp() for _ in range(count-1)]
     latest=[None]*(count-1);pending=[];serial=0;dropped=0;delayed=0;withheld=0;children=[];counter={};reordered=0;last_delivery={}
+    # Diagnostic markers only, not parsed ENet commands. A discarded UDP
+    # datagram may coalesce lossy motion with a reliable agent_batch. Count
+    # candidate co-drops without changing the existing impairment schedule.
+    batch_marker=b"OX\x12\x0f"+bytes((1,0,0,0,0,0,0,0))
+    withheld_batch_marker=0;random_drop_batch_marker=0
     with tempfile.TemporaryDirectory(prefix="oxrmp-motion-") as work:
         try:
             for role in range(count):
@@ -52,8 +57,11 @@ def main():
                         if at>=0 and len(data)>at+36 and 1<=data[at+36]<=12:
                             withheld+=1;continue
                     if mode=="motion" and down and i==0 and b"OX\x12\x17" in data and (pathlib.Path(work)/"withhold-final-motion").exists():
-                        withheld+=1;continue
-                    if n>15 and n%(23 if nominal else 11)==0:dropped+=1;continue
+                        withheld+=1;withheld_batch_marker+=batch_marker in data;continue
+                    if n>15 and n%(23 if nominal else 11)==0:
+                        dropped+=1
+                        if mode=="motion" and down and i==0:random_drop_batch_marker+=batch_marker in data
+                        continue
                     delay=(.080 if n%7==2 else .025 if n%7==3 else .003)
                     if nominal:
                         # Both host->guest AND guest->host have 75, 90 or 100 ms of
@@ -74,6 +82,7 @@ def main():
                     try:p.wait(timeout=max(0.,stop-time.monotonic()))
                     except subprocess.TimeoutExpired:pass
                 print(f"failure snapshot: max proxy scheduling gap={max_gap*1000:.0f}ms; datagrams per (guest,down)={counter}")
+                if mode=="motion":print(f"first guest candidate reliable agent_batch co-drops: {withheld_batch_marker} withheld-motion datagrams, {random_drop_batch_marker} periodic-loss datagrams (wire marker only)")
             ok=not failed
             for i,p in enumerate(children):
                 if p.poll() is None:p.kill()

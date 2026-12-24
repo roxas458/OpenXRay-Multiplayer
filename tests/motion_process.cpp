@@ -1,5 +1,6 @@
 #include "oxrmp/endpoint.hpp"
 #include "oxrmp/replica.hpp"
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -7,10 +8,45 @@
 #include <set>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 using namespace oxrmp;
 namespace fs=std::filesystem;
 using Clock=std::chrono::steady_clock;
 #define REQUIRE(x) do{if(!(x))throw std::runtime_error(std::string("line ")+std::to_string(__LINE__)+": " #x);}while(false)
+// Failure evidence only. Keep the existing completion predicate and motion
+// lifetime unchanged. Cached authoritative rows can outlive visible tracks;
+// record their progress independently before the tracks expire.
+struct FinalRows {
+    unsigned rows=0,revision51=0,position_mismatch=0,yaw_mismatch=0,exact=0;
+};
+static FinalRows inspect_final(const std::vector<AgentState>& rows){
+    FinalRows out;out.rows=static_cast<unsigned>(rows.size());
+    for(const auto& row:rows){
+        const bool revision=row.revision==51;
+        const bool position=row.id>=10&&row.id<34&&row.position==std::array<std::int32_t,3>{51*13+int(row.id-10)*5,0,0};
+        const bool yaw=row.yaw==51*99;
+        out.revision51+=revision;out.position_mismatch+=!position;out.yaw_mismatch+=!yaw;
+        out.exact+=revision&&position&&yaw;
+    }
+    return out;
+}
+struct FinalProgress {
+    FinalRows last{},best{};unsigned max_rows=0,max_revision51=0;long long best_ms=-1,first_24_ms=-1,last_24_ms=-1,first_exact_ms=-1;
+    void record(const std::vector<AgentState>& rows,long long ms){
+        last=inspect_final(rows);
+        max_rows=std::max(max_rows,last.rows);max_revision51=std::max(max_revision51,last.revision51);
+        if(best_ms<0||std::tie(last.exact,last.revision51,last.rows)>std::tie(best.exact,best.revision51,best.rows)){best=last;best_ms=ms;}
+        if(last.rows==24){if(first_24_ms<0)first_24_ms=ms;last_24_ms=ms;}
+        if(last.rows==24&&last.exact==24&&first_exact_ms<0)first_exact_ms=ms;
+    }
+    void print(const char* label)const{
+        auto counts=[](const FinalRows& r){std::cerr<<r.rows<<'/'<<r.revision51<<'/'<<r.position_mismatch<<'/'<<r.yaw_mismatch<<'/'<<r.exact;};
+        std::cerr<<' '<<label<<"_max_rows/rev51="<<max_rows<<'/'<<max_revision51
+            <<" best(rows/rev51/pos_mismatch/yaw_mismatch/exact)=";counts(best);
+        std::cerr<<" at="<<best_ms<<"ms last=";counts(last);
+        std::cerr<<" first24/last24/firstExact_ms="<<first_24_ms<<'/'<<last_24_ms<<'/'<<first_exact_ms;
+    }
+};
 int main(int argc,char** argv) try {
     if(argc!=5&&argc!=6)return 1;
     const unsigned nominal=argc==6?unsigned(std::stoul(argv[5])):0;const bool wan=nominal!=0;
@@ -27,6 +63,7 @@ int main(int argc,char** argv) try {
     bool spoke=false,requested=false,renamed=false;unsigned reports=0,authority=0,phases=0,sky_rev=0;
     auto last_sky=Clock::time_point{};std::vector<std::uint32_t> rtts,variations;
     unsigned welcomed=0,joined=0,left=0,ready_events=0,rejected=0;
+    auto final_seen_at=Clock::time_point{};FinalProgress cached_final,visible_final;
     while(Clock::now()<until && !has("dump-failure-state")){const auto now=Clock::now();const auto time=std::chrono::duration<double>(now.time_since_epoch()).count();
         for(const auto& m:ep.poll()){if(m.kind==Kind::welcome){++welcomed;REQUIRE(ep.ready());}
             if(m.kind==Kind::joined)++joined;
@@ -96,16 +133,23 @@ int main(int argc,char** argv) try {
             auto view=ep.agent_presentations();if(view.size()==24 && view[0].position[0]>25 && view[0].position[0]<610)++seen_live;
             // The first guest loses the final lossy NPC-motion datagrams. A
             // reliable repair must correct actual presentation, not just the journal.
-            if(has("end_motion") && view.size()==24) {
-                bool exact=true;
-                for(const auto& row:view)
-                    exact=exact && row.revision==51 && row.position[0]==51*13+int(row.id-10)*5 && row.yaw==51*99;
-                final_visual=final_visual||exact;
-            }
-            if(has("end_motion") && seen_live>=10&&actions==1 && ep.quest_snapshots().size()==1 && (role!=1||final_visual)) {
-                auto a=ep.agent_snapshots();bool ok=a.size()==24;
-                for(auto& row:a)ok=ok&&row.revision==51&&row.position[0]==51*13+int(row.id-10)*5&&row.name==((row.id-10)%2?"Fang":(row.id==10?"Guide Two":"Guide"));
-                if(ok&&extra&&!done){mark("done"+std::to_string(role));done=true;}
+            if(has("end_motion")){
+                if(final_seen_at==Clock::time_point{})final_seen_at=now;
+                const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(now-final_seen_at).count();
+                // Log only on failure, but retain which rows were exact at any
+                // point after the end marker instead of just after the timeout.
+                auto a=ep.agent_snapshots();cached_final.record(a,ms);visible_final.record(view,ms);
+                if(view.size()==24) {
+                    bool exact=true;
+                    for(const auto& row:view)
+                        exact=exact && row.revision==51 && row.position[0]==51*13+int(row.id-10)*5 && row.yaw==51*99;
+                    final_visual=final_visual||exact;
+                }
+                if(seen_live>=10&&actions==1 && ep.quest_snapshots().size()==1 && (role!=1||final_visual)) {
+                    bool ok=a.size()==24;
+                    for(auto& row:a)ok=ok&&row.revision==51&&row.position[0]==51*13+int(row.id-10)*5&&row.name==((row.id-10)%2?"Fang":(row.id==10?"Guide Two":"Guide"));
+                    if(ok&&extra&&!done){mark("done"+std::to_string(role));done=true;}
+                }
             }
         }
         if(everyone("done",1)&&extra){
@@ -118,5 +162,10 @@ int main(int argc,char** argv) try {
     }
     std::cerr<<"role="<<role<<" active="<<ep.active()<<" id="<<ep.id()<<" ready="<<ep.is_ready()
              <<" welcome/join/ready/left/reject="<<welcomed<<"/"<<joined<<"/"<<ready_events<<"/"<<left<<"/"<<rejected
-             <<" final_visual="<<final_visual<<" visible="<<reps.visible(std::chrono::duration<double>(Clock::now().time_since_epoch()).count()).size()<<" steps="<<steps<<" live="<<seen_live<<" actions="<<actions<<" reports="<<reports<<" event="<<authority<<" equipment="<<phases<<" roster="<<ep.identities().size()<<" rows="<<ep.agent_snapshots().size()<<"\n";return 2;
+             <<" final_visual="<<final_visual<<" visible="<<reps.visible(std::chrono::duration<double>(Clock::now().time_since_epoch()).count()).size()<<" steps="<<steps<<" live="<<seen_live<<" actions="<<actions<<" reports="<<reports<<" event="<<authority<<" equipment="<<phases<<" roster="<<ep.identities().size()<<" rows="<<ep.agent_snapshots().size()<<"\n";
+    if(!host&&final_seen_at!=Clock::time_point{}){
+        std::cerr<<"role="<<role<<" after_end_marker_ms="<<std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-final_seen_at).count();
+        cached_final.print("cached");visible_final.print("visible");std::cerr<<"\n";
+    }
+    return 2;
 } catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 3;}
