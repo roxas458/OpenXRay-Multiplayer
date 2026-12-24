@@ -1,5 +1,5 @@
 #pragma once
-#include "oxrmp/personal_profile.hpp"
+#include "oxrmp/personal_profile_store.hpp"
 #include "oxrmp/resident_links.hpp"
 #include <array>
 #include <atomic>
@@ -16,6 +16,16 @@ struct Scope {Profile target;personal::Guid campaign{};std::uint64_t session{};s
 // the current ready socket. No network decoder or implicit first-join here.
 struct Enrollment {resident::Link link;personal::Binding key;personal::Record record;};
 struct SnapshotMember {personal::Binding key;std::uint32_t expected_revision;personal::State state;};
+enum class Origin {new_members,returning_checkpoint};
+// These callbacks are supplied by the host game owner's verified checkpoint
+// and enrollment paths, not by a message from a guest. Store checks sidecar
+// identity/bytes, but cannot independently attest that the live native world
+// really loaded that save or that a socket belongs to a durable member.
+using CheckpointWitness=std::function<bool(const Scope&,personal::CheckpointKey)>;
+using PairingWitness=std::function<bool(const Scope&,const resident::Link&,const personal::Binding&)>;
+inline bool same_checkpoint(personal::CheckpointKey a,personal::CheckpointKey b){
+    return a.level==b.level&&a.receipt==b.receipt&&a.byte_count==b.byte_count;
+}
 inline bool same(const personal::Binding& a,const personal::Binding& b){
     return a.manifest()==b.manifest()&&a.campaign()==b.campaign()&&a.player()==b.player();
 }
@@ -78,12 +88,14 @@ private:
         explicit Row(const Enrollment& e):link(e.link),key(e.key),baseline(e.record),current(e.record.state){}
     };
     struct OnGround {Slot item;};
-    const Scope scope_;const Guard guard_,may_change_;const Pose pose_;const Reach reach_;
+    const Scope scope_;const Guard guard_,may_change_;const Pose pose_;const Reach reach_;const Origin origin_;
     const std::thread::id thread_=std::this_thread::get_id();
     static inline std::atomic<bool> exclusive_{false};
     std::shared_ptr<Tag> tag_;
     std::uint64_t serial_{};
     mutable bool revoked_=false;
+    std::optional<personal::CheckpointKey> restore_key_;
+    bool restored_=false;
     std::array<std::optional<Row>,member_capacity> rows_{};
     std::array<OnGround,ground_capacity> ground_{};
     bool active()const{
@@ -94,7 +106,9 @@ private:
         }
         return true;
     }
-    bool can_change()const{return active()&&may_change_&&may_change_(scope_);}
+    bool frozen()const{return active()&&may_change_&&!may_change_(scope_);}
+    bool ready()const{return origin_==Origin::new_members||restored_;}
+    bool can_change()const{return ready()&&active()&&may_change_&&may_change_(scope_);}
     static unsigned units(const personal::State& s){
         unsigned n=0;for(const auto& i:s.items)if(i.kind==personal::Kind::medkit)n+=i.count;return n;
     }
@@ -133,8 +147,20 @@ private:
         return nullptr;
     }
     bool enough(std::uint64_t n=1)const noexcept {return serial_<=UINT64_MAX-n;}
+    static std::optional<Row> stage(const Enrollment& e,std::uint64_t& serial){
+        if(!e.record.revision||!personal::valid(e.record.state)||units(e.record.state)>bag_capacity||
+           serial>UINT64_MAX-(1+units(e.record.state)))return {};
+        Row staged(e);auto next=serial+1;staged.serial=next;
+        for(unsigned i=0;i<units(staged.current);++i){
+            auto kit=Kit::create();if(!kit||!kit->detached())return {};
+            ++next;*staged.bag.space()=Slot{std::move(kit),next,next};
+        }
+        if(!verified(staged))return {};
+        static_assert(std::is_nothrow_move_constructible_v<Row>);
+        serial=next;return staged;
+    }
 public:
-    Book(Scope scope,Guard current,Guard changes,Pose pose,Reach reach):scope_(std::move(scope)),guard_(std::move(current)),may_change_(std::move(changes)),pose_(std::move(pose)),reach_(std::move(reach)){
+    Book(Scope scope,Guard current,Guard changes,Pose pose,Reach reach,Origin origin):scope_(std::move(scope)),guard_(std::move(current)),may_change_(std::move(changes)),pose_(std::move(pose)),reach_(std::move(reach)),origin_(origin){
         // One private owner-thread world per engine process. Never stage a
         // second live book from the same durable data during a failed reload.
         auto tag=std::make_shared<Tag>(0);bool expected=false;
@@ -148,7 +174,7 @@ public:
     // On reconnect in THIS world preserve unsaved inventory changes; a stale
     // durable baseline must never recreate a kit while someone else holds it.
     std::optional<Member> enroll(const Enrollment& e){
-        if(!can_change()||!scope_key(e.key)||e.link.id<=1||!e.link.socket.alive()||!e.record.revision||
+        if(origin_!=Origin::new_members||!can_change()||!scope_key(e.key)||e.link.id<=1||!e.link.socket.alive()||!e.record.revision||
            !personal::valid(e.record.state)||units(e.record.state)>bag_capacity||!enough(1+units(e.record.state)))return {};
         std::optional<Row>* available=nullptr;
         for(auto& r:rows_){
@@ -166,14 +192,63 @@ public:
             if(r->link.socket.alive()&&(r->link.id==e.link.id||r->link.socket.same(e.link.socket)))return {};
         }
         if(!available)return {}; // retain disconnected participants until common checkpoint/rollback
-        Row staged(e);auto next=serial_+1;staged.serial=next;
-        for(unsigned i=0;i<units(staged.current);++i){
-            auto kit=Kit::create();if(!kit||!kit->detached())return {};
-            ++next;*staged.bag.space()=Slot{std::move(kit),next,next};
+        auto next=serial_;auto staged=stage(e,next);
+        if(!staged||!can_change()||!e.link.socket.alive())return {};
+        const auto member=Member(tag_,staged->serial,staged->link.id);available->emplace(std::move(*staged));serial_=next;return member;
+    }
+    // Returning books have no independent-profile/starter enrollment path.
+    // Restore every exact trusted member (even those still disconnected) as
+    // one all-or-nothing native group *before* opening changes in this world.
+    // Rebuilding only the current socket would silently erase other members
+    // at the next save, or give them an old baseline item a second time.
+    bool restore_checkpoint(const personal::Store& store,personal::CheckpointKey key,
+                            const std::vector<personal::Binding>& roster,const CheckpointWitness& witness){
+        if(origin_!=Origin::returning_checkpoint||restored_||!frozen()||!witness||!key.level||!key.receipt||!key.byte_count||
+           roster.empty()||roster.size()>member_capacity||!witness(scope_,key))return false;
+        if(restore_key_&&!same_checkpoint(*restore_key_,key))return false;
+        restore_key_=key; // never change the selected save within this book
+        for(std::size_t i=0;i<roster.size();++i){
+            if(!scope_key(roster[i])||roster[i].player()==personal::Guid{})return false;
+            for(std::size_t j=0;j<i;++j)if(same(roster[i],roster[j]))return false;
         }
-        if(!verified(staged)||!can_change()||!e.link.socket.alive())return {};
-        static_assert(std::is_nothrow_move_constructible_v<Row>);
-        const auto member=Member(tag_,staged.serial,staged.link.id);available->emplace(std::move(staged));serial_=next;return member;
+        auto saved=store.load_checkpoint(scope_.target,scope_.campaign,key);
+        if(saved.status!=personal::Status::restored||saved.members.size()!=roster.size())return false;
+        for(const auto& row:saved.members){
+            if(!scope_key(row.key)||!row.expected_revision||!personal::valid(row.state)||units(row.state)>bag_capacity||
+               std::none_of(roster.begin(),roster.end(),[&](const auto& member){return same(member,row.key);}))return false;
+        }
+        std::array<std::optional<Row>,member_capacity> staged{};std::uint64_t next=serial_;
+        for(std::size_t n=0;n<saved.members.size();++n){
+            const auto& row=saved.members[n];
+            auto entry=stage(Enrollment{{},row.key,{row.expected_revision,row.state}},next);
+            if(!entry)return false;
+            staged[n].emplace(std::move(*entry));
+        }
+        // A scope or receipt can have changed during file IO/native creation.
+        // Nothing became visible until both checks and every row succeeded.
+        if(!frozen()||!witness(scope_,key))return false;
+        for(const auto& row:rows_)if(row)return false;
+        static_assert(std::is_nothrow_move_assignable_v<decltype(rows_)>);
+        rows_=std::move(staged);serial_=next;restored_=true;return true;
+    }
+    // Existing restored rows only. An absent binding is not first arrival.
+    // The local host must prove the exact current connection/member pairing;
+    // a nickname, claimed GUID or merely having a live socket cannot do so.
+    std::optional<Member> enroll_restored(const resident::Link& link,const personal::Binding& key,const PairingWitness& pairing){
+        if(origin_!=Origin::returning_checkpoint||!restored_||!can_change()||!scope_key(key)||link.id<=1||!link.socket.alive()||
+           !enough()||!pairing||!pairing(scope_,link,key))return {};
+        Row* match=nullptr;
+        for(auto& row:rows_)if(row){
+            if(same(row->key,key))match=&*row;
+            else if(row->link.socket.alive()&&(row->link.id==link.id||row->link.socket.same(link.socket)))return {};
+        }
+        if(!match||!verified(*match))return {};
+        if(match->link.socket.alive()){
+            if(match->link.id!=link.id||!match->link.socket.same(link.socket))return {};
+            return Member(tag_,match->serial,match->link.id);
+        }
+        if(!can_change()||!link.socket.alive()||!pairing(scope_,link,key))return {};
+        match->link=link;match->serial=++serial_;return Member(tag_,match->serial,link.id);
     }
     std::vector<Carry> inspect(const Member& m)const{
         std::vector<Carry> out;if(!active())return out;auto* r=row(m);if(!r)return out;
@@ -227,7 +302,7 @@ public:
     // Uncommitted ground objects are not included in the old stock save; never
     // omit them silently. Include all enrolled members, even disconnected ones.
     std::optional<Snapshot> snapshot()const{
-        if(!active())return {};
+        if(!active()||!ready())return {};
         for(const auto& g:ground_)if(g.item.object)return {};
         std::vector<SnapshotMember> out;out.reserve(member_capacity);
         for(const auto& r:rows_)if(r){if(!verified(*r))return {};out.push_back({r->key,r->baseline.revision,r->current});}

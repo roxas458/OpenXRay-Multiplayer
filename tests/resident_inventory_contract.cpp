@@ -1,4 +1,7 @@
 #include "resident_inventory.hpp"
+#include "oxrmp/campaign.hpp"
+#include <chrono>
+#include <filesystem>
 #include <iostream>
 using namespace oxrmp;
 namespace ri=resident_inventory;
@@ -27,7 +30,7 @@ int main(){
     using Book=ri::Book<Kit>;
     std::optional<Book::Member> stale_member;std::optional<Book::Carry> stale_receipt;
     {
-        Book book({profile,campaign,10,1},guard,guard,pose,reach);
+        Book book({profile,campaign,10,1},guard,guard,pose,reach,ri::Origin::new_members);
         Kit::remaining=1;CHECK(!book.enroll({alice,*a,{1,saved}})&&!Kit::live&&!book.snapshot());
         Kit::remaining=-1;auto aa=book.enroll({alice,*a,{1,source}}),bb=book.enroll({bob,*b,{1,saved}});CHECK(aa&&bb&&Kit::live==33);
         auto item=book.inspect(*aa).front();auto before=book.snapshot();CHECK(before&&book.current(*before));
@@ -43,8 +46,27 @@ int main(){
     CHECK(Kit::live==0);
     // New checkpoint/world must contain only the loaded committed state;
     // handles from the old domain are structurally incapable of reaching it.
-    Book fresh({profile,campaign,10,3},guard,guard,pose,reach);
-    auto aa=fresh.enroll({alice,*a,{1,source}});CHECK(aa&&Kit::live==1&&stale_member&&stale_receipt);
-    CHECK(!fresh.drop(*stale_member,*stale_receipt)&&!fresh.drop(*aa,*stale_receipt)&&Kit::live==1);
-    std::cout<<"resident bag contract: capacity, failure atomicity, reentry and teardown passed\n";
+    namespace fs=std::filesystem;
+    auto dir=fs::temp_directory_path()/("oxrmp-resident-restore-contract-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    CHECK(fs::create_directory(dir));struct Clean{fs::path d;~Clean(){std::error_code e;fs::remove_all(d,e);}}clean{dir};
+    personal::Store store(dir);
+    CHECK(store.join(*a,personal::Arrival::first).status==personal::Status::created&&store.join(*b,personal::Arrival::first).status==personal::Status::created);
+    const personal::CheckpointKey key{campaign_level_id(profile.adapter),111,500};
+    CHECK(store.seal_checkpoint(profile,campaign,key,{{*a,1,source},{*b,1,saved}}).status==personal::Status::created);
+    bool changes=false,loaded=true;unsigned checks=0;
+    auto allowed=[&](const ri::Scope&){return changes;};
+    auto witness=[&](const ri::Scope& s,personal::CheckpointKey k){++checks;return loaded&&s.world==3&&ri::same_checkpoint(k,key);};
+    Book fresh({profile,campaign,10,3},guard,allowed,pose,reach,ri::Origin::returning_checkpoint);
+    // Fail during creation of the second member's bag. The first is not
+    // published; the full staged native group is retired before retry.
+    Kit::remaining=2;CHECK(!fresh.restore_checkpoint(store,key,{*a,*b},witness)&&Kit::live==0&&!fresh.snapshot());
+    Kit::remaining=-1;
+    const auto fail_late=[&](const ri::Scope& s,personal::CheckpointKey k){++checks;if(Kit::live)loaded=false;return loaded&&s.world==3&&ri::same_checkpoint(k,key);};
+    CHECK(!fresh.restore_checkpoint(store,key,{*a,*b},fail_late)&&Kit::live==0&&!fresh.snapshot());
+    loaded=true;CHECK(fresh.restore_checkpoint(store,key,{*a,*b},witness)&&Kit::live==33);
+    const auto roster=fresh.snapshot();CHECK(roster&&roster->members().size()==2&&roster->members()[0].state==source&&roster->members()[1].state==saved);
+    auto pairing=[&](const ri::Scope&,const resident::Link& link,const personal::Binding& who){return link.socket.same(alice.socket)&&ri::same(who,*a);};
+    changes=true;auto aa=fresh.enroll_restored(alice,*a,pairing);CHECK(aa&&Kit::live==33&&stale_member&&stale_receipt);
+    CHECK(!fresh.drop(*stale_member,*stale_receipt)&&!fresh.drop(*aa,*stale_receipt)&&Kit::live==33);
+    std::cout<<"resident bag contract: capacity, atomic group restoration, failure, reentry and teardown passed\n";
 }

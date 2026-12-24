@@ -14,14 +14,20 @@ namespace oxrmp::resident_inventory {
 // deriving privately from CSE_ALifeItem would break that stock dynamic cast.
 class NativeMedkit final {
     CSE_ALifeItem item_;
+    static inline std::atomic<std::uint64_t> created_{0},live_{0};
     const CInifile* settings_=pSettings;
     explicit NativeMedkit():item_("medkit"){
         item_.init();item_.m_bALifeControl=false;item_.m_bDirectControl=false;
         item_.m_flags.set(item_.flCanSave|item_.flInteractive|item_.flUsefulForAI|item_.flVisibleForAI,false);
         item_.s_flags.set(M_SPAWN_OBJECT_LOCAL|M_SPAWN_OBJECT_ASPLAYER|M_SPAWN_OBJECT_PHANTOM,false);
+        ++created_;++live_;
     }
 public:
-    ~NativeMedkit()=default;
+    ~NativeMedkit(){--live_;}
+    // Read-only counters for the owner-thread native lifecycle test; never a
+    // stock object identifier or a way to resolve an item.
+    static std::uint64_t creations()noexcept{return created_.load();}
+    static std::uint64_t living()noexcept{return live_.load();}
     NativeMedkit(const NativeMedkit&)=delete;
     NativeMedkit& operator=(const NativeMedkit&)=delete;
     static bool config(){
