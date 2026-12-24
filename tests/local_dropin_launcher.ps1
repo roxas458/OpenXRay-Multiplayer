@@ -97,6 +97,11 @@ try{
     $checkedClient=Get-OxrLaunch $p client $true
     Assert-OxrTest ($checkedClient.EnvironmentVariables['OXRMP_LOCAL_STATIC_MAP'] -eq '1') 'explicit local map resource check'
     Assert-OxrTest (!(Get-OxrLaunch $p host $true).EnvironmentVariables['OXRMP_LOCAL_STATIC_MAP']) 'host never enters static-map check'
+    $animated=Get-OxrLaunch $p client $false $false $true $false $false "" $true
+    Assert-OxrTest ($animated.EnvironmentVariables['OXRMP_LOCAL_ANIMATION_VIEW'] -eq '1') 'explicit movement-only visual animation'
+    Assert-OxrTest (!(Get-OxrLaunch $p client $false $false $true).EnvironmentVariables['OXRMP_LOCAL_ANIMATION_VIEW']) 'ordinary control has no experimental animation flag'
+    Reject-OxrTest {Get-OxrLaunch $p client $false $false $true $false $true "" $true} 'visual animation cannot imply action capability'
+    Reject-OxrTest {Get-OxrLaunch $p host $false $false $false $true $false "" $true} 'visual animation only client'
     $h=Get-OxrLaunch $p host;$c=Get-OxrLaunch $p client
     foreach($si in @($h,$c)){
         $envs=$si.EnvironmentVariables

@@ -35,12 +35,29 @@ inline bool nearby(const Point& a,const Point& b,float radius){
     double d=0;for(unsigned i=0;i<3;++i){const auto diff=double(a[i])-b[i];d+=diff*diff;}
     return d<=double(radius)*radius;
 }
+// Six existing pristine personal-profile consumables; no weapon/upgrade,
+// script, ammo, equipped item or arbitrary string is a private stock recipe.
+inline constexpr std::array<personal::Kind,6> supplies{{personal::Kind::medkit,personal::Kind::bandage,personal::Kind::antirad,
+    personal::Kind::bread,personal::Kind::sausage,personal::Kind::tin}};
+// Compatibility policy for the existing one-medkit observer action protocol.
+// A richer native catalog can be enabled explicitly without changing that
+// protocol or interpreting other typed profile rows as native inventory.
+template<class Kit>struct MedkitsOnly {
+    static bool supports(personal::Kind k){return k==personal::Kind::medkit;}
+    static bool ready(){return Kit::config();}
+    static std::unique_ptr<Kit> create(personal::Kind k){return supports(k)?Kit::create():nullptr;}
+    static bool valid(const Kit& item,personal::Kind k){return supports(k)&&item.detached();}
+};
+// One native world per underlying native object domain, even if a different
+// supported catalog is selected. Two Books cannot materialize the same
+// profiles through a legacy and an expanded policy simultaneously.
+template<class Kit>struct Exclusive {static inline std::atomic<bool> owned{false};};
 // Book is a host-private owner-thread resource. The real adapter instantiation
-// uses NativeMedkit; tests may use a type with the same detached/create contract.
+// uses actual native CSEs; tests may use a type with the same detached/create contract.
 // Ownership changes only by moving the SAME unique native object. Stocks with
 // no native representation are NOT constructed and are preserved unchanged in
 // the typed snapshot. No game inventory, engine ID, or object escapes this API.
-template<class Kit>class Book final{
+template<class Kit,class Catalog=MedkitsOnly<Kit>>class Book final{
     static constexpr unsigned bag_capacity=32,member_capacity=7,ground_capacity=32;
     using Tag=unsigned char;
     using Guard=std::function<bool(const Scope&)>;
@@ -56,16 +73,16 @@ public:
     };
     class Carry final{
         friend class Book;
-        Member member_;std::uint64_t birth_{},possession_{};
-        Carry(const Member& who,std::uint64_t birth,std::uint64_t possession):member_(who),birth_(birth),possession_(possession){}
-    public:std::uint64_t instance()const noexcept{return birth_;}
+        Member member_;std::uint64_t birth_{},possession_{};personal::Kind kind_{};
+        Carry(const Member& who,std::uint64_t birth,std::uint64_t possession,personal::Kind kind):member_(who),birth_(birth),possession_(possession),kind_(kind){}
+    public:std::uint64_t instance()const noexcept{return birth_;}personal::Kind kind()const noexcept{return kind_;}
     };
     class Ground final{
         friend class Book;
-        std::weak_ptr<Tag> scope_;std::uint64_t birth_{},possession_{};Point position_{};
-        Ground(const std::shared_ptr<Tag>& scope,std::uint64_t birth,std::uint64_t possession,const Point& p)
-            :scope_(scope),birth_(birth),possession_(possession),position_(p){}
-    public:std::uint64_t instance()const noexcept{return birth_;}const Point& position()const noexcept{return position_;}
+        std::weak_ptr<Tag> scope_;std::uint64_t birth_{},possession_{};personal::Kind kind_{};Point position_{};
+        Ground(const std::shared_ptr<Tag>& scope,std::uint64_t birth,std::uint64_t possession,personal::Kind kind,const Point& p)
+            :scope_(scope),birth_(birth),possession_(possession),kind_(kind),position_(p){}
+    public:std::uint64_t instance()const noexcept{return birth_;}personal::Kind kind()const noexcept{return kind_;}const Point& position()const noexcept{return position_;}
     };
     class Snapshot final{
         friend class Book;
@@ -75,12 +92,33 @@ public:
     public:const std::vector<SnapshotMember>& members()const noexcept{return members_;}
     };
 private:
-    struct Slot {std::unique_ptr<Kit> object;std::uint64_t birth{},possession{};};
+    struct Slot {
+        std::unique_ptr<Kit> object;std::uint64_t birth{},possession{};personal::Kind kind{};
+        // One pristine native unit belongs to exactly one persisted stack row.
+        // This ID never leaves the private book except inside the typed State.
+        std::uint16_t profile_row{};
+        bool verified()const{return object&&birth&&possession&&Catalog::supports(kind)&&Catalog::valid(*object,kind);}
+    };
     struct Bag {
         std::array<Slot,bag_capacity> slots{};
         unsigned count()const{unsigned n=0;for(const auto& s:slots)if(s.object)++n;return n;}
+        unsigned count(personal::Kind kind)const{unsigned n=0;for(const auto& s:slots)if(s.object&&s.kind==kind)++n;return n;}
         Slot* space(){for(auto& s:slots)if(!s.object)return &s;return nullptr;}
-        bool verified()const{for(const auto& s:slots)if(s.object&&(!s.birth||!s.possession||!s.object->detached()))return false;return true;}
+        bool verified(const personal::State& state)const{
+            std::array<unsigned,personal::capacity> counts{};
+            for(const auto& slot:slots)if(slot.object){
+                if(!slot.verified()||!slot.profile_row)return false;
+                const auto row=std::lower_bound(state.items.begin(),state.items.end(),slot.profile_row,
+                    [](const personal::Item& i,std::uint16_t id){return i.id<id;});
+                if(row==state.items.end()||row->id!=slot.profile_row||row->kind!=slot.kind)return false;
+                ++counts[static_cast<std::size_t>(row-state.items.begin())];
+            }
+            for(std::size_t i=0;i<state.items.size();++i){
+                const auto& row=state.items[i];
+                if(counts[i]!=(Catalog::supports(row.kind)?row.count:0u))return false;
+            }
+            return true;
+        }
     };
     struct Row{
         resident::Link link;personal::Binding key;personal::Record baseline;personal::State current;
@@ -90,7 +128,6 @@ private:
     struct OnGround {Slot item;};
     const Scope scope_;const Guard guard_,may_change_;const Pose pose_;const Reach reach_;const Origin origin_;
     const std::thread::id thread_=std::this_thread::get_id();
-    static inline std::atomic<bool> exclusive_{false};
     std::shared_ptr<Tag> tag_;
     std::uint64_t serial_{};
     mutable bool revoked_=false;
@@ -101,7 +138,7 @@ private:
     bool active()const{
         if(thread_!=std::this_thread::get_id()||revoked_)return false;
         if(!tag_||!scope_.session||!(scope_.world&1)||scope_.campaign==personal::Guid{}||
-           !party_profile::is_campaign(scope_.target)||!guard_||!guard_(scope_)||!Kit::config()){
+           !party_profile::is_campaign(scope_.target)||!guard_||!guard_(scope_)||!Catalog::ready()){
             revoked_=true;return false;
         }
         return true;
@@ -110,26 +147,29 @@ private:
     bool ready()const{return origin_==Origin::new_members||restored_;}
     bool can_change()const{return ready()&&active()&&may_change_&&may_change_(scope_);}
     static unsigned units(const personal::State& s){
-        unsigned n=0;for(const auto& i:s.items)if(i.kind==personal::Kind::medkit)n+=i.count;return n;
+        unsigned n=0;for(const auto& i:s.items)if(Catalog::supports(i.kind))n+=i.count;return n;
     }
-    static bool verified(const Row& r){return personal::valid(r.current)&&r.bag.verified()&&r.bag.count()==units(r.current);}
+    static bool verified(const Row& r){return personal::valid(r.current)&&r.bag.verified(r.current)&&r.bag.count()==units(r.current);}
     bool scope_key(const personal::Binding& k)const{return k.campaign()==scope_.campaign&&k.manifest()==scope_.target.manifest;}
-    static bool debit(personal::State& next){
-        auto it=std::find_if(next.items.begin(),next.items.end(),[](const personal::Item& i){return i.kind==personal::Kind::medkit;});
-        if(it==next.items.end())return false;
+    static bool debit(personal::State& next,const Slot& kit){
+        if(!kit.verified()||!kit.profile_row)return false;
+        auto it=std::find_if(next.items.begin(),next.items.end(),[&](const personal::Item& i){return i.id==kit.profile_row&&i.kind==kit.kind;});
+        if(it==next.items.end()||!it->count)return false;
         if(--it->count==0)next.items.erase(it);
         return personal::valid(next);
     }
-    static bool credit(personal::State& next){
-        auto it=std::find_if(next.items.begin(),next.items.end(),[](const personal::Item& i){return i.kind==personal::Kind::medkit&&i.count<1024;});
-        if(it!=next.items.end())++it->count;
+    static std::optional<std::uint16_t> credit(personal::State& next,personal::Kind kind){
+        if(!Catalog::supports(kind))return {};
+        auto it=std::find_if(next.items.begin(),next.items.end(),[&](const personal::Item& i){return i.kind==kind&&i.count<1024;});
+        std::uint16_t id=1;
+        if(it!=next.items.end()){++it->count;id=it->id;}
         else{
-            if(next.items.size()>=personal::capacity)return false;
-            std::uint16_t id=1;for(const auto& i:next.items){if(i.id!=id)break;++id;}
+            if(next.items.size()>=personal::capacity)return {};
+            for(const auto& i:next.items){if(i.id!=id)break;++id;}
             auto dest=std::lower_bound(next.items.begin(),next.items.end(),id,[](const personal::Item& i,std::uint16_t n){return i.id<n;});
-            next.items.insert(dest,{id,personal::Kind::medkit,1,1000,0});
+            next.items.insert(dest,{id,kind,1,1000,0});
         }
-        return personal::valid(next);
+        return personal::valid(next)?std::optional<std::uint16_t>{id}:std::nullopt;
     }
     const Row* row(const Member& m)const{
         if(m.scope_.lock()!=tag_)return nullptr;
@@ -143,7 +183,7 @@ private:
     }
     Slot* carried(Row& r,const Member& who,const Carry& c){
         if(c.member_.scope_.lock()!=tag_||c.member_.serial_!=who.serial_||c.member_.peer_!=who.peer_)return nullptr;
-        for(auto& k:r.bag.slots)if(k.object&&k.birth==c.birth_&&k.possession==c.possession_)return &k;
+        for(auto& k:r.bag.slots)if(k.object&&k.kind==c.kind_&&k.birth==c.birth_&&k.possession==c.possession_)return &k;
         return nullptr;
     }
     bool enough(std::uint64_t n=1)const noexcept {return serial_<=UINT64_MAX-n;}
@@ -151,9 +191,9 @@ private:
         if(!e.record.revision||!personal::valid(e.record.state)||units(e.record.state)>bag_capacity||
            serial>UINT64_MAX-(1+units(e.record.state)))return {};
         Row staged(e);auto next=serial+1;staged.serial=next;
-        for(unsigned i=0;i<units(staged.current);++i){
-            auto kit=Kit::create();if(!kit||!kit->detached())return {};
-            ++next;*staged.bag.space()=Slot{std::move(kit),next,next};
+        for(const auto& row:staged.current.items)if(Catalog::supports(row.kind))for(unsigned i=0;i<row.count;++i){
+            auto kit=Catalog::create(row.kind);if(!kit||!Catalog::valid(*kit,row.kind))return {};
+            ++next;*staged.bag.space()=Slot{std::move(kit),next,next,row.kind,row.id};
         }
         if(!verified(staged))return {};
         static_assert(std::is_nothrow_move_constructible_v<Row>);
@@ -164,11 +204,11 @@ public:
         // One private owner-thread world per engine process. Never stage a
         // second live book from the same durable data during a failed reload.
         auto tag=std::make_shared<Tag>(0);bool expected=false;
-        if(exclusive_.compare_exchange_strong(expected,true))tag_=std::move(tag);
+        if(Exclusive<Kit>::owned.compare_exchange_strong(expected,true))tag_=std::move(tag);
     }
     ~Book(){
         if(!tag_)return;
-        ground_={};rows_={};tag_.reset();exclusive_=false;
+        ground_={};rows_={};tag_.reset();Exclusive<Kit>::owned=false;
     }
     Book(const Book&)=delete;Book& operator=(const Book&)=delete;
     // On reconnect in THIS world preserve unsaved inventory changes; a stale
@@ -193,7 +233,7 @@ public:
         }
         if(!available)return {}; // retain disconnected participants until common checkpoint/rollback
         auto next=serial_;auto staged=stage(e,next);
-        if(!staged||!can_change()||!e.link.socket.alive())return {};
+        if(!staged||!can_change()||!verified(*staged)||!e.link.socket.alive())return {};
         const auto member=Member(tag_,staged->serial,staged->link.id);available->emplace(std::move(*staged));serial_=next;return member;
     }
     // Returning books have no independent-profile/starter enrollment path.
@@ -227,6 +267,7 @@ public:
         // A scope or receipt can have changed during file IO/native creation.
         // Nothing became visible until both checks and every row succeeded.
         if(!frozen()||!witness(scope_,key))return false;
+        for(const auto& row:staged)if(row&&!verified(*row))return false;
         for(const auto& row:rows_)if(row)return false;
         static_assert(std::is_nothrow_move_assignable_v<decltype(rows_)>);
         rows_=std::move(staged);serial_=next;restored_=true;return true;
@@ -251,18 +292,27 @@ public:
         match->link=link;match->serial=++serial_;return Member(tag_,match->serial,link.id);
     }
     // Distinguish an actually empty valid bag from an invalid/stale member.
-    std::optional<unsigned> count(const Member& m)const{
+    std::optional<unsigned> count(const Member& m,personal::Kind kind=personal::Kind::medkit)const{
+        if(!active()||!ready()||!Catalog::supports(kind))return {};
+        const auto* r=row(m);return r?std::optional<unsigned>{r->bag.count(kind)}:std::nullopt;
+    }
+    // Unknown distinguishes an unmaterialized/unsupported profile type from
+    // a proved, empty native stack. No medicine-only viewer sees phantom gear.
+    using Counts=std::array<std::optional<unsigned>,supplies.size()>;
+    std::optional<Counts> counts(const Member& m)const{
         if(!active()||!ready())return {};
-        const auto* r=row(m);return r?std::optional<unsigned>{r->bag.count()}:std::nullopt;
+        const auto* r=row(m);if(!r)return {};
+        Counts out{};for(std::size_t n=0;n<supplies.size();++n)if(Catalog::supports(supplies[n]))out[n]=r->bag.count(supplies[n]);return out;
     }
-    std::vector<Carry> inspect(const Member& m)const{
-        std::vector<Carry> out;if(!active())return out;auto* r=row(m);if(!r)return out;
-        out.reserve(r->bag.count());for(const auto& k:r->bag.slots)if(k.object)out.push_back(Carry(m,k.birth,k.possession));return out;
+    std::vector<Carry> inspect(const Member& m,personal::Kind kind=personal::Kind::medkit)const{
+        std::vector<Carry> out;if(!active()||!Catalog::supports(kind))return out;auto* r=row(m);if(!r)return out;
+        out.reserve(r->bag.count(kind));for(const auto& k:r->bag.slots)if(k.object&&k.kind==kind)out.push_back(Carry(m,k.birth,k.possession,k.kind));return out;
     }
-    std::vector<Ground> visible(const Member& m)const{
-        std::vector<Ground> out;if(!active())return out;auto* r=row(m);if(!r)return out;
+    std::vector<Ground> visible(const Member& m,personal::Kind kind=personal::Kind::medkit)const{
+        std::vector<Ground> out;if(!active()||!Catalog::supports(kind))return out;auto* r=row(m);if(!r)return out;
         const auto p=position(*r);if(!p)return out;
-        for(const auto& g:ground_)if(g.item.object&&g.item.object->detached()&&nearby(*p,g.item.object->position(),32.f))out.push_back(Ground(tag_,g.item.birth,g.item.possession,g.item.object->position()));
+        for(const auto& g:ground_)if(g.item.kind==kind&&g.item.verified()&&!g.item.profile_row&&nearby(*p,g.item.object->position(),32.f))
+            out.push_back(Ground(tag_,g.item.birth,g.item.possession,g.item.kind,g.item.object->position()));
         return out;
     }
     std::optional<Carry> transfer(const Member& from,const Carry& before,const Member& to){
@@ -272,34 +322,36 @@ public:
         const auto a=position(*src),b=position(*dst);if(!a||!b||!in_reach(*a,*b))return {};
         auto* kit=carried(*src,from,before);auto* slot=dst->bag.space();if(!kit||!slot)return {};
         auto next_from=src->current,next_to=dst->current;
-        if(!debit(next_from)||!credit(next_to))return {};
-        if(!can_change()||!src->link.socket.alive()||!dst->link.socket.alive())return {};
+        if(!debit(next_from,*kit))return {};
+        const auto dest_row=credit(next_to,kit->kind);if(!dest_row)return {};
+        if(!can_change()||!verified(*src)||!verified(*dst)||!src->link.socket.alive()||!dst->link.socket.alive())return {};
         // Preflight and all allocation complete. A single move changes native
         // ownership; both profile copies become visible in the same frame.
         static_assert(std::is_nothrow_move_assignable_v<personal::State>);
-        *slot=std::move(*kit);slot->possession=++serial_;*kit={};
+        *slot=std::move(*kit);slot->possession=++serial_;slot->profile_row=*dest_row;*kit={};
         src->current=std::move(next_from);dst->current=std::move(next_to);
-        return Carry(to,slot->birth,slot->possession);
+        return Carry(to,slot->birth,slot->possession,slot->kind);
     }
     std::optional<Ground> drop(const Member& owner,const Carry& before){
         if(!can_change()||!enough())return {};
         auto* src=row(owner);if(!src)return {};
         const auto at=position(*src);auto* kit=carried(*src,owner,before);if(!at||!kit)return {};
         for(auto& g:ground_)if(!g.item.object){
-            auto state=src->current;if(!debit(state)||!can_change()||!src->link.socket.alive())return {};
-            g.item=std::move(*kit);g.item.possession=++serial_;g.item.object->place(*at);*kit={};src->current=std::move(state);
-            return Ground(tag_,g.item.birth,g.item.possession,g.item.object->position());
+            auto state=src->current;if(!debit(state,*kit)||!can_change()||!verified(*src)||!src->link.socket.alive())return {};
+            g.item=std::move(*kit);g.item.possession=++serial_;g.item.profile_row=0;g.item.object->place(*at);*kit={};src->current=std::move(state);
+            return Ground(tag_,g.item.birth,g.item.possession,g.item.kind,g.item.object->position());
         }
         return {};
     }
     std::optional<Carry> pickup(const Member& owner,const Ground& before){
         if(!can_change()||!enough()||before.scope_.lock()!=tag_)return {};
         auto* dst=row(owner);if(!dst)return {};const auto at=position(*dst);auto* slot=dst->bag.space();if(!at||!slot)return {};
-        for(auto& g:ground_)if(g.item.object&&g.item.birth==before.birth_&&g.item.possession==before.possession_){
-            if(!g.item.object->detached()||!in_reach(*at,g.item.object->position()))return {};
-            auto state=dst->current;if(!credit(state)||!can_change()||!dst->link.socket.alive())return {};
-            *slot=std::move(g.item);slot->possession=++serial_;slot->object->place({});g={};dst->current=std::move(state);
-            return Carry(owner,slot->birth,slot->possession);
+        for(auto& g:ground_)if(g.item.object&&g.item.kind==before.kind_&&g.item.birth==before.birth_&&g.item.possession==before.possession_){
+            if(!g.item.verified()||g.item.profile_row||!in_reach(*at,g.item.object->position()))return {};
+            auto state=dst->current;const auto dest_row=credit(state,g.item.kind);
+            if(!dest_row||!can_change()||!verified(*dst)||!g.item.verified()||!dst->link.socket.alive())return {};
+            *slot=std::move(g.item);slot->possession=++serial_;slot->profile_row=*dest_row;slot->object->place({});g={};dst->current=std::move(state);
+            return Carry(owner,slot->birth,slot->possession,slot->kind);
         }
         return {};
     }
@@ -314,7 +366,12 @@ public:
         if(out.empty())return {};
         return Snapshot(tag_,serial_,std::move(out));
     }
-    bool current(const Snapshot& s)const{return active()&&s.scope_.lock()==tag_&&s.stamp_==serial_;}
+    bool current(const Snapshot& s)const{
+        if(!active()||!ready()||s.scope_.lock()!=tag_||s.stamp_!=serial_)return false;
+        for(const auto& g:ground_)if(g.item.object)return false;
+        for(const auto& row:rows_)if(row&&!verified(*row))return false;
+        return true;
+    }
     // Use as checkpoint_members<personal::CheckpointMember>(snapshot) after
     // entering the passive common-save fence. No per-person Store::update.
     template<class CheckpointMember>std::optional<std::vector<CheckpointMember>> checkpoint_members(const Snapshot& s)const{

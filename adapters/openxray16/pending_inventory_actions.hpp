@@ -5,8 +5,8 @@ namespace oxrmp::pending_inventory {
 // This helper is invoked only by the owner-frame verified action path with a
 // private Member handle and trusted reach callback. No target IDs or passed
 // positions. The native Book revalidates reach, membership and exact custody.
-template<class Kit,class Reach>
-observer_action::Outcome action(resident_inventory::Book<Kit>& book,const typename resident_inventory::Book<Kit>::Member& member,
+template<class Kit,class Catalog,class Reach>
+observer_action::Outcome action(resident_inventory::Book<Kit,Catalog>& book,const typename resident_inventory::Book<Kit,Catalog>::Member& member,
                                  observer_action::Kind kind,Reach reach){
     using observer_action::Kind;using observer_action::Result;using observer_action::Outcome;
     if(kind!=Kind::inspect&&kind!=Kind::drop_medkit&&kind!=Kind::pickup_medkit)return Result::denied;

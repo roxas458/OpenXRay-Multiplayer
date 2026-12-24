@@ -1,0 +1,118 @@
+# Native guest entry: pre-admission stock registry transaction
+
+**Status: real native CSE/registry/owner lifecycle fixture, not playable guest admission.**
+The running game still uses the separate pending private-body observer. This
+stage does not enable a gameplay socket, stock packet dispatch or any Ready
+bit. No retail data or Windows scene is used by this fixture.
+
+## Why native CoP client/server cannot simply be switched on
+
+The pinned engine `e973013` has useful lifecycle pieces, but they do not
+constitute SP multiplayer:
+
+- `game_sv_mp::SpawnPlayer` calls the stock factory/serialized spawn path,
+  sets LOCAL|ASPLAYER and changes the recipient's owner. SP
+  `game_sv_Single::OnCreate` registers ALife-controlled CSEs; it does not
+  allocate a personal guest actor. The stock ALife graph keeps a single
+  story actor.
+- `xrServer::SendUpdatesToAll` explicitly returns for Single Player, so
+  simply enabling a remote socket would still not replicate the SP world.
+  Nor is `SendConnectionData` a safe read-only snapshot of that world:
+  it may adopt previously ownerless entities.
+- `CActor::net_Spawn` assigns `g_actor` before inventory and inherited
+  scene registration have succeeded. On server it forces LOCAL. The
+  later `CLevel::g_sv_Spawn` LOCAL|ASPLAYER path changes view/control
+  entities. A host-side guest must never use those story actor flags.
+- `CGameObject::net_Spawn` runs script binder reload/reinit/spawn, supplies,
+  scheduling and registration callbacks. `CActor` also adds map markers,
+  camera effects and SP registries; its constructor needs a real persistent
+  scene and local camera/inventory definitions. The static serverless map
+  viewer deliberately lacks the full game/physics/script/AI context.
+- A disconnected native MP client may migrate owned CSEs, and `SLS_Clear`
+  destroys the stock registry; those callbacks cannot automatically
+  manage a staged co-op guest. The registry must retire before either
+  native owner/client/level teardown or stock save/load/travel.
+- Existing companion enrollment expects an already-Ready OX peer. That
+  is circular for real guest admission; the pending exact local Offer
+  and paired identity are a separate preparation phase, not proof of
+  a gameplay actor.
+
+## Demonstrated native side effects
+
+`native_guest_registry.hpp` implements a closed native owner-thread
+transaction. It binds a locally supplied, independently allocated and
+non-ready `xrClientData` candidate to one separate genuine stock
+`CSE_ALifeCreatureActor`. The current verified pending Offer, native body
+lease, host-local paired Binding, stock story owner/registry and a local
+collision-validated native Body seed all have to agree. The candidate's
+own lifetime mark is separate from pending socket/body marks. A native
+client ID is not a pending peer ID, a render serial or durable member ID.
+
+The CSE uses the approved local actor constructor tag, checked class,
+actual host pose and accepted yaw/pitch. No actor inventory or custom
+data is copied. It carries no LOCAL, ASPLAYER, ALife/direct-control,
+spawn story, parent, children or net-ready state, and cannot be saved.
+The local native version is set to the pinned `SPAWN_VERSION` exactly
+as the stock ALife constructor does; a raw CSE constructor defaults to
+version zero, which would violate stock `verify_entities`.
+
+The transaction reserves its real native entity ID, inserts the CSE into
+the stock `xrServer` entity map, records both client↔actor ownership
+directions, revalidates the pairing and native exclusion proof, and
+only then returns an opaque handle. If the post-insertion proof fails,
+it removes the exact inserted object and clears owner links/ID. Resolve
+rechecks the actual native object, owner slot, scope, member and current
+lease. An old offer, reused slot, wrong member, foreign thread, missing
+native owner lifetime, or second actor for the same lease cannot grant
+a new native identity. Fence/disconnect revokes resolution; the owner
+reaps only the exact childless, pre-admission native row.
+
+The helper is not compiled into the normal game. The fixture stages an
+access-only native header friend in a temporary directory, builds real
+CSE/xrServer code against the pinned Debug libraries, and owns its own
+isolated native server and story graph. It verifies the stock
+`xrServer::verify_entities` result, both exact ownership directions,
+no change of canonical story/host owner, a distinct native client ID,
+and the actual stock save loop emitting zero guest objects. A deliberate
+local exclusion-proof failure after real insertion rolls the exact actor
+and ID back. It also checks duplicate requests, stale grants, fence,
+explicit retire and a fresh offer, disconnect, and foreign-thread
+refusal. The transport is real same-PC ENet; the fixture does not set
+Ready or an ordinary OX player ID, and the native server never sends or
+receives a gameplay packet.
+
+Run with the patched pinned Linux source and matching native Debug build
+(with compile commands), plus a matching standalone ENet build:
+
+```sh
+python3 tests/run_native_guest_registry.py \
+  --engine engines/openxray16 \
+  --build-dir /path/to/engine-build \
+  --library-dir engines/openxray16/bin/x86_64/Debug \
+  --network-build /path/to/oxrmp-net-build \
+  --repeat 3
+```
+
+`--ubsan` instruments the transaction/test code and links the sanitizer
+runtime. This does not claim that linked stock native libraries are
+themselves instrumented.
+
+## Required next native boundary
+
+Before any live activation, attach this preparation to real native
+Level/server lifetime management: reserve an exact independent candidate
+native owner, retire all staged actors before stock clear/disconnect/
+save/travel, and prove no other stock path can migrate, save, update,
+or destroy those staged rows. Native failures must unwind safely in the
+real game, not rely on the isolated fixture's invariant termination.
+
+Then build a separate client-only local actor installation with a verified
+map, game/front-end/physics resources and scoped actor factory roles.
+Observe its actual stock CObjectList registration, local own-control
+entity and independent backpack **after** successful spawn; isolate stock
+scripts, scheduler and supply callbacks from host-only campaign logic.
+Never choose LOCAL|ASPLAYER just because a peer sent a flag. The guest
+client must not initialize a second ALife or load the host story actor.
+Only an exact live receipt from that actual guest scene, plus the distinct
+host registry and personal inventory proof, can support a later admission
+transition. No current path mints that receipt or marks the guest Ready.

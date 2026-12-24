@@ -77,3 +77,36 @@ std::optional<npc_scene::HostImage> Endpoint::npc_host_view(const bootstrap::Off
     return live&&bootstrap::same(*live,verified)&&dropin_snapshot_complete()&&!is_ready()&&!id()&&p_->host_preview_requested&&
         Clock::now()-p_->host_preview_received<std::chrono::milliseconds(750)?p_->host_preview_mirror.view():std::nullopt;
 }
+
+bool Endpoint::capture_visual_overlay()const{
+    if(!p_->server||!p_->dropin||!p_->observer_host_enabled||!is_ready())return false;
+    const auto now=Clock::now();
+    for(const auto& it:p_->probes){const auto& to=it.second;
+        if(to.visual_capable&&to.control&&p_->observer_lease_current(it.first,to,to.control->lease,now))return true;}
+    return false;
+}
+bool Endpoint::publish_visual_overlay(std::vector<visual_overlay::Row> rows){
+    if(!p_->server||!p_->dropin)return false;
+    auto clear=[&]{
+        if(!p_->visual_rows.empty()&&p_->visual_sequence<UINT32_MAX){++p_->visual_sequence;p_->visual_sampled=Clock::now();}
+        p_->visual_rows.clear();return false;
+    };
+    if(!capture_visual_overlay()||!p_->entity_base||!p_->ground_open()||p_->travel_frozen||p_->visual_sequence==UINT32_MAX||
+       rows.size()>visual_overlay::max_rows||!agent_scan_verified())return clear();
+    std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.id<b.id;});
+    for(std::size_t i=0;i<rows.size();++i){const auto& r=rows[i];
+        if(!visual_overlay::valid(r)||(i&&rows[i-1].id==r.id))return clear();
+        if(!r.id){if(!p_->host_preview_actor||p_->host_preview_actor->model!=r.model)return clear();continue;}
+        const auto a=p_->campaign.agent(r.id);
+        if(!a||a->level!=p_->entity_base->level||a->position!=r.cm||a->yaw!=r.yaw||
+           a->life!=(r.kind==visual_overlay::Kind::death?AgentLife::dead:AgentLife::alive))return clear();
+    }
+    ++p_->visual_sequence;p_->visual_rows=std::move(rows);p_->visual_sampled=Clock::now();return true;
+}
+std::shared_ptr<const visual_overlay::Frame> Endpoint::visual_overlay_view(const bootstrap::Offer& verified)const{
+    const auto live=dropin_offer();
+    const auto& view=p_->visual_mirror.view();
+    return p_->visual_requested&&live&&bootstrap::same(*live,verified)&&has_observer_control(verified)&&
+       p_->observer_permit&&view&&view->grant==p_->observer_permit->key.serial&&
+       Clock::now()-p_->visual_received<std::chrono::milliseconds(500)?view:nullptr;
+}

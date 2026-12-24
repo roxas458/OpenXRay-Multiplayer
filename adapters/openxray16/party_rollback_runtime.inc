@@ -7,8 +7,10 @@
 #include "ordinary_load.hpp"
 #include "ground_save_gate.hpp"
 #include "alife_graph_registry.h"
+#include "alife_object_registry.h"
 #include "xrServerEntities/xrServer_Objects_ALife_Monsters.h"
 #include "party_life.hpp"
+#include "host_only_rollback.hpp"
 #include "party_rollback_travel.hpp"
 #include "rescue_transport.hpp"
 #include "saved_game_wrapper.h"
@@ -24,6 +26,7 @@ struct Runtime {
     std::uint64_t epoch=0,level=0,issuer=0;
     std::uint32_t generation=0;
     party_life::Window life;
+    host_only_rollback::Gate observer_checkpoint;
     bool busy=false,committed=false,unmanaged_load=false;
     bool authorized=false,observed_load=false,event_returned=false;
     std::uint64_t ticket=0,retry_at=0,actor_until=0;
@@ -46,7 +49,7 @@ pending_inventory::LoadedWitness private_loaded; // survives transport reset dur
 save_world_witness::Ledger world_ledger;
 thread_local std::uint64_t owner_epoch=0; // set only by CLevel::OnFrame, never by a save callback
 void fence_local(bool loading=false)noexcept{
-    r.package.reset();r.proof.reset();r.recorded_lineage={};
+    r.observer_checkpoint.fence();r.package.reset();r.proof.reset();r.recorded_lineage={};
     native::fence_dropin_base();if(loading)origin::native_load_fence();else origin::invalidate();
 }
 std::uint32_t baseline_sequence=0; // process-local monotonic generation; never reuse on a native reset
@@ -119,6 +122,29 @@ bool matching_host_actor(){
     if(!graph_name||!live_name||std::strcmp(graph_name,live_name)||
        campaign_level_id(std::string("openxray16:")+graph_name)!=r.level)return false;
     return true;
+}
+// Only the explicitly selected host-side pending observer experiment. Never
+// expand the actual Ready roster or use a synthetic companion CSE as actor.
+std::optional<host_only_rollback::Owner> observer_owner(){
+    const auto* flag=std::getenv("OXRMP_HOST_OBSERVER_WALK");
+    if(!flag||std::strcmp(flag,"1")||!dropin_local::opt_in()||!native::is_host()||!native::shared_campaign()||
+       native::ordinary_host_pending()||!native::sync_members().empty()||!matching_host_actor()||
+       r.busy||r.committed||manual.held||r.ticket||r.unmanaged_load||checkpoints::travel_active()||!Level().Server)return {};
+    const auto a=native::companion_authority();
+    const auto world=campaign_world::capture();
+    auto& host=*Level().Server;auto& sim=ai().alife();auto* story=sim.graph().actor();auto* local=host.GetServerClient();
+    if(!a.open()||!world.valid()||!story||!local||!local->flags.bLocal||!local->flags.bConnected||
+       host.ID_to_client(local->ID)!=local||!story->owner||story->owner!=local||story->owner->owner!=story||
+       !story->m_bALifeControl||!story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||story->ID!=g_actor->ID()||
+       Level().Objects.net_Find(story->ID)!=g_actor||host.ID_to_entity(story->ID)!=story||sim.objects().object(story->ID,true)!=story)
+        return {};
+    return host_only_rollback::Owner{&host,&Level(),story,g_actor,world,a.session,r.level,a.world,story->ID,0};
+}
+host_only_rollback::Life observer_life(float hp)noexcept{
+    if(!g_actor||!std::isfinite(hp))return host_only_rollback::Life::unknown;
+    if(g_actor->g_Alive()&&hp>0.f)return host_only_rollback::Life::alive;
+    if(!g_actor->g_Alive()&&hp<=0.f)return host_only_rollback::Life::dead;
+    return host_only_rollback::Life::unknown;
 }
 host_save_baseline::Context host_context(){
     if(native::ordinary_host_pending()||!safe_save()||manual.held||r.busy||r.committed||r.ticket||r.unmanaged_load||!matching_host_actor())return {};
@@ -340,6 +366,13 @@ bool publish_local()noexcept{
             }
             r.package=*m;
             private_loaded.clear(); // never fall back to an older native load after a new group/package
+            // Keep a local eligibility witness only after the actual native
+            // writer, immutable export, and exact private member group exist.
+            // No Ready IDs, rescue receipt, stock slot write or load command.
+            if(exact_native_witness)if(const auto owner=observer_owner()){
+                if(r.observer_checkpoint.arm(*owner,observer_life(g_actor->GetfHealth()),{*m,*r.proof,image,dir}))
+                    Msg("OXRMP: verified host-only observer rollback eligibility generation %u (no automatic load)",b.generation);
+            }
             if(r.proof && r.proof->base==b){
                 const auto& w=*r.proof->data;
                 Msg("OXRMP: stock checkpoint %u: %u party, %u saved objects, %u tasks, journal rev %u (local writer proof only)",
@@ -482,8 +515,24 @@ void tick(){
         }
     }
     if(r.committed&&r.busy&&r.actor_until&&t>=r.actor_until){missing();return;}
-    if(!engine())return;
+    if(!engine()){r.observer_checkpoint.fence();return;}
     const float hp=g_actor->GetfHealth();
+    // The host-only observer path has no legacy rescue quorum. On the real
+    // story actor's verified death edge, check the exact local checkpoint;
+    // revoke pending bodies and offers but never synthesize an automatic
+    // QuickLoad. A future restore coordinator must revalidate the pinned
+    // bytes, owner and group again when authorizing the actual engine load.
+    if(const auto owner=observer_owner()){
+        if(const auto notice=r.observer_checkpoint.observe(*owner,observer_life(hp))){
+            fence_local();r.baseline.clear();
+            if(notice->eligible)
+                notify("Host died. Verified local checkpoint is eligible; automatic restore is not enabled. Load the marked host save.",
+                       u8"Хост погиб. Локальная точка проверена; автоматический откат пока выключен. Загрузите помеченное сохранение хоста.");
+            else
+                notify("Host died. No exact private checkpoint eligibility; observers disconnected. Load a verified host save.",
+                       u8"Хост погиб. Общая локальная точка не подтверждена; наблюдатели отключены. Загрузите проверенное сохранение хоста.");
+        }
+    }else r.observer_checkpoint.fence();
     if(!std::isfinite(hp))return;
     const bool alive=g_actor->g_Alive()&&hp>0.f;
     native::rescue_health(alive?static_cast<std::uint16_t>((std::max)(1l,std::lround((std::min)(1.f,hp)*1000.f))):0);

@@ -1,0 +1,128 @@
+#pragma once
+#include "dropin_member_binding.hpp"
+#include "save_world_witness.hpp"
+#include "oxrmp/personal_profile_store.hpp"
+
+namespace oxrmp::host_only_rollback {
+// Host-only eligibility, NOT a load ticket or a rescue participant. All four
+// pointers describe the actual native owner's incarnation; they are retained
+// as opaque identity comparisons, never dereferenced by this gate.
+struct Owner {
+    const void* server;const void* scene;const void* story;const void* actor;
+    party_profile::World world;
+    std::uint64_t epoch{},level{};
+    std::uint32_t world_epoch{};
+    std::uint16_t actor_id=UINT16_MAX;
+    unsigned ready_guests{};
+    bool valid()const noexcept{return server&&scene&&story&&actor&&world.valid()&&epoch&&level&&
+        (world_epoch&1u)&&actor_id!=UINT16_MAX&&ready_guests==0;}
+    bool same(const Owner& o)const noexcept{
+        return valid()&&o.valid()&&server==o.server&&scene==o.scene&&story==o.story&&actor==o.actor&&
+            world==o.world&&epoch==o.epoch&&level==o.level&&world_epoch==o.world_epoch&&actor_id==o.actor_id;
+    }
+};
+enum class Life {unknown,alive,dead};
+struct Candidate {
+    dropin_local::Manifest package;
+    save_world_witness::Proof proof;
+    party_disk::Pinned image; // already captured immutable native writer bytes, no second permanent copy
+    std::filesystem::path transfer; // trusted locally configured directory only
+};
+// Output is intentionally metadata, not a path, pinned image, authorization
+// token or engine load command. It indicates eligibility for a future separate
+// owner-thread restore coordinator, not that any restore was executed.
+struct Notice {bool eligible{};bootstrap::BaselineId base;};
+inline bool matching_binding(const personal::Binding& a,const personal::Binding& b){
+    return a.manifest()==b.manifest()&&a.campaign()==b.campaign()&&a.player()==b.player();
+}
+inline bool matching_member(const personal::CheckpointMember& a,const personal::CheckpointMember& b){
+    return matching_binding(a.key,b.key)&&a.expected_revision==b.expected_revision&&a.state==b.state;
+}
+inline personal::CheckpointKey key(const dropin_local::Manifest& m){
+    return {m.base.level,m.base.receipt,m.base.byte_count};
+}
+inline bool native_source(const Owner& owner,const Candidate& c){
+    const auto& m=c.package;const auto& proof=c.proof;
+    if(!owner.valid()||!dropin_local::valid(m)||m.base.epoch!=owner.epoch||m.base.level!=owner.level||
+       !(m.world==owner.world)||!proof.data||!(proof.base==m.base)||proof.campaign!=m.campaign||
+       !proof.journal_revision||!proof.data->object_digest||!proof.data->journal.digest||
+       !c.image||c.image->receipt!=m.base.receipt||c.image->bytes.size()!=m.base.byte_count)return false;
+    const save_world_witness::Scope expected{owner.world,owner.epoch,owner.level,owner.actor_id,{1}};
+    if(!(proof.data->party==expected)||proof.data->objects.empty()||proof.data->objects.size()>65535||
+       !checkpoint_size::valid_image(c.image->bytes.size())||
+       checkpoint_file::fingerprint(c.image->bytes.data(),c.image->bytes.size())!=m.base.receipt)return false;
+    unsigned actors=0;for(const auto& o:proof.data->objects)if(o.id==owner.actor_id){
+        if(o.parent!=UINT16_MAX)return false;
+        ++actors;
+    }
+    checkpoint_file::Header h{};std::memcpy(h.data(),c.image->bytes.data(),sizeof(h));
+    return actors==1&&h[0]==UINT32_MAX&&h[1]==7&&h[2]&&h[2]<=512u*1024u*1024u;
+}
+// Recheck the latest exact private export and compare its stock bytes with
+// the pinned writer image, not with a fingerprint alone. Read only the
+// existing local durable group, never enroll a member or fall back to starter.
+inline std::optional<personal::CheckpointMember> local_checkpoint(const Candidate& c)noexcept{
+    try{
+        const auto& m=c.package;
+        const auto declared=dropin_local::discover(c.transfer);
+        if(!declared||!dropin_local::same(*declared,m)||!c.image||c.image->bytes.size()!=m.base.byte_count||
+           !dropin_local::io::private_dir(c.transfer)||!dropin_local::io::private_dir(c.transfer.parent_path()))return {};
+        const auto member=dropin_member::binding(c.transfer,m.target,m.campaign);
+        if(!member)return {};
+        const auto file=c.transfer/(m.slot+".scop");
+        if(!dropin_local::io::ordinary(file,false)||std::filesystem::hard_link_count(file)!=1||
+           c.image->bytes.size()<=sizeof(checkpoint_file::Header))return {};
+        checkpoint_file::Header h{};std::memcpy(h.data(),c.image->bytes.data(),sizeof(h));
+        if(!checkpoint_file::verify(file,h,c.image->bytes.data()+sizeof(h),c.image->bytes.size()-sizeof(h)))return {};
+        const personal::Store store(c.transfer.parent_path());
+        auto group=store.load_checkpoint(m.target,m.campaign,key(m));
+        if(group.status!=personal::Status::restored||group.members.size()!=1||
+           !matching_binding(group.members.front().key,*member)||!group.members.front().expected_revision||
+           !personal::valid(group.members.front().state))return {};
+        return std::move(group.members.front());
+    }catch(...){return {};}
+}
+class Gate final {
+    struct Armed {Candidate candidate;personal::CheckpointMember member;};
+    std::optional<Owner> owner_;
+    std::optional<Armed> armed_;
+    std::uint32_t greatest_generation_{};
+    bool positive_{};
+public:
+    // A native fence, invalid observation, actor replacement or roster change
+    // invalidates both life continuity and the candidate. Keep the generation
+    // high water across fences: a used image cannot silently be armed again.
+    void fence() noexcept{owner_.reset();armed_.reset();positive_=false;}
+    bool arm(const Owner& owner,Life life,const Candidate& c)noexcept{
+        try{
+            fence();
+            if(life!=Life::alive||!native_source(owner,c)||c.package.base.generation<=greatest_generation_)return false;
+            // An exact writer generation gets one eligibility attempt, even
+            // if its group/disk evidence was missing. A later-created group
+            // may not retroactively bless an earlier checkpoint.
+            greatest_generation_=c.package.base.generation;
+            auto member=local_checkpoint(c);if(!member)return false;
+            armed_=Armed{c,std::move(*member)};owner_=owner;positive_=true;
+            return true;
+        }catch(...){fence();return false;}
+    }
+    std::optional<Notice> observe(const Owner& owner,Life life)noexcept{
+        if(!owner.valid()||life==Life::unknown){fence();return {};}
+        if(!owner_||!owner_->same(owner)){fence();owner_=owner;positive_=life==Life::alive;return {};}
+        if(life==Life::alive){positive_=true;return {};}
+        if(!positive_)return {}; // starting dead, repeated zero, or replay
+        positive_=false;
+        // Irrevocably consume before any disk/group checks. A failure cannot
+        // later become a valid death transition merely because files change.
+        auto saved=std::move(armed_);armed_.reset();
+        if(!saved)return Notice{};
+        const auto& c=saved->candidate;
+        Notice result{false,c.package.base};
+        try{
+            const auto group=local_checkpoint(c);
+            result.eligible=native_source(owner,c)&&group&&matching_member(saved->member,*group);
+        }catch(...){result.eligible=false;}
+        return result;
+    }
+};
+}

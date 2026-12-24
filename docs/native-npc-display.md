@@ -104,3 +104,46 @@ other's actual fixture-applied pose and never itself, older read-only observer
 gets neither control nor new scene, withdrawal on disconnect without a new
 source publication, exact grant/offer validation and fence cleanup. The
 fixture is not a two-copy CoP Windows graphics or gameplay test.
+
+## Observed host/NPC animation (experimental opt-in NPSA)
+
+This optional movement-only controlled scene adds grant-bound ON v2/type 5 visual
+observations to NPS8. Earlier experimental ON v1/type5 is refused; both
+NPSA copies must use the same build. Existing NPS1..9 and action pairing are unchanged.
+Launch a movement-only controlled observer on Windows with
+`-Mode client -ControlObserver -VisualAnimation` (the host uses the
+existing `-Mode host -HostObserverWalk`). Do not combine this opt-in with
+`-ObserverActions`; NPSA has no guest actions.
+
+The actual host's installed scene provides at most 16 bounded live/observed
+rows (host body first, then active NPC animations), in the same complete
+canonical native scan. An active item fingerprint comes from the actual
+host actor or NPC's active in-game model. Fire/reload classification requires
+the already-active stock in-game item state **and** an observed matching
+stock animation blend of that exact model. The packet carries only bounded
+position/heading and local model/item/clip fingerprints with a closed visual
+category; no damage, ammunition, hit, firing/reload command, animation
+callback, model path or stock packet. If the locally installed exact item
+asset/bones or cycle cannot resolve, hide the item or retain ordinary
+locomotion. Repeated observer snapshots do not restart a one-shot action.
+
+An NPC can receive a separate render-only death pose **only** when the
+canonical host row is actually dead and the host still has an observed
+local stock death cycle. It expires on absence, and suppresses the older
+living projection for its freshness window. No universal death clip is
+invented, no ragdoll/physics/corpse interaction is created, and no death or
+combat is implemented for private companion bodies. Actual stock actor death
+usually invalidates its animation / triggers a host checkpoint boundary; this
+overlay does not reproduce those physics or override rollback.
+
+Observation expiry is 500 ms, and the complete row list is tied to the
+verified drop-in offer and exact current recipient body-grant serial. A stop
+or replacement hides the old overlay immediately, even on the same offer;
+a successor grant waits for a new actual host observation instead of
+relabeling an older cached image. The new
+`verified_visual_overlay` test exercises local clip matching/ambiguity,
+actual ENet fixture observations, no synthetic death before the host's
+canonical row dies, withdrawal and expiry, old NPS8 behavior, and no action
+pairing or gameplay membership. Native source and render types must compile
+against the pinned OpenXRay; actual game assets and pixels still require
+the two-copy Windows/GOG playtest.

@@ -1,0 +1,185 @@
+// Genuine native CSE, xrServer stock registry and independent prepared
+// xrClientData owner; the pending ENet guest is NEVER made Ready.
+#include "StdAfx.h"
+#include "native_guest_registry.hpp"
+#include "resident_actor.hpp"
+#include "pending_resident_book.hpp"
+#include "object_factory.h"
+#include <chrono>
+#include <cstdio>
+#include <thread>
+#ifndef MASTER_GOLD
+extern SFillPropData fp_data;
+#endif
+using namespace oxrmp;
+using namespace std::chrono;
+#define CHECK(b) do{if(!(b)){std::fprintf(stderr,"native guest registry line %d: %s\n",__LINE__,#b);return false;}}while(false)
+// The native compressor asks for game mode during cold server construction.
+// Supply only this answer, with no frontend or native transport initialized.
+bool IsGameTypeSingle() noexcept{
+    if(!GEnv.isDedicatedServer||g_pGameLevel||g_actor||g_ai_space||GEnv.ScriptEngine)std::abort();
+    return true;
+}
+namespace {
+constexpr auto fixture_class=xray::make_clsid("OX_GREG ");
+struct NoFactory final:CObjectItemAbstract{
+    NoFactory():CObjectItemAbstract(fixture_class,"guest_registry_actor"){}
+    ObjectFactory::ClientObjectBaseClass* client_object()const override{std::abort();}
+    CSE_Abstract* server_object(LPCSTR)const override{std::abort();}
+};
+struct Catalog final:CObjectFactory {void enable(){add(xr_new<NoFactory>());}};
+}
+namespace oxrmp::native_guest {
+// Access-only friend staged in the test header, no change to xrServer layout.
+class Fixture final:private xrServer{
+    xrClientData local_,candidate_;
+    lifetime::Owner candidate_lifetime_;
+    CSE_ALifeCreatureActor story_{resident::stock_actor_section()};
+    struct Graph final:CALifeGraphRegistry{explicit Graph(CSE_ALifeCreatureActor* s){m_actor=s;}}graph_{&story_};
+    unsigned unexpected_=0;
+public:
+    Fixture(){
+        game=nullptr;local_.server=this;local_.ID.set(1);local_.flags.bLocal=true;local_.flags.bConnected=true;
+        candidate_.server=this;candidate_.ID.set(91);candidate_.flags.bLocal=false;candidate_.flags.bConnected=false;
+        candidate_.net_PassUpdates=FALSE;SV_Client=&local_;
+        net_players.AddNewClient(&local_);net_players.AddNewClient(&candidate_);
+        story_.s_flags.set(M_SPAWN_OBJECT_ASPLAYER,true);story_.m_bALifeControl=true;story_.m_wVersion=SPAWN_VERSION;
+        story_.ID=PerformIDgen(u16(-1));story_.owner=&local_;local_.owner=&story_;entities.emplace(story_.ID,&story_);
+    }
+    ~Fixture(){
+        if(candidate_.owner||entities.size()!=1||ID_to_entity(story_.ID)!=&story_||local_.owner!=&story_)std::terminate();
+        entities.erase(story_.ID);FreeID(story_.ID,0);story_.owner=nullptr;
+        net_players.FindAndEraseClient([this](IClient* c){return c==&candidate_;});
+        net_players.FindAndEraseClient([this](IClient* c){return c==&local_;});
+        local_.owner=nullptr;local_.server=candidate_.server=nullptr;SV_Client=nullptr;
+    }
+    xrServer& server(){return *this;}
+    xrClientData& host(){return local_;}
+    xrClientData& candidate(){return candidate_;}
+    lifetime::Mark candidate_mark()const{return candidate_lifetime_.mark();}
+    CSE_ALifeCreatureActor& story(){return story_;}
+    bool stable()const{
+        return graph_.actor()==&story_&&story_.owner==&local_&&local_.owner==&story_&&
+            !candidate_.net_Ready&&!candidate_.net_Accepted&&!candidate_.flags.bConnected&&!unexpected_&&
+            !g_actor&&!g_pGameLevel&&!g_ai_space;
+    }
+    std::size_t count(){return GetEntitiesNum();}
+    bool stock_ok(){
+#ifdef DEBUG
+        if(!verify_entities())return false;
+#endif
+        return stable()&&ID_to_entity(story_.ID)==&story_&&ID_to_client(candidate_.ID)==&candidate_;
+    }
+private:
+    void SendBroadcast(ClientID,NET_Packet&,u32)override{++unexpected_;}
+    void SendTo_LL(ClientID,void*,u32,u32,u32)override{++unexpected_;}
+};
+}
+namespace {
+bool run(){
+    using namespace native_guest;
+    using namespace observer_control;
+    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest({{1,2},{3,4}},"native-guest-registry"),wire_version};
+    const auto level=campaign_level_id(profile.adapter);
+    constexpr std::uint64_t epoch=71;
+    const personal::Guid campaign{700,414};
+    const auto member=personal::bind_guest(profile,campaign,{5,17}),other=personal::bind_guest(profile,campaign,{5,18});
+    CHECK(member&&other);
+    Endpoint host,guest;std::uint16_t port=46650;while(port<46750&&!host.listen_dropin(port,profile,825))++port;
+    CHECK(port<46750&&host.ready()&&host.enable_observer_control_host());
+    EnvironmentState sky;sky.level=level;sky.revision=1;sky.cycle="mist";sky.frame_key={77,78};
+    CHECK(host.observe_environment(sky)&&host.publish_agent_scan(true,{})&&host.observe_journal({}));
+    bootstrap::BaselineId base{epoch,level,821,45000,1};
+    CHECK(host.publish_dropin(profile,campaign,base)&&guest.connect_dropin(port,profile,"127.0.0.1",true,true,true));
+    Fixture stock;int scene;Scope scope{&stock.server(),&scene,&stock.story(),epoch,host.ground_generation(),level};
+    CHECK(stock.stock_ok()&&stock.count()==1);
+    Fvector v[4];v[0].set(-3,0,-3);v[1].set(3,0,-3);v[2].set(3,0,3);v[3].set(-3,0,3);
+    CDB::TRI tri[2]{};const unsigned faces[2][3]={{0,1,2},{0,2,3}};
+    for(unsigned i=0;i<2;++i)for(unsigned j=0;j<3;++j)tri[i].verts[j]=faces[i][j];
+    CDB::MODEL mesh;mesh.build(v,4,tri,2);Fbox bounds;bounds.vMin.set(-3,-.1f,-3);bounds.vMax.set(3,3,3);
+    Book<resident::Body> bodies;
+    auto pump=[&]{
+        host.poll();if(guest.active())guest.poll();host.enable_observer_actions_host(*member);
+        const auto links=host.observer_control_links();bodies.sync(scope,links,[&](const Link&){
+            Fvector at;at.set(1,0,1);auto b=resident::Body::at_host(at,fixture_class);
+            return b&&b->drive(mesh,bounds,{0,0,9000,-500},0.f)?std::move(b):nullptr;
+        });
+        for(std::size_t i=0;i<links.size;++i)if(auto l=bodies.lease(links.members[i].offer.token)){
+            host.arm_observer_control(*l);
+            bodies.observe(*l,[&](auto& b){auto p=b.walk_pose();return p&&host.publish_observer_feedback(*l,*p,b.walk_pitch());});
+        }
+    };
+    auto wait=[&](auto f){auto end=steady_clock::now()+seconds(5);do{pump();if(f())return true;std::this_thread::sleep_for(milliseconds(2));}while(steady_clock::now()<end);return false;};
+    CHECK(wait([&]{return guest.dropin_snapshot_complete();}));const auto offer=guest.dropin_offer();CHECK(offer&&guest.request_observer_control(*offer));
+    CHECK(wait([&]{return bool(guest.observer_control_view(*offer));}));const auto lease=bodies.lease(offer->token);CHECK(lease);
+    bool allow=true,reject_post=false;unsigned actual_rollback_checks=0;
+    Registry registry(host,stock.server(),stock.story(),stock.host(),scope,
+        [&]{return allow&&stock.stable();},
+        [&](u16 id){ // This callback makes rollback exercise an actually inserted stock object.
+            if(reject_post&&stock.server().ID_to_entity(id)){++actual_rollback_checks;return false;}
+            return true; // fixture has no ALife registry; production must prove actual absence
+        },
+        [&](const Lease& l){std::optional<Registry::Seed> p;bodies.observe(l,[&](auto& b){if(auto a=b.walk_pose())p=Registry::Seed{*a,b.walk_pitch()};return bool(p);});return p;});
+    CHECK(!registry.create(*lease,*member,stock.candidate(),stock.candidate_mark())); // not paired
+    CHECK(!registry.create(*lease,*member,stock.candidate(),{}));
+    CHECK(guest.request_observer_pairing(*offer,*member)&&wait([&]{return guest.observer_pairing_ready(*offer);}));
+    CHECK(!registry.create(*lease,*member,stock.candidate(),{}));
+    CHECK(!registry.create(*lease,*other,stock.candidate(),stock.candidate_mark())&&!registry.create(*lease,*member,stock.host(),stock.candidate_mark()));
+    reject_post=true;CHECK(!registry.create(*lease,*member,stock.candidate(),stock.candidate_mark())&&actual_rollback_checks==1&&stock.count()==1&&
+        !stock.candidate().owner&&stock.stock_ok());
+    reject_post=false;auto h=registry.create(*lease,*member,stock.candidate(),stock.candidate_mark());
+    CHECK(h&&stock.count()==2&&stock.stock_ok());
+    auto actual=registry.resolve(*h,*lease,*member);
+    CHECK(actual&&actual->id==h->id()&&actual->native_client==91&&actual->body.position[0]==100&&actual->body.position[2]==100&&actual->body.yaw==9000&&actual->pitch==-500&&actual->birth&&actual->offer==offer->token&&actual->member==member->player()&&actual->world==scope.world);
+    bool worker_denied=false;std::thread worker([&]{worker_denied=!registry.resolve(*h,*lease,*member)&&!registry.retire(*h)&&registry.reap()==0;});worker.join();
+    CHECK(worker_denied&&registry.resolve(*h,*lease,*member));
+    auto* registered=dynamic_cast<CSE_ALifeCreatureActor*>(stock.server().ID_to_entity(h->id()));
+    CHECK(registered&&registered==stock.candidate().owner&&registered->owner==&stock.candidate()&&registered!=&stock.story()&&
+          !registered->m_bALifeControl&&!registered->m_bDirectControl&&!registered->can_save()&&!registered->net_Ready&&
+          !registered->s_flags.is(M_SPAWN_OBJECT_LOCAL|M_SPAWN_OBJECT_ASPLAYER)&&registered->m_wVersion==SPAWN_VERSION);
+    CALifeObjectRegistry isolated(nullptr);isolated.objects().emplace(h->id(),registered);
+    CMemoryWriter bytes;isolated.save(bytes);isolated.objects().erase(h->id());
+    IReader saved(bytes.pointer(),bytes.size());CHECK(saved.find_chunk(OBJECT_CHUNK_DATA)==sizeof(u32)&&saved.r_u32()==0);
+    CHECK(!registry.resolve(*h,*lease,*other)&&!registry.create(*lease,*member,stock.candidate(),stock.candidate_mark())&&host.sync_members().empty()&&!guest.id()&&!guest.is_ready());
+    host.fence_dropin();
+    CHECK(!lease->alive()&&!registry.resolve(*h,*lease,*member)&&registry.reap()==1&&stock.count()==1&&!stock.candidate().owner&&stock.stock_ok());
+    CHECK(!registry.retire(*h)&&!registry.create(*lease,*member,stock.candidate(),stock.candidate_mark()));
+    CHECK(wait([&]{return !guest.dropin_offer();}));
+    ++base.generation;++base.receipt;++sky.revision;
+    CHECK(wait([&]{return host.observe_environment(sky);})&&host.publish_agent_scan(true,{})&&host.publish_dropin(profile,campaign,base));
+    CHECK(wait([&]{return guest.dropin_snapshot_complete();}));auto next=guest.dropin_offer();
+    CHECK(next&&!bootstrap::same(*offer,*next)&&guest.request_observer_control(*next)&&wait([&]{return bool(guest.observer_control_view(*next));}));
+    const auto fresh=bodies.lease(next->token);CHECK(fresh&&guest.request_observer_pairing(*next,*member)&&wait([&]{return guest.observer_pairing_ready(*next);}));
+    auto h2=registry.create(*fresh,*member,stock.candidate(),stock.candidate_mark());CHECK(h2&&!registry.resolve(*h,*fresh,*member)&&registry.resolve(*h2,*fresh,*member));
+    CHECK(registry.retire(*h2)&&!registry.resolve(*h2,*fresh,*member)&&!registry.create(*fresh,*member,stock.candidate(),stock.candidate_mark())&&stock.stock_ok());
+    // Native owner can only stage a successor from a genuinely fresh Offer.
+    host.fence_dropin();CHECK(wait([&]{return !guest.dropin_offer();}));
+    ++base.generation;++base.receipt;++sky.revision;
+    CHECK(wait([&]{return host.observe_environment(sky);})&&host.publish_agent_scan(true,{})&&host.publish_dropin(profile,campaign,base));
+    CHECK(wait([&]{return guest.dropin_snapshot_complete();}));auto last=guest.dropin_offer();
+    CHECK(last&&guest.request_observer_control(*last)&&wait([&]{return bool(guest.observer_control_view(*last));}));
+    const auto final=bodies.lease(last->token);CHECK(final&&guest.request_observer_pairing(*last,*member)&&wait([&]{return guest.observer_pairing_ready(*last);}));
+    auto h3=registry.create(*final,*member,stock.candidate(),stock.candidate_mark());
+    CHECK(h3&&registry.resolve(*h3,*final,*member)&&!registry.resolve(*h2,*final,*member));
+    guest.close();CHECK(wait([&]{return !final->alive();}));
+    CHECK(!registry.resolve(*h3,*final,*member)&&registry.reap()==1&&stock.count()==1&&!stock.candidate().owner&&stock.stock_ok());
+    std::puts("NATIVE_GUEST_REGISTRY_OK: actual CSE/id/owner, rollback after insertion, non-saving, fence/reconnect, no gameplay Ready");
+    return true;
+}
+}
+int main(){
+    Memory._initialize();static char args[]="";Core.Params=args;GEnv.isDedicatedServer=true;
+    bool ok=false;{
+        static char config[]="[actor]\nclass=OX_GREG\nef_creature_type=1\nmax_item_mass=35\ncustom_data=not-mounted-in-this-fixture\n";
+        IReader reader(config,sizeof(config)-1);CInifile settings(&reader);pSettings=&settings;
+        auto* cat=xr_new<Catalog>();g_object_factory=cat;cat->enable();
+#ifndef MASTER_GOLD
+        ++fp_data.counter;
+#endif
+        ok=run();
+#ifndef MASTER_GOLD
+        --fp_data.counter;
+#endif
+        xr_delete(g_object_factory);pSettings=nullptr;
+    }Memory._destroy();return ok?0:1;
+}

@@ -4,6 +4,7 @@
 #include "oxrmp/dropin_bootstrap.hpp"
 #include "oxrmp/observer_control.hpp"
 #include "oxrmp/observer_scene.hpp"
+#include "oxrmp/visual_overlay.hpp"
 #include "oxrmp/observer_action.hpp"
 #include <functional>
 #include "oxrmp/entity_probe.hpp"
@@ -26,7 +27,7 @@ public:
     bool connect(std::uint16_t port, const Profile&, const char* address="127.0.0.1");
     // Explicit, loopback-only experiment. A probe is NOT an admitted player.
     bool listen_dropin(std::uint16_t port,const Profile&,std::uint64_t unique_session,const char* ip="127.0.0.1");
-    bool connect_dropin(std::uint16_t port,const Profile& installed,const char* ip="127.0.0.1",bool observe_scene=false,bool control_observer=false,bool action_observer=false);
+    bool connect_dropin(std::uint16_t port,const Profile& installed,const char* ip="127.0.0.1",bool observe_scene=false,bool control_observer=false,bool action_observer=false,bool visual_observer=false);
     bool capture_npc_models() const;
     bool observe_npc_models(const std::map<std::uint64_t,std::uint64_t>& local_mesh_by_incarnation);
     npc_scene::View npc_scene_view(const bootstrap::Offer& verified) const;
@@ -35,6 +36,9 @@ public:
     bool capture_npc_host() const;
     bool observe_npc_host(std::optional<npc_scene::HostActor>);
     std::optional<npc_scene::HostImage> npc_host_view(const bootstrap::Offer& verified) const;
+    bool capture_visual_overlay()const;
+    bool publish_visual_overlay(std::vector<visual_overlay::Row>);
+    std::shared_ptr<const visual_overlay::Frame> visual_overlay_view(const bootstrap::Offer& verified)const;
     bool publish_dropin(const Profile& native_target,party_profile::Guid campaign,const bootstrap::BaselineId& exact_native_image);
     void fence_dropin();
     lifetime::Mark dropin_link_lifetime()const noexcept; // local pending guest socket only, not membership/ready

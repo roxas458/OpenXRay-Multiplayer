@@ -27,3 +27,23 @@ if(TARGET xrLuaJIT)
   add_custom_target(oxrmp_check_stock_lua_actor_context COMMAND $<TARGET_FILE:oxrmp_native_stock_lua_actor_context>
     DEPENDS oxrmp_native_stock_lua_actor_context VERBATIM)
 endif()
+
+# Research-only exact pinned stock condlist context. Never installed or linked
+# into xrGame; does not activate a quest or alter the pinned source tree.
+if(TARGET xrLuaJIT)
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(Python3_Interpreter_FOUND)
+    set(_participant_fixture "${CMAKE_CURRENT_BINARY_DIR}/xr_logic_participant_fixture.script")
+    add_custom_command(OUTPUT "${_participant_fixture}"
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/prepare_participant_logic.py"
+        "${XRAY_SOURCE_DIR}/res/gamedata/scripts/xr_logic.script" "${_participant_fixture}"
+      DEPENDS "${XRAY_SOURCE_DIR}/res/gamedata/scripts/xr_logic.script"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/prepare_participant_logic.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/participant_condlist_context.lua" VERBATIM)
+    add_executable(oxrmp_native_stock_participant_condlist EXCLUDE_FROM_ALL tests/native_stock_participant_condlist.cpp)
+    target_link_libraries(oxrmp_native_stock_participant_condlist PRIVATE xrLuaJIT)
+    add_custom_target(oxrmp_check_stock_participant_condlist_research
+      COMMAND $<TARGET_FILE:oxrmp_native_stock_participant_condlist> "${_participant_fixture}"
+      DEPENDS oxrmp_native_stock_participant_condlist "${_participant_fixture}" VERBATIM)
+  endif()
+endif()

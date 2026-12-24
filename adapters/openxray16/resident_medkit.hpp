@@ -7,33 +7,54 @@
 #include <cstring>
 
 namespace oxrmp::resident_inventory {
+struct SupplyRecipe {personal::Kind kind;const char* section;CLASS_ID cls;};
+// Pinned object_factory_register.cpp maps these four native classes to
+// CSE_ALifeItem (CMedkit, CAntirad and CFoodItem frontend). No remote section
+// string, arbitrary stock ID, or script-defined constructor is accepted.
+inline constexpr std::array<SupplyRecipe,6> supply_recipes{{
+    {personal::Kind::medkit,"medkit",CLSID_IITEM_MEDKIT},
+    {personal::Kind::bandage,"bandage",CLSID_IITEM_BANDAGE},
+    {personal::Kind::antirad,"antirad",CLSID_IITEM_ANTIRAD},
+    {personal::Kind::bread,"bread",CLSID_IITEM_FOOD},
+    {personal::Kind::sausage,"kolbasa",CLSID_IITEM_FOOD},
+    {personal::Kind::tin,"conserva",CLSID_IITEM_FOOD}
+}};
+constexpr bool recipe_order(){for(std::size_t i=0;i<supplies.size();++i)if(supply_recipes[i].kind!=supplies[i])return false;return true;}
+static_assert(recipe_order(),"native and personal consumable catalogs must agree");
+inline constexpr const SupplyRecipe* recipe(personal::Kind k)noexcept{
+    for(const auto& row:supply_recipes)if(row.kind==k)return &row;
+    return nullptr;
+}
 // Actual stock CSE_ALifeItem, but privately held. No F_entity_Create, spawn
 // packets, shared ID allocator, owning server client, game-object or Lua.
 // This object is a native private resource, NOT a drawable/pickup CInventoryItem.
 // Composition matters: stock init() cross-casts sibling public CSE bases;
 // deriving privately from CSE_ALifeItem would break that stock dynamic cast.
-class NativeMedkit final {
+class NativeSupply final {
+    const personal::Kind kind_;
     CSE_ALifeItem item_;
     static inline std::atomic<std::uint64_t> created_{0},live_{0};
     const CInifile* settings_=pSettings;
-    explicit NativeMedkit():item_("medkit"){
+    explicit NativeSupply(const SupplyRecipe& entry):kind_(entry.kind),item_(entry.section){
         item_.init();item_.m_bALifeControl=false;item_.m_bDirectControl=false;
         item_.m_flags.set(item_.flCanSave|item_.flInteractive|item_.flUsefulForAI|item_.flVisibleForAI,false);
         item_.s_flags.set(M_SPAWN_OBJECT_LOCAL|M_SPAWN_OBJECT_ASPLAYER|M_SPAWN_OBJECT_PHANTOM,false);
         ++created_;++live_;
     }
 public:
-    ~NativeMedkit(){--live_;}
+    ~NativeSupply(){--live_;}
     // Read-only counters for the owner-thread native lifecycle test; never a
     // stock object identifier or a way to resolve an item.
     static std::uint64_t creations()noexcept{return created_.load();}
     static std::uint64_t living()noexcept{return live_.load();}
-    NativeMedkit(const NativeMedkit&)=delete;
-    NativeMedkit& operator=(const NativeMedkit&)=delete;
-    static bool config(){
-        constexpr const char* s="medkit";auto* c=pSettings;
-        if(!g_object_factory||item_script_policy::protected_section(c,s)||
-           !c->line_exist(s,"class")||c->r_clsid(s,"class")!=CLSID_IITEM_MEDKIT||
+    NativeSupply(const NativeSupply&)=delete;
+    NativeSupply& operator=(const NativeSupply&)=delete;
+    personal::Kind kind()const noexcept{return kind_;}
+    static bool config(personal::Kind kind=personal::Kind::medkit){
+        const auto* entry=recipe(kind);auto* c=pSettings;
+        if(!entry||!g_object_factory||item_script_policy::protected_section(c,entry->section))return false;
+        const auto* s=entry->section;
+        if(!c->line_exist(s,"class")||c->r_clsid(s,"class")!=entry->cls||
            !c->line_exist(s,"inv_weight")||!c->line_exist(s,"cost"))return false;
         auto boolean=[&](const char* name,bool expected){return !c->line_exist(s,name)||c->r_bool(s,name)==expected;};
         const auto weight=c->r_float(s,"inv_weight");
@@ -43,22 +64,41 @@ public:
             (!c->line_exist(s,"condition")||c->r_float(s,"condition")==1.f);
     }
     bool detached() const {
-        const auto& k=item_;
-        return settings_==pSettings&&k.m_tClassID==CLSID_IITEM_MEDKIT&&k.s_name.c_str()&&!std::strcmp(k.s_name.c_str(),"medkit")&&k.m_self==&k&&
-            k.m_fCondition==1.f&&std::isfinite(k.m_fMass)&&k.m_fMass>0.f&&k.m_dwCost>0&&k.m_upgrades.empty()&&!k.m_ini_file&&
+        const auto& k=item_;const auto* entry=recipe(kind_);
+        if(!entry||settings_!=pSettings||!config(kind_))return false;
+        return k.m_tClassID==entry->cls&&k.s_name.c_str()&&!std::strcmp(k.s_name.c_str(),entry->section)&&k.m_self==&k&&
+            k.m_fCondition==1.f&&std::isfinite(k.m_fMass)&&k.m_fMass==pSettings->r_float(entry->section,"inv_weight")&&
+            k.m_dwCost==pSettings->r_u32(entry->section,"cost")&&k.m_upgrades.empty()&&!k.m_ini_file&&
             (!k.m_ini_string.c_str()||!*k.m_ini_string.c_str())&&k.client_data.empty()&&
             !k.owner&&!k.net_Ready&&!k.m_alife_simulator&&!k.m_bOnline&&!k.m_bALifeControl&&!k.m_bDirectControl&&!k.can_save()&&
             !k.m_flags.is(k.flCanSave)&&!k.s_flags.test(M_SPAWN_OBJECT_LOCAL|M_SPAWN_OBJECT_ASPLAYER|M_SPAWN_OBJECT_PHANTOM)&&
             k.ID==u16(-1)&&k.ID_Parent==u16(-1)&&k.ID_Phantom==u16(-1)&&k.children.empty()&&!k.RespawnTime&&
             k.m_story_id==INVALID_STORY_ID&&k.m_spawn_story_id==INVALID_SPAWN_STORY_ID&&k.m_tSpawnID==ALife::_SPAWN_ID(-1);
     }
-    static std::unique_ptr<NativeMedkit> create(){
-        if(!config())return {};
-        auto item=std::unique_ptr<NativeMedkit>(new NativeMedkit());
+    static std::unique_ptr<NativeSupply> create(personal::Kind kind=personal::Kind::medkit){
+        const auto* entry=recipe(kind);if(!entry||!config(kind))return {};
+        auto item=std::unique_ptr<NativeSupply>(new NativeSupply(*entry));
         return item->detached()?std::move(item):nullptr;
     }
     void place(const Point& p)noexcept{item_.o_Position.set(p[0],p[1],p[2]);item_.State.position=item_.o_Position;}
     Point position()const noexcept{return {item_.o_Position.x,item_.o_Position.y,item_.o_Position.z};}
 };
-using NativeBook=Book<NativeMedkit>;
+// Explicitly selected richer inventory for a future typed action capability.
+// A missing/protected local recipe fails the entire staging of that profile;
+// an unsupported non-consumable row remains unchanged, not fabricated.
+struct NativeSuppliesCatalog {
+    static bool supports(personal::Kind k){return recipe(k)!=nullptr;}
+    static bool ready(){return pSettings&&g_object_factory;}
+    static std::unique_ptr<NativeSupply> create(personal::Kind k){return NativeSupply::create(k);}
+    static bool valid(const NativeSupply& item,personal::Kind k){return supports(k)&&item.kind()==k&&item.detached();}
+};
+struct NativeMedkitCatalog {
+    static bool supports(personal::Kind k){return k==personal::Kind::medkit;}
+    static bool ready(){return NativeSupply::config(personal::Kind::medkit);}
+    static std::unique_ptr<NativeSupply> create(personal::Kind k){return supports(k)?NativeSupply::create(k):nullptr;}
+    static bool valid(const NativeSupply& item,personal::Kind k){return supports(k)&&NativeSuppliesCatalog::valid(item,k);}
+};
+using NativeMedkit=NativeSupply;
+using NativeBook=Book<NativeSupply,NativeMedkitCatalog>; // NPS9 remains medicine-only, wire unchanged
+using NativeSuppliesBook=Book<NativeSupply,NativeSuppliesCatalog>;
 }

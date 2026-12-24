@@ -77,7 +77,9 @@ public:
         const bool scene=flag&&std::string_view(flag)=="1";
         control_requested_=scene&&static_surface::control_requested();
         actions_requested_=control_requested_&&static_surface::actions_requested();
-        return socket_->connect_dropin(port,candidate_->target,"127.0.0.1",scene,control_requested_,actions_requested_)?Result::connecting:Result::offline;
+        const auto* const visuals=std::getenv("OXRMP_LOCAL_ANIMATION_VIEW");
+        const bool observed=control_requested_&&!actions_requested_&&visuals&&std::string_view(visuals)=="1";
+        return socket_->connect_dropin(port,candidate_->target,"127.0.0.1",scene,control_requested_,actions_requested_,observed)?Result::connecting:Result::offline;
     }
     void stop(){verifying_.reset();entity_log_=false;socket_.reset();candidate_.reset();dir_.clear();job_=0;}
     bool poll(){

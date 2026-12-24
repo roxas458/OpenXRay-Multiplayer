@@ -1,5 +1,6 @@
 #pragma once
 #include "campaign_capture.hpp"
+#include "visual_overlay_native.hpp"
 #include "oxrmp/npc_scene.hpp"
 #include "shared_quest_panel.hpp"
 #include "host_field.hpp"
@@ -69,11 +70,14 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
     const u32 count=objects.o_count();
     s.local_scan_complete=false;
     const bool shared=native::shared_campaign();
-    if(count>8192){if(host&&shared){native::publish_agent_scan(false,{});if(native::capture_npc_models()){native::publish_npc_models({});native::publish_npc_camera(std::nullopt);}if(native::capture_npc_host())native::publish_npc_host(std::nullopt);}return;}
+    if(count>8192){if(host&&shared){native::publish_agent_scan(false,{});if(native::capture_npc_models()){native::publish_npc_models({});native::publish_npc_camera(std::nullopt);}if(native::capture_npc_host())native::publish_npc_host(std::nullopt);if(native::capture_visual_overlay())native::publish_visual_overlay({});}return;}
     bool complete=true;
     agent_roster::List roster;
     const bool render_scan=host&&shared&&native::capture_npc_models();
     std::map<std::uint64_t,std::uint64_t> models;
+    const bool animation_scan=host&&shared&&native::capture_visual_overlay();
+    std::vector<visual_overlay::Row> observed_actions;
+
     if(render_scan){
         // This is a read-only view of the actual story actor camera, not an
         // arbitrary peer-supplied point, freelook or independently spawned actor.
@@ -95,6 +99,8 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
             const auto visual=actor.inventory().ItemFromSlot(OUTFIT_SLOT)?actor.cNameVisual():actor.GetDefaultVisualOutfit();
             if(visual.c_str())shot=npc_scene::capture_host(visual.c_str(),{p.x,p.y,p.z},{k.x,k.y,k.z});
         }
+        if(animation_scan&&shot)if(const auto row=visual_overlay::observe(actor,{0,shot->model,0,0,shot->cm,shot->yaw},true))
+            observed_actions.push_back(*row);
         native::publish_npc_host(std::move(shot));
     }
     std::set<std::uint16_t> present;
@@ -123,9 +129,18 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
         if(s.agents.assign(local,a,submit)){
             submit(a);
             if(shared)roster.emplace_back(a.id,a.life);
-            if(render_scan&&a.life==AgentLife::alive&&obj->Visual()){
+            if((render_scan||animation_scan)&&obj->Visual()){
                 auto name=obj->cNameVisual();
-                if(name.c_str()){const auto mesh=npc_scene::model(name.c_str());if(!mesh.empty())models.emplace(a.id,model_id(mesh));}
+                if(name.c_str()){
+                    const auto mesh=npc_scene::model(name.c_str());const auto id=model_id(mesh);
+                    if(id&&render_scan&&a.life==AgentLife::alive)models.emplace(a.id,id);
+                    if(id&&animation_scan&&a.life!=AgentLife::retired){
+                        // This row is derived from the exact complete native scan,
+                        // never from a guest's action or attempted game input.
+                        if(const auto row=visual_overlay::observe(*obj,{a.id,id,0,0,a.position,a.yaw},a.life==AgentLife::alive))
+                            observed_actions.push_back(*row);
+                    }
+                }
             }
         }else complete=false;
     }
@@ -138,6 +153,17 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
     }
     s.local_scan_complete=complete;
     if(host&&shared){native::publish_agent_scan(complete,std::move(roster));if(render_scan)native::publish_npc_models(models);}
+    if(animation_scan){
+        // Keep the host and actual actions before idle held visuals; never
+        // block the underlying NPC scan or shared world on a large list.
+        std::sort(observed_actions.begin(),observed_actions.end(),[](const auto& a,const auto& b){
+            return std::make_tuple(a.id!=0,a.kind==visual_overlay::Kind::idle,a.id)<
+                   std::make_tuple(b.id!=0,b.kind==visual_overlay::Kind::idle,b.id);
+        });
+        if(observed_actions.size()>visual_overlay::max_rows)observed_actions.resize(visual_overlay::max_rows);
+        native::publish_visual_overlay(std::move(observed_actions));
+    }
+
 }
 inline void collect_tasks(State& s,bool host) {
     auto& manager=Level().GameTaskManager(); // constructed for a loaded non-dedicated CLevel

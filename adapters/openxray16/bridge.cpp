@@ -545,6 +545,8 @@ void publish_npc_models(const std::map<std::uint64_t,std::uint64_t>& models){if(
 void publish_npc_camera(std::optional<npc_scene::Camera> shot){if(endpoint)endpoint->observe_npc_camera(std::move(shot));}
 bool capture_npc_host() noexcept{return endpoint&&endpoint->capture_npc_host();}
 void publish_npc_host(std::optional<npc_scene::HostActor> shot){if(endpoint)endpoint->observe_npc_host(std::move(shot));}
+bool capture_visual_overlay() noexcept{return endpoint&&endpoint->capture_visual_overlay();}
+void publish_visual_overlay(std::vector<visual_overlay::Row> rows){if(endpoint)endpoint->publish_visual_overlay(std::move(rows));}
 bool publish_agent_scan(bool complete,agent_roster::List rows){return endpoint&&endpoint->publish_agent_scan(complete,std::move(rows));}
 bool agent_scan_verified(){return endpoint&&endpoint->agent_scan_verified();}
 bool observe_agent(const AgentState& state) { return is_host() && endpoint->observe_agent(state); }

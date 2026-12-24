@@ -1,0 +1,117 @@
+#pragma once
+#include "oxrmp/npc_scene.hpp"
+#include <cctype>
+#include <memory>
+
+namespace oxrmp::visual_overlay {
+// Explicit movement-only controlled scene + render-only visual observations.
+// The existing NPS1..9 protocols and all gameplay/action gates are unchanged.
+constexpr std::uint32_t capability=0x4e505341; // NPSA
+constexpr std::size_t max_rows=16;
+enum class Kind:std::uint8_t {idle,fire,reload,death};
+// These are stock LOCAL animation labels, never a peer-provided name.
+inline std::string clip_name(std::string_view input){
+    if(input.empty()||input.size()>96)return {};
+    std::string out;out.reserve(input.size());for(unsigned char c:input){
+        if(c>='A'&&c<='Z')c=static_cast<unsigned char>(c-'A'+'a');
+        if(!((c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_'))return {};
+        out.push_back(static_cast<char>(c));
+    }
+    return out;
+}
+inline bool clip_kind(std::string_view name,Kind kind){
+    const auto s=clip_name(name);if(s.empty()||kind==Kind::idle)return false;
+    const auto words="_"+s+"_";
+    const bool fire=words.find("_attack_")!=std::string::npos||words.find("_fire_")!=std::string::npos;
+    const bool reload=words.find("_reload_")!=std::string::npos;
+    const bool death=words.find("_death_")!=std::string::npos||words.find("_dead_")!=std::string::npos||words.find("_die_")!=std::string::npos;
+    if(unsigned(fire)+unsigned(reload)+unsigned(death)!=1)return false;
+    return (kind==Kind::fire&&fire)||(kind==Kind::reload&&reload)||(kind==Kind::death&&death);
+}
+inline std::uint64_t clip_id(std::string_view name,Kind kind){
+    if(!clip_kind(name,kind))return 0;
+    return model_id(clip_name(name)); // same bounded local fingerprint algorithm, separate clip domain
+}
+// id=0 is the host body, a positive id is an existing canonical campaign NPC.
+// No player/AI/native entity IDs, weapon state writes, sound or hit decisions.
+struct Row {
+    std::uint64_t id{},model{},held{},clip{};
+    std::array<std::int32_t,3> cm{};
+    std::int16_t yaw{};
+    Kind kind=Kind::idle;
+};
+inline bool valid(const Row& r){
+    if(!r.model||r.yaw < -18000||r.yaw>18000||r.kind<Kind::idle||r.kind>Kind::death)return false;
+    for(auto x:r.cm)if(x < -100000000||x>100000000)return false;
+    if(r.kind==Kind::idle)return !r.clip&&r.held; // only actual visible held item
+    if(r.kind==Kind::death)return r.id&&r.clip&&!r.held; // native NPC observed in actual death cycle
+    return r.clip&&r.held;
+}
+struct Frame {bootstrap::Token token;std::uint64_t grant{};std::uint32_t sequence{};std::vector<Row> rows;};
+inline bool valid(const Frame& f){
+    if(!bootstrap::wire::codec::token_ok(f.token)||!f.grant||!f.sequence||f.rows.size()>max_rows)return false;
+    bool first=true;std::uint64_t prev=0;
+    for(const auto& r:f.rows){if(!valid(r)||(!first&&r.id<=prev))return false;prev=r.id;first=false;}
+    return true;
+}
+namespace wire {
+namespace c=bootstrap::wire::codec;
+constexpr std::uint8_t version=2; // grant-bound experimental ON/type5; old v1 is refused
+constexpr std::size_t header=49,width=47;
+inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='N'&&d[2]==version&&d[3]==5;}
+inline Bytes encode(const Frame& f){
+    if(!valid(f))return {};
+    Bytes out{'O','N',version,5};c::put_token(out,f.token);c::put(out,f.grant,8);c::put(out,f.sequence,4);out.push_back(std::uint8_t(f.rows.size()));
+    for(const auto& r:f.rows){c::put(out,r.id,8);c::put(out,r.model,8);c::put(out,r.held,8);c::put(out,r.clip,8);
+        for(auto x:r.cm)c::put(out,std::uint32_t(x),4);
+        c::put(out,std::uint16_t(r.yaw),2);out.push_back(static_cast<std::uint8_t>(r.kind));}
+    return out;
+}
+inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
+    if(!prefix(d,n)||n<header||n>header+max_rows*width||(n-header)%width)return {};
+    c::Reader r{d+4,n-4};Frame f{r.token(),r.get(8),std::uint32_t(r.get(4)),{}};
+    const auto count=r.get(1);if(count>max_rows||r.n!=count*width)return {};
+    for(std::size_t i=0;i<count;++i){
+        Row row;row.id=r.get(8);row.model=r.get(8);row.held=r.get(8);row.clip=r.get(8);
+        for(auto& x:row.cm){auto u=r.get(4);x=static_cast<std::int32_t>(u<=INT32_MAX?std::int64_t(u):std::int64_t(u)-4294967296LL);}
+        const auto yaw=r.get(2);row.yaw=static_cast<std::int16_t>(yaw<=INT16_MAX?int(yaw):int(yaw)-65536);
+        row.kind=static_cast<Kind>(r.get(1));f.rows.push_back(row);
+    }
+    return valid(f)?std::optional<Frame>(std::move(f)):std::nullopt;
+}
+}
+class Mirror{
+    std::shared_ptr<const Frame> current_;
+public:
+    bool apply(const bootstrap::Token& bound,std::uint64_t own,Frame frame){
+        if(!(frame.token==bound)||!own||frame.grant!=own||!valid(frame)||
+           (current_&&frame.sequence<=current_->sequence))return false;
+        current_=std::make_shared<const Frame>(std::move(frame));return true;
+    }
+    const std::shared_ptr<const Frame>& view()const{return current_;}
+};
+// Local-only resolver contract. The opaque index comes from this installed
+// model's cycle map and must match its own safe native ID lookup. A duplicate
+// or ambiguous match is refused, even if a hostile hash happened to collide.
+class LocalClipMatch {
+    std::optional<std::uint32_t> found_;bool invalid_=false;
+public:
+    void offer(std::uint64_t token,Kind kind,std::string_view name,std::uint32_t index,std::uint32_t resolved){
+        if(!token||clip_id(name,kind)!=token)return;
+        if(index==UINT32_MAX||index!=resolved||found_){invalid_=true;return;}
+        found_=index;
+    }
+    std::optional<std::uint32_t> value()const{return invalid_?std::nullopt:found_;}
+};
+// Changes only when observed action identity changes, not for each network
+// refresh. Animation callbacks/stock weapon state are never invoked.
+class Playback {
+    Kind kind_=Kind::idle;std::uint64_t clip_{};
+public:
+    bool accept(Kind kind,std::uint64_t clip){
+        if(kind_==kind&&clip_==clip)return false;
+        kind_=kind;clip_=clip;return true;
+    }
+    bool clear(){return accept(Kind::idle,0);}
+};
+}
