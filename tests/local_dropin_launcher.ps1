@@ -7,7 +7,7 @@ function Assert-OxrTest($ok,[string]$why){if(!$ok){throw "FAILED: $why"}}
 function Reject-OxrTest([scriptblock]$f,[string]$why){$no=$false;try{& $f|Out-Null}catch{$no=$true};Assert-OxrTest $no $why}
 $parent=if(Test-OxrWindows){[Environment]::GetFolderPath('LocalApplicationData')}else{[IO.Path]::GetTempPath()}
 $oldVars=@{}
-foreach($name in @('OXRMP_APPLY_WORLD','OXRMP_LOCAL_DROPIN_DIR','OXRMP_PORT','OXRMP_LOCAL_STATIC_MAP','OXRMP_LOCAL_SPECTATOR')){$oldVars[$name]=[Environment]::GetEnvironmentVariable($name,'Process')}
+foreach($name in @('OXRMP_APPLY_WORLD','OXRMP_LOCAL_DROPIN_DIR','OXRMP_PORT','OXRMP_LOCAL_STATIC_MAP','OXRMP_LOCAL_SPECTATOR','OXRMP_LOCAL_CONTROL_OBSERVER','OXRMP_HOST_OBSERVER_WALK')){$oldVars[$name]=[Environment]::GetEnvironmentVariable($name,'Process')}
 $dir=Join-Path $parent ('oxrmp-launcher-'+[guid]::NewGuid().ToString('N'))
 $one=Join-Path $dir 'GOG games host';$two=Join-Path $dir 'GOG games client';$sessionDir=Join-Path $dir 'playtest'
 try{
@@ -48,6 +48,16 @@ try{
     $env:OXRMP_APPLY_WORLD='1';$env:OXRMP_LOCAL_DROPIN_DIR='stale-share';$env:OXRMP_PORT='22'
     $env:OXRMP_LOCAL_STATIC_MAP='1' # parent environment must NOT opt either child in
     $env:OXRMP_LOCAL_SPECTATOR='1'
+    $env:OXRMP_LOCAL_CONTROL_OBSERVER='1';$env:OXRMP_HOST_OBSERVER_WALK='1'
+    $controlled=Get-OxrLaunch $p client $false $false $true $true
+    Assert-OxrTest ($controlled.EnvironmentVariables['OXRMP_LOCAL_STATIC_MAP'] -eq '1' -and
+        $controlled.EnvironmentVariables['OXRMP_LOCAL_CONTROL_OBSERVER'] -eq '1' -and
+        !$controlled.EnvironmentVariables['OXRMP_LOCAL_SPECTATOR'] -and
+        !$controlled.EnvironmentVariables['OXRMP_HOST_OBSERVER_WALK']) 'only explicit controlled client, never host enable'
+    $walkingHost=Get-OxrLaunch $p host $false $false $true $true
+    Assert-OxrTest ($walkingHost.EnvironmentVariables['OXRMP_HOST_OBSERVER_WALK'] -eq '1' -and
+        !$walkingHost.EnvironmentVariables['OXRMP_LOCAL_STATIC_MAP'] -and
+        !$walkingHost.EnvironmentVariables['OXRMP_LOCAL_CONTROL_OBSERVER']) 'only explicit host body authority'
     $spectatorClient=Get-OxrLaunch $p client $false $true
     Assert-OxrTest ($spectatorClient.EnvironmentVariables['OXRMP_LOCAL_STATIC_MAP'] -eq '1' -and
         $spectatorClient.EnvironmentVariables['OXRMP_LOCAL_SPECTATOR'] -eq '1') 'explicit viewer gets isolated client settings'
@@ -62,7 +72,7 @@ try{
         $envs=$si.EnvironmentVariables
         Assert-OxrTest ($envs['OXRMP_LOCAL_DROPIN_DIR'] -ceq $p.Dir -and $envs['OXRMP_LOCAL_DROPIN'] -eq '1' -and
           $envs['OXRMP_ADDRESS'] -ceq '127.0.0.1' -and $envs['OXRMP_PORT'] -ceq '29860' -and
-          $envs['OXRMP_SHARED_CAMPAIGN'] -eq '1' -and !$envs['OXRMP_APPLY_WORLD'] -and !$envs['OXRMP_LOCAL_STATIC_MAP'] -and !$envs['OXRMP_LOCAL_SPECTATOR']) 'explicit loopback-only process settings'
+          $envs['OXRMP_SHARED_CAMPAIGN'] -eq '1' -and !$envs['OXRMP_APPLY_WORLD'] -and !$envs['OXRMP_LOCAL_STATIC_MAP'] -and !$envs['OXRMP_LOCAL_SPECTATOR'] -and !$envs['OXRMP_LOCAL_CONTROL_OBSERVER'] -and !$envs['OXRMP_HOST_OBSERVER_WALK']) 'explicit loopback-only process settings'
         Assert-OxrTest ($si.Arguments -match ' -fsltx oxrmp_local_[0-9a-f]{32}\.ltx$') 'basename without spaces'
         Assert-OxrTest ([IO.File]::ReadAllText((Join-Path $si.WorkingDirectory 'fsgame.ltx')) -ceq 'DO NOT REPLACE') 'original fsgame preserved'
         Assert-OxrTest ([IO.File]::ReadAllText((Join-Path $si.WorkingDirectory '_appdata_/savedgames/solo.scop')) -ceq 'solo') 'solo save preserved'

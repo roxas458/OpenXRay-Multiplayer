@@ -2,6 +2,7 @@
 #include "StdAfx.h"
 #include "resident_actor.hpp"
 #include "pending_resident_book.hpp"
+#include "resident_dynamic_walk.hpp"
 #include "xrServerEntities/clsid_game.h"
 #include "oxrmp/endpoint.hpp"
 #include <chrono>
@@ -190,6 +191,49 @@ bool pending_linked_walk(const CDB::MODEL& mesh,const Fbox& bounds){
     return wait([&]{return !a.dropin_offer()&&!b.dropin_offer();})&&!a.observer_control_view(*oa)&&!b.observer_control_view(*ob)&&host.sync_members().empty();
 }
 
+// Actual pinned ISpatial_DB, registered bounding spheres and native CDB. No
+// stock NPC assets or callback/physics construction in this fixture.
+bool native_dynamic_walk(const CDB::MODEL& mesh,const Fbox& bounds){
+    using namespace oxrmp::resident;
+    ISpatial_DB world("OXRMP private walk collision");Fbox world_bounds;
+    world_bounds.set(-12,-12,-12,12,12,12);world.initialize(world_bounds);
+    SpatialBase object(world),trigger(world);
+    object.spatial.type=STYPE_COLLIDEABLE;object.spatial.sphere.P.set(.8f,.8f,-2.f);object.spatial.sphere.R=.23f;object.spatial_register();
+    trigger.spatial.type=STYPE_RENDERABLE;trigger.spatial.sphere.P.set(.1f,.8f,-2.f);trigger.spatial.sphere.R=.8f;trigger.spatial_register();
+    auto accept=[](ISpatial&){return true;};
+    auto clear=[&](const Fvector& a,const Fvector& b){return dynamic_walk::allows(world,a,b,accept);};
+    Fvector anchor;anchor.set(0,0,-2);
+    auto body=Body::at_host(anchor,fixture_class);if(!body||!body->drive(mesh,bounds,{},0.f,clear))return false;
+    const oxrmp::companion_input::Move east{100,0,9000,0};
+    for(unsigned i=0;i<5;++i)if(!body->drive(mesh,bounds,east,.05f,clear))return false;
+    const auto stopped=body->position().x;
+    if(stopped<.1f||stopped>.25f)return false; // actual .23m native sphere and body radius + skin
+    object.spatial.sphere.P.set(0,.8f,2.f);object.spatial_move();
+    if(!body->drive(mesh,bounds,east,.05f,clear)||body->position().x<=stopped)return false;
+    // A collidable can enter the stationary body. The next step away may
+    // retreat from the overlap; a step deeper must not progress.
+    object.spatial.sphere.P.set(body->position().x+.1f,.8f,-2.f);object.spatial_move();
+    const auto inside=body->position().x;const oxrmp::companion_input::Move west{100,0,-9000,0};
+    if(!body->drive(mesh,bounds,east,.05f,clear)||body->position().x!=inside||
+       !body->drive(mesh,bounds,west,.05f,clear)||body->position().x>=inside)return false;
+    object.spatial_unregister();
+    // Spawn search keeps an initially overlapping body clear of local native
+    // spheres and never ignores a stock blocker at its destination.
+    object.spatial.sphere.P.set(0,.8f,1.f);object.spatial.sphere.R=.65f;object.spatial_register();
+    anchor.set(0,0,1.f);
+    auto spawn=dynamic_walk::nearby_spawn(mesh,bounds,anchor,[&](const Fvector& p){return clear(p,p);});
+    if(!spawn||spawn->distance_to(anchor)<1.f||!clear(*spawn,*spawn))return false;
+    object.spatial_unregister();trigger.spatial_unregister();
+    // Other private bodies never enter the stock spatial DB. Their known
+    // authoritative body volumes still block one another on the host.
+    dynamic_walk::Reservations squad;Fvector friend_pos;friend_pos.set(.8f,0,-2.f);squad.add(friend_pos);
+    anchor.set(0,0,-2.f);auto companion=Body::at_host(anchor,fixture_class);
+    const auto team_clear=[&](const Fvector& a,const Fvector& b){return squad.allows(a,b);};
+    if(!companion||!companion->drive(mesh,bounds,{},0.f,team_clear))return false;
+    for(unsigned i=0;i<5;++i)if(!companion->drive(mesh,bounds,east,.05f,team_clear))return false;
+    return world.Stats.ObjectCount==0&&companion->position().x<=.1f;
+}
+
 int main(){
     using namespace oxrmp;
     static_assert(!std::is_convertible_v<resident::Body*,CSE_Abstract*>);
@@ -247,6 +291,7 @@ int main(){
             if(!rc&&!linked_walk(mesh,bounds))rc=15;
             if(!rc&&!pending_bodies(mesh,bounds))rc=16;
             if(!rc&&!pending_linked_walk(mesh,bounds))rc=17;
+            if(!rc&&!native_dynamic_walk(mesh,bounds))rc=18;
         }
         first.reset();second.reset();if(g_actor||g_pGameLevel||g_ai_space)rc=6;
 #ifndef MASTER_GOLD
@@ -254,7 +299,7 @@ int main(){
 #endif
         xr_delete(g_object_factory);pSettings=nullptr;
     }Memory._destroy();
-    if(!rc)std::puts("NATIVE_HOST_RESIDENT_OK: distinct non-saving CSEs, stock swept geometry blocks wall/ledge, host pose replaces peer report; two actual ENet guests receive distinct native poses; pending non-ready observers move distinct CSEs and fence withdraws both");
+    if(!rc)std::puts("NATIVE_HOST_RESIDENT_OK: distinct non-saving CSEs, stock swept geometry blocks wall/ledge, host pose replaces peer report; two actual ENet guests receive distinct native poses; pending non-ready observers move distinct CSEs and fence withdraws both; native spatial blockers and companion reservations");
     else std::fprintf(stderr,"NATIVE_HOST_RESIDENT_FAILED: check %d\n",rc);
     return rc;
 }

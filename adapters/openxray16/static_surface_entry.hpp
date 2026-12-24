@@ -5,7 +5,7 @@ class IGame_Level;
 namespace oxrmp::world_asset {class Match;}
 namespace oxrmp::static_surface {
 class Ticket;
-enum class Outcome {none, cancelled, loaded, spectator_closed, spectator_unavailable};
+enum class Outcome {none, cancelled, loaded, spectator_closed, spectator_unavailable, control_closed, control_unavailable};
 // A one-shot map test or explicit matching-renderer-only spectator. No ongoing
 // player is admitted; application lifecycle owns construction and destruction.
 bool queue(std::unique_ptr<Ticket>,const world_asset::Match&);

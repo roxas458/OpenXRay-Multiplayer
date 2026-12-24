@@ -208,7 +208,10 @@ public:
             const auto* role=std::getenv("OXRMP_MODE");
             if(static_surface::enabled()&&role&&std::string_view(role)=="client"){
                 surface_=unavailable;
-                if(static_surface::spectator_requested()){
+                if(static_surface::control_requested()){
+                    surface_->SetText(dropin_menu::control_label(ru_));
+                    help_->SetText(dropin_menu::control_hint(static_surface::RendererLease::available(),ru_));
+                }else if(static_surface::spectator_requested()){
                     surface_->SetText(dropin_menu::spectator_label(ru_));
                     help_->SetText(dropin_menu::spectator_hint(static_surface::RendererLease::available(),ru_));
                 }else{surface_->SetText(dropin_menu::surface_label(ru_));help_->SetText(dropin_menu::surface_hint(ru_));}
@@ -225,7 +228,9 @@ public:
             nick_->SetText(peer_nick::edit_bytes(identity_native::desired()).c_str());
             ip_->SetText(cfg.address); port_->SetText(port_text.c_str()); error_=false;refresh();
             if(surface_&&static_surface::last()!=static_surface::Outcome::none)
-                help_->SetText(static_surface::spectator_requested()?
+                help_->SetText(static_surface::control_requested()?
+                    dropin_menu::control_result(static_surface::last()==static_surface::Outcome::control_closed,ru_):
+                    static_surface::spectator_requested()?
                     dropin_menu::spectator_result(static_surface::last()==static_surface::Outcome::spectator_closed,ru_):
                     dropin_menu::surface_result(static_surface::last()==static_surface::Outcome::loaded,ru_));
         }

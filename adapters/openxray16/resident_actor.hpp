@@ -2,6 +2,7 @@
 #include "resident_section.hpp"
 #include "resident_book.hpp"
 #include "resident_static_walk.hpp"
+#include "resident_dynamic_walk.hpp"
 #include "companion_native.hpp"
 #include "object_factory.h"
 #include <chrono>
@@ -44,14 +45,19 @@ public:
     }
     std::int16_t walk_yaw()const{return walk_yaw_;}
     std::int16_t walk_pitch()const{return walk_pitch_;}
+    Fvector reserved_position()const{return walking_?o_Position:anchor_;}
     std::uint16_t walk_health()const{return static_cast<std::uint16_t>(std::lround(std::clamp(get_health(),0.f,1.f)*1000.f));}
-    bool drive(const CDB::MODEL& mesh,const Fbox& bounds,const companion_input::Move& m,float dt){
+    template<class Clear>bool drive(const CDB::MODEL& mesh,const Fbox& bounds,const companion_input::Move& m,float dt,Clear clear){
         if(walk_fault_||!detached()||!g_Alive()||!companion_input::valid(m)||!std::isfinite(dt)||dt<0||dt>static_walk::max_dt)return false;
         auto at=walking_?o_Position:anchor_;
-        if(!walking_&&!static_walk::initialize(mesh,bounds,at))return false;
-        const auto step=static_walk::advance(mesh,bounds,at,m,dt);if(!step)return false;
+        if(!walking_&&(!static_walk::initialize(mesh,bounds,at)||!clear(at,at)))return false;
+        auto step=static_walk::advance(mesh,bounds,at,m,dt);if(!step)return false;
+        if(step->moved&&!clear(at,step->foot))*step={at,false};
         o_Position=step->foot;o_model=m.yaw*static_walk::rad;walk_yaw_=m.yaw;walk_pitch_=m.pitch;
         walk_moving_=step->moved;walking_=true;return true;
+    }
+    bool drive(const CDB::MODEL& mesh,const Fbox& bounds,const companion_input::Move& m,float dt){
+        return drive(mesh,bounds,m,dt,[](const Fvector&,const Fvector&){return true;});
     }
     void idle_walk(){walk_moving_=false;}
     void disable_walk(){walk_fault_=true;walk_moving_=false;}
@@ -86,6 +92,12 @@ class Live final {
     using Clock=std::chrono::steady_clock;
     Book<Body> book_;std::size_t count_{};bool failed_{},engaged_{},walk_frozen_{true};
     Clock::time_point last_walk_{};
+    dynamic_walk::Reservations reservations(const Links& links,std::uint64_t except=0)const{
+        dynamic_walk::Reservations out;
+        for(std::size_t i=0;i<links.size;++i)if(links.members[i].id!=except)
+            book_.with(links.members[i].id,[&](const Body& b){out.add(b.reserved_position());return true;});
+        return out;
+    }
     // Fixed-rate owner-thread service; do not catch up missed host frames.
     // No raw stock packets, input event injection, CActor movement update or
     // mutable physics/gameplay pointers are involved.
@@ -109,7 +121,9 @@ class Live final {
                 const auto move=native::resident_control(*lease);
                 if(!native::resident_control_active(*lease))return true;
                 if(move){
-                    if(!Level().bReady||!Level().pLevel||!mesh||!b.drive(*mesh,Level().ObjectSpace.GetBoundingVolume(),*move,dt)){
+                    const auto occupied=reservations(links,id);
+                    const auto clear=[&](const Fvector& from,const Fvector& to){return dynamic_walk::host_allows(from,to)&&occupied.allows(from,to);};
+                    if(!Level().bReady||!Level().pLevel||!mesh||!b.drive(*mesh,Level().ObjectSpace.GetBoundingVolume(),*move,dt,clear)){
                         b.disable_walk();native::resident_stop_control(*lease);
                         if(note)note("OXRMP: private companion walk disabled (local static geometry unavailable)");
                         return false;
@@ -155,7 +169,18 @@ public:
         const auto a=native::companion_authority();const auto links=native::resident_links();
         try{
             const Domain d{&host,&Level(),story,a.session,a.world};
-            const auto n=book_.sync(d,links,[&](){return Body::at_host(actor->Position(),story->m_tClassID);});
+            if(links.size>links.members.size()){reject();return;}
+            auto occupied=reservations(links);
+            const auto n=book_.sync(d,links,[&](){
+                if(!walk_enabled())return Body::at_host(actor->Position(),story->m_tClassID);
+                auto* mesh=Level().ObjectSpace.GetStaticModel();
+                if(!mesh||!Level().bReady||!Level().pLevel)return std::unique_ptr<Body>{};
+                auto spawn=dynamic_walk::nearby_spawn(*mesh,Level().ObjectSpace.GetBoundingVolume(),actor->Position(),[&](const Fvector& p){
+                    return dynamic_walk::host_allows(p,p)&&occupied.allows(p,p);
+                });
+                if(!spawn)return std::unique_ptr<Body>{};
+                occupied.add(*spawn);return Body::at_host(*spawn,story->m_tClassID);
+            });
             engaged_=d.active()&&d.world==links.world&&n==links.size;changed(n,note);
             if(d.active()&&d.world==links.world&&n!=links.size){
                 reject();failed_=true;if(note)note("OXRMP: stock actor template unavailable; retaining legacy player visuals");return;

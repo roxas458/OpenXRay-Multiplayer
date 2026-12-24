@@ -116,3 +116,40 @@ spies under UBSan. It checks refusal, skipped renders, stale frames, task draina
 Escape and disconnect teardown. Test results are source-level lifecycle checks:
 real rendering / GPU present and ordinary GOG/Windows gameplay still require a
 licensed two-copy playtest. This is read-only spectator work, not playable co-op.
+
+### Optional private host-body movement observer (matching renderer v2)
+
+For a same-PC **experimental movement test**, choose separately and explicitly:
+
+```powershell
+.\tools\start-local-dropin.ps1 -Mode host -Session pair -HostObserverWalk
+.\tools\start-local-dropin.ps1 -Mode client -Session pair -ControlObserver
+```
+
+These are separate processes using the previously prepared private profiles.
+The stock overlay and older spectator-only renderer v1 cannot open a controlled
+viewer; the normal `-Spectator` read-only host-camera path remains distinct.
+Use the Co-op Shared Campaign menu, Check host, then Control private body (test).
+The client first verifies its local map and the current exact host snapshot,
+loads real local static geometry and renderer resources, then requests one
+private host CSE body. While awaiting an accepted body/camera, the viewer shows
+only a waiting message (up to six seconds), with renderer camera tasks disabled.
+
+WASD and relative mouse input send normalized axes and requested look to that
+one verified pending lease only. All positions, accepted yaw/pitch and health
+are taken from actual host feedback. The guest eye is the acknowledged foot
+position plus a fixed 1.55 m visual offset, only if local collision bounds and
+vertical clearance agree. No freecam, local teleport, position prediction or
+fallback to the story actor camera exists. Loss of input focus clears motion;
+Escape, stale/replaced body grant or changed host offer returns to the title,
+releasing the typed view and renderer. There is no local actor, native gameplay
+Ready, weapon/combat/quest input or simulation. The body is a private host
+movement experiment, not a fully playable network character.
+
+`native_spectator_frame.py` now additionally exercises the actual viewer owner
+against control receipt/input/renderer task spies, including delayed/missing
+body feedback, no camera render during wait, normalized diagonal keys, yaw
+wrapping, neutral input on focus loss and grant replacement. Actual two-process
+pending-body simulation is checked separately by the native host tests.
+No claim of a rendered Windows scene, mouse capture on a retail installation or
+campaign-ready guest is made without a real two-copy playtest.

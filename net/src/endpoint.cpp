@@ -2,6 +2,7 @@
 #include "agent_repair_schedule.hpp"
 #include "oxrmp/world_runtime.hpp"
 #include "oxrmp/dropin_bootstrap_wire.hpp"
+#include "oxrmp/observer_journal.hpp"
 #include "oxrmp/entity_probe_wire.hpp"
 #include "oxrmp/companion_input_wire.hpp"
 #include <cstring>
@@ -131,11 +132,11 @@ struct Endpoint::Impl {
     }
     std::uint32_t local_interaction=0;
     CampaignState campaign{};
-    JournalStore journal_host{};
+    JournalStore journal_host{};Clock::time_point journal_observed{};
     std::optional<reserve::Counts> reserve_view;
     JournalReceiver journal_guest{};
     void invalidate_journal(){
-        journal_guest=JournalReceiver{};journal_host=JournalStore{};
+        journal_guest=JournalReceiver{};journal_host=JournalStore{};journal_observed={};
         for(auto& row:members)row.second.journal=JournalStream{};
     }
     std::map<std::uint64_t,Clock::time_point> agent_observed;
@@ -398,7 +399,13 @@ bool Endpoint::observe_journal(JournalBook book) {
     if(!p_->server || !is_ready())return false;
     const bool party=party_profile::is_campaign(p_->profile);
     const auto epoch=party?ground_generation():0u;
-    return (!party||epoch) && p_->journal_host.observe(std::move(book),epoch);
+    if(party&&!epoch)return false;
+    const auto previous=p_->journal_host.book();
+    const bool unchanged=previous&&!book.revision&&!book.epoch&&previous->epoch==epoch&&
+        previous->omitted==book.omitted&&previous->rows==book.rows;
+    const bool changed=p_->journal_host.observe(std::move(book),epoch);
+    p_->journal_observed=changed||unchanged?Clock::now():Clock::time_point{};
+    return changed;
 }
 JournalPtr Endpoint::journal()const {
     if(!is_ready() || (party_profile::is_campaign(p_->profile)&&!ground_generation()))return {};

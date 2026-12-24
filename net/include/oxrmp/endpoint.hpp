@@ -55,6 +55,7 @@ public:
     bool has_observer_control(const bootstrap::Offer& verified) const;
     bool submit_observer_control(const bootstrap::Offer& verified,const companion_input::Move&);
     std::optional<observer_control::View> observer_control_view(const bootstrap::Offer& verified) const;
+    JournalPtr dropin_journal_view(const bootstrap::Offer& verified) const; // pending, exact live verified edition only
     // Explicit, loopback-only input lab for a separately enrolled host-owned companion.
     // No production path applies one of these intents or turns a use pulse into a quest action.
     bool enable_control_host(std::uint64_t unique_session);

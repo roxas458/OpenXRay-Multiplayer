@@ -66,3 +66,5 @@ mixed-build verification, pass the preceding NPS2 test executable as an
 optional second argument to npc_scene_process.py. The new host then runs
 with the NPS4 guest, an ordinary observer and the prior NPS2 binary in four
 separate processes.
+
+Pending observers negotiating `NPS6`/`NPS7` also support a separate [read-only live canonical quest journal](observer-journal-ru.md). It does not turn a map observer into a gameplay actor.

@@ -1,0 +1,9 @@
+#pragma once
+#include <cstdlib>
+#include <string_view>
+namespace oxrmp::static_surface {
+inline bool option(const char* key)noexcept{const char* s=std::getenv(key);return s&&std::string_view(s)=="1";}
+inline bool enabled()noexcept{return option("OXRMP_LOCAL_STATIC_MAP");}
+inline bool control_requested()noexcept{return enabled()&&option("OXRMP_LOCAL_CONTROL_OBSERVER");}
+inline bool spectator_requested()noexcept{return control_requested()||option("OXRMP_LOCAL_SPECTATOR");}
+}

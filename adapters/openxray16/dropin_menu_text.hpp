@@ -5,6 +5,19 @@ namespace oxrmp::dropin_menu {
 inline const char* probe_label(bool ru){static constexpr auto r=menu_text::russian(u"Проверить хост [F2]");return ru?r.data():"Check host [F2]";}
 inline const char* probe_keys(bool ru){static constexpr auto r=menu_text::russian(u"F2 / F4: проверить хост   |   Esc: назад");return ru?r.data():"F2 / F4: check host   |   Esc: back";}
 inline const char* load_label(bool ru){static constexpr auto r=menu_text::russian(u"Загрузить мир");return ru?r.data():"Load host world";}
+inline const char* control_label(bool ru){static constexpr auto r=menu_text::russian(u"Управление телом (тест)");return ru?r.data():"Control private body (test)";}
+inline const char* control_hint(bool supported,bool ru){
+    static constexpr auto yes=menu_text::russian(u"Тест движения у хоста. WASD, мышь; Esc: выход.");
+    static constexpr auto no=menu_text::russian(u"Нужен совпадающий тестовый рендерер управления.");
+    return supported?(ru?yes.data():"Host-controlled private body test. WASD, mouse; Esc to leave."):
+        (ru?no.data():"Control requires the matching experimental renderer.");
+}
+inline const char* control_result(bool frames,bool ru){
+    static constexpr auto yes=menu_text::russian(u"Тест тела завершён. Игрок в кампанию не входил.");
+    static constexpr auto no=menu_text::russian(u"Нет подтверждённого тела от хоста. Повтори проверку.");
+    return frames?(ru?yes.data():"Private body test ended. No player joined."):
+        (ru?no.data():"No verified host body. Check host and opt-in again.");
+}
 inline const char* spectator_label(bool ru){static constexpr auto r=menu_text::russian(u"Камера хоста (наблюдение)");return ru?r.data():"Watch host camera";}
 inline const char* spectator_hint(bool supported,bool ru){
     static constexpr auto yes=menu_text::russian(u"Наблюдение без участия в игре. Esc: вернуться в меню.");

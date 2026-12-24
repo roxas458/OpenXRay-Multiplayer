@@ -6,6 +6,8 @@
 #include "world_asset_native.hpp"
 #include "remote_npc_display.hpp"
 #include "spectator_renderer.hpp"
+#include "observer_view_input.hpp"
+#include "observer_journal_display.hpp"
 #include "xrEngine/Environment.h"
 #include "xrEngine/IInputReceiver.h"
 #include "xrEngine/xr_input.h"
@@ -68,18 +70,40 @@ void request_disconnect(bool same_event_batch=false) {
 class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     CLevel& level_;Pending source_;RendererLease renderer_;
     remote_npc_display::Scene scene_;
-    Clock::time_point next_assets_{};
-    bool registered_=false,captured_=false,presented_=false,closing_=false;
-    u32 render_frame_=u32(-1);
-    // View-only state is applied on the main thread, before Device's camera
-    // matrices/culling phase; no use of CurrentEntity/CurrentControlEntity.
-    bool receive() {
-        bool camera=false;
+    observer_journal_display::View journal_;
+    const bool control_=control_requested();
+    ObserverInput input_;
+    std::uint64_t grant_=0;
+    Clock::time_point next_assets_{}, wait_until_{}, next_input_{};
+    bool registered_=false,captured_=false,presented_=false,closing_=false,grab_saved_=false,old_grab_=false;
+    u32 render_frame_=u32(-1),waiting_frame_=u32(-1);
+    enum class Receipt {waiting, accepted, rejected};
+    // Main-thread exact receipt only. Never read desired ObserverInput while
+    // building the view; this is a host-body camera, not a local freecam.
+    Receipt receive() {
+        Receipt receipt=Receipt::rejected;
         if(!source_.link->visit([&](const Endpoint& peer,const bootstrap::Offer& offer){
-            camera=scene_.apply_camera(peer,offer);
-            if(camera)scene_.update(peer,offer);
-        }))return false;
-        return camera;
+            if(control_){
+                const auto actual=peer.observer_control_view(offer);
+                if(!actual){receipt=grant_?Receipt::rejected:Receipt::waiting;return;}
+                // New grants are never inherited by old key/mouse state.
+                if(!input_.acknowledge(*actual)||(grant_&&grant_!=actual->grant_serial)||
+                   !scene_.apply_observer_camera(peer,offer))return;
+                grant_=actual->grant_serial;
+            }else if(!scene_.apply_camera(peer,offer))return;
+            scene_.update(peer,offer);journal_.update(peer,offer);
+            receipt=Receipt::accepted;
+        }))return Receipt::rejected;
+        return receipt;
+    }
+    void keyboard(int key,bool down){
+        if(!control_)return;
+        switch(key){
+        case SDL_SCANCODE_W:input_.key(ObserverInput::forward,down);break;
+        case SDL_SCANCODE_S:input_.key(ObserverInput::back,down);break;
+        case SDL_SCANCODE_A:input_.key(ObserverInput::left,down);break;
+        case SDL_SCANCODE_D:input_.key(ObserverInput::right,down);break;
+        }
     }
     bool environment_valid(){
         auto& e=g_pGamePersistent->Environment();
@@ -91,31 +115,44 @@ public:
     ~Viewer(){clear();}
     bool open(){
         if(!pInput||!Device.b_is_Ready||Device.dwPrecacheFrame||load_screen_renderer.IsActive()||
-           !renderer_.acquire()||!verified(level_,source_)||!environment_valid()||!receive())return false;
+           !renderer_.acquire()||!verified(level_,source_)||!environment_valid()||
+           (control_?!source_.link->control_capable():receive()!=Receipt::accepted))return false;
         // Exact stock texture finalization, but no Game().Load/HUD.Load/actor,
         // PreCache (aiming an unowned story camera), or native network stage.
         GEnv.Render->DeferredLoad(FALSE);
         GEnv.Render->ResourcesDeferredUpload();
-        next_assets_=Clock::now()+std::chrono::seconds(1);
+        // The guest requests a pending private host body only after this real
+        // map/asset load, never while checking the title or on read-only sockets.
+        if(control_&&(!renderer_.camera_ready(false)||!source_.link->request_observer_control()))return false;
+        const auto now=Clock::now();
+        next_assets_=now+std::chrono::seconds(1);wait_until_=now+std::chrono::seconds(6);next_input_=now;
         Device.seqFrame.Add(this,REG_PRIORITY_NORMAL+1);
         Device.seqRender.Add(this,REG_PRIORITY_NORMAL);
         registered_=true;
         IR_Capture();captured_=true;
+        if(control_){old_grab_=pInput->InputIsGrabbed();grab_saved_=true;pInput->GrabInput(true);}
         g_pGamePersistent->ShowLoadingScreen(false);
-        Msg("OXRMP: read-only host-camera viewer opened; no Ready or local player");
+        Msg(control_?"OXRMP: private observer awaiting checked host body; no Ready":"OXRMP: read-only host-camera viewer opened; no Ready or local player");
         return true;
     }
     void close(){
+        if(closing_)return;
         closing_=true;
+        if(control_){input_.focus(false);if(grant_)source_.link->send_observer_control(input_.sample(),grant_);renderer_.camera_ready(false);}
         renderer_.finish_render();
         // Do not display stale network NPCs while waiting for the stock
         // EventAPI to process disconnect at the start of the next frame.
-        scene_.clear();
+        scene_.clear();journal_.clear();
         request_disconnect();
     }
+    void IR_OnActivate()override{if(control_)input_.focus(true);}
+    void IR_OnDeactivate()override{if(control_)input_.focus(false);IInputReceiver::IR_OnDeactivate();}
     void IR_OnKeyboardPress(int key)override{
-        if(key==SDL_SCANCODE_ESCAPE)close();
+        if(key==SDL_SCANCODE_ESCAPE){close();return;}
+        keyboard(key,true);
     }
+    void IR_OnKeyboardRelease(int key)override{keyboard(key,false);}
+    void IR_OnMouseMove(int x,int y)override{if(control_&&!closing_)input_.mouse(x,y);}
     void IR_OnControllerPress(int key,const ControllerAxisState&)override{
         if(GetBindedAction(key)==kQUIT)close();
     }
@@ -127,7 +164,15 @@ public:
         const auto now=Clock::now();
         if(now>=next_assets_){next_assets_=now+std::chrono::seconds(1);
             if(!source_.world.current(source_.link->world(),&level_)){close();return;}}
-        if(!receive()){close();return;}
+        const auto receipt=receive();
+        if(receipt==Receipt::waiting&&control_&&now<wait_until_){
+            waiting_frame_=Device.dwFrame;return;
+        }
+        if(receipt!=Receipt::accepted||(control_&&!renderer_.camera_ready(true))){close();return;}
+        if(control_&&now>=next_input_){
+            next_input_=now+std::chrono::milliseconds(33);
+            source_.link->send_observer_control(input_.sample(),grant_);
+        }
         // No CGamePersistent::OnFrame (would be SP scripts/scheduler). This
         // uses only sky renderer assets and physical bounds loaded locally.
         g_pGamePersistent->SpatialSpace.update();
@@ -136,7 +181,17 @@ public:
         render_frame_=Device.dwFrame;
     }
     void OnRender()override{
-        if(closing_||render_frame_!=Device.dwFrame||!renderer_.live())return;
+        if(closing_||!renderer_.live())return;
+        if(control_&&!grant_&&waiting_frame_==Device.dwFrame){
+            const bool clear_before=psDeviceFlags.test(rsClearBB);
+            psDeviceFlags.set(rsClearBB,true);Device.Clear();psDeviceFlags.set(rsClearBB,clear_before);
+            if(auto* font=UI().Font().pFontLetterica18Russian){
+                font->SetColor(0xffe6d9ba);font->Out(20,25,"OXRMP: WAITING FOR HOST BODY  |  ESC: MENU");
+                UI().RenderFont();
+            }
+            return;
+        }
+        if(render_frame_!=Device.dwFrame)return;
         // Device::DoRender owns RenderBegin/End/Present. We never issue those
         // calls ourselves, never invoke CLevel::OnRender or game/actor HUD.
         GEnv.Render->BeforeWorldRender();
@@ -144,12 +199,13 @@ public:
         GEnv.Render->Render();
         GEnv.Render->AfterWorldRender();
         if(!renderer_.finish_render()){close();return;}
-        if(!presented_)Msg("OXRMP: read-only spectator native render callbacks completed (GPU present not certified)");
+        if(!presented_)Msg(control_?"OXRMP: checked host body observer render callbacks completed (GPU present not certified)":
+            "OXRMP: read-only spectator native render callbacks completed (GPU present not certified)");
         presented_=true;
         auto* font=UI().Font().pFontLetterica18Russian;
         if(font){
-            font->SetColor(0xffe6d9ba);font->Out(20,25,"OXRMP: READ-ONLY HOST CAMERA  |  ESC: MENU");
-            UI().RenderFont();
+            font->SetColor(0xffe6d9ba);font->Out(20,25,control_?"OXRMP: PRIVATE HOST BODY  |  WASD + MOUSE  |  ESC: MENU":"OXRMP: READ-ONLY HOST CAMERA  |  ESC: MENU");
+            journal_.draw();UI().RenderFont();
         }
     }
     void clear()noexcept{
@@ -157,12 +213,14 @@ public:
             Device.seqFrame.Remove(this);Device.seqRender.Remove(this);registered_=false;
         }
         if(captured_){if(pInput)IR_Release();captured_=false;}
+        if(grab_saved_){if(pInput)pInput->GrabInput(old_grab_);grab_saved_=false;}
         renderer_.finish_render();
-        scene_.clear(); // renderer + native spatial space still live
+        scene_.clear();journal_.clear(); // renderer + native spatial space still live
         renderer_.clear(); // every spectator camera task completed synchronously
         if(g_pGamePersistent==nullptr)return;
         g_pGamePersistent->ShowLoadingScreen(false);
-        outcome=presented_?Outcome::spectator_closed:Outcome::spectator_unavailable;
+        outcome=control_?(presented_?Outcome::control_closed:Outcome::control_unavailable):
+            (presented_?Outcome::spectator_closed:Outcome::spectator_unavailable);
     }
 };
 std::unique_ptr<Viewer> viewer;
@@ -173,10 +231,15 @@ bool queue(std::unique_ptr<Ticket> observed,const world_asset::Match& asset){
        !g_pGamePersistent||!g_pGamePersistent->m_pLoadingScreen||!g_pGamePersistent->IsMainMenuActive()||GEnv.isDedicatedServer||!CallOfPripyatMode||!observed->current()||!asset.current(observed->world(),nullptr)||
        Engine.Event.Peek("KERNEL:start")||Engine.Event.Peek("KERNEL:disconnect")||Engine.Event.Peek("KERNEL:quit"))return false;
     if(spectator_requested()){
-        bool camera=false;
-        if(!RendererLease::available()||!observed->visit([&](const Endpoint& peer,const bootstrap::Offer& offer){
-            camera=peer.npc_camera_view(offer).has_value();
-        })||!camera)return false;
+        if(!RendererLease::available())return false;
+        if(control_requested()){
+            if(!observed->control_capable())return false; // no request before verified native scene
+        }else{
+            bool camera=false;
+            if(!observed->visit([&](const Endpoint& peer,const bootstrap::Offer& offer){
+                camera=peer.npc_camera_view(offer).has_value();
+            })||!camera)return false;
+        }
     }
     pending.emplace(Pending{std::move(observed),asset});outcome=Outcome::none;
     // Let the application close the title menu, allocate ONE proper CLevel and
@@ -197,7 +260,7 @@ bool start(CLevel& level,const char* server,const char* client){
                 viewer=std::make_unique<Viewer>(level,std::move(*source));
                 if(viewer->open())return true; // stock LoadEnd runs before the first frame
                 viewer.reset();
-                outcome=Outcome::spectator_unavailable;
+                outcome=control_requested()?Outcome::control_unavailable:Outcome::spectator_unavailable;
             }else{
             remote_npc_display::Scene scene;
             const bool exact=source->link->visit([&](const Endpoint& peer,const bootstrap::Offer& offer){

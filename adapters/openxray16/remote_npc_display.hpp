@@ -135,6 +135,24 @@ class Scene final {
         }
         if(host_.mesh)host_.mesh->place(position(p),p.yaw,host_.pose.moving(now));
     }
+    bool present_camera(const npc_scene::Pose& q){
+        if(!Device.dwWidth||!Device.dwHeight){clear();return false;}
+        const auto at=position(q);
+        const float h=std::cos(q.pitch);
+        Fvector direction,top,right;
+        direction.set(h*std::sin(q.yaw),std::sin(q.pitch),h*std::cos(q.yaw));
+        right.set(std::cos(q.yaw),0,-std::sin(q.yaw));top.crossproduct(direction,right);
+        const float aspect=float(Device.dwHeight)/float(Device.dwWidth);
+        if(!std::isfinite(aspect)||aspect<.1f||aspect>10.f){clear();return false;}
+        Device.vCameraPosition=at;Device.vCameraDirection=direction;Device.vCameraTop=top;Device.vCameraRight=right;
+        Device.fFOV=65.f;Device.fASPECT=aspect;
+        Device.mView.build_camera_dir(at,direction,top);
+        Device.mProject.build_projection(deg2rad(Device.fFOV),aspect,.1f,300.f);
+        Device.mInvView.invert(Device.mView);
+        Device.mFullTransform.mul(Device.mProject,Device.mView);
+        Device.mInvFullTransform.invert_44(Device.mFullTransform);
+        camera_valid_=true;return true;
+    }
 public:
     // clear BEFORE destroying the stage's SpatialSpace or unloading the renderer.
     void clear(){
@@ -146,28 +164,33 @@ public:
     bool apply_camera(const Endpoint& peer,const bootstrap::Offer& verified){
         if(!bind(peer,verified))return false;
         const auto shot=peer.npc_camera_view(verified);
-        if(!shot||!Device.dwWidth||!Device.dwHeight){clear_presentation();camera_valid_=false;camera_track_={};return false;}
+        if(!shot||!Device.dwWidth||!Device.dwHeight){clear();return false;}
         const auto now=Clock::now();const auto p=npc_scene::pose(shot->pose);
         const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
-        if(!bounds.contains(position(p))){clear_presentation();camera_valid_=false;camera_track_={};return false;}
+        if(!bounds.contains(position(p))){clear();return false;}
         camera_track_.accept(shot->sequence,p,now,2.f);
         const auto q=camera_track_.sample(now);
         const auto at=position(q);
-        if(!bounds.contains(at)){clear_presentation();camera_valid_=false;camera_track_={};return false;}
-        const float h=std::cos(q.pitch);
-        Fvector direction,top,right;
-        direction.set(h*std::sin(q.yaw),std::sin(q.pitch),h*std::cos(q.yaw));
-        right.set(std::cos(q.yaw),0,-std::sin(q.yaw));top.crossproduct(direction,right);
-        const float aspect=float(Device.dwHeight)/float(Device.dwWidth);
-        if(!std::isfinite(aspect)||aspect<.1f||aspect>10.f){camera_valid_=false;clear_presentation();return false;}
-        Device.vCameraPosition=at;Device.vCameraDirection=direction;Device.vCameraTop=top;Device.vCameraRight=right;
-        Device.fFOV=65.f;Device.fASPECT=aspect;
-        Device.mView.build_camera_dir(at,direction,top);
-        Device.mProject.build_projection(deg2rad(Device.fFOV),aspect,.1f,300.f);
-        Device.mInvView.invert(Device.mView);
-        Device.mFullTransform.mul(Device.mProject,Device.mView);
-        Device.mInvFullTransform.invert_44(Device.mFullTransform);
-        camera_valid_=true;return true;
+        if(!bounds.contains(at)){clear();return false;}
+        return present_camera(q);
+    }
+    // The observer-only transport does NOT supply host story camera frames.
+    // Eye height is a fixed local presentation offset from authoritative foot
+    // coordinates. No input prediction or interpolation through collision.
+    bool apply_observer_camera(const Endpoint& peer,const bootstrap::Offer& verified){
+        if(!bind(peer,verified))return false;
+        const auto shot=peer.observer_control_view(verified);
+        if(!shot||!shot->sequence||!companion_input::valid(shot->body)||
+           shot->pitch<-8900||shot->pitch>8900){clear();return false;}
+        npc_scene::Pose actual{{shot->body.position[0]*.01f,shot->body.position[1]*.01f,
+                               shot->body.position[2]*.01f},shot->body.yaw*npc_scene::radians_per_cdeg,
+                               shot->pitch*npc_scene::radians_per_cdeg};
+        const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
+        auto foot=position(actual);actual.metres[1]+=1.55f;auto eye=position(actual);
+        if(!bounds.contains(foot)||!bounds.contains(eye)){clear();return false;}
+        Fvector start=foot;start.y+=.1f;Fvector up;up.set(0,1,0);collide::rq_result hit{};
+        if(Level().ObjectSpace.RayPick(start,up,1.45f,collide::rqtStatic,hit,nullptr)){clear();return false;}
+        return present_camera(actual);
     }
     void update(const Endpoint& peer,const bootstrap::Offer& verified){
         // Update before render, never from a renderer worker.

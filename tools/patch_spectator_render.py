@@ -13,6 +13,7 @@ def renderer_edits(engine):
     replace('xrRender_R2/r2.cpp',[
         (b'CRender RImplementation;',b'''CRender RImplementation;
 bool oxrmp_spectator_sync = false;
+bool oxrmp_spectator_camera_allowed = true;
 // A local ABI-stable capability. Only the exact active renderer may be toggled.
 extern "C" XR_EXPORT bool oxrmp_spectator_renderer_v1(IRender* expected, unsigned action)
 {
@@ -23,7 +24,27 @@ extern "C" XR_EXPORT bool oxrmp_spectator_renderer_v1(IRender* expected, unsigne
         if (!oxrmp_spectator_sync) return false;
         RImplementation.OXRMP_SpectatorDrain();
     }
-    else if (action) oxrmp_spectator_sync = action == 1;
+    else if (action)
+    {
+        oxrmp_spectator_sync = action == 1;
+        oxrmp_spectator_camera_allowed = true;
+    }
+    return true;
+}
+// Control observers install a map, but may need to wait for the first checked
+// host BodyPose. Suspend automatic camera tasks until that pose exists.
+extern "C" XR_EXPORT bool oxrmp_spectator_renderer_v2(IRender* expected, unsigned action)
+{
+    if (action <= 3)
+    {
+        if (!oxrmp_spectator_renderer_v1(expected, action)) return false;
+        if (action == 1) oxrmp_spectator_camera_allowed = false;
+        return true;
+    }
+    if (expected != &RImplementation || expected != GEnv.Render ||
+        !oxrmp_spectator_sync || (action != 4 && action != 5))
+        return false;
+    oxrmp_spectator_camera_allowed = action == 5;
     return true;
 }'''),
         (b'void CRender::OnCameraUpdated()',b'''void CRender::OXRMP_SpectatorDrain()
@@ -39,6 +60,9 @@ extern "C" XR_EXPORT bool oxrmp_spectator_renderer_v1(IRender* expected, unsigne
 }
 
 void CRender::OnCameraUpdated()'''),
+        (b'void CRender::OnCameraUpdated()\n{',b'''void CRender::OnCameraUpdated()
+{
+    if (oxrmp_spectator_sync && !oxrmp_spectator_camera_allowed) return;'''),
         (b'''    ProcessHOMTask = &HOM.DispatchMTRender();
     if (Details)
         Details->DispatchMTCalc();''',b'''    ProcessHOMTask = &HOM.DispatchMTRender();
@@ -56,7 +80,17 @@ void CRender::OnCameraUpdated()'''),
     }''')
     ])
     replace('xrRender_R2/r2.h',[(b'    void OnCameraUpdated() override;',b'    void OnCameraUpdated() override;\n    void OXRMP_SpectatorDrain();')])
+    replace('xrRender_R2/r2_R_render.cpp',[
+        (b'void CRender::Render()\n{',b'''void CRender::Render()
+{
+    extern bool oxrmp_spectator_sync, oxrmp_spectator_camera_allowed;
+    if (oxrmp_spectator_sync && !oxrmp_spectator_camera_allowed) return;''')
+    ])
     replace('xrRender_R2/r2_R_calculate.cpp',[
+        (b'void CRender::Calculate()\n{',b'''void CRender::Calculate()
+{
+    extern bool oxrmp_spectator_sync, oxrmp_spectator_camera_allowed;
+    if (oxrmp_spectator_sync && !oxrmp_spectator_camera_allowed) return;'''),
         (b'    TaskScheduler->Wait(*ProcessHOMTask);',b'''    extern bool oxrmp_spectator_sync;
     if (!oxrmp_spectator_sync) TaskScheduler->Wait(*ProcessHOMTask);''')
     ])

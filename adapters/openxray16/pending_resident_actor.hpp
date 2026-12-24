@@ -15,6 +15,14 @@ class PendingResidents final{
     observer_control::Book<Body> book_;
     Clock::time_point last_step_{};
     std::size_t count_{};
+    dynamic_walk::Reservations reservations(const observer_control::Links& links,const bootstrap::Token* except=nullptr){
+        dynamic_walk::Reservations out;
+        for(std::size_t i=0;i<links.size;++i){
+            const auto& token=links.members[i].offer.token;if(except&&token==*except)continue;
+            if(const auto lease=book_.lease(token))book_.observe(*lease,[&](Body& b){out.add(b.reserved_position());return true;});
+        }
+        return out;
+    }
     void report(std::size_t n,native::Logger note){
         if(n==count_)return;
         count_=n;
@@ -40,18 +48,23 @@ public:
         try{
             const observer_control::Scope scope{&host,&Level(),story,auth.session,auth.world,native::campaign_level()};
             const auto links=native::observer_control_links();
+            if(links.size>links.members.size()){reject(note);return;}
             const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
             // The very first feedback is only possible after actual native
-            // collision validation at the host's position. No pose from a
+            // collision validation near the host. No pose from a
             // guest, Save claim, NPC stream or static map renderer can seed it.
+            auto occupied=reservations(links);
             auto create=[&](const observer_control::Link&){
-                auto b=Body::at_host(actor->Position(),story->m_tClassID);
+                const auto clear=[&](const Fvector& a,const Fvector& b){return dynamic_walk::host_allows(a,b)&&occupied.allows(a,b);};
+                const auto spawn=dynamic_walk::nearby_spawn(*mesh,bounds,actor->Position(),[&](const Fvector& p){return clear(p,p);});
+                if(!spawn)return std::unique_ptr<Body>{};
+                auto b=Body::at_host(*spawn,story->m_tClassID);
                 const auto facing=actor->XFORM().k;
                 const auto angle=std::atan2(facing.x,facing.z)/static_walk::rad;
                 if(!b||!std::isfinite(angle)||angle<-18001.f||angle>18001.f)return std::unique_ptr<Body>{};
                 companion_input::Move initial{};initial.yaw=std::int16_t(std::clamp(std::lround(angle),-18000L,18000L));
-                if(!b->drive(*mesh,bounds,initial,0.f))return std::unique_ptr<Body>{};
-                return b;
+                if(!b->drive(*mesh,bounds,initial,0.f,clear))return std::unique_ptr<Body>{};
+                occupied.add(*spawn);return b;
             };
             // Do not permanently reject a new offer merely because the host is
             // temporarily paused. Existing bodies cannot step while paused.
@@ -69,7 +82,9 @@ public:
                     b.idle_walk();
                     const auto cmd=native::observer_control(*lease);
                     if(!native::observer_control_active(*lease))return true;
-                    if(cmd&&!b.drive(*mesh,bounds,*cmd,dt)){
+                    const auto neighbors=reservations(links,&links.members[i].offer.token);
+                    const auto clear=[&](const Fvector& a,const Fvector& c){return dynamic_walk::host_allows(a,c)&&neighbors.allows(a,c);};
+                    if(cmd&&!b.drive(*mesh,bounds,*cmd,dt,clear)){
                         b.disable_walk();native::observer_stop_control(*lease);
                         if(note)note("OXRMP: pending observer body refused its local static collision step");
                         return false;
