@@ -93,6 +93,8 @@ struct Endpoint::Impl {
         bool control_wanted=false;
         std::optional<BoundInput> input;
         std::optional<companion::Lease> previous_input;
+        std::optional<BoundResidentInput> resident_input;
+        std::optional<resident::ControlLease> previous_resident;
         JournalStream journal;
         std::pair<std::uint32_t,std::uint32_t> agent_roster_sent{};Clock::time_point agent_roster_next{};
         std::uint32_t ground_gate_sent=0;
@@ -609,7 +611,7 @@ void Endpoint::dialogue_barrier(bool blocked,bool passive_seal) {
     const bool reset_ground=blocked && !passive_seal;
     if(p_->ground_blocked!=reset_ground){
         p_->ground_blocked=reset_ground;
-        if(reset_ground){discard_dialogue_feed(p_->local_feed);p_->invalidate_probe();p_->guest_permit.reset();for(auto& x:p_->members)p_->retire_input(x.first,x.second);}
+        if(reset_ground){discard_dialogue_feed(p_->local_feed);p_->invalidate_probe();p_->guest_permit.reset();p_->guest_feedback.reset();for(auto& x:p_->members)p_->retire_input(x.first,x.second);}
         if(p_->server || reset_ground)p_->invalidate_journal();
         if(p_->server && p_->sent_ready){
             // Odd generations are open, even are sealed. Exhaustion stays sealed.
@@ -808,7 +810,7 @@ std::vector<Message> Endpoint::poll() {
                 if(m->kind==Kind::ground_gate){
                     if(p_->sent_ready && party_profile::is_campaign(p_->profile) && m->ground.level==p_->level()
                        && m->ground.generation>p_->ground_generation){
-                        discard_dialogue_feed(out);p_->ground_clear();p_->ground_generation=m->ground.generation;p_->invalidate_journal();
+                        discard_dialogue_feed(out);p_->ground_clear();p_->ground_generation=m->ground.generation;p_->guest_permit.reset();p_->guest_feedback.reset();p_->invalidate_journal();
                     }
                     continue;
                 }

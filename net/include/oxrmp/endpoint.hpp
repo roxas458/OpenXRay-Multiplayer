@@ -7,6 +7,7 @@
 #include "oxrmp/local_lifetime.hpp"
 #include "oxrmp/companion.hpp"
 #include "oxrmp/companion_input.hpp"
+#include "oxrmp/resident_control.hpp"
 #include <memory>
 namespace oxrmp {
 // Single owner thread only. Experimental private LAN transport; no Internet exposure.
@@ -47,6 +48,14 @@ public:
     bool submit_control(const companion_input::Move&);
     bool submit_use();
     std::optional<companion_input::Intent> read_control(const companion::Lease&,const companion::Evidence&,const personal::Binding&);
+    // Detached host-resident movement only; no guest position, stock actor,
+    // use/quests/items, scene-spawn, or durable identity follows this lease.
+    bool arm_resident_control(const resident::ControlLease&);
+    bool resident_control_active(const resident::ControlLease&) const;
+    std::optional<companion_input::Move> read_resident_control(const resident::ControlLease&);
+    bool retire_resident_control(const resident::ControlLease&);
+    bool publish_resident_feedback(const resident::ControlLease&,const companion_input::BodyPose&);
+    std::optional<companion_input::BodyPose> resident_control_view() const;
     std::vector<Message> poll();
     bool ready();
     bool set_identity(const PartyIdentity&);

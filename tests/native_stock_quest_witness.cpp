@@ -29,10 +29,16 @@ int main(){
       [](const shared_str& s,std::size_t){return s.size()?std::string(s.c_str()):std::string();},phase,[](CGameTask*){return false;});
  });};
  const q::Caller fox{2,{17,8,15,9,10,12}},raven{3,{41,12,15,9,10,15}};
- const auto before=scan();if(!before||!before->book.rows.empty())return 1;
+ // Genuine native rows owned by another actor do not substitute for the
+ // missing actor-0 vector. No guest row is read into the canonical task book.
+ auto* unrelated=xr_new<CGameTask>();unrelated->m_ID="st_test_private";unrelated->m_ReceiveTime=118;
+ unrelated->m_Title="Private task";unrelated->m_icon_rect.set(0,0,1,1);fixture_phase(*unrelated,eTaskStateCompleted);
+ vGameTasks private_rows;private_rows.emplace_back(unrelated->m_ID);private_rows.back().game_task=unrelated;registry.add(42,private_rows);
+ const auto before=scan();if(!before||!before->book.rows.empty()||q::owner_rows(registry)||!registry.object(42,true))return 1;
  auto* t=xr_new<CGameTask>();t->m_ID="st_test_stock";t->m_ReceiveTime=119;t->m_Title="Medicine for the mechanic";t->m_icon_rect.set(0,0,1,1);
  fixture_phase(*t,eTaskStateInProgress);
  vGameTasks rows;rows.emplace_back(t->m_ID);rows.back().game_task=t;registry.add(0,rows);
+ if(q::owner_rows(registry)!=registry.object(0,true)||q::owner_rows(registry)==registry.object(42,true))return 9;
  const auto active=scan();q::Pass take(before,fox);auto a=take.finish(active,fox);
  if(!a||a->caller.peer!=2||a->key.received!=119||a->card.change!=TaskChange::accepted)return 2;
  q::Pass unchanged(active,raven);if(unchanged.finish(scan(),raven))return 3;
@@ -56,5 +62,5 @@ int main(){
   new_active+=row.key.task==journal_capture::content("st_test_next")&&row.key.received==120&&row.phase==QuestPhase::active;
  }
  if(old_done!=1||new_active!=1)return 8;
- std::puts("actual CoP task registry: accepted/completed/failed from stock actor 0; independent callers, no extra scripts");
+ std::puts("actual CoP task registry: accepted/completed/failed from stock actor 0; independent callers and excluded private owner, no extra scripts");
 }

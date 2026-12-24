@@ -32,8 +32,8 @@ std::optional<Context> context(const Caller& who)noexcept{
             // A guest may not invoke the stock task manager while its actor-0
             // owner is missing or while the manager still refers to its old
             // debug/no-ALife vector. Wait for ordinary host initialization.
-            const auto& owners=registry.objects();const auto entry=owners.find(0);
-            if(entry==owners.end()||&Level().GameTaskManager().GetGameTasks()!=&entry->second||
+            const auto* entry=owner_rows(registry);
+            if(!entry||&Level().GameTaskManager().GetGameTasks()!=entry||
                !Level().Server||Level().Server->ID_to_entity(actor->ID)!=actor||sim->objects().object(actor->ID,true)!=actor||
                Level().Objects.net_Find(g_actor->ID())!=g_actor)return {};
         }

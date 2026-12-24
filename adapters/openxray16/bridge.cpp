@@ -69,6 +69,11 @@ void align_dialogue_world() noexcept {
     dialogue_world=world;spoken.clear();task_cards.clear();
 }
 
+bool resident_host_open=false,resident_guest_requested=false;
+Clock::time_point resident_guest_retry{};
+bool flag_enabled(const char* key){const auto* v=std::getenv(key);return v&&std::strcmp(v,"1")==0;}
+bool resident_host_enabled(){return flag_enabled("OXRMP_HOST_RESIDENTS")&&flag_enabled("OXRMP_HOST_RESIDENT_WALK");}
+bool resident_guest_enabled(){return flag_enabled("OXRMP_RESIDENT_CONTROL");}
 bool host_probe=false;
 struct PendingProbe {Profile target;party_profile::Guid campaign;bootstrap::BaselineId base;};
 std::optional<PendingProbe> pending_probe;
@@ -101,6 +106,7 @@ void handoff_reset() noexcept;
 void handoff_retire(std::uint16_t) noexcept;
 void handoff_observe(const handoff_wire::Packet&);
 void clear_connection() noexcept {
+    resident_host_open=resident_guest_requested=false;resident_guest_retry={};
     host_load=LoadStage::idle;last_stock.reset();pending_probe.reset();next_probe_capture={};
     rescue_inbox.clear();
     reserve::local_store().disconnect();
@@ -317,6 +323,30 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
         }
         if(!endpoint->active()) { log("OXRMP: session closed"); retry_later(log,now); return; }
+        // A separate, explicitly selected same-PC resident movement experiment.
+        // Sample only stock local locomotion/look as intent; never send a guest
+        // position or use action into the resident body. The normal local SP
+        // actor/view is unchanged and is not an authoritative guest game actor.
+        if(!hosting&&shared_campaign()&&resident_guest_enabled()&&address=="127.0.0.1"&&endpoint->ground_generation()){
+            if(!resident_guest_requested&&now>=resident_guest_retry){
+                resident_guest_retry=now+std::chrono::milliseconds(300);
+                resident_guest_requested=endpoint->request_control();
+            }
+            if(has_pose&&health>0.f&&endpoint->has_control()&&valid_motion(motion,direction)&&
+               std::isfinite(look[0])&&std::isfinite(look[1])&&std::isfinite(look[2])){
+                const auto horizontal=std::hypot(double(look[0]),double(look[2]));
+                if(horizontal>0.0001||std::abs(look[1])>0.0001f){
+                    companion_input::Move intent;
+                    intent.yaw=static_cast<std::int16_t>(std::lround(std::atan2(double(look[0]),double(look[2]))*18000/pi));
+                    intent.pitch=static_cast<std::int16_t>(std::clamp(std::lround(std::atan2(double(look[1]),horizontal)*18000/pi),-8900l,8900l));
+                    if(motion==Motion::walk||motion==Motion::run||motion==Motion::sprint||motion==Motion::crouch_walk){
+                        switch(direction){case Direction::forward:intent.forward=100;break;case Direction::backward:intent.forward=-100;break;
+                            case Direction::left:intent.side=-100;break;case Direction::right:intent.side=100;break;}
+                    }
+                    (void)endpoint->submit_control(intent);
+                }
+            }
+        }
         if(!hosting&&shared_campaign()&&guest_wait.timeout(now))
             talk_local("No shared replies yet. Ask the host to stand within 2 m of the NPC, then interact again.");
         if(now-last_report>=std::chrono::seconds(2)) {
@@ -382,6 +412,24 @@ bool companion_member_matches(const companion::Lease& lease,std::uint64_t peer,c
     return is_host()&&shared_campaign()&&endpoint->companion_matches(lease,peer,actor,member);
 }
 resident::Links resident_links() noexcept { return is_host()&&shared_campaign()?endpoint->resident_links():resident::Links{}; }
+std::optional<companion_input::Move> resident_control(const resident::ControlLease& lease){
+    if(!is_host()||!shared_campaign()||!resident_host_enabled()||lease.session()!=epoch)return {};
+    if(!resident_host_open)resident_host_open=endpoint->enable_control_host(new_probe_session());
+    if(!resident_host_open||!endpoint->arm_resident_control(lease))return {};
+    return endpoint->read_resident_control(lease);
+}
+bool resident_control_active(const resident::ControlLease& lease){
+    return is_host()&&shared_campaign()&&resident_host_enabled()&&lease.session()==epoch&&endpoint->resident_control_active(lease);
+}
+bool resident_stop_control(const resident::ControlLease& lease){
+    return is_host()&&shared_campaign()&&lease.session()==epoch&&endpoint->retire_resident_control(lease);
+}
+bool resident_feedback(const resident::ControlLease& lease,const companion_input::BodyPose& body){
+    return resident_control_active(lease)&&endpoint->publish_resident_feedback(lease,body);
+}
+std::optional<companion_input::BodyPose> resident_control_view(){
+    return !hosting&&shared_campaign()&&resident_guest_enabled()?endpoint->resident_control_view():std::nullopt;
+}
 companion::Authority companion_authority() noexcept {
     return is_host()&&shared_campaign()?companion::Authority{endpoint.get(),epoch,endpoint->ground_generation()}:companion::Authority{};
 }

@@ -221,7 +221,7 @@ void frame(CActor* actor,const char* level) {
         oxrmp::native::tick(diagnostic, level, p, d, body.x, body.z, motion, direction, moving, transmitted, equipment, actor->GetfHealth(),detail,menu_session::wants_campaign()?campaign_world::capture():party_profile::World{});
         checkpoints::update();
         environment_native::update();
-        resident::live().update(actor,campaign_actions_blocked()&&!campaign_loot_passive_seal(),diagnostic);
+        resident::live().update(actor,campaign_actions_blocked()&&!campaign_loot_passive_seal(),campaign_actions_blocked()||Device.Paused(),diagnostic);
         if(!native::session_ready()) { clear_components(); return; }
         auto views=native::visible();
         resident::live().presentation(views);

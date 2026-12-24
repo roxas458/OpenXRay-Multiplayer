@@ -1,9 +1,8 @@
-# Local companion input contract (no native movement yet)
+# Local companion input contract
 
 One ready guest may send **intent for its own separately enrolled companion**
 in an explicit same-computer test. This is neither a guest spawning system nor
-a stock multiplayer entry point. Production menu, engine input, quest and NPC
-systems do not call the extension; **no native actor is moved or used**.
+a stock multiplayer entry point. The registered-actor lease path described in sections 1–4 remains a laboratory; no native registered actor is moved or used by it.
 
 1. A Shared Campaign host on exact IPv4 loopback opts in with an issuer nonce
    unique to that listener. The guest completes the ordinary gameplay handshake,
@@ -41,3 +40,42 @@ It checks independent movement, single consumption, foreign evidence denial,
 native-death signal, disconnect, replacement, rollback and exclusion of the
 observation-only preflight. The same three-process case also runs at 180 ms nominal round-trip time in `companion_input_wan180`. The actors are controlled local fixtures using the
 same inspection code, not retail game actors.
+
+## Private host-resident movement extension (0.15)
+
+This path deliberately does **not** substitute a detached presentation body for
+registered `companion::Evidence`. The game-owner `resident::Book` provides a
+weak lease for one existing private host body: exact ready loopback socket,
+body's own lifetime, native host session and world generation. Neither a peer
+ID nor a client-supplied pose can create or authorize this lease. The native
+owner must independently verify the actual host, level, story actor and body
+before stepping it; slot retirement invalidates the mark before destruction.
+
+The host opts in with `OXRMP_HOST_RESIDENTS=1` and
+`OXRMP_HOST_RESIDENT_WALK=1`, and the ordinary same-PC Shared Campaign guest
+with `OXRMP_RESIDENT_CONTROL=1`. All remain off by default. Early guest hello
+records only a bounded opt-in bit for its actual ready link, even when the
+host has not created a body yet. No permit can be issued until a trusted host
+has enabled control and bound the corresponding live body's lease. The guest
+bridge samples only four-direction stock locomotion and bounded look angles;
+the legacy local actor remains separate and is not installed from host state.
+The host's native body owner uses fresh local collision observations to decide
+actual movement. A detached resident never accepts the use pulse, quest,
+item ownership, stock packet, guest position or damage.
+
+Optional OC-v1 feedback (operation 6, 48 bytes, disposable channel) contains
+only the host's measured body position in centimeters, yaw, and normalized
+positive health, scoped to the current permit and recipient. It is not a
+broadcast, a gameplay admission receipt, a guest camera correction or a
+substitute for a native actor. Foreign, expired, reordered, and retired
+feedback is ignored; the view expires after 220 ms without a fresh frame.
+A withdrawn body cannot be rearmed while its previous mark survives, and a
+new connection must obtain a distinct host body lease. The registered lease
+path does not change and cannot share that connection's resident control.
+
+`resident_control_state`, `resident_control_local`, `resident_control_wan180`
+and `resident_control_wan200` check real ENet delivery with independent test
+bodies, early request, loss/duplication, stale input, private feedback, body
+replacement, reconnect and world fence. They are transport fixtures, not a
+retail gameplay or full shared-world claim. Native geometry and actor-side
+movement are separately validated by the host-body integration.

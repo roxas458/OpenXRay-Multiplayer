@@ -32,20 +32,27 @@ struct View {
         return count==roots.size();
     }
 };
+// Actor 0 is the stock campaign owner. Other owner rows are neither progress
+// for the shared story nor evidence of a separate guest's item/reward.
+template<class Registry> auto owner_rows(const Registry& registry) {
+    const auto& owners=registry.objects();const auto it=owners.find(0);
+    using Rows=decltype(&it->second);
+    return it==owners.end()?Rows{}:&it->second;
+}
 // The exact actor-0 ALife registry, never the independent manager fallback.
 // Missing owner 0 is an empty canonical journal; never allocate one to observe it.
 template<class Registry,class Read> std::optional<View> capture_registry(Context c,const Registry& registry,Read&& read){
     View v{c,{},{}};
     if(!c.valid()||c.registry!=&registry)return {};
-    const auto& owners=registry.objects();auto it=owners.find(0);if(it==owners.end())return v;
-    if(it->second.size()>journal_rows_max)return {};
-    for(const auto& row:it->second){
+    const auto* rows=owner_rows(registry);if(!rows)return v;
+    if(rows->size()>journal_rows_max)return {};
+    for(const auto& row:*rows){
         const auto* t=row.game_task;
         if(!t||!t->m_ID.size()||row.task_id!=t->m_ID||!t->GetObjectivesCount(false))return {};
         JournalKey key{journal_capture::content(t->m_ID.c_str()),t->m_ReceiveTime,0};
         if(!key.task||!v.roots.emplace(key,t).second)return {};
     }
-    auto book=read(it->second);if(!book)return {};v.book=std::move(*book);
+    auto book=read(*rows);if(!book)return {};v.book=std::move(*book);
     if(!v.valid())return {};
     return v;
 }

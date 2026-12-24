@@ -1,5 +1,5 @@
-// OC-v1 is a testable, explicitly selected loopback extension. Production has
-// no call to open/arm it and no sink that applies Intent to a native actor.
+// OC-v1 is an explicitly selected loopback extension. Registered native actors
+// and private resident bodies are distinct domains and never share control.
 bool Endpoint::control_alive(const companion::Evidence& actor)const{
     // Independent, fresh native owner-thread inspection. The host implementation
     // permanently withdraws evidence on observed story OR companion CSE death.
@@ -21,7 +21,7 @@ bool Endpoint::arm_control(const companion::Lease& lease,const companion::Eviden
     const auto it=p_->member_by_id(lease.peer_);if(it==p_->members.end())return false;
     auto& m=it->second;
     if(!p_->control_loopback(it->first))return false;
-    if(!m.control_wanted||m.input||p_->control_serial==UINT64_MAX||
+    if(!m.control_wanted||m.input||m.resident_input||m.previous_resident||p_->control_serial==UINT64_MAX||
        (m.previous_input&&m.previous_input->same_lifetime(lease)))return false;
     const companion_input::Key key{p_->control_session,++p_->control_serial,ground_generation()};
     m.input.emplace(Impl::BoundInput{lease,actor,who,companion_input::Slot(key)});
@@ -58,4 +58,54 @@ bool Endpoint::retire_control(const companion::Lease& lease){
     if(!p_->control_session)return false;
     auto it=p_->member_by_id(lease.peer_);if(it==p_->members.end()||!it->second.input||!it->second.input->lease.same_lifetime(lease))return false;
     p_->retire_input(it->first,it->second);return true;
+}
+
+bool Endpoint::arm_resident_control(const resident::ControlLease& lease){
+    if(!p_->server||!p_->control_session||!lease.alive()||lease.world()!=ground_generation()||p_->travel_frozen)return false;
+    auto it=p_->member_by_id(lease.peer());if(it==p_->members.end())return false;
+    auto& m=it->second;
+    if(!m.ready||!m.control_wanted||m.input||m.previous_input||!p_->control_loopback(it->first)||
+       it->first->state!=ENET_PEER_STATE_CONNECTED||!lease.link_.socket.same(m.resident_socket.mark()))return false;
+    if(m.resident_input)return resident_control_active(lease);
+    // A withdrawn but still-live body cannot be armed again, nor can a
+    // second Book claim the same connection while the previous body lives.
+    if((m.previous_resident&&m.previous_resident->alive())||p_->control_serial==UINT64_MAX)return false;
+    const companion_input::Key key{p_->control_session,++p_->control_serial,ground_generation()};
+    m.resident_input.emplace(Impl::BoundResidentInput{lease,companion_input::Slot(key)});
+    m.previous_resident=lease;return true;
+}
+bool Endpoint::resident_control_active(const resident::ControlLease& lease)const{
+    if(!p_->server||!lease.alive())return false;
+    auto it=p_->member_by_id(lease.peer());if(it==p_->members.end())return false;
+    const auto& m=it->second;
+    return m.resident_input&&m.resident_input->lease.same_lifetime(lease)&&p_->validate_resident_input(*this,it->first,m);
+}
+std::optional<companion_input::Move> Endpoint::read_resident_control(const resident::ControlLease& lease){
+    if(!resident_control_active(lease))return {};
+    auto it=p_->member_by_id(lease.peer());
+    const auto i=it->second.resident_input->input.take(Impl::millis(Clock::now()));
+    return i?i->move:std::nullopt;
+}
+bool Endpoint::retire_resident_control(const resident::ControlLease& lease){
+    if(!p_->server)return false;
+    auto it=p_->member_by_id(lease.peer());if(it==p_->members.end())return false;
+    auto& m=it->second;
+    if(!m.resident_input||!m.resident_input->lease.same_lifetime(lease))return false;
+    p_->retire_input(it->first,m);return true;
+}
+bool Endpoint::publish_resident_feedback(const resident::ControlLease& lease,const companion_input::BodyPose& body){
+    if(!companion_input::valid(body)||!resident_control_active(lease))return false;
+    auto it=p_->member_by_id(lease.peer());auto& r=*it->second.resident_input;
+    const auto now=Clock::now();
+    if(r.feedback_seq==UINT32_MAX||(r.feedback_seq&&now-r.feedback_at<std::chrono::milliseconds(50))||
+       enet_list_size(&it->first->outgoingCommands)>=24)return false;
+    const auto permit=r.input.current(Impl::millis(now));if(!permit)return false;
+    if(!send_bytes(it->first,companion_input::wire::encode({companion_input::Op::feedback,*permit,r.feedback_seq+1,{},body}),2))return false;
+    ++r.feedback_seq;r.feedback_at=now;return true;
+}
+std::optional<companion_input::BodyPose> Endpoint::resident_control_view()const{
+    if(!has_control()||!p_->guest_feedback||!p_->guest_permit||
+       !(p_->guest_feedback->permit.key==p_->guest_permit->key)||
+       Clock::now()-p_->guest_feedback_at>=std::chrono::milliseconds(companion_input::hold_ms))return {};
+    return p_->guest_feedback->body;
 }

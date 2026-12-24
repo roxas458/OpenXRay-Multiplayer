@@ -8,7 +8,10 @@ def udp():
     s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.bind((IP,0));return s
 def main():
     binary=str(pathlib.Path(sys.argv[1]).resolve());reserve=udp();port=reserve.getsockname()[1];reserve.close()
-    transit=(.090 if len(sys.argv)>2 and sys.argv[2]=="wan180" else 0)
+    profile=sys.argv[2] if len(sys.argv)>2 else "local"
+    if profile not in ("local","wan180","wan200"):raise ValueError("fixed loopback link profiles only")
+    transit={"local":0,"wan180":.090,"wan200":.100}[profile]
+    resident=len(sys.argv)>3 and sys.argv[3]=="resident"
     scheduled=[];serial=0
     def forward(data,out,dst,extra=0):
         nonlocal serial
@@ -34,17 +37,19 @@ def main():
                     if down:
                         if source!=(IP,port) or latest[i] is None:continue
                         out=fronts[i];dst=latest[i]
+                        if resident and i not in duplicate and b"OC\x01\x06" in data:duplicate.add(i);forward(data,out,dst,.015)
                     else:
                         latest[i]=source;out=backs[i];dst=(IP,port)
                         if i not in loss and b"OC\x01\x03" in data and b"OC\x01\x04" not in data:loss.add(i);continue
-                        if i not in duplicate and b"OC\x01\x04" in data:duplicate.add(i);forward(data,out,dst,.015)
+                        if not resident and i not in duplicate and b"OC\x01\x04" in data:duplicate.add(i);forward(data,out,dst,.015)
                     forward(data,out,dst)
             ok=True
             for i,p in enumerate(peers):
                 if p.poll() is None:p.kill()
                 output=p.communicate()[0];print(output.strip())
                 ok=ok and p.returncode==0 and f"CONTROL_PROCESS_OK {i}" in output
-            print(f"Actual UDP (nominal {transit*2000:.0f} ms RTT): movement drops {len(loss)}, duplicate use datagrams {len(duplicate)}; other actor unchanged.")
+            label="feedback" if resident else "use"
+            print(f"Actual UDP (nominal {transit*2000:.0f} ms RTT): movement drops {len(loss)}, duplicate {label} datagrams {len(duplicate)}; other actor unchanged.")
             if not ok or len(loss)!=2 or len(duplicate)!=2:raise SystemExit(1)
     finally:
         for p in peers:

@@ -1,5 +1,7 @@
 #pragma once
 #include "oxrmp/resident_links.hpp"
+#include "oxrmp/resident_control.hpp"
+#include "oxrmp/companion_input.hpp"
 #include <cstdint>
 #include <vector>
 #include <array>
@@ -29,6 +31,13 @@ std::uint64_t connection_epoch() noexcept;
 // Called only from the game owner thread by the trusted local level catalog.
 bool is_host() noexcept;
 resident::Links resident_links() noexcept;
+// Local laboratory only. The actual host body owner must validate the engine
+// and apply collision before reporting feedback. No stock actor is moved here.
+std::optional<companion_input::Move> resident_control(const resident::ControlLease&);
+bool resident_control_active(const resident::ControlLease&);
+bool resident_stop_control(const resident::ControlLease&);
+bool resident_feedback(const resident::ControlLease&,const companion_input::BodyPose&);
+std::optional<companion_input::BodyPose> resident_control_view();
 bool companion_member_matches(const companion::Lease&,std::uint64_t actual_peer,const companion::Evidence&,const personal::Binding&);
 companion::Authority companion_authority() noexcept; // owner thread, never serialized
 bool session_ready() noexcept;

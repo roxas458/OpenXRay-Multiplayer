@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <tuple>
@@ -11,6 +12,11 @@ struct Move {std::int16_t forward{},side{},yaw{},pitch{};};
 inline bool operator==(const Move& a,const Move& b){return std::tie(a.forward,a.side,a.yaw,a.pitch)==std::tie(b.forward,b.side,b.yaw,b.pitch);}
 inline bool valid(const Move& m){return m.forward>=-100&&m.forward<=100&&m.side>=-100&&m.side<=100&&
     int(m.forward)*m.forward+int(m.side)*m.side<=10000&&m.yaw>=-18000&&m.yaw<=18000&&m.pitch>=-8900&&m.pitch<=8900;}
+// Host-side body observation only; never accepted from a guest as input.
+struct BodyPose {std::array<std::int32_t,3> position{};std::int16_t yaw{};std::uint16_t health{};};
+inline bool operator==(const BodyPose& a,const BodyPose& b){return std::tie(a.position,a.yaw,a.health)==std::tie(b.position,b.yaw,b.health);}
+inline bool valid(const BodyPose& p){return p.health&&p.health<=1000&&p.yaw>=-18000&&p.yaw<=18000&&
+    std::all_of(p.position.begin(),p.position.end(),[](std::int32_t x){return x>=-10000000&&x<=10000000;});}
 struct Key {std::uint64_t session{},serial{};std::uint32_t epoch{};};
 inline bool operator==(const Key& a,const Key& b){return std::tie(a.session,a.serial,a.epoch)==std::tie(b.session,b.serial,b.epoch);}
 inline bool valid(const Key& k){return k.session&&k.serial&&(k.epoch&1u);}
@@ -39,6 +45,9 @@ public:
     std::optional<Permit> issue(std::uint64_t now){
         if(stopped_||now>UINT64_MAX-window_ms||cur_.n==UINT32_MAX||(cur_.n&&(now<cur_.issued||now-cur_.issued<rotate_ms)))return {};
         prev_=cur_;cur_={cur_.n+1,now};return Permit{key_,cur_.n};
+    }
+    std::optional<Permit> current(std::uint64_t now) const{
+        const Permit p{key_,cur_.n};return deadline(p,now)?std::optional<Permit>(p):std::nullopt;
     }
     void stop(){stopped_=true;sample_.reset();pulse_=false;}
     bool screen(const Input& i,std::uint64_t now,bool pressed){

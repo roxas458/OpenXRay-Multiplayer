@@ -4,6 +4,7 @@
 #include "resident_static_walk.hpp"
 #include "companion_native.hpp"
 #include "object_factory.h"
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -13,7 +14,7 @@ namespace oxrmp::resident {
 // stock actor factory, CActor::net_Spawn, shared ID allocation or scene events.
 class Body final : private CSE_ALifeCreatureActor {
     const Fvector anchor_;
-    bool walking_{},walk_moving_{};
+    bool walking_{},walk_moving_{},walk_fault_{};
     std::int16_t walk_yaw_{},walk_pitch_{};
     explicit Body(const Fvector& spawn):CSE_ALifeCreatureActor(stock_actor_section()),anchor_(spawn){
         m_bDirectControl=false;m_bALifeControl=false;m_flags.set(flCanSave,false);
@@ -39,12 +40,12 @@ public:
     }
     const Fvector& position()const{return o_Position;}
     std::optional<Fvector> walk_position()const{
-        return walking_&&detached()&&g_Alive()?std::optional<Fvector>(o_Position):std::nullopt;
+        return walking_&&!walk_fault_&&detached()&&g_Alive()?std::optional<Fvector>(o_Position):std::nullopt;
     }
     std::int16_t walk_yaw()const{return walk_yaw_;}
     std::uint16_t walk_health()const{return static_cast<std::uint16_t>(std::lround(std::clamp(get_health(),0.f,1.f)*1000.f));}
     bool drive(const CDB::MODEL& mesh,const Fbox& bounds,const companion_input::Move& m,float dt){
-        if(!detached()||!g_Alive()||!companion_input::valid(m)||!std::isfinite(dt)||dt<0||dt>static_walk::max_dt)return false;
+        if(walk_fault_||!detached()||!g_Alive()||!companion_input::valid(m)||!std::isfinite(dt)||dt<0||dt>static_walk::max_dt)return false;
         auto at=walking_?o_Position:anchor_;
         if(!walking_&&!static_walk::initialize(mesh,bounds,at))return false;
         const auto step=static_walk::advance(mesh,bounds,at,m,dt);if(!step)return false;
@@ -52,9 +53,16 @@ public:
         walk_moving_=step->moved;walking_=true;return true;
     }
     void idle_walk(){walk_moving_=false;}
+    void disable_walk(){walk_fault_=true;walk_moving_=false;}
+    std::optional<companion_input::BodyPose> walk_pose()const{
+        const auto p=walk_position();if(!p)return {};
+        return companion_input::BodyPose{{std::int32_t(std::lround(p->x*100)),
+            std::int32_t(std::lround(p->y*100)),std::int32_t(std::lround(p->z*100))},walk_yaw_,walk_health()};
+    }
     // For the walking body, local CDB state replaces peer-reported transform.
     // Other peer-reported equipment/interaction is still presentation only.
     bool present(native::RemoteView& v){
+        if(walk_fault_)return false;
         if(walking_){
             if(!walk_position())return false;
             v.position={o_Position.x,o_Position.y,o_Position.z};v.body_yaw=o_model;v.health=walk_health();
@@ -72,20 +80,70 @@ public:
     }
 };
 inline bool enabled()noexcept{static const bool flag=[](){const auto* e=std::getenv("OXRMP_HOST_RESIDENTS");return e&&std::strcmp(e,"1")==0;}();return flag;}
+inline bool walk_enabled()noexcept{static const bool flag=[](){const auto* e=std::getenv("OXRMP_HOST_RESIDENT_WALK");return e&&std::strcmp(e,"1")==0;}();return flag;}
 class Live final {
-    Book<Body> book_;std::size_t count_{};bool failed_{},engaged_{};
+    using Clock=std::chrono::steady_clock;
+    Book<Body> book_;std::size_t count_{};bool failed_{},engaged_{},walk_frozen_{true};
+    Clock::time_point last_walk_{};
+    // Fixed-rate owner-thread service; do not catch up missed host frames.
+    // No raw stock packets, input event injection, CActor movement update or
+    // mutable physics/gameplay pointers are involved.
+    void drive(const Links& links,bool frozen,native::Logger note){
+        const auto now=Clock::now();
+        walk_frozen_=frozen||!walk_enabled()||!engaged_;
+        if(walk_frozen_){
+            last_walk_=now;
+            for(std::size_t i=0;i<links.size;++i)book_.observe(links.members[i].id,[](Body& b){b.idle_walk();return true;});
+            return;
+        }
+        if(last_walk_==Clock::time_point{}){last_walk_=now;return;}
+        const auto elapsed=now-last_walk_;if(elapsed<std::chrono::milliseconds(50))return;
+        last_walk_=now;
+        const auto dt=std::min(static_walk::max_dt,std::chrono::duration<float>(elapsed).count());
+        auto* mesh=Level().ObjectSpace.GetStaticModel();
+        for(std::size_t i=0;i<links.size;++i){
+            const auto id=links.members[i].id;const auto lease=book_.control_lease(id);if(!lease)continue;
+            book_.observe(id,[&](Body& b){
+                b.idle_walk();
+                const auto move=native::resident_control(*lease);
+                if(!native::resident_control_active(*lease))return true;
+                if(move){
+                    if(!Level().bReady||!Level().pLevel||!mesh||!b.drive(*mesh,Level().ObjectSpace.GetBoundingVolume(),*move,dt)){
+                        b.disable_walk();native::resident_stop_control(*lease);
+                        if(note)note("OXRMP: private companion walk disabled (local static geometry unavailable)");
+                        return false;
+                    }
+                }
+                // A zero-motion or wall-blocked body sends its exact local pose.
+                // No authoritative feedback is sent until the actual CSE has
+                // passed a CDB step, including the initial host spawn check.
+                if(const auto pose=b.walk_pose())native::resident_feedback(*lease,*pose);
+                return true;
+            });
+        }
+    }
     void changed(std::size_t n,native::Logger note){if(n==count_)return;count_=n;if(note){char msg[96];std::snprintf(msg,sizeof msg,"OXRMP: host private native companion residents=%u (no stock scene spawn)",unsigned(n));note(msg);}}
 public:
-    void clear(){book_.clear();count_=0;failed_=engaged_=false;}
+    void clear(){book_.clear();count_=0;failed_=engaged_=false;walk_frozen_=true;last_walk_={};}
+    // Static pose only; this deliberately does not prove a stock actor, NPC
+    // interaction range, dynamic collision, inventory or a Lua action context.
+    std::optional<companion_input::BodyPose> walk_pose(const ControlLease& lease)const{
+        if(!engaged_||walk_frozen_||!native::resident_control_active(lease))return {};
+        const auto now=book_.control_lease(lease.peer());if(!now||!now->same_lifetime(lease))return {};
+        const auto scope=native::companion_authority();
+        if(scope.session!=lease.session()||scope.world!=lease.world())return {};
+        std::optional<companion_input::BodyPose> p;book_.with(lease.peer(),[&](const Body& b){p=b.walk_pose();return bool(p);});
+        return p;
+    }
     void presentation(std::vector<native::RemoteView>& views){
         if(!engaged_)return; // preserve legacy render path when opt-out/unsupported
         views.erase(std::remove_if(views.begin(),views.end(),[this](native::RemoteView& v){
             return !book_.observe(v.id,[&](Body& body){return body.present(v);});
         }),views.end());
     }
-    void update(CActor* actor,bool blocked,native::Logger note){
+    void update(CActor* actor,bool blocked,bool frozen,native::Logger note){
         if(!enabled())return;
-        auto reject=[&](){book_.clear();engaged_=false;changed(0,note);};
+        auto reject=[&](){book_.clear();engaged_=false;walk_frozen_=true;last_walk_={};changed(0,note);};
         if(failed_||blocked||!native::is_host()||!native::shared_campaign()||!g_pGameLevel||!actor||actor!=g_actor||actor->getDestroy()||
            !actor->getReady()||!actor->g_Alive()||Level().CurrentControlEntity()!=actor||!Level().Server||!g_ai_space||!g_ai_space->get_alife()){reject();return;}
         auto& host=*Level().Server;auto& sim=g_ai_space->alife();auto* story=sim.graph().actor();auto* local=host.GetServerClient();
@@ -99,8 +157,9 @@ public:
             const auto n=book_.sync(d,links,[&](){return Body::at_host(actor->Position(),story->m_tClassID);});
             engaged_=d.active()&&d.world==links.world&&n==links.size;changed(n,note);
             if(d.active()&&d.world==links.world&&n!=links.size){
-                reject();failed_=true;if(note)note("OXRMP: stock actor template unavailable; retaining legacy player visuals");
+                reject();failed_=true;if(note)note("OXRMP: stock actor template unavailable; retaining legacy player visuals");return;
             }
+            if(walk_enabled()&&engaged_)drive(links,frozen,note);
         }
         catch(...){reject();failed_=true;if(note)note("OXRMP: private companion residents stopped for this level; campaign untouched");}
     }
