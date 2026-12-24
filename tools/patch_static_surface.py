@@ -23,6 +23,19 @@ def resource_inc(engine):
     check=b'    R_ASSERT2(XRCL_PRODUCTION_VERSION == H.XRLC_version, "Incompatible level version.");'
     if geometry.count(check)!=1:raise SystemExit('Changed stock level version check')
     geometry=geometry.replace(check,b'    if (H.XRLC_version != XRCL_PRODUCTION_VERSION) { FS.r_close(LL_Stream); return false; }')
+    load=b'    ObjectSpace.Load(build_callback, serialize_callback, deserialize_callback, remapping_materials_callback);'
+    if geometry.count(load)!=1:raise SystemExit('Changed stock CFORM entry')
+    geometry=geometry.replace(load,b'''    if (!fs.find_chunk(fsL_SHADERS) || !fs.find_chunk(fsL_VISUALS) || !fs.find_chunk(fsL_SECTORS)) {
+        FS.r_close(LL_Stream); return false;
+    }
+    IReader* cform = FS.r_open("$level$", "level.cform");
+    if (!cform || !retail_cform(cform->pointer(), cform->length())) {
+        if (cform) FS.r_close(cform);
+        FS.r_close(LL_Stream); return false;
+    }
+    // Same pinned loader, using the same just-checked reader (its overload
+    // consumes/closes it). Never validate one file and reopen another.
+    ObjectSpace.Load(cform, build_callback, serialize_callback, deserialize_callback, remapping_materials_callback);''')
     return b'''static bool acquire_static(CLevel& level, u32 dwNum)
 {
     auto*& pLevel = level.pLevel;

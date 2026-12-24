@@ -53,7 +53,11 @@ live offer expires or is revoked if the host changes/disconnects; check the host
 This opt-in path uses the application's own create/destroy lifecycle and a short-lived
 serverless CLevel. It loads the trusted local level INI, validates the level header, loads
 real CFORM/static indexes and renderer resources using the pinned engine's own operations.
-Only the three stock CoP levels are eligible. No archive is mounted or downloaded.
+Only the three stock CoP levels are eligible. The checker refuses missing main renderer
+chunks and checks the stock collision file size, bounds, finite vertices and triangle
+indices before handing that same reader to the native loader. Modified CFORMs with
+embedded custom cache trees are unsupported. The renderer still expects an intact
+local installation; this is not a validator for every byte of modded level assets. No archive is mounted or downloaded.
 On completion the app returns to the main menu; reopen Co-op to see the result. The
 stock renderer/collision code may create a cache under the private client profile.
 The socket stays an observer, `bReady` remains false, and no player, native network

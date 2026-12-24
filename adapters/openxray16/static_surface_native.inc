@@ -1,5 +1,6 @@
 // Compiled into Level_start.cpp. No changes to the xrEngine ABI or layout.
 #include "static_surface_entry.hpp"
+#include "static_surface_layout.hpp"
 #include "dropin_menu_probe.hpp"
 #include "remote_level_entry_native.hpp"
 #include "world_asset_native.hpp"
@@ -35,6 +36,8 @@ int mounted_index(const std::string& n){
     }
     return g_pGamePersistent->Level_ID(n.c_str(),"1.0",false);
 }
+static_assert(sizeof(hdrCFORM)==36 && CFORM_CURRENT_VERSION==4 && sizeof(Fvector)==12 && sizeof(CDB::TRI)==16,
+    "Audit pinned retail collision format");
 #include "oxrmp_static_assets.generated.inc"
 bool verified(CLevel& level,const Pending& p){
     if(!cold(level)||!p.link||!p.link->current()||!p.world.current(p.link->world(),&level))return false;
