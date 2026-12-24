@@ -1,0 +1,35 @@
+// One optional descriptor, at most four reliable updates/sec per exact own
+// grant. Only native owner-thread publish revalidates stock objects; poll
+// never calls a native registry callback (which may be between frames).
+static constexpr auto native_guest_source_ttl=std::chrono::milliseconds(400);
+static constexpr auto native_guest_refresh=std::chrono::milliseconds(250);
+static constexpr auto native_guest_view_ttl=std::chrono::milliseconds(750);
+bool native_guest_source_current(const BoundObserverInput& c,Clock::time_point now)const{
+    const auto& s=c.native_guest;
+    return s.source&&s.source->alive()&&now>=s.verified_at&&now-s.verified_at<native_guest_source_ttl;
+}
+void flush_native_guest_actor(ENetPeer* peer,Probe& p,Clock::time_point now){
+    if(!p.native_guest_capable||!p.control||!p.control->native_guest.source)return;
+    auto& c=*p.control;auto& s=c.native_guest;
+    if(!native_guest_actor_host_enabled||!observer_paired(peer,p,now)||!native_guest_source_current(c,now))s.retired=true;
+    if(!s.retired||s.withdrawn)return;
+    // A row that was never queued needs no tombstone. If a link is congested,
+    // the guest view expires on its own; don't buffer a new descriptor.
+    if(!s.sequence||s.sequence==UINT32_MAX){s.withdrawn=true;return;}
+    if(peer->reliableDataInTransit>=12288||enet_list_size(&peer->outgoingCommands)>=24)return;
+    const auto key=c.input.key();
+    if(send_bytes(peer,native_guest_actor::wire::encode({c.lease.offer().token,key.serial,key.epoch,s.sequence+1,{}}))){
+        ++s.sequence;s.withdrawn=true;
+    }
+}
+bool service_native_guest_actor(const ENetEvent& event,const std::uint8_t* d,std::size_t n,Clock::time_point now){
+    // There is deliberately no incoming verb or acknowledgement at the host.
+    if(server||!native_guest_actor_requested||event.peer!=remote||event.channelID!=0||!observer_loopback(remote))return true;
+    const auto f=native_guest_actor::wire::decode(d,n);if(!f)return false;
+    if(!observer_guest_current(f->token,now)||!observer_permit||f->grant!=observer_permit->key.serial||
+       f->world!=observer_permit->key.epoch||!observer_pair_accepted||!observer_pair_claim)return true;
+    if(native_guest_actor_mirror.view()&&now-native_guest_actor_received>=native_guest_view_ttl)native_guest_actor_mirror.expire();
+    if(f->sequence<=native_guest_actor_mirror.sequence()||(f->row&&native_guest_actor_mirror.retired()))return true;
+    if(!native_guest_actor_mirror.apply(f->token,f->grant,f->world,observer_pair_claim->member,*f))return false;
+    native_guest_actor_received=now;return true;
+}

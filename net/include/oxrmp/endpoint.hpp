@@ -6,6 +6,7 @@
 #include "oxrmp/observer_scene.hpp"
 #include "oxrmp/visual_overlay.hpp"
 #include "oxrmp/observer_action.hpp"
+#include "oxrmp/native_guest_actor.hpp"
 #include <functional>
 #include "oxrmp/entity_probe.hpp"
 #include "oxrmp/npc_scene.hpp"
@@ -27,7 +28,7 @@ public:
     bool connect(std::uint16_t port, const Profile&, const char* address="127.0.0.1");
     // Explicit, loopback-only experiment. A probe is NOT an admitted player.
     bool listen_dropin(std::uint16_t port,const Profile&,std::uint64_t unique_session,const char* ip="127.0.0.1");
-    bool connect_dropin(std::uint16_t port,const Profile& installed,const char* ip="127.0.0.1",bool observe_scene=false,bool control_observer=false,bool action_observer=false,bool visual_observer=false);
+    bool connect_dropin(std::uint16_t port,const Profile& installed,const char* ip="127.0.0.1",bool observe_scene=false,bool control_observer=false,bool action_observer=false,bool visual_observer=false,bool native_actor_observer=false);
     bool capture_npc_models() const;
     bool observe_npc_models(const std::map<std::uint64_t,std::uint64_t>& local_mesh_by_incarnation);
     npc_scene::View npc_scene_view(const bootstrap::Offer& verified) const;
@@ -75,6 +76,13 @@ public:
     bool observer_pairing_ready(const bootstrap::Offer&) const;
     bool submit_observer_action(const bootstrap::Offer&,observer_action::Kind);
     std::optional<observer_action::Receipt> observer_action_receipt(const bootstrap::Offer&) const;
+    // Explicit NPSB recipient-only pre-admission native actor descriptor. The
+    // real native Registry mints Evidence; guest cannot acknowledge an install,
+    // select a registry ID, or advance to gameplay Ready.
+    bool enable_native_guest_actor_host();
+    void disable_native_guest_actor_host();
+    bool publish_guest_actor(const native_guest_actor::Evidence&);
+    std::optional<native_guest_actor::View> native_guest_actor_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t expected_grant) const;
     JournalPtr dropin_journal_view(const bootstrap::Offer& verified) const; // pending, exact live verified edition only
     // Explicit, loopback-only input lab for a separately enrolled host-owned companion.
     // No production path applies one of these intents or turns a use pulse into a quest action.

@@ -58,3 +58,25 @@ CMemoryWriter, RTC compression/decompression, real stock
 pinned bytes. Graph and replacement actor facts in that fixture are controlled
 inputs, not an actual retail ALife restart. Native compilation or this fixture
 is not proof of working retail Windows checkpoint recovery.
+
+## Automatic confirmation timing (test fixture only)
+
+The next candidate policy is tested only by the fixture executable, behind
+**both** its `--auto-fixture` argument and the exact local development test
+setting `OXRMP_DEV_FIXTURE_HOST_AUTO_RECOVERY=1`. The actual game, launcher,
+menu, runtime and event hooks do not consume this setting. Once the same
+verified `Recovery` has an eligible observed dead owner, this test-only driver
+waits three seconds before invoking the existing `Recovery::prepare`; after
+eight seconds without a valid poll it cancels automation and keeps the manual
+choice. A manual confirmation preempts the timer; owner/world/life changes,
+newer offers, another coordinator, changed bytes/group or a failed one-shot preparation cannot
+produce a retry or a second load. The timer never authorizes or constructs a
+stock event, mints a death, or creates guest receipts. The native fixture can
+then feed exact stock reader bytes and controlled post-load facts through the
+same coordinator. This does not enable automatic recovery in actual gameplay.
+
+`ctest -R host_only_recovery_auto_fixture` runs the controlled automated path;
+`oxrmp_check_host_only_auto_recovery` on the native Linux build exercises the
+same timed preparation with the pinned stock writer/RTC/IReader fixture. A
+future actual engine auto-mode needs successful matched Windows death/recovery,
+post-load actor and checkpoint validation and normal recovery UX first.

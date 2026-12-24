@@ -9,9 +9,11 @@ std::uint32_t observer_action_sequence=0;
 Clock::time_point observer_action_sent{},observer_action_received{};
 std::optional<observer_action::Receipt> observer_action_result;
 void clear_observer_action_guest(){
+    clear_native_guest_actor();
     observer_pair_claim.reset();observer_action_pending.reset();observer_pair_accepted=observer_pair_answered=false;
     observer_action_sequence=0;observer_action_sent=observer_action_received={};observer_action_result.reset();
 }
 void unpair_observer_guest(){
+    clear_native_guest_actor();
     observer_pair_accepted=false;observer_action_pending.reset();observer_action_result.reset();
 }

@@ -1,0 +1,35 @@
+#pragma once
+#include "oxrmp/local_lifetime.hpp"
+#include <memory>
+#include <optional>
+
+class CActor;
+class IGame_Level;
+class IGame_Persistent;
+class CInifile;
+
+namespace oxrmp::guest_actor {
+// Owns an *unregistered* real native CActor resource candidate. A birth mark
+// means only that the detached camera and condition exist, not host membership,
+// level admission, an installed actor, stock HUD or scheduler permission.
+// There is deliberately no accessor for the CActor and no gameplay caller.
+// Main/UI owner thread only; clear before changing/destroying the level.
+class Prepared final {
+    IGame_Persistent* persistent_{};
+    IGame_Level* level_{};
+    CActor* actor_{};
+    const CInifile* settings_{};
+    mutable lifetime::Owner birth_;
+    Prepared();
+public:
+    using Witness=lifetime::Mark;
+    Prepared(const Prepared&)=delete;
+    Prepared& operator=(const Prepared&)=delete;
+    ~Prepared();
+    static std::unique_ptr<Prepared> allocate();
+    bool unregistered() const noexcept;
+    std::optional<Witness> witness() const noexcept;
+    bool matches(const Witness&) const noexcept;
+    void clear() noexcept;
+};
+}

@@ -2,10 +2,12 @@
 #include "resident_section.hpp"
 #include "pending_resident_book.hpp"
 #include "oxrmp/observer_action.hpp"
+#include "oxrmp/native_guest_actor.hpp"
 #include "oxrmp/endpoint.hpp"
 #include "xrServer.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "object_factory.h"
+#include <atomic>
 #include <cmath>
 #include <functional>
 #include <thread>
@@ -67,11 +69,7 @@ public:
     };
     // Read-only, local evidence from the actual registered CSE. No capability
     // to move it, access a mutable object, or mint a client-side Ready packet.
-    struct Observation{
-        u16 id{};std::uint32_t native_client{};BodyPose body;std::int16_t pitch{};
-        std::uint64_t birth{};bootstrap::Token offer;personal::Guid member{};
-        std::uint32_t world{};
-    };
+    using Observation=native_guest_actor::Observation;
     using Current=std::function<bool()>; // exact native Level, story graph and owner-thread world proof
     using Excluded=std::function<bool(u16)>; // true only if absent from the host ALife registry
     using Pose=std::function<std::optional<Seed>(const Lease&)>; // actual local native Body, not guest packet pose
@@ -87,11 +85,19 @@ private:
     const Scope scope_;const Current current_;const Excluded excluded_;const Pose pose_;
     const std::thread::id thread_=std::this_thread::get_id();
     const CInifile* settings_=pSettings;
-    lifetime::Owner life_;std::uint64_t birth_=0;bool fault_=false;
+    // A native X-Ray process has one active server/scene owner. A new endpoint
+    // must not open another Registry while any old staged row can still exist.
+    static inline std::atomic<bool> exclusive_{false};
+    bool owns_domain_=false;
+    lifetime::Owner life_;bool fault_=false;
+    // Process-wide serials and weak lease claims survive Registry replacement.
+    // The exclusive owner is their only writer. A prior local grant cannot
+    // mint a new CSE just because its previous Registry was torn down.
+    static inline std::uint64_t birth_serial_=0;
     std::array<std::optional<Row>,bootstrap::max_guests> rows_{};
-    std::array<std::optional<Lease>,bootstrap::max_guests> claimed_{};
+    static inline std::array<std::optional<Lease>,bootstrap::max_guests> claimed_{};
     bool story_anchor()const{
-        return thread_==std::this_thread::get_id()&&settings_==pSettings&&scope_.active()&&scope_.server==&server_&&scope_.story==&story_&&
+        return owns_domain_&&thread_==std::this_thread::get_id()&&settings_==pSettings&&scope_.active()&&scope_.server==&server_&&scope_.story==&story_&&
             server_.GetServerClient()==&host_&&host_.server==&server_&&host_.flags.bLocal&&host_.flags.bConnected&&
             host_.owner==&story_&&story_.owner==&host_&&story_.m_bALifeControl&&story_.s_flags.is(M_SPAWN_OBJECT_ASPLAYER)&&
             story_.can_save()&&story_.ID!=UINT16_MAX&&server_.ID_to_entity(story_.ID)==&story_&&server_.ID_to_client(host_.ID)==&host_;
@@ -137,17 +143,22 @@ public:
     Registry(Endpoint& endpoint,xrServer& server,CSE_ALifeCreatureActor& story,xrClientData& host,
              Scope scope,Current current,Excluded excluded,Pose pose)
         :endpoint_(endpoint),server_(server),story_(story),host_(host),scope_(scope),current_(std::move(current)),
-         excluded_(std::move(excluded)),pose_(std::move(pose)){}
+         excluded_(std::move(excluded)),pose_(std::move(pose)){
+        bool expected=false;owns_domain_=exclusive_.compare_exchange_strong(expected,true);
+    }
     Registry(const Registry&)=delete;Registry& operator=(const Registry&)=delete;
     // The owner MUST retire this registry before the native server/client
     // objects are released. In the closed test fixture no other writer can
     // change our row. A violated invariant is not an invitation to erase an
     // unrelated stock ID or leave a dangling pointer in the engine registry.
     ~Registry(){
+        life_.retire();
+        if(!owns_domain_)return;
         for(auto& row:rows_)if(row&&!erase(*row))std::terminate();
+        exclusive_=false;
     }
     std::optional<Handle> create(const Lease& l,const personal::Binding& b,xrClientData& client,lifetime::Mark client_life){
-        if(!paired(l,b)||!client_life.alive()||!candidate(client)||client.owner||birth_==UINT64_MAX||!excluded_||!pose_)return {};
+        if(!paired(l,b)||!client_life.alive()||!candidate(client)||client.owner||birth_serial_==UINT64_MAX||!excluded_||!pose_)return {};
         std::optional<Row>* dest=nullptr;std::optional<Lease>* claim=nullptr;
         for(auto& row:rows_){
             if(!row){if(!dest)dest=&row;continue;}
@@ -180,7 +191,7 @@ public:
             if(!erase(stage,true))std::terminate(); // unpublished native registration is rolled back, not left in the stock map
             return {};
         }
-        stage.birth=++birth_;
+        stage.birth=++birth_serial_;
         auto handle=Handle(life_.mark(),stage.mark.mark(),id,stage.birth);
         static_assert(std::is_nothrow_move_constructible_v<Row>);
         static_assert(std::is_nothrow_move_assignable_v<decltype(prepared_claim)>);
@@ -192,6 +203,17 @@ public:
         if(!r||!r->lease.same_lifetime(l)||!observer_action::same(r->member,b)||!paired(l,b)||!enrolled(*r))return {};
         auto actual=r->actor->observed();if(!actual)return {};
         return Observation{r->id,r->client->ID.value(),actual->body,actual->pitch,r->birth,r->lease.offer().token,r->member.player(),scope_.world};
+        }catch(...){return {};}
+    }
+    std::optional<native_guest_actor::Evidence> evidence(const Handle& h,const Lease& l,const personal::Binding& b){
+        if(thread_!=std::this_thread::get_id())return {};
+        try{
+            const auto v=resolve(h,l,b);auto* row=find(h);
+            if(!v||!row)return {};
+            // Guarded read is invoked only by synchronous owner-thread publish,
+            // never by a delayed ENet tick. Weak marks retire before teardown.
+            return native_guest_actor::Evidence(native_guest_actor::Source(life_.mark(),row->mark.mark(),row->client_lifetime),
+                l,b,*v,[this,h,l,b](){return resolve(h,l,b);});
         }catch(...){return {};}
     }
     bool retire(const Handle& h){

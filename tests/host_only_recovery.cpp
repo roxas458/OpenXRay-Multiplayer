@@ -1,4 +1,5 @@
 #include "host_only_recovery.hpp"
+#include "host_only_auto_fixture.hpp"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -6,7 +7,7 @@
 using namespace oxrmp;
 namespace hor=host_only_rollback;namespace fs=std::filesystem;
 #define CHECK(v) do{if(!(v)){std::cerr<<"host-only recovery failed "<<__LINE__<<": " #v "\n";return 1;}}while(false)
-int main(){
+int main(int argc,char** argv){
     const auto root=fs::temp_directory_path()/("oxrmp-host-only-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     CHECK(dropin_local::io::make_private_leaf(root));
     struct Cleanup{fs::path d;~Cleanup(){std::error_code e;fs::remove_all(d,e);}} cleanup{root};
@@ -48,9 +49,69 @@ int main(){
         if(!death||!death->eligible||!confirmed||!restore.offer(std::move(*confirmed)))throw std::runtime_error("eligible death");
         return c;
     };
+    // The test executable needs BOTH the explicit fixture argument and exact
+    // flag. No production runtime calls this driver or reads this setting.
+    const bool automatic_case=argc==2&&std::string_view(argv[1])=="--auto-fixture";
+    hor::AutoFixture automatic(automatic_case,std::getenv("OXRMP_DEV_FIXTURE_HOST_AUTO_RECOVERY"));
+    CHECK(automatic.enabled()==automatic_case);
+    if(automatic_case){
+        CHECK(!automatic.arm(restore,live,hor::Life::dead,100)); // no verified death offer
+        auto saved_auto=begin(1);
+        CHECK(automatic.arm(restore,live,hor::Life::dead,100)&&fs::is_empty(saves));
+        CHECK(!automatic.arm(restore,live,hor::Life::dead,101)); // cannot reset countdown
+        CHECK(!automatic.poll(restore,live,hor::Life::dead,saves,701,3099)&&fs::is_empty(saves));
+        auto queued=automatic.poll(restore,live,hor::Life::dead,saves,701,3100);
+        CHECK(queued&&queued->ticket==701&&queued->slot==hor::slot_name(saved_auto.package.base));
+        CHECK(!automatic.poll(restore,live,hor::Life::dead,saves,702,3101)&&restore.queued());
+        CHECK(restore.authorize(live,hor::Life::dead,queued->slot,701,3102));
+        auto pin=restore.loading(queued->slot.c_str());CHECK(pin==saved_auto.image);
+        CHECK(restore.input(queued->slot.c_str(),pin->bytes.data(),pin->bytes.size(),true));
+        CHECK(restore.stock_loaded(queued->slot.c_str(),pin,{world,*campaign,{level,pin->receipt,pin->bytes.size()},owner.actor_id}));
+        CHECK(restore.event_ended(701));
+        int new_story=0,new_actor=0;auto after=live;after.owner.story=&new_story;after.owner.actor=&new_actor;after.owner.world_epoch=0;
+        CHECK(restore.finish(after,hor::Life::alive));
+        auto interrupted=begin(2);CHECK(automatic.arm(restore,live,hor::Life::dead,100));
+        CHECK(!automatic.poll(restore,live,hor::Life::alive,saves,703,3100)&&!restore.offered());
+        CHECK(!fs::exists(saves/(hor::slot_name(interrupted.package.base)+".scop")));
+        auto late=begin(3);CHECK(automatic.arm(restore,live,hor::Life::dead,100));
+        CHECK(!automatic.poll(restore,live,hor::Life::dead,saves,704,8100)&&restore.offered());
+        CHECK(!automatic.arm(restore,live,hor::Life::dead,8101)&&!fs::exists(saves/(hor::slot_name(late.package.base)+".scop")));
+        restore.clear();
+        auto manual=begin(4);CHECK(automatic.arm(restore,live,hor::Life::dead,100));
+        queued=restore.prepare(live,hor::Life::dead,saves,705,200);CHECK(queued&&queued->slot==hor::slot_name(manual.package.base));
+        CHECK(!automatic.poll(restore,live,hor::Life::dead,saves,706,3100)&&restore.queued()); // operator preempts timer
+        CHECK(restore.authorize(live,hor::Life::dead,queued->slot,705,3101));restore.clear();
+        auto wrong=begin(5);CHECK(automatic.arm(restore,live,hor::Life::dead,100));
+        auto changed_owner=live;changed_owner.owner.story=&other_owner;
+        CHECK(!automatic.poll(restore,changed_owner,hor::Life::dead,saves,707,3100)&&!restore.offered());
+        CHECK(!fs::exists(saves/(hor::slot_name(wrong.package.base)+".scop")));
+        auto tampered=begin(6);CHECK(automatic.arm(restore,live,hor::Life::dead,100));
+        const auto altered=transfer/(tampered.package.slot+".scop");
+        {std::fstream f(altered,std::ios::in|std::ios::out|std::ios::binary);f.seekp(-1,std::ios::end);f.put('X');}
+        CHECK(!automatic.poll(restore,live,hor::Life::dead,saves,708,3100)&&!restore.offered());
+        CHECK(!automatic.poll(restore,live,hor::Life::dead,saves,709,3101)&&!fs::exists(saves/(hor::slot_name(tampered.package.base)+".scop")));
+        // A timer issued against one Recovery instance cannot drive another
+        // coordinator, even in a fixture that intentionally duplicates proof.
+        auto duplicated=begin(7);hor::Gate separate_gate;hor::Recovery separate_recovery;
+        CHECK(separate_gate.arm(owner,hor::Life::alive,duplicated));
+        const auto duplicate_death=separate_gate.observe(owner,hor::Life::dead);auto duplicate_proof=separate_gate.take_death();
+        CHECK(duplicate_death&&duplicate_death->eligible&&duplicate_proof&&separate_recovery.offer(std::move(*duplicate_proof)));
+        CHECK(automatic.arm(restore,live,hor::Life::dead,100));
+        CHECK(!automatic.poll(separate_recovery,live,hor::Life::dead,saves,710,3100)&&restore.offered()&&separate_recovery.offered());
+        CHECK(!fs::exists(saves/(hor::slot_name(duplicated.package.base)+".scop")));
+        restore.clear();
+        auto rewound=begin(8);CHECK(automatic.arm(restore,live,hor::Life::dead,100));
+        CHECK(!automatic.poll(restore,live,hor::Life::dead,saves,711,99)&&restore.offered());
+        CHECK(!fs::exists(saves/(hor::slot_name(rewound.package.base)+".scop")));
+        std::cout<<"HOST_AUTO_FIXTURE_OK explicit fixture opt-in, exact death/one-shot native coordinator, bounded timer, no engine auto-load\n";
+        return 0;
+    }
+    hor::AutoFixture disabled_even_with_flag(false,"1"),disabled_without_flag(true,nullptr),bad_flag(true,"true");
+    CHECK(!disabled_even_with_flag.enabled()&&!disabled_without_flag.enabled()&&!bad_flag.enabled());
     CHECK(!restore.prepare(live,hor::Life::dead,saves,101,100)); // even a dead actor is not a confirmed death edge
     (void)begin(1);
-    CHECK(!gate.take_death()&&restore.offered()&&fs::is_empty(saves)); // still no native load or slot write
+    CHECK(!gate.take_death()&&restore.offered()&&fs::is_empty(saves));
+    CHECK(!automatic.arm(restore,live,hor::Life::dead,100)&&!automatic.poll(restore,live,hor::Life::dead,saves,999,3100)&&fs::is_empty(saves)); // still no native load or slot write
     auto alive=restore.prepare(live,hor::Life::alive,saves,101,100);
     CHECK(!alive&&!restore.offered()); // stale death no longer grants confirmation
     (void)begin(2);

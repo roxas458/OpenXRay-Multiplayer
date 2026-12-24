@@ -219,6 +219,171 @@ int quest_custody(){
     }
     CHECK(!ri::NativeSupply::living());return 0;
 }
+int three_member_group(){
+    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest({{1,2},{3,4}},"three-native-members"),wire_version};
+    const personal::Guid campaign{91,92};
+    const auto a=personal::bind_guest(profile,campaign,{101,102}),b=personal::bind_guest(profile,campaign,{103,104}),
+        c=personal::bind_guest(profile,campaign,{105,106}),foreign=personal::bind_guest(profile,campaign,{107,108});
+    CHECK(a&&b&&c&&foreign);
+    const std::array<personal::Binding,3> keys{*a,*b,*c};
+    std::array<personal::State,3> initial{personal::starter(),personal::starter(),personal::starter()};
+    // Distinct personal gear and stacks, never stock actor equipment copied.
+    initial[0].items[0].condition=680;initial[0].items[1].count=32;
+    initial[1].items[0].condition=710;initial[1].items[0].rounds=5;initial[1].health=750;
+    initial[1].items.push_back({6,K::jacket,1,920,0});initial[1].outfit=6;
+    initial[2].items[0].condition=530;initial[2].items[1].count=9;
+    initial[2].items.push_back({6,K::echo,1,770,0});initial[2].detector=6;
+    initial[2].items.push_back({7,K::tin,2,1000,0});
+    unsigned total=0;
+    for(const auto& state:initial){CHECK(personal::valid(state));for(const auto kind:ri::supplies)total+=count(state,kind);}
+    namespace fs=std::filesystem;
+    auto dir=fs::temp_directory_path()/("oxrmp-three-native-members-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    CHECK(fs::create_directory(dir));struct Clean{fs::path d;~Clean(){std::error_code e;fs::remove_all(d,e);}}clean{dir};
+    personal::Store store(dir);
+    std::vector<personal::CheckpointMember> seeded;
+    for(unsigned n=0;n<keys.size();++n){
+        CHECK(store.join(keys[n],personal::Arrival::first).status==personal::Status::created);
+        CHECK(store.update(keys[n],1,initial[n]).status==personal::Status::updated);
+        seeded.push_back({keys[n],2,initial[n]});
+    }
+    const personal::CheckpointKey before{campaign_level_id(profile.adapter),1022,800},after{before.level,1023,812};
+    CHECK(store.seal_checkpoint(profile,campaign,before,seeded).status==personal::Status::created);
+    bool allowed=false,completed=false;unsigned world=1;std::uint64_t session=456;
+    std::array<lifetime::Owner,3> sockets;std::array<std::uint64_t,3> peers{11,12,13};
+    auto link=[&](unsigned n){return resident::Link{peers[n],sockets[n].mark()};};
+    const auto guard=[&](const ri::Scope& scope){return scope.world==world&&scope.session==session;};
+    const auto change=[&](const ri::Scope& scope){return guard(scope)&&allowed;};
+    const auto identify=[&](const ri::Scope& scope,const resident::Link& l,const personal::Binding& key){
+        if(!guard(scope))return false;
+        for(unsigned n=0;n<keys.size();++n)if(l.id==peers[n]&&l.socket.same(sockets[n].mark()))return ri::same(key,keys[n]);
+        return false;
+    };
+    const auto pose=[&](const resident::Link& l)->std::optional<ri::Point>{
+        for(unsigned n=0;n<keys.size();++n)if(l.id==peers[n]&&l.socket.same(sockets[n].mark()))return ri::Point{float(n),0,0};
+        return {};
+    };
+    const auto reach=[](const ri::Point&,const ri::Point&){return true;};
+    const auto load=[&](const ri::Scope& scope,personal::CheckpointKey key){return guard(scope)&&ri::same_checkpoint(key,world==3?after:before);};
+    const JournalKey task{676,1,1};
+    const auto witness=[&](const ri::Scope& scope,const resident::Link& l,const personal::Binding& key,const ri::QuestPayment& intent){
+        return !completed&&identify(scope,l,key)&&intent.key==task&&intent.revision==2&&intent.objective==0&&intent.sequence==1;
+    };
+    using Book=ri::NativeSuppliesBook;
+    std::array<std::optional<Book::Member>,3> original_members;
+    std::array<std::optional<Book::Carry>,3> original_payments;
+    std::array<personal::State,3> saved;
+    std::optional<Book::Carry> reward;
+    CSE_ALifeItem unrelated("medkit");unrelated.init();unrelated.ID=95;unrelated.ID_Parent=0;
+    {
+        Book book({profile,campaign,session,world},guard,change,pose,reach,ri::Origin::returning_checkpoint);
+        CHECK(book.restore_checkpoint(store,before,{*c,*b,*a},load)&&ri::NativeSupply::living()==total);allowed=true;
+        for(unsigned n=0;n<keys.size();++n){
+            original_members[n]=book.enroll_restored(link(n),keys[n],identify);CHECK(original_members[n]);
+            const auto view=book.inspect(*original_members[n],K::medkit);CHECK(view.size()==1);original_payments[n]=view.front();
+        }
+        CHECK(!book.enroll_restored(link(1),*a,identify)); // current socket cannot use someone else's durable binding
+        const auto initial_snapshot=book.snapshot();CHECK(initial_snapshot&&initial_snapshot->members().size()==3);
+        // Three requests observed in one host tick. Producer threads may queue
+        // intents, but may NOT invoke native ownership directly. Even the exact
+        // legitimate payment tickets are refused away from the owner thread.
+        const ri::QuestPayment pay{task,0,2,1};
+        struct Intent{Book::Member holder;Book::Carry payment;ri::QuestPayment quest;};
+        std::atomic<unsigned> arrived{0};std::atomic<bool> release{false};
+        std::array<bool,3> refused{};std::array<std::optional<Intent>,3> pending;std::array<std::thread,3> inputs;
+        for(unsigned n=0;n<keys.size();++n)inputs[n]=std::thread([&,n]{
+            arrived.fetch_add(1);while(!release.load())std::this_thread::yield();
+            refused[n]=!book.exchange_medkit_for_antirad(*original_members[n],*original_payments[n],pay,witness);
+            pending[n].emplace(Intent{*original_members[n],*original_payments[n],pay});
+        });
+        while(arrived.load()!=keys.size())std::this_thread::yield();
+        release.store(true);
+        for(auto& thread:inputs)thread.join();
+        CHECK(refused[0]&&refused[1]&&refused[2]&&pending[0]&&pending[1]&&pending[2]&&book.current(*initial_snapshot));
+        // Host owner consumes the three waiting requests, B first, all against
+        // one authoritative authored key. No stock Lua/retail completion here.
+        unsigned awarded=0;
+        for(const auto n:{1u,0u,2u}){
+            const auto& request=*pending[n];
+            auto receipt=book.exchange_medkit_for_antirad(request.holder,request.payment,request.quest,witness);
+            if(receipt){CHECK(n==1&&receipt->player()==keys[n].player()&&receipt->consumed()==original_payments[n]->instance());
+                ++awarded;reward=receipt->reward();completed=true;}
+        }
+        CHECK(awarded==1&&reward&&ri::NativeSupply::living()==total);
+        for(unsigned n=0;n<keys.size();++n){
+            CHECK(book.count(*original_members[n],K::medkit)==(n==1?0u:1u)&&book.count(*original_members[n],K::antirad)==(n==1?1u:0u));
+        }
+        CHECK(!book.drop(*original_members[0],*reward)&&!book.transfer(*original_members[2],*reward,*original_members[0]));
+        const auto force=[](const ri::Scope&,const resident::Link&,const personal::Binding&,const ri::QuestPayment&){return true;};
+        CHECK(!book.exchange_medkit_for_antirad(*original_members[2],*original_payments[2],{task,0,3,2},force));
+        // An ordinary object keeps its exact native instance as C gives A one
+        // tin and B leaves one bandage for C. No player obtains another's bag.
+        const auto tins=book.inspect(*original_members[2],K::tin);CHECK(tins.size()==2);
+        const auto moved=book.transfer(*original_members[2],tins[1],*original_members[0]);CHECK(moved&&moved->instance()==tins[1].instance());
+        CHECK(!book.transfer(*original_members[2],tins[1],*original_members[1]));
+        auto bandage=book.inspect(*original_members[1],K::bandage);CHECK(bandage.size()==2);
+        const auto ground=book.drop(*original_members[1],bandage[0]);CHECK(ground&&!book.snapshot());
+        const auto recovered=book.pickup(*original_members[2],*ground);CHECK(recovered&&recovered->instance()==bandage[0].instance()&&!book.pickup(*original_members[0],*ground));
+        // A's socket replacement invalidates every old carry/member while the
+        // same exact personal row and acquired tin survive. C is offline at save.
+        sockets[0].retire();sockets[0]=lifetime::Owner{};peers[0]=21;
+        const auto fresh_a=book.enroll_restored(link(0),*a,identify);CHECK(fresh_a&&book.count(*fresh_a,K::tin)==1&&book.count(*fresh_a,K::medkit)==1);
+        CHECK(!book.drop(*original_members[0],*moved)&&!book.drop(*fresh_a,*moved));
+        sockets[2].retire();CHECK(!book.count(*original_members[2],K::bandage));
+        const auto snapshot=book.snapshot();CHECK(snapshot&&snapshot->members().size()==3);
+        for(unsigned n=0;n<keys.size();++n){
+            CHECK(ri::same(snapshot->members()[n].key,keys[n])&&same_non_supplies(snapshot->members()[n].state,initial[n]));
+            saved[n]=snapshot->members()[n].state;
+        }
+        CHECK(count(saved[0],K::tin)==1&&count(saved[1],K::tin)==0&&count(saved[2],K::tin)==1);
+        CHECK(count(saved[0],K::bandage)==2&&count(saved[1],K::bandage)==1&&count(saved[2],K::bandage)==3);
+        allowed=false;const auto members=book.checkpoint_members<personal::CheckpointMember>(*snapshot);CHECK(members&&members->size()==3);
+        auto stale=*members;++stale[2].expected_revision;
+        CHECK(store.seal_checkpoint(profile,campaign,after,stale).status==personal::Status::conflict);
+        CHECK(store.load_checkpoint(profile,campaign,after).status==personal::Status::missing);
+        const auto previous=store.load_checkpoint(profile,campaign,before);CHECK(previous.status==personal::Status::restored&&previous.members.size()==3);
+        for(unsigned n=0;n<keys.size();++n)CHECK(previous.members[n].state==initial[n]);
+        CHECK(store.seal_checkpoint(profile,campaign,after,*members).status==personal::Status::created);
+        auto partial=*members;partial.pop_back();CHECK(store.seal_checkpoint(profile,campaign,after,partial).status==personal::Status::conflict);
+    }
+    CHECK(!ri::NativeSupply::living());
+    // Exact new native group, all 3 records including the offline late joiner.
+    // The independently trusted roster cannot be reduced to the active sockets.
+    for(auto& socket:sockets){socket.retire();socket=lifetime::Owner{};}
+    world=3;++session;peers={31,32,33};
+    {
+        Book restored({profile,campaign,session,world},guard,change,pose,reach,ri::Origin::returning_checkpoint);
+        CHECK(!restored.restore_checkpoint(store,after,{*b,*a},load)&&!restored.snapshot()&&!ri::NativeSupply::living());
+        CHECK(restored.restore_checkpoint(store,after,{*c,*a,*b},load)&&ri::NativeSupply::living()==total);allowed=true;
+        const auto aa=restored.enroll_restored(link(0),*a,identify),bb=restored.enroll_restored(link(1),*b,identify);CHECK(aa&&bb);
+        const auto paired_but_not_in_save=[&](const ri::Scope& scope,const resident::Link& l,const personal::Binding& key){
+            return guard(scope)&&l.id==peers[2]&&l.socket.same(sockets[2].mark())&&ri::same(key,*foreign);
+        };
+        CHECK(!restored.enroll_restored(link(2),*foreign,paired_but_not_in_save)&&restored.count(*aa,K::tin)==1&&restored.count(*bb,K::antirad)==1);
+        CHECK(!restored.drop(*original_members[0],*original_payments[0])&&!restored.drop(*bb,*reward));
+        auto exact=restored.snapshot();CHECK(exact&&exact->members().size()==3);
+        for(unsigned n=0;n<keys.size();++n)CHECK(ri::same(exact->members()[n].key,keys[n])&&exact->members()[n].state==saved[n]);
+        const auto cc=restored.enroll_restored(link(2),*c,identify);CHECK(cc&&restored.count(*cc,K::tin)==1&&restored.count(*cc,K::bandage)==3);
+        CHECK(!restored.exchange_medkit_for_antirad(*cc,restored.inspect(*cc,K::medkit).front(),{task,0,2,1},witness));
+        CHECK(unrelated.ID==95&&unrelated.ID_Parent==0&&unrelated.can_save());allowed=false;
+    }
+    CHECK(!ri::NativeSupply::living());
+    // Roll back the exact old group and external authored phase together, not
+    // selected inventories. None of the three post-payment grants survive.
+    for(auto& socket:sockets){socket.retire();socket=lifetime::Owner{};}
+    world=5;++session;completed=false;peers={41,42,43};
+    {
+        Book rolled({profile,campaign,session,world},guard,change,pose,reach,ri::Origin::returning_checkpoint);
+        CHECK(rolled.restore_checkpoint(store,before,{*a,*b,*c},load)&&ri::NativeSupply::living()==total);
+        const auto exact=rolled.snapshot();CHECK(exact&&exact->members().size()==3);
+        for(unsigned n=0;n<keys.size();++n)CHECK(exact->members()[n].state==initial[n]);
+        allowed=true;const auto cc=rolled.enroll_restored(link(2),*c,identify);CHECK(cc);
+        CHECK(!rolled.drop(*cc,*reward)&&rolled.count(*cc,K::medkit)==1&&rolled.count(*cc,K::antirad)==0);
+        const auto paid_again=rolled.exchange_medkit_for_antirad(*cc,rolled.inspect(*cc,K::medkit).front(),{task,0,2,1},witness);
+        CHECK(paid_again&&paid_again->player()==c->player()&&rolled.count(*cc,K::antirad)==1&&ri::NativeSupply::living()==total);
+        auto fresh=rolled.snapshot();CHECK(fresh&&fresh->members()[0].state==initial[0]&&fresh->members()[1].state==initial[1]);
+    }
+    CHECK(!ri::NativeSupply::living());return 0;
+}
 int rejects(){
     auto* original=pSettings;
     for(const auto* change:{"quest_item=true","can_trade=false","can_take=false","max_uses=2","remove_after_use=false","condition=0.5","custom_data=blocked.ltx","use2_action_functor=blocked"}){
@@ -243,12 +408,12 @@ int main(){
 #ifndef MASTER_GOLD
         ++fp_data.counter;
 #endif
-        rc=factory();if(!rc)rc=custody();if(!rc)rc=quest_custody();if(!rc)rc=rejects();
+        rc=factory();if(!rc)rc=custody();if(!rc)rc=quest_custody();if(!rc)rc=three_member_group();if(!rc)rc=rejects();
 #ifndef MASTER_GOLD
         --fp_data.counter;
 #endif
         xr_delete(g_object_factory);pSettings=nullptr;
     }Memory._destroy();
-    if(!rc)std::puts("NATIVE_RESIDENT_SUPPLIES_OK six stock sections/four actual factory classes, exact typed row custody, blocked protected config, exact authored native payment/reward and complete checkpoint rehydration");
+    if(!rc)std::puts("NATIVE_RESIDENT_SUPPLIES_OK six stock sections/four actual factory classes, exact typed row custody, blocked protected config, exact authored native payment/reward, three-member checkpoint recovery and rollback");
     return rc;
 }

@@ -116,3 +116,64 @@ client must not initialize a second ALife or load the host story actor.
 Only an exact live receipt from that actual guest scene, plus the distinct
 host registry and personal inventory proof, can support a later admission
 transition. No current path mints that receipt or marks the guest Ready.
+
+## Recipient-only prepared native descriptor (NPSB / OV1)
+
+This is the next explicit preparation-only transport capability, separate from
+NPS1–9 and the NPSA movement-only observed visual mode. It is not selected by
+the ordinary launcher or any admitted game mode. The test guest opts into
+NPSB through the trailing native-preparation argument of `connect_dropin`
+after requesting the existing scene/control/action modes. The host must also
+explicitly enable the native descriptor while its own independently configured
+local pairing witness is current. The legacy NPS9 viewer cannot receive this
+descriptor even if the native Registry has produced a valid local proof.
+
+Only `Registry::evidence` can construct an opaque source from the actual
+registered actor/owner and exact pending member lease. Synchronous owner-thread
+`publish_guest_actor` re-reads that source, checks its current live paired
+Offer and stamps the actual recipient's control-grant serial. The **single**
+bounded reliable OV1 row contains the exact Offer token, grant, world,
+native entity ID, independent native owner ID, actor birth serial, paired
+member GUID, and actual position/yaw/pitch/health. It has no section/path,
+stock packet, command, claimed client actor, or Ready/installation receipt.
+The host ignores all incoming OV1 traffic; other viewers cannot observe
+another participant's native candidate through this stream.
+
+The transport deliberately retains only weak native registry/actor/client
+lifetime marks and the immutable typed identity, never an engine pointer or
+cached native callback. Polling ENet can occur before the next engine frame:
+it must not run a native scene callback to refresh a stale proof. A normal
+owner frame supplies a new verified observation; reliable refresh is bounded
+to one per 250 ms. A missing native proof for 400 ms, an invalidated mark,
+unpairing, or explicit host disable withdraws the descriptor. Queue congestion
+cannot make a row immortal: the guest view expires after 750 ms. Withdrawal
+or expiration cannot revive that native identity in the same grant, and new
+Offer/control grant, disconnect, or pairing loss clears the local view.
+
+The guest API `native_guest_actor_view(verified_offer, local_binding,
+expected_grant)` additionally requires the *current* local verified
+Offer, explicit pairing of that local Binding, and a fresh own host-body
+control view. The returned data may only help a separately prepared local
+guest scene verify which authoritative actor it belongs to. It is not
+proof that a stock CActor has been spawned, registered, equipped, or assigned
+local control, and cannot grant gameplay admission.
+
+The native tests now send this descriptor from the real stock registry over
+actual loopback ENet to NPSB, refuse NPS9 and duplicate local pairing, deny
+wrong member/Offer/grant, verify that transport polling makes no native
+registry reads while publication is absent, withdraw expired/dead sources,
+and confirm fresh Offer/disconnect reuse without reviving old native identity.
+A second simultaneous Registry and a sequential Registry replacement while
+the original body lease is still alive cannot mint a duplicate native actor.
+The single owner domain, process-wide birth serial, and bounded weak claim
+ledger survive replacement until that lease expires.
+
+For eventual activation, the native owner must withdraw/fence the transport
+and retire the registry **before** its candidate client mark, stock server
+or ALife source can disappear. In particular, same-map QuickLoad reaches
+`Level().remove_objects()` and `SLS_Clear` before the normal native load
+receipt, and a stock native connection's `SendConnectionData` enumerates
+stock entities even with `net_Ready=false`. Until live lifecycle hooks
+prevent those stock operations from touching prepared rows, the registry
+and descriptor remain deliberately fixture-only. A new prepared resource on
+the guest is still separate from any actual native scene installation.

@@ -5,6 +5,8 @@ if(OXRMP_TESTS)
     target_link_libraries(oxrmp_${name}_test PRIVATE oxrmp_core)
     add_test(NAME ${name} COMMAND oxrmp_${name}_test)
   endforeach()
+  add_test(NAME host_only_recovery_auto_fixture COMMAND oxrmp_host_only_recovery_test --auto-fixture)
+  set_tests_properties(host_only_recovery_auto_fixture PROPERTIES ENVIRONMENT "OXRMP_DEV_FIXTURE_HOST_AUTO_RECOVERY=1")
 endif()
 
 if(TARGET xrCore AND TARGET xrCDB)
@@ -25,6 +27,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET xrGame AND TARGET xrCore AND BU
   target_link_libraries(oxrmp_native_host_only_recovery PRIVATE xrGame oxrmp_core "$<TARGET_PROPERTY:xrGame,LINK_LIBRARIES>")
   add_custom_target(oxrmp_check_host_only_recovery COMMAND $<TARGET_FILE:oxrmp_native_host_only_recovery>
     DEPENDS oxrmp_native_host_only_recovery VERBATIM)
+  add_custom_target(oxrmp_check_host_only_auto_recovery COMMAND ${CMAKE_COMMAND} -E env OXRMP_DEV_FIXTURE_HOST_AUTO_RECOVERY=1
+    $<TARGET_FILE:oxrmp_native_host_only_recovery> --auto-fixture DEPENDS oxrmp_native_host_only_recovery VERBATIM)
   add_executable(oxrmp_native_stock_journal_witness EXCLUDE_FROM_ALL tests/native_stock_journal_witness.cpp)
   target_include_directories(oxrmp_native_stock_journal_witness PRIVATE adapters/openxray16
     "$<TARGET_PROPERTY:xrGame,INCLUDE_DIRECTORIES>" "${XRAY_SOURCE_DIR}/Externals")

@@ -498,3 +498,5 @@ if(TARGET xrGame AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND BUILD_SHARED_LIBS)
 endif()
 
 include(tests/resident_inventory.cmake)
+
+include(tests/prepared_guest_actor.cmake)

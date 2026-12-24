@@ -85,7 +85,7 @@ bool run(){
     const personal::Guid campaign{700,414};
     const auto member=personal::bind_guest(profile,campaign,{5,17}),other=personal::bind_guest(profile,campaign,{5,18});
     CHECK(member&&other);
-    Endpoint host,guest;std::uint16_t port=46650;while(port<46750&&!host.listen_dropin(port,profile,825))++port;
+    Endpoint host,guest,unpaired;std::uint16_t port=46650;while(port<46750&&!host.listen_dropin(port,profile,825))++port;
     CHECK(port<46750&&host.ready()&&host.enable_observer_control_host());
     EnvironmentState sky;sky.level=level;sky.revision=1;sky.cycle="mist";sky.frame_key={77,78};
     CHECK(host.observe_environment(sky)&&host.publish_agent_scan(true,{})&&host.observe_journal({}));
@@ -99,7 +99,7 @@ bool run(){
     CDB::MODEL mesh;mesh.build(v,4,tri,2);Fbox bounds;bounds.vMin.set(-3,-.1f,-3);bounds.vMax.set(3,3,3);
     Book<resident::Body> bodies;
     auto pump=[&]{
-        host.poll();if(guest.active())guest.poll();host.enable_observer_actions_host(*member);
+        host.poll();if(guest.active())guest.poll();if(unpaired.active())unpaired.poll();host.enable_observer_actions_host(*member);
         const auto links=host.observer_control_links();bodies.sync(scope,links,[&](const Link&){
             Fvector at;at.set(1,0,1);auto b=resident::Body::at_host(at,fixture_class);
             return b&&b->drive(mesh,bounds,{0,0,9000,-500},0.f)?std::move(b):nullptr;
@@ -112,27 +112,40 @@ bool run(){
     auto wait=[&](auto f){auto end=steady_clock::now()+seconds(5);do{pump();if(f())return true;std::this_thread::sleep_for(milliseconds(2));}while(steady_clock::now()<end);return false;};
     CHECK(wait([&]{return guest.dropin_snapshot_complete();}));const auto offer=guest.dropin_offer();CHECK(offer&&guest.request_observer_control(*offer));
     CHECK(wait([&]{return bool(guest.observer_control_view(*offer));}));const auto lease=bodies.lease(offer->token);CHECK(lease);
-    bool allow=true,reject_post=false;unsigned actual_rollback_checks=0;
-    Registry registry(host,stock.server(),stock.story(),stock.host(),scope,
-        [&]{return allow&&stock.stable();},
+    bool allow=true,reject_post=false;unsigned actual_rollback_checks=0,native_reads=0;
+    auto seed=[&](const Lease& l){std::optional<Registry::Seed> p;bodies.observe(l,[&](auto& b){if(auto a=b.walk_pose())p=Registry::Seed{*a,b.walk_pitch()};return bool(p);});return p;};
+    auto make_registry=[&]{return std::make_unique<Registry>(host,stock.server(),stock.story(),stock.host(),scope,
+        [&]{++native_reads;return allow&&stock.stable();},
         [&](u16 id){ // This callback makes rollback exercise an actually inserted stock object.
             if(reject_post&&stock.server().ID_to_entity(id)){++actual_rollback_checks;return false;}
             return true; // fixture has no ALife registry; production must prove actual absence
         },
-        [&](const Lease& l){std::optional<Registry::Seed> p;bodies.observe(l,[&](auto& b){if(auto a=b.walk_pose())p=Registry::Seed{*a,b.walk_pitch()};return bool(p);});return p;});
-    CHECK(!registry.create(*lease,*member,stock.candidate(),stock.candidate_mark())); // not paired
-    CHECK(!registry.create(*lease,*member,stock.candidate(),{}));
+        seed);};
+    auto registry=make_registry();
+    CHECK(!registry->create(*lease,*member,stock.candidate(),stock.candidate_mark())); // not paired
+    CHECK(!registry->create(*lease,*member,stock.candidate(),{}));
     CHECK(guest.request_observer_pairing(*offer,*member)&&wait([&]{return guest.observer_pairing_ready(*offer);}));
-    CHECK(!registry.create(*lease,*member,stock.candidate(),{}));
-    CHECK(!registry.create(*lease,*other,stock.candidate(),stock.candidate_mark())&&!registry.create(*lease,*member,stock.host(),stock.candidate_mark()));
-    reject_post=true;CHECK(!registry.create(*lease,*member,stock.candidate(),stock.candidate_mark())&&actual_rollback_checks==1&&stock.count()==1&&
+    CHECK(!registry->create(*lease,*member,stock.candidate(),{}));
+    // A replacement Registry in the same process must not prepare a second
+    // authoritative native row while the original owner domain is alive.
+    {
+        Registry competing(host,stock.server(),stock.story(),stock.host(),scope,[&]{return stock.stable();},[](u16){return true;},seed);
+        CHECK(!competing.create(*lease,*member,stock.candidate(),stock.candidate_mark()));
+    }
+    CHECK(stock.count()==1&&!stock.candidate().owner);
+    CHECK(!registry->create(*lease,*other,stock.candidate(),stock.candidate_mark())&&!registry->create(*lease,*member,stock.host(),stock.candidate_mark()));
+    reject_post=true;CHECK(!registry->create(*lease,*member,stock.candidate(),stock.candidate_mark())&&actual_rollback_checks==1&&stock.count()==1&&
         !stock.candidate().owner&&stock.stock_ok());
-    reject_post=false;auto h=registry.create(*lease,*member,stock.candidate(),stock.candidate_mark());
+    reject_post=false;auto h=registry->create(*lease,*member,stock.candidate(),stock.candidate_mark());
     CHECK(h&&stock.count()==2&&stock.stock_ok());
-    auto actual=registry.resolve(*h,*lease,*member);
+    auto actual=registry->resolve(*h,*lease,*member);
     CHECK(actual&&actual->id==h->id()&&actual->native_client==91&&actual->body.position[0]==100&&actual->body.position[2]==100&&actual->body.yaw==9000&&actual->pitch==-500&&actual->birth&&actual->offer==offer->token&&actual->member==member->player()&&actual->world==scope.world);
-    bool worker_denied=false;std::thread worker([&]{worker_denied=!registry.resolve(*h,*lease,*member)&&!registry.retire(*h)&&registry.reap()==0;});worker.join();
-    CHECK(worker_denied&&registry.resolve(*h,*lease,*member));
+    // A real native proof is still refused on the older optional NPS9 mode.
+    auto first_proof=registry->evidence(*h,*lease,*member);CHECK(first_proof&&host.enable_native_guest_actor_host());
+    const auto old_body=guest.observer_control_view(*offer);CHECK(old_body);const auto old_grant=old_body->grant_serial;
+    CHECK(!host.publish_guest_actor(*first_proof)&&!guest.native_guest_actor_view(*offer,*member,old_grant));
+    bool worker_denied=false;std::thread worker([&]{worker_denied=!registry->resolve(*h,*lease,*member)&&!registry->retire(*h)&&registry->reap()==0;});worker.join();
+    CHECK(worker_denied&&registry->resolve(*h,*lease,*member));
     auto* registered=dynamic_cast<CSE_ALifeCreatureActor*>(stock.server().ID_to_entity(h->id()));
     CHECK(registered&&registered==stock.candidate().owner&&registered->owner==&stock.candidate()&&registered!=&stock.story()&&
           !registered->m_bALifeControl&&!registered->m_bDirectControl&&!registered->can_save()&&!registered->net_Ready&&
@@ -140,30 +153,78 @@ bool run(){
     CALifeObjectRegistry isolated(nullptr);isolated.objects().emplace(h->id(),registered);
     CMemoryWriter bytes;isolated.save(bytes);isolated.objects().erase(h->id());
     IReader saved(bytes.pointer(),bytes.size());CHECK(saved.find_chunk(OBJECT_CHUNK_DATA)==sizeof(u32)&&saved.r_u32()==0);
-    CHECK(!registry.resolve(*h,*lease,*other)&&!registry.create(*lease,*member,stock.candidate(),stock.candidate_mark())&&host.sync_members().empty()&&!guest.id()&&!guest.is_ready());
+    CHECK(!registry->resolve(*h,*lease,*other)&&!registry->create(*lease,*member,stock.candidate(),stock.candidate_mark())&&host.sync_members().empty()&&!guest.id()&&!guest.is_ready());
     host.fence_dropin();
-    CHECK(!lease->alive()&&!registry.resolve(*h,*lease,*member)&&registry.reap()==1&&stock.count()==1&&!stock.candidate().owner&&stock.stock_ok());
-    CHECK(!registry.retire(*h)&&!registry.create(*lease,*member,stock.candidate(),stock.candidate_mark()));
-    CHECK(wait([&]{return !guest.dropin_offer();}));
+    CHECK(!lease->alive()&&!registry->resolve(*h,*lease,*member)&&registry->reap()==1&&stock.count()==1&&!stock.candidate().owner&&stock.stock_ok());
+    CHECK(!registry->retire(*h)&&!registry->create(*lease,*member,stock.candidate(),stock.candidate_mark()));
+    CHECK(wait([&]{return !guest.dropin_offer();})&&!host.publish_guest_actor(*first_proof));
+    // Reconnect with the separate NPSB native-preparation opt-in. NPSA remains
+    // visual-only; native preparation without actions is refused.
+    guest.close();host.disable_native_guest_actor_host();
+    CHECK(!guest.connect_dropin(port,profile,"127.0.0.1",true,true,false,false,true));
+    CHECK(!guest.connect_dropin(port,profile,"127.0.0.1",true,true,true,true,true));
+    CHECK(guest.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true));
+    CHECK(unpaired.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true));
     ++base.generation;++base.receipt;++sky.revision;
     CHECK(wait([&]{return host.observe_environment(sky);})&&host.publish_agent_scan(true,{})&&host.publish_dropin(profile,campaign,base));
-    CHECK(wait([&]{return guest.dropin_snapshot_complete();}));auto next=guest.dropin_offer();
-    CHECK(next&&!bootstrap::same(*offer,*next)&&guest.request_observer_control(*next)&&wait([&]{return bool(guest.observer_control_view(*next));}));
+    CHECK(wait([&]{return guest.dropin_snapshot_complete()&&unpaired.dropin_snapshot_complete();}));auto next=guest.dropin_offer();const auto other_offer=unpaired.dropin_offer();
+    CHECK(next&&other_offer&&!bootstrap::same(*offer,*next)&&guest.request_observer_control(*next)&&unpaired.request_observer_control(*other_offer)&&
+          wait([&]{return bool(guest.observer_control_view(*next))&&bool(unpaired.observer_control_view(*other_offer));}));
     const auto fresh=bodies.lease(next->token);CHECK(fresh&&guest.request_observer_pairing(*next,*member)&&wait([&]{return guest.observer_pairing_ready(*next);}));
-    auto h2=registry.create(*fresh,*member,stock.candidate(),stock.candidate_mark());CHECK(h2&&!registry.resolve(*h,*fresh,*member)&&registry.resolve(*h2,*fresh,*member));
-    CHECK(registry.retire(*h2)&&!registry.resolve(*h2,*fresh,*member)&&!registry.create(*fresh,*member,stock.candidate(),stock.candidate_mark())&&stock.stock_ok());
+    CHECK(unpaired.request_observer_pairing(*other_offer,*member)); // duplicate same local member is refused
+    auto h2=registry->create(*fresh,*member,stock.candidate(),stock.candidate_mark());CHECK(h2&&!registry->resolve(*h,*fresh,*member)&&registry->resolve(*h2,*fresh,*member));
+    auto proof=registry->evidence(*h2,*fresh,*member);CHECK(proof&&!host.publish_guest_actor(*proof)&&host.enable_native_guest_actor_host());
+    auto own_view=[&](const bootstrap::Offer& o){
+        const auto own=guest.observer_control_view(o);
+        return own?guest.native_guest_actor_view(o,*member,own->grant_serial):std::nullopt;
+    };
+    CHECK(wait([&]{host.publish_guest_actor(*proof);return bool(own_view(*next));}));
+    const auto own=own_view(*next);auto expected=registry->resolve(*h2,*fresh,*member);
+    CHECK(own&&expected&&native_guest_actor::same_identity(*own,*expected)&&own->body==expected->body&&own->pitch==expected->pitch);
+    CHECK(!guest.native_guest_actor_view(*next,*other,own->grant)&&!guest.native_guest_actor_view(*offer,*member,own->grant)&&
+          !guest.native_guest_actor_view(*next,*member,own->grant+1));
+    const auto other_body=unpaired.observer_control_view(*other_offer);CHECK(other_body);const auto other_grant=other_body->grant_serial;
+    CHECK(!unpaired.observer_pairing_ready(*other_offer)&&!unpaired.native_guest_actor_view(*other_offer,*member,other_grant));
+    // Stop supplying native observations while continuing both ENet links.
+    // Poll must not re-read a cached native registry pointer or keep a stale
+    // descriptor alive. This exact grant cannot revive after its withdrawal.
+    const auto reads=native_reads;auto until=steady_clock::now()+milliseconds(550);
+    while(steady_clock::now()<until){pump();std::this_thread::sleep_for(milliseconds(2));}
+    CHECK(native_reads==reads&&guest.observer_pairing_ready(*next)&&!own_view(*next)&&!host.publish_guest_actor(*proof));
+    CHECK(registry->retire(*h2)&&!registry->resolve(*h2,*fresh,*member)&&!registry->create(*fresh,*member,stock.candidate(),stock.candidate_mark())&&stock.stock_ok());
     // Native owner can only stage a successor from a genuinely fresh Offer.
-    host.fence_dropin();CHECK(wait([&]{return !guest.dropin_offer();}));
-    ++base.generation;++base.receipt;++sky.revision;
-    CHECK(wait([&]{return host.observe_environment(sky);})&&host.publish_agent_scan(true,{})&&host.publish_dropin(profile,campaign,base));
-    CHECK(wait([&]{return guest.dropin_snapshot_complete();}));auto last=guest.dropin_offer();
+    unpaired.close();host.fence_dropin();CHECK(wait([&]{return !guest.dropin_offer();}));
+    auto publish_next=[&]{
+        ++base.generation;++base.receipt;++sky.revision;
+        return wait([&]{return host.observe_environment(sky);})&&host.publish_agent_scan(true,{})&&host.publish_dropin(profile,campaign,base);
+    };
+    CHECK(publish_next()&&wait([&]{return guest.dropin_snapshot_complete();}));auto last=guest.dropin_offer();
     CHECK(last&&guest.request_observer_control(*last)&&wait([&]{return bool(guest.observer_control_view(*last));}));
     const auto final=bodies.lease(last->token);CHECK(final&&guest.request_observer_pairing(*last,*member)&&wait([&]{return guest.observer_pairing_ready(*last);}));
-    auto h3=registry.create(*final,*member,stock.candidate(),stock.candidate_mark());
-    CHECK(h3&&registry.resolve(*h3,*final,*member)&&!registry.resolve(*h2,*final,*member));
-    guest.close();CHECK(wait([&]{return !final->alive();}));
-    CHECK(!registry.resolve(*h3,*final,*member)&&registry.reap()==1&&stock.count()==1&&!stock.candidate().owner&&stock.stock_ok());
-    std::puts("NATIVE_GUEST_REGISTRY_OK: actual CSE/id/owner, rollback after insertion, non-saving, fence/reconnect, no gameplay Ready");
+    auto h3=registry->create(*final,*member,stock.candidate(),stock.candidate_mark());
+    CHECK(h3&&registry->resolve(*h3,*final,*member)&&!registry->resolve(*h2,*final,*member));
+    auto proof3=registry->evidence(*h3,*final,*member);CHECK(proof3&&wait([&]{host.publish_guest_actor(*proof3);return bool(own_view(*last));}));
+    const auto last_view=own_view(*last);CHECK(last_view&&!own_view(*next)&&!host.publish_guest_actor(*proof));
+    // Retire actual CSE before destroying its native client; weak-source
+    // withdrawal follows even if nobody calls publish again.
+    registry.reset(); // destroy the actual native Registry before its client/server
+    CHECK(stock.count()==1&&!stock.candidate().owner&&stock.stock_ok());
+    CHECK(!host.publish_guest_actor(*proof3)&&wait([&]{return guest.observer_pairing_ready(*last)&&!own_view(*last);}));
+    registry=make_registry();
+    // A replacement Registry must not mint another native actor from a
+    // previously claimed, still-live original body grant.
+    CHECK(!registry->create(*final,*member,stock.candidate(),stock.candidate_mark()));
+    host.fence_dropin();CHECK(wait([&]{return !guest.dropin_offer();})&&publish_next()&&wait([&]{return guest.dropin_snapshot_complete();}));
+    auto end=guest.dropin_offer();CHECK(end&&guest.request_observer_control(*end)&&wait([&]{return bool(guest.observer_control_view(*end));}));
+    auto end_lease=bodies.lease(end->token);CHECK(end_lease&&guest.request_observer_pairing(*end,*member)&&wait([&]{return guest.observer_pairing_ready(*end);}));
+    auto h4=registry->create(*end_lease,*member,stock.candidate(),stock.candidate_mark());CHECK(h4);
+    auto proof4=registry->evidence(*h4,*end_lease,*member);CHECK(proof4&&wait([&]{host.publish_guest_actor(*proof4);return bool(own_view(*end));}));
+    const auto end_view=own_view(*end);CHECK(end_view&&end_view->birth>last_view->birth);
+    CHECK(host.sync_members().empty()&&!guest.id()&&!guest.is_ready()&&!guest.ready());
+    guest.close();CHECK(wait([&]{return !end_lease->alive();}));
+    CHECK(!registry->resolve(*h4,*end_lease,*member)&&registry->reap()==1&&stock.count()==1&&!stock.candidate().owner&&stock.stock_ok());
+    CHECK(!host.publish_guest_actor(*proof4)&&!guest.native_guest_actor_view(*end,*member,1));
+    std::puts("NATIVE_GUEST_REGISTRY_OK: actual CSE/id/owner + exact own NPSB descriptor; legacy/duplicate refusal, expiry/withdraw/fence/reconnect, no gameplay Ready");
     return true;
 }
 }

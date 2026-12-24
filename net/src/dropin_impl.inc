@@ -11,15 +11,23 @@ struct ObserverActions {
     std::optional<observer_action::Frame> pending;
     Clock::time_point request_at{};
 };
+struct NativeGuestStage {
+    std::optional<native_guest_actor::Source> source;
+    std::optional<native_guest_actor::Observation> identity;
+    std::uint32_t sequence{};
+    Clock::time_point verified_at{},sent_at{};
+    bool retired=false,withdrawn=false;
+};
 struct BoundObserverInput {
     observer_control::Lease lease;
     companion_input::Slot input;
     std::uint32_t feedback_seq{};
     Clock::time_point feedback_at{};
     ObserverActions actions{};
+    NativeGuestStage native_guest{};
 };
 struct Probe {
-    bool control_capability=false,action_capability=false;
+    bool control_capability=false,action_capability=false,native_guest_capable=false;
     bool visual_capable=false;std::uint32_t visual_sent{};std::uint64_t visual_grant{};
     bool companion_scene_capable=false;std::uint32_t companion_scene_seq{};
     std::uint64_t companion_scene_grant{};Clock::time_point companion_scene_sent_at{};observer_scene::Rows companion_scene_last;
@@ -44,11 +52,13 @@ static constexpr auto probe_ttl=std::chrono::milliseconds(2500);
     #include "observer_journal_impl.inc"
 Clock::time_point last_probe_frame{},probe_queried{},probe_confirmed{};
 std::uint32_t query_number{};bool query_pending=false,live_confirmed=false;
+#include "native_guest_actor_state.inc"
 #include "observer_action_state.inc"
 #include "observer_control_impl.inc"
 #include "observer_scene_impl.inc"
 #include "visual_overlay_impl.inc"
 #include "observer_action_impl.inc"
+#include "native_guest_actor_impl.inc"
 bool refresh_probe(Clock::time_point now){
     if(!remote_offer||!probe_guest||!probe_guest->complete())return true;
     if(query_pending)return now-probe_queried<probe_ttl;
@@ -90,7 +100,8 @@ bool service_probe(const ENetEvent& e){
         if(server){
             if(!probe_host||probes.size()>=max_guests||!next){drop_probe(e.peer);return true;}
             auto& peer=probes[e.peer];peer.id=next++;
-            peer.action_capability=e.data==observer_action::capability;
+            peer.native_guest_capable=e.data==native_guest_actor::capability;
+            peer.action_capability=e.data==observer_action::capability||peer.native_guest_capable;
             peer.visual_capable=e.data==visual_overlay::capability;
             peer.companion_scene_capable=e.data==observer_scene::capability||peer.action_capability||peer.visual_capable;
             peer.journal_capable=observer_journal::capable(e.data)||peer.companion_scene_capable;
@@ -110,6 +121,7 @@ bool service_probe(const ENetEvent& e){
     std::unique_ptr<ENetPacket,decltype(&enet_packet_destroy)> pkt(e.packet,enet_packet_destroy);
     if(pkt&&observer_control::wire::prefix(pkt->data,pkt->dataLength))return service_observer(e,pkt->data,pkt->dataLength,now);
     if(pkt&&observer_action::wire::prefix(pkt->data,pkt->dataLength))return service_observer_action(e,pkt->data,pkt->dataLength,now);
+    if(pkt&&native_guest_actor::wire::prefix(pkt->data,pkt->dataLength))return service_native_guest_actor(e,pkt->data,pkt->dataLength,now);
     if(!pkt||e.channelID!=0){if(server){drop_probe(e.peer);return true;}return false;}
     const auto* d=pkt->data;const auto n=pkt->dataLength;
     if(server){
@@ -215,6 +227,7 @@ void flush_probes(Clock::time_point now){
         if(now-m.started>=std::chrono::milliseconds(pending_ms)){drop_probe(peer);continue;}
         expire_observer_actions(peer,m,now);
         flush_observer(peer,m,now);
+        flush_native_guest_actor(peer,m,now);
         if(!m.requested||travel_frozen||ground_blocked||!sent_ready)continue;
         auto writable=[&]{return peer->reliableDataInTransit<12288&&enet_list_size(&peer->outgoingCommands)<24;};
         if(!writable())continue;

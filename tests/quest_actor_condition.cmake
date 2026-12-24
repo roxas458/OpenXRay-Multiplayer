@@ -47,3 +47,15 @@ if(TARGET xrLuaJIT)
       DEPENDS oxrmp_native_stock_participant_condlist "${_participant_fixture}" VERBATIM)
   endif()
 endif()
+
+# Research-only actual native registry + detached CSE custody transaction.
+# Neither this target nor its fixture provider is linked into gameplay.
+if(TARGET xrGame AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND BUILD_SHARED_LIBS)
+  add_executable(oxrmp_native_authored_quest_transaction EXCLUDE_FROM_ALL tests/native_authored_quest_transaction.cpp)
+  target_include_directories(oxrmp_native_authored_quest_transaction PRIVATE adapters/openxray16
+    "$<TARGET_PROPERTY:xrGame,INCLUDE_DIRECTORIES>" "${XRAY_SOURCE_DIR}/Externals")
+  target_compile_definitions(oxrmp_native_authored_quest_transaction PRIVATE XRGAME_EXPORTS DECLARE_SPECIALIZATION PURE_DYNAMIC_CAST)
+  target_link_libraries(oxrmp_native_authored_quest_transaction PRIVATE xrGame oxrmp_core "$<TARGET_PROPERTY:xrGame,LINK_LIBRARIES>")
+  add_custom_target(oxrmp_check_authored_quest_transaction COMMAND $<TARGET_FILE:oxrmp_native_authored_quest_transaction>
+    DEPENDS oxrmp_native_authored_quest_transaction VERBATIM)
+endif()

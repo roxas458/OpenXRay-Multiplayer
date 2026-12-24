@@ -9,13 +9,14 @@
 #include "xrScriptEngine/ScriptExporter.hpp"
 #include "xrGame/saved_game_wrapper.h"
 #include "host_only_recovery.hpp"
+#include "host_only_auto_fixture.hpp"
 #include "pending_inventory_startup.hpp"
 #include <chrono>
 #include <iostream>
 using namespace oxrmp;
 namespace fs=std::filesystem;namespace hor=host_only_rollback;
 #define CHECK(x) do{if(!(x)){std::cerr<<"native host recovery failed "<<__LINE__<<": " #x "\n";return 1;}}while(false)
-int main(){
+int main(int argc,char** argv){
     static_assert(ALIFE_VERSION==7 && M_SPAWN==1 && M_UPDATE==0);
     Memory._initialize();struct MemoryCleanup{~MemoryCleanup(){Memory._destroy();}} memory_cleanup;
     const auto root=fs::temp_directory_path()/("oxrmp-host-only-native-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -55,8 +56,17 @@ int main(){
     CHECK(gate.arm(owner,hor::Life::alive,{*m,*proof,image,transfer}));
     const auto death=gate.observe(owner,hor::Life::dead);auto confirmed=gate.take_death();CHECK(death&&death->eligible&&confirmed&&restore.offer(std::move(*confirmed)));
     const hor::Context live{owner,profile,transfer};
-    const auto command=restore.prepare(live,hor::Life::dead,saves,111,100);CHECK(command);
-    CHECK(restore.authorize(live,hor::Life::dead,command->slot,111,101));
+    const bool auto_case=argc==2&&std::string_view(argv[1])=="--auto-fixture";
+    hor::AutoFixture automatic(auto_case,std::getenv("OXRMP_DEV_FIXTURE_HOST_AUTO_RECOVERY"));
+    CHECK(automatic.enabled()==auto_case);
+    std::optional<hor::Command> command;std::uint64_t authorization_time=101;
+    if(auto_case){
+        CHECK(automatic.arm(restore,live,hor::Life::dead,100)&&fs::is_empty(saves));
+        CHECK(!automatic.poll(restore,live,hor::Life::dead,saves,111,3099)&&fs::is_empty(saves));
+        command=automatic.poll(restore,live,hor::Life::dead,saves,111,3100);authorization_time=3101;
+        CHECK(!automatic.poll(restore,live,hor::Life::dead,saves,112,3101));
+    }else command=restore.prepare(live,hor::Life::dead,saves,111,100);
+    CHECK(command&&restore.authorize(live,hor::Life::dead,command->slot,111,authorization_time));
     auto pin=restore.loading(command->slot.c_str());CHECK(pin==image);
     IReader r(const_cast<std::uint8_t*>(pin->bytes.data()),pin->bytes.size());
     CHECK(CSavedGameWrapper::valid_saved_game(r)); // exact stock reader consumes the first two header fields
@@ -74,5 +84,6 @@ int main(){
     CHECK(restore.event_ended(111));
     int restored_story,restored_actor;auto replacement=live;replacement.owner.story=&restored_story;replacement.owner.actor=&restored_actor;replacement.owner.world_epoch=0;
     CHECK(restore.finish(replacement,hor::Life::alive));
-    std::puts("NATIVE_HOST_ONLY_RECOVERY_OK stock CMemoryWriter/RTC/IReader header and exact bytes+lineage; graph/actor facts are controlled fixtures; no retail restart");
+    std::puts(auto_case?"NATIVE_HOST_ONLY_AUTO_FIXTURE_OK bounded timer with native writer/RTC/IReader, controlled graph/actor observations, no retail restart":
+        "NATIVE_HOST_ONLY_RECOVERY_OK stock CMemoryWriter/RTC/IReader header and exact bytes+lineage; graph/actor facts are controlled fixtures; no retail restart");
 }

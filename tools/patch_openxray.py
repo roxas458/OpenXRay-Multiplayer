@@ -17,6 +17,7 @@ import patch_remote_scene as scene_witness
 from patch_resident_actor import resident_edits
 import patch_static_surface as static_surface
 from patch_spectator_render import renderer_edits
+import patch_prepared_guest_actor as prepared_guest_actor
 import argparse
 import pathlib
 import subprocess
@@ -27,6 +28,7 @@ PIN = "e973013044fd9afcfa4eb214a811988d14b71a0d"
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check',action='store_true',help='Validate pinned source contexts without writing files')
+    parser.add_argument("--prepared-guest-actor",action="store_true",help="Local full-engine native guest preparation fixture only; not compatible with standalone xrGame overlay")
     args=parser.parse_args()
     if subprocess.check_output(["git","-C",str(ENGINE),"rev-parse","HEAD"],text=True).strip() != PIN:
         raise SystemExit("Unexpected OpenXRay revision")
@@ -53,6 +55,10 @@ def main():
     spectator_files=renderer_edits(ENGINE)
     if set(spectator_files).intersection(marker_files):raise SystemExit("Overlapping spectator renderer source")
     marker_files.update(spectator_files)
+    if args.prepared_guest_actor:
+        prepared_files=prepared_guest_actor.edits(ENGINE)
+        if set(prepared_files).intersection(marker_files):raise SystemExit("Overlapping prepared native actor source")
+        marker_files.update(prepared_files)
     save_world_edits(ENGINE,checkpoint_files,marker_files)
     scene_src=ENGINE/"src/xrGame/Level_network_spawn.cpp"
     if scene_src in marker_files: raise SystemExit("Overlapping stock scene witness")
@@ -76,6 +82,7 @@ def main():
     game_object=ENGINE/"src/xrGame/GameObject.cpp"
     hud=ENGINE/"src/xrGame/HUDManager.cpp"
     actor_cpp,player_collision_bytes=prepare_player_collision(ENGINE)
+    if args.prepared_guest_actor: player_collision_bytes=prepared_guest_actor.actor_cpp(player_collision_bytes)
     data=level.read_bytes()
     nl=b"\r\n" if b"\r\n" in data else b"\n"
     edits=[
@@ -161,6 +168,7 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
     go=go.replace(destroy,destroy+gn+b"    oxrmp::native::retire_native_item(ID());"+gn+b"    oxrmp::runtime::campaign_destroyed(ID());",1)
     ae,go=ground_loot_hooks(ae,go)
     go=scene_witness.gameobject(go)
+    if args.prepared_guest_actor: go=prepared_guest_actor.game_object_cpp(go)
     data=scene_witness.level(data,b"CLevel::~CLevel()")
     net=scene_witness.level(net,b"void CLevel::net_Stop()")
     data=static_surface.lifetime(data,b"CLevel::~CLevel()",False)
@@ -185,9 +193,13 @@ add_subdirectory("${OXRMP_ROOT}" "${CMAKE_BINARY_DIR}/oxrmp")
 target_include_directories(xrGame PRIVATE "${OXRMP_ROOT}/adapters/openxray16")
 target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
 """
+    if args.prepared_guest_actor:
+        if append.count(b'add_subdirectory("${OXRMP_ROOT}"')!=1: raise SystemExit("Unexpected prepared fixture CMake context")
+        append=append.replace(b'add_subdirectory("${OXRMP_ROOT}"',b'set(OXRMP_PREPARED_GUEST_ACTOR ON)\nadd_subdirectory("${OXRMP_ROOT}"',1)
     # xrGame is at engines/openxray16/src/xrGame; four parents reach project root.
     if not (ROOT/"third_party/enet/CMakeLists.txt").exists(): raise SystemExit("Initialize ENet first")
     required=('runtime_api.hpp','runtime_impl.hpp','oxrmp_native_bridge.hpp','bridge.hpp','visual_proxy.hpp','actor_spatial.hpp','native_query_body.hpp','world_binding.hpp','native_inventory.hpp','campaign_native.hpp','campaign_capture.hpp','campaign_view.hpp','player_collision.hpp','collision_math.hpp','held_visual.hpp','held_attachment.hpp','held_asset.hpp','dialogue_native.inc','dialogue_runtime.hpp','dialogue_transport.hpp','dialogue_transport.inc','dialogue_hud.hpp','dialogue_view.hpp')
+    required+=('prepared_guest_actor.hpp','prepared_guest_actor.inc')
     required+=('static_surface_ticket.hpp','static_surface_entry.hpp','static_surface_native.inc','static_surface_layout.hpp','spectator_renderer.hpp','static_surface_mode.hpp','observer_view_input.hpp','observer_action_panel.hpp','observer_action_display.hpp')
     required+=('pending_observer_npc.hpp','pending_observer_reach.hpp','pending_observer_quest_api.hpp','pending_observer_quest_gate.hpp','pending_observer_quest_native.inc','pending_inventory_actions.hpp','pending_inventory_activation.hpp','pending_inventory_hooks.hpp','pending_inventory_native.inc','pending_inventory_startup.hpp','personal_checkpoint_native.hpp')
     required+=('host_identity.hpp','host_field.hpp','remote_gaze.hpp','loadout_projection.hpp','gadget_visual.hpp')
