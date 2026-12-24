@@ -4,9 +4,17 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $engine = Join-Path $root 'engines/openxray16'
 $bin = Join-Path $engine 'bin/x64/Release'
-foreach ($file in @('xrEngine.exe','xrGame.dll','utils/xrCompress.exe')) {
-    if (!(Test-Path (Join-Path $bin $file))) { throw "Missing $file. Build the patched Release x64 solution first." }
+# The normal overlay is xrGame.dll only. A matching local full kit must
+# also include the patched xrCore decoder and both native viewer renderers.
+$requiredEngine=@('xrEngine.exe','xrGame.dll','xrCore.dll','xrRender_R4.dll','xrRender_GL.dll')
+foreach ($file in ($requiredEngine+@('utils/xrCompress.exe'))) {
+    if (!(Test-Path -LiteralPath (Join-Path $bin $file) -PathType Leaf)) { throw "Missing $file. Build the patched Release x64 solution first." }
 }
+$pin='e973013044fd9afcfa4eb214a811988d14b71a0d'
+$engineHead=(& git -C $engine rev-parse HEAD).Trim()
+if ($LASTEXITCODE -ne 0 -or $engineHead -ne $pin) {throw 'Unexpected OpenXRay source revision'}
+$source=(& git -C $root rev-parse HEAD).Trim()
+if ($LASTEXITCODE -ne 0 -or $source -notmatch '^[0-9a-f]{40}$') {throw 'Cannot determine local OXRMP source revision'}
 $out = Join-Path $root 'playtest-local'
 $stage = Join-Path $out ('OXRMP-0.15.0-win64-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 if (Test-Path $stage) { throw 'Output already exists; retry with a new timestamp.' }
@@ -21,7 +29,7 @@ Copy-Item (Join-Path $root 'THIRD_PARTY_NOTICES.md') $stage
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'OXRMP-LICENSE.txt')
 Copy-Item (Join-Path $root 'LICENSE_SCOPE.md') $stage
 Copy-Item (Join-Path $root 'docs/playtest-0.4.2.md') $stage
-foreach ($guide in @('pending-observer-control.md','observer-journal-ru.md','personal-checkpoint-group.md','resident-inventory-ru.md','native-npc-display.md','native-remote-scene-lifetime.md','host-companion-residents-ru.md','companion-authority.md','local-companion-input.md','participant-quest-conditions.md','independent-party-quest-ru.md','local-dropin-playtest-ru.md','dropin-menu-ru.md','remote-client-entry.md','authoritative-world-0.15-ru.md','native-authority-roadmap-ru.md','native-one-server-audit.md','personal-native-isolation.md','native-alife-origin.md','online-agent-catalogue.md','personal-guest-state.md','dropin-bootstrap.md','quest-baseline-ru.md','host-native-baseline.md','coop-0.14-ru.md','ground-loot-playtest-ru.md','shared-dialogue-pages-ru.md','shared-shelter-objective.md','alife-incarnations.md','shared-campaign-0.13.md','shared-quest-actions.md','party-reserve-0.13.md','party-rollback-0.13.md','coop-0.13-ru.md','cooperative-menu.md','coop-0.10.md','native-shared-dialogue-0.10.md','coop-map-handoff.md','coop-0.11.md','coop-0.12.md','party-nicknames.md','dialogue-feed-0.12.md','host-weather-0.12.md','transport-v15.md','shared-journal-0.11.md','checkpoints-travel.md','handoff-0.11.md','motion-v14.md')) { Copy-Item (Join-Path $root "docs/$guide") $stage }
+foreach ($guide in @('windows-observer-test-ru.md','pending-observer-dialogue-ru.md','pending-observer-control.md','observer-journal-ru.md','personal-checkpoint-group.md','resident-inventory-ru.md','native-npc-display.md','native-remote-scene-lifetime.md','host-companion-residents-ru.md','companion-authority.md','local-companion-input.md','participant-quest-conditions.md','independent-party-quest-ru.md','local-dropin-playtest-ru.md','dropin-menu-ru.md','remote-client-entry.md','authoritative-world-0.15-ru.md','native-authority-roadmap-ru.md','native-one-server-audit.md','personal-native-isolation.md','native-alife-origin.md','online-agent-catalogue.md','personal-guest-state.md','dropin-bootstrap.md','quest-baseline-ru.md','host-native-baseline.md','coop-0.14-ru.md','ground-loot-playtest-ru.md','shared-dialogue-pages-ru.md','shared-shelter-objective.md','alife-incarnations.md','shared-campaign-0.13.md','shared-quest-actions.md','party-reserve-0.13.md','party-rollback-0.13.md','coop-0.13-ru.md','cooperative-menu.md','coop-0.10.md','native-shared-dialogue-0.10.md','coop-map-handoff.md','coop-0.11.md','coop-0.12.md','party-nicknames.md','dialogue-feed-0.12.md','host-weather-0.12.md','transport-v15.md','shared-journal-0.11.md','checkpoints-travel.md','handoff-0.11.md','motion-v14.md')) { Copy-Item (Join-Path $root "docs/$guide") $stage }
 foreach ($name in @('start-playtest.ps1','start-local-dropin.ps1','local-dropin-fsgame.ltx')) { Copy-Item (Join-Path $root "tools/$name") $stage }
 Copy-Item (Join-Path $root 'tools/collect-playtest.ps1') $stage
 # Use the original compressor and packing configuration from the pinned engine tree.
@@ -40,6 +48,7 @@ try {
     Pop-Location
     if (Test-Path $temporaryPatch) { Remove-Item $temporaryPatch }
 }
+@("OXRMP source: $source","OpenXRay source: $pin","OXRMP version: 0.15.0-dev","Configuration: Release x64","Local combined kit only; keep license notices") | Set-Content (Join-Path $stage 'BUILD-INFO.txt') -Encoding utf8
 Get-ChildItem $stage -Recurse -File | Sort-Object FullName | ForEach-Object {
     $relative = $_.FullName.Substring($stage.Length + 1).Replace('\','/')
     $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

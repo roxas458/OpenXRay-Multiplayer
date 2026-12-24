@@ -4,6 +4,7 @@
 #include "pending_inventory_hooks.hpp"
 #include "pending_inventory_activation.hpp"
 #include "pending_inventory_actions.hpp"
+#include "pending_inventory_startup.hpp"
 #include "resident_medkit.hpp"
 #include "dropin_member_binding.hpp"
 #include "personal_checkpoint_native.hpp"
@@ -56,6 +57,30 @@ std::optional<Anchor> current_anchor(){
     if(!binding)return {};
     return Anchor{std::move(*m),std::move(*binding),dir.parent_path(),authority};
 }
+// Only actual loaded native save data may seed a returning host's first
+// group before any pending observer connects. No candidate.bin or latest
+// sidecar guess, nor ordinary individual-profile restoration.
+std::optional<StartupSource> startup_source(){
+    if(auto now=current_anchor())return StartupSource{now->package.target,now->package.campaign,now->key(),now->binding,now->root};
+    // A current package whose proof or binding was rejected is never a reason
+    // to silently choose an older loaded receipt.
+    if(party_rollback::host_local_package())return {};
+    const auto loaded=party_rollback::host_loaded_checkpoint();
+    if(!loaded||!g_pGameLevel||!native::is_host()||!native::shared_campaign()||!native::sync_members().empty())return {};
+    const auto dir=dropin_local::configured();
+    if(dir.empty()||!dropin_local::io::private_dir(dir)||!dropin_local::io::private_dir(dir.parent_path()))return {};
+    const Profile profile{Game::call_of_pripyat,std::string("openxray16:")+g_pGameLevel->name().c_str(),native::campaign_manifest(),wire_version};
+    if(loaded->key.level!=campaign_level_id(profile.adapter))return {};
+    auto binding=dropin_member::binding(dir,profile,loaded->campaign);
+    if(!binding)return {};
+    return StartupSource{profile,loaded->campaign,loaded->key,*binding,dir.parent_path()};
+}
+bool pristine_namespace(){
+    const auto dir=dropin_local::configured();
+    if(dir.empty()||!dropin_local::io::private_dir(dir.parent_path()))return false;
+    std::error_code ec;const auto state=fs::symlink_status(dir.parent_path()/"oxrmp-personal-v1",ec);
+    return state.type()==fs::file_type::not_found&&(!ec||ec==std::errc::no_such_file_or_directory);
+}
 bool matches_offer(const Anchor& a,const observer_control::Lease& lease,const personal::Binding& key){
     const auto& o=lease.offer();
     return lease.alive()&&lease.session()==a.authority.session&&lease.world()==a.authority.world&&
@@ -67,7 +92,7 @@ Point point(const Fvector& p){return {p.x,p.y,p.z};}
 Fvector vector(const Point& p){Fvector v;v.set(p[0],p[1],p[2]);return v;}
 Capture capture_for_save();void finish_save(bool published);
 class Runtime final {
-    std::optional<Anchor> anchor_,checked_export_;
+    std::optional<Anchor> anchor_;
     // Retain already enrolled durable member metadata even if the body/socket
     // reconnects or the newly sealed group has no live native book yet.
     std::optional<personal::Binding> known_;
@@ -108,21 +133,17 @@ class Runtime final {
         if(known_&&!same(*known_,a.binding))return false;
         anchor_=a;
         if(!verified_pair(lease,key)){anchor_.reset();return false;}
-        // Validate the actual immutable export once per exact writer/source.
-        // Never re-read a potentially hundreds-of-MB save on each I/G/F press.
-        if(!checked_export_||!equal(*checked_export_,a)){
-            if(!dropin_local::verify_export(dropin_local::configured(),a.package)){anchor_.reset();return false;}
-            checked_export_=a;
-        }
+        // current_anchor is sourced only from the actual completed native
+        // writer proof and its published (byte-verified) host package. No
+        // export bytes are installed from this action. Re-reading a large
+        // save here would stall the owner frame past the paired action TTL;
+        // the local spectator separately verified its own input package.
         auto witness=[&](){return current()&&verified_pair(lease,key);};
         personal::Store store(a.root);
         auto group=prepare(store,a.package.target,a.package.campaign,a.key(),a.binding,approval(),witness);
         if(!group){anchor_.reset();return false;}
         known_=a.binding; // an exact immutable group now exists, even if a native CSE fails to materialize
-        if(!installed_){
-            if(!personal_checkpoint_native::install(&capture_for_save,&finish_save)){anchor_.reset();return false;}
-            installed_=true;
-        }
+        if(!install()){anchor_.reset();return false;}
         frozen_=true;
         auto book=std::make_unique<RI>(a.scope(),
             [this](const auto& s){return same_scope(s)&&current();},
@@ -136,6 +157,11 @@ class Runtime final {
         book_=std::move(book);frozen_=false;return true;
     }
 public:
+    bool install(){
+        if(installed_)return true;
+        if(!personal_checkpoint_native::install(&capture_for_save,&finish_save))return false;
+        installed_=true;return true;
+    }
     Outcome handle(const observer_control::Lease& lease,const personal::Binding& key,Kind kind){
         if(kind!=Kind::inspect&&kind!=Kind::drop_medkit&&kind!=Kind::pickup_medkit)return Result::denied;
         if(frozen_||failed_||party_rollback::actions_blocked()||Device.Paused())return Result::busy;
@@ -151,13 +177,21 @@ public:
         return action(*book_,*member,kind,[&](const Point& target){return reach(*at,target);});
     }
     Capture capture(){
-        if(!known_)return {CaptureState::unused,{},{},{}};
+        if(approval()==Approval::off&&!book_&&!known_)return {CaptureState::unused,{},{},{}};
         // Every attempted native save fences writes before any proof/read,
         // even if the package or group is no longer available.
         frozen_=true;capture_pending_=true;
         if(failed_)return {CaptureState::blocked,{},{},{}};
+        if(!book_){
+            // Startup or a disconnected member after an earlier seal. The
+            // exact group must be restored/captured BEFORE new package export.
+            auto captured=capture_startup(approval(),pristine_namespace(),startup_source(),known_);
+            if(captured.state==CaptureState::captured)known_=captured.members.front().key;
+            if(captured.state==CaptureState::unused){frozen_=false;capture_pending_=false;}
+            return captured;
+        }
         auto a=current_anchor();
-        if(!a||!same(a->binding,*known_))return {CaptureState::blocked,{},{},{}};
+        if(!a||!known_||!same(a->binding,*known_))return {CaptureState::blocked,{},{},{}};
         if(book_){
             if(!anchor_||!equal(*anchor_,*a))return {CaptureState::blocked,{},{},{}};
             const auto snapshot=book_->snapshot();
@@ -166,11 +200,7 @@ public:
             if(!rows||rows->size()!=1||!same(rows->front().key,a->binding)||medkit_count(rows->front().state)>1)return {CaptureState::blocked,{},{},{}};
             return {CaptureState::captured,a->package.target,a->package.campaign,std::move(*rows)};
         }
-        // A previous group was published but the observer has not connected
-        // again. Carry its exact immutable data forward, never omit the member.
-        personal::Store store(a->root);auto group=store.load_checkpoint(a->package.target,a->package.campaign,a->key());
-        if(!exact_group(group,a->binding))return {CaptureState::blocked,{},{},{}};
-        return {CaptureState::captured,a->package.target,a->package.campaign,std::move(group.members)};
+        return {CaptureState::blocked,{},{},{}};
     }
     void finish(bool published){
         if(!capture_pending_)return;
@@ -178,7 +208,7 @@ public:
         if(!published){failed_=true;Msg("OXRMP: private inventory save not sealed; custody fenced, last confirmed group retained");return;}
         // Only the native writer has confirmed atomic publication. Old native
         // objects are released before any new exact group is read/instantiated.
-        action_lease_.reset();book_.reset();anchor_.reset();checked_export_.reset();frozen_=false;
+        action_lease_.reset();book_.reset();anchor_.reset();frozen_=false;
     }
     void shutdown(){
         action_lease_.reset();
@@ -186,7 +216,7 @@ public:
         // mere pending observer reconnect doesn't call this hook. The last
         // durable group remains; unsaved CSE state is not auto-applied elsewhere.
         if(book_){Msg("OXRMP: private inventory native world ended; unsealed changes not carried into another world");book_.reset();}
-        anchor_.reset();checked_export_.reset();frozen_=false;capture_pending_=false;failed_=false;
+        anchor_.reset();frozen_=false;capture_pending_=false;failed_=false;
         // The next actual native world must prove its loaded exact group;
         // no authorization or unsaved snapshot crosses a native teardown.
         known_.reset();
@@ -200,4 +230,7 @@ Outcome handle(const observer_control::Lease& lease,const personal::Binding& key
     try{return runtime().handle(lease,key,kind);}catch(...){return Result::denied;}
 }
 void native_shutdown()noexcept{try{runtime().shutdown();}catch(...){}}
+bool prepare_save_provider()noexcept{
+    try{return approval()==Approval::off||runtime().install();}catch(...){return false;}
+}
 }

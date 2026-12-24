@@ -1,6 +1,7 @@
 ﻿// Included exactly once from Level.cpp's native adapter; no game object escapes its frame.
 #include "party_rollback_hooks.hpp"
 #include "personal_checkpoint_native.hpp"
+#include "pending_inventory_hooks.hpp"
 #include "dropin_authority_transport.hpp"
 #include "registry_origin_hooks.hpp"
 #include "ordinary_load.hpp"
@@ -41,6 +42,7 @@ struct Manual {
 } manual;
 // Native ALife lineage follows a verified stock load/new-game, not a TCP/ENet session.
 dropin_lineage::State loaded_lineage{};
+pending_inventory::LoadedWitness private_loaded; // survives transport reset during the actual stock load
 save_world_witness::Ledger world_ledger;
 thread_local std::uint64_t owner_epoch=0; // set only by CLevel::OnFrame, never by a save callback
 void fence_local(bool loading=false)noexcept{
@@ -207,11 +209,13 @@ void host_save_started() noexcept {
         // Capture the complete private custody set before invalidating the old
         // pending observer links. The stock save still runs; no new local join
         // package may publish unless that exact group can be sealed afterward.
-        personal_checkpoint_native::begin();fence_local();r.baseline.clear();
+        personal_checkpoint_native::begin(!pending_inventory::prepare_save_provider());
+        fence_local();r.baseline.clear();
     }
 }
 void local_lineage_new_game() noexcept {
-    impl::loaded_lineage={dropin_lineage::Kind::unmarked,{}};
+    pending_inventory::native_shutdown();
+    impl::private_loaded.clear();impl::loaded_lineage={dropin_lineage::Kind::unmarked,{}};
 }
 void local_lineage_loaded(const void* bytes,std::size_t n) noexcept {
     // No disk or network call while stock ALife restores objects. This is a label,
@@ -259,6 +263,13 @@ std::optional<save_world_witness::Proof> host_world_proof() noexcept{
         if(!m||!r.proof||!(m->base==r.proof->base)||m->campaign!=r.proof->campaign||
             !(r.proof->data->party==host_writer_scope()))return {};
         return r.proof; // read-only native save facts, NOT a world install receipt
+    }catch(...){return {};}
+}
+std::optional<pending_inventory::LoadedCheckpoint> host_loaded_checkpoint() noexcept{
+    using namespace impl;
+    try{
+        const auto live=host_writer_scope();if(!live.valid()||live.members.size()!=1)return {};
+        return private_loaded.current(loaded_lineage,live.world,live.level,live.actor);
     }catch(...){return {};}
 }
 bool watch_host_baseline() noexcept {
@@ -328,6 +339,7 @@ bool publish_local()noexcept{
                 return false;
             }
             r.package=*m;
+            private_loaded.clear(); // never fall back to an older native load after a new group/package
             if(r.proof && r.proof->base==b){
                 const auto& w=*r.proof->data;
                 Msg("OXRMP: stock checkpoint %u: %u party, %u saved objects, %u tasks, journal rev %u (local writer proof only)",
@@ -373,13 +385,32 @@ bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged
     using namespace impl;
     // This callback runs before unloading ALife even for ordinary same-map QuickLoad.
     personal_checkpoint_native::finish(false);
+    pending_inventory::native_shutdown(); // a real native load replaces uncommitted custody, even on the same level
     fence_local(true);r.baseline.clear();loaded_lineage={}; // no inherited authorization during a native restore
+    private_loaded.clear();
+    const auto* role=std::getenv("OXRMP_MODE");
+    // Stock loading may occur before the shared host endpoint is ready.
+    if(dropin_local::opt_in()&&role&&!std::strcmp(role,"host"))private_loaded.begin(slot,bytes,n);
     if(!tagged)native::ordinary_load_begin(); // also covers direct native loads not using QuickLoad
     return slot&&bytes&&manual.held&&manual.slot==slot&&manual.held->bytes.size()==n&&
         std::memcmp(bytes,manual.held->bytes.data(),n)==0;
 }
 void loaded(const char* slot,const party_disk::Pinned& bytes,bool matched) noexcept {
     using namespace impl;
+    // The pinned stock callback runs only after successful native load,
+    // groups().on_after_game_load and VERIFY(graph().actor()). Bind receipt
+    // to the actual loaded graph actor and level; never a requested map.
+    try{
+        const auto* sim=ai().get_alife();const auto* graph=ai().get_game_graph();
+        const auto* actor=sim?sim->graph().actor():nullptr;
+        if(!actor||!graph||!graph->valid_vertex_id(actor->m_tGraphID))private_loaded.clear();
+        else{
+            const auto& levels=graph->header().levels();const auto at=levels.find(graph->vertex(actor->m_tGraphID)->level_id());
+            const char* name=at==levels.end()?nullptr:at->second.name().c_str();
+            if(!name||!*name)private_loaded.clear();
+            else private_loaded.finish(slot,loaded_lineage,campaign_world::capture(),campaign_level_id(std::string("openxray16:")+name),actor->ID);
+        }
+    }catch(...){private_loaded.clear();}
     if(!bytes){
         native::ordinary_load_verified(); // after stock load(), groups and VERIFY(graph().actor())
         if(matched){manual.verified=true;manual.epoch=native::connection_epoch();}
@@ -415,7 +446,7 @@ bool begin_travel(){
     using namespace impl;
     if(!native::shared_campaign())return true;
     if(!native::is_host()||blocks_travel()||!disarm_travel(r.host,r.guest,now()))return false;
-    fence_local();r.baseline.clear(); // the confirmed native route no longer names this snapshot
+    fence_local();r.baseline.clear();private_loaded.clear(); // the confirmed native route no longer names this snapshot
     r.life.stop();
     // Send invalidation on the reliable channel before the local route request.
     for(const auto& row:r.host.take())if(row.first!=1)native::rescue_send(row.first,row.second);

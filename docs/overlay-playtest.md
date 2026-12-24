@@ -1,5 +1,7 @@
 # OXRMP 0.15.0-dev — experimental Windows overlay
 
+For controlled observer testing use the [matching local full-source Windows kit guide (Russian)](windows-observer-test-ru.md); the xrGame-only overlay intentionally cannot enable that renderer capability.
+
 **0.15 validation boundary:** The current Shared Campaign supports host-validated guest quest choices and shared journal updates (including chained tasks); stock quests run on the host actor and do not consume the guest’s personal items. Remote NPC scene and host companion residents are experimental native components, not a fully playable single-host campaign. The opt-in `-HostResidents` path, if used, is documented in `host-companion-residents-ru.md`; retain separate disposable test saves and test default gameplay first.
 
 Unofficial, non-commercial fan modification for the original Call of Pripyat 1.6.02. Not affiliated with GSC Game World or OpenXRay. No original retail game assets, executable, unrelated SDK DLLs or full engine package are included in this overlay. The single modified binary is xrGame.dll, built from the pinned OpenXRay source and original OXRMP/ENet changes. It is not a standalone game.

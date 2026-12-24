@@ -1,0 +1,62 @@
+#pragma once
+#include "pending_inventory_activation.hpp"
+#include "personal_checkpoint_native.hpp"
+#include "dropin_lineage.hpp"
+#include "checkpoint_file.hpp"
+#include <cstring>
+#include <string_view>
+namespace oxrmp::pending_inventory {
+// Only the trusted native load callbacks feed these facts. Header and digest
+// identify the exact stock bytes; the proof is not exposed as a network token.
+struct LoadedCheckpoint {personal::CheckpointKey key;personal::Guid campaign{};party_profile::World world{};std::uint16_t actor=UINT16_MAX;};
+class LoadedWitness final{
+    struct Pending{std::string slot;std::uint64_t receipt{},size{};};
+    std::optional<Pending> pending_;std::optional<LoadedCheckpoint> complete_;
+public:
+    void clear()noexcept{pending_.reset();complete_.reset();}
+    bool begin(const char* slot,const void* bytes,std::size_t n)noexcept{
+        clear();
+        try{
+            if(!slot||!bytes||!checkpoint_size::valid_image(n))return false;
+            const std::string_view name(slot);if(name.empty()||name.size()>128)return false;
+            checkpoint_file::Header h{};std::memcpy(h.data(),bytes,sizeof(h));
+            if(h[0]!=UINT32_MAX||h[1]!=7||!h[2]||h[2]>512u*1024u*1024u)return false;
+            const auto receipt=checkpoint_file::fingerprint(bytes,n);if(!receipt)return false;
+            pending_=Pending{std::string(name),receipt,n};return true;
+        }catch(...){clear();return false;}
+    }
+    bool finish(const char* slot,const dropin_lineage::State& lineage,const party_profile::World& world,
+                std::uint64_t level,std::uint16_t actor)noexcept{
+        auto pending=std::move(pending_);clear();
+        if(!pending||!slot||pending->slot!=slot||lineage.kind!=dropin_lineage::Kind::marked||lineage.id==personal::Guid{}||
+           !world.valid()||!level||actor==UINT16_MAX)return false;
+        complete_=LoadedCheckpoint{{level,pending->receipt,pending->size},lineage.id,world,actor};return true;
+    }
+    std::optional<LoadedCheckpoint> current(const dropin_lineage::State& lineage,const party_profile::World& world,
+                                             std::uint64_t level,std::uint16_t actor)const noexcept{
+        if(!complete_||lineage.kind!=dropin_lineage::Kind::marked||lineage.id!=complete_->campaign||!(world==complete_->world)||
+           level!=complete_->key.level||actor!=complete_->actor)return {};
+        return complete_;
+    }
+};
+struct StartupSource {Profile profile;personal::Guid campaign;personal::CheckpointKey key;personal::Binding binding;std::filesystem::path root;};
+// A known returning session MUST have an exact group. If an exact source was
+// found but its group is missing or wrong, never try an earlier loaded source
+// instead. Only an explicit first launch with entirely absent private storage
+// can publish a native save before the first private member is enrolled.
+inline personal_checkpoint_native::Capture capture_startup(Approval mode,bool pristine,const std::optional<StartupSource>& source,
+    const std::optional<personal::Binding>& known){
+    using namespace personal_checkpoint_native;
+    if(mode==Approval::off)return {CaptureState::unused,{},{},{}};
+    if(source){
+        if(known&&!same(*known,source->binding))return {CaptureState::blocked,{},{},{}};
+        personal::Store store(source->root);
+        auto group=store.load_checkpoint(source->profile,source->campaign,source->key);
+        if(exact_group(group,source->binding))return {CaptureState::captured,source->profile,source->campaign,std::move(group.members)};
+        // Missing group only safe BEFORE any private profile storage exists.
+        if(group.status!=personal::Status::missing)return {CaptureState::blocked,{},{},{}};
+    }
+    if(mode==Approval::first&&pristine&&!known)return {CaptureState::unused,{},{},{}};
+    return {CaptureState::blocked,{},{},{}};
+}
+}

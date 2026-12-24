@@ -15,7 +15,9 @@ try{
     foreach($game in @($one,$two)){
         $null=[IO.Directory]::CreateDirectory((Join-Path $game 'bin'))
         [IO.File]::WriteAllText((Join-Path $game 'fsgame.ltx'),'DO NOT REPLACE')
-        foreach($f in @('xrEngine.exe','xrGame.dll')){[IO.File]::WriteAllText((Join-Path $game ('bin/'+$f)),'same test build')}
+        foreach($f in @('xrEngine.exe','xrGame.dll','xrCore.dll','xrRender_R4.dll','xrRender_GL.dll')){[IO.File]::WriteAllText((Join-Path $game ('bin/'+$f)),'same test build')}
+        $null=[IO.Directory]::CreateDirectory((Join-Path $game 'patches'))
+        [IO.File]::WriteAllText((Join-Path $game 'patches/xpatch_openxray_plus.db'),'same compatibility patch')
         $null=[IO.Directory]::CreateDirectory((Join-Path $game '_appdata_/savedgames'))
         [IO.File]::WriteAllText((Join-Path $game '_appdata_/savedgames/solo.scop'),'solo')
     }
@@ -44,6 +46,7 @@ try{
     Reject-OxrTest {Read-OxrParty $sessionDir} 'legacy session with inconsistent new marker'
     [IO.File]::Delete($memberFile);$legacyP=Read-OxrParty $sessionDir
     Assert-OxrTest (!$legacyP.GuestMember -and ![IO.File]::Exists($memberFile)) 'legacy session does not silently mint a durable identity'
+    Reject-OxrTest {Get-OxrLaunch $legacyP client $false $false $true $false $true} 'legacy identity cannot pair'
     [IO.File]::WriteAllText($metaFile,$metaText);Write-OxrNew $memberFile $memberText;$null=Read-OxrParty $sessionDir
     $env:OXRMP_APPLY_WORLD='1';$env:OXRMP_LOCAL_DROPIN_DIR='stale-share';$env:OXRMP_PORT='22'
     $env:OXRMP_LOCAL_STATIC_MAP='1' # parent environment must NOT opt either child in
@@ -63,6 +66,19 @@ try{
     Reject-OxrTest {Get-OxrLaunch $p host $false $false $false $false $true 'returning'} 'host private inventory requires host walk'
     Reject-OxrTest {Get-OxrLaunch $p client $false $true $false $false $true} 'read-only spectator cannot request actions'
     Reject-OxrTest {Get-OxrLaunch $p host $false $false $false $true $true 'invalid'} 'invalid private inventory mode'
+    # Viewer/body modes require the same core, renderers and compatibility
+    # patch in both installed copies. A normal title preflight remains possible.
+    foreach($rel in @('bin/xrCore.dll','bin/xrRender_R4.dll','bin/xrRender_GL.dll','patches/xpatch_openxray_plus.db')){
+        $bad=Join-Path $two $rel;$original=[IO.File]::ReadAllText($bad)
+        [IO.File]::WriteAllText($bad,'different local native build')
+        Reject-OxrTest {Get-OxrLaunch $p client $false $true} 'mismatched viewer component'
+        Reject-OxrTest {Get-OxrLaunch $p host $false $false $false $true} 'mismatched host observer component'
+        [IO.File]::Delete($bad)
+        Reject-OxrTest {Get-OxrLaunch $p client $false $false $true} 'missing source-built viewer component'
+        $preflight=Get-OxrLaunch $p client
+        Assert-OxrTest (!$preflight.EnvironmentVariables['OXRMP_LOCAL_SPECTATOR']) 'normal title preflight unchanged'
+        [IO.File]::WriteAllText($bad,$original)
+    }
     $controlled=Get-OxrLaunch $p client $false $false $true $true
     Assert-OxrTest ($controlled.EnvironmentVariables['OXRMP_LOCAL_STATIC_MAP'] -eq '1' -and
         $controlled.EnvironmentVariables['OXRMP_LOCAL_CONTROL_OBSERVER'] -eq '1' -and

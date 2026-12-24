@@ -1,5 +1,7 @@
 # Remote-only client entry: native CoP boundary
 
+For controlled observer testing use the [matching local full-source Windows kit guide (Russian)](windows-observer-test-ru.md); the xrGame-only overlay intentionally cannot enable that renderer capability.
+
 The default local preflight **does not start a client, select a new level, or run a second ALife**. It now reads the guest installation's mounted level folders (the same four files used by stock `Level_Append`); the host's exported snapshot alone cannot establish that the guest has even those resources. The four-file map check is not a content match. A separate local check compares the two stock CoP world IDs; geometry, mod scripts and actor state are still not verified. A map inside a currently unmounted archive is reported as *not mounted*, not "missing from disk". No arbitrary target is passed to the filesystem: the adapter must match exactly one existing local folder, names are restricted to ASCII letters, digits, hyphens and underscores, and only four fixed children are queried. No `Level_ID`, archive mounting, downloads or native network packets.
 
 ### Independent local spawn and game-graph identities

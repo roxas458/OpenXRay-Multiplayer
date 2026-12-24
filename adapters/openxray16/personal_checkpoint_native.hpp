@@ -19,10 +19,11 @@ public:
         if(capture_||!capture||!finish||current_)return false;
         capture_=capture;finish_=finish;return true;
     }
-    void begin()noexcept{
+    void begin(bool force_block=false)noexcept{
         // A prior stock save attempt may have exited early; do not carry its
         // write-fence receipt into a different host save.
         finish(false);
+        if(force_block){current_=Capture{CaptureState::blocked,{},{},{}};attempted_=sealed_=false;return;}
         if(!capture_)return;
         try{current_=capture_();}
         catch(...){current_=Capture{CaptureState::blocked,{},{},{}};}
@@ -30,7 +31,7 @@ public:
     }
     bool seal(const std::filesystem::path& root,const Profile& profile,personal::Guid campaign,
               personal::CheckpointKey key,bool exact_native_witness)noexcept{
-        if(!capture_)return true; // legacy/solo path untouched
+        if(!capture_&&!current_)return true; // legacy/solo path untouched
         if(!current_||attempted_)return false;
         attempted_=true;
         if(current_->state==CaptureState::unused){sealed_=true;return true;}
@@ -52,7 +53,7 @@ public:
 };
 inline Gate& gate(){static Gate g;return g;}
 inline bool install(CaptureHook capture,FinishHook finish){return gate().install(capture,finish);}
-inline void begin()noexcept{gate().begin();}
+inline void begin(bool force_block=false)noexcept{gate().begin(force_block);}
 inline bool seal(const std::filesystem::path& root,const Profile& p,personal::Guid c,personal::CheckpointKey k,bool witness)noexcept{return gate().seal(root,p,c,k,witness);}
 inline void finish(bool published)noexcept{gate().finish(published);}
 }

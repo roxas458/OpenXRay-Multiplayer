@@ -175,10 +175,28 @@ function Read-OxrParty([string]$sessionDir){
     }
     return $p
 }
+# Only full native viewer/body modes require both matching renderer modules and
+# the decoder/compatibility patch. Ordinary one-DLL and static-map probes are
+# still valid on their original path; matching hashes alone do not claim that
+# the selected renderer exports the viewer capability (native UI checks that).
+function Assert-OxrViewerKit($p){
+    foreach($name in @('bin/xrCore.dll','bin/xrRender_R4.dll','bin/xrRender_GL.dll','patches/xpatch_openxray_plus.db')){
+        $one=Get-OxrPath (Join-Path $p.Roles[0].Root $name)
+        $two=Get-OxrPath (Join-Path $p.Roles[1].Root $name)
+        if(![IO.File]::Exists($one) -or ![IO.File]::Exists($two)){
+            throw "Missing $name in a test copy. Use the same complete locally built Release x64 kit, not the xrGame-only overlay."
+        }
+        if((Get-FileHash -LiteralPath $one).Hash -ne (Get-FileHash -LiteralPath $two).Hash){
+            throw "The two test copies have different $name files. Use the same locally built kit."
+        }
+    }
+}
 function Get-OxrLaunch($p,[string]$role,[bool]$checkMap=$false,[bool]$spectate=$false,[bool]$control=$false,[bool]$hostWalk=$false,[bool]$actions=$false,[string]$privateInventory=""){
     if($privateInventory -and ($role -ne 'host' -or !$hostWalk -or !$actions -or $privateInventory -notin @('first','returning'))){throw '-PrivateInventory first|returning requires explicit host walk and observer actions.'}
     if($actions -and !(($role -eq 'host' -and $hostWalk) -or ($role -eq 'client' -and $control))){throw 'Observer actions require host walk or controlled client.'}
     if($role -notin @('host','client')){throw 'Invalid role.'}
+    if($actions -and !$p.GuestMember){throw 'This legacy test session has no durable guest member. Set up a new private session before enabling observer actions.'}
+    if(($role -eq 'host' -and $hostWalk) -or ($role -eq 'client' -and ($spectate -or $control))){Assert-OxrViewerKit $p}
     $r=if ($role -eq 'host'){$p.Roles[0]}else{$p.Roles[1]}
     $si=[Diagnostics.ProcessStartInfo]::new()
     $si.UseShellExecute=$false;$si.FileName=Join-Path $r.Root 'bin/xrEngine.exe';$si.WorkingDirectory=$r.Root
