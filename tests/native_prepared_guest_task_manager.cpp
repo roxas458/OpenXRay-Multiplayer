@@ -19,7 +19,7 @@ int run(){
     // Same exact owner-scope decision used by the optional Level constructor;
     // no Level is created in this fixture. A failed prepared request cannot
     // select the stock manager, even when actor0 selection is already stale.
-    const oxrmp::guest_game::ClockSample clock{63499708800000ULL,63499709123456ULL,63499709567890ULL,10.f,12.f,1,0,821};
+    const oxrmp::guest_game::ClockSample clock{63499708800000ULL,63499709123456ULL,63499709567890ULL,10.f,12.f,821,-1,1,1,3,false};
     const oxrmp::guest_game::Seed guest{17,800,clock};
     using Scope=oxrmp::guest_task::detail::Scope;using Decision=oxrmp::guest_task::Decision;
     {

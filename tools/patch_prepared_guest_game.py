@@ -53,13 +53,15 @@ def edits(root, prior):
 void game_PlayerState::clear()""", "private exact PlayerState no GameReady or profile")
     data=replace(data,"CLASS_ID game_GameState::getCLASS_ID", """game_GameState::game_GameState(const oxrmp::guest_game::Seed& seed)
     : m_type(eGameIDSingle), m_phase(seed.clock.phase), m_round(seed.clock.round),
-      m_start_time(seed.clock.phase_started), m_round_start_time(seed.clock.phase_started),
+      m_start_time(UINT32_MAX), m_round_start_time(UINT32_MAX),
       m_round_start_time_str{}, m_qwStartProcessorTime(0), m_qwStartGameTime(seed.clock.game_ms),
       m_fTimeFactor(seed.clock.game_factor), m_qwEStartProcessorTime(0),
       m_qwEStartGameTime(seed.clock.environment_ms), m_fETimeFactor(seed.clock.environment_factor)
 {
     // The prepared client subclass overrides all clock getters/setters.
     // There is no local server-time offset or ticking ALife in this role.
+    // Host elapsed time is not a local stock phase-start tick. Dormant
+    // StartTime() is deliberately unavailable, with these sentinel fields.
     R_ASSERT(oxrmp::guest_game::valid(seed));
 }
 

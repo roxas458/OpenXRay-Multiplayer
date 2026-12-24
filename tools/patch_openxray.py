@@ -21,8 +21,10 @@ from patch_spectator_render import renderer_edits
 import patch_prepared_guest_actor as prepared_guest_actor
 import patch_prepared_guest_game as prepared_guest_game
 import patch_prepared_guest_tasks as prepared_guest_tasks
+import patch_prepared_guest_hud as prepared_guest_hud
 import patch_prepared_guest_physics as prepared_guest_physics
 import patch_native_guest_lifecycle as guest_lifecycle
+import patch_native_guest_runtime as guest_runtime
 import argparse
 import pathlib
 import subprocess
@@ -37,9 +39,12 @@ def main():
     parser.add_argument("--native-guest-lifecycle-fixture",action="store_true",help="Local full-engine staged native guest lifecycle fixture; never enables live admission")
     parser.add_argument("--prepared-guest-game-context",action="store_true",help="Matched full-engine stock client Game resource fixture; never enables Game/HUD")
     parser.add_argument("--prepared-guest-physics",action="store_true",help="Matched full-engine dormant actor controller/material/sound/step resources; no world/body registration")
+    parser.add_argument("--native-guest-runtime-fixture",action="store_true",help="Matched direct-single host preparation owner fixture; never enables gameplay or admission")
     args=parser.parse_args()
     if args.prepared_guest_physics and not args.prepared_guest_game_context:
         parser.error("--prepared-guest-physics requires --prepared-guest-game-context and --prepared-guest-actor")
+    if args.native_guest_runtime_fixture and not (args.prepared_guest_actor and args.native_guest_lifecycle_fixture):
+        parser.error("--native-guest-runtime-fixture requires --prepared-guest-actor and --native-guest-lifecycle-fixture")
     if args.prepared_guest_game_context and not args.prepared_guest_actor:
         parser.error("--prepared-guest-game-context requires --prepared-guest-actor and a full matched local rebuild")
     if subprocess.check_output(["git","-C",str(ENGINE),"rev-parse","HEAD"],text=True).strip() != PIN:
@@ -111,6 +116,9 @@ def main():
         guest_task_files=prepared_guest_tasks.manager_edits(ENGINE,talk_files)
         if set(guest_task_files)!=set(task_files):raise SystemExit("Unexpected prepared native task role source overlap")
         talk_files.update(guest_task_files)
+        guest_hud_files=prepared_guest_hud.header_edits(ENGINE,talk_files)
+        if set(guest_hud_files).intersection(talk_files)!={ENGINE/"src/xrGame/HUDManager.h"}:raise SystemExit("Unexpected prepared native HUD source overlap")
+        talk_files.update(guest_hud_files)
     coop_files=menu_edits(ENGINE)
     static_surface.other_guards(ENGINE,marker_files,coop_files)
     coop_files.update(packed_guid_edits(ENGINE))
@@ -142,7 +150,9 @@ def main():
         if data.count(old)!=1: raise SystemExit("Unexpected Level.cpp context")
         data=data.replace(old,new,1)
     data=level_guard(data)
-    if args.prepared_guest_game_context: data=prepared_guest_tasks.level(data)
+    if args.prepared_guest_game_context:
+        data=prepared_guest_tasks.level(data)
+        data=prepared_guest_hud.level(data)
     net=network.read_bytes()
     nn=b"\r\n" if b"\r\n" in net else b"\n"
     old=b"void CLevel::net_Stop()"+nn+b"{"
@@ -225,6 +235,11 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
         for file,updated in lifecycle_files.items():
             if file in checkpoint_files:checkpoint_files[file]=updated
             else:marker_files[file]=updated
+    if args.native_guest_runtime_fixture:
+        runtime_files=guest_runtime.edits(ENGINE,{**checkpoint_files,**marker_files,level:data,network:net})
+        for file,updated in runtime_files.items():
+            if file in checkpoint_files:checkpoint_files[file]=updated
+            else:marker_files[file]=updated
     hd=hud.read_bytes()
     nh=b"\r\n" if b"\r\n" in hd else b"\n"
     header=b'#include "HUDManager.h"'
@@ -235,6 +250,7 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
     reticle=b"    m_pHUDTarget->Render();"
     if hd.count(reticle)!=1: raise SystemExit("Unexpected journal HUD render context")
     hd=hd.replace(reticle,reticle+nh+b"    oxrmp::runtime::draw_journal(m_pHUDTarget->GetHUDCrosshair().OXRMP_PanelShader());",1)
+    if args.prepared_guest_game_context: hd=prepared_guest_hud.source(hd)
     cm=cmake.read_bytes()
     append=b"""
 # OXRMP experimental integration (local overlay)
@@ -254,12 +270,16 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
         append=append.replace(b'add_subdirectory("${OXRMP_ROOT}"',b'set(OXRMP_PREPARED_GUEST_PHYSICS ON)\ntarget_compile_definitions(xrGame PRIVATE OXRMP_PREPARED_GUEST_PHYSICS=1)\nadd_subdirectory("${OXRMP_ROOT}"',1)
     if args.native_guest_lifecycle_fixture:
         append+=b"target_compile_definitions(xrGame PRIVATE OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE=1)\ntarget_compile_definitions(oxrmp_net PRIVATE OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE=1)\n"
+    if args.native_guest_runtime_fixture:
+        append+=b"target_compile_definitions(xrGame PRIVATE OXRMP_NATIVE_GUEST_RUNTIME_FIXTURE=1)\n"
     # xrGame is at engines/openxray16/src/xrGame; four parents reach project root.
     if not (ROOT/"third_party/enet/CMakeLists.txt").exists(): raise SystemExit("Initialize ENet first")
     required=('runtime_api.hpp','runtime_impl.hpp','oxrmp_native_bridge.hpp','bridge.hpp','visual_proxy.hpp','actor_spatial.hpp','native_query_body.hpp','world_binding.hpp','native_inventory.hpp','campaign_native.hpp','campaign_capture.hpp','campaign_view.hpp','player_collision.hpp','collision_math.hpp','held_visual.hpp','held_attachment.hpp','held_asset.hpp','dialogue_native.inc','dialogue_runtime.hpp','dialogue_transport.hpp','dialogue_transport.inc','dialogue_hud.hpp','dialogue_view.hpp')
     required+=('prepared_guest_actor.hpp','prepared_guest_actor.inc','prepared_guest_binding.hpp','native_guest_lifecycle.hpp','prepared_guest_game_seed.hpp','prepared_guest_game_context.hpp','prepared_guest_game_context.inc','prepared_guest_physics.inc')
+    required+=('native_guest_host_owner.hpp','native_guest_host_runtime.hpp')
+    required+=('prepared_guest_game_binding.hpp','prepared_guest_game_owner.inc')
     required+=('native_guest_runtime_bridge.hpp','native_guest_transport_gate.hpp','native_guest_seed_gate.hpp')
-    required+=('prepared_guest_task_role.hpp','prepared_guest_task_role.inc')
+    required+=('prepared_guest_task_role.hpp','prepared_guest_task_role.inc','prepared_guest_hud_policy.hpp')
     required+=('static_surface_ticket.hpp','static_surface_entry.hpp','static_surface_native.inc','static_surface_layout.hpp','spectator_renderer.hpp','static_surface_mode.hpp','observer_view_input.hpp','observer_action_panel.hpp','observer_action_display.hpp')
     required+=('pending_observer_npc.hpp','pending_observer_reach.hpp','pending_observer_quest_api.hpp','pending_observer_quest_gate.hpp','pending_observer_quest_native.inc','pending_inventory_actions.hpp','pending_inventory_activation.hpp','pending_inventory_hooks.hpp','pending_inventory_native.inc','pending_inventory_startup.hpp','personal_checkpoint_native.hpp')
     required+=('host_identity.hpp','host_field.hpp','remote_gaze.hpp','loadout_projection.hpp','gadget_visual.hpp')

@@ -31,7 +31,7 @@ int run(){
     g_pGamePersistent=&persistent;pSettings=&settings;
     CallOfPripyatMode=true;
     CHECK(!g_pGameLevel&&!g_actor&&!g_ai_space);
-    const ClockSample clock{63499708800000ULL,63499709123456ULL,63499709567890ULL,10.0f,9.5f,1,-1,91725};
+    const ClockSample clock{63499708800000ULL,63499709123456ULL,63499709567890ULL,10.0f,9.5f,91725,-1,1,1,3,false};
     const Seed seed{17,0x60000001u,clock};
     const Seed other{18,0x60000002u,clock};
     {

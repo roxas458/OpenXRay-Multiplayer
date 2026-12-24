@@ -13,5 +13,19 @@ inline bool native_actor_requested()noexcept{
     return false;
 #endif
 }
+inline bool native_game_requested()noexcept{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    return native_actor_requested()&&option("OXRMP_LOCAL_PREPARED_GAME");
+#else
+    return false;
+#endif
+}
+inline bool native_physics_requested()noexcept{
+#if defined(OXRMP_PREPARED_GUEST_PHYSICS)
+    return native_game_requested()&&option("OXRMP_LOCAL_PREPARED_PHYSICS");
+#else
+    return false;
+#endif
+}
 inline bool spectator_requested()noexcept{return control_requested()||option("OXRMP_LOCAL_SPECTATOR");}
 }

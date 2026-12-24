@@ -7,13 +7,17 @@ using namespace oxrmp::guest_game;
 int main(){
     // Calendar-scale milliseconds, not just daytime. Sample has the host's
     // actual campaign phase/start/round and snapshot clock; no local extrapolation.
-    const ClockSample clock{63499708800000ULL,63499709123456ULL,63499709567890ULL,10.0f,9.5f,1,-1,91725};
+    const ClockSample clock{63499708800000ULL,63499709123456ULL,63499709567890ULL,10.0f,9.5f,91725,-1,1,1,3,false};
     const Seed seed{17,0x60000001u,clock};
     CHECK(valid(seed));
     auto bad=seed;bad.actor=UINT16_MAX;CHECK(!valid(bad));
     bad=seed;bad.client=0;CHECK(!valid(bad));
     bad=seed;bad.clock.phase=0;CHECK(!valid(bad));
     bad=seed;bad.clock.phase=2;CHECK(!valid(bad));
+    bad=seed;bad.clock.round=0;CHECK(!valid(bad));
+    bad=seed;bad.clock.game_type=2;CHECK(!valid(bad));
+    bad=seed;bad.clock.difficulty=4;CHECK(!valid(bad));
+    bad=seed;bad.clock.phase_elapsed_ms=UINT32_MAX;CHECK(!valid(bad));
     bad=seed;bad.clock.campaign_start_ms=0;CHECK(!valid(bad));
     bad=seed;bad.clock.game_ms=bad.clock.campaign_start_ms-1;CHECK(!valid(bad));
     bad=seed;bad.clock.environment_ms=0;CHECK(!valid(bad));

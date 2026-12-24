@@ -38,6 +38,7 @@
 #include "stock_quest_native.inc"
 #include "resident_actor.hpp"
 #include "pending_resident_actor.hpp"
+#include "native_guest_host_runtime.hpp"
 #include "pending_inventory_native.inc"
 #include "pending_observer_quest_native.inc"
 namespace oxrmp::runtime {
@@ -63,6 +64,7 @@ void diagnostic(const char* line) {
     } catch(...) {}
 }
 void clear_components() {
+    native_guest_host_runtime::close();
     resident::live().clear();
     resident::pending_residents().clear();native::publish_observer_scene({});
     ground_native::clear();
@@ -97,6 +99,7 @@ bool journal_hold(int key){const auto& h=journal_runtime::state().swallowed;retu
 bool journal_release(int key){auto& h=journal_runtime::state().swallowed;if(key<0||std::size_t(key)>=h.size()||!h[key])return false;h[key]=false;return true;}
 void journal_blur(){journal_runtime::state().swallowed.fill(false);}
 void shutdown() noexcept {
+    native_guest_host_runtime::close();
     pending_inventory::native_shutdown();
     stock_quest::owner_frame=false;
     origin::invalidate();
@@ -112,10 +115,10 @@ void shutdown() noexcept {
     local_id=u16(-1); last_valid={}; last_frame_report={}; last_visual_error={}; frames=0;
 }
 void frame(CActor* actor,const char* level) {
-    if(!playtest_enabled()) return;
+    if(!playtest_enabled()){native_guest_host_runtime::close();return;}
     stock_quest::owner_frame=true;
     const auto now=FrameClock::now();
-    if(faulted) return;
+    if(faulted){native_guest_host_runtime::close();return;}
     if(!level || !*level) { shutdown(); return; }
     // Stock callbacks may have committed between owner frames. Invalidate the
     // publication witness BEFORE the transport poll, not its last HUD book.
@@ -131,6 +134,7 @@ void frame(CActor* actor,const char* level) {
             diagnostic("OXRMP: frame waiting for ready local actor");
             last_frame_report=now;
         }
+        native_guest_host_runtime::close();
         resident::live().clear();
         resident::pending_residents().clear();native::publish_observer_scene({});
         ground_native::suspend();
@@ -236,6 +240,7 @@ void frame(CActor* actor,const char* level) {
         environment_native::update();
         resident::live().update(actor,campaign_actions_blocked()&&!campaign_loot_passive_seal(),campaign_actions_blocked()||Device.Paused(),diagnostic);
         resident::pending_residents().update(actor,campaign_actions_blocked(),Device.Paused(),diagnostic);
+        native_guest_host_runtime::update();
         // The owner supplies actual applied, live native Body poses from this
         // exact engine frame, not input or a peer's predicted coordinates.
         // Match the companion model already chosen for native host display.

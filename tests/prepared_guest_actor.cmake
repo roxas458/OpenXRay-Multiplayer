@@ -26,7 +26,7 @@ if(OXRMP_TESTS AND OXRMP_ENET)
   # capability explicitly requested but no forged registry source.
   add_executable(oxrmp_prepared_guest_ticket_fixture tests/dropin_menu_local.cpp)
   target_include_directories(oxrmp_prepared_guest_ticket_fixture PRIVATE adapters/openxray16)
-  target_compile_definitions(oxrmp_prepared_guest_ticket_fixture PRIVATE OXRMP_PREPARED_GUEST_ACTOR=1)
+  target_compile_definitions(oxrmp_prepared_guest_ticket_fixture PRIVATE OXRMP_PREPARED_GUEST_ACTOR=1 OXRMP_PREPARED_GUEST_GAME_CONTEXT=1)
   target_link_libraries(oxrmp_prepared_guest_ticket_fixture PRIVATE oxrmp_net)
   add_test(NAME prepared_guest_exact_ticket_negative COMMAND oxrmp_prepared_guest_ticket_fixture)
   set_tests_properties(prepared_guest_exact_ticket_negative PROPERTIES TIMEOUT 25)
@@ -53,7 +53,7 @@ if(OXRMP_PREPARED_GUEST_ACTOR AND OXRMP_PREPARED_GUEST_GAME_CONTEXT AND TARGET x
 endif()
 if(OXRMP_TESTS)
   add_executable(oxrmp_prepared_guest_game_seed tests/prepared_guest_game_seed.cpp)
-  target_include_directories(oxrmp_prepared_guest_game_seed PRIVATE adapters/openxray16)
+  target_include_directories(oxrmp_prepared_guest_game_seed PRIVATE adapters/openxray16 core/include)
   add_test(NAME prepared_guest_game_seed COMMAND oxrmp_prepared_guest_game_seed)
 endif()
 
@@ -69,7 +69,7 @@ if(OXRMP_PREPARED_GUEST_ACTOR AND OXRMP_PREPARED_GUEST_GAME_CONTEXT AND TARGET x
 endif()
 if(OXRMP_TESTS)
   add_executable(oxrmp_prepared_guest_task_role tests/prepared_guest_task_role.cpp)
-  target_include_directories(oxrmp_prepared_guest_task_role PRIVATE adapters/openxray16)
+  target_include_directories(oxrmp_prepared_guest_task_role PRIVATE adapters/openxray16 core/include)
   target_compile_features(oxrmp_prepared_guest_task_role PRIVATE cxx_std_17)
   target_link_libraries(oxrmp_prepared_guest_task_role PRIVATE Threads::Threads)
   add_test(NAME prepared_guest_task_role COMMAND oxrmp_prepared_guest_task_role)
@@ -89,4 +89,27 @@ if(OXRMP_PREPARED_GUEST_ACTOR AND OXRMP_PREPARED_GUEST_GAME_CONTEXT AND OXRMP_PR
   target_link_libraries(oxrmp_native_prepared_guest_physics PRIVATE xrGame oxrmp_core "$<TARGET_PROPERTY:xrGame,LINK_LIBRARIES>")
   add_custom_target(oxrmp_check_prepared_guest_physics COMMAND $<TARGET_FILE:oxrmp_native_prepared_guest_physics>
     DEPENDS oxrmp_native_prepared_guest_physics VERBATIM)
+endif()
+
+if(OXRMP_TESTS)
+  add_executable(oxrmp_prepared_guest_game_binding tests/prepared_guest_game_binding.cpp)
+  target_include_directories(oxrmp_prepared_guest_game_binding PRIVATE adapters/openxray16 core/include)
+  add_test(NAME prepared_guest_game_binding COMMAND oxrmp_prepared_guest_game_binding)
+endif()
+
+if(OXRMP_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND Python3_Interpreter_FOUND)
+  add_test(NAME prepared_guest_game_owner_order COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/prepared_guest_game_owner.py")
+endif()
+
+# Optional Prepared guest HUD policy only, never installs game UI.
+if(OXRMP_TESTS)
+  add_executable(oxrmp_prepared_guest_hud_policy tests/prepared_guest_hud_policy.cpp)
+  target_include_directories(oxrmp_prepared_guest_hud_policy PRIVATE adapters/openxray16)
+  target_compile_features(oxrmp_prepared_guest_hud_policy PRIVATE cxx_std_17)
+  add_test(NAME prepared_guest_hud_policy COMMAND oxrmp_prepared_guest_hud_policy)
+endif()
+if(OXRMP_TESTS AND Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16/src/xrGame/HUDManager.cpp")
+  add_test(NAME prepared_guest_hud_overlay_source
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_prepared_guest_hud_overlay.py"
+      --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16" --mode pinned)
 endif()

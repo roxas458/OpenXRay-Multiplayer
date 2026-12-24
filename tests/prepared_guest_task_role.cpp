@@ -7,7 +7,7 @@ namespace gt=guest_task;
 using Scope=gt::detail::Scope;
 #define CHECK(x) do{if(!(x)){std::cerr<<"prepared task role "<<__LINE__<<": " #x "\n";return 1;}}while(false)
 int main(){
-    const guest_game::ClockSample clock{63499708800000ULL,63499709123456ULL,63499709567890ULL,10.f,12.f,1,0,821};
+    const guest_game::ClockSample clock{63499708800000ULL,63499709123456ULL,63499709567890ULL,10.f,12.f,821,-1,1,1,3,false};
     const guest_game::Seed guest{17,800,clock};CHECK(guest_game::valid(guest));
     CHECK(Scope::consume()==gt::Decision::stock);
     {

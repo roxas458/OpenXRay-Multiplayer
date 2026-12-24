@@ -41,6 +41,7 @@ public:
     std::optional<Observation> observe()const noexcept;
     bool matches(const Seed&)const noexcept;
     std::optional<lifetime::Mark> witness(const Seed&)const noexcept;
+    void invalidate()const noexcept{retire();}
     void clear()noexcept;
 };
 }

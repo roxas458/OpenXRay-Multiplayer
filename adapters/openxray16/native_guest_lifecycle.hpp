@@ -188,6 +188,11 @@ public:
             for(const auto& r:rows_)if(r&&r->ticket.id_==id&&r->ticket.entity_==entity)return true;
         }catch(...){return true;}return false; // uncertain fixture state cannot be exported
     }
+    bool has_staged_clients(const void* server)const noexcept{
+        try{std::lock_guard<std::mutex> lock(mutex_);if(!scope_||scope_->server!=server)return false;
+            for(const auto& c:candidates_)if(c)return true;
+        }catch(...){return true;}return false;
+    }
     bool staged_client(const void* server,const void* client)const noexcept{
         try{
             std::lock_guard<std::mutex> lock(mutex_);
@@ -209,10 +214,12 @@ inline bool engine_before(Target target,Boundary event)noexcept{return fixture_e
 inline bool engine_exclude_connect(const void* server,std::uint16_t id,const void* entity)noexcept{
     return fixture_engine_gate().exclude_connect(server,id,entity);
 }
+inline bool engine_has_staged_clients(const void* server)noexcept{return fixture_engine_gate().has_staged_clients(server);}
 inline bool engine_staged_client(const void* server,const void* client)noexcept{return fixture_engine_gate().staged_client(server,client);}
 #else
 inline bool engine_before(Target,Boundary)noexcept{return true;}
 inline bool engine_exclude_connect(const void*,std::uint16_t,const void*)noexcept{return false;}
+inline bool engine_has_staged_clients(const void*)noexcept{return false;}
 inline bool engine_staged_client(const void*,const void*)noexcept{return false;}
 #endif
 inline void engine_require(Target target,Boundary event)noexcept{if(!engine_before(target,event))std::abort();}

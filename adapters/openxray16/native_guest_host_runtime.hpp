@@ -1,0 +1,185 @@
+#pragma once
+#if defined(OXRMP_NATIVE_GUEST_RUNTIME_FIXTURE)
+#if !defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+#error "Native host owner requires the matched stock lifecycle fixture"
+#endif
+#include "native_guest_host_owner.hpp"
+#include "native_guest_runtime_bridge.hpp"
+#include "native_guest_registry.hpp"
+#include "native_guest_game_host.hpp"
+#include "pending_resident_actor.hpp"
+#include "game_type.h"
+#include "xrNetServer/NET_Shared.h"
+#include <array>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+
+namespace oxrmp::native_guest_host_runtime {
+// Explicitly local preparation only. One direct-single stock server/owner,
+// no new stock client connection, CActor, ALife registration, scene spawn,
+// gameplay Ready, stock packet ingress or render takeover. This is a matched
+// full-engine *development fixture*, not shipped in the ordinary overlay.
+class Runtime final {
+    using Borrow=native::PreparedTransportBorrow;
+    using Lease=observer_control::Lease;
+    using Nomination=native_guest_seed::Nomination;
+    using Registry=native_guest::Registry;
+    native_guest_host_owner::Slot<Registry,Borrow> owner_;
+    native_guest_host_owner::Freshness fresh_;
+    observer_control::Scope scope_{};
+    const IClient* host_{};
+    std::array<std::optional<Lease>,bootstrap::max_guests> attempted_{};
+    struct Anchor {xrServer* server{};CSE_ALifeCreatureActor* story{};xrClientData* host{};};
+    static bool enabled()noexcept {
+        const auto* a=std::getenv("OXRMP_HOST_NATIVE_GUEST_PREPARATION_FIXTURE");
+        const auto* b=std::getenv("OXRMP_HOST_NATIVE_GUEST_RUNTIME_FIXTURE");
+        return a&&b&&std::strcmp(a,"1")==0&&std::strcmp(b,"1")==0;
+    }
+    // Resolve live engine references, then compare with the stored opaque
+    // addresses. Never dereference a cached raw native pointer after teardown.
+    static std::optional<Anchor> anchor(const observer_control::Scope& scope,const IClient* expected,bool alive){
+        if(!scope.active()||!g_pGameLevel||&Level()!=scope.scene||!Level().Server||Level().Server!=scope.server||
+           !g_ai_space||!g_ai_space->get_alife()||!g_ai_space->get_alife()->initialized())return {};
+        auto& sim=g_ai_space->alife();auto* server=Level().Server;auto* story=sim.graph().actor();auto* local=server->GetServerClient();
+        if(!story||story!=scope.story||!local||(expected&&local!=expected)||!local->flags.bLocal||!local->flags.bConnected||
+           !story->owner||story->owner!=local||story->owner->owner!=story||
+           !story->m_bALifeControl||!story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||!story->can_save()||
+           story->ID!=0||server->ID_to_entity(story->ID)!=story||server->ID_to_client(local->ID)!=local||
+           sim.objects().object(story->ID,true)!=story||!story->s_name.c_str()||std::strcmp(story->s_name.c_str(),"actor"))return {};
+        if(alive&&(!enabled()||GEnv.isDedicatedServer||!g_pGamePersistent||!psNET_direct_connect||!OnServer()||!Level().bReady||!Level().pLevel||
+           !Level().IsServer()||!IsGameTypeSingle()||!native::is_host()||!native::shared_campaign()||
+           !g_actor||g_actor->getDestroy()||!g_actor->getReady()||!g_actor->g_Alive()||!story->g_Alive()||
+           Level().CurrentControlEntity()!=g_actor||Level().Objects.net_Find(story->ID)!=g_actor||story->ID!=g_actor->ID()))return {};
+        if(alive){
+            auto* game=dynamic_cast<game_sv_Single*>(server->GetGameState());
+            auto* local_game=dynamic_cast<game_cl_Single*>(Level().game);
+            const auto count=server->GetClientsCount();
+            if(!game||!local_game||!game->custom_sls_default()||&game->alife()!=&sim||
+               game->Type()!=eGameIDSingle||local_game->Type()!=eGameIDSingle||
+               count<1||count>2||(count==2&&!native_guest_lifecycle::engine_has_staged_clients(server)))return {};
+        }
+        return Anchor{server,story,story->owner};
+    }
+    bool attempted(const Lease& lease){
+        for(auto& row:attempted_){if(row&&!row->alive())row.reset();if(row&&row->same_lifetime(lease))return true;}
+        return false;
+    }
+    bool acquire_once(const Lease& lease){
+        std::optional<Lease>* slot=nullptr;
+        for(auto& row:attempted_){if(row&&!row->alive())row.reset();
+            if(row&&row->same_lifetime(lease))return false;
+            if(!row&&!slot)slot=&row;}
+        if(!slot)return false;
+        slot->emplace(lease);return true;
+    }
+    std::optional<Nomination> nomination(const Lease& lease)const{
+        const auto sample=resident::pending_residents().prepared_seed(lease);
+        if(!sample||!scope_.same(sample->scope)||!anchor(scope_,host_,true))return {};
+        return sample;
+    }
+    bool exact_live()const{
+        const auto* b=owner_.borrow();
+        if(!b||!anchor(scope_,host_,true))return false;
+        const auto live=resident::pending_residents().current_lease(b->lease.offer().token);
+        if(!live||!live->same_lifetime(b->lease)||!resident::pending_residents().walk_position(b->lease))return false;
+        const auto paired=native::current_prepared_guest_transport(b->ticket,owner_.mark(),b->lease);
+        return paired&&observer_action::same(*paired,b->member);
+    }
+    bool current()const{const auto* b=owner_.borrow();return b&&nomination(b->lease)&&exact_live();}
+    static std::uint64_t now_ms()noexcept{
+        return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+    }
+    bool excluded(u16 id,const CSE_Abstract* entity)const{
+        const auto a=anchor(scope_,host_,false);
+        if(!a||!entity||entity==static_cast<CSE_Abstract*>(a->story)||id==u16(-1)||id==a->story->ID)return false;
+        const auto* found=a->server->ID_to_entity(id);
+        // Actual native ALife/Level absence, both pre-map and post-map.
+        return (!found||found==entity)&&!g_ai_space->alife().objects().object(id,true)&&!Level().Objects.net_Find(id);
+    }
+    bool close_impl()noexcept{
+        try{
+            if(!owner_.owner_thread())return false;
+            const bool intact=!owner_.needs_anchor()||bool(anchor(scope_,host_,false));
+            if(!owner_.close(intact,[](const Borrow& b,const lifetime::Mark& mark){
+                return native::release_prepared_guest_transport(b.ticket,mark);
+            }))return false;
+            scope_={};host_=nullptr;fresh_.clear();return true;
+        }catch(...){return false;}
+    }
+    static bool before_reset(void* p,const void* endpoint,std::uint64_t epoch){
+        auto& self=*static_cast<Runtime*>(p);
+        const auto* b=self.owner_.borrow();
+        if(!b||b->endpoint!=endpoint||b->epoch!=epoch)return false;
+        return self.close_impl();
+    }
+    bool drive(){
+        auto* registry=owner_.registry();
+        const auto* b=owner_.borrow();
+        if(!b||!registry||!registry->lifecycle_accepting()||!exact_live())return false;
+        const auto sample=nomination(b->lease);
+        // No descriptor/native refresh on a transient unreported Body step.
+        // Delay only while the previous actual sample is <150ms old, exact
+        // live native Body/offer/binding still resolve, and no stock boundary.
+        if(!sample||fresh_.same_sample(sample->sampled_ms))return registry->has_prepared_native_state()&&fresh_.defer(now_ms());
+        if(!fresh_.remember(sample->sampled_ms,now_ms()))return false;
+        return owner_.frame([](Registry& r,const Borrow& current){return r.frame(current.lease);});
+    }
+    void start(){
+        if(!enabled()||!psNET_direct_connect||!native::is_host()||!native::shared_campaign())return;
+        const auto candidates=resident::pending_residents().preparation_candidates();
+        std::vector<Lease> leases;for(const auto& n:candidates)if(!attempted(n.lease)&&anchor(n.scope,nullptr,true))leases.push_back(n.lease);
+        if(leases.empty())return;
+        const auto mark=owner_.begin();if(!mark.alive())return;
+        auto b=native::acquire_prepared_guest_transport(leases,mark,this,before_reset);
+        if(!b){close();return;}
+        if(!owner_.adopt(std::move(*b)))std::abort(); // live borrow must have an owner until explicit release
+        const auto* borrowed=owner_.borrow();
+        if(!borrowed||!borrowed->endpoint||!acquire_once(borrowed->lease)){close();return;}
+        const auto sample=resident::pending_residents().prepared_seed(borrowed->lease);
+        if(!sample){close();return;}
+        scope_=sample->scope;const auto a=anchor(scope_,nullptr,true);
+        if(!a||a->server->GetClientsCount()!=1){close();return;}
+        host_=static_cast<IClient*>(a->host);
+        if(!current()){close();return;}
+        auto registry=std::make_unique<Registry>(*borrowed->endpoint,*a->server,*a->story,*a->host,scope_,
+            [this]{return current();},
+            [this](u16 id,const CSE_Abstract* entity){return excluded(id,entity);},
+            [this](const Lease& lease)->std::optional<Registry::Seed>{
+                const auto n=nomination(lease);return n?std::optional<Registry::Seed>{{n->seed.body,n->seed.pitch}}:std::nullopt;
+            },
+            [this](const Lease& lease)->std::optional<native_guest_actor::GameClock>{
+                const auto n=nomination(lease);return n?native_guest_game_host::capture(*n):std::nullopt;
+            });
+        const native_guest_lifecycle::Scope gate_scope{a->server,static_cast<IPureServer*>(a->server),
+            &Level(),static_cast<IClient*>(a->host),static_cast<CSE_Abstract*>(a->story),a->story->ID};
+        if(!registry->attach_lifecycle(native_guest_lifecycle::fixture_engine_gate(),gate_scope)){
+            registry.reset();close();return;
+        }
+        // Native gate is active, but no candidate or native row yet. Transfer
+        // the Registry before entering any callbacks that may stage/unwind.
+        if(!owner_.install(registry))std::abort();
+        if(!drive()){close();return;}
+        Msg("OXRMP fixture: matched direct-single native guest owner prepared (not gameplay admission)");
+    }
+public:
+    bool idle()const noexcept{return owner_.idle();}
+    void close()noexcept{if(!close_impl())std::abort();} // fixture only, cannot continue behind an unretired native borrow
+    void update()noexcept{
+        try{
+            if(!owner_.idle()){if(!drive())close();return;}
+            start();
+        }catch(...){close();}
+    }
+};
+inline Runtime& runtime(){static Runtime slot;return slot;}
+inline void close()noexcept{runtime().close();}
+inline void update()noexcept{runtime().update();}
+}
+#else
+namespace oxrmp::native_guest_host_runtime {
+inline void close()noexcept{}
+inline void update()noexcept{}
+}
+#endif

@@ -12,6 +12,10 @@
 #if defined(OXRMP_PREPARED_GUEST_ACTOR)
 #include "prepared_guest_actor.hpp"
 #include "prepared_guest_binding.hpp"
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+#include "prepared_guest_game_context.hpp"
+#include "prepared_guest_game_binding.hpp"
+#endif
 #endif
 #include "xrEngine/Environment.h"
 #include "xrEngine/IInputReceiver.h"
@@ -73,6 +77,9 @@ void request_disconnect(bool same_event_batch=false) {
         Engine.Event.Defer("KERNEL:console",u64(xr_strdup("main_menu on")));
 }
 #if defined(OXRMP_PREPARED_GUEST_ACTOR)
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+#include "prepared_guest_game_owner.inc"
+#endif
 // This owner belongs to ONE actual static-surface Viewer, not a local
 // CObjectList or gameplay controller. Its resource remains invalid-ID and
 // unregistered even after the host's distinct native actor receipt arrives.
@@ -80,6 +87,10 @@ class PreparedGuestBinding final {
     using Scope=guest_actor::binding::Scope;
     lifetime::Owner scene_;
     guest_actor::binding::Fence fence_;
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    const bool game_requested_=native_game_requested();
+    PreparedGameBinding game_;
+#endif
     std::unique_ptr<guest_actor::Prepared> resource_;
     Clock::time_point wait_{};
     std::uint32_t last_sequence_{};
@@ -126,10 +137,16 @@ public:
                 if(!birth||!fence_.refresh(*checked,*birth))return reject();
                 last_sequence_=checked->host.sequence;
             }
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+            if(game_requested_!=native_game_requested()||(game_requested_&&!game_.frame(level,p,*checked,*resource_,now)))return reject();
+#endif
             return true;
         }catch(...){return reject();}
     }
     const char* text()const noexcept{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+        if(game_requested_&&resource_&&!fence_.retired())return game_.text();
+#endif
         return resource_&&!fence_.retired()?"OXRMP: NATIVE RESOURCE PREPARED (NOT PLAYER)":
             "OXRMP: WAITING FOR PAIRED NATIVE OWNER (TEST)";
     }
@@ -139,8 +156,15 @@ public:
     void retire()noexcept{
         fence_.retire();scene_.retire();
         if(resource_)resource_->invalidate();
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+        game_.retire();
+#endif
     }
-    void clear()noexcept{retire();resource_.reset();}
+    void clear()noexcept{retire();resource_.reset();
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+        game_.clear(); // actor resources before their Game owner
+#endif
+    }
 };
 #endif
 class Viewer final:public pureFrame,public pureRender,public IInputReceiver {

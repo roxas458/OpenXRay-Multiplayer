@@ -19,13 +19,14 @@ int main(){
     CHECK(!samples.current(scope,*lease,100)); // no host collision/feedback sample yet
     CHECK(samples.record(scope,*lease,at,100));
     auto fresh=samples.current(scope,*lease,249);CHECK(fresh&&fresh->body.position==at.body.position&&fresh->pitch==-500);
-    CHECK(!samples.current(scope,*lease,250)&&!samples.current(scope,*lease,99));
+    const auto sampled=samples.current_sample(scope,*lease,249);CHECK(sampled&&sampled->sampled_ms==100&&sampled->seed.body==at.body);
+    CHECK(!samples.current_sample(scope,*lease,250)&&!samples.current(scope,*lease,250)&&!samples.current(scope,*lease,99));
     CHECK(!samples.current(scope,*wrong,101)&&!samples.record(scope,*wrong,at,101)); // exact private Body lease, not equal token
     auto bad=at;bad.pitch=9000;CHECK(!samples.record(scope,*lease,bad,102));
     CHECK(!samples.current(scope,*lease,102)); // refused/invalid native feedback retires old sample
     CHECK(samples.record(scope,*lease,at,103));
     CHECK(!samples.record(scope,*lease,at,102)&&!samples.current(scope,*lease,103)); // monotonic owner clock only
-    CHECK(samples.record(scope,*lease,at,104));samples.forget(*lease);CHECK(!samples.current(scope,*lease,104));
+    CHECK(samples.record(scope,*lease,at,104));samples.forget(*lease);CHECK(!samples.current(scope,*lease,104)&&!samples.current_sample(scope,*lease,104));
     CHECK(samples.record(scope,*lease,at,105));
     auto changed=scope;changed.story=&foreign;CHECK(!samples.current(changed,*lease,105));
     bool threaded=true;std::thread t([&]{threaded=samples.current(scope,*lease,105).has_value()||samples.record(scope,*lease,at,106);});t.join();

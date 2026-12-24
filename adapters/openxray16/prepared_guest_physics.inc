@@ -18,7 +18,7 @@ bool Prepared::physics_intact()const noexcept {
 bool Prepared::prepare_physics(const guest_game::Prepared& game,const guest_game::Seed& seed){
     if(thread_!=std::this_thread::get_id()||!unregistered())return false;
     const auto witness=game.witness(seed);
-    if(!witness){invalidate();return false;}
+    if(!witness||seed.clock.paused){invalidate();return false;}
     if(physics_){
         if(!game_.same(*witness))invalidate();
         return false; // No duplicate ctor; a different Game may not relabel this actor.

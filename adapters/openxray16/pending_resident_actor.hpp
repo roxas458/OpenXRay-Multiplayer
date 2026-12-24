@@ -160,8 +160,8 @@ public:
     // nominate exactly one mutually paired NPSB lease from these fresh rows.
     std::optional<native_guest_seed::Nomination> prepared_seed(const observer_control::Lease& lease)const{
         if(!current(lease))return {};
-        const auto seed=preparation_.current(active_scope_,lease,preparation_time(Clock::now()));
-        return seed?std::optional<native_guest_seed::Nomination>{{lease,active_scope_,*seed}}:std::nullopt;
+        const auto seed=preparation_.current_sample(active_scope_,lease,preparation_time(Clock::now()));
+        return seed?std::optional<native_guest_seed::Nomination>{{lease,active_scope_,seed->seed,seed->sampled_ms}}:std::nullopt;
     }
     std::vector<native_guest_seed::Nomination> preparation_candidates()const{
         std::vector<native_guest_seed::Nomination> out;if(!current_frame())return out;

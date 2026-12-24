@@ -24,7 +24,7 @@ class Ticket final {
     bool control_capability_=false, control_sent_=false, action_capability_=false,native_actor_capability_=false;
     std::optional<personal::Binding> action_binding_;
     std::uint64_t action_grant_{};
-    bool actions_revoked_=false,paired_once_=false;
+    bool actions_revoked_=false,paired_once_=false,game_sent_=false;
     std::chrono::steady_clock::time_point next_binding_check_{},pairing_deadline_{};
     bool grant_current(std::uint64_t expected)const{
         if(!control_sent_||!control_requested()||!expected||!socket_||!link_.alive()||
@@ -76,6 +76,30 @@ public:
             static_cast<const std::string&>(level_),static_cast<const personal::Binding&>(*action_binding_),
             static_cast<const lifetime::Mark&>(link_),*row);
         return true;
+    }
+    // OV2 is a separate exact own-row subscription, never admission/Ready.
+    // It uses the same verified file/marker/pairing/grant/OV1 checks above.
+    bool request_native_game(std::uint64_t grant){
+        if(!native_game_requested())return false;
+        bool sent=false;
+        if(!visit_native_actor(grant,[&](const auto&,const auto&,const auto&,const personal::Binding& local,const auto&,const auto&){
+            // Retry only before the Endpoint accepted the local subscription;
+            // never enqueue a second request or reuse another grant.
+            if(!game_sent_)game_sent_=socket_->request_native_guest_game(offer_,local,grant);
+            sent=game_sent_;
+        }))return false;
+        return sent;
+    }
+    template<class Visitor>bool visit_native_game(std::uint64_t grant,Visitor&& inspect){
+        if(!native_game_requested()||!game_sent_)return false;
+        bool seen=false;
+        if(!visit_native_actor(grant,[&](const bootstrap::Offer& offer,const party_profile::World& world,const std::string& level,
+            const personal::Binding& local,const lifetime::Mark& link,const native_guest_actor::View& actor){
+            const auto view=socket_->native_guest_game_view(offer,local,grant);
+            if(!view||!link.same(socket_->dropin_link_lifetime()))return;
+            inspect(offer,world,level,local,link,actor,*view);seen=true;
+        }))return false;
+        return seen;
     }
     // Called only by the locally verified map owner AFTER installing geometry.
     bool request_observer_control(){

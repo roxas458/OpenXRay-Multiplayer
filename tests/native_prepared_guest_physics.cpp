@@ -16,7 +16,7 @@ int run(){
     using ActorResource=oxrmp::guest_actor::Prepared;
     using GameResource=oxrmp::guest_game::Prepared;
     using oxrmp::guest_game::Seed;
-    const Seed seed{17,0x60000001u,{63499708800000ULL,63499709123456ULL,63499709567890ULL,10.0f,9.5f,1,-1,91725}};
+    const Seed seed{17,0x60000001u,{63499708800000ULL,63499709123456ULL,63499709567890ULL,10.0f,9.5f,91725,-1,1,1,3,false}};
     static char config[]=
         "[inventory]\nmax_weight=50\nslots_count=1\nslot_persistent_1=true\n"
         "[deathmatch_team0]\npistols=fixture\nshotgun=fixture\nassault=fixture\nsniper_rifles=fixture\nheavy_weapons=fixture\n"

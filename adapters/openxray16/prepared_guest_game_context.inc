@@ -23,6 +23,10 @@ class Prepared::Dormant final:public game_cl_Single {
     const ClockSample clock_;
 public:
     explicit Dormant(const Seed& s):game_cl_Single(s),clock_(s.clock){}
+    // A real local phase-start tick must be projected only during actual
+    // admission. Do not copy host boot time or return elapsed as StartTime.
+    u32 StartTime()const override{forbidden();}
+    const ClockSample& captured_clock()const noexcept{return clock_;}
     ALife::_TIME_ID GetStartGameTime()override{return clock_.campaign_start_ms;}
     ALife::_TIME_ID GetGameTime()override{return clock_.game_ms;}
     float GetGameTimeFactor()override{return clock_.game_factor;}
@@ -78,7 +82,8 @@ std::optional<Prepared::Observation> Prepared::observe()const noexcept{
     IGameState& game=native;
     Observation result{native.local_player->GameID,native.local_svdpnid.value(),
         {game.GetStartGameTime(),game.GetGameTime(),game.GetEnvironmentGameTime(),game.GetGameTimeFactor(),game.GetEnvironmentGameTimeFactor(),
-            game.Phase(),game.Round(),game.StartTime()}};
+            native.captured_clock().phase_elapsed_ms,game.Round(),game.Phase(),static_cast<std::uint8_t>(game.Type()),
+            native.captured_clock().difficulty,native.captured_clock().paused}};
     if(result.local_actor!=UINT16_MAX||result.local_client||!(result.clock==seed_.clock)){retire();return {};}
     return result;
 }

@@ -7,8 +7,8 @@ namespace oxrmp::native {
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
 // Only the explicitly built full-engine fixture can borrow the bridge's live
 // Endpoint for a locally owned native preparation Registry. No shipping game,
-// menu, launcher or packet creates that Registry or calls this API. A future
-// owner must attach the separate stock lifecycle Gate as well.
+// menu, launcher or packet creates that Registry or calls this API. The matched
+// direct-single runtime fixture attaches the separate stock lifecycle Gate.
 struct PreparedTransportBorrow {
     Endpoint* endpoint;std::uint64_t epoch;
     observer_control::Lease lease;personal::Binding member;

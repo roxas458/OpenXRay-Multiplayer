@@ -30,7 +30,7 @@ struct OwnerFixture {
             !self.gate.track_candidate(self.owner.mark(),&self.other,self.client_life.mark());
         if(self.row){
             self.order&=self.native_row&&self.native_client&&self.client_life.mark().alive()&&
-                self.gate.exclude_connect(&self.server,7,&self.entity)&&self.gate.staged_client(&self.server,&self.client);
+                self.gate.exclude_connect(&self.server,7,&self.entity)&&self.gate.staged_client(&self.server,&self.client)&&self.gate.has_staged_clients(&self.server)&&!self.gate.has_staged_clients(&self.other);
             self.row_life.retire(); // revoke exact body evidence first
             self.native_row=false; // actual registry unlink/free ID precedes untrack
             self.order&=self.gate.untrack_row(self.owner.mark(),*self.row);
@@ -61,7 +61,7 @@ int main(){
         ng::Boundary::id_reset,ng::Boundary::save,ng::Boundary::travel,ng::Boundary::native_load};
     ng::Gate inactive;int foreign{};
     for(auto event:events)CHECK(inactive.before(ng::Target::server(&foreign),event));
-    CHECK(!inactive.exclude_connect(&foreign,7,&foreign)&&!inactive.staged_client(&foreign,&foreign));
+    CHECK(!inactive.exclude_connect(&foreign,7,&foreign)&&!inactive.staged_client(&foreign,&foreign)&&!inactive.has_staged_clients(&foreign));
     for(auto event:events){
         OwnerFixture f;CHECK(f.install()&&f.stage());
         CHECK(f.gate.exclude_connect(&f.server,7,&f.entity)&&!f.gate.exclude_connect(&f.server,0,&f.story)&&
@@ -81,8 +81,8 @@ int main(){
     CHECK(empty_attached.gate.before(ng::Target::level(&empty_attached.level),ng::Boundary::save)&&empty_attached.calls==0);
     CHECK(!empty_attached.gate.attached(empty_attached.owner.mark())&&!empty_attached.gate.track_candidate(empty_attached.owner.mark(),&empty_attached.client,empty_attached.client_life.mark()));
     OwnerFixture candidate_only;CHECK(candidate_only.install()&&candidate_only.stage(false));
-    CHECK(candidate_only.gate.staged_client(&candidate_only.server,&candidate_only.client));
-    CHECK(candidate_only.gate.before(ng::Target::server(&candidate_only.server),ng::Boundary::server_clear)&&candidate_only.calls==1&&!candidate_only.native_client);
+    CHECK(candidate_only.gate.staged_client(&candidate_only.server,&candidate_only.client)&&candidate_only.gate.has_staged_clients(&candidate_only.server));
+    CHECK(candidate_only.gate.before(ng::Target::server(&candidate_only.server),ng::Boundary::server_clear)&&candidate_only.calls==1&&!candidate_only.native_client&&!candidate_only.gate.has_staged_clients(&candidate_only.server));
     OwnerFixture blocked;CHECK(blocked.install()&&blocked.stage());
     CHECK(!blocked.gate.install(blocked.scope(),blocked.owner.mark(),&blocked,&OwnerFixture::retire_all));
     CHECK(!blocked.gate.track_candidate(blocked.owner.mark(),&blocked.host,blocked.client_life.mark()));
@@ -118,10 +118,10 @@ int main(){
     CHECK(ng::engine_before(ng::Target::server(&foreign),ng::Boundary::server_clear)&&!ng::engine_exclude_connect(&foreign,7,&foreign));
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
     OwnerFixture actual(ng::fixture_engine_gate());CHECK(actual.install()&&actual.stage());
-    CHECK(ng::engine_exclude_connect(&actual.server,7,&actual.entity)&&ng::engine_staged_client(&actual.server,&actual.client));
+    CHECK(ng::engine_exclude_connect(&actual.server,7,&actual.entity)&&ng::engine_staged_client(&actual.server,&actual.client)&&ng::engine_has_staged_clients(&actual.server));
     ng::engine_require(ng::Target::level(&actual.level),ng::Boundary::level_remove);
     CHECK(!actual.native_row&&!actual.native_client&&actual.calls==1&&
-        !ng::engine_exclude_connect(&actual.server,7,&actual.entity)&&!ng::engine_staged_client(&actual.server,&actual.client));
+        !ng::engine_exclude_connect(&actual.server,7,&actual.entity)&&!ng::engine_staged_client(&actual.server,&actual.client)&&!ng::engine_has_staged_clients(&actual.server));
     ng::engine_require(ng::Target::server(&actual.server),ng::Boundary::server_clear);
     CHECK(actual.calls==1);
 #endif

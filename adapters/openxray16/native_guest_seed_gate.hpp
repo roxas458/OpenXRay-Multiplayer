@@ -8,7 +8,8 @@ namespace oxrmp::native_guest_seed {
 // feedback. No client pose, arbitrary ID, teleport or actor creation.
 struct Seed {companion_input::BodyPose body;std::int16_t pitch{};};
 inline bool valid(const Seed& s){return companion_input::valid(s.body)&&s.pitch>=-8900&&s.pitch<=8900;}
-struct Nomination {observer_control::Lease lease;observer_control::Scope scope;Seed seed;};
+struct Nomination {observer_control::Lease lease;observer_control::Scope scope;Seed seed;std::uint64_t sampled_ms{};};
+struct Sample {Seed seed;std::uint64_t sampled_ms{};};
 class Seeds final {
     struct Row {observer_control::Lease lease;Seed seed;std::uint64_t sampled;};
     observer_control::Scope scope_{};
@@ -49,12 +50,15 @@ public:
             available->emplace(Row{lease,seed,now});return true;
         }catch(...){return false;}
     }
-    std::optional<Seed> current(const observer_control::Scope& scope,const observer_control::Lease& lease,std::uint64_t now)const noexcept{
+    std::optional<Sample> current_sample(const observer_control::Scope& scope,const observer_control::Lease& lease,std::uint64_t now)const noexcept{
         try{
             if(!thread()||!scope_.same(scope)||!matches(scope,lease))return {};
             for(const auto& row:rows_)if(row&&row->lease.same_lifetime(lease)&&now>=row->sampled&&now-row->sampled<fresh_ms&&valid(row->seed))
-                return row->seed;
+                return Sample{row->seed,row->sampled};
         }catch(...){}return {};
+    }
+    std::optional<Seed> current(const observer_control::Scope& scope,const observer_control::Lease& lease,std::uint64_t now)const noexcept{
+        const auto sample=current_sample(scope,lease,now);return sample?std::optional<Seed>{sample->seed}:std::nullopt;
     }
 };
 }

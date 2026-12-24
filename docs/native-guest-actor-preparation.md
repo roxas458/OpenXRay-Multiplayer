@@ -253,18 +253,35 @@ refused. The original factory path and ordinary SP client behavior are
 unchanged. Its stock Game and PlayerState destruction is explicit and
 never touches an installed world, story actor or local profile.
 
-There is **no live caller** of this resource; current NPSB receipt has identity
-and body state, not the complete clock/phase fields. The fixture accepts a
-validated local seed for constructor verification only. The actual host
-clock source must sample the current native Single `IGameState` under the
-same exact live owner/Offer/lease, including campaign-start, current game,
-current environment and finite **positive** time factors, INPROGRESS phase,
-round and host phase-start tick. Zero or fabricated clocks are refused;
-`EnvironmentState.clock_ms` is only time of day and cannot establish the
-calendar epoch or campaign start. The `phase_started` field belongs to the
-host's 32-bit server time domain; it is not a guest timer. A future admitted
-context needs a bounded host sample/age mapping and fence on load/epoch
-replacement. This fixture performs no local extrapolation or clock replay.
+The explicit matched full-kit Viewer mode `OXRMP_LOCAL_PREPARED_GAME=1`
+(requires the existing NPSB actor opt-in) subscribes to OV2 **only after** the
+actual map, local pairing, exact current own actor descriptor and member
+marker have been rechecked. The shared `native_guest_actor::GameClock` DTO
+samples actual host Single Game/ALife under the exact current owner, Offer,
+grant, world, actor birth and member. It contains complete calendar times,
+positive factors, INPROGRESS phase, stock round, difficulty, paused flag and
+relative `phase_elapsed_ms`; it never uses the weather clock-of-day fallback.
+Host elapsed time is not a local stock phase-start tick. The private dormant
+native Game holds only the immutable captured sample and forbids `StartTime()`;
+its inherited phase-start fields are sentinel values, not a local time
+projection. Only a genuinely admitted future Game may derive a local modulo
+u32 phase-start tick using its actual local server clock and current host
+elapsed sample. Nothing extrapolates or executes a clock replay here.
+
+The native Game owner re-reads both the current actor and Game descriptors
+after allocation (and after optional dormant controller preparation), checks
+the actual local asset proof, retains the exact actor and Game resource
+births, and validates monotonic fresh clock receipts each frame. It never
+substitutes a newer Game resource or local owner into the old fence. A pause
+in explicit physics preparation, changed difficulty, replaced member/actor,
+expired receipt, withdrawal, map or lifetime change retires the dependent
+resources. Old hosts silently lacking OV2 time out; the original actor-only
+viewer is unchanged. The additional `OXRMP_LOCAL_PREPARED_PHYSICS=1` requires
+the explicit matched physics fixture and holds only the actual dormant
+controller/material/step/empty sound resource proof, not an ODE body. Teardown
+revokes evidence immediately and destroys actor resources before their Game
+resource at the Viewer owner boundary. No stock Game is attached to Level,
+no native actor is registered and no Ready is sent.
 
 The `prepared_guest_game_seed` portable test checks accepted full clock/owner
 inputs and rejects missing/invalid IDs, missing start, wrong phase, invalid
@@ -282,7 +299,8 @@ The ordinary and combined optional source overlay audits and portable
 Release/UBSan seed tests also passed. This validates the edited native
 construction/destruction under Debug; it is not a complete optional-engine
 kit build, a native Release execution of the non-DEBUG scheduler path, a
-real host clock receipt, or retail guest admission.
+real host clock receipt, or retail guest admission. The revised shared OV2
+relative-phase construction requires a separate current native recheck.
 
 The audited next admission barriers remain concrete:
 
@@ -326,9 +344,10 @@ Game resource and expected native owner seed; it retains only the Game's
 weak resource lifetime. Source or config retirement and a different Game
 birth invalidate the actor proof. A successful transition checks the same
 original condition and first-eye camera identities. Repeated preparation with
-the same Game returns false without creating duplicate resources. The current
-live NPSB resource owner does not call this transition, and an arbitrary seed
-still cannot establish host ownership, clock or actor admission.
+the same Game returns false without creating duplicate resources. The explicit OV2 Viewer mode now calls this resource-only transition only
+after the exact current Game witness and repeated receipt/world checks. An
+arbitrary local seed still cannot establish host ownership, clock or actor
+admission.
 
 The real `CCharacterPhysicsSupport(etActor)` uses a narrow explicit local
 single-controller role instead of reading or mutating the persistent GameType
@@ -376,3 +395,13 @@ world that is neither processing nor frozen and a nonfrozen character;
 freezing everything is not a valid destructor prerequisite. The active body
 must be removed before its exact world, not leaked into generic Level cleanup.
 No admission or co-op gameplay is claimed by this resource-only fixture.
+
+The new `prepared_guest_game_binding` UBSan and `prepared_guest_game_owner_order`
+portable tests verify the exact OV2 capture/freshness/birth fence, relative
+phase sample, no Game creation before the verified snapshot, post-allocation
+withdrawal, duplicate resource prevention, paused physics refusal and
+actor-first owner cleanup. The actual real ENet Ticket regression (including
+explicit Game opt-in and a portable host with no native CSE or OV2 source)
+rejects subscription/observations both before and after pairing and after
+member replacement. These tests are not a live retail map or proof of native
+Game admission.
