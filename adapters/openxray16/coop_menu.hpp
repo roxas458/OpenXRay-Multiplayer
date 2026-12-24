@@ -6,6 +6,7 @@
 #include "remote_level_entry_native.hpp"
 #include "world_asset_native.hpp"
 #include "static_surface_entry.hpp"
+#include "spectator_renderer.hpp"
 #include "checkpoint_options.hpp"
 #include "menu_text.hpp"
 #include "peer_name_edit.hpp"
@@ -126,7 +127,8 @@ class Dialog final: public CUIDialogWnd {
             if(guid_job_){
                 const auto local=world_asset::archive_job().result(guid_job_,surface_?&asset_:nullptr);
                 if(local){
-                    if(surface_)surface_->Enable(bool(asset_)&&map_present_&&probe_.surface_current());
+                    if(surface_)surface_->Enable(bool(asset_)&&map_present_&&probe_.surface_current()&&
+                        (!static_surface::spectator_requested()||static_surface::RendererLease::available()));
                     guid_job_=0;world_assets_->SetText(world_asset::text(*local,ru_));
                     status_->SetTextColor(map_present_&&world_asset::matched(*local)?0xffb5dcc1:0xffe9cf95);
                 }
@@ -205,8 +207,11 @@ public:
             unavailable->SetStateTextColor(0xffa99e8a,S_Disabled);unavailable->Enable(false);
             const auto* role=std::getenv("OXRMP_MODE");
             if(static_surface::enabled()&&role&&std::string_view(role)=="client"){
-                surface_=unavailable;surface_->SetText(dropin_menu::surface_label(ru_));
-                help_->SetText(dropin_menu::surface_hint(ru_));
+                surface_=unavailable;
+                if(static_surface::spectator_requested()){
+                    surface_->SetText(dropin_menu::spectator_label(ru_));
+                    help_->SetText(dropin_menu::spectator_hint(static_surface::RendererLease::available(),ru_));
+                }else{surface_->SetText(dropin_menu::surface_label(ru_));help_->SetText(dropin_menu::surface_hint(ru_));}
             }else help_->SetText(dropin_menu::disabled_reason(ru_));
         }
     }
@@ -220,7 +225,9 @@ public:
             nick_->SetText(peer_nick::edit_bytes(identity_native::desired()).c_str());
             ip_->SetText(cfg.address); port_->SetText(port_text.c_str()); error_=false;refresh();
             if(surface_&&static_surface::last()!=static_surface::Outcome::none)
-                help_->SetText(dropin_menu::surface_result(static_surface::last()==static_surface::Outcome::loaded,ru_));
+                help_->SetText(static_surface::spectator_requested()?
+                    dropin_menu::spectator_result(static_surface::last()==static_surface::Outcome::spectator_closed,ru_):
+                    dropin_menu::surface_result(static_surface::last()==static_surface::Outcome::loaded,ru_));
         }
     }
     void Update() override { CUIDialogWnd::Update(); tick_probe();refresh();if(!probe_controls_)refresh_stats(); }

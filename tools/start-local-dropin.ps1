@@ -4,7 +4,7 @@ param(
     [ValidateSet('setup','check','host','client')][string]$Mode,
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,23}$')][string]$Session,
     [string]$HostRoot, [string]$ClientRoot, [string]$HostSave,
-    [ValidateRange(1,65535)][int]$Port=29860, [switch]$StaticMapCheck
+    [ValidateRange(1,65535)][int]$Port=29860, [switch]$StaticMapCheck, [switch]$Spectator
 )
 $ErrorActionPreference='Stop'
 function Test-OxrWindows { return [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT }
@@ -161,7 +161,7 @@ function Read-OxrParty([string]$sessionDir){
     }
     return $p
 }
-function Get-OxrLaunch($p,[string]$role,[bool]$checkMap=$false){
+function Get-OxrLaunch($p,[string]$role,[bool]$checkMap=$false,[bool]$spectate=$false){
     if($role -notin @('host','client')){throw 'Invalid role.'}
     $r=if ($role -eq 'host'){$p.Roles[0]}else{$p.Roles[1]}
     $si=[Diagnostics.ProcessStartInfo]::new()
@@ -174,13 +174,14 @@ function Get-OxrLaunch($p,[string]$role,[bool]$checkMap=$false){
     $settings=@{OXRMP_MODE=$role;OXRMP_GAME='cop';OXRMP_ADDRESS='127.0.0.1';OXRMP_PORT=[string]$p.Port;
         OXRMP_MANIFEST=('local-'+$p.Id);OXRMP_SHARED_CAMPAIGN='1';OXRMP_CAMPAIGN_SYNC='1';OXRMP_LOCAL_DROPIN='1';
         OXRMP_LOCAL_DROPIN_DIR=$p.Dir;OXRMP_DIAGNOSTIC_LOG=(Join-Path $r.App ('oxrmp-'+[guid]::NewGuid().ToString('N')+'.log'))}
-    if($role -eq 'client' -and $checkMap){$settings.OXRMP_LOCAL_STATIC_MAP='1'}
+    if($role -eq 'client' -and ($checkMap -or $spectate)){$settings.OXRMP_LOCAL_STATIC_MAP='1'}
+    if($role -eq 'client' -and $spectate){$settings.OXRMP_LOCAL_SPECTATOR='1'}
     foreach($k in $settings.Keys){$vars[$k]=$settings[$k]}
     return $si
 }
 function Invoke-OxrLocalDropin {
     if (!(Test-OxrWindows)){throw 'The game launcher requires Windows.'}
-    if($StaticMapCheck -and $Mode -ne 'client'){throw '-StaticMapCheck is only available in the private client test.'}
+    if(($StaticMapCheck -or $Spectator) -and $Mode -ne 'client'){throw 'Static check and spectator are only available in the private client test.'}
     if (!$Mode -or !$Session){throw 'Specify -Mode setup|check|host|client and -Session <name>.'}
     $base=Get-OxrPath (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'OXRMP-Playtests')
     $homeDir=Get-OxrPath (Join-Path $base ('session-'+$Session))
@@ -198,7 +199,7 @@ function Invoke-OxrLocalDropin {
     $roleLock=Get-OxrPath (Join-Path $homeDir ($Mode+'.lock'))
     $lock=[IO.File]::Open($roleLock,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
     try{
-        $si=Get-OxrLaunch $p $Mode $StaticMapCheck.IsPresent
+        $si=Get-OxrLaunch $p $Mode $StaticMapCheck.IsPresent $Spectator.IsPresent
         Write-Host "Launching $Mode at 127.0.0.1:$($p.Port). Diagnostic: $($si.EnvironmentVariables['OXRMP_DIAGNOSTIC_LOG'])"
         $process=[Diagnostics.Process]::Start($si)
         try{$process.WaitForExit();if($process.ExitCode -ne 0){throw "xrEngine exited with code $($process.ExitCode)"}}finally{$process.Dispose()}

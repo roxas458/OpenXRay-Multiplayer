@@ -2,7 +2,10 @@
 #include "StdAfx.h"
 #include "resident_actor.hpp"
 #include "xrServerEntities/clsid_game.h"
+#include "oxrmp/endpoint.hpp"
+#include <chrono>
 #include <cstdio>
+#include <thread>
 #include <type_traits>
 #ifndef MASTER_GOLD
 extern SFillPropData fp_data;
@@ -15,6 +18,57 @@ struct NoSpawn final:CObjectItemAbstract{
     CSE_Abstract* server_object(LPCSTR)const override{std::abort();}
 };
 struct Catalog final:CObjectFactory {void enable(){add(xr_new<NoSpawn>());}};
+// The CSE and collision mesh are genuine stock objects. This test attaches
+// actual localhost ENet socket lifetimes to the two private native bodies.
+bool linked_walk(const CDB::MODEL& mesh,const Fbox& bounds){
+    using namespace oxrmp;using namespace std::chrono;
+    using companion_input::Move;using companion_input::BodyPose;
+    Profile p{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest({{1,2},{3,4}},"resident-native-walk"),wire_version};
+    Endpoint host,a,b;std::uint16_t port=46326;
+    while(port<46426&&!host.listen(port,p))++port;
+    if(port==46426||!host.ready()||!a.connect(port,p)||!b.connect(port,p))return false;
+    auto pump=[&](){host.poll();if(a.active())a.poll();if(b.active())b.poll();};
+    auto wait=[&](auto condition){const auto end=steady_clock::now()+seconds(5);do{
+        pump();if(condition())return true;std::this_thread::sleep_for(milliseconds(2));
+    }while(steady_clock::now()<end);return false;};
+    if(!wait([&]{return a.id()>1&&b.id()>1;})||!a.ready()||!b.ready()||
+       !wait([&]{return host.resident_links().size==2&&a.ground_generation()&&b.ground_generation();}))return false;
+    const auto links=host.resident_links();
+    int server,scene,story;const std::uint64_t session=0x5EDE;
+    resident::Book<resident::Body> book;resident::Domain d{&server,&scene,&story,session,links.world};
+    std::size_t next=0;
+    if(book.sync(d,links,[&](){
+        Fvector born;born.set(0,.1f,links.members[next++].id==a.id()?-1.f:1.f);
+        return resident::Body::at_host(born,fixture_class);
+    })!=2)return false;
+    const auto east=book.control_lease(a.id()),west=book.control_lease(b.id());
+    if(!east||!west||!host.enable_control_host(session)||!a.request_control()||!b.request_control())return false;
+    if(!wait([&]{host.arm_resident_control(*east);host.arm_resident_control(*west);return a.has_control()&&b.has_control();}))return false;
+    const Move east_move{100,0,9000,0},west_move{100,0,-9000,0};
+    for(unsigned n=0;n<12;++n){
+        const auto due=steady_clock::now()+milliseconds(55);
+        while(steady_clock::now()<due){pump();std::this_thread::sleep_for(milliseconds(2));}
+        if(!a.submit_control(east_move)||!b.submit_control(west_move))return false;
+        // The channel is sequenced, but retries from a previous fixed sample
+        // are okay: a 50 ms host tick consumes the freshest unexpired intent.
+        std::optional<Move> em,wm;
+        if(!wait([&]{em=host.read_resident_control(*east);wm=host.read_resident_control(*west);
+            return em&&wm&&*em==east_move&&*wm==west_move;}))return false;
+        std::optional<BodyPose> pe,pw;
+        if(!book.observe(east->peer(),[&](resident::Body& x){if(!x.drive(mesh,bounds,*em,.05f))return false;pe=x.walk_pose();return bool(pe);})||
+           !book.observe(west->peer(),[&](resident::Body& x){if(!x.drive(mesh,bounds,*wm,.05f))return false;pw=x.walk_pose();return bool(pw);})||
+           !pe||!pw||!host.publish_resident_feedback(*east,*pe)||!host.publish_resident_feedback(*west,*pw))return false;
+        if(!wait([&]{const auto pa=a.resident_control_view(),pb=b.resident_control_view();return pa&&pb&&*pa==*pe&&*pb==*pw;}))return false;
+    }
+    const auto pa=a.resident_control_view(),pb=b.resident_control_view();
+    if(!pa||!pb||pa->position[0]<58||pa->position[0]>=69||pb->position[0]>-115||
+       pa->position[2]!=-100||pb->position[2]!=100||pa->health!=1000||pb->health!=1000)return false;
+    const auto dead_id=a.id();a.close();
+    if(!wait([&]{return !east->alive()&&host.resident_links().size==1;})||host.read_resident_control(*east)||
+       host.publish_resident_feedback(*east,*pa)||book.with(dead_id,[](const resident::Body&){return true;}))return false;
+    return host.resident_control_active(*west)&&book.with(west->peer(),[](const resident::Body& x){return bool(x.walk_position());});
+}
+
 }
 int main(){
     using namespace oxrmp;
@@ -70,6 +124,7 @@ int main(){
             foot.set(2.4f,0,1);auto cliff=resident::Body::at_host(foot,fixture_class);
             for(int i=0;i<25&&!rc;++i)if(!cliff||!cliff->drive(mesh,bounds,east,.05f))rc=13;
             if(!rc&&(cliff->position().x>2.69f||cliff->position().x<2.5f))rc=14;
+            if(!rc&&!linked_walk(mesh,bounds))rc=15;
         }
         first.reset();second.reset();if(g_actor||g_pGameLevel||g_ai_space)rc=6;
 #ifndef MASTER_GOLD
@@ -77,7 +132,7 @@ int main(){
 #endif
         xr_delete(g_object_factory);pSettings=nullptr;
     }Memory._destroy();
-    if(!rc)std::puts("NATIVE_HOST_RESIDENT_OK: distinct non-saving CSEs, stock swept geometry blocks wall/ledge, host pose replaces peer report");
+    if(!rc)std::puts("NATIVE_HOST_RESIDENT_OK: distinct non-saving CSEs, stock swept geometry blocks wall/ledge, host pose replaces peer report; two actual ENet guests receive distinct native poses");
     else std::fprintf(stderr,"NATIVE_HOST_RESIDENT_FAILED: check %d\n",rc);
     return rc;
 }

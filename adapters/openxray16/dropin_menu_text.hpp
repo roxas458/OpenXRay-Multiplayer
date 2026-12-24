@@ -5,6 +5,17 @@ namespace oxrmp::dropin_menu {
 inline const char* probe_label(bool ru){static constexpr auto r=menu_text::russian(u"Проверить хост [F2]");return ru?r.data():"Check host [F2]";}
 inline const char* probe_keys(bool ru){static constexpr auto r=menu_text::russian(u"F2 / F4: проверить хост   |   Esc: назад");return ru?r.data():"F2 / F4: check host   |   Esc: back";}
 inline const char* load_label(bool ru){static constexpr auto r=menu_text::russian(u"Загрузить мир");return ru?r.data():"Load host world";}
+inline const char* spectator_label(bool ru){static constexpr auto r=menu_text::russian(u"Камера хоста (наблюдение)");return ru?r.data():"Watch host camera";}
+inline const char* spectator_hint(bool supported,bool ru){
+    static constexpr auto yes=menu_text::russian(u"Наблюдение без участия в игре. Esc: вернуться в меню.");
+    static constexpr auto no=menu_text::russian(u"Наблюдение требует совпадающий тестовый рендерер.");
+    return supported?(ru?yes.data():"Read-only viewing. Esc: return to menu."):(ru?no.data():"Viewing requires the matching experimental renderer.");
+}
+inline const char* spectator_result(bool frames,bool ru){
+    static constexpr auto yes=menu_text::russian(u"Наблюдение завершено. Игрок в кампанию не входил.");
+    static constexpr auto no=menu_text::russian(u"Нет подтверждённой камеры хоста. Повтори проверку.");
+    return frames?(ru?yes.data():"Viewing ended. No player joined."):(ru?no.data():"No verified host camera. Check the host again.");
+}
 inline const char* surface_label(bool ru){static constexpr auto r=menu_text::russian(u"Проверить загрузку карты");return ru?r.data():"Check map loading";}
 inline const char* surface_hint(bool ru){static constexpr auto r=menu_text::russian(u"Проверка загрузит карту и вернёт в меню, без входа в игру.");return ru?r.data():"Loads local map resources and returns to the menu. Does not join.";}
 inline const char* surface_result(bool ok,bool ru){

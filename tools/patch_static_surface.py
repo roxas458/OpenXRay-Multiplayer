@@ -55,7 +55,7 @@ def hooks(engine):
 
 def lifetime(data,method,stop):
     from patch_remote_authority import edit
-    inc=b'#include "remote_scene_hooks.hpp"';data=edit(data,inc,inc+b'\n#include "static_surface_entry.hpp"');old=method+b'\n{\n    oxrmp::remote_scene::level_gone(this);';new=method+b'\n{\n'+(b'    if (oxrmp::static_surface::stop(this)) return;\n' if stop else b'    const bool oxrmp_static_only = oxrmp::static_surface::stop(this);\n    oxrmp::static_surface::destroyed(this);\n')+b'    oxrmp::remote_scene::level_gone(this);'
+    inc=b'#include "remote_scene_hooks.hpp"';data=edit(data,inc,inc+b'\n#include "static_surface_entry.hpp"');old=method+b'\n{\n    oxrmp::remote_scene::level_gone(this);';new=method+b'\n{\n'+(b'    if (oxrmp::static_surface::stop(this)) { oxrmp::static_surface::cleanup(this); return; }\n' if stop else b'    const bool oxrmp_static_only = oxrmp::static_surface::stop(this);\n    oxrmp::static_surface::destroyed(this);\n')+b'    oxrmp::remote_scene::level_gone(this);'
     data=edit(data,old,new)
     if not stop:
         # A fresh CLevel owns HUD/managers, but this path never started scripts,
@@ -69,4 +69,47 @@ def lifetime(data,method,stop):
             (b'    CTradeParameters::clean();',b'    if (!oxrmp_static_only) CTradeParameters::clean();')
         ]:block=edit(block,old,new)
         data=data[:a]+block+data[b:]
+        # No stock callbacks ever registered by the read-only owner. Defense in
+        # depth in case a standard menu/console path touches the CLevel.
+        for marker in (b'void CLevel::OnFrame()', b'void CLevel::OnRender()',
+                       b'void CLevel::OnEvent(EVENT E, u64 P1, u64 /**P2**/)',
+                       b'void CLevel::DumpStatistics(IGameFont& font, IPerformanceAlert* alert)'):
+            old=marker+b'\n{'
+            data=edit(data,old,old+b'\n    if (oxrmp::static_surface::stop(this)) return;')
     return data
+
+
+def other_guards(engine,game,menu):
+    from patch_remote_authority import edit
+    root=engine/'src/xrGame'
+    def add(files,filename,edits):
+        p=root/filename;data=files[p]
+        for old,new in edits:data=edit(data,old,new)
+        files[p]=data
+    add(game,'GamePersistent.cpp',[
+        (b'#include "environment_render.hpp"',b'#include "environment_render.hpp"\n#include "static_surface_entry.hpp"'),
+        (b'void CGamePersistent::OnFrame()\n{',b'''void CGamePersistent::OnFrame()
+{
+    if (oxrmp::static_surface::owned(g_pGameLevel))
+    {
+        if (!m_pMainMenu->IsActive()) m_pMainMenu->DestroyInternal(false);
+        return; // scene owner, NOT stock SP/AI/scripts/scheduler
+    }'''),
+        (b'    if (E == eQuickLoad)\n    {',b'''    if (E == eQuickLoad && oxrmp::static_surface::owned(g_pGameLevel))
+    {
+        pstr ignored = pstr(P1); xr_free(ignored); return;
+    }
+    if (E == eQuickLoad)
+    {''')
+    ])
+    add(menu,'MainMenu.cpp',[
+        (b'void CMainMenu::Activate(bool bActivate)\n{',b'''void CMainMenu::Activate(bool bActivate)
+{
+    if (bActivate && oxrmp::static_surface::owned(g_pGameLevel))
+    {
+        oxrmp::static_surface::leave(); return;
+    }'''),
+        (b'void CMainMenu::Screenshot(IRender::ScreenshotMode mode, LPCSTR name)\n{',b'''void CMainMenu::Screenshot(IRender::ScreenshotMode mode, LPCSTR name)
+{
+    if (mode == IRender::SM_FOR_GAMESAVE && oxrmp::static_surface::owned(g_pGameLevel)) return;''')
+    ])

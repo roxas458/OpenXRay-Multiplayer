@@ -72,3 +72,47 @@ sequence extracted from the pin against explicit services and checks rejection p
 The live loopback test `dropin_menu_local` checks ticket transfer and revocation without
 a gameplay member. Retail map load/unload, display and playable entry still require
 separate testing with the licensed CoP installations.
+
+### Optional source-built host camera spectator
+
+A matching full source build can go beyond the one-shot map test. Its private
+client process must request the distinct spectator option:
+
+```powershell
+.\tools\start-local-dropin.ps1 -Mode client -Session pair -Spectator
+```
+
+The standard `xrGame.dll` mod-only overlay does **not** contain the additional
+renderer capability needed for this mode, so its spectator button remains
+disabled. Use a matching pinned full build with the host-camera protocol changes
+and the patched, shared GL/R4 renderer. No additional engine DLL is included in
+the standard overlay. Original stock renderer modules are never replaced or loaded
+by a peer. If the matching capability, local verified level or fresh host camera
+is unavailable, the observer is refused rather than silently starting a local game.
+
+Open Co-op → Shared Campaign → Check host → Watch host camera. While connected,
+the native Device owns FrameMove, camera matrix processing, RenderBegin, DoRender
+and RenderEnd/Present. A private game-thread observer updates the verified camera
+and visual-only host NPC projections; a separate native render callback draws the
+stock map. The original CLevel never runs its frame, stock gameplay render,
+actor input, AI or scheduler. Esc returns to the title. A stale/changed offer,
+disconnect, map mismatch, invalid camera or device reset requiring precache
+also closes the viewer. Weather rendering uses the guest's existing local sky
+assets for now; this does not synchronize gameplay weather, actors or quests.
+There is no walking, interaction, equipment, quest turn-in or gameplay admission.
+
+The capability waits the stock renderer's HOM and Details tasks before leaving
+the camera callback and drains render graph task owners after drawing and before
+removing visual meshes. This matters when an inactive/minimized window, lost
+device or skipped first reset frame means the usual Render path does not wait.
+The capability is dormant in ordinary play, is checked against the exact active
+renderer instance and uses no stock ABI/vtable changes. The observer detaches
+its own callbacks/input and releases models before the stock level destructor
+unloads camera, sound scene, spatial resources and renderer.
+
+`python3 tests/native_spectator_frame.py engines/openxray16` compiles the actual
+generated renderer seams and viewer owner against explicit task/frame/asset/input
+spies under UBSan. It checks refusal, skipped renders, stale frames, task drainage,
+Escape and disconnect teardown. Test results are source-level lifecycle checks:
+real rendering / GPU present and ordinary GOG/Windows gameplay still require a
+licensed two-copy playtest. This is read-only spectator work, not playable co-op.

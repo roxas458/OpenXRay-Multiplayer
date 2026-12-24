@@ -1,0 +1,15 @@
+if(OXRMP_TESTS)
+  add_executable(oxrmp_resident_inventory_contract tests/resident_inventory_contract.cpp)
+  target_include_directories(oxrmp_resident_inventory_contract PRIVATE adapters/openxray16)
+  target_link_libraries(oxrmp_resident_inventory_contract PRIVATE oxrmp_core Threads::Threads)
+  add_test(NAME resident_inventory_contract COMMAND oxrmp_resident_inventory_contract)
+endif()
+if(TARGET xrGame AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND BUILD_SHARED_LIBS)
+  add_executable(oxrmp_native_resident_inventory EXCLUDE_FROM_ALL tests/native_resident_inventory.cpp)
+  target_include_directories(oxrmp_native_resident_inventory PRIVATE adapters/openxray16
+    "$<TARGET_PROPERTY:xrGame,INCLUDE_DIRECTORIES>" "${XRAY_SOURCE_DIR}/Externals")
+  target_compile_definitions(oxrmp_native_resident_inventory PRIVATE XRGAME_EXPORTS DECLARE_SPECIALIZATION PURE_DYNAMIC_CAST)
+  target_link_libraries(oxrmp_native_resident_inventory PRIVATE xrGame oxrmp_core "$<TARGET_PROPERTY:xrGame,LINK_LIBRARIES>")
+  add_custom_target(oxrmp_check_resident_inventory COMMAND $<TARGET_FILE:oxrmp_native_resident_inventory>
+    DEPENDS oxrmp_native_resident_inventory VERBATIM)
+endif()

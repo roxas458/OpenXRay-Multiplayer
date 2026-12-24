@@ -474,3 +474,5 @@ if(TARGET xrGame AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND BUILD_SHARED_LIBS)
   add_custom_target(oxrmp_check_host_residents COMMAND $<TARGET_FILE:oxrmp_native_host_residents>
     DEPENDS oxrmp_native_host_residents VERBATIM)
 endif()
+
+include(tests/resident_inventory.cmake)

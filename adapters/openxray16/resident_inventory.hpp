@@ -1,0 +1,247 @@
+#pragma once
+#include "oxrmp/personal_profile.hpp"
+#include "oxrmp/resident_links.hpp"
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <functional>
+#include <memory>
+#include <thread>
+#include <type_traits>
+
+namespace oxrmp::resident_inventory {
+using Point=std::array<float,3>;
+struct Scope {Profile target;personal::Guid campaign{};std::uint64_t session{};std::uint32_t world{};};
+// Host-local enrollment must prove a durable personal binding separately from
+// the current ready socket. No network decoder or implicit first-join here.
+struct Enrollment {resident::Link link;personal::Binding key;personal::Record record;};
+struct SnapshotMember {personal::Binding key;std::uint32_t expected_revision;personal::State state;};
+inline bool same(const personal::Binding& a,const personal::Binding& b){
+    return a.manifest()==b.manifest()&&a.campaign()==b.campaign()&&a.player()==b.player();
+}
+inline bool finite(const Point& p){for(auto x:p)if(!std::isfinite(x)||std::abs(x)>100000.f)return false;return true;}
+inline bool nearby(const Point& a,const Point& b,float radius){
+    if(!finite(a)||!finite(b))return false;
+    double d=0;for(unsigned i=0;i<3;++i){const auto diff=double(a[i])-b[i];d+=diff*diff;}
+    return d<=double(radius)*radius;
+}
+// Book is a host-private owner-thread resource. The real adapter instantiation
+// uses NativeMedkit; tests may use a type with the same detached/create contract.
+// Ownership changes only by moving the SAME unique native object. Stocks with
+// no native representation are NOT constructed and are preserved unchanged in
+// the typed snapshot. No game inventory, engine ID, or object escapes this API.
+template<class Kit>class Book final{
+    static constexpr unsigned bag_capacity=32,member_capacity=7,ground_capacity=32;
+    using Tag=unsigned char;
+    using Guard=std::function<bool(const Scope&)>;
+    using Pose=std::function<std::optional<Point>(const resident::Link&)>;
+    using Reach=std::function<bool(const Point&,const Point&)>;
+public:
+    class Member final{
+        friend class Book;
+        std::weak_ptr<Tag> scope_;
+        std::uint64_t serial_{},peer_{};
+        Member(const std::shared_ptr<Tag>& scope,std::uint64_t serial,std::uint64_t peer):scope_(scope),serial_(serial),peer_(peer){}
+    public: std::uint64_t peer()const noexcept{return peer_;}
+    };
+    class Carry final{
+        friend class Book;
+        Member member_;std::uint64_t birth_{},possession_{};
+        Carry(const Member& who,std::uint64_t birth,std::uint64_t possession):member_(who),birth_(birth),possession_(possession){}
+    public:std::uint64_t instance()const noexcept{return birth_;}
+    };
+    class Ground final{
+        friend class Book;
+        std::weak_ptr<Tag> scope_;std::uint64_t birth_{},possession_{};Point position_{};
+        Ground(const std::shared_ptr<Tag>& scope,std::uint64_t birth,std::uint64_t possession,const Point& p)
+            :scope_(scope),birth_(birth),possession_(possession),position_(p){}
+    public:std::uint64_t instance()const noexcept{return birth_;}const Point& position()const noexcept{return position_;}
+    };
+    class Snapshot final{
+        friend class Book;
+        std::weak_ptr<Tag> scope_;std::uint64_t stamp_{};
+        std::vector<SnapshotMember> members_;
+        Snapshot(const std::shared_ptr<Tag>& scope,std::uint64_t stamp,std::vector<SnapshotMember> members):scope_(scope),stamp_(stamp),members_(std::move(members)){}
+    public:const std::vector<SnapshotMember>& members()const noexcept{return members_;}
+    };
+private:
+    struct Slot {std::unique_ptr<Kit> object;std::uint64_t birth{},possession{};};
+    struct Bag {
+        std::array<Slot,bag_capacity> slots{};
+        unsigned count()const{unsigned n=0;for(const auto& s:slots)if(s.object)++n;return n;}
+        Slot* space(){for(auto& s:slots)if(!s.object)return &s;return nullptr;}
+        bool verified()const{for(const auto& s:slots)if(s.object&&(!s.birth||!s.possession||!s.object->detached()))return false;return true;}
+    };
+    struct Row{
+        resident::Link link;personal::Binding key;personal::Record baseline;personal::State current;
+        std::uint64_t serial{};Bag bag{};
+        explicit Row(const Enrollment& e):link(e.link),key(e.key),baseline(e.record),current(e.record.state){}
+    };
+    struct OnGround {Slot item;};
+    const Scope scope_;const Guard guard_,may_change_;const Pose pose_;const Reach reach_;
+    const std::thread::id thread_=std::this_thread::get_id();
+    static inline std::atomic<bool> exclusive_{false};
+    std::shared_ptr<Tag> tag_;
+    std::uint64_t serial_{};
+    mutable bool revoked_=false;
+    std::array<std::optional<Row>,member_capacity> rows_{};
+    std::array<OnGround,ground_capacity> ground_{};
+    bool active()const{
+        if(thread_!=std::this_thread::get_id()||revoked_)return false;
+        if(!tag_||!scope_.session||!(scope_.world&1)||scope_.campaign==personal::Guid{}||
+           !party_profile::is_campaign(scope_.target)||!guard_||!guard_(scope_)||!Kit::config()){
+            revoked_=true;return false;
+        }
+        return true;
+    }
+    bool can_change()const{return active()&&may_change_&&may_change_(scope_);}
+    static unsigned units(const personal::State& s){
+        unsigned n=0;for(const auto& i:s.items)if(i.kind==personal::Kind::medkit)n+=i.count;return n;
+    }
+    static bool verified(const Row& r){return personal::valid(r.current)&&r.bag.verified()&&r.bag.count()==units(r.current);}
+    bool scope_key(const personal::Binding& k)const{return k.campaign()==scope_.campaign&&k.manifest()==scope_.target.manifest;}
+    static bool debit(personal::State& next){
+        auto it=std::find_if(next.items.begin(),next.items.end(),[](const personal::Item& i){return i.kind==personal::Kind::medkit;});
+        if(it==next.items.end())return false;
+        if(--it->count==0)next.items.erase(it);
+        return personal::valid(next);
+    }
+    static bool credit(personal::State& next){
+        auto it=std::find_if(next.items.begin(),next.items.end(),[](const personal::Item& i){return i.kind==personal::Kind::medkit&&i.count<1024;});
+        if(it!=next.items.end())++it->count;
+        else{
+            if(next.items.size()>=personal::capacity)return false;
+            std::uint16_t id=1;for(const auto& i:next.items){if(i.id!=id)break;++id;}
+            auto dest=std::lower_bound(next.items.begin(),next.items.end(),id,[](const personal::Item& i,std::uint16_t n){return i.id<n;});
+            next.items.insert(dest,{id,personal::Kind::medkit,1,1000,0});
+        }
+        return personal::valid(next);
+    }
+    const Row* row(const Member& m)const{
+        if(m.scope_.lock()!=tag_)return nullptr;
+        for(const auto& r:rows_)if(r&&r->serial==m.serial_&&r->link.id==m.peer_&&r->link.socket.alive()&&verified(*r))return &*r;
+        return nullptr;
+    }
+    Row* row(const Member& m){return const_cast<Row*>(static_cast<const Book&>(*this).row(m));}
+    bool in_reach(const Point& a,const Point& b)const{return nearby(a,b,2.f)&&reach_&&reach_(a,b);}
+    std::optional<Point> position(const Row& r)const {
+        auto p=pose_?pose_(r.link):std::nullopt;return p&&finite(*p)?p:std::nullopt;
+    }
+    Slot* carried(Row& r,const Member& who,const Carry& c){
+        if(c.member_.scope_.lock()!=tag_||c.member_.serial_!=who.serial_||c.member_.peer_!=who.peer_)return nullptr;
+        for(auto& k:r.bag.slots)if(k.object&&k.birth==c.birth_&&k.possession==c.possession_)return &k;
+        return nullptr;
+    }
+    bool enough(std::uint64_t n=1)const noexcept {return serial_<=UINT64_MAX-n;}
+public:
+    Book(Scope scope,Guard current,Guard changes,Pose pose,Reach reach):scope_(std::move(scope)),guard_(std::move(current)),may_change_(std::move(changes)),pose_(std::move(pose)),reach_(std::move(reach)){
+        // One private owner-thread world per engine process. Never stage a
+        // second live book from the same durable data during a failed reload.
+        auto tag=std::make_shared<Tag>(0);bool expected=false;
+        if(exclusive_.compare_exchange_strong(expected,true))tag_=std::move(tag);
+    }
+    ~Book(){
+        if(!tag_)return;
+        ground_={};rows_={};tag_.reset();exclusive_=false;
+    }
+    Book(const Book&)=delete;Book& operator=(const Book&)=delete;
+    // On reconnect in THIS world preserve unsaved inventory changes; a stale
+    // durable baseline must never recreate a kit while someone else holds it.
+    std::optional<Member> enroll(const Enrollment& e){
+        if(!can_change()||!scope_key(e.key)||e.link.id<=1||!e.link.socket.alive()||!e.record.revision||
+           !personal::valid(e.record.state)||units(e.record.state)>bag_capacity||!enough(1+units(e.record.state)))return {};
+        std::optional<Row>* available=nullptr;
+        for(auto& r:rows_){
+            if(!r){if(!available)available=&r;continue;}
+            if(same(r->key,e.key)){
+                if(r->baseline.revision!=e.record.revision||!(r->baseline.state==e.record.state)||!verified(*r))return {};
+                if(r->link.socket.alive()){
+                    if(r->link.id!=e.link.id||!r->link.socket.same(e.link.socket))return {};
+                    return Member(tag_,r->serial,r->link.id);
+                }
+                for(const auto& other:rows_)if(other&&&*other!=&*r&&other->link.socket.alive()&&
+                    (other->link.id==e.link.id||other->link.socket.same(e.link.socket)))return {};
+                r->link=e.link;r->serial=++serial_;return Member(tag_,r->serial,r->link.id);
+            }
+            if(r->link.socket.alive()&&(r->link.id==e.link.id||r->link.socket.same(e.link.socket)))return {};
+        }
+        if(!available)return {}; // retain disconnected participants until common checkpoint/rollback
+        Row staged(e);auto next=serial_+1;staged.serial=next;
+        for(unsigned i=0;i<units(staged.current);++i){
+            auto kit=Kit::create();if(!kit||!kit->detached())return {};
+            ++next;*staged.bag.space()=Slot{std::move(kit),next,next};
+        }
+        if(!verified(staged)||!can_change()||!e.link.socket.alive())return {};
+        static_assert(std::is_nothrow_move_constructible_v<Row>);
+        const auto member=Member(tag_,staged.serial,staged.link.id);available->emplace(std::move(staged));serial_=next;return member;
+    }
+    std::vector<Carry> inspect(const Member& m)const{
+        std::vector<Carry> out;if(!active())return out;auto* r=row(m);if(!r)return out;
+        out.reserve(r->bag.count());for(const auto& k:r->bag.slots)if(k.object)out.push_back(Carry(m,k.birth,k.possession));return out;
+    }
+    std::vector<Ground> visible(const Member& m)const{
+        std::vector<Ground> out;if(!active())return out;auto* r=row(m);if(!r)return out;
+        const auto p=position(*r);if(!p)return out;
+        for(const auto& g:ground_)if(g.item.object&&g.item.object->detached()&&nearby(*p,g.item.object->position(),32.f))out.push_back(Ground(tag_,g.item.birth,g.item.possession,g.item.object->position()));
+        return out;
+    }
+    std::optional<Carry> transfer(const Member& from,const Carry& before,const Member& to){
+        if(!can_change()||!enough())return {};
+        auto* src=row(from);auto* dst=row(to);
+        if(!src||!dst||src==dst)return {};
+        const auto a=position(*src),b=position(*dst);if(!a||!b||!in_reach(*a,*b))return {};
+        auto* kit=carried(*src,from,before);auto* slot=dst->bag.space();if(!kit||!slot)return {};
+        auto next_from=src->current,next_to=dst->current;
+        if(!debit(next_from)||!credit(next_to))return {};
+        if(!can_change()||!src->link.socket.alive()||!dst->link.socket.alive())return {};
+        // Preflight and all allocation complete. A single move changes native
+        // ownership; both profile copies become visible in the same frame.
+        static_assert(std::is_nothrow_move_assignable_v<personal::State>);
+        *slot=std::move(*kit);slot->possession=++serial_;*kit={};
+        src->current=std::move(next_from);dst->current=std::move(next_to);
+        return Carry(to,slot->birth,slot->possession);
+    }
+    std::optional<Ground> drop(const Member& owner,const Carry& before){
+        if(!can_change()||!enough())return {};
+        auto* src=row(owner);if(!src)return {};
+        const auto at=position(*src);auto* kit=carried(*src,owner,before);if(!at||!kit)return {};
+        for(auto& g:ground_)if(!g.item.object){
+            auto state=src->current;if(!debit(state)||!can_change()||!src->link.socket.alive())return {};
+            g.item=std::move(*kit);g.item.possession=++serial_;g.item.object->place(*at);*kit={};src->current=std::move(state);
+            return Ground(tag_,g.item.birth,g.item.possession,g.item.object->position());
+        }
+        return {};
+    }
+    std::optional<Carry> pickup(const Member& owner,const Ground& before){
+        if(!can_change()||!enough()||before.scope_.lock()!=tag_)return {};
+        auto* dst=row(owner);if(!dst)return {};const auto at=position(*dst);auto* slot=dst->bag.space();if(!at||!slot)return {};
+        for(auto& g:ground_)if(g.item.object&&g.item.birth==before.birth_&&g.item.possession==before.possession_){
+            if(!g.item.object->detached()||!in_reach(*at,g.item.object->position()))return {};
+            auto state=dst->current;if(!credit(state)||!can_change()||!dst->link.socket.alive())return {};
+            *slot=std::move(g.item);slot->possession=++serial_;slot->object->place({});g={};dst->current=std::move(state);
+            return Carry(owner,slot->birth,slot->possession);
+        }
+        return {};
+    }
+    // Freeze candidate only when all physical private kits are in a known bag.
+    // Uncommitted ground objects are not included in the old stock save; never
+    // omit them silently. Include all enrolled members, even disconnected ones.
+    std::optional<Snapshot> snapshot()const{
+        if(!active())return {};
+        for(const auto& g:ground_)if(g.item.object)return {};
+        std::vector<SnapshotMember> out;out.reserve(member_capacity);
+        for(const auto& r:rows_)if(r){if(!verified(*r))return {};out.push_back({r->key,r->baseline.revision,r->current});}
+        if(out.empty())return {};
+        return Snapshot(tag_,serial_,std::move(out));
+    }
+    bool current(const Snapshot& s)const{return active()&&s.scope_.lock()==tag_&&s.stamp_==serial_;}
+    // Use as checkpoint_members<personal::CheckpointMember>(snapshot) after
+    // entering the passive common-save fence. No per-person Store::update.
+    template<class CheckpointMember>std::optional<std::vector<CheckpointMember>> checkpoint_members(const Snapshot& s)const{
+        if(!current(s)||!may_change_||may_change_(scope_))return {};
+        std::vector<CheckpointMember> out;out.reserve(s.members_.size());
+        for(const auto& m:s.members_)out.push_back({m.key,m.expected_revision,m.state});
+        return out;
+    }
+};
+}

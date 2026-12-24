@@ -5,6 +5,10 @@
 #include "remote_level_entry_native.hpp"
 #include "world_asset_native.hpp"
 #include "remote_npc_display.hpp"
+#include "spectator_renderer.hpp"
+#include "xrEngine/Environment.h"
+#include "xrEngine/IInputReceiver.h"
+#include "xrEngine/xr_input.h"
 #include "ai_space.h"
 #include "Actor.h"
 #include "xrPhysics/IPHWorld.h"
@@ -39,19 +43,141 @@ int mounted_index(const std::string& n){
 static_assert(sizeof(hdrCFORM)==36 && CFORM_CURRENT_VERSION==4 && sizeof(Fvector)==12 && sizeof(CDB::TRI)==16,
     "Audit pinned retail collision format");
 #include "oxrmp_static_assets.generated.inc"
-bool verified(CLevel& level,const Pending& p){
-    if(!cold(level)||!p.link||!p.link->current()||!p.world.current(p.link->world(),&level))return false;
+bool level_matches(CLevel& level,const Pending& p){
+    if(!cold(level)||!p.link||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return false;
     if(!level.pLevel||level.ObjectSpace.GetStaticModel()->get_tris_count()==0||!FS.path_exist("$level$"))return false;
     const char* add=FS.get_path("$level$")->m_Add;if(!add)return false;
     std::string_view folder(add);if(folder.empty()||(folder.back()!='/'&&folder.back()!='\\'))return false;
     folder.remove_suffix(1);return remote_entry::same_component(folder,p.link->level());
 }
+bool verified(CLevel& level,const Pending& p){
+    return level_matches(level,p)&&p.link->current()&&p.world.current(p.link->world(),&level);
+}
+using Clock=std::chrono::steady_clock;
+bool disconnect_requested=false;
+void request_disconnect(bool same_event_batch=false) {
+    if(disconnect_requested)return;
+    disconnect_requested=true;
+    if(!Engine.Event.Peek("KERNEL:disconnect"))Engine.Event.Defer("KERNEL:disconnect");
+    // EventAPI::Peek still sees the just-processed KERNEL:start if we
+    // are loading and immediately declining. Stock disconnect then won't
+    // reopen the menu. A deferred console command restores the stock title.
+    if(same_event_batch&&!Engine.Event.Peek("KERNEL:quit"))
+        Engine.Event.Defer("KERNEL:console",u64(xr_strdup("main_menu on")));
+}
+class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
+    CLevel& level_;Pending source_;RendererLease renderer_;
+    remote_npc_display::Scene scene_;
+    Clock::time_point next_assets_{};
+    bool registered_=false,captured_=false,presented_=false,closing_=false;
+    u32 render_frame_=u32(-1);
+    // View-only state is applied on the main thread, before Device's camera
+    // matrices/culling phase; no use of CurrentEntity/CurrentControlEntity.
+    bool receive() {
+        bool camera=false;
+        if(!source_.link->visit([&](const Endpoint& peer,const bootstrap::Offer& offer){
+            camera=scene_.apply_camera(peer,offer);
+            if(camera)scene_.update(peer,offer);
+        }))return false;
+        return camera;
+    }
+    bool environment_valid(){
+        auto& e=g_pGamePersistent->Environment();
+        return e.CurrentWeather&&e.CurrentWeather->size()>=2&&e.eff_Rain&&e.eff_LensFlare&&e.eff_Thunderbolt;
+    }
+public:
+    Viewer(CLevel& level,Pending&& p):level_(level),source_(std::move(p)){}
+    Viewer(const Viewer&)=delete;
+    ~Viewer(){clear();}
+    bool open(){
+        if(!pInput||!Device.b_is_Ready||Device.dwPrecacheFrame||load_screen_renderer.IsActive()||
+           !renderer_.acquire()||!verified(level_,source_)||!environment_valid()||!receive())return false;
+        // Exact stock texture finalization, but no Game().Load/HUD.Load/actor,
+        // PreCache (aiming an unowned story camera), or native network stage.
+        GEnv.Render->DeferredLoad(FALSE);
+        GEnv.Render->ResourcesDeferredUpload();
+        next_assets_=Clock::now()+std::chrono::seconds(1);
+        Device.seqFrame.Add(this,REG_PRIORITY_NORMAL+1);
+        Device.seqRender.Add(this,REG_PRIORITY_NORMAL);
+        registered_=true;
+        IR_Capture();captured_=true;
+        g_pGamePersistent->ShowLoadingScreen(false);
+        Msg("OXRMP: read-only host-camera viewer opened; no Ready or local player");
+        return true;
+    }
+    void close(){
+        closing_=true;
+        renderer_.finish_render();
+        // Do not display stale network NPCs while waiting for the stock
+        // EventAPI to process disconnect at the start of the next frame.
+        scene_.clear();
+        request_disconnect();
+    }
+    void IR_OnKeyboardPress(int key)override{
+        if(key==SDL_SCANCODE_ESCAPE)close();
+    }
+    void IR_OnControllerPress(int key,const ControllerAxisState&)override{
+        if(GetBindedAction(key)==kQUIT)close();
+    }
+    void OnFrame()override{
+        if(closing_)return;
+        if(!renderer_.live()||!level_matches(level_,source_)||!pInput||pInput->CurrentIR()!=this||
+           !Device.b_is_Ready||Device.dwPrecacheFrame||!environment_valid()||
+           Engine.Event.Peek("KERNEL:disconnect")||Engine.Event.Peek("KERNEL:quit")){close();return;}
+        const auto now=Clock::now();
+        if(now>=next_assets_){next_assets_=now+std::chrono::seconds(1);
+            if(!source_.world.current(source_.link->world(),&level_)){close();return;}}
+        if(!receive()){close();return;}
+        // No CGamePersistent::OnFrame (would be SP scripts/scheduler). This
+        // uses only sky renderer assets and physical bounds loaded locally.
+        g_pGamePersistent->SpatialSpace.update();
+        g_pGamePersistent->SpatialSpacePhysic.update();
+        g_pGamePersistent->Environment().OnFrame();
+        render_frame_=Device.dwFrame;
+    }
+    void OnRender()override{
+        if(closing_||render_frame_!=Device.dwFrame||!renderer_.live())return;
+        // Device::DoRender owns RenderBegin/End/Present. We never issue those
+        // calls ourselves, never invoke CLevel::OnRender or game/actor HUD.
+        GEnv.Render->BeforeWorldRender();
+        GEnv.Render->Calculate();
+        GEnv.Render->Render();
+        GEnv.Render->AfterWorldRender();
+        if(!renderer_.finish_render()){close();return;}
+        if(!presented_)Msg("OXRMP: read-only spectator native render callbacks completed (GPU present not certified)");
+        presented_=true;
+        auto* font=UI().Font().pFontLetterica18Russian;
+        if(font){
+            font->SetColor(0xffe6d9ba);font->Out(20,25,"OXRMP: READ-ONLY HOST CAMERA  |  ESC: MENU");
+            UI().RenderFont();
+        }
+    }
+    void clear()noexcept{
+        if(registered_){
+            Device.seqFrame.Remove(this);Device.seqRender.Remove(this);registered_=false;
+        }
+        if(captured_){if(pInput)IR_Release();captured_=false;}
+        renderer_.finish_render();
+        scene_.clear(); // renderer + native spatial space still live
+        renderer_.clear(); // every spectator camera task completed synchronously
+        if(g_pGamePersistent==nullptr)return;
+        g_pGamePersistent->ShowLoadingScreen(false);
+        outcome=presented_?Outcome::spectator_closed:Outcome::spectator_unavailable;
+    }
+};
+std::unique_ptr<Viewer> viewer;
 }
 Outcome last() noexcept{return outcome;}
 bool queue(std::unique_ptr<Ticket> observed,const world_asset::Match& asset){
     if(!enabled()||!dropin_local::opt_in()||!observed||!stock_name(observed->level())||loading||pending||g_pGameLevel||
        !g_pGamePersistent||!g_pGamePersistent->m_pLoadingScreen||!g_pGamePersistent->IsMainMenuActive()||GEnv.isDedicatedServer||!CallOfPripyatMode||!observed->current()||!asset.current(observed->world(),nullptr)||
        Engine.Event.Peek("KERNEL:start")||Engine.Event.Peek("KERNEL:disconnect")||Engine.Event.Peek("KERNEL:quit"))return false;
+    if(spectator_requested()){
+        bool camera=false;
+        if(!RendererLease::available()||!observed->visit([&](const Endpoint& peer,const bootstrap::Offer& offer){
+            camera=peer.npc_camera_view(offer).has_value();
+        })||!camera)return false;
+    }
     pending.emplace(Pending{std::move(observed),asset});outcome=Outcome::none;
     // Let the application close the title menu, allocate ONE proper CLevel and
     // invoke net_Start. No host paths, peer strings, script or console command.
@@ -62,11 +188,17 @@ bool start(CLevel& level,const char* server,const char* client){
     auto source=std::move(pending);pending.reset();outcome=Outcome::cancelled;
     // No native network stages or standard game cleanup may run on this branch.
     // Even a manually typed sentinel never creates a world or opens a socket.
-    loading=&level;
+    loading=&level;disconnect_requested=false;
     if(!server&&enabled()&&dropin_local::opt_in()&&source&&cold(level)&&!level.pLevel&&source->link->current()&&
        source->world.current(source->link->world(),&level)){
         const auto id=mounted_index(source->link->level());
         if(id>=0&&acquire_static(level,u32(id))&&verified(level,*source)){
+            if(spectator_requested()){
+                viewer=std::make_unique<Viewer>(level,std::move(*source));
+                if(viewer->open())return true; // stock LoadEnd runs before the first frame
+                viewer.reset();
+                outcome=Outcome::spectator_unavailable;
+            }else{
             remote_npc_display::Scene scene;
             const bool exact=source->link->visit([&](const Endpoint& peer,const bootstrap::Offer& offer){
                 scene.update(peer,offer);
@@ -75,17 +207,18 @@ bool start(CLevel& level,const char* server,const char* client){
             if(exact)outcome=Outcome::loaded;
             if(exact)Msg("OXRMP: static surface loaded %s, %u local collision triangles, no stock game or actor",source->link->level().c_str(),
                 level.ObjectSpace.GetStaticModel()->get_tris_count());
+            }
         }
     }
     if(outcome!=Outcome::loaded)Msg("OXRMP: static surface refused or changed; no Ready");
-    if(!Engine.Event.Peek("KERNEL:disconnect"))Engine.Event.Defer("KERNEL:disconnect");
-    // The pinned EventAPI drains newly queued events in the same pass, while
-    // Peek("KERNEL:start") still sees the just-processed start. Its disconnect
-    // can therefore skip main_menu on. Queue stock's same fixed UI command AFTER
-    // destruction (never a peer string), without registering any level frames.
-    if(!Engine.Event.Peek("KERNEL:quit"))Engine.Event.Defer("KERNEL:console",u64(xr_strdup("main_menu on")));
+    request_disconnect(true);
     return true;
 }
 bool stop(CLevel* level) noexcept{return level&&loading==level;}
-void destroyed(CLevel* level) noexcept{if(level&&level==loading)loading=nullptr;}
+bool owned(const IGame_Level* level) noexcept {return level&&loading&&level==loading;}
+void leave(){if(viewer)viewer->close();else if(loading)request_disconnect();}
+void cleanup(CLevel* level) noexcept{if(stop(level))viewer.reset();}
+void destroyed(CLevel* level) noexcept {
+    if(stop(level)){cleanup(level);loading=nullptr;disconnect_requested=false;}
+}
 }
