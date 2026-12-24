@@ -172,7 +172,7 @@ struct Endpoint::Impl {
     struct PendingInvite { std::uint64_t peer; DialogueInvite target; Clock::time_point expires; };
     std::optional<PendingInvite> invitation{};
     std::uint32_t local_invite=0,awaiting_invite=0;
-    DialogueOffer offer{};
+    DialogueOffer offer{};std::uint64_t offer_owner{};
     std::optional<PendingChoice> pending;
     bool dialogue_blocked=false;
     std::uint32_t local_dialogue_sequence=0,host_event_sequence=0;
@@ -196,6 +196,7 @@ struct Endpoint::Impl {
         return d2<=400.0*400.0 ? DialogueResult::accepted : DialogueResult::too_far;
     }
     DialogueResult check_choice(const Member& m,const DialogueChoice& c,Clock::time_point now) const {
+        if(offer_owner&&m.id!=offer_owner)return DialogueResult::unavailable;
         if(dialogue_blocked || !dialogue_option(offer,c) || c.level!=level()) return DialogueResult::stale;
         return proximity(m,c.npc,now);
     }
@@ -227,11 +228,18 @@ struct Endpoint::Impl {
         if(it!=members.end())reply_to(it->first,it->second,pending->choice,reason);
         pending.reset();
     }
+    DialogueOffer offer_for(std::uint64_t member)const{
+        if(!offer_owner||offer_owner==member)return offer;
+        return DialogueOffer{offer.generation,offer.level,0,0,{},{}};
+    }
+    void publish_offer(){
+        for(auto& row:members)if(row.second.ready){Message msg{Kind::dialogue_offer,1};msg.offer=offer_for(row.second.id);send(row.first,msg);}
+    }
     void close_offer(bool force=false) {
         if(!offer.npc && !force)return;
-        const auto gen=offer.generation;offer=DialogueOffer{};
+        const auto gen=offer.generation;offer=DialogueOffer{};offer_owner=0;
         offer.generation=gen==UINT32_MAX?gen:gen+1;offer.level=level();
-        Message msg{Kind::dialogue_offer,1};msg.offer=offer;broadcast(msg);
+        publish_offer();
     }
     void committed(std::uint64_t speaker,const DialogueChoice& c,std::uint64_t task,
                    const std::string& label,const std::string& name,const TaskCard& card) {
@@ -678,12 +686,23 @@ void Endpoint::flush_world_fence(){
     }
     enet_host_flush(p_->host);
 }
-bool Endpoint::set_dialogue_offer(const DialogueOffer& sample) {
+bool Endpoint::set_dialogue_offer(const DialogueOffer& sample){return set_dialogue_offer(sample,0);}
+std::uint64_t Endpoint::dialogue_offer_owner()const noexcept{return p_->server?p_->offer_owner:0;}
+bool Endpoint::set_dialogue_offer(const DialogueOffer& sample,std::uint64_t recipient) {
     if(!p_->server || !is_ready() || sample.generation || p_->dialogue_blocked) return false;
     if(sample.options.empty()) {
-        if(sample.npc || sample.dialogue || !sample.npc_label.empty() || (sample.level && sample.level!=p_->level()) || !p_->offer.npc) return false;
+        if((recipient&&recipient!=p_->offer_owner)||sample.npc || sample.dialogue || !sample.npc_label.empty() || (sample.level && sample.level!=p_->level()) || !p_->offer.npc) return false;
         if(p_->pending && !p_->pending->claimed) p_->cancel_choice(DialogueResult::stale);
         p_->close_offer();return true;
+    }
+    // A normal stock UI cannot take over a member-bound conversation and
+    // an unrelated native owner cannot exchange the recipient mid-visit.
+    if(p_->offer_owner&&p_->offer_owner!=recipient)return false;
+    if(recipient){
+        if(recipient<=1||!party_profile::is_campaign(p_->profile)||!p_->ground_open())return false;
+        const auto member=p_->member_by_id(recipient);
+        if(member==p_->members.end()||p_->proximity(member->second,sample.npc,Clock::now())!=DialogueResult::accepted)return false;
+        if(p_->offer.npc&&!p_->offer_owner)return false;
     }
     if(!p_->live_npc(sample.npc) || sample.level!=p_->level() || p_->offer.generation>=UINT32_MAX-1) return false;
     auto next=sample;next.generation=p_->offer.generation+1;
@@ -692,7 +711,7 @@ bool Endpoint::set_dialogue_offer(const DialogueOffer& sample) {
        next.npc_label==p_->offer.npc_label && next.options==p_->offer.options) return false;
     if(p_->pending && !p_->pending->claimed) p_->cancel_choice(DialogueResult::stale);
     p_->invitation.reset();
-    p_->offer=std::move(next);Message msg{Kind::dialogue_offer,1};msg.offer=p_->offer;p_->broadcast(msg);return true;
+    p_->offer=std::move(next);p_->offer_owner=recipient;p_->publish_offer();return true;
 }
 DialogueOffer Endpoint::dialogue_offer() const { return p_->offer; }
 bool Endpoint::request_dialogue(const DialogueChoice& c) {
@@ -752,7 +771,7 @@ bool Endpoint::resolve_dialogue(std::uint64_t peer,std::uint32_t seq,DialogueRes
     p_->cancel_choice(status);return true;
 }
 bool Endpoint::announce_dialogue(const DialogueChoice& observed,const std::string& label,std::uint64_t task,const std::string& npc_label,const TaskCard& card) {
-    if(!p_->server || p_->dialogue_blocked || !is_ready() || (p_->pending && p_->pending->claimed) || p_->host_event_sequence==UINT32_MAX)return false;
+    if(!p_->server || p_->offer_owner || p_->dialogue_blocked || !is_ready() || (p_->pending && p_->pending->claimed) || p_->host_event_sequence==UINT32_MAX)return false;
     auto c=observed;c.sequence=p_->host_event_sequence+1;
     const auto* option=dialogue_option(p_->offer,c);
     if((card.change!=TaskChange::none && !party_profile::is_campaign(p_->profile)) || card.change>TaskChange::failed || (card.change==TaskChange::none ? !card.title.empty() : !task || !valid_dialogue_label(card.title)))return false;
@@ -775,6 +794,7 @@ std::vector<Message> Endpoint::poll() {
             const auto id=it->second.id;const auto sequence=it->second.sequence;const auto pose=it->second.pose;
             if(p_->pending && p_->pending->peer==id)p_->pending.reset();
             if(p_->invitation && p_->invitation->peer==id)p_->invitation.reset();
+            if(p_->offer_owner==id&&id)p_->close_offer();
             p_->ground_leave(id);p_->roster.erase(id);p_->handoff_left(id);p_->session->leave(id); p_->members.erase(it);
             p_->release_items(id,sequence,pose);
             Message m{Kind::left,id}; p_->broadcast(m); out.push_back(m);
@@ -799,6 +819,7 @@ std::vector<Message> Endpoint::poll() {
                 const auto id=it->second.id;const auto sequence=it->second.sequence;const auto pose=it->second.pose; p_->members.erase(it);
                 if(p_->pending && p_->pending->peer==id)p_->pending.reset();
                 if(p_->invitation && p_->invitation->peer==id)p_->invitation.reset();
+            if(p_->offer_owner==id&&id)p_->close_offer();
                 if(id) { p_->ground_leave(id);p_->roster.erase(id);p_->handoff_left(id);p_->release_items(id,sequence,pose); p_->session->leave(id); Message m{Kind::left,id}; p_->broadcast(m); out.push_back(m); }
             }
         } else if(e.type==ENET_EVENT_TYPE_RECEIVE) {
@@ -973,7 +994,7 @@ std::vector<Message> Endpoint::poll() {
                 member.ready=true; p_->queue_campaign(member); p_->broadcast(*m); out.push_back(*m);
                 p_->roster.try_emplace(member.id);
                 for(const auto& row:p_->roster){Message state{Kind::identity,row.first};state.identity=row.second;send(e.peer,state);}
-                if(p_->offer.generation) { Message current{Kind::dialogue_offer,1};current.offer=p_->offer;send(e.peer,current); }
+                if(p_->offer.generation) { Message current{Kind::dialogue_offer,1};current.offer=p_->offer_for(member.id);send(e.peer,current); }
                 const auto now=Clock::now();
                 if(p_->sent_ready && p_->local_sequence && now-p_->last_publish<=std::chrono::seconds(2)) {
                     Message state{Kind::pose,1}; state.pose=p_->local_pose; send(e.peer,state);

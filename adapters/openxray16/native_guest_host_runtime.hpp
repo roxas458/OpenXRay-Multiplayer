@@ -118,6 +118,11 @@ class Runtime final {
         auto* registry=owner_.registry();
         const auto* b=owner_.borrow();
         if(!b||!registry||!registry->lifecycle_accepting()||!exact_live())return false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        // Managed host body uses the actual stock frame order, not the old
+        // PendingResidents 50 ms CDB stepping schedule.
+        if(registry->has_managed_role())return owner_.frame([](Registry& r,const Borrow& current){return r.frame(current.lease);});
+#endif
         const auto sample=nomination(b->lease);
         // No descriptor/native refresh on a transient unreported Body step.
         // Delay only while the previous actual sample is <150ms old, exact
@@ -166,6 +171,19 @@ class Runtime final {
             registry.reset();close();return;
         }
 #endif
+        const auto* managed=std::getenv("OXRMP_HOST_NATIVE_MANAGED_ROLE_FIXTURE");
+        if(managed&&!std::strcmp(managed,"1")){
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+            Registry::ManagedHooks hooks{
+                [](const Lease& l,const lifetime::Mark& role){return resident::pending_residents().begin_managed(l,role);},
+                [](const Lease& l,const lifetime::Mark& role){return resident::pending_residents().retire_managed(l,role);},
+                [](const Lease& l,const lifetime::Mark& role,const native_guest_seed::Solved& actual){return resident::pending_residents().managed_feedback(l,role,actual);}
+            };
+            if(!registry->enable_managed_fixture(std::move(hooks))){registry.reset();close();return;}
+#else
+            registry.reset();close();return; // do not silently substitute the pending kinematic path
+#endif
+        }
         // Native gate is active, but no candidate or native row yet. Transfer
         // the Registry before entering any callbacks that may stage/unwind.
         if(!owner_.install(registry))std::abort();

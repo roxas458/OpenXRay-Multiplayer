@@ -33,7 +33,7 @@ std::optional<HostActorView> registered_managed(const Scope& s){
     auto* sim=ai().get_alife();if(!sim||!sim->initialized()||!(campaign_world::capture()==s.world))return {};
     auto& server=*Level().Server;auto* story=sim->graph().actor();auto* local=server.GetServerClient();
     if(!story||story->ID!=0||server.ID_to_entity(0)!=story||sim->objects().object(0,true)!=story||!local||!local->flags.bLocal||!local->flags.bConnected||
-       story->owner!=local||local->owner!=story||server.ID_to_client(local->ID)!=local||!story->can_save()||!story->m_bALifeControl||
+       story->owner!=local||story->owner->owner!=story||server.ID_to_client(local->ID)!=local||!story->can_save()||!story->m_bALifeControl||
        !story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER))return {};
     auto* entity=dynamic_cast<CSE_ALifeCreatureActor*>(server.ID_to_entity(s.native_actor));ClientID id;id.set(s.native_client);
     auto* client=server.ID_to_client(id);

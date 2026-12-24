@@ -17,8 +17,15 @@ def main():
         print("ordinary stock world/callback/character/ObjectList paths unchanged")
         return
     assert "CreateCore(mt, os, lo, false);" in world and "CreateCore(false, os, lo, true);" in world
-    assert "if (!prepared) { Device.AddSeqFrame(this, mt); oxrmp_frame_registered = true; }" in world
-    assert "if (oxrmp_frame_registered) { Device.RemoveSeqFrame(this); oxrmp_frame_registered = false; }" in world
+    if 'native_host_body_world.inc' in world:
+        assert "if (!prepared) { Device.AddSeqFrame(this, mt); oxrmp_frame_registered = true; oxrmp_frame_mt = mt; oxrmp_frame_thread = std::this_thread::get_id(); }" in world
+        assert "if (oxrmp_frame_registered) { Device.RemoveSeqFrame(this); oxrmp_frame_registered = false; oxrmp_frame_mt = false; oxrmp_frame_thread = {}; }" in world
+    elif 'native_guest_motion_world.inc' in world:
+        assert "if (!prepared) { Device.AddSeqFrame(this, mt); oxrmp_frame_registered = true; oxrmp_frame_mt = mt; }" in world
+        assert "if (oxrmp_frame_registered) { Device.RemoveSeqFrame(this); oxrmp_frame_registered = false; oxrmp_frame_mt = false; }" in world
+    else:
+        assert "if (!prepared) { Device.AddSeqFrame(this, mt); oxrmp_frame_registered = true; }" in world
+        assert "if (oxrmp_frame_registered) { Device.RemoveSeqFrame(this); oxrmp_frame_registered = false; }" in world
     assert world.index("oxrmp_prepared_only = prepared;")<world.index("LoadParams();")<world.index("Mesh.Create(0, phWorld);")
     assert "R_ASSERT(ph_world && !ph_world->PreparedOnly());" in world
     assert "R_ASSERT(!ph_world || !ph_world->PreparedOnly());" in char

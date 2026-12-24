@@ -116,3 +116,5 @@ oxrmp_check_typed_stock_metadata проверяет фактические stock
 helper declarations. Source audit подтверждает отсутствие Lua dispatch и
 личной записи денег/предметов из typed quest commit. Эти тесты не являются
 двухоконным Windows playtest.
+
+Продолжение: [многофразный оригинальный диалог](native-multiphase-dialogue-ru.md).

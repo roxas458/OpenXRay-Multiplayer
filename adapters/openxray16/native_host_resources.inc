@@ -109,9 +109,13 @@ bool HostParticipant::resources_intact()const noexcept{
         auto* level=anchor();if(!resources_||!resources_->complete||!level||!base_dormant())return false;
         auto& a=*actor_;const auto& r=*resources_;
         auto* support=a.character_physics_support();auto* movement=support?support->movement():nullptr;
+        bool physical=movement&&movement->host_resource_dormant(&a,a.Position());Fvector resource_foot=a.Position();
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        if(active_body_bound_){physical=active_body_intact();resource_foot=r.foot;}
+#endif
         if(!OXRMP_host_resource_world_exact(r.world,&level->ObjectSpace,&level->Objects)||
-           !guest_actor::body_config::current_local(r.config)||!actual_host_foot(*level,a.Position())||
-           !movement||support!=r.support||movement!=r.movement||support->Type()!=CCharacterPhysicsSupport::etActor||!movement->host_resource_dormant(&a,a.Position())||
+           !guest_actor::body_config::current_local(r.config)||!actual_host_foot(*level,resource_foot)||!actual_host_foot(*level,a.Position())||
+           !movement||support!=r.support||movement!=r.movement||support->Type()!=CCharacterPhysicsSupport::etActor||!physical||
            !a.material().prepared_loaded_for(&a,movement,r.config.actor_material,r.config.default_material)||
            !a.CStepManager::prepared_for(&a)||!a.m_phSoundPlayer||!a.m_phSoundPlayer->prepared_empty_for(&a)||
            support->ph_sound_player()==a.m_phSoundPlayer||!support->ph_sound_player()->prepared_empty_for(&a)||a.IsSheduled()||
@@ -125,9 +129,9 @@ bool HostParticipant::resources_intact()const noexcept{
         for(u16 i=0;i<k->LL_BoneCount();++i){auto& bone=k->LL_GetBoneInstance(i);bool owned=false;
             for(unsigned j=0;j<4;++j)if(i==r.rig[j]){if(bone.callback()!=look[j]||bone.callback_param()!=actor_||bone.callback_overwrite())return false;owned=true;break;}
             if(!owned&&(bone.callback()||bone.callback_param()))return false;}
-        const auto vertex=actual_ai_vertex(a.Position());
+        const auto vertex=actual_ai_vertex(resource_foot);
         return vertex&&vertex->level==r.location->level_vertex_id()&&vertex->game==r.location->game_vertex_id()&&
-            a.Position().distance_to_sqr(r.foot)<=.0005f*.0005f;
+            resource_foot.distance_to_sqr(r.foot)<=.0005f*.0005f;
     }catch(...){return false;}
 }
 std::optional<lifetime::Mark> HostParticipant::controller_resource_witness()const noexcept{
@@ -142,9 +146,14 @@ bool HostParticipant::refresh_resources(){
        !r.location||a.m_ai_location!=r.location||!r.form||a.GetCForm()!=r.form||!r.model||a.Visual()!=r.model||r.renderer!=GEnv.Render||
        !actual_host_foot(*level,a.Position()))return false;
     const auto vertex=actual_ai_vertex(a.Position());if(!vertex)return false;
-    auto* movement=a.character_physics_support()->movement();if(!movement||a.character_physics_support()!=r.support||movement!=r.movement||!movement->host_resource_dormant(&a,r.foot))return false;
+    auto* movement=a.character_physics_support()->movement();if(!movement||a.character_physics_support()!=r.support||movement!=r.movement)return false;
+    bool active=false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    active=active_body_bound_;if(active&&!active_body_intact())return false;
+#endif
+    if(!active&&!movement->host_resource_dormant(&a,r.foot))return false;
     resource_busy_=true;struct Busy{bool& active;~Busy(){active=false;}} busy{resource_busy_};
-    if(!movement->refresh_host_resource_position(&a,a.Position()))return false;
+    if(!active&&!movement->refresh_host_resource_position(&a,a.Position()))return false;
     r.location->level_vertex(vertex->level);r.location->game_vertex(vertex->game);r.foot=a.Position();
     auto* k=r.model->dcast_PKinematics();if(!k)return false;
     k->CalculateBones_Invalidate();k->CalculateBones(TRUE);

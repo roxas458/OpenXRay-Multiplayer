@@ -1,0 +1,91 @@
+"""Explicit real private host solver body; no stock gameplay/AI admission."""
+from patch_prepared_guest_actor import replace
+
+def edits(root,prior):
+    out={};physics=root/'src/xrPhysics';game=root/'src/xrGame'
+    def source(path):return prior[path] if path in prior else path.read_bytes()
+    path=physics/'IPHWorld.h';out[path]=replace(source(path),'XRPHYSICS_API bool OXRMP_host_resource_world_exact(const IPHWorld*,const CObjectSpace*,const CObjectList*) noexcept;',
+        '''XRPHYSICS_API bool OXRMP_host_resource_world_exact(const IPHWorld*,const CObjectSpace*,const CObjectList*) noexcept;
+struct OXRMPHostBodySample {Fvector foot,velocity;u64 step;};
+XRPHYSICS_API bool oxrmp_prepare_host_participant_body(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,const OXRMPPreparedBodyParams&);
+XRPHYSICS_API bool oxrmp_host_participant_body_exact(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,u64&) noexcept;
+XRPHYSICS_API bool oxrmp_read_host_participant_body(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,OXRMPHostBodySample&) noexcept;
+XRPHYSICS_API bool oxrmp_destroy_host_participant_body(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*) noexcept;''','native ordinary host actual body ownership and observation')
+    # The declarations above use native body params/types declared later by
+    # the prepared-body patch; provide forward declarations first.
+    out[path]=replace(out[path],'struct OXRMPHostBodySample {Fvector foot,velocity;u64 step;};',
+        'class CPHCharacter;\nclass IPhysicsShellHolder;\nstruct OXRMPPreparedBodyParams;\nstruct OXRMPHostBodySample {Fvector foot,velocity;u64 step;};','body API forward declarations')
+    path=physics/'PHWorld.h';data=source(path);has_mt=b'oxrmp_frame_mt' in data
+    data=replace(data,'    bool oxrmp_frame_registered{};', '''    bool oxrmp_frame_registered{};
+    std::thread::id oxrmp_frame_thread{};
+    enum class HostBodyPhase : u8 {empty,adding,held,removing};
+    HostBodyPhase oxrmp_host_body_phase{HostBodyPhase::empty};
+    CPHActorCharacter* oxrmp_host_body{};
+    IPhysicsShellHolder* oxrmp_host_body_owner{};
+    u64 oxrmp_host_body_birth_step{};
+    OXRMPPreparedBodyParams oxrmp_host_body_params{};
+    bool PrepareHostBodyCore(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,const OXRMPPreparedBodyParams&);
+    friend class oxrmp::native_guest::HostBodyColdFixture;
+    bool HostBodyWorldExact(const CObjectSpace*,const CObjectList*) noexcept;'''+('' if has_mt else '\n    bool oxrmp_frame_mt{};'),'separate one exact host physical row and actual registration role')
+    data=replace(data,'class CPHWorld final : public IPHWorld,','namespace oxrmp::native_guest { class HostBodyColdFixture; }\nclass CPHWorld final : public IPHWorld,','test-only native solver fixture declaration')
+    data=replace(data,'    bool PreparedBodyAdding(const CPHObject*) noexcept;', '''    bool PreparedBodyAdding(const CPHObject*) noexcept;
+    bool HostBodyAdding(const CPHObject*) noexcept;
+    bool HostBootstrapPairDenied(const CPHObject*,const CPHObject*) const noexcept;
+    bool PrepareHostBody(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,const OXRMPPreparedBodyParams&);
+    bool HostBodyExact(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,u64&) noexcept;
+    bool ReadHostBody(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,OXRMPHostBodySample&) noexcept;
+    bool DestroyHostBody(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*) noexcept;''','private ordinary world body ownership API')
+    # Header's pragma spelling from the exact pinned source.
+    if b'#pragma once' in data:data=replace(data,'#pragma once','#pragma once\n#include <thread>','actual owner frame thread')
+    else: raise SystemExit('Unexpected PHWorld header context')
+    out[path]=data
+    path=physics/'PHWorld.cpp';data=source(path)
+    if has_mt:
+        data=replace(data,'oxrmp_frame_mt = mt;','oxrmp_frame_mt = mt; oxrmp_frame_thread = std::this_thread::get_id();','record actual registered solver owner thread')
+        data=replace(data,'oxrmp_frame_mt = false;','oxrmp_frame_mt = false; oxrmp_frame_thread = {};','retire actual frame thread')
+    else:
+        data=replace(data,'if (!prepared) { Device.AddSeqFrame(this, mt); oxrmp_frame_registered = true; }',
+            'if (!prepared) { Device.AddSeqFrame(this, mt); oxrmp_frame_registered = true; oxrmp_frame_mt = mt; oxrmp_frame_thread = std::this_thread::get_id(); }','actual stock non-MT frame registration evidence')
+        data=replace(data,'if (oxrmp_frame_registered) { Device.RemoveSeqFrame(this); oxrmp_frame_registered = false; }',
+            'if (oxrmp_frame_registered) { Device.RemoveSeqFrame(this); oxrmp_frame_registered = false; oxrmp_frame_mt = false; oxrmp_frame_thread = {}; }','actual frame registration inverse')
+    data=replace(data,'void CPHWorld::Destroy()\n{','void CPHWorld::Destroy()\n{\n    if (oxrmp_host_body || oxrmp_host_body_phase!=HostBodyPhase::empty) std::abort();','Gate must remove exact host body before stock world destruction')
+    out[path]=data+b'\n#include "native_host_body_world.inc"\n'
+    path=physics/'PHSimpleCharacter.cpp';out[path]=replace(source(path),
+        'R_ASSERT(ph_world && (!deferred ? !ph_world->PreparedOnly() : ph_world->PreparedBodyAdding(this)));',
+        'R_ASSERT(ph_world && (!deferred ? !ph_world->PreparedOnly() : (ph_world->PreparedBodyAdding(this)||ph_world->HostBodyAdding(this))));','actual deferred stock geometry new exact ordinary-host transaction')
+    path=physics/'PHActorCharacter.cpp';data=replace(source(path),
+        'R_ASSERT(ph_world && ph_world->PreparedBodyAdding(this) && b_single_game && !b_exist && !GetSpatialData().node_ptr && !is_active());\n    CreateCore(sizes, true);\n    CreateRestrictors(sizes, false);',
+        '''const bool host=ph_world&&ph_world->HostBodyAdding(this);
+    R_ASSERT(ph_world && (ph_world->PreparedBodyAdding(this)||host) && b_single_game && !b_exist && !GetSpatialData().node_ptr && !is_active());
+    CreateCore(sizes, true);
+    CreateRestrictors(sizes, host);
+    // Initial stock solver body uses actual static contacts, but no host
+    // gameplay/audio/contact-effect callbacks while the role is quarantined.
+    if(host) SetStaticContactCallBack(nullptr);''','real ordinary-host deferred ODE body and static-only bootstrap')
+    out[path]=data
+    path=physics/'Physics.cpp';data=replace(source(path),'#include "Physics.h"','#include "Physics.h"\n#include "PHWorld.h"','exact registered host body pair guard')
+    out[path]=replace(data,'void NearCallback(CPHObject* obj1, CPHObject* obj2, dGeomID o1, dGeomID o2)\n{\n    CPHIsland* island1 =',
+        'void NearCallback(CPHObject* obj1, CPHObject* obj2, dGeomID o1, dGeomID o2)\n{\n    if (ph_world && ph_world->HostBootstrapPairDenied(obj1,obj2)) return;\n    CPHIsland* island1 =','no dynamic pair callbacks or merge involving unadmitted host body')
+    # Explicit fixture host-only, before actual stock CreateCore. Never
+    # mutate user settings or force the MT mode in ordinary Solo/Free Play.
+    path=game/'Level_network_start_client.cpp';data=source(path)
+    data=replace(data,'        create_physics_world(psDeviceFlags.test(mtPhysics), &ObjectSpace, &Objects);', '''        const auto oxrmp_flag=[](const char* key){const auto* v=std::getenv(key);return v&&xr_strcmp(v,"1")==0;};
+        const bool oxrmp_host_body_frame=Server && psNET_direct_connect && IsGameTypeSingle() &&
+            oxrmp_flag("OXRMP_HOST_NATIVE_GUEST_PREPARATION_FIXTURE") && oxrmp_flag("OXRMP_HOST_NATIVE_GUEST_RUNTIME_FIXTURE") &&
+            oxrmp_flag("OXRMP_HOST_NATIVE_PARTICIPANT_FIXTURE") && oxrmp_flag("OXRMP_HOST_NATIVE_PARTICIPANT_RESOURCES_FIXTURE") &&
+            oxrmp_flag("OXRMP_HOST_NATIVE_PARTICIPANT_BODY_FIXTURE");
+        create_physics_world(!oxrmp_host_body_frame && psDeviceFlags.test(mtPhysics), &ObjectSpace, &Objects);''','explicit native host body uses actual same-thread stock solver registration')
+    # std::getenv declaration independently available in this patched TU.
+    data=replace(data,'#include "StdAfx.h"','#include "StdAfx.h"\n#include <cstdlib>','explicit fixture process flag read')
+    out[path]=data
+    # Cold native test executable implements this narrow friend, same class ABI
+    # in all matched TUs: friend the exact actual stock CActor
+    # and private physics core, never expose a production bypass API. The
+    # production wrapper below still requires full installed skin/CForm.
+    for path in (game/'Actor.h',game/'CharacterPhysicsSupport.h',game/'PHMovementControl.h'):
+        data=out.get(path,source(path));data=replace(data,'namespace oxrmp::native_guest { class HostParticipant; }',
+            'namespace oxrmp::native_guest { class HostParticipant; class HostBodyColdFixture; }','cold native test owner declaration')
+        data=replace(data,'    friend class oxrmp::native_guest::HostParticipant;',
+            '    friend class oxrmp::native_guest::HostParticipant;\n    friend class oxrmp::native_guest::HostBodyColdFixture;','test-only actual stock resource access')
+        out[path]=data
+    return out

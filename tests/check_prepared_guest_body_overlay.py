@@ -17,7 +17,13 @@ def main():
     assert "CreateCore(sizes, false);" in simple and "if (!deferred) { CPHObject::activate(); spatial_register(); }" in simple
     astart=actor.index("bool CPHActorCharacter::CreatePreparedBody")
     acore=actor[astart:actor.index("void CPHActorCharacter::ValidateWalkOn",astart)]
-    ordered=("CreateCore(sizes, true);","CreateRestrictors(sizes, false);","SetMaterial(params.material);","SetPosition(params.foot);","PreparedBodyGeoms(params)","CPHObject::activate();","spatial_register();")
+    if 'native_host_body_world.inc' in world:
+        assert 'const bool host=ph_world&&ph_world->HostBodyAdding(this);' in acore
+        assert '(ph_world->PreparedBodyAdding(this)||host)' in acore
+        assert '(ph_world->PreparedBodyAdding(this)||ph_world->HostBodyAdding(this))' in simple
+        ordered=("CreateCore(sizes, true);","CreateRestrictors(sizes, host);","if(host) SetStaticContactCallBack(nullptr);","SetMaterial(params.material);","SetPosition(params.foot);","PreparedBodyGeoms(params)","CPHObject::activate();","spatial_register();")
+    else:
+        ordered=("CreateCore(sizes, true);","CreateRestrictors(sizes, false);","SetMaterial(params.material);","SetPosition(params.foot);","PreparedBodyGeoms(params)","CPHObject::activate();","spatial_register();")
     assert [acore.index(k) for k in ordered]==sorted(acore.index(k) for k in ordered)
     assert 'PreparedBodyAdding(object)' in world and 'PreparedBodyRemoving(*i)' in world
     assert 'oxrmp_prepared_body_native.inc' in world and 'PreparedBodyExact' in head

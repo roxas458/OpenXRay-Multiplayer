@@ -16,6 +16,8 @@ bool ox_russian();
 bool ox_russian(){const auto lang=StringTable().GetCurrentLanguage();return lang.size()&&(lang=="rus"||lang=="ru"||lang=="russian"||lang=="Russian");}
 }
 bool CUITalkWnd::OXRMP_Blocked(){
+ // A recipient-owned headless topic is never a host stock window answer.
+ if(oxrmp::native::is_host()&&oxrmp::native::talk_offer_owner())return true;
  if(oxrmp::runtime::campaign_actions_blocked()){
   oxrmp::native::talk_barrier(true,oxrmp::runtime::campaign_loot_passive_seal());
   m_oxrmpRestart=true;
@@ -26,7 +28,7 @@ bool CUITalkWnd::OXRMP_Blocked(){
 void CUITalkWnd::OXRMP_Close(){
  // A final answer can synchronously hide its own window from a native action.
  // Defer invalidation until after that action is confirmed, never replay it.
- if(!m_oxrmpBusy && oxrmp::native::is_host() && oxrmp::native::talk_offer().npc)oxrmp::native::talk_publish({});
+ if(!m_oxrmpBusy && oxrmp::native::is_host() && !oxrmp::native::talk_offer_owner() && oxrmp::native::talk_offer().npc)oxrmp::native::talk_publish({});
 }
 bool CUITalkWnd::OXRMP_Context(){
  if(!oxrmp::native::talk_enabled()||!g_pGameLevel||!m_pActor||m_pActor!=Actor()||!m_pActor->g_Alive()||

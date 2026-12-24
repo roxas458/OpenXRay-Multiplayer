@@ -275,3 +275,23 @@ if(OXRMP_TESTS AND Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_
   add_test(NAME native_guest_motion_overlay_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_guest_motion_source.py"
     --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16" --mode "${_oxrmp_native_guest_motion_mode}")
 endif()
+
+if(OXRMP_TESTS AND Python3_Interpreter_FOUND)
+  add_test(NAME managed_host_frame_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_host_frame.py")
+endif()
+
+if(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+  add_compile_definitions(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE=1)
+endif()
+if(OXRMP_TESTS AND Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16/src/xrPhysics/PHActorCharacter.cpp" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/enet/CMakeLists.txt")
+  add_test(NAME host_native_body_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/host_native_body_source.py")
+endif()
+if(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE AND TARGET xrGame AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND BUILD_SHARED_LIBS)
+  add_executable(oxrmp_native_host_body_solver EXCLUDE_FROM_ALL tests/native_host_body_solver.cpp)
+  target_include_directories(oxrmp_native_host_body_solver PRIVATE adapters/openxray16
+    "$<TARGET_PROPERTY:xrGame,INCLUDE_DIRECTORIES>" "${XRAY_SOURCE_DIR}/Externals")
+  target_compile_definitions(oxrmp_native_host_body_solver PRIVATE XRGAME_EXPORTS DECLARE_SPECIALIZATION PURE_DYNAMIC_CAST)
+  target_link_libraries(oxrmp_native_host_body_solver PRIVATE xrGame oxrmp_core "$<TARGET_PROPERTY:xrGame,LINK_LIBRARIES>")
+  add_custom_target(oxrmp_check_host_body_solver COMMAND $<TARGET_FILE:oxrmp_native_host_body_solver>
+    DEPENDS oxrmp_native_host_body_solver VERBATIM)
+endif()

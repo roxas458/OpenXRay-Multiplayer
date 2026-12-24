@@ -23,6 +23,8 @@ bool talk_accept_invite(const TalkInvite& i){
 }
 DialogueOffer talk_offer(){return talk_enabled()?endpoint->dialogue_offer():DialogueOffer{};}
 bool talk_publish(const DialogueOffer& offer){return talk_enabled()&&is_host()&&endpoint->set_dialogue_offer(offer);}
+bool talk_publish_for(const DialogueOffer& offer,std::uint64_t recipient){return talk_enabled()&&is_host()&&recipient>1&&endpoint->set_dialogue_offer(offer,recipient);}
+std::uint64_t talk_offer_owner()noexcept{return talk_enabled()&&is_host()?endpoint->dialogue_offer_owner():0;}
 void talk_local(std::string notice){if(dialogue_rows.size()>=8)dialogue_rows.pop_front();dialogue_rows.push_back(std::move(notice));}
 bool talk_request(std::size_t row){
  if(!talk_enabled()||is_host())return false;
@@ -35,9 +37,10 @@ bool talk_request(std::size_t row){
 std::optional<TalkRequest> talk_next(){auto value=std::move(talk_requested);talk_requested.reset();return value;}
 bool talk_claim(const TalkRequest& r){return talk_enabled()&&is_host()&&endpoint->claim_dialogue(r.peer,r.choice.sequence);}
 bool talk_claim_current(const TalkRequest& r){return talk_enabled()&&is_host()&&endpoint->confirm_dialogue_claim(r.peer,r.choice);}
-void talk_finish(const TalkRequest& r,DialogueResult result,std::uint64_t task,const TaskCard& card){
- if(talk_enabled()&&is_host())endpoint->resolve_dialogue(r.peer,r.choice.sequence,result,task,card);
+bool talk_finish_checked(const TalkRequest& r,DialogueResult result,std::uint64_t task,const TaskCard& card){
+ return talk_enabled()&&is_host()&&endpoint->resolve_dialogue(r.peer,r.choice.sequence,result,task,card);
 }
+void talk_finish(const TalkRequest& r,DialogueResult result,std::uint64_t task,const TaskCard& card){(void)talk_finish_checked(r,result,task,card);}
 void talk_announce(const DialogueChoice& c,const std::string& line,const std::string& npc,std::uint64_t task,const TaskCard& card){
  if(talk_enabled()&&is_host())endpoint->announce_dialogue(c,line,task,npc,card);
 }

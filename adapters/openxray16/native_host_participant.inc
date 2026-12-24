@@ -13,6 +13,9 @@ namespace oxrmp::native_guest {
 #if defined(OXRMP_NATIVE_GUEST_HOST_RESOURCES_FIXTURE)
 }
 #include "native_host_resources.inc"
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+#include "native_host_body_owner.inc"
+#endif
 namespace oxrmp::native_guest {
 #endif
 HostParticipant::HostParticipant(observer_control::Scope scope,const CSE_Abstract* entity,
@@ -109,6 +112,9 @@ std::optional<lifetime::Mark> HostParticipant::actor_witness()const noexcept{
     return linked()?std::optional<lifetime::Mark>(actor_life_->mark()):std::nullopt;
 }
 bool HostParticipant::refresh(const Observation& pose){
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    if(active_body_bound_)return false; // no pending CDB teleport after actual solver ownership
+#endif
     if(!native_guest_actor::valid(pose)||!native_guest_actor::same_identity(identity_,pose)||!dormant()||(registered_&&!linked()))return false;
     auto& a=*actor_;const auto rotation=orientation::to_stock({pose.body.yaw,pose.pitch});
     const auto foot=Fvector().set(pose.body.position[0]*.01f,pose.body.position[1]*.01f,pose.body.position[2]*.01f);
@@ -123,6 +129,11 @@ bool HostParticipant::refresh(const Observation& pose){
     return matches(pose);
 }
 bool HostParticipant::matches(const Observation& pose)const noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    if(active_body_bound_){u64 step{};return active_sample_&&active_body_intact()&&resources_intact()&&
+        native_guest_actor::valid(pose)&&native_guest_actor::same_identity(identity_,pose)&&
+        body_native_exact(step)&&step==active_sample_->step&&pose.body==active_sample_->body&&pose.pitch==active_sample_->pitch;}
+#endif
     if(!native_guest_actor::valid(pose)||!native_guest_actor::same_identity(identity_,pose)||!dormant()||(registered_&&!linked()))return false;
     auto& a=*actor_;const auto yaw=float(pose.body.yaw*orientation::rad),pitch=float(pose.pitch*orientation::rad);
     const auto foot=Fvector().set(pose.body.position[0]*.01f,pose.body.position[1]*.01f,pose.body.position[2]*.01f);
@@ -138,6 +149,9 @@ bool HostParticipant::close()noexcept{
     // Reentrant stock teardown cannot consume an actor while a renderer/model
     // resource operation is executing. Gate fails closed rather than UAF.
     if(resource_busy_)return false;
+#endif
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    if(active_body_bound_&&!close_body())return false;
 #endif
     if(registered_){
         auto* level=anchor();if(!level||!base_dormant()||!level->Objects.OXRMP_ExactHostParticipant(actor_))return false;

@@ -17,6 +17,9 @@ def main():
     native=(root/"native_guest_motion_actor.inc").read_text();proof=(root/"native_guest_motion_world.inc").read_text()
     assert "PreparedOnly()||!oxrmp_frame_registered||oxrmp_frame_mt" in proof and "oxrmp_frame_mt = mt" in world and "oxrmp_frame_mt = false" in world and "b_processing||b_world_freezed" in proof
     assert "verified_managed_controller_scope(ticket,witness)" in native and "verified_scope(ticket,witness)" in native and "a->IsSheduled()||a->processing_enabled()" in native
+    opening=native[native.index("bool HostController::open"):native.index("bool HostController::submit")]
+    assert "used_||state_" in opening and "used_=true" in opening and "a.m_time_lock_accel=0" in opening and "a.mstate_old=a.mstate_real=a.mstate_wishful=initial" in opening
+    assert ".reinit(" not in opening and "->reinit(" not in opening
     drive=native[native.index("bool HostController::drive"):native.index("HostController::observe")]
     observe=native[native.index("HostController::observe"):native.index("bool HostController::close")]
     for key in ("SetCamDir(direction)","SetMaximumVelocity(accel.magnitude()/10.f)","SetAcceleration(accel)","body->Jump(accel)"):

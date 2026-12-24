@@ -201,6 +201,10 @@ public:
     void flush_world_fence(); // host-only; dispatch an already sealed gate before blocking stock I/O
     void dialogue_barrier(bool blocked,bool passive_seal=false);
     bool set_dialogue_offer(const DialogueOffer&);
+    // Host-only one-member visit. Other ready members get the same visit
+    // generation with no options, but every accepted speech event is shared.
+    bool set_dialogue_offer(const DialogueOffer&,std::uint64_t recipient);
+    std::uint64_t dialogue_offer_owner() const noexcept;
     DialogueOffer dialogue_offer() const;
     bool report_dialogue(const std::string& npc,const std::string& line);
     bool request_dialogue(const DialogueChoice&);

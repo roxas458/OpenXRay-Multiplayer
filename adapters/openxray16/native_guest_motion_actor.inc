@@ -121,13 +121,20 @@ struct HostController::State {
 HostController::HostController()=default;
 HostController::~HostController(){if(state_||active_owner.load()==this)std::abort();} // actual owner must close or prove native detach
 bool HostController::open(const Ticket& ticket,const Witness& witness){
-    if(thread_!=std::this_thread::get_id()||state_||active_owner.load())return false;
+    if(thread_!=std::this_thread::get_id()||used_||state_||active_owner.load())return false;
     const auto r=resolve(ticket,witness,true);if(!r)return false;
     const auto box=box_of(*r);if(!box||!factors(*r->actor))return false;
     const auto look=current_look(*r->actor,*box);if(!look)return false;
     auto next=std::make_unique<State>(r->scope,*look);if(!next->input.bind(key_of(r->scope)))return false;
     HostController* empty=nullptr;if(!active_owner.compare_exchange_strong(empty,this))return false;
-    state_=std::move(next);return true;
+    // The real detached CActor intentionally did not call stock reinit(),
+    // which initializes the acceleration lock. Set only the exact movement-
+    // owned initial fields once; otherwise CanAccelerate()/first observation
+    // could read uninitialized values. Initial stance comes from native box,
+    // not a magic stand flag or a new stock actor state/Ready.
+    auto& a=*r->actor;const u32 initial=mcAccel|(*box==Box::standing?0u:u32(mcCrouch));
+    a.m_time_lock_accel=0;a.mstate_old=a.mstate_real=a.mstate_wishful=initial;a.NET_SavedAccel.set(0,0,0);
+    used_=true;state_=std::move(next);return true;
 }
 bool HostController::submit(const native_guest_motion::AcceptedWish& input,const Ticket& ticket,const Witness& witness){
     if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id()||state_->input_retired)return false;

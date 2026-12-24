@@ -41,7 +41,9 @@ bool body_clearance(const PreparedWorldCapture& prior,const Fvector& foot,const 
         if(query.r_count()!=1||!std::isfinite(query.r_begin()->range)||std::abs(query.r_begin()->range-.05f)>floor_slop)return false;
         const auto* hit=query.r_begin();
         if(hit->id<0||u32(hit->id)>=prior.triangle_count)return false;
-        const auto& tri=prior.triangles[hit->id];if(tri.material>=prior.material_count||GMLib.GetMaterialByIdx(tri.material)->Flags.test(SGameMtl::flPassable))return false;
+        const auto& tri=prior.triangles[hit->id];if(tri.material>=prior.material_count||!GMLib.GetMaterialByIdx(tri.material)||
+            GMLib.GetMaterialByIdx(tri.material)->Flags.test(SGameMtl::flPassable)||
+            tri.verts[0]>=prior.vertex_count||tri.verts[1]>=prior.vertex_count||tri.verts[2]>=prior.vertex_count)return false;
         Fvector x,y,normal;x.sub(prior.vertices[tri.verts[1]],prior.vertices[tri.verts[0]]);
         y.sub(prior.vertices[tri.verts[2]],prior.vertices[tri.verts[0]]);normal.crossproduct(x,y);
         const auto norm=normal.magnitude();if(!finite_vector(normal)||!std::isfinite(norm)||norm<.00001f||

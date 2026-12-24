@@ -47,6 +47,22 @@ class HostParticipant final {
     bool resources_intact()const noexcept;
     bool close_resources()noexcept;
 #endif
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    // Bootstrap physical owner: independently minted only after the actual
+    // exact ordinary stock solver body/index has been registered. No role
+    // grant or stock gameplay Ready from this mark or the static-only sample.
+    std::optional<lifetime::Owner> active_body_life_;
+    lifetime::Mark active_role_;
+    bool active_body_bound_=false;
+    struct ActiveSample {companion_input::BodyPose body;std::int16_t pitch;std::uint64_t step;};
+    std::optional<ActiveSample> active_sample_;
+    bool activate_body(const lifetime::Mark& managed_role);
+    bool body_native_exact(u64& step)const noexcept;
+    bool active_body_intact()const noexcept;
+    std::optional<lifetime::Mark> active_body_witness()const noexcept;
+    std::optional<ActiveSample> observe_body();
+    bool close_body()noexcept;
+#endif
     HostParticipant(observer_control::Scope,const CSE_Abstract*,const xrClientData*,const xrClientData*,
         lifetime::Mark,lifetime::Mark,lifetime::Mark,Observation);
     CLevel* anchor()const noexcept;

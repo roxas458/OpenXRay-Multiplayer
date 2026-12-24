@@ -12,7 +12,10 @@ body and does not change those exclusion rules.
   genuine `CPHActorCharacter` in the ordinary live stock world with exact
   owner, real ODE body/space, native physical spatial row and consistent
   activity membership. A dormant resource, PreparedOnly world, frozen or
-  processing world, and actual MT solver registration cannot qualify.
+  processing world, and actual MT solver registration cannot qualify. The
+  single-use controller initializes only the own acceleration-lock field
+  (stock `reinit()` initializes it to zero), motion flags from the actual
+  collider, and saved acceleration. No generic reinit or Ready state.
 * `drive` first accepts neutral input only, permitting a real initial solver
   step without circularly needing a guest gameplay ACK. Nonzero intent
   requires current actual managed role ACK; original host receipt time and

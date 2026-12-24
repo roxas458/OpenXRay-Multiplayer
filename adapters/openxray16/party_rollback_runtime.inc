@@ -22,12 +22,13 @@
 #include "journal_view.hpp"
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
 #include "typed_stock_native.hpp"
+#include "personal_currency_native.hpp"
 #endif
 namespace oxrmp::party_rollback {
 namespace impl {
 bool typed_story_unsafe()noexcept{
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
-    return menu_session::wants_campaign()&&typed_stock_quest::native::poisoned();
+    return menu_session::wants_campaign()&&(typed_stock_quest::native::poisoned()||personal_currency::native::checkpoint_blocked());
 #else
     return false;
 #endif

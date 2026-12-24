@@ -21,7 +21,7 @@ struct Definition{
 };
 inline bool id(std::string_view s){if(s.empty()||s.size()>128)return false;for(char c:s)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'||c==':'))return false;return true;}
 inline bool valid(const Definition& d){
-    if(!id(d.dialogue)||d.phrase!="0"||!id(d.give_info)||!id(d.task)||!id(d.complete_info)||d.have.size()+d.lacks.size()>32||d.source_identity.size()<5||d.source_identity.size()>37||!valid_dialogue_label(d.label,dialogue_label_max))return false;
+    if(!id(d.dialogue)||!id(d.phrase)||!id(d.give_info)||!id(d.task)||!id(d.complete_info)||d.have.size()+d.lacks.size()>32||d.source_identity.size()<5||d.source_identity.size()>37||!valid_dialogue_label(d.label,dialogue_label_max))return false;
     for(const auto& field:d.source_identity)if(field.size()>journal_description_max)return false;
     std::set<std::string> seen;
     for(const auto& row:d.have)if(!id(row)||row==d.give_info||!seen.insert(row).second)return false;
@@ -86,6 +86,7 @@ public:
         auto p=std::move(*pending_);pending_.reset(); // consume even stale or refused
         try{if(now>=p.expires||!same_snapshot(p.before,current))return {};inflight_.emplace(std::move(p));return Receipt(this,token);}catch(...){inflight_.reset();return {};}
     }
+    void cancel_pending()noexcept{if(owner()&&!inflight_)pending_.reset();}
     void cancel(std::uint64_t token)noexcept{if(owner()&&pending_&&pending_->token==token)pending_.reset();}
     void fail(const Receipt& r)noexcept{if(owner()&&inflight_&&r.gate_==this&&r.token_==inflight_->token){poisoned_=true;inflight_.reset();pending_.reset();}}
     bool finish(const Receipt& r,const Scope& scope,const stock_quest::View& after,const BagStamp& bags)noexcept{

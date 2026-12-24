@@ -1,0 +1,110 @@
+// Included inside Registry. This matched, explicitly opted-in fixture hands
+// off the pending CDB body to a real native host CActor solver. The current
+// bootstrap collider deliberately excludes dynamic object callbacks; its
+// genuine static solve is provisioning proof ONLY, never an OV4 role grant.
+using StoryScope=guest_story::Scope;
+using StoryWitness=guest_story::Book::Witness;
+bool managed_owner_current(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){
+    if(!gate_ready()||!verify(h,lease,binding))return false;
+    auto* r=find(h);if(!r||!r->managed||r->managed->closing||!r->participant||!r->managed->role_life.mark().alive()||
+       !guest_story::same_owner_scope(r->managed->exact,exact))return false;
+    auto& p=*r->participant;const auto actor=p.actor_witness(),controller=p.controller_resource_witness();
+    return actor&&controller&&actor->same(exact.actor_life)&&p.actor_==exact.actor&&p.resources_intact();
+}
+bool managed_body_current(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){
+    if(!managed_owner_current(h,lease,binding,exact))return false;
+    const auto* r=find(h);return r&&r->participant&&r->participant->active_body_intact()&&r->participant->active_body_witness().has_value();
+}
+StoryWitness controller_witness(const Handle& h,const Lease& lease,const personal::Binding& binding){
+    return [this,h,lease,binding](const StoryScope& s){return managed_body_current(h,lease,binding,s);};
+}
+static Direction solved_direction(const guest_motion::SolvedBody& solved){
+    const auto yaw=float(solved.body.yaw*orientation::rad),sn=std::sin(yaw),cs=std::cos(yaw);
+    const auto forward=sn*solved.velocity[0]+cs*solved.velocity[2],side=cs*solved.velocity[0]-sn*solved.velocity[2];
+    return std::abs(side)>std::abs(forward)?(side<0?Direction::left:Direction::right):(forward<0?Direction::backward:Direction::forward);
+}
+bool begin_managed(const Handle& h,const Lease& lease,const personal::Binding& binding,const native_guest_role::Scope& request){
+    if(!managed_hooks_||!verify(h,lease,binding)||managed_generation_==UINT64_MAX)return false;
+    auto* r=find(h);if(!r||r->managed||!r->participant||!r->owned_client)return false;
+    const auto actual=native_observation(*r);auto& p=*r->participant;
+    const auto actor_mark=p.actor_witness(),controller=p.controller_resource_witness();
+    if(!actual||!actor_mark||!controller||!p.resources_intact()||!native_guest_role::valid(request)||
+       !(request.token==lease.offer().token)||request.world!=scope_.world||!(request.identity==native_guest_actor::game_identity(*actual)))return false;
+    const auto world=campaign_world::capture();auto* actor=p.actor_;auto* owner=smart_cast<CInventoryOwner*>(actor);
+    if(!actor||!owner||actor==g_actor||!world.valid()||owner->inventory().GetOwner()!=owner)return false;
+    const StoryScope scope{guest_story::Role::managed_host_participant,lease.offer().target,world,binding,{},scope_.session,lease.peer(),scope_.world,r->id,r->client_id.value(),
+        lifecycle_life_.mark(),*actor_mark,r->client_lifetime,lease.body_lifetime(),scope_.scene,actor,static_cast<CGameObject*>(actor),owner,&owner->inventory(),r->client,
+        guest_story::ManagedIdentity{guest_story::StoryOwnerKey{binding.campaign()},r->birth,request.grant,++managed_generation_,static_cast<IGameObject*>(actor)}};
+    if(!guest_story::valid(scope))return false;
+    r->managed=std::make_unique<ManagedState>(scope);const auto role=r->managed->role_life.mark();
+    // Private genuine candidate exclusion BEFORE creating the active native
+    // body. The separate action witness is intentionally absent: bootstrap
+    // static contacts do not establish safe actual dynamic gameplay authority.
+    auto owner_current=[this,h,lease,binding](const StoryScope& s){return managed_owner_current(h,lease,binding,s);};
+    const auto witness=controller_witness(h,lease,binding);
+    const auto claim=guest_story::native::claim_managed(guest_story::native::ManagedEvidence(scope,role,*controller,owner_current,witness,{}));
+    r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(role)||!claim)return false;
+    r->managed->story=*claim;
+    // Stop old kinematic input/feedback and its item/quest actions before
+    // actual stock body registration. The exact lease never falls back.
+    if(!managed_hooks_.begin(lease,role))return false;
+    r=find(h);if(!r||!r->managed||!r->participant||!r->managed->role_life.mark().same(role))return false;
+    r->managed->held=true;
+    if(!r->participant->activate_body(role)||!r->participant->active_body_witness())return false;
+    if(!r->managed->controller.open(*claim,witness))return false;
+    r->managed->started=true;
+    // Level owner frame is before the actual matched non-MT stock solver.
+    // First step is driven neutral; the solver must really advance.
+    u64 before{},after{};if(!r->participant->body_native_exact(before)||!r->managed->controller.drive(*claim,witness)||!r->participant->body_native_exact(after)||after!=before)return false;
+    r->managed->applied_step=after;
+    Msg("OXRMP fixture: actual host native solver body provisioned; static contacts, no managed gameplay grant");return true;
+}
+bool frame_managed(const Handle& h,const Lease& lease,const personal::Binding& binding){
+    if(!verify(h,lease,binding))return false;
+    auto* r=find(h);if(!r||!r->managed||!r->managed->story||!r->managed->started||!r->managed->held||!r->participant)return false;
+    const auto story=*r->managed->story;const auto role=r->managed->role_life.mark();const auto witness=controller_witness(h,lease,binding);
+    // Observe the previous genuine stock physics step, not the next wish.
+    u64 current_step{};
+    if(!r->participant->body_native_exact(current_step)||current_step<r->managed->applied_step)return false;
+    const bool advanced=current_step>r->managed->applied_step;
+    const auto solved=r->managed->controller.observe(story,witness);
+    r=find(h);if(!r||!r->managed||!r->participant||!r->managed->role_life.mark().same(role))return false;
+    if(advanced!=bool(solved)||(solved&&solved->step!=current_step))return false;
+    if(solved){
+        // Independent exact native owner's same-step Body/CForm/AI readback
+        // must agree with the actual movement controller sample.
+        const auto actual=r->participant->observe_body();
+        if(!actual||actual->step!=solved->step||!(actual->body==solved->body)||actual->pitch!=solved->pitch)return false;
+        r->actor->apply({actual->body,actual->pitch});r->managed->solved=*solved;
+        if(!managed_hooks_.feedback(lease,role,{{actual->body,actual->pitch},actual->step,solved->moving,solved_direction(*solved)}))return false;
+        if(!verify(h,lease,binding))return false;
+        const auto proof=evidence(h,lease,binding);if(!proof||!gate_ready())return false;
+        (void)endpoint_.publish_guest_actor(*proof); // actual solved OV1/OV2, NOT a role grant
+    }
+    // No managed input is accepted while dynamic role proof is absent; the
+    // Book cannot verify actions, the host Endpoint has never issued OV4.
+    // Actual typed motion input after a future native role must be taken
+    // from Endpoint::take_native_guest_motion, not the old pending CDB wish.
+    r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(role))return false;
+    u64 still{};if(!r->managed->controller.drive(story,witness)||!r->participant||!r->participant->body_native_exact(still)||still!=current_step)return false;
+    r->managed->applied_step=still;return true;
+}
+bool close_managed_participant(Row& r){
+    if(!r.managed)return true;
+    auto& m=*r.managed;if(m.closing)return false;m.closing=true;
+    // Withdraw role first, but preserve exact local marks until the actual
+    // native inverse. No callback into the stock scheduler at this point.
+    endpoint_.disable_native_guest_role_host();
+    const auto role=m.role_life.mark();
+    if(m.held&&!managed_hooks_.retire(r.lease,role))return false;
+    m.held=false;m.role_life.retire();
+    // Close real stock body/model/actor and exact protected NETID row before
+    // clearing the independent movement owner. No lease-current callback or
+    // generic net_Destroy is needed during this native inverse.
+    if(!r.participant||!r.participant->close())return false;
+    r.participant.reset();
+    if(m.started&&!m.controller.retire_after_detach())return false;
+    m.started=false;
+    if(m.story&&!guest_story::native::release(*m.story))return false;
+    m.story.reset();r.managed.reset();return true;
+}

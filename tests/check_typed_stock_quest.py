@@ -28,8 +28,20 @@ def main():
     assert 'lua_rawget' in classifier and 'lua_dump' in classifier and 'lua_gethook(vm)' in classifier
     assert 'lua_cpcall(vm,raw_read,&r)' in classifier and 'lua_pcall(scratch' in classifier
     assert 'lua_pcall(vm,' not in classifier and 'luaL_loadbuffer(vm,' not in classifier
-    commit=native[native.index('Status commit('):]
-    ordered(commit,'gate().take','story->TransferInfo','const auto immediate=canonical()','metadata::loaded_task(*v->root,*current_xml)','UpdateState()','Level().GameTaskManager().SetTaskState','gate().finish','stock_quest::refresh_canonical_journal()')
+    commit=native[native.index('Status execute('):native.index('bool poisoned()')]
+    ordered(commit,'story->TransferInfo','const auto immediate=canonical()','metadata::loaded_task(*v->root,*current_xml)','UpdateState()','Level().GameTaskManager().SetTaskState','gate().finish','stock_quest::refresh_canonical_journal()')
+    old=native[native.index('Status commit('):native.index('bool conversation_active()')]
+    ordered(old,'gate().take','execute(&*v')
+    multi=native[native.index('ConversationResult conversation_choose('):native.index('ConversationResult conversation_begin_normal(')]
+    ordered(multi,'inspect_graph','conversation().choose','gate().take','execute(&terminal')
+    assert native.count('story->TransferInfo')==1
+    assert 'metadata::dialogue_graph_xml' in native and 'metadata::loaded_graph' in native
+    assert 'native::talk_claim_current(*request)' in native and 'native::talk_finish_checked(*request,DialogueResult::accepted)' in native
+    assert 'native::talk_publish_for(offer,f->scope.peer)' in native
+    assert 'if(!owner||owner->peer!=link.peer||owner->member.player()!=expected.member||!owner->lease_life.same(expected.lease))return {};' in native
+    assert 'oxrmp::native::talk_offer_owner()!=link.peer||oxrmp::native::talk_offer().generation!=link.generation' in native
+    cui=text('adapters/openxray16/dialogue_native.inc')
+    assert 'if(oxrmp::native::is_host()&&oxrmp::native::talk_offer_owner())return true;' in cui
     assert not any(x in commit for x in ('db.actor','RunTalkDialog(','SayPhrase(','GiveGameTaskToActor(','get_money()+','set_money(','DropItem(','Take('))
     assert 'if(menu_session::wants_campaign()&&typed_stock_quest::native::poisoned())return true;' in runtime
     rollback=text('adapters/openxray16/party_rollback_runtime.inc')

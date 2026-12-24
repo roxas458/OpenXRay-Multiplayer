@@ -25,5 +25,5 @@ assert attach.index('OXRMP_RegisterHostParticipant')<attach.index('actor_life_.e
 close_actor=owner.split('bool HostParticipant::close()',1)[1]
 assert close_actor.index('OXRMP_UnregisterHostParticipant')<close_actor.index('delete actor_')<close_actor.index('actor_life_->retire()')
 assert source.index('r.complete=true')<source.index('controller_life_.emplace()')
-assert 'active_body_life_' not in owner+source  # no body/solver evidence exists yet
+assert '#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)' in owner and '#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)' in source  # separate explicit actual body option
 print('HOST_NATIVE_RESOURCES_SOURCE_OK')

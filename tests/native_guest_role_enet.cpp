@@ -29,18 +29,23 @@ public:
 }
 struct Body{};
 template<class F> void wait(const char* label,F f){const auto end=steady_clock::now()+seconds(5);while(steady_clock::now()<end){if(f())return;std::this_thread::sleep_for(milliseconds(2));}throw std::runtime_error(std::string("wait: ")+label);}
-int main()try{
+int main(int argc,char** argv)try{
     const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest({{1,2},{3,4}},"game-clock"),wire_version};
     const auto level=campaign_level_id(profile.adapter);constexpr std::uint64_t epoch=71;
     const personal::Guid campaign{700,414};auto member=*personal::bind_guest(profile,campaign,{5,17}),wrong=*personal::bind_guest(profile,campaign,{5,18});
-    Endpoint host,guest,legacy;std::uint16_t port=46910;while(port<46940&&!host.listen_dropin(port,profile,825))++port;
-    CHECK(port<46940&&host.ready()&&host.enable_observer_control_host());
+    Endpoint host,guest,legacy;std::uint16_t port=46910,guest_port{};int transit=0;
+    if(argc==4){ // fixed local fixture relay supplies two distinct loopback ports and known one-way delay
+        const auto hp=std::stoul(argv[1]),gp=std::stoul(argv[2]);transit=std::stoi(argv[3]);
+        CHECK(hp>1024&&hp<=65535&&gp>1024&&gp<=65535&&hp!=gp&&(transit==90||transit==100));
+        port=std::uint16_t(hp);guest_port=std::uint16_t(gp);CHECK(host.listen_dropin(port,profile,825));
+    }else{CHECK(argc==1);while(port<46940&&!host.listen_dropin(port,profile,825))++port;CHECK(port<46940);guest_port=port;}
+    CHECK(host.ready()&&host.enable_observer_control_host());
     EnvironmentState sky;sky.level=level;sky.revision=1;sky.cycle="mist";sky.frame_key={77,78};
     bootstrap::BaselineId base{epoch,level,821,45000,1};
     auto publish_base=[&]{wait("environment sample",[&]{host.poll();return host.observe_environment(sky);});
         (void)host.observe_journal({});return host.publish_agent_scan(true,{})&&host.publish_dropin(profile,campaign,base);};
     CHECK(publish_base());
-    CHECK(guest.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true)&&legacy.connect_dropin(port,profile,"127.0.0.1",true,true,true));
+    CHECK(guest.connect_dropin(guest_port,profile,"127.0.0.1",true,true,true,false,true)&&legacy.connect_dropin(port,profile,"127.0.0.1",true,true,true));
     observer_control::Book<Body> book;int server,scene,story;
     auto pump=[&]{host.poll();if(guest.active())guest.poll();if(legacy.active())legacy.poll();host.enable_observer_actions_host(member);
         const auto links=host.observer_control_links();const observer_control::Scope s{&server,&scene,&story,epoch,links.world,level};
@@ -107,7 +112,7 @@ int main()try{
     // while continuing native proof/ACK refresh. No fresh publish renews it.
     auto released=intent;released.jump=false;
     wait("one held idle sample",[&]{tick();return guest.submit_native_guest_motion(o,member,grant,local,released);});
-    const auto expiry=steady_clock::now()+milliseconds(300);while(steady_clock::now()<expiry){tick();std::this_thread::sleep_for(milliseconds(2));}
+    const auto expiry=steady_clock::now()+milliseconds(300+transit);while(steady_clock::now()<expiry){tick();std::this_thread::sleep_for(milliseconds(2));}
     CHECK(!host.take_native_guest_motion(*lease)&&host.native_guest_role_current(*lease));
     // Native proof loss cannot keep or restore authority on this grant.
     actual=false;wait("native active proof lost",[&]{drive();return !guest.native_guest_role_view(o,member,grant,local)&&!host.native_guest_role_current(*lease);});
@@ -153,6 +158,6 @@ int main()try{
     CHECK(guest.acknowledge_native_guest_role(o,member,grant,local3));wait("third ACK",[&]{++sample_role.step;drive();return bool(host.native_guest_role_current(*lease));});
     wait("stalled physical solver",[&]{drive();auto r=guest.native_guest_role_view(o,member,grant,local3);if(r)CHECK(guest.acknowledge_native_guest_role(o,member,grant,local3));return !host.native_guest_role_current(*lease);});
     CHECK(!host.publish_native_guest_role(role));
-    std::cout<<"NATIVE_MANAGED_ROLE_ENET_OK actual role request, independently verified host source, repeated scoped ACK, proof loss and no stock Ready\n";
+    std::cout<<"NATIVE_MANAGED_ROLE_ENET_OK actual role request, independently verified host source, repeated exact scoped ACK, own movement/jump/expiry, proof loss and no stock Ready\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}

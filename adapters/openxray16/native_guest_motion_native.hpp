@@ -25,6 +25,7 @@ class HostController final {
     struct State;
     std::unique_ptr<State> state_;
     const std::thread::id thread_=std::this_thread::get_id();
+    bool used_{}; // single-use exact native controller lifetime
 public:
     HostController();HostController(const HostController&)=delete;HostController& operator=(const HostController&)=delete;
     ~HostController();

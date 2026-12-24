@@ -717,3 +717,52 @@ proxy until genuine managed actor rendering is installed). Portable owner
 contract tests cover exact lease/mark, strictly advancing solved steps, stale
 sample expiry and same-Offer no-fallback. Activation remains contingent on the
 actual managed Registry/host native body/controller transaction.
+
+### Actual host neutral solver owner frame (matched bootstrap only)
+
+The full matched host body fixture can be requested with the additional
+explicit `OXRMP_HOST_NATIVE_MANAGED_ROLE_FIXTURE=1` alongside the previous
+host private native participant and resources options. An exact guest OV4
+request and real host candidate resources are required before taking over.
+The Registry installs the distinct deny-only managed Book first, then holds
+the exact pending lease (no old kinematic movement or actions), then creates
+the actual host's protected native body and opens its own real HostController.
+This fixture is not enabled by ordinary `HostObserverWalk` or production
+launcher paths. A missing matching build/owner proof refuses this route.
+
+Each host Level owner frame (before the actual non-MT stock solver) observes
+only a genuine advanced physical step. Motion controller observation and
+independent actual HostParticipant body/CForm/AI readback must agree exactly
+on step, body and pitch before the canonical private CSE is updated, the
+verified actual solved OC heartbeat/presentation supplied, and native OV1/OV2
+published. No pending CDB seed can move the native actor after takeover.
+Neutral control is then applied for the next stock step. An advance without
+both genuine native readbacks, wrong step, stale scope or failed exact inverse
+is a refusal, not an accepted position.
+
+The current stock body bootstrap intentionally excludes dynamic object
+contact/merge callbacks. Its actual static contacts and physics solve are
+useful provisioning evidence, but **do not create a gameplay managed role**.
+The actual Registry claim has no action-admission witness, and this owner
+frame does not publish an OV4 grant or consume managed movement wishes. When
+actual dynamic role authority is implemented, it must independently prove
+that native role before role publication and guest ACK. No stock Connected,
+Ready, ASPLAYER, ALife takeover, story actor or quest/item mutation is created
+here. Withdrawal disables the role listener, retires the exact pending control
+lease/role, closes the actual native actor/body/protected row, retires its
+movement owner against the real detached actor, then releases Book and removes
+its CSE/native client. No reversion to old pending CDB authority occurs.
+
+Native integration check: exact committed matched source tree
+`94f9243c95d597413738f0238f02c3b0b668dbd0` at `95565aa`, stock engine pin
+`e973013044fd9afcfa4eb214a811988d14b71a0d`, all eleven optional source flags
+applied. The actual edited `Level.cpp` (including Registry/Runtime,
+pending-resident handoff, typed quest/currency and host body integration)
+compiled successfully. `actor_communication.cpp` initially caught the real
+stock `GetServerClient()` return type `IClient*`; the independent actor0
+owner-backreference check was corrected through the already matched typed
+`story->owner` and that actual TU compiled successfully too. This is native
+source compilation only, using the exact current core/adapter headers and
+matching pinned external headers; no old ABI binary was linked or claimed as
+the new full kit. Full linked cold fixture and actual retail runtime remain
+separate verification.

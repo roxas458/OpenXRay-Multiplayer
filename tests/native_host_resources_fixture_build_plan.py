@@ -17,6 +17,9 @@ for bad in (text+'\ntarget_compile_definitions(xrGame PRIVATE OXRMP_NATIVE_GUEST
             declarations('xrGame',fixture.GAME_DEFINES[:-1]),text+'\n'+text):
     fails(lambda:fixture.require_defines(bad,'xrGame',fixture.GAME_DEFINES))
 assert set(fixture.base.FLAGS)<set(fixture.FLAGS)
+assert fixture.BODY_FLAG not in fixture.FLAGS and fixture.BODY_DEFINE not in fixture.GAME_DEFINES
+fixture.require_receipts(fixture.BODY_TARGET,fixture.BODY_RECEIPT)
+fails(lambda:fixture.require_receipts(fixture.BODY_TARGET,'native body passed'))
 assert '--native-guest-host-resources-fixture' not in fixture.base.FLAGS
 for target,receipt in fixture.RECEIPTS.items():
     lines=(receipt,) if isinstance(receipt,str) else receipt

@@ -84,6 +84,7 @@ void clear_components() {
 bool campaign_actions_blocked() noexcept {
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
     if(menu_session::wants_campaign()&&typed_stock_quest::native::poisoned())return true;
+    if(menu_session::wants_campaign()&&personal_currency::native::checkpoint_blocked())return true;
 #endif
     return party_rollback::actions_blocked();
 }

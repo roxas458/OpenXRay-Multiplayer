@@ -46,6 +46,8 @@ if(OXRMP_TESTS AND Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_
     --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
   add_test(NAME prepared_empty_inventory_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_prepared_empty_inventory.py"
     --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
+  add_test(NAME personal_currency_native_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_personal_currency_native.py"
+    --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
   add_test(NAME native_ruck_transfer_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_ruck_transfer.py"
     --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
 endif()

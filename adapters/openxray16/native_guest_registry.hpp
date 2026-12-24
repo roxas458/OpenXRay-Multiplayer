@@ -14,6 +14,13 @@
 #include <cmath>
 #include <functional>
 #include <thread>
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+#include "native_guest_motion_native.hpp"
+#include "guest_story_native.hpp"
+#include "native_guest_seed_gate.hpp"
+#include "campaign_world.hpp"
+#include "Actor.h"
+#endif
 
 namespace oxrmp::native_guest {
 // Pre-admission native server transaction, not a gameplay actor/client.
@@ -82,14 +89,39 @@ public:
     using Excluded=std::function<bool(u16,const CSE_Abstract*)>; // exact local stock row must be absent from host ALife
     using Pose=std::function<std::optional<Seed>(const Lease&)>; // actual local native Body, not guest packet pose
     using GameRead=std::function<std::optional<native_guest_actor::GameClock>(const Lease&)>; // actual native host Level/Game/ALife, no guest clock
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    // Owner-thread callbacks supplied ONLY by actual host Runtime. Native
+    // role proof and body observation are local, never guest pose requests.
+    struct ManagedHooks{
+        std::function<bool(const Lease&,const lifetime::Mark&)> begin,retire;
+        std::function<bool(const Lease&,const lifetime::Mark&,const native_guest_seed::Solved&)> feedback;
+        explicit operator bool()const noexcept{return begin&&retire&&feedback;}
+    };
+#endif
 private:
     struct ClientDelete {void operator()(xrClientData* client)const noexcept{xr_delete(client);}};
     using ClientOwner=std::unique_ptr<xrClientData,ClientDelete>;
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    struct ManagedState{
+        guest_story::Scope exact;lifetime::Owner role_life;
+        std::optional<guest_story::Book::Ticket> story;
+        std::optional<guest_motion::SolvedBody> solved;
+        guest_motion::HostController controller;
+        u64 applied_step{};
+        bool held{},started{},closing{};
+        explicit ManagedState(guest_story::Scope scope):exact(std::move(scope)){}
+    };
+    ManagedHooks managed_hooks_;
+    static inline std::uint64_t managed_generation_=0;
+#endif
     struct Row{
         Lease lease;personal::Binding member;xrClientData* client;ClientID client_id;lifetime::Mark client_lifetime;
         std::unique_ptr<Actor> actor; lifetime::Owner mark;
 #if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
         std::unique_ptr<HostParticipant> participant;
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        std::unique_ptr<ManagedState> managed;
+#endif
 #endif
         // Managed only by the explicit closed owner-frame adapter below. The
         // lower-level fixture transaction may still borrow an exact client.
@@ -210,6 +242,9 @@ private:
         // The real local CActor must retire while the exact CSE, stock
         // owner and all three native marks still resolve.
 #if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        if(r.managed&&!close_managed_participant(r))return false;
+#endif
         if(r.participant){if(!r.participant->close())return false;r.participant.reset();}
 #endif
         r.mark.retire();
@@ -329,9 +364,15 @@ private:
         return row->participant->refresh(*observation)&&row->participant->linked();
     }
 #endif
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+#include "native_guest_managed_frame.inc"
+#endif
     bool refresh_prepared(const Handle& h,const Lease& lease,const personal::Binding& binding){
         try{
             if(!gate_ready()||!verify(h,lease,binding)||server_.GetClientsCount()!=2||!pose_)return false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+            if(auto* r=find(h);r&&r->managed)return frame_managed(h,lease,binding);
+#endif
             const auto seed=pose_(lease);
             if(!valid_seed(seed)||!verify(h,lease,binding))return false;
             auto* row=find(h);if(!row||!row->owned_client)return false;
@@ -345,11 +386,18 @@ private:
             // close the Gate. Do not retain a borrowed native/Endpoint ref.
             if(!gate_ready())return false;
             const auto current=endpoint_.native_guest_actor_binding(lease);
-            return current&&observer_action::same(*current,binding)&&verify(h,lease,binding);
+            if(!current||!observer_action::same(*current,binding)||!verify(h,lease,binding))return false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+            if(managed_hooks_){if(const auto request=endpoint_.native_guest_role_request(lease))return begin_managed(h,lease,binding,*request);}
+#endif
+            return true;
         }catch(...){return false;}
     }
     bool close_managed(bool boundary){
         if(thread_!=std::this_thread::get_id()||!owns_domain_||!erase_stage())return false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        if(managed_hooks_)endpoint_.disable_native_guest_role_host();
+#endif
         for(auto& row:rows_)if(row&&row->owned_client){
             auto h=handle(*row);
             if(!boundary){
@@ -419,6 +467,16 @@ public:
         host_participant_fixture_=true;return true;
     }
 #endif
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    bool enable_managed_fixture(ManagedHooks hooks){
+        if(!host_participant_fixture_||!host_resources_fixture_||!story_anchor()||!gate_ready()||has_prepared_native_state()||managed_hooks_||!hooks||
+           !endpoint_.enable_native_guest_role_host())return false;
+        managed_hooks_=std::move(hooks);return true;
+    }
+    bool has_managed_role()const noexcept{
+        return thread_==std::this_thread::get_id()&&std::any_of(rows_.begin(),rows_.end(),[](const auto& r){return r&&r->managed;});
+    }
+#endif
     bool detach_lifecycle(){
         if(thread_!=std::this_thread::get_id()||!owns_domain_)return false;
         if(!close_managed(false))return false;
@@ -474,6 +532,9 @@ public:
         Observation value{r->id,r->client->ID.value(),actual->body,actual->pitch,r->birth,r->lease.offer().token,r->member.player(),scope_.world};
 #if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
         if(host_participant_fixture_&&(!r->participant||!r->participant->linked()||!r->participant->matches(value)))return {};
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        if(r->managed&&(!r->managed->solved||!(r->managed->solved->body==value.body)||r->managed->solved->pitch!=value.pitch))return {};
+#endif
 #endif
         return value;
         }catch(...){return {};}

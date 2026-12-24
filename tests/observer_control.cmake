@@ -83,6 +83,13 @@ if(OXRMP_TESTS)
     target_link_libraries(oxrmp_native_guest_role_enet PRIVATE oxrmp_net)
     add_test(NAME native_guest_role_enet COMMAND oxrmp_native_guest_role_enet)
     set_tests_properties(native_guest_role_enet PROPERTIES TIMEOUT 25)
+    if(Python3_Interpreter_FOUND)
+      foreach(profile wan180 wan200)
+        add_test(NAME native_guest_role_${profile} COMMAND "${Python3_EXECUTABLE}"
+          "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_guest_role_delay.py" $<TARGET_FILE:oxrmp_native_guest_role_enet> ${profile})
+        set_tests_properties(native_guest_role_${profile} PROPERTIES TIMEOUT 25)
+      endforeach()
+    endif()
   endif()
 endif()
 

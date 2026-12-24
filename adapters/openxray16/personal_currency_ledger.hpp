@@ -35,18 +35,52 @@ inline bool same(const Context& a,const Context& b)noexcept{
 class BalanceFields final{
     enum class Phase{prepared,committed,reverted};Phase phase_=Phase::prepared;
     std::uint32_t& local_;std::uint32_t& server_;const Amounts amounts_;
-    BalanceFields(std::uint32_t& local,std::uint32_t& server,Amounts a):local_(local),server_(server),amounts_(a){}
+    std::uint32_t* npc_local_{};std::uint32_t* npc_server_{};const std::optional<Amounts> counterparty_;
+    lifetime::Owner life_;
+    BalanceFields(std::uint32_t& local,std::uint32_t& server,Amounts a,std::uint32_t* npc_local=nullptr,std::uint32_t* npc_server=nullptr,std::optional<Amounts> npc={})
+        :local_(local),server_(server),amounts_(a),npc_local_(npc_local),npc_server_(npc_server),counterparty_(npc){}
+    bool values(bool after)const noexcept{
+        const auto expected=after?amounts_.after:amounts_.before;
+        if(local_!=expected||server_!=expected)return false;
+        if(counterparty_){const auto n=after?counterparty_->after:counterparty_->before;return *npc_local_==n&&*npc_server_==n;}
+        return true;
+    }
+    void write(bool after)noexcept{
+        local_=server_=after?amounts_.after:amounts_.before;
+        if(counterparty_)*npc_local_=*npc_server_=after?counterparty_->after:counterparty_->before;
+    }
 public:
     BalanceFields(const BalanceFields&)=delete;BalanceFields& operator=(const BalanceFields&)=delete;
     static std::unique_ptr<BalanceFields> prepare(std::uint32_t& local,std::uint32_t& server,Amounts a)noexcept{
         try{if(&local==&server||a.before==a.after||local!=a.before||server!=a.before)return {};
             return std::unique_ptr<BalanceFields>(new BalanceFields(local,server,a));}catch(...){return {};}
     }
-    bool matches(Amounts a)const noexcept{return amounts_==a;}
-    bool before()const noexcept{return phase_==Phase::prepared&&local_==amounts_.before&&server_==amounts_.before;}
-    bool after()const noexcept{return phase_==Phase::committed&&local_==amounts_.after&&server_==amounts_.after;}
-    bool commit()noexcept{if(!before())return false;local_=server_=amounts_.after;phase_=Phase::committed;return true;}
-    bool rollback()noexcept{if(!after())return false;local_=server_=amounts_.before;phase_=Phase::reverted;return true;}
+    // A transfer is conserved across two independently mirrored local/native
+    // server money owners. No clamping, mint fallback or partial field write.
+    static std::unique_ptr<BalanceFields> prepare_pair(std::uint32_t& local,std::uint32_t& server,Amounts a,
+        std::uint32_t& npc_local,std::uint32_t& npc_server,Change change)noexcept{
+        try{
+            if(change.kind==Kind::mint_credit||!(plan(a.before,change)==std::optional<Amounts>(a))||
+                &local==&server||&npc_local==&npc_server||&local==&npc_local||&local==&npc_server||&server==&npc_local||&server==&npc_server||
+                local!=a.before||server!=a.before||npc_local!=npc_server)return {};
+            const auto inverse=change.kind==Kind::npc_debit?Kind::npc_credit:Kind::npc_debit;
+            const auto b=plan(npc_local,{inverse,change.amount});if(!b)return {};
+            return std::unique_ptr<BalanceFields>(new BalanceFields(local,server,a,&npc_local,&npc_server,b));
+        }catch(...){return {};}
+    }
+    bool matches(Amounts a,Change change)const noexcept{
+        if(!(amounts_==a)||!(plan(a.before,change)==std::optional<Amounts>(a)))return false;
+        if(change.kind==Kind::mint_credit)return !counterparty_;
+        if(!counterparty_)return false;
+        const auto inverse=change.kind==Kind::npc_debit?Kind::npc_credit:Kind::npc_debit;
+        return plan(counterparty_->before,{inverse,change.amount})==counterparty_;
+    }
+    const std::optional<Amounts>& counterparty()const noexcept{return counterparty_;}
+    lifetime::Mark lifetime()const noexcept{return life_.mark();}
+    bool before()const noexcept{return phase_==Phase::prepared&&values(false);}
+    bool after()const noexcept{return phase_==Phase::committed&&values(true);}
+    bool commit()noexcept{if(!before())return false;write(true);phase_=Phase::committed;return true;}
+    bool rollback()noexcept{if(!after())return false;write(false);phase_=Phase::reverted;return true;}
 };
 // One exact actual guest role and its durable known prior balance. No item
 // bag duplication or Store write here: a successful balance is one field of
@@ -62,14 +96,16 @@ public:
         Ticket(const Ledger* ledger,lifetime::Mark mark,Context c):ledger_(ledger),mark_(mark),context_(std::move(c)){}
     };
     class Receipt final{
-        friend class Ledger;const Ledger* ledger_{};lifetime::Mark mark_;Context context_;Change change_;Amounts amounts_;
-        Receipt(const Ledger* ledger,lifetime::Mark mark,Context c,Change change,Amounts a):ledger_(ledger),mark_(mark),context_(std::move(c)),change_(change),amounts_(a){}
+        friend class Ledger;const Ledger* ledger_{};lifetime::Mark mark_;Context context_;Change change_;Amounts amounts_;lifetime::Mark fields_;std::optional<Amounts> counterparty_;
+        Receipt(const Ledger* ledger,lifetime::Mark mark,Context c,Change change,Amounts a,const BalanceFields& fields)
+            :ledger_(ledger),mark_(mark),context_(std::move(c)),change_(change),amounts_(a),fields_(fields.lifetime()),counterparty_(fields.counterparty()){}
     public:
-        bool same(const Context& c,Change change,Amounts a)const noexcept{return mark_.alive()&&personal_currency::same(context_,c)&&change_==change&&amounts_==a;}
+        bool same(const Context& c,Change change,Amounts a)const noexcept{return mark_.alive()&&fields_.alive()&&personal_currency::same(context_,c)&&change_==change&&amounts_==a;}
+        std::optional<Amounts> counterparty()const noexcept{return same(context_,change_,amounts_)?counterparty_:std::nullopt;}
     };
 private:
     enum class Phase{idle,prepared,host_committed,fenced};Phase phase_=Phase::idle;
-    struct Pending{Context context;Change change;Amounts amounts;lifetime::Owner token;};
+    struct Pending{Context context;Change change;Amounts amounts;lifetime::Owner token;lifetime::Mark fields;};
     const Scope scope_;const live_inventory::Source source_;std::uint32_t balance_{};
     const std::thread::id thread_=std::this_thread::get_id();std::uint64_t last_{};bool busy_{};std::optional<Pending> pending_;
     struct Busy{bool& flag;explicit Busy(bool& f):flag(f){flag=true;}~Busy(){flag=false;}};
@@ -91,7 +127,7 @@ public:
         try{
             Busy hold(busy_);if(!current(s)||!valid(c)||!frozen_metadata||!frozen_metadata(s,c,change)||!current(s)||!valid(c))return {};
             const auto a=plan(balance_,change);if(!a)return {};
-            pending_.emplace(Pending{std::move(c),change,*a,lifetime::Owner{}});phase_=Phase::prepared;
+            pending_.emplace(Pending{std::move(c),change,*a,lifetime::Owner{},lifetime::Mark{}});phase_=Phase::prepared;
             return Ticket(this,pending_->token.mark(),pending_->context);
         }catch(...){finish_stage(Phase::fenced);return {};}
     }
@@ -104,32 +140,32 @@ public:
     std::optional<Receipt> commit(const Ticket& t,const Scope& s,BalanceFields& fields,const Witness& frozen_metadata)noexcept{
         if(busy_||phase_!=Phase::prepared||!ticket(t))return {};
         try{
-            Busy hold(busy_);if(!allowed(s,frozen_metadata)||!fields.matches(pending_->amounts)||!fields.before())return {};
-            Receipt proof(this,t.mark_,pending_->context,pending_->change,pending_->amounts); // all receipt state before native mutation
+            Busy hold(busy_);if(!allowed(s,frozen_metadata)||!fields.matches(pending_->amounts,pending_->change)||!fields.before())return {};
+            Receipt proof(this,t.mark_,pending_->context,pending_->change,pending_->amounts,fields); // all receipt state before native mutation
             if(!fields.commit())return {};
-            phase_=Phase::host_committed;return proof;
+            pending_->fields=fields.lifetime();phase_=Phase::host_committed;return proof;
         }catch(...){finish_stage(Phase::fenced);return {};}
     }
     // Host-native balance commit alone is NOT an award or a checkpoint.
     // The exact canonical quest/NPC transaction and actual remote native
     // apply must independently confirm this receipt before the ledger opens.
     bool finish(const Ticket& t,const Receipt& r,const Scope& s,BalanceFields& fields,const Witness& canonical,const Witness& replica)noexcept{
-        if(busy_||phase_!=Phase::host_committed||!ticket(t)||r.ledger_!=this||!r.mark_.same(t.mark_)||!r.same(pending_->context,pending_->change,pending_->amounts))return false;
+        if(busy_||phase_!=Phase::host_committed||!ticket(t)||r.ledger_!=this||!r.mark_.same(t.mark_)||!r.fields_.same(fields.lifetime())||!pending_->fields.same(fields.lifetime())||!r.same(pending_->context,pending_->change,pending_->amounts))return false;
         try{
-            Busy hold(busy_);if(!fields.matches(pending_->amounts)||!fields.after()||!current(s)){finish_stage(Phase::fenced);return false;}
+            Busy hold(busy_);if(!current(s)||!fields.matches(pending_->amounts,pending_->change)||!fields.after()){finish_stage(Phase::fenced);return false;}
             if(!allowed(s,canonical)||!allowed(s,replica))return false;
             if(!fields.after()){finish_stage(Phase::fenced);return false;}
             balance_=pending_->amounts.after;finish_stage(Phase::idle);return true;
         }catch(...){finish_stage(Phase::fenced);return false;}
     }
-    // Explicit no-other-commit witness (canonical/NPC and remote have NOT
-    // applied). Only then undo exact fields. Once any host write is attempted,
+    // Explicit no-other-commit witness (canonical action, independent NPC
+    // change beyond this paired payment and remote have NOT applied). Only then undo exact fields. Once any host write is attempted,
     // failure fences this owner for verified common checkpoint recovery.
     bool fail(const Ticket& t,const Scope& s,BalanceFields& fields,const Witness& no_other_commit)noexcept{
         if(busy_||!ticket(t))return false;
         try{Busy hold(busy_);
-            if(phase_==Phase::prepared){const bool unchanged=fields.matches(pending_->amounts)&&fields.before()&&allowed(s,no_other_commit);finish_stage(unchanged?Phase::idle:Phase::fenced);return unchanged;}
-            const bool restored=phase_==Phase::host_committed&&allowed(s,no_other_commit)&&fields.matches(pending_->amounts)&&fields.rollback();
+            if(phase_==Phase::prepared){const bool unchanged=allowed(s,no_other_commit)&&fields.matches(pending_->amounts,pending_->change)&&fields.before();finish_stage(unchanged?Phase::idle:Phase::fenced);return unchanged;}
+            const bool restored=phase_==Phase::host_committed&&pending_->fields.same(fields.lifetime())&&allowed(s,no_other_commit)&&fields.matches(pending_->amounts,pending_->change)&&fields.rollback();
             finish_stage(Phase::fenced);return restored;
         }catch(...){finish_stage(Phase::fenced);return false;}
     }
