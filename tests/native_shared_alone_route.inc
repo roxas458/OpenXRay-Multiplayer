@@ -1,0 +1,76 @@
+#include "oxrmp/checkpoint_state.hpp"
+#include <optional>
+#include <string>
+#include <iostream>
+using namespace oxrmp;
+namespace oxrmp::checkpoints {
+using Clock=std::chrono::steady_clock;
+namespace GameGraph { using _GRAPH_ID=std::uint16_t; }
+using u32=std::uint32_t;
+struct Fvector {};
+/*NATIVE_DEFS*/
+State s;
+checkpoint::Departure barrier;
+std::uint64_t departure_epoch=0,expected_arrival=0;
+std::string expected_name;
+std::uint32_t sequence=0;
+bool CallOfPripyatMode=true;
+namespace native {
+    bool shared=true,host=true,connected=true,can_freeze=true,frozen=false;
+    std::uint64_t epoch=3;
+    std::vector<std::uint64_t> peers;
+    bool session_ready(){return connected;}
+    std::uint64_t connection_epoch(){return epoch;}
+    std::uint64_t sync_self(){return 1;}
+    bool shared_campaign(){return shared;}
+    bool is_host(){return host;}
+    std::vector<std::uint64_t> sync_members(){return peers;}
+    bool sync_freeze_travel(const std::vector<std::uint64_t>& expected){if(!can_freeze||frozen||expected!=peers)return false;frozen=true;return true;}
+    void sync_thaw_travel(){frozen=false;}
+    void sync_expect_arrival(std::uint64_t){}
+}
+namespace menu_session {bool wanted=true;bool wants_campaign(){return wanted;}}
+namespace party_rollback {bool safe=true;bool blocks_travel(){return false;}bool begin_travel(){return safe;}}
+template<class T>const char* tr(const char* en,const T*){return en;}
+void notice(const std::string&){}
+void cancel(const char*){throw "unexpected host-party cancel";}
+void send_all(const SyncFrame&){}
+void reply(SyncVerb){}
+bool begin(SyncVerb,const Exit*){throw "unexpected nonempty host roster";}
+std::uint64_t nonce(){return 1234;}
+struct NET_Packet{std::optional<Exit> proposed;};
+std::optional<Exit> local_exit(NET_Packet& p){return p.proposed;}
+/*NATIVE_FUNCS*/
+}
+using namespace oxrmp::checkpoints;
+#define CHECK(x) do{if(!(x)){std::cerr<<"native route check line "<<__LINE__<<": " #x "\n";return 1;}}while(false)
+int main(){
+    NET_Packet unsupported{},valid{},changed{};
+    Exit x;x.level=7;x.target=12;x.key=99;x.target_name="jupiter";x.accepted=Clock::now();
+    valid.proposed=x;changed.proposed=x;changed.proposed->key++;
+    // No frozen roster or stock call for an invalid exit, even with no guests.
+    CHECK(gate_exit(unsupported)&&!native::frozen&&!travel_slot());
+    native::can_freeze=false;CHECK(gate_exit(valid)&&!native::frozen&&!travel_slot());native::can_freeze=true;
+    party_rollback::safe=false;CHECK(gate_exit(valid)&&!native::frozen&&!travel_slot());party_rollback::safe=true;
+    CHECK(!gate_exit(valid)&&native::frozen&&s.unaccompanied&&travel_slot());
+    const std::string first=travel_slot();CHECK(first=="oxrmp_tr_1234_1_1");
+    CHECK(confirmed_route(valid)&&!confirmed_route(changed)&&!confirmed_route(unsupported));
+    // The pinned stock callback may alter the route; recheck after it.
+    CHECK(begin_native_route(valid)&&!begin_native_route(valid)&&!confirmed_route(changed));
+    native::epoch++;CHECK(!confirmed_route(valid));native::epoch--;
+    native::peers={2};CHECK(!confirmed_route(valid));native::peers.clear();
+    travel_outcome(false);CHECK(!native::frozen&&!s.unaccompanied&&!travel_slot()&&!confirmed_route(valid));
+    CHECK(!gate_exit(valid)&&travel_slot()&&first!=travel_slot());
+    CHECK(begin_native_route(valid));travel_outcome(true);
+    // A verified arrival retains the source admission fence through teardown,
+    // but no later route can reuse this transaction or the save destination.
+    CHECK(native::frozen&&s.unaccompanied&&gate_exit(valid)&&!travel_slot()&&!confirmed_route(valid));
+    release_fence();CHECK(!native::frozen);
+    CHECK(!confirmed_route(valid));
+    sequence=UINT32_MAX;CHECK(gate_exit(valid)&&!native::frozen&&!travel_slot());
+    // Ordinary Solo and Free Play retain stock unvalidated host-alone route behavior.
+    native::shared=false;menu_session::wanted=false;
+    CHECK(!gate_exit(unsupported)&&!native::frozen&&!travel_slot());
+    native::connected=false;CHECK(!gate_exit(unsupported));
+    std::cout<<"NATIVE_SHARED_ALONE_ROUTE_GUARD_OK\n";
+}

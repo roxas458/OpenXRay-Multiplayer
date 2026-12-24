@@ -27,8 +27,10 @@ int main() {
  if(may(false,true,false,false,false,false,{}) || may(true,true,false,false,false,false,{}) ||
     may(true,true,false,false,false,true,{}) || may(true,true,true,true,false,false,{2,3}) ||
     may(true,false,true,true,false,true,{2,3}) || !may(true,true,true,true,false,true,{2,3}) ||
-    may(true,true,true,true,false,true,{2}) || !may(true,true,true,true,true,false,{}) ||
-    may(true,true,true,false,true,false,{}) || may(true,true,true,true,true,false,{4}))return 33;
+    may(true,true,true,true,false,true,{2}) ||
+    may(true,true,true,false,true,false,{}) || may(true,true,true,true,true,false,{4}) ||
+    may(true,true,true,true,true,false,{}) || !may(true,true,true,true,true,true,{}) ||
+    may(true,true,true,true,true,true,{4}))return 33;
  checkpoint::Guest authorised=g;if(authorised.receive(h.frame)!=A::commit ||
     !checkpoint::may_stage(true,true,false,false,false,true,roster,authorised,{}) ||
      checkpoint::may_stage(true,false,false,false,false,true,roster,authorised,{}))return 34;

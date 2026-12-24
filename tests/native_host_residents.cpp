@@ -8,8 +8,9 @@
 extern SFillPropData fp_data;
 #endif
 namespace {
+constexpr auto fixture_class=xray::make_clsid("OX_RESID");
 struct NoSpawn final:CObjectItemAbstract{
-    NoSpawn():CObjectItemAbstract(CLSID_OBJECT_ACTOR,"resident_test_actor"){}
+    NoSpawn():CObjectItemAbstract(fixture_class,"resident_test_actor"){}
     ObjectFactory::ClientObjectBaseClass* client_object()const override{std::abort();}
     CSE_Abstract* server_object(LPCSTR)const override{std::abort();}
 };
@@ -22,7 +23,7 @@ int main(){
     int rc=0;{
         // If constructor accidentally follows the optional normal `custom_data`
         // path it would access the nonexistent ALife/FS in this test process.
-        static char config[]="[actor]\nclass=O_ACTOR\nef_creature_type=1\nmax_item_mass=35\ncustom_data=not-mounted-in-this-fixture\n";
+        static char config[]="[actor]\nclass=OX_RESID\nef_creature_type=1\nmax_item_mass=35\ncustom_data=not-mounted-in-this-fixture\n";
         IReader reader(config,sizeof(config)-1);CInifile settings(&reader);pSettings=&settings;
         auto* cat=xr_new<Catalog>();g_object_factory=cat;cat->enable();
 #ifndef MASTER_GOLD
@@ -30,7 +31,7 @@ int main(){
 #endif
         Fvector spawn;spawn.set(1,2,3);
         if(resident::Body::at_host(spawn,xray::make_clsid("WRONG   ")))rc=1;
-        auto first=resident::Body::at_host(spawn,CLSID_OBJECT_ACTOR),second=resident::Body::at_host(spawn,CLSID_OBJECT_ACTOR);
+        auto first=resident::Body::at_host(spawn,fixture_class),second=resident::Body::at_host(spawn,fixture_class);
         if(!first||!second||first==second||!first->detached()||!second->detached())rc=2;
         if(!rc){
             native::RemoteView view{};view.id=22;view.health=1000;view.position={4,5,6};view.body_yaw=1.5f;view.pose_age_s=.1;

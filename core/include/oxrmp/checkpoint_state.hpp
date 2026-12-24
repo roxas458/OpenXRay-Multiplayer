@@ -72,7 +72,7 @@ struct Guest {
 inline bool may_stage(bool bound, bool same_epoch, bool is_host, bool frozen, bool unaccompanied,
     bool replaying, const Host& host, const Guest& guest, const std::vector<std::uint64_t>& live) {
     if(!bound || !same_epoch)return false;
-    if(unaccompanied)return is_host && frozen && live.empty();
+    if(unaccompanied)return is_host && frozen && replaying && live.empty();
     if(!replaying)return false;
     return is_host ? frozen && host.agreed_roster(live)
         : !guest.closed && guest.last.verb==SyncVerb::commit;

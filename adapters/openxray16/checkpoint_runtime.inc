@@ -132,9 +132,14 @@ bool gate_exit(NET_Packet& p) {
     }
     if(native::is_host()&&peers.empty()&&s.host.phase==checkpoint::Phase::idle){
         if(!native::shared_campaign())return false;
+        if(!x||sequence==UINT32_MAX){notice("Unsupported co-op route; leave the party to use this transition alone.");return true;}
         if(!freeze(peers))return true;
         if(!party_rollback::begin_travel()){release_fence();return true;}
-        s.unaccompanied=true;
+        // An empty roster still uses the verified, immutable arrival-save path.
+        // The source is frozen against late joins until the native teardown.
+        const SyncFrame f{nonce(),++sequence,x->level,x->target,x->key,SyncVerb::prepare};
+        s.exit=*x;s.slot=slot_for(f,true);s.queued_at=Clock::now();
+        s.unaccompanied=true;s.replaying=true;
         return false;
     }
     if(!x){notice("Unsupported co-op route; leave the party to use this transition alone.");return true;}
@@ -156,7 +161,7 @@ bool confirmed_route(NET_Packet& p) {
         // Both normal and direct stock calls pass here, also after the native
         // pre-change script. No connected shared guest may stage an unagreed save.
         if(!checkpoint::may_stage(native::shared_campaign(),s.epoch==native::connection_epoch(),
-            native::is_host(),s.frozen,s.unaccompanied,s.replaying,s.host,s.guest,native::sync_members()))return false;
+            native::is_host(),s.frozen,s.unaccompanied,s.replaying&&!s.slot.empty(),s.host,s.guest,native::sync_members()))return false;
     }
     if(!s.replaying)return true;
     const auto x=local_exit(p);
@@ -168,7 +173,11 @@ bool begin_native_route(NET_Packet& p) {
     s.native_started=true;return true;
 }
 void travel_outcome(bool ok) {
-    if(s.unaccompanied){if(!ok)release_fence();return;} // keep source closed until level teardown
+    if(s.unaccompanied){
+        s.replaying=false;s.permit=false;s.slot.clear();s.exit.reset();
+        if(!ok){release_fence();notice("Host arrival save failed; staying on the source level.");}
+        return; // after a verified arrival, keep the source closed until level teardown
+    }
     s.native_started=false;
     if(!s.replaying)return;
     const auto host=native::is_host();

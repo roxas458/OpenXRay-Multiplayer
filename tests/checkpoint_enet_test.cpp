@@ -28,8 +28,12 @@ int travel_admission() {
  if(!op.begin(f,ids))return 26;
  f.verb=SyncVerb::ready;if(!op.receive(ids[0],f)||!op.agreed_roster(host.sync_members()))return 27;
  member.close();if(!spin([&]{return host.sync_members().empty();})||op.agreed_roster(host.sync_members()))return 28;
+ // A disconnect does not reopen the frozen source, even for the same client.
+ if(!late.connect(port,p)||!spin([&]{return !late.active();})||late.id()||!host.sync_members().empty())return 30;
  host.thaw_travel();if(!late.connect(port,p)||!spin([&]{return late.id()!=0;})||!late.ready()||
     !spin([&]{return host.sync_members().size()==1;})||rejected)return 29;
+ // A new connection cannot reuse the departed member's vote or route receipt.
+ if(late.id()==ids[0]||op.agreed_roster(host.sync_members())||op.receive(late.id(),f))return 31;
  return 0;
 }
 int main() {
