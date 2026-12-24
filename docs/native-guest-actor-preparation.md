@@ -154,3 +154,153 @@ not a switch to flip after resource preparation:
 
 There is no second ALife, generic spawn/import, local Game/HUD activation,
 native actor ID assignment or local actor-control path in this bridge.
+
+## Host-side real actor visual admission: pinned blocker and next boundary
+
+The detached `Prepared` CActor is a genuine stock object, but it does not yet
+own character physics, a visual, an AI location or a stock object-list entry.
+It must not be promoted merely to make something resembling another player
+appear. The ordinary stock visual/registration methods are **not** safe
+initialization shortcuts for this object:
+
+- `CGameObject::cNameVisual_set` calls the actual renderer model allocator and
+  then calls virtual `OnChangeVisual`. For a CActor with an animated model,
+  `Actor_Network.cpp:CActor::OnChangeVisual` reloads the step/damage setup,
+  installs skeleton callbacks, loads the stock motion tables, reattaches the
+  inventory and unconditionally calls `m_pPhysics_support->in_ChangeVisual`.
+  The detached actor explicitly has no such physics support. Stock `Load`
+  also requires the movement controller, and normal `CActor::_construct`
+  creates `CCharacterPhysicsSupport` and other native resources. Skipping the
+  physics call or directly writing `renderable.visual` on a detached CActor
+  would make another render shell, not a fully initialized actor.
+- `CObjectList::net_Register` writes the exact ID map without a Ready check,
+  and `net_Unregister` clears by ID. A dormant map entry may be looked up by
+  `CLevel::cl_Process_Event` and immediately dispatched to `OnEvent` (including
+  stock destroy processing) or by `CObjectList::net_Import` and immediately
+  dispatched to `net_Import`. Neither dispatch first checks Ready, processing
+  or remote role. The standard active/sleep lists have additional update,
+  export and destroy responsibilities. Merely adding the candidate to a
+  sleeping list, without admission and a symmetric stock-compatible lifetime,
+  is therefore not safe. This applies even to a host-local CActor, distinct
+  from the story actor.
+
+The next actual milestone needs to initialize one nonfocused host CActor
+under the exact host-owned CSE/lease/birth: verified local stock actor section,
+role-appropriate movement/physics, required actor memory/location and inventory
+resources, actual model with stock local skeleton/motion prerequisites, and
+an explicit stock-dispatch admission/withdrawal boundary. The story actor,
+`g_actor`, and `CurrentEntity` must remain unchanged. After genuine admission,
+use the **existing** `CActor::renderable_Render` path: it submits the real
+`Visual()` and `XFORM()` and then renders its own inventory/attachments. Do not
+retain that lease's `PendingMesh` as a second visual, or bypass the stock actor
+with another proxy. Model root is horizontal `rotateY(-stock_model_yaw)` and
+position; wire look pitch belongs to the validated torso/camera, not root tilt.
+Movement must come from the actual host-applied body, not untrusted keyboard
+input or an independent client simulation. Until a symmetric, verified
+native lifetime exists, there is no stock registration, script/AI activation,
+new physics simulation, or gameplay Ready. Actual game assets and main-pass
+visibility still need the matched retail CoP test.
+
+`tests/native_actor_visual_admission_audit.py --engine <pinned-checkout>`
+checks the exact stock dependency and unguarded map dispatch against pristine
+source at the pinned revision (even if local engine overlay edits exist).
+This is a low-memory source witness, not a renderer/physics runtime test. It
+complements the existing native `Prepared` fixture which verifies the real
+stock CActor object is detached and has neither visual nor physics during
+allocation/teardown. No incomplete actor is put into a live ID map or fed a
+stock packet merely to provoke failure.
+
+## Explicit native client Game resource prerequisite
+
+The next source-matched fixture adds an isolated native single-client Game
+resource alongside, but not inside, the actual loaded observer. A generic
+stock Game construction is still unsound: `game_cl_GameState()` loads its
+MainMenu account and schedules itself; `WeaponUsageStatistic::Clear` reads
+`Level().timeServer()`, and `OnSwitchPhase` assumes a live statistic object.
+The ordinary `ScheduledBase::~ScheduledBase` even queues `Unregister` in a
+non-DEBUG build. Skipping the derived constructor's scheduler call alone
+would leave an invalid deferred scheduler operation at teardown.
+
+Use the separate full-engine source option `--prepared-guest-game-context`
+only together with `--prepared-guest-actor`:
+
+```
+python tools/patch_openxray.py --check --prepared-guest-actor --prepared-guest-game-context
+python tools/patch_openxray.py --prepared-guest-actor --prepared-guest-game-context
+```
+
+This changes actual pinned `game_GameState`, `game_cl_GameState`,
+`game_cl_Single`, `game_PlayerState`, offline account and ScheduledBase
+constructor/destructor paths only for the explicit prepared role. A reserved
+bit in `SchedulerData` (checked for unchanged size in the native fixture)
+is initialized and read only by `ScheduledBase`, not the independent
+`CGameObject` scheduler; in that role the original unregister operation is
+not enqueued. The default engine overlay does not edit these scheduler or
+client constructor sources, and the stock authority clock-write guards are
+preserved in the explicit full-kit patch. All engine modules must be rebuilt
+from the same source; this is not available in a standalone xrGame DLL.
+
+`guest_game::Prepared` is an actual private `game_cl_Single` subclass resource
+with a stock, fully initialized offline local_player. It has no supplied or
+loaded online account, keeps its native local-client ID zero and local actor
+GameID `UINT16_MAX` (SKIP, not LOCAL/READY), and initializes campaign
+phase/round plus exact full captured calendar clocks. The expected host
+entity/client IDs in `guest_game::Seed` are a *construction input*, not an
+installed local ID or an ownership claim. The object exposes no Game pointer.
+Its clock getters use only the captured sample and its local clock mutation,
+network import, spawn, pickup, UI connection and scheduler callbacks are
+refused. The original factory path and ordinary SP client behavior are
+unchanged. Its stock Game and PlayerState destruction is explicit and
+never touches an installed world, story actor or local profile.
+
+There is **no live caller** of this resource; current NPSB receipt has identity
+and body state, not the complete clock/phase fields. The fixture accepts a
+validated local seed for constructor verification only. The actual host
+clock source must sample the current native Single `IGameState` under the
+same exact live owner/Offer/lease, including campaign-start, current game,
+current environment and finite **positive** time factors, INPROGRESS phase,
+round and host phase-start tick. Zero or fabricated clocks are refused;
+`EnvironmentState.clock_ms` is only time of day and cannot establish the
+calendar epoch or campaign start. The `phase_started` field belongs to the
+host's 32-bit server time domain; it is not a guest timer. A future admitted
+context needs a bounded host sample/age mapping and fence on load/epoch
+replacement. This fixture performs no local extrapolation or clock replay.
+
+The `prepared_guest_game_seed` portable test checks accepted full clock/owner
+inputs and rejects missing/invalid IDs, missing start, wrong phase, invalid
+calendar, nonfinite/zero/negative factors. The `check_prepared_guest_game_overlay.py`
+source audit checks the new explicit constructor/scheduler guard, preserved
+ordinary behavior and no `CLevel::game` installation. The separate
+`oxrmp_check_prepared_guest_game` Linux native target is intended to exercise
+real patched stock Game/PlayerState constructors, no-global-state changes,
+exact sampled clock getters, invalid local IDs, stale configuration fencing
+and repeated destruction. Until that target is built and run against a
+matching full engine, source validation is not a native execution result.
+
+The audited next admission barriers remain concrete:
+
+- A stock CObjectList sleeping row is not a safe dormant actor: `net_Register`
+  overwrites blindly, `net_Unregister` clears by ID irrespective of pointer,
+  and `CLevel::cl_Process_Event` / `CObjectList::net_Import` can dispatch to
+  `net_Find` rows regardless of local Ready/processing state. Do not insert
+  a partially prepared actor into that table. Native ownership, dispatch
+  role guards, active registration and inverse unregistration require a
+  single owner transaction after the dependencies actually exist.
+- `CPHMovementControl::AllocateCharacterObject(actor)` calls
+  `IsGameTypeSingle()` via the persistent GameType, not just Game::Type.
+  The actual active guest controller needs a consistent explicit persistent
+  role and host difficulty. The stock `CPHWorld::Create` registers its
+  Device frame callback before finishing collision initialization; a real
+  serverless role must acquire a single world under an owner barrier and
+  destroy its actor physical objects before removing the world callback
+  and freeing collision/model state. Do not call generic net_start_client4.
+- `CUIGameSP::SetClGame` requires a real `game_cl_Single`; this fixture provides
+  the native type only. Stock HUD/PDA immediately uses task manager, story
+  singleton and inventory; `CGameTaskManager` creates actor0 storage during
+  Level creation, while direct script/task UI calls bypass periodic task
+  suppression. A guest-specific HUD/diary role must consume exact host
+  journal observations and never activate local actor0 task mutations.
+  Clear view/control before stock actor teardown references its old UI.
+
+No local Game/HUD install, stock actor registration, physics world activation,
+new ALife, generic stock packet dispatch or Ready is enabled here.

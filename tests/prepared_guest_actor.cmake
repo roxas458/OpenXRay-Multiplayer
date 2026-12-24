@@ -31,3 +31,28 @@ if(OXRMP_TESTS AND OXRMP_ENET)
   add_test(NAME prepared_guest_exact_ticket_negative COMMAND oxrmp_prepared_guest_ticket_fixture)
   set_tests_properties(prepared_guest_exact_ticket_negative PROPERTIES TIMEOUT 25)
 endif()
+
+# Pinned stock-source audit. It runs only with the actual engine checkout;
+# no native build, renderer or unsafe partially initialized actor call.
+if(OXRMP_TESTS AND Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16/src/xrGame/Actor.cpp")
+  add_test(NAME native_actor_visual_admission_audit
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_actor_visual_admission_audit.py"
+      --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
+endif()
+
+# Explicit additional matched-engine stock client Game context fixture. Do
+# not run this executable against the standard one-DLL overlay or retail game.
+if(OXRMP_PREPARED_GUEST_ACTOR AND OXRMP_PREPARED_GUEST_GAME_CONTEXT AND TARGET xrGame AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND BUILD_SHARED_LIBS)
+  add_executable(oxrmp_native_prepared_guest_game EXCLUDE_FROM_ALL tests/native_prepared_guest_game.cpp)
+  target_include_directories(oxrmp_native_prepared_guest_game PRIVATE adapters/openxray16
+    "$<TARGET_PROPERTY:xrGame,INCLUDE_DIRECTORIES>" "${XRAY_SOURCE_DIR}/Externals")
+  target_compile_definitions(oxrmp_native_prepared_guest_game PRIVATE XRGAME_EXPORTS DECLARE_SPECIALIZATION PURE_DYNAMIC_CAST OXRMP_PREPARED_GUEST_GAME_CONTEXT=1)
+  target_link_libraries(oxrmp_native_prepared_guest_game PRIVATE xrGame oxrmp_core "$<TARGET_PROPERTY:xrGame,LINK_LIBRARIES>")
+  add_custom_target(oxrmp_check_prepared_guest_game COMMAND $<TARGET_FILE:oxrmp_native_prepared_guest_game>
+    DEPENDS oxrmp_native_prepared_guest_game VERBATIM)
+endif()
+if(OXRMP_TESTS)
+  add_executable(oxrmp_prepared_guest_game_seed tests/prepared_guest_game_seed.cpp)
+  target_include_directories(oxrmp_prepared_guest_game_seed PRIVATE adapters/openxray16)
+  add_test(NAME prepared_guest_game_seed COMMAND oxrmp_prepared_guest_game_seed)
+endif()

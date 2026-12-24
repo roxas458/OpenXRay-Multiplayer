@@ -2,6 +2,7 @@
 // xrClientData owner; the pending ENet guest is NEVER made Ready.
 #include "StdAfx.h"
 #include "native_guest_registry.hpp"
+#include "native_guest_lifecycle.hpp"
 #include "resident_actor.hpp"
 #include "pending_resident_book.hpp"
 #include "object_factory.h"
@@ -61,6 +62,7 @@ public:
         if(!candidate_attached_||candidate_.owner||net_players.FindAndEraseClient([this](IClient* c){return c==&candidate_;})!=&candidate_)return false;
         candidate_attached_=false;candidate_lifetime_.retire();candidate_.server=nullptr;return true;
     }
+    IClient* other_stock_client(){return net_players.GetFoundClient([this](IClient* c){return c!=&local_;});}
     lifetime::Mark candidate_mark()const{return candidate_lifetime_.mark();}
     CSE_ALifeCreatureActor& story(){return story_;}
     bool stable()const{
@@ -133,14 +135,18 @@ bool run(){
     CHECK(wait([&]{return guest.dropin_snapshot_complete();}));const auto offer=guest.dropin_offer();CHECK(offer&&guest.request_observer_control(*offer));
     CHECK(wait([&]{return bool(guest.observer_control_view(*offer));}));const auto lease=bodies.lease(offer->token);CHECK(lease);
     bool allow=true,reject_post=false;unsigned actual_rollback_checks=0,native_reads=0;
+    std::function<void()> current_hook;std::function<void(u16,const CSE_Abstract*)> excluded_hook;
     auto seed=[&](const Lease& l){std::optional<Registry::Seed> p;bodies.observe(l,[&](auto& b){if(auto a=b.walk_pose())p=Registry::Seed{*a,b.walk_pitch()};return bool(p);});return p;};
     auto make_registry=[&]{return std::make_unique<Registry>(host,stock.server(),stock.story(),stock.host(),scope,
-        [&]{++native_reads;return allow&&stock.stable();},
-        [&](u16 id){ // This callback makes rollback exercise an actually inserted stock object.
+        [&]{++native_reads;if(current_hook)current_hook();return allow&&stock.stable();},
+        [&](u16 id,const CSE_Abstract* actual){ // This callback makes rollback exercise an actually inserted stock object.
+            if(excluded_hook)excluded_hook(id,actual);
             if(reject_post&&stock.server().ID_to_entity(id)){++actual_rollback_checks;return false;}
             return true; // fixture has no ALife registry; production must prove actual absence
         },
         seed);};
+    using native_guest_lifecycle::Gate;using native_guest_lifecycle::Target;using native_guest_lifecycle::Boundary;
+    Gate lifecycle;const native_guest_lifecycle::Scope gate_scope{&stock.server(),static_cast<IPureServer*>(&stock.server()),&scene,static_cast<IClient*>(&stock.host()),static_cast<CSE_Abstract*>(&stock.story()),stock.story().ID};
     auto registry=make_registry();
     CHECK(!registry->create(*lease,*member,stock.candidate(),stock.candidate_mark())); // not paired
     CHECK(!registry->create(*lease,*member,stock.candidate(),{}));
@@ -149,7 +155,7 @@ bool run(){
     // A replacement Registry in the same process must not prepare a second
     // authoritative native row while the original owner domain is alive.
     {
-        Registry competing(host,stock.server(),stock.story(),stock.host(),scope,[&]{return stock.stable();},[](u16){return true;},seed);
+        Registry competing(host,stock.server(),stock.story(),stock.host(),scope,[&]{return stock.stable();},[](u16,const CSE_Abstract*){return true;},seed);
         CHECK(!competing.create(*lease,*member,stock.candidate(),stock.candidate_mark()));
     }
     CHECK(stock.count()==1&&!stock.candidate().owner);
@@ -256,13 +262,51 @@ bool run(){
         if(pair&&(!guest.request_observer_pairing(*o,*member)||!wait([&]{return guest.observer_pairing_ready(*o);})))return {};
         return bodies.lease(o->token);
     };
+    auto fresh_registry=[&]{registry=make_registry();return registry->attach_lifecycle(lifecycle,gate_scope);};
     registry=make_registry();auto legacy=fresh_pair(false,true);CHECK(legacy&&host.enable_native_guest_actor_host());
+    CHECK(registry->attach_lifecycle(lifecycle,gate_scope));
     CHECK(!registry->frame(*legacy)&&stock.server().GetClientsCount()==1&&stock.count()==1);
     auto managed=fresh_pair(true,false);CHECK(managed&&host.enable_native_guest_actor_host());
     CHECK(!registry->frame(*managed)&&stock.server().GetClientsCount()==1&&stock.count()==1);
     auto mo=managed->offer();CHECK(guest.request_observer_pairing(mo,*member)&&wait([&]{return guest.observer_pairing_ready(mo);}));
     host.disable_native_guest_actor_host();CHECK(!registry->frame(*managed)&&stock.server().GetClientsCount()==1);
     CHECK(host.enable_native_guest_actor_host());
+    // Candidate-only stage: a real registered native owner with no reserved
+    // entity row must be visible to the synchronous stock teardown callback.
+    bool candidate_boundary=false,unlinked_at_boundary=false;
+    current_hook=[&]{if(!candidate_boundary&&stock.server().GetClientsCount()==2&&stock.count()==1){
+        auto* candidate=stock.other_stock_client();candidate_boundary=candidate&&lifecycle.staged_client(&stock.server(),candidate);
+        if(candidate_boundary)unlinked_at_boundary=lifecycle.before(Target::level(&scene),Boundary::save)&&stock.server().GetClientsCount()==1&&stock.count()==1;
+    }};
+    CHECK(!registry->frame(*managed));current_hook={};
+    CHECK(candidate_boundary&&unlinked_at_boundary&&stock.stock_ok()&&!registry->frame(*managed));
+    registry.reset();CHECK(fresh_registry());
+    managed=fresh_pair(true,true);CHECK(managed&&host.enable_native_guest_actor_host());mo=managed->offer();
+    // Reserved native ID but no entity map insertion: a reentrant pre-map
+    // lifecycle boundary consumes candidate AND row tickets, not just rows
+    // that happened to be linked at the moment of teardown.
+    bool reserved_boundary=false;u16 reserved_id=UINT16_MAX;
+    excluded_hook=[&](u16 id,const CSE_Abstract* e){if(!reserved_boundary&&stock.server().GetClientsCount()==2&&!stock.server().ID_to_entity(id)){
+        reserved_id=id;auto* c=stock.other_stock_client();reserved_boundary=c&&e&&lifecycle.staged_client(&stock.server(),c)&&lifecycle.exclude_connect(&stock.server(),id,e)&&
+            lifecycle.before(Target::server(&stock.server()),Boundary::travel)&&stock.server().GetClientsCount()==1&&stock.count()==1;
+    }};
+    CHECK(!registry->frame(*managed));excluded_hook={};
+    CHECK(reserved_boundary&&reserved_id!=UINT16_MAX&&!stock.server().ID_to_entity(reserved_id)&&stock.stock_ok()&&!registry->frame(*managed));
+    registry.reset();CHECK(fresh_registry());
+    managed=fresh_pair(true,true);CHECK(managed&&host.enable_native_guest_actor_host());mo=managed->offer();
+    // Post-map reentrant teardown must observe the exact exclusion ticket
+    // and both owner directions before synchronously unwinding them.
+    bool inserted_boundary=false;
+    excluded_hook=[&](u16 id,const CSE_Abstract* actual){auto* c=stock.other_stock_client();auto* e=stock.server().ID_to_entity(id);if(!inserted_boundary&&e&&c&&e==actual){
+        inserted_boundary=lifecycle.staged_client(&stock.server(),c)&&lifecycle.exclude_connect(&stock.server(),id,e)&&
+            static_cast<xrClientData*>(c)->owner==e&&e->owner==c&&
+            lifecycle.before(Target::server_base(static_cast<IPureServer*>(&stock.server())),Boundary::quickload)&&stock.server().GetClientsCount()==1&&stock.count()==1&&
+            !lifecycle.exclude_connect(&stock.server(),id,e)&&!lifecycle.staged_client(&stock.server(),c);
+    }};
+    CHECK(!registry->frame(*managed));excluded_hook={};
+    CHECK(inserted_boundary&&stock.stock_ok()&&!registry->frame(*managed));
+    registry.reset();CHECK(fresh_registry());
+    managed=fresh_pair(true,true);CHECK(managed&&host.enable_native_guest_actor_host());mo=managed->offer();
     reject_post=true;const auto before_fail=actual_rollback_checks;
     CHECK(!registry->frame(*managed)&&actual_rollback_checks==before_fail+1&&stock.server().GetClientsCount()==1&&stock.count()==1&&stock.stock_ok());
     reject_post=false;CHECK(!registry->frame(*managed)&&stock.server().GetClientsCount()==1); // no native allocation retry on refused body birth
@@ -274,6 +318,7 @@ bool run(){
         !prepared->flags.bLocal&&!prepared->flags.bConnected&&!prepared->flags.bVerified&&!prepared->net_Ready&&!prepared->net_Accepted&&!prepared->net_PassUpdates&&!prepared->ps);
     auto* native_body=dynamic_cast<CSE_ALifeCreatureActor*>(stock.server().ID_to_entity(managed_view->id));
     CHECK(native_body&&prepared->owner==native_body&&native_body->owner==prepared&&!native_body->m_bALifeControl&&!native_body->net_Ready);
+    CHECK(lifecycle.staged_client(&stock.server(),static_cast<IClient*>(prepared))&&lifecycle.exclude_connect(&stock.server(),managed_view->id,static_cast<CSE_Abstract*>(native_body)));
     // Owner-frame refresh must read the actual host CDB Body, not preserve its
     // initial staged pose or accept a guest-reported position.
     CHECK(bodies.observe(*managed,[&](auto& b){return b.drive(mesh,bounds,{100,0,1800,700},.05f);}));
@@ -284,21 +329,35 @@ bool run(){
         CHECK(bodies.observe(*managed,[&](auto& b){return b.drive(mesh,bounds,{0,0,angles[0],angles[1]},0.f);}));
         CHECK(registry->frame(*managed)&&actual_facing(*native_body,angles[0],angles[1]));
     }
-    std::thread invalid_thread([&]{worker_denied=!registry->frame(*managed)&&!registry->close_prepared();});invalid_thread.join();
+    std::thread invalid_thread([&]{worker_denied=!registry->frame(*managed)&&!registry->close_prepared()&&!lifecycle.before(Target::server(&stock.server()),Boundary::server_disconnect);});invalid_thread.join();
     CHECK(worker_denied&&stock.count()==2&&stock.server().GetClientsCount()==2);
     host.disable_native_guest_actor_host();CHECK(!registry->frame(*managed)&&stock.count()==1&&stock.server().GetClientsCount()==1&&
         !stock.server().ID_to_client(managed_id)&&!stock.server().ID_to_entity(managed_view->id)&&stock.stock_ok());
     CHECK(wait([&]{return !own_view(mo);})&&host.enable_native_guest_actor_host()&&!registry->frame(*managed));
+    CHECK(!lifecycle.staged_client(&stock.server(),static_cast<IClient*>(prepared))&&!lifecycle.exclude_connect(&stock.server(),managed_view->id,static_cast<CSE_Abstract*>(native_body)));
     managed=fresh_pair(true,true);CHECK(managed&&host.enable_native_guest_actor_host());mo=managed->offer();
     CHECK(wait([&]{return registry->frame(*managed)&&bool(own_view(mo));}));const auto successor=own_view(mo);CHECK(successor&&successor->native_client!=managed_view->native_client&&successor->birth>managed_view->birth);
     // The owner-side teardown precedes server/client teardown and can run
     // after current gameplay proof is gone, while exact native anchors live.
-    allow=false;CHECK(registry->close_prepared()&&stock.count()==1&&stock.server().GetClientsCount()==1&&stock.stock_ok());allow=true;
+    allow=false;CHECK(lifecycle.before(Target::server(&stock.server()),Boundary::server_clear)&&stock.count()==1&&stock.server().GetClientsCount()==1&&stock.stock_ok());allow=true;
     CHECK(!registry->frame(*managed)); // a still-live prior grant cannot recreate its erased native row
+    registry.reset();CHECK(fresh_registry());
+    managed=fresh_pair(true,true);CHECK(managed&&host.enable_native_guest_actor_host());mo=managed->offer();
+    CHECK(wait([&]{return registry->frame(*managed)&&bool(own_view(mo));}));
+    // Teardown during a managed refresh callback must not leave the caller
+    // using a CSE or owner pointer that Gate already retired synchronously.
+    bool refresh_boundary=false;
+    current_hook=[&]{if(!refresh_boundary&&stock.count()==2){refresh_boundary=lifecycle.before(Target::level(&scene),Boundary::level_stop);}};
+    CHECK(!registry->frame(*managed));current_hook={};
+    CHECK(refresh_boundary&&stock.count()==1&&stock.server().GetClientsCount()==1&&stock.stock_ok());
+    registry.reset();CHECK(fresh_registry());
     managed=fresh_pair(true,true);CHECK(managed&&host.enable_native_guest_actor_host());mo=managed->offer();
     CHECK(wait([&]{return registry->frame(*managed)&&bool(own_view(mo));}));
     guest.close();CHECK(wait([&]{return !managed->alive();}));
     CHECK(!registry->frame(std::nullopt)&&stock.count()==1&&stock.server().GetClientsCount()==1&&stock.stock_ok());
+    // An empty Gate also disappears at a stock boundary without callback.
+    CHECK(lifecycle.before(Target::level(&scene),Boundary::level_remove));
+    CHECK(registry->detach_lifecycle());
     CHECK(host.sync_members().empty()&&!guest.id()&&!guest.is_ready());
     std::puts("NATIVE_GUEST_REGISTRY_OK: actual CSE/id/owner + exact own NPSB descriptor; provider-owned candidate allocation/refresh/unlink, no gameplay Ready");
     return true;

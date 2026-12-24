@@ -25,11 +25,11 @@ def main():
     cmake = (root / "CMakeLists.txt").read_text()
     sources = {f: (root / f).read_text(encoding="utf-8-sig") for f in FILES}
     if a.mode == "default":
-        assert macro not in cmake
+        assert macro not in cmake and "target_compile_definitions(oxrmp_net PRIVATE OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE=1)" not in cmake
         assert all("native_guest_lifecycle::engine_" not in text for text in sources.values())
         print("NATIVE_GUEST_LIFECYCLE_OVERLAY_DEFAULT_OK no lifecycle fixture hooks or activation")
         return
-    assert cmake.count(macro) == 1
+    assert cmake.count(macro) == 1 and cmake.count("target_compile_definitions(oxrmp_net PRIVATE OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE=1)") == 1
     assert sources["xrServer.cpp"].count("Gate& fixture_engine_gate() { static Gate instance; return instance; }") == 1
     ns = "oxrmp::native_guest_lifecycle::"
 
@@ -56,7 +56,7 @@ def main():
     order("xrServer_CL_disconnect.cpp", "void xrServer::OnCL_Disconnected", ns + "engine_require", "game->AddDelayedEvent", "entities.begin()")
     order("xrServer_CL_connect.cpp", "void xrServer::Perform_connect_spawn", ns + "engine_exclude_connect", "conn_spawned_ids.push_back", "E->Spawn_Write")
     order("xrServer_CL_connect.cpp", "void xrServer::SendConnectionData", ns + "engine_exclude_connect", "net_Processed = FALSE", ns + "engine_exclude_connect", "Perform_connect_spawn(I->second, CL, P)")
-    order("xrServer_CL_connect.cpp", "void xrServer::OnCL_Connected", ns + "engine_require_not_candidate", "CL->net_Accepted = TRUE")
+    order("xrServer_CL_connect.cpp", "void xrServer::OnCL_Connected", ns + "engine_require_not_candidate(this, static_cast<IClient*>(CL))", "CL->net_Accepted = TRUE")
     order("alife_simulator_base.cpp", "void CALifeSimulatorBase::unload()", ns + "engine_require", "xr_delete(m_objects)")
     order("game_sv_single.cpp", "void game_sv_Single::restart_simulator", ns + "engine_require", "delete_data(m_alife_simulator)", "server().clear_ids()")
     order("alife_update_manager.cpp", "bool CALifeUpdateManager::change_level", ns + "engine_before", "m_changing_level", "begin_native_route")

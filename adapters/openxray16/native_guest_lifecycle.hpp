@@ -93,6 +93,17 @@ public:
             scope_=scope;owner_=mark;context_=context;retire_=retire;thread_=std::this_thread::get_id();return true;
         }catch(...){return false;}
     }
+    // A stock boundary may clear an installed but empty gate without calling
+    // the owner retirement callback. The next frame must not reuse that old
+    // attachment/grant or implicitly install a successor.
+    bool attached(const lifetime::Mark& mark)const noexcept{
+        try{std::lock_guard<std::mutex> lock(mutex_);return owner(mark);}
+        catch(...){return false;}
+    }
+    bool accepting(const lifetime::Mark& mark)const noexcept{
+        try{std::lock_guard<std::mutex> lock(mutex_);return owner(mark)&&!fault_&&!closing_;}
+        catch(...){return false;}
+    }
     std::optional<CandidateTicket> track_candidate(const lifetime::Mark& mark,const void* client,lifetime::Mark life)noexcept{
         try{
             std::lock_guard<std::mutex> lock(mutex_);

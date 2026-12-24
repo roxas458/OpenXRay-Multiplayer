@@ -6,6 +6,9 @@
 #include "ordinary_load.hpp"
 #include "pending_observer_quest_api.hpp"
 #include "pending_inventory_hooks.hpp"
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+#include "native_guest_seed_gate.hpp"
+#endif
 #include <thread>
 
 namespace oxrmp::resident {
@@ -25,6 +28,12 @@ class PendingResidents final{
     std::thread::id owner_thread_{};
     std::uint32_t active_frame_{};
     bool frame_live_{};
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+    native_guest_seed::Seeds preparation_;
+    static std::uint64_t preparation_time(Clock::time_point t)noexcept{
+        return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(t.time_since_epoch()).count());
+    }
+#endif
 
     bool current_frame()const{
         if(!frame_live_||owner_thread_!=std::this_thread::get_id()||active_frame_!=Device.dwFrame||
@@ -76,7 +85,13 @@ class PendingResidents final{
         count_=n;
         if(note){char msg[112];std::snprintf(msg,sizeof msg,"OXRMP: pending observer private native bodies=%u (no gameplay admission)",unsigned(n));note(msg);}
     }
-    void reject(native::Logger note){frame_live_=false;active_scope_={};render_.clear();book_.clear();last_step_={};report(0,note);}
+    void reject(native::Logger note){
+        frame_live_=false;active_scope_={};
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+        preparation_.clear();
+#endif
+        render_.clear();book_.clear();last_step_={};report(0,note);
+    }
     void present(CActor& actor,const observer_control::Links& links){
         try{
             std::vector<observer_control::Presentation> rows;
@@ -139,6 +154,23 @@ public:
         }
         return rows;
     }
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+    // Read-only preparation source. No guest packet pose, no native stock
+    // entity or Endpoint borrow here. A future explicit fixture owner may
+    // nominate exactly one mutually paired NPSB lease from these fresh rows.
+    std::optional<native_guest_seed::Nomination> prepared_seed(const observer_control::Lease& lease)const{
+        if(!current(lease))return {};
+        const auto seed=preparation_.current(active_scope_,lease,preparation_time(Clock::now()));
+        return seed?std::optional<native_guest_seed::Nomination>{{lease,active_scope_,*seed}}:std::nullopt;
+    }
+    std::vector<native_guest_seed::Nomination> preparation_candidates()const{
+        std::vector<native_guest_seed::Nomination> out;if(!current_frame())return out;
+        const auto links=native::observer_control_links();if(links.size>links.members.size())return out;
+        for(std::size_t n=0;n<links.size;++n)if(auto lease=current_lease(links.members[n].offer.token))
+            if(auto sample=prepared_seed(*lease))out.push_back(*sample);
+        return out;
+    }
+#endif
     void update(CActor* actor,bool blocked,bool frozen,native::Logger note){
         frame_live_=false;
         if(!observer_walk_enabled())return;
@@ -178,8 +210,12 @@ public:
             // Do not permanently reject a new offer merely because the host is
             // temporarily paused. Existing bodies cannot step while paused.
             const auto n=book_.sync(scope,links,create,!frozen);report(n,note);
-            if(frozen){render_.clear();last_step_=Clock::now();return;}
-            if(!n){render_.clear();last_step_={};return;}
+            if(frozen||!n){
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+                preparation_.clear();
+#endif
+                render_.clear();last_step_=frozen?Clock::now():Clock::time_point{};return;
+            }
             active_scope_=scope;active_frame_=Device.dwFrame;owner_thread_=std::this_thread::get_id();frame_live_=true;
             const auto now=Clock::now();
             if(last_step_==Clock::time_point{})last_step_=now-std::chrono::milliseconds(50);
@@ -191,7 +227,12 @@ public:
                 book_.observe(*lease,[&](Body& b){
                     b.idle_walk();
                     const auto cmd=native::observer_control(*lease);
-                    if(!native::observer_control_active(*lease))return true;
+                    if(!native::observer_control_active(*lease)){
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+                        preparation_.forget(*lease);
+#endif
+                        return true;
+                    }
                     const auto neighbors=reservations(links,&links.members[i].offer.token);
                     const auto clear=[&](const Fvector& a,const Fvector& c){return dynamic_walk::host_allows(a,c)&&neighbors.allows(a,c);};
                     // Even a stationary observer has a new native collision-
@@ -200,14 +241,23 @@ public:
                     companion_input::Move idle{};idle.yaw=b.walk_yaw();idle.pitch=b.walk_pitch();
                     if(!b.drive(*mesh,bounds,cmd?*cmd:idle,cmd?dt:0.f,clear)){
                         b.disable_walk();native::observer_stop_control(*lease);
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+                        preparation_.forget(*lease);
+#endif
                         if(note)note("OXRMP: pending observer body refused its local static collision step");
                         return false;
                     }
                     if(const auto pose=b.walk_pose();pose&&native::observer_feedback(*lease,*pose,b.walk_pitch())){
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+                        (void)preparation_.record(scope,*lease,{*pose,b.walk_pitch()},preparation_time(now));
+#endif
                         native::handle_observer_action(*lease,[&](const personal::Binding& member,observer_action::Kind kind){
                             return dispatch_action(*lease,member,kind);
                         });
                     }
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+                    else preparation_.forget(*lease); // never seed from an unreported collision step
+#endif
                     return true;
                 });
             }

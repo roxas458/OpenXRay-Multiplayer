@@ -79,7 +79,7 @@ def edits(engine, staged):
     # allow the ordinary OnCL_Connected path to accept or transfer that owner.
     key = "    xrClientData* CL = (xrClientData*)_CL;\n    CL->net_Accepted = TRUE;"
     change("xrServer_CL_connect.cpp", key, "    xrClientData* CL = (xrClientData*)_CL;\n" +
-           f"    {ns}engine_require_not_candidate(this, CL);\n    CL->net_Accepted = TRUE;")
+           f"    {ns}engine_require_not_candidate(this, static_cast<IClient*>(CL));\n    CL->net_Accepted = TRUE;")
 
     # ALife's graph/story pointers are destroyed before its ordinary unload
     # callback. The typed base-server address is a separate scope alias.

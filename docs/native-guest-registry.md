@@ -245,3 +245,58 @@ establish the horizontal model basis and independent camera/torso look at
 the actual `CActor` boundary, rather than take generic
 `CGameObject::net_Spawn`'s initial `setXYZ(o_Angle)` as proof of correct
 look or local control.
+
+## Joint managed owner + lifecycle Gate fixture
+
+The managed `frame` is no longer callable with only an enabled endpoint.
+`attach_lifecycle(gate, scope)` requires exact stock server (and its
+`IPureServer` base), Level, canonical stock story CSE pointer and ID, and
+local stock `IClient` owner. The lifecycle mark is independent of transport
+row/registry/client marks. No prepared row may exist when attaching. Once
+the Gate has been consumed by a stock boundary, this Registry cannot
+reattach or create another managed row; a new exact native scope requires a
+new Registry. An empty Gate also disappears at a stock boundary without
+calling back, and the next frame detects that loss before touching a native
+candidate or endpoint. The original borrowed-client transaction remains
+available only to its isolated fixture and cannot bypass an installed Gate.
+
+The managed native stage is part of Registry-owned state from before
+`track_candidate` and `PlayersMonitor::AddNewClient` through ID reservation,
+`track_row` and stock map insertion. Both Gate pointers are the canonical
+stock pointer types (`IClient*` and `CSE_Abstract*`), not addresses of
+arbitrary derived objects. The local `Excluded(u16,const CSE_Abstract*)`
+proof checks the exact candidate before and after the stock map insertion;
+the actual host runtime must prove ALife absence, not infer it from a peer
+ID or an empty descriptor. A lifecycle callback can synchronously close
+candidate-only, reserved-ID, linked, or already committed state. Row
+lifetime is revoked first; exact stock owner links, entity map and ID are
+removed; then the row ticket is consumed. The exact native client is
+unlinked next, its candidate ticket consumed while its separate mark still
+lives, then its mark/object retired. Only after all tickets are consumed
+can `Gate::before` allow the stock boundary to continue. A normal frame
+never holds a usable borrowed row pointer across Current, Excluded, Pose
+or Evidence callbacks; it resolves its opaque handle again after each.
+
+During a Gate callback the exact committed row was already verified to be
+excluded from ALife at publication; cleanup verifies its independent
+stock monitor/entity identities, clean dormant CSE, and both exact Gate
+exclusions without re-entering the proof callback that may have triggered
+that same boundary. This is safe in the closed single-writer fixture. It
+is **not** license for a live engine to erase a row that another stock
+system has adopted: all such stock paths must be excluded before turning
+on a real runtime owner.
+
+The actual native registry/monitor fixture now drives the Gate synchronously
+at candidate-only registration, after exact reserved row ticket but before
+map insertion, after both actual ownership links, on an active managed
+refresh, and on a committed row. It proves exact exclusion at the pre-map
+stage even though `ID_to_entity` returns null, and exact native unlink before
+continuation, including rejection/foreign-thread cases and an empty Gate
+cleared without a callback. These are real stock objects linked from the
+pinned native build, with fixture-driven `Gate::before` boundary calls;
+they do not by themselves run a retail game or prove all Windows stock
+lifecycle callbacks are owner-thread-safe. The separate opt-in checked
+engine hook fixture and endpoint-owner reset boundary must be verified
+before any live runtime installation. In particular retiring a pending
+observer after its privately owned `Endpoint` has already been destroyed
+is not valid.

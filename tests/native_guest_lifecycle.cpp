@@ -25,7 +25,8 @@ struct OwnerFixture {
         auto& self=*static_cast<OwnerFixture*>(p);++self.calls;self.received=event;
         if(self.refuse)return false;
         // Reentrant stock boundary and new admission cannot proceed during a close.
-        self.order&=!self.gate.before(ng::Target::server(&self.server),event)&&
+        self.order&=self.gate.attached(self.owner.mark())&&!self.gate.accepting(self.owner.mark())&&
+            !self.gate.before(ng::Target::server(&self.server),event)&&
             !self.gate.track_candidate(self.owner.mark(),&self.other,self.client_life.mark());
         if(self.row){
             self.order&=self.native_row&&self.native_client&&self.client_life.mark().alive()&&
@@ -76,6 +77,9 @@ int main(){
         CHECK(!f.gate.staged_client(&f.server,&f.client)&&!f.gate.exclude_connect(&f.server,7,&f.entity));
         CHECK(f.gate.before(target,event)&&f.calls==1); // later stock sweep is now safe and inert
     }
+    OwnerFixture empty_attached;CHECK(empty_attached.install()&&empty_attached.gate.attached(empty_attached.owner.mark()));
+    CHECK(empty_attached.gate.before(ng::Target::level(&empty_attached.level),ng::Boundary::save)&&empty_attached.calls==0);
+    CHECK(!empty_attached.gate.attached(empty_attached.owner.mark())&&!empty_attached.gate.track_candidate(empty_attached.owner.mark(),&empty_attached.client,empty_attached.client_life.mark()));
     OwnerFixture candidate_only;CHECK(candidate_only.install()&&candidate_only.stage(false));
     CHECK(candidate_only.gate.staged_client(&candidate_only.server,&candidate_only.client));
     CHECK(candidate_only.gate.before(ng::Target::server(&candidate_only.server),ng::Boundary::server_clear)&&candidate_only.calls==1&&!candidate_only.native_client);
@@ -89,7 +93,8 @@ int main(){
     CHECK(!blocked.gate.before(ng::Target::server(nullptr),ng::Boundary::server_clear)&&blocked.calls==0);
     blocked.partial=true;
     CHECK(!blocked.gate.before(ng::Target::level(&blocked.level),ng::Boundary::quickload)&&blocked.calls==1&&!blocked.native_row&&blocked.native_client);
-    CHECK(!blocked.gate.before(ng::Target::server(&blocked.server),ng::Boundary::server_clear)&&blocked.calls==1&&blocked.native_client);
+    CHECK(blocked.gate.attached(blocked.owner.mark())&&!blocked.gate.accepting(blocked.owner.mark())&&
+        !blocked.gate.before(ng::Target::server(&blocked.server),ng::Boundary::server_clear)&&blocked.calls==1&&blocked.native_client);
     // Explicit owner can finish the exact pending client cleanup, then release the gate.
     blocked.native_client=false;CHECK(blocked.gate.untrack_candidate(blocked.owner.mark(),*blocked.candidate));
     blocked.client_life.retire();blocked.candidate.reset();CHECK(blocked.gate.close(blocked.owner.mark()));

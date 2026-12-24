@@ -20,7 +20,13 @@ namespace oxrmp::journal_runtime {
 using Clock=std::chrono::steady_clock;
 struct State{std::uint64_t epoch=0,level=0;std::uint32_t generation=0;Clock::time_point next{},next_dirty{};std::array<bool,1024> swallowed{};};
 inline State& state(){static State s;return s;}
-inline void clear(){state()={};stock_quest::events::owner().clear();journal_view_native::clear();shared_quest_panel::local().clear();}
+inline void clear(){
+    // UI failure/owner teardown may abandon the only dirty commit hint.
+    // Revoke freshness first, not the last complete host book/revision.
+    // The bridge operation is a no-op for a guest and Free Play.
+    native::invalidate_journal_observation();
+    state()={};stock_quest::events::owner().clear();journal_view_native::clear();shared_quest_panel::local().clear();
+}
 inline JournalBook read_book(CGameTaskManager& m,const vGameTasks& list,bool ru){
         const CGameTask* tracked[eTaskTypeCount]{};
         for(int i=0;i<eTaskTypeCount;++i)tracked[i]=m.ActiveTask(static_cast<ETaskType>(i));

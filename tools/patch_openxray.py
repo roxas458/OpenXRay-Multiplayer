@@ -19,6 +19,7 @@ from patch_resident_actor import resident_edits
 import patch_static_surface as static_surface
 from patch_spectator_render import renderer_edits
 import patch_prepared_guest_actor as prepared_guest_actor
+import patch_prepared_guest_game as prepared_guest_game
 import patch_native_guest_lifecycle as guest_lifecycle
 import argparse
 import pathlib
@@ -32,7 +33,10 @@ def main():
     parser.add_argument('--check',action='store_true',help='Validate pinned source contexts without writing files')
     parser.add_argument("--prepared-guest-actor",action="store_true",help="Local full-engine native guest preparation fixture only; not compatible with standalone xrGame overlay")
     parser.add_argument("--native-guest-lifecycle-fixture",action="store_true",help="Local full-engine staged native guest lifecycle fixture; never enables live admission")
+    parser.add_argument("--prepared-guest-game-context",action="store_true",help="Matched full-engine stock client Game resource fixture; never enables Game/HUD")
     args=parser.parse_args()
+    if args.prepared_guest_game_context and not args.prepared_guest_actor:
+        parser.error("--prepared-guest-game-context requires --prepared-guest-actor and a full matched local rebuild")
     if subprocess.check_output(["git","-C",str(ENGINE),"rev-parse","HEAD"],text=True).strip() != PIN:
         raise SystemExit("Unexpected OpenXRay revision")
     if subprocess.check_output(["git","-C",str(ENGINE),"status","--porcelain"],text=True).strip():
@@ -62,6 +66,12 @@ def main():
         prepared_files=prepared_guest_actor.edits(ENGINE)
         if set(prepared_files).intersection(marker_files):raise SystemExit("Overlapping prepared native actor source")
         marker_files.update(prepared_files)
+    if args.prepared_guest_game_context:
+        game_files=prepared_guest_game.edits(ENGINE,marker_files)
+        clock_source=ENGINE/"src/xrGame/game_cl_single.cpp"
+        if set(game_files).intersection(marker_files)!={clock_source}:raise SystemExit("Unexpected prepared native Game source overlap")
+        if game_files[clock_source].count(b"native_authority::single_clock_write")!=3:raise SystemExit("Lost remote authority clock guard")
+        marker_files.update(game_files)
     save_world_edits(ENGINE,checkpoint_files,marker_files)
     scene_src=ENGINE/"src/xrGame/Level_network_spawn.cpp"
     if scene_src in marker_files: raise SystemExit("Overlapping stock scene witness")
@@ -209,12 +219,15 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
     if args.prepared_guest_actor:
         if append.count(b'add_subdirectory("${OXRMP_ROOT}"')!=1: raise SystemExit("Unexpected prepared fixture CMake context")
         append=append.replace(b'add_subdirectory("${OXRMP_ROOT}"',b'set(OXRMP_PREPARED_GUEST_ACTOR ON)\ntarget_compile_definitions(xrGame PRIVATE OXRMP_PREPARED_GUEST_ACTOR=1)\nadd_subdirectory("${OXRMP_ROOT}"',1)
+    if args.prepared_guest_game_context:
+        append=append.replace(b'add_subdirectory("${OXRMP_ROOT}"',b'set(OXRMP_PREPARED_GUEST_GAME_CONTEXT ON)\ntarget_compile_definitions(xrGame PRIVATE OXRMP_PREPARED_GUEST_GAME_CONTEXT=1)\nadd_subdirectory("${OXRMP_ROOT}"',1)
     if args.native_guest_lifecycle_fixture:
-        append+=b"target_compile_definitions(xrGame PRIVATE OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE=1)\n"
+        append+=b"target_compile_definitions(xrGame PRIVATE OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE=1)\ntarget_compile_definitions(oxrmp_net PRIVATE OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE=1)\n"
     # xrGame is at engines/openxray16/src/xrGame; four parents reach project root.
     if not (ROOT/"third_party/enet/CMakeLists.txt").exists(): raise SystemExit("Initialize ENet first")
     required=('runtime_api.hpp','runtime_impl.hpp','oxrmp_native_bridge.hpp','bridge.hpp','visual_proxy.hpp','actor_spatial.hpp','native_query_body.hpp','world_binding.hpp','native_inventory.hpp','campaign_native.hpp','campaign_capture.hpp','campaign_view.hpp','player_collision.hpp','collision_math.hpp','held_visual.hpp','held_attachment.hpp','held_asset.hpp','dialogue_native.inc','dialogue_runtime.hpp','dialogue_transport.hpp','dialogue_transport.inc','dialogue_hud.hpp','dialogue_view.hpp')
-    required+=('prepared_guest_actor.hpp','prepared_guest_actor.inc','prepared_guest_binding.hpp','native_guest_lifecycle.hpp')
+    required+=('prepared_guest_actor.hpp','prepared_guest_actor.inc','prepared_guest_binding.hpp','native_guest_lifecycle.hpp','prepared_guest_game_seed.hpp','prepared_guest_game_context.hpp','prepared_guest_game_context.inc')
+    required+=('native_guest_runtime_bridge.hpp','native_guest_transport_gate.hpp','native_guest_seed_gate.hpp')
     required+=('static_surface_ticket.hpp','static_surface_entry.hpp','static_surface_native.inc','static_surface_layout.hpp','spectator_renderer.hpp','static_surface_mode.hpp','observer_view_input.hpp','observer_action_panel.hpp','observer_action_display.hpp')
     required+=('pending_observer_npc.hpp','pending_observer_reach.hpp','pending_observer_quest_api.hpp','pending_observer_quest_gate.hpp','pending_observer_quest_native.inc','pending_inventory_actions.hpp','pending_inventory_activation.hpp','pending_inventory_hooks.hpp','pending_inventory_native.inc','pending_inventory_startup.hpp','personal_checkpoint_native.hpp')
     required+=('host_identity.hpp','host_field.hpp','remote_gaze.hpp','loadout_projection.hpp','gadget_visual.hpp')

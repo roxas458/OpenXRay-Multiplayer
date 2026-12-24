@@ -81,7 +81,9 @@ one exact server/base-server/level, story actor and native host-client scope
 with an independent weak owner mark, owner-thread ID, and synchronous
 retire-all callback. A distinct native client must be tracked **before** its
 stock container insertion, and its CSE row before stock entity insertion.
-Both operations return nonserializable opaque tickets. Each exact row is
+Both operations return nonserializable opaque tickets. Match the actual stock
+map/list pointer types (`CSE_Abstract*`, `IClient*`, and the separately cast
+`IPureServer*` base), not a guessed derived object address. Each exact row is
 removed and its stock ID/owner links released before the row ticket is
 untracked; client removal and untracking precede expiry of the native client
 mark. Evidence/body-row marks may be revoked before native unlink, but a
@@ -96,7 +98,9 @@ cleanup (even if it claims success), reentry, wrong thread, expired owner or
 expired native client mark refuses continuation. A failed partial close is
 sticky until the same verified owner explicitly finishes exact unlink and
 closes the empty gate. It cannot be retried automatically by an ordinary
-stock call. The guard never invokes a callback from its own destructor and
+stock call. An installed but empty gate is cleared at a stock boundary;
+`attached` distinguishes this from a still-attached failed/closing owner,
+`accepting` rejects new work in those latter states. The guard never invokes a callback from its own destructor and
 never dereferences a native pointer itself. The actual admission owner must
 remain alive on its game-owner thread and keep admissions fenced until the
 next verified fresh world/Offer; do not install a new staged owner inside a
@@ -146,3 +150,63 @@ not a production recovery policy. Do not enable this overlay in a retail
 build or attach prepared owners to stock native connections until complete
 native teardown, disconnection/thread ordering, stock mutation isolation and
 client-side admission proof have been demonstrated.
+
+## Endpoint replacement and actual private Body seed
+
+The native bridge owns the actual `Endpoint` in a `unique_ptr`. `clear_connection`
+can run inside its own tick/retry, local load fence, transport failure or UI
+stop **before** the next PendingResidents update. A future host preparation
+owner must therefore close its borrowed native Registry before that Endpoint
+or the connection epoch is reset, in addition to the earlier stock-server and
+ALife teardown gates.
+
+The explicit lifecycle-fixture compile also defines the fixture macro on
+`oxrmp_net`. `native_guest_transport::Fence` tracks an exact opaque endpoint,
+epoch, local borrow owner mark/thread and one-use ticket. Before any fixture
+bridge `clear_connection` work (including epoch increment and Endpoint reset),
+it synchronously requests the local owner to retire. The callback must release
+the exact ticket **after** actual native Registry destruction; returning true
+without releasing does not suffice. Expired owner, wrong thread/endpoint/epoch,
+reentry, partial cleanup or stale tickets cannot delete an unsafe borrowed
+Endpoint. Failure in this explicitly built fixture stops before the destructive
+reset; static process exit with an unreleased borrow also fails without invoking
+a native callback after its owner may already be gone. Ordinary shipping bridge
+has no such active callback or fixture API.
+
+The fixture-only `native_guest_runtime_bridge.hpp` borrow requires all existing
+same-PC host/action/observer checks plus explicit
+`OXRMP_HOST_NATIVE_GUEST_PREPARATION_FIXTURE=1`, no ordinary Ready guests, and
+exactly one mutually paired current NPSB nomination. It pins the exact Body
+lease and local Binding, and returns the local Endpoint pointer only after the
+borrow fence is installed. `current_prepared_guest_transport` rechecks those
+facts; `release_prepared_guest_transport` consumes the owner ticket while the
+Endpoint still exists. No launcher or normal runtime calls these methods. The
+separate native stock lifecycle Gate must also be attached before inserting any
+managed prepared owner/row.
+
+`PendingResidents` supplies a read-only nomination from the exact current
+native Body/host Scope, using `native_guest_seed::Seeds` only in the lifecycle
+fixture build. The sample is recorded **after** the host's actual static and
+dynamic collision step and a successful same-lease host feedback publication.
+It is at most 150 ms old, owner-thread and scope exact, and is discarded on
+invalid, frozen, failed/unreported or withdrawn movement. No pose comes from
+a client-supplied position, camera, NPC stream or arbitrary saved ID. Between
+20 Hz authoritative steps the previously verified bounded sample may be
+observed, but not applied as a new independent actor by this code. A future
+fixture owner may pass only those actual nominations to the borrow API and
+must still re-resolve the exact Body seed when the Registry refreshes.
+
+Portable tests cover exact borrow owner/epoch/endpoint, wrong thread, expired
+mark, duplicate and cross-owner tickets, callback nonrelease, reentry and
+explicit cleanup; `native_guest_seed_gate` checks same-token foreign bodies,
+replacement/expired body, invalid feedback and clock/freshness boundaries.
+`native_guest_transport_bridge` uses real loopback NPSB, actual paired local
+member metadata, the explicitly compiled bridge and its real `native::stop`
+Endpoint reset plus in-place ENet Endpoint close followed by bridge retry/reset
+(the Endpoint object still exists even though transport-ready proof is lost);
+the cleanup callback represents a controlled native owner,
+not a live stock CSE. A stock Registry/lifecycle fixture separately verifies
+actual CSE and owner unlink. The actual live host Registry construction,
+combined native game-level activation and independent playable guest are not
+enabled by these source seams. Stock and transport lifecycle marks must be
+separate and both remain live until their respective exact cleanup completes.
