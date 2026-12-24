@@ -8,6 +8,18 @@ void Endpoint::disable_native_guest_actor_host(){
     p_->native_guest_actor_host_enabled=false;
     for(auto& x:p_->probes)if(x.second.control&&x.second.control->native_guest.source)x.second.control->native_guest.retired=true;
 }
+std::optional<personal::Binding> Endpoint::native_guest_actor_binding(const observer_control::Lease& lease)const{
+    if(!p_->native_guest_actor_host_enabled||!p_->server||!p_->dropin||!p_->local_control_address||!lease.alive())return {};
+    const auto now=Clock::now();
+    for(const auto& x:p_->probes){const auto& peer=x.second;
+        if(!peer.native_guest_capable||!peer.control||!peer.control->lease.same_lifetime(lease))continue;
+        const auto& c=*peer.control;const auto& state=c.native_guest;
+        if(state.retired||(state.source&&!p_->native_guest_source_current(c,now))||
+           !p_->observer_paired(x.first,peer,now)||!p_->observer_action_feedback(c,now))return {};
+        return p_->observer_actions_expected;
+    }
+    return {};
+}
 bool Endpoint::publish_guest_actor(const native_guest_actor::Evidence& proof){
     using namespace native_guest_actor;
     if(!p_->native_guest_actor_host_enabled||!p_->server||!p_->dropin)return false;

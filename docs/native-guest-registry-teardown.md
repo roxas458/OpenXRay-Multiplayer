@@ -71,3 +71,78 @@ The current manual host-only checkpoint restore intentionally has no staged
 stock registry attached. Its stock QuickLoad may be tested in the matched
 Windows observer build, but that cannot prove or implicitly activate the
 future independent native guest entry path.
+
+## Controlled owner lifecycle guard and hook implementation
+
+`adapters/openxray16/native_guest_lifecycle.hpp` now supplies the separate
+native owner-side guard. It is not a new network protocol and cannot create
+an entity or authorize gameplay. A trusted local admission owner can install
+one exact server/base-server/level, story actor and native host-client scope
+with an independent weak owner mark, owner-thread ID, and synchronous
+retire-all callback. A distinct native client must be tracked **before** its
+stock container insertion, and its CSE row before stock entity insertion.
+Both operations return nonserializable opaque tickets. Each exact row is
+removed and its stock ID/owner links released before the row ticket is
+untracked; client removal and untracking precede expiry of the native client
+mark. Evidence/body-row marks may be revoked before native unlink, but a
+native client mark must remain live. A candidate with no CSE yet is still
+tracked and must be retired on the same boundaries.
+
+The guard excludes only exact `(server pointer, native ID, CSE pointer)`
+entries from connection export; canonical story, unrelated IDs/objects and
+servers are unchanged. The owner callback must retire all native rows and
+clients and consume their tickets. A false result, exception, partial
+cleanup (even if it claims success), reentry, wrong thread, expired owner or
+expired native client mark refuses continuation. A failed partial close is
+sticky until the same verified owner explicitly finishes exact unlink and
+closes the empty gate. It cannot be retried automatically by an ordinary
+stock call. The guard never invokes a callback from its own destructor and
+never dereferences a native pointer itself. The actual admission owner must
+remain alive on its game-owner thread and keep admissions fenced until the
+next verified fresh world/Offer; do not install a new staged owner inside a
+stock transition or from an asynchronous connection callback.
+
+The normal Windows/xrGame overlay **does not install these stock hooks**, does
+not define the fixture macro, and cannot access an active engine gate. To
+prepare the separate full-engine source fixture on a clean pinned checkout:
+
+```sh
+python tools/patch_openxray.py --check --native-guest-lifecycle-fixture
+python tools/patch_openxray.py --native-guest-lifecycle-fixture
+python tests/check_native_guest_lifecycle_overlay.py --engine engines/openxray16 --mode fixture
+```
+
+This explicit local fixture option inserts checked hooks before QuickLoad,
+level stop/removal/destruction, stock SLS_Clear, server disconnect and
+destruction, native-client disconnect/destruction, ALife unload/restart,
+ID-generator reset, all three save entry paths, travel, direct native load
+and new-game. Vetoable save/travel/QuickLoad entry paths refuse before stock
+side effects when exact retirement fails. A non-vetoable stock destructor or
+irreversible operation in this **fixture only** fails fast before it can
+consume a still-owned staged CSE. Ordinary connection export filters staged
+rows on both traversal and recursive spawn; an attempt to connect the
+pre-admission native client or destroy a still-staged CSE through ordinary
+stock paths is also a fixture failure. No stock packet ingress is added. A
+single gate definition belongs to the actual fixture engine module; do not
+mix object files from fixture and default overlays.
+
+The source-order test checks 22 stock call-site orders against the patched
+pinned source. A default-overlay check (`--mode default`) confirms the
+normal overlay has none of the lifecycle hooks or macro. The two portable
+`native_guest_lifecycle_default` and `native_guest_lifecycle_fixture` tests
+exercise exact owner-only tracking, candidate-only cleanup, every boundary,
+wrong thread, expired owner/client, retired row mark, partial failure, reused
+IDs with different pointers, cross-guard ticket rejection, export filtering,
+reentry and repeat idempotence. Their native-unlink callbacks are controlled
+fixtures, not actual stock registry destruction.
+
+The actual native registry/owner fixture and this gate must next be wired
+atomically at the owner allocation and CSE registration seams; the gate must
+be activated only in that controlled fixture first. The ordinary network
+callback thread cannot retire an owner-thread Registry after `bConnected`
+changes; native admission still requires a genuine pre-disconnect ownership
+and cancellation protocol. In particular, a non-vetoable fixture failure is
+not a production recovery policy. Do not enable this overlay in a retail
+build or attach prepared owners to stock native connections until complete
+native teardown, disconnection/thread ordering, stock mutation isolation and
+client-side admission proof have been demonstrated.

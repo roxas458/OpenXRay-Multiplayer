@@ -1,4 +1,8 @@
 if(OXRMP_TESTS)
+  add_executable(oxrmp_private_route_carry tests/private_route_carry.cpp)
+  target_include_directories(oxrmp_private_route_carry PRIVATE adapters/openxray16)
+  target_link_libraries(oxrmp_private_route_carry PRIVATE oxrmp_core Threads::Threads)
+  add_test(NAME private_route_carry COMMAND oxrmp_private_route_carry)
   add_executable(oxrmp_resident_inventory_contract tests/resident_inventory_contract.cpp)
   target_include_directories(oxrmp_resident_inventory_contract PRIVATE adapters/openxray16)
   target_link_libraries(oxrmp_resident_inventory_contract PRIVATE oxrmp_core Threads::Threads)

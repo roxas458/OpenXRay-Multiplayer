@@ -1,5 +1,6 @@
 #pragma once
 #include "resident_section.hpp"
+#include "native_guest_orientation.hpp"
 #include "pending_resident_book.hpp"
 #include "oxrmp/observer_action.hpp"
 #include "oxrmp/native_guest_actor.hpp"
@@ -21,21 +22,25 @@ class Registry final {
     using Scope=observer_control::Scope;
     using Lease=observer_control::Lease;
     using BodyPose=companion_input::BodyPose;
-    static constexpr double radians=3.14159265358979323846/18000.;
 public:
     struct Seed{BodyPose body;std::int16_t pitch{};};
 private:
     class Actor final:public CSE_ALifeCreatureActor {
     public:
         explicit Actor(const Seed& seed):CSE_ALifeCreatureActor(resident::stock_actor_section()){
-            const auto& p=seed.body;
             // Same version stamp as the stock ALife local constructor, not a
             // fabricated Spawn_Read result. Stock verify_entities requires it.
             m_wVersion=SPAWN_VERSION;m_bALifeControl=false;m_bDirectControl=false;m_bOnline=false;
             m_flags.set(flCanSave,false);m_dwMoney=0;
             s_flags.set(M_SPAWN_OBJECT_LOCAL|M_SPAWN_OBJECT_ASPLAYER|M_SPAWN_OBJECT_PHANTOM,false);
+            apply(seed);
+        }
+        void apply(const Seed& seed){
+            const auto& p=seed.body;
             o_Position.set(p.position[0]*.01f,p.position[1]*.01f,p.position[2]*.01f);
-            o_model=float(p.yaw*radians);o_torso.yaw=o_model;o_torso.pitch=float(seed.pitch*radians);o_torso.roll=0.f;
+            const auto look=orientation::to_stock({p.yaw,seed.pitch});
+            o_model=look.model_yaw;o_torso.yaw=look.torso_yaw;o_torso.pitch=look.torso_pitch;o_torso.roll=0.f;
+            o_Angle.set(look.torso_pitch,look.torso_yaw,0.f); // native CSE STATE_Read seeds the torso from these angles
             set_health(p.health*.001f);
         }
         bool can_save() const override{return false;}
@@ -50,13 +55,13 @@ private:
         std::optional<Seed> observed()const{
             if(!g_Alive()||!std::isfinite(o_Position.x)||!std::isfinite(o_Position.y)||!std::isfinite(o_Position.z)||
                std::abs(o_Position.x)>100000.f||std::abs(o_Position.y)>100000.f||std::abs(o_Position.z)>100000.f||
-               !std::isfinite(o_model)||std::abs(o_model)>3.14160f||!std::isfinite(o_torso.pitch)||std::abs(o_torso.pitch)>1.55335f||
                !std::isfinite(get_health())||get_health()>1.f)return {};
+            const auto look=orientation::from_stock({o_model,o_torso.yaw,o_torso.pitch});
+            if(!look||o_torso.roll!=0.f)return {};
             BodyPose p{{std::int32_t(std::lround(o_Position.x*100)),std::int32_t(std::lround(o_Position.y*100)),
                 std::int32_t(std::lround(o_Position.z*100))},
-                std::int16_t(std::clamp(std::lround(o_model/radians),-18000L,18000L)),
-                std::uint16_t(std::lround(get_health()*1000))};
-            return companion_input::valid(p)?std::optional<Seed>{{p,std::int16_t(std::clamp(std::lround(o_torso.pitch/radians),-8900L,8900L))}}:std::nullopt;
+                look->yaw,std::uint16_t(std::lround(get_health()*1000))};
+            return companion_input::valid(p)?std::optional<Seed>{{p,look->pitch}}:std::nullopt;
         }
     };
 public:
@@ -74,9 +79,14 @@ public:
     using Excluded=std::function<bool(u16)>; // true only if absent from the host ALife registry
     using Pose=std::function<std::optional<Seed>(const Lease&)>; // actual local native Body, not guest packet pose
 private:
+    struct ClientDelete {void operator()(xrClientData* client)const noexcept{xr_delete(client);}};
+    using ClientOwner=std::unique_ptr<xrClientData,ClientDelete>;
     struct Row{
         Lease lease;personal::Binding member;xrClientData* client;ClientID client_id;lifetime::Mark client_lifetime;
         std::unique_ptr<Actor> actor; lifetime::Owner mark;
+        // Managed only by the explicit closed owner-frame adapter below. The
+        // lower-level fixture transaction may still borrow an exact client.
+        ClientOwner owned_client;std::optional<lifetime::Owner> owned_client_life;
         u16 id=UINT16_MAX;std::uint64_t birth{};
         Row(const Lease& l,const personal::Binding& b,xrClientData& c,lifetime::Mark client_life,std::unique_ptr<Actor> a)
             :lease(l),member(b),client(&c),client_id(c.ID),client_lifetime(client_life),actor(std::move(a)){}
@@ -94,8 +104,12 @@ private:
     // The exclusive owner is their only writer. A prior local grant cannot
     // mint a new CSE just because its previous Registry was torn down.
     static inline std::uint64_t birth_serial_=0;
+    // Host-generated local pre-admission IDs, not ENet peer IDs, account IDs,
+    // addresses, or stock connected client identities. No packet routes here.
+    static inline std::uint32_t prepared_client_serial_=0x60000000u;
     std::array<std::optional<Row>,bootstrap::max_guests> rows_{};
     static inline std::array<std::optional<Lease>,bootstrap::max_guests> claimed_{};
+    static inline std::array<std::optional<Lease>,bootstrap::max_guests> frame_attempts_{};
     bool story_anchor()const{
         return owns_domain_&&thread_==std::this_thread::get_id()&&settings_==pSettings&&scope_.active()&&scope_.server==&server_&&scope_.story==&story_&&
             server_.GetServerClient()==&host_&&host_.server==&server_&&host_.flags.bLocal&&host_.flags.bConnected&&
@@ -118,6 +132,14 @@ private:
     bool exact_client(const Row& r)const{
         return r.client_lifetime.alive()&&r.client&&server_.ID_to_client(r.client_id)==r.client&&candidate(*r.client);
     }
+    bool remove_prepared_client(xrClientData& client){
+        if(!story_anchor()||!candidate(client)||client.owner)return false;
+        // Never use stock client_Destroy: it enters the disconnected-client
+        // pool and mutates ordinary delayed gameplay events. This client was
+        // never connected, routed or admitted to those systems.
+        if(server_.net_players.FindAndEraseClient([&](IClient* c){return c==&client;})!=&client)return false;
+        client.server=nullptr;return true;
+    }
     bool enrolled(const Row& r)const{
         return exact_client(r)&&r.actor&&r.mark.mark().alive()&&r.id!=UINT16_MAX&&r.id!=story_.ID&&r.actor->ID==r.id&&
             server_.ID_to_entity(r.id)==r.actor.get()&&r.actor->owner==r.client&&r.client->owner==r.actor.get()&&
@@ -137,7 +159,69 @@ private:
         r.mark.retire();
         r.client->owner=nullptr;r.actor->owner=nullptr;
         server_.entities.erase(r.id);server_.FreeID(r.id,Device.TimerAsync());r.actor->ID=UINT16_MAX;
-        r.actor.reset();return true;
+        r.actor.reset();
+        if(r.owned_client){
+            if(!r.owned_client_life||!r.owned_client_life->mark().same(r.client_lifetime)||
+               !remove_prepared_client(*r.owned_client))std::terminate();
+            r.owned_client_life->retire();r.owned_client.reset();r.owned_client_life.reset();r.client=nullptr;
+        }
+        return true;
+    }
+    bool attempt_frame(const Lease& lease){
+        std::optional<Lease>* slot=nullptr;
+        for(auto& old:frame_attempts_){
+            if(old&&!old->alive())old.reset();
+            if(old&&old->same_lifetime(lease))return false;
+            if(!old&&!slot)slot=&old;
+        }
+        if(!slot)return false;
+        slot->emplace(lease);return true;
+    }
+    // Only the already-running single stock story client, with no other
+    // registered native client, is allowed to create the dormant owner. A
+    // future live caller must additionally provide pre-insertion lifecycle
+    // tracking and exclude this owner from every stock network/scheduler path.
+    Row* stage_prepared(const Lease& lease,const personal::Binding& binding){
+        if(!paired(lease,binding)||server_.GetClientsCount()!=1||prepared_client_serial_==UINT32_MAX||
+           std::any_of(rows_.begin(),rows_.end(),[](const auto& r){return bool(r);})||!attempt_frame(lease))return nullptr;
+        ClientID id;id.set(++prepared_client_serial_);
+        if(server_.ID_to_client(id,true))return nullptr;
+        lifetime::Owner mark;ClientOwner client(xr_new<xrClientData>());
+        if(!client)return nullptr;
+        client->ID=id;client->server=&server_;client->flags={};client->net_PassUpdates=FALSE;
+        client->net_LastMoveUpdateTime=0;client->m_guid[0]=0;client->m_cAddress.m_data.data=0;
+        client->m_dwPort=0;client->process_id=0;client->m_admin_rights.m_dwLoginTime=0;
+        client->m_secret_key={};client->m_last_key_sync_request_seed=0;
+        if(!paired(lease,binding)||server_.GetClientsCount()!=1||server_.ID_to_client(id,true))return nullptr;
+        server_.net_players.AddNewClient(client.get());
+        std::optional<Handle> handle;
+        try{handle=create(lease,binding,*client,mark.mark());}catch(...){}
+        if(!handle){
+            if(!remove_prepared_client(*client))std::terminate();
+            mark.retire();return nullptr;
+        }
+        auto* r=find(*handle);
+        if(!r||r->client!=client.get())std::terminate();
+        r->owned_client=std::move(client);r->owned_client_life.emplace(std::move(mark));
+        return r;
+    }
+    bool refresh_prepared(Row& row,const Lease& lease,const personal::Binding& binding){
+        try{
+            if(!row.owned_client||row.client!=row.owned_client.get()||row.client->flags.bVerified||row.client->ps||
+               server_.GetClientsCount()!=2||!row.lease.same_lifetime(lease)||!observer_action::same(row.member,binding)||
+               !paired(lease,binding)||!enrolled(row)||!pose_)return false;
+            const auto seed=pose_(lease);
+            if(!seed||!companion_input::valid(seed->body)||seed->pitch<-8900||seed->pitch>8900||!paired(lease,binding)||!enrolled(row))return false;
+            row.actor->apply(*seed);
+            auto h=Handle(life_.mark(),row.mark.mark(),row.id,row.birth);
+            auto proof=evidence(h,lease,binding);if(!proof)return false;
+            // A congested descriptor queue is not an excuse to create another
+            // native owner. The existing bounded stream expires/withdraws;
+            // the authoritative row is closed when its nomination is gone.
+            (void)endpoint_.publish_guest_actor(*proof);
+            const auto current=endpoint_.native_guest_actor_binding(lease);
+            return current&&observer_action::same(*current,binding)&&paired(lease,binding)&&enrolled(row);
+        }catch(...){return false;}
     }
 public:
     Registry(Endpoint& endpoint,xrServer& server,CSE_ALifeCreatureActor& story,xrClientData& host,
@@ -220,6 +304,36 @@ public:
         if(thread_!=std::this_thread::get_id())return false;
         auto* r=find(h);if(!r||!erase(*r))return false;
         for(auto& row:rows_)if(row&&&*row==r){row.reset();return true;}return false;
+    }
+    // Explicit owner-thread frame seam. No native game entry point calls it
+    // until the separate lifecycle exclusion/teardown gate is proven. The
+    // return says only that a dormant native row is current, never Ready.
+    bool frame(const std::optional<Lease>& lease){
+        if(thread_!=std::this_thread::get_id()||!owns_domain_)return false;
+        std::optional<personal::Binding> binding;
+        try{if(lease&&open())binding=endpoint_.native_guest_actor_binding(*lease);}catch(...){}
+        for(auto& row:rows_)if(row&&row->owned_client){
+            if(lease&&binding&&refresh_prepared(*row,*lease,*binding))return true;
+            if(!close_prepared())fault_=true;
+            return false;
+        }
+        if(!lease||!binding)return false;
+        Row* row=nullptr;
+        try{row=stage_prepared(*lease,*binding);}catch(...){return false;}
+        if(row&&refresh_prepared(*row,*lease,*binding))return true;
+        if(row&&!close_prepared())fault_=true;
+        return false;
+    }
+    // Call before native server/client teardown and before destroying their
+    // marks. May run after current world proof disappears; the stock owner
+    // anchor must still be intact. Never remove an unrelated native row.
+    bool close_prepared(){
+        if(thread_!=std::this_thread::get_id()||!owns_domain_)return false;
+        for(auto& row:rows_)if(row&&row->owned_client){
+            if(!erase(*row))return false;
+            row.reset();
+        }
+        return true;
     }
     unsigned reap(){
         if(thread_!=std::this_thread::get_id())return 0;

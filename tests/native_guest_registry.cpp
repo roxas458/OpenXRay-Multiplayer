@@ -5,6 +5,7 @@
 #include "resident_actor.hpp"
 #include "pending_resident_book.hpp"
 #include "object_factory.h"
+#include "xrCore/_quaternion.h"
 #include <chrono>
 #include <cstdio>
 #include <thread>
@@ -36,7 +37,7 @@ class Fixture final:private xrServer{
     lifetime::Owner candidate_lifetime_;
     CSE_ALifeCreatureActor story_{resident::stock_actor_section()};
     struct Graph final:CALifeGraphRegistry{explicit Graph(CSE_ALifeCreatureActor* s){m_actor=s;}}graph_{&story_};
-    unsigned unexpected_=0;
+    unsigned unexpected_=0;bool candidate_attached_=true;
 public:
     Fixture(){
         game=nullptr;local_.server=this;local_.ID.set(1);local_.flags.bLocal=true;local_.flags.bConnected=true;
@@ -49,13 +50,17 @@ public:
     ~Fixture(){
         if(candidate_.owner||entities.size()!=1||ID_to_entity(story_.ID)!=&story_||local_.owner!=&story_)std::terminate();
         entities.erase(story_.ID);FreeID(story_.ID,0);story_.owner=nullptr;
-        net_players.FindAndEraseClient([this](IClient* c){return c==&candidate_;});
+        if(candidate_attached_)net_players.FindAndEraseClient([this](IClient* c){return c==&candidate_;});
         net_players.FindAndEraseClient([this](IClient* c){return c==&local_;});
         local_.owner=nullptr;local_.server=candidate_.server=nullptr;SV_Client=nullptr;
     }
     xrServer& server(){return *this;}
     xrClientData& host(){return local_;}
     xrClientData& candidate(){return candidate_;}
+    bool detach_candidate(){
+        if(!candidate_attached_||candidate_.owner||net_players.FindAndEraseClient([this](IClient* c){return c==&candidate_;})!=&candidate_)return false;
+        candidate_attached_=false;candidate_lifetime_.retire();candidate_.server=nullptr;return true;
+    }
     lifetime::Mark candidate_mark()const{return candidate_lifetime_.mark();}
     CSE_ALifeCreatureActor& story(){return story_;}
     bool stable()const{
@@ -68,7 +73,7 @@ public:
 #ifdef DEBUG
         if(!verify_entities())return false;
 #endif
-        return stable()&&ID_to_entity(story_.ID)==&story_&&ID_to_client(candidate_.ID)==&candidate_;
+        return stable()&&ID_to_entity(story_.ID)==&story_&&ID_to_client(candidate_.ID)==(candidate_attached_?&candidate_:nullptr);
     }
 private:
     void SendBroadcast(ClientID,NET_Packet&,u32)override{++unexpected_;}
@@ -76,6 +81,21 @@ private:
 };
 }
 namespace {
+// Actual stock equations used by CActor::g_Orientate and
+// CCameraFirstEye::Update after CActor::net_Spawn's camera Set. Compare the
+// physical forward vectors with independent wire convention, not a sign
+// round trip between two new helper functions.
+bool actual_facing(const CSE_ALifeCreatureActor& actor,std::int16_t yaw,std::int16_t pitch){
+    Fmatrix model,camera;model.rotateY(-actor.o_model);
+    Fquaternion q;q.rotationYawPitchRoll(0.f,-actor.o_torso.yaw,actor.o_torso.pitch);
+    camera.rotation(q);camera.transpose();
+    constexpr float rad=3.14159265358979323846f/18000.f;
+    const auto y=yaw*rad,p=pitch*rad;
+    Fvector expected_model,expected_camera;
+    expected_model.set(std::sin(y),0.f,std::cos(y));
+    expected_camera.set(std::sin(y)*std::cos(p),std::sin(p),std::cos(y)*std::cos(p));
+    return model.k.distance_to(expected_model)<.0001f&&camera.k.distance_to(expected_camera)<.0001f;
+}
 bool run(){
     using namespace native_guest;
     using namespace observer_control;
@@ -150,6 +170,7 @@ bool run(){
     CHECK(registered&&registered==stock.candidate().owner&&registered->owner==&stock.candidate()&&registered!=&stock.story()&&
           !registered->m_bALifeControl&&!registered->m_bDirectControl&&!registered->can_save()&&!registered->net_Ready&&
           !registered->s_flags.is(M_SPAWN_OBJECT_LOCAL|M_SPAWN_OBJECT_ASPLAYER)&&registered->m_wVersion==SPAWN_VERSION);
+    CHECK(actual_facing(*registered,actual->body.yaw,actual->pitch));
     CALifeObjectRegistry isolated(nullptr);isolated.objects().emplace(h->id(),registered);
     CMemoryWriter bytes;isolated.save(bytes);isolated.objects().erase(h->id());
     IReader saved(bytes.pointer(),bytes.size());CHECK(saved.find_chunk(OBJECT_CHUNK_DATA)==sizeof(u32)&&saved.r_u32()==0);
@@ -224,7 +245,62 @@ bool run(){
     guest.close();CHECK(wait([&]{return !end_lease->alive();}));
     CHECK(!registry->resolve(*h4,*end_lease,*member)&&registry->reap()==1&&stock.count()==1&&!stock.candidate().owner&&stock.stock_ok());
     CHECK(!host.publish_guest_actor(*proof4)&&!guest.native_guest_actor_view(*end,*member,1));
-    std::puts("NATIVE_GUEST_REGISTRY_OK: actual CSE/id/owner + exact own NPSB descriptor; legacy/duplicate refusal, expiry/withdraw/fence/reconnect, no gameplay Ready");
+    // Actual owner allocation: only the fixture's single stock story client is
+    // registered. The frame must create/reap its own separate native owner;
+    // no caller-supplied native ClientID or reusable detached candidate.
+    registry.reset();CHECK(stock.detach_candidate()&&stock.server().GetClientsCount()==1&&stock.stock_ok());
+    auto fresh_pair=[&](bool native_mode,bool pair)->std::optional<Lease>{
+        guest.close();host.fence_dropin();
+        if(!guest.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,native_mode)||!publish_next()||!wait([&]{return guest.dropin_snapshot_complete();}))return {};
+        auto o=guest.dropin_offer();if(!o||!guest.request_observer_control(*o)||!wait([&]{return bool(guest.observer_control_view(*o));}))return {};
+        if(pair&&(!guest.request_observer_pairing(*o,*member)||!wait([&]{return guest.observer_pairing_ready(*o);})))return {};
+        return bodies.lease(o->token);
+    };
+    registry=make_registry();auto legacy=fresh_pair(false,true);CHECK(legacy&&host.enable_native_guest_actor_host());
+    CHECK(!registry->frame(*legacy)&&stock.server().GetClientsCount()==1&&stock.count()==1);
+    auto managed=fresh_pair(true,false);CHECK(managed&&host.enable_native_guest_actor_host());
+    CHECK(!registry->frame(*managed)&&stock.server().GetClientsCount()==1&&stock.count()==1);
+    auto mo=managed->offer();CHECK(guest.request_observer_pairing(mo,*member)&&wait([&]{return guest.observer_pairing_ready(mo);}));
+    host.disable_native_guest_actor_host();CHECK(!registry->frame(*managed)&&stock.server().GetClientsCount()==1);
+    CHECK(host.enable_native_guest_actor_host());
+    reject_post=true;const auto before_fail=actual_rollback_checks;
+    CHECK(!registry->frame(*managed)&&actual_rollback_checks==before_fail+1&&stock.server().GetClientsCount()==1&&stock.count()==1&&stock.stock_ok());
+    reject_post=false;CHECK(!registry->frame(*managed)&&stock.server().GetClientsCount()==1); // no native allocation retry on refused body birth
+    managed=fresh_pair(true,true);CHECK(managed&&host.enable_native_guest_actor_host());mo=managed->offer();
+    CHECK(wait([&]{return registry->frame(*managed)&&bool(own_view(mo));}));
+    const auto managed_view=own_view(mo);CHECK(managed_view&&stock.server().GetClientsCount()==2&&stock.count()==2&&stock.stock_ok());
+    ClientID managed_id;managed_id.set(managed_view->native_client);
+    auto* prepared=stock.server().ID_to_client(managed_id);CHECK(prepared&&prepared!=&stock.host()&&prepared!=&stock.candidate()&&prepared->server==&stock.server()&&
+        !prepared->flags.bLocal&&!prepared->flags.bConnected&&!prepared->flags.bVerified&&!prepared->net_Ready&&!prepared->net_Accepted&&!prepared->net_PassUpdates&&!prepared->ps);
+    auto* native_body=dynamic_cast<CSE_ALifeCreatureActor*>(stock.server().ID_to_entity(managed_view->id));
+    CHECK(native_body&&prepared->owner==native_body&&native_body->owner==prepared&&!native_body->m_bALifeControl&&!native_body->net_Ready);
+    // Owner-frame refresh must read the actual host CDB Body, not preserve its
+    // initial staged pose or accept a guest-reported position.
+    CHECK(bodies.observe(*managed,[&](auto& b){return b.drive(mesh,bounds,{100,0,1800,700},.05f);}));
+    const auto moved_seed=seed(*managed);CHECK(moved_seed&&!(moved_seed->body==managed_view->body));
+    CHECK(wait([&]{if(!registry->frame(*managed))return false;auto v=own_view(mo);return v&&v->body==moved_seed->body&&v->pitch==moved_seed->pitch;}));
+    const auto moved=own_view(mo);CHECK(moved&&native_guest_actor::same_identity(*moved,*managed_view)&&std::lround(native_body->o_Position.x*100)==moved->body.position[0]&&std::lround(native_body->o_Position.z*100)==moved->body.position[2]);
+    for(auto angles:std::array<std::array<std::int16_t,2>,5>{{{{0,0}},{{9000,3000}},{{-9000,-3000}},{{18000,-3000}},{{-18000,3000}}}}){
+        CHECK(bodies.observe(*managed,[&](auto& b){return b.drive(mesh,bounds,{0,0,angles[0],angles[1]},0.f);}));
+        CHECK(registry->frame(*managed)&&actual_facing(*native_body,angles[0],angles[1]));
+    }
+    std::thread invalid_thread([&]{worker_denied=!registry->frame(*managed)&&!registry->close_prepared();});invalid_thread.join();
+    CHECK(worker_denied&&stock.count()==2&&stock.server().GetClientsCount()==2);
+    host.disable_native_guest_actor_host();CHECK(!registry->frame(*managed)&&stock.count()==1&&stock.server().GetClientsCount()==1&&
+        !stock.server().ID_to_client(managed_id)&&!stock.server().ID_to_entity(managed_view->id)&&stock.stock_ok());
+    CHECK(wait([&]{return !own_view(mo);})&&host.enable_native_guest_actor_host()&&!registry->frame(*managed));
+    managed=fresh_pair(true,true);CHECK(managed&&host.enable_native_guest_actor_host());mo=managed->offer();
+    CHECK(wait([&]{return registry->frame(*managed)&&bool(own_view(mo));}));const auto successor=own_view(mo);CHECK(successor&&successor->native_client!=managed_view->native_client&&successor->birth>managed_view->birth);
+    // The owner-side teardown precedes server/client teardown and can run
+    // after current gameplay proof is gone, while exact native anchors live.
+    allow=false;CHECK(registry->close_prepared()&&stock.count()==1&&stock.server().GetClientsCount()==1&&stock.stock_ok());allow=true;
+    CHECK(!registry->frame(*managed)); // a still-live prior grant cannot recreate its erased native row
+    managed=fresh_pair(true,true);CHECK(managed&&host.enable_native_guest_actor_host());mo=managed->offer();
+    CHECK(wait([&]{return registry->frame(*managed)&&bool(own_view(mo));}));
+    guest.close();CHECK(wait([&]{return !managed->alive();}));
+    CHECK(!registry->frame(std::nullopt)&&stock.count()==1&&stock.server().GetClientsCount()==1&&stock.stock_ok());
+    CHECK(host.sync_members().empty()&&!guest.id()&&!guest.is_ready());
+    std::puts("NATIVE_GUEST_REGISTRY_OK: actual CSE/id/owner + exact own NPSB descriptor; provider-owned candidate allocation/refresh/unlink, no gameplay Ready");
     return true;
 }
 }

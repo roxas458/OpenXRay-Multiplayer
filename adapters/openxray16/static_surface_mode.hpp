@@ -6,5 +6,12 @@ inline bool option(const char* key)noexcept{const char* s=std::getenv(key);retur
 inline bool enabled()noexcept{return option("OXRMP_LOCAL_STATIC_MAP");}
 inline bool control_requested()noexcept{return enabled()&&option("OXRMP_LOCAL_CONTROL_OBSERVER");}
 inline bool actions_requested()noexcept{return control_requested()&&option("OXRMP_OBSERVER_ACTIONS");}
+inline bool native_actor_requested()noexcept{
+#if defined(OXRMP_PREPARED_GUEST_ACTOR)
+    return actions_requested()&&option("OXRMP_LOCAL_PREPARED_ACTOR");
+#else
+    return false;
+#endif
+}
 inline bool spectator_requested()noexcept{return control_requested()||option("OXRMP_LOCAL_SPECTATOR");}
 }

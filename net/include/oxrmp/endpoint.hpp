@@ -85,6 +85,9 @@ public:
     // select a registry ID, or advance to gameplay Ready.
     bool enable_native_guest_actor_host();
     void disable_native_guest_actor_host();
+    // Host-only nomination for a local owner frame, not a native identity or
+    // admission. Older pending modes and stale/withdrawn grants cannot stage.
+    std::optional<personal::Binding> native_guest_actor_binding(const observer_control::Lease&) const;
     bool publish_guest_actor(const native_guest_actor::Evidence&);
     std::optional<native_guest_actor::View> native_guest_actor_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t expected_grant) const;
     JournalPtr dropin_journal_view(const bootstrap::Offer& verified) const; // pending, exact live verified edition only

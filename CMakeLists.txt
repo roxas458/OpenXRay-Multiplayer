@@ -500,3 +500,4 @@ endif()
 include(tests/resident_inventory.cmake)
 
 include(tests/prepared_guest_actor.cmake)
+include(tests/native_guest_lifecycle.cmake)

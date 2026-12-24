@@ -30,6 +30,8 @@ public:
     bool unregistered() const noexcept;
     std::optional<Witness> witness() const noexcept;
     bool matches(const Witness&) const noexcept;
+    // Fence immediately even when renderer callbacks defer physical teardown.
+    void invalidate() noexcept{birth_.retire();}
     void clear() noexcept;
 };
 }

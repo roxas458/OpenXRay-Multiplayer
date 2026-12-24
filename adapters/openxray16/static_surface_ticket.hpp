@@ -21,7 +21,7 @@ class Ticket final {
     std::string level_;
     Profile local_profile_;
     personal::Guid local_campaign_;
-    bool control_capability_=false, control_sent_=false, action_capability_=false;
+    bool control_capability_=false, control_sent_=false, action_capability_=false,native_actor_capability_=false;
     std::optional<personal::Binding> action_binding_;
     std::uint64_t action_grant_{};
     bool actions_revoked_=false,paired_once_=false;
@@ -47,8 +47,8 @@ class Ticket final {
         if(!now||!same_binding(*now,*action_binding_)){actions_revoked_=true;action_binding_.reset();return false;}
         return true;
     }
-    Ticket(std::unique_ptr<Endpoint> socket,bootstrap::Offer offer,party_profile::World world,std::string level,bool control,bool actions,Profile local,personal::Guid campaign):
-        socket_(std::move(socket)),offer_(std::move(offer)),link_(socket_->dropin_link_lifetime()),world_(world),level_(std::move(level)),local_profile_(std::move(local)),local_campaign_(campaign),control_capability_(control),action_capability_(actions){}
+    Ticket(std::unique_ptr<Endpoint> socket,bootstrap::Offer offer,party_profile::World world,std::string level,bool control,bool actions,bool native_actor,Profile local,personal::Guid campaign):
+        socket_(std::move(socket)),offer_(std::move(offer)),link_(socket_->dropin_link_lifetime()),world_(world),level_(std::move(level)),local_profile_(std::move(local)),local_campaign_(campaign),control_capability_(control),action_capability_(actions),native_actor_capability_(native_actor){}
 public:
     Ticket(const Ticket&)=delete;Ticket& operator=(const Ticket&)=delete;
     const party_profile::World& world()const{return world_;}
@@ -60,6 +60,23 @@ public:
         return now&&socket_->active()&&socket_->dropin_snapshot_complete()&&link_.same(socket_->dropin_link_lifetime())&&bootstrap::same(*now,offer_);
     }
     bool control_capable()const noexcept{return control_capability_;}
+    bool native_actor_capable()const noexcept{return native_actor_capability_;}
+    // A native descriptor is not a gameplay ID or a spawn request. Expose it
+    // only in the same frame as the current, locally re-read confirmed pairing
+    // and exact control grant. Actual loaded map proof remains the caller's
+    // independent native obligation.
+    template<class Visitor>bool visit_native_actor(std::uint64_t expected_grant,Visitor&& inspect){
+        if(!native_actor_requested()||!native_actor_capability_||!paired_once_||!current()||
+           socket_->ready()||socket_->id()||action_grant_!=expected_grant||
+           !grant_current(expected_grant)||!binding_still_current()||
+           !socket_->observer_pairing_ready(offer_))return false;
+        const auto row=socket_->native_guest_actor_view(offer_,*action_binding_,expected_grant);
+        if(!row||!link_.same(socket_->dropin_link_lifetime()))return false;
+        inspect(static_cast<const bootstrap::Offer&>(offer_),static_cast<const party_profile::World&>(world_),
+            static_cast<const std::string&>(level_),static_cast<const personal::Binding&>(*action_binding_),
+            static_cast<const lifetime::Mark&>(link_),*row);
+        return true;
+    }
     // Called only by the locally verified map owner AFTER installing geometry.
     bool request_observer_control(){
         if(!enabled()||!control_requested()||!control_capability_||!current())return false;

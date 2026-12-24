@@ -25,9 +25,9 @@ int main(){
     CHECK(!setenv("OXRMP_ADDRESS","127.0.0.1",1)&&!setenv("OXRMP_LOCAL_DROPIN_DIR",dir.c_str(),1));
 #endif
 #ifdef _WIN32
-    CHECK(!_putenv_s("OXRMP_LOCAL_STATIC_MAP","0")&&!_putenv_s("OXRMP_LOCAL_CONTROL_OBSERVER","0")&&!_putenv_s("OXRMP_OBSERVER_ACTIONS","0"));
+    CHECK(!_putenv_s("OXRMP_LOCAL_STATIC_MAP","0")&&!_putenv_s("OXRMP_LOCAL_CONTROL_OBSERVER","0")&&!_putenv_s("OXRMP_OBSERVER_ACTIONS","0")&&!_putenv_s("OXRMP_LOCAL_PREPARED_ACTOR","0"));
 #else
-    CHECK(!setenv("OXRMP_LOCAL_STATIC_MAP","0",1)&&!setenv("OXRMP_LOCAL_CONTROL_OBSERVER","0",1)&&!setenv("OXRMP_OBSERVER_ACTIONS","0",1));
+    CHECK(!setenv("OXRMP_LOCAL_STATIC_MAP","0",1)&&!setenv("OXRMP_LOCAL_CONTROL_OBSERVER","0",1)&&!setenv("OXRMP_OBSERVER_ACTIONS","0",1)&&!setenv("OXRMP_LOCAL_PREPARED_ACTOR","0",1));
 #endif
     CHECK(dm::opted_in());
     const auto campaign=dropin_local::initialize(dir);CHECK(campaign&&dropin_local::claim(dir,*campaign));
@@ -70,6 +70,9 @@ int main(){
     CHECK(run()==dm::Result::verified_locked&&probe.has_surface()&&probe.surface_current());
     const auto consumed=probe.take_surface();
     CHECK(consumed&&!probe.take_surface()&&consumed->world()==world&&consumed->level()=="zaton");
+    bool native_seen=false;const auto native_capture=[&](const auto&...){native_seen=true;};
+    CHECK(!consumed->native_actor_capable()&&!consumed->visit_native_actor(0,native_capture)&&!native_seen);
+
     bool inspected=false;
     CHECK(consumed->visit([&](const Endpoint& peer,const bootstrap::Offer& exact){
         inspected=peer.dropin_snapshot_complete()&&exact.campaign==*campaign&&bootstrap::same(exact,*peer.dropin_offer());
@@ -77,14 +80,21 @@ int main(){
     // A read-only retained ticket cannot gain control when a process-local
     // mode changes. The control capability must have been requested at connect.
 #ifdef _WIN32
-    CHECK(!_putenv_s("OXRMP_LOCAL_CONTROL_OBSERVER","1")&&!_putenv_s("OXRMP_OBSERVER_ACTIONS","1"));
+    CHECK(!_putenv_s("OXRMP_LOCAL_CONTROL_OBSERVER","1")&&!_putenv_s("OXRMP_OBSERVER_ACTIONS","1")&&!_putenv_s("OXRMP_LOCAL_PREPARED_ACTOR","1"));
 #else
-    CHECK(!setenv("OXRMP_LOCAL_CONTROL_OBSERVER","1",1)&&!setenv("OXRMP_OBSERVER_ACTIONS","1",1));
+    CHECK(!setenv("OXRMP_LOCAL_CONTROL_OBSERVER","1",1)&&!setenv("OXRMP_OBSERVER_ACTIONS","1",1)&&!setenv("OXRMP_LOCAL_PREPARED_ACTOR","1",1));
 #endif
     CHECK(!consumed->control_capable()&&!consumed->request_observer_control());
+    CHECK(!consumed->native_actor_capable()&&!consumed->visit_native_actor(1,native_capture)&&!native_seen);
     CHECK(host.enable_observer_control_host());
     CHECK(run()==dm::Result::verified_locked&&probe.has_surface()&&probe.surface_current());
     const auto controlled=probe.take_surface();CHECK(controlled&&controlled->control_capable());
+#if defined(OXRMP_PREPARED_GUEST_ACTOR)
+    CHECK(controlled->native_actor_capable()); // explicit NPSB, not ordinary control
+#else
+    CHECK(!controlled->native_actor_capable()); // standard overlay ignores the experimental flag
+#endif
+    CHECK(!controlled->visit_native_actor(0,native_capture)&&!native_seen);
     CHECK(host.observer_control_links().size==0); // mere title preflight never requests/allocates a body
     CHECK(controlled->request_observer_control()); // explicit native-stage caller boundary (fixture)
     auto until=std::chrono::steady_clock::now()+std::chrono::seconds(3);
@@ -119,6 +129,7 @@ int main(){
     // read-only inspection) can precede it. Host is the only inventory owner.
     namespace action=observer_action;using static_surface::PairingPhase;
     const auto serial=accepted->grant_serial;
+    CHECK(!controlled->visit_native_actor(serial,native_capture)&&!native_seen);
     CHECK(controlled->action_view(serial).phase==PairingPhase::unpaired);
     CHECK(!controlled->request_observer_pairing(serial+1));
     CHECK(!controlled->send_observer_action(action::Kind::inspect,serial));
@@ -144,6 +155,10 @@ int main(){
     until=std::chrono::steady_clock::now()+std::chrono::seconds(3);
     while(controlled->action_view(serial).phase!=PairingPhase::paired&&std::chrono::steady_clock::now()<until)pump();
     CHECK(controlled->action_view(serial).phase==PairingPhase::paired&&!calls&&!controlled->action_view(serial).receipt);
+    // Even exact local pairing + controlled host body is not the distinct
+    // native registry receipt: this portable host has no native CSE owner.
+    CHECK(!controlled->visit_native_actor(serial,native_capture)&&
+          !controlled->visit_native_actor(serial+1,native_capture)&&!native_seen);
     CHECK(!controlled->send_observer_action(action::Kind::drop_medkit,serial)); // count still unknown
     const auto perform=[&](action::Kind kind,action::Result expected,std::uint32_t seq,bool known,int count){
         const auto pause=std::chrono::steady_clock::now()+std::chrono::milliseconds(220);
@@ -165,14 +180,15 @@ int main(){
     {std::ofstream f(home/"guest.member",std::ios::trunc);f<<session<<session;}
     CHECK(!controlled->send_observer_action(action::Kind::inspect,serial));
     CHECK(controlled->action_view(serial).phase==PairingPhase::revoked&&!controlled->action_view(serial).receipt);
+    CHECK(!controlled->visit_native_actor(serial,native_capture)&&!native_seen);
     CHECK(!controlled->request_observer_pairing(serial)&&calls==4&&host.sync_members().empty());
     {std::ofstream f(home/"guest.member",std::ios::trunc);f<<member_text;}
     CHECK(!controlled->request_observer_pairing(serial)); // require a new verified socket
 
 #ifdef _WIN32
-    CHECK(!_putenv_s("OXRMP_LOCAL_CONTROL_OBSERVER","0")&&!_putenv_s("OXRMP_OBSERVER_ACTIONS","0"));
+    CHECK(!_putenv_s("OXRMP_LOCAL_CONTROL_OBSERVER","0")&&!_putenv_s("OXRMP_OBSERVER_ACTIONS","0")&&!_putenv_s("OXRMP_LOCAL_PREPARED_ACTOR","0"));
 #else
-    CHECK(!setenv("OXRMP_LOCAL_CONTROL_OBSERVER","0",1)&&!setenv("OXRMP_OBSERVER_ACTIONS","0",1));
+    CHECK(!setenv("OXRMP_LOCAL_CONTROL_OBSERVER","0",1)&&!setenv("OXRMP_OBSERVER_ACTIONS","0",1)&&!setenv("OXRMP_LOCAL_PREPARED_ACTOR","0",1));
 #endif
     // A plausible file/metadata name is not proof: same-length corrupt bytes must fail.
     const auto path=dir/(m->slot+".scop");

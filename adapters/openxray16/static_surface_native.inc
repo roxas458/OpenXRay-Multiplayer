@@ -9,6 +9,10 @@
 #include "observer_view_input.hpp"
 #include "observer_journal_display.hpp"
 #include "observer_action_display.hpp"
+#if defined(OXRMP_PREPARED_GUEST_ACTOR)
+#include "prepared_guest_actor.hpp"
+#include "prepared_guest_binding.hpp"
+#endif
 #include "xrEngine/Environment.h"
 #include "xrEngine/IInputReceiver.h"
 #include "xrEngine/xr_input.h"
@@ -68,6 +72,77 @@ void request_disconnect(bool same_event_batch=false) {
     if(same_event_batch&&!Engine.Event.Peek("KERNEL:quit"))
         Engine.Event.Defer("KERNEL:console",u64(xr_strdup("main_menu on")));
 }
+#if defined(OXRMP_PREPARED_GUEST_ACTOR)
+// This owner belongs to ONE actual static-surface Viewer, not a local
+// CObjectList or gameplay controller. Its resource remains invalid-ID and
+// unregistered even after the host's distinct native actor receipt arrives.
+class PreparedGuestBinding final {
+    using Scope=guest_actor::binding::Scope;
+    lifetime::Owner scene_;
+    guest_actor::binding::Fence fence_;
+    std::unique_ptr<guest_actor::Prepared> resource_;
+    Clock::time_point wait_{};
+    std::uint32_t last_sequence_{};
+    std::optional<Scope> receipt(CLevel& level,Pending& p,std::uint64_t grant){
+        std::optional<Scope> out;
+        if(!p.link->visit_native_actor(grant,[&](const bootstrap::Offer& offer,const party_profile::World& world,
+            const std::string& name,const personal::Binding& member,const lifetime::Mark& link,
+            const native_guest_actor::View& host){
+            out=Scope{offer,world,name,member,link,scene_.mark(),&level,grant,host};
+        }))return {};
+        return out&&guest_actor::binding::valid(*out)?out:std::nullopt;
+    }
+    bool reject()noexcept{retire();return false;}
+public:
+    bool frame(CLevel& level,Pending& p,std::uint64_t grant,PairingPhase phase,Clock::time_point now){
+        try{
+            if(!native_actor_requested()||!p.link->native_actor_capable()||!grant||fence_.retired()||
+               phase==PairingPhase::revoked||phase==PairingPhase::disabled||!level_matches(level,p))return reject();
+            // The local member explicitly presses P. No candidate before the
+            // confirmed pairing, and no title/diagnostic-based allocation.
+            if(phase!=PairingPhase::paired){if(!resource_&&wait_==Clock::time_point{})return true;return reject();}
+            if(wait_==Clock::time_point{})wait_=now+std::chrono::seconds(5);
+            const auto checked=receipt(level,p,grant);
+            if(!checked){if(!resource_&&now<wait_)return true;return reject();}
+            // Exact locally mounted geometry and mounted world asset match.
+            // Recheck the file owner on each new descriptor; existing Viewer
+            // additionally rechecks the asset at its regular one-second tick.
+            if(!level_matches(level,p)||((!resource_||last_sequence_!=checked->host.sequence)&&
+               !p.world.current(checked->world,&level)))return reject();
+            if(!resource_){
+                auto candidate=guest_actor::Prepared::allocate();
+                if(!candidate)return reject();
+                const auto birth=candidate->witness();
+                // Allocation is not a network acknowledgement. Read the
+                // exact paired grant/descriptor again before retaining it.
+                const auto fresh=receipt(level,p,grant);
+                if(!birth||!fresh||!level_matches(level,p)||!p.world.current(fresh->world,&level)||
+                   !candidate->matches(*birth)||!fence_.begin(*checked,*birth)||
+                   !fence_.refresh(*fresh,*birth))return reject();
+                resource_=std::move(candidate);last_sequence_=fresh->host.sequence;
+                Msg("OXRMP: exact paired native owner with unregistered local CActor resource; no player or Ready");
+            }else{
+                const auto birth=resource_->witness();
+                if(!birth||!fence_.refresh(*checked,*birth))return reject();
+                last_sequence_=checked->host.sequence;
+            }
+            return true;
+        }catch(...){return reject();}
+    }
+    const char* text()const noexcept{
+        return resource_&&!fence_.retired()?"OXRMP: NATIVE RESOURCE PREPARED (NOT PLAYER)":
+            "OXRMP: WAITING FOR PAIRED NATIVE OWNER (TEST)";
+    }
+    // close() may be called inside Device::DoRender. Revoke the local
+    // evidence immediately, but release the C++ resource only in clear()
+    // after the owner has left the renderer frame and drained its tasks.
+    void retire()noexcept{
+        fence_.retire();scene_.retire();
+        if(resource_)resource_->invalidate();
+    }
+    void clear()noexcept{retire();resource_.reset();}
+};
+#endif
 class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     CLevel& level_;Pending source_;RendererLease renderer_;
     remote_npc_display::Scene scene_;
@@ -75,6 +150,10 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     const bool control_=control_requested();
     ObserverInput input_;
     ActionPanel actions_;
+#if defined(OXRMP_PREPARED_GUEST_ACTOR)
+    const bool native_preparation_=native_actor_requested();
+    PreparedGuestBinding prepared_;
+#endif
     std::uint64_t grant_=0;
     Clock::time_point next_assets_{}, wait_until_{}, next_input_{};
     bool registered_=false,captured_=false,presented_=false,closing_=false,grab_saved_=false,old_grab_=false;
@@ -112,10 +191,11 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
         case SDL_SCANCODE_F:actions_.key(ActionPanel::pickup,down,grant_);break;
         }
     }
-    void pump_actions(Clock::time_point now){
-        if(!control_||!actions_requested()){actions_.clear();return;}
-        actions_.update(source_.link->action_view(grant_),now);
-        const auto key=actions_.take(grant_);if(!key)return;
+    PairingPhase pump_actions(Clock::time_point now){
+        if(!control_||!actions_requested()){actions_.clear();return PairingPhase::disabled;}
+        auto current=source_.link->action_view(grant_);
+        const auto phase=current.phase;actions_.update(std::move(current),now);
+        const auto key=actions_.take(grant_);if(!key)return phase;
         // Exact fresh body/offer were validated in receive() just above. Input
         // is never queued for auto replay after pairing or grant changes.
         if(*key==ActionPanel::pair){
@@ -124,9 +204,10 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
             using Kind=observer_action::Kind;
             const auto kind=*key==ActionPanel::nearby?Kind::use_nearby:*key==ActionPanel::drop?Kind::drop_medkit:
                 *key==ActionPanel::pickup?Kind::pickup_medkit:Kind::inspect;
-            if(!actions_.inventory_allows(kind)){actions_.inventory_unavailable();return;}
+            if(!actions_.inventory_allows(kind)){actions_.inventory_unavailable();return phase;}
             actions_.action_attempt(kind,source_.link->send_observer_action(kind,grant_),now);
         }
+        return phase;
     }
     bool environment_valid(){
         auto& e=g_pGamePersistent->Environment();
@@ -139,6 +220,7 @@ public:
     bool open(){
         if(!pInput||!Device.b_is_Ready||Device.dwPrecacheFrame||load_screen_renderer.IsActive()||
            !renderer_.acquire()||!verified(level_,source_)||!environment_valid()||
+           source_.link->native_actor_capable()!=native_actor_requested()||
            (control_?!source_.link->control_capable():receive()!=Receipt::accepted))return false;
         // Exact stock texture finalization, but no Game().Load/HUD.Load/actor,
         // PreCache (aiming an unowned story camera), or native network stage.
@@ -165,6 +247,9 @@ public:
         renderer_.finish_render();
         // Do not display stale network NPCs while waiting for the stock
         // EventAPI to process disconnect at the start of the next frame.
+#if defined(OXRMP_PREPARED_GUEST_ACTOR)
+        prepared_.retire();
+#endif
         scene_.clear();journal_.clear();actions_.clear();
         request_disconnect();
     }
@@ -192,7 +277,12 @@ public:
             waiting_frame_=Device.dwFrame;return;
         }
         if(receipt!=Receipt::accepted||(control_&&!renderer_.camera_ready(true))){close();return;}
-        pump_actions(now);
+        const auto phase=pump_actions(now);
+#if defined(OXRMP_PREPARED_GUEST_ACTOR)
+        if(native_preparation_&&!prepared_.frame(level_,source_,grant_,phase,now)){close();return;}
+#else
+        (void)phase;
+#endif
         if(control_&&now>=next_input_){
             next_input_=now+std::chrono::milliseconds(33);
             source_.link->send_observer_control(input_.sample(),grant_);
@@ -229,6 +319,9 @@ public:
         auto* font=UI().Font().pFontLetterica18Russian;
         if(font){
             font->SetColor(0xffe6d9ba);font->Out(20,25,control_?"OXRMP: PRIVATE HOST BODY  |  WASD + MOUSE  |  ESC: MENU":"OXRMP: READ-ONLY HOST CAMERA  |  ESC: MENU");
+#if defined(OXRMP_PREPARED_GUEST_ACTOR)
+            if(native_preparation_)font->Out(20,50,"%s",prepared_.text());
+#endif
             journal_.draw();observer_action_display::draw(actions_);UI().RenderFont();
         }
     }
@@ -239,6 +332,9 @@ public:
         if(captured_){if(pInput)IR_Release();captured_=false;}
         if(grab_saved_){if(pInput)pInput->GrabInput(old_grab_);grab_saved_=false;}
         renderer_.finish_render();
+#if defined(OXRMP_PREPARED_GUEST_ACTOR)
+        prepared_.clear(); // owner's event teardown, never inside render callback
+#endif
         scene_.clear();journal_.clear();actions_.clear(); // renderer + native spatial space still live
         renderer_.clear(); // every spectator camera task completed synchronously
         if(g_pGamePersistent==nullptr)return;
@@ -254,6 +350,7 @@ bool queue(std::unique_ptr<Ticket> observed,const world_asset::Match& asset){
     if(!enabled()||!dropin_local::opt_in()||!observed||!stock_name(observed->level())||loading||pending||g_pGameLevel||
        !g_pGamePersistent||!g_pGamePersistent->m_pLoadingScreen||!g_pGamePersistent->IsMainMenuActive()||GEnv.isDedicatedServer||!CallOfPripyatMode||!observed->current()||!asset.current(observed->world(),nullptr)||
        Engine.Event.Peek("KERNEL:start")||Engine.Event.Peek("KERNEL:disconnect")||Engine.Event.Peek("KERNEL:quit"))return false;
+    if(observed->native_actor_capable()!=native_actor_requested())return false;
     if(spectator_requested()){
         if(!RendererLease::available())return false;
         if(control_requested()){

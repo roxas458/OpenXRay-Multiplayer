@@ -134,7 +134,7 @@ bool Prepared::matches(const Witness& proof)const noexcept{
 void Prepared::clear()noexcept{
     // This candidate never reached net_Spawn: ONLY C++ destruction is legal.
     // Stock net_Destroy asserts and touches Level/game/scheduler, so never call.
-    birth_.retire();
+    invalidate();
     delete actor_;
     actor_=nullptr;
 }

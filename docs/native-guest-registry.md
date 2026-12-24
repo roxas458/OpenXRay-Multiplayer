@@ -177,3 +177,71 @@ stock entities even with `net_Ready=false`. Until live lifecycle hooks
 prevent those stock operations from touching prepared rows, the registry
 and descriptor remain deliberately fixture-only. A new prepared resource on
 the guest is still separate from any actual native scene installation.
+
+## Closed host-owner frame adapter
+
+The next fixture step is `Registry::frame(optional<Lease>)`. It is called by
+an explicit owner-thread harness after the actual native Body/CDB step and
+publication of its normal control feedback. There is deliberately no game
+frame caller or new launcher option. `Endpoint::native_guest_actor_binding`
+requires the host's separate NPSB opt-in, exact current paired local Binding,
+current Offer/body lease, and fresh native feedback. It returns neither a
+native client ID nor a gameplay permission. NPS9 and an unpaired NPSB do
+not even allocate a candidate.
+
+The frame requires the stock story owner to be the only actual registered
+native client and no existing registry row. It allocates a real but dormant
+`xrClientData`, assigns a monotonic host-local preparation ID independent
+of any pending socket, and initializes no verified/connected/accepted/ready
+state, player state, password, or network route. It enters the stock
+`PlayersMonitor` only in this closed fixture, then stages the real actor and
+both exact owner links. Stock `client_Find_Get`, `new_client`, and
+`client_Destroy` are intentionally not used: they can query network address,
+queue game-create events, or mutate the ordinary disconnected client pool.
+
+One exact native candidate attempt is permitted per live grant, including a
+post-insertion refusal. The managed owner is retained while its exact grant,
+world, story owner, and stock owner row remain current. Each frame refreshes
+the dormant CSE from the actual local CDB Body, then creates the same scoped
+read-only descriptor; it cannot switch native identities on congestion.
+Disabling the host mode, a missing/currently invalid lease, lost pairing,
+foreign native owner, or expired descriptor source withdraws preparation. A
+foreign thread cannot allocate, update or erase the actual native objects.
+On cleanup the CSE ownership links are removed first, its actual ID is
+released, the exact `PlayersMonitor` entry is unlinked, then the candidate
+mark and native owner object are retired. `close_prepared()` is explicitly
+available to a future pre-teardown lifecycle callback, but it requires the
+stock story/client/server anchors to still exist. It does not activate the
+stock game scheduler, native transport or Ready state.
+
+The native lifecycle gate must be connected before enabling this in a live
+engine: track each candidate before `PlayersMonitor::AddNewClient`, track
+its row and reserved native ID before inserting into `xrServer::entities`,
+consume the row ticket after exact actor/ID removal, consume the candidate
+ticket after unlinking its native owner, then retire its mark. Native stock
+connection/export/destroy callbacks must not observe or adopt the unready
+row or client. A candidate-only failed transaction must also unwind its
+lifecycle ticket. Stock network callback threading remains a separate gate;
+no live allocation is enabled by this fixture adapter.
+
+### Native facing convention
+
+Wire yaw is +Z at zero and +X at +90 degrees, and positive pitch looks up.
+Stock `CActor::g_Orientate` rotates around Y by `-r_model_yaw`, so staged
+CSE `o_model` and `o_torso.yaw` store **negative** wire yaw. Stock
+`CActor::net_Spawn` sends `(-torso.yaw, torso.pitch, 0)` to the first-eye
+camera; its transposed quaternion basis looks down at positive camera
+pitch. Therefore stock `o_torso.pitch` stores **negative** wire pitch.
+The shared `native_guest_orientation.hpp` converts these angles only at
+this native boundary, and reads actual CSE values back in the unchanged
+wire convention. The regression compares the actual pinned `Fmatrix`
+model-forward and camera quaternion-forward vectors with independent wire
+directions at cardinal yaw and positive/negative look pitch. This catches
+a sign mismatch that a numeric wire→CSE→wire round trip would miss.
+The staged `o_Angle` follows stock CSE state convention (`STATE_Read` seeds
+`torso.pitch` from `o_Angle.x` and `torso.yaw` from `o_Angle.y`). It is not
+the final visible body transform: a future native scene installation must
+establish the horizontal model basis and independent camera/torso look at
+the actual `CActor` boundary, rather than take generic
+`CGameObject::net_Spawn`'s initial `setXYZ(o_Angle)` as proof of correct
+look or local control.
