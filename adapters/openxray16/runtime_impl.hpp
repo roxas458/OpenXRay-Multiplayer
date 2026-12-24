@@ -36,6 +36,7 @@
 #include "personal_native.hpp"
 #include "companion_native.hpp" // compiled stock preflight; intentionally no factory or gameplay hook
 #include "stock_quest_native.inc"
+#include "resident_actor.hpp"
 namespace oxrmp::runtime {
 namespace {
 bool local_bound=false, faulted=false;
@@ -59,6 +60,7 @@ void diagnostic(const char* line) {
     } catch(...) {}
 }
 void clear_components() {
+    resident::live().clear();
     ground_native::clear();
     environment_native::clear();
     peer_label::clear();
@@ -117,6 +119,7 @@ void frame(CActor* actor,const char* level) {
             diagnostic("OXRMP: frame waiting for ready local actor");
             last_frame_report=now;
         }
+        resident::live().clear();
         ground_native::suspend();
         journal_runtime::clear(); // never render prior campaign progress over stock reload
         // Do not tear down the transport for a single transient invalid frame.
@@ -217,12 +220,15 @@ void frame(CActor* actor,const char* level) {
         oxrmp::native::tick(diagnostic, level, p, d, body.x, body.z, motion, direction, moving, transmitted, equipment, actor->GetfHealth(),detail,menu_session::wants_campaign()?campaign_world::capture():party_profile::World{});
         checkpoints::update();
         environment_native::update();
+        resident::live().update(actor,campaign_actions_blocked()&&!campaign_loot_passive_seal(),diagnostic);
         if(!native::session_ready()) { clear_components(); return; }
-        peer_view::mailbox().publish(peer_view::capture(native::connection_epoch(),level,{p[0],p[1],p[2]},native::visible(),now));
+        auto views=native::visible();
+        resident::live().presentation(views);
+        peer_view::mailbox().publish(peer_view::capture(native::connection_epoch(),level,{p[0],p[1],p[2]},views,now));
         // Presentation failure must not stop transport or discard session state.
         try {
             const auto base_outfit=actor->GetDefaultVisualOutfit();
-            oxrmp::visual::update(actor->cNameVisual().c_str(), base_outfit.c_str(), pos, motion, equipment, actor->cNameSect().c_str());
+            oxrmp::visual::update(actor->cNameVisual().c_str(), base_outfit.c_str(), pos, motion, equipment, actor->cNameSect().c_str(),std::move(views));
         } catch(...) {
             if(now-last_visual_error>=std::chrono::seconds(2)) {
                 diagnostic("OXRMP: visual update exception; transport retained");

@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/resident_links.hpp"
 #include "oxrmp/protocol.hpp"
 #include "oxrmp/dropin_bootstrap.hpp"
 #include "oxrmp/entity_probe.hpp"
@@ -58,6 +59,7 @@ public:
     bool publish_action(const Action&);
     // Host-only registration of explicitly selected test/catalog objects.
     // Local owner-thread read-only companion-domain contract; no native spawn, item transfer or remote login.
+    resident::Links resident_links() const; // game thread, exact local listener and recipient
     bool companion_configure(personal::Guid campaign,personal::Guid story_player);
     std::optional<companion::Lease> companion_enroll(std::uint64_t ready_peer,const personal::Binding&,const companion::Evidence&);
     bool companion_matches(const companion::Lease&,std::uint64_t actual_peer,const companion::Evidence&);

@@ -373,6 +373,7 @@ bool is_host() noexcept { return hosting && session_ready(); }
 bool companion_member_matches(const companion::Lease& lease,std::uint64_t peer,const companion::Evidence& actor,const personal::Binding& member) {
     return is_host()&&shared_campaign()&&endpoint->companion_matches(lease,peer,actor,member);
 }
+resident::Links resident_links() noexcept { return is_host()&&shared_campaign()?endpoint->resident_links():resident::Links{}; }
 companion::Authority companion_authority() noexcept {
     return is_host()&&shared_campaign()?companion::Authority{endpoint.get(),epoch,endpoint->ground_generation()}:companion::Authority{};
 }

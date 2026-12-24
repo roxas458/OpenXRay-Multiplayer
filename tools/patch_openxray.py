@@ -14,6 +14,7 @@ from patch_coop_menu import menu_edits
 from patch_packed_guid import packed_guid_edits
 from patch_checkpoints import checkpoint_edits
 import patch_remote_scene as scene_witness
+from patch_resident_actor import resident_edits
 import argparse
 import pathlib
 import subprocess
@@ -48,7 +49,7 @@ def main():
     scene_src=ENGINE/"src/xrGame/Level_network_spawn.cpp"
     if scene_src in marker_files: raise SystemExit("Overlapping stock scene witness")
     marker_files[scene_src]=scene_witness.spawn(scene_src.read_bytes())
-    for edits in (coop_marker_edits(ENGINE),host_identity_edits(ENGINE),environment_edits(ENGINE),transfer_files):
+    for edits in (resident_edits(ENGINE),coop_marker_edits(ENGINE),host_identity_edits(ENGINE),environment_edits(ENGINE),transfer_files):
         if set(edits).intersection(marker_files):raise SystemExit("Unexpected map/UI source overlap")
         marker_files.update(edits)
     talk_files=dialogue_edits(ENGINE)

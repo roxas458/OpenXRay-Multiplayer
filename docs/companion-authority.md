@@ -2,6 +2,8 @@
 
 The sole story actor remains the host's. The optional **library contract** associates a separate transient server entity with a durable guest identity in one real, ready ENet session. It does not instantiate/register a live companion, admit a guest, translate input, clear a backpack or enable pickup. Production has **no** companion factory entry, installed entity section, packet verb or gameplay call site.
 
+A separate **opt-in host-side resident** now exists for ready local test peers. These real, private native CSEs feed the existing host player presentation; they never enter this playable lease domain, the ordinary server's entity map, stock saves or ALife. See [same-PC host procedure and limits](host-companion-residents-ru.md).
+
 ## Authority on the game owner thread
 
 - The stock CSE subtype cannot save, spawn default supplies, become an ALife-controlled object or act as the local/story player by default. Clearing only the ordinary actor's save flag is insufficient: stock CSE_ALifeCreatureActor::can_save() always returns true. The native audit checks the subtype and actual flags, including absence of a simulator, story/spawn IDs, phantom/respawn, parent and children. Inspecting a vanilla actor or proxy cannot generate an acceptable witness.

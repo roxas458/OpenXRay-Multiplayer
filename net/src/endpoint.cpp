@@ -83,6 +83,7 @@ struct Endpoint::Impl {
     #include "journal_sender.inc"
     #include "companion_input_types.inc"
     struct Member {
+        lifetime::Owner resident_socket;
         std::optional<personal::Guid> cold_member; // local enrollment for this real connection only
         bool control_wanted=false;
         std::optional<BoundInput> input;
@@ -290,12 +291,12 @@ struct Endpoint::Impl {
         if(t.destination.kind==OwnerKind::ground) item_positions[t.item]=pose.position;
         Message state{Kind::item_snapshot,1}; state.item=*inventory.get(t.item); broadcast(state); return true;
     }
-    void release_items(const Member& member) {
+    void release_items(std::uint64_t id,std::uint32_t sequence,const Pose& pose) {
         // A logical pickup/transfer requires a recent valid pose. If none was
         // ever accepted, do not invent a drop position.
-        if(!member.sequence || !valid_pose(member.pose)) return;
-        for(const auto& item:inventory.release_player(member.id)) {
-            item_positions[item.item]=member.pose.position;
+        if(!sequence || !valid_pose(pose)) return;
+        for(const auto& item:inventory.release_player(id)) {
+            item_positions[item.item]=pose.position;
             Message state{Kind::item_snapshot,1}; state.item=item; broadcast(state);
         }
     }
@@ -719,11 +720,11 @@ std::vector<Message> Endpoint::poll() {
     auto reject=[&](ENetPeer* peer,unsigned legacy=0) {
         auto it=p_->members.find(peer);
         if(it!=p_->members.end() && it->second.id) {
-            auto member=it->second; auto id=member.id;
+            const auto id=it->second.id;const auto sequence=it->second.sequence;const auto pose=it->second.pose;
             if(p_->pending && p_->pending->peer==id)p_->pending.reset();
             if(p_->invitation && p_->invitation->peer==id)p_->invitation.reset();
             p_->ground_leave(id);p_->roster.erase(id);p_->handoff_left(id);p_->session->leave(id); p_->members.erase(it);
-            p_->release_items(member);
+            p_->release_items(id,sequence,pose);
             Message m{Kind::left,id}; p_->broadcast(m); out.push_back(m);
         } else if(it!=p_->members.end()) p_->members.erase(it);
         auto refusal=encode({Kind::reject,1});
@@ -743,10 +744,10 @@ std::vector<Message> Endpoint::poll() {
             if(!p_->server) { close(); return out; }
             auto it=p_->members.find(e.peer);
             if(it!=p_->members.end()) {
-                auto member=it->second; auto id=member.id; p_->members.erase(it);
+                const auto id=it->second.id;const auto sequence=it->second.sequence;const auto pose=it->second.pose; p_->members.erase(it);
                 if(p_->pending && p_->pending->peer==id)p_->pending.reset();
                 if(p_->invitation && p_->invitation->peer==id)p_->invitation.reset();
-                if(id) { p_->ground_leave(id);p_->roster.erase(id);p_->handoff_left(id);p_->release_items(member); p_->session->leave(id); Message m{Kind::left,id}; p_->broadcast(m); out.push_back(m); }
+                if(id) { p_->ground_leave(id);p_->roster.erase(id);p_->handoff_left(id);p_->release_items(id,sequence,pose); p_->session->leave(id); Message m{Kind::left,id}; p_->broadcast(m); out.push_back(m); }
             }
         } else if(e.type==ENET_EVENT_TYPE_RECEIVE) {
             std::unique_ptr<ENetPacket,decltype(&enet_packet_destroy)> packet(e.packet,&enet_packet_destroy);

@@ -317,7 +317,7 @@ inline void configure_catalog() {
         start=end+1;
     }
 }
-inline void update(const char* model,const char* default_outfit,const Fvector& observer,Motion observer_motion,const Equipment& local_equipment,const char* actor_section) {
+inline void update(const char* model,const char* default_outfit,const Fvector& observer,Motion observer_motion,const Equipment& local_equipment,const char* actor_section,std::vector<native::RemoteView> views) {
     using VisualClock=std::chrono::steady_clock;
     static VisualClock::time_point next_report{};
     const auto now=VisualClock::now();
@@ -352,7 +352,6 @@ inline void update(const char* model,const char* default_outfit,const Fvector& o
         auto result=outfits().emplace(local_equipment[0],local_model);
         if(!result.second && result.first->second!=local_model) result.first->second.clear();
     }
-    auto views=native::visible();
     const auto received_views=views.size();
     views.erase(std::remove_if(views.begin(),views.end(),[](const native::RemoteView& v){
         Fvector pos; pos.set(v.position[0],v.position[1],v.position[2]);

@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/resident_links.hpp"
 #include <cstdint>
 #include <vector>
 #include <array>
@@ -26,6 +27,7 @@ std::vector<RemoteView> visible();
 std::uint64_t connection_epoch() noexcept;
 // Called only from the game owner thread by the trusted local level catalog.
 bool is_host() noexcept;
+resident::Links resident_links() noexcept;
 bool companion_member_matches(const companion::Lease&,std::uint64_t actual_peer,const companion::Evidence&,const personal::Binding&);
 companion::Authority companion_authority() noexcept; // owner thread, never serialized
 bool session_ready() noexcept;

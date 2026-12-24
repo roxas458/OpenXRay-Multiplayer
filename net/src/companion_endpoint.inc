@@ -42,3 +42,16 @@ bool Endpoint::companion_lab_current(const companion::LabLink& link,const person
     const auto current=companion_lab_link(link.peer_,b);
     return current&&current->world_==link.world_&&current->scope_.lock()==link.scope_.lock();
 }
+
+resident::Links Endpoint::resident_links() const {
+    resident::Links result{};const auto world=ground_generation();
+    const auto loop=ENET_HOST_TO_NET_32(0x7f000001u);
+    if(!p_->server||!is_ready()||!world||p_->travel_frozen||!party_profile::is_campaign(p_->profile)||!p_->host||p_->host->address.host!=loop)return result;
+    result.world=world;
+    for(const auto& e:p_->members){
+        if(!e.second.ready||e.second.id<=1||!e.first||e.first->state!=ENET_PEER_STATE_CONNECTED||e.first->address.host!=loop)continue;
+        if(result.size==result.members.size())return {};
+        result.members[result.size++]={e.second.id,e.second.resident_socket.mark()};
+    }
+    return result;
+}

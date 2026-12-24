@@ -8,6 +8,7 @@ param(
     [string]$ModelCatalog='',
     [switch]$CampaignSync,
     [switch]$SharedCampaign,
+    [switch]$HostResidents,
     [switch]$NativeObjects,
     [switch]$NativeMovement,
     [switch]$NativeSpatial,
@@ -18,6 +19,7 @@ param(
     [ValidatePattern('^[a-zA-Z0-9_.-]{1,128}$')][string]$SpawnTestSection
 )
 $ErrorActionPreference='Stop'
+if ($HostResidents -and ($Mode -ne 'host' -or !$SharedCampaign -or $Address -ne '127.0.0.1')) { throw 'Private companion residents require a loopback Shared Campaign host.' }
 if ($ApplyWorldState -and ($Mode -ne 'client' -or !$WorldCatalog)) { throw 'World state application requires client mode, an explicit world catalog and a disposable save.' }
 if ($SpawnTestSection -and ($Mode -ne 'host' -or !$NativeInventory)) { throw 'Test item spawning requires host mode and -NativeInventory. Use a disposable save.' }
 if ($Manifest.StartsWith('party16:') -or ($SharedCampaign -and $Manifest -notmatch '^[A-Za-z0-9._-]{1,54}$')) { throw 'Choose a short profile name. The engine adds the world IDs.' }
@@ -28,13 +30,14 @@ $ip=$null
 if (![Net.IPAddress]::TryParse($Address,[ref]$ip) -or $ip.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or $ip.ToString() -ne $Address) { throw 'Use a canonical private IPv4 address.' }
 $oct=$ip.GetAddressBytes()
 if (!($oct[0] -eq 127 -or $oct[0] -eq 10 -or ($oct[0] -eq 192 -and $oct[1] -eq 168) -or ($oct[0] -eq 172 -and $oct[1] -ge 16 -and $oct[1] -le 31))) { throw 'Private or loopback IPv4 only.' }
-$keys=@('OXRMP_MODE','OXRMP_GAME','OXRMP_ADDRESS','OXRMP_MANIFEST','OXRMP_MODEL_CATALOG','OXRMP_NATIVE_OBJECTS','OXRMP_NATIVE_MOVEMENT','OXRMP_NATIVE_SPATIAL','OXRMP_WORLD_CATALOG','OXRMP_WORLD_DISCOVERY','OXRMP_NATIVE_INVENTORY','OXRMP_SPAWN_TEST_SECTION','OXRMP_APPLY_WORLD','OXRMP_DIAGNOSTIC_LOG','OXRMP_PORT','OXRMP_CAMPAIGN_SYNC','OXRMP_SHARED_CAMPAIGN','OXRMP_LOCAL_DROPIN','OXRMP_LOCAL_DROPIN_DIR')
+$keys=@('OXRMP_HOST_RESIDENTS','OXRMP_MODE','OXRMP_GAME','OXRMP_ADDRESS','OXRMP_MANIFEST','OXRMP_MODEL_CATALOG','OXRMP_NATIVE_OBJECTS','OXRMP_NATIVE_MOVEMENT','OXRMP_NATIVE_SPATIAL','OXRMP_WORLD_CATALOG','OXRMP_WORLD_DISCOVERY','OXRMP_NATIVE_INVENTORY','OXRMP_SPAWN_TEST_SECTION','OXRMP_APPLY_WORLD','OXRMP_DIAGNOSTIC_LOG','OXRMP_PORT','OXRMP_CAMPAIGN_SYNC','OXRMP_SHARED_CAMPAIGN','OXRMP_LOCAL_DROPIN','OXRMP_LOCAL_DROPIN_DIR')
 $old=@{}
 foreach ($key in $keys) { $old[$key]=[Environment]::GetEnvironmentVariable($key,'Process') }
 try {
     # Local package exchange requires a pair of disposable profiles from the dedicated launcher.
     [Environment]::SetEnvironmentVariable('OXRMP_LOCAL_DROPIN',$null,'Process')
     [Environment]::SetEnvironmentVariable('OXRMP_LOCAL_DROPIN_DIR',$null,'Process')
+    $env:OXRMP_HOST_RESIDENTS=if ($HostResidents) {'1'} else {'0'}
     $env:OXRMP_MODE=$Mode
     $env:OXRMP_GAME='cop'
     $env:OXRMP_ADDRESS=$Address
