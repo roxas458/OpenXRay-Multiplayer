@@ -8,6 +8,7 @@
 #include "ground_loot_transport.hpp"
 #include "checkpoint_transport.hpp"
 #include "ordinary_load.hpp"
+#include "dropin_authority_transport.hpp"
 namespace oxrmp::stock_quest {
 thread_local bool owner_frame=false;
 // The passive observer and stock dialogue witness use the same local host
@@ -64,26 +65,23 @@ bool refresh_canonical_journal()noexcept{
     // All checks happen on the current owner frame; stock postcommit hints
     // never grant authority, identify a participant, or carry a task ID.
     auto& hints=events::owner();
+    const auto unavailable=[&]()noexcept{hints.clear();native::invalidate_journal_observation();return false;};
     try{
-        auto c=canonical_context();if(!c){hints.clear();return false;}
+        auto c=canonical_context();const auto publication=native::canonical_journal_scope();
+        if(!c||!publication||publication->connection!=c->epoch||publication->level!=c->level||publication->generation!=c->generation)return unavailable();
         const auto& registry=ai().alife().registry(static_cast<CGameTaskRegistry*>(nullptr));
         auto& m=Level().GameTaskManager();
         const auto* rows=m.OXRMP_TaskRows();
         auto book=capture_observation(registry,rows,[&](const vGameTasks& list){return journal_runtime::read_book(m,list,dialogue_hud::russian());});
         const auto after=canonical_context();
-        if(!book||!after||!(*after==*c)||&Level().GameTaskManager()!=&m||m.OXRMP_TaskRows()!=rows||owner_rows(registry)!=rows){
-            hints.clear();return false;
-        }
-        auto matches=[&]{const auto canonical=native::journal();return canonical&&canonical->epoch==c->generation&&canonical->revision&&
-            canonical->omitted==book->omitted&&canonical->rows==book->rows;};
-        // The Endpoint also refreshes its current-journal observation clock
-        // on unchanged editions. Do not skip this owner witness just because
-        // rows are byte-identical; drop-in freshness requires it.
-        native::observe_journal(*book);
-        if(!matches()){hints.clear();return false;}
+        if(!book||!after||!(*after==*c)||&Level().GameTaskManager()!=&m||m.OXRMP_TaskRows()!=rows||owner_rows(registry)!=rows)return unavailable();
+        // This is the only gameplay route allowed to emit a staged drop-in
+        // offer. The stamp was captured before reading the native registry;
+        // an intervening stage/fence (even the same save) cannot use it.
+        if(!native::observe_canonical_journal(*publication,std::move(*book)))return unavailable();
         hints.arm({c->epoch,c->level,c->generation,c->registry,&m});
         return true;
-    }catch(...){hints.clear();return false;}
+    }catch(...){return unavailable();}
 }
 bool publish(const Proof& p)noexcept{
     try{

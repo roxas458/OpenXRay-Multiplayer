@@ -26,6 +26,10 @@ int main(){
     CHECK(host.publish_agent_scan(true,{{2,AgentLife::alive}}));
     JournalBook b;JournalRow root{{81,90,0},0,QuestPhase::active,true,"Task","Return"};b.rows.push_back(root);
     b.omitted=1;CHECK(host.observe_journal(b)&&!host.publish_dropin(z,campaign,id));b.omitted=0;CHECK(host.observe_journal(b));
+    const auto display=host.journal();CHECK(display&&host.campaign_quest_baseline(z,host.ground_generation()));
+    host.invalidate_journal_observation();
+    CHECK(host.journal()==display&&!host.campaign_quest_baseline(z,host.ground_generation())&&!host.publish_dropin(z,campaign,id));
+    CHECK(!host.observe_journal(b)&&host.journal()==display&&host.campaign_quest_baseline(z,host.ground_generation())); // fresh unchanged edition
     CHECK(!host.publish_dropin(other,campaign,id)&&!host.publish_dropin(z,{},id)&&host.publish_dropin(z,campaign,id));
     CHECK(wait([&]{return bool(first.dropin_offer());})&&!first.dropin_snapshot_complete()); // awaiting live host recheck
     CHECK(wait([&]{return first.dropin_snapshot_complete();}));auto old=first.dropin_offer();
@@ -48,6 +52,8 @@ int main(){
     CHECK(!host.publish_dropin(z,campaign,id));host.thaw_travel();CHECK(!host.publish_dropin(z,campaign,id)); // ticket cannot reopen old save
     ++id.generation;++id.receipt;
     ++sky.revision;CHECK(host.observe_environment(sky)&&host.publish_agent_scan(true,{{2,AgentLife::alive}}));
+    CHECK(!host.publish_dropin(z,campaign,id)); // same-generation display from > probe TTL ago cannot seed a new offer
+    CHECK(!host.observe_journal(b)); // observation refreshes without new revision
     CHECK(host.publish_dropin(z,campaign,id)&&wait([&]{return first.dropin_snapshot_complete();}));
     CHECK(first.dropin_offer()->token.serial>old->token.serial&&first.dropin_offer()->base==id);
     host.dialogue_barrier(true);CHECK(wait([&]{return !first.dropin_offer()&&!first.dropin_snapshot_complete();}));

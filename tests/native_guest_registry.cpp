@@ -186,7 +186,7 @@ bool run(){
     CHECK(!guest.connect_dropin(port,profile,"127.0.0.1",true,true,true,true,true));
     CHECK(guest.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true));
     CHECK(unpaired.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true));
-    ++base.generation;++base.receipt;++sky.revision;
+    ++base.generation;++base.receipt;++sky.revision;(void)host.observe_journal({});
     CHECK(wait([&]{return host.observe_environment(sky);})&&host.publish_agent_scan(true,{})&&host.publish_dropin(profile,campaign,base));
     CHECK(wait([&]{return guest.dropin_snapshot_complete()&&unpaired.dropin_snapshot_complete();}));auto next=guest.dropin_offer();const auto other_offer=unpaired.dropin_offer();
     CHECK(next&&other_offer&&!bootstrap::same(*offer,*next)&&guest.request_observer_control(*next)&&unpaired.request_observer_control(*other_offer)&&
@@ -216,7 +216,7 @@ bool run(){
     // Native owner can only stage a successor from a genuinely fresh Offer.
     unpaired.close();host.fence_dropin();CHECK(wait([&]{return !guest.dropin_offer();}));
     auto publish_next=[&]{
-        ++base.generation;++base.receipt;++sky.revision;
+        ++base.generation;++base.receipt;++sky.revision;(void)host.observe_journal({});
         return wait([&]{return host.observe_environment(sky);})&&host.publish_agent_scan(true,{})&&host.publish_dropin(profile,campaign,base);
     };
     CHECK(publish_next()&&wait([&]{return guest.dropin_snapshot_complete();}));auto last=guest.dropin_offer();

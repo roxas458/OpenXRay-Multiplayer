@@ -149,6 +149,9 @@ public:
     bool observe_agent(const AgentState&);
     bool observe_quest(const QuestState&);
     bool observe_journal(JournalBook);
+    // Invalidate only the host's current-world publication witness. The last
+    // complete edition/revision is still available for established HUD display.
+    void invalidate_journal_observation() noexcept;
     bool observe_reserve(reserve::Counts); // host read-only view, no inventory mutations
     std::optional<reserve::Counts> party_reserve() const;
     JournalPtr journal() const;

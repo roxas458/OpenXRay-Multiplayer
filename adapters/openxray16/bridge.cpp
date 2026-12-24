@@ -80,6 +80,8 @@ struct PendingProbe {Profile target;party_profile::Guid campaign;bootstrap::Base
 std::optional<PendingProbe> pending_probe;
 std::optional<stock_probe::Sample> last_stock;
 Clock::time_point next_probe_capture{};
+std::uint64_t probe_stage_stamp=0;
+bool probe_published_notice=false;
 std::uint64_t new_probe_session(){
     // Per-listener incarnation, unrelated to user identity or campaign GUID.
     static const std::uint64_t salt=[](){std::random_device rd;return (std::uint64_t(rd())<<32)^rd();}();
@@ -108,7 +110,7 @@ void handoff_retire(std::uint16_t) noexcept;
 void handoff_observe(const handoff_wire::Packet&);
 void clear_connection() noexcept {
     resident_host_open=resident_guest_requested=false;resident_guest_retry={};
-    host_load=LoadStage::idle;last_stock.reset();pending_probe.reset();next_probe_capture={};
+    host_load=LoadStage::idle;last_stock.reset();pending_probe.reset();next_probe_capture={};probe_stage_stamp=0;probe_published_notice=false;
     rescue_inbox.clear();
     reserve::local_store().disconnect();
     handoff_reset();
@@ -210,13 +212,9 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             log(started);
         }
         const double t=time_now();
-        if(host_probe&&pending_probe&&now>=next_probe_capture){
-            next_probe_capture=now+std::chrono::milliseconds(300);
-            const auto& base=*pending_probe;
-            if(base.base.epoch!=epoch)pending_probe.reset();
-            else if(endpoint->publish_dropin(base.target,base.campaign,base.base)){
-                pending_probe.reset();log("OXRMP: verified local preflight offer published (no guest actor admission)");
-            }
+        if(probe_published_notice){
+            probe_published_notice=false;
+            log("OXRMP: verified local preflight offer published (no guest actor admission)");
         }
         const auto messages=endpoint->poll();
         if(std::any_of(messages.begin(),messages.end(),[](const Message& m){return m.kind==Kind::reject;})) {
@@ -569,17 +567,57 @@ void submit_stock_probe(const std::optional<stock_probe::Sample>& s) noexcept {
 }
 void fence_dropin_base() noexcept {
     last_stock.reset();
-    pending_probe.reset();next_probe_capture={};
+    pending_probe.reset();next_probe_capture={};probe_published_notice=false;
+    if(probe_stage_stamp!=UINT64_MAX)++probe_stage_stamp;
+    invalidate_journal_observation();
     try{if(host_probe&&endpoint)endpoint->fence_dropin();}catch(...){clear_connection();}
 }
 void stage_dropin_base(const Profile& target,party_profile::Guid campaign,const bootstrap::BaselineId& base) noexcept {
     try{
         fence_dropin_base();
-        if(!host_probe||!shared_campaign()||!is_host()||host_load!=LoadStage::idle||base.epoch!=epoch||
+        if(!host_probe||!shared_campaign()||!is_host()||host_load!=LoadStage::idle||probe_stage_stamp==UINT64_MAX||base.epoch!=epoch||
             campaign==party_profile::Guid{}||target.adapter!=profile.adapter||!bootstrap::compatible_world(target,profile)||
             !bootstrap::valid_base(target,base))return;
         pending_probe=PendingProbe{target,campaign,base};
     }catch(...){fence_dropin_base();}
+}
+void invalidate_journal_observation() noexcept {
+    if(endpoint&&is_host()&&shared_campaign())endpoint->invalidate_journal_observation();
+}
+std::optional<CanonicalJournalScope> canonical_journal_scope() noexcept {
+    if(!endpoint||!is_host()||!shared_campaign()||host_load!=LoadStage::idle)return {};
+    const auto generation=endpoint->ground_generation();const auto level=campaign_level_id(profile.adapter);
+    if(!generation||!level||!epoch)return {};
+    return CanonicalJournalScope{epoch,level,probe_stage_stamp,generation};
+}
+bool canonical_journal_due() noexcept {
+    return host_probe&&pending_probe&&Clock::now()>=next_probe_capture;
+}
+bool observe_canonical_journal(const CanonicalJournalScope& witnessed,JournalBook book) noexcept {
+    try{
+        const auto current=canonical_journal_scope();
+        if(!current||!(*current==witnessed)||book.revision||book.epoch||!valid_journal(book)){
+            invalidate_journal_observation();return false;
+        }
+        const auto previous=endpoint->journal();
+        const bool same=previous&&previous->epoch==witnessed.generation&&previous->omitted==book.omitted&&previous->rows==book.rows;
+        // Observe unchanged rows too: this refreshes the host publication
+        // witness without replacing the displayed edition or its revision.
+        if(!endpoint->observe_journal(std::move(book))&&!same){invalidate_journal_observation();return false;}
+        if(canonical_journal_due()){
+            next_probe_capture=Clock::now()+std::chrono::milliseconds(300);
+            const auto& base=*pending_probe;
+            if(base.base.epoch!=epoch)pending_probe.reset();
+            else if(endpoint->publish_dropin(base.target,base.campaign,base.base)){
+                pending_probe.reset();probe_published_notice=true;
+            }
+        }
+        return true;
+    }catch(...){
+        // If publication itself failed after starting a probe, revoke that
+        // pending offer too rather than leaving a partial ready claim.
+        fence_dropin_base();return false;
+    }
 }
 bool ordinary_host_pending() noexcept {return host_load!=LoadStage::idle;}
 void ordinary_load_begin() noexcept {

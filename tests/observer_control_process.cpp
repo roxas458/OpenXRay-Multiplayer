@@ -103,7 +103,7 @@ int main(int argc,char** argv)try{
         // Revoke the OFFER itself, not just the input timer. Native body leases
         // immediately expire even before the guest polls the revoke packet.
         ep.fence_dropin();REQUIRE(!a1->alive()&&!b1->alive()&&!ep.observer_control_active(*a1)&&!ep.publish_observer_feedback(*b1,{{1,2,3},0,1000},0));
-        ++base.generation;++base.receipt;++sky.revision;REQUIRE(ep.observe_environment(sky)&&ep.publish_agent_scan(true,{{2,AgentLife::alive}})&&ep.publish_dropin(profile,campaign,base));
+        ++base.generation;++base.receipt;++sky.revision;(void)ep.observe_journal({});REQUIRE(ep.observe_environment(sky)&&ep.publish_agent_scan(true,{{2,AgentLife::alive}})&&ep.publish_dropin(profile,campaign,base));
         wait("new verified offers + explicit request",[&]{pump();return f.has("fox-newasked")&&f.has("raven-newasked")&&ep.observer_control_links().size==2;});
         REQUIRE(book.sync(scope,ep.observer_control_links(),make)==2);
         auto a2=lease_for(a1->peer()),b2=lease_for(b1->peer());REQUIRE(a2&&b2&&a2->offer().token.serial>a1->offer().token.serial);

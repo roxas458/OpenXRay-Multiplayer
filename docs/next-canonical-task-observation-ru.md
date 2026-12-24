@@ -76,3 +76,36 @@ Free Play оставляет исходный 750 мс опрос без эти�
 завершённом host task. Проверка правильности source patch/компиляции
 `GametaskManager.cpp` и `Level.cpp` отличается от реального двухкопийного
 Windows GOG прохождения; последнее ещё не подтверждено.
+
+## Защита порядка drop-in после сохранения
+
+Запись host-save могла подготовить `pending_probe` при ещё активной старой
+редакции журнала; прежде `native::tick` публиковал этот offer **до** проверки
+актуального canonical registry в `Level` owner frame. Теперь обычный сетевой
+`tick` и обычная публикация journal (включая подтверждённый диалог) не могут
+опубликовать новый staged offer. Только полная проверка `refresh_canonical_journal`
+вызывает `observe_canonical_journal`: перед чтением реестра она захватывает
+точные connection/level/world generation и stamp постановки snapshot. Любой
+новый stage (даже тот же `BaselineId`) или fence отзывает предыдущий stamp.
+Подлинный post-stage scan сначала подтверждает текущую редакцию журнала, и
+только затем может опубликовать ожидающий snapshot. Если не подтверждены sky,
+roster или полный journal, попытка безопасно откладывается.
+
+До раннего network poll dirty stock hint/невалидный actor/закрытый world
+аннулируют **свидетельство свежести**, а не `JournalStore` или ревизию
+отображаемого журнала. То же происходит при неуспешной canonical проверке.
+Новые host bootstrap baseline требуют наблюдение не старше probe TTL (2.5 с);
+существующий HUD может отображать последнюю полную редакцию. Live pending
+observer перестаёт считать её текущей, пока не поступит подтверждение;
+повторное наблюдение неизменных строк восстанавливает текущую редакцию без
+создания нового номера. Обычная Free Play ветка и destructive generation
+ротация после travel/load/death не меняются.
+
+`dropin_canonical_journal_order` использует реальный portable host bridge и
+ENet guest, не retail ALife: исходный RED воспроизводит публикацию старого
+активного задания обычным `tick`; исправленный путь ждёт именно post-stage
+scan, отвергает старый stamp и публикует только подтверждённый completed root
+и его successor. Тест также проверяет отзыв freshness при сохранении старого
+HUD, прежнюю ревизию после unchanged scan, ordinary-load gate и Free Play.
+Fixtures, которые создают typed native snapshot вручную, теперь явно
+подтверждают актуальный fixture journal перед публикацией новой редакции.

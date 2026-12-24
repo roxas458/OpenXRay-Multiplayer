@@ -117,6 +117,12 @@ void frame(CActor* actor,const char* level) {
     const auto now=FrameClock::now();
     if(faulted) return;
     if(!level || !*level) { shutdown(); return; }
+    // Stock callbacks may have committed between owner frames. Invalidate the
+    // publication witness BEFORE the transport poll, not its last HUD book.
+    if(native::is_host()&&native::shared_campaign()&&
+       (stock_quest::events::owner().pending()||!actor||actor!=g_actor||actor->ID()!=0||
+        !actor->getReady()||actor->getDestroy()||!actor->g_Alive()||campaign_actions_blocked()||native::ordinary_host_pending()))
+        native::invalidate_journal_observation();
     // The source is revalidated by the registry owner before presenting each
     // detached observation. Never walk Level().Server's entity map here.
     if(native::is_host()&&native::shared_campaign())native::submit_stock_probe(stock_probe::current());

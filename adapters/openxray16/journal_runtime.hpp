@@ -3,6 +3,7 @@
 #include "stock_quest_witness.hpp"
 #include "stock_quest_events.hpp"
 #include "ground_loot_transport.hpp"
+#include "dropin_authority_transport.hpp"
 #include "shared_quest_panel.hpp"
 #include "party_reserve_bridge.hpp"
 #include "journal_view_native.hpp"
@@ -50,7 +51,11 @@ inline void update(){
             // Preserve a bounded periodic fallback for selection-only changes;
             // successful stock quest commits wake the next owner frame (at
             // most 20 refreshes/s). A dirty hint is never a quest attribution.
-            if(now>=s.next||(stock_quest::events::owner().pending()&&now>=s.next_dirty)){
+            const bool dirty=stock_quest::events::owner().pending();
+            // A commit can occur after the early transport poll. Withdraw
+            // its old witness even if the bounded refresh is not due yet.
+            if(dirty)native::invalidate_journal_observation();
+            if(now>=s.next||((dirty||native::canonical_journal_due())&&now>=s.next_dirty)){
                 const bool current=stock_quest::refresh_canonical_journal();
                 s.next=now+std::chrono::milliseconds(current?750:100);
                 s.next_dirty=now+std::chrono::milliseconds(50);

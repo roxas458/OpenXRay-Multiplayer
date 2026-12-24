@@ -64,6 +64,7 @@ int main(){
         return false;
     };
     native::stage_dropin_base(z,campaign,base);
+    const auto publication=native::canonical_journal_scope();CHECK(publication&&native::observe_canonical_journal(*publication,{}));
     CHECK(wait([&]{return guest.dropin_snapshot_complete();}));auto offer=guest.dropin_offer();
     CHECK(offer&&offer->base==base&&offer->campaign==campaign&&offer->basis==bootstrap::Basis::live_after_save);
     CHECK(!guest.ready()&&!guest.is_ready()&&native::visible().empty());
@@ -76,5 +77,5 @@ int main(){
     do{tick();ordinary.poll();CHECK(!native::session_ready()&&ordinary.sync_members().empty());
        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }while(std::chrono::steady_clock::now()<until);
-    std::cout<<"xrCore RTC native fixture -> verified immutable save -> production native::tick -> ENet menu preflight; stock reload fences it, guest never admitted\n";
+    std::cout<<"xrCore RTC native fixture -> verified immutable save -> verified canonical host observation -> ENet menu preflight; stock reload fences it, guest never admitted\n";
 }

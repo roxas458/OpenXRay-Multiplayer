@@ -56,7 +56,9 @@ int main(){
  bool host_near=false;unsigned pulses=0;
 #endif
  auto tick=[&]{const float p[]={0.f,0.f,0.f},look[]={0.f,0.f,1.f};native::tick([](const char*){},"zaton",p,look,0,1,Motion::idle,Direction::forward,false,"actors/stalker",{},1.f,{},world);
-    if(native::shared_campaign()){native::observe_agent(a);native::publish_agent_scan(true,{{a.id,AgentLife::alive}});}
+    if(native::shared_campaign()){native::observe_agent(a);native::publish_agent_scan(true,{{a.id,AgentLife::alive}});
+        if(native::canonical_journal_due())if(auto scope=native::canonical_journal_scope())(void)native::observe_canonical_journal(*scope,{});
+    }
     guest.poll();if(native::shared_campaign()){
         const auto links=native::observer_control_links();const auto auth=native::companion_authority();observer_control::Scope scope{&server,&scene,&story,auth.session,auth.world,a.level};
         book.sync(scope,links,[](const auto&){return std::make_unique<Body>();});

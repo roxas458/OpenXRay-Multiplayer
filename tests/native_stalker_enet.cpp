@@ -75,7 +75,7 @@ int run_host(Trial& t,const CGameGraph& graph,unsigned short port){
     // template and section. No recapture until another independently sealed save.
     CSE_ALifeHumanStalker replacement("test_stalker");set_host(replacement,h,2);registry.member=&replacement;
     CHECK(!publish_row(replacement)&&!lease.lookup(t.scope(),12,active->origin));
-    t.net.fence_dropin();CHECK(t.waitmark("fenced"));t.advance();
+    t.net.fence_dropin();CHECK(t.waitmark("fenced"));t.advance();(void)t.net.observe_journal({});
     CHECK(t.net.publish_dropin(t.profile,t.campaign,t.base));
     CHECK(t.local_key(lease,4)&&publish_row(replacement)&&t.waitmark("rebound"));
     CHECK(replacement.owner==&h&&replacement.s_flags.get()==0&&replacement.client_data.size()==3&&!h.owner);

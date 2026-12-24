@@ -407,6 +407,9 @@ bool Endpoint::observe_journal(JournalBook book) {
     p_->journal_observed=changed||unchanged?Clock::now():Clock::time_point{};
     return changed;
 }
+void Endpoint::invalidate_journal_observation() noexcept {
+    if(p_->server&&party_profile::is_campaign(p_->profile))p_->journal_observed={};
+}
 JournalPtr Endpoint::journal()const {
     if(!is_ready() || (party_profile::is_campaign(p_->profile)&&!ground_generation()))return {};
     return p_->server?p_->journal_host.book():p_->journal_guest.book();
@@ -417,6 +420,7 @@ JournalPtr Endpoint::campaign_quest_baseline(const Profile& expected,std::uint32
     if(!epoch || ground_generation()!=epoch || expected.game!=p_->profile.game ||
        expected.protocol!=p_->profile.protocol || expected.adapter!=p_->profile.adapter ||
        expected.manifest!=p_->profile.manifest)return {};
+    if(p_->server&&(p_->journal_observed==Clock::time_point{}||Clock::now()-p_->journal_observed>=Impl::probe_ttl))return {};
     const auto b=p_->server?p_->journal_host.book():p_->journal_guest.complete_book();
     return b && b->epoch==epoch && !b->omitted?b:JournalPtr{};
 }

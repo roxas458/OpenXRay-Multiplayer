@@ -60,7 +60,7 @@ int main(){
     CHECK(host.retire_entity(scope,s.entity,s.ordinal)&&wait([&]{return !first.entity_view()&&!late.entity_view();}));
     CHECK(!host.observe_entity(scope,s)); // one bounded stock lifetime per exact save
     host.fence_dropin();CHECK(wait([&]{return !first.dropin_offer();}));
-    ++base.generation;++base.receipt;CHECK(host.publish_dropin(z,campaign,base));scope.base=base;
+    ++base.generation;++base.receipt;(void)host.observe_journal(b);CHECK(host.publish_dropin(z,campaign,base));scope.base=base;
     CHECK(host.observe_entity(scope,s)&&wait([&]{return first.dropin_snapshot_complete();}));
     CHECK(!first.entity_view()&&first.subscribe_entity()&&wait([&]{return bool(first.entity_view());}));
     CHECK(!(first.entity_view()->token==token)&&!legacy.entity_view());

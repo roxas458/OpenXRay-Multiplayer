@@ -77,6 +77,12 @@ int main(int argc,char** argv){
     CHECK(observer_journal_display::lines({},false).front().find("waiting")!=std::string::npos);
     current.omitted=0;CHECK(host.observe_journal(current));CHECK(wait([&]{return early.dropin_journal_view(*first)&&late.dropin_journal_view(*newer);}));
     const auto restored=early.dropin_journal_view(*first)->revision;
+    refresh=false;const auto retained=host.journal();host.invalidate_journal_observation();
+    CHECK(retained&&host.journal()==retained&&!host.campaign_quest_baseline(profile,host.ground_generation()));
+    CHECK(wait([&]{return !early.dropin_journal_view(*first)&&!late.dropin_journal_view(*newer)&&early.dropin_snapshot_complete();}));
+    refresh=true;CHECK(wait([&]{return early.dropin_journal_view(*first)&&late.dropin_journal_view(*newer);}));
+    CHECK(early.dropin_journal_view(*first)->revision==restored&&host.journal()==retained);
+    // Expiration of a source that stopped reporting, without an explicit dirty hint.
     refresh=false;CHECK(wait([&]{return !early.dropin_journal_view(*first)&&!late.dropin_journal_view(*newer)&&early.dropin_snapshot_complete();}));
     refresh=true;CHECK(wait([&]{return early.dropin_journal_view(*first)&&late.dropin_journal_view(*newer);}));
     CHECK(early.dropin_journal_view(*first)->revision==restored);

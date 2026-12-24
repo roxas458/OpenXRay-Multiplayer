@@ -109,7 +109,7 @@ int main()try{
     CHECK(!fox.observer_action_receipt(f)&&!fox.submit_observer_action(f,oa::Kind::inspect)&&executions==2);
     // A replacement exact baseline can pair again, but the prior queued
     // action/receipt remains retired forever.
-    ++base.generation;++base.receipt;++sky.revision;
+    ++base.generation;++base.receipt;++sky.revision;(void)host.observe_journal({});
     CHECK(host.observe_environment(sky)&&host.publish_agent_scan(true,{{2,AgentLife::alive}})&&host.publish_dropin(profile,campaign,base));
     enabled=true;
     const auto next=connect(fox);

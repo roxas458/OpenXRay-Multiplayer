@@ -71,6 +71,7 @@ int run(){
     EnvironmentState sky;sky.level=scope.base.level;sky.revision=1;sky.cycle="mist";sky.frame_key={22,29};
     CHECK(native::observe_environment(sky)&&native::publish_agent_scan(true,{})&&native::observe_journal({}));
     Endpoint guest,second;CHECK(guest.connect_dropin(port,profile)&&second.connect_dropin(port,profile));native::stage_dropin_base(profile,scope.campaign,scope.base);
+    const auto publication=native::canonical_journal_scope();CHECK(publication&&native::observe_canonical_journal(*publication,{}));
     auto wait=[&](auto ok){const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(3);
         do{sample();tick();guest.poll();second.poll();if(ok())return true;std::this_thread::sleep_for(std::chrono::milliseconds(2));}
         while(std::chrono::steady_clock::now()<end);return false;};
