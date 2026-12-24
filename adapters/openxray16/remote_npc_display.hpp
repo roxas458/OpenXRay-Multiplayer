@@ -4,6 +4,7 @@
 #include "oxrmp/endpoint.hpp"
 #include "oxrmp/scene_motion.hpp"
 #include "visual_overlay_native.hpp"
+#include "corpse_rig_native.hpp"
 #include "held_visual.hpp"
 #include "ground_loot_spatial.hpp"
 #include "Level.h"
@@ -129,14 +130,44 @@ public:
         ground_render::place_bounds(*this,renderable.xform,vis.box,vis.sphere);
     }
 };
+// Only a separate renderer model. The exact local rig-compatible observed
+// host pose is applied by local overwrite callbacks; no simulation, physics
+// shell, entity, animation fallback or collision object is constructed.
+class CorpseMesh final:public SpatialBase,public RenderableBase {
+    corpse_pose::native_rig::Override pose_;
+    std::atomic<std::uint64_t>& submitted_;
+    bool ready_=false;
+public:
+    CorpseMesh(const std::string& path,const corpse_pose::Snapshot& row,std::atomic<std::uint64_t>& count):
+        SpatialBase(g_pGamePersistent->SpatialSpace),submitted_(count){
+        spatial.type|=STYPE_RENDERABLE;
+        renderable.visual=GEnv.Render->model_Create(path.c_str());
+        auto* k=renderable.visual?renderable.visual->dcast_PKinematics():nullptr;
+        if(!k||!corpse_pose::native_rig::root_matrix(row,renderable.xform)||!pose_.bind(*k,row))return;
+        // These are our independent model callbacks, never the stock host's.
+        k->CalculateBones(TRUE);
+        if(!pose_.verify(row))return;
+        const auto& vis=renderable.visual->getVisData();
+        ready_=ground_render::place_bounds(*this,renderable.xform,vis.box,vis.sphere);
+    }
+    ~CorpseMesh()override{spatial_unregister();pose_.clear();}
+    bool ready()const{return ready_;}
+    IRenderable* dcast_Renderable()override{return this;}
+    void renderable_Render(u32 context,IRenderable* root)override{
+        if(ready_&&renderable.visual){GEnv.Render->add_Visual(context,root,renderable.visual,renderable.xform);
+            if(root==this)submitted_.fetch_add(1,std::memory_order_relaxed);}
+    }
+};
 class Scene final {
     struct Entry {std::uint64_t model{},visual_clip{};npc_scene::Track pose;std::unique_ptr<Mesh> mesh;};
     // Counter's lifetime strictly encloses all mesh references.
-    std::atomic<std::uint64_t> submitted_{0},submitted_host_{0},submitted_companions_{0};
+    std::atomic<std::uint64_t> submitted_{0},submitted_host_{0},submitted_companions_{0},submitted_corpses_{0};
+    struct CorpseEntry{std::optional<corpse_pose::Snapshot> pose;std::unique_ptr<CorpseMesh> mesh;};
+    std::map<std::uint64_t,CorpseEntry> corpses_;
     std::map<std::uint64_t,Entry> pool_,companions_,deaths_;std::map<std::uint64_t,Clock::time_point> recently_dead_;Entry host_;Models models_;std::optional<bootstrap::Token> token_;lifetime::Mark link_;
     npc_scene::Track camera_track_;Clock::time_point suppress_npcs_until_{};bool camera_valid_=false;
-    std::uint64_t last_reported_=0,last_host_reported_=0,last_companion_reported_=0;
-    void clear_presentation(){pool_.clear();companions_.clear();deaths_.clear();recently_dead_.clear();suppress_npcs_until_={};host_={};}
+    std::uint64_t last_reported_=0,last_host_reported_=0,last_companion_reported_=0,last_corpse_reported_=0;
+    void clear_presentation(){pool_.clear();companions_.clear();deaths_.clear();corpses_.clear();recently_dead_.clear();suppress_npcs_until_={};host_={};}
     bool native_safe()const{
         return g_pGameLevel&&g_pGamePersistent&&GEnv.Render&&!GEnv.isDedicatedServer&&Level().pLevel&&
            !FS.m_Flags.test(CLocatorAPI::flNeedRescan)&&FS.path_exist("$game_meshes$")&&!Level().Server&&!Level().game&&!Level().bReady&&
@@ -211,11 +242,33 @@ class Scene final {
         const auto n=submitted_companions_.load(std::memory_order_relaxed);
         if(n&&!last_companion_reported_){Msg("OXRMP: observer first other private companion main-pass visual submission");last_companion_reported_=n;}
     }
-    void update_deaths(const visual_overlay::Frame* actions,Clock::time_point now,unsigned& created){
+    std::set<std::uint64_t> update_corpses(const Endpoint& peer,const bootstrap::Offer& verified,Clock::time_point now,unsigned& created){
+        const auto image=peer.corpse_scene_view(verified);
+        if(!image){corpses_.clear();return {};}
+        std::set<std::uint64_t> seen,claimed;
+        const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
+        for(const auto& row:image->rows){
+            claimed.insert(row.id);recently_dead_[row.id]=now;pool_.erase(row.id);deaths_.erase(row.id);
+            Fmatrix root;if(!corpse_pose::native_rig::root_matrix(row,root)||
+                !bounds.contains(root.c)||Device.vCameraPosition.distance_to_sqr(root.c)>22500.f)continue;
+            seen.insert(row.id);auto& entry=corpses_[row.id];
+            if(entry.pose&&*entry.pose==row)continue;
+            entry={};if(created>=2)continue;
+            entry.pose=row;const auto path=models_.get(row.model);if(path.empty())continue;
+            string_path file;if(!FS.exist(file,"$game_meshes$",(path+".ogf").c_str()))continue;
+            auto mesh=std::make_unique<CorpseMesh>(path,row,submitted_corpses_);++created;
+            if(mesh->ready())entry.mesh=std::move(mesh);
+        }
+        for(auto it=corpses_.begin();it!=corpses_.end();)if(!seen.count(it->first))it=corpses_.erase(it);else ++it;
+        const auto n=submitted_corpses_.load(std::memory_order_relaxed);
+        if(n&&!last_corpse_reported_){Msg("OXRMP: observer first settled native corpse main-pass visual submission");last_corpse_reported_=n;}
+        return claimed;
+    }
+    void update_deaths(const visual_overlay::Frame* actions,Clock::time_point now,unsigned& created,const std::set<std::uint64_t>& corpses){
         std::set<std::uint64_t> seen;
         const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
         if(actions)for(const auto& row:actions->rows){
-            if(row.kind!=visual_overlay::Kind::death)continue;
+            if(row.kind!=visual_overlay::Kind::death||corpses.count(row.id))continue;
             // Do not re-show the old living ON roster during its independent
             // freshness window. Canonical incarnation IDs are never reused.
             recently_dead_[row.id]=now;pool_.erase(row.id);
@@ -259,7 +312,7 @@ public:
     // clear BEFORE destroying the stage's SpatialSpace or unloading the renderer.
     void clear(){
         clear_presentation();models_.clear();token_.reset();link_={};camera_track_={};camera_valid_=false;
-        last_reported_=0;last_host_reported_=0;last_companion_reported_=0;submitted_.store(0,std::memory_order_relaxed);submitted_host_.store(0,std::memory_order_relaxed);submitted_companions_.store(0,std::memory_order_relaxed);
+        last_reported_=0;last_host_reported_=0;last_companion_reported_=0;last_corpse_reported_=0;submitted_.store(0,std::memory_order_relaxed);submitted_host_.store(0,std::memory_order_relaxed);submitted_companions_.store(0,std::memory_order_relaxed);submitted_corpses_.store(0,std::memory_order_relaxed);
     }
     // Main-thread frame stage only. Derive camera basis/matrices locally; no
     // remote float matrix, fov, clip planes, actor, inputs or stock Ready.
@@ -303,7 +356,8 @@ public:
         if(actions){try{held::catalog().configure(pSettings,"actor");}catch(...){held::catalog()=held::Catalog{};}}
         update_host(peer,verified,now,created,actions.get());
         update_companions(peer,verified,now,created);
-        update_deaths(actions.get(),now,created);
+        const auto corpses=update_corpses(peer,verified,now,created);
+        update_deaths(actions.get(),now,created,corpses);
         const auto main=submitted_host_.load(std::memory_order_relaxed);
         if(main&&!last_host_reported_){Msg("OXRMP: spectator first native host player main-pass visual submission");last_host_reported_=main;}
         const auto rows=peer.npc_scene_view(verified);

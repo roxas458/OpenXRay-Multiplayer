@@ -52,10 +52,9 @@ int main(){
  struct Cleanup{~Cleanup(){Memory._destroy();}} cleanup;
  int owner=0;CGameTaskRegistry registry;
  q::Context c{{{1,2},{3,4}},81,15,3,&owner,&registry};
- auto scan=[&](){return q::capture_registry(c,registry,[](const vGameTasks& rows)->std::optional<JournalBook>{
-    return journal_capture::capture(rows,[](const SGameTaskKey& r){return r.game_task;},
-      [](const shared_str& s,std::size_t){return s.size()?std::string(s.c_str()):std::string();},phase,[](CGameTask*){return false;});
- });};
+ auto read=[](const vGameTasks& rows){return journal_capture::capture(rows,[](const SGameTaskKey& r){return r.game_task;},
+      [](const shared_str& s,std::size_t){return s.size()?std::string(s.c_str()):std::string();},phase,[](CGameTask*){return false;});};
+ auto scan=[&](){return q::capture_registry(c,registry,[&](const vGameTasks& rows)->std::optional<JournalBook>{return read(rows);});};
  const q::Caller fox{2,{17,8,15,9,10,12}},raven{3,{41,12,15,9,10,15}};
  // Genuine native rows owned by another actor do not substitute for the
  // missing actor-0 vector. No guest row is read into the canonical task book.
@@ -63,14 +62,24 @@ int main(){
  unrelated->m_Title="Private task";unrelated->m_icon_rect.set(0,0,1,1);fixture_phase(*unrelated,eTaskStateCompleted);
  vGameTasks private_rows;private_rows.emplace_back(unrelated->m_ID);private_rows.back().game_task=unrelated;registry.add(42,private_rows);
  const auto before=scan();if(!before||!before->book.rows.empty()||q::owner_rows(registry)||!registry.object(42,true))return 1;
+ // Same production passive observer accessor, real pinned registry ownership.
+ // No manager getter may create a missing actor-0 ALife row just to observe.
+ auto missing=q::capture_observation(registry,static_cast<const vGameTasks*>(nullptr),read);
+ if(!missing||!missing->rows.empty()||q::owner_rows(registry)||q::capture_observation(registry,registry.object(42,true),read))return 11;
  auto* t=xr_new<CGameTask>();t->m_ID="st_test_stock";t->m_ReceiveTime=119;t->m_Title="Medicine for the mechanic";t->m_icon_rect.set(0,0,1,1);
  fixture_phase(*t,eTaskStateInProgress);
  vGameTasks rows;rows.emplace_back(t->m_ID);rows.back().game_task=t;registry.add(0,rows);
  if(q::owner_rows(registry)!=registry.object(0,true)||q::owner_rows(registry)==registry.object(42,true))return 9;
  const auto active=scan();q::Pass take(before,fox);auto a=take.finish(active,fox);
+ auto passive=q::capture_observation(registry,q::owner_rows(registry),read);
+ vGameTasks fallback;
+ if(!active||!passive||passive->rows!=active->book.rows||q::capture_observation(registry,&fallback,read)||
+    q::capture_observation(registry,static_cast<const vGameTasks*>(nullptr),read))return 12;
  if(!a||a->caller.peer!=2||a->key.received!=119||a->card.change!=TaskChange::accepted)return 2;
  q::Pass unchanged(active,raven);if(unchanged.finish(scan(),raven))return 3;
  fixture_phase(*t,eTaskStateCompleted);q::Pass submit(active,raven);auto d=submit.finish(scan(),raven);
+ auto fresh=q::capture_observation(registry,q::owner_rows(registry),read);
+ if(!fresh||fresh->rows.size()!=1||fresh->rows[0].phase!=QuestPhase::completed)return 13;
  if(!d||d->caller.peer!=3||d->key!=a->key||d->journal.rows.size()!=1||d->journal.rows[0].phase!=QuestPhase::completed)return 4;
  if(submit.finish(scan(),raven))return 5;
  fixture_phase(*t,eTaskStateFail);q::Pass fail(active,raven);auto f=fail.finish(scan(),raven);

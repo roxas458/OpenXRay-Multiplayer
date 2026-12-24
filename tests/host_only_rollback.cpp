@@ -77,5 +77,12 @@ int main(){
     auto different=package(11);auto false_proof=different;
     auto wrong_roster=std::make_shared<save_world_witness::Sample>(*different.proof.data);wrong_roster->party.members={1,8};false_proof.proof.data=wrong_roster;
     CHECK(!gate.arm(owner,hor::Life::alive,false_proof)&&gate.arm(owner,hor::Life::alive,different));
+    // A perfectly valid private profile with two medkits is not a restorable
+    // group for the current single-medkit observer runtime. Recovery must not
+    // promise a usable load and then have startup reject that exact same group.
+    auto incompatible=package(12,false);auto too_many=personal::starter();too_many.items[2].count=2;
+    CHECK(personal::valid(too_many));
+    CHECK(store.seal_checkpoint(profile,*campaign,hor::key(incompatible.package),{{*member,1,too_many}}).status==personal::Status::created);
+    CHECK(!gate.arm(owner,hor::Life::alive,incompatible));
     std::cout<<"HOST_ONLY_ROLLBACK_OK exact local save bytes, member group, owner life edge, no Ready roster or replay\n";
 }

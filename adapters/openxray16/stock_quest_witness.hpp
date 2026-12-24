@@ -39,6 +39,19 @@ template<class Registry> auto owner_rows(const Registry& registry) {
     using Rows=decltype(&it->second);
     return it==owners.end()?Rows{}:&it->second;
 }
+// Passive canonical journal is deliberately weaker than a Pass attribution:
+// bounded omissions/repeated grants are truthful display rows. The stock
+// manager must already be bound to the exact actor-0 vector (or both absent).
+// Never call GetGameTasks() to initialize a registry merely for observation.
+template<class Registry,class Rows,class Read> std::optional<JournalBook> capture_observation(
+    const Registry& registry,const Rows* manager_rows,Read&& read){
+    const auto* canonical=owner_rows(registry);
+    if(canonical!=manager_rows)return {};
+    if(!canonical)return JournalBook{};
+    auto book=read(*canonical);
+    if(book.revision||book.epoch||!valid_journal(book))return {};
+    return book;
+}
 // The exact actor-0 ALife registry, never the independent manager fallback.
 // Missing owner 0 is an empty canonical journal; never allocate one to observe it.
 template<class Registry,class Read> std::optional<View> capture_registry(Context c,const Registry& registry,Read&& read){
@@ -119,4 +132,7 @@ public:
 std::optional<Context> context(const Caller&) noexcept;
 std::optional<View> current(const Caller&) noexcept;
 bool publish(const Proof&) noexcept;
+// Passive host-only postcommit refresh; no synthetic dialogue caller, native
+// quest mutation, guest payment or task-change attribution.
+bool refresh_canonical_journal() noexcept;
 }

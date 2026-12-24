@@ -102,6 +102,10 @@ try{
     Assert-OxrTest (!(Get-OxrLaunch $p client $false $false $true).EnvironmentVariables['OXRMP_LOCAL_ANIMATION_VIEW']) 'ordinary control has no experimental animation flag'
     Reject-OxrTest {Get-OxrLaunch $p client $false $false $true $false $true "" $true} 'visual animation cannot imply action capability'
     Reject-OxrTest {Get-OxrLaunch $p host $false $false $false $true $false "" $true} 'visual animation only client'
+    $corpse=Get-OxrLaunch $p client $false $false $true $false $false "" $true $true
+    Assert-OxrTest ($corpse.EnvironmentVariables['OXRMP_LOCAL_CORPSE_POSE'] -eq '1') 'explicit movement-only settled corpse option'
+    Assert-OxrTest (!$animated.EnvironmentVariables['OXRMP_LOCAL_CORPSE_POSE']) 'NPSA remains animation only'
+    Reject-OxrTest {Get-OxrLaunch $p client $false $false $true $false $false "" $false $true} 'corpse option requires explicit animation'
     $h=Get-OxrLaunch $p host;$c=Get-OxrLaunch $p client
     foreach($si in @($h,$c)){
         $envs=$si.EnvironmentVariables

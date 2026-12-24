@@ -1,7 +1,7 @@
 #pragma once
 #include "dropin_member_binding.hpp"
 #include "save_world_witness.hpp"
-#include "oxrmp/personal_profile_store.hpp"
+#include "pending_inventory_activation.hpp"
 
 namespace oxrmp::host_only_rollback {
 // Host-only eligibility, NOT a load ticket or a rescue participant. All four
@@ -76,9 +76,10 @@ inline std::optional<personal::CheckpointMember> local_checkpoint(const Candidat
         if(!checkpoint_file::verify(file,h,c.image->bytes.data()+sizeof(h),c.image->bytes.size()-sizeof(h)))return {};
         const personal::Store store(c.transfer.parent_path());
         auto group=store.load_checkpoint(m.target,m.campaign,key(m));
-        if(group.status!=personal::Status::restored||group.members.size()!=1||
-           !matching_binding(group.members.front().key,*member)||!group.members.front().expected_revision||
-           !personal::valid(group.members.front().state))return {};
+        // The current recovery route returns to the same single-pair observer
+        // inventory runtime as ordinary startup. A generically valid group
+        // that this runtime cannot rehydrate must not arm a recovery promise.
+        if(!pending_inventory::exact_group(group,*member))return {};
         return std::move(group.members.front());
     }catch(...){return {};}
 }

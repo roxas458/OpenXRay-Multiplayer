@@ -29,6 +29,8 @@ struct BoundObserverInput {
 struct Probe {
     bool control_capability=false,action_capability=false,native_guest_capable=false;
     bool visual_capable=false;std::uint32_t visual_sent{};std::uint64_t visual_grant{};
+    bool corpse_capable=false;std::uint64_t corpse_grant{};std::uint32_t corpse_sent{};
+    std::uint8_t corpse_index{};Clock::time_point corpse_started{};std::shared_ptr<const corpse_pose::Image> corpse_pending;
     bool companion_scene_capable=false;std::uint32_t companion_scene_seq{};
     std::uint64_t companion_scene_grant{};Clock::time_point companion_scene_sent_at{};observer_scene::Rows companion_scene_last;
     std::optional<bootstrap::Offer> control_offer;
@@ -57,6 +59,7 @@ std::uint32_t query_number{};bool query_pending=false,live_confirmed=false;
 #include "observer_control_impl.inc"
 #include "observer_scene_impl.inc"
 #include "visual_overlay_impl.inc"
+#include "corpse_scene_impl.inc"
 #include "observer_action_impl.inc"
 #include "native_guest_actor_impl.inc"
 bool refresh_probe(Clock::time_point now){
@@ -74,6 +77,7 @@ void probe_left(ENetPeer* peer){
 }
 void drop_probe(ENetPeer* p){probe_left(p);enet_peer_disconnect_now(p,0);}
 void revoke_probes(){
+    corpse_image.reset();corpse_sampled={};corpse_observed={};
     visual_rows.clear();visual_sampled={};
     companion_scene_bodies.clear();companion_scene_sampled={};
     disable_observer_actions();
@@ -85,7 +89,7 @@ void revoke_probes(){
         if(!x.offered)continue;
         revoke_observer(curr->first,x);
         if(!send_bytes(curr->first,bootstrap::wire::control(bootstrap::wire::Control::revoke,*x.offered))){drop_probe(curr->first);continue;}
-        x.visual_sent=0;x.visual_grant=0;x.companion_scene_last.clear();x.companion_scene_seq=0;x.companion_scene_sent_at={};x.companion_scene_grant=0;
+        x.visual_sent=0;x.visual_grant=0;x.corpse_pending.reset();x.corpse_sent=0;x.corpse_grant=0;x.corpse_index=0;x.companion_scene_last.clear();x.companion_scene_seq=0;x.companion_scene_sent_at={};x.companion_scene_grant=0;
         x.scene_page.reset();x.scene_sent=0;x.camera_sent=0;x.host_preview_sent=0;x.scene_offset=0;
         x.observer_journal={};x.journal_sequence=x.journal_epoch=0;x.journal_pulse={};
         x.entity_subscribed=false;x.entity_sent=0;x.offered.reset();x.query_mark=0;x.last_response={};
@@ -102,7 +106,8 @@ bool service_probe(const ENetEvent& e){
             auto& peer=probes[e.peer];peer.id=next++;
             peer.native_guest_capable=e.data==native_guest_actor::capability;
             peer.action_capability=e.data==observer_action::capability||peer.native_guest_capable;
-            peer.visual_capable=e.data==visual_overlay::capability;
+            peer.corpse_capable=e.data==corpse_pose::capability;
+            peer.visual_capable=e.data==visual_overlay::capability||peer.corpse_capable;
             peer.companion_scene_capable=e.data==observer_scene::capability||peer.action_capability||peer.visual_capable;
             peer.journal_capable=observer_journal::capable(e.data)||peer.companion_scene_capable;
             peer.control_capability=e.data==observer_control::capability||e.data==npc_scene::controlled_host_capability||e.data==observer_journal::control_capability||peer.companion_scene_capable;
@@ -148,6 +153,14 @@ bool service_probe(const ENetEvent& e){
         it->second.requested=std::move(*req);return true;
     }
     if(e.peer!=remote)return false;
+    if(corpse_pose::wire::prefix(d,n)){
+        if(!corpse_requested)return false;
+        const auto f=corpse_pose::wire::decode(d,n);if(!f)return false;
+        if(!observer_guest_current(f->token,now)||!observer_permit||f->grant!=observer_permit->key.serial)return true;
+        if(!corpse_mirror.apply(f->token,observer_permit->key.serial,*f))return false;
+        if(!f->total||f->index+1==f->total)corpse_received=now;
+        return true;
+    }
     if(visual_overlay::wire::prefix(d,n)){
         if(!visual_requested)return false;
         auto f=visual_overlay::wire::decode(d,n);if(!f)return false;
@@ -197,7 +210,7 @@ bool service_probe(const ENetEvent& e){
     const auto valid_control=[&](wire::Control c){auto t=wire::controlled(d,n,c);return t&&remote_offer&&remote_offer->token==*t;};
     if(valid_control(wire::Control::revoke)){
         if(probe_guest)probe_guest->fence();
-        reset_observer_guest();visual_mirror={};visual_received={};companion_scene_mirror={};companion_scene_received={};
+        reset_observer_guest();corpse_mirror={};corpse_received={};visual_mirror={};visual_received={};companion_scene_mirror={};companion_scene_received={};
         entity_requested=false;entity_mirror={};npc_mirror={};npc_received={};camera_mirror={};camera_received={};host_preview_mirror={};host_preview_received={};observer_journal_mirror={};observer_journal_received={};remote_offer.reset();last_probe_frame={};query_pending=live_confirmed=false;return true;
     }
     if(auto q=wire::queried(d,n,wire::Query::response)){
@@ -210,7 +223,7 @@ bool service_probe(const ENetEvent& e){
         if(o->basis!=Basis::live_after_save)return false;
         if(!probe_guest)probe_guest.emplace(o->token.session,o->token.peer);
         if(!probe_guest->begin(*o,profile))return false;
-        reset_observer_guest();visual_mirror={};visual_received={};companion_scene_mirror={};companion_scene_received={};
+        reset_observer_guest();corpse_mirror={};corpse_received={};visual_mirror={};visual_received={};companion_scene_mirror={};companion_scene_received={};
         entity_requested=false;entity_mirror={};npc_mirror={};npc_received={};camera_mirror={};camera_received={};host_preview_mirror={};host_preview_received={};observer_journal_mirror={};observer_journal_received={};remote_offer=*o;last_probe_frame=now;query_pending=live_confirmed=false;return true;
     }
     if(auto row=std::get_if<Piece>(&*f)){
@@ -249,6 +262,7 @@ void flush_probes(Clock::time_point now){
         if(writable()&&!flush_observer_journal(peer,m,now)){drop_probe(peer);continue;}
         if(writable()&&!flush_companion_scene(peer,m,now)){drop_probe(peer);continue;}
         if(writable()&&!flush_visual_overlay(peer,m,now)){drop_probe(peer);continue;}
+        if(writable()&&!flush_corpse_scene(peer,m,now)){drop_probe(peer);continue;}
         if(writable()&&!flush_npc(peer,m,now))drop_probe(peer);
 
     }

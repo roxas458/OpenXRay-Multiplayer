@@ -2,14 +2,15 @@ bool Endpoint::listen_dropin(std::uint16_t port,const Profile& p,std::uint64_t s
     if(!ip||std::strcmp(ip,"127.0.0.1")||!session||!bootstrap::campaign_profile(p)||!listen(port,p,ip))return false;
     p_->dropin=true;p_->probe_host.emplace(session);return true;
 }
-bool Endpoint::connect_dropin(std::uint16_t port,const Profile& p,const char* ip,bool observe_scene,bool control_observer,bool action_observer,bool visual_observer,bool native_actor_observer){
+bool Endpoint::connect_dropin(std::uint16_t port,const Profile& p,const char* ip,bool observe_scene,bool control_observer,bool action_observer,bool visual_observer,bool native_actor_observer,bool corpse_observer){
     if(native_actor_observer&&(!action_observer||visual_observer))return false;
     if(action_observer&&!control_observer)return false;
     if(visual_observer&&(!control_observer||action_observer))return false;
+    if(corpse_observer&&!visual_observer)return false;
     if(control_observer&&!observe_scene)return false;
     if(!ip||std::strcmp(ip,"127.0.0.1")||!bootstrap::campaign_profile(p)||!connect_with_data(port,p,ip,
-       native_actor_observer?native_guest_actor::capability:visual_observer?visual_overlay::capability:action_observer?observer_action::capability:control_observer?observer_scene::capability:observe_scene?observer_journal::camera_capability:0))return false;
-    p_->native_guest_actor_requested=native_actor_observer;p_->scene_requested=observe_scene;p_->visual_requested=visual_observer;p_->observer_guest_enabled=control_observer;p_->companion_scene_requested=control_observer;p_->observer_actions_guest=action_observer;p_->host_preview_requested=observe_scene;p_->journal_requested=observe_scene;
+       native_actor_observer?native_guest_actor::capability:corpse_observer?corpse_pose::capability:visual_observer?visual_overlay::capability:action_observer?observer_action::capability:control_observer?observer_scene::capability:observe_scene?observer_journal::camera_capability:0))return false;
+    p_->native_guest_actor_requested=native_actor_observer;p_->scene_requested=observe_scene;p_->visual_requested=visual_observer;p_->corpse_requested=corpse_observer;p_->observer_guest_enabled=control_observer;p_->companion_scene_requested=control_observer;p_->observer_actions_guest=action_observer;p_->host_preview_requested=observe_scene;p_->journal_requested=observe_scene;
     try{p_->observer_link.emplace();}catch(...){close();return false;}
     p_->dropin=true;return true;
 }

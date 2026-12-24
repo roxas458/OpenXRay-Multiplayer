@@ -4,7 +4,7 @@ param(
     [ValidateSet('setup','check','host','client')][string]$Mode,
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,23}$')][string]$Session,
     [string]$HostRoot, [string]$ClientRoot, [string]$HostSave,
-    [ValidateRange(1,65535)][int]$Port=29860, [switch]$StaticMapCheck, [switch]$Spectator, [switch]$ControlObserver, [switch]$HostObserverWalk, [switch]$ObserverActions, [switch]$VisualAnimation, [ValidateSet('first','returning')][string]$PrivateInventory
+    [ValidateRange(1,65535)][int]$Port=29860, [switch]$StaticMapCheck, [switch]$Spectator, [switch]$ControlObserver, [switch]$HostObserverWalk, [switch]$ObserverActions, [switch]$VisualAnimation, [switch]$CorpsePose, [ValidateSet('first','returning')][string]$PrivateInventory
 )
 $ErrorActionPreference='Stop'
 function Test-OxrWindows { return [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT }
@@ -191,10 +191,11 @@ function Assert-OxrViewerKit($p){
         }
     }
 }
-function Get-OxrLaunch($p,[string]$role,[bool]$checkMap=$false,[bool]$spectate=$false,[bool]$control=$false,[bool]$hostWalk=$false,[bool]$actions=$false,[string]$privateInventory="",[bool]$visualAnimation=$false){
+function Get-OxrLaunch($p,[string]$role,[bool]$checkMap=$false,[bool]$spectate=$false,[bool]$control=$false,[bool]$hostWalk=$false,[bool]$actions=$false,[string]$privateInventory="",[bool]$visualAnimation=$false,[bool]$corpsePose=$false){
     if($privateInventory -and ($role -ne 'host' -or !$hostWalk -or !$actions -or $privateInventory -notin @('first','returning'))){throw '-PrivateInventory first|returning requires explicit host walk and observer actions.'}
     if($actions -and !(($role -eq 'host' -and $hostWalk) -or ($role -eq 'client' -and $control))){throw 'Observer actions require host walk or controlled client.'}
     if($visualAnimation -and ($role -ne 'client' -or !$control -or $actions)){throw 'VisualAnimation requires movement-only controlled client.'}
+    if($corpsePose -and (!$visualAnimation -or $role -ne 'client' -or !$control -or $actions)){throw 'CorpsePose requires explicit movement-only visual animation.'}
     if($role -notin @('host','client')){throw 'Invalid role.'}
     if($actions -and !$p.GuestMember){throw 'This legacy test session has no durable guest member. Set up a new private session before enabling observer actions.'}
     if(($role -eq 'host' -and $hostWalk) -or ($role -eq 'client' -and ($spectate -or $control))){Assert-OxrViewerKit $p}
@@ -213,6 +214,7 @@ function Get-OxrLaunch($p,[string]$role,[bool]$checkMap=$false,[bool]$spectate=$
     if($role -eq 'client' -and $spectate -and !$control){$settings.OXRMP_LOCAL_SPECTATOR='1'}
     if($role -eq 'client' -and $control){$settings.OXRMP_LOCAL_CONTROL_OBSERVER='1'}
     if($role -eq 'client' -and $visualAnimation){$settings.OXRMP_LOCAL_ANIMATION_VIEW='1'}
+    if($role -eq 'client' -and $corpsePose){$settings.OXRMP_LOCAL_CORPSE_POSE='1'}
     if($role -eq 'host' -and $hostWalk){$settings.OXRMP_HOST_OBSERVER_WALK='1'}
     if($actions -and $role -eq 'host'){$settings.OXRMP_HOST_OBSERVER_ACTIONS='1'}
     if($actions -and $role -eq 'client'){$settings.OXRMP_OBSERVER_ACTIONS='1'}
@@ -226,6 +228,7 @@ function Invoke-OxrLocalDropin {
     if($HostObserverWalk -and $Mode -ne 'host'){throw '-HostObserverWalk is for the private host only.'}
     if($ObserverActions -and !(($Mode -eq 'host' -and $HostObserverWalk) -or ($Mode -eq 'client' -and $ControlObserver))){throw '-ObserverActions requires -HostObserverWalk or -ControlObserver.'}
     if($VisualAnimation -and ($Mode -ne 'client' -or !$ControlObserver -or $ObserverActions)){throw '-VisualAnimation requires -Mode client -ControlObserver without -ObserverActions.'}
+    if($CorpsePose -and (!$VisualAnimation -or $Mode -ne 'client' -or !$ControlObserver -or $ObserverActions)){throw '-CorpsePose requires -Mode client -ControlObserver -VisualAnimation without -ObserverActions.'}
     if($PrivateInventory -and ($Mode -ne 'host' -or !$HostObserverWalk -or !$ObserverActions)){throw '-PrivateInventory requires -Mode host -HostObserverWalk -ObserverActions.'}
     if(([int]$StaticMapCheck.IsPresent+[int]$Spectator.IsPresent+[int]$ControlObserver.IsPresent) -gt 1){throw 'Choose exactly one explicit client test mode.'}
     if (!$Mode -or !$Session){throw 'Specify -Mode setup|check|host|client and -Session <name>.'}
@@ -245,7 +248,7 @@ function Invoke-OxrLocalDropin {
     $roleLock=Get-OxrPath (Join-Path $homeDir ($Mode+'.lock'))
     $lock=[IO.File]::Open($roleLock,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
     try{
-        $si=Get-OxrLaunch $p $Mode $StaticMapCheck.IsPresent $Spectator.IsPresent $ControlObserver.IsPresent $HostObserverWalk.IsPresent $ObserverActions.IsPresent $PrivateInventory $VisualAnimation.IsPresent
+        $si=Get-OxrLaunch $p $Mode $StaticMapCheck.IsPresent $Spectator.IsPresent $ControlObserver.IsPresent $HostObserverWalk.IsPresent $ObserverActions.IsPresent $PrivateInventory $VisualAnimation.IsPresent $CorpsePose.IsPresent
         Write-Host "Launching $Mode at 127.0.0.1:$($p.Port). Diagnostic: $($si.EnvironmentVariables['OXRMP_DIAGNOSTIC_LOG'])"
         $process=[Diagnostics.Process]::Start($si)
         try{$process.WaitForExit();if($process.ExitCode -ne 0){throw "xrEngine exited with code $($process.ExitCode)"}}finally{$process.Dispose()}

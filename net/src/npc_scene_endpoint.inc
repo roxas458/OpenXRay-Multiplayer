@@ -110,3 +110,40 @@ std::shared_ptr<const visual_overlay::Frame> Endpoint::visual_overlay_view(const
        p_->observer_permit&&view&&view->grant==p_->observer_permit->key.serial&&
        Clock::now()-p_->visual_received<std::chrono::milliseconds(500)?view:nullptr;
 }
+
+bool Endpoint::capture_corpse_scene()const{
+    if(!p_->server||!p_->dropin||!p_->observer_host_enabled||!is_ready())return false;
+    const auto now=Clock::now();
+    for(const auto& it:p_->probes){const auto& to=it.second;
+        if(to.corpse_capable&&to.control&&p_->observer_lease_current(it.first,to,to.control->lease,now))return true;
+    }
+    return false;
+}
+bool Endpoint::publish_corpse_scene(corpse_pose::Rows actual){
+    if(!p_->server||!p_->dropin)return false;
+    auto clear=[&]{
+        if(p_->corpse_image&&!p_->corpse_image->rows.empty()&&p_->corpse_sequence<UINT32_MAX){
+            p_->corpse_sampled=p_->corpse_observed=Clock::now();
+            p_->corpse_image=std::make_shared<const corpse_pose::Image>(corpse_pose::Image{++p_->corpse_sequence,{}});
+        }
+        return false;
+    };
+    if(!capture_corpse_scene()||!p_->entity_base||!p_->ground_open()||p_->travel_frozen||
+       !agent_scan_verified()||p_->corpse_sequence==UINT32_MAX||actual.size()>corpse_pose::max_rows)return clear();
+    std::sort(actual.begin(),actual.end(),[](const auto& a,const auto& b){return a.id<b.id;});
+    for(std::size_t i=0;i<actual.size();++i){const auto& r=actual[i];
+        if(!corpse_pose::valid(r)||(i&&actual[i-1].id==r.id))return clear();
+        const auto agent=p_->campaign.agent(r.id);
+        if(!agent||agent->level!=p_->entity_base->level||agent->life!=AgentLife::dead||agent->position!=r.root_cm)return clear();
+    }
+    const auto now=Clock::now();p_->corpse_observed=now;
+    if(p_->corpse_image&&p_->corpse_image->rows==actual&&now-p_->corpse_sampled<std::chrono::milliseconds(400))return true;
+    p_->corpse_sampled=now;
+    p_->corpse_image=std::make_shared<const corpse_pose::Image>(corpse_pose::Image{++p_->corpse_sequence,std::move(actual)});return true;
+}
+std::shared_ptr<const corpse_pose::Received> Endpoint::corpse_scene_view(const bootstrap::Offer& verified)const{
+    const auto& view=p_->corpse_mirror.view();
+    return p_->corpse_requested&&has_observer_control(verified)&&view&&view->token==verified.token&&
+         p_->observer_permit&&view->grant==p_->observer_permit->key.serial&&
+         Clock::now()-p_->corpse_received<std::chrono::milliseconds(1200)?view:nullptr;
+}

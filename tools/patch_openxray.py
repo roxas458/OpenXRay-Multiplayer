@@ -9,6 +9,7 @@ from patch_save_world_witness import save_world_edits
 from patch_remote_authority import level_guard, source_edits as authority_source_edits
 from patch_coop_markers import coop_marker_edits
 from patch_dialogue import dialogue_edits
+from patch_task_observation import task_observation_edits
 from patch_player_collision import prepare as prepare_player_collision
 from patch_coop_menu import menu_edits
 from patch_packed_guid import packed_guid_edits
@@ -67,6 +68,9 @@ def main():
         if set(edits).intersection(marker_files):raise SystemExit("Unexpected map/UI source overlap")
         marker_files.update(edits)
     talk_files=dialogue_edits(ENGINE)
+    task_files=task_observation_edits(ENGINE)
+    if set(task_files).intersection(talk_files):raise SystemExit("Overlapping stock task observation source")
+    talk_files.update(task_files)
     coop_files=menu_edits(ENGINE)
     static_surface.other_guards(ENGINE,marker_files,coop_files)
     coop_files.update(packed_guid_edits(ENGINE))
@@ -204,6 +208,7 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
     required+=('pending_observer_npc.hpp','pending_observer_reach.hpp','pending_observer_quest_api.hpp','pending_observer_quest_gate.hpp','pending_observer_quest_native.inc','pending_inventory_actions.hpp','pending_inventory_activation.hpp','pending_inventory_hooks.hpp','pending_inventory_native.inc','pending_inventory_startup.hpp','personal_checkpoint_native.hpp')
     required+=('host_identity.hpp','host_field.hpp','remote_gaze.hpp','loadout_projection.hpp','gadget_visual.hpp')
     required+=('visual_overlay_native.hpp','host_only_rollback.hpp','host_only_recovery.hpp')
+    required+=('corpse_rig_native.hpp','corpse_capture_native.hpp')
     required+=('coop_map_draw.hpp','coop_peer_view.hpp','coop_transfer_preview.hpp')
     required+=('journal_capture.hpp','journal_runtime.hpp','journal_view_native.hpp','journal_view.hpp','shared_quest_panel.hpp')
     required+=('checkpoint_file.hpp','checkpoint_hooks.hpp','checkpoint_options.hpp','checkpoint_runtime.inc','checkpoint_transport.hpp','checkpoint_transport.inc','handoff_save_chunks.hpp')

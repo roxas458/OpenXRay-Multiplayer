@@ -147,3 +147,51 @@ canonical row dies, withdrawal and expiry, old NPS8 behavior, and no action
 pairing or gameplay membership. Native source and render types must compile
 against the pinned OpenXRay; actual game assets and pixels still require
 the two-copy Windows/GOG playtest.
+
+## Settled native NPC corpse projection (experimental opt-in NPSD)
+
+NPSD is a separate, movement-only observer capability. Use
+`-Mode client -ControlObserver -VisualAnimation -CorpsePose` with the
+existing host `-Mode host -HostObserverWalk`. This option does **not** enable
+observer actions or gameplay admission; NPSA remains the earlier animation-only
+mode, and NPSB is not part of this feature. Both copies of an NPSD playtest
+must use the same test build.
+
+Only an actual, ready, dead native entity with an active sleeping stock
+physics shell can contribute a corpse. The host reads the already-calculated
+native skeleton, bone visibility, model-space transforms and stock inverse
+binds; it never calculates the host's bones or wakes/advances its physics.
+For visible physics elements the stock const dynamic transform getter must
+agree with the existing rendered world transform within 3 cm / 0.03 basis
+units. Missing elements, ambiguous rigs, inconsistent matrices or invalid
+root pose are omitted. Only an unchanged quantized pose observed over at
+least 100 ms of fresh complete host native scans becomes eligible; movement,
+waking, omission or a scan gap clears its settled status. The explicit empty
+snapshot also withdraws prior projections.
+
+The bounded ON v1/type 6 stream carries at most four corpses and 64
+bones per exact local rig. It has no model or bone-name lookup path, stock
+physics state, loot or damage command. Each complete generation is assembled
+atomically under the same verified offer and specific recipient body grant;
+no old grant's cached image can be relabeled. Unchanged poses require fresh
+host observations (400 ms heartbeat), and disappear from the observer after
+1200 ms without a completed fresh generation. The local model catalog,
+ordered bone hierarchy and both bind matrices must match the rig fingerprint.
+The observer allocates only its independent native visual, installs local
+per-bone custom callbacks with owned storage, and verifies the calculated
+transforms. It unregisters the model and clears all callbacks before release.
+The exact corpse replaces the older animated death projection, never creates
+an extra stock entity or turns the visual back into an NPC. Out-of-bounds,
+withdrawn and mismatched rigs are hidden. The marker
+**OXRMP: observer first settled native corpse main-pass visual submission**
+reports a renderer submission, not proof of visible GPU pixels.
+
+`verified_corpse_scene` tests the bounded quaternion/pose codec, settled
+lifetime and actual loopback ENet delivery against an NPSA observer, including
+atomic completion, grant replacement, explicit withdrawal, and expiry. The
+separate `tests/run_native_corpse_rig.py` fixture links the actual pinned
+stock GL renderer and exercises `CKinematics`, `CLBone` bind calculations,
+local pose callbacks, wrong rig refusal and callback teardown on a two-bone
+in-memory rig. It is not a retail CoP asset, GPU scene or actual sleeping
+ragdoll test. Exact corpse behavior in Windows/GOG remains unverified, and
+this projection is not corpse simulation, collision, death rollback or loot.

@@ -11,8 +11,11 @@ death event.
 
 1. A native host save must pass the stock writer's byte verification, exact
    world/lineage proof, current private export, and one complete immutable
-   locally paired personal checkpoint group. A first baseline without an
-   enrolled group is **not** a recoverable party checkpoint.
+   locally paired personal checkpoint group. The group must satisfy the same
+   current single-pair, zero-or-one private medkit policy as normal observer
+   startup; a generally valid record with multiple medkits or a larger roster
+   is not an eligible recovery source. A first baseline without an enrolled group is **not** a
+   recoverable party checkpoint.
 2. The same verified, alive story actor must be continuously observed through
    an actual positive-to-zero health/death transition. A replacement actor,
    unknown health, lost scope, roster change, failed write or stale candidate

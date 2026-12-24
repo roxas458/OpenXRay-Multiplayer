@@ -1,5 +1,8 @@
 ﻿#pragma once
 #include "journal_capture.hpp"
+#include "stock_quest_witness.hpp"
+#include "stock_quest_events.hpp"
+#include "ground_loot_transport.hpp"
 #include "shared_quest_panel.hpp"
 #include "party_reserve_bridge.hpp"
 #include "journal_view_native.hpp"
@@ -14,9 +17,9 @@
 
 namespace oxrmp::journal_runtime {
 using Clock=std::chrono::steady_clock;
-struct State{std::uint64_t epoch=0,level=0;Clock::time_point next{};std::array<bool,1024> swallowed{};};
+struct State{std::uint64_t epoch=0,level=0;std::uint32_t generation=0;Clock::time_point next{},next_dirty{};std::array<bool,1024> swallowed{};};
 inline State& state(){static State s;return s;}
-inline void clear(){state()={};journal_view_native::clear();shared_quest_panel::local().clear();}
+inline void clear(){state()={};stock_quest::events::owner().clear();journal_view_native::clear();shared_quest_panel::local().clear();}
 inline JournalBook read_book(CGameTaskManager& m,const vGameTasks& list,bool ru){
         const CGameTask* tracked[eTaskTypeCount]{};
         for(int i=0;i<eTaskTypeCount;++i)tracked[i]=m.ActiveTask(static_cast<ETaskType>(i));
@@ -34,21 +37,33 @@ inline JournalBook read_book(CGameTaskManager& m,const vGameTasks& list,bool ru)
 inline void update(){
     if(!native::session_ready()||!g_pGameLevel){clear();return;}
     auto& s=state();const auto epoch=native::connection_epoch(), level=native::campaign_level();
-    if(epoch!=s.epoch||level!=s.level){clear();s.epoch=epoch;s.level=level;}
+    const bool shared=native::shared_campaign();const auto generation=shared?native::ground_generation():0u;
+    if(epoch!=s.epoch||level!=s.level||generation!=s.generation){clear();s.epoch=epoch;s.level=level;s.generation=generation;}
     const bool ru=dialogue_hud::russian();
     auto* ui=CurrentGameUI();
     const bool pda=ui&&smart_cast<CUIPdaWnd*>(ui->TopInputReceiver());
     if(ui&&ui->TopInputReceiver()&&!pda&&journal_view_native::visible())journal_view_native::clear();
     journal_view_native::hint(pda,ru);
     auto now=Clock::now();
-    if(native::is_host()&&now>=s.next){
-        s.next=now+std::chrono::milliseconds(750);
-        auto& m=Level().GameTaskManager();
-        auto book=read_book(m,m.GetGameTasks(),ru);
-        native::observe_journal(std::move(book));
+    if(native::is_host()){
+        if(shared){
+            // Preserve a bounded periodic fallback for selection-only changes;
+            // successful stock quest commits wake the next owner frame (at
+            // most 20 refreshes/s). A dirty hint is never a quest attribution.
+            if(now>=s.next||(stock_quest::events::owner().pending()&&now>=s.next_dirty)){
+                const bool current=stock_quest::refresh_canonical_journal();
+                s.next=now+std::chrono::milliseconds(current?750:100);
+                s.next_dirty=now+std::chrono::milliseconds(50);
+            }
+        }else if(now>=s.next){ // original Free Play behavior unchanged
+            s.next=now+std::chrono::milliseconds(750);
+            auto& m=Level().GameTaskManager();
+            auto book=read_book(m,m.GetGameTasks(),ru);
+            native::observe_journal(std::move(book));
+        }
     }
     auto book=native::journal();
-    shared_quest_panel::local().update(native::shared_campaign(),book,ru);
+    shared_quest_panel::local().update(shared,book,ru);
     static const JournalBook waiting{};
     journal_view_native::update(book?*book:waiting,ru);
 }

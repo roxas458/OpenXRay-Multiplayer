@@ -1,6 +1,7 @@
 #pragma once
 #include "campaign_capture.hpp"
 #include "visual_overlay_native.hpp"
+#include "corpse_capture_native.hpp"
 #include "oxrmp/npc_scene.hpp"
 #include "shared_quest_panel.hpp"
 #include "host_field.hpp"
@@ -36,6 +37,7 @@ struct State {
     std::size_t baseline_matches=0;
     bool marker_enabled=true,russian=false;
     campaign_view::AgentSlots agents;
+    corpse_pose::Settled corpse_settled;
     campaign_view::Labels sections,tasks;
     std::map<Occurrence,std::uint64_t> quest_ids;
     std::size_t xml_offset=0;
@@ -70,13 +72,17 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
     const u32 count=objects.o_count();
     s.local_scan_complete=false;
     const bool shared=native::shared_campaign();
-    if(count>8192){if(host&&shared){native::publish_agent_scan(false,{});if(native::capture_npc_models()){native::publish_npc_models({});native::publish_npc_camera(std::nullopt);}if(native::capture_npc_host())native::publish_npc_host(std::nullopt);if(native::capture_visual_overlay())native::publish_visual_overlay({});}return;}
+    if(count>8192){if(host&&shared){native::publish_agent_scan(false,{});if(native::capture_npc_models()){native::publish_npc_models({});native::publish_npc_camera(std::nullopt);}if(native::capture_npc_host())native::publish_npc_host(std::nullopt);if(native::capture_visual_overlay())native::publish_visual_overlay({});if(native::capture_corpse_scene())native::publish_corpse_scene({});}s.corpse_settled.clear();return;}
     bool complete=true;
     agent_roster::List roster;
     const bool render_scan=host&&shared&&native::capture_npc_models();
     std::map<std::uint64_t,std::uint64_t> models;
     const bool animation_scan=host&&shared&&native::capture_visual_overlay();
     std::vector<visual_overlay::Row> observed_actions;
+    const bool corpse_scan=host&&shared&&native::capture_corpse_scene();
+    corpse_pose::Rows observed_corpses;
+    if(!corpse_scan)s.corpse_settled.clear();
+
 
     if(render_scan){
         // This is a read-only view of the actual story actor camera, not an
@@ -129,7 +135,7 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
         if(s.agents.assign(local,a,submit)){
             submit(a);
             if(shared)roster.emplace_back(a.id,a.life);
-            if((render_scan||animation_scan)&&obj->Visual()){
+            if((render_scan||animation_scan||corpse_scan)&&obj->Visual()){
                 auto name=obj->cNameVisual();
                 if(name.c_str()){
                     const auto mesh=npc_scene::model(name.c_str());const auto id=model_id(mesh);
@@ -140,6 +146,8 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
                         if(const auto row=visual_overlay::observe(*obj,{a.id,id,0,0,a.position,a.yaw},a.life==AgentLife::alive))
                             observed_actions.push_back(*row);
                     }
+                    if(id&&corpse_scan&&a.life==AgentLife::dead&&observed_corpses.size()<corpse_pose::max_rows)
+                        if(auto row=corpse_pose::observe(*obj,a.id,id,a.position))observed_corpses.push_back(std::move(*row));
                 }
             }
         }else complete=false;
@@ -162,6 +170,10 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
         });
         if(observed_actions.size()>visual_overlay::max_rows)observed_actions.resize(visual_overlay::max_rows);
         native::publish_visual_overlay(std::move(observed_actions));
+    }
+    if(corpse_scan){
+        if(!complete){s.corpse_settled.clear();native::publish_corpse_scene({});}
+        else native::publish_corpse_scene(s.corpse_settled.observe(std::move(observed_corpses),Clock::now()));
     }
 
 }
