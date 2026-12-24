@@ -73,7 +73,9 @@ public:
         socket_=std::make_unique<Endpoint>();
         // The metadata selects which world to ask about. It does NOT prove membership,
         // authorize a level load, or provide an address/name for a stock console command.
-        return socket_->connect_dropin(port,candidate_->target,"127.0.0.1",true)?Result::connecting:Result::offline;
+        const auto* const flag=std::getenv("OXRMP_LOCAL_STATIC_MAP");
+        const bool scene=flag&&std::string_view(flag)=="1";
+        return socket_->connect_dropin(port,candidate_->target,"127.0.0.1",scene)?Result::connecting:Result::offline;
     }
     void stop(){verifying_.reset();entity_log_=false;socket_.reset();candidate_.reset();dir_.clear();job_=0;}
     bool poll(){

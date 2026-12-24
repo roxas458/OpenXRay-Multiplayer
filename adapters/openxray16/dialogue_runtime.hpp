@@ -2,6 +2,7 @@
 #include "dialogue_transport.hpp"
 #include "dialogue_hud.hpp"
 #include "dialogue_invite_window.hpp"
+#include "ground_loot_transport.hpp"
 #include "campaign_native.hpp"
 #include "UIGameSP.h"
 #include "HUDManager.h"
@@ -137,11 +138,17 @@ bool talk_shortcut(unsigned row) {
  return dialogue_hud::shortcut(o,row,visible,[](std::size_t which){native::talk_request(which);});
 }
 inline dialogue_invites::Window& pending_talk(){static dialogue_invites::Window window;return window;}
-inline void clear_dialogue(){pending_talk()={};talk_seen_stamp()={};talk_epoch()=0;dialogue_hud::clear();}
+inline std::uint32_t& talk_world(){static std::uint32_t value=0;return value;}
+inline void align_dialogue_hud(){
+ const auto current=native::shared_campaign()?native::ground_generation():0;
+ if(talk_world()!=current){talk_world()=current;dialogue_hud::discard_world();}
+}
+inline void clear_dialogue(){pending_talk()={};talk_seen_stamp()={};talk_epoch()=0;talk_world()=0;dialogue_hud::clear();}
 inline void update_dialogue(){
  if(!native::talk_enabled()){clear_dialogue();return;}
  if(talk_epoch()!=native::connection_epoch()){clear_dialogue();talk_epoch()=native::connection_epoch();}
  const bool blocked=campaign_actions_blocked();native::talk_barrier(blocked,campaign_loot_passive_seal());
+ align_dialogue_hud();
  auto o=blocked?DialogueOffer{}:native::talk_offer();if(native::is_host()&&o.npc&&(TalkClock::now()-talk_seen_stamp())>std::chrono::seconds(1)){
   native::talk_publish({});o={};
  }
@@ -177,7 +184,7 @@ inline void update_dialogue(){
   const auto status=c.change==TaskChange::accepted?journal_view::tr(ru,"Quest accepted",u8"Задание принято"):
      c.change==TaskChange::completed?journal_view::tr(ru,"Quest completed",u8"Задание выполнено"):
      journal_view::tr(ru,"Quest failed",u8"Задание провалено");
-  dialogue_hud::push(row.first+" | "+status+": "+c.title);
+  dialogue_hud::push(row.first+" | "+status+": "+c.title,true);
  }
  for(auto& text:native::talk_notices()){
   if(native::shared_campaign()&&dialogue_hud::russian()){

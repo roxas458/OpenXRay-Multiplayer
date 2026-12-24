@@ -36,6 +36,11 @@ bool send_bytes(ENetPeer* peer,const Bytes& b,unsigned channel=0) {
     if(enet_peer_send(peer,static_cast<enet_uint8>(channel),p)!=0) { enet_packet_destroy(p); return false; }
     return true;
 }
+void discard_dialogue_feed(std::vector<Message>& messages){
+    messages.erase(std::remove_if(messages.begin(),messages.end(),[](const Message& row){
+        return row.kind==Kind::dialogue_event||row.kind==Kind::dialogue_observation;
+    }),messages.end());
+}
 bool send(ENetPeer* peer,const Message& m) { return send_bytes(peer,encode(m),wire_channel(m.kind)); }
 bool legacy_header(const ENetPacket& p,Kind kind) {
     return p.dataLength>=4 && p.data[0]=='O' && p.data[1]=='X' && (p.data[2]>=11 && p.data[2]<wire_version) &&
@@ -604,7 +609,7 @@ void Endpoint::dialogue_barrier(bool blocked,bool passive_seal) {
     const bool reset_ground=blocked && !passive_seal;
     if(p_->ground_blocked!=reset_ground){
         p_->ground_blocked=reset_ground;
-        if(reset_ground){p_->invalidate_probe();p_->guest_permit.reset();for(auto& x:p_->members)p_->retire_input(x.first,x.second);}
+        if(reset_ground){discard_dialogue_feed(p_->local_feed);p_->invalidate_probe();p_->guest_permit.reset();for(auto& x:p_->members)p_->retire_input(x.first,x.second);}
         if(p_->server || reset_ground)p_->invalidate_journal();
         if(p_->server && p_->sent_ready){
             // Odd generations are open, even are sealed. Exhaustion stays sealed.
@@ -791,7 +796,7 @@ std::vector<Message> Endpoint::poll() {
                 if(m->kind==Kind::ground_gate){
                     if(p_->sent_ready && party_profile::is_campaign(p_->profile) && m->ground.level==p_->level()
                        && m->ground.generation>p_->ground_generation){
-                        p_->ground_clear();p_->ground_generation=m->ground.generation;p_->invalidate_journal();
+                        discard_dialogue_feed(out);p_->ground_clear();p_->ground_generation=m->ground.generation;p_->invalidate_journal();
                     }
                     continue;
                 }
@@ -816,7 +821,7 @@ std::vector<Message> Endpoint::poll() {
                     if(p_->sent_ready&&i!=p_->roster.end())i->second=m->identity;
                     continue;
                 }
-                if(m->kind==Kind::dialogue_observation&&!p_->receive_report(*m))continue;
+                if(m->kind==Kind::dialogue_observation&&((party_profile::is_campaign(p_->profile)&&!p_->ground_open())||!p_->receive_report(*m)))continue;
                 if(m->kind==Kind::dialogue_offer) {
                     if(!p_->sent_ready || m->offer.level!=p_->level() || m->offer.generation<=p_->offer.generation)continue;
                     p_->offer=m->offer;
@@ -830,7 +835,7 @@ std::vector<Message> Endpoint::poll() {
                 } else if(m->kind==Kind::dialogue_event) {
                     auto& ev=m->event;
                     if(!p_->sent_ready || ev.choice.level!=p_->level() ||
-                       (ev.card.change!=TaskChange::none && !party_profile::is_campaign(p_->profile)))continue;
+                       (party_profile::is_campaign(p_->profile)?!p_->ground_open():ev.card.change!=TaskChange::none))continue;
                     auto last=p_->last_event.find(ev.speaker);
                     if(last==p_->last_event.end() && p_->last_event.size()>=8)continue;
                     if(last!=p_->last_event.end() && ev.choice.sequence<=last->second)continue;

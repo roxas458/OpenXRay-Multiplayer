@@ -50,11 +50,17 @@ inline SnapshotSlot<Snapshot>& display(){static SnapshotSlot<Snapshot> s;return 
 inline dialogue_input::Frame input_frame(){return {Device.dwFrame,Device.dwWidth,Device.dwHeight,now()};}
 using PaintedMenu=dialogue_input::Painted<Snapshot,dialogue_pages::Page>;
 inline PaintedMenu& painted(){static PaintedMenu m;return m;}
-inline void push(std::string utf8){auto& s=state();s.notices.add(utf8,now());s.dirty=true;}
+inline void push(std::string utf8,bool world=false){auto& s=state();s.notices.add(utf8,now(),world);s.dirty=true;}
 inline void say(dialogue_feed::Line row){auto& s=state();s.speech.add(std::move(row),now());s.dirty=true;}
 inline bool pending(){return !state().notices.items().empty()||!state().speech.rows().empty();}
 inline void clear(){
  state()=Writer{};display().store({});painted().clear();
+}
+// A recovered world cannot display completion notices from the discarded future.
+// Keep general notices such as recovery instructions and errors.
+inline void discard_world(){
+ auto& s=state();s.notices.discard_world();s.speech={};s.page={};s.dirty=true;s.generation=0;s.guest=false;
+ display().store({});painted().clear();
 }
 inline void update(const DialogueOffer& offer,bool guest){
  auto& s=state();auto count=s.notices.items().size()+s.speech.rows().size();s.notices.expire(now());s.speech.expire(now());

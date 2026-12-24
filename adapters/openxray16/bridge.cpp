@@ -42,6 +42,7 @@ dialogue_invites::GuestWait guest_wait;
 std::deque<std::string> dialogue_rows;
 std::vector<dialogue_feed::Line> spoken;
 std::vector<std::pair<std::string,TaskCard>> task_cards;
+std::uint32_t dialogue_world=0;
 void spoken_line(std::uint64_t speaker,const std::string& npc,const std::string& phrase,bool local){
     if(spoken.size()>=8)spoken.erase(spoken.begin());
     spoken.push_back(dialogue_feed::make(peer_name(speaker),npc.empty()?"NPC":npc,phrase,local));
@@ -62,6 +63,12 @@ party_profile::World active_world{};
 Profile profile{Game::custom,"","",wire_version};
 std::uint32_t sequence=0, action_sequence=0, interaction_sequence=0;
 std::uint64_t epoch=0;
+void align_dialogue_world() noexcept {
+    const auto world=endpoint&&party_profile::is_campaign(profile)?endpoint->ground_generation():0;
+    if(world==dialogue_world)return;
+    dialogue_world=world;spoken.clear();task_cards.clear();
+}
+
 bool host_probe=false;
 struct PendingProbe {Profile target;party_profile::Guid campaign;bootstrap::BaselineId base;};
 std::optional<PendingProbe> pending_probe;
@@ -99,7 +106,7 @@ void clear_connection() noexcept {
     reserve::local_store().disconnect();
     handoff_reset();
     sync_inbox.clear();
-    talk_requested.reset();talk_invited.reset();guest_wait={};dialogue_rows.clear();spoken.clear();task_cards.clear();talk_sequence=0;
+    talk_requested.reset();talk_invited.reset();guest_wait={};dialogue_rows.clear();spoken.clear();task_cards.clear();dialogue_world=0;talk_sequence=0;
     if(endpoint) ++epoch;
     native_registry=NativeItemRegistry{}; ownership_candidates.clear();
     endpoint.reset(); replicas.clear(); sequence=0; action_sequence=0; interaction_sequence=0; pending.clear(); motion_initialized=false; previous_motion=Motion::idle; last={}; last_send={}; last_log={}; last_report={}; last_blocked={}; rx_poses=0; accepted_poses=0;
@@ -214,6 +221,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             clear_connection(); retry.reject(); menu_session::current_link=menu_session::Link::rejected; return;
         }
         if(!endpoint->active()) { log("OXRMP: session closed"); retry_later(log,now); return; }
+        align_dialogue_world();
         for(const auto& m:messages) {
             if(!hosting && m.kind==Kind::dialogue_offer && m.offer.npc)
                 guest_wait.offered(m.offer.level,m.offer.npc);

@@ -100,6 +100,9 @@ int main(){
  TEST(valid_utf8(label(std::string(3200,'z').c_str(),false,96)));TEST(label(nullptr,true,96).empty());
  TEST(!valid_utf8("\xc0\xbf"));TEST(!valid_utf8("\xe0\x80\xaf"));TEST(!valid_utf8("\xed\xa0\x80"));TEST(!valid_utf8("\xf4\x90\x80\x80"));
  TEST(for_font("\xf0\x9f\x8e\xae",true,false)=="?");TEST(for_font("\xf0\x9f\x8e\xae",false,false)=="?");
+ // Recovery drops only old world-specific notices, not recovery instructions.
+ { Notices n;n.add("Quest completed",1,true);n.add("Recovery slot",2);n.add("Quest accepted",3,true);
+   n.discard_world();TEST(n.items().size()==1&&n.items().front().text=="Recovery slot"); }
  Notices model;model.add("P1",0);model.add("P2",1);model.add("P3",2);model.add("P4",3);
  TEST(model.items().size()==3&&model.items().front().text=="P2"&&model.items().back().text=="P4");
  TEST(Notices::alpha(model.items().front(),1000)==255);

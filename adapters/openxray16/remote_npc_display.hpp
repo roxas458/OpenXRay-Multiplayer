@@ -26,7 +26,8 @@ public:
     void clear(){files_.clear();built_=false;}
     std::string get(std::uint64_t id){
         if(!built_){
-            built_=true;if(!FS.path_exist("$game_meshes$")||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return {};
+            if(!FS.path_exist("$game_meshes$")||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return {};
+            built_=true;
             // File names come from this already-mounted map's local VFS, not the network.
             for(const char* root:{"actors\\","monsters\\"}){
                 auto* files=FS.file_list_open("$game_meshes$",root,FS_ListFiles);if(!files)continue;
@@ -99,7 +100,8 @@ public:
     void update(const Endpoint& peer,const bootstrap::Offer& verified){
         // Called by the map stage only after loading trusted collision + graphics.
         // Do not run even in ordinary SP (including legacy guest) or network MP.
-        if(!g_pGameLevel||!g_pGamePersistent||!GEnv.Render||GEnv.isDedicatedServer||Level().Server||Level().bReady||
+        if(!g_pGameLevel||!g_pGamePersistent||!GEnv.Render||GEnv.isDedicatedServer||FS.m_Flags.test(CLocatorAPI::flNeedRescan)||
+           !FS.path_exist("$game_meshes$")||Level().Server||Level().bReady||
            g_actor||Level().CurrentControlEntity()||Level().CurrentEntity()||(g_ai_space&&g_ai_space->get_alife())){clear();return;}
         const auto live=peer.dropin_link_lifetime();const auto rows=peer.npc_scene_view(verified);
         if(!live.alive()||!rows){clear();return;}

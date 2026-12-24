@@ -27,14 +27,39 @@ int main(){
     JournalBook past,future;JournalRow row{{7,100,0},0,QuestPhase::completed,true,"Guide","Found"};
     future.rows={row};CHECK(native::observe_journal(future));
     CHECK(wait([&]{return peer.campaign_quest_baseline(profile,1)!=nullptr;}));
+    // A native quest notification may already be queued while a stock load starts
+    // synchronously, before the next owner-thread bridge tick drains it.
+    AgentState npc;npc.id=71;npc.level=native::campaign_level();npc.section=section_id("guide");npc.story=7;npc.health=1000;npc.name="Guide";
+    CHECK(native::observe_agent(npc));
+    const auto notify=[&]{
+        if(!native::talk_publish({0,npc.level,npc.id,44,{{55,"Found him"}},"Guide"}))return false;
+        const auto offer=native::talk_offer();
+        native::talk_announce({0,offer.generation,offer.level,offer.npc,offer.dialogue,55},"Found him","Guide",7,{TaskChange::completed,"Guide"});
+        return true;
+    };
+    CHECK(notify());tick();
+    native::talk_barrier(true,true); // passive checkpoint preserves the still-valid world UI
+    CHECK(native::talk_task_cards().size()==1&&native::talk_spoken().size()==1);
+    native::talk_barrier(false);
+    CHECK(notify());tick(); // bridge-buffered, not drawn
+    CHECK(notify()); // endpoint-buffered, not even pulled into bridge
+    native::talk_local("Recovery prompt");
     native::ordinary_load_begin();
     CHECK(!native::journal()&&!native::ground_generation());
+    CHECK(native::talk_task_cards().empty()); // future quest-completed HUD gone on rollback
+    CHECK(native::talk_spoken().empty());
+    auto notices=native::talk_notices();CHECK(notices.size()==1&&notices.front()=="Recovery prompt");
+    tick();CHECK(native::talk_task_cards().empty()&&native::talk_spoken().empty());
     native::ordinary_load_begin();native::talk_barrier(false); // duplicate storage hook/normal frame must not reopen
     native::ordinary_load_actor(true); // old actor available, stock load not completed yet
     CHECK(!native::ground_generation()&&!native::observe_journal(future));
     // Stock loading holds the host thread; the pre-I/O gate already left its socket.
     const auto sealed=std::chrono::steady_clock::now()+std::chrono::seconds(2);
-    while(peer.journal()&&std::chrono::steady_clock::now()<sealed){peer.poll();std::this_thread::sleep_for(std::chrono::milliseconds(2));}
+    while(peer.journal()&&std::chrono::steady_clock::now()<sealed){
+        const auto batch=peer.poll();
+        if(!peer.ground_generation())for(const auto& msg:batch)CHECK(msg.kind!=Kind::dialogue_event);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
     CHECK(!peer.journal());
     native::ordinary_load_verified();native::ordinary_load_actor(false);native::talk_barrier(false);
     CHECK(!native::ground_generation());

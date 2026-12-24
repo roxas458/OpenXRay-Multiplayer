@@ -4,6 +4,7 @@ void talk_barrier(bool blocked,bool passive_seal){
  if(!shared_campaign())return;
  if(ordinary_host_pending()){blocked=true;passive_seal=false;}
  endpoint->dialogue_barrier(blocked,passive_seal);
+ align_dialogue_world();
  if(blocked){talk_requested.reset();talk_invited.reset();guest_wait={};}
 }
 bool talk_enabled() noexcept {return session_ready()&&profile.game==Game::call_of_pripyat;}

@@ -93,7 +93,7 @@ inline std::string for_font(std::string_view utf8,bool multi,bool russian){
   if(multi)append(o,cp<=0xffff?cp:'?',768);else o.push_back(legacy(cp,russian));}
  return o;
 }
-struct Notice {std::string text;std::uint64_t time=0;};
+struct Notice {std::string text;std::uint64_t time=0;bool world=false;};
 class Notices {
  std::deque<Notice> queue_;
 public:
@@ -104,7 +104,8 @@ public:
   return age<=life-fade?255:std::max(1u,static_cast<unsigned>(255*(life-age)/fade));
  }
  void expire(std::uint64_t now){while(!queue_.empty()&&!alpha(queue_.front(),now))queue_.pop_front();}
- void add(std::string_view text,std::uint64_t now){expire(now);auto safe=wire(text);if(safe.empty())return;if(queue_.size()==3)queue_.pop_front();queue_.push_back({std::move(safe),now});}
+ void add(std::string_view text,std::uint64_t now,bool world=false){expire(now);auto safe=wire(text);if(safe.empty())return;if(queue_.size()==3)queue_.pop_front();queue_.push_back({std::move(safe),now,world});}
+ void discard_world(){queue_.erase(std::remove_if(queue_.begin(),queue_.end(),[](const Notice& n){return n.world;}),queue_.end());}
  const std::deque<Notice>& items()const{return queue_;}
  void clear(){queue_.clear();}
 };
