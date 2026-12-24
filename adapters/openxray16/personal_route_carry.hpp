@@ -9,9 +9,9 @@
 #include <thread>
 
 namespace oxrmp::personal_route_carry {
-// Portable owner-thread contract, not a network route or live travel provider.
-// A real caller must provide actual native route/scene/writer witnesses at the
-// exact stock hooks. The current stock travel writer does not yet expose these.
+// Portable owner-thread contract, not a network route or admission provider.
+// The explicit private-observer integration must supply actual native
+// route/scene/writer witnesses from the stock hooks. No Ready bypass.
 using Key=personal::CheckpointKey;
 using Capture=personal_checkpoint_native::Capture;
 using Member=personal::CheckpointMember;

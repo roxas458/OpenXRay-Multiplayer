@@ -113,3 +113,18 @@ if(OXRMP_TESTS AND Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_prepared_guest_hud_overlay.py"
       --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16" --mode pinned)
 endif()
+
+if(OXRMP_TESTS)
+  add_executable(oxrmp_prepared_guest_world_order tests/prepared_guest_world_order.cpp)
+  target_include_directories(oxrmp_prepared_guest_world_order PRIVATE adapters/openxray16)
+  add_test(NAME prepared_guest_world_order COMMAND oxrmp_prepared_guest_world_order)
+endif()
+if(OXRMP_PREPARED_GUEST_WORLD AND OXRMP_PREPARED_GUEST_PHYSICS AND TARGET xrGame AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND BUILD_SHARED_LIBS)
+  add_executable(oxrmp_native_prepared_guest_world EXCLUDE_FROM_ALL tests/native_prepared_guest_world.cpp)
+  target_include_directories(oxrmp_native_prepared_guest_world PRIVATE adapters/openxray16
+    "$<TARGET_PROPERTY:xrGame,INCLUDE_DIRECTORIES>" "${XRAY_SOURCE_DIR}/Externals")
+  target_compile_definitions(oxrmp_native_prepared_guest_world PRIVATE XRGAME_EXPORTS DECLARE_SPECIALIZATION PURE_DYNAMIC_CAST OXRMP_PREPARED_GUEST_WORLD=1)
+  target_link_libraries(oxrmp_native_prepared_guest_world PRIVATE xrGame oxrmp_core "$<TARGET_PROPERTY:xrGame,LINK_LIBRARIES>")
+  add_custom_target(oxrmp_check_prepared_guest_world COMMAND $<TARGET_FILE:oxrmp_native_prepared_guest_world>
+    DEPENDS oxrmp_native_prepared_guest_world VERBATIM)
+endif()

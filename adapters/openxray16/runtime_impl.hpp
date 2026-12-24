@@ -98,14 +98,15 @@ bool journal_open(){return journal_view_native::visible();}
 bool journal_hold(int key){const auto& h=journal_runtime::state().swallowed;return journal_open()||(key>=0&&std::size_t(key)<h.size()&&h[key]);}
 bool journal_release(int key){auto& h=journal_runtime::state().swallowed;if(key<0||std::size_t(key)>=h.size()||!h[key])return false;h[key]=false;return true;}
 void journal_blur(){journal_runtime::state().swallowed.fill(false);}
-void shutdown() noexcept {
+void route_level_birth(const void* scene) noexcept{private_route_native::scene_birth(scene);}
+void shutdown(const void* scene,bool retiring) noexcept {
     native_guest_host_runtime::close();
     pending_inventory::native_shutdown();
     stock_quest::owner_frame=false;
     origin::invalidate();
     if(local_bound) diagnostic("OXRMP: level runtime shutdown");
     clear_components();
-    checkpoints::disconnected();
+    checkpoints::disconnected(scene?scene:(g_pGameLevel?static_cast<const void*>(&Level()):nullptr),retiring);
     native::stop();
     if(background_override) {
         psDeviceFlags.set(rsAlwaysActive,false);

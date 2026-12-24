@@ -1,5 +1,6 @@
 #include "oxrmp/checkpoint_state.hpp"
 #include <optional>
+#include <array>
 #include <string>
 #include <iostream>
 using namespace oxrmp;
@@ -7,7 +8,7 @@ namespace oxrmp::checkpoints {
 using Clock=std::chrono::steady_clock;
 namespace GameGraph { using _GRAPH_ID=std::uint16_t; }
 using u32=std::uint32_t;
-struct Fvector {};
+struct Fvector {float x{},y{},z{};};
 /*NATIVE_DEFS*/
 State s;
 // Diagnostic witness is independently tested on exact writer packets. This
@@ -36,6 +37,15 @@ namespace native {
 }
 namespace menu_session {bool wanted=true;bool wants_campaign(){return wanted;}}
 namespace party_rollback {bool safe=true;bool blocks_travel(){return false;}bool begin_travel(){return safe;}}
+namespace pending_inventory {bool route_on=false;bool route_enabled(){return route_on;}}
+namespace private_route_native {
+    enum class Preparation{unused,captured,blocked};
+    Preparation disposition=Preparation::unused;unsigned prepares=0,cancels=0,departures=0;bool last_success=false;
+    Preparation prepare(const std::string&,std::uint32_t,std::uint32_t,const std::array<float,3>&,const std::array<float,3>&,
+                        std::uint64_t,std::uint64_t,std::uint32_t){++prepares;return disposition;}
+    void cancel_before_writer(){++cancels;}
+    void departed(bool ok){++departures;last_success=ok;}
+}
 template<class T>const char* tr(const char* en,const T*){return en;}
 void notice(const std::string&){}
 void cancel(const char*){throw "unexpected host-party cancel";}
@@ -71,7 +81,18 @@ int main(){
     // but no later route can reuse this transaction or the save destination.
     CHECK(native::frozen&&s.unaccompanied&&gate_exit(valid)&&!travel_slot()&&!confirmed_route(valid));
     release_fence();CHECK(!native::frozen);
-    CHECK(!confirmed_route(valid));
+    CHECK(!confirmed_route(valid)&&private_route_native::prepares==0); // default observer/off untouched
+    pending_inventory::route_on=true;private_route_native::disposition=private_route_native::Preparation::blocked;
+    CHECK(gate_exit(valid)&&!native::frozen&&!travel_slot()&&private_route_native::prepares==1);
+    private_route_native::disposition=private_route_native::Preparation::captured;
+    native::can_freeze=false;CHECK(gate_exit(valid)&&!native::frozen&&!s.private_carry);native::can_freeze=true;
+    native::peers={2};auto tries=private_route_native::prepares;CHECK(gate_exit(valid)&&private_route_native::prepares==tries);native::peers.clear();
+    CHECK(!gate_exit(valid)&&native::frozen&&s.private_carry);
+    CHECK(begin_native_route(valid));travel_outcome(false);
+    CHECK(!native::frozen&&!s.private_carry&&private_route_native::departures==1&&!private_route_native::last_success);
+    CHECK(!gate_exit(valid)&&s.private_carry&&begin_native_route(valid));travel_outcome(true);
+    CHECK(private_route_native::departures==2&&private_route_native::last_success&&!s.private_carry);
+    release_fence();pending_inventory::route_on=false;
     sequence=UINT32_MAX;CHECK(gate_exit(valid)&&!native::frozen&&!travel_slot());
     // Ordinary Solo and Free Play retain stock unvalidated host-alone route behavior.
     native::shared=false;menu_session::wanted=false;

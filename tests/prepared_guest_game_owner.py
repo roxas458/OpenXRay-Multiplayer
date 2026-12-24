@@ -8,6 +8,8 @@ root=Path(__file__).resolve().parents[1]
 owner=(root/"adapters/openxray16/prepared_guest_game_owner.inc").read_text()
 fixture=r'''
 #include "prepared_guest_game_binding.hpp"
+#include "prepared_guest_world_order.hpp"
+#define OXRMP_PREPARED_GUEST_WORLD 1
 #include <chrono>
 #include <iostream>
 #include <memory>
@@ -18,9 +20,10 @@ namespace ga=guest_actor::binding;
 namespace ng=native_guest_actor;
 using Clock=std::chrono::steady_clock;
 #define CHECK(x) do{if(!(x))throw std::runtime_error(std::string("Game owner line ")+std::to_string(__LINE__)+": " #x);}while(false)
-bool game_mode=true,physics_mode=false;
+bool game_mode=true,physics_mode=false,world_mode=false;
 bool native_game_requested(){return game_mode;}
 bool native_physics_requested(){return physics_mode;}
+bool native_world_requested(){return world_mode;}
 void Msg(const char*){}
 struct CLevel{};
 const party_profile::World world{{11,12},{15,16}};
@@ -57,6 +60,7 @@ struct Prepared{
     bool matches(const Seed& s)const{return owner.mark().alive()&&seed==s;}
     std::optional<lifetime::Mark> witness(const Seed& s)const{return matches(s)?std::optional<lifetime::Mark>(owner.mark()):std::nullopt;}
     void invalidate(){if(owner.mark().alive())++retire;owner.retire();}
+    void clear()noexcept{invalidate();}
 };
 }
 namespace oxrmp::guest_actor {
@@ -66,6 +70,19 @@ struct Prepared{
     bool matches(const lifetime::Mark& mark){return owner.mark().same(mark);}
     bool prepare_physics(const guest_game::Prepared& g,const guest_game::Seed& s){if(prepared||!g.matches(s)||s.clock.paused)return false;game=*g.witness(s);prepared=true;++prepares;return true;}
     bool physics_prepared()const{return prepared&&game.alive();}
+    void clear()noexcept{owner.retire();prepared=false;}
+};
+}
+namespace oxrmp::guest_world {
+struct Lease {
+    lifetime::Mark actor,game;
+    bool active=false;
+    static inline int opens{},closes{};
+    static inline bool allow=true;
+    Lease(CLevel&,const ga::Scope&,const lifetime::Mark& a,const lifetime::Mark& g):actor(a),game(g){}
+    bool open(){++opens;return allow&&(active=true);}
+    bool current(){return active&&actor.alive()&&game.alive();}
+    bool close()noexcept{++closes;const bool ok=active&&!actor.alive()&&!game.alive();active=false;return ok;}
 };
 }
 '''+owner+r'''
@@ -117,7 +134,24 @@ int main()try{
         CHECK(!g.frame(level,p,scope(p),actor,now)&&A::prepares==2&&!actor.physics_prepared()&&G::destroy==3);
         actor.owner.retire();g.clear();CHECK(G::destroy==4);
     }
-    std::cout<<"actual Viewer Game owner exact capture, recheck, pause/withdraw, no duplicate resource allocation (fixture spies)\n";
+    world_mode=true;
+    using W=guest_world::Lease;
+    {
+        auto p=create();A actor;PreparedGameBinding g;p.link->available=true;
+        CHECK(!g.frame(level,p,scope(p),actor,now)&&W::opens==1&&W::closes==1&&!actor.witness()&&!actor.physics_prepared());
+        g.clear();
+    }
+    {
+        auto p=create();A actor;PreparedGameBinding g;p.link->available=true;p.link->withdraw_after=3;
+        CHECK(!g.frame(level,p,scope(p),actor,now)&&W::opens==2&&W::closes==2&&!actor.witness()&&!actor.physics_prepared());
+        g.clear();
+    }
+    {
+        auto p=create();A actor;PreparedGameBinding g;p.link->available=true;W::allow=false;
+        CHECK(!g.frame(level,p,scope(p),actor,now)&&W::opens==3&&W::closes==2&&!actor.physics_prepared());
+        W::allow=true;actor.clear();g.clear();
+    }
+    std::cout<<"actual Viewer Game owner exact capture, recheck, pause/withdraw, one-shot world proof and no duplicate resource allocation (fixture spies)\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
 '''

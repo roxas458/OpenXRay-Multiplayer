@@ -27,5 +27,12 @@ inline bool native_physics_requested()noexcept{
     return false;
 #endif
 }
+inline bool native_world_requested()noexcept{
+#if defined(OXRMP_PREPARED_GUEST_WORLD)
+    return native_physics_requested()&&option("OXRMP_LOCAL_PREPARED_WORLD");
+#else
+    return false;
+#endif
+}
 inline bool spectator_requested()noexcept{return control_requested()||option("OXRMP_LOCAL_SPECTATOR");}
 }

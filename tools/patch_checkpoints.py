@@ -128,11 +128,11 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     if (coop_slot) oxrmp::checkpoints::begin_arrival_witness(autoave_name);
     const bool coop_saved=coop_slot ? oxrmp_checkpoint(autoave_name,false) : true;
     // Still holding the actual story CSE at the temporary destination before
-    // its original source fields are restored. Observation cannot authorize or
-    // change the stock travel result until an exact private route provider exists.
-    if (coop_slot) oxrmp::checkpoints::finish_arrival_witness(coop_saved);
+    // its original source fields are restored. Only an explicitly frozen
+    // private group can veto this otherwise verified stock route.
+    const bool private_arrival_ok=!coop_slot || oxrmp::checkpoints::finish_arrival_witness(coop_saved);
     if (!coop_slot) save(autoave_name);''')
-    change(u,'    return (true);\n}\n\n#include "xrEngine/IGame_Persistent.h"','''    if (!coop_saved)
+    change(u,'    return (true);\n}\n\n#include "xrEngine/IGame_Persistent.h"','''    if (!coop_saved || !private_arrival_ok)
     {
         *m_server_command_line=old_options;
         m_changing_level=false;

@@ -16,5 +16,5 @@ void travel_outcome(bool);
 bool hold_reconnect();
 bool take_reconnect();
 void update();
-void disconnected();
+void disconnected(const void* scene,bool retiring);
 }

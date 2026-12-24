@@ -1,10 +1,14 @@
 // Native Viewer owner helper. Included only with the explicit full-engine
-// Game role; it never attaches stock Game/HUD or creates a physics world.
+// Game role; never attaches stock Game/HUD or activates an ODE body.
+// An additional matched world fixture may prove one quiescent native solver.
 class PreparedGameBinding final {
     using Scope=guest_actor::binding::Scope;
     using View=native_guest_actor::GameView;
     struct Receipt {Scope actor;View game;};
     const bool physics_=native_physics_requested();
+#if defined(OXRMP_PREPARED_GUEST_WORLD)
+    const bool world_=native_world_requested();
+#endif
     guest_game::binding::Fence fence_;
     std::unique_ptr<guest_game::Prepared> resource_;
     Clock::time_point wait_{};
@@ -26,6 +30,9 @@ public:
     bool frame(CLevel& level,Pending& p,const Scope& current,guest_actor::Prepared& actor,Clock::time_point now){
         try{
             if(!native_game_requested()||physics_!=native_physics_requested()||fence_.retired()||!level_matches(level,p))return reject();
+#if defined(OXRMP_PREPARED_GUEST_WORLD)
+            if(world_!=native_world_requested())return reject();
+#endif
             const auto birth=actor.witness();if(!birth)return reject();
             if(wait_==Clock::time_point{})wait_=now+std::chrono::seconds(5);
             if(!p.link->request_native_game(current.control_grant)){
@@ -56,6 +63,22 @@ public:
                     if(!again||!actor.physics_prepared()||!actor.matches(*birth)||!level_matches(level,p)||!p.world.current(again->actor.world,&level)||
                        !fence_.refresh(again->actor,again->game,*birth,*game_birth))return reject();
                     last_sequence_=again->game.sequence;
+#if defined(OXRMP_PREPARED_GUEST_WORLD)
+                    if(world_){
+                        // Actual exact local CFORM/material and owner proof,
+                        // one synchronous solver check. No world stays active
+                        // across a frame and no CActor body is ever created.
+                        guest_world::Lease lease(level,again->actor,*birth,*game_birth);
+                        const bool complete=guest_world::prove(lease,actor,*resource_,[&]{
+                            const auto latest=receipt(level,p,current);
+                            return native_world_requested()&&latest&&p.world.current(latest->actor.world,&level)&&
+                                birth->alive()&&game_birth->alive()&&fence_.refresh(latest->actor,latest->game,*birth,*game_birth);
+                        });
+                        Msg(complete?"OXRMP: exact loaded map native quiescent solver proof complete, actor/Game resources retired before world, no player":
+                            "OXRMP: quiescent native solver proof refused or changed, no player");
+                        return reject(); // close this explicit one-shot test to title
+                    }
+#endif
                 }
                 Msg("OXRMP: exact OV2 sampled native Game context prepared, no stock Game install or player");
             }else{

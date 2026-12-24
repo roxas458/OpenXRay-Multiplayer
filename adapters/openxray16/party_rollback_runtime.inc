@@ -2,6 +2,7 @@
 #include "party_rollback_hooks.hpp"
 #include "personal_checkpoint_native.hpp"
 #include "pending_inventory_hooks.hpp"
+#include "private_route_hooks.hpp"
 #include "dropin_authority_transport.hpp"
 #include "registry_origin_hooks.hpp"
 #include "ordinary_load.hpp"
@@ -261,6 +262,7 @@ void host_save_started() noexcept {
     }
 }
 void local_lineage_new_game() noexcept {
+    private_route_native::invalidate();
     pending_inventory::native_shutdown();
     if(impl::observer_recovery.requires_pinned())impl::observer_recovery.invalidate();
     else{impl::observer_recovery.clear();impl::observer_actor_until=0;}
@@ -480,6 +482,10 @@ bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged
     // through native load. All other actual native loads discard its offer.
     if(observer_recovery.requires_pinned())observer_recovery.input(slot,bytes,n,tagged);
     else{observer_recovery.clear();observer_actor_until=0;}
+    // Expected live arrival must consume the exact sealed exclusive bytes
+    // before native unload. An unrelated ordinary/rollback load drops the
+    // route token but may establish its own exact stock loaded group.
+    const bool private_input=private_route_native::load_input(slot,bytes,n,tagged);
     // This callback runs before unloading ALife even for ordinary same-map QuickLoad.
     personal_checkpoint_native::finish(false);
     pending_inventory::native_shutdown(); // a real native load replaces uncommitted custody, even on the same level
@@ -487,7 +493,7 @@ bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged
     private_loaded.clear();
     const auto* role=std::getenv("OXRMP_MODE");
     // Stock loading may occur before the shared host endpoint is ready.
-    if(dropin_local::opt_in()&&role&&!std::strcmp(role,"host"))private_loaded.begin(slot,bytes,n);
+    if(private_input&&dropin_local::opt_in()&&role&&!std::strcmp(role,"host"))private_loaded.begin(slot,bytes,n);
     if(!tagged)native::ordinary_load_begin(); // also covers direct native loads not using QuickLoad
     return slot&&bytes&&manual.held&&manual.slot==slot&&manual.held->bytes.size()==n&&
         std::memcmp(bytes,manual.held->bytes.data(),n)==0;
@@ -498,6 +504,7 @@ void loaded(const char* slot,const party_disk::Pinned& bytes,bool matched) noexc
     // groups().on_after_game_load and VERIFY(graph().actor()). Bind receipt
     // to the actual loaded graph actor and level; never a requested map.
     std::optional<pending_inventory::LoadedCheckpoint> actual;
+    std::string destination;std::uint32_t loaded_graph=UINT32_MAX,loaded_node=UINT32_MAX;
     try{
         const auto* sim=ai().get_alife();const auto* graph=ai().get_game_graph();
         const auto* actor=sim?sim->graph().actor():nullptr;
@@ -509,11 +516,14 @@ void loaded(const char* slot,const party_disk::Pinned& bytes,bool matched) noexc
             else{
                 const auto world=campaign_world::capture();const auto level=campaign_level_id(std::string("openxray16:")+name);
                 private_loaded.finish(slot,loaded_lineage,world,level,actor->ID);
-                if(actor->m_bALifeControl&&sim->objects().object(actor->ID,true)==actor)
+                if(actor->m_bALifeControl&&sim->objects().object(actor->ID,true)==actor){
                     actual=private_loaded.current(loaded_lineage,world,level,actor->ID);
+                    if(actual){destination=name;loaded_graph=actor->m_tGraphID;loaded_node=actor->m_tNodeID;}
+                }
             }
         }
-    }catch(...){private_loaded.clear();}
+    }catch(...){actual.reset();private_loaded.clear();}
+    if(!private_route_native::loaded_checkpoint(actual,destination.c_str(),loaded_graph,loaded_node)){actual.reset();private_loaded.clear();}
     if(observer_recovery.requires_pinned()){
         if(actual&&observer_recovery.stock_loaded(slot,bytes,{actual->world,actual->campaign,actual->key,actual->actor}))
             native::ordinary_load_verified(); // do not reopen until fresh, matching stock CActor returns

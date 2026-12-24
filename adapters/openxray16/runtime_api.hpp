@@ -32,5 +32,6 @@ bool open_party_task_list();
 bool guest_invite_talk(CActor*);
 bool host_accept_talk();
 bool host_recovery_key() noexcept;
-void shutdown() noexcept;
+void route_level_birth(const void* scene) noexcept;
+void shutdown(const void* scene=nullptr,bool retiring=false) noexcept;
 }

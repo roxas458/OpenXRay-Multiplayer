@@ -77,6 +77,11 @@ Game/PDA/UI/scheduler вызова. Любой старый `pUIGame` или onl
   guard до всех stock lifecycle/draw paths и сохранение стандартной ветки.
   Проверка действительного default patched source в `--mode default` и
   композиции поверх него выполняется без изменений исходного engine checkout.
-- Нативные HUD/Level TU и живой рендер в этой задаче не компилировались/не
-  запускались. Не является подтверждением полноценного HUD или игрового
-  допуска на Windows.
+- На pinned OpenXRay с composed optional task/HUD role поверх штатного
+  overlay нативные `HUDManager.cpp` и `Level.cpp` с matched optional
+  Actor/Game headers (C++20, Linux, `-g0`, последовательная компиляция)
+  скомпилированы в отдельные объектные файлы. `nm -C` подтвердил
+  `CLevel::OXRMP_PreparedGuestFrontend()` и ссылки из Level на оба
+  конструктора HUD; в HUD определены tag-конструктор и offline guard.
+  Это проверки source/signatures, без линковки полного matched full-kit,
+  без живого рендера, допуска гостя или Windows/retail playtest.

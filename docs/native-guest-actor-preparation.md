@@ -300,7 +300,8 @@ Release/UBSan seed tests also passed. This validates the edited native
 construction/destruction under Debug; it is not a complete optional-engine
 kit build, a native Release execution of the non-DEBUG scheduler path, a
 real host clock receipt, or retail guest admission. The revised shared OV2
-relative-phase construction requires a separate current native recheck.
+relative-phase construction also passed a current three-run native Debug
+fixture recheck and optional Level_start TU compile, as noted below.
 
 The audited next admission barriers remain concrete:
 
@@ -405,3 +406,78 @@ explicit Game opt-in and a portable host with no native CSE or OV2 source)
 rejects subscription/observations both before and after pairing and after
 member replacement. These tests are not a live retail map or proof of native
 Game admission.
+
+## Exact one-shot quiescent stock solver proof on the local loaded map
+
+The next explicit source-matched fixture option is `--prepared-guest-world`;
+it requires all three prepared Actor/Game/Physics options and a matching full
+engine/renderer rebuild. There is a separate internal local mode
+`OXRMP_LOCAL_PREPARED_WORLD=1` on top of the explicit local Game+Physics
+preparation flags. No release launcher sets it. It is not a continuous
+spectator/playing mode: after the exact local static map, host OV1/OV2 owner
+and both actual native resource witnesses, it performs the one synchronous
+world proof and closes to the title. It denies a paused host clock or
+changed difficulty and never introduces a world before these prerequisites.
+
+The `xrPhysics` role initializes the actual stock `CPHWorld` core, including
+its stock collision mesh/ray/contact resources and configured solver
+parameters, under an exact process-local serial and owner thread. The active
+world singleton is real, not a stub or a substituted Game. The prepared
+role does **not** register itself in Device's frame sequence. Stock
+step/freeze/object/update/commander and contact callback entry points reject
+the prepared role, and ordinary world destruction cannot steal this owner.
+The known character-body constructor rejects the role before creating its
+ODE geometry or registering anything. No stock Game, HUD, actor, task,
+connection or simulation callback is activated.
+
+Before the real native allocation, the engine verifies an actual nonempty
+synchronized CDB model, coherent finite local bounds/vertices/triangle
+indices, valid remapped material indices in the actual loaded CoP GMLib
+material table and CRC, sane local solver/configuration values, an empty
+CObjectList including its native ID map and active/sleeping/deferred/crow
+state, and no existing world/custom ODE class or contact allocation owner.
+The constructor is the same stock core; there is no replacement collision
+mesh or invented material in the production native path. The exact
+world witness keeps native pointers, material table identity, CRC and bounds;
+its real stock body/update/frozen/recent/commander/contact state must remain
+empty, with zero solver steps. A new stage cannot take over an already
+existing active or prepared world.
+
+The Viewer checks the fresh actual paired host receipt and mounted world
+proof again while the native lease exists. Even on this recheck's failure,
+the one-shot owner destroys the dependent actor resources first, then the
+Game resource, then the exact empty native solver, restores idle physics
+parameter/bounds state and proves the singleton gone. The world does not
+survive the owner frame, so existing cold spectator guards stay unchanged;
+no stock Level callback or destruction inherits a prepared world. Native
+stock allocation/solver initialization is not recoverable by pretending to
+be ready on a partial failure; uncertain nonempty or foreign teardown is
+fail-closed in this explicit development role.
+
+The portable `prepared_guest_world_order` test verifies success, refusal,
+withdrawal and thrown recheck all unwind actor/Game before the owned world.
+The actual source audit covers the optional shared stock constructor,
+frame/body/solver and exact registration guards while ordinary source is
+unchanged. The separate `oxrmp_check_prepared_guest_world` native Linux
+fixture constructs a tiny **synthetic** local CDB and CoP material file
+through the real stock engine loaders, checks rejection of an invalid
+remapped triangle material and duplicate/stale world serial, creates the
+actual quiescent native solver with the genuine prepared actor/Game
+resources, and then checks exact inverse teardown. The edited pinned Debug
+`PHWorld.cpp`, `PHSimpleCharacter.cpp`, `Level_start.cpp` and native fixture
+TUs compiled individually. The actual native executable linked against the
+real pinned native Debug libraries plus the previously verified unchanged
+constructor/resource objects, and passed three repeated executions of real
+CDB/material loading, actual solver resource creation and actor/Game-first
+world-last retirement (including a refused recheck and recreate). Zero
+solver steps, no body and empty registration were checked. This is native
+Debug resource execution, not a fully rebuilt optional kit, native Release
+execution, active controller or Windows retail playtest. No protected retail
+assets are needed or included in this fixture.
+
+The prior OV2 dormant Game integration's updated `Level_start.cpp`, stock
+Game and actor sources compiled in the actual pinned Debug engine context;
+current native Game/controller fixture binaries ran three times each against
+the pinned libraries, using the common relative-phase GameClock DTO. They
+still validate only resource construction, not a live retail map or actual
+Windows gameplay.

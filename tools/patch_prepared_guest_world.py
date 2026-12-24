@@ -1,0 +1,74 @@
+"""Matched source-only, quiescent stock solver role. No body/solver activation."""
+from patch_prepared_guest_actor import replace
+
+def edits(root):
+    out={};physics=root/"src/xrPhysics";engine=root/"src/xrEngine"
+    path=physics/"IPHWorld.h"
+    data=replace(path.read_bytes(),"XRPHYSICS_API void destroy_physics_world();", """XRPHYSICS_API void destroy_physics_world();
+// Explicit local synchronous proof only. No raw gameplay world handle or
+// stock frame registration. Serial is private to the exact native owner.
+XRPHYSICS_API u64 oxrmp_prepare_physics_world(CObjectSpace* os, CObjectList* lo);
+XRPHYSICS_API bool oxrmp_prepared_world_exact(u64 serial, const CObjectSpace* os, const CObjectList* lo) noexcept;
+XRPHYSICS_API bool oxrmp_destroy_prepared_world(u64 serial, const CObjectSpace* os, const CObjectList* lo) noexcept;""", "native prepared world exact owner entry and inverse")
+    out[path]=data
+    path=engine/"xr_object_list.h"
+    out[path]=replace(path.read_bytes(),"    [[nodiscard]]\n    IC u32 o_count() const", """    // Exact registration proof for an empty dormant solver: o_count alone
+    // does not detect map_NETID-only rows or delayed/crow work.
+    bool OXRMP_EmptyRegistration() const noexcept
+    {
+        if (!objects_active.empty() || !objects_sleeping.empty() || !destroy_queue.empty() || !m_primary_crows.empty()) return false;
+        for (const auto& queue : m_secondary_crows) if (!queue.empty()) return false;
+        for (const auto* row : map_NETID) if (row) return false;
+        return true;
+    }
+
+    [[nodiscard]]
+    IC u32 o_count() const""", "actual native empty ObjectList map/schedule rows")
+    path=physics/"PHCommander.h"
+    out[path]=replace(path.read_bytes(),"    ~CPHCommander();", "    ~CPHCommander();\n    bool OXRMP_PreparedEmpty() const noexcept { return m_calls.empty() && m_callsUpdateDeferred.empty(); }", "prepared commander contains no calls")
+    path=physics/"BlockAllocator.h"
+    out[path]=replace(path.read_bytes(),"    CBlockAllocator() { init(); }", "    bool OXRMP_PreparedEmpty() const noexcept { return blocks.empty() && !current_block && block_count == 0 && block_position == block_size; }\n    CBlockAllocator() { init(); }", "no prepared contact buffers/allocations")
+    path=physics/"PHWorld.h"
+    data=replace(path.read_bytes(),"    PhysicsStepTimeCallback* physics_step_time_callback;", "    PhysicsStepTimeCallback* physics_step_time_callback;\n    // Append private role flags; existing stock member offsets stay unchanged.\n    bool oxrmp_prepared_only{};\n    bool oxrmp_initializing{};\n    bool oxrmp_frame_registered{};\n    void CreateCore(bool mt, CObjectSpace* os, CObjectList* lo, bool prepared);", "native role and exact frame callback ownership")
+    data=replace(data,"    void Create(bool mt, CObjectSpace* os, CObjectList* lo);", """    void Create(bool mt, CObjectSpace* os, CObjectList* lo);
+    void CreatePrepared(CObjectSpace* os, CObjectList* lo);
+    bool PreparedOnly() const noexcept { return oxrmp_prepared_only; }
+    bool PreparedEmpty(const CObjectSpace* os, const CObjectList* lo) noexcept;""", "native quiescent core and identity proof")
+    data=replace(data,"    void set_default_contact_shotmark(ContactCallbackFun* f) { m_default_contact_shotmark = f; }", "    void set_default_contact_shotmark(ContactCallbackFun* f) { R_ASSERT(!PreparedOnly()); m_default_contact_shotmark = f; }", "no prepared contact callbacks")
+    data=replace(data,"    void set_default_character_contact_shotmark(ContactCallbackFun* f) { m_default_character_contact_shotmark = f; }", "    void set_default_character_contact_shotmark(ContactCallbackFun* f) { R_ASSERT(!PreparedOnly()); m_default_character_contact_shotmark = f; }", "no prepared character contact callbacks")
+    out[path]=replace(data,"    void set_step_time_callback(PhysicsStepTimeCallback* cb) { physics_step_time_callback = cb; }", "    void set_step_time_callback(PhysicsStepTimeCallback* cb) { R_ASSERT(!PreparedOnly()); physics_step_time_callback = cb; }", "no prepared native network step callback")
+    path=physics/"PHWorld.cpp"
+    data=replace(path.read_bytes(),"    ph_world = xr_new<CPHWorld>();\n    VERIFY(os);", "    R_ASSERT(!ph_world); // never overwrite an existing prepared/active owner\n    ph_world = xr_new<CPHWorld>();\n    VERIFY(os);", "ordinary world singleton guard")
+    data=replace(data,"    ph_world->Destroy();\n    xr_delete(ph_world);", "    R_ASSERT(ph_world && !ph_world->PreparedOnly()); // prepared owner uses exact inverse\n    ph_world->Destroy();\n    xr_delete(ph_world);", "ordinary destroy cannot steal prepared owner")
+    data=replace(data,"void CPHWorld::Create(bool mt, CObjectSpace* os, CObjectList* lo)\n{", """void CPHWorld::Create(bool mt, CObjectSpace* os, CObjectList* lo)
+{
+    CreateCore(mt, os, lo, false);
+}
+void CPHWorld::CreatePrepared(CObjectSpace* os, CObjectList* lo)
+{
+    CreateCore(false, os, lo, true);
+}
+void CPHWorld::CreateCore(bool mt, CObjectSpace* os, CObjectList* lo, bool prepared)
+{""", "shared pinned core; separate prepared frame role")
+    data=replace(data,"    LoadParams();\n    dWorldID phWorld = 0;", "    oxrmp_prepared_only = prepared;\n    oxrmp_initializing = prepared;\n    LoadParams();\n    dWorldID phWorld = 0;", "prepared role before any native solver work")
+    data=replace(data,"    Device.AddSeqFrame(this, mt);", "    if (!prepared) { Device.AddSeqFrame(this, mt); oxrmp_frame_registered = true; }", "prepared does not register Device callback")
+    data=replace(data,"    SetStep(ph_console::ph_step_time);\n}", "    SetStep(ph_console::ph_step_time);\n    oxrmp_initializing = false;\n}", "core initialization complete, no stepping permission")
+    data=replace(data,"    Device.RemoveSeqFrame(this);", "    if (oxrmp_frame_registered) { Device.RemoveSeqFrame(this); oxrmp_frame_registered = false; }", "remove only an actually installed Frame callback")
+    # The role is inaccessible to a stock active body/solver; hard fail if a
+    # stock gameplay caller somehow tries to cross its explicit boundary.
+    for sig in ("void CPHWorld::Step()","void CPHWorld::StepTouch()","void CPHWorld::FrameStep(dReal step)","void CPHWorld::Freeze()","void CPHWorld::UnFreeze()","void CPHWorld::AddObject(CPHObject* object)","void CPHWorld::AddUpdateObject(CPHUpdateObject* object)","void CPHWorld::AddCall(CPHCondition* c,CPHAction* a)","void CPHWorld::NetRelcase(CPhysicsShell* s)","void CPHWorld::CutVelocity(float l_limit, float a_limit)"):
+        data=replace(data,sig+"\n{",sig+"\n{\n    R_ASSERT(!PreparedOnly());", "no solver/body/callback mutation in prepared role: "+sig)
+    for name in ("AddRecentlyDisabled(CPHObject* object)","AddFreezedObject(CPHObject* obj)","RemoveFromRecentlyDisabled(PH_OBJECT_I i)","RemoveUpdateObject(PH_UPDATE_OBJECT_I i)","RemoveObject(PH_OBJECT_I i)","RemoveFreezedObject(PH_OBJECT_I i)"):
+        data=replace(data,"void CPHWorld::"+name+" {", "void CPHWorld::"+name+" { R_ASSERT(!PreparedOnly());", "no prepared private body rows: "+name)
+    for sig in ("void CPHWorld::SetStep(float s)","void CPHWorld::SetGravity(float g)"):
+        data=replace(data,sig+"\n{",sig+"\n{\n    if (PreparedOnly() && !oxrmp_initializing) return;", "prepared settings frozen after exact core creation: "+sig)
+    data=replace(data,"void CPHWorld::StepNumIterations(int num_it) {", "void CPHWorld::StepNumIterations(int num_it) { if (PreparedOnly() && !oxrmp_initializing) return;", "prepared solver iterations unchanged")
+    data=replace(data,"void CPHWorld::OnFrame()\n{", "void CPHWorld::OnFrame()\n{\n    if (PreparedOnly()) return;", "no prepared frame execution even if unexpectedly invoked")
+    data=replace(data,"void CPHWorld::OnRender() {", "void CPHWorld::OnRender() { if (PreparedOnly()) return;", "no prepared debug solver rendering")
+    out[path]=data+b'\n#include "prepared_guest_world_native.inc"\n'
+    path=physics/"PHSimpleCharacter.cpp"
+    data=replace(path.read_bytes(),"void CPHSimpleCharacter::Create(dVector3 sizes)\n{", "void CPHSimpleCharacter::Create(dVector3 sizes)\n{\n    R_ASSERT(!ph_world || !ph_world->PreparedOnly()); // refuse BEFORE body/geometry allocation", "no early character activation in prepared world")
+    out[path]=data
+    path=physics/"CMakeLists.txt"
+    out[path]=path.read_bytes()+b'\n# OXRMP full matched quiescent physics fixture\ntarget_include_directories(xrPhysics PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../../../adapters/openxray16")\n'
+    return out

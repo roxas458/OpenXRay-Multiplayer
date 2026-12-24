@@ -43,8 +43,8 @@ def main():
                 assert index - start < 600, (file, signature, needle, "hook not directly at entry")
             last = index + len(needle)
 
-    order("Level.cpp", "CLevel::~CLevel()", ns + "engine_require", "oxrmp::static_surface::stop(this)", "runtime::shutdown()")
-    order("Level_network.cpp", "void CLevel::net_Stop()", ns + "engine_before", "runtime::shutdown()", "bReady = false", "remove_objects()")
+    order("Level.cpp", "CLevel::~CLevel()", ns + "engine_require", "oxrmp::static_surface::stop(this)", "runtime::shutdown(this, true)")
+    order("Level_network.cpp", "void CLevel::net_Stop()", ns + "engine_before", "runtime::shutdown(this, true)", "bReady = false", "remove_objects()")
     order("Level_network.cpp", "void CLevel::remove_objects()", ns + "engine_require", "Server->SLS_Clear()")
     order("GamePersistent.cpp", "    if (E == eQuickLoad)\n    {", ns + "engine_before", "party_rollback::authorize", "Level().remove_objects()", "game->restart_simulator(saved_name)")
     order("xrServer.cpp", "xrServer::~xrServer()", ns + "engine_require", "client_Destroy(tmp_client)")

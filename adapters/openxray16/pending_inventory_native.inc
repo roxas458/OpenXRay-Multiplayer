@@ -9,6 +9,7 @@
 #include "dropin_member_binding.hpp"
 #include "personal_checkpoint_native.hpp"
 #include "party_rollback_hooks.hpp"
+#include "private_route_hooks.hpp"
 
 namespace oxrmp::pending_inventory {
 namespace {
@@ -98,6 +99,9 @@ class Runtime final {
     std::optional<personal::Binding> known_;
     std::unique_ptr<RI> book_;
     std::optional<observer_control::Lease> action_lease_;
+    std::optional<Anchor> route_anchor_;
+    std::optional<private_route_run::Source> route_source_;
+    std::thread::id route_thread_{};
     bool frozen_=false,installed_=false,capture_pending_=false,failed_=false;
     bool current()const{
         const auto now=current_anchor();return anchor_&&now&&equal(*anchor_,*now);
@@ -176,12 +180,79 @@ public:
         const auto at=position(*link);if(!at)return Result::denied;
         return action(*book_,*member,kind,[&](const Point& target){return reach(*at,target);});
     }
+    // Route freeze is distinct from the ordinary checkpoint provider: an
+    // unexpected ordinary save callback inside stock travel must not consume
+    // the frozen source rows or complete the route.
+    private_route_run::Source prepare_route(){
+        using SR=private_route_run::Source;
+        const SR blocked{{CaptureState::blocked,{},{},{}},{},{},{}};
+        if(approval()==Approval::off)return {{CaptureState::unused,{},{},{}},{},{},{}};
+        if(!route_enabled()||failed_||frozen_||capture_pending_||route_source_)return blocked;
+        if(!book_&&!known_&&approval()==Approval::first&&pristine_namespace())return {{CaptureState::unused,{},{},{}},{},{},{}};
+        const auto a=current_anchor();const auto proof=party_rollback::host_world_proof();
+        if(!a||!proof||!proof->data||proof->data->party.members!=std::vector<std::uint64_t>{1}||
+           (known_&&!same(*known_,a->binding))||(book_&&(!anchor_||!equal(*anchor_,*a))))return blocked;
+        frozen_=true;
+        try{
+            std::vector<personal::CheckpointMember> rows;
+            if(book_){
+                const auto snapshot=book_->snapshot();if(!snapshot){frozen_=false;return blocked;}
+                auto members=book_->checkpoint_members<personal::CheckpointMember>(*snapshot);
+                if(!members){frozen_=false;return blocked;}rows=std::move(*members);
+            }else{
+                const personal::Store store(a->root);
+                auto group=store.load_checkpoint(a->package.target,a->package.campaign,a->key());
+                if(!exact_group(group,a->binding)){frozen_=false;return blocked;}rows=std::move(group.members);
+            }
+            if(rows.size()!=1||!same(rows.front().key,a->binding)||!personal::valid(rows.front().state)||medkit_count(rows.front().state)>1){
+                frozen_=false;return blocked;
+            }
+            const auto& scope=proof->data->party;
+            private_route_run::Source src{{CaptureState::captured,a->package.target,a->package.campaign,std::move(rows)},
+                personal_route_carry::Owner{a->package.target,a->package.world,a->package.campaign,scope.epoch,a->authority.world,scope.actor,0},
+                a->key(),a->root};
+            route_anchor_=a;route_source_=src;route_thread_=std::this_thread::get_id();return src;
+        }catch(...){route_anchor_.reset();route_source_.reset();route_thread_={};frozen_=false;return blocked;}
+    }
+    bool route_frozen(const private_route_run::Source& src)const{
+        return route_thread_==std::this_thread::get_id()&&route_enabled()&&frozen_&&!failed_&&!capture_pending_&&route_source_&&route_anchor_&&private_route_run::same_source(*route_source_,src);
+    }
+    bool route_current(const private_route_run::Source& src)const{
+        if(!route_frozen(src))return false;
+        const auto a=current_anchor();if(!a||!equal(*route_anchor_,*a))return false;
+        if(book_){
+            auto snapshot=book_->snapshot();if(!snapshot)return false;
+            auto actual=book_->checkpoint_members<personal::CheckpointMember>(*snapshot);
+            return actual&&personal_route_carry::exact_members(*actual,src.capture.members);
+        }
+        const personal::Store store(a->root);auto actual=store.load_checkpoint(a->package.target,a->package.campaign,a->key());
+        return exact_group(actual,a->binding)&&personal_route_carry::exact_members(actual.members,src.capture.members);
+    }
+    bool finish_route(const private_route_run::Source& src,bool sealed,bool unchanged){
+        if(route_thread_!=std::this_thread::get_id()||!route_source_||!private_route_run::same_source(*route_source_,src))return false;
+        // Never ask Book::active/current after the accepted source base was
+        // revoked. A successful exact arrival-group seal is the sole reason
+        // to retire those native objects; cancellation must independently
+        // prove the original owner still current before any writer attempt.
+        const bool ok=sealed?route_frozen(src):(unchanged&&route_current(src));
+        route_source_.reset();route_anchor_.reset();route_thread_={};
+        if(!ok){failed_=true;frozen_=true;Msg("! OXRMP: private travel failed; previous checkpoint retained, load a verified common save");return false;}
+        if(sealed){action_lease_.reset();book_.reset();anchor_.reset();}
+        frozen_=false;return true;
+    }
     Capture capture(){
         if(approval()==Approval::off&&!book_&&!known_)return {CaptureState::unused,{},{},{}};
+        if(route_source_)return {CaptureState::blocked,{},{},{}};
         // Every attempted native save fences writes before any proof/read,
         // even if the package or group is no longer available.
         frozen_=true;capture_pending_=true;
         if(failed_)return {CaptureState::blocked,{},{},{}};
+        if(auto arrived=private_route_native::capture_for_writer()){
+            if(arrived->state==CaptureState::captured&&arrived->members.size()==1&&personal::valid(arrived->members.front().state)&&medkit_count(arrived->members.front().state)<=1){
+                known_=arrived->members.front().key;return std::move(*arrived);
+            }
+            return {CaptureState::blocked,{},{},{}};
+        }
         if(!book_){
             // Startup or a disconnected member after an earlier seal. The
             // exact group must be restored/captured BEFORE new package export.
@@ -216,7 +287,7 @@ public:
         // mere pending observer reconnect doesn't call this hook. The last
         // durable group remains; unsaved CSE state is not auto-applied elsewhere.
         if(book_){Msg("OXRMP: private inventory native world ended; unsealed changes not carried into another world");book_.reset();}
-        anchor_.reset();frozen_=false;capture_pending_=false;failed_=false;
+        anchor_.reset();route_anchor_.reset();route_source_.reset();route_thread_={};frozen_=false;capture_pending_=false;failed_=false;
         // The next actual native world must prove its loaded exact group;
         // no authorization or unsaved snapshot crosses a native teardown.
         known_.reset();
@@ -232,5 +303,17 @@ Outcome handle(const observer_control::Lease& lease,const personal::Binding& key
 void native_shutdown()noexcept{try{runtime().shutdown();}catch(...){}}
 bool prepare_save_provider()noexcept{
     try{return approval()==Approval::off||runtime().install();}catch(...){return false;}
+}
+bool route_enabled()noexcept{
+    try{return approval()!=Approval::off&&dropin_local::opt_in()&&resident::observer_walk_enabled()&&native::is_host()&&native::shared_campaign();}
+    catch(...){return false;}
+}
+private_route_run::Source prepare_route_source()noexcept{
+    try{return runtime().prepare_route();}catch(...){return {{CaptureState::blocked,{},{},{}},{},{},{}};}
+}
+bool route_source_current(const private_route_run::Source& source)noexcept{try{return runtime().route_current(source);}catch(...){return false;}}
+bool route_source_frozen(const private_route_run::Source& source)noexcept{try{return runtime().route_frozen(source);}catch(...){return false;}}
+bool finish_route_source(const private_route_run::Source& source,bool sealed,bool unchanged)noexcept{
+    try{return runtime().finish_route(source,sealed,unchanged);}catch(...){return false;}
 }
 }

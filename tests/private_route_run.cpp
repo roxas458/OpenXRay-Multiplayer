@@ -1,0 +1,79 @@
+#include "private_route_run.hpp"
+#include <chrono>
+#include <iostream>
+using namespace oxrmp;
+namespace rr=private_route_run;namespace pr=personal_route_carry;namespace p=personal;namespace fs=std::filesystem;
+#define CHECK(x) do{if(!(x)){std::cerr<<"route run line "<<__LINE__<<": " #x "\n";return 1;}}while(false)
+int main(){
+    const auto root=fs::temp_directory_path()/("oxrmp-route-run-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    CHECK(dropin_local::io::make_private_leaf(root));struct Clean{fs::path d;~Clean(){std::error_code e;fs::remove_all(d,e);}}clean{root};
+    const auto profiles=root/"private",saves=root/"stock";CHECK(dropin_local::io::make_private_leaf(profiles)&&dropin_local::io::make_private_leaf(saves));
+    const party_profile::World world{{11,12},{13,14}};const p::Guid campaign{15,16};
+    const Profile from{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,"route-run"),wire_version};
+    auto to=from;to.adapter="openxray16:jupiter";
+    const auto a=p::bind_guest(from,campaign,{21,22}),b=p::bind_guest(from,campaign,{23,24});CHECK(a&&b);
+    p::Store store(profiles);CHECK(store.join(*a,p::Arrival::first).status==p::Status::created&&store.join(*b,p::Arrival::first).status==p::Status::created);
+    p::CheckpointKey old{campaign_level_id(from.adapter),11,500};
+    const std::vector<p::CheckpointMember> previous{{*a,1,p::starter()},{*b,1,p::starter()}};
+    CHECK(store.seal_checkpoint(from,campaign,old,previous).status==p::Status::created);
+    auto live=previous;live[0].state.items[2].kind=p::Kind::antirad;live[1].state.items[0].condition=750;
+    const pr::Owner source{from,world,campaign,91,3,0,0};
+    const rr::Source frozen{{personal_checkpoint_native::CaptureState::captured,from,campaign,live},source,old,profiles};
+    const pr::Target target{to,42,99,{1,2,3},{0,1,0}};
+    bool still=true;const auto witness=[&](const rr::Source& got){return still&&rr::same_source(frozen,got);};
+    const auto image=[&](unsigned tx){checkpoint_file::Header h{UINT32_MAX,7,128};const auto s=std::to_string(tx)+" exact native stock writer bytes";return party_disk::capture(h.data(),s.data(),s.size());};
+    auto proof=[&](unsigned tx){
+        const save_world_witness::Scope old_scope{world,source.session,old.level,0,{1}},scope{world,source.session,campaign_level_id(to.adapter),0,{1}};
+        const auto section=checkpoint_file::fingerprint("actor",5);
+        auto sample=std::make_shared<save_world_witness::Sample>();sample->party=scope;sample->objects={{0,UINT16_MAX,UINT16_MAX,section}};sample->object_digest=4;sample->journal={1,1,11,8};
+        return native_arrival_writer::Proof{scope,old_scope,3,{0,section,42,99,target.position,target.angle},51,61,tx,
+            "oxrmp_tr_61_"+std::to_string(tx)+"_1",campaign,image(tx),sample};
+    };
+    auto publish=[&](const auto& proof){checkpoint_file::Header h{};std::memcpy(h.data(),proof.image->bytes.data(),sizeof(h));return checkpoint_file::publish(saves,proof.slot,h,proof.image->bytes.data()+sizeof(h),proof.image->bytes.size()-sizeof(h));};
+    auto key=[&](const auto& proof){return p::CheckpointKey{campaign_level_id(to.adapter),proof.image->receipt,proof.image->bytes.size()};};
+    auto shuffled=frozen;std::reverse(shuffled.capture.members.begin(),shuffled.capture.members.end());
+    rr::Run canonical;CHECK(canonical.prepare(shuffled,target,61,51,9,saves,witness)&&canonical.cancel_before_writer(witness));
+    int source_scene=0,target_scene=0;
+    rr::SceneLife scene_life;
+    CHECK(scene_life.birth(&source_scene)&&scene_life.capture_source(&source_scene)&&scene_life.departed(&source_scene));
+    CHECK(scene_life.teardown(&source_scene,true)&&scene_life.teardown(&source_scene,true)); // net_Stop then destructor
+    CHECK(scene_life.birth(&target_scene)&&scene_life.destination(&target_scene)&&scene_life.teardown(&target_scene,false));
+    CHECK(scene_life.teardown(&source_scene,true)); // idempotent old exact retired source
+    CHECK(!scene_life.teardown(&target_scene,true)); // unrelated target retirement before writer
+    scene_life.clear();
+    CHECK(scene_life.birth(&source_scene)&&scene_life.capture_source(&source_scene)&&scene_life.departed(&source_scene));
+    CHECK(scene_life.teardown(&source_scene,false)&&scene_life.teardown(&source_scene,true));
+    CHECK(scene_life.birth(&source_scene)&&scene_life.destination(&source_scene)); // address reuse means a NEW birth
+    CHECK(!scene_life.teardown(&source_scene,true)); // never mistaken for duplicate source retirement
+    scene_life.clear();
+    CHECK(scene_life.birth(&source_scene)&&scene_life.capture_source(&source_scene)&&!scene_life.birth(&target_scene));
+    scene_life.clear();
+    rr::Run cancel;CHECK(cancel.prepare(frozen,target,61,51,1,saves,witness)&&cancel.cancel_before_writer(witness));
+    CHECK(!cancel.cancel_before_writer(witness));
+    rr::Run wrong;CHECK(wrong.prepare(frozen,target,61,51,2,saves,witness));
+    auto foreign=proof(2);CHECK(publish(foreign));++foreign.source_generation;
+    CHECK(!wrong.seal(foreign,witness)&&store.load_checkpoint(to,campaign,key(foreign)).status==p::Status::missing);
+    rr::Run thawed;CHECK(thawed.prepare(frozen,target,61,51,3,saves,witness));
+    auto leak=proof(3);CHECK(publish(leak));still=false;
+    CHECK(!thawed.seal(leak,witness)&&store.load_checkpoint(to,campaign,key(leak)).status==p::Status::missing);still=true;
+    rr::Run good;CHECK(good.prepare(frozen,target,61,51,4,saves,witness));
+    auto exact=proof(4);CHECK(publish(exact));
+    bool off_owner=false;std::thread other_thread([&](){off_owner=!good.owner_thread()&&!good.seal(exact,witness);good.invalidate();});other_thread.join();
+    CHECK(off_owner&&good.phase()==rr::Run::Phase::prepared&&good.seal(exact,witness)&&good.phase()==rr::Run::Phase::sealed);
+    CHECK(good.departed(true)&&good.phase()==rr::Run::Phase::departing&&good.expected_slot(exact.slot.c_str()));
+    CHECK(good.load_input(exact.slot.c_str(),exact.image->bytes.data(),exact.image->bytes.size()));
+    const auto loaded=key(exact);
+    CHECK(good.loaded({to,world,campaign,loaded,0,42,99},[](const auto&,const auto&){return true;}));
+    const pr::Owner fresh{to,world,campaign,92,1,0,0};
+    const auto result=good.writer(fresh,loaded,[](const auto&,const auto&){return true;});
+    CHECK(result&&pr::exact_members(result->members,live)&&!good.writer(fresh,loaded,[](const auto&,const auto&){return true;}));
+    const auto prior=store.load_checkpoint(from,campaign,old);CHECK(prior.status==p::Status::restored&&pr::exact_members(prior.members,previous));
+    rr::Run failed;CHECK(failed.prepare(frozen,target,61,51,5,saves,witness));
+    const auto arrival=proof(5);CHECK(publish(arrival)&&failed.seal(arrival,witness)&&!failed.departed(false));
+    CHECK(!failed.load_input(arrival.slot.c_str(),arrival.image->bytes.data(),arrival.image->bytes.size())&&store.load_checkpoint(to,campaign,key(arrival)).status==p::Status::restored);
+    rr::Run wrong_load;CHECK(wrong_load.prepare(frozen,target,61,51,6,saves,witness));
+    const auto other=proof(6);CHECK(publish(other)&&wrong_load.seal(other,witness)&&wrong_load.departed(true));
+    auto changed=other.image->bytes;changed.back()^=1;CHECK(!wrong_load.load_input(other.slot.c_str(),changed.data(),changed.size()));
+    CHECK(!wrong_load.load_input(other.slot.c_str(),other.image->bytes.data(),other.image->bytes.size()));
+    std::cout<<"PRIVATE_ROUTE_RUN_OK exact source freeze to stock proof seal, one loaded-route writer; failed/rollback route never reuses ticket\n";
+}

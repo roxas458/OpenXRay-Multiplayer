@@ -23,6 +23,7 @@ import patch_prepared_guest_game as prepared_guest_game
 import patch_prepared_guest_tasks as prepared_guest_tasks
 import patch_prepared_guest_hud as prepared_guest_hud
 import patch_prepared_guest_physics as prepared_guest_physics
+import patch_prepared_guest_world as prepared_guest_world
 import patch_native_guest_lifecycle as guest_lifecycle
 import patch_native_guest_runtime as guest_runtime
 import argparse
@@ -40,7 +41,10 @@ def main():
     parser.add_argument("--prepared-guest-game-context",action="store_true",help="Matched full-engine stock client Game resource fixture; never enables Game/HUD")
     parser.add_argument("--prepared-guest-physics",action="store_true",help="Matched full-engine dormant actor controller/material/sound/step resources; no world/body registration")
     parser.add_argument("--native-guest-runtime-fixture",action="store_true",help="Matched direct-single host preparation owner fixture; never enables gameplay or admission")
+    parser.add_argument("--prepared-guest-world",action="store_true",help="Matched full-engine quiescent stock physics world proof; no body or solver frame")
     args=parser.parse_args()
+    if args.prepared_guest_world and not args.prepared_guest_physics:
+        parser.error("--prepared-guest-world requires all prepared Guest Actor/Game/Physics flags")
     if args.prepared_guest_physics and not args.prepared_guest_game_context:
         parser.error("--prepared-guest-physics requires --prepared-guest-game-context and --prepared-guest-actor")
     if args.native_guest_runtime_fixture and not (args.prepared_guest_actor and args.native_guest_lifecycle_fixture):
@@ -64,7 +68,8 @@ def main():
     # Arrival evidence must remain inside the temporary native actor relocation
     # window, after the exclusive writer returns but BEFORE restoring graph/node.
     route_order=(b"begin_arrival_witness(autoave_name)",b"oxrmp_checkpoint(autoave_name,false)",
-        b"finish_arrival_witness(coop_saved)",b"graph().actor()->m_tGraphID = safe_graph_vertex_id;")
+        b"finish_arrival_witness(coop_saved)",b"graph().actor()->m_tGraphID = safe_graph_vertex_id;",
+        b"if (!coop_saved || !private_arrival_ok)")
     if any(combined.count(h)!=1 for h in route_order) or list(map(combined.index,route_order))!=sorted(map(combined.index,route_order)):
         raise SystemExit("Native arrival witness escaped the stock actor relocation window")
     checkpoint_files[shared]=combined
@@ -93,6 +98,10 @@ def main():
         actor_alive={ENGINE/"src/xrGame/entity_alive.h",ENGINE/"src/xrGame/entity_alive.cpp"}
         if set(physics_files).intersection(marker_files)!=actor_alive:raise SystemExit("Unexpected prepared native physics source overlap")
         marker_files.update(physics_files)
+    if args.prepared_guest_world:
+        world_files=prepared_guest_world.edits(ENGINE)
+        if set(world_files).intersection(marker_files):raise SystemExit("Unexpected prepared native world source overlap")
+        marker_files.update(world_files)
     save_world_edits(ENGINE,checkpoint_files,marker_files)
     storage=checkpoint_files[ENGINE/"src/xrGame/alife_storage_manager.cpp"]
     writer_order=(b"arrival_writer_scope(save_name)",b"header().save(stream)",
@@ -240,6 +249,26 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
         for file,updated in runtime_files.items():
             if file in checkpoint_files:checkpoint_files[file]=updated
             else:marker_files[file]=updated
+    # Native route carry identifies the exact CLevel incarnation, not the
+    # reusable raw address or State which net_Stop already cleared before the
+    # destructor. Keep preceding lifecycle patches' old anchors intact.
+    ctor=b"CLevel::CLevel()"
+    if data.count(ctor)!=1:raise SystemExit("Native route Level birth context")
+    # Use the actual constructor body, not the next statement: optional
+    # local guest Game/task overlays may add their own body prologue.
+    opening=nl+b"{"+nl
+    body=data.index(opening,data.index(ctor))+len(opening)
+    data=data[:body]+b"    oxrmp::runtime::route_level_birth(this);"+nl+data[body:]
+    dead=b"oxrmp::runtime::shutdown();"
+    if data.count(dead)!=2 or net.count(dead)!=1:raise SystemExit("Native route Level teardown contexts")
+    def route_shutdown(buf,method,retiring):
+        pos=buf.index(method)
+        at=buf.index(dead,pos)
+        call=b"oxrmp::runtime::shutdown(this, "+(b"true" if retiring else b"false")+b");"
+        return buf[:at]+call+buf[at+len(dead):]
+    data=route_shutdown(data,b"CLevel::~CLevel()",True)
+    data=route_shutdown(data,b"void CLevel::OnFrame()",False)
+    net=route_shutdown(net,b"void CLevel::net_Stop()",True)
     hd=hud.read_bytes()
     nh=b"\r\n" if b"\r\n" in hd else b"\n"
     header=b'#include "HUDManager.h"'
@@ -268,6 +297,8 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
         append=append.replace(b'add_subdirectory("${OXRMP_ROOT}"',b'set(OXRMP_PREPARED_GUEST_GAME_CONTEXT ON)\ntarget_compile_definitions(xrGame PRIVATE OXRMP_PREPARED_GUEST_GAME_CONTEXT=1)\nadd_subdirectory("${OXRMP_ROOT}"',1)
     if args.prepared_guest_physics:
         append=append.replace(b'add_subdirectory("${OXRMP_ROOT}"',b'set(OXRMP_PREPARED_GUEST_PHYSICS ON)\ntarget_compile_definitions(xrGame PRIVATE OXRMP_PREPARED_GUEST_PHYSICS=1)\nadd_subdirectory("${OXRMP_ROOT}"',1)
+    if args.prepared_guest_world:
+        append=append.replace(b'add_subdirectory("${OXRMP_ROOT}"',b'set(OXRMP_PREPARED_GUEST_WORLD ON)\ntarget_compile_definitions(xrGame PRIVATE OXRMP_PREPARED_GUEST_WORLD=1)\nadd_subdirectory("${OXRMP_ROOT}"',1)
     if args.native_guest_lifecycle_fixture:
         append+=b"target_compile_definitions(xrGame PRIVATE OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE=1)\ntarget_compile_definitions(oxrmp_net PRIVATE OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE=1)\n"
     if args.native_guest_runtime_fixture:
@@ -278,10 +309,11 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
     required+=('prepared_guest_actor.hpp','prepared_guest_actor.inc','prepared_guest_binding.hpp','native_guest_lifecycle.hpp','prepared_guest_game_seed.hpp','prepared_guest_game_context.hpp','prepared_guest_game_context.inc','prepared_guest_physics.inc')
     required+=('native_guest_host_owner.hpp','native_guest_host_runtime.hpp')
     required+=('prepared_guest_game_binding.hpp','prepared_guest_game_owner.inc')
+    required+=('prepared_guest_world_order.hpp','prepared_guest_world_native.inc','prepared_guest_world_owner.hpp')
     required+=('native_guest_runtime_bridge.hpp','native_guest_transport_gate.hpp','native_guest_seed_gate.hpp')
     required+=('prepared_guest_task_role.hpp','prepared_guest_task_role.inc','prepared_guest_hud_policy.hpp')
     required+=('static_surface_ticket.hpp','static_surface_entry.hpp','static_surface_native.inc','static_surface_layout.hpp','spectator_renderer.hpp','static_surface_mode.hpp','observer_view_input.hpp','observer_action_panel.hpp','observer_action_display.hpp')
-    required+=('pending_observer_npc.hpp','pending_observer_reach.hpp','pending_observer_quest_api.hpp','pending_observer_quest_gate.hpp','pending_observer_quest_native.inc','pending_inventory_actions.hpp','pending_inventory_activation.hpp','pending_inventory_hooks.hpp','pending_inventory_native.inc','pending_inventory_startup.hpp','personal_checkpoint_native.hpp')
+    required+=('pending_observer_npc.hpp','pending_observer_reach.hpp','pending_observer_quest_api.hpp','pending_observer_quest_gate.hpp','pending_observer_quest_native.inc','pending_inventory_actions.hpp','pending_inventory_activation.hpp','pending_inventory_hooks.hpp','pending_inventory_native.inc','pending_inventory_startup.hpp','personal_checkpoint_native.hpp','private_route_run.hpp','private_route_hooks.hpp','private_route_native.inc')
     required+=('host_identity.hpp','host_field.hpp','remote_gaze.hpp','loadout_projection.hpp','gadget_visual.hpp')
     required+=('visual_overlay_native.hpp','host_only_rollback.hpp','host_only_recovery.hpp')
     required+=('corpse_rig_native.hpp','corpse_capture_native.hpp')

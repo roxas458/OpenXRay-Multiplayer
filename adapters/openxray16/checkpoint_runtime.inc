@@ -14,6 +14,7 @@
 #include "xrNetServer/NET_Messages.h"
 #include <random>
 #include "party_rollback_runtime.inc"
+#include "private_route_native.inc"
 namespace oxrmp::checkpoints {
 namespace {
 using Clock=std::chrono::steady_clock;
@@ -26,7 +27,7 @@ struct State {
     checkpoint::Host host; checkpoint::Guest guest; std::optional<Exit> exit;
     std::optional<SyncFrame> arrival_frame;
     Clock::time_point until{},queued_at{},last_guest_save{};
-    std::string slot; bool permit=false,replaying=false,frozen=false,unaccompanied=false,native_started=false;
+    std::string slot; bool permit=false,replaying=false,frozen=false,unaccompanied=false,native_started=false,private_carry=false;
     std::uint64_t epoch=0;
 };
 State s;
@@ -136,7 +137,7 @@ void send_all(const SyncFrame& f){
     for(auto& row:s.host.peers)if(!native::sync_send(row.first,f)&&f.verb!=SyncVerb::commit)row.second=SyncVerb::failed;
 }
 void release_fence() {
-    arrival_pass.reset();s.arrival_frame.reset();
+    arrival_pass.reset();s.arrival_frame.reset();private_route_native::cancel_before_writer();s.private_carry=false;
     if(s.frozen && s.epoch==native::connection_epoch())native::sync_thaw_travel();
     s.frozen=false;s.unaccompanied=false;s.native_started=false;
 }
@@ -174,7 +175,7 @@ bool travel_active() noexcept {
 }
 bool watch_save() noexcept {return native::is_host()&&CallOfPripyatMode;}
 void host_saved(){if(native::shared_campaign()){party_rollback::host_save_completed();return;}if(local_ready()&&native::is_host()&&begin(SyncVerb::save))notice("Host save verified. Waiting for each guest's own checkpoint.");}
-void disconnected(){release_fence();party_rollback::reset();s=State{};barrier={};} // actual level teardown, not a transient network drop
+void disconnected(const void* scene,bool retiring){private_route_native::scene_teardown(scene,retiring);release_fence();party_rollback::reset();s=State{};barrier={};} // actual level teardown, not a transient network drop
 const char* travel_slot(){return s.replaying&&!s.slot.empty()?s.slot.c_str():nullptr;}
 bool requires_shared_world(){return CallOfPripyatMode && (menu_session::wants_campaign() || native::shared_campaign());}
 bool gate_exit(NET_Packet& p) {
@@ -199,14 +200,30 @@ bool gate_exit(NET_Packet& p) {
         }
         notice("Departure differs from the accepted route; not changing level.");return true;
     }
+    const bool private_mode=pending_inventory::route_enabled();
+    if(private_mode&&!peers.empty()){
+        notice(tr("Private observer travel requires no Ready guests; no departure.",u8"Переход с личным инвентарём пока требует отсутствия готовых сетевых гостей; переход отменён."));return true;
+    }
     if(native::is_host()&&peers.empty()&&s.host.phase==checkpoint::Phase::idle){
         if(!native::shared_campaign())return false;
         if(!x||sequence==UINT32_MAX){notice("Unsupported co-op route; leave the party to use this transition alone.");return true;}
-        if(!freeze(peers))return true;
+        std::optional<SyncFrame> private_frame;
+        if(private_mode){
+            private_frame=SyncFrame{nonce(),sequence+1,x->level,x->target,x->key,SyncVerb::prepare};
+            const auto prepared=private_route_native::prepare(x->target_name,x->graph,x->node,{x->pos.x,x->pos.y,x->pos.z},{x->angle.x,x->angle.y,x->angle.z},
+                private_frame->nonce,private_frame->changer,private_frame->tx);
+            if(prepared==private_route_native::Preparation::blocked){
+                notice(tr("Private checkpoint not verified. Pick up any private drops and save before travel.",
+                    u8"Личный checkpoint не подтверждён. Подберите личные вещи и сохранитесь перед переходом."));return true;
+            }
+            s.private_carry=prepared==private_route_native::Preparation::captured;
+        }
+        if(!freeze(peers)){private_route_native::cancel_before_writer();s.private_carry=false;return true;}
         if(!party_rollback::begin_travel()){release_fence();return true;}
         // An empty roster still uses the verified, immutable arrival-save path.
         // The source is frozen against late joins until the native teardown.
-        const SyncFrame f{nonce(),++sequence,x->level,x->target,x->key,SyncVerb::prepare};
+        const SyncFrame f=private_frame?*private_frame:SyncFrame{nonce(),sequence+1,x->level,x->target,x->key,SyncVerb::prepare};
+        ++sequence;
         s.exit=*x;s.slot=slot_for(f,true);s.queued_at=Clock::now();s.arrival_frame=f;
         s.unaccompanied=true;s.replaying=true;
         return false;
@@ -260,21 +277,25 @@ void arrival_writer_saved(const char* slot,const std::uint32_t* header,const voi
     try{if(arrival_pass){const auto live=arrival_live();if(!slot||!live||!arrival_pass->written(slot,*live,party_rollback::impl::directory(),header,compressed,count))arrival_pass.reset();}}
     catch(...){arrival_pass.reset();}
 }
-void finish_arrival_witness(bool native_success) noexcept{
-    // CALifeUpdateManager calls immediately after oxrmp_checkpoint, BEFORE
-    // putting the actual story CSE back at the source graph. The image is
-    // released here until a real complete private route provider exists.
-    try{if(arrival_pass){const auto live=arrival_live();if(live)if(const auto proof=arrival_pass->finish(native_success,*live)){
-        Msg("OXRMP: verified stock exclusive arrival writer: target %llu, graph %u node %u, %llu bytes, receipt %llu, journal digest %llu (no private carry)",
-            static_cast<unsigned long long>(proof->scope.level),unsigned(proof->target.graph),unsigned(proof->target.node),
-            static_cast<unsigned long long>(proof->image->bytes.size()),static_cast<unsigned long long>(proof->image->receipt),
-            static_cast<unsigned long long>(proof->world->journal.digest));
-    }}}
+bool finish_arrival_witness(bool native_success) noexcept{
+    // Immediately after the actual exclusive writer, BEFORE restoring the
+    // stock story CSE. Only an explicitly frozen complete private source may
+    // cause a new veto; ordinary/default stock paths keep their old outcome.
+    std::optional<native_arrival_writer::Proof> proof;
+    try{if(arrival_pass){const auto live=arrival_live();if(live)proof=arrival_pass->finish(native_success,*live);}}
     catch(...){}
     arrival_pass.reset();
+    const bool accepted=!s.private_carry||private_route_native::seal(proof);
+    if(s.private_carry&&!accepted)Msg("! OXRMP: private destination group not sealed; stock departure vetoed");
+    else if(proof)Msg("OXRMP: verified stock exclusive arrival writer: target %llu, graph %u node %u, %llu bytes, receipt %llu, journal digest %llu (%s)",
+        static_cast<unsigned long long>(proof->scope.level),unsigned(proof->target.graph),unsigned(proof->target.node),
+        static_cast<unsigned long long>(proof->image->bytes.size()),static_cast<unsigned long long>(proof->image->receipt),
+        static_cast<unsigned long long>(proof->world->journal.digest),s.private_carry?"private group sealed":"no private carry");
+    return accepted;
 }
 void travel_outcome(bool ok) {
-    arrival_pass.reset();s.arrival_frame.reset();
+    if(s.private_carry)private_route_native::departed(ok);
+    s.private_carry=false;arrival_pass.reset();s.arrival_frame.reset();
     if(s.unaccompanied){
         s.replaying=false;s.permit=false;s.slot.clear();s.exit.reset();
         if(!ok){release_fence();notice("Host arrival save failed; staying on the source level.");}
@@ -324,10 +345,10 @@ bool take_reconnect(){
 void update() {
     party_rollback::tick(); // also on a dead actor; never wait for the legacy alive guard
     // Network failure must not discard a native arrival that is already on disk.
-    if(!local_ready()){if(!native::session_ready()&&!barrier.active){arrival_pass.reset();s=State{};}return;}
+    if(!local_ready()){if(!native::session_ready()&&!barrier.active){arrival_pass.reset();private_route_native::cancel_before_writer();s=State{};}return;}
     if(s.epoch!=native::connection_epoch()){
         if(barrier.active)return; // ClientReceive fulfils the old durable departure.
-        arrival_pass.reset();s=State{};s.epoch=native::connection_epoch();
+        arrival_pass.reset();private_route_native::cancel_before_writer();s=State{};s.epoch=native::connection_epoch();
     }
     if(expected_arrival&&native::connection_epoch()!=departure_epoch){if(native::campaign_level()==expected_arrival)notice("Party destination reached: "+expected_name);else notice("Arrival level differs from the agreed route; check the host's level.");expected_arrival=0;expected_name.clear();}
     const auto now=Clock::now();

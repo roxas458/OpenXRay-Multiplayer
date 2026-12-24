@@ -23,6 +23,9 @@
 #include "ai_space.h"
 #include "Actor.h"
 #include "xrPhysics/IPHWorld.h"
+#if defined(OXRMP_PREPARED_GUEST_WORLD)
+#include "prepared_guest_world_owner.hpp"
+#endif
 #include <cstring>
 namespace oxrmp::static_surface {
 namespace {
