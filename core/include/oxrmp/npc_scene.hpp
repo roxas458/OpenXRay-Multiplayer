@@ -10,6 +10,12 @@ namespace oxrmp::npc_scene {
 // asset paths, binary engine updates, quest or inventory commands travel on this wire.
 constexpr std::uint32_t capability=0x4e505331; // original read-only NPC-only peers
 constexpr std::uint32_t camera_capability=0x4e505332; // opt-in camera + NPC observer
+// NPS3 belongs to observer_control. A new read-only body extension must not
+// silently send unsupported frames or host-view camera to an old control peer.
+constexpr std::uint32_t host_capability=0x4e505334; // NPS4: camera + NPC + host body
+constexpr std::uint32_t controlled_host_capability=0x4e505335; // NPS5: control + NPC + host body
+inline constexpr bool host_preview_capable(std::uint32_t data){return data==host_capability||data==controlled_host_capability;}
+
 // A camera anchor contains only an actual host observation. No arbitrary matrix,
 // clip distances, FOV, controls, room membership or engine packet.
 struct Camera {std::array<std::int32_t,3> cm{};std::int16_t yaw{},pitch{};
@@ -34,6 +40,36 @@ inline std::optional<Camera> capture_camera(const std::array<float,3>& position,
     p.pitch=static_cast<std::int16_t>(std::llround(std::clamp(std::atan2(y,horizontal)*rad_to_cdeg,-8900.,8900.)));
     return valid_camera(p)?std::optional<Camera>(p):std::nullopt;
 }
+// Host body is a separate, singleton visual domain. Never encode a campaign
+// incarnation or native entity ID for the story actor.
+struct HostActor {std::uint64_t model{};std::array<std::int32_t,3> cm{};std::int16_t yaw{};
+    bool operator==(const HostActor& o)const noexcept{return model==o.model&&cm==o.cm&&yaw==o.yaw;}
+};
+inline std::string host_model(std::string_view local){
+    const auto name=normalize_model(local);return name.compare(0,7,"actors\\")==0?name:std::string{};
+}
+inline bool valid_host(const HostActor& h){
+    if(!h.model||h.yaw < -18000||h.yaw>18000)return false;
+    for(auto x:h.cm)if(x < -100000000||x>100000000)return false;
+    return true;
+}
+inline std::optional<HostActor> capture_host(std::string_view name,const std::array<float,3>& position,const std::array<float,3>& direction){
+    const auto model=host_model(name);const auto pose=capture_camera(position,direction);
+    if(model.empty()||!pose)return {};
+    HostActor h{model_id(model),pose->cm,pose->yaw};return valid_host(h)?std::optional<HostActor>(h):std::nullopt;
+}
+struct HostFrame {bootstrap::Token token;std::uint32_t sequence{};std::optional<HostActor> actor;};
+struct HostImage {std::uint32_t sequence{};HostActor actor;};
+class HostMirror {
+    std::uint32_t sequence_{};std::optional<HostImage> view_;
+public:
+    bool apply(const bootstrap::Token& bound,const HostFrame& f){
+        if(!(bound==f.token)||!bootstrap::wire::codec::token_ok(f.token)||!f.sequence||f.sequence<=sequence_||
+           (f.actor&&!valid_host(*f.actor)))return false;
+        sequence_=f.sequence;view_.reset();if(f.actor)view_=HostImage{f.sequence,*f.actor};return true;
+    }
+    const std::optional<HostImage>& view()const{return view_;}
+};
 struct CameraFrame {bootstrap::Token token;std::uint32_t sequence{};std::optional<Camera> pose;};
 struct CameraImage {std::uint32_t sequence{};Camera pose;};
 class CameraMirror {
@@ -66,6 +102,25 @@ inline bool shape(const Page& f){return bootstrap::wire::codec::token_ok(f.token
     f.offset%page_size==0&&(f.size?f.offset<f.size:f.offset==0)&&f.rows.size()==std::min<std::size_t>(page_size,f.size-f.offset);}
 namespace wire {
 namespace c=bootstrap::wire::codec;
+inline bool host_header(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='N'&&d[2]==1&&d[3]==3;}
+inline Bytes host_encode(const HostFrame& f){
+    if(!c::token_ok(f.token)||!f.sequence||(f.actor&&!valid_host(*f.actor)))return {};
+    Bytes b{'O','N',1,3};c::put_token(b,f.token);c::put(b,f.sequence,4);b.push_back(f.actor?1:0);
+    if(f.actor){c::put(b,f.actor->model,8);for(auto x:f.actor->cm)c::put(b,std::uint32_t(x),4);c::put(b,std::uint16_t(f.actor->yaw),2);}
+    return b;
+}
+inline std::optional<HostFrame> host_decode(const std::uint8_t* d,std::size_t n){
+    if(!host_header(d,n)||(n!=41&&n!=63))return {};
+    c::Reader r{d+4,n-4};HostFrame f{r.token(),std::uint32_t(r.get(4)),{}};
+    const auto flag=r.get(1);if(!c::token_ok(f.token)||!f.sequence||flag>1||(flag?r.n!=22:r.n!=0))return {};
+    if(flag){HostActor p;p.model=r.get(8);
+        for(auto& x:p.cm){const auto u=r.get(4);x=static_cast<std::int32_t>(u<=INT32_MAX?std::int64_t(u):std::int64_t(u)-4294967296LL);}
+        const auto yaw=r.get(2);p.yaw=static_cast<std::int16_t>(yaw<=INT16_MAX?int(yaw):int(yaw)-65536);
+        if(!valid_host(p))return {};
+        f.actor=p;
+    }
+    return f;
+}
 inline bool camera_header(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='N'&&d[2]==1&&d[3]==2;}
 inline Bytes camera_encode(const CameraFrame& f){
     if(!c::token_ok(f.token)||!f.sequence||(f.pose&&!valid_camera(*f.pose)))return {};

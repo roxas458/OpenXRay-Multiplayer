@@ -54,3 +54,26 @@ std::optional<npc_scene::CameraImage> Endpoint::npc_camera_view(const bootstrap:
     return live&&bootstrap::same(*live,verified)&&dropin_snapshot_complete()&&!is_ready()&&!id()&&p_->scene_requested&&
         Clock::now()-p_->camera_received<std::chrono::milliseconds(750)?p_->camera_mirror.view():std::nullopt;
 }
+
+bool Endpoint::capture_npc_host()const{
+    if(!p_->server||!p_->dropin||!p_->probe_host||!is_ready())return false;
+    for(const auto& it:p_->probes){const auto& peer=it.second;
+        if(peer.host_preview&&peer.offered&&peer.query_mark)return true;
+    }
+    return false;
+}
+bool Endpoint::observe_npc_host(std::optional<npc_scene::HostActor> actor){
+    if(!p_->server||!p_->dropin)return false;
+    if(!p_->entity_base||!capture_npc_host()||p_->ground_blocked||p_->travel_frozen||
+       p_->host_preview_sequence==UINT32_MAX||(actor&&!npc_scene::valid_host(*actor)))actor.reset();
+    if(!actor&&!p_->host_preview_actor)return false;
+    const auto now=Clock::now();
+    if(actor&&p_->host_preview_actor&&actor->model==p_->host_preview_actor->model&&now-p_->host_preview_sampled<std::chrono::milliseconds(70))return true;
+    if(p_->host_preview_sequence==UINT32_MAX){p_->host_preview_actor.reset();p_->host_preview_sampled={};return false;}
+    ++p_->host_preview_sequence;p_->host_preview_actor=actor;p_->host_preview_sampled=now;return true;
+}
+std::optional<npc_scene::HostImage> Endpoint::npc_host_view(const bootstrap::Offer& verified)const{
+    const auto live=dropin_offer();
+    return live&&bootstrap::same(*live,verified)&&dropin_snapshot_complete()&&!is_ready()&&!id()&&p_->host_preview_requested&&
+        Clock::now()-p_->host_preview_received<std::chrono::milliseconds(750)?p_->host_preview_mirror.view():std::nullopt;
+}

@@ -34,3 +34,35 @@ Windows/GOG game works. Verify those in the actual game. The process test
 verified_npc_scene_process uses separate OS processes for the host, opted-in
 camera observer and legacy preflight and verifies movement, withdrawal, and
 absence of gameplay membership. It exercises transport, not graphics.
+
+## Host player presentation extension
+
+The ON v1/type 3 optional frame is a separate **singleton host body**, not an
+NPC incarnation, local actor, network player ID, or authority assignment. It
+carries only an installed actor-model fingerprint, actual host position in
+centimetres, and heading. The native host samples its living story actor and
+uses the real default visual outfit when no armor is equipped. Guests resolve
+the exact fingerprint locally in the mounted actors asset directory; a failed,
+ambiguous, non-actor, or missing asset cannot substitute another model. The
+scene owns one independent host mesh, blends verified poses, swaps model on
+outfit change, removes it on explicit withdrawal/750 ms expiry, and hides it
+when a first-person camera is inside its bounds. The host remains visible to
+a separate nearby observer, without spawning another CActor or mutating AI,
+physics, health or inventory. Weapons, precise actor-specific animations,
+flashlight, equipment attachments and interaction are not implemented here.
+
+Capability NPS4 enables read-only NPC+camera+host-body presentation. NPS5 is
+reserved for the combined controlled observer and host-body stream; NPS3 alone
+does not understand the new frame. Older NPS1/NPS2 observers retain the earlier
+NPC/camera stream with no host-body packets, and ordinary preflight remains
+unchanged. All combinations must explicitly negotiate their supported streams;
+no fallback from a controlled observer to the host's camera. The separate log
+marker **OXRMP: spectator first native host player main-pass visual submission**
+reports a real render callback, not verified GPU pixels.
+
+The scene process regression checks different host vs NPC positions,
+outfit-model changes, withdrawal, and no gameplay membership. For explicit
+mixed-build verification, pass the preceding NPS2 test executable as an
+optional second argument to npc_scene_process.py. The new host then runs
+with the NPS4 guest, an ordinary observer and the prior NPS2 binary in four
+separate processes.

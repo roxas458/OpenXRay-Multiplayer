@@ -29,7 +29,13 @@ int processes(std::string_view role,std::uint16_t port){
                     if(moved&&a.position[0]!=666){a.position[0]=666;CHECK(node.observe_agent(a));}
                     CHECK(node.observe_npc_models({{1,model}}));
                     CHECK(node.observe_npc_camera(npc_scene::capture_camera({moved?4.f:-5.f,1.5f,7.f},{0.f,.5f,.8660254f})));
-                }else if(!withdrew){CHECK(node.observe_npc_camera(std::nullopt));withdrew=true;}
+                    if(node.capture_npc_host())CHECK(node.observe_npc_host(npc_scene::capture_host(
+                        moved?"actors/hero_suit":"actors/hero_starter",{moved?9.f:-4.f,0.f,7.f},{1.f,0.f,0.f})));
+                }else if(!withdrew){
+                    CHECK(node.observe_npc_camera(std::nullopt));
+                    if(node.capture_npc_host())CHECK(node.observe_npc_host(std::nullopt));
+                    withdrew=true;
+                }
             }
             CHECK(node.sync_members().empty());std::this_thread::sleep_for(milliseconds(50));
         }
@@ -42,14 +48,14 @@ int processes(std::string_view role,std::uint16_t port){
     while(steady_clock::now()-started<milliseconds(7400)){
         node.poll();if(node.dropin_snapshot_complete()&&!exact){exact=node.dropin_offer();joined=exact.has_value();}
         if(exact){
-            const auto cam=node.npc_camera_view(*exact);const auto rows=node.npc_scene_view(*exact);
-            if(!scene){CHECK(!cam&&!rows);}
-            if(cam&&rows&&rows->rows.size()==1){
+            const auto cam=node.npc_camera_view(*exact);const auto rows=node.npc_scene_view(*exact);const auto teammate=node.npc_host_view(*exact);
+            if(!scene){CHECK(!cam&&!rows&&!teammate);}
+            if(cam&&teammate&&rows&&rows->rows.size()==1){
                 const auto x=cam->pose.cm[0];const auto agent=rows->rows.front().cm[0];
-                if(x==-500&&agent==-34)initial=true;
-                if(x==400&&agent==666)moved=true;
+                if(x==-500&&agent==-34&&teammate->actor.cm[0]==-400&&teammate->actor.model==model_id("actors/hero_starter"))initial=true;
+                if(x==400&&agent==666&&teammate->actor.cm[0]==900&&teammate->actor.model==model_id("actors/hero_suit"))moved=true;
             }
-            if(scene&&initial&&moved&&!cam){expired=true;break;}
+            if(scene&&initial&&moved&&!cam&&!teammate){expired=true;break;}
         }
         CHECK(!node.id()&&!node.is_ready());std::this_thread::sleep_for(milliseconds(10));
     }
@@ -73,7 +79,21 @@ int main(int argc,char** argv){
     bootstrap::BaselineId base{71,level,678,1024,1};CHECK(host.publish_dropin(profile,campaign,base));
     CHECK(wait([&]{return guest.dropin_snapshot_complete()&&old.dropin_snapshot_complete();}));
     const auto verified=*guest.dropin_offer(),legacy=*old.dropin_offer();auto wrong=verified;++wrong.token.serial;
-    CHECK(host.capture_npc_models());
+    CHECK(host.capture_npc_models()&&host.capture_npc_host());
+    const auto host_visual=npc_scene::capture_host("Actors/Hero.ogf",{0.f,1.f,4.f},{1.f,0.f,0.f});
+    CHECK(host_visual&&host_visual->model==model_id("actors/hero")&&host.observe_npc_host(host_visual));
+    CHECK(wait([&]{return guest.npc_host_view(verified).has_value();}));
+    auto teammate=guest.npc_host_view(verified);CHECK(teammate->actor==*host_visual&&!guest.npc_host_view(wrong)&&!old.npc_host_view(legacy));
+    CHECK(!guest.observe_npc_host(host_visual)&&!host.npc_host_view(verified)&&!guest.id());
+    CHECK(!npc_scene::capture_host("monsters/boar",{0.f,1.f,4.f},{1.f,0.f,0.f}));
+    CHECK(!npc_scene::capture_host("actors/../wrong",{0.f,1.f,4.f},{1.f,0.f,0.f}));
+    CHECK(host.observe_npc_host(std::nullopt)&&wait([&]{return !guest.npc_host_view(verified);}));
+    CHECK(host.observe_npc_host(host_visual)&&wait([&]{return guest.npc_host_view(verified).has_value();}));
+    auto suit=*host_visual;suit.model=model_id("actors/hero_suit");suit.cm[0]=100;
+    CHECK(host.observe_npc_host(suit)&&wait([&]{auto v=guest.npc_host_view(verified);return v&&v->actor==suit;}));
+    CHECK(wait([&]{return !guest.npc_host_view(verified);},1200));
+
+
     // A view anchor comes only from the actual host's optional scene stream.
     const auto camera=npc_scene::capture_camera({-5.0f,20.0f,30.0f},{0.f,.5f,.8660254f});
     CHECK(camera&&host.observe_npc_camera(camera));
@@ -120,8 +140,9 @@ int main(int argc,char** argv){
     CHECK(wait([&]{return !guest.npc_scene_view(verified);},2000));
     CHECK(guest.dropin_snapshot_complete()&&!old.npc_scene_view(legacy));
     CHECK(host.observe_npc_camera(camera)&&wait([&]{return guest.npc_camera_view(verified).has_value();}));
+    CHECK(host.observe_npc_host(host_visual)&&wait([&]{return guest.npc_host_view(verified).has_value();}));
     host.fence_dropin();
-    CHECK(wait([&]{return !guest.dropin_offer()&&!old.dropin_offer();}));CHECK(!guest.npc_scene_view(verified)&&!guest.npc_camera_view(verified)&&host.sync_members().empty());
+    CHECK(wait([&]{return !guest.dropin_offer()&&!old.dropin_offer();}));CHECK(!guest.npc_scene_view(verified)&&!guest.npc_camera_view(verified)&&!guest.npc_host_view(verified)&&host.sync_members().empty());
     CHECK(npc_scene::model("Actors/Fred.ogf")=="actors\\fred"&&npc_scene::model("ui/Fred.ogf").empty()&&npc_scene::model("actors/../wrong").empty());
     // Fragment validation and no mutation of the committed generation while staging.
     npc_scene::Mirror m;const auto t=verified.token;
@@ -142,6 +163,20 @@ int main(int argc,char** argv){
     npc_scene::CameraMirror cm;CHECK(cm.apply(t,cf)&&cm.view()->pose==*camera);
     CHECK(!cm.apply(t,cf));auto stale=cf;stale.sequence++;stale.token.serial++;CHECK(!cm.apply(t,stale));
     cf.sequence++;cf.pose.reset();CHECK(cm.apply(t,cf)&&!cm.view());
+    // Distinct host body wire: no native/canonical actor ID, strict scope, and
+    // old NPS1/2/3 are never eligible for an unknown ON/type3.
+    CHECK(!npc_scene::host_preview_capable(npc_scene::capability)&&!npc_scene::host_preview_capable(npc_scene::camera_capability)&&
+        !npc_scene::host_preview_capable(0x4e505333)&&npc_scene::host_preview_capable(npc_scene::host_capability)&&
+        npc_scene::host_preview_capable(npc_scene::controlled_host_capability));
+    npc_scene::HostFrame hf{t,1,host_visual};const auto hb=npc_scene::wire::host_encode(hf);
+    CHECK(hb.size()==63&&npc_scene::wire::host_decode(hb.data(),hb.size())&&!npc_scene::wire::host_decode(hb.data(),hb.size()-1));
+    npc_scene::HostMirror hm;CHECK(hm.apply(t,hf)&&hm.view()->actor==*host_visual&&!hm.apply(t,hf));
+    auto foreign=hf;foreign.sequence=2;foreign.token.serial++;CHECK(!hm.apply(t,foreign));
+    hf.sequence=2;hf.actor.reset();CHECK(hm.apply(t,hf)&&!hm.view());
+    auto foot=npc_scene::pose(*host_visual);
+    CHECK(!npc_scene::host_body_visible(foot,{0.f,2.55f,4.f}));
+    CHECK(npc_scene::host_body_visible(foot,{1.f,2.55f,4.f}));
+    CHECK(!npc_scene::host_body_visible(foot,{200.f,2.55f,4.f}));
     // Deterministic interpolation, shortest turn, settle and teleport.
     npc_scene::Track track;const auto t0=npc_scene::Clock::time_point{}+seconds(1);
     npc_scene::Row r{1,2,{0,0,0},17900};auto pose=npc_scene::pose(r);CHECK(track.accept(1,pose,t0));

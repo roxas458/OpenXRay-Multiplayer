@@ -15,6 +15,17 @@ bool flush_camera(ENetPeer* peer,Probe& p,Clock::time_point now){
     if(!send_bytes(peer,npc_scene::wire::camera_encode({*p.offered,camera_sequence,pose})))return false;
     p.camera_sent=camera_sequence;return true;
 }
+bool host_preview_requested=false;
+std::optional<npc_scene::HostActor> host_preview_actor;
+std::uint32_t host_preview_sequence{};
+Clock::time_point host_preview_sampled{},host_preview_received{};
+npc_scene::HostMirror host_preview_mirror;
+bool flush_host_preview(ENetPeer* peer,Probe& p,Clock::time_point now){
+    if(!p.host_preview||!p.offered||!p.query_mark||!host_preview_sequence||p.host_preview_sent==host_preview_sequence)return true;
+    const auto actor=(now-host_preview_sampled<std::chrono::milliseconds(400))?host_preview_actor:std::nullopt;
+    if(!send_bytes(peer,npc_scene::wire::host_encode({*p.offered,host_preview_sequence,actor})))return false;
+    p.host_preview_sent=host_preview_sequence;return true;
+}
 bool flush_npc(ENetPeer* peer,Probe& p,Clock::time_point now){
     if(!p.scene||!p.offered||!p.query_mark||!npc_image||now-npc_observed>std::chrono::milliseconds(600))return true;
     if(p.scene_page&&now-p.scene_started>=std::chrono::milliseconds(600)){p.scene_page.reset();p.scene_offset=0;}

@@ -10,6 +10,7 @@
 #include "GameTask.h"
 #include "GametaskManager.h"
 #include "Actor.h"
+#include "Inventory.h"
 #include "entity_alive.h"
 #include "Level.h"
 #include "xrUICore/ui_base.h"
@@ -68,7 +69,7 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
     const u32 count=objects.o_count();
     s.local_scan_complete=false;
     const bool shared=native::shared_campaign();
-    if(count>8192){if(host&&shared){native::publish_agent_scan(false,{});if(native::capture_npc_models()){native::publish_npc_models({});native::publish_npc_camera(std::nullopt);}}return;}
+    if(count>8192){if(host&&shared){native::publish_agent_scan(false,{});if(native::capture_npc_models()){native::publish_npc_models({});native::publish_npc_camera(std::nullopt);}if(native::capture_npc_host())native::publish_npc_host(std::nullopt);}return;}
     bool complete=true;
     agent_roster::List roster;
     const bool render_scan=host&&shared&&native::capture_npc_models();
@@ -83,6 +84,18 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
            !g_pGamePersistent->IsMainMenuActive())
             shot=npc_scene::capture_camera({p.x,p.y,p.z},{d.x,d.y,d.z});
         native::publish_npc_camera(std::move(shot));
+    }
+    if(host&&shared&&native::capture_npc_host()){
+        // Actual native story actor visual; do not put the singleton into the
+        // A-Life incarnation roster or CObjectList on the other process.
+        std::optional<npc_scene::HostActor> shot;
+        const auto& p=actor.Position();const auto& k=actor.XFORM().k;
+        if(actor.getReady()&&!actor.getDestroy()&&actor.g_Alive()&&actor.Visual()&&
+           Level().ObjectSpace.GetBoundingVolume().contains(p)&&!g_pGamePersistent->IsMainMenuActive()){
+            const auto visual=actor.inventory().ItemFromSlot(OUTFIT_SLOT)?actor.cNameVisual():actor.GetDefaultVisualOutfit();
+            if(visual.c_str())shot=npc_scene::capture_host(visual.c_str(),{p.x,p.y,p.z},{k.x,k.y,k.z});
+        }
+        native::publish_npc_host(std::move(shot));
     }
     std::set<std::uint16_t> present;
     for(u32 i=0;i<count;++i) {

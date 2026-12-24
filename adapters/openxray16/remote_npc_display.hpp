@@ -68,6 +68,7 @@ public:
             if(root==this)submitted_.fetch_add(1,std::memory_order_relaxed); // main-pass native submission, NOT visible pixels
         }
     }
+    void hide(){spatial_unregister();}
     void place(const Fvector& position,float yaw,bool moving){
         if(!renderable.visual)return;
         renderable.xform.identity();
@@ -92,10 +93,11 @@ public:
 class Scene final {
     struct Entry {std::uint64_t model{};npc_scene::Track pose;std::unique_ptr<Mesh> mesh;};
     // Counter's lifetime strictly encloses all mesh references.
-    std::atomic<std::uint64_t> submitted_{0};
-    std::map<std::uint64_t,Entry> pool_;Models models_;std::optional<bootstrap::Token> token_;lifetime::Mark link_;
+    std::atomic<std::uint64_t> submitted_{0},submitted_host_{0};
+    std::map<std::uint64_t,Entry> pool_;Entry host_;Models models_;std::optional<bootstrap::Token> token_;lifetime::Mark link_;
     npc_scene::Track camera_track_;bool camera_valid_=false;
-    std::uint64_t last_reported_=0;
+    std::uint64_t last_reported_=0,last_host_reported_=0;
+    void clear_presentation(){pool_.clear();host_={};}
     bool native_safe()const{
         return g_pGameLevel&&g_pGamePersistent&&GEnv.Render&&!GEnv.isDedicatedServer&&Level().pLevel&&
            !FS.m_Flags.test(CLocatorAPI::flNeedRescan)&&FS.path_exist("$game_meshes$")&&!Level().Server&&!Level().game&&!Level().bReady&&
@@ -109,31 +111,55 @@ class Scene final {
         return true;
     }
     static Fvector position(const npc_scene::Pose& p){Fvector v;v.set(p.metres[0],p.metres[1],p.metres[2]);return v;}
+    void update_host(const Endpoint& peer,const bootstrap::Offer& verified,Clock::time_point now,unsigned& created){
+        const auto shot=peer.npc_host_view(verified);
+        if(!shot){host_={};return;}
+        const auto& h=shot->actor;const auto target=npc_scene::pose(h);
+        const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
+        if(!bounds.contains(position(target))){host_={};return;}
+        if(host_.model!=h.model&&host_.model)host_={};
+        host_.pose.accept(shot->sequence,target,now);
+        const auto p=host_.pose.sample(now);
+        const auto& eye=Device.vCameraPosition;const std::array<float,3> camera{eye.x,eye.y,eye.z};
+        if(!bounds.contains(position(p))||!npc_scene::host_body_visible(target,camera)||!npc_scene::host_body_visible(p,camera)){
+            if(host_.mesh)host_.mesh->hide();return;
+        }
+        if(host_.model!=h.model){
+            if(created>=2)return;
+            host_.model=h.model;
+            // Host player needs a local ACTOR mesh. No monsters/props and no
+            // synthesized fallback outfit if the exact verified asset is absent.
+            const auto path=npc_scene::host_model(models_.get(h.model));
+            if(!path.empty()){string_path file;const auto asset=path+".ogf";
+                if(FS.exist(file,"$game_meshes$",asset.c_str())){host_.mesh=std::make_unique<Mesh>(path,submitted_host_);++created;}}
+        }
+        if(host_.mesh)host_.mesh->place(position(p),p.yaw,host_.pose.moving(now));
+    }
 public:
     // clear BEFORE destroying the stage's SpatialSpace or unloading the renderer.
     void clear(){
-        pool_.clear();models_.clear();token_.reset();link_={};camera_track_={};camera_valid_=false;
-        last_reported_=0;submitted_.store(0,std::memory_order_relaxed);
+        clear_presentation();models_.clear();token_.reset();link_={};camera_track_={};camera_valid_=false;
+        last_reported_=0;last_host_reported_=0;submitted_.store(0,std::memory_order_relaxed);submitted_host_.store(0,std::memory_order_relaxed);
     }
     // Main-thread frame stage only. Derive camera basis/matrices locally; no
     // remote float matrix, fov, clip planes, actor, inputs or stock Ready.
     bool apply_camera(const Endpoint& peer,const bootstrap::Offer& verified){
         if(!bind(peer,verified))return false;
         const auto shot=peer.npc_camera_view(verified);
-        if(!shot||!Device.dwWidth||!Device.dwHeight){pool_.clear();camera_valid_=false;camera_track_={};return false;}
+        if(!shot||!Device.dwWidth||!Device.dwHeight){clear_presentation();camera_valid_=false;camera_track_={};return false;}
         const auto now=Clock::now();const auto p=npc_scene::pose(shot->pose);
         const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
-        if(!bounds.contains(position(p))){pool_.clear();camera_valid_=false;camera_track_={};return false;}
+        if(!bounds.contains(position(p))){clear_presentation();camera_valid_=false;camera_track_={};return false;}
         camera_track_.accept(shot->sequence,p,now,2.f);
         const auto q=camera_track_.sample(now);
         const auto at=position(q);
-        if(!bounds.contains(at)){pool_.clear();camera_valid_=false;camera_track_={};return false;}
+        if(!bounds.contains(at)){clear_presentation();camera_valid_=false;camera_track_={};return false;}
         const float h=std::cos(q.pitch);
         Fvector direction,top,right;
         direction.set(h*std::sin(q.yaw),std::sin(q.pitch),h*std::cos(q.yaw));
         right.set(std::cos(q.yaw),0,-std::sin(q.yaw));top.crossproduct(direction,right);
         const float aspect=float(Device.dwHeight)/float(Device.dwWidth);
-        if(!std::isfinite(aspect)||aspect<.1f||aspect>10.f){camera_valid_=false;pool_.clear();return false;}
+        if(!std::isfinite(aspect)||aspect<.1f||aspect>10.f){camera_valid_=false;clear_presentation();return false;}
         Device.vCameraPosition=at;Device.vCameraDirection=direction;Device.vCameraTop=top;Device.vCameraRight=right;
         Device.fFOV=65.f;Device.fASPECT=aspect;
         Device.mView.build_camera_dir(at,direction,top);
@@ -146,10 +172,14 @@ public:
     void update(const Endpoint& peer,const bootstrap::Offer& verified){
         // Update before render, never from a renderer worker.
         if(!bind(peer,verified))return;
-        if(!camera_valid_){pool_.clear();return;}
+        if(!camera_valid_){clear_presentation();return;}
+        const auto now=Clock::now();unsigned created=0;
+        update_host(peer,verified,now,created);
+        const auto main=submitted_host_.load(std::memory_order_relaxed);
+        if(main&&!last_host_reported_){Msg("OXRMP: spectator first native host player main-pass visual submission");last_host_reported_=main;}
         const auto rows=peer.npc_scene_view(verified);
         if(!rows){pool_.clear();return;}
-        const auto now=Clock::now();using Near=std::pair<float,const npc_scene::Row*>;
+        using Near=std::pair<float,const npc_scene::Row*>;
         std::vector<Near> nearby;const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
         for(const auto& r:rows->rows){const auto p=position(npc_scene::pose(r));
             const float dist=Device.vCameraPosition.distance_to_sqr(p);
@@ -158,7 +188,6 @@ public:
         if(nearby.size()>32)nearby.resize(32);
         std::set<std::uint64_t> seen;for(const auto& n:nearby)seen.insert(n.second->id);
         for(auto it=pool_.begin();it!=pool_.end();)if(!seen.count(it->first))it=pool_.erase(it);else ++it;
-        unsigned created=0;
         for(const auto& n:nearby){
             const auto& r=*n.second;auto& e=pool_[r.id];
             if(e.model!=r.model){
@@ -184,5 +213,6 @@ public:
         }
     }
     std::uint64_t main_pass_submissions()const noexcept{return submitted_.load(std::memory_order_relaxed);}
+    std::uint64_t host_main_pass_submissions()const noexcept{return submitted_host_.load(std::memory_order_relaxed);}
 };
 }

@@ -11,6 +11,15 @@ constexpr float radians_per_cdeg=.0001745329252f, tau=6.28318530718f;
 struct Pose {std::array<float,3> metres{};float yaw{},pitch{};};
 inline Pose pose(const Row& r){return {{r.cm[0]*.01f,r.cm[1]*.01f,r.cm[2]*.01f},r.yaw*radians_per_cdeg,0};}
 inline Pose pose(const Camera& c){return {{c.cm[0]*.01f,c.cm[1]*.01f,c.cm[2]*.01f},c.yaw*radians_per_cdeg,c.pitch*radians_per_cdeg};}
+inline Pose pose(const HostActor& h){return {{h.cm[0]*.01f,h.cm[1]*.01f,h.cm[2]*.01f},h.yaw*radians_per_cdeg,0};}
+// Avoid projecting a first-person observer's own camera inside the host
+// body. A separate guest standing nearby still sees the teammate.
+inline bool host_body_visible(const Pose& foot,const std::array<float,3>& eye){
+    const float x=foot.metres[0]-eye[0],z=foot.metres[2]-eye[2],y=eye[1]-foot.metres[1];
+    if(!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(z))return false;
+    const auto horizontal=x*x+z*z;
+    return horizontal+y*y<=22500.f&&!(horizontal<=.4225f&&y>=-.4f&&y<=2.4f);
+}
 inline float distance_sq(const Pose& a,const Pose& b){
     float out=0;for(unsigned i=0;i<3;++i){const float d=a.metres[i]-b.metres[i];out+=d*d;}return out;
 }

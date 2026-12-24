@@ -69,6 +69,8 @@ bool publish_agent_scan(bool complete,agent_roster::List rows);
 bool capture_npc_models() noexcept;
 void publish_npc_models(const std::map<std::uint64_t,std::uint64_t>& models);
 void publish_npc_camera(std::optional<npc_scene::Camera>);
+bool capture_npc_host() noexcept;
+void publish_npc_host(std::optional<npc_scene::HostActor>);
 bool agent_scan_verified();
 bool observe_agent(const AgentState& state);
 bool observe_quest(const QuestState& state);

@@ -18,7 +18,12 @@ try:
         child = subprocess.Popen([sys.argv[1], role, port], stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT, text=True)
         children.append(child)
-    for child, marker in zip(children, ("HOST_CLEAN", "SCENE_FRAME_AND_WITHDRAWAL", "LEGACY_OBSERVATION_ONLY")):
+    markers=["HOST_CLEAN", "SCENE_FRAME_AND_WITHDRAWAL", "LEGACY_OBSERVATION_ONLY"]
+    if len(sys.argv)==3: # optional executable from the preceding NPS2 revision
+        child=subprocess.Popen([sys.argv[2], "scene", port], stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True)
+        children.append(child);markers.append("SCENE_FRAME_AND_WITHDRAWAL")
+    for child, marker in zip(children,markers):
         out, _ = child.communicate(timeout=14)
         print(out, end="")
         if child.returncode != 0 or marker not in out:

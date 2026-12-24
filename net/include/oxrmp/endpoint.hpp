@@ -29,6 +29,9 @@ public:
     npc_scene::View npc_scene_view(const bootstrap::Offer& verified) const;
     bool observe_npc_camera(std::optional<npc_scene::Camera>);
     std::optional<npc_scene::CameraImage> npc_camera_view(const bootstrap::Offer& verified) const;
+    bool capture_npc_host() const;
+    bool observe_npc_host(std::optional<npc_scene::HostActor>);
+    std::optional<npc_scene::HostImage> npc_host_view(const bootstrap::Offer& verified) const;
     bool publish_dropin(const Profile& native_target,party_profile::Guid campaign,const bootstrap::BaselineId& exact_native_image);
     void fence_dropin();
     lifetime::Mark dropin_link_lifetime()const noexcept; // local pending guest socket only, not membership/ready
