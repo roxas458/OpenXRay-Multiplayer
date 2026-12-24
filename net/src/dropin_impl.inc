@@ -14,6 +14,7 @@ struct ObserverActions {
 struct NativeGuestStage {
     std::optional<native_guest_actor::Source> source;
     std::optional<native_guest_actor::Observation> identity;
+    std::optional<native_guest_actor::Observation> announced; // actual last sent OV1 row, not latest unsent native pose
     std::uint32_t sequence{};
     Clock::time_point verified_at{},sent_at{};
     bool retired=false,withdrawn=false;
@@ -43,11 +44,35 @@ struct NativeGuestStage {
         std::uint32_t ack_sequence{};
         bool retired{},withdrawn{};
     } role;
+    struct DialogueStage{
+        bool subscribed{},handling{};std::uint32_t seen{},sent{};
+        Clock::time_point accepted_at{},expires{},request_at{};
+        std::optional<native_guest_dialogue::Request> pending;
+        native_guest_dialogue::Outcome current{native_guest_dialogue::Status::idle,{},{},{},{},{}};
+        std::optional<std::pair<std::uint32_t,native_guest_dialogue::Outcome>> response;
+        std::deque<std::pair<Clock::time_point,native_guest_dialogue::Event>> events;
+    } dialogue;
     struct VisualSceneStage {
         std::optional<native_npc_identity::Scope> request;
         std::optional<native_ground_scene::Rows> last;
         std::uint32_t sequence{};Clock::time_point sent{};
     } observed_scene;
+    struct AtmosphereStage {
+        std::optional<native_atmosphere::Scope> request;
+        std::uint32_t sequence{},revision{};Clock::time_point sent{};
+    } atmosphere;
+    struct SolvedStage {
+        std::optional<native_solved_body::Scope> request;
+        std::optional<native_solved_body::HostSource> source;
+        std::optional<native_solved_body::NativeSample> last;
+        std::optional<native_solved_body::Frame> sent;
+        Clock::time_point verified_at{};bool retired{},withdrawn{};
+    } solved_body;
+    struct CombatStage {
+        std::optional<native_combat::Scope> request;
+        std::optional<native_combat::Rows> last;
+        std::uint32_t sequence{};Clock::time_point sent{};
+    } combat;
 };
 struct BoundObserverInput {
     observer_control::Lease lease;
@@ -85,6 +110,7 @@ static constexpr auto probe_ttl=std::chrono::milliseconds(2500);
     #include "observer_journal_impl.inc"
 Clock::time_point last_probe_frame{},probe_queried{},probe_confirmed{};
 std::uint32_t query_number{};bool query_pending=false,live_confirmed=false;
+#include "native_guest_dialogue_state.inc"
 #include "native_guest_actor_state.inc"
 #include "observer_action_state.inc"
 #include "observer_control_impl.inc"
@@ -93,6 +119,7 @@ std::uint32_t query_number{};bool query_pending=false,live_confirmed=false;
 #include "corpse_scene_impl.inc"
 #include "observer_action_impl.inc"
 #include "native_guest_actor_impl.inc"
+#include "native_guest_dialogue_impl.inc"
 bool refresh_probe(Clock::time_point now){
     if(!remote_offer||!probe_guest||!probe_guest->complete())return true;
     if(query_pending)return now-probe_queried<probe_ttl;
@@ -108,7 +135,10 @@ void probe_left(ENetPeer* peer){
 }
 void drop_probe(ENetPeer* p){probe_left(p);enet_peer_disconnect_now(p,0);}
 void revoke_probes(){
+    native_guest_dialogue_host_events.clear();native_guest_dialogue_enabled=false;native_guest_dialogue_host_seq=0;
     native_ground_rows.reset();native_ground_sampled={};
+    native_atmosphere_source.reset();native_atmosphere_world=0;native_atmosphere_sampled={};
+    native_managed_combat_rows.clear();native_managed_combat_sampled={};
     corpse_image.reset();corpse_sampled={};corpse_observed={};
     visual_rows.clear();visual_sampled={};
     companion_scene_bodies.clear();companion_scene_sampled={};
@@ -158,6 +188,7 @@ bool service_probe(const ENetEvent& e){
     std::unique_ptr<ENetPacket,decltype(&enet_packet_destroy)> pkt(e.packet,enet_packet_destroy);
     if(pkt&&observer_control::wire::prefix(pkt->data,pkt->dataLength))return service_observer(e,pkt->data,pkt->dataLength,now);
     if(pkt&&observer_action::wire::prefix(pkt->data,pkt->dataLength))return service_observer_action(e,pkt->data,pkt->dataLength,now);
+    if(pkt&&native_guest_dialogue::wire::prefix(pkt->data,pkt->dataLength))return service_native_guest_dialogue(e,pkt->data,pkt->dataLength,now);
     if(pkt&&native_guest_actor::wire::prefix(pkt->data,pkt->dataLength))return service_native_guest_actor(e,pkt->data,pkt->dataLength,now);
     if(!pkt||e.channelID!=0){if(server){drop_probe(e.peer);return true;}return false;}
     const auto* d=pkt->data;const auto n=pkt->dataLength;
@@ -275,6 +306,7 @@ void flush_probes(Clock::time_point now){
         expire_observer_actions(peer,m,now);
         flush_observer(peer,m,now);
         flush_native_guest_actor(peer,m,now);
+        flush_native_guest_dialogue(peer,m,now);
         if(!m.requested||travel_frozen||ground_blocked||!sent_ready)continue;
         auto writable=[&]{return peer->reliableDataInTransit<12288&&enet_list_size(&peer->outgoingCommands)<24;};
         if(!writable())continue;
@@ -299,7 +331,9 @@ void flush_probes(Clock::time_point now){
         if(writable()&&!flush_corpse_scene(peer,m,now)){drop_probe(peer);continue;}
         if(writable()&&!flush_npc(peer,m,now)){drop_probe(peer);continue;}
         if(writable()&&!flush_native_npc_identity(peer,m,now)){drop_probe(peer);continue;}
-        if(writable()&&!flush_native_ground_scene(peer,m,now))drop_probe(peer);
+        if(writable()&&!flush_native_ground_scene(peer,m,now)){drop_probe(peer);continue;}
+        if(writable()&&!flush_native_atmosphere(peer,m,now)){drop_probe(peer);continue;}
+        if(writable()&&!flush_native_combat(peer,m,now))drop_probe(peer);
 
     }
 }

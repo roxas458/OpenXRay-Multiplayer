@@ -11,12 +11,14 @@ struct OXRMPPreparedBodyParams {
     Fvector foot, size, restrictor_radii;
     u16 material;
     float mass, air_control, collision_damage_squared, jump_speed;
+    float restrictor_height{}; // actual unchanged stock initial restrictor height
 };
 XRPHYSICS_API bool oxrmp_prepared_body_clearance(u64 serial, const CObjectSpace* os, const CObjectList* lo, const Fvector& foot, const Fvector& size);
 XRPHYSICS_API bool oxrmp_prepare_physics_body(u64 serial, const CObjectSpace* os, const CObjectList* lo, CPHCharacter* body, IPhysicsShellHolder* owner, const OXRMPPreparedBodyParams& params);
 XRPHYSICS_API bool oxrmp_prepared_body_exact(u64 serial, const CObjectSpace* os, const CObjectList* lo, CPHCharacter* body, const IPhysicsShellHolder* owner, const OXRMPPreparedBodyParams& params) noexcept;
 XRPHYSICS_API bool oxrmp_destroy_prepared_body(u64 serial, const CObjectSpace* os, const CObjectList* lo, CPHCharacter* body, const IPhysicsShellHolder* owner) noexcept;
 XRPHYSICS_API bool oxrmp_refresh_prepared_body(u64 serial, const CObjectSpace* os, const CObjectList* lo, CPHCharacter* body, IPhysicsShellHolder* owner, const OXRMPPreparedBodyParams& prior, const Fvector& next_foot);
+XRPHYSICS_API bool oxrmp_refresh_solved_prepared_body(u64, const CObjectSpace*, const CObjectList*, CPHCharacter*, IPhysicsShellHolder*, const OXRMPPreparedBodyParams&, const Fvector&, const Fvector&);
 class ISpatial;
 XRPHYSICS_API bool oxrmp_publish_prepared_scene_rows(u64 serial, const CObjectSpace*, const CObjectList*, const ISpatial* const*, std::size_t) noexcept;
 XRPHYSICS_API bool oxrmp_retire_prepared_scene_rows(u64 serial, const CObjectSpace*, const CObjectList*) noexcept;""","explicit native private body API")
@@ -41,7 +43,8 @@ XRPHYSICS_API bool oxrmp_retire_prepared_scene_rows(u64 serial, const CObjectSpa
     bool PrepareBody(const CObjectSpace*, const CObjectList*, CPHCharacter*, IPhysicsShellHolder*, const OXRMPPreparedBodyParams&);
     bool PreparedBodyExact(const CObjectSpace*, const CObjectList*, CPHCharacter*, const IPhysicsShellHolder*, const OXRMPPreparedBodyParams&) noexcept;
     bool DestroyPreparedBody(const CObjectSpace*, const CObjectList*, CPHCharacter*, const IPhysicsShellHolder*) noexcept;
-    bool RefreshPreparedBody(const CObjectSpace*, const CObjectList*, CPHCharacter*, IPhysicsShellHolder*, const OXRMPPreparedBodyParams&, const Fvector&);""","native role methods")
+    bool RefreshPreparedBody(const CObjectSpace*, const CObjectList*, CPHCharacter*, IPhysicsShellHolder*, const OXRMPPreparedBodyParams&, const Fvector&);
+    bool RefreshSolvedPreparedBody(const CObjectSpace*, const CObjectList*, CPHCharacter*, IPhysicsShellHolder*, const OXRMPPreparedBodyParams&, const Fvector&, const Fvector&);""","native role methods")
     out[path]=data
     path=physics/"PHWorld.cpp"
     data=replace(prior[path],"void CPHWorld::AddObject(CPHObject* object)\n{\n    R_ASSERT(!PreparedOnly());","void CPHWorld::AddObject(CPHObject* object)\n{\n    R_ASSERT(!PreparedOnly() || PreparedBodyAdding(object));","allow exactly owner-armed add, no generic physics row")
@@ -116,11 +119,11 @@ bool CPHActorCharacter::PreparedBodyGeoms(const OXRMPPreparedBodyParams& params)
         if (!restrictor || restrictor->m_character!=this || !restrictor->m_restrictor || !restrictor->m_restrictor_transform ||
             dGeomGetBody(restrictor->m_restrictor_transform)!=m_body) return false;
         float radius{},height{};dGeomCylinderGetParams(restrictor->m_restrictor,&radius,&height);
-        if (!close(radius,expected_radii[index++]) || !close(height,size.y)) return false;
+        if (!close(radius,expected_radii[index++]) || !close(height,params.restrictor_height>0.f?params.restrictor_height:size.y)) return false;
         const auto* ud=dGeomGetUserData(restrictor->m_restrictor);
         if (!ud || ud->material!=material || ud->ph_object!=this || ud->ph_ref_object!=m_phys_ref_object || ud->b_static_colide) return false;
     }
-    const float radius=std::min(size.x,size.z)*.5f,cylinder=std::max(.01f,size.y-2.f*radius);
+    const float radius=std::min(size.x,size.z)*.5f,raw_cylinder=size.y-2.f*radius,cylinder=raw_cylinder<0.f?.01f:raw_cylinder;
     const float k=1.20f,doun=radius*std::sqrt(1.f-1.f/k/k)/2.f;
     float shell_r{},shell_h{};dGeomCylinderGetParams(m_geom_shell,&shell_r,&shell_h);
     if (!close(shell_r,radius/k)||!close(shell_h,cylinder+doun)||!close(dGeomSphereGetRadius(m_wheel),radius)||
@@ -150,6 +153,7 @@ private:
     friend class oxrmp::guest_actor::Prepared;
     bool configure_prepared_body(const CPhysicsShellHolder* owner, const oxrmp::guest_actor::body_config::Config& config, const Fvector& foot);
     bool accept_prepared_body_position(const CPhysicsShellHolder* owner, const Fvector& foot) noexcept;
+    bool accept_prepared_body_stance(const CPhysicsShellHolder* owner, u32 id, const Fvector& foot) noexcept;
     float prepared_collision_factor() const noexcept { return fCollisionDamageFactor*fCollisionDamageFactor; }
 public:""","exact native local movement configuration")
     data=replace(data,"#pragma once", "#pragma once\nnamespace oxrmp::guest_actor { class Prepared; namespace body_config { struct Config; } }", "prepared local config forward declaration")
@@ -202,6 +206,17 @@ bool CPHMovementControl::accept_prepared_body_position(const CPhysicsShellHolder
     trying_times[0]=trying_times[1]=trying_times[2]=trying_times[3]=u32(-1);
     for(auto& pose:trying_poses)pose.set(vPosition);
     return true;
+}
+bool CPHMovementControl::accept_prepared_body_stance(const CPhysicsShellHolder* owner, u32 id, const Fvector& foot) noexcept
+{
+    // Geometry/foot have already been verified by the exact private world.
+    // Stock ActivateBox would resize the body again; only synchronize its
+    // actual controller box and read cache. No dynamic activation probe.
+    if(id>=3||!accept_prepared_body_position(owner,foot))return false;
+    Fvector size;boxes[id].getsize(size);
+    if(!std::isfinite(size.x)||!std::isfinite(size.y)||!std::isfinite(size.z)||
+       std::abs(m_character->FootRadius()-std::min(size.x,size.z)*.5f)>.0005f)return false;
+    m_dwCurBox=id;aabb.set(boxes[id]);return BoxID()==id;
 }
 void CPHMovementControl::AllocateCharacterObject(CharacterType type)""","native movement defaults and exact configured capsule, checked held body cache")
     data=replace(data,'#include "xrPhysics/PHActorCharacter.h"','#include "xrPhysics/PHActorCharacter.h"\n#include "prepared_guest_body_config.hpp"',"stock local config")

@@ -19,11 +19,26 @@ native_ground_scene::Mirror native_ground_mirror;
 Clock::time_point native_ground_received{};
 std::optional<native_ground_scene::Rows> native_ground_rows;
 Clock::time_point native_ground_sampled{};
+std::optional<native_atmosphere::Scope> native_atmosphere_request;
+native_atmosphere::Mirror native_atmosphere_mirror;
+Clock::time_point native_atmosphere_received{};
+std::optional<native_atmosphere::Sample> native_atmosphere_source;
+std::uint32_t native_atmosphere_world{};Clock::time_point native_atmosphere_sampled{};
+std::optional<native_solved_body::Scope> native_solved_body_requested;
+native_solved_body::Mirror native_solved_body_mirror;
+Clock::time_point native_solved_body_received{};
+std::optional<native_combat::Scope> native_combat_request;native_combat::Mirror native_combat_mirror;Clock::time_point native_combat_received{};
+struct ManagedCombat{native_combat::ManagedSample actual;native_combat::Row row;};
+std::vector<ManagedCombat> native_managed_combat_rows;Clock::time_point native_managed_combat_sampled{};
 void clear_native_guest_actor(){
+    native_solved_body_requested.reset();native_solved_body_mirror={};native_solved_body_received={};
+    clear_native_guest_dialogue();
     native_guest_role_requested.reset();native_guest_role_local.reset();native_guest_role_mirror={};native_guest_role_received={};native_guest_role_ack=0;native_guest_motion_seq=0;native_guest_motion_sent={};
     native_guest_actor_mirror={};native_guest_actor_received={};
     native_guest_game_request.reset();native_guest_game_mirror={};native_guest_game_received={};
     native_npc_identity_request.reset();native_npc_identity_mirror={};native_npc_identity_received={};
     if(native_visual_scene_request){visual_mirror={};visual_received={};corpse_mirror={};corpse_received={};}
     native_visual_scene_request.reset();native_ground_mirror={};native_ground_received={};
+    native_atmosphere_request.reset();native_atmosphere_mirror={};native_atmosphere_received={};
+    native_combat_request.reset();native_combat_mirror={};native_combat_received={};
 }

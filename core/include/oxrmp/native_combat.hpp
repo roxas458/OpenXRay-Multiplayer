@@ -1,0 +1,119 @@
+#pragma once
+#include "oxrmp/native_npc_identity.hpp"
+#include "oxrmp/visual_overlay.hpp"
+#include "oxrmp/observer_scene.hpp"
+#include <map>
+
+namespace oxrmp::native_combat {
+// OV9: closed, explicitly subscribed actual native render observations.
+// This wire contains no requests for fire/aim/reload, stock packets, hits,
+// damage, ammo, sound names, asset paths, or actor spawn. Subject IDs are
+// separate render/canonical domains, never native stock IDs.
+using Scope=native_npc_identity::Scope;
+using native_npc_identity::same_owner;
+using Stock=visual_overlay::StockState;
+using Kind=visual_overlay::Kind;
+constexpr std::size_t max_rows=12;
+enum class Domain:std::uint8_t {host,npc,companion};
+struct Row {
+    Domain domain{};std::uint64_t id{},birth{},role{},step{},model{},held{};Stock stock{};
+    std::uint8_t addons{};std::array<std::int32_t,3> cm{};std::int16_t yaw{};
+    auto key()const{return std::tie(domain,id);}
+    bool operator==(const Row& x)const{return std::tie(domain,id,birth,role,step,model,held,stock,addons,cm,yaw)==
+        std::tie(x.domain,x.id,x.birth,x.role,x.step,x.model,x.held,x.stock,x.addons,x.cm,x.yaw);}
+};
+using Rows=std::vector<Row>;
+inline bool valid(const Row& r){
+    if(r.domain>Domain::companion||!r.model||r.stock.kind>Kind::aim||r.stock.health>1000||r.addons>7||
+       r.yaw<-18000||r.yaw>18000||!std::all_of(r.cm.begin(),r.cm.end(),[](auto n){return n>=-100000000&&n<=100000000;}))return false;
+    if((r.domain==Domain::host&&r.id)||(r.domain!=Domain::host&&!r.id))return false;
+    if(r.domain==Domain::companion){if(!r.birth||!r.role||!r.step||r.stock.kind==Kind::death)return false;}
+    else if(r.birth||r.role||r.step)return false;
+    if(r.stock.kind==Kind::death)return r.domain==Domain::npc&&!r.stock.health&&!r.held&&!r.stock.held_model&&!r.addons&&!r.stock.zoom&&r.stock.clip;
+    if(!r.stock.health||bool(r.held)!=bool(r.stock.held_model)||(!r.held&&(r.addons||r.stock.zoom)))return false;
+    if(r.stock.kind==Kind::idle)return !r.stock.clip;
+    if(!r.held)return false;
+    // Real action state may exist without an active/locally matched clip. It
+    // must not synthesize an animation or new firing/reload event.
+    return r.stock.kind!=Kind::aim||r.stock.zoom;
+}
+inline std::optional<Row> from_world(const visual_overlay::Row& r){
+    if(!visual_overlay::valid(r)||!r.actual||(r.held&&!r.addons_known))return {};
+    Row out{r.id?Domain::npc:Domain::host,r.id,0,0,0,r.model,r.held,*r.actual,r.addons,r.cm,r.yaw};
+    if((r.kind==Kind::death)!=(out.stock.kind==Kind::death))return {};
+    return valid(out)?std::optional<Row>(out):std::nullopt;
+}
+// Native host-only source. The Endpoint independently matches its actual
+// unretired subject role/grant/solved body and exact native actor identity.
+// Not a serializable player row or a client-authored event.
+struct ManagedSample {
+    observer_control::Lease lease;native_guest_actor::Observation actor;
+    std::uint64_t step{},model{},held{};Stock stock{};std::uint8_t addons{};
+};
+inline std::optional<visual_overlay::Row> overlay(const Row& r){
+    if(!valid(r))return {};
+    visual_overlay::Row out{r.id,r.model,r.held,r.stock.clip,r.cm,r.yaw,r.stock.kind,bool(r.held),r.addons,r.stock};
+    if(!r.stock.clip)out.kind=Kind::idle; // no inferred animation: real prop only
+    return out; // local renderer only; legacy valid()/wire rejects Kind::aim
+}
+enum class Op:std::uint8_t {subscribe=1,snapshot=2,withdraw=3};
+struct Frame {Op op;Scope scope;std::uint32_t sequence{};Rows rows;};
+inline bool valid(const Frame& f){
+    if(!native_npc_identity::valid(f.scope))return false;
+    if(f.op==Op::subscribe)return !f.sequence&&f.rows.empty();
+    if(f.op==Op::withdraw)return f.sequence&&f.rows.empty();
+    if(f.op!=Op::snapshot||!f.sequence||f.rows.size()>max_rows)return false;
+    for(std::size_t i=0;i<f.rows.size();++i){const auto& r=f.rows[i];if(!valid(r)||(i&&!(f.rows[i-1].key()<r.key()))||(r.domain==Domain::companion&&r.id==f.scope.grant))return false;}
+    return true;
+}
+namespace wire {
+namespace c=bootstrap::wire::codec;
+constexpr std::size_t header=87,width=84,limit=header+max_rows*width;
+inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=3&&d[0]=='O'&&d[1]=='V'&&d[2]==9;}
+inline Bytes encode(const Frame& f){
+    if(!valid(f))return {};
+    const auto& s=f.scope;Bytes b{'O','V',9,std::uint8_t(f.op)};c::put_token(b,s.token);c::put(b,s.grant,8);c::put(b,s.world,4);c::put(b,s.actor_sequence,4);c::put(b,f.sequence,4);
+    c::put(b,s.identity.id,2);c::put(b,s.identity.native_client,4);c::put(b,s.identity.birth,8);for(auto x:s.identity.member)c::put(b,x,8);
+    c::put(b,f.rows.size(),1);
+    for(const auto& r:f.rows){c::put(b,std::uint8_t(r.domain),1);for(auto v:{r.id,r.birth,r.role,r.step,r.model,r.held,r.stock.held_model,r.stock.clip})c::put(b,v,8);
+        for(auto v:r.cm){c::put(b,std::uint32_t(v),4);}
+        c::put(b,std::uint16_t(r.yaw),2);c::put(b,r.stock.health,2);c::put(b,std::uint8_t(r.stock.kind),1);c::put(b,r.addons,1);c::put(b,r.stock.zoom?1:0,1);}
+    return b;
+}
+inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
+    if(!prefix(d,n)||n<header||n>limit||d[3]<1||d[3]>3)return {};
+    c::Reader r{d+4,n-4};Frame f{Op(d[3]),{r.token(),r.get(8),std::uint32_t(r.get(4)),std::uint32_t(r.get(4)),{}},std::uint32_t(r.get(4)),{}};
+    auto& i=f.scope.identity;i.id=std::uint16_t(r.get(2));i.native_client=std::uint32_t(r.get(4));i.birth=r.get(8);for(auto& x:i.member)x=r.get(8);
+    const auto count=r.get(1);if(count>max_rows||r.n!=count*width)return {};
+    for(std::size_t n=0;n<count;++n){Row x;x.domain=Domain(r.get(1));x.id=r.get(8);x.birth=r.get(8);x.role=r.get(8);x.step=r.get(8);x.model=r.get(8);x.held=r.get(8);x.stock.held_model=r.get(8);x.stock.clip=r.get(8);
+        for(auto& p:x.cm){const auto u=r.get(4);p=std::int32_t(u<=INT32_MAX?std::int64_t(u):std::int64_t(u)-4294967296LL);}const auto yaw=r.get(2);x.yaw=std::int16_t(yaw<=INT16_MAX?int(yaw):int(yaw)-65536);
+        x.stock.health=std::uint16_t(r.get(2));x.stock.kind=Kind(r.get(1));x.addons=std::uint8_t(r.get(1));const auto zoom=r.get(1);if(zoom>1)return {};x.stock.zoom=zoom!=0;f.rows.push_back(x);}
+    return !r.n&&valid(f)?std::optional<Frame>(std::move(f)):std::nullopt;
+}
+}
+using View=std::shared_ptr<const Frame>;
+inline const Row* match(const View& view,Domain domain,std::uint64_t id,std::uint64_t model){
+    if(!view||!model)return nullptr;
+    const auto key=std::tie(domain,id);const auto it=std::lower_bound(view->rows.begin(),view->rows.end(),key,[](const Row& r,const auto& k){return r.key()<k;});
+    return it!=view->rows.end()&&it->key()==key&&it->model==model?&*it:nullptr;
+}
+class Mirror final {
+    struct Subject{std::uint64_t birth{},role{},step{};};
+    View view_;std::optional<Scope> scope_;std::uint32_t sequence_{};bool retired_=false;
+    std::map<std::uint64_t,Subject> subjects_; // bounded across transient withdrawals of rows
+public:
+    bool apply(const native_guest_actor::View& own,const Frame& f){
+        if(retired_||!valid(f)||f.op==Op::subscribe||f.sequence<=sequence_||!native_npc_identity::matches(own,f.scope)||
+           (scope_&&(!same_owner(*scope_,f.scope)||f.scope.actor_sequence<scope_->actor_sequence)))return false;
+        auto next=subjects_;for(const auto& r:f.rows)if(r.domain==Domain::companion){const auto it=next.find(r.id);
+            if(it!=next.end()&&(it->second.birth!=r.birth||it->second.role!=r.role||r.step<it->second.step))return false;
+            if(it==next.end()&&next.size()>=256)return false;
+            next[r.id]={r.birth,r.role,r.step};}
+        subjects_=std::move(next);scope_=f.scope;sequence_=f.sequence;
+        if(f.op==Op::withdraw){view_.reset();retired_=true;}else view_=std::make_shared<const Frame>(f);
+        return true;
+    }
+    std::uint32_t sequence()const noexcept{return sequence_;}
+    const View& view()const noexcept{return view_;}
+};
+}

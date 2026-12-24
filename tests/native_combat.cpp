@@ -1,0 +1,55 @@
+#include "oxrmp/native_combat.hpp"
+#include "pending_resident_display.hpp"
+#include "pending_resident_book.hpp"
+#include <iostream>
+#include <stdexcept>
+using namespace oxrmp;namespace nc=native_combat;namespace vo=visual_overlay;namespace ng=native_guest_actor;
+#define CHECK(x) do{if(!(x))throw std::runtime_error(std::string("OV9 line ")+std::to_string(__LINE__)+": " #x);}while(false)
+int main()try{
+    const bootstrap::Token token{44,71,2,7};const ng::View own{{17,91,{{100,200,300},9000,750},0,3,token,{5,17},5},16,12};
+    const nc::Scope scope{token,16,5,11,ng::game_identity(own)};
+    const auto body=model_id("actors/hero_starter"),gun=section_id("wpn_pm"),mesh=model_id("weapons/pm/model");
+    const auto aim=vo::clip_id("norm_torso_1_aim_0",vo::Kind::aim),fire=vo::clip_id("norm_torso_1_attack_1",vo::Kind::fire);CHECK(aim&&fire&&!vo::clip_id("norm_torso_1_aim_1",vo::Kind::aim));
+    // Real state with an unavailable local animation is not a fabricated shot.
+    nc::Row host{nc::Domain::host,0,0,0,0,body,gun,{vo::Kind::aim,aim,mesh,1000,true},5,{10,20,30},9000};
+    nc::Row player{nc::Domain::companion,22,44,55,100,body,gun,{vo::Kind::fire,0,mesh,900,false},0,{10,20,30},9000};
+    nc::Row npc{nc::Domain::npc,22,0,0,0,body,0,{vo::Kind::death,vo::clip_id("death_1",vo::Kind::death),0,0,false},0,{10,20,30},0};
+    CHECK(nc::valid(host)&&nc::valid(player)&&nc::valid(npc));
+    const nc::Frame frame{nc::Op::snapshot,scope,1,{host,npc,player}};const auto bytes=nc::wire::encode(frame);CHECK(!bytes.empty()&&bytes[2]==9&&bytes.size()<1200);
+    const auto decoded=nc::wire::decode(bytes.data(),bytes.size());CHECK(decoded&&decoded->rows==frame.rows);
+    for(std::size_t n=0;n<bytes.size();++n){CHECK(!nc::wire::decode(bytes.data(),n));}
+    auto extra=bytes;extra.push_back(1);CHECK(!nc::wire::decode(extra.data(),extra.size()));
+    auto bad=frame;bad.rows.back().id=scope.grant;CHECK(!nc::valid(bad));bad=frame;bad.rows.back().stock.kind=vo::Kind::death;bad.rows.back().stock.health=0;bad.rows.back().held=0;bad.rows.back().stock.held_model=0;CHECK(!nc::valid(bad));
+    auto anim=nc::overlay(player);CHECK(anim&&anim->kind==vo::Kind::idle&&!anim->clip&&anim->actual->held_model==mesh);
+    player.stock.clip=fire;anim=nc::overlay(player);CHECK(anim&&anim->kind==vo::Kind::fire&&anim->clip==fire);
+    anim=nc::overlay(host);CHECK(anim&&anim->kind==vo::Kind::aim&&anim->clip==aim);
+    CHECK(!vo::wire::encode({token,16,1,{*anim}}).size()); // NPSA/v2 cannot accidentally encode aim
+    // Separate identity domains: NPC id 22 is not companion visual grant 22.
+    nc::Mirror mirror;CHECK(mirror.apply(own,frame));CHECK(!mirror.apply(own,frame));
+    CHECK(nc::match(mirror.view(),nc::Domain::companion,22,body)->birth==44);
+    CHECK(nc::match(mirror.view(),nc::Domain::npc,22,body)->stock.kind==vo::Kind::death);
+    CHECK(!nc::match(mirror.view(),nc::Domain::companion,22,body+1));
+    auto gone=frame;gone.sequence=2;gone.rows.pop_back();CHECK(mirror.apply(own,gone)&&!nc::match(mirror.view(),nc::Domain::companion,22,body));
+    auto stale=frame;stale.sequence=3;stale.rows.back().step=99;CHECK(!mirror.apply(own,stale));
+    stale.rows.back().step=101;stale.rows.back().birth++;CHECK(!mirror.apply(own,stale));
+    stale.rows.back().birth--;CHECK(mirror.apply(own,stale));
+    // Real known-empty managed hand clears old prop, not an equip command.
+    auto empty=player;empty.held=0;empty.stock={vo::Kind::idle,0,0,900,false};empty.addons=0;CHECK(nc::valid(empty));auto prop=nc::overlay(empty);CHECK(prop&&!prop->held);
+    const auto old=vo::Row{0,body,gun,0,{10,20,30},0,vo::Kind::idle,true,5};const vo::Frame legacy{token,16,1,{old}};
+    auto v3=vo::wire::encode_extended(legacy);auto legacy_with_actual=legacy;legacy_with_actual.rows[0].actual=host.stock;CHECK(v3==vo::wire::encode_extended(legacy_with_actual));
+    CHECK(!nc::from_world(old));CHECK(nc::from_world(legacy_with_actual.rows[0]));
+    // Host uses the existing exact private model, not another native actor or
+    // renderer instance. Supplemental local visual update cannot resurrect it.
+    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest({{1,2},{3,4}},"combat-local"),wire_version};
+    const auto level=campaign_level_id(profile.adapter);int server,scene,story;const observer_control::Scope source_scope{&server,&scene,&story,71,5,level};
+    lifetime::Owner socket;const bootstrap::Offer offer{token,profile,{71,level,821,45000,1},0,0,123,{700,414},bootstrap::Basis::live_after_save};
+    observer_control::Links links{};links.world=5;links.size=1;links.members[0]={offer,socket.mark(),5};
+    struct Body{};observer_control::Book<Body> book;CHECK(book.sync(source_scope,links,[](const auto&){return std::make_unique<Body>();})==1);
+    const auto lease=book.lease(offer.token);CHECK(lease);
+    struct Mesh{int updates{};};observer_control::DisplayBook<Mesh> display;unsigned made=0,visited=0;
+    CHECK(display.sync({{*lease,own.body,false,Direction::forward}},"actors\\hero_starter",[&](const auto&){++made;return std::make_unique<Mesh>();},[](auto&,const auto&){return true;})==1);
+    auto apply=[&](Mesh& mesh,const observer_control::Lease& exact,const std::string& model){CHECK(exact.same_lifetime(*lease)&&model_id(model)==body);++mesh.updates;++visited;};
+    display.visit_live(apply);display.visit_live(apply);CHECK(visited==2&&made==1);
+    socket.retire();display.visit_live(apply);CHECK(visited==2&&made==1);
+    std::cout<<"OV9 actual render state, no fake clip/self or legacy mode crossover, exact companion role identity OK\n";return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

@@ -98,10 +98,10 @@ class PreparedView final {
             exact_model();
 #endif
     }
-    static std::optional<view_contract::Height> local_height(CActor& a){
+    static std::optional<view_contract::Height> local_height(CActor& a,unsigned expected_box=0){
         if(!pSettings||!pSettings->line_exist("actor","camera_height_factor"))return {};
         auto* physics=a.character_physics_support();auto* movement=physics?physics->movement():nullptr;
-        if(!movement||movement->BoxID()!=0)return {};
+        if(!movement||expected_box>=3||movement->BoxID()!=expected_box)return {};
         Fvector size;movement->Box().getsize(size);
         const auto* raw=pSettings->r_string("actor","camera_height_factor");
         if(!raw)return {};
@@ -138,19 +138,21 @@ class PreparedView final {
         if(!camera(host)){if(!close())std::abort();return false;}
         return true;
     }
-    std::optional<Frame> camera(const native_guest_actor::View& host){
+    std::optional<Frame> camera(const native_guest_actor::View& host,unsigned expected_box=0){
         if(!exact_context()||!native_guest_actor::same_identity(peer_,host)||peer_.grant!=host.grant||host.sequence<peer_.sequence||
            (host.sequence==peer_.sequence&&(!(host.body==peer_.body)||host.pitch!=peer_.pitch)))return {};
-        const auto h=local_height(*actor_);
-        if(!h||h->factor!=height_.factor||h->box!=height_.box||h->shift!=height_.shift||h->height!=height_.height)return {};
-        const auto frame=sample(*actor_,host,height_,level_->ObjectSpace.GetBoundingVolume());
+        const auto h=local_height(*actor_,expected_box);
+        if(!h||h->factor!=height_.factor||h->shift!=height_.shift)return {};
+        // Only Prepared's checked native box can alter eye height. No
+        // remotely reported height, no fixed spectator camera fallback.
+        const auto frame=sample(*actor_,host,*h,level_->ObjectSpace.GetBoundingVolume());
         if(!frame||!exact_context())return {};
         if(model_&&host.sequence>peer_.sequence&&(!(host.body==peer_.body)||host.pitch!=peer_.pitch)){
             auto* k=model_->dcast_PKinematics();
             k->CalculateBones_Invalidate();k->CalculateBones(TRUE); // same native actor look callbacks, no synthetic body
             if(!finite_rig(*k)||!exact_context())return {};
         }
-        peer_=host;return frame;
+        height_=*h;peer_=host;return frame;
     }
     static std::optional<std::array<u16,12>> rig(IKinematics& k,const CInifile& settings){
         const auto n=k.LL_BoneCount();if(n<12||n>64||k.LL_GetBoneRoot()>=n)return {};

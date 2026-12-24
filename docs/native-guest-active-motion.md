@@ -34,7 +34,21 @@ body and does not change those exclusion rules.
 * `observe` is separate from application: only a strictly later genuine
   stock solver step may yield actual foot, look, health, velocity and
   stance. The actor/controller presentation cache is reconciled to that
-  real solved body, not the command. The Registry owner should observe the
+  real solved body, not the command. The first positive observation requires
+  an actual per-body `PhDataUpdate` from a newer ordinary non-frozen step;
+  a mere world counter without a solved body cannot qualify. Later stable
+  sleeping bodies retain the last real body step. `SolvedBody` includes
+  exact controller dimensions checked against stock native wheel/cylinder
+  geometry, stock control environment (`grounded`/`at_wall`) and a positive
+  support-contact flag only when this very step's real native contact branch
+  and post-solver body readback agree. No stale ground normal or fabricated
+  local floor. The actual solver records its used fixed-step seconds and
+  cumulative ordinary completed step duration, excluding frozen stance
+  probes and refusing mid-step duration changes. This permits bounded guest
+  swept readback across real movement gaps without using world-counter delta
+  as wall time. The concrete stock zero setter and these native shape facts
+  execute inside xrPhysics behind narrow exported calls (including Windows
+  DLL linkage). The Registry owner should observe the
   previous step, update the exact native CSE/role proof from that observation,
   consume current input, and drive the next owner frame before native solve.
 * `close` neutralizes while actual ownership is still valid. If a scope was

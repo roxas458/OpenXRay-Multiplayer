@@ -5,6 +5,8 @@
 #include "runtime_api.hpp"
 #include "environment_transport.hpp"
 #include "environment_assets.hpp"
+#include "native_zone_observation.hpp"
+#include "ground_loot_transport.hpp"
 #include "bridge.hpp"
 #include "dialogue_hud.hpp"
 #include "Level.h"
@@ -75,6 +77,14 @@ inline void update(){
         s.effect=e.CurrentWeatherName.c_str();s.remaining_ms=static_cast<std::uint32_t>(std::llround(double(e.wfx_time)*1000.));
     }
     if(party)s.shelter=read_shelter();
-    if(valid_environment(s)&&native::observe_environment(s))++cache.revision;
+    if(valid_environment(s)&&native::observe_environment(s)){
+        ++cache.revision;
+        // Optional observation failure cannot break the actual host's game.
+        try{if(party&&native::capture_native_atmosphere())if(const auto world=native::ground_generation()){
+            std::optional<native_atmosphere::Zones> zones;
+            try{zones=observe_host_zones();}catch(...){} // unknown census, not an empty source
+            native::publish_native_atmosphere(world,{s,std::move(zones)});
+        }}catch(...){}
+    }
 }
 }

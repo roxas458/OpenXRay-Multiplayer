@@ -10,6 +10,7 @@
 #endif
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
 #include "prepared_guest_view_contract.hpp"
+#include "oxrmp/native_solved_body.hpp"
 class game_cl_GameState;
 #endif
 
@@ -53,6 +54,10 @@ class Prepared final {
         std::uint16_t material{},default_material{};
         float damage{};
         bool active{};
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        unsigned stance{};float restrictor_height{};
+        std::optional<native_solved_body::Frame> solved{};
+#endif
     };
     std::optional<Body> body_;
     std::optional<guest_game::Seed> physics_seed_;
@@ -83,6 +88,9 @@ public:
     struct BodySnapshot {
         std::array<float,3> foot, model_forward, view_direction;
         float health{};
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        unsigned stance{};std::array<float,3> shape{};
+#endif
     };
     // Only the explicit exact native world owner may present this verified
     // pending receipt; no scene ID, stock player registration or solver.
@@ -99,6 +107,7 @@ public:
     bool registered()const noexcept;
     bool close_registration()noexcept;
     bool refresh_registered_pose(const native_guest_actor::View&);
+    bool refresh_solved_pose(const native_guest_actor::View&,const native_solved_body::Frame&);
     bool open_view(bool require_actual_model);
     std::optional<view_contract::CameraFrame> camera_frame(const native_guest_actor::View&);
     bool close_view()noexcept;

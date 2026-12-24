@@ -6,6 +6,9 @@
 #include "material_manager.h"
 #include "prepared_guest_game_seed.hpp"
 #include "xrPhysics/PHCharacter.h"
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+#include "prepared_guest_solved_pose.hpp"
+#endif
 namespace oxrmp::guest_actor {
 namespace {
 Fvector vector_of(const body_config::Vec3& a){return Fvector().set(a[0],a[1],a[2]);}
@@ -97,8 +100,15 @@ std::optional<Prepared::BodySnapshot> Prepared::body_snapshot(const native_guest
         const auto cfg=body_config::capture_local();
         if(!cfg||cfg->value!=body_->config||cfg->actor_material!=body_->material||cfg->default_material!=body_->default_material||
            !a.material().prepared_loaded_for(&a,movement,body_->material,body_->default_material))return {};
-        const auto foot=body_foot(body_->host),size=vector_of(body_->config.standing_size());
+        const auto foot=body_foot(body_->host);
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        const auto size=vector_of(solved_pose::size(body_->config,body_->stance));Fvector box;movement->Box().getsize(box);
+        if(movement->BoxID()!=body_->stance||!near_vec(box,size))return {};
+        const OXRMPPreparedBodyParams params{foot,size,radii_of(body_->config),body_->material,body_->config.mass,body_->config.air_control,body_->damage,body_->config.jump_speed,body_->restrictor_height};
+#else
+        const auto size=vector_of(body_->config.standing_size());
         const OXRMPPreparedBodyParams params{foot,size,radii_of(body_->config),body_->material,body_->config.mass,body_->config.air_control,body_->damage,body_->config.jump_speed};
+#endif
         if(!oxrmp_prepared_body_exact(body_->serial,body_->space,body_->objects,movement->PHCharacter(),&a,params))return {};
         // Read actual native foot, body transform and stock camera basis,
         // not copied desired pose or numeric Euler field round-trip.
@@ -107,7 +117,11 @@ std::optional<Prepared::BodySnapshot> Prepared::body_snapshot(const native_guest
         const auto model=Fvector().set(std::sin(yaw),0,std::cos(yaw));
         const auto view=Fvector().set(std::sin(yaw)*std::cos(pitch),std::sin(pitch),std::cos(yaw)*std::cos(pitch));
         if(!near_vec(actual,foot)||!near_vec(a.Position(),foot)||!near_vec(a.XFORM().k,model)||!near_vec(a.cam_FirstEye()->Direction(),view))return {};
-        return BodySnapshot{array_of(actual),array_of(a.XFORM().k),array_of(a.cam_FirstEye()->Direction()),a.GetfHealth()};
+        return BodySnapshot{array_of(actual),array_of(a.XFORM().k),array_of(a.cam_FirstEye()->Direction()),a.GetfHealth()
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+            ,body_->stance,array_of(size)
+#endif
+        };
     }catch(...){return {};}
 }
 bool Prepared::close_body()noexcept{

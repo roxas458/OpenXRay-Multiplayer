@@ -7,7 +7,7 @@ thread_local PersistentFrontend* persistent_frontend_owner=nullptr;
 class PersistentFrontend final {
     using Scope=guest_actor::binding::Scope;
     using View=native_guest_actor::GameView;
-    struct Receipt {Scope actor;View game;};
+    struct Receipt {Scope actor;View game;std::optional<native_solved_body::Frame> solved;};
     CLevel& level_;
     lifetime::Owner scene_;
     guest_game::binding::Fence fence_;
@@ -17,30 +17,47 @@ class PersistentFrontend final {
     lifetime::Mark actor_birth_,game_birth_,socket_birth_;
     const bool managed_requested_=native_managed_requested();
     std::optional<native_guest_role::Frame> managed_role_;
+    std::optional<native_solved_body::Frame> last_solved_;
+    Clock::time_point solved_at_{};
     std::optional<guest_game::Seed> seed_;
     std::optional<native_guest_actor::View> last_host_;
     std::uint32_t last_game_sequence_{};
     std::optional<guest_actor::view_contract::CameraFrame> camera_;
     Clock::time_point wait_{};
-    bool active_{},closed_{},scene_rows_dirty_{};
+    bool active_{},closed_{},scene_rows_dirty_{},managed_current_{},solved_current_{};
     std::optional<Receipt> receipt(Pending& p,std::uint64_t grant){
         std::optional<Receipt> out;
         if(!p.link||!p.link->visit_native_game(grant,[&](const bootstrap::Offer& offer,const party_profile::World& world,
              const std::string& name,const personal::Binding& member,const lifetime::Mark& link,
              const native_guest_actor::View& host,const View& game){
-            out=Receipt{Scope{offer,world,name,member,link,scene_.mark(),&level_,grant,host},game};
+            const native_guest_role::LocalSource own{scene_.mark(),actor_birth_,game_birth_,socket_birth_};
+            const auto body=managed_requested_&&own.alive()?p.link->solved_body_view(grant,own,member,host,game):std::nullopt;
+            out=Receipt{Scope{offer,world,name,member,link,scene_.mark(),&level_,grant,host},game,body};
         }))return {};
         if(!out||!out->actor.host.id||out->game.clock.paused||!guest_game::binding::capture(out->actor,out->game)||
            !map_matches(level_,p)||!p.world.current(out->actor.world,&level_))return {};
         return out;
     }
-    bool refresh(Receipt& checked){
+    bool refresh(Receipt& checked,Pending& p,Clock::time_point now){
         if(!seed_||!actor_||!game_||!world_||!world_->held()||
            !fence_.refresh(checked.actor,checked.game,actor_birth_,game_birth_)||
-           !game_->refresh_frontend(*seed_,checked.game.clock)||!actor_->refresh_registered_pose(checked.actor.host))return false;
+           !game_->refresh_frontend(*seed_,checked.game.clock))return false;
+        last_game_sequence_=checked.game.sequence;
+        const native_guest_role::LocalSource own{scene_.mark(),actor_birth_,game_birth_,socket_birth_};
+        if(managed_requested_&&p.link->solved_body_withdrawn(own))return false;
+        if(checked.solved){
+            if(!actor_->refresh_solved_pose(checked.actor.host,*checked.solved))return false;
+            if(!last_solved_||checked.solved->sequence>last_solved_->sequence)solved_at_=now;
+            last_solved_=checked.solved;solved_current_=true;
+        }else if(last_solved_){
+            // OV1/OV2 and OV8 may arrive separately. Hold the last genuinely
+            // installed solved pose, no standing fallback or predicted path.
+            // Never refresh this deadline using a repeated/other stream.
+            managed_current_=false;solved_current_=false;return now>=solved_at_&&now-solved_at_<std::chrono::milliseconds(750);
+        }else if(!actor_->refresh_registered_pose(checked.actor.host))return false;
         camera_=actor_->camera_frame(checked.actor.host);
         if(!camera_)return false;
-        last_host_=checked.actor.host;last_game_sequence_=checked.game.sequence;return true;
+        last_host_=checked.actor.host;return true;
     }
     bool reject()noexcept{retire();return false;}
 public:
@@ -48,10 +65,27 @@ public:
     PersistentFrontend(const PersistentFrontend&)=delete;
     ~PersistentFrontend(){clear();}
     bool active()const noexcept{return active_;}
-    bool managed()const noexcept{return bool(managed_role_)&&!closed_;}
+    bool managed()const noexcept{return bool(managed_role_)&&managed_current_&&!closed_;}
+    bool solved()const noexcept{return bool(last_solved_)&&!closed_;}
+    std::optional<native_guest_role::LocalSource> dialogue_source()const noexcept{
+        const native_guest_role::LocalSource owner{scene_.mark(),actor_birth_,game_birth_,socket_birth_};
+        return managed()&&context(&level_)&&owner.alive()?std::optional<native_guest_role::LocalSource>(owner):std::nullopt;
+    }
+    std::optional<ManagedViewInput::Receipt> motion_receipt()const noexcept{
+        return managed()&&solved_current_&&last_solved_&&last_host_&&context(&level_)?
+            std::optional<ManagedViewInput::Receipt>{{*last_host_,*managed_role_}}:std::nullopt;
+    }
+    companion_input::Move neutral_observer_wish()const noexcept{
+        return last_host_?companion_input::Move{0,0,last_host_->body.yaw,last_host_->pitch}:companion_input::Move{};
+    }
+    bool send_motion(Pending& p,std::uint64_t grant,const native_guest_motion::Wish& wish){
+        const auto own=dialogue_source();
+        return own&&motion_receipt()&&p.link&&p.link->send_managed_motion(grant,*own,*managed_role_,*last_solved_,wish);
+    }
     bool managed_frame(Pending& p,std::uint64_t grant){
         if(managed_requested_!=native_managed_requested())return reject();
         if(!managed_requested_)return true;
+        managed_current_=false;
         if(!context(&level_)||!p.link)return reject();
         const native_guest_role::LocalSource own{scene_.mark(),actor_birth_,game_birth_,socket_birth_};
         if(!own.alive()||!p.link->request_native_role(grant,own))return reject();
@@ -61,11 +95,13 @@ public:
         // Ticket polling may have received a newer actor/clock after our local
         // body and Game commit. Wait for the next exact native update before
         // acknowledging that role sequence; never ACK merely decoded state.
-        if(role->scope.actor_sequence>last_host_->sequence||role->scope.game_sequence>last_game_sequence_)return true;
+        if(last_solved_&&role->solved.role!=last_solved_->solved.role)return reject();
+        if(!last_solved_||!solved_current_||role->scope.actor_sequence>last_host_->sequence||role->scope.game_sequence>last_game_sequence_||
+           role->solved.step>last_solved_->solved.step)return true;
         if(managed_role_&&(!native_guest_role::follows(managed_role_->scope,role->scope)||role->solved.role!=managed_role_->solved.role||
             role->solved.step<managed_role_->solved.step||role->sequence<managed_role_->sequence))return reject();
         if(!p.link->acknowledge_native_role(grant,own))return reject();
-        managed_role_=role;return context(&level_);
+        managed_role_=role;managed_current_=true;return context(&level_);
     }
     void release_managed(Pending& p)noexcept{try{if(managed_requested_&&p.link)p.link->release_native_role();}catch(...){/* weak owner retirement and socket close still fence the host */}}
 
@@ -97,7 +133,7 @@ public:
             if(wait_==Clock::time_point{})wait_=now+std::chrono::seconds(5);
             if(!p.link->request_native_game(grant)){if(!actor_&&now<wait_)return true;return reject();}
             auto checked=receipt(p,grant);if(!checked){if(!actor_&&now<wait_)return true;return reject();}
-            if(active_)return refresh(*checked)&&context(&level_) ? true:reject();
+            if(active_)return refresh(*checked,p,now)&&context(&level_) ? true:reject();
             auto seed=guest_game::binding::capture(checked->actor,checked->game);if(!seed||seed->clock.paused||!seed->actor)return reject();
             auto candidate=guest_actor::Prepared::allocate();auto context_resource=guest_game::Prepared::allocate(*seed);
             if(!candidate||!context_resource)return reject();
@@ -135,7 +171,7 @@ public:
         }catch(...){return reject();}
     }
     void retire()noexcept{
-        closed_=true;camera_.reset();last_host_.reset();managed_role_.reset();last_game_sequence_=0;
+        closed_=true;managed_current_=false;solved_current_=false;camera_.reset();last_host_.reset();managed_role_.reset();last_solved_.reset();solved_at_={};last_game_sequence_=0;
         fence_.retire();scene_.retire();
         if(actor_)actor_->invalidate();
         if(game_)game_->invalidate();
@@ -154,7 +190,7 @@ public:
         if(world_&&!world_->close())std::abort();
         world_.reset();seed_.reset();actor_birth_={};game_birth_={};socket_birth_={};
     }
-    const char* text()const noexcept{if(managed())return "OXRMP: MANAGED HOST ROLE RECEIPT (NO STOCK READY)";
+    const char* text()const noexcept{if(managed())return "OXRMP: HOST MOVEMENT ROLE  |  SHIFT: RUN  CTRL: CROUCH  SPACE: JUMP";
         if(active_&&!closed_&&managed_requested_)return "OXRMP: WAITING FOR ACTUAL HOST ROLE PROOF";
         return active_&&!closed_?"OXRMP: NATIVE GUEST OWNER (QUARANTINE, NO READY)":
         "OXRMP: WAITING FOR EXACT PAIRED NATIVE OWNER/CLOCK (TEST)";}

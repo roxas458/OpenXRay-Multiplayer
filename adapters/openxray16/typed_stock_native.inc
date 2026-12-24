@@ -1,6 +1,7 @@
 // Optional matched owner-frame source seam. Actual registered guest required;
 // no pending observer, script dispatch, invented task or personal payment.
 #include "typed_stock_native.hpp"
+#include "oxrmp/endpoint.hpp"
 #include "typed_stock_metadata.hpp"
 #include "stock_script_shape_lua.hpp"
 #include "xrServer_Objects_ALife_Items.h"
@@ -31,12 +32,24 @@ std::optional<stock_quest::View> canonical(){
     if(!rows||manager.OXRMP_TaskRows()!=rows)return {};
     return stock_quest::capture_registry(*c,registry,[&](const vGameTasks& actual)->std::optional<JournalBook>{return journal_runtime::read_book(manager,actual,dialogue_hud::russian());});
 }
-CActor* current_actor(const Scope& s,const stock_quest::Context& c){
-    if(s.role!=guest_story::Role::host_participant||s.session!=c.epoch||s.generation!=c.generation||!(s.world==c.world)||
-       s.profile.manifest!=oxrmp::native::campaign_manifest()||campaign_level_id(s.profile.adapter)!=c.level)return nullptr;
+CActor* current_actor(const gs::HostActorView& host,const stock_quest::Context& c){
+    const auto& s=host.scope;
+    if(!guest_story::host_role(s)||s.session!=c.epoch||s.generation!=c.generation||!(s.world==c.world)||
+       s.profile.manifest!=oxrmp::native::campaign_manifest()||campaign_level_id(s.profile.adapter)!=c.level||
+       !host.actor||host.actor!=s.actor||static_cast<CGameObject*>(host.actor)!=s.object||host.actor==g_actor||host.level!=&Level()||
+       host.inventory_owner!=s.info_owner||host.client!=s.native_owner||!host.entity||host.entity->ID!=s.native_actor)return nullptr;
+    if(s.role==guest_story::Role::managed_host_participant){
+        // verified_host_actor resolves the actual protected row and current
+        // dynamic host body + acknowledged separate role. Do NOT manufacture
+        // normal Session/Ready or look this protected actor up as stock.
+        return s.managed?host.actor:nullptr;
+    }
     const auto peers=oxrmp::native::sync_members();if(std::find(peers.begin(),peers.end(),s.peer)==peers.end())return nullptr;
-    auto* a=smart_cast<CActor*>(Level().Objects.net_Find(s.native_actor));
-    return a&&a==s.actor&&static_cast<CGameObject*>(a)==s.object&&a!=g_actor?a:nullptr; // actual native role has already proved typed registry and owner
+    return Level().Objects.net_Find(s.native_actor)==host.actor?host.actor:nullptr;
+}
+std::optional<ManagedVisit> visit_identity(const Scope& s){
+    if(!s.managed)return {};
+    return ManagedVisit{s.managed->birth,s.managed->grant,s.managed->role,s.managed->row};
 }
 std::optional<Contact> contact(CActor& a,const stock_quest::Context& c){
     if(!oxrmp::native::agent_scan_verified()||!g_pGamePersistent||!Level().Server||!g_ai_space||!ai().get_alife()||a.IsTalking())return {};
@@ -89,6 +102,11 @@ std::optional<Bag> bag(CActor& a){
 // not a peer count, detached supplies or inventory name guessed from Lua.
 using Supplies=std::set<stock_script_shape::Supply>;
 std::optional<Supplies> member_supplies(CActor& a,const Scope& s){
+    // Managed host body ownership alone does not prove initialized personal
+    // item custody. Wait for the mapped native inventory provider; an empty
+    // constructor bag is not evidence that a guest lacks the quest item.
+    if(s.role==guest_story::Role::managed_host_participant)return {};
+
     auto* owner=smart_cast<CInventoryOwner*>(&a);auto& inv=a.inventory();
     if(!owner||owner!=s.info_owner||&inv!=s.inventory||inv.GetOwner()!=owner||&a!=s.actor||&a==g_actor||a.ID()!=s.native_actor||inv.m_all.size()>512||
        !Level().Server||!g_ai_space||!ai().get_alife())return {};
@@ -192,11 +210,11 @@ std::optional<Definition> derive(const shared_str& dialog,CActor& story,const st
     return definition;
 }
 std::optional<Inspection> inspect(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,Status& why){
-    why=Status::unavailable;const auto s=gs::verified_scope(ticket,witness);auto view=canonical();if(!s||!view||!g_actor||!callbacks_clear(*g_actor)){
+    why=Status::unavailable;const auto host=gs::verified_host_actor(ticket,witness);const auto* s=host?&host->scope:nullptr;auto view=canonical();if(!s||!view||!g_actor||!callbacks_clear(*g_actor)){
         if(s&&view)why=Status::unsupported_effect;
         return {};
     }
-    auto* actor=current_actor(*s,view->context);if(!actor)return {};
+    auto* actor=current_actor(*host,view->context);if(!actor)return {};
     auto near=contact(*actor,view->context);if(!near){why=Status::no_target;return {};}
     why=Status::unsupported_effect;const auto& names=near->owner->CharacterInfo().ActorDialogs();if(names.empty()||names.size()>64)return {};
     auto guest_bag=bag(*actor),host_bag=bag(*g_actor);if(!guest_bag||!host_bag)return {};
@@ -209,12 +227,13 @@ std::optional<Inspection> inspect(const guest_story::Book::Ticket& ticket,const 
         else if(denied==Status::missing_member_item&&why==Status::unsupported_effect)why=denied;
         if(candidate){if(definition)return {};definition=std::move(candidate);selected_root=root;}}
     if(!definition||why==Status::personal_effect_unavailable)return {};
-    const auto check=gs::verified_scope(ticket,witness);if(!check||check->actor!=s->actor||!check->lease_life.same(s->lease_life))return {};
+    const auto check=gs::verified_host_actor(ticket,witness);if(!check||!guest_story::same_owner_scope(*s,check->scope)||check->actor!=actor)return {};
     // Reconfirm after native callback inspection. No stale/local fallback for
     // required supply or member-owned child identities.
-    if(member!=member_supplies(*actor,*check)||!(guest_bag==bag(*actor))||!(host_bag==bag(*g_actor)))return {};
+    if(member!=member_supplies(*actor,check->scope)||!(guest_bag==bag(*actor))||!(host_bag==bag(*g_actor)))return {};
+    const auto fresh_contact=contact(*actor,view->context);if(!fresh_contact||fresh_contact->object!=near->object||fresh_contact->agent!=near->agent)return {};
     typed_stock_quest::Scope proof{view->context,s->peer,s->native_actor,s->native_client,near->object->ID(),near->object->story_id(),near->agent,s->member.player(),
-        s->lease_life,s->actor_life,s->scene_life,s->owner_life,near->object,s->actor,s->native_owner};
+        s->lease_life,s->actor_life,s->scene_life,s->owner_life,near->object,s->actor,s->native_owner,visit_identity(*s)};
     Snapshot snapshot{proof,std::move(*definition),std::move(*view),BagStamp{std::move(*guest_bag),std::move(*host_bag)}};
     if(!valid(snapshot))return {};
     why=Status::offered;return Inspection{std::move(snapshot),g_actor,selected_root};
@@ -255,14 +274,15 @@ std::optional<bool> graph_predicate(CActor& story,const std::vector<std::string>
     return allowed&&member->count(*checked->required);
 }
 std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,const std::string* topic=nullptr){
-    const auto s=gs::verified_scope(ticket,witness);auto view=canonical();if(!s||!view||!g_actor||!callbacks_clear(*g_actor))return {};
-    auto* actor=current_actor(*s,view->context);if(!actor)return {};
+    const auto host=gs::verified_host_actor(ticket,witness);const auto* s=host?&host->scope:nullptr;auto view=canonical();if(!s||!view||!g_actor||!callbacks_clear(*g_actor))return {};
+    auto* actor=current_actor(*host,view->context);if(!actor)return {};
     const auto near=contact(*actor,view->context);if(!near)return {};
+    const auto npc_label=dialogue_view::label(near->owner->Name(),dialogue_hud::russian(),dialogue_name_max);if(npc_label.empty())return {};
     const auto& names=near->owner->CharacterInfo().ActorDialogs();if(names.empty()||names.size()>64)return {};
     const auto gb=bag(*actor),hb=bag(*g_actor);if(!gb||!hb)return {};
     const auto member=member_supplies(*actor,*s);
     const tq::Scope proof{view->context,s->peer,s->native_actor,s->native_client,near->object->ID(),near->object->story_id(),near->agent,s->member.player(),
-        s->lease_life,s->actor_life,s->scene_life,s->owner_life,near->object,s->actor,s->native_owner};
+        s->lease_life,s->actor_life,s->scene_life,s->owner_life,near->object,s->actor,s->native_owner,visit_identity(*s)};
     std::optional<GraphInspection> result;std::set<std::string> seen;
     for(const auto& name:names){
         if(!name.c_str()||!seen.insert(name.c_str()).second||(topic&&*topic!=name.c_str()))continue;
@@ -272,7 +292,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         if(!graph)continue;
         CPhraseDialog actual;actual.Load(name);if(!metadata::loaded_graph(actual,*graph))continue;
         const auto roles=sd::roles(*graph);if(!roles)continue;
-        sd::Frame frame{proof,std::move(*graph),*view,{*gb,*hb},{},{},{}};
+        sd::Frame frame{proof,std::move(*graph),*view,{*gb,*hb},{},{},{},npc_label};
         std::string topic_shape;const auto allowed=graph_predicate(*g_actor,frame.graph.have,frame.graph.lacks,frame.graph.condition,member,topic_shape);
         if(!allowed||!*allowed)continue;
         if(!frame.graph.condition.empty())frame.reviewed.emplace("",std::move(topic_shape));
@@ -293,13 +313,14 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         // at this narrow targetless entry point.
         if(unsupported||frame.effects.empty()||!sd::valid(frame))continue;
         if(result)return {};
-        auto npc=dialogue_view::label(near->owner->Name(),dialogue_hud::russian(),dialogue_name_max);
-        if(npc.empty())return {};
-        result=GraphInspection{std::move(frame),g_actor,std::move(roots),std::move(npc)};
+        result=GraphInspection{std::move(frame),g_actor,std::move(roots),npc_label};
     }
-    const auto check=gs::verified_scope(ticket,witness);
-    if(!result||!check||check->actor!=s->actor||!check->lease_life.same(s->lease_life)||member!=member_supplies(*actor,*check)||
+    const auto check=gs::verified_host_actor(ticket,witness);
+    if(!result||!check||!guest_story::same_owner_scope(*s,check->scope)||check->actor!=actor||member!=member_supplies(*actor,check->scope)||
        !(gb==bag(*actor))||!(hb==bag(*g_actor)))return {};
+    const auto fresh_contact=contact(*actor,view->context);
+    if(!fresh_contact||fresh_contact->object!=near->object||fresh_contact->agent!=near->agent||
+       dialogue_view::label(fresh_contact->owner->Name(),dialogue_hud::russian(),dialogue_name_max)!=result->npc)return {};
     return result;
 }
 void quarantine(const Gate::Receipt& receipt)noexcept{
@@ -327,8 +348,8 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
            v->root->Objective(ROOT_TASK_OBJECTIVE).UpdateState()!=eTaskStateCompleted){quarantine(receipt);return Status::requires_recovery;}
         Level().GameTaskManager().SetTaskState(v->root,eTaskStateCompleted,ROOT_TASK_OBJECTIVE);
     }
-    auto after=canonical();const auto scope=gs::verified_scope(ticket,witness);
-    auto* guest=after&&scope?current_actor(*scope,after->context):nullptr;
+    auto after=canonical();const auto host=gs::verified_host_actor(ticket,witness);const auto* scope=host?&host->scope:nullptr;
+    auto* guest=after&&host?current_actor(*host,after->context):nullptr;
     if(!after||!scope||!guest||!exclusive.clean()||scope->actor!=v->proof.scope.actor_object||!scope->lease_life.same(v->proof.scope.lease)||
        !scope->owner_life.same(v->proof.scope.owner_life)||!scope->scene_life.same(v->proof.scope.scene_life)||!scope->actor_life.same(v->proof.scope.actor_life)){
         quarantine(receipt);return Status::requires_recovery;}
@@ -338,7 +359,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     if(!tx||!task||!metadata::loaded_task(*task,*tx)){quarantine(receipt);return Status::requires_recovery;}
     const auto near=contact(*guest,after->context);
     if(!near||near->object!=v->proof.scope.contact||near->agent!=v->proof.scope.agent||near->object->story_id()!=v->proof.scope.story){quarantine(receipt);return Status::requires_recovery;}
-    const typed_stock_quest::Scope fresh{after->context,scope->peer,scope->native_actor,scope->native_client,near->object->ID(),near->object->story_id(),near->agent,scope->member.player(),scope->lease_life,scope->actor_life,scope->scene_life,scope->owner_life,near->object,scope->actor,scope->native_owner};
+    const typed_stock_quest::Scope fresh{after->context,scope->peer,scope->native_actor,scope->native_client,near->object->ID(),near->object->story_id(),near->agent,scope->member.player(),scope->lease_life,scope->actor_life,scope->scene_life,scope->owner_life,near->object,scope->actor,scope->native_owner,visit_identity(*scope)};
     const auto gb=bag(*guest),hb=bag(*story);if(!gb||!hb||!gate().finish(receipt,fresh,*after,{*gb,*hb})){
         quarantine(receipt);return Status::requires_recovery;}
     // Existing canonical owner-frame journal updater publishes the actual
@@ -383,7 +404,8 @@ ConversationResult conversation_begin(const guest_story::Book::Ticket& ticket,co
         stock_quest::Window exclusive(true);if(!exclusive.permitted())return {};
         const auto inspected=inspect_graph(ticket,witness);if(!inspected||!exclusive.clean())return {};
         auto offer=conversation().begin(inspected->frame,Clock::now());if(offer)gate().cancel_pending();
-        return offer?ConversationResult{Status::offered,std::move(offer),inspected->npc,{},{}}:ConversationResult{};
+        const auto& bound=inspected->frame.scope;
+        return offer?ConversationResult{Status::offered,std::move(offer),inspected->npc,{},{},{bound.npc,bound.story,bound.agent,inspected->npc}}:ConversationResult{};
     }catch(...){conversation().clear();return {};}
 }
 ConversationResult conversation_choose(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,std::uint64_t token,std::size_t row)noexcept{
@@ -403,20 +425,23 @@ ConversationResult conversation_choose(const guest_story::Book::Ticket& ticket,c
         if(!inspected||!exclusive.clean()){conversation().clear();return {Status::stale,{},{},{},{}};}
         auto step=conversation().choose(inspected->frame,token,options->options[row].id,Clock::now());
         if(!step)return {Status::stale,{},{},{},{}};
-        if(!step->quest)return {step->next?Status::spoken:Status::closed,std::move(step->next),inspected->npc,std::move(step->selected),std::move(step->npc_reply)};
+        const auto& bound=inspected->frame.scope;
+        const native_guest_dialogue::Contact exact{bound.npc,bound.story,bound.agent,inspected->npc};
+        if(!step->quest)return {step->next?Status::spoken:Status::closed,std::move(step->next),inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact};
         const auto native=inspected->roots.find(step->quest->phrase);if(native==inspected->roots.end())return {Status::stale,{},{},{},{}};
         Inspection terminal{{inspected->frame.scope,*step->quest,inspected->frame.journal,inspected->frame.bags},inspected->story,native->second};
         const auto staged=gate().publish(terminal.proof,Clock::now());if(!staged)return {};
         receipt=gate().take(staged->token,terminal.proof,Clock::now());if(!receipt)return {Status::stale,{},{},{},{}};
         const auto outcome=execute(&terminal,ticket,witness,*receipt,exclusive);
         if(outcome!=Status::committed)return {outcome,{},{},{},{}};
-        return {outcome,{},inspected->npc,std::move(step->selected),std::move(step->npc_reply)};
+        return {outcome,{},inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact};
     }catch(...){conversation().clear();if(receipt){quarantine(*receipt);return {Status::requires_recovery,{},{},{},{}};}return {};}
 }
 
 ConversationResult conversation_begin_normal(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness)noexcept{
     try{
-        if(oxrmp::native::talk_offer().npc)return {};
+        const auto actor=gs::verified_host_actor(ticket,witness);
+        if(!actor||actor->scope.role!=guest_story::Role::host_participant||oxrmp::native::talk_offer().npc)return {};
         auto started=conversation_begin(ticket,witness);
         if(started.status!=Status::offered||!started.offer)return started;
         if(!publish_normal(*started.offer,started.npc)){conversation_cancel();return {};}
@@ -430,12 +455,12 @@ std::optional<ConversationResult> conversation_update_normal(const guest_story::
         const auto link=normal();const auto* f=conversation().frame();const auto live=oxrmp::native::talk_offer();const auto options=conversation().offer();
         if(!f||!options){conversation_cancel();return {};}
         const auto expected=f->scope;
-        const auto owner=gs::verified_scope(ticket,witness);
+        const auto host=gs::verified_host_actor(ticket,witness);const auto* owner=host?&host->scope:nullptr;
         // Other admitted members may also receive owner-frame updates. Never
         // let a different role or a failed unrelated proof cancel/refresh
         // this selected participant's visit.
-        if(!owner||owner->peer!=link.peer||owner->member.player()!=expected.member||!owner->lease_life.same(expected.lease))return {};
-        auto* actor=current_actor(*owner,expected.context);const auto still=conversation().offer();
+        if(!owner||owner->role!=guest_story::Role::host_participant||owner->peer!=link.peer||owner->member.player()!=expected.member||!owner->lease_life.same(expected.lease))return {};
+        auto* actor=current_actor(*host,expected.context);const auto still=conversation().offer();
         if(!actor||!still||still->token!=link.token||
            !g_actor||!callbacks_clear(*g_actor)||!live.npc||live.generation!=link.generation||oxrmp::native::talk_offer().generation!=link.generation||options->token!=link.token||oxrmp::native::talk_offer_owner()!=link.peer){
             conversation_cancel();return {};
@@ -472,6 +497,81 @@ std::optional<ConversationResult> conversation_update_normal(const guest_story::
         if(outcome.offer&&!publish_normal(*outcome.offer,outcome.npc)){conversation_cancel();outcome.offer.reset();}
         return outcome;
     }catch(...){conversation_cancel();return {};}
+}
+
+namespace {
+namespace nd=native_guest_dialogue;
+bool managed_exact(Endpoint& endpoint,const observer_control::Lease& lease,const Scope& s){
+    if(s.role!=guest_story::Role::managed_host_participant||!s.managed||!guest_story::valid(s)||!lease.alive()||
+       s.session!=lease.session()||s.peer!=lease.peer()||s.generation!=lease.world()||!s.lease_life.same(lease.body_lifetime())||
+       s.member.campaign()!=lease.offer().campaign||s.profile.manifest!=lease.offer().target.manifest)return false;
+    const auto grant=endpoint.native_guest_role_current(lease);
+    return grant&&grant->scope.token==lease.offer().token&&grant->scope.world==s.generation&&grant->scope.grant==s.managed->grant&&
+        grant->scope.identity.id==s.native_actor&&grant->scope.identity.native_client==s.native_client&&grant->scope.identity.birth==s.managed->birth&&
+        grant->scope.identity.member==s.member.player()&&grant->solved.role==s.managed->role;
+}
+bool conversation_owned(const Scope& s){
+    const auto* f=conversation().frame();
+    return f&&f->scope.managed&&s.managed&&f->scope.managed==visit_identity(s)&&f->scope.peer==s.peer&&f->scope.member==s.member.player()&&
+        f->scope.lease.same(s.lease_life)&&f->scope.actor_life.same(s.actor_life)&&f->scope.owner_life.same(s.owner_life)&&
+        f->scope.scene_life.same(s.scene_life);
+}
+nd::Outcome outcome(ConversationResult&& result){
+    nd::Outcome out;
+    switch(result.status){
+    case Status::offered:out.status=nd::Status::offered;break;
+    case Status::spoken:out.status=nd::Status::spoken;break;
+    case Status::closed:out.status=nd::Status::closed;break;
+    case Status::committed:out.status=nd::Status::committed;break;
+    case Status::stale:out.status=nd::Status::stale;return out;
+    case Status::requires_recovery:out.status=nd::Status::recovery;return out;
+    default:return out;
+    }
+    out.contact=std::move(result.contact);
+    out.selected=std::move(result.selected);out.npc_reply=std::move(result.npc_reply);
+    if(result.offer){out.token=result.offer->token;for(auto& row:result.offer->options)out.options.push_back(std::move(row.label));}
+    return nd::valid(out)?out:nd::Outcome{}; // never sends host-local source IDs
+}
+}
+bool conversation_update_managed(Endpoint& endpoint,const observer_control::Lease& lease,const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness)noexcept{
+    try{
+        const auto host=gs::verified_host_actor(ticket,witness);
+        if(!host||!managed_exact(endpoint,lease,host->scope)){conversation_cancel_managed(lease);return false;}
+        if(!endpoint.enable_native_guest_dialogue_host())return false;
+        const auto wire=endpoint.native_guest_dialogue_current(lease);
+        if(conversation_owned(host->scope)&&(!wire||!nd::has_offer(wire->status)))conversation_cancel_managed(lease);
+        (void)endpoint.handle_native_guest_dialogue(lease,[&](const nd::Accepted& intent)->nd::Outcome{
+            if(!intent.lease().same_lifetime(lease)||!intent.live(native_guest_motion::millis()))return {};
+            // This local witness follows the actual native protection/solver
+            // and independently current granted role throughout the canonical
+            // stock transaction. No legacy membership or pending E callback.
+            const guest_story::Book::Witness exact=[&](const Scope& s){return witness&&witness(s)&&managed_exact(endpoint,lease,s)&&
+                intent.live(native_guest_motion::millis());};
+            const auto admitted=gs::verified_host_actor(ticket,exact);if(!admitted)return {};
+            const auto& req=intent.request();
+            if(req.verb==nd::Verb::begin)return outcome(conversation_begin(ticket,exact));
+            if(!conversation_owned(admitted->scope))return {nd::Status::stale,{},{},{},{},{}};
+            if(req.verb==nd::Verb::cancel){
+                const auto offer=conversation().offer();if(!offer||offer->token!=req.token)return {nd::Status::stale,{},{},{},{},{}};
+                conversation_cancel_managed(lease);return {nd::Status::cancelled,{},{},{},{},{}};
+            }
+            if(req.verb==nd::Verb::choose)return outcome(conversation_choose(ticket,exact,req.token,req.row));
+            return {};
+        });
+        // Only actual accepted typed speech is displayed; canonical quest
+        // progress travels in the already verified shared journal, not a card.
+        for(auto& line:endpoint.take_native_guest_dialogue_events()){
+            dialogue_hud::say(dialogue_feed::make("P"+std::to_string(line.speaker),line.contact.npc,line.selected,false));
+            if(!line.npc_reply.empty())dialogue_hud::push(line.contact.npc+": "+line.npc_reply);
+        }
+        return true;
+    }catch(...){conversation_cancel_managed(lease);return false;}
+}
+void conversation_cancel_managed(const observer_control::Lease& lease)noexcept{
+    if(!conversation_active())return;
+    const auto* f=conversation().frame();
+    if(f&&f->scope.managed&&f->scope.peer==lease.peer()&&f->scope.context.epoch==lease.session()&&
+       f->scope.context.generation==lease.world()&&f->scope.lease.same(lease.body_lifetime()))conversation_cancel();
 }
 
 }

@@ -196,7 +196,37 @@ int run(){
         CHECK(!actor->refresh_registered_pose(bad_step)&&actor->body_snapshot(next)&&!actor->body_snapshot(host));
         bad_step=next;++bad_step.sequence;++bad_step.grant;CHECK(!actor->refresh_registered_pose(bad_step)&&actor->registered());
         CHECK(physics_world()->StepsNum()==0&&persistent.SpatialSpacePhysic.Stats.ObjectCount==1);
-        std::puts("native persistent quarantined CActor/NETID/empty inventory + swept host pose + actual local camera height, zero solver tick");
+        // Actual native body shape/eye and in-air placement through exact
+        // typed fixture receipts. The transport/native host solver proofs
+        // are separate tests; this cold guest never starts its own solver.
+        namespace ns=oxrmp::native_solved_body;namespace ng=oxrmp::native_guest_actor;
+        auto crouched=next;++crouched.sequence;
+        auto dims=shifted->shape;dims[1]-=.6f;const auto radius=std::min(dims[0],dims[2])*.5f;
+        const ng::GameView clock{ng::game_identity(crouched),crouched.offer,crouched.grant,crouched.world,crouched.sequence,1,seed.clock};
+        ns::Frame solved{ns::Op::snapshot,*oxrmp::native_guest_role::scope(crouched,clock),1,{77,22},
+            ns::Sample{crouched.body,crouched.pitch,dims,radius,{0,0,0},22,.02f,.44,ns::Stance::crouch,false,false,true,false,true}};
+        CHECK(actor->refresh_solved_pose(crouched,solved)&&actor->registered());
+        const auto lower=actor->body_snapshot(crouched);const auto low_cam=actor->sample_cold_camera(crouched);
+        CHECK(lower&&lower->stance==1&&std::abs(lower->shape[1]-dims[1])<.0005f&&low_cam&&std::abs(low_cam->position[1]-.83f)<.0005f);
+        CHECK(!actor->refresh_registered_pose(crouched)&&actor->refresh_solved_pose(crouched,solved));
+        auto air=crouched;++air.sequence;air.body.position[1]+=35;
+        auto jumped=solved;++jumped.sequence;++jumped.scope.actor_sequence;jumped.solved.step+=10;
+        jumped.sample->body_step=jumped.solved.step;jumped.sample->body=air.body;jumped.sample->velocity={0,3,0};
+        jumped.sample->elapsed_seconds+=.2;jumped.sample->grounded=false;jumped.sample->support_contact=false;jumped.sample->jumping=true;
+        auto false_shape=jumped;false_shape.sample->dimensions[1]+=.02f;
+        CHECK(!actor->refresh_solved_pose(air,false_shape)&&actor->body_snapshot(crouched));
+        CHECK(actor->refresh_solved_pose(air,jumped)&&actor->registered());
+        const auto airborne=actor->body_snapshot(air);const auto air_cam=actor->sample_cold_camera(air);
+        CHECK(airborne&&airborne->stance==1&&std::abs(airborne->foot[1]-.35f)<.0005f&&air_cam&&
+            std::abs(air_cam->position[1]-1.18f)<.0005f&&physics_world()->StepsNum()==0);
+        auto standing=air;++standing.sequence;auto raised=jumped;++raised.sequence;++raised.scope.actor_sequence;++raised.solved.step;
+        raised.sample->body_step=raised.solved.step;raised.sample->body=standing.body;raised.sample->dimensions=shifted->shape;
+        raised.sample->stance=ns::Stance::standing;raised.sample->elapsed_seconds+=.02;
+        CHECK(actor->refresh_solved_pose(standing,raised)&&actor->registered());
+        const auto tall=actor->body_snapshot(standing);CHECK(tall&&tall->stance==0&&tall->shape==shifted->shape&&
+            physics_world()->StepsNum()==0&&persistent.SpatialSpacePhysic.Stats.ObjectCount==1);
+        CHECK(!actor->refresh_solved_pose(air,jumped)&&actor->body_snapshot(standing));
+        std::puts("native persistent quarantined CActor/NETID/empty inventory + actual crouch/air/stand capsule and eye, zero solver tick");
 #endif
         // Host withdrawal invalidates local evidence but does not strand a
         // real active body or require frozen/processing or stock net_Destroy.

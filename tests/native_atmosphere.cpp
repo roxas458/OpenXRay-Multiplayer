@@ -1,0 +1,42 @@
+#include "oxrmp/native_atmosphere.hpp"
+#include <iostream>
+#include <stdexcept>
+using namespace oxrmp;
+namespace na=native_atmosphere;namespace ng=native_guest_actor;
+#define CHECK(x) do{if(!(x))throw std::runtime_error(std::string("OV6 line ")+std::to_string(__LINE__)+": " #x);}while(false)
+int main()try{
+    const auto level=campaign_level_id("openxray16:zaton");const bootstrap::Token token{44,71,2,7};
+    const ng::View own{{17,91,{{100,200,300},9000,750},0,3,token,{5,17},5},16,12};
+    const na::Scope scope{token,16,5,11,ng::game_identity(own)};
+    EnvironmentState sky;sky.level=level;sky.revision=7;sky.cycle="clear";sky.effect="surge_day";sky.sky_ms=86399000;sky.clock_ms=2000;
+    sky.frame_key={77,78};sky.frame_ms={86000000,400000};sky.factor_milli=10000;sky.clock_factor_milli=2000;sky.remaining_ms=12000;
+    sky.shelter={ShelterPhase::target,{100,200,300}};
+    const na::Zone close{11,{150,200,300},350,na::Phase::blowout},distant{13,{40000,200,300},200,na::Phase::idle};
+    na::Zones zones{close,distant};CHECK(na::valid_zones(zones,na::source_limit));
+    const auto nearest=na::near_zones(zones,own.body.position);CHECK(nearest&&nearest->size()==1&&nearest->front()==close);
+    const na::Sample sample{sky,nearest};const na::Frame snapshot{na::Op::snapshot,scope,1,sample};
+    const auto bytes=na::wire::encode(snapshot);CHECK(!bytes.empty()&&bytes[2]==6&&bytes.size()<1200);
+    auto f=na::wire::decode(bytes.data(),bytes.size());CHECK(f&&f->sample==snapshot.sample&&na::same_owner(f->scope,scope));
+    for(std::size_t n=0;n<bytes.size();++n)CHECK(!na::wire::decode(bytes.data(),n));
+    auto trailing=bytes;trailing.push_back(1);CHECK(!na::wire::decode(trailing.data(),trailing.size()));
+    na::Mirror mirror;CHECK(mirror.apply(own,*f));CHECK(!mirror.apply(own,*f));
+    auto repeated=snapshot;repeated.sequence=2;CHECK(!mirror.apply(own,repeated)); // never renew a stale host sample
+    auto changed=snapshot;changed.sequence=3;changed.scope.actor_sequence=12;changed.sample->sky.revision=8;changed.sample->zones=std::nullopt;
+    CHECK(mirror.apply(own,changed)&&!mirror.view()->sample->zones);
+    auto wrong=changed;wrong.sequence=4;wrong.sample->sky.revision=9;wrong.scope.grant++;
+    CHECK(!mirror.apply(own,wrong));wrong=changed;wrong.sequence=4;wrong.scope.actor_sequence=13;wrong.sample->sky.revision=9;CHECK(!mirror.apply(own,wrong));
+    wrong=changed;wrong.sequence=4;wrong.sample->sky.revision=9;wrong.sample->sky.level++;CHECK(!mirror.apply(own,wrong));
+    const auto timed=na::presentation(mirror.view(),200);CHECK(timed&&timed->timing.sky_ms==1000&&timed->timing.clock_ms==2400&&timed->timing.remaining_ms==10000);
+    CHECK(!na::presentation(mirror.view(),na::ttl_ms));
+    // Host sample can have waited before sending. Its actual monotonic source
+    // age must count toward interpolation and total expiry, not a new lease.
+    auto delayed=changed;delayed.source_age_ms=1000;const auto delayed_bytes=na::wire::encode(delayed);
+    const auto decoded_delay=na::wire::decode(delayed_bytes.data(),delayed_bytes.size());CHECK(decoded_delay&&decoded_delay->source_age_ms==1000);
+    const auto aged=na::presentation(std::make_shared<const na::Frame>(delayed),200);
+    CHECK(aged&&aged->timing.sky_ms==11000&&aged->timing.remaining_ms==0);
+    CHECK(!na::presentation(std::make_shared<const na::Frame>(delayed),1000));
+    auto bad=sample;bad.zones=na::Zones{close,close};CHECK(!na::valid(bad));bad.zones=na::Zones{{11,{150,200,300},0,na::Phase::idle}};CHECK(!na::valid(bad));
+    const na::Frame withdraw{na::Op::withdraw,changed.scope,4,{}};CHECK(mirror.apply(own,withdraw)&&!mirror.view()&&!mirror.apply(own,changed));
+    const auto req=na::wire::encode({na::Op::subscribe,scope,0,{}});CHECK(na::wire::decode(req.data(),req.size()));
+    std::cout<<"native OV6 sky/WFX/zone scope, real host revision/expiry/withdrawal and bounded codec OK\n";return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

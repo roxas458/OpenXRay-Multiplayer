@@ -14,8 +14,7 @@ struct Resources {
     std::uint32_t blocked=0;std::uint64_t retry_at=0;
 };
 inline Resources& resources(){static Resources r;return r;}
-inline void release(){
-    auto& r=resources();
+inline void release(Resources& r){
 #ifdef XR_COMPILER_GCC
     // At this pin FactoryPtr::DestroyObject on GCC only nulls the pointer.
     // These are OUR two renderer-owned descriptors, not retail catalog handles.
@@ -24,6 +23,7 @@ inline void release(){
 #endif
     r=Resources{};
 }
+inline void release(){release(resources());}
 inline CEnvDescriptor* find_frame(CEnvironment& e,std::uint64_t key,Hint& hint){
     if(!hint.name.empty()){
         auto& m=hint.fx?e.WeatherFXs:e.WeatherCycles;auto it=m.find(shared_str(hint.name.c_str()));
@@ -49,17 +49,9 @@ inline CEnvDescriptor* find_frame(CEnvironment& e,std::uint64_t key,Hint& hint){
 // No ALife/game clock, object, RNG seed, Lua state or save is written.
 class Frame{
     PresentationScope<CEnvironment,CEnvDescriptor> scope_;
-public:
-    Frame(const Frame&)=delete;Frame& operator=(const Frame&)=delete;
-    Frame(CEnvironment* context,const char* level){
-        auto sc=environment_view::scene();
-        if(!context||!level||!sc||sc->state.level!=campaign_level_id(std::string("openxray16:")+level)){
-            if(resources().shadow[0])release();
-            return;
-        }
-        auto& e=*context;
-        if(!e.CurrentWeather||e.CurrentWeather->size()<2)return;
-        const auto& s=sc->state;auto& r=resources();
+    bool active_=false;
+    void begin(CEnvironment& e,const EnvironmentState& s,const EnvironmentView& timing,Resources& r){
+        if(!e.CurrentWeather||e.CurrentWeather->size()<2||!valid_environment(s))return;
         auto now=environment_view::now_ms();if(r.blocked==s.revision&&now<r.retry_at)return;
         const auto refuse=[&](){r.blocked=s.revision;r.retry_at=now+1000;};
         if(e.WeatherCycles.find(shared_str(s.cycle.c_str()))==e.WeatherCycles.end()||
@@ -75,8 +67,23 @@ public:
             r.shadow[i]->copy(*local[i]);r.shadow[i]->exec_time=float(s.frame_ms[i])*.001f;
         }
         r.blocked=0;
-        auto sample=bracket_clock(s.frame_ms[0],s.frame_ms[1],sc->timing.sky_ms);
+        const auto sample=bracket_clock(s.frame_ms[0],s.frame_ms[1],timing.sky_ms);
         scope_.enter(e,r.shadow[0].get(),r.shadow[1].get(),float(sample)*.001f,float(s.factor_milli)*.001f,s.soc_style);
+        active_=true;
     }
+public:
+    Frame(const Frame&)=delete;Frame& operator=(const Frame&)=delete;
+    Frame(CEnvironment* context,const char* level){
+        const auto sc=environment_view::scene();
+        if(!context||!level||!sc||sc->state.level!=campaign_level_id(std::string("openxray16:")+level)){
+            if(resources().shadow[0])release();
+            return;
+        }
+        begin(*context,sc->state,sc->timing,resources());
+    }
+    // Native persistent Viewer owns distinct shadows and a scoped exact OV6
+    // receipt. No global legacy EnvMirror or independent SP weather state.
+    Frame(CEnvironment& context,const EnvironmentState& s,const EnvironmentView& timing,Resources& owned){begin(context,s,timing,owned);}
+    bool active()const noexcept{return active_;}
 };
 }

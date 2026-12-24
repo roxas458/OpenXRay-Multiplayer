@@ -9,10 +9,15 @@ namespace oxrmp::guest_motion {
 struct SolvedBody {
     companion_input::BodyPose body;
     std::int16_t pitch{};
-    std::array<float,3> velocity{};
+    std::array<float,3> velocity{},dimensions{};
+    float wheel_radius{},step_seconds{};
+    double elapsed_seconds{}; // actual completed ordinary solver duration, never frame/wall clock
     Box stance=Box::standing;
-    bool jumping{},moving{};
-    std::uint64_t step{};
+    bool jumping{},moving{},grounded{},at_wall{},support_contact{};
+    // Grounded/at_wall = stock control environment, not a floor assertion.
+    // Positive support_contact requires actual contact in this same processed
+    // body step. A sleeping body can retain an earlier real body_step.
+    std::uint64_t step{},body_step{};
 };
 // Only the exact managed native host participant owner is the caller.
 // This control owner never registers/adopts a CActor, installs scheduler

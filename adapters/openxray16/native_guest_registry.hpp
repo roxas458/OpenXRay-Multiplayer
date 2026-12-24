@@ -476,6 +476,40 @@ public:
     bool has_managed_role()const noexcept{
         return thread_==std::this_thread::get_id()&&std::any_of(rows_.begin(),rows_.end(),[](const auto& r){return r&&r->managed;});
     }
+    // Synchronous checked READ-ONLY visual observer. No actor pointer can
+    // escape into transport callbacks or become another movement owner.
+    template<class Visitor>bool visit_managed_solved(Visitor&& inspect){
+        if(thread_!=std::this_thread::get_id()||frame_active_||!gate_ready())return false;
+        for(auto& row:rows_)if(row&&row->managed&&row->managed->solved&&row->managed->story&&row->participant){
+            const auto h=handle(*row);const auto lease=row->lease;const auto member=row->member;const auto scope=row->managed->exact;
+            const auto ticket=*row->managed->story;const auto witness=controller_witness(h,lease,member);
+            const auto initial=solved_body_observation(h,lease,member,scope);if(!initial)return false;
+            const bool admitted=guest_story::native::verified_scope(ticket,witness).has_value();
+            auto* r=find(h);if(!r||!r->participant||!r->managed||!r->managed->solved)return false;
+            const auto pose=native_observation(*r);if(!pose||!(pose->body==initial->sample.body)||pose->pitch!=initial->sample.pitch)return false;
+            const auto solved=*r->managed->solved;const auto* actor=r->participant->actor_;if(!actor)return false;
+            inspect(*actor,lease,*pose,solved,admitted);
+            const auto after=solved_body_observation(h,lease,member,scope);
+            return after&&after->solved==initial->solved&&after->sample==initial->sample;
+        }return false;
+    }
+    // Actual owner-frame action extension only after the separate dynamic
+    // proof+OV4 ACK. A static bootstrap solver has no such proof, hence no
+    // visitor call or fallback to legacy observer use. No cached references
+    // are kept across the checked native action.
+    template<class Visitor>bool visit_managed_actions(const Lease& lease,Visitor&& visit){
+        if(thread_!=std::this_thread::get_id()||frame_active_||!gate_ready()||!endpoint_.native_guest_role_current(lease))return false;
+        for(auto& row:rows_)if(row&&row->managed&&row->managed->story&&row->lease.same_lifetime(lease)){
+            const auto h=handle(*row);const auto member=row->member;const auto story=*row->managed->story;
+            const auto witness=controller_witness(h,lease,member);
+            const auto live=guest_story::native::verified_scope(story,witness);
+            if(!live||live->role!=guest_story::Role::managed_host_participant||!verify(h,lease,member)||!gate_ready()||
+               !endpoint_.native_guest_role_current(lease))return false;
+            visit(endpoint_,lease,story,witness);return true;
+        }
+        return false;
+    }
+
 #endif
     bool detach_lifecycle(){
         if(thread_!=std::this_thread::get_id()||!owns_domain_)return false;

@@ -1,4 +1,5 @@
 #include "native_guest_motion.hpp"
+#include "native_guest_body_shape.hpp"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -63,6 +64,10 @@ int main()try{
     auto invalid=forward;invalid.axes.forward=100;invalid.axes.side=100;CHECK(!m::plan({invalid,false},f,r,m::Box::standing));
     invalid=forward;invalid.pace=static_cast<m::Pace>(99);CHECK(!m::plan({invalid,false},f,r,m::Box::standing));
     auto malformed=f;malformed.walk=0;CHECK(!m::plan({forward,false},malformed,r,m::Box::standing));
+    const auto standing=m::shape::expected({.6f,1.8f,.8f});CHECK(standing&&near(standing->wheel,.3f)&&near(standing->cylinder,1.2f)&&near(standing->shell_radius,.25f)&&near(standing->cap,.6f));
+    const auto crouched=m::shape::expected({.8f,.5f,.6f});CHECK(crouched&&near(crouched->wheel,.3f)&&near(crouched->cylinder,.01f)&&crouched->shell_height>crouched->cylinder);
+    const auto flat=m::shape::expected({.6f,.6f,.6f});CHECK(flat&&near(flat->cylinder,0.f)); // exact stock clamp is <0, not <=0
+    CHECK(!m::shape::expected({0,1.8f,.6f})&&!m::shape::expected({.6f,4.f,.6f})&&!m::shape::expected({.6f,NAN,.6f}));
     m::StepFence steps;CHECK(!steps.observe(9));CHECK(steps.apply(11,10));CHECK(!steps.apply(11,10));CHECK(!steps.observe(10));CHECK(steps.observe(11));CHECK(!steps.observe(11));CHECK(!steps.apply(10,11));CHECK(steps.apply(12,11));CHECK(!steps.observe(11));CHECK(steps.observe(12));steps.retire();CHECK(!steps.apply(13,12)&&!steps.observe(13));
     std::cout<<"typed exact-role motion held deadline, one-shot jump, stock acceleration/actual collider policy and solved-step fence\n";
     return 0;

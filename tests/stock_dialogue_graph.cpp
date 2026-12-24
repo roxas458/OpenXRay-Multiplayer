@@ -16,7 +16,7 @@ int main(){
         {"4","Thank you","Thank you",{}, {}, "", "accept_info",{},false}
     }};
     tq::Definition grant{tq::Kind::grant,"guide_topic","4","accept_info","stock_task","done_info","Thank you",{}, {},{},{"source", "caption","task","objective","1"}};
-    sd::Frame f{scope,graph,journal,bags,{"0","1","2","3","4"},{{"4",grant}}, {}};
+    sd::Frame f{scope,graph,journal,bags,{"0","1","2","3","4"},{{"4",grant}}, {},"Guide"};
     CHECK(sd::valid(f));sd::Session s;auto now=tq::Clock::now();
     auto offer=s.begin(f,now);CHECK(offer&&offer->options.size()==1&&offer->options.front().id=="0");
     auto first=s.choose(f,offer->token,"0",now);

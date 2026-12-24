@@ -67,3 +67,5 @@ bool Endpoint::publish_dropin(const Profile& target,party_profile::Guid campaign
 #include "observer_action_endpoint.inc"
 
 #include "native_guest_actor_endpoint.inc"
+
+#include "native_guest_dialogue_endpoint.inc"

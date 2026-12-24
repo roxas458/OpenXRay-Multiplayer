@@ -40,7 +40,7 @@ inline MotionID resolve_local_clip(IKinematicsAnimated& anim,std::uint64_t token
 // Observe stock blends that are actually active on this host visual. This is
 // read-only: never select an animation on the real host, update tracks, call a
 // gameplay callback, or infer a death/reload/firing event from inputs.
-inline std::uint64_t active_clip(CGameObject& object,Kind kind){
+inline std::uint64_t active_clip(const CGameObject& object,Kind kind){
     if(!object.Visual())return 0;
     auto* a=object.Visual()->dcast_PKinematicsAnimated();if(!a)return 0;
     struct Capture final:IterateBlendsCallback{
@@ -53,18 +53,29 @@ inline std::uint64_t active_clip(CGameObject& object,Kind kind){
     } capture(*a,kind);
     a->LL_IterateBlends(capture);return capture.seen<=64?capture.best:0;
 }
-inline std::optional<Row> observe(CGameObject& object,Row row,bool living){
-    const auto* actual=object.cast_entity_alive();
+inline std::uint64_t actual_held_model(const CWeapon& weapon){
+    const auto* section=weapon.cNameSect().c_str();
+    if(!section||!weapon.Visual()||!pSettings||!pSettings->section_exist(section)||!pSettings->line_exist(section,"visual")||
+       FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$"))return 0;
+    const auto name=weapon.cNameVisual();const auto* local=pSettings->r_string(section,"visual");
+    const auto actual=normalize_model(name.c_str()?name.c_str():"");
+    if(actual.empty()||actual!=normalize_model(local?local:""))return 0;
+    string_path file;if(!FS.exist(file,"$game_meshes$",(actual+".ogf").c_str()))return 0;
+    return model_id(actual);
+}
+inline std::optional<Row> observe(const CGameObject& object,Row row,bool living){
+    const auto* actual=dynamic_cast<const CEntityAlive*>(&object);
     if(!row.model||!object.Visual()||!actual||bool(actual->g_Alive())!=living)return {};
     if(!living){
         // No guessed corpse animation. Only a genuine stock death clip that is
         // still being played; actual ragdoll simulation is outside this stream.
         if(!row.id)return {};
         row.kind=Kind::death;row.clip=active_clip(object,row.kind);
+        if(row.clip)row.actual=StockState{Kind::death,row.clip,0,0,false};
         return valid(row)?std::optional<Row>(row):std::nullopt;
     }
-    auto* owner=smart_cast<CInventoryOwner*>(&object);
-    auto* weapon=owner?smart_cast<CWeapon*>(owner->inventory().ActiveItem()):nullptr;
+    const auto* owner=dynamic_cast<const CInventoryOwner*>(&object);
+    const auto* weapon=owner?dynamic_cast<const CWeapon*>(owner->inventory().ActiveItem()):nullptr;
     if(!weapon||weapon->getDestroy()||weapon->H_Parent()!=&object||weapon->IsHidden()||weapon->IsHiding())return {};
     const auto* name=weapon->cNameSect().c_str();row.held=name?section_id(name):0;
     if(!row.held)return {};
@@ -73,10 +84,19 @@ inline std::optional<Row> observe(CGameObject& object,Row row,bool living){
     const auto state=weapon->GetState();
     if(state==CWeapon::eFire||state==CWeapon::eFire2)row.kind=Kind::fire;
     else if(state==CWeapon::eReload)row.kind=Kind::reload;
-    if(row.kind!=Kind::idle){
-        row.clip=active_clip(object,row.kind);
-        if(!row.clip)row.kind=Kind::idle; // retain actual held model without inventing motion
+    if(row.kind!=Kind::idle)row.clip=active_clip(object,row.kind);
+    // OV9 retains the genuine state even when no matching active clip exists.
+    // Its separate actual model fingerprint prevents a local config fallback.
+    const auto hp=actual->GetfHealth();const auto mesh=actual_held_model(*weapon);
+    if(mesh&&std::isfinite(hp)&&hp>0.f){
+        // Match campaign_view::pose's exact native quantization; ordinary
+        // engine health >1 is clamped, not a second peer condition value.
+        const auto health=std::uint16_t((std::max)(1L,std::lround((std::min)(1.f,hp)*1000.f)));
+        const auto action=row.kind==Kind::idle&&weapon->IsZoomed()?Kind::aim:row.kind;
+        const auto clip=action==Kind::aim?active_clip(object,action):row.clip;
+        if(health)row.actual=StockState{action,clip,mesh,health,weapon->IsZoomed()};
     }
+    if(row.kind!=Kind::idle&&!row.clip)row.kind=Kind::idle; // legacy v2/v3 unchanged
     return valid(row)?std::optional<Row>(row):std::nullopt;
 }
 }

@@ -18,9 +18,10 @@ class Visual {
 public:
     Visual()=default; Visual(const Visual&)=delete; Visual& operator=(const Visual&)=delete;
     ~Visual() { release(); }
-    unsigned select(std::uint64_t id,IKinematics* skeleton,bool known,std::uint8_t mask) {
+    unsigned select(std::uint64_t id,IKinematics* skeleton,bool known,std::uint8_t mask,std::uint64_t expected_model=0) {
         const auto now=std::chrono::steady_clock::now();
         if(id!=current_) {release();current_=id;retry_={};}
+        if(model_&&expected_model&&model_id(asset_.mesh)!=expected_model){release();retry_=now+std::chrono::seconds(2);return 0;}
         if(model_){
             if(!applied_||known!=known_||mask!=mask_) if(auto* bones=model_->dcast_PKinematics()){
                 loadout::project_addons(*bones,asset_.addon_status,known,mask);known_=known;mask_=mask;applied_=true;
@@ -32,6 +33,7 @@ public:
         if(!resolve(catalog(),id,asset_,[](const std::string& mesh){
             string_path filename; const auto path=mesh+".ogf"; return static_cast<bool>(FS.exist(filename,"$game_meshes$",path.c_str()));
         })) return 0;
+        if(expected_model&&model_id(asset_.mesh)!=expected_model)return 0;
         const auto& names=catalog().anchors; const auto ref=asset_.one_hand?2u:1u;
         if(names[0].empty() || names[ref].empty()) return 0;
         right_=skeleton->LL_BoneID(names[0].c_str()); support_=skeleton->LL_BoneID(names[ref].c_str());

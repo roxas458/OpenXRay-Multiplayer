@@ -6,6 +6,9 @@
 #include "native_guest_host_owner.hpp"
 #include "native_guest_runtime_bridge.hpp"
 #include "native_guest_registry.hpp"
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE) && defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+#include "typed_stock_native.hpp"
+#endif
 #include "native_guest_game_host.hpp"
 #include "pending_resident_actor.hpp"
 #include "game_type.h"
@@ -102,6 +105,9 @@ class Runtime final {
         try{
             if(!owner_.owner_thread())return false;
             const bool intact=!owner_.needs_anchor()||bool(anchor(scope_,host_,false));
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE) && defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+            if(const auto* local=owner_.borrow())typed_stock_quest::native::conversation_cancel_managed(local->lease);
+#endif
             if(!owner_.close(intact,[](const Borrow& b,const lifetime::Mark& mark){
                 return native::release_prepared_guest_transport(b.ticket,mark);
             }))return false;
@@ -121,7 +127,15 @@ class Runtime final {
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
         // Managed host body uses the actual stock frame order, not the old
         // PendingResidents 50 ms CDB stepping schedule.
-        if(registry->has_managed_role())return owner_.frame([](Registry& r,const Borrow& current){return r.frame(current.lease);});
+        if(registry->has_managed_role())return owner_.frame([](Registry& r,const Borrow& current){
+            if(!r.frame(current.lease))return false;
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+            (void)r.visit_managed_actions(current.lease,[](Endpoint& endpoint,const Lease& lease,const guest_story::Book::Ticket& story,const guest_story::Book::Witness& witness){
+                (void)typed_stock_quest::native::conversation_update_managed(endpoint,lease,story,witness);
+            });
+#endif
+            return true;
+        });
 #endif
         const auto sample=nomination(b->lease);
         // No descriptor/native refresh on a transient unreported Body step.
@@ -191,6 +205,13 @@ class Runtime final {
         Msg("OXRMP fixture: matched direct-single native guest owner prepared (not gameplay admission)");
     }
 public:
+    template<class Visitor>bool visit_managed_solved(Visitor&& inspect){
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        auto* registry=owner_.registry();return registry&&exact_live()&&registry->visit_managed_solved(std::forward<Visitor>(inspect));
+#else
+        (void)inspect;return false;
+#endif
+    }
     bool idle()const noexcept{return owner_.idle();}
     void close()noexcept{if(!close_impl())std::abort();} // fixture only, cannot continue behind an unretired native borrow
     void update()noexcept{
@@ -203,10 +224,12 @@ public:
 inline Runtime& runtime(){static Runtime slot;return slot;}
 inline void close()noexcept{runtime().close();}
 inline void update()noexcept{runtime().update();}
+template<class Visitor>bool visit_managed_solved(Visitor&& inspect){return runtime().visit_managed_solved(std::forward<Visitor>(inspect));}
 }
 #else
 namespace oxrmp::native_guest_host_runtime {
 inline void close()noexcept{}
 inline void update()noexcept{}
+template<class Visitor>bool visit_managed_solved(Visitor&&){return false;}
 }
 #endif

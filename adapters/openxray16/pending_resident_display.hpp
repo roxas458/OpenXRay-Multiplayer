@@ -16,6 +16,13 @@ template<class Mesh>class DisplayBook final{
     }
 public:
     void clear(){for(auto& r:slots_)r={};}
+    // Supplemental exact presentation only, no allocation or body authority.
+    template<class Visitor>void visit_live(Visitor&& visit){
+        for(auto& slot:slots_)if(slot.lease){
+            if(!slot.lease->alive()){slot={};continue;}
+            if(slot.mesh)visit(*slot.mesh,*slot.lease,slot.model);
+        }
+    }
     template<class Factory,class Place>std::size_t sync(const std::vector<Presentation>& rows,const std::string& model,Factory create,Place place){
         if(model.empty()||rows.size()>slots_.size()){clear();return 0;}
         for(auto& slot:slots_)if(slot.lease){

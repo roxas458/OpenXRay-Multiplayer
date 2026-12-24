@@ -1,0 +1,32 @@
+#include "managed_view_input.hpp"
+#include <iostream>
+using namespace oxrmp;using static_surface::ManagedViewInput;
+namespace ng=native_guest_actor;namespace nr=native_guest_role;namespace nm=native_guest_motion;
+#define CHECK(b) do{if(!(b)){std::cerr<<"managed input line "<<__LINE__<<": " #b "\n";return 1;}}while(false)
+int main(){
+    const bootstrap::Token token{44,71,2,7};ng::View actor{{17,91,{{100,0,-200},9000,750},3000,3,token,{5,17},5},16,3};
+    const ng::GameClock clock{63499708800000ULL,63499709123456ULL,63499709567890ULL,10.0f,9.5f,91725,-1,1,1,3,false};
+    const ng::GameView game{ng::game_identity(actor),token,16,5,3,4,clock};
+    nr::Frame role{nr::Op::grant,*nr::scope(actor,game),7,{77,22}};
+    ManagedViewInput input;input.focus(true);input.key(ManagedViewInput::forward,true);input.key(ManagedViewInput::jump,true);
+    CHECK(!input.sample());CHECK(input.activate({actor,role}));auto zero=input.sample();
+    CHECK(zero&&!zero->axes.forward&&!zero->jump&&zero->axes.yaw==9000&&zero->axes.pitch==3000);
+    input.key(ManagedViewInput::forward,true);input.key(ManagedViewInput::right,true);input.key(ManagedViewInput::run_left,true);
+    input.key(ManagedViewInput::crouch_right,true);input.key(ManagedViewInput::jump,true);input.key(ManagedViewInput::precision,true);
+    input.mouse(100,-100);auto active=input.sample();
+    CHECK(active&&nm::valid(*active)&&active->axes.forward==70&&active->axes.side==70&&active->pace==nm::Pace::run&&active->crouch&&active->aim&&active->jump);
+    CHECK(active->axes.yaw==10200&&active->axes.pitch==4200);
+    input.suspend();input.key(ManagedViewInput::jump,true);input.key(ManagedViewInput::right,false);input.mouse(10,10);
+    CHECK(!input.sample());actor.sequence++;role.scope.actor_sequence++;role.sequence++;role.solved.step++;
+    actor.body.yaw=9100;CHECK(input.activate({actor,role}));active=input.sample();
+    CHECK(active&&active->axes.forward==100&&active->axes.side==0&&active->axes.yaw==9100&&!active->jump);
+    // A held jump before a receipt gap is not replayed; a new explicit
+    // action after release is allowed on the same live verified role.
+    input.key(ManagedViewInput::jump,false);input.key(ManagedViewInput::jump,true);CHECK(input.sample()->jump);
+    input.focus(false);CHECK(!input.sample());input.focus(true);CHECK(input.activate({actor,role}));
+    CHECK(input.sample()->axes.forward==0&&!input.sample()->jump);
+    input.key(ManagedViewInput::forward,true);role.solved.role++;CHECK(!input.activate({actor,role})&&!input.sample());
+    input.clear();CHECK(input.activate({actor,role})&&input.sample()->axes.forward==0);
+    auto stale=role;--stale.scope.actor_sequence;--stale.sequence;CHECK(!input.activate({actor,stale})&&!input.sample());
+    std::cout<<"managed input starts only on exact current ACK; live held axes, no pregrant/late jump or role replay\n";
+}

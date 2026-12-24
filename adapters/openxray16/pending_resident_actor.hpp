@@ -156,6 +156,18 @@ class PendingResidents final{
     }
 public:
     void clear(){reject(nullptr);}
+    void apply_native_combat(const std::vector<native_combat::ManagedSample>& actual){
+        std::vector<native_combat::ManagedSample> verified;
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+        if(!actual.empty()&&current_frame())for(const auto& row:actual)if(current(row.lease)&&managed_.held(row.lease)){
+            const auto body=managed_.solved(active_scope_,row.lease,preparation_time(Clock::now()));
+            if(body&&body->solved.step==row.step&&body->solved.seed.body==row.actor.body&&body->solved.seed.pitch==row.actor.pitch)verified.push_back(row);
+        }
+#else
+        (void)actual;
+#endif
+        render_.apply_combat(verified); // exact existing live mesh; missing source clears held visual
+    }
     std::optional<observer_control::Lease> current_lease(const bootstrap::Token& token)const{
         if(!current_frame())return {};
         const auto lease=book_.lease(token);

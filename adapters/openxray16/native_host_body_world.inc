@@ -99,6 +99,9 @@ bool CPHWorld::ReadHostBody(const CObjectSpace* os,const CObjectList* lo,CPHChar
 }
 bool CPHWorld::DestroyHostBody(const CObjectSpace* os,const CObjectList* lo,CPHCharacter* body,IPhysicsShellHolder* owner)noexcept{
     u64 unused{};if(!HostBodyExact(os,lo,body,owner,unused))return false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    ClearHostPrimaryPair(); // retire native collision counterpart before any body/ODE unlink
+#endif
     oxrmp_host_body_phase=HostBodyPhase::removing;
     body->remove_from_recently_deactivated();body->Destroy();
     unsigned found=0;for(auto i=m_objects.begin();i!=m_objects.end();++i)if(*i==body)++found;

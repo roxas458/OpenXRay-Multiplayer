@@ -1,0 +1,48 @@
+# Native persistent guest atmosphere (OV6)
+
+OV6 is an optional presentation subscription scoped to the current native
+recipient (Offer, grant, world generation, native actor/client birth, member,
+verified OV1 actor sequence). It does not change NPSB, OV1–OV5, the legacy
+weather packet, stock Ready, game admission, or a Game clock. An older host
+ignores the optional request, and the host never sends OV6 to unsubscribed
+clients.
+
+* The host publishes the actual `CEnvironment` current cycle, descriptor
+  fingerprints, rendered sky clock/factor, game-day clock/factor, weather
+  effect and remaining duration, and optional actual stock shelter objective.
+  The sample must equal the latest host-only canonical environment record and
+  belong to the current open world generation. Duplicate revisions cannot
+  refresh a lease. Monotonic source age at send plus local receipt age bounds
+  interpolation and expiry. The immutable BP joining baseline is not live
+  weather evidence.
+* The native persistent Viewer owns separate private stock `CEnvDescriptor`
+  copies. Both descriptor keys must resolve inside its already mounted local
+  catalog. The normal stock environment presentation pass uses the verified
+  bracket exactly once; selector/time state is restored, and resources are
+  released only after the renderer drains. If the receipt/asset is missing,
+  expired, or incompatible, its HUD explicitly identifies local-only sky.
+  This projects native sky/rain/fog/light presentation and observed WFX, not
+  identical stochastic lightning/rain particles, local level modifier loading,
+  simulated emissions, stock story scripts, radiation, shelter enforcement,
+  or damage.
+* The optional host-zone census observes live `CCustomZone` against the
+  exact stock CSE/ALife/graph registry and actual `CCF_Shape` center/radius,
+  with the real five-state native phase. No raw object IDs are sent. The
+  bounded nearest set is ephemeral observation, not an exact collision shape,
+  detector visibility, damage or interaction permission. Incomplete/unknown
+  evidence is distinct from a complete empty selection; duplicate geometry
+  identities are refused. Unsubscribed hosts do not scan zones for OV6.
+* No fabricated anomaly particles or HUD markers are created from phase or
+  radius. At the pinned engine, `CParticlesObject` registers the stock scheduler
+  and `model_CreateParticles` asserts on a missing local particle definition.
+  `ZoneState` alone does not establish that the real delayed particle event
+  played. A future renderer-only anomaly projection needs an actual host
+  particle witness and safe local installed-library lookup, then explicit
+  renderer lifetime ownership without a second A-Life simulation.
+
+Verification targets: `native_atmosphere_codec`, `native_atmosphere_enet`,
+`tests/native_atmosphere_owner.py`, existing `environment_tests`
+(scope, interpolation and expiration). These portable transport/owner tests
+use local fixtures, not a loaded retail map. The actual host and Viewer source
+must also compile against the pinned full engine; real Windows/GOG scene
+rendering and campaign play are separate acceptance tests.

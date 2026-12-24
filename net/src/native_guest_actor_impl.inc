@@ -10,14 +10,18 @@ bool native_guest_source_current(const BoundObserverInput& c,Clock::time_point n
 }
 #include "native_guest_game_impl.inc"
 #include "native_guest_role_impl.inc"
+#include "native_solved_body_impl.inc"
 #include "native_npc_identity_impl.inc"
 #include "native_ground_scene_impl.inc"
+#include "native_atmosphere_impl.inc"
+#include "native_combat_impl.inc"
 void flush_native_guest_actor(ENetPeer* peer,Probe& p,Clock::time_point now){
     if(!p.native_guest_capable||!p.control||!p.control->native_guest.source)return;
     auto& c=*p.control;auto& s=c.native_guest;
     if(!native_guest_actor_host_enabled||!observer_paired(peer,p,now)||!native_guest_source_current(c,now))s.retired=true;
     flush_native_guest_game(peer,p,now);
     flush_native_guest_role(peer,p,now);
+    flush_native_solved_body(peer,p,now);
     if(!s.retired||s.withdrawn)return;
     // A row that was never queued needs no tombstone. If a link is congested,
     // the guest view expires on its own; don't buffer a new descriptor.
@@ -29,10 +33,13 @@ void flush_native_guest_actor(ENetPeer* peer,Probe& p,Clock::time_point now){
     }
 }
 bool service_native_guest_actor(const ENetEvent& event,const std::uint8_t* d,std::size_t n,Clock::time_point now){
+    if(native_solved_body::wire::prefix(d,n))return service_native_solved_body(event,d,n,now);
     if(native_guest_role::wire::prefix(d,n))return service_native_guest_role(event,d,n,now);
     if(native_guest_actor::game_wire::prefix(d,n))return service_native_guest_game(event,d,n,now);
     if(native_npc_identity::wire::prefix(d,n))return service_native_npc_identity(event,d,n,now);
     if(native_ground_scene::wire::prefix(d,n))return service_native_ground_scene(event,d,n,now);
+    if(native_atmosphere::wire::prefix(d,n))return service_native_atmosphere(event,d,n,now);
+    if(native_combat::wire::prefix(d,n))return service_native_combat(event,d,n,now);
     // OV1 has deliberately no incoming verb or acknowledgement at host.
     if(server||!native_guest_actor_requested||event.peer!=remote||event.channelID!=0||!observer_loopback(remote))return true;
     const auto f=native_guest_actor::wire::decode(d,n);if(!f)return false;

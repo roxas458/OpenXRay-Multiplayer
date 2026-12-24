@@ -1,0 +1,140 @@
+#pragma once
+#include "oxrmp/native_guest_motion_input.hpp"
+#include "oxrmp/dialogue.hpp"
+#include "oxrmp/observer_control.hpp"
+#include <tuple>
+namespace oxrmp::native_guest_dialogue {
+// OV7 is not stock talk, normal OX Ready, or the pending observer E action.
+// A peer only requests its OWN current acknowledged role's nearby use or a
+// numbered response from the host's current offer. No target/script/task,
+// money, native position, choice string or speaker claims travel inbound.
+namespace nr=native_guest_role;
+enum class Verb:std::uint8_t {subscribe=1,begin,choose,cancel};
+enum class Status:std::uint8_t {idle=1,offered,spoken,closed,committed,cancelled,denied,stale,recovery};
+constexpr std::size_t max_options=8;
+inline bool same_ack(const nr::Frame& a,const nr::Frame& b){return nr::valid(a)&&nr::valid(b)&&a.sequence==b.sequence&&a.solved==b.solved&&native_guest_motion::exact_scope(a.scope,b.scope);}
+struct Request{nr::Frame ack;Verb verb;std::uint32_t ordinal{};std::uint64_t token{};std::uint8_t row{};};
+inline bool valid(const Request& r){
+    if(r.ack.op!=nr::Op::acknowledge||!nr::valid(r.ack))return false;
+    switch(r.verb){
+    case Verb::subscribe:return !r.ordinal&&!r.token&&!r.row;
+    case Verb::begin:return r.ordinal&&!r.token&&!r.row;
+    case Verb::choose:return r.ordinal&&r.token&&r.row<max_options;
+    case Verb::cancel:return r.ordinal&&r.token&&!r.row;
+    }return false;
+}
+struct Contact{std::uint16_t native_id{};std::uint32_t story{};std::uint64_t agent{};std::string npc;
+    bool operator==(const Contact& c)const{return std::tie(native_id,story,agent,npc)==std::tie(c.native_id,c.story,c.agent,c.npc);}};
+inline bool valid(const Contact& c){return c.native_id&&c.native_id!=UINT16_MAX&&c.story!=UINT32_MAX&&c.agent&&valid_dialogue_label(c.npc,dialogue_name_max);}
+inline bool empty(const Contact& c){return !c.native_id&&!c.story&&!c.agent&&c.npc.empty();}
+struct Outcome{
+    Status status=Status::denied;Contact contact;std::uint64_t token{};std::vector<std::string> options;
+    std::string selected,npc_reply;
+    bool operator==(const Outcome& o)const{return std::tie(status,contact,token,options,selected,npc_reply)==std::tie(o.status,o.contact,o.token,o.options,o.selected,o.npc_reply);}
+};
+inline bool accepted(Status s){return s==Status::spoken||s==Status::closed||s==Status::committed;}
+inline bool has_offer(Status s){return s==Status::offered||s==Status::spoken;}
+inline bool valid(const Outcome& o){
+    if(o.status<Status::idle||o.status>Status::recovery||o.options.size()>max_options)return false;
+    if(has_offer(o.status)){if(!o.token||o.options.empty())return false;for(const auto& l:o.options)if(!valid_dialogue_label(l))return false;}
+    else if(o.token||!o.options.empty())return false;
+    if(accepted(o.status))return valid(o.contact)&&valid_dialogue_label(o.selected)&&
+        (o.npc_reply.empty()?o.status!=Status::spoken:valid_dialogue_label(o.npc_reply));
+    if(!o.selected.empty()||!o.npc_reply.empty())return false;
+    return o.status==Status::offered?valid(o.contact):empty(o.contact);
+}
+inline bool follows_request(const Request& r,const Outcome& current,const Outcome& result){
+    if(!valid(r)||!valid(current)||!valid(result)||result.status==Status::idle)return false;
+    if(r.verb==Verb::begin)return !has_offer(current.status)&&(result.status==Status::offered||result.status==Status::denied||result.status==Status::stale||result.status==Status::recovery);
+    if(!has_offer(current.status)||r.token!=current.token)return false;
+    if(r.verb==Verb::cancel)return result.status==Status::cancelled||result.status==Status::denied||result.status==Status::stale||result.status==Status::recovery;
+    if(r.verb!=Verb::choose||r.row>=current.options.size())return false;
+    if(!accepted(result.status))return result.status==Status::denied||result.status==Status::stale||result.status==Status::recovery;
+    return result.contact==current.contact&&result.selected==current.options[r.row]&&
+        (!has_offer(result.status)||result.token!=current.token);
+}
+struct Reply{nr::Frame ack;std::uint32_t sequence{},request{};Outcome value;};
+inline bool valid(const Reply& r){return r.ack.op==nr::Op::acknowledge&&nr::valid(r.ack)&&r.sequence&&valid(r.value)&&
+    (r.value.status==Status::idle?!r.request:bool(r.request));}
+struct Event{
+    nr::Frame ack;std::uint32_t sequence{};std::uint64_t speaker{};Contact contact;std::string selected,npc_reply;bool committed{};
+};
+inline bool valid(const Event& e){return e.ack.op==nr::Op::acknowledge&&nr::valid(e.ack)&&e.sequence&&e.speaker>1&&valid(e.contact)&&
+    valid_dialogue_label(e.selected)&&(e.npc_reply.empty()||valid_dialogue_label(e.npc_reply));}
+class Accepted final {
+    friend class ::oxrmp::Endpoint;
+    observer_control::Lease lease_;Request request_;std::uint64_t received_{};
+    Accepted(const observer_control::Lease& lease,const Request& request,std::uint64_t at):lease_(lease),request_(request),received_(at){}
+public:
+    const observer_control::Lease& lease()const noexcept{return lease_;}
+    const Request& request()const noexcept{return request_;}
+    bool live(std::uint64_t now)const noexcept{return lease_.alive()&&now>=received_&&now-received_<1800;}
+};
+namespace wire {
+namespace c=bootstrap::wire::codec;
+constexpr std::size_t header=4+nr::wire::size,limit=1200;
+inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=3&&d[0]=='O'&&d[1]=='V'&&d[2]==7;}
+inline Bytes start(std::uint8_t op,const nr::Frame& frame){
+    const auto ack=nr::wire::encode(frame);if(ack.size()!=nr::wire::size)return {};
+    Bytes out{'O','V',7,op};out.insert(out.end(),ack.begin(),ack.end());return out;
+}
+inline std::optional<nr::Frame> read(const std::uint8_t* d,std::size_t n,std::uint8_t op){
+    if(!prefix(d,n)||n<header||n>limit||d[3]!=op)return {};
+    auto frame=nr::wire::decode(d+4,nr::wire::size);
+    return frame&&frame->op==nr::Op::acknowledge?frame:std::nullopt;
+}
+inline void put_text(Bytes& b,const std::string& s){c::put(b,s.size(),1);b.insert(b.end(),s.begin(),s.end());}
+inline bool get_text(c::Reader& r,std::string& s,std::size_t max){
+    if(!r.n)return false;
+    const auto n=r.get(1);if(n>r.n||n>max)return false;
+    s.assign(reinterpret_cast<const char*>(r.d),static_cast<std::size_t>(n));r.d+=n;r.n-=n;
+    return s.empty()||valid_dialogue_label(s,max);
+}
+inline void put_contact(Bytes& b,const Contact& c0){c::put(b,c0.native_id,2);c::put(b,c0.story,4);c::put(b,c0.agent,8);put_text(b,c0.npc);}
+inline bool get_contact(c::Reader& r,Contact& out){
+    if(r.n<15)return false;
+    out.native_id=std::uint16_t(r.get(2));out.story=std::uint32_t(r.get(4));out.agent=r.get(8);return get_text(r,out.npc,dialogue_name_max);
+}
+inline Bytes encode(const Request& r){
+    if(!valid(r))return {};
+    auto b=start(1,r.ack);if(b.empty())return {};
+    c::put(b,std::uint8_t(r.verb),1);c::put(b,r.ordinal,4);c::put(b,r.token,8);c::put(b,r.row,1);return b;
+}
+inline std::optional<Request> request(const std::uint8_t* d,std::size_t n){
+    const auto ack=read(d,n,1);if(!ack||n!=header+14)return {};
+    c::Reader r{d+header,n-header};Request f{*ack,Verb(r.get(1)),std::uint32_t(r.get(4)),r.get(8),std::uint8_t(r.get(1))};
+    return valid(f)?std::optional<Request>(f):std::nullopt;
+}
+inline Bytes encode(const Reply& r){
+    if(!valid(r))return {};
+    auto b=start(2,r.ack);if(b.empty())return {};
+    c::put(b,r.sequence,4);c::put(b,r.request,4);c::put(b,std::uint8_t(r.value.status),1);c::put(b,r.value.token,8);
+    put_contact(b,r.value.contact);c::put(b,r.value.options.size(),1);
+    for(const auto& l:r.value.options)put_text(b,l);
+    put_text(b,r.value.selected);put_text(b,r.value.npc_reply);return b.size()<=limit?b:Bytes{};
+}
+inline std::optional<Reply> reply(const std::uint8_t* d,std::size_t n){
+    const auto ack=read(d,n,2);if(!ack||n-header<17)return {};
+    c::Reader r{d+header,n-header};Reply f{*ack,std::uint32_t(r.get(4)),std::uint32_t(r.get(4)),{}};
+    f.value.status=Status(r.get(1));f.value.token=r.get(8);
+    if(!get_contact(r,f.value.contact)||!r.n)return {};
+    const auto count=r.get(1);if(count>max_options)return {};
+    for(std::size_t i=0;i<count;++i){std::string l;if(!get_text(r,l,dialogue_label_max))return {};f.value.options.push_back(std::move(l));}
+    if(!get_text(r,f.value.selected,dialogue_label_max)||!get_text(r,f.value.npc_reply,dialogue_label_max)||r.n||!valid(f))return {};
+    return f;
+}
+inline Bytes encode(const Event& e){
+    if(!valid(e))return {};
+    auto b=start(3,e.ack);if(b.empty())return {};
+    c::put(b,e.sequence,4);c::put(b,e.speaker,8);c::put(b,e.committed?1:0,1);put_contact(b,e.contact);put_text(b,e.selected);put_text(b,e.npc_reply);
+    return b.size()<=limit?b:Bytes{};
+}
+inline std::optional<Event> event(const std::uint8_t* d,std::size_t n){
+    const auto ack=read(d,n,3);if(!ack||n-header<13)return {};
+    c::Reader r{d+header,n-header};Event f{*ack,std::uint32_t(r.get(4)),r.get(8),{},{},{},false};
+    const auto committed=r.get(1);if(committed>1)return {};f.committed=committed==1;
+    if(!get_contact(r,f.contact)||!get_text(r,f.selected,dialogue_label_max)||!get_text(r,f.npc_reply,dialogue_label_max)||r.n||!valid(f))return {};
+    return f;
+}
+}
+}

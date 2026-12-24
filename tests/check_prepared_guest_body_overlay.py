@@ -31,5 +31,12 @@ def main():
         assert "R_ASSERT(!PreparedOnly());" in world[world.index(signature):world.index(signature)+200],signature
     assert 'vPosition.set(foot);' in movement
     assert 'OXRMP_PREPARED_GUEST_BODY=1' in read("xrGame/CMakeLists.txt")
-    print("optional actual stock body create-before-register and exact one-body removal, solver guards intact")
+    assert "params.restrictor_height>0.f?params.restrictor_height:size.y" in acore
+    assert "accept_prepared_body_stance" in movement and "m_dwCurBox=id;aabb.set(boxes[id])" in movement
+    adapter=Path(__file__).resolve().parents[1]/"adapters/openxray16"
+    refresh=(adapter/"oxrmp_solved_body_refresh.inc").read_text()
+    assert "PreparedBodyExact(os,lo,body,owner,before)" in refresh and "lo->OXRMP_ExactPreparedGuest(owner->IObject())" in refresh
+    assert refresh.index("solved_clearance(*prepared_world")<refresh.index("body->SetBox(dims);body->SetPosition(p.foot)")<refresh.index("place(changed)")<refresh.index("place(previous)")
+    assert "CPHWorld::Step()" not in refresh and "body->SetVelocity" not in refresh
+    print("optional actual stock body create-before-register, exact one-body removal and checked solved stance/air sweep, solver guards intact")
 if __name__=="__main__":main()

@@ -62,9 +62,10 @@ struct Frame{
     // whose original effect is unsupported is not a successful choice.
     std::set<std::string> eligible;std::map<std::string,tq::Definition> effects;
     std::map<std::string,std::string> reviewed; // exact local callback shape per predicate, empty key = topic
+    std::string npc_label;
 };
 inline bool valid(const Frame& f){
-    if(!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!roles(f.graph))return false;
+    if(!valid_dialogue_label(f.npc_label,dialogue_name_max)||!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!roles(f.graph))return false;
     for(const auto& k:f.eligible)if(!f.graph.get(k))return false;
     std::set<std::string> requires_review;
     if(!f.graph.condition.empty())requires_review.insert("");
@@ -77,7 +78,7 @@ inline bool valid(const Frame& f){
 }
 inline bool same(const Frame& a,const Frame& b){
     if(!valid(a)||!valid(b)||!tq::same_scope(a.scope,b.scope)||!(a.graph==b.graph)||a.journal.book.rows!=b.journal.book.rows||a.journal.roots!=b.journal.roots||
-       !(a.bags==b.bags)||a.eligible!=b.eligible||a.reviewed!=b.reviewed||a.effects.size()!=b.effects.size())return false;
+       !(a.bags==b.bags)||a.eligible!=b.eligible||a.reviewed!=b.reviewed||a.npc_label!=b.npc_label||a.effects.size()!=b.effects.size())return false;
     for(const auto& [id,d]:a.effects){const auto it=b.effects.find(id);if(it==b.effects.end()||!tq::same_definition(d,it->second))return false;}
     return true;
 }

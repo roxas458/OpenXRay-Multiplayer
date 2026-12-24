@@ -109,6 +109,7 @@ bool CPHWorld::PreparedBodyStateExact(const CObjectSpace* os,const CObjectList* 
         !same_vector(p.foot,oxrmp_body_params.foot)||!same_vector(p.size,oxrmp_body_params.size)||!same_vector(p.restrictor_radii,oxrmp_body_params.restrictor_radii)||
         p.material!=oxrmp_body_params.material||p.mass!=oxrmp_body_params.mass||p.air_control!=oxrmp_body_params.air_control||
         p.collision_damage_squared!=oxrmp_body_params.collision_damage_squared||p.jump_speed!=oxrmp_body_params.jump_speed||
+        p.restrictor_height!=oxrmp_body_params.restrictor_height||
         !body->b_exist||!body->is_active()||body->IsFreezed()||body->RestrictionType()!=rtActor||
         m_objects.count()!=1||*m_objects.begin()!=body||!one_body_index(*prepared_world,oxrmp_body)||
         !oxrmp_body->PreparedBodyGeoms(p)||!body->get_body()||body->get_body()->world!=body->DWorld()||
@@ -163,7 +164,7 @@ bool CPHWorld::PrepareBody(const CObjectSpace* os,const CObjectList* lo,CPHChara
        !std::isfinite(p.jump_speed)||p.jump_speed<.01f||p.jump_speed>20.f||
        !finite_vector(p.restrictor_radii)||p.restrictor_radii.x<.01f||p.restrictor_radii.x>3.f||
        p.restrictor_radii.y<.01f||p.restrictor_radii.y>3.f||p.restrictor_radii.z<.01f||p.restrictor_radii.z>3.f||
-       !body_clearance(*prepared_world,p.foot,p.size))return false;
+       p.restrictor_height!=0.f||!body_clearance(*prepared_world,p.foot,p.size))return false;
     auto* a=body->CastActorCharacter();if(!a||!a->prepared_single_mode())return false;
     oxrmp_body=a;oxrmp_body_owner=owner;oxrmp_body_params=p;oxrmp_body_phase=PreparedBodyPhase::adding;
     dVector3 size={p.size.x,p.size.y,p.size.z};
@@ -208,3 +209,5 @@ bool oxrmp_destroy_prepared_body(u64 serial,const CObjectSpace* os,const CObject
 }
 
 #include "oxrmp_prepared_body_refresh.inc"
+
+#include "oxrmp_solved_body_refresh.inc"

@@ -295,3 +295,42 @@ if(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE AND TARGET xrGame AND CMAKE_SYSTEM_NAME 
   add_custom_target(oxrmp_check_host_body_solver COMMAND $<TARGET_FILE:oxrmp_native_host_body_solver>
     DEPENDS oxrmp_native_host_body_solver VERBATIM)
 endif()
+
+if(OXRMP_TESTS)
+  add_executable(oxrmp_prepared_guest_solved_pose tests/prepared_guest_solved_pose.cpp)
+  target_include_directories(oxrmp_prepared_guest_solved_pose PRIVATE adapters/openxray16 core/include)
+  target_compile_features(oxrmp_prepared_guest_solved_pose PRIVATE cxx_std_17)
+  add_test(NAME prepared_guest_solved_pose COMMAND oxrmp_prepared_guest_solved_pose)
+endif()
+
+if(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+  add_compile_definitions(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE=1)
+endif()
+if(OXRMP_TESTS AND Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16/src/xrPhysics/PHWorld.cpp")
+  if(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    set(_oxrmp_primary_contact_mode fixture)
+  else()
+    set(_oxrmp_primary_contact_mode default)
+  endif()
+  add_test(NAME host_native_primary_contact_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_host_primary_contact.py"
+    --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16" --mode "${_oxrmp_primary_contact_mode}")
+endif()
+if(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE AND TARGET xrGame AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND BUILD_SHARED_LIBS)
+  add_executable(oxrmp_native_host_primary_contact EXCLUDE_FROM_ALL tests/native_host_primary_contact.cpp)
+  target_include_directories(oxrmp_native_host_primary_contact PRIVATE adapters/openxray16
+    "$<TARGET_PROPERTY:xrGame,INCLUDE_DIRECTORIES>" "${XRAY_SOURCE_DIR}/Externals")
+  target_compile_definitions(oxrmp_native_host_primary_contact PRIVATE XRGAME_EXPORTS DECLARE_SPECIALIZATION PURE_DYNAMIC_CAST)
+  target_link_libraries(oxrmp_native_host_primary_contact PRIVATE xrGame oxrmp_core "$<TARGET_PROPERTY:xrGame,LINK_LIBRARIES>")
+  add_custom_target(oxrmp_check_host_primary_contact COMMAND $<TARGET_FILE:oxrmp_native_host_primary_contact>
+    DEPENDS oxrmp_native_host_primary_contact VERBATIM)
+endif()
+
+if(OXRMP_TESTS)
+  add_executable(oxrmp_managed_view_input tests/managed_view_input.cpp)
+  target_include_directories(oxrmp_managed_view_input PRIVATE adapters/openxray16 core/include)
+  target_compile_features(oxrmp_managed_view_input PRIVATE cxx_std_17)
+  add_test(NAME managed_view_input COMMAND oxrmp_managed_view_input)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME managed_view_input_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_view_input.py")
+  endif()
+endif()

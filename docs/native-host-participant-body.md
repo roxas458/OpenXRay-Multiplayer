@@ -33,3 +33,28 @@ The explicit new body build mode requires exact body option/macros, original rea
 ## Limits
 
 This intentionally does not certify native active NPC awareness, dynamic actor/door/push interaction, damage, scripts/Lua participant actor, actual item/quest actions, or stock gameplay Ready. Complete dynamic role and script/runtime lifecycle need independent actual proofs before activating any guest action or acknowledging full membership. Existing user co-op builds are unaffected. A complete retail run and true solver/readback during that run still need validation; verify actual source and native compile before attempting it.
+
+## Зафиксированная полная нативная проверка — 24 декабря 2026
+
+Исходники проверенного этапа: `63ed61883b2c37806ab59c7797c9ceafc4597cde`
+(локальная интеграционная ревизия `126b1aa`, дерево
+`b465d2a1ba06d23957de23ccbfff0cdbb4a3386c`; тот же pin OpenXRay).
+Полный Linux x86_64 Debug-комплект с 11 опциями собран одним заданием;
+после настройки локальных путей заголовков завершились 280/280 шагов,
+включая `xr_3da`, `xrGame.so`, `xrPhysics.so` и `xrRender_GL.so`.
+Восемь отдельных связанных нативных тестов дали код 0 и требуемые
+фактические квитанции: actor, Game, Task Manager, physics, world
+(включая удерживаемого гостя), story adopt, protected host row,
+ordinary host body solver. Последний тест использовал настоящий
+`Device.seqFrame` и штатный solver ODE; до шага readback отказан,
+после шага реально изменилось положение нативного тела, затем проверено
+точное удаление. Производственный вызов без модели закономерно отказан.
+
+Контрольные суммы соответствующих локальных Linux файлов:
+`xrGame.so` SHA-256 `c5d9cec4179f2e057a188dc28ad1155231c77f2c8fbc2f11af92d20cb63cb084`,
+`xrPhysics.so` `0587d0ee097c2cc160264051196c45d7148734539f67dfd77cac39eaaabf3912`,
+`xr_3da` `800b71cf78c9907ba5edd60a8409db1c38f27c6d7d549e4376d539641bc0680e`.
+Это тестовый движок, не опубликованный игровой комплект. Нативный
+solver подтвердён в холодной тестовой сцене; полный игровой вход,
+динамические столкновения и реакции A-Life, оригинальные задания,
+розничный CoP и Windows в этом запуске ещё не проверены.

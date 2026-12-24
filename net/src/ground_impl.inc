@@ -19,6 +19,8 @@ bool ground_open() const {
 void ground_clear(){
     ground_owners.clear();ground_mirror.clear();ground_sent.clear();ground_local_at={};ground_local_revision=0;
     native_ground_rows.reset();native_ground_sampled={};
+    native_atmosphere_source.reset();native_atmosphere_world=0;native_atmosphere_sampled={};
+    native_managed_combat_rows.clear();native_managed_combat_sampled={};
     for(auto& row:members)row.second.ground_sent.clear();
 }
 void ground_leave(std::uint64_t owner){

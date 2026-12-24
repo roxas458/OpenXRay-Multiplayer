@@ -39,6 +39,7 @@
 #include "resident_actor.hpp"
 #include "pending_resident_actor.hpp"
 #include "native_guest_host_runtime.hpp"
+#include "native_combat_capture.hpp"
 #include "pending_inventory_native.inc"
 #include "pending_observer_quest_native.inc"
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
@@ -267,6 +268,7 @@ void frame(CActor* actor,const char* level) {
                 native::publish_observer_scene(rows);
             }catch(...){native::publish_observer_scene({});}
         }
+        native_combat_capture::update(); // actual managed source, after same-frame companion body publication
         if(!native::session_ready()) { clear_components(); return; }
         auto views=native::visible();
         resident::live().presentation(views);

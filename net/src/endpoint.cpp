@@ -365,16 +365,24 @@ bool Endpoint::sync_send(std::uint64_t recipient,const SyncFrame& f) {
     enet_host_flush(p_->host);return true;
 }
 Endpoint::Endpoint():p_(std::make_unique<Impl>()) {}
-Endpoint::~Endpoint() { close(); }
-void Endpoint::close() {
+Endpoint::~Endpoint() { release_transport(); }
+void Endpoint::release_transport() noexcept {
     if(p_->host) {
         if(p_->remote) enet_peer_disconnect_now(p_->remote,0);
         for(auto& e:p_->members) enet_peer_disconnect_now(e.first,0);
         for(auto& e:p_->probes) enet_peer_disconnect_now(e.first,0);
         enet_host_destroy(p_->host);
+        p_->host=nullptr;
+        p_->remote=nullptr;
     }
-    if(p_->acquired) release();
-    *p_=Impl{};
+    if(p_->acquired){release();p_->acquired=false;}
+}
+void Endpoint::close() {
+    // Build the new, fully initialized state before retiring the exact old
+    // connection. Destruction itself does not allocate a replacement.
+    auto fresh=std::make_unique<Impl>();
+    release_transport();
+    p_=std::move(fresh);
 }
 bool Endpoint::listen(std::uint16_t port,const Profile& profile,const char* ip) {
     if(active() || !port || !local_ipv4(ip) || encode({Kind::hello,0,profile}).empty()) return false;

@@ -82,6 +82,7 @@ bool Endpoint::acknowledge_native_guest_role(const bootstrap::Offer& verified,co
     p_->native_guest_role_ack=f->sequence;return true;
 }
 void Endpoint::release_native_guest_role(){
+    p_->native_solved_body_mirror.expire();
     namespace nr=native_guest_role;
     if(p_->remote&&p_->native_guest_role_requested&&enet_list_size(&p_->remote->outgoingCommands)<24)
         send_bytes(p_->remote,nr::wire::encode({nr::Op::release,*p_->native_guest_role_requested,0,{}}));

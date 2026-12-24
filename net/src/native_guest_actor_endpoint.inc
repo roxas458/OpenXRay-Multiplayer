@@ -69,7 +69,7 @@ bool Endpoint::publish_guest_actor(const native_guest_actor::Evidence& proof){
             if(s.sequence==UINT32_MAX){s.retired=true;return false;}
             if(x.first->reliableDataInTransit<12288&&enet_list_size(&x.first->outgoingCommands)<24){
                 const Frame f{c.lease.offer().token,permit->key.serial,permit->key.epoch,s.sequence+1,*row};
-                if(send_bytes(x.first,wire::encode(f))){++s.sequence;s.sent_at=now;published=true;}
+                if(send_bytes(x.first,wire::encode(f))){++s.sequence;s.sent_at=now;s.announced=*row;published=true;}
             }
         }
         p_->publish_native_guest_game(x.first,x.second,sample_game,game,now);
@@ -163,3 +163,8 @@ native_ground_scene::View Endpoint::native_ground_scene_view(const bootstrap::Of
     const native_guest_actor::View actor{*own->row,own->grant,own->sequence};
     return native_npc_identity::matches(actor,f->scope)?f:native_ground_scene::View{};
 }
+
+#include "native_atmosphere_endpoint.inc"
+#include "native_solved_body_endpoint.inc"
+
+#include "native_combat_endpoint.inc"

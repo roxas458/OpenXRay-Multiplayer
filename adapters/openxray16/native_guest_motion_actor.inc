@@ -7,7 +7,7 @@
 #include "ActorBackpack.h"
 #include "CharacterPhysicsSupport.h"
 #include "PHMovementControl.h"
-#include "xrPhysics/PHActorCharacter.h"
+#include "xrPhysics/PHCharacter.h"
 #include "xrPhysics/IColisiondamageInfo.h"
 #include "xrPhysics/IPHWorld.h"
 #include <chrono>
@@ -115,8 +115,8 @@ std::optional<Wish> current_look(CActor& a,Box stance){
 struct HostController::State {
     Scope scope;Inbox input;StepFence steps;Wish last_look;
     std::thread::id thread=std::this_thread::get_id();
-    std::uint64_t last_jump{};bool jumped_once{},admitted_once{},input_retired{};
-    State(Scope proof,Wish look):scope(std::move(proof)),last_look(look){}
+    std::uint64_t last_jump{},initial_step{};bool jumped_once{},admitted_once{},input_retired{};
+    State(Scope proof,Wish look,u64 birth_step):scope(std::move(proof)),last_look(look),initial_step(birth_step){}
 };
 HostController::HostController()=default;
 HostController::~HostController(){if(state_||active_owner.load()==this)std::abort();} // actual owner must close or prove native detach
@@ -125,7 +125,7 @@ bool HostController::open(const Ticket& ticket,const Witness& witness){
     const auto r=resolve(ticket,witness,true);if(!r)return false;
     const auto box=box_of(*r);if(!box||!factors(*r->actor))return false;
     const auto look=current_look(*r->actor,*box);if(!look)return false;
-    auto next=std::make_unique<State>(r->scope,*look);if(!next->input.bind(key_of(r->scope)))return false;
+    auto next=std::make_unique<State>(r->scope,*look,r->step);if(!next->input.bind(key_of(r->scope)))return false;
     HostController* empty=nullptr;if(!active_owner.compare_exchange_strong(empty,this))return false;
     // The real detached CActor intentionally did not call stock reinit(),
     // which initializes the acceleration lock. Set only the exact movement-
@@ -216,7 +216,7 @@ bool HostController::drive(const Ticket& ticket,const Witness& witness,const Wit
     // generic g_Physics/Calculate (border Lua, raw GE_HIT, camera effects,
     // collision damage callback). Real host solver performs the motion.
     body->SetCamDir(direction);body->SetMaximumVelocity(accel.magnitude()/10.f);
-    if(accel.square_magnitude()==0.f)body->CastActorCharacter()->CPHSimpleCharacter::SetAcceleration(accel);
+    if(accel.square_magnitude()==0.f){if(!oxrmp_active_guest_body_stop(&Level().ObjectSpace,&Level().Objects,body,&a))return false;}
     else body->SetAcceleration(accel);
     bool jumped=false;
     if(command->jump){r->movement->SetJumpUpVelocity(command->jump_speed);body->Jump(accel);jumped=body->JumpState();
@@ -233,6 +233,9 @@ std::optional<SolvedBody> HostController::observe(const Ticket& ticket,const Wit
     if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id())return {};
     const auto r=resolve(ticket,witness,true);if(!r||!guest_story::same_owner_scope(state_->scope,r->scope)||!state_->steps.observe(r->step))return {};
     const auto box=box_of(*r);if(!box)return {};
+    Fvector dimensions;r->movement->Box().getsize(dimensions);OXRMPActiveGuestBodyFacts facts{};
+    if(!finite(dimensions)||!oxrmp_active_guest_body_facts(&Level().ObjectSpace,&Level().Objects,r->body,r->actor,dimensions,facts)||
+       facts.world_step!=r->step||facts.body_step<=state_->initial_step)return {}; // actual per-body solve after open, not world counter alone
     Fvector foot,velocity;r->body->GetPosition(foot);r->body->GetVelocity(velocity);auto& a=*r->actor;
     if(!finite(foot)||!finite(velocity)||std::abs(foot.x)>100000.f||std::abs(foot.y)>100000.f||std::abs(foot.z)>100000.f||
        !std::isfinite(a.GetfHealth())||a.GetfHealth()<=0||a.GetfHealth()>1.f)return {};
@@ -248,17 +251,20 @@ std::optional<SolvedBody> HostController::observe(const Ticket& ticket,const Wit
     const bool jumping=r->body->JumpState(),moving=std::hypot(velocity.x,velocity.z)>=.2f;
     a.mstate_old=a.mstate_real;a.mstate_real=(moving?(a.mstate_wishful&mcAnyMove):0u)|
         (*box==Box::standing?0u:mcCrouch)|(a.mstate_wishful&mcAccel)|(jumping?mcJump:0u);
-    if(!jumping&&r->body->CheckInvironment()==peInAir)a.mstate_real|=mcFall;
+    const auto environment=r->body->CheckInvironment();
+    if(environment!=peOnGround&&environment!=peAtWall&&environment!=peInAir)return {};
+    if(!jumping&&environment==peInAir)a.mstate_real|=mcFall;
     companion_input::BodyPose pose{{std::int32_t(std::lround(foot.x*100.f)),std::int32_t(std::lround(foot.y*100.f)),
         std::int32_t(std::lround(foot.z*100.f))},look->axes.yaw,std::uint16_t(std::lround(a.GetfHealth()*1000.f))};
     if(!companion_input::valid(pose))return {};
-    return SolvedBody{pose,look->axes.pitch,{velocity.x,velocity.y,velocity.z},*box,jumping,moving,r->step};
+    return SolvedBody{pose,look->axes.pitch,{velocity.x,velocity.y,velocity.z},{dimensions.x,dimensions.y,dimensions.z},facts.wheel_radius,facts.step_seconds,facts.elapsed_seconds,
+        *box,jumping,moving,environment==peOnGround,environment==peAtWall,facts.support_contact,r->step,facts.body_step};
 }
 bool HostController::close(const Ticket& ticket,const Witness& witness)noexcept{
     try{
         if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id())return false;
         const auto r=resolve(ticket,witness,false);if(!r||!guest_story::same_owner_scope(state_->scope,r->scope))return false;
-        Fvector stop;stop.set(0,0,0);r->body->SetMaximumVelocity(0);r->body->CastActorCharacter()->CPHSimpleCharacter::SetAcceleration(stop);
+        Fvector stop;stop.set(0,0,0);if(!oxrmp_active_guest_body_stop(&Level().ObjectSpace,&Level().Objects,r->body,r->actor))return false;
         r->actor->mstate_wishful&=~(mcAnyMove|mcJump);r->actor->NET_SavedAccel.set(stop);
         state_->input.retire();state_->steps.retire();state_.reset();active_owner.store(nullptr);return true;
     }catch(...){return false;}

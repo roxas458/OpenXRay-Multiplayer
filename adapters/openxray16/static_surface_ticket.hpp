@@ -24,7 +24,7 @@ class Ticket final {
     bool control_capability_=false, control_sent_=false, action_capability_=false,native_actor_capability_=false;
     std::optional<personal::Binding> action_binding_;
     std::uint64_t action_grant_{};
-    bool actions_revoked_=false,paired_once_=false,game_sent_=false,identity_sent_=false,visual_scene_sent_=false;
+    bool actions_revoked_=false,paired_once_=false,game_sent_=false,identity_sent_=false,visual_scene_sent_=false,atmosphere_sent_=false,solved_body_sent_=false,combat_sent_=false;
     std::chrono::steady_clock::time_point next_binding_check_{},pairing_deadline_{};
     bool grant_current(std::uint64_t expected)const{
         if(!control_sent_||!control_requested()||!expected||!socket_||!link_.alive()||
@@ -90,6 +90,8 @@ public:
             // actual OV2/Game resource. Only exact same native owner requests.
             if(!identity_sent_)identity_sent_=socket_->request_native_npc_identity(offer_,local,grant);
             if(!visual_scene_sent_)visual_scene_sent_=socket_->request_native_visual_scene(offer_,local,grant);
+            if(!atmosphere_sent_)atmosphere_sent_=socket_->request_native_atmosphere(offer_,local,grant);
+            if(!combat_sent_)combat_sent_=socket_->request_native_combat(offer_,local,grant);
             sent=game_sent_;
         }))return false;
         return sent;
@@ -109,7 +111,20 @@ public:
         if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_))return false;
         bool sent=false;return visit_native_game(grant,[&](const auto&,const auto&,const auto&,const personal::Binding& local,const auto&,const auto&,const auto&){
             sent=socket_->request_native_guest_role(offer_,local,grant,owner);
+            if(sent&&!solved_body_sent_)solved_body_sent_=socket_->request_native_solved_body(offer_,local,grant,owner);
         })&&sent;
+    }
+    // Called inside visit_native_game's exact current owner callback. Do not
+    // poll a second time: the solved image must match THAT OV1/OV2 receipt.
+    std::optional<native_solved_body::Frame> solved_body_view(std::uint64_t grant,const native_guest_role::LocalSource& owner,
+        const personal::Binding& local,const native_guest_actor::View& actor,const native_guest_actor::GameView& game)const{
+        if(!native_managed_requested()||!solved_body_sent_||!owner.alive()||!owner.socket.same(link_)||!grant_current(grant)||
+           !action_binding_||!same_binding(*action_binding_,local))return {};
+        const auto frame=socket_->native_solved_body_view(offer_,local,grant,owner);
+        return frame&&native_solved_body::matches(actor,game,*frame)?frame:std::nullopt;
+    }
+    bool solved_body_withdrawn(const native_guest_role::LocalSource& owner)const noexcept{
+        return socket_&&socket_->native_solved_body_withdrawn(owner);
     }
     std::optional<native_guest_role::Frame> native_role_view(std::uint64_t grant,const native_guest_role::LocalSource& owner){
         if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_))return {};
@@ -119,9 +134,40 @@ public:
         }))return {};
         return frame;
     }
+    bool send_managed_motion(std::uint64_t grant,const native_guest_role::LocalSource& owner,
+        const native_guest_role::Frame& installed,const native_solved_body::Frame& solved,const native_guest_motion::Wish& wish){
+        if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_)||!grant_current(grant)||!binding_still_current()||
+           !native_guest_role::valid(installed)||installed.op!=native_guest_role::Op::grant||
+           !native_solved_body::valid(solved)||solved.op!=native_solved_body::Op::snapshot||!native_guest_motion::valid(wish)||
+           !native_guest_role::follows(installed.scope,solved.scope)||installed.solved.role!=solved.solved.role||installed.solved.step>solved.solved.step)return false;
+        // Don't poll here or silently select a newer grant/pose than the
+        // actual installed native Game/body/camera which authorized input.
+        const auto role=socket_->native_guest_role_view(offer_,*action_binding_,grant,owner);
+        const auto body=socket_->native_solved_body_view(offer_,*action_binding_,grant,owner);
+        if(!role||!body||role->sequence!=installed.sequence||!(role->solved==installed.solved)||
+           !native_guest_motion::exact_scope(role->scope,installed.scope)||body->sequence!=solved.sequence||
+           !(body->solved==solved.solved)||!native_guest_motion::exact_scope(body->scope,solved.scope)||!(*body->sample==*solved.sample))return false;
+        return socket_->submit_native_guest_motion(offer_,*action_binding_,grant,owner,wish);
+    }
     bool acknowledge_native_role(std::uint64_t grant,const native_guest_role::LocalSource& owner){
         if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_)||!grant_current(grant)||!binding_still_current())return false;
         return socket_->acknowledge_native_guest_role(offer_,*action_binding_,grant,owner);
+    }
+    bool subscribe_native_dialogue(std::uint64_t grant,const native_guest_role::LocalSource& owner){
+        if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_)||!grant_current(grant)||!binding_still_current())return false;
+        return socket_->subscribe_native_guest_dialogue(offer_,*action_binding_,grant,owner);
+    }
+    std::optional<native_guest_dialogue::Outcome> native_dialogue_view(std::uint64_t grant,const native_guest_role::LocalSource& owner){
+        if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_)||!grant_current(grant)||!binding_still_current())return {};
+        return socket_->native_guest_dialogue_view(offer_,*action_binding_,grant,owner);
+    }
+    bool send_native_dialogue(std::uint64_t grant,const native_guest_role::LocalSource& owner,native_guest_dialogue::Verb verb,std::uint64_t token,std::uint8_t row){
+        if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_)||!grant_current(grant)||!binding_still_current())return false;
+        return socket_->submit_native_guest_dialogue(offer_,*action_binding_,grant,owner,verb,token,row);
+    }
+    std::vector<native_guest_dialogue::Event> native_dialogue_events(std::uint64_t grant,const native_guest_role::LocalSource& owner){
+        if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_)||!grant_current(grant)||!binding_still_current())return {};
+        return socket_->take_native_guest_dialogue_events(offer_,*action_binding_,grant,owner);
     }
     void release_native_role(){if(socket_)socket_->release_native_guest_role();}
     // Called only by the locally verified map owner AFTER installing geometry.

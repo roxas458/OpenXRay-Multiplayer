@@ -21,6 +21,7 @@ jobs:
         run: |
           python3 tests/native_static_surface.py engines/openxray16
           python3 tests/native_spectator_frame.py engines/openxray16
+          python3 tests/native_atmosphere_owner.py
       - name: Apply native overlay
         run: python3 tools/patch_openxray.py
       - name: Configure patched engine

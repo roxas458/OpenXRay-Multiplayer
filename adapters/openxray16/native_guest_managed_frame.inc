@@ -59,6 +59,26 @@ bool begin_managed(const Handle& h,const Lease& lease,const personal::Binding& b
     r->managed->applied_step=after;
     Msg("OXRMP fixture: actual host native solver body provisioned; static contacts, no managed gameplay grant");return true;
 }
+// Observation only: this actual native sample is independent of OV4 role
+// admission. The current bootstrap is real stock static solver proof, so it
+// may report its solved stance without minting a gameplay grant.
+std::optional<native_solved_body::NativeSample> solved_body_observation(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){
+    if(!managed_body_current(h,lease,binding,exact))return {};
+    auto* r=find(h);if(!r||!r->managed||!r->managed->solved||!r->participant||!exact.managed)return {};
+    const auto& s=*r->managed->solved;u64 step{};
+    if(!r->participant->body_native_exact(step)||step!=s.step)return {};
+    const native_solved_body::Sample sample{s.body,s.pitch,s.dimensions,s.wheel_radius,s.velocity,s.body_step,s.step_seconds,s.elapsed_seconds,
+        static_cast<native_solved_body::Stance>(s.stance),s.jumping,s.moving,s.grounded,s.at_wall,s.support_contact};
+    return native_solved_body::valid(sample,step)?std::optional<native_solved_body::NativeSample>{{{exact.managed->role,step},sample}}:std::nullopt;
+}
+void publish_solved_body_observation(const Handle& h,const Lease& lease,const personal::Binding& binding){
+    auto* r=find(h);if(!r||!r->managed||!r->managed->solved||!r->participant)return;
+    const auto exact=r->managed->exact;const auto identity=native_observation(*r);const auto body=r->participant->active_body_witness();
+    if(!identity||!body||!exact.managed)return;
+    const native_solved_body::HostEvidence proof(native_solved_body::HostSource(native_guest_actor::Source(life_.mark(),r->mark.mark(),r->client_lifetime),
+        r->managed->role_life.mark(),*body),lease,binding,*identity,exact.managed->role,[this,h,lease,binding,exact]{return solved_body_observation(h,lease,binding,exact);});
+    (void)endpoint_.publish_native_solved_body(proof);
+}
 bool frame_managed(const Handle& h,const Lease& lease,const personal::Binding& binding){
     if(!verify(h,lease,binding))return false;
     auto* r=find(h);if(!r||!r->managed||!r->managed->story||!r->managed->started||!r->managed->held||!r->participant)return false;
@@ -80,6 +100,8 @@ bool frame_managed(const Handle& h,const Lease& lease,const personal::Binding& b
         if(!verify(h,lease,binding))return false;
         const auto proof=evidence(h,lease,binding);if(!proof||!gate_ready())return false;
         (void)endpoint_.publish_guest_actor(*proof); // actual solved OV1/OV2, NOT a role grant
+        if(!gate_ready()||!verify(h,lease,binding))return false;
+        publish_solved_body_observation(h,lease,binding);
     }
     // No managed input is accepted while dynamic role proof is absent; the
     // Book cannot verify actions, the host Endpoint has never issued OV4.

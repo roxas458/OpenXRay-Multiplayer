@@ -1,6 +1,7 @@
 #pragma once
 #include "typed_stock_quest.hpp"
 #include "stock_dialogue_graph.hpp"
+#include "oxrmp/native_guest_dialogue.hpp"
 #include "guest_story_native.hpp"
 namespace oxrmp::typed_stock_quest::native {
 // No wire/direct pending caller. The future admitted native host owner uses
@@ -18,6 +19,7 @@ struct ConversationResult {
     Status status=Status::unavailable;
     std::optional<stock_dialogue::Offer> offer;
     std::string npc,selected,npc_reply;
+    native_guest_dialogue::Contact contact{};
 };
 ConversationResult conversation_begin(const guest_story::Book::Ticket&,const guest_story::Book::Witness&)noexcept;
 ConversationResult conversation_choose(const guest_story::Book::Ticket&,const guest_story::Book::Witness&,std::uint64_t token,std::size_t row)noexcept;
@@ -28,5 +30,9 @@ void conversation_cancel()noexcept;
 // pending observer. Managed OV4 UI/transport uses the neutral APIs above.
 ConversationResult conversation_begin_normal(const guest_story::Book::Ticket&,const guest_story::Book::Witness&)noexcept;
 std::optional<ConversationResult> conversation_update_normal(const guest_story::Book::Ticket&,const guest_story::Book::Witness&)noexcept;
+// Actual Registry owner invokes this on its independently admitted managed
+// client/actor frame. Exact OV4 lease and role witness mandatory.
+bool conversation_update_managed(Endpoint&,const observer_control::Lease&,const guest_story::Book::Ticket&,const guest_story::Book::Witness&)noexcept;
+void conversation_cancel_managed(const observer_control::Lease&)noexcept;
 bool poisoned()noexcept;
 }

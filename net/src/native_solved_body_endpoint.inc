@@ -1,0 +1,53 @@
+bool Endpoint::request_native_solved_body(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& owner){
+    namespace ns=native_solved_body;namespace nr=native_guest_role;
+    const auto actor=native_guest_actor_view(verified,local,grant);const auto game=native_guest_game_view(verified,local,grant);
+    if(!actor||!game||!p_->native_guest_role_requested||!p_->native_guest_role_local||!p_->native_guest_role_local->same(owner)||!p_->remote||p_->native_solved_body_mirror.retired())return false;
+    const auto current=nr::scope(*actor,*game);if(!current||!nr::follows(*p_->native_guest_role_requested,*current))return false;
+    if(p_->native_solved_body_requested)return nr::follows(*p_->native_solved_body_requested,*current);
+    if(enet_list_size(&p_->remote->outgoingCommands)>=24||!send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe,*current,0,{}, {}})))return false;
+    p_->native_solved_body_requested=current;return true;
+}
+bool Endpoint::publish_native_solved_body(const native_solved_body::HostEvidence& proof){
+    namespace ns=native_solved_body;namespace nr=native_guest_role;namespace ng=native_guest_actor;
+    auto eligible=[&](ENetPeer* peer,Impl::Probe& p,Clock::time_point now){
+        if(!p.control||!p.control->lease.same_lifetime(proof.lease_))return false;
+        auto& a=p.control->native_guest;auto& s=a.solved_body;const auto current=p_->host_role_scope(peer,p,now);const auto binding=observer_action_binding(p.control->lease);
+        if(!current||!binding||!observer_action::same(*binding,proof.member_)||!a.role.request||a.role.retired||!s.request||s.retired||!a.source||!proof.source_.native(*a.source)||
+           !nr::follows(*s.request,*current)||!(current->identity==ng::game_identity(proof.identity_))||
+           !(current->token==proof.identity_.offer)||current->world!=proof.identity_.world||
+           (a.role.solved&&a.role.solved->role!=proof.role_))return false;
+        if(s.source&&(!s.source->same(proof.source_)||!p_->solved_body_live(peer,p,now))){s.retired=true;return false;}
+        return true;
+    };
+    bool found=false;for(auto& x:p_->probes)if(eligible(x.first,x.second,Clock::now())){found=true;break;}if(!found)return false;
+    const auto sample=proof.read();const auto now=Clock::now();
+    for(auto& x:p_->probes)if(eligible(x.first,x.second,now)){
+        auto& a=x.second.control->native_guest;auto& s=a.solved_body;const auto current=p_->host_role_scope(x.first,x.second,now);
+        if(!sample||!current||!proof.source_.alive()||!proof.lease_.alive()||
+           (s.last&&(sample->solved.role!=s.last->solved.role||sample->solved.step<=s.last->solved.step||sample->sample.body_step<s.last->sample.body_step||
+             sample->sample.elapsed_seconds<=s.last->sample.elapsed_seconds))){if(s.source)s.retired=true;return false;}
+        if(!s.source)s.source=proof.source_;
+        s.last=*sample;s.verified_at=now;
+        // OV1 is paced separately. Its last actually sent body, not the
+        // latest unsent native pose, is the exact authoritative anchor.
+        if(!a.announced||!ng::same_identity(*a.announced,proof.identity_)||!(a.announced->body==sample->sample.body)||a.announced->pitch!=sample->sample.pitch||
+           (s.sent&&current->actor_sequence<=s.sent->scope.actor_sequence))return true;
+        if(s.sent&&s.sent->sequence==UINT32_MAX){s.retired=true;return false;}
+        if(x.first->reliableDataInTransit>=12288||enet_list_size(&x.first->outgoingCommands)>=24)return false;
+        const ns::Frame frame{ns::Op::snapshot,*current,s.sent?s.sent->sequence+1:1,sample->solved,sample->sample};
+        if(!send_bytes(x.first,ns::wire::encode(frame)))return false;
+        s.sent=frame;return true;
+    }return false;
+}
+std::optional<native_solved_body::Frame> Endpoint::native_solved_body_view(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& owner)const{
+    namespace ns=native_solved_body;namespace nr=native_guest_role;
+    const auto actor=native_guest_actor_view(verified,local,grant);const auto game=native_guest_game_view(verified,local,grant);
+    if(!actor||!game||!p_->native_solved_body_requested||!p_->native_guest_role_local||!p_->native_guest_role_local->same(owner)||!owner.socket.same(dropin_link_lifetime()))return {};
+    const auto f=p_->native_solved_body_mirror.view();const auto role=p_->native_guest_role_mirror.view();
+    return f&&nr::follows(*p_->native_solved_body_requested,f->scope)&&(!role||role->solved.role==f->solved.role)&&ns::matches(*actor,*game,*f)&&
+        Clock::now()-p_->native_solved_body_received<Impl::native_guest_view_ttl?f:std::nullopt;
+}
+
+bool Endpoint::native_solved_body_withdrawn(const native_guest_role::LocalSource& owner)const noexcept{
+    return p_->native_guest_role_local&&p_->native_guest_role_local->same(owner)&&p_->native_solved_body_requested&&p_->native_solved_body_mirror.retired();
+}

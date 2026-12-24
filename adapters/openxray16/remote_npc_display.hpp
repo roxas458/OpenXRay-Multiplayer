@@ -119,7 +119,7 @@ public:
         renderable.xform.i.set(c,0,-s);renderable.xform.k.set(s,0,c);renderable.xform.c=position;
         auto* bones=renderable.visual->dcast_PKinematics();
         unsigned held_slot=0;try{
-            if(overlay&&overlay->held)held_slot=held_.select(overlay->held,bones,overlay->addons_known,overlay->addons);
+            if(overlay&&overlay->held)held_slot=held_.select(overlay->held,bones,overlay->addons_known,overlay->addons,overlay->actual?overlay->actual->held_model:0);
             else held_.hide();
         }catch(...){held_.hide();}
         const bool held_changed=held_slot!=previous_held_slot_;
@@ -254,7 +254,7 @@ class Scene final {
         return true;
     }
     static Fvector position(const npc_scene::Pose& p){Fvector v;v.set(p.metres[0],p.metres[1],p.metres[2]);return v;}
-    void update_host(const Endpoint& peer,const bootstrap::Offer& verified,Clock::time_point now,unsigned& created,const visual_overlay::Frame* actions){
+    void update_host(const Endpoint& peer,const bootstrap::Offer& verified,Clock::time_point now,unsigned& created,const visual_overlay::Frame* actions,const native_combat::View& combat){
         const auto shot=peer.npc_host_view(verified);
         if(!shot){host_={};return;}
         const auto& h=shot->actor;const auto target=npc_scene::pose(h);
@@ -276,11 +276,12 @@ class Scene final {
             if(!path.empty()){string_path file;const auto asset=path+".ogf";
                 if(FS.exist(file,"$game_meshes$",asset.c_str())){auto mesh=std::make_unique<Mesh>(path,submitted_host_);++created;if(mesh->skeletal())host_.mesh=std::move(mesh);}}
         }
-        const visual_overlay::Row* overlay=nullptr;
-        if(actions)for(const auto& row:actions->rows)if(!row.id&&row.model==h.model){overlay=&row;break;}
+        const visual_overlay::Row* overlay=nullptr;std::optional<visual_overlay::Row> exact;
+        if(combat){if(const auto* row=native_combat::match(combat,native_combat::Domain::host,0,h.model))exact=native_combat::overlay(*row);if(exact)overlay=&*exact;}
+        else if(actions)for(const auto& row:actions->rows)if(!row.id&&row.model==h.model){overlay=&row;break;}
         if(host_.mesh)host_.mesh->place(position(p),p.yaw,host_.pose.moving(now),Direction::forward,overlay);
     }
-    void update_companions(const Endpoint& peer,const bootstrap::Offer& verified,Clock::time_point now,unsigned& created){
+    void update_companions(const Endpoint& peer,const bootstrap::Offer& verified,Clock::time_point now,unsigned& created,const native_combat::View& combat){
         const auto image=peer.observer_scene_view(verified);
         if(!image){companions_.clear();return;}
         const auto& bounds=Level().ObjectSpace.GetBoundingVolume();const auto& eye=Device.vCameraPosition;
@@ -309,7 +310,9 @@ class Scene final {
                         if(model->skeletal())e.mesh=std::move(model);
                     }}
             }
-            if(e.mesh)e.mesh->place(position(shown),shown.yaw,row.moving&&e.pose.moving(now),row.direction);
+            std::optional<visual_overlay::Row> exact;
+            if(const auto* observed=native_combat::match(combat,native_combat::Domain::companion,row.visual,row.model))exact=native_combat::overlay(*observed);
+            if(e.mesh)e.mesh->place(position(shown),shown.yaw,row.moving&&e.pose.moving(now),row.direction,exact?&*exact:nullptr);
         }
         for(auto it=companions_.begin();it!=companions_.end();)if(!seen.count(it->first))it=companions_.erase(it);else ++it;
         const auto n=submitted_companions_.load(std::memory_order_relaxed);
@@ -483,9 +486,10 @@ public:
         if(!camera_valid_){clear_presentation();return;}
         const auto now=Clock::now();unsigned created=0;
         const auto actions=peer.visual_overlay_view(verified);
-        if(actions){try{held::catalog().configure(pSettings,"actor");}catch(...){held::catalog()=held::Catalog{};}}
-        update_host(peer,verified,now,created,actions.get());
-        update_companions(peer,verified,now,created);
+        const auto combat=peer.native_combat_view(verified);
+        if(actions||combat){try{held::catalog().configure(pSettings,"actor");}catch(...){held::catalog()=held::Catalog{};}}
+        update_host(peer,verified,now,created,actions.get(),combat);
+        update_companions(peer,verified,now,created,combat);
         const auto corpses=update_corpses(peer,verified,now,created);
         update_deaths(actions.get(),now,created,corpses);
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
@@ -521,8 +525,9 @@ public:
             if(!e.mesh)continue;
             e.pose.accept(rows->sequence,npc_scene::pose(r),now);
             const auto p=e.pose.sample(now);
-            const visual_overlay::Row* overlay=nullptr;
-            if(actions)for(const auto& x:actions->rows)if(x.id==r.id&&x.model==r.model&&x.kind!=visual_overlay::Kind::death){overlay=&x;break;}
+            const visual_overlay::Row* overlay=nullptr;std::optional<visual_overlay::Row> exact;
+            if(combat){if(const auto* x=native_combat::match(combat,native_combat::Domain::npc,r.id,r.model);x&&x->stock.kind!=visual_overlay::Kind::death)exact=native_combat::overlay(*x);if(exact)overlay=&*exact;}
+            else if(actions)for(const auto& x:actions->rows)if(x.id==r.id&&x.model==r.model&&x.kind!=visual_overlay::Kind::death){overlay=&x;break;}
             e.mesh->place(position(p),p.yaw,e.pose.moving(now),Direction::forward,overlay);
         }
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)

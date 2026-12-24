@@ -87,7 +87,7 @@ bool Endpoint::capture_visual_overlay()const{
     if(!p_->server||!p_->dropin||!p_->observer_host_enabled||!is_ready())return false;
     const auto now=Clock::now();
     for(const auto& it:p_->probes){const auto& to=it.second;
-        if((to.visual_capable||p_->native_guest_visual_current(it.first,to,now))&&to.control&&p_->observer_lease_current(it.first,to,to.control->lease,now))return true;}
+        if((to.visual_capable||p_->native_guest_visual_current(it.first,to,now)||p_->native_combat_current(it.first,to,now))&&to.control&&p_->observer_lease_current(it.first,to,to.control->lease,now))return true;}
     return false;
 }
 bool Endpoint::publish_visual_overlay(std::vector<visual_overlay::Row> rows){

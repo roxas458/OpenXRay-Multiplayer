@@ -3,6 +3,9 @@
 #include "static_surface_layout.hpp"
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
 #include "persistent_guest_frontend.hpp"
+#include "native_atmosphere_display.hpp"
+#include "managed_dialogue_display.hpp"
+#include "managed_view_input.hpp"
 #endif
 #include "dropin_menu_probe.hpp"
 #include "remote_level_entry_native.hpp"
@@ -205,6 +208,9 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
     const bool persistent_mode_=native_persistent_requested();
     PersistentFrontend persistent_;
+    environment_native::Atmosphere atmosphere_;
+    managed_dialogue_panel::Panel dialogue_;
+    ManagedViewInput managed_input_;
 #endif
     std::uint64_t grant_=0;
     Clock::time_point next_assets_{}, wait_until_{}, next_input_{};
@@ -243,6 +249,26 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     }
     void keyboard(int key,bool down){
         if(!control_)return;
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        if(persistent_mode_&&persistent_.managed()){
+            if(key==SDL_SCANCODE_E){dialogue_.key(0,down);return;}
+            if(key>=SDL_SCANCODE_1&&key<=SDL_SCANCODE_8){dialogue_.key(static_cast<unsigned>(key-SDL_SCANCODE_1+1),down);return;}
+            if(key==SDL_SCANCODE_ESCAPE){dialogue_.key(9,down);return;}
+        }
+        if(persistent_mode_&&persistent_.solved()){
+            switch(key){
+            case SDL_SCANCODE_W:managed_input_.key(ManagedViewInput::forward,down);return;
+            case SDL_SCANCODE_S:managed_input_.key(ManagedViewInput::back,down);return;
+            case SDL_SCANCODE_A:managed_input_.key(ManagedViewInput::left,down);return;
+            case SDL_SCANCODE_D:managed_input_.key(ManagedViewInput::right,down);return;
+            case SDL_SCANCODE_LSHIFT:managed_input_.key(ManagedViewInput::run_left,down);return;
+            case SDL_SCANCODE_RSHIFT:managed_input_.key(ManagedViewInput::run_right,down);return;
+            case SDL_SCANCODE_LCTRL:managed_input_.key(ManagedViewInput::crouch_left,down);return;
+            case SDL_SCANCODE_RCTRL:managed_input_.key(ManagedViewInput::crouch_right,down);return;
+            case SDL_SCANCODE_SPACE:managed_input_.key(ManagedViewInput::jump,down);return;
+            }
+        }
+#endif
         switch(key){
         case SDL_SCANCODE_W:input_.key(ObserverInput::forward,down);break;
         case SDL_SCANCODE_S:input_.key(ObserverInput::back,down);break;
@@ -277,6 +303,16 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
         }
         return phase;
     }
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    void dialogue_frame(Clock::time_point now){
+        const auto owner=persistent_.dialogue_source();
+        if(!owner||!source_.link){dialogue_.clear();return;}
+        (void)source_.link->subscribe_native_dialogue(grant_,*owner);
+        dialogue_.update(source_.link->native_dialogue_view(grant_,*owner),source_.link->native_dialogue_events(grant_,*owner),
+            native_guest_motion::millis(now));
+        if(const auto action=dialogue_.take())(void)source_.link->send_native_dialogue(grant_,*owner,action->verb,action->token,action->row);
+    }
+#endif
     bool environment_valid(){
         auto& e=g_pGamePersistent->Environment();
         return e.CurrentWeather&&e.CurrentWeather->size()>=2&&e.eff_Rain&&e.eff_LensFlare&&e.eff_Thunderbolt;
@@ -319,7 +355,12 @@ public:
     void close(){
         if(closing_)return;
         closing_=true;
-        if(control_){input_.focus(false);if(grant_)source_.link->send_observer_control(input_.sample(),grant_);renderer_.camera_ready(false);}
+        if(control_){input_.focus(false);auto neutral=input_.sample();
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+            managed_input_.focus(false);if(persistent_mode_&&persistent_.solved())neutral=persistent_.neutral_observer_wish();
+#endif
+            if(grant_)source_.link->send_observer_control(neutral,grant_);
+            renderer_.camera_ready(false);}
         renderer_.finish_render();
         // close can run inside Device::DoRender (for example failed task
         // drain). closing_ blocks every further Viewer frame/render, but
@@ -330,19 +371,45 @@ public:
         prepared_.retire();
 #endif
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        persistent_.release_managed(source_);persistent_.retire();
+        dialogue_.clear();managed_input_.clear();persistent_.release_managed(source_);persistent_.retire();
 #endif
         journal_.clear();actions_.clear();
         request_disconnect();
     }
-    void IR_OnActivate()override{if(control_)input_.focus(true);}
-    void IR_OnDeactivate()override{if(control_){input_.focus(false);actions_.lose_focus();}IInputReceiver::IR_OnDeactivate();}
+    void IR_OnActivate()override{if(control_)input_.focus(true);
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        managed_input_.focus(control_);
+#endif
+    }
+    void IR_OnDeactivate()override{if(control_){input_.focus(false);actions_.lose_focus();}
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        dialogue_.blur();managed_input_.focus(false);
+#endif
+        IInputReceiver::IR_OnDeactivate();}
     void IR_OnKeyboardPress(int key)override{
-        if(key==SDL_SCANCODE_ESCAPE){close();return;}
+        if(key==SDL_SCANCODE_ESCAPE){
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+            if(persistent_mode_&&persistent_.managed()&&dialogue_.active()){dialogue_.key(9,true);return;}
+#endif
+            close();return;
+        }
         keyboard(key,true);
     }
     void IR_OnKeyboardRelease(int key)override{keyboard(key,false);}
-    void IR_OnMouseMove(int x,int y)override{if(control_&&!closing_)input_.mouse(x,y);}
+    void IR_OnMouseMove(int x,int y)override{if(!control_||closing_)return;
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        if(persistent_mode_&&persistent_.solved()){managed_input_.mouse(x,y);return;}
+#endif
+        input_.mouse(x,y);
+    }
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    void IR_OnMousePress(int key)override{
+        if(!closing_&&persistent_mode_&&persistent_.solved()&&key==MOUSE_2)managed_input_.key(ManagedViewInput::precision,true);
+    }
+    void IR_OnMouseRelease(int key)override{
+        if(persistent_mode_&&key==MOUSE_2)managed_input_.key(ManagedViewInput::precision,false);
+    }
+#endif
     void IR_OnControllerPress(int key,const ControllerAxisState&)override{
         if(GetBindedAction(key)==kQUIT)close();
     }
@@ -375,6 +442,7 @@ public:
                     });
                 }catch(...){applied=false;}
                 if(!applied||!persistent_.managed_frame(source_,grant_)){close();return;}
+                dialogue_frame(now);
             }
         }else
 #endif
@@ -382,14 +450,26 @@ public:
 #else
         (void)phase;
 #endif
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        const auto managed_receipt=persistent_mode_?persistent_.motion_receipt():std::nullopt;
+        if(managed_receipt&&!dialogue_.active()){
+            if(!managed_input_.activate(*managed_receipt)){close();return;}
+        }else managed_input_.suspend(dialogue_.active());
+#endif
         if(control_&&now>=next_input_){
             next_input_=now+std::chrono::milliseconds(33);
             auto wish=input_.sample();
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-            // Never drive pending kinematic authority after the host's actual
-            // managed role has been acknowledged. Keep zero axes for the
-            // existing lease heartbeat until typed managed input is available.
-            if(persistent_mode_&&persistent_.managed()){wish.forward=0;wish.side=0;}
+            if(persistent_mode_&&persistent_.solved()){
+                // Once the actual solver owns this body, OC is neutral
+                // heartbeat only, including look. The uniquely acknowledged
+                // typed managed channel is the ONLY movement intent source.
+                wish=persistent_.neutral_observer_wish();
+                if(managed_receipt){
+                    const auto intended=managed_input_.sample();
+                    (void)persistent_.send_motion(source_,grant_,intended.value_or(native_guest_motion::Wish{wish}));
+                }
+            }
 #endif
             source_.link->send_observer_control(wish,grant_);
         }
@@ -397,6 +477,15 @@ public:
         // uses only sky renderer assets and physical bounds loaded locally.
         g_pGamePersistent->SpatialSpace.update();
         g_pGamePersistent->SpatialSpacePhysic.update();
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        if(persistent_mode_&&persistent_.active()){
+            try{
+                std::optional<native_atmosphere::Presentation> weather;
+                if(!source_.link->visit([&](const Endpoint& peer,const bootstrap::Offer& offer){weather=peer.native_atmosphere_view(offer);}))weather.reset();
+                atmosphere_.frame(g_pGamePersistent->Environment(),weather);
+            }catch(...){close();return;}
+        }else
+#endif
         g_pGamePersistent->Environment().OnFrame();
         render_frame_=Device.dwFrame;
     }
@@ -432,9 +521,18 @@ public:
 #endif
             if(native_preparation_)font->Out(20,50,"%s",prepared_.text());
 #endif
-            journal_.draw();observer_action_display::draw(actions_);
+            journal_.draw();
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-            if(persistent_mode_&&persistent_.active())scene_.draw_npc_name(font);
+            if(persistent_mode_&&persistent_.managed())managed_dialogue_display::draw(dialogue_);
+            else
+#endif
+            observer_action_display::draw(actions_);
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+            if(persistent_mode_&&persistent_.active()){
+                scene_.draw_npc_name(font);
+                font->Out(20,75,"%s",atmosphere_.status().data());
+                if(!atmosphere_.shelter().empty())font->Out(20,95,"%s",atmosphere_.shelter().c_str());
+            }
 #endif
             UI().RenderFont();
         }
@@ -451,7 +549,8 @@ public:
         if(renderer_acquired_&&!renderer_.finish_render())std::abort();
         scene_.clear();journal_.clear();actions_.clear(); // renderer + native spatial space still live
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        persistent_.release_managed(source_);persistent_.clear(); // exact actual actor/view/row/body/Game then solver
+        atmosphere_.clear(); // native renderer descriptor refs after exact drain, before environment/renderer teardown
+        dialogue_.clear();managed_input_.clear();persistent_.release_managed(source_);persistent_.clear(); // exact actual actor/view/row/body/Game then solver
 #endif
 #if defined(OXRMP_PREPARED_GUEST_ACTOR)
         prepared_.clear(); // owner's event teardown, never inside render callback

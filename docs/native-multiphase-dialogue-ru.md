@@ -109,3 +109,5 @@ personal item/money action остаётся read-only, не исполняет �
   проверка добавленной неизвестной функции и циклического исходника.
 - typed_stock_quest_contract и source audit: один canonical executor,
   независимые карманы, poison и отсутствие production caller.
+
+Для отдельного управляемого участника см. [ограниченный канал OV7](native-managed-dialogue-ru.md).

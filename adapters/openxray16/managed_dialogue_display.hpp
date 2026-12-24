@@ -1,0 +1,46 @@
+#pragma once
+#include "managed_dialogue_panel.hpp"
+#include "observer_action_display.hpp"
+namespace oxrmp::managed_dialogue_display {
+inline void draw(managed_dialogue_panel::Panel& panel){
+    panel.painted(0,0);
+    auto* font=UI().Font().pFontLetterica18Russian;
+    if(!font||!panel.ready()||Device.dwWidth<320||Device.dwHeight<240)return;
+    const bool ru=observer_action_display::russian(),multi=font->IsMultibyte();const auto old=font->GetColor();
+    const float w=std::min(550.f,float(Device.dwWidth)*.55f),x=float(Device.dwWidth)-w-20.f,h=std::max(14.f,font->CurrentHeight_()+3.f);
+    auto width=[&](std::string_view t){const auto bytes=journal_view::font_bytes(t,multi,ru);return font->SizeOf_(bytes.c_str());};
+    auto line=[&](std::string_view text,float& y,float end,std::size_t rows=2){
+        for(const auto& part:dialogue_view::wrap(text,w,rows,width)){
+            if(y+h>end)return;
+            const auto bytes=journal_view::font_bytes(part,multi,ru);font->Out(x,y,"%s",bytes.c_str());y+=h;
+        }
+    };
+    float y=20.f;const auto top=float(Device.dwHeight)*.42f;
+    font->SetColor(0xffe6d9ba);
+    // Verified accepted speech only, never local optimistic button text.
+    for(const auto& row:panel.lines()){
+        const auto& e=row.event;
+        line("P"+std::to_string(e.speaker)+" > "+e.contact.npc+": "+e.selected,y,top);
+        if(!e.npc_reply.empty())line(e.contact.npc+": "+e.npc_reply,y,top);
+    }
+    y=std::max(top,float(Device.dwHeight)*.45f);const auto bottom=float(Device.dwHeight)-12.f;
+    if(panel.active()){
+        const auto& current=*panel.view();font->SetColor(0xfff0dfab);
+        y=std::max(8.f,std::min(y,bottom-h*float(current.options.size()+2)));
+        line(current.contact.npc,y,bottom,1);
+        std::size_t visible=0;for(std::size_t i=0;i<current.options.size()&&y+h<=bottom;++i){
+            const auto prior=y;line(std::to_string(i+1)+". "+current.options[i],y,bottom,1);if(y==prior)break;++visible;
+        }
+        panel.painted(current.token,visible);
+        line(journal_view::tr(ru,"Esc: end conversation",u8"Esc: завершить разговор"),y,bottom,1);
+    }else{
+        const auto status=panel.view()->status;
+        if(status==native_guest_dialogue::Status::denied||status==native_guest_dialogue::Status::stale)
+            line(journal_view::tr(ru,"Dialogue unavailable. Move closer and try again.",u8"Диалог недоступен. Подойдите ближе и повторите."),y,bottom);
+        else if(status==native_guest_dialogue::Status::recovery)
+            line(journal_view::tr(ru,"Shared recovery required.",u8"Требуется общее восстановление."),y,bottom);
+        line(journal_view::tr(ru,"E: talk to nearby NPC",u8"E: поговорить с NPC рядом"),y,bottom);
+    }
+    font->SetColor(old);
+}
+}

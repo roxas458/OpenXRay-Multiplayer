@@ -10,9 +10,13 @@
 #include "oxrmp/native_guest_actor.hpp"
 #include "oxrmp/native_guest_game.hpp"
 #include "oxrmp/native_guest_role.hpp"
+#include "oxrmp/native_solved_body.hpp"
 #include "oxrmp/native_guest_motion_input.hpp"
+#include "oxrmp/native_guest_dialogue.hpp"
 #include "oxrmp/native_npc_identity.hpp"
 #include "oxrmp/native_ground_scene.hpp"
+#include "oxrmp/native_atmosphere.hpp"
+#include "oxrmp/native_combat.hpp"
 #include <functional>
 #include "oxrmp/entity_probe.hpp"
 #include "oxrmp/npc_scene.hpp"
@@ -45,6 +49,16 @@ public:
     bool request_native_visual_scene(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
     bool observe_native_ground_scene(const native_ground_scene::Rows&);
     native_ground_scene::View native_ground_scene_view(const bootstrap::Offer&)const;
+    // Optional OV6 exact native host atmosphere observation. No zone/game mutation.
+    bool request_native_atmosphere(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
+    bool capture_native_atmosphere()const;
+    bool observe_native_atmosphere(std::uint32_t world,const native_atmosphere::Sample&);
+    std::optional<native_atmosphere::Presentation> native_atmosphere_view(const bootstrap::Offer&)const;
+    // Optional OV9 actual stock visual observation, no combat/gameplay command.
+    bool request_native_combat(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
+    bool capture_native_combat()const;
+    bool publish_native_managed_combat(const std::vector<native_combat::ManagedSample>&);
+    native_combat::View native_combat_view(const bootstrap::Offer&)const;
     bool observe_npc_camera(std::optional<npc_scene::Camera>);
     std::optional<npc_scene::CameraImage> npc_camera_view(const bootstrap::Offer& verified) const;
     bool capture_npc_host() const;
@@ -116,12 +130,29 @@ public:
     std::optional<native_guest_role::Frame> native_guest_role_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&)const;
     bool acknowledge_native_guest_role(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
     void release_native_guest_role();
+    // OV8 optional actual host solver body/stance image, never role authority.
+    bool request_native_solved_body(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
+    bool publish_native_solved_body(const native_solved_body::HostEvidence&);
+    std::optional<native_solved_body::Frame> native_solved_body_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&)const;
+    bool native_solved_body_withdrawn(const native_guest_role::LocalSource& owner)const noexcept;
     // Disposable input for own acknowledged native role only; no pose, stock packet or arbitrary entity target.
     bool submit_native_guest_motion(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,
         const native_guest_role::LocalSource&,const native_guest_motion::Wish&);
     // Host owner-thread read; original local receipt time and one-shot jump retained.
     std::optional<native_guest_motion::AcceptedWish> take_native_guest_motion(const observer_control::Lease&);
 
+    // OV7: private active managed dialogue, never pending observer actions.
+    // The host owner-thread handler must independently validate actual
+    // participant/contact and original quest transaction; poll never runs it.
+    bool enable_native_guest_dialogue_host();
+    bool subscribe_native_guest_dialogue(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
+    bool submit_native_guest_dialogue(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&,
+        native_guest_dialogue::Verb,std::uint64_t token,std::uint8_t row);
+    std::optional<native_guest_dialogue::Outcome> native_guest_dialogue_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&)const;
+    std::optional<native_guest_dialogue::Outcome> native_guest_dialogue_current(const observer_control::Lease&)const;
+    bool handle_native_guest_dialogue(const observer_control::Lease&,const std::function<native_guest_dialogue::Outcome(const native_guest_dialogue::Accepted&)>&);
+    std::vector<native_guest_dialogue::Event> take_native_guest_dialogue_events();
+    std::vector<native_guest_dialogue::Event> take_native_guest_dialogue_events(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
     JournalPtr dropin_journal_view(const bootstrap::Offer& verified) const; // pending, exact live verified edition only
     // Explicit, loopback-only input lab for a separately enrolled host-owned companion.
     // No production path applies one of these intents or turns a use pulse into a quest action.
@@ -232,6 +263,7 @@ public:
 private:
     bool connect_with_data(std::uint16_t,const Profile&,const char*,std::uint32_t);
     bool control_alive(const companion::Evidence&)const;
+    void release_transport() noexcept;
     struct Impl;
     std::unique_ptr<Impl> p_;
 };

@@ -12,7 +12,7 @@ def main():
     assert 'm_callbacks->find(type)' in native and '(*m_callbacks)[type]' not in native
     ordered(native,'metadata::dialogue_xml','actual.Load(dialog)','metadata::loaded_dialogue')
     assert all(x in md for x in ('"init_func"','"script_text"','"next"','"precondition"','"action"','"function_complete"','"function_call_complete"','"function_fail"','"function_call_fail"','"infoportion_set_complete"','"infoportion_set_fail"','"map_location_type"'))
-    assert 'scope=gs::verified_scope' in native and 'native::sync_members()' in native and 'CharacterInfo().ActorDialogs()' in native
+    assert 'gs::verified_host_actor(ticket,witness)' in native and 'native::sync_members()' in native and 'CharacterInfo().ActorDialogs()' in native
     assert 'actor->inventory()' not in native or 'GetOwner()' in native
     assert 'npc->tfGetRelationType' not in native # uses loaded CEntityAlive side only
     assert 'geom::visible' in native and 'obj!=npc&&obj!=&a' in native
@@ -20,7 +20,7 @@ def main():
     # condition uses the participant's complete host-native child ownership.
     ordered(native,'metadata::dialogue_xml','actual.Load(dialog)','metadata::loaded_dialogue','stock_script_shape::review')
     assert 'member_supplies(*actor,*s)' in native and 'entity->owner!=companion->owner' in native
-    assert 'server_children!=ids' in native and 'check->actor!=s->actor' in native
+    assert 'server_children!=ids' in native and 'check->actor!=actor' in native
     assert 'Status::personal_effect_unavailable' in native and 'Status::missing_member_item' in native
     assert 'if(!shape->action.empty())' in native and 'if(!action)return {};' in native
     assert 'required=' in native
@@ -34,11 +34,22 @@ def main():
     ordered(old,'gate().take','execute(&*v')
     multi=native[native.index('ConversationResult conversation_choose('):native.index('ConversationResult conversation_begin_normal(')]
     ordered(multi,'inspect_graph','conversation().choose','gate().take','execute(&terminal')
+    managed=native[native.index('bool managed_exact('):]
+    assert 's.role!=guest_story::Role::managed_host_participant' in managed and 'endpoint.native_guest_role_current(lease)' in managed
+    assert 's.lease_life.same(lease.body_lifetime())' in managed and 'grant->scope.identity.birth==s.managed->birth' in managed
+    assert 'conversation_choose(ticket,exact,req.token,req.row)' in managed and 'conversation_begin(ticket,exact)' in managed
+    assert 'member_supplies(CActor& a,const Scope& s)' in native and 'if(s.role==guest_story::Role::managed_host_participant)return {};' in native
+    registry=text('adapters/openxray16/native_guest_registry.hpp')
+    owner=text('adapters/openxray16/native_guest_host_runtime.hpp')
+    visitor=registry[registry.index('bool visit_managed_actions'):registry.index('bool detach_lifecycle')]
+    ordered(visitor,'endpoint_.native_guest_role_current(lease)','guest_story::native::verified_scope','visit(endpoint_,lease,story,witness)')
+    assert 'typed_stock_quest::native::conversation_update_managed(endpoint,lease,story,witness)' in owner
+    assert 'typed_stock_quest::native::conversation_cancel_managed(local->lease)' in owner
     assert native.count('story->TransferInfo')==1
     assert 'metadata::dialogue_graph_xml' in native and 'metadata::loaded_graph' in native
     assert 'native::talk_claim_current(*request)' in native and 'native::talk_finish_checked(*request,DialogueResult::accepted)' in native
     assert 'native::talk_publish_for(offer,f->scope.peer)' in native
-    assert 'if(!owner||owner->peer!=link.peer||owner->member.player()!=expected.member||!owner->lease_life.same(expected.lease))return {};' in native
+    assert 'if(!owner||owner->role!=guest_story::Role::host_participant||owner->peer!=link.peer||owner->member.player()!=expected.member||!owner->lease_life.same(expected.lease))return {};' in native
     assert 'oxrmp::native::talk_offer_owner()!=link.peer||oxrmp::native::talk_offer().generation!=link.generation' in native
     cui=text('adapters/openxray16/dialogue_native.inc')
     assert 'if(oxrmp::native::is_host()&&oxrmp::native::talk_offer_owner())return true;' in cui
@@ -52,5 +63,5 @@ def main():
     assert '#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)\n#include "typed_stock_native.inc"' in runtime
     for f in (ROOT/'adapters').rglob('*'):
         if f.is_file()and f.name!='typed_stock_native.inc':assert b'typed_stock_quest::native::commit(' not in f.read_bytes(),f
-    print('TYPED_STOCK_QUEST_NATIVE_SOURCE_OK verified exact contact/static metadata/once commit/real native predicate and poison; no production caller')
+    print('TYPED_STOCK_QUEST_NATIVE_SOURCE_OK verified exact contact/static metadata/once commit/real native predicate and poison; optional managed owner caller, no stock Ready or enabled retail path')
 if __name__=='__main__':main()

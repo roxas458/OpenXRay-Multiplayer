@@ -6,7 +6,7 @@
 #include <thread>
 using namespace oxrmp;
 using namespace std::chrono;
-namespace ng=native_guest_actor;namespace nr=native_guest_role;
+namespace ng=native_guest_actor;namespace nr=native_guest_role;namespace nd=native_guest_dialogue;
 #define CHECK(x) do{if(!(x))throw std::runtime_error(std::string("game stream line ")+std::to_string(__LINE__)+": " #x);}while(false)
 // Test-only native evidence source, not a stock CSE or actual game clock. The
 // real native Registry/Level fixture separately proves host-owned sampling.
@@ -41,13 +41,14 @@ int main(int argc,char** argv)try{
     }else{CHECK(argc==1);while(port<46940&&!host.listen_dropin(port,profile,825))++port;CHECK(port<46940);guest_port=port;}
     CHECK(host.ready()&&host.enable_observer_control_host());
     EnvironmentState sky;sky.level=level;sky.revision=1;sky.cycle="mist";sky.frame_key={77,78};
+    AgentState npc;npc.id=71;npc.story=19;npc.section=9;npc.level=level;npc.health=1000;npc.name="Guide";
     bootstrap::BaselineId base{epoch,level,821,45000,1};
     auto publish_base=[&]{wait("environment sample",[&]{host.poll();return host.observe_environment(sky);});
-        (void)host.observe_journal({});return host.publish_agent_scan(true,{})&&host.publish_dropin(profile,campaign,base);};
+        (void)host.observe_journal({});(void)host.observe_agent(npc);return host.publish_agent_scan(true,{{npc.id,npc.life}})&&host.publish_dropin(profile,campaign,base);};
     CHECK(publish_base());
     CHECK(guest.connect_dropin(guest_port,profile,"127.0.0.1",true,true,true,false,true)&&legacy.connect_dropin(port,profile,"127.0.0.1",true,true,true));
     observer_control::Book<Body> book;int server,scene,story;
-    auto pump=[&]{host.poll();if(guest.active())guest.poll();if(legacy.active())legacy.poll();host.enable_observer_actions_host(member);
+    auto pump=[&]{host.poll();host.observe_agent(npc);(void)host.publish_agent_scan(true,{{npc.id,npc.life}});if(guest.active())guest.poll();if(legacy.active())legacy.poll();host.enable_observer_actions_host(member);
         const auto links=host.observer_control_links();const observer_control::Scope s{&server,&scene,&story,epoch,links.world,level};
         book.sync(s,links,[](const auto&){return std::make_unique<Body>();});
         for(std::size_t n=0;n<links.size;++n)if(auto l=book.lease(links.members[n].offer.token)){
@@ -91,6 +92,7 @@ int main(int argc,char** argv)try{
     CHECK(!host.native_guest_role_current(*lease)); // receipt isn't host authorization before local ACK
     const native_guest_motion::Wish intent{{70,70,-9000,500},native_guest_motion::Pace::run,true,false,true};
     CHECK(!guest.submit_native_guest_motion(o,member,grant,local,intent)&&!host.take_native_guest_motion(*lease));
+    CHECK(host.enable_native_guest_dialogue_host()&&!guest.subscribe_native_guest_dialogue(o,member,grant,local));
     CHECK(!host.take_native_guest_motion(*lease)); // repeated provisioning reads must not retire future active input
     CHECK(guest.acknowledge_native_guest_role(o,member,grant,local));
     wait("confirmed local owner ACK",[&]{drive();return bool(host.native_guest_role_current(*lease));});
@@ -101,6 +103,39 @@ int main(int argc,char** argv)try{
     CHECK(!guest.submit_native_guest_motion(o,wrong,grant,local,intent)&&!guest.submit_native_guest_motion(o,member,grant+1,local,intent)&&
           !guest.submit_native_guest_motion(o,member,grant,bad,intent)&&!legacy.submit_native_guest_motion(lo,member,grant,local,intent));
     auto tick=[&]{++sample_role.step;drive();if(guest.native_guest_role_view(o,member,grant,local))CHECK(guest.acknowledge_native_guest_role(o,member,grant,local));};
+    // Actual managed transport: no legacy role or unacknowledged scope can
+    // submit. Owner-thread fixture returns typed speech only, never a quest.
+    CHECK(!guest.subscribe_native_guest_dialogue(o,wrong,grant,local)&&!legacy.subscribe_native_guest_dialogue(lo,member,grant,local));
+    wait("OV7 subscribe", [&]{tick();return guest.subscribe_native_guest_dialogue(o,member,grant,local);});
+    wait("OV7 subscription receipt", [&]{tick();const auto r=guest.native_guest_dialogue_view(o,member,grant,local);return r&&r->status==nd::Status::idle;});
+    unsigned handled=0;nd::Contact contact{41,npc.story,npc.id,"Guide"};
+    wait("targetless BEGIN", [&]{tick();return guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::begin,0,0);});
+    wait("owner-frame BEGIN", [&]{tick();return host.handle_native_guest_dialogue(*lease,[&](const nd::Accepted& a){
+        CHECK(a.lease().same_lifetime(*lease)&&a.request().verb==nd::Verb::begin&&a.request().token==0&&a.live(native_guest_motion::millis()));
+        ++handled;return nd::Outcome{nd::Status::offered,contact,101,{"Ask about work"},{},{}};
+    });});
+    wait("recipient offer", [&]{tick();auto offer=guest.native_guest_dialogue_view(o,member,grant,local);return offer&&offer->status==nd::Status::offered&&offer->token==101;});
+    CHECK(!guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::choose,102,0)&&
+          !guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::choose,101,1));
+    wait("choice", [&]{tick();return guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::choose,101,0);});
+    wait("owner-frame choice", [&]{tick();return host.handle_native_guest_dialogue(*lease,[&](const nd::Accepted& a){
+        CHECK(a.request().verb==nd::Verb::choose&&a.request().token==101&&a.request().row==0);++handled;
+        return nd::Outcome{nd::Status::spoken,contact,102,{"Yes","No"},"Ask about work","Can you help?"};
+    });});
+    wait("next original choices", [&]{tick();auto offer=guest.native_guest_dialogue_view(o,member,grant,local);return offer&&offer->token==102&&offer->options.size()==2;});
+    auto host_events=host.take_native_guest_dialogue_events();CHECK(host_events.size()==1&&host_events[0].speaker==lease->peer()&&!host_events[0].committed);
+    std::vector<nd::Event> guest_events;
+    wait("guest accepted event", [&]{tick();auto rows=guest.take_native_guest_dialogue_events(o,member,grant,local);guest_events.insert(guest_events.end(),rows.begin(),rows.end());return !guest_events.empty();});
+    CHECK(guest_events.size()==1&&guest_events[0].selected=="Ask about work"&&guest_events[0].npc_reply=="Can you help?");
+    CHECK(!legacy.native_guest_dialogue_view(lo,member,grant,local)&&legacy.take_native_guest_dialogue_events(lo,member,grant,local).empty());
+    CHECK(handled==2&&!host.handle_native_guest_dialogue(*lease,[&](const nd::Accepted&){++handled;return nd::Outcome{};}));
+    wait("decline", [&]{tick();return guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::choose,102,1);});
+    wait("owner-frame decline", [&]{tick();return host.handle_native_guest_dialogue(*lease,[&](const nd::Accepted& a){
+        CHECK(a.request().token==102&&a.request().row==1);++handled;return nd::Outcome{nd::Status::closed,contact,0,{},"No",{}};
+    });});
+    wait("closed reply", [&]{tick();auto r=guest.native_guest_dialogue_view(o,member,grant,local);return r&&r->status==nd::Status::closed;});
+    CHECK(handled==3&&!guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::choose,102,1));
+    std::cout<<"OV7_MANAGED_ENET_OK actual ACK gate, exact owner choices, host and guest speech, no pending/legacy/Ready\n";
     std::optional<native_guest_motion::AcceptedWish> accepted;
     wait("actual ENet own active movement",[&]{tick();guest.submit_native_guest_motion(o,member,grant,local,intent);accepted=host.take_native_guest_motion(*lease);return bool(accepted);});
     CHECK(accepted->live(native_guest_motion::millis())&&accepted->lease().same_lifetime(*lease)&&accepted->sample().frame.wish==intent&&accepted->sample().jump_at);

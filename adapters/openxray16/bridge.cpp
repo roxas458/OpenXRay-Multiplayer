@@ -466,6 +466,8 @@ bool observer_feedback(const observer_control::Lease& lease,const companion_inpu
     return observer_control_active(lease)&&endpoint->publish_observer_feedback(lease,body,pitch);
 }
 void publish_observer_scene(const std::vector<observer_scene::Observation>& rows){if(endpoint&&is_host()&&shared_campaign())endpoint->publish_observer_scene(rows);}
+bool capture_native_combat() noexcept{return endpoint&&is_host()&&shared_campaign()&&endpoint->capture_native_combat();}
+void publish_native_managed_combat(const std::vector<native_combat::ManagedSample>& rows){if(endpoint&&is_host()&&shared_campaign())endpoint->publish_native_managed_combat(rows);}
 
 namespace {
 bool local_observer_actions(const observer_control::Lease& lease){

@@ -8,7 +8,7 @@ namespace oxrmp::visual_overlay {
 // The existing NPS1..9 protocols and all gameplay/action gates are unchanged.
 constexpr std::uint32_t capability=0x4e505341; // NPSA
 constexpr std::size_t max_rows=16;
-enum class Kind:std::uint8_t {idle,fire,reload,death};
+enum class Kind:std::uint8_t {idle,fire,reload,death,aim}; // aim is OV9/local only, legacy wire rejects it
 // These are stock LOCAL animation labels, never a peer-provided name.
 inline std::string clip_name(std::string_view input){
     if(input.empty()||input.size()>96)return {};
@@ -25,6 +25,10 @@ inline bool clip_kind(std::string_view name,Kind kind){
     const bool fire=words.find("_attack_")!=std::string::npos||words.find("_fire_")!=std::string::npos;
     const bool reload=words.find("_reload_")!=std::string::npos;
     const bool death=words.find("_death_")!=std::string::npos||words.find("_dead_")!=std::string::npos||words.find("_die_")!=std::string::npos;
+    // Pinned ActorAnimation loads stock zoom from torso *_aim_0; *_aim_1/2/3
+    // are ordinary unzoomed idle/walk/run. Do not label their transition blend
+    // as a true aimed clip merely because the weapon entered zoom.
+    if(kind==Kind::aim)return !fire&&!reload&&!death&&s.size()>=6&&s.compare(s.size()-6,6,"_aim_0")==0;
     if(unsigned(fire)+unsigned(reload)+unsigned(death)!=1)return false;
     return (kind==Kind::fire&&fire)||(kind==Kind::reload&&reload)||(kind==Kind::death&&death);
 }
@@ -32,6 +36,12 @@ inline std::uint64_t clip_id(std::string_view name,Kind kind){
     if(!clip_kind(name,kind))return 0;
     return model_id(clip_name(name)); // same bounded local fingerprint algorithm, separate clip domain
 }
+// Exact native observation attached locally to legacy host/NPC capture. The
+// existing ON v2/v3 serializers deliberately ignore it; only OV9 carries it.
+struct StockState {
+    Kind kind=Kind::idle;std::uint64_t clip{},held_model{};std::uint16_t health{};bool zoom{};
+    bool operator==(const StockState& b)const{return std::tie(kind,clip,held_model,health,zoom)==std::tie(b.kind,b.clip,b.held_model,b.health,b.zoom);}
+};
 // id=0 is the host body, a positive id is an existing canonical campaign NPC.
 // No player/AI/native entity IDs, weapon state writes, sound or hit decisions.
 struct Row {
@@ -40,6 +50,7 @@ struct Row {
     std::int16_t yaw{};
     Kind kind=Kind::idle;
     bool addons_known=false;std::uint8_t addons=0; // actual stock attached state only
+    std::optional<StockState> actual{}; // local-only, never sent by legacy ON
 };
 inline bool valid(const Row& r){
     if(!r.model||r.yaw < -18000||r.yaw>18000||r.kind<Kind::idle||r.kind>Kind::death||r.addons>7||

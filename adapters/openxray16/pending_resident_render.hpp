@@ -2,6 +2,9 @@
 #include "pending_resident_display.hpp"
 #include "oxrmp/appearance.hpp"
 #include "actor_spatial.hpp"
+#include "oxrmp/native_combat.hpp"
+#include "visual_overlay_native.hpp"
+#include "held_visual.hpp"
 #include "xrEngine/IRenderable.h"
 #include "xrEngine/Render.h"
 #include "xrEngine/vis_common.h"
@@ -11,7 +14,15 @@
 
 namespace oxrmp::resident {
 class PendingMesh final:public SpatialBase,public RenderableBase {
-    bool initialized_{},moving_{};Direction direction_=Direction::forward;
+    bool initialized_{},moving_{},observed_action_{},combat_seen_{};Direction direction_=Direction::forward;
+    visual_overlay::Playback observed_;held::Visual held_;
+    static void walk_cycle(IKinematicsAnimated& animation,bool moving,Direction direction,bool initialized){
+        const auto* suffix=direction==Direction::backward?"back":direction==Direction::left?"ls":direction==Direction::right?"rs":"fwd";
+        const std::string walking=std::string("norm_walk_")+suffix+"_0";
+        for(const char* cycle:{moving?walking.c_str():"norm_idle_0","norm_idle_0","idle_0"}){
+            const auto id=animation.ID_Cycle_Safe(cycle);if(id.valid()){animation.PlayCycle(id,initialized?TRUE:FALSE);break;}
+        }
+    }
 public:
     explicit PendingMesh(const std::string& local):SpatialBase(g_pGamePersistent->SpatialSpace){
         spatial.type=STYPE_RENDERABLE;
@@ -27,7 +38,7 @@ public:
     IRenderable* dcast_Renderable()override{return this;}
     bool loaded()const{return renderable.visual&&renderable.visual->dcast_PKinematics();}
     void renderable_Render(u32 context,IRenderable* root)override{
-        if(renderable.visual)GEnv.Render->add_Visual(context,root,renderable.visual,renderable.xform);
+        if(renderable.visual){GEnv.Render->add_Visual(context,root,renderable.visual,renderable.xform);held_.submit(context,root);}
     }
     bool place(const observer_control::Presentation& row){
         if(!row.lease.alive()||!loaded())return false;
@@ -38,13 +49,7 @@ public:
         renderable.xform.c.set(row.pose.position[0]*.01f,row.pose.position[1]*.01f,row.pose.position[2]*.01f);
         if(!Level().ObjectSpace.GetBoundingVolume().contains(renderable.xform.c))return false;
         if(auto* a=renderable.visual->dcast_PKinematicsAnimated()){
-            if(!initialized_||moving_!=row.moving||direction_!=row.direction){
-                const auto* suffix=row.direction==Direction::backward?"back":row.direction==Direction::left?"ls":row.direction==Direction::right?"rs":"fwd";
-                const std::string walking=std::string("norm_walk_")+suffix+"_0";
-                for(const char* cycle:{row.moving?walking.c_str():"norm_idle_0","norm_idle_0","idle_0"}){
-                    const auto id=a->ID_Cycle_Safe(cycle);if(id.valid()){a->PlayCycle(id,initialized_?TRUE:FALSE);break;}
-                }
-            }
+            if(!observed_action_&&(!initialized_||moving_!=row.moving||direction_!=row.direction))walk_cycle(*a,row.moving,row.direction,initialized_);
             a->UpdateTracks();
         }
         renderable.visual->dcast_PKinematics()->CalculateBones();
@@ -53,11 +58,43 @@ public:
         visual::sync_actor_spatial(*this,renderable.xform,vis.sphere);
         initialized_=true;moving_=row.moving;direction_=row.direction;return true;
     }
+    // Keep using this existing host private renderer mesh. The native actor
+    // is still the separate actual source, never submitted a second time.
+    void combat(const native_combat::ManagedSample* actual){
+        const bool observed_weapon=actual&&actual->held;
+        if(!loaded()||(!observed_weapon&&!combat_seen_))return;
+        combat_seen_=observed_weapon;
+        auto* bones=renderable.visual->dcast_PKinematics();unsigned slot=0;
+        try{if(actual&&actual->held)slot=held_.select(actual->held,bones,true,actual->addons,actual->stock.held_model);else held_.hide();}
+        catch(...){held_.hide();}
+        const auto kind=actual&&slot&&actual->stock.clip?actual->stock.kind:visual_overlay::Kind::idle;
+        const auto clip=kind!=visual_overlay::Kind::idle?actual->stock.clip:0;
+        if(auto* anim=renderable.visual->dcast_PKinematicsAnimated())if(observed_.accept(kind,clip)){
+            const auto id=clip?visual_overlay::resolve_local_clip(*anim,clip,kind):MotionID{};
+            observed_action_=id.valid();
+            if(observed_action_)anim->PlayCycle(id,TRUE);else walk_cycle(*anim,moving_,direction_,initialized_);
+            bones->CalculateBones_Invalidate();
+        }
+        // No second track advance or native actor animation/weapon callback.
+        bones->CalculateBones();try{held_.position(bones,renderable.xform);}catch(...){held_.hide();}
+    }
 };
 class PendingRender final{
     observer_control::DisplayBook<PendingMesh> models_;
 public:
     void clear(){models_.clear();}
+    void apply_combat(const std::vector<native_combat::ManagedSample>& rows){
+        try{
+            if(!rows.empty())held::catalog().configure(pSettings,"actor");
+            models_.visit_live([&](PendingMesh& mesh,const observer_control::Lease& lease,const std::string& model){
+                const native_combat::ManagedSample* actual=nullptr;bool ambiguous=false;
+                for(const auto& row:rows)if(row.lease.same_lifetime(lease)&&row.model==model_id(model)){
+                    if(actual){ambiguous=true;break;}actual=&row;
+                }
+                mesh.combat(ambiguous?nullptr:actual);
+            });
+        }catch(...){models_.clear();}
+    }
     void update(CActor& actor,const std::vector<observer_control::Presentation>& rows){
         if(rows.empty()||!g_pGameLevel||!g_pGamePersistent||!g_pGamePersistent->SpatialSpace.m_root||
            !GEnv.Render||GEnv.isDedicatedServer||FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$")){
