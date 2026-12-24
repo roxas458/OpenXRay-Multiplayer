@@ -59,8 +59,10 @@ bool Endpoint::publish_guest_actor(const native_guest_actor::Evidence& proof){
         }
         if(s.source&&(!s.source->same(proof.source_)||!s.identity||!same_identity(*s.identity,*row)))return false;
         auto permit=c.input.current(Impl::millis(now));if(!permit)return false;
-        if(!s.source){s.source=proof.source_;s.identity=*row;}
-        s.verified_at=now;
+        if(!s.source)s.source=proof.source_;
+        // Identity was compared above; retain the *actual latest* native body
+        // observation, not the join position, for scoped nearby world views.
+        s.identity=*row;s.verified_at=now;
         bool published=s.sequence&&now-s.sent_at<Impl::native_guest_refresh;
         if(!published){
             if(s.sequence==UINT32_MAX){s.retired=true;return false;}
@@ -103,4 +105,28 @@ std::optional<native_guest_actor::GameView> Endpoint::native_guest_game_view(con
     if(!own||!f||!f->clock||!p_->native_guest_game_request||!matches_game(*own,*f)||
        Clock::now()-p_->native_guest_game_received>=Impl::native_guest_view_ttl)return {};
     return GameView{f->identity,f->token,f->grant,f->world,f->actor_sequence,f->sequence,*f->clock};
+}
+
+
+bool Endpoint::request_native_npc_identity(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant){
+    namespace names=native_npc_identity;
+    const auto own=native_guest_actor_view(verified,local,grant);
+    if(!own||!p_->remote||enet_list_size(&p_->remote->outgoingCommands)>=24)return false;
+    const names::Scope scope{own->offer,own->grant,own->world,own->sequence,native_guest_actor::game_identity(*own)};
+    if(p_->native_npc_identity_request)return names::same_owner(*p_->native_npc_identity_request,scope);
+    const names::Page request{names::Op::subscribe,scope,0,0,0,{}};
+    if(!send_bytes(p_->remote,names::wire::encode(request)))return false;
+    p_->native_npc_identity_request=scope;return true;
+}
+native_npc_identity::View Endpoint::native_npc_identity_view(const bootstrap::Offer& verified)const{
+    namespace names=native_npc_identity;
+    if(!p_->native_guest_actor_requested||!p_->native_npc_identity_request||!observer_pairing_ready(verified)||!p_->observer_pair_claim||
+       !p_->observer_permit||!p_->observer_pair_accepted||!p_->observer_guest_current(verified.token,Clock::now()))return {};
+    const auto live=dropin_offer();const auto& own=p_->native_guest_actor_mirror.view();const auto& image=p_->native_npc_identity_mirror.view();
+    if(!live||!bootstrap::same(*live,verified)||!dropin_snapshot_complete()||!own||!own->row||!image||
+       own->grant!=p_->observer_permit->key.serial||own->row->world!=p_->observer_permit->key.epoch||own->row->member!=p_->observer_pair_claim->member||
+       !(own->row->offer==verified.token)||Clock::now()-p_->native_guest_actor_received>=Impl::native_guest_view_ttl||
+       Clock::now()-p_->native_npc_identity_received>=Impl::native_npc_identity_ttl||!names::same_owner(*p_->native_npc_identity_request,image->scope))return {};
+    const native_guest_actor::View actor{*own->row,own->grant,own->sequence};
+    return names::matches(actor,image->scope)?image:names::View{};
 }

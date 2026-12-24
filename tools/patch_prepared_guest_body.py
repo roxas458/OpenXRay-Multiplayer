@@ -15,7 +15,11 @@ struct OXRMPPreparedBodyParams {
 XRPHYSICS_API bool oxrmp_prepared_body_clearance(u64 serial, const CObjectSpace* os, const CObjectList* lo, const Fvector& foot, const Fvector& size);
 XRPHYSICS_API bool oxrmp_prepare_physics_body(u64 serial, const CObjectSpace* os, const CObjectList* lo, CPHCharacter* body, IPhysicsShellHolder* owner, const OXRMPPreparedBodyParams& params);
 XRPHYSICS_API bool oxrmp_prepared_body_exact(u64 serial, const CObjectSpace* os, const CObjectList* lo, CPHCharacter* body, const IPhysicsShellHolder* owner, const OXRMPPreparedBodyParams& params) noexcept;
-XRPHYSICS_API bool oxrmp_destroy_prepared_body(u64 serial, const CObjectSpace* os, const CObjectList* lo, CPHCharacter* body, const IPhysicsShellHolder* owner) noexcept;""","explicit native private body API")
+XRPHYSICS_API bool oxrmp_destroy_prepared_body(u64 serial, const CObjectSpace* os, const CObjectList* lo, CPHCharacter* body, const IPhysicsShellHolder* owner) noexcept;
+XRPHYSICS_API bool oxrmp_refresh_prepared_body(u64 serial, const CObjectSpace* os, const CObjectList* lo, CPHCharacter* body, IPhysicsShellHolder* owner, const OXRMPPreparedBodyParams& prior, const Fvector& next_foot);
+class ISpatial;
+XRPHYSICS_API bool oxrmp_publish_prepared_scene_rows(u64 serial, const CObjectSpace*, const CObjectList*, const ISpatial* const*, std::size_t) noexcept;
+XRPHYSICS_API bool oxrmp_retire_prepared_scene_rows(u64 serial, const CObjectSpace*, const CObjectList*) noexcept;""","explicit native private body API")
     out[path]=data
     path=physics/"PHWorld.h"
     data=replace(prior[path],"class CObjectList;\nclass CPHWorld", "class CObjectList;\nclass CPHActorCharacter;\nclass CPHWorld","forward actual native subtype")
@@ -27,13 +31,17 @@ XRPHYSICS_API bool oxrmp_destroy_prepared_body(u64 serial, const CObjectSpace* o
     CPHActorCharacter* oxrmp_body{};
     const IPhysicsShellHolder* oxrmp_body_owner{};
     OXRMPPreparedBodyParams oxrmp_body_params{};
-    bool PreparedBodyCommon(const CObjectSpace*, const CObjectList*) noexcept;""","native body role appended without changing existing stock offsets")
+    bool PreparedBodyCommon(const CObjectSpace*, const CObjectList*) noexcept;
+    bool PreparedBodyStateExact(const CObjectSpace*, const CObjectList*, CPHCharacter*, const IPhysicsShellHolder*, const OXRMPPreparedBodyParams&) noexcept;""","native body role appended without changing existing stock offsets")
     data=replace(data,"    bool PreparedEmpty(const CObjectSpace* os, const CObjectList* lo) noexcept;","""    bool PreparedEmpty(const CObjectSpace* os, const CObjectList* lo) noexcept;
     bool PreparedBodyAdding(const CPHObject*) noexcept;
     bool PreparedBodyRemoving(const CPHObject*) noexcept;
+    bool PreparedSceneRowsHeld(const CObjectSpace*, const CObjectList*) noexcept;
+    bool PreparedSceneRowsRetirable(const CObjectSpace*, const CObjectList*) noexcept;
     bool PrepareBody(const CObjectSpace*, const CObjectList*, CPHCharacter*, IPhysicsShellHolder*, const OXRMPPreparedBodyParams&);
     bool PreparedBodyExact(const CObjectSpace*, const CObjectList*, CPHCharacter*, const IPhysicsShellHolder*, const OXRMPPreparedBodyParams&) noexcept;
-    bool DestroyPreparedBody(const CObjectSpace*, const CObjectList*, CPHCharacter*, const IPhysicsShellHolder*) noexcept;""","native role methods")
+    bool DestroyPreparedBody(const CObjectSpace*, const CObjectList*, CPHCharacter*, const IPhysicsShellHolder*) noexcept;
+    bool RefreshPreparedBody(const CObjectSpace*, const CObjectList*, CPHCharacter*, IPhysicsShellHolder*, const OXRMPPreparedBodyParams&, const Fvector&);""","native role methods")
     out[path]=data
     path=physics/"PHWorld.cpp"
     data=replace(prior[path],"void CPHWorld::AddObject(CPHObject* object)\n{\n    R_ASSERT(!PreparedOnly());","void CPHWorld::AddObject(CPHObject* object)\n{\n    R_ASSERT(!PreparedOnly() || PreparedBodyAdding(object));","allow exactly owner-armed add, no generic physics row")
@@ -141,6 +149,7 @@ void CPHActorCharacter::ValidateWalkOn()""","actual stock body, native geoms and
 private:
     friend class oxrmp::guest_actor::Prepared;
     bool configure_prepared_body(const CPhysicsShellHolder* owner, const oxrmp::guest_actor::body_config::Config& config, const Fvector& foot);
+    bool accept_prepared_body_position(const CPhysicsShellHolder* owner, const Fvector& foot) noexcept;
     float prepared_collision_factor() const noexcept { return fCollisionDamageFactor*fCollisionDamageFactor; }
 public:""","exact native local movement configuration")
     data=replace(data,"#pragma once", "#pragma once\nnamespace oxrmp::guest_actor { class Prepared; namespace body_config { struct Config; } }", "prepared local config forward declaration")
@@ -176,7 +185,25 @@ public:""","exact native local movement configuration")
     return GetMass()==config.mass && BoxID()==0&&Box().x1==standing.minimum[0]&&Box().x2==standing.maximum[0]&&
         Box().y1==standing.minimum[1]&&Box().y2==standing.maximum[1]&&Box().z1==standing.minimum[2]&&Box().z2==standing.maximum[2];
 }
-void CPHMovementControl::AllocateCharacterObject(CharacterType type)""","native movement defaults and exact configured capsule, no actual world admission yet")
+bool CPHMovementControl::accept_prepared_body_position(const CPhysicsShellHolder* owner, const Fvector& foot) noexcept
+{
+    // The prepared world has already checked and updated the actual native
+    // body. Synchronize only this existing controller's private read cache;
+    // never call SetPosition, Calculate, or a stock movement callback here.
+    if (!owner || pObject!=static_cast<const IGameObject*>(owner) || eCharacterType!=actor || !physics_world() ||
+        !m_character || !m_character->b_exist || !m_character->get_body() || !m_character->is_active() || m_character->IsFreezed() ||
+        m_capture || m_character->PhysicsRefObject()!=owner || !m_character->GetSpatialData().node_ptr ||
+        !m_character->CastActorCharacter() || !m_character->CastActorCharacter()->prepared_single_mode() ||
+        !std::isfinite(foot.x) || !std::isfinite(foot.y) || !std::isfinite(foot.z)) return false;
+    Fvector actual;m_character->GetPosition(actual);
+    if (!std::isfinite(actual.x) || !std::isfinite(actual.y) || !std::isfinite(actual.z) ||
+        actual.distance_to_sqr(foot)>.0005f*.0005f) return false;
+    vPosition.set(foot);vVelocity.set(0,0,0);fActualVelocity=0.f;
+    trying_times[0]=trying_times[1]=trying_times[2]=trying_times[3]=u32(-1);
+    for(auto& pose:trying_poses)pose.set(vPosition);
+    return true;
+}
+void CPHMovementControl::AllocateCharacterObject(CharacterType type)""","native movement defaults and exact configured capsule, checked held body cache")
     data=replace(data,'#include "xrPhysics/PHActorCharacter.h"','#include "xrPhysics/PHActorCharacter.h"\n#include "prepared_guest_body_config.hpp"',"stock local config")
     out[path]=data
     path=game/"material_manager.h"

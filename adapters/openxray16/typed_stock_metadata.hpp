@@ -1,0 +1,77 @@
+#pragma once
+#include "typed_stock_quest.hpp"
+#include "PhraseDialog.h"
+#include "InfoPortion.h"
+#include "GameTask.h"
+#include "xrUICore/XML/xrUIXmlParser.h"
+#include <typeinfo>
+namespace oxrmp::typed_stock_quest::metadata {
+inline bool same_text(const char* actual,const std::string& expected){return actual&&expected==actual;}
+inline std::optional<std::vector<std::string>> sequence(const CUIXml& xml,CONST_XML_NODE node,const char* tag){
+    const auto n=xml.GetNodesNum(node,tag);if(n>32)return {};
+    std::vector<std::string> out;out.reserve(n);for(std::size_t i=0;i<n;++i){const auto* p=xml.Read(node,tag,i,nullptr);if(!p||!id(p))return {};out.emplace_back(p);}return out;
+}
+inline bool absent(const CUIXml& xml,CONST_XML_NODE node,std::initializer_list<const char*> tags){for(const auto* tag:tags)if(xml.GetNodesNum(node,tag))return false;return true;}
+struct StaticDialogue{std::string dialogue,text,info;std::vector<std::string> have,lacks;};
+// CPhraseDialog::Load calls Lua init_func when no phrase_list. Inspect the
+// ACTUAL indexed source first, require one static terminal root, unique ID,
+// no automatic replies or unknown action callbacks. No source-root changes.
+inline std::optional<StaticDialogue> dialogue_xml(const CUIXml& xml,CONST_XML_NODE node,std::string dialog){
+    if(!node||xml.IsErrored()||!id(dialog)||!same_text(xml.ReadAttrib(node,"id",nullptr),dialog)||
+       !absent(xml,node,{"init_func","precondition","action","give_info","disable_info","script_text"})||xml.GetNodesNum(node,"phrase_list")!=1)return {};
+    const auto list=xml.NavigateToNode(node,"phrase_list",0);
+    if(!list||xml.GetNodesNum(list,"phrase")!=1)return {};
+    const auto phrase=xml.NavigateToNode(list,"phrase",0);
+    if(!phrase||!same_text(xml.ReadAttrib(phrase,"id",nullptr),"0")||!absent(xml,phrase,{"next","precondition","action","disable_info","script_text"}))return {};
+    const auto* text=xml.Read(phrase,"text",0,nullptr);
+    if(!text||!*text||std::string_view(text).size()>journal_description_max||xml.GetNodesNum(phrase,"text")!=1)return {};
+    auto give=sequence(xml,phrase,"give_info");auto dh=sequence(xml,node,"has_info"),dl=sequence(xml,node,"dont_has_info"),ph=sequence(xml,phrase,"has_info"),pl=sequence(xml,phrase,"dont_has_info");
+    if(!give||give->size()!=1||!dh||!dl||!ph||!pl)return {};
+    auto have=std::move(*dh),lacks=std::move(*dl);have.insert(have.end(),ph->begin(),ph->end());lacks.insert(lacks.end(),pl->begin(),pl->end());
+    return StaticDialogue{std::move(dialog),text,(*give)[0],std::move(have),std::move(lacks)};
+}
+template<class Rows> std::optional<std::vector<std::string>> strings(const Rows& rows){if(rows.size()>32)return {};std::vector<std::string> out;for(const auto& row:rows){if(!row.c_str()||!id(row.c_str()))return {};out.emplace_back(row.c_str());}return out;}
+inline bool loaded_dialogue(const CPhraseDialog& d,const StaticDialogue& x){
+    if(typeid(d)!=typeid(CPhraseDialog)||!d.GetDialogID().c_str()||d.GetDialogID()!=x.dialogue.c_str())return false;
+    const auto* data=d.get_sd();if(!data||!data->IsLoaded()||data->m_PhraseGraph.vertices().size()!=1)return false;
+    const auto* root=data->m_PhraseGraph.vertex("0");if(!root||!root->edges().empty())return false;
+    auto* p=root->data();if(!p||typeid(*p)!=typeid(CPhrase)||p->IsDummy()||p->GetID()!="0"||p->OXRMP_HasDynamicText()||!same_text(p->GetText(),x.text))return false;
+    const auto& dialog=data->m_ScriptDialogHelper;const auto* phrase=p->GetScriptHelper();
+    if(!phrase||typeid(dialog)!=typeid(CDialogScriptHelper)||typeid(*phrase)!=typeid(CDialogScriptHelper)||
+       (dialog.OXRMP_ContextFlags()&~12u)||(phrase->OXRMP_ContextFlags()&~28u))return false;
+    auto give=strings(phrase->OXRMP_GiveInfos());auto dh=strings(dialog.OXRMP_HasInfos()),dl=strings(dialog.OXRMP_LacksInfos()),ph=strings(phrase->OXRMP_HasInfos()),pl=strings(phrase->OXRMP_LacksInfos());
+    if(!give||give->size()!=1||give->front()!=x.info||!dh||!dl||!ph||!pl)return false;
+    dh->insert(dh->end(),ph->begin(),ph->end());dl->insert(dl->end(),pl->begin(),pl->end());return *dh==x.have&&*dl==x.lacks;
+}
+// Exact loaded info data. DialogNames are passive stock catalogue unlocks,
+// not invoked now. Encyclopedia/disable/additional tasks/Lua are unsupported.
+inline std::optional<std::vector<std::string>> info(const CInfoPortion& p){
+    const auto* data=p.get_sd();if(!data||!data->IsLoaded()||typeid(data->m_InfoScriptHelper)!=typeid(CDialogScriptHelper)||
+       data->m_InfoScriptHelper.OXRMP_ContextFlags()||!p.DisableInfos().empty()||!p.Articles().empty()||!p.ArticlesDisable().empty()||
+       p.GameTasks().size()>1||!strings(p.DialogNames()))return {};
+    return strings(p.GameTasks());
+}
+struct TaskXml{std::string task,title,text,complete_info;std::uint32_t priority{};};
+// Scan bounded actual stock game_tasks.xml by local registry ID; no root
+// override, task construction, functor lookup or arbitrary task selection.
+inline std::optional<TaskXml> task_xml(const CUIXml& xml,std::string task){
+    if(!id(task)||xml.IsErrored()||!xml.GetRoot())return {};
+    const auto count=xml.GetNodesNum(xml.GetRoot(),"game_task");if(count>4096)return {};
+    XML_NODE node=nullptr;
+    for(std::size_t i=0;i<count;++i){const auto e=xml.NavigateToNode(xml.GetRoot(),"game_task",i);if(e&&same_text(xml.ReadAttrib(e,"id",nullptr),task)){if(node)return {};node=e;}}
+    if(!node||xml.GetNodesNum(node,"objective")!=1||xml.GetNodesNum(node,"title")!=1)return {};
+    const auto objective=xml.NavigateToNode(node,"objective",0);if(!objective||xml.GetNodesNum(objective,"text")!=1||
+       !absent(xml,objective,{"function_complete","function_fail","function_call_complete","function_call_fail","infoportion_fail","infoportion_set_complete","infoportion_set_fail","article","map_location_type","object_story_id","icon"}))return {};
+    auto complete=sequence(xml,objective,"infoportion_complete");const auto title=xml.Read(node,"title",0,nullptr),text=xml.Read(objective,"text",0,nullptr);
+    if(!complete||complete->size()!=1||!title||!*title||!text||!*text||std::string_view(title).size()>journal_title_max||std::string_view(text).size()>journal_description_max)return {};
+    return TaskXml{std::move(task),title,text,complete->front(),static_cast<std::uint32_t>(xml.ReadAttribInt(node,"prio",-1))};
+}
+// Metadata of the actual existing/just granted native task, not just its XML.
+// A Lua-created or modified task must never inherit an XML proof by matching id.
+inline bool loaded_task(const CGameTask& task,const TaskXml& x){
+    if(task.m_ID!=x.task.c_str()||task.GetObjectivesCount(false)!=1||task.m_priority!=x.priority||!same_text(task.m_Title.c_str(),x.title)||
+       !same_text(task.m_Description.c_str(),x.text)||task.OXRMP_TypedSideEffects()||task.m_article_id.size()||task.m_map_location.size()||task.m_icon_texture_name.size()||task.m_linked_map_location||
+       task.m_ReceiveTime!=task.m_TimeToComplete||task.m_timer_finish!=task.m_ReceiveTime)return false;
+    const auto complete=strings(task.OXRMP_TypedCompleteInfos());return complete&&complete->size()==1&&complete->front()==x.complete_info;
+}
+}

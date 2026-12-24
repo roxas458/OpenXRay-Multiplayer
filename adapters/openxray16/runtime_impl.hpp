@@ -41,6 +41,9 @@
 #include "native_guest_host_runtime.hpp"
 #include "pending_inventory_native.inc"
 #include "pending_observer_quest_native.inc"
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+#include "typed_stock_native.inc"
+#endif
 namespace oxrmp::runtime {
 namespace {
 bool local_bound=false, faulted=false;
@@ -78,7 +81,12 @@ void clear_components() {
     visual::clear();
 }
 }
-bool campaign_actions_blocked() noexcept { return party_rollback::actions_blocked(); }
+bool campaign_actions_blocked() noexcept {
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    if(menu_session::wants_campaign()&&typed_stock_quest::native::poisoned())return true;
+#endif
+    return party_rollback::actions_blocked();
+}
 bool host_recovery_key() noexcept { return party_rollback::host_recovery_key(); }
 bool campaign_loot_passive_seal() noexcept { return party_rollback::loot_snapshot_only(); }
 void campaign_destroyed(std::uint16_t id) noexcept { campaign_native::destroyed(id); }

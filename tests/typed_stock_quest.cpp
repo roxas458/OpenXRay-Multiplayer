@@ -1,0 +1,37 @@
+#include "typed_stock_quest.hpp"
+#include <iostream>
+using namespace oxrmp;namespace tq=typed_stock_quest;
+#define CHECK(x) do{if(!(x)){std::cerr<<"typed stock quest "<<__LINE__<<": " #x "\n";return 1;}}while(false)
+const party_profile::World world{{11,12},{13,14}};
+const stock_quest::Context ctx{world,2,7,1,reinterpret_cast<void*>(1),reinterpret_cast<void*>(2)};
+const JournalKey old_key{91,100,0},new_key{journal_capture::content("test_stock_task"),102,0};
+const void* old_root=reinterpret_cast<void*>(3);const void* new_root=reinterpret_cast<void*>(4);
+stock_quest::View before(){stock_quest::View v{ctx,{},{}};v.roots.emplace(old_key,old_root);v.book.rows.push_back({old_key,0,QuestPhase::completed,true,"Old task",""});return v;}
+stock_quest::View granted(){auto v=before();v.book.rows[0].selected=false;v.roots.emplace(new_key,new_root);v.book.rows.push_back({new_key,0,QuestPhase::active,true,"Actual task","Objective"});return v;}
+int main(){
+    tq::Definition grant{tq::Kind::grant,"actual_loaded_dialog","0","canonical_info","test_stock_task","finish_info","title",{"world_ready"},{"old_info"},{},{"phrase","caption","title","objective","1"}};
+    CHECK(tq::valid(grant)&&tq::compatible(grant,before()));auto finish=grant;finish.kind=tq::Kind::finish;finish.give_info="finish_info";finish.root=new_key;
+    CHECK(tq::valid(finish)&&tq::compatible(finish,granted())&&!tq::compatible(grant,granted()));
+    auto wrong=grant;wrong.give_info="";CHECK(!tq::valid(wrong));
+    auto empty=grant;empty.complete_info="";CHECK(!tq::valid(empty));
+    auto contradictory=grant;contradictory.lacks.push_back("world_ready");CHECK(!tq::valid(contradictory));
+    auto unrelated=granted();unrelated.book.rows[0].description="changed";CHECK(!tq::transition(grant,before(),unrelated));
+    CHECK(tq::transition(grant,before(),granted()));
+    auto done=granted();done.book.rows.back().phase=QuestPhase::completed;done.book.rows.back().selected=false;
+    CHECK(tq::transition(finish,granted(),done));auto replaced=done;replaced.roots[new_key]=old_root;CHECK(!tq::transition(finish,granted(),replaced));
+    auto extra=done;extra.book.rows.front().phase=QuestPhase::active;CHECK(!tq::transition(finish,granted(),extra));
+    // Same exact owner-frame token, one shot before native action, no partial
+    // commit acknowledgement or replay when metadata, scope or journal changed.
+    lifetime::Owner lease,guest,scene,owner;int contact=0,actor_object=0,native_owner=0;
+    tq::Scope scope{ctx,3,71,42,19,21,99,{23,24},lease.mark(),guest.mark(),scene.mark(),owner.mark(),&contact,&actor_object,&native_owner};
+    tq::BagStamp bags{{reinterpret_cast<void*>(11),71,200,7,{}},{reinterpret_cast<void*>(12),0,100,5,{}}};
+    tq::Snapshot s{scope,grant,before(),bags};tq::Gate gate;auto now=tq::Clock::now();auto offer=gate.publish(s,now);CHECK(offer&&offer->kind==tq::Kind::grant);
+    auto tampered=s;tampered.definition.source_identity.back()="different priority";CHECK(!gate.take(offer->token,tampered,now));CHECK(!gate.take(offer->token,s,now));
+    offer=gate.publish(s,now);CHECK(offer);auto receipt=gate.take(offer->token,s,now);CHECK(receipt&&!gate.take(offer->token,s,now));
+    CHECK(gate.finish(*receipt,scope,granted(),bags)&&!gate.poisoned());
+    tq::Snapshot turn{scope,finish,granted(),bags};offer=gate.publish(turn,now);CHECK(offer);receipt=gate.take(offer->token,turn,now);CHECK(receipt);auto changed=bags;++changed.guest.money;
+    CHECK(!gate.finish(*receipt,scope,done,changed)&&gate.poisoned()&&!gate.publish(turn,now));
+    tq::Gate stale;offer=stale.publish(s,now);CHECK(offer);CHECK(!stale.take(offer->token,s,now+std::chrono::seconds(9)));
+    offer=stale.publish(s,now);CHECK(offer);lease.retire();CHECK(!stale.take(offer->token,s,now));
+    std::cout<<"TYPED_STOCK_QUEST_CONTRACT_OK native-derived info-only grant/turn-in exact one transition and no bag mutation\n";
+}

@@ -66,9 +66,25 @@ ordered(construct,'new<CCharacterPhysicsSupport>','CEntityAlive::_construct()','
 
 prepared=(ROOT/'adapters/openxray16/prepared_guest_actor.inc').read_text()
 patch=(ROOT/'tools/patch_prepared_guest_actor.py').read_text()
-check('new CActor(true)' in prepared and 'a.CEntity::_construct()' in prepared and
-      '!a.Visual()&&!a.character_physics_support()&&!a.physics_shell()' in prepared,
-      'Prepared no longer proves the actual native actor is detached and has no physics/visual')
+check('new CActor(true)' in prepared and 'a.CEntity::_construct()' in prepared,
+      'Prepared no longer constructs the actual detached actor and native condition')
+# Since the matched physics stage, extra native resources may exist but only
+# under the private dormant controller proof. In both branches the actor
+# remains visually absent, with no physics world shell or spatial registration.
+detached=section(prepared,'bool Prepared::unregistered()','std::optional<Prepared::Witness> Prepared::witness()')
+ordered(detached,'!a.getReady()&&!a.is_spawned()&&!a.Local()&&!a.processing_enabled()',
+        '!a.getVisible()&&!a.H_Parent()&&!a.Visual()&&!a.physics_shell()',
+        '#if defined(OXRMP_PREPARED_GUEST_PHYSICS)',
+        '(physics_?physics_intact():(!a.character_physics_support()&&!a.m_phSoundPlayer))',
+        '#else','!physics_&&!a.character_physics_support()&&!a.m_phSoundPlayer',
+        '#endif','!a.spatial.node_ptr','!a.m_memory','!Engine.Sheduler.Registered(&a)')
+physics_owner=(ROOT/'adapters/openxray16/prepared_guest_physics.inc').read_text()
+inert=section(physics_owner,'bool Prepared::physics_intact()','bool Prepared::prepare_physics(')
+ordered(inert,'!game_.alive()||physics_world()',
+        'support->Type()==CCharacterPhysicsSupport::etActor','movement->prepared_dormant_single(&a)',
+        'a.prepared_material_intact()','a.CStepManager::prepared_for(&a)',
+        'a.m_phSoundPlayer->prepared_empty_for(&a)','support->ph_sound_player()->prepared_empty_for(&a)',
+        '!a.IsSheduled()&&!a.m_pPhysicsShell')
 check('m_pPhysics_support = nullptr;' in patch,
       'detached actor constructor no longer clears physics support')
 # The native fixture checks the actual object through this exact preflight,

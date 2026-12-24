@@ -1,6 +1,9 @@
 // Compiled into Level_start.cpp. No changes to the xrEngine ABI or layout.
 #include "static_surface_entry.hpp"
 #include "static_surface_layout.hpp"
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+#include "persistent_guest_frontend.hpp"
+#endif
 #include "dropin_menu_probe.hpp"
 #include "remote_level_entry_native.hpp"
 #include "world_asset_native.hpp"
@@ -30,7 +33,12 @@
 namespace oxrmp::static_surface {
 namespace {
 constexpr char route[]="oxrmp-static-map-check-v1"; // local literal; never supplied by a peer
-struct Pending {std::unique_ptr<Ticket> link;world_asset::Match world;};
+struct Pending {
+    std::unique_ptr<Ticket> link;world_asset::Match world;
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    guest_frontend::Reservation frontend;
+#endif
+};
 std::optional<Pending> pending;
 CLevel* loading=nullptr;Outcome outcome=Outcome::none;
 bool stock_name(std::string_view n){return n=="zaton"||n=="jupiter"||n=="pripyat";}
@@ -57,12 +65,19 @@ int mounted_index(const std::string& n){
 static_assert(sizeof(hdrCFORM)==36 && CFORM_CURRENT_VERSION==4 && sizeof(Fvector)==12 && sizeof(CDB::TRI)==16,
     "Audit pinned retail collision format");
 #include "oxrmp_static_assets.generated.inc"
-bool level_matches(CLevel& level,const Pending& p){
-    if(!cold(level)||!p.link||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return false;
+bool map_matches(CLevel& level,const Pending& p){
+    if(!p.link||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return false;
     if(!level.pLevel||level.ObjectSpace.GetStaticModel()->get_tris_count()==0||!FS.path_exist("$level$"))return false;
     const char* add=FS.get_path("$level$")->m_Add;if(!add)return false;
     std::string_view folder(add);if(folder.empty()||(folder.back()!='/'&&folder.back()!='\\'))return false;
     folder.remove_suffix(1);return remote_entry::same_component(folder,p.link->level());
+}
+bool level_matches(CLevel& level,const Pending& p){
+    return (cold(level)
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        ||guest_frontend::native_context(&level)
+#endif
+    )&&map_matches(level,p);
 }
 bool verified(CLevel& level,const Pending& p){
     return level_matches(level,p)&&p.link->current()&&p.world.current(p.link->world(),&level);
@@ -170,6 +185,9 @@ public:
     }
 };
 #endif
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+#include "persistent_guest_owner.inc"
+#endif
 class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     CLevel& level_;Pending source_;RendererLease renderer_;
     remote_npc_display::Scene scene_;
@@ -180,6 +198,10 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
 #if defined(OXRMP_PREPARED_GUEST_ACTOR)
     const bool native_preparation_=native_actor_requested();
     PreparedGuestBinding prepared_;
+#endif
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    const bool persistent_mode_=native_persistent_requested();
+    PersistentFrontend persistent_;
 #endif
     std::uint64_t grant_=0;
     Clock::time_point next_assets_{}, wait_until_{}, next_input_{};
@@ -195,8 +217,12 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
                 const auto actual=peer.observer_control_view(offer);
                 if(!actual){receipt=grant_?Receipt::rejected:Receipt::waiting;return;}
                 // New grants are never inherited by old key/mouse state.
-                if(!input_.acknowledge(*actual)||(grant_&&grant_!=actual->grant_serial)||
-                   !scene_.apply_observer_camera(peer,offer))return;
+                if(!input_.acknowledge(*actual)||(grant_&&grant_!=actual->grant_serial))return;
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+                if(!persistent_.active()&&!scene_.apply_observer_camera(peer,offer))return;
+#else
+                if(!scene_.apply_observer_camera(peer,offer))return;
+#endif
                 grant_=actual->grant_serial;
             }else if(!scene_.apply_camera(peer,offer))return;
 #if defined(OXRMP_PREPARED_GUEST_WORLD)
@@ -235,7 +261,11 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
         // is never queued for auto replay after pairing or grant changes.
         if(*key==ActionPanel::pair){
             if(actions_.can_pair())actions_.pairing_attempt(source_.link->request_observer_pairing(grant_));
-        }else if(actions_.can_submit()){
+        }
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        else if(persistent_mode_){return phase;} // pending typed motion/pairing only; no item or story mutation
+#endif
+        else if(actions_.can_submit()){
             using Kind=observer_action::Kind;
             const auto kind=*key==ActionPanel::nearby?Kind::use_nearby:*key==ActionPanel::drop?Kind::drop_medkit:
                 *key==ActionPanel::pickup?Kind::pickup_medkit:Kind::inspect;
@@ -249,10 +279,17 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
         return e.CurrentWeather&&e.CurrentWeather->size()>=2&&e.eff_Rain&&e.eff_LensFlare&&e.eff_Thunderbolt;
     }
 public:
-    Viewer(CLevel& level,Pending&& p):level_(level),source_(std::move(p)){}
+    Viewer(CLevel& level,Pending&& p):level_(level),source_(std::move(p))
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        ,persistent_(level)
+#endif
+        {}
     Viewer(const Viewer&)=delete;
     ~Viewer(){clear();}
     bool open(){
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        if(source_.frontend.requested()!=persistent_mode_||persistent_mode_!=level_.OXRMP_PreparedGuestFrontend())return false;
+#endif
         if(!pInput||!Device.b_is_Ready||Device.dwPrecacheFrame||load_screen_renderer.IsActive()||
            !renderer_.acquire()||!verified(level_,source_)||!environment_valid()||
            source_.link->native_actor_capable()!=native_actor_requested()||
@@ -285,6 +322,9 @@ public:
 #if defined(OXRMP_PREPARED_GUEST_ACTOR)
         prepared_.retire();
 #endif
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        persistent_.retire();
+#endif
         scene_.clear();journal_.clear();actions_.clear();
         request_disconnect();
     }
@@ -314,6 +354,23 @@ public:
         if(receipt!=Receipt::accepted||(control_&&!renderer_.camera_ready(true))){close();return;}
         const auto phase=pump_actions(now);
 #if defined(OXRMP_PREPARED_GUEST_ACTOR)
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        if(persistent_mode_){
+            if(!persistent_.frame(source_,grant_,phase,now)){close();return;}
+            if(persistent_.active()){
+                const auto frame=persistent_.camera();
+                bool applied=false;
+                try{
+                    if(frame)source_.link->visit([&](const Endpoint& peer,const bootstrap::Offer& offer){
+                        if(!scene_.apply_prepared_camera(peer,offer,*frame)||!persistent_.begin_scene_rows())return;
+                        scene_.update(peer,offer);const auto rows=scene_.registered_rows(peer,offer);
+                        applied=rows&&persistent_.publish_scene_rows(*rows);
+                    });
+                }catch(...){applied=false;}
+                if(!applied){close();return;}
+            }
+        }else
+#endif
         if(native_preparation_&&!prepared_.frame(level_,source_,grant_,phase,now)){close();return;}
 #else
         (void)phase;
@@ -355,9 +412,17 @@ public:
         if(font){
             font->SetColor(0xffe6d9ba);font->Out(20,25,control_?"OXRMP: PRIVATE HOST BODY  |  WASD + MOUSE  |  ESC: MENU":"OXRMP: READ-ONLY HOST CAMERA  |  ESC: MENU");
 #if defined(OXRMP_PREPARED_GUEST_ACTOR)
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+            if(persistent_mode_)font->Out(20,50,"%s",persistent_.text());
+            else
+#endif
             if(native_preparation_)font->Out(20,50,"%s",prepared_.text());
 #endif
-            journal_.draw();observer_action_display::draw(actions_);UI().RenderFont();
+            journal_.draw();observer_action_display::draw(actions_);
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+            if(persistent_mode_&&persistent_.active())scene_.draw_npc_name(font);
+#endif
+            UI().RenderFont();
         }
     }
     void clear()noexcept{
@@ -367,10 +432,13 @@ public:
         if(captured_){if(pInput)IR_Release();captured_=false;}
         if(grab_saved_){if(pInput)pInput->GrabInput(old_grab_);grab_saved_=false;}
         renderer_.finish_render();
+        scene_.clear();journal_.clear();actions_.clear(); // renderer + native spatial space still live
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        persistent_.clear(); // exact actual actor/view/row/body/Game then solver
+#endif
 #if defined(OXRMP_PREPARED_GUEST_ACTOR)
         prepared_.clear(); // owner's event teardown, never inside render callback
 #endif
-        scene_.clear();journal_.clear();actions_.clear(); // renderer + native spatial space still live
         renderer_.clear(); // every spectator camera task completed synchronously
         if(g_pGamePersistent==nullptr)return;
         g_pGamePersistent->ShowLoadingScreen(false);
@@ -397,13 +465,28 @@ bool queue(std::unique_ptr<Ticket> observed,const world_asset::Match& asset){
             })||!camera)return false;
         }
     }
-    pending.emplace(Pending{std::move(observed),asset});outcome=Outcome::none;
+    pending.emplace(Pending{std::move(observed),asset
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        ,guest_frontend::Reservation(native_persistent_requested())
+#endif
+    });outcome=Outcome::none;
     // Let the application close the title menu, allocate ONE proper CLevel and
     // invoke net_Start. No host paths, peer strings, script or console command.
     Engine.Event.Defer("KERNEL:start",0,u64(xr_strdup(route)));return true;
 }
 bool start(CLevel& level,const char* server,const char* client){
-    if(!client||std::strcmp(client,route)!=0){pending.reset();return false;}
+    const bool private_route=client&&std::strcmp(client,route)==0;
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    const auto frontend=pending?pending->frontend.start(&level,private_route,native_persistent_requested()):guest_frontend::Start::ordinary;
+    if(frontend==guest_frontend::Start::refused||
+       (level.OXRMP_PreparedGuestFrontend()&&frontend!=guest_frontend::Start::restricted)){
+        // A Level whose immutable native manager was restricted must never
+        // fall through to ordinary SP even if queued source/route changed.
+        pending.reset();loading=&level;outcome=Outcome::cancelled;disconnect_requested=false;
+        request_disconnect(true);return true;
+    }
+#endif
+    if(!private_route){pending.reset();return false;}
     auto source=std::move(pending);pending.reset();outcome=Outcome::cancelled;
     // No native network stages or standard game cleanup may run on this branch.
     // Even a manually typed sentinel never creates a world or opens a socket.
@@ -412,6 +495,12 @@ bool start(CLevel& level,const char* server,const char* client){
        source->world.current(source->link->world(),&level)){
         const auto id=mounted_index(source->link->level());
         if(id>=0&&acquire_static(level,u32(id))&&verified(level,*source)){
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+            if(frontend==guest_frontend::Start::restricted&&
+                (!level.OXRMP_PreparedGuestFrontend()||!level.OXRMP_SetPreparedLevelName(source->link->level().c_str()))){
+                request_disconnect(true);return true;
+            }
+#endif
             if(spectator_requested()){
                 viewer=std::make_unique<Viewer>(level,std::move(*source));
                 if(viewer->open())return true; // stock LoadEnd runs before the first frame
@@ -441,3 +530,13 @@ void destroyed(CLevel* level) noexcept {
     if(stop(level)){cleanup(level);loading=nullptr;disconnect_requested=false;}
 }
 }
+
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+namespace oxrmp::guest_frontend {
+Claim claim_level(CLevel* level)noexcept{
+    if(!static_surface::pending)return Claim::ordinary;
+    return static_surface::pending->frontend.claim(level);
+}
+bool native_context(const CLevel* level)noexcept{return static_surface::persistent_frontend_owner&&static_surface::persistent_frontend_owner->context(level);}
+}
+#endif

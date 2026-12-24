@@ -180,3 +180,67 @@ if(OXRMP_PREPARED_GUEST_GAME_CONTEXT AND TARGET xrLuabind AND TARGET xrLuaJIT AN
   add_custom_target(oxrmp_check_guest_story_adopt COMMAND $<TARGET_FILE:oxrmp_native_guest_story_adopt>
     DEPENDS oxrmp_native_guest_story_adopt VERBATIM)
 endif()
+
+if(OXRMP_TESTS)
+  add_executable(oxrmp_prepared_guest_pose tests/prepared_guest_pose.cpp)
+  target_include_directories(oxrmp_prepared_guest_pose PRIVATE adapters/openxray16 core/include)
+  target_compile_features(oxrmp_prepared_guest_pose PRIVATE cxx_std_17)
+  add_test(NAME prepared_guest_pose_refresh COMMAND oxrmp_prepared_guest_pose)
+  add_executable(oxrmp_prepared_guest_view tests/prepared_guest_view.cpp)
+  target_include_directories(oxrmp_prepared_guest_view PRIVATE adapters/openxray16 core/include)
+  target_compile_features(oxrmp_prepared_guest_view PRIVATE cxx_std_17)
+  add_test(NAME prepared_guest_native_view_contract COMMAND oxrmp_prepared_guest_view)
+endif()
+
+if(OXRMP_PERSISTENT_GUEST_FRONTEND)
+  add_compile_definitions(OXRMP_PERSISTENT_GUEST_FRONTEND=1)
+endif()
+if(OXRMP_TESTS)
+  add_executable(oxrmp_persistent_guest_frontend_gate tests/persistent_guest_frontend_gate.cpp)
+  target_include_directories(oxrmp_persistent_guest_frontend_gate PRIVATE adapters/openxray16)
+  target_compile_features(oxrmp_persistent_guest_frontend_gate PRIVATE cxx_std_17)
+  add_test(NAME persistent_guest_frontend_gate COMMAND oxrmp_persistent_guest_frontend_gate)
+endif()
+if(OXRMP_TESTS AND Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16/src/xrEngine/xr_object_list.cpp")
+  if(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    set(_oxrmp_persistent_guest_frontend_mode fixture)
+  else()
+    set(_oxrmp_persistent_guest_frontend_mode default)
+  endif()
+  add_test(NAME persistent_guest_frontend_overlay_source
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_persistent_guest_frontend_overlay.py"
+      --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16" --mode "${_oxrmp_persistent_guest_frontend_mode}")
+endif()
+
+if(OXRMP_TESTS)
+  add_executable(oxrmp_prepared_guest_scene_rows tests/prepared_guest_scene_rows.cpp)
+  target_include_directories(oxrmp_prepared_guest_scene_rows PRIVATE adapters/openxray16)
+  target_compile_features(oxrmp_prepared_guest_scene_rows PRIVATE cxx_std_17)
+  add_test(NAME prepared_guest_scene_row_ownership COMMAND oxrmp_prepared_guest_scene_rows)
+endif()
+
+# Keep every Registry TU in this matched fixture on the same layout.
+if(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
+  add_compile_definitions(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE=1)
+endif()
+
+# Opt-in selective host native ownership. Real stock map coexistence and
+# reversible registration; source gate checks that private row stays inert.
+if(OXRMP_TESTS AND Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16/src/xrEngine/xr_object_list.cpp" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/enet/CMakeLists.txt")
+  add_test(NAME host_native_participant_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/host_native_participant_source.py")
+endif()
+if(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE AND TARGET xrGame AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND BUILD_SHARED_LIBS)
+  add_executable(oxrmp_native_host_participant_row EXCLUDE_FROM_ALL tests/native_host_participant_row.cpp)
+  target_include_directories(oxrmp_native_host_participant_row PRIVATE adapters/openxray16
+    "$<TARGET_PROPERTY:xrGame,INCLUDE_DIRECTORIES>" "${XRAY_SOURCE_DIR}/Externals")
+  target_compile_definitions(oxrmp_native_host_participant_row PRIVATE XRGAME_EXPORTS DECLARE_SPECIALIZATION PURE_DYNAMIC_CAST)
+  target_link_libraries(oxrmp_native_host_participant_row PRIVATE xrGame oxrmp_core "$<TARGET_PROPERTY:xrGame,LINK_LIBRARIES>")
+  add_custom_target(oxrmp_check_host_participant_row COMMAND $<TARGET_FILE:oxrmp_native_host_participant_row>
+    DEPENDS oxrmp_native_host_participant_row VERBATIM)
+endif()
+
+# Extract actual private persistent owner orchestration against native-resource
+# spies; the linked native fixture separately checks real actor/body/registry.
+if(OXRMP_TESTS AND Python3_Interpreter_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_test(NAME persistent_guest_owner_order COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/persistent_guest_owner.py")
+endif()

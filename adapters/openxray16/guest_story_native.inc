@@ -49,6 +49,9 @@ bool detached(const Scope& s){
 std::optional<Book::Ticket> claim(Scope s,const Book::Witness& admission_current)noexcept{
     try{return book().install(std::move(s),[&](const Scope& exact){return registered(exact)&&admission_current&&admission_current(exact)&&registered(exact);});}catch(...){return {};}
 }
+std::optional<Scope> verified_scope(const Book::Ticket& ticket,const Book::Witness& admission_current)noexcept{
+    try{return book().verified(ticket,[&](const Scope& exact){return registered(exact)&&admission_current&&admission_current(exact)&&registered(exact);});}catch(...){return {};}
+}
 bool enter(const Book::Ticket& ticket,const Book::Witness& admission_current)noexcept{
     try{return book().enter(ticket,[&](const Scope& exact){return registered(exact)&&admission_current&&admission_current(exact)&&registered(exact);});}catch(...){return false;}
 }

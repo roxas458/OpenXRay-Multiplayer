@@ -1,0 +1,105 @@
+#pragma once
+#include "oxrmp/native_guest_game.hpp"
+#include <bitset>
+#include <algorithm>
+#include <memory>
+#include <vector>
+
+namespace oxrmp::native_npc_identity {
+// OV3: optional, explicitly subscribed native guest name catalogue. It is
+// NOT a stock object/AI, actor admission, name command, or new NPS capability.
+constexpr std::size_t max_rows=64,page_size=10,name_limit=64;
+struct Row {
+    std::uint64_t id{},model{},section{};AgentKind kind{};std::uint32_t story{};std::string name;
+    bool operator==(const Row& x)const{return std::tie(id,model,section,kind,story,name)==std::tie(x.id,x.model,x.section,x.kind,x.story,x.name);}
+};
+using Rows=std::vector<Row>;
+inline bool valid(const Row& r){
+    return r.id&&r.model&&r.section&&(r.kind==AgentKind::stalker||r.kind==AgentKind::mutant)&&
+        (r.name.empty()||(valid_dialogue_label(r.name,name_limit)&&r.name.find("%c[")==std::string::npos));
+}
+struct Scope{bootstrap::Token token;std::uint64_t grant{};std::uint32_t world{},actor_sequence{};native_guest_actor::GameIdentity identity;};
+inline bool valid(const Scope& s){return bootstrap::wire::codec::token_ok(s.token)&&s.grant&&(s.world&1u)&&s.actor_sequence&&native_guest_actor::valid(s.identity);}
+inline bool same_owner(const Scope& a,const Scope& b){return a.token==b.token&&a.grant==b.grant&&a.world==b.world&&a.identity==b.identity;}
+inline bool matches(const native_guest_actor::View& own,const Scope& s){
+    return valid(s)&&own.offer==s.token&&own.grant==s.grant&&own.world==s.world&&s.actor_sequence<=own.sequence&&native_guest_actor::game_identity(own)==s.identity;
+}
+enum class Op:std::uint8_t{subscribe=1,snapshot=2,pulse=3,withdraw=4};
+struct Page{Op op;Scope scope;std::uint32_t sequence{};std::uint16_t size{},offset{};Rows rows;};
+inline bool shape(const Page& p){
+    if(!valid(p.scope))return false;
+    if(p.op==Op::subscribe)return !p.sequence&&!p.size&&!p.offset&&p.rows.empty();
+    if(p.op==Op::pulse||p.op==Op::withdraw)return p.sequence&&!p.size&&!p.offset&&p.rows.empty();
+    return p.op==Op::snapshot&&p.sequence&&p.size<=max_rows&&p.offset%page_size==0&&
+        (p.size?p.offset<p.size:p.offset==0)&&p.rows.size()==std::min<std::size_t>(page_size,p.size-p.offset);
+}
+namespace wire {
+namespace c=bootstrap::wire::codec;
+constexpr std::size_t header=90,row_fixed=30,limit=header+page_size*(row_fixed+name_limit);
+inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=3&&d[0]=='O'&&d[1]=='V'&&d[2]==3;}
+inline Bytes encode(const Page& p){
+    if(!shape(p))return {};
+    const auto& s=p.scope;Bytes b{'O','V',3,std::uint8_t(p.op)};c::put_token(b,s.token);c::put(b,s.grant,8);c::put(b,s.world,4);c::put(b,s.actor_sequence,4);c::put(b,p.sequence,4);
+    c::put(b,s.identity.id,2);c::put(b,s.identity.native_client,4);c::put(b,s.identity.birth,8);for(auto x:s.identity.member)c::put(b,x,8);
+    c::put(b,p.size,2);c::put(b,p.offset,2);
+    for(const auto& r:p.rows){if(!valid(r))return {};c::put(b,r.id,8);c::put(b,r.model,8);c::put(b,r.section,8);c::put(b,std::uint8_t(r.kind),1);
+        c::put(b,r.story,4);c::put(b,r.name.size(),1);b.insert(b.end(),r.name.begin(),r.name.end());}
+    return b.size()<=limit?std::move(b):Bytes{};
+}
+inline std::optional<Page> decode(const std::uint8_t* d,std::size_t n){
+    if(!prefix(d,n)||n<header||n>limit||d[3]<1||d[3]>4)return {};
+    c::Reader r{d+4,n-4};Page p{Op(d[3]),{r.token(),r.get(8),std::uint32_t(r.get(4)),std::uint32_t(r.get(4)),{}},std::uint32_t(r.get(4)),0,0,{}};
+    auto& i=p.scope.identity;i.id=std::uint16_t(r.get(2));i.native_client=std::uint32_t(r.get(4));i.birth=r.get(8);for(auto& x:i.member)x=r.get(8);
+    p.size=std::uint16_t(r.get(2));p.offset=std::uint16_t(r.get(2));
+    while(r.n){
+        if(r.n<row_fixed||p.rows.size()>=page_size)return {};
+        Row x{r.get(8),r.get(8),r.get(8),AgentKind(r.get(1)),std::uint32_t(r.get(4)),{}};
+        const auto size=r.get(1);if(size>name_limit||r.n<size)return {};
+        x.name.assign(reinterpret_cast<const char*>(r.d),std::size_t(size));r.d+=size;r.n-=size;
+        if(!valid(x))return {};
+        p.rows.push_back(std::move(x));
+    }
+    return shape(p)?std::optional<Page>(std::move(p)):std::nullopt;
+}
+}
+struct Image{Scope scope;std::uint32_t sequence{};Rows rows;};
+using View=std::shared_ptr<const Image>;
+inline const Row* match(const View& view,std::uint64_t incarnation,std::uint64_t model){
+    if(!view||!incarnation||!model)return nullptr;
+    const auto i=std::lower_bound(view->rows.begin(),view->rows.end(),incarnation,[](const Row& r,std::uint64_t id){return r.id<id;});
+    return i!=view->rows.end()&&i->id==incarnation&&i->model==model?&*i:nullptr;
+}
+class Mirror final{
+    std::optional<Scope> scope_;Rows work_;std::bitset<max_campaign_agents> used_;std::array<std::uint64_t,max_campaign_agents> highest_{},pending_highest_{};std::uint16_t size_{};std::uint32_t sequence_{};bool retired_=false;View view_;
+public:
+    bool apply(const native_guest_actor::View& own,const Page& p){
+        if(retired_||!shape(p)||p.op==Op::subscribe||!matches(own,p.scope)||
+           (scope_&&(!same_owner(*scope_,p.scope)||p.scope.actor_sequence<scope_->actor_sequence)))return false;
+        if(p.op==Op::pulse){
+            // Same complete image, new verified native actor observation. An
+            // old/repeated pulse or a pulse during an incomplete image cannot
+            // extend label lifetime or cause a full-page HUD flicker.
+            if(!view_||!scope_||p.sequence!=sequence_||p.scope.actor_sequence<=scope_->actor_sequence)return false;
+            scope_=p.scope;return true;
+        }
+        if(p.op==Op::withdraw){if(p.sequence<=sequence_)return false;sequence_=p.sequence;scope_=p.scope;view_.reset();work_.clear();retired_=true;return true;}
+        // Validate full page before changing staged/live state. Only complete
+        // image is ever exposed; a new generation fences the previous labels.
+        const bool begin=p.offset==0;
+        if(begin?p.sequence<=sequence_:(p.sequence!=sequence_||p.size!=size_||work_.size()!=p.offset||!scope_))return false;
+        auto used=begin?std::bitset<max_campaign_agents>{}:used_;auto previous=begin||work_.empty()?std::uint64_t{}:work_.back().id;
+        auto highest=begin?highest_:pending_highest_;
+        for(const auto& row:p.rows){if(!valid(row)||row.id<=previous)return false;const auto slot=campaign_agent_slot(row.id);
+            if(used.test(slot)||row.id<highest[slot])return false;
+            previous=row.id;used.set(slot);highest[slot]=row.id;
+        }
+        if(begin){scope_=p.scope;sequence_=p.sequence;size_=p.size;work_.clear();view_.reset();}
+        scope_=p.scope;used_=used;pending_highest_=highest;work_.insert(work_.end(),p.rows.begin(),p.rows.end());
+        if(work_.size()==size_){view_=std::make_shared<const Image>(Image{*scope_,sequence_,std::move(work_)});highest_=pending_highest_;}
+        return true;
+    }
+    std::uint32_t sequence()const noexcept{return sequence_;}
+    bool retired()const noexcept{return retired_;}
+    const View& view()const noexcept{return view_;}
+};
+}

@@ -8,6 +8,10 @@
 #include "prepared_guest_body_config.hpp"
 #include "prepared_guest_game_seed.hpp"
 #endif
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+#include "prepared_guest_view_contract.hpp"
+class game_cl_GameState;
+#endif
 
 class CActor;
 class IGame_Level;
@@ -19,6 +23,9 @@ class CObjectList;
 namespace oxrmp::guest_game { class Prepared; struct Seed; }
 
 namespace oxrmp::guest_actor {
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+class PreparedView;
+#endif
 // Owns an *unregistered* real native CActor resource candidate. A birth mark
 // means only that the detached camera/condition (and optionally dormant
 // physics resources) exist, not host membership,
@@ -50,6 +57,14 @@ class Prepared final {
     std::optional<Body> body_;
     std::optional<guest_game::Seed> physics_seed_;
 #endif
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    friend class guest_game::Prepared;
+    std::uint16_t registered_id_=UINT16_MAX;
+    bool inventory_bound_{};
+    const game_cl_GameState* attached_game_{};
+    std::unique_ptr<PreparedView> view_;
+    bool registered_intact()const noexcept;
+#endif
     Prepared();
 public:
     using Witness=lifetime::Mark;
@@ -75,6 +90,21 @@ public:
         const guest_game::Seed&,const native_guest_actor::View&);
     std::optional<BodySnapshot> body_snapshot(const native_guest_actor::View&)const noexcept;
     bool close_body()noexcept;
+#endif
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    // True private stock NETID registration; no stock Ready, visible/control
+    // role, ordinary spawn callback or gameplay admission. Only the exact
+    // held native body may receive its independently verified host ID.
+    bool register_body(const native_guest_actor::View&);
+    bool registered()const noexcept;
+    bool close_registration()noexcept;
+    bool refresh_registered_pose(const native_guest_actor::View&);
+    bool open_view(bool require_actual_model);
+    std::optional<view_contract::CameraFrame> camera_frame(const native_guest_actor::View&);
+    bool close_view()noexcept;
+    // Cold native fixture: actual stock camera height/direction on this
+    // real body, without an installed Game, renderer or gameplay role.
+    std::optional<view_contract::CameraFrame> sample_cold_camera(const native_guest_actor::View&);
 #endif
     // Fence immediately even when renderer callbacks defer physical teardown.
     void invalidate() noexcept{birth_.retire();}

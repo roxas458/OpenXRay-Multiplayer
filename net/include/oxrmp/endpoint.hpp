@@ -9,6 +9,7 @@
 #include "oxrmp/observer_action.hpp"
 #include "oxrmp/native_guest_actor.hpp"
 #include "oxrmp/native_guest_game.hpp"
+#include "oxrmp/native_npc_identity.hpp"
 #include <functional>
 #include "oxrmp/entity_probe.hpp"
 #include "oxrmp/npc_scene.hpp"
@@ -34,6 +35,9 @@ public:
     bool capture_npc_models() const;
     bool observe_npc_models(const std::map<std::uint64_t,std::uint64_t>& local_mesh_by_incarnation);
     npc_scene::View npc_scene_view(const bootstrap::Offer& verified) const;
+    // Optional OV3 exact own native guest subscription; observation only.
+    bool request_native_npc_identity(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
+    native_npc_identity::View native_npc_identity_view(const bootstrap::Offer&)const;
     bool observe_npc_camera(std::optional<npc_scene::Camera>);
     std::optional<npc_scene::CameraImage> npc_camera_view(const bootstrap::Offer& verified) const;
     bool capture_npc_host() const;

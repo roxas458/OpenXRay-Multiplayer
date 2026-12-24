@@ -15,6 +15,7 @@ def edits(engine, prior):
         change(path,signature+'\n{',signature+'\n{\n    if (oxrmp::guest_story::native::blocked_'+receiver+') '+ret+';')
     actor='actor_communication.cpp';base='inventory_owner_info.cpp';script='script_game_object_inventory_owner.cpp';bindings='script_game_object_script3.cpp';phrase='PhraseScript.cpp';actor_input='ActorInput.cpp'
     change(actor,'#include "ai/trader/ai_trader.h"','#include "ai/trader/ai_trader.h"\n#include "guest_story_native.inc"')
+    change(actor,'#include "guest_story_native.inc"','#include "guest_story_native.inc"\n#include "live_inventory_native.inc"')
     # Native Use would otherwise execute generic scripted object->use(this)
     # before the later RunTalkDialog fence. Interactive guest actions need the
     # typed authority path, not unreviewed local stock callbacks.

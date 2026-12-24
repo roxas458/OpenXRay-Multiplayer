@@ -1,0 +1,103 @@
+#include "oxrmp/endpoint.hpp"
+#include "pending_resident_book.hpp"
+#include <chrono>
+#include <iostream>
+#include <stdexcept>
+#include <thread>
+using namespace oxrmp;
+using namespace std::chrono;
+namespace ng=native_guest_actor;namespace ni=native_npc_identity;
+#define CHECK(x) do{if(!(x))throw std::runtime_error(std::string("NPC identity ENet line ")+std::to_string(__LINE__)+": " #x);}while(false)
+// Exact recipient transport fixture. Native CSE/runtime capture is tested
+// independently; no pretend GPU, actual retail NPC or Ready is created here.
+namespace oxrmp::native_guest {
+class Registry{
+    lifetime::Owner registry_,actor_,client_;
+public:
+    ng::Evidence proof(const observer_control::Lease& lease,const personal::Binding& member,std::uint64_t birth,const companion_input::BodyPose& body){
+        const ng::Observation row{std::uint16_t(16+birth),std::uint32_t(100+birth),body,-500,birth,lease.offer().token,member.player(),lease.world()};
+        return ng::Evidence(ng::Source(registry_.mark(),actor_.mark(),client_.mark()),lease,member,row,[row,&body]{auto live=row;live.body=body;return std::optional<ng::Observation>(live);});
+    }
+};
+}
+struct Body{};
+template<class F> void wait(const char* label,F f){const auto end=steady_clock::now()+seconds(5);while(steady_clock::now()<end){if(f())return;std::this_thread::sleep_for(milliseconds(2));}throw std::runtime_error(std::string("wait: ")+label);}
+int main()try{
+    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest({{1,2},{3,4}},"npc-identity"),wire_version};
+    const auto level=campaign_level_id(profile.adapter);constexpr std::uint64_t epoch=71;
+    const personal::Guid campaign{700,414};auto member=*personal::bind_guest(profile,campaign,{5,17}),wrong=*personal::bind_guest(profile,campaign,{5,18});
+    Endpoint host,guest,legacy;std::uint16_t port=46940;while(port<46975&&!host.listen_dropin(port,profile,825))++port;
+    CHECK(port<46975&&host.ready()&&host.enable_observer_control_host());
+    EnvironmentState sky;sky.level=level;sky.revision=1;sky.cycle="mist";sky.frame_key={77,78};
+    CHECK(host.observe_environment(sky));CHECK(host.observe_journal({}));
+    std::map<std::uint64_t,std::uint64_t> meshes;agent_roster::List members;std::map<std::uint64_t,AgentState> npc_states;
+    const auto uniform=model_id("actors/fixture_npc"),mutant_model=model_id("monsters/fixture_mutant");
+    for(unsigned n=1;n<=15;++n){AgentState a;a.id=n;a.section=20+n;a.level=level;a.health=1000;a.yaw=90;a.position={int(10*n),0,100};
+        a.kind=n==14?AgentKind::mutant:AgentKind::stalker;if(n!=14)a.name="Сталкер "+std::to_string(n);
+        if(n==15){a.position={20000,0,100};a.name="Дальний";}
+        CHECK(host.observe_agent(a));npc_states.emplace(n,a);members.emplace_back(n,AgentLife::alive);meshes.emplace(n,n==14?mutant_model:uniform);}
+    CHECK(host.publish_agent_scan(true,members));const bootstrap::BaselineId base{epoch,level,821,45000,1};CHECK(host.publish_dropin(profile,campaign,base));
+    CHECK(guest.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true)&&legacy.connect_dropin(port,profile,"127.0.0.1",true));
+    observer_control::Book<Body> book;int server,scene,story;std::optional<ng::Evidence> proof;
+    companion_input::BodyPose actual_body{{1,2,3},9000,1000};
+    auto pump=[&]{host.poll();if(guest.active())guest.poll();if(legacy.active())legacy.poll();host.enable_observer_actions_host(member);
+        const auto links=host.observer_control_links();const observer_control::Scope s{&server,&scene,&story,epoch,links.world,level};
+        book.sync(s,links,[](const auto&){return std::make_unique<Body>();});
+        for(std::size_t n=0;n<links.size;++n)if(auto l=book.lease(links.members[n].offer.token)){
+            CHECK(host.arm_observer_control(*l));host.publish_observer_feedback(*l,actual_body,-500);}
+        CHECK(host.publish_agent_scan(true,members));if(host.capture_npc_models())CHECK(host.observe_npc_models(meshes));
+        if(proof)host.publish_guest_actor(*proof);
+        CHECK(host.sync_members().empty());};
+    auto open=[&](Endpoint& g){wait("snapshot",[&]{pump();return g.dropin_snapshot_complete();});const auto o=*g.dropin_offer();
+        CHECK(g.request_observer_control(o));wait("body",[&]{pump();return bool(g.observer_control_view(o));});return o;};
+    auto o=open(guest);const auto original_offer=o;wait("legacy scene",[&]{pump();return legacy.dropin_snapshot_complete();});const auto lo=*legacy.dropin_offer();
+    CHECK(guest.request_observer_pairing(o,member));wait("pair",[&]{pump();return guest.observer_pairing_ready(o);});
+    CHECK(host.enable_native_guest_actor_host());auto lease=book.lease(o.token);CHECK(lease);auto grant=guest.observer_control_view(o)->grant_serial;
+    native_guest::Registry fixture;proof=fixture.proof(*lease,member,1,actual_body);
+    wait("own OV1",[&]{pump();return bool(guest.native_guest_actor_view(o,member,grant));});
+    CHECK(!guest.native_npc_identity_view(o)&&!legacy.native_npc_identity_view(lo));
+    CHECK(!guest.request_native_npc_identity(o,wrong,grant)&&!guest.request_native_npc_identity(o,member,grant+1));
+    CHECK(!legacy.request_native_npc_identity(lo,member,grant));
+    CHECK(guest.request_native_npc_identity(o,member,grant)&&guest.request_native_npc_identity(o,member,grant));
+    wait("complete paged exact metadata",[&]{pump();const auto names=guest.native_npc_identity_view(o);return names&&names->rows.size()==14;});
+    auto names=guest.native_npc_identity_view(o);const auto* first=ni::match(names,1,uniform);const auto* mutant=ni::match(names,14,mutant_model);
+    CHECK(names&&first&&first->name=="Сталкер 1"&&mutant&&mutant->name.empty());
+    CHECK(!ni::match(names,1,mutant_model)&&!legacy.native_npc_identity_view(lo));
+    CHECK(!ni::match(names,15,uniform));
+    // Current native own body, not the initial descriptor's foot, selects
+    // nearby names. Distant NPC remains the exact same live host incarnation.
+    actual_body.position[0]=20000;
+    wait("actual native body moved to distant live identity",[&]{pump();auto v=guest.native_npc_identity_view(o);auto r=ni::match(v,15,uniform);return r&&r->name=="Дальний"&&!ni::match(v,1,uniform);});
+    actual_body.position[0]=1;
+    wait("actual native body returned",[&]{pump();auto v=guest.native_npc_identity_view(o);return ni::match(v,1,uniform)&&!ni::match(v,15,uniform);});
+    // Stable name heartbeat must preserve complete image and avoid flicker.
+    auto stable_names=guest.native_npc_identity_view(o);
+    const auto pulse_end=steady_clock::now()+milliseconds(2100);
+    while(steady_clock::now()<pulse_end){pump();CHECK(guest.native_npc_identity_view(o)==stable_names);std::this_thread::sleep_for(milliseconds(3));}
+
+    // Host reuses same physical campaign slot with a new incarnation and a
+    // new name, AFTER original immutable join snapshot. Never alias old ID.
+    auto old=npc_states.at(1);old.life=AgentLife::retired;old.health=0;CHECK(host.observe_agent(old));
+    auto spawned=old;spawned.id=1+max_campaign_agents;spawned.life=AgentLife::alive;spawned.health=1000;spawned.name="Новый сталкер";
+    CHECK(host.observe_agent(spawned));members.erase(members.begin());members.emplace_back(spawned.id,AgentLife::alive);meshes.erase(1);meshes.emplace(spawned.id,uniform);
+    wait("new incarnation and actual name",[&]{pump();auto view=guest.native_npc_identity_view(o);auto poses=guest.npc_scene_view(o);return view&&poses&&
+        !ni::match(view,1,uniform)&&ni::match(view,spawned.id,uniform)&&ni::match(view,spawned.id,uniform)->name==spawned.name&&
+        std::find_if(poses->rows.begin(),poses->rows.end(),[&](const auto& r){return r.id==spawned.id;})!=poses->rows.end();});
+    // Name changes on same actual host entity; no old local or guessed label.
+    spawned.name="Сева Рыжий";CHECK(host.observe_agent(spawned));
+    wait("same incarnation renamed by host",[&]{pump();auto v=guest.native_npc_identity_view(o);auto r=ni::match(v,spawned.id,uniform);return r&&r->name==spawned.name;});
+    // Another actual pending ENet client after prior one disconnects joins
+    // this same already-running immutable baseline, gets CURRENT name set.
+    proof.reset();guest.close();wait("old link retired",[&]{pump();return !book.lease(o.token);});
+    CHECK(guest.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true));o=open(guest);
+    CHECK(!(o.token==original_offer.token)&&guest.request_observer_pairing(o,member));wait("late pair",[&]{pump();return guest.observer_pairing_ready(o);});
+    CHECK(host.enable_native_guest_actor_host());lease=book.lease(o.token);CHECK(lease);grant=guest.observer_control_view(o)->grant_serial;
+    native_guest::Registry fixture2;proof=fixture2.proof(*lease,member,2,actual_body);
+    wait("late own descriptor",[&]{pump();return bool(guest.native_guest_actor_view(o,member,grant));});
+    CHECK(!guest.native_npc_identity_view(original_offer)&&!guest.native_npc_identity_view(o)&&guest.request_native_npc_identity(o,member,grant));
+    wait("late current names",[&]{pump();auto v=guest.native_npc_identity_view(o);const auto* row=ni::match(v,spawned.id,uniform);return row&&row->name==spawned.name&&!ni::match(v,1,uniform);});
+    // Exact lease withdrawal must immediately hide stale name view.
+    host.fence_dropin();proof.reset();wait("old metadata withdrawn",[&]{pump();return !guest.dropin_offer()&&!guest.native_npc_identity_view(o);});
+    CHECK(!guest.id()&&!guest.ready()&&!guest.is_ready()&&host.sync_members().empty());
+    std::cout<<"NATIVE_NPC_IDENTITY_ENET_OK exact subscribed OV3 pages, new incarnation, changed host name, late join, legacy and fence refusal\n";return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}

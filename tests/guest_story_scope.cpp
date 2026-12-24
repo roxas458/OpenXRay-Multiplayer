@@ -22,6 +22,8 @@ int main(){
     CHECK(!roles.blocked_object(&story)&&!roles.blocked_object(&npc)&&!roles.blocked_owner(&npc));
     CHECK(!roles.install(host,yes)); // one native owner only until real enrollment supports more
     CHECK(!roles.enter(*ticket,no));
+    CHECK(roles.verified(*ticket,yes)&&!roles.verified(*ticket,no));
+    CHECK(!roles.verified(*ticket,{}));
     CHECK(roles.enter(*ticket,yes)&&roles.blocked_object(&story)&&roles.blocked_owner(&npc));
     CHECK(!roles.enter(*ticket,yes)&&!roles.release(*ticket,yes)); // no nested or teardown during participant context
     roles.leave(*ticket);CHECK(!roles.blocked_object(&story)&&roles.blocked_object(&object));
@@ -30,14 +32,15 @@ int main(){
     // Expired admission lease cannot fall through to stock actor-0 or reopen
     // the participant context. A live guest object remains blocked until its
     // actual native detach is explicitly witnessed.
-    lease_life.retire();CHECK(roles.blocked_object(&object)&&roles.blocked_owner(&info_owner)&&!roles.enter(*ticket,yes));
+    CHECK(!roles.verified(*ticket,[&](const gs::Scope&){lease_life.retire();return true;}));
+    CHECK(roles.blocked_object(&object)&&roles.blocked_owner(&info_owner)&&!roles.enter(*ticket,yes)&&!roles.verified(*ticket,yes));
     CHECK(!roles.release(*ticket,no)&&roles.active());
     CHECK(!roles.release(*ticket,yes)); // actor's separate lifetime still alive
     actor_life.retire();CHECK(roles.release(*ticket,yes)&&!roles.active()&&!roles.blocked_object(&object));
     lifetime::Owner new_actor,new_lease;
     auto frontend=host;frontend.role=gs::Role::local_frontend;frontend.actor_life=new_actor.mark();frontend.lease_life=new_lease.mark();
     auto next=roles.install(frontend,yes);CHECK(next&&roles.active()&&roles.blocked_object(&story)&&roles.blocked_owner(&npc));
-    CHECK(!roles.release(*ticket,yes)&&!roles.enter(*ticket,yes));
+    CHECK(!roles.release(*ticket,yes)&&!roles.enter(*ticket,yes)&&!roles.verified(*ticket,yes));
     new_actor.retire();CHECK(roles.release(*next,yes)&&!roles.blocked_object(&story));
     std::cout<<"GUEST_STORY_ROLE_CONTRACT_OK explicit actor/owner and context, stale lease quarantined, stock default unchanged\n";
 }

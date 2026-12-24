@@ -20,8 +20,18 @@
 #include "xrAICore/Navigation/level_graph.h"
 #include "dialogue_hud.hpp"
 #include "journal_view.hpp"
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+#include "typed_stock_native.hpp"
+#endif
 namespace oxrmp::party_rollback {
 namespace impl {
+bool typed_story_unsafe()noexcept{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    return menu_session::wants_campaign()&&typed_stock_quest::native::poisoned();
+#else
+    return false;
+#endif
+}
 using V=RescueVerb;
 struct Runtime {
     rescue::Host host; rescue::Guest guest;
@@ -252,6 +262,7 @@ void command(const RescueFrame& f){
 }
 void host_save_started() noexcept {
     using namespace impl;
+    if(typed_story_unsafe()&&native::is_host())return; // preserve the previously verified recovery group
     if(dropin_local::opt_in()&&native::is_host()){
         if(!observer_recovery.fenced())observer_recovery.clear();
         // Capture the complete private custody set before invalidating the old
@@ -328,7 +339,7 @@ std::optional<pending_inventory::LoadedCheckpoint> host_loaded_checkpoint() noex
     }catch(...){return {};}
 }
 bool watch_host_baseline() noexcept {
-    return native::shared_campaign()&&native::is_host();
+    return !impl::typed_story_unsafe()&&native::shared_campaign()&&native::is_host();
 }
 std::optional<host_save_baseline::Metadata> host_baseline() noexcept{
     using namespace impl;
@@ -341,7 +352,7 @@ std::optional<host_save_baseline::Metadata> host_baseline() noexcept{
 void saved_bytes(const char* local_slot,bool exclusive,const std::uint32_t* header,const void* compressed,std::size_t count,
     const std::optional<host_save_baseline::SourceFacts>& baseline) noexcept {
     using namespace impl;
-    if(!native::shared_campaign()||!local_slot)return;
+    if(!native::shared_campaign()||!local_slot||(!exclusive&&native::is_host()&&typed_story_unsafe()))return;
     try{
         if(!bind())return;
         if(!exclusive&&native::is_host())r.baseline.clear(); // never fall back to an older save as "current"
@@ -417,6 +428,7 @@ bool publish_local()noexcept{
 }
 void host_save_completed(){
     using namespace impl;
+    if(typed_story_unsafe()){r.incoming.reset();personal_checkpoint_native::finish(false);return;}
     if(!bind()||!native::is_host()||!r.incoming||manual.held||r.busy||!safe_save()){personal_checkpoint_native::finish(false);return;}
     if(dropin_local::opt_in()&&r.recorded_lineage==party_profile::Guid{}){
         notify("No local join snapshot: check the private campaign folder and load its marked host save, or start with a new empty folder.",
@@ -554,13 +566,14 @@ bool recovery_required() noexcept {
 }
 bool blocks_travel() noexcept {
     using namespace impl;
-    return menu_session::wants_campaign() && (native::ordinary_host_pending()||r.busy||r.committed||recovery_required());
+    return menu_session::wants_campaign() && (typed_story_unsafe()||native::ordinary_host_pending()||r.busy||r.committed||recovery_required());
 }
 bool actions_blocked() noexcept {
     return blocks_travel() || (menu_session::wants_campaign() && checkpoints::travel_active());
 }
 bool loot_snapshot_only() noexcept {
     using namespace impl;
+    if(typed_story_unsafe())return false;
     if(!r.busy || !session() || !engine() || !g_actor->g_Alive() || !(g_actor->GetfHealth()>0.f))return false;
     const bool host=native::is_host();
     // observed_load can be historical after a successful previous episode;

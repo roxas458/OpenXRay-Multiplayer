@@ -23,6 +23,12 @@ struct NativeGuestStage {
         std::uint32_t sequence{};
         Clock::time_point attempt_at{},verified_at{},sent_at{};
     } game;
+    struct NameStage {
+        bool requested=false;std::uint32_t sequence{};std::uint16_t offset{};
+        Clock::time_point started{},sent{};
+        std::optional<native_npc_identity::Scope> scope;
+        std::optional<native_npc_identity::Rows> pending,last;
+    } names;
 };
 struct BoundObserverInput {
     observer_control::Lease lease;
@@ -87,7 +93,7 @@ void revoke_probes(){
     visual_rows.clear();visual_sampled={};
     companion_scene_bodies.clear();companion_scene_sampled={};
     disable_observer_actions();
-    npc_image.reset();npc_observed={};npc_sampled={};camera_pose.reset();camera_observed={};camera_sampled={};host_preview_actor.reset();host_preview_sampled={};
+    npc_image.reset();npc_identity_rows.clear();npc_observed={};npc_sampled={};camera_pose.reset();camera_observed={};camera_sampled={};host_preview_actor.reset();host_preview_sampled={};
     entity_base.reset();entity_row.reset();entity_campaign={};entity_seq=0;entity_retired=false;
     if(!probe_host)return;
     for(auto it=probes.begin();it!=probes.end();){
@@ -269,7 +275,8 @@ void flush_probes(Clock::time_point now){
         if(writable()&&!flush_companion_scene(peer,m,now)){drop_probe(peer);continue;}
         if(writable()&&!flush_visual_overlay(peer,m,now)){drop_probe(peer);continue;}
         if(writable()&&!flush_corpse_scene(peer,m,now)){drop_probe(peer);continue;}
-        if(writable()&&!flush_npc(peer,m,now))drop_probe(peer);
+        if(writable()&&!flush_npc(peer,m,now)){drop_probe(peer);continue;}
+        if(writable()&&!flush_native_npc_identity(peer,m,now))drop_probe(peer);
 
     }
 }

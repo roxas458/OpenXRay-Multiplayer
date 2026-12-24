@@ -1,0 +1,135 @@
+// Included inside the trusted static-surface native owner namespace. Exact
+// actual CLevel, native Game and protected actual CActor/body survive frames,
+// but the host remains the pending typed authority: NEVER stock gameplay
+// Ready, local simulation, story actor or stock native packets.
+class PersistentFrontend;
+thread_local PersistentFrontend* persistent_frontend_owner=nullptr;
+class PersistentFrontend final {
+    using Scope=guest_actor::binding::Scope;
+    using View=native_guest_actor::GameView;
+    struct Receipt {Scope actor;View game;};
+    CLevel& level_;
+    lifetime::Owner scene_;
+    guest_game::binding::Fence fence_;
+    std::unique_ptr<guest_actor::Prepared> actor_;
+    std::unique_ptr<guest_game::Prepared> game_;
+    std::unique_ptr<guest_world::Lease> world_;
+    lifetime::Mark actor_birth_,game_birth_;
+    std::optional<guest_game::Seed> seed_;
+    std::optional<native_guest_actor::View> last_host_;
+    std::optional<guest_actor::view_contract::CameraFrame> camera_;
+    Clock::time_point wait_{};
+    bool active_{},closed_{},scene_rows_dirty_{};
+    std::optional<Receipt> receipt(Pending& p,std::uint64_t grant){
+        std::optional<Receipt> out;
+        if(!p.link||!p.link->visit_native_game(grant,[&](const bootstrap::Offer& offer,const party_profile::World& world,
+             const std::string& name,const personal::Binding& member,const lifetime::Mark& link,
+             const native_guest_actor::View& host,const View& game){
+            out=Receipt{Scope{offer,world,name,member,link,scene_.mark(),&level_,grant,host},game};
+        }))return {};
+        if(!out||!out->actor.host.id||out->game.clock.paused||!guest_game::binding::capture(out->actor,out->game)||
+           !map_matches(level_,p)||!p.world.current(out->actor.world,&level_))return {};
+        return out;
+    }
+    bool refresh(Receipt& checked){
+        if(!seed_||!actor_||!game_||!world_||!world_->held()||
+           !fence_.refresh(checked.actor,checked.game,actor_birth_,game_birth_)||
+           !game_->refresh_frontend(*seed_,checked.game.clock)||!actor_->refresh_registered_pose(checked.actor.host))return false;
+        camera_=actor_->camera_frame(checked.actor.host);
+        if(!camera_)return false;
+        last_host_=checked.actor.host;return true;
+    }
+    bool reject()noexcept{retire();return false;}
+public:
+    explicit PersistentFrontend(CLevel& level):level_(level){}
+    PersistentFrontend(const PersistentFrontend&)=delete;
+    ~PersistentFrontend(){clear();}
+    bool active()const noexcept{return active_;}
+    bool context(const CLevel* level)const noexcept{
+        return active_&&!closed_&&persistent_frontend_owner==this&&level==&level_&&scene_.mark().alive()&&
+            seed_&&camera_&&last_host_&&actor_birth_.alive()&&game_birth_.alive()&&!fence_.retired()&&
+            world_&&world_->held()&&game_&&game_->attached_current(*seed_)&&actor_&&actor_->registered();
+    }
+    std::optional<guest_actor::view_contract::CameraFrame> camera()const noexcept{
+        return context(&level_)?camera_:std::nullopt;
+    }
+    bool begin_scene_rows()noexcept{
+        if(!context(&level_))return false;
+        scene_rows_dirty_=true;return true;
+    }
+    bool publish_scene_rows(const std::vector<const ISpatial*>& rows)noexcept{
+        // The Scene has just changed its exact owned rows. The old normal
+        // tree image is intentionally stale at this sole publication seam.
+        // Native body proof validates all other still-held resources and
+        // the complete newly supplied actual local normal row set.
+        return active_&&!closed_&&world_&&scene_rows_dirty_&&world_->publish_scene_rows(rows)&&context(&level_);
+    }
+    bool frame(Pending& p,std::uint64_t grant,PairingPhase phase,Clock::time_point now){
+        try{
+            if(closed_||!native_persistent_requested()||!level_.OXRMP_PreparedGuestFrontend()||!grant||
+               !p.link||!p.link->native_actor_capable()||phase==PairingPhase::disabled||phase==PairingPhase::revoked||
+               (!active_&&!cold(level_))||(active_&&!context(&level_)))return reject();
+            if(phase!=PairingPhase::paired){if(!actor_&&wait_==Clock::time_point{})return true;return reject();}
+            if(wait_==Clock::time_point{})wait_=now+std::chrono::seconds(5);
+            if(!p.link->request_native_game(grant)){if(!actor_&&now<wait_)return true;return reject();}
+            auto checked=receipt(p,grant);if(!checked){if(!actor_&&now<wait_)return true;return reject();}
+            if(active_)return refresh(*checked)&&context(&level_) ? true:reject();
+            auto seed=guest_game::binding::capture(checked->actor,checked->game);if(!seed||seed->clock.paused||!seed->actor)return reject();
+            auto candidate=guest_actor::Prepared::allocate();auto context_resource=guest_game::Prepared::allocate(*seed);
+            if(!candidate||!context_resource)return reject();
+            const auto birth=candidate->witness(),game_birth=context_resource->witness(*seed);
+            auto checked_again=receipt(p,grant);
+            if(!birth||!game_birth||!checked_again||!candidate->matches(*birth)||!context_resource->matches(*seed)||
+               !fence_.begin(checked->actor,checked->game,*birth,*game_birth)||
+               !fence_.refresh(checked_again->actor,checked_again->game,*birth,*game_birth))return reject();
+            actor_=std::move(candidate);game_=std::move(context_resource);seed_=*seed;actor_birth_=*birth;game_birth_=*game_birth;
+            if(!actor_->prepare_physics(*game_,*seed_)||!actor_->physics_prepared())return reject();
+            auto fresh=receipt(p,grant);
+            if(!fresh||!actor_->matches(actor_birth_)||!game_->matches(*seed_)||!fence_.refresh(fresh->actor,fresh->game,actor_birth_,game_birth_))return reject();
+            auto world=std::make_unique<guest_world::Lease>(level_,fresh->actor,actor_birth_,game_birth_);
+            if(!world->open())return reject();
+            world_=std::move(world);
+            auto current=receipt(p,grant);
+            if(!current||!fence_.refresh(current->actor,current->game,actor_birth_,game_birth_)||
+               !world_->hold_body(*actor_,*seed_,current->actor)||!actor_->register_body(current->actor.host)||
+               !game_->attach_frontend(level_,*actor_,*seed_,current->game.clock))return reject();
+            // The owned Game and actor are now actual native objects on this
+            // CLevel, still NOT connected/Ready. Reconfirm exact live host
+            // owner, update only typed confirmed pose and clock, no local step.
+            auto installed=receipt(p,grant);
+            if(!installed||!fence_.refresh(installed->actor,installed->game,actor_birth_,game_birth_)||
+               !game_->refresh_frontend(*seed_,installed->game.clock)||!actor_->refresh_registered_pose(installed->actor.host)||
+               !actor_->open_view(true))return reject();
+            camera_=actor_->camera_frame(installed->actor.host);last_host_=installed->actor.host;
+            // Publish exact local resource ownership only after model/camera,
+            // protected native row and attached Game can be checked together.
+            if(!camera_||persistent_frontend_owner)return reject();
+            active_=true;persistent_frontend_owner=this;
+            if(!context(&level_))return reject();
+            Msg("OXRMP: persistent exact local guest Game/CActor/native body and camera held; quarantine, no Ready");
+            return true;
+        }catch(...){return reject();}
+    }
+    void retire()noexcept{
+        closed_=true;camera_.reset();last_host_.reset();
+        fence_.retire();scene_.retire();
+        if(actor_)actor_->invalidate();
+        if(game_)game_->invalidate();
+    }
+    void clear()noexcept{
+        retire();
+        if(persistent_frontend_owner==this)persistent_frontend_owner=nullptr;
+        active_=false;
+        // The enclosing Viewer has already stopped/drained renderer work
+        // and removed its own spatial rows before the actual owner inverse.
+        if(scene_rows_dirty_){if(!world_||!world_->retire_scene_rows())std::abort();scene_rows_dirty_=false;}
+        if(actor_)actor_->clear();
+        actor_.reset();
+        if(game_)game_->clear(); // actor native row/body and view gone before Game detaches
+        game_.reset();
+        if(world_&&!world_->close())std::abort();
+        world_.reset();seed_.reset();actor_birth_={};game_birth_={};
+    }
+    const char* text()const noexcept{return active_&&!closed_?"OXRMP: NATIVE GUEST OWNER (QUARANTINE, NO READY)":
+        "OXRMP: WAITING FOR EXACT PAIRED NATIVE OWNER/CLOCK (TEST)";}
+};

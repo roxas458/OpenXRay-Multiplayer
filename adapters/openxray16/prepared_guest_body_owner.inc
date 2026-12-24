@@ -20,12 +20,16 @@ bool same_pose(const native_guest_actor::View& a,const native_guest_actor::View&
 bool near_vec(const Fvector& a,const Fvector& b){
     return std::isfinite(a.x)&&std::isfinite(a.y)&&std::isfinite(a.z)&&a.distance_to_sqr(b)<=.0005f*.0005f;
 }
-bool untouched_context(const IGame_Level* expected){
+bool untouched_context(const IGame_Level* expected,const game_cl_GameState* attached=nullptr){
     if(g_actor||g_bRendering||!CallOfPripyatMode||ShadowOfChernobylMode||ClearSkyMode||GEnv.isDedicatedServer||
         (g_ai_space&&g_ai_space->get_alife())||expected!=g_pGameLevel)return false;
-    if(!expected)return true; // explicit standalone cold native fixture
+    if(!expected)return !attached; // explicit standalone cold native fixture
     const auto* level=dynamic_cast<const CLevel*>(expected);
-    return level&&!level->Server&&!level->game&&!level->bReady&&!level->CurrentEntity()&&!level->CurrentControlEntity()&&!level->CurrentViewEntity();
+    return level&&!level->Server&&level->game==attached&&!level->bReady&&!level->CurrentEntity()&&!level->CurrentControlEntity()&&!level->CurrentViewEntity()
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        &&(!attached||level->OXRMP_PreparedGuestFrontend())
+#endif
+        ;
 }
 }
 bool Prepared::open_body(std::uint64_t serial,CObjectSpace& space,CObjectList& objects,const Witness& actor_birth,
@@ -75,11 +79,16 @@ bool Prepared::open_body(std::uint64_t serial,CObjectSpace& space,CObjectList& o
 }
 std::optional<Prepared::BodySnapshot> Prepared::body_snapshot(const native_guest_actor::View& current)const noexcept{
     try{
+        std::uint16_t expected_id=UINT16_MAX;const game_cl_GameState* attached=nullptr;bool visual=false;
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        if(registered_id_!=UINT16_MAX){if(!registered_intact())return {};expected_id=registered_id_;attached=attached_game_;}
+        if(view_){if(!view_->exact_model())return {};visual=view_->model_!=nullptr;}
+#endif
         if(!body_||!body_->active||!actor_||thread_!=std::this_thread::get_id()||!birth_.mark().alive()||!game_.alive()||
-           !same_pose(body_->host,current)||!untouched_context(level_)||persistent_!=g_pGamePersistent||settings_!=pSettings)return {};
+           !same_pose(body_->host,current)||!untouched_context(level_,attached)||persistent_!=g_pGamePersistent||settings_!=pSettings)return {};
         auto& a=*actor_;auto* support=a.character_physics_support();auto* movement=support?support->movement():nullptr;
-        if(!movement||!movement->PHCharacter()||a.ID()!=UINT16_MAX||a.getReady()||a.is_spawned()||a.Local()||a.processing_enabled()||
-           a.getDestroy()||a.getEnabled()||a.getVisible()||a.Visual()||a.spatial.node_ptr||a.m_memory||a.m_pPhysicsShell||
+        if(!movement||!movement->PHCharacter()||a.ID()!=expected_id||a.getReady()||a.is_spawned()||a.Local()||a.processing_enabled()||
+           a.getDestroy()||a.getEnabled()||a.getVisible()||bool(a.Visual())!=visual||a.spatial.node_ptr||a.m_memory||a.m_pPhysicsShell||
            !a.inventory().m_all.empty()||condition_!=&a.conditions()||camera_!=a.cam_FirstEye()||a.cam_Active()!=a.cam_FirstEye()||
            a.cam_FirstEye()->GetOwner()!=static_cast<IGameObject*>(&a)||a.GetfHealth()!=current.body.health*.001f)return {};
 #ifndef MASTER_GOLD
@@ -103,6 +112,9 @@ std::optional<Prepared::BodySnapshot> Prepared::body_snapshot(const native_guest
 }
 bool Prepared::close_body()noexcept{
     if(!body_)return true;
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    if(registered_id_!=UINT16_MAX||view_)return false; // exact visual/row inverse first
+#endif
     if(body_->active){
         if(!actor_||thread_!=std::this_thread::get_id()||!actor_->character_physics_support())return false;
         auto* movement=actor_->character_physics_support()->movement();

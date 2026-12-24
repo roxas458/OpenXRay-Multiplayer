@@ -24,7 +24,7 @@ class Ticket final {
     bool control_capability_=false, control_sent_=false, action_capability_=false,native_actor_capability_=false;
     std::optional<personal::Binding> action_binding_;
     std::uint64_t action_grant_{};
-    bool actions_revoked_=false,paired_once_=false,game_sent_=false;
+    bool actions_revoked_=false,paired_once_=false,game_sent_=false,identity_sent_=false;
     std::chrono::steady_clock::time_point next_binding_check_{},pairing_deadline_{};
     bool grant_current(std::uint64_t expected)const{
         if(!control_sent_||!control_requested()||!expected||!socket_||!link_.alive()||
@@ -86,6 +86,9 @@ public:
             // Retry only before the Endpoint accepted the local subscription;
             // never enqueue a second request or reuse another grant.
             if(!game_sent_)game_sent_=socket_->request_native_guest_game(offer_,local,grant);
+            // Optional OV3 metadata; absence on older host never blocks the
+            // actual OV2/Game resource. Only exact same native owner requests.
+            if(!identity_sent_)identity_sent_=socket_->request_native_npc_identity(offer_,local,grant);
             sent=game_sent_;
         }))return false;
         return sent;

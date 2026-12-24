@@ -71,7 +71,7 @@ int run(){
         "[actor]\nclass=O_ACTOR\nph_box0_center=0,.8,0\nph_box0_size=.35,.8,.35\n"
         "ph_box1_center=0,.5,0\nph_box1_size=.35,.5,.35\nph_box2_center=0,.3,0\nph_box2_size=.35,.3,.35\n"
         "ph_mass=89\nph_crash_speed_min=12\nph_crash_speed_max=25\nair_control_param=.2\njump_speed=6\n"
-        "stalker_restrictor_radius=.42\nmedium_monster_restrictor_radius=.75\nph_collision_damage_factor=.8\nmaterial=default\n"
+        "stalker_restrictor_radius=.42\nmedium_monster_restrictor_radius=.75\nph_collision_damage_factor=.8\nmaterial=default\ncamera_height_factor=.83\n"
 #endif
         ;
     static char params[]="-no_cdb_cache";Core.Params=params;
@@ -163,10 +163,36 @@ int run(){
         auto moved=host;moved.sequence++;moved.body.position[0]++;
         CHECK(!actor->body_snapshot(moved)&&actor->body_snapshot(host));
         CHECK(!actor->open_body(lease.serial,space,list,*birth,*game_birth,seed,host));
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        // Actual native CActor/physical body enters one exact protected
+        // stock NETID row, with its own real empty CInventoryOwner binding.
+        CHECK(actor->register_body(host)&&actor->registered()&&!list.OXRMP_EmptyRegistration());
+        CHECK(list.OXRMP_HasPreparedGuestRow()&&!list.net_Find(host.id)&&list.o_count()==0&&
+              persistent.SpatialSpacePhysic.Stats.ObjectCount==1&&!actor->register_body(host));
+        CHECK(!actor->close_body()&&!oxrmp_destroy_prepared_world(lease.serial,&space,&list));
+        const auto camera=actor->sample_cold_camera(host);
+        CHECK(camera&&std::abs(camera->position[0]-1.f)<.0005f&&std::abs(camera->position[1]-1.328f)<.0005f&&
+              std::abs(camera->direction[0]-.8660254f)<.0005f&&std::abs(camera->direction[1]-.5f)<.0005f);
+        CHECK(oxrmp_publish_prepared_scene_rows(lease.serial,&space,&list,nullptr,0));
+        { SpatialBase foreign(persistent.SpatialSpace);foreign.spatial.type=STYPE_RENDERABLE;foreign.spatial.sphere.P.set(0,1,0);foreign.spatial.sphere.R=.2f;
+          foreign.spatial_register();CHECK(!oxrmp_publish_prepared_scene_rows(lease.serial,&space,&list,nullptr,0));
+          const ISpatial* refused=&foreign;CHECK(!oxrmp_publish_prepared_scene_rows(lease.serial,&space,&list,&refused,1));foreign.spatial_unregister(); }
+        CHECK(oxrmp_retire_prepared_scene_rows(lease.serial,&space,&list));
+        auto next=host;++next.sequence;next.body.position[0]+=20;next.body.yaw=-9000;next.pitch=-3000;next.body.health=700;
+        CHECK(actor->refresh_registered_pose(next)&&actor->registered()&&physics_world()->StepsNum()==0);
+        const auto shifted=actor->body_snapshot(next);CHECK(shifted&&std::abs(shifted->foot[0]-1.2f)<.0005f&&
+            std::abs(shifted->model_forward[0]+1.f)<.0005f&&std::abs(shifted->view_direction[1]+.5f)<.0005f&&std::abs(shifted->health-.7f)<.0005f);
+        CHECK(actor->refresh_registered_pose(next)); // exact repeated sample is idempotent
+        auto bad_step=next;++bad_step.sequence;bad_step.body.position[0]=280; // unsupported local CDB foot
+        CHECK(!actor->refresh_registered_pose(bad_step)&&actor->body_snapshot(next)&&!actor->body_snapshot(host));
+        bad_step=next;++bad_step.sequence;++bad_step.grant;CHECK(!actor->refresh_registered_pose(bad_step)&&actor->registered());
+        CHECK(physics_world()->StepsNum()==0&&persistent.SpatialSpacePhysic.Stats.ObjectCount==1);
+        std::puts("native persistent quarantined CActor/NETID/empty inventory + swept host pose + actual local camera height, zero solver tick");
+#endif
         // Host withdrawal invalidates local evidence but does not strand a
         // real active body or require frozen/processing or stock net_Destroy.
         actor->invalidate();CHECK(!actor->body_snapshot(host));actor->clear();
-        CHECK(lease.current()&&persistent.SpatialSpacePhysic.Stats.ObjectCount==0);
+        CHECK(lease.current()&&list.OXRMP_EmptyRegistration()&&persistent.SpatialSpacePhysic.Stats.ObjectCount==0);
         game->clear();CHECK(lease.close()&&inverse()&&!physics_world());
         CHECK(!actor->body_snapshot(host)&&!actor->unregistered()&&!game->observe());
         std::puts("native actual prepared private actor body: host foot/orientation, real geoms, zero solver tick, exact unregister/inverse");

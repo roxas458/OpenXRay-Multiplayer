@@ -68,6 +68,14 @@ public:
     std::optional<Scope> current(const Ticket& ticket)const{
         std::lock_guard<std::mutex> lock(mutex_);return matches(ticket)?scope_:std::nullopt;
     }
+    // Read-only actual role proof. Witness may invalidate/reenter; never
+    // return an old ticket or lease after external/native verification.
+    std::optional<Scope> verified(const Ticket& ticket,const Witness& actual)const noexcept{
+        try{
+            auto s=current(ticket);if(!s||!actual||!valid(*s)||!actual(*s))return {};
+            auto again=current(ticket);return again&&valid(*again)?std::move(again):std::nullopt;
+        }catch(...){return {};}
+    }
     // Explicit participant script context only as an EXTRA exclusion. Success
     // does not authorize any stock callback or give it access to actor0.
     bool enter(const Ticket& ticket,const Witness& actual)noexcept{

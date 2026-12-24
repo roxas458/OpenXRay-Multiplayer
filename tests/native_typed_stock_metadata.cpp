@@ -1,0 +1,44 @@
+// Actual pinned stock XML parser, loaded stock CPhrase graph, CInfoPortion
+// data and native CGameTask::Load. Fixture XML is original minimal data for
+// source verification, not extracted retail CoP assets or a playable quest.
+#include "StdAfx.h"
+#include "GametaskManager.h"
+#include "typed_stock_metadata.hpp"
+#include <cstdio>
+namespace m=oxrmp::typed_stock_quest::metadata;
+#define CHECK(x) do{if(!(x)){std::printf("typed stock metadata %d: %s\n",__LINE__,#x);return 1;}}while(false)
+namespace {
+struct Builder : CPhraseDialog {
+    void add(CUIXml& xml){auto node=xml.NavigateToNode(xml.GetRoot(),"phrase_list",0);xml.SetLocalRoot(node);AddPhrase(&xml,xml.NavigateToNode(node,"phrase",0),"0","");}
+};
+int run(){
+    const char* text="<dialog id='typed_fixture'><has_info>world_ready</has_info><phrase_list><phrase id='0'><text>Take mission</text><dont_has_info>accepted_info</dont_has_info><give_info>accepted_info</give_info></phrase></phrase_list></dialog>";
+    CUIXml xml;CHECK(xml.Set(text,false));const auto shape=m::dialogue_xml(xml,xml.GetRoot(),"typed_fixture");CHECK(shape&&shape->info=="accepted_info"&&shape->have==std::vector<std::string>{"world_ready"}&&shape->lacks==std::vector<std::string>{"accepted_info"});
+    {
+        Builder builder;CHECK(builder.start_load_shared("typed_fixture"));builder.get_sd()->m_ScriptDialogHelper.Load(&xml,xml.GetRoot());builder.add(xml);builder.finish_load_shared();
+        CPhraseDialog actual;actual.Load("typed_fixture");CHECK(m::loaded_dialogue(actual,*shape));
+        actual.GetPhrase("0")->GetScriptHelper()->AddAction("must_not_run");CHECK(!m::loaded_dialogue(actual,*shape));
+    }
+    CPhraseDialog::DeleteSharedData();
+    for(auto invalid:{"<dialog id='typed_fixture'><init_func>never_call</init_func></dialog>",
+        "<dialog id='typed_fixture'><phrase_list><phrase id='0'><text>no</text><give_info>accepted_info</give_info><script_text>never_call</script_text></phrase></phrase_list></dialog>",
+        "<dialog id='typed_fixture'><phrase_list><phrase id='0'><text>no</text><give_info>accepted_info</give_info><next>1</next></phrase><phrase id='1'><text>reply</text></phrase></phrase_list></dialog>",
+        "<dialog id='typed_fixture'><phrase_list><phrase id='0'><text>no</text><give_info>accepted_info</give_info><action>pay_host</action></phrase></phrase_list></dialog>"}){
+        CUIXml bad;CHECK(bad.Set(invalid,false)&&!m::dialogue_xml(bad,bad.GetRoot(),"typed_fixture"));}
+    {
+        CInfoPortion portion;CHECK(portion.start_load_shared("typed_info_fixture"));auto* data=portion.get_sd();data->m_GameTasks.emplace_back("typed_fixture_task");portion.finish_load_shared();
+        const auto tasks=m::info(portion);CHECK(tasks&&tasks->size()==1&&tasks->front()=="typed_fixture_task");
+        data->m_InfoScriptHelper.AddAction("do_not_pay");CHECK(!m::info(portion));
+    }
+    CInfoPortion::DeleteSharedData();
+    auto& task_xml=CGameTaskManager::m_gameTaskXml;
+    CHECK(task_xml.Set("<game_tasks><game_task id='typed_fixture_task' prio='1'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>finish_info</infoportion_complete></objective></game_task></game_tasks>",false));
+    const auto tx=m::task_xml(task_xml,"typed_fixture_task");CHECK(tx&&tx->complete_info=="finish_info");
+    CGameTask task("typed_fixture_task");CHECK(m::loaded_task(task,*tx));
+    ++task.m_priority;CHECK(!m::loaded_task(task,*tx));--task.m_priority;CHECK(m::loaded_task(task,*tx));
+    task.AddOnCompleteFunc_script("must_not_run");CHECK(!m::loaded_task(task,*tx));
+    CUIXml bad_task;CHECK(bad_task.Set("<game_tasks><game_task id='typed_fixture_task'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>finish_info</infoportion_complete><function_call_complete>reward_db_actor</function_call_complete></objective></game_task></game_tasks>",false)&&!m::task_xml(bad_task,"typed_fixture_task"));
+    task_xml.ClearInternal();return 0;
+}
+}
+int main(){Memory._initialize();static char params[]="";Core.Params=params;GEnv.isDedicatedServer=true;const int rc=run();Memory._destroy();if(!rc)std::puts("TYPED_STOCK_METADATA_NATIVE_OK actual XML parser, stock loaded CPhrase/CInfoPortion/CGameTask; no live owner or stock commit");return rc;}

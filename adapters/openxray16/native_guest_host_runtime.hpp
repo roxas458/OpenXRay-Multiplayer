@@ -157,6 +157,12 @@ class Runtime final {
         if(!registry->attach_lifecycle(native_guest_lifecycle::fixture_engine_gate(),gate_scope)){
             registry.reset();close();return;
         }
+#if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
+        const auto* participant=std::getenv("OXRMP_HOST_NATIVE_PARTICIPANT_FIXTURE");
+        if(participant&&!std::strcmp(participant,"1")&&!registry->enable_host_participant_fixture()){
+            registry.reset();close();return;
+        }
+#endif
         // Native gate is active, but no candidate or native row yet. Transfer
         // the Registry before entering any callbacks that may stage/unwind.
         if(!owner_.install(registry))std::abort();

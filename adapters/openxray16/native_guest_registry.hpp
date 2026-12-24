@@ -2,6 +2,7 @@
 #include "resident_section.hpp"
 #include "native_guest_orientation.hpp"
 #include "native_guest_lifecycle.hpp"
+#include "native_host_participant.hpp"
 #include "pending_resident_book.hpp"
 #include "oxrmp/observer_action.hpp"
 #include "oxrmp/native_guest_actor.hpp"
@@ -87,6 +88,9 @@ private:
     struct Row{
         Lease lease;personal::Binding member;xrClientData* client;ClientID client_id;lifetime::Mark client_lifetime;
         std::unique_ptr<Actor> actor; lifetime::Owner mark;
+#if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
+        std::unique_ptr<HostParticipant> participant;
+#endif
         // Managed only by the explicit closed owner-frame adapter below. The
         // lower-level fixture transaction may still borrow an exact client.
         ClientOwner owned_client;std::optional<lifetime::Owner> owned_client_life;
@@ -112,6 +116,9 @@ private:
     // must not open another Registry while any old staged row can still exist.
     static inline std::atomic<bool> exclusive_{false};
     bool owns_domain_=false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
+    bool host_participant_fixture_=false;
+#endif
     lifetime::Owner life_;bool fault_=false;
     // Process-wide serials and weak lease claims survive Registry replacement.
     // The exclusive owner is their only writer. A prior local grant cannot
@@ -155,6 +162,9 @@ private:
         client.server=nullptr;return true;
     }
     bool enrolled_native(const Row& r)const{
+#if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
+        if(r.participant&&!r.participant->linked())return false;
+#endif
         return exact_client(r)&&r.actor&&r.mark.mark().alive()&&r.id!=UINT16_MAX&&r.id!=story_.ID&&r.actor->ID==r.id&&
             server_.ID_to_entity(r.id)==r.actor.get()&&r.actor->owner==r.client&&r.client->owner==r.actor.get()&&r.actor->clean()&&
             (!r.owned_client||(gate_&&r.candidate_ticket&&r.row_ticket&&r.client==r.owned_client.get()&&
@@ -194,6 +204,11 @@ private:
         if(r.owned_client&&(!gate_||!r.candidate_ticket||!r.row_ticket||!r.owned_client_life||
            !r.owned_client_life->mark().same(r.client_lifetime)||!gate_->staged_client(&server_,static_cast<IClient*>(r.client))||
            !gate_->exclude_connect(&server_,r.id,static_cast<CSE_Abstract*>(r.actor.get()))))return false;
+        // The real local CActor must retire while the exact CSE, stock
+        // owner and all three native marks still resolve.
+#if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
+        if(r.participant){if(!r.participant->close())return false;r.participant.reset();}
+#endif
         r.mark.retire();
         r.client->owner=nullptr;r.actor->owner=nullptr;
         server_.entities.erase(r.id);server_.FreeID(r.id,Device.TimerAsync());r.actor->ID=UINT16_MAX;
@@ -288,6 +303,26 @@ private:
             rows_[0].emplace(std::move(staging_->row));*claim=std::move(prepared_claim);staging_.reset();return h;
         }catch(...){return fail();}
     }
+#if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
+    std::optional<Observation> native_observation(const Row& row)const{
+        const auto actual=row.actor->observed();if(!actual)return {};
+        return Observation{row.id,row.client_id.value(),actual->body,actual->pitch,row.birth,row.lease.offer().token,row.member.player(),scope_.world};
+    }
+    bool sync_participant(const Handle& h){
+        if(!host_participant_fixture_)return true;
+        auto* row=find(h);if(!row||!row->owned_client||!gate_ready()||!enrolled_native(*row))return false;
+        auto observation=native_observation(*row);if(!observation)return false;
+        if(!row->participant){
+            // No current/excluded/pose callback while constructing or linking.
+            // Save actual ownership in the registered row before map insertion;
+            // the Gate's inverse is thus visible before first publication.
+            row->participant=HostParticipant::create(scope_,static_cast<CSE_Abstract*>(row->actor.get()),row->client,&host_,
+                life_.mark(),row->mark.mark(),row->client_lifetime,*observation);
+            if(!row->participant||!row->participant->attach())return false;
+        }
+        return row->participant->refresh(*observation)&&row->participant->linked();
+    }
+#endif
     bool refresh_prepared(const Handle& h,const Lease& lease,const personal::Binding& binding){
         try{
             if(!gate_ready()||!verify(h,lease,binding)||server_.GetClientsCount()!=2||!pose_)return false;
@@ -295,6 +330,9 @@ private:
             if(!valid_seed(seed)||!verify(h,lease,binding))return false;
             auto* row=find(h);if(!row||!row->owned_client)return false;
             row->actor->apply(*seed);
+#if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
+            if(!sync_participant(h))return false;
+#endif
             auto proof=evidence(h,lease,binding);if(!proof||!gate_ready())return false;
             (void)endpoint_.publish_guest_actor(*proof);
             // A native read callback during publication can synchronously
@@ -364,6 +402,12 @@ public:
         return thread_!=std::this_thread::get_id()||bool(staging_)||std::any_of(rows_.begin(),rows_.end(),[](const auto& r){return bool(r);});
     }
     bool lifecycle_accepting()const noexcept{return thread_==std::this_thread::get_id()&&gate_ready();}
+#if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
+    bool enable_host_participant_fixture()noexcept{
+        if(!story_anchor()||!gate_ready()||has_prepared_native_state()||host_participant_fixture_)return false;
+        host_participant_fixture_=true;return true;
+    }
+#endif
     bool detach_lifecycle(){
         if(thread_!=std::this_thread::get_id()||!owns_domain_)return false;
         if(!close_managed(false))return false;
@@ -416,7 +460,11 @@ public:
         try{if(!verify(h,l,b))return {};
         auto* r=find(h);if(!r)return {};
         auto actual=r->actor->observed();if(!actual)return {};
-        return Observation{r->id,r->client->ID.value(),actual->body,actual->pitch,r->birth,r->lease.offer().token,r->member.player(),scope_.world};
+        Observation value{r->id,r->client->ID.value(),actual->body,actual->pitch,r->birth,r->lease.offer().token,r->member.player(),scope_.world};
+#if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
+        if(host_participant_fixture_&&(!r->participant||!r->participant->linked()||!r->participant->matches(value)))return {};
+#endif
+        return value;
         }catch(...){return {};}
     }
     std::optional<native_guest_actor::Evidence> evidence(const Handle& h,const Lease& l,const personal::Binding& b){

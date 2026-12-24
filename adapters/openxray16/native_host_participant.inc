@@ -1,0 +1,122 @@
+// Appended to the matched stock Actor.cpp, after the detached constructor and
+// its local config preflight. This is a genuine CActor/inventory allocated in
+// the existing live host Level, with only a checked private NETID map row.
+#include "native_host_participant.hpp"
+#include "native_guest_orientation.hpp"
+#include "xrServer.h"
+#include "xrServer_Objects_ALife_Monsters.h"
+#include "alife_simulator.h"
+#include "alife_graph_registry.h"
+#include "alife_object_registry.h"
+#include <cstdlib>
+namespace oxrmp::native_guest {
+HostParticipant::HostParticipant(observer_control::Scope scope,const CSE_Abstract* entity,
+    const xrClientData* client,const xrClientData* story_client,lifetime::Mark registry,lifetime::Mark row,
+    lifetime::Mark owner,Observation identity):scope_(scope),entity_(entity),native_client_(client),
+    story_client_(story_client),registry_(registry),row_(row),client_(owner),identity_(std::move(identity)),
+    persistent_(g_pGamePersistent),settings_(pSettings){}
+CLevel* HostParticipant::anchor()const noexcept{
+    // Resolve live objects in current engine containers before comparing
+    // addresses. Close also works for an expired observer lease or dead host;
+    // native registry/client/row lifetimes must remain intact until removal.
+    if(thread_!=std::this_thread::get_id()||!scope_.active()||!registry_.alive()||!row_.alive()||!client_.alive()||
+       registry_.same(row_)||registry_.same(client_)||row_.same(client_)||!persistent_||persistent_!=g_pGamePersistent||
+       !settings_||settings_!=pSettings||!g_pGameLevel||g_bRendering||!CallOfPripyatMode||ShadowOfChernobylMode||
+       ClearSkyMode||GEnv.isDedicatedServer||!g_ai_space||!g_ai_space->get_alife()||
+       !g_ai_space->get_alife()->initialized()||!native_guest_actor::valid(identity_)||!identity_.id||
+       identity_.world!=scope_.world||identity_.offer.epoch!=scope_.session)return nullptr;
+    auto* level=dynamic_cast<CLevel*>(g_pGameLevel);
+    if(!level||level!=scope_.scene||level->Server!=scope_.server||!level->Server)return nullptr;
+    auto& sim=g_ai_space->alife();auto* story=sim.graph().actor();auto* server=level->Server;
+    auto* local=server->GetServerClient();
+    if(!story||story!=scope_.story||story->ID!=0||!local||local!=story_client_||local==native_client_||
+       !local->flags.bLocal||!local->flags.bConnected||story->owner!=local||story->owner->owner!=story||
+       server->ID_to_entity(story->ID)!=story||sim.objects().object(story->ID,true)!=story||!story->can_save()||
+       !story->m_bALifeControl||!story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||!g_actor||g_actor->ID()!=story->ID||
+       level->Objects.net_Find(story->ID)!=g_actor)return nullptr;
+    // The row is the exact already committed CSE/PlayersMonitor owner. Never
+    // reconstruct from peer IDs or reuse the stock story actor's inventory.
+    auto* found=server->ID_to_entity(identity_.id);ClientID native_id;native_id.set(identity_.native_client);
+    auto* owner=server->ID_to_client(native_id);auto* cse=dynamic_cast<CSE_ALifeCreatureActor*>(found);
+    if(!found||found!=entity_||!cse||cse==story||!owner||owner!=native_client_||
+       cse->owner!=owner||owner->owner!=cse||cse->ID!=identity_.id||owner->flags.bLocal||owner->flags.bConnected||
+       owner->net_Ready||owner->net_Accepted||owner->net_PassUpdates||cse->m_bALifeControl||cse->can_save()||
+       cse->s_flags.test(M_SPAWN_OBJECT_LOCAL|M_SPAWN_OBJECT_ASPLAYER|M_SPAWN_OBJECT_PHANTOM)||
+       cse->ID_Parent!=UINT16_MAX||!cse->children.empty()||sim.objects().object(identity_.id,true))return nullptr;
+    return level;
+}
+bool HostParticipant::dormant()const noexcept{
+    auto* level=anchor();if(!level||!actor_||actor_==g_actor)return false;
+    auto& a=*actor_;
+    return a.cast_actor()==&a&&a.GetClassId()==CLSID_OBJECT_ACTOR&&a.ID()==identity_.id&&a.story_id()==UINT32_MAX&&
+        !a.getReady()&&!a.is_spawned()&&!a.Local()&&!a.processing_enabled()&&!a.getDestroy()&&!a.getEnabled()&&
+        !a.getVisible()&&!a.H_Parent()&&!a.Visual()&&!a.physics_shell()&&!a.character_physics_support()&&!a.m_phSoundPlayer&&
+        !a.spatial.node_ptr&&a.spatial.space==&persistent_->SpatialSpace&&!a.m_memory&&
+        a.cam_FirstEye()&&a.cam_Active()==a.cam_FirstEye()&&a.cam_FirstEye()->GetOwner()==static_cast<IGameObject*>(&a)&&
+        &a.inventory()!=&g_actor->inventory()&&a.inventory().GetOwner()==static_cast<CInventoryOwner*>(&a)&&
+        a.inventory().m_all.empty()&&a.get_money()==0&&!a.IsTalkEnabled()&&!a.IsTradeEnabled()&&!a.IsInvUpgradeEnabled()&&
+        level->CurrentEntity()!=&a&&level->CurrentViewEntity()!=&a&&level->CurrentControlEntity()!=&a
+#ifndef MASTER_GOLD
+        &&!Engine.Sheduler.Registered(&a)
+#endif
+        ;
+}
+std::unique_ptr<HostParticipant> HostParticipant::create(observer_control::Scope scope,const CSE_Abstract* entity,
+    const xrClientData* native_client,const xrClientData* story_client,lifetime::Mark registry,lifetime::Mark row,
+    lifetime::Mark client,const Observation& pose){
+    auto result=std::unique_ptr<HostParticipant>(new HostParticipant(scope,entity,native_client,story_client,registry,row,client,pose));
+    auto* level=result->anchor();if(!level||!level->bReady||!level->pLevel||!g_actor->getReady()||!g_actor->g_Alive()||
+        level->CurrentControlEntity()!=g_actor||level->Objects.OXRMP_HasHostParticipantRow()||
+        level->Objects.net_Find(pose.id)||!guest_actor::config())return {};
+    // Initialize only native resources isolated by the detached ctor. Never
+    // invoke generic _construct, Load, reinit, reload, spawn, Die or net_Destroy.
+    result->actor_=new CActor(true);
+    auto& a=*result->actor_;a.CLS_ID=CLSID_OBJECT_ACTOR;a.setID(pose.id);
+    a.inventory().m_pOwner=static_cast<CInventoryOwner*>(&a);
+    a.m_money=0;a.m_bTalking=false;a.m_bTrading=false;a.m_pTalkPartner=nullptr;
+    a.DisableTalk();a.DisableTrade();a.DisableInvUpgrade();
+    if(a.CEntity::_construct()!=static_cast<IFactoryObject*>(&a))return {};
+    a.cName_set("oxrmp_host_participant");a.cNameSect_set("actor");
+    if(!result->refresh(pose))return {};
+    return result;
+}
+bool HostParticipant::attach(){
+    auto* level=anchor();if(!level||registered_||!dormant()||level->Objects.net_Find(identity_.id)||
+        level->Objects.OXRMP_HasHostParticipantRow())return false;
+    registered_=level->Objects.OXRMP_RegisterHostParticipant(actor_);
+    return registered_&&linked();
+}
+bool HostParticipant::linked()const noexcept{
+    auto* level=anchor();return level&&registered_&&dormant()&&level->Objects.OXRMP_ExactHostParticipant(actor_)&&
+        !level->Objects.net_Find(identity_.id);
+}
+bool HostParticipant::refresh(const Observation& pose){
+    if(!native_guest_actor::valid(pose)||!native_guest_actor::same_identity(identity_,pose)||!dormant()||(registered_&&!linked()))return false;
+    auto& a=*actor_;const auto rotation=orientation::to_stock({pose.body.yaw,pose.pitch});
+    const auto foot=Fvector().set(pose.body.position[0]*.01f,pose.body.position[1]*.01f,pose.body.position[2]*.01f);
+    a.r_model_yaw=a.r_model_yaw_dest=rotation.model_yaw;a.r_model_yaw_delta=0.f;
+    a.r_torso=SRotation(rotation.torso_yaw,rotation.torso_pitch,0.f);a.unaffected_r_torso=a.r_torso;a.r_torso_tgt_roll=0.f;
+    a.XFORM().rotateY(-rotation.model_yaw);a.XFORM().c.set(foot);a.SetfHealth(pose.body.health*.001f);
+    a.cam_FirstEye()->Set(-rotation.torso_yaw,rotation.torso_pitch,0.f);
+    Fvector noise;noise.set(0,0,0);a.cam_FirstEye()->Update(foot,noise);
+    return matches(pose);
+}
+bool HostParticipant::matches(const Observation& pose)const noexcept{
+    if(!native_guest_actor::valid(pose)||!native_guest_actor::same_identity(identity_,pose)||!dormant()||(registered_&&!linked()))return false;
+    auto& a=*actor_;const auto yaw=float(pose.body.yaw*orientation::rad),pitch=float(pose.pitch*orientation::rad);
+    const auto foot=Fvector().set(pose.body.position[0]*.01f,pose.body.position[1]*.01f,pose.body.position[2]*.01f);
+    const auto model=Fvector().set(std::sin(yaw),0,std::cos(yaw));
+    const auto view=Fvector().set(std::sin(yaw)*std::cos(pitch),std::sin(pitch),std::cos(yaw)*std::cos(pitch));
+    auto equal=[](const Fvector& x,const Fvector& y){return std::isfinite(x.x)&&std::isfinite(x.y)&&std::isfinite(x.z)&&x.distance_to_sqr(y)<=.0005f*.0005f;};
+    return equal(a.Position(),foot)&&equal(a.XFORM().k,model)&&equal(a.cam_FirstEye()->Direction(),view)&&a.GetfHealth()==pose.body.health*.001f;
+}
+bool HostParticipant::close()noexcept{
+    if(!actor_)return !registered_;
+    if(thread_!=std::this_thread::get_id())return false;
+    if(registered_){auto* level=anchor();if(!level||!dormant()||!level->Objects.OXRMP_UnregisterHostParticipant(actor_))return false;registered_=false;}
+    // Fresh failed allocation is never published. The registered path above
+    // removes the exact real row before deleting the actor or its inventory.
+    actor_->inventory().m_pOwner=nullptr;actor_->setID(UINT16_MAX);delete actor_;actor_=nullptr;return true;
+}
+HostParticipant::~HostParticipant(){if(!close())std::abort();}
+}

@@ -544,3 +544,83 @@ paths, and pristine default/composed pinned source-context audits passed.
 Neither these tests nor the native cold fixture establish playable retail
 Windows co-op, independent guest input/combat or stock game admission. Those require subsequent real active actor,
 controller, Game/UI and scheduler transactions.
+
+## Persistent quarantined guest frontend (matched source-only option)
+
+The explicit `--persistent-guest-frontend` overlay composes the prior prepared
+actor/Game/physics/world/body options. The controlled spectator may request
+this developer-only route with `OXRMP_LOCAL_PERSISTENT_GUEST=1`; it is not a
+production installer or default launcher mode. It is not a stock campaign
+client and does not advertise Ready or allow gameplay actions.
+
+The verified static viewer reservation is consumed before CLevel constructs
+its task manager and HUD, installing a deny-only immutable frontend role. The
+ordinary stock actor0 task manager, stock HUD and native network ingress are
+not activated on this level. Once the guest has explicitly paired, the scope
+must match both the current native host actor descriptor (OV1) and the sampled
+host Game clock (OV2), exact local asset identity, member, grant, world and live
+socket. The loaded map's own native name is verified independently. The owner
+then prepares its actual CActor and Game, actual local solver and correctly
+configured native body, and registers the actor's exact nonzero host native ID
+in a protected local NETID row. Stock `net_Find`, ordinary native packet/event
+routes and object/scheduler lists cannot discover or act on this quarantined
+row. The actor has a distinct genuine empty constructor inventory bound to its
+own native InventoryOwner; stock inventory operations and item attachment are
+not enabled. No second ALife, story actor, stock current control/view, actor0
+story state or `bReady` are installed.
+
+The actual owned single Game context is attached to the local CLevel only
+with the matching actor/body and the current host clock sample. It has a
+separate local player state but is neither connected nor scheduled. `StartTime`
+is projected using the real local Level server clock and the verified host's
+relative elapsed phase time, not copied from the host's raw boot tick. Real
+clock context, difficulty and physical body remain scoped to one owner.
+Later frames accept only the same exact fresh native owner identity and
+monotonic receipts, advancing the body through actual local swept CDB clearance
+at the configured native size. The native body foot, root orientation, health,
+movement cache and independent native first-eye camera use only confirmed host
+pose. Actual model, bone/animation and local camera height preflight use local
+stock configuration/assets; no generic spawn/Load, local pose prediction or
+solver stepping. The Scene publishes its exact own render-only native spatial
+rows alongside the original static lights, never wildcard gameplay objects.
+Input remains the existing pending typed host authority, not native guest
+stock controls. Personal actions are suppressed while the quarantine is held;
+the shared journal is still read-only.
+
+On stale receipt/clock, changed scope, partial preparation, scene/model/pose
+refusal or disconnect, presentation and new work stop immediately. After
+render callbacks drain, the exact Scene rows are removed, the own camera/model
+is retired, the private actor NETID row and empty inventory bind are unwound,
+the native body and actor destroyed, then the attached Game detached and
+retired, and finally the quiescent solver and static map are released. Nothing
+is written into a stock campaign save. Ready, actual independent host
+participant admission, active physics/input/quest authority and new item
+ownership are separate implementation boundaries.
+
+### Verification and limitations
+
+Pinned Linux Debug source verification compiled all changed actual native
+translation units: ObjectList, PHWorld, PHSimpleCharacter, PHActorCharacter,
+PHObject, PHMovementControl, Inventory, InventoryOwner, Actor, game_cl_single,
+Level_start, Level, Level_network, Level_network_messages and
+Level_network_spawn, plus the native fixture. The edited actor/body/row/
+inventory fixtures linked with known matched pre-body native libraries and
+ran **three times, all passed**: actual protected native NETID registration,
+independent empty native inventory, confirmed host foot and +90/+30 degree
+orientation, actual local configured first-eye height, native swept body move
+without solver ticks, exact duplicate and stale/blocked path refusal, real
+native scene-row empty publication/foreign row refusal, and complete reverse
+retirement. This is a cold native resource fixture; it is not a complete
+newly linked persistent engine kit. The extracted actual `PersistentFrontend`
+orchestration also runs against receipt/resource spies under UBSan and checks
+one owner held across frames, partial failures, withdrawal and inverse order.
+
+The actual persistent Level/Game attachment and native renderer integration
+compile, but have not yet been executed on a loaded retail map/GPU in the
+newly matched full engine. The host's current OV1/OV2 provider still represents
+a pending participant, not production admitted gameplay. No claim is made of
+playable Windows two-copy co-op, live stock input/combat, quest turn-in or
+shared ordinary item pickup. A future admitted host/guest transaction needs
+real host native actor ownership, binding/phase/ack authority, exact appropriate
+active native controller and story/item callback boundaries before those
+operations or production Ready can be enabled.

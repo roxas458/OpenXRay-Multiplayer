@@ -1,6 +1,9 @@
 // Actual pinned xrPhysics owner-thread body resource transaction. No generic
 // CActor spawn/registration, stock Game, solver step, native packet or Ready.
 #include "PHActorCharacter.h"
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+#include "IPhysicsShellHolder.h"
+#endif
 namespace {
 bool pose_near(const Fvector& a,const Fvector& b)noexcept{
     return finite_vector(a)&&finite_vector(b)&&std::abs(a.x-b.x)<=.0005f&&std::abs(a.y-b.y)<=.0005f&&std::abs(a.z-b.z)<=.0005f;
@@ -78,16 +81,29 @@ bool CPHWorld::PreparedBodyRemoving(const CPHObject* body)noexcept{
         *m_objects.begin()==body&&!b_processing&&!b_world_freezed&&!oxrmp_frame_registered;
 }
 bool CPHWorld::PreparedBodyCommon(const CObjectSpace* os,const CObjectList* lo)noexcept{
+    bool exact_list=lo&&lo->OXRMP_EmptyRegistration();
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    // Matched registered quarantine only. The stock list independently
+    // proves its one NETID pointer, no active/sleeping/update/destroy rows.
+    // Body ownership is checked separately by PreparedBodyExact/Removing.
+    if(!exact_list&&lo&&oxrmp_body_owner){
+        const auto* object=const_cast<IPhysicsShellHolder*>(oxrmp_body_owner)->IObject();
+        exact_list=object&&lo->OXRMP_ExactPreparedGuest(object);
+    }
+#endif
     return PreparedOnly()&&!oxrmp_initializing&&b_exist&&!oxrmp_frame_registered&&!b_processing&&!b_world_freezed&&
-        prepared_world&&os&&lo&&m_object_space==os&&m_level_objects==lo&&lo->OXRMP_EmptyRegistration()&&m_steps_num==0&&m_steps_short_num==0&&
+        prepared_world&&os&&lo&&m_object_space==os&&m_level_objects==lo&&exact_list&&m_steps_num==0&&m_steps_short_num==0&&
         m_freezed_objects.count()==0&&m_recently_disabled_objects.count()==0&&m_update_objects.count()==0&&
         m_freezed_update_objects.count()==0&&r_spatial.empty()&&m_commander&&m_commander->OXRMP_PreparedEmpty()&&
         Mesh.GetGeom()&&m_motion_ray&&ContactGroup&&ContactGroup->num==0&&ContactFeedBacks.OXRMP_PreparedEmpty()&&ContactEffectors.OXRMP_PreparedEmpty()&&
         !m_default_contact_shotmark&&!m_default_character_contact_shotmark&&!physics_step_time_callback;
 }
 bool CPHWorld::PreparedBodyExact(const CObjectSpace* os,const CObjectList* lo,CPHCharacter* body,const IPhysicsShellHolder* owner,const OXRMPPreparedBodyParams& p)noexcept{
+    return prepared_world&&exact_lights(*prepared_world)&&PreparedBodyStateExact(os,lo,body,owner,p);
+}
+bool CPHWorld::PreparedBodyStateExact(const CObjectSpace* os,const CObjectList* lo,CPHCharacter* body,const IPhysicsShellHolder* owner,const OXRMPPreparedBodyParams& p)noexcept{
     if(!PreparedBodyCommon(os,lo)||oxrmp_body_phase!=PreparedBodyPhase::held||!body||body!=oxrmp_body||!owner||
-        owner!=oxrmp_body_owner||body->PhysicsRefObject()!=owner||!actual_asset_identity(*prepared_world)||!exact_lights(*prepared_world)||
+        owner!=oxrmp_body_owner||body->PhysicsRefObject()!=owner||!actual_asset_identity(*prepared_world)||
         !same_vector(p.foot,oxrmp_body_params.foot)||!same_vector(p.size,oxrmp_body_params.size)||!same_vector(p.restrictor_radii,oxrmp_body_params.restrictor_radii)||
         p.material!=oxrmp_body_params.material||p.mass!=oxrmp_body_params.mass||p.air_control!=oxrmp_body_params.air_control||
         p.collision_damage_squared!=oxrmp_body_params.collision_damage_squared||p.jump_speed!=oxrmp_body_params.jump_speed||
@@ -100,6 +116,40 @@ bool CPHWorld::PreparedBodyExact(const CObjectSpace* os,const CObjectList* lo,CP
     const auto* lv=dBodyGetLinearVel(body->get_body());const auto* av=dBodyGetAngularVel(body->get_body());
     return pose_near(foot,p.foot)&&std::abs(body->FootRadius()-std::min(p.size.x,p.size.z)*.5f)<=.0005f&&
         std::abs(mass.mass-p.mass)<=.0005f&&lv&&av&&lv[0]==0&&lv[1]==0&&lv[2]==0&&av[0]==0&&av[1]==0&&av[2]==0;
+}
+// Publication is the sole time the *old* normal tree image may differ
+// because the exact owner has just moved/created/removed Scene render rows.
+// All other native body/asset/list/physics invariants remain checked.
+bool CPHWorld::PreparedSceneRowsRetirable(const CObjectSpace* os,const CObjectList* lo)noexcept{
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    if(!lo||!oxrmp_body_owner||!PreparedBodyCommon(os,lo)||oxrmp_body_phase!=PreparedBodyPhase::held||!oxrmp_body||
+       oxrmp_body->PhysicsRefObject()!=oxrmp_body_owner||!oxrmp_body->b_exist||!oxrmp_body->is_active()||oxrmp_body->IsFreezed()||
+       m_objects.count()!=1||*m_objects.begin()!=oxrmp_body||!one_body_index(*prepared_world,oxrmp_body))return false;
+    const auto* actor=const_cast<IPhysicsShellHolder*>(oxrmp_body_owner)->IObject();
+    return actor&&lo->OXRMP_ExactPreparedGuest(actor);
+#else
+    (void)os;(void)lo;return false;
+#endif
+}
+bool CPHWorld::PreparedSceneRowsHeld(const CObjectSpace* os,const CObjectList* lo)noexcept{
+    return PreparedSceneRowsRetirable(os,lo)&&PreparedBodyStateExact(os,lo,oxrmp_body,oxrmp_body_owner,oxrmp_body_params);
+}
+bool oxrmp_publish_prepared_scene_rows(u64 serial,const CObjectSpace* os,const CObjectList* lo,const ISpatial* const* rows,std::size_t count)noexcept{
+    namespace sr=oxrmp::guest_actor::scene_rows;
+    if(!world_owner(serial,os,lo)||count>sr::max_rows||(count&&!rows)||!ph_world->PreparedSceneRowsHeld(os,lo))return false;
+    try{
+        std::vector<const ISpatial*> candidate;if(count)candidate.assign(rows,rows+count);
+        if(!sr::normalize(candidate)||!exact_scene(*prepared_world,candidate))return false;
+        prepared_world->scene_rows.swap(candidate);return true;
+    }catch(...){return false;}
+}
+bool oxrmp_retire_prepared_scene_rows(u64 serial,const CObjectSpace* os,const CObjectList* lo)noexcept{
+    // Receipt/asset/old light set may have withdrawn. After actual Scene
+    // models were unregistered, only the exact live body/list and light-only
+    // current normal index permit inverse; never dereference old row pointers.
+    if(!world_owner(serial,os,lo)||!ph_world->PreparedSceneRowsRetirable(os,lo)||
+       !normal_spatial(prepared_world->persistent,[](const ISpatial*)noexcept{return true;}))return false;
+    prepared_world->scene_rows.clear();return true;
 }
 bool CPHWorld::PrepareBody(const CObjectSpace* os,const CObjectList* lo,CPHCharacter* body,IPhysicsShellHolder* owner,const OXRMPPreparedBodyParams& p){
     if(!PreparedEmpty(os,lo)||oxrmp_body_phase!=PreparedBodyPhase::empty||oxrmp_body||!body||!owner||
@@ -130,7 +180,10 @@ bool CPHWorld::PrepareBody(const CObjectSpace* os,const CObjectList* lo,CPHChara
 bool CPHWorld::DestroyPreparedBody(const CObjectSpace* os,const CObjectList* lo,CPHCharacter* body,const IPhysicsShellHolder* owner)noexcept{
     // Do not require fresh host/asset receipt to retire our genuine exact body.
     // No frozen/processing or foreign/native list is ever touched.
-    if(!PreparedBodyCommon(os,lo)||oxrmp_body_phase!=PreparedBodyPhase::held||!body||body!=oxrmp_body||!owner||
+    // A registered quarantine's exact map row must be removed BEFORE
+    // destroying its physical body, not discovered after native mutation.
+    if(!lo||!lo->OXRMP_EmptyRegistration()||!prepared_world||!prepared_world->scene_rows.empty()||
+       !normal_spatial(prepared_world->persistent,[](const ISpatial*)noexcept{return true;})||!PreparedBodyCommon(os,lo)||oxrmp_body_phase!=PreparedBodyPhase::held||!body||body!=oxrmp_body||!owner||
        owner!=oxrmp_body_owner||body->PhysicsRefObject()!=owner||!body->b_exist||!body->is_active()||body->IsFreezed()||
        m_objects.count()!=1||*m_objects.begin()!=body||!one_body_index(*prepared_world,oxrmp_body))return false;
     oxrmp_body_phase=PreparedBodyPhase::removing;
@@ -151,3 +204,5 @@ bool oxrmp_prepared_body_exact(u64 serial,const CObjectSpace* os,const CObjectLi
 bool oxrmp_destroy_prepared_body(u64 serial,const CObjectSpace* os,const CObjectList* lo,CPHCharacter* body,const IPhysicsShellHolder* owner)noexcept{
     return world_owner(serial,os,lo)&&ph_world->DestroyPreparedBody(os,lo,body,owner);
 }
+
+#include "oxrmp_prepared_body_refresh.inc"

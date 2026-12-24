@@ -6,12 +6,14 @@ using namespace personal_apply;
 // or a stock OnItemTake/Drop callback. No Lua calls, GE_*, ALife mutation, save,
 // profile writes, or remote section resolution. A representable bag is not
 // evidence that inherited host children were ever removed from the server.
-inline Audit inspect(CActor* actor){
-    if(!native::shared_campaign()||native::is_host())return {Issue::not_guest,{}};
-    if(!actor||!g_pGameLevel||actor!=g_actor||Level().CurrentEntity()!=actor||
-       actor->Remote()||actor->getDestroy()||!actor->getReady())return {Issue::wrong_actor,{}};
+// A trusted owner-role caller may inspect this exact native bag, but the
+// callback is read-only and must independently prove each server child.
+// This helper itself carries NO role/admission or persistence authorization.
+template<class Owner,class Child>
+inline Audit inspect_bag(CActor* actor,const Owner* expected_owner,Child&& child){
+    if(!actor||!expected_owner||!g_pGameLevel||actor->getDestroy()||!actor->getReady())return {Issue::wrong_actor,{}};
     auto& inv=actor->inventory();
-    if(inv.GetOwner()!=actor||!pSettings)return {Issue::ownership,{}};
+    if(inv.GetOwner()!=expected_owner||!pSettings)return {Issue::ownership,{}};
     if(inv.m_all.size()>personal::capacity||inv.m_ruck.size()>personal::capacity||inv.m_belt.size()>personal::capacity)
         return {Issue::over_limit,{}};
     if(inv.FirstSlot()!=KNIFE_SLOT||inv.LastSlot()>personal::capacity||inv.GetNextActiveSlot()!=inv.GetActiveSlot()||
@@ -79,6 +81,7 @@ inline Audit inspect(CActor* actor){
             const auto* e=item->cast_eatable_item();
             if(!e||e->GetMaxUses()!=1||e->GetRemainingUses()!=1||condition!=1.f)return {Issue::unsupported_state,{}};
         }}
+        if(!child(r,obj))return {Issue::ownership,{}};
         rows.push_back(r);
     }
     if(!places.empty()||inv.ModifyFrame()!=stamp)return {Issue::not_quiescent,{}};
@@ -86,6 +89,12 @@ inline Audit inspect(CActor* actor){
     // profile merely because the compact representation uses thousandths.
     const std::uint16_t health=hp>0.f?(std::max)(std::uint16_t{1},permille(hp)):0;
     return assemble(health,std::move(rows));
+}
+inline Audit inspect(CActor* actor){
+    if(!native::shared_campaign()||native::is_host())return {Issue::not_guest,{}};
+    if(!actor||!g_pGameLevel||actor!=g_actor||Level().CurrentEntity()!=actor||
+       actor->Remote()||actor->getDestroy()||!actor->getReady())return {Issue::wrong_actor,{}};
+    return inspect_bag(actor,actor,[](const Row&,const auto&){return true;});
 }
 // No disk reads or inventories touched by default. This is diagnostic only,
 // explicitly enabled on the existing guest's own save, not a way to load the

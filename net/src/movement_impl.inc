@@ -9,6 +9,7 @@ struct ActorStream {
     }
 };
 std::map<std::uint64_t,ActorStream> actor_tracks;
+PendingAgentMotion pending_actor_motion;
 std::map<std::uint64_t,std::uint32_t> actor_base;
 std::map<std::uint64_t,Clock::time_point> actor_emitted;
 static std::uint32_t capture_ms(Clock::time_point t) {
@@ -51,20 +52,29 @@ void flush_movement(ENetPeer* peer,Member& m,Clock::time_point now) {
         m.movement.pop(n);
     }
 }
+void accept_motion(const AgentMotion& x,Clock::time_point received) {
+    const auto a=campaign.agent(x.id);
+    if(!a || a->life!=AgentLife::alive || a->revision<x.baseline || a->revision>x.revision)return;
+    auto& t=actor_tracks[x.id];const double at=seconds(received);
+    if(x.revision<t.revision || (t.ordinal && (t.path.age(at)<0 || x.stamp==t.last_stamp ||
+       std::uint32_t(x.stamp-t.last_stamp)>=0x80000000u)))return;
+    MotionPoint point;for(unsigned i=0;i<3;++i) point.p[i]=x.position[i]/100.;
+    point.yaw=x.yaw*pi/18000.;
+    if(t.ordinal==UINT32_MAX)t=ActorStream{};
+    else if(t.use_repair(a->revision,at))t.path.clear(); // never interpolate back through a superseded path
+    if(!t.path.push(point,t.ordinal+1,x.stamp,at))return;
+    ++t.ordinal;t.last_stamp=x.stamp;t.revision=x.revision;
+    if(x.revision>a->revision){auto moved=*a;moved.position=x.position;moved.yaw=x.yaw;moved.revision=x.revision;campaign.apply(moved);}
+}
 void accept_motions(const std::vector<AgentMotion>& batch,Clock::time_point now) {
     for(const auto& x:batch){
-        auto a=campaign.agent(x.id);
-        // Never create actors from motion. If a reliable semantic update hasn't
-        // arrived yet (or retired the actor), the next heartbeat will repair.
-        if(!a || a->life!=AgentLife::alive || a->revision<x.baseline || a->revision>x.revision)continue;
-        auto& t=actor_tracks[x.id];if(x.revision<t.revision || (t.ordinal && (x.stamp==t.last_stamp || std::uint32_t(x.stamp-t.last_stamp)>=0x80000000u)))continue;
-        MotionPoint point;for(unsigned i=0;i<3;++i) point.p[i]=x.position[i]/100.;
-        point.yaw=x.yaw*pi/18000.;
-        const double at=seconds(now);
-        if(t.ordinal==UINT32_MAX)t=ActorStream{};
-        else if(t.use_repair(a->revision,at))t.path.clear(); // never interpolate back through a superseded path
-        if(!t.path.push(point,t.ordinal+1,x.stamp,at))continue;
-        ++t.ordinal;t.last_stamp=x.stamp;t.revision=x.revision;
-        if(x.revision>a->revision){a->position=x.position;a->yaw=x.yaw;a->revision=x.revision;campaign.apply(*a);}
+        const auto a=campaign.agent(x.id);
+        // Reliable metadata alone establishes the actor. Preserve a bounded
+        // actual received sample only while that exact semantic baseline is
+        // missing; it is not visible or applied to CampaignState yet.
+        if(!a || (a->life==AgentLife::alive&&a->revision<x.baseline)){
+            pending_actor_motion.stage(campaign,x,now);continue;
+        }
+        accept_motion(x,now);
     }
 }

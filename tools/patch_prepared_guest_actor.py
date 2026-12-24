@@ -40,9 +40,9 @@ def edits(root):
     out={}
     path=root/"src/xrGame/Actor.h"
     data=replace(path.read_bytes(),"class CActor : public CEntityAlive,",
-        "namespace oxrmp::guest_actor { class Prepared; }\n\nclass CActor : public CEntityAlive,","friend declaration")
+        "namespace oxrmp::guest_actor { class Prepared; class PreparedView; }\n\nclass CActor : public CEntityAlive,","friend declaration")
     out[path]=replace(data,"    friend class CActorCondition;",
-        "    friend class CActorCondition;\n    friend class oxrmp::guest_actor::Prepared;\n    explicit CActor(bool detached_preparation);","private staging constructor")
+        "    friend class CActorCondition;\n    friend class oxrmp::guest_actor::Prepared;\n    friend class oxrmp::guest_actor::PreparedView;\n    explicit CActor(bool detached_preparation);","private staging constructor")
     # Explicit protected constructor propagation avoids any global/thread-local
     # suppression which an unrelated native factory could accidentally inherit.
     for stem,cls in (("GameObject","CGameObject"),("PhysicsShellHolder","CPhysicsShellHolder"),
@@ -51,6 +51,10 @@ def edits(root):
         data=path.read_bytes()
         old="    "+cls+"();"
         data=replace(data,old,"protected:\n    explicit "+cls+"(bool detached_preparation);\npublic:\n"+old,cls+" constructor access")
+        if cls=="CGameObject":
+            data=replace(data,"class CGameObject : public IGameObject,",
+                "namespace oxrmp::guest_actor { class PreparedView; }\n\nclass CGameObject : public IGameObject,","explicit private visual owner")
+            data=replace(data,"    shared_str NameVisual;", "    shared_str NameVisual;\n    friend class oxrmp::guest_actor::PreparedView;","exact private model name owner")
         if cls=="CEntity":
             data=replace(data,"    CEntityConditionSimple* m_entity_condition;",
                 "    CEntityConditionSimple* m_entity_condition{};","partial condition teardown")

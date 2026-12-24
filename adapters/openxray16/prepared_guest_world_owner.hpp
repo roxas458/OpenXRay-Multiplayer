@@ -58,6 +58,28 @@ public:
             [&]{return verify();},[&]{return actor.close_body();});
     }
 #endif
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    bool hold_body(guest_actor::Prepared& actor,const guest_game::Seed& seed,const guest_actor::binding::Scope& exact){
+        return current()&&level_.OXRMP_PreparedGuestFrontend()&&guest_actor::binding::valid(exact)&&guest_actor::binding::same_identity(exact_,exact)&&
+            exact.host.sequence>=exact_.host.sequence&&
+            (exact.host.sequence!=exact_.host.sequence||(exact.host.body==exact_.host.body&&exact.host.pitch==exact_.host.pitch))&&
+            actor.open_body(serial_,level_.ObjectSpace,level_.Objects,actor_,game_,seed,exact.host);
+    }
+    bool held()const noexcept{
+        // The private Actor's actual body_snapshot checks exact native world
+        // serial, geometry, registration and physics row. No generic step.
+        return serial_&&bound_&&owner()&&!g_bRendering&&persistent_&&settings_&&physics_world()&&level_.OXRMP_PreparedGuestFrontend()&&
+            level_.pLevel&&!level_.Server&&!level_.bReady&&!g_actor&&!(g_ai_space&&g_ai_space->get_alife())&&
+            !level_.CurrentEntity()&&!level_.CurrentControlEntity()&&!level_.CurrentViewEntity()&&
+            socket_.alive()&&scene_.alive()&&actor_.alive()&&game_.alive();
+    }
+    bool publish_scene_rows(const std::vector<const ISpatial*>& rows)noexcept{
+        return held()&&oxrmp_publish_prepared_scene_rows(serial_,&level_.ObjectSpace,&level_.Objects,rows.data(),rows.size());
+    }
+    bool retire_scene_rows()noexcept{
+        return serial_&&retirement_owner()&&oxrmp_retire_prepared_scene_rows(serial_,&level_.ObjectSpace,&level_.Objects);
+    }
+#endif
     bool close()noexcept{
         if(!serial_||!retirement_owner()||!oxrmp_destroy_prepared_world(serial_,&level_.ObjectSpace,&level_.Objects))return false;
         serial_=0;return true;

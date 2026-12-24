@@ -1,5 +1,6 @@
 #include "oxrmp/endpoint.hpp"
 #include "agent_repair_schedule.hpp"
+#include "agent_motion_pending.hpp"
 #include "oxrmp/world_runtime.hpp"
 #include "oxrmp/dropin_bootstrap_wire.hpp"
 #include "oxrmp/observer_journal.hpp"
@@ -147,6 +148,7 @@ struct Endpoint::Impl {
     // reached this peer (join/backpressure). Never transfer paths to a new ID.
     void discard_agent(std::uint64_t old) {
         agent_observed.erase(old);actor_base.erase(old);actor_emitted.erase(old);actor_tracks.erase(old);
+        pending_actor_motion.erase(old);
         for(auto& row:members){
             row.second.agents.erase(old);row.second.repairs.erase(old);row.second.movement.erase(old);
         }
@@ -155,6 +157,12 @@ struct Endpoint::Impl {
         const auto old=campaign.slot_token(state.id);
         if(!campaign.apply(state))return false;
         if(old && old!=state.id)discard_agent(old);
+        // Metadata and lossy motion are different ENet channels. A matching
+        // genuinely received motion may now be promoted without refreshing
+        // its original presentation lifetime. Dead/retired rows revoke it.
+        if(state.life==AgentLife::alive){
+            if(auto sample=pending_actor_motion.take(state,Clock::now()))accept_motion(sample->motion,sample->received);
+        }else pending_actor_motion.erase(state.id);
         return true;
     }
     struct PendingChoice {
@@ -903,7 +911,7 @@ std::vector<Message> Endpoint::poll() {
                 if(m->kind==Kind::sync_command && (!p_->sent_ready || m->sync.level!=p_->level()))continue;
                 if(m->kind==Kind::handoff_request){close();return out;}
                 if(m->kind==Kind::handoff_event && (!p_->sent_ready || m->id!=p_->self))continue;
-                if(m->kind==Kind::agent_motion){p_->accept_motions(m->motions,Clock::now());continue;}
+                if(m->kind==Kind::agent_motion){if(p_->sent_ready)p_->accept_motions(m->motions,Clock::now());continue;}
                 if(m->kind==Kind::agent_batch || m->kind==Kind::quest_batch) {
                     if(!p_->sent_ready) continue;
                     // Keep the accepted event view and the inspectable mirror in agreement.
@@ -911,6 +919,10 @@ std::vector<Message> Endpoint::poll() {
                         auto& rows=m->agents;
                         rows.erase(std::remove_if(rows.begin(),rows.end(),[&](const AgentState& s){if(!p_->apply_agent_lifecycle(s))return true;if(s.life!=AgentLife::alive)p_->actor_tracks.erase(s.id);return false;}),rows.end());
                         if(rows.empty()) continue;
+                        // A promoted real pre-baseline sample may have already
+                        // advanced position/revision on this exact alive row.
+                        // Keep accepted event and inspectable mirror in agreement.
+                        for(auto& row:rows)if(auto current=p_->campaign.agent(row.id))row=std::move(*current);
                     } else {
                         if(party_profile::is_campaign(p_->profile))continue;
                         auto& rows=m->quests;

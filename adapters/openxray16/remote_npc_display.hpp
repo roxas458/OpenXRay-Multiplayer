@@ -7,6 +7,14 @@
 #include "corpse_rig_native.hpp"
 #include "held_visual.hpp"
 #include "ground_loot_spatial.hpp"
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+#include "prepared_guest_scene_rows.hpp"
+#include "prepared_guest_view_contract.hpp"
+#include "persistent_guest_frontend.hpp"
+#include "xrEngine/GameFont.h"
+#include "xrEngine/StringTable/StringTable.h"
+#include "dialogue_view.hpp"
+#endif
 #include "Level.h"
 #include "Actor.h"
 #include "ai_space.h"
@@ -50,6 +58,25 @@ public:
         const auto it=files_.find(id);return it==files_.end()?std::string{}:it->second;
     }
 };
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+// Exact mesh triangle pick, limited by its actual native bounding sphere.
+// This is an observational HUD query only: no stock gameplay ray/event.
+inline std::optional<float> pick_render_mesh(SpatialBase& spatial,IRenderable& renderable,const Fvector& eye,const Fvector& direction,float limit){
+    const auto& sd=spatial.spatial;if(!sd.node_ptr||renderable.renderable_Invisible())return {};
+    auto& data=renderable.GetRenderData();auto* k=data.visual?data.visual->dcast_PKinematics():nullptr;
+    if(!k||!k->LL_BoneCount()||k->LL_BoneCount()>64||!std::isfinite(sd.sphere.R)||sd.sphere.R<=0.f)return {};
+    Fvector relative;relative.sub(eye,sd.sphere.P);
+    const auto b=relative.dotproduct(direction),c=relative.square_magnitude()-sd.sphere.R*sd.sphere.R,disc=b*b-c;
+    if(!std::isfinite(disc)||disc<0.f||(c>0.f&&b>=0.f)||-b-std::sqrt(disc)>limit)return {};
+    auto best=limit;bool found=false;
+    for(u16 bone=0;bone<k->LL_BoneCount();++bone){
+        if(!k->LL_GetBoneVisible(bone)||k->LL_GetData(bone).shape.flags.is(SBoneShape::sfNoPickable))continue;
+        IKinematics::pick_result hit{};hit.dist=best;
+        if(k->PickBone(data.xform,hit,best,eye,direction,bone)&&std::isfinite(hit.dist)&&hit.dist>.05f&&hit.dist<best){best=hit.dist;found=true;}
+    }
+    return found?std::optional<float>(best):std::nullopt;
+}
+#endif
 class Mesh final:public SpatialBase,public RenderableBase {
     bool animated_=false,moving_=false;Direction moving_direction_=Direction::forward;std::atomic<std::uint64_t>& submitted_;
     visual_overlay::Playback observed_;
@@ -83,7 +110,7 @@ public:
         return anim&&visual_overlay::resolve_local_clip(*anim,r.clip,r.kind).valid();
     }
     void place(const Fvector& position,float yaw,bool moving,Direction direction=Direction::forward,const visual_overlay::Row* overlay=nullptr){
-        if(!renderable.visual)return;
+        if(!skeletal()){hide();return;}
         renderable.xform.identity();
         // Host sends atan2(forward.x,forward.z); form the basis explicitly so
         // that world yaw does not pick up a second sign flip from the renderer.
@@ -166,18 +193,62 @@ class Scene final {
     std::map<std::uint64_t,CorpseEntry> corpses_;
     std::map<std::uint64_t,Entry> pool_,companions_,deaths_;std::map<std::uint64_t,Clock::time_point> recently_dead_;Entry host_;Models models_;std::optional<bootstrap::Token> token_;lifetime::Mark link_;
     npc_scene::Track camera_track_;Clock::time_point suppress_npcs_until_{};bool camera_valid_=false;
+    const IGame_Level* native_level_{};const IGame_Persistent* native_persistent_{};const IRender* native_renderer_{};
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    std::string aimed_name_;u32 aimed_frame_=u32(-1);
+    void choose_npc_name(const Endpoint& peer,const bootstrap::Offer& verified){
+        aimed_name_.clear();aimed_frame_=u32(-1);
+        if(!g_pGameLevel||!Level().game)return;
+        const auto names=peer.native_npc_identity_view(verified);const auto poses=peer.npc_scene_view(verified);
+        if(!names||!poses)return;
+        const auto eye=Device.vCameraPosition,direction=Device.vCameraDirection;
+        float closest=30.f;const native_npc_identity::Row* aimed=nullptr;
+        // Every actual visible body can occlude the name. A nearer unknown,
+        // unnamed companion, host or corpse must not label a distant NPC.
+        auto test=[&](auto* mesh,std::uint64_t id,std::uint64_t model){
+            if(!mesh)return;
+            const auto t=pick_render_mesh(*mesh,*mesh,eye,direction,closest);if(!t)return;
+            closest=*t;aimed=nullptr;
+            if(id&&std::any_of(poses->rows.begin(),poses->rows.end(),[&](const auto& r){return r.id==id&&r.model==model;}))
+                aimed=native_npc_identity::match(names,id,model);
+        };
+        test(host_.mesh.get(),0,0);
+        for(const auto& [id,e]:companions_)test(e.mesh.get(),0,0);
+        for(const auto& [id,e]:deaths_)test(e.mesh.get(),0,0);
+        for(const auto& [id,e]:corpses_)test(e.mesh.get(),0,0);
+        for(const auto& [id,e]:pool_)test(e.mesh.get(),id,e.model);
+        if(!aimed||aimed->name.empty())return;
+        collide::rq_result blocker{};
+        if(Level().ObjectSpace.RayPick(eye,direction,closest+.01f,collide::rqtStatic,blocker,nullptr))return;
+        aimed_name_=aimed->name;aimed_frame_=Device.dwFrame;
+    }
+#endif
     std::uint64_t last_reported_=0,last_host_reported_=0,last_companion_reported_=0,last_corpse_reported_=0;
-    void clear_presentation(){pool_.clear();companions_.clear();deaths_.clear();corpses_.clear();recently_dead_.clear();suppress_npcs_until_={};host_={};}
+    void clear_presentation(){pool_.clear();companions_.clear();deaths_.clear();corpses_.clear();recently_dead_.clear();suppress_npcs_until_={};host_={};
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        aimed_name_.clear();aimed_frame_=u32(-1);
+#endif
+    }
     bool native_safe()const{
-        return g_pGameLevel&&g_pGamePersistent&&GEnv.Render&&!GEnv.isDedicatedServer&&Level().pLevel&&
-           !FS.m_Flags.test(CLocatorAPI::flNeedRescan)&&FS.path_exist("$game_meshes$")&&!Level().Server&&!Level().game&&!Level().bReady&&
-           !g_actor&&!Level().CurrentControlEntity()&&!Level().CurrentEntity()&&!Level().CurrentViewEntity()&&
-           !(g_ai_space&&g_ai_space->get_alife());
+        if(!g_pGameLevel||!g_pGamePersistent||!GEnv.Render||GEnv.isDedicatedServer||!Level().pLevel||
+           FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$")||Level().Server||Level().bReady||
+           g_actor||Level().CurrentControlEntity()||Level().CurrentEntity()||Level().CurrentViewEntity()||
+           (g_ai_space&&g_ai_space->get_alife()))return false;
+        if(!Level().game)return true; // old spectator (no native Game or actor)
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        // Actual Game and quarantined actor/body are permitted only under
+        // the gated persistent owner; this does not enable stock AI/callbacks.
+        return guest_frontend::native_context(&Level());
+#else
+        return false;
+#endif
     }
     bool bind(const Endpoint& peer,const bootstrap::Offer& verified){
         const auto live=peer.dropin_link_lifetime();const auto ticket=peer.dropin_offer();
         if(!native_safe()||!live.alive()||!ticket||!bootstrap::same(*ticket,verified)){clear();return false;}
-        if(!token_||!(*token_==verified.token)||!link_.same(live)){clear();token_=verified.token;link_=live;}
+        if(!token_||!(*token_==verified.token)||!link_.same(live)||native_level_!=g_pGameLevel||native_persistent_!=g_pGamePersistent||native_renderer_!=GEnv.Render){
+            clear();token_=verified.token;link_=live;native_level_=g_pGameLevel;native_persistent_=g_pGamePersistent;native_renderer_=GEnv.Render;
+        }
         return true;
     }
     static Fvector position(const npc_scene::Pose& p){Fvector v;v.set(p.metres[0],p.metres[1],p.metres[2]);return v;}
@@ -201,7 +272,7 @@ class Scene final {
             // synthesized fallback outfit if the exact verified asset is absent.
             const auto path=npc_scene::host_model(models_.get(h.model));
             if(!path.empty()){string_path file;const auto asset=path+".ogf";
-                if(FS.exist(file,"$game_meshes$",asset.c_str())){host_.mesh=std::make_unique<Mesh>(path,submitted_host_);++created;}}
+                if(FS.exist(file,"$game_meshes$",asset.c_str())){auto mesh=std::make_unique<Mesh>(path,submitted_host_);++created;if(mesh->skeletal())host_.mesh=std::move(mesh);}}
         }
         const visual_overlay::Row* overlay=nullptr;
         if(actions)for(const auto& row:actions->rows)if(!row.id&&row.model==h.model){overlay=&row;break;}
@@ -290,17 +361,17 @@ class Scene final {
         for(auto it=recently_dead_.begin();it!=recently_dead_.end();)if(now-it->second>std::chrono::milliseconds(1700))it=recently_dead_.erase(it);else ++it;
         if(recently_dead_.size()>max_campaign_agents){pool_.clear();deaths_.clear();recently_dead_.clear();suppress_npcs_until_=now+std::chrono::milliseconds(1700);}
     }
-    bool present_camera(const npc_scene::Pose& q){
-        if(!Device.dwWidth||!Device.dwHeight){clear();return false;}
-        const auto at=position(q);
-        const float h=std::cos(q.pitch);
-        Fvector direction,top,right;
-        direction.set(h*std::sin(q.yaw),std::sin(q.pitch),h*std::cos(q.yaw));
-        right.set(std::cos(q.yaw),0,-std::sin(q.yaw));top.crossproduct(direction,right);
+    bool present_camera_basis(const Fvector& at,const Fvector& direction,const Fvector& top,float fov){
+        if(!Device.dwWidth||!Device.dwHeight||!std::isfinite(fov)||fov<10.f||fov>160.f){clear();return false;}
+        const auto finite=[](const Fvector& v){return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z);};
+        Fvector right;right.crossproduct(top,direction);
+        if(!finite(at)||!finite(direction)||!finite(top)||!finite(right)||
+           std::abs(direction.square_magnitude()-1.f)>.002f||std::abs(top.square_magnitude()-1.f)>.002f||
+           std::abs(right.square_magnitude()-1.f)>.002f||std::abs(direction.dotproduct(top))>.002f){clear();return false;}
         const float aspect=float(Device.dwHeight)/float(Device.dwWidth);
         if(!std::isfinite(aspect)||aspect<.1f||aspect>10.f){clear();return false;}
         Device.vCameraPosition=at;Device.vCameraDirection=direction;Device.vCameraTop=top;Device.vCameraRight=right;
-        Device.fFOV=65.f;Device.fASPECT=aspect;
+        Device.fFOV=fov;Device.fASPECT=aspect;
         Device.mView.build_camera_dir(at,direction,top);
         Device.mProject.build_projection(deg2rad(Device.fFOV),aspect,.1f,300.f);
         Device.mInvView.invert(Device.mView);
@@ -308,16 +379,24 @@ class Scene final {
         Device.mInvFullTransform.invert_44(Device.mFullTransform);
         camera_valid_=true;return true;
     }
+    bool present_camera(const npc_scene::Pose& q){
+        const auto at=position(q);const float h=std::cos(q.pitch);
+        Fvector direction,top,right;
+        direction.set(h*std::sin(q.yaw),std::sin(q.pitch),h*std::cos(q.yaw));
+        right.set(std::cos(q.yaw),0,-std::sin(q.yaw));top.crossproduct(direction,right);
+        return present_camera_basis(at,direction,top,65.f);
+    }
+
 public:
     // clear BEFORE destroying the stage's SpatialSpace or unloading the renderer.
     void clear(){
-        clear_presentation();models_.clear();token_.reset();link_={};camera_track_={};camera_valid_=false;
+        clear_presentation();models_.clear();token_.reset();link_={};camera_track_={};camera_valid_=false;native_level_=nullptr;native_persistent_=nullptr;native_renderer_=nullptr;
         last_reported_=0;last_host_reported_=0;last_companion_reported_=0;last_corpse_reported_=0;submitted_.store(0,std::memory_order_relaxed);submitted_host_.store(0,std::memory_order_relaxed);submitted_companions_.store(0,std::memory_order_relaxed);submitted_corpses_.store(0,std::memory_order_relaxed);
     }
     // Main-thread frame stage only. Derive camera basis/matrices locally; no
     // remote float matrix, fov, clip planes, actor, inputs or stock Ready.
     bool apply_camera(const Endpoint& peer,const bootstrap::Offer& verified){
-        if(!bind(peer,verified))return false;
+        if(!g_pGameLevel||Level().game||!bind(peer,verified))return false;
         const auto shot=peer.npc_camera_view(verified);
         if(!shot||!Device.dwWidth||!Device.dwHeight){clear();return false;}
         const auto now=Clock::now();const auto p=npc_scene::pose(shot->pose);
@@ -333,7 +412,7 @@ public:
     // Eye height is a fixed local presentation offset from authoritative foot
     // coordinates. No input prediction or interpolation through collision.
     bool apply_observer_camera(const Endpoint& peer,const bootstrap::Offer& verified){
-        if(!bind(peer,verified))return false;
+        if(!g_pGameLevel||Level().game||!bind(peer,verified))return false;
         const auto shot=peer.observer_control_view(verified);
         if(!shot||!shot->sequence||!companion_input::valid(shot->body)||
            shot->pitch<-8900||shot->pitch>8900){clear();return false;}
@@ -347,8 +426,56 @@ public:
         if(Level().ObjectSpace.RayPick(start,up,1.45f,collide::rqtStatic,hit,nullptr)){clear();return false;}
         return present_camera(actual);
     }
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    // Only the actual private native first-eye frame is valid after the
+    // persistent owner is established. No fixed spectator offset fallback.
+    bool apply_prepared_camera(const Endpoint& peer,const bootstrap::Offer& verified,const guest_actor::view_contract::CameraFrame& frame){
+        if(!g_pGameLevel||!Level().game||!bind(peer,verified))return false;
+        const auto v=[](const auto& a){return Fvector().set(a[0],a[1],a[2]);};
+        const auto at=v(frame.position);if(!Level().ObjectSpace.GetBoundingVolume().contains(at)){clear();return false;}
+        return present_camera_basis(at,v(frame.direction),v(frame.top),g_fov); // stock no-item first-eye local FOV
+    }
+    // Called after Scene::update, before admitting the next native body
+    // proof. The actual engine tree still needs exact local validation; this
+    // is an inventory of our own current instances, not blanket permission.
+    // Stock yellow hover text on the current verified actual mesh only.
+    // No invented faction/name, no second actor, no through-wall marker.
+    void draw_npc_name(CGameFont* font)const{
+        if(!font||aimed_frame_!=Device.dwFrame||aimed_name_.empty()||Device.dwWidth<160||Device.dwHeight<120)return;
+        auto lang=StringTable().GetCurrentLanguage();const std::string_view l(lang.c_str()?lang.c_str():"");
+        const bool ru=l=="ru"||l=="rus"||l=="russian"||l=="Russian";
+        const auto text=dialogue_view::for_font(aimed_name_,font->IsMultibyte(),ru);if(text.empty())return;
+        const auto color=font->GetColor();const auto alignment=OXRMP_Alignment(*font);
+        font->SetColor(0xfff0e484);font->SetAligment(CGameFont::alCenter);
+        font->Out(float(Device.dwWidth)*.5f,float(Device.dwHeight)*.54f,"%s",text.c_str());
+        font->SetAligment(alignment);font->SetColor(color);
+    }
+    std::optional<std::vector<const ISpatial*>> registered_rows(const Endpoint& peer,const bootstrap::Offer& verified)const{
+        namespace sr=guest_actor::scene_rows;
+        const auto ticket=peer.dropin_offer();const auto link=peer.dropin_link_lifetime();
+        if(!token_||!(*token_==verified.token)||!link_.same(link)||!ticket||!bootstrap::same(*ticket,verified)||!peer.dropin_snapshot_complete()||
+           !g_pGameLevel||!Level().game||native_level_!=g_pGameLevel||native_persistent_!=g_pGamePersistent||native_renderer_!=GEnv.Render)return {};
+        sr::Inventory<const ISpatial*> owned;
+        auto add=[&](sr::Kind kind,std::uint64_t id,std::uint64_t model,auto* mesh){
+            if(!mesh||!mesh->spatial.node_ptr)return true; // hidden/offscreen model has no native row
+            if(mesh->spatial.space!=&g_pGamePersistent->SpatialSpace||mesh->dcast_GameObject()||mesh->dcast_FeelSound()||mesh->dcast_Light()||
+               mesh->dcast_Renderable()!=static_cast<IRenderable*>(mesh)||!mesh->GetRenderData().visual||mesh->renderable_Invisible()||
+               (mesh->spatial.type&~u32(STYPEFLAG_INVALIDSECTOR))!=STYPE_RENDERABLE)return false;
+            return owned.add({kind,id,model,static_cast<const ISpatial*>(mesh)});
+        };
+        if(!add(sr::Kind::host,0,host_.model,host_.mesh.get()))return {};
+        for(const auto& [id,e]:pool_)if(!add(sr::Kind::living,id,e.model,e.mesh.get()))return {};
+        for(const auto& [id,e]:companions_)if(!add(sr::Kind::companion,id,e.model,e.mesh.get()))return {};
+        for(const auto& [id,e]:deaths_)if(!add(sr::Kind::dying,id,e.model,e.mesh.get()))return {};
+        for(const auto& [id,e]:corpses_)if(!add(sr::Kind::corpse,id,e.pose?e.pose->model:0,e.mesh.get()))return {};
+        return owned.pointers();
+    }
+#endif
     void update(const Endpoint& peer,const bootstrap::Offer& verified){
         // Update before render, never from a renderer worker.
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        aimed_name_.clear();aimed_frame_=u32(-1);
+#endif
         if(!bind(peer,verified))return;
         if(!camera_valid_){clear_presentation();return;}
         const auto now=Clock::now();unsigned created=0;
@@ -380,7 +507,7 @@ public:
                 if(created>=2)continue;
                 e.model=r.model;const auto path=models_.get(r.model);
                 if(!path.empty()){string_path file;const auto asset=path+".ogf";
-                    if(FS.exist(file,"$game_meshes$",asset.c_str())){e.mesh=std::make_unique<Mesh>(path,submitted_);++created;}}
+                    if(FS.exist(file,"$game_meshes$",asset.c_str())){auto mesh=std::make_unique<Mesh>(path,submitted_);++created;if(mesh->skeletal())e.mesh=std::move(mesh);}}
             }
             if(!e.mesh)continue;
             e.pose.accept(rows->sequence,npc_scene::pose(r),now);
@@ -389,6 +516,9 @@ public:
             if(actions)for(const auto& x:actions->rows)if(x.id==r.id&&x.model==r.model&&x.kind!=visual_overlay::Kind::death){overlay=&x;break;}
             e.mesh->place(position(p),p.yaw,e.pose.moving(now),Direction::forward,overlay);
         }
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        choose_npc_name(peer,verified);
+#endif
         // Useful for two-copy local acceptance: distinguish actual native
         // main-pass callbacks from receipt of a host NPC roster. No pixel claim.
         const auto n=submitted_.load(std::memory_order_relaxed);

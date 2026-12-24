@@ -6,6 +6,9 @@
 #include <cstdlib>
 #include <cmath>
 #include <string_view>
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+#include "prepared_guest_view_native.hpp"
+#endif
 extern ENGINE_API bool g_bRendering;
 namespace oxrmp::guest_actor {
 namespace {
@@ -142,6 +145,9 @@ void Prepared::clear()noexcept{
     // This candidate never reached net_Spawn: ONLY C++ destruction is legal.
     // Stock net_Destroy asserts and touches Level/game/scheduler, so never call.
     invalidate();
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    if(!close_view()||!close_registration())std::abort();
+#endif
 #if defined(OXRMP_PREPARED_GUEST_BODY)
     if(body_&&!close_body())std::abort();
     physics_seed_.reset();
@@ -155,6 +161,9 @@ void Prepared::clear()noexcept{
 #include "prepared_guest_physics.inc"
 #if defined(OXRMP_PREPARED_GUEST_BODY)
 #include "prepared_guest_body_owner.inc"
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+#include "persistent_guest_actor_native.inc"
+#endif
 #endif
 #else
 namespace oxrmp::guest_actor {

@@ -7,6 +7,10 @@
 class IGame_Level;
 class IGame_Persistent;
 class CInifile;
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+class CLevel;
+namespace oxrmp::guest_actor { class Prepared; }
+#endif
 namespace oxrmp::guest_game {
 // This is a genuine stock single-player-typed client Game resource in the
 // matched full-source fixture only. It has a private stock local_player,
@@ -24,6 +28,9 @@ class Prepared final {
     const std::thread::id thread_=std::this_thread::get_id();
     mutable lifetime::Owner life_;
     mutable bool fenced_{};
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    CLevel* attached_level_{};
+#endif
     void retire()const noexcept{fenced_=true;life_.retire();}
     explicit Prepared(const Seed&);
 public:
@@ -41,6 +48,16 @@ public:
     std::optional<Observation> observe()const noexcept;
     bool matches(const Seed&)const noexcept;
     std::optional<lifetime::Mark> witness(const Seed&)const noexcept;
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    // Install the real local Game resource on the actual restrictive Level
+    // ONLY after exact protected CActor/body registration. The native local
+    // PlayerState remains SKIP/not connected/not ready and not a stock packet
+    // receiver. No host story actor or local task store is installed.
+    bool attach_frontend(CLevel&,guest_actor::Prepared&,const Seed&,const ClockSample&);
+    bool attached_current(const Seed&)const noexcept;
+    bool refresh_frontend(const Seed&,const ClockSample&);
+    bool detach_frontend()noexcept;
+#endif
     void invalidate()const noexcept{retire();}
     void clear()noexcept;
 };

@@ -8,6 +8,7 @@ bool Endpoint::capture_npc_models()const{
 bool Endpoint::observe_npc_models(const std::map<std::uint64_t,std::uint64_t>& models){
     if(!p_->dropin||!p_->server)return false;
     auto withdraw=[&]{
+        p_->npc_identity_rows.clear();
         // One explicit empty generation withdraws the last complete projection
         // promptly when a host scan is invalid. If the wire is unavailable the
         // reader's bounded freshness expiry still removes all meshes.
@@ -24,12 +25,16 @@ bool Endpoint::observe_npc_models(const std::map<std::uint64_t,std::uint64_t>& m
     const auto now=Clock::now();
     if(p_->npc_image&&now-p_->npc_sampled<std::chrono::milliseconds(120))return true;
     npc_scene::Rows rows;rows.reserve(models.size());
+    native_npc_identity::Rows identities;identities.reserve(models.size());
     for(auto [id,model]:models){
         auto a=p_->campaign.agent(id);
         if(!a||!model||a->life!=AgentLife::alive||a->level!=p_->entity_base->level||!valid_agent(*a))return withdraw();
         rows.push_back({id,model,a->position,a->yaw});
+        native_npc_identity::Row identity{id,model,a->section,a->kind,a->story,a->name};
+        if(!native_npc_identity::valid(identity))return withdraw();
+        identities.push_back(std::move(identity));
     }
-    p_->npc_sampled=p_->npc_observed=now;
+    p_->npc_sampled=p_->npc_observed=now;p_->npc_identity_rows=std::move(identities);
     p_->npc_image=std::make_shared<const npc_scene::Image>(npc_scene::Image{++p_->npc_sequence,std::move(rows)});
     return true;
 }

@@ -59,3 +59,22 @@ if(TARGET xrGame AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND BUILD_SHARED_LIBS)
   add_custom_target(oxrmp_check_authored_quest_transaction COMMAND $<TARGET_FILE:oxrmp_native_authored_quest_transaction>
     DEPENDS oxrmp_native_authored_quest_transaction VERBATIM)
 endif()
+
+if(OXRMP_TESTS)
+  add_executable(oxrmp_typed_stock_quest tests/typed_stock_quest.cpp)
+  target_include_directories(oxrmp_typed_stock_quest PRIVATE adapters/openxray16)
+  target_link_libraries(oxrmp_typed_stock_quest PRIVATE oxrmp_core Threads::Threads)
+  add_test(NAME typed_stock_quest_contract COMMAND oxrmp_typed_stock_quest)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME typed_stock_quest_native_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_typed_stock_quest.py")
+  endif()
+endif()
+if(OXRMP_PREPARED_GUEST_GAME_CONTEXT AND TARGET xrGame AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND BUILD_SHARED_LIBS)
+  add_executable(oxrmp_native_typed_stock_metadata EXCLUDE_FROM_ALL tests/native_typed_stock_metadata.cpp)
+  target_include_directories(oxrmp_native_typed_stock_metadata PRIVATE adapters/openxray16
+    "$<TARGET_PROPERTY:xrGame,INCLUDE_DIRECTORIES>" "${XRAY_SOURCE_DIR}/Externals")
+  target_compile_definitions(oxrmp_native_typed_stock_metadata PRIVATE XRGAME_EXPORTS DECLARE_SPECIALIZATION PURE_DYNAMIC_CAST OXRMP_PREPARED_GUEST_GAME_CONTEXT=1)
+  target_link_libraries(oxrmp_native_typed_stock_metadata PRIVATE xrGame oxrmp_core "$<TARGET_PROPERTY:xrGame,LINK_LIBRARIES>")
+  add_custom_target(oxrmp_check_typed_stock_metadata COMMAND $<TARGET_FILE:oxrmp_native_typed_stock_metadata>
+    DEPENDS oxrmp_native_typed_stock_metadata VERBATIM)
+endif()
