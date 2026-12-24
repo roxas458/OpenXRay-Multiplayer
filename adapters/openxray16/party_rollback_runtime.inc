@@ -1,5 +1,6 @@
 ﻿// Included exactly once from Level.cpp's native adapter; no game object escapes its frame.
 #include "party_rollback_hooks.hpp"
+#include "personal_checkpoint_native.hpp"
 #include "dropin_authority_transport.hpp"
 #include "registry_origin_hooks.hpp"
 #include "ordinary_load.hpp"
@@ -202,7 +203,12 @@ void command(const RescueFrame& f){
 }
 void host_save_started() noexcept {
     using namespace impl;
-    if(dropin_local::opt_in()&&native::is_host()){fence_local();r.baseline.clear();}
+    if(dropin_local::opt_in()&&native::is_host()){
+        // Capture the complete private custody set before invalidating the old
+        // pending observer links. The stock save still runs; no new local join
+        // package may publish unless that exact group can be sealed afterward.
+        personal_checkpoint_native::begin();fence_local();r.baseline.clear();
+    }
 }
 void local_lineage_new_game() noexcept {
     impl::loaded_lineage={dropin_lineage::Kind::unmarked,{}};
@@ -292,17 +298,28 @@ void saved_bytes(const char* local_slot,bool exclusive,const std::uint32_t* head
     }catch(...){r.baseline.clear();}
 }
 namespace impl {
-void publish_local()noexcept{
+bool publish_local()noexcept{
     try{
         const auto dir=dropin_local::configured();
         if(dir.empty()||r.recorded_lineage==party_profile::Guid{}||loaded_lineage.kind!=dropin_lineage::Kind::marked||
-            loaded_lineage.id!=r.recorded_lineage||!dropin_local::io::separate(dir,directory()))return;
-        const auto ctx=host_context();if(!ctx.valid())return;
+            loaded_lineage.id!=r.recorded_lineage||!dropin_local::io::separate(dir,directory()))return false;
+        const auto ctx=host_context();if(!ctx.valid())return false;
         const Profile target{Game::call_of_pripyat,std::string("openxray16:")+g_pGameLevel->name().c_str(),native::campaign_manifest(),wire_version};
-        r.baseline.publish_local(ctx,[&](const host_save_baseline::Metadata& meta,const party_disk::Pinned& image){
+        return r.baseline.publish_local(ctx,[&](const host_save_baseline::Metadata& meta,const party_disk::Pinned& image){
             const bootstrap::BaselineId b{meta.epoch,meta.level,meta.receipt,meta.byte_count,meta.generation};
             auto m=dropin_local::describe(target,ctx.world,r.recorded_lineage,b);
             if(!m)return false;
+            const bool exact_native_witness=r.proof&&r.proof->data&&r.proof->base==b&&
+                r.proof->campaign==r.recorded_lineage&&r.proof->data->party==host_writer_scope();
+            // Single atomic group publication precedes the stock-world export.
+            // If any participant/ground item is uncertain, the host save is not
+            // advertised as a coherent drop-in baseline.
+            if(!personal_checkpoint_native::seal(dir.parent_path(),target,r.recorded_lineage,
+                {b.level,b.receipt,b.byte_count},exact_native_witness)){
+                notify("Private inventory checkpoint was not verified. New join snapshot withheld.",
+                    u8"Личные рюкзаки не подтверждены. Новый общий снимок входа не опубликован.");
+                return false;
+            }
             dropin_local::ExportError why{};
             if(!dropin_local::publish(dir,*m,image,&why)){
                 if(why==dropin_local::ExportError::quota)notify("Host export limit or free-space reserve reached. No new join snapshot.",
@@ -321,17 +338,18 @@ void publish_local()noexcept{
             Msg("OXRMP: same-PC host package verified (generation %u); guest gameplay NOT authorized",meta.generation);
             return true;
         });
-    }catch(...){fence_local();}
+    }catch(...){fence_local();return false;}
 }
 }
 void host_save_completed(){
     using namespace impl;
-    if(!bind()||!native::is_host()||!r.incoming||manual.held||r.busy||!safe_save())return;
+    if(!bind()||!native::is_host()||!r.incoming||manual.held||r.busy||!safe_save()){personal_checkpoint_native::finish(false);return;}
     if(dropin_local::opt_in()&&r.recorded_lineage==party_profile::Guid{}){
         notify("No local join snapshot: check the private campaign folder and load its marked host save, or start with a new empty folder.",
                u8"Снимок входа не опубликован: проверьте папку кампании и загрузите её помеченное сохранение либо выберите новую пустую папку.");
     }
-    impl::publish_local(); // before rescue seal moves r.incoming; works while hosting alone
+    const bool published=impl::publish_local(); // before rescue seal moves r.incoming; works while hosting alone
+    personal_checkpoint_native::finish(published);
     if(!r.issuer){std::random_device d;r.issuer=(std::uint64_t(d())<<32)^std::uint64_t(d());if(!r.issuer)r.issuer=1;}
     if(r.generation==UINT32_MAX||!r.host.seal(r.issuer,r.level,++r.generation,native::sync_members(),now())){
         r.incoming.reset();return;}
@@ -354,6 +372,7 @@ party_disk::Pinned loading(const char* slot) noexcept {
 bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged) noexcept{
     using namespace impl;
     // This callback runs before unloading ALife even for ordinary same-map QuickLoad.
+    personal_checkpoint_native::finish(false);
     fence_local(true);r.baseline.clear();loaded_lineage={}; // no inherited authorization during a native restore
     if(!tagged)native::ordinary_load_begin(); // also covers direct native loads not using QuickLoad
     return slot&&bytes&&manual.held&&manual.slot==slot&&manual.held->bytes.size()==n&&
@@ -370,7 +389,7 @@ void loaded(const char* slot,const party_disk::Pinned& bytes,bool matched) noexc
     if(r.authorized&&r.held==bytes&&slot&&r.slot==slot)r.observed_load=true;
 }
 void event_ended() noexcept{using namespace impl;r.authorized=false;r.event_returned=true;}
-void reset() noexcept{using namespace impl;owner_epoch=0;fence_local();try{if(uncertain_departure())lock();r=Runtime{};}catch(...){r.ticket=0;r.authorized=false;}}
+void reset() noexcept{using namespace impl;personal_checkpoint_native::finish(false);owner_epoch=0;fence_local();try{if(uncertain_departure())lock();r=Runtime{};}catch(...){r.ticket=0;r.authorized=false;}}
 bool recovery_required() noexcept {
     using namespace impl;
     return menu_session::wants_campaign() && (bool(manual.held) || (!session()&&uncertain_departure()));
