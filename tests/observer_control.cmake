@@ -1,0 +1,13 @@
+if(OXRMP_TESTS AND OXRMP_ENET AND Python3_Interpreter_FOUND)
+  add_executable(oxrmp_observer_control_codec tests/observer_control_codec.cpp)
+  target_link_libraries(oxrmp_observer_control_codec PRIVATE oxrmp_core)
+  add_test(NAME observer_control_codec COMMAND oxrmp_observer_control_codec)
+  add_executable(oxrmp_observer_control_process tests/observer_control_process.cpp)
+  target_include_directories(oxrmp_observer_control_process PRIVATE adapters/openxray16)
+  target_link_libraries(oxrmp_observer_control_process PRIVATE oxrmp_net)
+  foreach(profile local wan180 wan200)
+    add_test(NAME observer_control_${profile} COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/companion_input_process.py" $<TARGET_FILE:oxrmp_observer_control_process> ${profile} resident)
+    set_tests_properties(observer_control_${profile} PROPERTIES TIMEOUT 25)
+  endforeach()
+endif()

@@ -2,6 +2,7 @@
 #include "oxrmp/resident_links.hpp"
 #include "oxrmp/protocol.hpp"
 #include "oxrmp/dropin_bootstrap.hpp"
+#include "oxrmp/observer_control.hpp"
 #include "oxrmp/entity_probe.hpp"
 #include "oxrmp/npc_scene.hpp"
 #include "oxrmp/local_lifetime.hpp"
@@ -22,7 +23,7 @@ public:
     bool connect(std::uint16_t port, const Profile&, const char* address="127.0.0.1");
     // Explicit, loopback-only experiment. A probe is NOT an admitted player.
     bool listen_dropin(std::uint16_t port,const Profile&,std::uint64_t unique_session,const char* ip="127.0.0.1");
-    bool connect_dropin(std::uint16_t port,const Profile& installed,const char* ip="127.0.0.1",bool observe_scene=false);
+    bool connect_dropin(std::uint16_t port,const Profile& installed,const char* ip="127.0.0.1",bool observe_scene=false,bool control_observer=false);
     bool capture_npc_models() const;
     bool observe_npc_models(const std::map<std::uint64_t,std::uint64_t>& local_mesh_by_incarnation);
     npc_scene::View npc_scene_view(const bootstrap::Offer& verified) const;
@@ -38,6 +39,19 @@ public:
     std::optional<entity_probe::Frame> entity_view() const; // no native pointer, constructor or gameplay action
     std::optional<bootstrap::Offer> dropin_offer() const;
     bool dropin_snapshot_complete() const;
+    // Pending, explicitly selected loopback movement/view only. Never OX
+    // membership, Ready, a native stock CActor, Use or a quest/inventory grant.
+    bool enable_observer_control_host();
+    observer_control::Links observer_control_links() const;
+    bool arm_observer_control(const observer_control::Lease&);
+    bool observer_control_active(const observer_control::Lease&) const;
+    std::optional<companion_input::Move> read_observer_control(const observer_control::Lease&);
+    bool retire_observer_control(const observer_control::Lease&);
+    bool publish_observer_feedback(const observer_control::Lease&,const companion_input::BodyPose&,std::int16_t pitch);
+    bool request_observer_control(const bootstrap::Offer& verified);
+    bool has_observer_control(const bootstrap::Offer& verified) const;
+    bool submit_observer_control(const bootstrap::Offer& verified,const companion_input::Move&);
+    std::optional<observer_control::View> observer_control_view(const bootstrap::Offer& verified) const;
     // Explicit, loopback-only input lab for a separately enrolled host-owned companion.
     // No production path applies one of these intents or turns a use pulse into a quest action.
     bool enable_control_host(std::uint64_t unique_session);

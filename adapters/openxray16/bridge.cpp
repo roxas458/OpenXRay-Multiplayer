@@ -430,6 +430,25 @@ bool resident_feedback(const resident::ControlLease& lease,const companion_input
 std::optional<companion_input::BodyPose> resident_control_view(){
     return !hosting&&shared_campaign()&&resident_guest_enabled()?endpoint->resident_control_view():std::nullopt;
 }
+namespace {
+bool observer_native_enabled(){return host_probe&&flag_enabled("OXRMP_HOST_OBSERVER_WALK")&&is_host()&&shared_campaign();}
+}
+observer_control::Links observer_control_links(){
+    return observer_native_enabled()&&endpoint->enable_observer_control_host()?endpoint->observer_control_links():observer_control::Links{};
+}
+std::optional<companion_input::Move> observer_control(const observer_control::Lease& lease){
+    if(!observer_native_enabled()||lease.session()!=epoch||!endpoint->arm_observer_control(lease))return {};
+    return endpoint->read_observer_control(lease);
+}
+bool observer_control_active(const observer_control::Lease& lease){
+    return observer_native_enabled()&&lease.session()==epoch&&endpoint->observer_control_active(lease);
+}
+bool observer_stop_control(const observer_control::Lease& lease){
+    return is_host()&&shared_campaign()&&lease.session()==epoch&&endpoint->retire_observer_control(lease);
+}
+bool observer_feedback(const observer_control::Lease& lease,const companion_input::BodyPose& body,std::int16_t pitch){
+    return observer_control_active(lease)&&endpoint->publish_observer_feedback(lease,body,pitch);
+}
 companion::Authority companion_authority() noexcept {
     return is_host()&&shared_campaign()?companion::Authority{endpoint.get(),epoch,endpoint->ground_generation()}:companion::Authority{};
 }

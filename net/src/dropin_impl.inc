@@ -5,7 +5,18 @@ bool dropin=false;
 std::optional<lifetime::Owner> observer_link;
 std::optional<bootstrap::Host> probe_host;
 std::optional<bootstrap::Guest> probe_guest;
+struct BoundObserverInput {
+    observer_control::Lease lease;
+    companion_input::Slot input;
+    std::uint32_t feedback_seq{};
+    Clock::time_point feedback_at{};
+};
 struct Probe {
+    bool control_capability=false;
+    std::optional<bootstrap::Offer> control_offer;
+    std::optional<lifetime::Owner> control_link;
+    std::optional<BoundObserverInput> control;
+    std::optional<observer_control::Lease> prior_control;
     std::uint64_t id{};bool entity_subscribed=false;std::uint32_t entity_sent=0;
     bool scene=false,camera=false;std::uint32_t camera_sent=0;std::uint16_t scene_offset=0;std::uint32_t scene_sent=0;npc_scene::View scene_page;
     Clock::time_point scene_started{};
@@ -20,6 +31,7 @@ std::optional<bootstrap::Offer> remote_offer;
 static constexpr auto probe_ttl=std::chrono::milliseconds(2500);
 Clock::time_point last_probe_frame{},probe_queried{},probe_confirmed{};
 std::uint32_t query_number{};bool query_pending=false,live_confirmed=false;
+#include "observer_control_impl.inc"
 bool refresh_probe(Clock::time_point now){
     if(!remote_offer||!probe_guest||!probe_guest->complete())return true;
     if(query_pending)return now-probe_queried<probe_ttl;
@@ -41,6 +53,7 @@ void revoke_probes(){
     for(auto it=probes.begin();it!=probes.end();){
         auto curr=it++;auto& x=curr->second;
         if(!x.offered)continue;
+        revoke_observer(curr->first,x);
         if(!send_bytes(curr->first,bootstrap::wire::control(bootstrap::wire::Control::revoke,*x.offered))){drop_probe(curr->first);continue;}
         x.scene_page.reset();x.scene_sent=0;x.camera_sent=0;x.scene_offset=0;
         x.entity_subscribed=false;x.entity_sent=0;x.offered.reset();x.query_mark=0;x.last_response={};
@@ -54,7 +67,8 @@ bool service_probe(const ENetEvent& e){
     if(e.type==ENET_EVENT_TYPE_CONNECT){
         if(server){
             if(!probe_host||probes.size()>=max_guests||!next){drop_probe(e.peer);return true;}
-            auto& peer=probes[e.peer];peer.id=next++;peer.camera=e.data==npc_scene::camera_capability;peer.scene=peer.camera||e.data==npc_scene::capability;
+            auto& peer=probes[e.peer];peer.id=next++;peer.control_capability=e.data==observer_control::capability;
+            peer.camera=e.data==npc_scene::camera_capability;peer.scene=peer.control_capability||peer.camera||e.data==npc_scene::capability;
             return true;
         }
         return send_bytes(remote,wire::request(profile));
@@ -65,6 +79,7 @@ bool service_probe(const ENetEvent& e){
     }
     if(e.type!=ENET_EVENT_TYPE_RECEIVE)return true;
     std::unique_ptr<ENetPacket,decltype(&enet_packet_destroy)> pkt(e.packet,enet_packet_destroy);
+    if(pkt&&observer_control::wire::prefix(pkt->data,pkt->dataLength))return service_observer(e,pkt->data,pkt->dataLength,now);
     if(!pkt||e.channelID!=0){if(server){drop_probe(e.peer);return true;}return false;}
     const auto* d=pkt->data;const auto n=pkt->dataLength;
     if(server){
@@ -111,6 +126,7 @@ bool service_probe(const ENetEvent& e){
     const auto valid_control=[&](wire::Control c){auto t=wire::controlled(d,n,c);return t&&remote_offer&&remote_offer->token==*t;};
     if(valid_control(wire::Control::revoke)){
         if(probe_guest)probe_guest->fence();
+        reset_observer_guest();
         entity_requested=false;entity_mirror={};npc_mirror={};npc_received={};camera_mirror={};camera_received={};remote_offer.reset();last_probe_frame={};query_pending=live_confirmed=false;return true;
     }
     if(auto q=wire::queried(d,n,wire::Query::response)){
@@ -123,6 +139,7 @@ bool service_probe(const ENetEvent& e){
         if(o->basis!=Basis::live_after_save)return false;
         if(!probe_guest)probe_guest.emplace(o->token.session,o->token.peer);
         if(!probe_guest->begin(*o,profile))return false;
+        reset_observer_guest();
         entity_requested=false;entity_mirror={};npc_mirror={};npc_received={};camera_mirror={};camera_received={};remote_offer=*o;last_probe_frame=now;query_pending=live_confirmed=false;return true;
     }
     if(auto row=std::get_if<Piece>(&*f)){
@@ -137,6 +154,7 @@ void flush_probes(Clock::time_point now){
     for(auto it=probes.begin();it!=probes.end();){
         auto curr=it++;auto* peer=curr->first;auto& m=curr->second;
         if(now-m.started>=std::chrono::milliseconds(pending_ms)){drop_probe(peer);continue;}
+        flush_observer(peer,m,now);
         if(!m.requested||travel_frozen||ground_blocked||!sent_ready)continue;
         auto writable=[&]{return peer->reliableDataInTransit<12288&&enet_list_size(&peer->outgoingCommands)<24;};
         if(!writable())continue;
@@ -144,6 +162,7 @@ void flush_probes(Clock::time_point now){
             auto o=probe_host->offer(m.id,*m.requested,millis(now));if(!o)continue;
             if(!send_bytes(peer,wire::pack(*o))){drop_probe(peer);continue;}
             m.offered=o->token;
+            if(m.control_capability)m.control_offer=*o;
         }
         bool failed=false;
         for(unsigned i=0;i<8&&writable();++i){

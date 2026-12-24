@@ -37,6 +37,7 @@
 #include "companion_native.hpp" // compiled stock preflight; intentionally no factory or gameplay hook
 #include "stock_quest_native.inc"
 #include "resident_actor.hpp"
+#include "pending_resident_actor.hpp"
 namespace oxrmp::runtime {
 namespace {
 bool local_bound=false, faulted=false;
@@ -61,6 +62,7 @@ void diagnostic(const char* line) {
 }
 void clear_components() {
     resident::live().clear();
+    resident::pending_residents().clear();
     ground_native::clear();
     environment_native::clear();
     peer_label::clear();
@@ -120,6 +122,7 @@ void frame(CActor* actor,const char* level) {
             last_frame_report=now;
         }
         resident::live().clear();
+        resident::pending_residents().clear();
         ground_native::suspend();
         journal_runtime::clear(); // never render prior campaign progress over stock reload
         // Do not tear down the transport for a single transient invalid frame.
@@ -222,6 +225,7 @@ void frame(CActor* actor,const char* level) {
         checkpoints::update();
         environment_native::update();
         resident::live().update(actor,campaign_actions_blocked()&&!campaign_loot_passive_seal(),campaign_actions_blocked()||Device.Paused(),diagnostic);
+        resident::pending_residents().update(actor,campaign_actions_blocked(),Device.Paused(),diagnostic);
         if(!native::session_ready()) { clear_components(); return; }
         auto views=native::visible();
         resident::live().presentation(views);

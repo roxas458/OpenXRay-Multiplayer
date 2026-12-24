@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/resident_links.hpp"
 #include "oxrmp/resident_control.hpp"
+#include "oxrmp/observer_control.hpp"
 #include "oxrmp/companion_input.hpp"
 #include <cstdint>
 #include <vector>
@@ -38,6 +39,12 @@ bool resident_control_active(const resident::ControlLease&);
 bool resident_stop_control(const resident::ControlLease&);
 bool resident_feedback(const resident::ControlLease&,const companion_input::BodyPose&);
 std::optional<companion_input::BodyPose> resident_control_view();
+// Separate live Offer-bound serverless observer bodies. Never game roster IDs.
+observer_control::Links observer_control_links();
+std::optional<companion_input::Move> observer_control(const observer_control::Lease&);
+bool observer_control_active(const observer_control::Lease&);
+bool observer_stop_control(const observer_control::Lease&);
+bool observer_feedback(const observer_control::Lease&,const companion_input::BodyPose&,std::int16_t pitch);
 bool companion_member_matches(const companion::Lease&,std::uint64_t actual_peer,const companion::Evidence&,const personal::Binding&);
 companion::Authority companion_authority() noexcept; // owner thread, never serialized
 bool session_ready() noexcept;

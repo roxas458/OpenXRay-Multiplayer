@@ -1,6 +1,7 @@
 // Actual stock CSE constructors, local synthetic INI, no playable frontend.
 #include "StdAfx.h"
 #include "resident_actor.hpp"
+#include "pending_resident_book.hpp"
 #include "xrServerEntities/clsid_game.h"
 #include "oxrmp/endpoint.hpp"
 #include <chrono>
@@ -70,6 +71,125 @@ bool linked_walk(const CDB::MODEL& mesh,const Fbox& bounds){
 }
 
 }
+// Pending offer lifetimes are not ordinary P1/P2 roster identities.
+bool pending_bodies(const CDB::MODEL& mesh,const Fbox& bounds){
+    using namespace oxrmp;
+    using namespace oxrmp::observer_control;
+    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest({{1,2},{3,4}},"observer-native-walk"),wire_version};
+    const auto level=campaign_level_id(profile.adapter);
+    lifetime::Owner one,two;
+    bootstrap::BaselineId base{71,level,1,1024,1};
+    bootstrap::Offer first{{991,71,2,1},profile,base,0,0,99,{88,89},bootstrap::Basis::live_after_save};
+    auto second=first;second.token.peer=3;second.token.serial=2;
+    Links links;links.world=3;links.size=2;
+    links.members[0]={first,one.mark(),3};links.members[1]={second,two.mark(),3};
+    int server,scene,story;Scope scope{&server,&scene,&story,71,3,level};
+    Book<resident::Body> book;
+    unsigned births=0;
+    auto create=[&](const Link& l){
+        ++births;Fvector pos;pos.set(0,.1f,l.offer.token.peer==2?-1.f:1.f);
+        auto body=resident::Body::at_host(pos,fixture_class);
+        if(!body||!body->drive(mesh,bounds,{},0.f))return std::unique_ptr<resident::Body>{};
+        return body;
+    };
+    if(book.sync(scope,links,create)!=2||births!=2)return false;
+    auto a=book.lease(first.token);auto b=book.lease(second.token);
+    if(!a||!b||!a->alive()||!b->alive()||a->same_lifetime(*b))return false;
+    if(!book.observe(*a,[&](resident::Body& x){
+        if(!x.drive(mesh,bounds,{100,0,9000,25},.05f))return false;
+        const auto p=x.walk_pose();return p&&p->position[0]==10&&x.walk_pitch()==25;})||
+       !book.observe(*b,[&](resident::Body& x){const auto p=x.walk_pose();const auto q=x.walk_position();return p&&q&&p->position[0]==0&&q->z==1.f;}))return false;
+    // A revoke retires the offer-specific mark, never merely an apparent ID.
+    one.retire();if(a->alive()||book.observe(*a,[](resident::Body&){return true;}))return false;
+    links.members[0]=links.members[1];links.size=1;
+    if(book.sync(scope,links,create)!=1||a->alive()||!b->alive()||book.observe(*a,[](resident::Body&){return true;}))return false;
+    // A replacement token with the same numeric peer has a new body and
+    // ownership lifetime even if a transport handle is reused.
+    lifetime::Owner replacement;links.members[0].offer.token.serial=3;links.members[0].socket=replacement.mark();
+    if(book.sync(scope,links,create)!=1||b->alive()||births!=3)return false;
+    auto c=book.lease(links.members[0].offer.token);if(!c||!c->alive()||c->same_lifetime(*b))return false;
+    ++scope.world;if(book.sync(scope,links,create)||c->alive())return false;
+    // Pause: no new Body, but discarded scope remains retired.
+    scope.world=links.world;
+    if(book.sync(scope,links,create,false)||book.lease(links.members[0].offer.token)||births!=3)return false;
+    unsigned rejected=0;auto refuse=[&](const Link&){++rejected;return std::unique_ptr<resident::Body>{};};
+    if(book.sync(scope,links,refuse)||book.sync(scope,links,refuse)||rejected!=1)return false;
+    // Matching digits are insufficient when an offer targets another level.
+    ++scope.level;
+    if(book.sync(scope,links,create)||book.lease(links.members[0].offer.token)||births!=3)return false;
+    return !g_actor&&!g_ai_space&&!g_pGameLevel;
+}
+
+// Two actual pending observers never obtain a gameplay member ID or Ready.
+// Their typed motion is executed by two stock private CSEs on a real CDB mesh.
+bool pending_linked_walk(const CDB::MODEL& mesh,const Fbox& bounds){
+    using namespace oxrmp;using namespace std::chrono;
+    using namespace oxrmp::observer_control;using companion_input::Move;
+    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest({{1,2},{3,4}},"observer-wire-walk"),wire_version};
+    const auto level=campaign_level_id(profile.adapter);
+    const std::uint64_t session=71;const party_profile::Guid campaign{700,414};
+    bootstrap::BaselineId base{session,level,821,45000,1};
+    Endpoint host,a,b;std::uint16_t port=46426;
+    while(port<46526&&!host.listen_dropin(port,profile,825))++port;
+    if(port==46526||!host.ready()||!host.enable_observer_control_host()||
+       !a.connect_dropin(port,profile,"127.0.0.1",true,true)||!b.connect_dropin(port,profile,"127.0.0.1",true,true))return false;
+    EnvironmentState sky;sky.level=level;sky.revision=1;sky.cycle="mist";sky.frame_key={77,78};
+    AgentState npc;npc.id=2;npc.section=21;npc.level=level;npc.health=1000;npc.name="Fixture NPC";
+    if(!host.observe_environment(sky)||!host.observe_agent(npc)||!host.publish_agent_scan(true,{{2,AgentLife::alive}})||
+       !host.observe_journal({})||!host.publish_dropin(profile,campaign,base))return false;
+    auto pump=[&](){host.poll();if(a.active())a.poll();if(b.active())b.poll();};
+    auto wait=[&](auto condition){const auto end=steady_clock::now()+seconds(5);do{
+        pump();if(condition())return true;std::this_thread::sleep_for(milliseconds(2));
+    }while(steady_clock::now()<end);return false;};
+    if(!wait([&]{return a.dropin_snapshot_complete()&&b.dropin_snapshot_complete();})||host.observer_control_links().size)return false;
+    const auto oa=a.dropin_offer(),ob=b.dropin_offer();
+    if(!oa||!ob||oa->token.peer==ob->token.peer||!a.request_observer_control(*oa)||!b.request_observer_control(*ob)||
+       !wait([&]{return host.observer_control_links().size==2;}))return false;
+    const auto links=host.observer_control_links();int server,scene,story;
+    Scope scope{&server,&scene,&story,session,links.world,level};
+    Book<resident::Body> book;
+    if(book.sync(scope,links,[&](const Link& l){
+        Fvector born;born.set(0,.1f,l.offer.token==oa->token?-1.f:1.f);
+        auto body=resident::Body::at_host(born,fixture_class);
+        if(!body||!body->drive(mesh,bounds,{},0.f))return std::unique_ptr<resident::Body>{};
+        return body;
+    })!=2)return false;
+    auto la=book.lease(oa->token),lb=book.lease(ob->token);
+    if(!la||!lb||!host.arm_observer_control(*la)||!host.arm_observer_control(*lb)||
+       !wait([&]{return a.has_observer_control(*oa)&&b.has_observer_control(*ob);}))return false;
+    auto publish=[&](const Lease& l){return book.observe(l,[&](resident::Body& x){
+        const auto p=x.walk_pose();return p&&host.publish_observer_feedback(l,*p,x.walk_pitch());});};
+    if(!publish(*la)||!publish(*lb)||!wait([&]{
+        const auto va=a.observer_control_view(*oa),vb=b.observer_control_view(*ob);
+        return va&&vb&&va->body.position[0]==0&&vb->body.position[0]==0&&va->body.position[2]==-100&&vb->body.position[2]==100;
+    }))return false;
+    const Move east{100,0,9000,125},west{100,0,-9000,-250};
+    for(unsigned n=0;n<12;++n){
+        const auto due=steady_clock::now()+milliseconds(55);
+        while(steady_clock::now()<due){pump();std::this_thread::sleep_for(milliseconds(2));}
+        if(!a.submit_observer_control(*oa,east)||!b.submit_observer_control(*ob,west))return false;
+        std::optional<Move> ma,mb;
+        if(!wait([&]{ma=host.read_observer_control(*la);mb=host.read_observer_control(*lb);return ma&&mb&&*ma==east&&*mb==west;}))return false;
+        if(!book.observe(*la,[&](resident::Body& x){return x.drive(mesh,bounds,*ma,.05f);})||
+           !book.observe(*lb,[&](resident::Body& x){return x.drive(mesh,bounds,*mb,.05f);})||!publish(*la)||!publish(*lb))return false;
+        std::optional<companion_input::BodyPose> pa,pb;
+        book.observe(*la,[&](resident::Body& x){pa=x.walk_pose();return bool(pa);});
+        book.observe(*lb,[&](resident::Body& x){pb=x.walk_pose();return bool(pb);});
+        if(!pa||!pb||!wait([&]{
+            const auto va=a.observer_control_view(*oa),vb=b.observer_control_view(*ob);
+            return va&&vb&&va->body==*pa&&vb->body==*pb&&va->pitch==125&&vb->pitch==-250;
+        }))return false;
+    }
+    const auto va=a.observer_control_view(*oa),vb=b.observer_control_view(*ob);
+    if(!va||!vb||va->body.position[0]<58||va->body.position[0]>=69||vb->body.position[0]>-115||
+       a.id()||b.id()||a.ready()||b.ready()||a.is_ready()||b.is_ready()||!host.sync_members().empty())return false;
+    host.fence_dropin();
+    if(la->alive()||lb->alive()||host.observer_control_active(*la)||host.observer_control_active(*lb)||
+       host.publish_observer_feedback(*la,va->body,125)||book.observe(*la,[](resident::Body&){return true;}))return false;
+    if(book.sync(scope,host.observer_control_links(),[](const Link&){return std::unique_ptr<resident::Body>{};}))return false;
+    return wait([&]{return !a.dropin_offer()&&!b.dropin_offer();})&&!a.observer_control_view(*oa)&&!b.observer_control_view(*ob)&&host.sync_members().empty();
+}
+
 int main(){
     using namespace oxrmp;
     static_assert(!std::is_convertible_v<resident::Body*,CSE_Abstract*>);
@@ -125,6 +245,8 @@ int main(){
             for(int i=0;i<25&&!rc;++i)if(!cliff||!cliff->drive(mesh,bounds,east,.05f))rc=13;
             if(!rc&&(cliff->position().x>2.69f||cliff->position().x<2.5f))rc=14;
             if(!rc&&!linked_walk(mesh,bounds))rc=15;
+            if(!rc&&!pending_bodies(mesh,bounds))rc=16;
+            if(!rc&&!pending_linked_walk(mesh,bounds))rc=17;
         }
         first.reset();second.reset();if(g_actor||g_pGameLevel||g_ai_space)rc=6;
 #ifndef MASTER_GOLD
@@ -132,7 +254,7 @@ int main(){
 #endif
         xr_delete(g_object_factory);pSettings=nullptr;
     }Memory._destroy();
-    if(!rc)std::puts("NATIVE_HOST_RESIDENT_OK: distinct non-saving CSEs, stock swept geometry blocks wall/ledge, host pose replaces peer report; two actual ENet guests receive distinct native poses");
+    if(!rc)std::puts("NATIVE_HOST_RESIDENT_OK: distinct non-saving CSEs, stock swept geometry blocks wall/ledge, host pose replaces peer report; two actual ENet guests receive distinct native poses; pending non-ready observers move distinct CSEs and fence withdraws both");
     else std::fprintf(stderr,"NATIVE_HOST_RESIDENT_FAILED: check %d\n",rc);
     return rc;
 }

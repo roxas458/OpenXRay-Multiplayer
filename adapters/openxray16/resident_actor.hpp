@@ -43,6 +43,7 @@ public:
         return walking_&&!walk_fault_&&detached()&&g_Alive()?std::optional<Fvector>(o_Position):std::nullopt;
     }
     std::int16_t walk_yaw()const{return walk_yaw_;}
+    std::int16_t walk_pitch()const{return walk_pitch_;}
     std::uint16_t walk_health()const{return static_cast<std::uint16_t>(std::lround(std::clamp(get_health(),0.f,1.f)*1000.f));}
     bool drive(const CDB::MODEL& mesh,const Fbox& bounds,const companion_input::Move& m,float dt){
         if(walk_fault_||!detached()||!g_Alive()||!companion_input::valid(m)||!std::isfinite(dt)||dt<0||dt>static_walk::max_dt)return false;

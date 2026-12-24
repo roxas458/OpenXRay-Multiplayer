@@ -155,6 +155,10 @@ public:
         if(s.offer.basis!=Basis::checkpoint_bound||s.sent!=s.offer.count()||!same(s.offer,ack.offer)||ack.checksum!=s.offer.checksum)return {};
         s.ready=true;return Admit{s.offer.token};
     }
+    // Queue completion is not an install receipt. A pending observation may
+    // only request its own fully emitted immutable baseline.
+    bool emitted(const Token& token)const{auto it=slots_.find(token.peer);return it!=slots_.end()&&
+        it->second.offer.token==token&&it->second.sent==it->second.offer.count();}
     bool ready(std::uint64_t peer)const{auto it=slots_.find(peer);return it!=slots_.end()&&it->second.ready;}
     void leave(std::uint64_t peer){slots_.erase(peer);}
 };
