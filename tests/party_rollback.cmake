@@ -33,6 +33,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET xrGame AND TARGET xrCore AND BU
     "$<TARGET_PROPERTY:xrGame,INCLUDE_DIRECTORIES>" "${XRAY_SOURCE_DIR}/Externals")
   target_compile_definitions(oxrmp_native_stock_quest_witness PRIVATE XRGAME_EXPORTS DECLARE_SPECIALIZATION PURE_DYNAMIC_CAST)
   target_link_libraries(oxrmp_native_stock_quest_witness PRIVATE xrGame oxrmp_core "$<TARGET_PROPERTY:xrGame,LINK_LIBRARIES>")
+  if(TARGET oxrmp_net)
+    target_compile_definitions(oxrmp_native_stock_quest_witness PRIVATE OXRMP_NATIVE_TEST_OBSERVER_JOURNAL)
+    target_link_libraries(oxrmp_native_stock_quest_witness PRIVATE oxrmp_net)
+  endif()
   add_custom_target(oxrmp_check_stock_quest_witness COMMAND $<TARGET_FILE:oxrmp_native_stock_quest_witness>
     DEPENDS oxrmp_native_stock_quest_witness VERBATIM)
 endif()

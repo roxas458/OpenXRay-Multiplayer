@@ -1,6 +1,7 @@
 #pragma once
 #include "resident_actor.hpp"
 #include "pending_resident_book.hpp"
+#include "pending_resident_render.hpp"
 
 namespace oxrmp::resident {
 inline bool observer_walk_enabled()noexcept{
@@ -12,7 +13,7 @@ inline bool observer_walk_enabled()noexcept{
 // inventory, quest side effects, movement physics character or Ready path.
 class PendingResidents final{
     using Clock=std::chrono::steady_clock;
-    observer_control::Book<Body> book_;
+    observer_control::Book<Body> book_;PendingRender render_;
     Clock::time_point last_step_{};
     std::size_t count_{};
     dynamic_walk::Reservations reservations(const observer_control::Links& links,const bootstrap::Token* except=nullptr){
@@ -28,7 +29,21 @@ class PendingResidents final{
         count_=n;
         if(note){char msg[112];std::snprintf(msg,sizeof msg,"OXRMP: pending observer private native bodies=%u (no gameplay admission)",unsigned(n));note(msg);}
     }
-    void reject(native::Logger note){book_.clear();last_step_={};report(0,note);}
+    void reject(native::Logger note){render_.clear();book_.clear();last_step_={};report(0,note);}
+    void present(CActor& actor,const observer_control::Links& links){
+        try{
+            std::vector<observer_control::Presentation> rows;
+            for(std::size_t i=0;i<links.size;++i){
+                const auto lease=book_.lease(links.members[i].offer.token);
+                if(!lease||!native::observer_control_active(*lease))continue;
+                book_.observe(*lease,[&](Body& b){
+                    if(const auto p=b.walk_pose())rows.push_back({*lease,*p,b.walk_moving(),b.walk_direction()});
+                    return true;
+                });
+            }
+            render_.update(actor,rows);
+        }catch(...){render_.clear();}
+    }
 public:
     void clear(){reject(nullptr);}
     void update(CActor* actor,bool blocked,bool frozen,native::Logger note){
@@ -69,11 +84,11 @@ public:
             // Do not permanently reject a new offer merely because the host is
             // temporarily paused. Existing bodies cannot step while paused.
             const auto n=book_.sync(scope,links,create,!frozen);report(n,note);
-            if(frozen){last_step_=Clock::now();return;}
-            if(!n){last_step_={};return;}
+            if(frozen){render_.clear();last_step_=Clock::now();return;}
+            if(!n){render_.clear();last_step_={};return;}
             const auto now=Clock::now();
             if(last_step_==Clock::time_point{})last_step_=now-std::chrono::milliseconds(50);
-            const auto elapsed=now-last_step_;if(elapsed<std::chrono::milliseconds(50))return;
+            const auto elapsed=now-last_step_;if(elapsed<std::chrono::milliseconds(50)){present(*actor,links);return;}
             last_step_=now;
             const auto dt=std::min(static_walk::max_dt,std::chrono::duration<float>(elapsed).count());
             for(std::size_t i=0;i<links.size;++i){
@@ -93,6 +108,7 @@ public:
                     return true;
                 });
             }
+            present(*actor,links);
         }catch(...){reject(note);if(note)note("OXRMP: pending observer bodies withdrawn; stock campaign not changed");}
     }
 };

@@ -7,6 +7,11 @@
 #include "xrGame/GameTask.h"
 #include "stock_quest_witness.hpp"
 #include <cstdio>
+#ifdef OXRMP_NATIVE_TEST_OBSERVER_JOURNAL
+#include "oxrmp/endpoint.hpp"
+#include <chrono>
+#include <thread>
+#endif
 using namespace oxrmp;namespace q=stock_quest;
 bool phase(ETaskState s,QuestPhase& out){
  if(s==eTaskStateInProgress)out=QuestPhase::active;else if(s==eTaskStateCompleted)out=QuestPhase::completed;
@@ -19,6 +24,29 @@ void fixture_phase(CGameTask& task,ETaskState phase){
  CMemoryWriter w;task.SGameTaskObjective::save(w);w.seek(0);w.w_u32(phase);
  IReader r(w.pointer(),static_cast<int>(w.size()));task.SGameTaskObjective::load(r);
 }
+#ifdef OXRMP_NATIVE_TEST_OBSERVER_JOURNAL
+// No manually authored journal rows on this path. Both editions came directly
+// from the read-only capture of actual pinned CGameTaskRegistry objects above.
+bool pending_native_journal(const JournalBook& before,const JournalBook& after){
+ using namespace std::chrono;
+ const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest({{1,2},{3,4}},"native-observer-stock"),wire_version};
+ const auto level=campaign_level_id(profile.adapter);Endpoint host,early,late;
+ std::uint16_t port=42700;while(port<42750&&!host.listen_dropin(port,profile,825))++port;
+ EnvironmentState sky;sky.level=level;sky.revision=1;sky.cycle="mist";sky.frame_key={77,78};
+ if(port==42750||!host.ready()||!host.observe_environment(sky)||!host.publish_agent_scan(true,{})||
+    !host.observe_journal(before)||!host.publish_dropin(profile,{9,10},{71,level,678,1024,1})||
+    !early.connect_dropin(port,profile,"127.0.0.1",true))return false;
+ auto wait=[&](auto condition){auto end=steady_clock::now()+seconds(4);do{host.poll();early.poll();late.poll();if(condition())return true;std::this_thread::sleep_for(milliseconds(3));}while(steady_clock::now()<end);return false;};
+ if(!wait([&]{return early.dropin_snapshot_complete();}))return false;
+ const auto first=early.dropin_offer();if(!first||!wait([&]{auto b=early.dropin_journal_view(*first);return b&&b->rows==before.rows;}))return false;
+ if(!host.observe_journal(after)||!wait([&]{auto b=early.dropin_journal_view(*first);return b&&b->rows==after.rows;})||
+    !late.connect_dropin(port,profile,"127.0.0.1",true)||!wait([&]{return late.dropin_snapshot_complete();}))return false;
+ auto other=late.dropin_offer();if(!other||bootstrap::same(*first,*other)||!wait([&]{auto b=late.dropin_journal_view(*other);return b&&b->rows==after.rows;}))return false;
+ if(early.id()||late.id()||early.is_ready()||late.is_ready()||!host.sync_members().empty()||late.dropin_journal_view(*first))return false;
+ host.dialogue_barrier(true);
+ return wait([&]{return !early.dropin_offer()&&!late.dropin_offer();})&&!early.dropin_journal_view(*first)&&!late.dropin_journal_view(*other);
+}
+#endif
 int main(){
  Memory._initialize();
  struct Cleanup{~Cleanup(){Memory._destroy();}} cleanup;
@@ -62,5 +90,9 @@ int main(){
   new_active+=row.key.task==journal_capture::content("st_test_next")&&row.key.received==120&&row.phase==QuestPhase::active;
  }
  if(old_done!=1||new_active!=1)return 8;
+#ifdef OXRMP_NATIVE_TEST_OBSERVER_JOURNAL
+ if(!pending_native_journal(active->book,updated->journal))return 10;
+ std::puts("actual stock registry chain streamed to early and late pending observers; rollback revoked both scopes");
+#endif
  std::puts("actual CoP task registry: accepted/completed/failed from stock actor 0; independent callers and excluded private owner, no extra scripts");
 }

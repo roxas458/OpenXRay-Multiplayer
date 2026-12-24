@@ -3,6 +3,7 @@
 #include "resident_actor.hpp"
 #include "pending_resident_book.hpp"
 #include "resident_dynamic_walk.hpp"
+#include "pending_resident_display.hpp"
 #include "xrServerEntities/clsid_game.h"
 #include "oxrmp/endpoint.hpp"
 #include <chrono>
@@ -100,8 +101,31 @@ bool pending_bodies(const CDB::MODEL& mesh,const Fbox& bounds){
         if(!x.drive(mesh,bounds,{100,0,9000,25},.05f))return false;
         const auto p=x.walk_pose();return p&&p->position[0]==10&&x.walk_pitch()==25;})||
        !book.observe(*b,[&](resident::Body& x){const auto p=x.walk_pose();const auto q=x.walk_position();return p&&q&&p->position[0]==0&&q->z==1.f;}))return false;
+    // Actual stock render broad-phase registrations, with a tiny fixture in
+    // place of GPU/model-pool allocation. Presentation follows opaque body
+    // lifetimes, not the numerical peer field or ordinary player roster.
+    ISpatial_DB visual_space("OXRMP pending visuals");Fbox visual_bounds;
+    visual_bounds.set(-12,-12,-12,12,12,12);visual_space.initialize(visual_bounds);
+    struct Marker final:SpatialBase{
+        explicit Marker(ISpatial_DB& space):SpatialBase(space){
+            spatial.type=STYPE_RENDERABLE;spatial.sphere.P.set(0,0,0);spatial.sphere.R=.4f;spatial_register();
+        }
+        ~Marker()override{spatial_unregister();}
+    };
+    DisplayBook<Marker> display;unsigned displayed=0;
+    auto model_create=[&](const std::string&){++displayed;return std::make_unique<Marker>(visual_space);};
+    auto model_place=[](Marker& m,const Presentation& p){
+        m.spatial.sphere.P.set(p.pose.position[0]*.01f,p.pose.position[1]*.01f,p.pose.position[2]*.01f);m.spatial_move();return true;
+    };
+    std::vector<Presentation> rows;
+    auto add_row=[&](const Lease& l){return book.observe(l,[&](resident::Body& x){
+        const auto p=x.walk_pose();if(!p)return false;rows.push_back({l,*p,false,Direction::forward});return true;
+    });};
+    if(!add_row(*a)||!add_row(*b)||display.sync(rows,"actors\\fixture",model_create,model_place)!=2||
+       display.sync(rows,"actors\\fixture",model_create,model_place)!=2||displayed!=2||visual_space.Stats.ObjectCount!=2)return false;
     // A revoke retires the offer-specific mark, never merely an apparent ID.
-    one.retire();if(a->alive()||book.observe(*a,[](resident::Body&){return true;}))return false;
+    one.retire();if(a->alive()||book.observe(*a,[](resident::Body&){return true;})||
+       display.sync(rows,"actors\\fixture",model_create,model_place)!=1||displayed!=2||visual_space.Stats.ObjectCount!=1)return false;
     links.members[0]=links.members[1];links.size=1;
     if(book.sync(scope,links,create)!=1||a->alive()||!b->alive()||book.observe(*a,[](resident::Body&){return true;}))return false;
     // A replacement token with the same numeric peer has a new body and
@@ -109,7 +133,9 @@ bool pending_bodies(const CDB::MODEL& mesh,const Fbox& bounds){
     lifetime::Owner replacement;links.members[0].offer.token.serial=3;links.members[0].socket=replacement.mark();
     if(book.sync(scope,links,create)!=1||b->alive()||births!=3)return false;
     auto c=book.lease(links.members[0].offer.token);if(!c||!c->alive()||c->same_lifetime(*b))return false;
-    ++scope.world;if(book.sync(scope,links,create)||c->alive())return false;
+    rows.clear();if(!add_row(*c)||display.sync(rows,"actors\\fixture",model_create,model_place)!=1||displayed!=3||visual_space.Stats.ObjectCount!=1)return false;
+    ++scope.world;if(book.sync(scope,links,create)||c->alive()||
+       display.sync(rows,"actors\\fixture",model_create,model_place)||visual_space.Stats.ObjectCount)return false;
     // Pause: no new Body, but discarded scope remains retired.
     scope.world=links.world;
     if(book.sync(scope,links,create,false)||book.lease(links.members[0].offer.token)||births!=3)return false;
@@ -299,7 +325,7 @@ int main(){
 #endif
         xr_delete(g_object_factory);pSettings=nullptr;
     }Memory._destroy();
-    if(!rc)std::puts("NATIVE_HOST_RESIDENT_OK: distinct non-saving CSEs, stock swept geometry blocks wall/ledge, host pose replaces peer report; two actual ENet guests receive distinct native poses; pending non-ready observers move distinct CSEs and fence withdraws both; native spatial blockers and companion reservations");
+    if(!rc)std::puts("NATIVE_HOST_RESIDENT_OK: distinct non-saving CSEs, stock swept geometry blocks wall/ledge, host pose replaces peer report; two actual ENet guests receive distinct native poses; pending non-ready observers move distinct CSEs and fence withdraws both; native spatial blockers, companion reservations and exact pending render lifetimes");
     else std::fprintf(stderr,"NATIVE_HOST_RESIDENT_FAILED: check %d\n",rc);
     return rc;
 }

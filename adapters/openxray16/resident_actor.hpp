@@ -17,6 +17,7 @@ class Body final : private CSE_ALifeCreatureActor {
     const Fvector anchor_;
     bool walking_{},walk_moving_{},walk_fault_{};
     std::int16_t walk_yaw_{},walk_pitch_{};
+    Direction walk_direction_=Direction::forward;
     explicit Body(const Fvector& spawn):CSE_ALifeCreatureActor(stock_actor_section()),anchor_(spawn){
         m_bDirectControl=false;m_bALifeControl=false;m_flags.set(flCanSave,false);
         m_dwMoney=0;s_flags.set(M_SPAWN_OBJECT_LOCAL|M_SPAWN_OBJECT_ASPLAYER|M_SPAWN_OBJECT_PHANTOM,false);
@@ -45,6 +46,8 @@ public:
     }
     std::int16_t walk_yaw()const{return walk_yaw_;}
     std::int16_t walk_pitch()const{return walk_pitch_;}
+    bool walk_moving()const{return walk_moving_;}
+    Direction walk_direction()const{return walk_direction_;}
     Fvector reserved_position()const{return walking_?o_Position:anchor_;}
     std::uint16_t walk_health()const{return static_cast<std::uint16_t>(std::lround(std::clamp(get_health(),0.f,1.f)*1000.f));}
     template<class Clear>bool drive(const CDB::MODEL& mesh,const Fbox& bounds,const companion_input::Move& m,float dt,Clear clear){
@@ -54,6 +57,8 @@ public:
         auto step=static_walk::advance(mesh,bounds,at,m,dt);if(!step)return false;
         if(step->moved&&!clear(at,step->foot))*step={at,false};
         o_Position=step->foot;o_model=m.yaw*static_walk::rad;walk_yaw_=m.yaw;walk_pitch_=m.pitch;
+        walk_direction_=std::abs(int(m.side))>std::abs(int(m.forward))?(m.side<0?Direction::left:Direction::right):
+            (m.forward<0?Direction::backward:Direction::forward);
         walk_moving_=step->moved;walking_=true;return true;
     }
     bool drive(const CDB::MODEL& mesh,const Fbox& bounds,const companion_input::Move& m,float dt){
@@ -75,7 +80,7 @@ public:
             v.position={o_Position.x,o_Position.y,o_Position.z};v.body_yaw=o_model;v.health=walk_health();
             const auto pitch=walk_pitch_*static_walk::rad;
             v.look={std::sin(o_model)*std::cos(pitch),std::sin(pitch),std::cos(o_model)*std::cos(pitch)};
-            v.moving=walk_moving_;v.motion=walk_moving_?Motion::walk:Motion::idle;v.direction=Direction::forward;
+            v.moving=walk_moving_;v.motion=walk_moving_?Motion::walk:Motion::idle;v.direction=walk_direction_;
             v.action={};v.pose_age_s=0;return true;
         }
         if(!detached()||!v.health||v.health>1000||!std::isfinite(v.body_yaw)||

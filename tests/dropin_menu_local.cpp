@@ -1,4 +1,5 @@
 #include "dropin_menu_probe.hpp"
+#include "pending_resident_book.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -24,9 +25,9 @@ int main(){
     CHECK(!setenv("OXRMP_ADDRESS","127.0.0.1",1)&&!setenv("OXRMP_LOCAL_DROPIN_DIR",dir.c_str(),1));
 #endif
 #ifdef _WIN32
-    CHECK(!_putenv_s("OXRMP_LOCAL_STATIC_MAP","0"));
+    CHECK(!_putenv_s("OXRMP_LOCAL_STATIC_MAP","0")&&!_putenv_s("OXRMP_LOCAL_CONTROL_OBSERVER","0"));
 #else
-    CHECK(!setenv("OXRMP_LOCAL_STATIC_MAP","0",1));
+    CHECK(!setenv("OXRMP_LOCAL_STATIC_MAP","0",1)&&!setenv("OXRMP_LOCAL_CONTROL_OBSERVER","0",1));
 #endif
     CHECK(dm::opted_in());
     const auto campaign=dropin_local::initialize(dir);CHECK(campaign&&dropin_local::claim(dir,*campaign));
@@ -68,6 +69,52 @@ int main(){
     CHECK(consumed->visit([&](const Endpoint& peer,const bootstrap::Offer& exact){
         inspected=peer.dropin_snapshot_complete()&&exact.campaign==*campaign&&bootstrap::same(exact,*peer.dropin_offer());
     })&&inspected&&host.sync_members().empty());
+    // A read-only retained ticket cannot gain control when a process-local
+    // mode changes. The control capability must have been requested at connect.
+#ifdef _WIN32
+    CHECK(!_putenv_s("OXRMP_LOCAL_CONTROL_OBSERVER","1"));
+#else
+    CHECK(!setenv("OXRMP_LOCAL_CONTROL_OBSERVER","1",1));
+#endif
+    CHECK(!consumed->control_capable()&&!consumed->request_observer_control());
+    CHECK(host.enable_observer_control_host());
+    CHECK(run()==dm::Result::verified_locked&&probe.has_surface()&&probe.surface_current());
+    const auto controlled=probe.take_surface();CHECK(controlled&&controlled->control_capable());
+    CHECK(host.observer_control_links().size==0); // mere title preflight never requests/allocates a body
+    CHECK(controlled->request_observer_control()); // explicit native-stage caller boundary (fixture)
+    auto until=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+    while(host.observer_control_links().size==0&&std::chrono::steady_clock::now()<until){
+        host.poll();controlled->current();std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    const auto links=host.observer_control_links();CHECK(links.size==1&&host.sync_members().empty());
+    struct Body{};
+    observer_control::Book<Body> residents;int server,scene,story;
+    observer_control::Scope scope{&server,&scene,&story,links.members[0].offer.token.epoch,links.world,level};
+    CHECK(residents.sync(scope,links,[](const auto&){return std::make_unique<Body>();})==1);
+    const auto lease=residents.lease(links.members[0].offer.token);CHECK(lease&&host.arm_observer_control(*lease));
+    std::optional<observer_control::View> accepted;
+    const companion_input::BodyPose private_body{{100,200,300},500,1000};
+    until=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+    while(!accepted&&std::chrono::steady_clock::now()<until){
+        host.poll();host.publish_observer_feedback(*lease,private_body,700);
+        controlled->visit([&](const Endpoint& peer,const bootstrap::Offer& exact){accepted=peer.observer_control_view(exact);});
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(accepted&&accepted->grant_serial&&accepted->body==private_body&&accepted->pitch==700);
+    const companion_input::Move move{70,-70,-1200,800};
+    CHECK(!controlled->send_observer_control(move,0)&&!controlled->send_observer_control(move,accepted->grant_serial+1));
+    CHECK(controlled->send_observer_control(move,accepted->grant_serial));
+    std::optional<companion_input::Move> applied;until=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    while(!applied&&std::chrono::steady_clock::now()<until){
+        host.poll();applied=host.read_observer_control(*lease);controlled->current();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(applied&&*applied==move&&host.sync_members().empty());
+#ifdef _WIN32
+    CHECK(!_putenv_s("OXRMP_LOCAL_CONTROL_OBSERVER","0"));
+#else
+    CHECK(!setenv("OXRMP_LOCAL_CONTROL_OBSERVER","0",1));
+#endif
     // A plausible file/metadata name is not proof: same-length corrupt bytes must fail.
     const auto path=dir/(m->slot+".scop");
     {std::fstream f(path,std::ios::in|std::ios::out|std::ios::binary);f.seekp(-1,std::ios::end);f.put('x');}
@@ -76,10 +123,12 @@ int main(){
     ++base.generation;m=dropin_local::describe(profile,world,*campaign,base);
     CHECK(m&&dropin_local::publish(dir,*m,image)&&run()==dm::Result::changed);
     host.fence_dropin();
+    CHECK(!lease->alive()&&!host.observer_control_active(*lease));
+    CHECK(!controlled->send_observer_control(move,accepted->grant_serial));
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
     while(consumed->current()&&std::chrono::steady_clock::now()<deadline){host.poll();std::this_thread::sleep_for(std::chrono::milliseconds(2));}
     CHECK(!consumed->current()&&!consumed->visit([](const Endpoint&,const bootstrap::Offer&){})&&host.sync_members().empty());
     CHECK(std::distance(fs::directory_iterator(saves),fs::directory_iterator{})==1);
     std::ifstream f(saves/"sentinel.scop");std::string value;f>>value;CHECK(value=="untouched");
-    std::cout<<"Main menu preflight/real loopback: correct offer, stale offer, altered bytes, no gameplay member/guest files\n";
+    std::cout<<"Main menu preflight/real loopback: correct offer, exact control grant, stale offer, altered bytes, no gameplay member/guest files\n";
 }
