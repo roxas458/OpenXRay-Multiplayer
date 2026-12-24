@@ -256,7 +256,9 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
                 const char* why=m.reply.result==DialogueResult::too_far?"Move closer to the host's NPC.":
                     m.reply.result==DialogueResult::busy?"Another player is choosing.":
                     m.reply.result==DialogueResult::rate_limited?"Please wait.":
-                    m.reply.result==DialogueResult::stale?"That dialogue choice has expired.":"Choice is not available.";
+                    m.reply.result==DialogueResult::stale?"That dialogue choice has expired.":
+                    shared_campaign()&&m.reply.result==DialogueResult::denied?"The host game did not confirm this reply. Check the quest conditions in the host game.":
+                    "Choice is not available.";
                 talk_local(why);
             }
             else if(m.kind==Kind::contents_snapshot) {

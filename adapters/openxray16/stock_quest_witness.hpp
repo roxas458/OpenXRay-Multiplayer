@@ -65,6 +65,8 @@ public:
     bool permitted()const{return !enabled_||entered_;}
     bool clean()const{return entered_&&clean_;}
 };
+// A verified full journal may change several roots or only objectives in one native callback.
+// An empty key/card publishes that journal without attributing a single quest or reward.
 struct Proof {Context context;Caller caller;JournalKey key;TaskCard card;JournalBook journal;};
 // Local-only once gate. No API in this component can grant, turn in, pay or undo a task.
 class Pass {
@@ -82,12 +84,12 @@ public:
             for(const auto& [key,instance]:before->roots){
                 auto found=after->roots.find(key);if(found==after->roots.end()||found->second!=instance)return {};
             }
-            const JournalRow* changed=nullptr;TaskChange transition=TaskChange::none;
+            const JournalRow* changed=nullptr;TaskChange transition=TaskChange::none;std::size_t transitions=0;
             for(const auto& row:after->book.rows){
                 if(row.objective)continue;
                 auto it=previous.find(row.key);
                 if(it!=previous.end()&&it->second==row.phase)continue;
-                if(changed)return {};
+                ++transitions;
                 if(it==previous.end()){
                     if(row.phase!=QuestPhase::active)return {};
                     transition=TaskChange::accepted;
@@ -96,7 +98,8 @@ public:
                 }else return {};
                 changed=&row;
             }
-            if(!changed)return {};
+            if(before->book.rows==after->book.rows)return {};
+            if(transitions!=1)return Proof{after->context,who,{},{},std::move(after->book)};
             auto label=changed->title;
             while(label.size()>dialogue_label_max || (!label.empty()&&!valid_dialogue_label(label)))label.pop_back();
             if(label.empty())return {};

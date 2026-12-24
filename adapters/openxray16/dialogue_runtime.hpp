@@ -186,6 +186,7 @@ inline void update_dialogue(){
    if(text=="Conversation requested. The host must be near this NPC.")text=journal_view::tr(true,"",u8"Запрос отправлен. Хост должен находиться рядом с этим NPC.");
    else if(text=="Request delivered. Waiting for the host game.")text=journal_view::tr(true,"",u8"Запрос доставлен. Ждём диалога на хосте.");
    else if(text=="Shared NPC unavailable. No local dialogue or quest started.")text=journal_view::tr(true,"",u8"Общий диалог недоступен. Локальное задание не запущено.");
+   else if(text=="The host game did not confirm this reply. Check the quest conditions in the host game.")text=journal_view::tr(true,"",u8"Хост не подтвердил ответ. Проверьте условия задания в игре хоста.");
    else if(text=="Choice is not available.")text=journal_view::tr(true,"",u8"Этот ответ недоступен. Проверьте условия задания на хосте.");
    else if(text=="That dialogue choice has expired.")text=journal_view::tr(true,"",u8"Диалог изменился. Выберите ответ из нового списка.");
    else if(text=="This is the party conversation. Hold Left Alt to choose.")text=journal_view::tr(true,"",u8"Это общий диалог. Удерживайте левый Alt для выбора ответа.");

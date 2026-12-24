@@ -41,5 +41,15 @@ int main(){
  if(submit.finish(scan(),raven))return 5;
  fixture_phase(*t,eTaskStateFail);q::Pass fail(active,raven);auto f=fail.finish(scan(),raven);
  if(!f||f->card.change!=TaskChange::failed)return 6;
+ // A single hand-in may complete one native task and register its successor.
+ fixture_phase(*t,eTaskStateCompleted);
+ auto* next=xr_new<CGameTask>();next->m_ID="st_test_next";next->m_ReceiveTime=120;
+ next->m_Title="Visit the guide";next->m_icon_rect.set(0,0,1,1);
+ fixture_phase(*next,eTaskStateInProgress);auto* tasks=registry.object(0);
+ tasks->emplace_back(next->m_ID);tasks->back().game_task=next;
+ q::Pass chain(active,raven);auto updated=chain.finish(scan(),raven);
+ if(!updated||updated->key.task||updated->card.change!=TaskChange::none||
+    updated->journal.rows.size()!=2||updated->journal.rows[0].phase!=QuestPhase::completed||
+    updated->journal.rows[1].phase!=QuestPhase::active)return 7;
  std::puts("actual CoP task registry: accepted/completed/failed from stock actor 0; independent callers, no extra scripts");
 }

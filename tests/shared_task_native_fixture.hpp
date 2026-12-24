@@ -55,7 +55,8 @@ struct UI {void* top=nullptr;void* TopInputReceiver(){return top;}};
 inline UI* CurrentGameUI(){static UI u;return &u;}
 inline bool has_item=false;
 inline unsigned scripts=0,rewards=0;
-inline Task task;
+inline Task task,followup;
+inline bool is_chain(){return std::getenv("OXRMP_QUEST_TEST_CHAIN")!=nullptr;}
 struct DialogManager;
 struct CPhrase {
  shared_str id;
@@ -88,7 +89,12 @@ struct CUITalkWnd {
   ++scripts;
   if(box.m_ClickedQuestionID=="accept"&&level.tasks.rows.empty()){level.tasks.rows.push_back({task.m_ID,&task});return true;}
   if(box.m_ClickedQuestionID=="turn_in"&&!level.tasks.rows.empty()&&has_item&&task.phase==eTaskStateInProgress){
-   has_item=false;task.phase=eTaskStateCompleted;++rewards;return true;
+   has_item=false;task.phase=eTaskStateCompleted;++rewards;
+   if(is_chain()){
+    followup.m_ID="test_followup";followup.m_ReceiveTime=102;followup.root.m_Title="Next errand";
+    level.tasks.rows.push_back({followup.m_ID,&followup});
+   }
+   return true;
   }
   throw std::runtime_error("unapproved native script invoked");
  }

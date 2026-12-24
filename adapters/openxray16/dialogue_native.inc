@@ -64,14 +64,17 @@ bool CUITalkWnd::OXRMP_Commit(bool remote){
  if(TopicMode()){
   if(!m_pOurDialogManager->HaveAvailableDialog(id))return reject(DialogueResult::stale);
   auto dialog=m_pOurDialogManager->GetDialogByID(id);
-  if(!dialog||!dialog->Precondition(m_pActor,npc))return reject(DialogueResult::unavailable);
+  if(!dialog)return reject(DialogueResult::stale);
+  if(!dialog->Precondition(m_pActor,npc))return reject(native::shared_campaign()?DialogueResult::denied:DialogueResult::unavailable);
  }else{
   if(!m_pCurrentDialog->IsInited()||m_pCurrentDialog->IsFinished()||
     !m_pCurrentDialog->IsWeSpeaking(m_pOurDialogManager)||m_pCurrentDialog->OtherSpeaker()!=m_pOthersDialogManager)
    return reject(DialogueResult::stale);
   CPhrase* found=nullptr;for(auto* phrase:m_pCurrentDialog->PhraseList())if(phrase&&phrase->GetID()==id)found=phrase;
-  if(!found||found->IsDummy()||!found->GetScriptHelper()->Precondition(m_pActor,npc,m_pCurrentDialog->GetDialogID().c_str(),
-    m_pCurrentDialog->GetLastPhraseID().c_str(),id.c_str()))return reject(DialogueResult::unavailable);
+  if(!found||found->IsDummy())return reject(DialogueResult::unavailable);
+  if(!found->GetScriptHelper()->Precondition(m_pActor,npc,m_pCurrentDialog->GetDialogID().c_str(),
+    m_pCurrentDialog->GetLastPhraseID().c_str(),id.c_str()))
+   return reject(native::shared_campaign()?DialogueResult::denied:DialogueResult::unavailable);
  }
  const bool campaign=native::shared_campaign();
  if(req&&campaign&&!runtime::campaign_talk_access(m_pOthersInvOwner->object_id()))return reject(DialogueResult::unavailable);

@@ -48,13 +48,18 @@ int main(int argc,char** argv)try{
  dialogue_invites::Window prompt;Clock::time_point approach{};unsigned missed=0;
  Clock::time_point retry{},freeze_after{},until=Clock::now()+std::chrono::seconds(15);
  while(Clock::now()<until){
+  auto finished_edition=[&](const JournalPtr& b){
+   return b&&!b->omitted&&(b->epoch&1u)&&b->revision&&b->rows.size()==(is_chain()?2u:1u)&&
+     b->rows.front().phase==QuestPhase::completed&&b->rows.front().key.task==journal_capture::content("test_errand")&&
+     b->rows.front().key.received==task.m_ReceiveTime&&b->rows.front().title=="Mechanic's errand"&&
+     (!is_chain()||(b->rows.back().phase==QuestPhase::active&&b->rows.back().key.task==journal_capture::content("test_followup")&&
+       b->rows.back().key.received==102&&b->rows.back().title=="Next errand"));
+  };
   if(role=="late"){
    if(all("done")){ // do not even initiate the fourth connection until after the reward and journal were committed
     native::tick([](const char*){},"zaton",pos,look,0,1,Motion::idle,Direction::forward,false,"actors/stalker",{},1.f,{},world);
     const auto b=native::journal();
-    if(native::shared_campaign()&&b&&b->revision&&(b->epoch&1u)&&!b->omitted&&b->rows.size()==1&&
-       b->rows.front().phase==QuestPhase::completed&&b->rows.front().key.task==journal_capture::content("test_errand")&&
-       b->rows.front().key.received==task.m_ReceiveTime&&b->rows.front().title=="Mechanic's errand"){
+    if(native::shared_campaign()&&finished_edition(b)){
      need(!scripts&&!rewards,"late join must not replay old reward");
      mark("late.seen");std::cout<<"BRIDGE_RUNTIME_OK late: confirmed full completed journal; native scripts=0 rewards=0\n";
      native::stop();return 0;
@@ -63,9 +68,9 @@ int main(int argc,char** argv)try{
    std::this_thread::sleep_for(std::chrono::milliseconds(3));continue;
   }
   if(all("done")&&(!std::getenv("OXRMP_QUEST_TEST_LATE")||seen("late.seen"))){
-   need(accepted==1&&completed==1,"missing cards");
+   need(accepted==1&&completed==(is_chain()?0u:1u),"only unambiguous single-root outcomes produce a card");
    need(scripts==(host?2u:0u)&&rewards==(host?1u:0u),"native side effects");
-   std::cout<<"BRIDGE_RUNTIME_OK "<<role<<": accepted=1 completed=1 native scripts="<<scripts<<" rewards="<<rewards<<"\n";
+   std::cout<<"BRIDGE_RUNTIME_OK "<<role<<": accepted cards="<<accepted<<" completed cards="<<completed<<" chain="<<is_chain()<<" native scripts="<<scripts<<" rewards="<<rewards<<"\n";
    native::stop();return 0;
   }
   native::tick([](const char*){},"zaton",pos,look,0,1,Motion::idle,Direction::forward,false,"actors/stalker",{},1.f,{},world);
@@ -136,7 +141,7 @@ int main(int argc,char** argv)try{
    if(!stage){need(request_quest(),"missing-item request");stage=1;}
    else if(stage==2&&Clock::now()>=retry){need(request_quest(),"turn in");stage=3;}
   }
-  for(const auto& row:native::talk_notices())if(!first&&!host&&stage==1&&row=="Choice is not available."){
+  for(const auto& row:native::talk_notices())if(!first&&!host&&stage==1&&row=="The host game did not confirm this reply. Check the quest conditions in the host game."){
    stage=2;mark("missing");retry=Clock::now()+std::chrono::milliseconds(400);
   }
   for(const auto& [who,c]:native::talk_task_cards()){
@@ -145,9 +150,8 @@ int main(int argc,char** argv)try{
    else if(c.change==TaskChange::completed){need(who=="Raven"&&++completed==1&&seen("missing"),"turn-in by Raven");}
    else need(false,"wrong journal transition");
   }
-  if(accepted&&completed&&current_book&&active_edition&&current_book->revision>active_edition&&
-     current_book->rows.size()==1&&!current_book->omitted&&current_book->rows.front().phase==QuestPhase::completed&&
-     current_book->rows.front().key.task==journal_capture::content("test_errand")&&!seen(role+".done"))mark(role+".done");
+  if(accepted&&(is_chain()||completed)&&active_edition&&finished_edition(current_book)&&current_book->revision>active_edition&&
+     !seen(role+".done"))mark(role+".done");
   std::this_thread::sleep_for(std::chrono::milliseconds(3));
  }
  std::cerr<<role<<" timed out stage "<<stage<<" cards "<<accepted<<"/"<<completed<<"\n";return 2;
