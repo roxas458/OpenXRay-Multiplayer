@@ -1,5 +1,6 @@
 #pragma once
 #include "actor_spatial.hpp"
+#include "ground_target.hpp"
 #include <cmath>
 
 namespace oxrmp::ground_render {
@@ -17,4 +18,13 @@ inline bool place_bounds(SpatialBase& item,const Fmatrix& transform,const Fbox& 
     visual::sync_actor_spatial(item,transform,model);
     return true;
 }
+// Use the visual's own translated world bounds, not its origin or a fixed label
+// radius. A failed/unregistered item may never describe a HUD target.
+inline bool target_bounds(const SpatialBase& item,const Fmatrix& transform,const Fbox& local,ground_target::Row& row){
+    if(!item.spatial.node_ptr||!local.is_valid())return false;
+    Fbox b;b.xform(local,transform);
+    row.low={b.vMin.x,b.vMin.y,b.vMin.z};row.high={b.vMax.x,b.vMax.y,b.vMax.z};
+    return true;
+}
+
 }

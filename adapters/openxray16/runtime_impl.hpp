@@ -74,8 +74,8 @@ bool campaign_actions_blocked() noexcept { return party_rollback::actions_blocke
 bool campaign_loot_passive_seal() noexcept { return party_rollback::loot_snapshot_only(); }
 void campaign_destroyed(std::uint16_t id) noexcept { campaign_native::destroyed(id); }
 bool host_name(CGameObject* object,CGameFont* font,std::string& display) { return host_field::name(object,font,display); }
-void pick_peer_target(float distance){peer_label::choose(distance);}
-bool draw_peer_target(CGameFont* f,std::uint32_t color){return peer_label::draw(f,color);}
+void pick_peer_target(float distance){peer_label::choose(distance);ground_target_native::choose(distance);}
+bool draw_peer_target(CGameFont* f,std::uint32_t color){return peer_label::draw(f,color)||ground_target_native::draw(f,color);}
 void draw_campaign() { host_field::draw(); campaign_native::draw(); }
 void draw_journal(IUIShader& shader) { journal_view_native::draw(shader); dialogue_hud::draw(shader); }
 bool journal_key(int key,bool alt){return journal_runtime::key(key,alt);}
