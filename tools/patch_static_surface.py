@@ -95,6 +95,16 @@ def other_guards(engine,game,menu):
         if (!m_pMainMenu->IsActive()) m_pMainMenu->DestroyInternal(false);
         return; // scene owner, NOT stock SP/AI/scripts/scheduler
     }'''),
+        (b'void CGamePersistent::OnAppEnd()\n{',b'''void CGamePersistent::OnAppEnd()
+{
+    // Normal SDL close queues KERNEL:disconnect before quit. Also make a
+    // direct application shutdown safe while renderer/input are still alive.
+    if (oxrmp::static_surface::owned(g_pGameLevel))
+    {
+        g_pGameLevel->net_Stop();
+        DestroyLevel(g_pGameLevel);
+        Disconnect();
+    }'''),
         (b'    if (E == eQuickLoad)\n    {',b'''    if (E == eQuickLoad && oxrmp::static_surface::owned(g_pGameLevel))
     {
         pstr ignored = pstr(P1); xr_free(ignored); return;

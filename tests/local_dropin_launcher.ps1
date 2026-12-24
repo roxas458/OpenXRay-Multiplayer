@@ -7,7 +7,7 @@ function Assert-OxrTest($ok,[string]$why){if(!$ok){throw "FAILED: $why"}}
 function Reject-OxrTest([scriptblock]$f,[string]$why){$no=$false;try{& $f|Out-Null}catch{$no=$true};Assert-OxrTest $no $why}
 $parent=if(Test-OxrWindows){[Environment]::GetFolderPath('LocalApplicationData')}else{[IO.Path]::GetTempPath()}
 $oldVars=@{}
-foreach($name in @('OXRMP_APPLY_WORLD','OXRMP_LOCAL_DROPIN_DIR','OXRMP_PORT')){$oldVars[$name]=[Environment]::GetEnvironmentVariable($name,'Process')}
+foreach($name in @('OXRMP_APPLY_WORLD','OXRMP_LOCAL_DROPIN_DIR','OXRMP_PORT','OXRMP_LOCAL_STATIC_MAP','OXRMP_LOCAL_SPECTATOR')){$oldVars[$name]=[Environment]::GetEnvironmentVariable($name,'Process')}
 $dir=Join-Path $parent ('oxrmp-launcher-'+[guid]::NewGuid().ToString('N'))
 $one=Join-Path $dir 'GOG games host';$two=Join-Path $dir 'GOG games client';$sessionDir=Join-Path $dir 'playtest'
 try{
