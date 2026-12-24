@@ -1,5 +1,5 @@
 if(OXRMP_TESTS)
-  foreach(name IN ITEMS party_rollback_file party_rollback_session save_world_witness stock_quest_witness host_save_baseline dropin_local_package dropin_local_lineage host_only_rollback)
+  foreach(name IN ITEMS party_rollback_file party_rollback_session save_world_witness stock_quest_witness host_save_baseline dropin_local_package dropin_local_lineage host_only_rollback host_only_recovery)
     add_executable(oxrmp_${name}_test tests/${name}.cpp)
     target_include_directories(oxrmp_${name}_test PRIVATE adapters/openxray16)
     target_link_libraries(oxrmp_${name}_test PRIVATE oxrmp_core)
@@ -18,6 +18,13 @@ endif()
 # Pinned Linux xrGame exports task-class symbols; the Windows DLL does not.
 # The same hooks are compiled into xrGame on all platforms.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET xrGame AND TARGET xrCore AND BUILD_SHARED_LIBS)
+  add_executable(oxrmp_native_host_only_recovery EXCLUDE_FROM_ALL tests/native_host_only_recovery.cpp)
+  target_include_directories(oxrmp_native_host_only_recovery PRIVATE adapters/openxray16
+    "$<TARGET_PROPERTY:xrGame,INCLUDE_DIRECTORIES>" "${XRAY_SOURCE_DIR}/Externals")
+  target_compile_definitions(oxrmp_native_host_only_recovery PRIVATE XRGAME_EXPORTS DECLARE_SPECIALIZATION PURE_DYNAMIC_CAST)
+  target_link_libraries(oxrmp_native_host_only_recovery PRIVATE xrGame oxrmp_core "$<TARGET_PROPERTY:xrGame,LINK_LIBRARIES>")
+  add_custom_target(oxrmp_check_host_only_recovery COMMAND $<TARGET_FILE:oxrmp_native_host_only_recovery>
+    DEPENDS oxrmp_native_host_only_recovery VERBATIM)
   add_executable(oxrmp_native_stock_journal_witness EXCLUDE_FROM_ALL tests/native_stock_journal_witness.cpp)
   target_include_directories(oxrmp_native_stock_journal_witness PRIVATE adapters/openxray16
     "$<TARGET_PROPERTY:xrGame,INCLUDE_DIRECTORIES>" "${XRAY_SOURCE_DIR}/Externals")

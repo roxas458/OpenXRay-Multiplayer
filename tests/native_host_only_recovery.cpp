@@ -1,0 +1,78 @@
+// Real pinned CoP CMemoryWriter, RTC compression and stock IReader validation.
+// This controlled fixture has no retail ALife, scripts, live actor or stock restart.
+#include "Common/Common.hpp"
+#include "xrCore/xrCore.h"
+#include "xrCore/Compression/rt_compressor.h"
+#include "xrServerEntities/alife_space.h"
+#include "xrServerEntities/xrMessages.h"
+#include "xrScriptEngine/xrScriptEngine.hpp"
+#include "xrScriptEngine/ScriptExporter.hpp"
+#include "xrGame/saved_game_wrapper.h"
+#include "host_only_recovery.hpp"
+#include "pending_inventory_startup.hpp"
+#include <chrono>
+#include <iostream>
+using namespace oxrmp;
+namespace fs=std::filesystem;namespace hor=host_only_rollback;
+#define CHECK(x) do{if(!(x)){std::cerr<<"native host recovery failed "<<__LINE__<<": " #x "\n";return 1;}}while(false)
+int main(){
+    static_assert(ALIFE_VERSION==7 && M_SPAWN==1 && M_UPDATE==0);
+    Memory._initialize();struct MemoryCleanup{~MemoryCleanup(){Memory._destroy();}} memory_cleanup;
+    const auto root=fs::temp_directory_path()/("oxrmp-host-only-native-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    CHECK(dropin_local::io::make_private_leaf(root));
+    struct Cleanup{fs::path d;~Cleanup(){std::error_code e;fs::remove_all(d,e);}} cleanup{root};
+    const auto transfer=root/"transfer",saves=root/"saves";
+    CHECK(dropin_local::io::make_private_leaf(saves));
+    const auto campaign=dropin_local::initialize(transfer);CHECK(campaign&&dropin_local::claim(transfer,*campaign));
+    const std::string session="00000000000000010000000000000002",player="00000000000000030000000000000004";
+    const auto member_marker=session+player;
+    CHECK(dropin_local::io::write(root,"guest.member",dropin_local::Bytes(member_marker.begin(),member_marker.end())));
+    const party_profile::World world{{7,8},{9,10}};
+    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,"local-"+session),wire_version};
+    const auto level=campaign_level_id(profile.adapter);const auto member=dropin_member::binding(transfer,profile,*campaign);CHECK(member);
+    personal::Store store(root);CHECK(store.join(*member,personal::Arrival::first).status==personal::Status::created);
+    CMemoryWriter w;
+    w.open_chunk(ALIFE_CHUNK_DATA);w.w_u32(ALIFE_VERSION);w.close_chunk();
+    w.open_chunk(GAME_TIME_CHUNK_DATA);w.w_u64(0x0123456789abcdefULL);w.w_float(12.0f);w.w_float(10.0f);w.close_chunk();
+    w.open_chunk(SPAWN_CHUNK_DATA);w.open_chunk(0);w.w_stringZ("all");w.w(world.spawn.data(),sizeof(world.spawn));
+    w.close_chunk();w.open_chunk(1);w.w_u32(0);w.close_chunk();w.close_chunk();
+    w.open_chunk(OBJECT_CHUNK_DATA);w.w_u32(1);w.w_u16(8);w.w_u16(M_SPAWN);w.w_stringZ("actor");w.w_u16(2);w.w_u16(M_UPDATE);w.close_chunk();
+    w.open_chunk(REGISTRY_CHUNK_DATA);w.w_u32(0);w.close_chunk();
+    auto lineage=dropin_lineage::encode(*campaign);w.w_chunk(dropin_lineage::tag,lineage.data(),lineage.size());
+    const auto facts=host_save_baseline::inspect(w.pointer(),w.size());CHECK(facts&&facts->objects==1&&facts->lineage==*campaign&&facts->spawn==world.spawn);
+    const auto n=static_cast<u32>(w.size());std::vector<std::uint8_t> compressed(rtc_csize(n));rtc_initialize();
+    const auto size=rtc_compress(compressed.data(),compressed.size(),w.pointer(),n);CHECK(size&&size<=compressed.size());
+    const checkpoint_file::Header h{u32(-1),ALIFE_VERSION,n};
+    const auto image=party_disk::capture(h.data(),compressed.data(),size);CHECK(image);
+    int server,scene,story,actor;hor::Owner owner{&server,&scene,&story,&actor,world,77,level,1,0,0};
+    bootstrap::BaselineId base{owner.epoch,level,image->receipt,image->bytes.size(),1};
+    const auto m=dropin_local::describe(profile,world,*campaign,base);CHECK(m&&dropin_local::publish(transfer,*m,image));
+    CHECK(store.seal_checkpoint(profile,*campaign,{level,image->receipt,image->bytes.size()},{{*member,1,personal::starter()}}).status==personal::Status::created);
+    save_world_witness::Ledger ledger;auto sample=std::make_shared<save_world_witness::Sample>();
+    sample->party={world,owner.epoch,level,owner.actor_id,{1}};sample->objects.push_back({owner.actor_id,UINT16_MAX,UINT16_MAX,1});
+    sample->journal={1,0,8,90};sample->object_digest=91;auto proof=ledger.seal(sample,sample->party,*campaign,base,facts->objects);CHECK(proof);
+    hor::Gate gate;hor::Recovery restore;
+    CHECK(gate.arm(owner,hor::Life::alive,{*m,*proof,image,transfer}));
+    const auto death=gate.observe(owner,hor::Life::dead);auto confirmed=gate.take_death();CHECK(death&&death->eligible&&confirmed&&restore.offer(std::move(*confirmed)));
+    const hor::Context live{owner,profile,transfer};
+    const auto command=restore.prepare(live,hor::Life::dead,saves,111,100);CHECK(command);
+    CHECK(restore.authorize(live,hor::Life::dead,command->slot,111,101));
+    auto pin=restore.loading(command->slot.c_str());CHECK(pin==image);
+    IReader r(const_cast<std::uint8_t*>(pin->bytes.data()),pin->bytes.size());
+    CHECK(CSavedGameWrapper::valid_saved_game(r)); // exact stock reader consumes the first two header fields
+    CHECK(restore.input(command->slot.c_str(),r.begin(),r.length(),true));
+    pending_inventory::LoadedWitness witness;CHECK(witness.begin(command->slot.c_str(),r.begin(),r.length()));
+    const auto source_count=r.r_u32();CHECK(source_count==n);
+    std::vector<std::uint8_t> raw(source_count);
+    CHECK(rtc_decompress(raw.data(),source_count,r.pointer(),r.length()-3*sizeof(u32))==source_count&&!std::memcmp(raw.data(),w.pointer(),n));
+    auto label=dropin_lineage::inspect(raw.data(),raw.size());CHECK(label.kind==dropin_lineage::Kind::marked&&label.id==*campaign);
+    // The following graph/world and replacement actor facts are a fixture, not
+    // a real stock ALife restart. Production gets them only after native load.
+    CHECK(witness.finish(command->slot.c_str(),label,world,level,owner.actor_id));
+    auto stock=witness.current(label,world,level,owner.actor_id);CHECK(stock);
+    CHECK(restore.stock_loaded(command->slot.c_str(),pin,{stock->world,stock->campaign,stock->key,stock->actor}));
+    CHECK(restore.event_ended(111));
+    int restored_story,restored_actor;auto replacement=live;replacement.owner.story=&restored_story;replacement.owner.actor=&restored_actor;replacement.owner.world_epoch=0;
+    CHECK(restore.finish(replacement,hor::Life::alive));
+    std::puts("NATIVE_HOST_ONLY_RECOVERY_OK stock CMemoryWriter/RTC/IReader header and exact bytes+lineage; graph/actor facts are controlled fixtures; no retail restart");
+}

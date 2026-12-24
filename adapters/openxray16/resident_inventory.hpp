@@ -1,5 +1,6 @@
 #pragma once
 #include "oxrmp/personal_profile_store.hpp"
+#include "oxrmp/journal.hpp"
 #include "oxrmp/resident_links.hpp"
 #include <array>
 #include <atomic>
@@ -17,6 +18,14 @@ struct Scope {Profile target;personal::Guid campaign{};std::uint64_t session{};s
 struct Enrollment {resident::Link link;personal::Binding key;personal::Record record;};
 struct SnapshotMember {personal::Binding key;std::uint32_t expected_revision;personal::State state;};
 enum class Origin {new_members,returning_checkpoint};
+// One fixed host-authored delivery rule, not a network item/reward command.
+// This context does not independently authorize either payment or completion.
+struct QuestPayment {JournalKey key;std::uint16_t objective{};std::uint32_t revision{};std::uint64_t sequence{};};
+// Repeatable owner-thread witness of the exact bound member / current native
+// interaction / still-uncommitted authored quest. It must NOT mutate quest or
+// stock actor state. Durable completion belongs to the authoritative quest
+// checkpoint; this book's replay ledger protects only its own live scope.
+using QuestWitness=std::function<bool(const Scope&,const resident::Link&,const personal::Binding&,const QuestPayment&)>;
 // These callbacks are supplied by the host game owner's verified checkpoint
 // and enrollment paths, not by a message from a guest. Store checks sidecar
 // identity/bytes, but cannot independently attest that the live native world
@@ -77,6 +86,17 @@ public:
         Carry(const Member& who,std::uint64_t birth,std::uint64_t possession,personal::Kind kind):member_(who),birth_(birth),possession_(possession),kind_(kind){}
     public:std::uint64_t instance()const noexcept{return birth_;}personal::Kind kind()const noexcept{return kind_;}
     };
+    class QuestReceipt final{
+        friend class Book;
+        QuestPayment payment_;personal::Guid player_;std::uint64_t consumed_;Carry reward_;
+        QuestReceipt(const QuestPayment& payment,personal::Guid player,std::uint64_t consumed,const Carry& reward)noexcept
+            :payment_(payment),player_(player),consumed_(consumed),reward_(reward){}
+    public:
+        const QuestPayment& payment()const noexcept{return payment_;}
+        const personal::Guid& player()const noexcept{return player_;}
+        std::uint64_t consumed()const noexcept{return consumed_;}
+        const Carry& reward()const noexcept{return reward_;}
+    };
     class Ground final{
         friend class Book;
         std::weak_ptr<Tag> scope_;std::uint64_t birth_{},possession_{};personal::Kind kind_{};Point position_{};
@@ -132,7 +152,11 @@ private:
     std::uint64_t serial_{};
     mutable bool revoked_=false;
     std::optional<personal::CheckpointKey> restore_key_;
-    bool restored_=false;
+    bool restored_=false,exchange_busy_=false;
+    // Never evict a completed task in this native scope just to admit another.
+    // No persistent authority: the caller must restore its exact quest phase
+    // against the same common save before accepting any new authored payment.
+    std::array<std::optional<JournalKey>,64> paid_{};
     std::array<std::optional<Row>,member_capacity> rows_{};
     std::array<OnGround,ground_capacity> ground_{};
     bool active()const{
@@ -143,9 +167,10 @@ private:
         }
         return true;
     }
-    bool frozen()const{return active()&&may_change_&&!may_change_(scope_);}
+    bool frozen()const{return active()&&!exchange_busy_&&may_change_&&!may_change_(scope_);}
     bool ready()const{return origin_==Origin::new_members||restored_;}
-    bool can_change()const{return ready()&&active()&&may_change_&&may_change_(scope_);}
+    bool writable()const{return ready()&&active()&&may_change_&&may_change_(scope_);}
+    bool can_change()const{return thread_==std::this_thread::get_id()&&!exchange_busy_&&writable();}
     static unsigned units(const personal::State& s){
         unsigned n=0;for(const auto& i:s.items)if(Catalog::supports(i.kind))n+=i.count;return n;
     }
@@ -332,6 +357,45 @@ public:
         src->current=std::move(next_from);dst->current=std::move(next_to);
         return Carry(to,slot->birth,slot->possession,slot->kind);
     }
+    // Called only as the final fallible operation of an independently proved
+    // authored quest commit. The caller must stage all quest/journal allocations
+    // first and publish its prepared completion without callbacks or exceptions
+    // in the same owner call after receiving a receipt. A stock Lua task manager
+    // is not such a transaction provider. A refusal leaves physical custody and
+    // all personal rows intact; no remote input selects section, count or reward.
+    std::optional<QuestReceipt> exchange_medkit_for_antirad(const Member& member,const Carry& payment,
+                                      const QuestPayment& intent,const QuestWitness& witness){
+        constexpr auto spent=personal::Kind::medkit,grant=personal::Kind::antirad;
+        if(!can_change()||!enough()||!Catalog::supports(spent)||!Catalog::supports(grant)||!intent.key.task||
+           intent.objective||!intent.revision||!intent.sequence||!witness||payment.kind_!=spent)return {};
+        auto* owner=row(member);if(!owner||!owner->current.health)return {};
+        auto* old=carried(*owner,member,payment);if(!old)return {};
+        std::optional<JournalKey>* free=nullptr;
+        for(auto& key:paid_){if(key&&*key==intent.key)return {};if(!key&&!free)free=&key;}
+        if(!free)return {};
+        // The entire stage/revalidate/commit stays in this owner stack. Block
+        // nested native custody writes or checkpoint capture from callbacks.
+        exchange_busy_=true;
+        struct Release {bool& busy;~Release(){busy=false;}}release{exchange_busy_};
+        if(!witness(scope_,owner->link,owner->key,intent))return {};
+        auto next=owner->current;
+        if(!debit(next,*old))return {};
+        const auto dest_row=credit(next,grant);if(!dest_row)return {};
+        auto reward=Catalog::create(grant);if(!reward||!Catalog::valid(*reward,grant))return {};
+        // Re-use the exact vacated bag slot; even a full bag can trade one unit.
+        // Both actual objects must still be valid AFTER the final host witness,
+        // which may observe a newly expired socket, world or NPC interaction.
+        if(!witness(scope_,owner->link,owner->key,intent)||!writable()||!verified(*owner)||
+           !owner->link.socket.alive()||!Catalog::valid(*reward,grant)||carried(*owner,member,payment)!=old)return {};
+        const auto birth=serial_+1,consumed=old->birth;
+        const QuestReceipt receipt(intent,owner->key.player(),consumed,Carry(member,birth,birth,grant));
+        static_assert(std::is_nothrow_move_assignable_v<Slot>&&std::is_nothrow_move_assignable_v<personal::State>&&
+            std::is_nothrow_copy_constructible_v<QuestReceipt>);
+        // Commit performs no allocation/callback/IO. The exact native payment
+        // is destroyed and only one verified new native reward takes its place.
+        *old=Slot{std::move(reward),birth,birth,grant,*dest_row};owner->current=std::move(next);
+        *free=intent.key;serial_=birth;return receipt;
+    }
     std::optional<Ground> drop(const Member& owner,const Carry& before){
         if(!can_change()||!enough())return {};
         auto* src=row(owner);if(!src)return {};
@@ -359,7 +423,7 @@ public:
     // Uncommitted ground objects are not included in the old stock save; never
     // omit them silently. Include all enrolled members, even disconnected ones.
     std::optional<Snapshot> snapshot()const{
-        if(!active()||!ready())return {};
+        if(!active()||exchange_busy_||!ready())return {};
         for(const auto& g:ground_)if(g.item.object)return {};
         std::vector<SnapshotMember> out;out.reserve(member_capacity);
         for(const auto& r:rows_)if(r){if(!verified(*r))return {};out.push_back({r->key,r->baseline.revision,r->current});}
@@ -367,7 +431,7 @@ public:
         return Snapshot(tag_,serial_,std::move(out));
     }
     bool current(const Snapshot& s)const{
-        if(!active()||!ready()||s.scope_.lock()!=tag_||s.stamp_!=serial_)return false;
+        if(!active()||exchange_busy_||!ready()||s.scope_.lock()!=tag_||s.stamp_!=serial_)return false;
         for(const auto& g:ground_)if(g.item.object)return false;
         for(const auto& row:rows_)if(row&&!verified(*row))return false;
         return true;

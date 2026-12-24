@@ -82,17 +82,33 @@ inline std::optional<personal::CheckpointMember> local_checkpoint(const Candidat
         return std::move(group.members.front());
     }catch(...){return {};}
 }
+// A one-use in-process receipt of an actual verified life edge. Only Gate
+// can construct it; it cannot be serialized or copied into another session.
+class ConfirmedDeath final {
+    friend class Gate;
+    friend class Recovery;
+    Owner owner_;
+    Candidate candidate_;
+    personal::CheckpointMember member_;
+    ConfirmedDeath(Owner o,Candidate c,personal::CheckpointMember m):owner_(o),candidate_(std::move(c)),member_(std::move(m)){}
+public:
+    ConfirmedDeath(ConfirmedDeath&&)=default;
+    ConfirmedDeath& operator=(ConfirmedDeath&&)=default;
+    ConfirmedDeath(const ConfirmedDeath&)=delete;
+    ConfirmedDeath& operator=(const ConfirmedDeath&)=delete;
+};
 class Gate final {
     struct Armed {Candidate candidate;personal::CheckpointMember member;};
     std::optional<Owner> owner_;
     std::optional<Armed> armed_;
+    std::optional<ConfirmedDeath> confirmed_;
     std::uint32_t greatest_generation_{};
     bool positive_{};
 public:
     // A native fence, invalid observation, actor replacement or roster change
     // invalidates both life continuity and the candidate. Keep the generation
     // high water across fences: a used image cannot silently be armed again.
-    void fence() noexcept{owner_.reset();armed_.reset();positive_=false;}
+    void fence() noexcept{owner_.reset();armed_.reset();confirmed_.reset();positive_=false;}
     bool arm(const Owner& owner,Life life,const Candidate& c)noexcept{
         try{
             fence();
@@ -106,10 +122,11 @@ public:
             return true;
         }catch(...){fence();return false;}
     }
+    std::optional<ConfirmedDeath> take_death()noexcept{auto out=std::move(confirmed_);confirmed_.reset();return out;}
     std::optional<Notice> observe(const Owner& owner,Life life)noexcept{
         if(!owner.valid()||life==Life::unknown){fence();return {};}
         if(!owner_||!owner_->same(owner)){fence();owner_=owner;positive_=life==Life::alive;return {};}
-        if(life==Life::alive){positive_=true;return {};}
+        if(life==Life::alive){confirmed_.reset();positive_=true;return {};}
         if(!positive_)return {}; // starting dead, repeated zero, or replay
         positive_=false;
         // Irrevocably consume before any disk/group checks. A failure cannot
@@ -121,6 +138,7 @@ public:
         try{
             const auto group=local_checkpoint(c);
             result.eligible=native_source(owner,c)&&group&&matching_member(saved->member,*group);
+            if(result.eligible)confirmed_=ConfirmedDeath(owner,std::move(saved->candidate),std::move(saved->member));
         }catch(...){result.eligible=false;}
         return result;
     }

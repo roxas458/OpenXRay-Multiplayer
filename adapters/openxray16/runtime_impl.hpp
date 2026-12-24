@@ -77,6 +77,7 @@ void clear_components() {
 }
 }
 bool campaign_actions_blocked() noexcept { return party_rollback::actions_blocked(); }
+bool host_recovery_key() noexcept { return party_rollback::host_recovery_key(); }
 bool campaign_loot_passive_seal() noexcept { return party_rollback::loot_snapshot_only(); }
 void campaign_destroyed(std::uint16_t id) noexcept { campaign_native::destroyed(id); }
 bool host_name(CGameObject* object,CGameFont* font,std::string& display) { return host_field::name(object,font,display); }

@@ -1,0 +1,133 @@
+#pragma once
+#include "host_only_rollback.hpp"
+
+namespace oxrmp::host_only_rollback {
+// No paths or commands are received from the network. The stock load slot is
+// generated from the actual native writer receipt, in the engine's save dir.
+inline std::string slot_name(const bootstrap::BaselineId& b){
+    if(!b.epoch||!b.generation||!b.receipt)return {};
+    return "oxrmp_cp_152_"+std::to_string(b.epoch)+"_"+std::to_string(b.generation)+"_"+std::to_string(b.receipt);
+}
+struct Context {Owner owner;Profile target;std::filesystem::path transfer;};
+struct StockFacts {party_profile::World world;personal::Guid campaign;personal::CheckpointKey key;std::uint16_t actor=UINT16_MAX;};
+struct Command {std::string slot;std::uint64_t ticket{};};
+class Recovery final {
+    enum class Phase {idle,offered,queued,authorized,reader,input,stock,returned,failed};
+    Phase phase_=Phase::idle;
+    bool engine_event_=false,fenced_=false;
+    std::optional<ConfirmedDeath> death_;
+    std::optional<Command> command_;
+    std::filesystem::path saves_;
+    std::uint64_t queued_at_{};
+    static constexpr std::uint64_t queue_ms=5000;
+    bool fail()noexcept{
+        phase_=Phase::failed;
+        // If native destruction has begun, retain the fence until a separate
+        // actual ordinary load/new game/teardown rather than guessing success.
+        if(!fenced_)clear();
+        return false;
+    }
+    bool profile_matches(const Context& live)const{
+        const auto& c=death_->candidate_;
+        const auto& a=live.target;const auto& b=c.package.target;
+        return live.transfer==c.transfer&&a.game==b.game&&a.adapter==b.adapter&&a.manifest==b.manifest&&a.protocol==b.protocol;
+    }
+    bool group_exact()const{
+        const auto group=local_checkpoint(death_->candidate_);
+        return group&&matching_member(death_->member_,*group);
+    }
+    bool exact_dead(const Context& live,Life life)const{
+        return death_&&life==Life::dead&&live.owner.same(death_->owner_)&&profile_matches(live)&&
+            native_source(live.owner,death_->candidate_)&&group_exact();
+    }
+    bool disk_exact()const{
+        const auto& c=death_->candidate_;const auto file=saves_/(command_->slot+".scop");
+        return dropin_local::io::safe_dir(saves_)&&dropin_local::io::ordinary(file,false)&&
+            std::filesystem::hard_link_count(file)==1&&dropin_local::io::equal_bytes(file,c.image->bytes);
+    }
+    bool exact_stock(const StockFacts& f)const noexcept{
+        const auto& c=death_->candidate_;
+        return f.world==c.package.world&&f.campaign==c.package.campaign&&f.actor==death_->owner_.actor_id&&
+            f.key.level==c.package.base.level&&f.key.receipt==c.package.base.receipt&&f.key.byte_count==c.package.base.byte_count;
+    }
+    bool after_scope(const Context& live,Life life)const{
+        // A stock QuickLoad reconstructs ALife and CActor, but not the owning
+        // same-level server/scene. The network generation MUST still be closed.
+        const auto& a=live.owner;const auto& b=death_->owner_;
+        return life==Life::alive&&a.server==b.server&&a.scene==b.scene&&a.story&&a.actor&&
+            a.world==b.world&&a.epoch==b.epoch&&a.level==b.level&&a.actor_id==b.actor_id&&
+            !a.ready_guests&&!a.world_epoch&&profile_matches(live);
+    }
+public:
+    Recovery()=default;Recovery(const Recovery&)=delete;Recovery& operator=(const Recovery&)=delete;
+    void clear()noexcept{
+        phase_=Phase::idle;engine_event_=fenced_=false;death_.reset();command_.reset();saves_.clear();queued_at_=0;
+    }
+    bool offered()const noexcept{return phase_==Phase::offered;}
+    bool queued()const noexcept{return phase_==Phase::queued;}
+    std::string proposed_slot()const{return offered()?slot_name(death_->candidate_.package.base):std::string{};}
+    bool awaiting_live()const noexcept{return phase_==Phase::returned;}
+    bool requires_pinned()const noexcept{return engine_event_;}
+    bool fenced()const noexcept{return fenced_;}
+    bool offer(ConfirmedDeath&& proof)noexcept{
+        try{
+            if(phase_!=Phase::idle||!native_source(proof.owner_,proof.candidate_))return false;
+            death_=std::move(proof);phase_=Phase::offered;return true;
+        }catch(...){clear();return false;}
+    }
+    // Cheap owner checks every frame. Large byte/group comparisons occur only
+    // at the actual explicit confirmation, authorization and verified load.
+    bool current_dead(const Context& live,Life life,std::uint64_t now)const noexcept{
+        try{return death_&&(offered()||(queued()&&now>=queued_at_&&now-queued_at_<queue_ms))&&
+            life==Life::dead&&live.owner.same(death_->owner_)&&profile_matches(live);}
+        catch(...){return false;}
+    }
+    void invalidate()noexcept{(void)fail();}
+    std::optional<Command> prepare(const Context& live,Life life,const std::filesystem::path& saves,
+                                  std::uint64_t ticket,std::uint64_t now)noexcept{
+        if(!offered())return {};
+        try{
+            if(!ticket||!exact_dead(live,life)||!dropin_local::io::separate(saves,death_->candidate_.transfer)){fail();return {};}
+            const auto& c=death_->candidate_;const auto slot=slot_name(c.package.base);
+            checkpoint_file::Header h{};std::memcpy(h.data(),c.image->bytes.data(),sizeof(h));
+            if(!checkpoint_file::publish(saves,slot,h,c.image->bytes.data()+sizeof(h),c.image->bytes.size()-sizeof(h))){fail();return {};}
+            saves_=saves;command_=Command{slot,ticket};queued_at_=now;
+            if(!disk_exact()){fail();return {};}
+            phase_=Phase::queued;return command_;
+        }catch(...){fail();return {};}
+    }
+    bool authorize(const Context& live,Life life,const std::string& slot,std::uint64_t ticket,std::uint64_t now)noexcept{
+        if(!queued())return false;
+        try{
+            if(!command_||command_->slot!=slot||command_->ticket!=ticket||now<queued_at_||now-queued_at_>=queue_ms||
+               !exact_dead(live,life)||!disk_exact())return fail();
+            phase_=Phase::authorized;engine_event_=fenced_=true;return true;
+        }catch(...){return fail();}
+    }
+    party_disk::Pinned loading(const char* slot)noexcept{
+        if(phase_!=Phase::authorized||!slot||!command_||command_->slot!=slot){fail();return {};}
+        phase_=Phase::reader;return death_->candidate_.image;
+    }
+    bool input(const char* slot,const void* bytes,std::size_t n,bool tagged)noexcept{
+        if(phase_!=Phase::reader||!slot||command_->slot!=slot||!tagged||!bytes||n!=death_->candidate_.image->bytes.size()||
+           std::memcmp(bytes,death_->candidate_.image->bytes.data(),n))return fail();
+        phase_=Phase::input;return true;
+    }
+    bool stock_loaded(const char* slot,const party_disk::Pinned& image,const StockFacts& facts)noexcept{
+        if(phase_!=Phase::input||!slot||command_->slot!=slot||image!=death_->candidate_.image||!exact_stock(facts))return fail();
+        phase_=Phase::stock;return true;
+    }
+    bool event_ended(std::uint64_t ticket)noexcept{
+        engine_event_=false;
+        if(phase_!=Phase::stock||!command_||command_->ticket!=ticket)return fail();
+        phase_=Phase::returned;return true;
+    }
+    bool finish(const Context& live,Life life)noexcept{
+        if(!awaiting_live())return false;
+        try{
+            if(!after_scope(live,life)||!group_exact()||!disk_exact())return fail();
+            clear();return true;
+        }catch(...){return fail();}
+    }
+};
+}

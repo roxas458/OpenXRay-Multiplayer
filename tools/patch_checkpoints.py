@@ -81,6 +81,11 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     # For a tagged QuickLoad only, pin the exact bytes verified before any game objects
     # were removed. Normal loads still open/close via the engine locator.
     change(c,'    IReader* stream = FS.r_open(file_name);','''    const auto party_image = oxrmp::party_rollback::loading(save_name);
+    if (oxrmp::party_rollback::host_pinned_required() && !party_image)
+    {
+        Msg("! OXRMP: host-only recovery refused an unpinned native load");
+        return false;
+    }
     IReader party_reader(party_image ? const_cast<std::uint8_t*>(party_image->bytes.data()) : nullptr,
         party_image ? party_image->bytes.size() : 0);
     IReader* stream = party_image ? &party_reader : FS.r_open(file_name);''')

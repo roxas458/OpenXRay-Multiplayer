@@ -143,6 +143,82 @@ int custody(){
     CHECK(!ri::NativeSupply::living()&&!g_actor&&!g_pGameLevel&&!g_ai_space);
     return 0;
 }
+int quest_custody(){
+    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest({{1,2},{3,4}},"native-quest-custody"),wire_version};
+    const personal::Guid campaign{51,61};auto a=personal::bind_guest(profile,campaign,{70,71}),b=personal::bind_guest(profile,campaign,{80,81});CHECK(a&&b);
+    auto source=personal::starter(),dest=personal::starter();
+    source.items.push_back({6,K::medkit,1,1000,0}); // exact second physical unit/row, not first matching row
+    source.items.push_back({7,K::antirad,1,1000,0});
+    const auto total=count(source,K::medkit)+count(source,K::bandage)+count(source,K::bread)+count(source,K::antirad)+
+        count(dest,K::medkit)+count(dest,K::bandage)+count(dest,K::bread);
+    namespace fs=std::filesystem;
+    auto dir=fs::temp_directory_path()/("oxrmp-native-quest-custody-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    CHECK(fs::create_directory(dir));struct Clean{fs::path d;~Clean(){std::error_code e;fs::remove_all(d,e);}}clean{dir};
+    personal::Store store(dir);
+    CHECK(store.join(*a,personal::Arrival::first).status==personal::Status::created&&store.join(*b,personal::Arrival::first).status==personal::Status::created);
+    CHECK(store.update(*a,1,source).status==personal::Status::updated&&store.update(*b,1,dest).status==personal::Status::updated);
+    const personal::CheckpointKey before{campaign_level_id(profile.adapter),555,800},after{before.level,666,810};
+    CHECK(store.seal_checkpoint(profile,campaign,before,{{*a,2,source},{*b,2,dest}}).status==personal::Status::created);
+    bool allowed=false,completed=false;unsigned world=1;std::uint64_t session=61;
+    lifetime::Owner one,two;const auto guard=[&](const ri::Scope& scope){return scope.world==world&&scope.session==session;};
+    auto change=[&](const ri::Scope& scope){return guard(scope)&&allowed;};
+    const auto pose=[](const resident::Link&)->std::optional<ri::Point>{return ri::Point{1,1,1};};
+    const auto reach=[](const ri::Point&,const ri::Point&){return true;};
+    const auto pairing=[&](const ri::Scope& scope,const resident::Link& l,const personal::Binding& key){return guard(scope)&&
+        ((l.id==2&&l.socket.same(one.mark())&&ri::same(key,*a))||(l.id==3&&l.socket.same(two.mark())&&ri::same(key,*b)));};
+    const auto loaded=[&](const ri::Scope& scope,personal::CheckpointKey key){return guard(scope)&&ri::same_checkpoint(key,world==1?before:after);};
+    const ri::QuestPayment pay{{97,1,1},0,3,9};
+    auto witness=[&](const ri::Scope& scope,const resident::Link& link,const personal::Binding& key,const ri::QuestPayment& intent){
+        return !completed&&pairing(scope,link,key)&&ri::same(key,*a)&&intent.key==pay.key&&intent.objective==0&&intent.revision==pay.revision&&intent.sequence==pay.sequence;
+    };
+    using Book=ri::NativeSuppliesBook;
+    std::optional<Book::Member> stale_member;std::optional<Book::Carry> stale_payment,stale_reward;
+    personal::State earned;
+    // Stock story actor and native global registry remain entirely outside this
+    // private typed transaction. This unrelated native stock CSE cannot pay.
+    CSE_ALifeItem untouched("medkit");untouched.init();untouched.ID=91;untouched.ID_Parent=0;
+    {
+        Book book({profile,campaign,session,world},guard,change,pose,reach,ri::Origin::returning_checkpoint);
+        CHECK(book.restore_checkpoint(store,before,{*a,*b},loaded)&&ri::NativeSupply::living()==total);allowed=true;
+        const resident::Link alice{2,one.mark()},bob{3,two.mark()};
+        const auto aa=book.enroll_restored(alice,*a,pairing),bb=book.enroll_restored(bob,*b,pairing);CHECK(aa&&bb);
+        auto first=book.inspect(*aa,K::medkit),other=book.inspect(*bb,K::medkit);CHECK(first.size()==2&&other.size()==1);
+        const auto original=book.snapshot();CHECK(original);
+        CHECK(!book.exchange_medkit_for_antirad(*aa,other.front(),pay,witness)); // cannot use other member's native supply
+        unsigned calls=0;const auto expire=[&](const ri::Scope& s,const resident::Link& l,const personal::Binding& k,const ri::QuestPayment& i){
+            return witness(s,l,k,i)&&++calls==1;
+        };
+        CHECK(!book.exchange_medkit_for_antirad(*aa,first.back(),pay,expire)&&calls==2&&book.current(*original)&&ri::NativeSupply::living()==total);
+        const auto result=book.exchange_medkit_for_antirad(*aa,first.back(),pay,witness);
+        CHECK(result&&result->player()==a->player()&&result->consumed()==first.back().instance()&&result->reward().kind()==K::antirad&&
+            result->reward().instance()!=first.back().instance()&&ri::NativeSupply::living()==total);
+        completed=true; // fixture's independently-authorized prepared authored completion (not stock task manager)
+        CHECK(!book.current(*original)&&!book.drop(*aa,first.back())&&book.count(*aa,K::medkit)==1&&book.count(*aa,K::antirad)==2);
+        auto always=[](const ri::Scope&,const resident::Link&,const personal::Binding&,const ri::QuestPayment&){return true;};
+        CHECK(!book.exchange_medkit_for_antirad(*aa,first.front(),{pay.key,0,4,10},always));
+        CHECK(!book.exchange_medkit_for_antirad(*bb,other.front(),pay,always)); // global, not one paid quest per player
+        auto snapshot=book.snapshot();CHECK(snapshot&&snapshot->members().size()==2&&snapshot->members()[1].state==dest);
+        earned=snapshot->members()[0].state;
+        CHECK(same_non_supplies(source,earned)&&count(earned,K::antirad)==2&&count(earned,K::medkit)==1);
+        CHECK(std::none_of(earned.items.begin(),earned.items.end(),[](auto& i){return i.id==6;}));
+        stale_member=aa;stale_payment=first.back();stale_reward=result->reward();
+        allowed=false;auto members=book.checkpoint_members<personal::CheckpointMember>(*snapshot);CHECK(members);
+        CHECK(store.seal_checkpoint(profile,campaign,after,*members).status==personal::Status::created);
+    }
+    CHECK(!ri::NativeSupply::living());one.retire();two.retire();one=lifetime::Owner{};two=lifetime::Owner{};session=62;world=3;
+    {
+        // Hydrate the exact independently sealed completed quest's item state;
+        // no fresh reward and no retry of old native payment after scope change.
+        Book restored({profile,campaign,session,world},guard,change,pose,reach,ri::Origin::returning_checkpoint);
+        CHECK(restored.restore_checkpoint(store,after,{*b,*a},loaded)&&ri::NativeSupply::living()==total);allowed=true;
+        const auto aa=restored.enroll_restored({2,one.mark()},*a,pairing),bb=restored.enroll_restored({3,two.mark()},*b,pairing);CHECK(aa&&bb);
+        const auto exact=restored.snapshot();CHECK(exact&&exact->members()[0].state==earned&&exact->members()[1].state==dest);
+        CHECK(stale_member&&stale_payment&&stale_reward&&!restored.exchange_medkit_for_antirad(*stale_member,*stale_payment,pay,witness)&&!restored.drop(*aa,*stale_reward));
+        CHECK(!restored.exchange_medkit_for_antirad(*aa,restored.inspect(*aa,K::medkit).front(),pay,witness)); // completed quest restore witness denies a new payment
+        CHECK(restored.current(*exact)&&untouched.ID==91&&untouched.ID_Parent==0&&untouched.can_save());
+    }
+    CHECK(!ri::NativeSupply::living());return 0;
+}
 int rejects(){
     auto* original=pSettings;
     for(const auto* change:{"quest_item=true","can_trade=false","can_take=false","max_uses=2","remove_after_use=false","condition=0.5","custom_data=blocked.ltx","use2_action_functor=blocked"}){
@@ -167,12 +243,12 @@ int main(){
 #ifndef MASTER_GOLD
         ++fp_data.counter;
 #endif
-        rc=factory();if(!rc)rc=custody();if(!rc)rc=rejects();
+        rc=factory();if(!rc)rc=custody();if(!rc)rc=quest_custody();if(!rc)rc=rejects();
 #ifndef MASTER_GOLD
         --fp_data.counter;
 #endif
         xr_delete(g_object_factory);pSettings=nullptr;
     }Memory._destroy();
-    if(!rc)std::puts("NATIVE_RESIDENT_SUPPLIES_OK six stock sections/four actual factory classes, exact typed row custody, blocked protected config and complete checkpoint rehydration");
+    if(!rc)std::puts("NATIVE_RESIDENT_SUPPLIES_OK six stock sections/four actual factory classes, exact typed row custody, blocked protected config, exact authored native payment/reward and complete checkpoint rehydration");
     return rc;
 }

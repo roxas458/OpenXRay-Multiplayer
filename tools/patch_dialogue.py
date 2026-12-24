@@ -91,6 +91,17 @@ void CUITalkWnd::OXRMP_OriginalAskQuestion()''')
         key == SDL_SCANCODE_RETURN''')
     change('Level_input.cpp','void CLevel::IR_OnKeyboardPress(int key)\n{',
            'void CLevel::IR_OnKeyboardPress(int key)\n{\n    if (oxrmp::dialogue_input::keys().held(key)) return;')
+    # Local-only dead host confirmation; prior to stock/UI/Lua input dispatch.
+    # The runtime will consume this key only while an exact death recovery exists.
+    change('Level_input.cpp','    if (Device.dwPrecacheFrame)\n        return;',
+           '''    if (Device.dwPrecacheFrame)
+        return;
+    if (g_actor && pInput && Device.b_is_InFocus && Device.b_is_Active && key == SDL_SCANCODE_R &&
+        pInput->iGetAsyncKeyState(SDL_SCANCODE_LALT) && pInput->iGetAsyncKeyState(SDL_SCANCODE_LSHIFT) &&
+        oxrmp::runtime::host_recovery_key()) {
+        oxrmp::dialogue_input::keys().remember(key);
+        return;
+    }''')
     # Do not fire end-of-action callbacks for presses consumed by the journal.
     # A key already held before opening can still receive its normal release.
     for sig, guard in (('IR_OnKeyboardHold(int key)','if (oxrmp::dialogue_input::keys().held(key) || oxrmp::runtime::journal_hold(key)) return;'),

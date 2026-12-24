@@ -6,6 +6,13 @@
 namespace oxrmp::party_rollback {
 // Distinguishes our main-thread deferred event from every ordinary/solo QuickLoad.
 constexpr std::uint64_t tag=UINT64_C(0x4f58524d00000000);
+// Separate owner-thread event namespace: never a rescue receipt or an ordinary load.
+constexpr std::uint64_t observer_tag=UINT64_C(0x4f58524f00000000);
+constexpr std::uint64_t tag_mask=UINT64_C(0xffffffff00000000);
+inline bool observer_ticket(std::uint64_t t)noexcept{return (t&tag_mask)==observer_tag;}
+inline bool tagged(std::uint64_t t)noexcept{return (t&tag_mask)==tag||observer_ticket(t);}
+bool host_recovery_key() noexcept;
+bool host_pinned_required() noexcept;
 // Local capture/staging interface. Only the metadata leaves this component.
 bool watch_host_baseline() noexcept;
 save_world_witness::Scope host_writer_scope() noexcept;
@@ -24,7 +31,7 @@ bool authorize(const char* local_slot,std::uint64_t ticket);
 party_disk::Pinned loading(const char* local_slot) noexcept;
 bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged) noexcept;
 void loaded(const char* slot,const party_disk::Pinned& bytes,bool recovery_match) noexcept;
-void event_ended() noexcept;
+void event_ended(std::uint64_t ticket) noexcept;
 void host_save_completed();
 void tick();
 void reset() noexcept;

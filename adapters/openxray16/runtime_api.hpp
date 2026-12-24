@@ -31,5 +31,6 @@ bool campaign_talk_access(std::uint16_t local,bool unique=true);
 bool open_party_task_list();
 bool guest_invite_talk(CActor*);
 bool host_accept_talk();
+bool host_recovery_key() noexcept;
 void shutdown() noexcept;
 }

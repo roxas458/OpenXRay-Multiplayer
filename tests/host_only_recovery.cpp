@@ -1,0 +1,121 @@
+#include "host_only_recovery.hpp"
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+using namespace oxrmp;
+namespace hor=host_only_rollback;namespace fs=std::filesystem;
+#define CHECK(v) do{if(!(v)){std::cerr<<"host-only recovery failed "<<__LINE__<<": " #v "\n";return 1;}}while(false)
+int main(){
+    const auto root=fs::temp_directory_path()/("oxrmp-host-only-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    CHECK(dropin_local::io::make_private_leaf(root));
+    struct Cleanup{fs::path d;~Cleanup(){std::error_code e;fs::remove_all(d,e);}} cleanup{root};
+    const auto transfer=root/"transfer";auto campaign=dropin_local::initialize(transfer);
+    CHECK(campaign&&dropin_local::claim(transfer,*campaign));
+    const std::string session="00000000000000010000000000000002",player="00000000000000030000000000000004";
+    const auto marker=session+player;
+    CHECK(dropin_local::io::write(root,"guest.member",dropin_local::Bytes(marker.begin(),marker.end())));
+    const party_profile::World world{{7,8},{9,10}};
+    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,"local-"+session),wire_version};
+    const auto level=campaign_level_id(profile.adapter);
+    auto member=dropin_member::binding(transfer,profile,*campaign);CHECK(member);
+    personal::Store store(root);
+    CHECK(store.join(*member,personal::Arrival::first).status==personal::Status::created);
+    int server,scene,story,actor;
+    hor::Owner owner{&server,&scene,&story,&actor,world,77,level,1,0,0};
+    save_world_witness::Ledger ledger;
+    auto package=[&](unsigned generation,bool group=true){
+        const checkpoint_file::Header header{UINT32_MAX,7,128};const std::string data="actual local native fixture "+std::to_string(generation);
+        const auto image=party_disk::capture(header.data(),data.data(),data.size());
+        bootstrap::BaselineId base{owner.epoch,level,image->receipt,image->bytes.size(),generation};
+        const auto m=dropin_local::describe(profile,world,*campaign,base);
+        auto sample=std::make_shared<save_world_witness::Sample>();sample->party={world,owner.epoch,level,owner.actor_id,{1}};
+        sample->objects.push_back({owner.actor_id,UINT16_MAX,UINT16_MAX,1});sample->journal={1,0,8,90};sample->object_digest=91;
+        const auto proof=ledger.seal(sample,sample->party,*campaign,base,1);
+        if(!m||!proof||!dropin_local::publish(transfer,*m,image))throw std::runtime_error("package");
+        if(group&&store.seal_checkpoint(profile,*campaign,{base.level,base.receipt,base.byte_count},{{*member,1,personal::starter()}}).status!=personal::Status::created)
+            throw std::runtime_error("group");
+        return hor::Candidate{*m,*proof,image,transfer};
+    };
+    int other_owner=0;
+    const auto saves=root/"stock-saves";CHECK(dropin_local::io::make_private_leaf(saves));
+    const hor::Context live{owner,profile,transfer};
+    hor::Gate gate;hor::Recovery restore;
+    auto begin=[&](unsigned generation){
+        auto c=package(generation);
+        if(!gate.arm(owner,hor::Life::alive,c))throw std::runtime_error("arm");
+        auto death=gate.observe(owner,hor::Life::dead);auto confirmed=gate.take_death();
+        if(!death||!death->eligible||!confirmed||!restore.offer(std::move(*confirmed)))throw std::runtime_error("eligible death");
+        return c;
+    };
+    CHECK(!restore.prepare(live,hor::Life::dead,saves,101,100)); // even a dead actor is not a confirmed death edge
+    (void)begin(1);
+    CHECK(!gate.take_death()&&restore.offered()&&fs::is_empty(saves)); // still no native load or slot write
+    auto alive=restore.prepare(live,hor::Life::alive,saves,101,100);
+    CHECK(!alive&&!restore.offered()); // stale death no longer grants confirmation
+    (void)begin(2);
+    auto mismatched=live;mismatched.owner.story=&other_owner; // exact old owner no longer alive in this scope
+    CHECK(!restore.prepare(mismatched,hor::Life::dead,saves,102,100)&&fs::is_empty(saves));
+    auto changed=begin(3);
+    const auto changed_path=transfer/(changed.package.slot+".scop");
+    {std::fstream f(changed_path,std::ios::in|std::ios::out|std::ios::binary);f.seekp(-1,std::ios::end);f.put('X');}
+    CHECK(!restore.prepare(live,hor::Life::dead,saves,103,100)&&fs::is_empty(saves));
+    auto stale=begin(4);auto cmd=restore.prepare(live,hor::Life::dead,saves,104,100);
+    CHECK(cmd&&cmd->slot==hor::slot_name(stale.package.base)&&cmd->ticket==104&&!restore.requires_pinned());
+    CHECK(restore.current_dead(live,hor::Life::dead,5099)&&!restore.current_dead(live,hor::Life::dead,5100));
+    CHECK(!restore.authorize(live,hor::Life::dead,cmd->slot,104,5100)); // exact timeout
+    CHECK(!restore.loading(cmd->slot.c_str())&&!restore.fenced());
+    auto collision=begin(5);const auto occupied=saves/(hor::slot_name(collision.package.base)+".scop");
+    {std::ofstream f(occupied);f<<"untouched existing stock save";}
+    CHECK(!restore.prepare(live,hor::Life::dead,saves,105,100));
+    {std::ifstream f(occupied);std::string value;std::getline(f,value);CHECK(value=="untouched existing stock save");}
+    (void)begin(6);cmd=restore.prepare(live,hor::Life::dead,saves,106,100);CHECK(cmd);
+    {std::fstream f(saves/(cmd->slot+".scop"),std::ios::in|std::ios::out|std::ios::binary);f.seekp(-1,std::ios::end);f.put('X');}
+    CHECK(!restore.authorize(live,hor::Life::dead,cmd->slot,106,101)&&!restore.fenced());
+    auto good=begin(7);cmd=restore.prepare(live,hor::Life::dead,saves,107,100);CHECK(cmd);
+    CHECK(!restore.authorize(live,hor::Life::dead,"another-slot",107,101));
+    CHECK(!restore.authorize(live,hor::Life::dead,cmd->slot,107,102)); // mismatched event cannot later replay
+    good=begin(8);cmd=restore.prepare(live,hor::Life::dead,saves,108,100);CHECK(cmd);
+    CHECK(restore.authorize(live,hor::Life::dead,cmd->slot,108,101)&&restore.requires_pinned()&&restore.fenced());
+    auto pinned=restore.loading(cmd->slot.c_str());CHECK(pinned==good.image);
+    CHECK(restore.input(cmd->slot.c_str(),pinned->bytes.data(),pinned->bytes.size(),true));
+    const hor::StockFacts fact{world,*campaign,{level,pinned->receipt,pinned->bytes.size()},owner.actor_id};
+    CHECK(restore.stock_loaded(cmd->slot.c_str(),pinned,fact));
+    CHECK(restore.event_ended(108)&&!restore.requires_pinned()&&restore.fenced());
+    int new_story=0,new_actor=0;
+    auto after=live;after.owner.story=&new_story;after.owner.actor=&new_actor;after.owner.world_epoch=0; // closed transport fence
+    CHECK(restore.finish(after,hor::Life::alive)&&!restore.fenced());
+    CHECK(!restore.finish(after,hor::Life::alive)&&!restore.loading(cmd->slot.c_str()));
+    auto badload=begin(9);cmd=restore.prepare(live,hor::Life::dead,saves,109,100);CHECK(cmd);
+    CHECK(restore.authorize(live,hor::Life::dead,cmd->slot,109,101));
+    pinned=restore.loading(cmd->slot.c_str());CHECK(pinned==badload.image);
+    auto altered=pinned->bytes;altered.back()^=1;
+    CHECK(!restore.input(cmd->slot.c_str(),altered.data(),altered.size(),true));
+    CHECK(!restore.stock_loaded(cmd->slot.c_str(),pinned,fact)&&!restore.event_ended(109)&&restore.fenced());
+    CHECK(!restore.finish(after,hor::Life::alive));restore.clear();
+    auto wrong_world=begin(10);cmd=restore.prepare(live,hor::Life::dead,saves,110,100);CHECK(cmd);
+    CHECK(restore.authorize(live,hor::Life::dead,cmd->slot,110,101));
+    pinned=restore.loading(cmd->slot.c_str());CHECK(pinned==wrong_world.image);
+    CHECK(restore.input(cmd->slot.c_str(),pinned->bytes.data(),pinned->bytes.size(),true));
+    auto wrong_fact=hor::StockFacts{world,*campaign,{level,pinned->receipt,pinned->bytes.size()},owner.actor_id};wrong_fact.campaign[0]^=1;
+    CHECK(!restore.stock_loaded(cmd->slot.c_str(),pinned,wrong_fact)&&restore.fenced()&&!restore.event_ended(110));
+    restore.clear();
+    auto wrong_owner=begin(11);cmd=restore.prepare(live,hor::Life::dead,saves,111,100);CHECK(cmd);
+    CHECK(restore.authorize(live,hor::Life::dead,cmd->slot,111,101));
+    pinned=restore.loading(cmd->slot.c_str());CHECK(pinned==wrong_owner.image);
+    CHECK(restore.input(cmd->slot.c_str(),pinned->bytes.data(),pinned->bytes.size(),true));
+    CHECK(restore.stock_loaded(cmd->slot.c_str(),pinned,{world,*campaign,{level,pinned->receipt,pinned->bytes.size()},owner.actor_id}));
+    CHECK(restore.event_ended(111));after.owner.server=&other_owner;
+    CHECK(!restore.finish(after,hor::Life::alive)&&restore.fenced());
+    restore.clear();after.owner.server=owner.server;
+    auto group=begin(12);cmd=restore.prepare(live,hor::Life::dead,saves,112,100);CHECK(cmd);
+    CHECK(restore.authorize(live,hor::Life::dead,cmd->slot,112,101));
+    pinned=restore.loading(cmd->slot.c_str());CHECK(pinned==group.image);
+    CHECK(restore.input(cmd->slot.c_str(),pinned->bytes.data(),pinned->bytes.size(),true));
+    CHECK(restore.stock_loaded(cmd->slot.c_str(),pinned,{world,*campaign,{level,pinned->receipt,pinned->bytes.size()},owner.actor_id}));
+    CHECK(restore.event_ended(112));
+    const auto group_file=store.checkpoint_file(profile,*campaign,{level,pinned->receipt,pinned->bytes.size()});
+    {std::fstream f(group_file,std::ios::in|std::ios::out|std::ios::binary);f.seekg(-1,std::ios::end);char byte{};f.get(byte);f.seekp(-1,std::ios::end);f.put(static_cast<char>(byte^1));}
+    CHECK(!restore.finish(after,hor::Life::alive)&&restore.fenced());
+    std::cout<<"HOST_ONLY_RECOVERY_OK manual dead-owner confirmation, generated exclusive slot, exact stock input, loaded graph and live actor proof, no fake guest load\n";
+}
