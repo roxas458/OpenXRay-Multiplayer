@@ -1,0 +1,60 @@
+#include "pending_inventory_actions.hpp"
+#include "oxrmp/campaign.hpp"
+#include <chrono>
+#include <filesystem>
+#include <iostream>
+using namespace oxrmp;
+namespace pi=pending_inventory;
+namespace ri=resident_inventory;
+namespace {
+struct Kit{
+    static inline unsigned live=0;
+    ri::Point where{};
+    Kit(){++live;}~Kit(){--live;}
+    static bool config(){return true;}bool detached()const{return true;}
+    static std::unique_ptr<Kit> create(){return std::make_unique<Kit>();}
+    void place(const ri::Point& at)noexcept{where=at;}ri::Point position()const noexcept{return where;}
+};
+#define CHECK(x) do{if(!(x)){std::cerr<<"pending inventory line "<<__LINE__<<": " #x "\n";return 1;}}while(false)
+}
+int main(){
+    using observer_action::Kind;using observer_action::Result;
+    namespace fs=std::filesystem;
+    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest({{1,2},{3,4}},"pending-actions"),wire_version};
+    const personal::Guid campaign{5,6};auto key=personal::bind_guest(profile,campaign,{7,8}),absent=personal::bind_guest(profile,campaign,{9,10});CHECK(key&&absent);
+    auto dir=fs::temp_directory_path()/("oxrmp-pending-actions-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    CHECK(fs::create_directory(dir));struct Clean{fs::path d;~Clean(){std::error_code e;fs::remove_all(d,e);}}clean{dir};
+    personal::Store store(dir);
+    const personal::CheckpointKey checkpoint{campaign_level_id(profile.adapter),111,500},missing{checkpoint.level,222,500};
+    bool witness=true;auto proof=[&]{return witness;};
+    CHECK(!pi::prepare(store,profile,campaign,checkpoint,*key,pi::Approval::returning,proof));
+    witness=false;CHECK(!pi::prepare(store,profile,campaign,checkpoint,*key,pi::Approval::first,proof));witness=true;
+    CHECK(store.join(*key,personal::Arrival::returning).status==personal::Status::missing);
+    auto group=pi::prepare(store,profile,campaign,checkpoint,*key,pi::Approval::first,proof);CHECK(group&&group->size()==1&&pi::medkit_count(group->front().state)==1);
+    CHECK(!pi::prepare(store,profile,campaign,missing,*key,pi::Approval::first,proof));
+    CHECK(!pi::prepare(store,profile,campaign,checkpoint,*absent,pi::Approval::first,proof));
+    unsigned checks=0;CHECK(!pi::prepare(store,profile,campaign,missing,*absent,pi::Approval::first,[&]{return ++checks<3;}));
+    CHECK(!pi::prepare(store,profile,campaign,missing,*absent,pi::Approval::first,proof));
+    bool changes=false,reachable=true,paired=true;ri::Point foot{1,2,3};
+    lifetime::Owner socket;const resident::Link link{2,socket.mark()};
+    const auto guard=[](const ri::Scope& scope){return scope.world==1&&scope.session==9;};
+    auto pose=[&](const resident::Link& l)->std::optional<ri::Point>{return l.id==2&&l.socket.same(socket.mark())?std::optional<ri::Point>{foot}:std::nullopt;};
+    auto reach=[&](const ri::Point&,const ri::Point&){return reachable;};
+    auto visible=[&](const ri::Point& p){return reachable&&ri::nearby(foot,p,2.f);};
+    ri::Book<Kit> book({profile,campaign,9,1},guard,[&](const ri::Scope&){return changes;},pose,reach,ri::Origin::returning_checkpoint);
+    CHECK(book.restore_checkpoint(store,checkpoint,{*key},[&](const ri::Scope& s,personal::CheckpointKey c){return guard(s)&&ri::same_checkpoint(c,checkpoint);}));
+    changes=true;auto pairing=[&](const ri::Scope&,const resident::Link& l,const personal::Binding& b){return paired&&l.socket.same(socket.mark())&&ri::same(b,*key);};
+    paired=false;CHECK(!book.enroll_restored(link,*key,pairing));paired=true;auto m=book.enroll_restored(link,*key,pairing);CHECK(m&&Kit::live==1);
+    auto inspect=pi::action(book,*m,Kind::inspect,visible);CHECK(inspect.result==Result::inspected&&inspect.inventory_known&&inspect.medkits==1&&observer_action::valid(Kind::inspect,inspect));
+    CHECK(pi::action(book,*m,Kind::use_nearby,visible).result==Result::denied);
+    auto drop=pi::action(book,*m,Kind::drop_medkit,visible);CHECK(drop.result==Result::dropped&&drop.inventory_known&&!drop.medkits&&!book.snapshot()&&observer_action::valid(Kind::drop_medkit,drop));
+    CHECK(pi::action(book,*m,Kind::drop_medkit,visible).result==Result::no_target);
+    foot={3.001f,2,3};CHECK(pi::action(book,*m,Kind::pickup_medkit,visible).result==Result::no_target);
+    foot={3,2,3};reachable=false;CHECK(pi::action(book,*m,Kind::pickup_medkit,visible).result==Result::no_target);
+    reachable=true;auto pickup=pi::action(book,*m,Kind::pickup_medkit,visible);CHECK(pickup.result==Result::picked_up&&pickup.inventory_known&&pickup.medkits==1&&observer_action::valid(Kind::pickup_medkit,pickup));
+    const auto full=pi::action(book,*m,Kind::pickup_medkit,visible);CHECK(full.result==Result::denied&&full.inventory_known&&full.medkits==1);
+    socket.retire();auto stale=pi::action(book,*m,Kind::inspect,visible);CHECK(stale.result==Result::denied&&!stale.inventory_known);
+    changes=false;auto snap=book.snapshot();CHECK(snap);auto rows=book.checkpoint_members<personal::CheckpointMember>(*snap);
+    CHECK(rows&&rows->size()==1&&rows->front().state==group->front().state&&Kit::live==1);
+    std::cout<<"pending private medkit: explicit first, returning, no fallback, bounded typed actions, exact sealed state passed\n";
+}

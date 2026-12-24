@@ -8,6 +8,7 @@
 #include "spectator_renderer.hpp"
 #include "observer_view_input.hpp"
 #include "observer_journal_display.hpp"
+#include "observer_action_display.hpp"
 #include "xrEngine/Environment.h"
 #include "xrEngine/IInputReceiver.h"
 #include "xrEngine/xr_input.h"
@@ -73,6 +74,7 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     observer_journal_display::View journal_;
     const bool control_=control_requested();
     ObserverInput input_;
+    ActionPanel actions_;
     std::uint64_t grant_=0;
     Clock::time_point next_assets_{}, wait_until_{}, next_input_{};
     bool registered_=false,captured_=false,presented_=false,closing_=false,grab_saved_=false,old_grab_=false;
@@ -103,6 +105,27 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
         case SDL_SCANCODE_S:input_.key(ObserverInput::back,down);break;
         case SDL_SCANCODE_A:input_.key(ObserverInput::left,down);break;
         case SDL_SCANCODE_D:input_.key(ObserverInput::right,down);break;
+        case SDL_SCANCODE_P:actions_.key(ActionPanel::pair,down,grant_);break;
+        case SDL_SCANCODE_E:actions_.key(ActionPanel::nearby,down,grant_);break;
+        case SDL_SCANCODE_I:actions_.key(ActionPanel::inventory,down,grant_);break;
+        case SDL_SCANCODE_G:actions_.key(ActionPanel::drop,down,grant_);break;
+        case SDL_SCANCODE_F:actions_.key(ActionPanel::pickup,down,grant_);break;
+        }
+    }
+    void pump_actions(Clock::time_point now){
+        if(!control_||!actions_requested()){actions_.clear();return;}
+        actions_.update(source_.link->action_view(grant_),now);
+        const auto key=actions_.take(grant_);if(!key)return;
+        // Exact fresh body/offer were validated in receive() just above. Input
+        // is never queued for auto replay after pairing or grant changes.
+        if(*key==ActionPanel::pair){
+            if(actions_.can_pair())actions_.pairing_attempt(source_.link->request_observer_pairing(grant_));
+        }else if(actions_.can_submit()){
+            using Kind=observer_action::Kind;
+            const auto kind=*key==ActionPanel::nearby?Kind::use_nearby:*key==ActionPanel::drop?Kind::drop_medkit:
+                *key==ActionPanel::pickup?Kind::pickup_medkit:Kind::inspect;
+            if(!actions_.inventory_allows(kind)){actions_.inventory_unavailable();return;}
+            actions_.action_attempt(kind,source_.link->send_observer_action(kind,grant_),now);
         }
     }
     bool environment_valid(){
@@ -142,11 +165,11 @@ public:
         renderer_.finish_render();
         // Do not display stale network NPCs while waiting for the stock
         // EventAPI to process disconnect at the start of the next frame.
-        scene_.clear();journal_.clear();
+        scene_.clear();journal_.clear();actions_.clear();
         request_disconnect();
     }
     void IR_OnActivate()override{if(control_)input_.focus(true);}
-    void IR_OnDeactivate()override{if(control_)input_.focus(false);IInputReceiver::IR_OnDeactivate();}
+    void IR_OnDeactivate()override{if(control_){input_.focus(false);actions_.lose_focus();}IInputReceiver::IR_OnDeactivate();}
     void IR_OnKeyboardPress(int key)override{
         if(key==SDL_SCANCODE_ESCAPE){close();return;}
         keyboard(key,true);
@@ -169,6 +192,7 @@ public:
             waiting_frame_=Device.dwFrame;return;
         }
         if(receipt!=Receipt::accepted||(control_&&!renderer_.camera_ready(true))){close();return;}
+        pump_actions(now);
         if(control_&&now>=next_input_){
             next_input_=now+std::chrono::milliseconds(33);
             source_.link->send_observer_control(input_.sample(),grant_);
@@ -205,7 +229,7 @@ public:
         auto* font=UI().Font().pFontLetterica18Russian;
         if(font){
             font->SetColor(0xffe6d9ba);font->Out(20,25,control_?"OXRMP: PRIVATE HOST BODY  |  WASD + MOUSE  |  ESC: MENU":"OXRMP: READ-ONLY HOST CAMERA  |  ESC: MENU");
-            journal_.draw();UI().RenderFont();
+            journal_.draw();observer_action_display::draw(actions_);UI().RenderFont();
         }
     }
     void clear()noexcept{
@@ -215,7 +239,7 @@ public:
         if(captured_){if(pInput)IR_Release();captured_=false;}
         if(grab_saved_){if(pInput)pInput->GrabInput(old_grab_);grab_saved_=false;}
         renderer_.finish_render();
-        scene_.clear();journal_.clear(); // renderer + native spatial space still live
+        scene_.clear();journal_.clear();actions_.clear(); // renderer + native spatial space still live
         renderer_.clear(); // every spectator camera task completed synchronously
         if(g_pGamePersistent==nullptr)return;
         g_pGamePersistent->ShowLoadingScreen(false);

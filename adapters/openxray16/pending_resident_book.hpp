@@ -72,6 +72,12 @@ public:
             return Lease(*row.link,row.lifetime->mark(),scope_.session);
         return {};
     }
+    std::optional<Link> local_link(const Lease& l)const{
+        const auto now=lease(l.offer().token);
+        if(!now||!now->same_lifetime(l))return {};
+        for(const auto& row:slots_)if(row.link&&row.body&&row.link->offer.token==l.offer().token)return row.link;
+        return {};
+    }
     template<class Visit>bool observe(const Lease& l,Visit f){
         const auto now=lease(l.offer().token);
         if(!now||!now->same_lifetime(l))return false;

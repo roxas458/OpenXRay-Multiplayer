@@ -83,3 +83,31 @@ bool Endpoint::submit_observer_control(const bootstrap::Offer& verified,const co
 std::optional<observer_control::View> Endpoint::observer_control_view(const bootstrap::Offer& verified)const{
     return has_observer_control(verified)&&p_->observer_view&&Clock::now()-p_->observer_view_at<std::chrono::milliseconds(companion_input::hold_ms)?p_->observer_view:std::nullopt;
 }
+
+bool Endpoint::publish_observer_scene(const std::vector<observer_scene::Observation>& actual){
+    if(!p_->server||!p_->dropin)return false;
+    auto clear=[&]{p_->companion_scene_bodies.clear();p_->companion_scene_sampled={};return false;};
+    if(!p_->observer_host_enabled||!p_->ground_open()||p_->travel_frozen||actual.size()>bootstrap::max_guests)return clear();
+    const auto now=Clock::now();
+    std::vector<Impl::ObserverSceneBody> bodies;
+    for(const auto& x:actual){
+        if(!x.model||!companion_input::valid(x.body)||x.direction>Direction::right||!x.lease.alive())return clear();
+        bool found=false;
+        for(const auto& peer:p_->probes){
+            if(!peer.second.control||!peer.second.control->lease.same_lifetime(x.lease)||
+               !p_->observer_lease_current(peer.first,peer.second,x.lease,now))continue;
+            const auto serial=peer.second.control->input.key().serial;
+            bodies.push_back({x.lease,{serial,x.model,x.body.position,x.body.yaw,x.moving,x.direction}});found=true;break;
+        }
+        if(!found)return clear();
+    }
+    std::sort(bodies.begin(),bodies.end(),[](const auto& a,const auto& b){return a.row.visual<b.row.visual;});
+    for(std::size_t i=1;i<bodies.size();++i)if(bodies[i-1].row.visual==bodies[i].row.visual)return clear();
+    p_->companion_scene_bodies=std::move(bodies);p_->companion_scene_sampled=now;return true;
+}
+std::optional<observer_scene::Frame> Endpoint::observer_scene_view(const bootstrap::Offer& verified)const{
+    const auto& view=p_->companion_scene_mirror.view();
+    return p_->companion_scene_requested&&has_observer_control(verified)&&view&&view->token==verified.token&&
+         p_->observer_permit&&view->grant==p_->observer_permit->key.serial&&
+         Clock::now()-p_->companion_scene_received<std::chrono::milliseconds(750)?view:std::nullopt;
+}

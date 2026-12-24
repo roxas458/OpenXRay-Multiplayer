@@ -8,6 +8,7 @@ std::optional<observer_control::View> observer_view;
 Clock::time_point observer_permit_at{},observer_view_at{},observer_move_at{};
 std::uint32_t observer_move_seq=0,observer_feedback_seq=0;
 void reset_observer_guest(){
+    clear_observer_action_guest();
     observer_requested.reset();observer_permit.reset();observer_view.reset();observer_guest_serial=0;
     observer_move_seq=observer_feedback_seq=0;observer_permit_at=observer_view_at=observer_move_at={};
 }
@@ -55,10 +56,10 @@ bool service_observer(const ENetEvent& event,const std::uint8_t* d,std::size_t n
     }
     if(event.peer!=remote||!observer_guest_current(f->token,now))return true;
     const auto k=f->input.permit.key;
-    if(op==Op::stop){if(observer_permit&&observer_permit->key==k){observer_permit.reset();observer_view.reset();}return true;}
+    if(op==Op::stop){if(observer_permit&&observer_permit->key==k){observer_permit.reset();observer_view.reset();clear_observer_action_guest();}return true;}
     if(op==Op::permit){
         if(k.serial<observer_guest_serial||(k.serial==observer_guest_serial&&(!observer_permit||f->input.permit.window<=observer_permit->window)))return true;
-        if(k.serial>observer_guest_serial){observer_guest_serial=k.serial;observer_move_seq=observer_feedback_seq=0;observer_view.reset();observer_move_at={};}
+        if(k.serial>observer_guest_serial){clear_observer_action_guest();observer_guest_serial=k.serial;observer_move_seq=observer_feedback_seq=0;observer_view.reset();observer_move_at={};}
         observer_permit=f->input.permit;observer_permit_at=now;return true;
     }
     if(op==Op::feedback&&observer_permit&&f->input.permit==*observer_permit&&

@@ -38,6 +38,8 @@
 #include "stock_quest_native.inc"
 #include "resident_actor.hpp"
 #include "pending_resident_actor.hpp"
+#include "pending_inventory_native.inc"
+#include "pending_observer_quest_native.inc"
 namespace oxrmp::runtime {
 namespace {
 bool local_bound=false, faulted=false;
@@ -62,7 +64,7 @@ void diagnostic(const char* line) {
 }
 void clear_components() {
     resident::live().clear();
-    resident::pending_residents().clear();
+    resident::pending_residents().clear();native::publish_observer_scene({});
     ground_native::clear();
     environment_native::clear();
     peer_label::clear();
@@ -94,6 +96,7 @@ bool journal_hold(int key){const auto& h=journal_runtime::state().swallowed;retu
 bool journal_release(int key){auto& h=journal_runtime::state().swallowed;if(key<0||std::size_t(key)>=h.size()||!h[key])return false;h[key]=false;return true;}
 void journal_blur(){journal_runtime::state().swallowed.fill(false);}
 void shutdown() noexcept {
+    pending_inventory::native_shutdown();
     stock_quest::owner_frame=false;
     origin::invalidate();
     if(local_bound) diagnostic("OXRMP: level runtime shutdown");
@@ -122,7 +125,7 @@ void frame(CActor* actor,const char* level) {
             last_frame_report=now;
         }
         resident::live().clear();
-        resident::pending_residents().clear();
+        resident::pending_residents().clear();native::publish_observer_scene({});
         ground_native::suspend();
         journal_runtime::clear(); // never render prior campaign progress over stock reload
         // Do not tear down the transport for a single transient invalid frame.
@@ -226,6 +229,22 @@ void frame(CActor* actor,const char* level) {
         environment_native::update();
         resident::live().update(actor,campaign_actions_blocked()&&!campaign_loot_passive_seal(),campaign_actions_blocked()||Device.Paused(),diagnostic);
         resident::pending_residents().update(actor,campaign_actions_blocked(),Device.Paused(),diagnostic);
+        // The owner supplies actual applied, live native Body poses from this
+        // exact engine frame, not input or a peer's predicted coordinates.
+        // Match the companion model already chosen for native host display.
+        if(native::is_host()&&native::shared_campaign()){
+            try{
+                std::vector<observer_scene::Observation> rows;
+                const auto base=actor->GetDefaultVisualOutfit();
+                const auto name=npc_scene::host_model(base.c_str()?base.c_str():"");
+                string_path path;const auto asset=name+".ogf";
+                if(!name.empty()&&FS.path_exist("$game_meshes$")&&!FS.m_Flags.test(CLocatorAPI::flNeedRescan)&&
+                   FS.exist(path,"$game_meshes$",asset.c_str()))
+                    for(const auto& r:resident::pending_residents().body_presentations())
+                        rows.push_back({r.lease,r.pose,model_id(name),r.moving,r.direction});
+                native::publish_observer_scene(rows);
+            }catch(...){native::publish_observer_scene({});}
+        }
         if(!native::session_ready()) { clear_components(); return; }
         auto views=native::visible();
         resident::live().presentation(views);

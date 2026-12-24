@@ -2,6 +2,11 @@
 #include "resident_actor.hpp"
 #include "pending_resident_book.hpp"
 #include "pending_resident_render.hpp"
+#include "pending_observer_npc.hpp"
+#include "ordinary_load.hpp"
+#include "pending_observer_quest_api.hpp"
+#include "pending_inventory_hooks.hpp"
+#include <thread>
 
 namespace oxrmp::resident {
 inline bool observer_walk_enabled()noexcept{
@@ -16,6 +21,48 @@ class PendingResidents final{
     observer_control::Book<Body> book_;PendingRender render_;
     Clock::time_point last_step_{};
     std::size_t count_{};
+    observer_control::Scope active_scope_{};
+    std::thread::id owner_thread_{};
+    std::uint32_t active_frame_{};
+    bool frame_live_{};
+
+    bool current_frame()const{
+        if(!frame_live_||owner_thread_!=std::this_thread::get_id()||active_frame_!=Device.dwFrame||
+           !active_scope_.active()||Device.Paused()||runtime::campaign_actions_blocked()||native::ordinary_host_pending()||!native::is_host()||
+           !native::shared_campaign()||!g_pGamePersistent||g_pGamePersistent->IsMainMenuActive()||!g_pGameLevel||&Level()!=active_scope_.scene||Level().Server!=active_scope_.server||
+           !Level().bReady||!Level().pLevel||!g_actor||g_actor->getDestroy()||!g_actor->getReady()||
+           !g_actor->g_Alive()||Level().CurrentControlEntity()!=g_actor||!g_ai_space||!g_ai_space->get_alife())return false;
+        const auto authority=native::companion_authority();
+        auto& sim=ai().alife();auto* story=sim.graph().actor();auto* local=Level().Server->GetServerClient();
+        return authority.open()&&authority.session==active_scope_.session&&authority.world==active_scope_.world&&
+            native::campaign_level()==active_scope_.level&&story&&story==active_scope_.story&&story->g_Alive()&&
+            local&&local->flags.bLocal&&local->flags.bConnected&&Level().Server->ID_to_client(local->ID)==local&&
+            story->owner&&story->owner==local&&story->owner->owner==story&&story->m_bALifeControl&&story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)&&
+            story->ID==g_actor->ID()&&Level().Objects.net_Find(story->ID)==g_actor&&Level().Server->ID_to_entity(story->ID)==story&&
+            sim.objects().object(story->ID,true)==story;
+    }
+    bool current(const observer_control::Lease& lease)const{
+        if(!current_frame()||!lease.alive()||lease.session()!=active_scope_.session||lease.world()!=active_scope_.world||
+           lease.offer().base.level!=active_scope_.level||!native::observer_control_active(lease))return false;
+        const auto actual=book_.lease(lease.offer().token);
+        return actual&&actual->same_lifetime(lease);
+    }
+    observer_action::Outcome dispatch_action(const observer_control::Lease& lease,const personal::Binding& binding,observer_action::Kind kind){
+        using observer_action::Kind;using observer_action::Result;
+        // Transport has already consumed an exact current one-time verb. Its
+        // locally paired member binding is independently re-read before any
+        // native custody/consent action; a missing target is a final result.
+        if(!current(lease)||!walk_position(lease))return Result::denied;
+        const auto paired=native::observer_action_binding(lease);
+        if(!paired||!observer_action::same(*paired,binding))return Result::denied;
+        if(kind==Kind::use_nearby){
+            const auto contact=nearest_npc(lease);
+            return contact?runtime::pending_observer_talk_request(lease,binding,*contact):Result::no_target;
+        }
+        if(kind==Kind::inspect||kind==Kind::drop_medkit||kind==Kind::pickup_medkit)
+            return pending_inventory::handle(lease,binding,kind);
+        return Result::denied;
+    }
     dynamic_walk::Reservations reservations(const observer_control::Links& links,const bootstrap::Token* except=nullptr){
         dynamic_walk::Reservations out;
         for(std::size_t i=0;i<links.size;++i){
@@ -29,7 +76,7 @@ class PendingResidents final{
         count_=n;
         if(note){char msg[112];std::snprintf(msg,sizeof msg,"OXRMP: pending observer private native bodies=%u (no gameplay admission)",unsigned(n));note(msg);}
     }
-    void reject(native::Logger note){render_.clear();book_.clear();last_step_={};report(0,note);}
+    void reject(native::Logger note){frame_live_=false;active_scope_={};render_.clear();book_.clear();last_step_={};report(0,note);}
     void present(CActor& actor,const observer_control::Links& links){
         try{
             std::vector<observer_control::Presentation> rows;
@@ -46,7 +93,54 @@ class PendingResidents final{
     }
 public:
     void clear(){reject(nullptr);}
+    std::optional<observer_control::Lease> current_lease(const bootstrap::Token& token)const{
+        if(!current_frame())return {};
+        const auto lease=book_.lease(token);
+        return lease&&current(*lease)?lease:std::nullopt;
+    }
+    std::optional<Fvector> walk_position(const observer_control::Lease& lease){
+        if(!current(lease))return {};
+        std::optional<Fvector> p;book_.observe(lease,[&](Body& b){p=b.walk_position();return bool(p);});
+        return p;
+    }
+    // A private custody enrollment can bind to the exact pending offer mark.
+    // The local peer ordinal is not a gameplay player ID or stock entity.
+    std::optional<resident::Link> custody_link(const observer_control::Lease& lease)const{
+        if(!current(lease))return {};
+        const auto l=book_.local_link(lease);
+        return l?std::optional<resident::Link>({l->offer.token.peer,l->socket}):std::nullopt;
+    }
+    // Host-custody positions ONLY. Never expose this as a client target
+    // setter or accept an item transform from the incoming action.
+    bool reach(const observer_control::Lease& lease,const Fvector& trusted_position){
+        if(!current(lease))return false;
+        return book_.observe(lease,[&](Body& b){
+            const auto eye=reach_geometry::from_body(b);
+            return eye&&reach_geometry::native_visible(*eye,trusted_position,trusted_position);
+        });
+    }
+    std::optional<NpcContact> nearest_npc(const observer_control::Lease& lease){
+        if(!current(lease))return {};
+        std::optional<NpcContact> contact;
+        book_.observe(lease,[&](Body& b){
+            const auto eye=reach_geometry::from_body(b);
+            if(eye)contact=reach_geometry::nearest_npc(*eye,lease);
+            return bool(contact);
+        });
+        return contact;
+    }
+    std::vector<observer_control::Presentation> body_presentations(){
+        std::vector<observer_control::Presentation> rows;if(!current_frame())return rows;
+        const auto links=native::observer_control_links();
+        if(links.size>links.members.size())return rows;
+        for(std::size_t i=0;i<links.size;++i){
+            const auto lease=current_lease(links.members[i].offer.token);if(!lease)continue;
+            book_.observe(*lease,[&](Body& b){if(const auto p=b.walk_pose())rows.push_back({*lease,*p,b.walk_moving(),b.walk_direction()});return true;});
+        }
+        return rows;
+    }
     void update(CActor* actor,bool blocked,bool frozen,native::Logger note){
+        frame_live_=false;
         if(!observer_walk_enabled())return;
         if(blocked||!native::is_host()||!native::shared_campaign()||!g_pGameLevel||!actor||actor!=g_actor||
            actor->getDestroy()||!actor->getReady()||!actor->g_Alive()||Level().CurrentControlEntity()!=actor||
@@ -86,6 +180,7 @@ public:
             const auto n=book_.sync(scope,links,create,!frozen);report(n,note);
             if(frozen){render_.clear();last_step_=Clock::now();return;}
             if(!n){render_.clear();last_step_={};return;}
+            active_scope_=scope;active_frame_=Device.dwFrame;owner_thread_=std::this_thread::get_id();frame_live_=true;
             const auto now=Clock::now();
             if(last_step_==Clock::time_point{})last_step_=now-std::chrono::milliseconds(50);
             const auto elapsed=now-last_step_;if(elapsed<std::chrono::milliseconds(50)){present(*actor,links);return;}
@@ -99,12 +194,20 @@ public:
                     if(!native::observer_control_active(*lease))return true;
                     const auto neighbors=reservations(links,&links.members[i].offer.token);
                     const auto clear=[&](const Fvector& a,const Fvector& c){return dynamic_walk::host_allows(a,c)&&neighbors.allows(a,c);};
-                    if(cmd&&!b.drive(*mesh,bounds,*cmd,dt,clear)){
+                    // Even a stationary observer has a new native collision-
+                    // validated pose for action processing. A missing input is
+                    // a zero-duration step at the last accepted body look.
+                    companion_input::Move idle{};idle.yaw=b.walk_yaw();idle.pitch=b.walk_pitch();
+                    if(!b.drive(*mesh,bounds,cmd?*cmd:idle,cmd?dt:0.f,clear)){
                         b.disable_walk();native::observer_stop_control(*lease);
                         if(note)note("OXRMP: pending observer body refused its local static collision step");
                         return false;
                     }
-                    if(const auto pose=b.walk_pose())native::observer_feedback(*lease,*pose,b.walk_pitch());
+                    if(const auto pose=b.walk_pose();pose&&native::observer_feedback(*lease,*pose,b.walk_pitch())){
+                        native::handle_observer_action(*lease,[&](const personal::Binding& member,observer_action::Kind kind){
+                            return dispatch_action(*lease,member,kind);
+                        });
+                    }
                     return true;
                 });
             }

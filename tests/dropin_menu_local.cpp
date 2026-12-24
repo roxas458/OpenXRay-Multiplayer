@@ -11,9 +11,9 @@ namespace fs=std::filesystem;
 #define CHECK(b) do{if(!(b)){std::cerr<<"menu live failure at "<<__LINE__<<": " #b "\n";return 1;}}while(false)
 int main(){
     const fs::path home=fs::temp_directory_path()/("oxrmp-menu-"+std::to_string(dm::time_ms())+"-"+std::to_string(std::random_device{}()));
-    if(!fs::create_directory(home))return 1;
+    if(!dropin_local::io::make_private_leaf(home))return 1;
     struct Remove{fs::path p;~Remove(){std::error_code e;fs::remove_all(p,e);}} cleanup{home};
-    const auto dir=home/"trusted",saves=home/"guest-saves";fs::create_directory(saves);
+    const auto dir=home/"transfer",saves=home/"guest-saves";fs::create_directory(saves);
     {std::ofstream f(saves/"sentinel.scop");f<<"untouched";}
 #ifdef _WIN32
     CHECK(!_putenv_s("OXRMP_LOCAL_DROPIN","1")&&!_putenv_s("OXRMP_ADDRESS","localhost"));
@@ -25,14 +25,19 @@ int main(){
     CHECK(!setenv("OXRMP_ADDRESS","127.0.0.1",1)&&!setenv("OXRMP_LOCAL_DROPIN_DIR",dir.c_str(),1));
 #endif
 #ifdef _WIN32
-    CHECK(!_putenv_s("OXRMP_LOCAL_STATIC_MAP","0")&&!_putenv_s("OXRMP_LOCAL_CONTROL_OBSERVER","0"));
+    CHECK(!_putenv_s("OXRMP_LOCAL_STATIC_MAP","0")&&!_putenv_s("OXRMP_LOCAL_CONTROL_OBSERVER","0")&&!_putenv_s("OXRMP_OBSERVER_ACTIONS","0"));
 #else
-    CHECK(!setenv("OXRMP_LOCAL_STATIC_MAP","0",1)&&!setenv("OXRMP_LOCAL_CONTROL_OBSERVER","0",1));
+    CHECK(!setenv("OXRMP_LOCAL_STATIC_MAP","0",1)&&!setenv("OXRMP_LOCAL_CONTROL_OBSERVER","0",1)&&!setenv("OXRMP_OBSERVER_ACTIONS","0",1));
 #endif
     CHECK(dm::opted_in());
     const auto campaign=dropin_local::initialize(dir);CHECK(campaign&&dropin_local::claim(dir,*campaign));
     const party_profile::World world{{11,12},{15,16}};
-    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,"lab"),wire_version};
+    const std::string session="00000000000000010000000000000002",player="00000000000000030000000000000004";
+    const auto member_text=session+player;
+    CHECK(dropin_local::io::write(home,"guest.member",dropin_local::Bytes(member_text.begin(),member_text.end())));
+    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,"local-"+session),wire_version};
+    const auto binding=dropin_member::configured_binding(profile,*campaign);
+    CHECK(binding);
     const checkpoint_file::Header h{UINT32_MAX,7,90};const std::uint8_t fixture[]={2,3,4,5};
     const auto image=party_disk::capture(h.data(),fixture,sizeof(fixture));CHECK(image);
     const auto level=campaign_level_id(profile.adapter);
@@ -72,9 +77,9 @@ int main(){
     // A read-only retained ticket cannot gain control when a process-local
     // mode changes. The control capability must have been requested at connect.
 #ifdef _WIN32
-    CHECK(!_putenv_s("OXRMP_LOCAL_CONTROL_OBSERVER","1"));
+    CHECK(!_putenv_s("OXRMP_LOCAL_CONTROL_OBSERVER","1")&&!_putenv_s("OXRMP_OBSERVER_ACTIONS","1"));
 #else
-    CHECK(!setenv("OXRMP_LOCAL_CONTROL_OBSERVER","1",1));
+    CHECK(!setenv("OXRMP_LOCAL_CONTROL_OBSERVER","1",1)&&!setenv("OXRMP_OBSERVER_ACTIONS","1",1));
 #endif
     CHECK(!consumed->control_capable()&&!consumed->request_observer_control());
     CHECK(host.enable_observer_control_host());
@@ -110,10 +115,64 @@ int main(){
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     CHECK(applied&&*applied==move&&host.sync_members().empty());
+    // Exact local profile pairing is explicit and no action (including
+    // read-only inspection) can precede it. Host is the only inventory owner.
+    namespace action=observer_action;using static_surface::PairingPhase;
+    const auto serial=accepted->grant_serial;
+    CHECK(controlled->action_view(serial).phase==PairingPhase::unpaired);
+    CHECK(!controlled->request_observer_pairing(serial+1));
+    CHECK(!controlled->send_observer_action(action::Kind::inspect,serial));
+    CHECK(host.enable_observer_actions_host(*binding));
+    CHECK(controlled->request_observer_pairing(serial));
+    int calls=0,private_medkits=1;
+    auto execute=[&](const personal::Binding& who,action::Kind kind)->action::Outcome{
+        if(!observer_action::same(who,*binding))return {};
+        ++calls;
+        switch(kind){
+        case action::Kind::use_nearby:return action::Result::talk_requested;
+        case action::Kind::inspect:return {action::Result::inspected,std::uint8_t(private_medkits),true};
+        case action::Kind::drop_medkit:if(private_medkits==1){private_medkits=0;return {action::Result::dropped,0,true};}return {};
+        case action::Kind::pickup_medkit:if(private_medkits==0){private_medkits=1;return {action::Result::picked_up,1,true};}return {};
+        }return {};
+    };
+    auto pump=[&]{
+        host.poll();host.publish_observer_feedback(*lease,private_body,700);
+        host.handle_observer_action(*lease,execute);
+        controlled->current();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    };
+    until=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+    while(controlled->action_view(serial).phase!=PairingPhase::paired&&std::chrono::steady_clock::now()<until)pump();
+    CHECK(controlled->action_view(serial).phase==PairingPhase::paired&&!calls&&!controlled->action_view(serial).receipt);
+    CHECK(!controlled->send_observer_action(action::Kind::drop_medkit,serial)); // count still unknown
+    const auto perform=[&](action::Kind kind,action::Result expected,std::uint32_t seq,bool known,int count){
+        const auto pause=std::chrono::steady_clock::now()+std::chrono::milliseconds(220);
+        while(std::chrono::steady_clock::now()<pause)pump();
+        if(!controlled->send_observer_action(kind,serial)||controlled->action_view(serial).receipt)return false;
+        const auto limit=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+        while(std::chrono::steady_clock::now()<limit){
+            pump();auto state=controlled->action_view(serial);const auto& r=state.receipt;
+            if(r)return r->sequence==seq&&r->kind==kind&&r->result==expected&&r->inventory_known==known&&(!known||r->medkits==count);
+        }return false;
+    };
+    CHECK(perform(action::Kind::use_nearby,action::Result::talk_requested,1,false,0));
+    CHECK(!controlled->send_observer_action(action::Kind::drop_medkit,serial)); // talk result is not inventory
+    CHECK(perform(action::Kind::inspect,action::Result::inspected,2,true,1));
+    CHECK(!controlled->send_observer_action(action::Kind::pickup_medkit,serial)); // confirmed capacity full
+    CHECK(perform(action::Kind::drop_medkit,action::Result::dropped,3,true,0)&&private_medkits==0);
+    CHECK(perform(action::Kind::pickup_medkit,action::Result::picked_up,4,true,1)&&private_medkits==1&&calls==4);
+    // Replacing the private member marker never transfers the live pairing.
+    {std::ofstream f(home/"guest.member",std::ios::trunc);f<<session<<session;}
+    CHECK(!controlled->send_observer_action(action::Kind::inspect,serial));
+    CHECK(controlled->action_view(serial).phase==PairingPhase::revoked&&!controlled->action_view(serial).receipt);
+    CHECK(!controlled->request_observer_pairing(serial)&&calls==4&&host.sync_members().empty());
+    {std::ofstream f(home/"guest.member",std::ios::trunc);f<<member_text;}
+    CHECK(!controlled->request_observer_pairing(serial)); // require a new verified socket
+
 #ifdef _WIN32
-    CHECK(!_putenv_s("OXRMP_LOCAL_CONTROL_OBSERVER","0"));
+    CHECK(!_putenv_s("OXRMP_LOCAL_CONTROL_OBSERVER","0")&&!_putenv_s("OXRMP_OBSERVER_ACTIONS","0"));
 #else
-    CHECK(!setenv("OXRMP_LOCAL_CONTROL_OBSERVER","0",1));
+    CHECK(!setenv("OXRMP_LOCAL_CONTROL_OBSERVER","0",1)&&!setenv("OXRMP_OBSERVER_ACTIONS","0",1));
 #endif
     // A plausible file/metadata name is not proof: same-length corrupt bytes must fail.
     const auto path=dir/(m->slot+".scop");
@@ -130,5 +189,5 @@ int main(){
     CHECK(!consumed->current()&&!consumed->visit([](const Endpoint&,const bootstrap::Offer&){})&&host.sync_members().empty());
     CHECK(std::distance(fs::directory_iterator(saves),fs::directory_iterator{})==1);
     std::ifstream f(saves/"sentinel.scop");std::string value;f>>value;CHECK(value=="untouched");
-    std::cout<<"Main menu preflight/real loopback: correct offer, exact control grant, stale offer, altered bytes, no gameplay member/guest files\n";
+    std::cout<<"Main menu preflight/real loopback: correct offer, exact control/action grant and local pairing fence, stale offer, altered bytes, no gameplay member/guest files\n";
 }

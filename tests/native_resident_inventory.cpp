@@ -3,6 +3,7 @@
 #include "StdAfx.h"
 #include "resident_medkit.hpp"
 #include "resident_inventory.hpp"
+#include "pending_inventory_actions.hpp"
 #include "oxrmp/personal_profile_store.hpp"
 #include "oxrmp/campaign.hpp"
 #include <chrono>
@@ -168,6 +169,58 @@ int run(){
     CHECK(!g_actor&&!g_pGameLevel&&!g_ai_space);
     return 0;
 }
+int run_activation(){
+    using namespace pending_inventory;using observer_action::Kind;using observer_action::Result;
+    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest({{4,5},{6,7}},"paired-inventory"),wire_version};
+    const personal::Guid campaign{40,50};auto member=personal::bind_guest(profile,campaign,{60,70}),other=personal::bind_guest(profile,campaign,{61,71});CHECK(member&&other);
+    namespace fs=std::filesystem;
+    auto dir=fs::temp_directory_path()/("oxrmp-native-activation-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    CHECK(fs::create_directory(dir));struct Clean{fs::path d;~Clean(){std::error_code e;fs::remove_all(d,e);}}clean{dir};
+    personal::Store store(dir);
+    const personal::CheckpointKey exact{campaign_level_id(profile.adapter),1111,500},missing{exact.level,2222,500};
+    auto yes=[](){return true;};auto no=[](){return false;};
+    CHECK(!prepare(store,profile,campaign,exact,*member,Approval::off,yes));
+    CHECK(!prepare(store,profile,campaign,exact,*member,Approval::returning,yes));
+    CHECK(!prepare(store,profile,campaign,exact,*member,Approval::first,no));
+    CHECK(store.join(*member,personal::Arrival::returning).status==personal::Status::missing);
+    // Explicit first choice against exact writer witness publishes initial
+    // immutable single-member group BEFORE a CSE can become visible.
+    auto group=prepare(store,profile,campaign,exact,*member,Approval::first,yes);
+    CHECK(group&&group->size()==1&&medkits(group->front().state)==1&&store.load_checkpoint(profile,campaign,exact).status==personal::Status::restored);
+    CHECK(!prepare(store,profile,campaign,missing,*member,Approval::first,yes)); // existing profile isn't a group fallback
+    CHECK(!prepare(store,profile,campaign,exact,*other,Approval::first,yes)); // other cannot claim paired group
+    unsigned calls=0;auto interrupted=[&](){return ++calls<3;};
+    CHECK(!prepare(store,profile,campaign,missing,*other,Approval::first,interrupted)); // after initial record, before seal
+    CHECK(store.join(*other,personal::Arrival::returning).status==personal::Status::restored);
+    CHECK(!prepare(store,profile,campaign,missing,*other,Approval::first,yes)); // no starter/group from unsealed record
+    auto returning=prepare(store,profile,campaign,exact,*member,Approval::returning,yes);CHECK(returning&&returning->front().state==group->front().state);
+    bool allowed=false,reachable=true;std::uint64_t session=100;std::uint32_t world=1;
+    lifetime::Owner socket;const resident::Link link{2,socket.mark()};
+    auto current=[&](const ri::Scope& s){return s.session==session&&s.world==world;};
+    auto changes=[&](const ri::Scope& s){return current(s)&&allowed;};
+    auto pose=[&](const resident::Link& l)->std::optional<ri::Point>{return l.id==2&&l.socket.same(socket.mark())?std::optional<ri::Point>{{1,2,3}}:std::nullopt;};
+    auto proof=[&](const ri::Scope& s,personal::CheckpointKey k){return current(s)&&ri::same_checkpoint(k,exact);};
+    auto pairing=[&](const ri::Scope& s,const resident::Link& l,const personal::Binding& b){return current(s)&&l.id==2&&l.socket.same(socket.mark())&&ri::same(b,*member);};
+    auto reach=[&](const ri::Point&,const ri::Point&){return reachable;};
+    {
+        ri::NativeBook book({profile,campaign,session,world},current,changes,pose,reach,ri::Origin::returning_checkpoint);
+        CHECK(book.restore_checkpoint(store,exact,{*member},proof));allowed=true;
+        auto handle=book.enroll_restored(link,*member,pairing);CHECK(handle);
+        const auto initial=action(book,*handle,Kind::inspect,[](const ri::Point&){return false;});
+        CHECK(initial.result==Result::inspected&&initial.inventory_known&&initial.medkits==1&&observer_action::valid(Kind::inspect,initial));
+        auto accessible=[&](const ri::Point&){return reachable;};
+        const auto dropped=action(book,*handle,Kind::drop_medkit,accessible);CHECK(dropped.result==Result::dropped&&dropped.medkits==0&&dropped.inventory_known&&!book.snapshot());
+        CHECK(action(book,*handle,Kind::drop_medkit,accessible).result==Result::no_target);
+        reachable=false;const auto denied=action(book,*handle,Kind::pickup_medkit,accessible);CHECK(denied.result==Result::no_target&&denied.inventory_known&&!denied.medkits);
+        reachable=true;const auto picked=action(book,*handle,Kind::pickup_medkit,accessible);CHECK(picked.result==Result::picked_up&&picked.medkits==1&&picked.inventory_known&&observer_action::valid(Kind::pickup_medkit,picked));
+        CHECK(action(book,*handle,Kind::pickup_medkit,accessible).result==Result::denied&&ri::NativeMedkit::living()==1);
+        socket.retire();const auto stale=action(book,*handle,Kind::inspect,accessible);CHECK(stale.result==Result::denied&&!stale.inventory_known); // NOT falsely empty
+        allowed=false;const auto snap=book.snapshot();CHECK(snap);
+        auto members=book.checkpoint_members<personal::CheckpointMember>(*snap);CHECK(members&&members->size()==1&&members->front().state==group->front().state);
+        CHECK(store.seal_checkpoint(profile,campaign,{exact.level,3333,500},*members).status==personal::Status::created);
+    }
+    CHECK(!ri::NativeMedkit::living());return 0;
+}
 }
 int main(){
     static_assert(!std::is_convertible_v<ri::NativeMedkit*,CSE_Abstract*>);
@@ -180,6 +233,7 @@ int main(){
         ++fp_data.counter;
 #endif
         rc=run();
+        if(!rc)rc=run_activation();
         if(!rc){
             // Effective inherited protected metadata disables native additions.
             static char bad[]="[parent]\ncustom_data=blocked.ltx\n[medkit]:parent\nclass=II_MEDKI\ninv_weight=0.3\ncost=150\n";

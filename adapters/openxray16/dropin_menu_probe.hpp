@@ -57,7 +57,7 @@ class Probe {
     std::unique_ptr<Endpoint> socket_;
     std::unique_ptr<static_surface::Ticket> checked_;
     std::optional<bootstrap::Offer> verifying_;
-    std::uint64_t job_=0;bool entity_log_=false, control_requested_=false;
+    std::uint64_t job_=0;bool entity_log_=false, control_requested_=false,actions_requested_=false;
     std::string observed_level_;std::uint16_t observed_port_=0;
     party_profile::World observed_world_{};
 public:
@@ -76,7 +76,8 @@ public:
         const auto* const flag=std::getenv("OXRMP_LOCAL_STATIC_MAP");
         const bool scene=flag&&std::string_view(flag)=="1";
         control_requested_=scene&&static_surface::control_requested();
-        return socket_->connect_dropin(port,candidate_->target,"127.0.0.1",scene,control_requested_)?Result::connecting:Result::offline;
+        actions_requested_=control_requested_&&static_surface::actions_requested();
+        return socket_->connect_dropin(port,candidate_->target,"127.0.0.1",scene,control_requested_,actions_requested_)?Result::connecting:Result::offline;
     }
     void stop(){verifying_.reset();entity_log_=false;socket_.reset();candidate_.reset();dir_.clear();job_=0;}
     bool poll(){
@@ -106,7 +107,7 @@ public:
         auto r=file_check().result(job_);
         if(r&&*r&&static_surface::enabled()){
             auto now=current();if(!verifying_||!now||!same(*now,*verifying_)||!candidate_||!complete()||!match(*now))return false;
-            checked_.reset(new static_surface::Ticket(std::move(socket_),*now,observed_world_,observed_level_,control_requested_));
+            checked_.reset(new static_surface::Ticket(std::move(socket_),*now,observed_world_,observed_level_,control_requested_,actions_requested_,candidate_->target,candidate_->campaign));
         }
         return r;
     }

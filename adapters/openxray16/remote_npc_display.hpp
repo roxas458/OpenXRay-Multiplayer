@@ -48,7 +48,7 @@ public:
     }
 };
 class Mesh final:public SpatialBase,public RenderableBase {
-    bool animated_=false,moving_=false;std::atomic<std::uint64_t>& submitted_;
+    bool animated_=false,moving_=false;Direction moving_direction_=Direction::forward;std::atomic<std::uint64_t>& submitted_;
 public:
     explicit Mesh(const std::string& local,std::atomic<std::uint64_t>& submitted):SpatialBase(g_pGamePersistent->SpatialSpace),submitted_(submitted){
         spatial.type|=STYPE_RENDERABLE;
@@ -69,7 +69,8 @@ public:
         }
     }
     void hide(){spatial_unregister();}
-    void place(const Fvector& position,float yaw,bool moving){
+    bool skeletal()const{return renderable.visual&&renderable.visual->dcast_PKinematics();}
+    void place(const Fvector& position,float yaw,bool moving,Direction direction=Direction::forward){
         if(!renderable.visual)return;
         renderable.xform.identity();
         // Host sends atan2(forward.x,forward.z); form the basis explicitly so
@@ -77,11 +78,13 @@ public:
         const float s=std::sin(yaw),c=std::cos(yaw);
         renderable.xform.i.set(c,0,-s);renderable.xform.k.set(s,0,c);renderable.xform.c=position;
         if(auto* anim=renderable.visual->dcast_PKinematicsAnimated()){
-            if(!animated_||moving!=moving_){
-                const char* cycles[]={moving?"norm_walk_fwd_0":"norm_idle_0",moving?"walk_0":"stand_idle_0","idle_0"};
+            if(!animated_||moving!=moving_||direction!=moving_direction_){
+                const auto* suffix=direction==Direction::backward?"back":direction==Direction::left?"ls":direction==Direction::right?"rs":"fwd";
+                const std::string walk=std::string("norm_walk_")+suffix+"_0";
+                const char* cycles[]={moving?walk.c_str():"norm_idle_0",moving?"norm_walk_fwd_0":"stand_idle_0",moving?"walk_0":"idle_0","idle_0"};
                 for(auto* cycle:cycles){auto motion=anim->ID_Cycle_Safe(cycle);
                     if(motion.valid()){anim->PlayCycle(motion,animated_?TRUE:FALSE);break;}}
-                animated_=true;moving_=moving;
+                animated_=true;moving_=moving;moving_direction_=direction;
             }
             anim->UpdateTracks();
         }
@@ -93,11 +96,11 @@ public:
 class Scene final {
     struct Entry {std::uint64_t model{};npc_scene::Track pose;std::unique_ptr<Mesh> mesh;};
     // Counter's lifetime strictly encloses all mesh references.
-    std::atomic<std::uint64_t> submitted_{0},submitted_host_{0};
-    std::map<std::uint64_t,Entry> pool_;Entry host_;Models models_;std::optional<bootstrap::Token> token_;lifetime::Mark link_;
+    std::atomic<std::uint64_t> submitted_{0},submitted_host_{0},submitted_companions_{0};
+    std::map<std::uint64_t,Entry> pool_,companions_;Entry host_;Models models_;std::optional<bootstrap::Token> token_;lifetime::Mark link_;
     npc_scene::Track camera_track_;bool camera_valid_=false;
-    std::uint64_t last_reported_=0,last_host_reported_=0;
-    void clear_presentation(){pool_.clear();host_={};}
+    std::uint64_t last_reported_=0,last_host_reported_=0,last_companion_reported_=0;
+    void clear_presentation(){pool_.clear();companions_.clear();host_={};}
     bool native_safe()const{
         return g_pGameLevel&&g_pGamePersistent&&GEnv.Render&&!GEnv.isDedicatedServer&&Level().pLevel&&
            !FS.m_Flags.test(CLocatorAPI::flNeedRescan)&&FS.path_exist("$game_meshes$")&&!Level().Server&&!Level().game&&!Level().bReady&&
@@ -135,6 +138,41 @@ class Scene final {
         }
         if(host_.mesh)host_.mesh->place(position(p),p.yaw,host_.pose.moving(now));
     }
+    void update_companions(const Endpoint& peer,const bootstrap::Offer& verified,Clock::time_point now,unsigned& created){
+        const auto image=peer.observer_scene_view(verified);
+        if(!image){companions_.clear();return;}
+        const auto& bounds=Level().ObjectSpace.GetBoundingVolume();const auto& eye=Device.vCameraPosition;
+        const std::array<float,3> camera{eye.x,eye.y,eye.z};
+        std::set<std::uint64_t> seen;
+        for(const auto& row:image->rows){
+            // Distinct private-body identity, never share the ordinary NPC or
+            // host mesh map. The receiver's own grant cannot be present.
+            if(row.visual==image->grant)continue;
+            const npc_scene::Pose target{{row.cm[0]*.01f,row.cm[1]*.01f,row.cm[2]*.01f},row.yaw*npc_scene::radians_per_cdeg,0};
+            const auto p=position(target);
+            if(!bounds.contains(p)||eye.distance_to_sqr(p)>22500.f)continue;
+            seen.insert(row.visual);auto& e=companions_[row.visual];
+            if(e.model!=row.model&&e.model)e={};
+            e.pose.accept(image->sequence,target,now);
+            const auto shown=e.pose.sample(now);
+            if(!bounds.contains(position(shown))||!npc_scene::host_body_visible(shown,camera)){
+                if(e.mesh)e.mesh->hide();continue;
+            }
+            if(e.model!=row.model){
+                if(created>=2)continue;
+                e.model=row.model;const auto path=npc_scene::host_model(models_.get(row.model));
+                if(!path.empty()){string_path file;const auto asset=path+".ogf";
+                    if(FS.exist(file,"$game_meshes$",asset.c_str())){
+                        auto model=std::make_unique<Mesh>(path,submitted_companions_);++created;
+                        if(model->skeletal())e.mesh=std::move(model);
+                    }}
+            }
+            if(e.mesh)e.mesh->place(position(shown),shown.yaw,row.moving&&e.pose.moving(now),row.direction);
+        }
+        for(auto it=companions_.begin();it!=companions_.end();)if(!seen.count(it->first))it=companions_.erase(it);else ++it;
+        const auto n=submitted_companions_.load(std::memory_order_relaxed);
+        if(n&&!last_companion_reported_){Msg("OXRMP: observer first other private companion main-pass visual submission");last_companion_reported_=n;}
+    }
     bool present_camera(const npc_scene::Pose& q){
         if(!Device.dwWidth||!Device.dwHeight){clear();return false;}
         const auto at=position(q);
@@ -157,7 +195,7 @@ public:
     // clear BEFORE destroying the stage's SpatialSpace or unloading the renderer.
     void clear(){
         clear_presentation();models_.clear();token_.reset();link_={};camera_track_={};camera_valid_=false;
-        last_reported_=0;last_host_reported_=0;submitted_.store(0,std::memory_order_relaxed);submitted_host_.store(0,std::memory_order_relaxed);
+        last_reported_=0;last_host_reported_=0;last_companion_reported_=0;submitted_.store(0,std::memory_order_relaxed);submitted_host_.store(0,std::memory_order_relaxed);submitted_companions_.store(0,std::memory_order_relaxed);
     }
     // Main-thread frame stage only. Derive camera basis/matrices locally; no
     // remote float matrix, fov, clip planes, actor, inputs or stock Ready.
@@ -198,6 +236,7 @@ public:
         if(!camera_valid_){clear_presentation();return;}
         const auto now=Clock::now();unsigned created=0;
         update_host(peer,verified,now,created);
+        update_companions(peer,verified,now,created);
         const auto main=submitted_host_.load(std::memory_order_relaxed);
         if(main&&!last_host_reported_){Msg("OXRMP: spectator first native host player main-pass visual submission");last_host_reported_=main;}
         const auto rows=peer.npc_scene_view(verified);

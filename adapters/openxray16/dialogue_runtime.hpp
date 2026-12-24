@@ -2,6 +2,7 @@
 #include "dialogue_transport.hpp"
 #include "dialogue_hud.hpp"
 #include "dialogue_invite_window.hpp"
+#include "pending_observer_quest_api.hpp"
 #include "ground_loot_transport.hpp"
 #include "campaign_native.hpp"
 #include "UIGameSP.h"
@@ -102,7 +103,7 @@ bool guest_invite_talk(CActor* actor){
  if(offer.npc||!native::talk_invite(level,token)){native::talk_local("Party conversation or invitation pending. No local quest started.");return true;}
  native::talk_local(native::shared_campaign()?"Conversation requested. The host must be near this NPC.":"Invitation sent. Host must look at this NPC and press Left Alt + Enter.");return true;
 }
-bool host_accept_talk(){
+inline bool accept_regular_talk(){
  if(campaign_actions_blocked()){native::talk_barrier(true,campaign_loot_passive_seal());return false;}
  if(!native::talk_enabled()||!native::is_host())return false;
  const auto request=native::talk_invitation();if(!request)return false;
@@ -127,6 +128,9 @@ bool host_accept_talk(){
  if(!a->IsTalking()||a->GetTalkPartner()!=a->PersonWeLookingAt())native::talk_local("The NPC did not accept the conversation.");
  return true;
 }
+// Level_input calls this only for the host's deliberate Left Alt+Enter.
+// The ordinary admitted-peer poll below must never consume a pending observer.
+bool host_accept_talk(){return pending_observer_confirm_talk()||accept_regular_talk();}
 void talk_input_blur() noexcept {dialogue_hud::painted().clear();}
 bool talk_shortcut(unsigned row) {
  if(campaign_actions_blocked()){native::talk_barrier(true,campaign_loot_passive_seal());return true;}
@@ -143,7 +147,7 @@ inline void align_dialogue_hud(){
  const auto current=native::shared_campaign()?native::ground_generation():0;
  if(talk_world()!=current){talk_world()=current;dialogue_hud::discard_world();}
 }
-inline void clear_dialogue(){pending_talk()={};talk_seen_stamp()={};talk_epoch()=0;talk_world()=0;dialogue_hud::clear();}
+inline void clear_dialogue(){pending_observer_clear_talk();pending_talk()={};talk_seen_stamp()={};talk_epoch()=0;talk_world()=0;dialogue_hud::clear();}
 inline void update_dialogue(){
  if(!native::talk_enabled()){clear_dialogue();return;}
  if(talk_epoch()!=native::connection_epoch()){clear_dialogue();talk_epoch()=native::connection_epoch();}
@@ -152,13 +156,14 @@ inline void update_dialogue(){
  auto o=blocked?DialogueOffer{}:native::talk_offer();if(native::is_host()&&o.npc&&(TalkClock::now()-talk_seen_stamp())>std::chrono::seconds(1)){
   native::talk_publish({});o={};
  }
+ pending_observer_update_talk();
  if(blocked)pending_talk()={};
  if(!blocked&&native::is_host()){
   const auto i=native::talk_invitation();const bool campaign=native::shared_campaign();
   const auto poll=pending_talk().observe(i?i->peer:0,i?i->invite.sequence:0,TalkClock::now(),campaign);
   // A first unsuccessful proximity/UI check is not a permanent rejection.
   // Try again only while the bridge still holds this exact guest's request.
-  const bool opened=poll.attempt&&host_accept_talk();
+  const bool opened=poll.attempt&&accept_regular_talk();
   const bool consumed=poll.attempt&&!opened&&!native::talk_invitation();
   if(i && !opened && (poll.first||consumed)){
    std::string name="NPC";

@@ -68,3 +68,39 @@ with the NPS4 guest, an ordinary observer and the prior NPS2 binary in four
 separate processes.
 
 Pending observers negotiating `NPS6`/`NPS7` also support a separate [read-only live canonical quest journal](observer-journal-ru.md). It does not turn a map observer into a gameplay actor.
+
+## Other controlled companion visuals (NPS8)
+
+NPS8 adds a separate complete ON v1/type 4 presentation to the existing
+controlled observer's NPC, host body, and journal streams. Only an observer
+with a current exact private-body grant can receive these frames. NPS1..7
+keep their previous capabilities. NPS8 grants no quest, inventory, Use, or
+action authority.
+
+The host engine supplies current-frame applied poses from its existing
+private native body owner. Each pose has a live exact body/offer/socket
+lease checked again by the endpoint, the locally mounted default companion
+actor mesh fingerprint, coordinates, body yaw, and walking direction.
+The host sends a recipient-specific bounded list (up to six other bodies)
+with only a render serial for each body; it never includes the recipient's
+own grant serial, a native ID, an ordinary player ID, an NPC ID or a peer's
+unapplied input. The host checks lease and grant freshness at send time, even
+if the source scan has not yet noticed a departing body. Old source samples
+expire after 400 ms; stale observer presentation expires after 750 ms.
+
+The observer owns a separate renderer-only mesh pool for other private
+companions. It resolves exact model fingerprints in the mounted actors
+catalog (requires skeletal meshes, no fallback), interpolates positions and
+headings, paces model creation, relies on native culling and releases
+out-of-range/withdrawn models before render. It never creates a CActor,
+stock object, collision body or AI. Its own first-person camera is driven
+only by its private host feedback, not by these rows. The log marker
+**OXRMP: observer first other private companion main-pass visual submission**
+reports an actual renderer callback, not verified GPU output.
+
+The test observer_scene_other_companions launches a host and two controlled
+observer OS processes with independent sockets. It checks each sees the
+other's actual fixture-applied pose and never itself, older read-only observer
+gets neither control nor new scene, withdrawal on disconnect without a new
+source publication, exact grant/offer validation and fence cleanup. The
+fixture is not a two-copy CoP Windows graphics or gameplay test.

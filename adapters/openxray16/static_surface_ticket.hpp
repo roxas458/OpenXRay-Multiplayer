@@ -1,6 +1,8 @@
 #pragma once
 #include "oxrmp/endpoint.hpp"
 #include "static_surface_mode.hpp"
+#include "dropin_member_binding.hpp"
+#include "observer_action_panel.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <memory>
@@ -17,9 +19,36 @@ class Ticket final {
     lifetime::Mark link_;
     party_profile::World world_;
     std::string level_;
-    bool control_capability_=false, control_sent_=false;
-    Ticket(std::unique_ptr<Endpoint> socket,bootstrap::Offer offer,party_profile::World world,std::string level,bool control):
-        socket_(std::move(socket)),offer_(std::move(offer)),link_(socket_->dropin_link_lifetime()),world_(world),level_(std::move(level)),control_capability_(control){}
+    Profile local_profile_;
+    personal::Guid local_campaign_;
+    bool control_capability_=false, control_sent_=false, action_capability_=false;
+    std::optional<personal::Binding> action_binding_;
+    std::uint64_t action_grant_{};
+    bool actions_revoked_=false,paired_once_=false;
+    std::chrono::steady_clock::time_point next_binding_check_{},pairing_deadline_{};
+    bool grant_current(std::uint64_t expected)const{
+        if(!control_sent_||!control_requested()||!expected||!socket_||!link_.alive()||
+           !link_.same(socket_->dropin_link_lifetime()))return false;
+        const auto view=socket_->observer_control_view(offer_);
+        return view&&view->grant_serial==expected&&socket_->has_observer_control(offer_);
+    }
+    std::optional<personal::Binding> local_binding()const{
+        // This profile and campaign are from the locally verified manifest,
+        // never the peer's advertised player identity.
+        return dropin_member::configured_binding(local_profile_,local_campaign_);
+    }
+    static bool same_binding(const personal::Binding& a,const personal::Binding& b){
+        return a.manifest()==b.manifest()&&a.campaign()==b.campaign()&&a.player()==b.player();
+    }
+    bool binding_still_current(){
+        if(actions_revoked_||!action_binding_)return false;
+        const auto now=local_binding();
+        next_binding_check_=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+        if(!now||!same_binding(*now,*action_binding_)){actions_revoked_=true;action_binding_.reset();return false;}
+        return true;
+    }
+    Ticket(std::unique_ptr<Endpoint> socket,bootstrap::Offer offer,party_profile::World world,std::string level,bool control,bool actions,Profile local,personal::Guid campaign):
+        socket_(std::move(socket)),offer_(std::move(offer)),link_(socket_->dropin_link_lifetime()),world_(world),level_(std::move(level)),local_profile_(std::move(local)),local_campaign_(campaign),control_capability_(control),action_capability_(actions){}
 public:
     Ticket(const Ticket&)=delete;Ticket& operator=(const Ticket&)=delete;
     const party_profile::World& world()const{return world_;}
@@ -38,10 +67,53 @@ public:
         control_sent_=socket_->request_observer_control(offer_);return control_sent_;
     }
     bool send_observer_control(const companion_input::Move& input,std::uint64_t expected_grant){
-        if(!control_sent_||!control_requested()||!expected_grant||!socket_||!link_.alive()||
-           !link_.same(socket_->dropin_link_lifetime()))return false;
-        const auto view=socket_->observer_control_view(offer_);
-        return view&&view->grant_serial==expected_grant&&socket_->has_observer_control(offer_)&&socket_->submit_observer_control(offer_,input);
+        return grant_current(expected_grant)&&socket_->submit_observer_control(offer_,input);
+    }
+    bool request_observer_pairing(std::uint64_t expected_grant){
+        if(!actions_requested()||!action_capability_||actions_revoked_||!grant_current(expected_grant))return false;
+        if(action_binding_){
+            if(action_grant_!=expected_grant||!binding_still_current())return false;
+            return true; // one local grant request; never replay a pairing claim
+        }
+        const auto bound=local_binding();
+        if(!bound||!socket_->request_observer_pairing(offer_,*bound))return false;
+        action_binding_=*bound;action_grant_=expected_grant;
+        const auto now=std::chrono::steady_clock::now();
+        next_binding_check_=now+std::chrono::seconds(1);
+        pairing_deadline_=now+std::chrono::seconds(5);
+        return true;
+    }
+    ActionView action_view(std::uint64_t expected_grant){
+        if(!actions_requested()||!action_capability_||!grant_current(expected_grant))return {};
+        if(actions_revoked_)return {PairingPhase::revoked,{}};
+        if(!action_binding_)return {PairingPhase::unpaired,{}};
+        if(action_grant_!=expected_grant||
+           (std::chrono::steady_clock::now()>=next_binding_check_&&!binding_still_current())){
+            actions_revoked_=true;action_binding_.reset();return {PairingPhase::revoked,{}};
+        }
+        if(!socket_->observer_pairing_ready(offer_)){
+            if(paired_once_||std::chrono::steady_clock::now()>=pairing_deadline_){
+                actions_revoked_=true;action_binding_.reset();return {PairingPhase::revoked,{}};
+            }
+            return {PairingPhase::requested,{}};
+        }
+        paired_once_=true;
+        return {PairingPhase::paired,socket_->observer_action_receipt(offer_)};
+    }
+    bool send_observer_action(observer_action::Kind kind,std::uint64_t expected_grant){
+        using observer_action::Kind;
+        if(!observer_action::valid(kind)||!actions_requested()||!action_capability_||
+           action_grant_!=expected_grant||!grant_current(expected_grant)||
+           !binding_still_current()||!socket_->observer_pairing_ready(offer_))return false;
+        // E / I are targetless use and inspection. G / F are the only scoped
+        // host-private medkit operations; require a current confirmed count
+        // before even requesting them (the host must validate again).
+        if(kind==Kind::drop_medkit||kind==Kind::pickup_medkit){
+            const auto view=socket_->observer_action_receipt(offer_);
+            if(!view||!view->inventory_known||view->medkits!=(kind==Kind::drop_medkit?1:0)||
+               !observer_action::valid(view->kind,{view->result,view->medkits,view->inventory_known}))return false;
+        }
+        return socket_->submit_observer_action(offer_,kind);
     }
     template<class Visitor>bool visit(Visitor&& inspect){
         if(!current())return false;

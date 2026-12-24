@@ -1,0 +1,44 @@
+#pragma once
+#include "resident_inventory.hpp"
+#include <functional>
+
+namespace oxrmp::pending_inventory {
+using resident_inventory::same;
+enum class Approval {off,first,returning};
+inline unsigned medkit_count(const personal::State& state){
+    unsigned n=0;for(const auto& item:state.items)if(item.kind==personal::Kind::medkit)n+=item.count;return n;
+}
+// Deliberately limited to the one explicitly paired local guest and one
+// native private medkit advertised by the current bounded action protocol.
+// A bigger/different roster is refused rather than silently projected away.
+inline bool exact_group(const personal::CheckpointResult& result,const personal::Binding& member){
+    if(result.status!=personal::Status::restored||result.members.size()!=1)return false;
+    const auto& row=result.members.front();
+    return same(row.key,member)&&row.expected_revision&&personal::valid(row.state)&&medkit_count(row.state)<=1;
+}
+using Witness=std::function<bool()>;
+// Checkpoint bytes and roster are supplied by the actual local host writer /
+// durable pairing; a peer cannot call any of this with a claimed section,
+// save path, arbitrary group contents, or selected durable member.
+inline std::optional<std::vector<personal::CheckpointMember>> prepare(const personal::Store& store,
+    const Profile& profile,personal::Guid campaign,personal::CheckpointKey key,
+    const personal::Binding& member,Approval approval,const Witness& witness){
+    if(approval==Approval::off||!witness||!party_profile::is_campaign(profile)||member.manifest()!=profile.manifest||
+       member.campaign()!=campaign||member.player()==personal::Guid{}||campaign==personal::Guid{}||!witness())return {};
+    auto group=store.load_checkpoint(profile,campaign,key);
+    if(exact_group(group,member)&&witness())return std::move(group.members);
+    if(approval!=Approval::first||group.status!=personal::Status::missing||!witness())return {};
+    // FIRST is an explicit host operator choice. A profile restored from disk
+    // is never a substitute for a missing group; after a crash between these
+    // two writes this path stays fenced rather than minting the starter twice.
+    const auto created=store.join(member,personal::Arrival::first);
+    if(created.status!=personal::Status::created||!created.record||!personal::valid(created.record->state)||
+       medkit_count(created.record->state)!=1||!witness())return {};
+    std::vector<personal::CheckpointMember> proposed{{member,created.record->revision,created.record->state}};
+    const auto sealed=store.seal_checkpoint(profile,campaign,key,proposed);
+    if((sealed.status!=personal::Status::created&&sealed.status!=personal::Status::restored)||!witness())return {};
+    group=store.load_checkpoint(profile,campaign,key);
+    if(!exact_group(group,member)||!witness())return {};
+    return std::move(group.members);
+}
+}

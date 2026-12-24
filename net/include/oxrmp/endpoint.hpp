@@ -3,6 +3,9 @@
 #include "oxrmp/protocol.hpp"
 #include "oxrmp/dropin_bootstrap.hpp"
 #include "oxrmp/observer_control.hpp"
+#include "oxrmp/observer_scene.hpp"
+#include "oxrmp/observer_action.hpp"
+#include <functional>
 #include "oxrmp/entity_probe.hpp"
 #include "oxrmp/npc_scene.hpp"
 #include "oxrmp/local_lifetime.hpp"
@@ -23,7 +26,7 @@ public:
     bool connect(std::uint16_t port, const Profile&, const char* address="127.0.0.1");
     // Explicit, loopback-only experiment. A probe is NOT an admitted player.
     bool listen_dropin(std::uint16_t port,const Profile&,std::uint64_t unique_session,const char* ip="127.0.0.1");
-    bool connect_dropin(std::uint16_t port,const Profile& installed,const char* ip="127.0.0.1",bool observe_scene=false,bool control_observer=false);
+    bool connect_dropin(std::uint16_t port,const Profile& installed,const char* ip="127.0.0.1",bool observe_scene=false,bool control_observer=false,bool action_observer=false);
     bool capture_npc_models() const;
     bool observe_npc_models(const std::map<std::uint64_t,std::uint64_t>& local_mesh_by_incarnation);
     npc_scene::View npc_scene_view(const bootstrap::Offer& verified) const;
@@ -55,6 +58,19 @@ public:
     bool has_observer_control(const bootstrap::Offer& verified) const;
     bool submit_observer_control(const bootstrap::Offer& verified,const companion_input::Move&);
     std::optional<observer_control::View> observer_control_view(const bootstrap::Offer& verified) const;
+    bool publish_observer_scene(const std::vector<observer_scene::Observation>& actual);
+    std::optional<observer_scene::Frame> observer_scene_view(const bootstrap::Offer& verified)const;
+    // Distinct explicitly local pairing. Host config must come from its local
+    // package/profile, never from the claim. A callback runs on the owner
+    // thread only, after exact pending body/offer/permit checks.
+    bool enable_observer_actions_host(const personal::Binding& expected_local);
+    void disable_observer_actions_host();
+    std::optional<personal::Binding> observer_action_binding(const observer_control::Lease&) const;
+    bool handle_observer_action(const observer_control::Lease&,const std::function<observer_action::Outcome(const personal::Binding&,observer_action::Kind)>&);
+    bool request_observer_pairing(const bootstrap::Offer&,const personal::Binding& local);
+    bool observer_pairing_ready(const bootstrap::Offer&) const;
+    bool submit_observer_action(const bootstrap::Offer&,observer_action::Kind);
+    std::optional<observer_action::Receipt> observer_action_receipt(const bootstrap::Offer&) const;
     JournalPtr dropin_journal_view(const bootstrap::Offer& verified) const; // pending, exact live verified edition only
     // Explicit, loopback-only input lab for a separately enrolled host-owned companion.
     // No production path applies one of these intents or turns a use pulse into a quest action.

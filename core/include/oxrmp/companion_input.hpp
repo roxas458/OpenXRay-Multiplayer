@@ -42,6 +42,7 @@ class Slot {
 public:
     explicit Slot(Key k):key_(k),stopped_(!valid(k)){}
     const Key& key()const{return key_;}
+    bool accepts(const Permit& p,std::uint64_t now) const{return bool(deadline(p,now));}
     std::optional<Permit> issue(std::uint64_t now){
         if(stopped_||now>UINT64_MAX-window_ms||cur_.n==UINT32_MAX||(cur_.n&&(now<cur_.issued||now-cur_.issued<rotate_ms)))return {};
         prev_=cur_;cur_={cur_.n+1,now};return Permit{key_,cur_.n};

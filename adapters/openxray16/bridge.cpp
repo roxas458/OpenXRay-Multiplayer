@@ -1,6 +1,7 @@
 #include "bridge.hpp"
 #include "ordinary_load.hpp"
 #include "dropin_authority_transport.hpp"
+#include "dropin_member_binding.hpp"
 #include "entity_probe_hooks.hpp"
 #include <random>
 #include "ground_loot_transport.hpp"
@@ -448,6 +449,24 @@ bool observer_stop_control(const observer_control::Lease& lease){
 }
 bool observer_feedback(const observer_control::Lease& lease,const companion_input::BodyPose& body,std::int16_t pitch){
     return observer_control_active(lease)&&endpoint->publish_observer_feedback(lease,body,pitch);
+}
+void publish_observer_scene(const std::vector<observer_scene::Observation>& rows){if(endpoint&&is_host()&&shared_campaign())endpoint->publish_observer_scene(rows);}
+
+namespace {
+bool local_observer_actions(const observer_control::Lease& lease){
+    if(!observer_native_enabled()||!flag_enabled("OXRMP_HOST_OBSERVER_ACTIONS")||
+       lease.session()!=epoch||!endpoint->observer_control_active(lease))return false;
+    const auto local=dropin_member::configured_binding(profile,lease.offer().campaign);
+    if(!local){endpoint->disable_observer_actions_host();return false;}
+    return endpoint->enable_observer_actions_host(*local);
+}
+}
+std::optional<personal::Binding> observer_action_binding(const observer_control::Lease& lease){
+    return local_observer_actions(lease)?endpoint->observer_action_binding(lease):std::nullopt;
+}
+bool handle_observer_action(const observer_control::Lease& lease,
+    const std::function<observer_action::Outcome(const personal::Binding&,observer_action::Kind)>& handle){
+    return local_observer_actions(lease)&&endpoint->handle_observer_action(lease,handle);
 }
 companion::Authority companion_authority() noexcept {
     return is_host()&&shared_campaign()?companion::Authority{endpoint.get(),epoch,endpoint->ground_generation()}:companion::Authority{};

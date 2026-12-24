@@ -153,3 +153,45 @@ wrapping, neutral input on focus loss and grant replacement. Actual two-process
 pending-body simulation is checked separately by the native host tests.
 No claim of a rendered Windows scene, mouse capture on a retail installation or
 campaign-ready guest is made without a real two-copy playtest.
+
+### Explicit private actions and one-medkit inventory test
+
+This is an additional same-PC, source-built **test**, not the normal CoP HUD or
+the guest's retail backpack. Both roles must opt into private actions in
+addition to the host-body movement observer:
+
+```powershell
+.\tools\start-local-dropin.ps1 -Mode host -Session pair -HostObserverWalk -ObserverActions -PrivateInventory first
+.\tools\start-local-dropin.ps1 -Mode client -Session pair -ControlObserver -ObserverActions
+```
+
+`-PrivateInventory first` is host-only, for the intended newly invited member.
+It is not a request to replace an existing profile or reissue supplies. For an
+existing member with an exact previously sealed group checkpoint, use the
+host's explicit `-PrivateInventory returning` mode instead. Without
+`-PrivateInventory` do not assume there are any private items. Controls do not
+write or transfer the story actor's stock backpack.
+
+After the verified host body is available, press **P** to request pairing of
+the actual local guest profile. Pairing is requested once per grant and unconfirmed pairing expires after five seconds. Only an accepted current pairing enables
+actions. **E** asks the host to resolve a nearby interaction; an NPC talk
+request is not a quest completion and still needs host confirmation.
+**I** requests the current host-confirmed private medkit count (0 or 1).
+**G** requests dropping that private medkit only after a known count of 1;
+**F** requests picking up a nearby permitted private medkit only after a
+known count of 0. If the count is unconfirmed or the last result doesn't allow
+the action, inspect again with I. Host validation, not the client UI,
+decides whether an action is permitted. No stock item ID, arbitrary target,
+direct script call or guest inventory mutation is sent by these keys.
+
+The screen shows only the latest scoped host response and its confirmed
+private medkit count, never an optimistic local update. While a request is
+pending, old counts are hidden; held keys do not repeat actions. A missing
+response is not automatically retried, and the panel clears on pairing loss,
+grant replacement, map changes or disconnect. A timeout without a definitive
+response requires reconnection rather than an automatic retry. Normal
+spectator and movement-only modes send no pairing or inventory requests.
+
+These lifecycle/UI and wire tests do not certify rendered retail Windows
+inventory, quest completion, generic ground loot or a fully admitted co-op
+character.

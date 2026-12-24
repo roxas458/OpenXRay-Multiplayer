@@ -3,6 +3,7 @@
 #include "resident_actor.hpp"
 #include "pending_resident_book.hpp"
 #include "resident_dynamic_walk.hpp"
+#include "pending_observer_reach.hpp"
 #include "pending_resident_display.hpp"
 #include "xrServerEntities/clsid_game.h"
 #include "oxrmp/endpoint.hpp"
@@ -260,6 +261,106 @@ bool native_dynamic_walk(const CDB::MODEL& mesh,const Fbox& bounds){
     return world.Stats.ObjectCount==0&&companion->position().x<=.1f;
 }
 
+// Actual CSE gaze, stock CDB and registered native dynamic bounds. No retail
+// NPC script/actor interaction is executed by this fixture.
+bool native_observer_reach(const CDB::MODEL& mesh,const Fbox& bounds){
+    using namespace oxrmp::resident;
+    using namespace reach_geometry;
+    Fvector anchor;anchor.set(0,0,-1);
+    auto body=Body::at_host(anchor,fixture_class);if(!body||!body->drive(mesh,bounds,{0,0,9000,-500},0.f))return false;
+    auto eye=from_body(*body);if(!eye)return false;
+    Fvector foot,center;foot.set(.42f,0,-1);center.set(.42f,1.5f,-1);
+    ISpatial_DB world("OXRMP pending reach");Fbox world_bounds;world_bounds.set(-12,-12,-12,12,12,12);world.initialize(world_bounds);
+    auto all=[](ISpatial&){return true;};
+    if(!visible(mesh,bounds,world,*eye,foot,center,all))return false;
+    foot.set(1.5f,0,-1);center.set(1.5f,1.5f,-1);
+    if(visible(mesh,bounds,world,*eye,foot,center,all))return false; // thin native CDB wall
+    foot.set(-.42f,0,-1);center.set(-.42f,1.5f,-1);
+    if(visible(mesh,bounds,world,*eye,foot,center,all))return false; // authoritative gaze points away
+    foot.set(.42f,0,-1);center.set(.42f,1.5f,-1);
+    SpatialBase obstruction(world);obstruction.spatial.type=STYPE_COLLIDEABLE;
+    obstruction.spatial.sphere.P.set(.23f,1.53f,-1);obstruction.spatial.sphere.R=.13f;obstruction.spatial_register();
+    if(visible(mesh,bounds,world,*eye,foot,center,all))return false;
+    if(!visible(mesh,bounds,world,*eye,foot,center,[&](ISpatial& r){return &r!=&obstruction;}))return false;
+    obstruction.spatial.sphere.P.set(.23f,1.53f,2);obstruction.spatial_move();
+    if(!visible(mesh,bounds,world,*eye,foot,center,all))return false;
+    obstruction.spatial_unregister();
+    // Ground item on the floor: endpoint on the floor is not an intervening
+    // wall; the authoritative body pitches down, rather than trusting a
+    // client-supplied target position.
+    if(!body->drive(mesh,bounds,{0,0,9000,-7500},0.f))return false;
+    eye=from_body(*body);foot.set(.42f,0,-1);
+    if(!eye||!visible(mesh,bounds,world,*eye,foot,foot,all))return false;
+    foot.set(2.2f,0,-1);if(visible(mesh,bounds,world,*eye,foot,foot,all))return false;
+    return world.Stats.ObjectCount==0;
+}
+
+// Actual targetless action receipt over a paired pending ENet link, evaluated
+// by the same native CSE gaze and CDB reach code. The synthetic point can
+// only report inspected/no_target; no retail quest or item is executed.
+bool linked_native_reach(const CDB::MODEL& mesh,const Fbox& bounds){
+    using namespace oxrmp;using namespace std::chrono;using namespace oxrmp::observer_control;
+    using namespace oxrmp::resident;
+    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest({{1,2},{3,4}},"native-action-reach"),wire_version};
+    const auto level=campaign_level_id(profile.adapter);const std::uint64_t epoch=71;
+    const personal::Guid campaign{700,414};const auto member=personal::bind_guest(profile,campaign,{5,17});
+    Endpoint host,guest;std::uint16_t port=46526;
+    while(port<46626&&!host.listen_dropin(port,profile,825))++port;
+    if(!member||port==46626||!host.ready()||!host.enable_observer_control_host()||
+       !guest.connect_dropin(port,profile,"127.0.0.1",true,true,true))return false;
+    EnvironmentState sky;sky.level=level;sky.revision=1;sky.cycle="mist";sky.frame_key={77,78};
+    AgentState npc;npc.id=2;npc.section=21;npc.level=level;npc.health=1000;
+    if(!host.observe_environment(sky)||!host.observe_agent(npc)||!host.publish_agent_scan(true,{{2,AgentLife::alive}})||
+       !host.observe_journal({})||!host.publish_dropin(profile,campaign,{epoch,level,821,45000,1})||!host.enable_observer_actions_host(*member))return false;
+    ISpatial_DB world("OXRMP pending action reach");Fbox world_bounds;world_bounds.set(-12,-12,-12,12,12,12);world.initialize(world_bounds);
+    Fvector foot,center;foot.set(.42f,0,-1);center.set(.42f,1.5f,-1);
+    observer_control::Book<Body> book;int server,scene,story;unsigned calls=0;
+    auto pump=[&](){
+        host.poll();if(guest.active())guest.poll();
+        host.enable_observer_actions_host(*member);
+        const auto links=host.observer_control_links();const Scope scope{&server,&scene,&story,epoch,links.world,level};
+        book.sync(scope,links,[&](const observer_control::Link&){
+            Fvector at;at.set(0,0,-1);auto body=Body::at_host(at,fixture_class);
+            if(!body||!body->drive(mesh,bounds,{0,0,9000,-500},0.f))return std::unique_ptr<Body>{};return body;
+        });
+        for(std::size_t i=0;i<links.size;++i)if(const auto l=book.lease(links.members[i].offer.token)){
+            host.arm_observer_control(*l);
+            book.observe(*l,[&](Body& b){
+                if(!b.drive(mesh,bounds,{0,0,b.walk_yaw(),b.walk_pitch()},0.f))return false;
+                const auto p=b.walk_pose();
+                if(p&&host.publish_observer_feedback(*l,*p,b.walk_pitch()))
+                    host.handle_observer_action(*l,[&](const personal::Binding& paired,observer_action::Kind kind)->observer_action::Outcome{
+                        ++calls;if(!observer_action::same(*member,paired)||kind!=observer_action::Kind::use_nearby)return observer_action::Result::denied;
+                        const auto eye=reach_geometry::from_body(b);
+                        return eye&&reach_geometry::visible(mesh,bounds,world,*eye,foot,center,[](ISpatial&){return true;})?
+                            observer_action::Result::inspected:observer_action::Result::no_target;
+                    });
+                return true;
+            });
+        }
+    };
+    auto wait=[&](auto condition){const auto end=steady_clock::now()+seconds(5);do{
+        pump();if(condition())return true;std::this_thread::sleep_for(milliseconds(2));
+    }while(steady_clock::now()<end);return false;};
+    if(!wait([&]{return guest.dropin_snapshot_complete();}))return false;
+    const auto offer=guest.dropin_offer();if(!offer||!guest.request_observer_control(*offer)||
+       !wait([&]{return bool(guest.observer_control_view(*offer));})||!guest.request_observer_pairing(*offer,*member)||
+       !wait([&]{return guest.observer_pairing_ready(*offer);}))return false;
+    using observer_action::Kind;using observer_action::Result;
+    if(!guest.submit_observer_action(*offer,Kind::use_nearby)||guest.submit_observer_action(*offer,Kind::use_nearby)||
+       !wait([&]{const auto r=guest.observer_action_receipt(*offer);return r&&r->sequence==1&&r->result==Result::inspected;}))return false;
+    const auto until=steady_clock::now()+milliseconds(250);
+    while(steady_clock::now()<until){pump();std::this_thread::sleep_for(milliseconds(2));}
+    if(calls!=1)return false;
+    // The target position belongs to the local fixture, not to the packet.
+    foot.set(1.5f,0,-1);center.set(1.5f,1.5f,-1);
+    if(!guest.submit_observer_action(*offer,Kind::use_nearby)||!wait([&]{
+        const auto r=guest.observer_action_receipt(*offer);return r&&r->sequence==2&&r->result==Result::no_target;
+    })||calls!=2||guest.id()||guest.is_ready()||!host.sync_members().empty())return false;
+    const auto l=book.lease(offer->token);host.fence_dropin();
+    return l&&!l->alive()&&!host.observer_action_binding(*l)&&wait([&]{return !guest.dropin_offer();})&&!guest.submit_observer_action(*offer,Kind::use_nearby)&&calls==2;
+}
+
 int main(){
     using namespace oxrmp;
     static_assert(!std::is_convertible_v<resident::Body*,CSE_Abstract*>);
@@ -318,6 +419,8 @@ int main(){
             if(!rc&&!pending_bodies(mesh,bounds))rc=16;
             if(!rc&&!pending_linked_walk(mesh,bounds))rc=17;
             if(!rc&&!native_dynamic_walk(mesh,bounds))rc=18;
+            if(!rc&&!native_observer_reach(mesh,bounds))rc=19;
+            if(!rc&&!linked_native_reach(mesh,bounds))rc=20;
         }
         first.reset();second.reset();if(g_actor||g_pGameLevel||g_ai_space)rc=6;
 #ifndef MASTER_GOLD
@@ -325,7 +428,7 @@ int main(){
 #endif
         xr_delete(g_object_factory);pSettings=nullptr;
     }Memory._destroy();
-    if(!rc)std::puts("NATIVE_HOST_RESIDENT_OK: distinct non-saving CSEs, stock swept geometry blocks wall/ledge, host pose replaces peer report; two actual ENet guests receive distinct native poses; pending non-ready observers move distinct CSEs and fence withdraws both; native spatial blockers, companion reservations and exact pending render lifetimes");
+    if(!rc)std::puts("NATIVE_HOST_RESIDENT_OK: distinct non-saving CSEs, stock swept geometry blocks wall/ledge, host pose replaces peer report; two actual ENet guests receive distinct native poses; pending non-ready observers move distinct CSEs and fence withdraws both; native spatial blockers, companion reservations and exact pending render lifetimes; native authoritative reach and occlusion; paired targetless action native result");
     else std::fprintf(stderr,"NATIVE_HOST_RESIDENT_FAILED: check %d\n",rc);
     return rc;
 }

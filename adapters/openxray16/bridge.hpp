@@ -2,6 +2,9 @@
 #include "oxrmp/resident_links.hpp"
 #include "oxrmp/resident_control.hpp"
 #include "oxrmp/observer_control.hpp"
+#include "oxrmp/observer_scene.hpp"
+#include "oxrmp/observer_action.hpp"
+#include <functional>
 #include "oxrmp/companion_input.hpp"
 #include <cstdint>
 #include <vector>
@@ -45,6 +48,11 @@ std::optional<companion_input::Move> observer_control(const observer_control::Le
 bool observer_control_active(const observer_control::Lease&);
 bool observer_stop_control(const observer_control::Lease&);
 bool observer_feedback(const observer_control::Lease&,const companion_input::BodyPose&,std::int16_t pitch);
+void publish_observer_scene(const std::vector<observer_scene::Observation>&);
+// Only a host local same-PC profile can witness the candidate member; owner
+// callbacks still revalidate body/contact/inventory and never trust peer data.
+std::optional<personal::Binding> observer_action_binding(const observer_control::Lease&);
+bool handle_observer_action(const observer_control::Lease&,const std::function<observer_action::Outcome(const personal::Binding&,observer_action::Kind)>&);
 bool companion_member_matches(const companion::Lease&,std::uint64_t actual_peer,const companion::Evidence&,const personal::Binding&);
 companion::Authority companion_authority() noexcept; // owner thread, never serialized
 bool session_ready() noexcept;

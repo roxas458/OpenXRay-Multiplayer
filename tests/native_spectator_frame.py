@@ -97,12 +97,17 @@ compile_run(r'''
 #include <cstdint>
 #include <utility>
 #include "observer_view_input.hpp"
+#include "observer_action_panel.hpp"
 namespace companion_input=oxrmp::companion_input;
 namespace observer_control=oxrmp::observer_control;
 using oxrmp::static_surface::ObserverInput;
+using oxrmp::static_surface::ActionPanel;
+using oxrmp::static_surface::ActionView;
+using oxrmp::static_surface::PairingPhase;
+namespace observer_action=oxrmp::observer_action;
 struct TestClock{using time_point=std::chrono::steady_clock::time_point;static time_point at;static time_point now(){return at;}};TestClock::time_point TestClock::at{};
 using u32=std::uint32_t;
-constexpr int REG_PRIORITY_NORMAL=100,SDL_SCANCODE_ESCAPE=41,kQUIT=9,SDL_SCANCODE_W=1,SDL_SCANCODE_S=2,SDL_SCANCODE_A=3,SDL_SCANCODE_D=4;
+constexpr int REG_PRIORITY_NORMAL=100,SDL_SCANCODE_ESCAPE=41,kQUIT=9,SDL_SCANCODE_W=1,SDL_SCANCODE_S=2,SDL_SCANCODE_A=3,SDL_SCANCODE_D=4,SDL_SCANCODE_P=5,SDL_SCANCODE_E=6,SDL_SCANCODE_I=7,SDL_SCANCODE_G=8,SDL_SCANCODE_F=9;
 constexpr bool FALSE=false;
 int GetBindedAction(int k){return k;}
 void Msg(const char*){}
@@ -127,6 +132,13 @@ Persistent persistent,*g_pGamePersistent=&persistent;
 bool caps=true,asset=true,live=true,camera=true,valid=true;
 bool mesh=false,lease=false,controlled=false,allowed=true,body_available=false,requested=false;
 bool control_requested(){return controlled;}
+bool actions_opt=false,pair_requested=false,paired=false,pair_revoked=false;
+bool actions_requested(){return controlled&&actions_opt;}
+unsigned pairing_requests=0,action_requests=0;
+observer_action::Kind last_action{};
+std::optional<observer_action::Receipt> host_receipt;
+std::vector<std::string> displayed;
+bool shows(const char* part){for(const auto& line:displayed)if(line.find(part)!=std::string::npos)return true;return false;}
 observer_control::View host_body{{{10,20,30},17990,1000},0,1,71};
 companion_input::Move last_input{};
 unsigned sends=0;
@@ -146,6 +158,20 @@ struct Ticket{
         if(!requested||!body_available||!live||grant!=host_body.grant_serial)return false;
         assert(companion_input::valid(m));last_input=m;++sends;return true;
     }
+    ActionView action_view(std::uint64_t grant){
+        if(!actions_opt||grant!=host_body.grant_serial)return {};
+        if(pair_revoked)return {PairingPhase::revoked,{}};
+        return {paired?PairingPhase::paired:pair_requested?PairingPhase::requested:PairingPhase::unpaired,
+            paired?host_receipt:std::nullopt};
+    }
+    bool request_observer_pairing(std::uint64_t grant){
+        if(!actions_opt||grant!=host_body.grant_serial||pair_requested)return false;
+        pair_requested=true;++pairing_requests;return true;
+    }
+    bool send_observer_action(observer_action::Kind kind,std::uint64_t grant){
+        if(!actions_opt||!paired||pair_revoked||grant!=host_body.grant_serial)return false;
+        last_action=kind;++action_requests;return true;
+    }
     template<class V>bool visit(V visitor){if(!live)return false;visitor(Endpoint{},bootstrap::Offer{});return true;}int world(){return 1;}
 };
 struct World{bool current(int,CLevel*){return asset;}};
@@ -158,6 +184,7 @@ namespace observer_journal_display{struct View{
     void draw(){}
     void clear(){}
 };}
+namespace observer_action_display{void draw(const ActionPanel& p){displayed=p.lines(false);}}
 enum class Outcome{spectator_closed,spectator_unavailable,control_closed,control_unavailable};Outcome outcome=Outcome::spectator_unavailable;
 struct Font{void SetColor(unsigned){}void Out(int,int,const char*){}};
 struct Fonts{::Font f;::Font* pFontLetterica18Russian=&f;};
@@ -200,6 +227,49 @@ int main(){
   Device.dwFrame++;v->OnFrame();v->OnRender();assert(Engine.Event.dis&&!allowed&&!mesh&&sends==prev&&renderer.renders==3);
  }
  assert(!lease&&!input.grabbed&&outcome==Outcome::control_closed&&!Device.seqFrame.owner&&!Device.seqRender.owner);
+ // Interaction keys in the real Viewer owner: pairing is explicit and
+ // key edges are never replayed. A host receipt alone updates inventory.
+ Engine.Event.dis=false;disconnect_requested=false;actions_opt=true;paired=false;pair_requested=false;
+ host_body.grant_serial++;host_receipt.reset();
+ using Kind=observer_action::Kind;using Result=observer_action::Result;
+ {auto v=start();assert(v->open());
+  auto step=[&](){TestClock::at+=std::chrono::milliseconds(34);Device.dwFrame++;v->OnFrame();v->OnRender();};
+  auto tap=[&](int key){v->IR_OnKeyboardPress(key);v->IR_OnKeyboardRelease(key);step();};
+  step();assert(shows("P: request")&&!pairing_requests&&!action_requests);
+  tap(SDL_SCANCODE_E);tap(SDL_SCANCODE_G);assert(!action_requests&&!pairing_requests);
+  tap(SDL_SCANCODE_P);tap(SDL_SCANCODE_P);tap(SDL_SCANCODE_I);assert(pairing_requests==1&&!action_requests);
+  paired=true;step();assert(shows("I: inventory"));
+  tap(SDL_SCANCODE_G);assert(!action_requests&&shows("refresh count"));
+  v->IR_OnKeyboardPress(SDL_SCANCODE_I);step();assert(action_requests==1&&last_action==Kind::inspect&&shows("Awaiting host result"));
+  v->IR_OnKeyboardPress(SDL_SCANCODE_I);step();assert(action_requests==1); // held autorepeat
+  host_receipt=observer_action::Receipt{1,Kind::inspect,Result::inspected,1,true};step();
+  assert(shows("result): 1"));v->IR_OnKeyboardRelease(SDL_SCANCODE_I);
+  tap(SDL_SCANCODE_F);assert(action_requests==1);
+  tap(SDL_SCANCODE_G);assert(action_requests==2&&last_action==Kind::drop_medkit&&!shows("result): 1")&&shows("Awaiting host result"));
+  host_receipt=observer_action::Receipt{2,Kind::drop_medkit,Result::dropped,0,true};step();assert(shows("result): 0"));
+  tap(SDL_SCANCODE_F);assert(action_requests==3&&last_action==Kind::pickup_medkit);
+  host_receipt=observer_action::Receipt{3,Kind::pickup_medkit,Result::picked_up,1,true};step();assert(shows("result): 1"));
+  tap(SDL_SCANCODE_E);assert(action_requests==4&&last_action==Kind::use_nearby);
+  host_receipt=observer_action::Receipt{4,Kind::use_nearby,Result::talk_requested,0,false};step();
+  assert(shows("Host confirmation needed")&&!shows("result): 1")); // not quest completion, not a local count
+  tap(SDL_SCANCODE_G);assert(action_requests==4);
+  paired=false;pair_revoked=true;step();assert(shows("Pairing unavailable or lost")&&!shows("result):"));
+  tap(SDL_SCANCODE_E);assert(action_requests==4);
+  // A queued key before a body/grant replacement must never run.
+  v->IR_OnKeyboardPress(SDL_SCANCODE_I);host_body.grant_serial++;step();
+  assert(Engine.Event.dis&&!mesh&&action_requests==4);
+ }
+ assert(!lease&&!input.grabbed&&!Device.seqFrame.owner&&!Device.seqRender.owner);
+ {
+  // Actual panel timestamp/latch behavior independent of renderer callbacks.
+  ActionPanel p;p.update({PairingPhase::paired,{}},TestClock::at);
+  p.action_attempt(Kind::inspect,true,TestClock::at);
+  p.update({PairingPhase::paired,{}},TestClock::at+std::chrono::seconds(6));
+  assert(!p.can_submit()); // no retry of an indeterminate action
+  p.update({PairingPhase::revoked,observer_action::Receipt{20,Kind::inspect,Result::inspected,1,true}},TestClock::at);
+  assert(!p.can_submit()&&p.lines(false).size()==2);
+ }
+
 
 }
 ''')

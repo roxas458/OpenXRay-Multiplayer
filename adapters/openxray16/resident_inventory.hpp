@@ -250,6 +250,11 @@ public:
         if(!can_change()||!link.socket.alive()||!pairing(scope_,link,key))return {};
         match->link=link;match->serial=++serial_;return Member(tag_,match->serial,link.id);
     }
+    // Distinguish an actually empty valid bag from an invalid/stale member.
+    std::optional<unsigned> count(const Member& m)const{
+        if(!active()||!ready())return {};
+        const auto* r=row(m);return r?std::optional<unsigned>{r->bag.count()}:std::nullopt;
+    }
     std::vector<Carry> inspect(const Member& m)const{
         std::vector<Carry> out;if(!active())return out;auto* r=row(m);if(!r)return out;
         out.reserve(r->bag.count());for(const auto& k:r->bag.slots)if(k.object)out.push_back(Carry(m,k.birth,k.possession));return out;
