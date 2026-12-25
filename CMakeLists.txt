@@ -95,6 +95,8 @@ if(OXRMP_TESTS)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_probe_reliable_priority.py")
     add_test(NAME managed_pickup_transport_source COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_guest_pickup_transport.py")
+    add_test(NAME observer_pairing_retry_source COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_observer_pairing_retry.py")
     add_test(NAME managed_initial_pairing_source COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_initial_pairing.py")
     add_test(NAME windows_legacy_macro_identifiers COMMAND "${Python3_EXECUTABLE}"

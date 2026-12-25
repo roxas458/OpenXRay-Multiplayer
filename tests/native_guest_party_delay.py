@@ -4,7 +4,9 @@ Deliver genuine datagrams only between this fixture's host and each of its
 own guests. Reconnect uses a new guest socket; never redirect queued packets
 for an earlier socket. Lose and duplicate one real disposable motion frame
 per initial guest at 180/200 ms RTT, plus drop and duplicate the actual
-first reliable managed heal request on Fox’s own original socket.
+first reliable managed heal request on Fox’s own original socket. Delay the
+initial exact OA pairing claim past the host permit lifetime while continuing
+ordinary fresh permits on the same connection.
 """
 import heapq
 import pathlib
@@ -29,6 +31,9 @@ def main():
     moves, dropped, duplicated = [0, 0], [False, False], [False, False]
     connects = [0, 0]
     action_lost = action_duplicated = False
+    first_pair_claim = None
+    pair_release_at = 0.0
+    fresh_pair_retries = set()
     p = None
 
     def enqueue(data, out, dst, extra=0):
@@ -62,6 +67,26 @@ def main():
                         retired[i].add(current[i])
                     current[i] = src
                     connects[i] += 1
+                # Actual OA claim has a 60-byte exact offer/permit header
+                # then a 16-byte locally provisioned member. Hold only the
+                # first permit's claim (including retransmitted copies) long
+                # enough that the host's 650ms window is definitely stale.
+                claim_mark = data.find(b"OA\x01\x01")
+                if i == 0 and connects[0] == 1 and claim_mark >= 0 and len(data) >= claim_mark + 76:
+                    frame = data[claim_mark:claim_mark + 76]
+                    if first_pair_claim is None:
+                        first_pair_claim = frame
+                        pair_release_at = time.monotonic() + .80
+                        enqueue(data, backs[i], host, .80)
+                        continue
+                    if first_pair_claim in data and time.monotonic() < pair_release_at:
+                        continue
+                    if frame != first_pair_claim:
+                        # Equal member/offer/key; the only changed bytes are
+                        # the current permit window. Never a second identity.
+                        if frame[:56] != first_pair_claim[:56] or frame[60:] != first_pair_claim[60:]:
+                            raise SystemExit("unexpected candidate change on pairing retry")
+                        fresh_pair_retries.add(frame[56:60])
                 # Fixed-width OV11 request: nested 106-byte role ACK, u32
                 # ordinal, one closed verb. Only the fixture's own datagram.
                 mark = data.find(b"OV\x0b\x01")
@@ -87,9 +112,11 @@ def main():
         print(out.strip())
         print(f"managed party RTT={round(transit*2000)}ms per guest, real motion={moves}, "
               f"lost={dropped}, duplicated={duplicated}, exact local sockets={connects}, "
-              f"OV11 request lost={action_lost}, duplicate={action_duplicated}")
+              f"OV11 request lost={action_lost}, duplicate={action_duplicated}, "
+              f"OA original delayed={first_pair_claim is not None}, fresh permits={len(fresh_pair_retries)}")
         if (p.returncode != 0 or "NATIVE_MANAGED_PARTY_OK" not in out or
-                not all(dropped) or not all(duplicated) or not action_lost or not action_duplicated or connects != [2, 1]):
+                not all(dropped) or not all(duplicated) or not action_lost or not action_duplicated or connects != [2, 1] or
+                first_pair_claim is None or not fresh_pair_retries):
             raise SystemExit(1)
     finally:
         if p is not None and p.poll() is None:

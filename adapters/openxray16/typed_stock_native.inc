@@ -379,7 +379,7 @@ struct GraphInspection{sd::Frame frame;CActor* story{};std::map<std::string,CGam
 // the fully reviewed local callback, never a peer-provided section string.
 struct HandoffSupply{personal::Kind kind;const char* section;};
 std::optional<HandoffSupply> handoff_supply(const stock_script_shape::Plan& p){
-    if(!p.debit||p.required||p.credit||p.money||p.money_transfer||p.to_contact||p.minimum_money||p.info_test)return {};
+    if(!p.debit||p.required||p.credit||p.money||p.money_transfer||p.to_contact||p.minimum_money||p.info_test||p.info_give)return {};
     switch(*p.debit){
     case stock_script_shape::Supply::medkit:return HandoffSupply{personal::Kind::medkit,"medkit"};
     case stock_script_shape::Supply::bandage:return HandoffSupply{personal::Kind::bandage,"bandage"};
@@ -416,7 +416,7 @@ std::optional<bool> graph_predicate(const sd::InfoFlags& known,sd::InfoReads& re
     if(callback.empty())return allowed;
     if(!GEnv.ScriptEngine)return {};
     const auto checked=stock_script_shape::review(GEnv.ScriptEngine->lua(),callback,stock_script_shape::Role::dialogue_condition);
-    if(!checked||checked->debit||checked->credit||checked->money||checked->money_transfer||checked->to_contact||
+    if(!checked||checked->debit||checked->credit||checked->money||checked->money_transfer||checked->to_contact||checked->info_give||
        unsigned(bool(checked->required))+unsigned(bool(checked->minimum_money))+unsigned(bool(checked->info_test))!=1)return {};
     if(checked->info_test){
         const auto& source=*checked->info_test;
@@ -475,17 +475,31 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             if(!pass){unsupported=true;break;}
             if(!n.condition.empty())frame.reviewed.emplace(n.id,std::move(condition_shape));
             if(*pass)frame.eligible.insert(n.id);
-            if(!n.info.empty()&&*pass){CGameTask* root=nullptr;auto d=derive_info(frame.graph.id,n.id,n.info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root);
+            if(!*pass)continue;
+            // Keep the original loaded Graph unchanged. For an original
+            // action-only give_info_portion, derive its one canonical info ID
+            // from the exact locally loaded prototype rather than inventing
+            // an XML give_info or executing the guest Lua callback.
+            std::optional<stock_script_shape::Plan> shape;
+            if(!n.action.empty()&&roles->at(n.id)&&GEnv.ScriptEngine&&
+               (n.next.empty()||(n.info.empty()&&sd::pure_closing_replies(frame.graph,n))))
+                shape=stock_script_shape::review(GEnv.ScriptEngine->lua(),n.action,n.info.empty()?
+                    stock_script_shape::Role::direct_info_action:stock_script_shape::Role::root_action);
+            const bool direct_info=shape&&shape->info_give&&!shape->required&&!shape->debit&&!shape->credit&&!shape->money&&
+                !shape->money_transfer&&!shape->to_contact&&!shape->minimum_money&&!shape->info_test&&n.info.empty();
+            const auto& info=direct_info?shape->info_give->id:n.info;
+            if(!info.empty()){
+                CGameTask* root=nullptr;auto d=derive_info(frame.graph.id,n.id,info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root);
                 if(!d)continue;
-                if(!n.action.empty()){
-                    // Exact original terminal member speech and sole stock
-                    // task change only. A direct mint or finite conserved cash
-                    // reward/payment may be reviewed. Item custody changes
-                    // and unknown Lua remain unavailable; never execute Lua.
+                if(direct_info){
+                    d->info_action=InfoAction{n.action,shape->info_give->id,shape->info_give->returned};
+                }else if(!n.action.empty()){
+                    // Exact terminal member speech and sole stock task
+                    // change only. Review closed native item/payment recipes;
+                    // unknown or combined Lua effects stay unavailable.
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
                     if(!s->managed||!roles->at(n.id)||!n.next.empty()||!gb->custody||!GEnv.ScriptEngine)continue;
-                    const auto shape=stock_script_shape::review(GEnv.ScriptEngine->lua(),n.action,stock_script_shape::Role::root_action);
-                    if(!shape||shape->required||shape->minimum_money||shape->info_test||shape->credit)continue;
+                    if(!shape||shape->required||shape->minimum_money||shape->info_test||shape->info_give||shape->credit)continue;
                     if(shape->debit){
                         // Exactly original direct transfer_item for medkit
                         // or bandage. No other inventory section, exchange,

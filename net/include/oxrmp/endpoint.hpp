@@ -114,6 +114,9 @@ public:
     std::optional<personal::Binding> observer_action_binding(const observer_control::Lease&) const;
     bool handle_observer_action(const observer_control::Lease&,const std::function<observer_action::Outcome(const personal::Binding&,observer_action::Kind)>&);
     bool request_observer_pairing(const bootstrap::Offer&,const personal::Binding& local);
+    // Nonmutating retry of the SAME locally verified candidate intent only
+    // after a fresh control permit; never an action, re-enrollment or Ready.
+    bool retry_observer_pairing(const bootstrap::Offer&,const personal::Binding& local);
     bool observer_pairing_ready(const bootstrap::Offer&) const;
     bool submit_observer_action(const bootstrap::Offer&,observer_action::Kind);
     std::optional<observer_action::Receipt> observer_action_receipt(const bootstrap::Offer&) const;

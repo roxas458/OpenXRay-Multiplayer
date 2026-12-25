@@ -140,6 +140,27 @@ inline std::optional<Plan> plan(const Intent& intent,const Factors& f,const Rest
     result.jump=intent.jump&&r.jump&&r.grounded&&actual==Box::standing&&!w.aim&&!r.actual_aim;
     return result;
 }
+// Jump recovery is stock contact/ground time, not host wall time or guest
+// input cadence. CActor resets its actual delay on ContactWas and counts
+// down on ground. The protected actor has no generic movement tick; only
+// its exact completed native solver samples may progress this clock. A
+// ContactWas pulse resets the whole interval even after a long fall.
+class JumpWindow final {
+    const double delay_;std::uint64_t step_{};double elapsed_{},remaining_{};
+    bool grounded_{};
+public:
+    explicit JumpWindow(float seconds)noexcept:delay_(std::isfinite(seconds)&&seconds>0.f&&seconds<=5.f?double(seconds):0.){}
+    bool observe(std::uint64_t step,double elapsed,bool grounded,bool contact)noexcept{
+        if(!delay_||!step||step<=step_||!std::isfinite(elapsed)||elapsed<=elapsed_)return false;
+        if(contact)remaining_=delay_;
+        // Do not bank airborne time or a gap crossing onto the ground. A
+        // subsequent same-lifetime actual grounded solver interval counts.
+        else if(step_&&grounded_&&grounded)remaining_=std::max(0.,remaining_-(elapsed-elapsed_));
+        step_=step;elapsed_=elapsed;grounded_=grounded;return true;
+    }
+    bool ready()const noexcept{return step_&&grounded_&&remaining_<=0.;}
+    bool jump()noexcept{if(!ready())return false;remaining_=delay_;return true;}
+};
 // Do not label commanded acceleration a completed movement. A native owner
 // may apply once per actual owner frame and observe only a later real world
 // solver step. No stock or peer-supplied time/position is used here.

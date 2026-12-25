@@ -15,16 +15,21 @@ int main(){
     const auto receipt=h::receipt(*t,promoted);CHECK(!journal.committed(*t,receipt,now));
     CHECK(!journal.taking(*t,wrong,&item_go,now)&&journal.taking(*t,promoted,&item_go,now));
     CHECK(!journal.delivered(*t,&item_go,now)&&!journal.committed(*t,receipt,now));
+    CHECK(journal.pending_client(&scene,73)&&!journal.pending_client(&scene,74)&&!journal.pending_client(&other,73));
+    CHECK(journal.client_take(*t,&item_go,true,true,now)==h::TakeDecision::allow);
     journal.changing(&scene,73,&item_go,&receiver_parent);
     CHECK(!journal.delivered(*t,&other,now)&&journal.delivered(*t,&item_go,now)&&journal.blocked());
     auto forged=receipt;forged.npc_entity=&other;CHECK(!journal.committed(*t,forged,now)&&journal.blocked());
     CHECK(journal.committed(*t,receipt,now)&&!journal.blocked()&&!journal.committed(*t,receipt,now));
     auto next=journal.begin(source,now);CHECK(next&&!h::same(*next,*t)&&journal.taking(*next,promoted,&item_go,now));
+    CHECK(journal.client_take(*next,&item_go,true,true,now)==h::TakeDecision::allow);
     journal.changing(&scene,73,&item_go,&other);CHECK(journal.phase(*next,now)==h::Journal::Phase::fault&&!journal.delivered(*next,&item_go,now));
     journal.reset_world();next=journal.begin(source,now);CHECK(next&&journal.taking(*next,promoted,&item_go,now));
+    CHECK(journal.client_take(*next,&item_go,true,true,now)==h::TakeDecision::allow);
     journal.changing(&scene,73,&item_go,&receiver_parent);journal.changing(&scene,73,&item_go,&receiver_parent);
     CHECK(journal.phase(*next,now)==h::Journal::Phase::fault&&journal.blocked());
     journal.reset_world();next=journal.begin(source,now);CHECK(next&&journal.taking(*next,promoted,&item_go,now));
+    CHECK(journal.client_take(*next,&item_go,true,true,now)==h::TakeDecision::allow);
     journal.changing(&scene,73,&item_go,&receiver_parent);CHECK(journal.delivered(*next,&item_go,now));
     journal.destroying(&scene,npc.id);CHECK(!journal.committed(*next,h::receipt(*next,promoted),now)&&journal.blocked());
     journal.reset_world();next=journal.begin(source,now);CHECK(next);journal.removing(&registry,73);CHECK(journal.phase(*next,now)==h::Journal::Phase::fault);
@@ -33,9 +38,27 @@ int main(){
     journal.reset_world();auto bandage=promoted;bandage.kind=personal::Kind::bandage;
     auto bandage_source=source;bandage_source.kind=personal::Kind::bandage;
     next=journal.begin(bandage_source,now);CHECK(next&&!journal.taking(*next,promoted,&item_go,now));
-    CHECK(journal.taking(*next,bandage,&item_go,now));journal.changing(&scene,73,&item_go,&receiver_parent);
+    CHECK(journal.taking(*next,bandage,&item_go,now));CHECK(journal.client_take(*next,&item_go,true,true,now)==h::TakeDecision::allow);journal.changing(&scene,73,&item_go,&receiver_parent);
     CHECK(journal.delivered(*next,&item_go,now)&&!journal.committed(*next,h::receipt(*next,promoted),now));
     CHECK(journal.committed(*next,h::receipt(*next,bandage),now));
+    // A real native take edge is mandatory, not merely a parent pointer.
+    next=journal.begin(source,now);CHECK(next&&journal.taking(*next,promoted,&item_go,now));
+    journal.changing(&scene,73,&item_go,&receiver_parent);CHECK(journal.phase(*next,now)==h::Journal::Phase::fault);
+    journal.reset_world();next=journal.begin(source,now);CHECK(next&&journal.taking(*next,promoted,&item_go,now));
+    CHECK(journal.client_take(*next,&other,false,false,now)==h::TakeDecision::fault&&!journal.expected_reject(&scene,73,&receiver_go));
+    journal.reset_world();next=journal.begin(source,now);CHECK(next&&journal.taking(*next,promoted,&item_go,now));
+    // Exact server-attached but locally unlinked item whose original NPC now
+    // has a bound callback / cannot take. Only this one native reject can be
+    // reconciled as a nonexistent local DropItem; it is NOT quest success.
+    CHECK(journal.client_take(*next,&item_go,true,false,now)==h::TakeDecision::reject&&journal.blocked());
+    CHECK(!journal.expected_reject(&scene,73,&other)&&!journal.expected_reject(&scene,74,&receiver_go)&&journal.expected_reject(&scene,73,&receiver_go));
+    CHECK(!journal.detached_reject(*next,&item_go,false)&&!journal.detached_reject(*next,&other,true));
+    CHECK(journal.detached_reject(*next,&item_go,true)&&!journal.detached_reject(*next,&item_go,true));
+    CHECK(!journal.expected_reject(&scene,73,&receiver_go)&&!journal.committed(*next,h::receipt(*next,promoted),now)&&journal.blocked());
+    journal.reset_world();next=journal.begin(source,now);CHECK(next&&journal.taking(*next,promoted,&item_go,now));journal.fail();
+    CHECK(journal.client_take(*next,&item_go,true,true,now)==h::TakeDecision::reject&&journal.expected_reject(&scene,73,&receiver_go));
+    CHECK(journal.detached_reject(*next,&item_go,true)&&journal.blocked());
+    journal.reset_world();
     auto other_source=source;other_source.kind=personal::Kind::bread;CHECK(!journal.begin(other_source,now));
     journal.reset_world();item.retire();CHECK(!journal.begin(source,now));
     std::cout<<"MANAGED_NPC_HANDOFF_OK exact receipt/parent edge/commit fence and refusal/replay\n";

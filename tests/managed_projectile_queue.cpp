@@ -6,6 +6,11 @@
 #include <limits>
 using namespace oxrmp::managed_projectile;
 int main(){
+    // Strict raw field width (space included) before actual stock extraction.
+    assert(damage_columns_fit("1,-1,1",32)&&damage_columns_fit(" 1, -1, 1, 0.5",32));
+    assert(!damage_columns_fit("",32)&&!damage_columns_fit("1,,1",32)&&!damage_columns_fit("1,-1,1,",32));
+    assert(damage_columns_fit("1,-1,1",3)&&!damage_columns_fit("1,-1,1",2));
+    assert(!damage_columns_fit("1,-1,1",0));
     Queue q;Impact one{1,123,1,2,.4f,.1f,{0,0,1}};
     assert(valid(one)&&q.ready()&&!q.pending());
     assert(!q.push(one,122)&&q.push(one,123)&&q.pending());

@@ -83,7 +83,23 @@ bool Endpoint::request_observer_pairing(const bootstrap::Offer& verified,const p
        p_->observer_pair_claim||!p_->observer_permit||!probe_control_room(p_->remote))return false;
     Frame f{verified.token,*p_->observer_permit,Op::claim};f.member=local.player();
     if(!p_->send_observer_action(p_->remote,f))return false;
-    p_->observer_pair_claim=f;p_->observer_pair_answered=p_->observer_pair_accepted=false;p_->observer_action_sent=now;return true;
+    p_->observer_pair_claim=f;p_->observer_pair_answered=p_->observer_pair_accepted=false;p_->observer_action_sent=now;
+    p_->observer_pair_started=p_->observer_pair_sent_at=now;p_->observer_pair_attempts=1;p_->observer_pair_sent_permits[0]=f.permit;return true;
+}
+bool Endpoint::retry_observer_pairing(const bootstrap::Offer& verified,const personal::Binding& local){
+    using namespace observer_action;const auto now=Clock::now();const auto& claim=p_->observer_pair_claim;
+    if(!p_->observer_actions_guest||!observer_control_view(verified)||!matches(local,verified)||!claim||
+       claim->token!=verified.token||claim->member!=local.player()||p_->observer_pair_answered||p_->observer_pair_accepted||
+       !p_->observer_permit||!(claim->permit.key==p_->observer_permit->key)||!p_->observer_pair_attempts||
+       p_->observer_pair_attempts>=Impl::observer_pair_attempt_limit||now<p_->observer_pair_started||now-p_->observer_pair_started>=std::chrono::seconds(5)||
+       now<p_->observer_pair_sent_at||now-p_->observer_pair_sent_at<std::chrono::milliseconds(200)||
+       p_->observer_permit->window<=p_->observer_pair_sent_permits[p_->observer_pair_attempts-1].window||!probe_control_room(p_->remote))return false;
+    // No new local claim/sequence; refresh only the transport window used
+    // to deliver this original candidate intent. Remember each actual send
+    // so a delayed answer to an earlier one does not disappear in WAN jitter.
+    Frame retry=*claim;retry.permit=*p_->observer_permit;
+    if(!p_->send_observer_action(p_->remote,retry))return false;
+    p_->observer_pair_sent_permits[p_->observer_pair_attempts++]=retry.permit;p_->observer_pair_sent_at=now;return true;
 }
 bool Endpoint::observer_pairing_ready(const bootstrap::Offer& verified)const{
     return p_->observer_actions_guest&&p_->observer_pair_claim&&p_->observer_pair_accepted&&observer_control_view(verified)&&

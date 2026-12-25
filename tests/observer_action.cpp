@@ -80,16 +80,16 @@ int main()try{
     auto till=steady_clock::now()+milliseconds(100);while(steady_clock::now()<till){pump();std::this_thread::sleep_for(milliseconds(2));}
     CHECK(!disabled.observer_pairing_ready(d)&&!disabled.submit_observer_action(d,oa::Kind::use_nearby)&&executions==0);
     enabled=true;
-    CHECK(!disabled.request_observer_pairing(d,member));
+    CHECK(!disabled.request_observer_pairing(d,member)&&!disabled.retry_observer_pairing(d,member));
     const auto f=connect(fox),r=connect(raven),u=connect(duplicate),v=connect(reader);
     CHECK(!reader.request_observer_pairing(v,member)&&!reader.submit_observer_action(v,oa::Kind::use_nearby));
     CHECK(!fox.submit_observer_action(f,oa::Kind::use_nearby));
     CHECK(raven.request_observer_pairing(r,wrong)); // incorrect local claimant
     till=steady_clock::now()+milliseconds(100);while(steady_clock::now()<till){pump();std::this_thread::sleep_for(milliseconds(2));}
-    CHECK(!raven.observer_pairing_ready(r)&&!raven.request_observer_pairing(r,member));
+    CHECK(!raven.observer_pairing_ready(r)&&!raven.request_observer_pairing(r,member)&&!raven.retry_observer_pairing(r,member));
     CHECK(fox.request_observer_pairing(f,member));
     wait("pair",[&]{pump();return fox.observer_pairing_ready(f);});
-    CHECK(!fox.request_observer_pairing(f,member)); // one claim per grant
+    CHECK(!fox.request_observer_pairing(f,member)&&!fox.retry_observer_pairing(f,member)); // one completed intent per grant
     CHECK(duplicate.request_observer_pairing(u,member));
     till=steady_clock::now()+milliseconds(100);while(steady_clock::now()<till){pump();std::this_thread::sleep_for(milliseconds(2));}
     CHECK(!duplicate.observer_pairing_ready(u)&&!duplicate.submit_observer_action(u,oa::Kind::use_nearby));

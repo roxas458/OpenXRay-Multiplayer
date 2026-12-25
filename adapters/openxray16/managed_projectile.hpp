@@ -4,7 +4,23 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 namespace oxrmp::managed_projectile {
+// Preflight the exact local actor damage table before invoking the stock
+// CDamageManager data loader. It extracts raw comma-separated fields into
+// a fixed native buffer before trimming; count raw bytes, including spaces.
+// This is ordinary asset validation, unrelated to network receipt authority.
+inline bool damage_columns_fit(std::string_view text,std::size_t stock_capacity)noexcept{
+    if(!stock_capacity||text.empty())return false;
+    std::size_t begin=0;
+    for(;;){
+        const auto separator=text.find(',',begin);
+        const auto width=(separator==std::string_view::npos?text.size():separator)-begin;
+        if(!width||width>=stock_capacity)return false;
+        if(separator==std::string_view::npos)return true;
+        begin=separator+1;
+    }
+}
 // Values copied from one actual stock ObjectHit, at the exact managed body
 // step. This is purely local: no wire format, requested damage or actor pointer.
 struct Impact {std::uint64_t serial{},step{};std::uint16_t bone{},material{};float power{},ap{};std::array<float,3> direction{};std::uint64_t order{};};

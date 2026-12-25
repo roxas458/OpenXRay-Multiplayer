@@ -108,6 +108,19 @@ def main():
     assert 'matches_delivery(*b.definition.item_payment,scope,delivered)' in portable and 'x.kind!=p.plan.kind' in portable
     assert 'unchanged.book.rows!=b.journal.book.rows' in portable and 'handoff_ready(r)&&inflight_->delivered' in portable
 
+    # Direct give_info_portion is the exact stock bound first-speaker
+    # script shape, not an injected graph info field or another callback.
+    assert 'info.info_give=InfoGive{id,returned}' in classifier and 'a:give_info_portion(' in classifier
+    assert 'returned?"return "+body:body' in classifier
+    assert 'if(role==Role::direct_info_action||actual->params<2)return {};' in classifier
+    assert 'stock_script_shape::Role::direct_info_action:stock_script_shape::Role::root_action' in native
+    graph=native[native.index('std::optional<GraphInspection> inspect_graph('):native.index('void quarantine(')]
+    ordered(graph,'metadata::loaded_graph','stock_script_shape::review','const bool direct_info=','shape->info_give->id:n.info','derive_info(','d->info_action=InfoAction{n.action,shape->info_give->id,shape->info_give->returned}')
+    assert 'n.info.empty()' in graph and 'n.info=' not in graph
+    graph_contract=text('adapters/openxray16/stock_dialogue_graph.hpp')
+    assert '!n->info.empty()||n->action!=d.info_action->action||!parity->at(id)||!pure_closing_replies' in graph_contract
+    assert 'd.info_action->info!=d.give_info' in portable
+
     assert native.count('story->TransferInfo')==1
     assert 'metadata::dialogue_graph_xml' in native and 'metadata::loaded_graph' in native
     assert 'native::talk_claim_current(*request)' in native and 'native::talk_finish_checked(*request,DialogueResult::accepted)' in native

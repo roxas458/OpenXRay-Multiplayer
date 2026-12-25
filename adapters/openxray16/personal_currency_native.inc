@@ -190,7 +190,7 @@ struct Reservation {
 std::optional<Change> reviewed(const stock_script_shape::Plan& p)noexcept{
     // The old optional stock-role provider is not the managed typed-quest
     // payment path. Do not silently interpret its new direction as credit.
-    if(p.required||p.debit||p.credit||!p.money||p.to_contact||p.minimum_money||p.info_test)return {};
+    if(p.required||p.debit||p.credit||!p.money||p.to_contact||p.minimum_money||p.info_test||p.info_give)return {};
     return Change{p.money_transfer?Kind::npc_credit:Kind::mint_credit,p.money};
 }
 bool accepted(const Proof& witness,const gs::Scope& exact){return witness&&witness(exact)&&li::host(exact);}

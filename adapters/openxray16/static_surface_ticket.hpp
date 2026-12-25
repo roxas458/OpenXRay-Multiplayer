@@ -30,7 +30,7 @@ class Ticket final {
     std::optional<personal::Binding> action_binding_;
     std::uint64_t action_grant_{};
     bool actions_revoked_=false,paired_once_=false,game_sent_=false,identity_sent_=false,visual_scene_sent_=false,atmosphere_sent_=false,solved_body_sent_=false,combat_sent_=false,perception_sent_=false;
-    std::chrono::steady_clock::time_point next_binding_check_{},pairing_deadline_{};
+    std::chrono::steady_clock::time_point next_binding_check_{},pairing_deadline_{},next_pairing_retry_{};
     bool grant_current(std::uint64_t expected)const{
         if(!control_sent_||!control_requested()||!expected||!socket_||!link_.alive()||
            !link_.same(socket_->dropin_link_lifetime()))return false;
@@ -258,7 +258,7 @@ public:
         if(!actions_requested()||!action_capability_||actions_revoked_||!grant_current(expected_grant)||!rejoin_still_current()||!initial_pairing_still_current())return false;
         if(action_binding_){
             if(action_grant_!=expected_grant||!binding_still_current())return false;
-            return true; // one local grant request; never replay a pairing claim
+            return true; // one local candidate intent; only exact nonmutating transport retry below
         }
         const auto bound=local_binding();
         if(!bound||(required_rejoin_member_&&!same_binding(*bound,*required_rejoin_member_))||
@@ -267,7 +267,7 @@ public:
         action_binding_=*bound;action_grant_=expected_grant;
         const auto now=std::chrono::steady_clock::now();
         next_binding_check_=now+std::chrono::seconds(1);
-        pairing_deadline_=now+std::chrono::seconds(5);
+        pairing_deadline_=now+std::chrono::seconds(5);next_pairing_retry_=now+std::chrono::milliseconds(200);
         return true;
     }
     ActionView action_view(std::uint64_t expected_grant){
@@ -279,8 +279,20 @@ public:
             actions_revoked_=true;action_binding_.reset();return {PairingPhase::revoked,{}};
         }
         if(!socket_->observer_pairing_ready(offer_)){
-            if(paired_once_||std::chrono::steady_clock::now()>=pairing_deadline_){
+            const auto now=std::chrono::steady_clock::now();
+            if(paired_once_||now>=pairing_deadline_){
                 actions_revoked_=true;action_binding_.reset();return {PairingPhase::revoked,{}};
+            }
+            // A WAN-delayed initial claim can outlive its short control
+            // permit. Only the same explicitly requested managed profile is
+            // retried, after rereading the durable member and checked offer;
+            // no mutation or new enrollment/intent is replayed.
+            if(native_managed_requested()&&now>=next_pairing_retry_){
+                next_pairing_retry_=now+std::chrono::milliseconds(200);
+                if(!binding_still_current()||!rejoin_still_current()||!initial_pairing_still_current()){
+                    actions_revoked_=true;action_binding_.reset();return {PairingPhase::revoked,{}};
+                }
+                (void)socket_->retry_observer_pairing(offer_,*action_binding_);
             }
             return {PairingPhase::requested,{}};
         }

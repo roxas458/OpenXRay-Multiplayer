@@ -35,7 +35,13 @@ body and does not change those exclusion rules.
   `Jump`, with accepted horizontal stock actor orientation and first-eye
   pitch. A crouch change uses stock dynamic collision box only in an
   independently verified local stance-probe phase with no unreviewed own
-  collision callbacks; the actual accepted box determines movement. No
+  collision callbacks; the actual accepted box determines movement. For
+  the exact protected body's successful `Jump`, or the stock destructive
+  `ContactWas` latch on a later real solve, rearm the same `s_fJumpTime`
+  recovery interval used by stock CActor. Only subsequent completed ground
+  intervals measured by the ordinary native physics clock progress it.
+  Long flight, network delay, duplicate solver reads and paused wall-clock
+  time do not pre-spend landing recovery. No
   generic stock `g_Physics`, stock keyboard callback, `SetPosition` on the
   body, or raw native packet is used.
 * `observe` is separate from application: only a strictly later genuine

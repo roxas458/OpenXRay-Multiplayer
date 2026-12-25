@@ -96,7 +96,12 @@ int main(int argc,char** argv)try{
     };
     auto pair=[&](Guest& g){
         g.offer=open(g.ep);CHECK(g.ep.request_observer_pairing(*g.offer,g.binding));
-        wait(g.birth==2?"second independent member pairing":"first/reconnected member pairing",[&]{pump();return g.ep.observer_pairing_ready(*g.offer);});
+        wait(g.birth==2?"second independent member pairing":"first/reconnected member pairing",[&]{pump();
+            // Same verified intent, never a new candidate. The WAN relay
+            // deliberately delays the first Fox claim past permit expiry.
+            if(!g.ep.observer_pairing_ready(*g.offer))(void)g.ep.retry_observer_pairing(*g.offer,g.binding);
+            return g.ep.observer_pairing_ready(*g.offer);});
+        CHECK(!g.ep.retry_observer_pairing(*g.offer,g.binding)); // definitive result closes retries
         CHECK(host.enable_native_guest_actor_host()&&host.enable_native_guest_role_host());
         g.lease=book.lease(g.offer->token);CHECK(g.lease);
         const auto binding=host.observer_action_binding(*g.lease);CHECK(binding&&observer_action::same(*binding,g.binding));
@@ -282,7 +287,8 @@ int main(int argc,char** argv)try{
     CHECK(duplicate.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true));
     const auto duplicate_offer=open(duplicate);CHECK(duplicate.request_observer_pairing(duplicate_offer,fox));
     const auto denial=steady_clock::now()+milliseconds(350);while(steady_clock::now()<denial){pump();std::this_thread::sleep_for(milliseconds(2));}
-    CHECK(!duplicate.observer_pairing_ready(duplicate_offer)&&!host.observer_action_binding(*book.lease(duplicate_offer.token)));
+    CHECK(!duplicate.observer_pairing_ready(duplicate_offer)&&!host.observer_action_binding(*book.lease(duplicate_offer.token))&&
+          !duplicate.retry_observer_pairing(duplicate_offer,fox));
     // A real disconnect, unlike the temporary ACK gap, must revoke even an
     // unresolved exact reservation. This fixture starts but never commits
     // another offered choice, and a successor role cannot inherit it.

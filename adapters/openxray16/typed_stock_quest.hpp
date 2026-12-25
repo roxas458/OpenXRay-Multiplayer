@@ -37,6 +37,13 @@ struct ItemPayment{
     std::string action;managed_supply::debit::Plan plan;const void* npc_entity{};
     bool operator==(const ItemPayment& b)const{return action==b.action&&npc_entity==b.npc_entity&&managed_supply::debit::same(plan,b.plan);}
 };
+// Original script-only info action: exactly one native give_info_portion
+// call, separately identified from an XML <give_info>. The reviewed local
+// literal must match the canonical transition; never inject it into the graph.
+struct InfoAction{
+    std::string action,info;bool returned{};
+    bool operator==(const InfoAction& b)const{return std::tie(action,info,returned)==std::tie(b.action,b.info,b.returned);}
+};
 struct Definition{
     Kind kind{};std::string dialogue,phrase,give_info,task,complete_info,label;
     std::vector<std::string> have,lacks;
@@ -48,6 +55,7 @@ struct Definition{
     std::vector<Sibling> siblings{};
     std::optional<MintReward> reward{};
     std::optional<ItemPayment> item_payment{};
+    std::optional<InfoAction> info_action{};
 };
 inline bool id(std::string_view s){if(s.empty()||s.size()>128)return false;for(char c:s)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'||c==':'))return false;return true;}
 inline bool valid(const Definition& d){
@@ -59,6 +67,7 @@ inline bool valid(const Definition& d){
     if(d.siblings.size()>sibling_limit)return false;
     if(d.reward&&((d.kind!=Kind::finish&&!d.reward->to_contact)||(d.reward->from_contact&&d.reward->to_contact)||
                   !id(d.reward->action)||!d.reward->amount||d.reward->amount>20000u))return false;
+    if(d.info_action&&(d.reward||d.item_payment||!id(d.info_action->action)||d.info_action->info!=d.give_info))return false;
     if(d.item_payment){const auto& p=*d.item_payment;
         if(d.reward||!id(p.action)||!p.npc_entity||!handoff_supply(p.plan.kind)||p.plan.count!=1||
            !unique_handoff_supply(p.plan.before,p.plan.kind)||!managed_supply::debit::valid(p.plan)||p.npc_entity==p.plan.units.front().entity)return false;
@@ -73,7 +82,7 @@ inline bool valid(const Definition& d){
     if(d.kind==Kind::grant)return !d.root&&d.give_info!=d.complete_info;
     return d.kind==Kind::finish&&d.root&&d.root->task==journal_capture::content(d.task.c_str())&&!d.root->occurrence&&d.complete_info==d.give_info;
 }
-inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment);}
+inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment,a.info_action)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment,b.info_action);}
 inline bool compatible(const Definition& d,const stock_quest::View& v){
     if(!valid(d)||!v.valid())return false;
     std::size_t active_siblings=0,matched=0;const auto hash=journal_capture::content(d.task.c_str());

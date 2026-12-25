@@ -289,6 +289,61 @@ managed_supply::world_drop::Status poll_pickup(const pickup::Key& k) noexcept{
 }
 namespace handoff_npc=managed_supply::npc_handoff;
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+namespace {
+struct HandoffEventRows {CAI_Stalker* npc{};CInventoryItem* item{};CSE_ALifeHumanStalker* server_npc{};CSE_ALifeItem* server_item{};};
+std::optional<HandoffEventRows> actual_handoff_event(const handoff_npc::Ticket& t,CGameObject& npc,CGameObject* obj,bool attached){
+    const auto* recipe=resident_inventory::recipe(t.kind);
+    if(!managed_supply::world_drop::supported(t.kind)||!recipe||!g_pGameLevel||g_pGameLevel!=t.receiver.scene||Level().Server!=t.receiver.server||
+       !psNET_direct_connect||!OnServer()||!g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized()||&ai().alife().objects()!=t.receiver.registry||
+       &npc!=t.receiver.object||static_cast<IGameObject*>(&npc)!=t.receiver.parent||npc.ID()!=t.receiver.id||Level().Objects.net_Find(npc.ID())!=&npc||
+       !obj||obj->ID()!=t.id||Level().Objects.net_Find(t.id)!=obj||obj->H_Parent()||obj->getDestroy()||obj->object_removed()||!obj->Local())return {};
+    auto* stalker=smart_cast<CAI_Stalker*>(&npc);auto* item=smart_cast<CInventoryItem*>(obj);
+    if(!stalker||!item||item->m_pInventory||!obj->getReady()||obj->GetClassId()!=recipe->cls||ordinary_metadata(*obj,*item)!=section_id(recipe->section)||
+       item->GetCondition()!=1.f||!item->cast_eatable_item()||item->cast_eatable_item()->GetRemainingUses()!=1||item->cast_eatable_item()->GetMaxUses()!=1)return {};
+    const auto& sim=ai().alife();auto& host=*Level().Server;auto* local=host.GetServerClient();
+    auto* e=dynamic_cast<CSE_ALifeItem*>(host.ID_to_entity(t.id));auto* r=dynamic_cast<CSE_ALifeHumanStalker*>(host.ID_to_entity(t.receiver.id));
+    if(!e||!r||!local||!local->flags.bLocal||!local->flags.bConnected||host.ID_to_client(local->ID)!=local||local->ID.value()!=1||
+       static_cast<const CSE_Abstract*>(e)!=t.entity||static_cast<const CSE_Abstract*>(r)!=t.receiver.entity||r->owner!=local||e->owner!=local||
+       static_cast<std::uint32_t>(r->m_story_id)!=t.receiver.story||r->m_story_id!=npc.story_id()||sim.objects().object(t.receiver.id,true)!=r||
+       sim.objects().object(t.id,true)!=e||sim.graph().level().object(t.receiver.id,true)!=r||!e->m_bALifeControl||!e->m_bOnline||!r->m_bALifeControl||!r->m_bOnline||
+       e->m_tClassID!=recipe->cls||!e->s_name.c_str()||std::strcmp(e->s_name.c_str(),recipe->section))return {};
+    const auto* loose=sim.graph().level().object(t.id,true);const auto n=std::count(r->children.begin(),r->children.end(),t.id);
+    if(attached?(e->ID_Parent!=r->ID||loose||n!=1):(e->ID_Parent!=UINT16_MAX||loose!=e||n!=0))return {};
+    auto& inv=stalker->inventory();if(inv.GetOwner()!=static_cast<CInventoryOwner*>(stalker))return {};
+    for(const auto* held:inv.m_all)if(!held||held->object().ID()==t.id)return {};
+    return HandoffEventRows{stalker,item,r,e};
+}
+}
+handoff_npc::TakeDecision npc_handoff_client_take(CGameObject& npc,std::uint16_t id,CGameObject* item,std::uint16_t event) noexcept{
+    using D=handoff_npc::TakeDecision;auto& journal=handoff_npc::journal();
+    const auto ticket=journal.pending_client(g_pGameLevel,id);if(!ticket)return D::ordinary;
+    try{
+        const auto rows=event==GE_OWNERSHIP_TAKE?actual_handoff_event(*ticket,npc,item,true):std::nullopt;
+        if(!rows)return journal.client_take(*ticket,item,false,false,handoff_npc::Clock::now());
+        // Reconfirm at the ACTUAL stock client take event, before any stock
+        // H_SetParent or inventory callbacks can execute. A callback bound
+        // during the asynchronous interval cannot slip through this guard.
+        const bool safe=npc.Local()&&npc.getReady()&&!npc.getDestroy()&&!npc.object_removed()&&rows->npc->g_Alive()&&
+            !rows->npc->IsTalking()&&!rows->npc->IsTrading()&&npc.OXRMP_NoBoundCallback(GameObject::eOnItemTake)&&
+            npc.OXRMP_NoBoundCallback(GameObject::eItemToRuck)&&npc.OXRMP_NoBoundCallback(GameObject::eItemToSlot)&&
+            npc.OXRMP_NoBoundCallback(GameObject::eItemToBelt)&&rows->npc->inventory().CanTakeItem(rows->item);
+        return journal.client_take(*ticket,item,true,safe,handoff_npc::Clock::now());
+    }catch(...){journal.fail();return D::fault;}
+}
+bool npc_handoff_skip_unlinked_reject(CGameObject& npc,std::uint16_t id,IGameObject* source,std::uint16_t event) noexcept{
+    if(event!=GE_OWNERSHIP_REJECT)return false;
+    auto& journal=handoff_npc::journal();const auto ticket=journal.expected_reject(g_pGameLevel,id,&npc);if(!ticket)return false;
+    try{
+        auto* item=smart_cast<CGameObject*>(source);const auto rows=actual_handoff_event(*ticket,npc,item,false);
+        // One exact stock reject of a never-locally-attached item: native
+        // server/ALife has detached it, so there is no CInventory::DropItem
+        // to perform. Never run its asserting/side-effect path on this item.
+        if(rows&&journal.detached_reject(*ticket,item,true)){gone(id);state().next={};return true;}
+        // Missing/changed native proof cannot justify a speculative local
+        // DropItem either. Keep the failed receipt and checkpoint fence.
+        journal.fail();return true;
+    }catch(...){journal.fail();return true;}
+}
 std::optional<handoff_npc::Receiver> npc_receiver(CGameObject& npc,CActor& guest,personal::Kind kind,bool require_capacity) noexcept{
     try{
         const auto* recipe=resident_inventory::recipe(kind);if(!managed_supply::world_drop::supported(kind)||!recipe)return {};
@@ -362,6 +417,8 @@ managed_supply::world_drop::Status poll_npc_handoff(const handoff_npc::Ticket& t
     }catch(...){handoff_npc::journal().fail();return managed_supply::world_drop::Status::recovery;}
 }
 #else
+handoff_npc::TakeDecision npc_handoff_client_take(CGameObject&,std::uint16_t,CGameObject*,std::uint16_t) noexcept{return handoff_npc::TakeDecision::ordinary;}
+bool npc_handoff_skip_unlinked_reject(CGameObject&,std::uint16_t,IGameObject*,std::uint16_t) noexcept{return false;}
 std::optional<handoff_npc::Receiver> npc_receiver(CGameObject&,CActor&,personal::Kind,bool) noexcept{return {};}
 managed_supply::world_drop::Status poll_npc_handoff(const handoff_npc::Ticket&,const managed_supply::world_drop::Key&,CGameObject&,CActor&) noexcept{return managed_supply::world_drop::Status::denied;}
 #endif

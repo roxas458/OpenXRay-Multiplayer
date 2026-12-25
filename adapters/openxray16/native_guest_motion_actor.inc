@@ -120,7 +120,8 @@ struct HostController::State {
     Scope scope;Inbox input;StepFence steps;Wish last_look;
     managed_stamina::Clock stamina_clock;
     std::thread::id thread=std::this_thread::get_id();
-    std::uint64_t last_jump{},initial_step{};bool jumped_once{};
+    JumpWindow jump_window{s_fJumpTime}; // exact stock CActor movement delay
+    std::uint64_t initial_step{};
     void suspend(std::uint64_t now)noexcept{input.suspend(now);stamina_clock.gap();}
     State(Scope proof,Wish look,u64 birth_step):scope(std::move(proof)),last_look(look),initial_step(birth_step){}
 };
@@ -208,7 +209,7 @@ bool HostController::drive(const Ticket& ticket,const Witness& witness,const Wit
             state_->suspend(millis());intent=neutral();
         }
     }
-    if(state_->jumped_once&&(now<state_->last_jump||now-state_->last_jump<300))limits->jump=false;
+    if(!state_->jump_window.ready())limits->jump=false;
     const auto command=plan(*intent,*f,*limits,*box);if(!command||!state_->steps.apply(Device.dwFrame,r->step))return false;
     auto& a=*r->actor;auto* body=r->body;
     const auto rotation=native_guest::orientation::to_stock({command->yaw,command->pitch});
@@ -233,7 +234,7 @@ bool HostController::drive(const Ticket& ticket,const Witness& witness,const Wit
     else body->SetAcceleration(accel);
     bool jumped=false;
     if(command->jump){r->movement->SetJumpUpVelocity(command->jump_speed);body->Jump(accel);jumped=body->JumpState();
-        if(jumped){state_->last_jump=now;state_->jumped_once=true;
+        if(jumped){if(!state_->jump_window.jump())return false;
             if(!GodMode()){auto& c=a.conditions();c.ConditionJump(a.inventory().TotalWeight()/a.MaxCarryWeight());
                 c.SetPower(c.GetPower());}}} // stock GodMode exception also applies to the actual local jump
     u32 wish=(*box==Box::standing?0u:mcCrouch)|(!command->accelerated?mcAccel:0u);
@@ -267,6 +268,7 @@ std::optional<SolvedBody> HostController::observe(const Ticket& ticket,const Wit
         (*box==Box::standing?0u:mcCrouch)|(a.mstate_wishful&mcAccel)|(jumping?mcJump:0u);
     const auto environment=r->body->CheckInvironment();
     if(environment!=peOnGround&&environment!=peAtWall&&environment!=peInAir)return {};
+    if(!state_->jump_window.observe(r->step,facts.elapsed_seconds,environment==peOnGround,m->gcontact_Was))return {};
     if(!jumping&&environment==peInAir)a.mstate_real|=mcFall;
     companion_input::BodyPose pose{{std::int32_t(std::lround(foot.x*100.f)),std::int32_t(std::lround(foot.y*100.f)),
         std::int32_t(std::lround(foot.z*100.f))},look->axes.yaw,*hp};

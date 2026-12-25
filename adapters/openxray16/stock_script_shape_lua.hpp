@@ -24,7 +24,7 @@ inline constexpr std::string_view section(Supply x)noexcept{
     case Supply::bread:return "bread";case Supply::sausage:return "kolbasa";case Supply::tin:return "conserva";}
     return {};
 }
-enum class Role {dialogue_condition,root_action};
+enum class Role {dialogue_condition,root_action,direct_info_action};
 // Canonical story is deliberately not represented as a personal item owner.
 // An original two-speaker direct method acts on member (first) or contact
 // (second). Payment/reward plan is DATA, never authority to mutate either.
@@ -42,11 +42,13 @@ struct InfoTest{
         return {};
     }
 };
+struct InfoGive{std::string id;bool returned{};}; // exact bound give_info_portion, no arbitrary action
 struct Plan {
     std::optional<Supply> required,debit,credit;
     std::uint32_t money{};bool money_transfer{},to_contact{};
     std::optional<std::uint32_t> minimum_money{}; // pure first-speaker read, not a payment
     std::optional<InfoTest> info_test{}; // shared campaign flag, not a guest-local info owner
+    std::optional<InfoGive> info_give{}; // direct sole canonical story effect
 };
 namespace detail {
 struct Raw {
@@ -202,7 +204,23 @@ inline std::optional<Plan> review(lua_State* vm,std::string_view callback,Role r
             }
             return {};
         }
-        if(role!=Role::root_action||actual->params<2||actual->params>4)return {};
+        if((role!=Role::root_action&&role!=Role::direct_info_action)||actual->params>4)return {};
+        // Pinned CPhraseDialog::SayPhrase supplies the current speaker first;
+        // CDialogScriptHelper::Action invokes functor<void>. The exact bound
+        // method is give_info_portion (NOT give_info). Both direct call and
+        // a returned call have the same single effect; return is discarded.
+        if(std::find(actual->string_constants.begin(),actual->string_constants.end(),"give_info_portion")!=actual->string_constants.end()){
+            for(const auto& id:actual->string_constants){
+                const auto body="a:give_info_portion(\""+id+"\")";
+                for(const bool returned:{false,true})if(detail::matches(scratch.vm,*actual,returned?"return "+body:body)){
+                    Plan info{};info.info_give=InfoGive{id,returned};return info;
+                }
+            }
+        }
+        // A script-only topic cannot be an inventory/currency action. Do
+        // not run the expensive legacy payment-template scan for an
+        // unsupported action-only phrase.
+        if(role==Role::direct_info_action||actual->params<2)return {};
         for(const auto k:supplies){
             if(detail::matches(scratch.vm,*actual,detail::transfer(k,"a","b")))return Plan{{},k,{},0,false};
             if(detail::matches(scratch.vm,*actual,detail::transfer(k,"b","a")))return Plan{{},{},k,0,false};

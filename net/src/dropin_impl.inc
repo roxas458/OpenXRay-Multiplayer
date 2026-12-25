@@ -6,7 +6,11 @@ std::optional<lifetime::Owner> observer_link;
 std::optional<bootstrap::Host> probe_host;
 std::optional<bootstrap::Guest> probe_guest;
 struct ObserverActions {
-    bool attempted=false;
+    bool attempted=false,pairing_approved=false;
+    // One immutable candidate decision per native grant, even if its first
+    // nonmutating response cannot be queued or arrives after permit rotation.
+    std::optional<personal::Guid> pairing_member;
+    std::uint32_t pairing_reply_window{};std::size_t pairing_replies{};
     // The precise member accepted on this grant, never a global current
     // profile and never rewritten by another player's local enrollment.
     std::optional<personal::Binding> binding;

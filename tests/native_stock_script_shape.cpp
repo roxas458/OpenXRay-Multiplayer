@@ -71,6 +71,35 @@ end
 stock_fixture.info_embedded_zero=function(player,npc,dialog,phrase,next_phrase)
     return player:has_info("bad\000flag")
 end
+stock_fixture.grant_story=function(player)
+    player:give_info_portion("zat_b30_job_received")
+end
+stock_fixture.turn_in_story=function(player,npc,dialog,phrase)
+    return player:give_info_portion("zat_b30_job_done")
+end
+stock_fixture.info_wrong_api=function(player,npc)
+    player:give_info("zat_b30_job_done")
+end
+stock_fixture.info_wrong_owner=function(player,npc)
+    npc:give_info_portion("zat_b30_job_done")
+end
+stock_fixture.info_double_grant=function(player,npc)
+    player:give_info_portion("zat_b30_job_received")
+    player:give_info_portion("zat_b30_job_done")
+end
+stock_fixture.info_dynamic_grant=function(player,npc)
+    player:give_info_portion(npc:name())
+end
+stock_fixture.info_grant_money=function(player,npc)
+    player:give_info_portion("zat_b30_job_done")
+    player:give_money(100)
+end
+stock_fixture.info_remove=function(player,npc)
+    player:disable_info_portion("zat_b30_job_done")
+end
+stock_fixture.info_malformed_grant=function(player,npc)
+    player:give_info_portion("bad'flag")
+end
 stock_fixture.sell=function(player,npc,dialog,phrase)
     player:transfer_item(player:object("medkit"),npc)
 end
@@ -164,6 +193,18 @@ setmetatable(stock_fixture,{__index=function() error("must not run") end})
                           "stock_fixture.info_combined","stock_fixture.info_escaped","stock_fixture.info_empty","stock_fixture.info_embedded_zero"})
         CHECK(!review(vm,name,Role::dialogue_condition));
     CHECK(!detail::bounded_info_id(std::string(113,'x'))&&detail::bounded_info_id(std::string(112,'x')));
+    const auto direct_grant=review(vm,"stock_fixture.grant_story",Role::root_action);
+    CHECK(direct_grant&&direct_grant->info_give&&direct_grant->info_give->id=="zat_b30_job_received"&&!direct_grant->info_give->returned&&
+          !direct_grant->money&&!direct_grant->debit&&!direct_grant->credit);
+    const auto direct_finish=review(vm,"stock_fixture.turn_in_story",Role::root_action);
+    CHECK(direct_finish&&direct_finish->info_give&&direct_finish->info_give->id=="zat_b30_job_done"&&direct_finish->info_give->returned);
+    CHECK(!review(vm,"stock_fixture.grant_story",Role::dialogue_condition)&&!review(vm,"stock_fixture.turn_in_story",Role::dialogue_condition));
+    CHECK(review(vm,"stock_fixture.grant_story",Role::direct_info_action)&&review(vm,"stock_fixture.turn_in_story",Role::direct_info_action));
+    CHECK(!review(vm,"stock_fixture.pay",Role::direct_info_action)&&!review(vm,"stock_fixture.sell",Role::direct_info_action));
+
+    for(const auto* name:{"stock_fixture.info_wrong_api","stock_fixture.info_wrong_owner","stock_fixture.info_double_grant",
+                          "stock_fixture.info_dynamic_grant","stock_fixture.info_grant_money","stock_fixture.info_remove","stock_fixture.info_malformed_grant"})
+        CHECK(!review(vm,name,Role::root_action));
     const auto sell=review(vm,"stock_fixture.sell",Role::root_action);CHECK(sell&&sell->debit==Supply::medkit&&!sell->credit&&!sell->money);
     const auto bandage=review(vm,"stock_fixture.bandage_payment",Role::root_action);
     CHECK(bandage&&bandage->debit==Supply::bandage&&!bandage->credit&&!bandage->money&&!bandage->money_transfer);

@@ -186,18 +186,21 @@ inline bool matches(const Ticket& t,const world_drop::Key& k)noexcept{return wor
     t.id==k.id&&t.kind==k.kind&&t.birth.same(k.birth)&&t.bag.same(k.bag);}
 struct Pending{world_drop::Promotion promotion;Ticket ticket;};
 struct Outcome{Status status=Status::denied;std::optional<Receipt> receipt;};
+// Only the one exact pending reviewed item is affected. Ordinary stock
+// takes/rejects remain byte-for-byte in their usual path.
+enum class TakeDecision{ordinary,allow,reject,fault};
 class Journal final{
 public:enum class Phase{idle,promoting,taking,delivered,fault};
 private:
     mutable std::mutex m_;Phase phase_=Phase::idle;Ticket ticket_{};std::uint64_t serial_{};
-    Clock::time_point deadline_{};const void* object_{};bool attached_{};
+    Clock::time_point deadline_{};const void* object_{};bool attached_{},client_admitted_{},reject_expected_{};
     bool fresh(Clock::time_point now)const noexcept{return ticket_.birth.alive()&&ticket_.bag.alive()&&now<deadline_;}
 public:
     std::optional<Ticket> begin(Ticket t,Clock::time_point now)noexcept{
         try{std::lock_guard<std::mutex> l(m_);const auto& r=t.receiver;
             if(phase_!=Phase::idle||!r.scene||!r.server||!r.registry||!r.object||!r.parent||!r.entity||!r.id||r.id==UINT16_MAX||
                !world_drop::supported(t.kind)||!t.entity||!t.id||t.id==UINT16_MAX||t.id==r.id||t.entity==r.entity||!t.birth.alive()||!t.bag.alive()||t.birth.same(t.bag)||serial_==UINT64_MAX)return {};
-            t.serial=++serial_;ticket_=t;deadline_=now+std::chrono::seconds(12);phase_=Phase::promoting;object_=nullptr;attached_=false;return ticket_;
+            t.serial=++serial_;ticket_=t;deadline_=now+std::chrono::seconds(12);phase_=Phase::promoting;object_=nullptr;attached_=client_admitted_=reject_expected_=false;return ticket_;
         }catch(...){return {};}
     }
     bool cancel(const Ticket& t)noexcept{try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::promoting||!same(ticket_,t))return false;
@@ -208,10 +211,34 @@ public:
         try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::promoting||!same(ticket_,t)||!matches(t,item)||!object||!fresh(now))return false;
             object_=object;phase_=Phase::taking;return true;}catch(...){return false;}
     }
+    std::optional<Ticket> pending_client(const void* scene,std::uint16_t id)const noexcept{
+        try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::idle&&ticket_.receiver.scene==scene&&ticket_.id==id)return ticket_;return {};}catch(...){return {};}
+    }
+    // Native stock OnEvent, immediately before H_SetParent and Inventory::Take.
+    // Only an exact server-side attachment may use stock rejection. An
+    // unrelated/reused identity cannot be repaired with a speculative event.
+    TakeDecision client_take(const Ticket& t,const void* object,bool exact_stock_attachment,bool native_takeable,Clock::time_point now)noexcept{
+        try{std::lock_guard<std::mutex> l(m_);
+            if(!same(ticket_,t)||(phase_!=Phase::taking&&phase_!=Phase::fault)||!object||object_!=object||attached_||client_admitted_||!exact_stock_attachment){phase_=Phase::fault;return TakeDecision::fault;}
+            // A cancellation/timeout may arrive before the queued stock
+            // client event. An independently exact attached but not locally
+            // linked item can still follow the safe one-shot stock reject;
+            // it can never run native Take after the transaction faulted.
+            if(phase_==Phase::fault||!fresh(now)||!native_takeable){phase_=Phase::fault;reject_expected_=true;return TakeDecision::reject;}
+            client_admitted_=true;return TakeDecision::allow;
+        }catch(...){return TakeDecision::fault;}
+    }
+    std::optional<Ticket> expected_reject(const void* scene,std::uint16_t id,const void* npc_object)const noexcept{
+        try{std::lock_guard<std::mutex> l(m_);if(phase_==Phase::fault&&reject_expected_&&ticket_.receiver.scene==scene&&ticket_.id==id&&ticket_.receiver.object==npc_object)return ticket_;return {};}catch(...){return {};}
+    }
+    bool detached_reject(const Ticket& t,const void* object,bool exact_stock_detach)noexcept{
+        try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::fault||!reject_expected_||!same(ticket_,t)||!object||object_!=object||attached_||client_admitted_||!exact_stock_detach)return false;
+            reject_expected_=false;return true;}catch(...){return false;}
+    }
     void changing(const void* scene,std::uint16_t id,const void* object,const void* next_parent)noexcept{
         try{std::lock_guard<std::mutex> l(m_);if(phase_==Phase::idle||ticket_.receiver.scene!=scene)return;
             if(id==ticket_.receiver.id){phase_=Phase::fault;return;}if(id!=ticket_.id)return;
-            if(phase_!=Phase::taking||attached_||object_!=object||ticket_.receiver.parent!=next_parent)phase_=Phase::fault;
+            if(phase_!=Phase::taking||!client_admitted_||attached_||object_!=object||ticket_.receiver.parent!=next_parent)phase_=Phase::fault;
             else attached_=true;
         }catch(...){}
     }
@@ -228,11 +255,11 @@ public:
     }
     bool committed(const Ticket& t,const Receipt& receipt_value,Clock::time_point now)noexcept{
         try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::delivered||!same(ticket_,t)||!fresh(now)||!matches(t,receipt_value.item)||!same(receipt(t,receipt_value.item),receipt_value))return false;
-            phase_=Phase::idle;ticket_={};object_=nullptr;attached_=false;return true;}catch(...){return false;}
+            phase_=Phase::idle;ticket_={};object_=nullptr;attached_=client_admitted_=reject_expected_=false;return true;}catch(...){return false;}
     }
     void fail()noexcept{try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::idle)phase_=Phase::fault;}catch(...){}}
     bool blocked()const noexcept{try{std::lock_guard<std::mutex> l(m_);return phase_!=Phase::idle;}catch(...){return true;}}
-    void reset_world()noexcept{try{std::lock_guard<std::mutex> l(m_);ticket_={};phase_=Phase::idle;object_=nullptr;attached_=false;}catch(...){}}
+    void reset_world()noexcept{try{std::lock_guard<std::mutex> l(m_);ticket_={};phase_=Phase::idle;object_=nullptr;attached_=client_admitted_=reject_expected_=false;}catch(...){}}
 };
 inline Journal& journal(){static Journal j;return j;}
 }

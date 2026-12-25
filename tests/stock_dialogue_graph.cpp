@@ -171,6 +171,32 @@ int main(){
     rebound_flag.info_reads={{"world_ready",true}};
     CHECK(!pay.choose(rebound_flag,offer->token,"0",now)&&!pay.active());
 
+    // Actual action-only info source: the loaded XML has no give_info
+    // element, only the exactly reviewed first-speaker Lua action.
+    auto direct_script=direct;direct_script.graph.nodes.front().info.clear();direct_script.graph.nodes.front().action="grant_story";
+    direct_script.effects["0"].info_action=tq::InfoAction{"grant_story",grant.give_info,false};
+    CHECK(sd::valid(direct_script));offer=pay.begin(direct_script,now);CHECK(offer);
+    done=pay.choose(direct_script,offer->token,"0",now);
+    CHECK(done&&done->quest&&done->quest->give_info==grant.give_info&&!pay.active());
+    CHECK(!pay.choose(direct_script,offer->token,"0",now));
+    auto unknown_script=direct_script;unknown_script.effects.clear();CHECK(sd::valid(unknown_script)&&!pay.begin(unknown_script,now));
+    auto duplicate_flag=direct_script;duplicate_flag.graph.nodes.front().info=grant.give_info;CHECK(!sd::valid(duplicate_flag));
+    auto wrong_literal=direct_script;wrong_literal.effects["0"].info_action->info="other_flag";CHECK(!sd::valid(wrong_literal));
+
+    offer=pay.begin(direct_script,now);CHECK(offer);
+    auto rebound_script=direct_script;rebound_script.effects["0"].info_action->returned=true;
+    CHECK(!pay.choose(rebound_script,offer->token,"0",now)&&!pay.active());
+    // A real member's direct flag may finish before a purely decorative
+    // original NPC reply, never before another script/predicate/effect.
+    auto closing_script=final_speech;closing_script.graph.nodes[2].info.clear();closing_script.graph.nodes[2].action="grant_story";
+    closing_script.effects["2"].info_action=tq::InfoAction{"grant_story",grant.give_info,false};
+    CHECK(sd::valid(closing_script));offer=pay.begin(closing_script,now);CHECK(offer);
+    first=pay.choose(closing_script,offer->token,"0",now);CHECK(first&&first->next);
+    done=pay.choose(closing_script,first->next->token,"2",now);
+    CHECK(done&&done->quest&&done->quest->info_action&&done->npc_reply=="Thank you");
+    auto delayed_script=closing_script;delayed_script.graph.nodes[4].have={"accept_info"};CHECK(!sd::valid(delayed_script));
+    auto npc_script=f;npc_script.graph.nodes[4].info.clear();npc_script.graph.nodes[4].action="grant_story";
+    npc_script.effects["4"].info_action=tq::InfoAction{"grant_story",grant.give_info,false};CHECK(!sd::valid(npc_script));
     lease.retire();CHECK(!s.current(unavailable,now));
     std::cout<<"STOCK_DIALOGUE_GRAPH_OK exact alternating source graph, one terminal effect, replay/ambiguity/expiry rejected\n";
 }

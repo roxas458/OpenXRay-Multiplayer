@@ -21,6 +21,12 @@ assert 'ALife::eHitTypeFireWound' in condition and 'm_fBoostFireWoundImmunity==0
 assert 'owner==m_object&&owner!=g_actor&&owner->g_Alive()' in condition
 assert 'GetHitImmunity(ALife::eHitTypeFireWound)' in condition and 'prepare_damage_difficulty(' in condition
 assert 'v<(i==1?-1000.f:0.f)' in condition and 'integer< -1000' in condition # stock signed middle marker is not a negative HP scale
+# The actual stock data loader uses string32 extraction BEFORE trimming.
+# Full recipe length alone does not establish each individual field fits.
+assert 'string32 buffer;' in (stock/'damage_manager.cpp').read_text(encoding='utf-8-sig')
+assert '_CopyVal(ptr, dst, separator)' in (stock.parent/'xrCore/xr_trims.cpp').read_text(encoding='utf-8-sig')
+ordered(condition,'damage_fields(', 'damage_columns_fit(raw,sizeof(string32))','_GetItemCount(raw)','std::strtof(')
+assert 'width>=stock_capacity' in queue and "find(',',begin)" in queue
 ordered(provider,'verified_managed_motion_scope(', 'acknowledged_motion(', 'prepare_projectile_damage(', 'owns(*npc,true)', 'projectiles.push(')
 assert 'Level().Objects.net_Find(' in provider and 'weapon->H_Parent()' in provider and 'LL_GetData(' in provider
 assert 'std::array<Impact,capacity>' in queue and 'serial<=last_' in queue

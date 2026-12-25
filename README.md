@@ -22,7 +22,9 @@
 > [!IMPORTANT]
 > **Experimental CoP 1.6.02 build.** A user confirmed that a remote character was visible in a two-copy Windows test. Later playtesting exposed stale clothing and incorrect or absent prop visuals. The new changes need a Windows test with the same v18 build on both machines.
 
-**Feature branch: 0.15.0-dev — Authoritative Shared World & Drop-in Campaign foundation (wire v18).** Host world/checkpoint metadata, bounded typed drop-in admission and personal player persistence are being developed. The experimental same-PC launcher and native title-menu preflight can verify a live host offer, a trusted local immutable checkpoint package and mounted level resources. **Native gameplay admission remains disabled** until an independent personal actor and a single authority boundary are proven. Host roster and quest epoch consistency improve current Shared Campaign, but stock guest A-Life remains separate. [Requirements and acceptance gates (Russian)](docs/authoritative-world-0.15-ru.md) · [Local preflight instructions](docs/local-dropin-playtest-ru.md). Do not treat this branch as a completed common world. In Shared Campaign, any participant may request host-validated NPC dialogue and see the resulting shared journal, including chained quest hand-ins. The stock host actor still executes the quest and supplies required items; independent guest payment and cross-inventory pickup are not enabled. The [read-only native NPC scene stream](docs/native-npc-display.md) and [opt-in host companion registry](docs/host-companion-residents-ru.md) are separate experimental components, not gameplay admission. On `feature/0.15-live-runtime`, an explicit [read-only host-camera spectator](docs/remote-client-entry.md#optional-source-built-host-camera-spectator) requires a matching full source build of xrGame and GL/R4, and is unavailable in the standard mod-only overlay. Private [host-native walking](docs/host-companion-residents-ru.md) and [item custody](docs/resident-inventory-ru.md) are isolated opt-in/contract subsystems; the [atomic common personal checkpoint](docs/personal-checkpoint-group.md) does not yet hydrate a retail guest. The source-built [explicit controlled observer](docs/pending-observer-control.md) uses acknowledged host-native CSE walking and locally presented camera/NPC models with a read-only live journal, without running a second stock A-Life simulation. It is an experimental movement/view path, not combat, independent stock quest execution, inventory UI, or gameplay admission. No independent playable campaign client is admitted.
+**Development branch: 0.15.0-dev — Authoritative Shared World & Drop-in Campaign (wire v18).** The target is one canonical host campaign, one current location for the party, and separate personal inventories. The standard overlay remains a limited experimental mod. The distinct, explicitly opted-in, matched 12-option native developer kit now contains source integrations for a physically solved managed guest, canonical NPC/world presentation, shared dialogue and journal, restricted actual supply actions (healing, medkit drop/pickup and reviewed original medkit/bandage hand-in), supported stock anomaly/projectile condition effects, coordinated checkpoints and rejoin. These are **source implementations, not a confirmed retail campaign**. Earlier Windows native compilation succeeded on a previous revision; current sources require the user's manual Windows build and two-window acceptance test. Native guest weapons/equipment, complete AI/combat interactions, arbitrary original script effects, full emission mechanics and campaign completion are still unverified or incomplete. Do not mix the two build modes or infer stock Ready from a network acknowledgment.
+
+[Current managed feature and acceptance matrix (Russian)](docs/native-guest-feature-matrix-ru.md) · [Manual Windows native kit and two-window test](docs/windows-managed-contact-local-ru.md). GitHub Actions are manual-only; commits do not trigger builds. Linux is deferred while Windows CoP is the primary target.
 
 **Feature branch: 0.14.0-dev — Shared World & Cooperative Continuity (wire v17).** Builds on the 0.13 campaign and party rollback. Two-way dropped-supply world meshes, longer guest dialogue lists, recycled host A-Life observation slots, host shelter objectives on guest maps, and reliable final NPC pose repair. [Two-window acceptance guide (Russian)](docs/coop-0.14-ru.md). These are incremental native features, not a fully host-authoritative campaign or an in-game-validated release.
 
@@ -30,7 +32,7 @@
 
 **0.12.0-dev · Party presentation and player feedback (wire v15).** Equip and remove a suit, toggle an attachment on a pistol, draw a detector or turn on the head torch: the remote presentation now follows the observed item state rather than a pooled mesh's defaults. Players can use a nickname in the Cooperative menu; aiming at a teammate shows the party card. Dialogue, environment presentation and high-latency motion have separate tests. [Two-PC test procedure and exact limits](docs/coop-0.12.md).
 
-The host NPC name/position display, **Left Alt + J** party quest journal, separate verified saves and route agreement remain available. Neither guest A-Life nor independent inventories become host-authoritative. [Previous party controls](docs/coop-0.11.md) · [Menu](docs/cooperative-menu.md). Use matching v18 builds on this branch; v17 and older peers cannot join.
+In the legacy overlay, the host NPC name/position display, **Left Alt + J** party quest journal, separate verified saves and route agreement remain available; that mode does not make guest A-Life or independent inventories host-authoritative. [Previous party controls](docs/coop-0.11.md) · [Menu](docs/cooperative-menu.md). Use matching v18 builds on this branch; v17 and older peers cannot join.
 
 ## Overview
 
@@ -38,7 +40,9 @@ OpenXRay-Multiplayer is an independent fan project that aims to bring cooperativ
 
 The current development target is Call of Pripyat 1.6.02 using a pinned OpenXRay 1.6 revision. Shadow of Chernobyl, Clear Sky and mod-specific engines will receive separate validation and adapters.
 
-### Current capabilities
+### Legacy overlay and transport baseline
+
+For the newer opt-in managed developer kit, use the [current feature matrix](docs/native-guest-feature-matrix-ru.md) above. This table describes the previously tested ordinary overlay/core path, not the current managed native source integrations.
 
 | Subsystem | Development status |
 | :--- | :--- |
@@ -58,7 +62,7 @@ The current development target is Call of Pripyat 1.6.02 using a pinned OpenXRay
 | Full remote actors, shared AI/combat and interchangeable solo saves | Not implemented |
 | Internet multiplayer and public matchmaking | Not implemented |
 
-The remote representation is a presentation proxy with local player-contact response, not a campaign CActor or shared physics body. The session core supports up to eight participants, but real gameplay with that number has not been validated. LAN is intended for trusted local networks only; authentication and encryption are not implemented.
+In the legacy overlay the remote representation is a presentation proxy with local player-contact response, not a campaign CActor or shared physics body. The separate developer kit is progressively integrating a managed real host-side actor; see the acceptance matrix above. The session core supports up to eight participants, but real gameplay with that number has not been validated. LAN is intended for trusted local networks only; authentication and encryption are not implemented.
 
 ## Compatibility
 

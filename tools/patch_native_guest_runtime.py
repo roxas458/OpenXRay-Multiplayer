@@ -134,4 +134,19 @@ def edits(engine, staged):
     change("xrServer_process_spawn.cpp",key,f"    if (E->ID != u16(-1) && {ns}engine_exclude_connect(this,E->ID,ID_to_entity(E->ID))) {{ if (!tpExistedEntity) F_entity_Destroy(E); return nullptr; }}\n"+key)
     key="        e_parent = ID_to_entity(E->ID_Parent);\n        if (!e_parent)"
     change("xrServer_process_spawn.cpp",key,f"        e_parent = ID_to_entity(E->ID_Parent);\n        if (e_parent && {ns}engine_exclude_connect(this,E->ID_Parent,e_parent)) {{ if (!tpExistedEntity) F_entity_Destroy(E); return nullptr; }}\n        if (!e_parent)")
+    # Actual client stock take is asynchronous relative to direct local
+    # server custody. Guard only the retained original NPC handoff ID right
+    # before stock H_SetParent/Inventory::Take (including callbacks).
+    stalker="ai/stalker/ai_stalker_events.cpp"
+    change(stalker,'#include "ai_stalker.h"','#include "ai_stalker.h"\n#include "ground_loot_hooks.hpp"')
+    key="        if (inventory().CanTakeItem(smart_cast<CInventoryItem*>(_O)))"
+    change(stalker,key,"""        const auto handoff = oxrmp::ground_native::npc_handoff_client_take(*this, id, _O, type);
+        using HandoffDecision = oxrmp::managed_supply::npc_handoff::TakeDecision;
+        if (handoff == HandoffDecision::fault) break;
+        if (handoff != HandoffDecision::reject && inventory().CanTakeItem(smart_cast<CInventoryItem*>(_O)))""")
+    # Vanilla's rejected take has never been in local inventory. Only our
+    # exact verified server-detach receipt suppresses the nonexistent local
+    # DropItem call, which otherwise asserts m_pInventory != nullptr.
+    key="        bool just_before_destroy = !P.r_eof() && P.r_u8();"
+    change(stalker,key,"        if (oxrmp::ground_native::npc_handoff_skip_unlinked_reject(*this, id, O, type)) break;\n"+key)
     return out

@@ -117,6 +117,27 @@ int main()try{
     CHECK(pose&&pose->gait==av::Gait::idle&&av::cycles(*pose)[0]=="norm_idle_0");
     CHECK(!av::solved(m::Box::standing,0,{0,0,0},true,false,true,true));
     CHECK(!av::solved(m::Box::standing,0,{0,NAN,0},true,false,false,false));
+    // Stock contact resets jump recovery even after a long free fall. Only
+    // real later grounded solver intervals count down (not wall/ping time).
+    m::JumpWindow jumps(.3f);CHECK(!jumps.ready()&&!jumps.jump());
+    CHECK(jumps.observe(1,1.,true,false)&&jumps.ready());
+    CHECK(jumps.jump()&&!jumps.ready()&&!jumps.jump());
+    CHECK(jumps.observe(2,1.02,false,false)&&!jumps.ready());
+    CHECK(jumps.observe(3,3.,false,false)&&!jumps.ready()); // long flight doesn't bank ground time
+    CHECK(jumps.observe(4,3.02,true,true)&&!jumps.ready()); // actual stock ContactWas latch
+    CHECK(!jumps.observe(4,4.,true,false)&&!jumps.ready()); // duplicate step cannot spend delay
+    CHECK(!jumps.observe(5,3.01,true,false)&&!jumps.ready()); // regressed time
+    CHECK(jumps.observe(5,3.20,true,false)&&!jumps.ready());
+    CHECK(jumps.observe(6,3.35,true,false)&&jumps.ready());
+    CHECK(jumps.jump()&&!jumps.ready());
+    CHECK(jumps.observe(7,3.40,true,false)&&!jumps.ready()); // short hop/first ground interval
+    CHECK(jumps.observe(8,3.60,true,true)&&!jumps.ready()); // later real contact rearms whole delay
+    CHECK(jumps.observe(9,3.85,true,false)&&!jumps.ready());
+    CHECK(jumps.observe(10,3.94,true,false)&&jumps.ready());
+    m::JumpWindow fell(.3f);CHECK(fell.observe(1,1.,false,false)&&!fell.ready()); // walk off a ledge, no jump input
+    CHECK(fell.observe(2,2.,true,true)&&!fell.ready());
+    CHECK(fell.observe(3,2.31,true,false)&&fell.ready());
+    m::JumpWindow invalid_clock(NAN);CHECK(!invalid_clock.observe(1,1.,true,false)&&!invalid_clock.jump());
     m::StepFence steps;CHECK(!steps.observe(9));CHECK(steps.apply(11,10));CHECK(!steps.apply(11,10));CHECK(!steps.observe(10));CHECK(steps.observe(11));CHECK(!steps.observe(11));CHECK(!steps.apply(10,11));CHECK(steps.apply(12,11));CHECK(!steps.observe(11));CHECK(steps.observe(12));steps.retire();CHECK(!steps.apply(13,12)&&!steps.observe(13));
     std::cout<<"typed exact-role motion held deadline, one-shot jump, stock acceleration/actual collider policy and solved-step fence\n";
     return 0;

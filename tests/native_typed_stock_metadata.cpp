@@ -85,6 +85,14 @@ int run(){
             CHECK(!m::loaded_graph(actual,altered));
         }
         CPhraseDialog::DeleteSharedData();
+        CUIXml action_only;CHECK(action_only.Set("<dialog id='direct_info'><phrase_list><phrase id='0'><text>Take job</text><action>stock_fixture.grant_story</action></phrase></phrase_list></dialog>",false));
+        const auto direct=m::dialogue_graph_xml(action_only,action_only.GetRoot(),"direct_info");
+        CHECK(direct&&direct->nodes.size()==1&&direct->nodes.front().info.empty()&&direct->nodes.front().action=="stock_fixture.grant_story");
+        {
+            Builder builder;CHECK(builder.start_load_shared("direct_info"));builder.get_sd()->m_ScriptDialogHelper.Load(&action_only,action_only.GetRoot());builder.add(action_only);builder.finish_load_shared();
+            CPhraseDialog actual;actual.Load("direct_info");CHECK(m::loaded_graph(actual,*direct));
+        }
+        CPhraseDialog::DeleteSharedData();
         CUIXml cyclic;CHECK(cyclic.Set("<dialog id='typed_graph'><phrase_list><phrase id='0'><text>Ask</text><next>1</next></phrase><phrase id='1'><text>No</text><next>0</next></phrase></phrase_list></dialog>",false));
         CHECK(!m::dialogue_graph_xml(cyclic,cyclic.GetRoot(),"typed_graph"));
     }

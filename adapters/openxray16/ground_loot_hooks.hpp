@@ -27,6 +27,8 @@ managed_supply::world_drop::Status poll_pickup(const managed_supply::world_picku
 // Exact native original NPC handoff. No independently addressed peer target.
 std::optional<managed_supply::npc_handoff::Receiver> npc_receiver(CGameObject&,CActor&,personal::Kind kind,bool require_capacity=false) noexcept;
 managed_supply::world_drop::Status poll_npc_handoff(const managed_supply::npc_handoff::Ticket&,const managed_supply::world_drop::Key&,CGameObject&,CActor&) noexcept;
+managed_supply::npc_handoff::TakeDecision npc_handoff_client_take(CGameObject& npc,std::uint16_t id,CGameObject* item,std::uint16_t event) noexcept;
+bool npc_handoff_skip_unlinked_reject(CGameObject& npc,std::uint16_t id,IGameObject* item,std::uint16_t event) noexcept;
 void gone(std::uint16_t local) noexcept;
 // Stock owner-thread lifecycle. Never call around a synthetic local proxy.
 void stock_parent_changing(CGameObject&,IGameObject* target) noexcept;

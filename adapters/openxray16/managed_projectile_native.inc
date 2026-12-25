@@ -8,7 +8,7 @@ struct ProjectileRecipe {
     u16 count{};std::array<float,64> health{},wound{};
 };
 std::optional<std::array<float,4>> damage_fields(const char* raw){
-    if(!raw||!*raw||xr_strlen(raw)>128)return {};
+    if(!raw||!*raw||xr_strlen(raw)>128||!managed_projectile::damage_columns_fit(raw,sizeof(string32)))return {};
     const auto count=_GetItemCount(raw);if(count<3||count>4)return {};
     std::array<float,4> fields{};const char* p=raw;
     for(int i=0;i<count;++i){
