@@ -319,8 +319,8 @@ std::optional<Inspection> inspect(const guest_story::Book::Ticket& ticket,const 
         return {};
     }
     auto* actor=current_actor(*host,view->context);if(!actor)return {};
-    auto near=contact(*actor,view->context,*s);if(!near){why=Status::no_target;return {};}
-    why=Status::unsupported_effect;const auto names=available_topics(*g_actor,*near->owner);if(!names||names->empty())return {};
+    auto contact_match=contact(*actor,view->context,*s);if(!contact_match){why=Status::no_target;return {};}
+    why=Status::unsupported_effect;const auto names=available_topics(*g_actor,*contact_match->owner);if(!names||names->empty())return {};
     auto guest_bag=bag(*actor,s),host_bag=bag(*g_actor);if(!guest_bag||!host_bag)return {};
     const auto member=member_supplies(*actor,*s,*guest_bag);
     std::optional<Definition> definition;CGameTask* selected_root=nullptr;
@@ -336,9 +336,9 @@ std::optional<Inspection> inspect(const guest_story::Book::Ticket& ticket,const 
     // required supply or member-owned child identities.
     const auto fresh_bag=bag(*actor,&check->scope);
     if(!fresh_bag||!(guest_bag==fresh_bag)||member!=member_supplies(*actor,check->scope,*fresh_bag)||!(host_bag==bag(*g_actor)))return {};
-    const auto fresh_contact=contact(*actor,view->context,*s);if(!fresh_contact||fresh_contact->object!=near->object||fresh_contact->agent!=near->agent)return {};
-    typed_stock_quest::Scope proof{view->context,s->peer,s->native_actor,s->native_client,near->object->ID(),near->object->story_id(),near->agent,s->member.player(),
-        s->lease_life,s->actor_life,s->scene_life,s->owner_life,near->object,s->actor,s->native_owner,visit_identity(*s)};
+    const auto fresh_contact=contact(*actor,view->context,*s);if(!fresh_contact||fresh_contact->object!=contact_match->object||fresh_contact->agent!=contact_match->agent)return {};
+    typed_stock_quest::Scope proof{view->context,s->peer,s->native_actor,s->native_client,contact_match->object->ID(),contact_match->object->story_id(),contact_match->agent,s->member.player(),
+        s->lease_life,s->actor_life,s->scene_life,s->owner_life,contact_match->object,s->actor,s->native_owner,visit_identity(*s)};
     Snapshot snapshot{proof,std::move(*definition),std::move(*view),BagStamp{std::move(*guest_bag),std::move(*host_bag)}};
     if(!valid(snapshot))return {};
     why=Status::offered;return Inspection{std::move(snapshot),g_actor,selected_root};
@@ -382,13 +382,13 @@ std::optional<bool> graph_predicate(CActor& story,const std::vector<std::string>
 std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,ActorReader read_actor,const std::string* topic=nullptr,std::vector<sd::Frame>* other_topics=nullptr){
     const auto host=read_actor(ticket,witness);const auto* s=host?&host->scope:nullptr;auto view=canonical();if(!s||!view||!g_actor||!callbacks_clear(*g_actor))return {};
     auto* actor=current_actor(*host,view->context);if(!actor)return {};
-    const auto near=contact(*actor,view->context,*s);if(!near)return {};
-    const auto npc_label=dialogue_view::label(near->owner->Name(),dialogue_hud::russian(),dialogue_name_max);if(npc_label.empty())return {};
-    const auto names=available_topics(*g_actor,*near->owner);if(!names||names->empty())return {};
+    const auto contact_match=contact(*actor,view->context,*s);if(!contact_match)return {};
+    const auto npc_label=dialogue_view::label(contact_match->owner->Name(),dialogue_hud::russian(),dialogue_name_max);if(npc_label.empty())return {};
+    const auto names=available_topics(*g_actor,*contact_match->owner);if(!names||names->empty())return {};
     const auto gb=bag(*actor,s),hb=bag(*g_actor);if(!gb||!hb)return {};
     const auto member=member_supplies(*actor,*s,*gb);
-    const tq::Scope proof{view->context,s->peer,s->native_actor,s->native_client,near->object->ID(),near->object->story_id(),near->agent,s->member.player(),
-        s->lease_life,s->actor_life,s->scene_life,s->owner_life,near->object,s->actor,s->native_owner,visit_identity(*s)};
+    const tq::Scope proof{view->context,s->peer,s->native_actor,s->native_client,contact_match->object->ID(),contact_match->object->story_id(),contact_match->agent,s->member.player(),
+        s->lease_life,s->actor_life,s->scene_life,s->owner_life,contact_match->object,s->actor,s->native_owner,visit_identity(*s)};
     std::optional<GraphInspection> result;std::set<std::string> seen;
     for(const auto& name:*names){
         if(!name.c_str()||!seen.insert(name.c_str()).second||(topic&&*topic!=name.c_str()))continue;
@@ -447,7 +447,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
     const auto fresh_bag=bag(*actor,&check->scope);
     if(!fresh_bag||!(gb==fresh_bag)||member!=member_supplies(*actor,check->scope,*fresh_bag)||!(hb==bag(*g_actor)))return {};
     const auto fresh_contact=contact(*actor,view->context,*s);
-    if(!fresh_contact||fresh_contact->object!=near->object||fresh_contact->agent!=near->agent||
+    if(!fresh_contact||fresh_contact->object!=contact_match->object||fresh_contact->agent!=contact_match->agent||
        dialogue_view::label(fresh_contact->owner->Name(),dialogue_hud::russian(),dialogue_name_max)!=result->npc)return {};
     return result;
 }
@@ -500,9 +500,9 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     const auto tx=metadata::task_xml(CGameTaskManager::m_gameTaskXml,d.task);const auto* rows=Level().GameTaskManager().OXRMP_TaskRows();
     CGameTask* task=nullptr;if(rows)for(const auto& row:*rows)if(row.game_task&&row.game_task->m_ID==d.task.c_str()){if(task){quarantine(receipt);return Status::requires_recovery;}task=row.game_task;}
     if(!tx||!task||!metadata::loaded_task(*task,*tx)){quarantine(receipt);return Status::requires_recovery;}
-    const auto near=contact(*guest,after->context,*scope);
-    if(!near||near->object!=v->proof.scope.contact||near->agent!=v->proof.scope.agent||near->object->story_id()!=v->proof.scope.story){quarantine(receipt);return Status::requires_recovery;}
-    const typed_stock_quest::Scope fresh{after->context,scope->peer,scope->native_actor,scope->native_client,near->object->ID(),near->object->story_id(),near->agent,scope->member.player(),scope->lease_life,scope->actor_life,scope->scene_life,scope->owner_life,near->object,scope->actor,scope->native_owner,visit_identity(*scope)};
+    const auto contact_match=contact(*guest,after->context,*scope);
+    if(!contact_match||contact_match->object!=v->proof.scope.contact||contact_match->agent!=v->proof.scope.agent||contact_match->object->story_id()!=v->proof.scope.story){quarantine(receipt);return Status::requires_recovery;}
+    const typed_stock_quest::Scope fresh{after->context,scope->peer,scope->native_actor,scope->native_client,contact_match->object->ID(),contact_match->object->story_id(),contact_match->agent,scope->member.player(),scope->lease_life,scope->actor_life,scope->scene_life,scope->owner_life,contact_match->object,scope->actor,scope->native_owner,visit_identity(*scope)};
     auto gb=bag(*guest,scope),hb=bag(*story);if(!gb||!hb){quarantine(receipt);return Status::requires_recovery;}
     if(d.reward){
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
@@ -634,8 +634,8 @@ std::optional<ConversationResult> conversation_update_normal(const guest_story::
            !g_actor||!callbacks_clear(*g_actor)||!live.npc||live.generation!=link.generation||oxrmp::native::talk_offer().generation!=link.generation||options->token!=link.token||oxrmp::native::talk_offer_owner()!=link.peer){
             conversation_cancel();return {};
         }
-        const auto near=contact(*actor,expected.context,*owner);
-        if(!near||near->object!=expected.contact||near->agent!=expected.agent){conversation_cancel();return {};}
+        const auto contact_match=contact(*actor,expected.context,*owner);
+        if(!contact_match||contact_match->object!=expected.contact||contact_match->agent!=expected.agent){conversation_cancel();return {};}
         runtime::talk_scene_seen();
         const auto request=oxrmp::native::talk_next();if(!request)return {};
         const auto* selected=dialogue_option(live,request->choice);

@@ -9,6 +9,11 @@ def ordered(s,*patterns):
 
 def main():
     native=text('adapters/openxray16/typed_stock_native.inc');md=text('adapters/openxray16/typed_stock_metadata.hpp');runtime=text('adapters/openxray16/runtime_impl.hpp')
+    # Win32 headers define legacy near/far as empty macros, even with
+    # NOMINMAX. Reject these preprocessing tokens in the native quest code
+    # (comments and literal text are deliberately excluded).
+    code=re.sub(r'''//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*' '''.strip(), ' ', native)
+    assert not re.search(r'\b(?:near|far)\b',code), "Win32 near/far macro collision in native quest code"
     assert 'm_callbacks->find(type)' in native and '(*m_callbacks)[type]' not in native
     ordered(native,'metadata::dialogue_xml','actual.Load(dialog)','metadata::loaded_dialogue')
     assert all(x in md for x in ('"init_func"','"script_text"','"next"','"precondition"','"action"','"function_complete"','"function_call_complete"','"function_fail"','"function_call_fail"','"infoportion_set_complete"','"infoportion_set_fail"','"map_location_type"'))
@@ -49,7 +54,7 @@ def main():
     contact=reader[reader.index('std::optional<HostActorView> verified_managed_dialogue_contact('):reader.index('bool enter(')]
     ordered(contact,'verified_managed_motion_scope(ticket,current)','registered_managed','managed_relation::source','managed_relation::matches')
     assert 'gs::verified_managed_dialogue_contact' not in native[:native.index('bool conversation_update_managed(')]
-    assert 'if(!near||' in native and 'tfGetRelationType(&a)' in native and 'NO_REPUTATION' in native
+    assert 'if(!contact_match||' in native and 'tfGetRelationType(&a)' in native and 'NO_REPUTATION' in native
     assert 'gate().finish' in commit and 'read_actor(ticket,witness)' in commit
     ordered(commit,'managed_mint_available','EffectWindow','story->TransferInfo','gate().claim_reward','managed_mint_reward','gate().finish','stock_quest::refresh_canonical_journal')
     assert 'shape->money_transfer||!shape->money' in native and '!roles->at(n.id)||!n.next.empty()||d->kind!=Kind::finish' in native
