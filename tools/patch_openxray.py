@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Opt-in local source integration; never rewrite upstream history."""
-from patch_ground_loot import hooks as ground_loot_hooks
+from patch_ground_loot import hooks as ground_loot_hooks, box_ui as ground_box_ui
 from patch_transfer_preview import transfer_preview_edits
 from patch_environment import environment_edits
 from patch_host_identity import host_identity_edits
@@ -288,6 +288,12 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
     go=go.replace(include,include+gn+b'#include "oxrmp_native_bridge.hpp"'+gn+b'#include "runtime_api.hpp"',1)
     go=go.replace(destroy,destroy+gn+b"    oxrmp::native::retire_native_item(ID());"+gn+b"    oxrmp::runtime::campaign_destroyed(ID());",1)
     ae,go=ground_loot_hooks(ae,go)
+    box_files=ground_box_ui(ENGINE,{**checkpoint_files,**marker_files,**talk_files,**coop_files})
+    for file,updated in box_files.items():
+        if file in checkpoint_files:checkpoint_files[file]=updated
+        elif file in talk_files:talk_files[file]=updated
+        elif file in coop_files:coop_files[file]=updated
+        else:marker_files[file]=updated
     go=scene_witness.gameobject(go)
     if args.prepared_guest_actor: go=prepared_guest_actor.game_object_cpp(go)
     data=scene_witness.level(data,b"CLevel::~CLevel()")

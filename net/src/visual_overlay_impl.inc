@@ -1,4 +1,5 @@
-std::vector<visual_overlay::Row> visual_rows;
+std::vector<visual_overlay::Row> visual_rows; // unchanged legacy bounded projection
+native_combat::Rows native_combat_world_rows; // bounded actual local census, separately ranked per recipient
 Clock::time_point visual_sampled{},visual_received{};
 visual_overlay::Mirror visual_mirror;
 std::uint32_t visual_sequence{};

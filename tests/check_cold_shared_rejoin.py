@@ -41,4 +41,14 @@ ordered(cold,"static std::optional<ColdLoad> input(","seeded(transfer)","marker(
 assert "Store::join" not in cold and "personal::starter" not in cold and "candidate.bin" not in cold
 manual=read("adapters/openxray16/manual_shared_rejoin.hpp")
 ordered(manual,"friend class ColdLoad;","cold_nonce_","group_exact(actual)","writer_slot_=\"oxrmp_cp_153_","if(cold_nonce_)","valid_slot(writer_slot_)")
+# Process-local epoch/generation may repeat with identical serialized bytes.
+# Only a new exact death/group may read an already identical reserved slot.
+recovery=read("adapters/openxray16/host_only_recovery.hpp")
+prepare=between(recovery,"std::optional<Command> prepare(","bool authorize(")
+ordered(prepare,"if(!offered())","exact_dead(live,life)","io::separate(","slot_name(","valid_slot(slot)",
+        "command_=Command","std::filesystem::symlink_status(file)","disk_exact()","else{","checkpoint_file::publish(","disk_exact()","Phase::queued")
+disk=between(recovery,"bool disk_exact()","bool exact_stock(")
+ordered(disk,"safe_dir(","ordinary(file,false)","hard_link_count(file)==1","equal_bytes(")
+authorize=between(recovery,"bool authorize(","party_disk::Pinned loading(")
+ordered(authorize,"exact_dead(live,life)","disk_exact()","Phase::authorized")
 print("COLD_SHARED_REJOIN_SOURCE_OK actual cold reader and scene, exact old durable group, one new exclusive native save; no old body/starter")

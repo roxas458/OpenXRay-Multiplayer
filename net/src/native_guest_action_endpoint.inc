@@ -1,5 +1,5 @@
 bool Endpoint::enable_native_guest_action_host(std::uint8_t capabilities){
-    if(!capabilities||(capabilities&~native_guest_action::supply_caps))return false;
+    if(!capabilities||(capabilities&~native_guest_action::box_caps))return false;
     if(!p_->server||!p_->dropin||!p_->native_guest_role_host_enabled||!p_->local_control_address||!is_ready()||!ground_generation())return false;
     p_->native_guest_action_enabled=capabilities;return true;
 }
@@ -11,13 +11,14 @@ bool Endpoint::subscribe_native_guest_action(const bootstrap::Offer& verified,co
     const auto last=p_->native_guest_action_subscribed_at;
     if(last!=Clock::time_point{}&&now>=last&&now-last<std::chrono::milliseconds(500))return true;
     role->op=nr::Op::acknowledge;
-    // All three are nonmutating ordinal-zero requests. Older hosts ignore
+    // All four are nonmutating ordinal-zero requests. Older hosts ignore
     // unrecognized subscriptions, then receive their original vocabulary.
     // Never use this fallback to retry an actual inventory operation.
     const auto attempts=p_->native_guest_action_subscribe_attempts;
-    const auto verb=!attempts?na::Verb::subscribe_supplies:attempts==1?na::Verb::subscribe_pickup:na::Verb::subscribe;
+    const auto verb=!attempts?na::Verb::subscribe_boxes:attempts==1?na::Verb::subscribe_supplies:
+        attempts==2?na::Verb::subscribe_pickup:na::Verb::subscribe;
     if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,na::wire::encode(na::Request{*role,verb,0})))return false;
-    p_->native_guest_action_subscribed_at=now;if(attempts<2)++p_->native_guest_action_subscribe_attempts;return true;
+    p_->native_guest_action_subscribed_at=now;if(attempts<3)++p_->native_guest_action_subscribe_attempts;return true;
 }
 std::optional<native_guest_action::Outcome> Endpoint::native_guest_action_view(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& owner)const{
     namespace na=native_guest_action;

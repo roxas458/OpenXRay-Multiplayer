@@ -1,0 +1,30 @@
+"""Pinned native container, stock detach/delete and private credit; source oracle only."""
+import argparse
+from pathlib import Path
+root=Path(__file__).resolve().parents[1]
+p=argparse.ArgumentParser();p.add_argument('--engine',type=Path,required=True);args=p.parse_args()
+stock=args.engine/'src'/'xrGame'
+def source(name): return (root/'adapters'/'openxray16'/name).read_text()
+def ordered(text,*needles):
+    pos=0
+    for needle in needles: pos=text.index(needle,pos)+len(needle)
+server=(stock/'xrServer_process_event_destroy.cpp').read_text(encoding='utf-8-sig')
+ordered(server,'R_ASSERT(c_dest == c_from)','Process_event_reject(P, sender, time, parent_id, ID, false)','GE_OWNERSHIP_REJECT, parent_id','tmpP.w_u8(1)','GE_DESTROY, id_dest','_game->alife().release(e_dest, false)','entity_Destroy(e_dest)')
+reject=(stock/'xrServer_process_event_reject.cpp').read_text(encoding='utf-8-sig')
+ordered(reject,'game->OnDetach(id_parent, id_entity)','e_entity->ID_Parent = 0xffff','C.erase(c)')
+box=(stock/'InventoryBox.cpp').read_text(encoding='utf-8-sig')
+ordered(box[box.index('case GE_TRADE_SELL:'):],'std::find(m_items.begin(), m_items.end(), id)','m_items.erase(it)','just_before_destroy','itm->H_SetParent(NULL, dont_create_shell)','if (m_in_use)','eInvBoxItemTake')
+ui=(stock/'UIGameSP.cpp').read_text(encoding='utf-8-sig');ordered(ui[ui.index('void CUIGameSP::StartCarBody(CInventoryOwner* pActorInv, CInventoryBox* pBox)'):],'TopInputReceiver()','ActorMenu->SetInvBox(pBox)','mmDeadBodySearch')
+patch=(root/'tools'/'patch_ground_loot.py').read_text();assert 'managed_box_locked(pBox)' in patch and 'stock_parent_changing(*this,new_parent,just_before_destroy)' in patch
+native=source('ground_loot_native.inc');proof=native[native.index('CSE_ALifeInventoryBox* ordinary_box'):native.index('Status poll_pickup(')]
+for token in ('CLSID_INVENTORY_BOX','handoff::generated_name','box.GetScriptBinderObject()','box.spawn_ini()','box.closed()','box.can_take()','box.in_use()','OXRMP_NoBoundCallback(GameObject::eUseObject)','m_tSpawnID!=ALife::_SPAWN_ID(-1)','sim.graph().level().object','server_custody(*e,*container.owner','m_items.size()!=container->children.size()','local_children!=ids','alife_children!=ids'): assert token in proof, token
+ordered(proof,'begin_box_pickup(CActor&','pickup::journal().blocked()','psNET_direct_connect','geom::visible','selected->m_items','box_item(*selected,*container','source.box=pickup::Box','pickup::journal().begin_box','item->DestroyObject()','server_returned(*key,box_after_server(*key)')
+for forbidden in ('u_EventGen(', 'Process_spawn(', 'H_SetParent(', 'u_EventSend('): assert forbidden not in proof, forbidden
+parent=native[native.index('void stock_parent_changing('):native.index('void stock_destroying(')]
+ordered(parent,'pending_box(g_pGameLevel,obj.ID())','box_after_server(*k)','obj.H_Parent()==box&&!target&&just_before_destroy','std::count(box->m_items.begin(),box->m_items.end(),obj.ID())==0','box_detach(*k,exact')
+poll=native[native.index('Status poll_pickup('):native.index('namespace handoff_npc=')];ordered(poll,'pickup_server_absent(k)','box_after_server(k)','pickup::journal().detached(k)','box->m_items','complete_removal(k,true')
+ledger=source('managed_world_drop.hpp');assert 'k.box||!placement.alive()' in ledger and 'key_.box&&!box_detached_' in ledger
+runtime=source('pending_inventory_native.inc');ordered(runtime,'box_available(const guest_story::Scope& exact)','begin_pickup(const guest_story::Scope& exact','world_busy()','begin(exact,*before,kind,box)','bool(key->box)!=box','poll_pickup(const guest_story::Scope& exact','journal().credited','actual_receipt(wd::Status::applied')
+provider=source('managed_ruck_registry.inc');ordered(provider,'bag.can_pickup(state','ground_native::begin_box_pickup','ground_native::begin_pickup','ground_native::poll_pickup','bag.grant_removed_supply')
+handler=source('managed_medkit_registry.inc');ordered(handler,'managed_world_box_available(exact)','na::box_caps','managed_world_bandage_available(exact)','na::supply_caps','na::box_verb(verb)','managed_world_box_available(*admitted)','begin_managed_box_pickup(*admitted,kind)','begin_managed_world_pickup(*admitted,kind)','drop_pending=outcome.status==na::Status::pending')
+print('MANAGED_BOX_PICKUP_SOURCE_OK exact stock parent roster/reject+destroy/one verified private credit; ordinary ground route unchanged')

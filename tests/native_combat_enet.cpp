@@ -36,7 +36,11 @@ int main()try{
     Endpoint host,guest,old;std::uint16_t port=47070;while(port<47100&&!host.listen_dropin(port,profile,825))++port;
     CHECK(port<47100&&host.ready()&&host.enable_observer_control_host());
     EnvironmentState sky;sky.level=level;sky.revision=1;sky.cycle="mist";sky.frame_key={77,78};CHECK(host.observe_environment(sky));CHECK(host.observe_journal({}));
-    AgentState npc;npc.id=7;npc.section=8;npc.health=1000;npc.level=level;CHECK(host.observe_agent(npc));agent_roster::List members{{npc.id,AgentLife::alive}};CHECK(host.publish_agent_scan(true,members));
+    AgentState npc;npc.id=7;npc.section=8;npc.health=1000;npc.level=level;CHECK(host.observe_agent(npc));agent_roster::List members{{npc.id,AgentLife::alive}};
+    std::vector<AgentState> crowded;for(std::uint64_t id=20;id<42;++id){auto distant=npc;distant.id=id;distant.position={20000+std::int32_t(id)*100,0,0};
+        CHECK(host.observe_agent(distant));members.emplace_back(id,AgentLife::alive);crowded.push_back(distant);}
+    auto nearby=npc;nearby.id=200;nearby.position={350,0,0};CHECK(host.observe_agent(nearby));members.emplace_back(nearby.id,AgentLife::alive);crowded.push_back(nearby);
+    CHECK(host.publish_agent_scan(true,members));
     bootstrap::BaselineId base{epoch,level,821,45000,1};CHECK(host.publish_dropin(profile,campaign,base));
     CHECK(guest.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true)&&old.connect_dropin(port,profile,"127.0.0.1",true,true,false,true));
     observer_control::Book<Body> book;int server,scene,story;std::optional<ng::Evidence> proof;std::optional<nr::HostEvidence> role;
@@ -44,7 +48,12 @@ int main()try{
     const auto host_visual=npc_scene::capture_host("actors/hero_starter",{0.f,0.f,0.f},{0.f,0.f,1.f});CHECK(host_visual);
     vo::Row actual_host{0,model,gun,0,host_visual->cm,host_visual->yaw,vo::Kind::idle,true,5,vo::StockState{vo::Kind::aim,vo::clip_id("norm_torso_1_aim_0",vo::Kind::aim),mesh,1000,true}};
     vo::Row actual_npc{npc.id,model,gun,0,npc.position,npc.yaw,vo::Kind::idle,true,0,vo::StockState{vo::Kind::fire,0,mesh,1000,false}};
-    Pose pose;pose.look={0,0,1000};std::uint32_t stamps=0;bool capture=true,role_live=true,publish_subject=false;
+    const auto attack=vo::clip_id("norm_torso_1_attack_1",vo::Kind::fire);CHECK(attack);
+    std::map<std::uint64_t,std::uint64_t> models{{npc.id,model}};
+    std::vector<vo::Row> crowded_rows;
+    for(const auto& agent:crowded){models.emplace(agent.id,model);crowded_rows.push_back({agent.id,model,gun,attack,agent.position,agent.yaw,vo::Kind::fire,true,0,
+        vo::StockState{vo::Kind::fire,attack,mesh,1000,false}});}
+    Pose pose;pose.look={0,0,1000};std::uint32_t stamps=0;bool capture=true,role_live=true,publish_subject=false,dense=false;
     std::optional<observer_control::Lease> subject_lease;std::optional<ng::Observation> subject;
     auto sample_managed=[&]{return nc::ManagedSample{*subject_lease,*subject,solved.step,model,gun,{vo::Kind::reload,vo::clip_id("norm_torso_1_reload_0",vo::Kind::reload),mesh,1000,false},0,73};};
     auto pump=[&]{host.poll();if(guest.active())guest.poll();if(old.active())old.poll();host.enable_observer_actions_host(member);
@@ -54,9 +63,12 @@ int main()try{
         for(std::size_t n=0;n<links.size;++n)if(auto l=book.lease(links.members[n].offer.token)){
             CHECK(host.arm_observer_control(*l));host.publish_observer_feedback(*l,{{1,2,3},9000,1000},-500);}
         CHECK(host.publish_agent_scan(true,members));
-        if(host.capture_npc_models())CHECK(host.observe_npc_models({{npc.id,model}}));
+        if(host.capture_npc_models())CHECK(host.observe_npc_models(models));
         if(host.capture_npc_host())host.observe_npc_host(host_visual);
-        if(capture&&host.capture_visual_overlay())CHECK(host.publish_visual_overlay({actual_host,actual_npc}));
+        if(capture&&host.capture_visual_overlay()){
+            auto rows=std::vector<vo::Row>{actual_host,actual_npc};if(dense)rows.insert(rows.end(),crowded_rows.begin(),crowded_rows.end());
+            CHECK(host.publish_visual_overlay(std::move(rows)));
+        }
         if(proof)host.publish_guest_actor(*proof);
         if(role){++solved.step;host.publish_native_guest_role(*role);}
         if(publish_subject&&subject_lease&&subject){host.publish_observer_scene({{*subject_lease,subject->body,model,false,Direction::forward}});host.publish_native_managed_combat({sample_managed()});}
@@ -74,6 +86,14 @@ int main()try{
     wait("current stock observed world visual",[&]{pump();auto v=guest.native_combat_view(o);const auto* h=nc::match(v,nc::Domain::host,0,model);const auto* n=nc::match(v,nc::Domain::npc,npc.id,model);return v&&v->rows.size()==2&&h&&n&&h->stock.kind==vo::Kind::aim&&n->stock.kind==vo::Kind::fire;});
     wait("old wire deliberately excludes new actual state",[&]{pump();auto v=old.visual_overlay_view(lo);return v&&v->rows.size()==2&&!v->rows[0].actual&&v->rows[0].kind==vo::Kind::idle;});
     CHECK(!old.native_combat_view(lo)&&!host.publish_native_managed_combat({sample_managed()})); // no admitted role, no local/remote visual authority
+    dense=true;
+    wait("nearest actual combat despite dense far census",[&]{pump();const auto v=guest.native_combat_view(o);const auto* shooter=nc::match(v,nc::Domain::npc,nearby.id,model);
+        return shooter&&shooter->stock.kind==vo::Kind::fire&&shooter->stock.clip==attack&&v->rows.size()==3&&
+            std::none_of(v->rows.begin(),v->rows.end(),[](const auto& row){return row.domain==nc::Domain::npc&&row.id>=20&&row.id<42;});});
+    wait("old fixed-budget projection",[&]{pump();const auto v=old.visual_overlay_view(lo);return v&&v->rows.size()==vo::max_rows&&
+        std::none_of(v->rows.begin(),v->rows.end(),[&](const auto& row){return row.id==nearby.id;});});
+    dense=false;
+    wait("normal exact visual set restored",[&]{pump();const auto v=guest.native_combat_view(o);return v&&v->rows.size()==2;});
     // In current host fixture only one pairing exists: a real subject must be
     // admitted by exact owner proof, but never appears in its own receipt.
     CHECK(guest.request_native_guest_game(o,member,grant));wait("own OV2",[&]{pump();return bool(guest.native_guest_game_view(o,member,grant));});

@@ -36,7 +36,11 @@ are the authority. A pointer-free cold-load receipt:
 A different native load, scene retirement/birth, manual writer, agreed route,
 unsupported mode or failed exact group clears the cold intent. Existing
 stronger cross-map, arrival and pinned rollback routes retain priority. The
-ordinary selected user's save is never replaced. Fresh snapshot publication
+ordinary selected user's save is never replaced. If a freshly verified death
+after cold restart names exactly the earlier reserved recovery file, it may
+reuse that immutable byte-identical, ordinary, single-link file. Any changed
+bytes, symbolic or additional hard link remain a refusal; the tagged loader
+still rechecks the fresh owner and durable group. Fresh snapshot publication
 still requires the actual stock writer, its post-close proof and the complete
 private group seal; no installed guest, Ready or generic gameplay grant is
 produced by this receipt.

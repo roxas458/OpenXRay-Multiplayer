@@ -16,7 +16,9 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
         journal_view::tr(ru,"Medkit dropped",u8"Аптечка выброшена"):panel.last()==na::Verb::pickup_medkit?
         journal_view::tr(ru,"Medkit picked up",u8"Аптечка подобрана"):panel.last()==na::Verb::drop_bandage?
         journal_view::tr(ru,"Bandage dropped",u8"Бинт выброшен"):panel.last()==na::Verb::pickup_bandage?
-        journal_view::tr(ru,"Bandage picked up",u8"Бинт подобран"):journal_view::tr(ru,"Medkit used",u8"Аптечка использована");
+        journal_view::tr(ru,"Bandage picked up",u8"Бинт подобран"):panel.last()==na::Verb::take_box_medkit?
+        journal_view::tr(ru,"Box medkit taken",u8"Аптечка взята из ящика"):panel.last()==na::Verb::take_box_bandage?
+        journal_view::tr(ru,"Box bandage taken",u8"Бинт взят из ящика"):journal_view::tr(ru,"Medkit used",u8"Аптечка использована");
     else text=journal_view::tr(ru,"Personal inventory",u8"Личный инвентарь");
     if(view->inventory_known)text+=" | "+std::to_string(view->medkits)+journal_view::tr(ru," medkits (last receipt)",u8" аптечек (ответ хоста)");
     if(view->bandages_known)text+=" | "+std::to_string(view->bandages)+journal_view::tr(ru," bandages",u8" бинтов");
@@ -31,6 +33,10 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     if(view->capabilities&na::drop_bandage_cap)supplies=journal_view::tr(ru,"B: drop bandage",u8"B: выбросить бинт");
     if(view->capabilities&na::pickup_bandage_cap){if(!supplies.empty())supplies+=" | ";supplies+=journal_view::tr(ru,"N: pick up nearby bandage",u8"N: подобрать бинт рядом");}
     if(!supplies.empty())line(std::move(supplies),115.f+2.f*spacing);
+    std::string boxes;
+    if(view->capabilities&na::take_box_medkit_cap)boxes=journal_view::tr(ru,"V: take nearby box medkit",u8"V: взять аптечку из ящика рядом");
+    if(view->capabilities&na::take_box_bandage_cap){if(!boxes.empty())boxes+=" | ";boxes+=journal_view::tr(ru,"M: take nearby box bandage",u8"M: взять бинт из ящика рядом");}
+    if(!boxes.empty())line(std::move(boxes),115.f+3.f*spacing);
     font->SetColor(old);
 }
 }

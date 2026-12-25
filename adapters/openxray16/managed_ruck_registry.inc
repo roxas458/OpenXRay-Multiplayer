@@ -137,12 +137,12 @@ bool install_ruck(Row& initial){
             return ground_native::confirm_promoted(key.id,key.registry,key.entity,key.birth,key.origin,key.kind)?S::applied:S::pending;
         }))return false;
     if(!pending_inventory::bind_managed_world_pickup(owner,
-        [this,drop_owner](const guest_story::Scope& exact,const personal::State& state,personal::Kind kind)->std::optional<pending_inventory::PickupKey>{
+        [this,drop_owner](const guest_story::Scope& exact,const personal::State& state,personal::Kind kind,bool box)->std::optional<pending_inventory::PickupKey>{
             if(!managed_supply::world_drop::supported(kind))return {};
             auto* row=drop_owner(exact);if(!row||!managed_drop_site(*row))return {};
             auto& bag=*row->managed->ruck;
             if(!bag.can_pickup(state,[&](const auto& e){return exact_supply(*row,e);},kind))return {};
-            return ground_native::begin_pickup(*row->participant->actor_,bag.pickup_bag(),kind);
+            return box?ground_native::begin_box_pickup(*row->participant->actor_,bag.pickup_bag(),kind):ground_native::begin_pickup(*row->participant->actor_,bag.pickup_bag(),kind);
         },
         [this,drop_owner](const guest_story::Scope& exact,const pending_inventory::PickupKey& key,const personal::State& before){
             using S=managed_supply::world_drop::Status;

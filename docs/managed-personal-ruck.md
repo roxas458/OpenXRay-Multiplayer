@@ -197,3 +197,32 @@ The later actual stock NPC client `OnEvent` is also guarded for that exact retai
 The separately negotiated supply capability adds **B** (drop a bandage) and **N** (pick up an aimed bandage). H/G/F remain medkit-only on old and new guests. No native item ID, dynamic section or amount is supplied by the peer. The exact current private and public recipe must agree, and the actual bandage asset must be installed before the new capability is offered. Both item counts are read from the same real custody and returned together only where the negotiated wire format supports the additional count. The one world-operation journal still fences overlapping item/quest actions, save and travel.
 
 This extends native same-CSE A-Life world promotion and genuine stock server/client removal followed by a single private stock receipt, the same source-checked lifecycle as medkits, to the separately identified bandage. A failed operation does not turn a medkit into a bandage or synthesize missing stock objects. No arbitrary trade/container/weapon support is claimed; Windows playtest is still required.
+
+### Bounded native ordinary container extraction
+
+The new container provider is distinct from world-ground pickup. It selects a
+single exact aimed, nearby (2 m) dynamically generated stock `inventory_box`
+with ordinary host-local CSE/ALife/CObjectList ownership, open/can-take native
+flags, no story/spawn/script identity or bound use callback, and a complete
+stock child roster containing only the reviewed pristine supplies. Quest,
+scripted or preplaced/named containers, corpses, ambiguous aim, occupied host
+loot UI, unknown contents and unsupported sections are deliberately refused.
+Only one medkit (V) or bandage (M) is extracted per explicitly negotiated command;
+this is not general stash access, trade, or a full inventory-box menu.
+
+The host invokes the actual child `CGameObject::DestroyObject()` once. In
+pinned direct-SP stock code the server first performs the real ALife detach,
+packages native `GE_OWNERSHIP_REJECT` with the just-before-destroy flag and
+`GE_DESTROY`, and releases the exact CSE. The one matching actual client
+`CInventoryBox::m_items` erase, `H_SetParent(nullptr,true)` and native item
+destruction are also required. Only after both domains prove absence can the
+existing one-shot private ruck credit create one exact new native unit. A
+public ground spawn is never created and the host's personal inventory is
+not changed. The occupied box is locked against the host stock loot menu for
+the pending transaction; unrelated stock containers are unchanged. Any
+uncertainty blocks shared checkpoint writes until common recovery; no success
+is claimed on request, server-only absence, stale ID, or projection alone.
+
+These are source integration and portable regression assertions, not a
+verified retail Windows playtest; dynamic stock boxes satisfying this narrow
+contract must exist in the actual game to use the provider.

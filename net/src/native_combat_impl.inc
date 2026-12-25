@@ -23,15 +23,16 @@ bool flush_native_combat(ENetPeer* peer,Probe& p,Clock::time_point now){
     namespace nc=native_combat;
     if(!native_combat_current(peer,p,now)||!ground_open()||travel_frozen)return true;
     auto& c=*p.control;auto& actor=c.native_guest;auto& stage=actor.combat;
-    if(stage.sequence==UINT32_MAX)return true;
+    if(stage.sequence==UINT32_MAX||now-stage.considered<std::chrono::milliseconds(80))return true;
+    stage.considered=now; // at most one full local relevance ranking per 80ms
     nc::Rows rows;
     if(now-visual_sampled<std::chrono::milliseconds(400)&&agent_roster_host.complete&&agent_roster_host.epoch==ground_generation&&
        now-agent_roster_sampled<std::chrono::seconds(3)){
-        for(const auto& actual:visual_rows)if(auto row=nc::from_world(actual)){
-            if(row->domain==nc::Domain::host){if(!host_preview_actor||now-host_preview_sampled>=std::chrono::milliseconds(400)||host_preview_actor->model!=row->model||host_preview_actor->cm!=row->cm||host_preview_actor->yaw!=row->yaw)continue;}
-            else {const auto a=campaign.agent(row->id);if(!a||a->level!=c.lease.offer().base.level||a->position!=row->cm||a->yaw!=row->yaw||a->health!=row->stock.health||
-                     a->life!=(row->stock.kind==nc::Kind::death?AgentLife::dead:AgentLife::alive))continue;}
-            rows.push_back(*row);
+        for(const auto& row:native_combat_world_rows){
+            if(row.domain==nc::Domain::host){if(!host_preview_actor||now-host_preview_sampled>=std::chrono::milliseconds(400)||host_preview_actor->model!=row.model||host_preview_actor->cm!=row.cm||host_preview_actor->yaw!=row.yaw)continue;}
+            else {const auto a=campaign.agent(row.id);if(!a||a->level!=c.lease.offer().base.level||a->position!=row.cm||a->yaw!=row.yaw||a->health!=row.stock.health||
+                     a->life!=(row.stock.kind==nc::Kind::death?AgentLife::dead:AgentLife::alive))continue;}
+            rows.push_back(row);
         }
     }
     if(now-native_managed_combat_sampled<std::chrono::milliseconds(400)&&now-companion_scene_sampled<std::chrono::milliseconds(400)){
@@ -45,12 +46,9 @@ bool flush_native_combat(ENetPeer* peer,Probe& p,Clock::time_point now){
             for(const auto& [other,probe]:probes){if(managed_combat_current(other,probe,source.actual,now)){rows.push_back(source.row);break;}}
         }
     }
-    // Host and actual managed peers first, then observed active NPC clips,
-    // then ordinary held visuals. Keep a single bounded receipt under MTU.
-    std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return std::tuple(a.domain==nc::Domain::npc,a.stock.kind==nc::Kind::idle,a.key())<
-        std::tuple(b.domain==nc::Domain::npc,b.stock.kind==nc::Kind::idle,b.key());});
-    if(rows.size()>nc::max_rows)rows.resize(nc::max_rows);
-    std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.key()<b.key();});
+    // Use the actual host-owned recipient position, never a peer-provided
+    // relevance center. The row set remains one bounded legacy OV9 frame.
+    rows=nc::recipient_rows(std::move(rows),actor.identity->body.position);
     if(now-stage.sent<std::chrono::milliseconds(80)||(stage.last&&*stage.last==rows&&now-stage.sent<std::chrono::milliseconds(250)))return true;
     const auto key=c.input.key();const nc::Scope scope{c.lease.offer().token,key.serial,key.epoch,actor.sequence,native_guest_actor::game_identity(*actor.identity)};
     if(scope.world!=ground_generation)return true;

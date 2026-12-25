@@ -28,12 +28,14 @@ managed_supply::world_drop::Outcome begin_managed_world_drop(const guest_story::
 managed_supply::world_drop::Outcome poll_managed_world_drop(const guest_story::Scope&) noexcept;
 bool managed_world_drop_blocked() noexcept; // both pending world custody actions
 using PickupKey=managed_supply::world_pickup::Key;
-using PickupBegin=std::function<std::optional<PickupKey>(const guest_story::Scope&,const personal::State&,personal::Kind)>;
+using PickupBegin=std::function<std::optional<PickupKey>(const guest_story::Scope&,const personal::State&,personal::Kind,bool box)>;
 using PickupPoll=std::function<managed_supply::world_drop::Status(const guest_story::Scope&,const PickupKey&,const personal::State&)>;
 bool bind_managed_world_pickup(lifetime::Mark,PickupBegin,PickupPoll) noexcept;
 bool managed_world_pickup_available(const guest_story::Scope&) noexcept;
 managed_supply::world_drop::Outcome begin_managed_world_pickup(const guest_story::Scope&,personal::Kind kind=personal::Kind::medkit) noexcept;
 bool managed_world_bandage_available(const guest_story::Scope&) noexcept;
+bool managed_world_box_available(const guest_story::Scope&) noexcept;
+managed_supply::world_drop::Outcome begin_managed_box_pickup(const guest_story::Scope&,personal::Kind) noexcept;
 using NpcHandoffReceipt=managed_supply::npc_handoff::Receipt;
 using NpcHandoffOutcome=managed_supply::npc_handoff::Outcome;
 using NpcHandoffPending=managed_supply::npc_handoff::Pending;

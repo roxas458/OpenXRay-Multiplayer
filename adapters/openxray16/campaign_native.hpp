@@ -175,13 +175,9 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
     s.local_scan_complete=complete;
     if(host&&shared){native::publish_agent_scan(complete,std::move(roster));if(render_scan)native::publish_npc_models(models);}
     if(animation_scan){
-        // Keep the host and actual actions before idle held visuals; never
-        // block the underlying NPC scan or shared world on a large list.
-        std::sort(observed_actions.begin(),observed_actions.end(),[](const auto& a,const auto& b){
-            return std::make_tuple(a.id!=0,a.kind==visual_overlay::Kind::idle,a.id)<
-                   std::make_tuple(b.id!=0,b.kind==visual_overlay::Kind::idle,b.id);
-        });
-        if(observed_actions.size()>visual_overlay::max_rows)observed_actions.resize(visual_overlay::max_rows);
+        // This is a bounded actual local census (not a packet). The endpoint
+        // keeps the legacy 16-row projection but retains exact OV9 source
+        // rows for each native recipient's own visible neighborhood.
         native::publish_visual_overlay(std::move(observed_actions));
     }
     if(corpse_scan){

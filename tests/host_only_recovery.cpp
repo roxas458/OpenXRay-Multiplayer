@@ -287,5 +287,39 @@ int main(int argc,char** argv){
     CHECK(presence_case(16,false,10,true));
     CHECK(presence_case(17,true,10,false));
     CHECK(presence_case(18,false,750,false));
+    // Cold restart can produce the same exact native checkpoint and process
+    // counters. A new local death/owner proof may reuse the already verified
+    // reserved file without overwriting it; no old event or authorization.
+    auto repeated=package(19);
+    auto arm_death=[&](hor::Gate& g,hor::Recovery& r,const hor::Context& context){
+        if(!g.arm(context.owner,hor::Life::alive,repeated))return false;
+        const auto notice=g.observe(context.owner,hor::Life::dead);
+        auto dead=g.take_death();return notice&&notice->eligible&&dead&&r.offer(std::move(*dead));
+    };
+    hor::Gate prior_gate;hor::Recovery prior;
+    CHECK(arm_death(prior_gate,prior,live));const auto old_cmd=prior.prepare(live,hor::Life::dead,saves,170,900);CHECK(old_cmd);
+    const auto old_file=saves/(old_cmd->slot+".scop");CHECK(dropin_local::io::equal_bytes(old_file,repeated.image->bytes));
+    const auto old_time=fs::last_write_time(old_file);prior.clear();
+    int restarted_server,restarted_scene,restarted_story,restarted_actor;
+    auto restarted=live;
+    restarted.owner.server=&restarted_server;restarted.owner.scene=&restarted_scene;restarted.owner.story=&restarted_story;restarted.owner.actor=&restarted_actor;
+    hor::Gate new_gate;hor::Recovery new_recovery;
+    CHECK(arm_death(new_gate,new_recovery,restarted));
+    const auto repeat_cmd=new_recovery.prepare(restarted,hor::Life::dead,saves,171,910);
+    CHECK(repeat_cmd&&repeat_cmd->slot==old_cmd->slot&&repeat_cmd->ticket!=old_cmd->ticket);
+    CHECK(fs::last_write_time(old_file)==old_time&&dropin_local::io::equal_bytes(old_file,repeated.image->bytes));
+    CHECK(new_recovery.authorize(restarted,hor::Life::dead,repeat_cmd->slot,171,911));
+    CHECK(new_recovery.loading(repeat_cmd->slot.c_str())==repeated.image);new_recovery.clear();
+    // An exact byte copy with multiple native file links is not an immutable
+    // private recovery slot. Where hard links are supported, refuse that
+    // occupied name without removing or rewriting either linked file.
+    std::error_code link_error;const auto extra=saves/"linked-copy.scop";
+    fs::create_hard_link(old_file,extra,link_error);
+    if(!link_error){
+        hor::Gate linked_gate;hor::Recovery linked;
+        CHECK(arm_death(linked_gate,linked,restarted));
+        CHECK(!linked.prepare(restarted,hor::Life::dead,saves,172,920)&&!linked.offered());
+        CHECK(fs::exists(extra)&&fs::last_write_time(old_file)==old_time&&dropin_local::io::equal_bytes(extra,repeated.image->bytes));
+    }
     std::cout<<"HOST_ONLY_RECOVERY_OK manual dead-owner confirmation, generated exclusive slot, exact stock input, loaded graph and live actor proof, no fake guest load\n";
 }

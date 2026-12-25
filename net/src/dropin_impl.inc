@@ -62,7 +62,7 @@ struct NativeGuestStage {
         std::deque<std::pair<Clock::time_point,native_guest_dialogue::Event>> events;
     } dialogue;
     struct ActionStage {
-        bool subscribed{},handling{},pickup_protocol{},supply_protocol{};std::uint32_t seen{};
+        bool subscribed{},handling{},pickup_protocol{},supply_protocol{},box_protocol{};std::uint32_t seen{};
         Clock::time_point received{};
         std::optional<native_guest_action::Request> pending,deferred;
         std::optional<native_guest_action::Outcome> initial;
@@ -90,7 +90,7 @@ struct NativeGuestStage {
     struct CombatStage {
         std::optional<native_combat::Scope> request;
         std::optional<native_combat::Rows> last;
-        std::uint32_t sequence{};Clock::time_point sent{};
+        std::uint32_t sequence{};Clock::time_point sent{},considered{};
     } combat;
     struct PerceptionStage {
         std::optional<native_npc_perception::Scope> request;
@@ -168,7 +168,7 @@ void revoke_probes(){
     native_atmosphere_source.reset();native_atmosphere_world=0;native_atmosphere_sampled={};
     native_managed_combat_rows.clear();native_managed_combat_sampled={};
     corpse_image.reset();corpse_sampled={};corpse_observed={};
-    visual_rows.clear();visual_sampled={};
+    visual_rows.clear();native_combat_world_rows.clear();visual_sampled={};
     companion_scene_bodies.clear();companion_scene_sampled={};
     disable_observer_actions();
     npc_image.reset();npc_identity_rows.clear();npc_observed={};npc_sampled={};native_npc_perception_source.clear();native_npc_perception_world=0;native_npc_perception_sampled={};camera_pose.reset();camera_observed={};camera_sampled={};host_preview_actor.reset();host_preview_sampled={};

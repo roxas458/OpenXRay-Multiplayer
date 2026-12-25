@@ -33,7 +33,26 @@ int main(){
     auto unsupported=source;unsupported.kind=personal::Kind::bread;CHECK(!j.begin(unsupported,placement.mark(),now));
     j.reset_world();second=j.begin(source,placement.mark(),now);CHECK(second);j.registry_gone(&registry);
     CHECK(j.state(*second,now)==p::Status::recovery);j.reset_world();placement.retire();CHECK(!j.begin(source,placement.mark(),now));
-    auto before=personal::managed_starter();auto after=p::project(before);CHECK(after&&after->items[0].id==3&&after->items[0].count==2&&after->money==before.money&&after->health==before.health);
+    // A real box extraction has a distinct source and an indispensable
+    // exact parent detach. Ground pickup cannot substitute for either edge.
+    lifetime::Owner new_placement;int box_object{},box_entity{};
+    auto box=source;box.box=p::Box{&box_object,&box_entity,91,5};
+    CHECK(!j.begin(box,new_placement.mark(),now)&&!j.begin_box(source,now));
+    auto box_key=j.begin_box(box,now);CHECK(box_key&&j.box_locked(&scene,91,&box_object)&&!j.box_locked(&scene,91,&other));
+    auto wrong_box=*box_key;wrong_box.box->graph=7;CHECK(!p::same(*box_key,wrong_box)&&!j.box_detach(wrong_box,true,now));
+    j.removing(&registry,73);CHECK(j.server_returned(*box_key,true,now));
+    j.destroying(&scene,73,&object);CHECK(!j.complete_removal(*box_key,true,now)&&j.state(*box_key,now)==p::Status::recovery);
+    j.reset_world();box_key=j.begin_box(box,now);CHECK(box_key);
+    j.removing(&registry,73);CHECK(j.server_returned(*box_key,true,now));
+    CHECK(j.box_detach(*box_key,true,now)&&j.detached(*box_key));
+    j.destroying(&scene,73,&object);CHECK(j.complete_removal(*box_key,true,now));
+    CHECK(j.claim(*box_key,bag.mark(),now)&&j.credited(*box_key,now)&&!j.box_locked(&scene,91,&box_object));
+    box_key=j.begin_box(box,now);CHECK(box_key);j.removing(&registry,73);CHECK(j.server_returned(*box_key,true,now));
+    CHECK(!j.box_detach(*box_key,false,now)&&j.state(*box_key,now)==p::Status::recovery);j.reset_world();
+    box_key=j.begin_box(box,now);CHECK(box_key);j.removing(&registry,91);CHECK(j.state(*box_key,now)==p::Status::recovery);j.reset_world();
+    box_key=j.begin_box(box,now);CHECK(box_key);j.removing(&registry,73);CHECK(j.server_returned(*box_key,true,now));
+    CHECK(j.box_detach(*box_key,true,now)&&!j.box_detach(*box_key,true,now)&&j.state(*box_key,now)==p::Status::recovery);j.reset_world();
+        auto before=personal::managed_starter();auto after=p::project(before);CHECK(after&&after->items[0].id==3&&after->items[0].count==2&&after->money==before.money&&after->health==before.health);
     before.items.erase(before.items.begin());after=p::project(before);CHECK(after&&after->items.front().kind==personal::Kind::medkit&&after->items.front().id==1&&before.items.front().id==4);
     before.items={{3,personal::Kind::medkit,64,1000,0}};CHECK(!p::project(before));
     auto starter=personal::managed_starter();auto supplies=p::project(starter,personal::Kind::bandage);CHECK(supplies&&supplies->items[0]==starter.items[0]&&supplies->items[1].id==4&&supplies->items[1].count==3);

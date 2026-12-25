@@ -35,6 +35,17 @@ int main()try{
     nc::Row player{nc::Domain::companion,22,44,55,100,body,gun,{vo::Kind::fire,0,mesh,900,false},0,{10,20,30},9000};
     nc::Row npc{nc::Domain::npc,22,0,0,0,body,0,{vo::Kind::death,vo::clip_id("death_1",vo::Kind::death),0,0,false},0,{10,20,30},0};
     CHECK(nc::valid(host)&&nc::valid(player)&&nc::valid(npc));
+    // Dense far stock observations with smaller IDs used to occupy every
+    // capped row. The real nearby high-ID shooter survives recipient ranking.
+    nc::Rows dense{host,player};auto shooter=player;shooter.domain=nc::Domain::npc;shooter.birth=shooter.role=shooter.step=0;
+    shooter.stock.clip=fire;shooter.id=230;shooter.cm={101,200,300};CHECK(nc::valid(shooter));
+    for(std::uint64_t id=1;id<=25;++id){auto remote=shooter;remote.id=id;remote.cm={20000,200,300};dense.push_back(remote);}
+    for(std::uint64_t id=70;id<=90;++id){auto local=shooter;local.id=id;local.cm={3000+std::int32_t(id)*100,200,300};dense.push_back(local);}
+    dense.push_back(shooter);
+    const auto selected=nc::recipient_rows(dense,own.body.position);CHECK(selected.size()==nc::max_rows);
+    CHECK(std::any_of(selected.begin(),selected.end(),[&](const auto& row){return row==shooter;}));
+    CHECK(std::none_of(selected.begin(),selected.end(),[](const auto& row){return row.domain==nc::Domain::npc&&row.id<26;}));
+    CHECK(std::is_sorted(selected.begin(),selected.end(),[](const auto& a,const auto& b){return a.key()<b.key();}));
     const nc::Frame frame{nc::Op::snapshot,scope,1,{host,npc,player}};const auto bytes=nc::wire::encode(frame);CHECK(!bytes.empty()&&bytes[2]==9&&bytes.size()<1200);
     const auto decoded=nc::wire::decode(bytes.data(),bytes.size());CHECK(decoded&&decoded->rows==frame.rows);
     for(std::size_t n=0;n<bytes.size();++n){CHECK(!nc::wire::decode(bytes.data(),n));}

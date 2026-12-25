@@ -6,25 +6,32 @@ namespace oxrmp::native_guest_action {
 // OV11 is a dedicated managed participant's self-use request. There is no
 // target/item ID, amount, health value, slot, stock event or script payload.
 namespace nr=native_guest_role;
-enum class Verb:std::uint8_t {subscribe=1,use_medkit,drop_medkit,pickup_medkit,subscribe_pickup,subscribe_supplies,drop_bandage,pickup_bandage};
+enum class Verb:std::uint8_t {subscribe=1,use_medkit,drop_medkit,pickup_medkit,subscribe_pickup,subscribe_supplies,drop_bandage,pickup_bandage,subscribe_boxes,take_box_medkit,take_box_bandage};
 // all_caps is the already deployed use/drop provider mask. Pickup needs a
 // separate explicit native-provider opt-in; existing host code never gains
 // its bit from a header-only update.
 constexpr std::uint8_t use_medkit_cap=1,drop_medkit_cap=2,pickup_medkit_cap=4,all_caps=use_medkit_cap|drop_medkit_cap;
 constexpr std::uint8_t full_caps=all_caps|pickup_medkit_cap;
 constexpr std::uint8_t drop_bandage_cap=8,pickup_bandage_cap=16,supply_caps=full_caps|drop_bandage_cap|pickup_bandage_cap;
+constexpr std::uint8_t take_box_medkit_cap=32,take_box_bandage_cap=64,box_caps=supply_caps|take_box_medkit_cap|take_box_bandage_cap;
 // Each older receipt vocabulary keeps its exact format/mask. The ordinal-zero
 // supplies subscription negotiates an additional count, not arbitrary kinds.
-inline bool subscription(Verb v){return v==Verb::subscribe||v==Verb::subscribe_pickup||v==Verb::subscribe_supplies;}
-inline std::uint8_t negotiated_caps(std::uint8_t caps,bool pickup_protocol,bool supply_protocol=false){return caps&(supply_protocol?supply_caps:pickup_protocol?full_caps:all_caps);}
+// A separate boxes subscription adds two targetless native owner intents;
+// it does not change receipt fields or grant access to container contents.
+inline bool subscription(Verb v){return v==Verb::subscribe||v==Verb::subscribe_pickup||v==Verb::subscribe_supplies||v==Verb::subscribe_boxes;}
+inline std::uint8_t negotiated_caps(std::uint8_t caps,bool pickup_protocol,bool supply_protocol=false,bool box_protocol=false){
+    return caps&(box_protocol?box_caps:supply_protocol?supply_caps:pickup_protocol?full_caps:all_caps);
+}
 inline std::uint8_t capability(Verb v){return v==Verb::use_medkit?use_medkit_cap:v==Verb::drop_medkit?drop_medkit_cap:v==Verb::pickup_medkit?pickup_medkit_cap:
-    v==Verb::drop_bandage?drop_bandage_cap:v==Verb::pickup_bandage?pickup_bandage_cap:0;}
-inline bool bandage_verb(Verb v){return v==Verb::drop_bandage||v==Verb::pickup_bandage;}
-inline bool world_verb(Verb v){return v==Verb::drop_medkit||v==Verb::pickup_medkit||bandage_verb(v);}
+    v==Verb::drop_bandage?drop_bandage_cap:v==Verb::pickup_bandage?pickup_bandage_cap:
+    v==Verb::take_box_medkit?take_box_medkit_cap:v==Verb::take_box_bandage?take_box_bandage_cap:0;}
+inline bool box_verb(Verb v){return v==Verb::take_box_medkit||v==Verb::take_box_bandage;}
+inline bool bandage_verb(Verb v){return v==Verb::drop_bandage||v==Verb::pickup_bandage||v==Verb::take_box_bandage;}
+inline bool world_verb(Verb v){return v==Verb::drop_medkit||v==Verb::pickup_medkit||bandage_verb(v)||box_verb(v);}
 enum class Status:std::uint8_t {idle=1,applied,denied,stale,recovery,waiting,pending}; // last two are LOCAL only
 struct Outcome{Status status=Status::denied;std::uint8_t medkits{};bool inventory_known{};std::uint8_t capabilities{};std::uint8_t bandages{};bool bandages_known{};};
 inline bool valid(Outcome o){
-    if(o.status<Status::idle||o.status>Status::recovery||o.medkits>personal::capacity||(!o.inventory_known&&o.medkits)||(o.capabilities&~supply_caps)||
+    if(o.status<Status::idle||o.status>Status::recovery||o.medkits>personal::capacity||(!o.inventory_known&&o.medkits)||(o.capabilities&~box_caps)||
        (o.bandages_known?!o.inventory_known||unsigned(o.medkits)+o.bandages>personal::capacity:bool(o.bandages)))return false;
     if(o.status==Status::stale||o.status==Status::recovery)return !o.inventory_known;
     if(o.status==Status::idle)return o.inventory_known;

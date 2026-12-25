@@ -19,5 +19,21 @@ def hooks(actor, game_object):
     retire = b'    oxrmp::native::retire_native_item(ID());'
     game_object = edit(game_object, retire, retire + b'\n    oxrmp::ground_native::stock_destroying(*this);\n    oxrmp::ground_native::gone(ID());')
     parent = b'    VERIFY2(!new_parent || !old_parent, "Before set parent - execute H_SetParent(0)");'
-    game_object = edit(game_object,parent,parent+b'\n    oxrmp::ground_native::stock_parent_changing(*this,new_parent);')
+    game_object = edit(game_object,parent,parent+b'\n    oxrmp::ground_native::stock_parent_changing(*this,new_parent,just_before_destroy);')
     return actor, game_object
+
+
+def box_ui(ENGINE, prior):
+    # The only pinned stock host box menu entry owns set_in_use(true). A
+    # pending guest extraction must not race host loot UI/callbacks. No
+    # general inventory box status or script change is made.
+    file=ENGINE/'src/xrGame/UIGameSP.cpp'
+    data=prior.get(file,file.read_bytes())
+    nl=b"\r\n" if b"\r\n" in data else b"\n"
+    include=b'#include "UIGameSP.h"'
+    method=b'void CUIGameSP::StartCarBody(CInventoryOwner* pActorInv, CInventoryBox* pBox) // Deadbody search'+nl+b'{'
+    if data.count(include)!=1 or data.count(method)!=1:
+        raise SystemExit('Unexpected stock box UI context')
+    data=data.replace(include,include+nl+b'#include "ground_loot_hooks.hpp"',1)
+    data=data.replace(method,method+nl+b'    if (oxrmp::ground_native::managed_box_locked(pBox)) return;',1)
+    return {file:data}

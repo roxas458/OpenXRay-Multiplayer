@@ -7,7 +7,8 @@ namespace oxrmp::visual_overlay {
 // Explicit movement-only controlled scene + render-only visual observations.
 // The existing NPS1..9 protocols and all gameplay/action gates are unchanged.
 constexpr std::uint32_t capability=0x4e505341; // NPSA
-constexpr std::size_t max_rows=16;
+constexpr std::size_t max_rows=16; // unchanged legacy ON packet bound
+constexpr std::size_t max_source_rows=max_campaign_agents+1; // local actual census plus story actor, never the wire
 enum class Kind:std::uint8_t {idle,fire,reload,death,aim}; // aim is OV9/local only, legacy wire rejects it
 // These are stock LOCAL animation labels, never a peer-provided name.
 inline std::string clip_name(std::string_view input){

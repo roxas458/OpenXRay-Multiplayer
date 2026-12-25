@@ -275,11 +275,13 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     void keyboard(int key,bool down){
         if(!control_)return;
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        if(persistent_mode_&&(key==SDL_SCANCODE_H||key==SDL_SCANCODE_G||key==SDL_SCANCODE_F||key==SDL_SCANCODE_B||key==SDL_SCANCODE_N)){
+        if(persistent_mode_&&(key==SDL_SCANCODE_H||key==SDL_SCANCODE_G||key==SDL_SCANCODE_F||key==SDL_SCANCODE_B||key==SDL_SCANCODE_N||key==SDL_SCANCODE_V||key==SDL_SCANCODE_M)){
             const auto verb=key==SDL_SCANCODE_H?native_guest_action::Verb::use_medkit:
                 key==SDL_SCANCODE_G?native_guest_action::Verb::drop_medkit:
                 key==SDL_SCANCODE_F?native_guest_action::Verb::pickup_medkit:
-                key==SDL_SCANCODE_B?native_guest_action::Verb::drop_bandage:native_guest_action::Verb::pickup_bandage;
+                key==SDL_SCANCODE_B?native_guest_action::Verb::drop_bandage:
+                key==SDL_SCANCODE_N?native_guest_action::Verb::pickup_bandage:
+                key==SDL_SCANCODE_V?native_guest_action::Verb::take_box_medkit:native_guest_action::Verb::take_box_bandage;
             if(down&&(!persistent_.motion_receipt()||dialogue_.active()))managed_actions_.update({},false);
             managed_actions_.key(verb,down);return;
         }

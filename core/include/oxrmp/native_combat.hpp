@@ -37,6 +37,19 @@ inline bool valid(const Row& r){
     // must not synthesize an animation or new firing/reload event.
     return r.stock.kind!=Kind::aim||r.stock.zoom;
 }
+// Observations are bounded to the recipient's current verified native body.
+// The renderer admits bodies within 150m; a 10m margin covers the camera
+// eye and interpolation. Active nearby combat cannot be displaced by low-ID
+// distant actors. Keep the existing host/managed-peer priority within range.
+inline Rows recipient_rows(Rows rows,const std::array<std::int32_t,3>& own){
+    const auto distance=[&](const Row& row){double sq=0.;for(unsigned axis=0;axis<3;++axis){const auto d=double(row.cm[axis])-own[axis];sq+=d*d;}return sq;};
+    rows.erase(std::remove_if(rows.begin(),rows.end(),[&](const Row& row){return distance(row)>16000.*16000.;}),rows.end());
+    const auto rank=[&](const Row& row){return std::tuple(row.domain==Domain::npc,row.stock.kind==Kind::death,row.stock.kind==Kind::idle,distance(row),row.key());};
+    std::sort(rows.begin(),rows.end(),[&](const Row& a,const Row& b){return rank(a)<rank(b);});
+    if(rows.size()>max_rows)rows.resize(max_rows);
+    std::sort(rows.begin(),rows.end(),[](const Row& a,const Row& b){return a.key()<b.key();});
+    return rows;
+}
 inline std::optional<Row> from_world(const visual_overlay::Row& r){
     if(!visual_overlay::valid(r)||!r.actual||(r.held&&!r.addons_known))return {};
     Row out{r.id?Domain::npc:Domain::host,r.id,0,0,0,r.model,r.held,*r.actual,r.addons,r.cm,r.yaw};

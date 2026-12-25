@@ -99,10 +99,10 @@ bool Endpoint::publish_visual_overlay(std::vector<visual_overlay::Row> rows){
     if(!p_->server||!p_->dropin)return false;
     auto clear=[&]{
         if(!p_->visual_rows.empty()&&p_->visual_sequence<UINT32_MAX){++p_->visual_sequence;p_->visual_sampled=Clock::now();}
-        p_->visual_rows.clear();return false;
+        p_->visual_rows.clear();p_->native_combat_world_rows.clear();return false;
     };
     if(!capture_visual_overlay()||!p_->entity_base||!p_->ground_open()||p_->travel_frozen||p_->visual_sequence==UINT32_MAX||
-       rows.size()>visual_overlay::max_rows||!agent_scan_verified())return clear();
+       rows.size()>visual_overlay::max_source_rows||!agent_scan_verified())return clear();
     std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.id<b.id;});
     for(std::size_t i=0;i<rows.size();++i){const auto& r=rows[i];
         if(!visual_overlay::valid(r)||(i&&rows[i-1].id==r.id))return clear();
@@ -111,7 +111,17 @@ bool Endpoint::publish_visual_overlay(std::vector<visual_overlay::Row> rows){
         if(!a||a->level!=p_->entity_base->level||a->position!=r.cm||a->yaw!=r.yaw||
            a->life!=(r.kind==visual_overlay::Kind::death?AgentLife::dead:AgentLife::alive))return clear();
     }
-    ++p_->visual_sequence;p_->visual_rows=std::move(rows);p_->visual_sampled=Clock::now();return true;
+    native_combat::Rows combat;combat.reserve(rows.size());
+    for(const auto& row:rows)if(auto actual=native_combat::from_world(row))combat.push_back(std::move(*actual));
+    // Legacy ON v2/v3 recipients get exactly the old host/action/idle/ID
+    // ranking and old wire bound. OV9 is ranked later against its own body.
+    std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){
+        return std::make_tuple(a.id!=0,a.kind==visual_overlay::Kind::idle,a.id)<
+               std::make_tuple(b.id!=0,b.kind==visual_overlay::Kind::idle,b.id);
+    });
+    if(rows.size()>visual_overlay::max_rows)rows.resize(visual_overlay::max_rows);
+    std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.id<b.id;});
+    ++p_->visual_sequence;p_->visual_rows=std::move(rows);p_->native_combat_world_rows=std::move(combat);p_->visual_sampled=Clock::now();return true;
 }
 std::shared_ptr<const visual_overlay::Frame> Endpoint::visual_overlay_view(const bootstrap::Offer& verified)const{
     const auto live=dropin_offer();

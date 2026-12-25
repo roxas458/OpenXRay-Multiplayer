@@ -102,6 +102,8 @@ if(OXRMP_TESTS)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_guest_dialogue_deferred.py")
     add_test(NAME probe_reliable_priority_source COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_probe_reliable_priority.py")
+    add_test(NAME native_combat_relevance_source COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_combat_relevance.py")
     add_test(NAME local_freeplay_relay_source COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_local_relay_source.py")
     add_test(NAME managed_pickup_transport_source COMMAND "${Python3_EXECUTABLE}" -B

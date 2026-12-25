@@ -146,9 +146,21 @@ public:
         try{
             if(!ticket||!exact_dead(live,life)||!dropin_local::io::separate(saves,death_->candidate_.transfer)){fail();return {};}
             const auto& c=death_->candidate_;const auto slot=slot_name(c.package.base);
-            checkpoint_file::Header h{};std::memcpy(h.data(),c.image->bytes.data(),sizeof(h));
-            if(!checkpoint_file::publish(saves,slot,h,c.image->bytes.data()+sizeof(h),c.image->bytes.size()-sizeof(h))){fail();return {};}
+            if(!checkpoint_file::valid_slot(slot)){fail();return {};}
             saves_=saves;command_=Command{slot,ticket};queued_at_=now;
+            const auto file=saves_/(slot+".scop");
+            // A cold host may serialize identical prior checkpoint bytes
+            // under the same process-local epoch/generation again. The
+            // reserved recovery filename can therefore already exist from
+            // a former process. Only this newly verified death + exact
+            // durable group may reuse the byte-identical ordinary single
+            // link file. Do NOT overwrite or repair an occupied name.
+            if(std::filesystem::exists(std::filesystem::symlink_status(file))){
+                if(!disk_exact()){fail();return {};}
+            }else{
+                checkpoint_file::Header h{};std::memcpy(h.data(),c.image->bytes.data(),sizeof(h));
+                if(!checkpoint_file::publish(saves,slot,h,c.image->bytes.data()+sizeof(h),c.image->bytes.size()-sizeof(h))){fail();return {};}
+            }
             if(!disk_exact()){fail();return {};}
             phase_=Phase::queued;return command_;
         }catch(...){fail();return {};}

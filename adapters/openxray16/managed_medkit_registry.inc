@@ -27,6 +27,7 @@ static native_guest_action::Outcome known_supply_outcome(native_guest_action::St
 }
 static std::uint8_t managed_supply_caps(const guest_story::Scope& exact){
     namespace na=native_guest_action;
+    if(pending_inventory::managed_world_box_available(exact))return na::box_caps;
     if(pending_inventory::managed_world_bandage_available(exact))return na::supply_caps;
     return pending_inventory::managed_world_pickup_available(exact)?na::full_caps:na::all_caps;
 }
@@ -77,14 +78,15 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         const auto caps=managed_supply_caps(*admitted);
         if(na::subscription(verb))return known_supply_outcome(na::Status::idle,*before,caps);
         if(row->managed->medkit.active()||row->managed->medkit_fault)return denied;
-        // H/G/F retain MEDKIT semantics; B/N are new explicitly negotiated
-        // BANDAGE verbs, never a peer-provided section, item ID or amount.
+        // H/G/F and B/N retain their ordinary ground/supply semantics. V/M
+        // are independently negotiated exact stock container extractions.
         const bool bandage=na::bandage_verb(verb);
         if(bandage&&!pending_inventory::managed_world_bandage_available(*admitted))return denied;
         const auto kind=bandage?personal::Kind::bandage:personal::Kind::medkit;
-        if(verb==na::Verb::pickup_medkit||verb==na::Verb::pickup_bandage){
-            if(!pending_inventory::managed_world_pickup_available(*admitted))return denied;
-            const auto outcome=world_drop_outcome(pending_inventory::begin_managed_world_pickup(*admitted,kind));
+        if(verb==na::Verb::pickup_medkit||verb==na::Verb::pickup_bandage||na::box_verb(verb)){
+            const bool box=na::box_verb(verb);
+            if(box?!pending_inventory::managed_world_box_available(*admitted):!pending_inventory::managed_world_pickup_available(*admitted))return denied;
+            const auto outcome=world_drop_outcome(box?pending_inventory::begin_managed_box_pickup(*admitted,kind):pending_inventory::begin_managed_world_pickup(*admitted,kind));
             row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner))return {na::Status::recovery};
             row->managed->drop_pending=outcome.status==na::Status::pending;
             if(outcome.status==na::Status::denied&&!pending_inventory::managed_world_drop_blocked()){

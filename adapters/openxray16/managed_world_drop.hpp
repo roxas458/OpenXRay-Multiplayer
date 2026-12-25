@@ -92,14 +92,20 @@ inline Journal& journal(){static Journal j;return j;}
 
 namespace oxrmp::managed_supply::world_pickup {
 using world_drop::Clock;using world_drop::Status;
+// A box source is a real, ordinary registered stock parent; it is not a
+// network ID or a publicly dropped object. Keep both native identities.
+struct Box {const void* object{};const void* entity{};std::uint16_t id{};std::uint32_t graph{};};
+inline bool same(const Box& a,const Box& b)noexcept{return a.object==b.object&&a.entity==b.entity&&a.id==b.id&&a.graph==b.graph;}
+inline bool valid(const Box& b)noexcept{return b.object&&b.entity&&b.id&&b.id!=UINT16_MAX&&b.object!=b.entity;}
 // Exact ordinary native source + private destination. No network target.
 struct Key {
     const void* scene{};const void* server{};const void* registry{};
     const void* object{};const void* entity{};std::uint16_t id{};std::uint32_t graph{};
     lifetime::Mark bag;std::uint64_t serial{};personal::Kind kind=personal::Kind::medkit;
+    std::optional<Box> box{};
 };
 inline bool same(const Key& a,const Key& b)noexcept{return a.serial&&a.serial==b.serial&&a.scene==b.scene&&a.server==b.server&&
-    a.registry==b.registry&&a.object==b.object&&a.entity==b.entity&&a.id==b.id&&a.graph==b.graph&&a.kind==b.kind&&a.bag.same(b.bag);}
+    a.registry==b.registry&&a.object==b.object&&a.entity==b.entity&&a.id==b.id&&a.graph==b.graph&&a.kind==b.kind&&a.bag.same(b.bag)&&bool(a.box)==bool(b.box)&&(!a.box||same(*a.box,*b.box));}
 // Only a single pristine medkit or bandage, selected by an explicit typed
 // action. Stable logical stack IDs, no change to currency or health.
 inline std::optional<personal::State> project(const personal::State& before,personal::Kind kind=personal::Kind::medkit){
@@ -116,27 +122,55 @@ inline std::optional<personal::State> project(const personal::State& before,pers
 class Journal final {
     enum class Phase{idle,requesting,waiting,ready,crediting,fault};
     mutable std::mutex m_;Phase phase_=Phase::idle;Key key_{};std::uint64_t serial_{};
-    Clock::time_point deadline_{};bool registry_removed_{},local_destroyed_{};
+    Clock::time_point deadline_{};bool registry_removed_{},local_destroyed_{},box_detached_{};
     bool matches(const Key& k)const noexcept{return same(key_,k);}
     bool fresh(Clock::time_point t)const noexcept{return key_.bag.alive()&&t<deadline_;}
+    std::optional<Key> start(Key k,Clock::time_point t){
+        if(phase_!=Phase::idle||!world_drop::supported(k.kind)||!k.scene||!k.server||!k.registry||!k.object||!k.entity||
+           !k.id||k.id==UINT16_MAX||!k.bag.alive()||serial_==UINT64_MAX)return {};
+        k.serial=++serial_;key_=k;deadline_=t+std::chrono::seconds(8);phase_=Phase::requesting;
+        registry_removed_=local_destroyed_=false;box_detached_=false;return key_;
+    }
 public:
     std::optional<Key> begin(Key k,lifetime::Mark placement,Clock::time_point t)noexcept{
-        try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::idle||!world_drop::supported(k.kind)||!k.scene||!k.server||!k.registry||!k.object||!k.entity||
-            !k.id||k.id==UINT16_MAX||!k.bag.alive()||!placement.alive()||k.bag.same(placement)||serial_==UINT64_MAX)return {};
-            k.serial=++serial_;key_=k;deadline_=t+std::chrono::seconds(8);phase_=Phase::requesting;registry_removed_=local_destroyed_=false;return key_;}catch(...){return {};}
+        try{std::lock_guard<std::mutex> l(m_);if(k.box||!placement.alive()||k.bag.same(placement))return {};return start(k,t);}catch(...){return {};}
+    }
+    // The local native box provider has a parent/child proof instead of a
+    // public ground placement birth. A distinct transaction is never allowed
+    // to reinterpret ordinary pickup as a box extraction.
+    std::optional<Key> begin_box(Key k,Clock::time_point t)noexcept{
+        try{std::lock_guard<std::mutex> l(m_);if(!k.box||!valid(*k.box)||k.box->id==k.id||k.box->object==k.object||k.box->entity==k.entity)return {};return start(k,t);}catch(...){return {};}
+    }
+    std::optional<Key> pending_box(const void* scene,std::uint16_t id)const noexcept{
+        try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::idle&&key_.box&&key_.scene==scene&&key_.id==id)return key_;return {};}catch(...){return {};}
+    }
+    bool box_locked(const void* scene,std::uint16_t id,const void* object)const noexcept{
+        try{std::lock_guard<std::mutex> l(m_);return phase_!=Phase::idle&&key_.box&&key_.scene==scene&&key_.box->id==id&&key_.box->object==object;}catch(...){return true;}
     }
     void removing(const void* registry,std::uint16_t id)noexcept{
-        try{std::lock_guard<std::mutex> l(m_);if(phase_==Phase::idle||key_.registry!=registry||key_.id!=id)return;
+        try{std::lock_guard<std::mutex> l(m_);if(phase_==Phase::idle||key_.registry!=registry)return;
+            if(key_.box&&key_.box->id==id){phase_=Phase::fault;return;}if(key_.id!=id)return;
             if(phase_!=Phase::requesting||registry_removed_)phase_=Phase::fault;else registry_removed_=true;}catch(...){}
     }
     // Called at the real CGameObject::net_Destroy edge, not its request.
     void destroying(const void* scene,std::uint16_t id,const void* object)noexcept{
-        try{std::lock_guard<std::mutex> l(m_);if(phase_==Phase::idle||key_.scene!=scene||key_.id!=id)return;
-            if((phase_!=Phase::requesting&&phase_!=Phase::waiting)||key_.object!=object||!registry_removed_||local_destroyed_)phase_=Phase::fault;
+        try{std::lock_guard<std::mutex> l(m_);if(phase_==Phase::idle||key_.scene!=scene)return;
+            if(key_.box&&key_.box->id==id){phase_=Phase::fault;return;}if(key_.id!=id)return;
+            if((phase_!=Phase::requesting&&phase_!=Phase::waiting)||key_.object!=object||!registry_removed_||local_destroyed_||(key_.box&&!box_detached_))phase_=Phase::fault;
             else local_destroyed_=true;}catch(...){}
     }
     void parent_changing(const void* scene,std::uint16_t id)noexcept{
-        try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::idle&&key_.scene==scene&&key_.id==id)phase_=Phase::fault;}catch(...){}
+        try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::idle&&key_.scene==scene&&(key_.id==id||(key_.box&&key_.box->id==id)))phase_=Phase::fault;}catch(...){}
+    }
+    // Only the native stock just-before-destroy reject, after exact server
+    // deletion and local box roster erase, can consume this one detach edge.
+    bool box_detach(const Key& k,bool exact,Clock::time_point t)noexcept{
+        try{std::lock_guard<std::mutex> l(m_);if(!matches(k))return false;
+            if(!key_.box||(phase_!=Phase::requesting&&phase_!=Phase::waiting)||!registry_removed_||box_detached_||!fresh(t)||!exact){phase_=Phase::fault;return false;}
+            box_detached_=true;return true;}catch(...){return false;}
+    }
+    bool detached(const Key& k)const noexcept{
+        try{std::lock_guard<std::mutex> l(m_);return matches(k)&&key_.box&&box_detached_;}catch(...){return false;}
     }
     void registry_gone(const void* registry)noexcept{
         try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::idle&&key_.registry==registry)phase_=Phase::fault;}catch(...){}
@@ -154,7 +188,7 @@ public:
             return phase_==Phase::fault?Status::recovery:Status::pending;}catch(...){return Status::recovery;}
     }
     bool complete_removal(const Key& k,bool absent,Clock::time_point t)noexcept{
-        try{std::lock_guard<std::mutex> l(m_);if(!matches(k)||phase_!=Phase::waiting||!fresh(t)||!local_destroyed_||!absent)return false;
+        try{std::lock_guard<std::mutex> l(m_);if(!matches(k)||phase_!=Phase::waiting||!fresh(t)||!local_destroyed_||(key_.box&&!box_detached_)||!absent)return false;
             phase_=Phase::ready;return true;}catch(...){return false;}
     }
     bool claim(const Key& k,const lifetime::Mark& bag,Clock::time_point t)noexcept{

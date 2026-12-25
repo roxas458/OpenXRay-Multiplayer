@@ -22,6 +22,15 @@ int main(){
     CHECK(na::negotiated_caps(na::supply_caps,false)==na::all_caps&&na::negotiated_caps(na::supply_caps,true)==na::full_caps&&
         na::negotiated_caps(na::supply_caps,true,true)==na::supply_caps);
     CHECK(na::bandage_verb(na::Verb::drop_bandage)&&na::bandage_verb(na::Verb::pickup_bandage)&&!na::bandage_verb(na::Verb::pickup_medkit));
+    CHECK(na::negotiated_caps(na::box_caps,false)==na::all_caps&&na::negotiated_caps(na::box_caps,true)==na::full_caps&&
+        na::negotiated_caps(na::box_caps,true,true)==na::supply_caps&&na::negotiated_caps(na::box_caps,true,true,true)==na::box_caps);
+    CHECK(na::box_verb(na::Verb::take_box_medkit)&&na::box_verb(na::Verb::take_box_bandage)&&!na::box_verb(na::Verb::pickup_medkit));
+    CHECK(na::world_verb(na::Verb::take_box_medkit)&&na::bandage_verb(na::Verb::take_box_bandage));
+    req.verb=na::Verb::subscribe_boxes;req.ordinal=0;CHECK(!na::wire::encode(req).empty());
+    req.ordinal=1;CHECK(na::wire::encode(req).empty());
+    req.verb=na::Verb::take_box_medkit;const auto from_box=na::wire::encode(req);
+    CHECK(from_box.size()==na::wire::header+5&&na::wire::request(from_box.data(),from_box.size())->verb==na::Verb::take_box_medkit);
+    req.verb=na::Verb::take_box_bandage;CHECK(!na::wire::encode(req).empty());
     req.verb=na::Verb::subscribe_supplies;req.ordinal=0;CHECK(!na::wire::encode(req).empty());
     req.ordinal=1;CHECK(na::wire::encode(req).empty());
     req.verb=na::Verb::drop_bandage;const auto bandage=na::wire::encode(req);
@@ -53,6 +62,12 @@ int main(){
     CHECK(!na::matches_verb(na::Verb::drop_bandage,{na::Status::applied,2,true}));
     CHECK(na::matches_verb(na::Verb::drop_bandage,{na::Status::applied,2,true,0,0,true}));
     CHECK(na::matches_verb(na::Verb::pickup_bandage,{na::Status::denied,2,true}));
+    CHECK(!na::matches_verb(na::Verb::take_box_bandage,{na::Status::applied,2,true}));
+    CHECK(na::matches_verb(na::Verb::take_box_bandage,{na::Status::applied,2,true,0,1,true}));
+    CHECK(na::matches_verb(na::Verb::take_box_medkit,{na::Status::applied,3,true,0,1,true}));
+    result.value={na::Status::idle,2,true,na::box_caps,3,true};result.supplies=false;CHECK(na::wire::encode(result).empty());
+    result.supplies=true;const auto boxes=na::wire::encode(result);
+    CHECK(boxes.size()==supply_ready.size()&&na::wire::receipt(boxes.data(),boxes.size())->value.capabilities==na::box_caps);
     static_surface::ManagedActionPanel panel;const na::Outcome ready{na::Status::idle,3,true,na::use_medkit_cap};
     panel.focus(true);panel.key(na::Verb::use_medkit,true);panel.update(ready,true);CHECK(!panel.take()); // no pre-capability key replay
     panel.key(na::Verb::use_medkit,false);panel.key(na::Verb::use_medkit,true);CHECK(panel.take()==na::Verb::use_medkit);
@@ -75,6 +90,12 @@ int main(){
     panel.key(na::Verb::pickup_bandage,false);panel.key(na::Verb::pickup_bandage,true);CHECK(panel.take()==na::Verb::pickup_bandage);
     panel.key(na::Verb::drop_bandage,true);CHECK(panel.take()==na::Verb::drop_bandage);
     panel.key(na::Verb::pickup_bandage,true);CHECK(!panel.take());
+    panel.key(na::Verb::take_box_bandage,true);CHECK(!panel.take()); // V/M unavailable for the prior supplies-only protocol
+    panel.update(na::Outcome{na::Status::idle,2,true,na::box_caps,0,true},true);
+    panel.key(na::Verb::take_box_bandage,true);CHECK(!panel.take()); // no replay on capability upgrade
+    panel.key(na::Verb::take_box_bandage,false);panel.key(na::Verb::take_box_bandage,true);CHECK(panel.take()==na::Verb::take_box_bandage);
+    panel.key(na::Verb::take_box_medkit,true);CHECK(panel.take()==na::Verb::take_box_medkit);
+    panel.key(na::Verb::take_box_bandage,true);CHECK(!panel.take());
 
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }
