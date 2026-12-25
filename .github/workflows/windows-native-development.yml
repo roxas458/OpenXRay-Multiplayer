@@ -17,6 +17,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Verify local contact launcher (synthetic files, no game)
+        shell: pwsh
+        run: ./tests/native_host_contact_launcher.ps1
       - name: Fetch pinned ENet and stock source
         run: git submodule update --init third_party/enet engines/openxray16
       - name: Configure C++17 Debug with assertions

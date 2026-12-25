@@ -14,3 +14,6 @@
 /playtest-native-guest-fixture/
 
 /build-native-guest-fixture-portable/
+
+/build-win-native-host-contact/
+/playtest-native-host-contact-local/

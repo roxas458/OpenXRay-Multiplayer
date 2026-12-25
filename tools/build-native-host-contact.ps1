@@ -1,6 +1,6 @@
 # Explicit 12-option matched-source Windows compiler check only. No package or retail launch.
 [CmdletBinding()]
-param([switch]$DevelopmentOnly,[ValidateRange(1,4)][int]$Jobs=1)
+param([switch]$DevelopmentOnly,[ValidateRange(1,4)][int]$Jobs=1,[switch]$StageLocalKit)
 $ErrorActionPreference='Stop'
 if(!$DevelopmentOnly){throw 'Use -DevelopmentOnly in a fresh disposable source checkout; this is NOT a playable release.'}
 if([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT){throw 'Windows MSBuild only; use native_guest_fixture_build.py on Linux.'}
@@ -8,6 +8,8 @@ $root=Split-Path $PSScriptRoot -Parent
 $engine=Join-Path $root 'engines/openxray16'
 $build=Join-Path $root 'build-win-native-host-contact'
 $bin=Join-Path $engine 'bin/x64/Release'
+$stage=Join-Path $root 'playtest-native-host-contact-local'
+if($StageLocalKit -and (Test-Path -LiteralPath $stage)){throw 'Fresh local kit destination required.'}
 foreach($dir in @($build,$bin)){if(Test-Path -LiteralPath $dir){throw "Fresh disposable checkout required; refusing existing $dir"}}
 function Invoke-Checked {
     param([string]$Program,[string[]]$Arguments)
@@ -44,5 +46,8 @@ try {
     $required=@('xrEngine.exe','xrGame.dll','xrCore.dll','xrPhysics.dll','xrRender_R4.dll','xrRender_GL.dll','utils/xrCompress.exe')
     foreach($name in $required){if(!(Test-Path -LiteralPath (Join-Path $bin $name) -PathType Leaf)){throw "Incomplete matched native build: $name"}}
     Write-Host "OXRMP_MATCHED_HOST_CONTACT_WINDOWS_COMPILE_OK source=$source engine=$pin"
-    Write-Host 'Compile-only. No install, game launch, gameplay Ready, or package.'
+    if($StageLocalKit){
+        . (Join-Path $PSScriptRoot 'stage-native-host-contact-local.ps1')
+        Stage-OxrNativeHostContactLocal $root $engine $bin $stage $source $pin
+    }else{Write-Host 'Compile-only. No install, game launch, gameplay Ready, or package.'}
 } finally {Pop-Location}

@@ -89,6 +89,8 @@ if(OXRMP_TESTS)
   if(Python3_Interpreter_FOUND)
     add_test(NAME windows_legacy_macro_identifiers COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows_legacy_macro_audit.py")
+    add_test(NAME native_host_contact_local_plan COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_host_contact_local_plan.py")
     add_test(NAME native_guest_fixture_build_plan COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_guest_fixture_build_plan.py")
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16/src/Layers/xrRender_R2/r2.cpp")
