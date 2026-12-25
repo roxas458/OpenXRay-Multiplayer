@@ -70,7 +70,7 @@ int main(int argc,char** argv)try{
         host.publish_agent_scan(true,members)&&host.publish_dropin(profile,campaign,{epoch,level,821,45000,1}));
     auto connect=[&](Guest& g,std::uint16_t at){CHECK(g.ep.connect_dropin(at,profile,"127.0.0.1",true,true,true,false,true));};
     connect(*a,fp);connect(*b,rp);
-    observer_control::Book<Body> book;int server,scene,story;Pose pose;pose.look={0,0,1000};std::uint32_t seq=0;
+    observer_control::Book<Body> book;int server,scene,story;Pose pose;pose.look={0,0,1000};std::uint32_t seq=0;bool scan_complete=true;
     auto pump=[&]{
         host.poll();for(auto* g:{a.get(),b.get()})if(g->ep.active())g->ep.poll();if(duplicate.active())duplicate.poll();
         CHECK(host.enable_observer_party_actions_host(expected));
@@ -79,8 +79,8 @@ int main(int argc,char** argv)try{
         for(std::size_t n=0;n<links.size;++n)if(auto l=book.lease(links.members[n].offer.token)){
             CHECK(host.arm_observer_control(*l));host.publish_observer_feedback(*l,{{1,2,3},9000,1000},-500);
         }
-        host.observe_agent(npc);CHECK(host.publish_agent_scan(true,members));host.observe_journal(journal);
-        if(host.capture_npc_models())CHECK(host.observe_npc_models(meshes));
+        host.observe_agent(npc);CHECK(host.publish_agent_scan(scan_complete,members));host.observe_journal(journal);
+        if(host.capture_npc_models())CHECK(host.observe_npc_models(meshes)==scan_complete);
         pose.sequence=++seq;host.publish(pose);host.ground_publish(source);host.observe_native_ground_scene(drops);
         for(auto* g:{a.get(),b.get()}){
             if(g->proof)host.publish_guest_actor(*g->proof);
@@ -275,14 +275,32 @@ int main(int argc,char** argv)try{
     }
     CHECK(begins==1);++commits; // the test fixture's actual final owner result, no retail game claim
     journal.rows[0].phase=QuestPhase::completed;journal.rows[0].selected=false;CHECK(host.observe_journal(journal));
-    wait("fox exact deferred completion",[&]{pump();return host.complete_native_guest_dialogue(*a->lease,*original,final_choice);});
+    // The native provider has already proved and committed the original
+    // item/quest result. A subsequent incomplete periodic scene scan cannot
+    // uncommit it; this is a historical receipt, not a new NPC offer.
+    scan_complete=false;
+    wait("fox exact deferred completion with incomplete scene census",[&]{pump();CHECK(!host.agent_scan_verified());
+        return host.complete_native_guest_dialogue(*a->lease,*original,final_choice);});
     CHECK(!host.native_guest_dialogue_deferred(*a->lease)&&!host.complete_native_guest_dialogue(*a->lease,*original,final_choice));
     std::array<unsigned,2> events{};
     wait("both choose event + completed journal",[&]{pump();for(unsigned i=0;i<2;++i){auto& g=i?*b:*a;
         for(const auto& e:g.ep.take_native_guest_dialogue_events(*g.offer,g.binding,g.grant,*g.local)){
             CHECK(e.speaker==a->lease->peer()&&e.committed&&e.selected=="Ask Guide");++events[i];}}
-        return events[0]==1&&events[1]==1&&complete(*a)&&complete(*b);});
+        const auto receipt=a->ep.native_guest_dialogue_view(*a->offer,fox,a->grant,*a->local);
+        const auto ja=a->ep.dropin_journal_view(*a->offer),jb=b->ep.dropin_journal_view(*b->offer);
+        return events[0]==1&&events[1]==1&&ja&&jb&&ja->rows==journal.rows&&jb->rows==journal.rows&&
+            receipt&&receipt->status==nd::Status::committed;});
     CHECK(commits==1&&host.take_native_guest_dialogue_events().size()==1);
+    // Conversely a new visit is not historical. It must still be denied if
+    // the provider's proposed contact cannot pass the current census.
+    wait("new visit during incomplete census",[&]{pump();return a->ep.submit_native_guest_dialogue(*a->offer,fox,a->grant,*a->local,nd::Verb::begin,0,0);});
+    wait("new offer invalid under incomplete census",[&]{pump();CHECK(!host.agent_scan_verified());
+        return host.handle_native_guest_dialogue(*a->lease,[&](const nd::Accepted& req){
+            CHECK(req.request().verb==nd::Verb::begin);return nd::Outcome{nd::Status::offered,contact,151,{"Not admitted"},{},{}};});});
+    wait("new visit denied",[&]{pump();const auto receipt=a->ep.native_guest_dialogue_view(*a->offer,fox,a->grant,*a->local);
+        return receipt&&receipt->status==nd::Status::denied;});
+    CHECK(host.take_native_guest_dialogue_events().empty());scan_complete=true;
+    wait("canonical scene recovers after complete census",[&]{pump();return complete(*a)&&complete(*b);});
     // Duplicate claim for the same enrolled person must not take over.
     CHECK(duplicate.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true));
     const auto duplicate_offer=open(duplicate);CHECK(duplicate.request_observer_pairing(duplicate_offer,fox));

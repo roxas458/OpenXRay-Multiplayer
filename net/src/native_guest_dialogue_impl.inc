@@ -70,8 +70,15 @@ bool finish_native_guest_dialogue(ENetPeer* peer,Probe& p,const observer_control
     const auto ack=dialogue_host_ack(peer,p,now);if(!ack||!p.control||!p.control->lease.same_lifetime(lease))return false;
     auto& d=p.control->native_guest.dialogue;
     if(!dialogue_choice_current(d,request,before,*ack)||deferred!=bool(d.deferred))return false;
+    // A deferred owner can report an already committed native item/quest
+    // transaction after the periodic presentation census goes incomplete.
+    // Its exact original contact and selected row remain historical facts;
+    // do not rewrite success as recovery. This is not permission to make a
+    // new offer, accept a new choice, or execute a native effect. Those and
+    // all synchronous accepted speech still require the current census.
+    const bool historical_commit=deferred&&result.status==nd::Status::committed;
     if(!nd::follows_request(request,before,result)||
-       ((nd::has_offer(result.status)||nd::accepted(result.status))&&!dialogue_contact(result.contact,now)))
+       (!historical_commit&&(nd::has_offer(result.status)||nd::accepted(result.status))&&!dialogue_contact(result.contact,now)))
         result={deferred?nd::Status::recovery:nd::Status::denied,{},{},{},{},{}};
     d.handling=false;d.deferred.reset();d.current=result;d.expires=now+std::chrono::seconds(20);
     d.response=std::make_pair(request.ordinal,result);
