@@ -73,6 +73,11 @@ public:
     bool capture_native_combat()const;
     bool publish_native_managed_combat(const std::vector<native_combat::ManagedSample>&);
     native_combat::View native_combat_view(const bootstrap::Offer&)const;
+    // Owner-thread actual ordinary stock projectile creation observation.
+    // This lane never creates shots, hits, or ammo/weapon ownership.
+    bool capture_native_combat_shots()const;
+    bool record_native_combat_shot(std::uint32_t world,const native_combat::Row& actual);
+    native_combat::ShotRows native_combat_shots_view(const bootstrap::Offer&)const;
     bool observe_npc_camera(std::optional<npc_scene::Camera>);
     std::optional<npc_scene::CameraImage> npc_camera_view(const bootstrap::Offer& verified) const;
     bool capture_npc_host() const;

@@ -28,7 +28,11 @@ std::uint32_t native_atmosphere_world{};Clock::time_point native_atmosphere_samp
 std::optional<native_solved_body::Scope> native_solved_body_requested;
 native_solved_body::Mirror native_solved_body_mirror;
 Clock::time_point native_solved_body_received{};
-std::optional<native_combat::Scope> native_combat_request;bool native_combat_timed_requested{};native_combat::Mirror native_combat_mirror;Clock::time_point native_combat_received{};
+std::optional<native_combat::Scope> native_combat_request;bool native_combat_timed_requested{},native_combat_shots_requested{};native_combat::Mirror native_combat_mirror;Clock::time_point native_combat_received{};
+struct RecordedNativeShot {native_combat::Shot shot;Clock::time_point at;};
+std::deque<RecordedNativeShot> native_combat_shots;
+std::uint64_t native_combat_shot_serial{},native_combat_guest_shot_serial{};
+std::deque<std::pair<Clock::time_point,native_combat::ShotReceipt>> native_combat_guest_shots;
 struct ManagedCombat{native_combat::ManagedSample actual;native_combat::Row row;};
 std::vector<ManagedCombat> native_managed_combat_rows;Clock::time_point native_managed_combat_sampled{};
 std::optional<native_npc_perception::Scope> native_npc_perception_request;
@@ -47,5 +51,6 @@ void clear_native_guest_actor(){
     if(native_visual_scene_request){visual_mirror={};visual_received={};corpse_mirror={};}
     native_visual_scene_request.reset();native_ground_mirror={};native_ground_received={};
     native_atmosphere_request.reset();native_atmosphere_contact_requested=false;native_atmosphere_mirror={};native_atmosphere_received={};
-    native_combat_request.reset();native_combat_timed_requested=false;native_combat_mirror={};native_combat_received={};
+    native_combat_request.reset();native_combat_timed_requested=false;native_combat_shots_requested=false;native_combat_mirror={};native_combat_received={};
+    native_combat_guest_shots.clear();native_combat_guest_shot_serial=0;
 }

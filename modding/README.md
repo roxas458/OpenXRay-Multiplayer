@@ -54,8 +54,8 @@ shelter objective are both present. The manager must know that this is the
 entire relevant shelter condition. Do not use this hook if the original
 script accepts other shelters or computes a different kind of effect. The
 health loss is a finite normalized positive amount up to one; use a strictly
-increasing positive integral serial within the current host world (one ID per
-real pulse, never per retry). The hook neither chooses the pulse timing nor
+increasing positive integral serial within the actual stock scene/load history
+(one ID per real pulse, never per retry). The hook neither chooses the pulse timing nor
 changes actor0's health. It returns:
 
 - **1**: the exact original local health-delta primitive was committed to the
@@ -71,9 +71,11 @@ changes actor0's health. It returns:
 - **-2**: a claimed effect could not be verified. Existing native recovery
   fences further campaign writes; use the previous verified checkpoint.
 
-An identical last terminal pulse within the same active world/WFX is a
-read-only receipt, not another application. Older IDs or changed parameters
-never replay. The actual engine's `ChangeHealth`, stock commit and clamp are
+An identical last terminal pulse within the same active stock scene/load
+and WFX is a read-only receipt, not another application. A transport fence,
+ground-generation change or guest reconnect alone does not reset the serial.
+Only an actual new CLevel birth or completed stock load/new game can start
+a distinct history. Older IDs or changed parameters never replay. The actual engine's `ChangeHealth`, stock commit and clamp are
 used on the managed CActor, with exact current role/solver checks and no
 stock actor0 `Hit`, `Die` or generic script callback. Additional/pending
 remote actors make the two-player condition unavailable.
@@ -86,3 +88,25 @@ retail emission-script integration remain separate work. The portable
 cover exact serial receipts, sheltered and terminal outcomes, native effect
 ordering and recovery fences. Native runtime validation needs the manual
 matched Windows build and an actual two-copy playtest.
+
+### Local retail integration inputs
+
+To adapt the installed original CoP 1.6.02 emission manager, start with only the
+following files extracted from the user's own matching GOG game data:
+
+- `gamedata/scripts/surge_manager.script`: actual phase, shelter check, actor
+  effect, timing and aftermath logic. The public [CoP SDK modding guide](https://faberthecatgirl.github.io/docs/xray/engines/CoP/Guides/Level_Design/smart_terrain_creation/)
+  identifies this script path.
+- `gamedata/configs/misc/surge_manager.ltx`: the actual shelter list and
+  manager configuration. The [DoctorX mod developer's shelter documentation](https://www.moddb.com/mods/doctorx-call-of-the-zone/forum/thread/irradiatedcontaminated-airzone)
+  identifies this configuration path.
+
+These are file-location references only, not copies of either game file.
+Inspect the user's actual versions first; acquire only any additional script
+or configuration specifically called by them. Do not fetch a third-party
+retail-script dump, bundle the full game data or commit modified original game
+files. A future adapter must preserve the genuine local shelter selection and
+survival rules (especially multiple alternative shelters), actual scripted hit
+or condition type, saved surge state and original NPC/quest aftermath before
+calling a corresponding verified native provider. This hook does not assume
+those original effects are direct health loss.

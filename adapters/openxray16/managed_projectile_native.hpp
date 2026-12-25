@@ -9,6 +9,8 @@
 #include "host_agent_source.hpp"
 #include "ai/stalker/ai_stalker.h"
 #include "Weapon.h"
+#include "WeaponPM.h"
+#include "ground_loot_transport.hpp"
 #include "xrServerEntities/xrServer_Objects_ALife_Items.h"
 #include "xrEngine/xr_collide_form.h"
 #include "Include/xrRender/Kinematics.h"
@@ -61,6 +63,62 @@ std::optional<StockSource> stock_source(const SBullet& bullet){
        row->second.level!=scan.level||row->second.story!=npc->story_id()||!npc->cNameSect().c_str()||row->second.section!=section_id(npc->cNameSect().c_str()))return {};
     const auto revision=destroy_revision.load(std::memory_order_relaxed);if(!revision||revision==UINT64_MAX)return {};
     return StockSource{npc,weapon,{hint->epoch,revision,row->second.id,hint->scene,address(npc),address(weapon),address(sender),address(gun)}};
+}
+// Only AddBullet's primary-thread post-emplace hook invokes this. A packet,
+// a held trigger, or an active CWeapon state alone never creates a shot.
+using StockShotKey=std::tuple<std::uint64_t,std::uint32_t,std::uint32_t,std::uintptr_t,std::uintptr_t,std::uintptr_t,std::uint64_t,int>;
+thread_local std::optional<StockShotKey> last_stock_shot;
+void observe_stock_shot(const SBullet& bullet){
+    namespace nc=native_combat;
+    if(!allowed_world()||!native::capture_native_combat_shots()||!ordinary_projectile(bullet))return;
+    const auto world=native::ground_generation();const auto epoch=native::connection_epoch();if(!world||!epoch)return;
+    const auto source=campaign_native::HostAgentSource::bind(*g_actor);if(!source)return;
+    auto* shooter=smart_cast<CGameObject*>(Level().Objects.net_Find(bullet.parent_id));
+    auto* weapon=dynamic_cast<CWeaponPM*>(Level().Objects.net_Find(bullet.weapon_id));
+    if(!shooter||!weapon||shooter->ID()!=bullet.parent_id||weapon->ID()!=bullet.weapon_id||!shooter->getReady()||shooter->getDestroy()||
+       !weapon->getReady()||weapon->getDestroy()||weapon->H_Parent()!=shooter||!weapon->cNameSect().c_str()||
+       std::strcmp(weapon->cNameSect().c_str(),"wpn_pm")||weapon->GetAmmoElapsed()<=0)return;
+    auto* living=shooter->cast_entity_alive();auto* owner=dynamic_cast<CInventoryOwner*>(shooter);
+    if(!living||!living->g_Alive()||!owner)return;
+    const auto& inv=owner->inventory();const auto slot=inv.GetActiveSlot();
+    const bool active=inv.GetOwner()==owner&&slot!=NO_ACTIVE_SLOT&&slot<=inv.LastSlot()&&inv.ActiveItem()==weapon&&
+        weapon->CurrSlot()==slot&&weapon->CurrPlace()==eItemPlaceSlot&&weapon->m_pInventory==&inv&&
+        std::count(inv.m_all.begin(),inv.m_all.end(),static_cast<CInventoryItem*>(weapon))==1;
+    if(!active)return;
+    const auto* sender=source->host.ID_to_entity(shooter->ID());
+    const auto* gun=dynamic_cast<const CSE_ALifeItemWeapon*>(source->host.ID_to_entity(weapon->ID()));
+    const bool custody=sender&&gun&&sender->owner==&source->local&&gun->owner==&source->local&&gun->ID==weapon->ID()&&gun->ID_Parent==sender->ID&&
+        std::count(sender->children.begin(),sender->children.end(),gun->ID)==1&&gun->s_name.c_str()&&!std::strcmp(gun->s_name.c_str(),weapon->cNameSect().c_str());
+    if(!custody)return;
+    const auto* registered=source->sim.objects().object(gun->ID,true);
+    if(gun->m_bALifeControl?(!gun->m_bOnline||registered!=gun):registered!=nullptr)return;
+    std::uint64_t id=0,model=0;
+    if(shooter==g_actor){
+        const auto* story=dynamic_cast<const CSE_ALifeCreatureActor*>(sender);
+        if(!story||source->host.GetServerClient()->owner!=story||source->sim.objects().object(shooter->ID(),true)!=story)return;
+        const auto visual=g_actor->inventory().ItemFromSlot(OUTFIT_SLOT)?g_actor->cNameVisual():g_actor->GetDefaultVisualOutfit();
+        model=model_id(npc_scene::host_model(visual.c_str()?visual.c_str():""));
+    }else{
+        if(!smart_cast<CAI_Stalker*>(shooter)||!source->owns(*shooter,true))return;
+        const auto& scan=campaign_native::state();const auto found=scan.agents.slots.find(shooter->ID());
+        if(!scan.local_scan_complete||scan.epoch!=epoch||found==scan.agents.slots.end()||found->second.life!=AgentLife::alive||found->second.kind!=AgentKind::stalker||
+           found->second.level!=scan.level||found->second.story!=shooter->story_id()||!shooter->cNameSect().c_str()||
+           found->second.section!=section_id(shooter->cNameSect().c_str()))return;
+        id=found->second.id;if(!id)return;
+        const auto visual=shooter->cNameVisual();model=model_id(npc_scene::model(visual.c_str()?visual.c_str():""));
+    }
+    AgentState pose{};const auto& pos=shooter->Position();const auto& k=shooter->XFORM().k;
+    if(!model||!Level().ObjectSpace.GetBoundingVolume().contains(pos)||!campaign_view::pose(pos.x,pos.y,pos.z,k.x,k.z,living->GetfHealth(),pose))return;
+    const auto observed=visual_overlay::observe(*shooter,{id,model,0,0,pose.position,pose.yaw},true);
+    const auto actual=observed?nc::from_world(*observed):std::nullopt;
+    if(!actual||actual->stock.kind!=nc::Kind::fire||actual->held!=section_id("wpn_pm"))return;
+    // FireTrace emits all pellets of one stock cartridge before decrementing
+    // its actual ammo count; these consecutive primary-thread AddBullet
+    // callbacks are one observed discharge, not multiple animation events.
+    const auto revision=destroy_revision.load(std::memory_order_relaxed);if(!revision||revision==UINT64_MAX)return;
+    const StockShotKey key{epoch,world,Device.dwFrame,address(g_pGameLevel),address(shooter),address(weapon),revision,weapon->GetAmmoElapsed()};
+    if(last_stock_shot&&*last_stock_shot==key)return;
+    last_stock_shot=key;(void)native::record_native_combat_shot(world,*actual);
 }
 bool target_current(const CActor& guest,const CSE_ALifeCreatureActor& entity,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
     return current_hint(true)&&native_guest_actor::same_identity(hint->actor,pose)&&hint->step==solved.step&&solved.step&&hint->actor.body==pose.body&&hint->actor.pitch==pose.pitch&&pose.body==solved.body&&pose.pitch==solved.pitch&&
@@ -132,6 +190,7 @@ bool synchronous_owner_frame() noexcept{
 }
 void born(SBullet& bullet) noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{observe_stock_shot(bullet);}catch(...){} // independent readback; never blocks stock projectile or hit stamp
     try{if(const auto source=stock_source(bullet))bullet.oxrmp_birth=source->birth;}catch(...){}
 #else
     (void)bullet;

@@ -666,6 +666,7 @@ void managed_death(host_only_rollback::ManagedEdge& edge) noexcept{
         // frame finishes revocation and queues QuickLoad after its inverse.
     }catch(...){r.managed_schedule=false;}
 }
+void managed_emission_native_history_loaded() noexcept{managed_scripted_emission::native_load_completed();}
 void managed_emission_fault(std::uint64_t epoch,std::uint64_t level,std::uint32_t world) noexcept{
     using namespace impl;
     try{
@@ -832,6 +833,7 @@ bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged
 }
 void loaded(const char* slot,const party_disk::Pinned& bytes,bool matched) noexcept {
     using namespace impl;
+    managed_emission_native_history_loaded(); // this is the completed native load, not a save/fence request
     // The pinned stock callback runs only after successful native load,
     // groups().on_after_game_load and VERIFY(graph().actor()). Bind receipt
     // to the actual loaded graph actor and level; never a requested map.

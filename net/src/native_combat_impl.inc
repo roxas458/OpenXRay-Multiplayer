@@ -19,11 +19,55 @@ bool managed_combat_current(ENetPeer* peer,const Probe& probe,const native_comba
     return a.identity&&a.source&&a.source->alive()&&role.acknowledged&&role.solved&&role.solved->step==source.step&&
         native_guest_actor::same_identity(*a.identity,source.actor)&&a.identity->body==source.actor.body&&a.identity->pitch==source.actor.pitch;
 }
+bool shot_source_current(const native_combat::Shot& shot,Clock::time_point now)const{
+    namespace nc=native_combat;
+    if(!nc::valid(shot)||!ground_open()||travel_frozen||!entity_base||now<visual_sampled||now-visual_sampled>=std::chrono::milliseconds(nc::source_ttl_ms)||
+       !agent_roster_host.complete||agent_roster_host.epoch!=ground_generation||now<agent_roster_sampled||now-agent_roster_sampled>=std::chrono::seconds(3))return false;
+    // The local current held-weapon observation must still agree. A shot
+    // may outlive its short fire state, but cannot attach to replaced gear.
+    if(!std::any_of(native_combat_world_rows.begin(),native_combat_world_rows.end(),[&](const auto& row){
+        return row.domain==shot.domain&&row.id==shot.id&&row.model==shot.model&&row.held==shot.held&&row.stock.held_model==shot.held_model&&row.addons==shot.addons&&row.stock.health;}))return false;
+    if(shot.domain==nc::Domain::host)return host_preview_actor&&host_preview_actor->model==shot.model&&now>=host_preview_sampled&&
+        now-host_preview_sampled<std::chrono::milliseconds(nc::source_ttl_ms);
+    const auto actor=campaign.agent(shot.id);
+    if(!actor||actor->level!=entity_base->level||actor->life!=AgentLife::alive||!actor->health||!npc_image||now<npc_observed||now-npc_observed>=std::chrono::milliseconds(600))return false;
+    return std::any_of(npc_image->rows.begin(),npc_image->rows.end(),[&](const auto& row){return row.id==shot.id&&row.model==shot.model;});
+}
+void expire_native_combat_shots(Clock::time_point now){
+    while(!native_combat_shots.empty()&&(now<native_combat_shots.front().at||now-native_combat_shots.front().at>=std::chrono::milliseconds(native_combat::shot_ttl_ms)))native_combat_shots.pop_front();
+}
+bool flush_native_combat_shots(ENetPeer* peer,Probe& p,const native_combat::Scope& scope,Clock::time_point now){
+    namespace nc=native_combat;
+    auto& actor=p.control->native_guest;auto& stage=actor.combat;
+    if(!stage.shots_requested)return true;
+    expire_native_combat_shots(now);unsigned budget=0;
+    for(const auto& event:native_combat_shots){
+        if(event.shot.serial<=stage.shot_cursor)continue;
+        auto shot=event.shot;const auto age=std::chrono::duration_cast<std::chrono::milliseconds>(now-event.at).count();
+        double d2=0.;for(unsigned axis=0;axis<3;++axis){const auto d=double(shot.cm[axis])-actor.identity->body.position[axis];d2+=d*d;}
+        if(now<event.at||age<0||age>=nc::shot_ttl_ms||d2>16000.*16000.||!shot_source_current(shot,now)){
+            stage.shot_cursor=shot.serial;continue; // never wait to revive a stale or unrelated source
+        }
+        if(budget>=2||!probe_scene_room(peer,nc::wire::shot_size))break; // presentation never spends control quota
+        shot.source_age_ms=std::uint16_t(age);
+        if(!send_bytes(peer,nc::wire::encode(nc::ShotReceipt{scope,shot})))return false;
+        stage.shot_cursor=shot.serial;++budget;
+    }
+    return true;
+}
 bool flush_native_combat(ENetPeer* peer,Probe& p,Clock::time_point now){
     namespace nc=native_combat;
     if(!native_combat_current(peer,p,now)||!ground_open()||travel_frozen)return true;
     auto& c=*p.control;auto& actor=c.native_guest;auto& stage=actor.combat;
-    if(stage.sequence==UINT32_MAX||now-stage.considered<std::chrono::milliseconds(80))return true;
+    const auto key=c.input.key();const nc::Scope scope{c.lease.offer().token,key.serial,key.epoch,actor.sequence,native_guest_actor::game_identity(*actor.identity)};
+    if(scope.world!=ground_generation)return true;
+    // Current actor/clip snapshots keep priority over optional readback. A
+    // burst of stock discharges cannot starve the companion/held state needed
+    // to render those receipts; ordered channel zero publishes changed state
+    // before the events which may match it.
+    if(stage.sequence==UINT32_MAX)return true;
+    if(now-stage.considered<std::chrono::milliseconds(80))return flush_native_combat_shots(peer,p,scope,now);
+    if(!probe_scene_room(peer,nc::wire::limit))return true;
     stage.considered=now; // at most one full local relevance ranking per 80ms
     nc::Rows rows;
     if(now>=visual_sampled&&now-visual_sampled<std::chrono::milliseconds(nc::source_ttl_ms)&&agent_roster_host.complete&&agent_roster_host.epoch==ground_generation&&
@@ -50,9 +94,7 @@ bool flush_native_combat(ENetPeer* peer,Probe& p,Clock::time_point now){
     // Use the actual host-owned recipient position, never a peer-provided
     // relevance center. The row set remains one bounded legacy OV9 frame.
     rows=nc::recipient_rows(std::move(rows),actor.identity->body.position);
-    if(now-stage.sent<std::chrono::milliseconds(80)||(stage.last&&*stage.last==rows&&now-stage.sent<std::chrono::milliseconds(250)))return true;
-    const auto key=c.input.key();const nc::Scope scope{c.lease.offer().token,key.serial,key.epoch,actor.sequence,native_guest_actor::game_identity(*actor.identity)};
-    if(scope.world!=ground_generation)return true;
+    if(now-stage.sent<std::chrono::milliseconds(80)||(stage.last&&*stage.last==rows&&now-stage.sent<std::chrono::milliseconds(250)))return flush_native_combat_shots(peer,p,scope,now);
     nc::Frame frame{stage.timed?nc::Op::timed_snapshot:nc::Op::snapshot,scope,stage.sequence+1,rows,{}};
     if(stage.timed)for(const auto& row:rows){
         // The visual and the body must both have been actually sampled;
@@ -64,11 +106,22 @@ bool flush_native_combat(ENetPeer* peer,Probe& p,Clock::time_point now){
         frame.source_age_ms.push_back(std::uint16_t(age));
     }
     if(!send_bytes(peer,nc::wire::encode(frame)))return false;
-    ++stage.sequence;stage.last=rows;stage.sent=now;return true;
+    ++stage.sequence;stage.last=rows;stage.sent=now;return flush_native_combat_shots(peer,p,scope,now);
 }
 bool service_native_combat(const ENetEvent& e,const std::uint8_t* d,std::size_t n,Clock::time_point now){
     namespace nc=native_combat;
     if(e.channelID!=0||!observer_loopback(e.peer))return true;
+    if(nc::wire::shot_prefix(d,n)){
+        if(server)return true; // no peer-authored projectile observation
+        if(e.peer!=remote||!native_combat_shots_requested||!native_combat_current(now))return true;
+        const auto event=nc::wire::shot(d,n);if(!event)return false;
+        if(!nc::same_owner(*native_combat_request,event->scope)||event->shot.serial<=native_combat_guest_shot_serial)return true;
+        const auto& own=native_guest_actor_mirror.view();
+        if(!own||!own->row||!native_npc_identity::matches({*own->row,own->grant,own->sequence},event->scope))return true;
+        native_combat_guest_shot_serial=event->shot.serial;
+        if(native_combat_guest_shots.size()>=nc::shot_queue_limit)native_combat_guest_shots.pop_front();
+        native_combat_guest_shots.emplace_back(now,*event);return true;
+    }
     const auto f=nc::wire::decode(d,n);
     if(server){
         if(!f||!nc::subscription(f->op)||!native_guest_actor_host_enabled)return true;
@@ -78,7 +131,10 @@ bool service_native_combat(const ENetEvent& e,const std::uint8_t* d,std::size_t 
         if(native_npc_identity::matches({*a.identity,c.input.key().serial,a.sequence},f->scope)){
             auto& stage=a.combat;
             if(!stage.request)stage.request=f->scope;
-            if(f->op==nc::Op::subscribe_timed&&nc::same_owner(*stage.request,f->scope)&&!stage.timed){stage.timed=true;stage.last.reset();}
+            if((f->op==nc::Op::subscribe_timed||f->op==nc::Op::subscribe_shots)&&nc::same_owner(*stage.request,f->scope)&&!stage.timed){stage.timed=true;stage.last.reset();}
+            if(f->op==nc::Op::subscribe_shots&&nc::same_owner(*stage.request,f->scope)&&!stage.shots_requested){
+                stage.shots_requested=true;stage.shot_cursor=native_combat_shot_serial; // only actual future births
+            }
         }
         return true;
     }

@@ -82,7 +82,7 @@ class Mesh final:public SpatialBase,public RenderableBase {
     bool animated_=false,moving_=false;Direction moving_direction_=Direction::forward;std::atomic<std::uint64_t>& submitted_;
     visual_overlay::Playback observed_;
     held::Visual held_;
-    MotionID local_action_;bool observed_started_=false;unsigned previous_held_slot_=0;
+    MotionID local_action_;bool observed_started_=false;unsigned previous_held_slot_=0;std::uint64_t last_actual_shot_{};
 
 public:
     explicit Mesh(const std::string& local,std::atomic<std::uint64_t>& submitted):SpatialBase(g_pGamePersistent->SpatialSpace),submitted_(submitted){
@@ -110,7 +110,7 @@ public:
         auto* anim=renderable.visual?renderable.visual->dcast_PKinematicsAnimated():nullptr;
         return anim&&visual_overlay::resolve_local_clip(*anim,r.clip,r.kind).valid();
     }
-    void place(const Fvector& position,float yaw,bool moving,Direction direction=Direction::forward,const visual_overlay::Row* overlay=nullptr){
+    void place(const Fvector& position,float yaw,bool moving,Direction direction=Direction::forward,const visual_overlay::Row* overlay=nullptr,std::uint64_t actual_shot=0){
         if(!skeletal()){hide();return;}
         renderable.xform.identity();
         // Host sends atan2(forward.x,forward.z); form the basis explicitly so
@@ -128,6 +128,13 @@ public:
             const auto clip=overlay?overlay->clip:0;
             const bool changed=observed_.accept(kind,clip);
             if(changed){local_action_=clip?visual_overlay::resolve_local_clip(*anim,clip,kind):MotionID{};observed_started_=false;}
+            // Replaying the same actual fire clip needs a newly observed
+            // genuine stock discharge. The first receipt may coincide with
+            // the normal state transition, so never play that clip twice.
+            if(actual_shot>last_actual_shot_&&kind==visual_overlay::Kind::fire&&clip){
+                if(last_actual_shot_&&!changed&&local_action_.valid())observed_started_=false;
+                last_actual_shot_=actual_shot;
+            }
             const bool death=kind==visual_overlay::Kind::death&&local_action_.valid();
             if(!death&&(!animated_||moving!=moving_||direction!=moving_direction_||changed||held_changed)){
                 const auto* suffix=direction==Direction::backward?"back":direction==Direction::left?"ls":direction==Direction::right?"rs":"fwd";
@@ -227,7 +234,7 @@ class Scene final {
         aimed_name_=aimed->name;aimed_frame_=Device.dwFrame;
     }
 #endif
-    std::uint64_t last_reported_=0,last_host_reported_=0,last_companion_reported_=0,last_corpse_reported_=0;
+    std::uint64_t last_reported_=0,last_host_reported_=0,last_companion_reported_=0,last_corpse_reported_=0,shot_seen_=0;
     void clear_presentation(){pool_.clear();companions_.clear();deaths_.clear();corpses_.clear();recently_dead_.clear();suppress_npcs_until_={};host_={};
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         aimed_name_.clear();aimed_perception_.reset();aimed_frame_=u32(-1);ground_.clear();
@@ -256,7 +263,7 @@ class Scene final {
         return true;
     }
     static Fvector position(const npc_scene::Pose& p){Fvector v;v.set(p.metres[0],p.metres[1],p.metres[2]);return v;}
-    void update_host(const Endpoint& peer,const bootstrap::Offer& verified,Clock::time_point now,unsigned& created,const visual_overlay::Frame* actions,const native_combat::View& combat){
+    void update_host(const Endpoint& peer,const bootstrap::Offer& verified,Clock::time_point now,unsigned& created,const visual_overlay::Frame* actions,const native_combat::View& combat,const native_combat::ShotRows& shots){
         const auto shot=peer.npc_host_view(verified);
         if(!shot){host_={};return;}
         const auto& h=shot->actor;const auto target=npc_scene::pose(h);
@@ -278,10 +285,10 @@ class Scene final {
             if(!path.empty()){string_path file;const auto asset=path+".ogf";
                 if(FS.exist(file,"$game_meshes$",asset.c_str())){auto mesh=std::make_unique<Mesh>(path,submitted_host_);++created;if(mesh->skeletal())host_.mesh=std::move(mesh);}}
         }
-        const visual_overlay::Row* overlay=nullptr;std::optional<visual_overlay::Row> exact;
-        if(combat){if(const auto* row=native_combat::match(combat,native_combat::Domain::host,0,h.model))exact=native_combat::overlay(*row);if(exact)overlay=&*exact;}
+        const visual_overlay::Row* overlay=nullptr;std::optional<visual_overlay::Row> exact;const native_combat::Row* actual=nullptr;
+        if(combat){actual=native_combat::match(combat,native_combat::Domain::host,0,h.model);if(actual)exact=native_combat::overlay(*actual);if(exact)overlay=&*exact;}
         else if(actions)for(const auto& row:actions->rows)if(!row.id&&row.model==h.model){overlay=&row;break;}
-        if(host_.mesh)host_.mesh->place(position(p),p.yaw,host_.pose.moving(now),host_.pose.direction(now),overlay);
+        if(host_.mesh)host_.mesh->place(position(p),p.yaw,host_.pose.moving(now),host_.pose.direction(now),overlay,native_combat::matching_shot(actual,shots));
     }
     void update_companions(const Endpoint& peer,const bootstrap::Offer& verified,Clock::time_point now,unsigned& created,const native_combat::View& combat){
         const auto image=peer.observer_scene_view(verified);
@@ -398,7 +405,7 @@ public:
     // clear BEFORE destroying the stage's SpatialSpace or unloading the renderer.
     void clear(){
         clear_presentation();models_.clear();token_.reset();link_={};camera_track_={};camera_valid_=false;native_level_=nullptr;native_persistent_=nullptr;native_renderer_=nullptr;
-        last_reported_=0;last_host_reported_=0;last_companion_reported_=0;last_corpse_reported_=0;submitted_.store(0,std::memory_order_relaxed);submitted_host_.store(0,std::memory_order_relaxed);submitted_companions_.store(0,std::memory_order_relaxed);submitted_corpses_.store(0,std::memory_order_relaxed);
+        last_reported_=0;last_host_reported_=0;last_companion_reported_=0;last_corpse_reported_=0;shot_seen_=0;submitted_.store(0,std::memory_order_relaxed);submitted_host_.store(0,std::memory_order_relaxed);submitted_companions_.store(0,std::memory_order_relaxed);submitted_corpses_.store(0,std::memory_order_relaxed);
     }
     // Main-thread frame stage only. Derive camera basis/matrices locally; no
     // remote float matrix, fov, clip planes, actor, inputs or stock Ready.
@@ -502,8 +509,13 @@ public:
         const auto now=Clock::now();unsigned created=0;
         const auto actions=peer.visual_overlay_view(verified);
         const auto combat=peer.native_combat_view(verified);
+        native_combat::ShotRows shots;
+        // Readback is independent of visuals. A new serial gets one chance
+        // to match a current exact visible model; no later mesh recreation,
+        // hidden body, or buffer delay can turn it into another firing edge.
+        for(const auto& shot:peer.native_combat_shots_view(verified))if(shot.serial>shot_seen_){shot_seen_=shot.serial;shots.push_back(shot);}
         if(actions||combat){try{held::catalog().configure(pSettings,"actor");}catch(...){held::catalog()=held::Catalog{};}}
-        update_host(peer,verified,now,created,actions.get(),combat);
+        update_host(peer,verified,now,created,actions.get(),combat,shots);
         update_companions(peer,verified,now,created,combat);
         const auto corpses=update_corpses(peer,verified,now,created);
         // The timed native stream owns its nearest actual death clips as
@@ -544,10 +556,10 @@ public:
             if(!e.mesh)continue;
             e.pose.accept(rows->sequence,npc_scene::pose(r),now);
             const auto p=e.pose.sample(now);
-            const visual_overlay::Row* overlay=nullptr;std::optional<visual_overlay::Row> exact;
-            if(combat){if(const auto* x=native_combat::match(combat,native_combat::Domain::npc,r.id,r.model);x&&x->stock.kind!=visual_overlay::Kind::death)exact=native_combat::overlay(*x);if(exact)overlay=&*exact;}
+            const visual_overlay::Row* overlay=nullptr;std::optional<visual_overlay::Row> exact;const native_combat::Row* actual=nullptr;
+            if(combat){actual=native_combat::match(combat,native_combat::Domain::npc,r.id,r.model);if(actual&&actual->stock.kind!=visual_overlay::Kind::death)exact=native_combat::overlay(*actual);if(exact)overlay=&*exact;}
             else if(actions)for(const auto& x:actions->rows)if(x.id==r.id&&x.model==r.model&&x.kind!=visual_overlay::Kind::death){overlay=&x;break;}
-            e.mesh->place(position(p),p.yaw,e.pose.moving(now),e.pose.direction(now),overlay);
+            e.mesh->place(position(p),p.yaw,e.pose.moving(now),e.pose.direction(now),overlay,native_combat::matching_shot(actual,shots));
         }
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         choose_npc_name(peer,verified);

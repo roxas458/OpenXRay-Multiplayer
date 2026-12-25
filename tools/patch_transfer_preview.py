@@ -37,5 +37,7 @@ def transfer_preview_edits(engine, prior=None):
     edit('src/xrGame/alife_update_manager.cpp',[
       ('#include "alife_update_manager.h"','#include "alife_update_manager.h"\n#include "oxrmp/handoff_receipts.hpp"\n#include "oxrmp/party_reserve_store.hpp"\n#include "party_rollback_hooks.hpp"'),
       ('void CALifeUpdateManager::new_game(LPCSTR save_name)\n{',
-       'void CALifeUpdateManager::new_game(LPCSTR save_name)\n{\n    oxrmp::handoff_receipts::replace({}, false);\n    oxrmp::reserve::local_store().loaded({});\n    oxrmp::party_rollback::local_lineage_new_game();')])
+       'void CALifeUpdateManager::new_game(LPCSTR save_name)\n{\n    oxrmp::handoff_receipts::replace({}, false);\n    oxrmp::reserve::local_store().loaded({});\n    oxrmp::party_rollback::local_lineage_new_game();'),
+      ('    Msg("* New game is successfully created!");',
+       '    Msg("* New game is successfully created!");\n    oxrmp::party_rollback::managed_emission_native_history_loaded();')])
     return result

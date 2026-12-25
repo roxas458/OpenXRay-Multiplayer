@@ -89,6 +89,8 @@ bool capture_native_npc_perception() noexcept;
 void publish_native_npc_perception(std::uint32_t world,const native_npc_perception::HostRows&);
 bool capture_native_combat() noexcept;
 void publish_native_managed_combat(const std::vector<native_combat::ManagedSample>&);
+bool capture_native_combat_shots() noexcept;
+bool record_native_combat_shot(std::uint32_t world,const native_combat::Row& actual);
 bool capture_corpse_scene() noexcept;
 void publish_corpse_scene(corpse_pose::Rows);
 bool agent_scan_verified();

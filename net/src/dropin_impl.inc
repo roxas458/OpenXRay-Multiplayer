@@ -88,7 +88,7 @@ struct NativeGuestStage {
         Clock::time_point verified_at{},sent_at{};bool retired{},withdrawn{},path_requested{};
     } solved_body;
     struct CombatStage {
-        std::optional<native_combat::Scope> request;bool timed{};
+        std::optional<native_combat::Scope> request;bool timed{},shots_requested{};std::uint64_t shot_cursor{};
         std::optional<native_combat::Rows> last;
         std::uint32_t sequence{};Clock::time_point sent{},considered{};
     } combat;
@@ -166,7 +166,7 @@ void revoke_probes(){
     native_guest_action_enabled=false;
     native_ground_rows.reset();native_ground_sampled={};
     native_atmosphere_source.reset();native_atmosphere_world=0;native_atmosphere_sampled={};
-    native_managed_combat_rows.clear();native_managed_combat_sampled={};
+    native_managed_combat_rows.clear();native_managed_combat_sampled={};native_combat_shots.clear();native_combat_shot_serial=0;
     corpse_image.reset();corpse_sampled={};corpse_observed={};
     visual_rows.clear();native_combat_world_rows.clear();visual_sampled={};
     companion_scene_bodies.clear();companion_scene_sampled={};

@@ -35,6 +35,23 @@ int main()try{
     nc::Row player{nc::Domain::companion,22,44,55,100,body,gun,{vo::Kind::fire,0,mesh,900,false},0,{10,20,30},9000};
     nc::Row npc{nc::Domain::npc,22,0,0,0,body,0,{vo::Kind::death,vo::clip_id("death_1",vo::Kind::death),0,0,false},0,{10,20,30},0};
     CHECK(nc::valid(host)&&nc::valid(player)&&nc::valid(npc));
+    // An actual shot receipt has its own closed wire shape and cannot be
+    // converted into a command or a synthetic local clip.
+    auto firing=host;firing.stock={vo::Kind::fire,fire,mesh,1000,false};
+    const nc::Shot actual_shot{nc::Domain::host,0,1,body,gun,mesh,fire,5,{10,20,30},25};
+    CHECK(nc::valid(actual_shot)&&nc::matches_shot(firing,actual_shot)&&!nc::matches_shot(host,actual_shot));
+    const auto shot_bytes=nc::wire::encode(nc::ShotReceipt{scope,actual_shot});CHECK(shot_bytes.size()==nc::wire::shot_size);
+    const auto decoded_shot=nc::wire::shot(shot_bytes.data(),shot_bytes.size());
+    CHECK(decoded_shot&&nc::same_owner(decoded_shot->scope,scope)&&decoded_shot->shot.serial==1&&decoded_shot->shot.cm==actual_shot.cm&&decoded_shot->shot.source_age_ms==25);
+    CHECK(!nc::wire::decode(shot_bytes.data(),shot_bytes.size()));
+    for(std::size_t n=0;n<shot_bytes.size();++n)CHECK(!nc::wire::shot(shot_bytes.data(),n));
+    auto changed_shot=actual_shot;changed_shot.serial=2;CHECK(nc::matching_shot(&firing,{actual_shot,changed_shot})==2);
+    changed_shot.clip=0;CHECK(nc::valid(changed_shot)&&!nc::matches_shot(firing,changed_shot));
+    changed_shot=actual_shot;changed_shot.addons=0;CHECK(!nc::matches_shot(firing,changed_shot));
+    changed_shot=actual_shot;changed_shot.model++;CHECK(!nc::matches_shot(firing,changed_shot));
+    changed_shot=actual_shot;changed_shot.serial=0;CHECK(!nc::valid(changed_shot));
+    changed_shot=actual_shot;changed_shot.source_age_ms=nc::shot_ttl_ms;CHECK(!nc::valid(changed_shot));
+    changed_shot=actual_shot;changed_shot.domain=nc::Domain::companion;changed_shot.id=22;CHECK(!nc::valid(changed_shot));
     // Dense far stock observations with smaller IDs used to occupy every
     // capped row. The real nearby high-ID shooter survives recipient ranking.
     nc::Rows dense{host,player};auto shooter=player;shooter.domain=nc::Domain::npc;shooter.birth=shooter.role=shooter.step=0;

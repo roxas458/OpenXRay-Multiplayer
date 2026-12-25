@@ -27,6 +27,18 @@ carry precisely their original layout and reject the new local aim kind.
   A genuine state with no matched clip displays the actual prop only, not a
   synthesized animation, shot, muzzle effect or sound. The guest resolves
   the expected held-model fingerprint against its installed local catalog.
+* An additional opted-in OV9 stock discharge observation comes from the
+  existing primary-thread hook after the actual native `AddBullet` insertion.
+  The initial closed source is a real living stock host/NPC with the exact
+  active `wpn_pm`, registered local CSE parent/child custody, actual native clip
+  when available, and matching current held-model census. One cartridge's
+  consecutive native pellet births are deduplicated against original ammo
+  before stock decrement. Only numeric presentation receipt, canonical
+  subject, serial and known age are sent; no trigger, aim direction, bullet
+  creation, trajectory, ammo, hit or damage is replayed. Each subscriber has
+  a bounded fresh cursor (no earlier shots at join), two events per scene
+  flush, 350 ms known-source expiry and exact current clip matching. No
+  receipt can synthesize a missing animation or authorize managed firing.
 * Managed observations additionally require the Registry's checked
   synchronous `visit_managed_solved` of the exact admitted native CActor,
   lease, actual OV1 identity, native solved body and step, plus actual stock

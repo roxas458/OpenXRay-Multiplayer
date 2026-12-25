@@ -14,6 +14,10 @@ bool Endpoint::request_native_combat(const bootstrap::Offer& verified,const pers
         if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,nc::wire::encode({nc::Op::subscribe_timed,scope,0,{}})))return false;
         p_->native_combat_timed_requested=true;
     }
+    if(!p_->native_combat_shots_requested){
+        if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,nc::wire::encode({nc::Op::subscribe_shots,scope,0,{}})))return false;
+        p_->native_combat_shots_requested=true;
+    }
     return true;
 }
 bool Endpoint::capture_native_combat()const{
@@ -48,4 +52,33 @@ native_combat::View Endpoint::native_combat_view(const bootstrap::Offer& verifie
        !nc::same_owner(*p_->native_combat_request,f->scope)||now<p_->native_combat_received||
        !native_npc_identity::matches({*own->row,own->grant,own->sequence},f->scope))return {};
     return nc::presentation(f,std::chrono::duration_cast<std::chrono::milliseconds>(now-p_->native_combat_received).count());
+}
+
+bool Endpoint::capture_native_combat_shots()const{
+    if(!p_->server||!p_->dropin||!is_ready()||!p_->ground_open()||!p_->entity_base)return false;
+    const auto now=Clock::now();
+    for(const auto& [peer,probe]:p_->probes)if(probe.control&&probe.control->native_guest.combat.shots_requested&&p_->native_combat_current(peer,probe,now))return true;
+    return false;
+}
+bool Endpoint::record_native_combat_shot(std::uint32_t world,const native_combat::Row& actual){
+    namespace nc=native_combat;
+    if(!capture_native_combat_shots()||world!=ground_generation()||p_->native_combat_shot_serial==UINT64_MAX||!nc::valid(actual)||
+       actual.domain==nc::Domain::companion||actual.stock.kind!=nc::Kind::fire||actual.held!=section_id("wpn_pm"))return false;
+    const auto now=Clock::now();nc::Shot shot{actual.domain,actual.id,p_->native_combat_shot_serial+1,actual.model,actual.held,actual.stock.held_model,actual.stock.clip,actual.addons,actual.cm,0};
+    if(!p_->shot_source_current(shot,now))return false;
+    p_->expire_native_combat_shots(now);
+    if(p_->native_combat_shots.size()>=nc::shot_queue_limit)p_->native_combat_shots.pop_front();
+    p_->native_combat_shots.push_back({shot,now});p_->native_combat_shot_serial=shot.serial;return true;
+}
+native_combat::ShotRows Endpoint::native_combat_shots_view(const bootstrap::Offer& verified)const{
+    namespace nc=native_combat;
+    nc::ShotRows rows;const auto now=Clock::now();const auto live=dropin_offer();const auto& own=p_->native_guest_actor_mirror.view();
+    if(!live||!bootstrap::same(*live,verified)||!p_->native_combat_shots_requested||!p_->native_combat_current(now)||!own||!own->row)return rows;
+    for(const auto& [at,event]:p_->native_combat_guest_shots){
+        if(now<at||!nc::same_owner(*p_->native_combat_request,event.scope)||!native_npc_identity::matches({*own->row,own->grant,own->sequence},event.scope))continue;
+        const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(now-at).count();
+        if(elapsed>=nc::shot_ttl_ms-event.shot.source_age_ms)continue;
+        rows.push_back(event.shot);
+    }
+    return rows;
 }

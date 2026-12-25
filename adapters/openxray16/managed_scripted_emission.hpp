@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -8,15 +9,29 @@ namespace oxrmp::managed_scripted_emission {
 // Local authored-script call only. No wire data, actor selection, client HP,
 // guessed WFX timing, radius or damage derived from the story actor.
 enum class Result:int {recovery=-2,unavailable=-1,sheltered=0,applied=1};
+// Transport gates can rotate even when the real stock scene and ALife
+// state did not reload. Keep them in the source receipt, but never let a
+// socket or ground generation rotation reset the canonical pulse history.
 struct World {
-    std::uint64_t epoch{},level{};std::uint32_t generation{};
-    bool operator==(const World& b)const noexcept{return epoch==b.epoch&&level==b.level&&generation==b.generation;}
-    bool valid()const noexcept{return epoch&&level&&generation;}
-    bool newer(const World& b)const noexcept{return epoch>b.epoch||(epoch==b.epoch&&generation>b.generation);}
+    std::uint64_t epoch{},level{};std::uint32_t generation{};std::uint64_t scene{},load{};
+    bool operator==(const World& b)const noexcept{return epoch==b.epoch&&level==b.level&&generation==b.generation&&scene==b.scene&&load==b.load;}
+    bool valid()const noexcept{return epoch&&level&&generation&&scene&&load;}
+    bool same_history(const World& b)const noexcept{return level==b.level&&scene==b.scene&&load==b.load;}
+    bool newer_history(const World& b)const noexcept{return scene>=b.scene&&load>=b.load&&(scene>b.scene||load>b.load);}
+    bool transport_current(const World& b)const noexcept{return epoch>b.epoch||(epoch==b.epoch&&generation>=b.generation);}
 };
+// Only the actual successful stock save-load/new-game completion hooks call
+// native_load_completed. No save writer, online fence or guest reconnect.
+inline std::atomic<std::uint64_t>& load_sequence(){static std::atomic<std::uint64_t> value{0};return value;}
+inline void native_load_completed()noexcept{
+    auto& serial=load_sequence();auto n=serial.load(std::memory_order_relaxed);
+    while(n!=UINT64_MAX&&!serial.compare_exchange_weak(n,n+1,std::memory_order_release,std::memory_order_relaxed)){}
+}
+inline std::uint64_t native_load_serial()noexcept{const auto n=load_sequence().load(std::memory_order_acquire);return n==UINT64_MAX?0:n;}
 struct Pulse {
     World world;std::uint32_t serial{};std::uint16_t shelter{};std::string effect;float loss{};
     bool operator==(const Pulse& b)const noexcept{return world==b.world&&serial==b.serial&&shelter==b.shelter&&effect==b.effect&&loss==b.loss;}
+    bool same_event(const Pulse& b)const noexcept{return world.same_history(b.world)&&serial==b.serial&&shelter==b.shelter&&effect==b.effect&&loss==b.loss;}
 };
 inline bool valid(const Pulse& p)noexcept{return p.world.valid()&&p.serial&&p.shelter&&p.shelter!=UINT16_MAX&&
     !p.effect.empty()&&p.effect.size()<=128&&std::isfinite(p.loss)&&p.loss>0.f&&p.loss<=1.f;}
@@ -40,7 +55,8 @@ inline std::optional<Readback> expected(const Condition& c,float loss)noexcept{
 }
 // Canonical local high water survives an individual native row/role close.
 // A duplicate exact last pulse is a read-only receipt; old or altered pulse
-// ID never starts again. A new, genuinely newer world is a distinct history.
+// ID never starts again. Only a genuinely newer stock scene or successful
+// ALife load/new game permits a distinct pulse history.
 class Ledger final {
     std::optional<Pulse> last_;Result result_=Result::unavailable;bool busy_{};
     std::optional<Readback> health_;
@@ -49,10 +65,11 @@ public:
     std::optional<Result> replay(const Pulse& p)const noexcept{
         if(!valid(p)||busy_)return Result::unavailable;
         if(!last_)return {};
-        if(!(p.world==last_->world))return p.world.newer(last_->world)?std::nullopt:std::optional<Result>{Result::unavailable};
+        if(!p.world.same_history(last_->world))return p.world.newer_history(last_->world)?std::nullopt:std::optional<Result>{Result::unavailable};
         if(result_==Result::recovery)return Result::recovery;
         if(p.serial<last_->serial)return Result::unavailable;
-        if(p.serial==last_->serial)return p==*last_?result_:Result::unavailable;
+        if(p.serial==last_->serial)return p.same_event(*last_)?result_:Result::unavailable;
+        if(!p.world.transport_current(last_->world))return Result::unavailable;
         return {};
     }
     bool begin(const Pulse& p){
@@ -69,7 +86,7 @@ public:
         health_=hp;busy_=false;result_=Result::applied;return true;
     }
     void fault(const Pulse& p)noexcept{if(last_&&*last_==p){busy_=false;result_=Result::recovery;health_.reset();}}
-    std::optional<Readback> readback(const Pulse& p)const noexcept{return last_&&*last_==p&&result_==Result::applied?health_:std::nullopt;}
+    std::optional<Readback> readback(const Pulse& p)const noexcept{return last_&&p.same_event(*last_)&&result_==Result::applied?health_:std::nullopt;}
 };
 inline Ledger& ledger(){static Ledger value;return value;}
 }

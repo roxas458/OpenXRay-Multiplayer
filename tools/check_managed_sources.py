@@ -56,6 +56,7 @@ CHECKS = (
     ("check_probe_reliable_priority.py", ""),
     ("check_native_combat_relevance.py", ""),
     ("check_native_combat_freshness.py", ""),
+    ("check_native_stock_shot_source.py", ""),
     ("check_local_relay_source.py", ""),
     ("check_manual_shared_rejoin.py", "flag"),
     ("check_managed_returning_source.py", ""),

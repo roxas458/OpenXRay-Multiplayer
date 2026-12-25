@@ -469,6 +469,8 @@ bool capture_native_npc_perception() noexcept{return endpoint&&is_host()&&shared
 void publish_native_npc_perception(std::uint32_t world,const native_npc_perception::HostRows& rows){if(endpoint&&is_host()&&shared_campaign())endpoint->observe_native_npc_perception(world,rows);}
 bool capture_native_combat() noexcept{return endpoint&&is_host()&&shared_campaign()&&endpoint->capture_native_combat();}
 void publish_native_managed_combat(const std::vector<native_combat::ManagedSample>& rows){if(endpoint&&is_host()&&shared_campaign())endpoint->publish_native_managed_combat(rows);}
+bool capture_native_combat_shots() noexcept{return endpoint&&is_host()&&shared_campaign()&&endpoint->capture_native_combat_shots();}
+bool record_native_combat_shot(std::uint32_t world,const native_combat::Row& actual){return endpoint&&is_host()&&shared_campaign()&&endpoint->record_native_combat_shot(world,actual);}
 
 namespace {
 bool local_observer_actions(const observer_control::Lease& lease){

@@ -36,7 +36,20 @@ assert 'native::ground_generation()!=world' in fault and 'managed_death(' not in
 assert 'if(managed_scripted_emission::ledger().busy())return true;' in recovery
 frame=read('adapters/openxray16/native_guest_managed_frame.inc');assert 'party_rollback::managed_death(*edge)' in frame
 ledger=read('adapters/openxray16/managed_scripted_emission.hpp')
-assert 'p.serial<last_->serial' in ledger and 'p==*last_?result_' in ledger and 'result_==Result::recovery' in ledger
+assert 'p.serial<last_->serial' in ledger and 'p.same_event(*last_)?result_' in ledger and 'result_==Result::recovery' in ledger
+# Source transport is exact at pulse admission, but transport rotation alone
+# cannot reset the native high water. Real scene birth or successful ALife
+# load/new game is the only newer history.
+assert 'p.world.same_history(last_->world)' in ledger and 'p.world.newer_history(last_->world)' in ledger
+assert 'scene>=b.scene&&load>=b.load&&(scene>b.scene||load>b.load)' in ledger
+assert 'p.world.transport_current(last_->world)' in ledger
+assert 'private_route_native::scene_serial(scene),se::native_load_serial()' in pulse
+assert 'private_route_native::scene_serial(scene)!=pulse.world.scene||se::native_load_serial()!=pulse.world.load' in pulse
+assert 'void managed_emission_native_history_loaded() noexcept{managed_scripted_emission::native_load_completed();}' in recovery
+assert 'void loaded(const char* slot,const party_disk::Pinned& bytes,bool matched) noexcept {\n    using namespace impl;\n    managed_emission_native_history_loaded();' in recovery
+new_game=(pin/'src/xrGame/alife_update_manager.cpp').read_text(encoding='utf-8-sig')
+assert new_game.count('Msg("* New game is successfully created!");')==1
+assert 'Msg("* New game is successfully created!");\\n    oxrmp::party_rollback::managed_emission_native_history_loaded();' in read('tools/patch_transfer_preview.py')
 assert 'if(replay(p))return false;' in ledger and 'result_=Result::sheltered' in ledger and 'result_=Result::applied' in ledger
 patch=read('tools/patch_openxray.py');assert 'oxrmp_emission_health_pulse' in patch and 'managed_scripted_emission_native.inc' in patch
 assert 'OXRMP_CommitScriptedEmission' in read('tools/patch_host_body.py')

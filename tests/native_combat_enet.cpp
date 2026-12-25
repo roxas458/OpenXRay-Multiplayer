@@ -94,6 +94,23 @@ int main()try{
     capture=true;
     wait("new genuine stock capture",[&]{pump();const auto v=guest.native_combat_view(o);return v&&v->op==nc::Op::timed_snapshot&&v->rows.size()==2&&v->source_age_ms.size()==2&&
         std::all_of(v->source_age_ms.begin(),v->source_age_ms.end(),[](auto age){return age<100;});});
+    // The test-only source supplies simulated receipt observations, never a
+    // stock input or projectile. The actual engine source is separately
+    // fenced behind the primary-thread post-AddBullet ownership proof.
+    wait("explicit actual shot subscription",[&]{pump();return host.capture_native_combat_shots();});
+    const auto no_clip=nc::from_world(actual_npc);CHECK(no_clip&&no_clip->stock.kind==vo::Kind::fire);
+    CHECK(!host.record_native_combat_shot(host.ground_generation()+1,*no_clip));
+    CHECK(!host.record_native_combat_shot(host.ground_generation(),*nc::from_world(actual_host)));
+    CHECK(host.record_native_combat_shot(host.ground_generation(),*no_clip));
+    wait("actual shot receipt without fabricated clip",[&]{pump();const auto rows=guest.native_combat_shots_view(o);return rows.size()==1&&rows.front().id==npc.id&&!rows.front().clip&&rows.front().serial==1;});
+    CHECK(old.native_combat_shots_view(lo).empty());
+    actual_npc.kind=vo::Kind::fire;actual_npc.clip=attack;actual_npc.actual->clip=attack;
+    wait("observed exact native fire clip",[&]{pump();const auto v=guest.native_combat_view(o);const auto* n=nc::match(v,nc::Domain::npc,npc.id,model);return n&&n->stock.clip==attack;});
+    const auto with_clip=nc::from_world(actual_npc);CHECK(with_clip&&host.record_native_combat_shot(host.ground_generation(),*with_clip));
+    CHECK(host.record_native_combat_shot(host.ground_generation(),*with_clip));
+    wait("two distinct ordered fixture shot receipts",[&]{pump();const auto v=guest.native_combat_view(o);const auto shots=guest.native_combat_shots_view(o);return nc::matching_shot(nc::match(v,nc::Domain::npc,npc.id,model),shots)==3;});
+    wait("genuine source-age shot expiry",[&]{pump();return guest.native_combat_shots_view(o).empty();});
+    actual_npc.kind=vo::Kind::idle;actual_npc.clip=0;actual_npc.actual->clip=0;
     dense=true;
     wait("nearest actual combat despite dense far census",[&]{pump();const auto v=guest.native_combat_view(o);const auto* shooter=nc::match(v,nc::Domain::npc,nearby.id,model);
         return shooter&&shooter->stock.kind==vo::Kind::fire&&shooter->stock.clip==attack&&v->rows.size()==3&&
@@ -124,7 +141,7 @@ int main()try{
     wait("real action without clip",[&]{pump();guest.acknowledge_native_guest_role(o,member,grant,local);auto v=guest.native_combat_view(o);const auto* row=nc::match(v,nc::Domain::host,0,model);return row&&row->stock.kind==vo::Kind::reload&&!row->stock.clip&&nc::overlay(*row)->kind==vo::Kind::idle;});
     role_live=false;publish_subject=false;capture=false;
     wait("actual source withdrawal",[&]{pump();auto v=guest.native_combat_view(o);return v&&v->rows.empty();});
-    CHECK(!host.publish_native_managed_combat({sample_managed()}));host.fence_dropin();proof.reset();role.reset();wait("exact recipient revoked",[&]{pump();return !guest.dropin_offer()&&!guest.native_combat_view(o);});
+    CHECK(!host.publish_native_managed_combat({sample_managed()}));host.fence_dropin();proof.reset();role.reset();wait("exact recipient revoked",[&]{pump();return !guest.dropin_offer()&&!guest.native_combat_view(o)&&guest.native_combat_shots_view(o).empty();});
     CHECK(!guest.id()&&!guest.ready()&&!guest.is_ready()&&host.sync_members().empty());
     std::cout<<"NATIVE_COMBAT_OV9_ENET_OK actual stock visual state, no old wire leak, candidate/ACK exact and no self/false managed body, withdrawal\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

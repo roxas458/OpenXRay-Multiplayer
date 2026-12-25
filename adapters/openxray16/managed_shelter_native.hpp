@@ -6,6 +6,7 @@
 #include "environment_native.hpp"
 #include "host_agent_source.hpp"
 #include "checkpoint_hooks.hpp"
+#include "private_route_hooks.hpp"
 #include "xrEngine/xr_collide_form.h"
 #include <typeinfo>
 #endif
@@ -94,7 +95,8 @@ inline int scripted_emission_health_pulse(double restrictor,double serial,double
            !std::isfinite(env.wfx_time)||env.wfx_time<=0.f||env.wfx_time>86400.f)return unavailable;
         const auto source=environment_native::read_shelter_target();auto* target=source.target;
         if(source.guide.phase!=ShelterPhase::target||!target||target->ID()!=restrictor||!owned(*target))return unavailable;
-        const se::Pulse pulse{{native::connection_epoch(),native::campaign_level(),native::ground_generation()},
+        const se::Pulse pulse{{native::connection_epoch(),native::campaign_level(),native::ground_generation(),
+            private_route_native::scene_serial(scene),se::native_load_serial()},
             static_cast<std::uint32_t>(serial),static_cast<std::uint16_t>(restrictor),env.CurrentWeatherName.c_str(),static_cast<float>(loss)};
         if(!se::valid(pulse))return unavailable;
         // Observe the actual live WFX, not the presentation cache or an
@@ -107,7 +109,8 @@ inline int scripted_emission_health_pulse(double restrictor,double serial,double
                runtime::campaign_actions_blocked()||native::ordinary_host_pending()||checkpoints::travel_active()||Device.Paused()||g_bRendering||
                !g_pGamePersistent||&g_pGamePersistent->Environment()!=&env||!env.bWFX||env.CurrentWeather!=weather||env.Current[0]!=first||
                env.Current[1]!=second||env.wfx_time!=remaining||env.CurrentWeatherName.empty()||pulse.effect!=env.CurrentWeatherName.c_str()||
-               native::connection_epoch()!=pulse.world.epoch||native::campaign_level()!=pulse.world.level||native::ground_generation()!=pulse.world.generation)return false;
+               native::connection_epoch()!=pulse.world.epoch||native::campaign_level()!=pulse.world.level||native::ground_generation()!=pulse.world.generation||
+               private_route_native::scene_serial(scene)!=pulse.world.scene||se::native_load_serial()!=pulse.world.load)return false;
             const auto checked=environment_native::read_shelter_target();
             return checked.target==target&&checked.guide==source.guide&&owned(*target);
         };
