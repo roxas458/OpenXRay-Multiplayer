@@ -86,6 +86,7 @@ class ArrivalExport final {
     route::Capture capture_;
     std::filesystem::path root_;
     std::string slot_;
+    std::thread::id thread_=std::this_thread::get_id();
     bool captured_{},attempted_{},entered_{};
     ArrivalExport(route::Owner owner,personal::CheckpointKey key,route::Capture capture,std::filesystem::path root,std::string slot)
         :owner_(std::move(owner)),loaded_(key),capture_(std::move(capture)),root_(std::move(root)),slot_(std::move(slot)){}
@@ -95,7 +96,7 @@ public:
     const std::string& slot()const noexcept{return slot_;}
     bool current(const route::Owner& live,personal::CheckpointKey key)const noexcept{
         try{
-            if(!route::same_owner(owner_,live)||!route::same_key(loaded_,key)||!route::owner_valid(live))return false;
+            if(thread_!=std::this_thread::get_id()||!route::same_owner(owner_,live)||!route::same_key(loaded_,key)||!route::owner_valid(live))return false;
             const personal::Store store(root_);const auto group=store.load_checkpoint(live.profile,live.campaign,key);
             return group.status==personal::Status::restored&&route::exact_members(group.members,capture_.members);
         }catch(...){return false;}
@@ -104,7 +105,7 @@ public:
         try{if(captured_||attempted_||!current(live,key))return {};captured_=true;return capture_;}catch(...){return {};}
     }
     bool enter(const char* slot,const route::Owner& live,personal::CheckpointKey key)noexcept{
-        if(!captured_||attempted_||!slot||slot_!=slot)return false;
+        if(thread_!=std::this_thread::get_id()||!captured_||attempted_||!slot||slot_!=slot)return false;
         attempted_=true;return entered_=current(live,key);
     }
     bool entered()const noexcept{return entered_;}

@@ -89,6 +89,9 @@ int main(){
     CHECK(!next->current(another,arrival_key));
     auto wrong_key=arrival_key;wrong_key.receipt++;
     CHECK(!next->current(fresh,wrong_key));
+    bool foreign_thread=false;std::thread no_owner([&]{
+        foreign_thread=!next->current(fresh,arrival_key)&&!next->take(fresh,arrival_key)&&!next->enter(next->slot().c_str(),fresh,arrival_key);
+    });no_owner.join();CHECK(foreign_thread);
     CHECK(next->current(fresh,arrival_key));
     const auto capture=next->take(fresh,arrival_key);
     CHECK(capture&&pr::exact_members(capture->members,live)&&!next->take(fresh,arrival_key));
