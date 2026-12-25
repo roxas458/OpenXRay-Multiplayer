@@ -19,7 +19,7 @@ def main():
     # New exact loaded original callback discovery; the one supported read
     # condition uses the participant's complete host-native child ownership.
     ordered(native,'metadata::dialogue_xml','actual.Load(dialog)','metadata::loaded_dialogue','stock_script_shape::review')
-    assert 'member_supplies(*actor,*s)' in native and 'entity->owner!=companion->owner' in native
+    assert 'member_supplies(*actor,*s,*gb)' in native and 'entity->owner!=companion->owner' in native
     assert 'server_children!=ids' in native and 'check->actor!=actor' in native
     assert 'Status::personal_effect_unavailable' in native and 'Status::missing_member_item' in native
     assert 'if(!shape->action.empty())' in native and 'if(!action)return {};' in native
@@ -32,19 +32,25 @@ def main():
     ordered(commit,'story->TransferInfo','const auto immediate=canonical()','metadata::loaded_task(*v->root,*current_xml)','UpdateState()','Level().GameTaskManager().SetTaskState','gate().finish','stock_quest::refresh_canonical_journal()')
     old=native[native.index('Status commit('):native.index('bool conversation_active()')]
     ordered(old,'gate().take','execute(&*v')
-    multi=native[native.index('ConversationResult conversation_choose('):native.index('ConversationResult conversation_begin_normal(')]
+    multi=native[native.index('ConversationResult choose_checked('):native.index('ConversationResult conversation_begin_normal(')]
     ordered(multi,'inspect_graph','conversation().choose','gate().take','execute(&terminal')
     managed=native[native.index('bool managed_exact('):]
     assert 's.role!=guest_story::Role::managed_host_participant' in managed and 'endpoint.native_guest_role_current(lease)' in managed
     assert 's.lease_life.same(lease.body_lifetime())' in managed and 'grant->scope.identity.birth==s.managed->birth' in managed
-    assert 'conversation_choose(ticket,exact,req.token,req.row)' in managed and 'conversation_begin(ticket,exact)' in managed
-    assert 'member_supplies(CActor& a,const Scope& s)' in native and 'if(s.role==guest_story::Role::managed_host_participant)return {};' in native
+    assert 'choose_checked(ticket,exact,req.token,req.row,gs::verified_managed_dialogue_contact)' in managed and 'begin_checked(ticket,exact,gs::verified_managed_dialogue_contact,true)' in managed
+    assert 'member_supplies(CActor& a,const Scope& s,const Bag& stamped)' in native and '!verified_supply_bag(stamped))return {};' in native and 'pending_inventory::sample_managed(*s)' in native
     registry=text('adapters/openxray16/native_guest_registry.hpp')
     owner=text('adapters/openxray16/native_guest_host_runtime.hpp')
-    visitor=registry[registry.index('bool visit_managed_actions'):registry.index('bool detach_lifecycle')]
-    ordered(visitor,'endpoint_.native_guest_role_current(lease)','guest_story::native::verified_scope','visit(endpoint_,lease,story,witness)')
+    visitor=registry[registry.index('bool visit_managed_quest'):registry.index('bool detach_lifecycle')]
+    ordered(visitor,'endpoint_.native_guest_role_current(lease)','guest_story::native::verified_managed_motion_scope','visit(endpoint_,lease,story,witness)')
     assert 'typed_stock_quest::native::conversation_update_managed(endpoint,lease,story,witness)' in owner
     assert 'typed_stock_quest::native::conversation_cancel_managed(local->lease)' in owner
+    reader=text('adapters/openxray16/guest_story_native.inc')
+    contact=reader[reader.index('std::optional<HostActorView> verified_managed_dialogue_contact('):reader.index('bool enter(')]
+    ordered(contact,'verified_managed_motion_scope(ticket,current)','registered_managed','managed_relation::source','managed_relation::matches')
+    assert 'gs::verified_managed_dialogue_contact' not in native[:native.index('bool conversation_update_managed(')]
+    assert 'if(!near||' in native and 'tfGetRelationType(&a)' in native and 'NO_REPUTATION' in native
+    assert 'gate().finish' in commit and 'read_actor(ticket,witness)' in commit
     assert native.count('story->TransferInfo')==1
     assert 'metadata::dialogue_graph_xml' in native and 'metadata::loaded_graph' in native
     assert 'native::talk_claim_current(*request)' in native and 'native::talk_finish_checked(*request,DialogueResult::accepted)' in native
@@ -56,9 +62,9 @@ def main():
     assert not any(x in commit for x in ('db.actor','RunTalkDialog(','SayPhrase(','GiveGameTaskToActor(','get_money()+','set_money(','DropItem(','Take('))
     assert 'if(menu_session::wants_campaign()&&typed_stock_quest::native::poisoned())return true;' in runtime
     rollback=text('adapters/openxray16/party_rollback_runtime.inc')
-    assert 'return !impl::typed_story_unsafe()&&native::shared_campaign()&&native::is_host();' in rollback
-    assert 'if(typed_story_unsafe()){r.incoming.reset();personal_checkpoint_native::finish(false);return;}' in rollback
-    assert '(!exclusive&&native::is_host()&&typed_story_unsafe())' in rollback
+    assert 'return !impl::r.managed_frozen&&!impl::typed_story_unsafe()&&native::shared_campaign()&&native::is_host();' in rollback
+    assert 'if(r.managed_frozen||typed_story_unsafe()){r.incoming.reset();personal_checkpoint_native::finish(false);return;}' in rollback
+    assert '(!exclusive&&native::is_host()&&(r.managed_frozen||typed_story_unsafe()))' in rollback
     assert '(typed_story_unsafe()||native::ordinary_host_pending()' in rollback
     assert '#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)\n#include "typed_stock_native.inc"' in runtime
     for f in (ROOT/'adapters').rglob('*'):

@@ -6,6 +6,7 @@
 #include "alife_object_registry.h"
 #if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
 #include "CharacterPhysicsSupport.h"
+#include "managed_relation_native.hpp"
 #include "PHMovementControl.h"
 #include "ActorCondition.h"
 #include "xrPhysics/IPHWorld.h"
@@ -152,6 +153,18 @@ std::optional<HostActorView> verified_host_actor(const Book::Ticket& ticket,cons
         if(!actor||!owner||!entity||!entity->owner)return {};
         return HostActorView{*s,actor,owner,entity,entity->owner,&Level()};
     }catch(...){return {};}
+}
+std::optional<HostActorView> verified_managed_dialogue_contact(const Book::Ticket& ticket,const Book::Witness& current)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
+    try{
+        const auto scope=verified_managed_motion_scope(ticket,current);if(!scope)return {};
+        auto host=registered_managed(*scope);if(!host||!host->actor||!host->entity)return {};
+        const auto seed=managed_relation::source(*host->entity);
+        return seed&&managed_relation::matches(*host->actor,*seed)?host:std::nullopt;
+    }catch(...){return {};}
+#else
+    (void)ticket;(void)current;return {};
+#endif
 }
 bool enter(const Book::Ticket& ticket,const Book::Witness& admission_current)noexcept{
     try{return book().enter(ticket,[&](const Scope& exact){return exact.role==Role::managed_host_participant?managed_controller(exact,admission_current,Access::actions):

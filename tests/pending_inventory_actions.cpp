@@ -1,4 +1,5 @@
 #include "pending_inventory_actions.hpp"
+#include "managed_supply_checkpoint.hpp"
 #include "oxrmp/campaign.hpp"
 #include <chrono>
 #include <filesystem>
@@ -43,6 +44,27 @@ int main(){
         CHECK(pi::prepare(store,profile,campaign,missing,*managed,pi::Approval::returning,proof,true));
         CHECK(!pi::prepare(store,profile,campaign,checkpoint,*key,pi::Approval::first,proof,true)); // no starter substitution
         CHECK(!pi::prepare(store,profile,campaign,{checkpoint.level,555,500},*managed,pi::Approval::first,proof,true));
+        managed_supply::Handoff custody; lifetime::Owner born,other;
+        managed_supply::Source previous{profile,campaign,missing,state->front()};
+        CHECK(!custody.snapshot(previous));
+        const auto next=custody.acquire(previous,born.mark());CHECK(next&&*next==state->front().state);
+        CHECK(!custody.snapshot(previous)&&!custody.acquire(previous,other.mark())&&!custody.retire(other.mark(),*next));
+        auto changed=*next;changed.money=271u;changed.items[1].count=1;
+        CHECK(custody.retire(born.mark(),changed));
+        const auto saved=custody.snapshot(previous);CHECK(saved&&saved->members.front().state==changed);
+        auto wrong=previous;++wrong.checkpoint.receipt;CHECK(!custody.snapshot(wrong)&&!custody.acquire(wrong,other.mark()));
+        const auto joined=custody.acquire(previous,other.mark());CHECK(joined&&*joined==changed);
+        CHECK(!custody.retire(born.mark(),*next)&&custody.retire(other.mark(),changed));
+        const personal::CheckpointKey target{missing.level,713,900};
+        CHECK(store.seal_checkpoint(profile,campaign,target,custody.snapshot(previous)->members).status==personal::Status::created);
+        CHECK(store.load_checkpoint(profile,campaign,target).members.front().state==changed);
+        CHECK(store.load_checkpoint(profile,campaign,missing).members.front().state==*next);
+        auto stocked=changed;stocked.items.front().count=3;
+        const personal::CheckpointKey stock_key{missing.level,714,900};
+        CHECK(store.seal_checkpoint(profile,campaign,stock_key,{{*managed,state->front().expected_revision,stocked}}).status==personal::Status::created);
+        CHECK(!pi::prepare(store,profile,campaign,stock_key,*managed,pi::Approval::returning,proof));
+        const auto stock=pi::prepare(store,profile,campaign,stock_key,*managed,pi::Approval::returning,proof,true);
+        CHECK(stock&&stock->front().state==stocked);
         CHECK(store.join(*key,personal::Arrival::returning).record->state==personal::starter());
     }
     bool changes=false,reachable=true,paired=true;ri::Point foot{1,2,3};

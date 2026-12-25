@@ -21,6 +21,14 @@ int main(){
     bad=n;bad.scope.actor_sequence++;CHECK(s::transition(actor,f,next,bad,config)==s::Transition::reject);
     auto far=next;far.body.position[0]+=500;bad=n;bad.sample->body=far.body;CHECK(s::transition(actor,f,far,bad,config)==s::Transition::reject);
     bad=n;bad.sample->elapsed_seconds=f.sample->elapsed_seconds;CHECK(s::transition(actor,f,next,bad,config)==s::Transition::reject);
+    // Actual stock path may curve or come to a dead stop between snapshots;
+    // instantaneous endpoint speeds are not a displacement proof.
+    auto start=f;auto stop=n;start.sample->path_distance=10.;stop.sample->path_distance=10.36;
+    stop.sample->velocity={0,0,0};stop.sample->elapsed_seconds=start.sample->elapsed_seconds+.05;
+    CHECK(s::transition(actor,start,next,stop,config)==s::Transition::advance);
+    stop.sample->path_distance=10.05;CHECK(s::transition(actor,start,next,stop,config)==s::Transition::reject);
+    stop.sample->path_distance=9.9;CHECK(s::transition(actor,start,next,stop,config)==s::Transition::reject);
+    stop.sample->path_distance.reset();CHECK(s::transition(actor,start,next,stop,config)==s::Transition::reject);
     s::Envelope old{.35f,1.6f},small{.35f,1.f},wide{.40f,1.f};
     const s::Point a{0,0,0},b{0,.4f,1};
     auto ceiling=[](const s::Point&,const s::Point&,s::Envelope e){return e.height<=1.1f;};

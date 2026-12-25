@@ -105,6 +105,52 @@ bool CPHWorld::ReadHostPrimaryPair(CPHCharacter* other,IPhysicsShellHolder* owne
        !HostPrimaryPairResourcesCurrent()||p.last_step>step){p.revoked=true;return false;}
     out={p.joints,p.last_step};return true;
 }
+// Apply the stock, locally installed same-radius capsule change without
+// moving its ODE body, changing restrictors, stepping or freezing the
+// ordinary game world. A blocked expansion just leaves the old stance.
+bool CPHWorld::TryHostPrimaryStance(const CObjectSpace* os,const CObjectList* lo,CPHCharacter* body,IPhysicsShellHolder* owner,
+    CPHCharacter* story_body,IPhysicsShellHolder* story_owner,const Fvector& old_size,const Fvector& next)noexcept{
+    u64 step{};OXRMPHostPrimaryContactSample contact{};
+    if(!HostBodyExact(os,lo,body,owner,step)||!ReadHostPrimaryPair(story_body,story_owner,contact)||
+       !same_vector(old_size,oxrmp_host_body_params.size)||!finite_vector(next)||next.x!=old_size.x||next.z!=old_size.z||
+       next.y<.2f||next.y>3.2f)return false;
+    if(same_vector(old_size,next))return true;
+    Fvector foot;body->GetPosition(foot);
+    // Relative local transforms of the native wheel/shell/hat stay
+    // inside this column. Reuse the stock level CDB, conservative bounds
+    // and current broadphase to reject ceilings, walls and nearby actors.
+    try{
+        const auto* model=const_cast<CObjectSpace*>(os)->GetStaticModel();if(!model)return false;
+        PreparedWorldCapture geometry{};geometry.space=const_cast<CObjectSpace*>(os);geometry.objects=const_cast<CObjectList*>(lo);
+        geometry.triangles=model->get_tris();geometry.vertices=model->get_verts();geometry.triangle_count=model->get_tris_count();geometry.vertex_count=model->get_verts_count();
+        geometry.bounds=os->GetBoundingVolume();geometry.material_count=GMLib.CountMaterial();
+        auto envelope=next;
+        // Exact stock SetBox clamps a negative cylinder height to .01.
+        const float diameter=std::min(next.x,next.z);if(envelope.y<diameter)envelope.y=diameter+.01f;
+        if(!geometry.triangles||!geometry.vertices||!geometry.triangle_count||!geometry.vertex_count||!finite_bounds(geometry.bounds)||
+           !geometry.material_count||!body_clearance(geometry,foot,envelope))return false;
+        Fvector half,center;half.mul(envelope,.5f);center.set(foot);center.y+=half.y;
+        xr_vector<ISpatial*> nearby;g_pGamePersistent->SpatialSpacePhysic.q_box(nearby,0,STYPE_PHYSIC,center,half);
+        if(nearby.size()!=1||nearby.front()!=static_cast<ISpatial*>(oxrmp_host_body))return false;
+    }catch(...){return false;}
+    const auto old=oxrmp_host_body_params;auto resized=old;resized.size=next;
+    if(!resized.restrictor_height)resized.restrictor_height=old.size.y;
+    auto apply=[&](const OXRMPPreparedBodyParams& p){
+        dVector3 dims={p.size.x,p.size.y,p.size.z};body->SetBox(dims);
+        oxrmp_host_body_params=p;oxrmp_host_body->spatial_move();
+    };
+    auto exact=[&]{
+        Fvector after;body->GetPosition(after);u64 now{};
+        return same_vector(foot,after)&&HostBodyExact(os,lo,body,owner,now)&&now==step;
+    };
+    apply(resized);
+    if(exact()&&ReadHostPrimaryPair(story_body,story_owner,contact))return true;
+    apply(old);if(!exact())std::abort();return false;
+}
+bool oxrmp_try_host_primary_stance(const CObjectSpace* os,const CObjectList* lo,CPHCharacter* b,IPhysicsShellHolder* owner,
+    CPHCharacter* story_body,IPhysicsShellHolder* story_owner,const Fvector& old_size,const Fvector& next_size)noexcept{
+    return ph_world&&ph_world->TryHostPrimaryStance(os,lo,b,owner,story_body,story_owner,old_size,next_size);
+}
 // Explicit local native APIs only. No runtime automatically arms this stage;
 // the private cold friend below is not available through these exports.
 bool oxrmp_arm_host_actor0_primary_contact(const CObjectSpace* os,const CObjectList* lo,CPHCharacter* managed,IPhysicsShellHolder* owner,

@@ -26,7 +26,7 @@ inline bool flags(const std::vector<std::string>& have,const std::vector<std::st
     return true;
 }
 inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
-    if(!tq::id(g.id)||g.caption.size()>journal_description_max||g.nodes.size()<2||g.nodes.size()>24||!flags(g.have,g.lacks)||
+    if(!tq::id(g.id)||g.caption.size()>journal_description_max||g.nodes.empty()||g.nodes.size()>24||!flags(g.have,g.lacks)||
        (!g.condition.empty()&&!tq::id(g.condition)))return {};
     std::set<std::string> ids;
     for(const auto& n:g.nodes){
@@ -35,7 +35,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
            (!n.info.empty()&&!tq::id(n.info))||n.next.size()>8||(n.finalizer&&!n.next.empty()))return {};
         std::set<std::string> edges;for(const auto& k:n.next)if(!tq::id(k)||!edges.insert(k).second)return {};
     }
-    const auto* root=g.get("0");if(!root||root->next.empty()||!root->condition.empty())return {};
+    const auto* root=g.get("0");if(!root||!root->condition.empty()||(root->next.empty()&&(g.nodes.size()!=1||root->info.empty())))return {};
     std::map<std::string,bool> parity;std::set<std::string> stack;
     std::function<bool(const Node&,bool)> visit=[&](const Node& n,bool guest){
         if(stack.count(n.id))return false;
@@ -87,7 +87,7 @@ struct Offer{std::uint64_t token{};std::vector<Choice> options;};
 struct Step{std::string selected,npc_reply;std::optional<Offer> next;std::optional<tq::Definition> quest;};
 class Session final{
     using Time=tq::Clock::time_point;
-    std::optional<Frame> frame_;std::optional<Offer> offer_;Time until_{};
+    std::optional<Frame> frame_;std::vector<Frame> topics_;std::optional<Offer> offer_;Time until_{};
     std::uint64_t next_{};const std::thread::id thread_=std::this_thread::get_id();
     bool owner()const noexcept{return thread_==std::this_thread::get_id();}
     static bool eligible(const Frame& f,const Node& n){return f.eligible.count(n.id)!=0;}
@@ -118,11 +118,37 @@ public:
     bool expired(Time now)const noexcept{return active()&&(!tq::valid(frame_->scope)||now>=until_);}
     std::optional<Offer> offer()const {return active()?offer_:std::nullopt;}
     const Frame* frame()const noexcept{return active()?&*frame_:nullptr;}
-    void clear()noexcept{if(owner()){offer_.reset();frame_.reset();until_={};}}
+    void clear()noexcept{if(owner()){offer_.reset();frame_.reset();topics_.clear();until_={};}}
     std::optional<Offer> begin(const Frame& f,Time now)noexcept{
         if(!owner()||active())return {};
         try{if(!valid(f))return {};frame_=f;until_=now+std::chrono::seconds(20);
             auto first=choices(f,{"0"});if(!first)clear();return first;
+        }catch(...){clear();return {};}
+    }
+    bool selecting_topic()const noexcept{return active()&&!topics_.empty();}
+    // The host chooses no topic on the member's behalf. Options are actual
+    // reachable original root labels, sorted by stock priority then stable ID.
+    // The recipient only echoes the token and a row, not a local content ID.
+    std::optional<Offer> begin_topics(std::vector<Frame> frames,Time now)noexcept{
+        if(!owner()||active()||frames.empty()||frames.size()>8)return {};
+        if(frames.size()==1)return begin(frames.front(),now);
+        try{
+            std::sort(frames.begin(),frames.end(),[](const Frame& a,const Frame& b){
+                return a.graph.priority!=b.graph.priority?a.graph.priority>b.graph.priority:a.graph.id<b.graph.id;});
+            const auto& base=frames.front();std::set<std::string> ids,labels;Offer pending{};
+            for(const auto& f:frames){
+                if(!valid(f)||!tq::same_scope(base.scope,f.scope)||f.npc_label!=base.npc_label||!(f.bags==base.bags)||
+                   base.journal.roots!=f.journal.roots||base.journal.book.rows!=f.journal.book.rows||!ids.insert(f.graph.id).second)return {};
+                const auto* root=f.graph.get("0");std::map<std::string,bool> memo;
+                if(!root||!viable(f,*root,memo))continue;
+                if(!labels.insert(root->label).second)return {};
+                pending.options.push_back({f.graph.id,root->label});
+            }
+            if(pending.options.empty()||next_==UINT64_MAX)return {};
+            // frame_ here is a scope anchor only. It never authorizes or
+            // supplies the definition of a different catalogue row.
+            frame_=base;topics_=std::move(frames);until_=now+std::chrono::seconds(20);
+            pending.token=++next_;offer_=pending;return pending;
         }catch(...){clear();return {};}
     }
     bool current(const Frame& f,Time now)const noexcept{
@@ -133,10 +159,19 @@ public:
         // An invalid token or unrelated selection is never consumed as a
         // different valid response; exact stale source closes the session.
         try{
+            std::string chosen=id;
+            if(selecting_topic()){
+                if(!std::any_of(offer_->options.begin(),offer_->options.end(),[&](const Choice& c){return c.id==id;}))return {};
+                const auto displayed=std::find_if(topics_.begin(),topics_.end(),[&](const Frame& old){return old.graph.id==id;});
+                if(now>=until_||displayed==topics_.end()||!same(*displayed,f)){clear();return {};}
+                // The topic selection is itself the original actor's root
+                // phrase, not an extra invented utterance or task assignment.
+                frame_=f;topics_.clear();chosen="0";offer_->options={{"0",f.graph.get("0")->label}};
+            }
             if(!current(f,now)){clear();return {};}
-            const auto option=std::find_if(offer_->options.begin(),offer_->options.end(),[&](const auto& c){return c.id==id;});
+            const auto option=std::find_if(offer_->options.begin(),offer_->options.end(),[&](const auto& c){return c.id==chosen;});
             if(option==offer_->options.end())return {};
-            Step result;result.selected=option->label;offer_.reset();const auto* selected=f.graph.get(id);
+            Step result;result.selected=option->label;offer_.reset();const auto* selected=f.graph.get(chosen);
             if(!selected){clear();return {};}
             const Node* terminal=selected;
             if(!selected->next.empty()){

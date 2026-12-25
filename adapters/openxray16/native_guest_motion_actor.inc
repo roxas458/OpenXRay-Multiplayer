@@ -10,6 +10,9 @@
 #include "xrPhysics/PHCharacter.h"
 #include "xrPhysics/IColisiondamageInfo.h"
 #include "xrPhysics/IPHWorld.h"
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+#include "native_host_foot_path.hpp"
+#endif
 #include <chrono>
 #include <atomic>
 #include <cstdlib>
@@ -161,30 +164,29 @@ bool HostController::drive(const Ticket& ticket,const Witness& witness,const Wit
         idle.crouch=*box!=Box::standing;return Intent{idle,false};};
     if(!intent)intent=neutral();
     const auto wanted=wanted_box(intent->wish,*limits);
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     if(had_input&&wanted!=*box&&limits->grounded&&stance_phase){
-        // Stock's genuine dynamic box probe freezes/steps its ordinary solver
-        // and calls the saved object contact callback. Never perform it unless
-        // the native owner independently proves this exact safe stance phase;
-        // unreviewed callbacks stay refused rather than pretending crouch.
-        const auto permitted=guest_story::native::verified_managed_controller_scope(ticket,stance_phase);
-        if(permitted&&guest_story::same_owner_scope(state_->scope,*permitted)){
-            auto checked=resolve(ticket,witness,true);if(!checked||!guest_story::same_owner_scope(state_->scope,checked->scope))return false;
-            // Re-resolve the body after the independent phase witness before
-            // dereferencing it. Stock performs its own temporary probe only
-            // in the actual permitted owner phase and without unreviewed
-            // object/collision-hit callbacks on this participant.
-            const auto still_admitted=guest_story::native::verified_managed_motion_scope(ticket,witness);
-            if(!recheck(*checked,true))return false;
-            const auto* damage=checked->body->CollisionDamageInfo();
-            if(still_admitted&&guest_story::same_owner_scope(*still_admitted,checked->scope)&&damage&&
-               !checked->body->ObjectContactCallBack()&&!damage->HitCallback()){
-                checked->movement->EnableCharacter();
-                checked->movement->ActivateBoxDynamic(static_cast<u32>(wanted)); // stock may refuse; use actual box afterward
+        const auto permitted=guest_story::native::verified_managed_motion_scope(ticket,stance_phase);
+        if(permitted&&guest_story::same_owner_scope(*permitted,r->scope)&&recheck(*r,true)){
+            // Both sizes come only from the actual local CPHMovementControl.
+            // If geometry or actor0 blocks it, the old box remains authoritative.
+            Fvector before,next;r->movement->Box().getsize(before);
+            const auto idx=static_cast<u32>(wanted);r->movement->Boxes()[idx].getsize(next);
+            auto* story_support=g_actor?g_actor->character_physics_support():nullptr;
+            auto* story_controller=story_support?story_support->movement():nullptr;
+            if(story_controller&&oxrmp_try_host_primary_stance(&Level().ObjectSpace,&Level().Objects,r->body,r->actor,
+                story_controller->PHCharacter(),g_actor,before,next)){
+                // Native geometry already changed; publish actual stock
+                // controller metadata without running SetBox a second time.
+                r->movement->m_dwCurBox=idx;r->movement->aabb.set(r->movement->boxes[idx]);
             }
-            r=resolve(ticket,witness,true);if(!r||!guest_story::same_owner_scope(state_->scope,r->scope))return false;
-            box=box_of(*r);limits=restrictions(*r);f=factors(*r->actor);if(!box||!limits||!f)return false;
         }
+        r=resolve(ticket,witness,true);if(!r||!guest_story::same_owner_scope(state_->scope,r->scope))return false;
+        box=box_of(*r);limits=restrictions(*r);f=factors(*r->actor);if(!box||!limits||!f)return false;
     }
+#else
+    (void)wanted;(void)stance_phase;
+#endif
     if(had_input){
         const auto last_ack=guest_story::native::verified_managed_motion_scope(ticket,witness);
         if(!recheck(*r,true))return false;
@@ -237,8 +239,8 @@ std::optional<SolvedBody> HostController::observe(const Ticket& ticket,const Wit
     if(!finite(dimensions)||!oxrmp_active_guest_body_facts(&Level().ObjectSpace,&Level().Objects,r->body,r->actor,dimensions,facts)||
        facts.world_step!=r->step||facts.body_step<=state_->initial_step)return {}; // actual per-body solve after open, not world counter alone
     Fvector foot,velocity;r->body->GetPosition(foot);r->body->GetVelocity(velocity);auto& a=*r->actor;
-    if(!finite(foot)||!finite(velocity)||std::abs(foot.x)>100000.f||std::abs(foot.y)>100000.f||std::abs(foot.z)>100000.f||
-       !std::isfinite(a.GetfHealth())||a.GetfHealth()<=0||a.GetfHealth()>1.f)return {};
+    const auto hp=living_health(a.GetfHealth());
+    if(!hp||!finite(foot)||!finite(velocity)||std::abs(foot.x)>100000.f||std::abs(foot.y)>100000.f||std::abs(foot.z)>100000.f)return {};
     const auto look=current_look(a,*box);if(!look)return {};
     const auto rotation=native_guest::orientation::to_stock({look->axes.yaw,look->axes.pitch});
     // Reconcile ONLY the local actor presentation/cache to actual stock ODE
@@ -255,7 +257,7 @@ std::optional<SolvedBody> HostController::observe(const Ticket& ticket,const Wit
     if(environment!=peOnGround&&environment!=peAtWall&&environment!=peInAir)return {};
     if(!jumping&&environment==peInAir)a.mstate_real|=mcFall;
     companion_input::BodyPose pose{{std::int32_t(std::lround(foot.x*100.f)),std::int32_t(std::lround(foot.y*100.f)),
-        std::int32_t(std::lround(foot.z*100.f))},look->axes.yaw,std::uint16_t(std::lround(a.GetfHealth()*1000.f))};
+        std::int32_t(std::lround(foot.z*100.f))},look->axes.yaw,*hp};
     if(!companion_input::valid(pose))return {};
     return SolvedBody{pose,look->axes.pitch,{velocity.x,velocity.y,velocity.z},{dimensions.x,dimensions.y,dimensions.z},facts.wheel_radius,facts.step_seconds,facts.elapsed_seconds,
         *box,jumping,moving,environment==peOnGround,environment==peAtWall,facts.support_contact,r->step,facts.body_step};

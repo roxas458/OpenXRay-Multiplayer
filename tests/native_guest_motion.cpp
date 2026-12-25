@@ -8,6 +8,9 @@ using oxrmp::companion_input::Move;
 #define CHECK(x) do{if(!(x))throw std::runtime_error(std::string("guest motion line ")+std::to_string(__LINE__)+": " #x);}while(false)
 bool near(float a,float b){return std::abs(a-b)<.0001f;}
 int main()try{
+    using oxrmp::guest_motion::living_health;
+    CHECK(living_health(.0001f)==1&&living_health(.31f)==310&&living_health(1.f)==1000);
+    CHECK(!living_health(0.f)&&!living_health(-1.f)&&!living_health(1.01f)&&!living_health(std::numeric_limits<float>::quiet_NaN()));
     oxrmp::lifetime::Owner lease,other;
     const m::Key key{51,3,7,9,91,lease.mark()},wrong{51,3,7,9,91,other.mark()};
     m::Inbox box;CHECK(box.bind(key));CHECK(!box.bind(key));

@@ -29,6 +29,12 @@ BODY_TARGET='oxrmp_check_host_body_solver'
 CONTACT_FLAG='--native-guest-host-contact-fixture'
 CONTACT_DEFINE='OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE=1'
 CONTACT_TARGET='oxrmp_check_host_primary_contact'
+CONTACT_EXTRA_TARGETS=('oxrmp_check_managed_recovery','oxrmp_check_typed_stock_metadata','oxrmp_check_managed_stock_supplies')
+RECEIPTS.update({
+    'oxrmp_check_managed_recovery':'NATIVE_MANAGED_RECOVERY_OK living host, checked stock RTC/IReader/lineage, controlled guest terminal edge; no retail restart',
+    'oxrmp_check_typed_stock_metadata':'TYPED_STOCK_METADATA_NATIVE_OK actual XML parser, stock loaded CPhrase/CInfoPortion/CGameTask; no live owner or stock commit',
+    'oxrmp_check_managed_stock_supplies':'NATIVE_MANAGED_SUPPLIES_OK real CActor/CInventory and local+CSE typed units, retained money and exact inverse',
+})
 CONTACT_RECEIPT='native primary actor0 contact: real two stock native bodies, actual ODE joints and no crossing or generic dynamic callback/damage, exact inverse; production model-less arm denied, no gameplay Ready'
 BODY_RECEIPT='native cold ordinary host solver: real protected CActor stock ODE body, registered Device frame advanced and actual solver moved native foot, exact inverse; production model-less gate denied, no gameplay Ready'
 
@@ -96,7 +102,7 @@ def linux_build(jobs,body=False,contact=False):
     audit(body,contact)
     base.run('cmake','-S',ENGINE,'-B',build,'-G','Ninja','-DCMAKE_BUILD_TYPE=Debug','-DBUILD_SHARED_LIBS=ON','-DXRAY_USE_LUAJIT=ON','-DXRAY_USE_ASAN=OFF','-DXRAY_ENABLE_TRACY=OFF')
     base.run('cmake','--build',build,'--parallel',jobs,'--target','xr_3da')
-    for target in TARGETS+((BODY_TARGET,) if body else ())+((CONTACT_TARGET,) if contact else ()):
+    for target in TARGETS+((BODY_TARGET,) if body else ())+((CONTACT_TARGET,)+CONTACT_EXTRA_TARGETS if contact else ()):
         args=['cmake','--build',str(build),'--parallel',str(jobs),'--target',target]
         if target not in RECEIPTS and target not in (BODY_TARGET,CONTACT_TARGET):base.run(*args);continue
         result=subprocess.run(args,cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors='replace')

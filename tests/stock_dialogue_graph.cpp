@@ -46,6 +46,26 @@ int main(){
     auto depends=final_speech;depends.graph.nodes[4].have={"accept_info"};CHECK(!sd::valid(depends));
     auto unavailable=f;unavailable.effects.clear();offer=s.begin(unavailable,now);CHECK(offer);
     first=s.choose(unavailable,offer->token,"0",now);CHECK(first&&first->next&&first->next->options.size()==1&&first->next->options.front().id=="3");
+    auto direct=f;direct.graph.nodes.resize(1);auto& root=direct.graph.nodes.front();
+    root.next.clear();root.info="accept_info";auto direct_grant=grant;direct_grant.phrase="0";
+    direct.eligible={"0"};direct.effects={{"0",direct_grant}};
+    sd::Session quick;offer=quick.begin(direct,now);CHECK(offer&&offer->options.size()==1);
+    done=quick.choose(direct,offer->token,"0",now);
+    CHECK(done&&done->quest&&done->npc_reply.empty()&&!done->next&&!quick.choose(direct,offer->token,"0",now));
+    auto chatter=direct;chatter.graph.nodes.front().info.clear();chatter.effects.clear();CHECK(!sd::valid(chatter));
+    auto second=direct;second.graph.id="second_job";second.graph.nodes.front().label="Other job";
+    second.effects["0"].dialogue=second.graph.id;second.effects["0"].label="Other job";second.graph.priority=2;
+    sd::Session menu;auto topics=menu.begin_topics({direct,second},now);
+    CHECK(topics&&topics->options.size()==2&&topics->options[0].id=="second_job"&&menu.selecting_topic());
+    CHECK(!menu.choose(direct,topics->token,"not_a_topic",now)&&menu.selecting_topic());
+    auto picked=menu.choose(second,topics->token,"second_job",now);CHECK(picked&&picked->quest&&picked->quest->dialogue=="second_job"&&picked->selected=="Other job"&&!menu.active());
+    CHECK(!menu.choose(second,topics->token,"second_job",now));
+    topics=menu.begin_topics({second,direct},now);CHECK(topics);
+    auto edited=second;edited.graph.nodes.front().text="changed";CHECK(!menu.choose(edited,topics->token,"second_job",now)&&!menu.active());
+    auto wrong_owner=second;wrong_owner.scope.peer++;CHECK(!menu.begin_topics({direct,wrong_owner},now)&&!menu.active());
+    auto same_label=second;same_label.graph.nodes.front().label=direct.graph.nodes.front().label;CHECK(!menu.begin_topics({direct,same_label},now));
+    topics=menu.begin_topics({f,second},now);CHECK(topics);
+    auto branch=menu.choose(f,topics->token,f.graph.id,now);CHECK(branch&&branch->selected=="Ask"&&branch->npc_reply=="Can you help?"&&branch->next&&branch->next->token!=topics->token&&!menu.selecting_topic());
     lease.retire();CHECK(!s.current(unavailable,now));
     std::cout<<"STOCK_DIALOGUE_GRAPH_OK exact alternating source graph, one terminal effect, replay/ambiguity/expiry rejected\n";
 }

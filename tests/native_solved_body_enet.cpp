@@ -64,15 +64,22 @@ int main()try{
     wait("role request",[&]{publish_actor();return bool(host.native_guest_role_request(*lease));});
     CHECK(!guest.native_guest_role_view(o,member,grant,local)&&!guest.native_solved_body_view(o,member,grant,local));
     ns::NativeSample actual{{77,1},{fixture.row.body,fixture.row.pitch,{.7f,1.6f,.7f},.35f,{0,0,0},1,.02f,.02,ns::Stance::standing,false,false,true,false,true}};
-    CHECK(!host.native_solved_body_published(*lease)&&!host.publish_native_solved_body(wrong_fixture.body(*lease,member,actual)));
+    actual.sample.path_distance=10.;
+    CHECK(!host.native_solved_body_published(*lease));
+    CHECK(!host.publish_native_solved_body(wrong_fixture.body(*lease,member,actual)));
     auto drive=[&]{publish_actor();++actual.solved.step;++actual.sample.body_step;actual.sample.elapsed_seconds+=.02;actual.sample.body=fixture.row.body;actual.sample.pitch=fixture.row.pitch;
         host.publish_native_solved_body(fixture.body(*lease,member,actual));};
-    wait("standing actual OV8",[&]{drive();auto v=guest.native_solved_body_view(o,member,grant,local);return v&&v->sample&&v->sample->stance==ns::Stance::standing;});
+    // Freeze the publisher on an actual sent path-bearing frame. Driving it
+    // while waiting for delivery can legitimately send the next OV8 before
+    // the guest poll sees it (independent 20 Hz actor and UDP clocks).
+    std::optional<ns::Frame> sent;
+    wait("host sent standing OV8",[&]{drive();sent=host.native_solved_body_published(*lease);return sent&&sent->sample&&sent->sample->path_distance==actual.sample.path_distance;});
+    wait("guest received exact standing OV8",[&]{pump();auto v=guest.native_solved_body_view(o,member,grant,local);
+        return v&&v->sample&&v->sample->stance==ns::Stance::standing&&v->sample->path_distance==actual.sample.path_distance&&v->sequence==sent->sequence&&v->solved==sent->solved;});
     CHECK(!host.native_guest_role_current(*lease)&&!guest.native_guest_role_view(o,member,grant,local)&&!guest.ready()&&!guest.id());
-    const auto sent=host.native_solved_body_published(*lease);CHECK(sent&&sent->sample&&sent->solved==guest.native_solved_body_view(o,member,grant,local)->solved);
     CHECK(!host.native_solved_body_published(*book.lease(lo.token)));
     // New OV1 must not reuse older stance/foot even if that receipt is fresh.
-    ++fixture.row.body.position[1];wait("actor changed without solved receipt",[&]{publish_actor();auto v=guest.native_guest_actor_view(o,member,grant);return v&&v->body==fixture.row.body;});
+    ++fixture.row.body.position[1];*actual.sample.path_distance+=.01;wait("actor changed without solved receipt",[&]{publish_actor();auto v=guest.native_guest_actor_view(o,member,grant);return v&&v->body==fixture.row.body;});
     CHECK(!guest.native_solved_body_view(o,member,grant,local));
     actual.sample.stance=ns::Stance::crouch;actual.sample.dimensions[1]=1.f;actual.sample.grounded=false;actual.sample.support_contact=false;actual.sample.jumping=true;actual.sample.velocity[1]=2.f;
     wait("exact airborne crouch observation",[&]{drive();auto v=guest.native_solved_body_view(o,member,grant,local);return v&&v->sample&&v->sample->body==fixture.row.body&&v->sample->stance==ns::Stance::crouch&&!v->sample->support_contact&&v->sample->jumping;});

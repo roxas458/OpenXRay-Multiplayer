@@ -55,6 +55,15 @@ if(TARGET xrGame AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND BUILD_SHARED_LIBS)
   if(NOT TARGET Threads::Threads)
     find_package(Threads REQUIRED)
   endif()
+  if(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    add_executable(oxrmp_native_managed_stock_supplies EXCLUDE_FROM_ALL tests/native_managed_stock_supplies.cpp)
+    target_include_directories(oxrmp_native_managed_stock_supplies PRIVATE adapters/openxray16
+      "$<TARGET_PROPERTY:xrGame,INCLUDE_DIRECTORIES>" "${XRAY_SOURCE_DIR}/Externals")
+    target_compile_definitions(oxrmp_native_managed_stock_supplies PRIVATE XRGAME_EXPORTS DECLARE_SPECIALIZATION PURE_DYNAMIC_CAST)
+    target_link_libraries(oxrmp_native_managed_stock_supplies PRIVATE xrGame oxrmp_core Threads::Threads "$<TARGET_PROPERTY:xrGame,LINK_LIBRARIES>")
+    add_custom_target(oxrmp_check_managed_stock_supplies COMMAND $<TARGET_FILE:oxrmp_native_managed_stock_supplies>
+      DEPENDS oxrmp_native_managed_stock_supplies VERBATIM)
+  endif()
   if(OXRMP_PREPARED_GUEST_ACTOR)
     add_executable(oxrmp_native_stock_ruck_fields EXCLUDE_FROM_ALL tests/native_stock_ruck_fields.cpp)
     target_include_directories(oxrmp_native_stock_ruck_fields PRIVATE adapters/openxray16

@@ -6,6 +6,7 @@
 #include "xrServer.h"
 #include "xrMessages.h"
 #include "host_stalker_projection.hpp"
+#include "host_agent_source.hpp"
 #include "native_detached_stalker.inc"
 #include <iostream>
 #include <cstring>
@@ -55,6 +56,19 @@ int main(){
             CMemoryWriter bytes;graph_fixture(bytes);IReader graph_reader(bytes.pointer(),bytes.size());
             CGameGraph graph(graph_reader);
             RegistryFixture registry{&host,&npc};
+            // The very same shared-campaign source check used before publishing
+            // this native CSE's corresponding ready CGameObject to the party.
+            using HostSource=oxrmp::campaign_native::HostAgentSource;
+            auto current=[&](const IClient* owner,const CSE_ALifeDynamicObject* registered,
+                const char* level="fixture",bool stalker=true){return HostSource::matches(
+                    &npc,owner,registered,graph,npc.ID,"test_stalker",npc.m_story_id,stalker,level);};
+            if(!current(&host,&npc)||current(&other,&npc)||current(&host,nullptr)||current(&host,&npc,"other")||
+               current(&host,&npc,"fixture",false))result=19;
+            npc.s_flags.set(M_SPAWN_OBJECT_PHANTOM,TRUE);if(current(&host,&npc))result=20;npc.s_flags.set(M_SPAWN_OBJECT_PHANTOM,FALSE);
+            npc.m_bALifeControl=false;
+            if(current(&host,&npc)||!current(&host,nullptr))result=21;
+            const auto story=npc.m_story_id;npc.m_story_id=42;if(current(&host,nullptr))result=22;npc.m_story_id=story;
+            npc.m_bALifeControl=true;
             using namespace oxrmp::host_stalker;
             Context c{83,7,{1,2},4};
             auto get=[&](const xrClientData* owner,const CSE_Abstract* registered,unsigned level){

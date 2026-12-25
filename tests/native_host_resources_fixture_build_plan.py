@@ -23,6 +23,7 @@ fails(lambda:fixture.require_receipts(fixture.BODY_TARGET,'native body passed'))
 assert '--native-guest-host-resources-fixture' not in fixture.base.FLAGS
 assert fixture.CONTACT_FLAG not in fixture.FLAGS
 fixture.require_receipts(fixture.CONTACT_TARGET,fixture.CONTACT_RECEIPT)
+assert all(t in fixture.RECEIPTS for t in fixture.CONTACT_EXTRA_TARGETS)
 fails(lambda:fixture.require_receipts(fixture.CONTACT_TARGET,fixture.BODY_RECEIPT))
 fails(lambda:fixture.require_receipts(fixture.CONTACT_TARGET,'native primary contact passed'))
 p=subprocess.run([sys.executable,str(root/'tools/native_host_resources_fixture_build.py'),'source-check','--host-primary-contact-development'],capture_output=True,text=True)

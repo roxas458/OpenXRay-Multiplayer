@@ -37,7 +37,7 @@ void clear_native_guest_actor(){
     native_guest_actor_mirror={};native_guest_actor_received={};
     native_guest_game_request.reset();native_guest_game_mirror={};native_guest_game_received={};
     native_npc_identity_request.reset();native_npc_identity_mirror={};native_npc_identity_received={};
-    if(native_visual_scene_request){visual_mirror={};visual_received={};corpse_mirror={};corpse_received={};}
+    if(native_visual_scene_request){visual_mirror={};visual_received={};corpse_mirror={};}
     native_visual_scene_request.reset();native_ground_mirror={};native_ground_received={};
     native_atmosphere_request.reset();native_atmosphere_mirror={};native_atmosphere_received={};
     native_combat_request.reset();native_combat_mirror={};native_combat_received={};

@@ -3,6 +3,7 @@
 #include "dropin_local_package.hpp"
 #include "save_world_witness.hpp"
 #include "pending_inventory_startup.hpp"
+namespace oxrmp::host_only_rollback {class ManagedEdge;}
 namespace oxrmp::party_rollback {
 // Distinguishes our main-thread deferred event from every ordinary/solo QuickLoad.
 constexpr std::uint64_t tag=UINT64_C(0x4f58524d00000000);
@@ -13,6 +14,9 @@ inline bool observer_ticket(std::uint64_t t)noexcept{return (t&tag_mask)==observ
 inline bool tagged(std::uint64_t t)noexcept{return (t&tag_mask)==tag||observer_ticket(t);}
 bool host_recovery_key() noexcept;
 bool host_pinned_required() noexcept;
+// Called synchronously on the host's confirmed native edge. Does not close
+// the Registry or defer a stock event while its owner frame is on the stack.
+void managed_death(host_only_rollback::ManagedEdge&) noexcept;
 // Local capture/staging interface. Only the metadata leaves this component.
 bool watch_host_baseline() noexcept;
 save_world_witness::Scope host_writer_scope() noexcept;

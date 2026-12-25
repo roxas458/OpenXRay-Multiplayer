@@ -58,7 +58,7 @@ inline std::optional<stock_dialogue::Graph> dialogue_graph_xml(const CUIXml& xml
        xml.GetNodesNum(node,"caption")>1)return {};
     auto have=sequence(xml,node,"has_info"),lacks=sequence(xml,node,"dont_has_info"),pre=sequence(xml,node,"precondition");
     const auto list=xml.NavigateToNode(node,"phrase_list",0);if(!list||!have||!lacks||!pre||pre->size()>1)return {};
-    const auto count=xml.GetNodesNum(list,"phrase");if(count<2||count>24)return {};
+    const auto count=xml.GetNodesNum(list,"phrase");if(!count||count>24)return {};
     const auto* caption=xml.Read(node,"caption",0,nullptr);
     stock_dialogue::Graph out{std::move(dialog),caption?caption:"",xml.ReadAttribInt(node,"priority",0),std::move(*have),std::move(*lacks),pre->empty()?"":pre->front(),{}};
     for(std::size_t i=0;i<count;++i){
@@ -114,6 +114,16 @@ inline std::optional<TaskXml> task_xml(const CUIXml& xml,std::string task){
     auto complete=sequence(xml,objective,"infoportion_complete");const auto title=xml.Read(node,"title",0,nullptr),text=xml.Read(objective,"text",0,nullptr);
     if(!complete||complete->size()!=1||!title||!*title||!text||!*text||std::string_view(title).size()>journal_title_max||std::string_view(text).size()>journal_description_max)return {};
     return TaskXml{std::move(task),title,text,complete->front(),static_cast<std::uint32_t>(xml.ReadAttribInt(node,"prio",-1))};
+}
+// A distinct active task is allowed alongside our transaction only if its
+// sole native completion check is currently false, with no timer, unknown
+// Lua predicate or side effect. Never call UpdateState merely to inspect it.
+template<class Known>std::optional<std::string> dormant_info(const CGameTask& task,Known&& known){
+    if(task.GetObjectivesCount(false)!=1||task.OXRMP_TypedSideEffects()||
+       task.m_ReceiveTime!=task.m_TimeToComplete||task.m_ReceiveTime!=task.m_timer_finish)return {};
+    const auto flags=strings(task.OXRMP_TypedCompleteInfos());
+    if(!flags||flags->size()!=1||known(flags->front()))return {};
+    return flags->front();
 }
 // Metadata of the actual existing/just granted native task, not just its XML.
 // A Lua-created or modified task must never inherit an XML proof by matching id.

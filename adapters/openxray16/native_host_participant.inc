@@ -6,9 +6,13 @@
 #include "xrServer.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "alife_simulator.h"
+#include "managed_relation_native.hpp"
 #include "alife_graph_registry.h"
 #include "alife_object_registry.h"
 #include <cstdlib>
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+#include "managed_stock_ruck.hpp"
+#endif
 namespace oxrmp::native_guest {
 #if defined(OXRMP_NATIVE_GUEST_HOST_RESOURCES_FIXTURE)
 }
@@ -17,6 +21,9 @@ namespace oxrmp::native_guest {
 #include "native_host_body_owner.inc"
 #endif
 namespace oxrmp::native_guest {
+#endif
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+u32& HostParticipant::managed_balance(){return actor_->m_money;}
 #endif
 HostParticipant::HostParticipant(observer_control::Scope scope,const CSE_Abstract* entity,
     const xrClientData* client,const xrClientData* story_client,lifetime::Mark registry,lifetime::Mark row,
@@ -50,7 +57,13 @@ CLevel* HostParticipant::anchor()const noexcept{
        cse->owner!=owner||owner->owner!=cse||cse->ID!=identity_.id||owner->flags.bLocal||owner->flags.bConnected||
        owner->net_Ready||owner->net_Accepted||owner->net_PassUpdates||cse->m_bALifeControl||cse->can_save()||
        cse->s_flags.test(M_SPAWN_OBJECT_LOCAL|M_SPAWN_OBJECT_ASPLAYER|M_SPAWN_OBJECT_PHANTOM)||
-       cse->ID_Parent!=UINT16_MAX||!cse->children.empty()||sim.objects().object(identity_.id,true))return nullptr;
+       cse->ID_Parent!=UINT16_MAX||
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+       (ruck_?!ruck_->shape(*cse):(!cse->children.empty()||cse->m_dwMoney))||
+#else
+       !cse->children.empty()||
+#endif
+       sim.objects().object(identity_.id,true))return nullptr;
     return level;
 }
 bool HostParticipant::base_dormant()const noexcept{
@@ -62,7 +75,12 @@ bool HostParticipant::base_dormant()const noexcept{
         !a.spatial.node_ptr&&a.spatial.space==&persistent_->SpatialSpace&&!a.m_memory&&
         a.cam_FirstEye()&&a.cam_Active()==a.cam_FirstEye()&&a.cam_FirstEye()->GetOwner()==static_cast<IGameObject*>(&a)&&
         &a.inventory()!=&g_actor->inventory()&&a.inventory().GetOwner()==static_cast<CInventoryOwner*>(&a)&&
-        a.inventory().m_all.empty()&&a.get_money()==0&&!a.IsTalkEnabled()&&!a.IsTradeEnabled()&&!a.IsInvUpgradeEnabled()&&
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        (ruck_?ruck_->local_shape(a):(a.inventory().m_all.empty()&&a.get_money()==0))&&
+#else
+        a.inventory().m_all.empty()&&a.get_money()==0&&
+#endif
+        !a.IsTalkEnabled()&&!a.IsTradeEnabled()&&!a.IsInvUpgradeEnabled()&&
         level->CurrentEntity()!=&a&&level->CurrentViewEntity()!=&a&&level->CurrentControlEntity()!=&a
 #ifndef MASTER_GOLD
         &&!Engine.Sheduler.Registered(&a)
@@ -102,6 +120,9 @@ bool HostParticipant::attach(){
     registered_=level->Objects.OXRMP_RegisterHostParticipant(actor_);
     if(!registered_)return false;
     actor_life_.emplace();
+    // Optional fixed relation seed only; inability to resolve it denies
+    // dialogue but does not disable the independently verified movement role.
+    if(auto* e=dynamic_cast<const CSE_ALifeCreatureActor*>(entity_))managed_relation::prepare(*actor_,*e);
     return linked();
 }
 bool HostParticipant::linked()const noexcept{

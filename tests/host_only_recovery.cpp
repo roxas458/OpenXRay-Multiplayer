@@ -178,5 +178,63 @@ int main(int argc,char** argv){
     const auto group_file=store.checkpoint_file(profile,*campaign,{level,pinned->receipt,pinned->bytes.size()});
     {std::fstream f(group_file,std::ios::in|std::ios::out|std::ios::binary);f.seekg(-1,std::ios::end);char byte{};f.get(byte);f.seekp(-1,std::ios::end);f.put(static_cast<char>(byte^1));}
     CHECK(!restore.finish(after,hor::Life::alive)&&restore.fenced());
+    // A real managed row is not actor0. Its local HP edge can consume the same
+    // pinned world and private inventory group while actor0 remains alive.
+    restore.clear();auto managed=package(13);CHECK(gate.arm(owner,hor::Life::alive,managed));
+    lifetime::Owner role_life,body_life,other_body;
+    const auto base=managed.package.base;
+    native_guest_role::Scope exact{{11,owner.epoch,3,7},99,owner.world_epoch,3,4,{8,9,10,member->player()}};
+    native_guest_role::Frame ack{native_guest_role::Op::acknowledge,exact,4,{17,30}};
+    auto sample=[&](hor::ManagedLife& window, const native_guest_role::Frame& a,const lifetime::Mark& mark,
+                    std::uint64_t step,bool alive,float hp){
+        return window.observe(base,*member,world,exact,17,role_life.mark(),mark,a,step,alive,hp);
+    };
+    hor::ManagedLife life;CHECK(!sample(life,ack,body_life.mark(),31,false,0)); // startup dead
+    hor::ManagedLife swapped;CHECK(!sample(swapped,ack,body_life.mark(),31,true,1));
+    CHECK(!sample(swapped,ack,other_body.mark(),32,false,0)); // recreated native body
+    hor::ManagedLife replay;CHECK(!sample(replay,ack,body_life.mark(),31,true,1));
+    CHECK(!sample(replay,ack,body_life.mark(),30,false,0)); // reverse native step
+    hor::ManagedLife silent;CHECK(!sample(silent,ack,body_life.mark(),31,true,1));
+    auto grant=ack;grant.op=native_guest_role::Op::grant;
+    CHECK(!sample(silent,grant,body_life.mark(),32,false,0)); // sent, not acknowledged
+    CHECK(!sample(silent,ack,body_life.mark(),33,false,0));
+    hor::ManagedLife nonfinite;CHECK(!sample(nonfinite,ack,body_life.mark(),31,true,1));
+    CHECK(!sample(nonfinite,ack,body_life.mark(),32,false,std::numeric_limits<float>::quiet_NaN()));
+    CHECK(!sample(nonfinite,ack,body_life.mark(),33,false,0));
+    hor::ManagedLife old;CHECK(!sample(old,ack,body_life.mark(),31,true,1));
+    auto reused=ack;reused.scope.identity.birth++;
+    CHECK(!sample(old,reused,body_life.mark(),32,false,0)); // same id is not the same birth
+    hor::ManagedLife valid;CHECK(!sample(valid,ack,body_life.mark(),31,true,.0001f));
+    auto edge=sample(valid,ack,body_life.mark(),32,false,-.1f);CHECK(edge);
+    CHECK(!sample(valid,ack,body_life.mark(),33,false,0));
+    CHECK(gate.confirm_managed(owner,hor::Life::alive,*edge));
+    CHECK(!gate.confirm_managed(owner,hor::Life::alive,*edge)); // one party rollback
+    auto proof=gate.take_death();CHECK(proof&&restore.offer(std::move(*proof)));
+    role_life.retire();body_life.retire(); // source gone BEFORE QuickLoad
+    CHECK(restore.managed()&&restore.current_dead(live,hor::Life::alive,200));
+    CHECK(!restore.current_dead(live,hor::Life::unknown,200));
+    auto queued=restore.prepare(live,hor::Life::alive,saves,113,200);CHECK(queued);
+    CHECK(restore.authorize(live,hor::Life::alive,queued->slot,113,201));
+    pinned=restore.loading(queued->slot.c_str());CHECK(pinned==managed.image);
+    CHECK(restore.input(queued->slot.c_str(),pinned->bytes.data(),pinned->bytes.size(),true));
+    CHECK(restore.stock_loaded(queued->slot.c_str(),pinned,{world,*campaign,{level,pinned->receipt,pinned->bytes.size()},owner.actor_id}));
+    CHECK(restore.event_ended(113)&&restore.finish(after,hor::Life::alive));
+    auto later=package(14);CHECK(gate.arm(owner,hor::Life::alive,later));
+    CHECK(!gate.confirm_managed(owner,hor::Life::alive,*edge)); // old edge cannot consume new snapshot
+    auto cargo=package(15,false);
+    personal::State supplies{};supplies.money=321;supplies.items={{1,personal::Kind::medkit,3,1000,0},{2,personal::Kind::bread,2,1000,0}};
+    CHECK(store.seal_checkpoint(profile,*campaign,hor::key(cargo.package),{{*member,1,supplies}}).status==personal::Status::created);
+    hor::Gate legacy;CHECK(!legacy.arm(owner,hor::Life::alive,cargo));
+    cargo.managed_supplies=true;
+    CHECK(gate.arm(owner,hor::Life::alive,cargo));
+    auto host=gate.observe(owner,hor::Life::dead);auto confirmed=gate.take_death();CHECK(host&&host->eligible&&confirmed&&restore.offer(std::move(*confirmed)));
+    CHECK(!restore.current_dead(live,hor::Life::dead,700)); // cannot restore managed ruck as legacy
+    auto managed_live=live;managed_live.managed_supplies=true;
+    CHECK(restore.current_dead(managed_live,hor::Life::dead,700));queued=restore.prepare(managed_live,hor::Life::dead,saves,115,700);CHECK(queued);
+    CHECK(restore.authorize(managed_live,hor::Life::dead,queued->slot,115,701));pinned=restore.loading(queued->slot.c_str());CHECK(pinned==cargo.image);
+    CHECK(restore.input(queued->slot.c_str(),pinned->bytes.data(),pinned->bytes.size(),true));
+    CHECK(restore.stock_loaded(queued->slot.c_str(),pinned,{world,*campaign,{level,pinned->receipt,pinned->bytes.size()},owner.actor_id}));
+    CHECK(restore.event_ended(115));after.managed_supplies=true;CHECK(restore.finish(after,hor::Life::alive));
+    const auto restored=hor::local_checkpoint(cargo);CHECK(restored&&restored->state==supplies);
     std::cout<<"HOST_ONLY_RECOVERY_OK manual dead-owner confirmation, generated exclusive slot, exact stock input, loaded graph and live actor proof, no fake guest load\n";
 }

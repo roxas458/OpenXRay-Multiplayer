@@ -11,11 +11,6 @@ inline unsigned medkit_count(const personal::State& state){
 // Deliberately limited to the one explicitly paired local guest and one
 // native private medkit advertised by the current bounded action protocol.
 // A bigger/different roster is refused rather than silently projected away.
-inline bool exact_group(const personal::CheckpointResult& result,const personal::Binding& member){
-    if(result.status!=personal::Status::restored||result.members.size()!=1)return false;
-    const auto& row=result.members.front();
-    return same(row.key,member)&&row.expected_revision&&personal::valid(row.state)&&medkit_count(row.state)<=1;
-}
 inline bool managed_state(const personal::State& state) {
     if(!personal::valid(state)||!state.health||state.hand||state.outfit||state.detector||!state.money)return false;
     unsigned units=0;
@@ -24,6 +19,11 @@ inline bool managed_state(const personal::State& state) {
         units+=item.count;
     }
     return units<=personal::capacity;
+}
+inline bool exact_group(const personal::CheckpointResult& result,const personal::Binding& member,bool managed=false){
+    if(result.status!=personal::Status::restored||result.members.size()!=1)return false;
+    const auto& row=result.members.front();
+    return same(row.key,member)&&row.expected_revision&&(managed?managed_state(row.state):(personal::valid(row.state)&&medkit_count(row.state)<=1));
 }
 using Witness=std::function<bool()>;
 // Checkpoint bytes and roster are supplied by the actual local host writer /
@@ -35,7 +35,7 @@ inline std::optional<std::vector<personal::CheckpointMember>> prepare(const pers
     if(approval==Approval::off||!witness||!party_profile::is_campaign(profile)||member.manifest()!=profile.manifest||
        member.campaign()!=campaign||member.player()==personal::Guid{}||campaign==personal::Guid{}||!witness())return {};
     auto group=store.load_checkpoint(profile,campaign,key);
-    if(exact_group(group,member)&&(!managed||managed_state(group.members.front().state))&&witness())return std::move(group.members);
+    if(exact_group(group,member,managed)&&witness())return std::move(group.members);
     if(approval!=Approval::first||group.status!=personal::Status::missing||!witness())return {};
     // FIRST is an explicit host operator choice. A profile restored from disk
     // is never a substitute for a missing group; after a crash between these
@@ -47,7 +47,7 @@ inline std::optional<std::vector<personal::CheckpointMember>> prepare(const pers
     const auto sealed=store.seal_checkpoint(profile,campaign,key,proposed);
     if((sealed.status!=personal::Status::created&&sealed.status!=personal::Status::restored)||!witness())return {};
     group=store.load_checkpoint(profile,campaign,key);
-    if(!exact_group(group,member)||(managed&&!managed_state(group.members.front().state))||!witness())return {};
+    if(!exact_group(group,member,managed)||!witness())return {};
     return std::move(group.members);
 }
 }

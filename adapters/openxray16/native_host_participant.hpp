@@ -10,6 +10,7 @@ class xrClientData;
 class IGame_Persistent;
 class CInifile;
 class CLevel;
+namespace oxrmp::managed_supply {class StockRuck;}
 namespace oxrmp::native_guest {
 class Registry;
 // Exact native host scene ownership, NOT native gameplay admission. Only the
@@ -51,10 +52,12 @@ class HostParticipant final {
     // Bootstrap physical owner: independently minted only after the actual
     // exact ordinary stock solver body/index has been registered. No role
     // grant or stock gameplay Ready from this mark or the static-only sample.
+    const managed_supply::StockRuck* ruck_{}; // owned by the exact Registry::Row
+    u32& managed_balance();
     std::optional<lifetime::Owner> active_body_life_;
     lifetime::Mark active_role_;
     bool active_body_bound_=false;
-    struct ActiveSample {companion_input::BodyPose body;std::int16_t pitch;std::uint64_t step;};
+    struct ActiveSample {companion_input::BodyPose body;std::int16_t pitch;std::uint64_t step;double path_distance;};
     std::optional<ActiveSample> active_sample_;
     bool activate_body(const lifetime::Mark& managed_role);
     bool body_native_exact(u64& step)const noexcept;

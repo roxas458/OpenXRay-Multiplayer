@@ -2,6 +2,7 @@
 // native CSEs live here on the game-owner thread; no Lua, stock CInventory,
 // engine item ID, shared physics shell, or frontend object is ever registered.
 #include "pending_inventory_hooks.hpp"
+#include "managed_supply_hooks.hpp"
 #include "pending_inventory_activation.hpp"
 #include "pending_inventory_actions.hpp"
 #include "pending_inventory_startup.hpp"
@@ -12,6 +13,14 @@
 #include "private_route_hooks.hpp"
 
 namespace oxrmp::pending_inventory {
+bool managed_requested() noexcept {
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    const auto* v=std::getenv("OXRMP_HOST_OBSERVER_ITEMS");
+    return v&&(!std::strcmp(v,"managed-first")||!std::strcmp(v,"managed-returning"));
+#else
+    return false;
+#endif
+}
 namespace {
 using RI=resident_inventory::NativeBook;
 using Key=personal::CheckpointKey;
@@ -36,8 +45,8 @@ bool equal(const Anchor& a,const Anchor& b){
 Approval approval()noexcept{
     const auto* e=std::getenv("OXRMP_HOST_OBSERVER_ITEMS");
     if(!e)return Approval::off;
-    if(!std::strcmp(e,"first"))return Approval::first;
-    if(!std::strcmp(e,"returning"))return Approval::returning;
+    if(!std::strcmp(e,"first")||(managed_requested()&&!std::strcmp(e,"managed-first")))return Approval::first;
+    if(!std::strcmp(e,"returning")||(managed_requested()&&!std::strcmp(e,"managed-returning")))return Approval::returning;
     return Approval::off;
 }
 // This is an actual completed host native writer proof, not idle network
@@ -94,6 +103,21 @@ Fvector vector(const Point& p){Fvector v;v.set(p[0],p[1],p[2]);return v;}
 Capture capture_for_save();void finish_save(bool published);
 class Runtime final {
     std::optional<Anchor> anchor_;
+    managed_supply::Handoff custody_;
+    lifetime::Mark view_life_;ManagedView view_;
+    std::optional<Capture> managed_capture(const managed_supply::Source& source)const{
+        if(!custody_.live())return custody_.snapshot(source);
+        if(!frozen_||!custody_.owns(view_life_)||!view_)return {};
+        const auto read=view_;const auto owner=view_life_;
+        auto state=read(nullptr);
+        return state?custody_.snapshot_live(source,owner,*state):std::nullopt;
+    }
+    std::optional<managed_supply::Source> managed_source(const Anchor& a)const {
+        const personal::Store store(a.root);
+        auto group=store.load_checkpoint(a.package.target,a.package.campaign,a.key());
+        if(!exact_group(group,a.binding,true))return {};
+        return managed_supply::Source{a.package.target,a.package.campaign,a.key(),std::move(group.members.front())};
+    }
     // Retain already enrolled durable member metadata even if the body/socket
     // reconnects or the newly sealed group has no live native book yet.
     std::optional<personal::Binding> known_;
@@ -161,13 +185,40 @@ class Runtime final {
         book_=std::move(book);frozen_=false;return true;
     }
 public:
+    std::optional<personal::State> acquire(const observer_control::Lease& lease,const personal::Binding& key,lifetime::Mark owner){
+        if(!managed_requested()||!owner.alive()||book_||frozen_||failed_||capture_pending_||route_source_||custody_.live()||
+           (known_&&!same(*known_,key)))return {};
+        const auto a=current_anchor();if(!a||!matches_offer(*a,lease,key))return {};
+        auto witness=[&]{
+            const auto now=current_anchor();const auto pair=native::observer_action_binding(lease);
+            return now&&equal(*now,*a)&&matches_offer(*now,lease,key)&&owner.alive()&&native::observer_control_active(lease)&&pair&&same(*pair,key);
+        };
+        if(!witness()||!install())return {};
+        personal::Store store(a->root);
+        auto group=prepare(store,a->package.target,a->package.campaign,a->key(),key,approval(),witness,true);
+        if(!group||group->size()!=1||!witness())return {};
+        managed_supply::Source source{a->package.target,a->package.campaign,a->key(),group->front()};
+        known_=key;return custody_.acquire(source,owner);
+    }
+    bool bind_view(lifetime::Mark owner,ManagedView read){
+        if(!custody_.owns(owner)||view_||!read)return false;
+        view_=std::move(read);view_life_=owner;return true;
+    }
+    std::optional<personal::State> view(const guest_story::Scope& exact) const{
+        if(frozen_||failed_||!custody_.owns(view_life_)||!view_||!guest_story::valid(exact)||
+           exact.role!=guest_story::Role::managed_host_participant)return {};
+        const auto read=view_;const auto owner=view_life_;auto actual=read(&exact);
+        return actual&&custody_.owns(owner)&&!frozen_&&!failed_?actual:std::nullopt;
+    }
+    void abandon(lifetime::Mark owner){if(custody_.owns(owner)){failed_=frozen_=true;view_={};view_life_={};custody_={};}}
+    bool retire(lifetime::Mark owner,const personal::State& audited){if(!custody_.retire(owner,audited))return false;view_={};view_life_={};return true;}
     bool install(){
         if(installed_)return true;
         if(!personal_checkpoint_native::install(&capture_for_save,&finish_save))return false;
         installed_=true;return true;
     }
     Outcome handle(const observer_control::Lease& lease,const personal::Binding& key,Kind kind){
-        if(kind!=Kind::inspect&&kind!=Kind::drop_medkit&&kind!=Kind::pickup_medkit)return Result::denied;
+        if(managed_requested()||custody_.engaged()||(kind!=Kind::inspect&&kind!=Kind::drop_medkit&&kind!=Kind::pickup_medkit))return Result::denied;
         if(frozen_||failed_||party_rollback::actions_blocked()||Device.Paused())return Result::busy;
         auto a=current_anchor();if(!a||!matches_offer(*a,lease,key))return Result::denied;
         if(!prepare_book(*a,lease,key)||!book_||!verified_pair(lease,key))return Result::denied;
@@ -195,16 +246,20 @@ public:
         frozen_=true;
         try{
             std::vector<personal::CheckpointMember> rows;
-            if(book_){
+            if(custody_.engaged()){
+                auto src=managed_source(*a);
+                auto capture=src?managed_capture(*src):std::nullopt;
+                if(!capture){frozen_=false;return blocked;}rows=std::move(capture->members);
+            }else if(book_){
                 const auto snapshot=book_->snapshot();if(!snapshot){frozen_=false;return blocked;}
                 auto members=book_->checkpoint_members<personal::CheckpointMember>(*snapshot);
                 if(!members){frozen_=false;return blocked;}rows=std::move(*members);
             }else{
                 const personal::Store store(a->root);
                 auto group=store.load_checkpoint(a->package.target,a->package.campaign,a->key());
-                if(!exact_group(group,a->binding)){frozen_=false;return blocked;}rows=std::move(group.members);
+                if(!exact_group(group,a->binding,managed_requested())){frozen_=false;return blocked;}rows=std::move(group.members);
             }
-            if(rows.size()!=1||!same(rows.front().key,a->binding)||!personal::valid(rows.front().state)||medkit_count(rows.front().state)>1){
+            if(rows.size()!=1||!same(rows.front().key,a->binding)||(managed_requested()?!managed_state(rows.front().state):(!personal::valid(rows.front().state)||medkit_count(rows.front().state)>1))){
                 frozen_=false;return blocked;
             }
             const auto& scope=proof->data->party;
@@ -220,13 +275,18 @@ public:
     bool route_current(const private_route_run::Source& src)const{
         if(!route_frozen(src))return false;
         const auto a=current_anchor();if(!a||!equal(*route_anchor_,*a))return false;
+        if(custody_.engaged()){
+            auto durable=managed_source(*a);
+            auto actual=durable?managed_capture(*durable):std::nullopt;
+            return actual&&personal_route_carry::exact_members(actual->members,src.capture.members);
+        }
         if(book_){
             auto snapshot=book_->snapshot();if(!snapshot)return false;
             auto actual=book_->checkpoint_members<personal::CheckpointMember>(*snapshot);
             return actual&&personal_route_carry::exact_members(*actual,src.capture.members);
         }
         const personal::Store store(a->root);auto actual=store.load_checkpoint(a->package.target,a->package.campaign,a->key());
-        return exact_group(actual,a->binding)&&personal_route_carry::exact_members(actual.members,src.capture.members);
+        return exact_group(actual,a->binding,managed_requested())&&personal_route_carry::exact_members(actual.members,src.capture.members);
     }
     bool finish_route(const private_route_run::Source& src,bool sealed,bool unchanged){
         if(route_thread_!=std::this_thread::get_id()||!route_source_||!private_route_run::same_source(*route_source_,src))return false;
@@ -237,7 +297,7 @@ public:
         const bool ok=sealed?route_frozen(src):(unchanged&&route_current(src));
         route_source_.reset();route_anchor_.reset();route_thread_={};
         if(!ok){failed_=true;frozen_=true;Msg("! OXRMP: private travel failed; previous checkpoint retained, load a verified common save");return false;}
-        if(sealed){action_lease_.reset();book_.reset();anchor_.reset();}
+        if(sealed){action_lease_.reset();book_.reset();anchor_.reset();custody_={};}
         frozen_=false;return true;
     }
     Capture capture(){
@@ -248,15 +308,21 @@ public:
         frozen_=true;capture_pending_=true;
         if(failed_)return {CaptureState::blocked,{},{},{}};
         if(auto arrived=private_route_native::capture_for_writer()){
-            if(arrived->state==CaptureState::captured&&arrived->members.size()==1&&personal::valid(arrived->members.front().state)&&medkit_count(arrived->members.front().state)<=1){
+            if(arrived->state==CaptureState::captured&&arrived->members.size()==1&&(managed_requested()?managed_state(arrived->members.front().state):(personal::valid(arrived->members.front().state)&&medkit_count(arrived->members.front().state)<=1))){
                 known_=arrived->members.front().key;return std::move(*arrived);
             }
             return {CaptureState::blocked,{},{},{}};
         }
+        if(custody_.engaged()){
+            const auto a=current_anchor();
+            auto durable=a?managed_source(*a):std::nullopt;
+            auto actual=durable?managed_capture(*durable):std::nullopt;
+            return actual?std::move(*actual):Capture{CaptureState::blocked,{},{},{}};
+        }
         if(!book_){
             // Startup or a disconnected member after an earlier seal. The
             // exact group must be restored/captured BEFORE new package export.
-            auto captured=capture_startup(approval(),pristine_namespace(),startup_source(),known_);
+            auto captured=capture_startup(approval(),pristine_namespace(),startup_source(),known_,managed_requested());
             if(captured.state==CaptureState::captured)known_=captured.members.front().key;
             if(captured.state==CaptureState::unused){frozen_=false;capture_pending_=false;}
             return captured;
@@ -279,7 +345,7 @@ public:
         if(!published){failed_=true;Msg("OXRMP: private inventory save not sealed; custody fenced, last confirmed group retained");return;}
         // Only the native writer has confirmed atomic publication. Old native
         // objects are released before any new exact group is read/instantiated.
-        action_lease_.reset();book_.reset();anchor_.reset();frozen_=false;
+        action_lease_.reset();book_.reset();anchor_.reset();custody_={};frozen_=false;
     }
     void shutdown(){
         action_lease_.reset();
@@ -290,12 +356,25 @@ public:
         anchor_.reset();route_anchor_.reset();route_source_.reset();route_thread_={};frozen_=false;capture_pending_=false;failed_=false;
         // The next actual native world must prove its loaded exact group;
         // no authorization or unsaved snapshot crosses a native teardown.
-        known_.reset();
+        known_.reset();custody_={};view_={};view_life_={};
     }
 };
 Runtime& runtime(){static Runtime instance;return instance;}
 Capture capture_for_save(){try{return runtime().capture();}catch(...){return {CaptureState::blocked,{},{},{}};}}
 void finish_save(bool published){try{runtime().finish(published);}catch(...){}}
+}
+std::optional<personal::State> acquire_managed(const observer_control::Lease& l,const personal::Binding& b,lifetime::Mark m) noexcept {
+    try{return runtime().acquire(l,b,m);}catch(...){return {};}
+}
+bool bind_managed_view(lifetime::Mark m,ManagedView read) noexcept {
+    try{return runtime().bind_view(m,std::move(read));}catch(...){return false;}
+}
+std::optional<personal::State> sample_managed(const guest_story::Scope& expected) noexcept {
+    try{return runtime().view(expected);}catch(...){return {};}
+}
+void abandon_managed(lifetime::Mark m) noexcept {runtime().abandon(m);}
+bool retire_managed(lifetime::Mark m,const personal::State& s) noexcept {
+    try{return runtime().retire(m,s);}catch(...){return false;}
 }
 Outcome handle(const observer_control::Lease& lease,const personal::Binding& key,Kind kind)noexcept{
     try{return runtime().handle(lease,key,kind);}catch(...){return Result::denied;}

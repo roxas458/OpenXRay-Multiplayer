@@ -2,11 +2,15 @@
 
 This matched full-engine development fixture extends the actual protected
 managed host `CActor`'s existing ordinary physical body. It does **not**
-install a gameplay role, grant OV4, open a native connection, mark an actor
-Ready, or enable arbitrary NPC/door/dynamic-shell contact. The option
+install a full gameplay role, open an ordinary stock connection, mark an actor
+Ready, or enable arbitrary NPC/door/dynamic-shell contact. The later explicit
+managed-motion development owner may issue **movement-only** OV4 after an
+actual retained OV8 solver sample and exact acknowledgement; this does not
+confer inventory, quest, NPC damage, or other stock actions. The option
 `--native-guest-host-contact-fixture` requires the existing matched actual
 host body fixture and leaves ordinary/default builds unchanged. There is
-no automatic runtime arm in this stage.
+no arm in ordinary or default runtime. The matched owner requires separate
+`OXRMP_HOST_NATIVE_MANAGED_MOTION_FIXTURE=1` opt-in.
 
 Only an explicit local native owner may arm the single actual managed body
 against the exact ordinary canonical actor0 `CActor`/`CPHActorCharacter`.
@@ -42,3 +46,18 @@ and non-crossing with bounded soft penetration, zero generic dynamic
 callback/damage capture, stale row revocation and exact inverse. This test
 does not substitute for retail Windows CoP gameplay or subsequent reviewed
 native dynamic damage/NPC roles.
+
+## Reproduce the matched development checks
+
+From a fresh pinned checkout, after initializing submodules:
+
+```sh
+python3 tools/native_host_resources_fixture_build.py source-check --host-body-development --host-primary-contact-development
+python3 tools/native_host_resources_fixture_build.py linux-build --development-only --host-body-development --host-primary-contact-development --jobs 2
+```
+
+The runner checks exact `xrGame` and `xrPhysics` compile definitions, runs
+actual cold solver/primary-contact tests, and requires the stock recovery
+and typed metadata fixture receipts. The latter use controlled observations,
+not a live retail campaign. An exit code alone is insufficient. The command
+does not install, package, launch retail CoP, or verify Windows.

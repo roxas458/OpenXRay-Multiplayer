@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exact host body activation source and no synthetic solver observation."""
 from pathlib import Path
-import subprocess,sys
+import re,subprocess,sys
 root=Path(__file__).resolve().parents[1]
 flags=['--prepared-guest-actor','--native-guest-lifecycle-fixture','--prepared-guest-game-context','--prepared-guest-physics','--native-guest-runtime-fixture','--prepared-guest-world','--prepared-guest-body','--native-guest-host-participant-fixture','--native-guest-host-resources-fixture','--native-guest-host-body-fixture']
 for extra in ([],['--persistent-guest-frontend']):
@@ -21,6 +21,7 @@ assert '!owner->ObjectCollisionModel()||!owner->ObjectKinematics()' in wrapper a
 fixture=(root/'tests/native_host_body_solver.cpp').read_text()
 assert fixture.index('!oxrmp_prepare_host_participant_body')<fixture.index('world->PrepareHostBodyCore')<fixture.index('Device.seqFrame.Process()')<fixture.index('after.step>birth')
 assert 'after.foot.distance_to_sqr(foot)' in fixture and 'a.Position().distance_to_sqr(foot)' in fixture
-for forbidden in ('->Step(','.Step(', 'net_Spawn(', 'g_actor=', 'setReady(true)', 'SetControlEntity(', 'setLocal(true)'):
+for forbidden in ('->Step(','.Step(', 'net_Spawn(', 'setReady(true)', 'SetControlEntity(', 'setLocal(true)'):
  assert forbidden not in owner+world,forbidden
+assert not re.search(r'\bg_actor\s*=(?!=)',owner+world), 'assignment to the stock story actor'
 print('HOST_NATIVE_BODY_SOURCE_OK')

@@ -2,6 +2,7 @@
 #include "party_rollback_hooks.hpp"
 #include "personal_checkpoint_native.hpp"
 #include "pending_inventory_hooks.hpp"
+#include "managed_supply_hooks.hpp"
 #include "private_route_hooks.hpp"
 #include "dropin_authority_transport.hpp"
 #include "registry_origin_hooks.hpp"
@@ -41,6 +42,7 @@ struct Runtime {
     party_life::Window life;
     host_only_rollback::Gate observer_checkpoint;
     bool busy=false,committed=false,unmanaged_load=false;
+    bool managed_frozen=false,managed_schedule=false;
     bool authorized=false,observed_load=false,event_returned=false;
     std::uint64_t ticket=0,retry_at=0,actor_until=0;
     std::optional<RescueFrame> retry;
@@ -163,7 +165,7 @@ std::optional<host_only_rollback::Owner> observer_owner(bool closed=false){
 std::optional<host_only_rollback::Context> observer_context(bool closed=false){
     const auto owner=observer_owner(closed);if(!owner)return {};
     return host_only_rollback::Context{*owner,{Game::call_of_pripyat,std::string("openxray16:")+g_pGameLevel->name().c_str(),
-        native::campaign_manifest(),wire_version},dropin_local::configured()};
+        native::campaign_manifest(),wire_version},dropin_local::configured(),pending_inventory::managed_requested()};
 }
 // Match the exact pinned storage basename bounds before deferring the stock
 // event. Stock CALifeStorageManager truncates names based on its VFS path.
@@ -179,7 +181,7 @@ host_only_rollback::Life observer_life(float hp)noexcept{
     return host_only_rollback::Life::unknown;
 }
 host_save_baseline::Context host_context(){
-    if(native::ordinary_host_pending()||!safe_save()||manual.held||r.busy||r.committed||r.ticket||r.unmanaged_load||!matching_host_actor())return {};
+    if(r.managed_frozen||native::ordinary_host_pending()||!safe_save()||manual.held||r.busy||r.committed||r.ticket||r.unmanaged_load||!matching_host_actor())return {};
     return {campaign_world::capture(),r.epoch,r.level};
 }
 void command(const RescueFrame& f){
@@ -263,7 +265,7 @@ void command(const RescueFrame& f){
 }
 void host_save_started() noexcept {
     using namespace impl;
-    if(typed_story_unsafe()&&native::is_host())return; // preserve the previously verified recovery group
+    if((r.managed_frozen||typed_story_unsafe())&&native::is_host())return; // preserve the previously verified recovery group
     if(dropin_local::opt_in()&&native::is_host()){
         if(!observer_recovery.fenced())observer_recovery.clear();
         // Capture the complete private custody set before invalidating the old
@@ -340,7 +342,7 @@ std::optional<pending_inventory::LoadedCheckpoint> host_loaded_checkpoint() noex
     }catch(...){return {};}
 }
 bool watch_host_baseline() noexcept {
-    return !impl::typed_story_unsafe()&&native::shared_campaign()&&native::is_host();
+    return !impl::r.managed_frozen&&!impl::typed_story_unsafe()&&native::shared_campaign()&&native::is_host();
 }
 std::optional<host_save_baseline::Metadata> host_baseline() noexcept{
     using namespace impl;
@@ -353,7 +355,7 @@ std::optional<host_save_baseline::Metadata> host_baseline() noexcept{
 void saved_bytes(const char* local_slot,bool exclusive,const std::uint32_t* header,const void* compressed,std::size_t count,
     const std::optional<host_save_baseline::SourceFacts>& baseline) noexcept {
     using namespace impl;
-    if(!native::shared_campaign()||!local_slot||(!exclusive&&native::is_host()&&typed_story_unsafe()))return;
+    if(!native::shared_campaign()||!local_slot||(!exclusive&&native::is_host()&&(r.managed_frozen||typed_story_unsafe())))return;
     try{
         if(!bind())return;
         if(!exclusive&&native::is_host())r.baseline.clear(); // never fall back to an older save as "current"
@@ -411,7 +413,7 @@ bool publish_local()noexcept{
             // writer, immutable export, and exact private member group exist.
             // No Ready IDs, rescue receipt, stock slot write or load command.
             if(exact_native_witness)if(const auto owner=observer_owner()){
-                if(r.observer_checkpoint.arm(*owner,observer_life(g_actor->GetfHealth()),{*m,*r.proof,image,dir}))
+                if(r.observer_checkpoint.arm(*owner,observer_life(g_actor->GetfHealth()),{*m,*r.proof,image,dir,pending_inventory::managed_requested()}))
                     Msg("OXRMP: verified host-only observer rollback eligibility generation %u (no automatic load)",b.generation);
             }
             if(r.proof && r.proof->base==b){
@@ -429,7 +431,7 @@ bool publish_local()noexcept{
 }
 void host_save_completed(){
     using namespace impl;
-    if(typed_story_unsafe()){r.incoming.reset();personal_checkpoint_native::finish(false);return;}
+    if(r.managed_frozen||typed_story_unsafe()){r.incoming.reset();personal_checkpoint_native::finish(false);return;}
     if(!bind()||!native::is_host()||!r.incoming||manual.held||r.busy||!safe_save()){personal_checkpoint_native::finish(false);return;}
     if(dropin_local::opt_in()&&r.recorded_lineage==party_profile::Guid{}){
         notify("No local join snapshot: check the private campaign folder and load its marked host save, or start with a new empty folder.",
@@ -442,15 +444,32 @@ void host_save_completed(){
         r.incoming.reset();return;}
     r.busy=true;
 }
+void managed_death(host_only_rollback::ManagedEdge& edge) noexcept{
+    using namespace impl;
+    try{
+        const auto ctx=observer_context();
+        if(!ctx||r.managed_frozen||observer_recovery.fenced()||observer_recovery.offered()||observer_recovery.queued())return;
+        r.managed_frozen=true; // no more world actions or travel after verified local terminal edge
+        const bool ok=r.observer_checkpoint.confirm_managed(ctx->owner,observer_life(g_actor->GetfHealth()),edge);
+        auto verified=r.observer_checkpoint.take_death();
+        r.managed_schedule=ok&&verified&&observer_recovery.offer(std::move(*verified));
+        if(!r.managed_schedule)
+            notify("Companion died without a matching checkpoint. Load a verified host save.",
+                   u8"Напарник погиб, но общая точка не подтверждена. Загрузите проверенное сохранение.");
+        // Do not call fence_dropin_base here: it can invalidate the native
+        // registry which is still sampling its actual CActor. The next Level
+        // frame finishes revocation and queues QuickLoad after its inverse.
+    }catch(...){r.managed_frozen=true;r.managed_schedule=false;}
+}
 bool host_recovery_key() noexcept{
     using namespace impl;
     if(!observer_recovery.offered())return observer_recovery.queued()||observer_recovery.fenced();
     try{
         const auto ctx=observer_context();const auto slot=observer_recovery.proposed_slot();
-        if(!ctx||ticket_id==UINT32_MAX||!safe_recovery_slot(slot)||observer_life(g_actor->GetfHealth())!=host_only_rollback::Life::dead){
+        if(!ctx||ticket_id==UINT32_MAX||!safe_recovery_slot(slot)||!observer_recovery.current_dead(*ctx,observer_life(g_actor->GetfHealth()),now())){
             observer_recovery.clear();notify("Host recovery refused: the exact dead owner was lost.",u8"Откат хоста отклонён: исходное состояние хоста недоступно.");return true;}
         const auto ticket=observer_tag|++ticket_id;
-        const auto cmd=observer_recovery.prepare(*ctx,host_only_rollback::Life::dead,directory(),ticket,now());
+        const auto cmd=observer_recovery.prepare(*ctx,observer_life(g_actor->GetfHealth()),directory(),ticket,now());
         if(!cmd){notify("Host recovery refused: the confirmed private checkpoint or exclusive slot is unavailable.",u8"Откат хоста отклонён: проверенная личная точка или выделенный слот недоступны.");return true;}
         FS.rescan_path(FS.get_path("$game_saves$")->m_Path,false);
         Engine.Event.Defer("Game:QuickLoad",size_t(xr_strdup(cmd->slot.c_str())),cmd->ticket);
@@ -495,6 +514,7 @@ bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged
     // through native load. All other actual native loads discard its offer.
     if(observer_recovery.requires_pinned())observer_recovery.input(slot,bytes,n,tagged);
     else{observer_recovery.clear();observer_actor_until=0;}
+    r.managed_schedule=false;
     // Expected live arrival must consume the exact sealed exclusive bytes
     // before native unload. An unrelated ordinary/rollback load drops the
     // route token but may establish its own exact stock loaded group.
@@ -544,6 +564,7 @@ void loaded(const char* slot,const party_disk::Pinned& bytes,bool matched) noexc
         return;
     }
     if(!bytes){
+        r.managed_frozen=false; // regular local recovery verified by the stock reader
         native::ordinary_load_verified(); // after stock load(), groups and VERIFY(graph().actor())
         if(matched){manual.verified=true;manual.epoch=native::connection_epoch();}
         if(r.guest.current().session)r.unmanaged_load=true;
@@ -563,7 +584,7 @@ void event_ended(std::uint64_t ticket) noexcept{
 void reset() noexcept{using namespace impl;personal_checkpoint_native::finish(false);owner_epoch=0;fence_local();if(observer_recovery.fenced())private_loaded.clear();observer_recovery.clear();observer_actor_until=0;try{if(uncertain_departure())lock();r=Runtime{};}catch(...){r.ticket=0;r.authorized=false;}}
 bool recovery_required() noexcept {
     using namespace impl;
-    return menu_session::wants_campaign() && (bool(manual.held) || observer_recovery.fenced() || (!session()&&uncertain_departure()));
+    return menu_session::wants_campaign() && (r.managed_frozen || bool(manual.held) || observer_recovery.fenced() || (!session()&&uncertain_departure()));
 }
 bool blocks_travel() noexcept {
     using namespace impl;
@@ -611,7 +632,7 @@ void tick(){
             if(t>=observer_actor_until){observer_recovery.invalidate();private_loaded.clear();}
             else if(const auto ctx=observer_context(true)){
                 if(observer_recovery.finish(*ctx,observer_life(g_actor->GetfHealth()))){
-                    native::ordinary_load_actor(true);observer_actor_until=0;
+                    native::ordinary_load_actor(true);observer_actor_until=0;r.managed_frozen=false;
                     notify("Host checkpoint restored. Save again to verify a new shared snapshot before reconnecting observers.",
                         u8"Сохранение хоста восстановлено. Сохранитесь заново для общего снимка и повторного подключения наблюдателей.");
                 }else{private_loaded.clear();Msg("! OXRMP: host recovery actor/group did not match; world remains fenced");}
@@ -640,6 +661,19 @@ void tick(){
         r.observer_checkpoint.fence();if(observer_recovery.offered()||observer_recovery.queued())observer_recovery.clear();return;
     }
     const float hp=g_actor->GetfHealth();
+    if(r.managed_schedule){
+        r.managed_schedule=false;
+        fence_local();r.baseline.clear();
+        // Native role inverse has completed. Never load across a surviving
+        // local guest actor or while a second CSE/client is still staged.
+        if(Level().Server&&Level().Server->GetClientsCount()==1&&observer_recovery.managed()&&observer_recovery.offered())
+            (void)host_recovery_key();
+        else{
+            observer_recovery.clear();
+            notify("Companion rollback could not verify retirement. Load a verified host save.",
+                   u8"Не подтверждено отключение напарника. Загрузите проверенное сохранение.");
+        }
+    }
     // A real native host death fences old pending bodies immediately. Only
     // the local owner's explicit confirmation can schedule the pinned event;
     // no pending observer becomes a rescue Ready participant.

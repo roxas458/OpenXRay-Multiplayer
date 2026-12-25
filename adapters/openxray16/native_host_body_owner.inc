@@ -1,6 +1,8 @@
 // Real host solver body of the exact already prepared and protected CActor.
 // Registry alone can invoke activation AFTER the managed deny-only Book claim.
 // A real static-only solver sample is not a full gameplay/action grant.
+#include "native_host_foot_path.hpp"
+#include "native_guest_motion.hpp"
 namespace oxrmp::native_guest {
 namespace {
 bool condition_config(){
@@ -81,12 +83,13 @@ std::optional<HostParticipant::ActiveSample> HostParticipant::observe_body(){
     if(!oxrmp_read_host_participant_body(&level->ObjectSpace,&level->Objects,body,&a,actual)||
        (active_sample_&&actual.step<=active_sample_->step)||!_valid(a.Position())||a.Position().distance_to_sqr(actual.foot)>.0005f*.0005f)return {};
     const auto look=orientation::from_stock({a.r_model_yaw,a.r_torso.yaw,a.r_torso.pitch});
-    if(!look||!std::isfinite(a.GetfHealth())||a.GetfHealth()<=0.f||a.GetfHealth()>1.f)return {};
+    const auto hp=guest_motion::living_health(a.GetfHealth());if(!look||!hp)return {};
     companion_input::BodyPose pose{{std::int32_t(std::lround(actual.foot.x*100)),std::int32_t(std::lround(actual.foot.y*100)),std::int32_t(std::lround(actual.foot.z*100))},
-        look->yaw,std::uint16_t(std::lround(a.GetfHealth()*1000))};
+        look->yaw,*hp};
     if(!companion_input::valid(pose)||look->pitch< -8900||look->pitch>8900||!refresh_resources())return {};
     u64 still{};if(!active_body_intact()||!body_native_exact(still)||still!=actual.step)return {};
-    active_sample_=ActiveSample{pose,look->pitch,actual.step};return active_sample_;
+    double path{};if(!oxrmp_read_host_foot_path(&level->ObjectSpace,&level->Objects,body,&a,actual.step,path))return {};
+    active_sample_=ActiveSample{pose,look->pitch,actual.step,path};return active_sample_;
 }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 bool HostParticipant::primary_motion_pair(bool arm)const noexcept{

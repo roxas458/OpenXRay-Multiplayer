@@ -4,6 +4,7 @@
 #include "StdAfx.h"
 #include "GametaskManager.h"
 #include "typed_stock_metadata.hpp"
+#include "managed_relation_native.hpp"
 #include <cstdio>
 namespace m=oxrmp::typed_stock_quest::metadata;
 #define CHECK(x) do{if(!(x)){std::printf("typed stock metadata %d: %s\n",__LINE__,#x);return 1;}}while(false)
@@ -12,6 +13,17 @@ struct Builder : CPhraseDialog {
     void add(CUIXml& xml){auto node=xml.NavigateToNode(xml.GetRoot(),"phrase_list",0);xml.SetLocalRoot(node);AddPhrase(&xml,xml.NavigateToNode(node,"phrase",0),"0","");}
 };
 int run(){
+    {
+        namespace rel=oxrmp::managed_relation;
+        CUIXml fixed,random,dup,details;
+        CHECK(fixed.Set("<character id='guest'><specific_character>guest_base</specific_character></character>",false));
+        CHECK(std::string_view(rel::fixed(fixed,fixed.GetRoot(),"guest"))=="guest_base"&&!rel::fixed(fixed,fixed.GetRoot(),"other"));
+        CHECK(random.Set("<character id='guest'><class>stalker</class></character>",false)&&!rel::fixed(random,random.GetRoot(),"guest"));
+        CHECK(dup.Set("<character id='guest'><specific_character>a</specific_character><specific_character>b</specific_character></character>",false)&&!rel::fixed(dup,dup.GetRoot(),"guest"));
+        CHECK(details.Set("<row><rank>0</rank><reputation>-12</reputation><overflow>999999999999</overflow><bad>5oops</bad><amb>1</amb><amb>2</amb></row>",false));
+        CHECK(rel::value(details,details.GetRoot(),"rank",NO_RANK)==0&&rel::value(details,details.GetRoot(),"reputation",NO_REPUTATION)==-12);
+        CHECK(!rel::value(details,details.GetRoot(),"overflow",NO_RANK)&&!rel::value(details,details.GetRoot(),"bad",NO_RANK)&&!rel::value(details,details.GetRoot(),"amb",NO_RANK));
+    }
     const char* text="<dialog id='typed_fixture'><has_info>world_ready</has_info><phrase_list><phrase id='0'><text>Take mission</text><dont_has_info>accepted_info</dont_has_info><give_info>accepted_info</give_info></phrase></phrase_list></dialog>";
     CUIXml xml;CHECK(xml.Set(text,false));const auto shape=m::dialogue_xml(xml,xml.GetRoot(),"typed_fixture");CHECK(shape&&shape->info=="accepted_info"&&shape->have==std::vector<std::string>{"world_ready"}&&shape->lacks==std::vector<std::string>{"accepted_info"});
     {
@@ -42,6 +54,15 @@ int run(){
         CHECK(!m::dialogue_xml(invalid,invalid.GetRoot(),"typed_script_fixture",true));
     }
     {
+        CUIXml single;CHECK(single.Set("<dialog id='one_topic'><phrase_list><phrase id='0'><text>Take job</text><give_info>accept_info</give_info></phrase></phrase_list></dialog>",false));
+        const auto shape=m::dialogue_graph_xml(single,single.GetRoot(),"one_topic");CHECK(shape&&shape->nodes.size()==1);
+        {
+            Builder builder;CHECK(builder.start_load_shared("one_topic"));builder.get_sd()->m_ScriptDialogHelper.Load(&single,single.GetRoot());builder.add(single);builder.finish_load_shared();
+            CPhraseDialog actual;actual.Load("one_topic");CHECK(m::loaded_graph(actual,*shape));
+        }
+        CPhraseDialog::DeleteSharedData();
+    }
+    {
         CUIXml graph;CHECK(graph.Set("<dialog id='typed_graph'><caption>Talk</caption><phrase_list><phrase id='0'><text>Ask</text><next>1</next></phrase><phrase id='1'><text>Can you help?</text><next>2</next><next>3</next></phrase><phrase id='2'><text>Yes</text><give_info>accept_info</give_info><next>4</next></phrase><phrase id='3'><text>No</text></phrase><phrase id='4'><text>Thank you</text></phrase></phrase_list></dialog>",false));
         const auto shape=m::dialogue_graph_xml(graph,graph.GetRoot(),"typed_graph");CHECK(shape&&shape->nodes.size()==5);
         {
@@ -64,8 +85,11 @@ int run(){
     CHECK(task_xml.Set("<game_tasks><game_task id='typed_fixture_task' prio='1'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>finish_info</infoportion_complete></objective></game_task></game_tasks>",false));
     const auto tx=m::task_xml(task_xml,"typed_fixture_task");CHECK(tx&&tx->complete_info=="finish_info");
     CGameTask task("typed_fixture_task");CHECK(m::loaded_task(task,*tx));
+    const auto dormant=m::dormant_info(task,[](const std::string&){return false;});CHECK(dormant&&*dormant=="finish_info");
+    CHECK(!m::dormant_info(task,[](const std::string& f){return f=="finish_info";}));
+    ++task.m_timer_finish;CHECK(!m::dormant_info(task,[](const std::string&){return false;}));--task.m_timer_finish;
     ++task.m_priority;CHECK(!m::loaded_task(task,*tx));--task.m_priority;CHECK(m::loaded_task(task,*tx));
-    task.AddOnCompleteFunc_script("must_not_run");CHECK(!m::loaded_task(task,*tx));
+    task.AddOnCompleteFunc_script("must_not_run");CHECK(!m::loaded_task(task,*tx)&&!m::dormant_info(task,[](const std::string&){return false;}));
     CUIXml bad_task;CHECK(bad_task.Set("<game_tasks><game_task id='typed_fixture_task'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>finish_info</infoportion_complete><function_call_complete>reward_db_actor</function_call_complete></objective></game_task></game_tasks>",false)&&!m::task_xml(bad_task,"typed_fixture_task"));
     task_xml.ClearInternal();return 0;
 }

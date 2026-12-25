@@ -39,6 +39,10 @@ struct HostActorView{
 // Revalidate on the owner thread immediately around native use. No lifetime
 // extension or raw stock permission: managed path requires genuine ACK/body.
 std::optional<HostActorView> verified_host_actor(const Book::Ticket&,const Book::Witness&)noexcept;
+// Read-only for typed NPC contact; additionally requires an installed guest
+// relation profile and acknowledged moving body. Never used by general
+// admission, enter(), inventory mutation, damage or checkpoint ownership.
+std::optional<HostActorView> verified_managed_dialogue_contact(const Book::Ticket&,const Book::Witness&)noexcept;
 // No active caller. A future admitted owner must independently prove exact
 // live campaign/peer/world/lease, then these checks prove the native actor and
 // its actual independent registered inventory owner. A detached Prepared

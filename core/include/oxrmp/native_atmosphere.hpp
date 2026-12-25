@@ -95,7 +95,7 @@ public:
     std::uint32_t sequence()const noexcept{return sequence_;}
     const View& view()const noexcept{return view_;}
 };
-struct Presentation {View image;EnvironmentView timing;};
+struct Presentation {View image;EnvironmentView timing;bool has_shelter_distance=false;unsigned shelter_m=0;};
 inline std::optional<Presentation> presentation(const View& view,std::uint64_t age_ms){
     if(!view||!valid(*view)||!view->sample||age_ms>=ttl_ms||age_ms+view->source_age_ms>=ttl_ms)return {};
     age_ms+=view->source_age_ms;
@@ -103,4 +103,18 @@ inline std::optional<Presentation> presentation(const View& view,std::uint64_t a
     const auto sky=std::uint32_t(age_ms*s.factor_milli/1000),clock=std::uint32_t(age_ms*s.clock_factor_milli/1000);
     return Presentation{view,{(sky+s.sky_ms)%environment_day,(clock+s.clock_ms)%environment_day,s.remaining_ms>sky?s.remaining_ms-sky:0}};
 }
+// Use this recipient's actual host-reported position, never the story actor's
+// location, a camera or a client-supplied claim. The objective is not proof
+// of safety, emission damage, or physical shelter membership.
+inline std::optional<Presentation> presentation(const View& view,std::uint64_t age_ms,const native_guest_actor::View& own){
+    if(!view||!native_npc_identity::matches(own,view->scope)||!companion_input::valid(own.body))return {};
+    auto result=presentation(view,age_ms);
+    if(result&&view->sample->sky.shelter.phase==ShelterPhase::target){
+        double meters2=0;
+        for(unsigned i=0;i<3;++i){const double m=(double(own.body.position[i])-view->sample->sky.shelter.point[i])*.01;meters2+=m*m;}
+        result->has_shelter_distance=true;result->shelter_m=unsigned(std::lround(std::sqrt(meters2)));
+    }
+    return result;
+}
+
 }

@@ -23,4 +23,8 @@ def edits(engine,prior):
     SGameTaskObjective();''')
     change('GameObject.h','    void clear_callbacks() const;',
            '    // Read-only witness; never create a callback slot to inspect one.\n    bool OXRMP_NoBoundCallback(GameObject::ECallbackType type) const noexcept;\n    void clear_callbacks() const;')
+    change('../xrServerEntities/character_info.h','    shared_str Profile() const;','''    const shared_str& OXRMP_SpecificCharacterId() const noexcept { return m_SpecificCharacterId; }
+    shared_str Profile() const;''')
+    for f,anchor in [('../xrServerEntities/xml_str_id_loader.h','    static int GetMaxIndex()'),('ini_id_loader.h','    static const T_INDEX GetMaxIndex()')]:
+        change(f,anchor,'    static size_t OXRMP_IndexCount() noexcept { return m_pItemDataVector ? m_pItemDataVector->size() : 0; }\n'+anchor)
     return out

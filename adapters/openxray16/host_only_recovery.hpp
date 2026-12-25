@@ -8,7 +8,7 @@ inline std::string slot_name(const bootstrap::BaselineId& b){
     if(!b.epoch||!b.generation||!b.receipt)return {};
     return "oxrmp_cp_152_"+std::to_string(b.epoch)+"_"+std::to_string(b.generation)+"_"+std::to_string(b.receipt);
 }
-struct Context {Owner owner;Profile target;std::filesystem::path transfer;};
+struct Context {Owner owner;Profile target;std::filesystem::path transfer;bool managed_supplies=false;};
 struct StockFacts {party_profile::World world;personal::Guid campaign;personal::CheckpointKey key;std::uint16_t actor=UINT16_MAX;};
 struct Command {std::string slot;std::uint64_t ticket{};};
 class Recovery final {
@@ -30,14 +30,20 @@ class Recovery final {
     bool profile_matches(const Context& live)const{
         const auto& c=death_->candidate_;
         const auto& a=live.target;const auto& b=c.package.target;
-        return live.transfer==c.transfer&&a.game==b.game&&a.adapter==b.adapter&&a.manifest==b.manifest&&a.protocol==b.protocol;
+        return live.managed_supplies==c.managed_supplies&&live.transfer==c.transfer&&a.game==b.game&&a.adapter==b.adapter&&a.manifest==b.manifest&&a.protocol==b.protocol;
     }
     bool group_exact()const{
         const auto group=local_checkpoint(death_->candidate_);
         return group&&matching_member(death_->member_,*group);
     }
+    bool cause_matches(Life story)const noexcept{
+        // A managed edge was already checked against the exact actor, role,
+        // personal binding and native image before retirement. The host can
+        // still be alive (or die in the same frame). Never kill actor0 to load.
+        return death_&&(story==Life::dead||(death_->managed_&&story==Life::alive));
+    }
     bool exact_dead(const Context& live,Life life)const{
-        return death_&&life==Life::dead&&live.owner.same(death_->owner_)&&profile_matches(live)&&
+        return cause_matches(life)&&live.owner.same(death_->owner_)&&profile_matches(live)&&
             native_source(live.owner,death_->candidate_)&&group_exact();
     }
     bool disk_exact()const{
@@ -63,6 +69,7 @@ public:
     void clear()noexcept{
         phase_=Phase::idle;engine_event_=fenced_=false;death_.reset();command_.reset();saves_.clear();queued_at_=0;
     }
+    bool managed()const noexcept{return death_&&death_->managed_;}
     bool offered()const noexcept{return phase_==Phase::offered;}
     bool queued()const noexcept{return phase_==Phase::queued;}
     std::string proposed_slot()const{return offered()?slot_name(death_->candidate_.package.base):std::string{};}
@@ -79,7 +86,7 @@ public:
     // at the actual explicit confirmation, authorization and verified load.
     bool current_dead(const Context& live,Life life,std::uint64_t now)const noexcept{
         try{return death_&&(offered()||(queued()&&now>=queued_at_&&now-queued_at_<queue_ms))&&
-            life==Life::dead&&live.owner.same(death_->owner_)&&profile_matches(live);}
+            cause_matches(life)&&live.owner.same(death_->owner_)&&profile_matches(live);}
         catch(...){return false;}
     }
     void invalidate()noexcept{(void)fail();}

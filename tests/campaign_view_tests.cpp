@@ -35,6 +35,30 @@ int main() {
         for(std::uint16_t i=0;i<cap;++i)
             if(i!=11&&busy.slots.at(i).id!=std::uint64_t(i)+1)return 20;
     }
+    // A native scan at capacity swaps an offline object for a new one
+    // atomically; an incomplete or duplicate pass publishes no prefix, does
+    // not retire the old object, and does not burn an incarnation token.
+    {
+        AgentSlots live_slots;
+        const auto cap=static_cast<std::uint16_t>(max_campaign_agents);
+        AgentState sample=a;sample.id=sample.revision=0;
+        for(std::uint16_t i=1;i<=cap;++i)if(!live_slots.assign(i,sample,rm))return 21;
+        sample.id=0;
+        HostCensus<unsigned> interrupted,full;
+        if(!interrupted.add(2,sample,42)||interrupted.add(2,sample,99))return 22;
+        unsigned drops=0,updates=0;
+        auto retire=[&](const AgentState& r){if(r.id==1&&r.life==AgentLife::retired)++drops;};
+        auto update=[&](unsigned source,const AgentState& r){if(source==r.id)++updates;};
+        if(interrupted.commit(true,live_slots,retire,update)||drops||updates||live_slots.issued!=cap)return 23;
+        for(std::uint16_t i=cap+1;i>=2;--i)if(!full.add(i,sample,i))return 24;
+        if(full.commit(false,live_slots,retire,update)||drops||updates||live_slots.slots.size()!=cap)return 25;
+        if(!full.commit(true,live_slots,retire,update)||drops!=1||updates!=cap||live_slots.issued!=cap+1u||
+           live_slots.slots.count(1)||live_slots.slots.at(cap+1).id!=cap+1u)return 26;
+        if(!full.commit(true,live_slots,retire,update)||drops!=1||updates!=2*cap)return 27;
+        HostCensus<unsigned> bad;
+        auto invalid=sample;invalid.health=0;
+        if(bad.add(17,invalid,17)||bad.commit(true,live_slots,retire,update)||live_slots.issued!=cap+1u)return 28;
+    }
     AgentState wrong=live; wrong.level=8; wrong.id=4; AgentState absent=live; absent.life=AgentLife::retired;
     QuestState q; q.id=3; q.task=qname; q.phase=QuestPhase::active; q.objectives={QuestPhase::completed,QuestPhase::active,QuestPhase::failed};
     auto rows=panel(false,{wrong,absent,live},{q},7,sections,tasks,{1,0,3},0);

@@ -45,14 +45,14 @@ struct StartupSource {Profile profile;personal::Guid campaign;personal::Checkpoi
 // instead. Only an explicit first launch with entirely absent private storage
 // can publish a native save before the first private member is enrolled.
 inline personal_checkpoint_native::Capture capture_startup(Approval mode,bool pristine,const std::optional<StartupSource>& source,
-    const std::optional<personal::Binding>& known){
+    const std::optional<personal::Binding>& known,bool managed=false){
     using namespace personal_checkpoint_native;
     if(mode==Approval::off)return {CaptureState::unused,{},{},{}};
     if(source){
         if(known&&!same(*known,source->binding))return {CaptureState::blocked,{},{},{}};
         personal::Store store(source->root);
         auto group=store.load_checkpoint(source->profile,source->campaign,source->key);
-        if(exact_group(group,source->binding))return {CaptureState::captured,source->profile,source->campaign,std::move(group.members)};
+        if(exact_group(group,source->binding,managed))return {CaptureState::captured,source->profile,source->campaign,std::move(group.members)};
         // Missing group only safe BEFORE any private profile storage exists.
         if(group.status!=personal::Status::missing)return {CaptureState::blocked,{},{},{}};
     }

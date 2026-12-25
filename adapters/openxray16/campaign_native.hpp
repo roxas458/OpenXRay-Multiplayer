@@ -1,5 +1,6 @@
 #pragma once
 #include "campaign_capture.hpp"
+#include "host_agent_source.hpp"
 #include "visual_overlay_native.hpp"
 #include "corpse_capture_native.hpp"
 #include "oxrmp/npc_scene.hpp"
@@ -109,6 +110,28 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
             observed_actions.push_back(*row);
         native::publish_npc_host(std::move(shot));
     }
+    const auto source=host&&shared?HostAgentSource::bind(actor):std::nullopt;
+    if(host&&shared&&!source)complete=false;
+    campaign_view::HostCensus<CGameObject*> census;
+    auto publish=[&](CGameObject* obj,const AgentState& a){
+        submit(a);
+        if(shared)roster.emplace_back(a.id,a.life);
+        if((render_scan||animation_scan||corpse_scan)&&obj->Visual()){
+            auto name=obj->cNameVisual();
+            if(name.c_str()){
+                const auto mesh=npc_scene::model(name.c_str());const auto id=model_id(mesh);
+                if(id&&render_scan&&a.life==AgentLife::alive)models.emplace(a.id,id);
+                if(id&&animation_scan&&a.life!=AgentLife::retired){
+                    // This row is derived from the exact complete native scan,
+                    // never from a guest's action or attempted game input.
+                    if(const auto row=visual_overlay::observe(*obj,{a.id,id,0,0,a.position,a.yaw},a.life==AgentLife::alive))
+                        observed_actions.push_back(*row);
+                }
+                if(id&&corpse_scan&&a.life==AgentLife::dead&&observed_corpses.size()<corpse_pose::max_rows)
+                    if(auto row=corpse_pose::observe(*obj,a.id,id,a.position))observed_corpses.push_back(std::move(*row));
+            }
+        }
+    };
     std::set<std::uint16_t> present;
     for(u32 i=0;i<count;++i) {
         auto* obj=smart_cast<CGameObject*>(objects.o_get_by_iterator(i));
@@ -117,7 +140,8 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
         if(obj->cast_stalker()) a.kind=AgentKind::stalker;
         else if(obj->cast_base_monster()) a.kind=AgentKind::mutant;
         else continue;
-        const auto local=obj->ID(); present.insert(local);
+        const auto local=obj->ID();
+        if(local==UINT16_MAX||objects.net_Find(local)!=obj||!present.insert(local).second){complete=false;continue;}
         if(!obj->getReady()){complete=false;continue;}
         auto* living=obj->cast_entity_alive(); if(!living){complete=false;continue;}
         a.level=s.level; a.section=s.sections.learn(obj->cNameSect().c_str()); a.story=obj->story_id();
@@ -127,32 +151,21 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
             if(a.story!=UINT32_MAX) s.local_stories.push_back({local,campaign_view::story_key(a),living->g_Alive()?AgentLife::alive:AgentLife::dead});
             continue; // An independent A-Life is never overwritten by a name or coordinate.
         }
-        if(a.kind==AgentKind::stalker) a.name=host_field::capture_name(*obj,s.russian);
+        if(a.kind==AgentKind::stalker){
+            a.name=host_field::capture_name(*obj,s.russian);
+            if(!a.name.empty()&&(!valid_dialogue_label(a.name,64)||a.name.find("%c[")!=std::string::npos))a.name.clear();
+        }
         const auto& p=obj->Position(); const auto& k=obj->XFORM().k;
         if(!g_pGameLevel->ObjectSpace.GetBoundingVolume().contains(p) ||
            !campaign_view::pose(p.x,p.y,p.z,k.x,k.z,living->GetfHealth(),a)){complete=false;continue;}
         a.hostile_to_host=a.life==AgentLife::alive && actor.g_Alive() && actor.monster_community && living->monster_community && living->is_relation_enemy(&actor);
-        if(s.agents.assign(local,a,submit)){
-            submit(a);
-            if(shared)roster.emplace_back(a.id,a.life);
-            if((render_scan||animation_scan||corpse_scan)&&obj->Visual()){
-                auto name=obj->cNameVisual();
-                if(name.c_str()){
-                    const auto mesh=npc_scene::model(name.c_str());const auto id=model_id(mesh);
-                    if(id&&render_scan&&a.life==AgentLife::alive)models.emplace(a.id,id);
-                    if(id&&animation_scan&&a.life!=AgentLife::retired){
-                        // This row is derived from the exact complete native scan,
-                        // never from a guest's action or attempted game input.
-                        if(const auto row=visual_overlay::observe(*obj,{a.id,id,0,0,a.position,a.yaw},a.life==AgentLife::alive))
-                            observed_actions.push_back(*row);
-                    }
-                    if(id&&corpse_scan&&a.life==AgentLife::dead&&observed_corpses.size()<corpse_pose::max_rows)
-                        if(auto row=corpse_pose::observe(*obj,a.id,id,a.position))observed_corpses.push_back(std::move(*row));
-                }
-            }
-        }else complete=false;
+        if(host&&shared) {
+            if(!source||!source->owns(*obj,a.kind==AgentKind::stalker)||!census.add(local,std::move(a),obj))complete=false;
+        }else if(s.agents.assign(local,a,submit))publish(obj,a);
+        else complete=false;
     }
-    if(host) for(auto it=s.agents.slots.begin();it!=s.agents.slots.end();) {
+    if(host&&shared)complete=census.commit(complete,s.agents,submit,publish);
+    if(host&&!shared) for(auto it=s.agents.slots.begin();it!=s.agents.slots.end();) {
         const auto local=it++->first; if(!present.count(local)) s.agents.remove(local,submit);
     }
     if(s.baseline_matches!=origin_matches){

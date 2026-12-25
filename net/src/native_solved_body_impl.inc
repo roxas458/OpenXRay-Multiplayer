@@ -22,9 +22,13 @@ bool service_native_solved_body(const ENetEvent& e,const std::uint8_t* d,std::si
     if(e.channelID!=0||!observer_loopback(e.peer))return true;
     const auto f=ns::wire::decode(d,n);
     if(server){
-        if(!f||f->op!=ns::Op::subscribe)return true;
+        if(!f||(f->op!=ns::Op::subscribe&&f->op!=ns::Op::subscribe_path))return true;
         const auto it=probes.find(e.peer);if(it==probes.end()||!it->second.control)return true;auto& p=it->second;
         const auto current=host_role_scope(e.peer,p,now);auto& a=p.control->native_guest;auto& s=a.solved_body;
+        if(f->op==ns::Op::subscribe_path){
+            if(current&&a.role.request&&!a.role.retired&&!s.retired&&s.request&&nr::follows(*s.request,f->scope)&&nr::follows(f->scope,*current))s.path_requested=true;
+            return true;
+        }
         if(current&&a.role.request&&!a.role.retired&&!s.retired&&!s.request&&nr::follows(*a.role.request,f->scope)&&nr::follows(f->scope,*current))s.request=f->scope;
         return true;
     }

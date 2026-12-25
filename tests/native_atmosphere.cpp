@@ -27,6 +27,9 @@ int main()try{
     CHECK(!mirror.apply(own,wrong));wrong=changed;wrong.sequence=4;wrong.scope.actor_sequence=13;wrong.sample->sky.revision=9;CHECK(!mirror.apply(own,wrong));
     wrong=changed;wrong.sequence=4;wrong.sample->sky.revision=9;wrong.sample->sky.level++;CHECK(!mirror.apply(own,wrong));
     const auto timed=na::presentation(mirror.view(),200);CHECK(timed&&timed->timing.sky_ms==1000&&timed->timing.clock_ms==2400&&timed->timing.remaining_ms==10000);
+    auto aimed=own;aimed.body.position={400,600,300};const auto target=na::presentation(mirror.view(),200,aimed);
+    CHECK(target&&target->has_shelter_distance&&target->shelter_m==5);
+    ++aimed.grant;CHECK(!na::presentation(mirror.view(),200,aimed));
     CHECK(!na::presentation(mirror.view(),na::ttl_ms));
     // Host sample can have waited before sending. Its actual monotonic source
     // age must count toward interpolation and total expiry, not a new lease.

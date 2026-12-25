@@ -20,11 +20,13 @@ struct AgentSlots {
         auto final=it->second; final.life=AgentLife::retired; final.health=0;
         retire(final); occupied[campaign_agent_slot(final.id)]=false; slots.erase(it);
     }
+    static bool same_lifetime(const AgentState& old,const AgentState& current) {
+        return old.life!=AgentLife::retired&&old.section==current.section&&old.kind==current.kind&&
+            old.story==current.story&&old.level==current.level&&!(old.life==AgentLife::dead&&current.life==AgentLife::alive);
+    }
     template<class Retire> bool assign(std::uint16_t local,AgentState& sample,Retire retire) {
         auto it=slots.find(local);
-        if(it!=slots.end() && (it->second.section!=sample.section || it->second.kind!=sample.kind ||
-            it->second.story!=sample.story || it->second.level!=sample.level ||
-            (it->second.life==AgentLife::dead && sample.life==AgentLife::alive))) {
+        if(it!=slots.end() && !same_lifetime(it->second,sample)) {
             remove(local,retire); it=slots.end();
         }
         if(it!=slots.end()) sample.id=it->second.id;
@@ -39,6 +41,51 @@ struct AgentSlots {
             sample.id=issued; occupied[campaign_agent_slot(issued)]=true;
         }
         slots[local]=sample; return true;
+    }
+};
+// A single owner-thread traversal. Native objects in Source are borrowed only
+// until commit returns, never retained in AgentSlots or a network payload.
+// A partially streamed/spawning object cannot manufacture a complete roster.
+template<class Source> class HostCensus {
+    struct Entry {AgentState sample;Source source;};
+    std::map<std::uint16_t,Entry> rows_;
+    bool valid_=true;
+public:
+    bool add(std::uint16_t local,AgentState sample,Source source) {
+        if(!valid_||local==UINT16_MAX||rows_.size()>=max_campaign_agents||
+           sample.id||sample.revision||sample.life==AgentLife::retired)return valid_=false;
+        // The lifetime allocator owns both numbers; validate the captured
+        // fields before either one is issued or any observer is notified.
+        sample.id=sample.revision=1;
+        if(!valid_agent(sample))return valid_=false;
+        sample.id=sample.revision=0;
+        if(!rows_.emplace(local,Entry{std::move(sample),source}).second)return valid_=false;
+        return true;
+    }
+    template<class Retire,class Sample> bool commit(bool full,AgentSlots& owner,Retire retire,Sample publish) {
+        if(!full||!valid_)return false;
+        bool same=rows_.size()==owner.slots.size();
+        if(same)for(const auto& [id,r]:rows_){
+            const auto prior=owner.slots.find(id);
+            if(prior==owner.slots.end()||!AgentSlots::same_lifetime(prior->second,r.sample)){same=false;break;}
+        }
+        if(!same){
+            // Only a birth, retirement or lifetime change needs a copy.
+            // Free departed slots first even when all 256 are occupied.
+            auto next=owner;std::vector<AgentState> retired;
+            auto stage=[&](const AgentState& a){retired.push_back(a);};
+            for(auto it=next.slots.begin();it!=next.slots.end();){
+                const auto local=it++->first;
+                if(!rows_.count(local))next.remove(local,stage);
+            }
+            for(auto& [id,r]:rows_)if(!next.assign(id,r.sample,stage))return false;
+            owner=std::move(next);for(const auto& a:retired)retire(a);
+        } else {
+            for(auto& [id,r]:rows_){auto& old=owner.slots.at(id);r.sample.id=old.id;old=r.sample;}
+        }
+        // Unchanged actual positions are still real liveness observations.
+        for(const auto& kv:rows_)publish(kv.second.source,kv.second.sample);
+        return true;
     }
 };
 // Content labels come only from this installation. Never bind two spellings to

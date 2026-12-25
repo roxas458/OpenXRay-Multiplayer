@@ -41,6 +41,12 @@ int main(){
     lifetime::Owner lease,guest,scene,owner;int contact=0,actor_object=0,native_owner=0;
     tq::Scope scope{ctx,3,71,42,19,21,99,{23,24},lease.mark(),guest.mark(),scene.mark(),owner.mark(),&contact,&actor_object,&native_owner};
     tq::BagStamp bags{{reinterpret_cast<void*>(11),71,200,7,{}},{reinterpret_cast<void*>(12),0,100,5,{}}};
+    auto mapped=bags.guest;CHECK(!tq::verified_supply_bag(mapped)); // unknown, not zero
+    mapped.custody=personal::State{};mapped.custody->money=200;CHECK(tq::verified_supply_bag(mapped));
+    mapped.custody->items={{3,personal::Kind::bandage,2,1000,0}};CHECK(!tq::verified_supply_bag(mapped));
+    mapped.items={{40,&contact,1.f},{41,&owner,1.f}};CHECK(tq::verified_supply_bag(mapped));
+    auto previous=mapped;mapped.custody->items.front().kind=personal::Kind::bread;CHECK(!(previous==mapped));
+    mapped.custody->money=199;CHECK(!tq::verified_supply_bag(mapped));
     tq::Snapshot s{scope,grant,before(),bags};tq::Gate gate;auto now=tq::Clock::now();auto offer=gate.publish(s,now);CHECK(offer&&offer->kind==tq::Kind::grant);
     auto tampered=s;tampered.definition.source_identity.back()="different priority";CHECK(!gate.take(offer->token,tampered,now));CHECK(!gate.take(offer->token,s,now));
     offer=gate.publish(s,now);CHECK(offer);auto receipt=gate.take(offer->token,s,now);CHECK(receipt&&!gate.take(offer->token,s,now));

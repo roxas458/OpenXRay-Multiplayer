@@ -786,8 +786,9 @@ body/model withdraws motion; it cannot re-enable the old kinematic input on that
 A pair does not have to collide to be real. Static-only mode remains neutral.
 
 This is movement permission only, not stock Ready, combat, NPC interaction,
-automatic quest/action authorization or a retail gameplay validation. Crouch
-shape changes require a separate native stance-phase witness and are not enabled
-here. The exact primary collision test and the live loopback ENet role/body/input
+automatic quest/action authorization or a retail gameplay validation. With the contact kit, a grounded viewer may crouch or stand only if the
+installed stock boxes have the same horizontal dimensions and the actual
+level floor, ceiling, and current physical neighbors permit the new capsule.
+A blocked change leaves the native stance and eye height unchanged. The exact primary collision test and the live loopback ENet role/body/input
 test exercise different boundaries; neither substitutes for testing both GOG
 instances with the matched Windows binaries and the original level data.

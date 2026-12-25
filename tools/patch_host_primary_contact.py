@@ -19,6 +19,7 @@ XRPHYSICS_API bool oxrmp_read_host_actor0_primary_contact(const CObjectSpace*,co
     bool HostPrimaryPairResourcesCurrent() noexcept;''','exact private current ordinary actor0 native contact pair')
     data=replace(data,'    bool HostBootstrapPairDenied(const CPHObject*,const CPHObject*) const noexcept;', '''    bool HostBootstrapPairDenied(const CPHObject*,const CPHObject*) const noexcept;
     bool ArmHostPrimaryPair(CPHCharacter*, IPhysicsShellHolder*) noexcept;
+    bool TryHostPrimaryStance(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,CPHCharacter*,IPhysicsShellHolder*,const Fvector&,const Fvector&) noexcept;
     void ClearHostPrimaryPair() noexcept;
     bool HostPrimaryPairAllowed(CPHObject*,CPHObject*,dGeomID,dGeomID) noexcept;
     bool BeginHostPrimaryContact(const dContact*) noexcept;

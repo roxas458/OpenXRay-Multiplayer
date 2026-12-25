@@ -49,6 +49,11 @@ XRPHYSICS_API bool oxrmp_destroy_host_participant_body(const CObjectSpace*,const
         data=replace(data,'if (oxrmp_frame_registered) { Device.RemoveSeqFrame(this); oxrmp_frame_registered = false; }',
             'if (oxrmp_frame_registered) { Device.RemoveSeqFrame(this); oxrmp_frame_registered = false; oxrmp_frame_mt = false; oxrmp_frame_thread = {}; }','actual frame registration inverse')
     data=replace(data,'void CPHWorld::Destroy()\n{','void CPHWorld::Destroy()\n{\n    if (oxrmp_host_body || oxrmp_host_body_phase!=HostBodyPhase::empty) std::abort();','Gate must remove exact host body before stock world destruction')
+    # Only the single actually held managed native body is observed. Stock
+    # actors never allocate path state or participate in this measurement.
+    data=replace(data,'void CPHWorld::Step()\n{', 'static void oxrmp_host_path_tick(CPHWorld*,CPHActorCharacter*,u64,bool) noexcept;\nvoid CPHWorld::Step()\n{','host path private native tick declaration')
+    data=replace(data,'    ++m_steps_num;','    ++m_steps_num;\n    if(b_processing&&!IsFreezed()&&oxrmp_host_body)oxrmp_host_path_tick(this,oxrmp_host_body,m_steps_num,false);','capture actual managed foot before ordinary solve')
+    data=replace(data,'    if (physics_step_time_callback)','    if(b_processing&&!IsFreezed()&&oxrmp_host_body)oxrmp_host_path_tick(this,oxrmp_host_body,m_steps_num,true);\n    if (physics_step_time_callback)','capture actual managed foot after ordinary stock updates')
     out[path]=data+b'\n#include "native_host_body_world.inc"\n'
     path=physics/'PHSimpleCharacter.cpp';out[path]=replace(source(path),
         'R_ASSERT(ph_world && (!deferred ? !ph_world->PreparedOnly() : ph_world->PreparedBodyAdding(this)));',
@@ -88,4 +93,10 @@ XRPHYSICS_API bool oxrmp_destroy_host_participant_body(const CObjectSpace*,const
         data=replace(data,'    friend class oxrmp::native_guest::HostParticipant;',
             '    friend class oxrmp::native_guest::HostParticipant;\n    friend class oxrmp::native_guest::HostBodyColdFixture;','test-only actual stock resource access')
         out[path]=data
+    path=game/'xrServer.h';data=out.get(path,source(path))
+    data=replace(data,'namespace oxrmp::native_guest { class Registry; }',
+        'namespace oxrmp::native_guest { class Registry; class StockRuckColdRegistry; }','cold supply registry fixture declaration')
+    data=replace(data,'    friend class oxrmp::native_guest::Registry;',
+        '    friend class oxrmp::native_guest::Registry;\n    friend class oxrmp::native_guest::StockRuckColdRegistry;','cold supply ID map access')
+    out[path]=data
     return out

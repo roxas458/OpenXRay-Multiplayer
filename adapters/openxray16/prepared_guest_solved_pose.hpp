@@ -30,6 +30,7 @@ inline Transition transition(const native_guest_actor::View& prior,const std::op
     if(old->sequence==f.sequence)return old->solved==f.solved&&old->scope.actor_sequence==f.scope.actor_sequence&&
         old->scope.game_sequence==f.scope.game_sequence&&*old->sample==*f.sample?Transition::repeat:Transition::reject;
     if(f.sequence<old->sequence||f.solved.step<=old->solved.step||f.sample->body_step<old->sample->body_step)return Transition::reject;
+    if(!ns::follows_path(*old->sample,*f.sample))return Transition::reject;
     const auto dt=f.sample->elapsed_seconds-old->sample->elapsed_seconds;
     if(!std::isfinite(dt)||dt<=0.||dt>1.)return Transition::reject;
     const Point zero{};const double speed=std::max(guest_actor::sweep::distance(old->sample->velocity,zero),guest_actor::sweep::distance(f.sample->velocity,zero));
@@ -37,7 +38,7 @@ inline Transition transition(const native_guest_actor::View& prior,const std::op
     // Bounded measured elapsed + velocity envelope, not an extrapolation.
     // 20m/s² allows acceleration/gravity between actual sampled steps;
     // centimeter quantization slack is 5cm. Always require real CDB sweep.
-    const double limit=std::min(20.,speed*dt+10.*dt*dt+.05);
+    const double limit=std::min(20.,old->sample->path_distance?200.*dt+.05:speed*dt+10.*dt*dt+.05);
     return d2<=limit*limit?Transition::advance:Transition::reject;
 }
 }

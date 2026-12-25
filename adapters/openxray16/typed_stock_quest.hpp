@@ -82,10 +82,28 @@ struct Scope{stock_quest::Context context;std::uint64_t peer{};std::uint16_t act
 inline bool valid(const Scope& s){return (!s.managed||(s.managed->birth&&s.managed->grant&&s.managed->role&&s.managed->row))&&s.context.valid()&&s.peer>1&&s.actor&&s.actor!=UINT16_MAX&&s.client&&s.npc&&s.npc!=UINT16_MAX&&s.npc!=s.actor&&s.story!=UINT32_MAX&&s.agent&&s.member!=personal::Guid{}&&s.lease.alive()&&s.actor_life.alive()&&s.scene_life.alive()&&s.owner_life.alive()&&s.contact&&s.actor_object&&s.native_owner&&s.contact!=s.actor_object&&s.actor_object!=s.context.actor&&s.native_owner!=s.actor_object&&s.native_owner!=s.context.actor&&!s.lease.same(s.actor_life)&&!s.lease.same(s.scene_life)&&!s.lease.same(s.owner_life)&&!s.actor_life.same(s.scene_life)&&!s.actor_life.same(s.owner_life)&&!s.scene_life.same(s.owner_life);}
 inline bool same_scope(const Scope& a,const Scope& b){return valid(a)&&valid(b)&&a.context==b.context&&a.managed==b.managed&&std::tie(a.peer,a.actor,a.client,a.npc,a.story,a.agent,a.member,a.contact,a.actor_object,a.native_owner)==std::tie(b.peer,b.actor,b.client,b.npc,b.story,b.agent,b.member,b.contact,b.actor_object,b.native_owner)&&a.lease.same(b.lease)&&a.actor_life.same(b.actor_life)&&a.scene_life.same(b.scene_life)&&a.owner_life.same(b.owner_life);}
 struct Item{std::uint16_t id{};const void* object{};float condition{};bool operator==(const Item& o)const{return std::tie(id,object,condition)==std::tie(o.id,o.object,o.condition);}};
-struct Bag{const void* inventory{};std::uint16_t actor{};std::uint32_t money{},modify_frame{};std::vector<Item> items;bool operator==(const Bag& b)const{return std::tie(inventory,actor,money,modify_frame,items)==std::tie(b.inventory,b.actor,b.money,b.modify_frame,b.items);}};
+struct Bag{
+    const void* inventory{};std::uint16_t actor{};std::uint32_t money{},modify_frame{};std::vector<Item> items;
+    // Absent means personal custody is unknown. A present empty, matched
+    // native snapshot is the only evidence for a negative item predicate.
+    std::optional<personal::State> custody{};
+    bool operator==(const Bag& b)const{return std::tie(inventory,actor,money,modify_frame,items,custody)==std::tie(b.inventory,b.actor,b.money,b.modify_frame,b.items,b.custody);}
+};
+inline bool verified_supply_bag(const Bag& b){
+    if(!b.custody||!personal::valid(*b.custody)||!b.custody->money||*b.custody->money!=b.money||
+       b.custody->hand||b.custody->outfit||b.custody->detector)return false;
+    std::size_t n=0;
+    for(const auto& item:b.custody->items){
+        switch(item.kind){case personal::Kind::medkit:case personal::Kind::bandage:case personal::Kind::antirad:
+        case personal::Kind::bread:case personal::Kind::sausage:case personal::Kind::tin:break;default:return false;}
+        n+=item.count;
+    }
+    return n==b.items.size();
+}
 struct BagStamp{Bag guest,host;bool operator==(const BagStamp& b)const{return guest==b.guest&&host==b.host;}};
 inline bool valid(const BagStamp& b,const Scope& s){
     if(!b.guest.inventory||!b.host.inventory||b.guest.inventory==b.host.inventory||b.guest.actor!=s.actor||b.host.actor||b.guest.items.size()>512||b.host.items.size()>512)return false;
+    if(b.host.custody||(b.guest.custody&&(!s.managed||!verified_supply_bag(b.guest))))return false;
     std::set<std::uint16_t> ids;std::set<const void*> objects;
     for(const auto* bag:{&b.guest,&b.host}){std::uint16_t last=0;for(const auto& i:bag->items){if(!i.id||i.id==UINT16_MAX||i.id<=last||i.id==s.actor||!i.object||!std::isfinite(i.condition)||i.condition<0||i.condition>1||!ids.insert(i.id).second||!objects.insert(i.object).second)return false;last=i.id;}}
     return true;

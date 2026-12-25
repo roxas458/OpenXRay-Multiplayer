@@ -130,7 +130,7 @@ class Runtime final {
         if(registry->has_managed_role())return owner_.frame([](Registry& r,const Borrow& current){
             if(!r.frame(current.lease))return false;
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
-            (void)r.visit_managed_actions(current.lease,[](Endpoint& endpoint,const Lease& lease,const guest_story::Book::Ticket& story,const guest_story::Book::Witness& witness){
+            (void)r.visit_managed_quest(current.lease,[](Endpoint& endpoint,const Lease& lease,const guest_story::Book::Ticket& story,const guest_story::Book::Witness& witness){
                 (void)typed_stock_quest::native::conversation_update_managed(endpoint,lease,story,witness);
             });
 #endif

@@ -3,6 +3,7 @@
 // bootstrap collider deliberately excludes dynamic object callbacks. The
 // extra motion mode must first prove the genuine actor0 pair, sent solved
 // body and actual local ACK; no configured mode grants generic stock actions.
+#include "managed_ruck_registry.inc"
 using StoryScope=guest_story::Scope;
 using StoryWitness=guest_story::Book::Witness;
 bool managed_owner_current(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){
@@ -83,6 +84,7 @@ bool begin_managed(const Handle& h,const Lease& lease,const personal::Binding& b
     const auto claim=guest_story::native::claim_managed(guest_story::native::ManagedEvidence(scope,role,*controller,owner_current,witness,{},motion));
     r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(role)||!claim)return false;
     r->managed->story=*claim;
+    if(!install_ruck(*r))return false;
     // Stop old kinematic input/feedback and its item/quest actions before
     // actual stock body registration. The exact lease never falls back.
     if(!managed_hooks_.begin(lease,role))return false;
@@ -107,9 +109,9 @@ std::optional<native_solved_body::NativeSample> solved_body_observation(const Ha
     if(!managed_body_current(h,lease,binding,exact))return {};
     auto* r=find(h);if(!r||!r->managed||!r->managed->solved||!r->participant||!exact.managed)return {};
     const auto& s=*r->managed->solved;u64 step{};
-    if(!r->participant->body_native_exact(step)||step!=s.step)return {};
+    if(!r->participant->body_native_exact(step)||step!=s.step||!r->participant->active_sample_||r->participant->active_sample_->step!=step)return {};
     const native_solved_body::Sample sample{s.body,s.pitch,s.dimensions,s.wheel_radius,s.velocity,s.body_step,s.step_seconds,s.elapsed_seconds,
-        static_cast<native_solved_body::Stance>(s.stance),s.jumping,s.moving,s.grounded,s.at_wall,s.support_contact};
+        static_cast<native_solved_body::Stance>(s.stance),s.jumping,s.moving,s.grounded,s.at_wall,s.support_contact,r->participant->active_sample_->path_distance};
     return native_solved_body::valid(sample,step)?std::optional<native_solved_body::NativeSample>{{{exact.managed->role,step},sample}}:std::nullopt;
 }
 void publish_solved_body_observation(const Handle& h,const Lease& lease,const personal::Binding& binding){
@@ -128,6 +130,33 @@ bool frame_managed(const Handle& h,const Lease& lease,const personal::Binding& b
     u64 current_step{};
     if(!r->participant->body_native_exact(current_step)||current_step<r->managed->applied_step)return false;
     const bool advanced=current_step>r->managed->applied_step;
+    // Sample before controller.observe: its alive-only witness cannot
+    // represent the terminal frame. No guest HP/input, stock Hit/Die or
+    // actor0 substitution. A provisioned observer without an ACK never votes.
+    {
+        auto& m=*r->managed;auto& p=*r->participant;
+        const auto body=p.active_body_witness();
+        auto ack=endpoint_.native_guest_role_current(lease); // exact retained acknowledged grant
+        if(!body||!ack||ack->op!=native_guest_role::Op::grant||!m.exact.managed||
+           !m.exact.actor_life.alive()||p.actor_!=m.exact.actor||p.actor_==g_actor||
+           !m.exact.world.valid()||m.exact.managed->birth!=r->birth||m.exact.native_actor!=r->id||
+           m.exact.native_client!=r->client_id.value()){
+            m.native_life.gap();
+        }else{
+            // Independent game/actor sequence numbers may advance. Authority
+            // identity, native birth, owner and solver role may not.
+            auto expected=ack->scope;
+            expected.identity={r->id,r->client_id.value(),r->birth,binding.player()};
+            expected.token=lease.offer().token;expected.world=scope_.world;expected.grant=m.exact.managed->grant;
+            ack->op=native_guest_role::Op::acknowledge;
+            const auto hp=p.actor_->GetfHealth();const bool alive=p.actor_->g_Alive()!=FALSE;
+            if(auto edge=m.native_life.observe(lease.offer().base,binding,m.exact.world,expected,
+                   m.exact.managed->role,role,*body,*ack,current_step,alive,hp)){
+                party_rollback::managed_death(*edge);
+                return false; // exact inverse before the main-thread stock load
+            }
+        }
+    }
     const auto solved=r->managed->controller.observe(story,witness);
     r=find(h);if(!r||!r->managed||!r->participant||!r->managed->role_life.mark().same(role))return false;
     if(advanced!=bool(solved)||(solved&&solved->step!=current_step))return false;
@@ -156,7 +185,11 @@ bool frame_managed(const Handle& h,const Lease& lease,const personal::Binding& b
     }
 #endif
     r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(role))return false;
-    u64 still{};if(!r->managed->controller.drive(story,witness)||!r->participant||!r->participant->body_native_exact(still)||still!=current_step)return false;
+    StoryWitness stance;
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    if(managed_motion_)stance=witness; // drive independently rechecks real OV4 + owner pair before mutation
+#endif
+    u64 still{};if(!r->managed->controller.drive(story,witness,stance)||!r->participant||!r->participant->body_native_exact(still)||still!=current_step)return false;
     r->managed->applied_step=still;return true;
 }
 bool close_managed_participant(Row& r){
@@ -166,6 +199,7 @@ bool close_managed_participant(Row& r){
     // native inverse. No callback into the stock scheduler at this point.
     endpoint_.disable_native_guest_role_host();
     const auto role=m.role_life.mark();
+    if(!retire_ruck(r))return false;
     if(m.held&&!managed_hooks_.retire(r.lease,role))return false;
     m.held=false;m.role_life.retire();
     // Close real stock body/model/actor and exact protected NETID row before

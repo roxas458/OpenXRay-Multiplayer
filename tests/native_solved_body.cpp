@@ -13,6 +13,15 @@ int main(){
     ns::Frame f{ns::Op::snapshot,own,1,{77,22},solved};CHECK(ns::valid(f)&&ns::matches(actor,game,f));
     auto bytes=ns::wire::encode(f);CHECK(bytes.size()==ns::wire::size&&ns::wire::decode(bytes.data(),bytes.size()));
     CHECK(!ns::wire::decode(bytes.data(),bytes.size()-1));bytes.push_back(0);CHECK(!ns::wire::decode(bytes.data(),bytes.size()));
+    auto extended=f;extended.sample->path_distance=7.25;
+    auto measured=ns::wire::encode(extended);auto decoded=ns::wire::decode(measured.data(),measured.size());
+    CHECK(decoded&&decoded->sample&&decoded->sample->path_distance==extended.sample->path_distance&&measured.size()==ns::wire::size+8);
+    CHECK(!ns::wire::decode(measured.data(),measured.size()-1));
+    auto upgrade=ns::wire::encode({ns::Op::subscribe_path,own,0,{}, {}});
+    CHECK(upgrade.size()==nr::wire::size&&ns::wire::decode(upgrade.data(),upgrade.size())->op==ns::Op::subscribe_path);
+    for(const double invalid:{-1.,std::numeric_limits<double>::quiet_NaN(),std::numeric_limits<double>::infinity()}){
+        extended.sample->path_distance=invalid;CHECK(!ns::valid(extended));
+    }
     auto bad=f;bad.sample->body.position[0]++;CHECK(!ns::matches(actor,game,bad));
     bad=f;bad.sample->dimensions[0]=.8f;bad.sample->dimensions[2]=.8f;CHECK(!ns::valid(bad));
     bad=f;bad.sample->body_step=21;CHECK(!ns::valid(bad)); // stale contact cannot be positive

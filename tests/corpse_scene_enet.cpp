@@ -69,6 +69,18 @@ int main(){
     auto withdrawal=replacement;withdrawal.sequence=2;withdrawal.total=0;withdrawal.row.reset();
     CHECK(mirror.apply(v.token,8,withdrawal)&&mirror.view()&&mirror.view()->rows.empty());
 
+    // A public corpse image never regains a full TTL from a late final page,
+    // nor may a retired NPC reincarnation reappear on a newer generation.
+    cp::Mirror lifetime;auto head_page=p;head_page.row->id+=max_campaign_agents;
+    auto last=second;last.row->id+=max_campaign_agents;
+    CHECK(lifetime.apply(v.token,7,head_page,now)&&lifetime.apply(v.token,7,last,now+milliseconds(1250)));
+    CHECK(!lifetime.fresh(now+milliseconds(1250)));
+    auto retry=p;retry.sequence=2;CHECK(!lifetime.apply(v.token,7,retry,now+milliseconds(1260)));
+    head_page.sequence=2;last.sequence=2;
+    CHECK(lifetime.apply(v.token,7,head_page,now+milliseconds(1260)));
+    auto wrong_slot=last;wrong_slot.row->id=head_page.row->id+max_campaign_agents;
+    CHECK(!lifetime.apply(v.token,7,wrong_slot,now+milliseconds(1270)));
+    CHECK(lifetime.apply(v.token,7,last,now+milliseconds(1280))&&lifetime.fresh(now+milliseconds(1280)));
     CHECK(modern.request_observer_control(v)&&old.request_observer_control(o));
     CHECK(wait([&]{return host.observer_control_links().size==2;}));
     observer_control::Book<Body> book;int server,scene,story;const auto links=host.observer_control_links();

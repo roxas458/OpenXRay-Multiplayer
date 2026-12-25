@@ -1,5 +1,6 @@
 #pragma once
 #include "oxrmp/dropin_bootstrap_wire.hpp"
+#include "oxrmp/campaign.hpp"
 #include <chrono>
 #include <cmath>
 #include <map>
@@ -131,21 +132,31 @@ struct Received{bootstrap::Token token;std::uint64_t grant{};std::uint32_t seque
 class Mirror{
     std::uint64_t grant_{};std::uint32_t sequence_{};std::uint8_t total_{};Rows staged_;
     std::shared_ptr<const Received> view_;
+    std::array<std::uint64_t,max_campaign_agents> highest_{};
+    Clock::time_point started_{},received_{};
 public:
-    bool apply(const bootstrap::Token& bound,std::uint64_t own,const Page& page){
+    bool apply(const bootstrap::Token& bound,std::uint64_t own,const Page& page,Clock::time_point now=Clock::now()){
         if(!valid(page)||!(page.token==bound)||!own||page.grant!=own)return false;
-        if(!page.index){
-            if(own==grant_&&sequence_>=page.sequence)return false;
-            if(own!=grant_)view_.reset();
-            grant_=own;sequence_=page.sequence;total_=page.total;staged_.clear();
-        }
-        if(grant_!=own||sequence_!=page.sequence||total_!=page.total||staged_.size()!=page.index)return false;
+        const bool begin=!page.index,same=own==grant_;
+        if(begin?(same&&sequence_>=page.sequence):(!same||sequence_!=page.sequence||total_!=page.total||staged_.size()!=page.index||now<started_))return false;
         if(page.row){
-            if(!staged_.empty()&&staged_.back().id>=page.row->id)return false;
-            staged_.push_back(*page.row);
+            const auto id=page.row->id;const auto slot=campaign_agent_slot(id);
+            if(same&&id<highest_[slot])return false;
+            if(!begin&&!staged_.empty()&&(staged_.back().id>=id||std::any_of(staged_.begin(),staged_.end(),[&](const auto& r){return campaign_agent_slot(r.id)==slot;})))return false;
         }
-        if(staged_.size()==total_)view_=std::make_shared<const Received>(Received{bound,grant_,sequence_,std::move(staged_)});
+        if(begin){
+            if(!same){view_.reset();highest_={};}
+            grant_=own;sequence_=page.sequence;total_=page.total;staged_.clear();started_=now;
+        }
+        if(page.row)staged_.push_back(*page.row);
+        if(staged_.size()==total_){
+            for(const auto& row:staged_)highest_[campaign_agent_slot(row.id)]=row.id;
+            received_=started_;view_=std::make_shared<const Received>(Received{bound,grant_,sequence_,std::move(staged_)});
+        }
         return true;
+    }
+    std::shared_ptr<const Received> fresh(Clock::time_point now)const{
+        return view_&&now>=received_&&now-received_<std::chrono::milliseconds(1200)?view_:nullptr;
     }
     const std::shared_ptr<const Received>& view()const{return view_;}
 };

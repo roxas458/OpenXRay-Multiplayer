@@ -5,7 +5,11 @@ bool Endpoint::request_native_solved_body(const bootstrap::Offer& verified,const
     const auto current=nr::scope(*actor,*game);if(!current||!nr::follows(*p_->native_guest_role_requested,*current))return false;
     if(p_->native_solved_body_requested)return nr::follows(*p_->native_solved_body_requested,*current);
     if(enet_list_size(&p_->remote->outgoingCommands)>=24||!send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe,*current,0,{}, {}})))return false;
-    p_->native_solved_body_requested=current;return true;
+    p_->native_solved_body_requested=current;
+    // Old hosts ignore the extra optional request; never change ordinary
+    // snapshot layout without the receiving viewer's explicit opt-in.
+    if(enet_list_size(&p_->remote->outgoingCommands)<24)(void)send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe_path,*current,0,{}, {}}));
+    return true;
 }
 bool Endpoint::publish_native_solved_body(const native_solved_body::HostEvidence& proof){
     namespace ns=native_solved_body;namespace nr=native_guest_role;namespace ng=native_guest_actor;
@@ -25,7 +29,7 @@ bool Endpoint::publish_native_solved_body(const native_solved_body::HostEvidence
         auto& a=x.second.control->native_guest;auto& s=a.solved_body;const auto current=p_->host_role_scope(x.first,x.second,now);
         if(!sample||!current||!proof.source_.alive()||!proof.lease_.alive()||
            (s.last&&(sample->solved.role!=s.last->solved.role||sample->solved.step<=s.last->solved.step||sample->sample.body_step<s.last->sample.body_step||
-             sample->sample.elapsed_seconds<=s.last->sample.elapsed_seconds))){if(s.source)s.retired=true;return false;}
+             sample->sample.elapsed_seconds<=s.last->sample.elapsed_seconds||!ns::follows_path(s.last->sample,sample->sample)))){if(s.source)s.retired=true;return false;}
         if(!s.source)s.source=proof.source_;
         s.last=*sample;s.verified_at=now;
         // OV1 is paced separately. Its last actually sent body, not the
@@ -34,7 +38,8 @@ bool Endpoint::publish_native_solved_body(const native_solved_body::HostEvidence
            (s.sent&&current->actor_sequence<=s.sent->scope.actor_sequence))return true;
         if(s.sent&&s.sent->sequence==UINT32_MAX){s.retired=true;return false;}
         if(x.first->reliableDataInTransit>=12288||enet_list_size(&x.first->outgoingCommands)>=24)return false;
-        const ns::Frame frame{ns::Op::snapshot,*current,s.sent?s.sent->sequence+1:1,sample->solved,sample->sample};
+        ns::Frame frame{ns::Op::snapshot,*current,s.sent?s.sent->sequence+1:1,sample->solved,sample->sample};
+        if(!s.path_requested)frame.sample->path_distance.reset();
         if(!send_bytes(x.first,ns::wire::encode(frame)))return false;
         s.sent=frame;s.sent_at=now;return true;
     }return false;

@@ -20,5 +20,11 @@ def main():
     assert "HostPrimaryPairAllowed(obj1,obj2,o1,o2)" in physics
     assert "if (!managed_pair &&" in physics and "RecordHostPrimaryJoint" in physics and "EndHostPrimaryContact" in physics
     assert simple.count("if(!suppress_pair_damage)")==3 and "IsHostPrimaryContact(this,c)" in simple
-    print("actual scoped primary actor0 contact-only route, ordinary pair unchanged")
+    path=Path(__file__).resolve().parents[1]/"adapters"/"openxray16"
+    native=(path/"native_host_primary_contact_world.inc").read_text()
+    stance=native[native.index("bool CPHWorld::TryHostPrimaryStance"):native.index("bool oxrmp_try_host_primary_stance")]
+    assert "ReadHostPrimaryPair(story_body,story_owner,contact)" in stance and "body_clearance(geometry,foot,envelope)" in stance
+    assert stance.index("q_box(nearby")<stance.index("apply(resized)")<stance.index("apply(old)")
+    assert "->SetPosition(" not in stance and "->Step(" not in stance and "->Freeze(" not in stance
+    print("actual scoped primary actor0 contact-only route and collision-checked same-foot stance, ordinary pairs unchanged")
 if __name__=="__main__":main()

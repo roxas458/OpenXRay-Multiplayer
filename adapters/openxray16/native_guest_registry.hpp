@@ -15,7 +15,11 @@
 #include <functional>
 #include <thread>
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+#include "managed_life_edge.hpp"
+#include "party_rollback_hooks.hpp"
 #include "native_guest_motion_native.hpp"
+#include "managed_supply_hooks.hpp"
+#include "managed_stock_ruck.hpp"
 #include "guest_story_native.hpp"
 #include "native_guest_seed_gate.hpp"
 #include "campaign_world.hpp"
@@ -55,12 +59,12 @@ private:
         }
         bool can_save() const override{return false;}
         void spawn_supplies() override{}
-        bool clean()const{
+        bool clean(bool audited_ruck=false)const{
             return m_wVersion==SPAWN_VERSION&&!m_bALifeControl&&!m_bDirectControl&&!m_bOnline&&!m_alife_simulator&&
                 !can_save()&&!m_flags.is(flCanSave)&&!net_Ready&&!s_flags.test(M_SPAWN_OBJECT_LOCAL|M_SPAWN_OBJECT_ASPLAYER|M_SPAWN_OBJECT_PHANTOM)&&
-                ID_Parent==UINT16_MAX&&ID_Phantom==UINT16_MAX&&children.empty()&&!RespawnTime&&
+                ID_Parent==UINT16_MAX&&ID_Phantom==UINT16_MAX&&(audited_ruck||children.empty())&&!RespawnTime&&
                 m_story_id==INVALID_STORY_ID&&m_spawn_story_id==INVALID_SPAWN_STORY_ID&&m_tSpawnID==ALife::_SPAWN_ID(-1)&&
-                client_data.empty()&&!m_ini_string.size()&&!m_dwMoney;
+                client_data.empty()&&!m_ini_string.size()&&(audited_ruck||!m_dwMoney);
         }
         std::optional<Seed> observed()const{
             if(!g_Alive()||!std::isfinite(o_Position.x)||!std::isfinite(o_Position.y)||!std::isfinite(o_Position.z)||
@@ -107,6 +111,8 @@ private:
         std::optional<guest_story::Book::Ticket> story;
         std::optional<guest_motion::SolvedBody> solved;
         guest_motion::HostController controller;
+        host_only_rollback::ManagedLife native_life;
+        std::unique_ptr<managed_supply::StockRuck> ruck;
         u64 applied_step{};
         bool held{},started{},closing{};
         explicit ManagedState(guest_story::Scope scope):exact(std::move(scope)){}
@@ -196,12 +202,20 @@ private:
         if(server_.net_players.FindAndEraseClient([&](IClient* c){return c==&client;})!=&client)return false;
         client.server=nullptr;return true;
     }
+    bool exact_actor_shape(const Row& r)const{
+        if(!r.actor)return false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        if(r.managed&&r.managed->ruck)return r.participant&&r.participant->ruck_==r.managed->ruck.get()&&
+            r.managed->ruck->shape(*r.actor)&&r.actor->clean(true);
+#endif
+        return r.actor->clean();
+    }
     bool enrolled_native(const Row& r)const{
 #if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
         if(r.participant&&!r.participant->linked())return false;
 #endif
         return exact_client(r)&&r.actor&&r.mark.mark().alive()&&r.id!=UINT16_MAX&&r.id!=story_.ID&&r.actor->ID==r.id&&
-            server_.ID_to_entity(r.id)==r.actor.get()&&r.actor->owner==r.client&&r.client->owner==r.actor.get()&&r.actor->clean()&&
+            server_.ID_to_entity(r.id)==r.actor.get()&&r.actor->owner==r.client&&r.client->owner==r.actor.get()&&exact_actor_shape(r)&&
             (!r.owned_client||(gate_&&r.candidate_ticket&&r.row_ticket&&r.client==r.owned_client.get()&&
              !r.client->flags.bVerified&&!r.client->ps&&gate_->staged_client(&server_,static_cast<IClient*>(r.client))&&gate_->exclude_connect(&server_,r.id,static_cast<CSE_Abstract*>(r.actor.get()))));
     }
@@ -235,7 +249,7 @@ private:
     bool erase(Row& r,bool unpublished=false){
         if(!story_anchor()||!exact_client(r)||!r.actor||r.id==UINT16_MAX||r.actor->ID!=r.id||
            server_.ID_to_entity(r.id)!=r.actor.get()||r.actor->owner!=r.client||r.client->owner!=r.actor.get()||
-           !r.actor->clean()||(!r.owned_client&&!unpublished&&(!excluded_||!excluded_(r.id,static_cast<CSE_Abstract*>(r.actor.get())))))return false;
+           !exact_actor_shape(r)||(!r.owned_client&&!unpublished&&(!excluded_||!excluded_(r.id,static_cast<CSE_Abstract*>(r.actor.get())))))return false;
         if(r.owned_client&&(!gate_||!r.candidate_ticket||!r.row_ticket||!r.owned_client_life||
            !r.owned_client_life->mark().same(r.client_lifetime)||!gate_->staged_client(&server_,static_cast<IClient*>(r.client))||
            !gate_->exclude_connect(&server_,r.id,static_cast<CSE_Abstract*>(r.actor.get()))))return false;
@@ -496,16 +510,15 @@ public:
             return after&&after->solved==initial->solved&&after->sample==initial->sample;
         }return false;
     }
-    // Actual owner-frame action extension only after the separate dynamic
-    // proof+OV4 ACK. A static bootstrap solver has no such proof, hence no
-    // visitor call or fallback to legacy observer use. No cached references
-    // are kept across the checked native action.
-    template<class Visitor>bool visit_managed_actions(const Lease& lease,Visitor&& visit){
+    // Only the typed quest reader may use this narrow contact path. The
+    // canonical mutation still requires exact original metadata/contact and a
+    // once-only host transaction. This does not populate general action proof.
+    template<class Visitor>bool visit_managed_quest(const Lease& lease,Visitor&& visit){
         if(thread_!=std::this_thread::get_id()||frame_active_||!gate_ready()||!endpoint_.native_guest_role_current(lease))return false;
         for(auto& row:rows_)if(row&&row->managed&&row->managed->story&&row->lease.same_lifetime(lease)){
             const auto h=handle(*row);const auto member=row->member;const auto story=*row->managed->story;
             const auto witness=controller_witness(h,lease,member);
-            const auto live=guest_story::native::verified_scope(story,witness);
+            const auto live=guest_story::native::verified_managed_motion_scope(story,witness);
             if(!live||live->role!=guest_story::Role::managed_host_participant||!verify(h,lease,member)||!gate_ready()||
                !endpoint_.native_guest_role_current(lease))return false;
             visit(endpoint_,lease,story,witness);return true;

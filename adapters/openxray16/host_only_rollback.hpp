@@ -2,6 +2,7 @@
 #include "dropin_member_binding.hpp"
 #include "save_world_witness.hpp"
 #include "pending_inventory_activation.hpp"
+#include "managed_life_edge.hpp"
 
 namespace oxrmp::host_only_rollback {
 // Host-only eligibility, NOT a load ticket or a rescue participant. All four
@@ -27,6 +28,7 @@ struct Candidate {
     save_world_witness::Proof proof;
     party_disk::Pinned image; // already captured immutable native writer bytes, no second permanent copy
     std::filesystem::path transfer; // trusted locally configured directory only
+    bool managed_supplies=false; // local trusted restore format at the actual native writer
 };
 // Output is intentionally metadata, not a path, pinned image, authorization
 // token or engine load command. It indicates eligibility for a future separate
@@ -79,7 +81,7 @@ inline std::optional<personal::CheckpointMember> local_checkpoint(const Candidat
         // The current recovery route returns to the same single-pair observer
         // inventory runtime as ordinary startup. A generically valid group
         // that this runtime cannot rehydrate must not arm a recovery promise.
-        if(!pending_inventory::exact_group(group,*member))return {};
+        if(!pending_inventory::exact_group(group,*member,c.managed_supplies))return {};
         return std::move(group.members.front());
     }catch(...){return {};}
 }
@@ -91,7 +93,9 @@ class ConfirmedDeath final {
     Owner owner_;
     Candidate candidate_;
     personal::CheckpointMember member_;
-    ConfirmedDeath(Owner o,Candidate c,personal::CheckpointMember m):owner_(o),candidate_(std::move(c)),member_(std::move(m)){}
+    bool managed_{};
+    ConfirmedDeath(Owner o,Candidate c,personal::CheckpointMember m,bool managed=false)
+        :owner_(o),candidate_(std::move(c)),member_(std::move(m)),managed_(managed){}
 public:
     ConfirmedDeath(ConfirmedDeath&&)=default;
     ConfirmedDeath& operator=(ConfirmedDeath&&)=default;
@@ -124,6 +128,22 @@ public:
         }catch(...){fence();return false;}
     }
     std::optional<ConfirmedDeath> take_death()noexcept{auto out=std::move(confirmed_);confirmed_.reset();return out;}
+    bool confirm_managed(const Owner& owner,Life story,ManagedEdge& edge)noexcept{
+        if(std::exchange(edge.spent_,true)||!owner_||!owner_->same(owner)||story==Life::unknown||!armed_||
+           !(edge.world_==owner.world)||edge.scope_.world!=owner.world_epoch||edge.scope_.token.epoch!=owner.epoch||
+           !edge.role_||!edge.step_||edge.scope_.identity.id==owner.actor_id||
+           !(edge.base_==armed_->candidate.package.base)||edge.campaign_!=armed_->member.key.campaign()||
+           edge.player_!=armed_->member.key.player())return false;
+        // An exact death consumes the candidate even if its durable state no
+        // longer matches. It cannot be made valid later by restoring files.
+        auto saved=std::move(*armed_);armed_.reset();positive_=false;
+        try{
+            const auto group=local_checkpoint(saved.candidate);
+            if(!native_source(owner,saved.candidate)||!group||!matching_member(saved.member,*group))return false;
+            confirmed_=ConfirmedDeath(owner,std::move(saved.candidate),std::move(saved.member),true);
+            return true;
+        }catch(...){return false;}
+    }
     std::optional<Notice> observe(const Owner& owner,Life life)noexcept{
         if(!owner.valid()||life==Life::unknown){fence();return {};}
         if(!owner_||!owner_->same(owner)){fence();owner_=owner;positive_=life==Life::alive;return {};}

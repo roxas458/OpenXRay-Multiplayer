@@ -152,8 +152,7 @@ bool Endpoint::publish_corpse_scene(corpse_pose::Rows actual){
     p_->corpse_image=std::make_shared<const corpse_pose::Image>(corpse_pose::Image{++p_->corpse_sequence,std::move(actual)});return true;
 }
 std::shared_ptr<const corpse_pose::Received> Endpoint::corpse_scene_view(const bootstrap::Offer& verified)const{
-    const auto& view=p_->corpse_mirror.view();
-    return (p_->corpse_requested||p_->native_guest_visual_current(Clock::now()))&&has_observer_control(verified)&&view&&view->token==verified.token&&
-         p_->observer_permit&&view->grant==p_->observer_permit->key.serial&&
-         Clock::now()-p_->corpse_received<std::chrono::milliseconds(1200)?view:nullptr;
+    const auto now=Clock::now();const auto view=p_->corpse_mirror.fresh(now);
+    return (p_->corpse_requested||p_->native_guest_visual_current(now))&&has_observer_control(verified)&&view&&view->token==verified.token&&
+         p_->observer_permit&&view->grant==p_->observer_permit->key.serial?view:nullptr;
 }

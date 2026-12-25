@@ -5,6 +5,8 @@
 // fixture; a private test-only friend exercises exactly its native core.
 #include "StdAfx.h"
 #include "Actor.h"
+#include "xrPhysics/IPHWorld.h"
+#include "native_host_foot_path.hpp"
 #include "ai_space.h"
 #include "CharacterPhysicsSupport.h"
 #include "PHMovementControl.h"
@@ -88,6 +90,11 @@ public:
         OXRMPHostBodySample after{};CHECK(oxrmp_read_host_participant_body(&space_,&list_,body_,&a,after));
         CHECK(after.step>birth&&after.step==physics_world()->StepsNum()&&_valid(after.foot)&&_valid(after.velocity));
         CHECK(after.foot.distance_to_sqr(foot)>.0005f*.0005f&&a.Position().distance_to_sqr(foot)<.0005f*.0005f);
+        double path{};CHECK(oxrmp_read_host_foot_path(&space_,&list_,body_,&a,after.step,path));
+        CHECK(std::isfinite(path)&&path+.0002>=after.foot.distance_to(foot)&&path>0);
+        // An external native placement is not travelled solver distance.
+        auto displaced=after.foot;displaced.x+=.1f;body_->SetPosition(displaced);
+        CHECK(!oxrmp_read_host_foot_path(&space_,&list_,body_,&a,after.step,path));
         CHECK(!a.is_spawned()&&!a.getReady()&&!list_.net_Find(a.ID())&&list_.OXRMP_ExactHostParticipant(&a));
         CHECK(oxrmp_destroy_host_participant_body(&space_,&list_,body_,&a));held_=false;
         CHECK(!body_->get_body()&&!body_->dSpace()&&!body_->GetSpatialData().node_ptr&&!oxrmp_read_host_participant_body(&space_,&list_,body_,&a,after));

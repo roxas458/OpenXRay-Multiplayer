@@ -37,8 +37,8 @@ public:
     bool open(const guest_story::Book::Ticket&,const guest_story::Book::Witness& owner_current);
     bool submit(const native_guest_motion::AcceptedWish&,const guest_story::Book::Ticket&,const guest_story::Book::Witness& owner_current);
     // Owner-thread native frame only, before ordinary active solver step.
-    // A separate local stance-phase witness is needed for stock's dynamic
-    // box probe; absent/failed permission leaves the ACTUAL current box.
+    // The contact-matched kit can use a separate exact stance witness for
+    // a same-radius stock capsule change. No dynamic probe/freeze or warp.
     bool drive(const guest_story::Book::Ticket&,const guest_story::Book::Witness& owner_current,
                const guest_story::Book::Witness& stance_phase={});
     // Read actual stock solved state only after the actual solver advances.

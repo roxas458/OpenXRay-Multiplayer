@@ -1,5 +1,6 @@
 #include "oxrmp/endpoint.hpp"
 #include "pending_resident_book.hpp"
+#include "typed_stock_quest.hpp"
 #include <chrono>
 #include <iostream>
 #include <stdexcept>
@@ -140,6 +141,50 @@ int main(int argc,char** argv)try{
     wait("closed reply", [&]{tick();auto r=guest.native_guest_dialogue_view(o,member,grant,local);return r&&r->status==nd::Status::closed;});
     CHECK(handled==3&&!guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::choose,102,1));
     std::cout<<"OV7_MANAGED_ENET_OK actual ACK gate, exact owner choices, host and guest speech, no pending/legacy/Ready\n";
+    {
+        // This is a fixture owner, not a loaded retail NPC. Exercise the real
+        // typed gate, OV7 recipient/ACK handling, journal and late join together.
+        namespace tq=typed_stock_quest;int task=0,body_cookie=0,client_cookie=0,bag=0,stable_bag=0;
+        lifetime::Owner actor_life,scene_life,owner_life;
+        stock_quest::Context context{{{1,2},{3,4}},epoch,level,lease->world(),&story,&server};
+        tq::Scope qs{context,lease->peer(),request.identity.id,request.identity.native_client,contact.native_id,contact.story,contact.agent,
+            member.player(),lease->body_lifetime(),actor_life.mark(),scene_life.mark(),owner_life.mark(),&npc,&body_cookie,&client_cookie,
+            tq::ManagedVisit{request.identity.birth,request.grant,sample_role.role,&body_cookie}};
+        tq::BagStamp bags{{&bag,qs.actor,17,1,{}},{&stable_bag,0,66,2,{}}};
+        stock_quest::View progress{context,{},{}};const JournalKey key{journal_capture::content("fixture_job"),55,0};
+        tq::Gate once;std::uint64_t token=0;unsigned commits=0;
+        auto round=[&](bool finish){
+            tq::Definition d{finish?tq::Kind::finish:tq::Kind::grant,"job","0",finish?"job_done":"job_given","fixture_job","job_done",
+                finish?"Finish job":"Take job",{},{},finish?std::optional<JournalKey>(key):std::nullopt,{"text","caption","title","objective","1"}};
+            tq::Snapshot proof{qs,d,progress,bags};CHECK(tq::valid(proof));
+            wait("quest BEGIN",[&]{tick();return guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::begin,0,0);});
+            wait("quest offer",[&]{tick();return host.handle_native_guest_dialogue(*lease,[&](const nd::Accepted& intent){
+                CHECK(intent.live(native_guest_motion::millis())&&intent.request().verb==nd::Verb::begin);
+                auto offer=once.publish(proof,tq::Clock::now());CHECK(offer);token=offer->token;
+                return nd::Outcome{nd::Status::offered,contact,token,{offer->label},{},{}};
+            });});
+            wait("quest select",[&]{tick();return guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::choose,token,0);});
+            wait("once-only guarded quest",[&]{tick();return host.handle_native_guest_dialogue(*lease,[&](const nd::Accepted& intent){
+                CHECK(intent.live(native_guest_motion::millis())&&intent.request().verb==nd::Verb::choose&&intent.request().token==token);
+                auto r=once.take(token,proof,tq::Clock::now());CHECK(r);
+                auto after=progress;
+                if(finish){after.book.rows.front().phase=QuestPhase::completed;after.book.rows.front().selected=false;}
+                else{after.roots.emplace(key,&task);after.book.rows.push_back({key,0,QuestPhase::active,true,"Fixture job",""});}
+                CHECK(once.finish(*r,qs,after,bags)&&!once.take(token,proof,tq::Clock::now()));progress=std::move(after);++commits;
+                CHECK(host.observe_journal(progress.book));return nd::Outcome{nd::Status::committed,contact,0,{},d.label,{}};
+            });});
+            wait("guest canonical quest",[&]{tick();host.observe_journal(progress.book);auto q=guest.dropin_journal_view(o);
+                auto r=guest.native_guest_dialogue_view(o,member,grant,local);
+                return q&&q->rows==progress.book.rows&&r&&r->status==nd::Status::committed;});
+            CHECK(!guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::choose,token,0)&&!host.handle_native_guest_dialogue(*lease,[&](const nd::Accepted&){++commits;return nd::Outcome{};}));
+        };
+        round(false);round(true);CHECK(commits==2&&progress.book.rows.size()==1&&progress.book.rows.front().phase==QuestPhase::completed);
+        Endpoint late;CHECK(late.connect_dropin(port,profile,"127.0.0.1",true));
+        wait("late completed journal",[&]{tick();host.observe_journal(progress.book);late.poll();const auto newer=late.dropin_offer();
+            const auto journal=newer?late.dropin_journal_view(*newer):nullptr;return journal&&journal->rows==progress.book.rows;});
+        CHECK(!late.is_ready()&&!late.id()&&host.sync_members().empty());late.close();
+        std::cout<<"OV7_SHARED_QUEST_ROUNDTRIP_OK accepted and finished once, active guest and late journal agree\n";
+    }
     std::optional<native_guest_motion::AcceptedWish> accepted;
     wait("actual ENet own active movement",[&]{tick();guest.submit_native_guest_motion(o,member,grant,local,intent);accepted=host.take_native_guest_motion(*lease);return bool(accepted);});
     CHECK(accepted->live(native_guest_motion::millis())&&accepted->lease().same_lifetime(*lease)&&accepted->sample().frame.wish==intent&&accepted->sample().jump_at);

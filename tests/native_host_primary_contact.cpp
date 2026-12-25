@@ -16,6 +16,7 @@
 #include "xrEngine/xr_object_list.h"
 #include "xrCore/Threading/TaskManager.hpp"
 #include "xrPhysics/PHWorld.h"
+#include "native_host_foot_path.hpp"
 #include "xrPhysics/PHCharacter.h"
 #include "xrPhysics/IColisiondamageInfo.h"
 #include <ode/collision.h>
@@ -106,6 +107,23 @@ public:
         CHECK(world->HostBootstrapPairDenied(body_,other_body_)&&!world->HostPrimaryPairAllowed(body_,other_body_,reinterpret_cast<dGeomID>(body_->dSpace()),reinterpret_cast<dGeomID>(other_body_->dSpace())));
         // Real production arm must refuse renderer-less, non-Ready actor0.
         CHECK(!world->ArmHostPrimaryPair(other_body_,&story));
+        // A real host role can resize only its own body, with an already
+        // live primary pair. Keep the standing restrictors and exact foot;
+        // never freeze/step the stock world just to change pose.
+        Fvector compact=p.size;compact.y=1.f;u64 unchanged{};
+        CHECK(!oxrmp_try_host_primary_stance(&space_,&list_,body_,&a,other_body_,&story,p.size,compact));
+        CHECK(world->ArmHostPrimaryPairCore(other_body_,&story,true));
+        CHECK(oxrmp_try_host_primary_stance(&space_,&list_,body_,&a,other_body_,&story,p.size,compact));
+        Fvector crouched;body_->GetPosition(crouched);
+        CHECK(crouched.distance_to_sqr(foot)<.0005f*.0005f&&oxrmp_host_participant_body_exact(&space_,&list_,body_,&a,unchanged)&&unchanged==birth);
+        auto different_radius=compact;different_radius.x-=.1f;
+        CHECK(!oxrmp_try_host_primary_stance(&space_,&list_,body_,&a,other_body_,&story,compact,different_radius));
+        auto too_tall=compact;too_tall.y=2.5f;
+        CHECK(!oxrmp_try_host_primary_stance(&space_,&list_,body_,&a,other_body_,&story,compact,too_tall)); // actual low overhead CFORM
+        auto low=compact;low.y=.6f;CHECK(oxrmp_try_host_primary_stance(&space_,&list_,body_,&a,other_body_,&story,compact,low));
+        CHECK(oxrmp_try_host_primary_stance(&space_,&list_,body_,&a,other_body_,&story,low,p.size));
+        OXRMPHostPrimaryContactSample initial_pair{};CHECK(world->ReadHostPrimaryPair(other_body_,&story,initial_pair)&&initial_pair.joints==0);
+        world->ClearHostPrimaryPair();
         body_->SetObjectContactCallback(count_dynamic);other_body_->SetObjectContactCallback(count_dynamic);
         auto frame=[&]{Device.fTimeDelta=.05f;Device.fTimeGlobal+=.05f;Device.dwTimeGlobal+=50;Device.dwFrame++;Device.seqFrame.Process();};
         for(int i=0;i<3;++i)frame();
@@ -164,7 +182,7 @@ public:
         CHECK(oxrmp_destroy_host_participant_body(&space_,&list_,body_,&a));held_=false;
         CHECK(!body_->get_body()&&!body_->dSpace()&&!body_->GetSpatialData().node_ptr&&!oxrmp_read_host_participant_body(&space_,&list_,body_,&a,after));
         CHECK(list_.OXRMP_UnregisterHostParticipant(&a));registered_=false;
-        std::puts("native primary actor0 contact: real two stock native bodies, actual ODE joints and no crossing or generic dynamic callback/damage, exact inverse; production model-less arm denied, no gameplay Ready");
+        std::puts("native primary actor0 contact: real two stock native bodies, actual standing/crouch/low caps, denied ceiling expansion, ODE joints and no crossing or generic dynamic callback/damage, exact inverse; production model-less arm denied, no gameplay Ready");
         return 0;
     }
 };
@@ -192,9 +210,11 @@ int run(){
     {
         CObjectList list;CObjectSpace space(&persistent.SpatialSpace);
         // Deliberately non-origin actual CFORM with an ordinary flat floor.
-        Fvector v[4];v[0].set(100,2,200);v[1].set(106,2,200);v[2].set(100,2,206);v[3].set(106,2,206);
-        CDB::TRI tri[2]{};tri[0].verts[0]=0;tri[0].verts[1]=2;tri[0].verts[2]=1;tri[1].verts[0]=1;tri[1].verts[1]=2;tri[1].verts[2]=3;
-        hdrCFORM h{};h.version=CFORM_CURRENT_VERSION;h.vertcount=4;h.facecount=2;h.aabb.vMin.set(100,1.9f,200);h.aabb.vMax.set(106,6,206);
+        Fvector v[8];v[0].set(100,2,200);v[1].set(106,2,200);v[2].set(100,2,206);v[3].set(106,2,206);
+        for(int i=0;i<4;++i){v[i+4]=v[i];v[i+4].y=4.2f;} // 2.2m ceiling, above normal stance
+        CDB::TRI tri[4]{};tri[0].verts[0]=0;tri[0].verts[1]=2;tri[0].verts[2]=1;tri[1].verts[0]=1;tri[1].verts[1]=2;tri[1].verts[2]=3;
+        for(int i=0;i<2;++i)for(int j=0;j<3;++j)tri[i+2].verts[j]=4+tri[i].verts[2-j];
+        hdrCFORM h{};h.version=CFORM_CURRENT_VERSION;h.vertcount=8;h.facecount=4;h.aabb.vMin.set(100,1.9f,200);h.aabb.vMax.set(106,6,206);
         space.Create(v,tri,h,nullptr,nullptr,nullptr,nullptr);persistent.SpatialSpace.initialize(space.GetBoundingVolume());persistent.SpatialSpacePhysic.initialize(space.GetBoundingVolume());
         oxrmp::native_guest::HostBodyColdFixture fixture(space,list);rc=fixture.run(Fvector().set(103,2,203));
     }

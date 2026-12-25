@@ -12,6 +12,12 @@ namespace oxrmp::guest_motion {
 // A future transport must already have positively verified the actual role's
 // exact session/peer/lease before calling the native owner. This is not a
 // replacement for that proof or admission.
+// Only the authoritative living actor may enter the pose stream. A small
+// positive stock float must not round to the wire's invalid/dead zero.
+inline std::optional<std::uint16_t> living_health(float actual)noexcept{
+    if(!std::isfinite(actual)||actual<=0.f||actual>1.f)return {};
+    return static_cast<std::uint16_t>(std::max(1L,std::lround(actual*1000.f)));
+}
 using native_guest_motion::Pace;
 using native_guest_motion::Wish;
 using native_guest_motion::valid;

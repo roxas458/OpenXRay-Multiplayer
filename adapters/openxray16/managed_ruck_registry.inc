@@ -1,0 +1,88 @@
+// Included only inside the matched host Registry. Ordinary private supplies
+// receive real server IDs but are never sent through the stock spawn route.
+bool exact_supply(const Row& r,const CSE_ALifeItem& e)const{
+    return gate_&&server_.ID_to_entity(e.ID)==&e&&gate_->exclude_connect(&server_,e.ID,static_cast<const CSE_Abstract*>(&e))&&
+        r.actor&&r.actor->ID==r.id&&server_.ID_to_entity(r.id)==r.actor.get()&&r.client_lifetime.alive()&&r.client&&
+        r.client==r.actor->owner&&server_.ID_to_client(r.client_id)==r.client;
+}
+bool assign_supply(Row& r,CSE_ALifeItem& e,const lifetime::Mark& life,std::optional<Gate::ChildTicket>& slot){
+    if(!gate_ready()||!r.row_ticket||slot||e.ID!=UINT16_MAX||!r.client_lifetime.alive()||!life.alive()||!g_pGameLevel)return false;
+    auto id=server_.PerformIDgen(UINT16_MAX);
+    if(!id||id==UINT16_MAX||server_.ID_to_entity(id))return false;
+    auto unwind=[&]{server_.FreeID(id,Device.TimerAsync());if(slot&&!gate_->untrack_child(lifecycle_life_.mark(),*slot))std::terminate();slot.reset();};
+    // Neither a peer ID nor an ALife ID is accepted as an item selector.
+    if(Level().Objects.net_Find(id)||!g_ai_space||!g_ai_space->get_alife()||ai().alife().objects().object(id,true)){unwind();return false;}
+    slot=gate_->track_child(lifecycle_life_.mark(),*r.row_ticket,id,static_cast<CSE_Abstract*>(&e),life);
+    if(!slot){unwind();return false;}
+    try{if(!server_.entities.emplace(id,&e).second){unwind();return false;}}catch(...){unwind();return false;}
+    e.ID=id;return true;
+}
+bool remove_supply(Row& r,CSE_ALifeItem& e,const Gate::ChildTicket& slot){
+    if(!exact_supply(r,e)||e.owner||e.ID_Parent!=UINT16_MAX)return false;
+    auto id=e.ID;server_.entities.erase(id);server_.FreeID(id,Device.TimerAsync());e.ID=UINT16_MAX;
+    return gate_->untrack_child(lifecycle_life_.mark(),slot);
+}
+bool install_ruck(Row& initial){
+    if(!pending_inventory::managed_requested())return true;
+    if(!initial.participant||!initial.managed||initial.managed->ruck||initial.participant->ruck_||!initial.row_ticket)return false;
+    const auto h=handle(initial);const auto lease=initial.lease;const auto member=initial.member;
+    const auto owner=initial.managed->role_life.mark();
+    const auto source=pending_inventory::acquire_managed(lease,member,owner);
+    if(!source)return false;
+    struct Cancel {lifetime::Mark m;bool done{};~Cancel(){if(!done)pending_inventory::abandon_managed(m);}} cancel{owner};
+    // Current source checks may consult owner hooks. Refetch the row before
+    // touching any previously borrowed actor or CSE.
+    auto* found=find(h);
+    if(!found||!found->managed||!found->managed->role_life.mark().same(owner)||!found->participant||!found->row_ticket||!gate_ready())return false;
+    auto& r=*found;auto& p=*r.participant;
+    auto bag=std::make_unique<managed_supply::StockRuck>(*p.actor_,*r.actor,*r.client,p.managed_balance());
+    auto put=[&](auto& e,const auto& birth,auto& ticket){return assign_supply(r,e,birth,ticket);};
+    auto remove=[&](auto& e,const auto& ticket){return remove_supply(r,e,ticket);};
+    auto exact=[&](const auto& e){return exact_supply(r,e);};
+    if(!bag->prepare(*source)||!bag->link(put,remove))return false;
+    r.managed->ruck=std::move(bag);p.ruck_=r.managed->ruck.get();
+    // Only the independently allocated protected pair, before any body is
+    // activated. Never restore an unrelated story actor's health or save.
+    const auto hp=source->health*.001f;
+    p.actor_->SetfHealth(hp);r.actor->set_health(hp);
+    const auto actual=r.managed->ruck->capture(exact);
+    if(!actual||!(*actual==*source))return false; // exact inverse by owner on failed pre-admission
+    const auto scope=r.managed->exact;
+    if(!pending_inventory::bind_managed_view(owner,[this,h,lease,member,scope,owner](const guest_story::Scope* expected)->std::optional<personal::State>{
+        // Check the current host role twice because its trusted witness can
+        // synchronously detach us. A freeze-only snapshot does not need an
+        // action grant; predicate reads require the exact actual acknowledged
+        // motion/body scope, not a general write permission.
+        auto read=[&]()->std::optional<personal::State>{
+            if(!owner.alive()||!managed_body_current(h,lease,member,scope))return {};
+            if(expected){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+                if(!guest_story::same_owner_scope(scope,*expected))return {};
+                auto* row=find(h);if(!row||!row->managed||!row->managed->story)return {};
+                const auto proof=guest_story::native::verified_managed_motion_scope(*row->managed->story,controller_witness(h,lease,member));
+                if(!proof||!guest_story::same_owner_scope(*proof,*expected)||!acknowledged_motion(h,lease,member,*proof))return {};
+#else
+                return {}; // no actual acknowledged motion in a body-only development kit
+#endif
+            }
+            auto* row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner)||!row->managed->ruck)return {};
+            return row->managed->ruck->capture([&](const auto& e){return exact_supply(*row,e);});
+        };
+        auto first=read();if(!first)return {};auto second=read();return second&&*first==*second?second:std::nullopt;
+    }))return false;
+    cancel.done=true;return true;
+}
+bool retire_ruck(Row& r){
+    if(!r.managed||!r.managed->ruck)return !r.participant||!r.participant->ruck_;
+    auto& bag=*r.managed->ruck;auto* p=r.participant.get();
+    if(!p||p->ruck_!=&bag)return false;
+    const auto owner=r.managed->role_life.mark();auto exact=[&](const auto& e){return exact_supply(r,e);};
+    auto snapshot=bag.capture(exact);
+    if(!snapshot||!pending_inventory::retire_managed(owner,*snapshot)){
+        // An unrepresentable or terminal state must never replace a good
+        // checkpoint. Native cleanup is still mandatory on world teardown.
+        pending_inventory::abandon_managed(owner);
+    }
+    if(!bag.unlink([&](auto& e,const auto& ticket){return remove_supply(r,e,ticket);},exact))return false;
+    p->ruck_=nullptr;r.managed->ruck.reset();return true;
+}

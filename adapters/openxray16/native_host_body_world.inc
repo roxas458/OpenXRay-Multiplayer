@@ -8,6 +8,37 @@
 #include "xrEngine/xr_object.h"
 #include "xrEngine/IGame_Persistent.h"
 #include <algorithm>
+#include "native_host_foot_path.hpp"
+namespace {
+struct HostFootPath {
+    CPHWorld* world{};CPHActorCharacter* body{};Fvector last{};
+    u64 step{},started{};double distance{};bool valid{};
+};
+HostFootPath oxrmp_host_path;
+bool path_foot_equal(const Fvector& a,const Fvector& b)noexcept{return a.x==b.x&&a.y==b.y&&a.z==b.z;}
+}
+// Measurement brackets a real full ordinary solver tick. Any displacement
+// outside those brackets (even while asleep) invalidates the path until the
+// native body is destroyed. No velocity integration or remote pose involved.
+static void oxrmp_host_path_tick(CPHWorld* world,CPHActorCharacter* body,u64 step,bool finished)noexcept{
+    auto& p=oxrmp_host_path;
+    if(!p.valid||p.world!=world||p.body!=body)return;
+    Fvector actual;body->GetPosition(actual);
+    if(!finite_vector(actual)||!step||step<=p.step||
+       (!finished&&(p.started||!path_foot_equal(actual,p.last)))||(finished&&p.started!=step)){p.valid=false;return;}
+    if(!finished){p.started=step;return;}
+    const double x=double(actual.x)-p.last.x,y=double(actual.y)-p.last.y,z=double(actual.z)-p.last.z;
+    p.distance+=std::sqrt(x*x+y*y+z*z);
+    p.valid=std::isfinite(p.distance)&&p.distance<=1.e12;p.step=step;p.started=0;p.last=actual;
+}
+bool oxrmp_read_host_foot_path(const CObjectSpace* os,const CObjectList* lo,CPHCharacter* body,IPhysicsShellHolder* owner,u64 step,double& distance)noexcept{
+    auto& p=oxrmp_host_path;u64 current{};
+    if(!ph_world||!body||!ph_world->HostBodyExact(os,lo,body,owner,current)||!step||current!=step||
+       p.world!=ph_world||p.body!=body||p.started||!p.valid||p.step!=step)return false;
+    Fvector foot;body->GetPosition(foot);
+    if(!path_foot_equal(foot,p.last)){p.valid=false;return false;}
+    distance=p.distance;return true;
+}
 bool CPHWorld::HostBodyWorldExact(const CObjectSpace* os,const CObjectList* lo)noexcept{
     return OXRMP_HostResourcesExact(os,lo)&&!oxrmp_frame_mt&&
         oxrmp_frame_thread==std::this_thread::get_id()&&Mesh.GetGeom()&&m_motion_ray&&g_pGamePersistent;
@@ -82,7 +113,9 @@ bool CPHWorld::PrepareHostBodyCore(const CObjectSpace* os,const CObjectList* lo,
     }
     oxrmp_host_body_phase=HostBodyPhase::held;u64 step{};
     if(HostBodyExact(os,lo,body,owner,step)&&step==oxrmp_host_body_birth_step&&a->PreparedBodyGeoms(p)){
-        Fvector actual;body->GetPosition(actual);if(pose_near(actual,p.foot))return true;
+        Fvector actual;body->GetPosition(actual);if(pose_near(actual,p.foot)){
+            oxrmp_host_path={this,a,actual,step,0,0.,true};return true;
+        }
     }
     if(!DestroyHostBody(os,lo,body,owner))std::abort();
     return false;
@@ -102,6 +135,7 @@ bool CPHWorld::DestroyHostBody(const CObjectSpace* os,const CObjectList* lo,CPHC
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     ClearHostPrimaryPair(); // retire native collision counterpart before any body/ODE unlink
 #endif
+    oxrmp_host_path={}; // inverse before the body is removed or pointers can be reused
     oxrmp_host_body_phase=HostBodyPhase::removing;
     body->remove_from_recently_deactivated();body->Destroy();
     unsigned found=0;for(auto i=m_objects.begin();i!=m_objects.end();++i)if(*i==body)++found;

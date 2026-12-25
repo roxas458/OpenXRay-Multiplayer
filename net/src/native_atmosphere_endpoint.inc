@@ -27,6 +27,6 @@ std::optional<native_atmosphere::Presentation> Endpoint::native_atmosphere_view(
     const auto now=Clock::now();const auto live=dropin_offer();const auto& own=p_->native_guest_actor_mirror.view();const auto& f=p_->native_atmosphere_mirror.view();
     if(!live||!bootstrap::same(*live,verified)||!p_->native_atmosphere_current(now)||!own||!own->row||!f||!f->sample||
        f->sample->sky.level!=verified.base.level||!native_atmosphere::same_owner(*p_->native_atmosphere_request,f->scope)||now<p_->native_atmosphere_received)return {};
-    if(!native_npc_identity::matches({*own->row,own->grant,own->sequence},f->scope))return {};
-    return native_atmosphere::presentation(f,std::chrono::duration_cast<std::chrono::milliseconds>(now-p_->native_atmosphere_received).count());
+    return native_atmosphere::presentation(f,std::chrono::duration_cast<std::chrono::milliseconds>(now-p_->native_atmosphere_received).count(),
+        {*own->row,own->grant,own->sequence});
 }

@@ -1,5 +1,5 @@
 std::shared_ptr<const corpse_pose::Image> corpse_image;
-Clock::time_point corpse_sampled{},corpse_observed{},corpse_received{};
+Clock::time_point corpse_sampled{},corpse_observed{};
 std::uint32_t corpse_sequence{};
 corpse_pose::Mirror corpse_mirror;
 bool corpse_requested=false;

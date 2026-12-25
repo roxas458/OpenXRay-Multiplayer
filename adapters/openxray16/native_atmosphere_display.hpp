@@ -19,7 +19,9 @@ public:
     void clear(){environment_render::release(resources_);owner_.reset();status_.clear();shelter_.clear();}
     void frame(CEnvironment& e,const std::optional<native_atmosphere::Presentation>& view){
         shelter_.clear();
-        if(view&&view->image&&view->image->sample){
+        // Once the last actual WFX countdown ends, its descriptor pair is no
+        // longer an observation of the sky. Wait for the next host sample.
+        if(view&&view->image&&view->image->sample&&(view->image->sample->sky.effect.empty()||view->timing.remaining_ms)){
             const auto& f=*view->image;const auto& s=f.sample->sky;
             if(!owner_||!native_atmosphere::same_owner(*owner_,f.scope)){clear();owner_=f.scope;}
             // A re-used host descriptor is always resolved by installed local
@@ -31,7 +33,8 @@ public:
                     status_="OXRMP: HOST SKY " + std::to_string(view->timing.clock_ms/3600000) + ":" +
                         (view->timing.clock_ms/60000%60<10?"0":"")+std::to_string(view->timing.clock_ms/60000%60);
                     if(!s.effect.empty())status_+=" | WFX: "+s.effect;
-                    if(s.shelter.phase==ShelterPhase::target||s.shelter.phase==ShelterPhase::unlocated)
+                    if(view->has_shelter_distance)shelter_="HOST SHELTER OBJECTIVE | "+std::to_string(view->shelter_m)+" m";
+                    else if(s.shelter.phase==ShelterPhase::target||s.shelter.phase==ShelterPhase::unlocated)
                         shelter_="HOST SHELTER OBJECTIVE ACTIVE";
                     return;
                 }

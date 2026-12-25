@@ -54,7 +54,21 @@ int main(int argc,char** argv){
     sample->journal={1,0,8,90};sample->object_digest=91;auto proof=ledger.seal(sample,sample->party,*campaign,base,facts->objects);CHECK(proof);
     hor::Gate gate;hor::Recovery restore;
     CHECK(gate.arm(owner,hor::Life::alive,{*m,*proof,image,transfer}));
-    const auto death=gate.observe(owner,hor::Life::dead);auto confirmed=gate.take_death();CHECK(death&&death->eligible&&confirmed&&restore.offer(std::move(*confirmed)));
+    const bool managed_case=argc==2&&std::string_view(argv[1])=="--managed-edge";
+    const auto story_life=managed_case?hor::Life::alive:hor::Life::dead;
+    if(managed_case){
+        // Native RTC, exact stock reader and post-load witness below are real;
+        // the managed body samples in THIS isolated writer fixture are not.
+        hor::ManagedLife health;lifetime::Owner role,body;
+        native_guest_role::Scope exact{{11,owner.epoch,3,7},99,owner.world_epoch,3,4,{8,9,10,member->player()}};
+        native_guest_role::Frame ack{native_guest_role::Op::acknowledge,exact,4,{17,30}};
+        CHECK(!health.observe(base,*member,world,exact,17,role.mark(),body.mark(),ack,31,true,1.f));
+        auto edge=health.observe(base,*member,world,exact,17,role.mark(),body.mark(),ack,32,false,0.f);
+        CHECK(edge&&gate.confirm_managed(owner,story_life,*edge));
+    }else{
+        const auto death=gate.observe(owner,hor::Life::dead);CHECK(death&&death->eligible);
+    }
+    auto confirmed=gate.take_death();CHECK(confirmed&&restore.offer(std::move(*confirmed)));
     const hor::Context live{owner,profile,transfer};
     const bool auto_case=argc==2&&std::string_view(argv[1])=="--auto-fixture";
     hor::AutoFixture automatic(auto_case,std::getenv("OXRMP_DEV_FIXTURE_HOST_AUTO_RECOVERY"));
@@ -65,8 +79,8 @@ int main(int argc,char** argv){
         CHECK(!automatic.poll(restore,live,hor::Life::dead,saves,111,3099)&&fs::is_empty(saves));
         command=automatic.poll(restore,live,hor::Life::dead,saves,111,3100);authorization_time=3101;
         CHECK(!automatic.poll(restore,live,hor::Life::dead,saves,112,3101));
-    }else command=restore.prepare(live,hor::Life::dead,saves,111,100);
-    CHECK(command&&restore.authorize(live,hor::Life::dead,command->slot,111,authorization_time));
+    }else command=restore.prepare(live,story_life,saves,111,100);
+    CHECK(command&&restore.authorize(live,story_life,command->slot,111,authorization_time));
     auto pin=restore.loading(command->slot.c_str());CHECK(pin==image);
     IReader r(const_cast<std::uint8_t*>(pin->bytes.data()),pin->bytes.size());
     CHECK(CSavedGameWrapper::valid_saved_game(r)); // exact stock reader consumes the first two header fields
@@ -84,6 +98,6 @@ int main(int argc,char** argv){
     CHECK(restore.event_ended(111));
     int restored_story,restored_actor;auto replacement=live;replacement.owner.story=&restored_story;replacement.owner.actor=&restored_actor;replacement.owner.world_epoch=0;
     CHECK(restore.finish(replacement,hor::Life::alive));
-    std::puts(auto_case?"NATIVE_HOST_ONLY_AUTO_FIXTURE_OK bounded timer with native writer/RTC/IReader, controlled graph/actor observations, no retail restart":
+    std::puts(managed_case?"NATIVE_MANAGED_RECOVERY_OK living host, checked stock RTC/IReader/lineage, controlled guest terminal edge; no retail restart":auto_case?"NATIVE_HOST_ONLY_AUTO_FIXTURE_OK bounded timer with native writer/RTC/IReader, controlled graph/actor observations, no retail restart":
         "NATIVE_HOST_ONLY_RECOVERY_OK stock CMemoryWriter/RTC/IReader header and exact bytes+lineage; graph/actor facts are controlled fixtures; no retail restart");
 }
