@@ -21,7 +21,7 @@ bool flush_corpse_scene(ENetPeer* peer,Probe& p,Clock::time_point now){
         p.corpse_pending=corpse_image;p.corpse_index=0;p.corpse_started=now;
     }
     const auto image=p.corpse_pending;const auto total=std::uint8_t(image->rows.size());
-    for(unsigned i=0;i<2&&peer->reliableDataInTransit<12288&&enet_list_size(&peer->outgoingCommands)<24;++i){
+    for(unsigned i=0;i<2&&probe_scene_room(peer);++i){
         corpse_pose::Page page{*p.offered,p.corpse_grant,image->sequence,total,p.corpse_index,{}};
         if(total)page.row=image->rows[p.corpse_index];
         if(!send_bytes(peer,corpse_pose::wire::encode(page)))return false;

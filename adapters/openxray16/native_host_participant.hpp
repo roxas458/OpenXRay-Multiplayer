@@ -6,6 +6,7 @@
 #include "managed_avatar.hpp"
 namespace oxrmp::guest_motion {struct SolvedBody;}
 namespace oxrmp::managed_projectile {struct Impact;}
+namespace oxrmp::managed_zone_damage {struct Impact;}
 #endif
 #include <thread>
 #include <array>
@@ -71,7 +72,10 @@ class HostParticipant final {
     bool apply_managed_medkit_health(float amount);
     int damage_difficulty_=-1;
     bool prepare_damage_difficulty();
+    bool prepare_damage_bones();
     bool prepare_projectile_damage();
+    bool prepare_zone_damage();
+    bool apply_zone_damage(const managed_zone_damage::Impact&);
     bool apply_projectile_damage(const managed_projectile::Impact&);
     u16 projectile_bones_{};
     std::array<float,64> projectile_health_{},projectile_wound_{};

@@ -15,11 +15,13 @@
 #include "party_life.hpp"
 #include "host_only_recovery.hpp"
 #include "manual_shared_rejoin.hpp"
+#include "cross_shared_rejoin.hpp"
 #include "game_sv_single.h"
 #include "party_rollback_travel.hpp"
 #include "rescue_transport.hpp"
 #include "saved_game_wrapper.h"
 #include "xrEngine/Engine.h"
+#include "xrNetServer/NET_Shared.h"
 #include "xrAICore/Navigation/level_graph.h"
 #include "dialogue_hud.hpp"
 #include "journal_view.hpp"
@@ -76,6 +78,13 @@ struct Manual {
 // Native ALife lineage follows a verified stock load/new-game, not a TCP/ENet session.
 dropin_lineage::State loaded_lineage{};
 pending_inventory::LoadedWitness private_loaded; // survives transport reset during the actual stock load
+// Unlike Runtime (which dies with the old transport), this receipt carries
+// only scalar native scene/session identities, selected slot, verified loaded
+// key and independent group. Its local console dispatch tag cannot be sent.
+std::optional<manual_shared_rejoin::CrossLoad> cross_load;
+std::uint64_t cross_load_sequence=0;
+thread_local std::uint64_t cross_dispatch_tag=0;
+
 save_world_witness::Ledger world_ledger;
 thread_local std::uint64_t owner_epoch=0; // set only by CLevel::OnFrame, never by a save callback
 void fence_local(bool loading=false)noexcept{
@@ -318,6 +327,7 @@ void local_lineage_new_game() noexcept {
     if(impl::observer_recovery.requires_pinned())impl::observer_recovery.invalidate();
     else{impl::observer_recovery.clear();impl::observer_actor_until=0;}
     impl::r.rejoin.reset();impl::r.manual_rejoin.reset();impl::r.rejoin_writing=false;impl::r.rejoin_until=0;
+    manual_cross_load_cancel();
     impl::private_loaded.clear();impl::loaded_lineage={dropin_lineage::Kind::unmarked,{}};
 }
 void local_lineage_loaded(const void* bytes,std::size_t n) noexcept {
@@ -384,7 +394,7 @@ std::optional<pending_inventory::LoadedCheckpoint> host_loaded_checkpoint() noex
 // don't inspect or carry the guest's unsaved ruck from the discarded world.
 void manual_load_requested(const char* local_slot) noexcept {
     using namespace impl;
-    r.manual_rejoin.reset();
+    r.manual_rejoin.reset();cross_load.reset();cross_dispatch_tag=0;
     try{
         if(!pending_inventory::managed_requested()||!dropin_local::opt_in()||loaded_lineage.kind!=dropin_lineage::Kind::marked||
            observer_recovery.requires_pinned()||!native::is_host()||!native::shared_campaign())return;
@@ -396,6 +406,86 @@ void manual_load_requested(const char* local_slot) noexcept {
 void manual_load_event_ended() noexcept {
     using namespace impl;
     if(r.manual_rejoin&&!r.manual_rejoin->event_ended())r.manual_rejoin.reset();
+}
+// Only the checked local console's actual stock direct-single Send can
+// establish this non-network dispatch tag. The receiving stock server must
+// accept the same basename during that synchronous native call.
+std::uint64_t manual_cross_load_requested(const char* slot) noexcept {
+    using namespace impl;
+    cross_load.reset();cross_dispatch_tag=0;
+    try{
+        if(!psNET_direct_connect||!pending_inventory::managed_requested()||!dropin_local::opt_in()||
+           loaded_lineage.kind!=dropin_lineage::Kind::marked||observer_recovery.requires_pinned()||cross_load_sequence==UINT64_MAX)return 0;
+        const auto ctx=observer_context();
+        if(!ctx||!dropin_local::io::separate(ctx->transfer,directory()))return 0;
+        const auto birth=private_route_native::scene_serial(ctx->owner.scene);
+        cross_load=manual_shared_rejoin::CrossLoad::request(*ctx,loaded_lineage.id,slot,++cross_load_sequence,birth,now());
+        if(cross_load)cross_dispatch_tag=cross_load_sequence;
+    }catch(...){cross_load.reset();cross_dispatch_tag=0;}
+    return cross_dispatch_tag;
+}
+void manual_cross_load_accepted(const char* slot,std::uint32_t sender) noexcept {
+    using namespace impl;
+    if(!cross_load||!cross_dispatch_tag)return;
+    try{
+        const auto ctx=observer_context();if(!ctx){cross_load.reset();return;}
+        auto* local=Level().Server?Level().Server->GetServerClient():nullptr;
+        if(!local||!local->flags.bLocal||!local->flags.bConnected||local->ID.value()!=sender||
+           !cross_load->accepted(cross_dispatch_tag,slot,*ctx,private_route_native::scene_serial(ctx->owner.scene),now()))cross_load.reset();
+    }catch(...){cross_load.reset();}
+}
+void manual_cross_load_dispatched(std::uint64_t tag) noexcept {
+    using namespace impl;
+    if(tag!=cross_dispatch_tag){cross_load.reset();cross_dispatch_tag=0;return;}
+    cross_dispatch_tag=0;
+    if(cross_load&&!cross_load->dispatched(tag))cross_load.reset();
+}
+void manual_cross_load_cancel() noexcept {impl::cross_load.reset();impl::cross_dispatch_tag=0;}
+void manual_cross_load_departing(const char* slot,const char* level,const char* server_options) noexcept {
+    using namespace impl;
+    if(!cross_load)return;
+    try{
+        const auto ctx=observer_context();
+        const auto birth=ctx?private_route_native::scene_serial(ctx->owner.scene):0;
+        if(!ctx||!level||!*level||!cross_load->expecting(slot,*ctx,birth,now())){cross_load.reset();return;}
+        // The accepted local cross-map load will replace the old world even
+        // when no exact group exists. Close its publication before the real
+        // MakeReconnect, not only on a successful auto-rejoin receipt.
+        struct Fence {~Fence(){native::ordinary_load_begin();}} fence;
+        // Called only on the already accepted actual stock M_LOAD_GAME
+        // response whose CSavedGameWrapper lies on a different native map.
+        // Read the same stock basename from the engine's save VFS, not a
+        // network path or latest local transfer package. No file is written.
+        auto target=ctx->target;target.adapter=std::string("openxray16:")+level;
+        const auto destination=campaign_level_id(target.adapter);
+        const auto* path=FS.path_exist("$game_saves$")?FS.get_path("$game_saves$")->m_Path:nullptr;
+        if(!destination||!path||std::strlen(path)+std::strlen(slot)+5+std::strlen(SAVE_EXTENSION)>=sizeof(string_path)){
+            cross_load.reset();return;
+        }
+        string_path stock_file;CSavedGameWrapper::saved_game_full_name(slot,stock_file,SAVE_EXTENSION);
+        struct Reader {IReader* stream;~Reader(){if(stream)FS.r_close(stream);}} file{FS.r_open(stock_file)};
+        if(!file.stream||!checkpoint_size::valid_image(file.stream->length())){cross_load.reset();return;}
+        const auto n=file.stream->length();const auto* bytes=file.stream->begin();
+        if(!bytes){cross_load.reset();return;}
+        checkpoint_file::Header h{};std::memcpy(h.data(),bytes,sizeof(h));
+        const auto receipt=checkpoint_file::fingerprint(bytes,n);
+        if(h[0]!=UINT32_MAX||h[1]!=7||!h[2]||h[2]>512u*1024u*1024u||
+           !cross_load->depart(slot,server_options,*ctx,target,{destination,receipt,n},birth,now())){cross_load.reset();return;}
+        // net_Stop still performs the independently verified native owner
+        // inverse before actual stock destruction; the fence does not erase it.
+    }catch(...){cross_load.reset();}
+}
+void manual_cross_scene_birth(std::uint64_t birth) noexcept {
+    using namespace impl;
+    if(cross_load&&!cross_load->birth(birth))cross_load.reset();
+}
+void manual_cross_scene_teardown(std::uint64_t birth,bool retiring) noexcept {
+    using namespace impl;
+    if(cross_load&&!cross_load->retire(birth,retiring))cross_load.reset();
+}
+void manual_cross_load_returned(const void* scene) noexcept {
+    using namespace impl;
+    if(cross_load&&!cross_load->returned(private_route_native::scene_serial(scene)))cross_load.reset();
 }
 std::optional<personal_checkpoint_native::Capture> manual_rejoin_capture() noexcept {
     using namespace impl;
@@ -678,6 +768,11 @@ bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged
            !r.manual_rejoin->input(slot,authority.session,native::campaign_level(),&Level(),Level().Server,
                  native::ordinary_host_pending()&&!authority.world,tagged,now()))r.manual_rejoin.reset();
     }
+    if(cross_load){
+        const auto birth=private_route_native::scene_serial(g_pGameLevel?static_cast<const void*>(&Level()):nullptr);
+        const auto receipt=native_input?checkpoint_file::fingerprint(bytes,n):0;
+        if(!native_input||!cross_load->input(slot,birth,receipt,n,tagged,now()))cross_load.reset();
+    }
     if(!tagged)native::ordinary_load_begin(); // also covers direct native loads not using QuickLoad
     return slot&&bytes&&manual.held&&manual.slot==slot&&manual.held->bytes.size()==n&&
         std::memcmp(bytes,manual.held->bytes.data(),n)==0;
@@ -708,6 +803,10 @@ void loaded(const char* slot,const party_disk::Pinned& bytes,bool matched) noexc
         }
     }catch(...){actual.reset();private_loaded.clear();}
     if(!private_route_native::loaded_checkpoint(actual,destination.c_str(),loaded_graph,loaded_node)){actual.reset();private_loaded.clear();}
+    if(cross_load){
+        const auto birth=private_route_native::scene_serial(g_pGameLevel?static_cast<const void*>(&Level()):nullptr);
+        if(bytes||!actual||!cross_load->loaded({actual->world,actual->campaign,actual->key,actual->actor},birth))cross_load.reset();
+    }
     if(observer_recovery.requires_pinned()){
         if(actual&&observer_recovery.stock_loaded(slot,bytes,{actual->world,actual->campaign,actual->key,actual->actor}))
             native::ordinary_load_verified(); // do not reopen until fresh, matching stock CActor returns
@@ -766,7 +865,7 @@ bool begin_travel(){
     if(!native::is_host()||blocks_travel()||!disarm_travel(r.host,r.guest,now()))return false;
     fence_local();observer_recovery.clear();observer_actor_until=0;r.baseline.clear();private_loaded.clear(); // the confirmed native route no longer names this snapshot
     r.rejoin.reset();r.manual_rejoin.reset();r.rejoin_writing=false;r.rejoin_until=0;
-    r.life.stop();
+    manual_cross_load_cancel();r.life.stop();
     // Send invalidation on the reliable channel before the local route request.
     for(const auto& row:r.host.take())if(row.first!=1)native::rescue_send(row.first,row.second);
     if(r.held)notify("Location change: save again after arrival to enable party rollback.",
@@ -880,6 +979,20 @@ void tick(){
                        u8"Хост погиб. Общая локальная точка не подтверждена; наблюдатели отключены. Загрузите проверенное сохранение хоста.");
         }
     }else r.observer_checkpoint.fence();
+    if(cross_load){
+        if(cross_load->expired(t))cross_load.reset();
+        else if(cross_load->awaiting_owner()&&native::companion_authority().open()&&!native::ordinary_host_pending()){
+            const auto ctx=observer_context();
+            if(ctx&&private_owner_retired()&&observer_life(hp)==host_only_rollback::Life::alive){
+                const auto loaded=host_loaded_checkpoint();const auto birth=private_route_native::scene_serial(ctx->owner.scene);
+                if(loaded)r.manual_rejoin=cross_load->adopt(*ctx,{loaded->world,loaded->campaign,loaded->key,loaded->actor},birth,t);
+                cross_load.reset();
+                if(r.manual_rejoin)r.rejoin_until=t+15000;
+                else notify("Loaded destination does not match the confirmed private party group. No automatic rejoin.",
+                    u8"Загруженная локация не совпала с подтверждённой личной группой. Автоматического подключения нет.");
+            }
+        }
+    }
     rejoin_export(t);
     if(!std::isfinite(hp))return;
     const bool alive=g_actor->g_Alive()&&hp>0.f;

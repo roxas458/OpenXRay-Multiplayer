@@ -58,7 +58,7 @@ bool Endpoint::handle_observer_action(const observer_control::Lease& lease,
         request=state.pending;state.pending.reset(); // irrevocably consume before any native callback
         fresh=now>=state.request_at&&now-state.request_at<Impl::observer_action_hold&&
             c.input.accepts(request->permit,Impl::millis(now))&&p_->observer_action_feedback(c,now)&&
-            x.first->reliableDataInTransit<12288&&enet_list_size(&x.first->outgoingCommands)<24;
+            probe_control_room(x.first);
         break;
     }
     if(!request)return false;
@@ -80,7 +80,7 @@ bool Endpoint::handle_observer_action(const observer_control::Lease& lease,
 bool Endpoint::request_observer_pairing(const bootstrap::Offer& verified,const personal::Binding& local){
     using namespace observer_action;const auto now=Clock::now();
     if(!p_->observer_actions_guest||!observer_control_view(verified)||!matches(local,verified)||
-       p_->observer_pair_claim||!p_->observer_permit||enet_list_size(&p_->remote->outgoingCommands)>=24)return false;
+       p_->observer_pair_claim||!p_->observer_permit||!probe_control_room(p_->remote))return false;
     Frame f{verified.token,*p_->observer_permit,Op::claim};f.member=local.player();
     if(!p_->send_observer_action(p_->remote,f))return false;
     p_->observer_pair_claim=f;p_->observer_pair_answered=p_->observer_pair_accepted=false;p_->observer_action_sent=now;return true;

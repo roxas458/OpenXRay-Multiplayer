@@ -49,3 +49,32 @@ reliable request, reconnect and shared world observations. The simulated
 transport validation, not proof of actual CoP native inventory/health,
 rendering or complete Windows campaign gameplay. Native medkit, world-drop and nearby pickup providers must be independently present and verified in a matched build;
 normal binaries do not gain these abilities merely from the transport code.
+
+## Ordered stream priority under latency
+
+All native owner/control frames, replies and optional scene pages retain the
+same reliable channel and wire formats. The pinned ENet implementation keeps
+unsent reliable payload separately from its ordinary outgoing list. The probe
+budget now counts those queued bytes and retransmissions as well as the
+already-sent reliable payload and the ordered sequence span behind its oldest
+unresolved command. An out-of-order ACK does not release that span.
+
+The scene lane admits at most 8 KiB and 14 ordered command slots (with a
+conservative per-frame allowance); faster native pose traffic has a middle
+10 KiB/18-slot limit, requiring reserved body/clock/role follow-ups. The
+original 12 KiB/24-slot control ceiling is retained, subject also to the
+half-receiver-budget sequence limit for the actual MTU. Thus optional snapshots
+cannot fill every slot before an actual owner action receipt. At 20 Hz the
+actor publisher backs off fast updates when a private reply is pending, while
+the established 250 ms native keepalive, exact role/ACK validation and all
+original source/view/intent TTLs remain unchanged. Quest replies and personal
+receipts are attempted before optional speech or scene pages; managed canonical
+journal progression precedes presentation. No packet can overtake already
+admitted reliable traffic and no intent is replayed.
+
+The new local ENet regression constructs a real queued-reliable backlog *before*
+flush, demonstrates the previous ordinary-outgoing counter is still permissive,
+fills the bounded scene/pose lanes, queues control replies in the retained space,
+holds ACK processing for 200 ms, and checks ordered arrival plus bulk resumption.
+It is registered for the matched user-triggered tests; source review is not a
+measured retail-game WAN benchmark.

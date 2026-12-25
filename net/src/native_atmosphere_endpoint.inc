@@ -1,7 +1,7 @@
 bool Endpoint::request_native_atmosphere(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant){
     namespace ns=native_atmosphere;
     const auto own=native_guest_actor_view(verified,local,grant);
-    if(!own||!p_->remote||enet_list_size(&p_->remote->outgoingCommands)>=24)return false;
+    if(!own||!p_->remote||!probe_control_room(p_->remote))return false;
     const ns::Scope scope{own->offer,own->grant,own->world,own->sequence,native_guest_actor::game_identity(*own)};
     if(p_->native_atmosphere_request)return ns::same_owner(*p_->native_atmosphere_request,scope);
     if(!send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe,scope,0,{}})))return false;

@@ -28,7 +28,7 @@ void flush_native_guest_actor(ENetPeer* peer,Probe& p,Clock::time_point now){
     // A row that was never queued needs no tombstone. If a link is congested,
     // the guest view expires on its own; don't buffer a new descriptor.
     if(!s.sequence||s.sequence==UINT32_MAX){s.withdrawn=true;return;}
-    if(peer->reliableDataInTransit>=12288||enet_list_size(&peer->outgoingCommands)>=24)return;
+    if(!probe_control_room(peer))return;
     const auto key=c.input.key();
     if(send_bytes(peer,native_guest_actor::wire::encode({c.lease.offer().token,key.serial,key.epoch,s.sequence+1,{}}))){
         ++s.sequence;s.withdrawn=true;

@@ -22,7 +22,7 @@ bool observer_paired(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
     return expected&&observer_action::same(*expected,binding)&&observer_action::matches(binding,p.control->lease.offer());
 }
 bool send_observer_action(ENetPeer* peer,const observer_action::Frame& frame){
-    return peer->reliableDataInTransit<12288&&enet_list_size(&peer->outgoingCommands)<24&&send_bytes(peer,observer_action::wire::encode(frame));
+    return probe_control_room(peer)&&send_bytes(peer,observer_action::wire::encode(frame));
 }
 void unpair_observer(ENetPeer* peer,Probe& p){
     if(!p.control||!p.control->actions.binding)return;

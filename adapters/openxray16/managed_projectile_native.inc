@@ -46,11 +46,10 @@ std::optional<ProjectileRecipe> damage_recipe(IKinematics& k){
     return result;
 }
 }
-bool HostParticipant::prepare_projectile_damage(){
+bool HostParticipant::prepare_damage_bones(){
     auto* level=anchor();if(!level||!level->game||!OnServer()||GameID()!=eGameIDSingle||!active_body_intact()||!resources_||
        !actor_||!actor_->conditions().OXRMP_ProjectileDamageReady(actor_)||!actor_->inventory().m_belt.empty()||actor_->inventory().ItemFromSlot(OUTFIT_SLOT)||
-       actor_->inventory().ItemFromSlot(HELMET_SLOT)||!prepare_damage_difficulty()||
-       actor_->conditions().GetHitImmunity(ALife::eHitTypeFireWound)!=g_actor->conditions().GetHitImmunity(ALife::eHitTypeFireWound))return false;
+       actor_->inventory().ItemFromSlot(HELMET_SLOT)||!prepare_damage_difficulty())return false;
     auto* k=actor_->Visual()?actor_->Visual()->dcast_PKinematics():nullptr;
     if(!k||!k->LL_BoneCount()||k->LL_BoneCount()>64)return false;
     if(!projectile_bones_){
@@ -65,6 +64,9 @@ bool HostParticipant::prepare_projectile_damage(){
         projectile_health_=recipe->health;projectile_wound_=recipe->wound;projectile_bones_=recipe->count;
     }
     return projectile_bones_==k->LL_BoneCount();
+}
+bool HostParticipant::prepare_projectile_damage(){
+    return prepare_damage_bones()&&actor_->conditions().GetHitImmunity(ALife::eHitTypeFireWound)==g_actor->conditions().GetHitImmunity(ALife::eHitTypeFireWound);
 }
 bool HostParticipant::apply_projectile_damage(const managed_projectile::Impact& hit){
     if(!managed_projectile::valid(hit)||!prepare_projectile_damage())return false;

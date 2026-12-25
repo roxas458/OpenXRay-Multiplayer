@@ -78,7 +78,7 @@ void flush_observer(ENetPeer* peer,Probe& p,Clock::time_point now){
     }
     if(!p.control)return;
     if(!observer_lease_current(peer,p,p.control->lease,now)){retire_observer(peer,p);return;}
-    if(peer->reliableDataInTransit>=12288||enet_list_size(&peer->outgoingCommands)>=24)return;
+    if(!probe_control_room(peer))return;
     auto permit=p.control->input.issue(millis(now));
     if(permit&&!send_bytes(peer,observer_control::wire::encode({p.control->lease.offer().token,{Op::permit,*permit}})))retire_observer(peer,p);
 }

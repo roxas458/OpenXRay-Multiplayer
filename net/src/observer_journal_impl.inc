@@ -40,7 +40,7 @@ bool flush_observer_journal(ENetPeer* peer,Probe& p,Clock::time_point now){
     const auto end=cursor.header.count-cursor.header.suffix;
     // Allow room for the rest of the observer's camera and scene traffic.
     // One active immutable edition, coalescing any newer host observations.
-    for(unsigned budget=0;budget<2&&cursor.pos<end&&peer->reliableDataInTransit<12288&&enet_list_size(&peer->outgoingCommands)<24;++budget){
+    for(unsigned budget=0;budget<2&&cursor.pos<end&&probe_scene_room(peer);++budget){
         Frame f;f.part=Part::row;f.row={level(),cursor.active->revision,cursor.pos,cursor.active->rows[cursor.pos],cursor.active->epoch};
         if(!send_observer_journal(peer,p,f))return false;
         ++cursor.pos;

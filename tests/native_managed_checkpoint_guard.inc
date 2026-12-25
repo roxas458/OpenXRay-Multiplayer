@@ -83,7 +83,7 @@ struct Managed {
     lifetime::Owner role_life;
     hor::ManagedLife native_life;
     struct { bool held=false; bool active() const noexcept { return held; } } medkit;
-    struct { bool held=false; bool pending() const noexcept { return held; } } projectiles;
+    struct { bool held=false; bool pending() const noexcept { return held; } } projectiles, zones;
     bool started=true,held=true,closing=false,damage_armed=false;
     u64 applied_step=30,damage_after=0;
 };
@@ -155,6 +155,8 @@ int main(){
     registry.verified=true;CHECK(!party_rollback::native_write_blocked()); // establishes actual positive sample
     row.managed->projectiles.held=true;CHECK(party_rollback::native_write_blocked()&&!r.managed_frozen);
     row.managed->projectiles.held=false;
+    row.managed->zones.held=true;CHECK(party_rollback::native_write_blocked()&&!r.managed_frozen);
+    row.managed->zones.held=false;
     row.managed->medkit.held=true;CHECK(party_rollback::native_write_blocked()&&!r.managed_frozen);
     row.managed->medkit.held=false;
     row.participant->actor.hp=0.0025f;CHECK(!party_rollback::native_write_blocked());

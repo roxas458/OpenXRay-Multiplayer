@@ -25,7 +25,7 @@ void flush_native_guest_role(ENetPeer* peer,Probe& p,Clock::time_point now){
     if(r.retired)r.motion.retire();
     if(!r.retired||r.withdrawn)return;
     if(!r.sent||r.sent->sequence==UINT32_MAX){r.withdrawn=true;return;}
-    if(peer->reliableDataInTransit>=12288||enet_list_size(&peer->outgoingCommands)>=24)return;
+    if(!probe_control_room(peer))return;
     auto f=*r.sent;f.op=nr::Op::withdraw;++f.sequence;if(send_bytes(peer,nr::wire::encode(f)))r.withdrawn=true;
 }
 std::optional<native_guest_role::Scope> guest_role_scope(Clock::time_point now)const{

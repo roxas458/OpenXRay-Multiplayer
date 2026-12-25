@@ -5,6 +5,7 @@
 #include <string_view>
 
 namespace oxrmp::manual_shared_rejoin {
+class CrossLoad;
 // An ordinary local QuickLoad is not a death receipt, a network load command,
 // an arrival route, or a request to create a guest. Read the actual stock
 // input/loaded group and grant only ONE new exclusive host writer. The old
@@ -14,6 +15,7 @@ using host_only_rollback::Owner;
 using host_only_rollback::StockFacts;
 using personal_checkpoint_native::Capture;
 class Run final {
+    friend class CrossLoad;
     enum class Phase {requested,input,loaded,returned,restored,prepared,captured,entered,failed};
     Phase phase_=Phase::requested;
     Context source_;
@@ -25,6 +27,7 @@ class Run final {
     std::optional<Owner> restored_;
     std::thread::id thread_=std::this_thread::get_id();
     std::uint64_t started_{};
+    std::uint32_t cross_generation_{}; // actual new open owner after stock scene replacement
     static constexpr std::uint64_t restore_ms=60000;
     Run(Context source,personal::Guid campaign,personal::Binding member,std::string slot,std::uint64_t now)
         :source_(std::move(source)),campaign_(campaign),member_(std::move(member)),source_slot_(std::move(slot)),started_(now){}
@@ -105,7 +108,8 @@ public:
     }
     bool ready()const noexcept{return owner()&&phase_==Phase::restored;}
     bool current(const Context& live,const StockFacts& actual)const noexcept{
-        if(!owner()||!restored_||!profile_matches(live)||live.owner.world_epoch<=source_.owner.world_epoch)return false;
+        if(!owner()||!restored_||!profile_matches(live))return false;
+        if(cross_generation_?live.owner.world_epoch!=cross_generation_:live.owner.world_epoch<=source_.owner.world_epoch)return false;
         auto expected=*restored_;expected.world_epoch=live.owner.world_epoch;
         return live.owner.same(expected)&&same_facts(actual)&&group_exact(actual);
     }

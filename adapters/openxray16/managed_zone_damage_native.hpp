@@ -1,0 +1,23 @@
+#pragma once
+#include "alife_space.h"
+#include "managed_zone_damage.hpp"
+namespace oxrmp::managed_zone_damage {
+inline std::optional<Kind> from_stock(ALife::EHitType type)noexcept{
+    switch(type){
+    case ALife::eHitTypeBurn:return Kind::burn;
+    case ALife::eHitTypeLightBurn:return Kind::light_burn;
+    case ALife::eHitTypeChemicalBurn:return Kind::chemical_burn;
+    case ALife::eHitTypeShock:return Kind::shock;
+    default:return {};
+    }
+}
+inline std::optional<ALife::EHitType> stock_type(Kind kind)noexcept{
+    switch(kind){
+    case Kind::burn:return ALife::eHitTypeBurn;
+    case Kind::light_burn:return ALife::eHitTypeLightBurn;
+    case Kind::chemical_burn:return ALife::eHitTypeChemicalBurn;
+    case Kind::shock:return ALife::eHitTypeShock;
+    }
+    return {};
+}
+}

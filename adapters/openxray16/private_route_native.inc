@@ -81,6 +81,7 @@ void invalidate()noexcept{
     if(run){run->invalidate();run.reset();}
     scenes.clear();
 }
+std::uint64_t scene_serial(const void* scene)noexcept{return scenes.serial(scene);}
 void scene_birth(const void* scene)noexcept{
     if(!scenes.birth(scene))invalidate();
 }

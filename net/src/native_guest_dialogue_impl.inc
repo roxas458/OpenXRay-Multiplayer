@@ -42,17 +42,17 @@ void flush_native_guest_dialogue(ENetPeer* peer,Probe& p,Clock::time_point now){
     auto ack=dialogue_host_ack(peer,p,now);
     if(!ack){d={};return;}
     dialogue_expire(p,now);
-    auto writable=[&]{return peer->reliableDataInTransit<12288&&enet_list_size(&peer->outgoingCommands)<24;};
-    if(d.response&&writable()){
+    if(d.response&&probe_control_room(peer,nd::wire::limit)){
         if(d.sent==UINT32_MAX){d={};return;}
         const nd::Reply reply{*ack,d.sent+1,d.response->first,d.response->second};
         if(send_bytes(peer,nd::wire::encode(reply))){++d.sent;d.response.reset();}
     }
-    while(!d.events.empty()&&writable()){
-        if(now-d.events.front().first>=std::chrono::seconds(10)){d.events.pop_front();continue;}
+    // Speech is bounded and lower priority than either private receipt;
+    // do not enqueue all eight lines ahead of upcoming authoritative work.
+    while(!d.events.empty()&&now-d.events.front().first>=std::chrono::seconds(10))d.events.pop_front();
+    if(!d.response&&!d.events.empty()&&probe_pose_room(peer,nd::wire::limit)){
         auto e=d.events.front().second;e.ack=*ack;
-        if(!send_bytes(peer,nd::wire::encode(e)))break;
-        d.events.pop_front();
+        if(send_bytes(peer,nd::wire::encode(e)))d.events.pop_front();
     }
 }
 bool service_native_guest_dialogue(const ENetEvent& e,const std::uint8_t* d,std::size_t n,Clock::time_point now){

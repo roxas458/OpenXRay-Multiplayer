@@ -7,7 +7,7 @@
 namespace oxrmp::managed_projectile {
 // Values copied from one actual stock ObjectHit, at the exact managed body
 // step. This is purely local: no wire format, requested damage or actor pointer.
-struct Impact {std::uint64_t serial{},step{};std::uint16_t bone{},material{};float power{},ap{};std::array<float,3> direction{};};
+struct Impact {std::uint64_t serial{},step{};std::uint16_t bone{},material{};float power{},ap{};std::array<float,3> direction{};std::uint64_t order{};};
 inline bool valid(const Impact& x)noexcept{
     const auto& d=x.direction;const float norm=d[0]*d[0]+d[1]*d[1]+d[2]*d[2];
     return x.serial&&x.step&&x.bone<64&&x.material!=UINT16_MAX&&std::isfinite(x.power)&&x.power>0.f&&x.power<=1000.f&&

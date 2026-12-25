@@ -24,7 +24,7 @@ assert 'v<(i==1?-1000.f:0.f)' in condition and 'integer< -1000' in condition # s
 ordered(provider,'verified_managed_motion_scope(', 'acknowledged_motion(', 'prepare_projectile_damage(', 'owns(*npc,true)', 'projectiles.push(')
 assert 'Level().Objects.net_Find(' in provider and 'weapon->H_Parent()' in provider and 'LL_GetData(' in provider
 assert 'std::array<Impact,capacity>' in queue and 'serial<=last_' in queue
-ordered(frame,'consume_managed_projectiles(', 'native_life.observe(', 'r->actor->set_health(0.f)', 'party_rollback::managed_death(*edge)', 'managed_medkit_step(', 'controller.observe(')
+ordered(frame,'consume_managed_damage(', 'native_life.observe(', 'r->actor->set_health(0.f)', 'party_rollback::managed_death(*edge)', 'managed_medkit_step(', 'controller.observe(')
 assert 'projectiles.pending()' in registry[registry.index('bool managed_checkpoint_clear()'):registry.index('bool close_managed(bool boundary)')]
 for secret in ('->Hit(', '->Die(', 'SetfHealth(', 'g_actor->Set', 'u_EventSend(', 'GE_HIT', 'UpdateCondition('):
     assert all(secret not in '\n'.join(line.split('//',1)[0] for line in src.splitlines()) for src in (condition,provider))

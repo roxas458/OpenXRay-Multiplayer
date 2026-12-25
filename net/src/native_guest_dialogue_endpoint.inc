@@ -7,7 +7,7 @@ bool Endpoint::subscribe_native_guest_dialogue(const bootstrap::Offer& verified,
     const auto role=native_guest_role_view(verified,local,grant,owner);const auto ack=p_->dialogue_guest_ack(Clock::now());
     if(!role||!ack||!nd::same_ack(*role,*ack)||!p_->remote)return false;
     if(p_->native_guest_dialogue_subscribed)return true;
-    if(enet_list_size(&p_->remote->outgoingCommands)>=24||!send_bytes(p_->remote,nd::wire::encode({*ack,nd::Verb::subscribe,0,0,0})))return false;
+    if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,nd::wire::encode({*ack,nd::Verb::subscribe,0,0,0})))return false;
     p_->native_guest_dialogue_subscribed=true;return true;
 }
 std::optional<native_guest_dialogue::Outcome> Endpoint::native_guest_dialogue_view(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& owner)const{
@@ -34,7 +34,7 @@ bool Endpoint::submit_native_guest_dialogue(const bootstrap::Offer& verified,con
     if((verb==nd::Verb::choose||verb==nd::Verb::cancel)&&(!nd::has_offer(current->status)||token!=current->token||
        (verb==nd::Verb::choose&&row>=current->options.size())))return false;
     const nd::Request req{*ack,verb,p_->native_guest_dialogue_ordinal+1,token,row};
-    if(!nd::valid(req)||enet_list_size(&p_->remote->outgoingCommands)>=24||!send_bytes(p_->remote,nd::wire::encode(req)))return false;
+    if(!nd::valid(req)||!probe_control_room(p_->remote)||!send_bytes(p_->remote,nd::wire::encode(req)))return false;
     p_->native_guest_dialogue_ordinal=req.ordinal;p_->native_guest_dialogue_sent=now;p_->native_guest_dialogue_outstanding=req;p_->native_guest_dialogue_before=*current;return true;
 }
 std::optional<native_guest_dialogue::Outcome> Endpoint::native_guest_dialogue_current(const observer_control::Lease& lease)const{
@@ -72,7 +72,7 @@ bool Endpoint::handle_native_guest_dialogue(const observer_control::Lease& lease
         // Leave the original request timestamp untouched, so dialogue_expire
         // and Accepted::live still enforce the same 1800 ms arrival deadline.
         if(d.accepted_at!=Clock::time_point{}&&(now<d.accepted_at||now-d.accepted_at<std::chrono::milliseconds(100)))return false;
-        if(row.first->reliableDataInTransit>=12288||enet_list_size(&row.first->outgoingCommands)>=24)return false;
+        if(!probe_control_room(row.first,nd::wire::limit))return false;
         request=*d.pending;before=d.current;received=native_guest_motion::millis(d.request_at);d.pending.reset();d.handling=true;d.accepted_at=now;break;
     }
     if(!request)return false;

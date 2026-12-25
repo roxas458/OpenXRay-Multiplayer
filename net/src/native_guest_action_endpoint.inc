@@ -15,7 +15,7 @@ bool Endpoint::subscribe_native_guest_action(const bootstrap::Offer& verified,co
     // simply ignores that ordinal-zero subscribe. Fall back to the original
     // nonmutating subscribe without ever retrying an inventory action.
     const auto verb=last==Clock::time_point{}?na::Verb::subscribe_pickup:na::Verb::subscribe;
-    if(enet_list_size(&p_->remote->outgoingCommands)>=24||!send_bytes(p_->remote,na::wire::encode(na::Request{*role,verb,0})))return false;
+    if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,na::wire::encode(na::Request{*role,verb,0})))return false;
     p_->native_guest_action_subscribed_at=now;return true;
 }
 std::optional<native_guest_action::Outcome> Endpoint::native_guest_action_view(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& owner)const{
@@ -40,7 +40,7 @@ bool Endpoint::submit_native_guest_action(const bootstrap::Offer& verified,const
     const auto view=native_guest_action_view(verified,local,grant,owner);
     if(!role||p_->native_guest_role_ack!=role->sequence||!view||view->status==na::Status::recovery||!p_->remote||!(view->capabilities&na::capability(verb))||
        p_->native_guest_action_outstanding||p_->native_guest_action_ordinal==UINT32_MAX||
-       (p_->native_guest_action_ordinal&&now-p_->native_guest_action_sent<std::chrono::milliseconds(150))||enet_list_size(&p_->remote->outgoingCommands)>=24)return false;
+       (p_->native_guest_action_ordinal&&now-p_->native_guest_action_sent<std::chrono::milliseconds(150))||!probe_control_room(p_->remote))return false;
     role->op=nr::Op::acknowledge;const na::Request req{*role,verb,p_->native_guest_action_ordinal+1};
     if(!send_bytes(p_->remote,na::wire::encode(req)))return false;
     p_->native_guest_action_ordinal=req.ordinal;p_->native_guest_action_outstanding=req;p_->native_guest_action_sent=now;return true;
@@ -53,7 +53,7 @@ bool Endpoint::handle_native_guest_action(const observer_control::Lease& lease,c
         const auto now=Clock::now();const auto ack=p_->action_host_ack(row.first,row.second,now);
         auto& a=row.second.control->native_guest.managed_action;
         if(!ack||!a.subscribed||a.handling||a.response)return false;
-        p_->action_expire(a,now);if(!a.pending)return false;
+        p_->action_expire(a,now);if(!a.pending||!probe_control_room(row.first,na::wire::header+8))return false;
         if(!nr::follows(a.pending->ack.scope,ack->scope)||a.pending->ack.solved.role!=ack->solved.role||a.pending->ack.sequence>ack->sequence)return false;
         request=a.pending;a.pending.reset();a.handling=true;received=Impl::millis(a.received);break;
     }

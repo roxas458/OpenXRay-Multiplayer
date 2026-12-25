@@ -1,0 +1,47 @@
+// Actual stock CMosquitoBald phase/contact bridge only. The native zone
+// hook supplies its own genuine pulse, shape contact and stock Power result.
+// This second verification binds the exact live managed actor and stock zone.
+Row* zone_owner(const CActor& target,const Observation& pose,u64 step){
+    auto* r=managed_damage_owner(target,pose,step);
+    return r&&r->managed->zones.ready()&&r->participant->prepare_zone_damage()?r:nullptr;
+}
+bool queue_managed_zone(const CActor& target,const Observation& pose,u64 step,u64 serial,const IGameObject& zone_object,
+        ALife::EHitType type,u16 bone,float power,const Fvector& dir){
+    const auto kind=managed_zone_damage::from_stock(type);if(!kind)return false;
+    auto* r=zone_owner(target,pose,step);if(!r||!g_actor||!g_pGameLevel)return false;
+    managed_zone_damage::Impact hit{serial,step,r->managed->damage_order+1,*kind,bone,power,{dir.x,dir.y,dir.z}};
+    if(!managed_zone_damage::valid(hit)||Level().Objects.net_Find(zone_object.ID())!=&zone_object)return false;
+    auto* zone=smart_cast<CMosquitoBald*>(const_cast<IGameObject*>(&zone_object));
+    const auto source=campaign_native::HostAgentSource::bind(*g_actor);
+    if(!zone||typeid(*zone)!=typeid(CMosquitoBald)||!source||zone->getDestroy()||!zone->getReady()||zone->H_Parent()||
+       !zone->GetCForm()||!zone->IsEnabled()||zone->ZoneState()!=CCustomZone::eZoneStateBlowout||zone->GetHitType()!=type)return false;
+    managed_zone_native::StockPulse pulse;
+    if(!zone->OXRMP_ManagedBlowout(Device.dwFrame,pulse)||pulse.type!=static_cast<u16>(type))return false;
+    const auto* cse=dynamic_cast<const CSE_ALifeAnomalousZone*>(server_.ID_to_entity(zone->ID()));
+    if(!cse||typeid(*cse)!=typeid(CSE_ALifeAnomalousZone)||!cse->m_bALifeControl||cse->m_owner_id!=u32(-1)||cse->m_tHitType!=type||
+       cse->m_tClassID!=zone->GetClassId()||
+       !campaign_native::host_world_row(cse,&source->local,source->sim.objects().object(cse->ID,true),source->graph,
+            zone->ID(),zone->cNameSect().c_str(),zone->story_id(),Level().name().c_str()))return false;
+    if(!r->managed->zones.push(hit,step))return false;
+    r->managed->damage_order=hit.order;return true; // actual local pulse order, no retained native pointers
+}
+bool consume_managed_damage(Row& r,u64 step,bool eligible){
+    auto& m=*r.managed;auto& p=*r.participant;
+    if(!m.projectiles.pending()&&!m.zones.pending())return true;
+    if(!eligible){m.projectiles.clear();m.zones.clear();return true;}
+    std::optional<managed_projectile::Batch> shots;
+    std::optional<managed_zone_damage::Batch> zones;
+    if(m.projectiles.pending()){shots=m.projectiles.take(m.applied_step,step);if(!shots)return false;}
+    if(m.zones.pending()){zones=m.zones.take(m.applied_step,step);if(!zones)return false;}
+    const auto count_shots=shots?shots->count:0u,count_zones=zones?zones->count:0u;
+    std::size_t shot=0,zone=0;u64 last{};
+    while((shot<count_shots||zone<count_zones)&&p.actor_->g_Alive()){
+        // Exact Registry capture order across both native source lanes. Never
+        // choose damage order by source/peer ID; this matters for stock
+        // last-chance invulnerability and terminal HP from several pulses.
+        const bool take_shot=zone==count_zones||(shot<count_shots&&shots->hits[shot].order<zones->hits[zone].order);
+        if(take_shot){const auto& hit=shots->hits[shot++];if(hit.order<=last||!p.apply_projectile_damage(hit))return false;last=hit.order;}
+        else{const auto& hit=zones->hits[zone++];if(hit.order<=last||!p.apply_zone_damage(hit))return false;last=hit.order;}
+    }
+    return true;
+}

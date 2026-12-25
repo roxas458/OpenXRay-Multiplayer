@@ -4,11 +4,11 @@ bool Endpoint::request_native_solved_body(const bootstrap::Offer& verified,const
     if(!actor||!game||!p_->native_guest_role_requested||!p_->native_guest_role_local||!p_->native_guest_role_local->same(owner)||!p_->remote||p_->native_solved_body_mirror.retired())return false;
     const auto current=nr::scope(*actor,*game);if(!current||!nr::follows(*p_->native_guest_role_requested,*current))return false;
     if(p_->native_solved_body_requested)return nr::follows(*p_->native_solved_body_requested,*current);
-    if(enet_list_size(&p_->remote->outgoingCommands)>=24||!send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe,*current,0,{}, {}})))return false;
+    if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe,*current,0,{}, {}})))return false;
     p_->native_solved_body_requested=current;
     // Old hosts ignore the extra optional request; never change ordinary
     // snapshot layout without the receiving viewer's explicit opt-in.
-    if(enet_list_size(&p_->remote->outgoingCommands)<24)(void)send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe_path,*current,0,{}, {}}));
+    if(probe_control_room(p_->remote))(void)send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe_path,*current,0,{}, {}}));
     return true;
 }
 bool Endpoint::publish_native_solved_body(const native_solved_body::HostEvidence& proof){
@@ -37,7 +37,7 @@ bool Endpoint::publish_native_solved_body(const native_solved_body::HostEvidence
         if(!a.announced||!ng::same_identity(*a.announced,proof.identity_)||!(a.announced->body==sample->sample.body)||a.announced->pitch!=sample->sample.pitch||
            (s.sent&&current->actor_sequence<=s.sent->scope.actor_sequence))return true;
         if(s.sent&&s.sent->sequence==UINT32_MAX){s.retired=true;return false;}
-        if(x.first->reliableDataInTransit>=12288||enet_list_size(&x.first->outgoingCommands)>=24)return false;
+        if(!probe_control_room(x.first))return false;
         ns::Frame frame{ns::Op::snapshot,*current,s.sent?s.sent->sequence+1:1,sample->solved,sample->sample};
         if(!s.path_requested)frame.sample->path_distance.reset();
         if(!send_bytes(x.first,ns::wire::encode(frame)))return false;

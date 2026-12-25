@@ -116,7 +116,22 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
         if (oxrmp_write(game_name.c_str(),update,true,false)) oxrmp::checkpoints::host_saved();
     }
     else save(game_name.c_str(),update);''')
-    change('game_sv_single.cpp','#include "game_sv_single.h"','#include "game_sv_single.h"\n#include "checkpoint_hooks.hpp"')
+    change('game_sv_single.cpp','#include "game_sv_single.h"','#include "game_sv_single.h"\n#include "checkpoint_hooks.hpp"\n#include "party_rollback_hooks.hpp"')
+    change('game_sv_single.cpp','    return (alife().load_game(game_name.c_str(), true));','''    const bool loaded=alife().load_game(game_name.c_str(), true);
+    if (loaded) oxrmp::party_rollback::manual_cross_load_accepted(game_name.c_str(),sender.value());
+    return loaded;''')
+    # Direct-single Level::Send synchronously invokes the local stock server.
+    # That exact call must acknowledge the ordinary console load request tag.
+    change('console_commands.cpp','#include "saved_game_wrapper.h"','#include "saved_game_wrapper.h"\n#include "party_rollback_hooks.hpp"')
+    change('console_commands.cpp','''        NET_Packet net_packet;
+        net_packet.w_begin(M_LOAD_GAME);
+        net_packet.w_stringZ(saved_game);
+        Level().Send(net_packet, net_flags(TRUE));''','''        const auto oxrmp_cross_request=oxrmp::party_rollback::manual_cross_load_requested(saved_game);
+        NET_Packet net_packet;
+        net_packet.w_begin(M_LOAD_GAME);
+        net_packet.w_stringZ(saved_game);
+        Level().Send(net_packet, net_flags(TRUE));
+        oxrmp::party_rollback::manual_cross_load_dispatched(oxrmp_cross_request);''')
     change('game_sv_single.cpp','    if (ai().get_alife())\n        return (alife().change_level(net_packet));\n    else\n        return (true);','''    if (!ai().get_alife())
         return !oxrmp::checkpoints::requires_shared_world();
     if (oxrmp::checkpoints::gate_exit(net_packet)) return false;
@@ -150,7 +165,24 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
 
 #include "xrEngine/IGame_Persistent.h"''')
     m='Level_network_messages.cpp'
-    change(m,'#include "Level.h"', '#include "Level.h"\n#include "checkpoint_hooks.hpp"')
+    change(m,'#include "Level.h"', '#include "Level.h"\n#include "checkpoint_hooks.hpp"\n#include "party_rollback_hooks.hpp"')
+    change(m,'                        Engine.Event.Defer("Game:QuickLoad", size_t(xr_strdup(saved_name)), 0);',
+        '                        oxrmp::party_rollback::manual_cross_load_cancel();\n                        Engine.Event.Defer("Game:QuickLoad", size_t(xr_strdup(saved_name)), 0);')
+    # Only the existing stock cross-level M_LOAD_GAME branch can carry a
+    # previously dispatched request into the actual MakeReconnect. Match the
+    # native server options which its successful server load just selected.
+    change(m,'''                        break;
+                    }
+                }
+            }
+            MakeReconnect();''','''                        break;
+                    }
+                    if (!Engine.Event.Peek("KERNEL:disconnect"))
+                        oxrmp::party_rollback::manual_cross_load_departing(saved_name,wrapper.level_name(),m_caServerOptions.c_str());
+                    else oxrmp::party_rollback::manual_cross_load_cancel();
+                }
+            }
+            MakeReconnect();''')
     change(m,'void CLevel::ClientReceive()\n{','void CLevel::ClientReceive()\n{\n    if (oxrmp::checkpoints::take_reconnect()) { MakeReconnect(); return; }')
     change(m,'            MakeReconnect();\n        }\n        break;',
               '            if (m_type != M_CHANGE_LEVEL || !oxrmp::checkpoints::hold_reconnect())\n                MakeReconnect();\n        }\n        break;')

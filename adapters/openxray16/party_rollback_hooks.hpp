@@ -18,6 +18,17 @@ bool host_pinned_required() noexcept;
 // Untagged local stock QuickLoad only; no network request and no new player.
 void manual_load_requested(const char* local_slot) noexcept;
 void manual_load_event_ended() noexcept;
+// Cross-map local console request must synchronously pass the actual stock
+// single-player server before the stock reconnect can carry any receipt.
+std::uint64_t manual_cross_load_requested(const char* slot) noexcept;
+void manual_cross_load_accepted(const char* slot,std::uint32_t sender) noexcept;
+void manual_cross_load_dispatched(std::uint64_t tag) noexcept;
+void manual_cross_load_departing(const char* slot,const char* level,const char* server_options) noexcept;
+void manual_cross_load_cancel() noexcept;
+void manual_cross_scene_birth(std::uint64_t birth) noexcept;
+void manual_cross_scene_teardown(std::uint64_t birth,bool retiring) noexcept;
+void manual_cross_load_returned(const void* scene) noexcept;
+
 std::optional<personal_checkpoint_native::Capture> manual_rejoin_capture() noexcept;
 
 // Called synchronously on the host's confirmed native edge. Does not close

@@ -1,6 +1,7 @@
 // Pinned actual CActor movement owner. No generic IR_/net_Spawn/g_Physics
 // callback, raw peer packet, stock story actor, or manual body placement.
 #include "native_guest_motion_native.hpp"
+#include "managed_stamina.hpp"
 #include "native_guest_orientation.hpp"
 #include "prepared_guest_body_config.hpp"
 #include "ActorCondition.h"
@@ -117,6 +118,7 @@ std::optional<Wish> current_look(CActor& a,Box stance){
 }
 struct HostController::State {
     Scope scope;Inbox input;StepFence steps;Wish last_look;
+    managed_stamina::Clock stamina_clock;
     std::thread::id thread=std::this_thread::get_id();
     std::uint64_t last_jump{},initial_step{};bool jumped_once{},admitted_once{},input_retired{};
     State(Scope proof,Wish look,u64 birth_step):scope(std::move(proof)),last_look(look),initial_step(birth_step){}
@@ -262,6 +264,22 @@ std::optional<SolvedBody> HostController::observe(const Ticket& ticket,const Wit
     return SolvedBody{pose,look->axes.pitch,{velocity.x,velocity.y,velocity.z},{dimensions.x,dimensions.y,dimensions.z},facts.wheel_radius,facts.step_seconds,facts.elapsed_seconds,
         *box,jumping,moving,environment==peOnGround,environment==peAtWall,facts.support_contact,r->step,facts.body_step};
 }
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+bool HostController::stamina(const Ticket& ticket,const Witness& witness,std::uint64_t step){
+    if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id())return false;
+    const auto admitted=guest_story::native::verified_managed_motion_scope(ticket,witness);
+    const auto r=resolve(ticket,witness,true);if(!r||r->step!=step||!guest_story::same_owner_scope(state_->scope,r->scope))return false;
+    const bool active=admitted&&guest_story::same_owner_scope(*admitted,r->scope)&&!state_->input_retired&&!GodMode();
+    const auto dt=state_->stamina_clock.advance(step,Level().GetGameTime(),Level().GetGameTimeFactor(),active);
+    if(!dt)return true;
+    auto& a=*r->actor;const auto weight=a.inventory().TotalWeight(),base=a.MaxCarryWeight();
+    if(!std::isfinite(weight)||weight<0.f||!std::isfinite(base)||base<=0.f)return true;
+    // An unsupported modded stamina profile is not permission to fake
+    // recovery or disconnect a still valid physical movement owner.
+    (void)a.conditions().OXRMP_ManagedStamina(&a,*dt,weight/base);
+    return true;
+}
+#endif
 bool HostController::close(const Ticket& ticket,const Witness& witness)noexcept{
     try{
         if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id())return false;
@@ -284,3 +302,7 @@ bool HostController::retire_after_detach()noexcept{
     state_->input.retire();state_->steps.retire();state_.reset();active_owner.store(nullptr);return true;
 }
 }
+
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+#include "managed_stamina_native.inc"
+#endif

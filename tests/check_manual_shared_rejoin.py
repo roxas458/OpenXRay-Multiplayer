@@ -25,7 +25,7 @@ PIN='e973013044fd9afcfa4eb214a811988d14b71a0d'
 files=('GamePersistent.cpp','ui/UIInventoryUtilities.cpp','alife_storage_manager.h','alife_storage_manager.cpp',
        'alife_update_manager.cpp','game_sv_single.cpp','Level_network_messages.cpp','Level.cpp','Level_network.cpp',
        'xrServer.h','xrServer.cpp','xrServer_sls_clear.cpp','xrServer_Disconnect.cpp','xrServer_CL_disconnect.cpp',
-       'xrServer_CL_connect.cpp','alife_simulator_base.cpp')
+       'xrServer_CL_connect.cpp','alife_simulator_base.cpp','console_commands.cpp')
 with tempfile.TemporaryDirectory(prefix='oxrmp-manual-shared-load-source-') as name:
     engine=Path(name);stockdir=engine/'src/xrGame'
     for file in files:
@@ -42,6 +42,10 @@ with tempfile.TemporaryDirectory(prefix='oxrmp-manual-shared-load-source-') as n
     patched=lifecycle_edits(engine,prior)
     source=patched[stockdir/'GamePersistent.cpp'].decode().replace('\r\n','\n')
     stock=patched[stockdir/'alife_storage_manager.cpp'].decode()
+    console=checkpoint[stockdir/'console_commands.cpp'].decode()
+    server=patched[stockdir/'game_sv_single.cpp'].decode()
+    messages=checkpoint[stockdir/'Level_network_messages.cpp'].decode()
+
 quick=source[source.index('if (E == eQuickLoad)'):source.index('if (E == eDemoStart)')]
 ordered(quick,'engine_before(', 'const bool party_event=', 'if (!party_event)', 'manual_load_requested(', 'ordinary_load_begin()',
         'Level().remove_objects()', 'game->restart_simulator(saved_name)', 'manual_load_event_ended()')
@@ -76,4 +80,30 @@ arrival=checkpoint_runtime[checkpoint_runtime.index('std::optional<native_arriva
 assert 'pending_inventory::route_enabled()' in arrival and 'OXRMP_HOST_OBSERVER_ITEMS' not in arrival
 provider=text('pending_inventory_native.inc')
 assert 'managed-first' in provider and 'managed-returning' in provider
+# Cross-map ordinary local load: only an actual direct stock console send
+# and its accepted server call can authorize the following cross-map message.
+ordered(console,'manual_cross_load_requested(saved_game)', 'w_begin(M_LOAD_GAME)', 'Level().Send(net_packet', 'manual_cross_load_dispatched(oxrmp_cross_request)')
+ordered(server,'alife().load_game(game_name.c_str(), true)', 'manual_cross_load_accepted(game_name.c_str(),sender.value())')
+network=messages[messages.index('case M_LOAD_GAME:'):messages.index('case M_SAVE_GAME:')]
+ordered(network,'CSavedGameWrapper wrapper(saved_name)', 'wrapper.level_id() == ai().level_graph().level_id()',
+        'manual_cross_load_cancel()', 'Game:QuickLoad', 'Engine.Event.Peek("KERNEL:disconnect")',
+        'manual_cross_load_departing(saved_name,wrapper.level_name(),m_caServerOptions.c_str())', 'MakeReconnect()')
+requested=rollback[rollback.index('std::uint64_t manual_cross_load_requested('):rollback.index('void manual_cross_load_accepted(')]
+ordered(requested,'psNET_direct_connect','observer_context()', 'scene_serial(', 'CrossLoad::request(', 'cross_dispatch_tag=cross_load_sequence')
+accepted=rollback[rollback.index('void manual_cross_load_accepted('):rollback.index('void manual_cross_load_dispatched(')]
+ordered(accepted,'!cross_dispatch_tag','observer_context()', 'GetServerClient()', '!local->flags.bLocal', 'local->ID.value()!=sender','cross_load->accepted(')
+departing=rollback[rollback.index('void manual_cross_load_departing('):rollback.index('void manual_cross_scene_birth(')]
+ordered(departing,'cross_load->expecting(', 'ordinary_load_begin()', 'saved_game_full_name(', 'FS.r_open(', 'fingerprint(bytes,n)', 'cross_load->depart(')
+ordered(read,'private_loaded.begin(', 'cross_load->input(')
+ordered(loaded,'private_loaded.current(', 'cross_load->loaded(')
+assert 'manual_cross_load_cancel();' in new_game
+native_runtime=text('runtime_impl.hpp')
+ordered(native_runtime[native_runtime.index('void route_level_birth('):], 'scene_birth(scene)', 'manual_cross_scene_birth(', 'manual_cross_scene_teardown(', 'native::stop()')
+composer=(root/'tools/patch_openxray.py').read_text()
+assert 'CLevel::OnAlifeSimulatorLoaded()' in composer and 'manual_cross_load_returned(this)' in composer
+cross=text('cross_shared_rejoin.hpp')
+assert 'Context source_' not in cross and 'Owner source_' not in cross and 'const void*' not in cross
+ordered(cross,'Phase::accepted', 'Phase::dispatched', 'Phase::departing', 'Phase::retired', 'Phase::destination', 'Phase::input', 'Phase::loaded', 'Phase::returned', 'live.owner.epoch<=old_epoch_', 'Run result(live,')
+assert 'key.level==old_level_' in cross and 'pending_inventory::exact_group' in cross and 'group_exact()' in cross
+print('CROSS_SHARED_REJOIN_SOURCE_OK local stock send/accept/reconnect, pointer-free scene replacement and exact old destination group')
 print('MANUAL_SHARED_REJOIN_SOURCE_OK ordinary local load -> exact stock receipt/group -> one exclusive native writer, no guest Ready')

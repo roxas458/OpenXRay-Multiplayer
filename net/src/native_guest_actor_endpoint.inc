@@ -66,11 +66,20 @@ bool Endpoint::publish_guest_actor(const native_guest_actor::Evidence& proof){
         s.identity=*row;s.verified_at=now;
         // Only a subscriber already receiving a real, current solved body
         // needs 20 Hz. Legacy OV1 and independent OV2/OV4 stay at 4 Hz.
-        const auto period=(s.solved_body.sent&&p_->solved_body_live(x.first,x.second,now))?Impl::native_body_refresh:Impl::native_guest_refresh;
+        const bool retained=s.solved_body.sent&&p_->solved_body_live(x.first,x.second,now);
+        const bool receipts=s.managed_action.response||s.dialogue.response;
+        const auto period=retained&&!receipts?Impl::native_body_refresh:Impl::native_guest_refresh;
         bool published=s.sequence&&now-s.sent_at<period;
         if(!published){
             if(s.sequence==UINT32_MAX){s.retired=true;return false;}
-            if(x.first->reliableDataInTransit<12288&&enet_list_size(&x.first->outgoingCommands)<24){
+            // Fast OV1+OV8 pairs use the middle lane. Always reserve room
+            // for its matching solved row, optional clock and role grant;
+            // once the original 250 ms keepalive is due use control room.
+            // No new freshness is inferred from an unsent image.
+            const bool fast=retained&&s.sequence&&now-s.sent_at<Impl::native_guest_refresh;
+            const auto followups=s.solved_body.request?3u:s.game.requested?1u:0u;
+            const bool room=fast?probe_pose_room(x.first,256,followups):probe_control_room(x.first,256,followups);
+            if(room){
                 const Frame f{c.lease.offer().token,permit->key.serial,permit->key.epoch,s.sequence+1,*row};
                 if(send_bytes(x.first,wire::encode(f))){++s.sequence;s.sent_at=now;s.announced=*row;published=true;}
             }
@@ -95,7 +104,7 @@ std::optional<native_guest_actor::View> Endpoint::native_guest_actor_view(const 
 bool Endpoint::request_native_guest_game(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant){
     using namespace native_guest_actor;
     const auto own=native_guest_actor_view(verified,local,grant);
-    if(!own||!p_->remote||enet_list_size(&p_->remote->outgoingCommands)>=24)return false;
+    if(!own||!p_->remote||!probe_control_room(p_->remote))return false;
     GameFrame f{GameOp::subscribe,verified.token,grant,own->world,own->sequence,0,game_identity(*own),{}};
     if(p_->native_guest_game_request){const auto& old=*p_->native_guest_game_request;
         return old.token==f.token&&old.grant==f.grant&&old.world==f.world&&old.identity==f.identity;}
@@ -115,7 +124,7 @@ std::optional<native_guest_actor::GameView> Endpoint::native_guest_game_view(con
 bool Endpoint::request_native_npc_identity(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant){
     namespace names=native_npc_identity;
     const auto own=native_guest_actor_view(verified,local,grant);
-    if(!own||!p_->remote||enet_list_size(&p_->remote->outgoingCommands)>=24)return false;
+    if(!own||!p_->remote||!probe_control_room(p_->remote))return false;
     const names::Scope scope{own->offer,own->grant,own->world,own->sequence,native_guest_actor::game_identity(*own)};
     if(p_->native_npc_identity_request)return names::same_owner(*p_->native_npc_identity_request,scope);
     const names::Page request{names::Op::subscribe,scope,0,0,0,{}};
@@ -140,7 +149,7 @@ native_npc_identity::View Endpoint::native_npc_identity_view(const bootstrap::Of
 bool Endpoint::request_native_visual_scene(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant){
     namespace ns=native_ground_scene;
     const auto own=native_guest_actor_view(verified,local,grant);
-    if(!own||!p_->remote||enet_list_size(&p_->remote->outgoingCommands)>=24)return false;
+    if(!own||!p_->remote||!probe_control_room(p_->remote))return false;
     const ns::Scope scope{own->offer,own->grant,own->world,own->sequence,native_guest_actor::game_identity(*own)};
     if(p_->native_visual_scene_request)return native_npc_identity::same_owner(*p_->native_visual_scene_request,scope);
     if(!send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe,scope,0,{}})))return false;

@@ -18,5 +18,6 @@ bool arrival_rejoin_entered() noexcept;
 void finish_arrival_rejoin() noexcept;
 void invalidate() noexcept;
 void scene_birth(const void* scene) noexcept;
+std::uint64_t scene_serial(const void* scene) noexcept;
 void scene_teardown(const void* scene,bool retiring) noexcept;
 }

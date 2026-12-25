@@ -1,0 +1,79 @@
+#include "probe_reliable_budget.hpp"
+#include <chrono>
+#include <cstdint>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+using namespace oxrmp;
+namespace pb=probe_budget;
+using namespace std::chrono;
+#define CHECK(x) do{if(!(x))throw std::runtime_error(std::string("probe reliable priority line ")+std::to_string(__LINE__)+": " #x);}while(false)
+int main()try{
+    CHECK(enet_initialize()==0);
+    struct Cleanup{~Cleanup(){enet_deinitialize();}} cleanup;
+    using Host=std::unique_ptr<ENetHost,decltype(&enet_host_destroy)>;
+    ENetAddress ip{};CHECK(enet_address_set_host_ip(&ip,"127.0.0.1")==0);
+    Host sender(enet_host_create(&ip,1,1,0,0),enet_host_destroy),receiver(enet_host_create(nullptr,1,1,0,0),enet_host_destroy);
+    CHECK(sender&&receiver&&enet_socket_get_address(sender->socket,&ip)==0&&ip.port);
+    // Both endpoints are this fixture's own local sockets. No external host.
+    sender->maximumWaitingData=receiver->maximumWaitingData=64*1024;
+    auto* out=enet_host_connect(receiver.get(),&ip,1,0);CHECK(out);
+    ENetPeer* peer=nullptr;bool connected=false;
+    std::vector<std::uint8_t> expected,received;
+    auto pump=[&](ENetHost* host){
+        ENetEvent e{};
+        for(unsigned n=0;n<128;++n){
+            const auto code=enet_host_service(host,&e,0);CHECK(code>=0);if(!code)break;
+            if(e.type==ENET_EVENT_TYPE_CONNECT){if(host==sender.get())peer=e.peer;else connected=true;}
+            if(e.type==ENET_EVENT_TYPE_RECEIVE){
+                CHECK(host==receiver.get()&&e.channelID==0&&e.packet&&e.packet->dataLength>0);
+                received.push_back(e.packet->data[0]);enet_packet_destroy(e.packet);
+            }
+            CHECK(e.type!=ENET_EVENT_TYPE_DISCONNECT);
+        }
+    };
+    auto wait=[&](auto condition){
+        const auto end=steady_clock::now()+seconds(5);
+        do{pump(sender.get());pump(receiver.get());if(condition())return;std::this_thread::sleep_for(milliseconds(2));}while(steady_clock::now()<end);
+        throw std::runtime_error("loopback wait expired");
+    };
+    wait([&]{return peer&&connected&&pb::inspect(peer).span==0;});
+    auto queue=[&](std::size_t n){
+        CHECK(n>0&&expected.size()<255);
+        const auto value=static_cast<std::uint8_t>(expected.size()+1);
+        std::vector<std::uint8_t> bytes(n,value);
+        auto* packet=enet_packet_create(bytes.data(),bytes.size(),ENET_PACKET_FLAG_RELIABLE);CHECK(packet);
+        if(enet_peer_send(peer,0,packet)){enet_packet_destroy(packet);throw std::runtime_error("queue");}
+        expected.push_back(value);
+    };
+    // Deterministic starvation regression: enqueue the same frame's bulk
+    // reliable scene rows before any ENet service/flush. Old guard is still
+    // permissive because the bytes sit in a DIFFERENT outgoing list.
+    while(probe_scene_room(peer,1000)){CHECK(expected.size()<24);queue(1000);}
+    const auto scene_count=expected.size();const auto usage=pb::inspect(peer);
+    CHECK(scene_count>0&&usage.pending>=scene_count&&usage.pending_bytes>=scene_count*1000&&usage.span>=scene_count);
+    CHECK(peer->reliableDataInTransit<12288&&enet_list_size(&peer->outgoingCommands)<24); // old guard would still enqueue
+    CHECK(!probe_scene_room(peer,1000));
+    // The higher-frequency pair lane admits actual small packets only with
+    // space for the matching body/clock/role rows. It cannot consume the
+    // final ordered slots reserved for two private receipts.
+    CHECK(probe_pose_room(peer,256,3));
+    while(probe_pose_room(peer,256,3)){CHECK(expected.size()<24);queue(256);}
+    CHECK(expected.size()>scene_count&&!probe_pose_room(peer,256,3));
+    CHECK(probe_control_room(peer,128));queue(128); // closed action receipt
+    CHECK(probe_control_room(peer,1200));queue(1200); // bounded quest reply
+    CHECK(!probe_scene_room(peer,1000));
+    // ENet preserves the original channel ordering; priority comes from
+    // reserving admission, not overtaking already queued scene frames.
+    enet_host_flush(sender.get());
+    const auto in_flight=pb::inspect(peer);CHECK(in_flight.span>=expected.size()&&in_flight.bytes>0);
+    std::this_thread::sleep_for(milliseconds(100));pump(receiver.get());
+    std::this_thread::sleep_for(milliseconds(100)); // host sees ACK only after the 200 ms hold
+    wait([&]{return received.size()==expected.size()&&pb::inspect(peer).span==0;});
+    CHECK(received==expected&&pb::inspect(peer).bytes==0&&probe_scene_room(peer,1000));
+    std::cout<<"PROBE_RELIABLE_PRIORITY_OK real ENet queued scenes, reserved pose/control, 200 ms ACK hold, exact ordered receipt delivery and bulk resumption\n";
+    return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}

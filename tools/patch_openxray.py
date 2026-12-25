@@ -41,6 +41,7 @@ import patch_host_body as host_body
 import patch_host_primary_contact as host_primary_contact
 import patch_managed_ai_attention as managed_ai_attention
 import patch_managed_projectile as managed_projectile
+import patch_managed_zone as managed_zone
 import argparse
 import pathlib
 import subprocess
@@ -325,6 +326,9 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
     opening=nl+b"{"+nl
     body=data.index(opening,data.index(ctor))+len(opening)
     data=data[:body]+b"    oxrmp::runtime::route_level_birth(this);"+nl+data[body:]
+    loaded=b"void CLevel::OnAlifeSimulatorLoaded()"+nl+b"{"+nl+b"    MapManager().ResetStorage();"+nl+b"    GameTaskManager().ResetStorage();"
+    if data.count(loaded)!=1:raise SystemExit("Native cross-load return context")
+    data=data.replace(loaded,loaded+nl+b"    oxrmp::party_rollback::manual_cross_load_returned(this);",1)
     dead=b"oxrmp::runtime::shutdown();"
     if data.count(dead)!=2 or net.count(dead)!=1:raise SystemExit("Native route Level teardown contexts")
     def route_shutdown(buf,method,retiring):
@@ -405,6 +409,10 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
             raise SystemExit("Lost existing private CForm proof or projectile cache refresh")
         marker_files[form]=merged
         coop_files.update(projectile_files)
+        zone_files=managed_zone.edits(ENGINE,{**checkpoint_files,**marker_files,**talk_files,**coop_files})
+        if set(zone_files)&set().union(checkpoint_files,marker_files,talk_files,coop_files):
+            raise SystemExit("Unexpected overlapping managed zone patch writer")
+        coop_files.update(zone_files)
     cm=cmake.read_bytes()
     append=b"""
 # OXRMP experimental integration (local overlay)
@@ -447,12 +455,12 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
     required=('runtime_api.hpp','runtime_impl.hpp','oxrmp_native_bridge.hpp','bridge.hpp','visual_proxy.hpp','actor_spatial.hpp','native_query_body.hpp','world_binding.hpp','native_inventory.hpp','campaign_native.hpp','host_agent_source.hpp','campaign_capture.hpp','campaign_view.hpp','player_collision.hpp','collision_math.hpp','held_visual.hpp','held_attachment.hpp','held_asset.hpp','dialogue_native.inc','dialogue_runtime.hpp','dialogue_transport.hpp','dialogue_transport.inc','dialogue_hud.hpp','dialogue_view.hpp')
     required+=('prepared_guest_actor.hpp','prepared_guest_actor.inc','prepared_guest_binding.hpp','native_guest_lifecycle.hpp','prepared_guest_game_seed.hpp','prepared_guest_game_context.hpp','prepared_guest_game_context.inc','prepared_guest_physics.inc')
     required+=('native_guest_host_owner.hpp','native_guest_host_runtime.hpp')
-    if args.native_guest_host_participant_fixture: required+=('native_guest_motion.hpp','native_guest_motion_native.hpp','native_guest_motion_actor.inc','native_guest_motion_world.inc','native_guest_motion_shape.inc','native_guest_body_shape.hpp')
+    if args.native_guest_host_participant_fixture: required+=('native_guest_motion.hpp','native_guest_motion_native.hpp','native_guest_motion_actor.inc','managed_stamina.hpp','managed_stamina_native.inc','native_guest_motion_world.inc','native_guest_motion_shape.inc','native_guest_body_shape.hpp')
     if args.native_guest_host_participant_fixture: required+=('native_host_participant.hpp','native_host_participant.inc')
     if args.native_guest_host_participant_fixture: required+=('native_guest_managed_frame.inc',)
     if args.native_guest_host_resources_fixture: required+=('native_host_resources.inc',)
-    if args.native_guest_host_body_fixture: required+=('native_host_body_world.inc','native_host_body_owner.inc','native_host_foot_path.hpp','managed_stock_ruck.hpp','managed_ruck_registry.inc','managed_world_drop_registry.inc','managed_medkit.hpp','managed_medkit_native.hpp','managed_medkit_native.inc','managed_medkit_registry.inc','managed_projectile.hpp','managed_projectile_native.inc','managed_projectile_registry.inc','managed_avatar_native.hpp','managed_weapon_visual_native.hpp',)
-    if args.native_guest_host_contact_fixture: required+=('native_host_primary_contact_world.inc','native_host_primary_contact_geom.inc','managed_projectile_stamp.hpp','managed_projectile_hooks.hpp','managed_projectile_native.hpp')
+    if args.native_guest_host_body_fixture: required+=('native_host_body_world.inc','native_host_body_owner.inc','native_host_foot_path.hpp','managed_stock_ruck.hpp','managed_ruck_registry.inc','managed_world_drop_registry.inc','managed_medkit.hpp','managed_medkit_native.hpp','managed_medkit_native.inc','managed_medkit_registry.inc','managed_projectile.hpp','managed_projectile_native.inc','managed_projectile_registry.inc','managed_zone_damage.hpp','managed_zone_damage_native.hpp','managed_zone_damage_native.inc','managed_zone_registry.inc','managed_avatar_native.hpp','managed_weapon_visual_native.hpp',)
+    if args.native_guest_host_contact_fixture: required+=('native_host_primary_contact_world.inc','native_host_primary_contact_geom.inc','managed_projectile_stamp.hpp','managed_projectile_hooks.hpp','managed_projectile_native.hpp','managed_zone_hooks.hpp','managed_zone_native.hpp')
     required+=('prepared_guest_game_binding.hpp','prepared_guest_game_owner.inc')
     required+=('prepared_guest_world_order.hpp','prepared_guest_world_native.inc','prepared_guest_world_owner.hpp')
     required+=('prepared_empty_inventory.inc','prepared_guest_body_config.hpp','prepared_guest_body_config_native.hpp','oxrmp_prepared_body_native.inc','prepared_guest_body_owner.inc','persistent_guest_frontend.hpp','persistent_guest_owner.inc')
@@ -464,7 +472,7 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
     required+=('static_surface_ticket.hpp','static_surface_entry.hpp','static_surface_native.inc','static_surface_layout.hpp','spectator_renderer.hpp','static_surface_mode.hpp','observer_view_input.hpp','managed_view_input.hpp','observer_action_panel.hpp','observer_action_display.hpp','managed_dialogue_panel.hpp','managed_dialogue_display.hpp')
     required+=('managed_supply_checkpoint.hpp','managed_supply_hooks.hpp','managed_supply_debit.hpp','managed_world_drop.hpp','pending_observer_npc.hpp','pending_observer_reach.hpp','pending_observer_quest_api.hpp','pending_observer_quest_gate.hpp','pending_observer_quest_native.inc','pending_inventory_actions.hpp','pending_inventory_activation.hpp','pending_inventory_hooks.hpp','pending_inventory_native.inc','pending_inventory_startup.hpp','personal_checkpoint_native.hpp','private_route_run.hpp','private_route_hooks.hpp','private_route_native.inc')
     required+=('host_identity.hpp','host_field.hpp','remote_gaze.hpp','loadout_projection.hpp','gadget_visual.hpp')
-    required+=('visual_overlay_native.hpp','host_only_rollback.hpp','host_only_recovery.hpp','manual_shared_rejoin.hpp','managed_life_edge.hpp')
+    required+=('visual_overlay_native.hpp','host_only_rollback.hpp','host_only_recovery.hpp','manual_shared_rejoin.hpp','cross_shared_rejoin.hpp','managed_life_edge.hpp')
     required+=('corpse_rig_native.hpp','corpse_capture_native.hpp')
     required+=('coop_map_draw.hpp','coop_peer_view.hpp','coop_transfer_preview.hpp')
     required+=('journal_capture.hpp','journal_runtime.hpp','journal_view_native.hpp','journal_view.hpp','shared_quest_panel.hpp')

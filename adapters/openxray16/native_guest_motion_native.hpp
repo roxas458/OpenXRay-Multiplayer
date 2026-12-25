@@ -44,6 +44,9 @@ public:
     // Read actual stock solved state only after the actual solver advances.
     // No command/wished pose is ever a host authority acknowledgement.
     std::optional<SolvedBody> observe(const guest_story::Book::Ticket&,const guest_story::Book::Witness& owner_current);
+    // After this actual solved step is published and acknowledged motion
+    // is independently current, update only the private native stamina.
+    bool stamina(const guest_story::Book::Ticket&,const guest_story::Book::Witness& owner_current,std::uint64_t step);
     // Synchronous before native lease/world/actor loss, while ownership still
     // proves valid. If false, do NOT keep the body in the solver: the actual
     // native owner must tear down its lifetime, then retire_after_detach() after actual body/actor/protected row removal.

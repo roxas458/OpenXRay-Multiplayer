@@ -1,7 +1,7 @@
 bool Endpoint::request_native_combat(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant){
     namespace nc=native_combat;
     const auto own=native_guest_actor_view(verified,local,grant);
-    if(!own||!p_->remote||enet_list_size(&p_->remote->outgoingCommands)>=24)return false;
+    if(!own||!p_->remote||!probe_control_room(p_->remote))return false;
     const nc::Scope scope{own->offer,own->grant,own->world,own->sequence,native_guest_actor::game_identity(*own)};
     if(p_->native_combat_request)return nc::same_owner(*p_->native_combat_request,scope);
     if(!send_bytes(p_->remote,nc::wire::encode({nc::Op::subscribe,scope,0,{}})))return false;

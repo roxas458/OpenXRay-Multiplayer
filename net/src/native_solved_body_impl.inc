@@ -14,7 +14,7 @@ void flush_native_solved_body(ENetPeer* peer,Probe& p,Clock::time_point now){
     if((s.source&&!solved_body_live(peer,p,now))||a.role.retired||!host_role_scope(peer,p,now))s.retired=true;
     if(!s.retired||s.withdrawn)return;
     if(!s.sent||s.sent->sequence==UINT32_MAX){s.withdrawn=true;return;}
-    if(peer->reliableDataInTransit>=12288||enet_list_size(&peer->outgoingCommands)>=24)return;
+    if(!probe_control_room(peer))return;
     auto f=*s.sent;f.op=ns::Op::withdraw;f.sample.reset();++f.sequence;if(send_bytes(peer,ns::wire::encode(f)))s.withdrawn=true;
 }
 bool service_native_solved_body(const ENetEvent& e,const std::uint8_t* d,std::size_t n,Clock::time_point now){

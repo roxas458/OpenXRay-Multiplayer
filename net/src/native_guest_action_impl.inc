@@ -26,7 +26,7 @@ void flush_native_guest_action(ENetPeer* peer,Probe& p,Clock::time_point now){
     // superseded or retired role has no new authority on this same lease.
     if(!action_host_ack(peer,p,now))return;
     action_expire(a,now);
-    if(a.response&&peer->reliableDataInTransit<12288&&enet_list_size(&peer->outgoingCommands)<24){
+    if(a.response&&probe_control_room(peer,na::wire::header+8)){
         const auto ack=action_host_ack(peer,p,now);if(!ack)return;
         auto value=a.response->second;
         value.capabilities=value.status==na::Status::recovery?0:na::negotiated_caps(native_guest_action_enabled,a.pickup_protocol);

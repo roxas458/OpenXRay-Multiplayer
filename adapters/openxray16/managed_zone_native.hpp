@@ -1,0 +1,178 @@
+#pragma once
+#include "managed_zone_hooks.hpp"
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+#include "native_guest_host_runtime.hpp"
+#include "host_agent_source.hpp"
+#include "runtime_api.hpp"
+#include "checkpoint_hooks.hpp"
+#include "MosquitoBald.h"
+#include "xrEngine/xr_collide_form.h"
+#include "xrPhysics/IPHWorld.h"
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <typeinfo>
+#endif
+namespace oxrmp::managed_zone_native {
+namespace {
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+using Clock=std::chrono::steady_clock;
+constexpr std::size_t capacity=64;
+struct Hint {native_guest_actor::Observation actor;observer_control::Lease lease;std::uint64_t epoch{},step{};std::uint32_t frame{};std::uintptr_t scene{},physics{};Clock::time_point at;};
+struct Source {
+    std::uint16_t id{};std::uintptr_t object{},entity{};std::uint64_t revision{};StockPulse phase;
+    std::array<float,21> shape{};
+    bool same(const Source& b)const noexcept{return id==b.id&&object==b.object&&entity==b.entity&&revision==b.revision&&phase==b.phase&&shape==b.shape;}
+};
+struct Pulse {Source source;native_guest_actor::Observation actor;observer_control::Lease lease;
+    std::uint64_t epoch{},step{};std::uint32_t frame{};std::uintptr_t scene{},physics{};};
+// Only the actual Level owner frame has this lease/hint. Worker threads see
+// an empty thread-local book. Everything retained is local numeric or weak
+// lease evidence; no zone/guest/CSE pointer survives the stock callback.
+thread_local std::optional<Hint> hint;
+thread_local std::array<std::optional<Pulse>,capacity> pending;
+thread_local std::array<std::uint16_t,capacity> seen{};
+thread_local std::size_t seen_count{};
+thread_local std::uint32_t seen_frame{};
+thread_local std::uint64_t serial{};
+std::atomic<std::uint64_t> destroy_revision{1};
+std::uintptr_t addr(const void* p){return reinterpret_cast<std::uintptr_t>(p);}
+bool allowed(){return native::is_host()&&native::shared_campaign()&&g_pGameLevel&&Level().game&&OnServer()&&IsGameTypeSingle()&&Level().Server&&Level().bReady&&g_actor&&g_actor->g_Alive()&&
+    g_actor->getReady()&&!g_actor->getDestroy()&&Level().CurrentEntity()==g_actor&&Level().CurrentControlEntity()==g_actor&&!Device.Paused()&&!g_bRendering&&
+    !Device.dwPrecacheFrame&&!runtime::campaign_actions_blocked()&&!checkpoints::travel_active()&&!native::ordinary_host_pending()&&
+    physics_world()&&!physics_world()->Processing();}
+bool hint_current(){const auto now=Clock::now();return hint&&hint->lease.alive()&&now>=hint->at&&now-hint->at<std::chrono::milliseconds(150)&&allowed()&&
+    hint->epoch==native::connection_epoch()&&hint->scene==addr(g_pGameLevel)&&hint->physics==addr(physics_world());}
+std::optional<Source> proof(CCustomZone& zone){
+    // Exact common stock mosquito-bald implementation only: no subclasses
+    // with moving shapes, campfire state, scripts or different Affect logic.
+    if(typeid(zone)!=typeid(CMosquitoBald)||!zone.IsEnabled()||zone.ZoneState()!=CCustomZone::eZoneStateBlowout||zone.ID()==UINT16_MAX||
+       zone.getDestroy()||!zone.getReady()||zone.H_Parent()||Level().Objects.net_Find(zone.ID())!=&zone)return {};
+    auto* m=static_cast<CMosquitoBald*>(&zone);StockPulse phase;
+    if(!m->OXRMP_ManagedBlowout(Device.dwFrame,phase)||phase.type!=u16(zone.GetHitType()))return {};
+    const auto& c=phase.config;if(!std::isfinite(c[0])||c[0]<=0.f||c[0]>1000.f||!std::isfinite(c[1])||c[1]<0.f||
+        !std::isfinite(c[2])||c[2]<=0.f||c[2]>1000.f||!std::isfinite(c[3])||c[3]<0.f)return {};
+    const auto host=campaign_native::HostAgentSource::bind(*g_actor);if(!host)return {};
+    const auto* entity=dynamic_cast<const CSE_ALifeAnomalousZone*>(host->host.ID_to_entity(zone.ID()));
+    if(!entity||entity->ID_Phantom!=UINT16_MAX||!entity->m_bALifeControl||entity->m_owner_id!=u32(-1)||entity->m_tHitType!=zone.GetHitType()||
+       !campaign_native::host_world_row(entity,&host->local,host->sim.objects().object(zone.ID(),true),host->graph,zone.ID(),zone.cNameSect().c_str(),zone.story_id(),Level().name().c_str()))return {};
+    auto* shape=dynamic_cast<CCF_Shape*>(zone.GetCForm());
+    if(!shape||shape->Owner()!=&zone||shape->Shapes().size()!=1||shape->Shapes()[0].type!=0)return {};
+    const auto& s=shape->Shapes()[0].data.sphere;const auto& bound=shape->getSphere();const auto& x=zone.XFORM();const auto radius=zone.Radius();
+    if(!_valid(s.P)||!_valid(bound.P)||!_valid(x.i)||!_valid(x.j)||!_valid(x.k)||!_valid(x.c)||
+       !std::isfinite(s.R)||s.R<=0.f||!std::isfinite(bound.R)||bound.R<=0.f||!std::isfinite(radius)||radius<=0.f||radius>1000.f)return {};
+    const auto rev=destroy_revision.load(std::memory_order_relaxed);if(!rev||rev==UINT64_MAX)return {};
+    return Source{zone.ID(),addr(&zone),addr(entity),rev,phase,{x.i.x,x.i.y,x.i.z,x.j.x,x.j.y,x.j.z,x.k.x,x.k.y,x.k.z,x.c.x,x.c.y,x.c.z,
+        s.P.x,s.P.y,s.P.z,s.R,bound.P.x,bound.P.y,bound.P.z,bound.R,radius}};
+}
+bool same_frame(const Pulse& p){return p.frame==Device.dwFrame&&p.epoch==native::connection_epoch()&&p.scene==addr(g_pGameLevel)&&
+    physics_world()&&p.physics==addr(physics_world())&&!physics_world()->Processing()&&p.step==physics_world()->StepsNum()&&p.lease.alive();}
+void prune(){
+    if(seen_frame!=Device.dwFrame){seen_frame=Device.dwFrame;seen_count=0;}
+    for(auto& p:pending)if(p&&p->frame!=Device.dwFrame)p.reset();
+}
+// Returns true for a completed/refused source; false only if a current exact
+// managed actor publication is not yet available. Never replays an accepted
+// condition receipt, even if a subsequent read-only post-check changes.
+bool deliver(const Pulse& p){
+    if(!allowed()||p.frame!=Device.dwFrame||!same_frame(p)||serial==UINT64_MAX)return true;
+    auto* zone=smart_cast<CMosquitoBald*>(Level().Objects.net_Find(p.source.id));
+    if(!zone||addr(static_cast<CCustomZone*>(zone))!=p.source.object)return true;
+    const auto live=proof(*zone);if(!live||!p.source.same(*live))return true;
+    bool inspected=false;
+    const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+        const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+        inspected=true;
+        if(!p.lease.same_lifetime(lease)||!native_guest_actor::same_identity(p.actor,pose)||!(p.step==solved.step)||!(pose.body==solved.body)||pose.pitch!=solved.pitch||
+           &guest==g_actor||!guest.g_Alive()||!pose.body.health||guest.ID()!=pose.id||entity.ID!=pose.id||guest.spatial.node_ptr||Level().Objects.net_Find(guest.ID())||
+           !guest.Visual()||!guest.GetCForm()||!same_frame(p))return;
+        auto* current_zone=smart_cast<CMosquitoBald*>(Level().Objects.net_Find(p.source.id));
+        if(!current_zone||addr(static_cast<CCustomZone*>(current_zone))!=p.source.object)return;
+        const auto verified=proof(*current_zone);if(!verified||!p.source.same(*verified))return;
+        const auto radius=guest.Radius();if(!std::isfinite(radius)||radius<=0.f||(live->phase.ignore_small&&radius<SMALL_OBJECT_RADIUS))return;
+        // Exact original stock CCustomZone::feel_touch_contact uses actual
+        // CCF_Shape::Contact and Actor::feel_touch_on_contact (restrictor
+        // center sphere). It only reads geometry; no stock touch insertion.
+        if(!current_zone->feel_touch_contact(const_cast<CActor*>(&guest))||!native_guest_host_runtime::managed_zone_ready(guest,pose,solved.step))return;
+        zone=smart_cast<CMosquitoBald*>(Level().Objects.net_Find(p.source.id));
+        if(!zone||addr(static_cast<CCustomZone*>(zone))!=p.source.object)return;
+        const auto ready_source=proof(*zone);if(!ready_source||!p.source.same(*ready_source))return;
+        Fvector direction{};float power{},impulse{};
+        // Shared original CMosquitoBald::Affect computation; one real pulse,
+        // actual installed Power/attenuation/radius and stock native direction.
+        if(!zone->OXRMP_PrimaryHit(const_cast<CActor&>(guest),direction,power,impulse)||!std::isfinite(power)||power<=.01f||power>1000.f||
+           !std::isfinite(impulse)||impulse<0.f||!_valid(direction)||!fsimilar(direction.square_magnitude(),1.f,EPS_L))return;
+        zone=smart_cast<CMosquitoBald*>(Level().Objects.net_Find(p.source.id));
+        if(!zone||addr(static_cast<CCustomZone*>(zone))!=p.source.object)return;
+        const auto still=proof(*zone);if(!still||!p.source.same(*still)||!same_frame(p))return;
+        // No physics impulse, ordinary event, sound or particle. The native
+        // condition owner applies the original supported HP/power portion.
+        (void)native_guest_host_runtime::record_managed_zone(guest,pose,solved.step,++serial,*zone,zone->GetHitType(),u16(0),power,direction);
+    });
+    return inspected||current;
+}
+#endif
+}
+void clear() noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    hint.reset();for(auto& p:pending)p.reset();seen_count=0;
+#endif
+}
+void stock_destroyed() noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    auto rev=destroy_revision.load(std::memory_order_relaxed);while(rev!=UINT64_MAX&&!destroy_revision.compare_exchange_weak(rev,rev+1,std::memory_order_relaxed)){}
+#endif
+}
+void begin_owner_frame() noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{prune(); // keep real same-frame pulses before the Level native update
+        if(!hint_current()){hint.reset();for(auto& p:pending)p.reset();}
+    }catch(...){clear();}
+#endif
+}
+bool checkpoint_clear() noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    prune();for(const auto& p:pending)if(p)return false;
+#endif
+    return true;
+}
+void pulse(CCustomZone& zone) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        if(!hint_current())return;prune();
+        const auto step=physics_world()->StepsNum();if(!step||step<hint->step||seen_count==capacity)return;
+        const auto source=proof(zone);if(!source)return;
+        for(std::size_t i=0;i<seen_count;++i)if(seen[i]==source->id)return;
+        seen[seen_count++]=source->id;
+        for(auto& slot:pending)if(!slot){
+            slot.emplace(Pulse{*source,hint->actor,hint->lease,hint->epoch,step,Device.dwFrame,hint->scene,hint->physics});
+            // Some stock callbacks occur before the native owner observes this
+            // frame's physics step. Never test a stale actor XFORM then. Keep
+            // only numeric source evidence until its same actual step is read.
+            if(hint->frame==Device.dwFrame&&hint->step==step){const auto captured=*slot;if(deliver(captured))slot.reset();}
+            return;
+        }
+    }catch(...){}
+#else
+    (void)zone;
+#endif
+}
+void refresh_owner_frame() noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        prune();if(!allowed()){clear();return;}
+        // This is the real post-controller-read Level frame. No future frame
+        // or physics step can turn an old phase pulse into damage.
+        for(auto& p:pending)if(p){const auto captured=*p;(void)deliver(captured);p.reset();}
+        hint.reset();std::optional<Hint> observed;
+        const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& actor,const CSE_ALifeCreatureActor& entity,
+            const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+            if(solved.step&&solved.step==physics_world()->StepsNum()&&pose.body==solved.body&&pose.pitch==solved.pitch&&actor.g_Alive()&&pose.body.health&&
+               actor.ID()==pose.id&&entity.ID==pose.id&&&actor!=g_actor&&!actor.spatial.node_ptr&&lease.alive())
+                observed.emplace(Hint{pose,lease,native::connection_epoch(),solved.step,Device.dwFrame,addr(g_pGameLevel),addr(physics_world()),Clock::now()});
+        });
+        if(current&&observed)hint=std::move(observed);
+    }catch(...){clear();}
+#endif
+}
+}

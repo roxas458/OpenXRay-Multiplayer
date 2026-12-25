@@ -74,6 +74,9 @@ public:
     bool destination(const void* scene)const noexcept{
         return scene&&departed_&&retired_&&target_&&equal(current_,*target_)&&scene==current_.address;
     }
+    // Current native CLevel birth identity only; no borrowed scene pointer
+    // is carried into a different manual-load transaction.
+    std::uint64_t serial(const void* scene)const noexcept{return scene&&current_.address==scene?current_.birth:0;}
     void clear()noexcept{source_.reset();target_.reset();departed_=retired_=false;}
 };
 // A post-arrival writer may be opened only by the already consumed Run that

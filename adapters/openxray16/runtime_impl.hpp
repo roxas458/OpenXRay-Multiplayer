@@ -41,6 +41,7 @@
 #include "native_guest_host_runtime.hpp"
 #include "managed_ai_attention_native.hpp"
 #include "managed_projectile_native.hpp"
+#include "managed_zone_native.hpp"
 #include "native_combat_capture.hpp"
 #include "native_npc_perception_capture.hpp"
 #include "pending_inventory_native.inc"
@@ -71,6 +72,7 @@ void diagnostic(const char* line) {
     } catch(...) {}
 }
 void clear_components() {
+    managed_zone_native::clear();
     managed_projectile_native::clear();
     managed_ai_attention_native::clear();
     native_guest_host_runtime::close();
@@ -96,7 +98,7 @@ bool campaign_actions_blocked() noexcept {
 }
 bool host_recovery_key() noexcept { return party_rollback::host_recovery_key(); }
 bool campaign_loot_passive_seal() noexcept { return party_rollback::loot_snapshot_only(); }
-void campaign_destroyed(std::uint16_t id) noexcept { managed_projectile_native::stock_destroyed(); campaign_native::destroyed(id); }
+void campaign_destroyed(std::uint16_t id) noexcept { managed_zone_native::stock_destroyed(); managed_projectile_native::stock_destroyed(); campaign_native::destroyed(id); }
 bool host_name(CGameObject* object,CGameFont* font,std::string& display) { return host_field::name(object,font,display); }
 void pick_peer_target(float distance){peer_label::choose(distance);ground_target_native::choose(distance);}
 bool draw_peer_target(CGameFont* f,std::uint32_t color){return peer_label::draw(f,color)||ground_target_native::draw(f,color);}
@@ -113,8 +115,13 @@ bool journal_open(){return journal_view_native::visible();}
 bool journal_hold(int key){const auto& h=journal_runtime::state().swallowed;return journal_open()||(key>=0&&std::size_t(key)<h.size()&&h[key]);}
 bool journal_release(int key){auto& h=journal_runtime::state().swallowed;if(key<0||std::size_t(key)>=h.size()||!h[key])return false;h[key]=false;return true;}
 void journal_blur(){journal_runtime::state().swallowed.fill(false);}
-void route_level_birth(const void* scene) noexcept{private_route_native::scene_birth(scene);}
+void route_level_birth(const void* scene) noexcept{
+    private_route_native::scene_birth(scene);
+    party_rollback::manual_cross_scene_birth(private_route_native::scene_serial(scene));
+}
 void shutdown(const void* scene,bool retiring) noexcept {
+    party_rollback::manual_cross_scene_teardown(private_route_native::scene_serial(scene),retiring);
+    managed_zone_native::clear();
     managed_projectile_native::clear();
     managed_ai_attention_native::clear();
     native_guest_host_runtime::close();
@@ -133,12 +140,13 @@ void shutdown(const void* scene,bool retiring) noexcept {
     local_id=u16(-1); last_valid={}; last_frame_report={}; last_visual_error={}; frames=0;
 }
 void frame(CActor* actor,const char* level) {
+    managed_zone_native::begin_owner_frame();
     managed_projectile_native::clear();
     managed_ai_attention_native::clear();
-    if(!playtest_enabled()){managed_ai_attention_native::clear();native_guest_host_runtime::close();return;}
+    if(!playtest_enabled()){managed_zone_native::clear();managed_ai_attention_native::clear();native_guest_host_runtime::close();return;}
     stock_quest::owner_frame=true;
     const auto now=FrameClock::now();
-    if(faulted){managed_ai_attention_native::clear();native_guest_host_runtime::close();return;}
+    if(faulted){managed_zone_native::clear();managed_ai_attention_native::clear();native_guest_host_runtime::close();return;}
     if(!level || !*level) { shutdown(); return; }
     // Stock callbacks may have committed between owner frames. Invalidate the
     // publication witness BEFORE the transport poll, not its last HUD book.
@@ -150,6 +158,7 @@ void frame(CActor* actor,const char* level) {
     // detached observation. Never walk Level().Server's entity map here.
     if(native::is_host()&&native::shared_campaign())native::submit_stock_probe(stock_probe::current());
     if(!actor || !actor->getReady() || actor->getDestroy()) {
+        managed_zone_native::clear();
         if(now-last_frame_report>=std::chrono::seconds(2)) {
             diagnostic("OXRMP: frame waiting for ready local actor");
             last_frame_report=now;
@@ -261,6 +270,7 @@ void frame(CActor* actor,const char* level) {
         resident::live().update(actor,campaign_actions_blocked()&&!campaign_loot_passive_seal(),campaign_actions_blocked()||Device.Paused(),diagnostic);
         resident::pending_residents().update(actor,campaign_actions_blocked(),Device.Paused(),diagnostic);
         native_guest_host_runtime::update();
+        managed_zone_native::refresh_owner_frame();
         managed_ai_attention_native::refresh_owner_frame();
         managed_projectile_native::refresh_owner_frame();
         // The owner supplies actual applied, live native Body poses from this

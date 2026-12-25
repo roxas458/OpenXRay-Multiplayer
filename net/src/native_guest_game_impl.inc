@@ -8,7 +8,7 @@ void flush_native_guest_game(ENetPeer* peer,Probe& p,Clock::time_point now){
        (g.last&&(now<g.verified_at||now-g.verified_at>=native_guest_source_ttl)))g.retired=true;
     if(!g.retired||g.withdrawn)return;
     if(!g.sequence||g.sequence==UINT32_MAX||!actor.identity||!actor.sequence){g.withdrawn=true;return;}
-    if(peer->reliableDataInTransit>=12288||enet_list_size(&peer->outgoingCommands)>=24)return;
+    if(!probe_control_room(peer))return;
     const auto key=c.input.key();
     const GameFrame f{GameOp::withdraw,c.lease.offer().token,key.serial,key.epoch,actor.sequence,g.sequence+1,game_identity(*actor.identity),{}};
     if(send_bytes(peer,game_wire::encode(f))){++g.sequence;g.withdrawn=true;}
@@ -26,7 +26,7 @@ void publish_native_guest_game(ENetPeer* peer,Probe& p,bool sampled,const std::o
     }
     if(g.retired){flush_native_guest_game(peer,p,now);return;}
     if(!g.last||now<g.verified_at||now-g.verified_at>=native_guest_source_ttl||
-       (g.sequence&&now-g.sent_at<native_guest_refresh)||peer->reliableDataInTransit>=12288||enet_list_size(&peer->outgoingCommands)>=24)return;
+       (g.sequence&&now-g.sent_at<native_guest_refresh)||!probe_control_room(peer))return;
     if(g.sequence==UINT32_MAX){g.retired=true;return;}
     const auto key=c.input.key();
     const GameFrame f{GameOp::context,c.lease.offer().token,key.serial,key.epoch,a.sequence,g.sequence+1,game_identity(*a.identity),g.last};

@@ -914,6 +914,38 @@ The previous stock save/name is untouched. Its new host baseline can be used
 by the existing guest reconnect runner; neither this writer nor a marked
 file itself establishes Ready. A replaced scene/transport session, unsupported
 or missing group, mismatched lineage, failed reader, or incomplete writer is
-not automatic rejoin authority. Cross-map ordinary menu loads with actual
-scene replacement are not this same-CLevel path; coordinated verified travel
-uses its separate existing arrival proof.
+not automatic rejoin authority. Cross-map ordinary menu loads with actual scene replacement use the
+separate local request and birth receipt below; coordinated verified travel
+still uses its own arrival proof.
+
+### Cross-map ordinary shared load
+
+The checked local stock load console command creates one local dispatch tag
+before `M_LOAD_GAME`. The actual successful direct-single local server call
+must acknowledge it during the synchronous stock `Level::Send`; a queued or
+unrelated stock request cannot create this permission. On the existing
+cross-map response branch the target from `CSavedGameWrapper`, selected stock
+server options and read-only VFS save bytes must match a previously durable
+supported private group. The old transport world is fenced before the actual
+stock `MakeReconnect`; native owner retirement remains the stock lifecycle
+Gate's responsibility.
+
+Only scalar old/new CLevel birth IDs, old connection epoch, campaign/world,
+selected basename, compressed file receipt and the verified member group are
+retained across actual CLevel destruction. The old borrowed engine owner and
+unsaved private bag are not retained. The next stock reader and actual
+OnAlifeSimulatorLoaded return must match the new birth, exact selected bytes,
+marked world and destination. The first matching living, independently
+verified stock destination owner with a newer host connection epoch may
+adopt the existing one-shot exclusive writer. Its new common baseline is
+eligible for the already installed bounded guest cold-rejoin runner. A missing
+or mismatched group still allows the user's ordinary stock load but never
+creates new guest equipment or Ready. In addition, the agreed travel arrival
+writer now uses exactly the same managed inventory mode gate as route
+capture, rather than the obsolete legacy-only item environment test.
+
+The cross-map source oracle checks the actual pinned console/server/receive
+composition, scene retirement/birth, loader and owner-frame call order. The
+separate portable regression covers wrong request tag/options, missing group,
+new scene without old retirement, changed input/world/epoch, exact older
+destination group and one writer. These are not a retail Windows playthrough.

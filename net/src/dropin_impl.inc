@@ -323,10 +323,12 @@ void flush_probes(Clock::time_point now){
         expire_observer_actions(peer,m,now);
         flush_observer(peer,m,now);
         flush_native_guest_actor(peer,m,now);
-        flush_native_guest_dialogue(peer,m,now);
+        // Own action receipts and quest replies precede optional speech or
+        // scene rows. They use the reserved ordered-control quota below.
         flush_native_guest_action(peer,m,now);
+        flush_native_guest_dialogue(peer,m,now);
         if(!m.requested||travel_frozen||ground_blocked||!sent_ready)continue;
-        auto writable=[&]{return peer->reliableDataInTransit<12288&&enet_list_size(&peer->outgoingCommands)<24;};
+        auto writable=[&]{return probe_scene_room(peer);};
         if(!writable())continue;
         if(!m.offered){
             auto o=probe_host->offer(m.id,*m.requested,millis(now));if(!o)continue;
@@ -340,10 +342,15 @@ void flush_probes(Clock::time_point now){
             if(!send_bytes(peer,wire::pack(*row))){failed=true;break;}
         }
         if(failed){drop_probe(peer);continue;}
+        // A managed reader must see canonical quest progress before another
+        // moving preview consumes the last bulk slot. The journal cursor is
+        // still paced and bounded; older observer ordering stays unchanged.
+        const bool managed=m.control&&m.control->native_guest.role.source&&!m.control->native_guest.role.retired;
+        if(managed&&writable()&&!flush_observer_journal(peer,m,now)){drop_probe(peer);continue;}
         if(writable()&&!flush_entity(peer,m)){drop_probe(peer);continue;}
         if(writable()&&!flush_camera(peer,m,now)){drop_probe(peer);continue;}
         if(writable()&&!flush_host_preview(peer,m,now)){drop_probe(peer);continue;}
-        if(writable()&&!flush_observer_journal(peer,m,now)){drop_probe(peer);continue;}
+        if(!managed&&writable()&&!flush_observer_journal(peer,m,now)){drop_probe(peer);continue;}
         if(writable()&&!flush_companion_scene(peer,m,now)){drop_probe(peer);continue;}
         if(writable()&&!flush_visual_overlay(peer,m,now)){drop_probe(peer);continue;}
         if(writable()&&!flush_corpse_scene(peer,m,now)){drop_probe(peer);continue;}

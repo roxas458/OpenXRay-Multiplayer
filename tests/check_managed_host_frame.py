@@ -26,11 +26,11 @@ assert 'advanced!=bool(solved)' in active and 'solved->step!=current_step' in ac
 # A native terminal sample must never proceed through alive-only animation,
 # feedback or a new movement grant.
 life=frame[frame.index('bool sample_managed_life('):frame.index('bool frame_managed(')]
-ordered(life,'apply_static_impact(','native_life.observe(','r->actor->set_health(0.f)',
+ordered(life,'consume_managed_damage(','apply_static_impact(m.damage_armed','native_life.observe(','r->actor->set_health(0.f)',
         'party_rollback::managed_death(*edge)','return false;')
 ordered(active,'body_native_exact(current_step)','sample_managed_life(r,lease,binding,current_step)','managed_medkit_step(','controller.observe(')
 write=registry[registry.index('bool managed_checkpoint_clear()'):registry.index('bool close_managed(',registry.index('bool managed_checkpoint_clear()'))]
-ordered(write,'frame_active_','verify(h,lease,binding)','body_native_exact(step)','sample_managed_life(r,lease,binding,step)','projectiles.pending()','medkit.active()','guest_motion::living_health(','r->actor->set_health(*hp*.001f)')
+ordered(write,'frame_active_','verify(h,lease,binding)','body_native_exact(step)','sample_managed_life(r,lease,binding,step)','projectiles.pending()','zones.pending()','medkit.active()','guest_motion::living_health(','r->actor->set_health(*hp*.001f)')
 rollback=(root/'adapters/openxray16/party_rollback_runtime.inc').read_text()
 writer_guard=rollback[rollback.index('bool native_write_blocked()'):rollback.index('bool native_custody_clear()')]
 ordered(writer_guard,'managed_world_drop_blocked()','transaction_active()','r.managed_frozen','checkpoints::travel_active()','native_guest_host_runtime::checkpoint_clear()')

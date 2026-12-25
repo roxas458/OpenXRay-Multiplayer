@@ -37,7 +37,7 @@ bool flush_npc(ENetPeer* peer,Probe& p,Clock::time_point now){
     const auto& img=*p.scene_page;
     // Up to three small pages per frame let a dense zone finish inside the freshness
     // window even at 10 FPS. Keep the existing transport-wide reliable backlog limit.
-    for(unsigned i=0;i<3&&peer->reliableDataInTransit<12288&&enet_list_size(&peer->outgoingCommands)<24;++i){
+    for(unsigned i=0;i<3&&probe_scene_room(peer);++i){
         const auto last=std::min<std::size_t>(img.rows.size(),p.scene_offset+npc_scene::page_size);
         npc_scene::Page f{*p.offered,img.sequence,std::uint16_t(img.rows.size()),p.scene_offset,
             {img.rows.begin()+p.scene_offset,img.rows.begin()+last}};

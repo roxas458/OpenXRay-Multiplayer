@@ -141,17 +141,21 @@ XRPHYSICS_API bool oxrmp_take_host_static_impact(const CObjectSpace*,const CObje
         data=replace(data,line,line+'\n        if(ph_world)ph_world->NoteHostContact(this,'+param+');','tag exact dominant contact '+kind)
     out[path]=data
     path=game/'ActorCondition.h';data=source(path)
-    data=replace(data,'class CActorCondition : public CEntityCondition', 'namespace oxrmp::native_guest {class HostParticipant;class HostBodyColdFixture;}\nclass CActorCondition : public CEntityCondition', 'typed condition owner declaration')
+    data=replace(data,'class CActorCondition : public CEntityCondition', 'namespace oxrmp::native_guest {class HostParticipant;class HostBodyColdFixture;}\nnamespace oxrmp::guest_motion {class HostController;}\nclass CActorCondition : public CEntityCondition', 'typed condition owner declaration')
     anchor='    bool OXRMP_MotionConditionLoaded(const CActor* owner) const noexcept;'
     out[path]=replace(data,anchor,anchor+"""
 private:
     friend class oxrmp::native_guest::HostParticipant;
     friend class oxrmp::native_guest::HostBodyColdFixture;
+    friend class oxrmp::guest_motion::HostController;
+    bool OXRMP_ManagedStamina(CActor*,float,float) noexcept;
     bool OXRMP_ApplyStaticStrike(CActor*,float,const Fvector&) noexcept;
     bool OXRMP_MedkitCondition(const CActor*) noexcept;
     bool OXRMP_CommitMedkitHealth(CActor*,float) noexcept;
     bool OXRMP_ProjectileDamageReady(const CActor*) const noexcept;
     bool OXRMP_ApplyProjectileDamage(CActor*,u16,float,float,const Fvector&) noexcept;
+    bool OXRMP_ZoneDamageReady(const CActor*) const noexcept;
+    bool OXRMP_ApplyZoneDamage(CActor*,ALife::EHitType,float,const Fvector&) noexcept;
 public:""",'only the exact native owner may apply its consumed solver damage')
     path=physics/'PHWorld.h';out[path]=replace(out[path],'struct SGameMtlPair;','struct SGameMtl;\nstruct SGameMtlPair;','contact material declaration')
     path=physics/'PHSimpleCharacterInline.h';data=out[path]

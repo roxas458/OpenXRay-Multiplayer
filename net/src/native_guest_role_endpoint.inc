@@ -46,7 +46,7 @@ bool Endpoint::publish_native_guest_role(const native_guest_role::HostEvidence& 
         r.solved=*sample;r.verified_at=now;
         if(r.sent&&now-r.sent_at<Impl::native_guest_refresh)return true;
         if(r.sent&&r.sent->sequence==UINT32_MAX){r.retired=true;return false;}
-        if(x.first->reliableDataInTransit>=12288||enet_list_size(&x.first->outgoingCommands)>=24)return false;
+        if(!probe_control_room(x.first))return false;
         const nr::Frame frame{nr::Op::grant,*current,r.sent?r.sent->sequence+1:1,*sample};
         if(!send_bytes(x.first,nr::wire::encode(frame)))return false;
         if(!r.sent)r.first_sent=now;
@@ -72,7 +72,7 @@ bool Endpoint::request_native_guest_role(const bootstrap::Offer& verified,const 
     if(!actor||!game||!source.alive()||!source.socket.same(dropin_link_lifetime())||!p_->remote||p_->native_guest_role_mirror.retired())return false;
     const auto scope=nr::scope(*actor,*game);if(!scope)return false;
     if(p_->native_guest_role_requested)return p_->native_guest_role_local&&p_->native_guest_role_local->same(source)&&nr::follows(*p_->native_guest_role_requested,*scope);
-    if(enet_list_size(&p_->remote->outgoingCommands)>=24||!send_bytes(p_->remote,nr::wire::encode({nr::Op::request,*scope,0,{}})))return false;
+    if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,nr::wire::encode({nr::Op::request,*scope,0,{}})))return false;
     p_->native_guest_role_requested=scope;p_->native_guest_role_local=source;return true;
 }
 std::optional<native_guest_role::Frame> Endpoint::native_guest_role_view(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& source)const{
@@ -87,14 +87,14 @@ bool Endpoint::acknowledge_native_guest_role(const bootstrap::Offer& verified,co
     namespace nr=native_guest_role;
     auto f=native_guest_role_view(verified,local,grant,source);if(!f||!p_->remote)return false;
     if(f->sequence==p_->native_guest_role_ack)return true; // no stale duplicate extends host TTL
-    if(enet_list_size(&p_->remote->outgoingCommands)>=24)return false;
+    if(!probe_control_room(p_->remote))return false;
     f->op=nr::Op::acknowledge;if(!send_bytes(p_->remote,nr::wire::encode(*f)))return false;
     p_->native_guest_role_ack=f->sequence;return true;
 }
 void Endpoint::release_native_guest_role(){
     p_->native_solved_body_mirror.expire();
     namespace nr=native_guest_role;
-    if(p_->remote&&p_->native_guest_role_requested&&enet_list_size(&p_->remote->outgoingCommands)<24)
+    if(p_->remote&&p_->native_guest_role_requested&&probe_control_room(p_->remote))
         send_bytes(p_->remote,nr::wire::encode({nr::Op::release,*p_->native_guest_role_requested,0,{}}));
     if(p_->native_guest_role_requested)p_->native_guest_role_mirror.expire();
     p_->native_guest_role_local.reset();
