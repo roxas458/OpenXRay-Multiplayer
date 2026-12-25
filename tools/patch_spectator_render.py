@@ -79,20 +79,24 @@ void CRender::OnCameraUpdated()'''),
         if (oxrmp_spectator_sync) Details->OXRMP_FinishCalc();
     }''')
     ])
-    replace('xrRender_R2/r2.h',[(b'    void OnCameraUpdated() override;',b'    void OnCameraUpdated() override;\n    void OXRMP_SpectatorDrain();')])
+    replace('xrRender_R2/r2.h',[
+        (b'    void OnCameraUpdated() override;',b'    void OnCameraUpdated() override;\n    void OXRMP_SpectatorDrain();'),
+        (b'extern CRender RImplementation;',b'''extern CRender RImplementation;
+// One state per renderer DLL, declared in the owning namespace. Avoid block
+// scope extern declarations: MSVC unity otherwise resolves global symbols.
+extern bool oxrmp_spectator_sync;
+extern bool oxrmp_spectator_camera_allowed;''')
+    ])
     replace('xrRender_R2/r2_R_render.cpp',[
         (b'void CRender::Render()\n{',b'''void CRender::Render()
 {
-    extern bool oxrmp_spectator_sync, oxrmp_spectator_camera_allowed;
     if (oxrmp_spectator_sync && !oxrmp_spectator_camera_allowed) return;''')
     ])
     replace('xrRender_R2/r2_R_calculate.cpp',[
         (b'void CRender::Calculate()\n{',b'''void CRender::Calculate()
 {
-    extern bool oxrmp_spectator_sync, oxrmp_spectator_camera_allowed;
     if (oxrmp_spectator_sync && !oxrmp_spectator_camera_allowed) return;'''),
-        (b'    TaskScheduler->Wait(*ProcessHOMTask);',b'''    extern bool oxrmp_spectator_sync;
-    if (!oxrmp_spectator_sync) TaskScheduler->Wait(*ProcessHOMTask);''')
+        (b'    TaskScheduler->Wait(*ProcessHOMTask);',b'''    if (!oxrmp_spectator_sync) TaskScheduler->Wait(*ProcessHOMTask);''')
     ])
     replace('xrRender/DetailManager.h',[
         (b'    void DispatchMTCalc();',b'    void DispatchMTCalc();\n    void OXRMP_FinishCalc();')

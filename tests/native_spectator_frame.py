@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as td:
     exports=cut(r,'CRender RImplementation;','//////////////////////////////////////////////////////////////////////////')
     frames=cut(r,'void CRender::OXRMP_SpectatorDrain()','void CRender::OnFrame()')
     detail=cut(lookup('DetailManager.cpp'),'void CDetailManager::OXRMP_FinishCalc()','void CDetailManager::DispatchMTCalc()')
-    calc=cut(lookup('r2_R_calculate.cpp'),'    extern bool oxrmp_spectator_sync;','    // Main calc')
+    calc=cut(lookup('r2_R_calculate.cpp'),'    if (!oxrmp_spectator_sync) TaskScheduler->Wait(*ProcessHOMTask);','    // Main calc')
     assert 'if (!oxrmp_spectator_sync) TaskScheduler->Wait(*ProcessHOMTask);' in calc
 
 compile_run(r'''
