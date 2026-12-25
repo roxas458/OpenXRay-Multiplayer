@@ -257,6 +257,17 @@ public:
 #endif
     }
     bool idle()const noexcept{return owner_.idle();}
+    // The owner frame is not executing here. Check native life immediately
+    // before stock save/travel, but never perform the inverse on this stack.
+    bool checkpoint_clear()noexcept{
+        if(!owner_.owner_thread())return false;
+        if(owner_.idle())return true;
+        // Reserve the existing borrow's owner frame so a reentrant stock
+        // write or transport inverse cannot delete its Registry mid-sample.
+        return owner_.frame([](Registry& registry,const Borrow&){return registry.checkpoint_clear();});
+    }
+    bool retire_for_recovery()noexcept{return close_impl();}
+
     void close()noexcept{if(!close_impl())std::abort();} // fixture only, cannot continue behind an unretired native borrow
     void update()noexcept{
         try{
@@ -268,12 +279,16 @@ public:
 inline Runtime& runtime(){static Runtime slot;return slot;}
 inline void close()noexcept{runtime().close();}
 inline void update()noexcept{runtime().update();}
+inline bool checkpoint_clear()noexcept{return runtime().checkpoint_clear();}
+inline bool retire_for_recovery()noexcept{return runtime().retire_for_recovery();}
 template<class Visitor>bool visit_managed_solved(Visitor&& inspect){return runtime().visit_managed_solved(std::forward<Visitor>(inspect));}
 }
 #else
 namespace oxrmp::native_guest_host_runtime {
 inline void close()noexcept{}
 inline void update()noexcept{}
+inline bool checkpoint_clear()noexcept{return true;}
+inline bool retire_for_recovery()noexcept{return true;}
 template<class Visitor>bool visit_managed_solved(Visitor&&){return false;}
 }
 #endif

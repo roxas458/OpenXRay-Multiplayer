@@ -1,0 +1,82 @@
+bool Endpoint::enable_native_guest_action_host(std::uint8_t capabilities){
+    if(!capabilities||(capabilities&~native_guest_action::all_caps))return false;
+    if(!p_->server||!p_->dropin||!p_->native_guest_role_host_enabled||!p_->local_control_address||!is_ready()||!ground_generation())return false;
+    p_->native_guest_action_enabled=capabilities;return true;
+}
+bool Endpoint::subscribe_native_guest_action(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& owner){
+    namespace na=native_guest_action;namespace nr=native_guest_role;
+    const auto now=Clock::now();auto role=native_guest_role_view(verified,local,grant,owner);
+    if(!role||!p_->remote||p_->native_guest_role_ack!=role->sequence)return false;
+    if((p_->native_guest_action_response&&p_->native_guest_action_response->value.status==na::Status::idle)||p_->native_guest_action_ordinal||p_->native_guest_action_outstanding)return true;
+    const auto last=p_->native_guest_action_subscribed_at;
+    if(last!=Clock::time_point{}&&now>=last&&now-last<std::chrono::milliseconds(500))return true;
+    role->op=nr::Op::acknowledge;
+    if(enet_list_size(&p_->remote->outgoingCommands)>=24||!send_bytes(p_->remote,na::wire::encode(na::Request{*role,na::Verb::subscribe,0})))return false;
+    p_->native_guest_action_subscribed_at=now;return true;
+}
+std::optional<native_guest_action::Outcome> Endpoint::native_guest_action_view(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& owner)const{
+    namespace na=native_guest_action;
+    const auto now=Clock::now();const auto role=native_guest_role_view(verified,local,grant,owner);
+    const auto& response=p_->native_guest_action_response;
+    if(!role||!response||!p_->action_guest_owns(response->ack,now))return {};
+    // Do not allow speculative retries after timeout. A mutation might
+    // already be committed; only its matching receipt/new role clears it.
+    if(p_->native_guest_action_outstanding)return na::Outcome{now-p_->native_guest_action_sent<std::chrono::seconds(3)?na::Status::waiting:na::Status::recovery};
+    return response->value;
+}
+bool Endpoint::submit_native_guest_action(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& owner,native_guest_action::Verb verb){
+    namespace na=native_guest_action;namespace nr=native_guest_role;
+    const auto now=Clock::now();auto role=native_guest_role_view(verified,local,grant,owner);
+    const auto view=native_guest_action_view(verified,local,grant,owner);
+    if(!role||p_->native_guest_role_ack!=role->sequence||!view||view->status==na::Status::recovery||!p_->remote||!(view->capabilities&na::capability(verb))||
+       p_->native_guest_action_outstanding||p_->native_guest_action_ordinal==UINT32_MAX||
+       (p_->native_guest_action_ordinal&&now-p_->native_guest_action_sent<std::chrono::milliseconds(150))||enet_list_size(&p_->remote->outgoingCommands)>=24)return false;
+    role->op=nr::Op::acknowledge;const na::Request req{*role,verb,p_->native_guest_action_ordinal+1};
+    if(!send_bytes(p_->remote,na::wire::encode(req)))return false;
+    p_->native_guest_action_ordinal=req.ordinal;p_->native_guest_action_outstanding=req;p_->native_guest_action_sent=now;return true;
+}
+bool Endpoint::handle_native_guest_action(const observer_control::Lease& lease,const std::function<native_guest_action::Outcome(const native_guest_action::Accepted&)>& handle){
+    namespace na=native_guest_action;namespace nr=native_guest_role;
+    if(!lease.alive()||!handle)return false;
+    std::optional<na::Request> request;std::uint64_t received{};
+    for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
+        const auto now=Clock::now();const auto ack=p_->action_host_ack(row.first,row.second,now);
+        auto& a=row.second.control->native_guest.managed_action;
+        if(!ack||!a.subscribed||a.handling||a.response)return false;
+        p_->action_expire(a,now);if(!a.pending)return false;
+        if(!nr::follows(a.pending->ack.scope,ack->scope)||a.pending->ack.solved.role!=ack->solved.role||a.pending->ack.sequence>ack->sequence)return false;
+        request=a.pending;a.pending.reset();a.handling=true;received=Impl::millis(a.received);break;
+    }
+    if(!request)return false;
+    const na::Accepted accepted(lease,*request,received);na::Outcome value{na::Status::stale};
+    if(accepted.live(Impl::millis(Clock::now()))){try{value=handle(accepted);}catch(...){value={na::Status::recovery};}}
+    const bool deferred=value.status==na::Status::pending&&request->verb!=na::Verb::subscribe&&!value.inventory_known&&!value.medkits;
+    if(!deferred&&(!na::valid(value)||(request->verb==na::Verb::subscribe?value.status==na::Status::applied:value.status==na::Status::idle)))value={na::Status::recovery};
+    // The effect can synchronously close/reload the world. Receipt is only
+    // returned to that exact still-current owner, never a successor socket.
+    for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
+        const auto now=Clock::now();const auto ack=p_->action_host_ack(row.first,row.second,now);
+        auto& a=row.second.control->native_guest.managed_action;
+        if(a.handling&&a.seen==request->ordinal){
+            if(deferred){a.deferred=*request;break;} // exact asynchronous native operation, never rerun begin
+            a.handling=false;
+            if(ack&&nr::follows(request->ack.scope,ack->scope)&&request->ack.solved.role==ack->solved.role){
+                if(request->verb==na::Verb::subscribe&&value.status==na::Status::idle)a.initial=value;
+                a.response=std::make_pair(request->ordinal,value);
+            }
+        }break;
+    }
+    return true;
+}
+
+bool Endpoint::complete_native_guest_action(const observer_control::Lease& lease,native_guest_action::Outcome value){
+    namespace na=native_guest_action;namespace nr=native_guest_role;
+    if(!lease.alive()||!na::valid(value)||value.status==na::Status::idle)return false;
+    for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
+        auto& a=row.second.control->native_guest.managed_action;
+        if(!a.handling||!a.deferred||a.deferred->verb==na::Verb::subscribe||a.response||a.seen!=a.deferred->ordinal)return false;
+        const auto ack=p_->action_host_ack(row.first,row.second,Clock::now());
+        if(!ack||!nr::follows(a.deferred->ack.scope,ack->scope)||a.deferred->ack.solved.role!=ack->solved.role)return false;
+        a.response=std::make_pair(a.deferred->ordinal,value);a.deferred.reset();a.handling=false;return true;
+    }return false;
+}

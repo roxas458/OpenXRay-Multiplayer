@@ -25,6 +25,14 @@ inline bool flags(const std::vector<std::string>& have,const std::vector<std::st
     std::set<std::string> seen;for(const auto* list:{&have,&lacks})for(const auto& id:*list)if(!tq::id(id)||!seen.insert(id).second)return false;
     return true;
 }
+// Only original side-effect-free NPC alternatives with precisely the SAME
+// ordered actor successors and finalizer can be treated as flavor text.
+// Different eligibility flags are evaluated against the current host state;
+// no callback or information transfer may be hidden by choosing one branch.
+inline bool equivalent_npc_reply(const Node& a,const Node& b){
+    return a.action.empty()&&b.action.empty()&&a.info.empty()&&b.info.empty()&&
+        a.condition.empty()&&b.condition.empty()&&a.next==b.next&&a.finalizer==b.finalizer;
+}
 inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     if(!tq::id(g.id)||g.caption.size()>journal_description_max||g.nodes.empty()||g.nodes.size()>24||!flags(g.have,g.lacks)||
        (!g.condition.empty()&&!tq::id(g.condition)))return {};
@@ -47,11 +55,17 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     };
     if(!visit(*root,true)||parity.size()!=g.nodes.size())return {};
     // A final member answer may also contain the sole original info effect
-    // followed by exactly one unconditional, side-effect-free NPC closing line.
-    // No predicate may depend on the mutation before it has committed.
+    // followed by an unconditional pure NPC closing line, or equivalent
+    // alternatives. No predicate may depend on the uncommitted info change.
     for(const auto& n:g.nodes)if(n.action.empty()&&!n.info.empty()&&!n.next.empty()){
-        if(!parity.at(n.id)||n.next.size()!=1)return {};
-        const auto* reply=g.get(n.next.front());if(!reply||!reply->next.empty()||!reply->have.empty()||!reply->lacks.empty()||!reply->condition.empty()||!reply->info.empty())return {};
+        if(!parity.at(n.id))return {};
+        const Node* first=nullptr;
+        for(const auto& id:n.next){
+            const auto* reply=g.get(id);
+            if(!reply||!reply->next.empty()||!reply->have.empty()||!reply->lacks.empty()||!reply->condition.empty()||
+               !reply->info.empty()||!reply->action.empty()||(first&&!equivalent_npc_reply(*first,*reply)))return {};
+            if(!first)first=reply;
+        }
     }
     return parity;
 }
@@ -99,8 +113,19 @@ class Session final{
     bool owner()const noexcept{return thread_==std::this_thread::get_id();}
     static bool eligible(const Frame& f,const Node& n){return f.eligible.count(n.id)!=0;}
     static const Node* npc_after(const Frame& f,const Node& guest){
-        const Node* reply=nullptr;for(const auto& id:guest.next){const auto* n=f.graph.get(id);if(n&&eligible(f,*n)){if(reply)return nullptr;reply=n;}}
-        return reply; // stock AI randomly chooses among equivalent replies; never guess
+        const Node* reply=nullptr;
+        for(const auto& id:guest.next){
+            const auto* n=f.graph.get(id);
+            if(!n||!eligible(f,*n))continue;
+            // Do not filter an inconvenient paid, scripted or different
+            // continuation out of an original eligible NPC random tie.
+            if(reply&&!equivalent_npc_reply(*reply,*n))return nullptr;
+            if(!reply)reply=n;
+        }
+        // The host gives everyone one actual eligible original utterance
+        // (first in source order) when the only difference is flavor text.
+        // Downstream choices/effects remain the exact same original IDs.
+        return reply;
     }
     static bool viable(const Frame& f,const Node& n,std::map<std::string,bool>& memo){
         auto old=memo.find(n.id);if(old!=memo.end())return old->second;

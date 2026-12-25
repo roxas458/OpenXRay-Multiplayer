@@ -38,6 +38,7 @@ void clear_native_guest_actor(){
     native_npc_perception_request.reset();native_npc_perception_mirror={};
     native_solved_body_requested.reset();native_solved_body_mirror={};native_solved_body_received={};
     clear_native_guest_dialogue();
+    clear_native_guest_action();
     native_guest_role_requested.reset();native_guest_role_local.reset();native_guest_role_mirror={};native_guest_role_received={};native_guest_role_ack=0;native_guest_motion_seq=0;native_guest_motion_sent={};
     native_guest_actor_mirror={};native_guest_actor_received={};
     native_guest_game_request.reset();native_guest_game_mirror={};native_guest_game_received={};

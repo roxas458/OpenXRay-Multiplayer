@@ -52,6 +52,7 @@ void publish_movement_grant(const Handle& h,const Lease& lease,const personal::B
         r->managed->role_life.mark(),*body),lease,binding,*req,[this,h,lease,binding,exact]{return movement_grant_sample(h,lease,binding,exact);});
     (void)endpoint_.publish_native_guest_role(proof);
 }
+#include "managed_medkit_registry.inc"
 #endif
 static Direction solved_direction(const guest_motion::SolvedBody& solved){
     const auto yaw=float(solved.body.yaw*orientation::rad),sn=std::sin(yaw),cs=std::cos(yaw);
@@ -122,25 +123,28 @@ void publish_solved_body_observation(const Handle& h,const Lease& lease,const pe
         r->managed->role_life.mark(),*body),lease,binding,*identity,exact.managed->role,[this,h,lease,binding,exact]{return solved_body_observation(h,lease,binding,exact);});
     (void)endpoint_.publish_native_solved_body(proof);
 }
-bool frame_managed(const Handle& h,const Lease& lease,const personal::Binding& binding){
-    if(!verify(h,lease,binding))return false;
-    auto* r=find(h);if(!r||!r->managed||!r->managed->story||!r->managed->started||!r->managed->held||!r->participant)return false;
-    const auto story=*r->managed->story;const auto role=r->managed->role_life.mark();const auto witness=controller_witness(h,lease,binding);
-    // Observe the previous genuine stock physics step, not the next wish.
-    u64 current_step{};
-    if(!r->participant->body_native_exact(current_step)||current_step<r->managed->applied_step)return false;
-    const bool advanced=current_step>r->managed->applied_step;
+// Shared by the normal owner frame and the pre-writer/pre-route boundary.
+// A real native solver step may finish immediately before a stock save or
+// change_level callback. Inspect it while the exact private row and ACK still
+// resolve; retirement first would silently lose the terminal life edge.
+bool sample_managed_life(Row* r,const Lease& lease,const personal::Binding& binding,u64 current_step){
+    if(!r||!r->managed||!r->participant||!r->actor||!r->participant->actor_||r->participant->actor_==g_actor||!r->managed->started||!r->managed->held||r->managed->closing||
+       current_step<r->managed->applied_step)return false;
     // Sample before controller.observe: its alive-only witness cannot
     // represent the terminal frame. No guest HP/input, stock Hit/Die or
     // actor0 substitution. A provisioned observer without an ACK never votes.
+    const auto role=r->managed->role_life.mark();
+    const bool advanced=current_step>r->managed->applied_step;
     {
         auto& m=*r->managed;auto& p=*r->participant;
         const auto body=p.active_body_witness();
         auto ack=endpoint_.native_guest_role_current(lease); // exact retained acknowledged grant
-        if(!body||!ack||ack->op!=native_guest_role::Op::grant||!m.exact.managed||
-           !m.exact.actor_life.alive()||p.actor_!=m.exact.actor||p.actor_==g_actor||
+        if(!body||!m.exact.managed||!m.exact.actor_life.alive()||p.actor_!=m.exact.actor||
            !m.exact.world.valid()||m.exact.managed->birth!=r->birth||m.exact.native_actor!=r->id||
            m.exact.native_client!=r->client_id.value()){
+            m.native_life.gap();m.damage_armed=false;party_rollback::managed_presence(m.native_life,lease.body_lifetime());return false;
+        }
+        if(!ack||ack->op!=native_guest_role::Op::grant){
             m.native_life.gap();party_rollback::managed_presence(m.native_life,lease.body_lifetime());
             m.damage_armed=false;
             if(advanced&&!p.apply_static_impact(current_step,current_step,false))return false;
@@ -167,6 +171,26 @@ bool frame_managed(const Handle& h,const Lease& lease,const personal::Binding& b
             party_rollback::managed_presence(m.native_life,lease.body_lifetime());
         }
     }
+    // A terminal/indeterminate native value is never a valid new save or
+    // movement sample, even when no acknowledged edge could be certified.
+    const auto hp=r->participant->actor_->GetfHealth();
+    return std::isfinite(hp)&&hp>0.f&&hp<=1.f&&r->participant->actor_->g_Alive()!=FALSE;
+}
+bool frame_managed(const Handle& h,const Lease& lease,const personal::Binding& binding){
+    if(!verify(h,lease,binding))return false;
+    auto* r=find(h);if(!r||!r->managed||!r->managed->story||!r->managed->started||!r->managed->held||!r->participant)return false;
+    const auto story=*r->managed->story;const auto role=r->managed->role_life.mark();const auto witness=controller_witness(h,lease,binding);
+    // Observe the previous genuine stock physics step, not the next wish.
+    u64 current_step{};
+    if(!r->participant->body_native_exact(current_step)||current_step<r->managed->applied_step)return false;
+    const bool advanced=current_step>r->managed->applied_step;
+    if(!sample_managed_life(r,lease,binding,current_step))return false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    // Consume a previously staged exact local action only after terminal
+    // damage observation and before this new native body/HP is captured.
+    if(advanced&&!managed_medkit_step(h,lease,binding,current_step))return false;
+    r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(role))return false;
+#endif
     const auto solved=r->managed->controller.observe(story,witness);
     r=find(h);if(!r||!r->managed||!r->participant||!r->managed->role_life.mark().same(role))return false;
     if(advanced!=bool(solved)||(solved&&solved->step!=current_step))return false;
@@ -187,6 +211,7 @@ bool frame_managed(const Handle& h,const Lease& lease,const personal::Binding& b
     if(managed_motion_){
         r=find(h);if(!r||!r->participant||!r->participant->primary_motion_pair(false))return false;
         publish_movement_grant(h,lease,binding);
+        managed_action_frame(h,lease,binding);
         if(const auto input=endpoint_.take_native_guest_motion(lease)){
             r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(role))return false;
             // A stale/displaced receipt is disposable, not a session fault.

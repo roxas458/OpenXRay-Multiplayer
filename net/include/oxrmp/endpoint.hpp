@@ -13,6 +13,7 @@
 #include "oxrmp/native_solved_body.hpp"
 #include "oxrmp/native_guest_motion_input.hpp"
 #include "oxrmp/native_guest_dialogue.hpp"
+#include "oxrmp/native_guest_action.hpp"
 #include "oxrmp/native_npc_identity.hpp"
 #include "oxrmp/native_npc_perception.hpp"
 #include "oxrmp/native_ground_scene.hpp"
@@ -166,6 +167,14 @@ public:
     bool handle_native_guest_dialogue(const observer_control::Lease&,const std::function<native_guest_dialogue::Outcome(const native_guest_dialogue::Accepted&)>&);
     std::vector<native_guest_dialogue::Event> take_native_guest_dialogue_events();
     std::vector<native_guest_dialogue::Event> take_native_guest_dialogue_events(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
+    // OV11: explicit managed personal action route, only an acknowledged
+    // exact current role. Actual native mutation runs on the owner thread.
+    bool enable_native_guest_action_host(std::uint8_t capabilities=native_guest_action::use_medkit_cap);
+    bool subscribe_native_guest_action(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
+    bool submit_native_guest_action(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&,native_guest_action::Verb);
+    std::optional<native_guest_action::Outcome> native_guest_action_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&)const;
+    bool handle_native_guest_action(const observer_control::Lease&,const std::function<native_guest_action::Outcome(const native_guest_action::Accepted&)>&);
+    bool complete_native_guest_action(const observer_control::Lease&,native_guest_action::Outcome);
     JournalPtr dropin_journal_view(const bootstrap::Offer& verified) const; // pending, exact live verified edition only
     // Explicit, loopback-only input lab for a separately enrolled host-owned companion.
     // No production path applies one of these intents or turns a use pulse into a quest action.

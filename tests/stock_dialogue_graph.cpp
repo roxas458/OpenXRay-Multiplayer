@@ -1,4 +1,5 @@
 #include "stock_dialogue_graph.hpp"
+#include <algorithm>
 #include <iostream>
 using namespace oxrmp;namespace sd=stock_dialogue;namespace tq=typed_stock_quest;
 #define CHECK(x) do{if(!(x)){std::cerr<<"stock dialogue graph "<<__LINE__<<": " #x "\n";return 1;}}while(false)
@@ -35,7 +36,24 @@ int main(){
     CHECK(!s.choose(changed,offer->token,"0",now)&&!s.active());
     offer=s.begin(f,now);CHECK(offer);CHECK(!s.choose(f,offer->token,"0",now+std::chrono::seconds(30)));
     auto ambiguous=f;ambiguous.graph.nodes[0].next.push_back("5");ambiguous.graph.nodes.push_back({"5","Other","Other",{}, {}, "", "",{},false});ambiguous.eligible.insert("5");
-    CHECK(sd::valid(ambiguous)&&!s.begin(ambiguous,now)); // NPC random tie cannot be guessed
+    CHECK(sd::valid(ambiguous)&&!s.begin(ambiguous,now)); // divergent original variants cannot be guessed
+    // Pure original NPC reply alternatives with the SAME original next
+    // choice IDs may share one authoritative host-selected utterance.
+    auto equivalent=ambiguous;equivalent.graph.nodes.back().next={"2","3"};
+    CHECK(sd::valid(equivalent));offer=s.begin(equivalent,now);CHECK(offer);
+    first=s.choose(equivalent,offer->token,"0",now);
+    CHECK(first&&first->npc_reply=="Can you help?"&&first->next&&first->next->options.size()==2);
+    done=s.choose(equivalent,first->next->token,"2",now);
+    CHECK(done&&done->quest&&done->quest->give_info==grant.give_info&&!s.active());
+    CHECK(!s.choose(equivalent,first->next->token,"2",now));
+    auto other_order=equivalent;std::reverse(other_order.graph.nodes.front().next.begin(),other_order.graph.nodes.front().next.end());
+    offer=s.begin(other_order,now);CHECK(offer);first=s.choose(other_order,offer->token,"0",now);
+    CHECK(first&&first->npc_reply=="Other"&&first->next);s.clear();
+    auto side_effect=equivalent;side_effect.graph.nodes.back().action="unknown_payment";
+    CHECK(sd::valid(side_effect)&&!s.begin(side_effect,now));
+    auto unequal=equivalent;unequal.graph.nodes.back().next={"2"};CHECK(!s.begin(unequal,now));
+    auto variant_edited=equivalent;offer=s.begin(variant_edited,now);CHECK(offer);variant_edited.graph.nodes.back().label="New reply";
+    CHECK(!s.choose(variant_edited,offer->token,"0",now)&&!s.active());
     auto loop=f;loop.graph.nodes[4].next={"0"};CHECK(!sd::valid(loop));
     auto nonterminal=f;nonterminal.graph.nodes[2].info="would_mutate";CHECK(!sd::valid(nonterminal));
     auto final_speech=f;final_speech.graph.nodes[2].info="accept_info";final_speech.graph.nodes[4].info.clear();
@@ -43,6 +61,12 @@ int main(){
     CHECK(sd::valid(final_speech));offer=s.begin(final_speech,now);CHECK(offer);first=s.choose(final_speech,offer->token,"0",now);
     CHECK(first&&first->next);done=s.choose(final_speech,first->next->token,"2",now);
     CHECK(done&&done->quest&&done->quest->phrase=="2"&&done->npc_reply=="Thank you");
+    auto closes=final_speech;closes.graph.nodes[2].next.push_back("5");
+    closes.graph.nodes.push_back({"5","Good luck","Good luck",{}, {}, "", "",{},false});closes.eligible.insert("5");
+    CHECK(sd::valid(closes));offer=s.begin(closes,now);CHECK(offer);first=s.choose(closes,offer->token,"0",now);CHECK(first&&first->next);
+    done=s.choose(closes,first->next->token,"2",now);CHECK(done&&done->quest&&done->npc_reply=="Thank you"&&done->quest->phrase=="2");
+    auto close_effect=closes;close_effect.graph.nodes.back().action="second_reward";CHECK(!sd::valid(close_effect));
+    auto close_predicate=closes;close_predicate.graph.nodes.back().lacks={"accept_info"};CHECK(!sd::valid(close_predicate));
     auto depends=final_speech;depends.graph.nodes[4].have={"accept_info"};CHECK(!sd::valid(depends));
     auto unavailable=f;unavailable.effects.clear();offer=s.begin(unavailable,now);CHECK(offer);
     first=s.choose(unavailable,offer->token,"0",now);CHECK(first&&first->next&&first->next->options.size()==1&&first->next->options.front().id=="3");

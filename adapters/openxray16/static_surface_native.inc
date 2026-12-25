@@ -5,6 +5,7 @@
 #include "persistent_guest_frontend.hpp"
 #include "native_atmosphere_display.hpp"
 #include "managed_dialogue_display.hpp"
+#include "managed_action_display.hpp"
 #include "managed_view_input.hpp"
 #endif
 #include "dropin_menu_probe.hpp"
@@ -213,6 +214,7 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     environment_native::Atmosphere atmosphere_;
     managed_dialogue_panel::Panel dialogue_;
     ManagedViewInput managed_input_;
+    ManagedActionPanel managed_actions_;
     std::optional<managed_rejoin::Origin> rejoin_origin_;
     bool rejoin_pair_sent_=false;
 #endif
@@ -254,6 +256,11 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     void keyboard(int key,bool down){
         if(!control_)return;
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        if(persistent_mode_&&(key==SDL_SCANCODE_H||key==SDL_SCANCODE_G)){
+            const auto verb=key==SDL_SCANCODE_H?native_guest_action::Verb::use_medkit:native_guest_action::Verb::drop_medkit;
+            if(down&&(!persistent_.motion_receipt()||dialogue_.active()))managed_actions_.update({},false);
+            managed_actions_.key(verb,down);return;
+        }
         if(persistent_mode_&&persistent_.managed()){
             if(key==SDL_SCANCODE_E){dialogue_.key(0,down);return;}
             if(key>=SDL_SCANCODE_1&&key<=SDL_SCANCODE_8){dialogue_.key(static_cast<unsigned>(key-SDL_SCANCODE_1+1),down);return;}
@@ -318,6 +325,16 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
         return phase;
     }
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    void managed_action_frame(){
+        const auto owner=persistent_.dialogue_source();const auto installed=persistent_.motion_receipt();
+        if(!owner||!installed||!source_.link||dialogue_.active()){
+            managed_actions_.update({},false);return;
+        }
+        (void)source_.link->subscribe_managed_action(grant_,*owner);
+        managed_actions_.update(source_.link->managed_action_view(grant_,*owner),true);
+        if(const auto verb=managed_actions_.take())
+            if(source_.link->send_managed_action(grant_,*owner,installed->role,*verb))managed_actions_.sent(*verb);
+    }
     void dialogue_frame(Clock::time_point now){
         const auto owner=persistent_.dialogue_source();
         if(!owner||!source_.link){dialogue_.clear();return;}
@@ -393,19 +410,19 @@ public:
         prepared_.retire();
 #endif
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        dialogue_.clear();managed_input_.clear();persistent_.release_managed(source_);persistent_.retire();
+        dialogue_.clear();managed_input_.clear();managed_actions_.clear();persistent_.release_managed(source_);persistent_.retire();
 #endif
         journal_.clear();actions_.clear();
         request_disconnect();
     }
     void IR_OnActivate()override{if(control_)input_.focus(true);
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        managed_input_.focus(control_);
+        managed_input_.focus(control_);managed_actions_.focus(control_);
 #endif
     }
     void IR_OnDeactivate()override{if(control_){input_.focus(false);actions_.lose_focus();}
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        dialogue_.blur();managed_input_.focus(false);
+        dialogue_.blur();managed_input_.focus(false);managed_actions_.focus(false);
 #endif
         IInputReceiver::IR_OnDeactivate();}
     void IR_OnKeyboardPress(int key)override{
@@ -472,6 +489,7 @@ public:
                 if(!applied){close();return;}
                 if(!persistent_.managed_frame(source_,grant_)){close(true);return;}
                 dialogue_frame(now);
+                managed_action_frame();
             }
         }else
 #endif
@@ -555,7 +573,7 @@ public:
             journal_.draw();
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
             if(persistent_mode_){
-                if(persistent_.managed())managed_dialogue_display::draw(dialogue_);
+                if(persistent_.managed()){managed_dialogue_display::draw(dialogue_);managed_action_display::draw(managed_actions_,font);}
                 observer_action_display::draw(actions_,true);
             }
             else
@@ -584,7 +602,7 @@ public:
         scene_.clear();journal_.clear();actions_.clear(); // renderer + native spatial space still live
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         atmosphere_.clear(); // native renderer descriptor refs after exact drain, before environment/renderer teardown
-        dialogue_.clear();managed_input_.clear();persistent_.release_managed(source_);persistent_.clear(); // exact actual actor/view/row/body/Game then solver
+        dialogue_.clear();managed_input_.clear();managed_actions_.clear();persistent_.release_managed(source_);persistent_.clear(); // exact actual actor/view/row/body/Game then solver
 #endif
 #if defined(OXRMP_PREPARED_GUEST_ACTOR)
         prepared_.clear(); // owner's event teardown, never inside render callback

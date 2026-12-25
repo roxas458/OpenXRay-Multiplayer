@@ -1,0 +1,32 @@
+#include "managed_medkit.hpp"
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <cassert>
+#include <cmath>
+#include <limits>
+using namespace oxrmp::managed_medkit;
+int main(){
+    const Recipe instant{.6f,0.f,0.f};
+    const Recipe timed{0.f,.02f,5.f};
+    assert(valid(instant)&&valid(timed));
+    assert(!valid(Recipe{})&&!valid(Recipe{.6f,0.f,4.f})&&!valid(Recipe{0.f,.1f,0.f}));
+    assert(!valid(Recipe{std::numeric_limits<float>::quiet_NaN(),0,0}));
+    assert(!valid(Recipe{1.1f,0,0})&&!valid(Recipe{0,.1f,301.f}));
+    assert(can_use(instant,.4f,1.f)&&!can_use(instant,1.f,1.f)&&!can_use(instant,0.f,1.f));
+    assert(!can_use(instant,-.4f,1.f)&&!can_use(instant,.4f,.3f));
+    Restore effect;
+    assert(effect.begin(timed,10000)&&effect.active()&&!effect.begin(timed,10000));
+    // Stock boost timer uses game_delta / game_factor. Actual HP restoration
+    // is rate * game_delta, not arbitrary peer elapsed or wall clock.
+    auto t=effect.advance(11000,10.f);assert(t&&std::abs(*t-.02f)<.00001f&&effect.active());
+    auto same=effect.advance(11000,10.f);assert(same&&*same==0.f&&effect.active());
+    // Last tick caps to remaining real duration, never adds extra restoration.
+    auto next=effect.advance(59000,10.f);assert(next&&std::abs(*next-.96f)<.00001f&&effect.active());
+    auto last=effect.advance(61000,10.f);assert(last&&std::abs(*last-.02f)<.00001f&&!effect.active());
+    assert(!effect.advance(62000,10.f));
+    assert(effect.begin(timed,1000));assert(!effect.advance(999,10.f)&&!effect.active());
+    assert(effect.begin(timed,1000));assert(!effect.advance(1050,0.f)&&!effect.active());
+    assert(effect.begin(timed,1000));assert(!effect.advance(5000000,1.f)&&!effect.active());
+    assert(effect.begin(instant,1000)&&!effect.active());
+}

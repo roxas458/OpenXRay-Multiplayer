@@ -12,6 +12,7 @@
 #include "object_factory.h"
 #include <atomic>
 #include <cmath>
+#include <chrono>
 #include <functional>
 #include <thread>
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
@@ -20,6 +21,11 @@
 #include "native_guest_motion_native.hpp"
 #include "managed_supply_hooks.hpp"
 #include "managed_stock_ruck.hpp"
+#include "managed_medkit.hpp"
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+#include "managed_medkit_native.hpp"
+#include "oxrmp/native_guest_action.hpp"
+#endif
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "guest_story_native.hpp"
@@ -119,6 +125,12 @@ private:
         guest_motion::HostController controller;
         host_only_rollback::ManagedLife native_life;
         std::unique_ptr<managed_supply::StockRuck> ruck;
+        managed_medkit::Restore medkit;
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        std::optional<native_guest_action::Accepted> medkit_request;
+        std::optional<native_guest_action::Outcome> medkit_receipt;
+        bool medkit_fault{};
+#endif
         u64 applied_step{},damage_after{};
         bool damage_armed=false;
         bool held{},started{},closing{};
@@ -461,6 +473,33 @@ private:
         for(auto& slot:rows_)if(slot&&&*slot==row){slot.reset();return true;}
         return false;
     }
+    // This is a separate, non-retiring preflight reached before checkpoint
+    // or route capture. A refusal is not a failed inverse: leave both native
+    // marks and the previously armed durable image intact for recovery.
+    bool managed_checkpoint_clear(){
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        if(thread_!=std::this_thread::get_id()||frame_active_||staging_)return false;
+        for(const auto& row:rows_)if(row&&row->managed){
+            // verify() may synchronously invalidate a borrowed row. Copy
+            // its exact identity first and resolve it again before reading.
+            const auto h=handle(*row);const auto lease=row->lease;const auto binding=row->member;
+            if(!gate_ready()||!verify(h,lease,binding))return false;
+            auto* r=find(h);u64 step{};
+            if(!r||!r->managed||!r->participant||!r->participant->body_native_exact(step)||
+               !sample_managed_life(r,lease,binding,step))return false;
+            if(r->managed->medkit.active())return false; // active stock-rate restoration is not durable yet
+            // The life preflight may consume a non-terminal stock strike
+            // before the usual full pose publication. Keep the native CSE's
+            // health projection in agreement for the immediately following
+            // stock private-bag capture. No position or input replay.
+            const auto hp=guest_motion::living_health(r->participant->actor_->GetfHealth());
+            if(!hp)return false;
+            r->actor->set_health(*hp*.001f);
+            if(guest_motion::living_health(r->actor->get_health())!=hp)return false;
+        }
+#endif
+        return true;
+    }
     bool close_managed(bool boundary){
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
         if(typed_stock_quest::native::transaction_active())return false;
@@ -522,6 +561,8 @@ public:
         return false;
     }
     bool lifecycle_accepting()const noexcept{return thread_==std::this_thread::get_id()&&gate_ready();}
+    bool checkpoint_clear()noexcept{try{return managed_checkpoint_clear();}catch(...){return false;}}
+
 #if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
     bool enable_host_participant_fixture(bool resources=false)noexcept{
         if(!story_anchor()||!gate_ready()||has_prepared_native_state()||host_participant_fixture_)return false;

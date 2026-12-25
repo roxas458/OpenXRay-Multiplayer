@@ -873,3 +873,24 @@ the host was fully restarted with a lower epoch, the ordinary cooperative menu r
 client never writes a stock save or creates a new starter kit through this
 route. The current bounded group/native-role model and retail Windows
 playthrough remain development gates, not a claim of full campaign admission.
+
+### Native terminal edge at a stock save/route boundary
+
+The matched owner now samples the same retained exact managed life/physics
+edge both on its normal owner frame and immediately before save or travel.
+This earlier preflight runs through the actual existing owner borrow; stock
+checkpoint writes and route capture cannot erase a newly terminal private
+CActor before its host-local life observer sees it. A negative preflight is
+an ordinary veto, not a failed inverse. The confirmed terminal edge freezes
+new native writes, consumes the exact previously sealed group once, and
+retains its immutable stock bytes. The next Level owner tick retires the
+old protected native registry before queuing the existing tagged QuickLoad.
+The ordinary story actor is never killed to manufacture the rollback.
+
+The extracted-guard regression uses actual native adapter sampling and
+rollback dispatch with explicit CActor, solver and transport doubles. It
+exercises the real `ManagedLife`, pinned recovery coordinator and durable
+private group, including an unverified owner, typed transaction, and a
+terminal contact between an owner frame and save/travel. Actual native
+retail Windows condition/physics/save integration and multi-member private
+checkpoint providers remain distinct acceptance gates.

@@ -3,7 +3,8 @@
 Deliver genuine datagrams only between this fixture's host and each of its
 own guests. Reconnect uses a new guest socket; never redirect queued packets
 for an earlier socket. Lose and duplicate one real disposable motion frame
-per initial guest at 180/200 ms RTT.
+per initial guest at 180/200 ms RTT, plus drop and duplicate the actual
+first reliable managed heal request on Fox’s own original socket.
 """
 import heapq
 import pathlib
@@ -27,6 +28,7 @@ def main():
     queue, serial = [], 0
     moves, dropped, duplicated = [0, 0], [False, False], [False, False]
     connects = [0, 0]
+    action_lost = action_duplicated = False
     p = None
 
     def enqueue(data, out, dst, extra=0):
@@ -60,6 +62,16 @@ def main():
                         retired[i].add(current[i])
                     current[i] = src
                     connects[i] += 1
+                # Fixed-width OV11 request: nested 106-byte role ACK, u32
+                # ordinal, one closed verb. Only the fixture's own datagram.
+                mark = data.find(b"OV\x0b\x01")
+                if i == 0 and connects[0] == 1 and mark >= 0 and len(data) >= mark + 115 and data[mark + 110:mark + 115] == b"\x01\0\0\0\x02":
+                    if not action_lost:
+                        action_lost = True
+                        continue
+                    if not action_duplicated:
+                        action_duplicated = True
+                        enqueue(data, backs[i], host, .015)
                 if b"OV\x04\x06" in data:
                     moves[i] += 1
                     if not dropped[i]:
@@ -74,9 +86,10 @@ def main():
         out = p.communicate()[0]
         print(out.strip())
         print(f"managed party RTT={round(transit*2000)}ms per guest, real motion={moves}, "
-              f"lost={dropped}, duplicated={duplicated}, exact local sockets={connects}")
+              f"lost={dropped}, duplicated={duplicated}, exact local sockets={connects}, "
+              f"OV11 request lost={action_lost}, duplicate={action_duplicated}")
         if (p.returncode != 0 or "NATIVE_MANAGED_PARTY_OK" not in out or
-                not all(dropped) or not all(duplicated) or connects != [2, 1]):
+                not all(dropped) or not all(duplicated) or not action_lost or not action_duplicated or connects != [2, 1]):
             raise SystemExit(1)
     finally:
         if p is not None and p.poll() is None:

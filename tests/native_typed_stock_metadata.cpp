@@ -63,11 +63,14 @@ int run(){
         CPhraseDialog::DeleteSharedData();
     }
     {
-        CUIXml graph;CHECK(graph.Set("<dialog id='typed_graph'><caption>Talk</caption><phrase_list><phrase id='0'><text>Ask</text><next>1</next></phrase><phrase id='1'><text>Can you help?</text><next>2</next><next>3</next></phrase><phrase id='2'><text>Yes</text><give_info>accept_info</give_info><next>4</next></phrase><phrase id='3'><text>No</text></phrase><phrase id='4'><text>Thank you</text></phrase></phrase_list></dialog>",false));
-        const auto shape=m::dialogue_graph_xml(graph,graph.GetRoot(),"typed_graph");CHECK(shape&&shape->nodes.size()==5);
+        CUIXml graph;CHECK(graph.Set("<dialog id='typed_graph'><caption>Talk</caption><phrase_list><phrase id='0'><text>Ask</text><next>1</next><next>5</next></phrase><phrase id='1'><text>Can you help?</text><next>2</next><next>3</next></phrase><phrase id='2'><text>Yes</text><give_info>accept_info</give_info><next>4</next><next>6</next></phrase><phrase id='3'><text>No</text></phrase><phrase id='4'><text>Thank you</text></phrase><phrase id='5'><text>Need a hand?</text><next>2</next><next>3</next></phrase><phrase id='6'><text>Good luck</text></phrase></phrase_list></dialog>",false));
+        const auto shape=m::dialogue_graph_xml(graph,graph.GetRoot(),"typed_graph");CHECK(shape&&shape->nodes.size()==7);
         {
             Builder builder;CHECK(builder.start_load_shared("typed_graph"));builder.SetCaption("Talk");builder.get_sd()->m_ScriptDialogHelper.Load(&graph,graph.GetRoot());builder.add(graph);builder.finish_load_shared();
             CPhraseDialog actual;actual.Load("typed_graph");CHECK(m::loaded_graph(actual,*shape));
+            const auto* a=shape->get("1");const auto* b=shape->get("5");
+            const auto* c=shape->get("4");const auto* d=shape->get("6");
+            CHECK(a&&b&&c&&d&&oxrmp::stock_dialogue::equivalent_npc_reply(*a,*b)&&oxrmp::stock_dialogue::equivalent_npc_reply(*c,*d));
             actual.GetPhrase("4")->GetScriptHelper()->AddAction("unknown");
             CHECK(!m::loaded_graph(actual,*shape));
         }

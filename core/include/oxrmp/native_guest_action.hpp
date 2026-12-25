@@ -1,0 +1,68 @@
+#pragma once
+#include "oxrmp/native_guest_motion_input.hpp"
+#include "oxrmp/observer_control.hpp"
+#include "oxrmp/personal_profile.hpp"
+namespace oxrmp::native_guest_action {
+// OV11 is a dedicated managed participant's self-use request. There is no
+// target/item ID, amount, health value, slot, stock event or script payload.
+namespace nr=native_guest_role;
+enum class Verb:std::uint8_t {subscribe=1,use_medkit,drop_medkit};
+constexpr std::uint8_t use_medkit_cap=1,drop_medkit_cap=2,all_caps=use_medkit_cap|drop_medkit_cap;
+inline std::uint8_t capability(Verb v){return v==Verb::use_medkit?use_medkit_cap:v==Verb::drop_medkit?drop_medkit_cap:0;}
+enum class Status:std::uint8_t {idle=1,applied,denied,stale,recovery,waiting,pending}; // last two are LOCAL only
+struct Outcome{Status status=Status::denied;std::uint8_t medkits{};bool inventory_known{};std::uint8_t capabilities{};};
+inline bool valid(Outcome o){
+    if(o.status<Status::idle||o.status>Status::recovery||o.medkits>personal::capacity||(!o.inventory_known&&o.medkits)||(o.capabilities&~all_caps))return false;
+    if(o.status==Status::stale||o.status==Status::recovery)return !o.inventory_known;
+    if(o.status==Status::idle)return o.inventory_known;
+    return o.status==Status::denied||o.inventory_known;
+}
+struct Request{nr::Frame ack;Verb verb;std::uint32_t ordinal{};};
+inline bool valid(const Request& r){return r.ack.op==nr::Op::acknowledge&&nr::valid(r.ack)&&
+    ((r.verb==Verb::subscribe&&!r.ordinal)||(capability(r.verb)&&r.ordinal));}
+struct Receipt{nr::Frame ack;std::uint32_t ordinal{};Outcome value;};
+inline bool valid(const Receipt& r){return r.ack.op==nr::Op::acknowledge&&nr::valid(r.ack)&&valid(r.value)&&
+    (r.ordinal?r.value.status!=Status::idle:r.value.status!=Status::applied)&&
+    (r.value.status==Status::idle?bool(r.value.capabilities):true);}
+inline bool same_ack(const nr::Frame& a,const nr::Frame& b){return a.op==nr::Op::acknowledge&&b.op==nr::Op::acknowledge&&
+    nr::valid(a)&&nr::valid(b)&&a.sequence==b.sequence&&a.solved==b.solved&&native_guest_motion::exact_scope(a.scope,b.scope);}
+// Already received on the exact live socket/ACK; only the owner thread may
+// construct this token. The actual native action provider still verifies its
+// own participant/custody/controller evidence before any mutation.
+class Accepted final{
+    friend class ::oxrmp::Endpoint;
+    observer_control::Lease lease_;Request request_;std::uint64_t received_{};
+    Accepted(const observer_control::Lease& lease,const Request& request,std::uint64_t at):lease_(lease),request_(request),received_(at){}
+public:
+    const observer_control::Lease& lease()const noexcept{return lease_;}
+    const Request& request()const noexcept{return request_;}
+    bool live(std::uint64_t now)const noexcept{return lease_.alive()&&now>=received_&&now-received_<1800;}
+};
+namespace wire {
+namespace c=bootstrap::wire::codec;
+constexpr std::size_t header=4+nr::wire::size;
+inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=3&&d[0]=='O'&&d[1]=='V'&&d[2]==11;}
+inline Bytes start(std::uint8_t op,const nr::Frame& ack){
+    const auto frame=nr::wire::encode(ack);if(frame.size()!=nr::wire::size)return {};
+    Bytes b{'O','V',11,op};b.insert(b.end(),frame.begin(),frame.end());return b;
+}
+inline std::optional<nr::Frame> read(const std::uint8_t* d,std::size_t n,std::uint8_t op){
+    if(!prefix(d,n)||n<header||d[3]!=op)return {};
+    auto f=nr::wire::decode(d+4,nr::wire::size);
+    return f&&f->op==nr::Op::acknowledge?f:std::nullopt;
+}
+inline Bytes encode(const Request& r){if(!valid(r))return {};auto b=start(1,r.ack);if(b.empty())return {};
+    c::put(b,r.ordinal,4);c::put(b,std::uint8_t(r.verb),1);return b;}
+inline std::optional<Request> request(const std::uint8_t* d,std::size_t n){
+    const auto ack=read(d,n,1);if(!ack||n!=header+5)return {};c::Reader r{d+header,n-header};
+    const auto ordinal=std::uint32_t(r.get(4));Request out{*ack,Verb(r.get(1)),ordinal};return valid(out)?std::optional<Request>(out):std::nullopt;
+}
+inline Bytes encode(const Receipt& r){if(!valid(r))return {};auto b=start(2,r.ack);if(b.empty())return {};
+    c::put(b,r.ordinal,4);c::put(b,std::uint8_t(r.value.status),1);c::put(b,r.value.medkits,1);c::put(b,r.value.inventory_known?1:0,1);c::put(b,r.value.capabilities,1);return b;}
+inline std::optional<Receipt> receipt(const std::uint8_t* d,std::size_t n){
+    const auto ack=read(d,n,2);if(!ack||n!=header+8)return {};c::Reader r{d+header,n-header};
+    const auto ordinal=std::uint32_t(r.get(4));const auto status=Status(r.get(1));const auto count=std::uint8_t(r.get(1));const auto known=r.get(1);const auto caps=std::uint8_t(r.get(1));
+    Receipt out{*ack,ordinal,{status,count,known!=0,caps}};return known<=1&&valid(out)?std::optional<Receipt>(out):std::nullopt;
+}
+}
+}

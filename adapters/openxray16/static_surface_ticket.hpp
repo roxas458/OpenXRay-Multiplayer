@@ -202,6 +202,25 @@ public:
         if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_)||!grant_current(grant)||!binding_still_current())return {};
         return socket_->take_native_guest_dialogue_events(offer_,*action_binding_,grant,owner);
     }
+    bool subscribe_managed_action(std::uint64_t grant,const native_guest_role::LocalSource& owner){
+        if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_)||!grant_current(grant)||!binding_still_current())return false;
+        return socket_->subscribe_native_guest_action(offer_,*action_binding_,grant,owner);
+    }
+    std::optional<native_guest_action::Outcome> managed_action_view(std::uint64_t grant,const native_guest_role::LocalSource& owner){
+        if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_)||!grant_current(grant)||!binding_still_current())return {};
+        return socket_->native_guest_action_view(offer_,*action_binding_,grant,owner);
+    }
+    bool send_managed_action(std::uint64_t grant,const native_guest_role::LocalSource& owner,
+        const native_guest_role::Frame& installed,native_guest_action::Verb verb){
+        if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_)||!grant_current(grant)||!binding_still_current()||
+           !native_guest_role::valid(installed)||installed.op!=native_guest_role::Op::grant)return false;
+        // No extra poll, no decoded-only role: this is the same actually
+        // installed and acknowledged native actor/body receipt as movement.
+        const auto actual=socket_->native_guest_role_view(offer_,*action_binding_,grant,owner);
+        if(!actual||actual->sequence!=installed.sequence||!(actual->solved==installed.solved)||
+           !native_guest_motion::exact_scope(actual->scope,installed.scope))return false;
+        return socket_->submit_native_guest_action(offer_,*action_binding_,grant,owner,verb);
+    }
     void release_native_role(){if(socket_)socket_->release_native_guest_role();}
     // Called only by the locally verified map owner AFTER installing geometry.
     bool request_observer_control(){

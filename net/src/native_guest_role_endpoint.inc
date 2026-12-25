@@ -3,7 +3,7 @@ bool Endpoint::enable_native_guest_role_host(){
     p_->native_guest_role_host_enabled=true;return true;
 }
 void Endpoint::disable_native_guest_role_host(){
-    p_->native_guest_role_host_enabled=false;
+    p_->native_guest_role_host_enabled=false;p_->native_guest_action_enabled=false;
     for(auto& x:p_->probes)if(x.second.control&&x.second.control->native_guest.role.request){
         auto& r=x.second.control->native_guest.role;r.retired=true;r.motion.retire();
     }

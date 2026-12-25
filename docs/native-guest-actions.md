@@ -1,0 +1,43 @@
+# Managed guest actions (development fixture)
+
+OV11 is an optional reliable ordered transport for the exact locally paired,
+acknowledged managed native owner. It does not extend the older pending OA
+facility, authorize stock packets, enroll players, confer gameplay Ready,
+or provide an arbitrary inventory/HP mutation interface.
+
+The native host provider explicitly advertises its supported closed verbs
+(`use_medkit` and optionally `drop_medkit`) and independently verifies its
+actual actor, solver, role and private custody. The initial subscription
+also passes through the native owner-thread handler: an idle reply requires
+a verified medkit count, not a transport-only success. Only advertised
+operations become available on the guest. The packet has no target entity,
+item identifier, amount, position, health value or script command.
+
+Within one actual managed role, a single outstanding ordinal is retained.
+The host checks the exact already acknowledged grant at packet arrival and
+retains its original receipt time. Poll never invokes native mutation; the
+owner-frame callback irrevocably consumes a fresh request before running the
+provider. A deferred health or world-item operation preserves that exact
+ordinal until the provider returns a definite completion, with no second
+begin or retry. A timeout is unresolved rather than permission to repeat.
+The callback or subsequent completion is rechecked against the current
+same-role/lease ACK before queuing the reliable private result. No response
+or mutation is inherited by a reconnected peer or successor role. Unconsumed
+requests expire without mutating state.
+
+The optional persistent guest Viewer accepts H for medkit use and G only if
+the host's real provider advertises drop. It uses the exact installed native
+actor/body ACK, one key edge and a current receipt. Focus loss, role gaps,
+dialogue and capability loss discard queued input without replay. The HUD
+shows the actual last host receipt and verified medkit count, not optimistic
+health or an invented item. Full inventory/equipment/weapon handling and
+arbitrary ground pickup are not enabled by this stream.
+
+Portable tests: closed fixed-width codec and input edges; real independent
+ENet peers with exact action owner, delayed native completion, lost/duplicated
+reliable request, reconnect and shared world observations. The simulated
+180/200 ms RTT tests use only the fixture's own local sockets. These support
+transport validation, not proof of actual CoP native inventory/health,
+rendering or complete Windows campaign gameplay. Native medkit and world-drop
+providers must be independently present and verified in a matched build;
+normal binaries do not gain these abilities merely from the transport code.

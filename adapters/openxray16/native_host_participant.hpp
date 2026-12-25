@@ -65,6 +65,8 @@ class HostParticipant final {
     std::optional<ActiveSample> active_sample_;
     bool activate_body(const lifetime::Mark& managed_role);
     bool apply_static_impact(u64 after,u64 step,bool eligible);
+    bool medkit_condition()const noexcept;
+    bool apply_managed_medkit_health(float amount);
     int damage_difficulty_=-1;
     bool body_native_exact(u64& step)const noexcept;
     bool active_body_intact()const noexcept;

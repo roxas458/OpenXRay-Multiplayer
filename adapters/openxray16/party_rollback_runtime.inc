@@ -26,6 +26,11 @@
 #include "typed_stock_native.hpp"
 #include "personal_currency_native.hpp"
 #endif
+// Implemented later in this same Level.cpp owner translation unit.
+namespace oxrmp::native_guest_host_runtime {
+inline bool checkpoint_clear() noexcept;
+inline bool retire_for_recovery() noexcept;
+}
 namespace oxrmp::party_rollback {
 namespace impl {
 bool typed_story_unsafe()noexcept{
@@ -269,10 +274,16 @@ void command(const RescueFrame& f){
 }
 bool native_write_blocked() noexcept {
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
-    return typed_stock_quest::native::transaction_active();
-#else
-    return false;
+    if(typed_stock_quest::native::transaction_active())return true;
 #endif
+    if(!native::is_host()||!native::shared_campaign())return false;
+    if(impl::r.managed_frozen)return true;
+    // gate_exit calls this BEFORE private capture, transport freeze and
+    // begin_travel; stock save calls it BEFORE Gate::before erases the body.
+    // A committed private route already completed this check while its old
+    // authority was open. It must not try to sample revoked leases again.
+    if(checkpoints::travel_active()||native::ordinary_host_pending())return false;
+    return !native_guest_host_runtime::checkpoint_clear();
 }
 bool native_custody_clear() noexcept {
     return !native::is_host()||!native::shared_campaign()||ground_native::checkpoint_clear();
@@ -760,7 +771,11 @@ void tick(){
         r.managed_schedule=false;
         // Native role inverse has completed. Never load across a surviving
         // local guest actor or while a second CSE/client is still staged.
-        if(Level().Server&&Level().Server->GetClientsCount()==1&&observer_recovery.automatic()&&observer_recovery.offered()
+        // The life edge may have come from the pre-save/travel guard, not
+        // frame_managed. Its exact row is then still present. We have left
+        // the callback stack now; synchronously retire the old native owner
+        // before verifying that no private object/client can cross QuickLoad.
+        if(native_guest_host_runtime::retire_for_recovery()&&Level().Server&&Level().Server->GetClientsCount()==1&&observer_recovery.automatic()&&observer_recovery.offered()
 #if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
            &&!Level().Objects.OXRMP_HasHostParticipantRow()
 #endif

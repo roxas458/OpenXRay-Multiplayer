@@ -144,6 +144,15 @@ public:
         CHECK(strike(contact)&&a.g_Alive());
         const float health=a.GetfHealth();
         CHECK(std::abs(health-(1.f-.8f*((contact.speed-cfg->value.crash_min)/(cfg->value.crash_max-cfg->value.crash_min))))<.0001f);
+        // Actual private condition's paid-health primitive, not a second
+        // gameplay admission: native CActor HP increases via stock deltas.
+        CHECK(a.conditions().OXRMP_MedkitCondition(&a));
+        CHECK(!a.conditions().OXRMP_CommitMedkitHealth(nullptr,.1f)&&a.GetfHealth()==health);
+        condition_phase=true;
+        const bool restored=a.conditions().OXRMP_CommitMedkitHealth(&a,.1f);
+        condition_phase=false;
+        CHECK(restored&&std::abs(a.GetfHealth()-(health+.1f))<.0001f);
+
         struck=false;body_->SetVelocity(Fvector().set(0,-24.f,0));
         for(unsigned n=0;n<20&&!struck;++n){
             Device.fTimeDelta=.02f;Device.fTimeGlobal+=.02f;Device.dwTimeGlobal+=20;Device.dwFrame++;Device.seqFrame.Process();
@@ -152,6 +161,7 @@ public:
             prior=step;
         }
         CHECK(struck&&strike(contact)&&!a.g_Alive()&&a.GetfHealth()==0.f&&condition_queries>=4);
+        CHECK(!a.conditions().OXRMP_CommitMedkitHealth(&a,1.f)&&a.GetfHealth()==0.f); // terminal actor cannot be revived
         CHECK(!a.getReady()&&!a.is_spawned()&&!list_.net_Find(a.ID())&&list_.OXRMP_ExactHostParticipant(&a));
         std::printf("native static strike: actual private stock CActor HP 1.0 -> %.4f -> %.4f, no actor0 or generic Die\n",health,a.GetfHealth());
         CHECK(oxrmp_destroy_host_participant_body(&space_,&list_,body_,&a));held_=false;

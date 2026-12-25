@@ -7,7 +7,7 @@
 #include <memory>
 using namespace oxrmp;
 using namespace std::chrono;
-namespace ng=native_guest_actor;namespace nr=native_guest_role;namespace nd=native_guest_dialogue;
+namespace ng=native_guest_actor;namespace nr=native_guest_role;namespace nd=native_guest_dialogue;namespace na=native_guest_action;
 namespace ns=native_ground_scene;namespace ni=native_npc_identity;
 #define CHECK(x) do{if(!(x))throw std::runtime_error(std::string("managed party line ")+std::to_string(__LINE__)+": " #x);}while(false)
 
@@ -141,6 +141,66 @@ int main(int argc,char** argv)try{
         return j&&j->rows==journal.rows&&gs&&gs->rows==drops&&name&&name->name==npc.name&&host.native_guest_role_current(*g.lease);
     };
     wait("both canonical world streams",[&]{pump();return complete(*a)&&complete(*b);});
+    // Managed actions are exact role-owned, not the legacy pending OA verb.
+    CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::use_medkit));
+    CHECK(host.enable_native_guest_action_host(na::all_caps));
+    auto action_view=[&](Guest& g){return g.ep.native_guest_action_view(*g.offer,g.binding,g.grant,*g.local);};
+    auto subscribe_owner=[&](Guest& g){return host.handle_native_guest_action(*g.lease,[&](const na::Accepted& req){
+        CHECK(req.request().verb==na::Verb::subscribe&&req.request().ordinal==0&&req.lease().same_lifetime(*g.lease));
+        return na::Outcome{na::Status::idle,3,true};});};
+    wait("managed action subscribe",[&]{pump();
+        a->ep.subscribe_native_guest_action(*a->offer,fox,a->grant,*a->local);
+        b->ep.subscribe_native_guest_action(*b->offer,raven,b->grant,*b->local);
+        (void)subscribe_owner(*a);(void)subscribe_owner(*b);
+        const auto x=action_view(*a),y=action_view(*b);return x&&y&&x->status==na::Status::idle&&y->status==na::Status::idle;});
+    CHECK(!a->ep.submit_native_guest_action(*a->offer,raven,a->grant,*a->local,na::Verb::use_medkit));
+    CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*b->local,na::Verb::use_medkit));
+    wait("fox action dispatch",[&]{pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::use_medkit);});
+    CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::use_medkit));
+    unsigned action_calls=0;
+    auto consume=[&](const na::Accepted& req){
+        CHECK(req.lease().same_lifetime(*a->lease)&&req.request().verb==na::Verb::use_medkit&&req.request().ordinal==1&&
+            req.request().ack.scope.identity.member==fox.player()&&req.live(native_guest_motion::millis(steady_clock::now())));
+        ++action_calls;return na::Outcome{na::Status::pending};
+    };
+    // Poll may queue the intent but cannot perform inventory/health effects.
+    const auto observe_until=steady_clock::now()+milliseconds(240);
+    while(steady_clock::now()<observe_until){pump();CHECK(action_calls==0);std::this_thread::sleep_for(milliseconds(2));}
+    wait("exact owner action",[&]{pump();
+        CHECK(!host.handle_native_guest_action(*b->lease,consume));
+        return host.handle_native_guest_action(*a->lease,consume);});
+    CHECK(action_calls==1&&!host.complete_native_guest_action(*b->lease,{na::Status::applied,2,true})&&
+        !host.handle_native_guest_action(*a->lease,consume));
+    wait("actual deferred health completion",[&]{pump();return host.complete_native_guest_action(*a->lease,{na::Status::applied,2,true});});
+    CHECK(!host.complete_native_guest_action(*a->lease,{na::Status::applied,2,true}));
+    wait("private health receipt",[&]{pump();const auto value=action_view(*a);return value&&value->status==na::Status::applied&&value->inventory_known&&value->medkits==2;});
+    CHECK(action_calls==1&&action_view(*b)->status==na::Status::idle);
+    const auto dedup_until=steady_clock::now()+milliseconds(300);
+    while(steady_clock::now()<dedup_until){pump();CHECK(!host.handle_native_guest_action(*a->lease,consume));std::this_thread::sleep_for(milliseconds(2));}
+    CHECK(action_calls==1);
+    // Asynchronous native drop: no second owner callback/receipt until the
+    // original action has an actual completion result. No timeout retry.
+    wait("fox async drop submit",[&]{pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::drop_medkit);});
+    unsigned drops_started=0;
+    wait("fox async drop begin",[&]{pump();return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
+        CHECK(req.request().verb==na::Verb::drop_medkit&&req.request().ordinal==2);++drops_started;return na::Outcome{na::Status::pending};});});
+    CHECK(!host.complete_native_guest_action(*b->lease,{na::Status::applied,1,true}));
+    CHECK(!host.handle_native_guest_action(*a->lease,consume));
+    CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::drop_medkit));
+    // Deliberately hold an in-flight native operation past the UI's timeout;
+    // the old ordinal is still pending, not automatically retried or replaced.
+    wait("timeout is unresolved, not a retry",[&]{pump();const auto value=action_view(*a);
+        CHECK(!host.handle_native_guest_action(*a->lease,consume)&&!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::drop_medkit));
+        return value&&value->status==na::Status::recovery;});
+    wait("fox async exact completion",[&]{pump();return host.complete_native_guest_action(*a->lease,{na::Status::applied,1,true});});
+    CHECK(!host.complete_native_guest_action(*a->lease,{na::Status::applied,1,true}));
+    wait("fox async private receipt",[&]{pump();const auto value=action_view(*a);return value&&value->status==na::Status::applied&&value->medkits==1;});
+    CHECK(drops_started==1&&action_view(*b)->status==na::Status::idle);
+    // Expired unconsumed action is rejected by the host; no effect, no
+    // extension of arrival time. A deliberate fresh key can later retry.
+    wait("Raven stale request",[&]{pump();return b->ep.submit_native_guest_action(*b->offer,raven,b->grant,*b->local,na::Verb::use_medkit);});
+    wait("Raven definitive stale receipt",[&]{pump();const auto value=action_view(*b);return value&&value->status==na::Status::stale;});
+    CHECK(!host.handle_native_guest_action(*b->lease,consume)&&action_view(*b)->capabilities==na::all_caps);
     CHECK(host.enable_native_guest_dialogue_host());
     wait("both subscribe OV7",[&]{pump();const bool x=a->ep.subscribe_native_guest_dialogue(*a->offer,fox,a->grant,*a->local);
         const bool y=b->ep.subscribe_native_guest_dialogue(*b->offer,raven,b->grant,*b->local);return x&&y;});
@@ -185,9 +245,21 @@ int main(int argc,char** argv)try{
     CHECK(!(a->offer->token==old_offer.token)&&!a->ep.native_guest_role_view(old_offer,fox,old_grant,old_local)&&
           !host.native_guest_role_current(old_lease)&&!duplicate.observer_pairing_ready(duplicate_offer));
     CHECK(host.native_guest_role_current(*a->lease)->solved.role==a->solved.role&&host.native_guest_role_current(*b->lease)->solved.role==b->solved.role);
+    CHECK(!a->ep.native_guest_action_view(old_offer,fox,old_grant,old_local));
+    CHECK(!host.handle_native_guest_action(old_lease,consume));
+    CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::use_medkit));
+    wait("new role new action capability",[&]{pump();a->ep.subscribe_native_guest_action(*a->offer,fox,a->grant,*a->local);
+        (void)subscribe_owner(*a);auto value=action_view(*a);return value&&value->status==na::Status::idle;});
+    wait("new role action",[&]{pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::use_medkit);});
+    wait("new role receipt independent sequence",[&]{pump();(void)host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
+        CHECK(req.request().ordinal==1&&req.lease().same_lifetime(*a->lease)&&!req.lease().same_lifetime(old_lease));++action_calls;
+        return na::Outcome{na::Status::denied,0,false};});
+        const auto value=action_view(*a);return value&&value->status==na::Status::denied;});
+    CHECK(action_calls==2);
     // Actual native Registry per-row inverse retires only that role.
     host.retire_native_guest_role(*b->lease);
     CHECK(!host.native_guest_role_current(*b->lease)&&host.native_guest_role_current(*a->lease)&&host.observer_action_binding(*b->lease));
+    CHECK(!host.handle_native_guest_action(*b->lease,consume));
     // Independent local roster removal should not retire another player's exact native role.
     expected={fox};wait("Raven removed independently",[&]{pump();return !b->ep.observer_pairing_ready(*b->offer);});
     CHECK(host.native_guest_role_current(*a->lease)&&!host.native_guest_role_current(*b->lease)&&!host.observer_action_binding(*b->lease));
@@ -196,6 +268,6 @@ int main(int argc,char** argv)try{
     CHECK(!host.enable_observer_party_actions_host({fox,fox}));
     CHECK(!host.observer_action_binding(*a->lease)&&!host.native_guest_role_current(*a->lease));
     CHECK(!a->ep.id()&&!b->ep.id()&&!duplicate.id()&&!a->ep.is_ready()&&!b->ep.is_ready()&&host.sync_members().empty());
-    std::cout<<"NATIVE_MANAGED_PARTY_OK two independent ACKs, exact owner motion and dialogue, common journal/census/ground, duplicate denied, reconnected role and selective withdrawal\n";
+    std::cout<<"NATIVE_MANAGED_PARTY_OK two independent ACKs, exact owner motion/action receipt and dialogue, common journal/census/ground, duplicate denied, reconnected role and selective withdrawal\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}

@@ -1,0 +1,31 @@
+"""Current managed role must use a real stock CMedkit and own condition, not peer HP."""
+from pathlib import Path
+import sys
+root=Path(__file__).resolve().parents[1]
+engine=Path(sys.argv[1]) if len(sys.argv)>1 else root/'engines/openxray16'
+stock=engine/'src/xrGame'
+assert 'SMedicineInfluenceValues V;' in (stock/'eatable_item.cpp').read_text(encoding='utf-8-sig')
+assert 'V.Load(m_physic_item->cNameSect())' in (stock/'eatable_item.cpp').read_text(encoding='utf-8-sig')
+assert 'B.Load(m_physic_item->cNameSect(), (EBoostParams)i)' in (stock/'eatable_item.cpp').read_text(encoding='utf-8-sig')
+assert 'ChangeHealth(V.fHealth);' in (stock/'EntityCondition.cpp').read_text(encoding='utf-8-sig')
+assert 'm_fDeltaTime * m_change_v.m_fV_HealthRestore' in (stock/'EntityCondition.cpp').read_text(encoding='utf-8-sig')
+assert 'fBoostTime -= m_fDeltaTime / (IsGameTypeSingle() ? Level().GetGameTimeFactor() : 1.0f)' in (stock/'ActorCondition.cpp').read_text(encoding='utf-8-sig')
+provider=(root/'adapters/openxray16/managed_medkit_registry.inc').read_text()
+condition=(root/'adapters/openxray16/managed_medkit_native.inc').read_text()
+recipe=(root/'adapters/openxray16/managed_medkit_native.hpp').read_text()
+frame=(root/'adapters/openxray16/native_guest_managed_frame.inc').read_text()
+def ordered(source,*seams):
+    at=0
+    for seam in seams: at=source.index(seam,at)+len(seam)
+ordered(provider,'verified_managed_motion_scope(', 'acknowledged_motion(', 'medkit_request.emplace(accepted)', 'verified_managed_controller_scope(', 'debit_plan(', 'recipe(', 'commit_debit(', 'apply_managed_medkit_health(')
+assert 'complete_supply_scene(' in provider and 'native_solved_body_published(lease)' in provider
+ordered(recipe,'SMedicineInfluenceValues', '.Load(', 'SBooster', '.Load(')
+ordered(condition,'CActorCondition::OXRMP_CommitMedkitHealth(', 'OXRMP_MedkitCondition(', 'ChangeHealth(', 'OXRMP_CommitHealthPowerDeltas()', 'OXRMP_ClampHealthPower()')
+assert 'owner!=g_actor' in condition and 'owner->g_Alive()' in condition
+assert 'request().verb' in provider and 'request().ack' in provider and 'accepted.live(' in provider
+assert '.advance(' in provider and 'GetGameTime()' in provider and 'GetGameTimeFactor()' in provider
+ordered(frame,'managed_medkit_step(', 'controller.observe(', 'publish_solved_body_observation(', 'managed_action_frame(')
+assert 'actor->set_health(' in provider
+for secret in ('ApplyBooster(', 'UseBy(', 'UpdateCondition(', '->Die(', '->Hit(', 'SetfHealth(', 'g_actor->'):
+    assert all(secret not in '\n'.join(line.split('//',1)[0] for line in src.splitlines()) for src in (provider,condition,recipe))
+print('managed medkit actual stock recipe, exact paid item, private native HP and stock timed clock; no generic callbacks')

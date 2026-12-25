@@ -55,6 +55,13 @@ struct NativeGuestStage {
         std::optional<std::pair<std::uint32_t,native_guest_dialogue::Outcome>> response;
         std::deque<std::pair<Clock::time_point,native_guest_dialogue::Event>> events;
     } dialogue;
+    struct ActionStage {
+        bool subscribed{},handling{};std::uint32_t seen{};
+        Clock::time_point received{};
+        std::optional<native_guest_action::Request> pending,deferred;
+        std::optional<native_guest_action::Outcome> initial;
+        std::optional<std::pair<std::uint32_t,native_guest_action::Outcome>> response;
+    } managed_action;
     struct VisualSceneStage {
         std::optional<native_npc_identity::Scope> request;
         std::optional<native_ground_scene::Rows> last;
@@ -119,6 +126,7 @@ static constexpr auto probe_ttl=std::chrono::milliseconds(2500);
 Clock::time_point last_probe_frame{},probe_queried{},probe_confirmed{};
 std::uint32_t query_number{};bool query_pending=false,live_confirmed=false;
 #include "native_guest_dialogue_state.inc"
+#include "native_guest_action_state.inc"
 #include "native_guest_actor_state.inc"
 #include "observer_action_state.inc"
 #include "observer_control_impl.inc"
@@ -128,6 +136,7 @@ std::uint32_t query_number{};bool query_pending=false,live_confirmed=false;
 #include "observer_action_impl.inc"
 #include "native_guest_actor_impl.inc"
 #include "native_guest_dialogue_impl.inc"
+#include "native_guest_action_impl.inc"
 bool refresh_probe(Clock::time_point now){
     if(!remote_offer||!probe_guest||!probe_guest->complete())return true;
     if(query_pending)return now-probe_queried<probe_ttl;
@@ -144,6 +153,7 @@ void probe_left(ENetPeer* peer){
 void drop_probe(ENetPeer* p){probe_left(p);enet_peer_disconnect_now(p,0);}
 void revoke_probes(){
     native_guest_dialogue_host_events.clear();native_guest_dialogue_enabled=false;native_guest_dialogue_host_seq=0;
+    native_guest_action_enabled=false;
     native_ground_rows.reset();native_ground_sampled={};
     native_atmosphere_source.reset();native_atmosphere_world=0;native_atmosphere_sampled={};
     native_managed_combat_rows.clear();native_managed_combat_sampled={};
@@ -197,6 +207,7 @@ bool service_probe(const ENetEvent& e){
     if(pkt&&observer_control::wire::prefix(pkt->data,pkt->dataLength))return service_observer(e,pkt->data,pkt->dataLength,now);
     if(pkt&&observer_action::wire::prefix(pkt->data,pkt->dataLength))return service_observer_action(e,pkt->data,pkt->dataLength,now);
     if(pkt&&native_guest_dialogue::wire::prefix(pkt->data,pkt->dataLength))return service_native_guest_dialogue(e,pkt->data,pkt->dataLength,now);
+    if(pkt&&native_guest_action::wire::prefix(pkt->data,pkt->dataLength))return service_native_guest_action(e,pkt->data,pkt->dataLength,now);
     if(pkt&&native_guest_actor::wire::prefix(pkt->data,pkt->dataLength))return service_native_guest_actor(e,pkt->data,pkt->dataLength,now);
     if(!pkt||e.channelID!=0){if(server){drop_probe(e.peer);return true;}return false;}
     const auto* d=pkt->data;const auto n=pkt->dataLength;
@@ -313,6 +324,7 @@ void flush_probes(Clock::time_point now){
         flush_observer(peer,m,now);
         flush_native_guest_actor(peer,m,now);
         flush_native_guest_dialogue(peer,m,now);
+        flush_native_guest_action(peer,m,now);
         if(!m.requested||travel_frozen||ground_blocked||!sent_ready)continue;
         auto writable=[&]{return peer->reliableDataInTransit<12288&&enet_list_size(&peer->outgoingCommands)<24;};
         if(!writable())continue;

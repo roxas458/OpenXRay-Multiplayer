@@ -1,0 +1,134 @@
+// Actual owner-frame action transport, separate from generic stock actions.
+// A request observed after a genuine solved publication is staged only;
+// debit and private health effect happen on the NEXT real solved step, after
+// damage/death handling and before its CActor/CSE/OV8 pose publication.
+static std::uint64_t managed_action_now(){return std::uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+    std::chrono::steady_clock::now().time_since_epoch()).count());}
+static std::uint8_t medkit_count(const personal::State& state){
+    unsigned n=0;for(const auto& item:state.items)if(item.kind==personal::Kind::medkit)n+=item.count;
+    return static_cast<std::uint8_t>(n);
+}
+bool managed_action_context()const{
+    return frame_active_&&managed_motion_&&gate_ready()&&g_pGameLevel&&&Level()==scope_.scene&&Level().game&&
+        !Device.Paused()&&!party_rollback::actions_blocked()
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+        &&!typed_stock_quest::native::transaction_active()
+#endif
+        ;
+}
+std::optional<personal::State> managed_medkit_inventory(Row& r){
+    if(!r.managed||!r.managed->ruck||!complete_supply_scene(r))return {};
+    return r.managed->ruck->capture([&](const auto& e){return exact_supply(r,e);});
+}
+void managed_action_frame(const Handle& h,const Lease& lease,const personal::Binding& binding){
+    namespace na=native_guest_action;namespace nr=native_guest_role;
+    auto* r=find(h);if(!r||!r->managed||!r->managed->story||!r->managed->ruck||!managed_action_context())return;
+    if(r->managed->medkit_receipt&&endpoint_.complete_native_guest_action(lease,*r->managed->medkit_receipt))r->managed->medkit_receipt.reset();
+    if(r->managed->medkit_request||r->managed->medkit_receipt||!endpoint_.enable_native_guest_action_host())return;
+    (void)endpoint_.handle_native_guest_action(lease,[&](const na::Accepted& accepted)->na::Outcome{
+        auto* row=find(h);if(!row||!row->managed||!row->managed->story||!accepted.lease().same_lifetime(lease)||!accepted.live(managed_action_now()))return {na::Status::stale};
+        const auto owner=row->managed->role_life.mark();
+        const auto admitted=guest_story::native::verified_managed_motion_scope(*row->managed->story,controller_witness(h,lease,binding));
+        if(!admitted||!acknowledged_motion(h,lease,binding,*admitted))return {na::Status::stale};
+        row=find(h);if(!row||!row->managed||!row->participant||!row->managed->role_life.mark().same(owner)||
+           !guest_story::same_owner_scope(*admitted,row->managed->exact)||!managed_action_context())return {na::Status::stale};
+        const auto ack=endpoint_.native_guest_role_current(lease);const auto& req=accepted.request().ack;
+        if(!ack||!nr::follows(req.scope,ack->scope)||req.sequence>ack->sequence||req.solved.role!=ack->solved.role||req.solved.step>ack->solved.step)return {na::Status::stale};
+        const auto before=managed_medkit_inventory(*row);if(!before)return {na::Status::denied};
+        const auto count=medkit_count(*before);
+        if(accepted.request().verb==na::Verb::subscribe)return {na::Status::idle,count,true,na::use_medkit_cap};
+        if(accepted.request().verb!=na::Verb::use_medkit||!count||row->managed->medkit.active()||row->managed->medkit_fault)return {na::Status::denied,count,true};
+        row->managed->medkit_request.emplace(accepted);return {na::Status::pending};
+    });
+}
+// On a new physical step the prior acknowledged solved sample remains the
+// exact admission witness. A current solved sample cannot exist before the
+// health step is applied; never mint a replacement role or claim broad Ready.
+Row* medkit_current(const Handle& h,const Lease& lease,const personal::Binding& binding,u64 step,const native_guest_action::Accepted* accepted){
+    namespace nr=native_guest_role;
+    auto* r=find(h);if(!r||!r->managed||!r->managed->story||!r->managed->ruck||!r->participant||!managed_motion_||!gate_ready())return nullptr;
+    const auto role=r->managed->role_life.mark();const auto ticket=*r->managed->story;
+    const auto controller=guest_story::native::verified_managed_controller_scope(ticket,controller_witness(h,lease,binding));
+    r=find(h);if(!controller||!r||!r->managed||!r->participant||!r->managed->role_life.mark().same(role)||
+       !guest_story::same_owner_scope(*controller,r->managed->exact)||!r->managed->solved||!controller->managed||
+       r->managed->solved->step!=r->managed->applied_step||!r->participant->primary_motion_pair(false)||step<=r->managed->applied_step)return nullptr;
+    u64 native_step{};if(!r->participant->body_native_exact(native_step)||native_step!=step||r->participant->actor_==g_actor||
+       !r->participant->actor_->g_Alive())return nullptr;
+    if(!accepted)return r; // previously paid local effect, not another input
+    const auto ack=endpoint_.native_guest_role_current(lease);const auto sent=endpoint_.native_solved_body_published(lease);
+    const auto& req=accepted->request().ack;
+    if(!managed_action_context()||!accepted->lease().same_lifetime(lease)||!accepted->live(managed_action_now())||
+       !ack||!sent||!sent->sample||!nr::follows(req.scope,ack->scope)||!nr::same_owner(ack->scope,sent->scope)||
+       req.sequence>ack->sequence||req.solved.role!=ack->solved.role||req.solved.step>ack->solved.step||
+       ack->solved.role!=controller->managed->role||sent->solved.role!=ack->solved.role||ack->solved.step>sent->solved.step||
+       sent->solved.step>r->managed->applied_step||ack->scope.identity.id!=controller->native_actor||ack->scope.identity.native_client!=controller->native_client||
+       ack->scope.identity.birth!=controller->managed->birth||ack->scope.identity.member!=binding.player()||ack->scope.grant!=controller->managed->grant||
+       ack->scope.world!=controller->generation||!(ack->scope.token==lease.offer().token))return nullptr;
+    return r;
+}
+native_guest_action::Outcome consume_managed_medkit(Row& r){
+    namespace na=native_guest_action;
+    const auto before=managed_medkit_inventory(r);if(!before)return {na::Status::denied};
+    const auto count=medkit_count(*before);const na::Outcome denied{na::Status::denied,count,true};
+    if(!count||r.managed->medkit.active()||!r.participant->medkit_condition())return denied;
+    auto& bag=*r.managed->ruck;
+    auto exact=[&](const auto& e){return exact_supply(r,e);};
+    auto owned=[&](const auto& e,const auto& t,const auto& birth){return owned_supply(r,e,t,birth);};
+    auto remove=[&](auto& e,const auto& t){return remove_supply(r,e,t);};
+    const auto plan=bag.debit_plan(*before,personal::Kind::medkit,1,exact,owned);
+    if(!plan||plan->units.size()!=1)return denied;
+    // Resolve only the actual pointer selected from the verified native bag
+    // and exact child ticket, not a peer/native ID or a guessed item recipe.
+    auto* object=const_cast<CPhysicsShellHolder*>(static_cast<const CPhysicsShellHolder*>(plan->units.front().object));
+    auto* item=smart_cast<CMedkit*>(object);
+    if(!item||&item->CInventoryItem::object()!=object||object->H_Parent()!=r.participant->actor_||item->m_pInventory!=&r.participant->actor_->inventory()||
+       object->ID()!=plan->units.front().native)return denied;
+    const auto medicine=managed_medkit::recipe(*item);
+    if(!medicine||!managed_medkit::can_use(*medicine,r.participant->actor_->GetfHealth(),r.participant->actor_->conditions().GetMaxHealth()))return denied;
+    const auto clock=Level().GetGameTime();const auto factor=Level().GetGameTimeFactor();
+    managed_medkit::Restore restore;
+    if(!restore.begin(*medicine,clock)||!std::isfinite(factor)||factor<.01f||factor>1000.f||!r.participant->medkit_condition())return denied;
+    // Atomic owner-thread admission: the existing actual stock unit/CSE
+    // inverse is the only debit. No callbacks/allocating stock use after it.
+    if(!bag.commit_debit(*plan,exact,owned,remove)){
+        const auto after=managed_medkit_inventory(r);if(after&&*after==*before)return denied;
+        r.managed->medkit_fault=true;return {na::Status::recovery};
+    }
+    if(!r.participant->apply_managed_medkit_health(medicine->immediate)){
+        r.managed->medkit_fault=true;return {na::Status::recovery};
+    }
+    r.actor->set_health(r.participant->actor_->GetfHealth());r.managed->medkit=restore;
+    const auto after=managed_medkit_inventory(r);
+    const auto health=guest_motion::living_health(r.participant->actor_->GetfHealth());
+    if(!after||!health||after->health!=*health||medkit_count(*after)!=count-1||
+       after->money!=plan->after.money||after->items!=plan->after.items){r.managed->medkit_fault=true;return {na::Status::recovery};}
+    return {na::Status::applied,medkit_count(*after),true};
+}
+bool managed_medkit_step(const Handle& h,const Lease& lease,const personal::Binding& binding,u64 step){
+    namespace na=native_guest_action;
+    auto* r=find(h);if(!r||!r->managed)return false;
+    if(r->managed->medkit.active()){
+        auto* live=medkit_current(h,lease,binding,step,nullptr);
+        if(!live||!live->participant->medkit_condition()){
+            r=find(h);if(!r||!r->managed)return false;
+            r->managed->medkit.cancel();
+        }
+        else{
+            auto delta=live->managed->medkit.advance(Level().GetGameTime(),Level().GetGameTimeFactor());
+            if(delta&&*delta>0.f){
+                if(!live->participant->apply_managed_medkit_health(*delta))return false;
+                live->actor->set_health(live->participant->actor_->GetfHealth());
+            }
+        }
+    }
+    r=find(h);if(!r||!r->managed)return false;
+    if(r->managed->medkit_request){
+        const auto accepted=*r->managed->medkit_request;r->managed->medkit_request.reset();
+        auto* live=medkit_current(h,lease,binding,step,&accepted);
+        const auto outcome=live?consume_managed_medkit(*live):na::Outcome{na::Status::stale};
+        r=find(h);if(!r||!r->managed)return false;
+        r->managed->medkit_receipt=outcome;
+    }
+    if(r->managed->medkit_receipt&&endpoint_.complete_native_guest_action(lease,*r->managed->medkit_receipt))r->managed->medkit_receipt.reset();
+    return !r->managed->medkit_fault;
+}

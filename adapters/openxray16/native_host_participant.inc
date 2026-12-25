@@ -19,6 +19,7 @@ namespace oxrmp::native_guest {
 #include "native_host_resources.inc"
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
 #include "native_host_body_owner.inc"
+#include "managed_medkit_native.inc"
 #endif
 namespace oxrmp::native_guest {
 #endif

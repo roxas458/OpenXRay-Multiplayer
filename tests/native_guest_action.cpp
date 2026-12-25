@@ -1,0 +1,37 @@
+#include "managed_action_panel.hpp"
+#include <iostream>
+using namespace oxrmp;namespace na=native_guest_action;namespace nr=native_guest_role;
+#define CHECK(x) do{if(!(x)){std::cerr<<"line "<<__LINE__<<": " #x "\n";return 1;}}while(false)
+int main(){
+    const bootstrap::Token token{44,71,2,7};nr::Scope s{token,16,5,3,4,{17,91,3,{5,17}}};
+    const nr::Frame ack{nr::Op::acknowledge,s,7,{77,12}};
+    auto req=na::Request{ack,na::Verb::use_medkit,1};const auto bytes=na::wire::encode(req);
+    CHECK(bytes.size()==na::wire::header+5&&na::wire::request(bytes.data(),bytes.size())->ordinal==1);
+    CHECK(!na::wire::request(bytes.data(),bytes.size()-1));
+    auto bad=bytes;bad.push_back(1);CHECK(!na::wire::request(bad.data(),bad.size()));
+    bad=bytes;bad.back()=88;CHECK(!na::wire::request(bad.data(),bad.size()));
+    req.ordinal=0;CHECK(na::wire::encode(req).empty());
+    req.verb=na::Verb::subscribe;CHECK(!na::wire::encode(req).empty());
+    req.ordinal=1;CHECK(na::wire::encode(req).empty());
+    req.verb=na::Verb::drop_medkit;CHECK(!na::wire::encode(req).empty());
+    req.ack.solved.step++;CHECK(!na::same_ack(req.ack,ack));
+    auto result=na::Receipt{ack,1,{na::Status::applied,2,true,na::all_caps}};
+    auto reply=na::wire::encode(result);CHECK(reply.size()==na::wire::header+8&&na::wire::receipt(reply.data(),reply.size())->value.medkits==2);
+    result.value.inventory_known=false;CHECK(na::wire::encode(result).empty());
+    result.value={na::Status::pending};CHECK(na::wire::encode(result).empty());
+    result.value={na::Status::waiting};CHECK(na::wire::encode(result).empty());
+    result.value={na::Status::applied,1,true,128};CHECK(na::wire::encode(result).empty());
+    result.value={na::Status::idle,0,true,na::use_medkit_cap};CHECK(na::wire::encode(result).empty());
+    result.ordinal=0;CHECK(!na::wire::encode(result).empty());
+    static_surface::ManagedActionPanel panel;const na::Outcome ready{na::Status::idle,3,true,na::use_medkit_cap};
+    panel.focus(true);panel.key(na::Verb::use_medkit,true);panel.update(ready,true);CHECK(!panel.take()); // no pre-capability key replay
+    panel.key(na::Verb::use_medkit,false);panel.key(na::Verb::use_medkit,true);CHECK(panel.take()==na::Verb::use_medkit);
+    panel.key(na::Verb::use_medkit,true);CHECK(!panel.take()); // held key is not a new intention
+    panel.key(na::Verb::drop_medkit,true);CHECK(!panel.take()); // unavailable operation
+    panel.key(na::Verb::use_medkit,false);panel.key(na::Verb::use_medkit,true);panel.update({},false);CHECK(!panel.take());
+    panel.update(ready,true);panel.key(na::Verb::use_medkit,true);CHECK(!panel.take()); // stale role gap did not replay
+    panel.key(na::Verb::use_medkit,false);panel.key(na::Verb::use_medkit,true);panel.focus(false);CHECK(!panel.take());
+    panel.focus(true);panel.update(ready,true);panel.key(na::Verb::use_medkit,false);panel.key(na::Verb::use_medkit,true);CHECK(panel.take()==na::Verb::use_medkit);
+    panel.update(na::Outcome{na::Status::waiting},true);panel.key(na::Verb::use_medkit,false);panel.key(na::Verb::use_medkit,true);CHECK(!panel.take());
+    std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
+}

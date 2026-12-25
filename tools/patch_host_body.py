@@ -148,6 +148,8 @@ private:
     friend class oxrmp::native_guest::HostParticipant;
     friend class oxrmp::native_guest::HostBodyColdFixture;
     bool OXRMP_ApplyStaticStrike(CActor*,float,const Fvector&) noexcept;
+    bool OXRMP_MedkitCondition(const CActor*) noexcept;
+    bool OXRMP_CommitMedkitHealth(CActor*,float) noexcept;
 public:""",'only the exact native owner may apply its consumed solver damage')
     path=physics/'PHWorld.h';out[path]=replace(out[path],'struct SGameMtlPair;','struct SGameMtl;\nstruct SGameMtlPair;','contact material declaration')
     path=physics/'PHSimpleCharacterInline.h';data=out[path]

@@ -142,6 +142,10 @@ if(OXRMP_TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_managed_rejoin_runner.py"
         --compiler "${CMAKE_CXX_COMPILER}"
         "--flags=-std=c++${checkpoint_route_standard} -Wall -Wextra -Wpedantic -Werror ${CMAKE_CXX_FLAGS}")
+      add_test(NAME managed_checkpoint_native_guard COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_managed_checkpoint_guard.py"
+        --compiler "${CMAKE_CXX_COMPILER}"
+        "--flags=-std=c++${checkpoint_route_standard} -Wall -Wextra -Wpedantic -Werror ${CMAKE_CXX_FLAGS}")
       add_test(NAME checkpoint_native_alone_route COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_shared_alone_route.py"
         --compiler "${CMAKE_CXX_COMPILER}"

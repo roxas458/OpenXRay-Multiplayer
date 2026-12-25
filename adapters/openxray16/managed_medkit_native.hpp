@@ -1,0 +1,42 @@
+#pragma once
+#include "managed_medkit.hpp"
+#include "prepared_guest_body_config.hpp"
+#include "resident_medkit.hpp"
+#include "ActorCondition.h"
+#include "medkit.h"
+namespace oxrmp::managed_medkit {
+inline std::optional<Recipe> recipe(CMedkit& item){
+    // The selected object must already be a real ordinary private CMedkit.
+    // This reads the same installed local recipe as CEatableItem::UseBy. No
+    // remote section, generic UseBy/ApplyInfluence/booster callbacks, or
+    // invented HP amount. Unsupported effects are a refusal BEFORE debit.
+    if(!resident_inventory::NativeSupply::config(personal::Kind::medkit)||item.cNameSect()!="medkit"||
+       item.GetClassId()!=CLSID_IITEM_MEDKIT||item.GetMaxUses()!=1||item.GetRemainingUses()!=1||!item.CanDelete())return {};
+    const auto* section="medkit";
+    auto read=[&](const char* key)->std::optional<float>{
+        if(!pSettings->line_exist(section,key))return {};
+        const auto* raw=pSettings->r_string(section,key);if(!raw)return {};
+        const auto v=guest_actor::body_config::detail::scalar(raw);
+        return v&&pSettings->r_float(section,key)==*v?v:std::nullopt;
+    };
+    for(auto* key:{"eat_health","eat_power","eat_satiety","eat_radiation","wounds_heal_perc"})if(!read(key))return {};
+    for(auto* key:{"eat_max_power","eat_alcohol","apply_time_sec"})
+        if(pSettings->line_exist(section,key)&&!read(key))return {};
+    SMedicineInfluenceValues values;values.Load(item.cNameSect());
+    // Wound healing is an ordinary no-op for the exact wound-free actor
+    // (condition readiness proves that); no other latent stat is discarded.
+    if(values.fPower!=0||values.fSatiety!=0||values.fRadiation!=0||values.fMaxPowerUp!=0||values.fAlcohol!=0||
+       !std::isfinite(values.fTimeTotal)||(values.fTimeTotal>=0&&(values.fHealth!=0||values.fWoundsHeal!=0)))return {};
+    Recipe result{values.fHealth,0,0};
+    for(u8 i=0;i<static_cast<u8>(eBoostMaxCount);++i){
+        const auto key=ef_boosters_section_names[i];if(!pSettings->line_exist(section,key))continue;
+        const auto raw=read(key),time=read("boost_time");if(!raw||!time)return {};
+        SBooster booster;booster.Load(item.cNameSect(),static_cast<EBoostParams>(i));
+        if(!std::isfinite(booster.fBoostValue)||booster.fBoostValue!=*raw||booster.fBoostTime!=*time||booster.fBoostValue<0)return {};
+        if(booster.fBoostValue==0)continue;
+        if(booster.m_type==eBoostHpRestore){result.rate=booster.fBoostValue;result.seconds=booster.fBoostTime;}
+        else if(booster.m_type!=eBoostBleedingRestore||booster.fBoostTime<=0.f||booster.fBoostTime>120.f)return {};
+    }
+    return valid(result)?std::optional<Recipe>{result}:std::nullopt;
+}
+}
