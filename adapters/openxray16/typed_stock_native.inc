@@ -947,6 +947,12 @@ bool retained_lease(const DeferredHandoff& p,const observer_control::Lease& leas
     // irreversible operation, never to authorize any mutation.
     return p.lease.session()==lease.session()&&p.lease.world()==lease.world()&&bootstrap::same(p.lease.offer(),lease.offer());
 }
+// Only retain the claimed original request through a transient issued-ACK
+// age gap. Never use retention itself to sample, mutate or claim delivery.
+bool waiting_handoff_ack(Endpoint& endpoint,const observer_control::Lease& lease){
+    return handoff()&&!handoff()->final&&retained_lease(*handoff(),lease)&&Clock::now()<handoff()->deadline&&
+        !endpoint.native_guest_dialogue_deferred(lease)&&endpoint.native_guest_dialogue_retained(lease,handoff()->request);
+}
 void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness){
     if(!handoff()||!retained_lease(*handoff(),lease))return;
     if(!handoff()->final){
@@ -955,11 +961,15 @@ void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const 
         else if(!claimed){
             // A still-live original issued ACK may briefly age out under
             // latency. Retention is wait-only; never a native action proof.
-            if(endpoint.native_guest_dialogue_retained(lease,handoff()->request))return;
+            if(waiting_handoff_ack(endpoint,lease))return;
             fail_handoff();
         }else if(!nd::same_request(*claimed,handoff()->request)){fail_handoff();}
         else{
             stock_quest::Window exclusive(true);
+            // The trusted owner witness can synchronously reach a native
+            // retirement boundary. Prevent erasing the retained handoff
+            // from under any subsequent borrowed source reference.
+            HandoffWindow call;
             const guest_story::Book::Witness current=[&](const Scope& s){
                 const auto request=endpoint.native_guest_dialogue_deferred(lease);
                 return request&&handoff()&&nd::same_request(*request,handoff()->request)&&witness&&witness(s)&&managed_exact(endpoint,lease,s);
@@ -970,9 +980,9 @@ void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const 
             const auto target=actor?contact(*actor,journal->context,host->scope):std::nullopt;
             if(!exclusive.permitted()||!host||!journal||!actor||!target||!journal_unchanged(old.journal,*journal)||
                target->object!=old.scope.contact||target->agent!=old.scope.agent||!host->scope.lease_life.same(old.scope.lease)){
+                if(waiting_handoff_ack(endpoint,lease))return;
                 fail_handoff();
             }else{
-                HandoffWindow call;
                 const auto checked=pending_inventory::managed_npc_handoff_poll(host->scope,*target->object);
                 using WorldStatus=managed_supply::world_drop::Status;
                 if(checked.status==WorldStatus::pending&&!checked.receipt&&exclusive.clean())return;
@@ -989,6 +999,10 @@ void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const 
                     auto hb=g_actor&&g_actor==handoff()->terminal.story?bag(*g_actor):std::nullopt;
                     if(!host||!journal||!actor||!found||!gb||!hb||found->object!=old.scope.contact||found->agent!=old.scope.agent||
                        !journal_unchanged(old.journal,*journal)||!recheck_handoff_source(*handoff(),*host,*journal,*gb,ticket,current)||!exclusive.clean()){
+                        // The provider may already own a genuine delivered
+                        // receipt; if the issued ACK aged during readback,
+                        // simply recheck that same receipt on a fresh frame.
+                        if(waiting_handoff_ack(endpoint,lease))return;
                         fail_handoff();
                     }else{
                         const auto& s=host->scope;
@@ -1001,8 +1015,14 @@ void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const 
                         if(!confirmed_actor||!latest||!live||!guest_story::same_owner_scope(s,confirmed->scope)||
                            !journal_unchanged(old.journal,*latest)||live->object!=fresh.contact||live->agent!=fresh.agent||
                            !(gb==bag(*confirmed_actor,&confirmed->scope))||!g_actor||g_actor!=handoff()->terminal.story||!(hb==bag(*g_actor))||!exclusive.clean()){
+                            if(waiting_handoff_ack(endpoint,lease))return;
                             fail_handoff();
                         }else{
+                            const auto ready=endpoint.native_guest_dialogue_deferred(lease);
+                            if(Clock::now()>=handoff()->deadline||!ready||!nd::same_request(*ready,handoff()->request)){
+                                if(waiting_handoff_ack(endpoint,lease))return;
+                                fail_handoff();return; // no fresh exact original request: never claim or mutate
+                            }
                             const Delivery proof{delivered.item.id,delivered.npc,delivered.item.entity,delivered.npc_object,delivered.npc_entity,
                                                  delivered.item.birth,delivered.item.bag,delivered.serial,delivered.item.kind};
                             const auto receipt=handoff()->receipt;
@@ -1033,7 +1053,11 @@ void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const 
     }
     if(handoff()&&handoff()->final){
         if(endpoint.complete_native_guest_dialogue(lease,handoff()->request,*handoff()->final)||!lease.alive())handoff().reset();
-        else if(Clock::now()>=handoff()->deadline+std::chrono::seconds(3)&&!endpoint.native_guest_dialogue_deferred(lease))handoff().reset();
+        // A terminal result has already committed or entered recovery. Its
+        // native deadline is irrelevant now. Never drop it merely because
+        // the issued ACK is briefly unavailable; only actual transport
+        // retirement/removal of the exact claimed request may discard it.
+        else if(!endpoint.native_guest_dialogue_retained(lease,handoff()->request))handoff().reset();
     }
 }
 #endif
@@ -1043,7 +1067,7 @@ bool conversation_update_managed(Endpoint& endpoint,const observer_control::Leas
         const auto scope=gs::verified_managed_motion_scope(ticket,witness);
         if(!scope||!managed_exact(endpoint,lease,*scope)){
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
-            if(handoff()&&retained_lease(*handoff(),lease)&&Clock::now()<handoff()->deadline&&
+            if(handoff()&&retained_lease(*handoff(),lease)&&(handoff()->final||Clock::now()<handoff()->deadline)&&
                endpoint.native_guest_dialogue_retained(lease,handoff()->request))return false;
 #endif
             conversation_cancel_managed(lease);return false;

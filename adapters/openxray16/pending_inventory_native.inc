@@ -307,8 +307,15 @@ public:
         try{
             auto pending=begin(exact,npc,plan);if(!pending)return world_busy()?npc_fault():NpcHandoffOutcome{};
             npc_handoff_.emplace(std::move(*pending));
-            if(!custody_.owns(owner)||!nh::journal().blocked()||!wd::journal().owns_awaiting(npc_handoff_->promotion.key))return npc_fault();
-            const auto after=view(exact);if(!after||!(*after==plan.after))return npc_fault();
+            const auto ticket=npc_handoff_->ticket;const auto key=npc_handoff_->promotion.key;
+            if(!custody_.owns(owner)||!nh::journal().blocked()||!wd::journal().owns_awaiting(key))return npc_fault();
+            const auto after=view(exact);
+            if(!npc_available(exact)||!custody_.owns(owner)||!npc_handoff_||!nh::same(ticket,npc_handoff_->ticket)||
+               nh::journal().phase(ticket,nh::Clock::now())!=nh::Journal::Phase::promoting||!wd::journal().owns_awaiting(key)||
+               g_pGameLevel!=ticket.receiver.scene||Level().Objects.net_Find(ticket.receiver.id)!=ticket.receiver.parent)return npc_fault();
+            // A transient ACK gap immediately after actual promotion waits
+            // for a fresh exact bag read; no stock NPC take is allowed yet.
+            if(after&&!(*after==plan.after))return npc_fault();
             return {wd::Status::pending};
         }catch(...){return world_busy()?npc_fault():NpcHandoffOutcome{};}
     }
@@ -317,17 +324,28 @@ public:
         if(!npc_handoff_||!npc_available(exact))return npc_fault();
         try{
             const auto ticket=npc_handoff_->ticket;const auto key=npc_handoff_->promotion.key;const auto receipt=nh::receipt(ticket,key);const auto owner=view_life_;
-            if(nh::journal().phase(ticket,nh::Clock::now())==nh::Journal::Phase::fault)return npc_fault();
-            const auto current=view(exact);if(!current||!custody_.owns(owner)||!npc_handoff_||!nh::same(ticket,npc_handoff_->ticket))return npc_fault();
+            const auto retained=[&](){
+                return npc_available(exact)&&custody_.owns(owner)&&npc_handoff_&&nh::same(ticket,npc_handoff_->ticket)&&
+                    nh::journal().phase(ticket,nh::Clock::now())!=nh::Journal::Phase::fault&&g_pGameLevel&&g_pGameLevel==ticket.receiver.scene&&
+                    &npc==ticket.receiver.object&&Level().Objects.net_Find(ticket.receiver.id)==ticket.receiver.parent;
+            };
+            if(!retained())return npc_fault();
+            const auto current=view(exact);if(!retained())return npc_fault();
+            // The double native read also requires a fresh issued ACK. An
+            // unavailable read is not an unequal bag and cannot commit or
+            // progress native custody while the witness is missing. Keep
+            // only the original receipt until next current frame/deadline.
+            if(!current)return {wd::Status::pending};
             const auto& after=npc_handoff_->promotion.after;
             if(current->items!=after.items||current->money!=after.money||current->hand!=after.hand||current->outfit!=after.outfit||current->detector!=after.detector)return npc_fault();
-            if(g_pGameLevel!=ticket.receiver.scene||&npc!=ticket.receiver.object||Level().Objects.net_Find(ticket.receiver.id)!=ticket.receiver.parent)return npc_fault();
             const auto poll=npc_poll_;const auto status=poll(exact,npc,ticket,key);
-            if(!custody_.owns(owner)||!npc_handoff_||!nh::same(ticket,npc_handoff_->ticket))return npc_fault();
+            if(!retained())return npc_fault();
             if(status==wd::Status::pending)return {status};
             if(status!=wd::Status::applied||nh::journal().phase(ticket,nh::Clock::now())!=nh::Journal::Phase::delivered)return npc_fault();
-            const auto rechecked=view(exact);
-            if(!rechecked||!custody_.owns(owner)||!npc_handoff_||!nh::same(ticket,npc_handoff_->ticket)||!(rechecked->items==current->items)||rechecked->money!=current->money)return npc_fault();
+            const auto rechecked=view(exact);if(!retained())return npc_fault();
+            if(!rechecked)return {wd::Status::pending};
+            if(rechecked->items!=current->items||rechecked->money!=current->money||rechecked->hand!=current->hand||
+               rechecked->outfit!=current->outfit||rechecked->detector!=current->detector)return npc_fault();
             return {wd::Status::applied,receipt};
         }catch(...){return npc_fault();}
     }

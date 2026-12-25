@@ -56,6 +56,8 @@ public:
     bool request_native_atmosphere(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
     bool capture_native_atmosphere()const;
     bool observe_native_atmosphere(std::uint32_t world,const native_atmosphere::Sample&);
+    void clear_native_shelter_contacts() noexcept;
+    bool observe_native_shelter_contact(const observer_control::Lease&,const native_guest_actor::Observation&,std::uint64_t step,const ShelterGuide&,bool inside);
     std::optional<native_atmosphere::Presentation> native_atmosphere_view(const bootstrap::Offer&)const;
     bool request_native_npc_perception(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
     bool capture_native_npc_perception()const;

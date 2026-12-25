@@ -27,6 +27,8 @@ public:
             if(view->has_shelter_distance)objective="HOST SHELTER OBJECTIVE | "+std::to_string(view->shelter_m)+" m";
             else if(s.shelter.phase==ShelterPhase::target||s.shelter.phase==ShelterPhase::unlocated)
                 objective="HOST SHELTER OBJECTIVE ACTIVE";
+            if(view->contact==native_atmosphere::ContactState::inside)objective+=" | INSIDE MARKED AREA";
+            else if(view->contact==native_atmosphere::ContactState::outside)objective+=" | OUTSIDE MARKED AREA";
         }
         // Once the last actual WFX countdown ends, its descriptor pair is no
         // longer an observation of the sky. Wait for the next host sample.

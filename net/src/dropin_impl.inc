@@ -76,6 +76,9 @@ struct NativeGuestStage {
     struct AtmosphereStage {
         std::optional<native_atmosphere::Scope> request;
         std::uint32_t sequence{},revision{};Clock::time_point sent{};
+        bool contact_requested{};
+        struct HostContact {ShelterGuide guide;native_atmosphere::Contact contact;std::uint64_t step{};Clock::time_point at{};};
+        std::optional<HostContact> contact;
     } atmosphere;
     struct SolvedStage {
         std::optional<native_solved_body::Scope> request;

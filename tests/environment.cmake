@@ -16,4 +16,7 @@ if(OXRMP_TESTS AND Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_
   add_test(NAME environment_wfx_source COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_wfx_edges_source.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
+  add_test(NAME environment_shelter_contact_source COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_shelter_contact_source.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
 endif()

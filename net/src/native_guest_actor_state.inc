@@ -20,6 +20,7 @@ Clock::time_point native_ground_received{};
 std::optional<native_ground_scene::Rows> native_ground_rows;
 Clock::time_point native_ground_sampled{};
 std::optional<native_atmosphere::Scope> native_atmosphere_request;
+bool native_atmosphere_contact_requested{};
 native_atmosphere::Mirror native_atmosphere_mirror;
 Clock::time_point native_atmosphere_received{};
 std::optional<native_atmosphere::Sample> native_atmosphere_source;
@@ -45,6 +46,6 @@ void clear_native_guest_actor(){
     native_npc_identity_request.reset();native_npc_identity_mirror={};native_npc_identity_received={};
     if(native_visual_scene_request){visual_mirror={};visual_received={};corpse_mirror={};}
     native_visual_scene_request.reset();native_ground_mirror={};native_ground_received={};
-    native_atmosphere_request.reset();native_atmosphere_mirror={};native_atmosphere_received={};
+    native_atmosphere_request.reset();native_atmosphere_contact_requested=false;native_atmosphere_mirror={};native_atmosphere_received={};
     native_combat_request.reset();native_combat_mirror={};native_combat_received={};
 }

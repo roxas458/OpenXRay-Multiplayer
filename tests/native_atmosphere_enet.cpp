@@ -62,11 +62,18 @@ int main()try{
     CHECK(guest.request_native_atmosphere(o,member,grant)&&guest.request_native_atmosphere(o,member,grant));
     wait("fresh current sky and nearby actual zone",[&]{pump();auto v=guest.native_atmosphere_view(o);return v&&v->image->sample->sky.revision>1&&v->image->sample->zones&&*v->image->sample->zones==a::Zones{closest};});
     CHECK(!old.native_atmosphere_view(lo)&&!guest.environment()&&!guest.is_ready());
+
     // Source's old generation, changed sky data or a peer observer cannot manufacture authority.
     auto bad=sky;bad.sky_ms=1200;CHECK(!host.observe_native_atmosphere(host.ground_generation(),{bad,zones}));
     CHECK(!host.observe_native_atmosphere(host.ground_generation()+2,{sky,zones})&&!guest.observe_native_atmosphere(1,{sky,zones}));
     sky.effect="surge_day";sky.remaining_ms=18000;sky.shelter={ShelterPhase::target,{100,200,300}};zones.reset();
-    wait("actual host WFX and unavailable zone census",[&]{pump();auto v=guest.native_atmosphere_view(o);return v&&v->image->sample->sky.effect=="surge_day"&&v->image->sample->sky.shelter.phase==ShelterPhase::target&&v->has_shelter_distance&&v->shelter_m==4&&!v->image->sample->zones;});
+    wait("actual host WFX and unavailable zone census",[&]{pump();auto v=guest.native_atmosphere_view(o);return v&&v->image->sample->sky.effect=="surge_day"&&v->image->sample->sky.shelter.phase==ShelterPhase::target&&v->has_shelter_distance&&v->shelter_m==4&&!v->image->sample->zones&&v->contact==a::ContactState::unknown;});
+    // Actual canonical host shelter already exists. This fixture still has
+    // only OV1, no acknowledged managed role/solved body: neither side may
+    // manufacture inside/outside geometry, even with the correct guide.
+    const auto observer_only=guest.native_guest_actor_view(o,member,grant);CHECK(observer_only);
+    CHECK(!host.observe_native_shelter_contact(*lease,*observer_only,1,sky.shelter,true));
+    CHECK(!guest.observe_native_shelter_contact(*lease,*observer_only,1,sky.shelter,true));
     source=false;
     wait("current source expires while canonical legacy sky continues",[&]{pump();return !guest.native_atmosphere_view(o)&&guest.native_guest_actor_view(o,member,grant);});
     CHECK(!guest.is_ready());source=true;sky.effect.clear();sky.remaining_ms=0;sky.shelter={};zones=a::Zones{};

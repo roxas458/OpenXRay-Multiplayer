@@ -42,6 +42,7 @@
 #include "managed_ai_attention_native.hpp"
 #include "managed_projectile_native.hpp"
 #include "managed_zone_native.hpp"
+#include "managed_shelter_native.hpp"
 #include "native_combat_capture.hpp"
 #include "native_npc_perception_capture.hpp"
 #include "pending_inventory_native.inc"
@@ -72,6 +73,7 @@ void diagnostic(const char* line) {
     } catch(...) {}
 }
 void clear_components() {
+    native::clear_native_shelter_contacts();
     managed_zone_native::clear();
     managed_projectile_native::clear();
     managed_ai_attention_native::clear();
@@ -121,6 +123,7 @@ void route_level_birth(const void* scene) noexcept{
 }
 void shutdown(const void* scene,bool retiring) noexcept {
     party_rollback::manual_cross_scene_teardown(private_route_native::scene_serial(scene),retiring);
+    native::clear_native_shelter_contacts();
     managed_zone_native::clear();
     managed_projectile_native::clear();
     managed_ai_attention_native::clear();
@@ -143,22 +146,22 @@ void frame(CActor* actor,const char* level) {
     managed_zone_native::begin_owner_frame();
     managed_projectile_native::clear();
     managed_ai_attention_native::clear();
-    if(!playtest_enabled()){managed_zone_native::clear();managed_ai_attention_native::clear();native_guest_host_runtime::close();return;}
+    if(!playtest_enabled()){native::clear_native_shelter_contacts();managed_zone_native::clear();managed_ai_attention_native::clear();native_guest_host_runtime::close();return;}
     stock_quest::owner_frame=true;
     const auto now=FrameClock::now();
-    if(faulted){managed_zone_native::clear();managed_ai_attention_native::clear();native_guest_host_runtime::close();return;}
+    if(faulted){native::clear_native_shelter_contacts();managed_zone_native::clear();managed_ai_attention_native::clear();native_guest_host_runtime::close();return;}
     if(!level || !*level) { shutdown(); return; }
     // Stock callbacks may have committed between owner frames. Invalidate the
     // publication witness BEFORE the transport poll, not its last HUD book.
     if(native::is_host()&&native::shared_campaign()&&
        (stock_quest::events::owner().pending()||!actor||actor!=g_actor||actor->ID()!=0||
         !actor->getReady()||actor->getDestroy()||!actor->g_Alive()||campaign_actions_blocked()||native::ordinary_host_pending()))
-        native::invalidate_journal_observation();
+        {native::invalidate_journal_observation();native::clear_native_shelter_contacts();}
     // The source is revalidated by the registry owner before presenting each
     // detached observation. Never walk Level().Server's entity map here.
     if(native::is_host()&&native::shared_campaign())native::submit_stock_probe(stock_probe::current());
     if(!actor || !actor->getReady() || actor->getDestroy()) {
-        managed_zone_native::clear();
+        native::clear_native_shelter_contacts();managed_zone_native::clear();
         if(now-last_frame_report>=std::chrono::seconds(2)) {
             diagnostic("OXRMP: frame waiting for ready local actor");
             last_frame_report=now;
@@ -270,6 +273,7 @@ void frame(CActor* actor,const char* level) {
         resident::live().update(actor,campaign_actions_blocked()&&!campaign_loot_passive_seal(),campaign_actions_blocked()||Device.Paused(),diagnostic);
         resident::pending_residents().update(actor,campaign_actions_blocked(),Device.Paused(),diagnostic);
         native_guest_host_runtime::update();
+        managed_shelter_native::refresh_owner_frame();
         managed_zone_native::refresh_owner_frame();
         managed_ai_attention_native::refresh_owner_frame();
         managed_projectile_native::refresh_owner_frame();

@@ -19,6 +19,25 @@ int main()try{
     auto f=na::wire::decode(bytes.data(),bytes.size());CHECK(f&&f->sample==snapshot.sample&&na::same_owner(f->scope,scope));
     for(std::size_t n=0;n<bytes.size();++n)CHECK(!na::wire::decode(bytes.data(),n));
     auto trailing=bytes;trailing.push_back(1);CHECK(!na::wire::decode(trailing.data(),trailing.size()));
+    // Extended operation only: ordinary bytes remain exactly as above.
+    auto with_contact=snapshot;with_contact.op=na::Op::contact_snapshot;
+    with_contact.contact=na::Contact{na::ContactState::inside,own.body.position,75,91,40};
+    const auto contact_bytes=na::wire::encode(with_contact);CHECK(contact_bytes.size()==bytes.size()+31);
+    const auto decoded_contact=na::wire::decode(contact_bytes.data(),contact_bytes.size());
+    CHECK(decoded_contact&&decoded_contact->contact&&decoded_contact->contact->state==na::ContactState::inside&&decoded_contact->contact->role==75&&decoded_contact->contact->step==91);
+    for(std::size_t n=0;n<contact_bytes.size();++n)CHECK(!na::wire::decode(contact_bytes.data(),n));
+    const auto contact_view=std::make_shared<const na::Frame>(*decoded_contact);
+    CHECK(na::presentation(contact_view,100,own)->contact==na::ContactState::inside);
+    auto changed_position=own;++changed_position.body.position[0];
+    CHECK(na::presentation(contact_view,100,changed_position)->contact==na::ContactState::unknown);
+    CHECK(na::presentation(contact_view,460,own)->contact==na::ContactState::unknown);
+    auto invalid_contact=with_contact;invalid_contact.op=na::Op::snapshot;CHECK(na::wire::encode(invalid_contact).empty());
+    invalid_contact=with_contact;invalid_contact.sample->sky.shelter={};CHECK(na::wire::encode(invalid_contact).empty());
+    invalid_contact=with_contact;invalid_contact.contact->source_age_ms=250;CHECK(na::wire::encode(invalid_contact).empty());
+    invalid_contact=with_contact;invalid_contact.contact->role=0;CHECK(na::wire::encode(invalid_contact).empty());
+    auto unknown_contact=with_contact;unknown_contact.contact.reset();const auto unknown_bytes=na::wire::encode(unknown_contact);
+    CHECK(unknown_bytes.size()==bytes.size()+1&&na::wire::decode(unknown_bytes.data(),unknown_bytes.size())&&!na::wire::decode(unknown_bytes.data(),unknown_bytes.size()-1));
+    const auto opt_in=na::wire::encode({na::Op::subscribe_contact,scope,0,{}});CHECK(na::wire::decode(opt_in.data(),opt_in.size()));
     na::Mirror mirror;CHECK(mirror.apply(own,*f));CHECK(!mirror.apply(own,*f));
     auto repeated=snapshot;repeated.sequence=2;CHECK(!mirror.apply(own,repeated)); // never renew a stale host sample
     auto changed=snapshot;changed.sequence=3;changed.scope.actor_sequence=12;changed.sample->sky.revision=8;changed.sample->zones=std::nullopt;

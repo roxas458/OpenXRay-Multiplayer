@@ -100,7 +100,15 @@ def main():
     assert 'ground_native::npc_receiver(*contact_match->object,*actor,supply->kind,true)' in native
     assert 'delivered.serial,delivered.item.kind' in native
     handoff_poll=native[native.index('void poll_handoff('):native.index('bool conversation_update_managed(')]
-    ordered(handoff_poll,'native_guest_dialogue_deferred(lease)','native_guest_dialogue_retained(lease','managed_npc_handoff_poll','WorldStatus::applied','recheck_handoff_source','gate().claim_handoff','execute(&handoff()->terminal','managed_npc_handoff_finish','stock_quest::refresh_canonical_journal','nd::Status::committed','complete_native_guest_dialogue')
+    ordered(handoff_poll,'native_guest_dialogue_deferred(lease)','waiting_handoff_ack(endpoint,lease)','HandoffWindow call','verified_managed_dialogue_contact(ticket,current)','managed_npc_handoff_poll','WorldStatus::applied','recheck_handoff_source','gate().claim_handoff','execute(&handoff()->terminal','managed_npc_handoff_finish','stock_quest::refresh_canonical_journal','nd::Status::committed','complete_native_guest_dialogue','native_guest_dialogue_retained(lease,handoff()->request)')
+    gap=native[native.index('bool waiting_handoff_ack('):native.index('void poll_handoff(')]
+    ordered(gap,'!handoff()->final','Clock::now()<handoff()->deadline','!endpoint.native_guest_dialogue_deferred(lease)','endpoint.native_guest_dialogue_retained(lease,handoff()->request)')
+    before_claim=handoff_poll[:handoff_poll.index('gate().claim_handoff')]
+    assert before_claim.count('if(waiting_handoff_ack(endpoint,lease))return;')>=4
+    ordered(before_claim,'const auto ready=endpoint.native_guest_dialogue_deferred(lease)','!nd::same_request(*ready,handoff()->request)','fail_handoff();return;','const Delivery proof')
+    terminal=handoff_poll[handoff_poll.index('if(handoff()&&handoff()->final)'):]
+    assert 'Clock::now()' not in terminal and 'native_guest_dialogue_retained(lease,handoff()->request)' in terminal
+    assert '(handoff()->final||Clock::now()<handoff()->deadline)' in native
     assert 'npc_handoff_active()&&gate().handoff_ready(receipt)' in commit
     assert 'if(!handoff()||handoff()->final)return;' in native and 'managed_npc_handoff_abort()' in native
     assert 'managed_debit_commit(' not in native and 'begin_managed_world_drop(' not in native

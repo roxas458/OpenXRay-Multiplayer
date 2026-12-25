@@ -33,6 +33,7 @@ CHECKS = (
     ("check_managed_zone_damage.py", "positional"),
     ("check_managed_zone_source.py", "positional"),
     ("check_wfx_edges_source.py", "positional"),
+    ("check_shelter_contact_source.py", "positional"),
     ("check_managed_stamina.py", "positional"),
     ("check_managed_motion_gap.py", "positional"),
     ("check_managed_landing.py", "positional"),

@@ -44,17 +44,25 @@ struct Sample {
     bool operator==(const Sample& b)const{return sky==b.sky&&zones==b.zones;}
 };
 inline bool valid(const Sample& s,std::size_t limit=zone_limit){return valid_environment(s.sky)&&(!s.zones||valid_zones(*s.zones,limit));}
-enum class Op:std::uint8_t {subscribe=1,snapshot=2,withdraw=3};
-struct Frame {Op op;Scope scope;std::uint32_t sequence{};std::optional<Sample> sample;std::uint16_t source_age_ms{};};
+// Optional extension on a separate negotiated OV6 operation. Original
+// subscribe/snapshot/withdraw bytes stay unchanged. This is native point
+// contact with the actual marked host task restrictor, NOT immunity.
+enum class ContactState:std::uint8_t {unknown=0,outside=1,inside=2};
+struct Contact {ContactState state=ContactState::unknown;std::array<std::int32_t,3> position{};std::uint64_t role{},step{};std::uint16_t source_age_ms{};};
+inline bool valid(const Contact& c){return (c.state==ContactState::outside||c.state==ContactState::inside)&&c.role&&c.step&&c.source_age_ms<250&&
+    companion_input::valid(companion_input::BodyPose{c.position,0,1});}
+enum class Op:std::uint8_t {subscribe=1,snapshot=2,withdraw=3,subscribe_contact=4,contact_snapshot=5};
+struct Frame {Op op;Scope scope;std::uint32_t sequence{};std::optional<Sample> sample;std::uint16_t source_age_ms{};std::optional<Contact> contact{};};
 inline bool valid(const Frame& f){
     if(!native_npc_identity::valid(f.scope))return false;
-    if(f.op==Op::subscribe)return !f.sequence&&!f.sample&&!f.source_age_ms;
-    if(f.op==Op::withdraw)return f.sequence&&!f.sample&&!f.source_age_ms;
-    return f.op==Op::snapshot&&f.sequence&&f.sample&&f.source_age_ms<1200&&valid(*f.sample);
+    if(f.op==Op::subscribe||f.op==Op::subscribe_contact)return !f.sequence&&!f.sample&&!f.source_age_ms&&!f.contact;
+    if(f.op==Op::withdraw)return f.sequence&&!f.sample&&!f.source_age_ms&&!f.contact;
+    return (f.op==Op::snapshot||f.op==Op::contact_snapshot)&&f.sequence&&f.sample&&f.source_age_ms<1200&&valid(*f.sample)&&
+        (!f.contact||(f.op==Op::contact_snapshot&&f.sample->sky.shelter.phase==ShelterPhase::target&&valid(*f.contact)));
 }
 namespace wire {
 namespace c=bootstrap::wire::codec;
-constexpr std::size_t header=88,zone_size=25,limit=header+2+environment_payload_max+2+zone_limit*zone_size;
+constexpr std::size_t header=88,zone_size=25,limit=header+2+environment_payload_max+2+zone_limit*zone_size+31;
 inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=3&&d[0]=='O'&&d[1]=='V'&&d[2]==6;}
 inline Bytes encode(const Frame& f){
     if(!valid(f))return {};
@@ -63,19 +71,25 @@ inline Bytes encode(const Frame& f){
     if(f.sample){Bytes e;if(!encode_environment(e,f.sample->sky))return {};c::put(b,e.size(),2);b.insert(b.end(),e.begin(),e.end());
         c::put(b,f.sample->zones?1:0,1);if(f.sample->zones){c::put(b,f.sample->zones->size(),1);for(const auto& z:*f.sample->zones){
             c::put(b,z.section,8);for(auto v:z.cm)c::put(b,std::uint32_t(v),4);c::put(b,z.radius_cm,4);c::put(b,std::uint8_t(z.phase),1);}}}
+    if(f.op==Op::contact_snapshot){c::put(b,f.contact?std::uint8_t(f.contact->state):0,1);
+        if(f.contact){for(auto x:f.contact->position)c::put(b,std::uint32_t(x),4);c::put(b,f.contact->role,8);c::put(b,f.contact->step,8);c::put(b,f.contact->source_age_ms,2);}}
     return b.size()<=limit?std::move(b):Bytes{};
 }
 inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
-    if(!prefix(d,n)||n<header||n>limit||d[3]<1||d[3]>3)return {};
+    if(!prefix(d,n)||n<header||n>limit||d[3]<1||d[3]>5)return {};
     c::Reader r{d+4,n-4};Frame f{Op(d[3]),{r.token(),r.get(8),std::uint32_t(r.get(4)),std::uint32_t(r.get(4)),{}},std::uint32_t(r.get(4)),{}};
     auto& i=f.scope.identity;i.id=std::uint16_t(r.get(2));i.native_client=std::uint32_t(r.get(4));i.birth=r.get(8);for(auto& x:i.member)x=r.get(8);f.source_age_ms=std::uint16_t(r.get(2));
-    if(f.op==Op::snapshot){if(r.n<3)return {};const auto size=r.get(2);if(size>=r.n||size<environment_payload_min||size>environment_payload_max)return {};
+    if(f.op==Op::snapshot||f.op==Op::contact_snapshot){if(r.n<3)return {};const auto size=r.get(2);if(size>=r.n||size<environment_payload_min||size>environment_payload_max)return {};
         Sample s;if(!decode_environment(r.d,std::size_t(size),s.sky))return {};r.d+=size;r.n-=size;
         const auto known=r.get(1);if(known>1)return {};
-        if(known){if(!r.n)return {};const auto count=r.get(1);if(count>zone_limit||r.n!=count*zone_size)return {};Zones rows;
+        if(known){if(!r.n)return {};const auto count=r.get(1);if(count>zone_limit||r.n<count*zone_size||(f.op==Op::snapshot&&r.n!=count*zone_size))return {};Zones rows;
             for(std::size_t k=0;k<count;++k){Zone z;z.section=r.get(8);for(auto& p:z.cm){const auto u=r.get(4);p=std::int32_t(u<=INT32_MAX?std::int64_t(u):std::int64_t(u)-4294967296LL);}z.radius_cm=std::uint32_t(r.get(4));z.phase=Phase(r.get(1));rows.push_back(z);}s.zones=std::move(rows);}
         f.sample=std::move(s);
     }
+    if(f.op==Op::contact_snapshot){if(!r.n)return {};const auto state=r.get(1);if(state>2)return {};
+        if(state){if(r.n!=30)return {};Contact contact;contact.state=ContactState(state);
+            for(auto& p:contact.position){const auto u=r.get(4);p=std::int32_t(u<=INT32_MAX?std::int64_t(u):std::int64_t(u)-4294967296LL);}
+            contact.role=r.get(8);contact.step=r.get(8);contact.source_age_ms=std::uint16_t(r.get(2));f.contact=contact;}}
     return !r.n&&valid(f)?std::optional<Frame>(std::move(f)):std::nullopt;
 }
 }
@@ -84,7 +98,7 @@ class Mirror final {
     View view_;std::optional<Scope> scope_;std::uint32_t sequence_{},revision_{};std::uint64_t level_{};bool retired_=false;
 public:
     bool apply(const native_guest_actor::View& own,const Frame& f){
-        if(retired_||!valid(f)||f.op==Op::subscribe||f.sequence<=sequence_||!native_npc_identity::matches(own,f.scope)||
+        if(retired_||!valid(f)||(f.op==Op::subscribe||f.op==Op::subscribe_contact)||f.sequence<=sequence_||!native_npc_identity::matches(own,f.scope)||
            (scope_&&(!same_owner(*scope_,f.scope)||f.scope.actor_sequence<scope_->actor_sequence)))return false;
         if(f.sample&&(f.sample->sky.revision<=revision_||(level_&&f.sample->sky.level!=level_)))return false;
         scope_=f.scope;sequence_=f.sequence;
@@ -95,7 +109,7 @@ public:
     std::uint32_t sequence()const noexcept{return sequence_;}
     const View& view()const noexcept{return view_;}
 };
-struct Presentation {View image;EnvironmentView timing;bool has_shelter_distance=false;unsigned shelter_m=0;};
+struct Presentation {View image;EnvironmentView timing;bool has_shelter_distance=false;unsigned shelter_m=0;ContactState contact=ContactState::unknown;};
 inline std::optional<Presentation> presentation(const View& view,std::uint64_t age_ms){
     if(!view||!valid(*view)||!view->sample||age_ms>=ttl_ms||age_ms+view->source_age_ms>=ttl_ms)return {};
     age_ms+=view->source_age_ms;
@@ -113,6 +127,10 @@ inline std::optional<Presentation> presentation(const View& view,std::uint64_t a
         double meters2=0;
         for(unsigned i=0;i<3;++i){const double m=(double(own.body.position[i])-view->sample->sky.shelter.point[i])*.01;meters2+=m*m;}
         result->has_shelter_distance=true;result->shelter_m=unsigned(std::lround(std::sqrt(meters2)));
+        // Independent, fresh native source; don't extrapolate across even
+        // a quantized position change. It remains a last observed point.
+        if(view->contact&&age_ms+view->contact->source_age_ms<500&&view->contact->position==own.body.position)
+            result->contact=view->contact->state;
     }
     return result;
 }

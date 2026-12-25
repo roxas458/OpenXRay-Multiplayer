@@ -39,6 +39,9 @@ int main()try{
     owner.frame(environment,sample);owner.clear();CHECK(environment.frames==6&&environment.host_frames==4&&environment_render::released==3&&owner.status().find("UNAVAILABLE")!=std::string::npos);
     auto spent=*sample;spent.timing.remaining_ms=0;owner.frame(environment,spent);
     CHECK(environment.frames==7&&environment.host_frames==4&&owner.status().find("UNAVAILABLE")!=std::string::npos&&owner.shelter()=="HOST SHELTER OBJECTIVE | 0 m");
+    auto with_contact=*sample;with_contact.contact=ns::ContactState::inside;owner.frame(environment,with_contact);
+    CHECK(environment.frames==8&&environment.host_frames==5&&owner.shelter()=="HOST SHELTER OBJECTIVE | 0 m | INSIDE MARKED AREA");
+    owner.frame(environment,sample);CHECK(environment.frames==9&&owner.shelter()=="HOST SHELTER OBJECTIVE | 0 m");
     std::cout<<"NATIVE_ATMOSPHERE_OWNER_ONE_PASS_AND_RENDERER_INVERSE_OK\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 '''

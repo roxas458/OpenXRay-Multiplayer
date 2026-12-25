@@ -29,7 +29,15 @@ bool flush_native_atmosphere(ENetPeer* peer,Probe& p,Clock::time_point now){
     ns::Sample sample{source.sky,source.zones?ns::near_zones(*source.zones,actor.identity->body.position):std::nullopt};
     const auto age=std::chrono::duration_cast<std::chrono::milliseconds>(now-native_atmosphere_sampled).count();
     if(age<0||age>=1200)return true;
-    if(!send_bytes(peer,ns::wire::encode({ns::Op::snapshot,scope,stage.sequence+1,std::move(sample),std::uint16_t(age)})))return false;
+    std::optional<ns::Contact> contact;
+    if(stage.contact_requested&&stage.contact&&now>=stage.contact->at&&now-stage.contact->at<std::chrono::milliseconds(250)&&
+       stage.contact->guide==source.sky.shelter&&actor.identity->body.position==stage.contact->contact.position&&actor.announced&&
+       actor.announced->body.position==stage.contact->contact.position&&solved_body_live(peer,p,now)&&actor.solved_body.last&&
+       actor.solved_body.last->solved.step==stage.contact->step&&actor.solved_body.last->solved.role==stage.contact->contact.role&&actor.role.acknowledged&&
+       actor.role.acknowledged->frame.solved.role==stage.contact->contact.role&&now>=actor.role.acknowledged->at&&now-actor.role.acknowledged->at<native_guest_view_ttl){
+        contact=stage.contact->contact;contact->source_age_ms=std::uint16_t(std::chrono::duration_cast<std::chrono::milliseconds>(now-stage.contact->at).count());
+    }
+    if(!send_bytes(peer,ns::wire::encode({stage.contact_requested?ns::Op::contact_snapshot:ns::Op::snapshot,scope,stage.sequence+1,std::move(sample),std::uint16_t(age),contact})))return false;
     ++stage.sequence;stage.revision=source.sky.revision;stage.sent=now;return true;
 }
 bool service_native_atmosphere(const ENetEvent& e,const std::uint8_t* d,std::size_t n,Clock::time_point now){
@@ -37,16 +45,19 @@ bool service_native_atmosphere(const ENetEvent& e,const std::uint8_t* d,std::siz
     if(e.channelID!=0||!observer_loopback(e.peer))return true;
     const auto f=ns::wire::decode(d,n);
     if(server){
-        if(!f||f->op!=ns::Op::subscribe||!native_guest_actor_host_enabled)return true;
+        if(!f||(f->op!=ns::Op::subscribe&&f->op!=ns::Op::subscribe_contact)||!native_guest_actor_host_enabled)return true;
         auto it=probes.find(e.peer);if(it==probes.end()||!it->second.native_guest_capable||!it->second.control)return true;
         auto& p=it->second;auto& c=*p.control;auto& a=c.native_guest;
         if(a.retired||!a.identity||!a.sequence||!observer_paired(e.peer,p,now)||!native_guest_source_current(c,now))return true;
-        if(native_npc_identity::matches({*a.identity,c.input.key().serial,a.sequence},f->scope)&&!a.atmosphere.request)a.atmosphere.request=f->scope;
+        if(native_npc_identity::matches({*a.identity,c.input.key().serial,a.sequence},f->scope)){
+            if(f->op==ns::Op::subscribe_contact){if(a.atmosphere.request&&ns::same_owner(*a.atmosphere.request,f->scope))a.atmosphere.contact_requested=true;}
+            else if(!a.atmosphere.request)a.atmosphere.request=f->scope;
+        }
         return true;
     }
     if(e.peer!=remote||!native_atmosphere_current(now))return true;
     if(!f)return false;
-    if(f->op==ns::Op::subscribe||!native_npc_identity::same_owner(*native_atmosphere_request,f->scope)||f->sequence<=native_atmosphere_mirror.sequence())return true;
+    if(f->op==ns::Op::subscribe||f->op==ns::Op::subscribe_contact||(f->op==ns::Op::contact_snapshot&&!native_atmosphere_contact_requested)||!native_npc_identity::same_owner(*native_atmosphere_request,f->scope)||f->sequence<=native_atmosphere_mirror.sequence())return true;
     const auto& own=native_guest_actor_mirror.view();
     if(!own||!own->row||!remote_offer||(f->sample&&f->sample->sky.level!=remote_offer->base.level))return true;
     if(!native_atmosphere_mirror.apply({*own->row,own->grant,own->sequence},*f))return false;

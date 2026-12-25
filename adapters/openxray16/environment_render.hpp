@@ -58,7 +58,8 @@ class Frame{
     void begin(CEnvironment& e,const EnvironmentState& s,const EnvironmentView& timing,Resources& r){
         if(!e.CurrentWeather||e.CurrentWeather->size()<2||!valid_environment(s)||!environment_visual_current(s,timing)||
            bool(e.Current[0])!=bool(e.Current[1])||(e.bWFX&&(!e.Current[0]||!std::isfinite(e.wfx_time)||
-               (e.wfx_time<=0.f&&(!e.CurrentCycleName.size()||!e.WFX_end_desc[0]||!e.WFX_end_desc[1])))))return;
+               (e.wfx_time<=0.f&&(!e.CurrentCycleName.size()||e.WeatherCycles.find(e.CurrentCycleName)==e.WeatherCycles.end()||
+                   !e.WFX_end_desc[0]||!e.WFX_end_desc[1])))))return;
         auto now=environment_view::now_ms();if(r.blocked==s.revision&&now<r.retry_at)return;
         const auto refuse=[&](){r.blocked=s.revision;r.retry_at=now+1000;};
         if(e.WeatherCycles.find(shared_str(s.cycle.c_str()))==e.WeatherCycles.end()||
