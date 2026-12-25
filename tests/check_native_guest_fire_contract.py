@@ -15,6 +15,7 @@ assert 'action_combat_current' in impl and 'na::Status::denied' in impl
 assert 'action_combat_current' in end and 'a.combat_protocol=true' in impl
 assert 'fire_receipt_follows' in impl and 'native_guest_action_discharge_highwater' in impl
 assert 'managed_combat_ready' in registry and 'OXRMP_HOST_NATIVE_EXPERIMENTAL_PM' in registry
+assert 'weapon.GetConditionMisfireProbability()!=0.f' in registry
 assert 'set_native_guest_combat_host' in registry and 'consume_managed_discharge' in registry
 assert 'key==MOUSE_1' in viewer and 'Verb::fire_pm,true' in viewer and 'Verb::fire_pm,false' in viewer
 panel=(r/'adapters/openxray16/managed_action_panel.hpp').read_text()

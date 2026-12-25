@@ -68,7 +68,7 @@ bool managed_combat_ready(const Handle& h,const Lease& lease,const personal::Bin
             reinterpret_cast<std::uintptr_t>(g_pGameLevel),reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(&actor)),
             reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(&weapon)),reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&entity)),
             reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&e)),role,child};
-        if(!source.valid())return false;
+        if(!source.valid()||weapon.GetConditionMisfireProbability()!=0.f)return false;
         const auto draft=weapon.inspect_stock_projectile(actor,e,source,*accuracy);
         return draft&&source.same(draft->source)&&!draft->bullet.flags.allow_sendhit;
     });

@@ -152,6 +152,7 @@ int main(int argc,char** argv)try{
     CHECK(!host.enable_native_guest_action_host(na::combat_caps)); // ordinary inventory API cannot enable combat
     CHECK(!host.set_native_guest_combat_host(*a->lease,true)); // two physical peer sockets cannot opt in
     CHECK(host.enable_native_guest_action_host(na::all_caps));
+    CHECK(!host.set_native_guest_combat_host(*a->lease,true)); // base provider is enabled; two sockets still forbid the experimental path
     auto action_view=[&](Guest& g){return g.ep.native_guest_action_view(*g.offer,g.binding,g.grant,*g.local);};
     auto subscribe_owner=[&](Guest& g){return host.handle_native_guest_action(*g.lease,[&](const na::Accepted& req){
         CHECK(req.request().verb==na::Verb::subscribe&&req.request().ordinal==0&&req.lease().same_lifetime(*g.lease));
