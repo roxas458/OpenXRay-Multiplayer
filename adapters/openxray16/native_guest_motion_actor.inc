@@ -120,7 +120,8 @@ struct HostController::State {
     Scope scope;Inbox input;StepFence steps;Wish last_look;
     managed_stamina::Clock stamina_clock;
     std::thread::id thread=std::this_thread::get_id();
-    std::uint64_t last_jump{},initial_step{};bool jumped_once{},admitted_once{},input_retired{};
+    std::uint64_t last_jump{},initial_step{};bool jumped_once{};
+    void suspend(std::uint64_t now)noexcept{input.suspend(now);stamina_clock.gap();}
     State(Scope proof,Wish look,u64 birth_step):scope(std::move(proof)),last_look(look),initial_step(birth_step){}
 };
 HostController::HostController()=default;
@@ -142,25 +143,33 @@ bool HostController::open(const Ticket& ticket,const Witness& witness){
     used_=true;state_=std::move(next);return true;
 }
 bool HostController::submit(const native_guest_motion::AcceptedWish& input,const Ticket& ticket,const Witness& witness){
-    if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id()||state_->input_retired)return false;
+    if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id())return false;
+    auto r=resolve(ticket,witness,true);
+    if(!r||!guest_story::same_owner_scope(state_->scope,r->scope))return false;
     const auto admitted=guest_story::native::verified_managed_motion_scope(ticket,witness);
-    const auto r=resolve(ticket,witness,true);const auto now=millis();
-    if(!admitted||!r||!guest_story::same_owner_scope(state_->scope,r->scope)||!guest_story::same_owner_scope(*admitted,r->scope)||!input.live(now))return false;
+    if(!recheck(*r,true))return false;
+    const auto now=millis();
+    if(!admitted||!guest_story::same_owner_scope(*admitted,r->scope)){state_->suspend(now);return false;}
+    if(!input.live(now))return false;
     const auto& s=r->scope;const auto& f=input.sample().frame;const auto& lease=input.lease();
     if(!s.managed||f.solved.role!=s.managed->role||f.scope.identity.birth!=s.managed->birth||f.scope.grant!=s.managed->grant||
        f.scope.identity.id!=s.native_actor||f.scope.identity.native_client!=s.native_client||f.scope.identity.member!=s.member.player()||
-       f.scope.world!=s.generation||lease.peer()!=s.peer||lease.session()!=s.session||lease.world()!=s.generation||!(f.scope.token==lease.offer().token))return false;
-    state_->admitted_once=true;return state_->input.push_received(key_of(s),input.sample(),now);
+       f.scope.world!=s.generation||lease.peer()!=s.peer||lease.session()!=s.session||lease.world()!=s.generation||
+       !lease.body_lifetime().same(s.lease_life)||!(f.scope.token==lease.offer().token))return false;
+    return state_->input.push_received(key_of(s),input.sample(),now);
 }
 bool HostController::drive(const Ticket& ticket,const Witness& witness,const Witness& stance_phase){
     if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id())return false;
+    auto r=resolve(ticket,witness,true);if(!r||!guest_story::same_owner_scope(state_->scope,r->scope))return false;
     const auto admitted=guest_story::native::verified_managed_motion_scope(ticket,witness);
-    auto r=resolve(ticket,witness,true);if(!r||!guest_story::same_owner_scope(state_->scope,r->scope)||!state_->steps.can_apply(Device.dwFrame,r->step))return false;
-    const bool active=admitted&&guest_story::same_owner_scope(*admitted,r->scope)&&!state_->input_retired;
-    if(active)state_->admitted_once=true;
-    else if(state_->admitted_once){state_->input.retire();state_->input_retired=true;} // ACK loss cannot revive held input
+    if(!recheck(*r,true)||!state_->steps.can_apply(Device.dwFrame,r->step))return false;
+    const bool active=admitted&&guest_story::same_owner_scope(*admitted,r->scope);
+    const auto now=millis();
+    // A missing issued-grant ACK can be transient. Stop now without
+    // retiring this inbox; actual role teardown remains irreversible.
+    if(!active)state_->suspend(now);
     auto box=box_of(*r);auto limits=restrictions(*r);auto f=factors(*r->actor);if(!box||!limits||!f)return false;
-    const auto now=millis();auto intent=active?state_->input.take(key_of(r->scope),now):std::nullopt;
+    auto intent=active?state_->input.take(key_of(r->scope),now):std::nullopt;
     const bool had_input=bool(intent);
     const auto neutral=[&]{auto idle=state_->last_look;idle.axes.forward=idle.axes.side=0;idle.pace=Pace::walk;idle.jump=idle.aim=false;
         idle.crouch=*box!=Box::standing;return Intent{idle,false};};
@@ -196,7 +205,7 @@ bool HostController::drive(const Ticket& ticket,const Witness& witness,const Wit
         // pulse; do not keep an old positive scope across native mutation.
         box=box_of(*r);limits=restrictions(*r);f=factors(*r->actor);if(!box||!limits||!f)return false;
         if(!last_ack||!guest_story::same_owner_scope(*last_ack,r->scope)){
-            state_->input.retire();state_->input_retired=true;intent=neutral();
+            state_->suspend(millis());intent=neutral();
         }
     }
     if(state_->jumped_once&&(now<state_->last_jump||now-state_->last_jump<300))limits->jump=false;
@@ -224,8 +233,9 @@ bool HostController::drive(const Ticket& ticket,const Witness& witness,const Wit
     else body->SetAcceleration(accel);
     bool jumped=false;
     if(command->jump){r->movement->SetJumpUpVelocity(command->jump_speed);body->Jump(accel);jumped=body->JumpState();
-        if(jumped){state_->last_jump=now;state_->jumped_once=true;auto& c=a.conditions();c.ConditionJump(a.inventory().TotalWeight()/a.MaxCarryWeight());
-            c.SetPower(c.GetPower());}} // actual native condition clamps own consumed stamina, never host actor0
+        if(jumped){state_->last_jump=now;state_->jumped_once=true;
+            if(!GodMode()){auto& c=a.conditions();c.ConditionJump(a.inventory().TotalWeight()/a.MaxCarryWeight());
+                c.SetPower(c.GetPower());}}} // stock GodMode exception also applies to the actual local jump
     u32 wish=(*box==Box::standing?0u:mcCrouch)|(!command->accelerated?mcAccel:0u);
     if(command->local_z>0)wish|=mcFwd;else if(command->local_z<0)wish|=mcBack;
     if(command->local_x>0)wish|=mcRStrafe;else if(command->local_x<0)wish|=mcLStrafe;
@@ -267,10 +277,12 @@ std::optional<SolvedBody> HostController::observe(const Ticket& ticket,const Wit
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 bool HostController::stamina(const Ticket& ticket,const Witness& witness,std::uint64_t step){
     if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id())return false;
+    auto r=resolve(ticket,witness,true);if(!r||!guest_story::same_owner_scope(state_->scope,r->scope))return false;
     const auto admitted=guest_story::native::verified_managed_motion_scope(ticket,witness);
-    const auto r=resolve(ticket,witness,true);if(!r||r->step!=step||!guest_story::same_owner_scope(state_->scope,r->scope))return false;
-    const bool active=admitted&&guest_story::same_owner_scope(*admitted,r->scope)&&!state_->input_retired&&!GodMode();
-    const auto dt=state_->stamina_clock.advance(step,Level().GetGameTime(),Level().GetGameTimeFactor(),active);
+    if(!recheck(*r,true)||r->step!=step)return false;
+    const bool active=admitted&&guest_story::same_owner_scope(*admitted,r->scope);
+    if(!active)state_->suspend(millis());
+    const auto dt=state_->stamina_clock.advance(step,Level().GetGameTime(),Level().GetGameTimeFactor(),active&&!GodMode());
     if(!dt)return true;
     auto& a=*r->actor;const auto weight=a.inventory().TotalWeight(),base=a.MaxCarryWeight();
     if(!std::isfinite(weight)||weight<0.f||!std::isfinite(base)||base<=0.f)return true;

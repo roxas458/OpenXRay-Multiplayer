@@ -151,6 +151,47 @@ bool install_ruck(Row& initial){
                 [&](auto& e,const auto& birth,auto& ticket){return assign_supply(*row,e,birth,ticket);},
                 [&](auto& e,const auto& ticket){return remove_supply(*row,e,ticket);})&&complete_supply_scene(*row)?S::applied:S::recovery;
         }))return false;
+    if(!pending_inventory::bind_managed_npc_handoff(owner,
+        [this,debit_owner](const guest_story::Scope& exact,CGameObject& npc,const pending_inventory::DebitPlan& plan)->std::optional<pending_inventory::NpcHandoffPending>{
+            namespace nh=managed_supply::npc_handoff;
+            if(!typed_stock_quest::native::npc_handoff_active()||!managed_supply::debit::valid(plan)||plan.kind!=personal::Kind::medkit||plan.count!=1)return {};
+            const auto* scene=g_pGameLevel;const auto npc_id=npc.ID();const auto* npc_object=static_cast<IGameObject*>(&npc);
+            if(!scene||npc_id==UINT16_MAX||Level().Objects.net_Find(npc_id)!=npc_object)return {};
+            auto* row=debit_owner(exact);if(!row||g_pGameLevel!=scene||Level().Objects.net_Find(npc_id)!=npc_object)return {};
+            const auto site=managed_drop_site(*row);if(!site)return {};
+            auto& bag=*row->managed->ruck;
+            auto current=[&](const auto& e){return exact_supply(*row,e);};
+            auto owned=[&](const auto& e,const auto& t,const auto& b){return owned_supply(*row,e,t,b);};
+            const auto fresh=bag.debit_plan(plan.before,plan.kind,plan.count,current,owned);
+            if(!fresh||!managed_supply::debit::same(plan,*fresh))return {};
+            // Original a:object("medkit") must be unambiguous in this actual
+            // carried inventory; a stack of multiple matching objects is not
+            // a reviewed original item selection.
+            unsigned count=0;for(const auto& item:plan.before.items)if(item.kind==personal::Kind::medkit)count+=item.count;
+            if(count!=1)return {};
+            const auto receiver=ground_native::npc_receiver(npc,*row->participant->actor_,true);if(!receiver)return {};
+            auto promoted=bag.drop_first(plan.before,plan.kind,current,owned,
+                [&](auto& e,const auto& t,const auto& b,const auto& owner_bag,u32 flags){return promote_drop(*row,*site,e,t,b,owner_bag,flags);});
+            if(!promoted)return {};
+            const auto& unit=plan.units.front();const auto& key=promoted->key;
+            if(key.entity!=unit.entity||key.id!=unit.native||!key.birth.same(unit.birth)||!key.bag.same(plan.owner)||!(promoted->after==plan.after))return {};
+            const auto ticket=nh::journal().begin({*receiver,key.entity,key.id,key.birth,key.bag},nh::Clock::now());
+            // WD remains blocked if this second exact receipt cannot be formed.
+            if(!ticket)return {};
+            return pending_inventory::NpcHandoffPending{std::move(*promoted),*ticket};
+        },
+        [this,drop_owner](const guest_story::Scope& exact,CGameObject& npc,const managed_supply::npc_handoff::Ticket& ticket,const managed_supply::world_drop::Key& key){
+            using S=managed_supply::world_drop::Status;
+            if(!typed_stock_quest::native::npc_handoff_active())return S::denied;
+            auto* row=drop_owner(exact);if(!row)return S::pending;
+            if(!row->managed->ruck->pickup_bag().same(ticket.bag))return S::recovery;
+            const auto result=ground_native::poll_npc_handoff(ticket,key,npc,*row->participant->actor_);
+            if(result!=S::applied)return result;
+            unsigned owners=0;for(const auto& entry:server_.entities){const auto* entity=entry.second;if(!entity)return S::recovery;
+                const auto n=std::count(entity->children.begin(),entity->children.end(),ticket.id);
+                if(n){if(n!=1||static_cast<const CSE_Abstract*>(entity)!=ticket.receiver.entity)return S::recovery;++owners;}}
+            return owners==1&&complete_supply_scene(*row)?S::applied:S::recovery;
+        }))return false;
     if(!pending_inventory::bind_managed_debit(owner,
         [this,debit_owner](const guest_story::Scope& expected,const personal::State& state,personal::Kind kind,u16 count)
             ->std::optional<pending_inventory::DebitPlan>{

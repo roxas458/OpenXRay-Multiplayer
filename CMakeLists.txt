@@ -87,6 +87,10 @@ if(OXRMP_TESTS)
   add_test(NAME dropin_member_binding COMMAND oxrmp_dropin_member_binding)
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
+    add_test(NAME native_guest_dialogue_ack_gap_source COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_guest_dialogue_ack_gap.py")
+    add_test(NAME native_guest_dialogue_deferred_source COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_guest_dialogue_deferred.py")
     add_test(NAME probe_reliable_priority_source COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_probe_reliable_priority.py")
     add_test(NAME managed_pickup_transport_source COMMAND "${Python3_EXECUTABLE}" -B

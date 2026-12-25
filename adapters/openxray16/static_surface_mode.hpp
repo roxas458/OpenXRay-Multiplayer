@@ -52,7 +52,7 @@ inline bool native_persistent_requested()noexcept{
 // host proof. Explicit dev opt-in only, not inferred from persistent viewer.
 inline bool native_managed_requested()noexcept{return native_persistent_requested()&&option("OXRMP_LOCAL_MANAGED_GUEST");}
 // The managed native frontend is itself explicit developmental opt-in.
-// Automatic fresh-snapshot rejoin is enabled there unless locally disabled.
+// Automatic verified host rejoin is enabled there unless locally disabled.
 inline bool native_auto_rejoin_requested()noexcept {
     const auto* off=std::getenv("OXRMP_LOCAL_AUTO_REJOIN");
     return native_managed_requested()&&(!off||std::string_view(off)!="0");

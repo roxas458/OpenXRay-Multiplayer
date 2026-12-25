@@ -24,6 +24,9 @@ std::optional<std::uint32_t> confirm_promoted(std::uint16_t local,const void* re
 // Actual stock local-owner removal, followed by exact client destruction.
 std::optional<managed_supply::world_pickup::Key> begin_pickup(CActor&,lifetime::Mark bag) noexcept;
 managed_supply::world_drop::Status poll_pickup(const managed_supply::world_pickup::Key&) noexcept;
+// Exact native original NPC handoff. No independently addressed peer target.
+std::optional<managed_supply::npc_handoff::Receiver> npc_receiver(CGameObject&,CActor&,bool require_capacity=false) noexcept;
+managed_supply::world_drop::Status poll_npc_handoff(const managed_supply::npc_handoff::Ticket&,const managed_supply::world_drop::Key&,CGameObject&,CActor&) noexcept;
 void gone(std::uint16_t local) noexcept;
 // Stock owner-thread lifecycle. Never call around a synthetic local proxy.
 void stock_parent_changing(CGameObject&,IGameObject* target) noexcept;

@@ -51,6 +51,8 @@ struct NativeGuestStage {
         bool subscribed{},handling{};std::uint32_t seen{},sent{};
         Clock::time_point accepted_at{},expires{},request_at{};
         std::optional<native_guest_dialogue::Request> pending;
+        struct DeferredChoice{native_guest_dialogue::Request request;native_guest_dialogue::Outcome before;};
+        std::optional<DeferredChoice> deferred;
         native_guest_dialogue::Outcome current{native_guest_dialogue::Status::idle,{},{},{},{},{}};
         std::optional<std::pair<std::uint32_t,native_guest_dialogue::Outcome>> response;
         std::deque<std::pair<Clock::time_point,native_guest_dialogue::Event>> events;

@@ -14,6 +14,8 @@ struct Origin {
     personal::Binding member;
     std::filesystem::path transfer;
     std::uint16_t port{};
+    std::uint64_t checksum{};
+    bootstrap::Basis basis=bootstrap::Basis::checkpoint_bound;
 };
 inline bool stock_map(std::string_view adapter)noexcept{
     return adapter=="openxray16:zaton"||adapter=="openxray16:jupiter"||adapter=="openxray16:pripyat";
@@ -26,11 +28,11 @@ inline std::optional<Origin> origin(const bootstrap::Offer& verified,party_profi
     const native_guest_role::Frame& installed){
     const auto m=dropin_local::describe(verified.target,world,verified.campaign,verified.base);
     if(!m||!stock_map(m->target.adapter)||!port||!transfer.is_absolute()||transfer.filename()!="transfer"||
-       !bootstrap::wire::codec::token_ok(verified.token)||verified.token.epoch!=m->base.epoch||
+       !bootstrap::wire::codec::token_ok(verified.token)||verified.token.epoch!=m->base.epoch||!verified.checksum||!bootstrap::valid(verified.basis)||
        !native_guest_role::valid(installed)||installed.op!=native_guest_role::Op::grant||
        !(installed.scope.token==verified.token)||installed.scope.identity.member!=member.player()||
        member.manifest()!=m->target.manifest||member.campaign()!=m->campaign)return {};
-    return Origin{*m,verified.token,member,transfer,port};
+    return Origin{*m,verified.token,member,transfer,port,verified.checksum,verified.basis};
 }
 inline bool compatible(const Origin& old,const dropin_local::Manifest& fresh,const personal::Binding& member,
     const std::filesystem::path& transfer,std::uint16_t port){
@@ -44,13 +46,33 @@ inline bool successor(const Origin& old,const dropin_local::Manifest& fresh,cons
     return compatible(old,fresh,member,transfer,port)&&bootstrap::newer(fresh.base,old.previous.base)&&
         (fresh.base.epoch!=old.previous.base.epoch||fresh.target.adapter==old.previous.target.adapter);
 }
+// A transient guest socket loss need not force a new host save: the
+// original live Host may still own the exact immutable offered baseline.
+// This candidate is NOT authority by itself; the new live offer must prove
+// the same host/session/base and a genuinely new probe identity below.
+inline bool same_baseline(const Origin& old,const dropin_local::Manifest& fresh,const personal::Binding& member,
+    const std::filesystem::path& transfer,std::uint16_t port){
+    return old.basis==bootstrap::Basis::live_after_save&&old.checksum&&
+        compatible(old,fresh,member,transfer,port)&&dropin_local::same(old.previous,fresh);
+}
+inline bool candidate(const Origin& old,const dropin_local::Manifest& fresh,const personal::Binding& member,
+    const std::filesystem::path& transfer,std::uint16_t port){
+    return successor(old,fresh,member,transfer,port)||same_baseline(old,fresh,member,transfer,port);
+}
 inline bool matches(const Origin& old,const dropin_local::Manifest& fresh,const bootstrap::Offer& live){
-    if(!successor(old,fresh,old.member,old.transfer,old.port)||!(fresh.base==live.base)||fresh.campaign!=live.campaign||
+    if(!candidate(old,fresh,old.member,old.transfer,old.port)||!(fresh.base==live.base)||fresh.campaign!=live.campaign||
        fresh.target.adapter!=live.target.adapter||!bootstrap::compatible_world(fresh.target,live.target)||
        !bootstrap::wire::codec::token_ok(live.token)||live.token==old.socket||live.token.epoch!=fresh.base.epoch||
        !bootstrap::valid(live.basis))return false;
-    // The host can keep its exact session during a same-map save/rollback.
-    // A real map/connection restart instead needs a new, later host epoch.
+    // Host::offer assigns monotonic peer/offer serials in one actual
+    // transport session, and Host::fence prevents reissuing this base after
+    // save/load/travel. Same-base reconnect additionally requires the same
+    // immutable snapshot checksum and exact live-after-save basis. A stored
+    // file alone, an old Probe token or a restarted host cannot satisfy it.
+    if(same_baseline(old,fresh,old.member,old.transfer,old.port))
+        return live.token.session==old.socket.session&&live.token.peer>old.socket.peer&&live.token.serial>old.socket.serial&&
+            live.basis==old.basis&&live.checksum==old.checksum;
+    // New checkpoint/route must advance the authoritative baseline.
     return fresh.base.epoch==old.previous.base.epoch?live.token.session==old.socket.session:live.token.session!=old.socket.session;
 }
 inline bool returning_group(const personal::CheckpointResult& group,const personal::Binding& member){

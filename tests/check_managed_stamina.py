@@ -13,7 +13,7 @@ condition=(root/'adapters/openxray16/managed_stamina_native.inc').read_text()
 def ordered(source,*seams):
     at=0
     for seam in seams:at=source.index(seam,at)+len(seam)
-ordered(source[source.index('HostController::stamina('):], 'verified_managed_motion_scope(', 'resolve(', 'stamina_clock.advance(', 'Level().GetGameTime()', 'OXRMP_ManagedStamina(')
+ordered(source[source.index('HostController::stamina('):], 'resolve(', 'verified_managed_motion_scope(', 'recheck(*r,true)', 'stamina_clock.advance(', 'Level().GetGameTime()', 'OXRMP_ManagedStamina(')
 ordered(frame,'controller.observe(', 'publish_solved_body_observation(', 'controller.stamina(', 'controller.drive(')
 ordered(condition,'OXRMP_MotionConditionLoaded(', 'SetConditionDeltaTime(seconds)', 'ConditionWalk(', 'ConditionStand(', 'SetPower(GetPower())', 'SetConditionDeltaTime(0.f)')
 assert 'owner==g_actor' in condition and 'owner->g_Alive()' in condition

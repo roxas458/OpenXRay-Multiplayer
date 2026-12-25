@@ -78,3 +78,53 @@ fills the bounded scene/pose lanes, queues control replies in the retained space
 holds ACK processing for 200 ms, and checks ordered arrival plus bulk resumption.
 It is registered for the matched user-triggered tests; source review is not a
 measured retail-game WAN benchmark.
+
+## Deferred original dialogue transaction
+
+The existing OV7 dialogue stream can retain exactly one genuine native
+original-choice transaction while its stock item transfer is in progress.
+`pending` is strictly a local callback marker and is not valid on the wire;
+subscribing, beginning or cancelling a conversation cannot create a deferred
+choice. The original verified offer, contact, selected row, ordinal and
+actually received role ACK remain unchanged. The native provider may poll
+only the exact still-current reservation, and completion additionally names
+that original Request (including its original ACK), not only the peer/lease.
+A wrong, duplicate or successor request cannot consume that reservation.
+
+A native provider still has to revalidate its actual NPC, private custody,
+stock world and canonical quest transition. The final host outcome must
+follow the original selected text/contact; an incompatible deferred result
+is recovery rather than an invented successful quest. Only then is a reliable
+private response and accepted shared speech event emitted once. The existing
+synchronous dialogue path uses the same final validation. Waiting beyond the
+previous three-second client timeout does not clear an outstanding request or
+permit a new choice/cancel; only the exact reply or actual new role clears it.
+The already rendered prior offer remains an inert reference while the request
+is outstanding, not a renewed NPC offer or an additional native action.
+
+The extended two-peer ENet regression source holds a deferred choice beyond
+that prior timeout, refuses wrong owner/ordinal and duplicate completion,
+checks there is no speculative speech/quest success, then supplies a fixture
+final result and verifies the canonical journal plus isolated reconnect.
+This transport alone is not proof of arbitrary stock Lua item handoff support.
+
+### Temporary issued-ACK age gap
+
+The host role's existing lifetime is measured from the actual ACK arrival; a
+native action's permission is measured from the original sent grant. At WAN
+latency the latter can expire briefly while the *same* role is still live.
+OV7 retains its original deferred reservation, ordinal and queued reply across
+that gap. Pending unconsumed requests and visits still expire at their original
+bound; there is no native mutation, speech, reply or TTL refresh without a
+fresh issued ACK. The read-only `native_guest_dialogue_retained(lease, request)`
+indicates whether a provider may keep waiting for that exact original request;
+it is not action permission. The normal deferred accessor and completion both
+still require the fresh ACK. A retired owner, disconnected socket or changed
+world invalidates the reservation outright.
+
+The extended real relay fixture pauses only Fox's own ACK stream at 180/200 ms
+RTT while maintaining source/pose/control refresh, observes the issued-age gap,
+checks that completion is refused but the exact reservation survives, then
+resumes ACKs and completes once. A separate unresolved choice is actually
+disconnected, and its old reservation cannot complete under the rejoined role.
+These network regressions are registered but require the developer-run tests.

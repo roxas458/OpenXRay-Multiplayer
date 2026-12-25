@@ -670,7 +670,7 @@ public:
         if(!configured(origin))return;
         cancel();
         if(retry_.arm(std::move(origin),dropin_menu::time_ms()))
-            Msg("OXRMP: waiting for a fresh common host snapshot; a title key or click cancels automatic rejoin");
+            Msg("OXRMP: waiting for a current verified host snapshot; a title key or click cancels automatic rejoin");
     }
     void cancel(){reset_attempt();retry_.clear();check_at_=0;}
     void tick(){
@@ -710,7 +710,7 @@ public:
             // only its restricted stock CLevel. Never retry a failed load.
             const bool queued=queue(std::move(ticket),*asset);
             cancel();
-            if(queued)Msg("OXRMP: fresh common snapshot verified; reopening the guest frontend with a new pairing");
+            if(queued)Msg("OXRMP: current host snapshot verified; reopening the guest frontend with a new pairing");
             else Msg("OXRMP: automatic rejoin queue refused; use the cooperative menu");
             return;
         }
@@ -720,7 +720,7 @@ public:
         const auto actual=dropin_local::discover(old->transfer);if(!actual)return;
         const auto binding=dropin_local::configured()==old->transfer?dropin_member::configured_binding(actual->target,actual->campaign):std::nullopt;
         if(!binding||!managed_rejoin::compatible(*old,*actual,*binding,old->transfer,old->port)){fail();return;}
-        if(!managed_rejoin::successor(*old,*actual,*binding,old->transfer,old->port))return; // do not reconnect to stale image
+        if(!managed_rejoin::candidate(*old,*actual,*binding,old->transfer,old->port))return; // still needs fresh live Probe proof
         if(!managed_rejoin::durable_returning(*old,*actual)){fail();return;} // a missing group never creates another starter kit
         if(!retry_.attempt(now))return;
         candidate_=*actual;probe_.require_candidate(*candidate_);

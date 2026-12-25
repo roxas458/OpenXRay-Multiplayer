@@ -131,10 +131,24 @@ int main(){
     const auto old=publish(profile,71,1);(void)old;
     native_guest_role::Scope scope{test::current_offer->token,99,1,1,1,{8,9,10,member->player()}};
     const auto origin=managed_rejoin::origin(*test::current_offer,world,*member,dir,29860,{native_guest_role::Op::grant,scope,1,{17,30}});CHECK(origin);
+    const auto original_offer=*test::current_offer;
     RejoinRunner runner;loading=&old_level;g_pGameLevel=&old_level;disconnect_requested=true;
     runner.arm(*origin);runner.tick();CHECK(!test::probes&&!test::queues); // native inverse not complete
     loading=nullptr;g_pGameLevel=nullptr;disconnect_requested=false;
-    runner.tick();CHECK(!test::probes&&!test::queues); // stale candidate
+    runner.tick();CHECK(test::probes==1&&!test::queues); // same local file only nominates a fresh probe
+    runner.tick();CHECK(test::file_checks==1&&!test::queues);
+    test::bytes_ready=true;runner.tick();CHECK(test::asset_checks==1&&!test::queues);
+    test::assets_ready=true;runner.tick();CHECK(!test::queues); // old identical socket token rejected
+    // Actual new transport peer/serial in the exact existing host session
+    // with unchanged snapshot checksum and durable group can return without
+    // an extra host save. The host still independently admits the member.
+    auto returned=original_offer;returned.token.peer++;returned.token.serial++;
+    test::current_offer=returned;runner.arm(*origin);runner.tick();CHECK(test::probes==2);
+    runner.tick();runner.tick();runner.tick();CHECK(test::queues==1&&test::queued_level==profile.adapter);
+    runner.tick();CHECK(test::queues==1);
+    // Continue separately with fresh checkpoint and cross-map regression.
+    test::probes=test::file_checks=test::asset_checks=test::queues=0;
+    test::bytes_ready=test::assets_ready=false;runner.arm(*origin);
     publish(profile,71,2);test::clock_ms+=managed_rejoin::retry_ms;
     runner.tick();CHECK(test::probes==1&&!test::queues);
     runner.tick();runner.tick();CHECK(test::file_checks==1&&!test::asset_checks&&!test::queues);
@@ -153,5 +167,5 @@ int main(){
     test::clock_ms+=managed_rejoin::retry_ms;runner.tick();runner.tick();runner.tick();runner.tick();runner.tick();
     CHECK(test::queues==2&&test::queued_level==next.adapter);
     runner.tick();CHECK(test::queues==2);
-    std::cout<<"NATIVE_MANAGED_REJOIN_RUNNER_OK actual coordinator: teardown, stale/cancel, fresh file+asset and same new map, no duplicate queue\n";
+    std::cout<<"NATIVE_MANAGED_REJOIN_RUNNER_OK actual coordinator: teardown, stale token, live same-base/cancel, fresh file+asset and same new map, no duplicate queue\n";
 }

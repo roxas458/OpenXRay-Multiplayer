@@ -19,8 +19,15 @@ body and does not change those exclusion rules.
 * `drive` first accepts neutral input only, permitting a real initial solver
   step without circularly needing a guest gameplay ACK. Nonzero intent
   requires current actual managed role ACK; original host receipt time and
-  one-shot jump edge are retained, and ACK loss retires stored input. Native
-  callbacks are followed by exact current actor/body re-resolution before
+  one-shot jump edge are retained. The native grant issue and ACK receipt
+  have different freshness clocks; a brief lack of a current grant can
+  happen while the exact role remains live. Neutralize current movement,
+  clear the held sample and pulse, and retain the sequence/lifetime fence.
+  Only a genuinely new exact-role receipt strictly after the last gap
+  may resume movement, with no pre-gap jump pulse or banked stamina time.
+  Actual transport withdrawal, body loss or lifetime teardown remains
+  irreversible. Native callbacks are followed by exact current actor/body
+  re-resolution before
   further mutations. No local guest pose is accepted.
 * The closed movement plan uses the real local actor configuration and
   independent actual inventory/backpack and condition. It calls native
@@ -76,6 +83,10 @@ never renews old edge time. Host polling before the first ACK is neutral;
 no input is admitted until a current exact positive receipt. The host
 Endpoint alone can mint the `AcceptedWish` consumed by the native owner.
 Stale lease/role, new world, missing ACK or proof loss cannot replay it.
+A renewed exact ACK on the same live role does not port a previous held
+sample across the gap. A fresh ordinal and original arrival strictly after
+the gap are required; an older jump edge is discarded even when carried
+by a new movement sample. No ACK/source/input TTL or protocol is extended.
 
 This is not standalone gameplay readiness. Stock participant damage,
 condition progression, animation, item/combat actions and interactive

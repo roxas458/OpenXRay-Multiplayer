@@ -17,6 +17,13 @@ int main(){
     for(std::size_t n=0;n<data.size();++n)CHECK(!nd::wire::reply(data.data(),n));
     auto invalid=reply;invalid.value.status=nd::Status::committed;CHECK(nd::wire::encode(invalid).empty());
     invalid=reply;invalid.value.options[0]="\x01";CHECK(nd::wire::encode(invalid).empty());
+    const nd::Outcome before{nd::Status::offered,npc,101,{"One","Two","Three"},{},{}};
+    const nd::Outcome local_pending{nd::Status::pending,{},{},{},{},{}};
+    CHECK(nd::defer_choice(req,before,local_pending)&&!nd::valid(local_pending)&&nd::same_request(req,*r));
+    invalid=reply;invalid.value=local_pending;CHECK(nd::wire::encode(invalid).empty());
+    auto later=req;++later.ordinal;CHECK(!nd::same_request(req,later));
+    later=req;later.verb=nd::Verb::cancel;later.row=0;CHECK(!nd::defer_choice(later,before,local_pending));
+
     nd::Event event{ack,7,3,npc,"Yes","Thank you",true};data=nd::wire::encode(event);
     const auto seen=nd::wire::event(data.data(),data.size());CHECK(seen&&seen->speaker==3&&seen->selected=="Yes"&&seen->committed);
     for(std::size_t n=0;n<data.size();++n)CHECK(!nd::wire::event(data.data(),n));

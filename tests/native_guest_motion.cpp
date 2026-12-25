@@ -49,6 +49,36 @@ int main()try{
     CHECK(received.push_received(wrong,{in2,300,90},310));CHECK(!received.take(wrong,320)->jump);
     CHECK(!received.push_received(wrong,{in2,300,{}},321));
 
+    // Native publication or an issued ACK can briefly expire while the
+    // exact role is still live. The solver must become neutral, then accept
+    // only genuinely new receipt times, never old sequence/held jump data.
+    m::Inbox gap;CHECK(gap.bind(wrong));
+    CHECK(gap.push_received(wrong,{in,100,100},100));
+    gap.suspend(140);CHECK(!gap.take(wrong,141));CHECK(!gap.bind(wrong));
+    auto fresh=in;fresh.ordinal=2;
+    CHECK(!gap.push_received(wrong,{fresh,140,140},141)); // same-millisecond boundary is conservative
+    CHECK(!gap.push_received(wrong,{fresh,130,130},142)); // queued pre-gap move
+    CHECK(gap.push_received(wrong,{fresh,150,139},150)); // fresh move, but pre-gap jump
+    auto resumed=gap.take(wrong,150);CHECK(resumed&&resumed->wish==forward&&!resumed->jump);
+    CHECK(!gap.push_received(wrong,{fresh,151,151},151)); // ordinal retained across recovery
+    gap.suspend(170);gap.suspend(165); // clock/order regression cannot shorten the fence
+    fresh.ordinal=3;
+    CHECK(!gap.take(wrong,180)&&!gap.push_received(wrong,{fresh,169,169},180));
+    oxrmp::lifetime::Owner alternate;auto wrong_live=wrong;wrong_live.lease=alternate.mark();
+    CHECK(!gap.push_received(wrong_live,{fresh,181,181},181)); // different live native lifetime
+    CHECK(!gap.push_received(key,{fresh,181,181},181)); // different retired native lifetime
+    CHECK(gap.push_received(wrong,{fresh,181,181},181));
+    CHECK(gap.take(wrong,181)->jump&&!gap.take(wrong,182)->jump);
+    gap.retire();gap.suspend(183);fresh.ordinal=4;
+    CHECK(!gap.bind(wrong)&&!gap.push_received(wrong,{fresh,190,190},190)&&!gap.take(wrong,190));
+    // Direct closed-input hold history also cannot turn an old held button
+    // into a new edge merely because publication was interrupted.
+    m::Inbox direct_gap;CHECK(direct_gap.bind(wrong));
+    CHECK(direct_gap.push(wrong,1,held,100));direct_gap.suspend(140);
+    CHECK(!direct_gap.take(wrong,141));CHECK(direct_gap.push(wrong,2,held,150));
+    CHECK(!direct_gap.take(wrong,150)->jump);CHECK(direct_gap.push(wrong,3,forward,170));
+    CHECK(direct_gap.push(wrong,4,held,190));CHECK(direct_gap.take(wrong,190)->jump);
+
     const m::Factors f{10.f,2.f,1.5f,.5f,.25f,.8f,.9f,5.f,1.f,1.f};
     m::Restrictions r{true,true,true,true,false}; // can move/run/jump, grounded, actual weapon not aiming
     auto plan=m::plan({forward,false},f,r,m::Box::standing);CHECK(plan&&close_enough(plan->local_x,0)&&close_enough(plan->local_z,20.f)&&plan->accelerated);

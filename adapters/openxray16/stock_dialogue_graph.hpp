@@ -103,10 +103,11 @@ inline bool valid(const Frame& f){
     for(const auto& read:f.info_reads)if(!tq::id(read.first))return false;
     for(const auto& [id,d]:f.effects){const auto* n=f.graph.get(id);if(!n||n->info.empty()||d.dialogue!=f.graph.id||
        d.phrase!=id||d.give_info!=n->info||!tq::compatible(d,f.journal)||!tq::projected_bags(d,f.scope,f.bags))return false;
-        if(d.reward){
-            // Exact terminal member speech only. Never pay an NPC or skip
-            // an intermediate original action in order to reach a task.
-            if(n->action!=d.reward->action||!n->next.empty()||!parity->at(id))return false;
+        if(d.reward||d.item_payment){
+            // Exact terminal member speech only. Never skip an intermediate
+            // original action or substitute a debit for a real NPC handoff.
+            const auto& action=d.reward?d.reward->action:d.item_payment->action;
+            if(n->action!=action||!n->next.empty()||!parity->at(id))return false;
         }else if(!n->action.empty())return false;
     }
     return true;
@@ -144,7 +145,8 @@ class Session final{
     static bool viable(const Frame& f,const Node& n,std::map<std::string,bool>& memo){
         auto old=memo.find(n.id);if(old!=memo.end())return old->second;
         const auto effect=f.effects.find(n.id);
-        const bool reward=effect!=f.effects.end()&&effect->second.reward&&effect->second.reward->action==n.action;
+        const bool reward=effect!=f.effects.end()&&
+            ((effect->second.reward&&effect->second.reward->action==n.action)||(effect->second.item_payment&&effect->second.item_payment->action==n.action));
         bool ok=false;if(eligible(f,n)&&(n.action.empty()||reward)){
             if(n.next.empty())ok=n.info.empty()||f.effects.count(n.id);
             else if(const auto* npc=npc_after(f,n)){

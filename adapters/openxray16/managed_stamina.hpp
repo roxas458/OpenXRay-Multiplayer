@@ -9,6 +9,8 @@ namespace oxrmp::managed_stamina {
 class Clock final {
     std::uint64_t step_{},time_{};bool eligible_{};
 public:
+    // Authority may disappear on a frame without a new solved step.
+    void gap()noexcept{eligible_=false;}
     std::optional<float> advance(std::uint64_t step,std::uint64_t game_ms,float factor,bool eligible)noexcept{
         if(!step||step<=step_)return {};
         const auto old=time_;const bool prior=eligible_&&step_;

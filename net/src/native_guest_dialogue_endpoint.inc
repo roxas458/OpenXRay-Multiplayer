@@ -15,19 +15,17 @@ std::optional<native_guest_dialogue::Outcome> Endpoint::native_guest_dialogue_vi
     const auto role=native_guest_role_view(verified,local,grant,owner);const auto& reply=p_->native_guest_dialogue_reply;
     if(!role||!reply||!p_->native_guest_dialogue_subscribed||!p_->native_guest_role_ack||!nr::follows(reply->ack.scope,role->scope)||
        reply->ack.solved.role!=role->solved.role||reply->ack.sequence>p_->native_guest_role_ack||
-       (native_guest_dialogue::has_offer(reply->value.status)&&Clock::now()-p_->native_guest_dialogue_received>=std::chrono::seconds(20)))return {};
+       (native_guest_dialogue::has_offer(reply->value.status)&&!p_->native_guest_dialogue_outstanding&&
+        Clock::now()-p_->native_guest_dialogue_received>=std::chrono::seconds(20)))return {};
     return reply->value;
 }
 bool Endpoint::submit_native_guest_dialogue(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& owner,
     native_guest_dialogue::Verb verb,std::uint64_t token,std::uint8_t row){
     namespace nd=native_guest_dialogue;
     const auto now=Clock::now();const auto current=native_guest_dialogue_view(verified,local,grant,owner);const auto ack=p_->dialogue_guest_ack(now);
-    // A timed-out request is not retried automatically. A subsequent
-    // deliberate key press may use a NEW ordinal; the old token still must
-    // match the host's actual offer and cannot replay a committed quest.
-    if(p_->native_guest_dialogue_outstanding&&now-p_->native_guest_dialogue_sent>=std::chrono::seconds(3)){
-        p_->native_guest_dialogue_outstanding.reset();p_->native_guest_dialogue_before.reset();
-    }
+    // A choice might already be undergoing a real native item handoff. A
+    // timeout does not clear the original ordinal, offer or prior outcome.
+    // Only its exact final receipt or a genuinely new role can unblock input.
     if(!current||!ack||!p_->remote||verb==nd::Verb::subscribe||p_->native_guest_dialogue_outstanding||
        p_->native_guest_dialogue_ordinal==UINT32_MAX||(p_->native_guest_dialogue_ordinal&&now-p_->native_guest_dialogue_sent<std::chrono::milliseconds(100)))return false;
     if(verb==nd::Verb::begin&&nd::has_offer(current->status))return false;
@@ -54,7 +52,8 @@ bool Endpoint::handle_native_guest_dialogue(const observer_control::Lease& lease
         auto& d=row.second.control->native_guest.dialogue;
         if(!ack||!d.subscribed||!d.pending||d.handling||d.response)return false;
         p_->dialogue_expire(row.second,now);if(!d.pending||d.response)return false;
-        if(!nr::same_owner(d.pending->ack.scope,ack->scope)||d.pending->ack.solved.role!=ack->solved.role)return false;
+        if(!nr::follows(d.pending->ack.scope,ack->scope)||d.pending->ack.solved.role!=ack->solved.role||
+           d.pending->ack.sequence>ack->sequence||d.pending->ack.solved.step>ack->solved.step)return false;
         // A retained choice is not permission to act on an expired visit.
         // dialogue_expire leaves the outstanding pending offer intact; check
         // it again in the owner frame before the callback can have effects.
@@ -79,35 +78,47 @@ bool Endpoint::handle_native_guest_dialogue(const observer_control::Lease& lease
     const nd::Accepted intent(lease,*request,received);
     nd::Outcome result;
     try{if(intent.live(native_guest_motion::millis()))result=handle(intent);}catch(...){result={nd::Status::recovery,{},{},{},{},{}};}
-    // An actual native owner can close/revoke after applying a quest; no stale
-    // transport result or replay is emitted on a replacement role.
+    // An actual native owner can close/revoke after applying a quest. Do
+    // not send anything to a replacement role or implicitly free a pending
+    // native transaction. Deferred is a single LOCAL owner reservation.
+    const bool defer=nd::defer_choice(*request,before,result);
     const auto now=Clock::now();
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
-        auto ack=p_->dialogue_host_ack(row.first,row.second,now);auto& d=row.second.control->native_guest.dialogue;
-        if(!ack||!d.subscribed||!d.handling||!nr::same_owner(request->ack.scope,ack->scope)||request->ack.solved.role!=ack->solved.role){d.handling=false;return false;}
-        // An unrelated out-of-order packet cannot extend this native action.
-        // Seen ordinals are consumed before enqueue; only the claimed request
-        // is resolved here, even if a duplicate/new request arrived reentrantly.
-        d.handling=false;
-        if(!nd::follows_request(*request,before,result)||
-           ((nd::has_offer(result.status)||nd::accepted(result.status))&&!p_->dialogue_contact(result.contact,now)))result={nd::Status::denied,{},{},{},{},{}};
-        d.current=result;d.expires=now+std::chrono::seconds(20);d.response=std::make_pair(request->ordinal,result);
-        if(nd::accepted(result.status)&&p_->native_guest_dialogue_host_seq!=UINT32_MAX){
-            nd::Event event{*ack,++p_->native_guest_dialogue_host_seq,lease.peer(),result.contact,result.selected,result.npc_reply,result.status==nd::Status::committed};
-            if(nd::valid(event)){
-                if(p_->native_guest_dialogue_host_events.size()>=8)p_->native_guest_dialogue_host_events.pop_front();
-                p_->native_guest_dialogue_host_events.push_back(event);
-                for(auto& other:p_->probes){
-                    auto recipient=p_->dialogue_host_ack(other.first,other.second,now);if(!recipient||recipient->scope.world!=ack->scope.world||
-                       !other.second.control->native_guest.dialogue.subscribed||other.second.control->lease.offer().campaign!=lease.offer().campaign||
-                       other.second.control->lease.offer().base.level!=lease.offer().base.level)continue;
-                    auto& queue=other.second.control->native_guest.dialogue.events;
-                    if(queue.size()>=8)queue.pop_front();
-                    event.ack=*recipient;queue.emplace_back(now,event);
-                }
-            }
+        auto& d=row.second.control->native_guest.dialogue;
+        if(defer){
+            if(!d.subscribed||!d.handling||d.pending||d.response||d.deferred||d.seen!=request->ordinal||!(d.current==before))return false;
+            d.deferred=Impl::NativeGuestStage::DialogueStage::DeferredChoice{*request,before};return true;
         }
-        return true;
+        if(result.status==nd::Status::pending)result={nd::Status::recovery,{},{},{},{},{}};
+        return p_->finish_native_guest_dialogue(row.first,row.second,lease,*request,before,std::move(result),false,now);
+    }return false;
+}
+std::optional<native_guest_dialogue::Request> Endpoint::native_guest_dialogue_deferred(const observer_control::Lease& lease)const{
+    if(!lease.alive())return {};
+    for(const auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
+        const auto ack=p_->dialogue_host_ack(row.first,row.second,Clock::now());const auto& d=row.second.control->native_guest.dialogue;
+        if(ack&&p_->deferred_dialogue_current(d,*ack))return d.deferred->request;
+    }return {};
+}
+bool Endpoint::native_guest_dialogue_retained(const observer_control::Lease& lease,const native_guest_dialogue::Request& request)const{
+    namespace nd=native_guest_dialogue;
+    if(!lease.alive()||!nd::valid(request))return false;
+    for(const auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
+        const auto ack=p_->dialogue_host_retained_ack(row.first,row.second,Clock::now());const auto& d=row.second.control->native_guest.dialogue;
+        return ack&&p_->deferred_dialogue_current(d,*ack)&&nd::same_request(d.deferred->request,request);
+    }return false;
+}
+bool Endpoint::complete_native_guest_dialogue(const observer_control::Lease& lease,const native_guest_dialogue::Request& request,native_guest_dialogue::Outcome result){
+    namespace nd=native_guest_dialogue;
+    if(!lease.alive()||!nd::valid(request)||!nd::valid(result)||result.status==nd::Status::idle)return false;
+    for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
+        const auto now=Clock::now();const auto ack=p_->dialogue_host_ack(row.first,row.second,now);auto& d=row.second.control->native_guest.dialogue;
+        if(!ack||!p_->deferred_dialogue_current(d,*ack)||!nd::same_request(d.deferred->request,request))return false;
+        // Copy the immutable request/offer before the helper retires the
+        // retained slot. The native provider may retry this receipt, never
+        // the transaction, while the exact ACK is temporarily unavailable.
+        const auto original=*d.deferred;
+        return p_->finish_native_guest_dialogue(row.first,row.second,lease,original.request,original.before,std::move(result),true,now);
     }return false;
 }
 std::vector<native_guest_dialogue::Event> Endpoint::take_native_guest_dialogue_events(){

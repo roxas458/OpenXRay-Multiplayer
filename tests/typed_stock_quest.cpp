@@ -134,6 +134,49 @@ int main(){
     tq::Gate turn_in_cost;cost_offer=turn_in_cost.publish(purchase_finish,now);CHECK(cost_offer);
     auto swapped=purchase_finish;swapped.definition.reward->to_contact=false;swapped.definition.reward->from_contact=true;
     CHECK(!turn_in_cost.take(cost_offer->token,swapped,now)); // rebound callback direction never reuses prior offer
+    // Exact original single-medkit transfer to an ordinary NPC. The
+    // portable controller consumes the real native-owner child witness once;
+    // a debited bag on its own cannot advance the canonical task.
+    namespace lifecycle=native_guest_lifecycle;namespace debit=managed_supply::debit;
+    lifecycle::Gate items;int server_cookie{},base_cookie{},level_cookie{},host_cookie{},story_cookie{},item_entity{},item_object{},npc_entity{};
+    lifetime::Owner book_life,client_life,row_life,bag_life,item_life,wrong_birth;
+    CHECK(items.install({&server_cookie,&base_cookie,&level_cookie,&host_cookie,&story_cookie,0},book_life.mark(),&actor_object,[](void*,lifecycle::Boundary){return false;}));
+    const auto candidate=items.track_candidate(book_life.mark(),&native_owner,client_life.mark());CHECK(candidate);
+    const auto native_row=items.track_row(book_life.mark(),*candidate,scope.actor,&actor_object,row_life.mark());CHECK(native_row);
+    const auto child=items.track_child(book_life.mark(),*native_row,21,&item_entity,item_life.mark());CHECK(child);
+    auto for_item=s;for_item.scope=rewarded.scope;
+    for_item.bags.guest.custody=personal::State{};for_item.bags.guest.custody->money=for_item.bags.guest.money;
+    for_item.bags.guest.custody->items={{3,personal::Kind::medkit,1,1000,0}};
+    for_item.bags.guest.items={{21,&item_object,1.f}};
+    const auto before_item=*for_item.bags.guest.custody;
+    const auto after_item=debit::project(before_item,personal::Kind::medkit,1);CHECK(after_item);
+    debit::Plan plan{personal::Kind::medkit,1,before_item,*after_item,{{3,21,&item_object,&item_entity,item_life.mark(),*child}},bag_life.mark()};
+    for_item.definition.item_payment=tq::ItemPayment{"original_item_payment",plan,&npc_entity};
+    CHECK(tq::valid(for_item));
+    auto settled=tq::projected_bags(for_item.definition,for_item.scope,for_item.bags);CHECK(settled&&settled->guest.items.empty());
+    settled->guest.modify_frame++;settled->guest.custody->health=997;
+    tq::Delivery delivered{21,for_item.scope.npc,&item_entity,for_item.scope.contact,&npc_entity,item_life.mark(),bag_life.mark(),7};
+    auto wrong_delivery=delivered;wrong_delivery.npc_entity=&story_cookie;
+    auto wrong_unit=delivered;wrong_unit.birth=wrong_birth.mark();
+    auto wrong_money=*settled;++wrong_money.guest.money;wrong_money.guest.custody->money=wrong_money.guest.money;
+    tq::Gate unsafe;auto handoff_offer=unsafe.publish(for_item,now);CHECK(handoff_offer);
+    auto handoff_receipt=unsafe.take(handoff_offer->token,for_item,now);CHECK(handoff_receipt&&unsafe.begin_handoff(*handoff_receipt,for_item,now));
+    CHECK(!unsafe.finish(*handoff_receipt,for_item.scope,granted(),*settled)&&unsafe.poisoned()); // no NPC receipt
+    tq::Gate exact_handoff;handoff_offer=exact_handoff.publish(for_item,now);CHECK(handoff_offer);
+    handoff_receipt=exact_handoff.take(handoff_offer->token,for_item,now);CHECK(handoff_receipt);
+    CHECK(exact_handoff.begin_handoff(*handoff_receipt,for_item,now)&&!exact_handoff.begin_handoff(*handoff_receipt,for_item,now));
+    exact_handoff.deny_unstarted(*handoff_receipt);CHECK(!exact_handoff.publish(for_item,now)); // irreversible stage cannot be abandoned by normal deny
+    CHECK(!exact_handoff.claim_handoff(*handoff_receipt,for_item.scope,before(),for_item.bags,delivered,now)); // no actual debit
+    CHECK(!exact_handoff.claim_handoff(*handoff_receipt,for_item.scope,granted(),*settled,delivered,now)); // canonical already changed
+    CHECK(!exact_handoff.claim_handoff(*handoff_receipt,for_item.scope,before(),*settled,wrong_delivery,now));
+    CHECK(!exact_handoff.claim_handoff(*handoff_receipt,for_item.scope,before(),*settled,wrong_unit,now));
+    CHECK(!exact_handoff.claim_handoff(*handoff_receipt,for_item.scope,before(),wrong_money,delivered,now));
+    CHECK(!exact_handoff.claim_handoff(*handoff_receipt,for_item.scope,before(),*settled,delivered,now+tq::handoff_timeout));
+    CHECK(exact_handoff.claim_handoff(*handoff_receipt,for_item.scope,before(),*settled,delivered,now+std::chrono::seconds(2)));
+    CHECK(exact_handoff.handoff_ready(*handoff_receipt)&&!exact_handoff.claim_handoff(*handoff_receipt,for_item.scope,before(),*settled,delivered,now));
+    CHECK(exact_handoff.finish(*handoff_receipt,for_item.scope,granted(),*settled)&&!exact_handoff.handoff_ready(*handoff_receipt));
+    CHECK(!exact_handoff.finish(*handoff_receipt,for_item.scope,granted(),*settled)); // one canonical transition, no duplicate
+    CHECK(items.untrack_child(book_life.mark(),*child)&&items.untrack_row(book_life.mark(),*native_row)&&items.untrack_candidate(book_life.mark(),*candidate)&&items.close(book_life.mark()));
     tq::Gate stale;offer=stale.publish(s,now);CHECK(offer);CHECK(!stale.take(offer->token,s,now+std::chrono::seconds(9)));
     offer=stale.publish(s,now);CHECK(offer);lease.retire();CHECK(!stale.take(offer->token,s,now));
     std::cout<<"TYPED_STOCK_QUEST_CONTRACT_OK native-derived one transition, exact one-time private mint or conserved NPC transfer\n";

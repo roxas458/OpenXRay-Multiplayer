@@ -80,7 +80,7 @@ public:
         if(!native_auto_rejoin_requested()||!prior||!native_actor_capability_||required_rejoin_member_||required_initial_member_||
            !retry.live(now)||!current())return false;
         const auto local=local_binding();
-        if(!local||!managed_rejoin::successor(*prior,expected,*local,transfer_,port_)||
+        if(!local||!managed_rejoin::candidate(*prior,expected,*local,transfer_,port_)||
            !managed_rejoin::matches(*prior,expected,offer_)||!managed_rejoin::durable_returning(*prior,expected))return false;
         required_rejoin_member_=*local;required_rejoin_manifest_=expected;
         if(!retry.complete(expected,offer_,now)){required_rejoin_member_.reset();required_rejoin_manifest_.reset();return false;}

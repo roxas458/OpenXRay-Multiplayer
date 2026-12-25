@@ -4,6 +4,7 @@
 #include "managed_world_drop.hpp"
 #include "oxrmp/observer_control.hpp"
 #include "guest_story_scope.hpp"
+class CGameObject;
 namespace oxrmp::pending_inventory {
 using ManagedView=std::function<std::optional<personal::State>(const guest_story::Scope*)>;
 bool bind_managed_view(lifetime::Mark,const guest_story::Scope&,ManagedView) noexcept;
@@ -32,6 +33,17 @@ using PickupPoll=std::function<managed_supply::world_drop::Status(const guest_st
 bool bind_managed_world_pickup(lifetime::Mark,PickupBegin,PickupPoll) noexcept;
 bool managed_world_pickup_available(const guest_story::Scope&) noexcept;
 managed_supply::world_drop::Outcome begin_managed_world_pickup(const guest_story::Scope&) noexcept;
+using NpcHandoffReceipt=managed_supply::npc_handoff::Receipt;
+using NpcHandoffOutcome=managed_supply::npc_handoff::Outcome;
+using NpcHandoffPending=managed_supply::npc_handoff::Pending;
+using NpcBegin=std::function<std::optional<NpcHandoffPending>(const guest_story::Scope&,CGameObject&,const DebitPlan&)>;
+using NpcPoll=std::function<managed_supply::world_drop::Status(const guest_story::Scope&,CGameObject&,const managed_supply::npc_handoff::Ticket&,const managed_supply::world_drop::Key&)>;
+bool bind_managed_npc_handoff(lifetime::Mark,NpcBegin,NpcPoll) noexcept;
+bool managed_npc_handoff_available(const guest_story::Scope&) noexcept;
+NpcHandoffOutcome managed_npc_handoff_begin(const guest_story::Scope&,CGameObject&,const DebitPlan&) noexcept;
+NpcHandoffOutcome managed_npc_handoff_poll(const guest_story::Scope&,CGameObject&) noexcept;
+bool managed_npc_handoff_finish(const guest_story::Scope&,CGameObject&,const NpcHandoffReceipt&,bool canonical_committed) noexcept;
+void managed_npc_handoff_abort() noexcept;
 
 
 // Read-only actual host custody. Only an independently current acknowledged motion scope

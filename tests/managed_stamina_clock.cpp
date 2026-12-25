@@ -17,4 +17,9 @@ int main(){
     assert(!clock.advance(9,39000,10,true));assert(!clock.advance(10,39000,10,true));
     assert(!clock.advance(11,40000,0.f,true));
     assert(!clock.advance(12,40100,10.f,true)); // no carry from invalid prior factor
+    dt=clock.advance(13,40200,10.f,true);assert(dt);
+    clock.gap(); // no new physics step during gap; still discard banked time
+    assert(!clock.advance(13,40250,10.f,true));
+    assert(!clock.advance(14,40300,10.f,true));
+    dt=clock.advance(15,40400,10.f,true);assert(dt&&std::abs(*dt-.1f)<.00001f);
 }

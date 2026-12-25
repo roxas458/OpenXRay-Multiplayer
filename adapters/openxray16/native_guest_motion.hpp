@@ -36,16 +36,25 @@ class Inbox final {
     std::optional<Key> key_;
     std::optional<Wish> sample_;
     std::uint32_t seen_{};
-    std::uint64_t seen_at_{},sample_at_{},pulse_at_{};
-    bool held_jump_{},pulse_{},retired_{};
+    std::uint64_t seen_at_{},sample_at_{},pulse_at_{},fence_at_{};
+    bool held_jump_{},pulse_{},retired_{},fenced_{};
 public:
     bool bind(const Key& k)noexcept{
         if(retired_||key_||!valid(k))return false;
         key_=k;return true;
     }
     void retire()noexcept{retired_=true;key_.reset();sample_.reset();pulse_=false;held_jump_=false;}
+    // A current ACK may briefly be unavailable while the exact same role
+    // remains live. Neutralize held movement/edge, but keep the one-shot
+    // lifetime, sequence high-water and held button history. Only a new
+    // receipt strictly after this owner-local gap may resume movement.
+    void suspend(std::uint64_t now)noexcept{
+        if(retired_)return;
+        fenced_=true;fence_at_=std::max(fence_at_,now);sample_.reset();pulse_=false;
+    }
     bool push(const Key& k,std::uint32_t seq,const Wish& wish,std::uint64_t now)noexcept{
-        if(retired_||!key_||!same(*key_,k)||!valid(wish)||!seq||seq<=seen_||(seen_&&now<seen_at_))return false;
+        if(retired_||!key_||!same(*key_,k)||!valid(wish)||!seq||seq<=seen_||(seen_&&now<seen_at_)||
+           (fenced_&&now<=fence_at_))return false;
         seen_=seq;seen_at_=now;
         const bool edge=wish.jump&&!held_jump_;held_jump_=wish.jump;
         // A rate-rejected fresh ordinal and its jump edge are consumed. A
@@ -61,12 +70,12 @@ public:
     bool push_received(const Key& k,const native_guest_motion::Sample& s,std::uint64_t now)noexcept{
         const auto seq=s.frame.ordinal;const auto at=s.received_at;
         if(retired_||!key_||!same(*key_,k)||!valid(s.frame)||!seq||seq<=seen_||
-           (seen_&&at<seen_at_)||now<at||now-at>=companion_input::hold_ms||
+           (seen_&&at<seen_at_)||(fenced_&&at<=fence_at_)||now<at||now-at>=companion_input::hold_ms||
            (s.jump_at&&(*s.jump_at>at||now<*s.jump_at)))return false;
         seen_=seq;seen_at_=at;
         if(pulse_&&(now<pulse_at_||now-pulse_at_>=companion_input::hold_ms))pulse_=false;
         sample_=s.frame.wish;sample_at_=at;
-        if(s.jump_at&&now-*s.jump_at<companion_input::hold_ms){pulse_=true;pulse_at_=*s.jump_at;}
+        if(s.jump_at&&(!fenced_||*s.jump_at>fence_at_)&&now-*s.jump_at<companion_input::hold_ms){pulse_=true;pulse_at_=*s.jump_at;}
         return true;
     }
     std::optional<Intent> take(const Key& k,std::uint64_t now)noexcept{

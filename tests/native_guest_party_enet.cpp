@@ -34,7 +34,7 @@ struct Guest {
     std::optional<bootstrap::Offer> offer;std::optional<observer_control::Lease> lease;
     std::uint64_t grant{};native_guest::Registry source;
     lifetime::Owner scene,actor,game;std::optional<nr::LocalSource> local;
-    nr::Solved solved;std::optional<ng::Evidence> proof;std::optional<nr::HostEvidence> role;
+    nr::Solved solved;std::optional<ng::Evidence> proof;std::optional<nr::HostEvidence> role;bool ack_paused=false;
     Guest(personal::Binding b,std::uint64_t born,int x):binding(std::move(b)),birth(born),cm(x),solved{1000+born,1}{}
     std::optional<ng::View> actor_view()const{return offer?ep.native_guest_actor_view(*offer,binding,grant):std::nullopt;}
     std::optional<nr::Frame> role_view()const{return offer&&local?ep.native_guest_role_view(*offer,binding,grant,*local):std::nullopt;}
@@ -85,7 +85,7 @@ int main(int argc,char** argv)try{
         for(auto* g:{a.get(),b.get()}){
             if(g->proof)host.publish_guest_actor(*g->proof);
             if(g->role){++g->solved.step;host.publish_native_guest_role(*g->role);}
-            if(g->role_view())CHECK(g->ep.acknowledge_native_guest_role(*g->offer,g->binding,g->grant,*g->local));
+            if(!g->ack_paused&&g->role_view())CHECK(g->ep.acknowledge_native_guest_role(*g->offer,g->binding,g->grant,*g->local));
         }
         CHECK(host.sync_members().empty());
     };
@@ -230,11 +230,48 @@ int main(int argc,char** argv)try{
     wait("fox sees private choice",[&]{pump();auto r=a->ep.native_guest_dialogue_view(*a->offer,fox,a->grant,*a->local);return r&&r->token==101;});
     CHECK(!b->ep.submit_native_guest_dialogue(*b->offer,raven,b->grant,*b->local,nd::Verb::choose,101,0));
     wait("fox chooses",[&]{pump();return a->ep.submit_native_guest_dialogue(*a->offer,fox,a->grant,*a->local,nd::Verb::choose,101,0);});
-    unsigned commits=0;wait("fox owner commit",[&]{pump();return host.handle_native_guest_dialogue(*a->lease,[&](const nd::Accepted& intent){
-        CHECK(intent.lease().same_lifetime(*a->lease)&&intent.request().token==101);++commits;
-        journal.rows[0].phase=QuestPhase::completed;journal.rows[0].selected=false;CHECK(host.observe_journal(journal));
-        return nd::Outcome{nd::Status::committed,contact,0,{},"Ask Guide","Done"};
+    unsigned begins=0,commits=0;std::optional<nd::Request> original;
+    wait("fox deferred original choice",[&]{pump();return host.handle_native_guest_dialogue(*a->lease,[&](const nd::Accepted& intent){
+        CHECK(intent.lease().same_lifetime(*a->lease)&&intent.request().token==101);++begins;original=intent.request();
+        return nd::Outcome{nd::Status::pending,{},{},{},{},{}};
     });});
+    CHECK(original&&host.native_guest_dialogue_deferred(*a->lease)&&!host.native_guest_dialogue_deferred(*b->lease));
+    const nd::Outcome final_choice{nd::Status::committed,contact,0,{},"Ask Guide","Done"};
+    auto wrong=*original;++wrong.ordinal;
+    CHECK(!host.complete_native_guest_dialogue(*a->lease,wrong,final_choice)&&!host.complete_native_guest_dialogue(*b->lease,*original,final_choice));
+    // Real owner transaction still unresolved past the previous client's
+    // three-second timeout. The old offer stays inert; neither a new ordinal
+    // nor a synthetic dialogue/journal success may be emitted.
+    const auto pending_until=steady_clock::now()+milliseconds(3200);
+    if(argc==4){
+        // Both actual relay profiles carry 180/200ms RTT. Withhold only Fox's
+        // subsequent ACKs, continue genuine source/feedback/role refresh, and
+        // reach the interval after the original issued ACK expires but before
+        // its later host arrival expires. The old code erased the slot here.
+        a->ack_paused=true;
+        wait("same live role with aged issued ACK",[&]{pump();
+            CHECK(host.native_guest_role_request(*a->lease)); // not retired/reconnected
+            return !host.native_guest_role_current(*a->lease);});
+        CHECK(host.native_guest_dialogue_retained(*a->lease,*original)&&!host.native_guest_dialogue_retained(*a->lease,wrong));
+        CHECK(!host.native_guest_dialogue_deferred(*a->lease)&&!host.complete_native_guest_dialogue(*a->lease,*original,final_choice));
+        CHECK(!host.handle_native_guest_dialogue(*a->lease,[&](const nd::Accepted&){++begins;return nd::Outcome{};}));
+        CHECK(!a->ep.submit_native_guest_dialogue(*a->offer,fox,a->grant,*a->local,nd::Verb::choose,101,0));
+        a->ack_paused=false;
+        wait("same deferred ordinal after fresh ACK",[&]{pump();const auto retained=host.native_guest_dialogue_deferred(*a->lease);
+            return retained&&nd::same_request(*retained,*original);});
+    }
+    while(steady_clock::now()<pending_until){pump();const auto retained=host.native_guest_dialogue_deferred(*a->lease);
+        CHECK(retained&&nd::same_request(*retained,*original));
+        CHECK(!host.handle_native_guest_dialogue(*a->lease,[&](const nd::Accepted&){++begins;return nd::Outcome{};}));
+        CHECK(!a->ep.submit_native_guest_dialogue(*a->offer,fox,a->grant,*a->local,nd::Verb::choose,101,0));
+        CHECK(!a->ep.submit_native_guest_dialogue(*a->offer,fox,a->grant,*a->local,nd::Verb::cancel,101,0));
+        CHECK(host.take_native_guest_dialogue_events().empty()&&journal.rows[0].phase==QuestPhase::active);
+        std::this_thread::sleep_for(milliseconds(2));
+    }
+    CHECK(begins==1);++commits; // the test fixture's actual final owner result, no retail game claim
+    journal.rows[0].phase=QuestPhase::completed;journal.rows[0].selected=false;CHECK(host.observe_journal(journal));
+    wait("fox exact deferred completion",[&]{pump();return host.complete_native_guest_dialogue(*a->lease,*original,final_choice);});
+    CHECK(!host.native_guest_dialogue_deferred(*a->lease)&&!host.complete_native_guest_dialogue(*a->lease,*original,final_choice));
     std::array<unsigned,2> events{};
     wait("both choose event + completed journal",[&]{pump();for(unsigned i=0;i<2;++i){auto& g=i?*b:*a;
         for(const auto& e:g.ep.take_native_guest_dialogue_events(*g.offer,g.binding,g.grant,*g.local)){
@@ -246,10 +283,24 @@ int main(int argc,char** argv)try{
     const auto duplicate_offer=open(duplicate);CHECK(duplicate.request_observer_pairing(duplicate_offer,fox));
     const auto denial=steady_clock::now()+milliseconds(350);while(steady_clock::now()<denial){pump();std::this_thread::sleep_for(milliseconds(2));}
     CHECK(!duplicate.observer_pairing_ready(duplicate_offer)&&!host.observer_action_binding(*book.lease(duplicate_offer.token)));
+    // A real disconnect, unlike the temporary ACK gap, must revoke even an
+    // unresolved exact reservation. This fixture starts but never commits
+    // another offered choice, and a successor role cannot inherit it.
+    wait("fox next visit before disconnect",[&]{pump();return a->ep.submit_native_guest_dialogue(*a->offer,fox,a->grant,*a->local,nd::Verb::begin,0,0);});
+    wait("next private offer",[&]{pump();return host.handle_native_guest_dialogue(*a->lease,[&](const nd::Accepted&){
+        return nd::Outcome{nd::Status::offered,contact,202,{"Uncommitted handoff"},{},{}};});});
+    wait("next exact offer received",[&]{pump();const auto value=a->ep.native_guest_dialogue_view(*a->offer,fox,a->grant,*a->local);return value&&value->token==202;});
+    wait("next uncommitted choice",[&]{pump();return a->ep.submit_native_guest_dialogue(*a->offer,fox,a->grant,*a->local,nd::Verb::choose,202,0);});
+    std::optional<nd::Request> abandoned;
+    wait("uncommitted deferred reservation",[&]{pump();return host.handle_native_guest_dialogue(*a->lease,[&](const nd::Accepted& req){
+        abandoned=req.request();return nd::Outcome{nd::Status::pending,{},{},{},{},{}};});});
+    CHECK(abandoned&&host.native_guest_dialogue_retained(*a->lease,*abandoned));
     const auto old_offer=*a->offer;const auto old_lease=*a->lease;const auto old_local=*a->local;const auto old_grant=a->grant;
     a->proof.reset();a->role.reset();a->ep.close();
     wait("one disconnected exact grant retires",[&]{pump();return !book.lease(old_offer.token);});
     CHECK(!host.native_guest_role_current(old_lease)&&!host.observer_action_binding(old_lease)&&host.native_guest_role_current(*b->lease));
+    CHECK(!host.native_guest_dialogue_retained(old_lease,*abandoned)&&!host.native_guest_dialogue_deferred(old_lease)&&
+          !host.complete_native_guest_dialogue(old_lease,*abandoned,nd::Outcome{}));
     // Same host keeps running. Change canonical world while Fox is offline.
     drops.clear();source.clear();
     auto old_npc=npc;old_npc.life=AgentLife::retired;old_npc.health=0;CHECK(host.observe_agent(old_npc));
@@ -264,6 +315,9 @@ int main(int argc,char** argv)try{
     CHECK(host.native_guest_role_current(*a->lease)->solved.role==a->solved.role&&host.native_guest_role_current(*b->lease)->solved.role==b->solved.role);
     CHECK(!a->ep.native_guest_action_view(old_offer,fox,old_grant,old_local));
     CHECK(!host.handle_native_guest_action(old_lease,consume));
+    CHECK(!host.native_guest_dialogue_deferred(old_lease)&&!host.complete_native_guest_dialogue(old_lease,*original,final_choice)&&
+          !host.complete_native_guest_dialogue(*a->lease,*original,final_choice));
+    CHECK(!host.native_guest_dialogue_retained(*a->lease,*abandoned)&&!host.complete_native_guest_dialogue(*a->lease,*abandoned,nd::Outcome{}));
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::use_medkit));
     wait("new role new action capability",[&]{pump();a->ep.subscribe_native_guest_action(*a->offer,fox,a->grant,*a->local);
         (void)subscribe_owner(*a);auto value=action_view(*a);return value&&value->status==na::Status::idle;});

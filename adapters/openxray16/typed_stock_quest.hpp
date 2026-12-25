@@ -1,5 +1,6 @@
 #pragma once
 #include "stock_quest_witness.hpp"
+#include "managed_supply_debit.hpp"
 #include "oxrmp/local_lifetime.hpp"
 #include "oxrmp/personal_profile.hpp"
 #include <chrono>
@@ -23,6 +24,13 @@ struct MintReward {
     std::string action;std::uint32_t amount{};bool from_contact{},to_contact{};
     bool operator==(const MintReward& b)const{return std::tie(action,amount,from_contact,to_contact)==std::tie(b.action,b.amount,b.from_contact,b.to_contact);}
 };
+// Only the original direct member->NPC medkit handoff. The exact native
+// private unit is selected by the owner, never by a packet or guessed section.
+// Retain its real birth through the stock adoption and ordinary NPC receipt.
+struct ItemPayment{
+    std::string action;managed_supply::debit::Plan plan;const void* npc_entity{};
+    bool operator==(const ItemPayment& b)const{return action==b.action&&npc_entity==b.npc_entity&&managed_supply::debit::same(plan,b.plan);}
+};
 struct Definition{
     Kind kind{};std::string dialogue,phrase,give_info,task,complete_info,label;
     std::vector<std::string> have,lacks;
@@ -33,6 +41,7 @@ struct Definition{
     std::vector<std::string> source_identity;
     std::vector<Sibling> siblings{};
     std::optional<MintReward> reward{};
+    std::optional<ItemPayment> item_payment{};
 };
 inline bool id(std::string_view s){if(s.empty()||s.size()>128)return false;for(char c:s)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'||c==':'))return false;return true;}
 inline bool valid(const Definition& d){
@@ -44,6 +53,10 @@ inline bool valid(const Definition& d){
     if(d.siblings.size()>sibling_limit)return false;
     if(d.reward&&((d.kind!=Kind::finish&&!d.reward->to_contact)||(d.reward->from_contact&&d.reward->to_contact)||
                   !id(d.reward->action)||!d.reward->amount||d.reward->amount>20000u))return false;
+    if(d.item_payment){const auto& p=*d.item_payment;
+        if(d.reward||!id(p.action)||!p.npc_entity||p.plan.kind!=personal::Kind::medkit||p.plan.count!=1||
+           pending_inventory::medkit_count(p.plan.before)!=1||!managed_supply::debit::valid(p.plan)||p.npc_entity==p.plan.units.front().entity)return false;
+    }
     const JournalKey* prior=nullptr;
     for(const auto& sibling:d.siblings){
         if(!sibling.key.task||sibling.key.occurrence||(prior&&!(*prior<sibling.key))||!id(sibling.complete_info)||
@@ -54,7 +67,7 @@ inline bool valid(const Definition& d){
     if(d.kind==Kind::grant)return !d.root&&d.give_info!=d.complete_info;
     return d.kind==Kind::finish&&d.root&&d.root->task==journal_capture::content(d.task.c_str())&&!d.root->occurrence&&d.complete_info==d.give_info;
 }
-inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward);}
+inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment);}
 inline bool compatible(const Definition& d,const stock_quest::View& v){
     if(!valid(d)||!v.valid())return false;
     std::size_t active_siblings=0,matched=0;const auto hash=journal_capture::content(d.task.c_str());
@@ -155,15 +168,50 @@ inline std::optional<BagStamp> projected_bags(const Definition& d,const Scope& s
         }
         after.guest.custody->money=after.guest.money;
     }
+    if(d.item_payment){
+        const auto& p=*d.item_payment;const auto& unit=p.plan.units.front();
+        if(!s.managed||!verified_supply_bag(before.guest)||!before.guest.custody||!(*before.guest.custody==p.plan.before)||
+           p.npc_entity==s.contact||p.npc_entity==s.actor_object||p.npc_entity==s.native_owner)return {};
+        const auto found=std::find_if(after.guest.items.begin(),after.guest.items.end(),[&](const Item& i){return i.id==unit.native&&i.object==unit.object;});
+        if(found==after.guest.items.end())return {};
+        after.guest.items.erase(found);after.guest.custody=p.plan.after;
+        if(!valid(after,s))return {};
+    }
     return after;
+}
+// The exact native provider must prove stock NPC parent, inventory and ALife
+// custody before producing this local receipt. No item or NPC selector comes
+// from the network. A debit or a public world-drop appearance is NOT this.
+struct Delivery{
+    std::uint16_t item{},npc{};const void* item_entity{};const void* npc_object{};const void* npc_entity{};
+    lifetime::Mark birth,bag;std::uint64_t serial{};
+};
+inline bool matches_delivery(const ItemPayment& p,const Scope& s,const Delivery& x){
+    if(!managed_supply::debit::valid(p.plan)||p.plan.count!=1||!x.serial)return false;
+    const auto& item=p.plan.units.front();return x.item==item.native&&x.item_entity==item.entity&&x.birth.same(item.birth)&&
+        x.bag.same(p.plan.owner)&&x.npc==s.npc&&x.npc_object==s.contact&&x.npc_entity==p.npc_entity;
+}
+inline bool delivered_bags(const Definition& d,const Scope& s,const BagStamp& before,const BagStamp& current){
+    auto expected=projected_bags(d,s,before);
+    if(!d.item_payment||!expected||!valid(current,s)||!current.guest.custody||!current.guest.custody->health)return false;
+    // Actual native CInventory::ModifyFrame and independently sampled living
+    // health may advance during the wait. Every retained carried asset and
+    // both wallets remain exact; once claimed even these fields must match
+    // the same owner-frame canonical completion readback.
+    expected->guest.modify_frame=current.guest.modify_frame;
+    expected->guest.custody->health=current.guest.custody->health;
+    return *expected==current;
 }
 struct Snapshot{Scope scope;Definition definition;stock_quest::View journal;BagStamp bags;};
 inline bool valid(const Snapshot& s){return valid(s.scope)&&s.scope.context==s.journal.context&&compatible(s.definition,s.journal)&&projected_bags(s.definition,s.scope,s.bags).has_value();}
 inline bool same_snapshot(const Snapshot& a,const Snapshot& b){return valid(a)&&valid(b)&&same_scope(a.scope,b.scope)&&same_definition(a.definition,b.definition)&&a.journal.roots==b.journal.roots&&a.journal.book.rows==b.journal.book.rows&&a.bags==b.bags;}
 using Clock=std::chrono::steady_clock;
+inline constexpr auto handoff_timeout=std::chrono::seconds(12); // stock appearance (8s) + exact NPC take
 struct Offer{std::uint64_t token{};Kind kind{};std::string label;};
 class Gate final{
-    struct Pending{std::uint64_t token;Clock::time_point expires;Snapshot before;bool reward_claimed{};};
+    struct Pending{std::uint64_t token;Clock::time_point expires;Snapshot before;bool reward_claimed{};
+        bool handoff_started{};Clock::time_point handoff_deadline{};std::optional<BagStamp> delivered{};
+    };
     const std::thread::id thread_=std::this_thread::get_id();std::optional<Pending> pending_,inflight_;std::uint64_t next_{};bool poisoned_=false;
     bool owner()const noexcept{return thread_==std::this_thread::get_id();}
 public:
@@ -182,7 +230,34 @@ public:
     // Can consume a receipt before any native mutation; never after a
     // reward claim. The owner calls only from its pre-write refusal path.
     void deny_unstarted(const Receipt& r)noexcept{
-        if(owner()&&inflight_&&r.gate_==this&&r.token_==inflight_->token&&!inflight_->reward_claimed)inflight_.reset();
+        if(owner()&&inflight_&&r.gate_==this&&r.token_==inflight_->token&&!inflight_->reward_claimed&&!inflight_->handoff_started)inflight_.reset();
+    }
+    bool begin_handoff(const Receipt& r,const Snapshot& exact,Clock::time_point now)noexcept{
+        if(poisoned()||!inflight_||r.gate_!=this||r.token_!=inflight_->token||inflight_->handoff_started)return false;
+        try{
+            if(!inflight_->before.definition.item_payment||!same_snapshot(inflight_->before,exact))return false;
+            inflight_->handoff_started=true;inflight_->handoff_deadline=now+handoff_timeout;return true;
+        }catch(...){return false;}
+    }
+    // Only the native provider's definite pre-write refusal may abandon the
+    // claimed receipt. A timeout, missing NPC or partial promotion is a fault.
+    void deny_handoff_before_write(const Receipt& r)noexcept{
+        if(owner()&&inflight_&&r.gate_==this&&r.token_==inflight_->token&&inflight_->handoff_started&&!inflight_->delivered)inflight_.reset();
+    }
+    bool claim_handoff(const Receipt& r,const Scope& scope,const stock_quest::View& unchanged,const BagStamp& current,
+                       const Delivery& delivered,Clock::time_point now)noexcept{
+        if(poisoned()||!inflight_||r.gate_!=this||r.token_!=inflight_->token||!inflight_->handoff_started||inflight_->delivered||
+           now>=inflight_->handoff_deadline)return false;
+        try{
+            const auto& b=inflight_->before;
+            if(!b.definition.item_payment||!same_scope(b.scope,scope)||!(unchanged.context==b.journal.context)||
+               unchanged.roots!=b.journal.roots||unchanged.book.rows!=b.journal.book.rows||!unchanged.valid()||
+               !matches_delivery(*b.definition.item_payment,scope,delivered)||!delivered_bags(b.definition,scope,b.bags,current))return false;
+            inflight_->delivered=current;return true;
+        }catch(...){return false;}
+    }
+    bool handoff_ready(const Receipt& r)const noexcept{
+        return !poisoned()&&inflight_&&r.gate_==this&&r.token_==inflight_->token&&inflight_->handoff_started&&bool(inflight_->delivered);
     }
     // Mint once, only after the actual original story transition has been
     // verified and the exact personal and story bags are still unchanged.
@@ -199,7 +274,13 @@ public:
     void fail(const Receipt& r)noexcept{if(owner()&&inflight_&&r.gate_==this&&r.token_==inflight_->token){poisoned_=true;inflight_.reset();pending_.reset();}}
     bool finish(const Receipt& r,const Scope& scope,const stock_quest::View& after,const BagStamp& bags)noexcept{
         if(poisoned()||!inflight_||r.gate_!=this||r.token_!=inflight_->token)return false;
-        try{const auto& b=inflight_->before;if(same_scope(b.scope,scope)&&valid(bags,scope)&&bool(b.definition.reward)==inflight_->reward_claimed&&projected_bags(b.definition,scope,b.bags)==std::optional<BagStamp>(bags)&&transition(b.definition,b.journal,after)){inflight_.reset();return true;}}catch(...){}
+        try{const auto& b=inflight_->before;
+            const bool custody=b.definition.item_payment?
+                (handoff_ready(r)&&inflight_->delivered==std::optional<BagStamp>(bags)):
+                (!inflight_->handoff_started&&projected_bags(b.definition,scope,b.bags)==std::optional<BagStamp>(bags));
+            if(same_scope(b.scope,scope)&&valid(bags,scope)&&bool(b.definition.reward)==inflight_->reward_claimed&&custody&&transition(b.definition,b.journal,after)){
+                inflight_.reset();return true;}
+        }catch(...){}
         fail(r);return false;
     }
 };

@@ -374,6 +374,26 @@ bool publish_normal(const sd::Offer& selected,const std::string& npc){
 }
 using ActorReader=decltype(&gs::verified_host_actor);
 struct GraphInspection{sd::Frame frame;CActor* story{};std::map<std::string,CGameTask*> roots;std::string npc;};
+struct EffectWindow{
+    bool previous=effect_window;
+    EffectWindow(){effect_window=true;}
+    ~EffectWindow(){effect_window=previous;}
+};
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+struct HandoffWindow{
+    EffectWindow effect;bool previous=npc_handoff_window;
+    HandoffWindow(){npc_handoff_window=true;}
+    ~HandoffWindow(){npc_handoff_window=previous;}
+};
+struct DeferredHandoff{
+    Inspection terminal;sd::Frame visit;Gate::Receipt receipt;
+    observer_control::Lease lease;native_guest_dialogue::Request request;
+    native_guest_dialogue::Contact contact;std::string selected,npc_reply;
+    Clock::time_point deadline;std::optional<native_guest_dialogue::Outcome> final{};
+};
+std::optional<DeferredHandoff>& handoff(){static std::optional<DeferredHandoff> pending;return pending;}
+#endif
+
 std::optional<bool> graph_predicate(const sd::InfoFlags& known,sd::InfoReads& reads,const std::vector<std::string>& have,const std::vector<std::string>& lacks,
     const std::string& callback,const std::optional<Supplies>& member,const Bag& stamped,
     std::optional<std::uint32_t> wallet,std::string& identity){
@@ -452,12 +472,26 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
                     if(!s->managed||!roles->at(n.id)||!n.next.empty()||!gb->custody||!GEnv.ScriptEngine)continue;
                     const auto shape=stock_script_shape::review(GEnv.ScriptEngine->lua(),n.action,stock_script_shape::Role::root_action);
-                    if(!shape||shape->required||shape->debit||shape->credit||!shape->money||shape->minimum_money||shape->info_test||
-                       (shape->to_contact&&!shape->money_transfer)||(d->kind!=Kind::finish&&!shape->to_contact))continue;
-                    if(shape->money_transfer){
-                        if(!npc_cash||!personal_currency::native::managed_transfer_available(ticket,witness,*s,proof,*gb->custody,*npc_cash,shape->money,shape->to_contact))continue;
-                    }else if(!personal_currency::native::managed_mint_available(ticket,witness,*s,*gb->custody,shape->money))continue;
-                    d->reward=MintReward{n.action,shape->money,shape->money_transfer&&!shape->to_contact,shape->to_contact};
+                    if(!shape||shape->required||shape->minimum_money||shape->info_test||shape->credit)continue;
+                    if(shape->debit){
+                        // Exactly original member:transfer_item(member:object("medkit"),npc),
+                        // no exchange, script action or generic drop. Require
+                        // the original native inventory's single selected item.
+                        if(*shape->debit!=stock_script_shape::Supply::medkit||shape->money||shape->money_transfer||shape->to_contact||
+                           pending_inventory::medkit_count(*gb->custody)!=1||!pending_inventory::managed_npc_handoff_available(*s))continue;
+                        const auto plan=pending_inventory::managed_debit_plan(*s,*gb->custody,personal::Kind::medkit,1);
+                        const auto* original=actor->inventory().GetItemFromInventory("medkit");
+                        const auto* receiver=Level().Server->ID_to_entity(contact_match->object->ID());
+                        if(!plan||!managed_supply::debit::valid(*plan)||!original||!receiver||
+                           plan->units.front().object!=&original->object()||plan->units.front().native!=original->object().ID())continue;
+                        d->item_payment=ItemPayment{n.action,*plan,receiver};
+                    }else{
+                        if(!shape->money||(shape->to_contact&&!shape->money_transfer)||(d->kind!=Kind::finish&&!shape->to_contact))continue;
+                        if(shape->money_transfer){
+                            if(!npc_cash||!personal_currency::native::managed_transfer_available(ticket,witness,*s,proof,*gb->custody,*npc_cash,shape->money,shape->to_contact))continue;
+                        }else if(!personal_currency::native::managed_mint_available(ticket,witness,*s,*gb->custody,shape->money))continue;
+                        d->reward=MintReward{n.action,shape->money,shape->money_transfer&&!shape->to_contact,shape->to_contact};
+                    }
                     if(!projected_bags(*d,frame.scope,frame.bags))continue;
 #else
                     continue;
@@ -507,7 +541,11 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     // An offline adopted world supply and private profile must become one
     // verified public ownership before another original stock mutation.
     // This does not block the motion/ACK or the world-confirmation poll.
-    if(pending_inventory::managed_world_drop_blocked()){gate().deny_unstarted(receipt);return Status::unavailable;}
+    const bool item_ready=v->proof.definition.item_payment&&npc_handoff_active()&&gate().handoff_ready(receipt);
+    if(pending_inventory::managed_world_drop_blocked()&&!item_ready){gate().deny_unstarted(receipt);return Status::unavailable;}
+    if(v->proof.definition.item_payment&&!item_ready){quarantine(receipt);return Status::requires_recovery;}
+#else
+    if(v->proof.definition.item_payment){gate().deny_unstarted(receipt);return Status::personal_effect_unavailable;}
 #endif
 
     const auto& d=v->proof.definition;auto* story=v->story;
@@ -529,7 +567,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     }
     // Same native game-owner frame: no common save/travel or participant
     // destruction while a stock task and its private reward are being sealed.
-    struct EffectWindow{EffectWindow(){effect_window=true;}~EffectWindow(){effect_window=false;}} effect;
+    EffectWindow effect;
     // One exact stock host actor0 info operation, no original guest Lua,
     // no task ID from wire. Stock duplicate info
     // check guards the event echo and repeat across reconnect/save.
@@ -589,10 +627,67 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         quarantine(receipt);return Status::requires_recovery;}
     // Existing canonical owner-frame journal updater publishes the actual
     // native postcondition only. No synthetic guest dialogue/reward card.
-    if(!stock_quest::refresh_canonical_journal())oxrmp::native::invalidate_journal_observation();
+    // A deferred item's native provider must also complete its final actual
+    // NPC recheck before publishing the new canonical edition.
+    if(!d.item_payment&&!stock_quest::refresh_canonical_journal())oxrmp::native::invalidate_journal_observation();
     return Status::committed;
  }
-
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+bool journal_unchanged(const stock_quest::View& expected,const stock_quest::View& actual){
+    return actual.valid()&&actual.context==expected.context&&actual.roots==expected.roots&&actual.book.rows==expected.book.rows;
+}
+void fail_handoff()noexcept{
+    if(!handoff()||handoff()->final)return;
+    const auto receipt=handoff()->receipt;
+    handoff()->final=native_guest_dialogue::Outcome{native_guest_dialogue::Status::recovery,{},{},{},{},{}};
+    {HandoffWindow call;pending_inventory::managed_npc_handoff_abort();}
+    quarantine(receipt);
+}
+// Re-read the exact loaded original topic, all reviewed conditions and the
+// canonical native task definition. The consumed medkit predicates are read
+// against the proven pre-handoff bag, never against a fake replenishment.
+// The exact physical receipt separately proves its ONLY intended removal.
+bool recheck_handoff_source(const DeferredHandoff& p,const gs::HostActorView& host,const stock_quest::View& journal,
+                            const Bag& current,const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness){
+    const auto& before=p.terminal.proof;const auto& d=before.definition;
+    if(!d.item_payment||!GEnv.ScriptEngine||!g_actor||g_actor!=p.terminal.story||!callbacks_clear(*g_actor))return false;
+    const auto known=canonical_info(*g_actor);if(!known)return false;
+    const auto live=contact(*host.actor,journal.context,host.scope);
+    if(!live||live->object!=before.scope.contact||live->agent!=before.scope.agent)return false;
+    const auto names=available_topics(*g_actor,*live->owner);
+    if(!names||std::none_of(names->begin(),names->end(),[&](const shared_str& name){return name.c_str()&&d.dialogue==name.c_str();}))return false;
+    const auto* source=unique<CPhraseDialog>(d.dialogue.c_str());if(!source||!source->_xml)return false;
+    auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
+    auto graph=metadata::dialogue_graph_xml(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file),d.dialogue);
+    if(!graph)return false;CPhraseDialog actual;actual.Load(d.dialogue.c_str());if(!metadata::loaded_graph(actual,*graph))return false;
+    const auto member=member_supplies(*host.actor,host.scope,before.bags.guest);
+    const auto wallet=current.custody?personal_currency::native::managed_wallet(ticket,witness,host.scope,*current.custody):std::nullopt;
+    sd::InfoReads reads;std::set<std::string> eligible;std::map<std::string,std::string> reviewed;
+    std::string identity;
+    const auto allowed=graph_predicate(*known,reads,graph->have,graph->lacks,graph->condition,member,before.bags.guest,wallet,identity);
+    if(!allowed||!*allowed)return false;
+    if(!graph->condition.empty())reviewed.emplace("",std::move(identity));
+    for(auto& n:graph->nodes){
+        const auto& raw=(n.id=="0"&&!graph->caption.empty())?graph->caption:n.text;
+        n.label=dialogue_view::label(StringTable().translate(raw.c_str()).c_str(),dialogue_hud::russian(),dialogue_label_max);
+        std::string shape;
+        const auto pass=graph_predicate(*known,reads,n.have,n.lacks,n.condition,member,before.bags.guest,wallet,shape);
+        if(!pass)return false;
+        if(!n.condition.empty())reviewed.emplace(n.id,std::move(shape));
+        if(*pass)eligible.insert(n.id);
+    }
+    if(!(*graph==p.visit.graph)||reads!=p.visit.info_reads||eligible!=p.visit.eligible||reviewed!=p.visit.reviewed)return false;
+    const auto* node=graph->get(d.phrase);if(!node||!node->next.empty()||node->action!=d.item_payment->action)return false;
+    const auto shape=stock_script_shape::review(GEnv.ScriptEngine->lua(),node->action,stock_script_shape::Role::root_action);
+    if(!shape||shape->debit!=stock_script_shape::Supply::medkit||shape->credit||shape->money||shape->money_transfer||shape->to_contact||
+       shape->required||shape->minimum_money||shape->info_test)return false;
+    CGameTask* exact_root=nullptr;const auto& raw=(node->id=="0"&&!graph->caption.empty())?graph->caption:node->text;
+    auto fresh=derive_info(graph->id,node->id,node->info,node->label,node->text,raw,node->have,node->lacks,*g_actor,journal,exact_root);
+    if(!fresh||exact_root!=p.terminal.root)return false;
+    fresh->item_payment=d.item_payment;
+    return tq::same_definition(*fresh,d)&&known==canonical_info(*g_actor);
+}
+#endif
 }
 bool poisoned()noexcept{return corrupt.load();}
 Result offer(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness)noexcept{
@@ -613,6 +708,13 @@ Status commit(const guest_story::Book::Ticket& ticket,const guest_story::Book::W
 }
 bool conversation_active()noexcept{
     try{
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        if(handoff()){
+            if(!npc_handoff_active()&&!handoff()->final&&(!handoff()->lease.alive()||Clock::now()>=handoff()->deadline))fail_handoff();
+            if(handoff()&&handoff()->final&&!handoff()->lease.alive())handoff().reset();
+            if(handoff())return true;
+        }
+#endif
         const auto link=normal();
         if(conversation().expired(Clock::now())||(link.peer&&
            (oxrmp::native::talk_offer_owner()!=link.peer||oxrmp::native::talk_offer().generation!=link.generation))){
@@ -636,7 +738,8 @@ static ConversationResult begin_checked(const guest_story::Book::Ticket& ticket,
         return offer?ConversationResult{Status::offered,std::move(offer),inspected->npc,{},{},{bound.npc,bound.story,bound.agent,inspected->npc}}:ConversationResult{};
     }catch(...){conversation().clear();return {};}
 }
-static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,std::uint64_t token,std::size_t row,ActorReader read_actor)noexcept{
+static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,std::uint64_t token,std::size_t row,ActorReader read_actor,
+    const native_guest_dialogue::Accepted* original_request=nullptr)noexcept{
     if(poisoned())return {Status::requires_recovery,{},{},{},{}};
     std::optional<Gate::Receipt> receipt;
     try{
@@ -660,10 +763,51 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
         Inspection terminal{{inspected->frame.scope,*step->quest,inspected->frame.journal,inspected->frame.bags},inspected->story,native->second};
         const auto staged=gate().publish(terminal.proof,Clock::now());if(!staged)return {};
         receipt=gate().take(staged->token,terminal.proof,Clock::now());if(!receipt)return {Status::stale,{},{},{},{}};
+        if(terminal.proof.definition.item_payment){
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+            const auto admitted=read_actor(ticket,witness);
+            if(!original_request||handoff()||!original_request->live(native_guest_motion::millis())||!admitted||
+               admitted->scope.role!=guest_story::Role::managed_host_participant||!admitted->actor||
+               !original_request->lease().body_lifetime().same(terminal.proof.scope.lease)){
+                gate().deny_unstarted(*receipt);return {Status::personal_effect_unavailable,{},{},{},{}};
+            }
+            const auto target=contact(*admitted->actor,terminal.proof.scope.context,admitted->scope);
+            if(!target||target->object!=terminal.proof.scope.contact||target->agent!=terminal.proof.scope.agent){
+                gate().deny_unstarted(*receipt);return {Status::stale,{},{},{},{}};
+            }
+            // All retained source allocation happens before the first
+            // irreversible native promotion. Only this local Gate receipt
+            // and the precise original Accepted request can start it.
+            handoff().emplace(DeferredHandoff{terminal,std::move(inspected->frame),*receipt,original_request->lease(),original_request->request(),
+                exact,std::move(step->selected),std::move(step->npc_reply),Clock::now()+tq::handoff_timeout});
+            if(!gate().begin_handoff(*receipt,terminal.proof,Clock::now())){handoff().reset();gate().deny_unstarted(*receipt);return {};}
+            HandoffWindow call;
+            const auto started=pending_inventory::managed_npc_handoff_begin(admitted->scope,*target->object,terminal.proof.definition.item_payment->plan);
+            using WorldStatus=managed_supply::world_drop::Status;
+            if(started.status==WorldStatus::pending&&!started.receipt&&exclusive.clean())
+                return {Status::pending,{},{},{},{}};
+            if(started.status==WorldStatus::denied&&!started.receipt&&!pending_inventory::managed_world_drop_blocked()&&exclusive.clean()){
+                const auto journal=canonical();const auto own=read_actor(ticket,witness);
+                const auto gb=own&&own->actor?bag(*own->actor,&own->scope):std::nullopt;
+                if(journal&&own&&gb&&guest_story::same_owner_scope(admitted->scope,own->scope)&&journal_unchanged(terminal.proof.journal,*journal)&&
+                   *gb==terminal.proof.bags.guest&&g_actor==terminal.story&&bag(*g_actor)==std::optional<Bag>(terminal.proof.bags.host)){
+                    gate().deny_handoff_before_write(*receipt);handoff().reset();return {Status::personal_effect_unavailable,{},{},{},{}};
+                }
+            }
+            fail_handoff();handoff().reset();return {Status::requires_recovery,{},{},{},{}};
+#else
+            (void)original_request;gate().deny_unstarted(*receipt);return {Status::personal_effect_unavailable,{},{},{},{}};
+#endif
+        }
         const auto outcome=execute(&terminal,ticket,witness,*receipt,exclusive,read_actor);
         if(outcome!=Status::committed)return {outcome,{},{},{},{}};
         return {outcome,{},inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact};
-    }catch(...){conversation().clear();if(receipt){quarantine(*receipt);return {Status::requires_recovery,{},{},{},{}};}return {};}
+    }catch(...){
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        if(handoff()){fail_handoff();handoff().reset();}
+#endif
+        conversation().clear();if(receipt){quarantine(*receipt);return {Status::requires_recovery,{},{},{},{}};}return {};
+    }
 }
 
 ConversationResult conversation_begin(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness)noexcept{
@@ -759,6 +903,7 @@ nd::Outcome outcome(ConversationResult&& result){
     case Status::committed:out.status=nd::Status::committed;break;
     case Status::stale:out.status=nd::Status::stale;return out;
     case Status::requires_recovery:out.status=nd::Status::recovery;return out;
+    case Status::pending:return {nd::Status::pending,{},{},{},{},{}}; // owner-local only, never wire
     default:return out;
     }
     out.contact=std::move(result.contact);
@@ -766,12 +911,118 @@ nd::Outcome outcome(ConversationResult&& result){
     if(result.offer){out.token=result.offer->token;for(auto& row:result.offer->options)out.options.push_back(std::move(row.label));}
     return nd::valid(out)?out:nd::Outcome{}; // never sends host-local source IDs
 }
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+bool retained_lease(const DeferredHandoff& p,const observer_control::Lease& lease){
+    // Teardown calls may happen after a weak local lease has expired. The
+    // old exact offer/world/peer identity is still enough to fence its own
+    // irreversible operation, never to authorize any mutation.
+    return p.lease.session()==lease.session()&&p.lease.world()==lease.world()&&bootstrap::same(p.lease.offer(),lease.offer());
+}
+void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness){
+    if(!handoff()||!retained_lease(*handoff(),lease))return;
+    if(!handoff()->final){
+        const auto claimed=endpoint.native_guest_dialogue_deferred(lease);
+        if(Clock::now()>=handoff()->deadline){fail_handoff();}
+        else if(!claimed){
+            // A still-live original issued ACK may briefly age out under
+            // latency. Retention is wait-only; never a native action proof.
+            if(endpoint.native_guest_dialogue_retained(lease,handoff()->request))return;
+            fail_handoff();
+        }else if(!nd::same_request(*claimed,handoff()->request)){fail_handoff();}
+        else{
+            stock_quest::Window exclusive(true);
+            const guest_story::Book::Witness current=[&](const Scope& s){
+                const auto request=endpoint.native_guest_dialogue_deferred(lease);
+                return request&&handoff()&&nd::same_request(*request,handoff()->request)&&witness&&witness(s)&&managed_exact(endpoint,lease,s);
+            };
+            auto host=gs::verified_managed_dialogue_contact(ticket,current);auto journal=canonical();
+            const auto& old=handoff()->terminal.proof;
+            auto* actor=journal&&host?current_actor(*host,journal->context):nullptr;
+            const auto target=actor?contact(*actor,journal->context,host->scope):std::nullopt;
+            if(!exclusive.permitted()||!host||!journal||!actor||!target||!journal_unchanged(old.journal,*journal)||
+               target->object!=old.scope.contact||target->agent!=old.scope.agent||!host->scope.lease_life.same(old.scope.lease)){
+                fail_handoff();
+            }else{
+                HandoffWindow call;
+                const auto checked=pending_inventory::managed_npc_handoff_poll(host->scope,*target->object);
+                using WorldStatus=managed_supply::world_drop::Status;
+                if(checked.status==WorldStatus::pending&&!checked.receipt&&exclusive.clean())return;
+                if(checked.status!=WorldStatus::applied||!checked.receipt||!exclusive.clean())fail_handoff();
+                else{
+                    // Provider proved actual ordinary stock NPC custody, not
+                    // the earlier public world appearance. Recheck immutable
+                    // original graph, exact current owner and both bags.
+                    const auto& delivered=*checked.receipt;
+                    host=gs::verified_managed_dialogue_contact(ticket,current);journal=canonical();
+                    actor=journal&&host?current_actor(*host,journal->context):nullptr;
+                    const auto found=actor?contact(*actor,journal->context,host->scope):std::nullopt;
+                    auto gb=actor?bag(*actor,&host->scope):std::nullopt;
+                    auto hb=g_actor&&g_actor==handoff()->terminal.story?bag(*g_actor):std::nullopt;
+                    if(!host||!journal||!actor||!found||!gb||!hb||found->object!=old.scope.contact||found->agent!=old.scope.agent||
+                       !journal_unchanged(old.journal,*journal)||!recheck_handoff_source(*handoff(),*host,*journal,*gb,ticket,current)||!exclusive.clean()){
+                        fail_handoff();
+                    }else{
+                        const auto& s=host->scope;
+                        const tq::Scope fresh{journal->context,s.peer,s.native_actor,s.native_client,found->object->ID(),found->object->story_id(),found->agent,s.member.player(),
+                            s.lease_life,s.actor_life,s.scene_life,s.owner_life,found->object,s.actor,s.native_owner,visit_identity(s)};
+                        const auto cash=old.bags.counterparty?personal_currency::native::managed_npc_balance(ticket,current,s,fresh):std::nullopt;
+                        const auto confirmed=gs::verified_managed_dialogue_contact(ticket,current);const auto latest=canonical();
+                        auto* confirmed_actor=confirmed&&latest?current_actor(*confirmed,latest->context):nullptr;
+                        const auto live=confirmed_actor?contact(*confirmed_actor,latest->context,confirmed->scope):std::nullopt;
+                        if(!confirmed_actor||!latest||!live||!guest_story::same_owner_scope(s,confirmed->scope)||
+                           !journal_unchanged(old.journal,*latest)||live->object!=fresh.contact||live->agent!=fresh.agent||
+                           !(gb==bag(*confirmed_actor,&confirmed->scope))||!g_actor||g_actor!=handoff()->terminal.story||!(hb==bag(*g_actor))||!exclusive.clean()){
+                            fail_handoff();
+                        }else{
+                            const Delivery proof{delivered.item.id,delivered.npc,delivered.item.entity,delivered.npc_object,delivered.npc_entity,
+                                                 delivered.item.birth,delivered.item.bag,delivered.serial};
+                            const auto receipt=handoff()->receipt;
+                            if(!gate().claim_handoff(receipt,fresh,*latest,{*gb,*hb,cash},proof,Clock::now()))fail_handoff();
+                            else{
+                                const auto result=execute(&handoff()->terminal,ticket,current,receipt,exclusive,gs::verified_managed_dialogue_contact);
+                                // Refetch the ordinary NPC after the canonical
+                                // stock mutation; never dereference a stale
+                                // borrowed receiver pointer after callbacks.
+                                auto* npc=result==Status::committed&&g_pGameLevel?smart_cast<CGameObject*>(Level().Objects.net_Find(fresh.npc)):nullptr;
+                                if(!npc||npc!=fresh.contact||!pending_inventory::managed_npc_handoff_finish(s,*npc,delivered,true)){
+                                    fail_handoff();
+                                }else{
+                                    // Canonical stock journal and actual native
+                                    // NPC receipt both committed. Retain the
+                                    // result if ACK is temporarily unavailable;
+                                    // only the network receipt may be retried.
+                                    if(!stock_quest::refresh_canonical_journal())oxrmp::native::invalidate_journal_observation();
+                                    handoff()->final=nd::Outcome{nd::Status::committed,std::move(handoff()->contact),0,{},
+                                        std::move(handoff()->selected),std::move(handoff()->npc_reply)};
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if(handoff()&&handoff()->final){
+        if(endpoint.complete_native_guest_dialogue(lease,handoff()->request,*handoff()->final)||!lease.alive())handoff().reset();
+        else if(Clock::now()>=handoff()->deadline+std::chrono::seconds(3)&&!endpoint.native_guest_dialogue_deferred(lease))handoff().reset();
+    }
+}
+#endif
 }
 bool conversation_update_managed(Endpoint& endpoint,const observer_control::Lease& lease,const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness)noexcept{
     try{
         const auto scope=gs::verified_managed_motion_scope(ticket,witness);
-        if(!scope||!managed_exact(endpoint,lease,*scope)){conversation_cancel_managed(lease);return false;}
+        if(!scope||!managed_exact(endpoint,lease,*scope)){
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+            if(handoff()&&retained_lease(*handoff(),lease)&&Clock::now()<handoff()->deadline&&
+               endpoint.native_guest_dialogue_retained(lease,handoff()->request))return false;
+#endif
+            conversation_cancel_managed(lease);return false;
+        }
         if(!endpoint.enable_native_guest_dialogue_host())return false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        if(handoff()&&retained_lease(*handoff(),lease))poll_handoff(endpoint,lease,ticket,witness);
+#endif
         const auto wire=endpoint.native_guest_dialogue_current(lease);
         if(conversation_owned(*scope)&&(!wire||!nd::has_offer(wire->status)))conversation_cancel_managed(lease);
         (void)endpoint.handle_native_guest_dialogue(lease,[&](const nd::Accepted& intent)->nd::Outcome{
@@ -789,7 +1040,7 @@ bool conversation_update_managed(Endpoint& endpoint,const observer_control::Leas
                 const auto offer=conversation().offer();if(!offer||offer->token!=req.token)return {nd::Status::stale,{},{},{},{},{}};
                 conversation_cancel_managed(lease);return {nd::Status::cancelled,{},{},{},{},{}};
             }
-            if(req.verb==nd::Verb::choose)return outcome(choose_checked(ticket,exact,req.token,req.row,gs::verified_managed_dialogue_contact));
+            if(req.verb==nd::Verb::choose)return outcome(choose_checked(ticket,exact,req.token,req.row,gs::verified_managed_dialogue_contact,&intent));
             return {};
         });
         // Only actual accepted typed speech is displayed; canonical quest
@@ -802,6 +1053,15 @@ bool conversation_update_managed(Endpoint& endpoint,const observer_control::Leas
     }catch(...){conversation_cancel_managed(lease);return false;}
 }
 void conversation_cancel_managed(const observer_control::Lease& lease)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    if(handoff()&&retained_lease(*handoff(),lease)){
+        if(!npc_handoff_active()){
+            if(!handoff()->final)fail_handoff();
+            handoff().reset();
+        }
+        return;
+    }
+#endif
     if(!conversation_active())return;
     const auto* f=conversation().frame();
     if(f&&f->scope.managed&&f->scope.peer==lease.peer()&&f->scope.context.epoch==lease.session()&&

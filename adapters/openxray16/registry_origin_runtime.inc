@@ -117,6 +117,7 @@ void stock_load_completed() noexcept {
 void registry_gone(const void* registry) noexcept {
     managed_supply::world_drop::journal().registry_gone(registry);
     managed_supply::world_pickup::journal().registry_gone(registry);
+    managed_supply::npc_handoff::journal().registry_gone(registry);
     if(!detail::watching.load())return;
     auto& b=detail::book();std::lock_guard<std::mutex> l(b.mutex);
     if(b.owner==registry){b.reset();detail::watching.store(false);}
@@ -124,6 +125,7 @@ void registry_gone(const void* registry) noexcept {
 void removed(const void* registry,std::uint16_t local_id) noexcept {
     managed_supply::world_drop::journal().removing(registry,local_id);
     managed_supply::world_pickup::journal().removing(registry,local_id);
+    managed_supply::npc_handoff::journal().removing(registry,local_id);
     if(!detail::watching.load())return;
     auto& b=detail::book();std::lock_guard<std::mutex> l(b.mutex);
     if(registry==b.owner){b.scan.remove(local_id);b.live.remove(local_id);}

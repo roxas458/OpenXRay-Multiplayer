@@ -33,7 +33,8 @@ using CaptureState=personal_checkpoint_native::CaptureState;
 using Capture=personal_checkpoint_native::Capture;
 namespace wd=managed_supply::world_drop;
 namespace wp=managed_supply::world_pickup;
-bool world_busy()noexcept{return wd::journal().blocked()||wp::journal().blocked();}
+namespace nh=managed_supply::npc_handoff;
+bool world_busy()noexcept{return wd::journal().blocked()||wp::journal().blocked()||nh::journal().blocked();}
 namespace fs=std::filesystem;
 struct Anchor {
     dropin_local::Manifest package;
@@ -113,8 +114,9 @@ class Runtime final {
     std::optional<WorldPromotion> drop_;
     PickupBegin pickup_begin_;PickupPoll pickup_poll_;
     std::optional<PickupKey> pickup_;std::optional<personal::State> pickup_before_;
-    void clear_view(){view_={};view_life_={};view_scope_.reset();debit_read_={};debit_apply_={};drop_begin_={};drop_poll_={};pickup_begin_={};pickup_poll_={};}
-    wd::Outcome world_fault()noexcept{wd::journal().fail();wp::journal().fail();failed_=true;frozen_=true;return {wd::Status::recovery};}
+    NpcBegin npc_begin_;NpcPoll npc_poll_;std::optional<NpcHandoffPending> npc_handoff_;
+    void clear_view(){view_={};view_life_={};view_scope_.reset();debit_read_={};debit_apply_={};drop_begin_={};drop_poll_={};pickup_begin_={};pickup_poll_={};npc_begin_={};npc_poll_={};}
+    wd::Outcome world_fault()noexcept{wd::journal().fail();wp::journal().fail();nh::journal().fail();failed_=true;frozen_=true;return {wd::Status::recovery};}
 
     std::optional<Capture> managed_capture(const managed_supply::Source& source)const{
         if(!custody_.live())return custody_.snapshot(source);
@@ -258,9 +260,62 @@ public:
             pickup_.reset();pickup_before_.reset();return {wd::Status::applied,static_cast<std::uint8_t>(medkit_count(*after)),true};
         }catch(...){return world_fault();}
     }
+    bool bind_npc(lifetime::Mark owner,NpcBegin begin,NpcPoll poll){
+        if(!custody_.owns(owner)||!view_life_.same(owner)||!view_||npc_begin_||npc_poll_||!begin||!poll)return false;
+        npc_begin_=std::move(begin);npc_poll_=std::move(poll);return true;
+    }
+    bool npc_available(const guest_story::Scope& exact)const{
+        return npc_begin_&&npc_poll_&&view_scope_&&guest_story::same_owner_scope(*view_scope_,exact)&&custody_.owns(view_life_)&&!failed_&&!frozen_;
+    }
+    NpcHandoffOutcome npc_fault()noexcept{world_fault();return {wd::Status::recovery};}
+    NpcHandoffOutcome begin_npc(const guest_story::Scope& exact,CGameObject& npc,const DebitPlan& plan){
+        if(!typed_stock_quest::native::npc_handoff_active()||!npc_available(exact)||world_busy()||capture_pending_||route_source_||Device.Paused()||party_rollback::actions_blocked()||
+           !managed_supply::debit::valid(plan)||plan.kind!=personal::Kind::medkit||plan.count!=1)return {};
+        // The native caller resolved this reference in its original contact
+        // frame. Pin the stock scene/NETID before any witness may revoke it.
+        const auto* scene=g_pGameLevel;const auto npc_id=npc.ID();const auto* npc_object=static_cast<IGameObject*>(&npc);
+        if(!scene||npc_id==UINT16_MAX||Level().Objects.net_Find(npc_id)!=npc_object)return {};
+        const auto fresh=plan_debit(exact,plan.before,plan.kind,plan.count);
+        if(!fresh||!managed_supply::debit::same(*fresh,plan)||g_pGameLevel!=scene||Level().Objects.net_Find(npc_id)!=npc_object)return {};
+        const auto begin=npc_begin_;const auto owner=view_life_;
+        try{
+            auto pending=begin(exact,npc,plan);if(!pending)return world_busy()?npc_fault():NpcHandoffOutcome{};
+            npc_handoff_.emplace(std::move(*pending));
+            if(!custody_.owns(owner)||!nh::journal().blocked()||!wd::journal().owns_awaiting(npc_handoff_->promotion.key))return npc_fault();
+            const auto after=view(exact);if(!after||!(*after==plan.after))return npc_fault();
+            return {wd::Status::pending};
+        }catch(...){return world_busy()?npc_fault():NpcHandoffOutcome{};}
+    }
+    NpcHandoffOutcome poll_npc(const guest_story::Scope& exact,CGameObject& npc){
+        if(!typed_stock_quest::native::npc_handoff_active()||!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact))return {};
+        if(!npc_handoff_||!npc_available(exact))return npc_fault();
+        try{
+            const auto ticket=npc_handoff_->ticket;const auto key=npc_handoff_->promotion.key;const auto receipt=nh::receipt(ticket,key);const auto owner=view_life_;
+            if(nh::journal().phase(ticket,nh::Clock::now())==nh::Journal::Phase::fault)return npc_fault();
+            const auto current=view(exact);if(!current||!custody_.owns(owner)||!npc_handoff_||!nh::same(ticket,npc_handoff_->ticket))return npc_fault();
+            const auto& after=npc_handoff_->promotion.after;
+            if(current->items!=after.items||current->money!=after.money||current->hand!=after.hand||current->outfit!=after.outfit||current->detector!=after.detector)return npc_fault();
+            if(g_pGameLevel!=ticket.receiver.scene||&npc!=ticket.receiver.object||Level().Objects.net_Find(ticket.receiver.id)!=ticket.receiver.parent)return npc_fault();
+            const auto poll=npc_poll_;const auto status=poll(exact,npc,ticket,key);
+            if(!custody_.owns(owner)||!npc_handoff_||!nh::same(ticket,npc_handoff_->ticket))return npc_fault();
+            if(status==wd::Status::pending)return {status};
+            if(status!=wd::Status::applied||nh::journal().phase(ticket,nh::Clock::now())!=nh::Journal::Phase::delivered)return npc_fault();
+            const auto rechecked=view(exact);
+            if(!rechecked||!custody_.owns(owner)||!npc_handoff_||!nh::same(ticket,npc_handoff_->ticket)||!(rechecked->items==current->items)||rechecked->money!=current->money)return npc_fault();
+            return {wd::Status::applied,receipt};
+        }catch(...){return npc_fault();}
+    }
+    bool finish_npc(const guest_story::Scope& exact,CGameObject& npc,const NpcHandoffReceipt& receipt,bool committed){
+        if(!typed_stock_quest::native::npc_handoff_active()||!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||!npc_handoff_)return false;
+        if(!committed){npc_fault();return false;}
+        const auto current=poll_npc(exact,npc);
+        if(current.status!=wd::Status::applied||!current.receipt||!nh::same(*current.receipt,receipt)||!npc_handoff_||!nh::journal().committed(npc_handoff_->ticket,receipt,nh::Clock::now())){npc_fault();return false;}
+        npc_handoff_.reset();return true;
+    }
+    void abort_npc()noexcept{if(typed_stock_quest::native::npc_handoff_active()&&(npc_handoff_||nh::journal().blocked()))npc_fault();}
     wd::Outcome begin_drop(const guest_story::Scope& exact){
         if(!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||!custody_.owns(view_life_))return {};
-        if(wp::journal().blocked())return {};
+        if(wp::journal().blocked()||nh::journal().blocked())return {};
         if(world_busy()){
             if(!drop_||failed_||frozen_)return {wd::Status::recovery};
             return {wd::journal().pending(drop_->key,wd::Clock::now())};
@@ -506,7 +561,7 @@ public:
         anchor_.reset();route_anchor_.reset();route_source_.reset();route_thread_={};frozen_=false;capture_pending_=false;failed_=false;
         // The next actual native world must prove its loaded exact group;
         // no authorization or unsaved snapshot crosses a native teardown.
-        known_.reset();custody_={};clear_view();drop_.reset();pickup_.reset();pickup_before_.reset();wd::journal().reset_world();wp::journal().reset_world();
+        known_.reset();custody_={};clear_view();drop_.reset();pickup_.reset();pickup_before_.reset();npc_handoff_.reset();wd::journal().reset_world();wp::journal().reset_world();nh::journal().reset_world();
     }
 };
 Runtime& runtime(){static Runtime instance;return instance;}
@@ -540,6 +595,22 @@ bool managed_world_pickup_available(const guest_story::Scope& exact)noexcept{
 wd::Outcome begin_managed_world_pickup(const guest_story::Scope& exact)noexcept{
     try{return runtime().begin_pickup(exact);}catch(...){wp::journal().fail();return {wd::Status::recovery};}
 }
+bool bind_managed_npc_handoff(lifetime::Mark m,NpcBegin begin,NpcPoll poll)noexcept{
+    try{return runtime().bind_npc(m,std::move(begin),std::move(poll));}catch(...){return false;}
+}
+bool managed_npc_handoff_available(const guest_story::Scope& exact)noexcept{
+    try{return runtime().npc_available(exact);}catch(...){return false;}
+}
+NpcHandoffOutcome managed_npc_handoff_begin(const guest_story::Scope& exact,CGameObject& npc,const DebitPlan& plan)noexcept{
+    try{return runtime().begin_npc(exact,npc,plan);}catch(...){wd::journal().fail();nh::journal().fail();return {wd::Status::recovery};}
+}
+NpcHandoffOutcome managed_npc_handoff_poll(const guest_story::Scope& exact,CGameObject& npc)noexcept{
+    try{return runtime().poll_npc(exact,npc);}catch(...){wd::journal().fail();nh::journal().fail();return {wd::Status::recovery};}
+}
+bool managed_npc_handoff_finish(const guest_story::Scope& exact,CGameObject& npc,const NpcHandoffReceipt& receipt,bool committed)noexcept{
+    try{return runtime().finish_npc(exact,npc,receipt,committed);}catch(...){wd::journal().fail();nh::journal().fail();return false;}
+}
+void managed_npc_handoff_abort()noexcept{runtime().abort_npc();}
 bool managed_world_drop_blocked()noexcept{return world_busy();}
 std::optional<DebitPlan> managed_debit_plan(const guest_story::Scope& exact,const personal::State& expected,personal::Kind kind,u16 count)noexcept{
     try{return runtime().plan_debit(exact,expected,kind,count);}catch(...){return {};}

@@ -165,6 +165,13 @@ public:
     std::optional<native_guest_dialogue::Outcome> native_guest_dialogue_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&)const;
     std::optional<native_guest_dialogue::Outcome> native_guest_dialogue_current(const observer_control::Lease&)const;
     bool handle_native_guest_dialogue(const observer_control::Lease&,const std::function<native_guest_dialogue::Outcome(const native_guest_dialogue::Accepted&)>&);
+    // Owner-thread only: a real deferred original choice retains this exact
+    // reservation until its actual native provider proves the final result.
+    std::optional<native_guest_dialogue::Request> native_guest_dialogue_deferred(const observer_control::Lease&)const;
+    // Wait-only exact reservation identity. May be true during an issued
+    // ACK age gap on the same live role; must NOT authorize native effects.
+    bool native_guest_dialogue_retained(const observer_control::Lease&,const native_guest_dialogue::Request&)const;
+    bool complete_native_guest_dialogue(const observer_control::Lease&,const native_guest_dialogue::Request&,native_guest_dialogue::Outcome);
     std::vector<native_guest_dialogue::Event> take_native_guest_dialogue_events();
     std::vector<native_guest_dialogue::Event> take_native_guest_dialogue_events(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
     // OV11: explicit managed personal action route, only an acknowledged

@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Read-only source regression suite for the managed CoP developer path.
+
+Does not configure/build CMake, run CTest, launch the game, download data,
+modify the pinned engine tree, or dispatch a workflow.
+"""
+import argparse
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+PIN = "e973013044fd9afcfa4eb214a811988d14b71a0d"
+# Explicit allowlist: don't discover tests dynamically. Other Python tests
+# may compile native fixtures, which must be launched by the developer.
+CHECKS = (
+    ("windows_manual_modes.py", ""),
+    ("native_host_contact_local_plan.py", ""),
+    ("windows_legacy_macro_audit.py", ""),
+    ("check_managed_initial_pairing.py", ""),
+    ("check_managed_host_frame.py", ""),
+    ("check_managed_inventory_commands.py", ""),
+    ("check_managed_view_input.py", ""),
+    ("check_managed_medkit.py", "positional"),
+    ("check_managed_world_drop.py", "flag"),
+    ("check_managed_world_pickup.py", "flag"),
+    ("check_managed_npc_handoff.py", "flag"),
+    ("check_native_guest_pickup_transport.py", ""),
+    ("check_managed_projectile_damage.py", "positional"),
+    ("check_managed_projectile_source.py", "positional"),
+    ("check_managed_ai_attention_source.py", "flag"),
+    ("check_managed_zone_damage.py", "positional"),
+    ("check_managed_zone_source.py", "positional"),
+    ("check_managed_stamina.py", "positional"),
+    ("check_managed_motion_gap.py", "positional"),
+    ("check_personal_currency_native.py", "flag"),
+    ("check_typed_stock_quest.py", ""),
+    ("check_native_guest_dialogue_deferred.py", ""),
+    ("check_native_guest_dialogue_ack_gap.py", ""),
+    ("check_probe_reliable_priority.py", ""),
+    ("check_manual_shared_rejoin.py", "flag"),
+    ("check_managed_returning_source.py", ""),
+    ("journal_clear_fence.py", ""),
+)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine", type=Path, default=ROOT / "engines/openxray16")
+    args = parser.parse_args()
+    engine = args.engine.resolve()
+    try:
+        current = subprocess.check_output(
+            ["git", "-C", str(engine), "rev-parse", "HEAD"], text=True
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        parser.error("Initialize the pinned OpenXRay submodule manually first.")
+    if current != PIN:
+        parser.error(f"Expected pinned source {PIN}; found {current}.")
+    if subprocess.check_output(
+        ["git", "-C", str(engine), "status", "--porcelain", "--untracked-files=no"],
+        text=True,
+    ).strip():
+        parser.error("Run source checks against the unmodified pinned checkout.")
+    failed = []
+    for name, mode in CHECKS:
+        command = [sys.executable, "-B", str(ROOT / "tests" / name)]
+        if mode == "flag":
+            command += ["--engine", str(engine)]
+        elif mode == "positional":
+            command += [str(engine)]
+        print(f"\n[SOURCE] {name}", flush=True)
+        if subprocess.run(command, cwd=ROOT, check=False).returncode:
+            failed.append(name)
+    print(f"\nManaged source checks: {len(CHECKS)-len(failed)}/{len(CHECKS)} passed.")
+    print("No native compilation, network runtime, or gameplay was tested.")
+    if failed:
+        print("Failed: " + ", ".join(failed), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

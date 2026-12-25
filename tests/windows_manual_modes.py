@@ -1,7 +1,17 @@
 #!/usr/bin/env python3
 """User-started Windows workflow: keep overlay and matched validation isolated."""
 from pathlib import Path
+import re
 root=Path(__file__).resolve().parents[1]
+# The user, not a branch update, starts every workflow in this repository.
+# Keep the trigger declaration in the explicit multiline format, and reject
+# additional events even for newly-added workflows.
+for path in sorted((root/'.github/workflows').glob('*.y*ml')):
+    content=path.read_text(encoding='utf-8-sig')
+    block=re.search(r'^on:[ \t]*$\n((?:[ \t].*\n|\n)*)',content,re.M)
+    assert block is not None, f'Manual trigger declaration missing: {path.name}'
+    triggers=re.findall(r'^  ([a-zA-Z_]+):',block.group(1),re.M)
+    assert triggers == ['workflow_dispatch'], f'Nonmanual trigger in {path.name}: {triggers}'
 workflow=(root/'.github/workflows/windows-native.yml').read_text(encoding='utf-8-sig')
 header=workflow.split('permissions:',1)[0]
 assert 'workflow_dispatch:' in header and all(x not in header for x in ('push:', 'pull_request:', 'schedule:'))

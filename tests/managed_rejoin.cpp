@@ -26,6 +26,15 @@ int main(){
     auto source=origin(initial,world,*member,dir,29860,role);CHECK(source);
     auto next=*dropin_local::describe(profile,world,campaign,{71,old.base.level,10,100,5});
     CHECK(!successor(*source,old,*member,dir,29860));
+    CHECK(candidate(*source,old,*member,dir,29860)); // only a proposed same-live-baseline probe
+    CHECK(!matches(*source,old,initial)); // stale old token
+    auto same_live=offer(old,123,2);same_live.token.peer=9;
+    CHECK(matches(*source,old,same_live));
+    auto stale_peer=same_live;stale_peer.token.peer=initial.token.peer;CHECK(!matches(*source,old,stale_peer));
+    auto stale_serial=same_live;stale_serial.token.serial=initial.token.serial;CHECK(!matches(*source,old,stale_serial));
+    auto foreign_host=same_live;foreign_host.token.session++;CHECK(!matches(*source,old,foreign_host));
+    auto changed_snapshot=same_live;changed_snapshot.checksum++;CHECK(!matches(*source,old,changed_snapshot));
+    auto wrong_basis=same_live;wrong_basis.basis=bootstrap::Basis::checkpoint_bound;CHECK(!matches(*source,old,wrong_basis));
     CHECK(successor(*source,next,*member,dir,29860));
     CHECK(!successor(*source,next,*member,dir,29861));
     CHECK(!successor(*source,next,*member,dir.parent_path(),29860));
@@ -49,6 +58,9 @@ int main(){
     CHECK(enrolled.status==personal::Status::created&&enrolled.record);
     bag.expected_revision=enrolled.record->revision;
     CHECK(!durable_returning(*source,next));
+    CHECK(!durable_returning(*source,old));
+    CHECK(store.seal_checkpoint(profile,campaign,{old.base.level,old.base.receipt,old.base.byte_count},{bag}).status==personal::Status::created);
+    CHECK(durable_returning(*source,old));
     CHECK(store.seal_checkpoint(profile,campaign,{next.base.level,next.base.receipt,next.base.byte_count},{bag}).status==personal::Status::created);
     CHECK(durable_returning(*source,next)&&!durable_returning(*source,travel));
     const auto observed=store.load_checkpoint(profile,campaign,{next.base.level,next.base.receipt,next.base.byte_count});
@@ -61,5 +73,7 @@ int main(){
     CHECK(retry.arm(*source,200)&&retry.attempt(200)&&!retry.attempt(201)&&retry.attempt(200+retry_ms));
     CHECK(retry.complete(next,offer(next,123,2),201+retry_ms)&&!retry.complete(travel,offer(travel,124,1),202+retry_ms));
     CHECK(!retry.live(202+retry_ms));
-    std::cout<<"MANAGED_REJOIN_OK old/foreign member/epoch/world/map denied; fresh durable one-shot cold snapshot accepted\n";
+    CHECK(retry.arm(*source,5000)&&retry.attempt(5000)&&!retry.complete(old,initial,5001));
+    CHECK(retry.complete(old,same_live,5001)&&!retry.complete(old,same_live,5002));
+    std::cout<<"MANAGED_REJOIN_OK stale token/foreign member/epoch/world/map denied; current same-live or newer durable snapshot accepted once\n";
 }

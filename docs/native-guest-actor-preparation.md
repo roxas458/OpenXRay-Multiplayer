@@ -844,9 +844,9 @@ contract. Native Windows compilation and the actual installed animation
 assets require the matching Windows test build.
 
 
-### Managed cold guest rejoin from a fresh host snapshot
+### Managed cold guest rejoin from a verified live host snapshot
 
-The explicitly retained managed local frontend now waits for a new verified
+The explicitly retained managed local frontend now checks for a verified
 common snapshot after its **actual acknowledged native role** loses authority.
 This is enabled only with the existing persistent managed native developer
 switches; set `OXRMP_LOCAL_AUTO_REJOIN=0` to disable it. Explicit Escape/leave
@@ -854,12 +854,19 @@ does not arm a retry. A key, click, controller action or mouse wheel in the
 title menu cancels the pending retry.
 
 The old CActor/Game/body/renderer and input are fully retired first. The title
-uses a new loopback probe (bounded to 90 seconds and 15 attempts). It requires a
-strictly newer host baseline, the same private campaign/world GUIDs, the same
-local member and port, an existing exact returning inventory checkpoint, the
-live complete host offer, byte-verified local export, and the mounted matching
-world/level assets. A host level change must carry a new host session and later
-epoch; an old map or an unrelated campaign is never loaded automatically.
+uses a new loopback probe (bounded to 90 seconds and 15 attempts). A new save,
+rollback or map change requires a strictly newer host baseline; a transient
+socket loss can instead use the exact same still-live host baseline only with
+a newly issued higher peer/serial, identical host session/epoch, unchanged
+live-after-save basis and snapshot checksum. The host fences that baseline
+before a save/load/travel, so the local file alone never qualifies. Both paths
+require the same campaign/world GUIDs, local member and port, an existing
+exact returning inventory checkpoint, live complete host offer, byte-verified
+local export and mounted matching assets. The existing managed custody
+handoff independently restores the actual audited prior guest bag if the same
+live host still owns it; a new slot does not mint a second bag. A host map
+change needs a new session and later epoch. An old map or another campaign is
+never loaded automatically.
 Only the existing restricted stock CLevel queue may open the new viewer. It
 performs one fresh pairing after the new host control grant, not a replay of
 any input or a stock Ready event.

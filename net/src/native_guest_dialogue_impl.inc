@@ -1,11 +1,24 @@
 // OV7 dedicated current ACKed managed role stream. No native callback is
 // executed from ENet poll, and no pending observer action becomes a quest.
-std::optional<native_guest_role::Frame> dialogue_host_ack(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+// The role lifetime is measured from actual ACK arrival; permissions are
+// deliberately shorter, measured from the original grant issue. At WAN RTT
+// these checks can briefly disagree without any owner/world/socket change.
+// This helper is retention-only: the old frame cannot admit/send an action.
+std::optional<native_guest_role::Frame> dialogue_host_retained_ack(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
     namespace nr=native_guest_role;
     if(!native_guest_dialogue_enabled||!host_role_live(peer,p,now))return {};
+    const auto current=host_role_scope(peer,p,now);if(!current)return {};
     const auto& r=p.control->native_guest.role;
-    if(!r.acknowledged||!r.ack_sequence||now<r.acknowledged->at||now-r.acknowledged->at>=native_guest_view_ttl)return {};
+    if(!r.acknowledged||!r.ack_sequence||r.ack_sequence!=r.acknowledged->frame.sequence||!r.solved||
+       now<r.acknowledged->at||!nr::follows(r.acknowledged->frame.scope,*current)||
+       r.acknowledged->frame.solved.role!=r.solved->role||r.acknowledged->frame.solved.step>r.solved->step)return {};
     auto frame=r.acknowledged->frame;frame.op=nr::Op::acknowledge;return frame;
+}
+std::optional<native_guest_role::Frame> dialogue_host_ack(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    const auto frame=dialogue_host_retained_ack(peer,p,now);if(!frame)return {};
+    const auto& r=p.control->native_guest.role;
+    if(now-r.acknowledged->at>=native_guest_view_ttl)return {};
+    return frame;
 }
 std::optional<native_guest_role::Frame> dialogue_guest_ack(Clock::time_point now)const{
     namespace nr=native_guest_role;
@@ -34,14 +47,65 @@ void dialogue_expire(Probe& p,Clock::time_point now){
         }else{d.current={nd::Status::idle,{},{},{},{},{}};d.response=std::make_pair(0u,d.current);}
     }
 }
+// Shared completion for synchronous dialogue and a deferred native choice.
+// This resolves only the originally consumed ordinal and untouched offer.
+// No new request, local effect, synthetic receipt or event can arise here.
+bool dialogue_choice_current(const NativeGuestStage::DialogueStage& d,const native_guest_dialogue::Request& request,
+    const native_guest_dialogue::Outcome& before,const native_guest_role::Frame& ack)const{
+    namespace nr=native_guest_role;
+    return d.subscribed&&d.handling&&!d.pending&&!d.response&&d.current==before&&d.seen==request.ordinal&&
+        nr::follows(request.ack.scope,ack.scope)&&request.ack.solved.role==ack.solved.role&&
+        request.ack.sequence<=ack.sequence&&request.ack.solved.step<=ack.solved.step;
+}
+bool deferred_dialogue_current(const NativeGuestStage::DialogueStage& d,const native_guest_role::Frame& ack)const{
+    namespace nd=native_guest_dialogue;
+    if(!d.deferred)return false;
+    const auto& request=d.deferred->request;const auto& before=d.deferred->before;
+    return request.verb==nd::Verb::choose&&nd::has_offer(before.status)&&request.token==before.token&&request.row<before.options.size()&&
+        dialogue_choice_current(d,request,before,ack);
+}
+bool finish_native_guest_dialogue(ENetPeer* peer,Probe& p,const observer_control::Lease& lease,const native_guest_dialogue::Request& request,
+    const native_guest_dialogue::Outcome& before,native_guest_dialogue::Outcome result,bool deferred,Clock::time_point now){
+    namespace nd=native_guest_dialogue;
+    const auto ack=dialogue_host_ack(peer,p,now);if(!ack||!p.control||!p.control->lease.same_lifetime(lease))return false;
+    auto& d=p.control->native_guest.dialogue;
+    if(!dialogue_choice_current(d,request,before,*ack)||deferred!=bool(d.deferred))return false;
+    if(!nd::follows_request(request,before,result)||
+       ((nd::has_offer(result.status)||nd::accepted(result.status))&&!dialogue_contact(result.contact,now)))
+        result={deferred?nd::Status::recovery:nd::Status::denied,{},{},{},{},{}};
+    d.handling=false;d.deferred.reset();d.current=result;d.expires=now+std::chrono::seconds(20);
+    d.response=std::make_pair(request.ordinal,result);
+    if(nd::accepted(result.status)&&native_guest_dialogue_host_seq!=UINT32_MAX){
+        nd::Event event{*ack,++native_guest_dialogue_host_seq,lease.peer(),result.contact,result.selected,result.npc_reply,result.status==nd::Status::committed};
+        if(nd::valid(event)){
+            if(native_guest_dialogue_host_events.size()>=8)native_guest_dialogue_host_events.pop_front();
+            native_guest_dialogue_host_events.push_back(event);
+            for(auto& other:probes){
+                auto recipient=dialogue_host_ack(other.first,other.second,now);if(!recipient||recipient->scope.world!=ack->scope.world||
+                   !other.second.control->native_guest.dialogue.subscribed||other.second.control->lease.offer().campaign!=lease.offer().campaign||
+                   other.second.control->lease.offer().base.level!=lease.offer().base.level)continue;
+                auto& queue=other.second.control->native_guest.dialogue.events;
+                if(queue.size()>=8)queue.pop_front();
+                event.ack=*recipient;queue.emplace_back(now,event);
+            }
+        }
+    }
+    return true;
+}
 void flush_native_guest_dialogue(ENetPeer* peer,Probe& p,Clock::time_point now){
     namespace nd=native_guest_dialogue;
     if(!p.control)return;
     auto& d=p.control->native_guest.dialogue;
     if(!d.subscribed)return;
-    auto ack=dialogue_host_ack(peer,p,now);
-    if(!ack){d={};return;}
+    const auto retained=dialogue_host_retained_ack(peer,p,now);
+    if(!retained||(d.deferred&&!deferred_dialogue_current(d,*retained))){d={};return;}
+    // Same exact live role, original issued ACK may be temporarily stale.
+    // Preserve its one consumed ordinal, immutable offer and any native
+    // deferred or queued final result. Unconsumed requests/visits keep their
+    // original expiry; no native callback, send or lifetime refresh here.
     dialogue_expire(p,now);
+    const auto ack=dialogue_host_ack(peer,p,now);
+    if(!ack)return;
     if(d.response&&probe_control_room(peer,nd::wire::limit)){
         if(d.sent==UINT32_MAX){d={};return;}
         const nd::Reply reply{*ack,d.sent+1,d.response->first,d.response->second};
@@ -68,8 +132,8 @@ bool service_native_guest_dialogue(const ENetEvent& e,const std::uint8_t* d,std:
             return true;
         }
         if(!stage.subscribed||req->ordinal<=stage.seen)return true;
+        if(stage.pending||stage.handling||stage.response)return true; // one in-flight; never advance the retained original ordinal
         stage.seen=req->ordinal;
-        if(stage.pending||stage.handling||stage.response)return true; // one in-flight
         const bool current=nd::has_offer(stage.current.status);
         if((req->verb==nd::Verb::begin&&current)||
            ((req->verb==nd::Verb::choose||req->verb==nd::Verb::cancel)&&

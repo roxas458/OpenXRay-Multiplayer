@@ -8,12 +8,18 @@ namespace oxrmp::typed_stock_quest::native {
 // general role permission and does not suppress our own canonical readback.
 inline thread_local bool effect_window=false;
 inline bool transaction_active()noexcept{return effect_window;}
+// A narrower owner-only call window for the exact original checked item
+// handoff. Between frames the real provider's pending world custody fence
+// disallows saves and other inventory mutations, not this transient flag.
+inline thread_local bool npc_handoff_window=false;
+inline bool npc_handoff_active()noexcept{return effect_window&&npc_handoff_window;}
+
 
 // No wire/direct pending caller. The future admitted native host owner uses
 // the exact registered role ticket and current independent admission witness.
 // Request nearby examination (no client-supplied NPC/task/script IDs), then
 // accept the returned one-shot token. Unsupported payments/rewards refuse.
-enum class Status{unavailable,no_target,unsupported_effect,stale,offered,committed,requires_recovery,missing_member_item,personal_effect_unavailable,spoken,closed};
+enum class Status{unavailable,no_target,unsupported_effect,stale,offered,committed,requires_recovery,missing_member_item,personal_effect_unavailable,spoken,closed,pending};
 struct Result{Status status=Status::unavailable;std::optional<Offer> offer;};
 Result offer(const guest_story::Book::Ticket&,const guest_story::Book::Witness&)noexcept;
 Status commit(const guest_story::Book::Ticket&,const guest_story::Book::Witness&,std::uint64_t token)noexcept;

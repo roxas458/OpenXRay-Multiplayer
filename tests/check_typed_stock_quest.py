@@ -46,7 +46,7 @@ def main():
     assert 'bounded_info_id(value)' in classifier and 'predicate.info_test=InfoTest{id,method}' in classifier
     assert 'campaign_info_flags' in md and 'canonical!=installed' in md
     assert 'identity="money_at_least="+std::to_string' in predicate and 'wallet!=fresh_wallet' in native
-    assert native.count('personal_currency::native::managed_wallet(')==2
+    assert native.count('personal_currency::native::managed_wallet(')==3
 
     commit=native[native.index('Status execute('):native.index('bool poisoned()')]
     ordered(commit,'story->TransferInfo','const auto immediate=canonical()','metadata::loaded_task(*v->root,*current_xml)','UpdateState()','Level().GameTaskManager().SetTaskState','gate().finish','stock_quest::refresh_canonical_journal()')
@@ -57,7 +57,7 @@ def main():
     managed=native[native.index('bool managed_exact('):]
     assert 's.role!=guest_story::Role::managed_host_participant' in managed and 'endpoint.native_guest_role_current(lease)' in managed
     assert 's.lease_life.same(lease.body_lifetime())' in managed and 'grant->scope.identity.birth==s.managed->birth' in managed
-    assert 'choose_checked(ticket,exact,req.token,req.row,gs::verified_managed_dialogue_contact)' in managed and 'begin_checked(ticket,exact,gs::verified_managed_dialogue_contact,true)' in managed
+    assert 'choose_checked(ticket,exact,req.token,req.row,gs::verified_managed_dialogue_contact,&intent)' in managed and 'begin_checked(ticket,exact,gs::verified_managed_dialogue_contact,true)' in managed
     assert 'member_supplies(CActor& a,const Scope& s,const Bag& stamped)' in native and '!verified_supply_bag(stamped))return {};' in native and 'pending_inventory::sample_managed(*s)' in native
     registry=text('adapters/openxray16/native_guest_registry.hpp')
     owner=text('adapters/openxray16/native_guest_host_runtime.hpp')
@@ -68,11 +68,11 @@ def main():
     reader=text('adapters/openxray16/guest_story_native.inc')
     contact=reader[reader.index('std::optional<HostActorView> verified_managed_dialogue_contact('):reader.index('bool enter(')]
     ordered(contact,'verified_managed_motion_scope(ticket,current)','registered_managed','managed_relation::source','managed_relation::matches')
-    assert 'gs::verified_managed_dialogue_contact' not in native[:native.index('bool conversation_update_managed(')]
+    assert 'gs::verified_managed_dialogue_contact' not in native[:native.index('void poll_handoff(')]
     assert 'if(!contact_match||' in native and 'tfGetRelationType(&a)' in native and 'NO_REPUTATION' in native
     assert 'gate().finish' in commit and 'read_actor(ticket,witness)' in commit
     ordered(commit,'managed_mint_available','EffectWindow','story->TransferInfo','gate().claim_reward','managed_mint_reward','gate().finish','stock_quest::refresh_canonical_journal')
-    assert 'shape->debit||shape->credit||!shape->money' in native and '!roles->at(n.id)||!n.next.empty()||!gb->custody' in native
+    assert 'shape->debit!=stock_script_shape::Supply::medkit' in native and '!roles->at(n.id)||!n.next.empty()||!gb->custody' in native
     currency=text('adapters/openxray16/personal_currency_native.inc')
     wallet=currency[currency.index('std::optional<std::uint32_t> managed_wallet('):currency.index('bool managed_mint_available(')]
     ordered(wallet,'NativeFields::managed_source(ticket,proof,exact,expected)','actual?expected.money:std::nullopt')
@@ -89,6 +89,21 @@ def main():
     assert 'shape->money_transfer&&!shape->to_contact,shape->to_contact' in native and 'd->kind!=Kind::finish&&!shape->to_contact' in native
     assert 'mint->amount,mint->to_contact' in commit and 'd.reward->amount,d.reward->to_contact' in commit
     assert 'typed_stock_quest::native::transaction_active()' in currency and 'typed_stock_quest::native::transaction_active()' in registry
+
+    # The only item path requires the actual owner-selected exact original
+    # medkit, real stock NPC receipt, then canonical task mutation and
+    # provider final readback before the wire's committed outcome.
+    handoff_begin=multi[multi.index('if(terminal.proof.definition.item_payment)'):]
+    ordered(handoff_begin,'original_request->live','gate().begin_handoff','HandoffWindow','managed_npc_handoff_begin','Status::pending')
+    assert 'GetItemFromInventory("medkit")' in native and 'plan->units.front().object!=&original->object()' in native
+    handoff_poll=native[native.index('void poll_handoff('):native.index('bool conversation_update_managed(')]
+    ordered(handoff_poll,'native_guest_dialogue_deferred(lease)','native_guest_dialogue_retained(lease','managed_npc_handoff_poll','WorldStatus::applied','recheck_handoff_source','gate().claim_handoff','execute(&handoff()->terminal','managed_npc_handoff_finish','stock_quest::refresh_canonical_journal','nd::Status::committed','complete_native_guest_dialogue')
+    assert 'npc_handoff_active()&&gate().handoff_ready(receipt)' in commit
+    assert 'if(!handoff()||handoff()->final)return;' in native and 'managed_npc_handoff_abort()' in native
+    assert 'managed_debit_commit(' not in native and 'begin_managed_world_drop(' not in native
+    portable=text('adapters/openxray16/typed_stock_quest.hpp')
+    assert 'matches_delivery(*b.definition.item_payment,scope,delivered)' in portable
+    assert 'unchanged.book.rows!=b.journal.book.rows' in portable and 'handoff_ready(r)&&inflight_->delivered' in portable
 
     assert native.count('story->TransferInfo')==1
     assert 'metadata::dialogue_graph_xml' in native and 'metadata::loaded_graph' in native

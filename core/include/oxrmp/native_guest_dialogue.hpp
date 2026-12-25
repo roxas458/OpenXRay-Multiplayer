@@ -10,7 +10,7 @@ namespace oxrmp::native_guest_dialogue {
 // money, native position, choice string or speaker claims travel inbound.
 namespace nr=native_guest_role;
 enum class Verb:std::uint8_t {subscribe=1,begin,choose,cancel};
-enum class Status:std::uint8_t {idle=1,offered,spoken,closed,committed,cancelled,denied,stale,recovery};
+enum class Status:std::uint8_t {idle=1,offered,spoken,closed,committed,cancelled,denied,stale,recovery,pending}; // pending is LOCAL ONLY; never a wire outcome
 constexpr std::size_t max_options=8;
 inline bool same_ack(const nr::Frame& a,const nr::Frame& b){return nr::valid(a)&&nr::valid(b)&&a.sequence==b.sequence&&a.solved==b.solved&&native_guest_motion::exact_scope(a.scope,b.scope);}
 struct Request{nr::Frame ack;Verb verb;std::uint32_t ordinal{};std::uint64_t token{};std::uint8_t row{};};
@@ -23,6 +23,8 @@ inline bool valid(const Request& r){
     case Verb::cancel:return r.ordinal&&r.token&&!r.row;
     }return false;
 }
+inline bool same_request(const Request& a,const Request& b){return valid(a)&&valid(b)&&same_ack(a.ack,b.ack)&&
+    a.verb==b.verb&&a.ordinal==b.ordinal&&a.token==b.token&&a.row==b.row;}
 struct Contact{std::uint16_t native_id{};std::uint32_t story{};std::uint64_t agent{};std::string npc;
     bool operator==(const Contact& c)const{return std::tie(native_id,story,agent,npc)==std::tie(c.native_id,c.story,c.agent,c.npc);}};
 inline bool valid(const Contact& c){return c.native_id&&c.native_id!=UINT16_MAX&&c.story!=UINT32_MAX&&c.agent&&valid_dialogue_label(c.npc,dialogue_name_max);}
@@ -52,6 +54,12 @@ inline bool follows_request(const Request& r,const Outcome& current,const Outcom
     if(!accepted(result.status))return result.status==Status::denied||result.status==Status::stale||result.status==Status::recovery;
     return result.contact==current.contact&&result.selected==current.options[r.row]&&
         (!has_offer(result.status)||result.token!=current.token);
+}
+// Only an exact previously offered choice can request an asynchronous
+// native transaction. The empty pending marker is never a host reply.
+inline bool defer_choice(const Request& r,const Outcome& before,const Outcome& local){
+    return valid(r)&&r.verb==Verb::choose&&valid(before)&&has_offer(before.status)&&r.token==before.token&&r.row<before.options.size()&&
+        local.status==Status::pending&&empty(local.contact)&&!local.token&&local.options.empty()&&local.selected.empty()&&local.npc_reply.empty();
 }
 struct Reply{nr::Frame ack;std::uint32_t sequence{},request{};Outcome value;};
 inline bool valid(const Reply& r){return r.ack.op==nr::Op::acknowledge&&nr::valid(r.ack)&&r.sequence&&valid(r.value)&&

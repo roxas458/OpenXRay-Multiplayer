@@ -161,3 +161,74 @@ public:
 };
 inline Journal& journal(){static Journal j;return j;}
 }
+
+
+namespace oxrmp::managed_supply::npc_handoff {
+using world_drop::Clock;using world_drop::Status;
+// Exact original story recipient, independently registered stock NPC. The
+// adjusted IGameObject address is used only for the native parent-change hook.
+struct Receiver{const void* scene{};const void* server{};const void* registry{};
+    const void* object{};const void* parent{};const void* entity{};std::uint16_t id{};std::uint32_t story{};};
+inline bool same(const Receiver& a,const Receiver& b)noexcept{return a.scene==b.scene&&a.server==b.server&&a.registry==b.registry&&
+    a.object==b.object&&a.parent==b.parent&&a.entity==b.entity&&a.id==b.id&&a.story==b.story;}
+struct Ticket{Receiver receiver;const void* entity{};std::uint16_t id{};lifetime::Mark birth,bag;std::uint64_t serial{};};
+inline bool same(const Ticket& a,const Ticket& b)noexcept{return a.serial&&a.serial==b.serial&&same(a.receiver,b.receiver)&&a.entity==b.entity&&
+    a.id==b.id&&a.birth.same(b.birth)&&a.bag.same(b.bag);}
+struct Receipt{world_drop::Key item;std::uint16_t npc{};const void* npc_object{};const void* npc_entity{};std::uint64_t serial{};};
+inline Receipt receipt(const Ticket& t,const world_drop::Key& item){return {item,t.receiver.id,t.receiver.object,t.receiver.entity,t.serial};}
+inline bool same(const Receipt& a,const Receipt& b)noexcept{return a.serial&&a.serial==b.serial&&a.npc==b.npc&&a.npc_object==b.npc_object&&
+    a.npc_entity==b.npc_entity&&world_drop::same(a.item,b.item);}
+inline bool matches(const Ticket& t,const world_drop::Key& k)noexcept{return world_drop::valid(k)&&t.receiver.registry==k.registry&&t.entity==k.entity&&
+    t.id==k.id&&t.birth.same(k.birth)&&t.bag.same(k.bag);}
+struct Pending{world_drop::Promotion promotion;Ticket ticket;};
+struct Outcome{Status status=Status::denied;std::optional<Receipt> receipt;};
+class Journal final{
+public:enum class Phase{idle,promoting,taking,delivered,fault};
+private:
+    mutable std::mutex m_;Phase phase_=Phase::idle;Ticket ticket_{};std::uint64_t serial_{};
+    Clock::time_point deadline_{};const void* object_{};bool attached_{};
+    bool fresh(Clock::time_point now)const noexcept{return ticket_.birth.alive()&&ticket_.bag.alive()&&now<deadline_;}
+public:
+    std::optional<Ticket> begin(Ticket t,Clock::time_point now)noexcept{
+        try{std::lock_guard<std::mutex> l(m_);const auto& r=t.receiver;
+            if(phase_!=Phase::idle||!r.scene||!r.server||!r.registry||!r.object||!r.parent||!r.entity||!r.id||r.id==UINT16_MAX||
+               !t.entity||!t.id||t.id==UINT16_MAX||t.id==r.id||t.entity==r.entity||!t.birth.alive()||!t.bag.alive()||t.birth.same(t.bag)||serial_==UINT64_MAX)return {};
+            t.serial=++serial_;ticket_=t;deadline_=now+std::chrono::seconds(12);phase_=Phase::promoting;object_=nullptr;attached_=false;return ticket_;
+        }catch(...){return {};}
+    }
+    bool cancel(const Ticket& t)noexcept{try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::promoting||!same(ticket_,t))return false;
+        ticket_={};phase_=Phase::idle;return true;}catch(...){return false;}}
+    Phase phase(const Ticket& t,Clock::time_point now)noexcept{try{std::lock_guard<std::mutex> l(m_);if(!same(ticket_,t))return Phase::fault;
+        if(!fresh(now))phase_=Phase::fault;return phase_;}catch(...){return Phase::fault;}}
+    bool taking(const Ticket& t,const world_drop::Key& item,const void* object,Clock::time_point now)noexcept{
+        try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::promoting||!same(ticket_,t)||!matches(t,item)||!object||!fresh(now))return false;
+            object_=object;phase_=Phase::taking;return true;}catch(...){return false;}
+    }
+    void changing(const void* scene,std::uint16_t id,const void* object,const void* next_parent)noexcept{
+        try{std::lock_guard<std::mutex> l(m_);if(phase_==Phase::idle||ticket_.receiver.scene!=scene)return;
+            if(id==ticket_.receiver.id){phase_=Phase::fault;return;}if(id!=ticket_.id)return;
+            if(phase_!=Phase::taking||attached_||object_!=object||ticket_.receiver.parent!=next_parent)phase_=Phase::fault;
+            else attached_=true;
+        }catch(...){}
+    }
+    void destroying(const void* scene,std::uint16_t id)noexcept{try{std::lock_guard<std::mutex> l(m_);
+        if(phase_!=Phase::idle&&ticket_.receiver.scene==scene&&(id==ticket_.id||id==ticket_.receiver.id))phase_=Phase::fault;}catch(...){}}
+    void removing(const void* registry,std::uint16_t id)noexcept{try{std::lock_guard<std::mutex> l(m_);
+        if(phase_!=Phase::idle&&ticket_.receiver.registry==registry&&(id==ticket_.receiver.id||id==ticket_.id))phase_=Phase::fault;}catch(...){}}
+    void registry_gone(const void* registry)noexcept{try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::idle&&ticket_.receiver.registry==registry)phase_=Phase::fault;}catch(...){}}
+    bool exact_object(const Ticket& t,const void* object)const noexcept{try{std::lock_guard<std::mutex> l(m_);
+        return (phase_==Phase::taking||phase_==Phase::delivered)&&same(ticket_,t)&&object&&object==object_;}catch(...){return false;}}
+    bool delivered(const Ticket& t,const void* object,Clock::time_point now)noexcept{
+        try{std::lock_guard<std::mutex> l(m_);if((phase_!=Phase::taking&&phase_!=Phase::delivered)||!same(ticket_,t)||!fresh(now)||!attached_||object_!=object)return false;
+            phase_=Phase::delivered;return true;}catch(...){return false;}
+    }
+    bool committed(const Ticket& t,const Receipt& receipt_value,Clock::time_point now)noexcept{
+        try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::delivered||!same(ticket_,t)||!fresh(now)||!matches(t,receipt_value.item)||!same(receipt(t,receipt_value.item),receipt_value))return false;
+            phase_=Phase::idle;ticket_={};object_=nullptr;attached_=false;return true;}catch(...){return false;}
+    }
+    void fail()noexcept{try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::idle)phase_=Phase::fault;}catch(...){}}
+    bool blocked()const noexcept{try{std::lock_guard<std::mutex> l(m_);return phase_!=Phase::idle;}catch(...){return true;}}
+    void reset_world()noexcept{try{std::lock_guard<std::mutex> l(m_);ticket_={};phase_=Phase::idle;object_=nullptr;attached_=false;}catch(...){}}
+};
+inline Journal& journal(){static Journal j;return j;}
+}
