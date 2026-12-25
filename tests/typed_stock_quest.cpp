@@ -20,6 +20,18 @@ int main(){
     auto done=granted();done.book.rows.back().phase=QuestPhase::completed;done.book.rows.back().selected=false;
     CHECK(tq::transition(finish,granted(),done));auto replaced=done;replaced.roots[new_key]=old_root;CHECK(!tq::transition(finish,granted(),replaced));
     auto extra=done;extra.book.rows.front().phase=QuestPhase::active;CHECK(!tq::transition(finish,granted(),extra));
+    // A stock task with one genuine failure flag is still a valid dormant
+    // quest. Its cancel/failure transition is canonical and cannot masquerade
+    // as completion or execute an unrelated personal reward.
+    auto cancel=finish;cancel.kind=tq::Kind::fail;cancel.fail_info="abandoned_info";cancel.give_info=cancel.fail_info;
+    auto cancelled=granted();cancelled.book.rows.back().phase=QuestPhase::failed;cancelled.book.rows.back().selected=false;
+    CHECK(tq::valid(cancel)&&tq::compatible(cancel,granted())&&tq::transition(cancel,granted(),cancelled));
+    CHECK(!tq::transition(cancel,granted(),done)&&!tq::compatible(cancel,cancelled));
+    auto stale_cancel=cancel;stale_cancel.fail_info="different_failure";CHECK(!tq::same_definition(cancel,stale_cancel)&&!tq::valid(stale_cancel));
+    auto full_grant=grant;full_grant.fail_info=cancel.fail_info;CHECK(tq::valid(full_grant)&&tq::transition(full_grant,before(),granted()));
+    auto full_finish=finish;full_finish.fail_info=cancel.fail_info;CHECK(tq::valid(full_finish)&&tq::transition(full_finish,granted(),done));
+    auto duplicate_fail=cancel;duplicate_fail.fail_info=duplicate_fail.complete_info;CHECK(!tq::valid(duplicate_fail));
+    auto wrong_cancel=cancel;wrong_cancel.reward=tq::MintReward{"unreviewed_cancel_money",100,false,true};CHECK(!tq::valid(wrong_cancel));
     // A second original mission may remain open throughout grant and turn-in.
     // Its exact, independently dormant completion predicate must be known.
     auto concurrent_before=before(), concurrent_grant=granted(), concurrent_done=done;
@@ -33,6 +45,14 @@ int main(){
     auto indirect=g2;indirect.siblings.front().complete_info="canonical_info";CHECK(!tq::compatible(indirect,concurrent_before));
     auto reserved=g2;reserved.siblings.front().complete_info="finish_info";CHECK(!tq::compatible(reserved,concurrent_before));
     auto stale_key=f2;stale_key.siblings.front().key.received++;CHECK(!tq::compatible(stale_key,concurrent_grant));
+    // Both independent failure and completion conditions must be dormant.
+    auto cancel_with_sibling=cancel;cancel_with_sibling.siblings={{old_key,"unrelated_flag","unrelated_fail"}};
+    auto concurrent_cancelled=cancelled;concurrent_cancelled.book.rows.front().phase=QuestPhase::active;
+    CHECK(tq::compatible(cancel_with_sibling,concurrent_grant)&&tq::transition(cancel_with_sibling,concurrent_grant,concurrent_cancelled));
+    auto sibling_failure=cancel_with_sibling;sibling_failure.siblings.front().fail_info=cancel.fail_info;CHECK(!tq::valid(sibling_failure));
+    auto sibling_completion=cancel_with_sibling;sibling_completion.siblings.front().complete_info=cancel.fail_info;CHECK(!tq::valid(sibling_completion));
+    auto extra_failure=concurrent_cancelled;extra_failure.book.rows.front().phase=QuestPhase::failed;
+    CHECK(!tq::transition(cancel_with_sibling,concurrent_grant,extra_failure));
     auto changed_concurrent=concurrent_done;changed_concurrent.book.rows.front().phase=QuestPhase::completed;
     CHECK(!tq::transition(f2,concurrent_grant,changed_concurrent));
     auto different=f2;different.siblings.front().complete_info="changed_flag";CHECK(!tq::same_definition(f2,different));
@@ -51,6 +71,13 @@ int main(){
     auto tampered=s;tampered.definition.source_identity.back()="different priority";CHECK(!gate.take(offer->token,tampered,now));CHECK(!gate.take(offer->token,s,now));
     offer=gate.publish(s,now);CHECK(offer);auto receipt=gate.take(offer->token,s,now);CHECK(receipt&&!gate.take(offer->token,s,now));
     CHECK(gate.finish(*receipt,scope,granted(),bags)&&!gate.poisoned());
+    tq::Snapshot cancel_snapshot{scope,cancel,granted(),bags};
+    tq::Gate cancel_gate;auto cancel_offer=cancel_gate.publish(cancel_snapshot,now);CHECK(cancel_offer&&cancel_offer->kind==tq::Kind::fail);
+    auto cancel_receipt=cancel_gate.take(cancel_offer->token,cancel_snapshot,now);CHECK(cancel_receipt);
+    CHECK(!cancel_gate.claim_reward(*cancel_receipt,scope,cancelled,bags));
+    CHECK(cancel_gate.finish(*cancel_receipt,scope,cancelled,bags)&&!cancel_gate.take(cancel_offer->token,cancel_snapshot,now));
+    cancel_snapshot.journal=cancelled;CHECK(!cancel_gate.publish(cancel_snapshot,now));
+
     tq::Snapshot turn{scope,finish,granted(),bags};offer=gate.publish(turn,now);CHECK(offer);receipt=gate.take(offer->token,turn,now);CHECK(receipt);auto changed=bags;++changed.guest.money;
     CHECK(!gate.finish(*receipt,scope,done,changed)&&gate.poisoned()&&!gate.publish(turn,now));
     tq::Gate parallel;auto multis=s;multis.definition=g2;multis.journal=concurrent_before;

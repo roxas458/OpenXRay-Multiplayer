@@ -9,16 +9,30 @@ panel=(r/'adapters/openxray16/managed_action_panel.hpp').read_text()
 display=(r/'adapters/openxray16/managed_action_display.hpp').read_text()
 assert 'pickup_medkit' in codec and 'pickup_medkit_cap=4' in codec and 'full_caps=all_caps|pickup_medkit_cap' in codec
 assert 'all_caps=use_medkit_cap|drop_medkit_cap' in codec  # narrow existing provider opt-in unchanged
-assert 'subscribe_pickup' in codec and 'negotiated_caps(native_guest_action_enabled,a.pickup_protocol)' in impl
-assert 'a.pending->verb=na::Verb::subscribe' in impl and '?na::Verb::subscribe_pickup:na::Verb::subscribe' in endpoint
+assert 'subscribe_pickup' in codec and 'subscribe_supplies' in codec and 'supply_caps=full_caps|drop_bandage_cap|pickup_bandage_cap' in codec
+assert 'negotiated_caps(native_guest_action_enabled,a.pickup_protocol,a.supply_protocol)' in impl
+assert 'supply_protocol{}' in (r/'net/src/dropin_impl.inc').read_text()
+assert 'a.pending->verb=na::Verb::subscribe' in impl and '?na::Verb::subscribe_supplies:' in endpoint
+assert '?na::Verb::subscribe_pickup:na::Verb::subscribe' in endpoint
+assert 'if(!a.seen&&req->verb==na::Verb::subscribe_supplies)' in impl
+assert 'if(!a.supply_protocol){value.bandages=0;value.bandages_known=false;}' in impl
+assert 'a.supply_protocol}))' in impl
 request=codec[codec.index('struct Request{'):codec.index('inline bool valid(const Request&')]
 assert 'nr::Frame ack;Verb verb;std::uint32_t ordinal' in request
 assert not any(x in request for x in ('native_id','entity','position','amount','target'))
-assert 'n!=header+5' in codec and 'n!=header+8' in codec
+assert 'n!=header+5' in codec and 'receipt_size(supplies)' in codec
+assert 'start(r.supplies?3:2,r.ack)' in codec and 'if(r.supplies)' in codec
+assert '(!r.supplies' in codec and 'bandages_known' in codec
+assert 'bandage_verb(v)&&!o.bandages_known' in codec
 assert 'na::same_ack(*ack,req->ack)' in impl and 'req->ordinal!=a.seen+1' in impl and 'na::capability(req->verb)' in impl
-assert 'native_guest_action::full_caps' in endpoint and 'view->capabilities&na::capability(verb)' in endpoint
+assert 'native_guest_action::supply_caps' in endpoint and 'view->capabilities&na::capability(verb)' in endpoint
+assert 'na::matches_verb(a.deferred->verb,value)' in endpoint and 'na::matches_verb(native_guest_action_outstanding->verb,reply->value)' in impl
 assert 'a.deferred=*request' in endpoint and 'native_guest_action_outstanding.reset()' not in endpoint
 assert 'SDL_SCANCODE_F' in viewer[viewer.index('if(persistent_mode_&&(key==SDL_SCANCODE_H'):viewer.index('if(persistent_mode_&&persistent_.managed())')]
-assert 'Verb::pickup_medkit' in viewer and 'held_[slot]' in panel and 'std::array<bool,3>' in panel
+assert 'Verb::pickup_medkit' in viewer and 'held_[slot]' in panel and 'std::array<bool,5>' in panel
+assert 'SDL_SCANCODE_B' in viewer and 'SDL_SCANCODE_N' in viewer and 'Verb::drop_bandage' in viewer and 'Verb::pickup_bandage' in viewer
 assert 'na::pickup_medkit_cap' in display and 'Medkit picked up' in display
-print('MANAGED_PICKUP_TRANSPORT_SOURCE_OK closed F verb/availability/exact owner/no replay')
+assert 'Bandage dropped' in display and 'Bandage picked up' in display and 'bandages_known' in display
+fixture=(r/'tests/native_guest_action.cpp').read_text()
+assert 'bandage_verb' in fixture and 'supply_caps' in fixture and 'subscribe_supplies' in fixture
+print('MANAGED_PICKUP_TRANSPORT_SOURCE_OK legacy F and separate B/N supply negotiation/exact owner/no replay')

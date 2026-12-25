@@ -251,7 +251,7 @@ std::optional<Definition> derive_info(const std::string& dialogue,const std::str
     if(story.HasInfo(info_id.c_str())||!indexed_info||!indexed_info->_xml)return {};
     RestoreXmlRoot restore_info{*indexed_info->_xml,indexed_info->_xml->GetLocalRoot()};
     CInfoPortion portion;portion.Load(info_id.c_str());const auto tasks=metadata::info(portion);if(!tasks)return {};
-    const bool grant=!tasks->empty();std::string task;std::optional<JournalKey> root_key;
+    const bool grant=!tasks->empty();std::string task;std::optional<JournalKey> root_key;Kind kind=grant?Kind::grant:Kind::finish;
     auto& manager=Level().GameTaskManager();const auto* rows=manager.OXRMP_TaskRows();if(!rows)return {};
     std::vector<Sibling> siblings;
     if(grant)task=tasks->front();
@@ -259,28 +259,33 @@ std::optional<Definition> derive_info(const std::string& dialogue,const std::str
         auto* t=row.game_task;if(!t||!t->m_ID.c_str())return {};
         if(t->ObjectiveState(ROOT_TASK_OBJECTIVE)!=eTaskStateInProgress)continue;
         // A compiled script, timed or compound objective could also respond
-        // to the info change. Only commute known, dormant native info roots.
+        // to the info change. Both native terminal flags of every dormant
+        // unrelated task must be known and currently absent.
         const auto info=metadata::dormant_info(*t,[&](const std::string& flag){return story.HasInfo(flag.c_str());});
         if(!info)return {};
         const JournalKey key{journal_capture::content(t->m_ID.c_str()),t->m_ReceiveTime,0};
         const auto actual=view.roots.find(key);if(actual==view.roots.end()||actual->second!=t)return {};
-        if(*info==info_id){
+        if(info->complete_info==info_id||(!info->fail_info.empty()&&info->fail_info==info_id)){
             if(grant||root)return {}; // cannot cause a second task transition
             root=t;root_key=key;task=t->m_ID.c_str();
+            kind=info->fail_info==info_id?Kind::fail:Kind::finish;
         }else{
             if(siblings.size()>=sibling_limit)return {};
-            siblings.push_back({key,*info});
+            siblings.push_back({key,info->complete_info,info->fail_info});
         }
     }
     if(!grant&&!root)return {};
     std::sort(siblings.begin(),siblings.end(),[](const Sibling& x,const Sibling& y){return x.key<y.key;});
-    const auto tx=metadata::task_xml(CGameTaskManager::m_gameTaskXml,task);if(!tx||!unique<CInfoPortion>(tx->complete_info.c_str()))return {};
-    if(grant&&(story.HasInfo(tx->complete_info.c_str())||(CGameTaskManager::m_gameTaskXml.GetLocalRoot()&&CGameTaskManager::m_gameTaskXml.GetLocalRoot()!=CGameTaskManager::m_gameTaskXml.GetRoot())))return {};
-    if(!grant&&(tx->complete_info!=info_id||!metadata::loaded_task(*root,*tx)))return {};
+    const auto tx=metadata::task_xml(CGameTaskManager::m_gameTaskXml,task);
+    if(!tx||!unique<CInfoPortion>(tx->complete_info.c_str())||(!tx->fail_info.empty()&&!unique<CInfoPortion>(tx->fail_info.c_str())))return {};
+    if(grant&&(story.HasInfo(tx->complete_info.c_str())||(!tx->fail_info.empty()&&story.HasInfo(tx->fail_info.c_str()))||
+       (CGameTaskManager::m_gameTaskXml.GetLocalRoot()&&CGameTaskManager::m_gameTaskXml.GetLocalRoot()!=CGameTaskManager::m_gameTaskXml.GetRoot())))return {};
+    if(!grant&&((kind==Kind::fail?tx->fail_info:tx->complete_info)!=info_id||!metadata::loaded_task(*root,*tx)))return {};
     auto unlocks=metadata::strings(portion.DialogNames());if(!unlocks)return {};
     std::vector<std::string> identity{raw,caption,tx->title,tx->text,std::to_string(tx->priority)};
     identity.insert(identity.end(),unlocks->begin(),unlocks->end());
-    Definition d{grant?Kind::grant:Kind::finish,dialogue,phrase,info_id,task,tx->complete_info,label,have,lacks,root_key,std::move(identity),std::move(siblings)};
+    Definition d{kind,dialogue,phrase,info_id,task,tx->complete_info,label,have,lacks,root_key,std::move(identity),std::move(siblings)};
+    d.fail_info=tx->fail_info;
     return compatible(d,view)?std::optional<Definition>(std::move(d)):std::nullopt;
 }
 std::optional<Definition> derive(const shared_str& dialog,CActor& story,const stock_quest::View& view,CGameTask*& root,const std::optional<Supplies>& member,Status& denial){
@@ -604,15 +609,17 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     story->TransferInfo(d.give_info.c_str(),true);
     const auto immediate=canonical();
     if(!exclusive.clean()||!immediate||!(immediate->context==v->proof.scope.context)||g_actor!=story||!story->HasInfo(d.give_info.c_str())||!callbacks_clear(*story)){quarantine(receipt);return Status::requires_recovery;}
-    if(d.kind==Kind::finish){
-        // Exactly the original loaded native info-only completion predicate,
-        // not a manufactured completion event or a guest's local script.
+    if(d.kind!=Kind::grant){
+        // Exactly the original loaded native terminal predicate. Stock
+        // UpdateState checks failure before completion; require its actual
+        // result, never reinterpret a failed job as a successful turn-in.
         const auto& checked=immediate;
         const auto current_xml=metadata::task_xml(CGameTaskManager::m_gameTaskXml,d.task);
+        const auto terminal=d.kind==Kind::fail?eTaskStateFail:eTaskStateCompleted;
         if(!d.root||!v->root||!checked->roots.count(*d.root)||checked->roots.at(*d.root)!=v->root||!current_xml||
-           current_xml->complete_info!=d.complete_info||!metadata::loaded_task(*v->root,*current_xml)||
-           v->root->Objective(ROOT_TASK_OBJECTIVE).UpdateState()!=eTaskStateCompleted){quarantine(receipt);return Status::requires_recovery;}
-        Level().GameTaskManager().SetTaskState(v->root,eTaskStateCompleted,ROOT_TASK_OBJECTIVE);
+           current_xml->complete_info!=d.complete_info||current_xml->fail_info!=d.fail_info||!metadata::loaded_task(*v->root,*current_xml)||
+           v->root->Objective(ROOT_TASK_OBJECTIVE).UpdateState()!=terminal){quarantine(receipt);return Status::requires_recovery;}
+        Level().GameTaskManager().SetTaskState(v->root,terminal,ROOT_TASK_OBJECTIVE);
     }
     auto after=canonical();const auto host=read_actor(ticket,witness);const auto* scope=host?&host->scope:nullptr;
     auto* guest=after&&host?current_actor(*host,after->context):nullptr;
@@ -622,7 +629,8 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     // Reconfirm the exact actual native root from loaded stock metadata.
     const auto tx=metadata::task_xml(CGameTaskManager::m_gameTaskXml,d.task);const auto* rows=Level().GameTaskManager().OXRMP_TaskRows();
     CGameTask* task=nullptr;if(rows)for(const auto& row:*rows)if(row.game_task&&row.game_task->m_ID==d.task.c_str()){if(task){quarantine(receipt);return Status::requires_recovery;}task=row.game_task;}
-    if(!tx||!task||!metadata::loaded_task(*task,*tx)){quarantine(receipt);return Status::requires_recovery;}
+    if(!tx||!task||tx->complete_info!=d.complete_info||tx->fail_info!=d.fail_info||!metadata::loaded_task(*task,*tx)){
+        quarantine(receipt);return Status::requires_recovery;}
     const auto contact_match=contact(*guest,after->context,*scope);
     if(!contact_match||contact_match->object!=v->proof.scope.contact||contact_match->agent!=v->proof.scope.agent||contact_match->object->story_id()!=v->proof.scope.story){quarantine(receipt);return Status::requires_recovery;}
     const typed_stock_quest::Scope fresh{after->context,scope->peer,scope->native_actor,scope->native_client,contact_match->object->ID(),contact_match->object->story_id(),contact_match->agent,scope->member.player(),scope->lease_life,scope->actor_life,scope->scene_life,scope->owner_life,contact_match->object,scope->actor,scope->native_owner,visit_identity(*scope)};

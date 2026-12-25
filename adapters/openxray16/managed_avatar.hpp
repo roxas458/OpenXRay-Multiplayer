@@ -37,6 +37,46 @@ inline std::array<std::string,3> cycles(const Pose& p){
     }
     return {std::move(legs),base+"_torso_0_aim_0","head_idle_0"};
 }
+// Local-only landing cue. A genuine same-step floor impact came from the
+// existing destructive stock contact read (not requested input or an HP
+// delta). ContactWas + current real support and an observed fall are also
+// required; an isolated wall strike or sleeping cached floor is not landing.
+enum class LandingKind:std::uint8_t {light,hard};
+struct LandingContact {std::uint64_t step{};float speed{};LandingKind kind{};};
+struct LandingCue {std::uint64_t step{};guest_motion::Box box{};LandingKind kind{};};
+inline bool valid(LandingKind kind)noexcept{return kind==LandingKind::light||kind==LandingKind::hard;}
+inline std::string landing_name(const LandingCue& cue){
+    if(!cue.step||!guest_motion::valid(cue.box)||!valid(cue.kind))return {};
+    return std::string(cue.box==guest_motion::Box::standing?"norm":"cr")+(cue.kind==LandingKind::hard?"_jump_end_1":"_jump_end");
+}
+class LandingTrack final {
+    std::uint64_t step_{};double elapsed_{},expires_{};
+    std::optional<double> airborne_since_;
+    std::optional<LandingCue> cue_;
+public:
+    std::optional<LandingCue> observe(std::uint64_t step,double elapsed,guest_motion::Box box,bool grounded,bool wall,bool support,
+        bool regained,const std::optional<LandingContact>& contact,float fall_seconds)noexcept{
+        if(!step||step<=step_||!std::isfinite(elapsed)||elapsed<=elapsed_||!guest_motion::valid(box)||(grounded&&wall)||
+           !std::isfinite(fall_seconds)||fall_seconds<=0.f)return {};
+        if(!grounded){
+            cue_.reset();
+            if(wall)airborne_since_.reset();
+            else if(!airborne_since_)airborne_since_=elapsed;
+        }else{
+            if(airborne_since_){
+                // Match the stock fall threshold and its two configured
+                // presentation windows. Native solver time, no frame timer.
+                if(elapsed-*airborne_since_>=double(fall_seconds)&&support&&regained&&contact&&contact->step==step&&
+                   valid(contact->kind)&&std::isfinite(contact->speed)&&contact->speed>4.f){
+                    cue_=LandingCue{step,box,contact->kind};expires_=elapsed+(contact->kind==LandingKind::hard?.3:.1);
+                }
+                airborne_since_.reset();
+            }
+            if(cue_&&(cue_->box!=box||elapsed>=expires_))cue_.reset();
+        }
+        step_=step;elapsed_=elapsed;return cue_;
+    }
+};
 // Local render handoff only. Reuse the checked bone-transform format, not a
 // corpse stream or wire message. Source and display retain no borrowed actor
 // or renderer pointer. The actual solver step/role must remain current.

@@ -129,12 +129,24 @@ int run(){
     CHECK(task_xml.Set("<game_tasks><game_task id='typed_fixture_task' prio='1'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>finish_info</infoportion_complete></objective></game_task></game_tasks>",false));
     const auto tx=m::task_xml(task_xml,"typed_fixture_task");CHECK(tx&&tx->complete_info=="finish_info");
     CGameTask task("typed_fixture_task");CHECK(m::loaded_task(task,*tx));
-    const auto dormant=m::dormant_info(task,[](const std::string&){return false;});CHECK(dormant&&*dormant=="finish_info");
+    const auto dormant=m::dormant_info(task,[](const std::string&){return false;});CHECK(dormant&&dormant->complete_info=="finish_info"&&dormant->fail_info.empty());
     CHECK(!m::dormant_info(task,[](const std::string& f){return f=="finish_info";}));
     ++task.m_timer_finish;CHECK(!m::dormant_info(task,[](const std::string&){return false;}));--task.m_timer_finish;
     ++task.m_priority;CHECK(!m::loaded_task(task,*tx));--task.m_priority;CHECK(m::loaded_task(task,*tx));
     task.AddOnCompleteFunc_script("must_not_run");CHECK(!m::loaded_task(task,*tx)&&!m::dormant_info(task,[](const std::string&){return false;}));
     CUIXml bad_task;CHECK(bad_task.Set("<game_tasks><game_task id='typed_fixture_task'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>finish_info</infoportion_complete><function_call_complete>reward_db_actor</function_call_complete></objective></game_task></game_tasks>",false)&&!m::task_xml(bad_task,"typed_fixture_task"));
+    task_xml.ClearInternal();
+    CHECK(task_xml.Set("<game_tasks><game_task id='typed_fail_fixture' prio='2'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>finish_info</infoportion_complete><infoportion_fail>cancel_info</infoportion_fail></objective></game_task></game_tasks>",false));
+    const auto fail_xml=m::task_xml(task_xml,"typed_fail_fixture");
+    CHECK(fail_xml&&fail_xml->complete_info=="finish_info"&&fail_xml->fail_info=="cancel_info");
+    CGameTask fail_task("typed_fail_fixture");CHECK(m::loaded_task(fail_task,*fail_xml));
+    const auto dormant_fail=m::dormant_info(fail_task,[](const std::string&){return false;});
+    CHECK(dormant_fail&&dormant_fail->complete_info=="finish_info"&&dormant_fail->fail_info=="cancel_info");
+    CHECK(!m::dormant_info(fail_task,[](const std::string& f){return f=="cancel_info";}));
+    auto wrong_fail=*fail_xml;wrong_fail.fail_info="other_info";CHECK(!m::loaded_task(fail_task,wrong_fail));
+    fail_task.AddFailInfo_script("second_flag");
+    CHECK(!m::loaded_task(fail_task,*fail_xml)&&!m::dormant_info(fail_task,[](const std::string&){return false;}));
+    CUIXml ambiguous;CHECK(ambiguous.Set("<game_tasks><game_task id='typed_fail_fixture'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>same_flag</infoportion_complete><infoportion_fail>same_flag</infoportion_fail></objective></game_task></game_tasks>",false)&&!m::task_xml(ambiguous,"typed_fail_fixture"));
     task_xml.ClearInternal();return 0;
 }
 }

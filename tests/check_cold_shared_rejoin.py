@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Read-only integration check: cold title host load, exact stock group, native export."""
+from pathlib import Path
+root=Path(__file__).resolve().parents[1]
+def read(p):return (root/p).read_text(encoding="utf-8-sig")
+def between(s,a,b):return s[s.index(a):s.index(b,s.index(a))]
+def ordered(s,*keys):
+    at=0
+    for key in keys:at=s.index(key,at)+len(key)
+rollback=read("adapters/openxray16/party_rollback_runtime.inc")
+reader=between(rollback,"bool recovery_image(","void loaded(")
+ordered(reader,"private_route_native::load_input(","native_shutdown()","private_loaded.clear()",
+        'menu_session::launch_value("OXRMP_MODE")',"private_loaded.begin(","!tagged","!native::session_ready()",
+        "!r.manual_rejoin","!cross_load","managed_requested()","wants_campaign()","checkpoint_options::shared()",
+        "io::separate(","ColdLoad::input(","scene_serial(&Level())")
+loaded=between(rollback,"void loaded(","void event_ended(")
+ordered(loaded,"private_loaded.finish(","private_loaded.current(","private_route_native::loaded_checkpoint(",
+        "if(cold_load)","launch_value(","scene_serial(","private_route_native::arrival_rejoin_waiting()",
+        "Profile target","cold_load->loaded(")
+returned=between(rollback,"void manual_cross_load_returned(","std::optional<personal_checkpoint_native::Capture> manual_rejoin_capture(")
+ordered(returned,"scene_serial(scene)","cold_load->returned(birth)")
+assert "manual_cross_load_returned(this)" in read("tools/patch_openxray.py")
+guard=between(rollback,"void manual_cross_scene_birth(","void manual_cross_load_returned(")
+assert "cold_load&&!cold_load->scene(birth)" in guard and "cold_load&&retiring" in guard
+tick=rollback[rollback.index("void tick(){"):]
+ordered(tick,"if(cold_load)","cold_load->expired(t)","r.package","r.manual_rejoin","cross_load",
+        "arrival_rejoin_waiting()","checkpoint_options::shared()","cold_load->awaiting_owner()","safe_save()",
+        "companion_authority().open()","ordinary_host_pending()","observer_context()","private_owner_retired()","Life::alive",
+        "host_loaded_checkpoint()","scene_serial(","std::random_device","cold_load->adopt(","cold_load.reset()","rejoin_export(t)")
+assert "cold_load.reset();" in between(rollback,"void host_save_started()","void local_lineage_new_game()")
+assert "cold_load.reset();" in between(rollback,"void local_lineage_new_game()","void local_lineage_loaded(")
+assert "cold_load.reset();" in between(rollback,"bool begin_travel()","bool awaiting_actor()")
+cold=read("adapters/openxray16/cold_shared_rejoin.hpp")
+assert "const void*" not in cold and "Context source_" not in cold and "Owner source_" not in cold
+ordered(cold,"bool facts_valid(","f.actor==0","bool same_facts(","same_checkpoint(","std::optional<personal::CheckpointMember> group(",
+        "dropin_member::binding(","store.load_checkpoint(","exact_group(")
+ordered(cold,"static std::optional<ColdLoad> input(","seeded(transfer)","marker(transfer)","bool loaded(",
+        "source_slot_!=slot","scene(birth)","group(target,actual)","Phase::loaded","bool returned(","Phase::returned",
+        "std::optional<Run> adopt(","scene(birth)","live.owner.valid()","same_facts(actual)","group(live.target,actual)",
+        "matching_member(","Run result(live,","cold_nonce_=nonce","Phase::restored")
+assert "Store::join" not in cold and "personal::starter" not in cold and "candidate.bin" not in cold
+manual=read("adapters/openxray16/manual_shared_rejoin.hpp")
+ordered(manual,"friend class ColdLoad;","cold_nonce_","group_exact(actual)","writer_slot_=\"oxrmp_cp_153_","if(cold_nonce_)","valid_slot(writer_slot_)")
+print("COLD_SHARED_REJOIN_SOURCE_OK actual cold reader and scene, exact old durable group, one new exclusive native save; no old body/starter")

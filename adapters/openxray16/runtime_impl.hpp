@@ -40,6 +40,7 @@
 #include "pending_resident_actor.hpp"
 #include "native_guest_host_runtime.hpp"
 #include "managed_ai_attention_native.hpp"
+#include "managed_stalker_contact_native.hpp"
 #include "managed_projectile_native.hpp"
 #include "managed_zone_native.hpp"
 #include "managed_shelter_native.hpp"
@@ -77,6 +78,7 @@ void clear_components() {
     managed_zone_native::clear();
     managed_projectile_native::clear();
     managed_ai_attention_native::clear();
+    managed_stalker_contact_native::clear();
     native_guest_host_runtime::close();
     resident::live().clear();
     resident::pending_residents().clear();native::publish_observer_scene({});
@@ -127,6 +129,7 @@ void shutdown(const void* scene,bool retiring) noexcept {
     managed_zone_native::clear();
     managed_projectile_native::clear();
     managed_ai_attention_native::clear();
+    managed_stalker_contact_native::clear();
     native_guest_host_runtime::close();
     pending_inventory::native_shutdown();
     stock_quest::owner_frame=false;
@@ -146,6 +149,7 @@ void frame(CActor* actor,const char* level) {
     managed_zone_native::begin_owner_frame();
     managed_projectile_native::clear();
     managed_ai_attention_native::clear();
+    managed_stalker_contact_native::clear();
     if(!playtest_enabled()){native::clear_native_shelter_contacts();managed_zone_native::clear();managed_ai_attention_native::clear();native_guest_host_runtime::close();return;}
     stock_quest::owner_frame=true;
     const auto now=FrameClock::now();
@@ -276,6 +280,7 @@ void frame(CActor* actor,const char* level) {
         managed_shelter_native::refresh_owner_frame();
         managed_zone_native::refresh_owner_frame();
         managed_ai_attention_native::refresh_owner_frame();
+        managed_stalker_contact_native::refresh_owner_frame();
         managed_projectile_native::refresh_owner_frame();
         // The owner supplies actual applied, live native Body poses from this
         // exact engine frame, not input or a peer's predicted coordinates.

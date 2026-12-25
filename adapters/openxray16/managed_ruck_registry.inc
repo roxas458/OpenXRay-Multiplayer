@@ -115,17 +115,18 @@ bool install_ruck(Row& initial){
             complete_supply_scene(*row)?row:nullptr;
     };
     if(!pending_inventory::bind_managed_world_drop(owner,
-        [this,drop_owner](const guest_story::Scope& exact,const personal::State& state)->std::optional<pending_inventory::WorldPromotion>{
+        [this,drop_owner](const guest_story::Scope& exact,const personal::State& state,personal::Kind kind)->std::optional<pending_inventory::WorldPromotion>{
+            if(!managed_supply::world_drop::supported(kind))return {};
             auto* row=drop_owner(exact);if(!row)return {};
             const auto site=managed_drop_site(*row);if(!site)return {};
-            return row->managed->ruck->drop_first(state,personal::Kind::medkit,
+            return row->managed->ruck->drop_first(state,kind,
                 [&](const auto& e){return exact_supply(*row,e);},
                 [&](const auto& e,const auto& t,const auto& m){return owned_supply(*row,e,t,m);},
                 [&](auto& e,const auto& t,const auto& b,const auto& bag,u32 flags){return promote_drop(*row,*site,e,t,b,bag,flags);});
         },
         [drop_owner](const guest_story::Scope& exact,const managed_supply::world_drop::Key& key){
             using S=managed_supply::world_drop::Status;
-            if(key.kind!=personal::Kind::medkit)return S::recovery; // legacy OV11 G remains MEDKIT only
+            if(!managed_supply::world_drop::supported(key.kind))return S::recovery;
             if(!drop_owner(exact))return S::pending; // a fresh current ACK may arrive next owner frame
             if(!g_ai_space||!g_ai_space->get_alife()||!g_pGameLevel)return S::recovery;
             const auto& registry=ai().alife().objects();if(&registry!=key.registry)return S::recovery;
@@ -133,14 +134,15 @@ bool install_ruck(Row& initial){
             if(!e||static_cast<const CSE_Abstract*>(e)!=key.entity||e->ID!=key.id||e->ID_Parent!=UINT16_MAX||!e->m_bALifeControl||
                !e->can_save())return S::recovery;
             if(!e->m_bOnline)return e->owner?S::recovery:S::pending;
-            return ground_native::confirm_promoted(key.id,key.registry,key.entity,key.birth,key.origin)?S::applied:S::pending;
+            return ground_native::confirm_promoted(key.id,key.registry,key.entity,key.birth,key.origin,key.kind)?S::applied:S::pending;
         }))return false;
     if(!pending_inventory::bind_managed_world_pickup(owner,
-        [this,drop_owner](const guest_story::Scope& exact,const personal::State& state)->std::optional<pending_inventory::PickupKey>{
+        [this,drop_owner](const guest_story::Scope& exact,const personal::State& state,personal::Kind kind)->std::optional<pending_inventory::PickupKey>{
+            if(!managed_supply::world_drop::supported(kind))return {};
             auto* row=drop_owner(exact);if(!row||!managed_drop_site(*row))return {};
             auto& bag=*row->managed->ruck;
-            if(!bag.can_pickup(state,[&](const auto& e){return exact_supply(*row,e);}))return {};
-            return ground_native::begin_pickup(*row->participant->actor_,bag.pickup_bag());
+            if(!bag.can_pickup(state,[&](const auto& e){return exact_supply(*row,e);},kind))return {};
+            return ground_native::begin_pickup(*row->participant->actor_,bag.pickup_bag(),kind);
         },
         [this,drop_owner](const guest_story::Scope& exact,const pending_inventory::PickupKey& key,const personal::State& before){
             using S=managed_supply::world_drop::Status;
@@ -148,7 +150,7 @@ bool install_ruck(Row& initial){
             if(!row->managed->ruck->pickup_bag().same(key.bag))return S::recovery;
             const auto result=ground_native::poll_pickup(key);if(result!=S::applied)return result;
             auto& bag=*row->managed->ruck;
-            return bag.grant_removed_medkit(key,before,[&](const auto& e){return exact_supply(*row,e);},
+            return bag.grant_removed_supply(key,before,[&](const auto& e){return exact_supply(*row,e);},
                 [&](auto& e,const auto& birth,auto& ticket){return assign_supply(*row,e,birth,ticket);},
                 [&](auto& e,const auto& ticket){return remove_supply(*row,e,ticket);})&&complete_supply_scene(*row)?S::applied:S::recovery;
         }))return false;

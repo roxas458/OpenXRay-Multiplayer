@@ -10,7 +10,13 @@
 namespace oxrmp::managed_supply::world_drop {
 // Local owner-frame status. Pending is NOT a successful wire/world receipt.
 enum class Status{denied,pending,applied,recovery};
-struct Outcome{Status status=Status::denied;std::uint8_t medkits{};bool inventory_known{};};
+struct Outcome{Status status=Status::denied;std::uint8_t medkits{};bool inventory_known{};std::uint8_t bandages{};bool bandages_known{};};
+inline unsigned count_kind(const personal::State& s,personal::Kind k)noexcept{unsigned n=0;for(const auto& item:s.items)if(item.kind==k)n+=item.count;return n;}
+inline Outcome actual_receipt(Status status,const personal::State& s)noexcept{
+    const auto kits=count_kind(s,personal::Kind::medkit),bandages=count_kind(s,personal::Kind::bandage);
+    if(kits>personal::capacity||bandages>personal::capacity||kits+bandages>personal::capacity)return {Status::recovery};
+    return {status,static_cast<std::uint8_t>(kits),true,static_cast<std::uint8_t>(bandages),true};
+}
 using Clock=std::chrono::steady_clock;
 struct Key{
     const void* registry{};const void* entity{};std::uint16_t id{};
@@ -90,21 +96,21 @@ using world_drop::Clock;using world_drop::Status;
 struct Key {
     const void* scene{};const void* server{};const void* registry{};
     const void* object{};const void* entity{};std::uint16_t id{};std::uint32_t graph{};
-    lifetime::Mark bag;std::uint64_t serial{};
+    lifetime::Mark bag;std::uint64_t serial{};personal::Kind kind=personal::Kind::medkit;
 };
 inline bool same(const Key& a,const Key& b)noexcept{return a.serial&&a.serial==b.serial&&a.scene==b.scene&&a.server==b.server&&
-    a.registry==b.registry&&a.object==b.object&&a.entity==b.entity&&a.id==b.id&&a.graph==b.graph&&a.bag.same(b.bag);}
-// The only allowed new private unit is a single pristine medkit, with
-// stable existing logical stack IDs, no change to currency or health.
-inline std::optional<personal::State> project(const personal::State& before){
-    if(!personal::valid(before)||!before.health||before.hand||before.outfit||before.detector||!before.money)return {};
+    a.registry==b.registry&&a.object==b.object&&a.entity==b.entity&&a.id==b.id&&a.graph==b.graph&&a.kind==b.kind&&a.bag.same(b.bag);}
+// Only a single pristine medkit or bandage, selected by an explicit typed
+// action. Stable logical stack IDs, no change to currency or health.
+inline std::optional<personal::State> project(const personal::State& before,personal::Kind kind=personal::Kind::medkit){
+    if(!world_drop::supported(kind)||!personal::valid(before)||!before.health||before.hand||before.outfit||before.detector||!before.money)return {};
     unsigned n=0;for(const auto& item:before.items){if(item.kind<personal::Kind::medkit||item.kind>personal::Kind::tin)return {};n+=item.count;}
     if(n>=personal::capacity)return {};
     auto next=before;
-    for(auto& row:next.items)if(row.kind==personal::Kind::medkit){++row.count;return next;}
+    for(auto& row:next.items)if(row.kind==kind){++row.count;return next;}
     for(std::uint16_t id=1;id<=personal::capacity;++id){
         auto at=std::lower_bound(next.items.begin(),next.items.end(),id,[](const auto& row,auto value){return row.id<value;});
-        if(at==next.items.end()||at->id!=id){next.items.insert(at,{id,personal::Kind::medkit,1,1000,0});return next;}
+        if(at==next.items.end()||at->id!=id){next.items.insert(at,{id,kind,1,1000,0});return next;}
     }return {};
 }
 class Journal final {
@@ -115,7 +121,7 @@ class Journal final {
     bool fresh(Clock::time_point t)const noexcept{return key_.bag.alive()&&t<deadline_;}
 public:
     std::optional<Key> begin(Key k,lifetime::Mark placement,Clock::time_point t)noexcept{
-        try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::idle||!k.scene||!k.server||!k.registry||!k.object||!k.entity||
+        try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::idle||!world_drop::supported(k.kind)||!k.scene||!k.server||!k.registry||!k.object||!k.entity||
             !k.id||k.id==UINT16_MAX||!k.bag.alive()||!placement.alive()||k.bag.same(placement)||serial_==UINT64_MAX)return {};
             k.serial=++serial_;key_=k;deadline_=t+std::chrono::seconds(8);phase_=Phase::requesting;registry_removed_=local_destroyed_=false;return key_;}catch(...){return {};}
     }

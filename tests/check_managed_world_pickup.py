@@ -26,13 +26,16 @@ ordered(ground,'pickup_server_absent(','ID_to_entity(k.id)','objects().object(k.
         'begin_pickup(CActor&','psNET_direct_connect','local->ID.value()!=1','public_server(*obj)','geom::visible','if(selected)return {};',
         'stock_admit(selected->ID())','actual_visual','pickup::journal().begin','selected->DestroyObject()','server_returned(*key,pickup_server_absent(*key)',
         'Status poll_pickup(','pickup_server_absent(k)','list.net_Find(k.id)','list.o_get_by_iterator(n)','complete_removal(k,true')
+assert 'world_drop::supported(kind)' in ground and 'obj->GetClassId()!=recipe->cls' in ground and 'section!=section_id(recipe->section)' in ground
+assert 'entity->m_tGraphID,bag,0,kind' in ground and 'actual_visual(selected->ID(),section_id(recipe->section)' in ground
 assert 'pickup::journal().parent_changing(g_pGameLevel,obj.ID())' in ground and 'pickup::journal().destroying(g_pGameLevel,obj.ID(),&obj)' in ground
 origin=source('registry_origin_runtime.inc');assert 'world_pickup::journal().registry_gone(registry)' in origin and 'world_pickup::journal().removing(registry,local_id)' in origin
-ruck=source('managed_stock_ruck.hpp');grant=ruck[ruck.index('bool grant_removed_medkit('):ruck.index('// Actual world handoff:')]
-ordered(grant,'can_pickup(expected,exact)','journal().claim','create_local(recipe)','xr_new<CSE_ALifeItem>','assign(*u.entity','u.entity->ID==key.id','entity.owner=&client_','se_.children.insert','capture(exact)')
+ruck=source('managed_stock_ruck.hpp');grant=ruck[ruck.index('bool grant_removed_supply('):ruck.index('// Actual world handoff:')]
+ordered(grant,'can_pickup(expected,exact,key.kind)','journal().claim','create_local(recipe)','xr_new<CSE_ALifeItem>','assign(*u.entity','u.entity->ID==key.id','entity.owner=&client_','se_.children.insert','capture(exact)')
 for forbidden in ('net_Spawn(', 'Process_spawn(', 'H_SetParent(', 'u_EventGen('): assert forbidden not in grant
-provider=source('managed_ruck_registry.inc');ordered(provider,'bind_managed_world_pickup(owner','managed_drop_site(*row)','bag.can_pickup(state','ground_native::begin_pickup','ground_native::poll_pickup','result!=S::applied','bag.grant_removed_medkit','complete_supply_scene(*row)')
-runtime=source('pending_inventory_native.inc');ordered(runtime,'world_busy()noexcept{return wd::journal().blocked()||wp::journal().blocked()||nh::journal().blocked()','wd::Outcome begin_pickup(','world_busy()','begin(exact,*before)','wd::Outcome poll_pickup(','current->items!=before.items','poll(exact,key,*current)','after=view(exact)','journal().credited','Status::applied')
+provider=source('managed_ruck_registry.inc');ordered(provider,'bind_managed_world_pickup(owner','managed_drop_site(*row)','bag.can_pickup(state','ground_native::begin_pickup','ground_native::poll_pickup','result!=S::applied','bag.grant_removed_supply','complete_supply_scene(*row)')
+runtime=source('pending_inventory_native.inc');ordered(runtime,'world_busy()noexcept{return wd::journal().blocked()||wp::journal().blocked()||nh::journal().blocked()','wd::Outcome begin_pickup(','world_busy()','begin(exact,*before,kind)','wd::Outcome poll_pickup(','current->items!=before.items','poll(exact,key,*current)','after=view(exact)','journal().credited','actual_receipt(wd::Status::applied')
 assert 'if(world_busy())return {CaptureState::blocked' in runtime
-handler=source('managed_medkit_registry.inc');ordered(handler,'managed_world_pickup_available','na::full_caps','Verb::pickup_medkit','begin_managed_world_pickup','drop_pending','if(!count)')
+handler=source('managed_medkit_registry.inc');ordered(handler,'managed_world_bandage_available','na::supply_caps','managed_world_pickup_available','na::full_caps','Verb::pickup_medkit||verb==na::Verb::pickup_bandage','begin_managed_world_pickup(*admitted,kind)','drop_pending','count_kind(*before,kind)','Verb::drop_medkit||verb==na::Verb::drop_bandage','begin_managed_world_drop(*admitted,kind)')
+assert 'bandage?personal::Kind::bandage:personal::Kind::medkit' in handler and 'result.bandages,result.bandages_known' in handler
 print('MANAGED_WORLD_PICKUP_SOURCE_OK actual synchronous stock removal plus client destruction then exact private credit; no raw events or duplicate world spawn')

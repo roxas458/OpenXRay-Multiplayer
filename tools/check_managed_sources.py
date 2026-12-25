@@ -38,6 +38,7 @@ CHECKS = (
     ("check_managed_stamina.py", "positional"),
     ("check_managed_motion_gap.py", "positional"),
     ("check_managed_landing.py", "positional"),
+    ("check_managed_landing_animation.py", "positional"),
     ("check_personal_currency_native.py", "flag"),
     ("check_typed_stock_quest.py", ""),
     ("check_native_guest_dialogue_deferred.py", ""),
@@ -46,6 +47,7 @@ CHECKS = (
     ("check_manual_shared_rejoin.py", "flag"),
     ("check_managed_returning_source.py", ""),
     ("check_first_managed_enrollment.py", ""),
+    ("check_cold_shared_rejoin.py", ""),
     ("journal_clear_fence.py", ""),
 )
 

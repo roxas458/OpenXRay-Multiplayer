@@ -10,11 +10,11 @@
 namespace oxrmp::typed_stock_quest {
 // No wire IDs or script functions. A future host adapter fills this ONLY from
 // actual loaded static stock dialogue/info/task definitions, never a packet.
-enum class Kind{grant,finish};
+enum class Kind{grant,finish,fail};
 // Exact host-native dormant sibling. No task names, flags or rows from a peer.
 struct Sibling {
-    JournalKey key;std::string complete_info;
-    bool operator==(const Sibling& b)const{return key==b.key&&complete_info==b.complete_info;}
+    JournalKey key;std::string complete_info,fail_info{};
+    bool operator==(const Sibling& b)const{return key==b.key&&complete_info==b.complete_info&&fail_info==b.fail_info;}
 };
 constexpr std::size_t sibling_limit=64;
 // Exact original terminal member-spoken money effect. Mint for a completed
@@ -47,7 +47,7 @@ struct InfoAction{
 struct Definition{
     Kind kind{};std::string dialogue,phrase,give_info,task,complete_info,label;
     std::vector<std::string> have,lacks;
-    std::optional<JournalKey> root; // exact active root for finish only
+    std::optional<JournalKey> root; // exact active root for completion/failure
     // Host-only raw source fingerprint: exact phrase/caption/task title,
     // objective text, priority and passive dialogue catalogue unlocks.
     // Never serialized as guest-controlled task identifiers.
@@ -56,10 +56,13 @@ struct Definition{
     std::optional<MintReward> reward{};
     std::optional<ItemPayment> item_payment{};
     std::optional<InfoAction> info_action{};
+    std::string fail_info{}; // actual optional single stock failure predicate
 };
 inline bool id(std::string_view s){if(s.empty()||s.size()>128)return false;for(char c:s)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'||c==':'))return false;return true;}
 inline bool valid(const Definition& d){
     if(!id(d.dialogue)||!id(d.phrase)||!id(d.give_info)||!id(d.task)||!id(d.complete_info)||d.have.size()+d.lacks.size()>32||d.source_identity.size()<5||d.source_identity.size()>37||!valid_dialogue_label(d.label,dialogue_label_max))return false;
+    if(!d.fail_info.empty()&&(!id(d.fail_info)||d.fail_info==d.complete_info))return false;
+    if(d.kind==Kind::fail&&(d.reward||d.item_payment))return false; // no reward/fee on a rejected failure recipe
     for(const auto& field:d.source_identity)if(field.size()>journal_description_max)return false;
     std::set<std::string> seen;
     for(const auto& row:d.have)if(!id(row)||row==d.give_info||!seen.insert(row).second)return false;
@@ -76,13 +79,19 @@ inline bool valid(const Definition& d){
     for(const auto& sibling:d.siblings){
         if(!sibling.key.task||sibling.key.occurrence||(prior&&!(*prior<sibling.key))||!id(sibling.complete_info)||
            sibling.complete_info==d.give_info||sibling.complete_info==d.complete_info||
+           (!d.fail_info.empty()&&sibling.complete_info==d.fail_info)||
+           (!sibling.fail_info.empty()&&(!id(sibling.fail_info)||sibling.fail_info==sibling.complete_info||
+             sibling.fail_info==d.give_info||sibling.fail_info==d.complete_info||
+             (!d.fail_info.empty()&&sibling.fail_info==d.fail_info)))||
            sibling.key.task==journal_capture::content(d.task.c_str()))return false;
         prior=&sibling.key;
     }
-    if(d.kind==Kind::grant)return !d.root&&d.give_info!=d.complete_info;
-    return d.kind==Kind::finish&&d.root&&d.root->task==journal_capture::content(d.task.c_str())&&!d.root->occurrence&&d.complete_info==d.give_info;
+    if(d.kind==Kind::grant)return !d.root&&d.give_info!=d.complete_info&&d.give_info!=d.fail_info;
+    if(!d.root||d.root->task!=journal_capture::content(d.task.c_str())||d.root->occurrence)return false;
+    if(d.kind==Kind::finish)return d.complete_info==d.give_info;
+    return d.kind==Kind::fail&&!d.fail_info.empty()&&d.fail_info==d.give_info;
 }
-inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment,a.info_action)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment,b.info_action);}
+inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment,a.info_action,a.fail_info)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment,b.info_action,b.fail_info);}
 inline bool compatible(const Definition& d,const stock_quest::View& v){
     if(!valid(d)||!v.valid())return false;
     std::size_t active_siblings=0,matched=0;const auto hash=journal_capture::content(d.task.c_str());
@@ -103,13 +112,14 @@ inline bool same_row_except_selected(const JournalRow& a,const JournalRow& b){re
 inline bool transition(const Definition& d,const stock_quest::View& before,const stock_quest::View& after){
     if(!compatible(d,before)||!after.valid()||!(before.context==after.context))return false;
     const bool grant=d.kind==Kind::grant;const auto delta=grant?1u:0u;
+    const auto terminal=d.kind==Kind::fail?QuestPhase::failed:QuestPhase::completed;
     if(after.roots.size()!=before.roots.size()+delta||after.book.rows.size()!=before.book.rows.size()+delta)return false;
     for(const auto& pair:before.roots){auto it=after.roots.find(pair.first);if(it==after.roots.end()||it->second!=pair.second)return false;}
     unsigned changed=0;const auto hash=journal_capture::content(d.task.c_str());
     for(const auto& row:after.book.rows){
         auto old=std::find_if(before.book.rows.begin(),before.book.rows.end(),[&](const auto& r){return r.key==row.key&&r.objective==row.objective;});
         if(old==before.book.rows.end()){if(!grant||row.objective||row.key.task!=hash||row.key.occurrence||row.phase!=QuestPhase::active)return false;++changed;continue;}
-        if(!grant&&row.key==*d.root&&!row.objective){if(old->phase!=QuestPhase::active||row.phase!=QuestPhase::completed||old->title!=row.title||old->description!=row.description)return false;++changed;continue;}
+        if(!grant&&row.key==*d.root&&!row.objective){if(old->phase!=QuestPhase::active||row.phase!=terminal||old->title!=row.title||old->description!=row.description)return false;++changed;continue;}
         if(!same_row_except_selected(*old,row))return false;
     }
     return changed==1;

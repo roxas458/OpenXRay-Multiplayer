@@ -224,12 +224,13 @@ bool pickup_server_absent(const pickup::Key& k){
        ai().alife().graph().level().object(k.id,true))return false;
     const auto& points=ai().alife().graph().objects();return k.graph<points.size()&&points[k.graph].objects().objects().count(k.id)==0;
 }
-std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag) noexcept{
+std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,personal::Kind kind) noexcept{
     try{
+        const auto* recipe=resident_inventory::recipe(kind);if(!managed_supply::world_drop::supported(kind)||!recipe)return {};
         if(!native::is_host()||!sync_context()||!bag.alive()||pickup::journal().blocked()||managed_supply::world_drop::journal().blocked()||
            &actor==g_actor||!actor.g_Alive()||!g_pGamePersistent||!g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized()||
            !psNET_direct_connect||!OnServer()||Level().IsDemoPlayStarted()||Level().IsDemoPlayFinished()||!Level().Server||!reconcile_stock()||
-           !resident_inventory::NativeSupply::config(personal::Kind::medkit))return {};
+           !resident_inventory::NativeSupply::config(kind))return {};
         auto* local=Level().Server->GetServerClient();if(!local||local->ID.value()!=1||!local->flags.bLocal||!local->flags.bConnected||
             Level().Server->ID_to_client(local->ID)!=local||!ai().alife().graph().actor()||ai().alife().graph().actor()->owner!=local)return {};
         // Current native stance + accepted first-eye orientation. Reuse the
@@ -246,14 +247,14 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag) noexce
         CGameObject* selected=nullptr;CSE_ALifeItem* entity=nullptr;std::array<std::int32_t,3> position{};
         for(u32 n=0;n<count;++n){
             auto* obj=smart_cast<CGameObject*>(list.o_get_by_iterator(n));if(!obj||!obj->Local()||obj->object_removed()||!obj->getEnabled()||!geom::in_range(eye,obj->Position()))continue;
-            auto* kit=smart_cast<CInventoryItem*>(obj);if(!kit||obj->GetClassId()!=CLSID_IITEM_MEDKIT||kit->GetCondition()!=1.f||
+            auto* kit=smart_cast<CInventoryItem*>(obj);if(!kit||obj->GetClassId()!=recipe->cls||kit->GetCondition()!=1.f||
                kit->GetDropManual()||!kit->cast_eatable_item()||kit->cast_eatable_item()->GetRemainingUses()!=1||kit->cast_eatable_item()->GetMaxUses()!=1)continue;
-            std::uint64_t section{};std::array<std::int32_t,3> at{};if(!actual(obj->ID(),section,at)||section!=section_id("medkit")||state().stock_edges.pending(obj->ID()))continue;
+            std::uint64_t section{};std::array<std::int32_t,3> at{};if(!actual(obj->ID(),section,at)||section!=section_id(recipe->section)||state().stock_edges.pending(obj->ID()))continue;
             auto* e=dynamic_cast<CSE_ALifeItem*>(public_server(*obj));
             if(!e||typeid(*e)!=typeid(CSE_ALifeItem)||!e->m_bALifeControl||!e->m_bOnline||e->m_alife_simulator!=&sim||!e->can_save()||
                e->m_story_id!=INVALID_STORY_ID||e->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||e->m_tSpawnID!=ALife::_SPAWN_ID(-1)||e->ID_Phantom!=UINT16_MAX||
                e->RespawnTime||!e->children.empty()||e->m_ini_file||e->m_ini_string.size()||!e->client_data.empty()||!e->m_upgrades.empty()||e->m_fCondition!=1.f||
-               e->m_tClassID!=CLSID_IITEM_MEDKIT||e->m_fMass!=kit->Weight()||e->m_dwCost!=kit->Cost()||
+               e->m_tClassID!=recipe->cls||!e->s_name.c_str()||std::strcmp(e->s_name.c_str(),recipe->section)||e->m_fMass!=kit->Weight()||e->m_dwCost!=kit->Cost()||
                sim.graph().level().object(obj->ID(),true)!=e)continue;
             const auto& points=sim.graph().objects();if(!e->match_configuration()||e->m_tGraphID>=points.size()||points[e->m_tGraphID].objects().objects().count(e->ID))continue;
             Fvector center;obj->Center(center);
@@ -262,9 +263,9 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag) noexce
             if(selected)return {}; // ambiguous aim: never remove an arbitrary second item
             selected=obj;entity=e;position=at;
         }
-        if(!selected||!entity||!stock_admit(selected->ID())||!actual_visual(selected->ID(),section_id("medkit"),position))return {};
+        if(!selected||!entity||!stock_admit(selected->ID())||!actual_visual(selected->ID(),section_id(recipe->section),position))return {};
         const auto* birth=state().public_items.get(selected->ID());if(!birth||!birth->matches(selected,static_cast<const CSE_Abstract*>(entity)))return {};
-        const pickup::Key source{g_pGameLevel,Level().Server,&sim.objects(),selected,static_cast<const CSE_Abstract*>(entity),selected->ID(),entity->m_tGraphID,bag};
+        const pickup::Key source{g_pGameLevel,Level().Server,&sim.objects(),selected,static_cast<const CSE_Abstract*>(entity),selected->ID(),entity->m_tGraphID,bag,0,kind};
         const auto key=pickup::journal().begin(source,birth->birth,pickup::Clock::now());if(!key)return {};
         // Actual stock action on the ordinary world item owned by actor0's
         // local server client, NOT a protected participant receiving GE_*.

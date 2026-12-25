@@ -50,6 +50,26 @@ def main():
 
     commit=native[native.index('Status execute('):native.index('bool poisoned()')]
     ordered(commit,'story->TransferInfo','const auto immediate=canonical()','metadata::loaded_task(*v->root,*current_xml)','UpdateState()','Level().GameTaskManager().SetTaskState','gate().finish','stock_quest::refresh_canonical_journal()')
+    # Preserve the stock objective's fail-before-complete semantics and prove
+    # both native flags, even on unrelated active tasks. No cancellation may
+    # carry a personal effect, invent another task or be reported as success.
+    patch=text('tools/patch_typed_stock_metadata.py')
+    assert 'OXRMP_TypedFailInfos() const noexcept { return m_failInfos; }' in patch
+    effects=patch[patch.index('bool OXRMP_TypedSideEffects()'):]
+    assert '!m_failInfos.empty()' not in effects
+    assert all(field in effects for field in ('m_infos_on_complete','m_infos_on_fail','m_fail_lua_functions','m_complete_lua_functions','m_lua_functions_on_fail','m_lua_functions_on_complete'))
+    assert 'fail->size()>1' in md and 'fail->front()==complete->front()' in md
+    assert 'known(flags->complete_info)' in md and 'known(flags->fail_info)' in md
+    assert 'flags->complete_info==x.complete_info&&flags->fail_info==x.fail_info' in md
+    derive=native[native.index('std::optional<Definition> derive_info('):native.index('std::optional<Definition> derive(')]
+    ordered(derive,'metadata::dormant_info','info->fail_info==info_id','kind=info->fail_info==info_id?Kind::fail:Kind::finish','siblings.push_back({key,info->complete_info,info->fail_info})','metadata::loaded_task(*root,*tx)','d.fail_info=tx->fail_info')
+    assert 'kind==Kind::fail?eTaskStateFail:eTaskStateCompleted' in commit
+    assert 'current_xml->fail_info!=d.fail_info' in commit and 'UpdateState()!=terminal' in commit
+    assert 'SetTaskState(v->root,terminal,ROOT_TASK_OBJECTIVE)' in commit
+    portable=text('adapters/openxray16/typed_stock_quest.hpp')
+    assert 'd.kind==Kind::fail&&(d.reward||d.item_payment)' in portable
+    assert 'd.kind==Kind::fail?QuestPhase::failed:QuestPhase::completed' in portable
+    assert 'sibling.fail_info==d.give_info' in portable
     old=native[native.index('Status commit('):native.index('bool conversation_active()')]
     ordered(old,'gate().take','execute(&*v')
     multi=native[native.index('ConversationResult choose_checked('):native.index('ConversationResult conversation_begin_normal(')]

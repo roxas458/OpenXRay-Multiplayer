@@ -47,6 +47,6 @@ assert 'void abort_npc()noexcept' in runtime and 'handoff_npc::journal().changin
 assert 'handoff_npc::journal().destroying(g_pGameLevel,obj.ID())' in ground
 assert 'npc_handoff::journal().removing(registry,local_id)' in source('registry_origin_runtime.inc')
 assert 'managed_world_drop_blocked()' in source('party_rollback_runtime.inc')
-assert 'key.kind!=personal::Kind::medkit' in provider and 'drop_first(state,personal::Kind::medkit' in provider
+assert 'world_drop::supported(key.kind)' in provider and 'drop_first(state,kind' in provider
 assert 'std::strcmp(section,"bandage")==0?personal::Kind::bandage' in source('managed_world_drop_registry.inc')
 print('MANAGED_NPC_HANDOFF_SOURCE_OK same CSE native stock take/verified NPC ruck and ALife parent/child, deferred canonical fence')

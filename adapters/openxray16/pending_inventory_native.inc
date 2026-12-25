@@ -12,6 +12,7 @@
 #include "party_rollback_hooks.hpp"
 #include "private_route_hooks.hpp"
 #include "typed_stock_native.hpp"
+#include "oxrmp/appearance.hpp"
 #include <type_traits>
 
 namespace oxrmp::pending_inventory {
@@ -263,14 +264,22 @@ public:
         return pickup_begin_&&pickup_poll_&&view_scope_&&guest_story::same_owner_scope(*view_scope_,exact)&&custody_.owns(view_life_)&&
             !frozen_&&!failed_;
     }
-    wd::Outcome begin_pickup(const guest_story::Scope& exact){
-        if(!pickup_available(exact)||world_busy()||capture_pending_||route_source_||Device.Paused()||party_rollback::actions_blocked()||
+    bool bandage_available(const guest_story::Scope& exact)const{
+        const auto* recipe=resident_inventory::recipe(personal::Kind::bandage);
+        if(!drop_begin_||!drop_poll_||!pickup_available(exact)||!recipe||!resident_inventory::NativeSupply::config(recipe->kind)||
+           !pSettings||!pSettings->line_exist(recipe->section,"visual")||FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$"))return false;
+        const auto* visual=pSettings->r_string(recipe->section,"visual");const auto model=normalize_model(visual?visual:"");
+        string_path file;return !model.empty()&&FS.exist(file,"$game_meshes$",(model+".ogf").c_str());
+    }
+    wd::Outcome begin_pickup(const guest_story::Scope& exact,personal::Kind kind){
+        if(!wd::supported(kind)||(kind==personal::Kind::bandage&&!bandage_available(exact))||!pickup_available(exact)||world_busy()||capture_pending_||route_source_||Device.Paused()||party_rollback::actions_blocked()||
            typed_stock_quest::native::transaction_active())return {};
-        const auto before=view(exact);if(!before||!wp::project(*before))return {};
+        const auto before=view(exact);if(!before||!wp::project(*before,kind))return {};
         // Retain expected assets before stock callbacks. Health may change
         // during wait; all inventory and currency must still agree.
         auto expected=*before;const auto begin=pickup_begin_;const auto owner=view_life_;
-        try{auto key=begin(exact,*before);if(!key)return world_busy()?world_fault():wd::Outcome{};
+        try{auto key=begin(exact,*before,kind);if(!key)return world_busy()?world_fault():wd::Outcome{};
+            if(key->kind!=kind)return world_fault();
             pickup_=*key;pickup_before_=std::move(expected);
             if(!wp::journal().blocked()||!custody_.owns(owner))return world_fault();
             return {wd::Status::pending};
@@ -282,12 +291,12 @@ public:
             const auto key=*pickup_;const auto before=*pickup_before_;const auto owner=view_life_;
             auto current=view(exact);
             if(!current||!custody_.owns(owner)||!pickup_||!wp::same(*pickup_,key)||current->items!=before.items||current->money!=before.money||current->hand!=before.hand||current->outfit!=before.outfit||current->detector!=before.detector)return world_fault();
-            const auto expected=wp::project(*current);if(!expected)return world_fault();
+            const auto expected=wp::project(*current,key.kind);if(!expected)return world_fault();
             const auto poll=pickup_poll_;const auto status=poll(exact,key,*current);
             if(status==wd::Status::pending)return {wd::Status::pending};
             if(status!=wd::Status::applied||!custody_.owns(owner))return world_fault();
             const auto after=view(exact);if(!after||!custody_.owns(owner)||!pickup_||!wp::same(*pickup_,key)||!(*after==*expected)||!wp::journal().credited(key,wp::Clock::now()))return world_fault();
-            pickup_.reset();pickup_before_.reset();return {wd::Status::applied,static_cast<std::uint8_t>(medkit_count(*after)),true};
+            pickup_.reset();pickup_before_.reset();return wd::actual_receipt(wd::Status::applied,*after);
         }catch(...){return world_fault();}
     }
     bool bind_npc(lifetime::Mark owner,NpcBegin begin,NpcPoll poll){
@@ -361,25 +370,26 @@ public:
         npc_handoff_.reset();return true;
     }
     void abort_npc()noexcept{if(typed_stock_quest::native::npc_handoff_active()&&(npc_handoff_||nh::journal().blocked()))npc_fault();}
-    wd::Outcome begin_drop(const guest_story::Scope& exact){
-        if(!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||!custody_.owns(view_life_))return {};
+    wd::Outcome begin_drop(const guest_story::Scope& exact,personal::Kind kind){
+        if(!wd::supported(kind)||(kind==personal::Kind::bandage&&!bandage_available(exact))||!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||!custody_.owns(view_life_))return {};
         if(wp::journal().blocked()||nh::journal().blocked())return {};
         if(world_busy()){
             if(!drop_||failed_||frozen_)return {wd::Status::recovery};
+            if(drop_->key.kind!=kind)return {};
             return {wd::journal().pending(drop_->key,wd::Clock::now())};
         }
         if(!drop_begin_||!drop_poll_||!custody_.owns(view_life_)||frozen_||failed_||capture_pending_||route_source_||
            Device.Paused()||party_rollback::actions_blocked()||typed_stock_quest::native::transaction_active())return {};
-        const auto before=view(exact);if(!before||!medkit_count(*before))return {};
+        const auto before=view(exact);if(!before||!wd::count_kind(*before,kind))return {};
         const auto begin=drop_begin_;const auto owner=view_life_;
         try{
-            auto adopted=begin(exact,*before);
+            auto adopted=begin(exact,*before,kind);
             if(!adopted)return world_busy()?world_fault():wd::Outcome{};
             // Move ownership of the exact native birth into the awaiting
             // operation. A-Life already owns the actual CSE; this receipt
             // must not delete or respawn it.
             drop_.emplace(std::move(*adopted));
-            if(!wd::journal().owns_awaiting(drop_->key)||!custody_.owns(owner))return world_fault();
+            if(drop_->key.kind!=kind||!wd::journal().owns_awaiting(drop_->key)||!custody_.owns(owner))return world_fault();
             const auto after=view(exact);if(!after||!(*after==drop_->after))return world_fault();
             return {wd::Status::pending};
         }catch(...){return world_busy()?world_fault():wd::Outcome{};}
@@ -401,8 +411,8 @@ public:
             // equal the committed debit before returning public success.
             if(!after||after->items!=expected.items||after->money!=expected.money||after->hand!=expected.hand||
                after->outfit!=expected.outfit||after->detector!=expected.detector||!wd::journal().visible(drop_->key,wd::Clock::now()))return world_fault();
-            const auto count=medkit_count(*after);drop_.reset();
-            return {wd::Status::applied,static_cast<std::uint8_t>(count),true};
+            const auto receipt=wd::actual_receipt(wd::Status::applied,*after);drop_.reset();
+            return receipt;
         }catch(...){return world_fault();}
     }
     std::optional<DebitPlan> plan_debit(const guest_story::Scope& exact,const personal::State& expected,personal::Kind kind,u16 count) const{
@@ -637,8 +647,8 @@ bool bind_managed_debit(lifetime::Mark m,DebitRead read,DebitApply apply)noexcep
 bool bind_managed_world_drop(lifetime::Mark m,WorldBegin begin,WorldPoll poll)noexcept{
     try{return runtime().bind_drop(m,std::move(begin),std::move(poll));}catch(...){return false;}
 }
-wd::Outcome begin_managed_world_drop(const guest_story::Scope& exact)noexcept{
-    try{return runtime().begin_drop(exact);}catch(...){wd::journal().fail();return {wd::Status::recovery};}
+wd::Outcome begin_managed_world_drop(const guest_story::Scope& exact,personal::Kind kind)noexcept{
+    try{return runtime().begin_drop(exact,kind);}catch(...){wd::journal().fail();return {wd::Status::recovery};}
 }
 wd::Outcome poll_managed_world_drop(const guest_story::Scope& exact)noexcept{
     try{return runtime().poll_drop(exact);}catch(...){wd::journal().fail();wp::journal().fail();return {wd::Status::recovery};}
@@ -649,11 +659,14 @@ bool bind_managed_world_pickup(lifetime::Mark m,PickupBegin begin,PickupPoll pol
 bool managed_world_pickup_available(const guest_story::Scope& exact)noexcept{
     try{return runtime().pickup_available(exact);}catch(...){return false;}
 }
-wd::Outcome begin_managed_world_pickup(const guest_story::Scope& exact)noexcept{
-    try{return runtime().begin_pickup(exact);}catch(...){wp::journal().fail();return {wd::Status::recovery};}
+wd::Outcome begin_managed_world_pickup(const guest_story::Scope& exact,personal::Kind kind)noexcept{
+    try{return runtime().begin_pickup(exact,kind);}catch(...){wp::journal().fail();return {wd::Status::recovery};}
 }
 bool bind_managed_npc_handoff(lifetime::Mark m,NpcBegin begin,NpcPoll poll)noexcept{
     try{return runtime().bind_npc(m,std::move(begin),std::move(poll));}catch(...){return false;}
+}
+bool managed_world_bandage_available(const guest_story::Scope& exact)noexcept{
+    try{return runtime().bandage_available(exact);}catch(...){return false;}
 }
 bool managed_npc_handoff_available(const guest_story::Scope& exact)noexcept{
     try{return runtime().npc_available(exact);}catch(...){return false;}

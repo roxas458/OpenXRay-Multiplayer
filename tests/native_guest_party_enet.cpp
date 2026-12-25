@@ -201,28 +201,45 @@ int main(int argc,char** argv)try{
         return value&&value->status==na::Status::recovery;},seconds(13));
     // A real native provider must opt in separately; the transport test
     // uses a fixture callback, not a stock CoP item or retail admission.
-    CHECK(host.enable_native_guest_action_host(na::full_caps));
-    wait("fox async exact completion",[&]{pump();return host.complete_native_guest_action(*a->lease,{na::Status::applied,1,true});});
+    CHECK(host.enable_native_guest_action_host(na::supply_caps));
+    wait("fox async exact completion",[&]{pump();return host.complete_native_guest_action(*a->lease,{na::Status::applied,1,true,0,2,true});});
     CHECK(!host.complete_native_guest_action(*a->lease,{na::Status::applied,1,true}));
     wait("fox async private receipt",[&]{pump();const auto value=action_view(*a);return value&&value->status==na::Status::applied&&value->medkits==1;});
     CHECK(drops_started==1&&action_view(*b)->status==na::Status::idle);
-    CHECK(action_view(*a)->capabilities==na::full_caps&&action_view(*b)->capabilities==na::all_caps);
+    CHECK(action_view(*a)->capabilities==na::supply_caps&&action_view(*a)->bandages==2&&action_view(*a)->bandages_known&&action_view(*b)->capabilities==na::all_caps);
     CHECK(!b->ep.submit_native_guest_action(*b->offer,raven,b->grant,*b->local,na::Verb::pickup_medkit));
     wait("fox closed pickup verb",[&]{pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::pickup_medkit);});
     unsigned pickup_calls=0;
     wait("fox owner pickup completion",[&]{pump();CHECK(!host.handle_native_guest_action(*b->lease,consume));
         return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
             CHECK(req.request().verb==na::Verb::pickup_medkit&&req.request().ordinal==3&&req.lease().same_lifetime(*a->lease));++pickup_calls;
-            return na::Outcome{na::Status::applied,2,true}; // explicit fixture native post-count, no target claimed by guest
+            return na::Outcome{na::Status::applied,2,true,0,2,true}; // explicit fixture native post-count, no target claimed by guest
         });});
     wait("fox exact private pickup receipt",[&]{pump();const auto value=action_view(*a);return value&&value->status==na::Status::applied&&value->medkits==2;});
     CHECK(pickup_calls==1&&action_view(*b)->medkits==3&&!host.handle_native_guest_action(*a->lease,consume));
+    CHECK(!b->ep.submit_native_guest_action(*b->offer,raven,b->grant,*b->local,na::Verb::drop_bandage));
+    unsigned supply_effects=0;
+    auto bandage_round=[&](na::Verb verb,std::uint32_t ordinal,std::uint8_t remaining){
+        wait("fox negotiated bandage action",[&]{pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,verb);});
+        wait("fox exact native bandage owner",[&]{pump();return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
+            CHECK(req.request().verb==verb&&req.request().ordinal==ordinal&&req.lease().same_lifetime(*a->lease));
+            ++supply_effects;return na::Outcome{na::Status::pending};});});
+        CHECK(!host.complete_native_guest_action(*b->lease,{na::Status::applied,2,true,0,remaining,true}));
+        CHECK(!host.complete_native_guest_action(*a->lease,{na::Status::applied,2,true})); // a medkit count alone is no proof
+        CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,verb));
+        wait("fox proved exact bandage post-count",[&]{pump();return host.complete_native_guest_action(*a->lease,{na::Status::applied,2,true,0,remaining,true});});
+        wait("fox private bandage receipt",[&]{pump();const auto value=action_view(*a);
+            return value&&value->status==na::Status::applied&&value->inventory_known&&value->medkits==2&&value->bandages_known&&value->bandages==remaining;});
+        CHECK(!host.complete_native_guest_action(*a->lease,{na::Status::applied,2,true,0,remaining,true}));
+        CHECK(!host.handle_native_guest_action(*a->lease,consume)&&action_view(*b)->medkits==3);
+    };
+    bandage_round(na::Verb::drop_bandage,4,1);bandage_round(na::Verb::pickup_bandage,5,2);CHECK(supply_effects==2);
 
     // Expired unconsumed action is rejected by the host; no effect, no
     // extension of arrival time. A deliberate fresh key can later retry.
     wait("Raven stale request",[&]{pump();return b->ep.submit_native_guest_action(*b->offer,raven,b->grant,*b->local,na::Verb::use_medkit);});
     wait("Raven definitive stale receipt",[&]{pump();const auto value=action_view(*b);return value&&value->status==na::Status::stale;});
-    CHECK(!host.handle_native_guest_action(*b->lease,consume)&&action_view(*b)->capabilities==na::full_caps);
+    CHECK(!host.handle_native_guest_action(*b->lease,consume)&&action_view(*b)->capabilities==na::supply_caps);
     CHECK(host.enable_native_guest_dialogue_host());
     wait("both subscribe OV7",[&]{pump();const bool x=a->ep.subscribe_native_guest_dialogue(*a->offer,fox,a->grant,*a->local);
         const bool y=b->ep.subscribe_native_guest_dialogue(*b->offer,raven,b->grant,*b->local);return x&&y;});

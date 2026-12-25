@@ -19,6 +19,14 @@ int main(){
     CHECK(pickup.size()==na::wire::header+5&&na::wire::request(pickup.data(),pickup.size())->verb==na::Verb::pickup_medkit);
     CHECK(!(na::all_caps&na::pickup_medkit_cap)&&(na::full_caps&na::pickup_medkit_cap));
     CHECK(na::negotiated_caps(na::full_caps,false)==na::all_caps&&na::negotiated_caps(na::full_caps,true)==na::full_caps);
+    CHECK(na::negotiated_caps(na::supply_caps,false)==na::all_caps&&na::negotiated_caps(na::supply_caps,true)==na::full_caps&&
+        na::negotiated_caps(na::supply_caps,true,true)==na::supply_caps);
+    CHECK(na::bandage_verb(na::Verb::drop_bandage)&&na::bandage_verb(na::Verb::pickup_bandage)&&!na::bandage_verb(na::Verb::pickup_medkit));
+    req.verb=na::Verb::subscribe_supplies;req.ordinal=0;CHECK(!na::wire::encode(req).empty());
+    req.ordinal=1;CHECK(na::wire::encode(req).empty());
+    req.verb=na::Verb::drop_bandage;const auto bandage=na::wire::encode(req);
+    CHECK(bandage.size()==na::wire::header+5&&na::wire::request(bandage.data(),bandage.size())->verb==na::Verb::drop_bandage);
+    req.verb=na::Verb::pickup_bandage;CHECK(!na::wire::encode(req).empty());
     req.ack.solved.step++;CHECK(!na::same_ack(req.ack,ack));
     auto result=na::Receipt{ack,1,{na::Status::applied,2,true,na::all_caps}};
     auto reply=na::wire::encode(result);CHECK(reply.size()==na::wire::header+8&&na::wire::receipt(reply.data(),reply.size())->value.medkits==2);
@@ -30,6 +38,21 @@ int main(){
     result.ordinal=0;CHECK(!na::wire::encode(result).empty());
     result.value={na::Status::idle,0,true,na::full_caps};const auto enabled=na::wire::encode(result);
     CHECK(na::wire::receipt(enabled.data(),enabled.size())->value.capabilities==na::full_caps);
+    CHECK(enabled.size()==na::wire::receipt_size(false)&&enabled[3]==2&&!na::wire::receipt(enabled.data(),enabled.size())->supplies);
+    // Legacy receipt bytes cannot acquire new bits or a second count.
+    result.value={na::Status::idle,2,true,na::supply_caps,3,true};CHECK(na::wire::encode(result).empty());
+    result.supplies=true;const auto supply_ready=na::wire::encode(result);
+    CHECK(supply_ready.size()==na::wire::receipt_size(true)&&supply_ready[3]==3);
+    const auto decoded=na::wire::receipt(supply_ready.data(),supply_ready.size());
+    CHECK(decoded&&decoded->supplies&&decoded->value.medkits==2&&decoded->value.bandages==3&&decoded->value.bandages_known);
+    auto wrong_size=supply_ready;wrong_size[3]=2;CHECK(!na::wire::receipt(wrong_size.data(),wrong_size.size()));
+    auto wrong_known=supply_ready;wrong_known.back()=2;CHECK(!na::wire::receipt(wrong_known.data(),wrong_known.size()));
+    CHECK(!na::wire::receipt(supply_ready.data(),supply_ready.size()-1));
+    result.value.bandages_known=false;CHECK(na::wire::encode(result).empty());
+    result.value={na::Status::idle,64,true,na::supply_caps,1,true};CHECK(na::wire::encode(result).empty());
+    CHECK(!na::matches_verb(na::Verb::drop_bandage,{na::Status::applied,2,true}));
+    CHECK(na::matches_verb(na::Verb::drop_bandage,{na::Status::applied,2,true,0,0,true}));
+    CHECK(na::matches_verb(na::Verb::pickup_bandage,{na::Status::denied,2,true}));
     static_surface::ManagedActionPanel panel;const na::Outcome ready{na::Status::idle,3,true,na::use_medkit_cap};
     panel.focus(true);panel.key(na::Verb::use_medkit,true);panel.update(ready,true);CHECK(!panel.take()); // no pre-capability key replay
     panel.key(na::Verb::use_medkit,false);panel.key(na::Verb::use_medkit,true);CHECK(panel.take()==na::Verb::use_medkit);
@@ -46,6 +69,12 @@ int main(){
     panel.key(na::Verb::pickup_medkit,false);panel.key(na::Verb::pickup_medkit,true);CHECK(panel.take()==na::Verb::pickup_medkit);
     panel.key(na::Verb::drop_medkit,false);panel.key(na::Verb::drop_medkit,true);CHECK(panel.take()==na::Verb::drop_medkit);
     panel.key(na::Verb::pickup_medkit,true);CHECK(!panel.take()); // releasing G never releases F
+    panel.key(na::Verb::pickup_bandage,true);CHECK(!panel.take()); // not negotiated on the previous host
+    panel.update(na::Outcome{na::Status::idle,2,true,na::supply_caps,0,true},true);
+    panel.key(na::Verb::pickup_bandage,true);CHECK(!panel.take()); // negotiation never replays old N
+    panel.key(na::Verb::pickup_bandage,false);panel.key(na::Verb::pickup_bandage,true);CHECK(panel.take()==na::Verb::pickup_bandage);
+    panel.key(na::Verb::drop_bandage,true);CHECK(panel.take()==na::Verb::drop_bandage);
+    panel.key(na::Verb::pickup_bandage,true);CHECK(!panel.take());
 
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

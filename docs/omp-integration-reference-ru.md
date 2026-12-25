@@ -18,7 +18,7 @@ ENet, отдельные личные инвентари, хост-автори�
 | X-Ray OMP Gamedata | [0311550](https://github.com/xray-omp/omp-gamedata/tree/0311550ab173abed317e9d2db8c81708d9ba8708) | Не найден общий LICENSE; Lua, конфиги и ресурсы не копируем. |
 | X-Ray OMP x64 | [88820ce](https://github.com/xrLil-Batya/xray-omp-x64/tree/88820ce3b4f0647264b34206e7e641482508ae1f) | [AGPL-3.0](https://github.com/xrLil-Batya/xray-omp-x64/blob/88820ce3b4f0647264b34206e7e641482508ae1f/LICENSE) — copyleft с условиями для сетевого ПО; README указывает на OMP и другие форки. Не переносим файлы с неясной цепочкой прав и не меняем лицензию OXRMP. |
 | OMP x64 Gamedata | [d37ee1e](https://github.com/xrLil-Batya/omp-x64-gamedata/tree/d37ee1e0b20b7cc0c938a637c2050fd91680a791) | Не найден общий LICENSE; содержимое не импортируем. |
-| Shadow of COOP Fixes | [репозиторий](https://github.com/cranebeaker/stalker-soc-coop-fixes), [LICENSE](https://github.com/cranebeaker/stalker-soc-coop-fixes/blob/main/LICENSE) | MIT **только** для `build.py`, `tools/` и `tests/`. `patches/` и `optional/` — изменённые игровые файлы GSC/Shadow of COOP, исключённые из лицензии. Используем описания механик; перенос MIT-кода требует сохранения уведомления. |
+| Shadow of COOP Fixes | [2e33d5be](https://github.com/cranebeaker/stalker-soc-coop-fixes/tree/2e33d5be3d68e4168d5e5428a89a425d3114922b), [LICENSE](https://github.com/cranebeaker/stalker-soc-coop-fixes/blob/2e33d5be3d68e4168d5e5428a89a425d3114922b/LICENSE) | MIT **только** для `build.py`, `tools/` и `tests/`. `patches/` и `optional/` — изменённые игровые файлы GSC/Shadow of COOP, исключённые из лицензии. Используем описания механик; перенос MIT-кода требует сохранения уведомления. |
 
 Это инженерная оценка для данного этапа, не полная юридическая экспертиза
 истории сторонних проектов. Не установленная лицензия означает «не копировать»,
@@ -45,7 +45,7 @@ ENet, отдельные личные инвентари, хост-автори�
 - [Clear COOP — авторская тема](https://ap-pro.ru/forums/topic/6156-clear-coop/):
   переработанный сюжет Clear Sky для 1–4 участников. Не считать его
   доказательством завершения всей кампании и не переносить игровые скрипты.
-- [Shadow of COOP Fixes README](https://github.com/cranebeaker/stalker-soc-coop-fixes/blob/main/README.md):
+- [Shadow of COOP Fixes README](https://github.com/cranebeaker/stalker-soc-coop-fixes/blob/2e33d5be3d68e4168d5e5428a89a425d3114922b/README.md):
   публично описаны исправления зависших заданий, общего аддона и
   идентичной установки ресурсов у участников, хоста и выделенного сервера.
   Это мотивирует проверять фактическое состояние задания и совместимость
@@ -74,3 +74,11 @@ ENet, отдельные личные инвентари, хост-автори�
 заменой одинакового размера со старой меткой времени. Фикстура Windows не
 исполнялась в этой итерации. Компиляцию, CI и запуск игры выполняет только
 пользователь; совместимость в реальной игре не утверждается без его теста.
+
+## Подсистемы с самостоятельной адаптацией
+
+- [Сетевой транспорт и справедливое распределение репликации](omp-network-reference.md).
+- [Представление нативного игрока и анимации](omp-native-actor-reference.md).
+- [Оригинальные квесты и условия провала](omp-integration-quests.md).
+- [Предметы и право владения](omp-inventory-architecture-review.md).
+- [Подтверждённые общие сохранения и холодный запуск хоста](omp-shared-recovery-reference.md).

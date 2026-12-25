@@ -28,6 +28,8 @@ struct HostParticipant::Resources {
     std::array<u16,12> rig{};
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
     managed_avatar::StockAnimation animation;
+    managed_avatar::LandingTrack landing;
+    std::optional<managed_avatar::LandingContact> landing_contact;
     std::optional<bool> exact_visual_available;
 #endif
     Resources(guest_actor::body_config::NativeConfig cfg,const IPHWorld* w,const Fvector& p)

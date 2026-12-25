@@ -1,5 +1,5 @@
 bool Endpoint::enable_native_guest_action_host(std::uint8_t capabilities){
-    if(!capabilities||(capabilities&~native_guest_action::full_caps))return false;
+    if(!capabilities||(capabilities&~native_guest_action::supply_caps))return false;
     if(!p_->server||!p_->dropin||!p_->native_guest_role_host_enabled||!p_->local_control_address||!is_ready()||!ground_generation())return false;
     p_->native_guest_action_enabled=capabilities;return true;
 }
@@ -11,12 +11,13 @@ bool Endpoint::subscribe_native_guest_action(const bootstrap::Offer& verified,co
     const auto last=p_->native_guest_action_subscribed_at;
     if(last!=Clock::time_point{}&&now>=last&&now-last<std::chrono::milliseconds(500))return true;
     role->op=nr::Op::acknowledge;
-    // New peers negotiate pickup once; a host with the old closed codec
-    // simply ignores that ordinal-zero subscribe. Fall back to the original
-    // nonmutating subscribe without ever retrying an inventory action.
-    const auto verb=last==Clock::time_point{}?na::Verb::subscribe_pickup:na::Verb::subscribe;
+    // All three are nonmutating ordinal-zero requests. Older hosts ignore
+    // unrecognized subscriptions, then receive their original vocabulary.
+    // Never use this fallback to retry an actual inventory operation.
+    const auto attempts=p_->native_guest_action_subscribe_attempts;
+    const auto verb=!attempts?na::Verb::subscribe_supplies:attempts==1?na::Verb::subscribe_pickup:na::Verb::subscribe;
     if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,na::wire::encode(na::Request{*role,verb,0})))return false;
-    p_->native_guest_action_subscribed_at=now;return true;
+    p_->native_guest_action_subscribed_at=now;if(attempts<2)++p_->native_guest_action_subscribe_attempts;return true;
 }
 std::optional<native_guest_action::Outcome> Endpoint::native_guest_action_view(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& owner)const{
     namespace na=native_guest_action;
@@ -29,7 +30,7 @@ std::optional<native_guest_action::Outcome> Endpoint::native_guest_action_view(c
         // A stock world drop can need its native ALife/Level appearance
         // witness for up to eight seconds. Waiting is not a new request.
         const auto verb=p_->native_guest_action_outstanding->verb;
-        const auto limit=(verb==na::Verb::drop_medkit||verb==na::Verb::pickup_medkit)?std::chrono::seconds(10):std::chrono::seconds(3);
+        const auto limit=na::world_verb(verb)?std::chrono::seconds(10):std::chrono::seconds(3);
         return na::Outcome{now-p_->native_guest_action_sent<limit?na::Status::waiting:na::Status::recovery};
     }
     return response->value;
@@ -53,15 +54,15 @@ bool Endpoint::handle_native_guest_action(const observer_control::Lease& lease,c
         const auto now=Clock::now();const auto ack=p_->action_host_ack(row.first,row.second,now);
         auto& a=row.second.control->native_guest.managed_action;
         if(!ack||!a.subscribed||a.handling||a.response)return false;
-        p_->action_expire(a,now);if(!a.pending||!probe_control_room(row.first,na::wire::header+8))return false;
+        p_->action_expire(a,now);if(!a.pending||!probe_control_room(row.first,na::wire::receipt_size(a.supply_protocol)))return false;
         if(!nr::follows(a.pending->ack.scope,ack->scope)||a.pending->ack.solved.role!=ack->solved.role||a.pending->ack.sequence>ack->sequence)return false;
         request=a.pending;a.pending.reset();a.handling=true;received=Impl::millis(a.received);break;
     }
     if(!request)return false;
     const na::Accepted accepted(lease,*request,received);na::Outcome value{na::Status::stale};
     if(accepted.live(Impl::millis(Clock::now()))){try{value=handle(accepted);}catch(...){value={na::Status::recovery};}}
-    const bool deferred=value.status==na::Status::pending&&request->verb!=na::Verb::subscribe&&!value.inventory_known&&!value.medkits;
-    if(!deferred&&(!na::valid(value)||(request->verb==na::Verb::subscribe?value.status==na::Status::applied:value.status==na::Status::idle)))value={na::Status::recovery};
+    const bool deferred=value.status==na::Status::pending&&!na::subscription(request->verb)&&!value.inventory_known&&!value.medkits&&!value.bandages&&!value.bandages_known;
+    if(!deferred&&!na::matches_verb(request->verb,value))value={na::Status::recovery};
     // The effect can synchronously close/reload the world. Receipt is only
     // returned to that exact still-current owner, never a successor socket.
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
@@ -84,7 +85,7 @@ bool Endpoint::complete_native_guest_action(const observer_control::Lease& lease
     if(!lease.alive()||!na::valid(value)||value.status==na::Status::idle)return false;
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         auto& a=row.second.control->native_guest.managed_action;
-        if(!a.handling||!a.deferred||a.deferred->verb==na::Verb::subscribe||a.response||a.seen!=a.deferred->ordinal)return false;
+        if(!a.handling||!a.deferred||na::subscription(a.deferred->verb)||a.response||a.seen!=a.deferred->ordinal||!na::matches_verb(a.deferred->verb,value))return false;
         const auto ack=p_->action_host_ack(row.first,row.second,Clock::now());
         if(!ack||!nr::follows(a.deferred->ack.scope,ack->scope)||a.deferred->ack.solved.role!=ack->solved.role)return false;
         a.response=std::make_pair(a.deferred->ordinal,value);a.deferred.reset();a.handling=false;return true;

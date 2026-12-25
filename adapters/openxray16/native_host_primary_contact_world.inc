@@ -1,6 +1,7 @@
 // Exact optional native character contact-only pair. No network or Ready
-// transition; local stock actor0 and the single protected managed body only.
+// transition; stock actor0 or explicitly observed nearby host-native stalkers.
 #include "PHActorCharacter.h"
+#include "PHAICharacter.h"
 #include "IPhysicsShellHolder.h"
 #include "xrEngine/xr_object_list.h"
 #include "xrEngine/xr_object.h"
@@ -41,6 +42,7 @@ bool CPHWorld::ArmHostPrimaryPairCore(CPHCharacter* other,IPhysicsShellHolder* o
 bool CPHWorld::ArmHostPrimaryPair(CPHCharacter* other,IPhysicsShellHolder* owner)noexcept{return ArmHostPrimaryPairCore(other,owner,false);}
 void CPHWorld::ClearHostPrimaryPair()noexcept{
     if(oxrmp_step_colliding||oxrmp_current_primary_contact||(oxrmp_host_contact.body&&oxrmp_frame_thread!=std::this_thread::get_id()))std::abort();
+    ClearHostStalkerContacts();
     oxrmp_host_contact={}; // never dereference a potentially retired counterpart
 }
 bool CPHWorld::HostPrimaryPairResourcesCurrent()noexcept{
@@ -49,12 +51,76 @@ bool CPHWorld::HostPrimaryPairResourcesCurrent()noexcept{
     return p.owner&&oxrmp_host_body_owner&&p.owner->ObjectCollisionModel()==p.story_form&&p.owner->ObjectKinematics()==p.story_skin&&
         oxrmp_host_body_owner->ObjectCollisionModel()==p.managed_form&&oxrmp_host_body_owner->ObjectKinematics()==p.managed_skin;
 }
+// The exact ordinary living stalkers are supplied by the xrGame host owner
+// frame after ALife/CSE proof. Physics never creates/registers an NPC, and
+// the existing explicit actor0 pair is independent of this short-lived census.
+void CPHWorld::ClearHostStalkerContacts()noexcept{
+    if(oxrmp_frame_mt||oxrmp_frame_thread!=std::this_thread::get_id())return;
+    if(oxrmp_step_colliding||oxrmp_current_primary_contact||oxrmp_current_primary_other)std::abort();
+    for(auto& row:oxrmp_host_stalkers)row={};
+    oxrmp_host_stalker_frame=0;oxrmp_host_stalker_step=0;
+}
+void CPHWorld::RetireHostStalkerContact(const CPHObject* body)noexcept{
+    if(!body||oxrmp_frame_mt||oxrmp_frame_thread!=std::this_thread::get_id())return;
+    // Stock CPHSimpleCharacter::Destroy executes before ODE destruction.
+    // Never let an allocator-reused native/body address recover an old row.
+    for(auto& row:oxrmp_host_stalkers)if(row.body==body)row={};
+}
+bool CPHWorld::HostStalkerCurrent(const HostStalkerPair& row)noexcept{
+    if(!row.body||!row.owner||!row.object||row.id==0||row.id==u16(-1)||!m_level_objects||
+       m_level_objects->net_Find(row.id)!=row.object||m_level_objects->OXRMP_IsHostParticipant(row.object)||
+       row.object->getDestroy()||!row.object->getReady()||!row.object->Visual()||row.owner->IObject()!=row.object||
+       row.owner->IsActor()||!row.owner->IsStalker()||row.owner->has_parent_object()||row.owner->ObjectPPhysicsShell()||
+       row.owner->ObjectCollisionModel()!=row.form||row.owner->ObjectKinematics()!=row.skin)return false;
+    auto* body=row.body->CastAICharacter();
+    if(!body||body!=row.body||body->PhysicsRefObject()!=row.owner||!body->b_exist||body->IsFreezed()||
+       !body->get_body()||body->get_body()!=row.ode||!body->dSpace()||body->dSpacedGeom()!=row.space||body->m_creation_step!=row.creation||
+       (body->RestrictionType()!=rtStalker&&body->RestrictionType()!=rtStalkerSmall))return false;
+    const auto& d=body->GetSpatialData();
+    if(!g_pGamePersistent||d.space!=&g_pGamePersistent->SpatialSpacePhysic||!d.node_ptr||
+       (d.type&~u32(STYPEFLAG_INVALIDSECTOR))!=STYPE_PHYSIC||
+       std::count(d.node_ptr->items.begin(),d.node_ptr->items.end(),static_cast<ISpatial*>(body))!=1)return false;
+    unsigned active=0;for(auto i=m_objects.begin();i!=m_objects.end();++i)if(*i==body)++active;
+    return active==(body->is_active()?1u:0u)&&(active||!body->IsEnabled());
+}
+bool CPHWorld::SetHostStalkerContacts(const OXRMPHostStalkerContact* rows,u32 count)noexcept{
+    ClearHostStalkerContacts();
+    u64 step{};
+    if(count>8||(count&&!rows)||!HostBodyExact(m_object_space,m_level_objects,oxrmp_host_body,oxrmp_host_body_owner,step)||
+       !HostPrimaryBodyCurrent(oxrmp_host_body,oxrmp_host_body_owner,true,false))return false;
+    u32 out=0;
+    for(u32 i=0;i<count;++i){
+        auto* body=rows[i].body;auto* owner=rows[i].owner;
+        if(!body||!owner||body==oxrmp_host_body||owner==oxrmp_host_body_owner||!body->CastAICharacter()||body->PhysicsRefObject()!=owner)continue;
+        auto* object=owner->IObject();if(!object||!object->Visual()||!owner->ObjectCollisionModel()||!owner->ObjectKinematics())continue;
+        HostStalkerPair candidate{object->ID(),object,owner,body,body->get_body(),body->dSpacedGeom(),body->m_creation_step,
+            owner->ObjectCollisionModel(),owner->ObjectKinematics()};
+        if(!HostStalkerCurrent(candidate))continue;
+        bool duplicate=false;for(u32 n=0;n<out;++n)if(oxrmp_host_stalkers[n].id==candidate.id||oxrmp_host_stalkers[n].body==body)duplicate=true;
+        if(!duplicate)oxrmp_host_stalkers[out++]=candidate;
+    }
+    oxrmp_host_stalker_frame=Device.dwFrame;oxrmp_host_stalker_step=step;
+    return true;
+}
+CPHWorld::HostStalkerPair* CPHWorld::HostStalkerAllowed(CPHObject* body)noexcept{
+    // A census from the preceding owner frame may precede the stock world
+    // solver in this frame. Never persist it across a frame gap or step jump.
+    if(!body||u32(Device.dwFrame-oxrmp_host_stalker_frame)>1||m_steps_num<oxrmp_host_stalker_step||m_steps_num-oxrmp_host_stalker_step>32)return nullptr;
+    for(auto& row:oxrmp_host_stalkers)if(row.body==body){
+        if(!HostStalkerCurrent(row)){row={};return nullptr;}
+        return &row;
+    }
+    return nullptr;
+}
 bool CPHWorld::HostPrimaryPairAllowed(CPHObject* a,CPHObject* b,dGeomID outer_a,dGeomID outer_b)noexcept{
     auto& p=oxrmp_host_contact;
-    if(p.revoked||!p.body||p.id!=0||!a||!b||a==b||a!=oxrmp_step_colliding||oxrmp_current_primary_contact||!b_exist||oxrmp_initializing||
+    if(!a||!b||a==b||a!=oxrmp_step_colliding||oxrmp_current_primary_contact||oxrmp_current_primary_other||!b_exist||oxrmp_initializing||
        !b_processing||b_world_freezed||PreparedOnly()||oxrmp_frame_mt||!oxrmp_frame_registered||oxrmp_frame_thread!=std::this_thread::get_id()||
-       oxrmp_host_body_phase!=HostBodyPhase::held||!((a==oxrmp_host_body&&b==p.body)||(a==p.body&&b==oxrmp_host_body))||p.joints==UINT64_MAX||
-       outer_a!=static_cast<CPHActorCharacter*>(a)->dSpacedGeom()||outer_b!=static_cast<CPHActorCharacter*>(b)->dSpacedGeom())return false;
+       oxrmp_host_body_phase!=HostBodyPhase::held||!oxrmp_host_body||!(a==oxrmp_host_body||b==oxrmp_host_body)||
+       outer_a!=a->dSpacedGeom()||outer_b!=b->dSpacedGeom())return false;
+    auto* other=a==oxrmp_host_body?b:a;
+    if(other!=p.body)return HostStalkerAllowed(other)&&HostPrimaryBodyCurrent(oxrmp_host_body,oxrmp_host_body_owner,true,false);
+    if(p.revoked||!p.body||p.id!=0||p.joints==UINT64_MAX)return false;
     // Both pointers came from the actual current collision loop. Resolve the
     // exact ordinary actor0 row before dereferencing retained native owner.
     const bool current=m_level_objects&&m_level_objects->net_Find(0)==p.object&&p.body->get_body()==p.ode&&p.body->m_creation_step==p.creation&&
@@ -63,17 +129,22 @@ bool CPHWorld::HostPrimaryPairAllowed(CPHObject* a,CPHObject* b,dGeomID outer_a,
     return current;
 }
 bool CPHWorld::BeginHostPrimaryContact(const dContact* c)noexcept{
-    if(!c||oxrmp_current_primary_contact||!oxrmp_host_contact.body||!oxrmp_step_colliding)return false;
+    if(!c||oxrmp_current_primary_contact||oxrmp_current_primary_other||!oxrmp_host_body||!oxrmp_step_colliding)return false;
     const auto& g=c->geom;if(!g.g1||!g.g2||!std::isfinite(g.depth)||g.depth<0||g.depth>2.f)return false;
     for(int i=0;i<3;++i)if(!std::isfinite(g.pos[i])||!std::isfinite(g.normal[i]))return false;
     const float normal2=g.normal[0]*g.normal[0]+g.normal[1]*g.normal[1]+g.normal[2]*g.normal[2];if(normal2<.9f||normal2>1.1f)return false;
     const auto* u1=retrieveGeomUserData(g.g1);const auto* u2=retrieveGeomUserData(g.g2);if(!u1||!u2)return false;
-    auto* a=u1->ph_object;auto* b=u2->ph_object;auto* other=oxrmp_host_contact.body;
-    if(!((a==oxrmp_host_body&&b==other)||(a==other&&b==oxrmp_host_body)))return false;
+    auto* a=u1->ph_object;auto* b=u2->ph_object;
+    if(!a||!b||a==b||!(a==oxrmp_host_body||b==oxrmp_host_body))return false;
+    auto* other=a==oxrmp_host_body?b:a;
     if(oxrmp_step_colliding!=a&&oxrmp_step_colliding!=b)return false;
-    auto* c1=static_cast<CPHActorCharacter*>(a);auto* c2=static_cast<CPHActorCharacter*>(b);
-    auto* top=oxrmp_step_colliding==a?c1:c2;auto* counterpart=top==c1?c2:c1;
+    auto* top=oxrmp_step_colliding==a?a:b;auto* counterpart=top==a?b:a;
     if(!HostPrimaryPairAllowed(top,counterpart,top->dSpacedGeom(),counterpart->dSpacedGeom()))return false;
+    auto* ai=other==oxrmp_host_contact.body?nullptr:HostStalkerAllowed(other);
+    if(other!=oxrmp_host_contact.body&&!ai)return false;
+    auto* ordinary=other==oxrmp_host_contact.body?static_cast<CPHSimpleCharacter*>(oxrmp_host_contact.body):static_cast<CPHSimpleCharacter*>(ai->body->CastAICharacter());
+    auto* c1=a==oxrmp_host_body?static_cast<CPHSimpleCharacter*>(oxrmp_host_body):ordinary;
+    auto* c2=b==oxrmp_host_body?static_cast<CPHSimpleCharacter*>(oxrmp_host_body):ordinary;
     // Only actual solid primary native shapes; cap/path rays/restrictors and
     // any foreign dynamic geometry stay denied, before callbacks or joints.
     if(!c1->HostPrimaryGeom(g.g1)||!c2->HostPrimaryGeom(g.g2)||u1->material>=GMLib.CountMaterial()||u2->material>=GMLib.CountMaterial())return false;
@@ -82,17 +153,23 @@ bool CPHWorld::BeginHostPrimaryContact(const dContact* c)noexcept{
            !std::isfinite(m->fPHFriction)||m->fPHFriction<0||!std::isfinite(m->fPHSpring)||m->fPHSpring<=0||
            !std::isfinite(m->fPHDamping)||m->fPHDamping<=0||!std::isfinite(m->fPHBounceStartVelocity)||!std::isfinite(m->fPHBouncing))return false;
     }
-    oxrmp_current_primary_contact=c;return true;
+    oxrmp_current_primary_other=other;oxrmp_current_primary_contact=c;return true;
 }
 void CPHWorld::EndHostPrimaryContact(const dContact* c)noexcept{
-    if(!c||oxrmp_current_primary_contact!=c)std::abort();oxrmp_current_primary_contact=nullptr;
+    if(!c||oxrmp_current_primary_contact!=c||!oxrmp_current_primary_other)std::abort();
+    oxrmp_current_primary_contact=nullptr;oxrmp_current_primary_other=nullptr;
 }
 bool CPHWorld::IsHostPrimaryContact(const CPHObject* self,const dContact* c)const noexcept{
-    return c&&oxrmp_current_primary_contact==c&&oxrmp_step_colliding&&(self==oxrmp_host_body||self==oxrmp_host_contact.body);
+    return c&&oxrmp_current_primary_contact==c&&oxrmp_step_colliding&&(self==oxrmp_host_body||self==oxrmp_current_primary_other);
 }
 void CPHWorld::RecordHostPrimaryJoint(const dContact* c)noexcept{
-    if(!c||oxrmp_current_primary_contact!=c||!oxrmp_step_colliding||oxrmp_host_contact.joints==UINT64_MAX)std::abort();
-    ++oxrmp_host_contact.joints;oxrmp_host_contact.last_step=m_steps_num;
+    if(!c||oxrmp_current_primary_contact!=c||!oxrmp_step_colliding||!oxrmp_current_primary_other)std::abort();
+    // NPC joints are actual stock physics, but must never increment the
+    // independent exact actor0 pair's solver receipt.
+    if(oxrmp_current_primary_other==oxrmp_host_contact.body){
+        if(oxrmp_host_contact.joints==UINT64_MAX)std::abort();
+        ++oxrmp_host_contact.joints;oxrmp_host_contact.last_step=m_steps_num;
+    }
 }
 bool CPHWorld::ReadHostPrimaryPair(CPHCharacter* other,IPhysicsShellHolder* owner,OXRMPHostPrimaryContactSample& out)noexcept{
     auto& p=oxrmp_host_contact;u64 step{};
@@ -161,3 +238,9 @@ bool oxrmp_read_host_actor0_primary_contact(const CObjectSpace* os,const CObject
     CPHCharacter* story,IPhysicsShellHolder* story_owner,OXRMPHostPrimaryContactSample& out)noexcept{
     u64 step{};return ph_world&&ph_world->HostBodyExact(os,lo,managed,owner,step)&&ph_world->ReadHostPrimaryPair(story,story_owner,out);
 }
+
+bool oxrmp_set_host_stalker_contacts(const CObjectSpace* os,const CObjectList* lo,CPHCharacter* managed,IPhysicsShellHolder* owner,
+    const OXRMPHostStalkerContact* rows,u32 count)noexcept{
+    u64 step{};return ph_world&&ph_world->HostBodyExact(os,lo,managed,owner,step)&&ph_world->SetHostStalkerContacts(rows,count);
+}
+void oxrmp_clear_host_stalker_contacts()noexcept{if(ph_world)ph_world->ClearHostStalkerContacts();}

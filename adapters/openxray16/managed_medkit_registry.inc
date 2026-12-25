@@ -20,13 +20,23 @@ std::optional<personal::State> managed_medkit_inventory(Row& r){
     if(!r.managed||!r.managed->ruck||!complete_supply_scene(r))return {};
     return r.managed->ruck->capture([&](const auto& e){return exact_supply(r,e);});
 }
+static native_guest_action::Outcome known_supply_outcome(native_guest_action::Status status,const personal::State& state,std::uint8_t capabilities=0){
+    const auto count=managed_supply::world_drop::actual_receipt(managed_supply::world_drop::Status::applied,state);
+    if(!count.inventory_known||!count.bandages_known)return {native_guest_action::Status::recovery};
+    return {status,count.medkits,true,capabilities,count.bandages,true};
+}
+static std::uint8_t managed_supply_caps(const guest_story::Scope& exact){
+    namespace na=native_guest_action;
+    if(pending_inventory::managed_world_bandage_available(exact))return na::supply_caps;
+    return pending_inventory::managed_world_pickup_available(exact)?na::full_caps:na::all_caps;
+}
 static native_guest_action::Outcome world_drop_outcome(const managed_supply::world_drop::Outcome& result){
     using Status=managed_supply::world_drop::Status;
     namespace na=native_guest_action;
     switch(result.status){
     case Status::pending:return {na::Status::pending};
-    case Status::applied:return {na::Status::applied,result.medkits,result.inventory_known};
-    case Status::denied:return {na::Status::denied,result.medkits,result.inventory_known};
+    case Status::applied:return {na::Status::applied,result.medkits,result.inventory_known,0,result.bandages,result.bandages_known};
+    case Status::denied:return {na::Status::denied,result.medkits,result.inventory_known,0,result.bandages,result.bandages_known};
     case Status::recovery:return {na::Status::recovery};
     }
     return {na::Status::recovery};
@@ -51,7 +61,7 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         return;
     }
     if(r->managed->medkit_request||r->managed->action_receipt||pending_inventory::managed_world_drop_blocked()||
-       !endpoint_.enable_native_guest_action_host(pending_inventory::managed_world_pickup_available(r->managed->exact)?na::full_caps:na::all_caps))return;
+       !endpoint_.enable_native_guest_action_host(managed_supply_caps(r->managed->exact)))return;
     (void)endpoint_.handle_native_guest_action(lease,[&](const na::Accepted& accepted)->na::Outcome{
         auto* row=find(h);if(!row||!row->managed||!row->managed->story||!accepted.lease().same_lifetime(lease)||!accepted.live(managed_action_now()))return {na::Status::stale};
         const auto owner=row->managed->role_life.mark();
@@ -62,23 +72,37 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         const auto ack=endpoint_.native_guest_role_current(lease);const auto& req=accepted.request().ack;
         if(!ack||!nr::follows(req.scope,ack->scope)||req.sequence>ack->sequence||req.solved.role!=ack->solved.role||req.solved.step>ack->solved.step)return {na::Status::stale};
         const auto before=managed_medkit_inventory(*row);if(!before)return {na::Status::denied};
-        const auto count=medkit_count(*before);
-        const bool pickup_available=pending_inventory::managed_world_pickup_available(*admitted);
-        if(accepted.request().verb==na::Verb::subscribe)return {na::Status::idle,count,true,pickup_available?na::full_caps:na::all_caps};
-        if(row->managed->medkit.active()||row->managed->medkit_fault)return {na::Status::denied,count,true};
-        if(accepted.request().verb==na::Verb::pickup_medkit){
-            if(!pickup_available)return {na::Status::denied,count,true};
-            const auto outcome=world_drop_outcome(pending_inventory::begin_managed_world_pickup(*admitted));
+        const auto verb=accepted.request().verb;
+        const auto denied=known_supply_outcome(na::Status::denied,*before);
+        const auto caps=managed_supply_caps(*admitted);
+        if(na::subscription(verb))return known_supply_outcome(na::Status::idle,*before,caps);
+        if(row->managed->medkit.active()||row->managed->medkit_fault)return denied;
+        // H/G/F retain MEDKIT semantics; B/N are new explicitly negotiated
+        // BANDAGE verbs, never a peer-provided section, item ID or amount.
+        const bool bandage=na::bandage_verb(verb);
+        if(bandage&&!pending_inventory::managed_world_bandage_available(*admitted))return denied;
+        const auto kind=bandage?personal::Kind::bandage:personal::Kind::medkit;
+        if(verb==na::Verb::pickup_medkit||verb==na::Verb::pickup_bandage){
+            if(!pending_inventory::managed_world_pickup_available(*admitted))return denied;
+            const auto outcome=world_drop_outcome(pending_inventory::begin_managed_world_pickup(*admitted,kind));
             row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner))return {na::Status::recovery};
-            row->managed->drop_pending=outcome.status==na::Status::pending;return outcome;
+            row->managed->drop_pending=outcome.status==na::Status::pending;
+            if(outcome.status==na::Status::denied&&!pending_inventory::managed_world_drop_blocked()){
+                const auto actual=managed_medkit_inventory(*row);return actual?known_supply_outcome(na::Status::denied,*actual):na::Outcome{na::Status::denied};
+            }
+            return outcome;
         }
-        if(!count)return {na::Status::denied,count,true};
-        if(accepted.request().verb==na::Verb::drop_medkit){
-            const auto outcome=world_drop_outcome(pending_inventory::begin_managed_world_drop(*admitted));
+        if(!managed_supply::world_drop::count_kind(*before,kind))return denied;
+        if(verb==na::Verb::drop_medkit||verb==na::Verb::drop_bandage){
+            const auto outcome=world_drop_outcome(pending_inventory::begin_managed_world_drop(*admitted,kind));
             row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner))return {na::Status::recovery};
-            row->managed->drop_pending=outcome.status==na::Status::pending;return outcome;
+            row->managed->drop_pending=outcome.status==na::Status::pending;
+            if(outcome.status==na::Status::denied&&!pending_inventory::managed_world_drop_blocked()){
+                const auto actual=managed_medkit_inventory(*row);return actual?known_supply_outcome(na::Status::denied,*actual):na::Outcome{na::Status::denied};
+            }
+            return outcome;
         }
-        if(accepted.request().verb!=na::Verb::use_medkit)return {na::Status::denied,count,true};
+        if(verb!=na::Verb::use_medkit)return denied;
         row->managed->medkit_request.emplace(accepted);return {na::Status::pending};
     });
 }
@@ -110,7 +134,7 @@ Row* medkit_current(const Handle& h,const Lease& lease,const personal::Binding& 
 native_guest_action::Outcome consume_managed_medkit(Row& r){
     namespace na=native_guest_action;
     const auto before=managed_medkit_inventory(r);if(!before)return {na::Status::denied};
-    const auto count=medkit_count(*before);const na::Outcome denied{na::Status::denied,count,true};
+    const auto count=medkit_count(*before);const auto denied=known_supply_outcome(na::Status::denied,*before);
     if(!count||r.managed->medkit.active()||!r.participant->medkit_condition())return denied;
     auto& bag=*r.managed->ruck;
     auto exact=[&](const auto& e){return exact_supply(r,e);};
@@ -143,7 +167,7 @@ native_guest_action::Outcome consume_managed_medkit(Row& r){
     const auto health=guest_motion::living_health(r.participant->actor_->GetfHealth());
     if(!after||!health||after->health!=*health||medkit_count(*after)!=count-1||
        after->money!=plan->after.money||after->items!=plan->after.items){r.managed->medkit_fault=true;return {na::Status::recovery};}
-    return {na::Status::applied,medkit_count(*after),true};
+    return known_supply_outcome(na::Status::applied,*after);
 }
 bool managed_medkit_step(const Handle& h,const Lease& lease,const personal::Binding& binding,u64 step){
     namespace na=native_guest_action;

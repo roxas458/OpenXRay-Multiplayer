@@ -370,26 +370,27 @@ public:
         const auto after=capture(actual);
         return after&&*after==plan.after;
     }
-    bool can_pickup(const personal::State& expected,const Exact& exact)const{
-        auto now=capture(exact);if(!now||!(*now==expected)||!world_pickup::project(expected)||!resident_inventory::NativeSupply::config(personal::Kind::medkit))return false;
-        float weight=pSettings->r_float("medkit","inv_weight");for(const auto& u:units_)weight+=u.local->item().Weight();
+    bool can_pickup(const personal::State& expected,const Exact& exact,personal::Kind kind=personal::Kind::medkit)const{
+        const auto* recipe=resident_inventory::recipe(kind);if(!world_drop::supported(kind)||!recipe)return false;
+        auto now=capture(exact);if(!now||!(*now==expected)||!world_pickup::project(expected,kind)||!resident_inventory::NativeSupply::config(kind))return false;
+        float weight=pSettings->r_float(recipe->section,"inv_weight");for(const auto& u:units_)weight+=u.local->item().Weight();
         return std::isfinite(weight)&&std::isfinite(inv_.GetMaxWeight())&&weight<=inv_.GetMaxWeight();
     }
     lifetime::Mark pickup_bag()const noexcept{return identity_.mark();}
-    bool grant_removed_medkit(const world_pickup::Key& key,const personal::State& expected,const Exact& exact,const Assign& assign,const Remove& remove){
-        if(!assign||!remove||!key.bag.same(identity_.mark())||!can_pickup(expected,exact))return false;
-        const auto result=world_pickup::project(expected);if(!result)return false;
-        u16 logical=0;for(const auto& row:result->items)if(row.kind==personal::Kind::medkit){logical=row.id;break;}
+    bool grant_removed_supply(const world_pickup::Key& key,const personal::State& expected,const Exact& exact,const Assign& assign,const Remove& remove){
+        if(!assign||!remove||!key.bag.same(identity_.mark())||!can_pickup(expected,exact,key.kind))return false;
+        const auto result=world_pickup::project(expected,key.kind);if(!result)return false;
+        u16 logical=0;for(const auto& row:result->items)if(row.kind==key.kind){logical=row.id;break;}
         if(!logical)return false;
         if(!world_pickup::journal().claim(key,identity_.mark(),world_pickup::Clock::now()))return false;
         // Construct the private unit only after real public source removal.
         // No public spawn, stock actor inventory call or cloning old CSE.
-        const auto& recipe=*resident_inventory::recipe(personal::Kind::medkit);
+        const auto& recipe=*resident_inventory::recipe(key.kind);
         auto local=create_local(recipe);EntityOwner e(xr_new<CSE_ALifeItem>(recipe.section));
         e->init();e->State.position=e->o_Position;const auto flags=e->m_flags.get();e->m_wVersion=SPAWN_VERSION;e->m_bALifeControl=false;e->m_bDirectControl=false;
         e->m_flags.set(e->flCanSave|e->flInteractive|e->flUsefulForAI|e->flVisibleForAI,false);
         e->s_flags.set(M_SPAWN_OBJECT_LOCAL|M_SPAWN_OBJECT_ASPLAYER|M_SPAWN_OBJECT_PHANTOM,false);
-        Unit u{personal::Kind::medkit,logical,std::move(local),std::move(e),{},{},flags};
+        Unit u{key.kind,logical,std::move(local),std::move(e),{},{},flags};
         if(!unit_ok(u,false))return false;
         const auto n=units_.size()+1;units_.reserve(n);inv_.m_all.reserve(n);inv_.m_ruck.reserve(n);se_.children.reserve(n);
         if(!assign(*u.entity,u.born.mark(),u.ticket))return false;
@@ -402,6 +403,9 @@ public:
         inv_.m_all.insert(inv_.m_all.begin()+at,&i);inv_.m_ruck.insert(inv_.m_ruck.begin()+at,&i);se_.children.insert(se_.children.begin()+at,entity.ID);
         units_.insert(units_.begin()+at,std::move(u));inv_.CalcTotalWeight();inv_.InvalidateState();
         const auto after=capture(exact);return after&&*after==*result;
+    }
+    bool grant_removed_medkit(const world_pickup::Key& key,const personal::State& expected,const Exact& exact,const Assign& assign,const Remove& remove){
+        return key.kind==personal::Kind::medkit&&grant_removed_supply(key,expected,exact,assign,remove);
     }
     // Actual world handoff: the *same* CSE and reserved server ID become
     // owned by the stock ALife registry, not a private ground proxy or a

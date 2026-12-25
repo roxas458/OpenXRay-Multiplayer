@@ -275,9 +275,11 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     void keyboard(int key,bool down){
         if(!control_)return;
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        if(persistent_mode_&&(key==SDL_SCANCODE_H||key==SDL_SCANCODE_G||key==SDL_SCANCODE_F)){
+        if(persistent_mode_&&(key==SDL_SCANCODE_H||key==SDL_SCANCODE_G||key==SDL_SCANCODE_F||key==SDL_SCANCODE_B||key==SDL_SCANCODE_N)){
             const auto verb=key==SDL_SCANCODE_H?native_guest_action::Verb::use_medkit:
-                key==SDL_SCANCODE_G?native_guest_action::Verb::drop_medkit:native_guest_action::Verb::pickup_medkit;
+                key==SDL_SCANCODE_G?native_guest_action::Verb::drop_medkit:
+                key==SDL_SCANCODE_F?native_guest_action::Verb::pickup_medkit:
+                key==SDL_SCANCODE_B?native_guest_action::Verb::drop_bandage:native_guest_action::Verb::pickup_bandage;
             if(down&&(!persistent_.motion_receipt()||dialogue_.active()))managed_actions_.update({},false);
             managed_actions_.key(verb,down);return;
         }

@@ -16,6 +16,7 @@
 #include "host_only_recovery.hpp"
 #include "manual_shared_rejoin.hpp"
 #include "cross_shared_rejoin.hpp"
+#include "cold_shared_rejoin.hpp"
 #include "game_sv_single.h"
 #include "party_rollback_travel.hpp"
 #include "rescue_transport.hpp"
@@ -82,6 +83,7 @@ pending_inventory::LoadedWitness private_loaded; // survives transport reset dur
 // only scalar native scene/session identities, selected slot, verified loaded
 // key and independent group. Its local console dispatch tag cannot be sent.
 std::optional<manual_shared_rejoin::CrossLoad> cross_load;
+std::optional<manual_shared_rejoin::ColdLoad> cold_load; // before the first actual host Endpoint exists
 std::uint64_t cross_load_sequence=0;
 thread_local std::uint64_t cross_dispatch_tag=0;
 
@@ -309,6 +311,7 @@ bool native_custody_clear() noexcept {
 }
 void host_save_started() noexcept {
     using namespace impl;
+    cold_load.reset(); // the actual manual writer wins; no duplicate cold export
     if((r.managed_frozen||typed_story_unsafe())&&native::is_host())return; // preserve the previously verified recovery group
     if(dropin_local::opt_in()&&native::is_host()){
         if(!observer_recovery.fenced())observer_recovery.clear();
@@ -327,7 +330,7 @@ void local_lineage_new_game() noexcept {
     if(impl::observer_recovery.requires_pinned())impl::observer_recovery.invalidate();
     else{impl::observer_recovery.clear();impl::observer_actor_until=0;}
     impl::r.rejoin.reset();impl::r.manual_rejoin.reset();impl::r.rejoin_writing=false;impl::r.rejoin_until=0;
-    manual_cross_load_cancel();
+    manual_cross_load_cancel();impl::cold_load.reset();
     impl::private_loaded.clear();impl::loaded_lineage={dropin_lineage::Kind::unmarked,{}};
 }
 void local_lineage_loaded(const void* bytes,std::size_t n) noexcept {
@@ -394,7 +397,7 @@ std::optional<pending_inventory::LoadedCheckpoint> host_loaded_checkpoint() noex
 // don't inspect or carry the guest's unsaved ruck from the discarded world.
 void manual_load_requested(const char* local_slot) noexcept {
     using namespace impl;
-    r.manual_rejoin.reset();cross_load.reset();cross_dispatch_tag=0;
+    r.manual_rejoin.reset();cross_load.reset();cross_dispatch_tag=0;cold_load.reset();
     try{
         if(!pending_inventory::managed_requested()||!dropin_local::opt_in()||loaded_lineage.kind!=dropin_lineage::Kind::marked||
            observer_recovery.requires_pinned()||!native::is_host()||!native::shared_campaign())return;
@@ -477,15 +480,21 @@ void manual_cross_load_departing(const char* slot,const char* level,const char* 
 }
 void manual_cross_scene_birth(std::uint64_t birth) noexcept {
     using namespace impl;
+    if(cold_load&&!cold_load->scene(birth))cold_load.reset();
     if(cross_load&&!cross_load->birth(birth))cross_load.reset();
 }
 void manual_cross_scene_teardown(std::uint64_t birth,bool retiring) noexcept {
     using namespace impl;
+    if(cold_load&&retiring)cold_load.reset(); // no cold reader crosses actual stock Level retirement
     if(cross_load&&!cross_load->retire(birth,retiring))cross_load.reset();
 }
 void manual_cross_load_returned(const void* scene) noexcept {
     using namespace impl;
-    if(cross_load&&!cross_load->returned(private_route_native::scene_serial(scene)))cross_load.reset();
+    // Same actual native OnAlifeSimulatorLoaded callback after stock task
+    // manager reset: cold start and an accepted cross-map load are disjoint.
+    const auto birth=private_route_native::scene_serial(scene);
+    if(cold_load&&!cold_load->returned(birth))cold_load.reset();
+    if(cross_load&&!cross_load->returned(birth))cross_load.reset();
 }
 std::optional<personal_checkpoint_native::Capture> manual_rejoin_capture() noexcept {
     using namespace impl;
@@ -764,7 +773,7 @@ bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged
     if(observer_recovery.requires_pinned())observer_recovery.input(slot,bytes,n,tagged);
     else{observer_recovery.clear();observer_actor_until=0;}
     r.managed_schedule=r.managed_revoke=false;
-    r.rejoin.reset();r.rejoin_writing=false;r.rejoin_until=0;
+    r.rejoin.reset();r.rejoin_writing=false;r.rejoin_until=0;cold_load.reset();
     // Expected live arrival must consume the exact sealed exclusive bytes
     // before native unload. An unrelated ordinary/rollback load drops the
     // route token but may establish its own exact stock loaded group.
@@ -775,9 +784,20 @@ bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged
     pending_inventory::native_shutdown(); // a real native load replaces uncommitted custody, even on the same level
     fence_local(true);r.baseline.clear();loaded_lineage={}; // no inherited authorization during a native restore
     private_loaded.clear();
-    const auto* role=std::getenv("OXRMP_MODE");
+    const auto* role=menu_session::launch_value("OXRMP_MODE");
     // Stock loading may occur before the shared host endpoint is ready.
     const bool native_input=private_input&&dropin_local::opt_in()&&role&&!std::strcmp(role,"host")&&private_loaded.begin(slot,bytes,n);
+    // Title/cold host load is a native read with no prior live network owner.
+    // It may be a selected older save; absence of a session is NOT permission
+    // to use the newest disk candidate. An actual matching group is required.
+    if(native_input&&!tagged&&!native::session_ready()&&!r.manual_rejoin&&!cross_load&&
+       pending_inventory::managed_requested()&&menu_session::wants_campaign()&&checkpoint_options::shared()){
+        try{
+            const auto transfer=dropin_local::configured();
+            if(g_pGameLevel&&dropin_local::io::separate(transfer,directory()))
+                cold_load=manual_shared_rejoin::ColdLoad::input(slot,transfer,private_route_native::scene_serial(&Level()),now());
+        }catch(...){cold_load.reset();}
+    }
     if(r.manual_rejoin){
         const auto authority=native::companion_authority();
         if(!native_input||tagged||!g_pGameLevel||!Level().Server||!authority.endpoint||
@@ -819,6 +839,19 @@ void loaded(const char* slot,const party_disk::Pinned& bytes,bool matched) noexc
         }
     }catch(...){actual.reset();private_loaded.clear();}
     if(!private_route_native::loaded_checkpoint(actual,destination.c_str(),loaded_graph,loaded_node)){actual.reset();private_loaded.clear();}
+    if(cold_load){
+        try{
+            const auto* label=menu_session::launch_value("OXRMP_MANIFEST");
+            const auto birth=private_route_native::scene_serial(g_pGameLevel?static_cast<const void*>(&Level()):nullptr);
+            // An expected arrival has its own stronger stock source/target
+            // witness; never use cold startup as a fallback for that route.
+            if(bytes||!actual||!label||party_profile::reserved(label)||private_route_native::arrival_rejoin_waiting()||cross_load) cold_load.reset();
+            else{
+                const Profile target{Game::call_of_pripyat,std::string("openxray16:")+destination,party_profile::manifest(actual->world,label),wire_version};
+                if(!cold_load->loaded(slot,target,{actual->world,actual->campaign,actual->key,actual->actor},birth,now()))cold_load.reset();
+            }
+        }catch(...){cold_load.reset();}
+    }
     if(cross_load){
         const auto birth=private_route_native::scene_serial(g_pGameLevel?static_cast<const void*>(&Level()):nullptr);
         if(bytes||!actual||!cross_load->loaded({actual->world,actual->campaign,actual->key,actual->actor},birth))cross_load.reset();
@@ -881,7 +914,7 @@ bool begin_travel(){
     if(!native::is_host()||blocks_travel()||!disarm_travel(r.host,r.guest,now()))return false;
     fence_local();observer_recovery.clear();observer_actor_until=0;r.baseline.clear();private_loaded.clear(); // the confirmed native route no longer names this snapshot
     r.rejoin.reset();r.manual_rejoin.reset();r.rejoin_writing=false;r.rejoin_until=0;
-    manual_cross_load_cancel();r.life.stop();
+    manual_cross_load_cancel();cold_load.reset();r.life.stop();
     // Send invalidation on the reliable channel before the local route request.
     for(const auto& row:r.host.take())if(row.first!=1)native::rescue_send(row.first,row.second);
     if(r.held)notify("Location change: save again after arrival to enable party rollback.",
@@ -1006,6 +1039,29 @@ void tick(){
                 if(r.manual_rejoin)r.rejoin_until=t+15000;
                 else notify("Loaded destination does not match the confirmed private party group. No automatic rejoin.",
                     u8"Загруженная локация не совпала с подтверждённой личной группой. Автоматического подключения нет.");
+            }
+        }
+    }
+    if(cold_load){
+        if(cold_load->expired(t)||r.package||r.rejoin||r.manual_rejoin||cross_load||private_route_native::arrival_rejoin_waiting()||
+           !checkpoint_options::shared()||r.managed_frozen||typed_story_unsafe())cold_load.reset();
+        else if(cold_load->awaiting_owner()&&safe_save()&&!Device.Paused()&&native::companion_authority().open()&&!native::ordinary_host_pending()){
+            const auto ctx=observer_context();
+            if(ctx&&private_owner_retired()&&observer_life(hp)==host_only_rollback::Life::alive){
+                try{
+                    const auto loaded=host_loaded_checkpoint();const auto birth=private_route_native::scene_serial(ctx->owner.scene);
+                    // Process-local epoch/generation reset at startup. A new
+                    // local nonce keeps the exclusive writer distinct from
+                    // an older process's reserved native save basename.
+                    std::random_device random;
+                    const auto writer_nonce=(std::uint64_t(random())<<32)^std::uint64_t(random());
+                    if(loaded&&dropin_local::io::separate(ctx->transfer,directory()))
+                        r.manual_rejoin=cold_load->adopt(*ctx,{loaded->world,loaded->campaign,loaded->key,loaded->actor},birth,t,writer_nonce);
+                }catch(...){}
+                cold_load.reset();
+                if(r.manual_rejoin)r.rejoin_until=t+15000;
+                else notify("Cold host save has no matching loaded private group. Save a verified host checkpoint manually.",
+                    u8"Личная группа загруженного сохранения хоста не подтверждена. Сохраните проверенную общую точку вручную.");
             }
         }
     }

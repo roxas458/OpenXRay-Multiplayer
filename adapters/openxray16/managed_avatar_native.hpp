@@ -6,11 +6,13 @@
 namespace oxrmp::managed_avatar {
 // Passive animation of the actual protected CActor rig. Only existing stock
 // looping leg, empty-hand torso and head clips with their own valid parts.
+// An independently proven actual landing may start its stock leg clip once.
 // Never call the actor's gameplay g_SetAnimation, HUD, weapon or step callbacks.
 class StockAnimation final {
     std::optional<std::array<u16,3>> parts_;
     std::array<MotionID,3> current_{};
-    std::uint64_t step_{};
+    std::uint64_t step_{},landing_seen_{};
+    std::optional<MotionID> landing_motion_;
     struct Clips {std::array<MotionID,3> ids;std::array<u16,3> parts;};
     static std::optional<Clips> resolve(IKinematicsAnimated& a,const IKinematics& k,const Pose& p,
         const stock_weapon_animation::State* weapon=nullptr){
@@ -55,7 +57,7 @@ class StockAnimation final {
     }
 public:
     bool apply(IKinematicsAnimated& a,const IKinematics& k,const Pose& pose,std::uint64_t step,
-               const stock_weapon_animation::State* weapon=nullptr){
+               const stock_weapon_animation::State* weapon=nullptr,const std::optional<LandingCue>& cue={}){
         if(!step||step<=step_)return false;
         // First establish the actual idle partition layout. Validate every
         // replacement clip before mutating ANY native animation part.
@@ -75,9 +77,29 @@ public:
                 if(blend&&blend->playing&&blend->motionID==next->ids[i]&&!blend->Callback&&!blend->CallbackParam)return true;}
             return false;
         };
+        // A landing cue originates ONLY in the native actual contact/solve
+        // sequence. Verify the installed clip's real leg partition; never
+        // initiate a weapon action or use a whole-body substitute. If an
+        // optional clip is absent, keep the genuine ordinary gait instead.
+        const auto normal_leg=next->ids[0];bool start_landing=false,keep_landing=false;
+        if(cue&&cue->step>landing_seen_&&cue->step==step&&
+           (cue->box!=guest_motion::Box::standing)==pose.crouch&&pose.gait!=Gait::air){
+            landing_seen_=cue->step;landing_motion_.reset(); // even a missing clip is one attempt, never replay later
+            const auto id=a.ID_Cycle_Safe(landing_name(*cue).c_str());
+            auto* def=id.valid()?a.LL_GetMotionDef(id):nullptr;
+            if(def&&def->bone_or_part==next->parts[0]){
+                landing_motion_=id;next->ids[0]=id;start_landing=true;
+            }
+        }else if(cue&&cue->step==landing_seen_&&landing_motion_&&
+                 (cue->box!=guest_motion::Box::standing)==pose.crouch&&pose.gait!=Gait::air){
+            next->ids[0]=*landing_motion_;
+            if(!playing(0)){next->ids[0]=normal_leg;landing_motion_.reset();} // native one-shot ended: never restart this cue
+            else keep_landing=true;
+        }else landing_motion_.reset();
         const auto preserved=weapon?preserve_actual_action(a,next->parts[1],*weapon):std::nullopt;
         if(preserved)next->ids[1]=*preserved;
-        for(unsigned i=0;i<next->ids.size();++i)if(next->ids[i]!=current_[i]||!playing(i)){
+        for(unsigned i=0;i<next->ids.size();++i)if((i==0&&start_landing)||next->ids[i]!=current_[i]||!playing(i)){
+            if(i==0&&keep_landing){if(!playing(i))return false;continue;} // never replay after a partial visual frame
             if(i==1&&preserved){if(!playing(i))return false;continue;} // existing event only
             auto* blend=a.PlayCycle(next->parts[i],next->ids[i],TRUE,nullptr,nullptr);
             if(!blend||blend->motionID!=next->ids[i]||blend->Callback||blend->CallbackParam||!playing(i))return false;

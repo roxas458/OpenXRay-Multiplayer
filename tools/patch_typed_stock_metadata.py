@@ -11,9 +11,12 @@ def edits(engine,prior):
     const auto& OXRMP_LacksInfos() const noexcept { return m_DontHasInfo; }
     unsigned char OXRMP_ContextFlags() const noexcept''')
     change('GameTask.h','    SGameTaskObjective();','''    const auto& OXRMP_TypedCompleteInfos() const noexcept { return m_completeInfos; }
+    const auto& OXRMP_TypedFailInfos() const noexcept { return m_failInfos; }
+    // Pure stock fail-info is observed separately and matched exactly;
+    // all actual scripted/secondary state effects remain excluded.
     bool OXRMP_TypedSideEffects() const noexcept
     {
-        return !m_failInfos.empty() || !m_infos_on_complete.empty() || !m_infos_on_fail.empty() ||
+        return !m_infos_on_complete.empty() || !m_infos_on_fail.empty() ||
             !m_fail_lua_functions.empty() || !m_complete_lua_functions.empty() ||
             !m_lua_functions_on_complete.empty() || !m_lua_functions_on_fail.empty() ||
             !m_pScriptHelper.m_s_complete_lua_functions.empty() || !m_pScriptHelper.m_s_fail_lua_functions.empty() ||

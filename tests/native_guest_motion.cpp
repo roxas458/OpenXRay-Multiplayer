@@ -117,6 +117,36 @@ int main()try{
     CHECK(pose&&pose->gait==av::Gait::idle&&av::cycles(*pose)[0]=="norm_idle_0");
     CHECK(!av::solved(m::Box::standing,0,{0,0,0},true,false,true,true));
     CHECK(!av::solved(m::Box::standing,0,{0,NAN,0},true,false,false,false));
+    // Actual landing pose cue needs observed air + real same-step support,
+    // contact latch, and selected physical impact (never just a move label).
+    av::LandingTrack touchdown;
+    CHECK(!touchdown.observe(1,1.,m::Box::standing,false,false,false,false,{},.2f));
+    CHECK(!touchdown.observe(2,1.21,m::Box::standing,false,false,false,false,{},.2f));
+    auto contact=av::LandingContact{3,5.f,av::LandingKind::light};
+    auto land=touchdown.observe(3,1.30,m::Box::standing,true,false,true,true,contact,.2f);
+    CHECK(land&&land->step==3&&av::landing_name(*land)=="norm_jump_end");
+    CHECK(!touchdown.observe(3,1.31,m::Box::standing,true,false,true,true,contact,.2f)); // no replay at duplicate solve
+    land=touchdown.observe(4,1.35,m::Box::standing,true,false,true,false,{},.2f);
+    CHECK(land&&land->step==3);
+    CHECK(!touchdown.observe(5,1.41,m::Box::standing,true,false,true,false,{},.2f));
+    CHECK(!touchdown.observe(6,1.50,m::Box::crouch_walk,false,false,false,false,{},.2f));
+    contact={7,18.f,av::LandingKind::hard};
+    land=touchdown.observe(7,1.81,m::Box::crouch_walk,true,false,true,true,contact,.2f);
+    CHECK(land&&land->step==7&&av::landing_name(*land)=="cr_jump_end_1");
+    CHECK(!touchdown.observe(8,1.9,m::Box::standing,true,false,true,false,{},.2f)); // stance changed, do not replay old clip
+    CHECK(!touchdown.observe(9,2.,m::Box::standing,false,false,false,false,{},.2f));
+    contact={9,10.f,av::LandingKind::hard};
+    CHECK(!touchdown.observe(10,2.4,m::Box::standing,true,false,true,true,contact,.2f)); // old impact step
+    CHECK(!touchdown.observe(11,2.5,m::Box::standing,false,false,false,false,{},.2f));
+    contact={12,10.f,av::LandingKind::hard};
+    CHECK(!touchdown.observe(12,2.8,m::Box::standing,true,false,false,true,contact,.2f)); // no actual support
+    CHECK(!touchdown.observe(13,2.9,m::Box::standing,false,false,false,false,{},.2f));
+    contact={14,10.f,av::LandingKind::hard};
+    CHECK(!touchdown.observe(14,3.3,m::Box::standing,true,false,true,false,contact,.2f)); // no contact latch
+    CHECK(!touchdown.observe(15,3.4,m::Box::standing,false,false,false,false,{},.2f));
+    CHECK(!touchdown.observe(16,3.7,m::Box::standing,false,true,false,true,{},.2f)); // wall is not landing
+    contact={17,10.f,av::LandingKind::hard};
+    CHECK(!touchdown.observe(17,4.,m::Box::standing,true,false,true,true,contact,.2f));
     // Stock contact resets jump recovery even after a long free fall. Only
     // real later grounded solver intervals count down (not wall/ping time).
     m::JumpWindow jumps(.3f);CHECK(!jumps.ready()&&!jumps.jump());

@@ -256,6 +256,19 @@ public:
         CHECK(loaded_a.capture(exact)==credited&&inv.m_ruck.size()==2&&remote.children.size()==2&&
             inv.m_ruck.front()==survivor&&remote.children.back()!=source.id&&server.ID_to_entity(remote.children.back())&&
             !loaded_a.grant_removed_medkit(*receipt,*credited,exact,put,inverse)&&pickup::journal().credited(*receipt,now));
+        // A separate bandage action receipt preserves medkit counts and
+        // creates precisely the corresponding native CMedkit/CSE item class.
+        lifetime::Owner bandage_placement;auto bandage_source=source;bandage_source.id=65533;bandage_source.kind=personal::Kind::bandage;
+        auto bandage_receipt=pickup::journal().begin(bandage_source,bandage_placement.mark(),now);CHECK(bandage_receipt);
+        pickup::journal().removing(&world_registry,bandage_source.id);CHECK(pickup::journal().server_returned(*bandage_receipt,true,now));
+        pickup::journal().destroying(&world_scene,bandage_source.id,&world_go);CHECK(pickup::journal().complete_removal(*bandage_receipt,true,now));
+        const auto bandaged=pickup::project(*credited,personal::Kind::bandage);CHECK(bandaged);
+        CHECK(!loaded_a.grant_removed_medkit(*bandage_receipt,*credited,exact,put,inverse));
+        CHECK(loaded_a.grant_removed_supply(*bandage_receipt,*credited,exact,put,inverse));
+        auto* bandage_entity=dynamic_cast<CSE_ALifeItem*>(server.ID_to_entity(remote.children.front()));
+        CHECK(loaded_a.capture(exact)==bandaged&&remote.children.size()==3&&inv.m_ruck.size()==3&&bandage_entity&&
+            bandage_entity->m_tClassID==CLSID_IITEM_BANDAGE&&bandage_entity->ID_Parent==remote.ID&&inv.m_ruck.front()->object().GetClassId()==CLSID_IITEM_BANDAGE&&
+            inv.m_ruck.at(1)==survivor&&pickup::journal().credited(*bandage_receipt,now));
         CHECK(loaded_b.capture(exact)==loaded_right&&persisted.members[0].state==*reduced);
         CHECK(loaded_b.unlink(inverse,exact)&&loaded_a.unlink(inverse,exact));
         CHECK(gate.untrack_row(book.mark(),*orow)&&gate.untrack_candidate(book.mark(),*oc));

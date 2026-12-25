@@ -70,18 +70,26 @@ bool HostParticipant::prepare_damage_difficulty(){
 }
 bool HostParticipant::apply_static_impact(u64 after,u64 step,bool eligible){
     auto* level=anchor();if(!level||!resources_||!resources_->movement||!actor_||!active_body_intact()||!active_role_.alive())return false;
-    auto* movement=resources_->movement;const auto& cfg=resources_->config.value;
+    auto& r=*resources_;auto* movement=r.movement;const auto& cfg=r.config.value;
+    // The pre-writer and normal owner frame can inspect the same actual
+    // solve. Preserve its one real contact only while this eligible role and
+    // step remain exact. A second destructive stock read never invents one.
+    if(!eligible||(r.landing_contact&&r.landing_contact->step!=step))r.landing_contact.reset();
     OXRMPHostStaticImpact contact{};
     if(!oxrmp_take_host_static_impact(&level->ObjectSpace,&level->Objects,movement->PHCharacter(),actor_,after,step,contact))return true;
-    // Stock GodMode() resolves Game().Type(), so require the actual live
-    // stock game before asking it. This check is outside the private numeric
-    // condition update; cold tests do not install a synthetic Game singleton.
-    if(!eligible||contact.speed<=cfg.crash_min||!level->game||!OnServer()||GameID()!=eGameIDSingle||GodMode())return true;
+    // Same stock local crash thresholds and damage block; use its unscaled
+    // health-loss criterion for the two landing clips, not final HP.
+    if(!eligible||!level->game||!OnServer()||GameID()!=eGameIDSingle)return true;
     if(movement->fMinCrashSpeed!=cfg.crash_min||movement->fMaxCrashSpeed!=cfg.crash_max||cfg.crash_max<=cfg.crash_min||
        (movement->block_damage_step_end!=u64(-1)&&contact.step<movement->block_damage_step_end))return true;
+    const float power=contact.speed>cfg.crash_min?(contact.speed-cfg.crash_min)/(cfg.crash_max-cfg.crash_min):0.f;
+    if(!std::isfinite(power)||power<0.f||power>1000.f)return true;
+    if(contact.step==step&&contact.direction.y>.70710678f&&contact.speed>4.f)
+        r.landing_contact=managed_avatar::LandingContact{step,contact.speed,fis_zero(power)?managed_avatar::LandingKind::light:managed_avatar::LandingKind::hard};
+    // GodMode suppresses the damage mutation, not the actual landing pose.
+    // Stock Game() is resolved above, never through an invented singleton.
+    if(power<=0.f||GodMode())return true;
     if(!prepare_damage_difficulty()||actor_->conditions().GetHitImmunity(ALife::eHitTypeStrike)!=g_actor->conditions().GetHitImmunity(ALife::eHitTypeStrike))return true;
-    const float power=(contact.speed-cfg.crash_min)/(cfg.crash_max-cfg.crash_min);
-    if(!std::isfinite(power)||power<=0.f||power>1000.f)return true;
     return actor_->conditions().OXRMP_ApplyStaticStrike(actor_,power,contact.direction);
 }
 bool HostParticipant::activate_body(const lifetime::Mark& role){
@@ -155,7 +163,10 @@ std::optional<HostParticipant::ActiveSample> HostParticipant::observe_body(const
     // Unknown custody/clip hides this display, not the physical body.
     const auto equipment=managed_weapon_visual::sample(a,identity_);
     const auto* weapon=equipment&&equipment->held?&equipment->held->state:nullptr;
-    const bool animated=k&&anim&&equipment&&motion&&r.animation.apply(*anim,*k,*motion,actual.step,weapon);
+    const auto landing=r.landing.observe(actual.step,solved.elapsed_seconds,solved.stance,solved.grounded,solved.at_wall,
+        solved.support_contact,r.movement->gcontact_Was,r.landing_contact,s_fFallTime);
+    r.landing_contact.reset(); // local exact one-step source consumed by presentation
+    const bool animated=k&&anim&&equipment&&motion&&r.animation.apply(*anim,*k,*motion,actual.step,weapon,landing);
     if(!refresh_resources())return {};
     u64 still{};if(!active_body_intact()||!body_native_exact(still)||still!=actual.step)return {};
     auto rig=animated?managed_avatar::capture(*k,a.XFORM(),r.name,a.ID(),pose,actual.step):std::nullopt;
