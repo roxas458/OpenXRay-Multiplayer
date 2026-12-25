@@ -583,9 +583,9 @@ bool publish_local()noexcept{
                 const bool managed=pending_inventory::managed_requested();
                 const host_only_rollback::Candidate candidate{*m,*r.proof,image,dir,managed};
                 const auto life=observer_life(g_actor->GetfHealth());
-                const auto* mode=std::getenv("OXRMP_HOST_OBSERVER_ITEMS");
-                if(managed&&mode&&!std::strcmp(mode,"managed-first")&&personal_checkpoint_native::unused_sealed()){
-                    if(r.observer_checkpoint.await_first(*owner,life,candidate))
+                const auto kit=pending_inventory::managed_first_kit();
+                if(managed&&kit&&personal_checkpoint_native::unused_sealed()){
+                    if(r.observer_checkpoint.await_first(*owner,life,candidate,*kit))
                         Msg("OXRMP: waiting for first paired private group before arming generation %u",b.generation);
                 }else if(r.observer_checkpoint.arm(*owner,life,candidate))
                     Msg("OXRMP: verified host-only observer rollback eligibility generation %u (no automatic load)",b.generation);
@@ -621,14 +621,16 @@ void host_save_completed(){
         r.incoming.reset();return;}
     r.busy=true;
 }
-void managed_first_enrolled(const bootstrap::BaselineId& base,pending_inventory::FirstEnrollment& receipt) noexcept{
+bool managed_first_enrolled(const bootstrap::BaselineId& base,pending_inventory::FirstEnrollment& receipt) noexcept{
     using namespace impl;
     try{
-        if(!session()||r.managed_frozen||!r.package||!(r.package->base==base)||!pending_inventory::managed_requested())return;
+        if(!session()||r.managed_frozen||!r.package||!(r.package->base==base)||!pending_inventory::managed_requested())return false;
         if(const auto owner=observer_owner())
-            if(r.observer_checkpoint.confirm_first(*owner,observer_life(g_actor->GetfHealth()),base,receipt))
-                Msg("OXRMP: first paired private group verified; common recovery armed generation %u",base.generation);
+            if(r.observer_checkpoint.confirm_first(*owner,observer_life(g_actor->GetfHealth()),base,receipt)){
+                Msg("OXRMP: first paired private native ruck verified; common recovery armed generation %u",base.generation);return true;
+            }
     }catch(...){}
+    return false;
 }
 void managed_presence(const host_only_rollback::ManagedLife& life,const lifetime::Mark& link) noexcept{
     using namespace impl;

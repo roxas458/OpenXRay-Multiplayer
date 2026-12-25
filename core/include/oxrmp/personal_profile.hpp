@@ -76,6 +76,14 @@ inline State starter(){
 inline State managed_starter(){
     return {1000,0,0,0,{{3,Kind::medkit,1,1000,0},{4,Kind::bandage,2,1000,0},{5,Kind::bread,1,1000,0}},0u};
 }
+// A separate explicit fresh managed development enrollment. The native
+// owner must first prove the actual complete detached stock ruck. The PM
+// remains carried/empty; eight cartridges form exactly one passive box.
+inline State managed_armed_starter(){
+    auto state=managed_starter();
+    state.items.insert(state.items.begin(),{{1,Kind::pm,1,1000,0},{2,Kind::ammo9x18,8,1000,0}});
+    return state;
+}
 struct Record{std::uint32_t revision{};State state;};
 using Bytes=std::vector<std::uint8_t>;
 // V1 unknown balance stays byte-for-byte unchanged. V2 stores a known

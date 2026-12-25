@@ -6,7 +6,7 @@ param(
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,23}$')][string]$Session,
     [string]$HostRoot,[string]$ClientRoot,[string]$HostSave,
     [ValidateRange(1,65535)][int]$Port=29860,
-    [ValidateSet('first','returning')][string]$PrivateInventory,
+    [ValidateSet('first','first-armed','returning')][string]$PrivateInventory,
     [switch]$DevelopmentOnly
 )
 $ErrorActionPreference='Stop'
@@ -109,7 +109,15 @@ function Assert-OxrContactResources($p){
 function Get-OxrContactLaunch($p,[string]$role,[string]$inventory=''){
     if(!$p.GuestMember){throw 'A distinct durable guest identity is required.'}
     if($role -eq 'host'){
-        if($inventory -notin @('first','returning')){throw 'Host requires explicit -PrivateInventory first or returning.'}
+        $inventory=$inventory.ToLowerInvariant()
+        if($inventory -notin @('first','first-armed','returning')){throw 'Host requires explicit -PrivateInventory first, first-armed or returning.'}
+        if($inventory -eq 'first-armed'){
+            # Enumerate even reparse/dangling entries rather than treating
+            # Test-Path failure as an unused namespace. Never remove/reset it.
+            foreach($entry in [IO.Directory]::EnumerateFileSystemEntries($p.Home)){
+                if([IO.Path]::GetFileName($entry) -ieq 'oxrmp-personal-v1'){throw 'first-armed requires a new personal namespace; use returning for an existing profile.'}
+            }
+        }
         $si=Get-OxrFixtureLaunch $p host
         $v=$si.EnvironmentVariables
         foreach($key in @('OXRMP_HOST_NATIVE_PARTICIPANT_FIXTURE','OXRMP_HOST_NATIVE_PARTICIPANT_RESOURCES_FIXTURE','OXRMP_HOST_NATIVE_PARTICIPANT_BODY_FIXTURE','OXRMP_HOST_NATIVE_MANAGED_ROLE_FIXTURE','OXRMP_HOST_NATIVE_MANAGED_MOTION_FIXTURE')){$v[$key]='1'}
@@ -126,7 +134,7 @@ function Get-OxrContactLaunch($p,[string]$role,[string]$inventory=''){
 function Invoke-OxrNativeHostContact($a){
     if(!(Test-OxrWindows)){throw 'The matched contact game launcher requires Windows.'}
     if(!$a.DevelopmentOnly -or !$a.Mode -or !$a.Session){throw 'Explicit -DevelopmentOnly -Mode setup|check|host|client -Session required. NOT a finished co-op release.'}
-    if(($a.Mode -eq 'host' -and !$a.PrivateInventory) -or ($a.Mode -ne 'host' -and $a.PrivateInventory)){throw 'Only host requires explicit -PrivateInventory first|returning.'}
+    if(($a.Mode -eq 'host' -and !$a.PrivateInventory) -or ($a.Mode -ne 'host' -and $a.PrivateInventory)){throw 'Only host requires explicit -PrivateInventory first|first-armed|returning.'}
     $manifest=Get-OxrContactManifest $PSScriptRoot
     $base=Get-OxrPath (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'OXRMP-NativeHostContactSessions')
     $homeDir=Get-OxrPath (Join-Path $base ('session-'+$a.Session))

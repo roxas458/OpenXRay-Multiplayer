@@ -261,3 +261,22 @@ recipe or another ammo row is refused. No rounds are added to the PM or any
 existing profile on restore. Ordinary supply commands preserve the entire
 ammo box, PM magazine and all other assets. No ammo drop, trade, reload,
 active weapon or inferred ammunition grant is enabled by passive custody.
+
+### Exact private magazine refill prerequisite
+
+The native bag has a bounded same-owner refill transaction for the existing
+actual passive PM and real FMJ box. The host chooses only those two already
+owned native units; the count is limited by the actual magazine capacity and
+actual stocked cartridges. Stock `CWeaponAmmo::Get` produces each exact
+native cartridge/decrements the same box. The exact native PM's pre-reserved
+magazine is updated through stock `SetAmmoElapsed`, independently verified to
+contain precisely the same FMJ recipe, and both CSE mirrors are updated. An
+actual empty box is removed through the existing child-ticket native inverse;
+partially used boxes retain the same native identity and count. The total
+loaded + loose cartridge count, condition, money and unrelated supplies must
+agree before an applied result. A refused operation must restore the exact
+prior native state; uncertain postconditions require common recovery.
+
+This owner-only prerequisite is not an advertised active weapon action or a
+claim that the stock HUD, firing animation, shot, combat or retail co-op
+playthrough is working.

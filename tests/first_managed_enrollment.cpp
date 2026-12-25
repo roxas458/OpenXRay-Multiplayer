@@ -15,8 +15,8 @@ int main(){
     const party_profile::World world{{7,8},{9,10}};
     const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,"local-"+session),wire_version};
     const auto level=campaign_level_id(profile.adapter);
-    enum class Case{guest_death,host_death,wrong_base,wrong_owner,fenced,dead_before_pair,ordinary_missing,tampered};
-    for(auto which:{Case::guest_death,Case::host_death,Case::wrong_base,Case::wrong_owner,Case::fenced,Case::dead_before_pair,Case::ordinary_missing,Case::tampered}){
+    enum class Case{guest_death,host_death,wrong_base,wrong_owner,fenced,dead_before_pair,ordinary_missing,tampered,armed_guest_death,armed_host_death,wrong_recipe,wrong_recipe_inverse};
+    for(auto which:{Case::guest_death,Case::host_death,Case::wrong_base,Case::wrong_owner,Case::fenced,Case::dead_before_pair,Case::ordinary_missing,Case::tampered,Case::armed_guest_death,Case::armed_host_death,Case::wrong_recipe,Case::wrong_recipe_inverse}){
         const auto dir=root/std::to_string(static_cast<unsigned>(which));CHECK(dropin_local::io::make_private_leaf(dir));
         const auto transfer=dir/"transfer";auto campaign=dropin_local::initialize(transfer);
         CHECK(campaign&&dropin_local::claim(transfer,*campaign));
@@ -34,6 +34,11 @@ int main(){
         sample->objects.push_back({owner.actor_id,UINT16_MAX,UINT16_MAX,1});sample->journal={1,0,8,90};sample->object_digest=91;
         const auto proof=ledger.seal(sample,sample->party,*campaign,base,1);
         CHECK(proof&&dropin_local::publish(transfer,*package,image));
+        const bool armed=which==Case::armed_guest_death||which==Case::armed_host_death||which==Case::wrong_recipe;
+        const auto kit=armed?personal::StarterKit::managed_armed:personal::StarterKit::managed_supplies;
+        const auto reserved=which==Case::wrong_recipe?personal::StarterKit::managed_supplies:
+            which==Case::wrong_recipe_inverse?personal::StarterKit::managed_armed:kit;
+        const auto recipe=personal::managed_recipe(kit);
         const hor::Candidate candidate{*package,*proof,image,transfer,true};
         auto legacy=candidate;legacy.managed_supplies=false;
         hor::Gate gate,unmanaged;
@@ -41,7 +46,7 @@ int main(){
         if(which==Case::ordinary_missing){
             CHECK(!gate.arm(owner,hor::Life::alive,candidate));
             CHECK(!gate.await_first(owner,hor::Life::alive,candidate)); // ordinary rejection not repairable
-        }else CHECK(gate.await_first(owner,hor::Life::alive,candidate)&&!gate.observe(owner,hor::Life::alive));
+        }else CHECK(gate.await_first(owner,hor::Life::alive,candidate,reserved)&&!gate.observe(owner,hor::Life::alive));
         if(which==Case::fenced)gate.fence();
         if(which==Case::dead_before_pair){
             const auto closed=gate.observe(owner,hor::Life::dead);CHECK(closed&&!closed->eligible);
@@ -50,10 +55,29 @@ int main(){
         const auto key=hor::key(*package);const auto witness=[](){return true;};
         std::optional<pi::FirstEnrollment> first,returning;
         CHECK(!pi::prepare(store,profile,*campaign,key,*member,pi::Approval::returning,witness,true,&returning)&&!returning);
-        const auto group=pi::prepare(store,profile,*campaign,key,*member,pi::Approval::first,witness,true,&first);
-        CHECK(group&&group->size()==1&&group->front().state==personal::managed_starter()&&first);
-        CHECK(std::none_of(group->front().state.items.begin(),group->front().state.items.end(),[](const auto& item){return item.kind==personal::Kind::pm;}));
-        CHECK(pi::prepare(store,profile,*campaign,key,*member,pi::Approval::first,witness,true,&returning)&&!returning);
+        const auto namespace_path=dir/"oxrmp-personal-v1";
+        CHECK(!fs::exists(namespace_path));
+        unsigned prepared=0;
+        auto preflight=[&]{++prepared;return true;};
+        if(armed){
+            CHECK(!pi::prepare(store,profile,*campaign,key,*member,pi::Approval::first,witness,true,&first,kit)&&!first&&!fs::exists(namespace_path));
+            CHECK(!pi::prepare(store,profile,*campaign,key,*member,pi::Approval::first,witness,true,&first,kit,[](){return false;})&&!first&&!fs::exists(namespace_path));
+            CHECK(!pi::prepare(store,profile,*campaign,key,*member,pi::Approval::returning,witness,true,&first,kit,preflight)&&!first&&!prepared&&!fs::exists(namespace_path));
+        }
+        const auto group=pi::prepare(store,profile,*campaign,key,*member,pi::Approval::first,witness,true,&first,kit,preflight);
+        CHECK(group&&group->size()==1&&group->front().state==recipe&&first&&prepared==(armed?1u:0u));
+        if(armed){
+            CHECK(!recipe.hand&&recipe.items.size()==5&&recipe.items[0].kind==personal::Kind::pm&&!recipe.items[0].rounds&&recipe.items[1].kind==personal::Kind::ammo9x18&&recipe.items[1].count==8&&pi::managed_carry_units(recipe)==6);
+        }else CHECK(std::none_of(recipe.items.begin(),recipe.items.end(),[](const auto& item){return item.kind==personal::Kind::pm||item.kind==personal::Kind::ammo9x18;}));
+        // Both repeated first-armed and ordinary returning restore only the
+        // immutable previously selected recipe, never invoke preflight/mint.
+        const auto repeated=pi::prepare(store,profile,*campaign,key,*member,pi::Approval::first,witness,true,&returning,personal::StarterKit::managed_armed,preflight);
+        CHECK(repeated&&repeated->front().state==recipe&&!returning&&prepared==(armed?1u:0u));
+        auto other_member=personal::bind_guest(profile,*campaign,{89,90});CHECK(other_member);
+        auto other_key=key;++other_key.receipt;
+        CHECK(!pi::prepare(store,profile,*campaign,other_key,*other_member,pi::Approval::first,witness,true,&returning,personal::StarterKit::managed_armed,preflight));
+        CHECK(!returning&&store.join(*other_member,personal::Arrival::first,personal::StarterKit::managed_armed).status==personal::Status::conflict);
+        CHECK(store.join(*other_member,personal::Arrival::returning).status==personal::Status::missing);
         CHECK(pi::prepare(store,profile,*campaign,key,*member,pi::Approval::returning,witness,true,&returning)&&!returning);
         hor::Gate later;CHECK(!later.await_first(owner,hor::Life::alive,candidate)); // no longer pristine
         if(which==Case::tampered){
@@ -63,7 +87,8 @@ int main(){
         auto selected=base;auto live=owner;
         if(which==Case::wrong_base)++selected.generation;
         if(which==Case::wrong_owner)live.story=&other;
-        const bool ok=which==Case::guest_death||which==Case::host_death;
+        const bool guest_death=which==Case::guest_death||which==Case::armed_guest_death;
+        const bool ok=guest_death||which==Case::host_death||which==Case::armed_host_death;
         CHECK(gate.confirm_first(live,hor::Life::alive,selected,*first)==ok);
         CHECK(!gate.confirm_first(owner,hor::Life::alive,base,*first)); // one reservation
         if(!ok){CHECK(!gate.await_first(owner,hor::Life::alive,candidate)&&!gate.arm(owner,hor::Life::alive,candidate));continue;}
@@ -74,7 +99,7 @@ int main(){
         const native_guest_role::Frame ack{native_guest_role::Op::acknowledge,exact,4,{17,30}};
         CHECK(!life.observe(base,*member,world,exact,17,role.mark(),body.mark(),ack,31,true,1.f));
         CHECK(gate.present(life,link.mark(),100));
-        if(which==Case::guest_death){
+        if(guest_death){
             auto edge=life.observe(base,*member,world,exact,17,role.mark(),body.mark(),ack,32,false,0.f);CHECK(edge);
             CHECK(gate.confirm_managed(owner,hor::Life::alive,*edge)&&!gate.confirm_managed(owner,hor::Life::alive,*edge));
         }else{
@@ -82,12 +107,12 @@ int main(){
         }
         auto death=gate.take_death();hor::Recovery recovery;
         CHECK(death&&recovery.offer(std::move(*death))&&recovery.automatic());
-        CHECK(recovery.managed()==(which==Case::guest_death));
+        CHECK(recovery.managed()==guest_death);
         const hor::Context context{owner,profile,transfer,true};
-        const auto host_life=which==Case::guest_death?hor::Life::alive:hor::Life::dead;
+        const auto host_life=guest_death?hor::Life::alive:hor::Life::dead;
         CHECK(recovery.current_dead(context,host_life,120));
         const auto original=store.load_checkpoint(profile,*campaign,key);
-        CHECK(pi::exact_group(original,*member,true)&&original.members.front().state==personal::managed_starter());
+        CHECK(pi::exact_group(original,*member,true)&&original.members.front().state==recipe);
     }
     std::cout<<"FIRST_MANAGED_ENROLLMENT_OK exact single first group, first host/guest death, fences and returning non-mint\n";
 }

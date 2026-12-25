@@ -3,7 +3,7 @@
 The existing personal profile codec and immutable common-group format already
 record local row ID, kind, condition, count and loaded rounds. There is no
 codec change, no new wire field and no automatic new weapon/loose ammunition
-starter kit. A future admitted game item can only reach the native managed
+starter kit. A distinct optional first-armed mode is described below. A future admitted game item can only reach the native managed
 group through the trusted actual stock custody provider or the exact prior
 sealed group for those stock save bytes.
 
@@ -17,8 +17,13 @@ independently verify the real box capacity and exact cartridge state; this
 checkpoint validator does not create or admit a stock object. Unknown money,
 dead health, a second PM or box, invalid condition/rounds or excessive units still
 reject a managed checkpoint. The default first managed starter remains the
-same three ordinary supply rows; the first-enrollment receipt still requires
-that exact starter.
+same three ordinary supply rows. The new explicit fresh-only `first-armed`
+mode instead requests the same supplies plus a carried empty PM and one box of
+eight cartridges. The actual detached full native StockRuck must prepare and
+release successfully before the new profile namespace can be created. Existing
+namespaces cannot receive this recipe, and reconnect always uses the exact
+prior group. The first-enrollment receipt must match the specific reserved
+recipe and the fully installed/captured native bag before arming recovery.
 
 The same durable predicate is used by Handoff capture, audited body retirement,
 transport-only rebind, confirmed native party rollback, managed manual/cross-map
@@ -42,3 +47,12 @@ values, normal supply debit preserving the passive row, and rejection of
 unsupported or legacy-downgraded states. Native compilation and actual Windows
 playthrough are required before claiming that stock inventory materialization
 or persistence has worked in the retail game.
+
+The typed original quest adapter uses the same durable managed-state
+validator and physical-object count after its actual native inventory audit.
+One passive PM and one cartridge-counted native ammo box therefore do not
+hide unrelated supported dialogue, quest and finite-money predicates. They
+remain in the complete exact custody snapshot (including rounds, ammo count,
+condition and native object identity), so any unexpected change invalidates
+a previously offered choice. Neither becomes a consumable selector, quest
+payment, reward, item-transfer or equipment authorization.

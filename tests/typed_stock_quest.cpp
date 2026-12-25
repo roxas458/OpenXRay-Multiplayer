@@ -96,6 +96,23 @@ int main(){
     mapped.items={{40,&contact,1.f},{41,&owner,1.f}};CHECK(tq::verified_supply_bag(mapped));
     auto previous=mapped;mapped.custody->items.front().kind=personal::Kind::bread;CHECK(!(previous==mapped));
     mapped.custody->money=199;CHECK(!tq::verified_supply_bag(mapped));
+    // Verified passive PM and one actual ammo box are part of the complete
+    // personal bag proof, but never become consumable/script selectors.
+    int passive_pm=0,passive_ammo=0,bandage_a=0,bandage_b=0;
+    auto armed=bags.guest;armed.custody=personal::State{};armed.custody->money=200;
+    armed.custody->items={{1,personal::Kind::pm,1,730,6},{2,personal::Kind::ammo9x18,48,1000,0},{3,personal::Kind::bandage,2,1000,0}};
+    armed.items={{40,&passive_pm,.73f},{41,&passive_ammo,1.f},{42,&bandage_a,1.f},{43,&bandage_b,1.f}};
+    CHECK(tq::verified_supply_bag(armed)); // 4 physical rows, not 51 cartridges+objects
+    const auto supplies=tq::verified_supply_kinds(armed);
+    CHECK(supplies&&supplies->size()==1&&supplies->count(personal::Kind::bandage)&&!supplies->count(personal::Kind::pm)&&!supplies->count(personal::Kind::ammo9x18));
+    CHECK(tq::verified_money_at_least(armed,200,200)==true);
+    auto missing_box=armed;missing_box.items.erase(missing_box.items.begin()+1);CHECK(!tq::verified_supply_bag(missing_box)&&!tq::verified_supply_kinds(missing_box));
+    auto dishonest_box=armed;dishonest_box.custody->items[1].count=65;CHECK(!tq::verified_supply_bag(dishonest_box));
+    auto equipped=armed;equipped.custody->hand=1;CHECK(!tq::verified_supply_bag(equipped));
+    auto doubled=armed;doubled.custody->items.push_back({4,personal::Kind::pm,1,1000,0});CHECK(!tq::verified_supply_bag(doubled));
+    auto stale_round=armed;--stale_round.custody->items.front().rounds;CHECK(tq::verified_supply_bag(stale_round)&&!(armed==stale_round));
+    auto stale_ammo=armed;--stale_ammo.custody->items[1].count;CHECK(tq::verified_supply_bag(stale_ammo)&&!(armed==stale_ammo));
+
     tq::Snapshot s{scope,grant,before(),bags};tq::Gate gate;auto now=tq::Clock::now();auto offer=gate.publish(s,now);CHECK(offer&&offer->kind==tq::Kind::grant);
     auto tampered=s;tampered.definition.source_identity.back()="different priority";CHECK(!gate.take(offer->token,tampered,now));CHECK(!gate.take(offer->token,s,now));
     offer=gate.publish(s,now);CHECK(offer);auto receipt=gate.take(offer->token,s,now);CHECK(receipt&&!gate.take(offer->token,s,now));
@@ -132,6 +149,15 @@ int main(){
     rewarded.definition.reward=tq::MintReward{"original_turn_in.reward",500};
     const auto expected=tq::projected_bags(rewarded.definition,rewarded.scope,rewarded.bags);
     CHECK(expected&&expected->guest.money==700&&expected->guest.custody->money==700&&expected->host==bags.host);
+    auto armed_reward=rewarded;armed_reward.bags.guest=armed;
+    const auto armed_after=tq::projected_bags(armed_reward.definition,armed_reward.scope,armed_reward.bags);
+    CHECK(armed_after&&armed_after->guest.money==700&&armed_after->guest.items==armed.items&&armed_after->guest.custody->items==armed.custody->items);
+    tq::Gate armed_gate;auto armed_offer=armed_gate.publish(armed_reward,now);CHECK(armed_offer);
+    auto changed_ammo=armed_reward;changed_ammo.bags.guest=stale_ammo;CHECK(!armed_gate.take(armed_offer->token,changed_ammo,now));
+    armed_offer=armed_gate.publish(armed_reward,now);CHECK(armed_offer);auto armed_receipt=armed_gate.take(armed_offer->token,armed_reward,now);CHECK(armed_receipt);
+    CHECK(armed_gate.claim_reward(*armed_receipt,armed_reward.scope,done,armed_reward.bags));
+    CHECK(armed_gate.finish(*armed_receipt,armed_reward.scope,done,*armed_after));
+
     auto bad_reward=rewarded;bad_reward.scope.managed.reset();CHECK(!tq::valid(bad_reward));
     bad_reward=rewarded;bad_reward.bags.guest.custody.reset();CHECK(!tq::valid(bad_reward));
     bad_reward=rewarded;bad_reward.bags.guest.money=UINT32_MAX-1;bad_reward.bags.guest.custody->money=UINT32_MAX-1;CHECK(!tq::valid(bad_reward));

@@ -6,7 +6,9 @@ namespace oxrmp::personal {
 // Only a future trusted enrollment decision may select first. An absent,
 // corrupted or foreign record on reconnect is NEVER a reason to grant a kit.
 enum class Arrival { first,returning };
-enum class StarterKit { standard, managed_supplies };
+enum class StarterKit { standard, managed_supplies, managed_armed };
+inline bool managed_kit(StarterKit kit) noexcept{return kit==StarterKit::managed_supplies||kit==StarterKit::managed_armed;}
+inline State managed_recipe(StarterKit kit){return kit==StarterKit::managed_armed?managed_armed_starter():managed_starter();}
 enum class Status { created,restored,updated,missing,conflict,invalid,unreadable,unavailable,full };
 struct Result {Status status;std::optional<Record> record{};};
 // Immutable common-save group. A caller must already possess the native save

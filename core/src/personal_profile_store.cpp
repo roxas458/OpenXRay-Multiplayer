@@ -120,10 +120,14 @@ fs::path Store::file_for(const Binding& key) const{
 }
 Result Store::access(const Binding& key,Arrival visit,const State* next,std::uint32_t expected,StarterKit kit) const noexcept {
     try{
-        if((kit!=StarterKit::standard&&kit!=StarterKit::managed_supplies)||(next&&(!expected||!valid(*next)))||(visit!=Arrival::first&&visit!=Arrival::returning))return {Status::invalid};
+        if((kit!=StarterKit::standard&&!managed_kit(kit))||(kit==StarterKit::managed_armed&&(visit!=Arrival::first||next))||(next&&(!expected||!valid(*next)))||(visit!=Arrival::first&&visit!=Arrival::returning))return {Status::invalid};
         if(!root_.is_absolute()||!plain(root_,true))return {Status::unavailable};
         const auto final=file_for(key),dir=final.parent_path();
-        fs::create_directory(dir);
+        // The optional armed first kit is allowed to create only a genuinely
+        // new personal namespace (atomic create, not a prechecked pathname).
+        // Never create another starter in an existing or interrupted profile.
+        const bool fresh_namespace=fs::create_directory(dir);
+        if(kit==StarterKit::managed_armed&&!fresh_namespace)return {Status::conflict};
         if(!plain(dir,true))return {Status::unavailable};
         Guard lock(dir/"store.lock");if(!lock)return {Status::unavailable};
         if(fs::exists(fs::symlink_status(final))){
@@ -139,7 +143,8 @@ Result Store::access(const Binding& key,Arrival visit,const State* next,std::uin
             if(++entries>profile_cap+3)return {Status::full};
             if(entry.path().extension()==".oprf"&&++files>=profile_cap)return {Status::full};
         }
-        Record rec{1,kit==StarterKit::managed_supplies?managed_starter():starter()};
+        if(kit==StarterKit::managed_armed&&files)return {Status::conflict};
+        Record rec{1,managed_kit(kit)?managed_recipe(kit):starter()};
         return publish(final,key,rec)?Result{Status::created,std::move(rec)}:Result{Status::unavailable};
     }catch(...){return {Status::unavailable};}
 }

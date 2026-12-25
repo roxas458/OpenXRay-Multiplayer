@@ -13,6 +13,7 @@
 #include "managed_stock_local.hpp"
 #include "managed_stock_pm.hpp"
 #include "managed_stock_ammo.hpp"
+#include "managed_pm_reload.hpp"
 #include <type_traits>
 #include <typeinfo>
 
@@ -402,6 +403,100 @@ public:
         inv_.CalcTotalWeight();inv_.InvalidateState();
         const auto after=capture(actual);
         return after&&*after==plan.after;
+    }
+    // Genuine PRIVATE owner-frame refill. No active slot, animation,
+    // generic stock reload/script/shot, peer-selected item or ammo grant.
+    // The future admitted provider must retain/fence any recovery outcome.
+    reload::Outcome reload_carried_pm(const personal::State& expected,const Exact& actual,const Own& owned,const Remove& remove){
+        using S=reload::Status;
+        if(!actual||!owned||!remove||pending_||world_drop::journal().blocked()||world_pickup::journal().blocked()||npc_handoff::journal().blocked())return {};
+        std::optional<personal::State> before;std::optional<reload::Plan> plan;
+        try{before=capture(actual);if(!before||!(*before==expected))return {};plan=reload::project(*before);}
+        catch(...){return {};}
+        if(!plan)return {S::denied,std::move(before)};
+        std::size_t weapon_at=units_.size(),ammo_at=units_.size();
+        for(std::size_t n=0;n<units_.size();++n){const auto& u=units_[n];
+            if(u.kind==personal::Kind::pm&&u.logical==plan->pm_before.id)weapon_at=n;
+            if(u.kind==personal::Kind::ammo9x18&&u.logical==plan->ammo_before.id)ammo_at=n;}
+        if(weapon_at>=units_.size()||ammo_at>=units_.size()||weapon_at==ammo_at)return {};
+        auto& weapon=units_[weapon_at];auto& ammo=units_[ammo_at];
+        auto* pm=dynamic_cast<LocalPM*>(weapon.local.get());auto* box=dynamic_cast<LocalAmmo*>(ammo.local.get());
+        auto* entity=dynamic_cast<CSE_ALifeItemAmmo*>(ammo.entity.get());
+        if(!pm||!box||!entity||!weapon.ticket||!ammo.ticket)return {};
+        std::array<CCartridge,pm_recipe::magazine_size> cartridges;
+        std::optional<cartridge_recipe::Recipe> recipe;
+        u8 fmj_index{};
+        const auto pm_before=plan->pm_before,ammo_before=plan->ammo_before,pm_after=plan->pm_after;
+        try{
+            if(!owned(*weapon.entity,*weapon.ticket,weapon.born.mark())||!owned(*ammo.entity,*ammo.ticket,ammo.born.mark())||
+               !actual(*weapon.entity)||!actual(*ammo.entity)||!shape(se_))return {};
+            const auto w=pm_exact(*weapon.local,*weapon.entity,weapon.logical),a=ammo_exact(*ammo.local,*ammo.entity,ammo.logical);
+            if(!w||!a||!(*w==pm_before)||!(*a==ammo_before))return {};
+            recipe=ammo_recipe::read(ammo_before);if(!recipe)return {};
+            fmj_index=pm->GetAmmoType();
+            // Preload genuine homogeneous stock cartridges with the exact
+            // locally installed PM FMJ index. CWeaponAmmo::Get keeps some
+            // cartridge fields; independently require the COMPLETE actual
+            // stock output before any cartridge can credit the magazine.
+            for(unsigned n=0;n<plan->moved;++n){cartridges[n].Load(pm_recipe::cartridge,fmj_index);
+                if(!cartridge_recipe::matches(cartridges[n],*recipe,fmj_index))return {};}
+        }catch(...){return {};}
+        bool magazine_changed=false,committed_empty=false;
+        auto inverse=[&]()->reload::Outcome{
+            try{
+                if(committed_empty)return {S::recovery,{}};
+                if(magazine_changed&&!pm->set_rounds(*weapon.entity,pm_after,pm_before.rounds))return {S::recovery,{}};
+                // The actual stock Get has only changed this exact native
+                // box count and inventory invalidation. Retain the same box,
+                // child ticket and CSE; a refused refill never creates a box.
+                box->m_boxCurr=ammo_before.count;entity->a_elapsed=ammo_before.count;
+                inv_.CalcTotalWeight();inv_.InvalidateState();
+                auto restored=capture(actual);if(!restored||!(*restored==*before))return {S::recovery,{}};
+                return {S::denied,std::move(restored)};
+            }catch(...){return {S::recovery,{}};}
+        };
+        try{
+            // Native actual decrement is the ordinary stock CWeaponAmmo
+            // operation on the privately owned box. Nothing is credited from
+            // an untrusted count or the persisted source profile alone.
+            for(unsigned n=0;n<plan->moved;++n){
+                if(!box->Get(cartridges[n])||box->m_boxCurr!=ammo_before.count-n-1||
+                   !cartridge_recipe::matches(cartridges[n],*recipe,fmj_index))return inverse();
+            }
+            entity->a_elapsed=box->m_boxCurr; // exact native CSE mirror
+            if(plan->ammo_after){
+                const auto a=ammo_exact(*ammo.local,*ammo.entity,ammo.logical);
+                if(!a||!(*a==*plan->ammo_after))return inverse();
+            }else if(box->m_boxCurr||entity->a_elapsed||box->Useful())return inverse();
+            // Stock SetAmmoElapsed inside the friend-only LocalPM transaction
+            // creates the matching native magazine cartridges. Its native
+            // CSE mirror and retained immutable PM state update together.
+            if(!pm->set_rounds(*weapon.entity,pm_before,pm_after.rounds))return inverse();
+            magazine_changed=true;
+            const auto p=pm_exact(*weapon.local,*weapon.entity,weapon.logical);
+            if(!p||!(*p==pm_after)||unsigned(p->rounds)+box->m_boxCurr!=unsigned(pm_before.rounds)+ammo_before.count||
+               !actual(*weapon.entity)||!actual(*ammo.entity)||!owned(*weapon.entity,*weapon.ticket,weapon.born.mark())||
+               !owned(*ammo.entity,*ammo.ticket,ammo.born.mark()))return inverse();
+            if(!plan->ammo_after){
+                // Only an ACTUALLY empty box is retired. Same exact stock
+                // private parent/child inverse as ordinary supply debit;
+                // the weapon and every unrelated native object remain.
+                if(box->m_boxCurr||entity->a_elapsed||box->Useful()||inv_.m_all[ammo_at]!=&ammo.local->item()||
+                   inv_.m_ruck[ammo_at]!=&ammo.local->item()||se_.children[ammo_at]!=entity->ID)return inverse();
+                committed_empty=true;
+                auto& item=ammo.local->item();inv_.m_all.erase(inv_.m_all.begin()+ammo_at);inv_.m_ruck.erase(inv_.m_ruck.begin()+ammo_at);
+                se_.children.erase(se_.children.begin()+ammo_at);ammo.local->parent(nullptr);item.m_pInventory=nullptr;item.m_ItemCurrPlace.type=eItemPlaceUndefined;
+                entity->owner=nullptr;entity->ID_Parent=UINT16_MAX;
+                // A failed exact native registry inverse cannot be replayed
+                // as a new refill or misrepresented as a recoverable denial.
+                try{if(!remove(*entity,*ammo.ticket))std::terminate();}catch(...){std::terminate();}
+                ammo.ticket.reset();ammo.born.retire();ammo.local->object().setID(UINT16_MAX);units_.erase(units_.begin()+ammo_at);
+            }
+            inv_.CalcTotalWeight();inv_.InvalidateState();
+            auto after=capture(actual);
+            if(!after||!(*after==plan->after))return committed_empty?reload::Outcome{S::recovery,{}}:inverse();
+            return {S::applied,std::move(after)}; // actual native conserved assets, not a projected result
+        }catch(...){return committed_empty?reload::Outcome{S::recovery,{}}:inverse();}
     }
     bool can_pickup(const personal::State& expected,const Exact& exact,personal::Kind kind=personal::Kind::medkit)const{
         const auto* recipe=resident_inventory::recipe(kind);if(!world_drop::supported(kind)||!recipe)return false;

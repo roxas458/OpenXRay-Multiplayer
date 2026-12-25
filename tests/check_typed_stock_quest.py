@@ -86,7 +86,16 @@ def main():
     assert 's.role!=guest_story::Role::managed_host_participant' in managed and 'endpoint.native_guest_role_current(lease)' in managed
     assert 's.lease_life.same(lease.body_lifetime())' in managed and 'grant->scope.identity.birth==s.managed->birth' in managed
     assert 'choose_checked(ticket,exact,req.token,req.row,gs::verified_managed_dialogue_contact,&intent)' in managed and 'begin_checked(ticket,exact,gs::verified_managed_dialogue_contact,true)' in managed
-    assert 'member_supplies(CActor& a,const Scope& s,const Bag& stamped)' in native and '!verified_supply_bag(stamped))return {};' in native and 'pending_inventory::sample_managed(*s)' in native
+    assert 'member_supplies(CActor& a,const Scope& s,const Bag& stamped)' in native and 'verified_supply_kinds(stamped);if(!kinds)return {};' in native and 'pending_inventory::sample_managed(*s)' in native
+    # Passive verified PM and ammunition remain in exact native Bag custody
+    # but never become scripted supply selectors or quest handoff recipes.
+    portable=text('adapters/openxray16/typed_stock_quest.hpp')
+    assert 'pending_inventory::managed_state(*b.custody)' in portable
+    assert 'pending_inventory::managed_carry_units(*b.custody)==b.items.size()' in portable
+    assert 'if(managed_supply::debit::supply(item.kind))out.insert(item.kind)' in portable
+    member=native[native.index('std::optional<Supplies> member_supplies('):native.index('    auto* owner=smart_cast<CInventoryOwner*>(&a);auto& inv=a.inventory();')]
+    assert 'for(const auto kind:*kinds)' in member and 'K::pm' not in member and 'K::ammo9x18' not in member
+    assert 'kind==personal::Kind::medkit||kind==personal::Kind::bandage' in portable
     registry=text('adapters/openxray16/native_guest_registry.hpp')
     owner=text('adapters/openxray16/native_guest_host_runtime.hpp')
     visitor=registry[registry.index('bool visit_managed_quest'):registry.index('bool detach_lifecycle')]

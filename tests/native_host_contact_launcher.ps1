@@ -62,6 +62,15 @@ try{
     foreach($key in $hostKeys){Check ($h.EnvironmentVariables[$key] -eq '1' -and !$g.EnvironmentVariables[$key]) "host only $key"}
     foreach($key in $guestKeys){Check ($g.EnvironmentVariables[$key] -eq '1' -and !$h.EnvironmentVariables[$key]) "guest only $key"}
     Check ($h.EnvironmentVariables['OXRMP_HOST_OBSERVER_ITEMS'] -ceq 'managed-first' -and $r.EnvironmentVariables['OXRMP_HOST_OBSERVER_ITEMS'] -ceq 'managed-returning' -and !$g.EnvironmentVariables['OXRMP_HOST_OBSERVER_ITEMS']) 'explicit no replacement starter on return'
+    $a=Get-OxrContactLaunch $p host first-armed
+    Check ($a.EnvironmentVariables['OXRMP_HOST_OBSERVER_ITEMS'] -ceq 'managed-first-armed') 'armed first is an explicit new-host mode'
+    Check ((Get-OxrContactLaunch $p host FIRST-ARMED).EnvironmentVariables['OXRMP_HOST_OBSERVER_ITEMS'] -ceq 'managed-first-armed') 'PowerShell ValidateSet case canonicalized'
+    Reject {Get-OxrContactLaunch $p client first-armed} 'guest cannot provision passive weapon kit'
+    $existing=Join-Path $p.Home 'oxrmp-personal-v1';$null=[IO.Directory]::CreateDirectory($existing)
+    [IO.File]::WriteAllText((Join-Path $existing 'untouched'),'keep existing profile')
+    Reject {Get-OxrContactLaunch $p host first-armed} 'no armed grant in existing personal namespace'
+    Check ([IO.File]::ReadAllText((Join-Path $existing 'untouched')) -ceq 'keep existing profile') 'no profile deletion'
+    Check ((Get-OxrContactLaunch $p host returning).EnvironmentVariables['OXRMP_HOST_OBSERVER_ITEMS'] -ceq 'managed-returning') 'existing returning remains available'
     foreach($si in @($h,$g)){Check ($si.EnvironmentVariables['OXRMP_ADDRESS'] -ceq '127.0.0.1' -and !$si.EnvironmentVariables['OXRMP_APPLY_WORLD'] -and $si.EnvironmentVariables['OXRMP_LOCAL_DROPIN_DIR'] -ceq $p.Dir) 'trusted loopback/private session only'}
     Reject {Get-OxrContactLaunch $p host} 'requires explicit personal starter mode';Reject {Get-OxrContactLaunch $p client first} 'guest cannot provision inventory';Reject {Get-OxrContactLaunch $p solo} 'no solo fixture'
     $normal=Get-OxrLaunch $p host;foreach($key in $keys){Check (!$normal.EnvironmentVariables[$key]) "ordinary launcher strips contact flag $key"}

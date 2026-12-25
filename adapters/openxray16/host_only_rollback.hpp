@@ -104,7 +104,7 @@ public:
 };
 class Gate final {
     struct Armed {Candidate candidate;personal::CheckpointMember member;};
-    struct First {Candidate candidate;personal::Binding binding;};
+    struct First {Candidate candidate;personal::Binding binding;personal::StarterKit kit;};
     std::optional<Owner> owner_;
     std::optional<Armed> armed_;
     std::optional<First> first_;
@@ -135,10 +135,10 @@ public:
     // reserve this generation for the initial paired member, whose group
     // cannot exist before the host export. This is NOT a second arm attempt.
     // Other missing/unreadable/invalid groups remain permanently ineligible.
-    bool await_first(const Owner& owner,Life life,const Candidate& c)noexcept{
+    bool await_first(const Owner& owner,Life life,const Candidate& c,personal::StarterKit kit=personal::StarterKit::managed_supplies)noexcept{
         try{
             fence();
-            if(life!=Life::alive||!c.managed_supplies||!native_source(owner,c)||c.package.base.generation<=greatest_generation_)return false;
+            if(life!=Life::alive||!c.managed_supplies||!personal::managed_kit(kit)||!native_source(owner,c)||c.package.base.generation<=greatest_generation_)return false;
             greatest_generation_=c.package.base.generation;
             if(!dropin_local::io::private_dir(c.transfer)||!dropin_local::io::private_dir(c.transfer.parent_path()))return false;
             const auto binding=dropin_member::binding(c.transfer,c.package.target,c.package.campaign);
@@ -147,7 +147,7 @@ public:
             if(!binding||state.type()!=std::filesystem::file_type::not_found||(ec&&ec!=std::errc::no_such_file_or_directory))return false;
             const personal::Store store(c.transfer.parent_path());
             if(store.load_checkpoint(c.package.target,c.package.campaign,key(c.package)).status!=personal::Status::missing)return false;
-            first_=First{c,*binding};owner_=owner;positive_=true;return true;
+            first_=First{c,*binding,kit};owner_=owner;positive_=true;return true;
         }catch(...){fence();return false;}
     }
     bool confirm_first(const Owner& owner,Life life,const bootstrap::BaselineId& base,pending_inventory::FirstEnrollment& receipt)noexcept{
@@ -160,7 +160,7 @@ public:
                !native_source(owner,saved->candidate))return false;
             auto group=local_checkpoint(saved->candidate);
             if(!group||!matching_binding(group->key,saved->binding)||group->expected_revision!=1||
-                !(group->state==personal::managed_starter())||!receipt.consume(key(saved->candidate.package),*group))return false;
+                !(group->state==personal::managed_recipe(saved->kit))||!receipt.consume(key(saved->candidate.package),*group))return false;
             armed_=Armed{std::move(saved->candidate),std::move(*group)};return true;
         }catch(...){return false;}
     }

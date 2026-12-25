@@ -19,10 +19,18 @@ namespace oxrmp::pending_inventory {
 bool managed_requested() noexcept {
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
     const auto* v=std::getenv("OXRMP_HOST_OBSERVER_ITEMS");
-    return v&&(!std::strcmp(v,"managed-first")||!std::strcmp(v,"managed-returning"));
+    return v&&(managed_first_kit().has_value()||!std::strcmp(v,"managed-returning"));
 #else
     return false;
 #endif
+}
+std::optional<personal::StarterKit> managed_first_kit() noexcept {
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    const auto* v=std::getenv("OXRMP_HOST_OBSERVER_ITEMS");
+    if(v&&!std::strcmp(v,"managed-first"))return personal::StarterKit::managed_supplies;
+    if(v&&!std::strcmp(v,"managed-first-armed"))return personal::StarterKit::managed_armed;
+#endif
+    return {};
 }
 namespace {
 using RI=resident_inventory::NativeBook;
@@ -52,7 +60,7 @@ bool equal(const Anchor& a,const Anchor& b){
 Approval approval()noexcept{
     const auto* e=std::getenv("OXRMP_HOST_OBSERVER_ITEMS");
     if(!e)return Approval::off;
-    if(!std::strcmp(e,"first")||(managed_requested()&&!std::strcmp(e,"managed-first")))return Approval::first;
+    if(!std::strcmp(e,"first")||managed_first_kit())return Approval::first;
     if(!std::strcmp(e,"returning")||(managed_requested()&&!std::strcmp(e,"managed-returning")))return Approval::returning;
     return Approval::off;
 }
@@ -129,13 +137,15 @@ class Runtime final {
     std::optional<Anchor> anchor_;
     managed_supply::Handoff custody_;
     std::optional<managed_supply::TransportWorld> managed_world_;
+    struct PendingFirst{bootstrap::BaselineId base;lifetime::Mark owner;FirstEnrollment receipt;};
+    std::optional<PendingFirst> pending_first_;
     lifetime::Mark view_life_;std::optional<guest_story::Scope> view_scope_;
     ManagedView view_;DebitRead debit_read_;DebitApply debit_apply_;WorldBegin drop_begin_;WorldPoll drop_poll_;
     std::optional<WorldPromotion> drop_;
     PickupBegin pickup_begin_;PickupPoll pickup_poll_;
     std::optional<PickupKey> pickup_;std::optional<personal::State> pickup_before_;
     NpcBegin npc_begin_;NpcPoll npc_poll_;std::optional<NpcHandoffPending> npc_handoff_;
-    void clear_view(){view_={};view_life_={};view_scope_.reset();debit_read_={};debit_apply_={};drop_begin_={};drop_poll_={};pickup_begin_={};pickup_poll_={};npc_begin_={};npc_poll_={};}
+    void clear_view(){pending_first_.reset();view_={};view_life_={};view_scope_.reset();debit_read_={};debit_apply_={};drop_begin_={};drop_poll_={};pickup_begin_={};pickup_poll_={};npc_begin_={};npc_poll_={};}
     wd::Outcome world_fault()noexcept{wd::journal().fail();wp::journal().fail();nh::journal().fail();failed_=true;frozen_=true;return {wd::Status::recovery};}
 
     std::optional<Capture> managed_capture(const managed_supply::Source& source)const{
@@ -218,8 +228,8 @@ class Runtime final {
         book_=std::move(book);frozen_=false;return true;
     }
 public:
-    std::optional<personal::State> acquire(const observer_control::Lease& lease,const personal::Binding& key,lifetime::Mark owner){
-        if(!managed_requested()||!owner.alive()||book_||frozen_||failed_||capture_pending_||route_source_||custody_.live()||
+    std::optional<personal::State> acquire(const observer_control::Lease& lease,const personal::Binding& key,lifetime::Mark owner,const Witness& first_equipment_ready){
+        if(!managed_requested()||!owner.alive()||book_||frozen_||failed_||capture_pending_||route_source_||custody_.live()||pending_first_||
            (known_&&!same(*known_,key)))return {};
         const auto a=current_anchor();if(!a||!matches_offer(*a,lease,key))return {};
         auto witness=[&]{
@@ -229,7 +239,9 @@ public:
         if(!witness()||!install())return {};
         personal::Store store(a->root);
         std::optional<FirstEnrollment> first;
-        auto group=prepare(store,a->package.target,a->package.campaign,a->key(),key,approval(),witness,true,&first);
+        const auto kit=managed_first_kit().value_or(personal::StarterKit::managed_supplies);
+        auto fresh_equipment=[&]{return !known_&&pristine_namespace()&&first_equipment_ready&&first_equipment_ready()&&witness()&&pristine_namespace();};
+        auto group=prepare(store,a->package.target,a->package.campaign,a->key(),key,approval(),witness,true,&first,kit,fresh_equipment);
         if(!group||group->size()!=1||!witness())return {};
         managed_supply::Source source{a->package.target,a->package.campaign,a->key(),group->front()};
         known_=key;
@@ -240,9 +252,18 @@ public:
         auto state=custody_.acquire(source,owner);
         if(state){
             managed_world_.emplace(std::move(*live)); // no old transport pointer or throwing copy after acquire
-            if(first)party_rollback::managed_first_enrolled(a->package.base,*first);
+            if(first)pending_first_.emplace(PendingFirst{a->package.base,owner,std::move(*first)});
         }
         return state;
+    }
+    bool confirm_first(lifetime::Mark owner,const personal::State& audited){
+        if(!pending_first_)return custody_.owns(owner); // existing immutable group, no new receipt
+        auto pending=std::move(*pending_first_);pending_first_.reset();
+        if(!pending.owner.same(owner)||!custody_.owns(owner)||!view_life_.same(owner)||!view_||failed_||frozen_)return false;
+        const auto a=current_anchor();if(!a||!(a->package.base==pending.base))return false;
+        const auto source=managed_source(*a);
+        if(!source||!(source->member.state==audited)||!custody_.snapshot_live(*source,owner,audited))return false;
+        return party_rollback::managed_first_enrolled(pending.base,pending.receipt);
     }
     bool bind_view(lifetime::Mark owner,const guest_story::Scope& scope,ManagedView read){
         if(!custody_.owns(owner)||view_||!read||scope.role!=guest_story::Role::managed_host_participant||!guest_story::valid(scope))return false;
@@ -645,8 +666,11 @@ Runtime& runtime(){static Runtime instance;return instance;}
 Capture capture_for_save(){try{return runtime().capture();}catch(...){return {CaptureState::blocked,{},{},{}};}}
 void finish_save(bool published){try{runtime().finish(published);}catch(...){}}
 }
-std::optional<personal::State> acquire_managed(const observer_control::Lease& l,const personal::Binding& b,lifetime::Mark m) noexcept {
-    try{return runtime().acquire(l,b,m);}catch(...){return {};}
+std::optional<personal::State> acquire_managed(const observer_control::Lease& l,const personal::Binding& b,lifetime::Mark m,const Witness& first_equipment_ready) noexcept {
+    try{return runtime().acquire(l,b,m,first_equipment_ready);}catch(...){return {};}
+}
+bool confirm_managed_first(lifetime::Mark m,const personal::State& audited) noexcept{
+    try{return runtime().confirm_first(m,audited);}catch(...){return false;}
 }
 bool bind_managed_view(lifetime::Mark m,const guest_story::Scope& scope,ManagedView read) noexcept {
     try{return runtime().bind_view(m,scope,std::move(read));}catch(...){return false;}

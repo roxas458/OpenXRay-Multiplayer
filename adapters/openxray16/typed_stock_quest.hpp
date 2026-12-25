@@ -188,15 +188,19 @@ struct Bag{
     bool operator==(const Bag& b)const{return std::tie(inventory,actor,money,modify_frame,items,custody)==std::tie(b.inventory,b.actor,b.money,b.modify_frame,b.items,b.custody);}
 };
 inline bool verified_supply_bag(const Bag& b){
-    if(!b.custody||!personal::valid(*b.custody)||!b.custody->money||*b.custody->money!=b.money||
-       b.custody->hand||b.custody->outfit||b.custody->detector)return false;
-    std::size_t n=0;
-    for(const auto& item:b.custody->items){
-        switch(item.kind){case personal::Kind::medkit:case personal::Kind::bandage:case personal::Kind::antirad:
-        case personal::Kind::bread:case personal::Kind::sausage:case personal::Kind::tin:break;default:return false;}
-        n+=item.count;
-    }
-    return n==b.items.size();
+    // Full native custody already audited CActor/CSE child identity and
+    // actual ownership. Reuse the durable managed state contract, including
+    // its optional single passive PM and cartridge-counted native ammo box.
+    return b.custody&&pending_inventory::managed_state(*b.custody)&&b.custody->money&&*b.custody->money==b.money&&
+        pending_inventory::managed_carry_units(*b.custody)==b.items.size();
+}
+inline std::optional<std::set<personal::Kind>> verified_supply_kinds(const Bag& b){
+    if(!verified_supply_bag(b))return {};
+    std::set<personal::Kind> out;
+    // Gear remains in the exact Bag and stale-choice witness, but the
+    // existing closed supply selector set alone participates in predicates.
+    for(const auto& item:b.custody->items)if(managed_supply::debit::supply(item.kind))out.insert(item.kind);
+    return out;
 }
 // A finite native wallet reading is separate evidence from the bag's
 // displayed money value. Unknown custody, unknown finite status, or a stale

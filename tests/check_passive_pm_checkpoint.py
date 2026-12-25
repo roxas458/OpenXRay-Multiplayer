@@ -20,11 +20,13 @@ ordered(legacy,"personal::valid(state)","medkit_count(state)>1","!state.money||s
 profile=read("core/include/oxrmp/personal_profile.hpp")
 valid=between(profile,"inline bool valid(const State&","inline State starter()")
 assert "i.condition>1000" in valid and "i.kind==Kind::pm" in valid and "i.rounds>(i.kind==Kind::pm?8u:0u)" in valid and "single&&i.count!=1" in valid
-starter=between(profile,"inline State managed_starter()","struct Record")
+starter=between(profile,"inline State managed_starter()","inline State managed_armed_starter()")
 assert "Kind::pm" not in starter and "Kind::ammo9x18" not in starter
+armed=between(profile,"inline State managed_armed_starter()","struct Record")
+ordered(armed,"managed_starter()","Kind::pm,1,1000,0","Kind::ammo9x18,8,1000,0")
 ordered(profile,"inline Bytes encode(","i.condition,2","i.rounds,1","inline std::optional<Record> decode(","entry.condition=u16()","entry.rounds=")
 first=provider[provider.index("inline std::optional<std::vector<personal::CheckpointMember>> prepare("):]
-ordered(first,"Approval::first","StarterKit::managed_supplies","store.seal_checkpoint(","state==personal::managed_starter()","FirstEnrollment(")
+ordered(first,"Approval::first","StarterKit::managed_armed","first_equipment_ready()","store.seal_checkpoint(","state==personal::managed_recipe(kit)","FirstEnrollment(")
 runtime=read(a+"pending_inventory_native.inc")
 assert "managed_requested()?!managed_state(rows.front().state):!legacy_state(rows.front().state)" in runtime
 assert "managed_requested()?managed_state(arrived->members.front().state):legacy_state(arrived->members.front().state)" in runtime
@@ -34,7 +36,7 @@ ordered(handoff,"bool retire(","pending_inventory::managed_state(audited)","capt
         "durable.member.expected_revision,audited","snapshot(","durable.member.expected_revision,*captured_")
 rollback=read(a+"host_only_rollback.hpp")
 assert "pending_inventory::exact_group(group,*member,c.managed_supplies)" in rollback
-assert "group->state==personal::managed_starter()" in rollback
+assert "group->state==personal::managed_recipe(saved->kit)" in rollback
 for name in ("cold_shared_rejoin.hpp","cross_shared_rejoin.hpp","manual_shared_rejoin.hpp","managed_rejoin.hpp"):
     assert "pending_inventory::exact_group(" in read(a+name)
 supplies=read(a+"resident_inventory.hpp")
@@ -42,4 +44,4 @@ catalog=between(supplies,"supplies{{","}};")
 assert "Kind::pm" not in catalog and "Kind::ammo9x18" not in catalog
 debit=read(a+"managed_supply_debit.hpp")
 ordered(debit,"bool supply(","resident_inventory::supplies", "project(","!supply(kind)","auto after=before","pending_inventory::managed_state(after)")
-print("PASSIVE_PM_CHECKPOINT_SOURCE_OK exact passive PM and one ammo box, physical-unit count, no starter/equip grant; existing codec, immutable group and recovery routes")
+print("PASSIVE_PM_CHECKPOINT_SOURCE_OK exact passive PM and one ammo box, physical-unit count, no default/returning/equip grant; existing codec, immutable group and recovery routes")

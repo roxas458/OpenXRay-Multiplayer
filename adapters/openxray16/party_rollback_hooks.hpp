@@ -40,7 +40,7 @@ void managed_emission_fault(std::uint64_t epoch,std::uint64_t level,std::uint32_
 void managed_presence(const host_only_rollback::ManagedLife&,const lifetime::Mark&) noexcept;
 // Not a general re-arm API: only the immediately sealed first enrollment
 // can confirm a pristine writer reservation in its unchanged native scope.
-void managed_first_enrolled(const bootstrap::BaselineId&,pending_inventory::FirstEnrollment&) noexcept;
+bool managed_first_enrolled(const bootstrap::BaselineId&,pending_inventory::FirstEnrollment&) noexcept;
 // Local capture/staging interface. Only the metadata leaves this component.
 bool watch_host_baseline() noexcept;
 save_world_witness::Scope host_writer_scope() noexcept;

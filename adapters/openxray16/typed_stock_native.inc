@@ -146,11 +146,12 @@ std::optional<Bag> bag(CActor& a,const Scope* s=nullptr){
 using Supplies=std::set<stock_script_shape::Supply>;
 std::optional<Supplies> member_supplies(CActor& a,const Scope& s,const Bag& stamped){
     if(s.role==guest_story::Role::managed_host_participant){
-        if(stamped.inventory!=s.inventory||stamped.actor!=a.ID()||!verified_supply_bag(stamped))return {};
+        if(stamped.inventory!=s.inventory||stamped.actor!=a.ID())return {};
+        const auto kinds=verified_supply_kinds(stamped);if(!kinds)return {};
         Supplies out;
-        for(const auto& item:stamped.custody->items){
+        for(const auto kind:*kinds){
             using K=personal::Kind;using S=stock_script_shape::Supply;
-            switch(item.kind){case K::medkit:out.insert(S::medkit);break;case K::bandage:out.insert(S::bandage);break;
+            switch(kind){case K::medkit:out.insert(S::medkit);break;case K::bandage:out.insert(S::bandage);break;
             case K::antirad:out.insert(S::antirad);break;case K::bread:out.insert(S::bread);break;
             case K::sausage:out.insert(S::sausage);break;case K::tin:out.insert(S::tin);break;default:return {};}
         }
