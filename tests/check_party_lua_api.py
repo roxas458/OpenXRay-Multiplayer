@@ -14,7 +14,7 @@ assert 'module(luaState, "level")' in level and 'def("get_target_obj", &g_get_ta
 assert 'return (space_restrictor->inside(sphere));' in stock and 'return (inside(position, EPS_L));' in stock
 assert 'coop_files[level_script]=lua_source' in patch and 'oxrmp_party_restrictor_status' in patch
 assert 'return managed_shelter_native::party_restrictor_status(id)' in runtime
-query=source[source.index('inline int party_restrictor_status('):source.index('inline void refresh_owner_frame()')]
+query=source[source.index('inline int party_restrictor_status('):source.index('inline int scripted_emission_health_pulse(')]
 assert 'OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE' in query
 assert 'native::is_host()' in query and 'native::shared_campaign()' in query and 'native::session_ready()' in query
 assert 'Level().Objects.net_Find(0)!=g_actor' in query and 'campaign_actions_blocked()' in query

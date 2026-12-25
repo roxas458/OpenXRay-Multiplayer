@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/local_lifetime.hpp"
 #include "oxrmp/personal_profile.hpp"
+#include "pending_inventory_activation.hpp"
 #include <chrono>
 #include <array>
 #include <mutex>
@@ -109,8 +110,8 @@ inline bool same(const Key& a,const Key& b)noexcept{return a.serial&&a.serial==b
 // Only a single pristine medkit or bandage, selected by an explicit typed
 // action. Stable logical stack IDs, no change to currency or health.
 inline std::optional<personal::State> project(const personal::State& before,personal::Kind kind=personal::Kind::medkit){
-    if(!world_drop::supported(kind)||!personal::valid(before)||!before.health||before.hand||before.outfit||before.detector||!before.money)return {};
-    unsigned n=0;for(const auto& item:before.items){if(item.kind<personal::Kind::medkit||item.kind>personal::Kind::tin)return {};n+=item.count;}
+    if(!world_drop::supported(kind)||!pending_inventory::managed_state(before))return {};
+    const auto n=pending_inventory::managed_carry_units(before);
     if(n>=personal::capacity)return {};
     auto next=before;
     for(auto& row:next.items)if(row.kind==kind){++row.count;return next;}

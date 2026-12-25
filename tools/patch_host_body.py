@@ -156,6 +156,8 @@ private:
     bool OXRMP_ApplyProjectileDamage(CActor*,u16,float,float,const Fvector&) noexcept;
     bool OXRMP_ZoneDamageReady(const CActor*) const noexcept;
     bool OXRMP_ApplyZoneDamage(CActor*,ALife::EHitType,float,const Fvector&) noexcept;
+    bool OXRMP_ScriptedEmissionReady(const CActor*) noexcept;
+    bool OXRMP_CommitScriptedEmission(CActor*,float,float&,float&,float&) noexcept;
 public:""",'only the exact native owner may apply its consumed solver damage')
     path=physics/'PHWorld.h';out[path]=replace(out[path],'struct SGameMtlPair;','struct SGameMtl;\nstruct SGameMtlPair;','contact material declaration')
     path=physics/'PHSimpleCharacterInline.h';data=out[path]

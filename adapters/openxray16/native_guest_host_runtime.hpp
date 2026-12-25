@@ -278,6 +278,19 @@ public:
         (void)inspect;return false;
 #endif
     }
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    template<class Verify>managed_scripted_emission::Result apply_scripted_emission(const managed_scripted_emission::Pulse& pulse,
+        const Lease& lease,const native_guest_actor::Observation& pose,u64 step,bool sheltered,Verify&& source_current){
+        namespace se=managed_scripted_emission;
+        if(!owner_.owner_thread()||peers_.size()!=1||!peers_.front().participant.lease.same_lifetime(lease)||
+           !exact_live(lease,peers_.front().participant.member))return se::Result::unavailable;
+        auto result=se::Result::unavailable;
+        const bool current=owner_.frame([&](Registry& registry,const Borrow&){
+            result=registry.apply_scripted_emission(pulse,lease,pose,step,sheltered,source_current);return true;
+        });
+        return current?result:se::Result::unavailable;
+    }
+#endif
     bool managed_projectile_ready(const CActor& actor,const native_guest_actor::Observation& pose,u64 step){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         if(!owner_.owner_thread()||!current())return false;
@@ -361,6 +374,12 @@ inline bool record_managed_zone(const CActor& actor,const native_guest_actor::Ob
 template<class Visitor>bool visit_managed_solved(Visitor&& inspect){return runtime().visit_managed_solved(std::forward<Visitor>(inspect));}
 template<class Visitor>bool visit_managed_attention(Visitor&& inspect){return runtime().visit_managed_attention(std::forward<Visitor>(inspect));}
 template<class Visitor>bool visit_single_managed_party(Visitor&& inspect){return runtime().visit_single_managed_party(std::forward<Visitor>(inspect));}
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+template<class Verify>inline managed_scripted_emission::Result apply_scripted_emission(const managed_scripted_emission::Pulse& pulse,
+    const observer_control::Lease& lease,const native_guest_actor::Observation& pose,u64 step,bool sheltered,Verify&& source_current){
+    return runtime().apply_scripted_emission(pulse,lease,pose,step,sheltered,std::forward<Verify>(source_current));
+}
+#endif
 }
 #else
 namespace oxrmp::native_guest_host_runtime {

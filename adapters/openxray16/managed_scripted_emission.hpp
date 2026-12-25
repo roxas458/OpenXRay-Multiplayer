@@ -1,0 +1,75 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <optional>
+#include <string>
+namespace oxrmp::managed_scripted_emission {
+// Local authored-script call only. No wire data, actor selection, client HP,
+// guessed WFX timing, radius or damage derived from the story actor.
+enum class Result:int {recovery=-2,unavailable=-1,sheltered=0,applied=1};
+struct World {
+    std::uint64_t epoch{},level{};std::uint32_t generation{};
+    bool operator==(const World& b)const noexcept{return epoch==b.epoch&&level==b.level&&generation==b.generation;}
+    bool valid()const noexcept{return epoch&&level&&generation;}
+    bool newer(const World& b)const noexcept{return epoch>b.epoch||(epoch==b.epoch&&generation>b.generation);}
+};
+struct Pulse {
+    World world;std::uint32_t serial{};std::uint16_t shelter{};std::string effect;float loss{};
+    bool operator==(const Pulse& b)const noexcept{return world==b.world&&serial==b.serial&&shelter==b.shelter&&effect==b.effect&&loss==b.loss;}
+};
+inline bool valid(const Pulse& p)noexcept{return p.world.valid()&&p.serial&&p.shelter&&p.shelter!=UINT16_MAX&&
+    !p.effect.empty()&&p.effect.size()<=128&&std::isfinite(p.loss)&&p.loss>0.f&&p.loss<=1.f;}
+// Pure audit of the pinned stock CEntityCondition health commit. This does
+// NOT write a predicted HP: the native method must execute ChangeHealth and
+// the shared stock commit/clamp, then compare actual condition readback.
+struct Condition {float hp{},now{},invulnerable{},kill_threshold{},last_chance{},duration{};bool harmable{},god{};};
+struct Readback {float before{},after{},invulnerable{};};
+inline std::optional<Readback> expected(const Condition& c,float loss)noexcept{
+    if(!std::isfinite(loss)||loss<=0.f||loss>1.f||!std::isfinite(c.hp)||c.hp<=0.f||c.hp>1.f||
+       !std::isfinite(c.now)||!std::isfinite(c.invulnerable)||!std::isfinite(c.kill_threshold)||c.kill_threshold<0.f||c.kill_threshold>1.f||
+       !std::isfinite(c.last_chance)||c.last_chance<0.f||c.last_chance>c.kill_threshold||!std::isfinite(c.duration)||c.duration<0.f)return {};
+    Readback out{c.hp,c.hp,c.invulnerable};
+    if(!c.god&&c.now>c.invulnerable&&c.harmable){
+        const float candidate=c.hp-loss;
+        if(c.hp>c.kill_threshold&&candidate<0.f){out.after=c.last_chance;out.invulnerable=c.now+c.duration;}
+        else out.after=(std::max)(-.01f,(std::min)(1.f,candidate)); // stock MIN_HEALTH and max_health=1
+        if(!std::isfinite(out.invulnerable))return {};
+    }
+    return out;
+}
+// Canonical local high water survives an individual native row/role close.
+// A duplicate exact last pulse is a read-only receipt; old or altered pulse
+// ID never starts again. A new, genuinely newer world is a distinct history.
+class Ledger final {
+    std::optional<Pulse> last_;Result result_=Result::unavailable;bool busy_{};
+    std::optional<Readback> health_;
+public:
+    bool busy()const noexcept{return busy_;}
+    std::optional<Result> replay(const Pulse& p)const noexcept{
+        if(!valid(p)||busy_)return Result::unavailable;
+        if(!last_)return {};
+        if(!(p.world==last_->world))return p.world.newer(last_->world)?std::nullopt:std::optional<Result>{Result::unavailable};
+        if(result_==Result::recovery)return Result::recovery;
+        if(p.serial<last_->serial)return Result::unavailable;
+        if(p.serial==last_->serial)return p==*last_?result_:Result::unavailable;
+        return {};
+    }
+    bool begin(const Pulse& p){
+        if(replay(p))return false;
+        last_=p;result_=Result::unavailable;health_.reset();busy_=true;return true;
+    }
+    bool sheltered(const Pulse& p)noexcept{
+        if(!busy_||!last_||!(*last_==p))return false;
+        busy_=false;result_=Result::sheltered;return true;
+    }
+    bool applied(const Pulse& p,const Readback& hp)noexcept{
+        if(!busy_||!last_||!(*last_==p)||!std::isfinite(hp.before)||hp.before<=0.f||hp.before>1.f||
+           !std::isfinite(hp.after)||hp.after<-.01f||hp.after>hp.before||!std::isfinite(hp.invulnerable))return false;
+        health_=hp;busy_=false;result_=Result::applied;return true;
+    }
+    void fault(const Pulse& p)noexcept{if(last_&&*last_==p){busy_=false;result_=Result::recovery;health_.reset();}}
+    std::optional<Readback> readback(const Pulse& p)const noexcept{return last_&&*last_==p&&result_==Result::applied?health_:std::nullopt;}
+};
+inline Ledger& ledger(){static Ledger value;return value;}
+}

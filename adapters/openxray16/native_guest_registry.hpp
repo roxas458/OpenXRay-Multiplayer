@@ -24,6 +24,7 @@
 #include "managed_medkit.hpp"
 #include "managed_projectile.hpp"
 #include "managed_zone_damage.hpp"
+#include "managed_scripted_emission.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "managed_medkit_native.hpp"
 #include "host_agent_source.hpp"
@@ -676,6 +677,67 @@ public:
         (void)expected;(void)inspect;return false;
 #endif
     }
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    // Only the synchronous local authored WFX+stock shelter proof supplies
+    // this pulse. No client RPC or CMosquitoBald event is synthesized.
+    template<class Verify>managed_scripted_emission::Result apply_scripted_emission(const managed_scripted_emission::Pulse& pulse,
+        const Lease& lease,const Observation& pose,u64 step,bool sheltered,Verify&& source_current){
+        namespace se=managed_scripted_emission;
+        if(!se::valid(pulse)||pulse.world.epoch!=scope_.session||pulse.world.level!=scope_.level||pulse.world.generation!=scope_.world||
+           party_rollback::actions_blocked()||pending_inventory::managed_world_drop_blocked()||!source_current())return se::Result::unavailable;
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+        if(typed_stock_quest::native::transaction_active())return se::Result::unavailable;
+#endif
+        auto& ledger=se::ledger();if(const auto replay=ledger.replay(pulse))return *replay;
+        bool observed=false;
+        if(!visit_single_managed_party(lease,[&](const CActor&,const CSE_ALifeCreatureActor&,const Lease& exact,
+            const Observation& actual,const guest_motion::SolvedBody& solved){
+            observed=exact.same_lifetime(lease)&&native_guest_actor::same_identity(actual,pose)&&actual.body==pose.body&&
+                actual.pitch==pose.pitch&&solved.step==step;
+        })||!observed)return se::Result::unavailable;
+        Row* row=nullptr;for(auto& r:rows_)if(r&&r->lease.same_lifetime(lease)){row=&*r;break;}
+        if(!row||!row->participant||!row->participant->actor_)return se::Result::unavailable;
+        const auto h=handle(*row);const auto member=row->member;
+        auto* r=managed_damage_owner(*row->participant->actor_,pose,step);
+        if(!r||r!=row||!r->actor||!r->managed||!r->participant)return se::Result::unavailable;
+        // Never reorder the scripted effect ahead of already observed stock
+        // damage or a pending personal action. Refuse before consuming serial.
+        if(r->managed->projectiles.pending()||r->managed->zones.pending()||r->managed->medkit.active()||r->managed->medkit_request||
+           r->managed->drop_pending||r->managed->medkit_fault)return se::Result::unavailable;
+        if(sheltered){
+            if(!source_current()||!ledger.begin(pulse))return se::Result::unavailable;
+            return ledger.sheltered(pulse)?se::Result::sheltered:se::Result::unavailable;
+        }
+        if(!r->participant->scripted_emission_ready()||!sample_managed_life(r,lease,member,step))return se::Result::unavailable;
+        r=find(h);if(!r||!r->participant||!r->participant->actor_||!r->actor||!r->managed||
+            managed_damage_owner(*r->participant->actor_,pose,step)!=r||!endpoint_.native_guest_only_party_member(lease))return se::Result::unavailable;
+        const auto before=managed_medkit_inventory(*r);if(!before||!source_current()||!ledger.begin(pulse))return se::Result::unavailable;
+        auto fail=[&]{ledger.fault(pulse);party_rollback::managed_emission_fault(pulse.world.epoch,pulse.world.level,pulse.world.generation);return se::Result::recovery;};
+        // No callback, asynchronous wait or stock packet beyond this
+        // one-shot boundary. Any uncertain readback poisons this pulse and
+        // freezes the prior verified checkpoint; never rerun the effect.
+        try{
+            se::Readback hp;
+            if(!r->participant->apply_scripted_emission(pulse.loss,hp)||!r->managed||!r->participant||!r->actor)return fail();
+            const auto prior=guest_motion::living_health(hp.before);
+            if(!prior||*prior!=before->health||r->participant->actor_->GetfHealth()!=hp.after)return fail();
+            if(r->participant->actor_->g_Alive()){
+                const auto health=guest_motion::living_health(hp.after);if(!health)return fail();
+                r->actor->set_health(hp.after);
+                auto want=*before;want.health=*health;
+                const auto actual=managed_medkit_inventory(*r);
+                if(!actual||!(*actual==want)||guest_motion::living_health(r->actor->get_health())!=health||
+                   !sample_managed_life(r,lease,member,step))return fail();
+            }else{
+                // The genuine native death sample belongs to the exact
+                // same acknowledged owner. It alone may trigger rollback.
+                if(hp.after>0.f||sample_managed_life(r,lease,member,step)||r->actor->get_health()!=0.f||
+                   !party_rollback::recovery_required())return fail();
+            }
+            return ledger.applied(pulse,hp)?se::Result::applied:fail();
+        }catch(...){return fail();}
+    }
+#endif
     bool managed_projectile_ready(const CActor& target,const Observation& pose,u64 step){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         return projectile_owner(target,pose,step)!=nullptr;

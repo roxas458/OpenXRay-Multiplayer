@@ -1,5 +1,6 @@
 ﻿// Included exactly once from Level.cpp's native adapter; no game object escapes its frame.
 #include "party_rollback_hooks.hpp"
+#include "managed_scripted_emission.hpp"
 #include "personal_checkpoint_native.hpp"
 #include "pending_inventory_hooks.hpp"
 #include "managed_supply_hooks.hpp"
@@ -293,6 +294,7 @@ void command(const RescueFrame& f){
 }
 }
 bool native_write_blocked() noexcept {
+    if(managed_scripted_emission::ledger().busy())return true;
     if(pending_inventory::managed_world_drop_blocked())return true;
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
     if(typed_stock_quest::native::transaction_active())return true;
@@ -660,6 +662,19 @@ void managed_death(host_only_rollback::ManagedEdge& edge) noexcept{
         // Do not call fence_dropin_base here: it can invalidate the native
         // registry which is still sampling its actual CActor. The next Level
         // frame finishes revocation and queues QuickLoad after its inverse.
+    }catch(...){r.managed_schedule=false;}
+}
+void managed_emission_fault(std::uint64_t epoch,std::uint64_t level,std::uint32_t world) noexcept{
+    using namespace impl;
+    try{
+        if(r.managed_frozen||!session()||!native::is_host()||!owner_epoch||owner_epoch!=r.epoch||r.epoch!=epoch||r.level!=level||
+           !matching_host_actor()||native::ground_generation()!=world||loaded_lineage.kind!=dropin_lineage::Kind::marked)return;
+        // Unlike managed_death, an uncertain local effect has no proven
+        // terminal edge. Fence further writes/routes now; do not generate a
+        // fake death witness or queue an unverified stock load.
+        r.managed_revoke=r.managed_frozen=true;r.managed_schedule=false;
+        notify("Scripted emission result could not be verified. Load the previous verified host checkpoint.",
+               u8"Результат сценарного выброса не подтверждён. Загрузите предыдущее проверенное сохранение хоста.");
     }catch(...){r.managed_schedule=false;}
 }
 // Called only by the checked stock writer. An unrelated exclusive travel

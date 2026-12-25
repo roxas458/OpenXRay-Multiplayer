@@ -20,3 +20,23 @@ function all_players_inside(restrictor_id)
     local inside = zone_status(restrictor_id)
     return inside == true
 end
+
+-- Call only from an independently authored local host emission manager that
+-- knows this *single* live shelter is the entire safety rule and this is its
+-- actual direct health-loss pulse. Never schedule or infer a pulse here.
+function emission_health_pulse(restrictor_id, serial, loss)
+    if type(restrictor_id) ~= "number" or restrictor_id ~= math.floor(restrictor_id)
+        or restrictor_id < 1 or restrictor_id >= 65535
+        or type(serial) ~= "number" or serial ~= math.floor(serial) or serial < 1 or serial > 4294967295
+        or type(loss) ~= "number" or not (loss > 0 and loss <= 1) then
+        return nil, "invalid_pulse"
+    end
+    if type(level) ~= "table" or type(level.oxrmp_emission_health_pulse) ~= "function" then
+        return nil, "unavailable"
+    end
+    local status = level.oxrmp_emission_health_pulse(restrictor_id, serial, loss)
+    if status == 1 then return true, "applied" end
+    if status == 0 then return true, "sheltered" end
+    if status == -2 then return nil, "recovery" end
+    return nil, "unavailable"
+end

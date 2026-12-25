@@ -226,3 +226,38 @@ is claimed on request, server-only absence, stale ID, or projection alone.
 These are source integration and portable regression assertions, not a
 verified retail Windows playtest; dynamic stock boxes satisfying this narrow
 contract must exist in the actual game to use the provider.
+
+### Exact passive native PM custody
+
+An explicitly prepared durable personal profile may contain exactly one
+ordinary pristine-configuration stock `wpn_pm` with its actual condition and
+loaded `ammo_9x18_fmj` magazine count, zero equipped hand and no other weapon,
+upgrades or attachments. Its loaded magazine is distinct from any separately
+audited loose ammunition row. The real private local
+`CWeaponPM` and `CSE_ALifeItemWeaponMagazined` share the existing private child
+Gate and real `CInventory::m_all`/`m_ruck`/server actor child lists. Its
+profile snapshot samples actual native condition and magazine state; the
+original profile is not used as a substitute for missing native state.
+Ordinary medkit/bandage consumption, world pickup/drop and extraction still
+retain all unrelated PM assets exactly. A PM cannot enter these supply
+escrow/transfer/debit paths. Existing managed starter profiles are unchanged.
+
+This is passive custody only: no active stock slot, held model, live firing,
+reload, arbitrary weapon transfer or inventory screen is advertised merely
+because a private PM exists. If the stock PM resource/recipe or exact native
+state is unavailable, materialization fails rather than inventing a weapon.
+
+### Exact passive native FMJ ammunition custody
+
+The same private bag can restore one explicit durable `ammo9x18` logical row
+as one real stock `CWeaponAmmo` / `CSE_ALifeItemAmmo` box of
+`ammo_9x18_fmj`. The row's count is its actual remaining cartridges, not the
+number of item objects; it uses one physical bag/child slot. The native stock
+cartridge loader establishes the installed configuration; the actual box
+capacity, pristine condition, native cartridge parameters, tracer flags,
+base and partial weight/cost, server/local count and identity must agree.
+Unsupported box size, a count beyond the installed box capacity, a nonstock
+recipe or another ammo row is refused. No rounds are added to the PM or any
+existing profile on restore. Ordinary supply commands preserve the entire
+ammo box, PM magazine and all other assets. No ammo drop, trade, reload,
+active weapon or inferred ammunition grant is enabled by passive custody.

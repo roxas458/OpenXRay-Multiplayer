@@ -7,6 +7,7 @@
 namespace oxrmp::guest_motion {struct SolvedBody;}
 namespace oxrmp::managed_projectile {struct Impact;}
 namespace oxrmp::managed_zone_damage {struct Impact;}
+namespace oxrmp::managed_scripted_emission {struct Readback;}
 #endif
 #include <thread>
 #include <array>
@@ -76,6 +77,8 @@ class HostParticipant final {
     bool prepare_projectile_damage();
     bool prepare_zone_damage();
     bool apply_zone_damage(const managed_zone_damage::Impact&);
+    bool scripted_emission_ready();
+    bool apply_scripted_emission(float,managed_scripted_emission::Readback&);
     bool apply_projectile_damage(const managed_projectile::Impact&);
     u16 projectile_bones_{};
     std::array<float,64> projectile_health_{},projectile_wound_{};

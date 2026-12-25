@@ -10,20 +10,15 @@
 #include "medkit.h"
 #include "FoodItem.h"
 #include "antirad.h"
+#include "managed_stock_local.hpp"
+#include "managed_stock_pm.hpp"
+#include "managed_stock_ammo.hpp"
 #include <type_traits>
 #include <typeinfo>
 
 namespace oxrmp::managed_supply {
 // A protected stock supply has an actual local game object and actual CSE.
 // No net_Spawn, callback, global scene registration, stock Take/Drop, or Lua.
-class LocalUnit {
-public:
-    virtual ~LocalUnit()=default;
-    virtual CInventoryItem& item()=0;
-    virtual CGameObject& object()=0;
-    virtual bool ordinary_flags()const=0;
-    virtual void parent(IGameObject*)=0;
-};
 template<class T> class Local final:public T,public LocalUnit {
 public:
     Local(const resident_inventory::SupplyRecipe& r){
@@ -104,21 +99,35 @@ private:
         return true;
     }
     bool unit_ok(const Unit& u,bool linked,bool in_escrow=false) const {
-        if(!u.local||!u.entity||!u.born.mark().alive())return false;
-        const auto* r=resident_inventory::recipe(u.kind);if(!r||settings_!=pSettings)return false; // config checked at stock construction
+        if(!u.local||!u.entity||!u.born.mark().alive()||settings_!=pSettings)return false;
+        const bool pm=u.kind==personal::Kind::pm,ammo=u.kind==personal::Kind::ammo9x18;
+        const auto* r=resident_inventory::recipe(u.kind);if((!pm&&!ammo&&!r)||((pm||ammo)&&in_escrow))return false;
         constexpr u32 stripped=CSE_ALifeObject::flCanSave|CSE_ALifeObject::flInteractive|CSE_ALifeObject::flUsefulForAI|CSE_ALifeObject::flVisibleForAI;
         if(u.entity->m_flags.get()!=(u.world_flags&~stripped))return false;
-
+        // Same complete real private object/CSE ownership proof for every
+        // unit, including a PM. Resource-specific native state is checked
+        // separately; a gun may carry real loaded magazine mass and wear.
         auto& i=u.local->item();auto& o=u.local->object();const auto& e=*u.entity;
-        auto* eat=i.cast_eatable_item();if(!eat||eat->GetMaxUses()!=1||eat->GetRemainingUses()!=1||i.IsQuestItem()||!i.CanTake()||!u.local->ordinary_flags()||
-           i.is_helper_item()||i.has_any_upgrades()||i.GetCondition()!=1.f||i.GetDropManual()||o.GetScriptBinderObject()||o.getDestroy()||
-           o.getReady()||o.is_spawned()||o.getEnabled()||o.getVisible()||o.spatial.node_ptr||o.physics_shell()||o.story_id()!=INVALID_STORY_ID||
-           &i.object()!=static_cast<CPhysicsShellHolder*>(&o)||i.Weight()!=e.m_fMass||i.Cost()!=e.m_dwCost||
-           o.GetClassId()!=r->cls||o.cNameSect()!=r->section||settings_!=pSettings||!e.s_name.c_str()||std::strcmp(e.s_name.c_str(),r->section)||
-           e.m_tClassID!=r->cls||e.m_fCondition!=1.f||!e.m_upgrades.empty()||e.m_self!=&e||e.ID_Phantom!=UINT16_MAX||!e.children.empty()||
+        if(i.IsQuestItem()||!i.CanTake()||!u.local->ordinary_flags()||i.is_helper_item()||i.has_any_upgrades()||i.GetDropManual()||
+           o.GetScriptBinderObject()||o.getDestroy()||o.getReady()||o.is_spawned()||o.getEnabled()||o.getVisible()||o.spatial.node_ptr||
+           o.physics_shell()||o.story_id()!=INVALID_STORY_ID||&i.object()!=static_cast<CPhysicsShellHolder*>(&o)||!e.s_name.c_str()||
+           e.m_tClassID!=o.GetClassId()||o.cNameSect()!=e.s_name.c_str()||!e.m_upgrades.empty()||e.m_self!=&e||e.ID_Phantom!=UINT16_MAX||!e.children.empty()||
            e.m_bALifeControl||e.m_bDirectControl||e.m_bOnline||e.net_Ready||e.can_save()||e.m_alife_simulator||
-           e.m_story_id!=INVALID_STORY_ID||e.m_spawn_story_id!=INVALID_SPAWN_STORY_ID||e.m_tSpawnID!=ALife::_SPAWN_ID(-1)||
+           e.m_story_id!=INVALID_STORY_ID||e.m_spawn_story_id!=INVALID_SPAWN_STORY_ID||e.m_tSpawnID!=ALife::_SPAWN_ID(-1)||e.RespawnTime||
            !e.client_data.empty()||e.m_ini_file||e.m_ini_string.size())return false;
+        if(pm){
+            // No fake held/active slot: exact native CWeaponPM and its real
+            // CSE magazine + condition must agree, never the source profile alone.
+            const auto actual=pm_exact(*u.local,e,u.logical);
+            if(!actual||actual->kind!=personal::Kind::pm||actual->id!=u.logical||actual->count!=1)return false;
+        }else if(ammo){
+            const auto actual=ammo_exact(*u.local,e,u.logical);
+            if(!actual||actual->kind!=personal::Kind::ammo9x18||actual->id!=u.logical||!actual->count)return false;
+        }else{
+            auto* eat=i.cast_eatable_item();if(!eat||eat->GetMaxUses()!=1||eat->GetRemainingUses()!=1||i.GetCondition()!=1.f||
+               i.Weight()!=e.m_fMass||i.Cost()!=e.m_dwCost||o.GetClassId()!=r->cls||o.cNameSect()!=r->section||
+               std::strcmp(e.s_name.c_str(),r->section)||e.m_fCondition!=1.f)return false;
+        }
         if(!linked)return !u.ticket&&e.ID==UINT16_MAX&&!e.owner&&e.ID_Parent==UINT16_MAX&&!o.H_Parent()&&!i.m_pInventory&&i.CurrPlace()==eItemPlaceUndefined;
         if(!u.ticket||!e.ID||e.ID==UINT16_MAX||o.ID()!=e.ID||e.owner!=&client_)return false;
         if(in_escrow)return e.ID_Parent==UINT16_MAX&&!o.H_Parent()&&!i.m_pInventory&&i.CurrPlace()==eItemPlaceUndefined;
@@ -131,7 +140,7 @@ private:
         // full grouped save eligibility and no action/recovery fence.
         if(this==&target||&actor_==&target.actor_||&se_==&target.se_||&client_==&target.client_||
            &actor_==g_actor||&target.actor_==g_actor||!current||!exact||n>=units_.size()||!scope.owner.alive())return {};
-        if(!units_[n].ticket)return {};
+        if(!units_[n].ticket||!debit::supply(units_[n].kind))return {};
         const auto src=identity_.mark(),dst=target.identity_.mark(),chosen=units_[n].born.mark();
         const auto before_ticket=*units_[n].ticket;
         // A trusted owner proof can withdraw a participant while checking.
@@ -198,6 +207,7 @@ public:
     // unchanged. The stock CSE and game-object pointer/ID never leave custody.
     std::optional<TransferReceipt> transfer_one(StockRuck& to,u16 logical,personal::Kind kind,
         const TransferScope& scope,const Exact& exact,const std::function<bool()>& current){
+        if(!debit::supply(kind))return {};
         auto it=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return u.logical==logical&&u.kind==kind;});
         return it==units_.end()?std::nullopt:move_unit(to,it-units_.begin(),0,scope,exact,current);
     }
@@ -220,18 +230,32 @@ public:
         if(attached_||!units_.empty()||!managed_state_ok(s)||!shape_empty()||se_.owner!=&client_||client_.owner!=&se_||
            actor_.ID()!=se_.ID||actor_.ID()==0||actor_.ID()==UINT16_MAX||&actor_==g_actor)return false;
         source_=s;std::vector<Unit> next;unsigned n=0;float weight=0;
-        for(const auto& row:s.items)n+=row.count;
+        for(const auto& row:s.items)n+=pending_inventory::managed_unit_count(row);
         next.reserve(n);inv_.m_ruck.reserve(n);inv_.m_all.reserve(n);se_.children.reserve(n);
         for(const auto& row:s.items){
+            const bool pm=row.kind==personal::Kind::pm,ammo=row.kind==personal::Kind::ammo9x18;
             const auto* r=resident_inventory::recipe(row.kind);
-            if(!r||!resident_inventory::NativeSupply::config(row.kind))return false;
-            for(unsigned k=0;k<row.count;++k){
-                auto local=create_local(*r);EntityOwner e(xr_new<CSE_ALifeItem>(r->section));
-                e->init();e->State.position=e->o_Position;const auto flags=e->m_flags.get();e->m_wVersion=SPAWN_VERSION;e->m_bALifeControl=false;e->m_bDirectControl=false;
+            if(pm?row.count!=1:ammo?!ammo_recipe::item(row):(!r||!resident_inventory::NativeSupply::config(row.kind)))return false;
+            for(unsigned k=0;k<pending_inventory::managed_unit_count(row);++k){
+                std::unique_ptr<LocalUnit> local;EntityOwner e;
+                if(pm){
+                    local=create_pm_local(row);if(!local)return false;
+                    e.reset(create_pm_entity(row)); // native PM factory initializes magazine/condition once
+                    if(!e)return false;
+                }else if(ammo){
+                    local=create_ammo_local(row);if(!local)return false;
+                    e.reset(create_ammo_entity(row));if(!e)return false;
+                }else {
+                    local=create_local(*r);if(!local)return false;
+                    e.reset(xr_new<CSE_ALifeItem>(r->section));if(!e)return false;e->init();
+                }
+                e->State.position=e->o_Position;const auto flags=e->m_flags.get();e->m_wVersion=SPAWN_VERSION;e->m_bALifeControl=false;e->m_bDirectControl=false;
                 e->m_flags.set(e->flCanSave|e->flInteractive|e->flUsefulForAI|e->flVisibleForAI,false);
                 e->s_flags.set(M_SPAWN_OBJECT_LOCAL|M_SPAWN_OBJECT_ASPLAYER|M_SPAWN_OBJECT_PHANTOM,false);
                 next.push_back({row.kind,row.id,std::move(local),std::move(e),{},{},flags});
                 if(!unit_ok(next.back(),false))return false;
+                if(pm){const auto restored=pm_exact(*next.back().local,*next.back().entity,row.id);if(!restored||!(*restored==row))return false;}
+                if(ammo){const auto restored=ammo_exact(*next.back().local,*next.back().entity,row.id);if(!restored||!(*restored==row))return false;}
                 weight+=next.back().local->item().Weight();
             }
         }
@@ -278,7 +302,7 @@ public:
     // entry stays privately owned and Gate-filtered while both sides prepare.
     // There is NO world representation, durable debit or observer event yet.
     std::optional<Withdrawal> begin_withdrawal(u16 logical,personal::Kind kind,const Exact& actual){
-        if(pending_||!logical||!actual||!shape(se_))return {};
+        if(pending_||!logical||!debit::supply(kind)||!actual||!shape(se_))return {};
         const auto found=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return u.logical==logical&&u.kind==kind;});
         if(found==units_.end()||!actual(*found->entity))return {};
         const auto n=std::size_t(found-units_.begin());auto& item=found->local->item();
@@ -313,8 +337,17 @@ public:
         personal::State s;s.health=*alive;
         s.money=money_;
         for(const auto& u:units_){if(!actual(*u.entity))return {};
-            if(!s.items.empty()&&s.items.back().id==u.logical)++s.items.back().count;
-            else s.items.push_back({u.logical,u.kind,1,1000,0});}
+            if(u.kind==personal::Kind::pm){
+                const auto row=pm_exact(*u.local,*u.entity,u.logical);
+                if(!row||(!s.items.empty()&&s.items.back().id==u.logical))return {};
+                s.items.push_back(*row); // actual native condition and loaded rounds
+            }else if(u.kind==personal::Kind::ammo9x18){
+                const auto row=ammo_exact(*u.local,*u.entity,u.logical);
+                if(!row||(!s.items.empty()&&s.items.back().id==u.logical))return {};
+                s.items.push_back(*row); // actual single box's remaining cartridges
+            }else if(!s.items.empty()&&s.items.back().id==u.logical){
+                if(s.items.back().kind!=u.kind)return {};++s.items.back().count;
+            }else s.items.push_back({u.logical,u.kind,1,1000,0});}
         return managed_state_ok(s)?std::optional<personal::State>{std::move(s)}:std::nullopt;
     }
     // Plan from the actual original native bag. An item predicate/count or a

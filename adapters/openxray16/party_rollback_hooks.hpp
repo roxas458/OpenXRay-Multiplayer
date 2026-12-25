@@ -34,6 +34,9 @@ std::optional<personal_checkpoint_native::Capture> manual_rejoin_capture() noexc
 // Called synchronously on the host's confirmed native edge. Does not close
 // the Registry or defer a stock event while its owner frame is on the stack.
 void managed_death(host_only_rollback::ManagedEdge&) noexcept;
+// An actual claimed local scripted effect could not be verified. Preserve
+// the prior immutable shared checkpoint; never manufacture a death edge.
+void managed_emission_fault(std::uint64_t epoch,std::uint64_t level,std::uint32_t world) noexcept;
 void managed_presence(const host_only_rollback::ManagedLife&,const lifetime::Mark&) noexcept;
 // Not a general re-arm API: only the immediately sealed first enrollment
 // can confirm a pristine writer reservation in its unchanged native scope.

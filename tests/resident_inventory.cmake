@@ -65,6 +65,12 @@ if(OXRMP_TESTS)
   add_test(NAME resident_supplies_contract COMMAND oxrmp_resident_supplies_contract)
 endif()
 if(OXRMP_TESTS AND Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16/src/xrGame/Inventory.cpp")
+  add_test(NAME managed_pm_native_source COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_pm_native.py" "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
+  add_test(NAME managed_stock_pm_source COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_stock_pm.py" --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
+  add_test(NAME managed_stock_ammo_source COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_stock_ammo.py" --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
   add_test(NAME managed_npc_handoff_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_npc_handoff.py"
     --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
   add_test(NAME managed_world_pickup_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_world_pickup.py"

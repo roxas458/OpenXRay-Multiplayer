@@ -57,6 +57,20 @@ int main(){
     before.items={{3,personal::Kind::medkit,64,1000,0}};CHECK(!p::project(before));
     auto starter=personal::managed_starter();auto supplies=p::project(starter,personal::Kind::bandage);CHECK(supplies&&supplies->items[0]==starter.items[0]&&supplies->items[1].id==4&&supplies->items[1].count==3);
     CHECK(!p::project(starter,personal::Kind::bread));
+    // A real passive PM is a separate exact durable unit. Ordinary supply
+    // pickup/extraction cannot add a second gun or erase its rounds/wear.
+    auto carried=starter;const personal::Item pm{1,personal::Kind::pm,1,627,5};carried.items.insert(carried.items.begin(),pm);
+    auto with_bandage=p::project(carried,personal::Kind::bandage);CHECK(with_bandage&&with_bandage->items.front()==pm&&with_bandage->hand==0&&with_bandage->money==carried.money);
+    CHECK(!p::project(carried,personal::Kind::pm));
+    auto duplicate=carried;duplicate.items.insert(duplicate.items.begin()+1,{2,personal::Kind::pm,1,1000,0});CHECK(!p::project(duplicate));
+    carried.items.insert(carried.items.begin()+1,{2,personal::Kind::ammo9x18,47,1000,0});
+    const auto ammo=carried.items[1];auto extra=p::project(carried,personal::Kind::medkit);
+    CHECK(extra&&extra->items[0]==pm&&extra->items[1]==ammo&&extra->money==carried.money);
+    CHECK(!p::project(carried,personal::Kind::ammo9x18));
+    // One ammo box is ONE physical unit, not 64 separate inventory objects.
+    carried.items={{1,personal::Kind::pm,1,627,5},{2,personal::Kind::ammo9x18,64,1000,0},{3,personal::Kind::medkit,61,1000,0}};
+    auto full=p::project(carried);CHECK(full&&full->items[1].count==64&&full->items[2].count==62&&!p::project(*full));
+    carried.hand=pm.id;CHECK(!p::project(carried));
     auto receipt=managed_supply::world_drop::actual_receipt(p::Status::applied,*supplies);CHECK(receipt.inventory_known&&receipt.medkits==1&&receipt.bandages_known&&receipt.bandages==3);
     before.items.clear();before.money.reset();CHECK(!p::project(before));
     std::cout<<"MANAGED_WORLD_PICKUP_OK exact stock remove edges/one credit/fault fence/inventory projection\n";

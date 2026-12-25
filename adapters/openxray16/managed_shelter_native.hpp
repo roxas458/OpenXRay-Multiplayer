@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include "managed_scripted_emission.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "native_guest_host_runtime.hpp"
 #include "environment_native.hpp"
@@ -71,6 +72,64 @@ inline int party_restrictor_status(std::uint32_t id) noexcept{
     }catch(...){return -1;}
 #else
     (void)id;return -1;
+#endif
+}
+// Opt-in local modding hook for an authored emission manager's single
+// known stock shelter and explicit direct health-loss pulse. Original
+// retail scripts are not replaced or intercepted. The host script is solely
+// responsible for its own actual actor effect and true pulse timing.
+inline int scripted_emission_health_pulse(double restrictor,double serial,double loss) noexcept{
+    namespace se=managed_scripted_emission;
+    const auto unavailable=static_cast<int>(se::Result::unavailable);
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        if(!std::isfinite(restrictor)||restrictor<1||restrictor>=UINT16_MAX||std::floor(restrictor)!=restrictor||
+           !std::isfinite(serial)||serial<1||serial>UINT32_MAX||std::floor(serial)!=serial||
+           !std::isfinite(loss)||loss<=0||loss>1||!native::is_host()||!native::shared_campaign()||!native::session_ready()||
+           !g_pGameLevel||!Level().bReady||!g_pGamePersistent||!g_actor||g_actor->ID()!=0||!g_actor->g_Alive()||g_actor->getDestroy()||
+           Level().Objects.net_Find(0)!=g_actor||Level().CurrentEntity()!=g_actor||Level().CurrentControlEntity()!=g_actor||
+           Device.Paused()||g_bRendering||runtime::campaign_actions_blocked()||native::ordinary_host_pending()||checkpoints::travel_active())return unavailable;
+        const auto* scene=g_pGameLevel;auto* story=g_actor;auto& env=g_pGamePersistent->Environment();
+        if(!env.bWFX||!env.CurrentWeather||!env.Current[0]||!env.Current[1]||env.CurrentWeatherName.empty()||
+           !std::isfinite(env.wfx_time)||env.wfx_time<=0.f||env.wfx_time>86400.f)return unavailable;
+        const auto source=environment_native::read_shelter_target();auto* target=source.target;
+        if(source.guide.phase!=ShelterPhase::target||!target||target->ID()!=restrictor||!owned(*target))return unavailable;
+        const se::Pulse pulse{{native::connection_epoch(),native::campaign_level(),native::ground_generation()},
+            static_cast<std::uint32_t>(serial),static_cast<std::uint16_t>(restrictor),env.CurrentWeatherName.c_str(),static_cast<float>(loss)};
+        if(!se::valid(pulse))return unavailable;
+        // Observe the actual live WFX, not the presentation cache or an
+        // inferred host health change. The descriptor/shape are borrowed
+        // only on this synchronous local owner-thread stack.
+        const auto* weather=env.CurrentWeather;const auto* first=env.Current[0];const auto* second=env.Current[1];const auto remaining=env.wfx_time;
+        auto source_current=[&]{
+            if(g_pGameLevel!=scene||g_actor!=story||!g_actor->g_Alive()||g_actor->getDestroy()||
+               Level().Objects.net_Find(0)!=story||Level().CurrentEntity()!=story||Level().CurrentControlEntity()!=story||
+               runtime::campaign_actions_blocked()||native::ordinary_host_pending()||checkpoints::travel_active()||Device.Paused()||g_bRendering||
+               !g_pGamePersistent||&g_pGamePersistent->Environment()!=&env||!env.bWFX||env.CurrentWeather!=weather||env.Current[0]!=first||
+               env.Current[1]!=second||env.wfx_time!=remaining||env.CurrentWeatherName.empty()||pulse.effect!=env.CurrentWeatherName.c_str()||
+               native::connection_epoch()!=pulse.world.epoch||native::campaign_level()!=pulse.world.level||native::ground_generation()!=pulse.world.generation)return false;
+            const auto checked=environment_native::read_shelter_target();
+            return checked.target==target&&checked.guide==source.guide&&owned(*target);
+        };
+        if(!source_current())return unavailable;
+        if(const auto replay=se::ledger().replay(pulse))return static_cast<int>(*replay);
+        std::optional<observer_control::Lease> lease;std::optional<native_guest_actor::Observation> observed;
+        std::uint64_t step{};bool inside=false;
+        const bool current=native_guest_host_runtime::visit_single_managed_party([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+            const observer_control::Lease& exact,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+            if(!source_current()||!exact.alive()||&guest==story||!guest.g_Alive()||guest.getDestroy()||guest.ID()!=pose.id||entity.ID!=pose.id||
+               !solved.step||!(pose.body==solved.body)||pose.pitch!=solved.pitch||guest.spatial.node_ptr)return;
+            const auto pos=shelter_position(guest.Position().x,guest.Position().y,guest.Position().z);
+            if(!pos||*pos!=pose.body.position)return;
+            Fsphere point;point.P=guest.Position();point.R=EPS_L;
+            inside=target->inside(point);if(!source_current())return;
+            lease=exact;observed=pose;step=solved.step;
+        });
+        if(!current||!lease||!observed||!step||!source_current())return unavailable;
+        return static_cast<int>(native_guest_host_runtime::apply_scripted_emission(pulse,*lease,*observed,step,inside,source_current));
+    }catch(...){return unavailable;}
+#else
+    (void)restrictor;(void)serial;(void)loss;return unavailable;
 #endif
 }
 inline void refresh_owner_frame() noexcept{
