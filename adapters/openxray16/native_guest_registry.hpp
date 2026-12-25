@@ -22,8 +22,12 @@
 #include "managed_supply_hooks.hpp"
 #include "managed_stock_ruck.hpp"
 #include "managed_medkit.hpp"
+#include "managed_projectile.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "managed_medkit_native.hpp"
+#include "host_agent_source.hpp"
+#include "ai/stalker/ai_stalker.h"
+#include "Weapon.h"
 #include "oxrmp/native_guest_action.hpp"
 #endif
 #include "alife_simulator.h"
@@ -132,6 +136,7 @@ private:
         host_only_rollback::ManagedLife native_life;
         std::unique_ptr<managed_supply::StockRuck> ruck;
         managed_medkit::Restore medkit;
+        managed_projectile::Queue projectiles;
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         std::optional<native_guest_action::Accepted> medkit_request;
         std::optional<native_guest_action::Outcome> action_receipt;
@@ -493,6 +498,7 @@ private:
             auto* r=find(h);u64 step{};
             if(!r||!r->managed||!r->participant||!r->participant->body_native_exact(step)||
                !sample_managed_life(r,lease,binding,step))return false;
+            if(r->managed->projectiles.pending())return false; // no new write before genuine pending impact is observed
             if(r->managed->medkit.active())return false; // active stock-rate restoration is not durable yet
             // The life preflight may consume a non-terminal stock strike
             // before the usual full pose publication. Keep the native CSE's
@@ -637,6 +643,21 @@ public:
         (void)inspect;
 #endif
         return false;
+    }
+    bool managed_projectile_ready(const CActor& target,const Observation& pose,u64 step){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        return projectile_owner(target,pose,step)!=nullptr;
+#else
+        (void)target;(void)pose;(void)step;return false;
+#endif
+    }
+    bool record_managed_projectile(const CActor& target,const Observation& pose,u64 step,u64 serial,
+            const IGameObject& source,const IGameObject& weapon,u16 bone,u16 material,float power,float ap,const Fvector& dir){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        return queue_managed_projectile(target,pose,step,serial,source,weapon,bone,material,power,ap,dir);
+#else
+        (void)target;(void)pose;(void)step;(void)serial;(void)source;(void)weapon;(void)bone;(void)material;(void)power;(void)ap;(void)dir;return false;
+#endif
     }
     // Only the typed quest reader may use this narrow contact path. The
     // canonical mutation still requires exact original metadata/contact and a

@@ -58,6 +58,16 @@ bool damage_settings(){
     return true;
 }
 }
+bool HostParticipant::prepare_damage_difficulty(){
+    if(!actor_||!g_actor||actor_==g_actor)return false;
+    if(damage_difficulty_!=int(g_SingleGameDifficulty)){
+        if(!damage_settings())return false; // no guessed immunity for an unknown mod/difficulty
+        actor_->conditions().LoadImmunities(pSettings->r_string("actor","immunities_sect"),pSettings);
+        actor_->OnDifficultyChanged(); // actual independent CActor: no global UI/actor0 mutation
+        damage_difficulty_=int(g_SingleGameDifficulty);
+    }
+    return actor_->HitProbability()==g_actor->HitProbability();
+}
 bool HostParticipant::apply_static_impact(u64 after,u64 step,bool eligible){
     auto* level=anchor();if(!level||!resources_||!resources_->movement||!actor_||!active_body_intact()||!active_role_.alive())return false;
     auto* movement=resources_->movement;const auto& cfg=resources_->config.value;
@@ -69,14 +79,7 @@ bool HostParticipant::apply_static_impact(u64 after,u64 step,bool eligible){
     if(!eligible||contact.speed<=cfg.crash_min||!level->game||!OnServer()||GameID()!=eGameIDSingle||GodMode())return true;
     if(movement->fMinCrashSpeed!=cfg.crash_min||movement->fMaxCrashSpeed!=cfg.crash_max||cfg.crash_max<=cfg.crash_min||
        (movement->block_damage_step_end!=u64(-1)&&contact.step<movement->block_damage_step_end))return true;
-    if(damage_difficulty_!=int(g_SingleGameDifficulty)){
-        if(!damage_settings())return true; // no guessed immunity for an unknown mod/difficulty
-        actor_->conditions().LoadImmunities(pSettings->r_string("actor","immunities_sect"),pSettings);
-        actor_->OnDifficultyChanged(); // actual independent CActor: no global UI/actor0 mutation
-        damage_difficulty_=int(g_SingleGameDifficulty);
-    }
-    if(actor_->HitProbability()!=g_actor->HitProbability()||
-       actor_->conditions().GetHitImmunity(ALife::eHitTypeStrike)!=g_actor->conditions().GetHitImmunity(ALife::eHitTypeStrike))return true;
+    if(!prepare_damage_difficulty()||actor_->conditions().GetHitImmunity(ALife::eHitTypeStrike)!=g_actor->conditions().GetHitImmunity(ALife::eHitTypeStrike))return true;
     const float power=(contact.speed-cfg.crash_min)/(cfg.crash_max-cfg.crash_min);
     if(!std::isfinite(power)||power<=0.f||power>1000.f)return true;
     return actor_->conditions().OXRMP_ApplyStaticStrike(actor_,power,contact.direction);

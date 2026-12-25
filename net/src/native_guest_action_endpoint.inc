@@ -1,5 +1,5 @@
 bool Endpoint::enable_native_guest_action_host(std::uint8_t capabilities){
-    if(!capabilities||(capabilities&~native_guest_action::all_caps))return false;
+    if(!capabilities||(capabilities&~native_guest_action::full_caps))return false;
     if(!p_->server||!p_->dropin||!p_->native_guest_role_host_enabled||!p_->local_control_address||!is_ready()||!ground_generation())return false;
     p_->native_guest_action_enabled=capabilities;return true;
 }
@@ -11,7 +11,11 @@ bool Endpoint::subscribe_native_guest_action(const bootstrap::Offer& verified,co
     const auto last=p_->native_guest_action_subscribed_at;
     if(last!=Clock::time_point{}&&now>=last&&now-last<std::chrono::milliseconds(500))return true;
     role->op=nr::Op::acknowledge;
-    if(enet_list_size(&p_->remote->outgoingCommands)>=24||!send_bytes(p_->remote,na::wire::encode(na::Request{*role,na::Verb::subscribe,0})))return false;
+    // New peers negotiate pickup once; a host with the old closed codec
+    // simply ignores that ordinal-zero subscribe. Fall back to the original
+    // nonmutating subscribe without ever retrying an inventory action.
+    const auto verb=last==Clock::time_point{}?na::Verb::subscribe_pickup:na::Verb::subscribe;
+    if(enet_list_size(&p_->remote->outgoingCommands)>=24||!send_bytes(p_->remote,na::wire::encode(na::Request{*role,verb,0})))return false;
     p_->native_guest_action_subscribed_at=now;return true;
 }
 std::optional<native_guest_action::Outcome> Endpoint::native_guest_action_view(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& owner)const{
@@ -24,7 +28,8 @@ std::optional<native_guest_action::Outcome> Endpoint::native_guest_action_view(c
     if(p_->native_guest_action_outstanding){
         // A stock world drop can need its native ALife/Level appearance
         // witness for up to eight seconds. Waiting is not a new request.
-        const auto limit=p_->native_guest_action_outstanding->verb==na::Verb::drop_medkit?std::chrono::seconds(10):std::chrono::seconds(3);
+        const auto verb=p_->native_guest_action_outstanding->verb;
+        const auto limit=(verb==na::Verb::drop_medkit||verb==na::Verb::pickup_medkit)?std::chrono::seconds(10):std::chrono::seconds(3);
         return na::Outcome{now-p_->native_guest_action_sent<limit?na::Status::waiting:na::Status::recovery};
     }
     return response->value;

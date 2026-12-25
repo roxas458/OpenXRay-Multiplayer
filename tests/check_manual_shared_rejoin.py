@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Read-only source composition audit for ordinary QuickLoad rejoin."""
+from pathlib import Path
+import argparse
+import sys
+import subprocess
+import tempfile
+root=Path(__file__).resolve().parents[1]
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--engine',type=Path,required=True)
+args=parser.parse_args()
+sys.path.insert(0,str(root/'tools'))
+from patch_environment import environment_edits
+from patch_native_guest_lifecycle import edits as lifecycle_edits
+from patch_checkpoints import checkpoint_edits
+
+def ordered(source,*keys):
+    at=0
+    for key in keys: at=source.index(key,at)+len(key)
+
+def text(name): return (root/'adapters/openxray16'/name).read_text(encoding='utf-8-sig')
+# Read the exact pinned stock revision even if the user's local engine has
+# already been patched. Only a temporary source tree is populated; no build.
+PIN='e973013044fd9afcfa4eb214a811988d14b71a0d'
+files=('GamePersistent.cpp','ui/UIInventoryUtilities.cpp','alife_storage_manager.h','alife_storage_manager.cpp',
+       'alife_update_manager.cpp','game_sv_single.cpp','Level_network_messages.cpp','Level.cpp','Level_network.cpp',
+       'xrServer.h','xrServer.cpp','xrServer_sls_clear.cpp','xrServer_Disconnect.cpp','xrServer_CL_disconnect.cpp',
+       'xrServer_CL_connect.cpp','alife_simulator_base.cpp')
+with tempfile.TemporaryDirectory(prefix='oxrmp-manual-shared-load-source-') as name:
+    engine=Path(name);stockdir=engine/'src/xrGame'
+    for file in files:
+        path=stockdir/file;path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_bytes(subprocess.check_output(['git','-C',str(args.engine),'show',PIN+':src/xrGame/'+file]))
+    patch=environment_edits(engine)
+    checkpoint=checkpoint_edits(engine)
+    # The real composer adds the ordinary runtime include before lifecycle.
+    prior={**checkpoint,**patch}
+    for file in ('Level.cpp','Level_network.cpp'):
+        path=stockdir/file;data=path.read_bytes();nl=b'\r\n' if b'\r\n' in data else b'\n'
+        key=b'#include "pch_script.h"';assert data.count(key)==1
+        prior[path]=data.replace(key,key+nl+b'#include "runtime_api.hpp"',1)
+    patched=lifecycle_edits(engine,prior)
+    source=patched[stockdir/'GamePersistent.cpp'].decode().replace('\r\n','\n')
+    stock=patched[stockdir/'alife_storage_manager.cpp'].decode()
+quick=source[source.index('if (E == eQuickLoad)'):source.index('if (E == eDemoStart)')]
+ordered(quick,'engine_before(', 'const bool party_event=', 'if (!party_event)', 'manual_load_requested(', 'ordinary_load_begin()',
+        'Level().remove_objects()', 'game->restart_simulator(saved_name)', 'manual_load_event_ended()')
+ordered(stock,'party_rollback::recovery_image(', 'unload();','groups().on_after_game_load()', 'VERIFY(graph().actor())', 'party_rollback::loaded(')
+rollback=text('party_rollback_runtime.inc')
+request=rollback[rollback.index('void manual_load_requested('):rollback.index('void manual_load_event_ended(')]
+ordered(request,'managed_requested()', 'loaded_lineage.kind', 'observer_context()', 'private_owner_retired()', 'io::separate(', 'Run::request(')
+read=rollback[rollback.index('bool recovery_image('):rollback.index('void loaded(')]
+ordered(read,'native_shutdown()', 'fence_local(true)', 'private_loaded.begin(', 'manual_rejoin->input(')
+loaded=rollback[rollback.index('void loaded('):rollback.index('void event_ended(')]
+ordered(loaded,'private_loaded.finish(', 'private_loaded.current(', 'manual_rejoin->loaded(', 'native::ordinary_load_verified()')
+tick=rollback[rollback.index('else if(r.manual_rejoin&&r.manual_rejoin->awaiting_live())'):]
+ordered(tick,'observer_context(true)', 'private_loaded.current(', 'private_owner_retired()', 'Life::alive', 'manual_rejoin->restore(', 'ordinary_load_actor(true)')
+export=rollback[rollback.index('void rejoin_export('):rollback.index('bool host_recovery_key()')]
+ordered(export,'manual_ready?', 'manual_rejoin->prepare(', 'host_save_started()', 'oxrmp_checkpoint(', 'manual_rejoin->entered()', 'host_save_completed()')
+capture=text('pending_inventory_native.inc');capture=capture[capture.index('Capture capture(){'):capture.index('void finish(bool published)')]
+ordered(capture,'if(failed_)','manual_rejoin_capture()', 'managed_state(', 'private_route_native::capture_for_writer()', 'custody_.engaged()')
+run=text('manual_shared_rejoin.hpp')
+ordered(run,'load_checkpoint(', 'exact_group(', 'group_exact(')
+assert 'source_slot_!=slot' in run and 'phase_!=Phase::input' in run and 'phase_!=Phase::loaded' in run
+assert 'world_epoch<=source_.owner.world_epoch' in run and 'phase_!=Phase::captured' in run
+assert 'oxrmp_cp_153_' in run and 'Store::join' not in run and 'personal::starter' not in run
+new_game=rollback[rollback.index('void local_lineage_new_game()'):rollback.index('void local_lineage_loaded(')]
+assert 'manual_rejoin.reset()' in new_game
+travel=rollback[rollback.index('bool begin_travel()'):rollback.index('bool awaiting_actor()')]
+assert 'manual_rejoin.reset()' in travel
+print('MANUAL_SHARED_REJOIN_SOURCE_OK ordinary local load -> exact stock receipt/group -> one exclusive native writer, no guest Ready')

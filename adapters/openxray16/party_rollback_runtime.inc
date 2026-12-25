@@ -14,6 +14,7 @@
 #include "xrServerEntities/xrServer_Objects_ALife_Monsters.h"
 #include "party_life.hpp"
 #include "host_only_recovery.hpp"
+#include "manual_shared_rejoin.hpp"
 #include "game_sv_single.h"
 #include "party_rollback_travel.hpp"
 #include "rescue_transport.hpp"
@@ -50,6 +51,7 @@ struct Runtime {
     bool busy=false,committed=false,unmanaged_load=false;
     bool managed_frozen=false,managed_schedule=false,managed_revoke=false;
     std::optional<host_only_rollback::Resume> rejoin;
+    std::optional<manual_shared_rejoin::Run> manual_rejoin;
     std::uint64_t rejoin_until=0;
     bool rejoin_writing=false;
     bool authorized=false,observed_load=false,event_returned=false;
@@ -150,6 +152,13 @@ bool matching_host_actor(){
     if(!graph_name||!live_name||std::strcmp(graph_name,live_name)||
        campaign_level_id(std::string("openxray16:")+graph_name)!=r.level)return false;
     return true;
+}
+bool private_owner_retired()noexcept{
+    return g_pGameLevel&&Level().Server&&Level().Server->GetClientsCount()==1
+#if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
+        &&!Level().Objects.OXRMP_HasHostParticipantRow()
+#endif
+        ;
 }
 // Only the explicitly selected host-side pending observer experiment. Never
 // expand the actual Ready roster or use a synthetic companion CSE as actor.
@@ -308,7 +317,7 @@ void local_lineage_new_game() noexcept {
     pending_inventory::native_shutdown();
     if(impl::observer_recovery.requires_pinned())impl::observer_recovery.invalidate();
     else{impl::observer_recovery.clear();impl::observer_actor_until=0;}
-    impl::r.rejoin.reset();impl::r.rejoin_writing=false;impl::r.rejoin_until=0;
+    impl::r.rejoin.reset();impl::r.manual_rejoin.reset();impl::r.rejoin_writing=false;impl::r.rejoin_until=0;
     impl::private_loaded.clear();impl::loaded_lineage={dropin_lineage::Kind::unmarked,{}};
 }
 void local_lineage_loaded(const void* bytes,std::size_t n) noexcept {
@@ -369,6 +378,33 @@ std::optional<pending_inventory::LoadedCheckpoint> host_loaded_checkpoint() noex
         const auto live=host_writer_scope();if(!live.valid()||live.members.size()!=1)return {};
         return private_loaded.current(loaded_lineage,live.world,live.level,live.actor);
     }catch(...){return {};}
+}
+// Only the actual untagged Local QuickLoad handler initiates this request.
+// A configured managed host may intentionally rewind an older shared save;
+// don't inspect or carry the guest's unsaved ruck from the discarded world.
+void manual_load_requested(const char* local_slot) noexcept {
+    using namespace impl;
+    r.manual_rejoin.reset();
+    try{
+        if(!pending_inventory::managed_requested()||!dropin_local::opt_in()||loaded_lineage.kind!=dropin_lineage::Kind::marked||
+           observer_recovery.requires_pinned()||!native::is_host()||!native::shared_campaign())return;
+        const auto ctx=observer_context();
+        if(ctx&&private_owner_retired()&&dropin_local::io::separate(ctx->transfer,directory()))
+            r.manual_rejoin=manual_shared_rejoin::Run::request(*ctx,loaded_lineage.id,local_slot,now());
+    }catch(...){r.manual_rejoin.reset();}
+}
+void manual_load_event_ended() noexcept {
+    using namespace impl;
+    if(r.manual_rejoin&&!r.manual_rejoin->event_ended())r.manual_rejoin.reset();
+}
+std::optional<personal_checkpoint_native::Capture> manual_rejoin_capture() noexcept {
+    using namespace impl;
+    if(!r.rejoin_writing||!r.manual_rejoin||r.rejoin)return {};
+    try{
+        const auto ctx=observer_context();const auto loaded=host_loaded_checkpoint();
+        if(ctx&&loaded)if(auto capture=r.manual_rejoin->take(*ctx,{loaded->world,loaded->campaign,loaded->key,loaded->actor}))return capture;
+    }catch(...){}
+    return personal_checkpoint_native::Capture{personal_checkpoint_native::CaptureState::blocked,{},{},{}};
 }
 bool watch_host_baseline() noexcept {
     if(native_write_blocked()||!native_custody_clear())return false;
@@ -517,46 +553,51 @@ bool enter_rejoin_writer(const char* local_slot) noexcept{
     using namespace impl;
     try{
         if(!r.rejoin_writing||r.managed_frozen||typed_story_unsafe()||native_write_blocked()||!native_custody_clear())return false;
-        if(!r.rejoin)return private_route_native::enter_arrival_rejoin_writer(local_slot);
+        if(!r.rejoin&&!r.manual_rejoin)return private_route_native::enter_arrival_rejoin_writer(local_slot);
         const auto ctx=observer_context();const auto loaded=host_loaded_checkpoint();
-        return ctx&&loaded&&r.rejoin->enter(local_slot,*ctx,{loaded->world,loaded->campaign,loaded->key,loaded->actor});
+        if(!ctx||!loaded)return false;
+        const host_only_rollback::StockFacts facts{loaded->world,loaded->campaign,loaded->key,loaded->actor};
+        return r.rejoin?r.rejoin->enter(local_slot,*ctx,facts):r.manual_rejoin->enter(local_slot,*ctx,facts);
     }catch(...){return false;}
 }
 namespace impl {
 void rejoin_export(std::uint64_t t){
-    const bool arrival=!r.rejoin&&private_route_native::arrival_rejoin_waiting();
-    if(!r.rejoin&&!arrival)return;
+    const bool manual_ready=!r.rejoin&&r.manual_rejoin&&r.manual_rejoin->ready();
+    const bool arrival=!r.rejoin&&!manual_ready&&private_route_native::arrival_rejoin_waiting();
+    if(!r.rejoin&&!manual_ready&&!arrival)return;
     if(arrival&&!r.rejoin_until)r.rejoin_until=t+15000;
     const auto fail=[arrival](){
         if(arrival)private_route_native::invalidate();
-        r.rejoin.reset();r.rejoin_writing=false;r.rejoin_until=0;
+        r.rejoin.reset();r.manual_rejoin.reset();r.rejoin_writing=false;r.rejoin_until=0;
         notify("New common join snapshot not verified. Load or save a verified host checkpoint manually before reconnecting.",
                u8"Новый общий снимок входа не подтверждён. Загрузите или сохраните проверенную точку хоста вручную перед подключением.");
     };
     try{
     if(!session()||t>=r.rejoin_until||r.managed_frozen||typed_story_unsafe()){fail();return;}
-    if(r.package){if(arrival)private_route_native::invalidate();r.rejoin.reset();r.rejoin_until=0;return;} // a newer manual writer already won
+    if(r.package){if(arrival)private_route_native::invalidate();r.rejoin.reset();r.manual_rejoin.reset();r.rejoin_until=0;return;} // a newer manual writer already won
     if(native_write_blocked()||!native_custody_clear()||r.busy||r.committed||r.ticket||manual.held||native::ordinary_host_pending()||
        checkpoints::travel_active()||!safe_save()||Device.Paused())return;
     if(!native::companion_authority().open())return; // stock world barrier opens on the following fresh owner frame
     const auto ctx=observer_context();const auto loaded=host_loaded_checkpoint();
     if(!ctx||!loaded||baseline_sequence==UINT32_MAX||!FS.path_exist("$game_saves$")){fail();return;}
+    const host_only_rollback::StockFacts facts{loaded->world,loaded->campaign,loaded->key,loaded->actor};
     const auto slot=arrival?private_route_native::prepare_arrival_rejoin(baseline_sequence+1):
-        r.rejoin->prepare(*ctx,{loaded->world,loaded->campaign,loaded->key,loaded->actor},baseline_sequence+1);
+        manual_ready?r.manual_rejoin->prepare(*ctx,facts,baseline_sequence+1):r.rejoin->prepare(*ctx,facts,baseline_sequence+1);
     const auto* path=FS.get_path("$game_saves$")->m_Path;
     if(!slot||!path||std::strlen(path)+slot->size()+5+std::strlen(SAVE_EXTENSION)>=sizeof(string_path)){fail();return;}
     r.rejoin_writing=true;
     const auto generation=baseline_sequence;
     host_save_started(); // actual independent group from the exact stock input
     const bool wrote=const_cast<CALifeSimulator*>(ai().get_alife())->oxrmp_checkpoint(slot->c_str(),true);
-    const bool entered=arrival?private_route_native::arrival_rejoin_entered():(r.rejoin&&r.rejoin->entered());
+    const bool entered=arrival?private_route_native::arrival_rejoin_entered():
+        manual_ready?(r.manual_rejoin&&r.manual_rejoin->entered()):(r.rejoin&&r.rejoin->entered());
     if(wrote&&entered)host_save_completed();
     else personal_checkpoint_native::finish(false);
     if(arrival)private_route_native::finish_arrival_rejoin();
     // Disk writer may have succeeded but group/lineage or publication failed.
     // The pinned original recovery slot remains; never retry the same slot.
     if(!r.package||r.package->base.generation<=generation){fail();return;}
-    r.rejoin.reset();r.rejoin_writing=false;r.rejoin_until=0;
+    r.rejoin.reset();r.manual_rejoin.reset();r.rejoin_writing=false;r.rejoin_until=0;
     notify("A fresh common host snapshot is verified. Guests can reconnect to this exact level.",
            u8"Новый общий снимок хоста подтверждён. Игроки могут подключиться к этой локации снова.");
     }catch(...){personal_checkpoint_native::finish(false);fail();}
@@ -630,7 +671,13 @@ bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged
     private_loaded.clear();
     const auto* role=std::getenv("OXRMP_MODE");
     // Stock loading may occur before the shared host endpoint is ready.
-    if(private_input&&dropin_local::opt_in()&&role&&!std::strcmp(role,"host"))private_loaded.begin(slot,bytes,n);
+    const bool native_input=private_input&&dropin_local::opt_in()&&role&&!std::strcmp(role,"host")&&private_loaded.begin(slot,bytes,n);
+    if(r.manual_rejoin){
+        const auto authority=native::companion_authority();
+        if(!native_input||tagged||!g_pGameLevel||!Level().Server||!authority.endpoint||
+           !r.manual_rejoin->input(slot,authority.session,native::campaign_level(),&Level(),Level().Server,
+                 native::ordinary_host_pending()&&!authority.world,tagged,now()))r.manual_rejoin.reset();
+    }
     if(!tagged)native::ordinary_load_begin(); // also covers direct native loads not using QuickLoad
     return slot&&bytes&&manual.held&&manual.slot==slot&&manual.held->bytes.size()==n&&
         std::memcmp(bytes,manual.held->bytes.data(),n)==0;
@@ -668,6 +715,11 @@ void loaded(const char* slot,const party_disk::Pinned& bytes,bool matched) noexc
         return;
     }
     if(!bytes){
+        if(r.manual_rejoin&&(!actual||!r.manual_rejoin->loaded({actual->world,actual->campaign,actual->key,actual->actor}))){
+            r.manual_rejoin.reset();
+            try{notify("Loaded stock save has no exact private party group. Automatic rejoin withheld.",
+                   u8"В загруженном сохранении нет подтверждённой личной группы. Автоматическое подключение отложено.");}catch(...){}
+        }
         r.managed_frozen=false; // regular local recovery verified by the stock reader
         native::ordinary_load_verified(); // after stock load(), groups and VERIFY(graph().actor())
         if(matched){manual.verified=true;manual.epoch=native::connection_epoch();}
@@ -713,6 +765,7 @@ bool begin_travel(){
     if(!native::shared_campaign())return true;
     if(!native::is_host()||blocks_travel()||!disarm_travel(r.host,r.guest,now()))return false;
     fence_local();observer_recovery.clear();observer_actor_until=0;r.baseline.clear();private_loaded.clear(); // the confirmed native route no longer names this snapshot
+    r.rejoin.reset();r.manual_rejoin.reset();r.rejoin_writing=false;r.rejoin_until=0;
     r.life.stop();
     // Send invalidation on the reliable channel before the local route request.
     for(const auto& row:r.host.take())if(row.first!=1)native::rescue_send(row.first,row.second);
@@ -743,6 +796,23 @@ void tick(){
                     if(!r.rejoin)notify("Host checkpoint restored. Save again to verify a new shared snapshot before reconnecting observers.",
                         u8"Сохранение хоста восстановлено. Сохранитесь заново для общего снимка и повторного подключения наблюдателей.");
                 }else{private_loaded.clear();Msg("! OXRMP: host recovery actor/group did not match; world remains fenced");}
+            }
+        }else if(r.manual_rejoin&&r.manual_rejoin->awaiting_live()){
+            // Old protected owner was already retired by the actual stock
+            // QuickLoad. The loaded durable group and the first matching
+            // living native replacement actor must agree before unfreezing.
+            if(r.manual_rejoin->expired(t)){
+                r.manual_rejoin.reset();native::ordinary_load_actor(matching_host_actor());
+            }else if(const auto ctx=observer_context(true)){
+                const auto loaded=private_loaded.current(loaded_lineage,ctx->owner.world,ctx->owner.level,ctx->owner.actor_id);
+                if(loaded&&private_owner_retired()&&observer_life(g_actor->GetfHealth())==host_only_rollback::Life::alive&&
+                   r.manual_rejoin->restore(*ctx,{loaded->world,loaded->campaign,loaded->key,loaded->actor},t)){
+                    r.rejoin_until=t+15000;native::ordinary_load_actor(true);
+                }else{
+                    r.manual_rejoin.reset();native::ordinary_load_actor(matching_host_actor());
+                    notify("Loaded host owner or private group did not match. No automatic rejoin.",
+                           u8"Хост или личная группа не совпали с сохранением. Автоматического подключения нет.");
+                }
             }
         }else if(!observer_recovery.fenced())native::ordinary_load_actor(matching_host_actor());
     }

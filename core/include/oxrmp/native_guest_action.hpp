@@ -6,20 +6,29 @@ namespace oxrmp::native_guest_action {
 // OV11 is a dedicated managed participant's self-use request. There is no
 // target/item ID, amount, health value, slot, stock event or script payload.
 namespace nr=native_guest_role;
-enum class Verb:std::uint8_t {subscribe=1,use_medkit,drop_medkit};
-constexpr std::uint8_t use_medkit_cap=1,drop_medkit_cap=2,all_caps=use_medkit_cap|drop_medkit_cap;
-inline std::uint8_t capability(Verb v){return v==Verb::use_medkit?use_medkit_cap:v==Verb::drop_medkit?drop_medkit_cap:0;}
+enum class Verb:std::uint8_t {subscribe=1,use_medkit,drop_medkit,pickup_medkit,subscribe_pickup};
+// all_caps is the already deployed use/drop provider mask. Pickup needs a
+// separate explicit native-provider opt-in; existing host code never gains
+// its bit from a header-only update.
+constexpr std::uint8_t use_medkit_cap=1,drop_medkit_cap=2,pickup_medkit_cap=4,all_caps=use_medkit_cap|drop_medkit_cap;
+constexpr std::uint8_t full_caps=all_caps|pickup_medkit_cap;
+// Old peers cannot decode the new pickup bit. Their ordinary subscription
+// continues to receive only legacy bits. The new nonmutating ordinal-zero
+// subscribe verb explicitly negotiates the expanded closed vocabulary.
+inline bool subscription(Verb v){return v==Verb::subscribe||v==Verb::subscribe_pickup;}
+inline std::uint8_t negotiated_caps(std::uint8_t caps,bool pickup_protocol){return caps&(pickup_protocol?full_caps:all_caps);}
+inline std::uint8_t capability(Verb v){return v==Verb::use_medkit?use_medkit_cap:v==Verb::drop_medkit?drop_medkit_cap:v==Verb::pickup_medkit?pickup_medkit_cap:0;}
 enum class Status:std::uint8_t {idle=1,applied,denied,stale,recovery,waiting,pending}; // last two are LOCAL only
 struct Outcome{Status status=Status::denied;std::uint8_t medkits{};bool inventory_known{};std::uint8_t capabilities{};};
 inline bool valid(Outcome o){
-    if(o.status<Status::idle||o.status>Status::recovery||o.medkits>personal::capacity||(!o.inventory_known&&o.medkits)||(o.capabilities&~all_caps))return false;
+    if(o.status<Status::idle||o.status>Status::recovery||o.medkits>personal::capacity||(!o.inventory_known&&o.medkits)||(o.capabilities&~full_caps))return false;
     if(o.status==Status::stale||o.status==Status::recovery)return !o.inventory_known;
     if(o.status==Status::idle)return o.inventory_known;
     return o.status==Status::denied||o.inventory_known;
 }
 struct Request{nr::Frame ack;Verb verb;std::uint32_t ordinal{};};
 inline bool valid(const Request& r){return r.ack.op==nr::Op::acknowledge&&nr::valid(r.ack)&&
-    ((r.verb==Verb::subscribe&&!r.ordinal)||(capability(r.verb)&&r.ordinal));}
+    ((subscription(r.verb)&&!r.ordinal)||(capability(r.verb)&&r.ordinal));}
 struct Receipt{nr::Frame ack;std::uint32_t ordinal{};Outcome value;};
 inline bool valid(const Receipt& r){return r.ack.op==nr::Op::acknowledge&&nr::valid(r.ack)&&valid(r.value)&&
     (r.ordinal?r.value.status!=Status::idle:r.value.status!=Status::applied)&&

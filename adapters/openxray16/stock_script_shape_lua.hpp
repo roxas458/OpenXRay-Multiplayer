@@ -1,6 +1,7 @@
 #pragma once
 #include <lua.hpp>
 #include <luajit.h>
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -27,10 +28,25 @@ enum class Role {dialogue_condition,root_action};
 // Canonical story is deliberately not represented as a personal item owner.
 // An original two-speaker direct method acts on member (first) or contact
 // (second). Payment/reward plan is DATA, never authority to mutate either.
+enum class InfoMethod {has,not_has,dont_has,not_dont_has};
+struct InfoTest{
+    std::string id;InfoMethod method{};
+    bool expects_present()const noexcept{return method==InfoMethod::has||method==InfoMethod::not_dont_has;}
+    std::string identity()const{
+        switch(method){
+        case InfoMethod::has:return "story_has="+id;
+        case InfoMethod::not_has:return "story_not_has="+id;
+        case InfoMethod::dont_has:return "story_dont_has="+id;
+        case InfoMethod::not_dont_has:return "story_not_dont="+id;
+        }
+        return {};
+    }
+};
 struct Plan {
     std::optional<Supply> required,debit,credit;
     std::uint32_t money{};bool money_transfer{},to_contact{};
     std::optional<std::uint32_t> minimum_money{}; // pure first-speaker read, not a payment
+    std::optional<InfoTest> info_test{}; // shared campaign flag, not a guest-local info owner
 };
 namespace detail {
 struct Raw {
@@ -48,7 +64,35 @@ inline bool number(const Raw& raw,std::size_t& pos,std::uint32_t& out,std::size_
         if(!(b&128u))return !i||b!=0;
     }return false;
 }
-struct Code {std::vector<unsigned char> exact;unsigned params{};};
+struct Code {
+    std::vector<unsigned char> exact;unsigned params{};
+    std::vector<std::string> string_constants; // only an exact all-string leaf constant stream
+};
+inline bool bounded_info_id(std::string_view s)noexcept{
+    // Match stock symbolic flag characters; reserve room for the precise
+    // review prefix (Frame.reviewed <=128). No quote, escape, newline or NUL
+    // may ever enter a generated literal template.
+    if(s.empty()||s.size()>112)return false;
+    for(const char c:s)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'||c==':'))return false;
+    return true;
+}
+inline std::vector<std::string> pure_strings(const Raw& raw,std::size_t p,std::size_t end,std::uint32_t gc,std::uint32_t num){
+    // Pinned LuaJIT 5a5cd82 src/lj_bcdump.h: KGC string type=5+byte length;
+    // after instructions and zero upvalue slots. Direct method+literal has
+    // no numeric constants and at most two string constants. This extraction
+    // does NOT authorize anything; the COMPLETE prototype must still match.
+    if(!gc||gc>2||num||p>end)return {};
+    std::vector<std::string> out;
+    while(gc--){
+        std::uint32_t type{};if(!number(raw,p,type,end)||type<5)return {};
+        const auto n=type-5;if(!n||n>112||n>end-p)return {};
+        const std::string value(reinterpret_cast<const char*>(raw.bytes.data()+p),n);
+        if(!bounded_info_id(value))return {};
+        out.push_back(value);p+=n;
+    }
+    if(p!=end)return {};
+    return out;
+}
 // LuaJIT bytecode dump v2 (lj_bcdump.h). Compare complete flags, prototype
 // instruction stream and all constants; remove ONLY chunk name/debug spans.
 // One leaf prototype, no upvalues, children, varargs, FFI, unknown format.
@@ -71,6 +115,7 @@ inline std::optional<Code> normalized(const Raw& raw){
     result.exact.push_back(static_cast<unsigned char>(flags&~2u));
     result.exact.insert(result.exact.end(),raw.bytes.begin()+begin,raw.bytes.begin()+prefix);
     result.exact.insert(result.exact.end(),raw.bytes.begin()+p,raw.bytes.begin()+end-debug);
+    result.string_constants=pure_strings(raw,p+std::size_t(bc)*4,end-debug,gc,num);
     return result;
 }
 inline bool identifier(std::string_view s)noexcept{
@@ -126,6 +171,23 @@ inline std::optional<Plan> review(lua_State* vm,std::string_view callback,Role r
         const auto actual=detail::actual(vm,callback);if(!actual)return {};
         detail::Scratch scratch;if(!scratch.vm)return {};
         if(role==Role::dialogue_condition){
+            // Match only the exact pinned stock boolean bindings. Candidate
+            // literal is extracted from actual local stripped prototype; the
+            // entire regenerated prototype proves it is a direct first-
+            // speaker method, with no global, upvalue or dynamic evaluation.
+            for(const auto& id:actual->string_constants){
+                const auto literal="(\""+id+"\")";
+                for(const auto method:{InfoMethod::has,InfoMethod::not_has,InfoMethod::dont_has,InfoMethod::not_dont_has}){
+                    const bool positive_method=method==InfoMethod::has||method==InfoMethod::not_has;
+                    const auto* name=positive_method?"has_info":"dont_has_info";
+                    if(std::find(actual->string_constants.begin(),actual->string_constants.end(),name)==actual->string_constants.end())continue;
+                    const bool negate=method==InfoMethod::not_has||method==InfoMethod::not_dont_has;
+                    const auto body=std::string(negate?"return not a:":"return a:")+name+literal;
+                    if(detail::matches(scratch.vm,*actual,body)){
+                        Plan predicate{};predicate.info_test=InfoTest{id,method};return predicate;
+                    }
+                }
+            }
             for(const auto k:supplies)if(detail::matches(scratch.vm,*actual,"return "+detail::item(k,"a")+" ~= nil"))return Plan{k,{},{},0,false};
             // Stock script_game_object_script3 binds money() directly to
             // CScriptGameObject::Money, i.e. first speaker's native get_money.

@@ -410,6 +410,12 @@ public:
         // even if the package or group is no longer available.
         frozen_=true;capture_pending_=true;
         if(failed_)return {CaptureState::blocked,{},{},{}};
+        if(auto manual=party_rollback::manual_rejoin_capture()){
+            if(manual->state==CaptureState::captured&&manual->members.size()==1&&managed_requested()&&managed_state(manual->members.front().state)){
+                known_=manual->members.front().key;return std::move(*manual);
+            }
+            return {CaptureState::blocked,{},{},{}};
+        }
         if(auto arrived=private_route_native::capture_for_writer()){
             if(arrived->state==CaptureState::captured&&arrived->members.size()==1&&(managed_requested()?managed_state(arrived->members.front().state):(personal::valid(arrived->members.front().state)&&medkit_count(arrived->members.front().state)<=1))){
                 known_=arrived->members.front().key;return std::move(*arrived);

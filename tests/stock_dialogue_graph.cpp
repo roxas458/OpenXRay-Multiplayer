@@ -141,6 +141,36 @@ int main(){
     auto threshold_changed=money_checked;threshold_changed.reviewed["2"]="money_at_least=200";
     CHECK(!pay.choose(threshold_changed,offer->token,"0",now)&&!pay.active());
 
+    // Canonical stock flags are read from one immutable host snapshot. No
+    // missing provider may impersonate a known absent infoportion.
+    const sd::InfoFlags story_flags{"world_ready","prior_job_done"};
+    sd::InfoReads witness;
+    CHECK(sd::info_predicate(story_flags,witness,"prior_job_done",true)==true);
+    CHECK(sd::info_predicate(story_flags,witness,"not_received",false)==true);
+    CHECK(sd::info_predicate(story_flags,witness,"world_ready",false)==false);
+    CHECK(!sd::info_predicate(story_flags,witness,"",false));
+    auto story_checked=f;story_checked.graph.nodes[2].condition="check_story";
+    story_checked.reviewed={{"2","story_has=prior_job_done"}};
+    story_checked.info_reads={{"prior_job_done",true}};
+    offer=pay.begin(story_checked,now);CHECK(offer);first=pay.choose(story_checked,offer->token,"0",now);
+    CHECK(first&&first->next);done=pay.choose(story_checked,first->next->token,"2",now);
+    CHECK(done&&done->quest&&done->quest->give_info==grant.give_info&&!pay.active());
+    offer=pay.begin(story_checked,now);CHECK(offer);
+    auto stale_flags=story_checked;stale_flags.info_reads["prior_job_done"]=false;stale_flags.eligible.erase("2");
+    CHECK(!pay.choose(stale_flags,offer->token,"0",now)&&!pay.active());
+    auto masked=story_checked;masked.graph.nodes[3].condition="check_story_other";masked.graph.nodes[3].have={"not_received"};
+    masked.reviewed["3"]="story_has=world_ready";masked.info_reads["world_ready"]=true;
+    masked.info_reads["not_received"]=false;masked.eligible.erase("3");
+    offer=pay.begin(masked,now);CHECK(offer);
+    auto hidden_change=masked;hidden_change.info_reads["world_ready"]=false;
+    // XML keeps that sibling ineligible both before and after the canonical
+    // predicate changed. The unchanged combined eligibility is insufficient.
+    CHECK(!pay.choose(hidden_change,offer->token,"0",now)&&!pay.active());
+    offer=pay.begin(story_checked,now);CHECK(offer);
+    auto rebound_flag=story_checked;rebound_flag.reviewed["2"]="story_has=world_ready";
+    rebound_flag.info_reads={{"world_ready",true}};
+    CHECK(!pay.choose(rebound_flag,offer->token,"0",now)&&!pay.active());
+
     lease.retire();CHECK(!s.current(unavailable,now));
     std::cout<<"STOCK_DIALOGUE_GRAPH_OK exact alternating source graph, one terminal effect, replay/ambiguity/expiry rejected\n";
 }

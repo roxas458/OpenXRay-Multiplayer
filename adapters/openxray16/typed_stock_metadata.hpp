@@ -103,6 +103,16 @@ inline bool loaded_unlocks(const CInfoPortion& p,const std::vector<std::string>&
     if(!p.get_sd()||!p.get_sd()->IsLoaded())return false;
     const auto loaded=strings(p.DialogNames());return loaded&&*loaded==names;
 }
+// Copy only the exact installed canonical story rows. No private guest info
+// registry, no lazy row construction. Null/null means stock has no received
+// rows (known empty), not permission to read an unverified owner.
+template<class Rows> std::optional<stock_dialogue::InfoFlags> campaign_info_flags(const Rows* canonical,const Rows* installed){
+    if(canonical!=installed||(canonical&&canonical->size()>8192))return {};
+    stock_dialogue::InfoFlags known;
+    if(canonical)for(const auto& row:*canonical)
+        if(!row.info_id.c_str()||!id(row.info_id.c_str())||!known.emplace(row.info_id.c_str()).second)return {};
+    return known;
+}
 template<class Rows,class NpcTopics,class Read> std::optional<std::vector<shared_str>> campaign_topics(
     const Rows* canonical,const Rows* installed,const NpcTopics& npc,Read&& read){
     if(canonical!=installed||(canonical&&canonical->size()>8192)||npc.size()>64)return {};

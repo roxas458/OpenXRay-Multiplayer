@@ -35,7 +35,16 @@ def main():
     assert 'lua_pcall(vm,' not in classifier and 'luaL_loadbuffer(vm,' not in classifier
     assert '"return a:money() >= "+v' in classifier and '"return "+v+" <= a:money()"' in classifier
     predicate=native[native.index('std::optional<bool> graph_predicate('):native.index('std::optional<GraphInspection> inspect_graph(')]
-    ordered(predicate,'story.HasInfo','stock_script_shape::review','verified_money_at_least(stamped,wallet','return allowed&&*enough')
+    ordered(predicate,'sd::info_predicate(known,reads,flag,true)','stock_script_shape::review','verified_money_at_least(stamped,wallet','return allowed&&*enough')
+    assert 'source.expects_present()' in predicate and 'identity=source.identity()' in predicate
+    assert 'story.HasInfo' not in predicate
+    info=native[native.index('std::optional<stock_dialogue::InfoFlags> canonical_info('):native.index('std::optional<std::vector<shared_str>> available_topics(')]
+    ordered(info,'&story!=g_actor','m_known_info_registry','owner_rows(registry)','objects_ptr()','metadata::campaign_info_flags')
+    assert 'const auto known=canonical_info(*g_actor)' in native and 'known!=canonical_info(*g_actor)' in native
+    assert 'graph_predicate(*known,frame.info_reads' in native and 'a.info_reads!=b.info_reads' in text('adapters/openxray16/stock_dialogue_graph.hpp')
+    assert 'result.string_constants=pure_strings' in classifier and 'detail::matches(scratch.vm,*actual,body)' in classifier
+    assert 'bounded_info_id(value)' in classifier and 'predicate.info_test=InfoTest{id,method}' in classifier
+    assert 'campaign_info_flags' in md and 'canonical!=installed' in md
     assert 'identity="money_at_least="+std::to_string' in predicate and 'wallet!=fresh_wallet' in native
     assert native.count('personal_currency::native::managed_wallet(')==2
 

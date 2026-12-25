@@ -69,14 +69,26 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     }
     return parity;
 }
+using InfoFlags=std::set<std::string>;
+using InfoReads=std::map<std::string,bool>;
+// Deliberately separate immutable canonical info from personal supplies. The
+// native caller must prove canonical ownership before copying its rows.
+inline std::optional<bool> info_predicate(const InfoFlags& known,InfoReads& witness,const std::string& flag,bool expected){
+    if(!tq::id(flag))return {};
+    const bool present=known.count(flag)!=0;
+    const auto r=witness.emplace(flag,present);
+    if(!r.second&&r.first->second!=present)return {}; // cannot mix different source snapshots
+    return present==expected;
+}
 struct Frame{
     tq::Scope scope;Graph graph;stock_quest::View journal;tq::BagStamp bags;
-    // Exact evaluated original info predicates and reviewed guest-only item
+    // Exact evaluated original canonical-info and personal item/money
     // predicates, NOT a peer's opinion of eligibility. An eligible terminal
     // whose original effect is unsupported is not a successful choice.
     std::set<std::string> eligible;std::map<std::string,tq::Definition> effects;
     std::map<std::string,std::string> reviewed; // exact local callback shape per predicate, empty key = topic
     std::string npc_label;
+    InfoReads info_reads{}; // exact per-flag results, even for an ineligible combined branch
 };
 inline bool valid(const Frame& f){
     const auto parity=roles(f.graph);
@@ -87,6 +99,8 @@ inline bool valid(const Frame& f){
     for(const auto& n:f.graph.nodes)if(!n.condition.empty())requires_review.insert(n.id);
     std::set<std::string> actual;for(const auto& [key,shape]:f.reviewed){if(shape.empty()||shape.size()>128)return false;actual.insert(key);}
     if(actual!=requires_review)return false;
+    if(f.info_reads.size()>25u*33u)return false;
+    for(const auto& read:f.info_reads)if(!tq::id(read.first))return false;
     for(const auto& [id,d]:f.effects){const auto* n=f.graph.get(id);if(!n||n->info.empty()||d.dialogue!=f.graph.id||
        d.phrase!=id||d.give_info!=n->info||!tq::compatible(d,f.journal)||!tq::projected_bags(d,f.scope,f.bags))return false;
         if(d.reward){
@@ -99,7 +113,7 @@ inline bool valid(const Frame& f){
 }
 inline bool same(const Frame& a,const Frame& b){
     if(!valid(a)||!valid(b)||!tq::same_scope(a.scope,b.scope)||!(a.graph==b.graph)||a.journal.book.rows!=b.journal.book.rows||a.journal.roots!=b.journal.roots||
-       !(a.bags==b.bags)||a.eligible!=b.eligible||a.reviewed!=b.reviewed||a.npc_label!=b.npc_label||a.effects.size()!=b.effects.size())return false;
+       !(a.bags==b.bags)||a.eligible!=b.eligible||a.reviewed!=b.reviewed||a.info_reads!=b.info_reads||a.npc_label!=b.npc_label||a.effects.size()!=b.effects.size())return false;
     for(const auto& [id,d]:a.effects){const auto it=b.effects.find(id);if(it==b.effects.end()||!tq::same_definition(d,it->second))return false;}
     return true;
 }

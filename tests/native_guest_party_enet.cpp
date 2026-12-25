@@ -153,6 +153,7 @@ int main(int argc,char** argv)try{
         b->ep.subscribe_native_guest_action(*b->offer,raven,b->grant,*b->local);
         (void)subscribe_owner(*a);(void)subscribe_owner(*b);
         const auto x=action_view(*a),y=action_view(*b);return x&&y&&x->status==na::Status::idle&&y->status==na::Status::idle;});
+    CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::pickup_medkit)); // old provider did not advertise pickup
     CHECK(!a->ep.submit_native_guest_action(*a->offer,raven,a->grant,*a->local,na::Verb::use_medkit));
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*b->local,na::Verb::use_medkit));
     wait("fox action dispatch",[&]{pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::use_medkit);});
@@ -192,15 +193,30 @@ int main(int argc,char** argv)try{
     wait("timeout is unresolved, not a retry",[&]{pump();const auto value=action_view(*a);
         CHECK(!host.handle_native_guest_action(*a->lease,consume)&&!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::drop_medkit));
         return value&&value->status==na::Status::recovery;},seconds(13));
+    // A real native provider must opt in separately; the transport test
+    // uses a fixture callback, not a stock CoP item or retail admission.
+    CHECK(host.enable_native_guest_action_host(na::full_caps));
     wait("fox async exact completion",[&]{pump();return host.complete_native_guest_action(*a->lease,{na::Status::applied,1,true});});
     CHECK(!host.complete_native_guest_action(*a->lease,{na::Status::applied,1,true}));
     wait("fox async private receipt",[&]{pump();const auto value=action_view(*a);return value&&value->status==na::Status::applied&&value->medkits==1;});
     CHECK(drops_started==1&&action_view(*b)->status==na::Status::idle);
+    CHECK(action_view(*a)->capabilities==na::full_caps&&action_view(*b)->capabilities==na::all_caps);
+    CHECK(!b->ep.submit_native_guest_action(*b->offer,raven,b->grant,*b->local,na::Verb::pickup_medkit));
+    wait("fox closed pickup verb",[&]{pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::pickup_medkit);});
+    unsigned pickup_calls=0;
+    wait("fox owner pickup completion",[&]{pump();CHECK(!host.handle_native_guest_action(*b->lease,consume));
+        return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
+            CHECK(req.request().verb==na::Verb::pickup_medkit&&req.request().ordinal==3&&req.lease().same_lifetime(*a->lease));++pickup_calls;
+            return na::Outcome{na::Status::applied,2,true}; // explicit fixture native post-count, no target claimed by guest
+        });});
+    wait("fox exact private pickup receipt",[&]{pump();const auto value=action_view(*a);return value&&value->status==na::Status::applied&&value->medkits==2;});
+    CHECK(pickup_calls==1&&action_view(*b)->medkits==3&&!host.handle_native_guest_action(*a->lease,consume));
+
     // Expired unconsumed action is rejected by the host; no effect, no
     // extension of arrival time. A deliberate fresh key can later retry.
     wait("Raven stale request",[&]{pump();return b->ep.submit_native_guest_action(*b->offer,raven,b->grant,*b->local,na::Verb::use_medkit);});
     wait("Raven definitive stale receipt",[&]{pump();const auto value=action_view(*b);return value&&value->status==na::Status::stale;});
-    CHECK(!host.handle_native_guest_action(*b->lease,consume)&&action_view(*b)->capabilities==na::all_caps);
+    CHECK(!host.handle_native_guest_action(*b->lease,consume)&&action_view(*b)->capabilities==na::full_caps);
     CHECK(host.enable_native_guest_dialogue_host());
     wait("both subscribe OV7",[&]{pump();const bool x=a->ep.subscribe_native_guest_dialogue(*a->offer,fox,a->grant,*a->local);
         const bool y=b->ep.subscribe_native_guest_dialogue(*b->offer,raven,b->grant,*b->local);return x&&y;});

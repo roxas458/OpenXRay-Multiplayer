@@ -97,6 +97,13 @@ int run(){
         auto changed=*source;changed.front()="other_topic";CHECK(!m::loaded_unlocks(portion,changed));
         // Actor 0's actual INFO_DATA rows supply unlocks, not an NPC's own knowledge or the guest's rows.
         KNOWN_INFO_VECTOR campaign;campaign.emplace_back("typed_info_fixture",42);KNOWN_INFO_VECTOR other;
+        const auto flags=m::campaign_info_flags(&campaign,&campaign);
+        CHECK(flags&&flags->count("typed_info_fixture")&&!flags->count("not_received"));
+        CHECK(!m::campaign_info_flags(&campaign,&other));
+        const auto empty=m::campaign_info_flags<KNOWN_INFO_VECTOR>(nullptr,nullptr);
+        CHECK(empty&&empty->empty());
+        auto duplicated=campaign;duplicated.push_back(campaign.front());
+        CHECK(!m::campaign_info_flags(&duplicated,&duplicated));
         DIALOG_ID_VECTOR npc;npc.emplace_back("local_topic");npc.emplace_back("ask_about_job");
         unsigned reads=0;auto read=[&](const shared_str& key)->std::optional<std::vector<std::string>>{
             ++reads;return key=="typed_info_fixture"?source:std::nullopt;

@@ -36,6 +36,40 @@ end
 stock_fixture.cash_dynamic=function(player,npc,dialog,phrase,next_phrase)
     return player:money() >= npc:money()
 end
+stock_fixture.has_story=function(player,npc,dialog,phrase,next_phrase)
+    return player:has_info("zat_b30_actor_met")
+end
+stock_fixture.lacks_story=function(player,npc,dialog,phrase,next_phrase)
+    return not player:has_info("zat_b30_job_done")
+end
+stock_fixture.dont_has_story=function(player,npc,dialog,phrase,next_phrase)
+    return player:dont_has_info("zat_b30_job_done")
+end
+stock_fixture.not_dont_has_story=function(player,npc,dialog,phrase,next_phrase)
+    return not player:dont_has_info("zat_b30_actor_met")
+end
+stock_fixture.info_wrong_speaker=function(player,npc,dialog,phrase,next_phrase)
+    return npc:has_info("zat_b30_actor_met")
+end
+stock_fixture.info_dynamic=function(player,npc,dialog,phrase,next_phrase)
+    return player:has_info(npc:name())
+end
+stock_fixture.info_impure=function(player,npc,dialog,phrase,next_phrase)
+    player:give_money(100)
+    return player:has_info("zat_b30_actor_met")
+end
+stock_fixture.info_combined=function(player,npc,dialog,phrase,next_phrase)
+    return player:has_info("zat_b30_actor_met") and player:has_info("another_flag")
+end
+stock_fixture.info_escaped=function(player,npc,dialog,phrase,next_phrase)
+    return player:has_info("bad'flag")
+end
+stock_fixture.info_empty=function(player,npc,dialog,phrase,next_phrase)
+    return player:has_info("")
+end
+stock_fixture.info_embedded_zero=function(player,npc,dialog,phrase,next_phrase)
+    return player:has_info("bad\000flag")
+end
 stock_fixture.sell=function(player,npc,dialog,phrase)
     player:transfer_item(player:object("medkit"),npc)
 end
@@ -111,6 +145,21 @@ setmetatable(stock_fixture,{__index=function() error("must not run") end})
     for(const auto* name:{"stock_fixture.cash_wrong_speaker","stock_fixture.cash_strict","stock_fixture.cash_upper",
                           "stock_fixture.cash_unreviewed_amount","stock_fixture.cash_impure","stock_fixture.cash_dynamic"})
         CHECK(!review(vm,name,Role::dialogue_condition));
+    for(const auto* name:{"stock_fixture.has_story","stock_fixture.not_dont_has_story"}){
+        const auto info=review(vm,name,Role::dialogue_condition);
+        CHECK(info&&info->info_test&&info->info_test->id=="zat_b30_actor_met"&&info->info_test->expects_present());
+        CHECK(!info->required&&!info->minimum_money&&!info->money&&!info->debit&&!info->credit);
+        CHECK(!review(vm,name,Role::root_action));
+    }
+    for(const auto* name:{"stock_fixture.lacks_story","stock_fixture.dont_has_story"}){
+        const auto info=review(vm,name,Role::dialogue_condition);
+        CHECK(info&&info->info_test&&info->info_test->id=="zat_b30_job_done"&&!info->info_test->expects_present());
+        CHECK(!review(vm,name,Role::root_action));
+    }
+    for(const auto* name:{"stock_fixture.info_wrong_speaker","stock_fixture.info_dynamic","stock_fixture.info_impure",
+                          "stock_fixture.info_combined","stock_fixture.info_escaped","stock_fixture.info_empty","stock_fixture.info_embedded_zero"})
+        CHECK(!review(vm,name,Role::dialogue_condition));
+    CHECK(!detail::bounded_info_id(std::string(113,'x'))&&detail::bounded_info_id(std::string(112,'x')));
     const auto sell=review(vm,"stock_fixture.sell",Role::root_action);CHECK(sell&&sell->debit==Supply::medkit&&!sell->credit&&!sell->money);
     const auto exchange=review(vm,"stock_fixture.exchange",Role::root_action);CHECK(exchange&&exchange->debit==Supply::medkit&&exchange->credit==Supply::antirad);
     const auto reward=review(vm,"stock_fixture.pay",Role::root_action);CHECK(reward&&reward->money==500&&reward->money_transfer&&!reward->to_contact);

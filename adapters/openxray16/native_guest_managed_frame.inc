@@ -53,6 +53,7 @@ void publish_movement_grant(const Handle& h,const Lease& lease,const personal::B
     (void)endpoint_.publish_native_guest_role(proof);
 }
 #include "managed_medkit_registry.inc"
+#include "managed_projectile_registry.inc"
 #endif
 static Direction solved_direction(const guest_motion::SolvedBody& solved){
     const auto yaw=float(solved.body.yaw*orientation::rad),sn=std::sin(yaw),cs=std::cos(yaw);
@@ -148,6 +149,7 @@ bool sample_managed_life(Row* r,const Lease& lease,const personal::Binding& bind
             m.native_life.gap();party_rollback::managed_presence(m.native_life,lease.body_lifetime());
             m.damage_armed=false;
             if(advanced&&!p.apply_static_impact(current_step,current_step,false))return false;
+            if(advanced)m.projectiles.clear(); // absent current acknowledged role: never apply stale native impact
         }else{
             // Independent game/actor sequence numbers may advance. Authority
             // identity, native birth, owner and solver role may not.
@@ -158,6 +160,9 @@ bool sample_managed_life(Row* r,const Lease& lease,const personal::Binding& bind
             const bool exact_ack=native_guest_role::valid(*ack)&&native_guest_role::same_owner(expected,ack->scope)&&
                 ack->solved.role==m.exact.managed->role&&ack->solved.step<=current_step;
             if(advanced&&!p.apply_static_impact(m.damage_armed?m.damage_after:current_step,current_step,m.damage_armed&&exact_ack))return false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+            if(advanced&&!consume_managed_projectiles(*r,current_step,exact_ack))return false;
+#endif
             m.damage_after=current_step;m.damage_armed=exact_ack;
             const auto hp=p.actor_->GetfHealth();const bool alive=p.actor_->g_Alive()!=FALSE;
             if(auto edge=m.native_life.observe(lease.offer().base,binding,m.exact.world,expected,

@@ -5,8 +5,10 @@
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
 #include "managed_avatar.hpp"
 namespace oxrmp::guest_motion {struct SolvedBody;}
+namespace oxrmp::managed_projectile {struct Impact;}
 #endif
 #include <thread>
+#include <array>
 class CActor;
 class CSE_Abstract;
 class CSE_ALifeCreatureActor;
@@ -68,6 +70,11 @@ class HostParticipant final {
     bool medkit_condition()const noexcept;
     bool apply_managed_medkit_health(float amount);
     int damage_difficulty_=-1;
+    bool prepare_damage_difficulty();
+    bool prepare_projectile_damage();
+    bool apply_projectile_damage(const managed_projectile::Impact&);
+    u16 projectile_bones_{};
+    std::array<float,64> projectile_health_{},projectile_wound_{};
     bool body_native_exact(u64& step)const noexcept;
     bool active_body_intact()const noexcept;
     std::optional<lifetime::Mark> active_body_witness()const noexcept;

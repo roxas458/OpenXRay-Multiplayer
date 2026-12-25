@@ -263,6 +263,23 @@ public:
         (void)inspect;return false;
 #endif
     }
+    bool managed_projectile_ready(const CActor& actor,const native_guest_actor::Observation& pose,u64 step){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        if(!owner_.owner_thread()||!current())return false;
+        return owner_.frame([&](Registry& registry,const Borrow&){return registry.managed_projectile_ready(actor,pose,step);});
+#else
+        (void)actor;(void)pose;(void)step;return false;
+#endif
+    }
+    bool record_managed_projectile(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,u64 serial,
+            const IGameObject& source,const IGameObject& weapon,u16 bone,u16 material,float power,float ap,const Fvector& dir){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        if(!owner_.owner_thread()||!current())return false;
+        return owner_.frame([&](Registry& registry,const Borrow&){return registry.record_managed_projectile(actor,pose,step,serial,source,weapon,bone,material,power,ap,dir);});
+#else
+        (void)actor;(void)pose;(void)step;(void)serial;(void)source;(void)weapon;(void)bone;(void)material;(void)power;(void)ap;(void)dir;return false;
+#endif
+    }
     bool idle()const noexcept{return owner_.idle();}
     // The owner frame is not executing here. Check native life immediately
     // before stock save/travel, but never perform the inverse on this stack.
@@ -288,6 +305,13 @@ inline void close()noexcept{runtime().close();}
 inline void update()noexcept{runtime().update();}
 inline bool checkpoint_clear()noexcept{return runtime().checkpoint_clear();}
 inline bool retire_for_recovery()noexcept{return runtime().retire_for_recovery();}
+inline bool managed_projectile_ready(const CActor& actor,const native_guest_actor::Observation& pose,u64 step)noexcept{
+    try{return runtime().managed_projectile_ready(actor,pose,step);}catch(...){return false;}
+}
+inline bool record_managed_projectile(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,u64 serial,
+        const IGameObject& source,const IGameObject& weapon,u16 bone,u16 material,float power,float ap,const Fvector& dir)noexcept{
+    try{return runtime().record_managed_projectile(actor,pose,step,serial,source,weapon,bone,material,power,ap,dir);}catch(...){return false;}
+}
 template<class Visitor>bool visit_managed_solved(Visitor&& inspect){return runtime().visit_managed_solved(std::forward<Visitor>(inspect));}
 template<class Visitor>bool visit_managed_attention(Visitor&& inspect){return runtime().visit_managed_attention(std::forward<Visitor>(inspect));}
 }

@@ -18,8 +18,12 @@ def environment_edits(engine):
         {
             pstr rejected=reinterpret_cast<pstr>(P1); xr_free(rejected); return;
         }
-        if (!party_event) oxrmp::native::ordinary_load_begin();'''),
-        ('        game->restart_simulator(saved_name);','        game->restart_simulator(saved_name);\n        if (party_event) oxrmp::party_rollback::event_ended(P2);'),
+        if (!party_event)
+        {
+            oxrmp::party_rollback::manual_load_requested(reinterpret_cast<const char*>(P1));
+            oxrmp::native::ordinary_load_begin();
+        }'''),
+        ('        game->restart_simulator(saved_name);','        game->restart_simulator(saved_name);\n        if (party_event) oxrmp::party_rollback::event_ended(P2);\n        else oxrmp::party_rollback::manual_load_event_ended();'),
         ('#include "GamePersistent.h"', '#include "GamePersistent.h"\n#include "environment_render.hpp"'),
         ("    inherited::OnFrame();", """    {
         oxrmp::environment_render::Frame shared_sky(g_pGameLevel && g_pGameLevel->bReady &&

@@ -29,7 +29,7 @@ void flush_native_guest_action(ENetPeer* peer,Probe& p,Clock::time_point now){
     if(a.response&&peer->reliableDataInTransit<12288&&enet_list_size(&peer->outgoingCommands)<24){
         const auto ack=action_host_ack(peer,p,now);if(!ack)return;
         auto value=a.response->second;
-        value.capabilities=value.status==na::Status::recovery?0:native_guest_action_enabled;
+        value.capabilities=value.status==na::Status::recovery?0:na::negotiated_caps(native_guest_action_enabled,a.pickup_protocol);
         if(!a.response->first&&value.status!=na::Status::idle)value.capabilities=0;
         if(send_bytes(peer,na::wire::encode(na::Receipt{*ack,a.response->first,value})))a.response.reset();
     }
@@ -42,19 +42,20 @@ bool service_native_guest_action(const ENetEvent& e,const std::uint8_t* d,std::s
         auto it=probes.find(e.peer);if(it==probes.end()||!it->second.control)return true;auto& p=it->second;
         const auto ack=action_host_ack(e.peer,p,now);if(!ack||!na::same_ack(*ack,req->ack))return true;
         auto& a=p.control->native_guest.managed_action;
-        if(req->verb==na::Verb::subscribe){
+        if(na::subscription(req->verb)){
+            if(!a.seen&&req->verb==na::Verb::subscribe_pickup)a.pickup_protocol=true;
             // Subscription is nonmutating and safely retryable. Once an
             // action has been admitted, no idle frame may replace its result.
             if(!a.seen&&!a.pending&&!a.handling&&!a.response){
                 if(a.initial)a.response=std::make_pair(0u,*a.initial);
-                else {a.subscribed=true;a.pending=*req;a.received=now;}
+                else {a.subscribed=true;a.pending=*req;a.pending->verb=na::Verb::subscribe;a.received=now;}
             }
             return true;
         }
         if(!a.subscribed||!a.initial||a.seen==UINT32_MAX||req->ordinal!=a.seen+1||a.pending||a.handling||a.response)return true;
         // Consume this exact ordinal at admission, not after native mutation.
         a.seen=req->ordinal;
-        if(!(native_guest_action_enabled&na::capability(req->verb))){a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::denied});return true;}
+        if(!(na::negotiated_caps(native_guest_action_enabled,a.pickup_protocol)&na::capability(req->verb))){a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::denied});return true;}
         a.pending=*req;a.received=now;return true;
     }
     if(e.peer!=remote||native_guest_action_subscribed_at==Clock::time_point{})return true;

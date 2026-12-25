@@ -1,0 +1,187 @@
+#pragma once
+#include "managed_projectile_hooks.hpp"
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+#include "Level_Bullet_Manager.h"
+#include "native_guest_host_runtime.hpp"
+#include "runtime_api.hpp"
+#include "checkpoint_hooks.hpp"
+#include "campaign_native.hpp"
+#include "host_agent_source.hpp"
+#include "ai/stalker/ai_stalker.h"
+#include "Weapon.h"
+#include "xrServerEntities/xrServer_Objects_ALife_Items.h"
+#include "xrEngine/xr_collide_form.h"
+#include "Include/xrRender/Kinematics.h"
+#include "xrMaterialSystem/GameMtlLib.h"
+#include <atomic>
+#include <chrono>
+#endif
+namespace oxrmp::managed_projectile_native {
+namespace {
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+using Clock=std::chrono::steady_clock;
+struct Frame {native_guest_actor::Observation actor;std::uint64_t epoch{},step{};std::uint32_t frame{};std::uintptr_t scene{};Clock::time_point at;};
+// Only the authoritative CLevel owner frame sets this. The ordinary MT
+// projectile worker has no hint and may not query the private Registry.
+thread_local std::optional<Frame> hint;
+thread_local std::uint64_t collision_serial{};
+// Conservative exact invalidation: any native CGameObject destruction can
+// recycle a sender/weapon ID/address. No delayed projectile survives it as
+// a managed damage candidate. Ordinary bullets remain unaffected.
+std::atomic<std::uint64_t> destroy_revision{1};
+std::uintptr_t address(const void* p){return reinterpret_cast<std::uintptr_t>(p);}
+bool allowed_world(){return native::is_host()&&native::shared_campaign()&&g_pGameLevel&&Level().Server&&Level().bReady&&g_actor&&g_actor->g_Alive()&&
+    g_actor->getReady()&&!g_actor->getDestroy()&&Level().CurrentEntity()==g_actor&&Level().CurrentControlEntity()==g_actor&&!Device.Paused()&&!g_bRendering&&
+    !runtime::campaign_actions_blocked()&&!checkpoints::travel_active()&&!native::ordinary_host_pending();}
+bool current_hint(bool frame){
+    const auto now=Clock::now();return hint&&now>=hint->at&&now-hint->at<std::chrono::milliseconds(250)&&
+        (!frame||hint->frame==Device.dwFrame)&&allowed_world()&&hint->epoch==native::connection_epoch()&&hint->scene==address(g_pGameLevel);
+}
+bool ordinary_projectile(const SBullet& bullet){return bullet.flags.allow_sendhit&&!bullet.flags.explosive&&!bullet.flags.magnetic_beam&&
+    bullet.hit_type==ALife::eHitTypeFireWound&&!bullet.oxrmp_contact_used&&bullet.parent_id!=UINT16_MAX&&bullet.weapon_id!=UINT16_MAX&&
+    std::isfinite(bullet.hit_param.power)&&bullet.hit_param.power>0.f&&std::isfinite(bullet.speed)&&bullet.speed>0.f&&
+    std::isfinite(bullet.max_speed)&&bullet.max_speed>0.f&&std::isfinite(bullet.armor_piercing)&&bullet.armor_piercing>=0.f;}
+struct StockSource {CAI_Stalker* npc{};CWeapon* weapon{};managed_projectile::Birth birth;};
+std::optional<StockSource> stock_source(const SBullet& bullet){
+    if(!ordinary_projectile(bullet)||!current_hint(false))return {};
+    const auto source=campaign_native::HostAgentSource::bind(*g_actor);
+    if(!source)return {};
+    auto* npc=smart_cast<CAI_Stalker*>(Level().Objects.net_Find(bullet.parent_id));
+    auto* weapon=smart_cast<CWeapon*>(Level().Objects.net_Find(bullet.weapon_id));
+    if(!npc||!weapon||npc->ID()!=bullet.parent_id||weapon->ID()!=bullet.weapon_id||!npc->getReady()||npc->getDestroy()||!npc->g_Alive()||
+       !weapon->getReady()||weapon->getDestroy()||weapon->H_Parent()!=npc||!source->owns(*npc,true))return {};
+    const auto* sender=dynamic_cast<const CSE_ALifeMonsterAbstract*>(source->host.ID_to_entity(npc->ID()));
+    const auto* gun=dynamic_cast<const CSE_ALifeItemWeapon*>(source->host.ID_to_entity(weapon->ID()));
+    if(!sender||!gun||sender->owner!=&source->local||gun->owner!=&source->local||gun->ID!=weapon->ID()||gun->ID_Parent!=npc->ID()||
+       !gun->s_name.c_str()||!weapon->cNameSect().c_str()||std::strcmp(gun->s_name.c_str(),weapon->cNameSect().c_str()))return {};
+    const auto* registered=source->sim.objects().object(gun->ID,true);
+    if(gun->m_bALifeControl?(!gun->m_bOnline||registered!=gun):registered!=nullptr)return {};
+    const auto& scan=campaign_native::state();const auto row=scan.agents.slots.find(npc->ID());
+    if(!scan.local_scan_complete||scan.epoch!=hint->epoch||row==scan.agents.slots.end()||row->second.life!=AgentLife::alive||row->second.kind!=AgentKind::stalker||
+       row->second.level!=scan.level||row->second.story!=npc->story_id()||!npc->cNameSect().c_str()||row->second.section!=section_id(npc->cNameSect().c_str()))return {};
+    const auto revision=destroy_revision.load(std::memory_order_relaxed);if(!revision||revision==UINT64_MAX)return {};
+    return StockSource{npc,weapon,{hint->epoch,revision,row->second.id,hint->scene,address(npc),address(weapon),address(sender),address(gun)}};
+}
+bool target_current(const CActor& guest,const CSE_ALifeCreatureActor& entity,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+    return current_hint(true)&&native_guest_actor::same_identity(hint->actor,pose)&&hint->step==solved.step&&solved.step&&hint->actor.body==pose.body&&hint->actor.pitch==pose.pitch&&pose.body==solved.body&&pose.pitch==solved.pitch&&
+        pose.body.health>0&&guest.g_Alive()&&guest.ID()==pose.id&&entity.ID==pose.id&&&guest!=g_actor&&!guest.spatial.node_ptr&&guest.Visual()&&guest.GetCForm()&&
+        !Level().Objects.net_Find(guest.ID())&&dynamic_cast<CCF_Skeleton*>(guest.GetCForm());
+}
+std::optional<Candidate> geometry(const CActor& guest,const collide::ray_defs& ray,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+    if(!_valid(ray.start)||!_valid(ray.dir)||!std::isfinite(ray.range)||ray.range<=0.f||!fsimilar(ray.dir.square_magnitude(),1.f,EPS_L))return {};
+    auto* form=dynamic_cast<CCF_Skeleton*>(guest.GetCForm());auto* rig=smart_cast<IKinematics*>(guest.Visual());
+    if(!form||!rig||form->Owner()!=static_cast<const IGameObject*>(&guest))return {};
+    // BuildState was explicitly refreshed after the same frame's actual
+    // solver pose. The same-frame attention query may otherwise predate it.
+    collide::rq_results results;const collide::ray_defs rq(ray.start,ray.dir,ray.range,CDB::OPT_ONLYNEAREST,collide::rqtObject);
+    if(!form->_RayQuery(rq,results)||results.r_count()!=1)return {};
+    const auto& first=*results.r_begin();
+    if(first.O!=static_cast<const IGameObject*>(&guest)||first.element<0||std::uint32_t(first.element)>=rig->LL_BoneCount()||
+       !std::isfinite(first.range)||first.range<=EPS_L||first.range>ray.range||!rig->LL_GetBoneVisible(u16(first.element)))return {};
+    const auto material=rig->LL_GetData(u16(first.element)).game_mtl_idx;
+    if(material==UINT16_MAX||material>=GMLib.CountMaterial()||!GMLib.GetMaterialByIdx(material))return {};
+    return Candidate{hint->epoch,pose.birth,solved.step,hint->frame,pose.id,u16(first.element),material,first.range};
+}
+bool same_candidate(const Candidate& a,const Candidate& b){return a.epoch==b.epoch&&a.birth==b.birth&&a.step==b.step&&a.frame==b.frame&&a.actor==b.actor&&
+    a.bone==b.bone&&a.material==b.material&&a.range==b.range;}
+bool nearest(const SBullet& bullet,const collide::ray_defs& ray,const Candidate& target,const StockSource& source,float parent_ignore){
+    // Conservative physical occlusion, including ties and objects that the
+    // stock actor-hit probability callback might ignore. Same unculled full
+    // stock ray and stock initial sender exception, not a second fake trace.
+    const float limit=std::min(ray.range,target.range+.001f);
+    collide::rq_results blockers;const collide::ray_defs upto(ray.start,ray.dir,limit,ray.flags,ray.tgt);
+    IGameObject* ignore=bullet.fly_dist<parent_ignore&&!bullet.flags.ricochet_was?source.npc:nullptr;
+    return !Level().ObjectSpace.RayQuery(blockers,upto,nullptr,nullptr,nullptr,ignore)&&!blockers.r_count();
+}
+#endif
+}
+void clear() noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    hint.reset();
+#endif
+}
+void stock_destroyed() noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    auto old=destroy_revision.load(std::memory_order_relaxed);
+    while(old!=UINT64_MAX&&!destroy_revision.compare_exchange_weak(old,old+1,std::memory_order_relaxed)){}
+#endif
+}
+void refresh_owner_frame() noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    clear();try{
+        if(!allowed_world())return;std::optional<Frame> observed;
+        const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+            const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+            if(!solved.step||!(pose.body==solved.body)||pose.pitch!=solved.pitch||!guest.g_Alive()||!pose.body.health||guest.ID()!=pose.id||entity.ID!=pose.id||
+               &guest==g_actor||guest.spatial.node_ptr||Level().Objects.net_Find(guest.ID())||!guest.Visual())return;
+            auto* ccf=dynamic_cast<CCF_Skeleton*>(guest.GetCForm());if(!ccf||ccf->Owner()!=static_cast<const IGameObject*>(&guest)||!smart_cast<IKinematics*>(guest.Visual()))return;
+            if(!native_guest_host_runtime::managed_projectile_ready(guest,pose,solved.step))return;
+            ccf->OXRMP_RefreshManagedProjectile();
+            observed=Frame{pose,native::connection_epoch(),solved.step,Device.dwFrame,address(g_pGameLevel),Clock::now()};
+        });
+        if(current&&observed)hint=std::move(observed);
+    }catch(...){clear();}
+#endif
+}
+bool synchronous_owner_frame() noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{return current_hint(true);}catch(...){return false;}
+#else
+    return false;
+#endif
+}
+void born(SBullet& bullet) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{if(const auto source=stock_source(bullet))bullet.oxrmp_birth=source->birth;}catch(...){}
+#else
+    (void)bullet;
+#endif
+}
+std::optional<Candidate> probe(const SBullet& bullet,const collide::ray_defs& ray,float stock_parent_ignore) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        if(!current_hint(true)||!bullet.oxrmp_birth.valid())return {};
+        const auto source=stock_source(bullet);if(!source||!(source->birth==bullet.oxrmp_birth))return {};
+        std::optional<Candidate> found;
+        const auto current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+            const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+            if(target_current(guest,entity,pose,solved)&&native_guest_host_runtime::managed_projectile_ready(guest,pose,solved.step))found=geometry(guest,ray,pose,solved);
+        });
+        if(!current||!found||!current_hint(true))return {};
+        const auto live=stock_source(bullet);if(!live||!(live->birth==source->birth))return {};
+        // Exact nearest physical occlusion is checked once, in hit_impl,
+        // immediately before the stock probability/impact call.
+        (void)stock_parent_ignore;return found;
+    }catch(...){return {};}
+#else
+    (void)bullet;(void)ray;(void)stock_parent_ignore;return {};
+#endif
+}
+bool hit_impl(const SBullet& bullet,const collide::ray_defs& ray,const Candidate& candidate,float stock_parent_ignore,
+    void* context,ImpactCallback stock_hit) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    bool recorded=false;try{
+        if(!current_hint(true)||!context||!stock_hit||collision_serial==UINT64_MAX)return false;
+        const auto source=stock_source(bullet);if(!source||!(source->birth==bullet.oxrmp_birth)||!nearest(bullet,ray,candidate,*source,stock_parent_ignore))return false;
+        (void)native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+            const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+            if(!target_current(guest,entity,pose,solved)||!native_guest_host_runtime::managed_projectile_ready(guest,pose,solved.step))return;
+            const auto actual=geometry(guest,ray,pose,solved);if(!actual||!same_candidate(candidate,*actual))return;
+            collide::rq_result result{};result.set(const_cast<CActor*>(&guest),actual->range,actual->bone);
+            const auto impact=stock_hit(context,result,actual->material);if(!impact||!std::isfinite(impact->power)||impact->power<=0.f||!std::isfinite(impact->ap)||impact->ap<0.f||!_valid(impact->direction))return;
+            const auto live=stock_source(bullet);if(!live||!(live->birth==source->birth))return;
+            // Actual native ObjectHit result from an existing stock projectile.
+            // The action owner stores a numeric once-only receipt, not E.R.O;
+            // it applies before its next native solved/life/checkpoint edge.
+            recorded=native_guest_host_runtime::record_managed_projectile(guest,pose,solved.step,++collision_serial,*live->npc,*live->weapon,
+                actual->bone,actual->material,impact->power,impact->ap,impact->direction);
+        });
+    }catch(...){}
+    // Once the owner acknowledged the receipt, never replay the ordinary
+    // projectile on an error in the read-only post-check.
+    return recorded;
+#else
+    (void)bullet;(void)ray;(void)candidate;(void)stock_parent_ignore;(void)context;(void)stock_hit;return false;
+#endif
+}
+}

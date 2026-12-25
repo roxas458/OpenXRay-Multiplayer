@@ -894,3 +894,26 @@ private group, including an unverified owner, typed transaction, and a
 terminal contact between an owner frame and save/travel. Actual native
 retail Windows condition/physics/save integration and multi-member private
 checkpoint providers remain distinct acceptance gates.
+
+### Untagged manual shared QuickLoad
+
+A same-CLevel stock QuickLoad requested locally by an explicitly configured
+managed host can now re-export the actual older shared checkpoint even while a
+guest was previously connected. The original owner is retired by the existing
+native lifecycle hook and its transport world fenced before the stock reader.
+The request matches the exact requested stock basename, actual successful
+reader receipt, marked same campaign/world/level and replacement owner. Only
+an already durable, supported exact private bag group for those loaded bytes
+may be carried. Current unsaved guest custody, the newest unrelated export, a
+current standalone profile and starter enrollment are not substitutes.
+
+After the ordinary event returns and the actual living replacement actor is
+verified, the host uses the existing exclusive `oxrmp_cp_153_…` native writer
+and freshly rechecks the exact older group before capture and writer entry.
+The previous stock save/name is untouched. Its new host baseline can be used
+by the existing guest reconnect runner; neither this writer nor a marked
+file itself establishes Ready. A replaced scene/transport session, unsupported
+or missing group, mismatched lineage, failed reader, or incomplete writer is
+not automatic rejoin authority. Cross-map ordinary menu loads with actual
+scene replacement are not this same-CLevel path; coordinated verified travel
+uses its separate existing arrival proof.

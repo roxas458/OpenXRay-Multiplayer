@@ -15,6 +15,11 @@ inline bool observer_ticket(std::uint64_t t)noexcept{return (t&tag_mask)==observ
 inline bool tagged(std::uint64_t t)noexcept{return (t&tag_mask)==tag||observer_ticket(t);}
 bool host_recovery_key() noexcept;
 bool host_pinned_required() noexcept;
+// Untagged local stock QuickLoad only; no network request and no new player.
+void manual_load_requested(const char* local_slot) noexcept;
+void manual_load_event_ended() noexcept;
+std::optional<personal_checkpoint_native::Capture> manual_rejoin_capture() noexcept;
+
 // Called synchronously on the host's confirmed native edge. Does not close
 // the Registry or defer a stock event while its owner frame is on the stack.
 void managed_death(host_only_rollback::ManagedEdge&) noexcept;

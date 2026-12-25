@@ -12,8 +12,13 @@ int main(){
     bad=bytes;bad.back()=88;CHECK(!na::wire::request(bad.data(),bad.size()));
     req.ordinal=0;CHECK(na::wire::encode(req).empty());
     req.verb=na::Verb::subscribe;CHECK(!na::wire::encode(req).empty());
+    req.verb=na::Verb::subscribe_pickup;CHECK(!na::wire::encode(req).empty());
     req.ordinal=1;CHECK(na::wire::encode(req).empty());
     req.verb=na::Verb::drop_medkit;CHECK(!na::wire::encode(req).empty());
+    req.verb=na::Verb::pickup_medkit;const auto pickup=na::wire::encode(req);
+    CHECK(pickup.size()==na::wire::header+5&&na::wire::request(pickup.data(),pickup.size())->verb==na::Verb::pickup_medkit);
+    CHECK(!(na::all_caps&na::pickup_medkit_cap)&&(na::full_caps&na::pickup_medkit_cap));
+    CHECK(na::negotiated_caps(na::full_caps,false)==na::all_caps&&na::negotiated_caps(na::full_caps,true)==na::full_caps);
     req.ack.solved.step++;CHECK(!na::same_ack(req.ack,ack));
     auto result=na::Receipt{ack,1,{na::Status::applied,2,true,na::all_caps}};
     auto reply=na::wire::encode(result);CHECK(reply.size()==na::wire::header+8&&na::wire::receipt(reply.data(),reply.size())->value.medkits==2);
@@ -23,6 +28,8 @@ int main(){
     result.value={na::Status::applied,1,true,128};CHECK(na::wire::encode(result).empty());
     result.value={na::Status::idle,0,true,na::use_medkit_cap};CHECK(na::wire::encode(result).empty());
     result.ordinal=0;CHECK(!na::wire::encode(result).empty());
+    result.value={na::Status::idle,0,true,na::full_caps};const auto enabled=na::wire::encode(result);
+    CHECK(na::wire::receipt(enabled.data(),enabled.size())->value.capabilities==na::full_caps);
     static_surface::ManagedActionPanel panel;const na::Outcome ready{na::Status::idle,3,true,na::use_medkit_cap};
     panel.focus(true);panel.key(na::Verb::use_medkit,true);panel.update(ready,true);CHECK(!panel.take()); // no pre-capability key replay
     panel.key(na::Verb::use_medkit,false);panel.key(na::Verb::use_medkit,true);CHECK(panel.take()==na::Verb::use_medkit);
@@ -33,5 +40,12 @@ int main(){
     panel.key(na::Verb::use_medkit,false);panel.key(na::Verb::use_medkit,true);panel.focus(false);CHECK(!panel.take());
     panel.focus(true);panel.update(ready,true);panel.key(na::Verb::use_medkit,false);panel.key(na::Verb::use_medkit,true);CHECK(panel.take()==na::Verb::use_medkit);
     panel.update(na::Outcome{na::Status::waiting},true);panel.key(na::Verb::use_medkit,false);panel.key(na::Verb::use_medkit,true);CHECK(!panel.take());
+    // Pickup is an independent physical key edge and never a queued old F.
+    panel.update(ready,true);panel.key(na::Verb::pickup_medkit,true);CHECK(!panel.take());
+    panel.update(na::Outcome{na::Status::idle,0,true,na::full_caps},true);panel.key(na::Verb::pickup_medkit,true);CHECK(!panel.take());
+    panel.key(na::Verb::pickup_medkit,false);panel.key(na::Verb::pickup_medkit,true);CHECK(panel.take()==na::Verb::pickup_medkit);
+    panel.key(na::Verb::drop_medkit,false);panel.key(na::Verb::drop_medkit,true);CHECK(panel.take()==na::Verb::drop_medkit);
+    panel.key(na::Verb::pickup_medkit,true);CHECK(!panel.take()); // releasing G never releases F
+
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

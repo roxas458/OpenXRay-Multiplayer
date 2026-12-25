@@ -40,6 +40,7 @@
 #include "pending_resident_actor.hpp"
 #include "native_guest_host_runtime.hpp"
 #include "managed_ai_attention_native.hpp"
+#include "managed_projectile_native.hpp"
 #include "native_combat_capture.hpp"
 #include "native_npc_perception_capture.hpp"
 #include "pending_inventory_native.inc"
@@ -70,6 +71,7 @@ void diagnostic(const char* line) {
     } catch(...) {}
 }
 void clear_components() {
+    managed_projectile_native::clear();
     managed_ai_attention_native::clear();
     native_guest_host_runtime::close();
     resident::live().clear();
@@ -94,7 +96,7 @@ bool campaign_actions_blocked() noexcept {
 }
 bool host_recovery_key() noexcept { return party_rollback::host_recovery_key(); }
 bool campaign_loot_passive_seal() noexcept { return party_rollback::loot_snapshot_only(); }
-void campaign_destroyed(std::uint16_t id) noexcept { campaign_native::destroyed(id); }
+void campaign_destroyed(std::uint16_t id) noexcept { managed_projectile_native::stock_destroyed(); campaign_native::destroyed(id); }
 bool host_name(CGameObject* object,CGameFont* font,std::string& display) { return host_field::name(object,font,display); }
 void pick_peer_target(float distance){peer_label::choose(distance);ground_target_native::choose(distance);}
 bool draw_peer_target(CGameFont* f,std::uint32_t color){return peer_label::draw(f,color)||ground_target_native::draw(f,color);}
@@ -113,6 +115,7 @@ bool journal_release(int key){auto& h=journal_runtime::state().swallowed;if(key<
 void journal_blur(){journal_runtime::state().swallowed.fill(false);}
 void route_level_birth(const void* scene) noexcept{private_route_native::scene_birth(scene);}
 void shutdown(const void* scene,bool retiring) noexcept {
+    managed_projectile_native::clear();
     managed_ai_attention_native::clear();
     native_guest_host_runtime::close();
     pending_inventory::native_shutdown();
@@ -130,6 +133,7 @@ void shutdown(const void* scene,bool retiring) noexcept {
     local_id=u16(-1); last_valid={}; last_frame_report={}; last_visual_error={}; frames=0;
 }
 void frame(CActor* actor,const char* level) {
+    managed_projectile_native::clear();
     managed_ai_attention_native::clear();
     if(!playtest_enabled()){managed_ai_attention_native::clear();native_guest_host_runtime::close();return;}
     stock_quest::owner_frame=true;
@@ -258,6 +262,7 @@ void frame(CActor* actor,const char* level) {
         resident::pending_residents().update(actor,campaign_actions_blocked(),Device.Paused(),diagnostic);
         native_guest_host_runtime::update();
         managed_ai_attention_native::refresh_owner_frame();
+        managed_projectile_native::refresh_owner_frame();
         // The owner supplies actual applied, live native Body poses from this
         // exact engine frame, not input or a peer's predicted coordinates.
         // Match the companion model already chosen for native host display.

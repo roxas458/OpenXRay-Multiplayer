@@ -1,0 +1,31 @@
+"""The owned projectile lane must use actual stock condition/bone math, not guessed HP."""
+from pathlib import Path
+import sys
+root=Path(__file__).resolve().parents[1]
+stock=Path(sys.argv[1])/'src/xrGame' if len(sys.argv)>1 else root/'engines/openxray16/src/xrGame'
+assert 'pHDS->aim_bullet = false;' in (stock/'Actor.cpp').read_text(encoding='utf-8-sig')
+assert 'CDamageManager::HitScale(' in (stock/'entity_alive.cpp').read_text(encoding='utf-8-sig')
+assert 'm_fHealthLost = hit_power * m_fHealthHitPart * m_fHitBoneScale;' in (stock/'EntityCondition.cpp').read_text(encoding='utf-8-sig')
+assert 'case ALife::eHitTypeFireWound:' in (stock/'EntityCondition.cpp').read_text(encoding='utf-8-sig')
+condition=(root/'adapters/openxray16/managed_projectile_native.inc').read_text()
+provider=(root/'adapters/openxray16/managed_projectile_registry.inc').read_text()
+frame=(root/'adapters/openxray16/native_guest_managed_frame.inc').read_text()
+registry=(root/'adapters/openxray16/native_guest_registry.hpp').read_text()
+queue=(root/'adapters/openxray16/managed_projectile.hpp').read_text()
+def ordered(source,*seams):
+    at=0
+    for seam in seams: at=source.index(seam,at)+len(seam)
+ordered(condition,'damage_recipe(', 'CDamageManager::reload(', 'CDamageManager::HitScale(', 'OXRMP_ApplyProjectileDamage(')
+ordered(condition,'CActorCondition::OXRMP_ApplyProjectileDamage(', 'OXRMP_ProjectileDamageReady(owner)', 'CDamageManager::HitScale(', 'hit.add_wound=false', 'CEntityCondition::ConditionHit(', 'OXRMP_CommitHealthPowerDeltas()', 'OXRMP_ClampHealthPower()')
+assert 'ALife::eHitTypeFireWound' in condition and 'm_fBoostFireWoundImmunity==0.f' in condition
+assert 'owner==m_object&&owner!=g_actor&&owner->g_Alive()' in condition
+assert 'GetHitImmunity(ALife::eHitTypeFireWound)' in condition and 'prepare_damage_difficulty(' in condition
+assert 'v<(i==1?-1000.f:0.f)' in condition and 'integer< -1000' in condition # stock signed middle marker is not a negative HP scale
+ordered(provider,'verified_managed_motion_scope(', 'acknowledged_motion(', 'prepare_projectile_damage(', 'owns(*npc,true)', 'projectiles.push(')
+assert 'Level().Objects.net_Find(' in provider and 'weapon->H_Parent()' in provider and 'LL_GetData(' in provider
+assert 'std::array<Impact,capacity>' in queue and 'serial<=last_' in queue
+ordered(frame,'consume_managed_projectiles(', 'native_life.observe(', 'r->actor->set_health(0.f)', 'party_rollback::managed_death(*edge)', 'managed_medkit_step(', 'controller.observe(')
+assert 'projectiles.pending()' in registry[registry.index('bool managed_checkpoint_clear()'):registry.index('bool close_managed(bool boundary)')]
+for secret in ('->Hit(', '->Die(', 'SetfHealth(', 'g_actor->Set', 'u_EventSend(', 'GE_HIT', 'UpdateCondition('):
+    assert all(secret not in '\n'.join(line.split('//',1)[0] for line in src.splitlines()) for src in (condition,provider))
+print('managed projectile stock HP, exact owner/ACK/native bone+sender, one-shot queue before life publication')

@@ -193,6 +193,13 @@ template<class Indexed>const ITEM_DATA* unique(const shared_str& key){
     for(unsigned i=0;i<count;++i){const auto* r=Indexed::GetByIndex(i,true);if(r&&r->id==key){if(one)return nullptr;one=r;}}
     return one;
 }
+std::optional<stock_dialogue::InfoFlags> canonical_info(CActor& story){
+    if(&story!=g_actor||story.ID()!=0||!g_ai_space||!ai().get_alife()||!story.m_known_info_registry)return {};
+    const auto& registry=ai().alife().registry(static_cast<CInfoPortionRegistry*>(nullptr));
+    const auto* canonical=stock_quest::owner_rows(registry);
+    const auto* installed=story.m_known_info_registry->registry().objects_ptr();
+    return metadata::campaign_info_flags(canonical,installed);
+}
 // CActor::UpdateAvailableDialogs consults both the story actor's received
 // infoportions and the contacted NPC's ActorDialogs. Never obtain a guest's
 // private info registry or call stock AddAvailableDialog/its Lua predicate.
@@ -367,17 +374,24 @@ bool publish_normal(const sd::Offer& selected,const std::string& npc){
 }
 using ActorReader=decltype(&gs::verified_host_actor);
 struct GraphInspection{sd::Frame frame;CActor* story{};std::map<std::string,CGameTask*> roots;std::string npc;};
-std::optional<bool> graph_predicate(CActor& story,const std::vector<std::string>& have,const std::vector<std::string>& lacks,
+std::optional<bool> graph_predicate(const sd::InfoFlags& known,sd::InfoReads& reads,const std::vector<std::string>& have,const std::vector<std::string>& lacks,
     const std::string& callback,const std::optional<Supplies>& member,const Bag& stamped,
     std::optional<std::uint32_t> wallet,std::string& identity){
     bool allowed=true;
-    for(const auto& info:have)if(!story.HasInfo(info.c_str()))allowed=false;
-    for(const auto& info:lacks)if(story.HasInfo(info.c_str()))allowed=false;
+    for(const auto& flag:have){const auto pass=sd::info_predicate(known,reads,flag,true);if(!pass)return {};if(!*pass)allowed=false;}
+    for(const auto& flag:lacks){const auto pass=sd::info_predicate(known,reads,flag,false);if(!pass)return {};if(!*pass)allowed=false;}
     if(callback.empty())return allowed;
     if(!GEnv.ScriptEngine)return {};
     const auto checked=stock_script_shape::review(GEnv.ScriptEngine->lua(),callback,stock_script_shape::Role::dialogue_condition);
     if(!checked||checked->debit||checked->credit||checked->money||checked->money_transfer||checked->to_contact||
-       bool(checked->required)==bool(checked->minimum_money))return {};
+       unsigned(bool(checked->required))+unsigned(bool(checked->minimum_money))+unsigned(bool(checked->info_test))!=1)return {};
+    if(checked->info_test){
+        const auto& source=*checked->info_test;
+        const auto pass=sd::info_predicate(known,reads,source.id,source.expects_present());
+        if(!pass)return {};
+        identity=source.identity();
+        return allowed&&*pass;
+    }
     if(checked->minimum_money){
         const auto enough=verified_money_at_least(stamped,wallet,*checked->minimum_money);
         if(!enough)return {}; // unknown source is not an insufficient balance
@@ -393,6 +407,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
     auto* actor=current_actor(*host,view->context);if(!actor)return {};
     const auto contact_match=contact(*actor,view->context,*s);if(!contact_match)return {};
     const auto npc_label=dialogue_view::label(contact_match->owner->Name(),dialogue_hud::russian(),dialogue_name_max);if(npc_label.empty())return {};
+    const auto known=canonical_info(*g_actor);if(!known)return {};
     const auto names=available_topics(*g_actor,*contact_match->owner);if(!names||names->empty())return {};
     const auto gb=bag(*actor,s),hb=bag(*g_actor);if(!gb||!hb)return {};
     const auto member=member_supplies(*actor,*s,*gb);
@@ -415,7 +430,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         CPhraseDialog actual;actual.Load(name);if(!metadata::loaded_graph(actual,*graph))continue;
         const auto roles=sd::roles(*graph);if(!roles)continue;
         sd::Frame frame{proof,std::move(*graph),*view,{*gb,*hb,npc_cash},{},{},{},npc_label};
-        std::string topic_shape;const auto allowed=graph_predicate(*g_actor,frame.graph.have,frame.graph.lacks,frame.graph.condition,member,*gb,wallet,topic_shape);
+        std::string topic_shape;const auto allowed=graph_predicate(*known,frame.info_reads,frame.graph.have,frame.graph.lacks,frame.graph.condition,member,*gb,wallet,topic_shape);
         if(!allowed||!*allowed)continue;
         if(!frame.graph.condition.empty())frame.reviewed.emplace("",std::move(topic_shape));
         std::map<std::string,CGameTask*> roots;bool unsupported=false;
@@ -423,7 +438,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             const auto& raw=(n.id=="0"&&!frame.graph.caption.empty())?frame.graph.caption:n.text;
             n.label=dialogue_view::label(StringTable().translate(raw.c_str()).c_str(),dialogue_hud::russian(),dialogue_label_max);
             if(!valid_dialogue_label(n.label)){unsupported=true;break;}
-            std::string condition_shape;const auto pass=graph_predicate(*g_actor,n.have,n.lacks,n.condition,member,*gb,wallet,condition_shape);
+            std::string condition_shape;const auto pass=graph_predicate(*known,frame.info_reads,n.have,n.lacks,n.condition,member,*gb,wallet,condition_shape);
             if(!pass){unsupported=true;break;}
             if(!n.condition.empty())frame.reviewed.emplace(n.id,std::move(condition_shape));
             if(*pass)frame.eligible.insert(n.id);
@@ -437,7 +452,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
                     if(!s->managed||!roles->at(n.id)||!n.next.empty()||!gb->custody||!GEnv.ScriptEngine)continue;
                     const auto shape=stock_script_shape::review(GEnv.ScriptEngine->lua(),n.action,stock_script_shape::Role::root_action);
-                    if(!shape||shape->required||shape->debit||shape->credit||!shape->money||shape->minimum_money||
+                    if(!shape||shape->required||shape->debit||shape->credit||!shape->money||shape->minimum_money||shape->info_test||
                        (shape->to_contact&&!shape->money_transfer)||(d->kind!=Kind::finish&&!shape->to_contact))continue;
                     if(shape->money_transfer){
                         if(!npc_cash||!personal_currency::native::managed_transfer_available(ticket,witness,*s,proof,*gb->custody,*npc_cash,shape->money,shape->to_contact))continue;
@@ -475,6 +490,10 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         if(wallet!=fresh_wallet)return {};
     }
 #endif
+    // The info snapshot belongs to the same canonical story owner and
+    // inspected frame. The available-topic scan, native source reads and
+    // graph inspection must not race an intervening stock info change.
+    if(!g_actor||g_actor!=result->story||known!=canonical_info(*g_actor))return {};
     return result;
 }
 void quarantine(const Gate::Receipt& receipt)noexcept{
