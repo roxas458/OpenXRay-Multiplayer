@@ -1,68 +1,17 @@
-name: Experimental Windows x64 native build
+name: OXRMP full matched host-contact Windows compile-only
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - 'build/0.15-host-contact-msbuild-utf8-once'
 permissions:
   contents: read
 jobs:
-  native-windows:
+  matched-contact-compile:
     runs-on: windows-2022
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Verify isolated Windows playtest launcher (disposable fixtures, no retail data)
+      - name: Compile exact development source (no game or artifact)
         shell: pwsh
-        run: |
-          powershell.exe -NoProfile -File ./tests/local_dropin_launcher.ps1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./tests/local_dropin_launcher.ps1
-          powershell.exe -NoProfile -File ./tests/native_guest_fixture_launcher.ps1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./tests/native_guest_fixture_launcher.ps1
-      - name: Fetch engine and ENet
-        run: |
-          git submodule update --init engines/openxray16 third_party/enet
-          git -C engines/openxray16 submodule update --init --recursive
-      - name: Read-only source and MSBuild preflight
-        run: |
-          python tools/patch_openxray.py --check
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/patch_windows.py --check
-      - name: Build OXRMP Release static libraries
-        run: |
-          cmake -S . -B build-win -G "Visual Studio 17 2022" -A x64 -DOXRMP_ENET=ON -DOXRMP_TESTS=OFF -DOXRMP_MSBUILD_NATIVE_GUEST_FIXTURE=OFF -DBUILD_SHARED_LIBS=OFF "-DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_RELEASE=$pwd/build-win/lib" -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build-win --config Release --target oxrmp_net --parallel 2
-      - name: Apply source and MSBuild overlays
-        run: |
-          python tools/patch_openxray.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/patch_windows.py
-      - name: Restore upstream packages
-        run: nuget restore engines/openxray16/src/engine.sln
-      - name: Build original solution with OXRMP
-        shell: pwsh
-        run: |
-          $vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $msbuild = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
-          if (-not $msbuild) { throw "MSBuild not found" }
-          & $msbuild engines/openxray16/src/engine.sln /m:2 /p:Configuration=Release /p:Platform=x64
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Check native outputs
-        run: |
-          $bin = "engines/openxray16/bin/x64/Release"
-          if (!(Test-Path "$bin/xrGame.dll")) { throw "xrGame.dll missing" }
-          Get-ChildItem $bin -Filter *.exe
-          Get-ChildItem $bin -Filter *.dll
-      - name: Stage minimal experimental mod overlay
-        shell: pwsh
-        run: ./tools/stage-overlay.ps1
-      - name: Upload experimental mod overlay (no base game or SDK files)
-        uses: actions/upload-artifact@v4
-        with:
-          name: OXRMP-0.15.0-x64-overlay
-          path: playtest-local/overlay/
-          if-no-files-found: error
-          retention-days: 7
-      - name: Validate local full-kit packaging (no full-kit upload)
-        shell: pwsh
-        run: ./tools/prepare-playtest.ps1
+        run: ./tools/build-native-host-contact.ps1 -DevelopmentOnly -Jobs 2
