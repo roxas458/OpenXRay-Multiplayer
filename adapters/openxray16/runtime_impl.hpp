@@ -100,7 +100,7 @@ bool campaign_actions_blocked() noexcept {
 #endif
     return party_rollback::actions_blocked();
 }
-int party_restrictor_status(std::uint32_t id) noexcept { return managed_shelter_native::party_restrictor_status(id); }
+int party_restrictor_status(double id) noexcept { return managed_shelter_native::party_restrictor_status(id); }
 int scripted_emission_health_pulse(double restrictor,double serial,double loss) noexcept { return managed_shelter_native::scripted_emission_health_pulse(restrictor,serial,loss); }
 bool host_recovery_key() noexcept { return party_rollback::host_recovery_key(); }
 bool campaign_loot_passive_seal() noexcept { return party_rollback::loot_snapshot_only(); }

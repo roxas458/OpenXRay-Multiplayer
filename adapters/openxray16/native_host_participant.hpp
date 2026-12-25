@@ -4,6 +4,7 @@
 #include "pending_resident_book.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
 #include "managed_avatar.hpp"
+#include "oxrmp/managed_wound.hpp"
 namespace oxrmp::guest_motion {struct SolvedBody;}
 namespace oxrmp::managed_projectile {struct Impact;}
 namespace oxrmp::managed_zone_damage {struct Impact;}
@@ -80,12 +81,19 @@ class HostParticipant final {
     bool scripted_emission_ready();
     bool apply_scripted_emission(float,managed_scripted_emission::Readback&);
     bool apply_projectile_damage(const managed_projectile::Impact&);
+    // Native exact wound-state provider only; not yet a live damage/clock lane.
+    std::optional<managed_wound::Snapshot> capture_wounds(u64 step)const noexcept;
+    bool restore_wounds(u64 step,const managed_wound::Snapshot&)noexcept;
+    bool advance_wound_clock(u64 step)noexcept;
+    u64 wound_clock_step_{},wound_clock_game_{};
+    bool wound_clock_bound_{};
     u16 projectile_bones_{};
     std::array<float,64> projectile_health_{},projectile_wound_{};
     bool body_native_exact(u64& step)const noexcept;
     bool active_body_intact()const noexcept;
     std::optional<lifetime::Mark> active_body_witness()const noexcept;
     std::optional<ActiveSample> observe_body(const guest_motion::SolvedBody&);
+    std::optional<float> private_weapon_accuracy(u64 step)const noexcept; // exact current readback, not shot authority
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     bool primary_motion_pair(bool arm)const noexcept;
 #endif

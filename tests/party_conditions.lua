@@ -17,6 +17,10 @@ level = {
 assert(not all_players_inside(-1))
 assert(not all_players_inside(1.5))
 assert(not all_players_inside(65535))
+assert(not all_players_inside(-4294967286)) -- must not wrap to ID 10
+assert(not all_players_inside(4294967306))
+assert(not all_players_inside(math.huge))
+assert(not all_players_inside(0/0))
 assert(calls == 0)
 assert(all_players_inside(10) and calls == 1)
 observed = 0

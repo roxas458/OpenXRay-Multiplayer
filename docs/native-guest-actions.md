@@ -128,3 +128,19 @@ checks that completion is refused but the exact reservation survives, then
 resumes ACKs and completes once. A separate unresolved choice is actually
 disconnected, and its old reservation cannot complete under the rejoined role.
 These network regressions are registered but require the developer-run tests.
+
+### Explicit personal PM readback and owner actions
+
+The new optional OV11 weapon subscription uses a distinct extended receipt;
+old clients keep their original 8/10-byte payload and closed supply masks.
+Only a bound, actual native PM inventory provider can advertise individual
+weapon action capability bits. The managed Viewer shows the most recent
+verified personal PM hand/carried state and real magazine/reserve counts.
+R requests a magazine refill, T equips and Y holsters, only if negotiated and
+current exact private inventory state permits. Each key sends a single typed
+ordinal tied to the current native role ACK, never a slot, item ID, quantities,
+fire request or raw stock event. Applied receipts must match the preceding
+actual state: move only the verified reserve into the magazine, or preserve
+counts while changing the real hand state. An unresolved action cannot be
+retried implicitly or inherited by a new lease. R denotes a magazine refill,
+not the native stock reload animation. These actions do not add firing.

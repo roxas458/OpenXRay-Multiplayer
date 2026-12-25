@@ -133,7 +133,7 @@ Result Store::access(const Binding& key,Arrival visit,const State* next,std::uin
         if(fs::exists(fs::symlink_status(final))){
             auto old=read(final,key);if(!old)return {Status::unreadable};
             if(!next)return {Status::restored,std::move(old)};
-            if(old->revision!=expected||expected==(std::numeric_limits<std::uint32_t>::max)()||(old->state.money&&!next->money))return {Status::conflict};
+            if(old->revision!=expected||expected==(std::numeric_limits<std::uint32_t>::max)()||(old->state.money&&!next->money)||!retains_wound_knowledge(old->state,*next))return {Status::conflict};
             Record rec{expected+1,*next};
             return publish(final,key,rec)?Result{Status::updated,std::move(rec)}:Result{Status::unavailable};
         }
@@ -279,7 +279,7 @@ CheckpointResult Store::seal_checkpoint(const Profile& profile,Guid campaign,Che
         for(const auto& member:members){
             const auto path=file_for(member.key);if(!fs::exists(fs::symlink_status(path)))return {Status::missing};
             auto prior=read(path,member.key);if(!prior)return {Status::unreadable};
-            if(prior->revision!=member.expected_revision||(prior->state.money&&!member.state.money))return {Status::conflict};
+            if(prior->revision!=member.expected_revision||(prior->state.money&&!member.state.money)||!retains_wound_knowledge(prior->state,member.state))return {Status::conflict};
         }
         std::size_t entries=0,files=0;for(const auto& entry:fs::directory_iterator(dir)){
             if(++entries>checkpoint_limit+1)return {Status::full};

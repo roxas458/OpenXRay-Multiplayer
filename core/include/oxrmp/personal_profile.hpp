@@ -1,5 +1,6 @@
 #pragma once
 #include "oxrmp/party_profile.hpp"
+#include "oxrmp/managed_wound.hpp"
 #include <algorithm>
 #include <limits>
 #include <optional>
@@ -45,13 +46,17 @@ struct State {
     // Legacy profiles did not record currency. Unknown is NOT zero and
     // never authorizes a debit, reward or starter money grant.
     std::optional<std::uint32_t> money{};
+    // Old V1/V2 profiles never recorded actual wounds. Unknown is not
+    // an empty wound list, and cannot prove that healing occurred.
+    std::optional<managed_wound::Snapshot> wounds{};
 };
 inline bool operator==(const State& a,const State& b){
-    return a.health==b.health&&a.hand==b.hand&&a.outfit==b.outfit&&a.detector==b.detector&&a.items==b.items&&a.money==b.money;
+    return a.health==b.health&&a.hand==b.hand&&a.outfit==b.outfit&&a.detector==b.detector&&a.items==b.items&&a.money==b.money&&a.wounds==b.wounds;
 }
+inline bool retains_wound_knowledge(const State& before,const State& after) noexcept{return !before.wounds||after.wounds.has_value();}
 inline constexpr unsigned capacity=64;
 inline bool valid(const State& s){
-    if(s.health>1000||s.items.size()>capacity)return false;
+    if(s.health>1000||s.items.size()>capacity||(s.wounds&&(!s.money||!managed_wound::valid(*s.wounds))))return false;
     bool hand=!s.hand,outfit=!s.outfit,detector=!s.detector;
     unsigned previous=0,total=0;
     for(const auto& i:s.items){
@@ -86,9 +91,14 @@ inline State managed_armed_starter(){
 }
 struct Record{std::uint32_t revision{};State state;};
 using Bytes=std::vector<std::uint8_t>;
-// V1 unknown balance stays byte-for-byte unchanged. V2 stores a known
-// u32 (including zero) after slot/health fields; both retain checksums.
-inline constexpr std::size_t fixed_bytes=8+32+4+8+4,currency_bytes=4,row_bytes=8,max_bytes=fixed_bytes+currency_bytes+128+capacity*row_bytes;
+// V1 unknown balance and V2 known balance remain byte-for-byte unchanged.
+// V3 has a known balance AND known ordered wounds (including known empty):
+// after item rows, one count byte, one exact bleeding flag, then per wound
+// one bone byte and twelve little-endian binary32 words before the checksum.
+inline constexpr std::size_t fixed_bytes=8+32+4+8+4,currency_bytes=4,row_bytes=8,
+    wound_header_bytes=2,wound_row_bytes=1+4*managed_wound::hit_types,
+    max_bytes=fixed_bytes+currency_bytes+128+capacity*row_bytes+wound_header_bytes+managed_wound::max_rows*wound_row_bytes;
+static_assert(max_bytes<=UINT16_MAX); // immutable group member size is a u16
 namespace detail {
 inline void put(Bytes& b,std::uint64_t x,unsigned n){
     while(n--){b.push_back(static_cast<std::uint8_t>(x));x>>=8;}
@@ -105,7 +115,7 @@ inline std::uint32_t check(const Bytes& b,std::size_t n){
 }
 inline Bytes encode(const Binding& key,const Record& r){
     if(!r.revision||!valid(r.state)||key.manifest().empty()||key.manifest().size()>128)return {};
-    Bytes b{'O','P','R','F',static_cast<std::uint8_t>(r.state.money?2:1),static_cast<std::uint8_t>(key.manifest().size()),static_cast<std::uint8_t>(r.state.items.size()),0};
+    Bytes b{'O','P','R','F',static_cast<std::uint8_t>(r.state.wounds?3:r.state.money?2:1),static_cast<std::uint8_t>(key.manifest().size()),static_cast<std::uint8_t>(r.state.items.size()),0};
     for(const auto& id:{key.campaign(),key.player()})for(auto v:id)detail::put(b,v,8);
     b.insert(b.end(),key.manifest().begin(),key.manifest().end());
     detail::put(b,r.revision,4);
@@ -115,13 +125,26 @@ inline Bytes encode(const Binding& key,const Record& r){
         detail::put(b,i.id,2);detail::put(b,static_cast<unsigned>(i.kind),1);detail::put(b,i.count,2);
         detail::put(b,i.condition,2);detail::put(b,i.rounds,1);
     }
+    if(r.state.wounds){
+        detail::put(b,r.state.wounds->rows.size(),1);
+        detail::put(b,r.state.wounds->bleeding?1u:0u,1);
+        for(const auto& row:r.state.wounds->rows){
+            detail::put(b,row.bone,1);for(const auto word:row.size_bits)detail::put(b,word,4);
+        }
+    }
     detail::put(b,detail::check(b,b.size()),4);return b;
 }
 inline std::optional<Record> decode(const Binding& key,const Bytes& b){
     if(b.size()<fixed_bytes||b.size()>max_bytes||b[0]!='O'||b[1]!='P'||b[2]!='R'||b[3]!='F'||
-       (b[4]!=1&&b[4]!=2)||b[5]!=key.manifest().size()||b[6]>capacity||b[7])return {};
-    const bool known=b[4]==2;
-    if(b.size()!=fixed_bytes+(known?currency_bytes:0)+b[5]+row_bytes*b[6])return {};
+       (b[4]!=1&&b[4]!=2&&b[4]!=3)||!b[5]||b[5]>128||b[5]!=key.manifest().size()||b[6]>capacity||b[7])return {};
+    const bool known=b[4]>=2,wound_known=b[4]==3;
+    const std::size_t base_size=fixed_bytes+(known?currency_bytes:0)+b[5]+row_bytes*b[6];
+    if(wound_known){
+        if(b.size()<base_size+wound_header_bytes)return {};
+        const auto wound_pos=base_size-4;
+        const auto rows=b[wound_pos];
+        if(rows>managed_wound::max_rows||b[wound_pos+1]>1||b.size()!=base_size+wound_header_bytes+rows*wound_row_bytes)return {};
+    }else if(b.size()!=base_size)return {};
     std::size_t tail=b.size()-4;
     const auto checksum=detail::check(b,tail);
     if(checksum!=detail::get(b,tail,4))return {};
@@ -137,7 +160,18 @@ inline std::optional<Record> decode(const Binding& key,const Bytes& b){
         Item entry;entry.id=u16();entry.kind=static_cast<Kind>(detail::get(b,pos,1));entry.count=u16();
         entry.condition=u16();entry.rounds=static_cast<std::uint8_t>(detail::get(b,pos,1));r.state.items.push_back(entry);
     }
-    if(!r.revision||!valid(r.state))return {};
+    if(wound_known){
+        managed_wound::Snapshot wound;
+        const auto rows=static_cast<unsigned>(detail::get(b,pos,1));
+        wound.bleeding=detail::get(b,pos,1)!=0;wound.rows.reserve(rows);
+        for(unsigned n=0;n<rows;++n){
+            managed_wound::Row row;row.bone=static_cast<std::uint8_t>(detail::get(b,pos,1));
+            for(auto& word:row.size_bits)word=static_cast<std::uint32_t>(detail::get(b,pos,4));
+            wound.rows.push_back(row);
+        }
+        r.state.wounds=std::move(wound);
+    }
+    if(pos!=b.size()-4||!r.revision||!valid(r.state))return {};
     return r;
 }
 }

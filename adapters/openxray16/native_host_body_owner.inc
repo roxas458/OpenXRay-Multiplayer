@@ -170,14 +170,49 @@ std::optional<HostParticipant::ActiveSample> HostParticipant::observe_body(const
     if(!refresh_resources())return {};
     u64 still{};if(!active_body_intact()||!body_native_exact(still)||still!=actual.step)return {};
     auto rig=animated?managed_avatar::capture(*k,a.XFORM(),r.name,a.ID(),pose,actual.step):std::nullopt;
+    bool exact_muzzle=false;
     if(rig){
-        const auto verified=managed_weapon_visual::sample(a,identity_);
+        const auto verified=managed_weapon_visual::sample(a,identity_,true);
         if(!verified||!equipment||!(*verified==*equipment))rig.reset();
         else if(verified->held){
             const auto& h=*verified->held;
             rig->held=managed_avatar::Held{h.native_item,h.held,h.model,h.addons};
             if(!managed_avatar::valid(*rig,pose))rig.reset();
+            else exact_muzzle=verified->private_pm&&verified->muzzle_ready;
         }
+    }
+    // Actual stock actor accuracy inputs are prepared from local actor LTX.
+    // Use consecutive *completed* private native first-eye samples; stock
+    // ActorCameras::cam_Update is not entered for this detached body.
+    r.accuracy_step=0;
+    const auto view=a.cam_FirstEye()->Direction();
+    const auto angular=r.angular.observe(actual.step,solved.elapsed_seconds,{view.x,view.y,view.z});
+    if(angular){
+        a.fCurAVelocity=*angular;a.vPrevCamDir=view;
+        // GetWeaponAccuracy reads native current CWeapon PDM, controller
+        // velocity, movement flags and this actual angular velocity. Do
+        // not call it with an unprepared PM or unknown modified config.
+        const auto live=stock_accuracy_config();
+        if(exact_muzzle&&r.accuracy_config&&live==r.accuracy_config&&!a.IsZoomAimingMode()){
+            const auto& d=*live;
+            if(a.m_fDispBase==deg2rad(d[0])&&a.m_fDispAim==deg2rad(d[1])&&a.m_fDispVelFactor==d[2]&&
+               a.m_fDispAccelFactor==d[3]&&a.m_fDispCrouchFactor==d[4]&&a.m_fDispCrouchNoAccelFactor==d[5]&&
+               std::isfinite(r.movement->GetVelocityActual())&&r.movement->GetVelocityActual()>=0.f){
+                const auto accuracy=a.GetWeaponAccuracy(); // actual stock game mechanic, read-only
+                if(std::isfinite(accuracy)&&accuracy>=0.f&&accuracy<=PI){
+                    r.accuracy_step=actual.step;r.accuracy_rate=*angular;r.accuracy_value=accuracy;
+                }
+            }
+        }
+    }
+    const bool accuracy_ready=r.accuracy_step==actual.step;
+    if(r.exact_accuracy_available!=accuracy_ready){
+        Msg("OXRMP managed PM: actual stock actor accuracy resources %s (no trigger/hit authority)",accuracy_ready?"current":"unavailable");
+        r.exact_accuracy_available=accuracy_ready;
+    }
+    if(r.exact_muzzle_available!=exact_muzzle){
+        Msg("OXRMP managed PM: actual stock fire/muzzle resources %s (no trigger/hit authority)",exact_muzzle?"current":"unavailable");
+        r.exact_muzzle_available=exact_muzzle;
     }
     if(r.exact_visual_available!=bool(rig)){
         Msg("OXRMP managed avatar: exact native skeletal presentation %s",rig?"current":"unavailable");
@@ -185,6 +220,28 @@ std::optional<HostParticipant::ActiveSample> HostParticipant::observe_body(const
     }
     double path{};if(!oxrmp_read_host_foot_path(&level->ObjectSpace,&level->Objects,body,&a,actual.step,path))return {};
     active_sample_=ActiveSample{pose,look->pitch,actual.step,path,std::move(rig)};return active_sample_;
+}
+// Future owner-frame stock shot code must reborrow this same actual solved
+// step, current camera and exact native PM again. A cached diagnostic flag,
+// earlier controller command or peer-sent angle is not an accuracy witness.
+std::optional<float> HostParticipant::private_weapon_accuracy(u64 step)const noexcept{
+    try{
+        u64 still{};
+        if(!step||!active_sample_||active_sample_->step!=step||!active_sample_->rig||!active_sample_->rig->held||
+           !resources_||resources_->accuracy_step!=step||!active_body_intact()||!body_native_exact(still)||still!=step)return {};
+        const auto& r=*resources_;auto& a=*actor_; // pinned cam_FirstEye() accessor is non-const
+        const auto look=a.cam_FirstEye()->Direction();
+        if(!r.angular.current(step,{look.x,look.y,look.z})||a.fCurAVelocity!=r.accuracy_rate||a.IsZoomAimingMode())return {};
+        const auto cfg=stock_accuracy_config();if(!cfg||cfg!=r.accuracy_config)return {};
+        const auto& d=*cfg;
+        if(a.m_fDispBase!=deg2rad(d[0])||a.m_fDispAim!=deg2rad(d[1])||a.m_fDispVelFactor!=d[2]||
+           a.m_fDispAccelFactor!=d[3]||a.m_fDispCrouchFactor!=d[4]||a.m_fDispCrouchNoAccelFactor!=d[5])return {};
+        const auto item=managed_weapon_visual::sample(a,identity_,true);
+        if(!item||!item->held||!item->private_pm||!item->muzzle_ready||
+           !managed_avatar::matches_held(*active_sample_->rig,item->held->native_item,item->held->held,item->held->model,item->held->addons))return {};
+        const auto accuracy=a.GetWeaponAccuracy();
+        return std::isfinite(accuracy)&&accuracy>=0.f&&accuracy<=PI&&accuracy==r.accuracy_value?std::optional<float>(accuracy):std::nullopt;
+    }catch(...){return {};}
 }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 bool HostParticipant::primary_motion_pair(bool arm)const noexcept{
@@ -211,6 +268,8 @@ bool HostParticipant::close_body()noexcept{
     resource_busy_=true;struct Busy{bool& active;~Busy(){active=false;}} busy{resource_busy_};
     if(!oxrmp_destroy_host_participant_body(&level->ObjectSpace,&level->Objects,body,actor_))return false;
     active_body_bound_=false;active_sample_.reset();active_role_={};
+    auto& r=*resources_;r.angular.reset();r.accuracy_step=0;r.exact_accuracy_available.reset();
+    wound_clock_bound_=false;wound_clock_step_=0;wound_clock_game_=0;
     if(active_body_life_){active_body_life_->retire();active_body_life_.reset();}
     return true;
 }

@@ -507,6 +507,11 @@ private:
                !sample_managed_life(r,lease,binding,step))return false;
             if(r->managed->projectiles.pending()||r->managed->zones.pending())return false; // no new write before genuine pending impact is observed
             if(r->managed->medkit.active())return false; // active stock-rate restoration is not durable yet
+            // Until exact wound capture is connected to durable personal and
+            // route images, a checkpoint must NOT silently omit any actual
+            // native CWound state. Even unknown capture is not clear.
+            const auto wounds=r->participant->capture_wounds(step);
+            if(!wounds||!wounds->rows.empty()||wounds->bleeding)return false;
             // The life preflight may consume a non-terminal stock strike
             // before the usual full pose publication. Keep the native CSE's
             // health projection in agreement for the immediately following

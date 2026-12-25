@@ -194,7 +194,7 @@ public:
     std::vector<native_guest_dialogue::Event> take_native_guest_dialogue_events(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
     // OV11: explicit managed personal action route, only an acknowledged
     // exact current role. Actual native mutation runs on the owner thread.
-    bool enable_native_guest_action_host(std::uint8_t capabilities=native_guest_action::use_medkit_cap);
+    bool enable_native_guest_action_host(native_guest_action::Caps capabilities=native_guest_action::use_medkit_cap);
     bool subscribe_native_guest_action(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
     bool submit_native_guest_action(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&,native_guest_action::Verb);
     std::optional<native_guest_action::Outcome> native_guest_action_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&)const;

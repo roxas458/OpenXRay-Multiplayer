@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <cmath>
 #include "managed_scripted_emission.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "native_guest_host_runtime.hpp"
@@ -39,10 +40,13 @@ bool owned(CSpaceRestrictor& target){
 // Local Lua modding query. The script provides one ordinary host restrictor
 // ID, not a guest position, identity or mutation. Unknown is deliberately -1
 // so a solo or stale observation cannot satisfy a cooperative condition.
-inline int party_restrictor_status(std::uint32_t id) noexcept{
+inline int party_restrictor_status(double id) noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
-        if(!id||id>=UINT16_MAX||!native::is_host()||!native::shared_campaign()||!native::session_ready()||
+        // Lua's number must name exactly one valid native ID. Do not let
+        // the binding narrow a fractional, negative or oversized number
+        // into a different stock restrictor (or invoke an invalid cast).
+        if(!std::isfinite(id)||id<1||id>=UINT16_MAX||std::floor(id)!=id||!native::is_host()||!native::shared_campaign()||!native::session_ready()||
            !g_pGameLevel||!Level().bReady||!g_actor||g_actor->ID()!=0||!g_actor->g_Alive()||g_actor->getDestroy()||
            Level().Objects.net_Find(0)!=g_actor||Level().CurrentEntity()!=g_actor||Level().CurrentControlEntity()!=g_actor||
            Device.Paused()||g_bRendering||runtime::campaign_actions_blocked()||native::ordinary_host_pending()||checkpoints::travel_active())return -1;

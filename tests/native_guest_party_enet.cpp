@@ -247,12 +247,35 @@ int main(int argc,char** argv)try{
         CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,verb));
         CHECK(!host.complete_native_guest_action(*b->lease,{na::Status::applied,medkits,true,0,bandages,true}));
         if(na::bandage_verb(verb))CHECK(!host.complete_native_guest_action(*a->lease,{na::Status::applied,medkits,true}));
-        wait("fox exact box removal/private credit receipt",[&]{pump();return host.complete_native_guest_action(*a->lease,{na::Status::applied,medkits,true,0,bandages,true});});
+        na::Outcome actual{na::Status::applied,medkits,true,0,bandages,true};
+        if(ordinal==7)actual.weapon={true,true,false,0,8}; // test-only exact owned PM observation
+        wait("fox exact box removal/private credit receipt",[&]{pump();return host.complete_native_guest_action(*a->lease,actual);});
         wait("fox private box post-count",[&]{pump();const auto value=action_view(*a);
             return value&&value->status==na::Status::applied&&value->inventory_known&&value->medkits==medkits&&value->bandages_known&&value->bandages==bandages;});
         CHECK(!host.complete_native_guest_action(*a->lease,{na::Status::applied,medkits,true,0,bandages,true})&&!host.handle_native_guest_action(*a->lease,consume));
     };
-    box_round(na::Verb::take_box_medkit,6,3,2);box_round(na::Verb::take_box_bandage,7,3,3);CHECK(box_effects==2);
+    box_round(na::Verb::take_box_medkit,6,3,2);CHECK(host.enable_native_guest_action_host(na::weapon_caps));
+    box_round(na::Verb::take_box_bandage,7,3,3);CHECK(box_effects==2);
+    // Weapon extension has its own explicit negotiation and actual-state
+    // fixtures, never a native item ID or a request for stock fire/reload.
+    unsigned weapon_effects=0;
+    auto weapon_round=[&](na::Verb verb,std::uint32_t ordinal,na::WeaponState native_after){
+        CHECK(action_view(*a)->weapon.known&&!action_view(*b)->weapon.known);
+        CHECK(!b->ep.submit_native_guest_action(*b->offer,raven,b->grant,*b->local,verb));
+        wait("fox typed PM action",[&]{pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,verb);});
+        CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,verb));
+        wait("exact owner PM effect fixture",[&]{pump();return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
+            CHECK(req.request().verb==verb&&req.request().ordinal==ordinal&&req.lease().same_lifetime(*a->lease));++weapon_effects;
+            return na::Outcome{na::Status::applied,3,true,0,3,true,native_after};});});
+        wait("exact owner PM actual readback",[&]{pump();const auto value=action_view(*a);return value&&value->status==na::Status::applied&&value->weapon.known&&
+            value->weapon.hand==native_after.hand&&value->weapon.rounds==native_after.rounds&&value->weapon.reserve==native_after.reserve;});
+        CHECK(!host.handle_native_guest_action(*b->lease,consume)&&!host.handle_native_guest_action(*a->lease,consume));
+    };
+    weapon_round(na::Verb::reload_pm,8,{true,true,false,8,0});
+    CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::reload_pm));
+    weapon_round(na::Verb::equip_pm,9,{true,true,true,8,0});
+    weapon_round(na::Verb::holster_pm,10,{true,true,false,8,0});CHECK(weapon_effects==3);
+    CHECK(host.enable_native_guest_action_host(na::box_caps)); // original stale/supplies regression below
 
     // Expired unconsumed action is rejected by the host; no effect, no
     // extension of arrival time. A deliberate fresh key can later retry.

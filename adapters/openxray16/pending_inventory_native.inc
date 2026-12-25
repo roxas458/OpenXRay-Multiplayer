@@ -45,6 +45,7 @@ namespace wd=managed_supply::world_drop;
 namespace wp=managed_supply::world_pickup;
 namespace nh=managed_supply::npc_handoff;
 namespace rl=managed_supply::reload;
+namespace ph=managed_supply::hand;
 bool world_busy()noexcept{return wd::journal().blocked()||wp::journal().blocked()||nh::journal().blocked()||rl::journal().blocked();}
 namespace fs=std::filesystem;
 struct Anchor {
@@ -141,12 +142,12 @@ class Runtime final {
     struct PendingFirst{bootstrap::BaselineId base;lifetime::Mark owner;FirstEnrollment receipt;};
     std::optional<PendingFirst> pending_first_;
     lifetime::Mark view_life_;std::optional<guest_story::Scope> view_scope_;
-    ManagedView view_;ReloadApply reload_apply_;DebitRead debit_read_;DebitApply debit_apply_;WorldBegin drop_begin_;WorldPoll drop_poll_;
+    ManagedView view_;ReloadApply reload_apply_;HandApply hand_apply_;DebitRead debit_read_;DebitApply debit_apply_;WorldBegin drop_begin_;WorldPoll drop_poll_;
     std::optional<WorldPromotion> drop_;
     PickupBegin pickup_begin_;PickupPoll pickup_poll_;
     std::optional<PickupKey> pickup_;std::optional<personal::State> pickup_before_;
     NpcBegin npc_begin_;NpcPoll npc_poll_;std::optional<NpcHandoffPending> npc_handoff_;
-    void clear_view(){pending_first_.reset();view_={};view_life_={};view_scope_.reset();reload_apply_={};debit_read_={};debit_apply_={};drop_begin_={};drop_poll_={};pickup_begin_={};pickup_poll_={};npc_begin_={};npc_poll_={};}
+    void clear_view(){pending_first_.reset();view_={};view_life_={};view_scope_.reset();reload_apply_={};hand_apply_={};debit_read_={};debit_apply_={};drop_begin_={};drop_poll_={};pickup_begin_={};pickup_poll_={};npc_begin_={};npc_poll_={};}
     wd::Outcome world_fault()noexcept{wd::journal().fail();wp::journal().fail();nh::journal().fail();rl::journal().fail();failed_=true;frozen_=true;return {wd::Status::recovery};}
 
     std::optional<Capture> managed_capture(const managed_supply::Source& source)const{
@@ -279,6 +280,10 @@ public:
             !frozen_&&!failed_&&!world_busy()&&!capture_pending_&&!route_source_&&!Device.Paused()&&!party_rollback::actions_blocked()&&
             !typed_stock_quest::native::transaction_active();
     }
+    bool reload_provider_available(const guest_story::Scope& exact)const{
+        if(!reload_context(exact))return false;
+        const auto actual=view(exact);return actual&&reload_context(exact)&&std::any_of(actual->items.begin(),actual->items.end(),[](const auto& row){return row.kind==personal::Kind::pm;});
+    }
     bool reload_available(const guest_story::Scope& exact)const{
         if(!reload_context(exact))return false;
         const auto actual=view(exact);return actual&&rl::project(*actual).has_value()&&reload_context(exact);
@@ -300,6 +305,42 @@ public:
             if(outcome.status==rl::Status::applied){
                 if(!outcome.state||!(*outcome.state==*current)||!(*current==plan->after))return reload_fault();
             }else if(outcome.status!=rl::Status::denied||!(*current==*before)||(outcome.state&&!(*outcome.state==*before)))return reload_fault();
+            if(!rl::journal().finish(owner))return reload_fault();
+            return {outcome.status,std::move(current)};
+        }catch(...){return reload_fault();}
+    }
+    bool bind_hand(lifetime::Mark owner,HandApply apply){
+        if(!custody_.owns(owner)||!view_life_.same(owner)||!view_||hand_apply_||!apply)return false;
+        hand_apply_=std::move(apply);return true;
+    }
+    bool hand_context(const guest_story::Scope& exact)const{
+        return hand_apply_&&view_scope_&&guest_story::same_owner_scope(*view_scope_,exact)&&custody_.owns(view_life_)&&
+            !frozen_&&!failed_&&!world_busy()&&!capture_pending_&&!route_source_&&!Device.Paused()&&!party_rollback::actions_blocked()&&
+            !typed_stock_quest::native::transaction_active();
+    }
+    bool hand_provider_available(const guest_story::Scope& exact)const{
+        if(!hand_context(exact))return false;
+        const auto actual=view(exact);return actual&&hand_context(exact)&&std::any_of(actual->items.begin(),actual->items.end(),[](const auto& row){return row.kind==personal::Kind::pm;});
+    }
+    bool hand_available(const guest_story::Scope& exact,bool equip)const{
+        if(!hand_context(exact))return false;
+        const auto actual=view(exact);return actual&&ph::project(*actual,equip).has_value()&&hand_context(exact);
+    }
+    HandOutcome hand_pm(const guest_story::Scope& exact,bool equip){
+        if(!hand_context(exact))return {};
+        const auto before=view(exact);if(!before||!hand_context(exact))return {};
+        const auto projected=ph::project(*before,equip);if(!projected)return {ph::Status::denied,before};
+        const auto apply=hand_apply_;const auto owner=view_life_;
+        // Same exclusive private equipment transaction/fault fence as the
+        // real magazine refill; two equipment operations cannot overlap.
+        if(!rl::journal().begin(owner))return {};
+        try{
+            const auto outcome=apply(exact,*before,equip);
+            if(outcome.status==ph::Status::recovery||!rl::journal().owns(owner)||!custody_.owns(owner))return reload_fault();
+            auto current=view(exact);if(!current||!custody_.owns(owner))return reload_fault();
+            if(outcome.status==ph::Status::applied){
+                if(!outcome.state||!(*outcome.state==*current)||!(*current==*projected))return reload_fault();
+            }else if(outcome.status!=ph::Status::denied||!(*current==*before)||(outcome.state&&!(*outcome.state==*before)))return reload_fault();
             if(!rl::journal().finish(owner))return reload_fault();
             return {outcome.status,std::move(current)};
         }catch(...){return reload_fault();}
@@ -718,6 +759,21 @@ bool managed_reload_pm_available(const guest_story::Scope& exact)noexcept{
 }
 ReloadOutcome managed_reload_pm(const guest_story::Scope& exact)noexcept{
     try{return runtime().reload_pm(exact);}catch(...){rl::journal().fail();return {rl::Status::recovery,{}};}
+}
+bool managed_reload_pm_provider_available(const guest_story::Scope& exact)noexcept{
+    try{return runtime().reload_provider_available(exact);}catch(...){return false;}
+}
+bool bind_managed_hand(lifetime::Mark m,HandApply apply)noexcept{
+    try{return runtime().bind_hand(m,std::move(apply));}catch(...){return false;}
+}
+bool managed_pm_hand_provider_available(const guest_story::Scope& exact)noexcept{
+    try{return runtime().hand_provider_available(exact);}catch(...){return false;}
+}
+bool managed_pm_hand_available(const guest_story::Scope& exact,bool equip)noexcept{
+    try{return runtime().hand_available(exact,equip);}catch(...){return false;}
+}
+HandOutcome managed_pm_hand(const guest_story::Scope& exact,bool equip)noexcept{
+    try{return runtime().hand_pm(exact,equip);}catch(...){rl::journal().fail();return {ph::Status::recovery,{}};}
 }
 bool bind_managed_debit(lifetime::Mark m,DebitRead read,DebitApply apply)noexcept{
     try{return runtime().bind_debit(m,std::move(read),std::move(apply));}catch(...){return false;}

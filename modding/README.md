@@ -12,7 +12,8 @@ local status = level.oxrmp_party_restrictor_status(restrictor_id)
   `CSpaceRestrictor`.
 - **0**: both actors and the restrictor were verified, but at least one is
   outside.
-- **-1**: unavailable. This includes solo, old/ordinary-overlay, guest-side,
+- **-1**: unavailable. The native export rejects non-finite, fractional, negative
+  and out-of-range numeric restrictor IDs before any narrowing. This includes solo, old/ordinary-overlay, guest-side,
   absent/stale role, any second remote connection (including a pending or
   legacy observer), invalid restrictor, pause, recovery and level transition.
 

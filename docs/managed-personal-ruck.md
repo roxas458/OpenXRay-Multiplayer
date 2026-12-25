@@ -311,3 +311,15 @@ refill preserves the actual hand and remaining native ammunition. Portable
 regressions enumerate all possible held/escrow positions; source checks
 attest the actual stock slot and parent/child inverse. This does not yet
 establish native firing, damage, shot animation or a completed retail run.
+
+The separately negotiated weapon receipt vocabulary now exposes the real
+private managed equipment state and owner actions: R refills the actual PM
+magazine; the explicitly labeled equip/holster controls select the same
+actual carried PM and its exact native active-idle slot. Older OV11 supply
+negotiation remains unchanged. Every known receipt reads actual managed
+inventory (including the PM, hand, magazine and FMJ reserve); world-supply
+receipts re-read this same bag rather than retaining stale weapon fields.
+The host offers these optional capabilities only while the matching native
+provider is bound to an exact owned PM. No accepted request contains a
+native item ID, ammo amount, actor target or firing event. This is native
+idle equipment and magazine refill, not a completed firing/combat system.

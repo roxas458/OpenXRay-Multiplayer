@@ -1,0 +1,88 @@
+#include "oxrmp/personal_profile_store.hpp"
+#include "oxrmp/personal_apply.hpp"
+#include "managed_supply_checkpoint.hpp"
+#include "oxrmp/campaign.hpp"
+#include <chrono>
+#include <filesystem>
+#include <iostream>
+using namespace oxrmp;
+namespace p=personal;namespace w=managed_wound;namespace fs=std::filesystem;
+#define CHECK(x) do{if(!(x)){std::cerr<<"personal wounds line "<<__LINE__<<": " #x "\n";return 1;}}while(false)
+int main(){
+    const party_profile::World world{{11,12},{13,14}};
+    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,"wounds"),wire_version};
+    const p::Guid campaign{1,2};auto a=p::bind_guest(profile,campaign,{3,4}),b=p::bind_guest(profile,campaign,{5,6});CHECK(a&&b);
+    auto legacy=p::starter(),unknown=p::managed_starter();CHECK(!legacy.money&&!legacy.wounds&&unknown.money&&!unknown.wounds);
+    const auto v1=p::encode(*a,{1,legacy}),v2=p::encode(*a,{1,unknown});
+    CHECK(v1[4]==1&&v2[4]==2&&p::encode(*a,*p::decode(*a,v1))==v1&&p::encode(*a,*p::decode(*a,v2))==v2);
+    CHECK(!p::decode(*a,v1)->state.wounds&&!p::decode(*a,v2)->state.wounds);
+    auto clear=unknown;clear.wounds=w::Snapshot{};
+    CHECK(!(clear==unknown)&&p::valid(clear)&&!pending_inventory::legacy_state(clear));
+    const auto empty=p::encode(*a,{1,clear});CHECK(empty[4]==3&&p::decode(*a,empty)->state==clear);
+    CHECK(empty.size()==v2.size()+p::wound_header_bytes&&p::encode(*a,*p::decode(*a,empty))==empty);
+    w::Row arm{};arm.bone=12;arm.size_bits[2]=w::bits(.125f);arm.size_bits[8]=w::bits(10.f);
+    w::Row leg{};leg.bone=3;leg.size_bits[7]=w::bits(.00001f); // no q8 rounding to zero
+    auto hurt=clear;hurt.health=612;hurt.wounds=w::Snapshot{{arm,leg},true};
+    CHECK(w::valid(*hurt.wounds)&&w::value(leg.size_bits[7])==.00001f);
+    auto data=p::encode(*a,{2,hurt});CHECK(data[4]==3&&p::decode(*a,data)->state==hurt&&!p::decode(*b,data));
+    CHECK(p::encode(*a,*p::decode(*a,data))==data);
+    auto reordered=hurt;std::reverse(reordered.wounds->rows.begin(),reordered.wounds->rows.end());
+    CHECK(p::valid(reordered)&&!(reordered==hurt)&&p::decode(*a,p::encode(*a,{2,reordered}))->state==reordered);
+    CHECK(!p::retains_wound_knowledge(hurt,unknown)&&p::retains_wound_knowledge(hurt,clear));
+    for(std::size_t n=0;n<data.size();++n)CHECK(!p::decode(*a,{data.begin(),data.begin()+n}));
+    auto repair=[](p::Bytes bytes){bytes.resize(bytes.size()-4);p::detail::put(bytes,p::detail::check(bytes,bytes.size()),4);return bytes;};
+    const auto at=v2.size()-4; // same manifest/item rows, V3 section before trailer
+    for(auto invalid:{std::uint32_t{0x80000000u},std::uint32_t{0xbf800000u},std::uint32_t{0x7f800000u},std::uint32_t{0x7fc00000u},std::uint32_t{0x41200001u}}){
+        auto bad=hurt;bad.wounds->rows[0].size_bits[2]=invalid;CHECK(!p::valid(bad)&&p::encode(*a,{1,bad}).empty());
+        auto corrupt=data;const auto offset=at+p::wound_header_bytes+1+2*4;
+        for(unsigned n=0;n<4;++n)corrupt[offset+n]=static_cast<std::uint8_t>(invalid>>(8*n));
+        CHECK(!p::decode(*a,repair(corrupt))); // valid checksum, invalid float word
+    }
+    auto malformed=data;malformed[at+1]=2;CHECK(!p::decode(*a,repair(malformed)));
+    malformed=data;malformed[at]=65;CHECK(!p::decode(*a,repair(malformed)));
+    malformed=data;malformed[at]=1;CHECK(!p::decode(*a,repair(malformed))); // row-count/length mismatch
+    malformed=data;malformed[at+p::wound_header_bytes+p::wound_row_bytes]=arm.bone;CHECK(!p::decode(*a,repair(malformed)));
+    malformed=data;malformed[at+p::wound_header_bytes]=64;CHECK(!p::decode(*a,repair(malformed)));
+    malformed=data;malformed[4]=2;CHECK(!p::decode(*a,repair(malformed))); // cannot smuggle extension into V2
+    malformed=data;malformed.insert(malformed.end()-4,0);CHECK(!p::decode(*a,repair(malformed)));
+    auto invalid=hurt;invalid.money.reset();CHECK(!p::valid(invalid));
+    invalid=hurt;invalid.wounds->rows[0].size_bits.fill(0);CHECK(!p::valid(invalid));
+    invalid=hurt;invalid.wounds->rows[1].bone=invalid.wounds->rows[0].bone;CHECK(!p::valid(invalid));
+    auto full=clear;full.items.clear();
+    for(unsigned n=0;n<w::max_rows;++n){w::Row row{};row.bone=static_cast<std::uint8_t>(n);row.size_bits.fill(w::bits(10.f));full.wounds->rows.push_back(row);}
+    for(unsigned n=1;n<=p::capacity;++n)full.items.push_back({static_cast<std::uint16_t>(n),p::Kind::bandage,1,1000,0});
+    auto large=p::encode(*a,{1,full});CHECK(large.size()<=p::max_bytes&&p::decode(*a,large)->state==full);
+    full.wounds->rows.push_back(arm);CHECK(!p::valid(full));
+    // Detached value-only model can copy exact known data; still no engine receipt.
+    personal_apply::Ticket t{profile,{1,campaign_level_id(profile.adapter),23,50,1},campaign,a->player(),1};
+    personal_apply::Detached detached(t,{personal_apply::Issue::none,unknown});
+    CHECK(detached.apply(t,*a,data)==personal_apply::Issue::none&&detached.state()==hurt&&!personal_apply::native_isolation_available());
+    const auto root=fs::temp_directory_path()/("oxrmp-personal-wounds-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    CHECK(fs::create_directory(root));struct Clean{fs::path d;~Clean(){std::error_code e;fs::remove_all(d,e);}}clean{root};
+    const p::Store store(root);CHECK(store.join(*a,p::Arrival::first,p::StarterKit::managed_supplies).status==p::Status::created&&store.join(*b,p::Arrival::first).status==p::Status::created);
+    const p::CheckpointKey old{campaign_level_id(profile.adapter),111,500},mixed{old.level,222,500},healed{old.level,333,500};
+    CHECK(store.seal_checkpoint(profile,campaign,old,{{*a,1,unknown},{*b,1,legacy}}).status==p::Status::created);
+    CHECK(store.update(*a,1,hurt).status==p::Status::updated&&store.join(*a,p::Arrival::returning).record->state==hurt);
+    CHECK(store.update(*a,2,unknown).status==p::Status::conflict);
+    CHECK(store.seal_checkpoint(profile,campaign,mixed,{{*a,2,unknown},{*b,1,legacy}}).status==p::Status::conflict);
+    CHECK(store.seal_checkpoint(profile,campaign,mixed,{{*a,2,hurt},{*b,1,legacy}}).status==p::Status::created);
+    const auto old_group=store.load_checkpoint(profile,campaign,old),group=store.load_checkpoint(profile,campaign,mixed);
+    CHECK(old_group.members.size()==2&&!old_group.members[0].state.wounds&&group.members.size()==2&&group.members[0].state==hurt&&!group.members[1].state.wounds);
+    CHECK(store.seal_checkpoint(profile,campaign,healed,{{*a,2,clear},{*b,1,legacy}}).status==p::Status::created);
+    CHECK(store.load_checkpoint(profile,campaign,healed).members[0].state==clear&&store.load_checkpoint(profile,campaign,mixed).members[0].state==hurt);
+    // Managed custody cannot erase already-known wounds during native
+    // capture/retirement. Only separately verified healing can yield known clear.
+    managed_supply::Handoff custody;const managed_supply::Source source{profile,campaign,mixed,{*a,2,hurt}};lifetime::Owner life;
+    CHECK(custody.acquire(source,life.mark())==hurt);
+    CHECK(!custody.snapshot_live(source,life.mark(),unknown)&&!custody.retire(life.mark(),unknown));
+    CHECK(custody.retire(life.mark(),clear)&&custody.snapshot(source)->members.front().state==clear);
+    // The old baseline may itself be V2. Once an audited retired native
+    // bag supplies a known observation, a transient reconnect cannot lose it.
+    managed_supply::Handoff from_unknown;const managed_supply::Source older{profile,campaign,old,{*a,1,unknown}};
+    lifetime::Owner before_reconnect,after_reconnect;
+    CHECK(from_unknown.acquire(older,before_reconnect.mark())==unknown&&from_unknown.retire(before_reconnect.mark(),hurt));
+    CHECK(from_unknown.acquire(older,after_reconnect.mark())==hurt);
+    CHECK(!from_unknown.snapshot_live(older,after_reconnect.mark(),unknown)&&!from_unknown.retire(after_reconnect.mark(),unknown));
+    CHECK(from_unknown.retire(after_reconnect.mark(),clear));
+    std::cout<<"PERSONAL_WOUNDS_OK V1/V2 unknown, V3 exact ordered wound words, malformed semantic/checksum lengths, mixed immutable groups, no known->unknown downgrade\n";
+}

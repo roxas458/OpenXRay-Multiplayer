@@ -23,6 +23,7 @@ namespace oxrmp::native_guest {
 #include "managed_projectile_native.inc"
 #include "managed_zone_damage_native.inc"
 #include "managed_scripted_emission_native.inc"
+#include "managed_wound_native.inc"
 #endif
 namespace oxrmp::native_guest {
 #endif
@@ -112,6 +113,7 @@ std::unique_ptr<HostParticipant> HostParticipant::create(observer_control::Scope
     auto& a=*result->actor_;a.CLS_ID=CLSID_OBJECT_ACTOR;a.setID(pose.id);
     a.inventory().m_pOwner=static_cast<CInventoryOwner*>(&a);
     a.m_money=0;a.m_bTalking=false;a.m_bTrading=false;a.m_pTalkPartner=nullptr;
+    a.SetZoomAimingMode(false); // private detached actor never enters ordinary weapon/camera update
     a.DisableTalk();a.DisableTrade();a.DisableInvUpgrade();
     if(a.CEntity::_construct()!=static_cast<IFactoryObject*>(&a))return {};
     a.cName_set("oxrmp_host_participant");a.cNameSect_set("actor");

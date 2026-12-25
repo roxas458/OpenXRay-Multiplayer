@@ -16,6 +16,10 @@ assert 'coop_files[level_script]=lua_source' in patch and 'oxrmp_party_restricto
 assert 'return managed_shelter_native::party_restrictor_status(id)' in runtime
 query=source[source.index('inline int party_restrictor_status('):source.index('inline int scripted_emission_health_pulse(')]
 assert 'OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE' in query
+assert 'def("oxrmp_party_restrictor_status", +[](double id)' in patch
+assert 'party_restrictor_status(double id)' in runtime and 'party_restrictor_status(double id)' in query
+assert query.index('!std::isfinite(id)||id<1||id>=UINT16_MAX||std::floor(id)!=id') < query.index('static_cast<u16>(id)')
+
 assert 'native::is_host()' in query and 'native::shared_campaign()' in query and 'native::session_ready()' in query
 assert 'Level().Objects.net_Find(0)!=g_actor' in query and 'campaign_actions_blocked()' in query
 assert 'owned(*target)' in query and 'owned(*exact)' in query

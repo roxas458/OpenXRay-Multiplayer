@@ -28,7 +28,7 @@ inline bool held_custody(const CActor& actor,const native_guest_actor::Observati
 // Protected native PMs are deliberately not Ready/public objects. This
 // distinct branch rechecks the SAME actual private slot, loaded local model
 // and exact live CSE owner chain; never infer a visual from a profile row.
-inline std::optional<stock_weapon_animation::Actual> private_pm(const CActor& actor,const native_guest_actor::Observation& pose,const CInventoryItem& item){
+inline std::optional<stock_weapon_animation::Actual> private_pm(const CActor& actor,const native_guest_actor::Observation& pose,const CInventoryItem& item,bool* muzzle_ready=nullptr){
     const auto* pm=dynamic_cast<const managed_supply::LocalPM*>(&item);
     if(!pm||!g_pGameLevel||!Level().Server||actor.ID()!=pose.id||&actor==g_actor||actor.ID()==0||
        !Level().Objects.OXRMP_ExactHostParticipant(&actor)||Level().Objects.net_Find(actor.ID()))return {};
@@ -51,21 +51,22 @@ inline std::optional<stock_weapon_animation::Actual> private_pm(const CActor& ac
     stock_weapon_animation::State state{group,bool(movement&mcCrouch),false,false,!(movement&mcClimb),stock_weapon_animation::Phase::idle};
     const auto held_id=section_id(pm->cNameSect().c_str());const auto model=stock_weapon_animation::actual_held_model(*pm);
     if(!held_id||!model||!stock_weapon_animation::valid(state))return {};
+    if(muzzle_ready)*muzzle_ready=pm->native_muzzle_ready(actor,*held);
     return stock_weapon_animation::Actual{state,held_id,model,0,true,object.ID()};
 }
 struct Sample {
-    std::optional<stock_weapon_animation::Actual> held;bool private_pm{};
+    std::optional<stock_weapon_animation::Actual> held;bool private_pm{},muzzle_ready{};
     bool operator==(const Sample& s)const{return held==s.held&&private_pm==s.private_pm;}
 };
-inline std::optional<Sample> sample(const CActor& actor,const native_guest_actor::Observation& pose){
+inline std::optional<Sample> sample(const CActor& actor,const native_guest_actor::Observation& pose,bool verify_muzzle=false){
     const auto& inv=actor.inventory();const auto slot=inv.GetActiveSlot();
     if(slot==NO_ACTIVE_SLOT)return Sample{};
     if(slot>inv.LastSlot())return {};
     const auto* item=inv.ActiveItem();
     if(!item)return Sample{}; // actual empty hand, never an item selector
     if(dynamic_cast<const managed_supply::LocalPM*>(item)){
-        const auto actual=private_pm(actor,pose,*item);if(!actual)return {};
-        return Sample{actual,true};
+        bool ready=false;const auto actual=private_pm(actor,pose,*item,verify_muzzle?&ready:nullptr);if(!actual)return {};
+        return Sample{actual,true,ready};
     }
     if(!held_custody(actor,pose,*item))return {};
     const auto actual=stock_weapon_animation::actor_item(actor,*item);if(!actual)return {};

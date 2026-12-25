@@ -20,16 +20,22 @@ std::optional<personal::State> managed_medkit_inventory(Row& r){
     if(!r.managed||!r.managed->ruck||!complete_supply_scene(r))return {};
     return r.managed->ruck->capture([&](const auto& e){return exact_supply(r,e);});
 }
-static native_guest_action::Outcome known_supply_outcome(native_guest_action::Status status,const personal::State& state,std::uint8_t capabilities=0){
+static native_guest_action::Outcome known_supply_outcome(native_guest_action::Status status,const personal::State& state,native_guest_action::Caps capabilities=0){
     const auto count=managed_supply::world_drop::actual_receipt(managed_supply::world_drop::Status::applied,state);
-    if(!count.inventory_known||!count.bandages_known)return {native_guest_action::Status::recovery};
-    return {status,count.medkits,true,capabilities,count.bandages,true};
+    const auto weapon=native_guest_action::weapon_state(state);
+    if(!count.inventory_known||!count.bandages_known||!weapon)return {native_guest_action::Status::recovery};
+    return {status,count.medkits,true,capabilities,count.bandages,true,*weapon};
 }
-static std::uint8_t managed_supply_caps(const guest_story::Scope& exact){
-    namespace na=native_guest_action;
-    if(pending_inventory::managed_world_box_available(exact))return na::box_caps;
-    if(pending_inventory::managed_world_bandage_available(exact))return na::supply_caps;
-    return pending_inventory::managed_world_pickup_available(exact)?na::full_caps:na::all_caps;
+static native_guest_action::Caps managed_supply_caps(const guest_story::Scope& exact){
+    namespace na=native_guest_action;na::Caps caps{};
+    if(pending_inventory::managed_world_box_available(exact))caps=na::box_caps;
+    else if(pending_inventory::managed_world_bandage_available(exact))caps=na::supply_caps;
+    else caps=pending_inventory::managed_world_pickup_available(exact)?na::full_caps:na::all_caps;
+    // These optional negotiated bits require the actual native PM custody
+    // and independently bound provider, not a feature flag or wire label.
+    if(pending_inventory::managed_reload_pm_provider_available(exact))caps|=na::reload_pm_cap;
+    if(pending_inventory::managed_pm_hand_provider_available(exact))caps|=na::equip_pm_cap|na::holster_pm_cap;
+    return caps;
 }
 static native_guest_action::Outcome world_drop_outcome(const managed_supply::world_drop::Outcome& result){
     using Status=managed_supply::world_drop::Status;
@@ -54,9 +60,19 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         if(!admitted||!acknowledged_motion(h,lease,binding,*admitted))return;
         r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(mark)||
            !guest_story::same_owner_scope(*admitted,r->managed->exact))return;
-        const auto outcome=world_drop_outcome(pending_inventory::poll_managed_world_drop(*admitted));
+        auto outcome=world_drop_outcome(pending_inventory::poll_managed_world_drop(*admitted));
         r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(mark))return;
         if(outcome.status==na::Status::pending)return;
+        // Supply-only provider receipts already proved native counts. The
+        // negotiated weapon extension independently re-reads the exact same
+        // actual bag instead of carrying stale magazine state across a drop.
+        if(outcome.status==na::Status::applied||outcome.status==na::Status::denied){
+            if(const auto state=managed_medkit_inventory(*r)){
+                const auto complete=known_supply_outcome(outcome.status,*state);
+                if(complete.inventory_known&&(!outcome.inventory_known||complete.medkits==outcome.medkits)&&
+                   (!outcome.bandages_known||complete.bandages==outcome.bandages))outcome=complete;
+            }
+        }
         r->managed->drop_pending=false;r->managed->action_receipt=outcome;
         if(endpoint_.complete_native_guest_action(lease,outcome))r->managed->action_receipt.reset();
         return;
@@ -78,6 +94,26 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         const auto caps=managed_supply_caps(*admitted);
         if(na::subscription(verb))return known_supply_outcome(na::Status::idle,*before,caps);
         if(row->managed->medkit.active()||row->managed->medkit_fault)return denied;
+        // Negotiated R/equip/holster are actual owner-only stock magazine
+        // and idle slot operations. No arbitrary target, ammo count, stock
+        // firing event, global HUD or synthetic active item is accepted.
+        if(na::weapon_verb(verb)){
+            if(!(caps&na::capability(verb)))return denied;
+            namespace gear=managed_supply::reload;
+            const auto native_result=verb==na::Verb::reload_pm?pending_inventory::managed_reload_pm(*admitted):
+                pending_inventory::managed_pm_hand(*admitted,verb==na::Verb::equip_pm);
+            row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner)||native_result.status==gear::Status::recovery)return {na::Status::recovery};
+            const auto actual=managed_medkit_inventory(*row);if(!actual)return {na::Status::recovery};
+            if(native_result.status==gear::Status::denied){
+                if(!(*actual==*before)||(native_result.state&&!(*native_result.state==*actual)))return {na::Status::recovery};
+                return known_supply_outcome(na::Status::denied,*actual);
+            }
+            if(native_result.status!=gear::Status::applied||!native_result.state||!(*native_result.state==*actual))return {na::Status::recovery};
+            const auto applied=known_supply_outcome(na::Status::applied,*actual);
+            const auto source=known_supply_outcome(na::Status::idle,*before,caps);
+            if(!na::weapon_follows(verb,source,applied))return {na::Status::recovery};
+            return applied;
+        }
         // H/G/F and B/N retain their ordinary ground/supply semantics. V/M
         // are independently negotiated exact stock container extractions.
         const bool bandage=na::bandage_verb(verb);

@@ -8,6 +8,12 @@ def ordered(text,*needles):
     pos=0
     for needle in needles: pos=text.index(needle,pos)+len(needle)
 ruck=source('managed_stock_ruck.hpp');layout=source('managed_ruck_layout.hpp')
+# The native NO_ACTIVE_SLOT sentinel is NOT a valid stock ItemFromSlot
+# argument. Its pinned accessor VERIFYs; only real slot IDs are queried.
+stock=(args.engine/'src/xrGame/Inventory.cpp').read_text(encoding='utf-8-sig')
+method=stock[stock.index('PIItem CInventory::ItemFromSlot('):stock.index('void CInventory::SendActionEvent(')]
+assert 'VERIFY(NO_ACTIVE_SLOT != slot)' in method and 'ItemFromSlot(NO_ACTIVE_SLOT)' not in ruck
+
 assert 'n-(escrow&&*escrow<n?1u:0u)' in layout and 'all_before(n)-(held&&*held<n?1u:0u)' in layout
 ordered(ruck,'stock_layout()const','inv_.GetActiveSlot()','inv_.GetNextActiveSlot()!=active','active!=INV_SLOT_2','inv_.ItemFromSlot(active)','inv_.ItemFromSlot(slot)','u.kind!=personal::Kind::pm','layout.held=n','layout.valid()')
 change=ruck[ruck.index('bool change_native_hand('):ruck.index('std::optional<TransferReceipt> move_unit(')];ordered(change,'shape(se_)','stock_layout()','pm_exact','layout->ruck_before(at)','pm->set_hand(inv_,*u.entity,expected,equip,offset)','shape(se_)','pm->set_hand(inv_,*u.entity,expected,!equip,offset)')
@@ -22,4 +28,7 @@ hand=ruck[ruck.index('hand::Outcome set_carried_pm_hand('):ruck.index('// Genuin
 unlink=ruck[ruck.index('bool unlink('):];ordered(unlink,'shape(se_)','exact(*u.entity)','stock_layout()','change_native_hand(at,false,*row,exact)','inv_.m_all.clear()','inv_.m_ruck.clear()','se_.children.clear()','u.local->parent(nullptr)')
 provider=source('managed_ruck_registry.inc');assert 'bag->link(put,remove,exact)' in provider
 pm=source('managed_stock_pm.hpp');ordered(pm,'bool slot_exact()','GetActiveSlot()!=target','m_ruck.size()+(equipped_?1u:0u)==inv->m_all.size()','bool set_hand(','inv.m_ruck.erase','inv.m_slots[INV_SLOT_2].m_pIItem','inv.SetActiveSlot','SetState(state)','entity->wpn_state=state','exact(base,expected.id)')
+runtime=source('pending_inventory_native.inc');ordered(runtime,'bind_hand(lifetime::Mark owner','custody_.owns(owner)','hand_context(const guest_story::Scope& exact)','!world_busy()','!typed_stock_quest::native::transaction_active()','HandOutcome hand_pm(','hand_context(exact)','view(exact)','ph::project(*before,equip)','rl::journal().begin(owner)','apply(exact,*before,equip)','rl::journal().owns(owner)','current=view(exact)','*current==*projected','rl::journal().finish(owner)')
+registry=source('managed_ruck_registry.inc');ordered(registry,'const auto drop_owner=','verified_managed_motion_scope','acknowledged_motion','bind_managed_hand(owner','managed_action_context()','rl::journal().owns(owner)','drop_owner(exact)','bag.set_carried_pm_hand','exact_supply','owned_supply','row=find(h)','complete_supply_scene(*row)')
+dispatcher=source('managed_medkit_registry.inc');ordered(dispatcher,'weapon_state(state)','managed_pm_hand_provider_available(exact)','na::equip_pm_cap|na::holster_pm_cap','managed_medkit_inventory(*r)','known_supply_outcome(outcome.status,*state)','if(na::weapon_verb(verb))','pending_inventory::managed_pm_hand(*admitted,verb==na::Verb::equip_pm)','native_result.state','weapon_follows(verb,source,applied')
 print('MANAGED_RUCK_LAYOUT_SOURCE_OK exact stock slot, hand restore/capture/inverse and every actual ruck offset')

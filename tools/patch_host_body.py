@@ -141,6 +141,7 @@ XRPHYSICS_API bool oxrmp_take_host_static_impact(const CObjectSpace*,const CObje
         data=replace(data,line,line+'\n        if(ph_world)ph_world->NoteHostContact(this,'+param+');','tag exact dominant contact '+kind)
     out[path]=data
     path=game/'ActorCondition.h';data=source(path)
+    data=replace(data,'#include "EntityCondition.h"','#include "EntityCondition.h"\n#include "oxrmp/managed_wound.hpp"\n#include <optional>','exact local wound snapshot type')
     data=replace(data,'class CActorCondition : public CEntityCondition', 'namespace oxrmp::native_guest {class HostParticipant;class HostBodyColdFixture;}\nnamespace oxrmp::guest_motion {class HostController;}\nclass CActorCondition : public CEntityCondition', 'typed condition owner declaration')
     anchor='    bool OXRMP_MotionConditionLoaded(const CActor* owner) const noexcept;'
     out[path]=replace(data,anchor,anchor+"""
@@ -158,6 +159,10 @@ private:
     bool OXRMP_ApplyZoneDamage(CActor*,ALife::EHitType,float,const Fvector&) noexcept;
     bool OXRMP_ScriptedEmissionReady(const CActor*) noexcept;
     bool OXRMP_CommitScriptedEmission(CActor*,float,float&,float&,float&) noexcept;
+    bool OXRMP_WoundOwnerReady(const CActor*) const noexcept;
+    std::optional<oxrmp::managed_wound::Snapshot> OXRMP_CaptureWounds(const CActor*) const noexcept;
+    bool OXRMP_RestoreWounds(CActor*,const oxrmp::managed_wound::Snapshot&) noexcept;
+    bool OXRMP_TickWounds(CActor*,float) noexcept;
 public:""",'only the exact native owner may apply its consumed solver damage')
     path=physics/'PHWorld.h';out[path]=replace(out[path],'struct SGameMtlPair;','struct SGameMtl;\nstruct SGameMtlPair;','contact material declaration')
     path=physics/'PHSimpleCharacterInline.h';data=out[path]

@@ -97,7 +97,7 @@ private:
     bool shape_empty() const {
         if(inv_.GetOwner()!=static_cast<CInventoryOwner*>(&actor_)||!inv_.m_ruck.empty()||!inv_.m_all.empty()||!se_.children.empty()||
            !inv_.m_belt.empty()||!inv_.m_activ_last_items.empty()||actor_.get_money()!=0||se_.m_dwMoney||inv_.GetActiveSlot()!=NO_ACTIVE_SLOT||inv_.GetNextActiveSlot()!=NO_ACTIVE_SLOT||
-           inv_.GetPrevActiveSlot()!=NO_ACTIVE_SLOT||inv_.ItemFromSlot(NO_ACTIVE_SLOT))return false;
+           inv_.GetPrevActiveSlot()!=NO_ACTIVE_SLOT)return false;
         if(inv_.LastSlot()>personal::capacity)return false;
         for(u16 slot=inv_.FirstSlot();slot<=inv_.LastSlot();++slot)if(inv_.ItemFromSlot(slot))return false;
         return true;
@@ -146,7 +146,7 @@ private:
         RuckLayout layout{units_.size(),{},pending_?std::optional<std::size_t>(pending_->index):std::nullopt};
         const auto active=inv_.GetActiveSlot();
         if(inv_.LastSlot()>personal::capacity||inv_.GetNextActiveSlot()!=active||inv_.GetPrevActiveSlot()!=NO_ACTIVE_SLOT||
-           inv_.ItemFromSlot(NO_ACTIVE_SLOT)||(active!=NO_ACTIVE_SLOT&&active!=INV_SLOT_2))return {};
+           (active!=NO_ACTIVE_SLOT&&active!=INV_SLOT_2))return {};
         auto* held=active==INV_SLOT_2?inv_.ItemFromSlot(active):nullptr;
         if(active!=NO_ACTIVE_SLOT&&!held)return {};
         for(u16 slot=inv_.FirstSlot();slot<=inv_.LastSlot();++slot){

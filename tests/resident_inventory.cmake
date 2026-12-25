@@ -73,6 +73,8 @@ if(OXRMP_TESTS)
   add_test(NAME resident_supplies_contract COMMAND oxrmp_resident_supplies_contract)
 endif()
 if(OXRMP_TESTS AND Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16/src/xrGame/Inventory.cpp")
+  add_test(NAME managed_pm_fire_resources_source COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_pm_fire_resources.py" "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
   add_test(NAME managed_pm_slot_source COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_pm_slot.py" "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
   add_test(NAME managed_pm_native_source COMMAND "${Python3_EXECUTABLE}" -B

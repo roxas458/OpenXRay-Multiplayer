@@ -25,7 +25,7 @@ bool talk_shortcut(unsigned row);
 void talk_input_blur() noexcept;
 bool campaign_actions_blocked() noexcept;
 // Local host Lua query: -1 unavailable; 0 outside; 1 host+guest both inside.
-int party_restrictor_status(std::uint32_t id) noexcept;
+int party_restrictor_status(double id) noexcept;
 // Local authored emission manager only; -2 recovery, -1 unavailable, 0 sheltered, 1 applied.
 int scripted_emission_health_pulse(double restrictor,double serial,double loss) noexcept;
 bool campaign_loot_passive_seal() noexcept;

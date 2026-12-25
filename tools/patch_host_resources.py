@@ -73,6 +73,8 @@ bool CPHMovementControl::prepared_dormant_single(const CPhysicsShellHolder* owne
     path=physics/'PHWorld.cpp';out[path]=source(path)+b'\nbool OXRMP_host_resource_world_exact(const IPHWorld* world,const CObjectSpace* os,const CObjectList* lo) noexcept\n{ return ph_world && world==ph_world && ph_world->OXRMP_HostResourcesExact(os,lo); }\n'
     path=game/'GameObject.h';data=replace(source(path),'namespace oxrmp::guest_actor { class PreparedView; }','namespace oxrmp::guest_actor { class PreparedView; }\nnamespace oxrmp::native_guest { class HostParticipant; }\nnamespace oxrmp::managed_supply { class LocalPM; }','native model+AI resource owner')
     out[path]=replace(data,'    friend class oxrmp::guest_actor::PreparedView;', '    friend class oxrmp::guest_actor::PreparedView;\n    friend class oxrmp::native_guest::HostParticipant;\n    friend class oxrmp::managed_supply::LocalPM;','private exact model and AI location')
+    path=game/'ShootingObject.h';out[path]=replace(source(path),'class CShootingObject : public IAnticheatDumpable\n{',
+        'namespace oxrmp::managed_supply { class LocalPM; }\nclass CShootingObject : public IAnticheatDumpable\n{\n    friend class oxrmp::managed_supply::LocalPM;','private stock PM fire resource initialization only')
     path=engine/'xr_collide_form.h';data=replace(source(path),'class ENGINE_API CCF_Skeleton : public ICollisionForm',
         'namespace oxrmp::native_guest { class HostParticipant; }\nclass ENGINE_API CCF_Skeleton : public ICollisionForm','native private CForm owner declaration')
     data=replace(data,'    void BuildState();\n    void BuildTopLevel();',

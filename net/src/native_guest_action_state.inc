@@ -1,4 +1,4 @@
-std::uint8_t native_guest_action_enabled{};
+native_guest_action::Caps native_guest_action_enabled{};
 std::uint32_t native_guest_action_ordinal{};
 std::uint8_t native_guest_action_subscribe_attempts{};
 Clock::time_point native_guest_action_subscribed_at{},native_guest_action_sent{};

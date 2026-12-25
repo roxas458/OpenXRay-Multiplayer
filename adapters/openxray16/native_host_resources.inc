@@ -4,6 +4,7 @@
 #include "prepared_guest_view_native.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
 #include "managed_avatar_native.hpp"
+#include "oxrmp/managed_actor_accuracy.hpp"
 #endif
 #include "PHMovementControl.h"
 #include "CharacterPhysicsSupport.h"
@@ -30,12 +31,34 @@ struct HostParticipant::Resources {
     managed_avatar::StockAnimation animation;
     managed_avatar::LandingTrack landing;
     std::optional<managed_avatar::LandingContact> landing_contact;
-    std::optional<bool> exact_visual_available;
+    std::optional<bool> exact_visual_available,exact_muzzle_available,exact_accuracy_available;
+    std::optional<std::array<float,6>> accuracy_config;
+    managed_actor_accuracy::AngularTrack angular;
+    u64 accuracy_step{};float accuracy_rate{},accuracy_value{};
 #endif
     Resources(guest_actor::body_config::NativeConfig cfg,const IPHWorld* w,const Fvector& p)
         :config(std::move(cfg)),world(w),foot(p){}
 };
 namespace {
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+// Exact original installed [actor] settings used by CActor::Load. The
+// protected native actor deliberately never enters that generic Load path.
+// A mod with missing/malformed values does not lose movement, but receives
+// no native weapon accuracy readiness.
+std::optional<std::array<float,6>> stock_accuracy_config(){
+    if(!pSettings||!pSettings->section_exist("actor"))return {};
+    constexpr const char* keys[]{"disp_base","disp_aim","disp_vel_factor","disp_accel_factor","disp_crouch_factor","disp_crouch_no_acc_factor"};
+    std::array<float,6> result{};
+    for(unsigned n=0;n<result.size();++n){
+        if(!pSettings->line_exist("actor",keys[n]))return {};
+        const auto* raw=pSettings->r_string("actor",keys[n]);
+        const auto v=raw?guest_actor::body_config::detail::scalar(raw):std::nullopt;
+        if(!v||std::abs(*v)>1000.f||(n<2&&(*v<0.f||*v>180.f))||pSettings->r_float("actor",keys[n])!=*v)return {};
+        result[n]=*v;
+    }
+    return result;
+}
+#endif
 struct HostAiVertex{u32 level{};GameGraph::_GRAPH_ID game{};};
 std::optional<HostAiVertex> actual_ai_vertex(const Fvector& foot){
     if(!g_ai_space||!g_ai_space->get_level_graph()||!g_ai_space->get_game_graph()||!g_ai_space->get_cross_table()||!_valid(foot))return {};
@@ -70,6 +93,15 @@ bool HostParticipant::prepare_resources(){
     auto& r=*resources_;resource_busy_=true;
     struct Busy{bool& active;~Busy(){active=false;}} busy{resource_busy_};
     try{
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        r.accuracy_config=stock_accuracy_config();
+        if(r.accuracy_config){
+            const auto& d=*r.accuracy_config;
+            a.m_fDispBase=deg2rad(d[0]);a.m_fDispAim=deg2rad(d[1]);
+            a.m_fDispVelFactor=d[2];a.m_fDispAccelFactor=d[3];
+            a.m_fDispCrouchFactor=d[4];a.m_fDispCrouchNoAccelFactor=d[5];
+        }
+#endif
         // Unlike AllocateCharacterObject, the host resource constructor never
         // calls SetPosition(origin) in the live non-origin CFORM. Native stock
         // controller cache is configured only with the verified host foot.

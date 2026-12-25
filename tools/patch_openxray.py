@@ -439,7 +439,7 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
         raise SystemExit("Unexpected stock level Lua registration")
     lua_source=lua_source.replace(include,include+nl+b'#include "runtime_api.hpp"',1)
     lua_source=lua_source.replace(registration,
-        b'        def("oxrmp_party_restrictor_status", +[](u32 id) -> int { return oxrmp::runtime::party_restrictor_status(id); }),'+nl+
+        b'        def("oxrmp_party_restrictor_status", +[](double id) -> int { return oxrmp::runtime::party_restrictor_status(id); }),'+nl+
         b'        def("oxrmp_emission_health_pulse", +[](double shelter,double serial,double loss) -> int { return oxrmp::runtime::scripted_emission_health_pulse(shelter,serial,loss); }),'+nl+registration,1)
     coop_files[level_script]=lua_source
     cm=cmake.read_bytes()
@@ -488,7 +488,7 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
     if args.native_guest_host_participant_fixture: required+=('native_host_participant.hpp','native_host_participant.inc')
     if args.native_guest_host_participant_fixture: required+=('native_guest_managed_frame.inc',)
     if args.native_guest_host_resources_fixture: required+=('native_host_resources.inc',)
-    if args.native_guest_host_body_fixture: required+=('native_host_body_world.inc','native_host_body_owner.inc','native_host_foot_path.hpp','managed_stock_ruck.hpp','managed_stock_local.hpp','managed_pm_recipe.hpp','managed_stock_cartridge.hpp','managed_stock_pm.hpp','managed_stock_ammo.hpp','managed_pm_reload.hpp','managed_pm_hand.hpp','managed_ruck_layout.hpp','managed_ruck_registry.inc','managed_world_drop_registry.inc','managed_medkit.hpp','managed_medkit_native.hpp','managed_medkit_native.inc','managed_medkit_registry.inc','managed_projectile.hpp','managed_projectile_native.inc','managed_projectile_registry.inc','managed_zone_damage.hpp','managed_zone_damage_native.hpp','managed_zone_damage_native.inc','managed_zone_registry.inc','managed_scripted_emission_native.inc','managed_avatar_native.hpp','managed_weapon_visual_native.hpp',)
+    if args.native_guest_host_body_fixture: required+=('native_host_body_world.inc','native_host_body_owner.inc','native_host_foot_path.hpp','managed_stock_ruck.hpp','managed_stock_local.hpp','managed_pm_recipe.hpp','managed_stock_cartridge.hpp','managed_stock_pm.hpp','managed_stock_ammo.hpp','managed_pm_reload.hpp','managed_pm_hand.hpp','managed_ruck_layout.hpp','managed_ruck_registry.inc','managed_world_drop_registry.inc','managed_medkit.hpp','managed_medkit_native.hpp','managed_medkit_native.inc','managed_medkit_registry.inc','managed_projectile.hpp','managed_projectile_native.inc','managed_projectile_registry.inc','managed_zone_damage.hpp','managed_zone_damage_native.hpp','managed_zone_damage_native.inc','managed_zone_registry.inc','managed_scripted_emission_native.inc','managed_wound_native.inc','managed_avatar_native.hpp','managed_weapon_visual_native.hpp',)
     if args.native_guest_host_contact_fixture: required+=('native_host_primary_contact_world.inc','native_host_primary_contact_geom.inc','managed_projectile_stamp.hpp','managed_projectile_hooks.hpp','managed_projectile_native.hpp','managed_zone_hooks.hpp','managed_zone_native.hpp','managed_shelter_native.hpp')
     required+=('managed_scripted_emission.hpp',)
     required+=('prepared_guest_game_binding.hpp','prepared_guest_game_owner.inc')

@@ -62,13 +62,15 @@ public:
     }
     bool owns(lifetime::Mark owner)const noexcept {return borrowed_&&open_.same(owner);}
     bool retire(lifetime::Mark owner,const personal::State& audited){
-        if(!borrowed_||!open_.same(owner)||!pending_inventory::managed_state(audited))return false;
+        if(!borrowed_||!open_.same(owner)||!base_||!pending_inventory::managed_state(audited)||
+           !personal::retains_wound_knowledge(base_->member.state,audited)||(captured_&&!personal::retains_wound_knowledge(*captured_,audited)))return false;
         captured_=audited;open_={};borrowed_=false;return true;
     }
     std::optional<personal_checkpoint_native::Capture> snapshot_live(const Source& durable,lifetime::Mark owner,
             const personal::State& audited) const{
         using namespace personal_checkpoint_native;
-        if(!owns(owner)||!base_||!valid(durable)||!same(*base_,durable)||!pending_inventory::managed_state(audited))return {};
+        if(!owns(owner)||!base_||!valid(durable)||!same(*base_,durable)||!pending_inventory::managed_state(audited)||
+           !personal::retains_wound_knowledge(base_->member.state,audited)||(captured_&&!personal::retains_wound_knowledge(*captured_,audited)))return {};
         return Capture{CaptureState::captured,durable.profile,durable.campaign,{{durable.member.key,durable.member.expected_revision,audited}}};
     }
     std::optional<personal_checkpoint_native::Capture> snapshot(const Source& durable)const{

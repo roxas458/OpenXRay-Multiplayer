@@ -6,6 +6,7 @@
 #include "WeaponPM.h"
 #include "Actor.h"
 #include "Inventory.h"
+#include "game_cl_single.h"
 #include "xrServerEntities/xrServer_Objects_ALife_Items.h"
 #include "xrServerEntities/inventory_space.h"
 #include "Include/xrRender/Kinematics.h"
@@ -87,6 +88,83 @@ inline std::optional<Config> config(){
     if(r.present(s,"ef_weapon_type")){const auto x=r.natural(s,"ef_weapon_type",0,INT32_MAX);if(!x)return {};c.ef_weapon=*x;}
     return c;
 }
+// Optional real stock shooting-resource readiness. An unsupported installed
+// PM remains an ordinary passive/held item; this never admits a trigger.
+struct FireConfig {
+    std::array<float,4> power{},critical{};std::array<float,5> pdm{};
+    guest_actor::body_config::Vec3 muzzle{},muzzle2{};
+    float rpm{},mode_rpm{},base{},impulse{},distance{},speed{},air{},aim_time{},condition_disp{},shot_wear{},queue_wear{};
+    float mis_start{},mis_end{},mis_start_prob{},mis_end_prob{},mis_probability{},mis_condition{};
+    bool aim{},old_misfire{},tracers{};u8 tracer_color{UINT8_MAX};
+    bool operator==(const FireConfig& b)const{
+        return std::tie(power,critical,pdm,muzzle,muzzle2,rpm,mode_rpm,base,impulse,distance,speed,air,aim_time,condition_disp,shot_wear,queue_wear,mis_start,mis_end,mis_start_prob,mis_end_prob,mis_probability,mis_condition,aim,old_misfire,tracers,tracer_color)==
+            std::tie(b.power,b.critical,b.pdm,b.muzzle,b.muzzle2,b.rpm,b.mode_rpm,b.base,b.impulse,b.distance,b.speed,b.air,b.aim_time,b.condition_disp,b.shot_wear,b.queue_wear,b.mis_start,b.mis_end,b.mis_start_prob,b.mis_end_prob,b.mis_probability,b.mis_condition,b.aim,b.old_misfire,b.tracers,b.tracer_color);
+    }
+};
+// CShootingObject::LoadFireParams reads a string32 token with the stock
+// _GetItem helper. Bound EACH actual unquoted token before calling it, and
+// check the difficulty array in the same native enum order afterwards.
+inline std::optional<std::array<float,4>> difficulty_power(const Reader& r,const char* key){
+    const auto* raw=r.text(pm_recipe::section,key);if(!raw||!*raw||xr_strlen(raw)>128)return {};
+    const auto stock=r.ini->r_string_wb(pm_recipe::section,key);if(!stock.c_str())return {};
+    std::string_view text(stock.c_str());std::array<float,4> out{};
+    unsigned n=0;
+    for(;;){
+        const auto sep=text.find(',');const auto item=text.substr(0,sep);
+        if(item.empty()||item.size()>=32||n>=4)return {};
+        const auto v=guest_actor::body_config::detail::scalar(item);if(!v||*v<0.f||*v>1000.f)return {};
+        if(n==0)out.fill(*v);
+        out[egdMaster-n++]=*v;
+        if(sep==std::string_view::npos)break;
+        text.remove_prefix(sep+1);
+    }
+    return out;
+}
+inline std::optional<FireConfig> read_fire_config(){
+    const Reader r;const auto* s=pm_recipe::section;FireConfig c;
+    if(!r.ini||!r.expected(s,"cycle_down",false,false)||
+       (r.present(s,"base_dispersioned_bullets_count")&&!r.natural(s,"base_dispersioned_bullets_count",0,0))||
+       (r.present(s,"fire_modes")&&!r.natural(s,"fire_modes",1,1)))return {};
+    const auto normal=difficulty_power(r,"hit_power");if(!normal)return {};
+    const auto critical=r.present(s,"hit_power_critical")?difficulty_power(r,"hit_power_critical"):normal;
+    if(!critical)return {};c.power=*normal;c.critical=*critical;
+    auto number=[&](float& out,const char* key,float lo,float hi,std::optional<float> missing={}){
+        const auto v=r.present(s,key)?r.number(s,key,lo,hi):missing;
+        if(!v||!std::isfinite(*v)||*v<lo||*v>hi)return false;out=*v;return true;
+    };
+    if(!number(c.rpm,"rpm",1.f,100000.f)||!number(c.mode_rpm,"rpm_mode_2",1.f,100000.f,c.rpm)||
+       !number(c.base,"fire_dispersion_base",0.f,180.f)||!number(c.impulse,"hit_impulse",0.f,100000.f)||
+       !number(c.distance,"fire_distance",.001f,100000.f)||!number(c.speed,"bullet_speed",.001f,100000.f)||
+       !number(c.air,"air_resistance_factor",0.f,1000.f,1.f)||!number(c.condition_disp,"fire_dispersion_condition_factor",0.f,1000.f)||
+       !number(c.shot_wear,"condition_shot_dec",0.f,1.f)||!number(c.queue_wear,"condition_queue_shot_dec",0.f,1.f,c.shot_wear))return {};
+    const auto aim=r.flag(s,"use_aim_bullet"),tracers=r.flag(s,"tracers",true);if(!aim||!tracers)return {};
+    c.aim=*aim;c.tracers=*tracers;if(c.aim&&!number(c.aim_time,"time_to_aim",0.f,100000.f))return {};
+    if(r.present(s,"tracers_color_ID")){const auto x=r.natural(s,"tracers_color_ID",0,UINT8_MAX);if(!x)return {};c.tracer_color=u8(*x);}
+    constexpr const char* pdm[]{"PDM_disp_base","PDM_disp_vel_factor","PDM_disp_accel_factor","PDM_disp_crouch","PDM_disp_crouch_no_acc"};
+    for(unsigned n=0;n<5;++n)if(!number(c.pdm[n],pdm[n],0.f,1000.f,1.f))return {};
+    const auto modern=r.present(s,"misfire_start_condition")||r.present(s,"misfire_end_condition")||
+        r.present(s,"misfire_start_prob")||r.present(s,"misfire_end_prob");
+    c.old_misfire=!modern;
+    if(modern){
+        if(!number(c.mis_start,"misfire_start_condition",.0001f,1.f)||!number(c.mis_end,"misfire_end_condition",0.f,1.f)||
+           c.mis_end>c.mis_start||!number(c.mis_start_prob,"misfire_start_prob",0.f,1.f)||
+           !number(c.mis_end_prob,"misfire_end_prob",0.f,1.f)||c.mis_start_prob>c.mis_end_prob)return {};
+    }else{
+        if(!number(c.mis_probability,"misfire_probability",0.f,1.f)||!number(c.mis_condition,"misfire_condition_k",0.f,3.f,1.f))return {};
+        c.mis_start=.95f;c.mis_end=0.f;c.mis_start_prob=c.mis_probability;c.mis_end_prob=(c.mis_probability+c.mis_condition)*.25f;
+    }
+    auto vector=[&](const char* key)->std::optional<guest_actor::body_config::Vec3>{
+        const auto* raw=r.text(s,key);if(!raw)return {};
+        const auto v=guest_actor::body_config::detail::vector(raw);if(!v)return {};
+        const auto actual=r.ini->r_fvector3(s,key);
+        if(actual.x!=(*v)[0]||actual.y!=(*v)[1]||actual.z!=(*v)[2])return {};
+        for(auto f:*v)if(std::abs(f)>10.f)return {};
+        return v;
+    };
+    const auto muzzle=vector("fire_point");if(!muzzle)return {};
+    const auto muzzle2=r.present(s,"fire_point2")?vector("fire_point2"):muzzle;if(!muzzle2)return {};
+    c.muzzle=*muzzle;c.muzzle2=*muzzle2;return c;
+}
 inline bool context()noexcept{
     return g_pGamePersistent&&g_pGameLevel&&GEnv.Render&&!g_bRendering&&!GEnv.isDedicatedServer;
 }
@@ -148,11 +226,54 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
     const CInifile* settings_{pSettings};const IGame_Persistent* persistent_{g_pGamePersistent};
     const std::thread::id thread_{std::this_thread::get_id()};
     pm_native::Config config_;personal::Item row_;
+    std::optional<pm_native::FireConfig> fire_;
     IRender* renderer_{};IRenderVisual* model_{};
     bool prepared_{},equipped_{};
     u16 flags()const noexcept{return u16(FCanTake|FCanTrade|Fruck|FUsingCondition|(config_.default_to_ruck?FRuckDefault:0)|(config_.sprint_allowed?FAllowSprint:0));}
     bool owner_context()const noexcept{return thread_==std::this_thread::get_id()&&settings_==pSettings&&persistent_==g_pGamePersistent&&pm_native::context();}
     LocalPM(pm_native::Config cfg,const personal::Item& row):config_(std::move(cfg)),row_(row){}
+    // Actual stock base fire parameters are loaded by the pinned implementation,
+    // not copied from a wire payload. The remaining exact native fields are
+    // initialized as in CWeapon/CShootingObject::Load without their global
+    // UI, sound, renderer-light, scheduler or shooting callbacks.
+    bool fire_resources_intact()const {
+        if(!fire_||!owner_context())return false;
+        const auto live=pm_native::read_fire_config();if(!live||!(*live==*fire_))return false;
+        const auto& c=*fire_;
+        for(unsigned n=0;n<4;++n)if(this->fvHitPower[n]!=c.power[n]||this->fvHitPowerCritical[n]!=c.critical[n])return false;
+        const auto vector=[](const Fvector& v,const guest_actor::body_config::Vec3& a){return v.x==a[0]&&v.y==a[1]&&v.z==a[2];};
+        const auto& k=this->cur_silencer_koef;
+        const auto jam=this->GetConditionMisfireProbability();
+        return this->fOneShotTime==60.f/c.rpm&&this->fModeShotTime==60.f/c.mode_rpm&&!this->bCycleDown&&
+            this->fireDispersionBase==deg2rad(c.base)&&this->fHitImpulse==c.impulse&&this->fireDistance==c.distance&&
+            this->m_fStartBulletSpeed==c.speed&&this->m_air_resistance_factor==c.air&&this->m_bUseAimBullet==c.aim&&this->m_fTimeToAim==c.aim_time&&
+            this->fireDispersionConditionFactor==c.condition_disp&&this->conditionDecreasePerShot==c.shot_wear&&this->conditionDecreasePerQueueShot==c.queue_wear&&
+            this->misfireUseOldFormula==c.old_misfire&&this->misfireStartCondition==c.mis_start&&this->misfireEndCondition==c.mis_end&&
+            this->misfireStartProbability==c.mis_start_prob&&this->misfireEndProbability==c.mis_end_prob&&
+            this->misfireProbability==c.mis_probability&&this->misfireConditionK==c.mis_condition&&std::isfinite(jam)&&jam>=0.f&&jam<=1.f&&!this->bMisfire&&
+            this->m_bHasTracers==c.tracers&&this->m_u8TracerColorID==c.tracer_color&&
+            this->m_pdm.m_fPDM_disp_base==c.pdm[0]&&this->m_pdm.m_fPDM_disp_vel_factor==c.pdm[1]&&this->m_pdm.m_fPDM_disp_accel_factor==c.pdm[2]&&
+            this->m_pdm.m_fPDM_disp_crouch==c.pdm[3]&&this->m_pdm.m_fPDM_disp_crouch_no_acc==c.pdm[4]&&
+            vector(this->vLoadedFirePoint,c.muzzle)&&vector(this->vLoadedFirePoint2,c.muzzle2)&&!this->m_iBaseDispersionedBulletsCount&&
+            k.hit_power==1.f&&k.hit_impulse==1.f&&k.bullet_speed==1.f&&k.fire_dispersion==1.f&&k.cam_dispersion==1.f&&k.cam_disper_inc==1.f;
+    }
+    void prepare_fire_resources(){
+        auto c=pm_native::read_fire_config();if(!c)return;
+        this->CShootingObject::LoadFireParams(pm_recipe::section);
+        this->fOneShotTime=60.f/c->rpm;this->fModeShotTime=60.f/c->mode_rpm;this->bCycleDown=false;
+        this->m_air_resistance_factor=c->air;this->fireDispersionConditionFactor=c->condition_disp;
+        this->conditionDecreasePerShot=c->shot_wear;this->conditionDecreasePerQueueShot=c->queue_wear;
+        this->misfireUseOldFormula=c->old_misfire;this->misfireStartCondition=c->mis_start;this->misfireEndCondition=c->mis_end;
+        this->misfireStartProbability=c->mis_start_prob;this->misfireEndProbability=c->mis_end_prob;
+        this->misfireProbability=c->mis_probability;this->misfireConditionK=c->mis_condition;
+        this->m_bHasTracers=c->tracers;this->m_u8TracerColorID=c->tracer_color;
+        this->m_pdm.m_fPDM_disp_base=c->pdm[0];this->m_pdm.m_fPDM_disp_vel_factor=c->pdm[1];this->m_pdm.m_fPDM_disp_accel_factor=c->pdm[2];
+        this->m_pdm.m_fPDM_disp_crouch=c->pdm[3];this->m_pdm.m_fPDM_disp_crouch_no_acc=c->pdm[4];
+        this->vLoadedFirePoint.set(c->muzzle[0],c->muzzle[1],c->muzzle[2]);this->vLoadedFirePoint2.set(c->muzzle2[0],c->muzzle2[1],c->muzzle2[2]);
+        this->m_iBaseDispersionedBulletsCount=0;this->cur_silencer_koef.Reset();
+        this->m_fTimeToAim=c->aim_time;this->m_fPredBulletTime=0.f;
+        fire_=std::move(c);if(!fire_resources_intact())fire_.reset();
+    }
     bool prepare(){
         if(!owner_context()||prepared_||model_||this->Visual()||this->H_Parent()||this->m_pInventory||this->getReady())return false;
         this->GetClassId()=CLSID_OBJECT_W_PM;this->setID(UINT16_MAX);
@@ -180,6 +301,7 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
         if(!cartridge_recipe::matches(this->m_DefaultCartridge,config_.cartridge,this->m_ammoType))return false;
         this->m_magazine.reserve(pm_recipe::magazine_size);this->SetAmmoElapsed(row_.rounds);
         this->m_fCurrentCartirdgeDisp=this->m_DefaultCartridge.param_s.kDisp;
+        prepare_fire_resources();
         this->SetState(eHidden);this->SetNextState(eHidden);this->SetPending(FALSE);
         // Renderer owns the genuine installed local weapon skin, never a
         // remote path or synthetic held mesh. Keep it entirely private.
@@ -223,6 +345,31 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
         return this->CurrPlace()==(equipped_?eItemPlaceSlot:eItemPlaceRuck)&&this->CurrSlot()==target&&
             std::count(inv->m_ruck.begin(),inv->m_ruck.end(),self)==(equipped_?0:1)&&
             inv->m_ruck.size()+(equipped_?1u:0u)==inv->m_all.size();
+    }
+    struct Muzzle {Fmatrix weapon;Fvector position,direction;};
+    // Read only the current native protected actor's already calculated
+    // stock hand matrices + actual PM offset and installed fire point.
+    // No global Cameras()/HUD state, UpdateCL, reposed proxy or remote ray.
+    std::optional<Muzzle> fire_muzzle(CActor& actor,const CSE_ALifeItem& base){
+        if(!equipped_||!actor.g_Alive()||this->H_Parent()!=&actor||!row_.rounds||!fire_resources_intact()||!exact(base,row_.id))return {};
+        auto* visual=actor.Visual();auto* rig=visual?visual->dcast_PKinematics():nullptr;
+        if(!rig||!rig->LL_BoneCount()||rig->LL_BoneCount()>64)return {};
+        int left=-1,right=-1,support=-1;actor.g_WeaponBones(left,right,support);
+        // Stock one-hand PM selects the actual right support-finger anchor.
+        if(right<0||support<0||right==support||right>=rig->LL_BoneCount()||support>=rig->LL_BoneCount()||
+           !rig->LL_GetBoneVisible(u16(right))||!rig->LL_GetBoneVisible(u16(support)))return {};
+        const auto& r=rig->LL_GetTransform(u16(right));const auto& other=rig->LL_GetTransform(u16(support));
+        const auto finite=[](const Fvector& v){return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z);};
+        if(!finite(r.c)||!finite(r.j)||!finite(other.c))return {};
+        Fvector direction,side,up;direction.sub(other.c,r.c);if(!finite(direction)||direction.square_magnitude()<EPS_L*EPS_L)return {};
+        direction.normalize();side.crossproduct(r.j,direction);up.crossproduct(direction,side);
+        if(!finite(side)||!finite(up)||up.square_magnitude()<EPS_L*EPS_L)return {};
+        up.normalize();Fmatrix local,grip;local.set(side,up,direction,r.c);grip.mul_43(actor.XFORM(),local);
+        Muzzle out;out.weapon.mul_43(grip,this->m_Offset);
+        out.weapon.transform_tiny(out.position,this->vLoadedFirePoint);out.direction.set(0.f,0.f,1.f);out.weapon.transform_dir(out.direction);
+        if(!finite(out.weapon.i)||!finite(out.weapon.j)||!finite(out.weapon.k)||!finite(out.weapon.c)||!finite(out.position)||
+           !finite(out.direction)||out.direction.square_magnitude()<EPS_L*EPS_L)return {};
+        return out; // actual 3P native muzzle spatial readiness, not a shot direction grant
     }
     // StockRuck must prove the current owned bag and paired actual cartridge
     // debit before calling this private credit (or its exact inverse). The
@@ -352,6 +499,12 @@ public:
     // proof only. No public equip or generic gameplay authority.
     bool held_exact(const CSE_ALifeItem& entity) const {
         try{return equipped_&&bool(const_cast<LocalPM*>(this)->exact(entity,row_.id));}catch(...){return false;}
+    }
+
+    // Owner-frame diagnostics only, reborrow the exact actual private slot.
+    // This does not expose a shot callback or authorize any hit/event.
+    bool native_muzzle_ready(const CActor& actor,const CSE_ALifeItem& entity) const {
+        try{return bool(const_cast<LocalPM*>(this)->fire_muzzle(const_cast<CActor&>(actor),entity));}catch(...){return false;}
     }
 
 };

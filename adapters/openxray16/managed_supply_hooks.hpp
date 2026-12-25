@@ -3,6 +3,7 @@
 #include "managed_supply_debit.hpp"
 #include "managed_world_drop.hpp"
 #include "managed_pm_reload.hpp"
+#include "managed_pm_hand.hpp"
 #include "oxrmp/observer_control.hpp"
 #include "guest_story_scope.hpp"
 class CGameObject;
@@ -17,6 +18,16 @@ using ReloadApply=std::function<ReloadOutcome(const guest_story::Scope&,const pe
 bool bind_managed_reload(lifetime::Mark,ReloadApply) noexcept;
 bool managed_reload_pm_available(const guest_story::Scope&) noexcept;
 ReloadOutcome managed_reload_pm(const guest_story::Scope&) noexcept;
+// Bound provider availability is distinct from whether a particular action
+// currently has something to do (full magazine, already held, no reserve).
+bool managed_reload_pm_provider_available(const guest_story::Scope&) noexcept;
+using HandOutcome=managed_supply::hand::Outcome;
+using HandApply=std::function<HandOutcome(const guest_story::Scope&,const personal::State&,bool equip)>;
+bool bind_managed_hand(lifetime::Mark,HandApply) noexcept;
+bool managed_pm_hand_provider_available(const guest_story::Scope&) noexcept;
+bool managed_pm_hand_available(const guest_story::Scope&,bool equip) noexcept;
+HandOutcome managed_pm_hand(const guest_story::Scope&,bool equip) noexcept;
+
 
 using DebitPlan=managed_supply::debit::Plan;
 using DebitRead=std::function<std::optional<DebitPlan>(const guest_story::Scope&,const personal::State&,personal::Kind,std::uint16_t)>;

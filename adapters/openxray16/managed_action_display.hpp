@@ -18,7 +18,10 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
         journal_view::tr(ru,"Bandage dropped",u8"Бинт выброшен"):panel.last()==na::Verb::pickup_bandage?
         journal_view::tr(ru,"Bandage picked up",u8"Бинт подобран"):panel.last()==na::Verb::take_box_medkit?
         journal_view::tr(ru,"Box medkit taken",u8"Аптечка взята из ящика"):panel.last()==na::Verb::take_box_bandage?
-        journal_view::tr(ru,"Box bandage taken",u8"Бинт взят из ящика"):journal_view::tr(ru,"Medkit used",u8"Аптечка использована");
+        journal_view::tr(ru,"Box bandage taken",u8"Бинт взят из ящика"):panel.last()==na::Verb::reload_pm?
+        journal_view::tr(ru,"PM magazine refilled",u8"Магазин ПМ пополнен"):panel.last()==na::Verb::equip_pm?
+        journal_view::tr(ru,"PM in hand",u8"ПМ в руке"):panel.last()==na::Verb::holster_pm?
+        journal_view::tr(ru,"PM holstered",u8"ПМ убран"):journal_view::tr(ru,"Medkit used",u8"Аптечка использована");
     else text=journal_view::tr(ru,"Personal inventory",u8"Личный инвентарь");
     if(view->inventory_known)text+=" | "+std::to_string(view->medkits)+journal_view::tr(ru," medkits (last receipt)",u8" аптечек (ответ хоста)");
     if(view->bandages_known)text+=" | "+std::to_string(view->bandages)+journal_view::tr(ru," bandages",u8" бинтов");
@@ -37,6 +40,16 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     if(view->capabilities&na::take_box_medkit_cap)boxes=journal_view::tr(ru,"V: take nearby box medkit",u8"V: взять аптечку из ящика рядом");
     if(view->capabilities&na::take_box_bandage_cap){if(!boxes.empty())boxes+=" | ";boxes+=journal_view::tr(ru,"M: take nearby box bandage",u8"M: взять бинт из ящика рядом");}
     if(!boxes.empty())line(std::move(boxes),115.f+3.f*spacing);
+    if(view->weapon.known&&view->weapon.present){
+        std::string weapon=journal_view::tr(ru,view->weapon.hand?"PM in hand: ":"PM carried: ",view->weapon.hand?u8"ПМ в руке: ":u8"ПМ в рюкзаке: ");
+        weapon+=std::to_string(view->weapon.rounds)+"/8 | "+std::to_string(view->weapon.reserve)+journal_view::tr(ru," reserve (last receipt)",u8" запас (ответ хоста)");
+        line(std::move(weapon),115.f+4.f*spacing);
+        std::string keys;
+        if((view->capabilities&na::reload_pm_cap)&&na::weapon_available(na::Verb::reload_pm,*view))keys=journal_view::tr(ru,"R: refill magazine",u8"R: пополнить магазин");
+        if((view->capabilities&na::equip_pm_cap)&&na::weapon_available(na::Verb::equip_pm,*view)){if(!keys.empty())keys+=" | ";keys+=journal_view::tr(ru,"T: equip PM",u8"T: взять ПМ в руки");}
+        if((view->capabilities&na::holster_pm_cap)&&na::weapon_available(na::Verb::holster_pm,*view)){if(!keys.empty())keys+=" | ";keys+=journal_view::tr(ru,"Y: holster PM",u8"Y: убрать ПМ");}
+        if(!keys.empty())line(std::move(keys),115.f+5.f*spacing);
+    }
     font->SetColor(old);
 }
 }

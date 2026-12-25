@@ -68,6 +68,28 @@ int main(){
     result.value={na::Status::idle,2,true,na::box_caps,3,true};result.supplies=false;CHECK(na::wire::encode(result).empty());
     result.supplies=true;const auto boxes=na::wire::encode(result);
     CHECK(boxes.size()==supply_ready.size()&&na::wire::receipt(boxes.data(),boxes.size())->value.capabilities==na::box_caps);
+    // Explicit weapon negotiation: older receipt shapes/masks are unchanged.
+    req.verb=na::Verb::subscribe_weapon;req.ordinal=0;CHECK(!na::wire::encode(req).empty());
+    req.ordinal=1;CHECK(na::wire::encode(req).empty());
+    for(auto verb:{na::Verb::reload_pm,na::Verb::equip_pm,na::Verb::holster_pm}){
+        req.verb=verb;const auto b=na::wire::encode(req);CHECK(b.size()==na::wire::header+5&&na::wire::request(b.data(),b.size())->verb==verb);}
+    CHECK(na::negotiated_caps(na::weapon_caps,true,true,true)==na::box_caps&&na::negotiated_caps(na::weapon_caps,true,true,true,true)==na::weapon_caps);
+    auto carried=personal::managed_armed_starter();const auto weapon=na::weapon_state(carried);
+    CHECK(weapon&&weapon->known&&weapon->present&&!weapon->hand&&!weapon->rounds&&weapon->reserve==8);
+    na::Outcome armed{na::Status::idle,1,true,na::weapon_caps,2,true,*weapon};
+    result.value=armed;CHECK(na::wire::encode(result).empty()); // old op3 cannot carry new count/caps
+    result.weapon=true;const auto weapon_ready=na::wire::encode(result);CHECK(weapon_ready.size()==na::wire::receipt_size(true,true)&&weapon_ready[3]==4);
+    const auto weapon_row=na::wire::receipt(weapon_ready.data(),weapon_ready.size());
+    CHECK(weapon_row&&weapon_row->weapon&&weapon_row->value.capabilities==na::weapon_caps&&weapon_row->value.weapon.reserve==8);
+    auto malformed=weapon_ready;malformed[malformed.size()-4]=8;CHECK(!na::wire::receipt(malformed.data(),malformed.size()));
+    CHECK(!na::wire::receipt(weapon_ready.data(),weapon_ready.size()-1));
+    CHECK(na::weapon_available(na::Verb::reload_pm,armed)&&na::weapon_available(na::Verb::equip_pm,armed)&&!na::weapon_available(na::Verb::holster_pm,armed));
+    auto refilled=armed;refilled.status=na::Status::applied;refilled.weapon.rounds=8;refilled.weapon.reserve=0;
+    CHECK(na::weapon_follows(na::Verb::reload_pm,armed,refilled)&&!na::weapon_available(na::Verb::reload_pm,refilled));
+    auto wrong_refill=refilled;wrong_refill.weapon.reserve=1;CHECK(!na::weapon_follows(na::Verb::reload_pm,armed,wrong_refill));
+    auto in_hand=refilled;in_hand.weapon.hand=true;CHECK(na::weapon_follows(na::Verb::equip_pm,refilled,in_hand)&&na::weapon_follows(na::Verb::holster_pm,in_hand,refilled));
+    CHECK(!na::matches_verb(na::Verb::equip_pm,refilled)&&!na::matches_verb(na::Verb::holster_pm,in_hand));
+    CHECK(!na::matches_verb(na::Verb::reload_pm,{na::Status::applied,2,true}));
     static_surface::ManagedActionPanel panel;const na::Outcome ready{na::Status::idle,3,true,na::use_medkit_cap};
     panel.focus(true);panel.key(na::Verb::use_medkit,true);panel.update(ready,true);CHECK(!panel.take()); // no pre-capability key replay
     panel.key(na::Verb::use_medkit,false);panel.key(na::Verb::use_medkit,true);CHECK(panel.take()==na::Verb::use_medkit);
@@ -97,5 +119,11 @@ int main(){
     panel.key(na::Verb::take_box_medkit,true);CHECK(panel.take()==na::Verb::take_box_medkit);
     panel.key(na::Verb::take_box_bandage,true);CHECK(!panel.take());
 
+    panel.clear();panel.focus(true);panel.key(na::Verb::reload_pm,true);panel.update(armed,true);CHECK(!panel.take());
+    panel.key(na::Verb::reload_pm,false);panel.key(na::Verb::reload_pm,true);CHECK(panel.take()==na::Verb::reload_pm);
+    panel.sent(na::Verb::reload_pm);panel.key(na::Verb::equip_pm,true);CHECK(!panel.take());
+    panel.update(refilled,true);panel.key(na::Verb::equip_pm,true);CHECK(!panel.take());
+    panel.key(na::Verb::equip_pm,false);panel.key(na::Verb::equip_pm,true);CHECK(panel.take()==na::Verb::equip_pm);
+    panel.sent(na::Verb::equip_pm);panel.update(in_hand,true);panel.key(na::Verb::holster_pm,true);CHECK(panel.take()==na::Verb::holster_pm);
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }
