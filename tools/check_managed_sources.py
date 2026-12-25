@@ -16,6 +16,7 @@ PIN = "e973013044fd9afcfa4eb214a811988d14b71a0d"
 CHECKS = (
     ("windows_manual_modes.py", ""),
     ("native_host_contact_local_plan.py", ""),
+    ("check_contact_resource_parity.py", "positional"),
     ("windows_legacy_macro_audit.py", ""),
     ("check_managed_initial_pairing.py", ""),
     ("check_observer_pairing_retry.py", ""),

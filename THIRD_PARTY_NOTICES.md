@@ -24,3 +24,5 @@ Each source remains a separate Git repository. The URLs and revision pins below 
 | third_party/imgui | [ocornut/imgui](https://github.com/ocornut/imgui) | [f81df82ba56d](https://github.com/ocornut/imgui/commit/f81df82ba56d69b58adf881525f1f0ca980c3677) | Pending complete license and build review |
 
 RayLink also has a separate script/config layer; review it independently before integrating it. xrMPE is not included because no public full source was established. No proprietary game data is provided. All third-party trademarks and copyrights belong to their respective owners.
+
+The OMP/x64/gamedata and Shadow of COOP research-only references, exact license boundaries, and independently authored adaptations are tracked in [OMP integration reference audit](docs/omp-integration-reference-ru.md). No source or game assets from those references are imported by this stage.

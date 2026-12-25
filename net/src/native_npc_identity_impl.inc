@@ -44,7 +44,7 @@ bool flush_native_npc_identity(ENetPeer* peer,Probe& p,Clock::time_point now){
         if(stage.sequence==UINT32_MAX)return true;
         ++stage.sequence;stage.pending=candidate;stage.offset=0;stage.started=now;stage.scope=current;
     }
-    // NPC pose pages run first; names never starve host movement/clock/body.
+    // Independent paged names stay on the bulk lane, below host movement/clock/body.
     for(unsigned n=0;n<2&&probe_scene_room(peer);++n){
         const auto& rows=*stage.pending;const auto end=std::min<std::size_t>(rows.size(),stage.offset+names::page_size);
         const names::Page packet{names::Op::snapshot,*stage.scope,stage.sequence,std::uint16_t(rows.size()),stage.offset,{rows.begin()+stage.offset,rows.begin()+end}};

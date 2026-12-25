@@ -107,6 +107,11 @@ if(OXRMP_TESTS)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows_manual_modes.py")
     add_test(NAME native_guest_fixture_build_plan COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_guest_fixture_build_plan.py")
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16/src/xrCore/LocatorAPI.cpp")
+      add_test(NAME contact_resource_parity_source COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_contact_resource_parity.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
+    endif()
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16/src/Layers/xrRender_R2/r2.cpp")
       add_test(NAME windows_renderer_symbol_scope COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows_renderer_symbol_scope.py" "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")

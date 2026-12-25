@@ -32,6 +32,30 @@ try{
     $layout=Get-OxrLayout $session $one $two ([guid]::NewGuid().ToString('N'));Assert-OxrFixtureCopies (Get-OxrContactManifest $kit) $layout
     $other=Join-Path $two 'bin/xrPhysics.dll';$oldPhysics=[IO.File]::ReadAllText($other);[IO.File]::WriteAllText($other,'not matched')
     Reject {Assert-OxrFixtureCopies (Get-OxrContactManifest $kit) $layout} 'different physics rejected';[IO.File]::WriteAllText($other,$oldPhysics)
+    # Match the generated mount roots by actual local bytes, not game names.
+    foreach($d in @($one,$two)){
+        $null=[IO.Directory]::CreateDirectory((Join-Path $d 'resources'))
+        $null=[IO.Directory]::CreateDirectory((Join-Path $d 'gamedata/scripts'))
+        [IO.File]::WriteAllText((Join-Path $d 'resources/base.db0'),'base-content')
+        [IO.File]::WriteAllText((Join-Path $d 'gamedata/scripts/test.script'),'original-sample')
+        [IO.File]::WriteAllText((Join-Path $d 'root.db1'),'root-data')
+    }
+    [IO.File]::WriteAllText((Join-Path $one 'unmounted-notes.txt'),'host only outside mount roots')
+    Assert-OxrContactResources $layout
+    $script=Join-Path $two 'gamedata/scripts/test.script'
+    $time=[IO.File]::GetLastWriteTimeUtc($script)
+    [IO.File]::WriteAllText($script,'modified-sample')
+    [IO.File]::SetLastWriteTimeUtc($script,$time)
+    Reject {Assert-OxrContactResources $layout} 'same-length script replacement with preserved timestamp'
+    [IO.File]::WriteAllText($script,'original-sample')
+    $extra=Join-Path $two 'resources/extra.xdb9'
+    [IO.File]::WriteAllText($extra,'changed mount set')
+    Reject {Assert-OxrContactResources $layout} 'extra archive refused'
+    [IO.File]::Delete($extra)
+    $baseArchive=Join-Path $two 'root.db1';[IO.File]::Delete($baseArchive)
+    Reject {Assert-OxrContactResources $layout} 'missing root archive refused'
+    [IO.File]::WriteAllText($baseArchive,'root-data')
+    Assert-OxrContactResources $layout
     Initialize-OxrParty $session $one $two 29860;$p=Read-OxrParty $session
     foreach($k in $keys){[Environment]::SetEnvironmentVariable($k,'ambient-not-authorized','Process')}
     $h=Get-OxrContactLaunch $p host first;$r=Get-OxrContactLaunch $p host returning;$g=Get-OxrContactLaunch $p client
@@ -42,7 +66,7 @@ try{
     Reject {Get-OxrContactLaunch $p host} 'requires explicit personal starter mode';Reject {Get-OxrContactLaunch $p client first} 'guest cannot provision inventory';Reject {Get-OxrContactLaunch $p solo} 'no solo fixture'
     $normal=Get-OxrLaunch $p host;foreach($key in $keys){Check (!$normal.EnvironmentVariables[$key]) "ordinary launcher strips contact flag $key"}
     Check ($p.Roles[0].Saves -cne $p.Roles[1].Saves -and @([IO.Directory]::EnumerateFileSystemEntries($p.Roles[1].Saves)).Count -eq 0) 'independent saves and no copied host save'
-    Write-Output 'NATIVE_HOST_CONTACT_LAUNCHER_OK exact kit hashes and managed host/guest flags; no engine launch'
+    Write-Output 'NATIVE_HOST_CONTACT_LAUNCHER_OK exact kit and game resource hashes; managed host/guest flags; no engine launch'
 }finally{
     foreach($k in $keys){[Environment]::SetEnvironmentVariable($k,$old[$k],'Process')}
     if([IO.Directory]::Exists($dir)){[IO.Directory]::Delete($dir,$true)}

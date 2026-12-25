@@ -31,6 +31,81 @@ function Get-OxrContactManifest([string]$kitRoot){
     Assert-OxrFixtureCopies $m @{Roles=@(@{Root=$kitRoot})}
     return $m
 }
+# The generated private fsgame.ltx mounts these archive roots. Compare the
+# actual local game data as well as the kit DLLs; an identical xrGame and
+# matching spawn GUID alone do not prove equal scripts/levels/configuration.
+# No asset is copied or uploaded. This is a local pre-launch check, not a
+# cryptographic remote peer attestation or a guarantee against later edits.
+function Get-OxrContactResourceFiles([string]$root){
+    $root=Get-OxrPath $root
+    $files=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $prefix=$root+[IO.Path]::DirectorySeparatorChar
+    $dirs=[Collections.Generic.Stack[object]]::new()
+    # Root archives and the stock non-recursive archive aliases.
+    $dirs.Push(@{Path=$root;Loose=$false})
+    foreach($name in @('mp','levels','resources','localization','patches','gamedata')){
+        $path=Get-OxrPath (Join-Path $root $name)
+        if([IO.File]::Exists($path)){throw "A game data directory is a file: $name"}
+        if([IO.Directory]::Exists($path)){$dirs.Push(@{Path=$path;Loose=($name -eq 'gamedata')})}
+    }
+    $visited=0
+    while($dirs.Count){
+        $node=$dirs.Pop()
+        foreach($entry in [IO.Directory]::EnumerateFileSystemEntries($node.Path)){
+            if(++$visited -gt 250000){throw 'Resource scan exceeds the bounded developer test limit.'}
+            $attr=[IO.File]::GetAttributes($entry)
+            if($attr -band [IO.FileAttributes]::ReparsePoint){throw "Linked game resource is not supported: $entry"}
+            if($attr -band [IO.FileAttributes]::Directory){
+                if($node.Loose){$dirs.Push(@{Path=(Get-OxrPath $entry);Loose=$true})}
+                continue
+            }
+            $extension=[IO.Path]::GetExtension($entry)
+            if(!$node.Loose -and !$extension.StartsWith('.db',[StringComparison]::OrdinalIgnoreCase) -and !$extension.StartsWith('.xdb',[StringComparison]::OrdinalIgnoreCase)){continue}
+            $path=Get-OxrPath $entry
+            if(!$path.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)){throw 'Resource scan escaped the selected game directory.'}
+            $relative=$path.Substring($prefix.Length).Replace('\','/')
+            if($files.ContainsKey($relative)){throw "Ambiguous game resource path: $relative"}
+            $files.Add($relative,$path)
+        }
+    }
+    # Empty directories are harmless; an empty base game is not a valid test.
+    if($files.Count -eq 0){throw 'No mounted game resources detected.'}
+    return ,$files
+}
+function Get-OxrContactResourceHash([string]$path){
+    $before=[IO.FileInfo]::new((Get-OxrPath $path))
+    if(!$before.Exists){throw "Missing game resource: $path"}
+    $length=$before.Length;$mtime=$before.LastWriteTimeUtc
+    $stream=[IO.File]::Open($before.FullName,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try{
+        if($stream.Length -ne $length){throw "Game resource changed during check: $path"}
+        $sha=[Security.Cryptography.SHA256]::Create()
+        try{$hash=[BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
+    }finally{$stream.Dispose()}
+    $after=[IO.FileInfo]::new((Get-OxrPath $path))
+    if(!$after.Exists -or $after.Length -ne $length -or $after.LastWriteTimeUtc -ne $mtime){throw "Game resource changed during check: $path"}
+    return @{Length=$length;Sha=$hash}
+}
+function Assert-OxrContactResources($p){
+    if(@($p.Roles).Count -ne 2){throw 'Expected two isolated game data roots.'}
+    $left=Get-OxrContactResourceFiles $p.Roles[0].Root
+    $right=Get-OxrContactResourceFiles $p.Roles[1].Root
+    if($left.Count -ne $right.Count){throw 'The two game copies have different resource file sets (archives or loose gamedata).'}
+    foreach($key in $left.Keys){
+        if(!$right.ContainsKey($key)){throw "Game resource only exists in one copy: $key"}
+        $a=Get-OxrContactResourceHash $left[$key]
+        $b=Get-OxrContactResourceHash $right[$key]
+        if($a.Length -ne $b.Length -or $a.Sha -cne $b.Sha){throw "Game resource differs between the two copies: $key"}
+    }
+    # Re-enumerate to catch a changed set while hashing. This does not claim
+    # to lock the entire game directory for the later engine process.
+    foreach($pair in @(@{Root=$p.Roles[0].Root;Files=$left},@{Root=$p.Roles[1].Root;Files=$right})){
+        $now=Get-OxrContactResourceFiles $pair.Root
+        if($now.Count -ne $pair.Files.Count){throw 'Game resource set changed during check.'}
+        foreach($key in $pair.Files.Keys){if(!$now.ContainsKey($key) -or $now[$key] -cne $pair.Files[$key]){throw 'Game resource set changed during check.'}}
+    }
+    Write-Host "Matching local game resource files: $($left.Count)."
+}
 function Get-OxrContactLaunch($p,[string]$role,[string]$inventory=''){
     if(!$p.GuestMember){throw 'A distinct durable guest identity is required.'}
     if($role -eq 'host'){
@@ -59,6 +134,7 @@ function Invoke-OxrNativeHostContact($a){
         if(!$a.HostRoot -or !$a.ClientRoot){throw 'Setup requires two separately installed disposable CoP copies.'}
         $layout=Get-OxrLayout $homeDir $a.HostRoot $a.ClientRoot ([guid]::NewGuid().ToString('N'))
         Assert-OxrFixtureCopies $manifest $layout
+        Assert-OxrContactResources $layout
         if(![IO.Directory]::Exists($base)){New-OxrPrivateDir $base}
         Test-OxrPrivateAcl $base
         Initialize-OxrParty $homeDir $a.HostRoot $a.ClientRoot $a.Port $a.HostSave
@@ -66,6 +142,7 @@ function Invoke-OxrNativeHostContact($a){
     Test-OxrPrivateAcl $base
     $p=Read-OxrParty $homeDir
     Assert-OxrFixtureCopies $manifest $p
+    if($a.Mode -ne 'setup'){Assert-OxrContactResources $p}
     if(!$p.GuestMember){throw 'Fresh format-2 local paired member required.'}
     Write-Host "Managed development build $($manifest.Source). Host saves: $($p.Roles[0].Saves)"
     Write-Host "Client saves: $($p.Roles[1].Saves). Private transfer: $($p.Dir). No gameplay Ready implied."

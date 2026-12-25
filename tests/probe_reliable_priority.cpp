@@ -1,4 +1,5 @@
 #include "probe_reliable_budget.hpp"
+#include "probe_scene_schedule.hpp"
 #include <chrono>
 #include <cstdint>
 #include <iostream>
@@ -74,6 +75,29 @@ int main()try{
     std::this_thread::sleep_for(milliseconds(100)); // host sees ACK only after the 200 ms hold
     wait([&]{return received.size()==expected.size()&&pb::inspect(peer).span==0;});
     CHECK(received==expected&&pb::inspect(peer).bytes==0&&probe_scene_room(peer,1000));
-    std::cout<<"PROBE_RELIABLE_PRIORITY_OK real ENet queued scenes, reserved pose/control, 200 ms ACK hold, exact ordered receipt delivery and bulk resumption\n";
+    // Dense, frequently refreshed scene data must not starve the later
+    // independent observations. Leave exactly one remaining bulk slot in
+    // the actual ENet queues each poll. Every stream is ready in this
+    // deterministic fixture (worst case). Fixed-priority scheduling would
+    // spend all of those slots on stream zero, even across many drains.
+    namespace ps=probe_scene_schedule;
+    ps::Rotation<ps::count> presentation,other_peer;
+    std::vector<std::size_t> observed_lanes,other_lanes;
+    for(std::size_t i=0;i<ps::count+1;++i){
+        while(probe_scene_room(peer,2400))queue(1200);
+        CHECK(probe_scene_room(peer,1200));
+        CHECK(presentation.run([&]{return probe_scene_room(peer);},[&](std::size_t slot){observed_lanes.push_back(slot);queue(1200);return true;}));
+        CHECK(!probe_scene_room(peer)&&observed_lanes.size()==i+1&&observed_lanes.back()==i%ps::count);
+        CHECK(presentation.run([&]{return probe_scene_room(peer);},[&](std::size_t){CHECK(false);return false;})); // room miss preserves turn
+        enet_host_flush(sender.get());
+        wait([&]{return received.size()==expected.size()&&pb::inspect(peer).span==0;});
+        CHECK(received==expected);
+    }
+    CHECK(other_peer.run([]{return true;},[&](std::size_t slot){other_lanes.push_back(slot);return true;}));
+    CHECK(other_lanes.size()==ps::count&&other_lanes.front()==0&&other_lanes.back()==ps::count-1);
+    presentation={};observed_lanes.clear();
+    CHECK(presentation.run([]{return true;},[&](std::size_t slot){observed_lanes.push_back(slot);return true;}));
+    CHECK(observed_lanes.size()==ps::count&&observed_lanes.front()==0&&observed_lanes.back()==ps::count-1);
+    std::cout<<"PROBE_RELIABLE_PRIORITY_OK real ENet queued scenes, reserved pose/control, 200 ms ACK hold, ordered receipts and fair per-peer scene resumption\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}

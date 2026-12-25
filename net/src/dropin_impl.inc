@@ -120,6 +120,7 @@ struct Probe {
     std::uint64_t id{};bool entity_subscribed=false;std::uint32_t entity_sent=0;
     bool scene=false,camera=false,host_preview=false;std::uint32_t camera_sent=0,host_preview_sent=0;std::uint16_t scene_offset=0;std::uint32_t scene_sent=0;npc_scene::View scene_page;
     Clock::time_point scene_started{};
+    probe_scene_schedule::Rotation<probe_scene_schedule::count> presentation;
     bool journal_capable=false;JournalStream observer_journal;
     std::uint32_t journal_sequence{},journal_epoch{};Clock::time_point journal_pulse{};
     std::optional<Profile> requested;
@@ -179,7 +180,7 @@ void revoke_probes(){
         revoke_observer(curr->first,x);
         if(!send_bytes(curr->first,bootstrap::wire::control(bootstrap::wire::Control::revoke,*x.offered))){drop_probe(curr->first);continue;}
         x.visual_sent=0;x.visual_grant=0;x.corpse_pending.reset();x.corpse_sent=0;x.corpse_grant=0;x.corpse_index=0;x.companion_scene_last.clear();x.companion_scene_seq=0;x.companion_scene_sent_at={};x.companion_scene_grant=0;
-        x.scene_page.reset();x.scene_sent=0;x.camera_sent=0;x.host_preview_sent=0;x.scene_offset=0;
+        x.scene_page.reset();x.scene_sent=0;x.camera_sent=0;x.host_preview_sent=0;x.scene_offset=0;x.presentation={};
         x.observer_journal={};x.journal_sequence=x.journal_epoch=0;x.journal_pulse={};
         x.entity_subscribed=false;x.entity_sent=0;x.offered.reset();x.query_mark=0;x.last_response={};
     }
@@ -356,19 +357,37 @@ void flush_probes(Clock::time_point now){
         // still paced and bounded; older observer ordering stays unchanged.
         const bool managed=m.control&&m.control->native_guest.role.source&&!m.control->native_guest.role.retired;
         if(managed&&writable()&&!flush_observer_journal(peer,m,now)){drop_probe(peer);continue;}
-        if(writable()&&!flush_entity(peer,m)){drop_probe(peer);continue;}
-        if(writable()&&!flush_camera(peer,m,now)){drop_probe(peer);continue;}
-        if(writable()&&!flush_host_preview(peer,m,now)){drop_probe(peer);continue;}
-        if(!managed&&writable()&&!flush_observer_journal(peer,m,now)){drop_probe(peer);continue;}
-        if(writable()&&!flush_companion_scene(peer,m,now)){drop_probe(peer);continue;}
-        if(writable()&&!flush_visual_overlay(peer,m,now)){drop_probe(peer);continue;}
-        if(writable()&&!flush_corpse_scene(peer,m,now)){drop_probe(peer);continue;}
-        if(writable()&&!flush_npc(peer,m,now)){drop_probe(peer);continue;}
-        if(writable()&&!flush_native_npc_identity(peer,m,now)){drop_probe(peer);continue;}
-        if(writable()&&!flush_native_ground_scene(peer,m,now)){drop_probe(peer);continue;}
-        if(writable()&&!flush_native_atmosphere(peer,m,now)){drop_probe(peer);continue;}
-        if(writable()&&!flush_native_combat(peer,m,now)){drop_probe(peer);continue;}
-        if(writable()&&!flush_native_npc_perception(peer,m,now))drop_probe(peer);
+        // Each stream uses its original scope/expiry/cadence and immutable
+        // page cursor. Under WAN pressure fixed presentation order would
+        // let frequently updated camera/NPC pages consume every newly
+        // available slot before names, ground, weather or NPC attention.
+        auto flush_scene=[&](std::size_t slot){
+            switch(static_cast<probe_scene_schedule::Stream>(slot)){
+            case probe_scene_schedule::Stream::entity:return flush_entity(peer,m);
+            case probe_scene_schedule::Stream::camera:return flush_camera(peer,m,now);
+            case probe_scene_schedule::Stream::host_preview:return flush_host_preview(peer,m,now);
+            case probe_scene_schedule::Stream::observer_journal:return managed||flush_observer_journal(peer,m,now);
+            case probe_scene_schedule::Stream::companion:return flush_companion_scene(peer,m,now);
+            case probe_scene_schedule::Stream::visual:return flush_visual_overlay(peer,m,now);
+            case probe_scene_schedule::Stream::corpse:return flush_corpse_scene(peer,m,now);
+            case probe_scene_schedule::Stream::npc:return flush_npc(peer,m,now);
+            case probe_scene_schedule::Stream::identity:return flush_native_npc_identity(peer,m,now);
+            case probe_scene_schedule::Stream::ground:return flush_native_ground_scene(peer,m,now);
+            case probe_scene_schedule::Stream::atmosphere:return flush_native_atmosphere(peer,m,now);
+            case probe_scene_schedule::Stream::combat:return flush_native_combat(peer,m,now);
+            case probe_scene_schedule::Stream::perception:return flush_native_npc_perception(peer,m,now);
+            case probe_scene_schedule::Stream::end:break;
+            }
+            return false;
+        };
+        if(m.native_guest_capable){
+            if(!m.presentation.run(writable,flush_scene))drop_probe(peer);
+        }else{
+            // Old peers keep their exact pre-OV order and channel zero.
+            for(std::size_t slot=0;slot<probe_scene_schedule::count&&writable();++slot){
+                if(!flush_scene(slot)){drop_probe(peer);break;}
+            }
+        }
 
     }
 }
