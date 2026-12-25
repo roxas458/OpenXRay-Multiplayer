@@ -30,6 +30,53 @@ bool condition_config(){
     return *read("max_walk_weight")>0&&*read("jump_power")>=0&&*read("jump_weight_power")>=0&&*read("overweight_jump_k")>=0;
 }
 }
+// The protected nonstory CActor does not enter generic net_Spawn/Load, so
+// the default immunity coefficient (1.0) is NOT evidence of the game's
+// selected difficulty. Validate every read performed by the two stock APIs.
+namespace {
+bool damage_settings(){
+    if(!pSettings||!g_actor||g_SingleGameDifficulty<egdNovice||g_SingleGameDifficulty>egdMaster||
+       !pSettings->line_exist("actor","immunities_sect"))return false;
+    const auto* name=get_token_name(difficulty_type_token,g_SingleGameDifficulty);
+    if(!name||!*name||xr_strlen(name)>48)return false;
+    const auto base=pSettings->r_string("actor","immunities_sect");if(!base||!*base||xr_strlen(base)>127)return false;
+    const std::string imm=std::string("actor_immunities_")+name,thd=std::string("actor_thd_")+name,prob=std::string("hit_probability_")+name;
+    auto finite_value=[](const char* sect,const char* key,float lo,float hi){
+        if(!pSettings->section_exist(sect)||!pSettings->line_exist(sect,key))return false;
+        float value{};return guest_actor::numbers(pSettings->r_string(sect,key),1,&value)&&value>=lo&&value<=hi&&pSettings->r_float(sect,key)==value;
+    };
+    for(const char* sect:std::array<const char*,2>{base,imm.c_str()}){
+        for(const auto* key:{"burn_immunity","strike_immunity","shock_immunity","wound_immunity","radiation_immunity",
+            "telepatic_immunity","chemical_burn_immunity","explosion_immunity","fire_wound_immunity"})
+            if(!finite_value(sect,key,0,1000.f))return false;
+        if(pSettings->line_exist(sect,"physic_strike_wound_immunity")&&!finite_value(sect,"physic_strike_wound_immunity",0,1000.f))return false;
+    }
+    if(!finite_value("actor",prob.c_str(),0,1)||!pSettings->section_exist(thd.c_str()))return false;
+    for(const char* key:{"killing_hit_treshold","last_chance_health","invulnerable_time"})
+        if(pSettings->line_exist(thd.c_str(),key)&&!finite_value(thd.c_str(),key,0,!std::strcmp(key,"invulnerable_time")?1.e6f:1.f))return false;
+    return true;
+}
+}
+bool HostParticipant::apply_static_impact(u64 after,u64 step,bool eligible){
+    auto* level=anchor();if(!level||!resources_||!resources_->movement||!actor_||!active_body_intact()||!active_role_.alive())return false;
+    auto* movement=resources_->movement;const auto& cfg=resources_->config.value;
+    OXRMPHostStaticImpact contact{};
+    if(!oxrmp_take_host_static_impact(&level->ObjectSpace,&level->Objects,movement->PHCharacter(),actor_,after,step,contact))return true;
+    if(!eligible||contact.speed<=cfg.crash_min)return true;
+    if(movement->fMinCrashSpeed!=cfg.crash_min||movement->fMaxCrashSpeed!=cfg.crash_max||cfg.crash_max<=cfg.crash_min||
+       (movement->block_damage_step_end!=u64(-1)&&contact.step<movement->block_damage_step_end))return true;
+    if(damage_difficulty_!=int(g_SingleGameDifficulty)){
+        if(!damage_settings())return true; // no guessed immunity for an unknown mod/difficulty
+        actor_->conditions().LoadImmunities(pSettings->r_string("actor","immunities_sect"),pSettings);
+        actor_->OnDifficultyChanged(); // actual independent CActor: no global UI/actor0 mutation
+        damage_difficulty_=int(g_SingleGameDifficulty);
+    }
+    if(actor_->HitProbability()!=g_actor->HitProbability()||
+       actor_->conditions().GetHitImmunity(ALife::eHitTypeStrike)!=g_actor->conditions().GetHitImmunity(ALife::eHitTypeStrike))return true;
+    const float power=(contact.speed-cfg.crash_min)/(cfg.crash_max-cfg.crash_min);
+    if(!std::isfinite(power)||power<=0.f||power>1000.f)return true;
+    return actor_->conditions().OXRMP_ApplyStaticStrike(actor_,power,contact.direction);
+}
 bool HostParticipant::activate_body(const lifetime::Mark& role){
     const auto actor_mark=actor_witness(),controller_mark=controller_resource_witness();auto* level=anchor();
     if(!level||!actor_mark||!controller_mark||!role.alive()||role.same(*actor_mark)||role.same(*controller_mark)||
@@ -119,4 +166,23 @@ bool HostParticipant::close_body()noexcept{
     if(active_body_life_){active_body_life_->retire();active_body_life_.reset();}
     return true;
 }
+}
+// This native-only method is private/friend-bound to HostParticipant. Only
+// a verified unarmoured, unboosted owned body, with no pending mixed source
+// delta, may consume a scalar from the exact selected native static contact.
+bool CActorCondition::OXRMP_ApplyStaticStrike(CActor* owner,float power,const Fvector& direction) noexcept{
+    if(!owner||owner!=m_object||owner==g_actor||!owner->g_Alive()||!OnServer()||!CanBeHarmed()||
+       !OXRMP_MotionConditionLoaded(owner)||!std::isfinite(power)||power<=0||!_valid(direction)||
+       owner->inventory().GetOwner()!=static_cast<CInventoryOwner*>(owner)||owner->inventory().ItemFromSlot(OUTFIT_SLOT)||
+       owner->inventory().ItemFromSlot(HELMET_SLOT)||
+       !m_WoundVector.empty()||!m_booster_influences.empty()||m_fBoostStrikeImmunity!=0.f||
+       m_fDeltaHealth!=0.f||m_fDeltaPower!=0.f||m_fDeltaRadiation!=0.f||m_fDeltaPsyHealth!=0.f||
+       !std::isfinite(m_fHealthHitPart)||m_fHealthHitPart<0||m_fHealthHitPart>100.f||
+       !std::isfinite(m_fPowerHitPart)||m_fPowerHitPart<0||m_fPowerHitPart>100.f||!std::isfinite(Device.fTimeGlobal))return true;
+    Fvector normal=direction;
+    SHit hit(power,normal,static_cast<IGameObject*>(owner),BI_NONE,Fvector().set(0,0,0),0.f,ALife::eHitTypeStrike,0.f,false);
+    hit.add_wound=false;
+    CActorCondition::ConditionHit(&hit); // stock god mode and strike immunity, no CActor::Hit or GE_HIT
+    OXRMP_CommitHealthPowerDeltas();m_fDeltaHealth=0;m_fDeltaPower=0;OXRMP_ClampHealthPower();
+    return std::isfinite(GetHealth())&&std::isfinite(GetPower());
 }

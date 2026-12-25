@@ -69,6 +69,7 @@ public:
     void clear()noexcept{
         phase_=Phase::idle;engine_event_=fenced_=false;death_.reset();command_.reset();saves_.clear();queued_at_=0;
     }
+    bool automatic()const noexcept{return death_&&death_->automatic_;}
     bool managed()const noexcept{return death_&&death_->managed_;}
     bool offered()const noexcept{return phase_==Phase::offered;}
     bool queued()const noexcept{return phase_==Phase::queued;}

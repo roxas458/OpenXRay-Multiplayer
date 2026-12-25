@@ -72,12 +72,37 @@ int run(){
             CHECK(!m::loaded_graph(actual,*shape));
         }
         CPhraseDialog::DeleteSharedData();
+        CUIXml gated;CHECK(gated.Set("<dialog id='paid_branch'><phrase_list><phrase id='0'><text>Ask</text><next>1</next></phrase><phrase id='1'><text>Reply</text><next>2</next><next>3</next></phrase><phrase id='2'><text>Take job</text><give_info>accept</give_info></phrase><phrase id='3'><text>Pay</text><action>take_fee</action></phrase></phrase_list></dialog>",false));
+        const auto guarded=m::dialogue_graph_xml(gated,gated.GetRoot(),"paid_branch");CHECK(guarded&&guarded->get("3")->action=="take_fee");
+        {
+            Builder builder;CHECK(builder.start_load_shared("paid_branch"));builder.get_sd()->m_ScriptDialogHelper.Load(&gated,gated.GetRoot());builder.add(gated);builder.finish_load_shared();
+            CPhraseDialog actual;actual.Load("paid_branch");CHECK(m::loaded_graph(actual,*guarded));
+            auto altered=*guarded;for(auto& n:altered.nodes)if(n.id=="3")n.action.clear();
+            CHECK(!m::loaded_graph(actual,altered));
+        }
+        CPhraseDialog::DeleteSharedData();
         CUIXml cyclic;CHECK(cyclic.Set("<dialog id='typed_graph'><phrase_list><phrase id='0'><text>Ask</text><next>1</next></phrase><phrase id='1'><text>No</text><next>0</next></phrase></phrase_list></dialog>",false));
         CHECK(!m::dialogue_graph_xml(cyclic,cyclic.GetRoot(),"typed_graph"));
     }
     {
         CInfoPortion portion;CHECK(portion.start_load_shared("typed_info_fixture"));auto* data=portion.get_sd();data->m_GameTasks.emplace_back("typed_fixture_task");portion.finish_load_shared();
         const auto tasks=m::info(portion);CHECK(tasks&&tasks->size()==1&&tasks->front()=="typed_fixture_task");
+        CUIXml unlock;CHECK(unlock.Set("<info_portion id='typed_info_fixture'><dialog>ask_about_job</dialog><action>must_not_run_twice</action></info_portion>",false));
+        data->m_DialogNames.emplace_back("ask_about_job");
+        const auto source=m::unlock_names(unlock,unlock.GetRoot(),"typed_info_fixture");CHECK(source&&m::loaded_unlocks(portion,*source));
+        CHECK(!m::unlock_names(unlock,unlock.GetRoot(),"different_info"));
+        auto changed=*source;changed.front()="other_topic";CHECK(!m::loaded_unlocks(portion,changed));
+        // Actor 0's actual INFO_DATA rows supply unlocks, not an NPC's own knowledge or the guest's rows.
+        KNOWN_INFO_VECTOR campaign;campaign.emplace_back("typed_info_fixture",42);KNOWN_INFO_VECTOR other;
+        DIALOG_ID_VECTOR npc;npc.emplace_back("local_topic");npc.emplace_back("ask_about_job");
+        unsigned reads=0;auto read=[&](const shared_str& key)->std::optional<std::vector<std::string>>{
+            ++reads;return key=="typed_info_fixture"?source:std::nullopt;
+        };
+        auto catalogue=m::campaign_topics(&campaign,&campaign,npc,read);
+        CHECK(catalogue&&catalogue->size()==2&&catalogue->at(0)=="ask_about_job"&&catalogue->at(1)=="local_topic"&&reads==1);
+        CHECK(!m::campaign_topics(&campaign,&other,npc,read)&&reads==1);
+        campaign.clear();catalogue=m::campaign_topics(&campaign,&campaign,npc,read);CHECK(catalogue&&catalogue->size()==2&&catalogue->at(0)=="local_topic"&&reads==1);
+        npc.clear();catalogue=m::campaign_topics(&campaign,&campaign,npc,read);CHECK(catalogue&&catalogue->empty());
         data->m_InfoScriptHelper.AddAction("do_not_pay");CHECK(!m::info(portion));
     }
     CInfoPortion::DeleteSharedData();

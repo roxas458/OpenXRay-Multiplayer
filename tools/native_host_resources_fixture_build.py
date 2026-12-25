@@ -35,7 +35,7 @@ RECEIPTS.update({
     'oxrmp_check_typed_stock_metadata':'TYPED_STOCK_METADATA_NATIVE_OK actual XML parser, stock loaded CPhrase/CInfoPortion/CGameTask; no live owner or stock commit',
     'oxrmp_check_managed_stock_supplies':'NATIVE_MANAGED_SUPPLIES_OK real CActor/CInventory and local+CSE typed units, retained money and exact inverse',
 })
-CONTACT_RECEIPT='native primary actor0 contact: real two stock native bodies, actual ODE joints and no crossing or generic dynamic callback/damage, exact inverse; production model-less arm denied, no gameplay Ready'
+CONTACT_RECEIPT='native primary actor0 contact: real two stock native bodies, actual standing/crouch/low caps, denied ceiling expansion, ODE joints and no crossing or generic dynamic callback/damage, exact inverse; production model-less arm denied, no gameplay Ready'
 BODY_RECEIPT='native cold ordinary host solver: real protected CActor stock ODE body, registered Device frame advanced and actual solver moved native foot, exact inverse; production model-less gate denied, no gameplay Ready'
 
 def target_defines(text,target):

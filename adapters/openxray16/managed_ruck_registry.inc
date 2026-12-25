@@ -5,6 +5,21 @@ bool exact_supply(const Row& r,const CSE_ALifeItem& e)const{
         r.actor&&r.actor->ID==r.id&&server_.ID_to_entity(r.id)==r.actor.get()&&r.client_lifetime.alive()&&r.client&&
         r.client==r.actor->owner&&server_.ID_to_client(r.client_id)==r.client;
 }
+bool complete_supply_scene(const Row& r)const{
+    if(!g_pGameLevel||&Level()!=scope_.scene||Level().Server!=&server_||!r.actor||!r.participant||!r.participant->actor_||
+       !managed_supply::complete_server_children(server_.entities,r.id,r.actor->children))return false;
+    // Our real local supply objects are deliberately invisible to stock Level
+    // update/render containers. A foreign attached object or duplicated Level
+    // ID would make a purported private bag/save incomplete.
+    auto& list=Level().Objects;
+    const auto n=list.o_count();if(n>UINT16_MAX)return false;
+    std::array<u16,personal::capacity> ids{};
+    auto end=std::copy(r.actor->children.begin(),r.actor->children.end(),ids.begin());std::sort(ids.begin(),end);
+    for(const auto id:r.actor->children)if(list.net_Find(id))return false;
+    for(u32 i=0;i<n;++i){const auto* object=list.o_get_by_iterator(i);
+        if(!object||object->H_Parent()==r.participant->actor_||std::binary_search(ids.begin(),end,object->ID()))return false;}
+    return true;
+}
 bool assign_supply(Row& r,CSE_ALifeItem& e,const lifetime::Mark& life,std::optional<Gate::ChildTicket>& slot){
     if(!gate_ready()||!r.row_ticket||slot||e.ID!=UINT16_MAX||!r.client_lifetime.alive()||!life.alive()||!g_pGameLevel)return false;
     auto id=server_.PerformIDgen(UINT16_MAX);
@@ -45,7 +60,7 @@ bool install_ruck(Row& initial){
     // activated. Never restore an unrelated story actor's health or save.
     const auto hp=source->health*.001f;
     p.actor_->SetfHealth(hp);r.actor->set_health(hp);
-    const auto actual=r.managed->ruck->capture(exact);
+    const auto actual=complete_supply_scene(r)?r.managed->ruck->capture(exact):std::nullopt;
     if(!actual||!(*actual==*source))return false; // exact inverse by owner on failed pre-admission
     const auto scope=r.managed->exact;
     if(!pending_inventory::bind_managed_view(owner,[this,h,lease,member,scope,owner](const guest_story::Scope* expected)->std::optional<personal::State>{
@@ -65,7 +80,7 @@ bool install_ruck(Row& initial){
                 return {}; // no actual acknowledged motion in a body-only development kit
 #endif
             }
-            auto* row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner)||!row->managed->ruck)return {};
+            auto* row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner)||!row->managed->ruck||!complete_supply_scene(*row))return {};
             return row->managed->ruck->capture([&](const auto& e){return exact_supply(*row,e);});
         };
         auto first=read();if(!first)return {};auto second=read();return second&&*first==*second?second:std::nullopt;
@@ -77,6 +92,7 @@ bool retire_ruck(Row& r){
     auto& bag=*r.managed->ruck;auto* p=r.participant.get();
     if(!p||p->ruck_!=&bag)return false;
     const auto owner=r.managed->role_life.mark();auto exact=[&](const auto& e){return exact_supply(r,e);};
+    if(!complete_supply_scene(r)||!bag.cancel_pending(exact)||!complete_supply_scene(r)){pending_inventory::abandon_managed(owner);return false;}
     auto snapshot=bag.capture(exact);
     if(!snapshot||!pending_inventory::retire_managed(owner,*snapshot)){
         // An unrepresentable or terminal state must never replace a good

@@ -12,6 +12,18 @@
 #include <optional>
 
 namespace oxrmp::campaign_native {
+// Common stock registration proof for world agents and public loose supplies.
+inline bool host_world_row(const CSE_ALifeDynamicObject* row,const IClient* local,
+    const CSE_ALifeDynamicObject* registered,const CGameGraph& graph,u16 id,const char* section,
+    ALife::_STORY_ID story,const char* current_level){
+    if(!row||!local||!section||!current_level||id==UINT16_MAX||row->ID!=id||row->owner!=local||
+       row->ID_Parent!=UINT16_MAX||row->s_flags.test(M_SPAWN_OBJECT_ASPLAYER|M_SPAWN_OBJECT_PHANTOM)||
+       !row->s_name.c_str()||std::strcmp(row->s_name.c_str(),section)||row->m_story_id!=story)return false;
+    if(!row->m_bALifeControl)return !registered&&row->m_story_id==INVALID_STORY_ID;
+    if(registered!=row||!row->m_bOnline||!graph.valid_vertex_id(row->m_tGraphID))return false;
+    const auto& levels=graph.header().levels();const auto level=levels.find(graph.vertex(row->m_tGraphID)->level_id());
+    return level!=levels.end()&&level->second.name().c_str()&&!std::strcmp(level->second.name().c_str(),current_level);
+}
 // This proof is local to one stock owner-thread scan. No CSE, object pointer
 // or raw native ID is serialized. Transient scripted creatures can be seen
 // if the host actually owns their registered server and client-side objects;
@@ -32,15 +44,8 @@ struct HostAgentSource {
     static bool matches(const CSE_ALifeMonsterAbstract* npc,const IClient* local,
                         const CSE_ALifeDynamicObject* registered,const CGameGraph& graph,
                         u16 id,const char* section,ALife::_STORY_ID story,bool stalker,const char* current_level) {
-        if(!npc||!local||!section||!current_level||id==UINT16_MAX||npc->ID!=id||npc->owner!=local||npc->ID_Parent!=UINT16_MAX||
-           npc->s_flags.test(M_SPAWN_OBJECT_ASPLAYER|M_SPAWN_OBJECT_PHANTOM)||
-           !npc->s_name.c_str()||std::strcmp(npc->s_name.c_str(),section)||npc->m_story_id!=story||
-           (dynamic_cast<const CSE_ALifeHumanStalker*>(npc)!=nullptr)!=stalker)return false;
-        if(!npc->m_bALifeControl)return !registered&&npc->m_story_id==INVALID_STORY_ID;
-        if(registered!=npc||!npc->m_bOnline||!graph.valid_vertex_id(npc->m_tGraphID))return false;
-        const auto& levels=graph.header().levels();
-        const auto level=levels.find(graph.vertex(npc->m_tGraphID)->level_id());
-        return level!=levels.end()&&level->second.name().c_str()&&!std::strcmp(level->second.name().c_str(),current_level);
+        return host_world_row(npc,local,registered,graph,id,section,story,current_level)&&
+            (dynamic_cast<const CSE_ALifeHumanStalker*>(npc)!=nullptr)==stalker;
     }
     bool owns(CGameObject& obj,bool stalker)const {
         if(obj.ID()==UINT16_MAX||obj.H_Parent()||Level().Objects.net_Find(obj.ID())!=&obj)return false;

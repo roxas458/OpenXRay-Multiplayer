@@ -7,6 +7,16 @@ static void check(bool ok) { if (!ok) std::abort(); }
 
 int main() {
     using namespace oxrmp::ground_tracking;
+    int engine_item=1,server_item=2,another=3;oxrmp::lifetime::Owner lifetime;
+    ManagedWorld<1> managed;
+    check(!managed.get(5));
+    check(managed.keep(5,&engine_item,&server_item,lifetime.mark()));
+    check(managed.keep(5,&engine_item,&server_item,lifetime.mark())); // retry, same physical item
+    check(!managed.keep(5,&another,&server_item,lifetime.mark()));
+    check(!managed.keep(7,&another,&server_item,lifetime.mark())); // no eviction
+    check(managed.get(5)->matches(&engine_item,&server_item)&&!managed.get(5)->matches(&another,&server_item));
+    lifetime.retire();check(!managed.get(5)->matches(&engine_item,&server_item)); // same-address reuse cannot inherit
+    managed.gone(5);check(!managed.get(5));
     Tracker<2> t;
     check(!t.note(0,8));
     check(t.enter({3,6,9}));
@@ -21,6 +31,7 @@ int main() {
     check(rows.size()==2 && rows[0].local==42 && rows[1].local==3 &&
         rows[0].token<rows[1].token && rows[0].token!=42);
     const auto old=rows[0].token;
+    check(t.binding(42)&&t.binding(42)->token==old&&!t.binding(2)&&t.by_token(old)&&t.by_token(old)->local==42&&!t.by_token(0));
     t.gone(42); // actual owner pickup or destroyed object
     check(t.note(42,8));
     rows=t.collect([](const Binding& b){return b.local==42;});

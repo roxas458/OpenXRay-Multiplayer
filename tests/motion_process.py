@@ -10,7 +10,7 @@ def main():
     count=int(sys.argv[2]) if len(sys.argv)>2 else 4
     nominal=int(sys.argv[3]) if len(sys.argv)>3 else 0
     mode=sys.argv[4] if len(sys.argv)>4 else "motion"
-    if mode not in ("motion","ground"):raise ValueError("fixed scenario only")
+    if mode not in ("motion","ground","campaign_saturated"):raise ValueError("fixed scenario only")
     if nominal not in (0,150,180,200): raise ValueError("fixed loopback link profiles only")
     if count not in (4,8):raise ValueError("fixed four/eight-process fixtures only")
     binary=str(pathlib.Path(sys.argv[1]).resolve());reserve=udp();port=reserve.getsockname()[1];reserve.close()
@@ -26,7 +26,7 @@ def main():
             for role in range(count):
                 p=port if role==0 else fronts[role-1].getsockname()[1]
                 children.append(subprocess.Popen([binary,str(role),str(p),work,str(count),str(nominal)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True))
-            last_tick=time.monotonic();limit=last_tick+22;max_gap=0
+            last_tick=time.monotonic();limit=last_tick+(38 if mode=="campaign_saturated" else 22);max_gap=0
             while time.monotonic()<limit and any(p.poll() is None for p in children):
                 if any(p.poll() not in (0,None) for p in children):break
                 current=time.monotonic();max_gap=max(max_gap,current-last_tick);last_tick=current
@@ -89,7 +89,7 @@ def main():
                 output=p.communicate()[0];print(output.strip())
                 ok=ok and p.returncode==0 and f"{mode.upper()}_PROCESS_OK {i}" in output
             print(f"loopback impairment: dropped {dropped} actual ENet datagrams; {delayed} extra-delayed; {reordered} delivered out of order; nominal host/guest RTT {nominal} ms; {withheld} target {mode} datagrams withheld")
-            if not ok or dropped<(2 if mode=="ground" else 10) or delayed<10 or withheld<1 or (nominal and reordered<1):raise SystemExit(1)
+            if not ok or dropped<(2 if mode=="ground" else 10) or delayed<10 or (mode!="campaign_saturated" and withheld<1) or (nominal and reordered<1):raise SystemExit(1)
         finally:
             for p in children:
                 if p.poll() is None:p.kill();p.wait()

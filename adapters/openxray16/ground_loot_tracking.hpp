@@ -1,5 +1,7 @@
 #pragma once
 #include "oxrmp/equipment.hpp"
+#include "oxrmp/local_lifetime.hpp"
+#include <utility>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -32,6 +34,28 @@ struct Binding {
     std::uint32_t token{};
     std::uint64_t section{};
 };
+// Private non-owning birth and both ordinary registry addresses. The host
+// resolves the registries afresh before reading either object. These marks
+// are never serialized and cannot turn an observation into a pickup.
+struct WorldItem {
+    std::uint16_t local=UINT16_MAX;const void* object=nullptr;const void* server=nullptr;lifetime::Mark birth{};
+    bool matches(const void* live,const void* current)const noexcept{return birth.alive()&&live&&current&&object==live&&server==current;}
+};
+template<std::size_t Capacity> class ManagedWorld {
+    std::array<WorldItem,Capacity> entries_{};
+public:
+    const WorldItem* get(std::uint16_t local)const noexcept{
+        if(local!=UINT16_MAX)for(const auto& row:entries_)if(row.local==local)return &row;
+        return nullptr;
+    }
+    void gone(std::uint16_t local) noexcept{for(auto& row:entries_)if(row.local==local)row={};}
+    bool keep(std::uint16_t local,const void* object,const void* server,lifetime::Mark birth) noexcept{
+        if(local==UINT16_MAX||!object||!server||!birth.alive())return false;
+        if(const auto* old=get(local))return old->matches(object,server)&&old->birth.same(birth);
+        for(auto& row:entries_)if(row.local==UINT16_MAX){row={local,object,server,std::move(birth)};return true;}
+        return false;
+    }
+};
 template<std::size_t Capacity> class Tracker {
     std::array<Binding,Capacity> slots_{};
     std::uint32_t next_{};
@@ -46,6 +70,14 @@ public:
     }
     void gone(std::uint16_t local) noexcept {
         for(auto& row:slots_) if(row.local==local) row={};
+    }
+    const Binding* binding(std::uint16_t local)const noexcept{
+        for(const auto& b:slots_)if(b.token&&b.local==local)return &b;
+        return nullptr;
+    }
+    const Binding* by_token(std::uint32_t token)const noexcept{
+        if(token)for(const auto& b:slots_)if(b.token==token)return &b;
+        return nullptr;
     }
     bool note(std::uint16_t local,std::uint64_t section) noexcept {
         if(!scope_.epoch || !scope_.level || !scope_.generation || !section || local==UINT16_MAX) return false;

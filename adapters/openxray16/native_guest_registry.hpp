@@ -20,6 +20,8 @@
 #include "native_guest_motion_native.hpp"
 #include "managed_supply_hooks.hpp"
 #include "managed_stock_ruck.hpp"
+#include "alife_simulator.h"
+#include "alife_object_registry.h"
 #include "guest_story_native.hpp"
 #include "native_guest_seed_gate.hpp"
 #include "campaign_world.hpp"
@@ -113,7 +115,8 @@ private:
         guest_motion::HostController controller;
         host_only_rollback::ManagedLife native_life;
         std::unique_ptr<managed_supply::StockRuck> ruck;
-        u64 applied_step{};
+        u64 applied_step{},damage_after{};
+        bool damage_armed=false;
         bool held{},started{},closing{};
         explicit ManagedState(guest_story::Scope scope):exact(std::move(scope)){}
     };

@@ -207,8 +207,15 @@ int main(int argc,char** argv){
     hor::ManagedLife valid;CHECK(!sample(valid,ack,body_life.mark(),31,true,.0001f));
     auto edge=sample(valid,ack,body_life.mark(),32,false,-.1f);CHECK(edge);
     CHECK(!sample(valid,ack,body_life.mark(),33,false,0));
+    CHECK(edge->belongs(owner.epoch,owner.level,world,owner.world_epoch,*campaign));
+    CHECK(!edge->belongs(owner.epoch+1,owner.level,world,owner.world_epoch,*campaign));
+    CHECK(!edge->belongs(owner.epoch,owner.level+1,world,owner.world_epoch,*campaign));
+    CHECK(!edge->belongs(owner.epoch,owner.level,{},owner.world_epoch,*campaign));
+    CHECK(!edge->belongs(owner.epoch,owner.level,world,owner.world_epoch+1,*campaign));
+    CHECK(!edge->belongs(owner.epoch,owner.level,world,owner.world_epoch,member->player()));
     CHECK(gate.confirm_managed(owner,hor::Life::alive,*edge));
     CHECK(!gate.confirm_managed(owner,hor::Life::alive,*edge)); // one party rollback
+    CHECK(!edge->belongs(owner.epoch,owner.level,world,owner.world_epoch,*campaign));
     auto proof=gate.take_death();CHECK(proof&&restore.offer(std::move(*proof)));
     role_life.retire();body_life.retire(); // source gone BEFORE QuickLoad
     CHECK(restore.managed()&&restore.current_dead(live,hor::Life::alive,200));
@@ -236,5 +243,21 @@ int main(int argc,char** argv){
     CHECK(restore.stock_loaded(queued->slot.c_str(),pinned,{world,*campaign,{level,pinned->receipt,pinned->bytes.size()},owner.actor_id}));
     CHECK(restore.event_ended(115));after.managed_supplies=true;CHECK(restore.finish(after,hor::Life::alive));
     const auto restored=hor::local_checkpoint(cargo);CHECK(restored&&restored->state==supplies);
+    // A real host death auto-queues only for a still acknowledged local
+    // participant. A plain pending observer retains the original manual path.
+    auto presence_case=[&](unsigned generation,bool disconnect,std::uint64_t delay,bool automatic){
+        auto snap=package(generation);hor::Gate g;hor::Recovery rr;
+        if(!g.arm(owner,hor::Life::alive,snap))return false;
+        hor::ManagedLife health;lifetime::Owner role,body,link;
+        if(health.observe(snap.package.base,*member,world,exact,17,role.mark(),body.mark(),ack,31,true,1.f))return false;
+        if(!g.present(health,link.mark(),100))return false;
+        if(disconnect)link.retire();
+        auto notice=g.observe(owner,hor::Life::dead,100+delay);auto death=g.take_death();
+        return notice&&notice->eligible&&death&&rr.offer(std::move(*death))&&rr.automatic()==automatic&&
+            !rr.current_dead(live,hor::Life::alive,101)&&rr.current_dead(live,hor::Life::dead,101);
+    };
+    CHECK(presence_case(16,false,10,true));
+    CHECK(presence_case(17,true,10,false));
+    CHECK(presence_case(18,false,750,false));
     std::cout<<"HOST_ONLY_RECOVERY_OK manual dead-owner confirmation, generated exclusive slot, exact stock input, loaded graph and live actor proof, no fake guest load\n";
 }

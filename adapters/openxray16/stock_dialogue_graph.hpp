@@ -10,8 +10,8 @@ struct Node{
     std::vector<std::string> have,lacks;
     std::string condition,info;
     std::vector<std::string> next;
-    bool finalizer{};
-    bool operator==(const Node& n)const{return std::tie(id,text,label,have,lacks,condition,info,next,finalizer)==std::tie(n.id,n.text,n.label,n.have,n.lacks,n.condition,n.info,n.next,n.finalizer);}
+    bool finalizer{};std::string action{}; // actual stock action: this path is never executed
+    bool operator==(const Node& n)const{return std::tie(id,text,label,have,lacks,condition,info,next,finalizer,action)==std::tie(n.id,n.text,n.label,n.have,n.lacks,n.condition,n.info,n.next,n.finalizer,n.action);}
 };
 struct Graph{
     std::string id,caption;int priority{};
@@ -32,7 +32,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     for(const auto& n:g.nodes){
         if(!tq::id(n.id)||!ids.insert(n.id).second||n.text.empty()||n.text.size()>journal_description_max||
            !valid_dialogue_label(n.label)||!flags(n.have,n.lacks)||(!n.condition.empty()&&!tq::id(n.condition))||
-           (!n.info.empty()&&!tq::id(n.info))||n.next.size()>8||(n.finalizer&&!n.next.empty()))return {};
+           (!n.action.empty()&&!tq::id(n.action))||(!n.info.empty()&&!tq::id(n.info))||n.next.size()>8||(n.finalizer&&!n.next.empty()))return {};
         std::set<std::string> edges;for(const auto& k:n.next)if(!tq::id(k)||!edges.insert(k).second)return {};
     }
     const auto* root=g.get("0");if(!root||!root->condition.empty()||(root->next.empty()&&(g.nodes.size()!=1||root->info.empty())))return {};
@@ -49,7 +49,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     // A final member answer may also contain the sole original info effect
     // followed by exactly one unconditional, side-effect-free NPC closing line.
     // No predicate may depend on the mutation before it has committed.
-    for(const auto& n:g.nodes)if(!n.info.empty()&&!n.next.empty()){
+    for(const auto& n:g.nodes)if(n.action.empty()&&!n.info.empty()&&!n.next.empty()){
         if(!parity.at(n.id)||n.next.size()!=1)return {};
         const auto* reply=g.get(n.next.front());if(!reply||!reply->next.empty()||!reply->have.empty()||!reply->lacks.empty()||!reply->condition.empty()||!reply->info.empty())return {};
     }
@@ -72,7 +72,7 @@ inline bool valid(const Frame& f){
     for(const auto& n:f.graph.nodes)if(!n.condition.empty())requires_review.insert(n.id);
     std::set<std::string> actual;for(const auto& [key,shape]:f.reviewed){if(shape.empty()||shape.size()>128)return false;actual.insert(key);}
     if(actual!=requires_review)return false;
-    for(const auto& [id,d]:f.effects){const auto* n=f.graph.get(id);if(!n||n->info.empty()||d.dialogue!=f.graph.id||
+    for(const auto& [id,d]:f.effects){const auto* n=f.graph.get(id);if(!n||n->info.empty()||!n->action.empty()||d.dialogue!=f.graph.id||
        d.phrase!=id||d.give_info!=n->info||!tq::compatible(d,f.journal))return false;}
     return true;
 }
@@ -97,10 +97,11 @@ class Session final{
     }
     static bool viable(const Frame& f,const Node& n,std::map<std::string,bool>& memo){
         auto old=memo.find(n.id);if(old!=memo.end())return old->second;
-        bool ok=false;if(eligible(f,n)){
+        bool ok=false;if(eligible(f,n)&&n.action.empty()){
             if(n.next.empty())ok=n.info.empty()||f.effects.count(n.id);
             else if(const auto* npc=npc_after(f,n)){
-                if(npc->next.empty())ok=!n.info.empty()?f.effects.count(n.id)!=0:(npc->info.empty()||f.effects.count(npc->id));
+                if(!npc->action.empty())ok=false; // it remains an eligible NPC reply, never skip it to resolve a random tie
+                else if(npc->next.empty())ok=!n.info.empty()?f.effects.count(n.id)!=0:(npc->info.empty()||f.effects.count(npc->id));
                 else for(const auto& id:npc->next){const auto* child=f.graph.get(id);if(child&&viable(f,*child,memo)){ok=true;break;}}
             }
         }

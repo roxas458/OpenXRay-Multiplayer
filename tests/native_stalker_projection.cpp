@@ -7,6 +7,7 @@
 #include "xrMessages.h"
 #include "host_stalker_projection.hpp"
 #include "host_agent_source.hpp"
+#include "xrServerEntities/xrServer_Objects_ALife_Items.h"
 #include "native_detached_stalker.inc"
 #include <iostream>
 #include <cstring>
@@ -33,6 +34,7 @@ int main(){
         static char ini[]=
             "[test_stalker]\nclass = AI_STL\nmax_item_mass = 35\nef_creature_type = 1\n"
             "going_speed = 2\nterrain = 0,0,0,0\nMaxHealthValue = 1\neye_range = 40\n"
+            "[medkit]\nclass=II_MEDKI\ninv_weight=.3\ncost=150\n"
             "[monsters_common]\nstay_after_death_time_interval = 1\n"
             "[script]\ncurrent_server_entity_version = 1\n"
             "[wrong_native_class]:test_stalker\nclass = AI_TRADE\n"
@@ -69,6 +71,14 @@ int main(){
             if(current(&host,&npc)||!current(&host,nullptr))result=21;
             const auto story=npc.m_story_id;npc.m_story_id=42;if(current(&host,nullptr))result=22;npc.m_story_id=story;
             npc.m_bALifeControl=true;
+            CSE_ALifeItem supply("medkit");supply.ID=19;supply.ID_Parent=UINT16_MAX;supply.owner=&host;
+            supply.m_bOnline=true;supply.m_tGraphID=3;supply.s_flags.assign(0);
+            auto loose=[&](const IClient* who,const CSE_ALifeDynamicObject* registered,const char* section="medkit"){
+                return oxrmp::campaign_native::host_world_row(&supply,who,registered,graph,19,section,INVALID_STORY_ID,"fixture");};
+            if(!loose(&host,&supply)||loose(&other,&supply)||loose(&host,&npc)||loose(&host,&supply,"bandage"))result=23;
+            supply.ID_Parent=12;if(loose(&host,&supply))result=24;supply.ID_Parent=UINT16_MAX;
+            supply.m_story_id=1;if(loose(&host,&supply))result=25;supply.m_story_id=INVALID_STORY_ID;
+            supply.m_bOnline=false;if(loose(&host,&supply))result=26;
             using namespace oxrmp::host_stalker;
             Context c{83,7,{1,2},4};
             auto get=[&](const xrClientData* owner,const CSE_Abstract* registered,unsigned level){
@@ -121,6 +131,6 @@ int main(){
         xr_delete(g_object_factory);pSettings=nullptr;
     }
     Memory._destroy();
-    if(!result)std::cout<<"NATIVE_HOST_STALKER_PROJECTION_OK\nNATIVE_DETACHED_STALKER_PREFLIGHT_OK\n";
+    if(!result)std::cout<<"NATIVE_HOST_STALKER_PROJECTION_OK\nNATIVE_PUBLIC_GROUND_CSE_REGISTRY_OK\nNATIVE_DETACHED_STALKER_PREFLIGHT_OK\n";
     return result;
 }

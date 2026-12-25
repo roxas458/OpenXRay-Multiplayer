@@ -42,7 +42,7 @@ struct Runtime {
     party_life::Window life;
     host_only_rollback::Gate observer_checkpoint;
     bool busy=false,committed=false,unmanaged_load=false;
-    bool managed_frozen=false,managed_schedule=false;
+    bool managed_frozen=false,managed_schedule=false,managed_revoke=false;
     bool authorized=false,observed_load=false,event_returned=false;
     std::uint64_t ticket=0,retry_at=0,actor_until=0;
     std::optional<RescueFrame> retry;
@@ -444,12 +444,29 @@ void host_save_completed(){
         r.incoming.reset();return;}
     r.busy=true;
 }
+void managed_presence(const host_only_rollback::ManagedLife& life,const lifetime::Mark& link) noexcept{
+    using namespace impl;
+    if(!r.managed_frozen&&owner_epoch&&owner_epoch==r.epoch)r.observer_checkpoint.present(life,link,now());
+}
 void managed_death(host_only_rollback::ManagedEdge& edge) noexcept{
     using namespace impl;
     try{
+        // Save/route interlocks may legitimately suppress observer_context().
+        // They are not a reason to lose a terminal edge for this live world.
+        // Never allow an edge from a former session to freeze a newer one.
+        if(r.managed_frozen||observer_recovery.fenced()||observer_recovery.offered()||observer_recovery.queued()||
+           !session()||!native::is_host()||!owner_epoch||owner_epoch!=r.epoch||!matching_host_actor()||
+           loaded_lineage.kind!=dropin_lineage::Kind::marked)return;
+        const auto authority=native::companion_authority();
+        if(!authority.endpoint||!authority.open()||authority.session!=r.epoch||
+           !edge.belongs(r.epoch,r.level,campaign_world::capture(),authority.world,loaded_lineage.id))return;
+        r.managed_revoke=r.managed_frozen=true;
         const auto ctx=observer_context();
-        if(!ctx||r.managed_frozen||observer_recovery.fenced()||observer_recovery.offered()||observer_recovery.queued())return;
-        r.managed_frozen=true; // no more world actions or travel after verified local terminal edge
+        if(!ctx){
+            notify("Companion died during a save or transition. Load a verified host save.",
+                   u8"Напарник погиб во время сохранения или перехода. Загрузите проверенное сохранение.");
+            return;
+        }
         const bool ok=r.observer_checkpoint.confirm_managed(ctx->owner,observer_life(g_actor->GetfHealth()),edge);
         auto verified=r.observer_checkpoint.take_death();
         r.managed_schedule=ok&&verified&&observer_recovery.offer(std::move(*verified));
@@ -459,7 +476,7 @@ void managed_death(host_only_rollback::ManagedEdge& edge) noexcept{
         // Do not call fence_dropin_base here: it can invalidate the native
         // registry which is still sampling its actual CActor. The next Level
         // frame finishes revocation and queues QuickLoad after its inverse.
-    }catch(...){r.managed_frozen=true;r.managed_schedule=false;}
+    }catch(...){r.managed_schedule=false;}
 }
 bool host_recovery_key() noexcept{
     using namespace impl;
@@ -514,7 +531,7 @@ bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged
     // through native load. All other actual native loads discard its offer.
     if(observer_recovery.requires_pinned())observer_recovery.input(slot,bytes,n,tagged);
     else{observer_recovery.clear();observer_actor_until=0;}
-    r.managed_schedule=false;
+    r.managed_schedule=r.managed_revoke=false;
     // Expected live arrival must consume the exact sealed exclusive bytes
     // before native unload. An unrelated ordinary/rollback load drops the
     // route token but may establish its own exact stock loaded group.
@@ -625,6 +642,7 @@ void tick(){
     if(!bind()){if(r.epoch)reset();return;}
     owner_epoch=(native::is_host()&&session())?r.epoch:0;
     const auto t=now();
+    if(r.managed_revoke){r.managed_revoke=false;fence_local();r.baseline.clear();}
     if(native::ordinary_host_pending()){
         if(observer_recovery.awaiting_live()){
             // Host ordinary-load gate remains closed until actual stock owner
@@ -663,10 +681,13 @@ void tick(){
     const float hp=g_actor->GetfHealth();
     if(r.managed_schedule){
         r.managed_schedule=false;
-        fence_local();r.baseline.clear();
         // Native role inverse has completed. Never load across a surviving
         // local guest actor or while a second CSE/client is still staged.
-        if(Level().Server&&Level().Server->GetClientsCount()==1&&observer_recovery.managed()&&observer_recovery.offered())
+        if(Level().Server&&Level().Server->GetClientsCount()==1&&observer_recovery.automatic()&&observer_recovery.offered()
+#if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
+           &&!Level().Objects.OXRMP_HasHostParticipantRow()
+#endif
+        )
             (void)host_recovery_key();
         else{
             observer_recovery.clear();
@@ -675,20 +696,23 @@ void tick(){
         }
     }
     // A real native host death fences old pending bodies immediately. Only
-    // the local owner's explicit confirmation can schedule the pinned event;
+    // a current paired role or explicit local confirmation can schedule the pinned event;
     // no pending observer becomes a rescue Ready participant.
     if(observer_recovery.offered()||observer_recovery.queued()){
         const auto ctx=observer_context();
         if(!ctx||!observer_recovery.current_dead(*ctx,observer_life(hp),t))observer_recovery.clear();
     }
     if(const auto owner=observer_owner()){
-        if(const auto notice=r.observer_checkpoint.observe(*owner,observer_life(hp))){
+        if(const auto notice=r.observer_checkpoint.observe(*owner,observer_life(hp),t)){
             auto confirmed=r.observer_checkpoint.take_death(); // move exact writer proof before revocation
             fence_local();r.baseline.clear();
-            if(notice->eligible&&confirmed&&observer_recovery.offer(std::move(*confirmed)))
-                notify("Host died. Alt+Shift+R: restore the verified marked checkpoint. Observers must reconnect after a new save.",
+            if(notice->eligible&&confirmed&&observer_recovery.offer(std::move(*confirmed))){
+                if(observer_recovery.automatic()){
+                    r.managed_frozen=r.managed_schedule=true;
+                    notify("Host died. Restoring the confirmed party checkpoint.",u8"Хост погиб. Восстанавливаем проверенную общую точку.");
+                }else notify("Host died. Alt+Shift+R: restore the verified marked checkpoint. Observers must reconnect after a new save.",
                        u8"Хост погиб. Alt+Shift+R: загрузить проверенное общее сохранение. После отката сохранитесь и переподключите наблюдателей.");
-            else
+            }else
                 notify("Host died. No exact private checkpoint eligibility; observers disconnected. Load a verified host save.",
                        u8"Хост погиб. Общая локальная точка не подтверждена; наблюдатели отключены. Загрузите проверенное сохранение хоста.");
         }

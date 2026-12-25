@@ -11,6 +11,7 @@
 extern float cammera_into_collision_shift;
 #include "oxrmp/endpoint.hpp"
 #include "typed_stock_metadata.hpp"
+#include "alife_registry_wrappers.h"
 #include "stock_script_shape_lua.hpp"
 #include "xrServer_Objects_ALife_Items.h"
 #include "pending_observer_reach.hpp"
@@ -191,6 +192,49 @@ template<class Indexed>const ITEM_DATA* unique(const shared_str& key){
     for(unsigned i=0;i<count;++i){const auto* r=Indexed::GetByIndex(i,true);if(r&&r->id==key){if(one)return nullptr;one=r;}}
     return one;
 }
+// CActor::UpdateAvailableDialogs consults both the story actor's received
+// infoportions and the contacted NPC's ActorDialogs. Never obtain a guest's
+// private info registry or call stock AddAvailableDialog/its Lua predicate.
+std::optional<std::vector<shared_str>> available_topics(CActor& story,CInventoryOwner& npc){
+    if(&story!=g_actor||story.ID()!=0||!g_ai_space||!ai().get_alife()||!story.m_known_info_registry)return {};
+    const auto& registry=ai().alife().registry(static_cast<CInfoPortionRegistry*>(nullptr));
+    const auto* canonical=stock_quest::owner_rows(registry);
+    const auto* installed=story.m_known_info_registry->registry().objects_ptr();
+    if(installed!=canonical||(canonical&&canonical->size()>8192))return {};
+    std::map<std::string,const ITEM_DATA*> index;
+    if(canonical&&!canonical->empty()){
+        const auto count=CInfoPortion::OXRMP_IndexCount();if(!count||count>8192)return {};
+        for(unsigned i=0;i<count;++i){
+            const auto* r=CInfoPortion::GetByIndex(i,true);if(!r||!r->id.c_str())return {};
+            // Duplicate IDs are ambiguous only for that received flag.
+            const auto found=index.emplace(r->id.c_str(),r);if(!found.second)found.first->second=nullptr;
+        }
+    }
+    // NavigateToNode(root, tag, slot) scans all preceding siblings. Index a
+    // file once per interaction, so old saves with many received flags do
+    // not repeatedly rescan the same XML list. No pointer survives the call.
+    std::map<const CUIXml*,std::vector<CONST_XML_NODE>> files;
+    return metadata::campaign_topics(canonical,installed,npc.CharacterInfo().ActorDialogs(),[&](const shared_str& info)->std::optional<std::vector<std::string>>{
+        const auto found=index.find(info.c_str());
+        // Retail CoP also accepts symbolic info flags without an indexed
+        // definition; they unlock no dialogue.
+        if(found==index.end())return std::vector<std::string>{};
+        const auto* row=found->second;if(!row||!row->_xml||!row->_xml->GetRoot())return {};
+        auto& xml=*row->_xml;auto doc=files.try_emplace(&xml);
+        auto& nodes=doc.first->second;
+        if(doc.second)for(auto n=xml.GetRoot()->FirstChild("info_portion");n;n=n->NextSibling("info_portion")){
+            if(nodes.size()>=8192)return {};nodes.push_back(n);
+        }
+        if(row->pos_in_file<0||static_cast<std::size_t>(row->pos_in_file)>=nodes.size())return {};
+        const auto node=nodes[static_cast<std::size_t>(row->pos_in_file)];
+        auto names=metadata::unlock_names(xml,node,info.c_str());if(!names||names->empty())return names;
+        // load_shared reads lists; no RunScriptActions/TransferInfo. Stock's
+        // loader asserts nonempty article/task values, so preflight them.
+        for(const auto tag:{"task","article","article_disable"})if(!metadata::sequence(xml,node,tag))return {};
+        RestoreXmlRoot restore{xml,xml.GetLocalRoot()};CInfoPortion source;source.Load(info);
+        return metadata::loaded_unlocks(source,*names)?names:std::nullopt;
+    });
+}
 std::optional<Definition> derive_info(const std::string& dialogue,const std::string& phrase,const std::string& info_id,const std::string& label,
     const std::string& raw,const std::string& caption,const std::vector<std::string>& have,const std::vector<std::string>& lacks,
     CActor& story,const stock_quest::View& view,CGameTask*& root){
@@ -275,12 +319,12 @@ std::optional<Inspection> inspect(const guest_story::Book::Ticket& ticket,const 
     }
     auto* actor=current_actor(*host,view->context);if(!actor)return {};
     auto near=contact(*actor,view->context,*s);if(!near){why=Status::no_target;return {};}
-    why=Status::unsupported_effect;const auto& names=near->owner->CharacterInfo().ActorDialogs();if(names.empty()||names.size()>64)return {};
+    why=Status::unsupported_effect;const auto names=available_topics(*g_actor,*near->owner);if(!names||names->empty())return {};
     auto guest_bag=bag(*actor,s),host_bag=bag(*g_actor);if(!guest_bag||!host_bag)return {};
     const auto member=member_supplies(*actor,*s,*guest_bag);
     std::optional<Definition> definition;CGameTask* selected_root=nullptr;
     std::set<std::string> seen;
-    for(const auto& name:names){if(!name.c_str()||!seen.insert(name.c_str()).second)continue;CGameTask* root=nullptr;
+    for(const auto& name:*names){if(!name.c_str()||!seen.insert(name.c_str()).second)continue;CGameTask* root=nullptr;
         Status denied=Status::unsupported_effect;auto candidate=derive(name,*g_actor,*view,root,member,denied);
         if(denied==Status::personal_effect_unavailable)why=denied;
         else if(denied==Status::missing_member_item&&why==Status::unsupported_effect)why=denied;
@@ -339,13 +383,13 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
     auto* actor=current_actor(*host,view->context);if(!actor)return {};
     const auto near=contact(*actor,view->context,*s);if(!near)return {};
     const auto npc_label=dialogue_view::label(near->owner->Name(),dialogue_hud::russian(),dialogue_name_max);if(npc_label.empty())return {};
-    const auto& names=near->owner->CharacterInfo().ActorDialogs();if(names.empty()||names.size()>64)return {};
+    const auto names=available_topics(*g_actor,*near->owner);if(!names||names->empty())return {};
     const auto gb=bag(*actor,s),hb=bag(*g_actor);if(!gb||!hb)return {};
     const auto member=member_supplies(*actor,*s,*gb);
     const tq::Scope proof{view->context,s->peer,s->native_actor,s->native_client,near->object->ID(),near->object->story_id(),near->agent,s->member.player(),
         s->lease_life,s->actor_life,s->scene_life,s->owner_life,near->object,s->actor,s->native_owner,visit_identity(*s)};
     std::optional<GraphInspection> result;std::set<std::string> seen;
-    for(const auto& name:names){
+    for(const auto& name:*names){
         if(!name.c_str()||!seen.insert(name.c_str()).second||(topic&&*topic!=name.c_str()))continue;
         const auto* source=unique<CPhraseDialog>(name);if(!source||!source->_xml)continue;
         auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
@@ -366,7 +410,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             if(!pass){unsupported=true;break;}
             if(!n.condition.empty())frame.reviewed.emplace(n.id,std::move(condition_shape));
             if(*pass)frame.eligible.insert(n.id);
-            if(!n.info.empty()&&*pass){CGameTask* root=nullptr;auto d=derive_info(frame.graph.id,n.id,n.info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root);
+            if(!n.info.empty()&&n.action.empty()&&*pass){CGameTask* root=nullptr;auto d=derive_info(frame.graph.id,n.id,n.info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root);
                 if(d){frame.effects.emplace(n.id,std::move(*d));roots.emplace(n.id,root);}}
         }
         // The narrow managed UI has eight selection keys. Keep only original

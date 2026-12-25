@@ -65,6 +65,14 @@ int main(){
         CHECK(!pi::prepare(store,profile,campaign,stock_key,*managed,pi::Approval::returning,proof));
         const auto stock=pi::prepare(store,profile,campaign,stock_key,*managed,pi::Approval::returning,proof,true);
         CHECK(stock&&stock->front().state==stocked);
+        struct Node{unsigned short ID,ID_Parent;};
+        Node parent{8,UINT16_MAX},one{19,8},two{21,8},orphan{33,0};
+        std::map<unsigned short,Node*> world{{8,&parent},{19,&one},{21,&two},{33,&orphan}};
+        std::vector<unsigned short> owned{19,21};
+        CHECK(managed_supply::complete_server_children(world,parent.ID,owned));
+        orphan.ID_Parent=8;CHECK(!managed_supply::complete_server_children(world,parent.ID,owned));
+        orphan.ID_Parent=0;one.ID=20;CHECK(!managed_supply::complete_server_children(world,parent.ID,owned));
+        one.ID=19;two.ID_Parent=7;CHECK(!managed_supply::complete_server_children(world,parent.ID,owned));
         CHECK(store.join(*key,personal::Arrival::returning).record->state==personal::starter());
     }
     bool changes=false,reachable=true,paired=true;ri::Point foot{1,2,3};

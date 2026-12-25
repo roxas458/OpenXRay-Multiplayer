@@ -56,11 +56,32 @@ public:
         bool ok=custody.shape(remote)&&custody.local_shape(*this)&&inv.m_all.size()==4&&inv.m_ruck.size()==4&&remote.children.size()==4&&
             get_money()==237&&remote.m_dwMoney==237&&!gate.untrack_row(book.mark(),*rt);
         auto before=custody.capture(exact);ok&=before&&*before==profile;
+        SetfHealth(.0001f);remote.set_health(.001f);auto tiny=custody.capture(exact);ok&=tiny&&tiny->health==1;
+        remote.set_health(0.f);ok&=!custody.capture(exact);SetfHealth(0.f);ok&=!custody.capture(exact);
+        SetfHealth(.002f);remote.set_health(.001f);ok&=!custody.capture(exact);
+        SetfHealth(.75f);remote.set_health(.75f);
         remote.m_dwMoney=238;ok&=!custody.capture(exact);remote.m_dwMoney=237;
         if(!remote.children.empty()){auto* e=server.ID_to_entity(remote.children.front());CHECK(e);
             e->ID_Parent=story.ID;ok&=!custody.capture(exact);e->ID_Parent=remote.ID;
             ok&=gate.exclude_connect(&server,e->ID,e);}
         auto stale=custody.capture([](const auto&){return false;});ok&=!stale;
+        // A checkout really changes both native ownership directions, but is
+        // not an ordinary, visible stock drop. Only the exact receipt undoes it.
+        const auto all=inv.m_all,ruck=inv.m_ruck;const auto children=remote.children;
+        CInventoryItem* unit=ruck.at(1);const auto id=children.at(1);
+        auto* entity=server.ID_to_entity(id);CHECK(entity&&unit&&profile.items.size()>1);
+        const auto row=profile.items[1];CHECK(row.kind==personal::Kind::bandage&&row.count==2);
+        ok&=!custody.begin_withdrawal(row.id,personal::Kind::bread,exact);
+        auto held=custody.begin_withdrawal(row.id,row.kind,exact);CHECK(held);
+        ok&=custody.shape(remote)&&!custody.capture(exact)&&inv.m_all.size()==3&&inv.m_ruck.size()==3&&remote.children.size()==3&&
+            entity->ID_Parent==UINT16_MAX&&entity->owner==&guest&&!unit->object().H_Parent()&&!unit->m_pInventory&&
+            server.ID_to_entity(id)==entity&&gate.exclude_connect(&server,id,entity);
+        ok&=!custody.begin_withdrawal(row.id,row.kind,exact)&&!custody.restore_withdrawal(*held,[](const auto&){return false;});
+        ok&=custody.restore_withdrawal(*held,exact)&&!custody.restore_withdrawal(*held,exact)&&
+            all==inv.m_all&&ruck==inv.m_ruck&&children==remote.children&&unit->object().H_Parent()==this&&unit->m_pInventory==&inv;
+        auto second=custody.begin_withdrawal(row.id,row.kind,exact);CHECK(second);
+        ok&=!custody.restore_withdrawal(*held,exact)&&custody.cancel_pending(exact)&&!custody.restore_withdrawal(*second,exact);
+        auto restored=custody.capture(exact);ok&=restored&&*restored==profile;
         m_money=remote.m_dwMoney=11;auto changed=custody.capture(exact);ok&=changed&&changed->money==11u;
         CHECK(custody.unlink(inverse,exact));ok&=inv.m_all.empty()&&inv.m_ruck.empty()&&remote.children.empty()&&!get_money()&&!remote.m_dwMoney;
         CHECK(gate.untrack_row(book.mark(),*rt)&&gate.untrack_candidate(book.mark(),*ct)&&gate.close(book.mark()));

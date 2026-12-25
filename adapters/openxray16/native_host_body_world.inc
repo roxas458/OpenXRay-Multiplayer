@@ -39,6 +39,14 @@ bool oxrmp_read_host_foot_path(const CObjectSpace* os,const CObjectList* lo,CPHC
     if(!path_foot_equal(foot,p.last)){p.valid=false;return false;}
     distance=p.distance;return true;
 }
+// The stock process owns one ordinary PHWorld. The host frame is strictly
+// non-MT; local evidence is reset at both creation and inverse. No stock
+// class layout change, and no contact/triangle pointers survive a step.
+namespace {
+thread_local OXRMPHostStaticImpact oxrmp_impact{};
+thread_local u64 oxrmp_impact_birth{};
+thread_local dBodyID oxrmp_impact_ode{};
+}
 bool CPHWorld::HostBodyWorldExact(const CObjectSpace* os,const CObjectList* lo)noexcept{
     return OXRMP_HostResourcesExact(os,lo)&&!oxrmp_frame_mt&&
         oxrmp_frame_thread==std::this_thread::get_id()&&Mesh.GetGeom()&&m_motion_ray&&g_pGamePersistent;
@@ -111,6 +119,7 @@ bool CPHWorld::PrepareHostBodyCore(const CObjectSpace* os,const CObjectList* lo,
         if(body->b_exist||body->get_body()||body->dSpace()||body->is_active()||body->GetSpatialData().node_ptr)std::abort();
         return false;
     }
+    oxrmp_impact={};oxrmp_impact_ode=nullptr;oxrmp_impact_birth=0;
     oxrmp_host_body_phase=HostBodyPhase::held;u64 step{};
     if(HostBodyExact(os,lo,body,owner,step)&&step==oxrmp_host_body_birth_step&&a->PreparedBodyGeoms(p)){
         Fvector actual;body->GetPosition(actual);if(pose_near(actual,p.foot)){
@@ -136,6 +145,7 @@ bool CPHWorld::DestroyHostBody(const CObjectSpace* os,const CObjectList* lo,CPHC
     ClearHostPrimaryPair(); // retire native collision counterpart before any body/ODE unlink
 #endif
     oxrmp_host_path={}; // inverse before the body is removed or pointers can be reused
+    oxrmp_impact={};oxrmp_impact_ode=nullptr;oxrmp_impact_birth=0;
     oxrmp_host_body_phase=HostBodyPhase::removing;
     body->remove_from_recently_deactivated();body->Destroy();
     unsigned found=0;for(auto i=m_objects.begin();i!=m_objects.end();++i)if(*i==body)++found;
@@ -155,4 +165,43 @@ bool oxrmp_read_host_participant_body(const CObjectSpace* os,const CObjectList* 
 }
 bool oxrmp_destroy_host_participant_body(const CObjectSpace* os,const CObjectList* lo,CPHCharacter* body,IPhysicsShellHolder* owner)noexcept{
     return ph_world&&ph_world->DestroyHostBody(os,lo,body,owner);
+}
+
+// Only called at the exact stock maximum-selection point. Invalidate an
+// older static maximum if a dynamic/unsupported contact supersedes it.
+void CPHWorld::NoteHostContact(CPHCharacter* who,const dContact* c,SGameMtl* m,bool first,float speed) noexcept{
+    auto* a=oxrmp_host_body;if(!a||who!=a)return;
+    oxrmp_impact={};oxrmp_impact_ode=nullptr;oxrmp_impact_birth=0;
+    if(!b_processing||IsFreezed()||oxrmp_host_body_phase!=HostBodyPhase::held||std::this_thread::get_id()!=oxrmp_frame_thread||
+       !c||!m||!m_steps_num||m_steps_num<=oxrmp_host_body_birth_step||!std::isfinite(speed)||speed<=0.f||
+       m->Flags.test(SGameMtl::flPassable|SGameMtl::flInjurious))return;
+    const auto primary=first?c->geom.g1:c->geom.g2,other=first?c->geom.g2:c->geom.g1;
+    if(!primary||!other||other!=Mesh.GetGeom()||dGeomGetBody(other)||!a->get_body()||dGeomGetBody(primary)!=a->get_body()||
+       (primary!=a->m_wheel&&primary!=a->m_cap_transform&&primary!=a->m_shell_transform&&primary!=a->m_hat_transform))return;
+    const auto idx=GMLib.GetMaterialIdx(m->GetID());
+    if(idx>=GMLib.CountMaterial()||GMLib.GetMaterialByIdx(idx)!=m)return;
+    Fvector normal;normal.set(c->geom.normal[0],c->geom.normal[1],c->geom.normal[2]);if(!first)normal.mul(-1.f);
+    if(!finite_vector(normal)||std::abs(normal.square_magnitude()-1.f)>.02f)return;
+    oxrmp_impact={m_steps_num,idx,speed,normal};oxrmp_impact_ode=a->get_body();oxrmp_impact_birth=a->m_creation_step;
+}
+bool CPHWorld::TakeHostContact(const CObjectSpace* os,const CObjectList* lo,CPHCharacter* body,IPhysicsShellHolder* owner,
+    u64 after,u64 through,OXRMPHostStaticImpact& out)noexcept{
+    u64 current{};if(!HostBodyExact(os,lo,body,owner,current)||current!=through||!oxrmp_host_body)return false;
+    // Destructive stock read, including unsupported/no-ACK steps: an old
+    // impact must never be banked and applied after a role is granted.
+    const auto saved=oxrmp_impact;const auto ode=oxrmp_impact_ode;const auto birth=oxrmp_impact_birth;
+    oxrmp_impact={};oxrmp_impact_ode=nullptr;oxrmp_impact_birth=0;
+    auto* info=body->CollisionDamageInfo();if(!info)return false;
+    const auto stock=info->ContactVelocity();
+    if(!saved.step||saved.step<=after||saved.step>through||birth!=body->m_creation_step||ode!=body->get_body()||
+       !std::isfinite(stock)||stock!=saved.speed||saved.material>=GMLib.CountMaterial()||info->HitCallback())return false;
+    const auto last=body->LastMaterialIDX();
+    // Stock single-player DefineCollisionHitType uses the LAST foot material.
+    // Unknown/injurious is not known to be an ordinary physical strike.
+    if(last>=GMLib.CountMaterial()||!GMLib.GetMaterialByIdx(last)||GMLib.GetMaterialByIdx(last)->Flags.test(SGameMtl::flInjurious))return false;
+    out=saved;return true;
+}
+bool oxrmp_take_host_static_impact(const CObjectSpace* os,const CObjectList* lo,CPHCharacter* body,IPhysicsShellHolder* owner,
+    u64 after,u64 through,OXRMPHostStaticImpact& out)noexcept{
+    return ph_world&&ph_world->TakeHostContact(os,lo,body,owner,after,through,out);
 }

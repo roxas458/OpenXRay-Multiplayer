@@ -26,6 +26,18 @@ While held, a frozen host route can read the exact same live bag without retirin
 Neither these observations nor an enrolled starter are portable authorization
 to give rewards, use items or transfer them between active players.
 
+The native withdrawal primitive temporarily removes exactly one unit of an
+existing stack from both stock inventory lists and its CSE parent link. Its
+original pointers, server ID and independent lifetime stay guarded. During the
+withdrawal no checkpoint or predicate can mistake the smaller bag for a final
+state. Only the exact one-shot local receipt can restore the same unit into its
+original position; retiring its actor cancels a pending transaction. Wrong
+births, stale receipts and double restores fail. This is **not a visible world
+drop or a pickup by another player**. It is not exposed as such in the menu.
+The public boundary still requires a genuine ordinarily spawned local object
+and ALife world CSE whose lifespan and saved ownership do not depend on the
+managed actor; one must not send the private item or manufacture a ground proxy.
+
 Regression targets: `pending_inventory_actions`, `native_guest_lifecycle_default`,
 `native_guest_lifecycle_fixture` and the optional matched Linux cold target
 `oxrmp_check_managed_stock_supplies`. Two GOG processes and a campaign

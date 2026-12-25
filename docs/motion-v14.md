@@ -87,3 +87,29 @@ its exact token. Quest IDs do not share these slot semantics, and retain their
 own queue. This changes neither wire format nor send cadence, repair priority,
 freshness deadline, or maximum in-flight packet count. `bounded_agent_dirty_queue`
 checks saturated enqueue/pop, wrap, duplicate updates and incarnation reuse.
+
+
+### Reliable ordered backpressure
+
+A sender's in-flight byte count is not the receiver's waiting-data count.
+ENet acknowledges later reliable rows even while they wait for a missing
+earlier row on that channel. Unbounded progression across this gap can fill
+the receiver's existing 64 KiB cap and prevent the missing row from entering
+at all. The ordinary NPC metadata and campaign journal senders therefore
+bound their **outstanding reliable sequence span**, including already ACKed
+later rows, to half that cap (conservatively accounting one MTU per command).
+No protocol format or receive memory limit is changed. Critical world gates
+and census refreshes precede bulk; when one is due but blocked by pressure,
+bulk pauses while disposable motion continues. Cadence limits advance only
+after successful bulk emission.
+
+`journal_reorder_bound` withholds the first genuine reliable journal row
+on a localhost test link, then releases it. Old transport filled the ordered
+receiver waiting-data cap and never recovered; the new sender bounds the
+later rows and both the complete 512-row journal and one checkpoint receipt
+arrive. `campaign_saturated_wan200` exercises six initial guests plus a
+late seventh guest, 256 moving NPCs, a 512-row advancing campaign journal,
+checkpoint save receipts, and prepare/commit/recorded travel receipts under
+actual ENet packet loss/reordering at nominal 200 ms RTT. These are transport
+checks, not a retail save or location load, and do not claim throughput on
+arbitrary Internet links or for arbitrary future message senders.

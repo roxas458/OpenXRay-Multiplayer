@@ -93,9 +93,9 @@ class ConfirmedDeath final {
     Owner owner_;
     Candidate candidate_;
     personal::CheckpointMember member_;
-    bool managed_{};
-    ConfirmedDeath(Owner o,Candidate c,personal::CheckpointMember m,bool managed=false)
-        :owner_(o),candidate_(std::move(c)),member_(std::move(m)),managed_(managed){}
+    bool managed_{},automatic_{};
+    ConfirmedDeath(Owner o,Candidate c,personal::CheckpointMember m,bool managed=false,bool automatic=false)
+        :owner_(o),candidate_(std::move(c)),member_(std::move(m)),managed_(managed),automatic_(managed||automatic){}
 public:
     ConfirmedDeath(ConfirmedDeath&&)=default;
     ConfirmedDeath& operator=(ConfirmedDeath&&)=default;
@@ -108,12 +108,14 @@ class Gate final {
     std::optional<Armed> armed_;
     std::optional<ConfirmedDeath> confirmed_;
     std::uint32_t greatest_generation_{};
+    struct Present {lifetime::Mark role,body,link;std::uint64_t at;};
+    std::optional<Present> present_;
     bool positive_{};
 public:
     // A native fence, invalid observation, actor replacement or roster change
     // invalidates both life continuity and the candidate. Keep the generation
     // high water across fences: a used image cannot silently be armed again.
-    void fence() noexcept{owner_.reset();armed_.reset();confirmed_.reset();positive_=false;}
+    void fence() noexcept{present_.reset();owner_.reset();armed_.reset();confirmed_.reset();positive_=false;}
     bool arm(const Owner& owner,Life life,const Candidate& c)noexcept{
         try{
             fence();
@@ -128,6 +130,15 @@ public:
         }catch(...){fence();return false;}
     }
     std::optional<ConfirmedDeath> take_death()noexcept{auto out=std::move(confirmed_);confirmed_.reset();return out;}
+    bool present(const ManagedLife& life,const lifetime::Mark& link,std::uint64_t now)noexcept{
+        present_.reset();
+        if(!armed_||!owner_||!life.last_||!link.alive()||!now)return false;
+        const auto& a=*life.last_;const auto& c=armed_->candidate;
+        if(!a.role.alive()||!a.body.alive()||a.role.same(link)||a.body.same(link)||
+           !(a.base==c.package.base)||!(a.world==owner_->world)||a.scope.world!=owner_->world_epoch||
+           a.campaign!=armed_->member.key.campaign()||a.scope.identity.member!=armed_->member.key.player())return false;
+        present_=Present{a.role,a.body,link,now};return true;
+    }
     bool confirm_managed(const Owner& owner,Life story,ManagedEdge& edge)noexcept{
         if(std::exchange(edge.spent_,true)||!owner_||!owner_->same(owner)||story==Life::unknown||!armed_||
            !(edge.world_==owner.world)||edge.scope_.world!=owner.world_epoch||edge.scope_.token.epoch!=owner.epoch||
@@ -144,7 +155,7 @@ public:
             return true;
         }catch(...){return false;}
     }
-    std::optional<Notice> observe(const Owner& owner,Life life)noexcept{
+    std::optional<Notice> observe(const Owner& owner,Life life,std::uint64_t now=0)noexcept{
         if(!owner.valid()||life==Life::unknown){fence();return {};}
         if(!owner_||!owner_->same(owner)){fence();owner_=owner;positive_=life==Life::alive;return {};}
         if(life==Life::alive){confirmed_.reset();positive_=true;return {};}
@@ -159,7 +170,10 @@ public:
         try{
             const auto group=local_checkpoint(c);
             result.eligible=native_source(owner,c)&&group&&matching_member(saved->member,*group);
-            if(result.eligible)confirmed_=ConfirmedDeath(owner,std::move(saved->candidate),std::move(saved->member));
+            const bool automatic=present_&&present_->role.alive()&&present_->body.alive()&&present_->link.alive()&&
+                now>=present_->at&&now-present_->at<250;
+            if(result.eligible)confirmed_=ConfirmedDeath(owner,std::move(saved->candidate),std::move(saved->member),false,automatic);
+            present_.reset();
         }catch(...){result.eligible=false;}
         return result;
     }

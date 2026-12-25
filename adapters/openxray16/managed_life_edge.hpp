@@ -21,8 +21,15 @@ public:
     ManagedEdge(ManagedEdge&& other)noexcept:base_(other.base_),campaign_(other.campaign_),player_(other.player_),world_(other.world_),
         scope_(other.scope_),role_(other.role_),step_(other.step_),spent_(std::exchange(other.spent_,true)){}
     ManagedEdge(const ManagedEdge&)=delete;
+    bool belongs(std::uint64_t epoch,std::uint64_t level,party_profile::World world,
+                 std::uint32_t world_epoch,personal::Guid campaign)const noexcept{
+        return !spent_&&base_.epoch==epoch&&base_.level==level&&scope_.token.epoch==epoch&&
+            world_==world&&scope_.world==world_epoch&&campaign_==campaign;
+    }
+
 };
 class ManagedLife final {
+    friend class Gate;
     struct Alive {
         bootstrap::BaselineId base;
         party_profile::World world;personal::Guid campaign;

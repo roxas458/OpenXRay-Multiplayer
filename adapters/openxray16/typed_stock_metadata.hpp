@@ -62,19 +62,19 @@ inline std::optional<stock_dialogue::Graph> dialogue_graph_xml(const CUIXml& xml
     const auto* caption=xml.Read(node,"caption",0,nullptr);
     stock_dialogue::Graph out{std::move(dialog),caption?caption:"",xml.ReadAttribInt(node,"priority",0),std::move(*have),std::move(*lacks),pre->empty()?"":pre->front(),{}};
     for(std::size_t i=0;i<count;++i){
-        const auto n=xml.NavigateToNode(list,"phrase",i);if(!n||!absent(xml,n,{"action","disable_info","script_text"})||
+        const auto n=xml.NavigateToNode(list,"phrase",i);if(!n||!absent(xml,n,{"disable_info","script_text"})||
            xml.GetNodesNum(n,"text")!=1||xml.GetNodesNum(n,"goodwill")>1||xml.ReadInt(n,"goodwill",0,-10000)!=-10000||xml.GetNodesNum(n,"is_final")>1)return {};
         const auto* key=xml.ReadAttrib(n,"id",nullptr);const auto* text=xml.Read(n,"text",0,nullptr);const auto finalizer=xml.ReadInt(n,"is_final",0,0);
-        auto h=sequence(xml,n,"has_info"),l=sequence(xml,n,"dont_has_info"),p=sequence(xml,n,"precondition"),give=sequence(xml,n,"give_info"),edges=sequence(xml,n,"next");
-        if(!key||!text||!*text||!h||!l||!p||!give||!edges||p->size()>1||give->size()>1||(finalizer!=0&&finalizer!=1))return {};
-        out.nodes.push_back({key,text,"?",std::move(*h),std::move(*l),p->empty()?"":p->front(),give->empty()?"":give->front(),std::move(*edges),finalizer==1});
+        auto h=sequence(xml,n,"has_info"),l=sequence(xml,n,"dont_has_info"),p=sequence(xml,n,"precondition"),give=sequence(xml,n,"give_info"),edges=sequence(xml,n,"next"),actions=sequence(xml,n,"action");
+        if(!key||!text||!*text||!h||!l||!p||!give||!edges||!actions||actions->size()>1||p->size()>1||give->size()>1||(finalizer!=0&&finalizer!=1))return {};
+        out.nodes.push_back({key,text,"?",std::move(*h),std::move(*l),p->empty()?"":p->front(),give->empty()?"":give->front(),std::move(*edges),finalizer==1,actions->empty()?"":actions->front()});
     }
     return stock_dialogue::roles(out)?std::optional<stock_dialogue::Graph>(std::move(out)):std::nullopt;
 }
-inline bool helper_exact(const CDialogScriptHelper& helper,const std::vector<std::string>& have,const std::vector<std::string>& lacks,const std::string& pre,const std::string& info){
-    if(typeid(helper)!=typeid(CDialogScriptHelper)||(helper.OXRMP_ContextFlags()&~29u))return false;
-    const auto h=strings(helper.OXRMP_HasInfos()),l=strings(helper.OXRMP_LacksInfos()),p=strings(helper.Preconditions()),g=strings(helper.OXRMP_GiveInfos());
-    return h&&l&&p&&g&&*h==have&&*l==lacks&&*p==(pre.empty()?std::vector<std::string>{}:std::vector<std::string>{pre})&&
+inline bool helper_exact(const CDialogScriptHelper& helper,const std::vector<std::string>& have,const std::vector<std::string>& lacks,const std::string& pre,const std::string& info,const std::string& action={}){
+    if(typeid(helper)!=typeid(CDialogScriptHelper)||(helper.OXRMP_ContextFlags()&~31u))return false;
+    const auto h=strings(helper.OXRMP_HasInfos()),l=strings(helper.OXRMP_LacksInfos()),p=strings(helper.Preconditions()),g=strings(helper.OXRMP_GiveInfos()),a=strings(helper.Actions());
+    return h&&l&&p&&g&&a&&*a==(action.empty()?std::vector<std::string>{}:std::vector<std::string>{action})&&*h==have&&*l==lacks&&*p==(pre.empty()?std::vector<std::string>{}:std::vector<std::string>{pre})&&
            *g==(info.empty()?std::vector<std::string>{}:std::vector<std::string>{info});
 }
 inline bool loaded_graph(const CPhraseDialog& actual,const stock_dialogue::Graph& g){
@@ -86,11 +86,39 @@ inline bool loaded_graph(const CPhraseDialog& actual,const stock_dialogue::Graph
         const auto* v=data->m_PhraseGraph.vertex(n.id.c_str());if(!v)return false;
         auto* p=v->data();if(!p||typeid(*p)!=typeid(CPhrase)||p->IsDummy()||p->OXRMP_HasDynamicText()||p->GetID()!=n.id.c_str()||
            !same_text(p->GetText(),n.text)||p->GoodwillLevel()!=-10000||p->IsFinalizer()!=n.finalizer||!p->GetScriptHelper()||
-           !helper_exact(*p->GetScriptHelper(),n.have,n.lacks,n.condition,n.info)||v->edges().size()!=n.next.size())return false;
+           !helper_exact(*p->GetScriptHelper(),n.have,n.lacks,n.condition,n.info,n.action)||v->edges().size()!=n.next.size())return false;
         std::set<std::string> actual_edges;for(const auto& e:v->edges()){const auto* id=e.vertex_id().c_str();if(!id||!actual_edges.insert(id).second)return false;}
         if(actual_edges!=std::set<std::string>(n.next.begin(),n.next.end()))return false;
     }
     return true;
+}
+// A known infoportion is a source of original dialogue IDs, not an instruction
+// to grant it again. Other actions/articles/tasks on an already-received
+// portion are never executed while reading the catalogue.
+inline std::optional<std::vector<std::string>> unlock_names(const CUIXml& xml,CONST_XML_NODE node,const std::string& expected){
+    if(!node||xml.IsErrored()||!id(expected)||!same_text(xml.ReadAttrib(node,"id",nullptr),expected))return {};
+    return sequence(xml,node,"dialog");
+}
+inline bool loaded_unlocks(const CInfoPortion& p,const std::vector<std::string>& names){
+    if(!p.get_sd()||!p.get_sd()->IsLoaded())return false;
+    const auto loaded=strings(p.DialogNames());return loaded&&*loaded==names;
+}
+template<class Rows,class NpcTopics,class Read> std::optional<std::vector<shared_str>> campaign_topics(
+    const Rows* canonical,const Rows* installed,const NpcTopics& npc,Read&& read){
+    if(canonical!=installed||(canonical&&canonical->size()>8192)||npc.size()>64)return {};
+    std::vector<shared_str> out;std::set<std::string> seen,flags;
+    const auto append=[&](const char* key){
+        if(!key||!id(key))return false;
+        if(seen.emplace(key).second){if(out.size()>=256)return false;out.emplace_back(key);}
+        return true;
+    };
+    if(canonical)for(const auto& row:*canonical){
+        if(!row.info_id.c_str()||!id(row.info_id.c_str())||!flags.emplace(row.info_id.c_str()).second)return {};
+        const auto unlocked=read(row.info_id);if(!unlocked)return {};
+        for(const auto& key:*unlocked)if(!append(key.c_str()))return {};
+    }
+    for(const auto& key:npc)if(!append(key.c_str()))return {};
+    return out;
 }
 // Exact loaded info data. DialogNames are passive stock catalogue unlocks,
 // not invoked now. Encyclopedia/disable/additional tasks/Lua are unsupported.

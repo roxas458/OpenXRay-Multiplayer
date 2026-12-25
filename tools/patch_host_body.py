@@ -99,4 +99,45 @@ XRPHYSICS_API bool oxrmp_destroy_host_participant_body(const CObjectSpace*,const
     data=replace(data,'    friend class oxrmp::native_guest::Registry;',
         '    friend class oxrmp::native_guest::Registry;\n    friend class oxrmp::native_guest::StockRuckColdRegistry;','cold supply ID map access')
     out[path]=data
+    # Record only the dominant contact selected by actual stock solver damage
+    # accounting, while its contact/geometry is live. Keep no dContact pointer.
+    path=physics/'IPHWorld.h';data=out[path]
+    out[path]=replace(data,'struct OXRMPHostBodySample {Fvector foot,velocity;u64 step;};',
+        """struct OXRMPHostBodySample {Fvector foot,velocity;u64 step;};
+struct OXRMPHostStaticImpact {u64 step;u16 material;float speed;Fvector direction;};
+XRPHYSICS_API bool oxrmp_take_host_static_impact(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,u64 after,u64 through,OXRMPHostStaticImpact&) noexcept;""",'one-use host native static collision evidence')
+    path=physics/'PHWorld.h';data=out[path]
+    out[path]=replace(data,'    bool HostBodyAdding(const CPHObject*) noexcept;',"""    bool HostBodyAdding(const CPHObject*) noexcept;
+    void NoteHostContact(CPHCharacter*,const dContact*,SGameMtl*,bool,float) noexcept;
+    bool TakeHostContact(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,u64,u64,OXRMPHostStaticImpact&) noexcept;""",'exact native contact methods')
+    path=physics/'PHSimpleCharacterInline.h';data=source(path)
+    for kind,param in [('ctStatic','c,tri_material,bo1,mag'),('ctObject','nullptr,nullptr,false,0')]:
+        line='m_collision_damage_info.m_dmc_type = SCollisionDamageInfo::'+kind+';'
+        data=replace(data,line,line+'\n        if(ph_world)ph_world->NoteHostContact(this,'+param+');','tag exact dominant contact '+kind)
+    out[path]=data
+    path=game/'ActorCondition.h';data=source(path)
+    data=replace(data,'class CActorCondition : public CEntityCondition', 'namespace oxrmp::native_guest {class HostParticipant;}\nclass CActorCondition : public CEntityCondition', 'typed condition owner declaration')
+    anchor='    bool OXRMP_MotionConditionLoaded(const CActor* owner) const noexcept;'
+    out[path]=replace(data,anchor,anchor+"""
+private:
+    friend class oxrmp::native_guest::HostParticipant;
+    bool OXRMP_ApplyStaticStrike(CActor*,float,const Fvector&) noexcept;
+public:""",'only the exact native owner may apply its consumed solver damage')
+    path=physics/'PHWorld.h';out[path]=replace(out[path],'struct SGameMtlPair;','struct SGameMtl;\nstruct SGameMtlPair;','contact material declaration')
+    path=physics/'PHSimpleCharacterInline.h';data=out[path]
+    out[path]=replace(data,'#pragma once','#pragma once\n#include "PHWorld.h"','world methods at actual contact callback')
+    # Share the actual commit/last-chance and clamp rules with UpdateCondition.
+    # No generic SP tutorial/UI/wound/radiation callback for a managed actor.
+    path=game/'EntityCondition.h';data=source(path)
+    out[path]=replace(data,'    void UpdateHealth();',"""    void OXRMP_CommitHealthPowerDeltas();
+    void OXRMP_ClampHealthPower();
+    void UpdateHealth();""",'share exact local health and power commit with stock')
+    path=game/'EntityCondition.cpp';data=source(path)
+    start=data.index(b'    if (Device.fTimeGlobal > m_fInvulnerableTime)');end=data.index(b'm_fPower += m_fDeltaPower;',start)+len(b'm_fPower += m_fDeltaPower;')
+    commit=data[start:end];start=data.index(b'    float l_health = GetHealth();',end)
+    end=data.index(b'clamp(m_fPower, 0.0f, m_fPowerMax);',start)+len(b'clamp(m_fPower, 0.0f, m_fPowerMax);');clamps=data[start:end]
+    if data.count(commit)!=1 or data.count(clamps)!=1:raise SystemExit('unexpected stock health commit or clamp regions')
+    data=data.replace(commit,b'    OXRMP_CommitHealthPowerDeltas();',1).replace(clamps,b'    OXRMP_ClampHealthPower();',1)
+    newline=b'\r\n' if b'\r\n' in data else b'\n'
+    out[path]=data+newline+b'void CEntityCondition::OXRMP_CommitHealthPowerDeltas()'+newline+b'{'+newline+commit+newline+b'}'+newline+b'void CEntityCondition::OXRMP_ClampHealthPower()'+newline+b'{'+newline+clamps+newline+b'}'+newline
     return out

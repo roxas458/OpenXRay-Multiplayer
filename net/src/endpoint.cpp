@@ -45,6 +45,35 @@ void discard_dialogue_feed(std::vector<Message>& messages){
     }),messages.end());
 }
 bool send(ENetPeer* peer,const Message& m) { return send_bytes(peer,encode(m),wire_channel(m.kind)); }
+// ENet ACKs out-of-order reliable commands, releasing reliableDataInTransit
+// before the receiver can dispatch them. Bound the *sequence span* behind the
+// oldest unresolved command, including rows ACKed out of order. Counting
+// only sent bytes or unsent nodes can fill the receiver's 64 KiB waiting-data
+// limit and prevent the very missing command from arriving.
+bool bulk_room(const ENetPeer* peer,std::size_t encoded) {
+    if(!peer||!peer->channelCount||!peer->channels||peer->mtu<=64||!encoded)return false;
+    const auto tail=peer->channels[0].outgoingReliableSequenceNumber;
+    std::size_t span=0;
+    const auto include=[&](const ENetList& list){
+        for(auto at=enet_list_begin(&list);at!=enet_list_end(&list);at=enet_list_next(at)){
+            const auto* c=reinterpret_cast<const ENetOutgoingCommand*>(at);
+            if(c->command.header.channelID!=0||!(c->command.header.command&ENET_PROTOCOL_COMMAND_FLAG_ACKNOWLEDGE))continue;
+            span=std::max(span,std::size_t(std::uint16_t(tail-c->reliableSequenceNumber))+1);
+        }
+    };
+    include(peer->sentReliableCommands);
+    include(peer->outgoingSendReliableCommands);
+    // Each admitted command costs at most one MTU. Leave half the receiver's
+    // budget for real control, fragmented rows and disposable presentation.
+    const std::size_t limit=(32u*1024u)/peer->mtu;
+    const std::size_t payload=peer->mtu-64u; // conservative ENet command/header allowance
+    const std::size_t commands=(encoded+payload-1)/payload;
+    return span<=limit&&commands<=limit-span;
+}
+bool send_bulk(ENetPeer* peer,const Message& m) {
+    const auto bytes=encode(m);
+    return wire_channel(m.kind)==0&&bulk_room(peer,bytes.size())&&send_bytes(peer,bytes);
+}
 bool legacy_header(const ENetPacket& p,Kind kind) {
     return p.dataLength>=4 && p.data[0]=='O' && p.data[1]=='X' && (p.data[2]>=11 && p.data[2]<wire_version) &&
            p.data[3]==static_cast<unsigned>(kind);
@@ -259,7 +288,6 @@ struct Endpoint::Impl {
     }
     void flush_campaign(ENetPeer* peer,Member& m,Clock::time_point now) {
         if(!m.ready || (m.agents.empty() && m.quests.queue.empty()) || now<m.next_campaign) return;
-        m.next_campaign=now+std::chrono::milliseconds(200);
         // Retain latest snapshots locally rather than appending unbounded ENet
         // buffers for a slow receiver. Peer removal drops the pending backlog.
         if(peer->reliableDataInTransit>=32*1024 || enet_list_size(&peer->outgoingSendReliableCommands)>=64) return;
@@ -267,14 +295,16 @@ struct Endpoint::Impl {
             Message packet{Kind::quest_batch,1};
             const auto count=std::min(campaign_quest_batch_size,m.quests.queue.size());
             for(std::size_t i=0;i<count;++i) packet.quests.push_back(campaign.quests().at(m.quests.queue[i]));
-            if(!send(peer,packet)) return;
+            if(!send_bulk(peer,packet)) return;
+            m.next_campaign=now+std::chrono::milliseconds(200);
             m.quests.pop(count);
         }
         for(unsigned batch=0;batch<12 && !m.agents.empty();++batch) {
             Message packet{Kind::agent_batch,1};
             const auto count=std::min(campaign_batch_size,m.agents.size());
             for(std::size_t i=0;i<count;++i) packet.agents.push_back(campaign.agents().at(m.agents[i]));
-            if(!send(peer,packet)) return;
+            if(!send_bulk(peer,packet)) return;
+            m.next_campaign=now+std::chrono::milliseconds(200);
             m.agents.pop(count);
         }
     }
@@ -1168,9 +1198,16 @@ std::vector<Message> Endpoint::poll() {
             p_->flush_input(*this,entry.first,member,now);
             p_->ground_flush(entry.first,member);
             p_->flush_movement(entry.first,member,now);
-            p_->flush_campaign(entry.first,member,now);
             p_->flush_agent_roster(entry.first,member,now);
-            p_->flush_journal(entry.first,member,now);
+            const bool awaiting_world_gate=member.ready&&p_->sent_ready&&party_profile::is_campaign(p_->profile)&&
+                member.ground_gate_sent!=p_->ground_generation;
+            // Keep the existing ordered channel and freshness limits. Drain
+            // reliable bulk when an exact gate/census is due but backpressure
+            // prevented it entering the queue. Disposable movement continues.
+            if(!awaiting_world_gate&&!p_->agent_roster_due(member,now)){
+                p_->flush_campaign(entry.first,member,now);
+                p_->flush_journal(entry.first,member,now);
+            }
             if(!member.pose_pending) continue;
             if(now-member.last>std::chrono::seconds(2)) { member.pose_pending=false; continue; }
             if(now-member.last_pose_relay<std::chrono::milliseconds(40)) continue;

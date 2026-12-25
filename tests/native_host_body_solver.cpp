@@ -96,6 +96,25 @@ public:
         auto displaced=after.foot;displaced.x+=.1f;body_->SetPosition(displaced);
         CHECK(!oxrmp_read_host_foot_path(&space_,&list_,body_,&a,after.step,path));
         CHECK(!a.is_spawned()&&!a.getReady()&&!list_.net_Find(a.ID())&&list_.OXRMP_ExactHostParticipant(&a));
+        // A directed velocity drives the actual ordinary ODE body into a real
+        // CFORM floor. Do not inject a contact, speed receipt, HP or damage.
+        // Consume once after an actual solver frame; neither an actor0 hit nor
+        // a peer packet participates in this cold fixture.
+        u64 prior=after.step;OXRMPHostStaticImpact contact{};bool struck=false;
+        body_->SetVelocity(Fvector().set(0,-24.f,0));
+        for(unsigned n=0;n<20&&!struck;++n){
+            Device.fTimeDelta=.02f;Device.fTimeGlobal+=.02f;Device.dwTimeGlobal+=20;Device.dwFrame++;Device.seqFrame.Process();
+            const auto step=physics_world()->StepsNum();
+            if(oxrmp_take_host_static_impact(&space_,&list_,body_,&a,prior,step,contact)){
+                CHECK(contact.step>prior&&contact.step<=step&&contact.material==cfg->actor_material&&_valid(contact.direction));
+                CHECK(!oxrmp_take_host_static_impact(&space_,&list_,body_,&a,prior,step,contact));
+                struck=contact.speed>cfg->value.crash_min;
+            }
+            prior=step;
+        }
+        CHECK(struck);
+        std::printf("native static strike: material %u selected stock contact speed %.3f, solver step %llu; one-use receipt\n",
+            unsigned(contact.material),contact.speed,static_cast<unsigned long long>(contact.step));
         CHECK(oxrmp_destroy_host_participant_body(&space_,&list_,body_,&a));held_=false;
         CHECK(!body_->get_body()&&!body_->dSpace()&&!body_->GetSpatialData().node_ptr&&!oxrmp_read_host_participant_body(&space_,&list_,body_,&a,after));
         CHECK(list_.OXRMP_UnregisterHostParticipant(&a));registered_=false;

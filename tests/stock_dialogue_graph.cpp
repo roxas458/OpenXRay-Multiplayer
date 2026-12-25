@@ -66,6 +66,16 @@ int main(){
     auto same_label=second;same_label.graph.nodes.front().label=direct.graph.nodes.front().label;CHECK(!menu.begin_topics({direct,same_label},now));
     topics=menu.begin_topics({f,second},now);CHECK(topics);
     auto branch=menu.choose(f,topics->token,f.graph.id,now);CHECK(branch&&branch->selected=="Ask"&&branch->npc_reply=="Can you help?"&&branch->next&&branch->next->token!=topics->token&&!menu.selecting_topic());
+    // A paid sister answer does not hide a different original quest answer.
+    // Unknown functionality is withheld, not silently treated as a no-op.
+    auto paid_branch=f;paid_branch.graph.nodes[3].action="take_member_fee";
+    sd::Session pay;offer=pay.begin(paid_branch,now);CHECK(offer);first=pay.choose(paid_branch,offer->token,"0",now);
+    CHECK(first&&first->next&&first->next->options.size()==1&&first->next->options.front().id=="2");
+    CHECK(!pay.choose(paid_branch,first->next->token,"3",now));
+    done=pay.choose(paid_branch,first->next->token,"2",now);CHECK(done&&done->quest);
+    auto required_fee=f;required_fee.graph.nodes[1].action="require_fee";CHECK(!pay.begin(required_fee,now));
+    auto random_fee=ambiguous;random_fee.graph.nodes.back().action="require_fee";CHECK(!pay.begin(random_fee,now));
+    auto paid_info=f;paid_info.graph.nodes.back().action="issue_reward";CHECK(!sd::valid(paid_info)); // cannot claim an unpaid effect
     lease.retire();CHECK(!s.current(unavailable,now));
     std::cout<<"STOCK_DIALOGUE_GRAPH_OK exact alternating source graph, one terminal effect, replay/ambiguity/expiry rejected\n";
 }

@@ -141,7 +141,9 @@ bool frame_managed(const Handle& h,const Lease& lease,const personal::Binding& b
            !m.exact.actor_life.alive()||p.actor_!=m.exact.actor||p.actor_==g_actor||
            !m.exact.world.valid()||m.exact.managed->birth!=r->birth||m.exact.native_actor!=r->id||
            m.exact.native_client!=r->client_id.value()){
-            m.native_life.gap();
+            m.native_life.gap();party_rollback::managed_presence(m.native_life,lease.body_lifetime());
+            m.damage_armed=false;
+            if(advanced&&!p.apply_static_impact(current_step,current_step,false))return false;
         }else{
             // Independent game/actor sequence numbers may advance. Authority
             // identity, native birth, owner and solver role may not.
@@ -149,12 +151,20 @@ bool frame_managed(const Handle& h,const Lease& lease,const personal::Binding& b
             expected.identity={r->id,r->client_id.value(),r->birth,binding.player()};
             expected.token=lease.offer().token;expected.world=scope_.world;expected.grant=m.exact.managed->grant;
             ack->op=native_guest_role::Op::acknowledge;
+            const bool exact_ack=native_guest_role::valid(*ack)&&native_guest_role::same_owner(expected,ack->scope)&&
+                ack->solved.role==m.exact.managed->role&&ack->solved.step<=current_step;
+            if(advanced&&!p.apply_static_impact(m.damage_armed?m.damage_after:current_step,current_step,m.damage_armed&&exact_ack))return false;
+            m.damage_after=current_step;m.damage_armed=exact_ack;
             const auto hp=p.actor_->GetfHealth();const bool alive=p.actor_->g_Alive()!=FALSE;
             if(auto edge=m.native_life.observe(lease.offer().base,binding,m.exact.world,expected,
                    m.exact.managed->role,role,*body,*ack,current_step,alive,hp)){
+                // Keep the paired private CSE terminal too, before its exact
+                // inverse. No dead role is published or rehydrated.
+                r->actor->set_health(0.f);
                 party_rollback::managed_death(*edge);
                 return false; // exact inverse before the main-thread stock load
             }
+            party_rollback::managed_presence(m.native_life,lease.body_lifetime());
         }
     }
     const auto solved=r->managed->controller.observe(story,witness);

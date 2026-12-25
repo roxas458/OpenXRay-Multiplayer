@@ -5,6 +5,27 @@
 #include "oxrmp/checkpoint_size.hpp"
 
 namespace oxrmp::managed_supply {
+// The stock parent vector alone cannot prove custody: another CSE might
+// point to the actor without appearing in that vector. Called only on snapshots
+// or teardown, never on a movement frame. Iterate actual registered rows, not
+// the entire 16-bit ID space.
+template<class Map,class IDs>
+bool complete_server_children(const Map& entities,std::uint16_t parent,const IDs& owned) noexcept {
+    if(!parent||parent==UINT16_MAX||owned.size()>personal::capacity)return false;
+    std::array<std::uint16_t,personal::capacity> ids{};
+    auto end=std::copy(owned.begin(),owned.end(),ids.begin());
+    std::sort(ids.begin(),end);
+    if(std::adjacent_find(ids.begin(),end)!=end)return false;
+    std::size_t n=0;
+    for(const auto& row:entities){
+        const auto* entity=row.second;if(!entity)return false;
+        if(entity->ID_Parent!=parent)continue;
+        if(!row.first||row.first==UINT16_MAX||row.first==parent||entity->ID!=row.first||
+           !std::binary_search(ids.begin(),end,row.first))return false;
+        ++n;
+    }
+    return n==owned.size();
+}
 struct Source {
     Profile profile; personal::Guid campaign; personal::CheckpointKey checkpoint;
     personal::CheckpointMember member;
