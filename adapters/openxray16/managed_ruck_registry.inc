@@ -42,6 +42,7 @@ bool remove_supply(Row& r,CSE_ALifeItem& e,const Gate::ChildTicket& slot){
     auto id=e.ID;server_.entities.erase(id);server_.FreeID(id,Device.TimerAsync());e.ID=UINT16_MAX;
     return gate_->untrack_child(lifecycle_life_.mark(),slot);
 }
+#include "managed_world_drop_registry.inc"
 bool install_ruck(Row& initial){
     if(!pending_inventory::managed_requested())return true;
     if(!initial.participant||!initial.managed||initial.managed->ruck||initial.participant->ruck_||!initial.row_ticket)return false;
@@ -105,6 +106,34 @@ bool install_ruck(Row& initial){
             !complete_supply_scene(*row))return nullptr;
         return row;
     };
+    const auto drop_owner=[this,h,lease,member,scope,owner](const guest_story::Scope& exact)->Row*{
+        if(!owner.alive()||!guest_story::same_owner_scope(scope,exact)||!managed_body_current(h,lease,member,scope))return nullptr;
+        auto* row=find(h);if(!row||!row->managed||!row->managed->story)return nullptr;
+        const auto verified=guest_story::native::verified_managed_motion_scope(*row->managed->story,controller_witness(h,lease,member));
+        if(!verified||!guest_story::same_owner_scope(*verified,exact)||!acknowledged_motion(h,lease,member,*verified))return nullptr;
+        row=find(h);return row&&row->managed&&row->managed->role_life.mark().same(owner)&&row->managed->ruck&&
+            complete_supply_scene(*row)?row:nullptr;
+    };
+    if(!pending_inventory::bind_managed_world_drop(owner,
+        [this,drop_owner](const guest_story::Scope& exact,const personal::State& state)->std::optional<pending_inventory::WorldPromotion>{
+            auto* row=drop_owner(exact);if(!row)return {};
+            const auto site=managed_drop_site(*row);if(!site)return {};
+            return row->managed->ruck->drop_first(state,personal::Kind::medkit,
+                [&](const auto& e){return exact_supply(*row,e);},
+                [&](const auto& e,const auto& t,const auto& m){return owned_supply(*row,e,t,m);},
+                [&](auto& e,const auto& t,const auto& b,const auto& bag,u32 flags){return promote_drop(*row,*site,e,t,b,bag,flags);});
+        },
+        [drop_owner](const guest_story::Scope& exact,const managed_supply::world_drop::Key& key){
+            using S=managed_supply::world_drop::Status;
+            if(!drop_owner(exact))return S::pending; // a fresh current ACK may arrive next owner frame
+            if(!g_ai_space||!g_ai_space->get_alife()||!g_pGameLevel)return S::recovery;
+            const auto& registry=ai().alife().objects();if(&registry!=key.registry)return S::recovery;
+            const auto* e=dynamic_cast<const CSE_ALifeItem*>(registry.object(key.id,true));
+            if(!e||static_cast<const CSE_Abstract*>(e)!=key.entity||e->ID!=key.id||e->ID_Parent!=UINT16_MAX||!e->m_bALifeControl||
+               !e->can_save())return S::recovery;
+            if(!e->m_bOnline)return e->owner?S::recovery:S::pending;
+            return ground_native::confirm_promoted(key.id,key.registry,key.entity,key.birth,key.origin)?S::applied:S::pending;
+        }))return false;
     if(!pending_inventory::bind_managed_debit(owner,
         [this,debit_owner](const guest_story::Scope& expected,const personal::State& state,personal::Kind kind,u16 count)
             ->std::optional<pending_inventory::DebitPlan>{

@@ -1,0 +1,41 @@
+#include "managed_world_drop.hpp"
+#include <iostream>
+using namespace oxrmp;
+namespace w=managed_supply::world_drop;
+#define CHECK(x) do{if(!(x)){std::cerr<<"managed world drop "<<__LINE__<<": " #x "\n";return 1;}}while(false)
+int main(){
+    w::Journal j;int registry{},entity{},other_registry{},other_entity{};
+    lifetime::Owner item,bag,stale;
+    const auto now=w::Clock::now();
+    const w::Key key{&registry,&entity,73,item.mark(),bag.mark()};
+    const w::Key foreign{&other_registry,&other_entity,73,item.mark(),bag.mark()};
+    CHECK(!j.blocked()&&j.begin(key,now)&&j.blocked()&&!j.begin(foreign,now));
+    CHECK(!j.visible(key,now)&&j.pending(key,now)==w::Status::denied);
+    // Exact rollback of the initial registry insert must not be confused
+    // with destruction of an already adopted ordinary world entity.
+    j.removing(&registry,73);CHECK(j.cancel(key)&&!j.blocked());
+    CHECK(j.begin(key,now)&&j.adopted(key)&&j.owns_awaiting(key));
+    CHECK(j.pending(foreign,now)==w::Status::denied&&!j.visible(foreign,now)&&j.blocked());
+    CHECK(j.pending(key,now)==w::Status::pending&&j.visible(key,now)&&!j.blocked()&&!j.visible(key,now));
+    // One ordinary CSE/registry incarnation must still be alive when the
+    // actual stock online visual path produces its completion receipt.
+    CHECK(j.begin(key,now)&&j.adopted(key));
+    j.removing(&other_registry,73);CHECK(j.pending(key,now)==w::Status::pending);
+    j.removing(&registry,73);CHECK(j.pending(key,now)==w::Status::recovery&&j.blocked()&&!j.visible(key,now));
+    CHECK(!j.cancel(key)&&!j.begin(key,now));
+    j.reset_world();CHECK(!j.blocked());
+    CHECK(j.begin(key,now)&&j.adopted(key));
+    CHECK(j.pending(key,now+std::chrono::seconds(9))==w::Status::recovery&&j.blocked()&&!j.visible(key,now));
+    j.reset_world();CHECK(j.begin(key,now)&&j.adopted(key));
+    auto reused=key;reused.birth=stale.mark();
+    CHECK(j.pending(reused,now)==w::Status::recovery&&!j.visible(key,now)&&j.blocked());
+    j.reset_world();CHECK(j.begin(key,now)&&j.adopted(key));
+    j.stock_transition(&registry,73,&other_entity);CHECK(j.pending(key,now)==w::Status::pending);
+    j.stock_transition(&registry,73,&entity);CHECK(j.pending(key,now)==w::Status::recovery&&!j.visible(key,now));
+    j.reset_world();CHECK(j.begin(key,now)&&j.adopted(key));
+    j.registry_gone(&registry);CHECK(j.pending(key,now)==w::Status::recovery&&!j.visible(key,now));
+    j.reset_world();CHECK(j.begin(key,now)&&j.adopted(key));
+    bag.retire();CHECK(j.pending(key,now)==w::Status::recovery&&!j.visible(key,now)&&j.blocked());
+    j.reset_world();CHECK(!j.blocked());
+    std::cout<<"MANAGED_WORLD_DROP_JOURNAL_OK pending/fault fences and exact public completion\n";
+}

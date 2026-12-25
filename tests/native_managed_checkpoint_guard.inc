@@ -31,7 +31,7 @@ namespace campaign_world {
 }
 namespace checkpoints {bool travelling=false;bool travel_active(){return travelling;}}
 namespace typed_stock_quest::native {bool transaction=false;bool transaction_active(){return transaction;}}
-namespace oxrmp::pending_inventory {bool managed_world_drop_blocked()noexcept{return false;}}
+namespace oxrmp::pending_inventory {bool world_drop_pending=false;bool managed_world_drop_blocked()noexcept{return world_drop_pending;}}
 namespace native_guest_host_runtime {bool checkpoint_clear()noexcept;}
 namespace party_rollback {
 namespace impl {
@@ -145,6 +145,8 @@ int main(){
     registry.rows_[0]=std::make_unique<Row>(Lease{{base,exact.token},link.mark()},*member);
     auto& row=*registry.rows_[0];row.managed->exact={Managed::ManagedIdentity{10,exact.grant,17},actor_life.mark(),row.participant->actor_,world,8,9};
     registry.endpoint_.ack=native_guest_role::Frame{native_guest_role::Op::grant,exact,4,{17,30}};
+    pending_inventory::world_drop_pending=true;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);
+    pending_inventory::world_drop_pending=false;
     typed_stock_quest::native::transaction=true;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);
     typed_stock_quest::native::transaction=false;
     registry.verified=false;CHECK(party_rollback::native_write_blocked()&&!r.managed_frozen);

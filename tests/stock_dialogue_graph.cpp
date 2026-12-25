@@ -129,6 +129,18 @@ int main(){
     CHECK(first&&first->next);done=pay.choose(charged,first->next->token,"2",now);
     CHECK(done&&done->quest&&done->quest->kind==tq::Kind::grant&&done->quest->reward->to_contact);
     auto broke=charged;broke.bags.guest.money=99;broke.bags.guest.custody->money=99;CHECK(!sd::valid(broke));
+    // Both wallet snapshots satisfy the inclusive original predicate, yet a
+    // previously offered paid choice must not survive the custody change.
+    auto money_checked=charged;money_checked.graph.nodes[2].condition="check_cash";
+    money_checked.reviewed={{"2","money_at_least=100"}};
+    CHECK(sd::valid(money_checked));offer=pay.begin(money_checked,now);CHECK(offer);
+    first=pay.choose(money_checked,offer->token,"0",now);CHECK(first&&first->next);
+    auto wallet_changed=money_checked;wallet_changed.bags.guest.money=200;wallet_changed.bags.guest.custody->money=200;
+    CHECK(sd::valid(wallet_changed)&&!pay.choose(wallet_changed,first->next->token,"2",now)&&!pay.active());
+    offer=pay.begin(money_checked,now);CHECK(offer);
+    auto threshold_changed=money_checked;threshold_changed.reviewed["2"]="money_at_least=200";
+    CHECK(!pay.choose(threshold_changed,offer->token,"0",now)&&!pay.active());
+
     lease.retire();CHECK(!s.current(unavailable,now));
     std::cout<<"STOCK_DIALOGUE_GRAPH_OK exact alternating source graph, one terminal effect, replay/ambiguity/expiry rejected\n";
 }

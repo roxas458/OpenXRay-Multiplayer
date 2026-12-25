@@ -11,6 +11,31 @@ stock_fixture={}
 stock_fixture.has_supply=function(player,npc,dialog,phrase,next_phrase)
     return player:object("medkit") ~= nil
 end
+stock_fixture.cash_condition=function(player,npc,dialog,phrase,next_phrase)
+    return player:money() >= 700
+end
+stock_fixture.cash_reverse_condition=function(player,npc,dialog,phrase,next_phrase)
+    return 700 <= player:money()
+end
+stock_fixture.cash_wrong_speaker=function(player,npc,dialog,phrase,next_phrase)
+    return npc:money() >= 700
+end
+stock_fixture.cash_strict=function(player,npc,dialog,phrase,next_phrase)
+    return player:money() > 700
+end
+stock_fixture.cash_upper=function(player,npc,dialog,phrase,next_phrase)
+    return player:money() <= 700
+end
+stock_fixture.cash_unreviewed_amount=function(player,npc,dialog,phrase,next_phrase)
+    return player:money() >= 123
+end
+stock_fixture.cash_impure=function(player,npc,dialog,phrase,next_phrase)
+    player:give_money(100)
+    return player:money() >= 700
+end
+stock_fixture.cash_dynamic=function(player,npc,dialog,phrase,next_phrase)
+    return player:money() >= npc:money()
+end
 stock_fixture.sell=function(player,npc,dialog,phrase)
     player:transfer_item(player:object("medkit"),npc)
 end
@@ -78,6 +103,14 @@ setmetatable(stock_fixture,{__index=function() error("must not run") end})
     luaL_openlibs(vm);CHECK(!luaL_loadbuffer(vm,data,std::strlen(data),"@unrelated/fixture.script")&&!lua_pcall(vm,0,0,0));
     const auto top=lua_gettop(vm);const auto condition=review(vm,"stock_fixture.has_supply",Role::dialogue_condition);
     CHECK(condition&&condition->required==Supply::medkit);
+    for(const auto* name:{"stock_fixture.cash_condition","stock_fixture.cash_reverse_condition"}){
+        const auto cash=review(vm,name,Role::dialogue_condition);
+        CHECK(cash&&cash->minimum_money==700&&!cash->required&&!cash->money&&!cash->money_transfer&&!cash->to_contact&&!cash->debit&&!cash->credit);
+        CHECK(!review(vm,name,Role::root_action)); // a read cannot mint or pay
+    }
+    for(const auto* name:{"stock_fixture.cash_wrong_speaker","stock_fixture.cash_strict","stock_fixture.cash_upper",
+                          "stock_fixture.cash_unreviewed_amount","stock_fixture.cash_impure","stock_fixture.cash_dynamic"})
+        CHECK(!review(vm,name,Role::dialogue_condition));
     const auto sell=review(vm,"stock_fixture.sell",Role::root_action);CHECK(sell&&sell->debit==Supply::medkit&&!sell->credit&&!sell->money);
     const auto exchange=review(vm,"stock_fixture.exchange",Role::root_action);CHECK(exchange&&exchange->debit==Supply::medkit&&exchange->credit==Supply::antirad);
     const auto reward=review(vm,"stock_fixture.pay",Role::root_action);CHECK(reward&&reward->money==500&&reward->money_transfer&&!reward->to_contact);

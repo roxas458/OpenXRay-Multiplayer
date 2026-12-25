@@ -1,6 +1,7 @@
 // Included ONCE by Level.cpp. Every operation runs on the stock game-owner thread.
 #include "item_script_policy.hpp"
 #include "ground_loot_hooks.hpp"
+#include "managed_world_drop.hpp"
 #include "ground_loot_tracking.hpp"
 #include "ground_loot_transport.hpp"
 #include "oxrmp/ground_loot.hpp"
@@ -174,10 +175,37 @@ bool stock_admit(std::uint16_t id){
     if(born.second)s.stock_births.erase(born.first);
     return false;
 }
+bool ready_promoted(std::uint16_t id) noexcept {
+    try{
+        if(!id||id==UINT16_MAX||!native::is_host()||!sync_context())return false;
+        const auto& s=state();return !s.items.binding(id)&&!s.public_items.get(id)&&!s.stock_edges.pending(id)&&!s.stock_births.count(id)&&
+            s.stock_births.size()<ground_loot::max_drops;
+    }catch(...){return false;}
+}
+std::optional<std::uint32_t> confirm_promoted(std::uint16_t id,const void* registry,const void* exact_cse,const lifetime::Mark& birth,const std::array<std::int32_t,3>& origin) noexcept {
+    try{
+        if(!birth.alive()||!exact_cse||!registry||!id||id==UINT16_MAX||!native::is_host()||!sync_context()||
+           !g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized()||!Level().Server)return {};
+        const auto& actual_registry=ai().alife().objects();
+        if(&actual_registry!=registry||static_cast<const CSE_Abstract*>(actual_registry.object(id,true))!=exact_cse||
+           Level().Server->ID_to_entity(id)!=exact_cse)return {};
+        auto* obj=smart_cast<CGameObject*>(Level().Objects.net_Find(id));
+        if(!obj||public_server(*obj)!=exact_cse)return {};
+        std::uint64_t section{};std::array<std::int32_t,3> at{};
+        if(!actual(id,section,at)||section!=section_id("medkit")||!ground_loot::within_cm(origin,at,300)||
+           !stock_admit(id)||!actual_visual(id,section,at))return {};
+        const auto* row=state().items.binding(id);return row?std::optional<std::uint32_t>{row->token}:std::nullopt;
+    }catch(...){return {};}
+}
+void retire_pending_promotion(const CGameObject& obj){
+    if(!managed_supply::world_drop::journal().blocked()||!g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized())return;
+    const auto& registry=ai().alife().objects();const auto* e=registry.object(obj.ID(),true);
+    if(e)managed_supply::world_drop::journal().stock_transition(&registry,obj.ID(),static_cast<const CSE_Abstract*>(e));
+}
 void stock_parent_changing(CGameObject& obj,IGameObject* target) noexcept {
     try{
         if(!native::is_host()||!native::shared_campaign()||!g_pGameLevel)return;
-        stock_scope();auto* item=smart_cast<CInventoryItem*>(&obj);
+        retire_pending_promotion(obj);stock_scope();auto* item=smart_cast<CInventoryItem*>(&obj);
         if(!item||(!state().items.binding(obj.ID())&&!state().stock_edges.pending(obj.ID())&&!ordinary_metadata(obj,*item)))return;
         state().stock_edges.note(obj.ID(),target?target->ID():UINT16_MAX,&obj);
         // Before stock callbacks, retirement prevents a pickup/drop of this
@@ -188,7 +216,7 @@ void stock_parent_changing(CGameObject& obj,IGameObject* target) noexcept {
 void stock_destroying(CGameObject& obj) noexcept {
     try{
         if(!native::is_host()||!native::shared_campaign()||!g_pGameLevel)return;
-        stock_scope();auto* item=smart_cast<CInventoryItem*>(&obj);
+        retire_pending_promotion(obj);stock_scope();auto* item=smart_cast<CInventoryItem*>(&obj);
         if(item&&(state().items.binding(obj.ID())||state().stock_edges.pending(obj.ID())||ordinary_metadata(obj,*item)))state().stock_edges.retire(obj.ID(),&obj);
     }catch(...){state().stock_edges.invalidate();gone(obj.ID());}
 }

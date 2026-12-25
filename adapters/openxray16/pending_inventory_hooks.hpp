@@ -2,6 +2,10 @@
 #include "oxrmp/observer_action.hpp"
 #include "private_route_run.hpp"
 namespace oxrmp::pending_inventory {
+// No common save/travel while an adopted stock world item is awaiting
+// public native confirmation (or requires exact old-checkpoint recovery).
+bool managed_world_drop_blocked() noexcept;
+
 // Called once for an exact currently paired action from the private host body
 // owner frame. No target IDs, paths, local CActor inventory or Lua calls.
 observer_action::Outcome handle(const observer_control::Lease&,const personal::Binding&,observer_action::Kind) noexcept;

@@ -20,24 +20,57 @@ std::optional<personal::State> managed_medkit_inventory(Row& r){
     if(!r.managed||!r.managed->ruck||!complete_supply_scene(r))return {};
     return r.managed->ruck->capture([&](const auto& e){return exact_supply(r,e);});
 }
+static native_guest_action::Outcome world_drop_outcome(const managed_supply::world_drop::Outcome& result){
+    using Status=managed_supply::world_drop::Status;
+    namespace na=native_guest_action;
+    switch(result.status){
+    case Status::pending:return {na::Status::pending};
+    case Status::applied:return {na::Status::applied,result.medkits,result.inventory_known};
+    case Status::denied:return {na::Status::denied,result.medkits,result.inventory_known};
+    case Status::recovery:return {na::Status::recovery};
+    }
+    return {na::Status::recovery};
+}
 void managed_action_frame(const Handle& h,const Lease& lease,const personal::Binding& binding){
     namespace na=native_guest_action;namespace nr=native_guest_role;
     auto* r=find(h);if(!r||!r->managed||!r->managed->story||!r->managed->ruck||!managed_action_context())return;
-    if(r->managed->medkit_receipt&&endpoint_.complete_native_guest_action(lease,*r->managed->medkit_receipt))r->managed->medkit_receipt.reset();
-    if(r->managed->medkit_request||r->managed->medkit_receipt||!endpoint_.enable_native_guest_action_host())return;
+    if(r->managed->action_receipt&&endpoint_.complete_native_guest_action(lease,*r->managed->action_receipt))r->managed->action_receipt.reset();
+    if(r->managed->drop_pending){
+        // A stock promotion may later acquire its true online object. Poll
+        // only that exact retained native operation, never run begin again.
+        const auto mark=r->managed->role_life.mark();
+        const auto admitted=guest_story::native::verified_managed_motion_scope(*r->managed->story,controller_witness(h,lease,binding));
+        if(!admitted||!acknowledged_motion(h,lease,binding,*admitted))return;
+        r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(mark)||
+           !guest_story::same_owner_scope(*admitted,r->managed->exact))return;
+        const auto outcome=world_drop_outcome(pending_inventory::poll_managed_world_drop(*admitted));
+        r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(mark))return;
+        if(outcome.status==na::Status::pending)return;
+        r->managed->drop_pending=false;r->managed->action_receipt=outcome;
+        if(endpoint_.complete_native_guest_action(lease,outcome))r->managed->action_receipt.reset();
+        return;
+    }
+    if(r->managed->medkit_request||r->managed->action_receipt||pending_inventory::managed_world_drop_blocked()||
+       !endpoint_.enable_native_guest_action_host(na::all_caps))return;
     (void)endpoint_.handle_native_guest_action(lease,[&](const na::Accepted& accepted)->na::Outcome{
         auto* row=find(h);if(!row||!row->managed||!row->managed->story||!accepted.lease().same_lifetime(lease)||!accepted.live(managed_action_now()))return {na::Status::stale};
         const auto owner=row->managed->role_life.mark();
         const auto admitted=guest_story::native::verified_managed_motion_scope(*row->managed->story,controller_witness(h,lease,binding));
         if(!admitted||!acknowledged_motion(h,lease,binding,*admitted))return {na::Status::stale};
         row=find(h);if(!row||!row->managed||!row->participant||!row->managed->role_life.mark().same(owner)||
-           !guest_story::same_owner_scope(*admitted,row->managed->exact)||!managed_action_context())return {na::Status::stale};
+           !guest_story::same_owner_scope(*admitted,row->managed->exact)||!managed_action_context()||pending_inventory::managed_world_drop_blocked())return {na::Status::stale};
         const auto ack=endpoint_.native_guest_role_current(lease);const auto& req=accepted.request().ack;
         if(!ack||!nr::follows(req.scope,ack->scope)||req.sequence>ack->sequence||req.solved.role!=ack->solved.role||req.solved.step>ack->solved.step)return {na::Status::stale};
         const auto before=managed_medkit_inventory(*row);if(!before)return {na::Status::denied};
         const auto count=medkit_count(*before);
-        if(accepted.request().verb==na::Verb::subscribe)return {na::Status::idle,count,true,na::use_medkit_cap};
-        if(accepted.request().verb!=na::Verb::use_medkit||!count||row->managed->medkit.active()||row->managed->medkit_fault)return {na::Status::denied,count,true};
+        if(accepted.request().verb==na::Verb::subscribe)return {na::Status::idle,count,true,na::all_caps};
+        if(!count||row->managed->medkit.active()||row->managed->medkit_fault)return {na::Status::denied,count,true};
+        if(accepted.request().verb==na::Verb::drop_medkit){
+            const auto outcome=world_drop_outcome(pending_inventory::begin_managed_world_drop(*admitted));
+            row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner))return {na::Status::recovery};
+            row->managed->drop_pending=outcome.status==na::Status::pending;return outcome;
+        }
+        if(accepted.request().verb!=na::Verb::use_medkit)return {na::Status::denied,count,true};
         row->managed->medkit_request.emplace(accepted);return {na::Status::pending};
     });
 }
@@ -57,7 +90,7 @@ Row* medkit_current(const Handle& h,const Lease& lease,const personal::Binding& 
     if(!accepted)return r; // previously paid local effect, not another input
     const auto ack=endpoint_.native_guest_role_current(lease);const auto sent=endpoint_.native_solved_body_published(lease);
     const auto& req=accepted->request().ack;
-    if(!managed_action_context()||!accepted->lease().same_lifetime(lease)||!accepted->live(managed_action_now())||
+    if(!managed_action_context()||pending_inventory::managed_world_drop_blocked()||!accepted->lease().same_lifetime(lease)||!accepted->live(managed_action_now())||
        !ack||!sent||!sent->sample||!nr::follows(req.scope,ack->scope)||!nr::same_owner(ack->scope,sent->scope)||
        req.sequence>ack->sequence||req.solved.role!=ack->solved.role||req.solved.step>ack->solved.step||
        ack->solved.role!=controller->managed->role||sent->solved.role!=ack->solved.role||ack->solved.step>sent->solved.step||
@@ -127,8 +160,8 @@ bool managed_medkit_step(const Handle& h,const Lease& lease,const personal::Bind
         auto* live=medkit_current(h,lease,binding,step,&accepted);
         const auto outcome=live?consume_managed_medkit(*live):na::Outcome{na::Status::stale};
         r=find(h);if(!r||!r->managed)return false;
-        r->managed->medkit_receipt=outcome;
+        r->managed->action_receipt=outcome;
     }
-    if(r->managed->medkit_receipt&&endpoint_.complete_native_guest_action(lease,*r->managed->medkit_receipt))r->managed->medkit_receipt.reset();
+    if(r->managed->action_receipt&&endpoint_.complete_native_guest_action(lease,*r->managed->action_receipt))r->managed->action_receipt.reset();
     return !r->managed->medkit_fault;
 }

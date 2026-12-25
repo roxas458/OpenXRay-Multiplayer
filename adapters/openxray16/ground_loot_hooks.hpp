@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <array>
 #include <optional>
 #include "oxrmp/local_lifetime.hpp"
 class CGameObject;class CSE_Abstract;class IGameObject;
@@ -14,6 +15,11 @@ std::optional<std::uint32_t> managed_drop(CGameObject&,CSE_Abstract&,lifetime::M
 // simulated counterpart is ever spawned, transferred or picked up here.
 std::optional<std::uint16_t> managed_item(std::uint32_t token,const lifetime::Mark& independent_world_birth) noexcept;
 bool managed_gone(std::uint32_t token,const lifetime::Mark& independent_world_birth) noexcept;
+// A pending exact same-CSE world adoption may complete only after ordinary
+// native online spawning and actual public mesh/token evidence.
+bool ready_promoted(std::uint16_t local) noexcept;
+std::optional<std::uint32_t> confirm_promoted(std::uint16_t local,const void* registry,const void* exact_cse,
+    const lifetime::Mark& birth,const std::array<std::int32_t,3>& origin) noexcept;
 void gone(std::uint16_t local) noexcept;
 // Stock owner-thread lifecycle. Never call around a synthetic local proxy.
 void stock_parent_changing(CGameObject&,IGameObject* target) noexcept;

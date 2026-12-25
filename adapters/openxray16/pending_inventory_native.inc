@@ -31,6 +31,7 @@ using Kind=observer_action::Kind;
 using Outcome=observer_action::Outcome;
 using CaptureState=personal_checkpoint_native::CaptureState;
 using Capture=personal_checkpoint_native::Capture;
+namespace wd=managed_supply::world_drop;
 namespace fs=std::filesystem;
 struct Anchor {
     dropin_local::Manifest package;
@@ -106,8 +107,10 @@ class Runtime final {
     std::optional<Anchor> anchor_;
     managed_supply::Handoff custody_;
     lifetime::Mark view_life_;std::optional<guest_story::Scope> view_scope_;
-    ManagedView view_;DebitRead debit_read_;DebitApply debit_apply_;
-    void clear_view(){view_={};view_life_={};view_scope_.reset();debit_read_={};debit_apply_={};}
+    ManagedView view_;DebitRead debit_read_;DebitApply debit_apply_;WorldBegin drop_begin_;WorldPoll drop_poll_;
+    std::optional<WorldPromotion> drop_;
+    void clear_view(){view_={};view_life_={};view_scope_.reset();debit_read_={};debit_apply_={};drop_begin_={};drop_poll_={};}
+    wd::Outcome world_fault()noexcept{wd::journal().fail();failed_=true;frozen_=true;return {wd::Status::recovery};}
 
     std::optional<Capture> managed_capture(const managed_supply::Source& source)const{
         if(!custody_.live())return custody_.snapshot(source);
@@ -212,8 +215,54 @@ public:
         if(!custody_.owns(owner)||!view_life_.same(owner)||!view_||debit_read_||debit_apply_||!read||!apply)return false;
         debit_read_=std::move(read);debit_apply_=std::move(apply);return true;
     }
+    bool bind_drop(lifetime::Mark owner,WorldBegin begin,WorldPoll poll){
+        if(!custody_.owns(owner)||!view_life_.same(owner)||!view_||drop_begin_||drop_poll_||!begin||!poll)return false;
+        drop_begin_=std::move(begin);drop_poll_=std::move(poll);return true;
+    }
+    wd::Outcome begin_drop(const guest_story::Scope& exact){
+        if(!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||!custody_.owns(view_life_))return {};
+        if(wd::journal().blocked()){
+            if(!drop_||failed_||frozen_)return {wd::Status::recovery};
+            return {wd::journal().pending(drop_->key,wd::Clock::now())};
+        }
+        if(!drop_begin_||!drop_poll_||!custody_.owns(view_life_)||frozen_||failed_||capture_pending_||route_source_||
+           Device.Paused()||party_rollback::actions_blocked()||typed_stock_quest::native::transaction_active())return {};
+        const auto before=view(exact);if(!before||!medkit_count(*before))return {};
+        const auto begin=drop_begin_;const auto owner=view_life_;
+        try{
+            auto adopted=begin(exact,*before);
+            if(!adopted)return wd::journal().blocked()?world_fault():wd::Outcome{};
+            // Move ownership of the exact native birth into the awaiting
+            // operation. A-Life already owns the actual CSE; this receipt
+            // must not delete or respawn it.
+            drop_.emplace(std::move(*adopted));
+            if(!wd::journal().owns_awaiting(drop_->key)||!custody_.owns(owner))return world_fault();
+            const auto after=view(exact);if(!after||!(*after==drop_->after))return world_fault();
+            return {wd::Status::pending};
+        }catch(...){return wd::journal().blocked()?world_fault():wd::Outcome{};}
+    }
+    wd::Outcome poll_drop(const guest_story::Scope& exact){
+        if(!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact))return {};
+        if(!drop_)return wd::journal().blocked()?wd::Outcome{wd::Status::recovery}:wd::Outcome{};
+        if(wd::journal().pending(drop_->key,wd::Clock::now())!=wd::Status::pending)return world_fault();
+        if(!drop_poll_||!custody_.owns(view_life_)||!view_scope_||failed_||frozen_||
+           !guest_story::same_owner_scope(*view_scope_,exact))return world_fault();
+        try{
+            const auto poll=drop_poll_;const auto stage=poll(exact,drop_->key);
+            if(stage==wd::Status::pending)return {wd::Status::pending};
+            if(stage!=wd::Status::applied)return world_fault();
+            const auto after=view(exact);const auto& expected=drop_->after;
+            // Native movement/impact may change HP while waiting for stock
+            // A-Life. All personal inventory membership and money must still
+            // equal the committed debit before returning public success.
+            if(!after||after->items!=expected.items||after->money!=expected.money||after->hand!=expected.hand||
+               after->outfit!=expected.outfit||after->detector!=expected.detector||!wd::journal().visible(drop_->key,wd::Clock::now()))return world_fault();
+            const auto count=medkit_count(*after);drop_.reset();
+            return {wd::Status::applied,static_cast<std::uint8_t>(count),true};
+        }catch(...){return world_fault();}
+    }
     std::optional<DebitPlan> plan_debit(const guest_story::Scope& exact,const personal::State& expected,personal::Kind kind,u16 count) const{
-        if(!debit_read_||!debit_apply_||frozen_||failed_||capture_pending_||route_source_||!custody_.owns(view_life_)||
+        if(wd::journal().blocked()||!debit_read_||!debit_apply_||frozen_||failed_||capture_pending_||route_source_||!custody_.owns(view_life_)||
            Device.Paused())return {};
         const auto before=view(exact);if(!before||!(*before==expected))return {};
         const auto read=debit_read_;const auto owner=view_life_;
@@ -243,8 +292,12 @@ public:
         const auto read=view_;const auto owner=view_life_;auto actual=read(&exact);
         return actual&&custody_.owns(owner)&&!frozen_&&!failed_?actual:std::nullopt;
     }
-    void abandon(lifetime::Mark owner){if(custody_.owns(owner)){failed_=frozen_=true;clear_view();custody_={};}}
-    bool retire(lifetime::Mark owner,const personal::State& audited){if(!custody_.retire(owner,audited))return false;clear_view();return true;}
+    void abandon(lifetime::Mark owner){if(custody_.owns(owner)){if(wd::journal().blocked())world_fault();failed_=frozen_=true;clear_view();custody_={};}}
+    bool retire(lifetime::Mark owner,const personal::State& audited){
+        if(!custody_.retire(owner,audited))return false;
+        if(drop_||wd::journal().blocked())world_fault();
+        clear_view();return true;
+    }
     bool install(){
         if(installed_)return true;
         if(!personal_checkpoint_native::install(&capture_for_save,&finish_save))return false;
@@ -287,7 +340,7 @@ public:
         using SR=private_route_run::Source;
         const SR blocked{{CaptureState::blocked,{},{},{}},{},{},{}};
         if(approval()==Approval::off)return {{CaptureState::unused,{},{},{}},{},{},{}};
-        if(!route_enabled()||failed_||frozen_||capture_pending_||route_source_)return blocked;
+        if(wd::journal().blocked()||!route_enabled()||failed_||frozen_||capture_pending_||route_source_)return blocked;
         if(!book_&&!known_&&approval()==Approval::first&&pristine_namespace())return {{CaptureState::unused,{},{},{}},{},{},{}};
         const auto a=current_anchor();const auto proof=party_rollback::host_world_proof();
         if(!a||!proof||!proof->data||proof->data->party.members!=std::vector<std::uint64_t>{1}||
@@ -350,6 +403,7 @@ public:
         frozen_=false;return true;
     }
     Capture capture(){
+        if(wd::journal().blocked())return {CaptureState::blocked,{},{},{}};
         if(approval()==Approval::off&&!book_&&!known_)return {CaptureState::unused,{},{},{}};
         if(route_source_)return {CaptureState::blocked,{},{},{}};
         // Every attempted native save fences writes before any proof/read,
@@ -405,7 +459,7 @@ public:
         anchor_.reset();route_anchor_.reset();route_source_.reset();route_thread_={};frozen_=false;capture_pending_=false;failed_=false;
         // The next actual native world must prove its loaded exact group;
         // no authorization or unsaved snapshot crosses a native teardown.
-        known_.reset();custody_={};clear_view();
+        known_.reset();custody_={};clear_view();drop_.reset();wd::journal().reset_world();
     }
 };
 Runtime& runtime(){static Runtime instance;return instance;}
@@ -421,6 +475,16 @@ bool bind_managed_view(lifetime::Mark m,const guest_story::Scope& scope,ManagedV
 bool bind_managed_debit(lifetime::Mark m,DebitRead read,DebitApply apply)noexcept{
     try{return runtime().bind_debit(m,std::move(read),std::move(apply));}catch(...){return false;}
 }
+bool bind_managed_world_drop(lifetime::Mark m,WorldBegin begin,WorldPoll poll)noexcept{
+    try{return runtime().bind_drop(m,std::move(begin),std::move(poll));}catch(...){return false;}
+}
+wd::Outcome begin_managed_world_drop(const guest_story::Scope& exact)noexcept{
+    try{return runtime().begin_drop(exact);}catch(...){wd::journal().fail();return {wd::Status::recovery};}
+}
+wd::Outcome poll_managed_world_drop(const guest_story::Scope& exact)noexcept{
+    try{return runtime().poll_drop(exact);}catch(...){wd::journal().fail();return {wd::Status::recovery};}
+}
+bool managed_world_drop_blocked()noexcept{return wd::journal().blocked();}
 std::optional<DebitPlan> managed_debit_plan(const guest_story::Scope& exact,const personal::State& expected,personal::Kind kind,u16 count)noexcept{
     try{return runtime().plan_debit(exact,expected,kind,count);}catch(...){return {};}
 }
@@ -439,7 +503,7 @@ Outcome handle(const observer_control::Lease& lease,const personal::Binding& key
 }
 void native_shutdown()noexcept{try{runtime().shutdown();}catch(...){}}
 bool prepare_save_provider()noexcept{
-    try{return approval()==Approval::off||runtime().install();}catch(...){return false;}
+    try{return !managed_world_drop_blocked()&&(approval()==Approval::off||runtime().install());}catch(...){return false;}
 }
 bool route_enabled()noexcept{
     try{return approval()!=Approval::off&&dropin_local::opt_in()&&resident::observer_walk_enabled()&&native::is_host()&&native::shared_campaign();}

@@ -93,7 +93,7 @@ public:
             out.emplace_back(tr("Pairing unavailable or lost. Reconnect.","Привязка не подтверждена или потеряна. Переподключись."));return out;
         }
         if(view_.phase!=PairingPhase::paired){
-            if(pair_failed_)out.emplace_back(tr("Pairing unavailable. Check private setup.","Привязка недоступна. Проверь профиль."));
+            if(pair_failed_)out.emplace_back(tr("Pairing unavailable. Check private setup; P: retry.","Привязка недоступна. Проверь профиль; P: повторить."));
             else if(view_.phase==PairingPhase::requested)out.emplace_back(tr("Pairing requested. Awaiting host.","Запрос привязки. Ожидаем хост."));
             else out.emplace_back(tr("P: request local profile pairing","P: привязать локальный профиль"));
             return out;

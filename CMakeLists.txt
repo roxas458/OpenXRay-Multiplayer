@@ -87,6 +87,8 @@ if(OXRMP_TESTS)
   add_test(NAME dropin_member_binding COMMAND oxrmp_dropin_member_binding)
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
+    add_test(NAME managed_initial_pairing_source COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_initial_pairing.py")
     add_test(NAME windows_legacy_macro_identifiers COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows_legacy_macro_audit.py")
     add_test(NAME native_host_contact_local_plan COMMAND "${Python3_EXECUTABLE}"

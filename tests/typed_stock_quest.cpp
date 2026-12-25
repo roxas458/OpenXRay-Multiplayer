@@ -62,6 +62,17 @@ int main(){
     CHECK(receipt&&parallel.finish(*receipt,other_member,concurrent_done,bags)&&!parallel.poisoned());
     auto rewarded=turn;rewarded.scope.managed=tq::ManagedVisit{1,2,3,&actor_object};
     rewarded.bags.guest.custody=personal::State{};rewarded.bags.guest.custody->money=200;
+    const auto& known=rewarded.bags.guest;
+    CHECK(!tq::verified_money_at_least(bags.guest,200,100)); // unknown personal custody
+    CHECK(!tq::verified_money_at_least(known,std::nullopt,100)); // unknown finite native wallet
+    CHECK(!tq::verified_money_at_least(known,199,100)); // stale mirror
+    const auto at_threshold=tq::verified_money_at_least(known,200,200);
+    CHECK(at_threshold&&*at_threshold); // inclusive threshold, not strict greater
+    const auto not_enough=tq::verified_money_at_least(known,200,201);
+    CHECK(not_enough&&!*not_enough); // known insufficient, not missing evidence
+    auto empty_wallet=known;empty_wallet.money=0;empty_wallet.custody->money=0;
+    const auto empty_answer=tq::verified_money_at_least(empty_wallet,0,100);CHECK(empty_answer&&!*empty_answer);
+
     rewarded.definition.reward=tq::MintReward{"original_turn_in.reward",500};
     const auto expected=tq::projected_bags(rewarded.definition,rewarded.scope,rewarded.bags);
     CHECK(expected&&expected->guest.money==700&&expected->guest.custody->money==700&&expected->host==bags.host);

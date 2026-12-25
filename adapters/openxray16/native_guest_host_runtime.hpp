@@ -256,6 +256,13 @@ public:
         (void)inspect;return false;
 #endif
     }
+    template<class Visitor>bool visit_managed_attention(Visitor&& inspect){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        auto* registry=owner_.registry();return registry&&current()&&registry->visit_managed_attention(std::forward<Visitor>(inspect));
+#else
+        (void)inspect;return false;
+#endif
+    }
     bool idle()const noexcept{return owner_.idle();}
     // The owner frame is not executing here. Check native life immediately
     // before stock save/travel, but never perform the inverse on this stack.
@@ -282,6 +289,7 @@ inline void update()noexcept{runtime().update();}
 inline bool checkpoint_clear()noexcept{return runtime().checkpoint_clear();}
 inline bool retire_for_recovery()noexcept{return runtime().retire_for_recovery();}
 template<class Visitor>bool visit_managed_solved(Visitor&& inspect){return runtime().visit_managed_solved(std::forward<Visitor>(inspect));}
+template<class Visitor>bool visit_managed_attention(Visitor&& inspect){return runtime().visit_managed_attention(std::forward<Visitor>(inspect));}
 }
 #else
 namespace oxrmp::native_guest_host_runtime {
@@ -290,5 +298,6 @@ inline void update()noexcept{}
 inline bool checkpoint_clear()noexcept{return true;}
 inline bool retire_for_recovery()noexcept{return true;}
 template<class Visitor>bool visit_managed_solved(Visitor&&){return false;}
+template<class Visitor>bool visit_managed_attention(Visitor&&){return false;}
 }
 #endif

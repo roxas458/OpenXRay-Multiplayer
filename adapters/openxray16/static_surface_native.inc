@@ -135,8 +135,8 @@ public:
         try{
             if(!native_actor_requested()||!p.link->native_actor_capable()||!grant||fence_.retired()||
                phase==PairingPhase::revoked||phase==PairingPhase::disabled||!level_matches(level,p))return reject();
-            // The local member explicitly presses P. No candidate before the
-            // confirmed pairing, and no title/diagnostic-based allocation.
+            // No candidate before the confirmed pairing (manual or explicit
+            // managed Join); no title/diagnostic-based allocation.
             if(phase!=PairingPhase::paired){if(!resource_&&wait_==Clock::time_point{})return true;return reject();}
             if(wait_==Clock::time_point{})wait_=now+std::chrono::seconds(5);
             const auto checked=receipt(level,p,grant);
@@ -216,7 +216,7 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     ManagedViewInput managed_input_;
     ManagedActionPanel managed_actions_;
     std::optional<managed_rejoin::Origin> rejoin_origin_;
-    bool rejoin_pair_sent_=false;
+    bool automatic_pair_attempted_=false;
 #endif
     std::uint64_t grant_=0;
     Clock::time_point next_assets_{}, wait_until_{}, next_input_{};
@@ -297,11 +297,13 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
         auto current=source_.link->action_view(grant_);
         const auto phase=current.phase;actions_.update(std::move(current),now);
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        // The fresh, renderer-verified automatic ticket permits ONE new
-        // pairing request, only once the real new host control grant exists.
-        // Never replay P, movement, dialogue or an earlier action.
-        if(persistent_mode_&&source_.link->automatic_pairing()&&!rejoin_pair_sent_&&grant_&&actions_.can_pair()){
-            rejoin_pair_sent_=true;actions_.pairing_attempt(source_.link->request_observer_pairing(grant_));
+        // Initial checked Join and fresh rejoin both carry explicit local
+        // pairing intent. Only the actual verified renderer/control receipt
+        // in this owner frame may submit one automatic pairing attempt.
+        // If it cannot send, a new deliberate P is still the fallback.
+        if(persistent_mode_&&native_managed_requested()&&source_.link->automatic_pairing()&&!automatic_pair_attempted_&&grant_&&actions_.can_pair()){
+            automatic_pair_attempted_=true;actions_.pairing_attempt(source_.link->request_observer_pairing(grant_));
+            (void)actions_.take(grant_);return phase; // no duplicate P or an old queued action in this frame
         }
 #endif
         const auto key=actions_.take(grant_);if(!key)return phase;
@@ -690,7 +692,7 @@ public:
         check_at_=now+managed_rejoin::retry_ms;
         if(retry_.exhausted()){fail();return;}
         const auto actual=dropin_local::discover(old->transfer);if(!actual)return;
-        const auto binding=dropin_member::binding(old->transfer,actual->target,actual->campaign);
+        const auto binding=dropin_local::configured()==old->transfer?dropin_member::configured_binding(actual->target,actual->campaign):std::nullopt;
         if(!binding||!managed_rejoin::compatible(*old,*actual,*binding,old->transfer,old->port)){fail();return;}
         if(!managed_rejoin::successor(*old,*actual,*binding,old->transfer,old->port))return; // do not reconnect to stale image
         if(!managed_rejoin::durable_returning(*old,*actual)){fail();return;} // a missing group never creates another starter kit
@@ -716,7 +718,7 @@ void cancel_rejoin() noexcept{
 Outcome last() noexcept{return outcome;}
 bool queue(std::unique_ptr<Ticket> observed,const world_asset::Match& asset){
     if(!enabled()||!dropin_local::opt_in()||!observed||!stock_name(observed->level())||loading||pending||g_pGameLevel||
-       !g_pGamePersistent||!g_pGamePersistent->m_pLoadingScreen||!g_pGamePersistent->IsMainMenuActive()||GEnv.isDedicatedServer||!CallOfPripyatMode||!observed->current()||!observed->rejoin_still_current()||!asset.current(observed->world(),nullptr)||
+       !g_pGamePersistent||!g_pGamePersistent->m_pLoadingScreen||!g_pGamePersistent->IsMainMenuActive()||GEnv.isDedicatedServer||!CallOfPripyatMode||!observed->current()||!observed->rejoin_still_current()||!observed->initial_pairing_still_current()||!asset.current(observed->world(),nullptr)||
        Engine.Event.Peek("KERNEL:start")||Engine.Event.Peek("KERNEL:disconnect")||Engine.Event.Peek("KERNEL:quit"))return false;
     if(observed->native_actor_capable()!=native_actor_requested())return false;
     if(spectator_requested()){

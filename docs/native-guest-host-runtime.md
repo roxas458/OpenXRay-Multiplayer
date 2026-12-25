@@ -27,6 +27,21 @@ NPC script execution, damage, HUD or quest reward is enabled by these flags.
 Optional native participant fixtures may construct a protected, detached CActor
 through the exact native ownership checks.
 
+### Managed Join convenience
+
+In the explicit managed local development guest frontend, **Check host / F2**
+remains strictly read-only. Once the package and matching local assets are
+verified, the separate **Join managed co-op (test)** button retains a single
+pairing intent bound to the exact checked offer and locally provisioned member.
+The Viewer sends the existing pairing request automatically only after actual
+map/renderer validation and the first current control receipt. The request does
+not itself create a second native actor, personal inventory or Ready player.
+Host native admission/custody gates remain independent. Other test/spectator
+paths retain manual P, and a failed initial send permits a new deliberate P
+if the same verified offer and member are still current. Changing the member
+or package requires a fresh host check. Rejoin also retains its separate
+verified successor/group requirements.
+
 ### Development party provisioning
 
 The optional local `guest.party` file beside the existing protected

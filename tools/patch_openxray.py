@@ -39,6 +39,7 @@ import patch_host_resources as host_resources
 import patch_native_guest_motion as guest_motion
 import patch_host_body as host_body
 import patch_host_primary_contact as host_primary_contact
+import patch_managed_ai_attention as managed_ai_attention
 import argparse
 import pathlib
 import subprocess
@@ -386,6 +387,11 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
             elif file in talk_files:talk_files[file]=updated
             elif file in coop_files:coop_files[file]=updated
             else:marker_files[file]=updated
+    if args.native_guest_host_contact_fixture:
+        attention_files=managed_ai_attention.edits(ENGINE,{**checkpoint_files,**marker_files,**talk_files,**coop_files})
+        if set(attention_files)&set().union(checkpoint_files,marker_files,talk_files,coop_files):
+            raise SystemExit("Unexpected overlapping managed sight patch writer")
+        coop_files.update(attention_files)
     cm=cmake.read_bytes()
     append=b"""
 # OXRMP experimental integration (local overlay)
@@ -432,18 +438,18 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
     if args.native_guest_host_participant_fixture: required+=('native_host_participant.hpp','native_host_participant.inc')
     if args.native_guest_host_participant_fixture: required+=('native_guest_managed_frame.inc',)
     if args.native_guest_host_resources_fixture: required+=('native_host_resources.inc',)
-    if args.native_guest_host_body_fixture: required+=('native_host_body_world.inc','native_host_body_owner.inc','native_host_foot_path.hpp','managed_stock_ruck.hpp','managed_ruck_registry.inc','managed_medkit.hpp','managed_medkit_native.hpp','managed_medkit_native.inc','managed_medkit_registry.inc','managed_avatar_native.hpp','managed_weapon_visual_native.hpp',)
+    if args.native_guest_host_body_fixture: required+=('native_host_body_world.inc','native_host_body_owner.inc','native_host_foot_path.hpp','managed_stock_ruck.hpp','managed_ruck_registry.inc','managed_world_drop_registry.inc','managed_medkit.hpp','managed_medkit_native.hpp','managed_medkit_native.inc','managed_medkit_registry.inc','managed_avatar_native.hpp','managed_weapon_visual_native.hpp',)
     if args.native_guest_host_contact_fixture: required+=('native_host_primary_contact_world.inc','native_host_primary_contact_geom.inc')
     required+=('prepared_guest_game_binding.hpp','prepared_guest_game_owner.inc')
     required+=('prepared_guest_world_order.hpp','prepared_guest_world_native.inc','prepared_guest_world_owner.hpp')
     required+=('prepared_empty_inventory.inc','prepared_guest_body_config.hpp','prepared_guest_body_config_native.hpp','oxrmp_prepared_body_native.inc','prepared_guest_body_owner.inc','persistent_guest_frontend.hpp','persistent_guest_owner.inc')
-    required+=('prepared_guest_pose.hpp','prepared_guest_sweep.hpp','prepared_guest_solved_pose.hpp','prepared_guest_solved_sweep.hpp','oxrmp_solved_body_refresh.inc','oxrmp_prepared_body_refresh.inc','persistent_guest_actor_native.inc','prepared_guest_view_contract.hpp','prepared_guest_view_native.hpp','prepared_guest_scene_rows.hpp','native_ground_display.hpp','native_atmosphere_display.hpp','native_zone_observation.hpp','native_combat_capture.hpp','native_npc_perception_capture.hpp')
+    required+=('prepared_guest_pose.hpp','prepared_guest_sweep.hpp','prepared_guest_solved_pose.hpp','prepared_guest_solved_sweep.hpp','oxrmp_solved_body_refresh.inc','oxrmp_prepared_body_refresh.inc','persistent_guest_actor_native.inc','prepared_guest_view_contract.hpp','prepared_guest_view_native.hpp','prepared_guest_scene_rows.hpp','native_ground_display.hpp','native_atmosphere_display.hpp','native_zone_observation.hpp','native_combat_capture.hpp','native_npc_perception_capture.hpp','managed_ai_attention_hooks.hpp','managed_ai_attention_native.hpp')
     required+=('native_guest_runtime_bridge.hpp','native_guest_transport_gate.hpp','native_guest_seed_gate.hpp','managed_avatar.hpp','stock_weapon_animation.hpp','stock_weapon_animation_native.hpp')
     required+=('prepared_guest_task_role.hpp','prepared_guest_task_role.inc','prepared_guest_hud_policy.hpp')
     required+=('guest_story_scope.hpp','guest_story_native.hpp','guest_story_native.inc','live_inventory_native.hpp','live_inventory_native.inc','live_inventory_events.hpp','live_inventory_capture.hpp','native_ruck_transfer.hpp','native_ruck_transfer_runtime.hpp','native_ruck_transfer_runtime.inc','personal_currency_ledger.hpp','personal_currency_native.hpp','personal_currency_native.inc','guest_story_adopt.hpp')
     required+=('typed_stock_quest.hpp','typed_stock_metadata.hpp','typed_stock_native.hpp','typed_stock_native.inc','stock_script_shape_lua.hpp','stock_dialogue_graph.hpp')
     required+=('static_surface_ticket.hpp','static_surface_entry.hpp','static_surface_native.inc','static_surface_layout.hpp','spectator_renderer.hpp','static_surface_mode.hpp','observer_view_input.hpp','managed_view_input.hpp','observer_action_panel.hpp','observer_action_display.hpp','managed_dialogue_panel.hpp','managed_dialogue_display.hpp')
-    required+=('managed_supply_checkpoint.hpp','managed_supply_hooks.hpp','managed_supply_debit.hpp','pending_observer_npc.hpp','pending_observer_reach.hpp','pending_observer_quest_api.hpp','pending_observer_quest_gate.hpp','pending_observer_quest_native.inc','pending_inventory_actions.hpp','pending_inventory_activation.hpp','pending_inventory_hooks.hpp','pending_inventory_native.inc','pending_inventory_startup.hpp','personal_checkpoint_native.hpp','private_route_run.hpp','private_route_hooks.hpp','private_route_native.inc')
+    required+=('managed_supply_checkpoint.hpp','managed_supply_hooks.hpp','managed_supply_debit.hpp','managed_world_drop.hpp','pending_observer_npc.hpp','pending_observer_reach.hpp','pending_observer_quest_api.hpp','pending_observer_quest_gate.hpp','pending_observer_quest_native.inc','pending_inventory_actions.hpp','pending_inventory_activation.hpp','pending_inventory_hooks.hpp','pending_inventory_native.inc','pending_inventory_startup.hpp','personal_checkpoint_native.hpp','private_route_run.hpp','private_route_hooks.hpp','private_route_native.inc')
     required+=('host_identity.hpp','host_field.hpp','remote_gaze.hpp','loadout_projection.hpp','gadget_visual.hpp')
     required+=('visual_overlay_native.hpp','host_only_rollback.hpp','host_only_recovery.hpp','managed_life_edge.hpp')
     required+=('corpse_rig_native.hpp','corpse_capture_native.hpp')

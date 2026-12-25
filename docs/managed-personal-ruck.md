@@ -130,3 +130,48 @@ regression checks exact logical projections, native receipt lifetimes and
 managed read-only OA counts; the cold native fixture now includes actual
 debit/refusal and immutable-group assertions. Native and retail Windows
 acceptance remains separate from portable/ENet and source checks.
+
+## Matched managed medkit drop: stock A-Life handoff (experimental)
+
+The typed drop command can now stage one actual ordinary medkit, in a grounded
+current managed owner frame near the real host, on the matched contact/ACK
+path. It selects no peer-supplied native entity or coordinates. Placement is
+the actual solved guest foot and corresponding original level/game graph
+vertex; the local host and installed stock medkit model must be known.
+
+Before adoption, the carried local item is placed in private reversible
+escrow. Its **existing** stock CSE, reserved server ID and birth are retained.
+The exact protected server map row is extracted as a C++17 node (not freed).
+For the exact script-free, child-free, non-story stock medkit type the host
+uses the real `CALifeSimulatorBase::register_object` path to insert the SAME
+CSE as an ordinary offline item. It verifies the real ALife object registry,
+offline game-vertex map and current-level registry. Refusal before commitment
+undoes only those exact native additions, restores the protected fields/map
+node and returns the original private item; no global `on_unregister` Lua
+callback is invoked. CSE memory is allocated with the stock allocator.
+
+After all stock registries accept the same original CSE, its protected Gate
+child ticket is retired, the private local carried representation removed,
+and stock A-Life becomes the only CSE owner. The normal stock online-switch
+path creates an ordinary live Level object from that CSE/ID. We do not call
+a separate raw spawn or fabricate a world item/mesh. There is deliberately **no
+success receipt** at offline adoption; while pending the same typed request
+is held, not repeatedly executed.
+
+The host confirms a successful visible drop only when the actual stock
+CObjectList entry, stock server owner, ALife registry, ordinary supply
+metadata, near-original physical position (within 3m), and installed visual
+are all verified and the public world tracker admits the exact stock item.
+Stock parent/destruction/ALife unregister transitions retire a still-pending
+identity before a picked-up, reused or relocated item could be acknowledged.
+A missing online observation, lost owner, wrong incarnation or timeout
+requires old common-checkpoint recovery; it does not recreate a private
+copy. Common saves, spatial travel and other typed mutating actions are
+fenced until public verification or native world teardown/recovery.
+
+This source integration is narrowly limited to the matched native medkit
+drop, not arbitrary quest items, weapons, pickup or stock NPC handoff. The
+new journal and cold refused-promotion tests are prepared for actual builds;
+the pinned source audit verifies the normal registry path and commit order.
+Actual Windows compilation, stock online spawn/render, and two-player
+playtest still require the user's validation.

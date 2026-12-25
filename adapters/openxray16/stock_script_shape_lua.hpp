@@ -16,6 +16,7 @@
 namespace oxrmp::stock_script_shape {
 enum class Supply {medkit,bandage,antirad,bread,sausage,tin};
 inline constexpr std::array supplies{Supply::medkit,Supply::bandage,Supply::antirad,Supply::bread,Supply::sausage,Supply::tin};
+inline constexpr std::array money_amounts{100u,200u,300u,500u,700u,1000u,1500u,2000u,2500u,3000u,3500u,4000u,5000u,7500u,10000u,15000u,20000u};
 inline constexpr std::string_view section(Supply x)noexcept{
     switch(x){
     case Supply::medkit:return "medkit";case Supply::bandage:return "bandage";case Supply::antirad:return "antirad";
@@ -29,6 +30,7 @@ enum class Role {dialogue_condition,root_action};
 struct Plan {
     std::optional<Supply> required,debit,credit;
     std::uint32_t money{};bool money_transfer{},to_contact{};
+    std::optional<std::uint32_t> minimum_money{}; // pure first-speaker read, not a payment
 };
 namespace detail {
 struct Raw {
@@ -125,6 +127,17 @@ inline std::optional<Plan> review(lua_State* vm,std::string_view callback,Role r
         detail::Scratch scratch;if(!scratch.vm)return {};
         if(role==Role::dialogue_condition){
             for(const auto k:supplies)if(detail::matches(scratch.vm,*actual,"return "+detail::item(k,"a")+" ~= nil"))return Plan{k,{},{},0,false};
+            // Stock script_game_object_script3 binds money() directly to
+            // CScriptGameObject::Money, i.e. first speaker's native get_money.
+            // Compare exact local dumped prototypes, never run the callback.
+            // Both written forms mean the same inclusive unsigned threshold.
+            for(const auto n:money_amounts){
+                const auto v=std::to_string(n);
+                if(detail::matches(scratch.vm,*actual,"return a:money() >= "+v)||
+                   detail::matches(scratch.vm,*actual,"return "+v+" <= a:money()")){
+                    Plan predicate{};predicate.minimum_money=n;return predicate;
+                }
+            }
             return {};
         }
         if(role!=Role::root_action||actual->params<2||actual->params>4)return {};
@@ -135,7 +148,7 @@ inline std::optional<Plan> review(lua_State* vm,std::string_view callback,Role r
         }
         // Recognize a bounded set of exact direct native reward patterns;
         // the transaction provider MUST prove persistent currency separately.
-        for(const auto n:{100u,200u,300u,500u,700u,1000u,1500u,2000u,2500u,3000u,3500u,4000u,5000u,7500u,10000u,15000u,20000u}){
+        for(const auto n:money_amounts){
             const auto v=std::to_string(n);
             if(detail::matches(scratch.vm,*actual,"b:transfer_money("+v+",a)"))return Plan{{},{},{},n,true};
             if(detail::matches(scratch.vm,*actual,"a:transfer_money("+v+",b)"))return Plan{{},{},{},n,true,true};

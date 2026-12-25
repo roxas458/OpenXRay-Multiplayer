@@ -33,6 +33,12 @@ def main():
     assert 'lua_rawget' in classifier and 'lua_dump' in classifier and 'lua_gethook(vm)' in classifier
     assert 'lua_cpcall(vm,raw_read,&r)' in classifier and 'lua_pcall(scratch' in classifier
     assert 'lua_pcall(vm,' not in classifier and 'luaL_loadbuffer(vm,' not in classifier
+    assert '"return a:money() >= "+v' in classifier and '"return "+v+" <= a:money()"' in classifier
+    predicate=native[native.index('std::optional<bool> graph_predicate('):native.index('std::optional<GraphInspection> inspect_graph(')]
+    ordered(predicate,'story.HasInfo','stock_script_shape::review','verified_money_at_least(stamped,wallet','return allowed&&*enough')
+    assert 'identity="money_at_least="+std::to_string' in predicate and 'wallet!=fresh_wallet' in native
+    assert native.count('personal_currency::native::managed_wallet(')==2
+
     commit=native[native.index('Status execute('):native.index('bool poisoned()')]
     ordered(commit,'story->TransferInfo','const auto immediate=canonical()','metadata::loaded_task(*v->root,*current_xml)','UpdateState()','Level().GameTaskManager().SetTaskState','gate().finish','stock_quest::refresh_canonical_journal()')
     old=native[native.index('Status commit('):native.index('bool conversation_active()')]
@@ -59,6 +65,9 @@ def main():
     ordered(commit,'managed_mint_available','EffectWindow','story->TransferInfo','gate().claim_reward','managed_mint_reward','gate().finish','stock_quest::refresh_canonical_journal')
     assert 'shape->debit||shape->credit||!shape->money' in native and '!roles->at(n.id)||!n.next.empty()||!gb->custody' in native
     currency=text('adapters/openxray16/personal_currency_native.inc')
+    wallet=currency[currency.index('std::optional<std::uint32_t> managed_wallet('):currency.index('bool managed_mint_available(')]
+    ordered(wallet,'NativeFields::managed_source(ticket,proof,exact,expected)','actual?expected.money:std::nullopt')
+
     exact=currency[currency.index('static std::optional<guest_story::native::HostActorView> managed_source'):currency.index('    struct ManagedNpc')]
     ordered(exact,'const auto first=guest_story::native::verified_managed_dialogue_contact','pending_inventory::sample_managed','const auto fresh=guest_story::native::verified_managed_dialogue_contact')
     mint=currency[currency.index('static bool managed_mint('):currency.index('    static bool current(const Scope& s,const Intent& in)')]

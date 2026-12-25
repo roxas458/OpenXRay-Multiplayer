@@ -209,8 +209,10 @@ public:
             if(static_surface::enabled()&&role&&std::string_view(role)=="client"){
                 surface_=unavailable;
                 if(static_surface::control_requested()){
-                    surface_->SetText(dropin_menu::control_label(ru_));
-                    help_->SetText(dropin_menu::control_hint(static_surface::RendererLease::available(),ru_));
+                    const bool managed=static_surface::native_managed_requested();
+                    surface_->SetText(managed?dropin_menu::managed_join_label(ru_):dropin_menu::control_label(ru_));
+                    help_->SetText(managed?dropin_menu::managed_join_hint(static_surface::RendererLease::available(),ru_):
+                        dropin_menu::control_hint(static_surface::RendererLease::available(),ru_));
                 }else if(static_surface::spectator_requested()){
                     surface_->SetText(dropin_menu::spectator_label(ru_));
                     help_->SetText(dropin_menu::spectator_hint(static_surface::RendererLease::available(),ru_));
@@ -244,7 +246,14 @@ public:
                     std::string_view(ip_->GetText())=="127.0.0.1"&&
                     menu_session::parse(Role::client,"127.0.0.1",port_->GetText(),cfg)==menu_session::Input::ok&&
                     cfg.port==probe_.observed_port();
-                const bool queued=valid&&static_surface::queue(probe_.take_surface(),*asset_);
+                bool queued=false;
+                if(valid){
+                    auto ticket=probe_.take_surface();
+                    // A checked host is not an implicit Join. Only this
+                    // explicit button may prepare the automatic local pair.
+                    if(ticket&&static_surface::native_managed_requested())(void)ticket->authorize_initial_pairing();
+                    queued=static_surface::queue(std::move(ticket),*asset_);
+                }
                 revoke_surface();if(!queued)status_->SetText(dropin_menu::message(dropin_menu::Result::changed,ru_));
                 return;
             }

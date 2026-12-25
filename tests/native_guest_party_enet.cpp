@@ -38,8 +38,8 @@ struct Guest {
     std::optional<ng::View> actor_view()const{return offer?ep.native_guest_actor_view(*offer,binding,grant):std::nullopt;}
     std::optional<nr::Frame> role_view()const{return offer&&local?ep.native_guest_role_view(*offer,binding,grant,*local):std::nullopt;}
 };
-template<class F> void wait(const char* label,F f){
-    const auto end=steady_clock::now()+seconds(6);
+template<class F> void wait(const char* label,F f,seconds timeout=seconds(6)){
+    const auto end=steady_clock::now()+timeout;
     while(steady_clock::now()<end){if(f())return;std::this_thread::sleep_for(milliseconds(2));}
     throw std::runtime_error(std::string("wait: ")+label);
 }
@@ -191,7 +191,7 @@ int main(int argc,char** argv)try{
     // the old ordinal is still pending, not automatically retried or replaced.
     wait("timeout is unresolved, not a retry",[&]{pump();const auto value=action_view(*a);
         CHECK(!host.handle_native_guest_action(*a->lease,consume)&&!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::drop_medkit));
-        return value&&value->status==na::Status::recovery;});
+        return value&&value->status==na::Status::recovery;},seconds(13));
     wait("fox async exact completion",[&]{pump();return host.complete_native_guest_action(*a->lease,{na::Status::applied,1,true});});
     CHECK(!host.complete_native_guest_action(*a->lease,{na::Status::applied,1,true}));
     wait("fox async private receipt",[&]{pump();const auto value=action_view(*a);return value&&value->status==na::Status::applied&&value->medkits==1;});

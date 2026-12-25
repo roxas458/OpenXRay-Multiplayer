@@ -1,3 +1,4 @@
+#include "managed_world_drop.hpp"
 // Included once in native registry translation unit. Engine-independent receipt state; no simulation ownership.
 #include "registry_origin_hooks.hpp"
 #include "registry_origin_import.hpp"
@@ -114,11 +115,13 @@ void stock_load_completed() noexcept {
     }catch(...){b.reset();detail::watching.store(false);}
 }
 void registry_gone(const void* registry) noexcept {
+    managed_supply::world_drop::journal().registry_gone(registry);
     if(!detail::watching.load())return;
     auto& b=detail::book();std::lock_guard<std::mutex> l(b.mutex);
     if(b.owner==registry){b.reset();detail::watching.store(false);}
 }
 void removed(const void* registry,std::uint16_t local_id) noexcept {
+    managed_supply::world_drop::journal().removing(registry,local_id);
     if(!detail::watching.load())return;
     auto& b=detail::book();std::lock_guard<std::mutex> l(b.mutex);
     if(registry==b.owner){b.scan.remove(local_id);b.live.remove(local_id);}

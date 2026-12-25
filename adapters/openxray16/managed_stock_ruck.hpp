@@ -1,6 +1,7 @@
 #pragma once
 #include "managed_supply_checkpoint.hpp"
 #include "managed_supply_debit.hpp"
+#include "managed_world_drop.hpp"
 #include "resident_medkit.hpp"
 #include "native_guest_lifecycle.hpp"
 #include "native_guest_motion.hpp"
@@ -10,6 +11,7 @@
 #include "FoodItem.h"
 #include "antirad.h"
 #include <type_traits>
+#include <typeinfo>
 
 namespace oxrmp::managed_supply {
 // A protected stock supply has an actual local game object and actual CSE.
@@ -51,6 +53,7 @@ public:
     using Remove=std::function<bool(CSE_ALifeItem&,const Gate::ChildTicket&)>;
     using Exact=std::function<bool(const CSE_ALifeItem&)>;
     using Own=std::function<bool(const CSE_ALifeItem&,const Gate::ChildTicket&,const lifetime::Mark&)>;
+    using Promote=std::function<std::optional<world_drop::Key>(CSE_ALifeItem&,const Gate::ChildTicket&,const lifetime::Mark&,const lifetime::Mark&,u32)>;
     // A one-shot local receipt only for a native owner-thread transaction.
     // Not a wire ID, a render token, or proof of a world item.
     class Withdrawal {
@@ -71,11 +74,13 @@ public:
             :source_(source),target_(target),unit_(unit),ticket_(ticket),original_(original),destination_(destination),native_(native),original_index_(index){}
     };
 private:
+    struct EntityDelete{void operator()(CSE_ALifeItem* p)const noexcept{xr_delete(p);}};
+    using EntityOwner=std::unique_ptr<CSE_ALifeItem,EntityDelete>;
     struct Unit {
         personal::Kind kind;u16 logical;
         std::unique_ptr<LocalUnit> local;
-        std::unique_ptr<CSE_ALifeItem> entity;
-        lifetime::Owner born;std::optional<Gate::ChildTicket> ticket;
+        EntityOwner entity;
+        lifetime::Owner born;std::optional<Gate::ChildTicket> ticket;u32 world_flags{};
     };
     CActor& actor_;CInventory& inv_;CSE_ALifeCreatureActor& se_;xrClientData& client_;u32& money_;
     struct Pending {std::size_t index; lifetime::Owner transaction;};
@@ -101,6 +106,9 @@ private:
     bool unit_ok(const Unit& u,bool linked,bool in_escrow=false) const {
         if(!u.local||!u.entity||!u.born.mark().alive())return false;
         const auto* r=resident_inventory::recipe(u.kind);if(!r||settings_!=pSettings)return false; // config checked at stock construction
+        constexpr u32 stripped=CSE_ALifeObject::flCanSave|CSE_ALifeObject::flInteractive|CSE_ALifeObject::flUsefulForAI|CSE_ALifeObject::flVisibleForAI;
+        if(u.entity->m_flags.get()!=(u.world_flags&~stripped))return false;
+
         auto& i=u.local->item();auto& o=u.local->object();const auto& e=*u.entity;
         auto* eat=i.cast_eatable_item();if(!eat||eat->GetMaxUses()!=1||eat->GetRemainingUses()!=1||i.IsQuestItem()||!i.CanTake()||!u.local->ordinary_flags()||
            i.is_helper_item()||i.has_any_upgrades()||i.GetCondition()!=1.f||i.GetDropManual()||o.GetScriptBinderObject()||o.getDestroy()||
@@ -218,11 +226,11 @@ public:
             const auto* r=resident_inventory::recipe(row.kind);
             if(!r||!resident_inventory::NativeSupply::config(row.kind))return false;
             for(unsigned k=0;k<row.count;++k){
-                auto local=create_local(*r);auto e=std::make_unique<CSE_ALifeItem>(r->section);
-                e->init();e->m_wVersion=SPAWN_VERSION;e->m_bALifeControl=false;e->m_bDirectControl=false;
+                auto local=create_local(*r);EntityOwner e(xr_new<CSE_ALifeItem>(r->section));
+                e->init();e->State.position=e->o_Position;const auto flags=e->m_flags.get();e->m_wVersion=SPAWN_VERSION;e->m_bALifeControl=false;e->m_bDirectControl=false;
                 e->m_flags.set(e->flCanSave|e->flInteractive|e->flUsefulForAI|e->flVisibleForAI,false);
                 e->s_flags.set(M_SPAWN_OBJECT_LOCAL|M_SPAWN_OBJECT_ASPLAYER|M_SPAWN_OBJECT_PHANTOM,false);
-                next.push_back({row.kind,row.id,std::move(local),std::move(e),{},{}});
+                next.push_back({row.kind,row.id,std::move(local),std::move(e),{},{},flags});
                 if(!unit_ok(next.back(),false))return false;
                 weight+=next.back().local->item().Weight();
             }
@@ -361,6 +369,44 @@ public:
         inv_.CalcTotalWeight();inv_.InvalidateState();
         const auto after=capture(actual);
         return after&&*after==plan.after;
+    }
+    // Actual world handoff: the *same* CSE and reserved server ID become
+    // owned by the stock ALife registry, not a private ground proxy or a
+    // second spawn. The former inert local carried representation retires.
+    // The promoter must restore all private native fields if it refuses.
+    std::optional<world_drop::Promotion> drop_first(const personal::State& expected,personal::Kind kind,
+        const Exact& actual,const Own& owned,const Promote& promote){
+        if(!promote||!owned||world_drop::journal().blocked())return {};
+        const auto plan=debit_plan(expected,kind,1,actual,owned);
+        if(!plan)return {};
+        const auto& wanted=plan->units.front();
+        auto projected=plan->after; // all state growth before native transfer
+        const auto hold=begin_withdrawal(wanted.logical,kind,actual);
+        if(!hold)return {};
+        auto& u=units_[pending_->index];const auto key_id=u.entity->ID;const auto birth=u.born.mark(),bag=identity_.mark();
+        auto undo=[&](){
+            try{if(!restore_withdrawal(*hold,actual))std::terminate();}
+            catch(...){std::terminate();}
+            return std::optional<world_drop::Promotion>{};
+        };
+        bool ready=false;
+        try{ready=wanted.birth.same(birth)&&u.ticket&&wanted.ticket.same(*u.ticket)&&owned(*u.entity,*u.ticket,birth);}
+        catch(...){return undo();}
+        if(!ready)return undo();
+        std::optional<world_drop::Key> key;
+        try{key=promote(*u.entity,*u.ticket,birth,bag,u.world_flags);}
+        catch(...){return undo();}
+        if(!key)return undo();
+        if(!world_drop::valid(*key)||key->id!=key_id||key->entity!=static_cast<const CSE_Abstract*>(u.entity.get())||
+           !key->birth.same(birth)||!key->bag.same(bag)||u.entity->ID!=key_id||
+           !world_drop::journal().owns_awaiting(*key))std::terminate();
+        // Irreversible adoption is already proved by the native promoter.
+        // Do not call erase/FreeID on the new world entity. The next stock
+        // ALife switch will create the ordinary online local representation.
+        auto retained=std::move(u.born);u.entity.release();u.ticket.reset();u.local->object().setID(UINT16_MAX);
+        const auto at=pending_->index;pending_.reset();units_.erase(units_.begin()+at);
+        if(!shape(se_))std::terminate();
+        return world_drop::Promotion{*key,std::move(projected),std::move(retained)};
     }
     bool unlink(const Remove& remove,const Exact& exact){
         if(!remove||!exact||!cancel_pending(exact)||!shape(se_))return false;

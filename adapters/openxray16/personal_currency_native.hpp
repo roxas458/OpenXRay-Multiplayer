@@ -15,6 +15,9 @@ using Witness=std::function<bool(const guest_story::Scope&,const Intent&,const l
 // frontend receive independently confirm it. A committed/fenced provider vetoes
 // further shared save/travel; no reset merely because a peer disconnects.
 bool checkpoint_blocked()noexcept;
+// Read-only actual admitted member's finite wallet; no current/peer-supplied
+// amount, no actor0 substitution, no write or transaction authority.
+std::optional<std::uint32_t> managed_wallet(const Ticket&,const Proof&,const guest_story::Scope&,const personal::State&)noexcept;
 // Restricted host-only direct mint for a currently managed member. Unlike
 // Owner's old stock-role ledger, there is no stock ingress or GE_MONEY.
 // Typed quest caller verifies canonical stock completion before the write.

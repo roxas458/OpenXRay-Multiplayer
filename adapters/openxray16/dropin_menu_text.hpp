@@ -6,6 +6,13 @@ inline const char* probe_label(bool ru){static constexpr auto r=menu_text::russi
 inline const char* probe_keys(bool ru){static constexpr auto r=menu_text::russian(u"F2 / F4: проверить хост   |   Esc: назад");return ru?r.data():"F2 / F4: check host   |   Esc: back";}
 inline const char* load_label(bool ru){static constexpr auto r=menu_text::russian(u"Загрузить мир");return ru?r.data():"Load host world";}
 inline const char* control_label(bool ru){static constexpr auto r=menu_text::russian(u"Управление телом (тест)");return ru?r.data():"Control private body (test)";}
+inline const char* managed_join_label(bool ru){static constexpr auto r=menu_text::russian(u"Подключиться (тестовый кооп)");return ru?r.data():"Join managed co-op (test)";}
+inline const char* managed_join_hint(bool supported,bool ru){
+    static constexpr auto yes=menu_text::russian(u"Профиль привязывается после проверки мира. P: ручная привязка. Esc: выход.");
+    static constexpr auto no=menu_text::russian(u"Нужен совпадающий тестовый рендерер управления.");
+    return supported?(ru?yes.data():"Local profile pairs after world verification. P: manual pairing. Esc: leave."):
+        (ru?no.data():"Control requires the matching experimental renderer.");
+}
 inline const char* control_hint(bool supported,bool ru){
     static constexpr auto yes=menu_text::russian(u"Тест движения у хоста. WASD, мышь; Esc: выход.");
     static constexpr auto no=menu_text::russian(u"Нужен совпадающий тестовый рендерер управления.");

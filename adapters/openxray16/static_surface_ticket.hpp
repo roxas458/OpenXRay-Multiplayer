@@ -24,8 +24,8 @@ class Ticket final {
     personal::Guid local_campaign_;
     std::filesystem::path transfer_;
     std::uint16_t port_{};
-    std::optional<personal::Binding> required_rejoin_member_;
-    std::optional<dropin_local::Manifest> required_rejoin_manifest_;
+    std::optional<personal::Binding> required_rejoin_member_,required_initial_member_;
+    std::optional<dropin_local::Manifest> required_rejoin_manifest_,required_initial_manifest_;
     bool control_capability_=false, control_sent_=false, action_capability_=false,native_actor_capability_=false;
     std::optional<personal::Binding> action_binding_;
     std::uint64_t action_grant_{};
@@ -41,7 +41,7 @@ class Ticket final {
         // This profile and campaign are from the locally verified manifest,
         // never the peer's advertised player identity.
         if(!dropin_local::opt_in()||dropin_local::configured()!=transfer_)return {};
-        return dropin_member::binding(transfer_,local_profile_,local_campaign_);
+        return dropin_member::configured_binding(local_profile_,local_campaign_);
     }
     static bool same_binding(const personal::Binding& a,const personal::Binding& b){
         return a.manifest()==b.manifest()&&a.campaign()==b.campaign()&&a.player()==b.player();
@@ -77,7 +77,7 @@ public:
     }
     bool authorize_rejoin(managed_rejoin::Retry& retry,const dropin_local::Manifest& expected,std::uint64_t now){
         const auto* prior=retry.source();
-        if(!native_auto_rejoin_requested()||!prior||!native_actor_capability_||required_rejoin_member_||
+        if(!native_auto_rejoin_requested()||!prior||!native_actor_capability_||required_rejoin_member_||required_initial_member_||
            !retry.live(now)||!current())return false;
         const auto local=local_binding();
         if(!local||!managed_rejoin::successor(*prior,expected,*local,transfer_,port_)||
@@ -86,7 +86,30 @@ public:
         if(!retry.complete(expected,offer_,now)){required_rejoin_member_.reset();required_rejoin_manifest_.reset();return false;}
         return true;
     }
-    bool automatic_pairing()const noexcept{return required_rejoin_member_.has_value();}
+    // Called only by the explicit checked Join button, once the title has
+    // verified the host package and matching mounted assets. This records
+    // an intent; there is still no pairing/control traffic from the title.
+    bool authorize_initial_pairing(){
+        const auto* role=std::getenv("OXRMP_MODE");
+        if(!role||std::string_view(role)!="client"||!native_managed_requested()||!control_capability_||
+           !action_capability_||!native_actor_capability_||required_initial_member_||required_rejoin_member_||
+           control_sent_||action_binding_||!current()||socket_->id()||socket_->is_ready())return false;
+        // The deterministic manifest was already independently read and
+        // hashed by FileCheck for this exact offer. Recheck the still-live
+        // committed identity and current protected local member, never a
+        // nickname, remote identity or newly created profile.
+        const auto checked=dropin_local::describe(offer_.target,world_,offer_.campaign,offer_.base);
+        const auto actual=dropin_local::discover(transfer_);const auto member=local_binding();
+        if(!checked||!actual||!dropin_local::same(*checked,*actual)||!member||!observer_action::matches(*member,offer_))return false;
+        required_initial_member_=*member;required_initial_manifest_=*actual;return true;
+    }
+    bool automatic_pairing()const noexcept{return required_rejoin_member_.has_value()||required_initial_member_.has_value();}
+    bool initial_pairing_still_current()const{
+        if(!required_initial_member_)return true;
+        const auto m=dropin_local::discover(transfer_);const auto member=local_binding();
+        return native_managed_requested()&&required_initial_manifest_&&m&&member&&
+            dropin_local::same(*m,*required_initial_manifest_)&&same_binding(*member,*required_initial_member_)&&observer_action::matches(*member,offer_);
+    }
     bool rejoin_still_current()const {
         if(!required_rejoin_member_)return true;
         const auto m=dropin_local::discover(transfer_);const auto local=local_binding();
@@ -224,7 +247,7 @@ public:
     void release_native_role(){if(socket_)socket_->release_native_guest_role();}
     // Called only by the locally verified map owner AFTER installing geometry.
     bool request_observer_control(){
-        if(!enabled()||!control_requested()||!control_capability_||!current()||!rejoin_still_current())return false;
+        if(!enabled()||!control_requested()||!control_capability_||!current()||!rejoin_still_current()||!initial_pairing_still_current())return false;
         if(control_sent_)return true;
         control_sent_=socket_->request_observer_control(offer_);return control_sent_;
     }
@@ -232,13 +255,14 @@ public:
         return grant_current(expected_grant)&&socket_->submit_observer_control(offer_,input);
     }
     bool request_observer_pairing(std::uint64_t expected_grant){
-        if(!actions_requested()||!action_capability_||actions_revoked_||!grant_current(expected_grant)||!rejoin_still_current())return false;
+        if(!actions_requested()||!action_capability_||actions_revoked_||!grant_current(expected_grant)||!rejoin_still_current()||!initial_pairing_still_current())return false;
         if(action_binding_){
             if(action_grant_!=expected_grant||!binding_still_current())return false;
             return true; // one local grant request; never replay a pairing claim
         }
         const auto bound=local_binding();
         if(!bound||(required_rejoin_member_&&!same_binding(*bound,*required_rejoin_member_))||
+           (required_initial_member_&&!same_binding(*bound,*required_initial_member_))||
            !socket_->request_observer_pairing(offer_,*bound))return false;
         action_binding_=*bound;action_grant_=expected_grant;
         const auto now=std::chrono::steady_clock::now();

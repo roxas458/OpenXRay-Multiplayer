@@ -190,12 +190,23 @@ struct Reservation {
 std::optional<Change> reviewed(const stock_script_shape::Plan& p)noexcept{
     // The old optional stock-role provider is not the managed typed-quest
     // payment path. Do not silently interpret its new direction as credit.
-    if(p.required||p.debit||p.credit||!p.money||p.to_contact)return {};
+    if(p.required||p.debit||p.credit||!p.money||p.to_contact||p.minimum_money)return {};
     return Change{p.money_transfer?Kind::npc_credit:Kind::mint_credit,p.money};
 }
 bool accepted(const Proof& witness,const gs::Scope& exact){return witness&&witness(exact)&&li::host(exact);}
 }
 bool checkpoint_blocked()noexcept{return blocked.load(std::memory_order_acquire);}
+std::optional<std::uint32_t> managed_wallet(const Ticket& ticket,const Proof& proof,const gs::Scope& exact,const personal::State& expected)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    try{
+        const auto actual=NativeFields::managed_source(ticket,proof,exact,expected);
+        return actual?expected.money:std::nullopt;
+    }catch(...){return {};}
+#else
+    (void)ticket;(void)proof;(void)exact;(void)expected;return {};
+#endif
+}
+
 bool managed_mint_available(const Ticket& ticket,const Proof& proof,const gs::Scope& exact,const personal::State& expected,std::uint32_t amount)noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
     try{return !checkpoint_blocked()&&NativeFields::managed_mint(ticket,proof,exact,expected,amount,false);}catch(...){return false;}

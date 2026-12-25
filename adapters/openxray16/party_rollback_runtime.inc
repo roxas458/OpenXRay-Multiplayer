@@ -273,6 +273,7 @@ void command(const RescueFrame& f){
 }
 }
 bool native_write_blocked() noexcept {
+    if(pending_inventory::managed_world_drop_blocked())return true;
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
     if(typed_stock_quest::native::transaction_active())return true;
 #endif

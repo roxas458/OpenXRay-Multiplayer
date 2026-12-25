@@ -184,6 +184,21 @@ public:
         auto loaded_left=loaded_a.capture(exact),loaded_right=loaded_b.capture(exact);
         ok&=loaded_left&&loaded_right&&*loaded_left==wanted_left&&*loaded_right==wanted_right&&
              inv.m_all.size()==3&&other_inv.m_all.size()==4&&!loaded_b.return_exact(loaded_a,*bread_move,reverse,exact,permitted);
+        CHECK(loaded_left);const auto* first_local=inv.m_ruck.front();const auto first_id=remote.children.front();
+        auto* const first_cse=server.ID_to_entity(first_id);CHECK(first_cse);
+        const auto owns_drop=[&](const auto& e,const auto& t,const auto& mark){
+            return gate.owns_child(book.mark(),{*rt,remote.ID,static_cast<CSE_Abstract*>(&remote),static_cast<IClient*>(&guest)},
+                t,e.ID,static_cast<const CSE_Abstract*>(&e),mark);
+        };
+        bool native_seen=false;const auto refused=loaded_a.drop_first(*loaded_left,personal::Kind::medkit,exact,owns_drop,
+            [&](auto& e,const auto&,const auto&,const auto&,u32)->std::optional<managed_supply::world_drop::Key>{
+                native_seen=e.ID==first_id&&static_cast<CSE_Abstract*>(&e)==first_cse&&e.ID_Parent==UINT16_MAX&&e.owner==&guest&&
+                    !first_local->m_pInventory&&!first_local->object().H_Parent();
+                return {}; // No genuine active stock ALife/Level in this fixture.
+            });
+        ok&=!refused&&native_seen&&inv.m_ruck.front()==first_local&&remote.children.front()==first_id&&
+             server.ID_to_entity(first_id)==first_cse&&loaded_a.capture(exact)==loaded_left&&
+             !managed_supply::world_drop::journal().blocked();
         // A true consuming action destroys only its exact selected native
         // supply objects and removes the server IDs/child tickets exactly
         // once. It is not a world drop or a GiveItem to an NPC.

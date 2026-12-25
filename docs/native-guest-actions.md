@@ -19,7 +19,9 @@ retains its original receipt time. Poll never invokes native mutation; the
 owner-frame callback irrevocably consumes a fresh request before running the
 provider. A deferred health or world-item operation preserves that exact
 ordinal until the provider returns a definite completion, with no second
-begin or retry. A timeout is unresolved rather than permission to repeat.
+begin or retry. The UI gives a deferred native world drop up to ten seconds (and medical
+self-use three seconds) before displaying unresolved status. A timeout is
+unresolved rather than permission to repeat.
 The callback or subsequent completion is rechecked against the current
 same-role/lease ACK before queuing the reliable private result. No response
 or mutation is inherited by a reconnected peer or successor role. Unconsumed

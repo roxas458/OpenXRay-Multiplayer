@@ -110,6 +110,13 @@ inline bool verified_supply_bag(const Bag& b){
     }
     return n==b.items.size();
 }
+// A finite native wallet reading is separate evidence from the bag's
+// displayed money value. Unknown custody, unknown finite status, or a stale
+// mismatch is not a negative answer and must never unlock a paid branch.
+inline std::optional<bool> verified_money_at_least(const Bag& bag,std::optional<std::uint32_t> wallet,std::uint32_t threshold){
+    if(!threshold||!wallet||!verified_supply_bag(bag)||*wallet!=bag.money)return {};
+    return *wallet>=threshold;
+}
 struct NpcBalance {
     std::uint16_t native_id{};std::uint32_t story{};std::uint64_t agent{};const void* object{};const void* entity{};std::uint32_t money{};
     bool operator==(const NpcBalance& b)const{return std::tie(native_id,story,agent,object,entity,money)==std::tie(b.native_id,b.story,b.agent,b.object,b.entity,b.money);}

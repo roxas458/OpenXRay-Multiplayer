@@ -28,6 +28,12 @@
 #endif
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
+#include "alife_graph_registry.h"
+#include "alife_level_registry.h"
+#include "xrAICore/Navigation/level_graph.h"
+#include "xrAICore/Navigation/game_level_cross_table.h"
+#include "ground_loot_hooks.hpp"
+#include "oxrmp/appearance.hpp"
 #include "guest_story_native.hpp"
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
 #include "typed_stock_native.hpp"
@@ -128,8 +134,8 @@ private:
         managed_medkit::Restore medkit;
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         std::optional<native_guest_action::Accepted> medkit_request;
-        std::optional<native_guest_action::Outcome> medkit_receipt;
-        bool medkit_fault{};
+        std::optional<native_guest_action::Outcome> action_receipt;
+        bool medkit_fault{},drop_pending{};
 #endif
         u64 applied_step{},damage_after{};
         bool damage_armed=false;
@@ -607,6 +613,30 @@ public:
             const auto after=solved_body_observation(h,lease,member,scope);
             return after&&after->solved==initial->solved&&after->sample==initial->sample;
         }return false;
+    }
+    // Actual motion/current native body is sufficient for a narrow sensory
+    // observation, not for admitting stock attacks, memory callbacks or RPCs.
+    // Do not widen the full-action verified_scope or expose this actor.
+    template<class Visitor>bool visit_managed_attention(Visitor&& inspect){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        if(thread_!=std::this_thread::get_id()||frame_active_||!gate_ready()||!managed_motion_)return false;
+        for(auto& row:rows_)if(row&&row->managed&&row->managed->solved&&row->managed->story&&row->participant){
+            const auto h=handle(*row);const auto lease=row->lease;const auto member=row->member;const auto scope=row->managed->exact;
+            const auto ticket=*row->managed->story;
+            const auto motion=guest_story::native::verified_managed_motion_scope(ticket,controller_witness(h,lease,member));
+            if(!motion||!guest_story::same_owner_scope(*motion,scope)||!acknowledged_motion(h,lease,member,*motion))continue;
+            const auto initial=solved_body_observation(h,lease,member,scope);if(!initial)continue;
+            auto* r=find(h);if(!r||!r->actor||!r->participant||!r->managed||!r->managed->solved)continue;
+            const auto pose=native_observation(*r);if(!pose||!(pose->body==initial->sample.body)||pose->pitch!=initial->sample.pitch)continue;
+            const auto solved=*r->managed->solved;const auto* actor=r->participant->actor_;if(!actor)continue;
+            inspect(*actor,*r->actor,lease,*pose,solved);
+            const auto after=solved_body_observation(h,lease,member,scope);
+            return after&&after->solved==initial->solved&&after->sample==initial->sample&&acknowledged_motion(h,lease,member,*motion);
+        }
+#else
+        (void)inspect;
+#endif
+        return false;
     }
     // Only the typed quest reader may use this narrow contact path. The
     // canonical mutation still requires exact original metadata/contact and a

@@ -39,6 +39,7 @@
 #include "resident_actor.hpp"
 #include "pending_resident_actor.hpp"
 #include "native_guest_host_runtime.hpp"
+#include "managed_ai_attention_native.hpp"
 #include "native_combat_capture.hpp"
 #include "native_npc_perception_capture.hpp"
 #include "pending_inventory_native.inc"
@@ -69,6 +70,7 @@ void diagnostic(const char* line) {
     } catch(...) {}
 }
 void clear_components() {
+    managed_ai_attention_native::clear();
     native_guest_host_runtime::close();
     resident::live().clear();
     resident::pending_residents().clear();native::publish_observer_scene({});
@@ -111,6 +113,7 @@ bool journal_release(int key){auto& h=journal_runtime::state().swallowed;if(key<
 void journal_blur(){journal_runtime::state().swallowed.fill(false);}
 void route_level_birth(const void* scene) noexcept{private_route_native::scene_birth(scene);}
 void shutdown(const void* scene,bool retiring) noexcept {
+    managed_ai_attention_native::clear();
     native_guest_host_runtime::close();
     pending_inventory::native_shutdown();
     stock_quest::owner_frame=false;
@@ -127,10 +130,11 @@ void shutdown(const void* scene,bool retiring) noexcept {
     local_id=u16(-1); last_valid={}; last_frame_report={}; last_visual_error={}; frames=0;
 }
 void frame(CActor* actor,const char* level) {
-    if(!playtest_enabled()){native_guest_host_runtime::close();return;}
+    managed_ai_attention_native::clear();
+    if(!playtest_enabled()){managed_ai_attention_native::clear();native_guest_host_runtime::close();return;}
     stock_quest::owner_frame=true;
     const auto now=FrameClock::now();
-    if(faulted){native_guest_host_runtime::close();return;}
+    if(faulted){managed_ai_attention_native::clear();native_guest_host_runtime::close();return;}
     if(!level || !*level) { shutdown(); return; }
     // Stock callbacks may have committed between owner frames. Invalidate the
     // publication witness BEFORE the transport poll, not its last HUD book.
@@ -253,6 +257,7 @@ void frame(CActor* actor,const char* level) {
         resident::live().update(actor,campaign_actions_blocked()&&!campaign_loot_passive_seal(),campaign_actions_blocked()||Device.Paused(),diagnostic);
         resident::pending_residents().update(actor,campaign_actions_blocked(),Device.Paused(),diagnostic);
         native_guest_host_runtime::update();
+        managed_ai_attention_native::refresh_owner_frame();
         // The owner supplies actual applied, live native Body poses from this
         // exact engine frame, not input or a peer's predicted coordinates.
         // Match the companion model already chosen for native host display.

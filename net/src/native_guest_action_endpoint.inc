@@ -21,7 +21,12 @@ std::optional<native_guest_action::Outcome> Endpoint::native_guest_action_view(c
     if(!role||!response||!p_->action_guest_owns(response->ack,now))return {};
     // Do not allow speculative retries after timeout. A mutation might
     // already be committed; only its matching receipt/new role clears it.
-    if(p_->native_guest_action_outstanding)return na::Outcome{now-p_->native_guest_action_sent<std::chrono::seconds(3)?na::Status::waiting:na::Status::recovery};
+    if(p_->native_guest_action_outstanding){
+        // A stock world drop can need its native ALife/Level appearance
+        // witness for up to eight seconds. Waiting is not a new request.
+        const auto limit=p_->native_guest_action_outstanding->verb==na::Verb::drop_medkit?std::chrono::seconds(10):std::chrono::seconds(3);
+        return na::Outcome{now-p_->native_guest_action_sent<limit?na::Status::waiting:na::Status::recovery};
+    }
     return response->value;
 }
 bool Endpoint::submit_native_guest_action(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& owner,native_guest_action::Verb verb){
