@@ -215,6 +215,7 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     managed_dialogue_panel::Panel dialogue_;
     ManagedViewInput managed_input_;
     ManagedActionPanel managed_actions_;
+    std::optional<std::uint16_t> managed_health_;
     std::optional<managed_rejoin::Origin> rejoin_origin_;
     bool automatic_pair_attempted_=false;
 #endif
@@ -485,6 +486,9 @@ public:
         if(GetBindedAction(key)==kQUIT){if(!journal_.visible())close();else (void)journal_press(SDL_SCANCODE_ESCAPE);}
     }
     void OnFrame()override{
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        managed_health_.reset(); // no previous frame's stale HP
+#endif
         if(closing_)return;
         if(!renderer_.live()||!level_matches(level_,source_)||!pInput||pInput->CurrentIR()!=this||
            !Device.b_is_Ready||Device.dwPrecacheFrame||!environment_valid()||
@@ -531,6 +535,7 @@ public:
 #endif
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         const auto managed_receipt=persistent_mode_?persistent_.motion_receipt():std::nullopt;
+        if(managed_receipt)managed_health_=persistent_.verified_health(now);
         if(managed_receipt&&!rejoin_origin_&&native_managed_requested()){
             try{
                 rejoin_origin_=source_.link->rejoin_origin(managed_receipt->role);
@@ -613,7 +618,17 @@ public:
             journal_.draw();
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
             if(persistent_mode_){
-                if(persistent_.managed()){managed_dialogue_display::draw(dialogue_);managed_action_display::draw(managed_actions_,font);}
+                if(persistent_.managed()){
+                    managed_dialogue_display::draw(dialogue_);managed_action_display::draw(managed_actions_,font);
+                    // Pure presentation from this owner frame's exact solved
+                    // health, not the story actor, cached meter or local prediction.
+                    if(managed_health_&&Device.dwWidth>=320&&Device.dwHeight>=240){
+                        const auto old=font->GetColor();const auto hp=unsigned(*managed_health_);
+                        font->SetColor(hp<=250?0xffef6666:0xffe6d9ba);
+                        font->Out(float(Device.dwWidth)-155.f,float(Device.dwHeight)-45.f,"HP %u.%u%%",hp/10,hp%10);
+                        font->SetColor(old);
+                    }
+                }
                 observer_action_display::draw(actions_,true);
             }
             else

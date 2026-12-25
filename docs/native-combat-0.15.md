@@ -9,6 +9,15 @@ carry precisely their original layout and reject the new local aim kind.
   domains remain disjoint (story host, canonical NPC, managed companion).
   Bounded snapshots never contain the recipient's own companion grant or
   attach to an ordinary NPC with the same numeric identifier.
+* A new explicit optional timed subscription carries each row's known actual
+  host source age. Legacy OV9 subscribers retain their exact prior wire
+  shape and old hosts ignore the extra subscription. The native recipient
+  expires each timed row using original source age plus local time since
+  receipt; an unchanged reliable heartbeat cannot restart the full 500 ms
+  window from zero. This is not a measurement of unknown one-way transit.
+  An empty expired timed view suppresses fallback to the old visual cache.
+  Actual nearby native NPC death clips also use that timed projection, while
+  the independent settled native corpse snapshot takes priority.
 * The real stock host/NPC `CWeapon` must be the current visible active
   inventory item. The extended observation includes actual addon flags,
   zoom, current state, actual model identity validated against the installed
@@ -35,7 +44,8 @@ carry precisely their original layout and reject the new local aim kind.
   therefore cannot manufacture held gear or actual combat. Actual managed
   death requires separate terminal native condition/lifecycle evidence before
   the owner is retired; it cannot be inferred from a missing live HP/body
-  receipt. Existing stock NPC death/corpse visual observation is unchanged.
+  receipt. Old clients retain their original stock NPC death/corpse path;
+  timed native clients use the exact source-age-bounded nearby death clip.
 
 `native_combat_codec` and `native_combat_enet` validate typed boundaries,
 actual ENet fixture subscription and role ACK, no self row, old wire

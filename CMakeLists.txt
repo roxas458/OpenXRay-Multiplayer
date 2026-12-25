@@ -102,6 +102,8 @@ if(OXRMP_TESTS)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_guest_dialogue_deferred.py")
     add_test(NAME probe_reliable_priority_source COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_probe_reliable_priority.py")
+    add_test(NAME native_combat_freshness_source COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_combat_freshness.py")
     add_test(NAME native_combat_relevance_source COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_combat_relevance.py")
     add_test(NAME local_freeplay_relay_source COMMAND "${Python3_EXECUTABLE}" -B
@@ -110,6 +112,8 @@ if(OXRMP_TESTS)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_guest_pickup_transport.py")
     add_test(NAME observer_pairing_retry_source COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_observer_pairing_retry.py")
+    add_test(NAME managed_health_display_source COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_health_display.py")
     add_test(NAME managed_initial_pairing_source COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_initial_pairing.py")
     add_test(NAME explicit_managed_reconnect_source COMMAND "${Python3_EXECUTABLE}" -B

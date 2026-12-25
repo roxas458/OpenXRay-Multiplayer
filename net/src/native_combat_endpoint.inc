@@ -3,9 +3,18 @@ bool Endpoint::request_native_combat(const bootstrap::Offer& verified,const pers
     const auto own=native_guest_actor_view(verified,local,grant);
     if(!own||!p_->remote||!probe_control_room(p_->remote))return false;
     const nc::Scope scope{own->offer,own->grant,own->world,own->sequence,native_guest_actor::game_identity(*own)};
-    if(p_->native_combat_request)return nc::same_owner(*p_->native_combat_request,scope);
-    if(!send_bytes(p_->remote,nc::wire::encode({nc::Op::subscribe,scope,0,{}})))return false;
-    p_->native_combat_request=scope;return true;
+    if(p_->native_combat_request&&!nc::same_owner(*p_->native_combat_request,scope))return false;
+    if(!p_->native_combat_request){
+        if(!send_bytes(p_->remote,nc::wire::encode({nc::Op::subscribe,scope,0,{}})))return false;
+        p_->native_combat_request=scope;
+    }
+    // Legacy hosts safely ignore the new subscription and continue sending
+    // their original snapshots. Only an explicit upgrade receives timed rows.
+    if(!p_->native_combat_timed_requested){
+        if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,nc::wire::encode({nc::Op::subscribe_timed,scope,0,{}})))return false;
+        p_->native_combat_timed_requested=true;
+    }
+    return true;
 }
 bool Endpoint::capture_native_combat()const{
     if(!p_->server||!p_->dropin||!is_ready()||!p_->ground_open()||!p_->entity_base)return false;
@@ -33,8 +42,10 @@ bool Endpoint::publish_native_managed_combat(const std::vector<native_combat::Ma
     p_->native_managed_combat_rows=std::move(rows);p_->native_managed_combat_sampled=now;return true;
 }
 native_combat::View Endpoint::native_combat_view(const bootstrap::Offer& verified)const{
+    namespace nc=native_combat;
     const auto now=Clock::now();const auto live=dropin_offer();const auto& own=p_->native_guest_actor_mirror.view();const auto& f=p_->native_combat_mirror.view();
     if(!live||!bootstrap::same(*live,verified)||!p_->native_combat_current(now)||!own||!own->row||!f||
-       !native_combat::same_owner(*p_->native_combat_request,f->scope)||now-p_->native_combat_received>=std::chrono::milliseconds(500))return {};
-    return native_npc_identity::matches({*own->row,own->grant,own->sequence},f->scope)?f:native_combat::View{};
+       !nc::same_owner(*p_->native_combat_request,f->scope)||now<p_->native_combat_received||
+       !native_npc_identity::matches({*own->row,own->grant,own->sequence},f->scope))return {};
+    return nc::presentation(f,std::chrono::duration_cast<std::chrono::milliseconds>(now-p_->native_combat_received).count());
 }

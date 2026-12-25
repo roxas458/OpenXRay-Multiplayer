@@ -83,9 +83,17 @@ int main()try{
     CHECK(!guest.native_combat_view(o)&&!old.native_combat_view(lo));
     CHECK(!guest.request_native_combat(o,wrong,grant)&&!guest.request_native_combat(o,member,grant+1));
     CHECK(guest.request_native_combat(o,member,grant)&&guest.request_native_combat(o,member,grant));
-    wait("current stock observed world visual",[&]{pump();auto v=guest.native_combat_view(o);const auto* h=nc::match(v,nc::Domain::host,0,model);const auto* n=nc::match(v,nc::Domain::npc,npc.id,model);return v&&v->rows.size()==2&&h&&n&&h->stock.kind==vo::Kind::aim&&n->stock.kind==vo::Kind::fire;});
+    wait("current stock observed world visual",[&]{pump();auto v=guest.native_combat_view(o);const auto* h=nc::match(v,nc::Domain::host,0,model);const auto* n=nc::match(v,nc::Domain::npc,npc.id,model);return v&&v->op==nc::Op::timed_snapshot&&v->source_age_ms.size()==2&&v->rows.size()==2&&h&&n&&h->stock.kind==vo::Kind::aim&&n->stock.kind==vo::Kind::fire;});
     wait("old wire deliberately excludes new actual state",[&]{pump();auto v=old.visual_overlay_view(lo);return v&&v->rows.size()==2&&!v->rows[0].actual&&v->rows[0].kind==vo::Kind::idle;});
     CHECK(!old.native_combat_view(lo)&&!host.publish_native_managed_combat({sample_managed()})); // no admitted role, no local/remote visual authority
+    // A real later reliable heartbeat from the unchanged, still valid native
+    // sample must carry its original nonzero age, not manufacture a new clip.
+    capture=false;
+    wait("same aged stock combat repair",[&]{pump();const auto v=guest.native_combat_view(o);return v&&v->op==nc::Op::timed_snapshot&&v->rows.size()==2&&v->source_age_ms.size()==2&&
+        std::all_of(v->source_age_ms.begin(),v->source_age_ms.end(),[](auto age){return age>=150&&age<nc::source_ttl_ms;});});
+    capture=true;
+    wait("new genuine stock capture",[&]{pump();const auto v=guest.native_combat_view(o);return v&&v->op==nc::Op::timed_snapshot&&v->rows.size()==2&&v->source_age_ms.size()==2&&
+        std::all_of(v->source_age_ms.begin(),v->source_age_ms.end(),[](auto age){return age<100;});});
     dense=true;
     wait("nearest actual combat despite dense far census",[&]{pump();const auto v=guest.native_combat_view(o);const auto* shooter=nc::match(v,nc::Domain::npc,nearby.id,model);
         return shooter&&shooter->stock.kind==vo::Kind::fire&&shooter->stock.clip==attack&&v->rows.size()==3&&

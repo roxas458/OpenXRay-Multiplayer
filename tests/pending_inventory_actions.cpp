@@ -49,7 +49,38 @@ int main(){
         CHECK(!custody.snapshot(previous));
         const auto next=custody.acquire(previous,born.mark());CHECK(next&&*next==state->front().state);
         CHECK(!custody.snapshot(previous)&&!custody.acquire(previous,other.mark())&&!custody.retire(other.mark(),*next));
+        // Fixture of an audited actual passive native PM acquired by a
+        // later provider; the first managed starter above remains PM-free.
         auto changed=*next;changed.money=271u;changed.items[1].count=1;
+        changed.items.push_back({6,personal::Kind::pm,1,537,4});
+        CHECK(pi::managed_state(changed)&&!pi::legacy_state(changed)&&pi::legacy_state(personal::starter()));
+        const auto persisted=personal::encode(*managed,{state->front().expected_revision,changed});
+        const auto decoded=personal::decode(*managed,persisted);
+        CHECK(!persisted.empty()&&persisted[4]==2&&decoded&&decoded->revision==state->front().expected_revision&&decoded->state==changed);
+        auto duplicate=changed;duplicate.items.push_back({7,personal::Kind::pm,1,900,0});CHECK(!pi::managed_state(duplicate));
+        auto equipped=changed;equipped.hand=6;CHECK(!pi::managed_state(equipped));
+        auto loose=changed;loose.items.push_back({7,personal::Kind::ammo9x18,64,1000,0});
+        CHECK(pi::managed_state(loose)&&!pi::legacy_state(loose)&&pi::managed_unit_count(loose.items.back())==1&&pi::managed_carry_units(loose)==5);
+        auto ammo_only=*next;ammo_only.items.push_back({7,personal::Kind::ammo9x18,64,1000,0});
+        CHECK(pi::managed_state(ammo_only)&&!pi::legacy_state(ammo_only));
+        auto extra_box=loose;extra_box.items.push_back({8,personal::Kind::ammo9x18,1,1000,0});
+        CHECK(!pi::managed_state(extra_box)&&!pi::legacy_state(extra_box));
+        auto oversized_box=loose;oversized_box.items.back().count=65;
+        CHECK(!pi::managed_state(oversized_box)&&!pi::legacy_state(oversized_box));
+        auto damaged_box=loose;damaged_box.items.back().condition=999;CHECK(!pi::managed_state(damaged_box));
+        auto loaded_box=loose;loaded_box.items.back().rounds=1;CHECK(!pi::managed_state(loaded_box));
+        auto full_box=loose;full_box.items.front().count=60;CHECK(pi::managed_carry_units(full_box)==64&&pi::managed_state(full_box));
+        full_box.items.front().count=61;CHECK(!pi::managed_state(full_box));
+        auto overflow=changed;overflow.items.back().rounds=9;CHECK(!pi::managed_state(overflow));
+        overflow=changed;overflow.items.back().condition=1001;CHECK(!pi::managed_state(overflow));
+        overflow=changed;overflow.items.back().count=2;CHECK(!pi::managed_state(overflow));
+        overflow=changed;overflow.items.front().count=61;CHECK(pi::managed_state(overflow)); // total = 64
+        overflow.items.front().count=62;CHECK(!pi::managed_state(overflow));
+        auto unknown=changed;unknown.money.reset();CHECK(!pi::managed_state(unknown));
+        changed=loose; // preserve the exact box through capture, rebind, sealed save and restoration.
+        const auto equipment_bytes=personal::encode(*managed,{state->front().expected_revision,changed});
+        const auto equipment_decoded=personal::decode(*managed,equipment_bytes);
+        CHECK(equipment_decoded&&equipment_decoded->state==changed);
         CHECK(custody.retire(born.mark(),changed));
         const auto saved=custody.snapshot(previous);CHECK(saved&&saved->members.front().state==changed);
         const managed_supply::TransportWorld old_world{profile,{{1,2},{3,4}},campaign,dir,18,71,0};
@@ -77,6 +108,19 @@ int main(){
         const personal::CheckpointKey rebound{missing.level,715,900};
         CHECK(store.seal_checkpoint(profile,campaign,rebound,recovered->members).status==personal::Status::created);
         CHECK(store.load_checkpoint(profile,campaign,rebound).members.front().state==changed);
+        // Same immutable exact state must be re-created only through the
+        // managed native provider, not the legacy logical-only item book.
+        const auto pm_group=store.load_checkpoint(profile,campaign,target);
+        CHECK(pi::exact_group(pm_group,*managed,true)&&!pi::exact_group(pm_group,*managed,false));
+        CHECK(!pi::prepare(store,profile,campaign,target,*managed,pi::Approval::returning,proof));
+        const auto pm_return=pi::prepare(store,profile,campaign,target,*managed,pi::Approval::returning,proof,true);
+        CHECK(pm_return&&pm_return->front().state==changed);
+        managed_supply::Handoff restored_pm;const managed_supply::Source pm_source{profile,campaign,target,pm_return->front()};
+        lifetime::Owner after_load;
+        const auto actual_pm=restored_pm.acquire(pm_source,after_load.mark());
+        CHECK(actual_pm&&*actual_pm==changed&&actual_pm->items[3].kind==personal::Kind::pm&&actual_pm->items[3].condition==537&&actual_pm->items[3].rounds==4);
+        CHECK(actual_pm->items.back().kind==personal::Kind::ammo9x18&&actual_pm->items.back().count==64);
+        CHECK(restored_pm.retire(after_load.mark(),*actual_pm));
         auto stocked=changed;stocked.items.front().count=3;
         const personal::CheckpointKey stock_key{missing.level,714,900};
         CHECK(store.seal_checkpoint(profile,campaign,stock_key,{{*managed,state->front().expected_revision,stocked}}).status==personal::Status::created);

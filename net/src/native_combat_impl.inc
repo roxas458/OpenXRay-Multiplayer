@@ -10,7 +10,7 @@ bool native_combat_current(Clock::time_point now)const{
        !observer_guest_current(native_combat_request->token,now)||native_combat_request->grant!=observer_permit->key.serial||
        native_combat_request->world!=observer_permit->key.epoch||native_combat_request->identity.member!=observer_pair_claim->member)return false;
     const auto& row=native_guest_actor_mirror.view();
-    return row&&row->row&&now-native_guest_actor_received<native_guest_view_ttl&&
+    return row&&row->row&&now>=native_guest_actor_received&&now-native_guest_actor_received<native_guest_view_ttl&&
         native_npc_identity::matches({*row->row,row->grant,row->sequence},*native_combat_request);
 }
 bool managed_combat_current(ENetPeer* peer,const Probe& probe,const native_combat::ManagedSample& source,Clock::time_point now)const{
@@ -26,16 +26,17 @@ bool flush_native_combat(ENetPeer* peer,Probe& p,Clock::time_point now){
     if(stage.sequence==UINT32_MAX||now-stage.considered<std::chrono::milliseconds(80))return true;
     stage.considered=now; // at most one full local relevance ranking per 80ms
     nc::Rows rows;
-    if(now-visual_sampled<std::chrono::milliseconds(400)&&agent_roster_host.complete&&agent_roster_host.epoch==ground_generation&&
+    if(now>=visual_sampled&&now-visual_sampled<std::chrono::milliseconds(nc::source_ttl_ms)&&agent_roster_host.complete&&agent_roster_host.epoch==ground_generation&&
        now-agent_roster_sampled<std::chrono::seconds(3)){
         for(const auto& row:native_combat_world_rows){
-            if(row.domain==nc::Domain::host){if(!host_preview_actor||now-host_preview_sampled>=std::chrono::milliseconds(400)||host_preview_actor->model!=row.model||host_preview_actor->cm!=row.cm||host_preview_actor->yaw!=row.yaw)continue;}
+            if(row.domain==nc::Domain::host){if(!host_preview_actor||now<host_preview_sampled||now-host_preview_sampled>=std::chrono::milliseconds(nc::source_ttl_ms)||host_preview_actor->model!=row.model||host_preview_actor->cm!=row.cm||host_preview_actor->yaw!=row.yaw)continue;}
             else {const auto a=campaign.agent(row.id);if(!a||a->level!=c.lease.offer().base.level||a->position!=row.cm||a->yaw!=row.yaw||a->health!=row.stock.health||
                      a->life!=(row.stock.kind==nc::Kind::death?AgentLife::dead:AgentLife::alive))continue;}
             rows.push_back(row);
         }
     }
-    if(now-native_managed_combat_sampled<std::chrono::milliseconds(400)&&now-companion_scene_sampled<std::chrono::milliseconds(400)){
+    if(now>=native_managed_combat_sampled&&now>=companion_scene_sampled&&
+       now-native_managed_combat_sampled<std::chrono::milliseconds(nc::source_ttl_ms)&&now-companion_scene_sampled<std::chrono::milliseconds(nc::source_ttl_ms)){
         for(const auto& source:native_managed_combat_rows){
             // Overlay is attached only to an existing current other managed
             // private visual, never a new body, recipient self or a stale grant.
@@ -52,7 +53,17 @@ bool flush_native_combat(ENetPeer* peer,Probe& p,Clock::time_point now){
     if(now-stage.sent<std::chrono::milliseconds(80)||(stage.last&&*stage.last==rows&&now-stage.sent<std::chrono::milliseconds(250)))return true;
     const auto key=c.input.key();const nc::Scope scope{c.lease.offer().token,key.serial,key.epoch,actor.sequence,native_guest_actor::game_identity(*actor.identity)};
     if(scope.world!=ground_generation)return true;
-    if(!send_bytes(peer,nc::wire::encode({nc::Op::snapshot,scope,stage.sequence+1,rows})))return false;
+    nc::Frame frame{stage.timed?nc::Op::timed_snapshot:nc::Op::snapshot,scope,stage.sequence+1,rows,{}};
+    if(stage.timed)for(const auto& row:rows){
+        // The visual and the body must both have been actually sampled;
+        // choose the older timestamp when the observation uses both sources.
+        const auto sampled=row.domain==nc::Domain::companion?(std::min)(native_managed_combat_sampled,companion_scene_sampled):
+            row.domain==nc::Domain::host?(std::min)(visual_sampled,host_preview_sampled):visual_sampled;
+        const auto age=std::chrono::duration_cast<std::chrono::milliseconds>(now-sampled).count();
+        if(now<sampled||age<0||age>=nc::source_ttl_ms)return true;
+        frame.source_age_ms.push_back(std::uint16_t(age));
+    }
+    if(!send_bytes(peer,nc::wire::encode(frame)))return false;
     ++stage.sequence;stage.last=rows;stage.sent=now;return true;
 }
 bool service_native_combat(const ENetEvent& e,const std::uint8_t* d,std::size_t n,Clock::time_point now){
@@ -60,16 +71,21 @@ bool service_native_combat(const ENetEvent& e,const std::uint8_t* d,std::size_t 
     if(e.channelID!=0||!observer_loopback(e.peer))return true;
     const auto f=nc::wire::decode(d,n);
     if(server){
-        if(!f||f->op!=nc::Op::subscribe||!native_guest_actor_host_enabled)return true;
+        if(!f||!nc::subscription(f->op)||!native_guest_actor_host_enabled)return true;
         auto it=probes.find(e.peer);if(it==probes.end()||!it->second.native_guest_capable||!it->second.control)return true;
         auto& p=it->second;auto& c=*p.control;auto& a=c.native_guest;
         if(a.retired||!a.identity||!a.sequence||!observer_paired(e.peer,p,now)||!native_guest_source_current(c,now))return true;
-        if(native_npc_identity::matches({*a.identity,c.input.key().serial,a.sequence},f->scope)&&!a.combat.request)a.combat.request=f->scope;
+        if(native_npc_identity::matches({*a.identity,c.input.key().serial,a.sequence},f->scope)){
+            auto& stage=a.combat;
+            if(!stage.request)stage.request=f->scope;
+            if(f->op==nc::Op::subscribe_timed&&nc::same_owner(*stage.request,f->scope)&&!stage.timed){stage.timed=true;stage.last.reset();}
+        }
         return true;
     }
     if(e.peer!=remote||!native_combat_current(now))return true;
     if(!f)return false;
-    if(f->op==nc::Op::subscribe||!nc::same_owner(*native_combat_request,f->scope)||f->sequence<=native_combat_mirror.sequence())return true;
+    if(nc::subscription(f->op)||(f->op==nc::Op::timed_snapshot&&!native_combat_timed_requested)||
+       (native_combat_mirror.timed()&&f->op==nc::Op::snapshot)||!nc::same_owner(*native_combat_request,f->scope)||f->sequence<=native_combat_mirror.sequence())return true;
     const auto& own=native_guest_actor_mirror.view();if(!own||!own->row)return true;
     if(!native_combat_mirror.apply({*own->row,own->grant,own->sequence},*f))return false;
     native_combat_received=now;return true;

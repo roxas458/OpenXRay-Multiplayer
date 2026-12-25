@@ -52,6 +52,7 @@ int main(){
         CHECK(!pi::prepare(store,profile,*campaign,key,*member,pi::Approval::returning,witness,true,&returning)&&!returning);
         const auto group=pi::prepare(store,profile,*campaign,key,*member,pi::Approval::first,witness,true,&first);
         CHECK(group&&group->size()==1&&group->front().state==personal::managed_starter()&&first);
+        CHECK(std::none_of(group->front().state.items.begin(),group->front().state.items.end(),[](const auto& item){return item.kind==personal::Kind::pm;}));
         CHECK(pi::prepare(store,profile,*campaign,key,*member,pi::Approval::first,witness,true,&returning)&&!returning);
         CHECK(pi::prepare(store,profile,*campaign,key,*member,pi::Approval::returning,witness,true,&returning)&&!returning);
         hor::Gate later;CHECK(!later.await_first(owner,hor::Life::alive,candidate)); // no longer pristine

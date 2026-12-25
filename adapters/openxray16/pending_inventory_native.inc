@@ -525,7 +525,7 @@ public:
                 auto group=store.load_checkpoint(a->package.target,a->package.campaign,a->key());
                 if(!exact_group(group,a->binding,managed_requested())){frozen_=false;return blocked;}rows=std::move(group.members);
             }
-            if(rows.size()!=1||!same(rows.front().key,a->binding)||(managed_requested()?!managed_state(rows.front().state):(!personal::valid(rows.front().state)||medkit_count(rows.front().state)>1))){
+            if(rows.size()!=1||!same(rows.front().key,a->binding)||(managed_requested()?!managed_state(rows.front().state):!legacy_state(rows.front().state))){
                 frozen_=false;return blocked;
             }
             const auto& scope=proof->data->party;
@@ -581,7 +581,7 @@ public:
             return {CaptureState::blocked,{},{},{}};
         }
         if(auto arrived=private_route_native::capture_for_writer()){
-            if(arrived->state==CaptureState::captured&&arrived->members.size()==1&&(managed_requested()?managed_state(arrived->members.front().state):(personal::valid(arrived->members.front().state)&&medkit_count(arrived->members.front().state)<=1))){
+            if(arrived->state==CaptureState::captured&&arrived->members.size()==1&&(managed_requested()?managed_state(arrived->members.front().state):legacy_state(arrived->members.front().state))){
                 known_=arrived->members.front().key;return std::move(*arrived);
             }
             return {CaptureState::blocked,{},{},{}};
@@ -616,7 +616,7 @@ public:
             const auto snapshot=book_->snapshot();
             if(!snapshot)return {CaptureState::blocked,{},{},{}}; // includes a private kit still on the ground
             auto rows=book_->checkpoint_members<personal::CheckpointMember>(*snapshot);
-            if(!rows||rows->size()!=1||!same(rows->front().key,a->binding)||medkit_count(rows->front().state)>1)return {CaptureState::blocked,{},{},{}};
+            if(!rows||rows->size()!=1||!same(rows->front().key,a->binding)||!legacy_state(rows->front().state))return {CaptureState::blocked,{},{},{}};
             return {CaptureState::captured,a->package.target,a->package.campaign,std::move(*rows)};
         }
         return {CaptureState::blocked,{},{},{}};

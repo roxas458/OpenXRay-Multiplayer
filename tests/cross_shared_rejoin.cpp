@@ -24,7 +24,8 @@ int main(){
     const auto image=[](const char* text){const checkpoint_file::Header h{UINT32_MAX,7,128};return party_disk::capture(h.data(),text,std::strlen(text));};
     const auto old=image("source zaton checkpoint"),loaded=image("selected old jupiter checkpoint"),later=image("another jupiter checkpoint");CHECK(old&&loaded&&later);
     const personal::CheckpointKey old_key{old_level,old->receipt,old->bytes.size()},target_key{new_level,loaded->receipt,loaded->bytes.size()},later_key{new_level,later->receipt,later->bytes.size()};
-    auto old_state=personal::managed_starter();old_state.money=999;auto target_state=old_state;target_state.money=123;target_state.health=500;target_state.items[0].count=3;
+    auto old_state=personal::managed_starter();old_state.money=999;old_state.items.push_back({6,personal::Kind::pm,1,537,3});
+    auto target_state=old_state;target_state.money=123;target_state.health=500;target_state.items[0].count=3;target_state.items.back().condition=341;target_state.items.back().rounds=1;
     CHECK(store.seal_checkpoint(source,*campaign,old_key,{{*member,1,old_state}}).status==personal::Status::created);
     CHECK(store.seal_checkpoint(target,*campaign,target_key,{{*member,1,target_state}}).status==personal::Status::created);
     CHECK(store.seal_checkpoint(target,*campaign,later_key,{{*member,1,old_state}}).status==personal::Status::created);

@@ -75,7 +75,7 @@ int main(){
     ExplicitHistory history;CHECK(!history.prior()&&!history.unavailable());history.remember(*source);
     CHECK(history.prior()&&history.prior()->socket==source->socket&&!history.unavailable());
     personal::CheckpointMember bag{*member,5,personal::managed_starter()};
-    bag.state.money=321;bag.state.health=449;
+    bag.state.money=321;bag.state.health=449;bag.state.items.push_back({6,personal::Kind::pm,1,567,6});
     CHECK(returning_group({personal::Status::restored,{bag}},*member));
     CHECK(!returning_group({personal::Status::missing,{}},*member));
     const personal::Store store(home);

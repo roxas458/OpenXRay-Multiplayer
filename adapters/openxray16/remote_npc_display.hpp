@@ -506,7 +506,11 @@ public:
         update_host(peer,verified,now,created,actions.get(),combat);
         update_companions(peer,verified,now,created,combat);
         const auto corpses=update_corpses(peer,verified,now,created);
-        update_deaths(actions.get(),now,created,corpses);
+        // The timed native stream owns its nearest actual death clips as
+        // well as living combat. An explicitly empty timed set prevents an
+        // expired old legacy action from resurrecting an already hidden clip.
+        const auto actual_deaths=native_combat::timed_deaths(combat);
+        update_deaths(actual_deaths?&*actual_deaths:actions.get(),now,created,corpses);
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         // Independent renderer-only host dropped items, scoped to this exact
         // persistent owner. Never feed stock or old projected pickup logic.

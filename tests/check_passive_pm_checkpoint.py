@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Read-only durable passive PM compatibility and no-enrollment/active-action grant."""
+from pathlib import Path
+root=Path(__file__).resolve().parents[1]
+def read(n):return (root/n).read_text(encoding="utf-8-sig")
+def between(s,a,b):return s[s.index(a):s.index(b,s.index(a))]
+def ordered(s,*tokens):
+    at=0
+    for token in tokens:at=s.index(token,at)+len(token)
+a="adapters/openxray16/"
+provider=read(a+"pending_inventory_activation.hpp")
+units=between(provider,"inline unsigned managed_unit_count(","inline bool managed_state(")
+ordered(units,"row.kind==personal::Kind::ammo9x18?1u:row.count","managed_carry_units(","units+=managed_unit_count(row)")
+shape=between(provider,"inline bool managed_state(","inline bool legacy_state(")
+ordered(shape,"personal::valid(state)","!state.health","state.hand","state.outfit","state.detector","!state.money",
+        "personal::Kind::pm","++passive_pm>1","item.count!=1","personal::Kind::ammo9x18","++passive_ammo>1","item.count>64","resident_inventory::supplies","managed_carry_units(state)<=personal::capacity")
+legacy=between(provider,"inline bool legacy_state(","using Witness=")
+ordered(legacy,"personal::valid(state)","medkit_count(state)>1","!state.money||state.hand||state.outfit||state.detector","row.kind==personal::Kind::pm||row.kind==personal::Kind::ammo9x18",
+        "managed?managed_state(row.state):legacy_state(row.state)")
+profile=read("core/include/oxrmp/personal_profile.hpp")
+valid=between(profile,"inline bool valid(const State&","inline State starter()")
+assert "i.condition>1000" in valid and "i.kind==Kind::pm" in valid and "i.rounds>(i.kind==Kind::pm?8u:0u)" in valid and "single&&i.count!=1" in valid
+starter=between(profile,"inline State managed_starter()","struct Record")
+assert "Kind::pm" not in starter and "Kind::ammo9x18" not in starter
+ordered(profile,"inline Bytes encode(","i.condition,2","i.rounds,1","inline std::optional<Record> decode(","entry.condition=u16()","entry.rounds=")
+first=provider[provider.index("inline std::optional<std::vector<personal::CheckpointMember>> prepare("):]
+ordered(first,"Approval::first","StarterKit::managed_supplies","store.seal_checkpoint(","state==personal::managed_starter()","FirstEnrollment(")
+runtime=read(a+"pending_inventory_native.inc")
+assert "managed_requested()?!managed_state(rows.front().state):!legacy_state(rows.front().state)" in runtime
+assert "managed_requested()?managed_state(arrived->members.front().state):legacy_state(arrived->members.front().state)" in runtime
+assert "!legacy_state(rows->front().state)" in runtime
+handoff=read(a+"managed_supply_checkpoint.hpp")
+ordered(handoff,"bool retire(","pending_inventory::managed_state(audited)","captured_=audited","snapshot_live(","pending_inventory::managed_state(audited)",
+        "durable.member.expected_revision,audited","snapshot(","durable.member.expected_revision,*captured_")
+rollback=read(a+"host_only_rollback.hpp")
+assert "pending_inventory::exact_group(group,*member,c.managed_supplies)" in rollback
+assert "group->state==personal::managed_starter()" in rollback
+for name in ("cold_shared_rejoin.hpp","cross_shared_rejoin.hpp","manual_shared_rejoin.hpp","managed_rejoin.hpp"):
+    assert "pending_inventory::exact_group(" in read(a+name)
+supplies=read(a+"resident_inventory.hpp")
+catalog=between(supplies,"supplies{{","}};")
+assert "Kind::pm" not in catalog and "Kind::ammo9x18" not in catalog
+debit=read(a+"managed_supply_debit.hpp")
+ordered(debit,"bool supply(","resident_inventory::supplies", "project(","!supply(kind)","auto after=before","pending_inventory::managed_state(after)")
+print("PASSIVE_PM_CHECKPOINT_SOURCE_OK exact passive PM and one ammo box, physical-unit count, no starter/equip grant; existing codec, immutable group and recovery routes")

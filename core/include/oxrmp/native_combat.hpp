@@ -14,6 +14,7 @@ using native_npc_identity::same_owner;
 using Stock=visual_overlay::StockState;
 using Kind=visual_overlay::Kind;
 constexpr std::size_t max_rows=12;
+constexpr std::uint16_t source_ttl_ms=400,view_ttl_ms=500;
 enum class Domain:std::uint8_t {host,npc,companion};
 struct Row {
     Domain domain{};std::uint64_t id{},birth{},role{},step{},model{},held{};Stock stock{};
@@ -44,7 +45,7 @@ inline bool valid(const Row& r){
 inline Rows recipient_rows(Rows rows,const std::array<std::int32_t,3>& own){
     const auto distance=[&](const Row& row){double sq=0.;for(unsigned axis=0;axis<3;++axis){const auto d=double(row.cm[axis])-own[axis];sq+=d*d;}return sq;};
     rows.erase(std::remove_if(rows.begin(),rows.end(),[&](const Row& row){return distance(row)>16000.*16000.;}),rows.end());
-    const auto rank=[&](const Row& row){return std::tuple(row.domain==Domain::npc,row.stock.kind==Kind::death,row.stock.kind==Kind::idle,distance(row),row.key());};
+    const auto rank=[&](const Row& row){return std::tuple(row.domain==Domain::npc,row.stock.kind==Kind::idle,distance(row),row.key());};
     std::sort(rows.begin(),rows.end(),[&](const Row& a,const Row& b){return rank(a)<rank(b);});
     if(rows.size()>max_rows)rows.resize(max_rows);
     std::sort(rows.begin(),rows.end(),[](const Row& a,const Row& b){return a.key()<b.key();});
@@ -70,19 +71,24 @@ inline std::optional<visual_overlay::Row> overlay(const Row& r){
     if(!r.stock.clip)out.kind=Kind::idle; // no inferred animation: real prop only
     return out; // local renderer only; legacy valid()/wire rejects Kind::aim
 }
-enum class Op:std::uint8_t {subscribe=1,snapshot=2,withdraw=3};
-struct Frame {Op op;Scope scope;std::uint32_t sequence{};Rows rows;};
+enum class Op:std::uint8_t {subscribe=1,snapshot=2,withdraw=3,subscribe_timed=4,timed_snapshot=5};
+inline bool subscription(Op op){return op==Op::subscribe||op==Op::subscribe_timed;}
+struct Frame {Op op;Scope scope;std::uint32_t sequence{};Rows rows;std::vector<std::uint16_t> source_age_ms{};};
 inline bool valid(const Frame& f){
     if(!native_npc_identity::valid(f.scope))return false;
-    if(f.op==Op::subscribe)return !f.sequence&&f.rows.empty();
-    if(f.op==Op::withdraw)return f.sequence&&f.rows.empty();
-    if(f.op!=Op::snapshot||!f.sequence||f.rows.size()>max_rows)return false;
+    if(subscription(f.op))return !f.sequence&&f.rows.empty()&&f.source_age_ms.empty();
+    if(f.op==Op::withdraw)return f.sequence&&f.rows.empty()&&f.source_age_ms.empty();
+    if((f.op!=Op::snapshot&&f.op!=Op::timed_snapshot)||!f.sequence||f.rows.size()>max_rows)return false;
+    if(f.op==Op::timed_snapshot){
+        if(f.source_age_ms.size()!=f.rows.size()||std::any_of(f.source_age_ms.begin(),f.source_age_ms.end(),[](auto n){return n>=source_ttl_ms;}))return false;
+    }else if(!f.source_age_ms.empty())return false;
     for(std::size_t i=0;i<f.rows.size();++i){const auto& r=f.rows[i];if(!valid(r)||(i&&!(f.rows[i-1].key()<r.key()))||(r.domain==Domain::companion&&r.id==f.scope.grant))return false;}
     return true;
 }
 namespace wire {
 namespace c=bootstrap::wire::codec;
-constexpr std::size_t header=87,width=84,limit=header+max_rows*width;
+constexpr std::size_t header=87,width=84,limit=header+max_rows*(width+2);
+static_assert(limit<1200,"Both OV9 formats remain one bounded scene receipt");
 inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=3&&d[0]=='O'&&d[1]=='V'&&d[2]==9;}
 inline Bytes encode(const Frame& f){
     if(!valid(f))return {};
@@ -92,16 +98,19 @@ inline Bytes encode(const Frame& f){
     for(const auto& r:f.rows){c::put(b,std::uint8_t(r.domain),1);for(auto v:{r.id,r.birth,r.role,r.step,r.model,r.held,r.stock.held_model,r.stock.clip})c::put(b,v,8);
         for(auto v:r.cm){c::put(b,std::uint32_t(v),4);}
         c::put(b,std::uint16_t(r.yaw),2);c::put(b,r.stock.health,2);c::put(b,std::uint8_t(r.stock.kind),1);c::put(b,r.addons,1);c::put(b,r.stock.zoom?1:0,1);}
+    if(f.op==Op::timed_snapshot)for(const auto age:f.source_age_ms)c::put(b,age,2);
     return b;
 }
 inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
-    if(!prefix(d,n)||n<header||n>limit||d[3]<1||d[3]>3)return {};
+    if(!prefix(d,n)||n<header||n>limit||d[3]<1||d[3]>5)return {};
     c::Reader r{d+4,n-4};Frame f{Op(d[3]),{r.token(),r.get(8),std::uint32_t(r.get(4)),std::uint32_t(r.get(4)),{}},std::uint32_t(r.get(4)),{}};
     auto& i=f.scope.identity;i.id=std::uint16_t(r.get(2));i.native_client=std::uint32_t(r.get(4));i.birth=r.get(8);for(auto& x:i.member)x=r.get(8);
-    const auto count=r.get(1);if(count>max_rows||r.n!=count*width)return {};
+    const bool timed=f.op==Op::timed_snapshot;
+    const auto count=r.get(1);if(count>max_rows||r.n!=count*(width+(timed?2:0)))return {};
     for(std::size_t n=0;n<count;++n){Row x;x.domain=Domain(r.get(1));x.id=r.get(8);x.birth=r.get(8);x.role=r.get(8);x.step=r.get(8);x.model=r.get(8);x.held=r.get(8);x.stock.held_model=r.get(8);x.stock.clip=r.get(8);
         for(auto& p:x.cm){const auto u=r.get(4);p=std::int32_t(u<=INT32_MAX?std::int64_t(u):std::int64_t(u)-4294967296LL);}const auto yaw=r.get(2);x.yaw=std::int16_t(yaw<=INT16_MAX?int(yaw):int(yaw)-65536);
         x.stock.health=std::uint16_t(r.get(2));x.stock.kind=Kind(r.get(1));x.addons=std::uint8_t(r.get(1));const auto zoom=r.get(1);if(zoom>1)return {};x.stock.zoom=zoom!=0;f.rows.push_back(x);}
+    if(timed)for(std::size_t i=0;i<count;++i)f.source_age_ms.push_back(std::uint16_t(r.get(2)));
     return !r.n&&valid(f)?std::optional<Frame>(std::move(f)):std::nullopt;
 }
 }
@@ -111,22 +120,53 @@ inline const Row* match(const View& view,Domain domain,std::uint64_t id,std::uin
     const auto key=std::tie(domain,id);const auto it=std::lower_bound(view->rows.begin(),view->rows.end(),key,[](const Row& r,const auto& k){return r.key()<k;});
     return it!=view->rows.end()&&it->key()==key&&it->model==model?&*it:nullptr;
 }
+// Preserve the known age of the actual source before it entered ENet. This
+// does not estimate an unknown one-way transit time. A delayed reliable
+// repair cannot grant a wholly new 500 ms presentation lifetime. Preserve
+// an explicit empty timed view on expiry: falling back to the separate old
+// ON animation cache would otherwise replay the very observation we hid.
+inline View presentation(const View& view,std::uint64_t elapsed_ms){
+    if(!view||!valid(*view))return {};
+    if(view->op!=Op::timed_snapshot)return elapsed_ms<view_ttl_ms?view:View{};
+    const auto fresh_age=[&](std::uint16_t age){return elapsed_ms<std::uint64_t(view_ttl_ms)-age;};
+    if(std::all_of(view->source_age_ms.begin(),view->source_age_ms.end(),fresh_age))return view;
+    Frame fresh{view->op,view->scope,view->sequence,{},{}};
+    for(std::size_t i=0;i<view->rows.size();++i)if(fresh_age(view->source_age_ms[i])){
+        fresh.rows.push_back(view->rows[i]);fresh.source_age_ms.push_back(view->source_age_ms[i]);
+    }
+    return std::make_shared<const Frame>(std::move(fresh));
+}
+inline std::optional<visual_overlay::Frame> timed_deaths(const View& view){
+    if(!view||view->op!=Op::timed_snapshot||!valid(*view))return {};
+    visual_overlay::Frame deaths{view->scope.token,view->scope.grant,view->sequence,{}};
+    for(const auto& row:view->rows)if(row.domain==Domain::npc&&row.stock.kind==Kind::death){
+        if(auto exact=overlay(row))deaths.rows.push_back(std::move(*exact));
+    }
+    return deaths; // even an empty timed projection suppresses legacy fallback
+}
 class Mirror final {
     struct Subject{std::uint64_t birth{},role{},step{};};
-    View view_;std::optional<Scope> scope_;std::uint32_t sequence_{};bool retired_=false;
+    View view_;std::optional<Scope> scope_;std::uint32_t sequence_{};bool retired_=false,timed_=false;
     std::map<std::uint64_t,Subject> subjects_; // bounded across transient withdrawals of rows
 public:
     bool apply(const native_guest_actor::View& own,const Frame& f){
-        if(retired_||!valid(f)||f.op==Op::subscribe||f.sequence<=sequence_||!native_npc_identity::matches(own,f.scope)||
+        if(retired_||!valid(f)||subscription(f.op)||(timed_&&f.op==Op::snapshot)||f.sequence<=sequence_||!native_npc_identity::matches(own,f.scope)||
            (scope_&&(!same_owner(*scope_,f.scope)||f.scope.actor_sequence<scope_->actor_sequence)))return false;
         auto next=subjects_;for(const auto& r:f.rows)if(r.domain==Domain::companion){const auto it=next.find(r.id);
             if(it!=next.end()&&(it->second.birth!=r.birth||it->second.role!=r.role||r.step<it->second.step))return false;
             if(it==next.end()&&next.size()>=256)return false;
             next[r.id]={r.birth,r.role,r.step};}
-        subjects_=std::move(next);scope_=f.scope;sequence_=f.sequence;
-        if(f.op==Op::withdraw){view_.reset();retired_=true;}else view_=std::make_shared<const Frame>(f);
+        subjects_=std::move(next);scope_=f.scope;sequence_=f.sequence;timed_=timed_||f.op==Op::timed_snapshot;
+        if(f.op==Op::withdraw){
+            // Explicit timed retirement also owns the empty presentation;
+            // do not let an independent legacy cache recreate the clip.
+            if(timed_)view_=std::make_shared<const Frame>(Frame{Op::timed_snapshot,f.scope,f.sequence,{},{}});
+            else view_.reset();
+            retired_=true;
+        }else view_=std::make_shared<const Frame>(f);
         return true;
     }
+    bool timed()const noexcept{return timed_;}
     std::uint32_t sequence()const noexcept{return sequence_;}
     const View& view()const noexcept{return view_;}
 };

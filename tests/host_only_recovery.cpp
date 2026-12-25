@@ -230,7 +230,7 @@ int main(int argc,char** argv){
     auto later=package(14);CHECK(gate.arm(owner,hor::Life::alive,later));
     CHECK(!gate.confirm_managed(owner,hor::Life::alive,*edge)); // old edge cannot consume new snapshot
     auto cargo=package(15,false);
-    personal::State supplies{};supplies.money=321;supplies.items={{1,personal::Kind::medkit,3,1000,0},{2,personal::Kind::bread,2,1000,0}};
+    personal::State supplies{};supplies.money=321;supplies.items={{1,personal::Kind::medkit,3,1000,0},{2,personal::Kind::bread,2,1000,0},{3,personal::Kind::pm,1,731,4}};
     CHECK(store.seal_checkpoint(profile,*campaign,hor::key(cargo.package),{{*member,1,supplies}}).status==personal::Status::created);
     hor::Gate legacy;CHECK(!legacy.arm(owner,hor::Life::alive,cargo));
     cargo.managed_supplies=true;

@@ -75,6 +75,15 @@ public:
         return managed()&&solved_current_&&last_solved_&&last_host_&&context(&level_)?
             std::optional<ManagedViewInput::Receipt>{{*last_host_,*managed_role_}}:std::nullopt;
     }
+    // A combat HUD can only display the actual currently installed body
+    // image. Cached OV1 or an unacknowledged role is not a health sample.
+    std::optional<std::uint16_t> verified_health(Clock::time_point now)const noexcept{
+        if(!motion_receipt()||!last_host_||!last_solved_||!last_solved_->sample||
+           !native_solved_body::valid(*last_solved_)||!(last_solved_->sample->body==last_host_->body)||
+           solved_at_==Clock::time_point{}||now<solved_at_||now-solved_at_>=std::chrono::milliseconds(750))return {};
+        const auto hp=last_solved_->sample->body.health;
+        return hp&&hp<=1000?std::optional<std::uint16_t>(hp):std::nullopt;
+    }
     companion_input::Move neutral_observer_wish()const noexcept{
         return last_host_?companion_input::Move{0,0,last_host_->body.yaw,last_host_->pitch}:companion_input::Move{};
     }

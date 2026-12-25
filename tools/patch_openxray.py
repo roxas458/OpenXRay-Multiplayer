@@ -400,8 +400,14 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
             else:marker_files[file]=updated
     if args.native_guest_host_contact_fixture:
         attention_files=managed_ai_attention.edits(ENGINE,{**checkpoint_files,**marker_files,**talk_files,**coop_files})
-        if set(attention_files)&set().union(checkpoint_files,marker_files,talk_files,coop_files):
-            raise SystemExit("Unexpected overlapping managed sight patch writer")
+        # Compose the existing remote-stalker quarantine with the local
+        # threat's per-NPC synchronous object handler. All other source
+        # overlaps still fail closed instead of silently replacing a patch.
+        expected_attention_overlap={ENGINE/'src/xrGame/ai/stalker/ai_stalker.cpp'}
+        if (set(attention_files)&set().union(checkpoint_files,marker_files,talk_files,coop_files)!=expected_attention_overlap or
+            not expected_attention_overlap.issubset(marker_files)):
+            raise SystemExit("Unexpected overlapping managed sight/weapon patch writer")
+        for file in expected_attention_overlap:marker_files[file]=attention_files.pop(file)
         coop_files.update(attention_files)
         projectile_files=managed_projectile.edits(ENGINE,{**checkpoint_files,**marker_files,**talk_files,**coop_files})
         form=ENGINE/"src/xrEngine/xr_collide_form.h"

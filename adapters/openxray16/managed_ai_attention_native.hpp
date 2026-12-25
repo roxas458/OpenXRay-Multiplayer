@@ -6,6 +6,15 @@
 #include "host_agent_source.hpp"
 #include "managed_relation_native.hpp"
 #include "runtime_api.hpp"
+#include "campaign_native.hpp"
+#include "Inventory.h"
+#include "WeaponPM.h"
+#include "WeaponFORT.h"
+#include "WeaponHPSA.h"
+#include "xrServerEntities/clsid_game.h"
+#include "xrServerEntities/xrServer_Objects_ALife_Items.h"
+#include "Include/xrRender/Kinematics.h"
+#include <typeinfo>
 #include "checkpoint_hooks.hpp"
 #include "ai/stalker/ai_stalker.h"
 #include "stalker_decision_space.h"
@@ -37,14 +46,18 @@ policy::Vec vec(const Fvector& v){return {v.x,v.y,v.z};}
 Fvector vector(const policy::Vec& v){return Fvector().set(float(v[0]),float(v[1]),float(v[2]));}
 bool allowed_world(){return native::is_host()&&native::shared_campaign()&&g_pGameLevel&&Level().Server&&Level().bReady&&g_actor&&g_actor->g_Alive()&&
     g_actor->getReady()&&!g_actor->getDestroy()&&Level().CurrentEntity()==g_actor&&Level().CurrentControlEntity()==g_actor&&!Device.Paused()&&!g_bRendering&&!runtime::campaign_actions_blocked()&&!checkpoints::travel_active()&&!native::ordinary_host_pending();}
+CStalkerActionNoALife* idle_action(CAI_Stalker& npc){
+    if(!npc.g_Alive()||!npc.getReady()||npc.getDestroy())return nullptr;
+    auto& brain=npc.brain();
+    if(!brain.initialized()||brain.current_action_id()!=StalkerDecisionSpace::eWorldOperatorALifePlanner)return nullptr;
+    auto* alife=dynamic_cast<CStalkerALifePlanner*>(&brain.current_action());
+    return alife&&alife->initialized()&&alife->current_action_id()==StalkerDecisionSpace::eWorldOperatorALifeEmulation?
+        dynamic_cast<CStalkerActionNoALife*>(&alife->current_action()):nullptr;
+}
 bool idle(CAI_Stalker& npc){
     if(!npc.g_Alive()||!npc.getReady()||npc.getDestroy()||npc.H_Parent()||npc.GetScriptControl()||npc.IsTalking()||npc.IsTrading()||npc.GetTalkPartner()||npc.wounded()||
        npc.movement().mental_state()!=MonsterSpace::eMentalStateFree||npc.memory().enemy().selected())return false;
-    auto& brain=npc.brain();
-    if(!brain.initialized()||brain.current_action_id()!=StalkerDecisionSpace::eWorldOperatorALifePlanner)return false;
-    auto* alife=dynamic_cast<CStalkerALifePlanner*>(&brain.current_action());
-    return alife&&alife->initialized()&&alife->current_action_id()==StalkerDecisionSpace::eWorldOperatorALifeEmulation&&
-        dynamic_cast<CStalkerActionNoALife*>(&alife->current_action());
+    return idle_action(npc)!=nullptr;
 }
 bool relation_current(const CActor& guest,const CSE_ALifeCreatureActor& entity,const Frame& frame){
     const auto& info=guest.CharacterInfo();const auto profile=info.Profile(),specific=info.OXRMP_SpecificCharacterId();
@@ -96,6 +109,70 @@ std::optional<policy::Vec> attention(CAI_Stalker& npc,const CActor& guest,const 
             collide::rq_target(collide::rqtStatic|collide::rqtObject|collide::rqtObstacle),obstruction,&npc);
     });
 }
+bool owned_threat(CAI_Stalker& npc){return npc.OXRMP_ManagedWeaponThreat()&&hint&&idle_action(npc);}
+std::uint64_t source_incarnation(CAI_Stalker& npc){
+    if(!hint)return 0;
+    const auto& scan=campaign_native::state();const auto row=scan.agents.slots.find(npc.ID());
+    if(!scan.local_scan_complete||scan.epoch!=hint->epoch||row==scan.agents.slots.end()||row->second.life!=AgentLife::alive||row->second.kind!=AgentKind::stalker||
+       row->second.level!=scan.level||row->second.story!=npc.story_id()||!npc.cNameSect().c_str()||row->second.section!=section_id(npc.cNameSect().c_str()))return 0;
+    return row->second.id;
+}
+CWeaponMagazined* stock_pistol(CAI_Stalker& npc,CInventoryItem* item){
+    if(!item||!allowed_world()||!idle(npc)||item!=npc.best_weapon()||item->m_pInventory!=&npc.inventory())return nullptr;
+    auto* weapon=smart_cast<CWeaponMagazined*>(item);if(!weapon||weapon->H_Parent()!=&npc||!weapon->getReady()||weapon->getDestroy()||
+       weapon->ID()==UINT16_MAX||Level().Objects.net_Find(weapon->ID())!=weapon)return nullptr;
+    const auto cls=weapon->GetClassId();
+    // Closed native factory pistols, whose single-shot animation uses the
+    // exact stock CWeaponMagazined::state_Fire loop. No generic weapon,
+    // launcher, grenade mode, melee action or client-supplied selection.
+    if(!((cls==CLSID_OBJECT_W_PM&&typeid(*weapon)==typeid(CWeaponPM))||
+         (cls==CLSID_OBJECT_W_FORT&&typeid(*weapon)==typeid(CWeaponFORT))||
+         (cls==CLSID_OBJECT_W_HPSA&&typeid(*weapon)==typeid(CWeaponHPSA))))return nullptr;
+    const auto source=campaign_native::HostAgentSource::bind(*g_actor);
+    if(!source||!source->owns(npc,true)||!source_incarnation(npc))return nullptr;
+    const auto* stock=dynamic_cast<const CSE_ALifeItemWeaponMagazined*>(source->host.ID_to_entity(weapon->ID()));
+    if(!stock||stock->m_tClassID!=cls||stock->ID!=weapon->ID()||stock->ID_Parent!=npc.ID()||stock->owner!=&source->local||
+       !stock->s_name.c_str()||!weapon->cNameSect().c_str()||std::strcmp(stock->s_name.c_str(),weapon->cNameSect().c_str()))return nullptr;
+    const auto* registered=source->sim.objects().object(stock->ID,true);
+    if(stock->m_bALifeControl?(!stock->m_bOnline||registered!=stock):registered!=nullptr)return nullptr;
+    return weapon;
+}
+bool stock_ready(CAI_Stalker& npc,CWeaponMagazined& weapon){
+    return npc.inventory().ActiveItem()==static_cast<CInventoryItem*>(&weapon)&&weapon.ready_to_kill()&&weapon.GetAmmoElapsed()>0;
+}
+std::optional<ShotPermit> actual_ray(CAI_Stalker& npc,CWeaponMagazined& weapon,const Fvector& origin,const Fvector& direction){
+    if(!hint||!_valid(origin)||!_valid(direction)||!fsimilar(direction.square_magnitude(),1.f,EPS_L))return {};
+    // Reborrow the same role and actual solved guest body for this precise
+    // stock ray. Never aim by replacing the stock ray or create a synthetic
+    // projectile. Actual bullet probabilities/dispersion and hit effect are
+    // still evaluated by the existing stock projectile owner bridge.
+    const auto incarnation=source_incarnation(npc);if(!incarnation)return {};
+    const auto frame=*hint;std::optional<ShotPermit> captured;
+    const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+        const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+        if(!attention(npc,guest,entity,pose,solved,frame)||!native_guest_host_runtime::managed_projectile_ready(guest,pose,solved.step))return;
+        auto* form=dynamic_cast<CCF_Skeleton*>(guest.GetCForm());auto* rig=smart_cast<IKinematics*>(guest.Visual());
+        if(!form||!rig||form->Owner()!=static_cast<const IGameObject*>(&guest))return;
+        const auto& bounds=Level().ObjectSpace.GetBoundingVolume();if(!bounds.contains(origin))return;
+        collide::rq_results hits;
+        const collide::ray_defs ray(origin,direction,26.f,CDB::OPT_ONLYNEAREST,collide::rqtObject);
+        if(!form->_RayQuery(ray,hits)||hits.r_count()!=1)return;
+        const auto& hit=*hits.r_begin();
+        if(hit.O!=static_cast<const IGameObject*>(&guest)||hit.element<0||std::uint32_t(hit.element)>=rig->LL_BoneCount()||
+           !rig->LL_GetBoneVisible(u16(hit.element))||!std::isfinite(hit.range)||hit.range<=EPS_L||hit.range>ray.range)return;
+        collide::rq_result obstruction{};
+        if(Level().ObjectSpace.RayPick(origin,direction,hit.range+.001f,
+            collide::rq_target(collide::rqtStatic|collide::rqtObject|collide::rqtObstacle),obstruction,&npc))return;
+        captured=ShotPermit{frame.epoch,pose.birth,incarnation,Device.dwTimeGlobal,pose.id,npc.ID(),weapon.ID()};
+    });
+    if(!current||!captured||!allowed_world()||!idle(npc)||native::connection_epoch()!=captured->epoch||source_incarnation(npc)!=incarnation)return {};
+    return captured;
+}
+std::optional<ShotPermit> fire_parameter_proof(CAI_Stalker& npc,CWeaponMagazined& weapon){
+    if(!stock_ready(npc,weapon))return {};
+    Fvector origin{},direction{};npc.g_fireParams(&weapon,origin,direction);
+    return actual_ray(npc,weapon,origin,direction);
+}
 #endif
 }
 void clear() noexcept {
@@ -136,6 +213,53 @@ bool look(CAI_Stalker& npc,Fvector& point) noexcept{
     }catch(...){return false;}
 #else
     (void)npc;(void)point;return false;
+#endif
+}
+WeaponGoal weapon_goal(CAI_Stalker& npc,CInventoryItem* item) noexcept {
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        Fvector point{};if(!look(npc,point))return WeaponGoal::none;
+        auto* weapon=stock_pistol(npc,item);if(!weapon)return WeaponGoal::none;
+        if(fire_parameter_proof(npc,*weapon))return WeaponGoal::fire;
+        return WeaponGoal::ready;
+    }catch(...){return WeaponGoal::none;}
+#else
+    (void)npc;(void)item;return WeaponGoal::none;
+#endif
+}
+bool permit_trigger(CAI_Stalker& npc,CInventoryItem* item) noexcept {
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        // A new ordinary stock action is allowed without OXRMP checks. It is
+        // only called at the genuine stock CMD_START site, not during an old
+        // pending managed shot. The stock member safety check still runs.
+        if(!npc.OXRMP_ManagedWeaponThreat())return true;
+        // A stock MT worker with no owner-frame hint must never access the
+        // private role or write a managed weapon permit. The marked NPC's
+        // next real UpdateCL runs this object handler synchronously.
+        if(!owned_threat(npc))return false;
+        Fvector point{};if(!look(npc,point))return false;
+        auto* weapon=stock_pistol(npc,item);if(!weapon)return false;
+        const auto proof=fire_parameter_proof(npc,*weapon);if(!proof)return false;
+        weapon->OXRMP_ManagedFire(*proof);return true;
+    }catch(...){return false;}
+#else
+    (void)npc;(void)item;return true;
+#endif
+}
+bool permit_stock_shot(CWeaponMagazined& weapon,const ShotPermit& permit,const Fvector& origin,const Fvector& direction) noexcept {
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        if(!permit.active())return true; // ordinary solo and host gunfire unchanged
+        if(u32(Device.dwTimeGlobal-permit.issued)>250||!hint||hint->epoch!=permit.epoch||hint->actor.birth!=permit.birth||hint->actor.id!=permit.guest)return false;
+        auto* npc=smart_cast<CAI_Stalker*>(weapon.H_Parent());
+        if(!npc||npc->ID()!=permit.npc||weapon.ID()!=permit.weapon||!owned_threat(*npc))return false;
+        Fvector point{};if(!look(*npc,point)||stock_pistol(*npc,&weapon)!=&weapon||!stock_ready(*npc,weapon))return false;
+        const auto live=actual_ray(*npc,weapon,origin,direction);
+        return live&&live->epoch==permit.epoch&&live->birth==permit.birth&&live->incarnation==permit.incarnation&&live->guest==permit.guest&&live->npc==permit.npc&&live->weapon==permit.weapon;
+    }catch(...){return false;}
+#else
+    (void)weapon;(void)permit;(void)origin;(void)direction;return true;
 #endif
 }
 }

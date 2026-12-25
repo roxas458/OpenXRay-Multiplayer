@@ -48,6 +48,29 @@ int main()try{
     CHECK(std::is_sorted(selected.begin(),selected.end(),[](const auto& a,const auto& b){return a.key()<b.key();}));
     const nc::Frame frame{nc::Op::snapshot,scope,1,{host,npc,player}};const auto bytes=nc::wire::encode(frame);CHECK(!bytes.empty()&&bytes[2]==9&&bytes.size()<1200);
     const auto decoded=nc::wire::decode(bytes.data(),bytes.size());CHECK(decoded&&decoded->rows==frame.rows);
+    // Legacy codec is byte-identical; only explicitly timed receipts carry
+    // original source age per row. An old source expires independently of
+    // a fresh sibling, even if they arrive in the same reliable snapshot.
+    CHECK(bytes.size()==nc::wire::header+3*nc::wire::width&&decoded->source_age_ms.empty());
+    auto timed=frame;timed.op=nc::Op::timed_snapshot;timed.sequence=2;timed.source_age_ms={20,350,399};
+    const auto dated=nc::wire::encode(timed);CHECK(dated.size()==bytes.size()+6&&dated[3]==5);
+    const auto read_timed=nc::wire::decode(dated.data(),dated.size());CHECK(read_timed&&read_timed->rows==timed.rows&&read_timed->source_age_ms==timed.source_age_ms);
+    auto invalid_age=timed;invalid_age.source_age_ms.back()=400;CHECK(!nc::valid(invalid_age)&&nc::wire::encode(invalid_age).empty());
+    invalid_age=timed;invalid_age.source_age_ms.pop_back();CHECK(!nc::valid(invalid_age));
+    auto disguised=dated;disguised[3]=2;CHECK(!nc::wire::decode(disguised.data(),disguised.size()));
+    CHECK(!nc::wire::decode(dated.data(),dated.size()-1));
+    auto timed_view=std::make_shared<const nc::Frame>(*read_timed);
+    auto initial=nc::presentation(timed_view,100);CHECK(initial&&initial->rows.size()==3);
+    const auto death=nc::timed_deaths(initial);CHECK(death&&death->rows.size()==1&&death->rows.front().id==npc.id&&death->rows.front().clip==npc.stock.clip);
+    auto partial=nc::presentation(timed_view,150);CHECK(partial&&partial->rows.size()==1&&partial->rows.front()==host);
+    CHECK(nc::timed_deaths(partial)&&nc::timed_deaths(partial)->rows.empty());
+    auto withdrawn=nc::presentation(timed_view,480);CHECK(withdrawn&&withdrawn->rows.empty()&&nc::timed_deaths(withdrawn)); // no stale legacy replay on an empty exact timed view
+    CHECK(!nc::timed_deaths(std::make_shared<const nc::Frame>(frame))&&!nc::presentation(std::make_shared<const nc::Frame>(frame),500));
+    nc::Mirror timed_mirror;CHECK(timed_mirror.apply(own,frame)&&timed_mirror.apply(own,timed)&&timed_mirror.timed());
+    auto downgrade=frame;downgrade.sequence=3;CHECK(!timed_mirror.apply(own,downgrade));
+    auto renewed=timed;renewed.sequence=3;renewed.source_age_ms={0,0,0};CHECK(timed_mirror.apply(own,renewed)&&nc::presentation(timed_mirror.view(),150)->rows.size()==3);
+    const nc::Frame retire{nc::Op::withdraw,scope,4,{}};CHECK(timed_mirror.apply(own,retire)&&timed_mirror.view()->rows.empty()&&nc::timed_deaths(timed_mirror.view()));
+    renewed.sequence=5;CHECK(!timed_mirror.apply(own,renewed));
     for(std::size_t n=0;n<bytes.size();++n){CHECK(!nc::wire::decode(bytes.data(),n));}
     auto extra=bytes;extra.push_back(1);CHECK(!nc::wire::decode(extra.data(),extra.size()));
     auto bad=frame;bad.rows.back().id=scope.grant;CHECK(!nc::valid(bad));bad=frame;bad.rows.back().stock.kind=vo::Kind::death;bad.rows.back().stock.health=0;bad.rows.back().held=0;bad.rows.back().stock.held_model=0;CHECK(!nc::valid(bad));
