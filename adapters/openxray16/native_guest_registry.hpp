@@ -111,7 +111,7 @@ private:
         bool held{},started{},closing{};
         explicit ManagedState(guest_story::Scope scope):exact(std::move(scope)){}
     };
-    ManagedHooks managed_hooks_;
+    ManagedHooks managed_hooks_;bool managed_motion_{};
     static inline std::uint64_t managed_generation_=0;
 #endif
     struct Row{
@@ -468,10 +468,13 @@ public:
     }
 #endif
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
-    bool enable_managed_fixture(ManagedHooks hooks){
+    bool enable_managed_fixture(ManagedHooks hooks,bool motion=false){
+#if !defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        if(motion)return false;
+#endif
         if(!host_participant_fixture_||!host_resources_fixture_||!story_anchor()||!gate_ready()||has_prepared_native_state()||managed_hooks_||!hooks||
            !endpoint_.enable_native_guest_role_host())return false;
-        managed_hooks_=std::move(hooks);return true;
+        managed_hooks_=std::move(hooks);managed_motion_=motion;return true;
     }
     bool has_managed_role()const noexcept{
         return thread_==std::this_thread::get_id()&&std::any_of(rows_.begin(),rows_.end(),[](const auto& r){return r&&r->managed;});

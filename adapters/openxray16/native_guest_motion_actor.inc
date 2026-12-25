@@ -138,7 +138,7 @@ bool HostController::open(const Ticket& ticket,const Witness& witness){
 }
 bool HostController::submit(const native_guest_motion::AcceptedWish& input,const Ticket& ticket,const Witness& witness){
     if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id()||state_->input_retired)return false;
-    const auto admitted=guest_story::native::verified_scope(ticket,witness);
+    const auto admitted=guest_story::native::verified_managed_motion_scope(ticket,witness);
     const auto r=resolve(ticket,witness,true);const auto now=millis();
     if(!admitted||!r||!guest_story::same_owner_scope(state_->scope,r->scope)||!guest_story::same_owner_scope(*admitted,r->scope)||!input.live(now))return false;
     const auto& s=r->scope;const auto& f=input.sample().frame;const auto& lease=input.lease();
@@ -149,7 +149,7 @@ bool HostController::submit(const native_guest_motion::AcceptedWish& input,const
 }
 bool HostController::drive(const Ticket& ticket,const Witness& witness,const Witness& stance_phase){
     if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id())return false;
-    const auto admitted=guest_story::native::verified_scope(ticket,witness);
+    const auto admitted=guest_story::native::verified_managed_motion_scope(ticket,witness);
     auto r=resolve(ticket,witness,true);if(!r||!guest_story::same_owner_scope(state_->scope,r->scope)||!state_->steps.can_apply(Device.dwFrame,r->step))return false;
     const bool active=admitted&&guest_story::same_owner_scope(*admitted,r->scope)&&!state_->input_retired;
     if(active)state_->admitted_once=true;
@@ -173,7 +173,7 @@ bool HostController::drive(const Ticket& ticket,const Witness& witness,const Wit
             // dereferencing it. Stock performs its own temporary probe only
             // in the actual permitted owner phase and without unreviewed
             // object/collision-hit callbacks on this participant.
-            const auto still_admitted=guest_story::native::verified_scope(ticket,witness);
+            const auto still_admitted=guest_story::native::verified_managed_motion_scope(ticket,witness);
             if(!recheck(*checked,true))return false;
             const auto* damage=checked->body->CollisionDamageInfo();
             if(still_admitted&&guest_story::same_owner_scope(*still_admitted,checked->scope)&&damage&&
@@ -186,7 +186,7 @@ bool HostController::drive(const Ticket& ticket,const Witness& witness,const Wit
         }
     }
     if(had_input){
-        const auto last_ack=guest_story::native::verified_scope(ticket,witness);
+        const auto last_ack=guest_story::native::verified_managed_motion_scope(ticket,witness);
         if(!recheck(*r,true))return false;
         // If callbacks/stance probe revoked ACK, zero the command and its
         // pulse; do not keep an old positive scope across native mutation.

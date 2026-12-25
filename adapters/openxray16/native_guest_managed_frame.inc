@@ -1,7 +1,8 @@
 // Included inside Registry. This matched, explicitly opted-in fixture hands
 // off the pending CDB body to a real native host CActor solver. The current
-// bootstrap collider deliberately excludes dynamic object callbacks; its
-// genuine static solve is provisioning proof ONLY, never an OV4 role grant.
+// bootstrap collider deliberately excludes dynamic object callbacks. The
+// extra motion mode must first prove the genuine actor0 pair, sent solved
+// body and actual local ACK; no configured mode grants generic stock actions.
 using StoryScope=guest_story::Scope;
 using StoryWitness=guest_story::Book::Witness;
 bool managed_owner_current(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){
@@ -18,6 +19,39 @@ bool managed_body_current(const Handle& h,const Lease& lease,const personal::Bin
 StoryWitness controller_witness(const Handle& h,const Lease& lease,const personal::Binding& binding){
     return [this,h,lease,binding](const StoryScope& s){return managed_body_current(h,lease,binding,s);};
 }
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+// An OV4 movement grant can cite only a fresh OV8 step we really sent for
+// this exact paired body. Polling, a bootstrap pose or a current world clock
+// cannot establish it. Do not equate moving apart with loss of collision.
+std::optional<native_guest_role::Solved> movement_grant_sample(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){
+    if(!managed_motion_||!exact.managed||!managed_body_current(h,lease,binding,exact))return {};
+    const auto sent=endpoint_.native_solved_body_published(lease);
+    const auto request=endpoint_.native_guest_role_request(lease);
+    auto* r=find(h);if(!sent||!sent->sample||!request||!r||!r->managed||!r->managed->solved||!r->participant||
+       !r->participant->primary_motion_pair(false)||!native_guest_role::follows(*request,sent->scope)||
+       sent->scope.identity.id!=exact.native_actor||sent->scope.identity.native_client!=exact.native_client||
+       sent->scope.identity.birth!=exact.managed->birth||sent->scope.identity.member!=binding.player()||
+       sent->scope.grant!=exact.managed->grant||sent->scope.world!=exact.generation||sent->solved.role!=exact.managed->role||
+       !sent->sample->body_step||sent->solved.step>r->managed->solved->step)return {};
+    u64 current{};return r->participant->body_native_exact(current)&&r->managed->solved->step==current?std::optional<native_guest_role::Solved>(sent->solved):std::nullopt;
+}
+bool acknowledged_motion(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){
+    const auto sample=movement_grant_sample(h,lease,binding,exact);
+    const auto ack=endpoint_.native_guest_role_current(lease);
+    return sample&&ack&&ack->solved.role==sample->role&&ack->solved.step<=sample->step;
+}
+void publish_movement_grant(const Handle& h,const Lease& lease,const personal::Binding& binding){
+    const auto req=endpoint_.native_guest_role_request(lease);
+    auto* r=find(h);if(!managed_motion_||!req||!r||!r->managed||!r->participant)return;
+    const auto exact=r->managed->exact;
+    if(!movement_grant_sample(h,lease,binding,exact))return;
+    r=find(h);if(!r||!r->managed||!r->participant)return;
+    const auto body=r->participant->active_body_witness();if(!body)return;
+    const native_guest_role::HostEvidence proof(native_guest_role::HostSource(native_guest_actor::Source(life_.mark(),r->mark.mark(),r->client_lifetime),
+        r->managed->role_life.mark(),*body),lease,binding,*req,[this,h,lease,binding,exact]{return movement_grant_sample(h,lease,binding,exact);});
+    (void)endpoint_.publish_native_guest_role(proof);
+}
+#endif
 static Direction solved_direction(const guest_motion::SolvedBody& solved){
     const auto yaw=float(solved.body.yaw*orientation::rad),sn=std::sin(yaw),cs=std::cos(yaw);
     const auto forward=sn*solved.velocity[0]+cs*solved.velocity[2],side=cs*solved.velocity[0]-sn*solved.velocity[2];
@@ -42,7 +76,11 @@ bool begin_managed(const Handle& h,const Lease& lease,const personal::Binding& b
     // static contacts do not establish safe actual dynamic gameplay authority.
     auto owner_current=[this,h,lease,binding](const StoryScope& s){return managed_owner_current(h,lease,binding,s);};
     const auto witness=controller_witness(h,lease,binding);
-    const auto claim=guest_story::native::claim_managed(guest_story::native::ManagedEvidence(scope,role,*controller,owner_current,witness,{}));
+    StoryWitness motion;
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    if(managed_motion_)motion=[this,h,lease,binding](const StoryScope& s){return acknowledged_motion(h,lease,binding,s);};
+#endif
+    const auto claim=guest_story::native::claim_managed(guest_story::native::ManagedEvidence(scope,role,*controller,owner_current,witness,{},motion));
     r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(role)||!claim)return false;
     r->managed->story=*claim;
     // Stop old kinematic input/feedback and its item/quest actions before
@@ -51,13 +89,16 @@ bool begin_managed(const Handle& h,const Lease& lease,const personal::Binding& b
     r=find(h);if(!r||!r->managed||!r->participant||!r->managed->role_life.mark().same(role))return false;
     r->managed->held=true;
     if(!r->participant->activate_body(role)||!r->participant->active_body_witness())return false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    if(managed_motion_&&!r->participant->primary_motion_pair(true))return false;
+#endif
     if(!r->managed->controller.open(*claim,witness))return false;
     r->managed->started=true;
     // Level owner frame is before the actual matched non-MT stock solver.
     // First step is driven neutral; the solver must really advance.
     u64 before{},after{};if(!r->participant->body_native_exact(before)||!r->managed->controller.drive(*claim,witness)||!r->participant->body_native_exact(after)||after!=before)return false;
     r->managed->applied_step=after;
-    Msg("OXRMP fixture: actual host native solver body provisioned; static contacts, no managed gameplay grant");return true;
+    Msg("OXRMP fixture: actual host native solver body provisioned; no stock gameplay grant");return true;
 }
 // Observation only: this actual native sample is independent of OV4 role
 // admission. The current bootstrap is real stock static solver proof, so it
@@ -103,10 +144,17 @@ bool frame_managed(const Handle& h,const Lease& lease,const personal::Binding& b
         if(!gate_ready()||!verify(h,lease,binding))return false;
         publish_solved_body_observation(h,lease,binding);
     }
-    // No managed input is accepted while dynamic role proof is absent; the
-    // Book cannot verify actions, the host Endpoint has never issued OV4.
-    // Actual typed motion input after a future native role must be taken
-    // from Endpoint::take_native_guest_motion, not the old pending CDB wish.
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    if(managed_motion_){
+        r=find(h);if(!r||!r->participant||!r->participant->primary_motion_pair(false))return false;
+        publish_movement_grant(h,lease,binding);
+        if(const auto input=endpoint_.take_native_guest_motion(lease)){
+            r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(role))return false;
+            // A stale/displaced receipt is disposable, not a session fault.
+            (void)r->managed->controller.submit(*input,story,witness);
+        }
+    }
+#endif
     r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(role))return false;
     u64 still{};if(!r->managed->controller.drive(story,witness)||!r->participant||!r->participant->body_native_exact(still)||still!=current_step)return false;
     r->managed->applied_step=still;return true;

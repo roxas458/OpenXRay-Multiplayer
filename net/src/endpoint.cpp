@@ -1,4 +1,5 @@
 #include "oxrmp/endpoint.hpp"
+#include "agent_dirty_queue.hpp"
 #include "agent_repair_schedule.hpp"
 #include "agent_motion_pending.hpp"
 #include "oxrmp/world_runtime.hpp"
@@ -110,7 +111,7 @@ struct Endpoint::Impl {
         std::uint32_t invite_sequence=0;Clock::time_point sync_window{};unsigned sync_count=0;
         DialogueReply last_reply{};
         AgentRepairSchedule repairs;
-        Dirty agents,quests,movement; Clock::time_point next_campaign{},next_motion{}; std::uint64_t id=0; bool ready=false; Clock::time_point since=Clock::now(); std::uint32_t sequence=0; Clock::time_point last{}, last_pose_relay{}; bool pose_pending=false; std::uint32_t action_sequence=0; Clock::time_point action_window{}; unsigned action_count=0; Pose pose{}; std::uint32_t interaction_sequence=0; Clock::time_point last_interaction{}; std::uint32_t transfer_sequence=0; Clock::time_point last_transfer{}; };
+        AgentDirtyQueue agents,movement; Dirty quests; Clock::time_point next_campaign{},next_motion{}; std::uint64_t id=0; bool ready=false; Clock::time_point since=Clock::now(); std::uint32_t sequence=0; Clock::time_point last{}, last_pose_relay{}; bool pose_pending=false; std::uint32_t action_sequence=0; Clock::time_point action_window{}; unsigned action_count=0; Pose pose{}; std::uint32_t interaction_sequence=0; Clock::time_point last_interaction{}; std::uint32_t transfer_sequence=0; Clock::time_point last_transfer{}; };
     ENetHost* host=nullptr;
     ENetPeer* remote=nullptr;
     bool acquired=false, server=false, sent_ready=false, travel_frozen=false;
@@ -257,7 +258,7 @@ struct Endpoint::Impl {
         for(const auto& e:campaign.quests()) m.quests.note(e.first);
     }
     void flush_campaign(ENetPeer* peer,Member& m,Clock::time_point now) {
-        if(!m.ready || (m.agents.queue.empty() && m.quests.queue.empty()) || now<m.next_campaign) return;
+        if(!m.ready || (m.agents.empty() && m.quests.queue.empty()) || now<m.next_campaign) return;
         m.next_campaign=now+std::chrono::milliseconds(200);
         // Retain latest snapshots locally rather than appending unbounded ENet
         // buffers for a slow receiver. Peer removal drops the pending backlog.
@@ -269,10 +270,10 @@ struct Endpoint::Impl {
             if(!send(peer,packet)) return;
             m.quests.pop(count);
         }
-        for(unsigned batch=0;batch<12 && !m.agents.queue.empty();++batch) {
+        for(unsigned batch=0;batch<12 && !m.agents.empty();++batch) {
             Message packet{Kind::agent_batch,1};
-            const auto count=std::min(campaign_batch_size,m.agents.queue.size());
-            for(std::size_t i=0;i<count;++i) packet.agents.push_back(campaign.agents().at(m.agents.queue[i]));
+            const auto count=std::min(campaign_batch_size,m.agents.size());
+            for(std::size_t i=0;i<count;++i) packet.agents.push_back(campaign.agents().at(m.agents[i]));
             if(!send(peer,packet)) return;
             m.agents.pop(count);
         }

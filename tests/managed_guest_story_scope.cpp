@@ -9,8 +9,8 @@ namespace oxrmp::native_guest {
 // constructor and must prove genuine native actor/body and current role ACK.
 class Registry{
 public:
-    static gs::native::ManagedEvidence evidence(gs::Scope s,lifetime::Mark role,lifetime::Mark controller,gs::Book::Witness owner,gs::Book::Witness body,gs::Book::Witness action){
-        return gs::native::ManagedEvidence(std::move(s),role,controller,std::move(owner),std::move(body),std::move(action));
+    static gs::native::ManagedEvidence evidence(gs::Scope s,lifetime::Mark role,lifetime::Mark controller,gs::Book::Witness owner,gs::Book::Witness body,gs::Book::Witness action,gs::Book::Witness motion={}){
+        return gs::native::ManagedEvidence(std::move(s),role,controller,std::move(owner),std::move(body),std::move(action),std::move(motion));
     }
 };
 }
@@ -36,9 +36,14 @@ int main(){
     CHECK(proof.provisioned(host)&&!proof.controller(host)&&!proof.admitted(host));
     gs::Book roles;const auto t=roles.install(host,[&](const auto& s){return proof.provisioned(s);});CHECK(t&&roles.blocked_object(&object)&&roles.blocked_owner(&info_owner));
     body=true;CHECK(proof.controller(host)&&!proof.admitted(host));
-    ack=true;CHECK(proof.admitted(host)&&!proof.admitted(wrong));
+    // Full actions and physical movement use independently installed proofs.
+    bool paired=true;auto movement=native_guest::Registry::evidence(host,role_life.mark(),controller_life.mark(),[&](const auto&){return owner;},[&](const auto&){return body;},{},[&](const auto&){return paired;});
+    CHECK(movement.motion(host)&&!movement.admitted(host)&&!movement.motion(wrong));
+    paired=false;CHECK(!movement.motion(host)&&movement.controller(host));paired=true;
+    body=false;CHECK(!movement.motion(host));body=true;
+    ack=true;CHECK(proof.admitted(host)&&!proof.motion(host)&&!proof.admitted(wrong));
     owner=false;CHECK(!proof.provisioned(host)&&!proof.controller(host)&&!proof.admitted(host));owner=true;
-    role_life.retire();CHECK(!proof.provisioned(host)&&!proof.admitted(host)&&roles.blocked_object(&object));
+    role_life.retire();CHECK(!movement.motion(host));CHECK(!proof.provisioned(host)&&!proof.admitted(host)&&roles.blocked_object(&object));
     CHECK(!roles.release(*t,[](const auto&){return true;}));actor_life.retire();CHECK(roles.release(*t,[](const auto&){return true;}));
     std::cout<<"managed native story owner domain, distinct candidate/controller/ACK checks, irreversible weak role loss and actual detach gate\n";
 }

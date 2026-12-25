@@ -96,7 +96,11 @@ int main(int argc,char** argv)try{
     CHECK(!host.take_native_guest_motion(*lease)); // repeated provisioning reads must not retire future active input
     CHECK(guest.acknowledge_native_guest_role(o,member,grant,local));
     wait("confirmed local owner ACK",[&]{drive();return bool(host.native_guest_role_current(*lease));});
+    const auto acknowledged=*host.native_guest_role_current(*lease);
     ++sample_role.step;
+    wait("unacknowledged newer role grant", [&]{drive();auto r=guest.native_guest_role_view(o,member,grant,local);return r&&r->sequence>acknowledged.sequence;});
+    const auto still_acknowledged=host.native_guest_role_current(*lease);
+    CHECK(still_acknowledged&&still_acknowledged->sequence==acknowledged.sequence&&still_acknowledged->solved==acknowledged.solved);
     wait("managed role new solved step",[&]{drive();auto r=guest.native_guest_role_view(o,member,grant,local);if(r)CHECK(guest.acknowledge_native_guest_role(o,member,grant,local));return r&&r->solved==sample_role;});
     // Actual typed motion reaches only this exact own ACKed role. Native
     // fixture remains source-shape only, no stock actor/Ready claimed.

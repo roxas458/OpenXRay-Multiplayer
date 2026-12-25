@@ -36,14 +36,14 @@ void mark_motion(const AgentState& s,bool metadata,bool changed,Clock::time_poin
 void flush_movement(ENetPeer* peer,Member& m,Clock::time_point now) {
     if(!m.ready)return;
     m.repairs.promote(now,[&](std::uint64_t id){m.agents.note(id);});
-    if(now<m.next_motion || m.movement.queue.empty())return;
+    if(now<m.next_motion || m.movement.empty())return;
     m.next_motion=now+std::chrono::milliseconds(50);
     // Keep at most one pending window of lossy motion. Do not accumulate a
     // second batch while ENet is already waiting to dispatch the first.
     if(enet_list_size(&peer->outgoingSendReliableCommands)>=64 || enet_list_size(&peer->outgoingCommands)>=64)return;
-    for(unsigned i=0;i<4 && !m.movement.queue.empty();++i){
-        Message packet{Kind::agent_motion,1};const auto n=std::min<std::size_t>(agent_motion_batch_size,m.movement.queue.size());
-        for(std::size_t j=0;j<n;++j){const auto id=m.movement.queue[j];const auto& a=campaign.agents().at(id);
+    for(unsigned i=0;i<4 && !m.movement.empty();++i){
+        Message packet{Kind::agent_motion,1};const auto n=std::min<std::size_t>(agent_motion_batch_size,m.movement.size());
+        for(std::size_t j=0;j<n;++j){const auto id=m.movement[j];const auto& a=campaign.agents().at(id);
             const auto observed=agent_observed.find(id);
             if(a.life==AgentLife::alive && observed!=agent_observed.end() && now-observed->second<=std::chrono::milliseconds(500))
                 packet.motions.push_back({id,a.revision,actor_base.at(id),capture_ms(observed->second),a.position,a.yaw});

@@ -766,3 +766,28 @@ source compilation only, using the exact current core/adapter headers and
 matching pinned external headers; no old ABI binary was linked or claimed as
 the new full kit. Full linked cold fixture and actual retail runtime remain
 separate verification.
+
+### Optional actor0/companion motion (matched development kit)
+
+With the pinned host body/contact and persistent guest frontend targets built together,
+the host can explicitly set `OXRMP_HOST_NATIVE_MANAGED_MOTION_FIXTURE=1` in
+addition to the host preparation, runtime, participant, resources and managed-role
+switches above. Keep `OXRMP_LOCAL_MANAGED_GUEST=1` on the retained local viewer.
+The switch is ignored when the managed-role path is not requested; a
+body-only build cannot admit physical movement by setting an environment variable.
+
+The story actor stays under stock control. The companion controller is independent.
+Before the viewer can move it, the host must arm and recheck the *actual* solid
+actor0/companion body pair, publish its own solved body for that recipient, issue a
+role citing a published step, and receive the viewer's acknowledgement. Only that
+recipient's typed input reaches the controller. An in-flight newer role is not
+acknowledged on the viewer's behalf. Release, stale proof or replacement of the
+body/model withdraws motion; it cannot re-enable the old kinematic input on that lease.
+A pair does not have to collide to be real. Static-only mode remains neutral.
+
+This is movement permission only, not stock Ready, combat, NPC interaction,
+automatic quest/action authorization or a retail gameplay validation. Crouch
+shape changes require a separate native stance-phase witness and are not enabled
+here. The exact primary collision test and the live loopback ENet role/body/input
+test exercise different boundaries; neither substitutes for testing both GOG
+instances with the matched Windows binaries and the original level data.

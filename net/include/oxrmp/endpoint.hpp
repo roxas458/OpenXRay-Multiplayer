@@ -125,6 +125,7 @@ public:
     void disable_native_guest_role_host();
     std::optional<native_guest_role::Scope> native_guest_role_request(const observer_control::Lease&) const;
     bool publish_native_guest_role(const native_guest_role::HostEvidence&);
+    // Fresh actually acknowledged host grant (not a newer in-flight frame).
     std::optional<native_guest_role::Frame> native_guest_role_current(const observer_control::Lease&) const;
     bool request_native_guest_role(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
     std::optional<native_guest_role::Frame> native_guest_role_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&)const;
@@ -133,6 +134,7 @@ public:
     // OV8 optional actual host solver body/stance image, never role authority.
     bool request_native_solved_body(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
     bool publish_native_solved_body(const native_solved_body::HostEvidence&);
+    std::optional<native_solved_body::Frame> native_solved_body_published(const observer_control::Lease&)const;
     std::optional<native_solved_body::Frame> native_solved_body_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&)const;
     bool native_solved_body_withdrawn(const native_guest_role::LocalSource& owner)const noexcept;
     // Disposable input for own acknowledged native role only; no pose, stock packet or arbitrary entity target.

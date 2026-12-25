@@ -56,7 +56,7 @@ def main():
                         # least one item, not an empty initial owner snapshot.
                         if at>=0 and len(data)>at+36 and 1<=data[at+36]<=12:
                             withheld+=1;continue
-                    if mode=="motion" and down and i==0 and b"OX\x12\x17" in data and (pathlib.Path(work)/"withhold-final-motion").exists():
+                    if mode=="motion" and down and i==0 and b"OX\x12\x17" in data and (pathlib.Path(work)/"withhold-final-motion").exists() and not (pathlib.Path(work)/"restore-live-motion").exists():
                         withheld+=1;withheld_batch_marker+=batch_marker in data;continue
                     if n>15 and n%(23 if nominal else 11)==0:
                         dropped+=1

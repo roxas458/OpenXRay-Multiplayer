@@ -2,6 +2,7 @@
 #include "oxrmp/appearance.hpp"
 #include "oxrmp/dropin_bootstrap_wire.hpp"
 #include <bitset>
+#include <chrono>
 #include <cmath>
 #include <memory>
 
@@ -83,7 +84,9 @@ public:
     const std::optional<CameraImage>& view()const{return view_;}
 };
 constexpr unsigned page_size=20;
-struct Row {std::uint64_t id{},model{};std::array<std::int32_t,3> cm{};std::int16_t yaw{};};
+struct Row {std::uint64_t id{},model{};std::array<std::int32_t,3> cm{};std::int16_t yaw{};
+    bool operator==(const Row& x)const noexcept{return id==x.id&&model==x.model&&cm==x.cm&&yaw==x.yaw;}
+};
 using Rows=std::vector<Row>;
 struct Image {std::uint32_t sequence{};Rows rows;};
 using View=std::shared_ptr<const Image>;
@@ -162,22 +165,40 @@ inline std::optional<Page> decode(const std::uint8_t* d,std::size_t n){
 }
 }
 class Mirror {
-    Rows work_;std::uint16_t size_{};std::uint32_t seq_{};std::bitset<max_campaign_agents> used_;View view_;
+    using Clock=std::chrono::steady_clock;
+    Rows work_;std::uint16_t size_{};std::uint32_t seq_{};
+    std::bitset<max_campaign_agents> used_;
+    // Incarnations are monotonic within each slot for one offer, even across
+    // missing visuals, empty scans, death and native object ID recycling.
+    std::array<std::uint64_t,max_campaign_agents> highest_{};
+    Clock::time_point started_{},received_{};
+    View view_;
 public:
-    bool apply(const bootstrap::Token& bound,const Page& f){
+    bool apply(const bootstrap::Token& bound,const Page& f,Clock::time_point now=Clock::now()){
         if(!shape(f)||!(bound==f.token))return false;
-        if(!f.offset){if(seq_>=f.sequence)return false;seq_=f.sequence;size_=f.size;work_.clear();used_.reset();}
-        if(f.sequence!=seq_||size_!=f.size||work_.size()!=f.offset)return false;
-        // One current incarnation per physical campaign slot, even across a page boundary.
-        // Validate the full fragment before mutating any staged row.
-        auto used=used_;auto previous=work_.empty()?std::uint64_t(0):work_.back().id;
+        const bool begin=f.offset==0;
+        if(begin?seq_>=f.sequence:(f.sequence!=seq_||size_!=f.size||work_.size()!=f.offset||now<started_))return false;
+        auto used=begin?std::bitset<max_campaign_agents>{}:used_;
+        auto previous=begin||work_.empty()?std::uint64_t{}:work_.back().id;
         for(const auto& row:f.rows){
-            if(!valid(row)||row.id<=previous||used.test(campaign_agent_slot(row.id)))return false;
-            previous=row.id;used.set(campaign_agent_slot(row.id));
+            const auto slot=campaign_agent_slot(row.id);
+            if(!valid(row)||row.id<=previous||used.test(slot)||row.id<highest_[slot])return false;
+            previous=row.id;used.set(slot);
         }
+        // Validate before altering either the staged or committed generation.
+        if(begin){seq_=f.sequence;size_=f.size;work_.clear();started_=now;}
         used_=used;work_.insert(work_.end(),f.rows.begin(),f.rows.end());
-        if(work_.size()==size_)view_=std::make_shared<const Image>(Image{seq_,std::move(work_)});
+        if(work_.size()==size_){
+            for(const auto& r:work_)highest_[campaign_agent_slot(r.id)]=r.id;
+            view_=std::make_shared<const Image>(Image{seq_,std::move(work_)});
+            // A delayed final fragment is not a newer observation. Retain the
+            // first arrival's expiry even when the previous image is hidden.
+            received_=started_;
+        }
         return true;
+    }
+    View fresh(Clock::time_point now)const{
+        return view_&&now>=received_&&now-received_<std::chrono::milliseconds(1400)?view_:View{};
     }
     const View& view()const{return view_;}
 };

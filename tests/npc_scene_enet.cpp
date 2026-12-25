@@ -3,6 +3,7 @@
 #include <chrono>
 #include <iostream>
 #include <thread>
+#include <set>
 using namespace oxrmp;using namespace std::chrono;
 #define CHECK(x) do{if(!(x)){std::cerr<<"npc scene: "<<__LINE__<<" " #x "\n";return 1;}}while(false)
 int processes(std::string_view role,std::uint16_t port){
@@ -134,6 +135,18 @@ int main(int argc,char** argv){
         if(!complete)std::this_thread::sleep_for(milliseconds(100));
     }
     CHECK(complete);
+    // A stationary 255-body scene does not flood the reliable channel with
+    // the same full geometry at movement cadence. Only fresh repeated host
+    // observations trigger repairs; the legacy preflight never sees them.
+    const auto hold_start=steady_clock::now();
+    std::set<std::uint32_t> seen_sequences;
+    while(steady_clock::now()-hold_start<milliseconds(1600)){
+        CHECK(host.observe_npc_models(meshes));host.poll();guest.poll();old.poll();
+        auto v=guest.npc_scene_view(verified);CHECK(v&&v->rows.size()==max_campaign_agents-1);
+        CHECK(!old.npc_scene_view(legacy));seen_sequences.insert(v->sequence);
+        std::this_thread::sleep_for(milliseconds(10));
+    }
+    CHECK(seen_sequences.size()>=2&&seen_sequences.size()<=5);
     // Without a current complete native scan, do not animate a stale scene indefinitely.
     CHECK(host.publish_agent_scan(false,{}));CHECK(!host.observe_npc_models(meshes));
     CHECK(wait([&]{auto v=guest.npc_scene_view(verified);return v&&v->rows.empty();},600));

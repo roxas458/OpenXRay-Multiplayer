@@ -193,7 +193,8 @@ class Runtime final {
                 [](const Lease& l,const lifetime::Mark& role){return resident::pending_residents().retire_managed(l,role);},
                 [](const Lease& l,const lifetime::Mark& role,const native_guest_seed::Solved& actual){return resident::pending_residents().managed_feedback(l,role,actual);}
             };
-            if(!registry->enable_managed_fixture(std::move(hooks))){registry.reset();close();return;}
+            const auto* motion=std::getenv("OXRMP_HOST_NATIVE_MANAGED_MOTION_FIXTURE");
+            if(!registry->enable_managed_fixture(std::move(hooks),motion&&!std::strcmp(motion,"1"))){registry.reset();close();return;}
 #else
             registry.reset();close();return; // do not silently substitute the pending kinematic path
 #endif

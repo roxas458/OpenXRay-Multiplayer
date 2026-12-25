@@ -6,6 +6,7 @@ namespace oxrmp::personal {
 // Only a future trusted enrollment decision may select first. An absent,
 // corrupted or foreign record on reconnect is NEVER a reason to grant a kit.
 enum class Arrival { first,returning };
+enum class StarterKit { standard, managed_supplies };
 enum class Status { created,restored,updated,missing,conflict,invalid,unreadable,unavailable,full };
 struct Result {Status status;std::optional<Record> record{};};
 // Immutable common-save group. A caller must already possess the native save
@@ -16,18 +17,18 @@ struct CheckpointMember {Binding key;std::uint32_t expected_revision{};State sta
 struct CheckpointResult {Status status;std::vector<CheckpointMember> members{};};
 class Store {
     std::filesystem::path root_; // locally configured private application directory
-    Result access(const Binding&,Arrival,const State*,std::uint32_t) const noexcept;
+    Result access(const Binding&,Arrival,const State*,std::uint32_t,StarterKit) const noexcept;
 public:
     explicit Store(std::filesystem::path trusted_local_root):root_(std::move(trusted_local_root)){}
     std::filesystem::path file_for(const Binding&) const;
     std::filesystem::path checkpoint_file(const Profile&,Guid,CheckpointKey) const;
     CheckpointResult seal_checkpoint(const Profile&,Guid,CheckpointKey,const std::vector<CheckpointMember>&) const noexcept;
     CheckpointResult load_checkpoint(const Profile&,Guid,CheckpointKey) const noexcept;
-    Result join(const Binding& key,Arrival arrival) const noexcept{return access(key,arrival,nullptr,0);}
+    Result join(const Binding& key,Arrival arrival,StarterKit kit=StarterKit::standard) const noexcept{return access(key,arrival,nullptr,0,kit); }
     // Caller presents the revision it actually observed. This API has no reset,
     // undo or "overwrite whatever exists" mode.
     Result update(const Binding& key,std::uint32_t expected,const State& state) const noexcept{
-        return access(key,Arrival::returning,&state,expected);
+        return access(key,Arrival::returning,&state,expected,StarterKit::standard);
     }
 };
 }

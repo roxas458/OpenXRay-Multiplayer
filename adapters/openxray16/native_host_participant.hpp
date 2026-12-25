@@ -61,6 +61,9 @@ class HostParticipant final {
     bool active_body_intact()const noexcept;
     std::optional<lifetime::Mark> active_body_witness()const noexcept;
     std::optional<ActiveSample> observe_body();
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    bool primary_motion_pair(bool arm)const noexcept;
+#endif
     bool close_body()noexcept;
 #endif
     HostParticipant(observer_control::Scope,const CSE_Abstract*,const xrClientData*,const xrClientData*,

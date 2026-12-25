@@ -77,6 +77,24 @@ int main(){
         CHECK(!f.gate.staged_client(&f.server,&f.client)&&!f.gate.exclude_connect(&f.server,7,&f.entity));
         CHECK(f.gate.before(target,event)&&f.calls==1); // later stock sweep is now safe and inert
     }
+    {
+        OwnerFixture f;CHECK(f.install()&&f.stage());
+        int item{},other{};lifetime::Owner birth,other_birth;
+        auto& gate=f.gate;
+        const auto child=gate.track_child(f.owner.mark(),*f.row,19,&item,birth.mark());
+        CHECK(child&&gate.exclude_connect(&f.server,19,&item));
+        CHECK(!gate.track_child(f.owner.mark(),*f.row,19,&other,other_birth.mark()));
+        CHECK(!gate.track_child(f.owner.mark(),*f.row,20,&item,other_birth.mark()));
+        CHECK(!gate.track_child(f.owner.mark(),*f.row,20,&other,birth.mark()));
+        CHECK(!gate.track_child(f.owner.mark(),*f.row,7,&other,other_birth.mark()));
+        CHECK(!gate.track_child(f.owner.mark(),*f.row,20,&other,f.client_life.mark()));
+        CHECK(!gate.untrack_row(f.owner.mark(),*f.row)&&!gate.untrack_candidate(f.owner.mark(),*f.candidate));
+        birth.retire();CHECK(gate.exclude_connect(&f.server,19,&item));
+        CHECK(gate.untrack_child(f.owner.mark(),*child)&&!gate.untrack_child(f.owner.mark(),*child));
+        const auto replacement=gate.track_child(f.owner.mark(),*f.row,19,&other,other_birth.mark());
+        CHECK(replacement&&!gate.untrack_child(f.owner.mark(),*child)&&gate.untrack_child(f.owner.mark(),*replacement));
+        CHECK(!gate.exclude_connect(&f.server,19,&other)&&gate.before(ng::Target::server(&f.server),ng::Boundary::save));
+    }
     OwnerFixture empty_attached;CHECK(empty_attached.install()&&empty_attached.gate.attached(empty_attached.owner.mark()));
     CHECK(empty_attached.gate.before(ng::Target::level(&empty_attached.level),ng::Boundary::save)&&empty_attached.calls==0);
     CHECK(!empty_attached.gate.attached(empty_attached.owner.mark())&&!empty_attached.gate.track_candidate(empty_attached.owner.mark(),&empty_attached.client,empty_attached.client_life.mark()));

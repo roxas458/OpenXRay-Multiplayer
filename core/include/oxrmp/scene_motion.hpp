@@ -28,16 +28,17 @@ inline float distance_sq(const Pose& a,const Pose& b){
 // new sample (paused actor), the visual animation settles to idle by itself.
 class Track {
     Pose from_{},to_{};Clock::time_point at_{};
-    std::uint32_t sequence_{};float blend_=.1f;bool moving_{};
+    std::uint32_t sequence_{};float blend_=.1f,dx_{},dz_{};bool moving_{};
     float fraction(Clock::time_point now)const {
         return std::clamp(std::chrono::duration<float>(now-at_).count()/blend_,0.f,1.f);
     }
 public:
     bool accept(std::uint32_t seq,const Pose& next,Clock::time_point now,float max_jump=6.f){
-        if(!seq||seq<=sequence_)return false;
-        const bool continuous=sequence_&&distance_sq(to_,next)<=max_jump*max_jump;
+        if(!seq||seq<=sequence_||(sequence_&&now<at_))return false;
+        const bool continuous=sequence_&&now-at_<std::chrono::milliseconds(650)&&distance_sq(to_,next)<=max_jump*max_jump;
         const auto prev=sequence_?sample(now):next;
-        from_=continuous?prev:next;moving_=continuous&&distance_sq(from_,next)>.0025f;
+        dx_=next.metres[0]-to_.metres[0];dz_=next.metres[2]-to_.metres[2];
+        from_=continuous?prev:next;moving_=continuous&&dx_*dx_+dz_*dz_>.0025f;
         blend_=sequence_?std::clamp(std::chrono::duration<float>(now-at_).count(),.06f,.32f):.1f;
         to_=next;at_=now;sequence_=seq;return true;
     }
@@ -48,6 +49,13 @@ public:
         return p;
     }
     bool moving(Clock::time_point now)const{return moving_&&fraction(now)<1;}
+    Direction direction(Clock::time_point now)const{
+        if(!moving(now))return Direction::forward;
+        const auto yaw=sample(now).yaw,s=std::sin(yaw),c=std::cos(yaw);
+        const auto forward=dx_*s+dz_*c,right=dx_*c-dz_*s;
+        if(std::abs(forward)>=std::abs(right))return forward<0?Direction::backward:Direction::forward;
+        return right<0?Direction::left:Direction::right;
+    }
     std::uint32_t sequence()const{return sequence_;}
 };
 }

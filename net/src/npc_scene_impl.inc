@@ -2,7 +2,7 @@
 npc_scene::View npc_image;
 native_npc_identity::Rows npc_identity_rows; // actual alive canonical rows captured with matching ON image
 std::uint32_t npc_sequence{};
-Clock::time_point npc_observed{},npc_sampled{},npc_received{};
+Clock::time_point npc_observed{},npc_sampled{};
 npc_scene::Mirror npc_mirror;
 bool scene_requested=false;
 std::optional<npc_scene::Camera> camera_pose;

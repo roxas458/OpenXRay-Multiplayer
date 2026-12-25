@@ -118,9 +118,9 @@ bool publish(const fs::path& final,const Binding& key,const Record& rec){
 fs::path Store::file_for(const Binding& key) const{
     return root_/folder/(digits(key.campaign())+"_"+digits(key.player())+".oprf");
 }
-Result Store::access(const Binding& key,Arrival visit,const State* next,std::uint32_t expected) const noexcept {
+Result Store::access(const Binding& key,Arrival visit,const State* next,std::uint32_t expected,StarterKit kit) const noexcept {
     try{
-        if((next&&(!expected||!valid(*next)))||(visit!=Arrival::first&&visit!=Arrival::returning))return {Status::invalid};
+        if((kit!=StarterKit::standard&&kit!=StarterKit::managed_supplies)||(next&&(!expected||!valid(*next)))||(visit!=Arrival::first&&visit!=Arrival::returning))return {Status::invalid};
         if(!root_.is_absolute()||!plain(root_,true))return {Status::unavailable};
         const auto final=file_for(key),dir=final.parent_path();
         fs::create_directory(dir);
@@ -139,7 +139,7 @@ Result Store::access(const Binding& key,Arrival visit,const State* next,std::uin
             if(++entries>profile_cap+3)return {Status::full};
             if(entry.path().extension()==".oprf"&&++files>=profile_cap)return {Status::full};
         }
-        Record rec{1,starter()};
+        Record rec{1,kit==StarterKit::managed_supplies?managed_starter():starter()};
         return publish(final,key,rec)?Result{Status::created,std::move(rec)}:Result{Status::unavailable};
     }catch(...){return {Status::unavailable};}
 }

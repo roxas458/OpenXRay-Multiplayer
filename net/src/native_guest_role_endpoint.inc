@@ -53,7 +53,12 @@ bool Endpoint::publish_native_guest_role(const native_guest_role::HostEvidence& 
 std::optional<native_guest_role::Frame> Endpoint::native_guest_role_current(const observer_control::Lease& lease)const{
     if(!lease.alive())return {};
     for(const auto& x:p_->probes)if(x.second.control&&x.second.control->lease.same_lifetime(lease)){
-        const auto& r=x.second.control->native_guest.role;return p_->host_role_live(x.first,x.second,Clock::now())&&r.ack_sequence?r.sent:std::nullopt;
+        const auto now=Clock::now();const auto& r=x.second.control->native_guest.role;
+        // A newer grant can be in flight. Permission names only what this
+        // exact recipient actually acknowledged, not the last grant issued.
+        if(!p_->host_role_live(x.first,x.second,now)||!r.acknowledged||r.ack_sequence!=r.acknowledged->frame.sequence||
+           now<r.acknowledged->at||now-r.acknowledged->at>=Impl::native_guest_view_ttl)return {};
+        return r.acknowledged->frame;
     }return {};
 }
 bool Endpoint::request_native_guest_role(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& source){

@@ -88,16 +88,23 @@ int main(int argc,char** argv) try {
                 if(started){const auto link=ep.link_stats();if(link.available){rtts.push_back(link.rtt_ms);variations.push_back(link.jitter_ms);}}
             }
             REQUIRE(ep.publish(pos));last=Clock::now();
-            if(started&&steps<=50){++steps;
+            if(started){
+                const bool changed=steps<=50;
+                if(changed)++steps;
                 if(host){
+                    // The native collector keeps observing live stationary
+                    // actors. An identical scan must neither advance their
+                    // revision nor resend cached motion from a dead source.
                     for(int i=0;i<24;++i){AgentState a;a.id=i+10;a.section=7;a.story=i;a.level=level;a.health=1000;
                         a.kind=i%2?AgentKind::mutant:AgentKind::stalker;a.position={steps*13+i*5,0,0};a.yaw=std::int16_t(steps*99);
-                        a.name=i%2?"Fang":(i==0&&steps>=35?"Guide Two":"Guide");ep.observe_agent(a);}
-                    if(wan&&steps==9)REQUIRE(ep.set_dialogue_offer({0,level,10,40,{{1,"Enter"}},"Guide"}));
-                    if(steps==12)REQUIRE(ep.publish_action({1,Motion::jump}));
-                    if(steps==30){QuestState q;q.id=7;q.task=8;REQUIRE(ep.observe_quest(q));}
-                    if(steps==40)mark("withhold-final-motion");
-                    if(steps==51) mark("end_motion");
+                        a.name=i%2?"Fang":(i==0&&steps>=35?"Guide Two":"Guide");REQUIRE(ep.observe_agent(a)==changed);}
+                    if(changed){
+                        if(wan&&steps==9)REQUIRE(ep.set_dialogue_offer({0,level,10,40,{{1,"Enter"}},"Guide"}));
+                        if(steps==12)REQUIRE(ep.publish_action({1,Motion::jump}));
+                        if(steps==30){QuestState q;q.id=7;q.task=8;REQUIRE(ep.observe_quest(q));}
+                        if(steps==40)mark("withhold-final-motion");
+                        if(steps==51)mark("end_motion");
+                    }
                 }
             }
         }
@@ -131,8 +138,9 @@ int main(int argc,char** argv) try {
         if(!started && everyone("ready",0))started=true;
         if(!host && started){
             auto view=ep.agent_presentations();if(view.size()==24 && view[0].position[0]>25 && view[0].position[0]<610)++seen_live;
-            // The first guest loses the final lossy NPC-motion datagrams. A
-            // reliable repair must correct actual presentation, not just the journal.
+            // The first guest loses final lossy NPC motion. Before removing
+            // that outage, verify reliable-only correction or that *all*
+            // expired tracks are hidden despite the exact authoritative cache.
             if(has("end_motion")){
                 if(final_seen_at==Clock::time_point{})final_seen_at=now;
                 const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(now-final_seen_at).count();
@@ -145,6 +153,8 @@ int main(int argc,char** argv) try {
                         exact=exact && row.revision==51 && row.position[0]==51*13+int(row.id-10)*5 && row.yaw==51*99;
                     final_visual=final_visual||exact;
                 }
+                if(role==1&&!has("restore-live-motion")&&cached_final.last.exact==24&&
+                   (final_visual||view.empty()))mark("restore-live-motion");
                 if(seen_live>=10&&actions==1 && ep.quest_snapshots().size()==1 && (role!=1||final_visual)) {
                     bool ok=a.size()==24;
                     for(auto& row:a)ok=ok&&row.revision==51&&row.position[0]==51*13+int(row.id-10)*5&&row.name==((row.id-10)%2?"Fang":(row.id==10?"Guide Two":"Guide"));

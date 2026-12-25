@@ -35,6 +35,16 @@ int main(){
     CHECK(!pi::prepare(store,profile,campaign,checkpoint,*absent,pi::Approval::first,proof));
     unsigned checks=0;CHECK(!pi::prepare(store,profile,campaign,missing,*absent,pi::Approval::first,[&]{return ++checks<3;}));
     CHECK(!pi::prepare(store,profile,campaign,missing,*absent,pi::Approval::first,proof));
+    {
+        const auto managed=personal::bind_guest(profile,campaign,{21,22});CHECK(managed);
+        auto state=pi::prepare(store,profile,campaign,missing,*managed,pi::Approval::first,proof,true);
+        CHECK(state&&state->size()==1&&state->front().state.money==0u&&state->front().state.items.size()==3);
+        CHECK(!state->front().state.hand&&pi::medkit_count(state->front().state)==1);
+        CHECK(pi::prepare(store,profile,campaign,missing,*managed,pi::Approval::returning,proof,true));
+        CHECK(!pi::prepare(store,profile,campaign,checkpoint,*key,pi::Approval::first,proof,true)); // no starter substitution
+        CHECK(!pi::prepare(store,profile,campaign,{checkpoint.level,555,500},*managed,pi::Approval::first,proof,true));
+        CHECK(store.join(*key,personal::Arrival::returning).record->state==personal::starter());
+    }
     bool changes=false,reachable=true,paired=true;ri::Point foot{1,2,3};
     lifetime::Owner socket;const resident::Link link{2,socket.mark()};
     const auto guard=[](const ri::Scope& scope){return scope.world==1&&scope.session==9;};

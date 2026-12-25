@@ -57,14 +57,16 @@ bool active_managed_body(const Scope& s){
     (void)s;return false;
 #endif
 }
-bool managed_controller(const Scope& s,const Book::Witness& actual,bool actions){
+enum class Access{provision,motion,actions};
+bool managed_controller(const Scope& s,const Book::Witness& actual,Access mode){
     // Copy evidence; callbacks may synchronously tear down the native owner
     // and clear its static slot. Weak marks and native registration are
     // revalidated after every callback on the same thread.
     if(!managed_proof()||!registered_managed(s)||!actual)return false;
     const auto proof=*managed_proof();
     if(!active_managed_body(s)||!proof.controller(s)||!actual(s)||!active_managed_body(s))return false;
-    return (actions?proof.admitted(s):proof.controller(s))&&active_managed_body(s)&&managed_proof()&&same_owner_scope(managed_proof()->scope(),s);
+    const bool allowed=mode==Access::actions?proof.admitted(s):mode==Access::motion?proof.motion(s):proof.controller(s);
+    return allowed&&active_managed_body(s)&&managed_proof()&&same_owner_scope(managed_proof()->scope(),s);
 }
 bool registered(const Scope& s){
     if(s.role==Role::managed_host_participant)return false; // separate actual owner path
@@ -131,10 +133,13 @@ std::optional<Book::Ticket> claim(Scope s,const Book::Witness& admission_current
     try{return book().install(std::move(s),[&](const Scope& exact){return registered(exact)&&admission_current&&admission_current(exact)&&registered(exact);});}catch(...){return {};}
 }
 std::optional<Scope> verified_managed_controller_scope(const Book::Ticket& ticket,const Book::Witness& current)noexcept{
-    try{return book().verified(ticket,[&](const Scope& exact){return exact.role==Role::managed_host_participant&&managed_controller(exact,current,false);});}catch(...){return {};}
+    try{return book().verified(ticket,[&](const Scope& exact){return exact.role==Role::managed_host_participant&&managed_controller(exact,current,Access::provision);});}catch(...){return {};}
+}
+std::optional<Scope> verified_managed_motion_scope(const Book::Ticket& ticket,const Book::Witness& current)noexcept{
+    try{return book().verified(ticket,[&](const Scope& exact){return exact.role==Role::managed_host_participant&&managed_controller(exact,current,Access::motion);});}catch(...){return {};}
 }
 std::optional<Scope> verified_scope(const Book::Ticket& ticket,const Book::Witness& admission_current)noexcept{
-    try{return book().verified(ticket,[&](const Scope& exact){return exact.role==Role::managed_host_participant?managed_controller(exact,admission_current,true):
+    try{return book().verified(ticket,[&](const Scope& exact){return exact.role==Role::managed_host_participant?managed_controller(exact,admission_current,Access::actions):
         registered(exact)&&admission_current&&admission_current(exact)&&registered(exact);});}catch(...){return {};}
 }
 std::optional<HostActorView> verified_host_actor(const Book::Ticket& ticket,const Book::Witness& admission_current)noexcept{
@@ -149,7 +154,7 @@ std::optional<HostActorView> verified_host_actor(const Book::Ticket& ticket,cons
     }catch(...){return {};}
 }
 bool enter(const Book::Ticket& ticket,const Book::Witness& admission_current)noexcept{
-    try{return book().enter(ticket,[&](const Scope& exact){return exact.role==Role::managed_host_participant?managed_controller(exact,admission_current,true):
+    try{return book().enter(ticket,[&](const Scope& exact){return exact.role==Role::managed_host_participant?managed_controller(exact,admission_current,Access::actions):
         registered(exact)&&admission_current&&admission_current(exact)&&registered(exact);});}catch(...){return false;}
 }
 void leave(const Book::Ticket& ticket)noexcept{book().leave(ticket);}

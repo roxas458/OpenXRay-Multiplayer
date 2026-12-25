@@ -36,8 +36,18 @@ bool Endpoint::publish_native_solved_body(const native_solved_body::HostEvidence
         if(x.first->reliableDataInTransit>=12288||enet_list_size(&x.first->outgoingCommands)>=24)return false;
         const ns::Frame frame{ns::Op::snapshot,*current,s.sent?s.sent->sequence+1:1,sample->solved,sample->sample};
         if(!send_bytes(x.first,ns::wire::encode(frame)))return false;
-        s.sent=frame;return true;
+        s.sent=frame;s.sent_at=now;return true;
     }return false;
+}
+std::optional<native_solved_body::Frame> Endpoint::native_solved_body_published(const observer_control::Lease& lease)const{
+    if(!lease.alive())return {};
+    const auto now=Clock::now();
+    for(const auto& x:p_->probes)if(x.second.control&&x.second.control->lease.same_lifetime(lease)){
+        const auto& s=x.second.control->native_guest.solved_body;
+        if(!s.sent||now<s.sent_at||now-s.sent_at>=Impl::native_guest_source_ttl||!p_->solved_body_live(x.first,x.second,now))return {};
+        return s.sent; // an exact frame sent, never the latest untransmitted native observation
+    }
+    return {};
 }
 std::optional<native_solved_body::Frame> Endpoint::native_solved_body_view(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& owner)const{
     namespace ns=native_solved_body;namespace nr=native_guest_role;

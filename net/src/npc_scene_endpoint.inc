@@ -34,14 +34,19 @@ bool Endpoint::observe_npc_models(const std::map<std::uint64_t,std::uint64_t>& m
         if(!native_npc_identity::valid(identity))return withdraw();
         identities.push_back(std::move(identity));
     }
-    p_->npc_sampled=p_->npc_observed=now;p_->npc_identity_rows=std::move(identities);
+    // Unchanged dense scenes need a bounded repair heartbeat, not hundreds of
+    // identical reliable rows every scan. This time advances only after the
+    // actual complete host census above, never because a transport timer fired.
+    p_->npc_observed=now;p_->npc_identity_rows=std::move(identities);
+    if(p_->npc_image&&p_->npc_image->rows==rows&&now-p_->npc_sampled<std::chrono::milliseconds(500))return true;
+    p_->npc_sampled=now;
     p_->npc_image=std::make_shared<const npc_scene::Image>(npc_scene::Image{++p_->npc_sequence,std::move(rows)});
     return true;
 }
 npc_scene::View Endpoint::npc_scene_view(const bootstrap::Offer& verified)const{
     const auto live=dropin_offer();
-    return live&&bootstrap::same(*live,verified)&&dropin_snapshot_complete()&&!is_ready()&&!id()&&p_->scene_requested&&
-        Clock::now()-p_->npc_received<std::chrono::milliseconds(1400)?p_->npc_mirror.view():npc_scene::View{};
+    return live&&bootstrap::same(*live,verified)&&dropin_snapshot_complete()&&!is_ready()&&!id()&&p_->scene_requested?
+        p_->npc_mirror.fresh(Clock::now()):npc_scene::View{};
 }
 
 bool Endpoint::observe_npc_camera(std::optional<npc_scene::Camera> pose){

@@ -16,29 +16,38 @@ inline bool exact_group(const personal::CheckpointResult& result,const personal:
     const auto& row=result.members.front();
     return same(row.key,member)&&row.expected_revision&&personal::valid(row.state)&&medkit_count(row.state)<=1;
 }
+inline bool managed_state(const personal::State& state) {
+    if(!personal::valid(state)||!state.health||state.hand||state.outfit||state.detector||!state.money)return false;
+    unsigned units=0;
+    for(const auto& item:state.items){
+        if(std::find(resident_inventory::supplies.begin(),resident_inventory::supplies.end(),item.kind)==resident_inventory::supplies.end())return false;
+        units+=item.count;
+    }
+    return units<=personal::capacity;
+}
 using Witness=std::function<bool()>;
 // Checkpoint bytes and roster are supplied by the actual local host writer /
 // durable pairing; a peer cannot call any of this with a claimed section,
 // save path, arbitrary group contents, or selected durable member.
 inline std::optional<std::vector<personal::CheckpointMember>> prepare(const personal::Store& store,
     const Profile& profile,personal::Guid campaign,personal::CheckpointKey key,
-    const personal::Binding& member,Approval approval,const Witness& witness){
+    const personal::Binding& member,Approval approval,const Witness& witness,bool managed=false){
     if(approval==Approval::off||!witness||!party_profile::is_campaign(profile)||member.manifest()!=profile.manifest||
        member.campaign()!=campaign||member.player()==personal::Guid{}||campaign==personal::Guid{}||!witness())return {};
     auto group=store.load_checkpoint(profile,campaign,key);
-    if(exact_group(group,member)&&witness())return std::move(group.members);
+    if(exact_group(group,member)&&(!managed||managed_state(group.members.front().state))&&witness())return std::move(group.members);
     if(approval!=Approval::first||group.status!=personal::Status::missing||!witness())return {};
     // FIRST is an explicit host operator choice. A profile restored from disk
     // is never a substitute for a missing group; after a crash between these
     // two writes this path stays fenced rather than minting the starter twice.
-    const auto created=store.join(member,personal::Arrival::first);
+    const auto created=store.join(member,personal::Arrival::first,managed?personal::StarterKit::managed_supplies:personal::StarterKit::standard);
     if(created.status!=personal::Status::created||!created.record||!personal::valid(created.record->state)||
        medkit_count(created.record->state)!=1||!witness())return {};
     std::vector<personal::CheckpointMember> proposed{{member,created.record->revision,created.record->state}};
     const auto sealed=store.seal_checkpoint(profile,campaign,key,proposed);
     if((sealed.status!=personal::Status::created&&sealed.status!=personal::Status::restored)||!witness())return {};
     group=store.load_checkpoint(profile,campaign,key);
-    if(!exact_group(group,member)||!witness())return {};
+    if(!exact_group(group,member)||(managed&&!managed_state(group.members.front().state))||!witness())return {};
     return std::move(group.members);
 }
 }

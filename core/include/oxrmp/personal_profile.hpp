@@ -71,6 +71,11 @@ inline State starter(){
     return {1000,1,0,0,{{1,Kind::pm,1,1000,0},{2,Kind::ammo9x18,16,1000,0},
         {3,Kind::medkit,1,1000,0},{4,Kind::bandage,2,1000,0},{5,Kind::bread,1,1000,0}}};
 }
+// A host explicitly creating a managed-supplies development profile gets this
+// recipe only on first enrollment. Existing profiles are never converted.
+inline State managed_starter(){
+    return {1000,0,0,0,{{3,Kind::medkit,1,1000,0},{4,Kind::bandage,2,1000,0},{5,Kind::bread,1,1000,0}},0u};
+}
 struct Record{std::uint32_t revision{};State state;};
 using Bytes=std::vector<std::uint8_t>;
 // V1 unknown balance stays byte-for-byte unchanged. V2 stores a known

@@ -88,6 +88,21 @@ std::optional<HostParticipant::ActiveSample> HostParticipant::observe_body(){
     u64 still{};if(!active_body_intact()||!body_native_exact(still)||still!=actual.step)return {};
     active_sample_=ActiveSample{pose,look->pitch,actual.step};return active_sample_;
 }
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+bool HostParticipant::primary_motion_pair(bool arm)const noexcept{
+    auto* level=anchor();if(!level||!active_body_intact()||!level->bReady||!level->game||
+       !g_actor||g_actor==actor_||level->CurrentControlEntity()!=g_actor||!g_actor->g_Alive()||!g_actor->getReady()||
+       g_actor->getDestroy()||g_actor->Holder()||g_actor->physics_shell()||Device.Paused())return false;
+    auto* support=g_actor->character_physics_support();auto* movement=support?support->movement():nullptr;
+    auto* other=movement?movement->PHCharacter():nullptr;
+    if(!other||movement->ParentObject()!=static_cast<IGameObject*>(g_actor)||movement->PHCapture())return false;
+    auto* managed=resources_->movement->PHCharacter();OXRMPHostPrimaryContactSample contacts{};
+    if(arm&&!oxrmp_arm_host_actor0_primary_contact(&level->ObjectSpace,&level->Objects,managed,actor_,other,g_actor))return false;
+    // The pair is available even when apart. Never invent contact, force
+    // actors together or arm the model-less cold-test route in gameplay.
+    return oxrmp_read_host_actor0_primary_contact(&level->ObjectSpace,&level->Objects,managed,actor_,other,g_actor,contacts);
+}
+#endif
 bool HostParticipant::close_body()noexcept{
     if(!active_body_bound_)return true;
     if(resource_busy_||!resources_)return false;

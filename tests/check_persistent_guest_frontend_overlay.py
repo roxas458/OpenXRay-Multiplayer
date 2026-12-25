@@ -34,7 +34,7 @@ def main():
         pos=spawn.index(name);assert "if (OXRMP_PreparedGuestFrontend()) return;" in spawn[pos:pos+160],name
     viewer=(Path(__file__).resolve().parents[1]/"adapters/openxray16/static_surface_native.inc").read_text()
     render=viewer[viewer.index("    void OnRender()override{"):viewer.index("    void clear()noexcept{",viewer.index("    void OnRender()override{"))]
-    assert "if(persistent_mode_&&persistent_.active())scene_.draw_npc_name(font);" in render
+    assert "if(persistent_mode_&&persistent_.active()){\n                scene_.draw_npc_name(font);" in render
     assert render.index("scene_.draw_npc_name(font)")<render.rindex("UI().RenderFont()")
     print("optional actual restrictive native Level, protected private NETID row and denied stock ingress/mutation/export")
 if __name__=="__main__":main()

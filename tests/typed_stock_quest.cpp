@@ -20,6 +20,22 @@ int main(){
     auto done=granted();done.book.rows.back().phase=QuestPhase::completed;done.book.rows.back().selected=false;
     CHECK(tq::transition(finish,granted(),done));auto replaced=done;replaced.roots[new_key]=old_root;CHECK(!tq::transition(finish,granted(),replaced));
     auto extra=done;extra.book.rows.front().phase=QuestPhase::active;CHECK(!tq::transition(finish,granted(),extra));
+    // A second original mission may remain open throughout grant and turn-in.
+    // Its exact, independently dormant completion predicate must be known.
+    auto concurrent_before=before(), concurrent_grant=granted(), concurrent_done=done;
+    for(auto* v:{&concurrent_before,&concurrent_grant,&concurrent_done})v->book.rows.front().phase=QuestPhase::active;
+    CHECK(!tq::compatible(grant,concurrent_before)); // no reviewed sibling proof
+    auto g2=grant, f2=finish;
+    g2.siblings={{old_key,"unrelated_flag"}};f2.siblings=g2.siblings;
+    CHECK(tq::compatible(g2,concurrent_before)&&tq::transition(g2,concurrent_before,concurrent_grant));
+    CHECK(tq::compatible(f2,concurrent_grant)&&tq::transition(f2,concurrent_grant,concurrent_done));
+    auto ambiguous=f2;ambiguous.siblings.front().complete_info="finish_info";CHECK(!tq::compatible(ambiguous,concurrent_grant));
+    auto indirect=g2;indirect.siblings.front().complete_info="canonical_info";CHECK(!tq::compatible(indirect,concurrent_before));
+    auto reserved=g2;reserved.siblings.front().complete_info="finish_info";CHECK(!tq::compatible(reserved,concurrent_before));
+    auto stale_key=f2;stale_key.siblings.front().key.received++;CHECK(!tq::compatible(stale_key,concurrent_grant));
+    auto changed_concurrent=concurrent_done;changed_concurrent.book.rows.front().phase=QuestPhase::completed;
+    CHECK(!tq::transition(f2,concurrent_grant,changed_concurrent));
+    auto different=f2;different.siblings.front().complete_info="changed_flag";CHECK(!tq::same_definition(f2,different));
     // Same exact owner-frame token, one shot before native action, no partial
     // commit acknowledgement or replay when metadata, scope or journal changed.
     lifetime::Owner lease,guest,scene,owner;int contact=0,actor_object=0,native_owner=0;
@@ -31,6 +47,13 @@ int main(){
     CHECK(gate.finish(*receipt,scope,granted(),bags)&&!gate.poisoned());
     tq::Snapshot turn{scope,finish,granted(),bags};offer=gate.publish(turn,now);CHECK(offer);receipt=gate.take(offer->token,turn,now);CHECK(receipt);auto changed=bags;++changed.guest.money;
     CHECK(!gate.finish(*receipt,scope,done,changed)&&gate.poisoned()&&!gate.publish(turn,now));
+    tq::Gate parallel;auto multis=s;multis.definition=g2;multis.journal=concurrent_before;
+    offer=parallel.publish(multis,now);CHECK(offer);receipt=parallel.take(offer->token,multis,now);
+    CHECK(receipt&&parallel.finish(*receipt,scope,concurrent_grant,bags)&&!parallel.take(offer->token,multis,now));
+    auto other_member=scope;other_member.peer=5;other_member.member={25,26};
+    auto multiturn=turn;multiturn.scope=other_member;multiturn.definition=f2;multiturn.journal=concurrent_grant;
+    offer=parallel.publish(multiturn,now);CHECK(offer);receipt=parallel.take(offer->token,multiturn,now);
+    CHECK(receipt&&parallel.finish(*receipt,other_member,concurrent_done,bags)&&!parallel.poisoned());
     tq::Gate stale;offer=stale.publish(s,now);CHECK(offer);CHECK(!stale.take(offer->token,s,now+std::chrono::seconds(9)));
     offer=stale.publish(s,now);CHECK(offer);lease.retire();CHECK(!stale.take(offer->token,s,now));
     std::cout<<"TYPED_STOCK_QUEST_CONTRACT_OK native-derived info-only grant/turn-in exact one transition and no bag mutation\n";

@@ -10,6 +10,12 @@ namespace oxrmp::typed_stock_quest {
 // No wire IDs or script functions. A future host adapter fills this ONLY from
 // actual loaded static stock dialogue/info/task definitions, never a packet.
 enum class Kind{grant,finish};
+// Exact host-native dormant sibling. No task names, flags or rows from a peer.
+struct Sibling {
+    JournalKey key;std::string complete_info;
+    bool operator==(const Sibling& b)const{return key==b.key&&complete_info==b.complete_info;}
+};
+constexpr std::size_t sibling_limit=64;
 struct Definition{
     Kind kind{};std::string dialogue,phrase,give_info,task,complete_info,label;
     std::vector<std::string> have,lacks;
@@ -18,6 +24,7 @@ struct Definition{
     // objective text, priority and passive dialogue catalogue unlocks.
     // Never serialized as guest-controlled task identifiers.
     std::vector<std::string> source_identity;
+    std::vector<Sibling> siblings{};
 };
 inline bool id(std::string_view s){if(s.empty()||s.size()>128)return false;for(char c:s)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'||c==':'))return false;return true;}
 inline bool valid(const Definition& d){
@@ -26,16 +33,33 @@ inline bool valid(const Definition& d){
     std::set<std::string> seen;
     for(const auto& row:d.have)if(!id(row)||row==d.give_info||!seen.insert(row).second)return false;
     for(const auto& row:d.lacks)if(!id(row)||!seen.insert(row).second)return false;
+    if(d.siblings.size()>sibling_limit)return false;
+    const JournalKey* prior=nullptr;
+    for(const auto& sibling:d.siblings){
+        if(!sibling.key.task||sibling.key.occurrence||(prior&&!(*prior<sibling.key))||!id(sibling.complete_info)||
+           sibling.complete_info==d.give_info||sibling.complete_info==d.complete_info||
+           sibling.key.task==journal_capture::content(d.task.c_str()))return false;
+        prior=&sibling.key;
+    }
     if(d.kind==Kind::grant)return !d.root&&d.give_info!=d.complete_info;
     return d.kind==Kind::finish&&d.root&&d.root->task==journal_capture::content(d.task.c_str())&&!d.root->occurrence&&d.complete_info==d.give_info;
 }
-inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity);}
+inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings);}
 inline bool compatible(const Definition& d,const stock_quest::View& v){
     if(!valid(d)||!v.valid())return false;
-    unsigned active=0,matched=0;const auto hash=journal_capture::content(d.task.c_str());
-    for(const auto& row:v.book.rows){if(row.key.task==hash){if(d.kind==Kind::grant)return false;if(row.key!=*d.root||row.objective||row.phase!=QuestPhase::active)return false;++matched;}
-        if(!row.objective&&row.phase==QuestPhase::active)++active;}
-    return d.kind==Kind::grant?!active:(active==1&&matched==1);
+    std::size_t active_siblings=0,matched=0;const auto hash=journal_capture::content(d.task.c_str());
+    for(const auto& row:v.book.rows){
+        if(row.key.task==hash){
+            if(d.kind==Kind::grant||row.key!=*d.root||row.objective||row.phase!=QuestPhase::active)return false;
+            ++matched;
+        }else if(!row.objective&&row.phase==QuestPhase::active){
+            const auto it=std::lower_bound(d.siblings.begin(),d.siblings.end(),row.key,
+                [](const Sibling& s,const JournalKey& k){return s.key<k;});
+            if(it==d.siblings.end()||it->key!=row.key)return false;
+            ++active_siblings;
+        }
+    }
+    return active_siblings==d.siblings.size()&&matched==(d.kind==Kind::grant?0u:1u);
 }
 inline bool same_row_except_selected(const JournalRow& a,const JournalRow& b){return std::tie(a.key,a.objective,a.phase,a.title,a.description)==std::tie(b.key,b.objective,b.phase,b.title,b.description);}
 inline bool transition(const Definition& d,const stock_quest::View& before,const stock_quest::View& after){

@@ -279,7 +279,7 @@ class Scene final {
         const visual_overlay::Row* overlay=nullptr;std::optional<visual_overlay::Row> exact;
         if(combat){if(const auto* row=native_combat::match(combat,native_combat::Domain::host,0,h.model))exact=native_combat::overlay(*row);if(exact)overlay=&*exact;}
         else if(actions)for(const auto& row:actions->rows)if(!row.id&&row.model==h.model){overlay=&row;break;}
-        if(host_.mesh)host_.mesh->place(position(p),p.yaw,host_.pose.moving(now),Direction::forward,overlay);
+        if(host_.mesh)host_.mesh->place(position(p),p.yaw,host_.pose.moving(now),host_.pose.direction(now),overlay);
     }
     void update_companions(const Endpoint& peer,const bootstrap::Offer& verified,Clock::time_point now,unsigned& created,const native_combat::View& combat){
         const auto image=peer.observer_scene_view(verified);
@@ -528,7 +528,7 @@ public:
             const visual_overlay::Row* overlay=nullptr;std::optional<visual_overlay::Row> exact;
             if(combat){if(const auto* x=native_combat::match(combat,native_combat::Domain::npc,r.id,r.model);x&&x->stock.kind!=visual_overlay::Kind::death)exact=native_combat::overlay(*x);if(exact)overlay=&*exact;}
             else if(actions)for(const auto& x:actions->rows)if(x.id==r.id&&x.model==r.model&&x.kind!=visual_overlay::Kind::death){overlay=&x;break;}
-            e.mesh->place(position(p),p.yaw,e.pose.moving(now),Direction::forward,overlay);
+            e.mesh->place(position(p),p.yaw,e.pose.moving(now),e.pose.direction(now),overlay);
         }
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         choose_npc_name(peer,verified);

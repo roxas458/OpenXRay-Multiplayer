@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/local_lifetime.hpp"
 #include <array>
+#include <vector>
 #include <cstdint>
 #include <cstdlib>
 #include <mutex>
@@ -45,8 +46,19 @@ public:
         const Gate* gate_;std::uint64_t serial_;std::uint16_t id_;const void* entity_;
         RowTicket(const Gate* gate,std::uint64_t serial,std::uint16_t id,const void* entity):gate_(gate),serial_(serial),id_(id),entity_(entity){}
     };
+    class ChildTicket final {
+        friend class Gate;
+        const Gate* gate_;std::uint64_t serial_;
+        ChildTicket(const Gate* gate,std::uint64_t serial):gate_(gate),serial_(serial){}
+    };
 private:
-    static constexpr std::size_t capacity=7;
+    static constexpr std::size_t capacity=7,max_children_per_row=64;
+    struct Child {std::uint64_t serial,parent;std::uint16_t id;const void* entity;lifetime::Mark life;};
+    std::vector<Child> children_; // empty fast path; only iterate actual owned units
+    bool child_alias(std::uint16_t id,const void* pointer,const lifetime::Mark& life) const noexcept {
+        for(const auto& child:children_)if(child.id==id||child.entity==pointer||child.life.same(life))return true;
+        return false;
+    }
     struct Candidate {CandidateTicket ticket;lifetime::Mark life;};
     struct Row {RowTicket ticket;std::uint64_t candidate;lifetime::Mark life;};
     mutable std::mutex mutex_;
@@ -62,6 +74,7 @@ private:
         return scope_&&thread_==std::this_thread::get_id()&&owner_.same(mark);
     }
     bool empty()const noexcept{
+        if(!children_.empty())return false;
         for(const auto& row:rows_)if(row)return false;
         for(const auto& candidate:candidates_)if(candidate)return false;
         return true;
@@ -112,7 +125,7 @@ public:
             for(auto& c:candidates_){if(!c){if(!vacant)vacant=&c;continue;}
                 if(c->ticket.client_==client||c->life.same(life))return {};}
             for(const auto& r:rows_)if(r&&r->life.same(life))return {};
-            if(!vacant)return {};
+            if(!vacant||child_alias(UINT16_MAX,client,life))return {};
             CandidateTicket t(this,++serial_,client);vacant->emplace(Candidate{t,life});return t;
         }catch(...){return {};}
     }
@@ -127,9 +140,42 @@ public:
             for(auto& r:rows_){if(!r){if(!vacant)vacant=&r;continue;}
                 if(r->ticket.id_==id||r->ticket.entity_==entity||r->life.same(life))return {};}
             for(const auto& item:candidates_)if(item&&item->life.same(life))return {};
-            if(!vacant)return {};
+            if(!vacant||child_alias(id,entity,life))return {};
             RowTicket t(this,++serial_,id,entity);vacant->emplace(Row{t,candidate.serial_,life});return t;
         }catch(...){return {};}
+    }
+    // Reserve BEFORE publishing the native child; retain until after exact unlink
+    // and ID release. A parent ticket identifies one specific actor incarnation.
+    std::optional<ChildTicket> track_child(const lifetime::Mark& mark,const RowTicket& parent,std::uint16_t id,
+                                          const void* entity,lifetime::Mark life)noexcept{
+        try{
+            std::lock_guard<std::mutex> lock(mutex_);
+            if(!owner(mark)||closing_||fault_||!id||id==UINT16_MAX||id==scope_->story_id||!entity||
+               entity==scope_->story||entity==scope_->host_client||!life.alive()||owner_.same(life)||serial_==UINT64_MAX)return {};
+            const auto* actor=find(parent);if(!actor||!(*actor)->life.alive()||child_alias(id,entity,life))return {};
+            bool client_alive=false;
+            for(const auto& c:candidates_)if(c){
+                if(c->life.same(life)||c->ticket.client_==entity)return {};
+                if(c->ticket.serial_==(*actor)->candidate)client_alive=c->life.alive();
+            }
+            if(!client_alive)return {};
+            for(const auto& row:rows_)if(row&&(row->ticket.id_==id||row->ticket.entity_==entity||row->life.same(life)))return {};
+            unsigned count=0;for(const auto& child:children_)if(child.parent==parent.serial_)++count;
+            if(count>=max_children_per_row)return {};
+            const auto serial=++serial_;children_.push_back({serial,parent.serial_,id,entity,life});return ChildTicket(this,serial);
+        }catch(...){return {};}
+    }
+    bool untrack_child(const lifetime::Mark& mark,const ChildTicket& t)noexcept{
+        try{
+            std::lock_guard<std::mutex> lock(mutex_);
+            if(!owner(mark)||t.gate_!=this)return false;
+            for(auto child=children_.begin();child!=children_.end();++child)if(child->serial==t.serial_){
+                for(const auto& row:rows_)if(row&&row->ticket.serial_==child->parent&&row->life.alive()){
+                    for(const auto& c:candidates_)if(c&&c->ticket.serial_==row->candidate&&c->life.alive()){children_.erase(child);return true;}
+                }
+                return false;
+            }
+        }catch(...){return false;}return false;
     }
     // Row lifetime may already have expired: revoke evidence before native
     // erasure, then consume the opaque tracking ticket after exact unlink.
@@ -139,6 +185,7 @@ public:
             std::lock_guard<std::mutex> lock(mutex_);
             if(!owner(mark))return false;
             auto* r=find(t);if(!r)return false;
+            for(const auto& child:children_)if(child.parent==t.serial_)return false;
             for(const auto& c:candidates_)if(c&&c->ticket.serial_==(*r)->candidate&&c->life.alive()){
                 r->reset();return true;}
             return false;
@@ -186,6 +233,7 @@ public:
             std::lock_guard<std::mutex> lock(mutex_);
             if(!scope_||scope_->server!=server||!entity)return false;
             for(const auto& r:rows_)if(r&&r->ticket.id_==id&&r->ticket.entity_==entity)return true;
+            for(const auto& child:children_)if(child.id==id&&child.entity==entity)return true;
         }catch(...){return true;}return false; // uncertain fixture state cannot be exported
     }
     bool has_staged_clients(const void* server)const noexcept{

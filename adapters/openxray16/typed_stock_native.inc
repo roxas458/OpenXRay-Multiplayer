@@ -153,22 +153,36 @@ std::optional<Definition> derive_info(const std::string& dialogue,const std::str
     CInfoPortion portion;portion.Load(info_id.c_str());const auto tasks=metadata::info(portion);if(!tasks)return {};
     const bool grant=!tasks->empty();std::string task;std::optional<JournalKey> root_key;
     auto& manager=Level().GameTaskManager();const auto* rows=manager.OXRMP_TaskRows();if(!rows)return {};
+    std::vector<Sibling> siblings;
     if(grant)task=tasks->front();
-    else{
-        // Only one existing active root; prove actual XML and actual native
-        // loaded objective metadata, never infer by label or arbitrary ID.
-        for(const auto& row:*rows){auto* t=row.game_task;if(t&&t->ObjectiveState(ROOT_TASK_OBJECTIVE)==eTaskStateInProgress){if(root)return {};root=t;}}
-        if(!root||!root->m_ID.c_str())return {};
-        task=root->m_ID.c_str();root_key=JournalKey{journal_capture::content(task.c_str()),root->m_ReceiveTime,0};
-        const auto it=view.roots.find(*root_key);if(it==view.roots.end()||it->second!=root)return {};
+    for(const auto& row:*rows){
+        auto* t=row.game_task;if(!t||!t->m_ID.c_str())return {};
+        if(t->ObjectiveState(ROOT_TASK_OBJECTIVE)!=eTaskStateInProgress)continue;
+        // A compiled script, timed or compound objective could also respond
+        // to the info change. Only commute known, dormant native info roots.
+        if(t->GetObjectivesCount(false)!=1||t->OXRMP_TypedSideEffects()||
+           t->m_ReceiveTime!=t->m_TimeToComplete||t->m_ReceiveTime!=t->m_timer_finish)return {};
+        const auto infos=metadata::strings(t->OXRMP_TypedCompleteInfos());
+        if(!infos||infos->size()!=1||story.HasInfo(infos->front().c_str()))return {};
+        const JournalKey key{journal_capture::content(t->m_ID.c_str()),t->m_ReceiveTime,0};
+        const auto actual=view.roots.find(key);if(actual==view.roots.end()||actual->second!=t)return {};
+        if(infos->front()==info_id){
+            if(grant||root)return {}; // cannot cause a second task transition
+            root=t;root_key=key;task=t->m_ID.c_str();
+        }else{
+            if(siblings.size()>=sibling_limit)return {};
+            siblings.push_back({key,infos->front()});
+        }
     }
+    if(!grant&&!root)return {};
+    std::sort(siblings.begin(),siblings.end(),[](const Sibling& x,const Sibling& y){return x.key<y.key;});
     const auto tx=metadata::task_xml(CGameTaskManager::m_gameTaskXml,task);if(!tx||!unique<CInfoPortion>(tx->complete_info.c_str()))return {};
     if(grant&&(story.HasInfo(tx->complete_info.c_str())||(CGameTaskManager::m_gameTaskXml.GetLocalRoot()&&CGameTaskManager::m_gameTaskXml.GetLocalRoot()!=CGameTaskManager::m_gameTaskXml.GetRoot())))return {};
     if(!grant&&(tx->complete_info!=info_id||!metadata::loaded_task(*root,*tx)))return {};
     auto unlocks=metadata::strings(portion.DialogNames());if(!unlocks)return {};
     std::vector<std::string> identity{raw,caption,tx->title,tx->text,std::to_string(tx->priority)};
     identity.insert(identity.end(),unlocks->begin(),unlocks->end());
-    Definition d{grant?Kind::grant:Kind::finish,dialogue,phrase,info_id,task,tx->complete_info,label,have,lacks,root_key,std::move(identity)};
+    Definition d{grant?Kind::grant:Kind::finish,dialogue,phrase,info_id,task,tx->complete_info,label,have,lacks,root_key,std::move(identity),std::move(siblings)};
     return compatible(d,view)?std::optional<Definition>(std::move(d)):std::nullopt;
 }
 std::optional<Definition> derive(const shared_str& dialog,CActor& story,const stock_quest::View& view,CGameTask*& root,const std::optional<Supplies>& member,Status& denial){

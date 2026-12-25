@@ -68,5 +68,22 @@ Continuous movement still gets periodic repairs; existing reliable send budgets
 and backpressure can delay delivery. The receiver's visibility expiry is unchanged.
 
 The four- and eight-process network fixtures verify the rendered position
-and yaw of 24 NPCs after the final motion datagrams are withheld from one
-guest. The check is on presentation as well as authoritative snapshot state.
+and yaw of 24 NPCs with a finite blackout of lossy motion to one guest. The
+host continues observing the now-stationary actors. Motion resumes only after
+the guest has exact reliable state and has either rendered that correction or
+hidden the expired tracks. Final success still requires the exact presentation.
+
+`agent_motion_repair_liveness` separates two cases over real localhost ENet:
+an early reliable-only correction updates the last pose but cannot extend
+visibility; a reliable correction delivered after expiry changes only the
+cache. The expired NPC must remain hidden for at least 300 ms, until a fresh
+stationary host observation (same incarnation and revision) reaches the guest.
+These tests do not imply that a retail guest's local AI has been replaced.
+
+Each recipient's NPC movement and reliable dirty queues use the same fixed
+256 incarnation slots as the campaign. Repeated capture preserves FIFO
+position and allocates no heap memory on enqueue/pop. Retirement removes only
+its exact token. Quest IDs do not share these slot semantics, and retain their
+own queue. This changes neither wire format nor send cadence, repair priority,
+freshness deadline, or maximum in-flight packet count. `bounded_agent_dirty_queue`
+checks saturated enqueue/pop, wrap, duplicate updates and incarnation reuse.

@@ -64,7 +64,10 @@ bool Endpoint::publish_guest_actor(const native_guest_actor::Evidence& proof){
         // Identity was compared above; retain the *actual latest* native body
         // observation, not the join position, for scoped nearby world views.
         s.identity=*row;s.verified_at=now;
-        bool published=s.sequence&&now-s.sent_at<Impl::native_guest_refresh;
+        // Only a subscriber already receiving a real, current solved body
+        // needs 20 Hz. Legacy OV1 and independent OV2/OV4 stay at 4 Hz.
+        const auto period=(s.solved_body.sent&&p_->solved_body_live(x.first,x.second,now))?Impl::native_body_refresh:Impl::native_guest_refresh;
+        bool published=s.sequence&&now-s.sent_at<period;
         if(!published){
             if(s.sequence==UINT32_MAX){s.retired=true;return false;}
             if(x.first->reliableDataInTransit<12288&&enet_list_size(&x.first->outgoingCommands)<24){

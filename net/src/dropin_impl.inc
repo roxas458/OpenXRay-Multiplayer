@@ -66,7 +66,7 @@ struct NativeGuestStage {
         std::optional<native_solved_body::HostSource> source;
         std::optional<native_solved_body::NativeSample> last;
         std::optional<native_solved_body::Frame> sent;
-        Clock::time_point verified_at{};bool retired{},withdrawn{};
+        Clock::time_point verified_at{},sent_at{};bool retired{},withdrawn{};
     } solved_body;
     struct CombatStage {
         std::optional<native_combat::Scope> request;
@@ -264,8 +264,7 @@ bool service_probe(const ENetEvent& e){
     if(npc_scene::wire::header(d,n)){
         if(!scene_requested||!live_confirmed||!remote_offer||!probe_guest||!probe_guest->complete())return false;
         const auto f=npc_scene::wire::decode(d,n);
-        if(!f||!npc_mirror.apply(remote_offer->token,*f))return false;
-        if(f->offset+f->rows.size()==f->size)npc_received=now;
+        if(!f||!npc_mirror.apply(remote_offer->token,*f,now))return false;
         return true;
     }
     if(auto frame=entity_probe::wire::decode(d,n)){
@@ -276,7 +275,7 @@ bool service_probe(const ENetEvent& e){
     if(valid_control(wire::Control::revoke)){
         if(probe_guest)probe_guest->fence();
         reset_observer_guest();corpse_mirror={};corpse_received={};visual_mirror={};visual_received={};companion_scene_mirror={};companion_scene_received={};
-        entity_requested=false;entity_mirror={};npc_mirror={};npc_received={};camera_mirror={};camera_received={};host_preview_mirror={};host_preview_received={};observer_journal_mirror={};observer_journal_received={};remote_offer.reset();last_probe_frame={};query_pending=live_confirmed=false;return true;
+        entity_requested=false;entity_mirror={};npc_mirror={};camera_mirror={};camera_received={};host_preview_mirror={};host_preview_received={};observer_journal_mirror={};observer_journal_received={};remote_offer.reset();last_probe_frame={};query_pending=live_confirmed=false;return true;
     }
     if(auto q=wire::queried(d,n,wire::Query::response)){
         if(!remote_offer||!(remote_offer->token==q->first))return true; // prior revoked offer
@@ -289,7 +288,7 @@ bool service_probe(const ENetEvent& e){
         if(!probe_guest)probe_guest.emplace(o->token.session,o->token.peer);
         if(!probe_guest->begin(*o,profile))return false;
         reset_observer_guest();corpse_mirror={};corpse_received={};visual_mirror={};visual_received={};companion_scene_mirror={};companion_scene_received={};
-        entity_requested=false;entity_mirror={};npc_mirror={};npc_received={};camera_mirror={};camera_received={};host_preview_mirror={};host_preview_received={};observer_journal_mirror={};observer_journal_received={};remote_offer=*o;last_probe_frame=now;query_pending=live_confirmed=false;return true;
+        entity_requested=false;entity_mirror={};npc_mirror={};camera_mirror={};camera_received={};host_preview_mirror={};host_preview_received={};observer_journal_mirror={};observer_journal_received={};remote_offer=*o;last_probe_frame=now;query_pending=live_confirmed=false;return true;
     }
     if(auto row=std::get_if<Piece>(&*f)){
         if(!probe_guest||!remote_offer||!probe_guest->receive(*row))return false;

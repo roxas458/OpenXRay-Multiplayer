@@ -3,6 +3,7 @@
 // never calls a native registry callback (which may be between frames).
 static constexpr auto native_guest_source_ttl=std::chrono::milliseconds(400);
 static constexpr auto native_guest_refresh=std::chrono::milliseconds(250);
+static constexpr auto native_body_refresh=std::chrono::milliseconds(50); // only for a retained, proven OV8 recipient
 static constexpr auto native_guest_view_ttl=std::chrono::milliseconds(750);
 bool native_guest_source_current(const BoundObserverInput& c,Clock::time_point now)const{
     const auto& s=c.native_guest;
