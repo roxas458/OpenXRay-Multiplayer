@@ -87,6 +87,9 @@ std::optional<Factors> factors(CActor& a){
     };
     if(!get("walk_accel",f.walk)||!get("run_coef",f.run)||!get("run_back_coef",f.run_back)||!get("walk_back_coef",f.walk_back)||
        !get("crouch_coef",f.crouch)||!get("walk_strafe_coef",f.walk_strafe,true)||!get("run_strafe_coef",f.run_strafe,true)||!get("jump_speed",f.jump_speed))return {};
+    // Stock CActor::Load reads sprint_koef (not sprint_coef). A mod without
+    // this valid local value retains normal walk/run; no guessed sprint.
+    float sprint{};if(get("sprint_koef",sprint)&&sprint>0.f&&sprint<=16.f)f.sprint=sprint;
     const float weight=a.inventory().TotalWeight(),carry=a.MaxCarryWeight();
     if(!std::isfinite(weight)||weight<0||!std::isfinite(carry)||carry<=0)return {};
     if(const auto* pack=a.GetBackpack()){
@@ -106,7 +109,12 @@ std::optional<Restrictions> restrictions(Resolved& r){
     if(env==peAtWall)return Restrictions{false,false,false,false,a.IsZoomAimingMode()};
     const bool move=!a.IsTalking()&&!c.IsCantWalk()&&weight<=max_walk;
     const bool run=move&&a.CanAccelerate(); // stock local condition/capture/acceleration lock (not HUD)
-    return Restrictions{move,run,move&&power>0&&!r.body->JumpState(),env==peOnGround,a.IsZoomAimingMode()};
+    // The pinned ordinary single-player Game().PlayerCanSprint defaults to
+    // true. CActor::CanSprint still uses this actual actor's own hysteresis,
+    // hold/outfit sprint restrictions and acceleration/block counter. No
+    // MP player-state lookup or singleton actor substitution.
+    const bool sprint=run&&env==peOnGround&&GameID()==eGameIDSingle&&a.CanSprint();
+    return Restrictions{move,run,move&&power>0&&!r.body->JumpState(),env==peOnGround,a.IsZoomAimingMode(),sprint};
 }
 std::optional<Wish> current_look(CActor& a,Box stance){
     const float yaw=-a.cam_FirstEye()->GetWorldYaw(),pitch=-a.cam_FirstEye()->GetWorldPitch();
@@ -241,6 +249,7 @@ bool HostController::drive(const Ticket& ticket,const Witness& witness,const Wit
     if(command->local_z>0)wish|=mcFwd;else if(command->local_z<0)wish|=mcBack;
     if(command->local_x>0)wish|=mcRStrafe;else if(command->local_x<0)wish|=mcLStrafe;
     if(jumped)wish|=mcJump;
+    if(command->sprinting)wish|=mcSprint;
     a.mstate_wishful=wish;a.NET_SavedAccel.set(accel);state_->last_look=intent->wish;state_->last_look.jump=false;
     return true; // input was applied to real native controller; NOT a solved pose
 }
@@ -269,6 +278,12 @@ std::optional<SolvedBody> HostController::observe(const Ticket& ticket,const Wit
     const auto environment=r->body->CheckInvironment();
     if(environment!=peOnGround&&environment!=peAtWall&&environment!=peInAir)return {};
     if(!state_->jump_window.observe(r->step,facts.elapsed_seconds,environment==peOnGround,m->gcontact_Was))return {};
+    if(environment==peOnGround&&moving&&!jumping&&*box==Box::standing&&(a.mstate_wishful&mcSprint)){
+        const auto yaw=float(look->axes.yaw*native_guest::orientation::rad);
+        const float actual_forward=std::sin(yaw)*velocity.x+std::cos(yaw)*velocity.z;
+        const float actual_side=std::cos(yaw)*velocity.x-std::sin(yaw)*velocity.z;
+        if(actual_forward>std::abs(actual_side))a.mstate_real|=mcSprint;
+    }
     if(!jumping&&environment==peInAir)a.mstate_real|=mcFall;
     companion_input::BodyPose pose{{std::int32_t(std::lround(foot.x*100.f)),std::int32_t(std::lround(foot.y*100.f)),
         std::int32_t(std::lround(foot.z*100.f))},look->axes.yaw,*hp};
@@ -299,7 +314,7 @@ bool HostController::close(const Ticket& ticket,const Witness& witness)noexcept{
         if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id())return false;
         const auto r=resolve(ticket,witness,false);if(!r||!guest_story::same_owner_scope(state_->scope,r->scope))return false;
         Fvector stop;stop.set(0,0,0);if(!oxrmp_active_guest_body_stop(&Level().ObjectSpace,&Level().Objects,r->body,r->actor))return false;
-        r->actor->mstate_wishful&=~(mcAnyMove|mcJump);r->actor->NET_SavedAccel.set(stop);
+        r->actor->mstate_wishful&=~(mcAnyMove|mcJump|mcSprint);r->actor->NET_SavedAccel.set(stop);
         state_->input.retire();state_->steps.retire();state_.reset();active_owner.store(nullptr);return true;
     }catch(...){return false;}
 }

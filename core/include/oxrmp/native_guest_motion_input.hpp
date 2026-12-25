@@ -5,14 +5,14 @@
 namespace oxrmp::native_guest_motion {
 // Movement intent only. No raw stock key/action, packet, position/velocity,
 // object target, health, item, script, fire or weapon-state operation exists.
-enum class Pace : std::uint8_t { walk, run };
+enum class Pace : std::uint8_t { walk, run, sprint };
 struct Wish {
     companion_input::Move axes{};
     Pace pace=Pace::walk;
     bool crouch{},aim{},jump{}; // aim is motion precision, not weapon zoom/fire
 };
 inline bool operator==(const Wish& a,const Wish& b){return a.axes==b.axes&&a.pace==b.pace&&a.crouch==b.crouch&&a.aim==b.aim&&a.jump==b.jump;}
-inline bool valid(const Wish& w){return companion_input::valid(w.axes)&&(w.pace==Pace::walk||w.pace==Pace::run);}
+inline bool valid(const Wish& w){return companion_input::valid(w.axes)&&(w.pace==Pace::walk||w.pace==Pace::run||w.pace==Pace::sprint);}
 using Scope=native_guest_role::Scope;
 using Solved=native_guest_role::Solved;
 struct Frame {Scope scope;std::uint32_t ack_sequence{};Solved solved;std::uint32_t ordinal{};Wish wish;};
@@ -30,16 +30,19 @@ inline Bytes encode(const Frame& f){
     auto b=nr::wire::encode({nr::Op::acknowledge,f.scope,f.ack_sequence,f.solved});if(b.size()!=nr::wire::size)return {};
     b[3]=op;c::put(b,f.ordinal,4);c::put(b,int(f.wish.axes.forward)+100,2);c::put(b,int(f.wish.axes.side)+100,2);
     c::put(b,int(f.wish.axes.yaw)+18000,2);c::put(b,int(f.wish.axes.pitch)+8900,2);
-    b.push_back(std::uint8_t(f.wish.pace==Pace::run)|(f.wish.crouch?2:0)|(f.wish.aim?4:0)|(f.wish.jump?8:0));return b;
+    // Bit 16 is the explicit sprint wish. Existing walk/run encodings are
+    // untouched; old receivers reject this new wish instead of interpreting
+    // it as an unrelated stock action.
+    b.push_back(std::uint8_t(f.wish.pace==Pace::run)|(f.wish.pace==Pace::sprint?16:0)|(f.wish.crouch?2:0)|(f.wish.aim?4:0)|(f.wish.jump?8:0));return b;
 }
 inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
     if(!prefix(d,n)||n!=size)return {};
     std::array<std::uint8_t,nr::wire::size> base{};std::copy_n(d,base.size(),base.begin());base[3]=std::uint8_t(nr::Op::acknowledge);
     const auto ack=nr::wire::decode(base.data(),base.size());if(!ack)return {};
     c::Reader r{d+base.size(),n-base.size()};const auto ordinal=r.get(4),forward=r.get(2),side=r.get(2),yaw=r.get(2),pitch=r.get(2),flags=r.get(1);
-    if(r.n||forward>200||side>200||yaw>36000||pitch>17800||flags>15)return {};
+    if(r.n||forward>200||side>200||yaw>36000||pitch>17800||flags>31||(flags&17)==17)return {};
     const Frame f{ack->scope,ack->sequence,ack->solved,std::uint32_t(ordinal),{{std::int16_t(int(forward)-100),std::int16_t(int(side)-100),
-        std::int16_t(int(yaw)-18000),std::int16_t(int(pitch)-8900)},flags&1?Pace::run:Pace::walk,bool(flags&2),bool(flags&4),bool(flags&8)}};
+        std::int16_t(int(yaw)-18000),std::int16_t(int(pitch)-8900)},flags&16?Pace::sprint:flags&1?Pace::run:Pace::walk,bool(flags&2),bool(flags&4),bool(flags&8)}};
     return valid(f)?std::optional<Frame>(f):std::nullopt;
 }
 }

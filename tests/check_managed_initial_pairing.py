@@ -8,6 +8,7 @@ probe=(root/'adapters/openxray16/dropin_menu_probe.hpp').read_text()
 click=menu[menu.index('if(surface_&&from==surface_)'):menu.index('if(from==mode_)')]
 assert click.index('const bool valid=')<click.index('probe_.take_surface()')<click.index('authorize_initial_pairing()')<click.index('static_surface::queue(')
 assert 'native_managed_requested()' in click and 'authorize_initial_pairing' not in probe
+assert 'denied=static_surface::native_managed_requested()&&(!ticket||!ticket->authorize_initial_pairing())' in click and 'if(!denied)queued=static_surface::queue(' in click
 initial=ticket[ticket.index('bool authorize_initial_pairing()'):ticket.index('bool automatic_pairing()')]
 assert all(x in initial for x in ('native_managed_requested()', 'action_capability_', 'native_actor_capability_', 'current()', 'dropin_local::describe(', 'dropin_local::discover(', 'dropin_local::same(', 'local_binding()', 'observer_action::matches('))
 assert 'request_observer_pairing(' not in initial and 'socket_->id()' in initial and 'socket_->is_ready()' in initial

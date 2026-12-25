@@ -296,6 +296,7 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
             case SDL_SCANCODE_D:managed_input_.key(ManagedViewInput::right,down);return;
             case SDL_SCANCODE_LSHIFT:managed_input_.key(ManagedViewInput::run_left,down);return;
             case SDL_SCANCODE_RSHIFT:managed_input_.key(ManagedViewInput::run_right,down);return;
+            case SDL_SCANCODE_X:managed_input_.key(ManagedViewInput::sprint,down);return;
             case SDL_SCANCODE_LCTRL:managed_input_.key(ManagedViewInput::crouch_left,down);return;
             case SDL_SCANCODE_RCTRL:managed_input_.key(ManagedViewInput::crouch_right,down);return;
             case SDL_SCANCODE_SPACE:managed_input_.key(ManagedViewInput::jump,down);return;
@@ -528,8 +529,15 @@ public:
 #endif
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         const auto managed_receipt=persistent_mode_?persistent_.motion_receipt():std::nullopt;
-        if(managed_receipt&&!rejoin_origin_&&native_auto_rejoin_requested())
-            rejoin_origin_=source_.link->rejoin_origin(managed_receipt->role);
+        if(managed_receipt&&!rejoin_origin_&&native_managed_requested()){
+            try{
+                rejoin_origin_=source_.link->rejoin_origin(managed_receipt->role);
+                // Remember only the actual acknowledged prior role, even
+                // with automatic retry disabled. A later explicit title
+                // Join can prove a fresh host incarnation independently.
+                if(rejoin_origin_)managed_rejoin::explicit_history().remember(*rejoin_origin_);
+            }catch(...){}
+        }
         if(managed_receipt&&!dialogue_.active()&&!journal_.visible()){
             if(!managed_input_.activate(*managed_receipt)){close();return;}
         }else managed_input_.suspend(dialogue_.active()||journal_.visible());
@@ -592,7 +600,7 @@ public:
         auto* font=UI().Font().pFontLetterica18Russian;
         if(font){
             if(journal_.visible()){journal_.draw();UI().RenderFont();return;}
-            font->SetColor(0xffe6d9ba);font->Out(20,25,control_?"OXRMP: PRIVATE HOST BODY  |  WASD + MOUSE  |  ESC: MENU":"OXRMP: READ-ONLY HOST CAMERA  |  ESC: MENU");
+            font->SetColor(0xffe6d9ba);font->Out(20,25,control_?"OXRMP: PRIVATE HOST BODY  |  WASD + MOUSE  |  X: SPRINT  |  ESC: MENU":"OXRMP: READ-ONLY HOST CAMERA  |  ESC: MENU");
 #if defined(OXRMP_PREPARED_GUEST_ACTOR)
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
             if(persistent_mode_)font->Out(20,50,"%s",persistent_.text());
@@ -746,7 +754,7 @@ void cancel_rejoin() noexcept{
 Outcome last() noexcept{return outcome;}
 bool queue(std::unique_ptr<Ticket> observed,const world_asset::Match& asset){
     if(!enabled()||!dropin_local::opt_in()||!observed||!stock_name(observed->level())||loading||pending||g_pGameLevel||
-       !g_pGamePersistent||!g_pGamePersistent->m_pLoadingScreen||!g_pGamePersistent->IsMainMenuActive()||GEnv.isDedicatedServer||!CallOfPripyatMode||!observed->current()||!observed->rejoin_still_current()||!observed->initial_pairing_still_current()||!asset.current(observed->world(),nullptr)||
+       !g_pGamePersistent||!g_pGamePersistent->m_pLoadingScreen||!g_pGamePersistent->IsMainMenuActive()||GEnv.isDedicatedServer||!CallOfPripyatMode||!observed->managed_pairing_authorized()||!observed->current()||!observed->rejoin_still_current()||!observed->initial_pairing_still_current()||!asset.current(observed->world(),nullptr)||
        Engine.Event.Peek("KERNEL:start")||Engine.Event.Peek("KERNEL:disconnect")||Engine.Event.Peek("KERNEL:quit"))return false;
     if(observed->native_actor_capable()!=native_actor_requested())return false;
     if(spectator_requested()){
@@ -786,7 +794,8 @@ bool start(CLevel& level,const char* server,const char* client){
     // No native network stages or standard game cleanup may run on this branch.
     // Even a manually typed sentinel never creates a world or opens a socket.
     loading=&level;disconnect_requested=false;
-    if(!server&&enabled()&&dropin_local::opt_in()&&source&&cold(level)&&!level.pLevel&&source->link->current()&&
+    if(!server&&enabled()&&dropin_local::opt_in()&&source&&cold(level)&&!level.pLevel&&source->link->managed_pairing_authorized()&&
+       source->link->current()&&source->link->rejoin_still_current()&&source->link->initial_pairing_still_current()&&
        source->world.current(source->link->world(),&level)){
         const auto id=mounted_index(source->link->level());
         if(id>=0&&acquire_static(level,u32(id))&&verified(level,*source)){

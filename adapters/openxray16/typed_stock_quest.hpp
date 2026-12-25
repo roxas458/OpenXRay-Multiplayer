@@ -3,6 +3,7 @@
 #include "managed_supply_debit.hpp"
 #include "oxrmp/local_lifetime.hpp"
 #include "oxrmp/personal_profile.hpp"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <set>
@@ -11,10 +12,18 @@ namespace oxrmp::typed_stock_quest {
 // No wire IDs or script functions. A future host adapter fills this ONLY from
 // actual loaded static stock dialogue/info/task definitions, never a packet.
 enum class Kind{grant,finish,fail};
+// The stock CheckInfo predicate is an AND. Keep the loaded order of
+// additional conditions and the actual held subset, independently of the
+// one original selected info effect. A dormant root has >=1 missing flag.
+struct CompletionWitness{
+    std::vector<std::string> additional{},held{};
+    bool operator==(const CompletionWitness& b)const{return additional==b.additional&&held==b.held;}
+};
+constexpr std::size_t completion_limit=4;
 // Exact host-native dormant sibling. No task names, flags or rows from a peer.
 struct Sibling {
-    JournalKey key;std::string complete_info,fail_info{};
-    bool operator==(const Sibling& b)const{return key==b.key&&complete_info==b.complete_info&&fail_info==b.fail_info;}
+    JournalKey key;std::string complete_info,fail_info{};CompletionWitness completion{};
+    bool operator==(const Sibling& b)const{return key==b.key&&complete_info==b.complete_info&&fail_info==b.fail_info&&completion==b.completion;}
 };
 constexpr std::size_t sibling_limit=64;
 // Exact original terminal member-spoken money effect. Mint for a completed
@@ -57,11 +66,34 @@ struct Definition{
     std::optional<ItemPayment> item_payment{};
     std::optional<InfoAction> info_action{};
     std::string fail_info{}; // actual optional single stock failure predicate
+    CompletionWitness completion{};
 };
 inline bool id(std::string_view s){if(s.empty()||s.size()>128)return false;for(char c:s)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'||c==':'))return false;return true;}
+inline bool completion_has(const std::string& primary,const CompletionWitness& c,const std::string& flag){
+    return primary==flag||std::find(c.additional.begin(),c.additional.end(),flag)!=c.additional.end();
+}
+inline bool completion_valid(const std::string& primary,const CompletionWitness& c){
+    if(!id(primary)||c.additional.size()>=completion_limit||c.held.size()>c.additional.size())return false;
+    std::set<std::string> unique{primary};std::vector<std::string> ordered;
+    if(std::find(c.held.begin(),c.held.end(),primary)!=c.held.end())ordered.push_back(primary);
+    for(const auto& flag:c.additional){
+        if(!id(flag)||!unique.insert(flag).second)return false;
+        if(std::find(c.held.begin(),c.held.end(),flag)!=c.held.end())ordered.push_back(flag);
+    }
+    return ordered==c.held;
+}
+inline bool completion_last_missing(const std::string& primary,const CompletionWitness& c,const std::string& flag){
+    return completion_valid(primary,c)&&c.held.size()==c.additional.size()&&completion_has(primary,c,flag)&&
+           std::find(c.held.begin(),c.held.end(),flag)==c.held.end();
+}
+inline bool completion_overlaps(const std::string& a,const CompletionWitness& aw,const std::string& b,const CompletionWitness& bw){
+    if(completion_has(b,bw,a))return true;
+    for(const auto& flag:aw.additional)if(completion_has(b,bw,flag))return true;
+    return false;
+}
 inline bool valid(const Definition& d){
     if(!id(d.dialogue)||!id(d.phrase)||!id(d.give_info)||!id(d.task)||!id(d.complete_info)||d.have.size()+d.lacks.size()>32||d.source_identity.size()<5||d.source_identity.size()>37||!valid_dialogue_label(d.label,dialogue_label_max))return false;
-    if(!d.fail_info.empty()&&(!id(d.fail_info)||d.fail_info==d.complete_info))return false;
+    if(!completion_valid(d.complete_info,d.completion)||(!d.fail_info.empty()&&(!id(d.fail_info)||completion_has(d.complete_info,d.completion,d.fail_info))))return false;
     if(d.kind==Kind::fail&&(d.reward||d.item_payment))return false; // no reward/fee on a rejected failure recipe
     for(const auto& field:d.source_identity)if(field.size()>journal_description_max)return false;
     std::set<std::string> seen;
@@ -77,21 +109,39 @@ inline bool valid(const Definition& d){
     }
     const JournalKey* prior=nullptr;
     for(const auto& sibling:d.siblings){
-        if(!sibling.key.task||sibling.key.occurrence||(prior&&!(*prior<sibling.key))||!id(sibling.complete_info)||
-           sibling.complete_info==d.give_info||sibling.complete_info==d.complete_info||
-           (!d.fail_info.empty()&&sibling.complete_info==d.fail_info)||
-           (!sibling.fail_info.empty()&&(!id(sibling.fail_info)||sibling.fail_info==sibling.complete_info||
-             sibling.fail_info==d.give_info||sibling.fail_info==d.complete_info||
+        if(!sibling.key.task||sibling.key.occurrence||(prior&&!(*prior<sibling.key))||!completion_valid(sibling.complete_info,sibling.completion)||
+           completion_has(sibling.complete_info,sibling.completion,d.give_info)||
+           completion_overlaps(sibling.complete_info,sibling.completion,d.complete_info,d.completion)||
+           (!d.fail_info.empty()&&completion_has(sibling.complete_info,sibling.completion,d.fail_info))||
+           (!sibling.fail_info.empty()&&(!id(sibling.fail_info)||completion_has(sibling.complete_info,sibling.completion,sibling.fail_info)||
+             sibling.fail_info==d.give_info||completion_has(d.complete_info,d.completion,sibling.fail_info)||
              (!d.fail_info.empty()&&sibling.fail_info==d.fail_info)))||
            sibling.key.task==journal_capture::content(d.task.c_str()))return false;
         prior=&sibling.key;
     }
-    if(d.kind==Kind::grant)return !d.root&&d.give_info!=d.complete_info&&d.give_info!=d.fail_info;
+    if(d.kind==Kind::grant)return !d.root&&!completion_has(d.complete_info,d.completion,d.give_info)&&d.give_info!=d.fail_info;
     if(!d.root||d.root->task!=journal_capture::content(d.task.c_str())||d.root->occurrence)return false;
-    if(d.kind==Kind::finish)return d.complete_info==d.give_info;
+    if(d.kind==Kind::finish)return completion_last_missing(d.complete_info,d.completion,d.give_info);
     return d.kind==Kind::fail&&!d.fail_info.empty()&&d.fail_info==d.give_info;
 }
-inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment,a.info_action,a.fail_info)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment,b.info_action,b.fail_info);}
+inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment,a.info_action,a.fail_info,a.completion)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment,b.info_action,b.fail_info,b.completion);}
+// Verify actual canonical info readback after the sole original mutation.
+// A completion must satisfy the entire conjunction; every still-dormant
+// unrelated condition (and the failure flag) must be exactly unchanged.
+template<class Known>bool terminal_info_readback(const Definition& d,Known&& known){
+    if(!valid(d)||!known(d.give_info))return false;
+    auto matches=[&](const std::string& primary,const CompletionWitness& c,bool all){
+        auto present=[&](const std::string& flag){return all||std::find(c.held.begin(),c.held.end(),flag)!=c.held.end();};
+        if(known(primary)!=present(primary))return false;
+        for(const auto& flag:c.additional)if(known(flag)!=present(flag))return false;
+        return true;
+    };
+    if(!matches(d.complete_info,d.completion,d.kind==Kind::finish)||
+       (!d.fail_info.empty()&&known(d.fail_info)!=(d.kind==Kind::fail)))return false;
+    for(const auto& sibling:d.siblings)if(!matches(sibling.complete_info,sibling.completion,false)||
+       (!sibling.fail_info.empty()&&known(sibling.fail_info)))return false;
+    return true;
+}
 inline bool compatible(const Definition& d,const stock_quest::View& v){
     if(!valid(d)||!v.valid())return false;
     std::size_t active_siblings=0,matched=0;const auto hash=journal_capture::content(d.task.c_str());

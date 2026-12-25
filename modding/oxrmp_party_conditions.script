@@ -1,0 +1,22 @@
+-- Original OXRMP modding helper. No stock actor substitution, no remote
+-- commands, and no effect/quest is performed here. Install only in a local
+-- matching developer game's gamedata/scripts when authoring a cooperative mod.
+function zone_status(restrictor_id)
+    if type(restrictor_id) ~= "number" or restrictor_id ~= math.floor(restrictor_id)
+        or restrictor_id < 1 or restrictor_id >= 65535 then
+        return nil, "invalid_restrictor"
+    end
+    if type(level) ~= "table" or type(level.oxrmp_party_restrictor_status) ~= "function" then
+        return nil, "unavailable"
+    end
+    local status = level.oxrmp_party_restrictor_status(restrictor_id)
+    if status == 1 then return true, "inside" end
+    if status == 0 then return false, "outside" end
+    return nil, "unavailable"
+end
+
+-- A cooperative condition must not pass when the guest is missing/unacknowledged.
+function all_players_inside(restrictor_id)
+    local inside = zone_status(restrictor_id)
+    return inside == true
+end

@@ -650,6 +650,32 @@ public:
 #endif
         return false;
     }
+    // Two-player script conditions must not silently observe a first guest
+    // and omit another still-pending or managed row. Keep the existing
+    // sensory visitor's semantics for its unrelated render/AI callers.
+    template<class Visitor>bool visit_single_managed_party(const Lease& expected,Visitor&& inspect){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        const auto exact=[&]{
+            if(thread_!=std::this_thread::get_id()||frame_active_||!gate_ready()||!managed_motion_||staging_||!prepared_clients_exact())return false;
+            unsigned count=0;
+            for(const auto& row:rows_)if(row){
+                if(++count!=1||!row->lease.same_lifetime(expected)||!row->managed||!row->managed->solved||
+                   !row->managed->story||!row->actor||!row->participant)return false;
+            }
+            return count==1&&endpoint_.native_guest_only_party_member(expected);
+        };
+        if(!exact())return false;
+        bool visited=false;
+        const bool current=visit_managed_attention([&](const CActor& actor,const CSE_ALifeCreatureActor& entity,
+            const Lease& lease,const Observation& pose,const guest_motion::SolvedBody& solved){
+            if(!lease.same_lifetime(expected)||!exact())return;
+            inspect(actor,entity,lease,pose,solved);visited=true;
+        });
+        return visited&&current&&exact();
+#else
+        (void)expected;(void)inspect;return false;
+#endif
+    }
     bool managed_projectile_ready(const CActor& target,const Observation& pose,u64 step){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         return projectile_owner(target,pose,step)!=nullptr;

@@ -33,15 +33,40 @@ def main():
     assert simple.index("RetireHostStalkerContact(this)")<simple.index("b_exist = false;",simple.index("void CPHSimpleCharacter::Destroy"))
     owner=(path/"managed_stalker_contact_native.hpp").read_text()
     runtime=(path/"runtime_impl.hpp").read_text()
-    assert "visit_managed_attention" in owner and "step!=solved.step" in owner and "source->owns(*npc,true)" in owner
+    assert "visit_managed_attention" in owner and "step!=solved.step" in owner and "source->owns(*npc,stalker)" in owner
     assert "stock->m_bALifeControl" in owner and "stock->m_bOnline" in owner and "stock->g_Alive()" in owner
+    assert "typeid(*npc)==typeid(CAI_Boar)" in owner and "typeid(*npc)==typeid(CAI_Flesh)" in owner
+    assert "typeid(*stock)!=typeid(CSE_ALifeMonsterBase)" in owner and "stock->m_tClassID!=cls" in owner
+    assert "row.object->cast_base_monster()" in native and "body->RestrictionType()!=rtMonsterMedium" in native
+    assert "row.kind==OXRMPHostContactKind::boar?CLSID_AI_BOAR:CLSID_AI_FLESH" in native
+    # Pinned stock factory and actual normal monster controller path, not
+    # an invented or detached collision-only companion creature.
+    factory=read("xrServerEntities/object_factory_register.cpp")
+    assert 'ADD(CAI_Flesh, CSE_ALifeMonsterBase, CLSID_AI_FLESH' in factory
+    assert 'ADD(CAI_Boar, CSE_ALifeMonsterBase, CLSID_AI_BOAR' in factory
+    assert "CCharacterPhysicsSupport::etBitting, this" in read("xrGame/ai/monsters/basemonster/base_monster.cpp")
+    support=read("xrGame/CharacterPhysicsSupport.cpp")
+    bitting=support[support.index("case etBitting:"):support.index("void CCharacterPhysicsSupport::SetRemoved")]
+    assert "AllocateCharacterObject(CPHMovementControl::ai)" in bitting and "SetRestrictionType(rtMonsterMedium)" in bitting
     assert "managed_stalker_contact_native::clear();" in runtime and "managed_stalker_contact_native::refresh_owner_frame();" in runtime
     assert runtime.index("native_guest_host_runtime::update();")<runtime.index("managed_stalker_contact_native::refresh_owner_frame();")
     assert "net_Find(row.id)!=row.object" in native and "body->m_creation_step!=row.creation" in native and "body->get_body()!=row.ode" in native
     assert "row.owner->IsStalker()" in native and "CastAICharacter()" in native and "m_steps_num-oxrmp_host_stalker_step>32" in native
-    assert "if(other!=p.body)return HostStalkerAllowed(other)&&HostPrimaryBodyCurrent" in native
+    assert "const auto* row=HostStalkerAllowed(other);" in native and "ordinary_outer==row->space&&HostPrimaryBodyCurrent" in native
+    # The base CPHObject virtual is protected, while CPHSimpleCharacter's
+    # override is public. Do not call it on an unchecked base pointer.
+    base=read("xrPhysics/PHObject.h")
+    method="virtual dGeomID dSpacedGeom()"
+    assert base.rindex("protected:",0,base.index(method))>base.rindex("public:",0,base.index(method))
+    simple_header=read("xrPhysics/PHSimpleCharacter.h")
+    assert simple_header.rindex("public:",0,simple_header.index(method))>simple_header.rindex("protected:",0,simple_header.index(method))
+    for wrong in ("a->dSpacedGeom()","b->dSpacedGeom()","body,body->get_body(),body->dSpacedGeom()"):
+        assert wrong not in native
+    assert "concrete->dSpacedGeom()" in native and "top=oxrmp_step_colliding==a?c1:c2" in native
+    assert "if(oxrmp_host_contact.body==body)oxrmp_host_contact.revoked=true;" in native
+    assert "return current&&ordinary_outer==p.body->dSpacedGeom();" in native
     assert "if(oxrmp_current_primary_other==oxrmp_host_contact.body)" in native # no NPC joint counted as actor0 receipt
     assert native.index("if(!HostPrimaryPairAllowed(top,counterpart")<native.index("!c1->HostPrimaryGeom(g.g1)")
     assert "ClearHostStalkerContacts();\n    oxrmp_host_contact={}" in native
-    print("actual scoped primary actor0 contact-only route and collision-checked same-foot stance, ordinary pairs unchanged")
+    print("actual scoped primary actor0/stalker/boar/flesh contact-only route and collision-checked same-foot stance, ordinary pairs unchanged")
 if __name__=="__main__":main()

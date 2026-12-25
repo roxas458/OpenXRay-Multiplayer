@@ -76,6 +76,14 @@ bool send_bulk(ENetPeer* peer,const Message& m) {
     const auto bytes=encode(m);
     return wire_channel(m.kind)==0&&bulk_room(peer,bytes.size())&&send_bytes(peer,bytes);
 }
+// This server has no local CLevel or CActor. Only presentation messages
+// and transport lifecycle are valid after ordinary Free Play admission.
+bool relay_client_message(Kind kind) noexcept {
+    switch(kind){
+    case Kind::ready:case Kind::pose:case Kind::action:case Kind::identity_request:case Kind::dialogue_observation:return true;
+    default:return false;
+    }
+}
 bool legacy_header(const ENetPacket& p,Kind kind) {
     return p.dataLength>=4 && p.data[0]=='O' && p.data[1]=='X' && (p.data[2]>=11 && p.data[2]<wire_version) &&
            p.data[3]==static_cast<unsigned>(kind);
@@ -145,7 +153,7 @@ struct Endpoint::Impl {
         AgentDirtyQueue agents,movement; Dirty quests; Clock::time_point next_campaign{},next_motion{}; std::uint64_t id=0; bool ready=false; Clock::time_point since=Clock::now(); std::uint32_t sequence=0; Clock::time_point last{}, last_pose_relay{}; bool pose_pending=false; std::uint32_t action_sequence=0; Clock::time_point action_window{}; unsigned action_count=0; Pose pose{}; std::uint32_t interaction_sequence=0; Clock::time_point last_interaction{}; std::uint32_t transfer_sequence=0; Clock::time_point last_transfer{}; };
     ENetHost* host=nullptr;
     ENetPeer* remote=nullptr;
-    bool acquired=false, server=false, sent_ready=false, travel_frozen=false;
+    bool acquired=false, server=false, relay=false, sent_ready=false, travel_frozen=false;
     Profile profile{Game::custom,"","",1};
     std::unique_ptr<Session> session;
     std::unordered_map<ENetPeer*,Member> members;
@@ -418,20 +426,38 @@ void Endpoint::close() {
     p_=std::move(fresh);
 }
 bool Endpoint::listen(std::uint16_t port,const Profile& profile,const char* ip) {
-    if(active() || !port || !local_ipv4(ip) || encode({Kind::hello,0,profile}).empty()) return false;
+    return listen_impl(port,profile,ip,false);
+}
+bool Endpoint::listen_freeplay_relay(std::uint16_t port,const Profile& profile){
+    const std::string_view adapter=profile.adapter;
+    if(profile.game!=Game::call_of_pripyat||profile.protocol!=wire_version||adapter.substr(0,11)!="openxray16:"||
+       !party_profile::label_ok(adapter.substr(11))||party_profile::reserved(profile.manifest)||!party_profile::label_ok(profile.manifest))return false;
+    return listen_impl(port,profile,"127.0.0.1",true);
+}
+bool Endpoint::relay_listening() const noexcept{return active()&&p_->server&&p_->relay;}
+std::size_t Endpoint::relay_peer_count() const noexcept{
+    if(!relay_listening())return 0;
+    return static_cast<std::size_t>(std::count_if(p_->members.begin(),p_->members.end(),[](const auto& member){
+        return member.second.id>1&&member.second.ready&&member.first->state==ENET_PEER_STATE_CONNECTED;
+    }));
+}
+bool Endpoint::listen_impl(std::uint16_t port,const Profile& profile,const char* ip,bool relay) {
+    if(active() || !port || !local_ipv4(ip) || (relay&&std::strcmp(ip,"127.0.0.1")) || encode({Kind::hello,0,profile}).empty()) return false;
     if(!acquire()) return false;
     p_->acquired=true;
     p_->campaign=CampaignState(campaign_level_id(profile.adapter));
     ENetAddress address{};
     address.port=port;
     if(enet_address_set_host_ip(&address,ip)!=0) { close(); return false; }
-    p_->host=enet_host_create(&address,7,wire_channels,0,0);
+    p_->host=enet_host_create(&address,relay?8:7,wire_channels,0,0);
     if(!p_->host) { close(); return false; }
     p_->host->maximumPacketSize=max_offer_packet;
     p_->host->maximumWaitingData=64*1024;
     p_->local_control_address=std::strcmp(ip,"127.0.0.1")==0;
-    p_->server=true; p_->profile=profile; p_->session=std::make_unique<Session>(profile,8);
-    p_->self=1; p_->session->join(1,profile);
+    p_->server=true;p_->relay=relay;p_->profile=profile;p_->session=std::make_unique<Session>(profile,8);
+    // Keep ID 1 reserved for the established wire's host/control sentinel.
+    // Unlike a listen host, this relay never joins or readies that ID.
+    if(!relay){p_->self=1;p_->session->join(1,profile);}
     return true;
 }
 bool Endpoint::connect(std::uint16_t port,const Profile& profile,const char* ip) {
@@ -526,7 +552,7 @@ bool Endpoint::observe_environment(const EnvironmentState& v){
  return true;
 }
 LinkStats Endpoint::link_stats()const{
- LinkStats s;if(!is_ready())return s;
+ LinkStats s;if(!is_ready()&&!relay_listening())return s;
  auto scan=[&](ENetPeer* peer){if(!peer||peer->state!=ENET_PEER_STATE_CONNECTED||!peer->lastReceiveTime)return;
   s.available=true;s.rtt_ms=(std::max)(s.rtt_ms,peer->roundTripTime);s.jitter_ms=(std::max)(s.jitter_ms,peer->roundTripTimeVariance);};
  if(p_->server){for(const auto& row:p_->members)if(row.second.ready)scan(row.first);}else scan(p_->remote);
@@ -562,12 +588,12 @@ bool Endpoint::publish_action(const Action& action) {
     return true;
 }
 bool Endpoint::register_world_object(std::uint64_t id,ObjectKind kind,const std::array<std::int32_t,3>& pos,bool open,bool locked,bool requestable) {
-    if(!active() || !p_->server || !p_->world.add(id,kind,pos,open,locked,requestable)) return false;
+    if(!active() || !p_->server || p_->relay || !p_->world.add(id,kind,pos,open,locked,requestable)) return false;
     if(kind==ObjectKind::container && requestable) p_->container_positions.emplace(id,pos);
     Message m{Kind::world_snapshot,1}; m.world=*p_->world.snapshot(id); p_->broadcast(m); return true;
 }
 bool Endpoint::observe_world_object(std::uint64_t id,bool open,bool locked) {
-    if(!active() || !p_->server) return false;
+    if(!active() || !p_->server || p_->relay) return false;
     const auto result=p_->world.observe(id,open,locked);
     if(result==InteractionResult::unchanged) return true;
     if(result!=InteractionResult::applied) return false;
@@ -594,7 +620,7 @@ bool Endpoint::interact(const Interaction& request) {
     p_->local_interaction=request.sequence; p_->last_interaction=now; return true;
 }
 bool Endpoint::register_item(const ItemState& item,const std::array<std::int32_t,3>& pos) {
-    if(!active() || !p_->server || item.owner.kind!=OwnerKind::ground) return false;
+    if(!active() || !p_->server || p_->relay || item.owner.kind!=OwnerKind::ground) return false;
     for(auto x:pos) if(x < -100000000 || x > 100000000) return false;
     if(!p_->inventory.add(item)) return false;
     p_->item_positions.emplace(item.item,pos);
@@ -615,7 +641,7 @@ bool Endpoint::transfer_item(const ItemTransfer& t) {
     p_->local_transfer=t.sequence; p_->last_transfer=now; return true;
 }
 bool Endpoint::observe_contents(std::uint64_t id,const std::vector<SectionCount>& sections) {
-    if(!active() || !p_->server) return false;
+    if(!active() || !p_->server || p_->relay) return false;
     auto world=p_->world.snapshot(id);
     if(!world || world->state.kind!=ObjectKind::container || p_->container_positions.count(id)) return false;
     auto old=p_->contents.get(id);
@@ -627,7 +653,7 @@ bool Endpoint::observe_contents(std::uint64_t id,const std::vector<SectionCount>
 }
 std::optional<ContentsSnapshot> Endpoint::container_contents(std::uint64_t id) const { return p_->contents.get(id); }
 bool Endpoint::observe_native_item(const NativeItem& item) {
-    if(!active() || !p_->server || !p_->native_items.apply(item)) return false;
+    if(!active() || !p_->server || p_->relay || !p_->native_items.apply(item)) return false;
     Message m{Kind::native_item,1}; m.native=item; p_->broadcast(m); return true;
 }
 std::optional<NativeItem> Endpoint::native_item(std::uint64_t id) const { return p_->native_items.get(id); }
@@ -833,11 +859,15 @@ std::vector<Message> Endpoint::poll() {
         auto it=p_->members.find(peer);
         if(it!=p_->members.end() && it->second.id) {
             const auto id=it->second.id;const auto sequence=it->second.sequence;const auto pose=it->second.pose;
-            if(p_->pending && p_->pending->peer==id)p_->pending.reset();
-            if(p_->invitation && p_->invitation->peer==id)p_->invitation.reset();
-            if(p_->offer_owner==id&&id)p_->close_offer();
-            p_->ground_leave(id);p_->roster.erase(id);p_->handoff_left(id);p_->session->leave(id); p_->members.erase(it);
-            p_->release_items(id,sequence,pose);
+            if(!p_->relay){
+                if(p_->pending && p_->pending->peer==id)p_->pending.reset();
+                if(p_->invitation && p_->invitation->peer==id)p_->invitation.reset();
+                if(p_->offer_owner==id&&id)p_->close_offer();
+                p_->ground_leave(id);
+            }
+            p_->roster.erase(id);if(!p_->relay)p_->handoff_left(id);
+            p_->session->leave(id);p_->members.erase(it);
+            if(!p_->relay)p_->release_items(id,sequence,pose);
             Message m{Kind::left,id}; p_->broadcast(m); out.push_back(m);
         } else if(it!=p_->members.end()) p_->members.erase(it);
         auto refusal=encode({Kind::reject,1});
@@ -851,6 +881,7 @@ std::vector<Message> Endpoint::poll() {
         if(p_->dropin){if(!p_->service_probe(e)){close();return {};}continue;}
         if(e.type==ENET_EVENT_TYPE_CONNECT) {
             if(p_->server && p_->travel_frozen){enet_peer_disconnect_now(e.peer,0);continue;}
+            if(p_->relay&&e.data!=0){enet_peer_disconnect_now(e.peer,0);continue;} // no native probe capabilities
             if(p_->server) p_->members.emplace(e.peer,Impl::Member{});
             else if(!send(e.peer,{Kind::hello,0,p_->profile})) { close(); return out; }
         } else if(e.type==ENET_EVENT_TYPE_DISCONNECT) {
@@ -858,15 +889,22 @@ std::vector<Message> Endpoint::poll() {
             auto it=p_->members.find(e.peer);
             if(it!=p_->members.end()) {
                 const auto id=it->second.id;const auto sequence=it->second.sequence;const auto pose=it->second.pose; p_->members.erase(it);
-                if(p_->pending && p_->pending->peer==id)p_->pending.reset();
-                if(p_->invitation && p_->invitation->peer==id)p_->invitation.reset();
-            if(p_->offer_owner==id&&id)p_->close_offer();
-                if(id) { p_->ground_leave(id);p_->roster.erase(id);p_->handoff_left(id);p_->release_items(id,sequence,pose); p_->session->leave(id); Message m{Kind::left,id}; p_->broadcast(m); out.push_back(m); }
+                if(!p_->relay){
+                    if(p_->pending && p_->pending->peer==id)p_->pending.reset();
+                    if(p_->invitation && p_->invitation->peer==id)p_->invitation.reset();
+                    if(p_->offer_owner==id&&id)p_->close_offer();
+                    if(id)p_->ground_leave(id);
+                }
+                if(id){
+                    p_->roster.erase(id);
+                    if(!p_->relay){p_->handoff_left(id);p_->release_items(id,sequence,pose);}
+                    p_->session->leave(id);Message m{Kind::left,id};p_->broadcast(m);out.push_back(m);
+                }
             }
         } else if(e.type==ENET_EVENT_TYPE_RECEIVE) {
             std::unique_ptr<ENetPacket,decltype(&enet_packet_destroy)> packet(e.packet,&enet_packet_destroy);
             if(packet&&companion_input::wire::prefix(packet->data,packet->dataLength)){
-                p_->service_input(*this,e,*packet);continue;
+                if(!p_->relay)p_->service_input(*this,e,*packet);continue;
             }
             // Only the host can send a large, fragmented dialogue or agent roster.
             auto m=packet && (!p_->server || packet->dataLength<=max_packet)?
@@ -1018,26 +1056,47 @@ std::vector<Message> Endpoint::poll() {
                 reject(e.peer,legacy);continue;
             }
             auto& member=it->second;
+            if(p_->relay&&member.id&&!relay_client_message(m->kind)){
+                if(!member.ready||m->id!=member.id){reject(e.peer);continue;}
+                // Current Free Play clients may still request a nearby NPC
+                // or native object. There is deliberately no host game to
+                // own that effect. Answer only a bounded, typed refusal;
+                // world/item requests have no authoritative state to return.
+                const auto now=Clock::now();
+                if(m->kind==Kind::dialogue_invite){
+                    if(m->invite.sequence>member.invite_sequence&&now-member.last_invite>=std::chrono::milliseconds(300)&&probe_control_room(e.peer)){
+                        member.invite_sequence=m->invite.sequence;member.last_invite=now;
+                        Message reply{Kind::dialogue_invite_reply,member.id};reply.invite_reply={m->invite.sequence,DialogueResult::unavailable};send(e.peer,reply);
+                    }
+                }else if(m->kind==Kind::dialogue_request){
+                    if(m->choice.sequence>member.dialogue_sequence&&now-member.last_dialogue>=std::chrono::milliseconds(300)&&probe_control_room(e.peer)){
+                        member.dialogue_sequence=m->choice.sequence;member.last_dialogue=now;p_->reply_to(e.peer,member,m->choice,DialogueResult::unavailable);
+                    }
+                }else if(m->kind!=Kind::interact&&m->kind!=Kind::item_transfer){reject(e.peer);}
+                continue;
+            }
             if(!member.id) {
                 if(m->kind!=Kind::hello || e.peer->channelCount<wire_channels || p_->next==0 || p_->session->join(p_->next,m->profile)!=Admission::accepted) {
                     reject(e.peer); continue;
                 }
                 member.id=p_->next++; member.since=Clock::now();
                 if(!send(e.peer,{Kind::welcome,member.id})) { reject(e.peer); continue; }
-                send(e.peer,{Kind::joined,p_->self});
-                if(p_->sent_ready) send(e.peer,{Kind::ready,p_->self});
+                if(!p_->relay){
+                    send(e.peer,{Kind::joined,p_->self});
+                    if(p_->sent_ready) send(e.peer,{Kind::ready,p_->self});
+                }
                 for(auto& other:p_->members) if(other.first!=e.peer && other.second.id) {
                     send(e.peer,{Kind::joined,other.second.id});
                     if(other.second.ready) send(e.peer,{Kind::ready,other.second.id});
                 }
                 Message joined{Kind::joined,member.id}; p_->broadcast(joined,e.peer); out.push_back(joined);
             } else if(m->kind==Kind::ready && m->id==member.id && !member.ready) {
-                member.ready=true; p_->queue_campaign(member); p_->broadcast(*m); out.push_back(*m);
+                member.ready=true;if(!p_->relay)p_->queue_campaign(member);p_->broadcast(*m);out.push_back(*m);
                 p_->roster.try_emplace(member.id);
                 for(const auto& row:p_->roster){Message state{Kind::identity,row.first};state.identity=row.second;send(e.peer,state);}
-                if(p_->offer.generation) { Message current{Kind::dialogue_offer,1};current.offer=p_->offer_for(member.id);send(e.peer,current); }
+                if(!p_->relay&&p_->offer.generation) { Message current{Kind::dialogue_offer,1};current.offer=p_->offer_for(member.id);send(e.peer,current); }
                 const auto now=Clock::now();
-                if(p_->sent_ready && p_->local_sequence && now-p_->last_publish<=std::chrono::seconds(2)) {
+                if(!p_->relay&&p_->sent_ready && p_->local_sequence && now-p_->last_publish<=std::chrono::seconds(2)) {
                     Message state{Kind::pose,1}; state.pose=p_->local_pose; send(e.peer,state);
                 }
                 for(const auto& other:p_->members) {
@@ -1045,6 +1104,7 @@ std::vector<Message> Endpoint::poll() {
                         Message state{Kind::pose,other.second.id}; state.pose=other.second.pose; send(e.peer,state);
                     }
                 }
+                if(p_->relay)continue; // no native/stock host snapshots
                 for(const auto& snapshot:p_->world.snapshots()) {
                     Message state{Kind::world_snapshot,1}; state.world=snapshot; send(e.peer,state);
                 }
@@ -1173,42 +1233,46 @@ std::vector<Message> Endpoint::poll() {
     }
     if(p_->server) {
         const auto now=Clock::now();
-        p_->handoff_tick(now);p_->ground_tick(now);
-        if(p_->invitation && (now>p_->invitation->expires || !p_->live_npc(p_->invitation->target.npc)))p_->invitation.reset();
-        if(p_->pending && now>p_->pending->expires) {
-            if(p_->pending->claimed && p_->pending->choice.generation==p_->offer.generation) p_->close_offer();
-            p_->cancel_choice(DialogueResult::stale);
-        }
-        if(p_->offer.npc && !p_->live_npc(p_->offer.npc)) {
-            if(p_->pending && !p_->pending->claimed)p_->cancel_choice(DialogueResult::unavailable);
-            p_->close_offer();
+        if(!p_->relay){
+            p_->handoff_tick(now);p_->ground_tick(now);
+            if(p_->invitation && (now>p_->invitation->expires || !p_->live_npc(p_->invitation->target.npc)))p_->invitation.reset();
+            if(p_->pending && now>p_->pending->expires) {
+                if(p_->pending->claimed && p_->pending->choice.generation==p_->offer.generation) p_->close_offer();
+                p_->cancel_choice(DialogueResult::stale);
+            }
+            if(p_->offer.npc && !p_->live_npc(p_->offer.npc)) {
+                if(p_->pending && !p_->pending->claimed)p_->cancel_choice(DialogueResult::unavailable);
+                p_->close_offer();
+            }
         }
         for(auto& entry:p_->members) {
             auto& member=entry.second;
-            if(member.ready&&p_->sky&&p_->sky->revision!=member.sky_revision&&
+            if(!p_->relay&&member.ready&&p_->sky&&p_->sky->revision!=member.sky_revision&&
                now-p_->sky_at<=std::chrono::milliseconds(environment_ttl)&&entry.first->reliableDataInTransit<12288&&
                enet_list_size(&entry.first->outgoingCommands)<32) {
                 Message m{Kind::environment,1};m.environment=*p_->sky;if(send(entry.first,m))member.sky_revision=m.environment.revision;
             }
             if(member.desired_identity&&now>=member.next_identity){p_->snapshot_identity(member.id,*member.desired_identity);
                 member.desired_identity.reset();member.next_identity=now+std::chrono::seconds(1);}
-            if(member.ready&&p_->reserve_view&&(!member.reserve_sent||!(*member.reserve_sent==*p_->reserve_view))&&
-               entry.first->reliableDataInTransit<12288&&enet_list_size(&entry.first->outgoingCommands)<32){
-                Message state{Kind::reserve_snapshot,1};state.reserve_counts=*p_->reserve_view;
-                if(send(entry.first,state))member.reserve_sent=state.reserve_counts;
-            }
-            p_->flush_input(*this,entry.first,member,now);
-            p_->ground_flush(entry.first,member);
-            p_->flush_movement(entry.first,member,now);
-            p_->flush_agent_roster(entry.first,member,now);
-            const bool awaiting_world_gate=member.ready&&p_->sent_ready&&party_profile::is_campaign(p_->profile)&&
-                member.ground_gate_sent!=p_->ground_generation;
-            // Keep the existing ordered channel and freshness limits. Drain
-            // reliable bulk when an exact gate/census is due but backpressure
-            // prevented it entering the queue. Disposable movement continues.
-            if(!awaiting_world_gate&&!p_->agent_roster_due(member,now)){
-                p_->flush_campaign(entry.first,member,now);
-                p_->flush_journal(entry.first,member,now);
+            if(!p_->relay){
+                if(member.ready&&p_->reserve_view&&(!member.reserve_sent||!(*member.reserve_sent==*p_->reserve_view))&&
+                   entry.first->reliableDataInTransit<12288&&enet_list_size(&entry.first->outgoingCommands)<32){
+                    Message state{Kind::reserve_snapshot,1};state.reserve_counts=*p_->reserve_view;
+                    if(send(entry.first,state))member.reserve_sent=state.reserve_counts;
+                }
+                p_->flush_input(*this,entry.first,member,now);
+                p_->ground_flush(entry.first,member);
+                p_->flush_movement(entry.first,member,now);
+                p_->flush_agent_roster(entry.first,member,now);
+                const bool awaiting_world_gate=member.ready&&p_->sent_ready&&party_profile::is_campaign(p_->profile)&&
+                    member.ground_gate_sent!=p_->ground_generation;
+                // Keep the existing ordered channel and freshness limits. Drain
+                // reliable bulk when an exact gate/census is due but backpressure
+                // prevented it entering the queue. Disposable movement continues.
+                if(!awaiting_world_gate&&!p_->agent_roster_due(member,now)){
+                    p_->flush_campaign(entry.first,member,now);
+                    p_->flush_journal(entry.first,member,now);
+                }
             }
             if(!member.pose_pending) continue;
             if(now-member.last>std::chrono::seconds(2)) { member.pose_pending=false; continue; }

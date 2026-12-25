@@ -24,6 +24,8 @@ std::uint64_t talk_agent(std::uint16_t local) noexcept;
 bool talk_shortcut(unsigned row);
 void talk_input_blur() noexcept;
 bool campaign_actions_blocked() noexcept;
+// Local host Lua query: -1 unavailable; 0 outside; 1 host+guest both inside.
+int party_restrictor_status(std::uint32_t id) noexcept;
 bool campaign_loot_passive_seal() noexcept;
 bool campaign_guest() noexcept;
 bool campaign_guest_use(CActor*);

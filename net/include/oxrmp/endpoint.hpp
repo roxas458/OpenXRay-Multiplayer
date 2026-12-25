@@ -38,6 +38,11 @@ public:
     Endpoint& operator=(const Endpoint&)=delete;
     bool listen(std::uint16_t port, const Profile&, const char* address="127.0.0.1");
     bool connect(std::uint16_t port, const Profile&, const char* address="127.0.0.1");
+    // Explicit, loopback-only noncampaign relay. It has no local gameplay
+    // member, host avatar or world authority; clients use ordinary Free Play.
+    bool listen_freeplay_relay(std::uint16_t port,const Profile&);
+    bool relay_listening() const noexcept;
+    std::size_t relay_peer_count() const noexcept;
     // Explicit, loopback-only experiment. A probe is NOT an admitted player.
     bool listen_dropin(std::uint16_t port,const Profile&,std::uint64_t unique_session,const char* ip="127.0.0.1");
     bool connect_dropin(std::uint16_t port,const Profile& installed,const char* ip="127.0.0.1",bool observe_scene=false,bool control_observer=false,bool action_observer=false,bool visual_observer=false,bool native_actor_observer=false,bool corpse_observer=false);
@@ -144,6 +149,9 @@ public:
     bool publish_native_guest_role(const native_guest_role::HostEvidence&);
     // Fresh actually acknowledged host grant (not a newer in-flight frame).
     std::optional<native_guest_role::Frame> native_guest_role_current(const observer_control::Lease&) const;
+    // Strict local two-player observation only: the exact ACK'd native guest
+    // is the only connected/pending remote socket. No membership or grants.
+    bool native_guest_only_party_member(const observer_control::Lease&) const noexcept;
     bool request_native_guest_role(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
     std::optional<native_guest_role::Frame> native_guest_role_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&)const;
     bool acknowledge_native_guest_role(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
@@ -296,6 +304,7 @@ public:
     bool is_ready() const;
 private:
     bool configure_observer_actions(const personal::Binding* expected,std::size_t count);
+    bool listen_impl(std::uint16_t,const Profile&,const char*,bool relay);
     bool connect_with_data(std::uint16_t,const Profile&,const char*,std::uint32_t);
     bool control_alive(const companion::Evidence&)const;
     void release_transport() noexcept;

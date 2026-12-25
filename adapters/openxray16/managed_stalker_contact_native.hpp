@@ -5,6 +5,10 @@
 #include "checkpoint_hooks.hpp"
 #include "runtime_api.hpp"
 #include "ai/stalker/ai_stalker.h"
+#include "ai/monsters/boar/boar.h"
+#include "ai/monsters/flesh/flesh.h"
+#include "xrServerEntities/clsid_game.h"
+#include <typeinfo>
 #include "CharacterPhysicsSupport.h"
 #include "PHMovementControl.h"
 #include "xrPhysics/IPHWorld.h"
@@ -41,19 +45,30 @@ inline void refresh_owner_frame() noexcept {
             struct Candidate {OXRMPHostStalkerContact row{};float distance{};u16 id{};};
             std::array<Candidate,8> nearest{};u32 count=0;
             for(u32 n=0;n<Level().Objects.o_count();++n){
-                auto* npc=smart_cast<CAI_Stalker*>(Level().Objects.o_get_by_iterator(n));
+                auto* npc=smart_cast<CCustomMonster*>(Level().Objects.o_get_by_iterator(n));
                 if(!npc||!npc->g_Alive()||!npc->getReady()||npc->getDestroy()||npc->H_Parent()||!npc->Visual()||!npc->GetCForm())continue;
+                // The class ID and actual C++ type must agree. No broad
+                // CBaseMonster/unknown modifier, flyer, physic corpse,
+                // phantom or third-party creature is admitted.
+                OXRMPHostContactKind kind;CLASS_ID cls{};
+                if(smart_cast<CAI_Stalker*>(npc)){kind=OXRMPHostContactKind::stalker;cls=npc->GetClassId();}
+                else if(typeid(*npc)==typeid(CAI_Boar)){kind=OXRMPHostContactKind::boar;cls=CLSID_AI_BOAR;}
+                else if(typeid(*npc)==typeid(CAI_Flesh)){kind=OXRMPHostContactKind::flesh;cls=CLSID_AI_FLESH;}
+                else continue;
+                if(npc->GetClassId()!=cls)continue;
                 const float distance=npc->Position().distance_to_sqr(guest.Position());
                 if(!std::isfinite(distance)||distance>64.f)continue;
                 auto better=[&](const Candidate& other){return distance<other.distance||(distance==other.distance&&npc->ID()<other.id);};
                 if(count==nearest.size()&&!better(nearest.back()))continue;
-                if(!source->owns(*npc,true))continue;
-                const auto* stock=dynamic_cast<const CSE_ALifeHumanStalker*>(source->host.ID_to_entity(npc->ID()));
-                if(!stock||!stock->m_bALifeControl||!stock->m_bOnline||!stock->g_Alive())continue;
+                const bool stalker=kind==OXRMPHostContactKind::stalker;
+                if(!source->owns(*npc,stalker))continue;
+                const auto* stock=dynamic_cast<const CSE_ALifeMonsterAbstract*>(source->host.ID_to_entity(npc->ID()));
+                if(!stock||stock->m_tClassID!=cls||!stock->m_bALifeControl||!stock->m_bOnline||!stock->g_Alive())continue;
+                if(stalker?!dynamic_cast<const CSE_ALifeHumanStalker*>(stock):typeid(*stock)!=typeid(CSE_ALifeMonsterBase))continue;
                 auto* native_support=npc->character_physics_support();
                 if(!native_support||!native_support->movement()||npc->PPhysicsShell())continue;
                 auto* native_body=native_support->movement()->PHCharacter();if(!native_body)continue;
-                const Candidate c{{native_body,npc},distance,npc->ID()};
+                const Candidate c{{native_body,npc,kind},distance,npc->ID()};
                 const auto pos=std::find_if(nearest.begin(),nearest.begin()+count,better);
                 if(count<nearest.size())++count;
                 std::move_backward(pos,nearest.begin()+count-1,nearest.begin()+count);*pos=c;

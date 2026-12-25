@@ -147,6 +147,17 @@ int run(){
     fail_task.AddFailInfo_script("second_flag");
     CHECK(!m::loaded_task(fail_task,*fail_xml)&&!m::dormant_info(fail_task,[](const std::string&){return false;}));
     CUIXml ambiguous;CHECK(ambiguous.Set("<game_tasks><game_task id='typed_fail_fixture'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>same_flag</infoportion_complete><infoportion_fail>same_flag</infoportion_fail></objective></game_task></game_tasks>",false)&&!m::task_xml(ambiguous,"typed_fail_fixture"));
+    task_xml.ClearInternal();
+    CHECK(task_xml.Set("<game_tasks><game_task id='typed_compound_fixture' prio='3'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>first_flag</infoportion_complete><infoportion_complete>last_flag</infoportion_complete><infoportion_fail>cancel_info</infoportion_fail></objective></game_task></game_tasks>",false));
+    const auto compound=m::task_xml(task_xml,"typed_compound_fixture");
+    CHECK(compound&&compound->complete_info=="first_flag"&&compound->complete_additional==std::vector<std::string>{"last_flag"});
+    CGameTask combined("typed_compound_fixture");CHECK(m::loaded_task(combined,*compound));
+    const auto partial=m::dormant_info(combined,[](const std::string& f){return f=="first_flag";});
+    CHECK(partial&&partial->completion.additional==std::vector<std::string>{"last_flag"}&&partial->completion.held==std::vector<std::string>{"first_flag"});
+    CHECK(!m::dormant_info(combined,[](const std::string& f){return f=="first_flag"||f=="last_flag";}));
+    CHECK(!m::dormant_info(combined,[](const std::string& f){return f=="cancel_info";}));
+    auto wrong_compound=*compound;wrong_compound.complete_additional.clear();CHECK(!m::loaded_task(combined,wrong_compound));
+    combined.AddCompleteInfo_script("first_flag");CHECK(!m::loaded_task(combined,*compound)&&!m::dormant_info(combined,[](const std::string&){return false;}));
     task_xml.ClearInternal();return 0;
 }
 }

@@ -8,13 +8,13 @@
 namespace oxrmp::managed_avatar {
 // Presentation derives exclusively from the *completed* native physics
 // sample. No client motion label or animation name enters this selection.
-enum class Gait : std::uint8_t {idle,walk,run,air};
+enum class Gait : std::uint8_t {idle,walk,run,air,sprint};
 struct Pose {
     bool crouch{};Gait gait=Gait::idle;Direction direction=Direction::forward;
     bool operator==(const Pose& p)const{return crouch==p.crouch&&gait==p.gait&&direction==p.direction;}
 };
 inline std::optional<Pose> solved(guest_motion::Box box,std::int16_t yaw,const std::array<float,3>& v,
-    bool grounded,bool wall,bool moving,bool accelerated){
+    bool grounded,bool wall,bool moving,bool accelerated,bool sprinting=false){
     if(!guest_motion::valid(box)||yaw< -18000||yaw>18000||(grounded&&wall)||
        !std::all_of(v.begin(),v.end(),[](float f){return std::isfinite(f)&&std::abs(f)<=1000.f;}))return {};
     const auto speed=std::hypot(v[0],v[2]);if(moving!=(speed>=.2f))return {};
@@ -23,13 +23,15 @@ inline std::optional<Pose> solved(guest_motion::Box box,std::int16_t yaw,const s
     if(!moving)return Pose{crouch,Gait::idle,Direction::forward};
     const auto r=yaw*native_guest::orientation::rad;
     const auto f=std::sin(r)*v[0]+std::cos(r)*v[2],s=std::cos(r)*v[0]-std::sin(r)*v[2];
-    const auto dir=std::abs(s)>std::abs(f)?(s<0?Direction::left:Direction::right):(f<0?Direction::backward:Direction::forward);
+    const auto direction=std::abs(s)>std::abs(f)?(s<0?Direction::left:Direction::right):(f<0?Direction::backward:Direction::forward);
+    if(sprinting&&grounded&&!crouch&&accelerated&&direction==Direction::forward)return Pose{false,Gait::sprint,direction};
     // Low stock crouch box cannot truthfully show an accelerated run.
-    return Pose{crouch,accelerated&&box!=guest_motion::Box::crouch_walk?Gait::run:Gait::walk,dir};
+    return Pose{crouch,accelerated&&box!=guest_motion::Box::crouch_walk?Gait::run:Gait::walk,direction};
 }
 inline std::array<std::string,3> cycles(const Pose& p){
     const std::string base=p.crouch?"cr":"norm";std::string legs=base;
-    if(p.gait==Gait::air)legs+="_jump_idle"; // actual airborne loop; no invented jump/death event
+    if(p.gait==Gait::sprint)legs="norm_escape_00";
+    else if(p.gait==Gait::air)legs+="_jump_idle"; // actual airborne loop; no invented jump/death event
     else if(p.gait==Gait::idle)legs+="_idle_0";
     else {
         const auto* suffix=p.direction==Direction::backward?"back":p.direction==Direction::left?"ls":p.direction==Direction::right?"rs":"fwd";

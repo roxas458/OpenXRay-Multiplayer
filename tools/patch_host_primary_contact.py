@@ -8,14 +8,15 @@ def edits(root,prior):
     out[path]=replace(prior[path],anchor,anchor+'''
 struct OXRMPHostPrimaryContactSample {u64 joints,last_step;};
 XRPHYSICS_API bool oxrmp_arm_host_actor0_primary_contact(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,CPHCharacter*,IPhysicsShellHolder*) noexcept;
-struct OXRMPHostStalkerContact {CPHCharacter* body;IPhysicsShellHolder* owner;};
+enum class OXRMPHostContactKind : u8 {stalker,boar,flesh};
+struct OXRMPHostStalkerContact {CPHCharacter* body;IPhysicsShellHolder* owner;OXRMPHostContactKind kind{OXRMPHostContactKind::stalker};};
 XRPHYSICS_API bool oxrmp_set_host_stalker_contacts(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,const OXRMPHostStalkerContact*,u32) noexcept;
 XRPHYSICS_API void oxrmp_clear_host_stalker_contacts() noexcept;
 XRPHYSICS_API bool oxrmp_read_host_actor0_primary_contact(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,CPHCharacter*,IPhysicsShellHolder*,OXRMPHostPrimaryContactSample&) noexcept;''','actual local actor0 pair only')
     path=physics/'PHWorld.h';data=replace(prior[path],'    bool HostBodyWorldExact(const CObjectSpace*,const CObjectList*) noexcept;', '''    bool HostBodyWorldExact(const CObjectSpace*,const CObjectList*) noexcept;
     struct HostContactPair {u16 id{u16(-1)}; IGameObject* object{}; IPhysicsShellHolder* owner{}; CPHActorCharacter* body{}; dBodyID ode{}; u64 creation{},joints{},last_step{}; const void* story_form{}; const void* story_skin{}; const void* managed_form{}; const void* managed_skin{}; bool cold{},revoked{};};
     HostContactPair oxrmp_host_contact{};
-    struct HostStalkerPair {u16 id{u16(-1)};IGameObject* object{};IPhysicsShellHolder* owner{};CPHCharacter* body{};dBodyID ode{};dGeomID space{};u64 creation{};const void* form{};const void* skin{};};
+    struct HostStalkerPair {u16 id{u16(-1)};IGameObject* object{};IPhysicsShellHolder* owner{};CPHCharacter* body{};dBodyID ode{};dGeomID space{};u64 creation{};const void* form{};const void* skin{};OXRMPHostContactKind kind{OXRMPHostContactKind::stalker};};
     HostStalkerPair oxrmp_host_stalkers[8]{};
     u32 oxrmp_host_stalker_frame{};
     u64 oxrmp_host_stalker_step{};

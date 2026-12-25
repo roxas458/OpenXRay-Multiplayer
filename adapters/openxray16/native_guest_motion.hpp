@@ -91,17 +91,17 @@ public:
 enum class Box : std::uint8_t { standing=0,crouch_run=1,crouch_walk=2 };
 inline bool valid(Box b)noexcept{return b==Box::standing||b==Box::crouch_run||b==Box::crouch_walk;}
 struct Factors {
-    float walk{},run{},run_back{},walk_back{},crouch{},walk_strafe{},run_strafe{},jump_speed{},backpack_walk=1.f,overweight=1.f;
+    float walk{},run{},run_back{},walk_back{},crouch{},walk_strafe{},run_strafe{},jump_speed{},backpack_walk=1.f,overweight=1.f,sprint{}; // zero = no supported installed sprint coefficient
 };
 inline bool valid(const Factors& f)noexcept{
     auto scale=[](float v){return std::isfinite(v)&&v>0.f&&v<=16.f;};
     return std::isfinite(f.walk)&&f.walk>0.f&&f.walk<=1000.f&&scale(f.run)&&scale(f.run_back)&&scale(f.walk_back)&&
         scale(f.crouch)&&scale(f.walk_strafe)&&scale(f.run_strafe)&&std::isfinite(f.jump_speed)&&f.jump_speed>0.f&&f.jump_speed<=20.f&&
-        scale(f.backpack_walk)&&scale(f.overweight);
+        scale(f.backpack_walk)&&scale(f.overweight)&&(f.sprint==0.f||scale(f.sprint));
 }
-struct Restrictions {bool move{},run{},jump{},grounded{},actual_aim{};};
+struct Restrictions {bool move{},run{},jump{},grounded{},actual_aim{},sprint{};};
 inline bool wants_run(const Wish& w,const Restrictions& r)noexcept{
-    return w.pace==Pace::run&&r.run&&!r.actual_aim&&!w.aim;
+    return (w.pace==Pace::run||w.pace==Pace::sprint)&&r.run&&!r.actual_aim&&!w.aim;
 }
 inline Box wanted_box(const Wish& w,const Restrictions& r)noexcept{
     return w.crouch?(wants_run(w,r)?Box::crouch_run:Box::crouch_walk):Box::standing;
@@ -111,12 +111,14 @@ struct Plan {
     Box actual_box=Box::standing;
     bool accelerated{},jump{};
     std::int16_t yaw{},pitch{};
+    bool sprinting{};
 };
 // Pinned CoP keyboard movement formula from CActor::g_cl_CheckControls:
 // stock direction bits normalize the digital combination, then actual loaded
 // walk/run/back/crouch/strafe/backpack scales. Bounded axes determine signs;
-// there is no position import or synthesized physics. Sprint/ladder/weapon
-// zoom are intentionally not activated by this narrow role seam.
+// there is no position import or synthesized physics. Exact forward sprint
+// needs the actual stock condition and installed coefficient; ladder/weapon
+// zoom remain outside this narrow movement role.
 inline std::optional<Plan> plan(const Intent& intent,const Factors& f,const Restrictions& r,Box actual)noexcept{
     const auto& w=intent.wish;
     if(!valid(w)||!valid(f)||!valid(actual))return {};
@@ -131,10 +133,20 @@ inline std::optional<Plan> plan(const Intent& intent,const Factors& f,const Rest
         float scale=f.walk/std::sqrt(float(x*x+z*z));
         if(run)scale*=z<0?f.run_back:f.run;
         else if(z<0)scale*=f.walk_back;
+        // Forward-only, standing and grounded. Other sprint wishes degrade
+        // to normal requested run/walk, not a new physics mode. A jump edge
+        // takes ordinary jump control rather than an unverified sprint jump.
+        result.sprinting=run&&w.pace==Pace::sprint&&r.sprint&&f.sprint>0.f&&actual==Box::standing&&
+            !w.crouch&&x==0&&z>0&&!intent.jump;
         if(actual!=Box::standing)scale*=f.crouch;
         else if(x)scale*=run?f.run_strafe:f.walk_strafe;
         scale*=f.backpack_walk*f.overweight;
         if(!std::isfinite(scale)||scale<0||scale>500.f)return {}; // native owner refuses implausible config, no clamp
+        if(result.sprinting){
+            const auto sprint_scale=scale*f.sprint;
+            if(std::isfinite(sprint_scale)&&sprint_scale<=500.f)scale=sprint_scale;
+            else result.sprinting=false; // unsupported aggregate sprint, preserve exact normal run
+        }
         result.local_x=x*scale;result.local_z=z*scale;
     }
     result.jump=intent.jump&&r.jump&&r.grounded&&actual==Box::standing&&!w.aim&&!r.actual_aim;

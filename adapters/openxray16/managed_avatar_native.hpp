@@ -20,7 +20,7 @@ class StockAnimation final {
         if(weapon){
             if(weapon->crouch!=p.crouch)return {};
             using H=stock_weapon_animation::HoldMotion;
-            names[1]=stock_weapon_animation::hold_name(*weapon,p.gait==Gait::run?H::run:p.gait==Gait::walk?H::walk:H::idle);
+            names[1]=stock_weapon_animation::hold_name(*weapon,p.gait==Gait::sprint?H::sprint:p.gait==Gait::run?H::run:p.gait==Gait::walk?H::walk:H::idle);
             if(names[1].empty())return {};
         }
         if(k.LL_BoneCount()==0||k.LL_BoneCount()>64||a.GetUpdateTracksCalback()||a.GetBlendDestroyCallback())return {};
@@ -61,8 +61,20 @@ public:
         if(!step||step<=step_)return false;
         // First establish the actual idle partition layout. Validate every
         // replacement clip before mutating ANY native animation part.
-        const auto idle=resolve(a,k,Pose{});auto next=resolve(a,k,pose,weapon);
-        if(!idle||!next||next->parts!=idle->parts||(parts_&&*parts_!=idle->parts))return false;
+        const auto idle=resolve(a,k,Pose{});
+        if(!idle||(parts_&&*parts_!=idle->parts))return false;
+        auto next=resolve(a,k,pose,weapon);
+        const auto matching=[&]{return next&&next->parts==idle->parts;};
+        // Local protected rig preflight proves idle, not every optional
+        // sprint cycle. A missing/wrong-part sprint clip (including the
+        // actual held item's sprint torso) must not disappear a real actor.
+        // Render its real installed forward run cycle instead, without
+        // changing the authoritative solved mcSprint, speed or condition.
+        if(pose.gait==Gait::sprint&&!matching()){
+            auto fallback=pose;fallback.gait=Gait::run;
+            next=resolve(a,k,fallback,weapon);
+        }
+        if(!matching())return false;
         // Never mix out a callback-bearing gameplay action: the native
         // renderer blend may try to invoke it on completion/destruction.
         for(auto part:next->parts){

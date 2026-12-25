@@ -32,6 +32,27 @@ int main(){
     auto full_finish=finish;full_finish.fail_info=cancel.fail_info;CHECK(tq::valid(full_finish)&&tq::transition(full_finish,granted(),done));
     auto duplicate_fail=cancel;duplicate_fail.fail_info=duplicate_fail.complete_info;CHECK(!tq::valid(duplicate_fail));
     auto wrong_cancel=cancel;wrong_cancel.reward=tq::MintReward{"unreviewed_cancel_money",100,false,true};CHECK(!tq::valid(wrong_cancel));
+    // Stock CheckInfo is a conjunction. Only the exact final missing flag
+    // is a terminal effect, and all prior held flags form the stale witness.
+    auto compound_grant=grant;compound_grant.completion.additional={"other_needed"};
+    CHECK(tq::valid(compound_grant)&&tq::transition(compound_grant,before(),granted()));
+    auto compound_finish=finish;compound_finish.completion.additional={"other_needed"};
+    CHECK(!tq::valid(compound_finish)); // more than one missing
+    compound_finish.completion.held={"other_needed"};
+    CHECK(tq::valid(compound_finish)&&tq::transition(compound_finish,granted(),done));
+    CHECK(tq::terminal_info_readback(compound_finish,[](const std::string& f){return f=="finish_info"||f=="other_needed";}));
+    CHECK(!tq::terminal_info_readback(compound_finish,[](const std::string& f){return f=="finish_info";})); // lost prerequisite
+
+    auto alternative_last=compound_finish;alternative_last.give_info="other_needed";alternative_last.completion.held={"finish_info"};
+    CHECK(tq::valid(alternative_last)&&tq::transition(alternative_last,granted(),done));
+    auto invalid_held=compound_finish;invalid_held.completion.held={"not_a_condition"};CHECK(!tq::valid(invalid_held));
+    auto all_held=compound_finish;all_held.completion.held={"finish_info","other_needed"};CHECK(!tq::valid(all_held));
+    auto duplicate_required=compound_finish;duplicate_required.completion.additional.push_back("finish_info");CHECK(!tq::valid(duplicate_required));
+    auto unauthorized_grant=compound_grant;unauthorized_grant.give_info="other_needed";CHECK(!tq::valid(unauthorized_grant));
+    auto stale_compound=compound_finish;stale_compound.completion.held.clear();CHECK(!tq::same_definition(compound_finish,stale_compound));
+    auto compound_fail=cancel;compound_fail.completion.additional={"other_needed"};compound_fail.completion.held={"finish_info"};
+    CHECK(tq::valid(compound_fail)&&tq::transition(compound_fail,granted(),cancelled));
+    auto alias_fail=compound_fail;alias_fail.fail_info="other_needed";alias_fail.give_info=alias_fail.fail_info;CHECK(!tq::valid(alias_fail));
     // A second original mission may remain open throughout grant and turn-in.
     // Its exact, independently dormant completion predicate must be known.
     auto concurrent_before=before(), concurrent_grant=granted(), concurrent_done=done;
@@ -49,6 +70,14 @@ int main(){
     auto cancel_with_sibling=cancel;cancel_with_sibling.siblings={{old_key,"unrelated_flag","unrelated_fail"}};
     auto concurrent_cancelled=cancelled;concurrent_cancelled.book.rows.front().phase=QuestPhase::active;
     CHECK(tq::compatible(cancel_with_sibling,concurrent_grant)&&tq::transition(cancel_with_sibling,concurrent_grant,concurrent_cancelled));
+    auto conjunction_sibling=cancel_with_sibling;conjunction_sibling.siblings.front().completion.additional={"another_unrelated_flag"};
+    conjunction_sibling.siblings.front().completion.held={"unrelated_flag"};
+    CHECK(tq::compatible(conjunction_sibling,concurrent_grant)&&tq::transition(conjunction_sibling,concurrent_grant,concurrent_cancelled));
+    CHECK(tq::terminal_info_readback(conjunction_sibling,[](const std::string& f){return f=="abandoned_info"||f=="unrelated_flag";}));
+    CHECK(!tq::terminal_info_readback(conjunction_sibling,[](const std::string& f){return f=="abandoned_info"||f=="unrelated_flag"||f=="another_unrelated_flag";}));
+
+    auto extra_overlap=conjunction_sibling;extra_overlap.siblings.front().completion.additional={cancel.fail_info};CHECK(!tq::valid(extra_overlap));
+    auto target_overlap=conjunction_sibling;target_overlap.completion.additional={"another_unrelated_flag"};CHECK(!tq::valid(target_overlap));
     auto sibling_failure=cancel_with_sibling;sibling_failure.siblings.front().fail_info=cancel.fail_info;CHECK(!tq::valid(sibling_failure));
     auto sibling_completion=cancel_with_sibling;sibling_completion.siblings.front().complete_info=cancel.fail_info;CHECK(!tq::valid(sibling_completion));
     auto extra_failure=concurrent_cancelled;extra_failure.book.rows.front().phase=QuestPhase::failed;

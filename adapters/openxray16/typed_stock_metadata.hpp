@@ -6,6 +6,7 @@
 #include "GameTask.h"
 #include "xrUICore/XML/xrUIXmlParser.h"
 #include <typeinfo>
+#include <utility>
 namespace oxrmp::typed_stock_quest::metadata {
 inline bool same_text(const char* actual,const std::string& expected){return actual&&expected==actual;}
 inline std::optional<std::vector<std::string>> sequence(const CUIXml& xml,CONST_XML_NODE node,const char* tag){
@@ -138,7 +139,7 @@ inline std::optional<std::vector<std::string>> info(const CInfoPortion& p){
        p.GameTasks().size()>1||!strings(p.DialogNames()))return {};
     return strings(p.GameTasks());
 }
-struct TaskXml{std::string task,title,text,complete_info;std::uint32_t priority{};std::string fail_info{};};
+struct TaskXml{std::string task,title,text,complete_info;std::uint32_t priority{};std::string fail_info{};std::vector<std::string> complete_additional{};};
 // Scan bounded actual stock game_tasks.xml by local registry ID; no root
 // override, task construction, functor lookup or arbitrary task selection.
 inline std::optional<TaskXml> task_xml(const CUIXml& xml,std::string task){
@@ -151,28 +152,42 @@ inline std::optional<TaskXml> task_xml(const CUIXml& xml,std::string task){
        !absent(xml,objective,{"function_complete","function_fail","function_call_complete","function_call_fail","infoportion_set_complete","infoportion_set_fail","article","map_location_type","object_story_id","icon"}))return {};
     auto complete=sequence(xml,objective,"infoportion_complete"),fail=sequence(xml,objective,"infoportion_fail");
     const auto title=xml.Read(node,"title",0,nullptr),text=xml.Read(objective,"text",0,nullptr);
-    // Stock UpdateState tests failure before completion. Only one distinct
-    // literal per terminal phase is supported; no ambiguous conjunction or
-    // secondary information mutation is interpreted here.
-    if(!complete||complete->size()!=1||!fail||fail->size()>1||(!fail->empty()&&fail->front()==complete->front())||
+    // Stock UpdateState tests failure before the exact conjunction of
+    // complete-info flags. Keep the native ordered literals; no ambiguous
+    // duplicate or secondary information effect is supported.
+    if(!complete||complete->empty()||complete->size()>completion_limit||!fail||fail->size()>1||
        !title||!*title||!text||!*text||std::string_view(title).size()>journal_title_max||std::string_view(text).size()>journal_description_max)return {};
-    return TaskXml{std::move(task),title,text,complete->front(),static_cast<std::uint32_t>(xml.ReadAttribInt(node,"prio",-1)),fail->empty()?"":fail->front()};
+    CompletionWitness conditions{std::vector<std::string>(complete->begin()+1,complete->end()),{}};
+    if(!completion_valid(complete->front(),conditions)||(!fail->empty()&&completion_has(complete->front(),conditions,fail->front())))return {};
+    return TaskXml{std::move(task),title,text,complete->front(),static_cast<std::uint32_t>(xml.ReadAttribInt(node,"prio",-1)),fail->empty()?"":fail->front(),std::move(conditions.additional)};
 }
-struct TaskFlags{std::string complete_info,fail_info;};
+struct TaskFlags{std::string complete_info,fail_info;CompletionWitness completion{};};
 // Read the actual loaded objective's flags, separately from the XML proof.
 // A distinct active task may coexist only if BOTH native terminal predicates
 // are dormant, with no timer, unknown Lua or secondary effects.
 inline std::optional<TaskFlags> loaded_flags(const CGameTask& task){
     const auto complete=strings(task.OXRMP_TypedCompleteInfos()),fail=strings(task.OXRMP_TypedFailInfos());
-    if(!complete||complete->size()!=1||!fail||fail->size()>1||(!fail->empty()&&fail->front()==complete->front()))return {};
-    return TaskFlags{complete->front(),fail->empty()?"":fail->front()};
+    if(!complete||complete->empty()||complete->size()>completion_limit||!fail||fail->size()>1)return {};
+    CompletionWitness conditions{std::vector<std::string>(complete->begin()+1,complete->end()),{}};
+    if(!completion_valid(complete->front(),conditions)||(!fail->empty()&&completion_has(complete->front(),conditions,fail->front())))return {};
+    return TaskFlags{complete->front(),fail->empty()?"":fail->front(),std::move(conditions)};
+}
+// All held prerequisite values are part of the one-shot witness. A pure
+// root is dormant only when its completion conjunction is not yet true
+// and the optional earlier failure predicate is false.
+template<class Known>std::optional<TaskFlags> dormant_flags(TaskFlags flags,Known&& known){
+    if(!flags.completion.held.empty()||(!flags.fail_info.empty()&&known(flags.fail_info)))return {};
+    if(known(flags.complete_info))flags.completion.held.push_back(flags.complete_info);
+    for(const auto& flag:flags.completion.additional)if(known(flag))flags.completion.held.push_back(flag);
+    if(!completion_valid(flags.complete_info,flags.completion))return {};
+    return flags;
 }
 template<class Known>std::optional<TaskFlags> dormant_info(const CGameTask& task,Known&& known){
     if(task.GetObjectivesCount(false)!=1||task.OXRMP_TypedSideEffects()||
        task.m_ReceiveTime!=task.m_TimeToComplete||task.m_ReceiveTime!=task.m_timer_finish)return {};
     const auto flags=loaded_flags(task);
-    if(!flags||known(flags->complete_info)||(!flags->fail_info.empty()&&known(flags->fail_info)))return {};
-    return flags;
+    if(!flags)return {};
+    return dormant_flags(*flags,std::forward<Known>(known));
 }
 // Metadata of the actual existing/just granted native task, not just its XML.
 // A Lua-created or modified task must never inherit an XML proof by matching id.
@@ -180,6 +195,6 @@ inline bool loaded_task(const CGameTask& task,const TaskXml& x){
     if(task.m_ID!=x.task.c_str()||task.GetObjectivesCount(false)!=1||task.m_priority!=x.priority||!same_text(task.m_Title.c_str(),x.title)||
        !same_text(task.m_Description.c_str(),x.text)||task.OXRMP_TypedSideEffects()||task.m_article_id.size()||task.m_map_location.size()||task.m_icon_texture_name.size()||task.m_linked_map_location||
        task.m_ReceiveTime!=task.m_TimeToComplete||task.m_timer_finish!=task.m_ReceiveTime)return false;
-    const auto flags=loaded_flags(task);return flags&&flags->complete_info==x.complete_info&&flags->fail_info==x.fail_info;
+    const auto flags=loaded_flags(task);return flags&&flags->complete_info==x.complete_info&&flags->fail_info==x.fail_info&&flags->completion.additional==x.complete_additional;
 }
 }

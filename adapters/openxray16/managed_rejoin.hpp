@@ -90,6 +90,50 @@ inline bool durable_returning(const Origin& old,const dropin_local::Manifest& fr
             {fresh.base.level,fresh.base.receipt,fresh.base.byte_count}),old.member);
     }catch(...){return false;}
 }
+// Explicit checked Join after a previous actual managed actor retired.
+// A complete fresh Probe on the locally verified export may name a new
+// host process/session whose counters started over. Automatic Retry is
+// unchanged: only this user action can accept that new incarnation.
+inline bool explicit_matches(const Origin& old,const dropin_local::Manifest& fresh,const personal::Binding& member,
+    const std::filesystem::path& transfer,std::uint16_t port,const bootstrap::Offer& live){
+    if(!compatible(old,fresh,member,transfer,port)||!(fresh.base==live.base)||fresh.campaign!=live.campaign||
+       fresh.target.adapter!=live.target.adapter||!bootstrap::compatible_world(fresh.target,live.target)||
+       !bootstrap::wire::codec::token_ok(live.token)||live.token==old.socket||live.token.epoch!=fresh.base.epoch||
+       !live.checksum||live.basis!=bootstrap::Basis::live_after_save)return false;
+    if(live.token.session==old.socket.session)
+        return live.token.peer>old.socket.peer&&live.token.serial>old.socket.serial&&matches(old,fresh,live);
+    // Session identity is independently issued by the new live host, not
+    // read from candidate.bin. No monotonic epoch/generation across process
+    // restart is fabricated. A fresh complete offer and exact exported
+    // bytes are still required by the actual Ticket.
+    return true;
+}
+inline bool explicit_returning(const Origin& old,const dropin_local::Manifest& fresh,const personal::Binding& member,
+    const std::filesystem::path& transfer,std::uint16_t port,const bootstrap::Offer& live)noexcept{
+    try{
+        if(!explicit_matches(old,fresh,member,transfer,port,live))return false;
+        const personal::Store store(transfer.parent_path());
+        auto rows=store.load_checkpoint(fresh.target,fresh.campaign,{fresh.base.level,fresh.base.receipt,fresh.base.byte_count});
+        // The current native managed custody provider restores an exact
+        // single independent row. No missing/foreign group or starter
+        // substitution after a known prior live managed admission.
+        return pending_inventory::exact_group(rows,member,true);
+    }catch(...){return false;}
+}
+class ExplicitHistory final{
+    std::optional<Origin> last_;
+    bool unavailable_{};
+public:
+    const Origin* prior()const noexcept{return last_?&*last_:nullptr;}
+    bool unavailable()const noexcept{return unavailable_;}
+    // Set only after the actual local CActor/Game/body's acknowledged role.
+    // The title check and queued surface cannot manufacture this history.
+    void remember(const Origin& value)noexcept{
+        try{last_=value;unavailable_=false;}
+        catch(...){last_.reset();unavailable_=true;}
+    }
+};
+inline ExplicitHistory& explicit_history(){static ExplicitHistory history;return history;}
 class Retry final{
     std::optional<Origin> source_;
     std::uint64_t since_{},last_{};

@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "native_guest_host_runtime.hpp"
 #include "environment_native.hpp"
@@ -31,6 +32,45 @@ bool owned(CSpaceRestrictor& target){
     return entity&&entity->ID_Phantom==UINT16_MAX&&entity->m_bALifeControl&&campaign_native::host_world_row(entity,&host->local,
        host->sim.objects().object(target.ID(),true),host->graph,target.ID(),target.cNameSect().c_str(),target.story_id(),Level().name().c_str())&&real_shape(*entity,target);
 }
+#endif
+}
+// Local Lua modding query. The script provides one ordinary host restrictor
+// ID, not a guest position, identity or mutation. Unknown is deliberately -1
+// so a solo or stale observation cannot satisfy a cooperative condition.
+inline int party_restrictor_status(std::uint32_t id) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        if(!id||id>=UINT16_MAX||!native::is_host()||!native::shared_campaign()||!native::session_ready()||
+           !g_pGameLevel||!Level().bReady||!g_actor||g_actor->ID()!=0||!g_actor->g_Alive()||g_actor->getDestroy()||
+           Level().Objects.net_Find(0)!=g_actor||Level().CurrentEntity()!=g_actor||Level().CurrentControlEntity()!=g_actor||
+           Device.Paused()||g_bRendering||runtime::campaign_actions_blocked()||native::ordinary_host_pending()||checkpoints::travel_active())return -1;
+        const auto* scene=g_pGameLevel;auto* story=g_actor;
+        auto* target=smart_cast<CSpaceRestrictor*>(Level().Objects.net_Find(static_cast<u16>(id)));
+        if(!target||target->ID()!=id||!owned(*target)||!_valid(story->Position()))return -1;
+        Fsphere story_point;story_point.P=story->Position();story_point.R=EPS_L;
+        const bool story_inside=target->inside(story_point);
+        int result=-1;
+        // The visitor retains no pointer after returning, and verifies the
+        // actual admitted native body/ACK again after this observation.
+        const bool current=native_guest_host_runtime::visit_single_managed_party([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+            const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+            if(g_pGameLevel!=scene||g_actor!=story||!lease.alive()||&guest==story||!guest.g_Alive()||guest.getDestroy()||
+               guest.ID()!=pose.id||entity.ID!=pose.id||!solved.step||!(pose.body==solved.body)||pose.pitch!=solved.pitch||guest.spatial.node_ptr)return;
+            auto* exact=smart_cast<CSpaceRestrictor*>(Level().Objects.net_Find(static_cast<u16>(id)));
+            const auto point=shelter_position(guest.Position().x,guest.Position().y,guest.Position().z);
+            if(!exact||exact!=target||!owned(*exact)||!point||*point!=pose.body.position)return;
+            Fsphere guest_point;guest_point.P=guest.Position();guest_point.R=EPS_L;
+            const bool guest_inside=exact->inside(guest_point);
+            if(!owned(*exact))return;
+            result=story_inside&&guest_inside?1:0;
+        });
+        if(!current||result<0||g_pGameLevel!=scene||g_actor!=story||!story->g_Alive()||story->getDestroy()||
+           Level().Objects.net_Find(0)!=story||Level().Objects.net_Find(static_cast<u16>(id))!=target||!owned(*target)||
+           !same_vec(story->Position(),story_point.P)||runtime::campaign_actions_blocked()||checkpoints::travel_active())return -1;
+        return result;
+    }catch(...){return -1;}
+#else
+    (void)id;return -1;
 #endif
 }
 inline void refresh_owner_frame() noexcept{

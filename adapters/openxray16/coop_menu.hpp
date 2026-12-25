@@ -104,7 +104,8 @@ class Dialog final: public CUIDialogWnd {
     }
     void start_probe(){
         if(!probe_controls_ || check_.busy())return;
-        revoke_surface();release_edit();error_=false;
+        static_surface::cancel_rejoin(); // an explicit fresh check owns the title flow, not the old automatic retry
+        revoke_surface();probe_.clear_requirement();release_edit();error_=false;
         const auto ip=ip_->GetText(), port=port_->GetText();
         menu_session::Settings cfg;
         auto code=menu_session::parse(Role::client,"127.0.0.1",port,cfg);
@@ -230,7 +231,8 @@ public:
             nick_->SetText(peer_nick::edit_bytes(identity_native::desired()).c_str());
             ip_->SetText(cfg.address); port_->SetText(port_text.c_str()); error_=false;refresh();
             if(surface_&&static_surface::last()!=static_surface::Outcome::none)
-                help_->SetText(static_surface::control_requested()?
+                help_->SetText(static_surface::native_managed_requested()?dropin_menu::managed_restart_hint(ru_):
+                    static_surface::control_requested()?
                     dropin_menu::control_result(static_surface::last()==static_surface::Outcome::control_closed,ru_):
                     static_surface::spectator_requested()?
                     dropin_menu::spectator_result(static_surface::last()==static_surface::Outcome::spectator_closed,ru_):
@@ -246,15 +248,16 @@ public:
                     std::string_view(ip_->GetText())=="127.0.0.1"&&
                     menu_session::parse(Role::client,"127.0.0.1",port_->GetText(),cfg)==menu_session::Input::ok&&
                     cfg.port==probe_.observed_port();
-                bool queued=false;
+                bool queued=false,denied=false;
                 if(valid){
                     auto ticket=probe_.take_surface();
-                    // A checked host is not an implicit Join. Only this
-                    // explicit button may prepare the automatic local pair.
-                    if(ticket&&static_surface::native_managed_requested())(void)ticket->authorize_initial_pairing();
-                    queued=static_surface::queue(std::move(ticket),*asset_);
+                    // A checked host is not an implicit Join. A failed
+                    // managed profile/offer check must not silently open
+                    // an unpaired spectator or send a pending control wish.
+                    denied=static_surface::native_managed_requested()&&(!ticket||!ticket->authorize_initial_pairing());
+                    if(!denied)queued=static_surface::queue(std::move(ticket),*asset_);
                 }
-                revoke_surface();if(!queued)status_->SetText(dropin_menu::message(dropin_menu::Result::changed,ru_));
+                revoke_surface();if(!queued)status_->SetText(denied?dropin_menu::managed_join_refused(ru_):dropin_menu::message(dropin_menu::Result::changed,ru_));
                 return;
             }
             if(from==mode_) { stop_probe();campaign_=!campaign_; mode_->SetText(menu_text::mode(ru_,campaign_));return; }

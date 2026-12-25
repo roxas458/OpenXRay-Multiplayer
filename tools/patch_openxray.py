@@ -413,6 +413,21 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
         if set(zone_files)&set().union(checkpoint_files,marker_files,talk_files,coop_files):
             raise SystemExit("Unexpected overlapping managed zone patch writer")
         coop_files.update(zone_files)
+    # Native read-only script API for independently authored cooperative mods.
+    # Available in every overlay but returns unavailable outside exact managed host.
+    level_script=ENGINE/"src/xrGame/level_script.cpp"
+    if level_script in set().union(checkpoint_files,marker_files,talk_files,coop_files):
+        raise SystemExit("Unexpected overlapping OXRMP level Lua export")
+    lua_source=level_script.read_bytes()
+    nl=b"\r\n" if b"\r\n" in lua_source else b"\n"
+    include=b'#include "pch_script.h"'
+    registration=b'        def("get_target_obj", &g_get_target_obj),'
+    if lua_source.count(include)!=1 or lua_source.count(registration)!=1:
+        raise SystemExit("Unexpected stock level Lua registration")
+    lua_source=lua_source.replace(include,include+nl+b'#include "runtime_api.hpp"',1)
+    lua_source=lua_source.replace(registration,
+        b'        def("oxrmp_party_restrictor_status", +[](u32 id) -> int { return oxrmp::runtime::party_restrictor_status(id); }),'+nl+registration,1)
+    coop_files[level_script]=lua_source
     cm=cmake.read_bytes()
     append=b"""
 # OXRMP experimental integration (local overlay)

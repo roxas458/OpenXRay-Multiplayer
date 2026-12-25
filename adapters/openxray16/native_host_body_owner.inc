@@ -156,7 +156,7 @@ std::optional<HostParticipant::ActiveSample> HostParticipant::observe_body(const
     auto& r=*resources_;auto* k=r.model?r.model->dcast_PKinematics():nullptr;
     auto* anim=r.model?r.model->dcast_PKinematicsAnimated():nullptr;
     const auto motion=managed_avatar::solved(solved.stance,pose.yaw,solved.velocity,solved.grounded,solved.at_wall,solved.moving,
-        isActorAccelerated(a.mstate_real,a.IsZoomAimingMode()));
+        isActorAccelerated(a.mstate_real,a.IsZoomAimingMode()),(a.mstate_real&mcSprint)!=0);
     // Exact current native custody or a genuine empty hand. An owned
     // visible CWeapon can select its own loaded stock hold/aim torso; a
     // real active one-shot is preserved only if the rig already plays it.

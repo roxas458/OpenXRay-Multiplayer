@@ -230,6 +230,36 @@ int main(){
         (void)peer;if(!(ticket.base==fresh.base))throw std::runtime_error("stale rejoin offer");
     })&&host.sync_members().empty());
     probe.clear_requirement();
+    // Fresh explicit check after replacing the real listening transport.
+    // The prior acknowledged-role metadata is a fixture input, not a real
+    // native actor. Both current offers/immutable export checks use ENet.
+    std::optional<bootstrap::Offer> prior_offer;
+    CHECK(rejoined->visit([&](const Endpoint&,const bootstrap::Offer& ticket){prior_offer=ticket;})&&prior_offer);
+    native_guest_role::Scope old_scope{prior_offer->token,99,1,1,1,{8,9,10,binding->player()}};
+    const native_guest_role::Frame old_role{native_guest_role::Op::grant,old_scope,1,{17,30}};
+    auto prior=managed_rejoin::origin(*prior_offer,world,*binding,dir,port,old_role);CHECK(prior);
+    const personal::Store private_store(home);
+    const auto created=private_store.join(*binding,personal::Arrival::first,personal::StarterKit::managed_supplies);
+    CHECK(created.record&&created.status==personal::Status::created);
+    auto bag=created.record->state;bag.money=32;bag.health=807;
+    CHECK(private_store.seal_checkpoint(profile,*campaign,{fresh.base.level,fresh.base.receipt,fresh.base.byte_count},
+        {{*binding,created.record->revision,bag}}).status==personal::Status::created);
+    rejoined.reset();host.close();
+    CHECK(host.listen_dropin(port,profile,724)&&host.ready());
+    CHECK(host.observe_environment(sky)&&host.observe_agent(agent)&&host.publish_agent_scan(true,{{4,AgentLife::alive}}));
+    CHECK(host.observe_journal(book));
+    const bootstrap::BaselineId reset_base{1,level,image->receipt,image->bytes.size(),1};
+    const auto restarted=dropin_local::describe(profile,world,*campaign,reset_base);
+    CHECK(restarted&&dropin_local::publish(dir,*restarted,image)&&host.publish_dropin(profile,*campaign,reset_base));
+    CHECK(run()==dm::Result::verified_locked&&probe.surface_current());
+    const auto checked_restart=probe.take_surface();CHECK(checked_restart);
+    bool explicit_ok=false;
+    CHECK(checked_restart->visit([&](const Endpoint& peer,const bootstrap::Offer& live){
+        explicit_ok=peer.dropin_snapshot_complete()&&live.token.session!=prior_offer->token.session&&
+            !managed_rejoin::matches(*prior,*restarted,live)&&
+            managed_rejoin::explicit_returning(*prior,*restarted,*binding,dir,port,live);
+    })&&explicit_ok&&host.sync_members().empty());
+    CHECK(!managed_rejoin::explicit_returning(*prior,fresh,*binding,dir,port,*prior_offer));
     CHECK(std::distance(fs::directory_iterator(saves),fs::directory_iterator{})==1);
     std::ifstream f(saves/"sentinel.scop");std::string value;f>>value;CHECK(value=="untouched");
     std::cout<<"Main menu preflight/real loopback: correct offer, exact control/action grant and local pairing fence, stale offer, altered bytes, no gameplay member/guest files\n";

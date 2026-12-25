@@ -8,10 +8,18 @@ inline const char* load_label(bool ru){static constexpr auto r=menu_text::russia
 inline const char* control_label(bool ru){static constexpr auto r=menu_text::russian(u"Управление телом (тест)");return ru?r.data():"Control private body (test)";}
 inline const char* managed_join_label(bool ru){static constexpr auto r=menu_text::russian(u"Подключиться (тестовый кооп)");return ru?r.data():"Join managed co-op (test)";}
 inline const char* managed_join_hint(bool supported,bool ru){
-    static constexpr auto yes=menu_text::russian(u"Профиль привязывается после проверки мира. P: ручная привязка. Esc: выход.");
+    static constexpr auto yes=menu_text::russian(u"Профиль привязывается после проверки мира. Esc: выход.");
     static constexpr auto no=menu_text::russian(u"Нужен совпадающий тестовый рендерер управления.");
-    return supported?(ru?yes.data():"Local profile pairs after world verification. P: manual pairing. Esc: leave."):
+    return supported?(ru?yes.data():"Local profile pairs after world verification. Esc: leave."):
         (ru?no.data():"Control requires the matching experimental renderer.");
+}
+inline const char* managed_restart_hint(bool ru){
+    static constexpr auto r=menu_text::russian(u"Хост перезапущен? F2: проверить, затем Подключиться.");
+    return ru?r.data():"Host restarted? F2: check, then Join managed co-op.";
+}
+inline const char* managed_join_refused(bool ru){
+    static constexpr auto r=menu_text::russian(u"Профиль или общая точка не подтверждены. Проверь хост.");
+    return ru?r.data():"Profile or common checkpoint not verified. Check host again.";
 }
 inline const char* control_hint(bool supported,bool ru){
     static constexpr auto yes=menu_text::russian(u"Тест движения у хоста. WASD, мышь; Esc: выход.");

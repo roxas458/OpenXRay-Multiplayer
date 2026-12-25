@@ -41,8 +41,18 @@ body and does not change those exclusion rules.
   recovery interval used by stock CActor. Only subsequent completed ground
   intervals measured by the ordinary native physics clock progress it.
   Long flight, network delay, duplicate solver reads and paused wall-clock
-  time do not pre-spend landing recovery. No
-  generic stock `g_Physics`, stock keyboard callback, `SetPosition` on the
+  time do not pre-spend landing recovery. The persistent guest can hold X
+  to request sprint while moving forward; Shift remains ordinary run. The
+  actual single-player actor `CanSprint`, installed `sprint_koef`, valid
+  standing collider, ground and forward intent are required. No sprint
+  while jumping, crouched, aiming, sideways/backward or without sufficient
+  actual local condition; these wishes use ordinary run/walk. An unsupported
+  coefficient/aggregate falls back to the real normal run. Only solved
+  forward grounded movement receives native `mcSprint`, actual stock
+  `norm_escape_00` rig treatment and the existing stock sprint stamina
+  multiplier. If the installed private rig lacks that optional sprint clip
+  in its proven native partition, the actual installed stock run pose may
+  render instead; this does not change physical sprint or condition. No generic stock `g_Physics`, stock keyboard callback, `SetPosition` on the
   body, or raw native packet is used.
 * `observe` is separate from application: only a strictly later genuine
   stock solver step may yield actual foot, look, health, velocity and
@@ -78,8 +88,10 @@ The guest must have a current exact OV4 role grant and have sent its own
 ACK. The host checks a bounded history of actually issued grant receipts
 (the existing clock/role/identity and 750 ms ACK limits remain unchanged).
 It accepts only that exact acknowledged role of its own paired socket. The
-closed fields are normalized axes, centidegree look, walk/run, crouch,
-movement precision and held jump. There is no pose, object target, raw
+closed fields are normalized axes, centidegree look, walk/run/sprint, crouch,
+movement precision and held jump. Sprint uses the spare flag bit 16; the old
+walk/run encodings are unchanged, mixed/unknown flags are invalid. An older
+receiver rejects the new sprint wish; use matching native host and guest builds. There is no pose, object target, raw
 stock packet, script, fire, zoom, damage, inventory or quest action field.
 
 One latest sample and one jump edge are retained with original host-local

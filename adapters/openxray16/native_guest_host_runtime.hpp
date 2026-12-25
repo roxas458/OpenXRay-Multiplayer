@@ -266,6 +266,18 @@ public:
         (void)inspect;return false;
 #endif
     }
+    template<class Visitor>bool visit_single_managed_party(Visitor&& inspect){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        if(!owner_.owner_thread()||peers_.size()!=1)return false;
+        const auto lease=peers_.front().participant.lease;
+        const auto member=peers_.front().participant.member;
+        auto* registry=owner_.registry();
+        return registry&&exact_live(lease,member)&&registry->visit_single_managed_party(lease,std::forward<Visitor>(inspect))&&
+            peers_.size()==1&&peers_.front().participant.lease.same_lifetime(lease)&&exact_live(lease,member);
+#else
+        (void)inspect;return false;
+#endif
+    }
     bool managed_projectile_ready(const CActor& actor,const native_guest_actor::Observation& pose,u64 step){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         if(!owner_.owner_thread()||!current())return false;
@@ -348,6 +360,7 @@ inline bool record_managed_zone(const CActor& actor,const native_guest_actor::Ob
 }
 template<class Visitor>bool visit_managed_solved(Visitor&& inspect){return runtime().visit_managed_solved(std::forward<Visitor>(inspect));}
 template<class Visitor>bool visit_managed_attention(Visitor&& inspect){return runtime().visit_managed_attention(std::forward<Visitor>(inspect));}
+template<class Visitor>bool visit_single_managed_party(Visitor&& inspect){return runtime().visit_single_managed_party(std::forward<Visitor>(inspect));}
 }
 #else
 namespace oxrmp::native_guest_host_runtime {
@@ -357,5 +370,6 @@ inline bool checkpoint_clear()noexcept{return true;}
 inline bool retire_for_recovery()noexcept{return true;}
 template<class Visitor>bool visit_managed_solved(Visitor&&){return false;}
 template<class Visitor>bool visit_managed_attention(Visitor&&){return false;}
+template<class Visitor>bool visit_single_managed_party(Visitor&&){return false;}
 }
 #endif

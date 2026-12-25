@@ -63,3 +63,17 @@ pinned engine and new local integration, and portable policy tests cover
 fresh/duplicate impact, no-contact/wall/wrong-step and stance invalidation.
 The user alone launches builds; actual Windows retail validation remains
 outstanding.
+
+## Independent sprint path
+
+Both reviewed OMP native actor paths carry the actual movement state and
+select stock sprint animations from that state. OXRMP does not import those
+raw states. Its closed typed motion wish now supports an explicit sprint
+pace, with the original native OpenXRay `CanSprint` checks and the installed
+local `sprint_koef`. Only the host's actual completed standing forward
+movement is marked as sprint and gets the stock `norm_escape_00` leg clip
+and native `ConditionWalk` sprint multiplier. A refused, crouched, airborne,
+side/backward or aimed sprint is ordinary movement; a sprint input is not a
+new stock action/weapon operation. Hold X while moving forward; Shift is the
+ordinary run control and old wire walk/run flags remain unchanged. The new
+sprint wish is meaningful only on matching builds. No OMP code imported.

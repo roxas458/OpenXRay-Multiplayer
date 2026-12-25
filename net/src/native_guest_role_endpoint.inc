@@ -66,6 +66,23 @@ std::optional<native_guest_role::Frame> Endpoint::native_guest_role_current(cons
         return r.acknowledged->frame;
     }return {};
 }
+bool Endpoint::native_guest_only_party_member(const observer_control::Lease& lease)const noexcept{
+    try{
+        if(!p_->server||!p_->dropin||!p_->host||!lease.alive()||!p_->members.empty()||p_->probes.size()!=1)return false;
+        const auto& only=*p_->probes.begin();
+        if(!only.first||!only.second.control||!lease.same_lifetime(only.second.control->lease)||!native_guest_role_current(lease))return false;
+        // The probe map excludes peers that have not completed the ENet
+        // connection/hello. They are still an ambiguous party source. Check
+        // the actual host socket slots, not the Ready-member count.
+        bool found=false;
+        for(std::size_t n=0;n<p_->host->peerCount;++n){
+            const auto* peer=&p_->host->peers[n];
+            if(peer==only.first){if(peer->state!=ENET_PEER_STATE_CONNECTED)return false;found=true;}
+            else if(peer->state!=ENET_PEER_STATE_DISCONNECTED)return false;
+        }
+        return found;
+    }catch(...){return false;}
+}
 bool Endpoint::request_native_guest_role(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& source){
     namespace nr=native_guest_role;
     const auto actor=native_guest_actor_view(verified,local,grant);const auto game=native_guest_game_view(verified,local,grant);

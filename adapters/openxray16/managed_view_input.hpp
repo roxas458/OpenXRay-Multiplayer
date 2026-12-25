@@ -7,7 +7,7 @@ namespace oxrmp::static_surface {
 // No camera/actor transform, physics, stock input callback or weapon action.
 class ManagedViewInput final{
 public:
-    enum Key:unsigned {forward,back,left,right,run_left,run_right,crouch_left,crouch_right,precision,jump,count};
+    enum Key:unsigned {forward,back,left,right,run_left,run_right,crouch_left,crouch_right,precision,jump,sprint,count};
     struct Receipt {native_guest_actor::View host;native_guest_role::Frame role;};
 private:
     std::array<bool,count> keys_{};std::optional<native_guest_role::Frame> last_;
@@ -53,7 +53,7 @@ public:
         const int f=int(keys_[forward])-int(keys_[back]),s=int(keys_[right])-int(keys_[left]);
         const int magnitude=f&&s?70:100;
         return native_guest_motion::Wish{{std::int16_t(f*magnitude),std::int16_t(s*magnitude),std::int16_t(yaw_),std::int16_t(pitch_)},
-            keys_[run_left]||keys_[run_right]?native_guest_motion::Pace::run:native_guest_motion::Pace::walk,
+            keys_[sprint]?native_guest_motion::Pace::sprint:keys_[run_left]||keys_[run_right]?native_guest_motion::Pace::run:native_guest_motion::Pace::walk,
             keys_[crouch_left]||keys_[crouch_right],keys_[precision],keys_[jump]};
     }
 };

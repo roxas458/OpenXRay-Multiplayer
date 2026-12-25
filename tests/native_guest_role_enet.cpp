@@ -91,6 +91,7 @@ int main(int argc,char** argv)try{
     auto drive=[&]{publish();host.publish_native_guest_role(role);};
     wait("actual ENet active role candidate",[&]{drive();return bool(guest.native_guest_role_view(o,member,grant,local));});
     CHECK(!host.native_guest_role_current(*lease)); // receipt isn't host authorization before local ACK
+    CHECK(!host.native_guest_only_party_member(*lease)); // no admitted role, no party query
     const native_guest_motion::Wish intent{{70,70,-9000,500},native_guest_motion::Pace::run,true,false,true};
     CHECK(!guest.submit_native_guest_motion(o,member,grant,local,intent)&&!host.take_native_guest_motion(*lease));
     CHECK(host.enable_native_guest_dialogue_host()&&!guest.subscribe_native_guest_dialogue(o,member,grant,local));
@@ -98,6 +99,7 @@ int main(int argc,char** argv)try{
     CHECK(guest.acknowledge_native_guest_role(o,member,grant,local));
     wait("confirmed local owner ACK",[&]{drive();return bool(host.native_guest_role_current(*lease));});
     const auto acknowledged=*host.native_guest_role_current(*lease);
+    CHECK(!host.native_guest_only_party_member(*lease)); // another connected legacy/pending guest makes party incomplete
     ++sample_role.step;
     wait("unacknowledged newer role grant", [&]{drive();auto r=guest.native_guest_role_view(o,member,grant,local);return r&&r->sequence>acknowledged.sequence;});
     const auto still_acknowledged=host.native_guest_role_current(*lease);
@@ -156,6 +158,11 @@ int main(int argc,char** argv)try{
     wait("guest accepted event", [&]{tick();auto rows=guest.take_native_guest_dialogue_events(o,member,grant,local);guest_events.insert(guest_events.end(),rows.begin(),rows.end());return !guest_events.empty();});
     CHECK(guest_events.size()==1&&guest_events[0].selected=="Ask about work"&&guest_events[0].npc_reply=="Can you help?");
     CHECK(!legacy.native_guest_dialogue_view(lo,member,grant,local)&&legacy.take_native_guest_dialogue_events(lo,member,grant,local).empty());
+    // The local two-player area query is unavailable as long as any other
+    // probe (even a legacy observer, not a Ready member) could be omitted.
+    legacy.close();
+    wait("sole acknowledged party member",[&]{tick();return host.native_guest_only_party_member(*lease);});
+
     CHECK(handled==2&&!host.handle_native_guest_dialogue(*lease,[&](const nd::Accepted&){++handled;return nd::Outcome{};}));
     wait("decline", [&]{tick();return guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::choose,102,1);});
     wait("owner-frame decline", [&]{tick();return host.handle_native_guest_dialogue(*lease,[&](const nd::Accepted& a){
@@ -204,8 +211,10 @@ int main(int argc,char** argv)try{
         round(false);round(true);CHECK(commits==2&&progress.book.rows.size()==1&&progress.book.rows.front().phase==QuestPhase::completed);
         Endpoint late;CHECK(late.connect_dropin(port,profile,"127.0.0.1",true));
         wait("late completed journal",[&]{tick();host.observe_journal(progress.book);late.poll();const auto newer=late.dropin_offer();
-            const auto journal=newer?late.dropin_journal_view(*newer):nullptr;return journal&&journal->rows==progress.book.rows;});
-        CHECK(!late.is_ready()&&!late.id()&&host.sync_members().empty());late.close();
+            const auto journal=newer?late.dropin_journal_view(*newer):nullptr;return journal&&journal->rows==progress.book.rows&&host.native_guest_role_current(*lease);});
+        CHECK(!late.is_ready()&&!late.id()&&host.sync_members().empty());
+        CHECK(host.native_guest_role_current(*lease)&&!host.native_guest_only_party_member(*lease)); // late pending observer, not stale ACK
+        late.close();
         std::cout<<"OV7_SHARED_QUEST_ROUNDTRIP_OK accepted and finished once, active guest and late journal agree\n";
     }
     // A real choice may already be queued while the owner frame is busy.
@@ -285,7 +294,7 @@ int main(int argc,char** argv)try{
     wait("third role candidate",[&]{++sample_role.step;drive();return bool(guest.native_guest_role_view(o,member,grant,local3));});
     CHECK(guest.acknowledge_native_guest_role(o,member,grant,local3));wait("third ACK",[&]{++sample_role.step;drive();return bool(host.native_guest_role_current(*lease));});
     wait("stalled physical solver",[&]{drive();auto r=guest.native_guest_role_view(o,member,grant,local3);if(r)CHECK(guest.acknowledge_native_guest_role(o,member,grant,local3));return !host.native_guest_role_current(*lease);});
-    CHECK(!host.publish_native_guest_role(role));
+    CHECK(!host.publish_native_guest_role(role)&&!host.native_guest_only_party_member(*lease));
     std::cout<<"NATIVE_MANAGED_ROLE_ENET_OK actual role request, independently verified host source, repeated exact scoped ACK, own movement/jump/expiry, proof loss and no stock Ready\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}

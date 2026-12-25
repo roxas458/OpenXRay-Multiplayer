@@ -100,6 +100,7 @@ bool campaign_actions_blocked() noexcept {
 #endif
     return party_rollback::actions_blocked();
 }
+int party_restrictor_status(std::uint32_t id) noexcept { return managed_shelter_native::party_restrictor_status(id); }
 bool host_recovery_key() noexcept { return party_rollback::host_recovery_key(); }
 bool campaign_loot_passive_seal() noexcept { return party_rollback::loot_snapshot_only(); }
 void campaign_destroyed(std::uint16_t id) noexcept { managed_zone_native::stock_destroyed(); managed_projectile_native::stock_destroyed(); campaign_native::destroyed(id); }

@@ -49,6 +49,31 @@ int main(){
     CHECK(!matches(*source,travel,offer(travel,123,2))); // stale session after level change
     auto mixed=offer(travel,124,1);mixed.target.adapter=profile.adapter;
     CHECK(!matches(*source,travel,mixed)); // never queue a guest on old map
+    // A genuinely restarted host has a new live session identity but its
+    // process-local epoch and writer sequence may be lower than before.
+    const auto restarted=*dropin_local::describe(profile,world,campaign,{1,old.base.level,31,91,1});
+    auto restarted_offer=offer(restarted,124,1);
+    CHECK(!candidate(*source,restarted,*member,dir,29860)&&!matches(*source,restarted,restarted_offer));
+    CHECK(explicit_matches(*source,restarted,*member,dir,29860,restarted_offer));
+    CHECK(!explicit_matches(*source,old,*member,dir,29860,initial));
+    CHECK(!explicit_matches(*source,old,*member,dir,29860,stale_peer));
+    CHECK(!explicit_matches(*source,old,*member,dir,29860,stale_serial));
+    CHECK(explicit_matches(*source,old,*member,dir,29860,same_live));
+    CHECK(!explicit_matches(*source,old,*member,dir,29860,changed_snapshot));
+    // Exact bytes can be reserialized identically after process restart;
+    // a genuinely NEW live host session is distinct from the old token.
+    CHECK(explicit_matches(*source,old,*member,dir,29860,foreign_host));
+    CHECK(!matches(*source,old,foreign_host)); // automatic remains fenced
+    CHECK(!explicit_matches(*source,restarted,*foreign_member,dir,29860,restarted_offer));
+    CHECK(!explicit_matches(*source,restarted,*member,dir,29861,restarted_offer));
+    CHECK(!explicit_matches(*source,restarted,*member,dir.parent_path(),29860,restarted_offer));
+    auto prior_session=restarted_offer;prior_session.token.session=initial.token.session;
+    CHECK(!explicit_matches(*source,restarted,*member,dir,29860,prior_session));
+    auto no_checksum=restarted_offer;no_checksum.checksum=0;CHECK(!explicit_matches(*source,restarted,*member,dir,29860,no_checksum));
+    auto no_live=restarted_offer;no_live.basis=bootstrap::Basis::checkpoint_bound;CHECK(!explicit_matches(*source,restarted,*member,dir,29860,no_live));
+    auto stale_disk=restarted_offer;stale_disk.base=old.base;CHECK(!explicit_matches(*source,restarted,*member,dir,29860,stale_disk));
+    ExplicitHistory history;CHECK(!history.prior()&&!history.unavailable());history.remember(*source);
+    CHECK(history.prior()&&history.prior()->socket==source->socket&&!history.unavailable());
     personal::CheckpointMember bag{*member,5,personal::managed_starter()};
     bag.state.money=321;bag.state.health=449;
     CHECK(returning_group({personal::Status::restored,{bag}},*member));
@@ -63,6 +88,12 @@ int main(){
     CHECK(durable_returning(*source,old));
     CHECK(store.seal_checkpoint(profile,campaign,{next.base.level,next.base.receipt,next.base.byte_count},{bag}).status==personal::Status::created);
     CHECK(durable_returning(*source,next)&&!durable_returning(*source,travel));
+    CHECK(!explicit_returning(*source,restarted,*member,dir,29860,restarted_offer)); // no fresh starter for returning member
+    CHECK(store.seal_checkpoint(profile,campaign,{restarted.base.level,restarted.base.receipt,restarted.base.byte_count},{bag}).status==personal::Status::created);
+    CHECK(explicit_returning(*source,restarted,*member,dir,29860,restarted_offer));
+    CHECK(explicit_returning(*source,old,*member,dir,29860,foreign_host));
+    CHECK(!explicit_returning(*source,old,*member,dir,29860,initial));
+    CHECK(!explicit_returning(*source,restarted,*foreign_member,dir,29860,restarted_offer));
     const auto observed=store.load_checkpoint(profile,campaign,{next.base.level,next.base.receipt,next.base.byte_count});
     CHECK(observed.members.size()==1&&observed.members.front().state==bag.state);
     const auto independent=store.join(*member,personal::Arrival::returning);

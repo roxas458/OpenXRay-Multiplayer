@@ -82,3 +82,6 @@ ENet, отдельные личные инвентари, хост-автори�
 - [Оригинальные квесты и условия провала](omp-integration-quests.md).
 - [Предметы и право владения](omp-inventory-architecture-review.md).
 - [Подтверждённые общие сохранения и холодный запуск хоста](omp-shared-recovery-reference.md).
+- [Физика NPC и мутантов](omp-world-reference.md).
+- [Локальный выделенный Free Play транспорт](local-freeplay-relay.md) (не сервер кампании).
+- [Нативный Lua API для собственных кооперативных условий](../modding/README.md).

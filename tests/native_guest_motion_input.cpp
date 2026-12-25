@@ -16,6 +16,14 @@ int main(){
     bad=f;bad.solved.role++;CHECK(!nm::exact_ack(bad,grant));bad=f;bad.scope.identity.birth++;CHECK(!nm::exact_ack(bad,grant));
     bad=f;bad.ack_sequence++;CHECK(!nm::exact_ack(bad,grant));bad=f;bad.scope.game_sequence++;CHECK(!nm::exact_ack(bad,grant));
     auto malicious=bytes;malicious.back()=0x40;CHECK(!nm::wire::decode(malicious.data(),malicious.size()));
+    CHECK(bytes.back()==15); // unchanged old run/crouch/precision/jump wire flags
+    auto sprint=f;sprint.wish={{100,0,0,0},nm::Pace::sprint,false,false,false};
+    const auto sprint_bytes=nm::wire::encode(sprint);CHECK(sprint_bytes.size()==bytes.size()&&sprint_bytes.back()==16);
+    const auto sprint_decoded=nm::wire::decode(sprint_bytes.data(),sprint_bytes.size());
+    CHECK(sprint_decoded&&sprint_decoded->wish==sprint.wish&&nm::exact_ack(*sprint_decoded,grant));
+    malicious=sprint_bytes;malicious.back()=17;CHECK(!nm::wire::decode(malicious.data(),malicious.size())); // ambiguous pace denied
+    malicious=sprint_bytes;malicious.back()=32;CHECK(!nm::wire::decode(malicious.data(),malicious.size()));
+    auto old_walk=sprint;old_walk.wish.pace=nm::Pace::walk;CHECK(nm::wire::encode(old_walk).back()==0);
     nm::Buffer b;CHECK(b.push(f,100));CHECK(!b.push(f,120));
     auto fresh=f;fresh.ordinal=2;CHECK(b.push(fresh,120));
     fresh.ordinal=3;fresh.wish=move;CHECK(b.push(fresh,140));

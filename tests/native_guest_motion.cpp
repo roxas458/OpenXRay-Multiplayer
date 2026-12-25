@@ -82,6 +82,28 @@ int main()try{
     const m::Factors f{10.f,2.f,1.5f,.5f,.25f,.8f,.9f,5.f,1.f,1.f};
     m::Restrictions r{true,true,true,true,false}; // can move/run/jump, grounded, actual weapon not aiming
     auto plan=m::plan({forward,false},f,r,m::Box::standing);CHECK(plan&&close_enough(plan->local_x,0)&&close_enough(plan->local_z,20.f)&&plan->accelerated);
+    auto fast=forward;fast.pace=m::Pace::sprint;auto sprint_f=f;sprint_f.sprint=2.5f;
+    auto sprint_r=r;sprint_r.sprint=true;
+    auto burst=m::plan({fast,false},sprint_f,sprint_r,m::Box::standing);
+    CHECK(burst&&burst->sprinting&&burst->accelerated&&close_enough(burst->local_z,50));
+    auto excessive=sprint_f;excessive.sprint=16;excessive.backpack_walk=2;
+    burst=m::plan({fast,false},excessive,sprint_r,m::Box::standing);CHECK(burst&&!burst->sprinting&&close_enough(burst->local_z,40));
+    burst=m::plan({fast,false},f,sprint_r,m::Box::standing);CHECK(burst&&!burst->sprinting&&close_enough(burst->local_z,20)); // absent stock sprint config
+    sprint_r.sprint=false;burst=m::plan({fast,false},sprint_f,sprint_r,m::Box::standing);
+    CHECK(burst&&!burst->sprinting&&close_enough(burst->local_z,20));sprint_r.sprint=true;
+    fast.axes.forward=70;fast.axes.side=70;burst=m::plan({fast,false},sprint_f,sprint_r,m::Box::standing);
+    CHECK(burst&&!burst->sprinting&&close_enough(std::hypot(burst->local_x,burst->local_z),18));
+    fast.axes.forward=-100;fast.axes.side=0;burst=m::plan({fast,false},sprint_f,sprint_r,m::Box::standing);
+    CHECK(burst&&!burst->sprinting&&close_enough(burst->local_z,-15));
+    fast.axes.forward=100;fast.crouch=true;burst=m::plan({fast,false},sprint_f,sprint_r,m::Box::crouch_run);
+    CHECK(burst&&!burst->sprinting&&close_enough(burst->local_z,5));fast.crouch=false;
+    fast.aim=true;burst=m::plan({fast,false},sprint_f,sprint_r,m::Box::standing);
+    CHECK(burst&&!burst->sprinting&&close_enough(burst->local_z,10));fast.aim=false;
+    burst=m::plan({fast,true},sprint_f,sprint_r,m::Box::standing);
+    CHECK(burst&&burst->jump&&!burst->sprinting&&close_enough(burst->local_z,20));
+    sprint_r.grounded=false;burst=m::plan({fast,false},sprint_f,sprint_r,m::Box::standing);
+    CHECK(burst&&!burst->sprinting&&close_enough(burst->local_z,1));
+
     auto walk=forward;walk.pace=m::Pace::walk;walk.axes.side=100;walk.axes.forward=0;
     plan=m::plan({walk,false},f,r,m::Box::standing);CHECK(plan&&close_enough(plan->local_x,8)&&close_enough(plan->local_z,0)&&!plan->accelerated);
     auto diagonal=forward;diagonal.axes.forward=70;diagonal.axes.side=70;
@@ -107,6 +129,13 @@ int main()try{
     // Animation follows solved velocity and collider, never a requested
     // direction, blocked stand, or a run intent that did not actually move.
     namespace av=oxrmp::managed_avatar;
+    auto sprint_pose=av::solved(m::Box::standing,0,{0,0,4},true,false,true,true,true);
+    CHECK(sprint_pose&&sprint_pose->gait==av::Gait::sprint&&av::cycles(*sprint_pose)[0]=="norm_escape_00");
+    sprint_pose=av::solved(m::Box::standing,0,{4,0,0},true,false,true,true,true);
+    CHECK(sprint_pose&&sprint_pose->gait==av::Gait::run); // solved lateral motion cannot claim sprint
+    sprint_pose=av::solved(m::Box::crouch_run,0,{0,0,4},true,false,true,true,true);
+    CHECK(sprint_pose&&sprint_pose->gait==av::Gait::run); // actual crouch cannot claim standing sprint
+
     auto pose=av::solved(m::Box::standing,9000,{0,0,-1},true,false,true,true);
     CHECK(pose&&pose->gait==av::Gait::run&&pose->direction==oxrmp::Direction::right&&av::cycles(*pose)[0]=="norm_run_rs_0");
     pose=av::solved(m::Box::crouch_walk,0,{0,0,1},true,false,true,true);
