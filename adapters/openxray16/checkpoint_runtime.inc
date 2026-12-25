@@ -78,9 +78,10 @@ bool matches(const Exit& x,const SyncFrame& f){return x.key==f.changer&&x.level=
 // roots/phases without allocating a fallback or invoking a script.
 std::optional<native_arrival_writer::Live> arrival_live(){
     namespace aw=native_arrival_writer;
-    const auto* walk=std::getenv("OXRMP_HOST_OBSERVER_WALK");
-    const auto* items=std::getenv("OXRMP_HOST_OBSERVER_ITEMS");
-    if(!walk||std::strcmp(walk,"1")||!items||(std::strcmp(items,"first")&&std::strcmp(items,"returning"))||
+    // The exact same local provider that captured the private route must
+    // authorize its native writer. Do not separately re-parse legacy item
+    // modes: that excluded actual managed-first/managed-returning arrivals.
+    if(!pending_inventory::route_enabled()||
        !s.unaccompanied||!s.frozen||!s.replaying||!s.native_started||!s.exit||!s.arrival_frame||
        s.epoch!=native::connection_epoch()||!party_rollback::arrival_owner_frame()||!local_ready()||
        native::ordinary_host_pending()||!native::sync_members().empty()||native::campaign_level()!=s.exit->level||

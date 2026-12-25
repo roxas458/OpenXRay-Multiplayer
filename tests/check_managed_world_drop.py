@@ -58,7 +58,7 @@ ordered(visible, "actual_registry.object(id,true)", "Level().Objects.net_Find(id
 assert "stock_transition(&registry,obj.ID()" in ground and "retire_pending_promotion(obj);stock_scope()" in ground
 assert "managed_world_drop_blocked()" in adapter("party_rollback_runtime.inc")
 assert "managed_world_drop_blocked()" in adapter("typed_stock_native.inc")
-assert "wd::journal().blocked())return {CaptureState::blocked" in runtime
+assert "world_busy())return {CaptureState::blocked" in runtime
 origin = adapter("registry_origin_runtime.inc")
 ordered(origin, "world_drop::journal().registry_gone(registry)", "world_drop::journal().removing(registry,local_id)")
 print("MANAGED_WORLD_DROP_SOURCE_OK exact stock offline ALife promotion, ordinary online appearance, no duplicate spawn or premature receipt")

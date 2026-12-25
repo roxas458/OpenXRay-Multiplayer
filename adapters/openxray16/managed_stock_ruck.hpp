@@ -370,13 +370,46 @@ public:
         const auto after=capture(actual);
         return after&&*after==plan.after;
     }
+    bool can_pickup(const personal::State& expected,const Exact& exact)const{
+        auto now=capture(exact);if(!now||!(*now==expected)||!world_pickup::project(expected)||!resident_inventory::NativeSupply::config(personal::Kind::medkit))return false;
+        float weight=pSettings->r_float("medkit","inv_weight");for(const auto& u:units_)weight+=u.local->item().Weight();
+        return std::isfinite(weight)&&std::isfinite(inv_.GetMaxWeight())&&weight<=inv_.GetMaxWeight();
+    }
+    lifetime::Mark pickup_bag()const noexcept{return identity_.mark();}
+    bool grant_removed_medkit(const world_pickup::Key& key,const personal::State& expected,const Exact& exact,const Assign& assign,const Remove& remove){
+        if(!assign||!remove||!key.bag.same(identity_.mark())||!can_pickup(expected,exact))return false;
+        const auto result=world_pickup::project(expected);if(!result)return false;
+        u16 logical=0;for(const auto& row:result->items)if(row.kind==personal::Kind::medkit){logical=row.id;break;}
+        if(!logical)return false;
+        if(!world_pickup::journal().claim(key,identity_.mark(),world_pickup::Clock::now()))return false;
+        // Construct the private unit only after real public source removal.
+        // No public spawn, stock actor inventory call or cloning old CSE.
+        const auto& recipe=*resident_inventory::recipe(personal::Kind::medkit);
+        auto local=create_local(recipe);EntityOwner e(xr_new<CSE_ALifeItem>(recipe.section));
+        e->init();e->State.position=e->o_Position;const auto flags=e->m_flags.get();e->m_wVersion=SPAWN_VERSION;e->m_bALifeControl=false;e->m_bDirectControl=false;
+        e->m_flags.set(e->flCanSave|e->flInteractive|e->flUsefulForAI|e->flVisibleForAI,false);
+        e->s_flags.set(M_SPAWN_OBJECT_LOCAL|M_SPAWN_OBJECT_ASPLAYER|M_SPAWN_OBJECT_PHANTOM,false);
+        Unit u{personal::Kind::medkit,logical,std::move(local),std::move(e),{},{},flags};
+        if(!unit_ok(u,false))return false;
+        const auto n=units_.size()+1;units_.reserve(n);inv_.m_all.reserve(n);inv_.m_ruck.reserve(n);se_.children.reserve(n);
+        if(!assign(*u.entity,u.born.mark(),u.ticket))return false;
+        if(!u.ticket||u.entity->ID==key.id){if(!u.ticket||!remove(*u.entity,*u.ticket))std::terminate();return false;}
+        const auto at=static_cast<std::size_t>(std::upper_bound(units_.begin(),units_.end(),logical,
+            [](u16 id,const Unit& value){return id<value.logical;})-units_.begin());
+        auto& i=u.local->item();auto& entity=*u.entity;
+        u.local->object().setID(entity.ID);u.local->parent(&actor_);i.m_pInventory=&inv_;i.m_ItemCurrPlace.type=eItemPlaceRuck;
+        entity.owner=&client_;entity.ID_Parent=se_.ID;
+        inv_.m_all.insert(inv_.m_all.begin()+at,&i);inv_.m_ruck.insert(inv_.m_ruck.begin()+at,&i);se_.children.insert(se_.children.begin()+at,entity.ID);
+        units_.insert(units_.begin()+at,std::move(u));inv_.CalcTotalWeight();inv_.InvalidateState();
+        const auto after=capture(exact);return after&&*after==*result;
+    }
     // Actual world handoff: the *same* CSE and reserved server ID become
     // owned by the stock ALife registry, not a private ground proxy or a
     // second spawn. The former inert local carried representation retires.
     // The promoter must restore all private native fields if it refuses.
     std::optional<world_drop::Promotion> drop_first(const personal::State& expected,personal::Kind kind,
         const Exact& actual,const Own& owned,const Promote& promote){
-        if(!promote||!owned||world_drop::journal().blocked())return {};
+        if(!promote||!owned||world_drop::journal().blocked()||world_pickup::journal().blocked())return {};
         const auto plan=debit_plan(expected,kind,1,actual,owned);
         if(!plan)return {};
         const auto& wanted=plan->units.front();

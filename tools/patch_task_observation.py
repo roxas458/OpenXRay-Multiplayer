@@ -33,4 +33,14 @@ void CGameTaskManager::SetTaskState(const TASK_ID&''','''    if (CurrentGameUI()
 }
 
 void CGameTaskManager::SetTaskState(const TASK_ID&''')
+    change('GametaskManager.cpp','''        task->m_read = true;
+    }
+}
+
+void CGameTaskManager::SetActiveTask(CGameTask* task)''','''        task->m_read = true;
+        oxrmp::stock_quest::events::owner().mark(this);
+    }
+}
+
+void CGameTaskManager::SetActiveTask(CGameTask* task)''')
     return files

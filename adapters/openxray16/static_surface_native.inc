@@ -253,6 +253,25 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
         }))return Receipt::authority_lost;
         return receipt;
     }
+    // The full journal is local UI only. It never switches the host's
+    // selected quest or sends an engine action. Clear held gameplay edges on
+    // both boundaries; resume only from freshly pressed keys and native receipts.
+    void journal_focus(bool shown){
+        if(control_){input_.focus(!shown);actions_.lose_focus();}
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        managed_input_.focus(control_&&!shown);managed_actions_.focus(control_&&!shown);dialogue_.blur();
+#endif
+    }
+    bool journal_press(int key){
+        const bool was=journal_.visible();
+        if(!was&&key!=SDL_SCANCODE_J)return false;
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        if(!was&&persistent_mode_&&dialogue_.active())return true; // do not hide an exact offered choice
+#endif
+        (void)journal_.key(key); // while visible all nonjournal gameplay keys are trapped
+        if(was!=journal_.visible())journal_focus(journal_.visible());
+        return true;
+    }
     void keyboard(int key,bool down){
         if(!control_)return;
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
@@ -297,6 +316,7 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
         if(!control_||!actions_requested()){actions_.clear();return PairingPhase::disabled;}
         auto current=source_.link->action_view(grant_);
         const auto phase=current.phase;actions_.update(std::move(current),now);
+        if(journal_.visible())return phase; // no gameplay or pairing requests behind the local page
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         // Initial checked Join and fresh rejoin both carry explicit local
         // pairing intent. Only the actual verified renderer/control receipt
@@ -330,7 +350,7 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
     void managed_action_frame(){
         const auto owner=persistent_.dialogue_source();const auto installed=persistent_.motion_receipt();
-        if(!owner||!installed||!source_.link||dialogue_.active()){
+        if(!owner||!installed||!source_.link||dialogue_.active()||journal_.visible()){
             managed_actions_.update({},false);return;
         }
         (void)source_.link->subscribe_managed_action(grant_,*owner);
@@ -344,7 +364,10 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
         (void)source_.link->subscribe_native_dialogue(grant_,*owner);
         dialogue_.update(source_.link->native_dialogue_view(grant_,*owner),source_.link->native_dialogue_events(grant_,*owner),
             native_guest_motion::millis(now));
-        if(const auto action=dialogue_.take())(void)source_.link->send_native_dialogue(grant_,*owner,action->verb,action->token,action->row);
+        // A genuine response to a dialogue begun just before J takes
+        // precedence. Do not lose or send a queued choice behind the journal.
+        if(journal_.visible()&&dialogue_.active()){(void)journal_.key(SDL_SCANCODE_J);journal_focus(false);}
+        if(!journal_.visible())if(const auto action=dialogue_.take())(void)source_.link->send_native_dialogue(grant_,*owner,action->verb,action->token,action->row);
     }
 #endif
     bool environment_valid(){
@@ -418,9 +441,9 @@ public:
         journal_.clear();actions_.clear();
         request_disconnect();
     }
-    void IR_OnActivate()override{if(control_)input_.focus(true);
+    void IR_OnActivate()override{if(control_)input_.focus(!journal_.visible());
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        managed_input_.focus(control_);managed_actions_.focus(control_);
+        managed_input_.focus(control_&&!journal_.visible());managed_actions_.focus(control_&&!journal_.visible());
 #endif
     }
     void IR_OnDeactivate()override{if(control_){input_.focus(false);actions_.lose_focus();}
@@ -429,6 +452,7 @@ public:
 #endif
         IInputReceiver::IR_OnDeactivate();}
     void IR_OnKeyboardPress(int key)override{
+        if(closing_||journal_press(key))return;
         if(key==SDL_SCANCODE_ESCAPE){
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
             if(persistent_mode_&&persistent_.managed()&&dialogue_.active()){dialogue_.key(9,true);return;}
@@ -437,8 +461,8 @@ public:
         }
         keyboard(key,true);
     }
-    void IR_OnKeyboardRelease(int key)override{keyboard(key,false);}
-    void IR_OnMouseMove(int x,int y)override{if(!control_||closing_)return;
+    void IR_OnKeyboardRelease(int key)override{if(!journal_.visible())keyboard(key,false);}
+    void IR_OnMouseMove(int x,int y)override{if(!control_||closing_||journal_.visible())return;
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         if(persistent_mode_&&persistent_.solved()){managed_input_.mouse(x,y);return;}
 #endif
@@ -446,14 +470,14 @@ public:
     }
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
     void IR_OnMousePress(int key)override{
-        if(!closing_&&persistent_mode_&&persistent_.solved()&&key==MOUSE_2)managed_input_.key(ManagedViewInput::precision,true);
+        if(!closing_&&!journal_.visible()&&persistent_mode_&&persistent_.solved()&&key==MOUSE_2)managed_input_.key(ManagedViewInput::precision,true);
     }
     void IR_OnMouseRelease(int key)override{
         if(persistent_mode_&&key==MOUSE_2)managed_input_.key(ManagedViewInput::precision,false);
     }
 #endif
     void IR_OnControllerPress(int key,const ControllerAxisState&)override{
-        if(GetBindedAction(key)==kQUIT)close();
+        if(GetBindedAction(key)==kQUIT){if(!journal_.visible())close();else (void)journal_press(SDL_SCANCODE_ESCAPE);}
     }
     void OnFrame()override{
         if(closing_)return;
@@ -504,9 +528,9 @@ public:
         const auto managed_receipt=persistent_mode_?persistent_.motion_receipt():std::nullopt;
         if(managed_receipt&&!rejoin_origin_&&native_auto_rejoin_requested())
             rejoin_origin_=source_.link->rejoin_origin(managed_receipt->role);
-        if(managed_receipt&&!dialogue_.active()){
+        if(managed_receipt&&!dialogue_.active()&&!journal_.visible()){
             if(!managed_input_.activate(*managed_receipt)){close();return;}
-        }else managed_input_.suspend(dialogue_.active());
+        }else managed_input_.suspend(dialogue_.active()||journal_.visible());
 #endif
         if(control_&&now>=next_input_){
             next_input_=now+std::chrono::milliseconds(33);
@@ -565,6 +589,7 @@ public:
         presented_=true;
         auto* font=UI().Font().pFontLetterica18Russian;
         if(font){
+            if(journal_.visible()){journal_.draw();UI().RenderFont();return;}
             font->SetColor(0xffe6d9ba);font->Out(20,25,control_?"OXRMP: PRIVATE HOST BODY  |  WASD + MOUSE  |  ESC: MENU":"OXRMP: READ-ONLY HOST CAMERA  |  ESC: MENU");
 #if defined(OXRMP_PREPARED_GUEST_ACTOR)
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)

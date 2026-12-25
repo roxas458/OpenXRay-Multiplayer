@@ -1,5 +1,6 @@
 #include "manual_shared_rejoin.hpp"
 #include <chrono>
+#include <string>
 #include <cstring>
 #include <fstream>
 #include <iostream>

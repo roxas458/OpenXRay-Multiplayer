@@ -6,6 +6,7 @@
 #include "typed_stock_metadata.hpp"
 #include "managed_relation_native.hpp"
 #include <cstdio>
+#include <string>
 namespace m=oxrmp::typed_stock_quest::metadata;
 #define CHECK(x) do{if(!(x)){std::printf("typed stock metadata %d: %s\n",__LINE__,#x);return 1;}}while(false)
 namespace {

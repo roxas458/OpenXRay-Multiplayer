@@ -8,6 +8,7 @@
 #include "xrEngine/IGame_Persistent.h"
 #include "xrSound/Sound.h"
 #include <cstdio>
+#include <string>
 #ifndef MASTER_GOLD
 extern SFillPropData fp_data;
 #endif
@@ -228,6 +229,23 @@ public:
         ok&=persisted.status==personal::Status::restored&&persisted.members.size()==2&&persisted.members[0].state==*reduced&&
             persisted.members[1].state==*loaded_right&&unchanged_group.status==personal::Status::restored&&
             unchanged_group.members.size()==2&&unchanged_group.members[0].state==loaded_before;
+        // A synthetic removal-journal witness here tests the *actual* cold
+        // private credit, not public Level/ALife destruction (covered by the
+        // source oracle and required Windows playtest). No stock source is
+        // manufactured or made visible by this fixture.
+        namespace pickup=managed_supply::world_pickup;
+        int world_scene{},world_registry{},world_go{},world_cse{};lifetime::Owner placement;
+        const auto now=pickup::Clock::now();const pickup::Key source{&world_scene,&server,&world_registry,&world_go,&world_cse,65534,1,loaded_a.pickup_bag()};
+        auto receipt=pickup::journal().begin(source,placement.mark(),now);CHECK(receipt);
+        CHECK(!loaded_a.grant_removed_medkit(*receipt,*reduced,exact,put,inverse)&&loaded_a.capture(exact)==reduced);
+        pickup::journal().removing(&world_registry,source.id);CHECK(pickup::journal().server_returned(*receipt,true,now));
+        pickup::journal().destroying(&world_scene,source.id,&world_go);CHECK(pickup::journal().complete_removal(*receipt,true,now));
+        const auto credited=pickup::project(*reduced);CHECK(credited);
+        CHECK(loaded_a.grant_removed_medkit(*receipt,*reduced,exact,put,inverse));
+        CHECK(loaded_a.capture(exact)==credited&&inv.m_ruck.size()==2&&remote.children.size()==2&&
+            inv.m_ruck.front()==survivor&&remote.children.back()!=source.id&&server.ID_to_entity(remote.children.back())&&
+            !loaded_a.grant_removed_medkit(*receipt,*credited,exact,put,inverse)&&pickup::journal().credited(*receipt,now));
+        CHECK(loaded_b.capture(exact)==loaded_right&&persisted.members[0].state==*reduced);
         CHECK(loaded_b.unlink(inverse,exact)&&loaded_a.unlink(inverse,exact));
         CHECK(gate.untrack_row(book.mark(),*orow)&&gate.untrack_candidate(book.mark(),*oc));
         other_inv.*InventoryAccess::owner_field()=nullptr;other_client.owner=nullptr;other_se.owner=nullptr;server.erase(other_se);other.setID(UINT16_MAX);

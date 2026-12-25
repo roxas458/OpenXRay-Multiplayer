@@ -1,5 +1,6 @@
 #include "stock_script_shape_lua.hpp"
 #include <iostream>
+#include <string>
 using namespace oxrmp::stock_script_shape;
 #define CHECK(x) do{if(!(x)){std::cerr<<"stock script shape "<<__LINE__<<": " #x "\n";return 1;}}while(false)
 namespace { int hooks=0;void hook(lua_State*,lua_Debug*){++hooks;} }

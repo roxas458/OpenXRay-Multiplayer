@@ -134,6 +134,23 @@ bool install_ruck(Row& initial){
             if(!e->m_bOnline)return e->owner?S::recovery:S::pending;
             return ground_native::confirm_promoted(key.id,key.registry,key.entity,key.birth,key.origin)?S::applied:S::pending;
         }))return false;
+    if(!pending_inventory::bind_managed_world_pickup(owner,
+        [this,drop_owner](const guest_story::Scope& exact,const personal::State& state)->std::optional<pending_inventory::PickupKey>{
+            auto* row=drop_owner(exact);if(!row||!managed_drop_site(*row))return {};
+            auto& bag=*row->managed->ruck;
+            if(!bag.can_pickup(state,[&](const auto& e){return exact_supply(*row,e);}))return {};
+            return ground_native::begin_pickup(*row->participant->actor_,bag.pickup_bag());
+        },
+        [this,drop_owner](const guest_story::Scope& exact,const pending_inventory::PickupKey& key,const personal::State& before){
+            using S=managed_supply::world_drop::Status;
+            auto* row=drop_owner(exact);if(!row)return S::pending;
+            if(!row->managed->ruck->pickup_bag().same(key.bag))return S::recovery;
+            const auto result=ground_native::poll_pickup(key);if(result!=S::applied)return result;
+            auto& bag=*row->managed->ruck;
+            return bag.grant_removed_medkit(key,before,[&](const auto& e){return exact_supply(*row,e);},
+                [&](auto& e,const auto& birth,auto& ticket){return assign_supply(*row,e,birth,ticket);},
+                [&](auto& e,const auto& ticket){return remove_supply(*row,e,ticket);})&&complete_supply_scene(*row)?S::applied:S::recovery;
+        }))return false;
     if(!pending_inventory::bind_managed_debit(owner,
         [this,debit_owner](const guest_story::Scope& expected,const personal::State& state,personal::Kind kind,u16 count)
             ->std::optional<pending_inventory::DebitPlan>{

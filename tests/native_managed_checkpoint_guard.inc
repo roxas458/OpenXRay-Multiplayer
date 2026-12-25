@@ -1,6 +1,7 @@
 #include "host_only_recovery.hpp"
 #include "native_guest_motion.hpp"
 #include <chrono>
+#include <string>
 #include <filesystem>
 #include <fstream>
 #include <iostream>

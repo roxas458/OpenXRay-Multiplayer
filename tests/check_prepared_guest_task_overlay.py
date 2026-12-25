@@ -65,7 +65,7 @@ def fixture(h,cpp,level):
     }
     for signature,result in methods.items():
         assert compact(strip_comments(body(cpp,signature))).startswith("if(m_oxrmp_guest_frontend)"+result),signature
-    assert cpp.count("stock_quest::events::owner().mark(this)")==2 # original postcommit hints retained
+    assert cpp.count("stock_quest::events::owner().mark(this)")==3 # grant, state and selection hints retained
     constructor=body(level,"CLevel::CLevel()")
     assert constructor.index("guest_task::detail::Scope::consume()")<constructor.index("g_bDebugEvents =")<constructor.index("m_game_task_manager =")
     assert "guest_task::Decision::refused" in constructor and "g_pGameLevel!=this || g_actor" in constructor

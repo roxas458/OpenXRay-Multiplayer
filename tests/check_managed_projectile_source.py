@@ -27,4 +27,11 @@ assert 'Level().Objects.net_Find(bullet.parent_id)' in native and 'source->owns(
 assert 'oxrmp_contact_used' in native and 'ccf->OXRMP_RefreshManagedProjectile()' in native
 assert 'managed_projectile_native::stock_destroyed()' in impl
 assert impl.index('native_guest_host_runtime::update();') < impl.index('managed_projectile_native::refresh_owner_frame();')
+# The patched owner frame refresh must precede the real stock bullet work
+# dispatch; otherwise the same-frame hint would always decline every hit.
+level=(pin/'src/xrGame/Level.cpp').read_text(encoding='utf-8-sig')
+frame=level.split('void CLevel::OnFrame()',1)[1].split('int psLUA_GCSTEP',1)[0]
+assert frame.index('inherited::OnFrame();') < frame.index('BulletManager().CommitRenderSet();')
+composer=(root/'tools/patch_openxray.py').read_text()
+assert 'inherited::OnFrame();' in composer and 'oxrmp::runtime::frame(g_actor, name().c_str())' in composer
 print('PINNED_MANAGED_PROJECTILE_SOURCE_OK (owner stock ray/occlusion/ObjectHit, no delayed private pointer)')

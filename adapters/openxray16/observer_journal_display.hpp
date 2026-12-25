@@ -1,7 +1,8 @@
-#pragma once
+﻿#pragma once
 #include "observer_journal_view.hpp"
 #include "oxrmp/endpoint.hpp"
 #include "xrEngine/GameFont.h"
+#include "xrEngine/xr_input.h"
 #include "xrEngine/StringTable/StringTable.h"
 #include "xrUICore/ui_base.h"
 #include "xrUICore/FontManager/FontManager.h"
@@ -10,27 +11,57 @@ namespace oxrmp::observer_journal_display {
 // Owned by the verified serverless Viewer. Owner thread updates before render;
 // no game HUD, task manager, stock actor, input handler or Lua is accessed.
 class View {
-    JournalPtr book_;Lines lines_;bool ru_{};
+    JournalPtr book_;Lines lines_;Paged paged_;bool ru_{};
     static bool russian(){auto lang=StringTable().GetCurrentLanguage();const char* l=lang.c_str();if(!l)return false;
         const std::string_view s(l);return s=="ru"||s=="rus"||s=="russian"||s=="Russian";}
 public:
-    void clear(){book_.reset();lines_.clear();}
+    void clear(){book_.reset();lines_.clear();paged_.clear();}
+    bool visible()const noexcept{return paged_.visible();}
+    bool key(int key){
+        using A=journal_view::Action;A action=A::none;
+        switch(key){
+        case SDL_SCANCODE_J:action=A::toggle;break;
+        case SDL_SCANCODE_ESCAPE:action=A::back;break;
+        case SDL_SCANCODE_UP:action=A::previous;break;
+        case SDL_SCANCODE_DOWN:action=A::next;break;
+        case SDL_SCANCODE_PAGEUP:action=A::page_up;break;
+        case SDL_SCANCODE_PAGEDOWN:action=A::page_down;break;
+        case SDL_SCANCODE_HOME:action=A::first;break;
+        case SDL_SCANCODE_END:action=A::last;break;
+        case SDL_SCANCODE_RETURN:case SDL_SCANCODE_KP_ENTER:action=A::details;break;
+        }
+        return paged_.press(action);
+    }
     void update(const Endpoint& peer,const bootstrap::Offer& verified){
         const auto next=peer.dropin_journal_view(verified);const bool ru=russian();
         if(next==book_&&!lines_.empty()&&ru==ru_)return;
-        book_=next;ru_=ru;lines_=lines(book_,ru_);
+        book_=next;ru_=ru;lines_=lines(book_,ru_);paged_.update(next);
     }
-    void draw()const{
+    void draw(){
         auto* font=UI().Font().pFontLetterica18Russian;
-        if(!font||lines_.empty()||Device.dwWidth<160||Device.dwHeight<120)return;
+        if(!font||Device.dwWidth<160||Device.dwHeight<120)return;
         const auto old=font->GetColor();font->SetColor(0xffe6d9ba);
         const float h=std::max(14.f,font->CurrentHeight_()+3.f);float y=54.f;
         const bool multi=font->IsMultibyte();
         auto width=[&](std::string_view t){const auto bytes=journal_view::font_bytes(t,multi,ru_);return font->SizeOf_(bytes.c_str());};
+        if(paged_.visible()){
+            const auto page=paged_.page(ru_,float(Device.dwWidth)*.85f,
+                std::size_t(std::max(1.f,(float(Device.dwHeight)-y-18.f)/h)),width);
+            for(const auto& row:page.lines){
+                font->SetColor(row.ink==journal_view::Ink::heading?0xfff0d7a1:
+                    row.ink==journal_view::Ink::focus?0xfff9f4dc:0xffe6d9ba);
+                const auto bytes=journal_view::font_bytes(row.text,multi,ru_);font->Out(20,y,"%s",bytes.c_str());y+=h;
+            }
+            font->SetColor(old);return;
+        }
         for(const auto& row:lines_){
             if(y+h>Device.dwHeight*.6f)break;
             const auto part=dialogue_view::wrap(row,float(Device.dwWidth)*.85f,1,width);if(part.empty())continue;
             const auto bytes=journal_view::font_bytes(part[0],multi,ru_);font->Out(20,y,"%s",bytes.c_str());y+=h;
+        }
+        if(y+h<=Device.dwHeight*.65f){
+            const auto hint=journal_view::fit(journal_view::tr(ru_,"J: complete host quest journal",u8"J: полный журнал заданий хоста"),float(Device.dwWidth)*.85f,width);
+            const auto bytes=journal_view::font_bytes(hint,multi,ru_);font->Out(20,y,"%s",bytes.c_str());
         }
         font->SetColor(old);
     }

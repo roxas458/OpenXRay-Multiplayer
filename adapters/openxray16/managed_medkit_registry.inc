@@ -51,7 +51,7 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         return;
     }
     if(r->managed->medkit_request||r->managed->action_receipt||pending_inventory::managed_world_drop_blocked()||
-       !endpoint_.enable_native_guest_action_host(na::all_caps))return;
+       !endpoint_.enable_native_guest_action_host(pending_inventory::managed_world_pickup_available(r->managed->exact)?na::full_caps:na::all_caps))return;
     (void)endpoint_.handle_native_guest_action(lease,[&](const na::Accepted& accepted)->na::Outcome{
         auto* row=find(h);if(!row||!row->managed||!row->managed->story||!accepted.lease().same_lifetime(lease)||!accepted.live(managed_action_now()))return {na::Status::stale};
         const auto owner=row->managed->role_life.mark();
@@ -63,8 +63,16 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         if(!ack||!nr::follows(req.scope,ack->scope)||req.sequence>ack->sequence||req.solved.role!=ack->solved.role||req.solved.step>ack->solved.step)return {na::Status::stale};
         const auto before=managed_medkit_inventory(*row);if(!before)return {na::Status::denied};
         const auto count=medkit_count(*before);
-        if(accepted.request().verb==na::Verb::subscribe)return {na::Status::idle,count,true,na::all_caps};
-        if(!count||row->managed->medkit.active()||row->managed->medkit_fault)return {na::Status::denied,count,true};
+        const bool pickup_available=pending_inventory::managed_world_pickup_available(*admitted);
+        if(accepted.request().verb==na::Verb::subscribe)return {na::Status::idle,count,true,pickup_available?na::full_caps:na::all_caps};
+        if(row->managed->medkit.active()||row->managed->medkit_fault)return {na::Status::denied,count,true};
+        if(accepted.request().verb==na::Verb::pickup_medkit){
+            if(!pickup_available)return {na::Status::denied,count,true};
+            const auto outcome=world_drop_outcome(pending_inventory::begin_managed_world_pickup(*admitted));
+            row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner))return {na::Status::recovery};
+            row->managed->drop_pending=outcome.status==na::Status::pending;return outcome;
+        }
+        if(!count)return {na::Status::denied,count,true};
         if(accepted.request().verb==na::Verb::drop_medkit){
             const auto outcome=world_drop_outcome(pending_inventory::begin_managed_world_drop(*admitted));
             row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner))return {na::Status::recovery};

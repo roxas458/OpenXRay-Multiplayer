@@ -1,5 +1,8 @@
 #include "../adapters/openxray16/journal_view.hpp"
+#include "../adapters/openxray16/observer_journal_view.hpp"
 #include <iostream>
+#include <algorithm>
+#include <memory>
 #include <stdexcept>
 using namespace oxrmp;
 using namespace oxrmp::journal_view;
@@ -75,5 +78,32 @@ int main() {
     JournalBook before;before.epoch=1;before.revision=1;before.rows.push_back({{4,5,0},0,QuestPhase::failed,false,"Too late",""});
     auto after=before;after.epoch=3;after.rows[0].phase=QuestPhase::active;
     CHECK(m.update(before)&&m.update(after)&&m.item()->phase==QuestPhase::active);
+    // Managed guest/late join: original root-only objective text, every
+    // recorded completed/failed row, and exact stage cursor are accessible.
+    namespace oj=oxrmp::observer_journal_display;
+    JournalBook canonical;canonical.epoch=3;canonical.revision=7;
+    canonical.rows={{{71,10,0},0,QuestPhase::active,true,"Find the shelter","Enter the marked shelter"},
+                    {{72,8,0},0,QuestPhase::completed,false,"Previous job","Delivered"},
+                    {{73,5,0},0,QuestPhase::failed,false,"Missing supplies","Deadline elapsed"},
+                    {{73,5,0},1,QuestPhase::failed,false,"Stage two","Not delivered"}};
+    const auto exact=std::make_shared<const JournalBook>(canonical);
+    oj::Paged paged;CHECK(paged.update(exact));
+    const auto summary=oj::lines(exact,false);
+    CHECK(std::any_of(summary.begin(),summary.end(),[](const auto& text){return text.find("Enter the marked shelter")!=std::string::npos;}));
+    CHECK(paged.press(Action::toggle)&&paged.visible());
+    CHECK(has(paged.page(false,420,12,glyphs),"Missing supplies"));
+    CHECK(paged.press(Action::last)&&paged.press(Action::details));
+    CHECK(has(paged.page(false,420,12,glyphs),"Not delivered"));
+    auto newer=canonical;++newer.revision;newer.rows.back().description="Updated failure";
+    CHECK(paged.update(std::make_shared<const JournalBook>(newer)));
+    CHECK(has(paged.page(false,420,12,glyphs),"Updated failure"));
+    CHECK(paged.update({})&&paged.visible()); // exact live source withdrawn
+    const auto awaiting=paged.page(false,420,12,glyphs);
+    CHECK(has(awaiting,"Waiting")&&!has(awaiting,"Missing supplies"));
+    newer.omitted=1;CHECK(!paged.update(std::make_shared<const JournalBook>(newer)));
+    CHECK(has(paged.page(false,420,12,glyphs),"Waiting"));
+    newer.omitted=0;CHECK(paged.update(std::make_shared<const JournalBook>(newer)));
+    CHECK(paged.press(Action::back)&&!paged.visible());
+    paged.clear();CHECK(!paged.visible());
     std::cout<<"Journal view: navigation, resync, localized layout and read-only states passed\n";
 }

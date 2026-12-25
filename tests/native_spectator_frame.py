@@ -107,7 +107,7 @@ using oxrmp::static_surface::PairingPhase;
 namespace observer_action=oxrmp::observer_action;
 struct TestClock{using time_point=std::chrono::steady_clock::time_point;static time_point at;static time_point now(){return at;}};TestClock::time_point TestClock::at{};
 using u32=std::uint32_t;
-constexpr int REG_PRIORITY_NORMAL=100,SDL_SCANCODE_ESCAPE=41,kQUIT=9,SDL_SCANCODE_W=1,SDL_SCANCODE_S=2,SDL_SCANCODE_A=3,SDL_SCANCODE_D=4,SDL_SCANCODE_P=5,SDL_SCANCODE_E=6,SDL_SCANCODE_I=7,SDL_SCANCODE_G=8,SDL_SCANCODE_F=9;
+constexpr int REG_PRIORITY_NORMAL=100,SDL_SCANCODE_ESCAPE=41,kQUIT=9,SDL_SCANCODE_W=1,SDL_SCANCODE_S=2,SDL_SCANCODE_A=3,SDL_SCANCODE_D=4,SDL_SCANCODE_P=5,SDL_SCANCODE_E=6,SDL_SCANCODE_I=7,SDL_SCANCODE_G=8,SDL_SCANCODE_F=9,SDL_SCANCODE_J=10,SDL_SCANCODE_UP=11;
 constexpr bool FALSE=false;
 int GetBindedAction(int k){return k;}
 void Msg(const char*){}
@@ -183,9 +183,12 @@ bool level_matches(CLevel&,const Pending&){return valid;}
 bool verified(CLevel&,const Pending&){return valid&&live&&asset;}
 namespace remote_npc_display{struct Scene{bool apply_camera(const Endpoint&,const bootstrap::Offer&){return camera&&!controlled;}bool apply_observer_camera(const Endpoint&,const bootstrap::Offer&){return controlled&&body_available;}void update(const Endpoint&,const bootstrap::Offer&){assert(lease&&(controlled?body_available:camera));mesh=true;}void clear(){assert(!g_bRendering && "native RenderableBase inverse cannot run during RenderBegin/End");if(mesh)assert(drained && "model inverse must follow actual renderer drain");mesh=false;}};}
 namespace observer_journal_display{struct View{
+    bool shown=false;
     void update(const Endpoint&,const bootstrap::Offer&){}
+    bool visible()const{return shown;}
+    bool key(int key){if(key==SDL_SCANCODE_J){shown=!shown;return true;}if(key==SDL_SCANCODE_ESCAPE&&shown){shown=false;return true;}return shown&&key==SDL_SCANCODE_UP;}
     void draw(){}
-    void clear(){}
+    void clear(){shown=false;}
 };}
 namespace observer_action_display{void draw(const ActionPanel& p){displayed=p.lines(false);}}
 enum class Outcome{spectator_closed,spectator_unavailable,control_closed,control_unavailable};Outcome outcome=Outcome::spectator_unavailable;
@@ -237,6 +240,15 @@ int main(){
   TestClock::at+=std::chrono::milliseconds(34);Device.dwFrame++;v->OnFrame();v->OnRender();
   assert(renderer.renders==3&&last_input.forward==70&&last_input.side==70&&last_input.yaw<0&&last_input.pitch==240);
   assert(host_body.body.position[0]==10&&host_body.body.yaw==17990&&host_body.pitch==0); // wishes did not alter host proof
+  // Opening the exact journal neutralizes held wishes and traps all game
+  // keys. Esc closes only the journal and doesn't disconnect or replay W/D.
+  v->IR_OnKeyboardPress(SDL_SCANCODE_J);v->IR_OnKeyboardRelease(SDL_SCANCODE_J);
+  v->IR_OnKeyboardPress(SDL_SCANCODE_UP);v->IR_OnKeyboardPress(SDL_SCANCODE_W);v->IR_OnMouseMove(40,-20);
+  TestClock::at+=std::chrono::milliseconds(34);Device.dwFrame++;v->OnFrame();
+  assert(!last_input.forward&&!last_input.side&&!Engine.Event.dis);
+  v->IR_OnKeyboardPress(SDL_SCANCODE_ESCAPE);assert(!Engine.Event.dis);
+  TestClock::at+=std::chrono::milliseconds(34);Device.dwFrame++;v->OnFrame();
+  assert(!last_input.forward&&!last_input.side);
   v->IR_OnDeactivate();TestClock::at+=std::chrono::milliseconds(34);Device.dwFrame++;v->OnFrame();
   assert(!last_input.forward&&!last_input.side); // input loss sends neutral
   const auto prev=sends;host_body.grant_serial++;

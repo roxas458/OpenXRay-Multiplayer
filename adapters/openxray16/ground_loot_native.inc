@@ -11,6 +11,17 @@
 #include "xrServerEntities/xrServer_Objects_ALife_Items.h"
 #include "host_ground_source.hpp"
 #include "InventoryBox.h"
+#include "resident_medkit.hpp"
+#include "pending_observer_reach.hpp"
+#include "prepared_guest_view_contract.hpp"
+#include "CharacterPhysicsSupport.h"
+#include "PHMovementControl.h"
+#include "xrEngine/CameraBase.h"
+#include "alife_simulator.h"
+#include "alife_graph_registry.h"
+#include "alife_level_registry.h"
+#include "alife_object_registry.h"
+extern float cammera_into_collision_shift;
 #include <chrono>
 #include <vector>
 
@@ -197,6 +208,83 @@ std::optional<std::uint32_t> confirm_promoted(std::uint16_t id,const void* regis
         const auto* row=state().items.binding(id);return row?std::optional<std::uint32_t>{row->token}:std::nullopt;
     }catch(...){return {};}
 }
+namespace pickup=managed_supply::world_pickup;
+namespace geom=resident::reach_geometry;
+// Only the stock direct local server path is synchronous. The normal
+// DestroyObject call then removes the actual server entity and ALife row;
+// Level's later net_Destroy/Destroy must independently remove the client GO.
+bool pickup_world(const pickup::Key& k){
+    return g_pGameLevel&&g_pGameLevel==k.scene&&Level().Server==k.server&&g_ai_space&&g_ai_space->get_alife()&&
+        ai().alife().initialized()&&&ai().alife().objects()==k.registry;
+}
+bool pickup_server_absent(const pickup::Key& k){
+    if(!pickup_world(k)||Level().Server->ID_to_entity(k.id)||ai().alife().objects().object(k.id,true)||
+       ai().alife().graph().level().object(k.id,true))return false;
+    const auto& points=ai().alife().graph().objects();return k.graph<points.size()&&points[k.graph].objects().objects().count(k.id)==0;
+}
+std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag) noexcept{
+    try{
+        if(!native::is_host()||!sync_context()||!bag.alive()||pickup::journal().blocked()||managed_supply::world_drop::journal().blocked()||
+           &actor==g_actor||!actor.g_Alive()||!g_pGamePersistent||!g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized()||
+           !psNET_direct_connect||!OnServer()||Level().IsDemoPlayStarted()||Level().IsDemoPlayFinished()||!Level().Server||!reconcile_stock()||
+           !resident_inventory::NativeSupply::config(personal::Kind::medkit))return {};
+        auto* local=Level().Server->GetServerClient();if(!local||local->ID.value()!=1||!local->flags.bLocal||!local->flags.bConnected||
+            Level().Server->ID_to_client(local->ID)!=local||!ai().alife().graph().actor()||ai().alife().graph().actor()->owner!=local)return {};
+        // Current native stance + accepted first-eye orientation. Reuse the
+        // same real CDB and dynamic stock blockers as typed dialogue contact.
+        auto* support=actor.character_physics_support();auto* mv=support?support->movement():nullptr;
+        if(!actor.cam_FirstEye()||actor.cam_FirstEye()!=actor.cam_Active()||!mv||mv->BoxID()>=3||!pSettings||!pSettings->line_exist("actor","camera_height_factor"))return {};
+        Fvector extent;mv->Box().getsize(extent);const auto* raw=pSettings->r_string("actor","camera_height_factor");
+        const auto height=raw?guest_actor::view_contract::height_config(raw,extent.y,cammera_into_collision_shift):std::nullopt;
+        if(!height||pSettings->r_float("actor","camera_height_factor")!=height->factor)return {};
+        geom::Eye eye;eye.foot=eye.origin=actor.Position();eye.origin.y+=height->height;eye.direction=actor.cam_FirstEye()->Direction();
+        const float len=eye.direction.magnitude();if(!std::isfinite(len)||len<.01f)return {};eye.direction.mul(1.f/len);
+        const auto* mesh=Level().ObjectSpace.GetStaticModel();if(!mesh)return {};
+        const auto& sim=ai().alife();auto& list=Level().Objects;const auto count=list.o_count();if(count>8192)return {};
+        CGameObject* selected=nullptr;CSE_ALifeItem* entity=nullptr;std::array<std::int32_t,3> position{};
+        for(u32 n=0;n<count;++n){
+            auto* obj=smart_cast<CGameObject*>(list.o_get_by_iterator(n));if(!obj||!obj->Local()||obj->object_removed()||!obj->getEnabled()||!geom::in_range(eye,obj->Position()))continue;
+            auto* kit=smart_cast<CInventoryItem*>(obj);if(!kit||obj->GetClassId()!=CLSID_IITEM_MEDKIT||kit->GetCondition()!=1.f||
+               kit->GetDropManual()||!kit->cast_eatable_item()||kit->cast_eatable_item()->GetRemainingUses()!=1||kit->cast_eatable_item()->GetMaxUses()!=1)continue;
+            std::uint64_t section{};std::array<std::int32_t,3> at{};if(!actual(obj->ID(),section,at)||section!=section_id("medkit")||state().stock_edges.pending(obj->ID()))continue;
+            auto* e=dynamic_cast<CSE_ALifeItem*>(public_server(*obj));
+            if(!e||typeid(*e)!=typeid(CSE_ALifeItem)||!e->m_bALifeControl||!e->m_bOnline||e->m_alife_simulator!=&sim||!e->can_save()||
+               e->m_story_id!=INVALID_STORY_ID||e->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||e->m_tSpawnID!=ALife::_SPAWN_ID(-1)||e->ID_Phantom!=UINT16_MAX||
+               e->RespawnTime||!e->children.empty()||e->m_ini_file||e->m_ini_string.size()||!e->client_data.empty()||!e->m_upgrades.empty()||e->m_fCondition!=1.f||
+               e->m_tClassID!=CLSID_IITEM_MEDKIT||e->m_fMass!=kit->Weight()||e->m_dwCost!=kit->Cost()||
+               sim.graph().level().object(obj->ID(),true)!=e)continue;
+            const auto& points=sim.graph().objects();if(!e->match_configuration()||e->m_tGraphID>=points.size()||points[e->m_tGraphID].objects().objects().count(e->ID))continue;
+            Fvector center;obj->Center(center);
+            if(!geom::visible(*mesh,Level().ObjectSpace.GetBoundingVolume(),g_pGamePersistent->SpatialSpace,eye,obj->Position(),center,
+                [&](ISpatial& row){auto* o=row.dcast_GameObject();return o!=obj&&o!=&actor&&resident::dynamic_walk::stock_blocker(row);}))continue;
+            if(selected)return {}; // ambiguous aim: never remove an arbitrary second item
+            selected=obj;entity=e;position=at;
+        }
+        if(!selected||!entity||!stock_admit(selected->ID())||!actual_visual(selected->ID(),section_id("medkit"),position))return {};
+        const auto* birth=state().public_items.get(selected->ID());if(!birth||!birth->matches(selected,static_cast<const CSE_Abstract*>(entity)))return {};
+        const pickup::Key source{g_pGameLevel,Level().Server,&sim.objects(),selected,static_cast<const CSE_Abstract*>(entity),selected->ID(),entity->m_tGraphID,bag};
+        const auto key=pickup::journal().begin(source,birth->birth,pickup::Clock::now());if(!key)return {};
+        // Actual stock action on the ordinary world item owned by actor0's
+        // local server client, NOT a protected participant receiving GE_*.
+        selected->DestroyObject();
+        // Direct send may have deleted entity. Never dereference it here.
+        if(!pickup::journal().server_returned(*key,pickup_server_absent(*key),pickup::Clock::now()))return {};
+        gone(key->id);state().next={};return key;
+    }catch(...){pickup::journal().fail();return {};}
+}
+managed_supply::world_drop::Status poll_pickup(const pickup::Key& k) noexcept{
+    using S=managed_supply::world_drop::Status;
+    try{
+        if(pickup::journal().state(k,pickup::Clock::now())!=S::pending||!pickup_server_absent(k)){pickup::journal().fail();return S::recovery;}
+        auto& list=Level().Objects;const auto count=list.o_count();if(count>8192){pickup::journal().fail();return S::recovery;}
+        const auto* current=smart_cast<CGameObject*>(list.net_Find(k.id));
+        if(current&&(current!=k.object||current->H_Parent()||!current->object_removed())){pickup::journal().fail();return S::recovery;}
+        for(u32 n=0;n<count;++n){auto* object=list.o_get_by_iterator(n);if(!object){pickup::journal().fail();return S::recovery;}
+            if(object->ID()==k.id){if(smart_cast<CGameObject*>(object)!=k.object){pickup::journal().fail();return S::recovery;}return S::pending;}}
+        if(current)return S::pending;
+        return pickup::journal().complete_removal(k,true,pickup::Clock::now())?S::applied:S::pending;
+    }catch(...){pickup::journal().fail();return S::recovery;}
+}
 void retire_pending_promotion(const CGameObject& obj){
     if(!managed_supply::world_drop::journal().blocked()||!g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized())return;
     const auto& registry=ai().alife().objects();const auto* e=registry.object(obj.ID(),true);
@@ -205,6 +293,7 @@ void retire_pending_promotion(const CGameObject& obj){
 void stock_parent_changing(CGameObject& obj,IGameObject* target) noexcept {
     try{
         if(!native::is_host()||!native::shared_campaign()||!g_pGameLevel)return;
+        pickup::journal().parent_changing(g_pGameLevel,obj.ID());
         retire_pending_promotion(obj);stock_scope();auto* item=smart_cast<CInventoryItem*>(&obj);
         if(!item||(!state().items.binding(obj.ID())&&!state().stock_edges.pending(obj.ID())&&!ordinary_metadata(obj,*item)))return;
         state().stock_edges.note(obj.ID(),target?target->ID():UINT16_MAX,&obj);
@@ -216,6 +305,7 @@ void stock_parent_changing(CGameObject& obj,IGameObject* target) noexcept {
 void stock_destroying(CGameObject& obj) noexcept {
     try{
         if(!native::is_host()||!native::shared_campaign()||!g_pGameLevel)return;
+        pickup::journal().destroying(g_pGameLevel,obj.ID(),&obj);
         retire_pending_promotion(obj);stock_scope();auto* item=smart_cast<CInventoryItem*>(&obj);
         if(item&&(state().items.binding(obj.ID())||state().stock_edges.pending(obj.ID())||ordinary_metadata(obj,*item)))state().stock_edges.retire(obj.ID(),&obj);
     }catch(...){state().stock_edges.invalidate();gone(obj.ID());}

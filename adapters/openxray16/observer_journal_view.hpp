@@ -2,9 +2,36 @@
 #include "journal_view.hpp"
 namespace oxrmp::observer_journal_display {
 using Lines=std::vector<std::string>;
+inline bool live(const JournalPtr& b){
+    return b&&b->revision&&b->epoch&&(b->epoch&1u)&&!b->omitted;
+}
+// The Viewer already owns an exact verified host edition. Its local cursor
+// may inspect EVERY stock task and objective in that edition, including past
+// failures and completed tasks. A withdrawn edition leaves an empty waiting
+// page, never a cached or locally generated replacement.
+class Paged final{
+    JournalPtr source_;
+    journal_view::Model model_;
+    std::size_t step_=6,last_detail_{};
+public:
+    bool update(JournalPtr next){
+        if(!live(next))next.reset();
+        if(next==source_)return false;
+        if(next&&!valid_journal(*next))next.reset();
+        if(next==source_)return false;
+        source_=std::move(next);return source_?model_.update(*source_):model_.update(JournalBook{});
+    }
+    bool visible()const noexcept{return model_.open();}
+    bool press(journal_view::Action key){return model_.press(key,step_,last_detail_);}
+    template<class Width>journal_view::Page page(bool ru,float pixels,std::size_t rows,Width width){
+        auto result=journal_view::page(model_,ru,pixels,rows,width);
+        step_=result.nav_step;last_detail_=result.detail_last;return result;
+    }
+    void clear(){source_.reset();model_.clear();step_=6;last_detail_=0;}
+};
 // Only a complete, verified host edition reaches this pure presentation.
 inline Lines lines(const JournalPtr& b,bool ru){
-    if(!b||!b->revision||!b->epoch||!(b->epoch&1u)||b->omitted)
+    if(!live(b))
         return {journal_view::tr(ru,"Party journal: waiting for verified host progress",u8"Общие задания: ожидание журнала хоста")};
     unsigned active=0,done=0,failed=0;Lines result;std::vector<const JournalRow*> tasks;
     const JournalRow* last_done=nullptr;
@@ -25,8 +52,13 @@ inline Lines lines(const JournalPtr& b,bool ru){
         if(row->title.empty())continue;
         result.push_back(std::string(row->selected?"> ":"- ")+dialogue_view::wire(row->title,100));
         if(row->selected&&!objective){
-            for(const auto& r:b->rows)if(r.key==row->key&&r.objective&&r.phase==QuestPhase::active&&r.selected){
-                const auto& text=r.title.empty()?r.description:r.title;if(!text.empty()){result.push_back("  "+dialogue_view::wire(text,120));objective=true;}break;}
+            // Stock ActiveObjectiveIdx==0 is the root itself for root-only
+            // CoP quests. Its actual description is the objective; do not
+            // hide it merely because there is no sub-objective row.
+            const JournalRow* goal=nullptr;
+            for(const auto& r:b->rows)if(r.key==row->key&&r.objective&&r.phase==QuestPhase::active&&r.selected){goal=&r;break;}
+            const auto& text=goal?(goal->title.empty()?goal->description:goal->title):row->description;
+            if(!text.empty()){result.push_back("  "+dialogue_view::wire(text,120));objective=true;}
         }
     }
     if(last_done&&!last_done->title.empty())result.push_back(std::string(journal_view::tr(ru,"Completed: ",u8"Выполнено: "))+dialogue_view::wire(last_done->title,100));

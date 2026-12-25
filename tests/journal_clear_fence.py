@@ -35,4 +35,22 @@ bridge = function_body("adapters/openxray16/bridge.cpp", "void invalidate_journa
 assert bridge == "if(endpoint&&is_host()&&shared_campaign())endpoint->invalidate_journal_observation();"
 endpoint = function_body("net/src/endpoint.cpp", "void Endpoint::invalidate_journal_observation() noexcept")
 assert endpoint == "if(p_->server&&party_profile::is_campaign(p_->profile))p_->journal_observed={};"
-print("JOURNAL_CLEAR_FENCE_OK clear revokes witness before dirty hint; no other display or Free Play effects")
+# The managed/late Viewer must consume the exact same live canonical edition
+# as the old summary, never reconstruct native tasks or expose an expired book.
+observer=(root/"adapters/openxray16/observer_journal_display.hpp").read_text(encoding="utf-8-sig")
+page=(root/"adapters/openxray16/observer_journal_view.hpp").read_text(encoding="utf-8-sig")
+viewer=(root/"adapters/openxray16/static_surface_native.inc").read_text()
+assert observer.index("peer.dropin_journal_view(verified)")<observer.index("paged_.update(next)")
+assert "if(!live(next))next.reset()" in page and "model_.update(JournalBook{})" in page
+assert "row->description" in page and "source_->" not in page
+assert all(x not in observer for x in ("GameTaskManager(", "SetTaskState(", "GiveGameTaskToActor("))
+keys=viewer[viewer.index("void IR_OnKeyboardPress(int key)override"):viewer.index("void IR_OnKeyboardRelease(int key)override")]
+assert keys.index("journal_press(key)")<keys.index("SDL_SCANCODE_ESCAPE")<keys.index("keyboard(key,true)")
+focus=viewer[viewer.index("void journal_focus("):viewer.index("bool journal_press(")]
+assert all(x in focus for x in ("input_.focus(!shown)", "actions_.lose_focus()", "managed_input_.focus(control_&&!shown)", "managed_actions_.focus(control_&&!shown)", "dialogue_.blur()"))
+assert "if(managed_receipt&&!dialogue_.active()&&!journal_.visible())" in viewer
+assert "managed_input_.suspend(dialogue_.active()||journal_.visible())" in viewer
+assert "if(journal_.visible())return phase;" in viewer
+assert "dialogue_.active()||journal_.visible()" in viewer
+assert "if(journal_.visible()){journal_.draw();UI().RenderFont();return;}" in viewer
+print("JOURNAL_CLEAR_FENCE_OK clear revokes witness and full Viewer journal clears stale book, blocks gameplay input")

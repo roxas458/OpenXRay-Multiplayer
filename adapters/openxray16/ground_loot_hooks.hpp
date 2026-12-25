@@ -3,7 +3,8 @@
 #include <array>
 #include <optional>
 #include "oxrmp/local_lifetime.hpp"
-class CGameObject;class CSE_Abstract;class IGameObject;
+class CGameObject;class CSE_Abstract;class IGameObject;class CActor;
+#include "managed_world_drop.hpp"
 namespace oxrmp::ground_native {
 // Notification after the real local actor successfully detached the item.
 // Never initiate/replay an engine ownership or spawn event from a packet.
@@ -20,6 +21,9 @@ bool managed_gone(std::uint32_t token,const lifetime::Mark& independent_world_bi
 bool ready_promoted(std::uint16_t local) noexcept;
 std::optional<std::uint32_t> confirm_promoted(std::uint16_t local,const void* registry,const void* exact_cse,
     const lifetime::Mark& birth,const std::array<std::int32_t,3>& origin) noexcept;
+// Actual stock local-owner removal, followed by exact client destruction.
+std::optional<managed_supply::world_pickup::Key> begin_pickup(CActor&,lifetime::Mark bag) noexcept;
+managed_supply::world_drop::Status poll_pickup(const managed_supply::world_pickup::Key&) noexcept;
 void gone(std::uint16_t local) noexcept;
 // Stock owner-thread lifecycle. Never call around a synthetic local proxy.
 void stock_parent_changing(CGameObject&,IGameObject* target) noexcept;

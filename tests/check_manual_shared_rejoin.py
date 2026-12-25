@@ -68,4 +68,12 @@ new_game=rollback[rollback.index('void local_lineage_new_game()'):rollback.index
 assert 'manual_rejoin.reset()' in new_game
 travel=rollback[rollback.index('bool begin_travel()'):rollback.index('bool awaiting_actor()')]
 assert 'manual_rejoin.reset()' in travel
+# Managed travel capture and the independently verified arrival writer must
+# use the same provider mode. Legacy-only env parsing used to veto all
+# managed-first/managed-returning native arrivals AFTER capture.
+checkpoint_runtime=text('checkpoint_runtime.inc')
+arrival=checkpoint_runtime[checkpoint_runtime.index('std::optional<native_arrival_writer::Live> arrival_live()'):checkpoint_runtime.index('void prepare_arrival_witness()')]
+assert 'pending_inventory::route_enabled()' in arrival and 'OXRMP_HOST_OBSERVER_ITEMS' not in arrival
+provider=text('pending_inventory_native.inc')
+assert 'managed-first' in provider and 'managed-returning' in provider
 print('MANUAL_SHARED_REJOIN_SOURCE_OK ordinary local load -> exact stock receipt/group -> one exclusive native writer, no guest Ready')

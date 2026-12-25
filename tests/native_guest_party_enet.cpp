@@ -1,6 +1,7 @@
 #include "oxrmp/endpoint.hpp"
 #include "pending_resident_book.hpp"
 #include <chrono>
+#include <string>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
