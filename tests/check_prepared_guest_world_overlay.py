@@ -43,8 +43,8 @@ def main():
     # Quiescent world ownership includes actual scene's two spatial indices
     # and underlying custom ODE globals, not just xrPhysics scalar mirrors.
     for expected in ("SpatialSpace.Stats.ObjectCount", "SpatialSpacePhysic.Stats.ObjectCount",
-                     "dxWorld::gravity[0]", "dxWorld::global_erp", "dxWorld::global_cfm",
-                     "dxWorld::qs.num_iterations", "dWorldGetAutoEnableDepthSF1", "dWorldSetAutoEnableDepthSF1"):
+                     "dWorldOXRMPGetStaticSettings", "dWorldOXRMPSetStaticSettings", "ode.gravity[3]",
+                     "ode.erp", "ode.cfm", "ode.iterations", "dWorldGetAutoEnableDepthSF1", "dWorldSetAutoEnableDepthSF1"):
         assert expected in native, "missing exact inverse/preflight: "+expected
     print("full-kit-only actual quiescent stock solver role, native callback/body guards and exact empty ObjectList proof")
 if __name__=="__main__":main()

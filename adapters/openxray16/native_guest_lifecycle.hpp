@@ -50,6 +50,9 @@ public:
         friend class Gate;
         const Gate* gate_;std::uint64_t serial_;
         ChildTicket(const Gate* gate,std::uint64_t serial):gate_(gate),serial_(serial){}
+    public:
+        bool same(const ChildTicket& other)const noexcept{return gate_==other.gate_&&serial_==other.serial_;}
+
     };
 private:
     static constexpr std::size_t capacity=7,max_children_per_row=64;
@@ -163,6 +166,37 @@ public:
             unsigned count=0;for(const auto& child:children_)if(child.parent==parent.serial_)++count;
             if(count>=max_children_per_row)return {};
             const auto serial=++serial_;children_.push_back({serial,parent.serial_,id,entity,life});return ChildTicket(this,serial);
+        }catch(...){return {};}
+    }
+    // Two independently tracked companion rows in the SAME gate. Only the
+    // native owner thread may migrate an existing exact child. The stock
+    // export exclusion applies throughout the transition; the old ticket
+    // becomes invalid immediately, even when the child later returns.
+    struct ChildOwner {RowTicket ticket;std::uint16_t id;const void* entity;const void* client;};
+    std::optional<ChildTicket> move_child(const lifetime::Mark& mark,const ChildOwner& from,const ChildOwner& to,
+          const ChildTicket& previous,std::uint16_t id,const void* entity,const lifetime::Mark& birth)noexcept{
+        try{
+            std::lock_guard<std::mutex> lock(mutex_);
+            if(!owner(mark)||closing_||fault_||previous.gate_!=this||serial_==UINT64_MAX||
+               !id||id==UINT16_MAX||!entity||!birth.alive()||from.id==to.id||from.entity==to.entity||from.client==to.client)return {};
+            auto checked=[&](const ChildOwner& o)->const Row*{
+                const auto* row=find(o.ticket);
+                if(!row||!(*row)->life.alive()||(*row)->ticket.id_!=o.id||(*row)->ticket.entity_!=o.entity)return nullptr;
+                for(const auto& client:candidates_)if(client&&client->ticket.serial_==(*row)->candidate&&
+                    client->life.alive()&&client->ticket.client_==o.client)return &**row;
+                return nullptr;
+            };
+            auto* source=checked(from);auto* destination=checked(to);
+            if(!source||!destination||source==destination)return {};
+            unsigned count=0;Child* selected=nullptr;
+            for(auto& child:children_){
+                if(child.parent==destination->ticket.serial_)++count;
+                if(child.serial==previous.serial_&&child.parent==source->ticket.serial_&&child.entity==entity&&child.id==id&&child.life.same(birth))
+                    selected=&child;
+            }
+            if(!selected||count>=max_children_per_row)return {};
+            selected->parent=destination->ticket.serial_;selected->serial=++serial_;
+            return ChildTicket(this,selected->serial);
         }catch(...){return {};}
     }
     bool untrack_child(const lifetime::Mark& mark,const ChildTicket& t)noexcept{

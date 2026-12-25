@@ -17,6 +17,31 @@ int main() {
     check(managed.get(5)->matches(&engine_item,&server_item)&&!managed.get(5)->matches(&another,&server_item));
     lifetime.retire();check(!managed.get(5)->matches(&engine_item,&server_item)); // same-address reuse cannot inherit
     managed.gone(5);check(!managed.get(5));
+    StockEdges<2> pending;
+    check(pending.clear());
+    check(pending.note(42,77,&engine_item)); // server ownership changed, local stock Take still queued
+    check(!pending.clear());
+    check(!pending.reconcile([&](const PlacementEdge& e){return e.parent==UINT16_MAX;}));
+    check(pending.note(42,UINT16_MAX,&engine_item)); // another complete detach before next scan
+    check(!pending.clear());
+    check(pending.reconcile([&](const PlacementEdge& e){return e.local==42&&e.object==&engine_item&&e.parent==UINT16_MAX&&!e.destroyed;}));
+    check(pending.clear());
+    check(pending.note(42,77,&engine_item));check(pending.note(11,77,&another));
+    check(!pending.note(9,77,&server_item)); // capacity may not advertise a false clear
+    check(!pending.reconcile([](const PlacementEdge&){return true;}));
+    pending.reset();check(pending.clear());
+    check(pending.retire(42,&engine_item));
+    check(!pending.reconcile([&](const PlacementEdge& e){return !e.destroyed;}));
+    check(pending.reconcile([](const PlacementEdge& e){return e.destroyed;}));
+    check(pending.retire(42,&engine_item)&&pending.note(42,55,&another)); // completed destruction, new actual object
+    check(pending.pending(42)&&!pending.pending(11));
+    check(!pending.reconcile([&](const PlacementEdge& e){return e.object==&engine_item;}));
+    check(pending.reconcile([&](const PlacementEdge& e){return e.object==&another&&e.parent==55;}));
+    // Admission prioritizes distance to actual host or another actual in-world
+    // guest. A far, low-ID item must not starve a nearby item.
+    std::vector<NearCandidate> candidate{{1,{12000,0,0}},{42,{100,0,0}},{3,{50050,0,0}},{2,{40000,0,0}}};
+    const auto ranked=nearest(candidate,{{0,0,0},{50000,0,0}},2,3000);
+    check(ranked.size()==2&&ranked[0]==3&&ranked[1]==42);
     Tracker<2> t;
     check(!t.note(0,8));
     check(t.enter({3,6,9}));

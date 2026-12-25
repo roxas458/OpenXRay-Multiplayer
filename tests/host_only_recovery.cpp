@@ -1,5 +1,6 @@
 #include "host_only_recovery.hpp"
 #include "host_only_auto_fixture.hpp"
+#include "pending_inventory_startup.hpp"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -242,6 +243,33 @@ int main(int argc,char** argv){
     CHECK(restore.input(queued->slot.c_str(),pinned->bytes.data(),pinned->bytes.size(),true));
     CHECK(restore.stock_loaded(queued->slot.c_str(),pinned,{world,*campaign,{level,pinned->receipt,pinned->bytes.size()},owner.actor_id}));
     CHECK(restore.event_ended(115));after.managed_supplies=true;CHECK(restore.finish(after,hor::Life::alive));
+    auto resume=restore.take_resume();CHECK(resume&&!restore.take_resume());
+    // An actual verified native post-load owner has replaced the old actor;
+    // profile, world, level, immutable group and fresh world generation still
+    // have to match before a one-shot re-export can enter the stock writer.
+    hor::StockFacts source_facts{world,*campaign,hor::key(cargo.package),owner.actor_id};
+    auto rejoined=after;rejoined.owner.world_epoch=3;
+    auto stale_rejoin=rejoined;stale_rejoin.owner.world_epoch=0;CHECK(!resume->current(stale_rejoin,source_facts));
+    auto foreign=rejoined;foreign.owner.epoch++;CHECK(!resume->current(foreign,source_facts));
+    foreign=rejoined;foreign.owner.actor=&other_owner;CHECK(!resume->current(foreign,source_facts));
+    auto wrong_facts=source_facts;wrong_facts.key.receipt++;CHECK(!resume->current(rejoined,wrong_facts));
+    CHECK(resume->current(rejoined,source_facts));
+    auto generated=resume->prepare(rejoined,source_facts,901);CHECK(generated&&checkpoint_file::valid_slot(*generated));
+    CHECK(!resume->prepare(rejoined,source_facts,902));
+    CHECK(!resume->enter("oxrmp_cp_153_0_0_0",rejoined,wrong_facts));
+    CHECK(resume->enter(generated->c_str(),rejoined,source_facts)&&!resume->enter(generated->c_str(),rejoined,source_facts));
+    // Simulate the new verified writer publication. It deliberately uses a
+    // different world-image receipt yet keeps the independent durable row.
+    const std::string new_data="new actual post-restore writer bytes";
+    const checkpoint_file::Header new_header{UINT32_MAX,7,128};auto fresh=party_disk::capture(new_header.data(),new_data.data(),new_data.size());
+    CHECK(fresh&&checkpoint_file::publish(saves,*generated,new_header,new_data.data(),new_data.size()));
+    const auto new_key=personal::CheckpointKey{level,fresh->receipt,fresh->bytes.size()};
+    const auto replayed=pending_inventory::capture_startup(pending_inventory::Approval::returning,false,
+        pending_inventory::StartupSource{profile,*campaign,source_facts.key,*member,root},{},true);
+    CHECK(replayed.state==personal_checkpoint_native::CaptureState::captured&&replayed.members.size()==1&&replayed.members.front().state==supplies);
+    CHECK(store.seal_checkpoint(profile,*campaign,new_key,replayed.members).status==personal::Status::created);
+    auto reconnect=pending_inventory::prepare(store,profile,*campaign,new_key,*member,pending_inventory::Approval::returning,[]{return true;},true);
+    CHECK(reconnect&&reconnect->size()==1&&reconnect->front().state==supplies);
     const auto restored=hor::local_checkpoint(cargo);CHECK(restored&&restored->state==supplies);
     // A real host death auto-queues only for a still acknowledged local
     // participant. A plain pending observer retains the original manual path.

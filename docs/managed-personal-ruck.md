@@ -42,3 +42,53 @@ Regression targets: `pending_inventory_actions`, `native_guest_lifecycle_default
 `native_guest_lifecycle_fixture` and the optional matched Linux cold target
 `oxrmp_check_managed_stock_supplies`. Two GOG processes and a campaign
 playthrough remain separate acceptance checks.
+
+## Exact two-owner custody migration (native fixture only)
+
+A dedicated native operation can move one existing ordinary supply between two
+independently constructed protected `StockRuck` actors. The source and target
+must have exact live native inventories, separate CSE/client roles in the same
+owner-thread Gate, an unblocked current trusted action witness, ≤2m distance,
+and room in the destination (unit count and stock weight). All destination
+growth is allocated first. The same local CGameObject/CInventoryItem and CSE,
+server ID and lifetime move together; the original server-map entry is not
+recreated. The old Gate child ticket is invalidated as its parent changes under
+the Gate lock; export exclusion never lapses. Logical stack IDs are separately
+assigned to the recipient, not confused with native IDs.
+
+An exact inverse may return that specific unit to its original position, not
+another interchangeable object in the new owner's stack. The receipt contains
+both bag births and the fresh child ticket, rejecting reuse and ABA. Native
+preflight failures leave both owner lists intact. No stock ownership or script
+callback is invoked.
+
+The actual linked cold fixture exercises two CActor and CInventory owners and
+one xrServer CSE registry. It verifies source debit/other-owner credit, proximity,
+stale owner tickets, return of the original object and stack order, a move into
+a different logical stack namespace, and a real immutable two-member group
+written, read, and restored into two fresh native rucks. The earlier saved
+group remains unchanged. This is native component evidence, not proof of two
+active multiplayer participants or retail gameplay. The current live
+`pending_inventory` provider still binds exactly one managed profile and no
+player-facing transfer command is connected; a two-member live roster and
+verified common group writer must precede activation.
+
+## Why the native world promotion remains fenced
+
+The six protected supplies are constructed without public Level resources.
+They intentionally lack an ordinary CObjectList entry, stock model/physics,
+and stock ALife registration; their guarded CSE's can-save flag is false.
+Simply changing its parent to none is not an ordinary drop.
+
+The pinned stock ALife switch `CALifeSwitchManager::add_online` erases its
+server row, frees the ID, and calls `xrServer::Process_spawn`. The current
+native lifecycle guard explicitly refuses those operations on a protected
+child. Calling a new stock spawn would create another local GO and could
+duplicate the protected original. Moreover `CALifeSimulatorBase::unregister_object`
+calls `CSE_ALifeDynamicObject::on_unregister`, which consults global scripted
+unregistration even for a section without a binder; it is not a generally
+safe transactional rollback path. A completed visible managed drop needs
+the actual ALife and ordinary Level row with an independent world birth,
+durable world/member ownership, and an exact inverse through verified stock
+lifecycles before the observer boundary is used. No empty/private/escrow
+row is sent to OV5 as a public item.

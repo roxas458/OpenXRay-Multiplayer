@@ -89,7 +89,7 @@ int main(){
     raven.dialogue_barrier(true);
     CHECK(wait([&]{return fox.ground_generation()==3;}));
     CHECK(!raven.ground_generation()&&host.ground_peers().empty()&&fox.ground_peers().empty());
-    const Drop fresh{1,section_id("conserva"),{30,30,30}};
+    const Drop fresh{1,section_id("conserva"),{30000,30,30}};
     CHECK(wait([&]{host.ground_publish({fresh});return view(fox,1,fresh);}));
     CHECK(host.set_identity({"GateProbe",0}));
     CHECK(wait([&]{auto ids=raven.identities();return ids.count(1)&&ids.at(1).nickname=="GateProbe";}));

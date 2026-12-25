@@ -2,6 +2,7 @@
 #include "stdafx.h"
 #include "SkeletonCustom.h"
 #include "corpse_rig_native.hpp"
+#include "managed_avatar_native.hpp"
 #include <iostream>
 using namespace oxrmp::corpse_pose;
 using Base=xray::render::render_gl::CKinematics;
@@ -48,7 +49,24 @@ int run(){
     if(!display.bind(guest,row))return 8;
     guest.compute();if(!display.verify(row))return 9;
     display.clear();if(guest.LL_GetBonesVisible()!=3)return 10;
-    std::cout<<"XR stock CKinematics exact local rig/pose + CLBone bind callback + wrong rig + release verified\n";
+    // Living managed actor local visual: exact native source bone snapshot,
+    // same physical root and solver step, matching installed model rig.
+    namespace av=oxrmp::managed_avatar;
+    const oxrmp::companion_input::BodyPose solved{{10000,-200,3000},9000,971};
+    root.rotateY(float(9000*oxrmp::native_guest::orientation::rad));root.c.set(100,-2,30);
+    auto live=av::capture(host,root,"actors\\fixture",17,solved,19);
+    if(!live||!av::valid(*live,solved)||live->bones.id!=17||live->step!=19)return 11;
+    auto wrong_look=solved;wrong_look.yaw=-9000;if(av::valid(*live,wrong_look)||av::capture(host,root,"actors\\fixture",17,wrong_look,19))return 12;
+    if(display.bind(wrong,live->bones)||!display.bind(guest,live->bones))return 13;
+    guest.compute();if(!display.verify(live->bones))return 14;
+    Fmatrix next;next.rotateX(.62f);next.c.set(.2f,.19f,.32f);host.LL_GetBoneInstance(1).mTransform=next;
+    auto later=av::capture(host,root,"actors\\fixture",17,solved,20);
+    if(!later||later->bones.pose==live->bones.pose||!display.bind(guest,later->bones))return 15;
+    guest.compute();Fmatrix previous;
+    if(!display.verify(later->bones)||!native_rig::decode(live->bones.pose[1],previous)||
+       guest.LL_GetTransform(1).c.distance_to_sqr(previous.c)<.001f)return 16;
+    display.clear();if(guest.LL_GetBoneInstance(0).callback()||guest.LL_GetBoneInstance(1).callback())return 17;
+    std::cout<<"XR stock CKinematics exact local corpse/living rig/pose + CLBone bind callback + wrong rig + release verified\n";
     return 0;
 }
 int main(){Memory._initialize();static char params[]="";Core.Params=params;const auto code=run();Core.Params=nullptr;Memory._destroy();return code;}

@@ -2,6 +2,10 @@
 // path is not a candidate/managed actor admission or currency initializer.
 #include "personal_currency_native.hpp"
 #include "stock_script_shape_lua.hpp"
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+#include "managed_supply_hooks.hpp"
+#include "typed_stock_native.hpp"
+#endif
 #include "InventoryOwner.h"
 #include "Inventory.h"
 #include "xrServer.h"
@@ -54,6 +58,42 @@ class NativeFields final {
     const Match match_;std::unique_ptr<BalanceFields> fields_;
     NativeFields(Match match,std::unique_ptr<BalanceFields> fields):match_(match),fields_(std::move(fields)){}
 public:
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    // Native source cannot be obtained from a role token alone. The protected
+    // actor/CSE, current motion ACK and actual complete durable ruck must all
+    // resolve on this owner frame. No stock lookup of the hidden actor.
+    static std::optional<guest_story::native::HostActorView> managed_source(
+        const native::Ticket& ticket,const native::Proof& proof,const Scope& exact,const personal::State& expected){
+        const auto first=guest_story::native::verified_managed_dialogue_contact(ticket,proof);
+        if(!first||!guest_story::same_owner_scope(first->scope,exact)||!expected.money||!personal::valid(expected)||
+           !first->actor||!first->entity||!first->inventory_owner||!first->client||!first->level||first->actor==g_actor||
+           exact.role!=guest_story::Role::managed_host_participant||
+           first->inventory_owner!=exact.info_owner||first->actor!=exact.actor||first->entity->ID!=exact.native_actor)return {};
+        const auto sampled=pending_inventory::sample_managed(exact);
+        if(!sampled||!(*sampled==expected))return {};
+        const auto fresh=guest_story::native::verified_managed_dialogue_contact(ticket,proof);
+        if(!fresh||!guest_story::same_owner_scope(fresh->scope,exact)||fresh->actor!=first->actor||fresh->entity!=first->entity||
+           fresh->inventory_owner!=first->inventory_owner||fresh->client!=first->client||fresh->level!=first->level||
+           fresh->inventory_owner->m_money!=*expected.money||fresh->entity->m_dwMoney!=*expected.money||
+           !finite(fresh->inventory_owner)||fresh->entity->owner!=fresh->client)return {};
+        return fresh;
+    }
+    static bool managed_mint(const native::Ticket& ticket,const native::Proof& proof,const Scope& exact,
+        const personal::State& expected,std::uint32_t amount,bool apply){
+        const auto next=plan(expected.money,{Kind::mint_credit,amount});
+        if(!next||amount>20000u)return false;
+        const auto current=managed_source(ticket,proof,exact,expected);if(!current)return false;
+        auto fields=BalanceFields::prepare(current->inventory_owner->m_money,current->entity->m_dwMoney,*next);
+        if(!fields)return false;
+        if(!apply)return true;
+        auto after=expected;after.money=next->after;
+        // No callback, Lua, allocations or packet between the verified field
+        // witness and its two-field non-throwing commit.
+        if(!fields->commit())return false;
+        const auto audited=managed_source(ticket,proof,exact,after);
+        return audited&&audited->entity==current->entity&&audited->inventory_owner==current->inventory_owner&&fields->after();
+    }
+#endif
     static bool current(const Scope& s,const Intent& in)noexcept{try{return bool(exact(s,in));}catch(...){return false;}}
     bool same_owner(const Scope& s,const Intent& in)const noexcept{
         try{const auto now=exact(s,in);return now&&now->member==match_.member&&now->actor==match_.actor&&now->npc==match_.npc&&now->stalker==match_.stalker;}catch(...){return false;}
@@ -90,6 +130,21 @@ std::optional<Change> reviewed(const stock_script_shape::Plan& p)noexcept{
 bool accepted(const Proof& witness,const gs::Scope& exact){return witness&&witness(exact)&&li::host(exact);}
 }
 bool checkpoint_blocked()noexcept{return blocked.load(std::memory_order_acquire);}
+bool managed_mint_available(const Ticket& ticket,const Proof& proof,const gs::Scope& exact,const personal::State& expected,std::uint32_t amount)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    try{return !checkpoint_blocked()&&NativeFields::managed_mint(ticket,proof,exact,expected,amount,false);}catch(...){return false;}
+#else
+    (void)ticket;(void)proof;(void)exact;(void)expected;(void)amount;return false;
+#endif
+}
+bool managed_mint_reward(const Ticket& ticket,const Proof& proof,const gs::Scope& exact,const personal::State& expected,std::uint32_t amount)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    try{return typed_stock_quest::native::transaction_active()&&!checkpoint_blocked()&&NativeFields::managed_mint(ticket,proof,exact,expected,amount,true);}catch(...){return false;}
+#else
+    (void)ticket;(void)proof;(void)exact;(void)expected;(void)amount;return false;
+#endif
+}
+
 struct Owner::Impl{
     const Ticket ticket;const Proof admission,checkpoint;const li::Map map;const li::Source source;
     const li::native::Restored restored;const gs::Scope scope;

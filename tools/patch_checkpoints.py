@@ -18,6 +18,7 @@ def checkpoint_edits(engine):
 }
 bool CALifeStorageManager::oxrmp_checkpoint(LPCSTR slot,bool prepare)
 {
+    if (oxrmp::party_rollback::native_write_blocked()) return false;
     if (!slot || !oxrmp::checkpoint_file::valid_slot(slot)) return false;
     string_path previousLast; xr_strcpy(previousLast,g_last_saved_game);
     if (prepare) prepare_objects_for_save();
@@ -26,7 +27,12 @@ bool CALifeStorageManager::oxrmp_checkpoint(LPCSTR slot,bool prepare)
     return ok;
 }
 bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_name, bool verify, bool exclusive)
-{''')
+{
+    if (oxrmp::party_rollback::native_write_blocked()) return false;
+    // Only the owner-frame, exact post-load receipt may turn this one
+    // exclusive write into a fresh shared baseline. No network slot name.
+    const bool rejoin=exclusive && verify && oxrmp::party_rollback::enter_rejoin_writer(save_name_no_check);
+    if (exclusive && save_name_no_check && !std::strncmp(save_name_no_check,"oxrmp_cp_153_",13) && !rejoin) return false;''')
     change(c,'    xr_strcpy(g_last_saved_game, save_name);\n\n    string_path saveBackup;', '    if (exclusive && xr_strcmp(save_name,save_name_no_check)) return false;\n    xr_strcpy(g_last_saved_game, save_name);\n\n    string_path saveBackup;')
     change(c,'            Log("There is no file name specified!");\n            return;', '            Log("There is no file name specified!");\n            return false;')
     change(c,'    u32 source_count;', '''    static_assert(ALIFE_VERSION == 7 && ALIFE_CHUNK_DATA == 0 && SPAWN_CHUNK_DATA == 1 &&
@@ -35,7 +41,7 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     std::optional<oxrmp::host_save_baseline::SourceFacts> baselineFacts;
     u32 source_count;''')
     change(c,'        void* source_data = stream.pointer();','''        void* source_data = stream.pointer();
-        if (verify && !exclusive && oxrmp::party_rollback::watch_host_baseline())
+        if (verify && (!exclusive || rejoin) && oxrmp::party_rollback::watch_host_baseline())
             baselineFacts=oxrmp::host_save_baseline::inspect(source_data,source_count);''')
     change(c,'        registry().save(stream);','''        registry().save(stream);
         oxrmp::handoff_runtime::save_chunk(stream);
@@ -64,8 +70,8 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     }
     }
     if (published && verify)
-        oxrmp::party_rollback::saved_bytes(save_name,exclusive,headerBytes.data(),dest_data,dest_count,baselineFacts);
-    if (published && verify && exclusive)
+        oxrmp::party_rollback::saved_bytes(save_name,exclusive && !rejoin,headerBytes.data(),dest_data,dest_count,baselineFacts);
+    if (published && verify && exclusive && !rejoin)
         oxrmp::checkpoints::arrival_writer_saved(save_name,headerBytes.data(),dest_data,dest_count);
     if (published && verify && oxrmp::handoff_runtime::audit_enabled())
     {
@@ -102,6 +108,7 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     unload();
     reload(m_section);''')
     change(c,'    groups().on_after_game_load();','    groups().on_after_game_load();\n    if(receipt_content) oxrmp::handoff_runtime::checkpoint_loaded(receipt_content);')
+    change(c,'void CALifeStorageManager::save(NET_Packet& net_packet)\n{','void CALifeStorageManager::save(NET_Packet& net_packet)\n{\n    if (oxrmp::party_rollback::native_write_blocked()) return;')
     change(c,'    save(game_name.c_str(), !!net_packet.r_u8());','''    const bool update=!!net_packet.r_u8();
     if (oxrmp::checkpoints::watch_save())
     {

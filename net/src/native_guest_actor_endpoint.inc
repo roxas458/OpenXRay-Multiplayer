@@ -17,7 +17,7 @@ std::optional<personal::Binding> Endpoint::native_guest_actor_binding(const obse
         const auto& c=*peer.control;const auto& state=c.native_guest;
         if(state.retired||(state.source&&!p_->native_guest_source_current(c,now))||
            !p_->observer_paired(x.first,peer,now)||!p_->observer_action_feedback(c,now))return {};
-        return p_->observer_actions_expected;
+        return c.actions.binding;
     }
     return {};
 }
@@ -145,6 +145,15 @@ bool Endpoint::request_native_visual_scene(const bootstrap::Offer& verified,cons
     if(p_->native_visual_scene_request)return native_npc_identity::same_owner(*p_->native_visual_scene_request,scope);
     if(!send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe,scope,0,{}})))return false;
     p_->native_visual_scene_request=scope;return true;
+}
+std::vector<std::array<std::int32_t,3>> Endpoint::native_ground_interests()const{
+    std::vector<std::array<std::int32_t,3>> rows;
+    if(!p_->server||!p_->dropin||!is_ready()||!p_->ground_open()||!p_->entity_base)return rows;
+    const auto now=Clock::now();for(const auto& [peer,probe]:p_->probes)if(p_->native_guest_visual_current(peer,probe,now)){
+        const auto& body=probe.control->native_guest.identity->body;
+        if(companion_input::valid(body))rows.push_back(body.position);
+    }
+    return rows;
 }
 bool Endpoint::observe_native_ground_scene(const native_ground_scene::Rows& actual){
     if(!p_->server||!p_->dropin)return false;

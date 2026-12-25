@@ -3,31 +3,39 @@ static constexpr auto observer_action_hold=std::chrono::milliseconds(companion_i
 static constexpr auto observer_action_rate=std::chrono::milliseconds(200);
 static constexpr auto observer_action_wait=std::chrono::milliseconds(1100);
 bool observer_expected_current(Clock::time_point now)const{
-    return observer_host_enabled&&observer_actions_expected&&now>=observer_actions_at&&
-        now-observer_actions_at<observer_config_ttl&&observer_actions_expected->campaign()==entity_campaign;
+    return observer_host_enabled&&!observer_actions_expected.empty()&&now>=observer_actions_at&&
+        now-observer_actions_at<observer_config_ttl&&observer_actions_expected.front().campaign()==entity_campaign;
+}
+const personal::Binding* observer_expected_member(const personal::Guid& member,Clock::time_point now)const{
+    if(!observer_expected_current(now))return nullptr;
+    for(const auto& expected:observer_actions_expected)if(expected.player()==member)return &expected;
+    return nullptr;
 }
 bool observer_action_feedback(const BoundObserverInput& c,Clock::time_point now)const{
     return c.feedback_seq&&now>=c.feedback_at&&now-c.feedback_at<observer_action_hold;
 }
 bool observer_paired(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
-    return p.action_capability&&p.control&&p.control->actions.paired&&observer_expected_current(now)&&
-        observer_lease_current(peer,p,p.control->lease,now)&&observer_action::matches(*observer_actions_expected,p.control->lease.offer());
+    if(!p.action_capability||!p.control||!p.control->actions.binding||
+       !observer_lease_current(peer,p,p.control->lease,now))return false;
+    const auto& binding=*p.control->actions.binding;
+    const auto* expected=observer_expected_member(binding.player(),now);
+    return expected&&observer_action::same(*expected,binding)&&observer_action::matches(binding,p.control->lease.offer());
 }
 bool send_observer_action(ENetPeer* peer,const observer_action::Frame& frame){
     return peer->reliableDataInTransit<12288&&enet_list_size(&peer->outgoingCommands)<24&&send_bytes(peer,observer_action::wire::encode(frame));
 }
 void unpair_observer(ENetPeer* peer,Probe& p){
-    if(!p.control||!p.control->actions.paired)return;
-    auto& c=*p.control;c.actions.paired=false;c.actions.pending.reset();
+    if(!p.control||!p.control->actions.binding)return;
+    auto& c=*p.control;c.actions.binding.reset();c.actions.pending.reset();
     if(!send_observer_action(peer,{c.lease.offer().token,{c.input.key(),1},observer_action::Op::unpair}))
         retire_observer(peer,p); // no more permit refresh if reliable withdrawal cannot be queued
 }
 void disable_observer_actions(){
-    observer_actions_expected.reset();observer_actions_at={};
+    observer_actions_expected.clear();observer_actions_at={};
     for(auto& x:probes)unpair_observer(x.first,x.second);
 }
 void expire_observer_actions(ENetPeer* peer,Probe& p,Clock::time_point now){
-    if(p.control&&p.control->actions.paired&&!observer_paired(peer,p,now))unpair_observer(peer,p);
+    if(p.control&&p.control->actions.binding&&!observer_paired(peer,p,now))unpair_observer(peer,p);
 }
 bool service_observer_action(const ENetEvent& event,const std::uint8_t* d,std::size_t n,Clock::time_point now){
     using namespace observer_action;
@@ -42,11 +50,20 @@ bool service_observer_action(const ENetEvent& event,const std::uint8_t* d,std::s
         if(f->op==Op::claim){
             if(state.attempted)return true;
             state.attempted=true; // every eligible grant gets exactly one candidate claim, even denied
-            bool accept=observer_expected_current(now)&&observer_action_feedback(c,now)&&
-                observer_action::matches(*observer_actions_expected,c.lease.offer())&&f->member==observer_actions_expected->player();
-            if(accept)for(const auto& x:probes)if(x.first!=event.peer&&observer_paired(x.first,x.second,now)){accept=false;break;}
+            const auto* expected=observer_expected_member(f->member,now);
+            bool accept=expected&&observer_action_feedback(c,now)&&observer_action::matches(*expected,c.lease.offer());
+            // The latched member remains reserved until explicit pair
+            // retirement, even if a challenge has just expired. Otherwise
+            // a late challenge processed in this same poll could revive a
+            // temporarily stale duplicate alongside the new grant.
+            if(accept)for(const auto& x:probes)if(x.first!=event.peer&&x.second.control&&
+                    x.second.control->actions.binding&&x.second.control->actions.binding->player()==expected->player()){
+                accept=false;break;
+            }
             Frame reply{f->token,f->permit,Op::pair_result};reply.paired=accept;
-            state.paired=accept&&send_observer_action(event.peer,reply);
+            // Bind once only after the actual reply enters this socket's
+            // reliable stream. Never take authority from an unrelated grant.
+            if(accept&&send_observer_action(event.peer,reply))state.binding=*expected;
             if(!accept)(void)send_observer_action(event.peer,reply);
             return true;
         }

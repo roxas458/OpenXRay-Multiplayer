@@ -35,7 +35,8 @@ CONTACT_DEFINE='OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE=1'
 CONTACT_TARGET='oxrmp_check_host_primary_contact'
 CONTACT_EXTRA_TARGETS=('oxrmp_check_managed_recovery','oxrmp_check_typed_stock_metadata','oxrmp_check_managed_stock_supplies')
 RECEIPTS.update({
-    'oxrmp_check_managed_recovery':'NATIVE_MANAGED_RECOVERY_OK living host, checked stock RTC/IReader/lineage, controlled guest terminal edge; no retail restart',
+    'oxrmp_check_managed_recovery':('NATIVE_MANAGED_RECOVERY_OK living host, checked stock RTC/IReader/lineage, controlled guest terminal edge; no retail restart',
+        'NATIVE_REJOIN_EXPORT_OK fresh RTC/stock byte publication, one-shot writer, separate durable returning group'),
     'oxrmp_check_typed_stock_metadata':'TYPED_STOCK_METADATA_NATIVE_OK actual XML parser, stock loaded CPhrase/CInfoPortion/CGameTask; no live owner or stock commit',
     'oxrmp_check_managed_stock_supplies':'NATIVE_MANAGED_SUPPLIES_OK real CActor/CInventory and local+CSE typed units, retained money and exact inverse',
 })

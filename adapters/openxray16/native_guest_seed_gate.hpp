@@ -1,5 +1,6 @@
 #pragma once
 #include "pending_resident_book.hpp"
+#include "managed_avatar.hpp"
 #include <thread>
 
 namespace oxrmp::native_guest_seed {
@@ -65,8 +66,8 @@ public:
 // Actual pending-resident owner stops the kinematic body as soon as its exact
 // native managed role is provisioned. The old offer stays fenced even after
 // role withdrawal (no falling back to an older pending pose or input path).
-struct Solved{Seed seed;std::uint64_t step{};bool moving{};Direction direction=Direction::forward;};
-struct SolvedSample{Solved solved;std::uint64_t sampled_ms{};};
+struct Solved{Seed seed;std::uint64_t step{};bool moving{};Direction direction=Direction::forward;std::optional<managed_avatar::Frame> rig{};};
+struct SolvedSample{Solved solved;std::uint64_t sampled_ms{};lifetime::Mark role;};
 class Handoff final{
     struct Row{observer_control::Scope scope;observer_control::Lease lease;lifetime::Mark role;std::optional<SolvedSample> actual;bool retired{};};
     std::optional<Row> row_;std::thread::id thread_{};
@@ -94,8 +95,9 @@ public:
     }
     bool record(const observer_control::Scope& scope,const observer_control::Lease& lease,const lifetime::Mark& role,const Solved& sample,std::uint64_t now)noexcept{
         if(!exact(scope,lease,role)||!valid(sample.seed)||!sample.step||sample.direction>Direction::right||
+           (sample.rig&&(sample.rig->step!=sample.step||!managed_avatar::valid(*sample.rig,sample.seed.body)))||
            (row_->actual&&(sample.step<=row_->actual->solved.step||now<row_->actual->sampled_ms)))return false;
-        row_->actual=SolvedSample{sample,now};return true;
+        row_->actual=SolvedSample{sample,now,role};return true;
     }
     std::optional<SolvedSample> solved(const observer_control::Scope& scope,const observer_control::Lease& lease,std::uint64_t now)const noexcept{
         return live(scope,lease)&&row_->actual&&now>=row_->actual->sampled_ms&&now-row_->actual->sampled_ms<150?row_->actual:std::nullopt;

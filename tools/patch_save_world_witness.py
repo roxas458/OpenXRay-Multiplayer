@@ -10,9 +10,9 @@ def save_world_edits(engine, checkpoints, extras):
     f='alife_storage_manager.cpp'
     a='        CMemoryWriter stream;\n        header().save(stream);'
     change(checkpoints,f,a,'''        CMemoryWriter stream;
-        const auto arrivalScope=verify && exclusive ? oxrmp::checkpoints::arrival_writer_scope(save_name) : oxrmp::save_world_witness::Scope{};
+        const auto arrivalScope=verify && exclusive && !rejoin ? oxrmp::checkpoints::arrival_writer_scope(save_name) : oxrmp::save_world_witness::Scope{};
         oxrmp::save_world_witness::Writer worldPass(static_cast<IWriter*>(&stream),
-            verify && !exclusive ? oxrmp::party_rollback::host_writer_scope() : arrivalScope);
+            verify && (!exclusive || rejoin) ? oxrmp::party_rollback::host_writer_scope() : arrivalScope);
         header().save(stream);''')
     a='            baselineFacts=oxrmp::host_save_baseline::inspect(source_data,source_count);'
     change(checkpoints,f,a,a+'''

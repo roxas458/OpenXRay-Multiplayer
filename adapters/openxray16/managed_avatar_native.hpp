@@ -1,0 +1,69 @@
+#pragma once
+#include "managed_avatar.hpp"
+#include "corpse_rig_native.hpp"
+
+namespace oxrmp::managed_avatar {
+// Passive animation of the actual protected CActor rig. Only existing stock
+// looping leg, empty-hand torso and head clips with their own valid parts.
+// Never call the actor's gameplay g_SetAnimation, HUD, weapon or step callbacks.
+class StockAnimation final {
+    std::optional<std::array<u16,3>> parts_;
+    std::array<MotionID,3> current_{};
+    std::uint64_t step_{};
+    struct Clips {std::array<MotionID,3> ids;std::array<u16,3> parts;};
+    static std::optional<Clips> resolve(IKinematicsAnimated& a,const IKinematics& k,const Pose& p){
+        Clips out{};const auto names=cycles(p);
+        if(k.LL_BoneCount()==0||k.LL_BoneCount()>64||a.GetUpdateTracksCalback()||a.GetBlendDestroyCallback())return {};
+        for(unsigned i=0;i<out.ids.size();++i){
+            const auto id=a.ID_Cycle_Safe(names[i].c_str());if(!id.valid())return {};
+            auto* def=a.LL_GetMotionDef(id);if(!def||def->StopAtEnd()||def->bone_or_part>=MAX_PARTS)return {};
+            const auto part=def->bone_or_part;const auto& partition=a.partitions().part(part);
+            if(!partition.Name.size()||partition.bones.empty()||partition.bones.size()>k.LL_BoneCount())return {};
+            for(const auto b:partition.bones)if(b>=k.LL_BoneCount())return {};
+            for(unsigned j=0;j<i;++j)if(out.parts[j]==part)return {};
+            out.ids[i]=id;out.parts[i]=part;
+        }
+        return out;
+    }
+public:
+    bool apply(IKinematicsAnimated& a,const IKinematics& k,const Pose& pose,std::uint64_t step){
+        if(!step||step<=step_)return false;
+        // First establish the actual idle partition layout. Validate every
+        // replacement clip before mutating ANY native animation part.
+        const auto idle=resolve(a,k,Pose{}),next=resolve(a,k,pose);
+        if(!idle||!next||next->parts!=idle->parts||(parts_&&*parts_!=idle->parts))return false;
+        if(!parts_){parts_=idle->parts;current_=idle->ids;} // PreparedView installed these before the native body
+        const auto playing=[&](unsigned i){
+            const auto part=next->parts[i];const auto n=a.LL_PartBlendsCount(part);if(n>64)return false;
+            for(u32 j=0;j<n;++j){const auto* blend=a.LL_PartBlend(part,j);
+                if(blend&&blend->playing&&blend->motionID==next->ids[i]&&!blend->Callback&&!blend->CallbackParam)return true;}
+            return false;
+        };
+        for(unsigned i=0;i<next->ids.size();++i)if(next->ids[i]!=current_[i]||!playing(i)){
+            auto* blend=a.PlayCycle(next->parts[i],next->ids[i],TRUE,nullptr,nullptr);
+            if(!blend||blend->motionID!=next->ids[i]||blend->Callback||blend->CallbackParam||!playing(i))return false;
+        }
+        current_=next->ids;step_=step; // native CForm refresh calculates bones/advances real tracks once
+        return true;
+    }
+};
+inline std::optional<Frame> capture(IKinematics& k,const Fmatrix& root,const std::string& model,std::uint16_t actor,
+    const companion_input::BodyPose& body,std::uint64_t step){
+    using namespace corpse_pose;Frame frame;frame.step=step;frame.model=model;auto& row=frame.bones;
+    row.id=actor;row.model=model_id(model);row.rig=native_rig::signature(k);
+    const auto count=k.LL_BoneCount();if(!count||count>max_bones||!row.rig)return {};
+    row.bones=static_cast<std::uint8_t>(count);row.root=static_cast<std::uint8_t>(k.LL_GetBoneRoot());row.visible=k.LL_GetBonesVisible();
+    const auto rotation=native_rig::orientation(root);if(!rotation)return {};
+    row.root_rotation=*rotation;
+    const float position[]{root.c.x,root.c.y,root.c.z};
+    for(unsigned i=0;i<3;++i){
+        if(!std::isfinite(position[i])||std::abs(position[i])>100000.f)return {};
+        row.root_cm[i]=static_cast<std::int32_t>(std::lround(position[i]*100.f));
+    }
+    row.pose.reserve(count);
+    for(u16 i=0;i<count;++i)if(row.visible&(UINT64_C(1)<<i)){
+        const auto bone=native_rig::capture(k.LL_GetTransform(i));if(!bone)return {};row.pose.push_back(*bone);
+    }
+    return managed_avatar::valid(frame,body)?std::optional<Frame>(std::move(frame)):std::nullopt;
+}
+}

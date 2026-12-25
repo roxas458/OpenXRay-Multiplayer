@@ -1,5 +1,6 @@
 #include "native_guest_motion.hpp"
 #include "native_guest_body_shape.hpp"
+#include "managed_avatar.hpp"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -71,6 +72,19 @@ int main()try{
     const auto crouched=m::shape::expected({.8f,.5f,.6f});CHECK(crouched&&near(crouched->wheel,.3f)&&near(crouched->cylinder,.01f)&&crouched->shell_height>crouched->cylinder);
     const auto flat=m::shape::expected({.6f,.6f,.6f});CHECK(flat&&near(flat->cylinder,0.f)); // exact stock clamp is <0, not <=0
     CHECK(!m::shape::expected({0,1.8f,.6f})&&!m::shape::expected({.6f,4.f,.6f})&&!m::shape::expected({.6f,NAN,.6f}));
+    // Animation follows solved velocity and collider, never a requested
+    // direction, blocked stand, or a run intent that did not actually move.
+    namespace av=oxrmp::managed_avatar;
+    auto pose=av::solved(m::Box::standing,9000,{0,0,-1},true,false,true,true);
+    CHECK(pose&&pose->gait==av::Gait::run&&pose->direction==oxrmp::Direction::right&&av::cycles(*pose)[0]=="norm_run_rs_0");
+    pose=av::solved(m::Box::crouch_walk,0,{0,0,1},true,false,true,true);
+    CHECK(pose&&pose->crouch&&pose->gait==av::Gait::walk&&av::cycles(*pose)[0]=="cr_walk_fwd_0");
+    pose=av::solved(m::Box::crouch_run,0,{0,-1,0},false,false,false,true);
+    CHECK(pose&&pose->gait==av::Gait::air&&av::cycles(*pose)[0]=="cr_jump_idle");
+    pose=av::solved(m::Box::standing,0,{0,0,0},true,false,false,true);
+    CHECK(pose&&pose->gait==av::Gait::idle&&av::cycles(*pose)[0]=="norm_idle_0");
+    CHECK(!av::solved(m::Box::standing,0,{0,0,0},true,false,true,true));
+    CHECK(!av::solved(m::Box::standing,0,{0,NAN,0},true,false,false,false));
     m::StepFence steps;CHECK(!steps.observe(9));CHECK(steps.apply(11,10));CHECK(!steps.apply(11,10));CHECK(!steps.observe(10));CHECK(steps.observe(11));CHECK(!steps.observe(11));CHECK(!steps.apply(10,11));CHECK(steps.apply(12,11));CHECK(!steps.observe(11));CHECK(steps.observe(12));steps.retire();CHECK(!steps.apply(13,12)&&!steps.observe(13));
     std::cout<<"typed exact-role motion held deadline, one-shot jump, stock acceleration/actual collider policy and solved-step fence\n";
     return 0;

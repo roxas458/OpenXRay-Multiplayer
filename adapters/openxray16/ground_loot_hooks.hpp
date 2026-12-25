@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <optional>
 #include "oxrmp/local_lifetime.hpp"
-class CGameObject;class CSE_Abstract;
+class CGameObject;class CSE_Abstract;class IGameObject;
 namespace oxrmp::ground_native {
 // Notification after the real local actor successfully detached the item.
 // Never initiate/replay an engine ownership or spawn event from a packet.
@@ -15,4 +15,11 @@ std::optional<std::uint32_t> managed_drop(CGameObject&,CSE_Abstract&,lifetime::M
 std::optional<std::uint16_t> managed_item(std::uint32_t token,const lifetime::Mark& independent_world_birth) noexcept;
 bool managed_gone(std::uint32_t token,const lifetime::Mark& independent_world_birth) noexcept;
 void gone(std::uint16_t local) noexcept;
+// Stock owner-thread lifecycle. Never call around a synthetic local proxy.
+void stock_parent_changing(CGameObject&,IGameObject* target) noexcept;
+void stock_destroying(CGameObject&) noexcept;
+// Saving a native world and private bags must not cross a queued ownership
+// transition. This only seals a shared checkpoint, not a local stock save.
+bool checkpoint_clear() noexcept;
+void reset_stock_world() noexcept;
 }

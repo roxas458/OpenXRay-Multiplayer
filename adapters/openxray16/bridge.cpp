@@ -563,6 +563,7 @@ std::optional<ContentsSnapshot> container_contents(std::uint64_t id) {
 }
 std::uint32_t ground_generation() noexcept {return endpoint?endpoint->ground_generation():0;}
 bool ground_publish(const ground_loot::List& drops){return endpoint && endpoint->ground_publish(drops);}
+std::vector<std::array<std::int32_t,3>> native_ground_interests(){return endpoint&&hosting?endpoint->native_ground_interests():std::vector<std::array<std::int32_t,3>>{};}
 bool publish_native_ground_scene(const native_ground_scene::Rows& actual){return endpoint&&hosting&&endpoint->observe_native_ground_scene(actual);}
 std::vector<ground_loot::OwnedDrop> ground_peers(){return endpoint?endpoint->ground_peers():std::vector<ground_loot::OwnedDrop>{};}
 bool native_inventory_enabled() noexcept {

@@ -62,6 +62,19 @@ class Book {
     std::uint32_t seq_{},highest_{};
 public:
     const List& rows() const noexcept{return rows_;}
+    // Called ONLY by the local authoritative host path, never a peer report.
+    // Exact world objects already have a host-side physical placement witness;
+    // origin proximity is a peer admission check, not a world-space boundary.
+    bool accept_host(const Frame& f){
+        if(!valid(f)||f.revision<=seq_)return false;
+        for(const auto& row:f.drops){
+            const auto prior=std::find_if(rows_.begin(),rows_.end(),[&](const auto& r){return r.token==row.token;});
+            if((prior==rows_.end()&&row.token<=highest_)||(prior!=rows_.end()&&prior->section!=row.section))return false;
+        }
+        auto staged=f.drops;
+        if(!f.drops.empty())highest_=(std::max)(highest_,f.drops.back().token);
+        rows_=std::move(staged);pending_.clear();seq_=f.revision;return true;
+    }
     bool accept(const Frame& f,const std::array<std::int32_t,3>& pose,bool fresh){
         if(!valid(f)||f.revision<=seq_)return false;
         List accepted,pending;

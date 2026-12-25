@@ -5,6 +5,7 @@
 #include "oxrmp/native_combat.hpp"
 #include "visual_overlay_native.hpp"
 #include "held_visual.hpp"
+#include "corpse_rig_native.hpp"
 #include "xrEngine/IRenderable.h"
 #include "xrEngine/Render.h"
 #include "xrEngine/vis_common.h"
@@ -16,6 +17,9 @@ namespace oxrmp::resident {
 class PendingMesh final:public SpatialBase,public RenderableBase {
     bool initialized_{},moving_{},observed_action_{},combat_seen_{};Direction direction_=Direction::forward;
     visual_overlay::Playback observed_;held::Visual held_;
+    corpse_pose::native_rig::Override exact_pose_;
+    std::uint64_t exact_step_{};lifetime::Mark exact_role_;
+    std::optional<observer_control::Lease> exact_lease_;
     static void walk_cycle(IKinematicsAnimated& animation,bool moving,Direction direction,bool initialized){
         const auto* suffix=direction==Direction::backward?"back":direction==Direction::left?"ls":direction==Direction::right?"rs":"fwd";
         const std::string walking=std::string("norm_walk_")+suffix+"_0";
@@ -38,7 +42,9 @@ public:
     IRenderable* dcast_Renderable()override{return this;}
     bool loaded()const{return renderable.visual&&renderable.visual->dcast_PKinematics();}
     void renderable_Render(u32 context,IRenderable* root)override{
-        if(renderable.visual){GEnv.Render->add_Visual(context,root,renderable.visual,renderable.xform);held_.submit(context,root);}
+        if(renderable.visual&&(!exact_step_||(exact_role_.alive()&&exact_lease_&&exact_lease_->alive()))){
+            GEnv.Render->add_Visual(context,root,renderable.visual,renderable.xform);held_.submit(context,root);
+        }
     }
     bool place(const observer_control::Presentation& row){
         if(!row.lease.alive()||!loaded())return false;
@@ -48,11 +54,28 @@ public:
         renderable.xform.i.set(c,0,-s);renderable.xform.k.set(s,0,c);
         renderable.xform.c.set(row.pose.position[0]*.01f,row.pose.position[1]*.01f,row.pose.position[2]*.01f);
         if(!Level().ObjectSpace.GetBoundingVolume().contains(renderable.xform.c))return false;
-        if(auto* a=renderable.visual->dcast_PKinematicsAnimated()){
-            if(!observed_action_&&(!initialized_||moving_!=row.moving||direction_!=row.direction))walk_cycle(*a,row.moving,row.direction,initialized_);
-            a->UpdateTracks();
+        auto* bones=renderable.visual->dcast_PKinematics();
+        if(row.actual){
+            if(!row.role.alive()||!managed_avatar::valid(*row.actual,row.pose)||
+               (exact_step_&&(!exact_role_.same(row.role)||!exact_lease_||!row.lease.same_lifetime(*exact_lease_)||row.actual->step<exact_step_)))return false;
+            if(row.actual->step!=exact_step_){
+                // This existing display does not animate a guessed proxy.
+                // Copy the exact same-step actual native CActor skeleton onto
+                // the installed matching rig. Stock CLBone recomputes render
+                // transforms. No native actor or model pointer is borrowed.
+                if(!corpse_pose::native_rig::root_matrix(row.actual->bones,renderable.xform)||
+                   !exact_pose_.bind(*bones,row.actual->bones))return false;
+                bones->CalculateBones(TRUE);if(!exact_pose_.verify(row.actual->bones))return false;
+                exact_role_=row.role;exact_lease_=row.lease;exact_step_=row.actual->step;
+            }else if(!corpse_pose::native_rig::root_matrix(row.actual->bones,renderable.xform))return false;
+        }else{
+            if(exact_step_)return false; // no fallback to legacy guessed gait after native admission
+            if(auto* a=renderable.visual->dcast_PKinematicsAnimated()){
+                if(!observed_action_&&(!initialized_||moving_!=row.moving||direction_!=row.direction))walk_cycle(*a,row.moving,row.direction,initialized_);
+                a->UpdateTracks();
+            }
+            bones->CalculateBones();
         }
-        renderable.visual->dcast_PKinematics()->CalculateBones();
         auto& vis=renderable.visual->getVisData();
         visual::prepare_actor_bounds(vis.box,vis.sphere);
         visual::sync_actor_spatial(*this,renderable.xform,vis.sphere);
@@ -61,6 +84,7 @@ public:
     // Keep using this existing host private renderer mesh. The native actor
     // is still the separate actual source, never submitted a second time.
     void combat(const native_combat::ManagedSample* actual){
+        if(exact_step_&&(!actual||actual->step!=exact_step_||!exact_role_.alive()))actual=nullptr;
         const bool observed_weapon=actual&&actual->held;
         if(!loaded()||(!observed_weapon&&!combat_seen_))return;
         combat_seen_=observed_weapon;
@@ -69,7 +93,7 @@ public:
         catch(...){held_.hide();}
         const auto kind=actual&&slot&&actual->stock.clip?actual->stock.kind:visual_overlay::Kind::idle;
         const auto clip=kind!=visual_overlay::Kind::idle?actual->stock.clip:0;
-        if(auto* anim=renderable.visual->dcast_PKinematicsAnimated())if(observed_.accept(kind,clip)){
+        if(!exact_step_)if(auto* anim=renderable.visual->dcast_PKinematicsAnimated())if(observed_.accept(kind,clip)){
             const auto id=clip?visual_overlay::resolve_local_clip(*anim,clip,kind):MotionID{};
             observed_action_=id.valid();
             if(observed_action_)anim->PlayCycle(id,TRUE);else walk_cycle(*anim,moving_,direction_,initialized_);
@@ -107,6 +131,9 @@ public:
         string_path path;const auto file=model+".ogf";
         if(model.rfind("actors\\",0)!=0||!FS.exist(path,"$game_meshes$",file.c_str()))model.clear();
         models_.sync(rows,model,[](const std::string& name){
+            string_path local;
+            if(normalize_model(name)!=name||name.rfind("actors\\",0)!=0||
+               !FS.exist(local,"$game_meshes$",(name+".ogf").c_str()))return std::unique_ptr<PendingMesh>{};
             auto mesh=std::make_unique<PendingMesh>(name);return mesh->loaded()?std::move(mesh):nullptr;
         },[](PendingMesh& mesh,const observer_control::Presentation& row){return mesh.place(row);});
     }

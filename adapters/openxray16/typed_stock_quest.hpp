@@ -16,6 +16,12 @@ struct Sibling {
     bool operator==(const Sibling& b)const{return key==b.key&&complete_info==b.complete_info;}
 };
 constexpr std::size_t sibling_limit=64;
+// A narrowly reviewed original terminal member-spoken direct money reward.
+// It is NOT a generic callback plan, payment, trader transfer or wire amount.
+struct MintReward {
+    std::string action;std::uint32_t amount{};
+    bool operator==(const MintReward& b)const{return action==b.action&&amount==b.amount;}
+};
 struct Definition{
     Kind kind{};std::string dialogue,phrase,give_info,task,complete_info,label;
     std::vector<std::string> have,lacks;
@@ -25,6 +31,7 @@ struct Definition{
     // Never serialized as guest-controlled task identifiers.
     std::vector<std::string> source_identity;
     std::vector<Sibling> siblings{};
+    std::optional<MintReward> reward{};
 };
 inline bool id(std::string_view s){if(s.empty()||s.size()>128)return false;for(char c:s)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'||c==':'))return false;return true;}
 inline bool valid(const Definition& d){
@@ -34,6 +41,7 @@ inline bool valid(const Definition& d){
     for(const auto& row:d.have)if(!id(row)||row==d.give_info||!seen.insert(row).second)return false;
     for(const auto& row:d.lacks)if(!id(row)||!seen.insert(row).second)return false;
     if(d.siblings.size()>sibling_limit)return false;
+    if(d.reward&&(d.kind!=Kind::finish||!id(d.reward->action)||!d.reward->amount||d.reward->amount>20000u))return false;
     const JournalKey* prior=nullptr;
     for(const auto& sibling:d.siblings){
         if(!sibling.key.task||sibling.key.occurrence||(prior&&!(*prior<sibling.key))||!id(sibling.complete_info)||
@@ -44,7 +52,7 @@ inline bool valid(const Definition& d){
     if(d.kind==Kind::grant)return !d.root&&d.give_info!=d.complete_info;
     return d.kind==Kind::finish&&d.root&&d.root->task==journal_capture::content(d.task.c_str())&&!d.root->occurrence&&d.complete_info==d.give_info;
 }
-inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings);}
+inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward);}
 inline bool compatible(const Definition& d,const stock_quest::View& v){
     if(!valid(d)||!v.valid())return false;
     std::size_t active_siblings=0,matched=0;const auto hash=journal_capture::content(d.task.c_str());
@@ -108,13 +116,22 @@ inline bool valid(const BagStamp& b,const Scope& s){
     for(const auto* bag:{&b.guest,&b.host}){std::uint16_t last=0;for(const auto& i:bag->items){if(!i.id||i.id==UINT16_MAX||i.id<=last||i.id==s.actor||!i.object||!std::isfinite(i.condition)||i.condition<0||i.condition>1||!ids.insert(i.id).second||!objects.insert(i.object).second)return false;last=i.id;}}
     return true;
 }
+inline std::optional<BagStamp> projected_bags(const Definition& d,const Scope& s,const BagStamp& before){
+    if(!valid(d)||!valid(before,s))return {};
+    auto after=before;
+    if(d.reward){
+        if(!s.managed||!verified_supply_bag(before.guest)||d.reward->amount>UINT32_MAX-before.guest.money)return {};
+        after.guest.money+=d.reward->amount;after.guest.custody->money=after.guest.money;
+    }
+    return after;
+}
 struct Snapshot{Scope scope;Definition definition;stock_quest::View journal;BagStamp bags;};
-inline bool valid(const Snapshot& s){return valid(s.scope)&&s.scope.context==s.journal.context&&compatible(s.definition,s.journal)&&valid(s.bags,s.scope);}
+inline bool valid(const Snapshot& s){return valid(s.scope)&&s.scope.context==s.journal.context&&compatible(s.definition,s.journal)&&projected_bags(s.definition,s.scope,s.bags).has_value();}
 inline bool same_snapshot(const Snapshot& a,const Snapshot& b){return valid(a)&&valid(b)&&same_scope(a.scope,b.scope)&&same_definition(a.definition,b.definition)&&a.journal.roots==b.journal.roots&&a.journal.book.rows==b.journal.book.rows&&a.bags==b.bags;}
 using Clock=std::chrono::steady_clock;
 struct Offer{std::uint64_t token{};Kind kind{};std::string label;};
 class Gate final{
-    struct Pending{std::uint64_t token;Clock::time_point expires;Snapshot before;};
+    struct Pending{std::uint64_t token;Clock::time_point expires;Snapshot before;bool reward_claimed{};};
     const std::thread::id thread_=std::this_thread::get_id();std::optional<Pending> pending_,inflight_;std::uint64_t next_{};bool poisoned_=false;
     bool owner()const noexcept{return thread_==std::this_thread::get_id();}
 public:
@@ -130,12 +147,27 @@ public:
         auto p=std::move(*pending_);pending_.reset(); // consume even stale or refused
         try{if(now>=p.expires||!same_snapshot(p.before,current))return {};inflight_.emplace(std::move(p));return Receipt(this,token);}catch(...){inflight_.reset();return {};}
     }
+    // Can consume a receipt before any native mutation; never after a
+    // reward claim. The owner calls only from its pre-write refusal path.
+    void deny_unstarted(const Receipt& r)noexcept{
+        if(owner()&&inflight_&&r.gate_==this&&r.token_==inflight_->token&&!inflight_->reward_claimed)inflight_.reset();
+    }
+    // Mint once, only after the actual original story transition has been
+    // verified and the exact personal and story bags are still unchanged.
+    std::optional<MintReward> claim_reward(const Receipt& r,const Scope& scope,const stock_quest::View& after,const BagStamp& bags)noexcept{
+        if(poisoned()||!inflight_||r.gate_!=this||r.token_!=inflight_->token||inflight_->reward_claimed)return {};
+        try{
+            const auto& b=inflight_->before;
+            if(!b.definition.reward||!same_scope(b.scope,scope)||!(b.bags==bags)||!projected_bags(b.definition,scope,bags)||!transition(b.definition,b.journal,after))return {};
+            auto result=*b.definition.reward;inflight_->reward_claimed=true;return result;
+        }catch(...){return {};}
+    }
     void cancel_pending()noexcept{if(owner()&&!inflight_)pending_.reset();}
     void cancel(std::uint64_t token)noexcept{if(owner()&&pending_&&pending_->token==token)pending_.reset();}
     void fail(const Receipt& r)noexcept{if(owner()&&inflight_&&r.gate_==this&&r.token_==inflight_->token){poisoned_=true;inflight_.reset();pending_.reset();}}
     bool finish(const Receipt& r,const Scope& scope,const stock_quest::View& after,const BagStamp& bags)noexcept{
         if(poisoned()||!inflight_||r.gate_!=this||r.token_!=inflight_->token)return false;
-        try{const auto& b=inflight_->before;if(same_scope(b.scope,scope)&&valid(bags,scope)&&b.bags==bags&&transition(b.definition,b.journal,after)){inflight_.reset();return true;}}catch(...){}
+        try{const auto& b=inflight_->before;if(same_scope(b.scope,scope)&&valid(bags,scope)&&bool(b.definition.reward)==inflight_->reward_claimed&&projected_bags(b.definition,scope,b.bags)==std::optional<BagStamp>(bags)&&transition(b.definition,b.journal,after)){inflight_.reset();return true;}}catch(...){}
         fail(r);return false;
     }
 };

@@ -1,7 +1,7 @@
 // Explicit, separate local intent state. A candidate member is never an OX
 // player. Both processes must have independent local configuration.
 bool observer_actions_guest=false;
-std::optional<personal::Binding> observer_actions_expected;
+std::vector<personal::Binding> observer_actions_expected;
 Clock::time_point observer_actions_at{};
 std::optional<observer_action::Frame> observer_pair_claim,observer_action_pending;
 bool observer_pair_accepted=false,observer_pair_answered=false;

@@ -2,6 +2,9 @@
 // script-admitted role. Included only in the explicit matched native Actor TU.
 #include "prepared_guest_body_config_native.hpp"
 #include "prepared_guest_view_native.hpp"
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+#include "managed_avatar_native.hpp"
+#endif
 #include "PHMovementControl.h"
 #include "CharacterPhysicsSupport.h"
 #include "PHSoundPlayer.h"
@@ -23,6 +26,10 @@ struct HostParticipant::Resources {
     std::string name;shared_str previous_outfit;
     bool previous_invisible{},complete{};
     std::array<u16,12> rig{};
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    managed_avatar::StockAnimation animation;
+    std::optional<bool> exact_visual_available;
+#endif
     Resources(guest_actor::body_config::NativeConfig cfg,const IPHWorld* w,const Fvector& p)
         :config(std::move(cfg)),world(w),foot(p){}
 };

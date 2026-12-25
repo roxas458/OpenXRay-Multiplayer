@@ -32,9 +32,10 @@ int main(int argc,char** argv){
     const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,"local-"+session),wire_version};
     const auto level=campaign_level_id(profile.adapter);const auto member=dropin_member::binding(transfer,profile,*campaign);CHECK(member);
     personal::Store store(root);CHECK(store.join(*member,personal::Arrival::first).status==personal::Status::created);
+    const bool managed_case=argc==2&&std::string_view(argv[1])=="--managed-edge";
     CMemoryWriter w;
     w.open_chunk(ALIFE_CHUNK_DATA);w.w_u32(ALIFE_VERSION);w.close_chunk();
-    w.open_chunk(GAME_TIME_CHUNK_DATA);w.w_u64(0x0123456789abcdefULL);w.w_float(12.0f);w.w_float(10.0f);w.close_chunk();
+    w.open_chunk(GAME_TIME_CHUNK_DATA);const u32 time_pos=w.tell();w.w_u64(0x0123456789abcdefULL);w.w_float(12.0f);w.w_float(10.0f);w.close_chunk();
     w.open_chunk(SPAWN_CHUNK_DATA);w.open_chunk(0);w.w_stringZ("all");w.w(world.spawn.data(),sizeof(world.spawn));
     w.close_chunk();w.open_chunk(1);w.w_u32(0);w.close_chunk();w.close_chunk();
     w.open_chunk(OBJECT_CHUNK_DATA);w.w_u32(1);w.w_u16(8);w.w_u16(M_SPAWN);w.w_stringZ("actor");w.w_u16(2);w.w_u16(M_UPDATE);w.close_chunk();
@@ -48,13 +49,14 @@ int main(int argc,char** argv){
     int server,scene,story,actor;hor::Owner owner{&server,&scene,&story,&actor,world,77,level,1,0,0};
     bootstrap::BaselineId base{owner.epoch,level,image->receipt,image->bytes.size(),1};
     const auto m=dropin_local::describe(profile,world,*campaign,base);CHECK(m&&dropin_local::publish(transfer,*m,image));
-    CHECK(store.seal_checkpoint(profile,*campaign,{level,image->receipt,image->bytes.size()},{{*member,1,personal::starter()}}).status==personal::Status::created);
+    auto personal_state=managed_case?personal::managed_starter():personal::starter();
+    if(managed_case)personal_state.money=321;
+    CHECK(store.seal_checkpoint(profile,*campaign,{level,image->receipt,image->bytes.size()},{{*member,1,personal_state}}).status==personal::Status::created);
     save_world_witness::Ledger ledger;auto sample=std::make_shared<save_world_witness::Sample>();
     sample->party={world,owner.epoch,level,owner.actor_id,{1}};sample->objects.push_back({owner.actor_id,UINT16_MAX,UINT16_MAX,1});
     sample->journal={1,0,8,90};sample->object_digest=91;auto proof=ledger.seal(sample,sample->party,*campaign,base,facts->objects);CHECK(proof);
     hor::Gate gate;hor::Recovery restore;
-    CHECK(gate.arm(owner,hor::Life::alive,{*m,*proof,image,transfer}));
-    const bool managed_case=argc==2&&std::string_view(argv[1])=="--managed-edge";
+    CHECK(gate.arm(owner,hor::Life::alive,{*m,*proof,image,transfer,managed_case}));
     const auto story_life=managed_case?hor::Life::alive:hor::Life::dead;
     if(managed_case){
         // Native RTC, exact stock reader and post-load witness below are real;
@@ -69,7 +71,7 @@ int main(int argc,char** argv){
         const auto death=gate.observe(owner,hor::Life::dead);CHECK(death&&death->eligible);
     }
     auto confirmed=gate.take_death();CHECK(confirmed&&restore.offer(std::move(*confirmed)));
-    const hor::Context live{owner,profile,transfer};
+    const hor::Context live{owner,profile,transfer,managed_case};
     const bool auto_case=argc==2&&std::string_view(argv[1])=="--auto-fixture";
     hor::AutoFixture automatic(auto_case,std::getenv("OXRMP_DEV_FIXTURE_HOST_AUTO_RECOVERY"));
     CHECK(automatic.enabled()==auto_case);
@@ -98,6 +100,41 @@ int main(int argc,char** argv){
     CHECK(restore.event_ended(111));
     int restored_story,restored_actor;auto replacement=live;replacement.owner.story=&restored_story;replacement.owner.actor=&restored_actor;replacement.owner.world_epoch=0;
     CHECK(restore.finish(replacement,hor::Life::alive));
+    if(managed_case){
+        auto resume=restore.take_resume();CHECK(resume&&!restore.take_resume());
+        replacement.owner.world_epoch=3;
+        const hor::StockFacts source{stock->world,stock->campaign,stock->key,stock->actor};
+        CHECK(resume->current(replacement,source));
+        auto slot=resume->prepare(replacement,source,2);
+        CHECK(slot&&resume->enter(slot->c_str(),replacement,source)&&!resume->enter(slot->c_str(),replacement,source));
+        // A second actual stock CMemoryWriter/RTC/file output, with a new
+        // engine time and no guest profile/stock inventory in its byte stream.
+        // The freshly witnessed live graph remains a cold fixture.
+        CMemoryWriter second;second.w(w.pointer(),n);second.seek(time_pos);second.w_u64(0x0123456789abcdf0ULL);
+        second.seek(n);
+        const auto nextFacts=host_save_baseline::inspect(second.pointer(),n);
+        CHECK(nextFacts&&nextFacts->lineage==*campaign&&nextFacts->game_time!=facts->game_time);
+        std::vector<std::uint8_t> second_compressed(rtc_csize(n));
+        const auto second_size=rtc_compress(second_compressed.data(),second_compressed.size(),second.pointer(),n);
+        CHECK(second_size&&second_size<=second_compressed.size());
+        const auto fresh=party_disk::capture(h.data(),second_compressed.data(),second_size);
+        CHECK(fresh&&fresh->receipt!=pin->receipt);
+        CHECK(checkpoint_file::publish(saves,*slot,h,second_compressed.data(),second_size));
+        CHECK(!checkpoint_file::publish(saves,*slot,h,compressed.data(),size));
+        const auto group=pending_inventory::capture_startup(pending_inventory::Approval::returning,false,
+            pending_inventory::StartupSource{profile,*campaign,source.key,*member,root},{},true);
+        CHECK(group.state==personal_checkpoint_native::CaptureState::captured&&group.members.size()==1&&group.members.front().state==personal_state);
+        const personal::CheckpointKey fresh_key{level,fresh->receipt,fresh->bytes.size()};
+        CHECK(store.seal_checkpoint(profile,*campaign,fresh_key,group.members).status==personal::Status::created);
+        bootstrap::BaselineId fresh_id{owner.epoch,level,fresh->receipt,fresh->bytes.size(),2};
+        const auto new_manifest=dropin_local::describe(profile,world,*campaign,fresh_id);
+        CHECK(new_manifest&&dropin_local::publish(transfer,*new_manifest,fresh));
+        CHECK(!resume->current(replacement,source)); // latest native export is the new image, never retry old witness
+        const auto rejoin=pending_inventory::prepare(store,profile,*campaign,fresh_key,*member,pending_inventory::Approval::returning,[]{return true;},true);
+        CHECK(rejoin&&rejoin->size()==1&&rejoin->front().state==personal_state);
+        auto loaded_new=dropin_local::read(transfer,profile,fresh_id);CHECK(loaded_new&&dropin_local::same(*loaded_new,*new_manifest));
+        std::puts("NATIVE_REJOIN_EXPORT_OK fresh RTC/stock byte publication, one-shot writer, separate durable returning group");
+    }
     std::puts(managed_case?"NATIVE_MANAGED_RECOVERY_OK living host, checked stock RTC/IReader/lineage, controlled guest terminal edge; no retail restart":auto_case?"NATIVE_HOST_ONLY_AUTO_FIXTURE_OK bounded timer with native writer/RTC/IReader, controlled graph/actor observations, no retail restart":
         "NATIVE_HOST_ONLY_RECOVERY_OK stock CMemoryWriter/RTC/IReader header and exact bytes+lineage; graph/actor facts are controlled fixtures; no retail restart");
 }

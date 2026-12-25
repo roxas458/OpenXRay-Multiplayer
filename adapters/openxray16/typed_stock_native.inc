@@ -3,6 +3,7 @@
 #include "typed_stock_native.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
 #include "managed_supply_hooks.hpp"
+#include "personal_currency_native.hpp"
 #endif
 #include "managed_relation_native.hpp"
 #include "prepared_guest_view_contract.hpp"
@@ -410,8 +411,26 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             if(!pass){unsupported=true;break;}
             if(!n.condition.empty())frame.reviewed.emplace(n.id,std::move(condition_shape));
             if(*pass)frame.eligible.insert(n.id);
-            if(!n.info.empty()&&n.action.empty()&&*pass){CGameTask* root=nullptr;auto d=derive_info(frame.graph.id,n.id,n.info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root);
-                if(d){frame.effects.emplace(n.id,std::move(*d));roots.emplace(n.id,root);}}
+            if(!n.info.empty()&&*pass){CGameTask* root=nullptr;auto d=derive_info(frame.graph.id,n.id,n.info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root);
+                if(!d)continue;
+                if(!n.action.empty()){
+                    // Only the original terminal member's direct native mint
+                    // reward, alongside a sole actual info-only stock finish.
+                    // Never re-run Lua; NPC transfer, item/cost, or unknown
+                    // script effects remain unselectable.
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+                    if(!s->managed||!roles->at(n.id)||!n.next.empty()||d->kind!=Kind::finish||!gb->custody||!GEnv.ScriptEngine)continue;
+                    const auto shape=stock_script_shape::review(GEnv.ScriptEngine->lua(),n.action,stock_script_shape::Role::root_action);
+                    if(!shape||shape->required||shape->debit||shape->credit||shape->money_transfer||!shape->money||
+                       !personal_currency::native::managed_mint_available(ticket,witness,*s,*gb->custody,shape->money))continue;
+                    d->reward=MintReward{n.action,shape->money};
+                    if(!projected_bags(*d,frame.scope,frame.bags))continue;
+#else
+                    continue;
+#endif
+                }
+                frame.effects.emplace(n.id,std::move(*d));roots.emplace(n.id,root);
+            }
         }
         // The narrow managed UI has eight selection keys. Keep only original
         // supported topics; never collapse an overflow into an implicit first.
@@ -440,8 +459,23 @@ void quarantine(const Gate::Receipt& receipt)noexcept{
 // canonical transaction; no native script dispatch and no new quest registry.
 Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,const Gate::Receipt& receipt,stock_quest::Window& exclusive,ActorReader read_actor=gs::verified_host_actor){
     const auto& d=v->proof.definition;auto* story=v->story;
+    if(d.reward){
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        const auto own=read_actor(ticket,witness);
+        if(!own||own->actor!=v->proof.scope.actor_object||!(visit_identity(own->scope)==v->proof.scope.managed)||
+           !v->proof.bags.guest.custody||
+           !personal_currency::native::managed_mint_available(ticket,witness,own->scope,*v->proof.bags.guest.custody,d.reward->amount)){
+            gate().deny_unstarted(receipt);return Status::personal_effect_unavailable;
+        }
+#else
+        gate().deny_unstarted(receipt);return Status::personal_effect_unavailable;
+#endif
+    }
+    // Same native game-owner frame: no common save/travel or participant
+    // destruction while a stock task and its private reward are being sealed.
+    struct EffectWindow{EffectWindow(){effect_window=true;}~EffectWindow(){effect_window=false;}} effect;
     // One exact stock host actor0 info operation, no original guest Lua,
-    // no task ID from wire, no payment or reward. Stock duplicate info
+    // no task ID from wire. Stock duplicate info
     // check guards the event echo and repeat across reconnect/save.
     oxrmp::native::invalidate_journal_observation();
     story->TransferInfo(d.give_info.c_str(),true);
@@ -469,7 +503,24 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     const auto near=contact(*guest,after->context,*scope);
     if(!near||near->object!=v->proof.scope.contact||near->agent!=v->proof.scope.agent||near->object->story_id()!=v->proof.scope.story){quarantine(receipt);return Status::requires_recovery;}
     const typed_stock_quest::Scope fresh{after->context,scope->peer,scope->native_actor,scope->native_client,near->object->ID(),near->object->story_id(),near->agent,scope->member.player(),scope->lease_life,scope->actor_life,scope->scene_life,scope->owner_life,near->object,scope->actor,scope->native_owner,visit_identity(*scope)};
-    const auto gb=bag(*guest,scope),hb=bag(*story);if(!gb||!hb||!gate().finish(receipt,fresh,*after,{*gb,*hb})){
+    auto gb=bag(*guest,scope),hb=bag(*story);if(!gb||!hb){quarantine(receipt);return Status::requires_recovery;}
+    if(d.reward){
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        // No money until the actual canonical stock transition is complete,
+        // other tasks and both bags are unchanged, and our owner receipt
+        // has been consumed once for exactly the original reward.
+        const auto mint=gate().claim_reward(receipt,fresh,*after,{*gb,*hb});
+        if(!mint||!gb->custody||!exclusive.clean()||
+           !personal_currency::native::managed_mint_reward(ticket,witness,*scope,*gb->custody,mint->amount)){
+            quarantine(receipt);return Status::requires_recovery;
+        }
+        gb=bag(*guest,scope);hb=bag(*story);after=canonical();
+        if(!after||!exclusive.clean()||!gb||!hb){quarantine(receipt);return Status::requires_recovery;}
+#else
+        quarantine(receipt);return Status::requires_recovery;
+#endif
+    }
+    if(!gate().finish(receipt,fresh,*after,{*gb,*hb})){
         quarantine(receipt);return Status::requires_recovery;}
     // Existing canonical owner-frame journal updater publishes the actual
     // native postcondition only. No synthetic guest dialogue/reward card.

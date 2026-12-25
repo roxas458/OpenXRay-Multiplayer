@@ -17,5 +17,7 @@ def hooks(actor, game_object):
     tail = b'        }\n\n        if (!just_before_destroy)\n            SelectBestWeapon(Obj);'
     actor = edit(actor, tail, b'            if (type == GE_OWNERSHIP_REJECT && !just_before_destroy && Level().CurrentEntity() == this)\n                oxrmp::ground_native::owner_drop(id);\n' + tail)
     retire = b'    oxrmp::native::retire_native_item(ID());'
-    game_object = edit(game_object, retire, retire + b'\n    oxrmp::ground_native::gone(ID());')
+    game_object = edit(game_object, retire, retire + b'\n    oxrmp::ground_native::stock_destroying(*this);\n    oxrmp::ground_native::gone(ID());')
+    parent = b'    VERIFY2(!new_parent || !old_parent, "Before set parent - execute H_SetParent(0)");'
+    game_object = edit(game_object,parent,parent+b'\n    oxrmp::ground_native::stock_parent_changing(*this,new_parent);')
     return actor, game_object

@@ -8,6 +8,7 @@
 #include "medkit.h"
 #include "FoodItem.h"
 #include "antirad.h"
+#include <type_traits>
 
 namespace oxrmp::managed_supply {
 // A protected stock supply has an actual local game object and actual CSE.
@@ -55,6 +56,18 @@ public:
         lifetime::Mark transaction_,unit_;
         Withdrawal(lifetime::Mark tx,lifetime::Mark u):transaction_(tx),unit_(u){}
     };
+    struct TransferScope {
+        Gate& gate;lifetime::Mark owner;Gate::RowTicket source,target;
+    };
+    class TransferReceipt {
+        friend class StockRuck;
+        lifetime::Mark source_,target_,unit_;
+        Gate::ChildTicket ticket_;
+        u16 original_{},destination_{},native_{};std::size_t original_index_{};
+        TransferReceipt(lifetime::Mark source,lifetime::Mark target,lifetime::Mark unit,Gate::ChildTicket ticket,
+                        u16 original,u16 destination,u16 native,std::size_t index)
+            :source_(source),target_(target),unit_(unit),ticket_(ticket),original_(original),destination_(destination),native_(native),original_index_(index){}
+    };
 private:
     struct Unit {
         personal::Kind kind;u16 logical;
@@ -65,7 +78,7 @@ private:
     CActor& actor_;CInventory& inv_;CSE_ALifeCreatureActor& se_;xrClientData& client_;u32& money_;
     struct Pending {std::size_t index; lifetime::Owner transaction;};
     std::optional<Pending> pending_;
-    std::vector<Unit> units_; bool attached_{};
+    std::vector<Unit> units_; lifetime::Owner identity_;bool attached_{};
     personal::State source_;
     const CInifile* settings_{pSettings};
     static std::unique_ptr<LocalUnit> create_local(const resident_inventory::SupplyRecipe& r){
@@ -101,7 +114,93 @@ private:
         if(in_escrow)return e.ID_Parent==UINT16_MAX&&!o.H_Parent()&&!i.m_pInventory&&i.CurrPlace()==eItemPlaceUndefined;
         return e.ID_Parent==se_.ID&&o.H_Parent()==&actor_&&i.m_pInventory==&inv_&&i.CurrPlace()==eItemPlaceRuck;
     }
+    std::optional<TransferReceipt> move_unit(StockRuck& target,std::size_t n,u16 keep_logical,
+        const TransferScope& scope,const Exact& exact,const std::function<bool()>& current,std::optional<std::size_t> put_back={}){
+        // No public caller exists in the one-paired-member runtime. A future
+        // live caller must prove two current admitted roles, same scene,
+        // full grouped save eligibility and no action/recovery fence.
+        if(this==&target||&actor_==&target.actor_||&se_==&target.se_||&client_==&target.client_||
+           &actor_==g_actor||&target.actor_==g_actor||!current||!exact||n>=units_.size()||!scope.owner.alive())return {};
+        if(!units_[n].ticket)return {};
+        const auto src=identity_.mark(),dst=target.identity_.mark(),chosen=units_[n].born.mark();
+        const auto before_ticket=*units_[n].ticket;
+        // A trusted owner proof can withdraw a participant while checking.
+        // Re-read the weak births and exact ticket before any native use.
+        bool proven=false;try{proven=current();}catch(...){return {};}
+        if(!proven||!src.alive()||!dst.alive()||n>=units_.size()||!units_[n].born.mark().same(chosen)||
+           !units_[n].ticket||!units_[n].ticket->same(before_ticket))return {};
+        try{if(!capture(exact)||!target.capture(exact)||target.units_.size()>=personal::capacity)return {};}
+        catch(...){return {};}
+
+        const auto& a=actor_.Position();const auto& b=target.actor_.Position();
+        for(float c:{a.x,a.y,a.z,b.x,b.y,b.z})if(!std::isfinite(c)||std::abs(c)>1000000.f)return {};
+        if(a.distance_to_sqr(b)>4.f)return {};
+        auto& candidate=units_[n];const auto old=candidate.logical;const auto kind=candidate.kind;
+        if(!candidate.ticket||!exact(*candidate.entity)||!unit_ok(candidate,true))return {};
+        float weight=candidate.local->item().Weight();
+        for(const auto& u:target.units_)weight+=u.local->item().Weight();
+        if(!std::isfinite(weight)||!std::isfinite(target.inv_.GetMaxWeight())||weight>target.inv_.GetMaxWeight())return {};
+        u16 logical=keep_logical;
+        if(!logical){
+            for(const auto& u:target.units_)if(u.kind==kind){logical=u.logical;break;}
+            // At most 64 items are carried; there is always a free small
+            // profile ID. This is not a native server ID.
+            if(!logical)for(u16 i=1;i<=personal::capacity+1;++i){
+                if(std::none_of(target.units_.begin(),target.units_.end(),[i](const Unit& u){return u.logical==i;})){logical=i;break;}
+            }
+        }
+        if(!logical||std::any_of(target.units_.begin(),target.units_.end(),[&](const Unit& u){return u.logical==logical&&u.kind!=kind;}))return {};
+        auto at=static_cast<std::size_t>(std::upper_bound(target.units_.begin(),target.units_.end(),logical,
+            [](u16 id,const Unit& u){return id<u.logical;})-target.units_.begin());
+        if(put_back){
+            const auto first=static_cast<std::size_t>(std::lower_bound(target.units_.begin(),target.units_.end(),logical,
+                [](const Unit& u,u16 id){return u.logical<id;})-target.units_.begin());
+            if(*put_back<first||*put_back>at)return {};
+            at=*put_back;
+        }
+        const auto size=target.units_.size()+1;
+        // Reserve all possible growth BEFORE the one-way ownership change.
+        // On failed allocations no item, ticket or parent has changed.
+        try{target.units_.reserve(size);target.inv_.m_all.reserve(size);target.inv_.m_ruck.reserve(size);target.se_.children.reserve(size);}
+        catch(...){return {};}
+        if(!scope.owner.alive()||!shape(se_)||!target.shape(target.se_)||!exact(*candidate.entity))return {};
+        const auto native=candidate.entity->ID;const auto unit=candidate.born.mark();
+        auto ticket=scope.gate.move_child(scope.owner,
+            {scope.source,se_.ID,static_cast<CSE_Abstract*>(&se_),static_cast<IClient*>(&client_)},
+            {scope.target,target.se_.ID,static_cast<CSE_Abstract*>(&target.se_),static_cast<IClient*>(&target.client_)},
+            *candidate.ticket,native,static_cast<const CSE_Abstract*>(candidate.entity.get()),unit);
+        if(!ticket)return {}; // no post-move callback, allocation or script
+        static_assert(std::is_nothrow_move_constructible_v<Unit>&&std::is_nothrow_move_assignable_v<Unit>);
+        auto moved=std::move(candidate);units_.erase(units_.begin()+n);
+        inv_.m_all.erase(inv_.m_all.begin()+n);inv_.m_ruck.erase(inv_.m_ruck.begin()+n);se_.children.erase(se_.children.begin()+n);
+        auto& item=moved.local->item();auto& entity=*moved.entity;
+        moved.logical=logical;moved.ticket=*ticket;moved.local->parent(&target.actor_);
+        item.m_pInventory=&target.inv_;entity.owner=&target.client_;entity.ID_Parent=target.se_.ID;
+        target.inv_.m_all.insert(target.inv_.m_all.begin()+at,&item);target.inv_.m_ruck.insert(target.inv_.m_ruck.begin()+at,&item);
+        target.se_.children.insert(target.se_.children.begin()+at,native);target.units_.insert(target.units_.begin()+at,std::move(moved));
+        inv_.CalcTotalWeight();inv_.InvalidateState();target.inv_.CalcTotalWeight();target.inv_.InvalidateState();
+        if(!shape(se_)||!target.shape(target.se_))std::terminate(); // impossible after the prechecked synchronous pointer edits
+        return TransferReceipt(src,dst,unit,*ticket,old,logical,native,n);
+    }
 public:
+    // Only native trusted host code may choose a carried supply by its
+    // *logical* row. Failure leaves both memberships and their Gate tickets
+    // unchanged. The stock CSE and game-object pointer/ID never leave custody.
+    std::optional<TransferReceipt> transfer_one(StockRuck& to,u16 logical,personal::Kind kind,
+        const TransferScope& scope,const Exact& exact,const std::function<bool()>& current){
+        auto it=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return u.logical==logical&&u.kind==kind;});
+        return it==units_.end()?std::nullopt:move_unit(to,it-units_.begin(),0,scope,exact,current);
+    }
+    // A precise inverse moves THAT actual unit, not an arbitrary matching
+    // item from a stack. Returning it generates a new ownership ticket. An
+    // ABA/reused ID or already-consumed receipt cannot replay the move.
+    bool return_exact(StockRuck& original,const TransferReceipt& receipt,const TransferScope& scope,
+        const Exact& exact,const std::function<bool()>& current){
+        if(!original.identity_.mark().same(receipt.source_)||!identity_.mark().same(receipt.target_))return false;
+        auto it=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return u.entity&&u.local&&u.ticket&&
+            u.ticket->same(receipt.ticket_)&&u.born.mark().same(receipt.unit_)&&u.entity->ID==receipt.native_&&u.logical==receipt.destination_;});
+        return it!=units_.end()&&bool(move_unit(original,it-units_.begin(),receipt.original_,scope,exact,current,receipt.original_index_));
+    }
     StockRuck(CActor& a,CSE_ALifeCreatureActor& se,xrClientData& c,u32& money):actor_(a),inv_(a.inventory()),se_(se),client_(c),money_(money){}
     StockRuck(const StockRuck&)=delete;StockRuck& operator=(const StockRuck&)=delete;
     ~StockRuck(){if(attached_)std::terminate();}

@@ -97,6 +97,31 @@ int main(){
     }
     OwnerFixture empty_attached;CHECK(empty_attached.install()&&empty_attached.gate.attached(empty_attached.owner.mark()));
     CHECK(empty_attached.gate.before(ng::Target::level(&empty_attached.level),ng::Boundary::save)&&empty_attached.calls==0);
+    {
+        OwnerFixture f;CHECK(f.install()&&f.stage());
+        auto& gate=f.gate;int second_client{},second_actor{},item{};lifetime::Owner cl,actor,birth,foreign;
+        auto c=gate.track_candidate(f.owner.mark(),&second_client,cl.mark());CHECK(c);
+        auto r=gate.track_row(f.owner.mark(),*c,8,&second_actor,actor.mark());CHECK(r);
+        auto t=gate.track_child(f.owner.mark(),*f.row,19,&item,birth.mark());CHECK(t);
+        const ng::Gate::ChildOwner a{*f.row,7,&f.entity,&f.client},b{*r,8,&second_actor,&second_client};
+        auto wrong=b;wrong.client=&f.client;
+        CHECK(!gate.move_child(f.owner.mark(),a,wrong,*t,19,&item,birth.mark()));
+        CHECK(!gate.move_child(f.owner.mark(),a,b,*t,19,&item,foreign.mark()));
+        bool rejected=false;std::thread other([&]{rejected=!gate.move_child(f.owner.mark(),a,b,*t,19,&item,birth.mark());});other.join();CHECK(rejected);
+        std::array<int,64> filled{};std::array<lifetime::Owner,64> births;
+        std::array<std::optional<ng::Gate::ChildTicket>,64> tickets;
+        for(std::size_t n=0;n<filled.size();++n){tickets[n]=gate.track_child(f.owner.mark(),*r,100+n,&filled[n],births[n].mark());CHECK(tickets[n]);}
+        CHECK(!gate.move_child(f.owner.mark(),a,b,*t,19,&item,birth.mark()));
+        for(const auto& held:tickets)CHECK(gate.untrack_child(f.owner.mark(),*held));
+        CHECK(gate.exclude_connect(&f.server,19,&item));
+        auto moved=gate.move_child(f.owner.mark(),a,b,*t,19,&item,birth.mark());CHECK(moved&&!moved->same(*t));
+        CHECK(gate.exclude_connect(&f.server,19,&item)&&!gate.untrack_child(f.owner.mark(),*t)&&!gate.untrack_row(f.owner.mark(),*r));
+        CHECK(!gate.move_child(f.owner.mark(),b,a,*t,19,&item,birth.mark()));
+        auto back=gate.move_child(f.owner.mark(),b,a,*moved,19,&item,birth.mark());CHECK(back&&!back->same(*moved)&&!back->same(*t));
+        CHECK(!gate.untrack_child(f.owner.mark(),*moved)&&!gate.untrack_row(f.owner.mark(),*f.row));
+        CHECK(gate.untrack_child(f.owner.mark(),*back)&&gate.untrack_row(f.owner.mark(),*r)&&gate.untrack_candidate(f.owner.mark(),*c));
+        CHECK(gate.before(ng::Target::server(&f.server),ng::Boundary::server_clear)&&f.order);
+    }
     CHECK(!empty_attached.gate.attached(empty_attached.owner.mark())&&!empty_attached.gate.track_candidate(empty_attached.owner.mark(),&empty_attached.client,empty_attached.client_life.mark()));
     OwnerFixture candidate_only;CHECK(candidate_only.install()&&candidate_only.stage(false));
     CHECK(candidate_only.gate.staged_client(&candidate_only.server,&candidate_only.client)&&candidate_only.gate.has_staged_clients(&candidate_only.server));

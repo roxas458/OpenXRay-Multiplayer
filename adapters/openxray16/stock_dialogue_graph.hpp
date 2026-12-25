@@ -65,15 +65,22 @@ struct Frame{
     std::string npc_label;
 };
 inline bool valid(const Frame& f){
-    if(!valid_dialogue_label(f.npc_label,dialogue_name_max)||!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!roles(f.graph))return false;
+    const auto parity=roles(f.graph);
+    if(!valid_dialogue_label(f.npc_label,dialogue_name_max)||!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!parity)return false;
     for(const auto& k:f.eligible)if(!f.graph.get(k))return false;
     std::set<std::string> requires_review;
     if(!f.graph.condition.empty())requires_review.insert("");
     for(const auto& n:f.graph.nodes)if(!n.condition.empty())requires_review.insert(n.id);
     std::set<std::string> actual;for(const auto& [key,shape]:f.reviewed){if(shape.empty()||shape.size()>128)return false;actual.insert(key);}
     if(actual!=requires_review)return false;
-    for(const auto& [id,d]:f.effects){const auto* n=f.graph.get(id);if(!n||n->info.empty()||!n->action.empty()||d.dialogue!=f.graph.id||
-       d.phrase!=id||d.give_info!=n->info||!tq::compatible(d,f.journal))return false;}
+    for(const auto& [id,d]:f.effects){const auto* n=f.graph.get(id);if(!n||n->info.empty()||d.dialogue!=f.graph.id||
+       d.phrase!=id||d.give_info!=n->info||!tq::compatible(d,f.journal)||!tq::projected_bags(d,f.scope,f.bags))return false;
+        if(d.reward){
+            // Exact terminal member speech only. Never pay an NPC or skip
+            // an intermediate original action in order to reach a task.
+            if(n->action!=d.reward->action||!n->next.empty()||!parity->at(id))return false;
+        }else if(!n->action.empty())return false;
+    }
     return true;
 }
 inline bool same(const Frame& a,const Frame& b){
@@ -97,7 +104,9 @@ class Session final{
     }
     static bool viable(const Frame& f,const Node& n,std::map<std::string,bool>& memo){
         auto old=memo.find(n.id);if(old!=memo.end())return old->second;
-        bool ok=false;if(eligible(f,n)&&n.action.empty()){
+        const auto effect=f.effects.find(n.id);
+        const bool reward=effect!=f.effects.end()&&effect->second.reward&&effect->second.reward->action==n.action;
+        bool ok=false;if(eligible(f,n)&&(n.action.empty()||reward)){
             if(n.next.empty())ok=n.info.empty()||f.effects.count(n.id);
             else if(const auto* npc=npc_after(f,n)){
                 if(!npc->action.empty())ok=false; // it remains an eligible NPC reply, never skip it to resolve a random tie

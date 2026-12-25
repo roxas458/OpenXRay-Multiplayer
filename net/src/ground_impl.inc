@@ -38,11 +38,11 @@ void ground_promote(std::uint64_t owner,GroundOwner& row,Clock::time_point now,b
         row.next_canonical=now+std::chrono::milliseconds(100);
     }
 }
-bool ground_observe(const ground_loot::Frame& f,const Pose& pose,bool fresh){
-    if(!ground_open()||f.level!=level()||f.generation!=ground_generation || !roster.count(f.owner))return false;
+bool ground_observe(const ground_loot::Frame& f,const Pose& pose,bool fresh,bool local_source=false){
+    if(!ground_open()||f.level!=level()||f.generation!=ground_generation || !roster.count(f.owner)||local_source!=(f.owner==self)||(local_source&&!server))return false;
     auto& row=ground_owners[f.owner];
     if(row.canonical.revision==UINT32_MAX)return false;
-    if(!row.observations.accept(f,pose.position,fresh&&pose.health&&valid_pose(pose)))return false;
+    if(!(local_source?row.observations.accept_host(f):row.observations.accept(f,pose.position,fresh&&pose.health&&valid_pose(pose))))return false;
     row.sampled=Clock::now();
     // The local host API already limits its own sampling and expects immediate
     // visibility. Remote owners are promoted once, after all pending events.

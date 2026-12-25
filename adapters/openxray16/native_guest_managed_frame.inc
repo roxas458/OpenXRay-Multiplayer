@@ -173,10 +173,10 @@ bool frame_managed(const Handle& h,const Lease& lease,const personal::Binding& b
     if(solved){
         // Independent exact native owner's same-step Body/CForm/AI readback
         // must agree with the actual movement controller sample.
-        const auto actual=r->participant->observe_body();
+        const auto actual=r->participant->observe_body(*solved);
         if(!actual||actual->step!=solved->step||!(actual->body==solved->body)||actual->pitch!=solved->pitch)return false;
         r->actor->apply({actual->body,actual->pitch});r->managed->solved=*solved;
-        if(!managed_hooks_.feedback(lease,role,{{actual->body,actual->pitch},actual->step,solved->moving,solved_direction(*solved)}))return false;
+        if(!managed_hooks_.feedback(lease,role,{{actual->body,actual->pitch},actual->step,solved->moving,solved_direction(*solved),actual->rig}))return false;
         if(!verify(h,lease,binding))return false;
         const auto proof=evidence(h,lease,binding);if(!proof||!gate_ready())return false;
         (void)endpoint_.publish_guest_actor(*proof); // actual solved OV1/OV2, NOT a role grant

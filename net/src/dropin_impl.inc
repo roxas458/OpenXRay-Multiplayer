@@ -6,7 +6,10 @@ std::optional<lifetime::Owner> observer_link;
 std::optional<bootstrap::Host> probe_host;
 std::optional<bootstrap::Guest> probe_guest;
 struct ObserverActions {
-    bool attempted=false,paired=false;
+    bool attempted=false;
+    // The precise member accepted on this grant, never a global current
+    // profile and never rewritten by another player's local enrollment.
+    std::optional<personal::Binding> binding;
     std::uint32_t sequence{};
     std::optional<observer_action::Frame> pending;
     Clock::time_point request_at{};

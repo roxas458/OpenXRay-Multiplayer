@@ -2,6 +2,10 @@
 #if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
 #include "oxrmp/native_guest_actor.hpp"
 #include "pending_resident_book.hpp"
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+#include "managed_avatar.hpp"
+namespace oxrmp::guest_motion {struct SolvedBody;}
+#endif
 #include <thread>
 class CActor;
 class CSE_Abstract;
@@ -57,7 +61,7 @@ class HostParticipant final {
     std::optional<lifetime::Owner> active_body_life_;
     lifetime::Mark active_role_;
     bool active_body_bound_=false;
-    struct ActiveSample {companion_input::BodyPose body;std::int16_t pitch;std::uint64_t step;double path_distance;};
+    struct ActiveSample {companion_input::BodyPose body;std::int16_t pitch;std::uint64_t step;double path_distance;std::optional<managed_avatar::Frame> rig;};
     std::optional<ActiveSample> active_sample_;
     bool activate_body(const lifetime::Mark& managed_role);
     bool apply_static_impact(u64 after,u64 step,bool eligible);
@@ -65,7 +69,7 @@ class HostParticipant final {
     bool body_native_exact(u64& step)const noexcept;
     bool active_body_intact()const noexcept;
     std::optional<lifetime::Mark> active_body_witness()const noexcept;
-    std::optional<ActiveSample> observe_body();
+    std::optional<ActiveSample> observe_body(const guest_motion::SolvedBody&);
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     bool primary_motion_pair(bool arm)const noexcept;
 #endif

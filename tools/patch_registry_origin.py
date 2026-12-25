@@ -31,7 +31,7 @@ def registry_origin_edits(engine,checkpoints):
     change('alife_switch_manager.cpp','    object->m_bOnline = false;', '    oxrmp::origin::scene_gone(object->ID);\n    object->m_bOnline = false;')
     s='alife_storage_manager.cpp'
     change(s,'#include "party_rollback_hooks.hpp"','#include "party_rollback_hooks.hpp"\n#include "registry_origin_hooks.hpp"',True)
-    change(s,'    std::optional<oxrmp::host_save_baseline::SourceFacts> baselineFacts;', '    oxrmp::origin::WriterPass originPass(verify && !exclusive && oxrmp::party_rollback::watch_host_baseline());\n    std::optional<oxrmp::host_save_baseline::SourceFacts> baselineFacts;',True)
+    change(s,'    std::optional<oxrmp::host_save_baseline::SourceFacts> baselineFacts;', '    oxrmp::origin::WriterPass originPass(verify && (!exclusive || rejoin) && oxrmp::party_rollback::watch_host_baseline());\n    std::optional<oxrmp::host_save_baseline::SourceFacts> baselineFacts;',True)
     change(s,'    const bool party_recovery_match=', '    oxrmp::origin::load_input(stream->begin(),stream->length());\n    const bool party_recovery_match=',True)
     change(s,'    VERIFY(graph().actor());','    VERIFY(graph().actor());\n    if(graph().actor()) oxrmp::origin::stock_load_completed();',True)
     return files

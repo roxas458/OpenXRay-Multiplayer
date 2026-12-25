@@ -76,6 +76,19 @@ int main(){
     auto required_fee=f;required_fee.graph.nodes[1].action="require_fee";CHECK(!pay.begin(required_fee,now));
     auto random_fee=ambiguous;random_fee.graph.nodes.back().action="require_fee";CHECK(!pay.begin(random_fee,now));
     auto paid_info=f;paid_info.graph.nodes.back().action="issue_reward";CHECK(!sd::valid(paid_info)); // cannot claim an unpaid effect
+    auto reward=f;
+    reward.scope.managed=tq::ManagedVisit{1,2,3,&body};
+    reward.bags.guest.custody=personal::State{};reward.bags.guest.custody->money=100;
+    reward.graph.nodes.pop_back();reward.eligible.erase("4");
+    auto& turn_in=reward.graph.nodes[2];turn_in.next.clear();turn_in.info="done_info";turn_in.action="stock_reward";
+    const JournalKey task_key{journal_capture::content("stock_task"),100,0};
+    reward.journal.roots.emplace(task_key,&story);reward.journal.book.rows.push_back({task_key,0,QuestPhase::active,true,"Task",""});
+    auto rewarded=grant;rewarded.kind=tq::Kind::finish;rewarded.root=task_key;rewarded.give_info="done_info";rewarded.phrase="2";rewarded.label="Yes";rewarded.reward=tq::MintReward{"stock_reward",100};
+    reward.effects={{"2",rewarded}};CHECK(sd::valid(reward));offer=pay.begin(reward,now);CHECK(offer);
+    first=pay.choose(reward,offer->token,"0",now);CHECK(first&&first->next&&first->next->options.size()==2);
+    done=pay.choose(reward,first->next->token,"2",now);CHECK(done&&done->quest&&done->quest->reward==rewarded.reward);
+    auto wrong_action=reward;wrong_action.graph.nodes[2].action="unknown_action";CHECK(!sd::valid(wrong_action));
+    auto wrong_scope=reward;wrong_scope.scope.managed.reset();CHECK(!sd::valid(wrong_scope));
     lease.retire();CHECK(!s.current(unavailable,now));
     std::cout<<"STOCK_DIALOGUE_GRAPH_OK exact alternating source graph, one terminal effect, replay/ambiguity/expiry rejected\n";
 }

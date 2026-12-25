@@ -104,12 +104,13 @@ int run(){
         }
         // Deliberately non-stock actual ODE statics, not only the xrPhysics
         // mirror values. Both normal success and failed receipt must restore.
-        dxWorld::gravity[0]=.25f;dxWorld::gravity[1]=-3.25f;dxWorld::gravity[2]=.75f;
-        dxWorld::global_erp=.3f;dxWorld::global_cfm=.0003f;dxWorld::qs.num_iterations=21;
+        const dOXRMPWorldGlobals initial{{.25f,-3.25f,.75f,.125f},.3f,.0003f,21};
+        dWorldOXRMPSetStaticSettings(&initial);
         dWorldSetAutoEnableDepthSF1(nullptr,7);
         const auto inverse=[](){
-            return dxWorld::gravity[0]==.25f&&dxWorld::gravity[1]==-3.25f&&dxWorld::gravity[2]==.75f&&
-                dxWorld::global_erp==.3f&&dxWorld::global_cfm==.0003f&&dxWorld::qs.num_iterations==21&&dWorldGetAutoEnableDepthSF1(nullptr)==7;
+            dOXRMPWorldGlobals actual{};dWorldOXRMPGetStaticSettings(&actual);
+            return actual.gravity[0]==.25f&&actual.gravity[1]==-3.25f&&actual.gravity[2]==.75f&&actual.gravity[3]==.125f&&
+                actual.erp==.3f&&actual.cfm==.0003f&&actual.iterations==21&&dWorldGetAutoEnableDepthSF1(nullptr)==7;
         };
         space.GetStaticTris()[0].material=7;CHECK(!oxrmp_prepare_physics_world(&space,&list)&&!physics_world());space.GetStaticTris()[0].material=0;
         SceneLight light(persistent.SpatialSpace);light.spatial_register();CHECK(persistent.SpatialSpace.Stats.ObjectCount==1);

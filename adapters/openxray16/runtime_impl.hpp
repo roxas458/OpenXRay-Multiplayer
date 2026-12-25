@@ -261,10 +261,14 @@ void frame(CActor* actor,const char* level) {
                 const auto base=actor->GetDefaultVisualOutfit();
                 const auto name=npc_scene::host_model(base.c_str()?base.c_str():"");
                 string_path path;const auto asset=name+".ogf";
-                if(!name.empty()&&FS.path_exist("$game_meshes$")&&!FS.m_Flags.test(CLocatorAPI::flNeedRescan)&&
-                   FS.exist(path,"$game_meshes$",asset.c_str()))
-                    for(const auto& r:resident::pending_residents().body_presentations())
-                        rows.push_back({r.lease,r.pose,model_id(name),r.moving,r.direction});
+                if(FS.path_exist("$game_meshes$")&&!FS.m_Flags.test(CLocatorAPI::flNeedRescan)){
+                    const auto fallback=!name.empty()&&FS.exist(path,"$game_meshes$",asset.c_str())?model_id(name):0;
+                    for(const auto& r:resident::pending_residents().body_presentations()){
+                        const auto exact=r.actual&&FS.exist(path,"$game_meshes$",(r.actual->model+".ogf").c_str())?r.actual->bones.model:0;
+                        const auto model=r.actual?exact:fallback;
+                        if(model)rows.push_back({r.lease,r.pose,model,r.moving,r.direction});
+                    }
+                }
                 native::publish_observer_scene(rows);
             }catch(...){native::publish_observer_scene({});}
         }

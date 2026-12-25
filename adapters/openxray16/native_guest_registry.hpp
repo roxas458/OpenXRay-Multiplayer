@@ -23,6 +23,9 @@
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "guest_story_native.hpp"
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+#include "typed_stock_native.hpp"
+#endif
 #include "native_guest_seed_gate.hpp"
 #include "campaign_world.hpp"
 #include "Actor.h"
@@ -250,6 +253,9 @@ private:
     // Only our exact childless, pre-Ready native row. Revoke local handle first
     // and unlink both owner directions before releasing the stock ID/CSE.
     bool erase(Row& r,bool unpublished=false){
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+        if(typed_stock_quest::native::transaction_active())return false;
+#endif
         if(!story_anchor()||!exact_client(r)||!r.actor||r.id==UINT16_MAX||r.actor->ID!=r.id||
            server_.ID_to_entity(r.id)!=r.actor.get()||r.actor->owner!=r.client||r.client->owner!=r.actor.get()||
            !exact_actor_shape(r)||(!r.owned_client&&!unpublished&&(!excluded_||!excluded_(r.id,static_cast<CSE_Abstract*>(r.actor.get())))))return false;
@@ -411,6 +417,9 @@ private:
         }catch(...){return false;}
     }
     bool close_managed(bool boundary){
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+        if(typed_stock_quest::native::transaction_active())return false;
+#endif
         if(thread_!=std::this_thread::get_id()||!owns_domain_||!erase_stage())return false;
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
         if(managed_hooks_)endpoint_.disable_native_guest_role_host();

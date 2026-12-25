@@ -21,6 +21,22 @@ end
 stock_fixture.pay=function(player,npc,dialog,phrase)
     npc:transfer_money(500,player)
 end
+stock_fixture.mint=function(player,npc,dialog,phrase)
+    player:give_money(500)
+end
+stock_fixture.mint_wrong_owner=function(player,npc,dialog,phrase)
+    npc:give_money(500)
+end
+stock_fixture.mint_unreviewed_amount=function(player,npc,dialog,phrase)
+    player:give_money(123)
+end
+stock_fixture.mint_twice=function(player,npc,dialog,phrase)
+    player:give_money(500)
+    player:give_money(500)
+end
+stock_fixture.mint_dynamic=function(player,npc,dialog,phrase)
+    player:give_money(npc:get_money())
+end
 stock_fixture.unknown=function(player,npc,dialog,phrase,next_phrase)
     return db.actor:object("medkit") ~= nil
 end
@@ -52,6 +68,10 @@ setmetatable(stock_fixture,{__index=function() error("must not run") end})
     const auto sell=review(vm,"stock_fixture.sell",Role::root_action);CHECK(sell&&sell->debit==Supply::medkit&&!sell->credit&&!sell->money);
     const auto exchange=review(vm,"stock_fixture.exchange",Role::root_action);CHECK(exchange&&exchange->debit==Supply::medkit&&exchange->credit==Supply::antirad);
     const auto reward=review(vm,"stock_fixture.pay",Role::root_action);CHECK(reward&&reward->money==500&&reward->money_transfer);
+    const auto mint=review(vm,"stock_fixture.mint",Role::root_action);
+    CHECK(mint&&mint->money==500&&!mint->money_transfer&&!mint->required&&!mint->debit&&!mint->credit);
+    for(const auto* name:{"stock_fixture.mint_wrong_owner","stock_fixture.mint_unreviewed_amount","stock_fixture.mint_twice","stock_fixture.mint_dynamic"})
+        CHECK(!review(vm,name,Role::root_action));
     for(const auto* name:{"stock_fixture.unknown","stock_fixture.side_effect","stock_fixture.upvalue","stock_fixture.reversed","stock_fixture.nested","stock_fixture.missing"})
         CHECK(!review(vm,name,Role::dialogue_condition));
     CHECK(!review(vm,"stock_fixture.bad_action",Role::root_action));

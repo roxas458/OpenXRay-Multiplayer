@@ -60,12 +60,13 @@ int main()try{
     CHECK(host.enable_native_guest_actor_host());auto lease=book.lease(o.token);CHECK(lease);auto grant=guest.observer_control_view(o)->grant_serial;
     native_guest::Registry fixture;proof=fixture.proof(*lease,member,1);
     wait("own OV1",[&]{pump();return bool(guest.native_guest_actor_view(o,member,grant));});
+    CHECK(host.native_ground_interests().empty()&&guest.native_ground_interests().empty());
     CHECK(!guest.native_ground_scene_view(o)&&!old.native_ground_scene_view(lo));
     CHECK(!guest.request_native_visual_scene(o,wrong,grant)&&!guest.request_native_visual_scene(o,member,grant+1));
     CHECK(guest.request_native_visual_scene(o,member,grant)&&guest.request_native_visual_scene(o,member,grant));
     wait("actual host ground and v3 visual",[&]{pump();auto g=guest.native_ground_scene_view(o);auto v=guest.visual_overlay_view(o);return g&&g->rows==actual&&v&&v->rows.size()==1&&v->rows[0].addons_known&&v->rows[0].addons==5;});
     wait("old compatible v2",[&]{pump();auto v=old.visual_overlay_view(lo);return v&&v->rows.size()==1&&!v->rows[0].addons_known&&!v->rows[0].addons;});
-    CHECK(!old.native_ground_scene_view(lo)&&!old.corpse_scene_view(lo)&&host.capture_corpse_scene());
+    CHECK(host.native_ground_interests().size()==1&&!old.native_ground_scene_view(lo)&&!old.corpse_scene_view(lo)&&host.capture_corpse_scene());
     // Host source mismatch or forged position never becomes native ground data.
     auto wrong_rows=actual;wrong_rows[0].cm[0]++;CHECK(!host.observe_native_ground_scene(wrong_rows));CHECK(!guest.observe_native_ground_scene(actual));
     // Known stock attachment trimmed/removed: exact zero mask, not old state.

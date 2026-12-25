@@ -11,7 +11,7 @@ bool Endpoint::ground_publish(const ground_loot::List& drops){
        now-p_->ground_local_at<std::chrono::seconds(1))return true;
     ground_loot::Frame f{p_->level(),p_->ground_generation,p_->ground_local_revision+1,id(),drops};
     if(p_->server){
-        if(!p_->ground_observe(f,p_->local_pose,p_->local_sequence && now-p_->last_publish<=std::chrono::seconds(2)))return false;
+        if(!p_->ground_observe(f,p_->local_pose,p_->local_sequence && now-p_->last_publish<=std::chrono::seconds(2),true))return false;
     }else{
         if(!p_->remote||p_->remote->reliableDataInTransit>=12288||enet_list_size(&p_->remote->outgoingCommands)>=32)return false;
         Message report{Kind::ground_report,id()};report.ground=f;

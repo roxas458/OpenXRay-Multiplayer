@@ -11,11 +11,59 @@ inline std::string slot_name(const bootstrap::BaselineId& b){
 struct Context {Owner owner;Profile target;std::filesystem::path transfer;bool managed_supplies=false;};
 struct StockFacts {party_profile::World world;personal::Guid campaign;personal::CheckpointKey key;std::uint16_t actor=UINT16_MAX;};
 struct Command {std::string slot;std::uint64_t ticket{};};
+// A second, single-purpose receipt: the pinned original stock load really
+// completed and the new living native actor matched its independent group.
+// Only Recovery::finish creates it. This permits exactly one new private
+// stock *writer*, not a second load, not a peer Ready, nor a guessed save.
+class Resume final {
+    friend class Recovery;
+    Candidate source_;
+    personal::CheckpointMember member_;
+    Owner restored_;
+    std::uint32_t previous_world_;
+    std::string slot_;
+    bool attempted_{},entered_{};
+    Resume(Candidate source,personal::CheckpointMember member,Owner restored,std::uint32_t previous)
+        :source_(std::move(source)),member_(std::move(member)),restored_(restored),previous_world_(previous){}
+public:
+    Resume(Resume&&)=default;Resume& operator=(Resume&&)=default;
+    Resume(const Resume&)=delete;Resume& operator=(const Resume&)=delete;
+    bool current(const Context& live,const StockFacts& actual)const noexcept{
+        try{
+            auto expected=restored_;expected.world_epoch=live.owner.world_epoch;
+            const auto& m=source_.package;
+            if(!live.owner.same(expected)||live.owner.world_epoch<=previous_world_||
+                live.managed_supplies!=source_.managed_supplies||live.transfer!=source_.transfer||
+                live.target.game!=m.target.game||live.target.protocol!=m.target.protocol||
+                live.target.adapter!=m.target.adapter||live.target.manifest!=m.target.manifest||
+                !(actual.world==m.world)||actual.campaign!=m.campaign||actual.actor!=restored_.actor_id||
+                !resident_inventory::same_checkpoint(actual.key,key(m)))return false;
+            const auto group=local_checkpoint(source_);
+            return group&&matching_member(member_,*group);
+        }catch(...){return false;}
+    }
+    std::optional<std::string> prepare(const Context& live,const StockFacts& actual,std::uint32_t next) noexcept {
+        try{
+            if(!next||!slot_.empty()||attempted_||!current(live,actual))return {};
+            // Separate from the prior pinned recovery slot and all stock
+            // autosave/user basenames. Disk creation must still be exclusive.
+            slot_="oxrmp_cp_153_"+std::to_string(live.owner.epoch)+"_"+std::to_string(next)+"_"+std::to_string(actual.key.receipt);
+            return checkpoint_file::valid_slot(slot_)?std::optional<std::string>(slot_):std::nullopt;
+        }catch(...){return {};}
+    }
+    bool enter(const char* slot,const Context& live,const StockFacts& actual) noexcept {
+        if(attempted_||slot_.empty()||!slot||slot_!=slot)return false;
+        attempted_=true;
+        return entered_=current(live,actual);
+    }
+    bool entered()const noexcept{return entered_;}
+};
 class Recovery final {
     enum class Phase {idle,offered,queued,authorized,reader,input,stock,returned,failed};
     Phase phase_=Phase::idle;
     bool engine_event_=false,fenced_=false;
     std::optional<ConfirmedDeath> death_;
+    std::optional<Resume> resume_;
     std::optional<Command> command_;
     std::filesystem::path saves_;
     std::uint64_t queued_at_{};
@@ -67,8 +115,9 @@ class Recovery final {
 public:
     Recovery()=default;Recovery(const Recovery&)=delete;Recovery& operator=(const Recovery&)=delete;
     void clear()noexcept{
-        phase_=Phase::idle;engine_event_=fenced_=false;death_.reset();command_.reset();saves_.clear();queued_at_=0;
+        phase_=Phase::idle;engine_event_=fenced_=false;death_.reset();resume_.reset();command_.reset();saves_.clear();queued_at_=0;
     }
+    std::optional<Resume> take_resume() noexcept {auto value=std::move(resume_);resume_.reset();return value;}
     bool automatic()const noexcept{return death_&&death_->automatic_;}
     bool managed()const noexcept{return death_&&death_->managed_;}
     bool offered()const noexcept{return phase_==Phase::offered;}
@@ -134,7 +183,10 @@ public:
         if(!awaiting_live())return false;
         try{
             if(!after_scope(live,life)||!group_exact()||!disk_exact())return fail();
-            clear();return true;
+            std::optional<Resume> resume;
+            if(death_->candidate_.managed_supplies)
+                resume=Resume(death_->candidate_,death_->member_,live.owner,death_->owner_.world_epoch);
+            clear();resume_=std::move(resume);return true;
         }catch(...){return fail();}
     }
 };

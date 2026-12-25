@@ -14,6 +14,12 @@ using Witness=std::function<bool(const guest_story::Scope&,const Intent&,const l
 // frontend receive independently confirm it. A committed/fenced provider vetoes
 // further shared save/travel; no reset merely because a peer disconnects.
 bool checkpoint_blocked()noexcept;
+// Restricted host-only direct mint for a currently managed member. Unlike
+// Owner's old stock-role ledger, there is no stock ingress or GE_MONEY.
+// Typed quest caller verifies canonical stock completion before the write.
+bool managed_mint_available(const Ticket&,const Proof&,const guest_story::Scope&,const personal::State&,std::uint32_t)noexcept;
+bool managed_mint_reward(const Ticket&,const Proof&,const guest_story::Scope&,const personal::State&,std::uint32_t)noexcept;
+
 class Owner final{
     struct Impl;std::unique_ptr<Impl> p_;
     explicit Owner(std::unique_ptr<Impl>);

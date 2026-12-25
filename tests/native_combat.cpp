@@ -50,6 +50,21 @@ int main()try{
     CHECK(display.sync({{*lease,own.body,false,Direction::forward}},"actors\\hero_starter",[&](const auto&){++made;return std::make_unique<Mesh>();},[](auto&,const auto&){return true;})==1);
     auto apply=[&](Mesh& mesh,const observer_control::Lease& exact,const std::string& model){CHECK(exact.same_lifetime(*lease)&&model_id(model)==body);++mesh.updates;++visited;};
     display.visit_live(apply);display.visit_live(apply);CHECK(visited==2&&made==1);
-    socket.retire();display.visit_live(apply);CHECK(visited==2&&made==1);
+    // A verified actual native rig chooses its own installed model, not the
+    // story actor's subsequently changed outfit. The separate role mark
+    // invalidates this exact renderer slot even while the old lease is alive.
+    lifetime::Owner role;
+    managed_avatar::Frame exact{19,"actors\\managed",{}};
+    exact.bones.id=17;exact.bones.model=model_id(exact.model);exact.bones.rig=91;exact.bones.visible=1;
+    exact.bones.root_cm=own.body.position;exact.bones.root_rotation={0,-23170,0,23170};
+    exact.bones.bones=1;exact.bones.root=0;exact.bones.pose.push_back({{0,0,0},{0,0,0,32767}});
+    CHECK(managed_avatar::valid(exact,own.body));
+    const observer_control::Presentation actual{*lease,own.body,true,Direction::forward,exact,role.mark()};
+    CHECK(display.sync({actual},"actors\\different",[&](const std::string& model){CHECK(model==exact.model);++made;return std::make_unique<Mesh>();},
+        [](auto&,const auto&){return true;})==1&&made==2);
+    display.visit_live([&](Mesh&,const auto&,const std::string& model){CHECK(model==exact.model);++visited;});CHECK(visited==3);
+    role.retire();display.visit_live([&](auto&,const auto&,const auto&){++visited;});CHECK(visited==3&&lease->alive());
+    CHECK(display.sync({actual},"actors\\different",[&](const auto&){++made;return std::make_unique<Mesh>();},[](auto&,const auto&){return true;})==0&&made==2);
+    socket.retire();display.visit_live(apply);CHECK(visited==3&&made==2);
     std::cout<<"OV9 actual render state, no fake clip/self or legacy mode crossover, exact companion role identity OK\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

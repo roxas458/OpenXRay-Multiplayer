@@ -792,3 +792,25 @@ level floor, ceiling, and current physical neighbors permit the new capsule.
 A blocked change leaves the native stance and eye height unchanged. The exact primary collision test and the live loopback ENet role/body/input
 test exercise different boundaries; neither substitutes for testing both GOG
 instances with the matched Windows binaries and the original level data.
+
+### Actual managed avatar skeletal presentation
+
+The matched host body path now selects the installed stock actor's looping
+`norm` / `cr` legs, empty-hand torso and head cycles from the completed native
+solver's stance, velocity, yaw and actual acceleration state. The same-step
+CForm is refreshed only after these verified local animation partitions have
+been selected. The existing host display mesh receives a copied, exact
+native skeleton (model fingerprint, local rig signature, body root and
+visible bone transforms), not a newly invented walk/aim state or a borrowed
+actor pointer. Its role mark is distinct from the pending lease; withdrawing
+it hides the exact presentation even if the old transport lease survives.
+
+A missing/non-looping clip, unsupported installed rig or active item without
+an admitted native animation hides the managed visual, without changing its
+independently valid solver body. No weapon, outfit, firing, reload, death clip,
+stock HUD or gameplay Ready state is created by this path. This is a local
+host presentation change; legacy observer wire layouts remain unchanged.
+The portable solved-animation and owner-retirement tests and the pinned
+renderer rig capture/override fixture cover the local contracts. Original
+retail actor animation assets, Windows MSVC build and gameplay acceptance
+remain to be checked using the installed game.

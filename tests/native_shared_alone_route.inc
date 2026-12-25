@@ -36,7 +36,13 @@ namespace native {
     void sync_expect_arrival(std::uint64_t){}
 }
 namespace menu_session {bool wanted=true;bool wants_campaign(){return wanted;}}
-namespace party_rollback {bool safe=true;bool blocks_travel(){return false;}bool begin_travel(){return safe;}}
+namespace party_rollback {
+    bool safe=true,typed_transaction=false,custody_verified=true;
+    bool blocks_travel(){return false;}
+    bool begin_travel(){return safe;}
+    bool native_write_blocked(){return typed_transaction;}
+    bool native_custody_clear(){return !native::is_host()||!native::shared_campaign()||custody_verified;}
+}
 namespace pending_inventory {bool route_on=false;bool route_enabled(){return route_on;}}
 namespace private_route_native {
     enum class Preparation{unused,captured,blocked};
@@ -85,9 +91,33 @@ int main(){
     pending_inventory::route_on=true;private_route_native::disposition=private_route_native::Preparation::blocked;
     CHECK(gate_exit(valid)&&!native::frozen&&!travel_slot()&&private_route_native::prepares==1);
     private_route_native::disposition=private_route_native::Preparation::captured;
+    // The guard must fire BEFORE an otherwise admissible private source is
+    // captured, or a stock route could observe a half-finished typed effect.
+    const auto untouched_prepares=private_route_native::prepares;
+    const auto untouched_witness=witness_prepared;
+    party_rollback::typed_transaction=true;
+    CHECK(gate_exit(valid)&&!native::frozen&&!travel_slot()&&!s.private_carry&&
+          private_route_native::prepares==untouched_prepares&&witness_prepared==untouched_witness);
+    party_rollback::typed_transaction=false;
+    party_rollback::custody_verified=false;
+    CHECK(gate_exit(valid)&&!native::frozen&&!travel_slot()&&!s.private_carry&&
+          private_route_native::prepares==untouched_prepares&&witness_prepared==untouched_witness);
+    party_rollback::custody_verified=true;
     native::can_freeze=false;CHECK(gate_exit(valid)&&!native::frozen&&!s.private_carry);native::can_freeze=true;
     native::peers={2};auto tries=private_route_native::prepares;CHECK(gate_exit(valid)&&private_route_native::prepares==tries);native::peers.clear();
     CHECK(!gate_exit(valid)&&native::frozen&&s.private_carry);
+    // Losing custody/transaction eligibility AFTER the route is staged must
+    // still veto the actual native writer entry. No extra source or witness.
+    const auto staged_prepares=private_route_native::prepares;
+    const auto staged_witness=witness_prepared;
+    party_rollback::typed_transaction=true;
+    CHECK(!confirmed_route(valid)&&!begin_native_route(valid)&&
+          private_route_native::prepares==staged_prepares&&witness_prepared==staged_witness);
+    party_rollback::typed_transaction=false;
+    party_rollback::custody_verified=false;
+    CHECK(!confirmed_route(valid)&&!begin_native_route(valid)&&
+          private_route_native::prepares==staged_prepares&&witness_prepared==staged_witness);
+    party_rollback::custody_verified=true;
     CHECK(begin_native_route(valid));travel_outcome(false);
     CHECK(!native::frozen&&!s.private_carry&&private_route_native::departures==1&&!private_route_native::last_success);
     CHECK(!gate_exit(valid)&&s.private_carry&&begin_native_route(valid));travel_outcome(true);

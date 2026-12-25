@@ -127,10 +127,11 @@ std::optional<PreparedWorldCapture> capture_world(CObjectSpace* space,CObjectLis
     for(u32 i=0;i<nv;++i)if(!finite_vector(v[i])||v[i].x<b.vMin.x-tolerance||v[i].x>b.vMax.x+tolerance||
         v[i].y<b.vMin.y-tolerance||v[i].y>b.vMax.y+tolerance||v[i].z<b.vMin.z-tolerance||v[i].z>b.vMax.z+tolerance)return {};
     for(u32 i=0;i<nt;++i)if(t[i].verts[0]>=nv||t[i].verts[1]>=nv||t[i].verts[2]>=nv||t[i].material>=material_count)return {};
+    dOXRMPWorldGlobals ode{};dWorldOXRMPGetStaticSettings(&ode);
     return PreparedWorldCapture{space,objects,nullptr,pSettings,g_pGamePersistent,t,v,nt,nv,GMLib.GetLibraryCrc32(),material_count,GMLib.Materials().data(),std::move(lights),{},
         b,phBoundaries,object_damage_factor,fixed_step,world_cfm,world_erp,world_spring,world_damping,
-        {dxWorld::gravity[0],dxWorld::gravity[1],dxWorld::gravity[2],dxWorld::gravity[3]},
-        dxWorld::global_erp,dxWorld::global_cfm,dxWorld::qs.num_iterations,dWorldGetAutoEnableDepthSF1(nullptr),
+        {ode.gravity[0],ode.gravity[1],ode.gravity[2],ode.gravity[3]},
+        ode.erp,ode.cfm,ode.iterations,dWorldGetAutoEnableDepthSF1(nullptr),
         std::this_thread::get_id(),++prepared_serial};
 }
 bool world_owner(u64 serial,const CObjectSpace* space,const CObjectList* objects)noexcept{
@@ -182,9 +183,9 @@ bool oxrmp_destroy_prepared_world(u64 serial,const CObjectSpace* os,const CObjec
     ContactGroup=nullptr; // stock Destroy leaves an idle stale group pointer
     phBoundaries=prior.old_bounds;object_damage_factor=prior.old_damage;fixed_step=prior.old_step;
     world_cfm=prior.old_cfm;world_erp=prior.old_erp;world_spring=prior.old_spring;world_damping=prior.old_damping;
-    for(int i=0;i<4;++i)dxWorld::gravity[i]=prior.old_ode_gravity[i];
-    dxWorld::global_erp=prior.old_ode_erp;dxWorld::global_cfm=prior.old_ode_cfm;
-    dxWorld::qs.num_iterations=prior.old_ode_iterations;
+    const dOXRMPWorldGlobals restored{{prior.old_ode_gravity[0],prior.old_ode_gravity[1],prior.old_ode_gravity[2],prior.old_ode_gravity[3]},
+        prior.old_ode_erp,prior.old_ode_cfm,prior.old_ode_iterations};
+    dWorldOXRMPSetStaticSettings(&restored);
     dWorldSetAutoEnableDepthSF1(nullptr,prior.old_ode_auto_enable);
     const bool reset=physics_spatial_empty(prior.persistent)&&normal_spatial(prior.persistent,[](const ISpatial*)noexcept{return true;})&&
         !ph_world&&dTriListClass==-1&&dCylinderClassUser==-1&&dRayMotionsClassUser==-1;

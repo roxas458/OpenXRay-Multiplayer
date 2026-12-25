@@ -40,3 +40,29 @@ The separate native host-body fixture uses real stock CSE and collision data.
 Neither fixture proves retail Windows gameplay, guest quests, shared inventory,
 full actor/combat, arbitrary Internet access, or a permanent participant.
 The current pending observation session still has its existing finite timeout.
+
+
+## Explicit multiple provisioned personal bindings (transport only)
+
+A local host caller can supply a complete bounded set of separately provisioned
+campaign/member bindings to `enable_observer_party_actions_host`. This is not
+a network enrollment message or a public authentication scheme: a client
+claim cannot add a member. Every accepted Probe retains its own exact binding,
+socket, Offer, permit and body lease; a second socket cannot claim the same
+member while that pair is live. A changed local roster removes only its retired
+members, reordering an unchanged set preserves both active grants, and an
+invalid/ambiguous list fails closed. The existing singular local binding
+function remains an exact one-member wrapper.
+
+`native_guest_party_enet`, `native_guest_party_wan180`, and
+`native_guest_party_wan200` use two independent native evidence test sources
+and real separate ENet guest sockets. They verify per-member role ACKs and
+motion, private dialogue choices, speaker event and shared journal convergence,
+host ground/census views, duplicate-member denial, one guest reconnecting to
+a changed running campaign while the other stays bound, and independent
+local removal. The WAN relays lose and duplicate actual disposable motion
+datagrams. No stock actor, physical item transfer, quest script, or gameplay
+Ready is produced by those fixtures. The retail/matched native adapter still
+provides its original single local package binding; multi-body provisioning,
+personal data custody and full native campaign admission require separate
+verified owner-frame integration.

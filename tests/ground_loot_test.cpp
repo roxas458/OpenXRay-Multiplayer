@@ -39,5 +39,14 @@ int main(){
  Book renamed;next.revision=1;CHECK(renamed.accept(next,{0,0,0},true));
  ++next.revision;next.drops.front().section=section_id("bandage");
  CHECK(renamed.accept(next,{1000,0,0},true)&&renamed.rows()==List{later});
+ // The local host exact stock observation is not restricted to its own
+ // story-actor reach. The peer report path retains the distance restriction.
+ Book source;const Drop remote_stock{100,section_id("bandage"),{20000,0,0}};
+ Frame stock{1,1,1,1,{remote_stock}};
+ CHECK(source.accept_host(stock)&&source.rows()==List{remote_stock});
+ stock.revision++;stock.drops.clear();CHECK(source.accept_host(stock)&&source.rows().empty());
+ stock.revision++;stock.drops={remote_stock};CHECK(!source.accept_host(stock)&&source.rows().empty());
+ stock.drops[0].token++;CHECK(source.accept_host(stock)&&source.rows().size()==1);
+ stock.revision++;stock.drops[0].section=section_id("medkit");CHECK(!source.accept_host(stock));
  std::cout<<"bounded snapshot, proximity, removal and incarnation gates passed\n";
 }

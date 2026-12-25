@@ -3,6 +3,44 @@ from patch_prepared_guest_actor import replace
 
 def edits(root):
     out={};physics=root/"src/xrPhysics";engine=root/"src/xrEngine"
+    # Keep private static ODE data inside its own DLL. Windows MSBuild uses
+    # the explicit module definition file, not Linux's default visibility.
+    # The snapshot is four gravity components (including padding), ERP/CFM
+    # and iteration count; it never creates a world or advances the solver.
+    ode=root/"Externals/ode"
+    path=ode/"include/ode/objects.h"
+    out[path]=replace(path.read_bytes(),"ODE_API void dWorldGetGravity (dWorldID, dVector3 gravity);", """ODE_API void dWorldGetGravity (dWorldID, dVector3 gravity);
+
+/* Private matched OXRMP world snapshot. Implemented in the owning ODE DLL,
+   with no world pointer and no solver or object lifecycle side effects. */
+typedef struct dOXRMPWorldGlobals {
+  dReal gravity[4];
+  dReal erp, cfm;
+  int iterations;
+} dOXRMPWorldGlobals;
+ODE_API void dWorldOXRMPGetStaticSettings(dOXRMPWorldGlobals *state);
+ODE_API void dWorldOXRMPSetStaticSettings(const dOXRMPWorldGlobals *state);""", "DLL-owned exact ODE global snapshot declarations")
+    path=ode/"ode/src/ode.cpp"
+    out[path]=replace(path.read_bytes(),"void dWorldSetGravity (dWorldID w, dReal x, dReal y, dReal z)", """void dWorldOXRMPGetStaticSettings(dOXRMPWorldGlobals *state)
+{
+  if (!state) return;
+  for (int i=0;i<4;++i) state->gravity[i]=dxWorld::gravity[i];
+  state->erp=dxWorld::global_erp;
+  state->cfm=dxWorld::global_cfm;
+  state->iterations=dxWorld::qs.num_iterations;
+}
+void dWorldOXRMPSetStaticSettings(const dOXRMPWorldGlobals *state)
+{
+  if (!state) return;
+  for (int i=0;i<4;++i) dxWorld::gravity[i]=state->gravity[i];
+  dxWorld::global_erp=state->erp;
+  dxWorld::global_cfm=state->cfm;
+  dxWorld::qs.num_iterations=state->iterations;
+}
+
+void dWorldSetGravity (dWorldID w, dReal x, dReal y, dReal z)""", "actual ODE static members accessed in ODE module only")
+    path=ode/"config/msvcdefs.def"
+    out[path]=replace(path.read_bytes(),"dWorldGetGravity\n", "dWorldGetGravity\ndWorldOXRMPGetStaticSettings\ndWorldOXRMPSetStaticSettings\n", "exact Windows ODE DLL exports")
     path=physics/"IPHWorld.h"
     data=replace(path.read_bytes(),"XRPHYSICS_API void destroy_physics_world();", """XRPHYSICS_API void destroy_physics_world();
 // Explicit local synchronous proof only. No raw gameplay world handle or
@@ -54,9 +92,9 @@ void CPHWorld::CreateCore(bool mt, CObjectSpace* os, CObjectList* lo, bool prepa
     data=replace(data,"    LoadParams();\n    dWorldID phWorld = 0;", "    oxrmp_prepared_only = prepared;\n    oxrmp_initializing = prepared;\n    LoadParams();\n    dWorldID phWorld = 0;", "prepared role before any native solver work")
     # The pinned custom ODE globals are static members; do not invoke its
     # null-world default setter expression for this explicit prepared role.
-    data=replace(data,"    dWorldSetGravity(phWorld, 0, -Gravity(), 0);", "    if (prepared) { dxWorld::gravity[0]=0; dxWorld::gravity[1]=-Gravity(); dxWorld::gravity[2]=0; } else dWorldSetGravity(phWorld, 0, -Gravity(), 0);", "prepared gravity using actual static ODE state")
-    data=replace(data,"    dWorldSetERP(phWorld, ERP(world_spring, world_damping));", "    if (prepared) dxWorld::global_erp=ERP(world_spring, world_damping); else dWorldSetERP(phWorld, ERP(world_spring, world_damping));", "prepared ERP actual ODE state")
-    data=replace(data,"    dWorldSetCFM(phWorld, CFM(world_spring, world_damping));", "    if (prepared) dxWorld::global_cfm=CFM(world_spring, world_damping); else dWorldSetCFM(phWorld, CFM(world_spring, world_damping));", "prepared CFM actual ODE state")
+    data=replace(data,"    dWorldSetGravity(phWorld, 0, -Gravity(), 0);", "    if (prepared) { dOXRMPWorldGlobals g{}; dWorldOXRMPGetStaticSettings(&g); g.gravity[0]=0; g.gravity[1]=-Gravity(); g.gravity[2]=0; dWorldOXRMPSetStaticSettings(&g); } else dWorldSetGravity(phWorld, 0, -Gravity(), 0);", "prepared gravity using actual static ODE state")
+    data=replace(data,"    dWorldSetERP(phWorld, ERP(world_spring, world_damping));", "    if (prepared) { dOXRMPWorldGlobals g{}; dWorldOXRMPGetStaticSettings(&g); g.erp=ERP(world_spring, world_damping); dWorldOXRMPSetStaticSettings(&g); } else dWorldSetERP(phWorld, ERP(world_spring, world_damping));", "prepared ERP actual ODE state")
+    data=replace(data,"    dWorldSetCFM(phWorld, CFM(world_spring, world_damping));", "    if (prepared) { dOXRMPWorldGlobals g{}; dWorldOXRMPGetStaticSettings(&g); g.cfm=CFM(world_spring, world_damping); dWorldOXRMPSetStaticSettings(&g); } else dWorldSetCFM(phWorld, CFM(world_spring, world_damping));", "prepared CFM actual ODE state")
     data=replace(data,"    Device.AddSeqFrame(this, mt);", "    if (!prepared) { Device.AddSeqFrame(this, mt); oxrmp_frame_registered = true; }", "prepared does not register Device callback")
     data=replace(data,"    SetStep(ph_console::ph_step_time);\n}", "    SetStep(ph_console::ph_step_time);\n    oxrmp_initializing = false;\n}", "core initialization complete, no stepping permission")
     data=replace(data,"    Device.RemoveSeqFrame(this);", "    if (oxrmp_frame_registered) { Device.RemoveSeqFrame(this); oxrmp_frame_registered = false; }", "remove only an actually installed Frame callback")
@@ -68,7 +106,7 @@ void CPHWorld::CreateCore(bool mt, CObjectSpace* os, CObjectList* lo, bool prepa
         data=replace(data,"void CPHWorld::"+name+" {", "void CPHWorld::"+name+" { R_ASSERT(!PreparedOnly());", "no prepared private body rows: "+name)
     for sig in ("void CPHWorld::SetStep(float s)","void CPHWorld::SetGravity(float g)"):
         data=replace(data,sig+"\n{",sig+"\n{\n    if (PreparedOnly() && !oxrmp_initializing) return;", "prepared settings frozen after exact core creation: "+sig)
-    data=replace(data,"void CPHWorld::StepNumIterations(int num_it) {", "void CPHWorld::StepNumIterations(int num_it) { if (PreparedOnly()) { if (oxrmp_initializing) dxWorld::qs.num_iterations=num_it; return; }", "prepared solver iterations unchanged")
+    data=replace(data,"void CPHWorld::StepNumIterations(int num_it) {", "void CPHWorld::StepNumIterations(int num_it) { if (PreparedOnly()) { if (oxrmp_initializing) { dOXRMPWorldGlobals g{}; dWorldOXRMPGetStaticSettings(&g); g.iterations=num_it; dWorldOXRMPSetStaticSettings(&g); } return; }", "prepared solver iterations unchanged")
     data=replace(data,"void CPHWorld::OnFrame()\n{", "void CPHWorld::OnFrame()\n{\n    if (PreparedOnly()) return;", "no prepared frame execution even if unexpectedly invoked")
     data=replace(data,"void CPHWorld::OnRender() {", "void CPHWorld::OnRender() { if (PreparedOnly()) return;", "no prepared debug solver rendering")
     out[path]=data+b'\n#include "prepared_guest_world_native.inc"\n'

@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <set>
+#include <map>
 #include <vector>
 
 namespace oxrmp::ground_tracking {
@@ -107,6 +108,49 @@ public:
         return rows;
     }
 };
+// A stock H_SetParent event is an ownership transition, NOT an inventory
+// commit. Keep a pending edge until the engine-owner thread proves its actual
+// CSE parent and child lists agree with the resulting game object and bag.
+struct PlacementEdge {std::uint16_t local=UINT16_MAX,parent=UINT16_MAX;const void* object=nullptr;bool destroyed=false;};
+template<std::size_t Capacity> class StockEdges {
+    std::map<std::uint16_t,PlacementEdge> edges_;
+    bool overflow_=false;
+    bool put(PlacementEdge edge)noexcept{
+        if(edge.local==UINT16_MAX||!edge.object||overflow_)return false;
+        auto it=edges_.find(edge.local);
+        if(it!=edges_.end()){
+            auto& e=it->second;if(e.object!=edge.object&&!e.destroyed){overflow_=true;return false;}e=edge;return true;
+        }
+        if(edges_.size()>=Capacity){overflow_=true;return false;}
+        try{return edges_.emplace(edge.local,edge).second;}catch(...){overflow_=true;return false;}
+    }
+public:
+    bool note(std::uint16_t id,std::uint16_t parent,const void* object)noexcept{return put({id,parent,object,false});}
+    bool retire(std::uint16_t id,const void* object)noexcept{return put({id,UINT16_MAX,object,true});}
+    void reset()noexcept{edges_.clear();overflow_=false;}
+    void invalidate()noexcept{overflow_=true;}
+    bool pending(std::uint16_t local)const noexcept{return overflow_||edges_.count(local)!=0;}
+    bool clear()const noexcept{return !overflow_&&edges_.empty();}
+    template<class Verify> bool reconcile(Verify actual){
+        if(overflow_)return false;
+        for(auto it=edges_.begin();it!=edges_.end();)if(actual(it->second))it=edges_.erase(it);else ++it;
+        return clear();
+    }
+};
+struct NearCandidate {std::uint16_t local;std::array<std::int32_t,3> cm;};
+inline std::vector<std::uint16_t> nearest(const std::vector<NearCandidate>& candidates,
+    const std::vector<std::array<std::int32_t,3>>& centers,std::size_t limit,std::uint32_t radius){
+    std::vector<std::pair<double,std::uint16_t>> ranked;
+    for(const auto& item:candidates){
+        if(item.local==UINT16_MAX)continue;
+        double best=double(radius)*radius+1;
+        for(const auto& at:centers){double d=0;for(unsigned i=0;i<3;++i){const double dx=double(item.cm[i])-at[i];d+=dx*dx;}best=(std::min)(best,d);}
+        if(best<=double(radius)*radius)ranked.emplace_back(best,item.local);
+    }
+    std::sort(ranked.begin(),ranked.end());std::vector<std::uint16_t> rows;
+    for(const auto& item:ranked){if(rows.size()==limit)break;if(std::find(rows.begin(),rows.end(),item.second)==rows.end())rows.push_back(item.second);}
+    return rows;
+}
 template<class Map,class Keys> void prune(Map& entries,const Keys& desired) {
     for(auto it=entries.begin();it!=entries.end();) {
         if(!desired.count(it->first)) it=entries.erase(it); else ++it;

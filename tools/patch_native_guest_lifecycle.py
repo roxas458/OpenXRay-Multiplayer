@@ -29,7 +29,11 @@ def edits(engine, staged):
 
     def veto(path, sig, target, boundary, failure):
         key = sig + "\n{"
-        change(path, key, key + f"\n    if (!{ns}engine_before({ns}Target::{target}, {ns}Boundary::{boundary}))"
+        # Save/travel may be re-entered during exact typed stock money/item
+        # effects. Veto BEFORE the owner-retiring fixture boundary, and before
+        # any actual stock writer/transition executes.
+        guard = f"\n    if (oxrmp::party_rollback::native_write_blocked()) {failure}" if boundary in ("save","travel") else ""
+        change(path, key, key + guard + f"\n    if (!{ns}engine_before({ns}Target::{target}, {ns}Boundary::{boundary}))"
                               f'\n    {{\n        Msg("! OXRMP fixture: staged native guest retirement refused {boundary}");'
                               f"\n        {failure}\n    }}")
 
@@ -88,6 +92,7 @@ def edits(engine, staged):
     include("game_sv_single.cpp", '#include "game_sv_single.h"')
     require("game_sv_single.cpp", "void game_sv_Single::restart_simulator(LPCSTR saved_game_name)", "server(&server())", "alife_restart")
     include("alife_update_manager.cpp", '#include "alife_update_manager.h"')
+    change("alife_update_manager.cpp", '#include "alife_update_manager.h"', '#include "alife_update_manager.h"\n#include "party_rollback_hooks.hpp"')
     veto("alife_update_manager.cpp", "bool CALifeUpdateManager::change_level(NET_Packet& net_packet)",
          "server_base(m_server)", "travel", "return false;")
     require("alife_update_manager.cpp", "void CALifeUpdateManager::new_game(LPCSTR save_name)", "server_base(m_server)", "native_load")

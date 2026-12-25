@@ -60,7 +60,30 @@ int main(){
     auto multiturn=turn;multiturn.scope=other_member;multiturn.definition=f2;multiturn.journal=concurrent_grant;
     offer=parallel.publish(multiturn,now);CHECK(offer);receipt=parallel.take(offer->token,multiturn,now);
     CHECK(receipt&&parallel.finish(*receipt,other_member,concurrent_done,bags)&&!parallel.poisoned());
+    auto rewarded=turn;rewarded.scope.managed=tq::ManagedVisit{1,2,3,&actor_object};
+    rewarded.bags.guest.custody=personal::State{};rewarded.bags.guest.custody->money=200;
+    rewarded.definition.reward=tq::MintReward{"original_turn_in.reward",500};
+    const auto expected=tq::projected_bags(rewarded.definition,rewarded.scope,rewarded.bags);
+    CHECK(expected&&expected->guest.money==700&&expected->guest.custody->money==700&&expected->host==bags.host);
+    auto bad_reward=rewarded;bad_reward.scope.managed.reset();CHECK(!tq::valid(bad_reward));
+    bad_reward=rewarded;bad_reward.bags.guest.custody.reset();CHECK(!tq::valid(bad_reward));
+    bad_reward=rewarded;bad_reward.bags.guest.money=UINT32_MAX-1;bad_reward.bags.guest.custody->money=UINT32_MAX-1;CHECK(!tq::valid(bad_reward));
+    bad_reward=rewarded;bad_reward.definition=grant;bad_reward.definition.reward=rewarded.definition.reward;bad_reward.journal=before();CHECK(!tq::valid(bad_reward));
+    tq::Gate rejected;auto rejected_offer=rejected.publish(rewarded,now);CHECK(rejected_offer);
+    auto rebound_reward=rewarded;rebound_reward.definition.reward->amount++;
+    CHECK(!rejected.take(rejected_offer->token,rebound_reward,now));
+    rejected_offer=rejected.publish(rewarded,now);CHECK(rejected_offer);auto unclaimed=rejected.take(rejected_offer->token,rewarded,now);CHECK(unclaimed);
+    CHECK(!rejected.finish(*unclaimed,rewarded.scope,done,*expected)&&rejected.poisoned()); // no forged successful reward
+    tq::Gate reward_gate;auto reward_offer=reward_gate.publish(rewarded,now);CHECK(reward_offer);auto reward_receipt=reward_gate.take(reward_offer->token,rewarded,now);CHECK(reward_receipt);
+    CHECK(!reward_gate.claim_reward(*reward_receipt,rewarded.scope,granted(),rewarded.bags)); // cannot mint until actual canonical completion
+    auto another=rewarded.scope;another.peer++;
+    CHECK(!reward_gate.claim_reward(*reward_receipt,another,done,rewarded.bags));
+    const auto credit=reward_gate.claim_reward(*reward_receipt,rewarded.scope,done,rewarded.bags);
+    CHECK(credit&&credit->amount==500&&!reward_gate.claim_reward(*reward_receipt,rewarded.scope,done,rewarded.bags));
+    CHECK(reward_gate.finish(*reward_receipt,rewarded.scope,done,*expected)&&!reward_gate.poisoned());
+    CHECK(!reward_gate.claim_reward(*reward_receipt,rewarded.scope,done,rewarded.bags)&&!reward_gate.take(reward_offer->token,rewarded,now));
+    rewarded.journal=done;CHECK(!reward_gate.publish(rewarded,now)); // completed story root irrevocably removes offer
     tq::Gate stale;offer=stale.publish(s,now);CHECK(offer);CHECK(!stale.take(offer->token,s,now+std::chrono::seconds(9)));
     offer=stale.publish(s,now);CHECK(offer);lease.retire();CHECK(!stale.take(offer->token,s,now));
-    std::cout<<"TYPED_STOCK_QUEST_CONTRACT_OK native-derived info-only grant/turn-in exact one transition and no bag mutation\n";
+    std::cout<<"TYPED_STOCK_QUEST_CONTRACT_OK native-derived one transition, exact one-time reviewed private mint or unchanged bags\n";
 }

@@ -179,7 +179,11 @@ void disconnected(const void* scene,bool retiring){private_route_native::scene_t
 const char* travel_slot(){return s.replaying&&!s.slot.empty()?s.slot.c_str():nullptr;}
 bool requires_shared_world(){return CallOfPripyatMode && (menu_session::wants_campaign() || native::shared_campaign());}
 bool gate_exit(NET_Packet& p) {
-    if(party_rollback::blocks_travel())return true;
+    if(party_rollback::blocks_travel()||party_rollback::native_write_blocked())return true;
+    if(!party_rollback::native_custody_clear()){
+        notice(tr("Stock item ownership is not yet verified. Wait before travelling.",
+                  u8"Владение предметами ещё не подтверждено. Подождите перед переходом."));return true;
+    }
     if(barrier.active)return true; // one already staged local arrival; do not run the guide twice
     if(!CallOfPripyatMode)return false;
     if(!native::session_ready()){
@@ -243,6 +247,7 @@ bool gate_exit(NET_Packet& p) {
     return true;
 }
 bool confirmed_route(NET_Packet& p) {
+    if(party_rollback::native_write_blocked()||!party_rollback::native_custody_clear())return false;
     if(requires_shared_world()){
         // Both normal and direct stock calls pass here, also after the native
         // pre-change script. No connected shared guest may stage an unagreed save.
@@ -285,7 +290,10 @@ bool finish_arrival_witness(bool native_success) noexcept{
     try{if(arrival_pass){const auto live=arrival_live();if(live)proof=arrival_pass->finish(native_success,*live);}}
     catch(...){}
     arrival_pass.reset();
-    const bool accepted=!s.private_carry||private_route_native::seal(proof);
+    const bool custody=party_rollback::native_custody_clear()&&!party_rollback::native_write_blocked();
+    if(!custody)proof.reset();
+    const bool group_accepted=!s.private_carry||private_route_native::seal(proof);
+    const bool accepted=custody&&group_accepted;
     if(s.private_carry&&!accepted)Msg("! OXRMP: private destination group not sealed; stock departure vetoed");
     else if(proof)Msg("OXRMP: verified stock exclusive arrival writer: target %llu, graph %u node %u, %llu bytes, receipt %llu, journal digest %llu (%s)",
         static_cast<unsigned long long>(proof->scope.level),unsigned(proof->target.graph),unsigned(proof->target.node),

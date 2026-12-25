@@ -2,7 +2,7 @@
 // Registry alone can invoke activation AFTER the managed deny-only Book claim.
 // A real static-only solver sample is not a full gameplay/action grant.
 #include "native_host_foot_path.hpp"
-#include "native_guest_motion.hpp"
+#include "native_guest_motion_native.hpp"
 namespace oxrmp::native_guest {
 namespace {
 bool condition_config(){
@@ -124,7 +124,7 @@ bool HostParticipant::active_body_intact()const noexcept{
 std::optional<lifetime::Mark> HostParticipant::active_body_witness()const noexcept{
     return active_body_intact()?std::optional<lifetime::Mark>(active_body_life_->mark()):std::nullopt;
 }
-std::optional<HostParticipant::ActiveSample> HostParticipant::observe_body(){
+std::optional<HostParticipant::ActiveSample> HostParticipant::observe_body(const guest_motion::SolvedBody& solved){
     auto* level=anchor();if(!level||!active_body_intact()||!resources_||resource_busy_)return {};
     auto& a=*actor_;auto* body=resources_->movement->PHCharacter();OXRMPHostBodySample actual{};
     // Motion already consumed this same actual stock solver tick and updated
@@ -136,10 +136,28 @@ std::optional<HostParticipant::ActiveSample> HostParticipant::observe_body(){
     const auto hp=guest_motion::living_health(a.GetfHealth());if(!look||!hp)return {};
     companion_input::BodyPose pose{{std::int32_t(std::lround(actual.foot.x*100)),std::int32_t(std::lround(actual.foot.y*100)),std::int32_t(std::lround(actual.foot.z*100))},
         look->yaw,*hp};
-    if(!companion_input::valid(pose)||look->pitch< -8900||look->pitch>8900||!refresh_resources())return {};
+    if(!companion_input::valid(pose)||look->pitch< -8900||look->pitch>8900||
+       solved.step!=actual.step||!(solved.body==pose)||solved.pitch!=look->pitch)return {};
+    // The protected native body owns a real installed rig and CForm. Drive
+    // its genuine looping pose BEFORE refreshing the CForm bounds; the
+    // displayed avatar will copy these exact calculated stock bones.
+    auto& r=*resources_;auto* k=r.model?r.model->dcast_PKinematics():nullptr;
+    auto* anim=r.model?r.model->dcast_PKinematicsAnimated():nullptr;
+    const auto motion=managed_avatar::solved(solved.stance,pose.yaw,solved.velocity,solved.grounded,solved.at_wall,solved.moving,
+        isActorAccelerated(a.mstate_real,a.IsZoomAimingMode()));
+    // A modded model with a missing/foreign clip, or an active held item
+    // whose real animation is not supplied yet, must hide the display, not
+    // dismantle the independently valid solver body or simulate a weapon.
+    const bool animated=k&&anim&&!a.inventory().ActiveItem()&&motion&&r.animation.apply(*anim,*k,*motion,actual.step);
+    if(!refresh_resources())return {};
     u64 still{};if(!active_body_intact()||!body_native_exact(still)||still!=actual.step)return {};
+    auto rig=animated?managed_avatar::capture(*k,a.XFORM(),r.name,a.ID(),pose,actual.step):std::nullopt;
+    if(r.exact_visual_available!=bool(rig)){
+        Msg("OXRMP managed avatar: exact native skeletal presentation %s",rig?"current":"unavailable");
+        r.exact_visual_available=bool(rig);
+    }
     double path{};if(!oxrmp_read_host_foot_path(&level->ObjectSpace,&level->Objects,body,&a,actual.step,path))return {};
-    active_sample_=ActiveSample{pose,look->pitch,actual.step,path};return active_sample_;
+    active_sample_=ActiveSample{pose,look->pitch,actual.step,path,std::move(rig)};return active_sample_;
 }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 bool HostParticipant::primary_motion_pair(bool arm)const noexcept{

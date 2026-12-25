@@ -51,6 +51,13 @@ def main():
     assert 'gs::verified_managed_dialogue_contact' not in native[:native.index('bool conversation_update_managed(')]
     assert 'if(!near||' in native and 'tfGetRelationType(&a)' in native and 'NO_REPUTATION' in native
     assert 'gate().finish' in commit and 'read_actor(ticket,witness)' in commit
+    ordered(commit,'managed_mint_available','EffectWindow','story->TransferInfo','gate().claim_reward','managed_mint_reward','gate().finish','stock_quest::refresh_canonical_journal')
+    assert 'shape->money_transfer||!shape->money' in native and '!roles->at(n.id)||!n.next.empty()||d->kind!=Kind::finish' in native
+    currency=text('adapters/openxray16/personal_currency_native.inc')
+    exact=currency[currency.index('static std::optional<guest_story::native::HostActorView> managed_source'):currency.index('    static bool current(const Scope& s,const Intent& in)')]
+    ordered(exact,'const auto first=guest_story::native::verified_managed_dialogue_contact','pending_inventory::sample_managed','const auto fresh=guest_story::native::verified_managed_dialogue_contact','BalanceFields::prepare','fields->commit','managed_source(ticket,proof,exact,after)')
+    assert 'typed_stock_quest::native::transaction_active()' in currency and 'typed_stock_quest::native::transaction_active()' in registry
+
     assert native.count('story->TransferInfo')==1
     assert 'metadata::dialogue_graph_xml' in native and 'metadata::loaded_graph' in native
     assert 'native::talk_claim_current(*request)' in native and 'native::talk_finish_checked(*request,DialogueResult::accepted)' in native

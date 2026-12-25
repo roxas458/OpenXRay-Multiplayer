@@ -4,6 +4,7 @@
 #include "xrServer.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "managed_stock_ruck.hpp"
+#include "personal_currency_ledger.hpp"
 #include "xrEngine/IGame_Persistent.h"
 #include "xrSound/Sound.h"
 #include <cstdio>
@@ -83,8 +84,109 @@ public:
         auto second=custody.begin_withdrawal(row.id,row.kind,exact);CHECK(second);
         ok&=!custody.restore_withdrawal(*held,exact)&&custody.cancel_pending(exact)&&!custody.restore_withdrawal(*second,exact);
         auto restored=custody.capture(exact);ok&=restored&&*restored==profile;
+        // A second independently constructed native CActor, real xrServer CSE
+        // and CInventory. The production one-guest admission remains unchanged.
+        HostBodyColdFixture other;xrClientData other_client;CSE_ALifeCreatureActor other_se("actor");
+        other_se.init();CHECK(server.insert(other_se));other_se.owner=&other_client;other_client.owner=&other_se;other_client.ID.set(82);
+        other.CLS_ID=CLSID_OBJECT_ACTOR;other.setID(other_se.ID);
+        CHECK(other.CEntity::_construct()==static_cast<IFactoryObject*>(&other));
+        auto& other_inv=other.inventory();other_inv.*InventoryAccess::owner_field()=&other;other.m_money=0;other.SetfHealth(.65f);other_se.set_health(.65f);
+        other_se.m_dwMoney=0;Position().set(0,0,0);other.Position().set(1,0,0);
+        lifetime::Owner other_life,other_birth;
+        auto oc=gate.track_candidate(book.mark(),static_cast<IClient*>(&other_client),other_life.mark());CHECK(oc);
+        auto orow=gate.track_row(book.mark(),*oc,other_se.ID,&other_se,other_birth.mark());CHECK(orow);
+        auto put_other=[&](auto& e,const auto& mark,auto& ticket){
+            if(!server.insert(e))return false;
+            ticket=gate.track_child(book.mark(),*orow,e.ID,static_cast<CSE_Abstract*>(&e),mark);
+            if(!ticket){server.erase(e);return false;}return true;
+        };
+        auto other_profile=personal::managed_starter();other_profile.health=650;other_profile.money=71u;
+        // A different logical stack identity is normal across different players.
+        other_profile.items={{5,personal::Kind::medkit,1,1000,0},{9,personal::Kind::bandage,2,1000,0}};
+        managed_supply::StockRuck target(other,other_se,other_client,other.m_money);
+        CHECK(target.prepare(other_profile)&&target.link(put_other,inverse));
+        using Transfer=managed_supply::StockRuck::TransferScope;
+        const Transfer forward{gate,book.mark(),*rt,*orow},reverse{gate,book.mark(),*orow,*rt};
+        const auto permitted=[](){return true;};const auto unavailable=[](){return false;};
+        ok&=!custody.transfer_one(target,row.id,row.kind,reverse,exact,permitted)&&
+            !custody.transfer_one(target,row.id,row.kind,forward,exact,unavailable);
+        other.Position().set(3,0,0);
+        ok&=!custody.transfer_one(target,row.id,row.kind,forward,exact,permitted);
+        other.Position().set(1,0,0);
+        ok&=all==inv.m_all&&children==remote.children&&target.capture(exact)==std::optional<personal::State>{other_profile};
+        // A trusted live proof can synchronously close/re-enter ownership.
+        // Even a full→inverse ABA of the same item/birth must mint a fresh
+        // Gate ticket, invalidating the outer pre-proof selection.
+        bool inner_restored=false;
+        auto stale_proof=[&](){
+            auto inner=custody.transfer_one(target,row.id,row.kind,forward,exact,permitted);
+            inner_restored=inner&&target.return_exact(custody,*inner,reverse,exact,permitted);
+            return inner_restored;
+        };
+        ok&=!custody.transfer_one(target,row.id,row.kind,forward,exact,stale_proof)&&inner_restored&&all==inv.m_all&&children==remote.children;
+        auto moved=custody.transfer_one(target,row.id,row.kind,forward,exact,permitted);CHECK(moved);
+        auto left=custody.capture(exact),right=target.capture(exact);auto wanted_left=profile,wanted_right=other_profile;
+        --wanted_left.items[1].count;++wanted_right.items[1].count;
+        ok&=left&&right&&*left==wanted_left&&*right==wanted_right&&inv.m_ruck.size()==3&&other_inv.m_ruck.size()==4&&
+            entity->ID_Parent==other_se.ID&&entity->owner==&other_client&&unit->m_pInventory==&other_inv&&unit->object().H_Parent()==&other&&
+            server.ID_to_entity(id)==entity&&gate.exclude_connect(&server,id,entity);
+        ok&=!custody.return_exact(target,*moved,forward,exact,permitted)&&
+             target.return_exact(custody,*moved,reverse,exact,permitted)&&!target.return_exact(custody,*moved,reverse,exact,permitted)&&
+             all==inv.m_all&&ruck==inv.m_ruck&&children==remote.children;
+        // Permanent move with no corresponding destination stack. Source's
+        // logical ID collides with the target's medkit row; create new local
+        // logical ID, NOT a new engine object.
+        const auto bread=profile.items.back();auto* bread_obj=inv.m_ruck.back();auto bread_id=remote.children.back();
+        auto* bread_cse=server.ID_to_entity(bread_id);
+        auto bread_move=custody.transfer_one(target,bread.id,bread.kind,forward,exact,permitted);CHECK(bread_move);
+        left=custody.capture(exact);right=target.capture(exact);
+        wanted_left=profile;wanted_left.items.pop_back();wanted_right=other_profile;
+        wanted_right.items.insert(wanted_right.items.begin(),{1,bread.kind,1,1000,0});
+        ok&=left&&right&&*left==wanted_left&&*right==wanted_right&&
+             bread_cse&&bread_cse->owner==&other_client&&bread_obj->m_pInventory==&other_inv&&server.ID_to_entity(bread_id)==bread_cse&&
+             other_inv.m_ruck.front()==bread_obj;
+        CHECK(left&&right);
+        // Actual immutable two-member group writer. Do not copy a bag to the
+        // other actor or overwrite either individual profile to seal a group.
+        namespace fs=std::filesystem;
+        const auto path=fs::temp_directory_path()/("oxrmp-managed-native-transfer-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        CHECK(fs::create_directory(path));struct Clear{fs::path p;~Clear(){std::error_code e;fs::remove_all(p,e);}}clear{path};
+        const party_profile::World world{{7,8},{9,10}};
+        const Profile group{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,"native-transfer"),wire_version};
+        const personal::Guid campaign{1,2};
+        const auto member_a=personal::bind_guest(group,campaign,{3,4}),member_b=personal::bind_guest(group,campaign,{5,6});
+        CHECK(member_a&&member_b);const personal::Store store(path);
+        CHECK(store.join(*member_a,personal::Arrival::first,personal::StarterKit::managed_supplies).status==personal::Status::created&&
+              store.join(*member_b,personal::Arrival::first,personal::StarterKit::managed_supplies).status==personal::Status::created);
+        const personal::CheckpointKey prior{campaign_level_id(group.adapter),11,1024},next{campaign_level_id(group.adapter),12,1024};
+        CHECK(store.seal_checkpoint(group,campaign,prior,{{*member_a,1,profile},{*member_b,1,other_profile}}).status==personal::Status::created);
+        CHECK(store.seal_checkpoint(group,campaign,next,{{*member_a,1,*left},{*member_b,1,*right}}).status==personal::Status::created);
+        auto loaded=store.load_checkpoint(group,campaign,next),old=store.load_checkpoint(group,campaign,prior);
+        ok&=loaded.status==personal::Status::restored&&loaded.members.size()==2&&loaded.members[0].state==wanted_left&&loaded.members[1].state==wanted_right&&
+            old.status==personal::Status::restored&&old.members.size()==2&&old.members[0].state==profile&&old.members[1].state==other_profile;
+        // Shared currency primitive used by the typed reward gate, exercising
+        // real CInventoryOwner money and its exact matching native CSE mirror.
+        auto credit=personal_currency::BalanceFields::prepare(m_money,remote.m_dwMoney,{237,737});
+        CHECK(credit&&credit->commit());auto rewarded=custody.capture(exact);
+        ok&=rewarded&&rewarded->money==737u&&rewarded->items==wanted_left.items&&!credit->commit();
+        CHECK(credit->rollback());
         m_money=remote.m_dwMoney=11;auto changed=custody.capture(exact);ok&=changed&&changed->money==11u;
-        CHECK(custody.unlink(inverse,exact));ok&=inv.m_all.empty()&&inv.m_ruck.empty()&&remote.children.empty()&&!get_money()&&!remote.m_dwMoney;
+        CHECK(target.unlink(inverse,exact)&&custody.unlink(inverse,exact));
+        ok&=inv.m_all.empty()&&inv.m_ruck.empty()&&remote.children.empty()&&!get_money()&&!remote.m_dwMoney&&
+            other_inv.m_all.empty()&&other_inv.m_ruck.empty()&&other_se.children.empty()&&!other.get_money();
+        // Actually restore both private inventories from the same immutable
+        // on-disk group, against fresh child births. The stored move is not
+        // replayed and the old movement ticket cannot authorize a duplicate.
+        CHECK(loaded.status==personal::Status::restored&&loaded.members.size()==2);
+        managed_supply::StockRuck loaded_a(*this,remote,guest,m_money),loaded_b(other,other_se,other_client,other.m_money);
+        CHECK(loaded_a.prepare(loaded.members[0].state)&&loaded_a.link(put,inverse)&&
+              loaded_b.prepare(loaded.members[1].state)&&loaded_b.link(put_other,inverse));
+        auto loaded_left=loaded_a.capture(exact),loaded_right=loaded_b.capture(exact);
+        ok&=loaded_left&&loaded_right&&*loaded_left==wanted_left&&*loaded_right==wanted_right&&
+             inv.m_all.size()==3&&other_inv.m_all.size()==4&&!loaded_b.return_exact(loaded_a,*bread_move,reverse,exact,permitted);
+        CHECK(loaded_b.unlink(inverse,exact)&&loaded_a.unlink(inverse,exact));
+        CHECK(gate.untrack_row(book.mark(),*orow)&&gate.untrack_candidate(book.mark(),*oc));
+        other_inv.*InventoryAccess::owner_field()=nullptr;other_client.owner=nullptr;other_se.owner=nullptr;server.erase(other_se);other.setID(UINT16_MAX);
         CHECK(gate.untrack_row(book.mark(),*rt)&&gate.untrack_candidate(book.mark(),*ct)&&gate.close(book.mark()));
         inv.*InventoryAccess::owner_field()=nullptr;guest.owner=nullptr;remote.owner=nullptr;server.erase(remote);server.erase(story);setID(UINT16_MAX);
         CHECK(ok&&!g_actor&&!g_pGameLevel);return 0;
@@ -111,5 +213,5 @@ int main(){
 #endif
         xr_delete(g_object_factory);g_pGamePersistent=nullptr;pSettings=nullptr;sound.Destroy();
     }
-    Memory._destroy();if(!rc)std::puts("NATIVE_MANAGED_SUPPLIES_OK real CActor/CInventory and local+CSE typed units, retained money and exact inverse");return rc;
+    Memory._destroy();if(!rc)std::puts("NATIVE_MANAGED_SUPPLIES_OK real CActor/CInventory and CSE, exact custody move/inverse and immutable two-owner group");return rc;
 }

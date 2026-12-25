@@ -1,15 +1,41 @@
 bool Endpoint::enable_observer_actions_host(const personal::Binding& expected_local){
-    // No claim, nickname, token, or packet can enable this method. The native
-    // adapter supplies the separate local package lineage/member binding.
+    return configure_observer_actions(&expected_local,1);
+}
+bool Endpoint::enable_observer_party_actions_host(const std::vector<personal::Binding>& expected_local){
+    return configure_observer_actions(expected_local.data(),expected_local.size());
+}
+bool Endpoint::configure_observer_actions(const personal::Binding* expected,std::size_t count){
+    // Full locally verified roster, never a remote claim, nickname, token or
+    // packet. Invalid/unknown membership fails closed rather than retaining
+    // partially updated authority.
     if(!p_->server||!p_->dropin||!p_->observer_host_enabled||!p_->local_control_address||
-       !is_ready()||!ground_generation()||expected_local.manifest()!=p_->profile.manifest||
-       expected_local.campaign()!=p_->entity_campaign||expected_local.player()==expected_local.campaign()){
+       !is_ready()||!ground_generation()||!expected||!count||count>bootstrap::max_guests){
         disable_observer_actions_host();return false;
     }
+    for(std::size_t i=0;i<count;++i){
+        const auto& b=expected[i];
+        if(b.manifest()!=p_->profile.manifest||b.campaign()!=p_->entity_campaign||b.player()==b.campaign()){
+            disable_observer_actions_host();return false;
+        }
+        for(std::size_t j=0;j<i;++j)if(expected[j].player()==b.player()){
+            disable_observer_actions_host();return false;
+        }
+    }
     const auto now=Clock::now();
-    if(p_->observer_actions_expected&&(!observer_action::same(*p_->observer_actions_expected,expected_local)||
-       !p_->observer_expected_current(now)))p_->disable_observer_actions();
-    p_->observer_actions_expected=expected_local;p_->observer_actions_at=now;return true;
+    if(!p_->observer_expected_current(now))p_->disable_observer_actions();
+    // Equivalent repeated owner-frame refresh: no allocating/rebinding in
+    // the common case, and list order cannot revoke a healthy peer.
+    bool same_set=p_->observer_actions_expected.size()==count;
+    if(same_set)for(std::size_t i=0;i<count;++i){
+        const auto current=p_->observer_expected_member(expected[i].player(),now);
+        if(!current||!observer_action::same(*current,expected[i])){same_set=false;break;}
+    }
+    if(!same_set)p_->observer_actions_expected.assign(expected,expected+count);
+    p_->observer_actions_at=now;
+    // Removing a member revokes its exact old pair immediately. Other
+    // members keep their own lease, pending action, grant and ACK history.
+    if(!same_set)for(auto& x:p_->probes)p_->expire_observer_actions(x.first,x.second,now);
+    return true;
 }
 void Endpoint::disable_observer_actions_host(){
     if(p_->server&&p_->dropin)p_->disable_observer_actions();
@@ -18,7 +44,7 @@ std::optional<personal::Binding> Endpoint::observer_action_binding(const observe
     if(!observer_control_active(lease))return {};
     const auto now=Clock::now();
     for(const auto& x:p_->probes)if(x.second.control&&x.second.control->lease.same_lifetime(lease)&&
-       p_->observer_paired(x.first,x.second,now))return p_->observer_actions_expected;
+       p_->observer_paired(x.first,x.second,now))return x.second.control->actions.binding;
     return {};
 }
 bool Endpoint::handle_observer_action(const observer_control::Lease& lease,

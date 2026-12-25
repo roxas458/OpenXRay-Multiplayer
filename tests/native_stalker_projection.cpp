@@ -7,6 +7,7 @@
 #include "xrMessages.h"
 #include "host_stalker_projection.hpp"
 #include "host_agent_source.hpp"
+#include "host_ground_source.hpp"
 #include "xrServerEntities/xrServer_Objects_ALife_Items.h"
 #include "native_detached_stalker.inc"
 #include <iostream>
@@ -79,6 +80,19 @@ int main(){
             supply.ID_Parent=12;if(loose(&host,&supply))result=24;supply.ID_Parent=UINT16_MAX;
             supply.m_story_id=1;if(loose(&host,&supply))result=25;supply.m_story_id=INVALID_STORY_ID;
             supply.m_bOnline=false;if(loose(&host,&supply))result=26;
+            // The exact CSE child must be in the actual owning parent's
+            // children list once. A local pickup hook cannot manufacture it.
+            supply.m_bOnline=true;
+            using oxrmp::ground_native::server_custody;
+            if(!server_custody(supply,host,&supply,nullptr,19,"medkit",UINT16_MAX))result=27;
+            supply.ID_Parent=npc.ID;
+            if(server_custody(supply,host,&supply,&npc,19,"medkit",npc.ID))result=28;
+            npc.children.push_back(19);
+            if(!server_custody(supply,host,&supply,&npc,19,"medkit",npc.ID)||server_custody(supply,other,&supply,&npc,19,"medkit",npc.ID))result=29;
+            npc.children.push_back(19);if(server_custody(supply,host,&supply,&npc,19,"medkit",npc.ID))result=30;
+            npc.children.pop_back();npc.children.pop_back();
+            supply.ID_Parent=UINT16_MAX; // exact inverse, same native item
+            if(!server_custody(supply,host,&supply,nullptr,19,"medkit",UINT16_MAX))result=31;
             using namespace oxrmp::host_stalker;
             Context c{83,7,{1,2},4};
             auto get=[&](const xrClientData* owner,const CSE_Abstract* registered,unsigned level){
@@ -131,6 +145,6 @@ int main(){
         xr_delete(g_object_factory);pSettings=nullptr;
     }
     Memory._destroy();
-    if(!result)std::cout<<"NATIVE_HOST_STALKER_PROJECTION_OK\nNATIVE_PUBLIC_GROUND_CSE_REGISTRY_OK\nNATIVE_DETACHED_STALKER_PREFLIGHT_OK\n";
+    if(!result)std::cout<<"NATIVE_HOST_STALKER_PROJECTION_OK\nNATIVE_PUBLIC_GROUND_CSE_REGISTRY_OK\nNATIVE_STOCK_OWNERSHIP_CUSTODY_OK\nNATIVE_DETACHED_STALKER_PREFLIGHT_OK\n";
     return result;
 }

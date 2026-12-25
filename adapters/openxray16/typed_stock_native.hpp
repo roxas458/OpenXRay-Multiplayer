@@ -4,6 +4,11 @@
 #include "oxrmp/native_guest_dialogue.hpp"
 #include "guest_story_native.hpp"
 namespace oxrmp::typed_stock_quest::native {
+// Native owner-frame guard visible to checkpoint/teardown paths. Not a
+// general role permission and does not suppress our own canonical readback.
+inline thread_local bool effect_window=false;
+inline bool transaction_active()noexcept{return effect_window;}
+
 // No wire/direct pending caller. The future admitted native host owner uses
 // the exact registered role ticket and current independent admission witness.
 // Request nearby examination (no client-supplied NPC/task/script IDs), then

@@ -47,6 +47,7 @@ public:
     native_npc_identity::View native_npc_identity_view(const bootstrap::Offer&)const;
     // OV5 optional exact own subscription. Host actual observation only.
     bool request_native_visual_scene(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
+    std::vector<std::array<std::int32_t,3>> native_ground_interests()const;
     bool observe_native_ground_scene(const native_ground_scene::Rows&);
     native_ground_scene::View native_ground_scene_view(const bootstrap::Offer&)const;
     // Optional OV6 exact native host atmosphere observation. No zone/game mutation.
@@ -99,6 +100,10 @@ public:
     // package/profile, never from the claim. A callback runs on the owner
     // thread only, after exact pending body/offer/permit checks.
     bool enable_observer_actions_host(const personal::Binding& expected_local);
+    // Explicit, complete locally provisioned party. Remote claims cannot
+    // enroll a member; one contemporaneous socket/lease per binding.
+    // The existing one-member entry point retains its exact semantics.
+    bool enable_observer_party_actions_host(const std::vector<personal::Binding>& expected_local);
     void disable_observer_actions_host();
     std::optional<personal::Binding> observer_action_binding(const observer_control::Lease&) const;
     bool handle_observer_action(const observer_control::Lease&,const std::function<observer_action::Outcome(const personal::Binding&,observer_action::Kind)>&);
@@ -263,6 +268,7 @@ public:
     bool active() const;
     bool is_ready() const;
 private:
+    bool configure_observer_actions(const personal::Binding* expected,std::size_t count);
     bool connect_with_data(std::uint16_t,const Profile&,const char*,std::uint32_t);
     bool control_alive(const companion::Evidence&)const;
     void release_transport() noexcept;

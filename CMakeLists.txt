@@ -82,6 +82,8 @@ if(OXRMP_TESTS)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16/src/Layers/xrRender_R2/r2.cpp")
       add_test(NAME windows_renderer_symbol_scope COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows_renderer_symbol_scope.py" "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
+      add_test(NAME windows_ode_static_state COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows_ode_static_state.py" "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
     endif()
     add_test(NAME personal_profile_process_race COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/personal_profile_race.py" "$<TARGET_FILE:oxrmp_personal_profile_test>")

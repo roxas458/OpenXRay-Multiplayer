@@ -34,5 +34,12 @@ def main():
     assert "facts.body_step<=state_->initial_step" in observe and "oxrmp_active_guest_body_facts" in observe
     assert "oxrmp_active_guest_body_stop" in drive and "CPHSimpleCharacter::SetAcceleration" not in native and "a->CPHSimpleCharacter::SetAcceleration(stop)" in proof
     assert "->SetPosition(" not in drive+observe and "->SetVelocity(" not in drive+observe and "->g_Physics(" not in drive+observe and "->IR_On" not in drive+observe
-    print("actual active stock controller witness, closed wish/solved-step split, no prepared or stock input callbacks")
+    actor_owner=(root/"native_host_body_owner.inc").read_text()
+    managed=(root/"native_guest_managed_frame.inc").read_text()
+    presenter=(root/"pending_resident_render.hpp").read_text()
+    assert "r->participant->observe_body(*solved)" in managed
+    assert actor_owner.index("r.animation.apply")<actor_owner.index("refresh_resources()",actor_owner.index("r.animation.apply"))
+    assert actor_owner.index("refresh_resources()",actor_owner.index("r.animation.apply"))<actor_owner.index("managed_avatar::capture")
+    assert "row.actual" in presenter and "exact_pose_.bind" in presenter
+    print("actual active stock controller witness, closed wish/solved-step split, exact same-step stock skeletal presentation, no prepared or stock input callbacks")
 if __name__=="__main__":main()

@@ -1,0 +1,198 @@
+#include "oxrmp/endpoint.hpp"
+#include "pending_resident_book.hpp"
+#include <chrono>
+#include <iostream>
+#include <stdexcept>
+#include <thread>
+#include <memory>
+using namespace oxrmp;
+using namespace std::chrono;
+namespace ng=native_guest_actor;namespace nr=native_guest_role;namespace nd=native_guest_dialogue;
+namespace ns=native_ground_scene;namespace ni=native_npc_identity;
+#define CHECK(x) do{if(!(x))throw std::runtime_error(std::string("managed party line ")+std::to_string(__LINE__)+": " #x);}while(false)
+
+namespace oxrmp::native_guest {
+// Owner-thread test sources only, not stock actors or a gameplay admission.
+class Registry{
+    lifetime::Owner registry_,actor_,client_,role_,controller_;
+public:
+    ng::Evidence proof(const observer_control::Lease& lease,const personal::Binding& member,std::uint64_t birth,int cm){
+        const ng::Observation row{std::uint16_t(16+birth),std::uint32_t(100+birth),{{cm,2,3},9000,1000},-500,birth,lease.offer().token,member.player(),lease.world()};
+        return ng::Evidence(ng::Source(registry_.mark(),actor_.mark(),client_.mark()),lease,member,row,[row]{return std::optional<ng::Observation>(row);},[]{
+            return std::optional<ng::GameClock>({86400000ULL*1300,86400000ULL*1300+456789,86400000ULL*1500+12,9.125f,.00027f,56000,-1,1,1,2,false});});
+    }
+    nr::HostEvidence role(const observer_control::Lease& lease,const personal::Binding& member,const nr::Scope& exact,nr::Solved& solved){
+        return nr::HostEvidence(nr::HostSource(ng::Source(registry_.mark(),actor_.mark(),client_.mark()),role_.mark(),controller_.mark()),
+            lease,member,exact,[&solved]{return std::optional<nr::Solved>(solved);});
+    }
+};
+}
+struct Body{};
+struct Guest {
+    Endpoint ep;personal::Binding binding;std::uint64_t birth;int cm;
+    std::optional<bootstrap::Offer> offer;std::optional<observer_control::Lease> lease;
+    std::uint64_t grant{};native_guest::Registry source;
+    lifetime::Owner scene,actor,game;std::optional<nr::LocalSource> local;
+    nr::Solved solved;std::optional<ng::Evidence> proof;std::optional<nr::HostEvidence> role;
+    Guest(personal::Binding b,std::uint64_t born,int x):binding(std::move(b)),birth(born),cm(x),solved{1000+born,1}{}
+    std::optional<ng::View> actor_view()const{return offer?ep.native_guest_actor_view(*offer,binding,grant):std::nullopt;}
+    std::optional<nr::Frame> role_view()const{return offer&&local?ep.native_guest_role_view(*offer,binding,grant,*local):std::nullopt;}
+};
+template<class F> void wait(const char* label,F f){
+    const auto end=steady_clock::now()+seconds(6);
+    while(steady_clock::now()<end){if(f())return;std::this_thread::sleep_for(milliseconds(2));}
+    throw std::runtime_error(std::string("wait: ")+label);
+}
+int main(int argc,char** argv)try{
+    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest({{1,2},{3,4}},"managed-party"),wire_version};
+    const auto level=campaign_level_id(profile.adapter);constexpr std::uint64_t epoch=71;
+    const personal::Guid campaign{700,414};
+    const auto fox=*personal::bind_guest(profile,campaign,{5,17}),raven=*personal::bind_guest(profile,campaign,{5,18});
+    std::vector<personal::Binding> expected{fox,raven};
+    Endpoint host,duplicate;std::uint16_t port=46910,fp{},rp{};
+    if(argc==4){
+        port=std::uint16_t(std::stoul(argv[1]));fp=std::uint16_t(std::stoul(argv[2]));rp=std::uint16_t(std::stoul(argv[3]));
+        CHECK(port>1024&&fp>1024&&rp>1024&&port!=fp&&port!=rp&&fp!=rp&&host.listen_dropin(port,profile,825));
+    }else{
+        CHECK(argc==1);while(port<46940&&!host.listen_dropin(port,profile,825))++port;CHECK(port<46940);fp=rp=port;
+    }
+    CHECK(host.ready()&&host.enable_observer_control_host());
+    auto a=std::make_unique<Guest>(fox,1,1),b=std::make_unique<Guest>(raven,2,5);
+    EnvironmentState sky;sky.level=level;sky.revision=1;sky.cycle="mist";sky.frame_key={77,78};
+    AgentState npc;npc.id=71;npc.story=19;npc.section=9;npc.level=level;npc.health=1000;npc.name="Guide";
+    JournalBook journal;journal.rows.push_back({{17,66,0},0,QuestPhase::active,true,"Meet Guide","Speak at camp"});
+    agent_roster::List members{{npc.id,npc.life}};
+    const auto model=model_id("actors/npc");std::map<std::uint64_t,std::uint64_t> meshes{{npc.id,model}};
+    ns::Rows drops{{1,section_id("medkit"),{30,20,10},{}}};
+    ground_loot::List source{{1,section_id("medkit"),{30,20,10}}};
+    CHECK(host.observe_environment(sky)&&host.observe_journal(journal)&&host.observe_agent(npc)&&
+        host.publish_agent_scan(true,members)&&host.publish_dropin(profile,campaign,{epoch,level,821,45000,1}));
+    auto connect=[&](Guest& g,std::uint16_t at){CHECK(g.ep.connect_dropin(at,profile,"127.0.0.1",true,true,true,false,true));};
+    connect(*a,fp);connect(*b,rp);
+    observer_control::Book<Body> book;int server,scene,story;Pose pose;pose.look={0,0,1000};std::uint32_t seq=0;
+    auto pump=[&]{
+        host.poll();for(auto* g:{a.get(),b.get()})if(g->ep.active())g->ep.poll();if(duplicate.active())duplicate.poll();
+        CHECK(host.enable_observer_party_actions_host(expected));
+        const auto links=host.observer_control_links();const observer_control::Scope s{&server,&scene,&story,epoch,links.world,level};
+        book.sync(s,links,[](const auto&){return std::make_unique<Body>();});
+        for(std::size_t n=0;n<links.size;++n)if(auto l=book.lease(links.members[n].offer.token)){
+            CHECK(host.arm_observer_control(*l));host.publish_observer_feedback(*l,{{1,2,3},9000,1000},-500);
+        }
+        host.observe_agent(npc);CHECK(host.publish_agent_scan(true,members));host.observe_journal(journal);
+        if(host.capture_npc_models())CHECK(host.observe_npc_models(meshes));
+        pose.sequence=++seq;host.publish(pose);host.ground_publish(source);host.observe_native_ground_scene(drops);
+        for(auto* g:{a.get(),b.get()}){
+            if(g->proof)host.publish_guest_actor(*g->proof);
+            if(g->role){++g->solved.step;host.publish_native_guest_role(*g->role);}
+            if(g->role_view())CHECK(g->ep.acknowledge_native_guest_role(*g->offer,g->binding,g->grant,*g->local));
+        }
+        CHECK(host.sync_members().empty());
+    };
+    auto open=[&](Endpoint& ep){
+        wait("snapshot",[&]{pump();return ep.dropin_snapshot_complete();});const auto o=*ep.dropin_offer();
+        CHECK(ep.request_observer_control(o)&&!ep.id()&&!ep.is_ready());
+        wait("body",[&]{pump();return bool(ep.observer_control_view(o));});return o;
+    };
+    auto pair=[&](Guest& g){
+        g.offer=open(g.ep);CHECK(g.ep.request_observer_pairing(*g.offer,g.binding));
+        wait(g.birth==2?"second independent member pairing":"first/reconnected member pairing",[&]{pump();return g.ep.observer_pairing_ready(*g.offer);});
+        CHECK(host.enable_native_guest_actor_host()&&host.enable_native_guest_role_host());
+        g.lease=book.lease(g.offer->token);CHECK(g.lease);
+        const auto binding=host.observer_action_binding(*g.lease);CHECK(binding&&observer_action::same(*binding,g.binding));
+        g.grant=g.ep.observer_control_view(*g.offer)->grant_serial;g.local=nr::LocalSource{g.scene.mark(),g.actor.mark(),g.game.mark(),g.ep.dropin_link_lifetime()};
+        g.proof=g.source.proof(*g.lease,g.binding,g.birth,g.cm);
+        wait("own actor",[&]{pump();return bool(g.actor_view());});
+        CHECK(g.ep.request_native_guest_game(*g.offer,g.binding,g.grant));
+        wait("own game",[&]{pump();return bool(g.ep.native_guest_game_view(*g.offer,g.binding,g.grant));});
+        CHECK(g.ep.request_native_guest_role(*g.offer,g.binding,g.grant,*g.local));
+        wait("own role request",[&]{pump();return bool(host.native_guest_role_request(*g.lease));});
+        g.role=g.source.role(*g.lease,g.binding,*host.native_guest_role_request(*g.lease),g.solved);
+        wait("own ACK",[&]{pump();const auto current=host.native_guest_role_current(*g.lease);return current&&g.role_view()&&current->solved.role==g.solved.role;});
+        CHECK(g.ep.request_native_npc_identity(*g.offer,g.binding,g.grant)&&g.ep.request_native_visual_scene(*g.offer,g.binding,g.grant));
+    };
+    pair(*a);pair(*b);
+    // A re-ordered complete local roster is the same policy, not a
+    // different owner or a fresh grant. Preserve both already issued roles.
+    std::swap(expected[0],expected[1]);pump();
+    CHECK(host.native_guest_role_current(*a->lease)&&host.native_guest_role_current(*b->lease));
+    CHECK(a->actor_view()->member==fox.player()&&b->actor_view()->member==raven.player()&&
+          a->actor_view()->id!=b->actor_view()->id&&a->offer->token.peer!=b->offer->token.peer);
+    CHECK(!a->ep.native_guest_actor_view(*a->offer,raven,a->grant)&&!b->ep.native_guest_role_view(*b->offer,fox,b->grant,*b->local)&&
+          !a->ep.native_guest_role_view(*a->offer,fox,a->grant,*b->local));
+    CHECK(host.native_guest_actor_binding(*a->lease)->player()==fox.player()&&host.native_guest_actor_binding(*b->lease)->player()==raven.player());
+
+    const native_guest_motion::Wish va{{70,70,-9000,500},native_guest_motion::Pace::run,true,false,true};
+    const native_guest_motion::Wish vb{{-30,55,7000,-100},native_guest_motion::Pace::walk,false,true,false};
+    std::array<unsigned,2> received{};
+    auto drive_motion=[&]{
+        pump();for(unsigned i=0;i<2;++i){
+            auto& g=i?*b:*a;const auto& wish=i?vb:va;
+            if(g.role_view())g.ep.submit_native_guest_motion(*g.offer,g.binding,g.grant,*g.local,wish);
+            if(auto input=host.take_native_guest_motion(*g.lease)){
+                CHECK(input->lease().same_lifetime(*g.lease)&&input->sample().frame.scope.identity.member==g.binding.player()&&input->sample().frame.wish==wish);
+                ++received[i];
+            }
+        }
+    };
+    wait("two actual own motion streams",[&]{drive_motion();return received[0]>=3&&received[1]>=3;});
+    auto complete=[&](Guest& g){
+        const auto j=g.ep.dropin_journal_view(*g.offer);const auto gs=g.ep.native_ground_scene_view(*g.offer);const auto names=g.ep.native_npc_identity_view(*g.offer);
+        const auto* name=ni::match(names,npc.id,model);
+        return j&&j->rows==journal.rows&&gs&&gs->rows==drops&&name&&name->name==npc.name&&host.native_guest_role_current(*g.lease);
+    };
+    wait("both canonical world streams",[&]{pump();return complete(*a)&&complete(*b);});
+    CHECK(host.enable_native_guest_dialogue_host());
+    wait("both subscribe OV7",[&]{pump();const bool x=a->ep.subscribe_native_guest_dialogue(*a->offer,fox,a->grant,*a->local);
+        const bool y=b->ep.subscribe_native_guest_dialogue(*b->offer,raven,b->grant,*b->local);return x&&y;});
+    wait("both idle",[&]{pump();return a->ep.native_guest_dialogue_view(*a->offer,fox,a->grant,*a->local)&&b->ep.native_guest_dialogue_view(*b->offer,raven,b->grant,*b->local);});
+    nd::Contact contact{41,npc.story,npc.id,npc.name};
+    wait("fox begin",[&]{pump();return a->ep.submit_native_guest_dialogue(*a->offer,fox,a->grant,*a->local,nd::Verb::begin,0,0);});
+    wait("fox offer",[&]{pump();return host.handle_native_guest_dialogue(*a->lease,[&](const nd::Accepted& intent){
+        CHECK(intent.lease().same_lifetime(*a->lease));return nd::Outcome{nd::Status::offered,contact,101,{"Ask Guide"},{},{}};
+    });});
+    wait("fox sees private choice",[&]{pump();auto r=a->ep.native_guest_dialogue_view(*a->offer,fox,a->grant,*a->local);return r&&r->token==101;});
+    CHECK(!b->ep.submit_native_guest_dialogue(*b->offer,raven,b->grant,*b->local,nd::Verb::choose,101,0));
+    wait("fox chooses",[&]{pump();return a->ep.submit_native_guest_dialogue(*a->offer,fox,a->grant,*a->local,nd::Verb::choose,101,0);});
+    unsigned commits=0;wait("fox owner commit",[&]{pump();return host.handle_native_guest_dialogue(*a->lease,[&](const nd::Accepted& intent){
+        CHECK(intent.lease().same_lifetime(*a->lease)&&intent.request().token==101);++commits;
+        journal.rows[0].phase=QuestPhase::completed;journal.rows[0].selected=false;CHECK(host.observe_journal(journal));
+        return nd::Outcome{nd::Status::committed,contact,0,{},"Ask Guide","Done"};
+    });});
+    std::array<unsigned,2> events{};
+    wait("both choose event + completed journal",[&]{pump();for(unsigned i=0;i<2;++i){auto& g=i?*b:*a;
+        for(const auto& e:g.ep.take_native_guest_dialogue_events(*g.offer,g.binding,g.grant,*g.local)){
+            CHECK(e.speaker==a->lease->peer()&&e.committed&&e.selected=="Ask Guide");++events[i];}}
+        return events[0]==1&&events[1]==1&&complete(*a)&&complete(*b);});
+    CHECK(commits==1&&host.take_native_guest_dialogue_events().size()==1);
+    // Duplicate claim for the same enrolled person must not take over.
+    CHECK(duplicate.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true));
+    const auto duplicate_offer=open(duplicate);CHECK(duplicate.request_observer_pairing(duplicate_offer,fox));
+    const auto denial=steady_clock::now()+milliseconds(350);while(steady_clock::now()<denial){pump();std::this_thread::sleep_for(milliseconds(2));}
+    CHECK(!duplicate.observer_pairing_ready(duplicate_offer)&&!host.observer_action_binding(*book.lease(duplicate_offer.token)));
+    const auto old_offer=*a->offer;const auto old_lease=*a->lease;const auto old_local=*a->local;const auto old_grant=a->grant;
+    a->proof.reset();a->role.reset();a->ep.close();
+    wait("one disconnected exact grant retires",[&]{pump();return !book.lease(old_offer.token);});
+    CHECK(!host.native_guest_role_current(old_lease)&&!host.observer_action_binding(old_lease)&&host.native_guest_role_current(*b->lease));
+    // Same host keeps running. Change canonical world while Fox is offline.
+    drops.clear();source.clear();
+    auto old_npc=npc;old_npc.life=AgentLife::retired;old_npc.health=0;CHECK(host.observe_agent(old_npc));
+    npc.id+=max_campaign_agents;npc.name="New Guide";npc.story=20;CHECK(host.observe_agent(npc));
+    members={{npc.id,npc.life}};meshes={{npc.id,model}};
+    journal.rows.push_back({{18,67,0},0,QuestPhase::active,true,"Find the new guide","Now at camp"});CHECK(host.observe_journal(journal));
+    wait("Raven stays current",[&]{pump();return complete(*b)&&!ni::match(b->ep.native_npc_identity_view(*b->offer),old_npc.id,model);});
+    auto retired=std::move(a);a=std::make_unique<Guest>(fox,3,7);connect(*a,fp);pair(*a);
+    wait("returning current campaign and independent role",[&]{drive_motion();return complete(*a)&&complete(*b)&&received[0]>=4&&received[1]>=4;});
+    CHECK(!(a->offer->token==old_offer.token)&&!a->ep.native_guest_role_view(old_offer,fox,old_grant,old_local)&&
+          !host.native_guest_role_current(old_lease)&&!duplicate.observer_pairing_ready(duplicate_offer));
+    CHECK(host.native_guest_role_current(*a->lease)->solved.role==a->solved.role&&host.native_guest_role_current(*b->lease)->solved.role==b->solved.role);
+    // Independent local roster removal should not retire another player's exact native role.
+    expected={fox};wait("Raven removed independently",[&]{pump();return !b->ep.observer_pairing_ready(*b->offer);});
+    CHECK(host.native_guest_role_current(*a->lease)&&!host.native_guest_role_current(*b->lease)&&!host.observer_action_binding(*b->lease));
+    // An ambiguous local provisioning list must fail closed instead of
+    // creating duplicate entitlements or retaining a previous pair.
+    CHECK(!host.enable_observer_party_actions_host({fox,fox}));
+    CHECK(!host.observer_action_binding(*a->lease)&&!host.native_guest_role_current(*a->lease));
+    CHECK(!a->ep.id()&&!b->ep.id()&&!duplicate.id()&&!a->ep.is_ready()&&!b->ep.is_ready()&&host.sync_members().empty());
+    std::cout<<"NATIVE_MANAGED_PARTY_OK two independent ACKs, exact owner motion and dialogue, common journal/census/ground, duplicate denied, reconnected role and selective withdrawal\n";
+    return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}

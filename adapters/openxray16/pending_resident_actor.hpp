@@ -36,7 +36,7 @@ class PendingResidents final{
     static Fvector foot(const native_guest_seed::Seed& s){return Fvector().set(s.body.position[0]*.01f,s.body.position[1]*.01f,s.body.position[2]*.01f);}
     std::optional<observer_control::Presentation> managed_presentation(const observer_control::Lease& lease)const{
         const auto v=managed_.solved(active_scope_,lease,preparation_time(Clock::now()));
-        return v?std::optional<observer_control::Presentation>({lease,v->solved.seed.body,v->solved.moving,v->solved.direction}):std::nullopt;
+        return v&&v->solved.rig&&v->role.alive()?std::optional<observer_control::Presentation>({lease,v->solved.seed.body,v->solved.moving,v->solved.direction,v->solved.rig,v->role}):std::nullopt;
     }
     bool begin_managed(const observer_control::Lease& lease,const lifetime::Mark& role){
         if(!current(lease))return false;
@@ -47,6 +47,10 @@ class PendingResidents final{
         if(!current(lease)||!managed_.live(active_scope_,lease,role))return false;
         const auto now=preparation_time(Clock::now());
         if(!managed_.record(active_scope_,lease,role,actual,now))return false;
+        // Actual rig arrives after the earlier pending-body render pass.
+        // Refresh the existing render-only slot on this same owner frame.
+        // No native actor pointer escapes this handoff.
+        if(g_actor&&!g_bRendering)present(*g_actor,native::observer_control_links());
         // Actual native owner-frame solver sample, never the pending CDB
         // body/desired movement. Transport feedback is intentionally paced;
         // retain the last actually reported seed, never refresh it from a
