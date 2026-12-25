@@ -31,6 +31,7 @@ CHECKS = (
     ("check_managed_ai_attention_source.py", "flag"),
     ("check_managed_zone_damage.py", "positional"),
     ("check_managed_zone_source.py", "positional"),
+    ("check_wfx_edges_source.py", "positional"),
     ("check_managed_stamina.py", "positional"),
     ("check_managed_motion_gap.py", "positional"),
     ("check_personal_currency_native.py", "flag"),

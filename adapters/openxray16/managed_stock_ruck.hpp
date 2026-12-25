@@ -430,7 +430,7 @@ public:
         try{key=promote(*u.entity,*u.ticket,birth,bag,u.world_flags);}
         catch(...){return undo();}
         if(!key)return undo();
-        if(!world_drop::valid(*key)||key->id!=key_id||key->entity!=static_cast<const CSE_Abstract*>(u.entity.get())||
+        if(!world_drop::valid(*key)||key->kind!=kind||key->id!=key_id||key->entity!=static_cast<const CSE_Abstract*>(u.entity.get())||
            !key->birth.same(birth)||!key->bag.same(bag)||u.entity->ID!=key_id||
            !world_drop::journal().owns_awaiting(*key))std::terminate();
         // Irreversible adoption is already proved by the native promoter.

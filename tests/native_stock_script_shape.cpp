@@ -74,6 +74,9 @@ end
 stock_fixture.sell=function(player,npc,dialog,phrase)
     player:transfer_item(player:object("medkit"),npc)
 end
+stock_fixture.bandage_payment=function(player,npc,dialog,phrase)
+    player:transfer_item(player:object("bandage"),npc)
+end
 stock_fixture.exchange=function(player,npc,dialog,phrase)
     player:transfer_item(player:object("medkit"),npc)
     npc:transfer_item(npc:object("antirad"),player)
@@ -162,6 +165,8 @@ setmetatable(stock_fixture,{__index=function() error("must not run") end})
         CHECK(!review(vm,name,Role::dialogue_condition));
     CHECK(!detail::bounded_info_id(std::string(113,'x'))&&detail::bounded_info_id(std::string(112,'x')));
     const auto sell=review(vm,"stock_fixture.sell",Role::root_action);CHECK(sell&&sell->debit==Supply::medkit&&!sell->credit&&!sell->money);
+    const auto bandage=review(vm,"stock_fixture.bandage_payment",Role::root_action);
+    CHECK(bandage&&bandage->debit==Supply::bandage&&!bandage->credit&&!bandage->money&&!bandage->money_transfer);
     const auto exchange=review(vm,"stock_fixture.exchange",Role::root_action);CHECK(exchange&&exchange->debit==Supply::medkit&&exchange->credit==Supply::antirad);
     const auto reward=review(vm,"stock_fixture.pay",Role::root_action);CHECK(reward&&reward->money==500&&reward->money_transfer&&!reward->to_contact);
     const auto cost=review(vm,"stock_fixture.quest_fee",Role::root_action);

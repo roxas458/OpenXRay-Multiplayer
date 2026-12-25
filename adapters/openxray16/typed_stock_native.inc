@@ -3,6 +3,7 @@
 #include "typed_stock_native.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
 #include "managed_supply_hooks.hpp"
+#include "ground_loot_hooks.hpp"
 #include "personal_currency_native.hpp"
 #endif
 #include "managed_relation_native.hpp"
@@ -374,6 +375,18 @@ bool publish_normal(const sd::Offer& selected,const std::string& npc){
 }
 using ActorReader=decltype(&gs::verified_host_actor);
 struct GraphInspection{sd::Frame frame;CActor* story{};std::map<std::string,CGameTask*> roots;std::string npc;};
+// Closed original direct native transfer shapes only. The literal is from
+// the fully reviewed local callback, never a peer-provided section string.
+struct HandoffSupply{personal::Kind kind;const char* section;};
+std::optional<HandoffSupply> handoff_supply(const stock_script_shape::Plan& p){
+    if(!p.debit||p.required||p.credit||p.money||p.money_transfer||p.to_contact||p.minimum_money||p.info_test)return {};
+    switch(*p.debit){
+    case stock_script_shape::Supply::medkit:return HandoffSupply{personal::Kind::medkit,"medkit"};
+    case stock_script_shape::Supply::bandage:return HandoffSupply{personal::Kind::bandage,"bandage"};
+    default:return {};
+    }
+}
+
 struct EffectWindow{
     bool previous=effect_window;
     EffectWindow(){effect_window=true;}
@@ -474,17 +487,19 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                     const auto shape=stock_script_shape::review(GEnv.ScriptEngine->lua(),n.action,stock_script_shape::Role::root_action);
                     if(!shape||shape->required||shape->minimum_money||shape->info_test||shape->credit)continue;
                     if(shape->debit){
-                        // Exactly original member:transfer_item(member:object("medkit"),npc),
-                        // no exchange, script action or generic drop. Require
-                        // the original native inventory's single selected item.
-                        if(*shape->debit!=stock_script_shape::Supply::medkit||shape->money||shape->money_transfer||shape->to_contact||
-                           pending_inventory::medkit_count(*gb->custody)!=1||!pending_inventory::managed_npc_handoff_available(*s))continue;
-                        const auto plan=pending_inventory::managed_debit_plan(*s,*gb->custody,personal::Kind::medkit,1);
-                        const auto* original=actor->inventory().GetItemFromInventory("medkit");
-                        const auto* receiver=Level().Server->ID_to_entity(contact_match->object->ID());
-                        if(!plan||!managed_supply::debit::valid(*plan)||!original||!receiver||
+                        // Exactly original direct transfer_item for medkit
+                        // or bandage. No other inventory section, exchange,
+                        // scripted effect or generic drop. Prove the original
+                        // selected native unit and actual eligible NPC now.
+                        const auto supply=handoff_supply(*shape);
+                        if(!supply||!tq::unique_handoff_supply(*gb->custody,supply->kind)||!pending_inventory::managed_npc_handoff_available(*s))continue;
+                        const auto plan=pending_inventory::managed_debit_plan(*s,*gb->custody,supply->kind,1);
+                        const auto* original=actor->inventory().GetItemFromInventory(supply->section);
+                        const auto receiver=ground_native::npc_receiver(*contact_match->object,*actor,supply->kind,true);
+                        if(!plan||!managed_supply::debit::valid(*plan)||!original||!receiver||receiver->object!=contact_match->object||
+                           receiver->entity!=Level().Server->ID_to_entity(contact_match->object->ID())||
                            plan->units.front().object!=&original->object()||plan->units.front().native!=original->object().ID())continue;
-                        d->item_payment=ItemPayment{n.action,*plan,receiver};
+                        d->item_payment=ItemPayment{n.action,*plan,receiver->entity};
                     }else{
                         if(!shape->money||(shape->to_contact&&!shape->money_transfer)||(d->kind!=Kind::finish&&!shape->to_contact))continue;
                         if(shape->money_transfer){
@@ -644,7 +659,7 @@ void fail_handoff()noexcept{
     quarantine(receipt);
 }
 // Re-read the exact loaded original topic, all reviewed conditions and the
-// canonical native task definition. The consumed medkit predicates are read
+// canonical native task definition. The consumed supply predicates are read
 // against the proven pre-handoff bag, never against a fake replenishment.
 // The exact physical receipt separately proves its ONLY intended removal.
 bool recheck_handoff_source(const DeferredHandoff& p,const gs::HostActorView& host,const stock_quest::View& journal,
@@ -679,8 +694,8 @@ bool recheck_handoff_source(const DeferredHandoff& p,const gs::HostActorView& ho
     if(!(*graph==p.visit.graph)||reads!=p.visit.info_reads||eligible!=p.visit.eligible||reviewed!=p.visit.reviewed)return false;
     const auto* node=graph->get(d.phrase);if(!node||!node->next.empty()||node->action!=d.item_payment->action)return false;
     const auto shape=stock_script_shape::review(GEnv.ScriptEngine->lua(),node->action,stock_script_shape::Role::root_action);
-    if(!shape||shape->debit!=stock_script_shape::Supply::medkit||shape->credit||shape->money||shape->money_transfer||shape->to_contact||
-       shape->required||shape->minimum_money||shape->info_test)return false;
+    const auto supply=shape?handoff_supply(*shape):std::nullopt;
+    if(!supply||supply->kind!=d.item_payment->plan.kind)return false;
     CGameTask* exact_root=nullptr;const auto& raw=(node->id=="0"&&!graph->caption.empty())?graph->caption:node->text;
     auto fresh=derive_info(graph->id,node->id,node->info,node->label,node->text,raw,node->have,node->lacks,*g_actor,journal,exact_root);
     if(!fresh||exact_root!=p.terminal.root)return false;
@@ -975,7 +990,7 @@ void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const 
                             fail_handoff();
                         }else{
                             const Delivery proof{delivered.item.id,delivered.npc,delivered.item.entity,delivered.npc_object,delivered.npc_entity,
-                                                 delivered.item.birth,delivered.item.bag,delivered.serial};
+                                                 delivered.item.birth,delivered.item.bag,delivered.serial,delivered.item.kind};
                             const auto receipt=handoff()->receipt;
                             if(!gate().claim_handoff(receipt,fresh,*latest,{*gb,*hb,cash},proof,Clock::now()))fail_handoff();
                             else{

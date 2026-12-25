@@ -30,6 +30,13 @@ int main(){
     journal.reset_world();next=journal.begin(source,now);CHECK(next);journal.removing(&registry,73);CHECK(journal.phase(*next,now)==h::Journal::Phase::fault);
     journal.reset_world();next=journal.begin(source,now);CHECK(next);CHECK(journal.phase(*next,now+std::chrono::seconds(12))==h::Journal::Phase::fault&&journal.blocked());
     journal.reset_world();next=journal.begin(source,now);CHECK(next);journal.registry_gone(&registry);CHECK(journal.phase(*next,now)==h::Journal::Phase::fault);
+    journal.reset_world();auto bandage=promoted;bandage.kind=personal::Kind::bandage;
+    auto bandage_source=source;bandage_source.kind=personal::Kind::bandage;
+    next=journal.begin(bandage_source,now);CHECK(next&&!journal.taking(*next,promoted,&item_go,now));
+    CHECK(journal.taking(*next,bandage,&item_go,now));journal.changing(&scene,73,&item_go,&receiver_parent);
+    CHECK(journal.delivered(*next,&item_go,now)&&!journal.committed(*next,h::receipt(*next,promoted),now));
+    CHECK(journal.committed(*next,h::receipt(*next,bandage),now));
+    auto other_source=source;other_source.kind=personal::Kind::bread;CHECK(!journal.begin(other_source,now));
     journal.reset_world();item.retire();CHECK(!journal.begin(source,now));
     std::cout<<"MANAGED_NPC_HANDOFF_OK exact receipt/parent edge/commit fence and refusal/replay\n";
 }

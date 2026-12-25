@@ -15,11 +15,15 @@ using Clock=std::chrono::steady_clock;
 struct Key{
     const void* registry{};const void* entity{};std::uint16_t id{};
     lifetime::Mark birth,bag;std::array<std::int32_t,3> origin{};
+    personal::Kind kind=personal::Kind::medkit;
 };
-inline bool valid(const Key& k){return k.registry&&k.entity&&k.id&&k.id!=UINT16_MAX&&k.birth.alive()&&k.bag.alive()&&!k.birth.same(k.bag);}
+// These two pinned recipe sections use the same actual CMedkit/CSE_ALifeItem
+// stock lifecycle. All other supplies and scripted items remain refused.
+inline bool supported(personal::Kind kind)noexcept{return kind==personal::Kind::medkit||kind==personal::Kind::bandage;}
+inline bool valid(const Key& k){return supported(k.kind)&&k.registry&&k.entity&&k.id&&k.id!=UINT16_MAX&&k.birth.alive()&&k.bag.alive()&&!k.birth.same(k.bag);}
 inline bool cookie(const Key& a,const Key& b){return a.registry==b.registry&&a.entity==b.entity&&a.id==b.id;}
 inline bool same(const Key& a,const Key& b){return valid(a)&&valid(b)&&cookie(a,b)&&
-    a.birth.same(b.birth)&&a.bag.same(b.bag)&&a.origin==b.origin;}
+    a.birth.same(b.birth)&&a.bag.same(b.bag)&&a.origin==b.origin&&a.kind==b.kind;}
 // Receipt owns the former private unit's lifetime, NOT the CSE object: the
 // stock ALife object registry becomes its sole CSE owner at adoption.
 struct Promotion{Key key;personal::State after;lifetime::Owner birth;};
@@ -171,15 +175,15 @@ struct Receiver{const void* scene{};const void* server{};const void* registry{};
     const void* object{};const void* parent{};const void* entity{};std::uint16_t id{};std::uint32_t story{};};
 inline bool same(const Receiver& a,const Receiver& b)noexcept{return a.scene==b.scene&&a.server==b.server&&a.registry==b.registry&&
     a.object==b.object&&a.parent==b.parent&&a.entity==b.entity&&a.id==b.id&&a.story==b.story;}
-struct Ticket{Receiver receiver;const void* entity{};std::uint16_t id{};lifetime::Mark birth,bag;std::uint64_t serial{};};
+struct Ticket{Receiver receiver;const void* entity{};std::uint16_t id{};lifetime::Mark birth,bag;personal::Kind kind=personal::Kind::medkit;std::uint64_t serial{};};
 inline bool same(const Ticket& a,const Ticket& b)noexcept{return a.serial&&a.serial==b.serial&&same(a.receiver,b.receiver)&&a.entity==b.entity&&
-    a.id==b.id&&a.birth.same(b.birth)&&a.bag.same(b.bag);}
+    a.id==b.id&&a.kind==b.kind&&a.birth.same(b.birth)&&a.bag.same(b.bag);}
 struct Receipt{world_drop::Key item;std::uint16_t npc{};const void* npc_object{};const void* npc_entity{};std::uint64_t serial{};};
 inline Receipt receipt(const Ticket& t,const world_drop::Key& item){return {item,t.receiver.id,t.receiver.object,t.receiver.entity,t.serial};}
 inline bool same(const Receipt& a,const Receipt& b)noexcept{return a.serial&&a.serial==b.serial&&a.npc==b.npc&&a.npc_object==b.npc_object&&
     a.npc_entity==b.npc_entity&&world_drop::same(a.item,b.item);}
 inline bool matches(const Ticket& t,const world_drop::Key& k)noexcept{return world_drop::valid(k)&&t.receiver.registry==k.registry&&t.entity==k.entity&&
-    t.id==k.id&&t.birth.same(k.birth)&&t.bag.same(k.bag);}
+    t.id==k.id&&t.kind==k.kind&&t.birth.same(k.birth)&&t.bag.same(k.bag);}
 struct Pending{world_drop::Promotion promotion;Ticket ticket;};
 struct Outcome{Status status=Status::denied;std::optional<Receipt> receipt;};
 class Journal final{
@@ -192,7 +196,7 @@ public:
     std::optional<Ticket> begin(Ticket t,Clock::time_point now)noexcept{
         try{std::lock_guard<std::mutex> l(m_);const auto& r=t.receiver;
             if(phase_!=Phase::idle||!r.scene||!r.server||!r.registry||!r.object||!r.parent||!r.entity||!r.id||r.id==UINT16_MAX||
-               !t.entity||!t.id||t.id==UINT16_MAX||t.id==r.id||t.entity==r.entity||!t.birth.alive()||!t.bag.alive()||t.birth.same(t.bag)||serial_==UINT64_MAX)return {};
+               !world_drop::supported(t.kind)||!t.entity||!t.id||t.id==UINT16_MAX||t.id==r.id||t.entity==r.entity||!t.birth.alive()||!t.bag.alive()||t.birth.same(t.bag)||serial_==UINT64_MAX)return {};
             t.serial=++serial_;ticket_=t;deadline_=now+std::chrono::seconds(12);phase_=Phase::promoting;object_=nullptr;attached_=false;return ticket_;
         }catch(...){return {};}
     }

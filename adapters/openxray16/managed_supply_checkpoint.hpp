@@ -3,6 +3,8 @@
 #include "personal_checkpoint_native.hpp"
 #include "oxrmp/campaign.hpp"
 #include "oxrmp/checkpoint_size.hpp"
+#include <filesystem>
+#include <string>
 
 namespace oxrmp::managed_supply {
 // The stock parent vector alone cannot prove custody: another CSE might
@@ -50,6 +52,9 @@ class Handoff {
 public:
     bool engaged()const noexcept{return bool(base_);}
     bool live()const noexcept{return borrowed_;}
+    // Only an actually audited retired body has a retained value. Expose
+    // its immutable source identity, never an old CActor or Endpoint.
+    const Source* retired_source()const noexcept{return base_&&captured_&&!borrowed_?&*base_:nullptr;}
     std::optional<personal::State> acquire(const Source& durable,lifetime::Mark owner){
         if(!valid(durable)||!owner.alive()||borrowed_||(base_&&!same(*base_,durable)))return {};
         personal::State next=captured_?*captured_:durable.member.state;
@@ -72,4 +77,40 @@ public:
         return Capture{CaptureState::captured,durable.profile,durable.campaign,{{durable.member.key,durable.member.expected_revision,*captured_}}};
     }
 };
+// A host Endpoint may be replaced while its actual stock CLevel/ALife world
+// continues. A new host save may carry the last audited retired private bag
+// across that TRANSPORT-only change, but never across an actual stock load,
+// scene birth, campaign, member, or a missing/changed durable source group.
+// Value-only stock identity: no borrowed old endpoint, scene or actor pointer.
+struct TransportWorld {
+    Profile profile;party_profile::World world;personal::Guid campaign;
+    std::filesystem::path root;
+    std::uint64_t scene_birth{},epoch{};
+    std::uint16_t actor=UINT16_MAX;
+    bool valid()const{
+        if(!party_profile::is_campaign(profile)||!world.valid()||campaign==personal::Guid{}||!root.is_absolute()||
+           !scene_birth||!epoch||actor==UINT16_MAX)return false;
+        const auto label=profile.manifest.rfind(':');
+        return label!=std::string::npos&&party_profile::manifest(world,profile.manifest.substr(label+1))==profile.manifest;
+    }
+};
+inline bool same_profile(const Profile& a,const Profile& b){return a.game==b.game&&a.adapter==b.adapter&&a.manifest==b.manifest&&a.protocol==b.protocol;}
+inline bool continued_transport_world(const TransportWorld& old,const TransportWorld& live){
+    return old.valid()&&live.valid()&&same_profile(old.profile,live.profile)&&old.world==live.world&&old.campaign==live.campaign&&
+        old.root==live.root&&old.scene_birth==live.scene_birth&&old.actor==live.actor&&live.epoch>old.epoch;
+}
+inline std::optional<personal_checkpoint_native::Capture> transport_rebind_capture(const Handoff& custody,
+        const TransportWorld& old,const TransportWorld& live,const personal::Binding& selected)noexcept{
+    try{
+        const auto* source=custody.retired_source();
+        if(!source||!continued_transport_world(old,live)||!valid(*source)||!same_profile(source->profile,old.profile)||
+           source->campaign!=old.campaign||!resident_inventory::same(source->member.key,selected))return {};
+        // Re-read the exact original durable group, not a current standalone
+        // profile, starter or newest export. The Retired Handoff verifies the
+        // whole source before returning its audited in-memory private state.
+        const personal::Store store(old.root);auto group=store.load_checkpoint(source->profile,source->campaign,source->checkpoint);
+        if(!pending_inventory::exact_group(group,selected,true))return {};
+        return custody.snapshot({source->profile,source->campaign,source->checkpoint,std::move(group.members.front())});
+    }catch(...){return {};}
+}
 }

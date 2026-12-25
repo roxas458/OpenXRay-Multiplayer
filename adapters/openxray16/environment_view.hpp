@@ -38,7 +38,7 @@ inline std::optional<std::pair<std::uint64_t,std::array<std::int32_t,3>>> shelte
 struct Scene { EnvironmentState state; EnvironmentView timing; };
 inline std::optional<Scene> scene(){
     auto& p=publication();std::lock_guard<std::mutex> lock(p.guard);
-    auto timing=p.mirror.sample(p.epoch,p.level,now_ms());if(!timing)return {};
+    auto timing=p.mirror.sample(p.epoch,p.level,now_ms());if(!timing||!p.mirror.state()||!environment_visual_current(*p.mirror.state(),*timing))return {};
     return Scene{*p.mirror.state(),*timing};
 }
 inline std::uint64_t display_clock(std::uint64_t stock){

@@ -26,6 +26,14 @@ struct EnvironmentState {
                std::tie(b.level,b.revision,b.sky_ms,b.clock_ms,b.factor_milli,b.clock_factor_milli,b.remaining_ms,b.frame_key,b.frame_ms,b.soc_style,b.cycle,b.effect,b.shelter);
     }
 };
+// Only discrete observations of actual stock selectors/phase. Ordinary
+// countdown decay/clock progression stays on the slow periodic lane. A
+// new countdown with the same effect name is a real restart/re-time edge.
+inline bool environment_phase_edge(const EnvironmentState& b,const EnvironmentState& a)noexcept{
+    return a.level!=b.level||a.cycle!=b.cycle||a.effect!=b.effect||a.frame_key!=b.frame_key||a.frame_ms!=b.frame_ms||
+        a.soc_style!=b.soc_style||a.factor_milli!=b.factor_milli||a.clock_factor_milli!=b.clock_factor_milli||!(a.shelter==b.shelter)||
+        (!a.effect.empty()&&(a.remaining_ms>b.remaining_ms||(!a.remaining_ms&&b.remaining_ms)));
+}
 inline bool environment_label(const std::string& v){
     if(v.empty()||v.size()>48)return false;
     for(char c:v)if(!(c>='a'&&c<='z')&&!(c>='A'&&c<='Z')&&!(c>='0'&&c<='9')&&c!='_'&&c!='-')return false;
@@ -89,6 +97,11 @@ inline std::uint32_t bracket_clock(std::uint32_t a,std::uint32_t b,std::uint32_t
     return environment_delta(b,t)<environment_delta(t,a)?b:a;
 }
 struct EnvironmentView { std::uint32_t sky_ms,clock_ms,remaining_ms; };
+inline bool environment_visual_current(const EnvironmentState& s,const EnvironmentView& timing)noexcept{
+    // The WFX descriptors are no longer a current host sky after their
+    // observed countdown ends. Keep the separate game clock/objective lease.
+    return s.effect.empty()||timing.remaining_ms!=0;
+}
 class EnvironmentMirror{
     std::optional<EnvironmentState> state_;std::uint64_t epoch_=0,at_=0;
 public:

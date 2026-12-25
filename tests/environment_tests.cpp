@@ -37,6 +37,18 @@ int main(){
  CHECK(!mirror.accept(1,99,s,1400));CHECK(!mirror.sample(1,99,3101));CHECK(!mirror.sample(2,99,700));CHECK(!mirror.sample(1,14,700));
  s.revision=2;s.factor_milli=0;s.clock_factor_milli=0;CHECK(mirror.accept(1,99,s,3200));p=mirror.sample(1,99,4000);CHECK(p&&p->sky_ms==s.sky_ms&&p->remaining_ms==s.remaining_ms);
  s.revision=1;CHECK(!mirror.accept(1,99,s,4100));mirror.clear();CHECK(mirror.accept(2,99,s,4200));CHECK(!mirror.sample(2,99,4199));
+ // True stock WFX edges bypass the ordinary slow cadence while timeline
+ // progress does not. A restarted same-name WFX and a spent effect are edges.
+ auto previous=s;previous.effect="surge";previous.remaining_ms=12000;
+ auto current=previous;current.remaining_ms=11000;current.sky_ms=1000;current.clock_ms=2000;
+ CHECK(!environment_phase_edge(previous,current));
+ current.remaining_ms=13000;CHECK(environment_phase_edge(previous,current));
+ current=previous;current.remaining_ms=0;CHECK(environment_phase_edge(previous,current));
+ CHECK(!environment_visual_current(current,{current.sky_ms,current.clock_ms,0}));
+ current=previous;current.effect.clear();current.remaining_ms=0;CHECK(environment_phase_edge(previous,current));
+ CHECK(environment_visual_current(current,{current.sky_ms,current.clock_ms,0}));
+ current=previous;current.frame_key[1]++;CHECK(environment_phase_edge(previous,current));
+ current=previous;current.factor_milli=previous.factor_milli==0?1000:0;CHECK(environment_phase_edge(previous,current));
  CHECK(bracket_clock(86000000,400000,1000)==1000);CHECK(bracket_clock(1000,2000,2100)==2000);
  CHECK(bracket_clock(1000,2000,900)==1000);CHECK(bracket_clock(86000000,400000,401000)==400000);
  std::cout<<"environment: codec, interpolation, clocks, bad data, stale/late join/epochs OK\n";

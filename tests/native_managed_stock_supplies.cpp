@@ -200,6 +200,17 @@ public:
         ok&=!refused&&native_seen&&inv.m_ruck.front()==first_local&&remote.children.front()==first_id&&
              server.ID_to_entity(first_id)==first_cse&&loaded_a.capture(exact)==loaded_left&&
              !managed_supply::world_drop::journal().blocked();
+        // A bandage also has the same actual CMedkit/CSE_ALifeItem type but
+        // must never be treated as a medkit receipt. A refused world handoff
+        // restores the exact original native unit and inventory order.
+        const auto bandage_id=remote.children.at(1);const auto* bandage_local=inv.m_ruck.at(1);
+        auto* const bandage_cse=server.ID_to_entity(bandage_id);CHECK(bandage_cse);
+        bool bandage_seen=false;const auto refused_bandage=loaded_a.drop_first(*loaded_left,personal::Kind::bandage,exact,owns_drop,
+            [&](auto& e,const auto&,const auto&,const auto&,u32)->std::optional<managed_supply::world_drop::Key>{
+                bandage_seen=e.ID==bandage_id&&static_cast<CSE_Abstract*>(&e)==bandage_cse&&e.m_tClassID==CLSID_IITEM_BANDAGE&&
+                    e.ID_Parent==UINT16_MAX&&e.owner==&guest&&!bandage_local->m_pInventory&&!bandage_local->object().H_Parent();return {};
+            });
+        CHECK(!refused_bandage&&bandage_seen&&inv.m_ruck.at(1)==bandage_local&&remote.children.at(1)==bandage_id&&loaded_a.capture(exact)==loaded_left);
         // A true consuming action destroys only its exact selected native
         // supply objects and removes the server IDs/child tickets exactly
         // once. It is not a world drop or a GiveItem to an NPC.

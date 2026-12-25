@@ -12,6 +12,7 @@
 #include "party_rollback_hooks.hpp"
 #include "private_route_hooks.hpp"
 #include "typed_stock_native.hpp"
+#include <type_traits>
 
 namespace oxrmp::pending_inventory {
 bool managed_requested() noexcept {
@@ -90,6 +91,23 @@ std::optional<StartupSource> startup_source(){
     if(!binding)return {};
     return StartupSource{profile,loaded->campaign,loaded->key,*binding,dir.parent_path()};
 }
+// Fresh actual stock owner scope, independent of the current probe package.
+// The native writer's owner scope supplies exact world, level/actor, current
+// epoch and empty Ready roster. Actual native scene birth and marked lineage
+// must still resolve; no fake current-anchor/source is constructed here.
+std::optional<managed_supply::TransportWorld> live_transport_world(){
+    if(!managed_requested()||!dropin_local::opt_in()||!native::is_host()||!native::shared_campaign()||!g_pGameLevel)return {};
+    const auto live=party_rollback::host_writer_scope();
+    if(!live.valid()||live.members!=std::vector<std::uint64_t>{1})return {};
+    const auto transfer=dropin_local::configured();
+    if(transfer.empty()||!dropin_local::io::private_dir(transfer)||!dropin_local::io::private_dir(transfer.parent_path()))return {};
+    const auto campaign=dropin_local::marker(transfer);const auto lineage=party_rollback::local_lineage_for_write(false);
+    if(!campaign||!lineage||*lineage!=dropin_lineage::encode(*campaign))return {};
+    const Profile profile{Game::call_of_pripyat,std::string("openxray16:")+g_pGameLevel->name().c_str(),native::campaign_manifest(),wire_version};
+    const auto birth=private_route_native::scene_serial(&Level());
+    managed_supply::TransportWorld result{profile,live.world,*campaign,transfer.parent_path(),birth,live.epoch,live.actor};
+    return campaign_level_id(profile.adapter)==live.level&&result.valid()?std::optional<managed_supply::TransportWorld>(std::move(result)):std::nullopt;
+}
 bool pristine_namespace(){
     const auto dir=dropin_local::configured();
     if(dir.empty()||!dropin_local::io::private_dir(dir.parent_path()))return false;
@@ -109,6 +127,7 @@ Capture capture_for_save();void finish_save(bool published);
 class Runtime final {
     std::optional<Anchor> anchor_;
     managed_supply::Handoff custody_;
+    std::optional<managed_supply::TransportWorld> managed_world_;
     lifetime::Mark view_life_;std::optional<guest_story::Scope> view_scope_;
     ManagedView view_;DebitRead debit_read_;DebitApply debit_apply_;WorldBegin drop_begin_;WorldPoll drop_poll_;
     std::optional<WorldPromotion> drop_;
@@ -211,7 +230,14 @@ public:
         auto group=prepare(store,a->package.target,a->package.campaign,a->key(),key,approval(),witness,true);
         if(!group||group->size()!=1||!witness())return {};
         managed_supply::Source source{a->package.target,a->package.campaign,a->key(),group->front()};
-        known_=key;return custody_.acquire(source,owner);
+        known_=key;
+        auto live=live_transport_world();
+        if(!live||!managed_supply::same_profile(live->profile,a->package.target)||!(live->world==a->package.world)||
+           live->campaign!=a->package.campaign||live->root!=a->root||live->epoch!=a->authority.session||!witness())return {};
+        static_assert(std::is_nothrow_move_constructible_v<managed_supply::TransportWorld>);
+        auto state=custody_.acquire(source,owner);
+        if(state)managed_world_.emplace(std::move(*live)); // no old transport pointer or throwing copy after acquire
+        return state;
     }
     bool bind_view(lifetime::Mark owner,const guest_story::Scope& scope,ManagedView read){
         if(!custody_.owns(owner)||view_||!read||scope.role!=guest_story::Role::managed_host_participant||!guest_story::valid(scope))return false;
@@ -270,7 +296,7 @@ public:
     NpcHandoffOutcome npc_fault()noexcept{world_fault();return {wd::Status::recovery};}
     NpcHandoffOutcome begin_npc(const guest_story::Scope& exact,CGameObject& npc,const DebitPlan& plan){
         if(!typed_stock_quest::native::npc_handoff_active()||!npc_available(exact)||world_busy()||capture_pending_||route_source_||Device.Paused()||party_rollback::actions_blocked()||
-           !managed_supply::debit::valid(plan)||plan.kind!=personal::Kind::medkit||plan.count!=1)return {};
+           !managed_supply::debit::valid(plan)||!wd::supported(plan.kind)||plan.count!=1)return {};
         // The native caller resolved this reference in its original contact
         // frame. Pin the stock scene/NETID before any witness may revoke it.
         const auto* scene=g_pGameLevel;const auto npc_id=npc.ID();const auto* npc_object=static_cast<IGameObject*>(&npc);
@@ -388,7 +414,7 @@ public:
         const auto read=view_;const auto owner=view_life_;auto actual=read(&exact);
         return actual&&custody_.owns(owner)&&!frozen_&&!failed_?actual:std::nullopt;
     }
-    void abandon(lifetime::Mark owner){if(custody_.owns(owner)){if(world_busy())world_fault();failed_=frozen_=true;clear_view();custody_={};}}
+    void abandon(lifetime::Mark owner){if(custody_.owns(owner)){if(world_busy())world_fault();failed_=frozen_=true;clear_view();custody_={};managed_world_.reset();}}
     bool retire(lifetime::Mark owner,const personal::State& audited){
         if(!custody_.retire(owner,audited))return false;
         if(drop_||world_busy())world_fault();
@@ -495,7 +521,7 @@ public:
         const bool ok=sealed?route_frozen(src):(unchanged&&route_current(src));
         route_source_.reset();route_anchor_.reset();route_thread_={};
         if(!ok){failed_=true;frozen_=true;Msg("! OXRMP: private travel failed; previous checkpoint retained, load a verified common save");return false;}
-        if(sealed){action_lease_.reset();book_.reset();anchor_.reset();custody_={};clear_view();}
+        if(sealed){action_lease_.reset();book_.reset();anchor_.reset();custody_={};managed_world_.reset();clear_view();}
         frozen_=false;return true;
     }
     Capture capture(){
@@ -522,6 +548,15 @@ public:
             const auto a=current_anchor();
             auto durable=a?managed_source(*a):std::nullopt;
             auto actual=durable?managed_capture(*durable):std::nullopt;
+            if(!actual&&!a&&!party_rollback::host_local_package()&&managed_world_&&!custody_.live()&&known_){
+                // A failed/mismatched newer package must NOT be bypassed.
+                // Only an entirely new transport epoch in this exact same
+                // native scene, with no newer package yet, may capture the
+                // prior audited retired managed bag into the next stock save.
+                const auto now=live_transport_world();
+                const auto member=now?dropin_member::binding(dropin_local::configured(),now->profile,now->campaign):std::nullopt;
+                if(now&&member&&same(*known_,*member))actual=managed_supply::transport_rebind_capture(custody_,*managed_world_,*now,*member);
+            }
             return actual?std::move(*actual):Capture{CaptureState::blocked,{},{},{}};
         }
         if(!book_){
@@ -550,7 +585,7 @@ public:
         if(!published){failed_=true;Msg("OXRMP: private inventory save not sealed; custody fenced, last confirmed group retained");return;}
         // Only the native writer has confirmed atomic publication. Old native
         // objects are released before any new exact group is read/instantiated.
-        action_lease_.reset();book_.reset();anchor_.reset();custody_={};clear_view();frozen_=false;
+        action_lease_.reset();book_.reset();anchor_.reset();custody_={};managed_world_.reset();clear_view();frozen_=false;
     }
     void shutdown(){
         action_lease_.reset();
@@ -561,7 +596,7 @@ public:
         anchor_.reset();route_anchor_.reset();route_source_.reset();route_thread_={};frozen_=false;capture_pending_=false;failed_=false;
         // The next actual native world must prove its loaded exact group;
         // no authorization or unsaved snapshot crosses a native teardown.
-        known_.reset();custody_={};clear_view();drop_.reset();pickup_.reset();pickup_before_.reset();npc_handoff_.reset();wd::journal().reset_world();wp::journal().reset_world();nh::journal().reset_world();
+        known_.reset();custody_={};managed_world_.reset();clear_view();drop_.reset();pickup_.reset();pickup_before_.reset();npc_handoff_.reset();wd::journal().reset_world();wp::journal().reset_world();nh::journal().reset_world();
     }
 };
 Runtime& runtime(){static Runtime instance;return instance;}

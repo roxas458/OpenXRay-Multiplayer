@@ -36,17 +36,22 @@ std::optional<WorldDropSite> managed_drop_site(Row& r)const{
 std::optional<managed_supply::world_drop::Key> promote_drop(Row& r,const WorldDropSite& site,CSE_ALifeItem& e,
         const Gate::ChildTicket& ticket,const lifetime::Mark& birth,const lifetime::Mark& bag,u32 flags){
     namespace wd=managed_supply::world_drop;
+    const auto* section=e.s_name.c_str();if(!section)return {};
+    const auto kind=std::strcmp(section,"medkit")==0?personal::Kind::medkit:
+        std::strcmp(section,"bandage")==0?personal::Kind::bandage:personal::Kind{};
+    const auto* recipe=resident_inventory::recipe(kind);
+    if(!wd::supported(kind)||!recipe||e.m_tClassID!=recipe->cls)return {};
     if(!owned_supply(r,e,ticket,birth)||!bag.alive()||!r.managed||!r.managed->ruck||
        e.ID_Parent!=UINT16_MAX||e.owner!=r.client||e.m_bALifeControl||e.m_bOnline||e.m_bDirectControl||e.m_alife_simulator||
        e.can_save()||e.m_physics_disabled||e.m_u8NumItems||e.ID_Phantom!=UINT16_MAX||e.RespawnTime||e.m_story_id!=INVALID_STORY_ID||e.m_spawn_story_id!=INVALID_SPAWN_STORY_ID||
        e.m_tSpawnID!=ALife::_SPAWN_ID(-1)||!e.children.empty()||!e.client_data.empty()||e.m_ini_file||e.m_ini_string.size()||
-       !e.s_name.c_str()||std::strcmp(e.s_name.c_str(),"medkit")||typeid(e)!=typeid(CSE_ALifeItem)||e.m_fCondition!=1.f||
-       !e.m_upgrades.empty()||!resident_inventory::NativeSupply::config(personal::Kind::medkit)||!e.match_configuration()||
+       std::strcmp(section,recipe->section)||typeid(e)!=typeid(CSE_ALifeItem)||e.m_fCondition!=1.f||
+       !e.m_upgrades.empty()||!resident_inventory::NativeSupply::config(kind)||!e.match_configuration()||
        e.s_flags.get()||!(flags&CSE_ALifeObject::flUsedAI_Locations)||!(flags&CSE_ALifeObject::flCanSave)||
        !(flags&CSE_ALifeObject::flSwitchOnline))return {};
     if(!g_ai_space||!g_ai_space->get_alife()||!g_pGameLevel||Level().Server!=&server_||
-       FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$")||!pSettings->line_exist("medkit","visual"))return {};
-    const auto name=normalize_model(e.get_visual()?e.get_visual():""),configured=normalize_model(pSettings->r_string("medkit","visual"));
+       FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$")||!pSettings->line_exist(recipe->section,"visual"))return {};
+    const auto name=normalize_model(e.get_visual()?e.get_visual():""),configured=normalize_model(pSettings->r_string(recipe->section,"visual"));
     string_path file;if(name.empty()||name!=configured||!FS.exist(file,"$game_meshes$",(name+".ogf").c_str()))return {};
     auto& sim=const_cast<CALifeSimulator&>(ai().alife());if(!sim.initialized())return {};auto& graph=sim.graph();
     auto& registry=const_cast<CALifeObjectRegistry&>(static_cast<const CALifeSimulator&>(sim).objects());
@@ -59,13 +64,13 @@ std::optional<managed_supply::world_drop::Key> promote_drop(Row& r,const WorldDr
     // handle can restore exactly this server map row without reallocating.
     const wd::Key key{&registry,static_cast<const CSE_Abstract*>(&e),id,birth,bag,{
         static_cast<std::int32_t>(std::lround(site.point.x*100.f)),static_cast<std::int32_t>(std::lround(site.point.y*100.f)),
-        static_cast<std::int32_t>(std::lround(site.point.z*100.f))}};
+        static_cast<std::int32_t>(std::lround(site.point.z*100.f))},kind};
     const auto prior_flags=e.m_flags.get();const auto prior_position=e.o_Position,prior_angle=e.o_Angle,prior_ph=e.State.position;
     const auto prior_node=e.m_tNodeID;const auto prior_game=e.m_tGraphID;const float prior_distance=e.m_fDistance;
     auto* const prior_owner=e.owner;const auto prior_rp=e.s_RP;
     // Keep an ordinary generated replacement name. A refused attempt can
     // retain only that harmless same-ID naming metadata on the private CSE.
-    const auto suffix=std::to_string(id);const auto generated=std::string("medkit")+
+    const auto suffix=std::to_string(id);const auto generated=std::string(recipe->section)+
         std::string(suffix.size()<4?4-suffix.size():0,'0')+suffix;
     e.set_name_replace(generated.c_str());
     if(!wd::journal().begin(key,wd::Clock::now()))return {};

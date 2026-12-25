@@ -176,6 +176,24 @@ int main(){
     CHECK(exact_handoff.handoff_ready(*handoff_receipt)&&!exact_handoff.claim_handoff(*handoff_receipt,for_item.scope,before(),*settled,delivered,now));
     CHECK(exact_handoff.finish(*handoff_receipt,for_item.scope,granted(),*settled)&&!exact_handoff.handoff_ready(*handoff_receipt));
     CHECK(!exact_handoff.finish(*handoff_receipt,for_item.scope,granted(),*settled)); // one canonical transition, no duplicate
+    // The second reviewed kind has its own exact receipt; a medkit receipt
+    // must not satisfy a bandage objective, even at the same native ID/birth.
+    auto for_bandage=for_item;
+    for_bandage.bags.guest.custody->items.front().kind=personal::Kind::bandage;
+    auto bandage_plan=plan;bandage_plan.kind=personal::Kind::bandage;bandage_plan.before=*for_bandage.bags.guest.custody;
+    const auto after_bandage=debit::project(bandage_plan.before,personal::Kind::bandage,1);CHECK(after_bandage);
+    bandage_plan.after=*after_bandage;
+    for_bandage.definition.item_payment=tq::ItemPayment{"original_bandage_payment",bandage_plan,&npc_entity};
+    CHECK(tq::valid(for_bandage));
+    auto bandage_settled=tq::projected_bags(for_bandage.definition,for_bandage.scope,for_bandage.bags);CHECK(bandage_settled);
+    tq::Gate bandage;auto bandage_offer=bandage.publish(for_bandage,now);CHECK(bandage_offer);
+    auto bandage_receipt=bandage.take(bandage_offer->token,for_bandage,now);CHECK(bandage_receipt&&bandage.begin_handoff(*bandage_receipt,for_bandage,now));
+    CHECK(!bandage.claim_handoff(*bandage_receipt,for_bandage.scope,before(),*bandage_settled,delivered,now));
+    auto bandage_delivery=delivered;bandage_delivery.kind=personal::Kind::bandage;
+    CHECK(bandage.claim_handoff(*bandage_receipt,for_bandage.scope,before(),*bandage_settled,bandage_delivery,now));
+    CHECK(bandage.finish(*bandage_receipt,for_bandage.scope,granted(),*bandage_settled));
+    auto ambiguous_bandage=bandage_plan.before;ambiguous_bandage.items.front().count=2;
+    CHECK(!tq::unique_handoff_supply(ambiguous_bandage,personal::Kind::bandage)&&!tq::handoff_supply(personal::Kind::antirad));
     CHECK(items.untrack_child(book_life.mark(),*child)&&items.untrack_row(book_life.mark(),*native_row)&&items.untrack_candidate(book_life.mark(),*candidate)&&items.close(book_life.mark()));
     tq::Gate stale;offer=stale.publish(s,now);CHECK(offer);CHECK(!stale.take(offer->token,s,now+std::chrono::seconds(9)));
     offer=stale.publish(s,now);CHECK(offer);lease.retire();CHECK(!stale.take(offer->token,s,now));

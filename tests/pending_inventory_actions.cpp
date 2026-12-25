@@ -52,13 +52,31 @@ int main(){
         auto changed=*next;changed.money=271u;changed.items[1].count=1;
         CHECK(custody.retire(born.mark(),changed));
         const auto saved=custody.snapshot(previous);CHECK(saved&&saved->members.front().state==changed);
+        const managed_supply::TransportWorld old_world{profile,{{1,2},{3,4}},campaign,dir,18,71,0};
+        auto new_transport=old_world;new_transport.epoch++;
+        auto recovered=managed_supply::transport_rebind_capture(custody,old_world,new_transport,*managed);
+        CHECK(recovered&&recovered->members.size()==1&&recovered->members.front().state==changed);
+        CHECK(!managed_supply::transport_rebind_capture(custody,old_world,old_world,*managed)); // not a transport replacement
+        auto wrong_scene=new_transport;wrong_scene.scene_birth++;
+        CHECK(!managed_supply::transport_rebind_capture(custody,old_world,wrong_scene,*managed));
+        auto wrong_world=new_transport;wrong_world.world.graph[0]++;
+        CHECK(!managed_supply::transport_rebind_capture(custody,old_world,wrong_world,*managed));
+        auto wrong_actor=new_transport;wrong_actor.actor++;
+        CHECK(!managed_supply::transport_rebind_capture(custody,old_world,wrong_actor,*managed));
+        auto wrong_map=new_transport;wrong_map.profile.adapter="openxray16:jupiter";
+        CHECK(!managed_supply::transport_rebind_capture(custody,old_world,wrong_map,*managed));
+        CHECK(!managed_supply::transport_rebind_capture(custody,old_world,new_transport,*key));
         auto wrong=previous;++wrong.checkpoint.receipt;CHECK(!custody.snapshot(wrong)&&!custody.acquire(wrong,other.mark()));
         const auto joined=custody.acquire(previous,other.mark());CHECK(joined&&*joined==changed);
+        CHECK(!managed_supply::transport_rebind_capture(custody,old_world,new_transport,*managed)); // still borrowed live
         CHECK(!custody.retire(born.mark(),*next)&&custody.retire(other.mark(),changed));
         const personal::CheckpointKey target{missing.level,713,900};
         CHECK(store.seal_checkpoint(profile,campaign,target,custody.snapshot(previous)->members).status==personal::Status::created);
         CHECK(store.load_checkpoint(profile,campaign,target).members.front().state==changed);
         CHECK(store.load_checkpoint(profile,campaign,missing).members.front().state==*next);
+        const personal::CheckpointKey rebound{missing.level,715,900};
+        CHECK(store.seal_checkpoint(profile,campaign,rebound,recovered->members).status==personal::Status::created);
+        CHECK(store.load_checkpoint(profile,campaign,rebound).members.front().state==changed);
         auto stocked=changed;stocked.items.front().count=3;
         const personal::CheckpointKey stock_key{missing.level,714,900};
         CHECK(store.seal_checkpoint(profile,campaign,stock_key,{{*managed,state->front().expected_revision,stocked}}).status==personal::Status::created);

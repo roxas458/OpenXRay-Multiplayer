@@ -194,8 +194,9 @@ bool ready_promoted(std::uint16_t id) noexcept {
             s.stock_births.size()<ground_loot::max_drops;
     }catch(...){return false;}
 }
-std::optional<std::uint32_t> confirm_promoted(std::uint16_t id,const void* registry,const void* exact_cse,const lifetime::Mark& birth,const std::array<std::int32_t,3>& origin) noexcept {
+std::optional<std::uint32_t> confirm_promoted(std::uint16_t id,const void* registry,const void* exact_cse,const lifetime::Mark& birth,const std::array<std::int32_t,3>& origin,personal::Kind kind) noexcept {
     try{
+        const auto* recipe=resident_inventory::recipe(kind);if(!managed_supply::world_drop::supported(kind)||!recipe)return {};
         if(!birth.alive()||!exact_cse||!registry||!id||id==UINT16_MAX||!native::is_host()||!sync_context()||
            !g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized()||!Level().Server)return {};
         const auto& actual_registry=ai().alife().objects();
@@ -204,7 +205,7 @@ std::optional<std::uint32_t> confirm_promoted(std::uint16_t id,const void* regis
         auto* obj=smart_cast<CGameObject*>(Level().Objects.net_Find(id));
         if(!obj||public_server(*obj)!=exact_cse)return {};
         std::uint64_t section{};std::array<std::int32_t,3> at{};
-        if(!actual(id,section,at)||section!=section_id("medkit")||!ground_loot::within_cm(origin,at,300)||
+        if(!actual(id,section,at)||section!=section_id(recipe->section)||obj->GetClassId()!=recipe->cls||!ground_loot::within_cm(origin,at,300)||
            !stock_admit(id)||!actual_visual(id,section,at))return {};
         const auto* row=state().items.binding(id);return row?std::optional<std::uint32_t>{row->token}:std::nullopt;
     }catch(...){return {};}
@@ -288,8 +289,9 @@ managed_supply::world_drop::Status poll_pickup(const pickup::Key& k) noexcept{
 }
 namespace handoff_npc=managed_supply::npc_handoff;
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
-std::optional<handoff_npc::Receiver> npc_receiver(CGameObject& npc,CActor& guest,bool require_capacity) noexcept{
+std::optional<handoff_npc::Receiver> npc_receiver(CGameObject& npc,CActor& guest,personal::Kind kind,bool require_capacity) noexcept{
     try{
+        const auto* recipe=resident_inventory::recipe(kind);if(!managed_supply::world_drop::supported(kind)||!recipe)return {};
         if(!native::is_host()||!sync_context()||!g_pGameLevel||!Level().Server||!g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized()||
            &guest==g_actor||!guest.g_Alive()||!psNET_direct_connect||!OnServer()||Level().IsDemoPlayStarted()||Level().IsDemoPlayFinished()||
            npc.ID()==UINT16_MAX||npc.ID()==0||Level().Objects.net_Find(npc.ID())!=&npc||npc.story_id()==INVALID_STORY_ID||
@@ -298,10 +300,10 @@ std::optional<handoff_npc::Receiver> npc_receiver(CGameObject& npc,CActor& guest
            npc.Position().distance_to_sqr(guest.Position())>4.f)return {};
         auto* stalker=smart_cast<CAI_Stalker*>(&npc);if(!stalker||!stalker->g_Alive()||stalker->IsTalking()||stalker->IsTrading()||
            !npc.OXRMP_NoBoundCallback(GameObject::eOnItemTake)||!npc.OXRMP_NoBoundCallback(GameObject::eItemToRuck)||
-           !npc.OXRMP_NoBoundCallback(GameObject::eItemToSlot)||!npc.OXRMP_NoBoundCallback(GameObject::eItemToBelt)||!resident_inventory::NativeSupply::config(personal::Kind::medkit))return {};
+           !npc.OXRMP_NoBoundCallback(GameObject::eItemToSlot)||!npc.OXRMP_NoBoundCallback(GameObject::eItemToBelt)||!resident_inventory::NativeSupply::config(kind))return {};
         auto& inv=stalker->inventory();if(inv.GetOwner()!=static_cast<CInventoryOwner*>(stalker)||
            !std::isfinite(inv.TotalWeight())||!std::isfinite(stalker->MaxCarryWeight()))return {};
-        if(require_capacity&&inv.TotalWeight()+pSettings->r_float("medkit","inv_weight")>stalker->MaxCarryWeight())return {};
+        if(require_capacity&&inv.TotalWeight()+pSettings->r_float(recipe->section,"inv_weight")>stalker->MaxCarryWeight())return {};
         auto& list=Level().Objects;const u32 count=list.o_count();if(count>8192)return {};unsigned found=0;
         for(u32 n=0;n<count;++n)if(list.o_get_by_iterator(n)==&npc)++found;if(found!=1)return {};
         auto* local=Level().Server->GetServerClient();if(!local||local->ID.value()!=1||!local->flags.bLocal||!local->flags.bConnected||Level().Server->ID_to_client(local->ID)!=local)return {};
@@ -318,17 +320,18 @@ managed_supply::world_drop::Status poll_npc_handoff(const handoff_npc::Ticket& t
         auto& journal=handoff_npc::journal();const auto phase=journal.phase(ticket,handoff_npc::Clock::now());
         if(!g_pGameLevel||g_pGameLevel!=ticket.receiver.scene||Level().Server!=ticket.receiver.server||&npc!=ticket.receiver.object||
            Level().Objects.net_Find(ticket.receiver.id)!=ticket.receiver.parent)return S::recovery;
-        const auto receiver=npc_receiver(npc,guest,phase==P::promoting);
+        const auto* recipe=resident_inventory::recipe(key.kind);if(!wd::supported(key.kind)||!recipe)return S::recovery;
+        const auto receiver=npc_receiver(npc,guest,key.kind,phase==P::promoting);
         if(!handoff_npc::matches(ticket,key)||!receiver||!handoff_npc::same(*receiver,ticket.receiver)||phase==P::fault||phase==P::idle)return S::recovery;
         const auto& sim=ai().alife();auto& host=*Level().Server;auto* target=smart_cast<CAI_Stalker*>(&npc);
         auto* r=dynamic_cast<CSE_ALifeHumanStalker*>(host.ID_to_entity(receiver->id));
         const auto* e=dynamic_cast<const CSE_ALifeItem*>(sim.objects().object(key.id,true));
-        if(!r||!target||!e||static_cast<const CSE_Abstract*>(e)!=key.entity||typeid(*e)!=typeid(CSE_ALifeItem)||e->ID!=key.id||!e->can_save())return S::recovery;
+        if(!r||!target||!e||static_cast<const CSE_Abstract*>(e)!=key.entity||typeid(*e)!=typeid(CSE_ALifeItem)||e->ID!=key.id||!e->can_save()||e->m_tClassID!=recipe->cls||!e->s_name.c_str()||std::strcmp(e->s_name.c_str(),recipe->section))return S::recovery;
         auto* obj=smart_cast<CGameObject*>(Level().Objects.net_Find(key.id));auto* item=obj?smart_cast<CInventoryItem*>(obj):nullptr;
         if(phase==P::promoting){
             if(wd::journal().pending(key,wd::Clock::now())!=S::pending||e->ID_Parent!=UINT16_MAX)return S::recovery;
             if(!e->m_bOnline)return e->owner?S::recovery:S::pending;
-            if(!confirm_promoted(key.id,key.registry,key.entity,key.birth,key.origin))return S::pending;
+            if(!confirm_promoted(key.id,key.registry,key.entity,key.birth,key.origin,key.kind))return S::pending;
             if(!obj||!item||!obj->Local()||obj->object_removed()||obj->H_Parent()||item->m_pInventory||item->GetCondition()!=1.f||
                !item->cast_eatable_item()||item->cast_eatable_item()->GetRemainingUses()!=1||item->cast_eatable_item()->GetMaxUses()!=1||
                obj->Position().distance_to_sqr(npc.Position())>4.f||std::count(r->children.begin(),r->children.end(),key.id))return S::recovery;
@@ -345,7 +348,7 @@ managed_supply::world_drop::Status poll_npc_handoff(const handoff_npc::Ticket& t
         }
         if(!obj||!item||!journal.exact_object(ticket,obj)||host.ID_to_entity(key.id)!=key.entity||e->owner!=r->owner||e->ID_Parent!=receiver->id||
            !e->m_bOnline||!e->m_bALifeControl||sim.graph().level().object(key.id,true)||std::count(r->children.begin(),r->children.end(),key.id)!=1||
-           obj->getDestroy()||obj->object_removed()||ordinary_metadata(*obj,*item)!=section_id("medkit")||item->GetCondition()!=1.f||
+           obj->getDestroy()||obj->object_removed()||obj->GetClassId()!=recipe->cls||ordinary_metadata(*obj,*item)!=section_id(recipe->section)||item->GetCondition()!=1.f||
            !item->cast_eatable_item()||item->cast_eatable_item()->GetRemainingUses()!=1||item->cast_eatable_item()->GetMaxUses()!=1)return S::recovery;
         const auto& points=sim.graph().objects();if(e->m_tGraphID>=points.size()||points[e->m_tGraphID].objects().objects().count(key.id))return S::recovery;
         auto& inv=target->inventory();if(!obj->H_Parent()&&!item->m_pInventory&&phase==P::taking)return S::pending;
@@ -359,7 +362,7 @@ managed_supply::world_drop::Status poll_npc_handoff(const handoff_npc::Ticket& t
     }catch(...){handoff_npc::journal().fail();return managed_supply::world_drop::Status::recovery;}
 }
 #else
-std::optional<handoff_npc::Receiver> npc_receiver(CGameObject&,CActor&,bool) noexcept{return {};}
+std::optional<handoff_npc::Receiver> npc_receiver(CGameObject&,CActor&,personal::Kind,bool) noexcept{return {};}
 managed_supply::world_drop::Status poll_npc_handoff(const handoff_npc::Ticket&,const managed_supply::world_drop::Key&,CGameObject&,CActor&) noexcept{return managed_supply::world_drop::Status::denied;}
 #endif
 void retire_pending_promotion(const CGameObject& obj){

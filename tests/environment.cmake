@@ -12,3 +12,8 @@ if(OXRMP_TESTS)
     set_tests_properties(environment_process PROPERTIES TIMEOUT 30)
   endif()
 endif()
+if(OXRMP_TESTS AND Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16/src/xrEngine/Environment.cpp")
+  add_test(NAME environment_wfx_source COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_wfx_edges_source.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
+endif()

@@ -878,7 +878,18 @@ only one new exclusive native save. If any host export check fails, the host
 must load/save a verified checkpoint manually. If any guest check fails or
 the host was fully restarted with a lower epoch, the ordinary cooperative menu remains the manual fallback. The
 client never writes a stock save or creates a new starter kit through this
-route. The current bounded group/native-role model and retail Windows
+route.
+
+When the host transport itself is recreated but the actual marked stock
+world and CLevel birth are unchanged, the old managed body inverse retains
+its audited personal bag against the original immutable private group. The
+next ordinary verified host save can re-seal that exact audited bag for the
+new transport epoch. This is intentionally not an automatic import across
+an actual stock load, new game, or different scene: those native teardown
+paths destroy the unsealed custody. Missing/changed group, different member,
+foreign world or newer mismatched package never falls back to starter or to
+an older current profile. A new host save is still required after a host
+transport epoch change so the guest can verify a fresh common baseline. The current bounded group/native-role model and retail Windows
 playthrough remain development gates, not a claim of full campaign admission.
 
 ### Native terminal edge at a stock save/route boundary

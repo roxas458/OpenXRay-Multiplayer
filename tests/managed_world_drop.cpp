@@ -35,6 +35,13 @@ int main(){
     j.reset_world();CHECK(j.begin(key,now)&&j.adopted(key));
     j.registry_gone(&registry);CHECK(j.pending(key,now)==w::Status::recovery&&!j.visible(key,now));
     j.reset_world();CHECK(j.begin(key,now)&&j.adopted(key));
+    // A bandage is a different closed native recipe receipt, never a medkit
+    // alias, even with the same server ID and pointer.
+    auto bandage=key;bandage.kind=personal::Kind::bandage;
+    CHECK(w::valid(bandage)&&!w::same(key,bandage)&&!j.visible(bandage,now));
+    j.reset_world();CHECK(j.begin(bandage,now)&&j.adopted(bandage)&&!j.visible(key,now)&&j.visible(bandage,now));
+    auto unsafe=key;unsafe.kind=personal::Kind::bread;CHECK(!w::valid(unsafe)&&!j.begin(unsafe,now));
+    CHECK(j.begin(key,now)&&j.adopted(key));
     bag.retire();CHECK(j.pending(key,now)==w::Status::recovery&&!j.visible(key,now)&&j.blocked());
     j.reset_world();CHECK(!j.blocked());
     std::cout<<"MANAGED_WORLD_DROP_JOURNAL_OK pending/fault fences and exact public completion\n";

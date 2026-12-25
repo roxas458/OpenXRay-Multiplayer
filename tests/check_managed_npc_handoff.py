@@ -25,11 +25,13 @@ ordered(code,'psNET_direct_connect','npc.story_id()==INVALID_STORY_ID','eOnItemT
         'item->m_pInventory','carried!=1','item->CurrPlace()!=eItemPlaceRuck','std::count(inv.m_all','std::count(inv.m_ruck','journal.delivered','return S::applied')
 for forbidden in ('u_EventGen(', 'Process_event_ownership(', 'CScriptGameObject::TransferItem(', 'net_Spawn(', 'DestroyObject('): assert forbidden not in code
 provider=source('managed_ruck_registry.inc')
-ordered(provider,'bind_managed_npc_handoff(owner','npc_handoff_active()','debit::same(plan,*fresh)','if(count!=1)','npc_receiver(npc','bag.drop_first','key.entity!=unit.entity','key.id!=unit.native','key.birth.same(unit.birth)','key.bag.same(plan.owner)','nh::journal().begin','poll_npc_handoff(ticket,key','server_.entities','owners==1&&complete_supply_scene')
+ordered(provider,'bind_managed_npc_handoff(owner','npc_handoff_active()','debit::same(plan,*fresh)','if(count!=1)','npc_receiver(npc','bag.drop_first','key.kind!=plan.kind','key.entity!=unit.entity','key.id!=unit.native','key.birth.same(unit.birth)','key.bag.same(plan.owner)','nh::journal().begin','poll_npc_handoff(ticket,key','server_.entities','owners==1&&complete_supply_scene')
 runtime=source('pending_inventory_native.inc')
 ordered(runtime,'world_busy()noexcept{return wd::journal().blocked()||wp::journal().blocked()||nh::journal().blocked()','NpcHandoffOutcome begin_npc(','npc_handoff_active()','plan_debit(exact,plan.before','npc_handoff_.emplace','NpcHandoffOutcome poll_npc(','npc_handoff_active()','poll(exact,npc,ticket,key)','Status::applied,receipt','bool finish_npc(','if(!committed)','poll_npc(exact,npc)','nh::journal().committed','npc_handoff_.reset()')
 assert 'void abort_npc()noexcept' in runtime and 'handoff_npc::journal().changing(g_pGameLevel,obj.ID(),&obj,target)' in ground
 assert 'handoff_npc::journal().destroying(g_pGameLevel,obj.ID())' in ground
 assert 'npc_handoff::journal().removing(registry,local_id)' in source('registry_origin_runtime.inc')
 assert 'managed_world_drop_blocked()' in source('party_rollback_runtime.inc')
+assert 'key.kind!=personal::Kind::medkit' in provider and 'drop_first(state,personal::Kind::medkit' in provider
+assert 'std::strcmp(section,"bandage")==0?personal::Kind::bandage' in source('managed_world_drop_registry.inc')
 print('MANAGED_NPC_HANDOFF_SOURCE_OK same CSE native stock take/verified NPC ruck and ALife parent/child, deferred canonical fence')

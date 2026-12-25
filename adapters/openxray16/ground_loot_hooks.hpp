@@ -20,12 +20,12 @@ bool managed_gone(std::uint32_t token,const lifetime::Mark& independent_world_bi
 // native online spawning and actual public mesh/token evidence.
 bool ready_promoted(std::uint16_t local) noexcept;
 std::optional<std::uint32_t> confirm_promoted(std::uint16_t local,const void* registry,const void* exact_cse,
-    const lifetime::Mark& birth,const std::array<std::int32_t,3>& origin) noexcept;
+    const lifetime::Mark& birth,const std::array<std::int32_t,3>& origin,personal::Kind kind=personal::Kind::medkit) noexcept;
 // Actual stock local-owner removal, followed by exact client destruction.
 std::optional<managed_supply::world_pickup::Key> begin_pickup(CActor&,lifetime::Mark bag) noexcept;
 managed_supply::world_drop::Status poll_pickup(const managed_supply::world_pickup::Key&) noexcept;
 // Exact native original NPC handoff. No independently addressed peer target.
-std::optional<managed_supply::npc_handoff::Receiver> npc_receiver(CGameObject&,CActor&,bool require_capacity=false) noexcept;
+std::optional<managed_supply::npc_handoff::Receiver> npc_receiver(CGameObject&,CActor&,personal::Kind kind,bool require_capacity=false) noexcept;
 managed_supply::world_drop::Status poll_npc_handoff(const managed_supply::npc_handoff::Ticket&,const managed_supply::world_drop::Key&,CGameObject&,CActor&) noexcept;
 void gone(std::uint16_t local) noexcept;
 // Stock owner-thread lifecycle. Never call around a synthetic local proxy.

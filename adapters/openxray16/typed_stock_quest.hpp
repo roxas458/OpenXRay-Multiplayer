@@ -24,9 +24,15 @@ struct MintReward {
     std::string action;std::uint32_t amount{};bool from_contact{},to_contact{};
     bool operator==(const MintReward& b)const{return std::tie(action,amount,from_contact,to_contact)==std::tie(b.action,b.amount,b.from_contact,b.to_contact);}
 };
-// Only the original direct member->NPC medkit handoff. The exact native
+// Only the original direct member->NPC medkit or bandage handoff. The exact native
 // private unit is selected by the owner, never by a packet or guessed section.
 // Retain its real birth through the stock adoption and ordinary NPC receipt.
+inline bool handoff_supply(personal::Kind kind)noexcept{return kind==personal::Kind::medkit||kind==personal::Kind::bandage;}
+inline bool unique_handoff_supply(const personal::State& state,personal::Kind kind)noexcept{
+    if(!handoff_supply(kind))return false;
+    unsigned count=0;for(const auto& item:state.items)if(item.kind==kind)count+=item.count;
+    return count==1;
+}
 struct ItemPayment{
     std::string action;managed_supply::debit::Plan plan;const void* npc_entity{};
     bool operator==(const ItemPayment& b)const{return action==b.action&&npc_entity==b.npc_entity&&managed_supply::debit::same(plan,b.plan);}
@@ -54,8 +60,8 @@ inline bool valid(const Definition& d){
     if(d.reward&&((d.kind!=Kind::finish&&!d.reward->to_contact)||(d.reward->from_contact&&d.reward->to_contact)||
                   !id(d.reward->action)||!d.reward->amount||d.reward->amount>20000u))return false;
     if(d.item_payment){const auto& p=*d.item_payment;
-        if(d.reward||!id(p.action)||!p.npc_entity||p.plan.kind!=personal::Kind::medkit||p.plan.count!=1||
-           pending_inventory::medkit_count(p.plan.before)!=1||!managed_supply::debit::valid(p.plan)||p.npc_entity==p.plan.units.front().entity)return false;
+        if(d.reward||!id(p.action)||!p.npc_entity||!handoff_supply(p.plan.kind)||p.plan.count!=1||
+           !unique_handoff_supply(p.plan.before,p.plan.kind)||!managed_supply::debit::valid(p.plan)||p.npc_entity==p.plan.units.front().entity)return false;
     }
     const JournalKey* prior=nullptr;
     for(const auto& sibling:d.siblings){
@@ -184,10 +190,10 @@ inline std::optional<BagStamp> projected_bags(const Definition& d,const Scope& s
 // from the network. A debit or a public world-drop appearance is NOT this.
 struct Delivery{
     std::uint16_t item{},npc{};const void* item_entity{};const void* npc_object{};const void* npc_entity{};
-    lifetime::Mark birth,bag;std::uint64_t serial{};
+    lifetime::Mark birth,bag;std::uint64_t serial{};personal::Kind kind=personal::Kind::medkit;
 };
 inline bool matches_delivery(const ItemPayment& p,const Scope& s,const Delivery& x){
-    if(!managed_supply::debit::valid(p.plan)||p.plan.count!=1||!x.serial)return false;
+    if(!managed_supply::debit::valid(p.plan)||!handoff_supply(p.plan.kind)||p.plan.count!=1||!x.serial||x.kind!=p.plan.kind)return false;
     const auto& item=p.plan.units.front();return x.item==item.native&&x.item_entity==item.entity&&x.birth.same(item.birth)&&
         x.bag.same(p.plan.owner)&&x.npc==s.npc&&x.npc_object==s.contact&&x.npc_entity==p.npc_entity;
 }

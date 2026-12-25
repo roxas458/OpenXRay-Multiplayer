@@ -72,7 +72,7 @@ def main():
     assert 'if(!contact_match||' in native and 'tfGetRelationType(&a)' in native and 'NO_REPUTATION' in native
     assert 'gate().finish' in commit and 'read_actor(ticket,witness)' in commit
     ordered(commit,'managed_mint_available','EffectWindow','story->TransferInfo','gate().claim_reward','managed_mint_reward','gate().finish','stock_quest::refresh_canonical_journal')
-    assert 'shape->debit!=stock_script_shape::Supply::medkit' in native and '!roles->at(n.id)||!n.next.empty()||!gb->custody' in native
+    assert 'handoff_supply(*shape)' in native and '!roles->at(n.id)||!n.next.empty()||!gb->custody' in native
     currency=text('adapters/openxray16/personal_currency_native.inc')
     wallet=currency[currency.index('std::optional<std::uint32_t> managed_wallet('):currency.index('bool managed_mint_available(')]
     ordered(wallet,'NativeFields::managed_source(ticket,proof,exact,expected)','actual?expected.money:std::nullopt')
@@ -95,14 +95,17 @@ def main():
     # provider final readback before the wire's committed outcome.
     handoff_begin=multi[multi.index('if(terminal.proof.definition.item_payment)'):]
     ordered(handoff_begin,'original_request->live','gate().begin_handoff','HandoffWindow','managed_npc_handoff_begin','Status::pending')
-    assert 'GetItemFromInventory("medkit")' in native and 'plan->units.front().object!=&original->object()' in native
+    assert 'GetItemFromInventory(supply->section)' in native and 'plan->units.front().object!=&original->object()' in native
+    assert 'HandoffSupply{personal::Kind::medkit,"medkit"}' in native and 'HandoffSupply{personal::Kind::bandage,"bandage"}' in native
+    assert 'ground_native::npc_receiver(*contact_match->object,*actor,supply->kind,true)' in native
+    assert 'delivered.serial,delivered.item.kind' in native
     handoff_poll=native[native.index('void poll_handoff('):native.index('bool conversation_update_managed(')]
     ordered(handoff_poll,'native_guest_dialogue_deferred(lease)','native_guest_dialogue_retained(lease','managed_npc_handoff_poll','WorldStatus::applied','recheck_handoff_source','gate().claim_handoff','execute(&handoff()->terminal','managed_npc_handoff_finish','stock_quest::refresh_canonical_journal','nd::Status::committed','complete_native_guest_dialogue')
     assert 'npc_handoff_active()&&gate().handoff_ready(receipt)' in commit
     assert 'if(!handoff()||handoff()->final)return;' in native and 'managed_npc_handoff_abort()' in native
     assert 'managed_debit_commit(' not in native and 'begin_managed_world_drop(' not in native
     portable=text('adapters/openxray16/typed_stock_quest.hpp')
-    assert 'matches_delivery(*b.definition.item_payment,scope,delivered)' in portable
+    assert 'matches_delivery(*b.definition.item_payment,scope,delivered)' in portable and 'x.kind!=p.plan.kind' in portable
     assert 'unchanged.book.rows!=b.journal.book.rows' in portable and 'handoff_ready(r)&&inflight_->delivered' in portable
 
     assert native.count('story->TransferInfo')==1
