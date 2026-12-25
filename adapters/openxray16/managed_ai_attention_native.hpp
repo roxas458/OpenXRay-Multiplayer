@@ -17,6 +17,14 @@
 #include <typeinfo>
 #include "checkpoint_hooks.hpp"
 #include "ai/stalker/ai_stalker.h"
+#include "ai/monsters/boar/boar.h"
+#include "ai/monsters/flesh/flesh.h"
+#include "ai/monsters/state_manager.h"
+#include "ai/monsters/control_animation_base.h"
+#include "ai/monsters/control_manager.h"
+#include "ai/monsters/control_path_builder.h"
+#include "xrAICore/Navigation/ai_object_location.h"
+#include "xrAICore/Navigation/level_graph.h"
 #include "stalker_decision_space.h"
 #include "stalker_planner.h"
 #include "stalker_alife_planner.h"
@@ -262,4 +270,58 @@ bool permit_stock_shot(CWeaponMagazined& weapon,const ShotPermit& permit,const F
     (void)weapon;(void)permit;(void)origin;(void)direction;return true;
 #endif
 }
+bool monster_threat(CBaseMonster& monster,MonsterThreat& out) noexcept {
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        const auto now=Clock::now();if(!hint||now<hint->at||now-hint->at>=std::chrono::milliseconds(250)||!allowed_world()||
+           hint->epoch!=native::connection_epoch()||hint->level!=g_pGameLevel||hint->settings!=pSettings)return false;
+        if(!monster.g_Alive()||!monster.getReady()||monster.getDestroy()||monster.H_Parent()||monster.GetScriptControl()||
+           !monster.StateMan||monster.EnemyMan.get_enemy()||monster.memory().enemy().selected()||monster.HitMemory.is_hit()||
+           monster.hear_dangerous_sound||monster.hear_interesting_sound||monster.PPhysicsShell()||!monster.Visual()||!monster.GetCForm())return false;
+        const auto state=monster.StateMan->get_state_type();
+        if(state!=eStateRest_Idle&&state!=eStateRest_LookOpenPlace&&state!=eStateRest_WalkGraphPoint)return false;
+        bool retreat=false;
+        if(typeid(monster)==typeid(CAI_Boar)&&monster.GetClassId()==CLSID_AI_BOAR){if(static_cast<CAI_Boar&>(monster).is_under_control())return false;}
+        else if(typeid(monster)==typeid(CAI_Flesh)&&monster.GetClassId()==CLSID_AI_FLESH){if(static_cast<CAI_Flesh&>(monster).is_under_control())return false;retreat=true;}
+        else return false;
+        const auto source=campaign_native::HostAgentSource::bind(*g_actor);
+        if(!source||!source->owns(monster,false))return false;
+        const auto* row=dynamic_cast<const CSE_ALifeMonsterBase*>(source->host.ID_to_entity(monster.ID()));
+        if(!row||row->m_tClassID!=monster.GetClassId()||!row->m_bALifeControl||!row->m_bOnline||!row->g_Alive())return false;
+        const auto count=MONSTER_COMMUNITY::OXRMP_IndexCount();
+        if(!count||!monster.monster_community||monster.monster_community->index()<0||std::size_t(monster.monster_community->index())>=count)return false;
+        const auto frame=*hint;std::optional<MonsterThreat> target;
+        const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+            const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+            if(!native_guest_actor::same_identity(frame.actor,pose)||guest.ID()!=pose.id||entity.ID!=pose.id||&guest==g_actor||!guest.g_Alive()||
+               !pose.body.health||!solved.step||!(pose.body==solved.body)||pose.pitch!=solved.pitch||guest.spatial.node_ptr)return;
+            const auto seed=managed_relation::monster_source(entity);
+            if(!seed||!managed_relation::monster_matches(guest,*seed)||!monster.EnemyMan.is_enemy(&guest))return;
+            auto* form=dynamic_cast<CCF_Skeleton*>(guest.GetCForm());if(!form||form->Owner()!=static_cast<const IGameObject*>(&guest))return;
+            Fvector center{};guest.Center(center);const auto& eye=monster.eye_matrix;
+            const auto& bounds=Level().ObjectSpace.GetBoundingVolume();if(!_valid(center)||!bounds.contains(center)||!bounds.contains(eye.c)||!_valid(guest.Position()))return;
+            const policy::View view{vec(eye.c),vec(eye.k),monster.ffGetFov(),(std::min)(double(monster.ffGetRange()),8.)};
+            const policy::IdleFacts facts{true,true,true,true,true,true,true,true};
+            const auto visible=policy::observe(facts,view,vec(center),guest.Radius(),[&](const policy::Ray& ray)->std::optional<double>{
+                collide::rq_results hits;const collide::ray_defs request(vector(ray.origin),vector(ray.direction),float(ray.range),CDB::OPT_ONLYNEAREST,collide::rqtObject);
+                if(!form->_RayQuery(request,hits)||hits.r_count()!=1)return {};
+                const auto& hit=*hits.r_begin();if(hit.O!=static_cast<const IGameObject*>(&guest)||hit.element<0)return {};
+                return hit.range;
+            },[&](const policy::Ray& ray,double distance){collide::rq_result obstruction{};return Level().ObjectSpace.RayPick(vector(ray.origin),vector(ray.direction),float(distance),
+                collide::rq_target(collide::rqtStatic|collide::rqtObject|collide::rqtObstacle),obstruction,&monster);});
+            if(!visible)return;
+            const auto vertex=guest.ai_location().level_vertex_id();const auto& graph=ai().level_graph();
+            if(!graph.valid_vertex_id(vertex)||!graph.inside(vertex,guest.Position())||!monster.control().path_builder().accessible(vertex))return;
+            const float distance=monster.Position().distance_to(guest.Position()),range=monster.MeleeChecker.get_min_distance();
+            if(!std::isfinite(distance)||!std::isfinite(range)||range<=0||range>6.f)return;
+            target=MonsterThreat{guest.Position(),vertex,retreat,distance<=range||monster.ai_location().level_vertex_id()==vertex};
+        });
+        if(!current||!target||!allowed_world()||monster.EnemyMan.get_enemy()||monster.GetScriptControl())return false;
+        out=*target;return true;
+    }catch(...){return false;}
+#else
+    (void)monster;(void)out;return false;
+#endif
+}
+
 }

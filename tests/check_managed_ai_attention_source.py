@@ -16,7 +16,7 @@ before=path.read_bytes()
 assert b'managed_ai_attention' not in before
 out=patch.edits(engine,{})
 game=engine/'src/xrGame'
-assert set(out)=={path,game/'ai/stalker/ai_stalker.h',game/'ai/stalker/ai_stalker.cpp',game/'stalker_alife_actions.cpp',game/'object_actions.cpp',game/'WeaponMagazined.h',game/'WeaponMagazined.cpp'}
+assert set(out)=={path,game/'ai/stalker/ai_stalker.h',game/'ai/stalker/ai_stalker.cpp',game/'stalker_alife_actions.cpp',game/'object_actions.cpp',game/'WeaponMagazined.h',game/'WeaponMagazined.cpp',game/'ai/monsters/basemonster/base_monster.h',game/'ai/monsters/basemonster/base_monster_startup.cpp',game/'ai/monsters/basemonster/base_monster_think.cpp'}
 source=out[path]
 assert path.read_bytes()==before
 assert source.count(b'oxrmp::managed_ai_attention_native::look(object(), oxrmp_point)')==1
@@ -63,5 +63,26 @@ for gun in ('PM','FORT','HPSA'):
     assert 'ADD(CWeapon'+gun+', CSE_ALifeItemWeaponMagazined, CLSID_OBJECT_W_'+gun in factory
 pistol=game/'WeaponCustomPistol.cpp'
 assert 'm_bFireSingleShot = true;' in pistol.read_text()
+# Genuine point-only native mutant movement uses the original stock action,
+# path, direction and sound control, without private enemy registration.
+mutant=out[game/'ai/monsters/basemonster/base_monster_think.cpp']
+assert mutant.count(b'oxrmp::managed_ai_attention_native::monster_threat(*this,oxrmp_threat)')==2
+assert mutant.index(b'StateMan->update();')<mutant.index(b'set_retreat_from_point(oxrmp_threat.foot)')<mutant.index(b'TranslateActionToPathParams();')
+assert b'set_target_point(ai().level_graph().vertex_position(oxrmp_threat.vertex),oxrmp_threat.vertex)' in mutant
+assert b'dir().face_target(oxrmp_threat.foot)' in mutant and b'MonsterSound::eMonsterSoundPanic' in mutant
+startup=out[game/'ai/monsters/basemonster/base_monster_startup.cpp']
+assert startup.count(b'm_oxrmp_managed_threat_path=false;')==2
+for fact in ('typeid(monster)==typeid(CAI_Boar)','typeid(monster)==typeid(CAI_Flesh)','source->owns(monster,false)',
+             'managed_relation::monster_matches(guest,*seed)','monster.EnemyMan.is_enemy(&guest)',
+             'monster.control().path_builder().accessible(vertex)','graph.inside(vertex,guest.Position())'):
+    assert fact in new, fact
+assert 'HitEntity(' not in mutant.decode() and 'EnemyMan.add_enemy' not in new
+species=(root/'adapters/openxray16/managed_relation_native.hpp').read_text()
+assert 'NO_MONSTER_COMMUNITY_INDEX' in species and 'MONSTER_COMMUNITY::OXRMP_IndexCount()' in species
+assert 'a.id_Team=seed->team;a.id_Squad=seed->squad;a.id_Group=seed->group;' in species
+assert 'a.monster_community->set(seed->species)' in species
+assert 'managed_relation::prepare_monster(*actor_,*e)' in (root/'adapters/openxray16/native_host_participant.inc').read_text()
+assert 'm_current_index = NO_MONSTER_COMMUNITY_INDEX' in (game/'monster_community.cpp').read_text()
+assert 'monster_community->set(pSettings->r_string(section, "species"))' in (game/'entity_alive.cpp').read_text()
 for name in ['patch_managed_ai_attention.py','patch_openxray.py']:ast.parse((root/'tools'/name).read_text())
 print('PINNED_MANAGED_AI_NATIVE_WEAPON_SOURCE_OK (actual idle sight/stock goal and exact marked single-shot guard, no retained target)')

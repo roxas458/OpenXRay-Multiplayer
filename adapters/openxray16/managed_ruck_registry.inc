@@ -126,6 +126,21 @@ bool install_ruck(Row& initial){
         row=find(h);return row&&row->managed&&row->managed->role_life.mark().same(owner)&&row->managed->ruck&&
             complete_supply_scene(*row)?row:nullptr;
     };
+    // Internal native owner-frame refill only. No current network action
+    // subscribes to this provider and no slot/active weapon is fabricated.
+    if(!pending_inventory::bind_managed_reload(owner,
+        [this,drop_owner,h,owner](const guest_story::Scope& exact,const personal::State& state)->pending_inventory::ReloadOutcome{
+            namespace rl=managed_supply::reload;
+            if(!managed_action_context()||!rl::journal().owns(owner))return {};
+            auto* row=drop_owner(exact);if(!row||!managed_action_context()||!rl::journal().owns(owner))return {};
+            auto& bag=*row->managed->ruck;
+            auto result=bag.reload_carried_pm(state,
+                [&](const auto& e){return exact_supply(*row,e);},
+                [&](const auto& e,const auto& t,const auto& b){return owned_supply(*row,e,t,b);},
+                [&](auto& e,const auto& t){return remove_supply(*row,e,t);});
+            row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner)||!rl::journal().owns(owner)||!complete_supply_scene(*row))return {rl::Status::recovery,{}};
+            return result;
+        }))return false;
     if(!pending_inventory::bind_managed_world_drop(owner,
         [this,drop_owner](const guest_story::Scope& exact,const personal::State& state,personal::Kind kind)->std::optional<pending_inventory::WorldPromotion>{
             if(!managed_supply::world_drop::supported(kind))return {};

@@ -126,7 +126,10 @@ bool HostParticipant::attach(){
     actor_life_.emplace();
     // Optional fixed relation seed only; inability to resolve it denies
     // dialogue but does not disable the independently verified movement role.
-    if(auto* e=dynamic_cast<const CSE_ALifeCreatureActor*>(entity_))managed_relation::prepare(*actor_,*e);
+    if(auto* e=dynamic_cast<const CSE_ALifeCreatureActor*>(entity_)){
+        managed_relation::prepare(*actor_,*e);
+        (void)managed_relation::prepare_monster(*actor_,*e);
+    }
     return linked();
 }
 bool HostParticipant::linked()const noexcept{

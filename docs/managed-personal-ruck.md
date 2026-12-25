@@ -280,3 +280,12 @@ prior native state; uncertain postconditions require common recovery.
 This owner-only prerequisite is not an advertised active weapon action or a
 claim that the stock HUD, firing animation, shot, combat or retail co-op
 playthrough is working.
+
+The internal refill callback is bound only to the actual admitted private
+owner-frame witness (current solved motion role and acknowledgment, complete
+stock child census, exact local role lifetime). It independently re-samples
+the entire bag and compares the real receipt with the conserved result.
+A dedicated transaction fault remains in the existing shared inventory/save/
+route fence until actual world replacement; no subsequent action or save may
+silently erase a failed refill. No key, capability, or menu entry calls this
+private provider yet.

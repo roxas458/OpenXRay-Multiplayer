@@ -1,6 +1,8 @@
 #pragma once
 #include "pending_inventory_activation.hpp"
 #include "managed_pm_recipe.hpp"
+#include "oxrmp/local_lifetime.hpp"
+#include <mutex>
 
 namespace oxrmp::managed_supply::reload {
 // Value-only conservation oracle for one already-owned real PM and FMJ box.
@@ -13,6 +15,28 @@ struct Plan {
 };
 enum class Status {denied,applied,recovery};
 struct Outcome {Status status=Status::denied;std::optional<personal::State> state;};
+// A synchronous owner-frame refill still needs a durable fault boundary.
+// A mismatched/uncertain native result blocks all shared writes and actions
+// until actual world replacement, not simply until a second request.
+class Journal final {
+    enum class Phase {idle,active,fault};
+    mutable std::mutex mutex_;Phase phase_=Phase::idle;lifetime::Mark owner_;
+public:
+    bool begin(lifetime::Mark owner)noexcept{
+        try{std::lock_guard<std::mutex> l(mutex_);if(phase_!=Phase::idle||!owner.alive())return false;owner_=owner;phase_=Phase::active;return true;}catch(...){return false;}
+    }
+    bool owns(const lifetime::Mark& owner)const noexcept{
+        try{std::lock_guard<std::mutex> l(mutex_);return phase_==Phase::active&&owner_.same(owner);}catch(...){return false;}
+    }
+    bool finish(const lifetime::Mark& owner)noexcept{
+        try{std::lock_guard<std::mutex> l(mutex_);if(phase_!=Phase::active||!owner_.same(owner))return false;owner_={};phase_=Phase::idle;return true;}catch(...){return false;}
+    }
+    void fail()noexcept{try{std::lock_guard<std::mutex> l(mutex_);if(phase_!=Phase::idle)phase_=Phase::fault;}catch(...){}}
+    bool blocked()const noexcept{try{std::lock_guard<std::mutex> l(mutex_);return phase_!=Phase::idle;}catch(...){return true;}}
+    void reset_world()noexcept{try{std::lock_guard<std::mutex> l(mutex_);owner_={};phase_=Phase::idle;}catch(...){}}
+};
+inline Journal& journal(){static Journal j;return j;}
+
 inline std::optional<Plan> project(const personal::State& before){
     if(!pending_inventory::managed_state(before)||before.hand)return {};
     const personal::Item* pm=nullptr;const personal::Item* ammo=nullptr;

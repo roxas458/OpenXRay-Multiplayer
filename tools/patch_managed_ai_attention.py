@@ -133,4 +133,70 @@ public:
                 StopShooting();
                 return;
             }''')])
+    edit('ai/monsters/basemonster/base_monster.h',[
+        (b'class CBaseMonster : public CCustomMonster, public CStepManager, public CInventoryOwner\n{',b'''class CBaseMonster : public CCustomMonster, public CStepManager, public CInventoryOwner
+{
+    bool m_oxrmp_managed_threat_path{};''')])
+    edit('ai/monsters/basemonster/base_monster_startup.cpp',[
+        (b'void CBaseMonster::reinit()\n{',b'void CBaseMonster::reinit()\n{\n    m_oxrmp_managed_threat_path=false;'),
+        (b'void CBaseMonster::net_Destroy()\n{',b'void CBaseMonster::net_Destroy()\n{\n    m_oxrmp_managed_threat_path=false;')])
+    edit('ai/monsters/basemonster/base_monster_think.cpp',[
+        (b'#include "base_monster.h"',b'''#include "base_monster.h"
+#include "managed_ai_attention_hooks.hpp"
+#include "ai_space.h"
+#include "xrAICore/Navigation/level_graph.h"
+#include "ai/monsters/control_path_builder_base.h"
+#include "ai/monsters/control_direction_base.h"
+#include "ai/monsters/controlled_entity.h"
+#include "ai/monsters/monster_sound_defs.h"'''),
+        (b'void CBaseMonster::update_fsm()\n{\n    StateMan->update();',b'''void CBaseMonster::update_fsm()
+{
+    // Release our previous point-only path before the original stock state
+    // chooses another action. No EnemyMan/AI memory target is ever inserted.
+    oxrmp::managed_ai_attention_native::MonsterThreat oxrmp_threat{};
+    if(m_oxrmp_managed_threat_path&&!oxrmp::managed_ai_attention_native::monster_threat(*this,oxrmp_threat))
+    {
+        if(!GetScriptControl()&&(!m_controlled||!m_controlled->is_under_control()))path().prepare_builder();
+        m_oxrmp_managed_threat_path=false;
+    }
+    StateMan->update();
+    // Reborrow actual current visibility after stock FSM decisions. The
+    // narrow rest-state reaction yields to other actual selected enemies,
+    // script control, sounds, wounded/dead or other non-rest stock states.
+    if(oxrmp::managed_ai_attention_native::monster_threat(*this,oxrmp_threat))
+    {
+        if(!m_oxrmp_managed_threat_path)path().prepare_builder();
+        m_oxrmp_managed_threat_path=true;
+        if(oxrmp_threat.retreat)
+        {
+            // Genuine stock panic-run control: flee the observed position
+            // using native AI pathfinding, not a network displacement.
+            set_action(ACT_RUN);set_state_sound(MonsterSound::eMonsterSoundPanic);
+            anim().accel_activate(eAT_Aggressive);anim().accel_set_braking(false);
+            path().set_retreat_from_point(oxrmp_threat.foot);path().set_generic_parameters();
+        }
+        else if(oxrmp_threat.close)
+        {
+            // The original wound persistence/provider is not yet available.
+            // Stop and actually turn/growl; do not fake a hit or play a fake
+            // damaging attack animation against an unregistered enemy.
+            set_action(ACT_STAND_IDLE);dir().face_target(oxrmp_threat.foot);
+            set_state_sound(MonsterSound::eMonsterSoundAggressive);
+        }
+        else
+        {
+            set_action(ACT_RUN);set_state_sound(MonsterSound::eMonsterSoundAggressive);
+            anim().accel_activate(eAT_Aggressive);anim().accel_set_braking(false);
+            path().set_target_point(ai().level_graph().vertex_position(oxrmp_threat.vertex),oxrmp_threat.vertex);
+            path().set_generic_parameters();
+        }
+    }
+    else if(m_oxrmp_managed_threat_path)
+    {
+        m_oxrmp_managed_threat_path=false;
+        // If the stock FSM just selected another moving state, its newly
+        // installed path must survive. Reset only the still-idle old path.
+        const auto state=StateMan->get_state_type();
+        if(!GetScriptControl()&&(!m_controlled||!m_controlled->is_under_control())&&(state==eStateRest_Idle||state==eStateRest_LookOpenPlace))path().prepare_builder();
+    }''')])
     return out

@@ -44,7 +44,8 @@ using Capture=personal_checkpoint_native::Capture;
 namespace wd=managed_supply::world_drop;
 namespace wp=managed_supply::world_pickup;
 namespace nh=managed_supply::npc_handoff;
-bool world_busy()noexcept{return wd::journal().blocked()||wp::journal().blocked()||nh::journal().blocked();}
+namespace rl=managed_supply::reload;
+bool world_busy()noexcept{return wd::journal().blocked()||wp::journal().blocked()||nh::journal().blocked()||rl::journal().blocked();}
 namespace fs=std::filesystem;
 struct Anchor {
     dropin_local::Manifest package;
@@ -140,13 +141,13 @@ class Runtime final {
     struct PendingFirst{bootstrap::BaselineId base;lifetime::Mark owner;FirstEnrollment receipt;};
     std::optional<PendingFirst> pending_first_;
     lifetime::Mark view_life_;std::optional<guest_story::Scope> view_scope_;
-    ManagedView view_;DebitRead debit_read_;DebitApply debit_apply_;WorldBegin drop_begin_;WorldPoll drop_poll_;
+    ManagedView view_;ReloadApply reload_apply_;DebitRead debit_read_;DebitApply debit_apply_;WorldBegin drop_begin_;WorldPoll drop_poll_;
     std::optional<WorldPromotion> drop_;
     PickupBegin pickup_begin_;PickupPoll pickup_poll_;
     std::optional<PickupKey> pickup_;std::optional<personal::State> pickup_before_;
     NpcBegin npc_begin_;NpcPoll npc_poll_;std::optional<NpcHandoffPending> npc_handoff_;
-    void clear_view(){pending_first_.reset();view_={};view_life_={};view_scope_.reset();debit_read_={};debit_apply_={};drop_begin_={};drop_poll_={};pickup_begin_={};pickup_poll_={};npc_begin_={};npc_poll_={};}
-    wd::Outcome world_fault()noexcept{wd::journal().fail();wp::journal().fail();nh::journal().fail();failed_=true;frozen_=true;return {wd::Status::recovery};}
+    void clear_view(){pending_first_.reset();view_={};view_life_={};view_scope_.reset();reload_apply_={};debit_read_={};debit_apply_={};drop_begin_={};drop_poll_={};pickup_begin_={};pickup_poll_={};npc_begin_={};npc_poll_={};}
+    wd::Outcome world_fault()noexcept{wd::journal().fail();wp::journal().fail();nh::journal().fail();rl::journal().fail();failed_=true;frozen_=true;return {wd::Status::recovery};}
 
     std::optional<Capture> managed_capture(const managed_supply::Source& source)const{
         if(!custody_.live())return custody_.snapshot(source);
@@ -268,6 +269,40 @@ public:
     bool bind_view(lifetime::Mark owner,const guest_story::Scope& scope,ManagedView read){
         if(!custody_.owns(owner)||view_||!read||scope.role!=guest_story::Role::managed_host_participant||!guest_story::valid(scope))return false;
         view_=std::move(read);view_life_=owner;view_scope_=scope;return true;
+    }
+    bool bind_reload(lifetime::Mark owner,ReloadApply apply){
+        if(!custody_.owns(owner)||!view_life_.same(owner)||!view_||reload_apply_||!apply)return false;
+        reload_apply_=std::move(apply);return true;
+    }
+    bool reload_context(const guest_story::Scope& exact)const{
+        return reload_apply_&&view_scope_&&guest_story::same_owner_scope(*view_scope_,exact)&&custody_.owns(view_life_)&&
+            !frozen_&&!failed_&&!world_busy()&&!capture_pending_&&!route_source_&&!Device.Paused()&&!party_rollback::actions_blocked()&&
+            !typed_stock_quest::native::transaction_active();
+    }
+    bool reload_available(const guest_story::Scope& exact)const{
+        if(!reload_context(exact))return false;
+        const auto actual=view(exact);return actual&&rl::project(*actual).has_value()&&reload_context(exact);
+    }
+    ReloadOutcome reload_fault()noexcept{world_fault();return {rl::Status::recovery,{}};}
+    ReloadOutcome reload_pm(const guest_story::Scope& exact){
+        if(!reload_context(exact))return {};
+        const auto before=view(exact);if(!before||!reload_context(exact))return {};
+        const auto plan=rl::project(*before);if(!plan)return {rl::Status::denied,before};
+        const auto apply=reload_apply_;const auto owner=view_life_;
+        if(!rl::journal().begin(owner))return {};
+        try{
+            // Single synchronous stock owner action, its own exact fence
+            // remains set even while actual readback consults the bag.
+            const auto outcome=apply(exact,*before);
+            if(outcome.status==rl::Status::recovery||!rl::journal().owns(owner)||!custody_.owns(owner))return reload_fault();
+            auto current=view(exact);
+            if(!current||!custody_.owns(owner))return reload_fault();
+            if(outcome.status==rl::Status::applied){
+                if(!outcome.state||!(*outcome.state==*current)||!(*current==plan->after))return reload_fault();
+            }else if(outcome.status!=rl::Status::denied||!(*current==*before)||(outcome.state&&!(*outcome.state==*before)))return reload_fault();
+            if(!rl::journal().finish(owner))return reload_fault();
+            return {outcome.status,std::move(current)};
+        }catch(...){return reload_fault();}
     }
     bool bind_debit(lifetime::Mark owner,DebitRead read,DebitApply apply){
         if(!custody_.owns(owner)||!view_life_.same(owner)||!view_||debit_read_||debit_apply_||!read||!apply)return false;
@@ -659,7 +694,7 @@ public:
         anchor_.reset();route_anchor_.reset();route_source_.reset();route_thread_={};frozen_=false;capture_pending_=false;failed_=false;
         // The next actual native world must prove its loaded exact group;
         // no authorization or unsaved snapshot crosses a native teardown.
-        known_.reset();custody_={};managed_world_.reset();clear_view();drop_.reset();pickup_.reset();pickup_before_.reset();npc_handoff_.reset();wd::journal().reset_world();wp::journal().reset_world();nh::journal().reset_world();
+        known_.reset();custody_={};managed_world_.reset();clear_view();drop_.reset();pickup_.reset();pickup_before_.reset();npc_handoff_.reset();wd::journal().reset_world();wp::journal().reset_world();nh::journal().reset_world();rl::journal().reset_world();
     }
 };
 Runtime& runtime(){static Runtime instance;return instance;}
@@ -674,6 +709,15 @@ bool confirm_managed_first(lifetime::Mark m,const personal::State& audited) noex
 }
 bool bind_managed_view(lifetime::Mark m,const guest_story::Scope& scope,ManagedView read) noexcept {
     try{return runtime().bind_view(m,scope,std::move(read));}catch(...){return false;}
+}
+bool bind_managed_reload(lifetime::Mark m,ReloadApply apply)noexcept{
+    try{return runtime().bind_reload(m,std::move(apply));}catch(...){return false;}
+}
+bool managed_reload_pm_available(const guest_story::Scope& exact)noexcept{
+    try{return runtime().reload_available(exact);}catch(...){return false;}
+}
+ReloadOutcome managed_reload_pm(const guest_story::Scope& exact)noexcept{
+    try{return runtime().reload_pm(exact);}catch(...){rl::journal().fail();return {rl::Status::recovery,{}};}
 }
 bool bind_managed_debit(lifetime::Mark m,DebitRead read,DebitApply apply)noexcept{
     try{return runtime().bind_debit(m,std::move(read),std::move(apply));}catch(...){return false;}

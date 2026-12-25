@@ -1,5 +1,7 @@
 #pragma once
 #include "character_info.h"
+#include "entity_alive.h"
+#include "monster_community.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "xrUICore/XML/xrUIXmlParser.h"
 #include <charconv>
@@ -65,4 +67,32 @@ inline bool prepare(CInventoryOwner& a,const CSE_ALifeCreatureActor& e){
     a.CharacterInfo().Load(s->profile);a.CharacterInfo().InitSpecificCharacter(s->specific);
     return matches(a,*s);
 }
+// CEntityAlive's constructor leaves species at -1; the protected actor never
+// enters ordinary CEntityAlive::Load or CEntity::net_Spawn. Seed the actual
+// native local species/team fields from its own CSE and installed section,
+// never by copying actor0 or registering in stock seniority/team/squad tables.
+struct MonsterSeed {MONSTER_COMMUNITY_INDEX species;u8 team,squad,group;};
+inline std::optional<MonsterSeed> monster_source(const CSE_ALifeCreatureActor& e){
+    if(!pSettings||!e.ID||e.ID==u16(-1)||e.m_bALifeControl||!e.s_name.c_str()||
+       !pSettings->line_exist(e.s_name,"species"))return {};
+    const auto* name=pSettings->r_string(e.s_name,"species");
+    const auto count=MONSTER_COMMUNITY::OXRMP_IndexCount();if(!name||!key(name)||!count||count>8192)return {};
+    const auto species=MONSTER_COMMUNITY::IdToIndex(name,NO_MONSTER_COMMUNITY_INDEX,true);
+    if(species<0||std::size_t(species)>=count)return {};
+    return MonsterSeed{species,e.s_team,e.s_squad,e.s_group};
+}
+inline bool monster_matches(const CEntityAlive& a,const MonsterSeed& s){
+    return a.monster_community&&a.monster_community->index()==s.species&&
+        a.g_Team()==s.team&&a.g_Squad()==s.squad&&a.g_Group()==s.group;
+}
+inline bool prepare_monster(CEntityAlive& a,const CSE_ALifeCreatureActor& e){
+    const auto seed=monster_source(e);if(!seed||!a.monster_community)return false;
+    const auto old=a.monster_community->index();if(old!=NO_MONSTER_COMMUNITY_INDEX&&old!=seed->species)return false;
+    // These are exactly the stock entity's local scalar fields (no callbacks,
+    // no team registration). Do not read their uninitialized old values.
+    a.id_Team=seed->team;a.id_Squad=seed->squad;a.id_Group=seed->group;
+    a.monster_community->set(seed->species);
+    return monster_matches(a,*seed);
+}
+
 }

@@ -5,6 +5,12 @@ namespace r=managed_supply::reload;
 #define CHECK(x) do{if(!(x)){std::cerr<<"managed PM reload "<<__LINE__<<": " #x "\n";return 1;}}while(false)
 int main(){
     using K=personal::Kind;
+    lifetime::Owner exact,wrong;
+    r::Journal journal;CHECK(journal.begin(exact.mark())&&journal.blocked()&&journal.owns(exact.mark()));
+    CHECK(!journal.begin(wrong.mark())&&!journal.finish(wrong.mark())&&journal.blocked());
+    journal.fail();CHECK(journal.blocked()&&!journal.owns(exact.mark())&&!journal.finish(exact.mark())&&!journal.begin(exact.mark()));
+    journal.reset_world();CHECK(journal.begin(exact.mark())&&journal.finish(exact.mark())&&!journal.blocked());
+    CHECK(journal.begin(exact.mark()));exact.retire();CHECK(!journal.owns(exact.mark())&&!journal.finish(exact.mark())&&journal.blocked());journal.reset_world();
     for(unsigned loaded=0;loaded<=8;++loaded)for(unsigned loose=1;loose<=64;++loose){
         auto state=personal::managed_starter();state.health=713;state.money=529;
         const personal::Item pm{1,K::pm,1,627,static_cast<std::uint8_t>(loaded)};

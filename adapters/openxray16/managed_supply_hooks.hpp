@@ -2,12 +2,22 @@
 #include "managed_supply_checkpoint.hpp"
 #include "managed_supply_debit.hpp"
 #include "managed_world_drop.hpp"
+#include "managed_pm_reload.hpp"
 #include "oxrmp/observer_control.hpp"
 #include "guest_story_scope.hpp"
 class CGameObject;
 namespace oxrmp::pending_inventory {
 using ManagedView=std::function<std::optional<personal::State>(const guest_story::Scope*)>;
 bool bind_managed_view(lifetime::Mark,const guest_story::Scope&,ManagedView) noexcept;
+using ReloadOutcome=managed_supply::reload::Outcome;
+using ReloadApply=std::function<ReloadOutcome(const guest_story::Scope&,const personal::State&)>;
+// Exact internal host-owner provider only. No OV11 capability or input/menu
+// command is advertised by its existence. Native action dispatch still needs
+// a separately current authoritative role and appropriate equipment state.
+bool bind_managed_reload(lifetime::Mark,ReloadApply) noexcept;
+bool managed_reload_pm_available(const guest_story::Scope&) noexcept;
+ReloadOutcome managed_reload_pm(const guest_story::Scope&) noexcept;
+
 using DebitPlan=managed_supply::debit::Plan;
 using DebitRead=std::function<std::optional<DebitPlan>(const guest_story::Scope&,const personal::State&,personal::Kind,std::uint16_t)>;
 using DebitApply=std::function<bool(const guest_story::Scope&,const DebitPlan&)>;
