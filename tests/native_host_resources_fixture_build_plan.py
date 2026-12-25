@@ -37,4 +37,32 @@ for target,receipt in fixture.RECEIPTS.items():
         fails(lambda:fixture.require_receipts(target,'\n'.join(lines[:i]+lines[i+1:])))
 p=subprocess.run([sys.executable,str(root/'tools/native_host_resources_fixture_build.py'),'linux-build'],capture_output=True,text=True)
 assert p.returncode!=0 and 'requires --development-only' in p.stderr
+# MSBuild contact kit must use all and only the matched source options;
+# neither a seven-flag archive nor a contact macro on xrGame alone suffices.
+import tempfile, xml.etree.ElementTree as ET
+import patch_windows as windows
+with tempfile.TemporaryDirectory(prefix="host-contact-msbuild-plan-") as temp:
+    engine=Path(temp);game=engine/'src/xrGame';physics=engine/'src/xrPhysics'
+    game.mkdir(parents=True);physics.mkdir(parents=True)
+    gd=fixture.GAME_DEFINES+(fixture.BODY_DEFINE,fixture.CONTACT_DEFINE)
+    pd=fixture.PHYSICS_DEFINES+(fixture.CONTACT_DEFINE,)
+    cg=game/'CMakeLists.txt';cp=physics/'CMakeLists.txt'
+    cg.write_text(declarations('xrGame',gd)+'\n'+declarations('oxrmp_net',('OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE=1',)))
+    cp.write_text(declarations('xrPhysics',pd))
+    windows.check_contact_source_markers(engine)
+    cp.write_text(declarations('xrPhysics',pd[:-1]))
+    fails(lambda:windows.check_contact_source_markers(engine))
+    cp.write_text(declarations('xrPhysics',pd))
+    prior=cg.read_text();cg.write_text(prior+'\n'+declarations('xrGame',('OXRMP_NATIVE_GUEST_ACTUAL_GAMEPLAY=1',)))
+    fails(lambda:windows.check_contact_source_markers(engine));cg.write_text(prior)
+    for defs in (gd,pd):
+        fragment=windows.fragment(f'<Project xmlns="{windows.NS["m"]}">\n{windows.MARKER}\n</Project>',[engine/'adapter path'],defines=defs,fixture=True)
+        project=ET.fromstring(fragment);node=project.findall('.//m:ItemDefinitionGroup',windows.NS)[-1]
+        assert node.get('Condition')=="'$(Configuration)|$(Platform)'=='Release|x64'"
+        assert node.find('m:ClCompile/m:PreprocessorDefinitions',windows.NS).text.split(';')==list(defs)+['%(PreprocessorDefinitions)']
+script=(root/'tools/build-native-host-contact.ps1').read_text()
+assert '-DevelopmentOnly' in script and 'build-win-native-host-contact' in script
+assert '--matched-native-host-contact-development' in script and 'OXRMP_MSBUILD_NATIVE_GUEST_FIXTURE=ON' in script
+assert all(flag in script for flag in fixture.FLAGS+(fixture.BODY_FLAG,fixture.CONTACT_FLAG))
+assert 'stage-overlay.ps1' not in script and 'prepare-playtest.ps1' not in script and 'NATIVE-GUEST-FIXTURE.json' not in script
 print('NATIVE_HOST_RESOURCES_BUILD_PLAN_OK')

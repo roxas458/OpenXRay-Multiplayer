@@ -6,6 +6,7 @@ import xml.etree.ElementTree as ET
 import subprocess
 import xml.sax.saxutils as xml
 from native_guest_fixture_build import DEFINES, PHYSICS_DEFINES, check_source_markers, fixture_source_markers
+import native_host_resources_fixture_build as contact_kit
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ENGINE = ROOT / "engines" / "openxray16"
 PIN = "e973013044fd9afcfa4eb214a811988d14b71a0d"
@@ -55,21 +56,34 @@ def fixture_archive(build):
                for node in release for defs in node.findall(".//m:ClCompile/m:PreprocessorDefinitions",NS)):
         raise SystemExit("Missing Release x64 fixture bridge compile definition in the native net project")
 
+def check_contact_source_markers(engine):
+    """The Windows host-contact compile kit exactly mirrors the Linux source macro matrix."""
+    game=(engine/"src/xrGame/CMakeLists.txt").read_text(encoding="utf-8-sig")
+    physics=(engine/"src/xrPhysics/CMakeLists.txt").read_text(encoding="utf-8-sig")
+    contact_kit.require_defines(game,"xrGame",contact_kit.GAME_DEFINES+(contact_kit.BODY_DEFINE,contact_kit.CONTACT_DEFINE))
+    contact_kit.require_defines(game,"oxrmp_net",("OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE=1",))
+    contact_kit.require_defines(physics,"xrPhysics",contact_kit.PHYSICS_DEFINES+(contact_kit.CONTACT_DEFINE,))
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check',action='store_true',help='Validate clean project XML and import marker only')
-    parser.add_argument('--matched-native-guest-fixture',action='store_true',help='Local full matched source development build; requires all seven explicit source flags')
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument('--matched-native-host-contact-development',action='store_true',help='Compile-only full matched 12-option development source; not a playable package')
+    mode.add_argument('--matched-native-guest-fixture',action='store_true',help='Local full matched source development build; requires all seven explicit source flags')
     args=parser.parse_args()
     if subprocess.check_output(["git","-C",str(ENGINE),"rev-parse","HEAD"],text=True).strip()!=PIN:
         raise SystemExit("Unexpected OpenXRay revision")
-    if args.matched_native_guest_fixture:check_source_markers(ENGINE)
+    contact=args.matched_native_host_contact_development
+    fixture=contact or args.matched_native_guest_fixture
+    if contact:check_contact_source_markers(ENGINE)
+    elif args.matched_native_guest_fixture:check_source_markers(ENGINE)
     elif fixture_source_markers(ENGINE):raise SystemExit("Ordinary MSBuild overlay cannot link prepared native fixture sources")
     if not args.check and 'runtime_impl.hpp' not in (ENGINE/"src/xrGame/Level.cpp").read_text(encoding="utf-8"):
         raise SystemExit("Apply patch_openxray.py first")
     project=ENGINE/"src/xrGame/xrGame.vcxproj"
     text=clean_project(project)
     physics=ENGINE/"src/xrPhysics/xrPhysics.vcxproj"
-    phytext=clean_project(physics) if args.matched_native_guest_fixture else None
+    phytext=clean_project(physics) if fixture else None
     core_xml=ET.parse(ENGINE/"src/xrCore/xrCore.vcxproj").getroot()
     source=core_xml.findall(".//m:ClCompile",NS)
     if sum(node.get("Include")==r"Compression\rt_compressor.cpp" for node in source)!=1 or not any(
@@ -78,8 +92,8 @@ def main():
     if args.check:
         print('Pinned MSBuild project XML and import marker validated; no files modified.')
         return
-    build=ROOT/("build-win-native-guest-fixture" if args.matched_native_guest_fixture else "build-win")
-    if args.matched_native_guest_fixture:fixture_archive(build)
+    build=ROOT/("build-win-native-host-contact" if contact else "build-win-native-guest-fixture" if fixture else "build-win")
+    if fixture:fixture_archive(build)
     else:
         cache=build/"CMakeCache.txt"
         if cache.is_file() and "OXRMP_MSBUILD_NATIVE_GUEST_FIXTURE:BOOL=ON" in cache.read_text().splitlines():
@@ -92,12 +106,14 @@ def main():
     if not all((libs/n).is_file() for n in names):
         raise SystemExit("Build OXRMP Release static libraries in "+str(libs)+" first")
     inc=[ROOT/p for p in ("adapters/openxray16","core/include","net/include")]
-    updated=fragment(text,inc,[libs/n for n in names],DEFINES if args.matched_native_guest_fixture else (),args.matched_native_guest_fixture)
+    game_defines=contact_kit.GAME_DEFINES+(contact_kit.BODY_DEFINE,contact_kit.CONTACT_DEFINE) if contact else DEFINES if fixture else ()
+    physics_defines=contact_kit.PHYSICS_DEFINES+(contact_kit.CONTACT_DEFINE,) if contact else PHYSICS_DEFINES
+    updated=fragment(text,inc,[libs/n for n in names],game_defines,fixture)
     # The world overlay includes a project-local header in xrPhysics.cpp too;
     # all stock modules are rebuilt together, not just the xrGame DLL.
-    phyupdated=fragment(phytext,inc[:1],defines=PHYSICS_DEFINES,fixture=True) if phytext is not None else None
+    phyupdated=fragment(phytext,inc[:1],defines=physics_defines,fixture=True) if phytext is not None else None
     project.write_text(updated,encoding="utf-8")
     if phyupdated is not None:physics.write_text(phyupdated,encoding="utf-8")
-    print("Release x64 MSBuild matched development fixture applied" if args.matched_native_guest_fixture else "Release x64 MSBuild overlay applied")
+    print("Release x64 MSBuild matched contact compile-only kit applied" if contact else "Release x64 MSBuild matched development fixture applied" if fixture else "Release x64 MSBuild overlay applied")
 if __name__=="__main__":
     main()
