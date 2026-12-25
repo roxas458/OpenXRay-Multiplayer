@@ -34,7 +34,7 @@ rollback = read('party_rollback_runtime.inc')
 functions = {
     '/*NATIVE_LIFE*/': function(read('native_guest_managed_frame.inc'), 'bool sample_managed_life('),
     '/*NATIVE_CHECKPOINT*/': function(read('native_guest_registry.hpp'), 'bool managed_checkpoint_clear()'),
-    '/*NATIVE_DEATH*/': '\n'.join(function(rollback, name) for name in ('void managed_presence(', 'void managed_death(')),
+    '/*NATIVE_DEATH*/': '\n'.join(function(rollback, name) for name in ('void managed_presence(', 'void managed_death(', 'void managed_condition_fault(')),
     '/*NATIVE_WRITE_BLOCKED*/': function(rollback, 'bool native_write_blocked()'),
 }
 source = (ROOT/'tests/native_managed_checkpoint_guard.inc').read_text()
@@ -44,4 +44,5 @@ with tempfile.TemporaryDirectory(prefix='oxrmp-native-managed-checkpoint-') as n
     path=pathlib.Path(name); cpp=path/'guard.cpp';cpp.write_text(source);exe=path/'guard'
     files=[str(ROOT/'core/src'/n) for n in ('session.cpp','protocol.cpp','replica.cpp','personal_profile_store.cpp')]
     subprocess.run([args.compiler,*shlex.split(args.flags),'-I'+str(ROOT/'adapters/openxray16'),'-I'+str(ROOT/'core/include'),'-pthread',str(cpp),*files,'-o',str(exe)],check=True)
-    subprocess.run([str(exe)],check=True)
+    for case in ([],['wound-clock'],['synchronous-terminal'],['unverified-clock']):
+        subprocess.run([str(exe),*case],check=True)

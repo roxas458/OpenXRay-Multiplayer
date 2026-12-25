@@ -72,8 +72,8 @@ inline std::optional<visual_overlay::Row> overlay(const Row& r){
     if(!r.stock.clip)out.kind=Kind::idle; // no inferred animation: real prop only
     return out; // local renderer only; legacy valid()/wire rejects Kind::aim
 }
-enum class Op:std::uint8_t {subscribe=1,snapshot=2,withdraw=3,subscribe_timed=4,timed_snapshot=5,subscribe_shots=6,shot_receipt=7};
-inline bool subscription(Op op){return op==Op::subscribe||op==Op::subscribe_timed||op==Op::subscribe_shots;}
+enum class Op:std::uint8_t {subscribe=1,snapshot=2,withdraw=3,subscribe_timed=4,timed_snapshot=5,subscribe_shots=6,shot_receipt=7,subscribe_shots_latest=8,latest_shot_receipt=9};
+inline bool subscription(Op op){return op==Op::subscribe||op==Op::subscribe_timed||op==Op::subscribe_shots||op==Op::subscribe_shots_latest;}
 struct Frame {Op op;Scope scope;std::uint32_t sequence{};Rows rows;std::vector<std::uint16_t> source_age_ms{};};
 inline bool valid(const Frame& f){
     if(!native_npc_identity::valid(f.scope))return false;
@@ -92,7 +92,10 @@ inline bool valid(const Frame& f){
 struct Shot {Domain domain{};std::uint64_t id{},serial{},model{},held{},held_model{},clip{};
     std::uint8_t addons{};std::array<std::int32_t,3> cm{};std::uint16_t source_age_ms{};};
 using ShotRows=std::vector<Shot>;
-struct ShotReceipt {Scope scope;Shot shot;};
+// An optional disposable presentation receipt names the precise timed
+// snapshot from which its active held/clip state can be rendered. Zero
+// keeps the deployed reliable observation byte-for-byte unchanged.
+struct ShotReceipt {Scope scope;Shot shot;std::uint32_t snapshot_sequence{};};
 inline bool valid(const Shot& shot){
     return (shot.domain==Domain::host||shot.domain==Domain::npc)&&((shot.domain==Domain::host)==(shot.id==0))&&
         shot.serial&&shot.model&&shot.held==section_id("wpn_pm")&&shot.held_model&&shot.addons<=7&&shot.source_age_ms<shot_ttl_ms&&
@@ -101,10 +104,12 @@ inline bool valid(const Shot& shot){
 inline bool valid(const ShotReceipt& event){return native_npc_identity::valid(event.scope)&&valid(event.shot);}
 // Even a genuine shot cannot invent an animation: only an actual observed
 // clip which still agrees with the exact current held model and fire state.
-inline bool matches_shot(const Row& row,const Shot& shot){
-    return valid(row)&&valid(shot)&&shot.clip&&row.domain==shot.domain&&row.id==shot.id&&row.model==shot.model&&row.held==shot.held&&
-        row.stock.held_model==shot.held_model&&row.addons==shot.addons&&row.stock.kind==Kind::fire&&row.stock.clip==shot.clip;
+inline bool shot_subject(const Row& row,const Shot& shot){
+    return valid(row)&&valid(shot)&&row.domain==shot.domain&&row.id==shot.id&&row.model==shot.model&&row.held==shot.held&&
+        row.stock.held_model==shot.held_model&&row.addons==shot.addons&&row.stock.kind==Kind::fire&&(!shot.clip||row.stock.clip==shot.clip);
 }
+inline bool matches_shot(const Row& row,const Shot& shot){return shot.clip&&shot_subject(row,shot);}
+
 inline std::uint64_t matching_shot(const Row* row,const ShotRows& shots){
     std::uint64_t serial=0;if(row)for(const auto& shot:shots)if(matches_shot(*row,shot))serial=(std::max)(serial,shot.serial);return serial;
 }
@@ -125,7 +130,7 @@ inline Bytes encode(const Frame& f){
     return b;
 }
 inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
-    if(!prefix(d,n)||n<header||n>limit||d[3]<1||d[3]>6)return {};
+    if(!prefix(d,n)||n<header||n>limit||d[3]<1||(d[3]>6&&d[3]!=std::uint8_t(Op::subscribe_shots_latest)))return {};
     c::Reader r{d+4,n-4};Frame f{Op(d[3]),{r.token(),r.get(8),std::uint32_t(r.get(4)),std::uint32_t(r.get(4)),{}},std::uint32_t(r.get(4)),{}};
     auto& i=f.scope.identity;i.id=std::uint16_t(r.get(2));i.native_client=std::uint32_t(r.get(4));i.birth=r.get(8);for(auto& x:i.member)x=r.get(8);
     const bool timed=f.op==Op::timed_snapshot;
@@ -137,23 +142,28 @@ inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
     return !r.n&&valid(f)?std::optional<Frame>(std::move(f)):std::nullopt;
 }
 constexpr std::size_t shot_size=header-5+64; // common scope, no frame sequence/count, one exact event
-inline bool shot_prefix(const std::uint8_t* d,std::size_t n){return prefix(d,n)&&n>=4&&d[3]==std::uint8_t(Op::shot_receipt);}
+constexpr std::size_t latest_shot_size=shot_size+4;
+inline bool latest_shot_prefix(const std::uint8_t* d,std::size_t n){return prefix(d,n)&&n>=4&&d[3]==std::uint8_t(Op::latest_shot_receipt);}
+inline bool shot_prefix(const std::uint8_t* d,std::size_t n){return latest_shot_prefix(d,n)||(prefix(d,n)&&n>=4&&d[3]==std::uint8_t(Op::shot_receipt));}
 inline Bytes encode(const ShotReceipt& event){
     if(!valid(event))return {};
-    const auto& s=event.scope;const auto& shot=event.shot;Bytes b{'O','V',9,std::uint8_t(Op::shot_receipt)};
+    const auto& s=event.scope;const auto& shot=event.shot;Bytes b{'O','V',9,std::uint8_t(event.snapshot_sequence?Op::latest_shot_receipt:Op::shot_receipt)};
     c::put_token(b,s.token);c::put(b,s.grant,8);c::put(b,s.world,4);c::put(b,s.actor_sequence,4);
     c::put(b,s.identity.id,2);c::put(b,s.identity.native_client,4);c::put(b,s.identity.birth,8);for(auto x:s.identity.member)c::put(b,x,8);
     c::put(b,std::uint8_t(shot.domain),1);for(auto x:{shot.id,shot.serial,shot.model,shot.held,shot.held_model,shot.clip})c::put(b,x,8);
     c::put(b,shot.addons,1);for(auto x:shot.cm)c::put(b,std::uint32_t(x),4);c::put(b,shot.source_age_ms,2);
-    return b.size()==shot_size?b:Bytes{};
+    if(event.snapshot_sequence)c::put(b,event.snapshot_sequence,4);
+    return b.size()==(event.snapshot_sequence?latest_shot_size:shot_size)?b:Bytes{};
 }
 inline std::optional<ShotReceipt> shot(const std::uint8_t* d,std::size_t n){
-    if(!shot_prefix(d,n)||n!=shot_size)return {};
+    const bool latest=latest_shot_prefix(d,n);
+    if(!shot_prefix(d,n)||n!=(latest?latest_shot_size:shot_size))return {};
     c::Reader r{d+4,n-4};ShotReceipt event{{r.token(),r.get(8),std::uint32_t(r.get(4)),std::uint32_t(r.get(4)),{}},{}};
     auto& owner=event.scope.identity;owner.id=std::uint16_t(r.get(2));owner.native_client=std::uint32_t(r.get(4));owner.birth=r.get(8);for(auto& x:owner.member)x=r.get(8);
     auto& shot=event.shot;shot.domain=Domain(r.get(1));shot.id=r.get(8);shot.serial=r.get(8);shot.model=r.get(8);shot.held=r.get(8);shot.held_model=r.get(8);shot.clip=r.get(8);
     shot.addons=std::uint8_t(r.get(1));for(auto& x:shot.cm){const auto u=r.get(4);x=std::int32_t(u<=INT32_MAX?std::int64_t(u):std::int64_t(u)-4294967296LL);}
-    shot.source_age_ms=std::uint16_t(r.get(2));return !r.n&&valid(event)?std::optional<ShotReceipt>(event):std::nullopt;
+    shot.source_age_ms=std::uint16_t(r.get(2));if(latest){event.snapshot_sequence=std::uint32_t(r.get(4));if(!event.snapshot_sequence)return {};}
+    return !r.n&&valid(event)?std::optional<ShotReceipt>(event):std::nullopt;
 }
 }
 using View=std::shared_ptr<const Frame>;
@@ -161,6 +171,23 @@ inline const Row* match(const View& view,Domain domain,std::uint64_t id,std::uin
     if(!view||!model)return nullptr;
     const auto key=std::tie(domain,id);const auto it=std::lower_bound(view->rows.begin(),view->rows.end(),key,[](const Row& r,const auto& k){return r.key()<k;});
     return it!=view->rows.end()&&it->key()==key&&it->model==model?&*it:nullptr;
+}
+// Only the exact already published timed snapshot can display a disposable
+// event. A reliable snapshot may arrive after its unrelated unreliable
+// event; keep numeric readback hidden until that exact anchor is current.
+// A newer snapshot, expired row, changed holder/clip or withdrawn source
+// cannot revive an earlier discharge even if the same model later reappears.
+inline bool anchored_shot(const View& view,const ShotReceipt& event){
+    if(!event.snapshot_sequence)return true; // deployed legacy reliable readback
+    if(!view||view->op!=Op::timed_snapshot||event.snapshot_sequence!=view->sequence||
+       !same_owner(event.scope,view->scope)||event.scope.actor_sequence!=view->scope.actor_sequence)return false;
+    const auto* row=match(view,event.shot.domain,event.shot.id,event.shot.model);
+    return row&&shot_subject(*row,event.shot);
+}
+inline View empty_timed(const View& view){
+    if(!view||view->op!=Op::timed_snapshot||!valid(*view))return {};
+    if(view->rows.empty())return view;
+    return std::make_shared<const Frame>(Frame{Op::timed_snapshot,view->scope,view->sequence,{},{}});
 }
 // Preserve the known age of the actual source before it entered ENet. This
 // does not estimate an unknown one-way transit time. A delayed reliable

@@ -34,6 +34,9 @@ std::optional<personal_checkpoint_native::Capture> manual_rejoin_capture() noexc
 // Called synchronously on the host's confirmed native edge. Does not close
 // the Registry or defer a stock event while its owner frame is on the stack.
 void managed_death(host_only_rollback::ManagedEdge&) noexcept;
+// Exact still-owned native condition failed to produce a verifiable edge.
+// This freezes only that live campaign; no fake death or automatic load.
+void managed_condition_fault(std::uint64_t epoch,std::uint64_t level,std::uint32_t world,personal::Guid campaign,const party_profile::World&) noexcept;
 // An actual claimed local scripted effect could not be verified. Preserve
 // the prior immutable shared checkpoint; never manufacture a death edge.
 void managed_emission_fault(std::uint64_t epoch,std::uint64_t level,std::uint32_t world) noexcept;

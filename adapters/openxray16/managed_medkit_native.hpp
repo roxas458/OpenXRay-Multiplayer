@@ -5,7 +5,7 @@
 #include "ActorCondition.h"
 #include "medkit.h"
 namespace oxrmp::managed_medkit {
-inline std::optional<Recipe> recipe(CMedkit& item){
+inline std::optional<Recipe> recipe(CMedkit& item,bool durable_wounds){
     // The selected object must already be a real ordinary private CMedkit.
     // This reads the same installed local recipe as CEatableItem::UseBy. No
     // remote section, generic UseBy/ApplyInfluence/booster callbacks, or
@@ -23,10 +23,12 @@ inline std::optional<Recipe> recipe(CMedkit& item){
     for(auto* key:{"eat_max_power","eat_alcohol","apply_time_sec"})
         if(pSettings->line_exist(section,key)&&!read(key))return {};
     SMedicineInfluenceValues values;values.Load(item.cNameSect());
-    // Only the instantaneous stock wound influence is understood. No
-    // delayed medicine influence or non-HP/non-wound booster is admitted.
+    // Stock CActorCondition::ApplyInfluence starts a separate medicine
+    // process for nonnegative apply_time_sec, even with zero direct stats.
+    // Known durable treatment does not serialize that process. Preserve the
+    // legacy HP-only recipe gate but do not admit a new hidden timer.
     if(values.fPower!=0||values.fSatiety!=0||values.fRadiation!=0||values.fMaxPowerUp!=0||values.fAlcohol!=0||
-       !std::isfinite(values.fTimeTotal)||(values.fTimeTotal>=0&&(values.fHealth!=0||values.fWoundsHeal!=0)))return {};
+       !std::isfinite(values.fTimeTotal)||(values.fTimeTotal>=0&&(durable_wounds||values.fHealth!=0||values.fWoundsHeal!=0)))return {};
     const auto healing=read("wounds_heal_perc");if(!healing||!std::isfinite(values.fWoundsHeal)||values.fWoundsHeal!=(std::max)(0.f,(std::min)(1.f,*healing)))return {};
     Recipe result{values.fHealth,0,0,values.fWoundsHeal};
     for(u8 i=0;i<static_cast<u8>(eBoostMaxCount);++i){

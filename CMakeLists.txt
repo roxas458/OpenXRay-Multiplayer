@@ -116,6 +116,8 @@ if(OXRMP_TESTS)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_probe_reliable_priority.py")
     add_test(NAME native_combat_freshness_source COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_combat_freshness.py")
+    add_test(NAME native_combat_continuity_source COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_combat_continuity.py")
     add_test(NAME native_stock_shot_source COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_stock_shot_source.py")
     add_test(NAME native_combat_relevance_source COMMAND "${Python3_EXECUTABLE}" -B

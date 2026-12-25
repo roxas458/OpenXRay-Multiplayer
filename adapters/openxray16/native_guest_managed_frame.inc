@@ -216,41 +216,81 @@ bool sample_managed_life(Row* r,const Lease& lease,const personal::Binding& bind
            m.exact.native_client!=r->client_id.value()){
             m.native_life.gap();m.damage_armed=false;party_rollback::managed_presence(m.native_life,lease.body_lifetime());return false;
         }
+        const auto link=lease.body_lifetime();
+        const native_guest_actor::GameIdentity identity{r->id,r->client_id.value(),r->birth,binding.player()};
+        native_guest_role::Scope expected{};
+        bool exact_ack=false;
+        if(ack&&ack->op==native_guest_role::Op::grant){
+            // Independent game/actor sequence numbers may advance. Authority
+            // identity, native birth, owner and solver role may not.
+            expected=ack->scope;expected.identity=identity;
+            expected.token=lease.offer().token;expected.world=scope_.world;expected.grant=m.exact.managed->grant;
+            ack->op=native_guest_role::Op::acknowledge;
+            exact_ack=native_guest_role::valid(*ack)&&native_guest_role::same_owner(expected,ack->scope)&&
+                ack->solved.role==m.exact.managed->role&&ack->solved.step<=current_step;
+        }
+        if(ack&&!exact_ack)m.native_life.gap(); // hard mismatch, not transient absence
+        auto fault=[&](){
+            m.wound_capture_fault=true;m.native_life.gap();m.damage_armed=false;
+            party_rollback::managed_condition_fault(lease.offer().base.epoch,lease.offer().base.level,scope_.world,binding.campaign(),m.exact.world);
+            return false;
+        };
+        auto confirmed=[&](host_only_rollback::ManagedEdge& edge){
+            // Keep the paired private CSE terminal too, before its exact
+            // inverse. No dead role is published or rehydrated.
+            r->actor->set_health(0.f);
+            party_rollback::managed_death(edge);
+            return false;
+        };
+        auto coherent=[](bool alive,float hp){return std::isfinite(hp)&&hp<=1.f&&alive==(hp>0.f);};
+        auto terminal_ack=[&](float hp){
+            if(exact_ack)if(auto edge=m.native_life.observe(lease.offer().base,binding,m.exact.world,expected,
+                   m.exact.managed->role,role,*body,*ack,current_step,false,hp,m.wound_known?link:lifetime::Mark{}))return confirmed(*edge);
+            return fault();
+        };
+        const auto before=p.actor_->GetfHealth();const bool before_alive=p.actor_->g_Alive()!=FALSE;
+        if(!coherent(before_alive,before))return fault();
+        // A synchronous already-verified native effect (e.g. scripted HP
+        // pulse) can call this on an already terminal body at the same solve.
+        // Dead condition cannot legally be wound-captured/ticked; observe
+        // the actual terminal edge BEFORE that alive-only provider.
+        if(!before_alive)return terminal_ack(before);
         // Sample actual native wound progression before the terminal-life
         // decision and any later body/HP publication. Idempotent same solve
         // also covers a checkpoint preflight followed by normal owner frame.
-        if(!observe_wound_step(*r,current_step)){m.wound_capture_fault=true;return false;}
-        if(!ack||ack->op!=native_guest_role::Op::grant){
-            m.native_life.gap();party_rollback::managed_presence(m.native_life,lease.body_lifetime());
+        if(!observe_wound_step(*r,current_step))return fault();
+        const auto after=p.actor_->GetfHealth();const bool after_alive=p.actor_->g_Alive()!=FALSE;
+        if(!coherent(after_alive,after))return fault();
+        if(m.wound_known&&(!ack||exact_ack)){
+            // The genuine prior native acknowledged role/body/lease may die
+            // from its own already-owned stock wound clock during a missing
+            // ACK. Never consume queued impacts or grant any stale action.
+            if(auto edge=m.native_life.observe_wound_clock(lease.offer().base,binding,m.exact.world,
+                   lease.offer().token,m.exact.managed->grant,scope_.world,identity,m.exact.managed->role,role,*body,link,
+                   current_step,before_alive,before,after_alive,after))return confirmed(*edge);
+        }
+        // Clock death wins before taking even an expired/failed queued batch.
+        if(!after_alive)return terminal_ack(after);
+        if(!exact_ack){
+            if(!ack&&m.wound_known)m.native_life.ack_gap();else m.native_life.gap();
+            party_rollback::managed_presence(m.native_life,lease.body_lifetime());
             m.damage_armed=false;
-            if(advanced&&!p.apply_static_impact(current_step,current_step,false))return false;
+            if(advanced&&!p.apply_static_impact(current_step,current_step,false))return fault();
             if(advanced){m.projectiles.clear();m.zones.clear();} // absent current acknowledged role: never apply stale native impact
         }else{
-            // Independent game/actor sequence numbers may advance. Authority
-            // identity, native birth, owner and solver role may not.
-            auto expected=ack->scope;
-            expected.identity={r->id,r->client_id.value(),r->birth,binding.player()};
-            expected.token=lease.offer().token;expected.world=scope_.world;expected.grant=m.exact.managed->grant;
-            ack->op=native_guest_role::Op::acknowledge;
-            const bool exact_ack=native_guest_role::valid(*ack)&&native_guest_role::same_owner(expected,ack->scope)&&
-                ack->solved.role==m.exact.managed->role&&ack->solved.step<=current_step;
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
             // Both actual stock event lanes were captured at the preceding
             // solved step. Apply their exact local order before a NEW solver
             // contact; the terminal sample still wins every downstream step.
-            if(advanced&&!consume_managed_damage(*r,current_step,exact_ack))return false;
+            if(advanced&&!consume_managed_damage(*r,current_step,exact_ack))return fault();
 #endif
-            if(advanced&&p.actor_->g_Alive()&&!p.apply_static_impact(m.damage_armed?m.damage_after:current_step,current_step,m.damage_armed&&exact_ack))return false;
+            if(advanced&&p.actor_->g_Alive()&&!p.apply_static_impact(m.damage_armed?m.damage_after:current_step,current_step,m.damage_armed&&exact_ack))return fault();
             m.damage_after=current_step;m.damage_armed=exact_ack;
             const auto hp=p.actor_->GetfHealth();const bool alive=p.actor_->g_Alive()!=FALSE;
+            if(!coherent(alive,hp))return fault();
             if(auto edge=m.native_life.observe(lease.offer().base,binding,m.exact.world,expected,
-                   m.exact.managed->role,role,*body,*ack,current_step,alive,hp)){
-                // Keep the paired private CSE terminal too, before its exact
-                // inverse. No dead role is published or rehydrated.
-                r->actor->set_health(0.f);
-                party_rollback::managed_death(*edge);
-                return false; // exact inverse before the main-thread stock load
-            }
+                   m.exact.managed->role,role,*body,*ack,current_step,alive,hp,m.wound_known?link:lifetime::Mark{}))return confirmed(*edge);
+            if(!alive)return fault();
             party_rollback::managed_presence(m.native_life,lease.body_lifetime());
         }
     }

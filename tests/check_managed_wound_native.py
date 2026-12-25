@@ -48,8 +48,8 @@ assert frame.index('p.restore_wounds(step,restore)')<frame.index('m.ruck->bind_w
 assert 'std::optional<std::optional<managed_wound::Snapshot>>{std::in_place,std::nullopt}' in frame
 assert 'if(!actual->rows.empty()||actual->bleeding)return {};' in frame
 assert 'if(r.managed->wound_known)return r.participant->advance_wound_clock(step);' in frame
-assert 'if(!observe_wound_step(*r,current_step)){m.wound_capture_fault=true;return false;}' in frame
-assert frame.index('observe_wound_step(*r,current_step)')<frame.index('auto edge=m.native_life.observe')
+assert 'if(!observe_wound_step(*r,current_step))return fault();' in frame
+assert frame.index('if(!before_alive)return terminal_ack(before)')<frame.index('observe_wound_step(*r,current_step)')<frame.index('native_life.observe_wound_clock(')<frame.index('consume_managed_damage(*r,current_step,exact_ack)')
 assert frame.index('sample_managed_life(&r,r.lease,r.member,step)')<frame.index('if(!retire_ruck(r))return false;')
 assert 'guest_motion::living_health(hp)' in frame and 'r->actor->set_health(*read*.001f)' in frame
 assert 'WoundCapture wound_capture_' in ruck and 's.wounds=*wound;' in ruck

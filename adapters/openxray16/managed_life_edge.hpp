@@ -39,15 +39,42 @@ class ManagedLife final {
         std::uint32_t ack;
     };
     std::optional<Alive> last_;
+    // Only the already acknowledged native role may retain local clock
+    // continuity through a transient missing ACK. This is separate from
+    // fresh presence and is never an action, motion, or impact permission.
+    struct WoundClock {Alive alive;lifetime::Mark link;};
+    std::optional<WoundClock> wound_;
     bool terminal_=false;
 public:
-    void gap()noexcept{last_.reset();}
+    void gap()noexcept{last_.reset();wound_.reset();}
+    void ack_gap()noexcept{last_.reset();} // actual owned clock only; hard owner gaps use gap()
+    // Called only after the actual durable native wound clock completed on
+    // the same still-owned stock body. No peer HP, new ACK or queued damage
+    // may create this edge. Both HP samples bracket the synchronous clock.
+    std::optional<ManagedEdge> observe_wound_clock(const bootstrap::BaselineId& b,const personal::Binding& member,party_profile::World world,
+        const bootstrap::Token& token,std::uint64_t grant,std::uint32_t world_epoch,const native_guest_actor::GameIdentity& identity,
+        std::uint64_t role_id,const lifetime::Mark& role,const lifetime::Mark& body,const lifetime::Mark& link,
+        std::uint64_t step,bool before_alive,float before,bool after_alive,float after)noexcept{
+        if(terminal_||!wound_)return {};
+        auto& a=wound_->alive;
+        if(!a.role.same(role)||!a.body.same(body)||!wound_->link.same(link)||!(a.base==b)||!(a.world==world)||
+           a.campaign!=member.campaign()||a.scope.identity.member!=member.player()||!(a.scope.identity==identity)||
+           !(a.scope.token==token)||a.scope.grant!=grant||a.scope.world!=world_epoch||a.role_id!=role_id||step<a.step||
+           !before_alive||!std::isfinite(before)||before<=0.f||before>1.f||!std::isfinite(after)||after>1.f||after_alive!=(after>0.f)){
+            gap();return {};
+        }
+        if(after_alive){a.step=step;return {};}
+        const bool edge=step>a.step;const auto exact=a.scope;
+        gap();terminal_=true;
+        if(!edge)return {};
+        return ManagedEdge(b,member,world,exact,role_id,step);
+    }
     // Called only by the host owner of this individual body. acknowledged is
     // the locally retained exact issued-and-ACKed grant. Neither HP nor native
     // solver step comes from that frame: both are read on the host's CActor.
     std::optional<ManagedEdge> observe(const bootstrap::BaselineId& b,const personal::Binding& member,party_profile::World world,
         const native_guest_role::Scope& exact,std::uint64_t role_id,const lifetime::Mark& role,const lifetime::Mark& body,
-        const native_guest_role::Frame& acknowledged,std::uint64_t step,bool actor_alive,float hp)noexcept{
+        const native_guest_role::Frame& acknowledged,std::uint64_t step,bool actor_alive,float hp,const lifetime::Mark& link={})noexcept{
         if(terminal_)return {};
         if(!role.alive()||!body.alive()||role.same(body)||!world.valid()||!b.generation||!b.level||!b.receipt||
            !checkpoint_size::valid_image(b.byte_count)||b.epoch!=exact.token.epoch||member.player()!=exact.identity.member||
@@ -61,7 +88,12 @@ public:
             last_->campaign==member.campaign()&&native_guest_role::same_owner(last_->scope,exact)&&last_->role_id==role_id&&
             step>=last_->step&&acknowledged.sequence>=last_->ack;
         if(actor_alive){
-            last_=Alive{b,world,member.campaign(),exact,role,body,role_id,step,acknowledged.sequence};return {};
+            last_=Alive{b,world,member.campaign(),exact,role,body,role_id,step,acknowledged.sequence};
+            // Live exact lease is additionally required for wound clock
+            // continuity. Normal old callers/absence never seed that lane.
+            if(link.alive()&&!role.same(link)&&!body.same(link))wound_=WoundClock{*last_,link};
+            else wound_.reset();
+            return {};
         }
         const bool edge=same;gap();terminal_=true;
         if(!edge)return {};

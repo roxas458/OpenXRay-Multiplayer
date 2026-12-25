@@ -39,6 +39,20 @@ carry precisely their original layout and reject the new local aim kind.
   a bounded fresh cursor (no earlier shots at join), two events per scene
   flush, 350 ms known-source expiry and exact current clip matching. No
   receipt can synthesize a missing animation or authorize managed firing.
+* The optional latest-discharge subscription uses the existing disposable
+  ordered channel 2 rather than reliable channel zero. It is still a real
+  post-AddBullet host observation, not an instruction to shoot. The new
+  receipt names the precise already sent timed snapshot sequence and its
+  exact owner/actor sequence. A packet that arrives before its anchor waits
+  only inside its original bounded known-age window; it is never displayed
+  on a newer snapshot, withdrawn holder, expired clip or a different
+  offer/grant. Loss, pressure and unreliable sequence wrap drop an optional
+  visual edge rather than fill the control queue or retransmit an old shot.
+  Older recipients keep their exact op7 reliable wire format. Unknown
+  network transit time is not claimed to be measured or compensated. Existing
+  timed ownership retains an explicit empty marker even when its own OV1
+  source is withdrawn while the same observer grant remains live; a legacy
+  cache cannot reintroduce a stale fire/death clip on that owner.
 * Managed observations additionally require the Registry's checked
   synchronous `visit_managed_solved` of the exact admitted native CActor,
   lease, actual OV1 identity, native solved body and step, plus actual stock
@@ -62,6 +76,10 @@ carry precisely their original layout and reject the new local aim kind.
 `native_combat_codec` and `native_combat_enet` validate typed boundaries,
 actual ENet fixture subscription and role ACK, no self row, old wire
 compatibility, source withdrawal, and the existing display-slot lifetime.
+The registered `native_combat_wan150`/`native_combat_wan200` local relay
+fixtures additionally drop one actual disposable receipt, delay one beyond
+its newer anchor and duplicate a fresh one. They require developer-run tests;
+this source-stage change does not claim they have executed.
 They do not load a retail game asset, shoot a weapon, simulate damage or
 establish Windows/retail gameplay. The native source must be built together
 with the actual Registry solved-visitor seam and tested in the matched kit.

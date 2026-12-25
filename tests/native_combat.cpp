@@ -52,6 +52,24 @@ int main()try{
     changed_shot=actual_shot;changed_shot.serial=0;CHECK(!nc::valid(changed_shot));
     changed_shot=actual_shot;changed_shot.source_age_ms=nc::shot_ttl_ms;CHECK(!nc::valid(changed_shot));
     changed_shot=actual_shot;changed_shot.domain=nc::Domain::companion;changed_shot.id=22;CHECK(!nc::valid(changed_shot));
+    // Optional disposable receipt adds only the exact snapshot anchor. The
+    // same held model in a later snapshot cannot revive an old discharge.
+    const nc::ShotReceipt anchored{scope,actual_shot,9};const auto latest_bytes=nc::wire::encode(anchored);
+    CHECK(latest_bytes.size()==nc::wire::latest_shot_size&&latest_bytes[3]==std::uint8_t(nc::Op::latest_shot_receipt));
+    const auto decoded_latest=nc::wire::shot(latest_bytes.data(),latest_bytes.size());
+    CHECK(decoded_latest&&decoded_latest->snapshot_sequence==9&&nc::same_owner(decoded_latest->scope,scope));
+    CHECK(!nc::wire::decode(latest_bytes.data(),latest_bytes.size())&&!nc::wire::shot(latest_bytes.data(),latest_bytes.size()-1));
+    auto bad_anchor=latest_bytes;std::fill(bad_anchor.end()-4,bad_anchor.end(),0);CHECK(!nc::wire::shot(bad_anchor.data(),bad_anchor.size()));
+    auto latest_sub=nc::wire::encode(nc::Frame{nc::Op::subscribe_shots_latest,scope,0,{}});
+    CHECK(latest_sub.size()==nc::wire::header&&nc::wire::decode(latest_sub.data(),latest_sub.size())->op==nc::Op::subscribe_shots_latest);
+    const nc::Frame anchor_frame{nc::Op::timed_snapshot,scope,9,{firing},{60}};
+    auto anchor_view=std::make_shared<const nc::Frame>(anchor_frame);CHECK(nc::anchored_shot(anchor_view,*decoded_latest));
+    auto newer=anchor_frame;++newer.sequence;CHECK(!nc::anchored_shot(std::make_shared<const nc::Frame>(newer),anchored));
+    auto wrong_scope=anchor_frame;++wrong_scope.scope.actor_sequence;CHECK(!nc::anchored_shot(std::make_shared<const nc::Frame>(wrong_scope),anchored));
+    auto other_gear=anchor_frame;other_gear.rows.front().addons=0;CHECK(!nc::anchored_shot(std::make_shared<const nc::Frame>(other_gear),anchored));
+    CHECK(!nc::anchored_shot(nc::presentation(anchor_view,440),anchored));
+    const auto empty_anchor=nc::empty_timed(anchor_view);CHECK(empty_anchor&&empty_anchor->rows.empty()&&empty_anchor->sequence==9&&!nc::anchored_shot(empty_anchor,anchored)&&nc::timed_deaths(empty_anchor));
+    CHECK(nc::anchored_shot({},*decoded_shot)); // old numeric readback remains compatible
     // Dense far stock observations with smaller IDs used to occupy every
     // capped row. The real nearby high-ID shooter survives recipient ranking.
     nc::Rows dense{host,player};auto shooter=player;shooter.domain=nc::Domain::npc;shooter.birth=shooter.role=shooter.step=0;

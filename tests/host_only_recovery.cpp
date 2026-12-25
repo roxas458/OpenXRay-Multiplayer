@@ -214,6 +214,44 @@ int main(int argc,char** argv){
     CHECK(!edge->belongs(owner.epoch,owner.level,{},owner.world_epoch,*campaign));
     CHECK(!edge->belongs(owner.epoch,owner.level,world,owner.world_epoch+1,*campaign));
     CHECK(!edge->belongs(owner.epoch,owner.level,world,owner.world_epoch,member->player()));
+    // Stock-owned bleeding can continue during a transient missing ACK.
+    // Only the previously acknowledged same local role/body/link and a NEW
+    // synchronous clock step with real positive->terminal HP is eligible.
+    lifetime::Owner clock_link,wrong_link;
+    auto tick=[&](hor::ManagedLife& window,const lifetime::Mark& marked_body,const lifetime::Mark& marked_link,
+                  const native_guest_role::Scope& scoped,std::uint64_t step,float before,float after){
+        return window.observe_wound_clock(base,*member,world,scoped.token,scoped.grant,scoped.world,scoped.identity,17,
+            role_life.mark(),marked_body,marked_link,step,before>0.f,before,after>0.f,after);
+    };
+    auto admitted_clock=[&](hor::ManagedLife& window){return window.observe(base,*member,world,exact,17,role_life.mark(),body_life.mark(),ack,31,true,.2f,clock_link.mark());};
+    hor::ManagedLife unacknowledged;CHECK(!tick(unacknowledged,body_life.mark(),clock_link.mark(),exact,32,.2f,0));
+    hor::ManagedLife no_link;CHECK(!sample(no_link,ack,body_life.mark(),31,true,.2f));
+    CHECK(!tick(no_link,body_life.mark(),clock_link.mark(),exact,32,.2f,0));
+    hor::ManagedLife wrong_clock;CHECK(!admitted_clock(wrong_clock));wrong_clock.ack_gap();
+    CHECK(!tick(wrong_clock,body_life.mark(),wrong_link.mark(),exact,32,.2f,0));
+    CHECK(!tick(wrong_clock,body_life.mark(),clock_link.mark(),exact,33,.2f,0));
+    hor::ManagedLife wrong_body_clock;CHECK(!admitted_clock(wrong_body_clock));wrong_body_clock.ack_gap();
+    CHECK(!tick(wrong_body_clock,other_body.mark(),clock_link.mark(),exact,32,.2f,0));
+    hor::ManagedLife wrong_token;CHECK(!admitted_clock(wrong_token));wrong_token.ack_gap();
+    CHECK(!tick(wrong_token,body_life.mark(),clock_link.mark(),reused.scope,32,.2f,0));
+    hor::ManagedLife hard_gap;CHECK(!admitted_clock(hard_gap));hard_gap.gap();
+    CHECK(!tick(hard_gap,body_life.mark(),clock_link.mark(),exact,32,.2f,0));
+    hor::ManagedLife same_step;CHECK(!admitted_clock(same_step));same_step.ack_gap();
+    CHECK(!tick(same_step,body_life.mark(),clock_link.mark(),exact,31,.2f,0));
+    CHECK(!tick(same_step,body_life.mark(),clock_link.mark(),exact,32,.2f,0));
+    hor::ManagedLife live_clock;CHECK(!admitted_clock(live_clock));
+    hor::Gate clock_gate;CHECK(clock_gate.arm(owner,hor::Life::alive,managed)&&clock_gate.present(live_clock,clock_link.mark(),100));
+    live_clock.ack_gap();CHECK(!clock_gate.present(live_clock,clock_link.mark(),101)); // no fresh host-death presence from a clock
+    CHECK(!tick(live_clock,body_life.mark(),clock_link.mark(),exact,32,.2f,.1f));live_clock.ack_gap();
+    auto wound_edge=tick(live_clock,body_life.mark(),clock_link.mark(),exact,33,.1f,0.f);CHECK(wound_edge);
+    CHECK(!tick(live_clock,body_life.mark(),clock_link.mark(),exact,34,.1f,0.f));
+    CHECK(clock_gate.confirm_managed(owner,hor::Life::alive,*wound_edge)&&!clock_gate.confirm_managed(owner,hor::Life::alive,*wound_edge));
+    auto wound_proof=clock_gate.take_death();hor::Recovery wound_recovery;
+    CHECK(wound_proof&&wound_recovery.offer(std::move(*wound_proof))&&wound_recovery.managed()&&wound_recovery.automatic());
+    // A genuinely synchronous native pulse can kill an already observed
+    // actor at the same solve, unlike a wound tick which MUST advance.
+    hor::ManagedLife pulse;CHECK(!admitted_clock(pulse));
+    CHECK(pulse.observe(base,*member,world,exact,17,role_life.mark(),body_life.mark(),ack,31,false,0.f,clock_link.mark()));
     CHECK(gate.confirm_managed(owner,hor::Life::alive,*edge));
     CHECK(!gate.confirm_managed(owner,hor::Life::alive,*edge)); // one party rollback
     CHECK(!edge->belongs(owner.epoch,owner.level,world,owner.world_epoch,*campaign));
@@ -231,6 +269,9 @@ int main(int argc,char** argv){
     CHECK(!gate.confirm_managed(owner,hor::Life::alive,*edge)); // old edge cannot consume new snapshot
     auto cargo=package(15,false);
     personal::State supplies{};supplies.money=321;supplies.hand=3;supplies.items={{1,personal::Kind::medkit,3,1000,0},{2,personal::Kind::bread,2,1000,0},{3,personal::Kind::pm,1,731,4},{4,personal::Kind::ammo9x18,17,1000,0}};
+    CHECK(personal::exact_pm_condition(supplies.items[2],.73121f));
+    supplies.wounds=managed_wound::Snapshot{};managed_wound::Row saved_wound{};saved_wound.bone=4;
+    saved_wound.size_bits[7]=managed_wound::bits(.034561f);supplies.wounds->rows.push_back(saved_wound);supplies.wounds->bleeding=true;
     CHECK(store.seal_checkpoint(profile,*campaign,hor::key(cargo.package),{{*member,1,supplies}}).status==personal::Status::created);
     hor::Gate legacy;CHECK(!legacy.arm(owner,hor::Life::alive,cargo));
     cargo.managed_supplies=true;

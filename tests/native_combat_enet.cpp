@@ -29,12 +29,14 @@ public:
 }
 struct Body{};
 template<class F> void wait(const char* label,F f){const auto end=steady_clock::now()+seconds(5);while(steady_clock::now()<end){if(f())return;std::this_thread::sleep_for(milliseconds(2));}throw std::runtime_error(std::string("wait: ")+label);}
-int main()try{
+int main(int argc,char** argv)try{
     const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest({{1,2},{3,4}},"combat-observed"),wire_version};
     const auto level=campaign_level_id(profile.adapter);constexpr std::uint64_t epoch=71;
     const personal::Guid campaign{700,414};auto member=*personal::bind_guest(profile,campaign,{5,17}),wrong=*personal::bind_guest(profile,campaign,{5,18});
-    Endpoint host,guest,old;std::uint16_t port=47070;while(port<47100&&!host.listen_dropin(port,profile,825))++port;
-    CHECK(port<47100&&host.ready()&&host.enable_observer_control_host());
+    Endpoint host,guest,old;std::uint16_t port=47070,guest_port{};const bool wan=argc==3;
+    if(wan){port=std::uint16_t(std::stoul(argv[1]));guest_port=std::uint16_t(std::stoul(argv[2]));CHECK(port>1024&&guest_port>1024&&port!=guest_port&&host.listen_dropin(port,profile,825));}
+    else{CHECK(argc==1);while(port<47100&&!host.listen_dropin(port,profile,825))++port;CHECK(port<47100);guest_port=port;}
+    CHECK(host.ready()&&host.enable_observer_control_host());
     EnvironmentState sky;sky.level=level;sky.revision=1;sky.cycle="mist";sky.frame_key={77,78};CHECK(host.observe_environment(sky));CHECK(host.observe_journal({}));
     AgentState npc;npc.id=7;npc.section=8;npc.health=1000;npc.level=level;CHECK(host.observe_agent(npc));agent_roster::List members{{npc.id,AgentLife::alive}};
     std::vector<AgentState> crowded;for(std::uint64_t id=20;id<42;++id){auto distant=npc;distant.id=id;distant.position={20000+std::int32_t(id)*100,0,0};
@@ -42,13 +44,13 @@ int main()try{
     auto nearby=npc;nearby.id=200;nearby.position={350,0,0};CHECK(host.observe_agent(nearby));members.emplace_back(nearby.id,AgentLife::alive);crowded.push_back(nearby);
     CHECK(host.publish_agent_scan(true,members));
     bootstrap::BaselineId base{epoch,level,821,45000,1};CHECK(host.publish_dropin(profile,campaign,base));
-    CHECK(guest.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true)&&old.connect_dropin(port,profile,"127.0.0.1",true,true,false,true));
+    CHECK(guest.connect_dropin(guest_port,profile,"127.0.0.1",true,true,true,false,true)&&old.connect_dropin(port,profile,"127.0.0.1",true,true,false,true));
     observer_control::Book<Body> book;int server,scene,story;std::optional<ng::Evidence> proof;std::optional<nr::HostEvidence> role;
     nr::Solved solved{455,1};const auto model=model_id("actors/hero_starter"),gun=section_id("wpn_pm"),mesh=model_id("weapons/pm/model");
     const auto host_visual=npc_scene::capture_host("actors/hero_starter",{0.f,0.f,0.f},{0.f,0.f,1.f});CHECK(host_visual);
     vo::Row actual_host{0,model,gun,0,host_visual->cm,host_visual->yaw,vo::Kind::idle,true,5,vo::StockState{vo::Kind::aim,vo::clip_id("norm_torso_1_aim_0",vo::Kind::aim),mesh,1000,true}};
     vo::Row actual_npc{npc.id,model,gun,0,npc.position,npc.yaw,vo::Kind::idle,true,0,vo::StockState{vo::Kind::fire,0,mesh,1000,false}};
-    const auto attack=vo::clip_id("norm_torso_1_attack_1",vo::Kind::fire);CHECK(attack);
+    const auto attack=vo::clip_id("norm_torso_1_attack_1",vo::Kind::fire),aim=vo::clip_id("norm_torso_1_aim_0",vo::Kind::aim);CHECK(attack&&aim);
     std::map<std::uint64_t,std::uint64_t> models{{npc.id,model}};
     std::vector<vo::Row> crowded_rows;
     for(const auto& agent:crowded){models.emplace(agent.id,model);crowded_rows.push_back({agent.id,model,gun,attack,agent.position,agent.yaw,vo::Kind::fire,true,0,
@@ -101,16 +103,30 @@ int main()try{
     const auto no_clip=nc::from_world(actual_npc);CHECK(no_clip&&no_clip->stock.kind==vo::Kind::fire);
     CHECK(!host.record_native_combat_shot(host.ground_generation()+1,*no_clip));
     CHECK(!host.record_native_combat_shot(host.ground_generation(),*nc::from_world(actual_host)));
+    // The local delayed relay drops the first disposable receipt and delays
+    // the second beyond a newer reliable anchor. Neither must replay.
+    std::uint64_t first_live_serial=1;
+    if(wan){for(unsigned n=0;n<2;++n){
+        CHECK(host.record_native_combat_shot(host.ground_generation(),*no_clip));
+        const auto until=steady_clock::now()+milliseconds(750);
+        while(steady_clock::now()<until){pump();CHECK(guest.native_combat_shots_view(o).empty());std::this_thread::sleep_for(milliseconds(2));}
+        ++first_live_serial;
+    }}
     CHECK(host.record_native_combat_shot(host.ground_generation(),*no_clip));
-    wait("actual shot receipt without fabricated clip",[&]{pump();const auto rows=guest.native_combat_shots_view(o);return rows.size()==1&&rows.front().id==npc.id&&!rows.front().clip&&rows.front().serial==1;});
+    wait("actual shot receipt without fabricated clip",[&]{pump();const auto rows=guest.native_combat_shots_view(o);return rows.size()==1&&rows.front().id==npc.id&&!rows.front().clip&&rows.front().serial==first_live_serial;});
     CHECK(old.native_combat_shots_view(lo).empty());
     actual_npc.kind=vo::Kind::fire;actual_npc.clip=attack;actual_npc.actual->clip=attack;
     wait("observed exact native fire clip",[&]{pump();const auto v=guest.native_combat_view(o);const auto* n=nc::match(v,nc::Domain::npc,npc.id,model);return n&&n->stock.clip==attack;});
     const auto with_clip=nc::from_world(actual_npc);CHECK(with_clip&&host.record_native_combat_shot(host.ground_generation(),*with_clip));
     CHECK(host.record_native_combat_shot(host.ground_generation(),*with_clip));
-    wait("two distinct ordered fixture shot receipts",[&]{pump();const auto v=guest.native_combat_view(o);const auto shots=guest.native_combat_shots_view(o);return nc::matching_shot(nc::match(v,nc::Domain::npc,npc.id,model),shots)==3;});
-    wait("genuine source-age shot expiry",[&]{pump();return guest.native_combat_shots_view(o).empty();});
-    actual_npc.kind=vo::Kind::idle;actual_npc.clip=0;actual_npc.actual->clip=0;
+    wait("two distinct ordered fixture shot receipts",[&]{pump();const auto v=guest.native_combat_view(o);const auto shots=guest.native_combat_shots_view(o);return nc::matching_shot(nc::match(v,nc::Domain::npc,npc.id,model),shots)==first_live_serial+2;});
+    const auto anchored_sequence=guest.native_combat_view(o)->sequence;
+    actual_npc.kind=vo::Kind::idle;actual_npc.clip=0;actual_npc.actual=vo::StockState{vo::Kind::aim,aim,mesh,1000,true};
+    wait("disposable shot invalidated by newer exact snapshot",[&]{pump();const auto v=guest.native_combat_view(o);const auto* n=nc::match(v,nc::Domain::npc,npc.id,model);
+        return v&&v->sequence>anchored_sequence&&n&&n->stock.kind==vo::Kind::aim&&guest.native_combat_shots_view(o).empty();});
+    actual_npc.actual=vo::StockState{vo::Kind::fire,0,mesh,1000,false};
+    wait("genuine new exact stock capture without old shot replay",[&]{pump();const auto v=guest.native_combat_view(o);const auto* n=nc::match(v,nc::Domain::npc,npc.id,model);
+        return n&&n->stock.kind==vo::Kind::fire&&guest.native_combat_shots_view(o).empty();});
     dense=true;
     wait("nearest actual combat despite dense far census",[&]{pump();const auto v=guest.native_combat_view(o);const auto* shooter=nc::match(v,nc::Domain::npc,nearby.id,model);
         return shooter&&shooter->stock.kind==vo::Kind::fire&&shooter->stock.clip==attack&&v->rows.size()==3&&
@@ -141,7 +157,13 @@ int main()try{
     wait("real action without clip",[&]{pump();guest.acknowledge_native_guest_role(o,member,grant,local);auto v=guest.native_combat_view(o);const auto* row=nc::match(v,nc::Domain::host,0,model);return row&&row->stock.kind==vo::Kind::reload&&!row->stock.clip&&nc::overlay(*row)->kind==vo::Kind::idle;});
     role_live=false;publish_subject=false;capture=false;
     wait("actual source withdrawal",[&]{pump();auto v=guest.native_combat_view(o);return v&&v->rows.empty();});
-    CHECK(!host.publish_native_managed_combat({sample_managed()}));host.fence_dropin();proof.reset();role.reset();wait("exact recipient revoked",[&]{pump();return !guest.dropin_offer()&&!guest.native_combat_view(o)&&guest.native_combat_shots_view(o).empty();});
+    CHECK(!host.publish_native_managed_combat({sample_managed()}));
+    capture=true;wait("actual live world scan returns under same recipient",[&]{pump();const auto v=guest.native_combat_view(o);return v&&!v->rows.empty();});
+    proof.reset();role.reset(); // OV1 source withdrawal, but the observer lease/offer itself still exists
+    wait("timed ownership survives own actor withdrawal",[&]{pump();const auto v=guest.native_combat_view(o);return guest.dropin_offer()&&guest.observer_control_view(o)&&
+        !guest.native_guest_actor_view(o,member,grant)&&v&&v->op==nc::Op::timed_snapshot&&v->rows.empty()&&guest.native_combat_shots_view(o).empty();});
+    CHECK(!old.native_combat_view(lo));
+    host.fence_dropin();wait("exact recipient revoked",[&]{pump();return !guest.dropin_offer()&&!guest.native_combat_view(o)&&guest.native_combat_shots_view(o).empty();});
     CHECK(!guest.id()&&!guest.ready()&&!guest.is_ready()&&host.sync_members().empty());
     std::cout<<"NATIVE_COMBAT_OV9_ENET_OK actual stock visual state, no old wire leak, candidate/ACK exact and no self/false managed body, withdrawal\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

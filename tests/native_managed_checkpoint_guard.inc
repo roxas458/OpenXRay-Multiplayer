@@ -1,7 +1,9 @@
 #include "host_only_recovery.hpp"
 #include "native_guest_motion.hpp"
+#include "managed_scripted_emission.hpp"
 #include <chrono>
 #include <string>
+#include <string_view>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -63,7 +65,9 @@ struct Participant {
     NativeActor actor;NativeActor* actor_=&actor;
     lifetime::Owner body;
     u64 step=31,contact_step=0;
-    unsigned strikes=0;
+    unsigned strikes=0,wound_ticks=0;
+    u64 wound_step{};bool wound_tick_terminal=false,wound_tick_fault=false;
+    struct { bool held=false; bool active() const noexcept { return held; } } wound_medicine_;
     bool available=true;
     bool body_native_exact(u64& out)const{out=step;return available;}
     std::optional<lifetime::Mark> active_body_witness(){return available?std::optional<lifetime::Mark>(body.mark()):std::nullopt;}
@@ -83,7 +87,8 @@ struct Managed {
     lifetime::Owner role_life;
     hor::ManagedLife native_life;
     struct { bool held=false; bool active() const noexcept { return held; } } medkit;
-    struct { bool held=false; bool pending() const noexcept { return held; } } projectiles, zones;
+    struct { bool held=false; bool pending() const noexcept { return held; } void clear()noexcept{held=false;} } projectiles, zones;
+    bool wound_known=false,wound_capture_fault=false,medkit_fault=false;
     bool started=true,held=true,closing=false,damage_armed=false;
     u64 applied_step=30,damage_after=0;
 };
@@ -107,13 +112,27 @@ struct Registry {
     unsigned handle(const Row& r){return r.id;}
     bool verify(unsigned,const Lease&,const personal::Binding&){++verifies;return verified;}
     Row* find(unsigned i){return rows_[0]&&rows_[0]->id==i?rows_[0].get():nullptr;}
+    // Explicit native doubles. The extracted production sample decides which
+    // exact life edge wins, not this mocked stock wound tick itself.
+    bool observe_wound_step(Row& row,u64 step){
+        auto& p=*row.participant;
+        if(!row.managed->wound_known)return true;
+        if(!p.actor.g_Alive())return false; // actual stock wound provider refuses terminal condition
+        if(step!=p.wound_step){p.wound_step=step;++p.wound_ticks;if(p.wound_tick_terminal)p.actor.hp=0.f;}
+        return !p.wound_tick_fault;
+    }
+    bool checkpoint_wounds(Row& row,u64){return !row.managed->wound_capture_fault;}
     /*NATIVE_LIFE*/
 #define OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE 1
     /*NATIVE_CHECKPOINT*/
 #undef OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE
 } registry;
 namespace native_guest_host_runtime {bool checkpoint_clear()noexcept{return registry.managed_checkpoint_clear();}}
-int main(){
+int main(int argc,char** argv){
+    const bool wound_case=argc==2&&std::string_view(argv[1])=="wound-clock";
+    const bool pulse_case=argc==2&&std::string_view(argv[1])=="synchronous-terminal";
+    const bool fault_case=argc==2&&std::string_view(argv[1])=="unverified-clock";
+    CHECK(argc==1||wound_case||pulse_case||fault_case);
     const auto root=fs::temp_directory_path()/("oxrmp-managed-boundary-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     CHECK(dropin_local::io::make_private_leaf(root));
     struct Cleanup{fs::path d;~Cleanup(){std::error_code e;fs::remove_all(d,e);}} cleanup{root};
@@ -126,7 +145,13 @@ int main(){
     const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,"local-"+nonce),wire_version};
     const auto level=campaign_level_id(profile.adapter);auto member=dropin_member::binding(transfer,profile,*campaign);CHECK(member);
     personal::Store store(root);CHECK(store.join(*member,personal::Arrival::first,personal::StarterKit::managed_supplies).status==personal::Status::created);
-    const auto prior=personal::State{1000,0,0,0,{{1,personal::Kind::medkit,3,1000,0},{2,personal::Kind::bread,2,1000,0}},321};
+    auto prior=personal::State{1000,0,0,0,{{1,personal::Kind::medkit,3,1000,0},{2,personal::Kind::bread,2,1000,0}},321};
+    if(wound_case||pulse_case||fault_case){
+        prior.items.push_back({3,personal::Kind::pm,1,1000,4});CHECK(personal::exact_pm_condition(prior.items.back(),.99983f));
+        prior.items.push_back({4,personal::Kind::ammo9x18,4,1000,0});prior.hand=3;
+        prior.wounds=managed_wound::Snapshot{};managed_wound::Row wound{};wound.bone=2;wound.size_bits[7]=managed_wound::bits(.034567f);
+        prior.wounds->rows.push_back(wound);prior.wounds->bleeding=true;
+    }
     CHECK(pending_inventory::managed_state(prior));
     int server,scene,story;const hor::Owner owner{&server,&scene,&story,&story_actor,world,77,level,1,0,0};
     native::authority={&server,owner.epoch,owner.world_epoch};
@@ -146,7 +171,11 @@ int main(){
     lifetime::Owner link,actor_life;
     registry.rows_[0]=std::make_unique<Row>(Lease{{base,exact.token},link.mark()},*member);
     auto& row=*registry.rows_[0];row.managed->exact={Managed::ManagedIdentity{10,exact.grant,17},actor_life.mark(),row.participant->actor_,world,8,9};
+    row.managed->wound_known=wound_case||pulse_case||fault_case;
     registry.endpoint_.ack=native_guest_role::Frame{native_guest_role::Op::grant,exact,4,{17,30}};
+    party_rollback::managed_condition_fault(owner.epoch+1,owner.level,owner.world_epoch,*campaign,world);
+    party_rollback::managed_condition_fault(owner.epoch,owner.level,owner.world_epoch,*campaign,{});
+    CHECK(!r.managed_frozen&&!r.managed_schedule); // stale/foreign world cannot poison current game
     pending_inventory::world_drop_pending=true;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);
     pending_inventory::world_drop_pending=false;
     typed_stock_quest::native::transaction=true;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);
@@ -159,15 +188,35 @@ int main(){
     row.managed->zones.held=false;
     row.managed->medkit.held=true;CHECK(party_rollback::native_write_blocked()&&!r.managed_frozen);
     row.managed->medkit.held=false;
+    row.participant->wound_medicine_.held=true;CHECK(party_rollback::native_write_blocked()&&!r.managed_frozen);
+    row.participant->wound_medicine_.held=false;
+    row.managed->medkit_fault=true;CHECK(party_rollback::native_write_blocked()&&!r.managed_frozen);
+    row.managed->medkit_fault=false;
     row.participant->actor.hp=0.0025f;CHECK(!party_rollback::native_write_blocked());
     CHECK(guest_motion::living_health(row.actor->hp)==guest_motion::living_health(row.participant->actor.hp));
-    row.participant->step=32;row.participant->contact_step=32;
+    const auto wound_ticks=row.participant->wound_ticks;
+    if(wound_case||fault_case){
+        if(wound_case)registry.endpoint_.ack.reset();
+        row.participant->step=32;row.participant->wound_tick_terminal=true;
+        row.participant->wound_tick_fault=fault_case;
+        row.managed->projectiles.held=true; // no stale queued hit consumption needed for real wound death
+    }else if(pulse_case){
+        row.participant->actor.hp=0.f; // synchronous stock pulse after positive sample on same step
+    }else{row.participant->step=32;row.participant->contact_step=32;}
     row.managed->medkit.held=true; // death wins over an unfinished healing timer
     // Next native physics step completes BEFORE the next normal owner frame.
     // A user save or travel request must itself consume that terminal edge
     // before native retirement, capture, or writing to a stock slot.
     CHECK(party_rollback::native_write_blocked());
-    CHECK(row.participant->strikes==1&&row.participant->actor.hp==0&&row.actor->hp==0&&story_actor.hp==1);
+    if(fault_case){
+        // Stock condition did reach zero but its own final proof failed. No
+        // fabricated CSE death or automatic load, even with fresh ACK.
+        CHECK(row.participant->actor.hp==0&&row.actor->hp>0&&story_actor.hp==1&&r.managed_frozen&&r.managed_revoke&&!r.managed_schedule&&!observer_recovery.offered());
+        const auto previous=store.load_checkpoint(profile,*campaign,key);CHECK(previous.members.size()==1&&previous.members[0].state==prior&&fs::is_empty(saves));
+        std::cout<<"NATIVE_MANAGED_CONDITION_FAULT_OK no fake death, prior private V4 group retained\n";return 0;
+    }
+    CHECK(row.participant->strikes==((wound_case||pulse_case)?0u:1u)&&row.participant->actor.hp==0&&row.actor->hp==0&&story_actor.hp==1);
+    CHECK(row.participant->wound_ticks==(wound_ticks+(wound_case?1u:0u))); // no alive-only condition call for already-dead pulse
     CHECK(r.managed_frozen&&r.managed_schedule&&r.managed_revoke&&observer_recovery.offered()&&observer_recovery.automatic());
     CHECK(!observer_recovery.queued()&&fs::is_empty(saves));
     const auto checks=registry.verifies;

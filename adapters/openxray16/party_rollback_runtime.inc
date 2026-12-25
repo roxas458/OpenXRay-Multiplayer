@@ -666,6 +666,19 @@ void managed_death(host_only_rollback::ManagedEdge& edge) noexcept{
         // frame finishes revocation and queues QuickLoad after its inverse.
     }catch(...){r.managed_schedule=false;}
 }
+void managed_condition_fault(std::uint64_t epoch,std::uint64_t level,std::uint32_t world,personal::Guid campaign,const party_profile::World& facts) noexcept{
+    using namespace impl;
+    try{
+        if(r.managed_frozen||!session()||!native::is_host()||!owner_epoch||owner_epoch!=r.epoch||r.epoch!=epoch||r.level!=level||
+           !matching_host_actor()||loaded_lineage.kind!=dropin_lineage::Kind::marked||loaded_lineage.id!=campaign||
+           !facts.valid()||!(campaign_world::capture()==facts))return;
+        const auto authority=native::companion_authority();
+        if(!authority.endpoint||!authority.open()||authority.session!=epoch||authority.world!=world)return;
+        r.managed_revoke=r.managed_frozen=true;r.managed_schedule=false;
+        notify("Companion condition could not be verified. Load the previous verified host checkpoint.",
+               u8"Состояние напарника не подтверждено. Загрузите предыдущее проверенное сохранение хоста.");
+    }catch(...){r.managed_schedule=false;}
+}
 void managed_emission_native_history_loaded() noexcept{managed_scripted_emission::native_load_completed();}
 void managed_emission_fault(std::uint64_t epoch,std::uint64_t level,std::uint32_t world) noexcept{
     using namespace impl;

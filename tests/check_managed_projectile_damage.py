@@ -42,7 +42,7 @@ assert 'if (bAddWound && GetHealth() > 0)' in stock_entity
 assert 'return AddWound(hit_power * m_fWoundBoneScale, pHDS->hit_type, pHDS->boneID)' in stock_entity
 assert 'pWound->AddHit(hit_power * ::Random.randF' in stock_entity
 assert 'std::array<Impact,capacity>' in queue and 'serial<=last_' in queue
-ordered(frame,'consume_managed_damage(', 'native_life.observe(', 'r->actor->set_health(0.f)', 'party_rollback::managed_death(*edge)', 'managed_medkit_step(', 'controller.observe(')
+ordered(frame,'auto confirmed=','r->actor->set_health(0.f)','party_rollback::managed_death(edge)','consume_managed_damage(', 'native_life.observe(', 'return confirmed(*edge)', 'managed_medkit_step(', 'controller.observe(')
 assert 'projectiles.pending()' in registry[registry.index('bool managed_checkpoint_clear()'):registry.index('bool close_managed(bool boundary)')]
 for secret in ('->Hit(', '->Die(', 'SetfHealth(', 'g_actor->Set', 'u_EventSend(', 'GE_HIT', 'UpdateCondition('):
     assert all(secret not in '\n'.join(line.split('//',1)[0] for line in src.splitlines()) for src in (condition,provider))

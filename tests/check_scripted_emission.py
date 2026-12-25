@@ -34,7 +34,7 @@ recovery=read('adapters/openxray16/party_rollback_runtime.inc');fault=recovery[r
 assert 'r.managed_revoke=r.managed_frozen=true' in fault and 'r.managed_schedule=false' in fault
 assert 'native::ground_generation()!=world' in fault and 'managed_death(' not in fault
 assert 'if(managed_scripted_emission::ledger().busy())return true;' in recovery
-frame=read('adapters/openxray16/native_guest_managed_frame.inc');assert 'party_rollback::managed_death(*edge)' in frame
+frame=read('adapters/openxray16/native_guest_managed_frame.inc');assert 'if(!before_alive)return terminal_ack(before)' in frame and 'party_rollback::managed_death(edge)' in frame
 ledger=read('adapters/openxray16/managed_scripted_emission.hpp')
 assert 'p.serial<last_->serial' in ledger and 'p.same_event(*last_)?result_' in ledger and 'result_==Result::recovery' in ledger
 # Source transport is exact at pulse admission, but transport rotation alone

@@ -205,7 +205,7 @@ native_guest_action::Outcome consume_managed_medkit(Row& r){
     auto* item=smart_cast<CMedkit*>(object);
     if(!item||&item->CInventoryItem::object()!=object||object->H_Parent()!=r.participant->actor_||item->m_pInventory!=&r.participant->actor_->inventory()||
        object->ID()!=plan->units.front().native)return denied;
-    const auto medicine=managed_medkit::recipe(*item);
+    const auto medicine=managed_medkit::recipe(*item,known);
     if(!medicine||!managed_medkit::can_use(*medicine,r.participant->actor_->GetfHealth(),r.participant->actor_->conditions().GetMaxHealth(),
        known&&before->wounds&&!before->wounds->rows.empty()))return denied;
     const auto clock=Level().GetGameTime();const auto factor=Level().GetGameTimeFactor();
