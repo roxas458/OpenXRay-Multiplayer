@@ -31,6 +31,16 @@ public:
     bool finish(const lifetime::Mark& owner)noexcept{
         try{std::lock_guard<std::mutex> l(mutex_);if(phase_!=Phase::active||!owner_.same(owner))return false;owner_={};phase_=Phase::idle;return true;}catch(...){return false;}
     }
+    // Trusted current-owner final local verification may fail AFTER finish
+    // released the synchronous journal. Preserve the fault across idle too;
+    // Runtime checks exact custody and scope before invoking this method.
+    // A stale/dead or different owner cannot affect a pending/new owner.
+    bool fault_after(lifetime::Mark owner)noexcept{
+        try{std::lock_guard<std::mutex> l(mutex_);
+            if(!owner.alive()||(phase_!=Phase::idle&&!owner_.same(owner)))return false;
+            owner_=owner;phase_=Phase::fault;return true;
+        }catch(...){return false;}
+    }
     void fail()noexcept{try{std::lock_guard<std::mutex> l(mutex_);if(phase_!=Phase::idle)phase_=Phase::fault;}catch(...){}}
     bool blocked()const noexcept{try{std::lock_guard<std::mutex> l(mutex_);return phase_!=Phase::idle;}catch(...){return true;}}
     void reset_world()noexcept{try{std::lock_guard<std::mutex> l(mutex_);owner_={};phase_=Phase::idle;}catch(...){}}

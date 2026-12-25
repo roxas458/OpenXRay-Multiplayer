@@ -1,27 +1,29 @@
 #include "managed_medkit_native.hpp"
 namespace oxrmp::native_guest {
-bool HostParticipant::medkit_condition()const noexcept{
-    auto* level=anchor();return level&&level->game&&OnServer()&&GameID()==eGameIDSingle&&active_body_intact()&&actor_&&actor_->conditions().OXRMP_MedkitCondition(actor_);
+bool HostParticipant::medkit_condition(bool continuation)const noexcept{
+    auto* level=anchor();return level&&level->game&&OnServer()&&GameID()==eGameIDSingle&&active_body_intact()&&actor_&&
+        (!continuation||!wound_clock_bound_||damage_wound_owner())&&
+        actor_->conditions().OXRMP_MedkitCondition(actor_,continuation&&wound_clock_bound_);
 }
-bool HostParticipant::apply_managed_medkit_health(float amount){
-    return medkit_condition()&&actor_->conditions().OXRMP_CommitMedkitHealth(actor_,amount);
+bool HostParticipant::apply_managed_medkit_health(float amount,bool continuation){
+    return medkit_condition(continuation)&&actor_->conditions().OXRMP_CommitMedkitHealth(actor_,amount,continuation&&wound_clock_bound_);
 }
 }
 // Do NOT call CActor::Hit/Die/UpdateCondition or stock item UseBy. Only the
 // exact native owner may apply its paid positive health delta. Every pending
 // other effect is rejected, so an unrelated damage queue is never consumed.
-bool CActorCondition::OXRMP_MedkitCondition(const CActor* owner) noexcept{
+bool CActorCondition::OXRMP_MedkitCondition(const CActor* owner,bool durable_wounds) noexcept{
     return owner&&owner==m_object&&owner!=g_actor&&owner->g_Alive()&&OXRMP_MotionConditionLoaded(owner)&&
         owner->inventory().GetOwner()==static_cast<const CInventoryOwner*>(owner)&&
         owner->inventory().GetActiveSlot()==NO_ACTIVE_SLOT&&!owner->inventory().ItemFromSlot(OUTFIT_SLOT)&&
-        !owner->inventory().ItemFromSlot(HELMET_SLOT)&&m_WoundVector.empty()&&m_booster_influences.empty()&&
+        !owner->inventory().ItemFromSlot(HELMET_SLOT)&&(durable_wounds?OXRMP_CaptureWounds(owner).has_value():m_WoundVector.empty()&&!m_bIsBleeding)&&m_booster_influences.empty()&&
         !m_curr_medicine_influence.InProcess()&&GetMaxHealth()==1.f&&std::isfinite(GetHealth())&&GetHealth()>0.f&&GetHealth()<=1.f&&
         std::isfinite(GetPower())&&std::isfinite(GetMaxPower())&&GetPower()>=0.f&&GetPower()<=GetMaxPower()&&GetMaxPower()<=1.f&&
         m_fDeltaHealth==0.f&&m_fDeltaPower==0.f&&m_fDeltaRadiation==0.f&&m_fDeltaPsyHealth==0.f&&
         std::isfinite(m_fInvulnerableTime)&&std::isfinite(Device.fTimeGlobal)&&Device.fTimeGlobal>m_fInvulnerableTime;
 }
-bool CActorCondition::OXRMP_CommitMedkitHealth(CActor* owner,float amount) noexcept{
-    if(!OXRMP_MedkitCondition(owner)||!std::isfinite(amount)||amount<0.f)return false;
+bool CActorCondition::OXRMP_CommitMedkitHealth(CActor* owner,float amount,bool durable_wounds) noexcept{
+    if(!OXRMP_MedkitCondition(owner,durable_wounds)||!std::isfinite(amount)||amount<0.f)return false;
     const auto before=GetHealth();
     ChangeHealth(amount); // same local delta as CEntityCondition::ApplyInfluence or stock health restore
     OXRMP_CommitHealthPowerDeltas();m_fDeltaHealth=0.f;m_fDeltaPower=0.f;OXRMP_ClampHealthPower();

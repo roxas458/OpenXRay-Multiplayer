@@ -27,6 +27,9 @@ bool bind_managed_hand(lifetime::Mark,HandApply) noexcept;
 bool managed_pm_hand_provider_available(const guest_story::Scope&) noexcept;
 bool managed_pm_hand_available(const guest_story::Scope&,bool equip) noexcept;
 HandOutcome managed_pm_hand(const guest_story::Scope&,bool equip) noexcept;
+// Trusted managed owner dispatch only, after uncertain FINAL local stock
+// equipment readback. Never called for ACK/receipt loss or a stale request.
+bool managed_equipment_postcondition_fault(const guest_story::Scope&,lifetime::Mark) noexcept;
 
 
 using DebitPlan=managed_supply::debit::Plan;

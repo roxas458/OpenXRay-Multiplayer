@@ -21,7 +21,12 @@ Row* managed_damage_owner(const CActor& target,const Observation& pose,u64 step)
 }
 Row* projectile_owner(const CActor& target,const Observation& pose,u64 step){
     auto* r=managed_damage_owner(target,pose,step);
-    return r&&r->managed->projectiles.ready()&&r->participant->prepare_projectile_damage()?r:nullptr;
+    if(!r||!r->managed->projectiles.ready())return nullptr;
+    if(r->managed->wound_known){
+        const auto actual=profile_wounds(*r);
+        if(!actual||!actual->has_value()||!r->participant->damage_wound_owner())return nullptr;
+    }else if(r->participant->wound_clock_bound_)return nullptr;
+    return r->participant->prepare_projectile_damage()?r:nullptr;
 }
 bool queue_managed_projectile(const CActor& target,const Observation& pose,u64 step,u64 serial,const IGameObject& shot_source,
         const IGameObject& shot_weapon,u16 bone,u16 material,float power,float ap,const Fvector& dir){
@@ -42,7 +47,8 @@ bool queue_managed_projectile(const CActor& target,const Observation& pose,u64 s
        !server_weapon->s_name.c_str()||weapon->cNameSect()!=server_weapon->s_name)return false;
     auto* k=target.Visual()?target.Visual()->dcast_PKinematics():nullptr;
     if(!k||bone>=k->LL_BoneCount()||!k->LL_GetBoneVisible(bone)||k->LL_GetData(bone).game_mtl_idx!=material)return false;
-    hit.order=r->managed->damage_order+1;
+    if(r->managed->wound_known&&!complete_supply_scene(*r))return false;
+    hit.order=r->managed->damage_order+1;hit.durable_wounds=r->managed->wound_known;
     if(!r->managed->projectiles.push(hit,step))return false;
     r->managed->damage_order=hit.order;return true; // bounded immutable receipt, no HP mutation
 }

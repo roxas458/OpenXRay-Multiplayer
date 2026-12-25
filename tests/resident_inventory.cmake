@@ -89,6 +89,8 @@ if(OXRMP_TESTS AND Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_
     --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
   add_test(NAME managed_pm_reload_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_pm_reload.py"
     --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
+  add_test(NAME managed_equipment_postcondition_source COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_equipment_postcondition.py")
   add_test(NAME managed_ruck_layout_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_ruck_layout.py"
     --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
   add_test(NAME managed_world_drop_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_world_drop.py"

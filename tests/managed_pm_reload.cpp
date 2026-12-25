@@ -11,6 +11,17 @@ int main(){
     journal.fail();CHECK(journal.blocked()&&!journal.owns(exact.mark())&&!journal.finish(exact.mark())&&!journal.begin(exact.mark()));
     journal.reset_world();CHECK(journal.begin(exact.mark())&&journal.finish(exact.mark())&&!journal.blocked());
     CHECK(journal.begin(exact.mark()));exact.retire();CHECK(!journal.owns(exact.mark())&&!journal.finish(exact.mark())&&journal.blocked());journal.reset_world();
+    // A final local verification may fail after the synchronous operation
+    // released its journal. The exact owner can fence that uncertainty;
+    // another owner or retired mark cannot poison the replacement world.
+    lifetime::Owner post,foreign;
+    CHECK(journal.begin(post.mark())&&journal.finish(post.mark())&&!journal.blocked());
+    CHECK(journal.fault_after(post.mark())&&journal.blocked()&&!journal.begin(foreign.mark()));
+    CHECK(journal.fault_after(post.mark())&&!journal.fault_after(foreign.mark())&&!journal.finish(post.mark()));
+    journal.reset_world();post.retire();
+    CHECK(!journal.fault_after(post.mark())&&!journal.blocked());
+    CHECK(journal.begin(foreign.mark())&&!journal.fault_after(post.mark())&&journal.owns(foreign.mark()));
+    CHECK(journal.fault_after(foreign.mark())&&journal.blocked()&&!journal.owns(foreign.mark()));journal.reset_world();
     for(unsigned loaded=0;loaded<=8;++loaded)for(unsigned loose=1;loose<=64;++loose){
         auto state=personal::managed_starter();state.health=713;state.money=529;
         personal::Item pm{1,K::pm,1,627,static_cast<std::uint8_t>(loaded)};

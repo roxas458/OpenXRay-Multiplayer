@@ -16,7 +16,7 @@ def ordered(source,*seams):
     at=0
     for seam in seams: at=source.index(seam,at)+len(seam)
 ordered(condition,'damage_recipe(', 'CDamageManager::reload(', 'CDamageManager::HitScale(', 'OXRMP_ApplyProjectileDamage(')
-ordered(condition,'CActorCondition::OXRMP_ApplyProjectileDamage(', 'OXRMP_ProjectileDamageReady(owner)', 'CDamageManager::HitScale(', 'hit.add_wound=false', 'CEntityCondition::ConditionHit(', 'OXRMP_CommitHealthPowerDeltas()', 'OXRMP_ClampHealthPower()')
+ordered(condition,'CActorCondition::OXRMP_ApplyProjectileDamage(', 'OXRMP_ProjectileDamageReady(owner,durable_wounds)', 'CDamageManager::HitScale(', 'hit.add_wound=add_wound', 'CEntityCondition::ConditionHit(', 'OXRMP_CommitHealthPowerDeltas()', 'OXRMP_ClampHealthPower()')
 assert 'ALife::eHitTypeFireWound' in condition and 'm_fBoostFireWoundImmunity==0.f' in condition
 assert 'owner==m_object&&owner!=g_actor&&owner->g_Alive()' in condition
 assert 'GetHitImmunity(ALife::eHitTypeFireWound)' in condition and 'prepare_damage_difficulty(' in condition
@@ -29,6 +29,18 @@ ordered(condition,'damage_fields(', 'damage_columns_fit(raw,sizeof(string32))','
 assert 'width>=stock_capacity' in queue and "find(',',begin)" in queue
 ordered(provider,'verified_managed_motion_scope(', 'acknowledged_motion(', 'prepare_projectile_damage(', 'owns(*npc,true)', 'projectiles.push(')
 assert 'Level().Objects.net_Find(' in provider and 'weapon->H_Parent()' in provider and 'LL_GetData(' in provider
+assert 'hit.durable_wounds=r->managed->wound_known' in provider
+ordered(provider,'if(r->managed->wound_known){','profile_wounds(*r)','actual->has_value()','damage_wound_owner()','complete_supply_scene(*r)')
+assert 'hit.durable_wounds!=wound_clock_bound_' in condition
+assert 'if(!owner->g_Alive())return true;' in condition and 'if(!durable_wounds)return true;' in condition
+assert 'actual->GetBoneNum()!=bone' in condition
+consume=(root/'adapters/openxray16/managed_zone_registry.inc').read_text()
+ordered(consume,'hit.durable_wounds!=m.wound_known','p.damage_wound_owner()','p.apply_projectile_damage(hit)','m.wound_capture_fault=true;')
+assert 'const bool add_wound=durable_wounds&&wound_power*.5f>0.f;' in condition
+stock_entity=(stock/'EntityCondition.cpp').read_text(encoding='utf-8-sig')
+assert 'if (bAddWound && GetHealth() > 0)' in stock_entity
+assert 'return AddWound(hit_power * m_fWoundBoneScale, pHDS->hit_type, pHDS->boneID)' in stock_entity
+assert 'pWound->AddHit(hit_power * ::Random.randF' in stock_entity
 assert 'std::array<Impact,capacity>' in queue and 'serial<=last_' in queue
 ordered(frame,'consume_managed_damage(', 'native_life.observe(', 'r->actor->set_health(0.f)', 'party_rollback::managed_death(*edge)', 'managed_medkit_step(', 'controller.observe(')
 assert 'projectiles.pending()' in registry[registry.index('bool managed_checkpoint_clear()'):registry.index('bool close_managed(bool boundary)')]

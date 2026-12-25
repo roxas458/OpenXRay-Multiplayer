@@ -34,13 +34,24 @@ bool consume_managed_damage(Row& r,u64 step,bool eligible){
     if(m.projectiles.pending()){shots=m.projectiles.take(m.applied_step,step);if(!shots)return false;}
     if(m.zones.pending()){zones=m.zones.take(m.applied_step,step);if(!zones)return false;}
     const auto count_shots=shots?shots->count:0u,count_zones=zones?zones->count:0u;
-    std::size_t shot=0,zone=0;u64 last{};
+    std::size_t shot=0,zone=0;u64 last{};bool wound_custody_checked=false;
     while((shot<count_shots||zone<count_zones)&&p.actor_->g_Alive()){
         // Exact Registry capture order across both native source lanes. Never
         // choose damage order by source/peer ID; this matters for stock
         // last-chance invulnerability and terminal HP from several pulses.
         const bool take_shot=zone==count_zones||(shot<count_shots&&shots->hits[shot].order<zones->hits[zone].order);
-        if(take_shot){const auto& hit=shots->hits[shot++];if(hit.order<=last||!p.apply_projectile_damage(hit))return false;last=hit.order;}
+        if(take_shot){const auto& hit=shots->hits[shot++];
+            // No wound admission from an old/unknown receipt. Revalidate the
+            // actual durable owner at the new physical solve before applying.
+            const bool custody=!hit.durable_wounds||wound_custody_checked||complete_supply_scene(r);
+            if(hit.durable_wounds&&custody)wound_custody_checked=true; // no world/custody mutation in this owner-thread batch
+            if(hit.order<=last||!custody||hit.durable_wounds!=m.wound_known||
+               (hit.durable_wounds&&!p.damage_wound_owner())||!p.apply_projectile_damage(hit)){
+                if(m.wound_known)m.wound_capture_fault=true; // refuse retaining a partial native damage state
+                return false;
+            }
+            last=hit.order;
+        }
         else{const auto& hit=zones->hits[zone++];if(hit.order<=last||!p.apply_zone_damage(hit))return false;last=hit.order;}
     }
     return true;

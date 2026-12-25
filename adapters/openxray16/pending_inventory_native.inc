@@ -348,6 +348,20 @@ public:
             return {outcome.status,std::move(current)};
         }catch(...){return reload_fault();}
     }
+    bool equipment_postcondition_fault(const guest_story::Scope& exact,lifetime::Mark owner){
+        // A callback that lost its native row while checking the result
+        // must never poison a replacement scene/participant. The original
+        // owner and exact managed view/custody must still be held here.
+        // The stored view was already validated at bind_view; exact scope
+        // equality plus live marks proves that same binding without allocating
+        // or consulting an external/native callback in the fault path.
+        if(!guest_story::live(exact)||exact.role!=guest_story::Role::managed_host_participant||!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||
+           !view_life_.same(owner)||!custody_.owns(owner)||(!reload_apply_&&!hand_apply_))return false;
+        if(!rl::journal().fault_after(owner))return false;
+        const bool report=!failed_;world_fault();
+        if(report)Msg("! OXRMP: private equipment final local readback failed; previous common save retained");
+        return true;
+    }
     bool bind_debit(lifetime::Mark owner,DebitRead read,DebitApply apply){
         if(!custody_.owns(owner)||!view_life_.same(owner)||!view_||debit_read_||debit_apply_||!read||!apply)return false;
         debit_read_=std::move(read);debit_apply_=std::move(apply);return true;
@@ -780,6 +794,9 @@ bool managed_pm_hand_available(const guest_story::Scope& exact,bool equip)noexce
 }
 HandOutcome managed_pm_hand(const guest_story::Scope& exact,bool equip)noexcept{
     try{return runtime().hand_pm(exact,equip);}catch(...){rl::journal().fail();return {ph::Status::recovery,{}};}
+}
+bool managed_equipment_postcondition_fault(const guest_story::Scope& exact,lifetime::Mark owner)noexcept{
+    try{return runtime().equipment_postcondition_fault(exact,owner);}catch(...){return false;}
 }
 bool bind_managed_debit(lifetime::Mark m,DebitRead read,DebitApply apply)noexcept{
     try{return runtime().bind_debit(m,std::move(read),std::move(apply));}catch(...){return false;}

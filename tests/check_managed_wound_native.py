@@ -52,11 +52,16 @@ assert frame.index('observe_wound_step(*r,current_step)')<frame.index('auto edge
 assert frame.index('sample_managed_life(&r,r.lease,r.member,step)')<frame.index('if(!retire_ruck(r))return false;')
 assert 'guest_motion::living_health(hp)' in frame and 'r->actor->set_health(*read*.001f)' in frame
 assert 'WoundCapture wound_capture_' in ruck and 's.wounds=*wound;' in ruck
-# The new durable snapshot/clock must not enable new stock wound damage.
+# Only the already accepted actual local stock FireWound receipt may add a
+# new wound, with independently known, current durable native ownership.
 projectile=(root/'adapters/openxray16/managed_projectile_native.inc').read_text()
-assert 'hit.add_wound=false;' in projectile and 'm_WoundVector.empty()' in projectile
+assert 'const bool add_wound=durable_wounds&&wound_power*.5f>0.f;' in projectile
+assert 'hit.add_wound=add_wound;' in projectile and 'm_WoundVector.empty()' in projectile
+assert 'hit.durable_wounds!=wound_clock_bound_' in projectile
+assert 'managed_projectile::wound_follows(*before,*after,bone,' in projectile
+assert 'ruck_&&body_native_exact(step)&&wound_clock_current(step)&&capture_wounds(step).has_value()' in native
 assert 'ConditionHit(' not in frame
 assert 'wound_clock_bound_=false;wound_clock_step_=0;wound_clock_game_=0;' in (root/'adapters/openxray16/native_host_body_owner.inc').read_text()
 patch=(root/'tools/patch_host_body.py').read_text();assert 'OXRMP_CaptureWounds' in patch and 'OXRMP_RestoreWounds' in patch
 ast.parse(patch)
-print('PINNED_MANAGED_WOUND_NATIVE_SOURCE_OK (actual exact CWound snapshot/staged restore/stock health-step owner, exact live V3 capture/clock and legacy fail-closed; no new wound damage)')
+print('PINNED_MANAGED_WOUND_NATIVE_SOURCE_OK (actual exact CWound snapshot/staged restore/stock health-step owner, exact live V3 capture/clock and legacy fail-closed; exact actual stock firearm wound receipt)')

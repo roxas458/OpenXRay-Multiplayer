@@ -90,7 +90,8 @@ bool HostParticipant::apply_static_impact(u64 after,u64 step,bool eligible){
     // Stock Game() is resolved above, never through an invented singleton.
     if(power<=0.f||GodMode())return true;
     if(!prepare_damage_difficulty()||actor_->conditions().GetHitImmunity(ALife::eHitTypeStrike)!=g_actor->conditions().GetHitImmunity(ALife::eHitTypeStrike))return true;
-    return actor_->conditions().OXRMP_ApplyStaticStrike(actor_,power,contact.direction);
+    if(wound_clock_bound_&&!damage_wound_owner())return false;
+    return actor_->conditions().OXRMP_ApplyStaticStrike(actor_,power,contact.direction,wound_clock_bound_);
 }
 bool HostParticipant::activate_body(const lifetime::Mark& role){
     const auto actor_mark=actor_witness(),controller_mark=controller_resource_witness();auto* level=anchor();
@@ -277,12 +278,12 @@ bool HostParticipant::close_body()noexcept{
 // This native-only method is private/friend-bound to HostParticipant. Only
 // a verified unarmoured, unboosted owned body, with no pending mixed source
 // delta, may consume a scalar from the exact selected native static contact.
-bool CActorCondition::OXRMP_ApplyStaticStrike(CActor* owner,float power,const Fvector& direction) noexcept{
+bool CActorCondition::OXRMP_ApplyStaticStrike(CActor* owner,float power,const Fvector& direction,bool durable_wounds) noexcept{
     if(!owner||owner!=m_object||owner==g_actor||!owner->g_Alive()||!CanBeHarmed()||
        !OXRMP_MotionConditionLoaded(owner)||!std::isfinite(power)||power<=0||!_valid(direction)||
        owner->inventory().GetOwner()!=static_cast<CInventoryOwner*>(owner)||owner->inventory().ItemFromSlot(OUTFIT_SLOT)||
        owner->inventory().ItemFromSlot(HELMET_SLOT)||
-       !m_WoundVector.empty()||!m_booster_influences.empty()||m_fBoostStrikeImmunity!=0.f||
+       (durable_wounds?!OXRMP_CaptureWounds(owner).has_value():!m_WoundVector.empty()||m_bIsBleeding)||!m_booster_influences.empty()||m_fBoostStrikeImmunity!=0.f||
        m_fDeltaHealth!=0.f||m_fDeltaPower!=0.f||m_fDeltaRadiation!=0.f||m_fDeltaPsyHealth!=0.f||
        !std::isfinite(m_fHealthHitPart)||m_fHealthHitPart<0||m_fHealthHitPart>100.f||
        !std::isfinite(m_fPowerHitPart)||m_fPowerHitPart<0||m_fPowerHitPart>100.f||!std::isfinite(Device.fTimeGlobal))return true;

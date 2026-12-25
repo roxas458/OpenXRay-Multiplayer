@@ -84,6 +84,10 @@ bool CActorCondition::OXRMP_TickWounds(CActor* owner,float seconds)noexcept{
     return std::isfinite(GetHealth())&&std::isfinite(GetPower());
 }
 namespace oxrmp::native_guest {
+bool HostParticipant::damage_wound_owner()const noexcept{
+    u64 step{};
+    return ruck_&&body_native_exact(step)&&wound_clock_current(step)&&capture_wounds(step).has_value();
+}
 std::optional<managed_wound::Snapshot> HostParticipant::capture_wounds(u64 step)const noexcept{
     u64 actual{};if(!body_native_exact(actual)||actual!=step||!actor_)return {};
     return actor_->conditions().OXRMP_CaptureWounds(actor_);

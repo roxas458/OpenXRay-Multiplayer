@@ -104,19 +104,32 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         if(na::weapon_verb(verb)){
             if(!(caps&na::capability(verb)))return denied;
             namespace gear=managed_supply::reload;
-            const auto native_result=verb==na::Verb::reload_pm?pending_inventory::managed_reload_pm(*admitted):
-                pending_inventory::managed_pm_hand(*admitted,verb==na::Verb::equip_pm);
-            row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner)||native_result.status==gear::Status::recovery)return {na::Status::recovery};
-            const auto actual=managed_medkit_inventory(*row);if(!actual)return {na::Status::recovery};
-            if(native_result.status==gear::Status::denied){
-                if(!(*actual==*before)||(native_result.state&&!(*native_result.state==*actual)))return {na::Status::recovery};
-                return known_supply_outcome(na::Status::denied,*actual);
-            }
-            if(native_result.status!=gear::Status::applied||!native_result.state||!(*native_result.state==*actual))return {na::Status::recovery};
-            const auto applied=known_supply_outcome(na::Status::applied,*actual);
-            const auto source=known_supply_outcome(na::Status::idle,*before,caps);
-            if(!na::weapon_follows(verb,source,applied))return {na::Status::recovery};
-            return applied;
+            // Only a failed local postcondition after the actual provider
+            // call is recovery. Merely losing a network response/ACK cannot
+            // enter this callback or fault already verified native custody.
+            const auto recovery=[&]()->na::Outcome{
+                pending_inventory::managed_equipment_postcondition_fault(*admitted,owner);
+                return {na::Status::recovery};
+            };
+            try{
+                const auto native_result=verb==na::Verb::reload_pm?pending_inventory::managed_reload_pm(*admitted):
+                    pending_inventory::managed_pm_hand(*admitted,verb==na::Verb::equip_pm);
+                row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner)||native_result.status==gear::Status::recovery)return recovery();
+                const auto actual=managed_medkit_inventory(*row);if(!actual)return recovery();
+                if(native_result.status==gear::Status::denied){
+                    if(!(*actual==*before)||(native_result.state&&!(*native_result.state==*actual)))return recovery();
+                    const auto refused=known_supply_outcome(na::Status::denied,*actual);
+                    return refused.status==na::Status::denied&&na::valid(refused)?refused:recovery();
+                }
+                if(native_result.status!=gear::Status::applied||!native_result.state||!(*native_result.state==*actual))return recovery();
+                const auto applied=known_supply_outcome(na::Status::applied,*actual);
+                const auto source=known_supply_outcome(na::Status::idle,*before,caps);
+                // weapon_follows intentionally accepts non-applied results;
+                // an unexpected recovery/invalid receipt is NOT success here.
+                if(applied.status!=na::Status::applied||source.status!=na::Status::idle||!na::valid(source)||!na::valid(applied)||
+                   !na::weapon_follows(verb,source,applied))return recovery();
+                return applied;
+            }catch(...){return recovery();}
         }
         // H/G/F and B/N retain their ordinary ground/supply semantics. V/M
         // are independently negotiated exact stock container extractions.
@@ -216,14 +229,14 @@ bool managed_medkit_step(const Handle& h,const Lease& lease,const personal::Bind
     auto* r=find(h);if(!r||!r->managed)return false;
     if(r->managed->medkit.active()){
         auto* live=medkit_current(h,lease,binding,step,nullptr);
-        if(!live||!live->participant->medkit_condition()){
+        if(!live||!live->participant->medkit_condition(true)){
             r=find(h);if(!r||!r->managed)return false;
             r->managed->medkit.cancel();
         }
         else{
             auto delta=live->managed->medkit.advance(Level().GetGameTime(),Level().GetGameTimeFactor());
             if(delta&&*delta>0.f){
-                if(!live->participant->apply_managed_medkit_health(*delta))return false;
+                if(!live->participant->apply_managed_medkit_health(*delta,true))return false;
                 live->actor->set_health(live->participant->actor_->GetfHealth());
             }
         }

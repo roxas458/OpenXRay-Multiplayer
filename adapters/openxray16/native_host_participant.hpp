@@ -70,8 +70,8 @@ class HostParticipant final {
     std::optional<ActiveSample> active_sample_;
     bool activate_body(const lifetime::Mark& managed_role);
     bool apply_static_impact(u64 after,u64 step,bool eligible);
-    bool medkit_condition()const noexcept;
-    bool apply_managed_medkit_health(float amount);
+    bool medkit_condition(bool continuation=false)const noexcept;
+    bool apply_managed_medkit_health(float amount,bool continuation=false);
     int damage_difficulty_=-1;
     bool prepare_damage_difficulty();
     bool prepare_damage_bones();
@@ -81,7 +81,8 @@ class HostParticipant final {
     bool scripted_emission_ready();
     bool apply_scripted_emission(float,managed_scripted_emission::Readback&);
     bool apply_projectile_damage(const managed_projectile::Impact&);
-    // Native exact wound-state provider only; not yet a live damage/clock lane.
+    // Actual clock-owned durable wound state, never an action permission.
+    bool damage_wound_owner()const noexcept;
     std::optional<managed_wound::Snapshot> capture_wounds(u64 step)const noexcept;
     bool restore_wounds(u64 step,const managed_wound::Snapshot&)noexcept;
     bool advance_wound_clock(u64 step)noexcept;

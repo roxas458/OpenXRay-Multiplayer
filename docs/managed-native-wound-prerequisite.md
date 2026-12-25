@@ -19,3 +19,27 @@ The native private stock bag now binds an owner-thread wound value reader *after
 Actual managed known-state clock runs on the real solver owner path before life/HP publication, with the original host game time and same-step idempotence for pre-writer plus ordinary frame. Current actual living native HP is projected into the private CSE before any later bag capture. Stock GodMode freezes this condition lane, and a clear known snapshot can safely rebase a large time gap without inventing or losing wounds; live wounds fail closed on a backwards/too-large clock gap. Retirement samples while its exact native body still exists and refuses to replace durable state with an uncertified terminal or partial snapshot. Common checkpoint and route writes now require that same verified known-state owner, or actual clear state for a legacy unknown/no-bag role. Snapshot exact bone values and ordering are preserved; changing installed actor models/assets between saves is outside the matched-stock scope and not yet a separately persisted rig fingerprint.
 
 This owner/clock/restore linkage is **not** authority to create new wounds. Existing no-wound incoming bullet/contact behavior remains its previous narrow lane. Actual mutant wound impacts, full wound-aware medicine/armour and later player combat still require separate stock native source and runtime validation. Windows gameplay and build not performed.
+
+## Actual ordinary stock FireWound onset
+
+The sole new producer is the previously proven owner-thread stock `ObjectHit` from an ordinary NPC
+projectile, at its actual private skeletal bone and exact source/weapon incarnation. Its local
+immutable receipt additionally records whether the current exact personal owner has known wounds.
+Admission and consumption recheck actual protected body, durable native bag, profile mark and native
+wound clock; unknown legacy and movement-only profiles never add wounds. Existing immediate HP-only
+path remains available for them. The real stock `CEntityCondition::ConditionHit` invokes its native
+`AddWound`/`CWound::AddHit` once for a positive effective FireWound size with the actual immunity and
+bone scale. Zero/nonrepresentable sizes do not create an empty durable row. Live readback checks
+actual target bone, stock type, unchanged other rows/kinds/order and flag, prior negative/failed
+readback prevents overwriting the old durable state. The terminal life path still rolls back to a
+confirmed living image. A first enrollment that has not yet written a new confirmed known-wound
+snapshot rolls back to its original unknown reservation after a terminal event; automatic legacy
+promotion remains forbidden. Confirm a known-wound save before relying on ongoing wound activation
+across rollback/rejoin.
+
+The already supported no-wound zone/static/scripted-emission HP paths can preserve a known current
+native wound owner without adding another wound. New medkit admission still requires a clear wound
+state because actual wound-healing/bleeding boosters are not implemented; an already paid HP-only
+restore may continue without mutating wound rows. No stock actor0 hit/death, Lua, particle, bleeding
+booster, mutant attack or generic scripted damage activation is implied. Actual Windows native
+compilation/playtest is still required; source checks are not retail proof.

@@ -35,6 +35,7 @@ CHECKS = (
     ("check_managed_stock_pm.py", "flag"),
     ("check_managed_stock_ammo.py", "flag"),
     ("check_managed_pm_reload.py", "flag"),
+    ("check_managed_equipment_postcondition.py", ""),
     ("check_managed_view_input.py", ""),
     ("check_managed_health_display.py", ""),
     ("check_managed_medkit.py", "positional"),

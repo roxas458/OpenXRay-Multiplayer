@@ -27,8 +27,8 @@ assert 'typed_stock_quest::native::transaction_active()' in body and 'pending_in
 assert 'r->participant->actor_->g_Alive()' in body and '*actual==want' in body
 assert not any(x in body for x in ('GE_HIT','GameID()=','Actor()->','->Die(','SetTaskState(','SetHealth('))
 provider=read('adapters/openxray16/managed_scripted_emission_native.inc')
-ordered(provider,'OXRMP_CommitScriptedEmission(CActor* owner','OXRMP_ScriptedEmissionReady(owner)','se::expected','before=GetHealth()','ChangeHealth(-loss)','OXRMP_CommitHealthPowerDeltas()','OXRMP_ClampHealthPower()','after=GetHealth()','checked->after','GetPower()==old_power')
-assert 'OXRMP_ProjectileDamageReady(owner)' in provider and 'prepare_damage_difficulty()' in provider
+ordered(provider,'OXRMP_CommitScriptedEmission(CActor* owner','OXRMP_ScriptedEmissionReady(owner,durable_wounds)','se::expected','before=GetHealth()','ChangeHealth(-loss)','OXRMP_CommitHealthPowerDeltas()','OXRMP_ClampHealthPower()','after=GetHealth()','checked->after','GetPower()==old_power')
+assert 'OXRMP_ProjectileDamageReady(owner,durable_wounds)' in provider and 'prepare_damage_difficulty()' in provider
 assert '->Die(' not in provider and '->Hit(' not in provider and 'SetHealth(' not in provider
 recovery=read('adapters/openxray16/party_rollback_runtime.inc');fault=recovery[recovery.index('void managed_emission_fault('):recovery.index('// Called only by the checked stock writer')]
 assert 'r.managed_revoke=r.managed_frozen=true' in fault and 'r.managed_schedule=false' in fault

@@ -2,6 +2,9 @@
 // actual managed skeleton. No weapon/health values are provided by a client.
 #include "managed_projectile.hpp"
 #include <cstdlib>
+#include <algorithm>
+#include "Wound.h"
+#include "oxrmp/managed_wound.hpp"
 namespace oxrmp::native_guest {
 namespace {
 struct ProjectileRecipe {
@@ -48,7 +51,7 @@ std::optional<ProjectileRecipe> damage_recipe(IKinematics& k){
 }
 bool HostParticipant::prepare_damage_bones(){
     auto* level=anchor();if(!level||!level->game||!OnServer()||GameID()!=eGameIDSingle||!active_body_intact()||!resources_||
-       !actor_||!actor_->conditions().OXRMP_ProjectileDamageReady(actor_)||!actor_->inventory().m_belt.empty()||actor_->inventory().ItemFromSlot(OUTFIT_SLOT)||
+       !actor_||(wound_clock_bound_&&!damage_wound_owner())||!actor_->conditions().OXRMP_ProjectileDamageReady(actor_,wound_clock_bound_)||!actor_->inventory().m_belt.empty()||actor_->inventory().ItemFromSlot(OUTFIT_SLOT)||
        actor_->inventory().ItemFromSlot(HELMET_SLOT)||!prepare_damage_difficulty())return false;
     auto* k=actor_->Visual()?actor_->Visual()->dcast_PKinematics():nullptr;
     if(!k||!k->LL_BoneCount()||k->LL_BoneCount()>64)return false;
@@ -69,24 +72,25 @@ bool HostParticipant::prepare_projectile_damage(){
     return prepare_damage_bones()&&actor_->conditions().GetHitImmunity(ALife::eHitTypeFireWound)==g_actor->conditions().GetHitImmunity(ALife::eHitTypeFireWound);
 }
 bool HostParticipant::apply_projectile_damage(const managed_projectile::Impact& hit){
-    if(!managed_projectile::valid(hit)||!prepare_projectile_damage())return false;
+    if(!managed_projectile::valid(hit)||hit.durable_wounds!=wound_clock_bound_||!prepare_projectile_damage())return false;
     auto* k=actor_->Visual()->dcast_PKinematics();
     if(!k||hit.bone>=projectile_bones_||k->LL_GetData(hit.bone).game_mtl_idx!=hit.material)return false;
     float hp{},wound{};actor_->CDamageManager::HitScale(hit.bone,hp,wound,false);
     if(hp!=projectile_health_[hit.bone]||wound!=projectile_wound_[hit.bone])return false;
     if(GodMode())return true; // stock local game option; no manufactured damage
-    return actor_->conditions().OXRMP_ApplyProjectileDamage(actor_,hit.bone,hit.power,hit.ap,Fvector().set(hit.direction[0],hit.direction[1],hit.direction[2]));
+    return actor_->conditions().OXRMP_ApplyProjectileDamage(actor_,hit.bone,hit.power,hit.ap,Fvector().set(hit.direction[0],hit.direction[1],hit.direction[2]),hit.durable_wounds);
 }
 }
 // Immediate native HP/power part of an exact already-resolved stock firearm
 // impact only. Stock actor SP clears aim_bullet, and with no belt/outfit the
 // original power is unchanged. Secondary wound/script/UI/AI events are NOT
-// supported on this isolated role; no stale hitter pointer is retained.
-bool CActorCondition::OXRMP_ProjectileDamageReady(const CActor* owner)const noexcept{
+// supported on this isolated role except the separately durable exact
+// CWound owner. No stale hitter pointer is retained.
+bool CActorCondition::OXRMP_ProjectileDamageReady(const CActor* owner,bool durable_wounds)const noexcept{
     return owner&&owner==m_object&&owner!=g_actor&&owner->g_Alive()&&OXRMP_MotionConditionLoaded(owner)&&
        owner->inventory().GetOwner()==static_cast<const CInventoryOwner*>(owner)&&owner->inventory().m_belt.empty()&&
        !owner->inventory().ItemFromSlot(OUTFIT_SLOT)&&!owner->inventory().ItemFromSlot(HELMET_SLOT)&&
-       m_WoundVector.empty()&&m_booster_influences.empty()&&m_fBoostFireWoundImmunity==0.f&&
+       (durable_wounds?OXRMP_CaptureWounds(owner).has_value():m_WoundVector.empty()&&!m_bIsBleeding)&&m_booster_influences.empty()&&m_fBoostFireWoundImmunity==0.f&&
        m_fDeltaHealth==0.f&&m_fDeltaPower==0.f&&m_fDeltaRadiation==0.f&&m_fDeltaPsyHealth==0.f&&
        std::isfinite(m_fHealthHitPart)&&m_fHealthHitPart>=0.f&&m_fHealthHitPart<=100.f&&
        std::isfinite(m_fPowerHitPart)&&m_fPowerHitPart>=0.f&&m_fPowerHitPart<=100.f&&
@@ -95,23 +99,55 @@ bool CActorCondition::OXRMP_ProjectileDamageReady(const CActor* owner)const noex
        std::isfinite(GetHealth())&&GetHealth()>0.f&&GetHealth()<=1.f&&std::isfinite(GetPower())&&std::isfinite(GetMaxPower())&&
        GetPower()>=0.f&&GetPower()<=GetMaxPower()&&GetMaxPower()<=1.f;
 }
-bool CActorCondition::OXRMP_ApplyProjectileDamage(CActor* owner,u16 bone,float power,float ap,const Fvector& direction) noexcept{
-    if(!OXRMP_ProjectileDamageReady(owner)||!std::isfinite(power)||power<=0.f||power>1000.f||
+bool CActorCondition::OXRMP_ApplyProjectileDamage(CActor* owner,u16 bone,float power,float ap,const Fvector& direction,bool durable_wounds) noexcept{
+    if(!OXRMP_ProjectileDamageReady(owner,durable_wounds)||!std::isfinite(power)||power<=0.f||power>1000.f||
        !std::isfinite(ap)||ap<0.f||ap>1000.f||!_valid(direction)||bone>=64)return false;
     if(!CanBeHarmed())return true;
     auto* k=owner->Visual()?owner->Visual()->dcast_PKinematics():nullptr;
     if(!k||bone>=k->LL_BoneCount())return false; // bone visibility was proven at the actual collision
     float scale{},wound{};owner->CDamageManager::HitScale(bone,scale,wound,false);
     if(!std::isfinite(scale)||scale<0.f||scale>1000.f||!std::isfinite(wound)||wound<0.f||wound>1000.f)return false;
+    // The existing stock FireWound receipt is the only wound source. A
+    // known live native bag/clock is mandatory; unknown legacy retains only
+    // the previous immediate HP lane. No guessed damage or random restore.
+    const auto before=durable_wounds?OXRMP_CaptureWounds(owner):std::nullopt;
+    if(durable_wounds&&!before)return false;
+    const auto immunity=GetHitImmunity(ALife::eHitTypeFireWound);
+    if(!std::isfinite(immunity)||immunity<0.f||immunity>1000.f)return false;
+    // Stock AddWound creates an empty CWound even for zero effective size.
+    // Do not create a non-persistable empty row; all positive representable
+    // stock wound sizes still use its own random AddWound, not our own RNG.
+    const float wound_power=(power*immunity)*wound;
+    if(!std::isfinite(wound_power))return false;
+    const bool add_wound=durable_wounds&&wound_power*.5f>0.f;
+    if(add_wound&&std::none_of(before->rows.begin(),before->rows.end(),[&](const auto& row){return row.bone==bone;})){
+        if(before->rows.size()>=oxrmp::managed_wound::max_rows)return false;
+        // Pre-reserve native container capacity so stock AddWound cannot
+        // allocate a CWound and then lose it on a growing vector failure.
+        try{m_WoundVector.reserve(m_WoundVector.size()+1);}catch(...){return false;}
+    }
     // The true local damage bone parameters are read above. Restore the
     // former condition scratch scales after the stock delta is committed.
     const auto before_h=m_fHitBoneScale,before_w=m_fWoundBoneScale;
     m_fHitBoneScale=scale;m_fWoundBoneScale=wound;
     Fvector actual_direction=direction;
     SHit hit(power,actual_direction,nullptr,bone,Fvector().set(0,0,0),0.f,ALife::eHitTypeFireWound,ap,false);
-    hit.add_wound=false;
-    CEntityCondition::ConditionHit(&hit); // actual fire-wound immunity, hit scale, health part, power part
+    hit.add_wound=add_wound;
+    CWound* actual{};
+    try{actual=CEntityCondition::ConditionHit(&hit);} // stock AddWound + CWound::AddHit, same HP/power calculation
+    catch(...){
+        m_fHitBoneScale=before_h;m_fWoundBoneScale=before_w;
+        m_fDeltaHealth=0.f;m_fDeltaPower=0.f;return false;
+    }
     OXRMP_CommitHealthPowerDeltas();m_fDeltaHealth=0.f;m_fDeltaPower=0.f;OXRMP_ClampHealthPower();
     m_fHitBoneScale=before_h;m_fWoundBoneScale=before_w;
-    return std::isfinite(GetHealth())&&std::isfinite(GetPower());
+    if(!std::isfinite(GetHealth())||!std::isfinite(GetPower()))return false;
+    // The true terminal HP always reaches the independent life edge. That
+    // role cannot persist a new profile, even if a wound row is unusable.
+    if(!owner->g_Alive())return true;
+    if(bool(actual)!=add_wound||(actual&&(actual->GetBoneNum()!=bone||actual->TypeSize(ALife::eHitTypeFireWound)<=0.f)))return false;
+    if(!durable_wounds)return true;
+    const auto after=OXRMP_CaptureWounds(owner);
+    return after&&oxrmp::managed_projectile::wound_follows(*before,*after,bone,
+        static_cast<unsigned>(ALife::eHitTypeFireWound),add_wound);
 }

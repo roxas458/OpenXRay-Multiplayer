@@ -27,6 +27,8 @@ ordered(condition,'CActorCondition::OXRMP_CommitMedkitHealth(', 'OXRMP_MedkitCon
 assert 'owner!=g_actor' in condition and 'owner->g_Alive()' in condition
 assert 'request().verb' in provider and 'request().ack' in provider and 'accepted.live(' in provider
 assert '.advance(' in provider and 'GetGameTime()' in provider and 'GetGameTimeFactor()' in provider
+assert 'live->participant->medkit_condition(true)' in provider and 'apply_managed_medkit_health(*delta,true)' in provider
+assert '!r.participant->medkit_condition()' in provider and 'continuation&&wound_clock_bound_' in condition
 ordered(frame,'managed_medkit_step(', 'controller.observe(', 'publish_solved_body_observation(', 'managed_action_frame(')
 assert 'actor->set_health(' in provider
 for secret in ('ApplyBooster(', 'UseBy(', 'UpdateCondition(', '->Die(', '->Hit(', 'SetfHealth(', 'g_actor->'):
