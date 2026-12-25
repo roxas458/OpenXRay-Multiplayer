@@ -5,6 +5,7 @@
 #include "GametaskManager.h"
 #include "typed_stock_metadata.hpp"
 #include "managed_relation_native.hpp"
+#include <algorithm>
 #include <cstdio>
 #include <string>
 namespace m=oxrmp::typed_stock_quest::metadata;
@@ -83,6 +84,21 @@ int run(){
             CPhraseDialog actual;actual.Load("paid_branch");CHECK(m::loaded_graph(actual,*guarded));
             auto altered=*guarded;for(auto& n:altered.nodes)if(n.id=="3")n.action.clear();
             CHECK(!m::loaded_graph(actual,altered));
+        }
+        CPhraseDialog::DeleteSharedData();
+        CUIXml conjunction;CHECK(conjunction.Set("<dialog id='compound_gate'><precondition>stock_fixture.has_story</precondition><precondition>stock_fixture.cash_condition</precondition><phrase_list><phrase id='0'><text>Ask</text><next>1</next></phrase><phrase id='1'><text>Answer</text><next>2</next></phrase><phrase id='2'><text>Accept</text><precondition>stock_fixture.has_supply</precondition><precondition>stock_fixture.dont_has_story</precondition><give_info>accept</give_info></phrase></phrase_list></dialog>",false));
+        const auto compound=m::dialogue_graph_xml(conjunction,conjunction.GetRoot(),"compound_gate");
+        const std::vector<std::string> topic_checks{"stock_fixture.has_story","stock_fixture.cash_condition"};
+        const std::vector<std::string> phrase_checks{"stock_fixture.has_supply","stock_fixture.dont_has_story"};
+        CHECK(compound&&compound->conditions==topic_checks&&compound->get("2")->conditions==phrase_checks);
+        {
+            Builder builder;CHECK(builder.start_load_shared("compound_gate"));
+            builder.get_sd()->m_ScriptDialogHelper.Load(&conjunction,conjunction.GetRoot());builder.add(conjunction);builder.finish_load_shared();
+            CPhraseDialog actual;actual.Load("compound_gate");CHECK(m::loaded_graph(actual,*compound));
+            auto reordered=*compound;std::reverse(reordered.conditions.begin(),reordered.conditions.end());CHECK(!m::loaded_graph(actual,reordered));
+            auto missing=*compound;for(auto& n:missing.nodes)if(n.id=="2")n.conditions.pop_back();CHECK(!m::loaded_graph(actual,missing));
+            auto duplicate=*compound;duplicate.conditions.push_back(duplicate.conditions.front());CHECK(!m::loaded_graph(actual,duplicate));
+            auto npc_predicate=*compound;npc_predicate.nodes[1].conditions={"stock_fixture.has_supply"};CHECK(!m::loaded_graph(actual,npc_predicate));
         }
         CPhraseDialog::DeleteSharedData();
         CUIXml action_only;CHECK(action_only.Set("<dialog id='direct_info'><phrase_list><phrase id='0'><text>Take job</text><action>stock_fixture.grant_story</action></phrase></phrase_list></dialog>",false));

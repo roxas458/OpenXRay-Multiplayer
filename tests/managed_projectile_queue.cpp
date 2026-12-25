@@ -1,4 +1,5 @@
 #include "managed_projectile.hpp"
+#include "oxrmp/managed_melee.hpp"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -23,7 +24,17 @@ int main(){
     more=first;more.bleeding=true;assert(!wound_follows(first,more,3,7,true));
     auto saturated=first;saturated.rows[0].size_bits[7]=w::bits(10.f);
     assert(wound_follows(saturated,saturated,3,7,true)&&wound_follows(first,first,3,7,false));
+    namespace melee=oxrmp::managed_ai_attention_native;
+    melee::MeleeKey key{1,2,3,4,5,6,7};melee::MeleeIntent intent;assert(intent.arm(key)&&intent.active());
+    const auto old=intent;assert(intent.arm(key)&&intent.same(old));
+    melee::MeleePlayback play{intent,123,4,0,true};assert(play.consume(0)&&!play.consume(0)&&play.consume(1)&&!play.consume(64));
+    intent.clear();assert(!intent.active()&&!intent.same(old)&&intent.arm(key)&&!intent.same(old));
+    auto different=key;different.role++;assert(intent.arm(different)&&!intent.same(play.intent));
+    different.npc=different.guest;assert(!intent.arm(different)&&!intent.active());
     Queue q;Impact one{1,123,1,2,.4f,.1f,{0,0,1}};
+    auto claw=one;claw.melee=true;assert(!valid(claw));claw.durable_wounds=true;assert(!valid(claw));
+    claw.ap=0.f;claw.material=UINT16_MAX;assert(valid(claw));Queue claw_queue;assert(claw_queue.push(claw,123)&&!claw_queue.push(claw,123));
+    const auto claw_batch=claw_queue.take(123,124);assert(claw_batch&&claw_batch->hits[0].melee);
     assert(valid(one)&&q.ready()&&!q.pending());
     assert(!q.push(one,122)&&q.push(one,123)&&q.pending());
     assert(!q.push(one,123)&&!q.take(123,123)&&q.pending());

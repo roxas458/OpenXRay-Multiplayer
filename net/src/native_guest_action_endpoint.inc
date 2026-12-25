@@ -40,6 +40,7 @@ std::optional<native_guest_action::Outcome> Endpoint::native_guest_action_view(c
 }
 bool Endpoint::submit_native_guest_action(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& owner,native_guest_action::Verb verb){
     namespace na=native_guest_action;namespace nr=native_guest_role;
+    if(na::combat_verb(verb))return false; // staged contract, no actual native receiver or source commit yet
     const auto now=Clock::now();auto role=native_guest_role_view(verified,local,grant,owner);
     const auto view=native_guest_action_view(verified,local,grant,owner);
     if(!role||p_->native_guest_role_ack!=role->sequence||!view||view->status==na::Status::recovery||!p_->remote||!(view->capabilities&na::capability(verb))||!na::weapon_available(verb,*view)||
@@ -58,6 +59,7 @@ bool Endpoint::handle_native_guest_action(const observer_control::Lease& lease,c
         auto& a=row.second.control->native_guest.managed_action;
         if(!ack||!a.subscribed||a.handling||a.response)return false;
         p_->action_expire(a,now);if(!a.pending||!probe_control_room(row.first,na::wire::receipt_size(a.supply_protocol,a.weapon_protocol)))return false;
+        if(na::combat_verb(a.pending->verb)){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
         if(!na::subscription(a.pending->verb)&&(a.recovery||p_->action_dialogue_blocks_host(row.second))){
             // No mutation or new owner callback after another lane has held
             // shared state, or an earlier effect has become unresolved.
@@ -69,7 +71,7 @@ bool Endpoint::handle_native_guest_action(const observer_control::Lease& lease,c
     if(!request)return false;
     const na::Accepted accepted(lease,*request,received);na::Outcome value{na::Status::stale};
     if(accepted.live(Impl::millis(Clock::now()))){try{value=handle(accepted);}catch(...){value={na::Status::recovery};}}
-    const bool deferred=value.status==na::Status::pending&&!na::subscription(request->verb)&&!value.inventory_known&&!value.medkits&&!value.bandages&&!value.bandages_known&&!value.weapon.known&&na::valid(value.weapon);
+    const bool deferred=value.status==na::Status::pending&&!na::subscription(request->verb)&&!value.inventory_known&&!value.medkits&&!value.bandages&&!value.bandages_known&&!value.weapon.known&&!value.native_discharge&&na::valid(value.weapon);
     if(!deferred&&!na::matches_verb(request->verb,value))value={na::Status::recovery};
     // The effect can synchronously close/reload the world. Receipt is only
     // returned to that exact still-current owner, never a successor socket.
@@ -98,7 +100,7 @@ bool Endpoint::complete_native_guest_action(const observer_control::Lease& lease
     if(!lease.alive()||!na::valid(value)||value.status==na::Status::idle)return false;
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         auto& a=row.second.control->native_guest.managed_action;
-        if(!a.handling||!a.deferred||na::subscription(a.deferred->verb)||a.response||a.seen!=a.deferred->ordinal||!na::matches_verb(a.deferred->verb,value))return false;
+        if(!a.handling||!a.deferred||na::subscription(a.deferred->verb)||na::combat_verb(a.deferred->verb)||a.response||a.seen!=a.deferred->ordinal||!na::matches_verb(a.deferred->verb,value))return false;
         const auto ack=p_->action_host_retained_ack(row.first,row.second,Clock::now());
         if(!ack||!nr::follows(a.deferred->ack.scope,ack->scope)||a.deferred->ack.solved.role!=ack->solved.role||
            a.deferred->ack.sequence>ack->sequence||a.deferred->ack.solved.step>ack->solved.step)return false;

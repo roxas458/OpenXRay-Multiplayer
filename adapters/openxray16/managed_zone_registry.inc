@@ -27,20 +27,25 @@ bool queue_managed_zone(const CActor& target,const Observation& pose,u64 step,u6
 }
 bool consume_managed_damage(Row& r,u64 step,bool eligible){
     auto& m=*r.managed;auto& p=*r.participant;
-    if(!m.projectiles.pending()&&!m.zones.pending())return true;
-    if(!eligible){m.projectiles.clear();m.zones.clear();return true;}
-    std::optional<managed_projectile::Batch> shots;
+    if(!m.projectiles.pending()&&!m.melee.pending()&&!m.zones.pending())return true;
+    if(!eligible){m.projectiles.clear();m.melee.clear();m.zones.clear();return true;}
+    std::optional<managed_projectile::Batch> shots,melee;
     std::optional<managed_zone_damage::Batch> zones;
     if(m.projectiles.pending()){shots=m.projectiles.take(m.applied_step,step);if(!shots)return false;}
+    if(m.melee.pending()){melee=m.melee.take(m.applied_step,step);if(!melee)return false;}
     if(m.zones.pending()){zones=m.zones.take(m.applied_step,step);if(!zones)return false;}
-    const auto count_shots=shots?shots->count:0u,count_zones=zones?zones->count:0u;
-    std::size_t shot=0,zone=0;u64 last{};bool wound_custody_checked=false;
-    while((shot<count_shots||zone<count_zones)&&p.actor_->g_Alive()){
-        // Exact Registry capture order across both native source lanes. Never
+    const auto count_shots=shots?shots->count:0u,count_melee=melee?melee->count:0u,count_zones=zones?zones->count:0u;
+    std::size_t shot=0,claw=0,zone=0;u64 last{};bool wound_custody_checked=false;
+    while((shot<count_shots||claw<count_melee||zone<count_zones)&&p.actor_->g_Alive()){
+        // Exact Registry capture order across all native source lanes. Never
         // choose damage order by source/peer ID; this matters for stock
         // last-chance invulnerability and terminal HP from several pulses.
-        const bool take_shot=zone==count_zones||(shot<count_shots&&shots->hits[shot].order<zones->hits[zone].order);
-        if(take_shot){const auto& hit=shots->hits[shot++];
+        const bool take_shot=shot<count_shots&&(zone==count_zones||shots->hits[shot].order<zones->hits[zone].order)&&
+            (claw==count_melee||shots->hits[shot].order<melee->hits[claw].order);
+        const bool take_melee=claw<count_melee&&(zone==count_zones||melee->hits[claw].order<zones->hits[zone].order)&&
+            (shot==count_shots||melee->hits[claw].order<shots->hits[shot].order);
+        if(take_shot||take_melee){const auto& hit=take_shot?shots->hits[shot++]:melee->hits[claw++];
+            if(hit.melee!=take_melee)return false;
             // No wound admission from an old/unknown receipt. Revalidate the
             // actual durable owner at the new physical solve before applying.
             const bool custody=!hit.durable_wounds||wound_custody_checked||complete_supply_scene(r);
@@ -52,7 +57,8 @@ bool consume_managed_damage(Row& r,u64 step,bool eligible){
             }
             last=hit.order;
         }
-        else{const auto& hit=zones->hits[zone++];if(hit.order<=last||!p.apply_zone_damage(hit))return false;last=hit.order;}
+        else{if(zone==count_zones)return false;const auto& hit=zones->hits[zone++];
+            if(hit.order<=last||!p.apply_zone_damage(hit))return false;last=hit.order;}
     }
     return true;
 }

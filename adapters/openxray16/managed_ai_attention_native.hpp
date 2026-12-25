@@ -23,6 +23,7 @@
 #include "ai/monsters/control_animation_base.h"
 #include "ai/monsters/control_manager.h"
 #include "ai/monsters/control_path_builder.h"
+#include "sound_player.h"
 #include "xrAICore/Navigation/ai_object_location.h"
 #include "xrAICore/Navigation/level_graph.h"
 #include "stalker_decision_space.h"
@@ -270,6 +271,19 @@ bool permit_stock_shot(CWeaponMagazined& weapon,const ShotPermit& permit,const F
     (void)weapon;(void)permit;(void)origin;(void)direction;return true;
 #endif
 }
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+namespace {
+std::uint64_t monster_incarnation(CBaseMonster& monster){
+    if(!hint)return 0;
+    const auto& scan=campaign_native::state();const auto row=scan.agents.slots.find(monster.ID());
+    if(!scan.local_scan_complete||scan.epoch!=hint->epoch||row==scan.agents.slots.end()||row->second.life!=AgentLife::alive||
+       row->second.kind!=AgentKind::mutant||row->second.level!=scan.level||row->second.story!=monster.story_id()||
+       !monster.cNameSect().c_str()||row->second.section!=section_id(monster.cNameSect().c_str()))return 0;
+    return row->second.id;
+}
+thread_local std::uint64_t melee_serial{};
+}
+#endif
 bool monster_threat(CBaseMonster& monster,MonsterThreat& out) noexcept {
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
@@ -314,13 +328,75 @@ bool monster_threat(CBaseMonster& monster,MonsterThreat& out) noexcept {
             if(!graph.valid_vertex_id(vertex)||!graph.inside(vertex,guest.Position())||!monster.control().path_builder().accessible(vertex))return;
             const float distance=monster.Position().distance_to(guest.Position()),range=monster.MeleeChecker.get_min_distance();
             if(!std::isfinite(distance)||!std::isfinite(range)||range<=0||range>6.f)return;
-            target=MonsterThreat{guest.Position(),vertex,retreat,distance<=range||monster.ai_location().level_vertex_id()==vertex};
+            target=MonsterThreat{guest.Position(),vertex,retreat,distance<=range||monster.ai_location().level_vertex_id()==vertex,{}};
+            // Same AI vertex stops the approach but never admits a strike.
+            // A real native wound owner and a stock melee distance are both
+            // needed before the actual stock ACT_ATTACK can be selected.
+            if(!retreat&&distance>EPS_L&&distance<range){
+                const auto incarnation=monster_incarnation(monster);u64 role{};
+                if(incarnation&&native_guest_host_runtime::managed_melee_role(guest,pose,solved.step,role))
+                    target->melee={frame.epoch,pose.birth,incarnation,role,pose.native_client,pose.id,monster.ID()};
+            }
         });
         if(!current||!target||!allowed_world()||monster.EnemyMan.get_enemy()||monster.GetScriptControl())return false;
         out=*target;return true;
     }catch(...){return false;}
 #else
     (void)monster;(void)out;return false;
+#endif
+}
+
+bool stock_melee_marker(CBaseMonster& monster,const MeleeIntent& intent,const SAAParam& params) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        // The real global stock eAnimationHit marker is already consumed by
+        // its per-playback ordinal. Reborrow actual live source, current
+        // visibility and exact same durable role; no stale target pointer.
+        if(!intent.active()||!intent.same(monster.OXRMP_MeleeIntent())||typeid(monster)!=typeid(CAI_Boar)||
+           monster.GetClassId()!=CLSID_AI_BOAR||monster.EnemyMan.get_enemy()||monster.GetScriptControl()||
+           !std::isfinite(params.time)||params.time<0.f||params.time>1.f||!std::isfinite(params.hit_power)||
+           params.hit_power<=0.f||params.hit_power>1000.f||!std::isfinite(params.dist)||params.dist<=0.f||params.dist>6.f||
+           !_valid(params.impulse_dir)||!fsimilar(params.impulse_dir.square_magnitude(),1.f,EPS_L))return false;
+        for(const auto a:{params.foh.from_yaw,params.foh.to_yaw,params.foh.from_pitch,params.foh.to_pitch})
+            if(!std::isfinite(a)||std::abs(a)>=PI_DIV_2)return false;
+        MonsterThreat current{};
+        if(!monster_threat(monster,current)||!current.melee.same(intent.key))return false;
+        bool attempted=false,queued=false;
+        const bool observed=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+            const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+            const auto& key=intent.key;u64 role{};
+            if(pose.id!=key.guest||pose.birth!=key.birth||pose.native_client!=key.client||entity.ID!=pose.id||
+               !native_guest_host_runtime::managed_melee_role(guest,pose,solved.step,role)||role!=key.role||
+               !intent.same(monster.OXRMP_MeleeIntent())||monster_incarnation(monster)!=key.incarnation||!allowed_world())return;
+            const auto relation=managed_relation::monster_source(entity);
+            if(!relation||!managed_relation::monster_matches(guest,*relation)||!monster.EnemyMan.is_enemy(&guest))return;
+            Fvector delta;delta.sub(guest.Position(),monster.Position());
+            if(!_valid(delta)||fis_zero(delta.square_magnitude()))return;
+            attempted=true;
+            // Original stock CControlAnimationBase::check_hit distance/FOH
+            // with the actual current accepted native body, not an RPC value.
+            if(delta.magnitude()>params.dist)return;
+            float my_h,my_p,h,p;monster.Direction().getHP(my_h,my_p);delta.getHP(h,p);
+            if(!std::isfinite(my_h)||!std::isfinite(my_p)||!std::isfinite(h)||!std::isfinite(p))return;
+            const auto hy=angle_normalize(my_h+params.foh.from_yaw),ty=angle_normalize(my_h+params.foh.to_yaw);
+            const auto hp=angle_normalize(my_p+params.foh.from_pitch),tp=angle_normalize(my_p+params.foh.to_pitch);
+            if(angle_difference(hy,ty)>=PI||angle_difference(hp,tp)>=PI||!is_angle_between(h,hy,ty)||!is_angle_between(p,hp,tp))return;
+            auto* rig=guest.Visual()?guest.Visual()->dcast_PKinematics():nullptr;
+            if(!rig)return;
+            const auto bone=rig->LL_GetBoneRoot(); // same actual target bone as stock CBaseMonster::HitEntity
+            if(bone>=rig->LL_BoneCount()||bone>=64)return;
+            Fvector direction;monster.XFORM().transform_dir(direction,params.impulse_dir);
+            if(!_valid(direction)||fis_zero(direction.square_magnitude()))return;
+            direction.normalize();
+            if(melee_serial==UINT64_MAX)return;
+            queued=native_guest_host_runtime::record_managed_melee(guest,pose,solved.step,++melee_serial,monster,intent,bone,
+                rig->LL_GetData(bone).game_mtl_idx,params.hit_power,direction);
+        });
+        if(observed&&attempted){monster.sound().play(MonsterSound::eMonsterSoundAttackHit);monster.MeleeChecker.on_hit_attempt(queued);}
+        return observed&&queued;
+    }catch(...){return false;}
+#else
+    (void)monster;(void)intent;(void)params;return false;
 #endif
 }
 

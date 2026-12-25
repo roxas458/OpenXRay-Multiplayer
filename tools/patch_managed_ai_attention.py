@@ -134,12 +134,17 @@ public:
                 return;
             }''')])
     edit('ai/monsters/basemonster/base_monster.h',[
+        (b'#include "ai/monsters/monster_aura.h"',b'#include "ai/monsters/monster_aura.h"\n#include "managed_ai_attention_hooks.hpp"'),
         (b'class CBaseMonster : public CCustomMonster, public CStepManager, public CInventoryOwner\n{',b'''class CBaseMonster : public CCustomMonster, public CStepManager, public CInventoryOwner
 {
-    bool m_oxrmp_managed_threat_path{};''')])
+    bool m_oxrmp_managed_threat_path{};
+    oxrmp::managed_ai_attention_native::MeleeIntent m_oxrmp_melee;
+public:
+    const oxrmp::managed_ai_attention_native::MeleeIntent& OXRMP_MeleeIntent()const noexcept{return m_oxrmp_melee;}
+private:''')])
     edit('ai/monsters/basemonster/base_monster_startup.cpp',[
-        (b'void CBaseMonster::reinit()\n{',b'void CBaseMonster::reinit()\n{\n    m_oxrmp_managed_threat_path=false;'),
-        (b'void CBaseMonster::net_Destroy()\n{',b'void CBaseMonster::net_Destroy()\n{\n    m_oxrmp_managed_threat_path=false;')])
+        (b'void CBaseMonster::reinit()\n{',b'void CBaseMonster::reinit()\n{\n    m_oxrmp_managed_threat_path=false;\n    m_oxrmp_melee={};'),
+        (b'void CBaseMonster::net_Destroy()\n{',b'void CBaseMonster::net_Destroy()\n{\n    m_oxrmp_managed_threat_path=false;\n    m_oxrmp_melee={};')])
     edit('ai/monsters/basemonster/base_monster_think.cpp',[
         (b'#include "base_monster.h"',b'''#include "base_monster.h"
 #include "managed_ai_attention_hooks.hpp"
@@ -157,7 +162,7 @@ public:
     if(m_oxrmp_managed_threat_path&&!oxrmp::managed_ai_attention_native::monster_threat(*this,oxrmp_threat))
     {
         if(!GetScriptControl()&&(!m_controlled||!m_controlled->is_under_control()))path().prepare_builder();
-        m_oxrmp_managed_threat_path=false;
+        m_oxrmp_managed_threat_path=false;m_oxrmp_melee.clear();
     }
     StateMan->update();
     // Reborrow actual current visibility after stock FSM decisions. The
@@ -171,21 +176,23 @@ public:
         {
             // Genuine stock panic-run control: flee the observed position
             // using native AI pathfinding, not a network displacement.
-            set_action(ACT_RUN);set_state_sound(MonsterSound::eMonsterSoundPanic);
+            m_oxrmp_melee.clear();set_action(ACT_RUN);set_state_sound(MonsterSound::eMonsterSoundPanic);
             anim().accel_activate(eAT_Aggressive);anim().accel_set_braking(false);
             path().set_retreat_from_point(oxrmp_threat.foot);path().set_generic_parameters();
         }
         else if(oxrmp_threat.close)
         {
-            // The original wound persistence/provider is not yet available.
-            // Stop and actually turn/growl; do not fake a hit or play a fake
-            // damaging attack animation against an unregistered enemy.
-            set_action(ACT_STAND_IDLE);dir().face_target(oxrmp_threat.foot);
+            // Start the actual stock stationary attack only with the
+            // independently verified durable wound-owner/role. No enemy
+            // pointer is inserted into the planner, memory or squad.
+            if(m_oxrmp_melee.arm(oxrmp_threat.melee))set_action(ACT_ATTACK);
+            else set_action(ACT_STAND_IDLE);
+            dir().face_target(oxrmp_threat.foot);
             set_state_sound(MonsterSound::eMonsterSoundAggressive);
         }
         else
         {
-            set_action(ACT_RUN);set_state_sound(MonsterSound::eMonsterSoundAggressive);
+            m_oxrmp_melee.clear();set_action(ACT_RUN);set_state_sound(MonsterSound::eMonsterSoundAggressive);
             anim().accel_activate(eAT_Aggressive);anim().accel_set_braking(false);
             path().set_target_point(ai().level_graph().vertex_position(oxrmp_threat.vertex),oxrmp_threat.vertex);
             path().set_generic_parameters();
@@ -193,10 +200,83 @@ public:
     }
     else if(m_oxrmp_managed_threat_path)
     {
-        m_oxrmp_managed_threat_path=false;
+        m_oxrmp_managed_threat_path=false;m_oxrmp_melee.clear();
         // If the stock FSM just selected another moving state, its newly
         // installed path must survive. Reset only the still-idle old path.
         const auto state=StateMan->get_state_type();
         if(!GetScriptControl()&&(!m_controlled||!m_controlled->is_under_control())&&(state==eStateRest_Idle||state==eStateRest_LookOpenPlace))path().prepare_builder();
     }''')])
+    edit('ai/monsters/basemonster/base_monster.cpp',[
+        (b'if (!m_attack_on_move_params.enabled)',b'if (!m_attack_on_move_params.enabled || m_oxrmp_melee.active())')])
+    edit('ai/monsters/control_animation.h',[
+        (b'#include "control_combase.h"',b'#include "control_combase.h"\n#include "managed_ai_attention_hooks.hpp"'),
+        (b'    ANIMATION_EVENT_MAP m_anim_events;',b'    ANIMATION_EVENT_MAP m_anim_events;\n    oxrmp::managed_ai_attention_native::MeleePlayback m_oxrmp_melee_playback;')])
+    edit('ai/monsters/control_animation.cpp',[
+        (b'#include "control_animation.h"',b'#include "control_animation.h"\n#include "control_animation_base.h"'),
+        (b'    m_anim_events.clear();',b'    m_anim_events.clear();m_oxrmp_melee_playback={};'),
+        (b'    m_data.global.init();',b'    m_data.global.init();m_oxrmp_melee_playback={};'),
+        (b'    m_man->notify(ControlCom::eventAnimationStart, 0);',b'''    if(&part==&m_data.global)
+        m_oxrmp_melee_playback=m_object->anim().OXRMP_MeleePlayback(part.get_motion(),part.time_started,part.blend!=nullptr);
+    m_man->notify(ControlCom::eventAnimationStart, 0);'''),
+        (b'                    event.handled = true;',b'''                    if(&part!=&m_data.global&&event.event_id==eAnimationHit&&m_oxrmp_melee_playback.marked&&
+                       part.get_motion().val==m_oxrmp_melee_playback.motion)continue;
+                    event.handled = true;'''),
+        (b'                    // gen event\n                    SAnimationSignalEventData anim_event',b'''                    // Actual stock event of a real global blend, not a
+                    // timer or proximity-generated hit. Never redirect an
+                    // old managed clip into a new ordinary foe.
+                    if(&part==&m_data.global&&event.event_id==eAnimationHit&&m_oxrmp_melee_playback.marked)
+                    {
+                        m_object->anim().OXRMP_MeleeMarker(part.get_motion(),part.time_started,event.time_perc,m_oxrmp_melee_playback);
+                        continue;
+                    }
+                    // gen event
+                    SAnimationSignalEventData anim_event'''),
+        (b'void CControlAnimation::restart()\n{',b'void CControlAnimation::restart()\n{\n    m_oxrmp_melee_playback.intent.clear();')])
+    edit('ai/monsters/control_animation_base.h',[
+        (b'#include "control_combase.h"',b'#include "control_combase.h"\n#include "managed_ai_attention_hooks.hpp"'),
+        (b'    xr_vector<SAAParam> m_attack_anims;',b'''    xr_vector<SAAParam> m_attack_anims;
+    oxrmp::managed_ai_attention_native::MeleeIntent m_oxrmp_selected_melee;
+    u32 m_oxrmp_selected_motion=u32(-1);'''),
+        (b'    void check_hit(MotionID motion, float time_perc);',b'''    void check_hit(MotionID motion, float time_perc);
+    oxrmp::managed_ai_attention_native::MeleePlayback OXRMP_MeleePlayback(MotionID,u32,bool) const noexcept;
+    void OXRMP_MeleeMarker(MotionID,u32,float,oxrmp::managed_ai_attention_native::MeleePlayback&) noexcept;''')])
+    edit('ai/monsters/control_animation_base.cpp',[
+        (b'    m_override_animation_index = (u32)-1;\n}',b'    m_override_animation_index = (u32)-1;\n    m_oxrmp_selected_melee={};m_oxrmp_selected_motion=u32(-1);\n}'),
+        (b'        m_man->unsubscribe(this, ControlCom::eventAnimationEnd);',b'        m_man->unsubscribe(this, ControlCom::eventAnimationEnd);\n        m_oxrmp_selected_melee={};m_oxrmp_selected_motion=u32(-1);'),
+        (b'    ctrl_data->global.set_motion(cur_anim);',b'''    // Bind the exact stock selection before actual playback. Revoking a
+    // managed intent between selection and play must not create a vanilla hit.
+    m_oxrmp_selected_melee={};m_oxrmp_selected_motion=u32(-1);
+    if(cur_anim_info().get_motion()==eAnimAttack&&m_object->OXRMP_MeleeIntent().active())
+    {
+        m_oxrmp_selected_melee=m_object->OXRMP_MeleeIntent();m_oxrmp_selected_motion=cur_anim.val;
+    }
+    ctrl_data->global.set_motion(cur_anim);'''),
+        (b'void CControlAnimationBase::check_hit(MotionID motion, float time_perc)',b'''oxrmp::managed_ai_attention_native::MeleePlayback CControlAnimationBase::OXRMP_MeleePlayback(MotionID motion,u32 started,bool played)const noexcept
+{
+    using namespace oxrmp::managed_ai_attention_native;
+    MeleePlayback out{};
+    const auto& intent=m_oxrmp_selected_melee;
+    if(!intent.active()||!played||motion.val!=m_oxrmp_selected_motion)return out;
+    // Mark even an unsupported variant so it cannot hit a later stock enemy.
+    out.marked=true;out.motion=motion.val;out.started=started;
+    const auto* stock=m_anim_storage.size()>eAnimAttack?m_anim_storage[eAnimAttack]:nullptr;
+    if(intent.same(m_object->OXRMP_MeleeIntent())&&cur_anim_info().get_motion()==eAnimAttack&&m_object->Visual()&&
+       m_object->Visual()->dcast_PKinematicsAnimated()&&
+       !has_override_animation()&&m_tAction==ACT_ATTACK&&stock&&cur_anim_info().index<stock->count&&
+       motion.valid()&&get_motion_id(eAnimAttack,cur_anim_info().index)==motion)out.intent=intent;
+    return out;
+}
+void CControlAnimationBase::OXRMP_MeleeMarker(MotionID motion,u32 started,float time_perc,oxrmp::managed_ai_attention_native::MeleePlayback& playback)noexcept
+{
+    if(!playback.marked||!playback.intent.same(m_object->OXRMP_MeleeIntent())||playback.motion!=motion.val||playback.started!=started||
+       m_tAction!=ACT_ATTACK||has_override_animation()||cur_anim_info().get_motion()!=eAnimAttack||m_object->EnemyMan.get_enemy())return;
+    // Stock AA_GetParams asserts/falls back on unknown metadata. Use only a
+    // unique exact registered marker of the actual played stock variant.
+    unsigned match=0,count=0,index=0;
+    for(const auto& params:m_attack_anims){if(params.motion==motion&&params.time==time_perc){match=index;++count;}++index;}
+    if(count!=1||!playback.consume(match))return;
+    (void)oxrmp::managed_ai_attention_native::stock_melee_marker(*m_object,playback.intent,m_attack_anims[match]);
+}
+
+void CControlAnimationBase::check_hit(MotionID motion, float time_perc)''')])
     return out

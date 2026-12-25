@@ -53,13 +53,13 @@ assert frame.index('if(!before_alive)return terminal_ack(before)')<frame.index('
 assert frame.index('sample_managed_life(&r,r.lease,r.member,step)')<frame.index('if(!retire_ruck(r))return false;')
 assert 'guest_motion::living_health(hp)' in frame and 'r->actor->set_health(*read*.001f)' in frame
 assert 'WoundCapture wound_capture_' in ruck and 's.wounds=*wound;' in ruck
-# Only the already accepted actual local stock FireWound receipt may add a
-# new wound, with independently known, current durable native ownership.
+# Only already accepted actual stock FireWound or closed melee marker
+# may add a wound, with independently known current durable ownership.
 projectile=(root/'adapters/openxray16/managed_projectile_native.inc').read_text()
 assert 'const bool add_wound=durable_wounds&&wound_power*.5f>0.f;' in projectile
 assert 'hit.add_wound=add_wound;' in projectile and 'm_WoundVector.empty()' in projectile
 assert 'hit.durable_wounds!=wound_clock_bound_' in projectile
-assert 'managed_projectile::wound_follows(*before,*after,bone,' in projectile
+assert 'managed_projectile::wound_follows(*before,*after,bone,' in projectile and 'const auto type=melee?ALife::eHitTypeWound:ALife::eHitTypeFireWound;' in projectile
 assert 'ruck_&&body_native_exact(step)&&wound_clock_current(step)&&capture_wounds(step).has_value()' in native
 assert 'ConditionHit(' not in frame
 assert 'wound_clock_bound_=false;wound_clock_step_=0;wound_clock_game_=0;' in (root/'adapters/openxray16/native_host_body_owner.inc').read_text()

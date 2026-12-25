@@ -16,7 +16,7 @@ before=path.read_bytes()
 assert b'managed_ai_attention' not in before
 out=patch.edits(engine,{})
 game=engine/'src/xrGame'
-assert set(out)=={path,game/'ai/stalker/ai_stalker.h',game/'ai/stalker/ai_stalker.cpp',game/'stalker_alife_actions.cpp',game/'object_actions.cpp',game/'WeaponMagazined.h',game/'WeaponMagazined.cpp',game/'ai/monsters/basemonster/base_monster.h',game/'ai/monsters/basemonster/base_monster_startup.cpp',game/'ai/monsters/basemonster/base_monster_think.cpp'}
+assert set(out)=={path,game/'ai/stalker/ai_stalker.h',game/'ai/stalker/ai_stalker.cpp',game/'stalker_alife_actions.cpp',game/'object_actions.cpp',game/'WeaponMagazined.h',game/'WeaponMagazined.cpp',game/'ai/monsters/basemonster/base_monster.h',game/'ai/monsters/basemonster/base_monster_startup.cpp',game/'ai/monsters/basemonster/base_monster_think.cpp',game/'ai/monsters/basemonster/base_monster.cpp',game/'ai/monsters/control_animation.h',game/'ai/monsters/control_animation.cpp',game/'ai/monsters/control_animation_base.h',game/'ai/monsters/control_animation_base.cpp'}
 source=out[path]
 assert path.read_bytes()==before
 assert source.count(b'oxrmp::managed_ai_attention_native::look(object(), oxrmp_point)')==1
@@ -77,6 +77,30 @@ for fact in ('typeid(monster)==typeid(CAI_Boar)','typeid(monster)==typeid(CAI_Fl
              'monster.control().path_builder().accessible(vertex)','graph.inside(vertex,guest.Position())'):
     assert fact in new, fact
 assert 'HitEntity(' not in mutant.decode() and 'EnemyMan.add_enemy' not in new
+# Actual stationary native boar attack and a unique real global playback marker.
+assert b'm_oxrmp_melee.arm(oxrmp_threat.melee))set_action(ACT_ATTACK)' in mutant
+assert b'm_oxrmp_melee.clear()' in mutant and b'!m_attack_on_move_params.enabled || m_oxrmp_melee.active()' in out[game/'ai/monsters/basemonster/base_monster.cpp']
+boar=(game/'ai/monsters/boar/boar.cpp').read_text(encoding='utf-8-sig')
+assert 'anim().LinkAction(ACT_ATTACK, eAnimAttack)' in boar and 'eAnimAttack, "stand_attack_"' in boar
+anim=out[game/'ai/monsters/control_animation.cpp'];base=out[game/'ai/monsters/control_animation_base.cpp']
+assert anim.index(b'LL_PlayCycle(bone_or_part, part.get_motion()')<anim.index(b'OXRMP_MeleePlayback(part.get_motion(),part.time_started')
+assert anim.index(b'event.time_perc < cur_perc')<anim.index(b'event.handled = true;')<anim.index(b'OXRMP_MeleeMarker(part.get_motion(),part.time_started,event.time_perc')
+assert b'&part==&m_data.global&&event.event_id==eAnimationHit&&m_oxrmp_melee_playback.marked' in anim
+assert b'&part!=&m_data.global&&event.event_id==eAnimationHit' in anim and b'm_oxrmp_melee_playback.intent.clear();' in anim
+assert base.index(b'm_oxrmp_selected_melee=m_object->OXRMP_MeleeIntent()')<base.index(b'ctrl_data->global.set_motion(cur_anim);')
+assert b'params.motion==motion&&params.time==time_perc' in base and b'count!=1||!playback.consume(match)' in base
+assert b'playback.intent.same(m_object->OXRMP_MeleeIntent())' in base and b'playback.started!=started' in base
+for fact in ('distance>EPS_L&&distance<range','native_guest_host_runtime::managed_melee_role(guest,pose,solved.step,role)',
+             'current.melee.same(intent.key)','monster_incarnation(monster)!=key.incarnation','delta.magnitude()>params.dist',
+             '!is_angle_between(h,hy,ty)||!is_angle_between(p,hp,tp)','rig->LL_GetBoneRoot()',
+             'monster.XFORM().transform_dir(direction,params.impulse_dir)','native_guest_host_runtime::record_managed_melee(guest,pose,solved.step,++melee_serial'):
+    assert fact in new, fact
+assert '->Hit(' not in new and '->Die(' not in new and 'Actor()->' not in new
+native=(root/'adapters/openxray16/managed_projectile_registry.inc').read_text()
+assert 'r->managed->wound_known||!r->managed->melee.ready()' in native and 'r->participant->prepare_melee_damage()' in native
+assert 'key.role!=r->managed->exact.managed->role' in native and 'boar->OXRMP_MeleeIntent().same(intent)' in native
+assert 'row->second.id!=key.incarnation' in native and 'bone!=rig->LL_GetBoneRoot()' in native and 'r->managed->melee.push(hit,step)' in native
+
 species=(root/'adapters/openxray16/managed_relation_native.hpp').read_text()
 assert 'NO_MONSTER_COMMUNITY_INDEX' in species and 'MONSTER_COMMUNITY::OXRMP_IndexCount()' in species
 assert 'a.id_Team=seed->team;a.id_Squad=seed->squad;a.id_Group=seed->group;' in species

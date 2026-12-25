@@ -80,6 +80,7 @@ class HostParticipant final {
     bool prepare_damage_difficulty();
     bool prepare_damage_bones();
     bool prepare_projectile_damage();
+    bool prepare_melee_damage();
     bool prepare_zone_damage();
     bool apply_zone_damage(const managed_zone_damage::Impact&);
     bool scripted_emission_ready();

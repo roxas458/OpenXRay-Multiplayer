@@ -37,6 +37,12 @@ assert 'actual->GetBoneNum()!=bone' in condition
 consume=(root/'adapters/openxray16/managed_zone_registry.inc').read_text()
 ordered(consume,'hit.durable_wounds!=m.wound_known','p.damage_wound_owner()','p.apply_projectile_damage(hit)','m.wound_capture_fault=true;')
 assert 'const bool add_wound=durable_wounds&&wound_power*.5f>0.f;' in condition
+assert 'melee?ALife::eHitTypeWound:ALife::eHitTypeFireWound' in condition and 'melee&&(!durable_wounds||ap!=0.f||m_fBoostWoundImmunity!=0.f)' in condition
+assert 'hit.melee&&hit.bone!=k->LL_GetBoneRoot()' in condition and 'actual->TypeSize(type)' in condition
+assert 'm.melee.take(m.applied_step,step)' in consume and 'hit.melee!=take_melee' in consume and 'r->managed->melee.pending()' in registry
+assert 'm.projectiles.clear();m.melee.clear();m.zones.clear();' in frame
+assert 'record_managed_melee' in registry
+
 stock_entity=(stock/'EntityCondition.cpp').read_text(encoding='utf-8-sig')
 assert 'if (bAddWound && GetHealth() > 0)' in stock_entity
 assert 'return AddWound(hit_power * m_fWoundBoneScale, pHDS->hit_type, pHDS->boneID)' in stock_entity

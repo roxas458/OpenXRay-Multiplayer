@@ -53,4 +53,13 @@ struct GuestTargetProbe {
         return valid()&&x.valid()&&source.same(x.source)&&incarnation==x.incarnation&&destroy_revision==x.destroy_revision&&world==x.world&&frame==x.frame&&target==x.target&&bone==x.bone&&material==x.material&&kind==x.kind&&target_object==x.target_object&&target_entity==x.target_entity&&health==x.health&&range==x.range&&time==x.time&&speed==x.speed&&point==x.point&&direction==x.direction;
     }
 };
+// Pure stock condition plan, never an impact/shot permit.
+enum class MutantCommit : unsigned char {denied,applied,fault};
+struct MutantCondition {
+    float before_health{},before_power{},after_health{},after_power{},scaled_power{},armor_piercing{},hit_scale{},wound_scale{},health_loss{},power_loss{};
+    bool valid()const noexcept{
+        return std::isfinite(before_health)&&std::isfinite(before_power)&&std::isfinite(after_health)&&std::isfinite(after_power)&&std::isfinite(scaled_power)&&std::isfinite(armor_piercing)&&std::isfinite(hit_scale)&&std::isfinite(wound_scale)&&std::isfinite(health_loss)&&std::isfinite(power_loss)&&before_health>after_health&&after_health>0.f&&before_power>=after_power&&after_power>=0.f&&scaled_power>0.f&&armor_piercing>=0.f&&hit_scale>0.f&&wound_scale>=0.f&&health_loss>0.f&&power_loss>=0.f;
+    }
+    bool same(const MutantCondition& x)const noexcept{return valid()&&x.valid()&&before_health==x.before_health&&before_power==x.before_power&&after_health==x.after_health&&after_power==x.after_power&&scaled_power==x.scaled_power&&armor_piercing==x.armor_piercing&&hit_scale==x.hit_scale&&wound_scale==x.wound_scale&&health_loss==x.health_loss&&power_loss==x.power_loss;}
+};
 }

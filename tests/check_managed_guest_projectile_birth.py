@@ -13,7 +13,8 @@ add=patched.split('void CBulletManager::AddBullet(',1)[1].split('void CBulletMan
 assert 'block_private_discharge(sender_id, sendersweapon_id)' in add, 'private stock AddBullet source isolation is missing'
 assert add.index('block_private_discharge')<add.index('m_Bullets.emplace_back')
 fire=edits[engine/'src/xrGame/WeaponFire.cpp'].decode().split('void CWeapon::FireTrace(',1)[1]
-assert fire.index('block_private_discharge')<fire.index('ChangeCondition(')<fire.index('m_magazine.pop_back()')
+assert fire.index('block_private_discharge')<fire.index('OXRMP_StockTracePrepare(l_cartridge)')<fire.index('FireBullet(')<fire.index('OXRMP_StockTracePop()')
+assert 'ChangeCondition(-GetWeaponDeterioration() * l_cartridge.param_s.impair)' in fire and 'm_magazine.pop_back()' in fire
 mag=edits[engine/'src/xrGame/WeaponMagazined.cpp'].decode()
 start=mag.split('void CWeaponMagazined::FireStart()',1)[1]
 assert start.index('block_private_discharge')<start.index('inherited::FireStart()')

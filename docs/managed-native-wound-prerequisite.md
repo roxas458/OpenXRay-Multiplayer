@@ -60,3 +60,19 @@ active timer cannot replace the previous confirmed durable image. Unknown legacy
 admission; no implicit known-wound migration. No separate bandage-use command, unsupported timed
 medicine influence, global actor0/Lua/UI callback, radiation/psy/armor medkit effects or generic item
 use. Actual native Windows build and in-game treatment validation remain outstanding.
+
+## Actual native stationary boar attack
+
+A closed ordinary living host CAI_Boar can choose its original `ACT_ATTACK` / `stand_attack_` variant
+for a currently visible hostile guest inside actual stock melee distance, if that guest has a
+verified known durable native wound owner and exact current role. This is the original stock stationary
+attack path, without entering the protected actor into stock enemy or squad memory. The actual global
+stock blend playback and its unique `eAnimationHit` marker own a numeric, incarnation-bound intent;
+transient gaps, a changed role, a replaced/restarted clip or an ordinary selected enemy cannot replay
+or redirect an earlier managed clip. Marker distance and both stock FOH axes, actual visibility/
+occlusion, native root bone and stock hit power/direction are verified before the independent queued
+`eHitTypeWound` condition receipt. That receipt uses actual stock AddWound and the same exact
+condition/durable life/checkpoint pipeline as FireWound, including terminal precedence and paid
+treatment. No synthetic periodic hit, ordinary actor0 `HitEntity` Lua/UI, raw EnemyMan registration,
+physical impulse, guest claws overlay, or generic mutant attack types are enabled. Flesh still uses
+stock retreat. This is source-only; native retail Windows testing remains required.

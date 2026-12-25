@@ -149,6 +149,7 @@ int main(int argc,char** argv)try{
     wait("both canonical world streams",[&]{pump();return complete(*a)&&complete(*b);});
     // Managed actions are exact role-owned, not the legacy pending OA verb.
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::use_medkit));
+    CHECK(!host.enable_native_guest_action_host(na::combat_caps)); // no actual native receiver, even on a provisioned exact role
     CHECK(host.enable_native_guest_action_host(na::all_caps));
     auto action_view=[&](Guest& g){return g.ep.native_guest_action_view(*g.offer,g.binding,g.grant,*g.local);};
     auto subscribe_owner=[&](Guest& g){return host.handle_native_guest_action(*g.lease,[&](const na::Accepted& req){
@@ -159,6 +160,7 @@ int main(int argc,char** argv)try{
         b->ep.subscribe_native_guest_action(*b->offer,raven,b->grant,*b->local);
         (void)subscribe_owner(*a);(void)subscribe_owner(*b);
         const auto x=action_view(*a),y=action_view(*b);return x&&y&&x->status==na::Status::idle&&y->status==na::Status::idle;});
+    CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::fire_pm));
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::pickup_medkit)); // old provider did not advertise pickup
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::take_box_medkit)); // no actual box provider enabled
     CHECK(!a->ep.submit_native_guest_action(*a->offer,raven,a->grant,*a->local,na::Verb::use_medkit));
@@ -274,6 +276,8 @@ int main(int argc,char** argv)try{
     weapon_round(na::Verb::reload_pm,8,{true,true,false,8,0});
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::reload_pm));
     weapon_round(na::Verb::equip_pm,9,{true,true,true,8,0});
+    CHECK(!host.enable_native_guest_action_host(na::combat_caps));
+    CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::fire_pm)&&!host.handle_native_guest_action(*a->lease,consume));
     weapon_round(na::Verb::holster_pm,10,{true,true,false,8,0});CHECK(weapon_effects==3);
     std::uint32_t pm_next=11;bool actual_hand=false;
     if(argc==4){
@@ -428,6 +432,7 @@ int main(int argc,char** argv)try{
           !host.native_guest_role_current(old_lease)&&!duplicate.observer_pairing_ready(duplicate_offer));
     CHECK(host.native_guest_role_current(*a->lease)->solved.role==a->solved.role&&host.native_guest_role_current(*b->lease)->solved.role==b->solved.role);
     CHECK(!a->ep.native_guest_action_view(old_offer,fox,old_grant,old_local)&&!action_view(*a));
+    CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::fire_pm)); // old ordinals/effects cannot cross rejoin
     CHECK(!host.handle_native_guest_action(old_lease,consume));
     CHECK(!host.native_guest_dialogue_deferred(old_lease)&&!host.complete_native_guest_dialogue(old_lease,*original,final_choice)&&
           !host.complete_native_guest_dialogue(*a->lease,*original,final_choice));

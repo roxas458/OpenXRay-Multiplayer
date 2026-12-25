@@ -295,6 +295,7 @@ void command(const RescueFrame& f){
 }
 bool native_write_blocked() noexcept {
     if(managed_scripted_emission::ledger().busy())return true;
+    if(native::is_host()&&native::shared_campaign()&&managed_guest_attribution::ledger().blocked())return true;
     if(pending_inventory::managed_world_drop_blocked())return true;
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
     if(typed_stock_quest::native::transaction_active())return true;
@@ -326,6 +327,7 @@ void host_save_started() noexcept {
     }
 }
 void local_lineage_new_game() noexcept {
+    managed_guest_attribution::new_native_game(); // actual stock new-game entry, never a transport reset
     ground_native::reset_stock_world();
     private_route_native::invalidate();
     pending_inventory::native_shutdown();
@@ -339,6 +341,29 @@ void local_lineage_loaded(const void* bytes,std::size_t n) noexcept {
     // No disk or network call while stock ALife restores objects. This is a label,
     // NOT evidence that a guest has loaded/applied the correct world or gear.
     impl::loaded_lineage=dropin_local::opt_in()?dropin_lineage::inspect(bytes,n):dropin_lineage::State{};
+    managed_guest_attribution::stage_loaded(bytes,n); // parse the very same decompressed native reader, inert until loaded graph
+}
+bool managed_attribution_load_completed() noexcept {
+    using namespace impl;
+    try{
+        std::optional<managed_guest_attribution::Context> actual;
+        if(loaded_lineage.kind==dropin_lineage::Kind::marked){
+            const auto world=campaign_world::capture();const auto marked=dropin_local::marker(dropin_local::configured());
+            if(world.valid()&&marked&&*marked==loaded_lineage.id)actual=managed_guest_attribution::Context{world,loaded_lineage.id};
+        }
+        return managed_guest_attribution::complete_native_load(actual);
+    }catch(...){return managed_guest_attribution::complete_native_load({});}
+}
+std::optional<managed_guest_attribution::Bytes> managed_attribution_for_write(const std::optional<dropin_lineage::Payload>& lineage) noexcept {
+    using namespace impl;
+    try{
+        if(!native::is_host()||!native::shared_campaign())return managed_guest_attribution::Bytes{};
+        std::optional<managed_guest_attribution::Context> actual;
+        if(lineage&&loaded_lineage.kind==dropin_lineage::Kind::marked&&*lineage==dropin_lineage::encode(loaded_lineage.id)){
+            const auto world=campaign_world::capture();if(world.valid())actual=managed_guest_attribution::Context{world,loaded_lineage.id};
+        }
+        return managed_guest_attribution::ledger().writer(actual);
+    }catch(...){return {};}
 }
 std::optional<dropin_lineage::Payload> local_lineage_for_write(bool may_enroll) noexcept{
     using namespace impl;
@@ -679,6 +704,55 @@ void managed_condition_fault(std::uint64_t epoch,std::uint64_t level,std::uint32
                u8"Состояние напарника не подтверждено. Загрузите предыдущее проверенное сохранение хоста.");
     }catch(...){r.managed_schedule=false;}
 }
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+namespace impl {
+std::optional<managed_guest_attribution::Context> managed_attribution_context(personal::Guid campaign,const managed_guest_attribution::Target& target){
+    // Fix the actual owner-frame world and lineage. The native caller still
+    // must independently seal exact source/target custody and the genuine
+    // stock receiver readback; this is not a target or fire authority.
+    if(!target.valid()||target.kind!=2||!session()||!native::is_host()||!owner_epoch||owner_epoch!=r.epoch||r.epoch!=target.epoch||r.level!=target.level||
+       !matching_host_actor()||!g_actor->g_Alive()||r.managed_frozen||r.busy||r.committed||r.ticket||manual.held||native::ordinary_host_pending()||
+       checkpoints::travel_active()||loaded_lineage.kind!=dropin_lineage::Kind::marked||loaded_lineage.id!=campaign||
+       target.scene!=private_route_native::scene_serial(&Level())||target.load!=managed_scripted_emission::native_load_serial()||target.frame!=Device.dwFrame)return {};
+    const auto authority=native::companion_authority();const auto world=campaign_world::capture();
+    if(!authority.endpoint||!authority.open()||authority.session!=target.epoch||authority.world!=target.generation||!world.valid())return {};
+    return managed_guest_attribution::Context{world,campaign};
+}
+}
+#endif
+std::optional<managed_guest_attribution::Attempt> managed_attribution_begin(const personal::Binding& member,const managed_guest_attribution::Source& source,const managed_guest_attribution::Target& target,float before) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        if(actions_blocked()||pending_inventory::managed_world_drop_blocked()||managed_scripted_emission::ledger().busy()||member.manifest()!=native::campaign_manifest())return {};
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+        if(typed_stock_quest::native::transaction_active())return {};
+#endif
+        const auto context=impl::managed_attribution_context(member.campaign(),target);
+        return context?managed_guest_attribution::ledger().begin(*context,member,source,target,before):std::nullopt;
+    }catch(...){return {};}
+#else
+    (void)member;(void)source;(void)target;(void)before;return {};
+#endif
+}
+std::optional<managed_guest_attribution::Receipt> managed_attribution_commit(managed_guest_attribution::Attempt& attempt,const managed_guest_attribution::Source& source,const managed_guest_attribution::Target& target,float after,bool alive) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        const auto prior=managed_guest_attribution::ledger().context(attempt);
+        const auto context=prior?impl::managed_attribution_context(prior->campaign,target):std::nullopt;
+        // The current narrow native receiver admits no terminal death path.
+        // A genuine future stock Die/quest proof must be separately composed;
+        // positive HP alone is never permission to infer a death or a kill.
+        if(context&&alive)if(auto receipt=managed_guest_attribution::ledger().commit(attempt,*context,source,target,after,alive))return receipt;
+    }catch(...){}
+#else
+    (void)source;(void)target;(void)after;(void)alive;
+#endif
+    managed_attribution_fault(attempt);return {};
+}
+void managed_attribution_fault(managed_guest_attribution::Attempt& attempt) noexcept{
+    if(const auto fault=managed_guest_attribution::ledger().fault(attempt))
+        managed_condition_fault(fault->target.epoch,fault->target.level,fault->target.generation,fault->context.campaign,fault->context.world);
+}
 void managed_emission_native_history_loaded() noexcept{managed_scripted_emission::native_load_completed();}
 void managed_emission_fault(std::uint64_t epoch,std::uint64_t level,std::uint32_t world) noexcept{
     using namespace impl;
@@ -811,6 +885,7 @@ bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged
     const bool private_input=private_route_native::load_input(slot,bytes,n,tagged);
     // This callback runs before unloading ALife even for ordinary same-map QuickLoad.
     personal_checkpoint_native::finish(false);
+    managed_guest_attribution::begin_native_load(); // actual stock input, not a local candidate file
     ground_native::reset_stock_world(); // never inherit public placement identity across a real stock reader
     pending_inventory::native_shutdown(); // a real native load replaces uncommitted custody, even on the same level
     fence_local(true);r.baseline.clear();loaded_lineage={}; // no inherited authorization during a native restore
@@ -870,6 +945,7 @@ void loaded(const char* slot,const party_disk::Pinned& bytes,bool matched) noexc
             }
         }
     }catch(...){actual.reset();private_loaded.clear();}
+    if(!managed_attribution_load_completed()){actual.reset();private_loaded.clear();Msg("! OXRMP: invalid or foreign native attribution history; shared rejoin withheld");}
     if(!private_route_native::loaded_checkpoint(actual,destination.c_str(),loaded_graph,loaded_node)){actual.reset();private_loaded.clear();}
     if(cold_load){
         try{
@@ -920,7 +996,7 @@ void event_ended(std::uint64_t ticket) noexcept{
 void reset() noexcept{using namespace impl;personal_checkpoint_native::finish(false);owner_epoch=0;fence_local();if(observer_recovery.fenced())private_loaded.clear();observer_recovery.clear();observer_actor_until=0;try{if(uncertain_departure())lock();r=Runtime{};}catch(...){r.ticket=0;r.authorized=false;}}
 bool recovery_required() noexcept {
     using namespace impl;
-    return menu_session::wants_campaign() && (r.managed_frozen || bool(manual.held) || observer_recovery.fenced() || (!session()&&uncertain_departure()));
+    return menu_session::wants_campaign() && (r.managed_frozen || (native::is_host()&&native::shared_campaign()&&managed_guest_attribution::ledger().faulted()) || bool(manual.held) || observer_recovery.fenced() || (!session()&&uncertain_departure()));
 }
 bool blocks_travel() noexcept {
     using namespace impl;

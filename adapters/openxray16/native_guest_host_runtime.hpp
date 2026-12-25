@@ -316,6 +316,24 @@ public:
         (void)actor;(void)pose;(void)step;(void)serial;(void)source;(void)weapon;(void)bone;(void)material;(void)power;(void)ap;(void)dir;return false;
 #endif
     }
+    bool managed_melee_role(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,u64& role){
+        role=0;
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        if(!owner_.owner_thread()||!current())return false;
+        return owner_.frame([&](Registry& registry,const Borrow&){return registry.managed_melee_role(actor,pose,step,role);});
+#else
+        (void)actor;(void)pose;(void)step;return false;
+#endif
+    }
+    bool record_managed_melee(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,u64 serial,
+        const IGameObject& source,const managed_ai_attention_native::MeleeIntent& intent,u16 bone,u16 material,float power,const Fvector& dir){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        if(!owner_.owner_thread()||!current())return false;
+        return owner_.frame([&](Registry& registry,const Borrow&){return registry.record_managed_melee(actor,pose,step,serial,source,intent,bone,material,power,dir);});
+#else
+        (void)actor;(void)pose;(void)step;(void)serial;(void)source;(void)intent;(void)bone;(void)material;(void)power;(void)dir;return false;
+#endif
+    }
     bool managed_zone_ready(const CActor& actor,const native_guest_actor::Observation& pose,u64 step){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         if(!owner_.owner_thread()||!current())return false;
@@ -371,6 +389,13 @@ inline bool managed_projectile_ready(const CActor& actor,const native_guest_acto
 inline bool record_managed_projectile(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,u64 serial,
         const IGameObject& source,const IGameObject& weapon,u16 bone,u16 material,float power,float ap,const Fvector& dir)noexcept{
     try{return runtime().record_managed_projectile(actor,pose,step,serial,source,weapon,bone,material,power,ap,dir);}catch(...){return false;}
+}
+inline bool managed_melee_role(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,u64& role)noexcept{
+    role=0;try{return runtime().managed_melee_role(actor,pose,step,role);}catch(...){role=0;return false;}
+}
+inline bool record_managed_melee(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,u64 serial,
+    const IGameObject& source,const managed_ai_attention_native::MeleeIntent& intent,u16 bone,u16 material,float power,const Fvector& dir)noexcept{
+    try{return runtime().record_managed_melee(actor,pose,step,serial,source,intent,bone,material,power,dir);}catch(...){return false;}
 }
 inline bool managed_zone_ready(const CActor& actor,const native_guest_actor::Observation& pose,u64 step)noexcept{
     try{return runtime().managed_zone_ready(actor,pose,step);}catch(...){return false;}

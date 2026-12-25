@@ -1,6 +1,7 @@
 #pragma once
 #include "party_rollback_file.hpp"
 #include "dropin_lineage.hpp"
+#include "managed_guest_attribution.hpp"
 #include "oxrmp/party_profile.hpp"
 #include <optional>
 
@@ -17,6 +18,7 @@ struct SourceFacts {
     std::uint32_t objects=0,source_size=0;
     party_profile::Guid lineage{};
     std::shared_ptr<const save_world_witness::Sample> world_sample{};
+    std::optional<party_profile::World> attribution_world{};
 };
 namespace detail {
 struct View {
@@ -96,6 +98,12 @@ inline std::optional<SourceFacts> inspect(const void* ptr,std::size_t n) noexcep
         case 9:if(!c.n)return {};break;
         }
     }
+    const auto attribution=managed_guest_attribution::inspect_root(ptr,n);
+    if(attribution.state==managed_guest_attribution::Load::broken)return {};
+    if(attribution.snapshot){
+        if(attribution.snapshot->context.campaign!=f.lineage||attribution.snapshot->context.world.spawn!=f.spawn)return {};
+        f.attribution_world=attribution.snapshot->context.world;
+    }
     return seen==((1u<<0)|(1u<<1)|(1u<<2)|(1u<<5)|(1u<<9))?std::optional<SourceFacts>(f):std::nullopt;
 }
 
@@ -120,7 +128,7 @@ public:
     void clear() noexcept {image_.reset();value_={};published_by_=0;}
     bool remember(const Context& c,std::uint32_t gen,const SourceFacts& f,const party_disk::Pinned& image) noexcept {
         clear();
-        if(!c.valid()||!gen||c.world.spawn!=f.spawn||!f.objects||!f.source_size||!image||!image->receipt||
+        if(!c.valid()||!gen||c.world.spawn!=f.spawn||(f.attribution_world&&!(c.world==*f.attribution_world))||!f.objects||!f.source_size||!image||!image->receipt||
             image->bytes.size()<=sizeof(checkpoint_file::Header))return false;
         checkpoint_file::Header h{};
         std::memcpy(h.data(),image->bytes.data(),sizeof(h));

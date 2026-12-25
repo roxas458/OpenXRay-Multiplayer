@@ -9,12 +9,12 @@ int main(){
     tq::Scope scope{ctx,3,7,9,10,11,12,{4,5},lease.mark(),actor.mark(),scene.mark(),owner.mark(),&npc,&body,&client};
     const tq::BagStamp bags{{&bag,7,100,1,{}},{&story,0,500,2,{}}};
     const stock_quest::View journal{ctx,{},{}};
-    sd::Graph graph{"guide_topic","Talk",0,{}, {}, "",{
-        {"0","Ask","Ask",{}, {}, "", "",{"1"},false},
-        {"1","Can you help?","Can you help?",{}, {}, "", "",{"2","3"},false},
-        {"2","Yes","Yes",{}, {}, "", "",{"4"},false},
-        {"3","No","No",{}, {}, "", "",{},true},
-        {"4","Thank you","Thank you",{}, {}, "", "accept_info",{},false}
+    sd::Graph graph{"guide_topic","Talk",0,{}, {}, {},{
+        {"0","Ask","Ask",{}, {}, {}, "",{"1"},false},
+        {"1","Can you help?","Can you help?",{}, {}, {}, "",{"2","3"},false},
+        {"2","Yes","Yes",{}, {}, {}, "",{"4"},false},
+        {"3","No","No",{}, {}, {}, "",{},true},
+        {"4","Thank you","Thank you",{}, {}, {}, "accept_info",{},false}
     }};
     tq::Definition grant{tq::Kind::grant,"guide_topic","4","accept_info","stock_task","done_info","Thank you",{}, {},{},{"source", "caption","task","objective","1"}};
     sd::Frame f{scope,graph,journal,bags,{"0","1","2","3","4"},{{"4",grant}}, {},"Guide"};
@@ -29,13 +29,13 @@ int main(){
     CHECK(!s.choose(f,ready->token,"2",now));
     offer=s.begin(f,now);CHECK(offer);first=s.choose(f,offer->token,"0",now);CHECK(first&&first->next);
     done=s.choose(f,first->next->token,"3",now);CHECK(done&&!done->quest&&!done->next&&done->selected=="No");
-    auto with_condition=f;with_condition.graph.nodes[2].condition="check_supply";with_condition.reviewed={{"2","medkit"}};
-    offer=s.begin(with_condition,now);CHECK(offer);auto rebound=with_condition;rebound.reviewed["2"]="bread";
+    auto with_condition=f;with_condition.graph.nodes[2].conditions={"check_supply"};with_condition.reviewed={{"2",{{"medkit",true}}}};
+    offer=s.begin(with_condition,now);CHECK(offer);auto rebound=with_condition;rebound.reviewed["2"]={{"bread",true}};
     CHECK(!s.choose(rebound,offer->token,"0",now)&&!s.active()); // same predicate name and boolean, different exact loaded body
     offer=s.begin(f,now);CHECK(offer);auto changed=f;changed.graph.nodes[1].text="Changed";
     CHECK(!s.choose(changed,offer->token,"0",now)&&!s.active());
     offer=s.begin(f,now);CHECK(offer);CHECK(!s.choose(f,offer->token,"0",now+std::chrono::seconds(30)));
-    auto ambiguous=f;ambiguous.graph.nodes[0].next.push_back("5");ambiguous.graph.nodes.push_back({"5","Other","Other",{}, {}, "", "",{},false});ambiguous.eligible.insert("5");
+    auto ambiguous=f;ambiguous.graph.nodes[0].next.push_back("5");ambiguous.graph.nodes.push_back({"5","Other","Other",{}, {}, {}, "",{},false});ambiguous.eligible.insert("5");
     CHECK(sd::valid(ambiguous)&&!s.begin(ambiguous,now)); // divergent original variants cannot be guessed
     // Pure original NPC reply alternatives with the SAME original next
     // choice IDs may share one authoritative host-selected utterance.
@@ -62,7 +62,7 @@ int main(){
     CHECK(first&&first->next);done=s.choose(final_speech,first->next->token,"2",now);
     CHECK(done&&done->quest&&done->quest->phrase=="2"&&done->npc_reply=="Thank you");
     auto closes=final_speech;closes.graph.nodes[2].next.push_back("5");
-    closes.graph.nodes.push_back({"5","Good luck","Good luck",{}, {}, "", "",{},false});closes.eligible.insert("5");
+    closes.graph.nodes.push_back({"5","Good luck","Good luck",{}, {}, {}, "",{},false});closes.eligible.insert("5");
     CHECK(sd::valid(closes));offer=s.begin(closes,now);CHECK(offer);first=s.choose(closes,offer->token,"0",now);CHECK(first&&first->next);
     done=s.choose(closes,first->next->token,"2",now);CHECK(done&&done->quest&&done->npc_reply=="Thank you"&&done->quest->phrase=="2");
     auto close_effect=closes;close_effect.graph.nodes.back().action="second_reward";CHECK(!sd::valid(close_effect));
@@ -131,14 +131,14 @@ int main(){
     auto broke=charged;broke.bags.guest.money=99;broke.bags.guest.custody->money=99;CHECK(!sd::valid(broke));
     // Both wallet snapshots satisfy the inclusive original predicate, yet a
     // previously offered paid choice must not survive the custody change.
-    auto money_checked=charged;money_checked.graph.nodes[2].condition="check_cash";
-    money_checked.reviewed={{"2","money_at_least=100"}};
+    auto money_checked=charged;money_checked.graph.nodes[2].conditions={"check_cash"};
+    money_checked.reviewed={{"2",{{"money_at_least=100",true}}}};
     CHECK(sd::valid(money_checked));offer=pay.begin(money_checked,now);CHECK(offer);
     first=pay.choose(money_checked,offer->token,"0",now);CHECK(first&&first->next);
     auto wallet_changed=money_checked;wallet_changed.bags.guest.money=200;wallet_changed.bags.guest.custody->money=200;
     CHECK(sd::valid(wallet_changed)&&!pay.choose(wallet_changed,first->next->token,"2",now)&&!pay.active());
     offer=pay.begin(money_checked,now);CHECK(offer);
-    auto threshold_changed=money_checked;threshold_changed.reviewed["2"]="money_at_least=200";
+    auto threshold_changed=money_checked;threshold_changed.reviewed["2"]={{"money_at_least=200",true}};
     CHECK(!pay.choose(threshold_changed,offer->token,"0",now)&&!pay.active());
 
     // Canonical stock flags are read from one immutable host snapshot. No
@@ -149,27 +149,58 @@ int main(){
     CHECK(sd::info_predicate(story_flags,witness,"not_received",false)==true);
     CHECK(sd::info_predicate(story_flags,witness,"world_ready",false)==false);
     CHECK(!sd::info_predicate(story_flags,witness,"",false));
-    auto story_checked=f;story_checked.graph.nodes[2].condition="check_story";
-    story_checked.reviewed={{"2","story_has=prior_job_done"}};
+    auto story_checked=f;story_checked.graph.nodes[2].conditions={"check_story"};
+    story_checked.reviewed={{"2",{{"story_has=prior_job_done",true}}}};
     story_checked.info_reads={{"prior_job_done",true}};
     offer=pay.begin(story_checked,now);CHECK(offer);first=pay.choose(story_checked,offer->token,"0",now);
     CHECK(first&&first->next);done=pay.choose(story_checked,first->next->token,"2",now);
     CHECK(done&&done->quest&&done->quest->give_info==grant.give_info&&!pay.active());
     offer=pay.begin(story_checked,now);CHECK(offer);
-    auto stale_flags=story_checked;stale_flags.info_reads["prior_job_done"]=false;stale_flags.eligible.erase("2");
+    auto stale_flags=story_checked;stale_flags.info_reads["prior_job_done"]=false;stale_flags.reviewed["2"].front().passed=false;stale_flags.eligible.erase("2");
     CHECK(!pay.choose(stale_flags,offer->token,"0",now)&&!pay.active());
-    auto masked=story_checked;masked.graph.nodes[3].condition="check_story_other";masked.graph.nodes[3].have={"not_received"};
-    masked.reviewed["3"]="story_has=world_ready";masked.info_reads["world_ready"]=true;
+    auto masked=story_checked;masked.graph.nodes[3].conditions={"check_story_other"};masked.graph.nodes[3].have={"not_received"};
+    masked.reviewed["3"]={{"story_has=world_ready",true}};masked.info_reads["world_ready"]=true;
     masked.info_reads["not_received"]=false;masked.eligible.erase("3");
     offer=pay.begin(masked,now);CHECK(offer);
-    auto hidden_change=masked;hidden_change.info_reads["world_ready"]=false;
+    auto hidden_change=masked;hidden_change.info_reads["world_ready"]=false;hidden_change.reviewed["3"].front().passed=false;
     // XML keeps that sibling ineligible both before and after the canonical
     // predicate changed. The unchanged combined eligibility is insufficient.
     CHECK(!pay.choose(hidden_change,offer->token,"0",now)&&!pay.active());
     offer=pay.begin(story_checked,now);CHECK(offer);
-    auto rebound_flag=story_checked;rebound_flag.reviewed["2"]="story_has=world_ready";
+    auto rebound_flag=story_checked;rebound_flag.reviewed["2"]={{"story_has=world_ready",true}};
     rebound_flag.info_reads={{"world_ready",true}};
     CHECK(!pay.choose(rebound_flag,offer->token,"0",now)&&!pay.active());
+
+    // Every exact independent predicate is captured even when the previous
+    // one is false. Unsupported trailing code is not hidden by short circuit.
+    const std::vector<std::string> conjunction{"has_item","has_money","has_story"};
+    const std::vector<bool> results{false,true,true};
+    sd::PredicateReads captured;std::size_t visited=0;
+    auto conjunction_result=sd::callback_conjunction(conjunction,true,captured,[&](const std::string& callback,std::string& shape)->std::optional<bool>{
+        if(callback!=conjunction.at(visited))return {};shape=callback;return results.at(visited++);
+    });
+    CHECK(conjunction_result==false&&visited==3&&captured.size()==3&&!captured[0].passed&&captured[1].passed&&captured[2].passed);
+    sd::PredicateReads rejected;visited=0;
+    CHECK(!sd::callback_conjunction(conjunction,false,rejected,[&](const std::string& callback,std::string& shape)->std::optional<bool>{
+        shape=callback;if(++visited==2)return {};return false;
+    })&&visited==2&&rejected.empty());
+    CHECK(!sd::condition_names({"duplicate","duplicate"}));
+    auto multi=f;multi.graph.conditions={"ready","has_wallet"};
+    multi.reviewed[""]={{"story_has=world_ready",true},{"money_at_least=100",true}};
+    multi.graph.nodes[2].conditions={"has_item","has_flag"};
+    multi.reviewed["2"]={{"medkit",true},{"story_has=prior_job_done",true}};
+    multi.info_reads={{"world_ready",true},{"prior_job_done",true}};
+    CHECK(sd::valid(multi));offer=pay.begin(multi,now);CHECK(offer);first=pay.choose(multi,offer->token,"0",now);CHECK(first&&first->next);
+    done=pay.choose(multi,first->next->token,"2",now);CHECK(done&&done->quest&&done->quest->give_info==grant.give_info);
+    auto missing_review=multi;missing_review.reviewed["2"].pop_back();CHECK(!sd::valid(missing_review));
+    auto wrong_eligibility=multi;wrong_eligibility.reviewed["2"].front().passed=false;CHECK(!sd::valid(wrong_eligibility));
+    auto blocked_topic=multi;blocked_topic.reviewed[""].front().passed=false;CHECK(!sd::valid(blocked_topic));
+    offer=pay.begin(multi,now);CHECK(offer);auto reordered=multi;std::reverse(reordered.graph.nodes[2].conditions.begin(),reordered.graph.nodes[2].conditions.end());
+    std::reverse(reordered.reviewed["2"].begin(),reordered.reviewed["2"].end());CHECK(!pay.choose(reordered,offer->token,"0",now)&&!pay.active());
+    auto blocked_answer=multi;blocked_answer.reviewed["2"].front().passed=false;blocked_answer.eligible.erase("2");
+    CHECK(sd::valid(blocked_answer));offer=pay.begin(blocked_answer,now);CHECK(offer);
+    auto masked_second=blocked_answer;masked_second.reviewed["2"].back().passed=false;masked_second.info_reads["prior_job_done"]=false;
+    CHECK(sd::valid(masked_second)&&!pay.choose(masked_second,offer->token,"0",now)&&!pay.active());
 
     // Actual action-only info source: the loaded XML has no give_info
     // element, only the exactly reviewed first-speaker Lua action.

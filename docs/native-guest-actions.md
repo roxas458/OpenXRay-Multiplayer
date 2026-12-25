@@ -171,3 +171,29 @@ role/world is replaced or recovery is resolved. The complete actual bag proof
 still includes every gear row, active hand, ammunition, condition, money and
 native item identity. First-armed R/T/Y projections therefore invalidate only
 the old choice, not subsequent supported original info and finite-money tasks.
+
+### Reserved, explicitly disabled native combat action contract
+
+The staged OV11 codec describes one future `fire_pm` intent with the same
+exact role ACK and strictly next ordinal, and a 250 ms original host-arrival
+admission bound. It has no peer-selected target, position, damage, weapon ID,
+quantity, held trigger or synthetic projectile data. The optional op5 combat
+receipt is separate from unchanged supply/weapon op2–4. A future applied
+receipt must match the exact original ordinal and owner, monotonic committed
+native source/receiver serial, actual previously held PM inventory and exact
+one-round decrease with unchanged reserve, hand and supply counts. A magazine
+decrement alone or a detached native projectile/target probe is not a genuine
+discharge. This contract does **not** enable firing: the production host
+capability mask still rejects `fire_pm_cap`, the reserved subscription is
+ignored, decoded requests are denied before owner callback, and the guest
+has no trigger or combat subscription. Only a future verified actual native
+source, target receiver and durable ledger commit can activate it.
+
+For all existing actions, an exact actually issued grant's request can arrive
+while its separate ACK was never admitted. The host checks its bounded own
+issued-grant history under the same retained exact live role and consumes the
+next ordinal only as a **definitive stale, no-effect response**. An unknown
+copy, different identity, retired/reconnected role or invented solver step
+cannot create an action or a fresh ACK. A later fresh ACK can deliver that
+response; no old native action is queued or replayed. These are source and
+registered adapter fixture checks, not a completed native combat playtest.

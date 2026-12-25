@@ -150,6 +150,7 @@ public:
         if(!thread()||phase_!=Phase::writing)return false;
         try{
             if(slot!=slot_name(route_)||!same_live(live)||facts.source_size!=n||facts.spawn!=route_.source.party.world.spawn||facts.lineage!=route_.source.campaign||
+               (facts.attribution_world&&!(route_.source.party.world==*facts.attribution_world))||
                !facts.world_sample||!(facts.world_sample->party==target_scope())||!facts.objects||facts.objects!=facts.world_sample->objects.size()||
                !facts.world_sample->object_digest||!facts.world_sample->journal.bytes||!facts.world_sample->journal.digest)return fail();
             const auto exact=detail::serialized(bytes,n,route_.actor_target.actor,route_.actor_target.section);

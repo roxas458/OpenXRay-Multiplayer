@@ -13,6 +13,8 @@ def edits(engine, prior):
     form=engine/'src/xrEngine/xr_collide_form.h'
     fire=engine/'src/xrGame/WeaponFire.cpp'
     magazined=engine/'src/xrGame/WeaponMagazined.cpp'
+    weapon_header=engine/'src/xrGame/Weapon.h'
+    dispersion=engine/'src/xrGame/WeaponDispersion.cpp'
     shooting=engine/'src/xrGame/ShootingObject.cpp'
     # Reject actual private stock entry before any ordinary ammo, wear,
     # sound, state, RNG or HUD callback. AddBullet alone is too late:
@@ -22,9 +24,49 @@ def edits(engine, prior):
     data.pBullet = &bullet;'''
     query=b'''    bool const result = Level().ObjectSpace.RayQuery(
         storage, RD, CBulletManager::firetrace_callback, &data, CBulletManager::test_callback, NULL);'''
+    # Extract the exact pinned stock tracer/condition block and exact final
+    # magazine pop, preserving each source byte and their ordinary ordering.
+    # The private LocalPM may use these same engine methods ONLY behind its
+    # separate sealed actual receiver receipt; ordinary FireTrace stays fenced.
+    original=prior.get(fire,fire.read_bytes()).replace(b'\r\n',b'\n')
+    start=b'    VERIFY(u16(-1) != l_cartridge.bullet_material_idx);'
+    end=b'    float fire_disp = 0.f;'
+    tail_start=b'    // Ammo\n    m_magazine.pop_back();'
+    tail_end=b'\n}\n\nvoid CWeapon::StopShooting()'
+    if any(original.count(mark)!=1 for mark in (start,end,tail_start,tail_end)):
+        raise SystemExit('Unexpected pinned native stock trace extraction')
+    prepare=original[original.index(start):original.index(end)]
+    pop=original[original.index(tail_start):original.index(tail_end)]
+    if b'ChangeCondition(-GetWeaponDeterioration() * l_cartridge.param_s.impair)' not in prepare or b'--iAmmoElapsed' not in pop:
+        raise SystemExit('Lost stock tracer/wear or magazine pop')
+    methods=(b'void CWeapon::OXRMP_StockTracePrepare(CCartridge& l_cartridge)\n{\n'+prepare.rstrip()+b'\n}\n\n'
+             b'void CWeapon::OXRMP_StockTracePop()\n{\n'+pop+b'\n}\n\n')
     return {
+        weapon_header:patch(weapon_header,[(b'class CWeaponMagazined;',b'class CWeaponMagazined;\nnamespace oxrmp::managed_supply {class LocalPM;}'),
+            (b'    virtual void FireTrace(const Fvector& P, const Fvector& D);',b'''    virtual void FireTrace(const Fvector& P, const Fvector& D);
+private:
+    friend class oxrmp::managed_supply::LocalPM;
+    void OXRMP_StockTracePrepare(CCartridge&);
+    void OXRMP_StockTracePop();
+    float OXRMP_StockConditionDispersionAt(float condition) const;
+    float OXRMP_StockBaseDispersionAt(float cartridge_k,float condition);
+protected:''')]),
+        dispersion:patch(dispersion,[(b'    return (1.f + fireDispersionConditionFactor * (1.f - GetCondition()));',b'''    return OXRMP_StockConditionDispersionAt(GetCondition());
+}
+
+float CWeapon::OXRMP_StockConditionDispersionAt(float condition) const
+{
+    return (1.f + fireDispersionConditionFactor * (1.f - condition));'''),
+            (b'    return fireDispersionBase * cur_silencer_koef.fire_dispersion * cartridge_k * GetConditionDispersionFactor();',b'''    return OXRMP_StockBaseDispersionAt(cartridge_k,GetCondition());
+}
+
+float CWeapon::OXRMP_StockBaseDispersionAt(float cartridge_k,float condition)
+{
+    return fireDispersionBase * cur_silencer_koef.fire_dispersion * cartridge_k * OXRMP_StockConditionDispersionAt(condition);''')]),
         fire:patch(fire,[(b'#include "Weapon.h"',b'#include "Weapon.h"\n#include "managed_projectile_hooks.hpp"'),
-            (b'void CWeapon::FireTrace(const Fvector& P, const Fvector& D)\n{\n',b'void CWeapon::FireTrace(const Fvector& P, const Fvector& D)\n{\n'+source_guard)]),
+            (b'void CWeapon::FireTrace(const Fvector& P, const Fvector& D)\n{\n',b'void CWeapon::FireTrace(const Fvector& P, const Fvector& D)\n{\n'+source_guard),
+            (prepare,b'    OXRMP_StockTracePrepare(l_cartridge);\n\n'),(pop,b'    OXRMP_StockTracePop();\n'),
+            (b'void CWeapon::StopShooting()',methods+b'void CWeapon::StopShooting()')]),
         magazined:patch(magazined,[(b'#include "WeaponMagazined.h"',b'#include "WeaponMagazined.h"\n#include "managed_projectile_hooks.hpp"'),
             (b'void CWeaponMagazined::FireStart()\n{\n',b'void CWeaponMagazined::FireStart()\n{\n'+source_guard),
             (b'void CWeaponMagazined::state_Fire(float dt)\n{\n',b'void CWeaponMagazined::state_Fire(float dt)\n{\n'+source_guard)]),

@@ -25,6 +25,24 @@ int main(){
     Context host{{{31,32},{41,42}},99,55};
     const auto raw=stream();auto source=inspect(raw.data(),raw.size());
     CHECK(source&&source->spawn==host.world.spawn&&source->game_time==1234567&&source->objects==1);
+    // Actual optional history travels within the same stock payload. No
+    // old actor IDs/paths are looked up, and the original source witness
+    // may not publish a foreign campaign or graph history.
+    namespace ga=managed_guest_attribution;
+    const personal::Guid campaign{73,74};const auto lineage=dropin_lineage::encode(campaign);
+    const ga::Target target{99,55,1,1,5,6,7,8,9,2,10};
+    const ga::Snapshot history{{host.world,campaign},{{1,{81,82},target,.9f,.7f,true}}};
+    auto with_history=raw;tlv(with_history,dropin_lineage::tag,Bytes(lineage.begin(),lineage.end()));
+    const auto history_bytes=ga::encode(history);CHECK(!history_bytes.empty());tlv(with_history,ga::chunk_tag,history_bytes);
+    auto source_history=inspect(with_history.data(),with_history.size());CHECK(source_history&&source_history->attribution_world&&*source_history->attribution_world==host.world);
+    const std::uint8_t opaque_history[]={9,4,7};checkpoint_file::Header hd_history{UINT32_MAX,7,static_cast<std::uint32_t>(with_history.size())};
+    auto history_image=party_disk::capture(hd_history.data(),opaque_history,sizeof(opaque_history));CHECK(history_image);
+    Stage history_stage;auto foreign_graph=host;foreign_graph.world.graph[0]++;
+    CHECK(!history_stage.remember(foreign_graph,1,*source_history,history_image)&&history_stage.remember(host,1,*source_history,history_image));
+    auto foreign_history=history;foreign_history.context.campaign[0]++;
+    auto foreign=raw;tlv(foreign,dropin_lineage::tag,Bytes(lineage.begin(),lineage.end()));tlv(foreign,ga::chunk_tag,ga::encode(foreign_history));
+    CHECK(!inspect(foreign.data(),foreign.size()));
+    foreign=with_history;foreign.back()^=1;CHECK(!inspect(foreign.data(),foreign.size()));
     auto bad=raw;bad.pop_back();CHECK(!inspect(bad.data(),bad.size()));bad=raw;bad[8]=8;CHECK(!inspect(bad.data(),bad.size()));
     bad=raw;bad[15]|=128;CHECK(!inspect(bad.data(),bad.size())); // compressed spawn root
     bad=raw;tlv(bad,5,Bytes(16,0));CHECK(!inspect(bad.data(),bad.size()));

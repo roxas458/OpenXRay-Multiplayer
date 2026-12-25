@@ -10,6 +10,7 @@
 #include "xrServer.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "object_factory.h"
+#include "managed_ai_attention_hooks.hpp"
 #include <atomic>
 #include <cmath>
 #include <chrono>
@@ -29,7 +30,10 @@
 #include "managed_medkit_native.hpp"
 #include "managed_projectile_hooks.hpp"
 #include "host_agent_source.hpp"
+#include "campaign_native.hpp"
+#include "xrServerEntities/clsid_game.h"
 #include "ai/stalker/ai_stalker.h"
+#include "ai/monsters/boar/boar.h"
 #include "Weapon.h"
 #include "MosquitoBald.h"
 #include "managed_zone_damage_native.hpp"
@@ -146,7 +150,7 @@ private:
         std::optional<personal::State> wound_seed;
         bool wound_fresh{},wound_bound{},wound_known{},wound_capture_fault{};
         managed_medkit::Restore medkit;
-        managed_projectile::Queue projectiles;
+        managed_projectile::Queue projectiles,melee;
         managed_zone_damage::Queue zones;
         u64 damage_order{};
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
@@ -510,7 +514,7 @@ private:
             auto* r=find(h);u64 step{};
             if(!r||!r->managed||!r->participant||!r->participant->body_native_exact(step)||
                !sample_managed_life(r,lease,binding,step))return false;
-            if(r->managed->projectiles.pending()||r->managed->zones.pending())return false; // no new write before genuine pending impact is observed
+            if(r->managed->projectiles.pending()||r->managed->melee.pending()||r->managed->zones.pending())return false; // no new write before genuine pending impact is observed
             if(r->managed->medkit.active()||r->participant->wound_medicine_.active()||r->managed->medkit_fault)return false; // active stock-rate restoration is not durable yet
             // The exact body clock was consumed by sample_managed_life.
             // Persist known wounds only through the bound real stock bag
@@ -712,7 +716,7 @@ public:
         if(!r||r!=row||!r->actor||!r->managed||!r->participant)return se::Result::unavailable;
         // Never reorder the scripted effect ahead of already observed stock
         // damage or a pending personal action. Refuse before consuming serial.
-        if(r->managed->projectiles.pending()||r->managed->zones.pending()||r->managed->medkit.active()||r->participant->wound_medicine_.active()||r->managed->medkit_request||
+        if(r->managed->projectiles.pending()||r->managed->melee.pending()||r->managed->zones.pending()||r->managed->medkit.active()||r->participant->wound_medicine_.active()||r->managed->medkit_request||
            r->managed->drop_pending||r->managed->medkit_fault)return se::Result::unavailable;
         if(sheltered){
             if(!source_current()||!ledger.begin(pulse))return se::Result::unavailable;
@@ -797,6 +801,23 @@ public:
         return queue_managed_projectile(target,pose,step,serial,source,weapon,bone,material,power,ap,dir);
 #else
         (void)target;(void)pose;(void)step;(void)serial;(void)source;(void)weapon;(void)bone;(void)material;(void)power;(void)ap;(void)dir;return false;
+#endif
+    }
+    bool managed_melee_role(const CActor& target,const Observation& pose,u64 step,u64& role){
+        role=0;
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        const auto* r=melee_owner(target,pose,step);if(!r||!r->managed->exact.managed)return false;
+        role=r->managed->exact.managed->role;return role!=0;
+#else
+        (void)target;(void)pose;(void)step;return false;
+#endif
+    }
+    bool record_managed_melee(const CActor& target,const Observation& pose,u64 step,u64 serial,
+            const IGameObject& source,const managed_ai_attention_native::MeleeIntent& intent,u16 bone,u16 material,float power,const Fvector& dir){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        return queue_managed_melee(target,pose,step,serial,source,intent,bone,material,power,dir);
+#else
+        (void)target;(void)pose;(void)step;(void)serial;(void)source;(void)intent;(void)bone;(void)material;(void)power;(void)dir;return false;
 #endif
     }
     bool managed_zone_ready(const CActor& target,const Observation& pose,u64 step){

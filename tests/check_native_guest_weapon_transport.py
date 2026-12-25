@@ -8,7 +8,7 @@ viewer=(r/'adapters/openxray16/static_surface_native.inc').read_text()
 panel=(r/'adapters/openxray16/managed_action_panel.hpp').read_text()
 display=(r/'adapters/openxray16/managed_action_display.hpp').read_text()
 assert 'weapon_caps=box_caps|reload_pm_cap|equip_pm_cap|holster_pm_cap' in codec
-assert 'using Caps=std::uint16_t' in codec and 'start(r.weapon?4:r.supplies?3:2,r.ack)' in codec
+assert 'using Caps=std::uint16_t' in codec and 'start(r.combat?5:r.weapon?4:r.supplies?3:2,r.ack)' in codec
 assert 'weapon?15:supplies?10:8' in codec and 'if(!r.weapon&&(r.value.weapon.known' in codec
 assert 'weapon_state(const personal::State& state)' in codec and 'weapon_follows' in codec and 'b.reserve+moved==a.reserve' in codec
 assert 'if(!a.seen&&req->verb==na::Verb::subscribe_weapon)' in impl and 'a.weapon_protocol=true' in impl

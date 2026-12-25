@@ -276,10 +276,10 @@ bool sample_managed_life(Row* r,const Lease& lease,const personal::Binding& bind
             party_rollback::managed_presence(m.native_life,lease.body_lifetime());
             m.damage_armed=false;
             if(advanced&&!p.apply_static_impact(current_step,current_step,false))return fault();
-            if(advanced){m.projectiles.clear();m.zones.clear();} // absent current acknowledged role: never apply stale native impact
+            if(advanced){m.projectiles.clear();m.melee.clear();m.zones.clear();} // absent current acknowledged role: never apply stale native impact
         }else{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
-            // Both actual stock event lanes were captured at the preceding
+            // All actual stock event lanes were captured at the preceding
             // solved step. Apply their exact local order before a NEW solver
             // contact; the terminal sample still wins every downstream step.
             if(advanced&&!consume_managed_damage(*r,current_step,exact_ack))return fault();

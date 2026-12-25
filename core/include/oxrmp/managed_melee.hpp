@@ -1,0 +1,32 @@
+#pragma once
+#include <cstdint>
+namespace oxrmp::managed_ai_attention_native {
+// Numeric closed stock boar intention, not a pointer in EnemyMan. A
+// discontinuity clears authorization and a newly armed approach cannot
+// receive a hit marker from an earlier playback, even for the same guest.
+struct MeleeKey {
+    std::uint64_t epoch{},birth{},incarnation{},role{};std::uint32_t client{};
+    std::uint16_t guest{},npc{};
+    bool active()const noexcept{return epoch&&birth&&incarnation&&role&&client&&guest&&npc&&guest!=npc&&guest!=UINT16_MAX&&npc!=UINT16_MAX;}
+    bool same(const MeleeKey& b)const noexcept{return active()&&b.active()&&epoch==b.epoch&&birth==b.birth&&incarnation==b.incarnation&&role==b.role&&client==b.client&&guest==b.guest&&npc==b.npc;}
+};
+struct MeleeIntent {
+    MeleeKey key{};std::uint64_t generation{};
+    bool active()const noexcept{return key.active()&&generation;}
+    bool same(const MeleeIntent& b)const noexcept{return active()&&b.active()&&generation==b.generation&&key.same(b.key);}
+    void clear()noexcept{key={};}
+    bool arm(const MeleeKey& k)noexcept{
+        if(!k.active()){clear();return false;}
+        if(key.same(k))return true;
+        if(generation==UINT64_MAX){clear();return false;}
+        ++generation;key=k;return true;
+    }
+};
+struct MeleePlayback {
+    MeleeIntent intent;std::uint32_t motion{},started{};std::uint64_t handled{};bool marked{};
+    bool consume(unsigned ordinal)noexcept{
+        if(!marked||!intent.active()||ordinal>=64)return false;
+        const auto bit=std::uint64_t(1)<<ordinal;if(handled&bit)return false;handled|=bit;return true;
+    }
+};
+}

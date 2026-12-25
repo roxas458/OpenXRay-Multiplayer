@@ -424,32 +424,33 @@ std::optional<DeferredHandoff>& handoff(){static std::optional<DeferredHandoff> 
 #endif
 
 std::optional<bool> graph_predicate(const sd::InfoFlags& known,sd::InfoReads& reads,const std::vector<std::string>& have,const std::vector<std::string>& lacks,
-    const std::string& callback,const std::optional<Supplies>& member,const Bag& stamped,
-    std::optional<std::uint32_t> wallet,std::string& identity){
+    const std::vector<std::string>& callbacks,const std::optional<Supplies>& member,const Bag& stamped,
+    std::optional<std::uint32_t> wallet,sd::PredicateReads& identities){
     bool allowed=true;
     for(const auto& flag:have){const auto pass=sd::info_predicate(known,reads,flag,true);if(!pass)return {};if(!*pass)allowed=false;}
     for(const auto& flag:lacks){const auto pass=sd::info_predicate(known,reads,flag,false);if(!pass)return {};if(!*pass)allowed=false;}
-    if(callback.empty())return allowed;
-    if(!GEnv.ScriptEngine)return {};
-    const auto checked=stock_script_shape::review(GEnv.ScriptEngine->lua(),callback,stock_script_shape::Role::dialogue_condition);
-    if(!checked||checked->debit||checked->credit||checked->money||checked->money_transfer||checked->to_contact||checked->info_give||
-       unsigned(bool(checked->required))+unsigned(bool(checked->minimum_money))+unsigned(bool(checked->info_test))!=1)return {};
-    if(checked->info_test){
-        const auto& source=*checked->info_test;
-        const auto pass=sd::info_predicate(known,reads,source.id,source.expects_present());
-        if(!pass)return {};
-        identity=source.identity();
-        return allowed&&*pass;
-    }
-    if(checked->minimum_money){
-        const auto enough=verified_money_at_least(stamped,wallet,*checked->minimum_money);
-        if(!enough)return {}; // unknown source is not an insufficient balance
-        identity="money_at_least="+std::to_string(*checked->minimum_money);
-        return allowed&&*enough;
-    }
-    if(!member)return {};
-    identity=std::string(stock_script_shape::section(*checked->required));
-    return allowed&&member->count(*checked->required);
+    return sd::callback_conjunction(callbacks,allowed,identities,[&](const std::string& callback,std::string& identity)->std::optional<bool>{
+        if(!GEnv.ScriptEngine)return {};
+        const auto checked=stock_script_shape::review(GEnv.ScriptEngine->lua(),callback,stock_script_shape::Role::dialogue_condition);
+        if(!checked||checked->debit||checked->credit||checked->money||checked->money_transfer||checked->to_contact||checked->info_give||
+           unsigned(bool(checked->required))+unsigned(bool(checked->minimum_money))+unsigned(bool(checked->info_test))!=1)return {};
+        if(checked->info_test){
+            const auto& source=*checked->info_test;
+            const auto pass=sd::info_predicate(known,reads,source.id,source.expects_present());
+            if(!pass)return {};
+            identity=source.identity();
+            return *pass;
+        }
+        if(checked->minimum_money){
+            const auto enough=verified_money_at_least(stamped,wallet,*checked->minimum_money);
+            if(!enough)return {}; // unknown source is not an insufficient balance
+            identity="money_at_least="+std::to_string(*checked->minimum_money);
+            return *enough;
+        }
+        if(!member)return {};
+        identity=std::string(stock_script_shape::section(*checked->required));
+        return member->count(*checked->required)!=0;
+    });
 }
 std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,ActorReader read_actor,const std::string* topic=nullptr,std::vector<sd::Frame>* other_topics=nullptr){
     const auto host=read_actor(ticket,witness);const auto* s=host?&host->scope:nullptr;auto view=canonical();if(!s||!view||!g_actor||!callbacks_clear(*g_actor))return {};
@@ -479,17 +480,17 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         CPhraseDialog actual;actual.Load(name);if(!metadata::loaded_graph(actual,*graph))continue;
         const auto roles=sd::roles(*graph);if(!roles)continue;
         sd::Frame frame{proof,std::move(*graph),*view,{*gb,*hb,npc_cash},{},{},{},npc_label};
-        std::string topic_shape;const auto allowed=graph_predicate(*known,frame.info_reads,frame.graph.have,frame.graph.lacks,frame.graph.condition,member,*gb,wallet,topic_shape);
+        sd::PredicateReads topic_shape;const auto allowed=graph_predicate(*known,frame.info_reads,frame.graph.have,frame.graph.lacks,frame.graph.conditions,member,*gb,wallet,topic_shape);
         if(!allowed||!*allowed)continue;
-        if(!frame.graph.condition.empty())frame.reviewed.emplace("",std::move(topic_shape));
+        if(!frame.graph.conditions.empty())frame.reviewed.emplace("",std::move(topic_shape));
         std::map<std::string,CGameTask*> roots;bool unsupported=false;
         for(auto& n:frame.graph.nodes){
             const auto& raw=(n.id=="0"&&!frame.graph.caption.empty())?frame.graph.caption:n.text;
             n.label=dialogue_view::label(StringTable().translate(raw.c_str()).c_str(),dialogue_hud::russian(),dialogue_label_max);
             if(!valid_dialogue_label(n.label)){unsupported=true;break;}
-            std::string condition_shape;const auto pass=graph_predicate(*known,frame.info_reads,n.have,n.lacks,n.condition,member,*gb,wallet,condition_shape);
+            sd::PredicateReads condition_shape;const auto pass=graph_predicate(*known,frame.info_reads,n.have,n.lacks,n.conditions,member,*gb,wallet,condition_shape);
             if(!pass){unsupported=true;break;}
-            if(!n.condition.empty())frame.reviewed.emplace(n.id,std::move(condition_shape));
+            if(!n.conditions.empty())frame.reviewed.emplace(n.id,std::move(condition_shape));
             if(*pass)frame.eligible.insert(n.id);
             if(!*pass)continue;
             // Keep the original loaded Graph unchanged. For an original
@@ -712,18 +713,18 @@ bool recheck_handoff_source(const DeferredHandoff& p,const gs::HostActorView& ho
     if(!graph)return false;CPhraseDialog actual;actual.Load(d.dialogue.c_str());if(!metadata::loaded_graph(actual,*graph))return false;
     const auto member=member_supplies(*host.actor,host.scope,before.bags.guest);
     const auto wallet=current.custody?personal_currency::native::managed_wallet(ticket,witness,host.scope,*current.custody):std::nullopt;
-    sd::InfoReads reads;std::set<std::string> eligible;std::map<std::string,std::string> reviewed;
-    std::string identity;
-    const auto allowed=graph_predicate(*known,reads,graph->have,graph->lacks,graph->condition,member,before.bags.guest,wallet,identity);
+    sd::InfoReads reads;std::set<std::string> eligible;sd::ReviewedConditions reviewed;
+    sd::PredicateReads identity;
+    const auto allowed=graph_predicate(*known,reads,graph->have,graph->lacks,graph->conditions,member,before.bags.guest,wallet,identity);
     if(!allowed||!*allowed)return false;
-    if(!graph->condition.empty())reviewed.emplace("",std::move(identity));
+    if(!graph->conditions.empty())reviewed.emplace("",std::move(identity));
     for(auto& n:graph->nodes){
         const auto& raw=(n.id=="0"&&!graph->caption.empty())?graph->caption:n.text;
         n.label=dialogue_view::label(StringTable().translate(raw.c_str()).c_str(),dialogue_hud::russian(),dialogue_label_max);
-        std::string shape;
-        const auto pass=graph_predicate(*known,reads,n.have,n.lacks,n.condition,member,before.bags.guest,wallet,shape);
+        sd::PredicateReads shape;
+        const auto pass=graph_predicate(*known,reads,n.have,n.lacks,n.conditions,member,before.bags.guest,wallet,shape);
         if(!pass)return false;
-        if(!n.condition.empty())reviewed.emplace(n.id,std::move(shape));
+        if(!n.conditions.empty())reviewed.emplace(n.id,std::move(shape));
         if(*pass)eligible.insert(n.id);
     }
     if(!(*graph==p.visit.graph)||reads!=p.visit.info_reads||eligible!=p.visit.eligible||reviewed!=p.visit.reviewed)return false;

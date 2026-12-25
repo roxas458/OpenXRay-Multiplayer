@@ -18,6 +18,18 @@ std::optional<native_guest_role::Frame> action_host_ack(ENetPeer* peer,const Pro
     if(now-r.acknowledged->at>=native_guest_view_ttl)return {};
     return retained;
 }
+// A request can arrive with a real issued grant whose separate ACK was
+// not admitted (e.g. original grant age elapsed during a reliable gap).
+// Identify that bounded issued copy only to consume a definite stale
+// ordinal. It must not mint/refresh the role or authorize the provider.
+bool action_issued_request_known(ENetPeer* peer,const Probe& p,const native_guest_role::Frame& request,Clock::time_point now)const{
+    namespace nr=native_guest_role;namespace na=native_guest_action;
+    if(!action_host_retained_ack(peer,p,now))return false;
+    const auto current=host_role_scope(peer,p,now);const auto& role=p.control->native_guest.role;
+    if(!current||!role.solved||!nr::follows(request.scope,*current)||request.solved.role!=role.solved->role||request.solved.step>role.solved->step)return false;
+    for(const auto& issued:role.issued)if(issued&&now>=issued->at&&na::issued_ack_copy(issued->frame,request))return true;
+    return false;
+}
 // Channel zero already delivered the reliable result once. If live actor/
 // game observations temporarily age out on the guest, keep the historical
 // result for this exact installed socket/owner/role only. UI and all further
@@ -51,7 +63,7 @@ bool action_dialogue_blocks_host(const Probe& p)const{
     return d.pending||d.handling||d.deferred||(d.response&&d.response->first)||nd::has_offer(d.current.status)||d.current.status==nd::Status::recovery;
 }
 void action_expire(NativeGuestStage::ActionStage& a,Clock::time_point now){
-    if(a.pending&&(now<a.received||now-a.received>=std::chrono::milliseconds(1800))){
+    if(a.pending&&(now<a.received||now-a.received>=std::chrono::milliseconds(native_guest_action::request_ttl_ms(a.pending->verb)))){
         a.response=std::make_pair(a.pending->ordinal,native_guest_action::Outcome{native_guest_action::Status::stale});a.pending.reset();
     }
 }
@@ -81,11 +93,14 @@ bool service_native_guest_action(const ENetEvent& e,const std::uint8_t* d,std::s
     if(server){
         const auto req=na::wire::request(d,n);if(!req)return true;
         auto it=probes.find(e.peer);if(it==probes.end()||!it->second.control)return true;auto& p=it->second;
-        const auto retained=action_host_retained_ack(e.peer,p,now);if(!retained||!na::same_ack(*retained,req->ack))return true;
+        const auto retained=action_host_retained_ack(e.peer,p,now);if(!retained)return true;
+        const bool exact_ack=na::same_ack(*retained,req->ack);
+        if(!exact_ack&&!action_issued_request_known(e.peer,p,req->ack,now))return true;
         const auto ack=action_host_ack(e.peer,p,now);
         auto& a=p.control->native_guest.managed_action;
         if(na::subscription(req->verb)){
-            if(!ack)return true; // ordinal zero is nonmutating and can be requested again
+            if(req->verb==na::Verb::subscribe_combat)return true; // staged codec only, no native provider or negotiated fire capability
+            if(!ack||!exact_ack)return true; // ordinal zero is nonmutating and can be requested again
             if(!a.seen&&req->verb==na::Verb::subscribe_pickup)a.pickup_protocol=true;
             if(!a.seen&&req->verb==na::Verb::subscribe_supplies){a.pickup_protocol=true;a.supply_protocol=true;}
             if(!a.seen&&req->verb==na::Verb::subscribe_boxes){a.pickup_protocol=true;a.supply_protocol=true;a.box_protocol=true;}
@@ -104,14 +119,19 @@ bool service_native_guest_action(const ENetEvent& e,const std::uint8_t* d,std::s
         // Exact already acknowledged ordinal arrived just after its issued
         // grant aged out. Return a definite no-effect stale receipt after a
         // fresh ACK; never silently lose the ordinal or execute it later.
-        if(!ack){a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::stale});return true;}
+        if(!ack||!exact_ack){a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::stale});return true;}
         if(a.recovery){a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::recovery});return true;}
+        // A decoded staged fire intent is never queued for the stock
+        // owner frame. Explicit native source+receiver+ledger admission is
+        // still missing; only a definite denial may consume this ordinal.
+        if(na::combat_verb(req->verb)){a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::denied});return true;}
         if(action_dialogue_blocks_host(p)){a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::denied});return true;}
         if(!(na::negotiated_caps(native_guest_action_enabled,a.pickup_protocol,a.supply_protocol,a.box_protocol,a.weapon_protocol)&na::capability(req->verb))){a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::denied});return true;}
         a.pending=*req;a.received=now;return true;
     }
     if(e.peer!=remote||native_guest_action_subscribed_at==Clock::time_point{})return true;
     const auto reply=na::wire::receipt(d,n);if(!reply)return false;
+    if(reply->combat||reply->value.native_discharge||(reply->value.capabilities&na::fire_pm_cap))return true; // no production combat subscription
     if(!action_guest_retained(reply->ack))return true;
     if(!reply->ordinal){
         if(native_guest_action_ordinal||native_guest_action_outstanding||(native_guest_action_response&&native_guest_action_response->value.status==na::Status::idle))return true;

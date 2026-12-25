@@ -3,21 +3,51 @@
 #include <functional>
 namespace oxrmp::stock_dialogue {
 namespace tq=typed_stock_quest;
+inline constexpr std::size_t condition_limit=8;
+inline bool condition_names(const std::vector<std::string>& callbacks){
+    if(callbacks.size()>condition_limit)return false;
+    std::set<std::string> seen;
+    for(const auto& callback:callbacks)if(!tq::id(callback)||!seen.insert(callback).second)return false;
+    return true;
+}
+struct PredicateRead{
+    std::string shape;bool passed{};
+    bool operator==(const PredicateRead& x)const{return shape==x.shape&&passed==x.passed;}
+};
+using PredicateReads=std::vector<PredicateRead>;
+using ReviewedConditions=std::map<std::string,PredicateReads>;
+// Stock Precondition is an ordered conjunction. We inspect EVERY original
+// predicate (not execute it), even when XML or an earlier predicate is false.
+// This records masked reads and refuses unknown callbacks rather than treating
+// a short-circuited unsupported original effect as safe. No partial proof.
+template<class Review> std::optional<bool> callback_conjunction(const std::vector<std::string>& callbacks,bool allowed,
+    PredicateReads& identities,Review&& review){
+    if(!condition_names(callbacks)||!identities.empty())return {};
+    PredicateReads captured;captured.reserve(callbacks.size());
+    for(const auto& callback:callbacks){
+        std::string shape;
+        const auto pass=review(callback,shape);
+        if(!pass||shape.empty()||shape.size()>128)return {};
+        captured.push_back({std::move(shape),*pass});
+        if(!*pass)allowed=false;
+    }
+    identities=std::move(captured);return allowed;
+}
 // Actual local CPhrase graph metadata only. No raw wire IDs, task construction,
 // callback dispatch or personal payment. Node parity is derived from root 0.
 struct Node{
     std::string id,text,label;
     std::vector<std::string> have,lacks;
-    std::string condition,info;
+    std::vector<std::string> conditions;std::string info;
     std::vector<std::string> next;
     bool finalizer{};std::string action{}; // actual stock action: this path is never executed
-    bool operator==(const Node& n)const{return std::tie(id,text,label,have,lacks,condition,info,next,finalizer,action)==std::tie(n.id,n.text,n.label,n.have,n.lacks,n.condition,n.info,n.next,n.finalizer,n.action);}
+    bool operator==(const Node& n)const{return std::tie(id,text,label,have,lacks,conditions,info,next,finalizer,action)==std::tie(n.id,n.text,n.label,n.have,n.lacks,n.conditions,n.info,n.next,n.finalizer,n.action);}
 };
 struct Graph{
     std::string id,caption;int priority{};
-    std::vector<std::string> have,lacks;std::string condition;
+    std::vector<std::string> have,lacks,conditions;
     std::vector<Node> nodes;
-    bool operator==(const Graph& x)const{return std::tie(id,caption,priority,have,lacks,condition,nodes)==std::tie(x.id,x.caption,x.priority,x.have,x.lacks,x.condition,x.nodes);}
+    bool operator==(const Graph& x)const{return std::tie(id,caption,priority,have,lacks,conditions,nodes)==std::tie(x.id,x.caption,x.priority,x.have,x.lacks,x.conditions,x.nodes);}
     const Node* get(const std::string& id)const{for(const auto& n:nodes)if(n.id==id)return &n;return nullptr;}
 };
 inline bool flags(const std::vector<std::string>& have,const std::vector<std::string>& lacks){
@@ -31,7 +61,7 @@ inline bool flags(const std::vector<std::string>& have,const std::vector<std::st
 // no callback or information transfer may be hidden by choosing one branch.
 inline bool equivalent_npc_reply(const Node& a,const Node& b){
     return a.action.empty()&&b.action.empty()&&a.info.empty()&&b.info.empty()&&
-        a.condition.empty()&&b.condition.empty()&&a.next==b.next&&a.finalizer==b.finalizer;
+        a.conditions.empty()&&b.conditions.empty()&&a.next==b.next&&a.finalizer==b.finalizer;
 }
 // Original info effects may have no continuation or only unconditional,
 // purely decorative terminal NPC replies. A new task/info condition may not
@@ -40,7 +70,7 @@ inline bool pure_closing_replies(const Graph& g,const Node& n){
     const Node* first=nullptr;
     for(const auto& id:n.next){
         const auto* reply=g.get(id);
-        if(!reply||!reply->next.empty()||!reply->have.empty()||!reply->lacks.empty()||!reply->condition.empty()||
+        if(!reply||!reply->next.empty()||!reply->have.empty()||!reply->lacks.empty()||!reply->conditions.empty()||
            !reply->info.empty()||!reply->action.empty()||(first&&!equivalent_npc_reply(*first,*reply)))return false;
         if(!first)first=reply;
     }
@@ -48,20 +78,20 @@ inline bool pure_closing_replies(const Graph& g,const Node& n){
 }
 inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     if(!tq::id(g.id)||g.caption.size()>journal_description_max||g.nodes.empty()||g.nodes.size()>24||!flags(g.have,g.lacks)||
-       (!g.condition.empty()&&!tq::id(g.condition)))return {};
+       !condition_names(g.conditions))return {};
     std::set<std::string> ids;
     for(const auto& n:g.nodes){
         if(!tq::id(n.id)||!ids.insert(n.id).second||n.text.empty()||n.text.size()>journal_description_max||
-           !valid_dialogue_label(n.label)||!flags(n.have,n.lacks)||(!n.condition.empty()&&!tq::id(n.condition))||
+           !valid_dialogue_label(n.label)||!flags(n.have,n.lacks)||!condition_names(n.conditions)||
            (!n.action.empty()&&!tq::id(n.action))||(!n.info.empty()&&!tq::id(n.info))||n.next.size()>8||(n.finalizer&&!n.next.empty()))return {};
         std::set<std::string> edges;for(const auto& k:n.next)if(!tq::id(k)||!edges.insert(k).second)return {};
     }
-    const auto* root=g.get("0");if(!root||!root->condition.empty()||(root->next.empty()&&(g.nodes.size()!=1||(root->info.empty()&&root->action.empty()))))return {};
+    const auto* root=g.get("0");if(!root||!root->conditions.empty()||(root->next.empty()&&(g.nodes.size()!=1||(root->info.empty()&&root->action.empty()))))return {};
     std::map<std::string,bool> parity;std::set<std::string> stack;
     std::function<bool(const Node&,bool)> visit=[&](const Node& n,bool guest){
         if(stack.count(n.id))return false;
         auto found=parity.find(n.id);if(found!=parity.end())return found->second==guest;
-        if(!guest&&!n.condition.empty())return false; // first speaker would be NPC, never guest inventory
+        if(!guest&&!n.conditions.empty())return false; // first speaker would be NPC, never guest inventory
         parity.emplace(n.id,guest);stack.insert(n.id);
         for(const auto& id:n.next){const auto* child=g.get(id);if(!child||!visit(*child,!guest))return false;}
         stack.erase(n.id);return true;
@@ -92,7 +122,7 @@ struct Frame{
     // predicates, NOT a peer's opinion of eligibility. An eligible terminal
     // whose original effect is unsupported is not a successful choice.
     std::set<std::string> eligible;std::map<std::string,tq::Definition> effects;
-    std::map<std::string,std::string> reviewed; // exact local callback shape per predicate, empty key = topic
+    ReviewedConditions reviewed; // source order and each exact local callback read, empty key = topic
     std::string npc_label;
     InfoReads info_reads{}; // exact per-flag results, even for an ineligible combined branch
 };
@@ -100,12 +130,17 @@ inline bool valid(const Frame& f){
     const auto parity=roles(f.graph);
     if(!valid_dialogue_label(f.npc_label,dialogue_name_max)||!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!parity)return false;
     for(const auto& k:f.eligible)if(!f.graph.get(k))return false;
-    std::set<std::string> requires_review;
-    if(!f.graph.condition.empty())requires_review.insert("");
-    for(const auto& n:f.graph.nodes)if(!n.condition.empty())requires_review.insert(n.id);
-    std::set<std::string> actual;for(const auto& [key,shape]:f.reviewed){if(shape.empty()||shape.size()>128)return false;actual.insert(key);}
-    if(actual!=requires_review)return false;
-    if(f.info_reads.size()>25u*33u)return false;
+    std::map<std::string,std::size_t> requires_review;
+    if(!f.graph.conditions.empty())requires_review.emplace("",f.graph.conditions.size());
+    for(const auto& n:f.graph.nodes)if(!n.conditions.empty())requires_review.emplace(n.id,n.conditions.size());
+    if(f.reviewed.size()!=requires_review.size())return false;
+    for(const auto& [key,rows]:f.reviewed){
+        const auto expected=requires_review.find(key);
+        if(expected==requires_review.end()||rows.size()!=expected->second)return false;
+        for(const auto& read:rows)if(read.shape.empty()||read.shape.size()>128||
+            (!read.passed&&(key.empty()||f.eligible.count(key))))return false;
+    }
+    if(f.info_reads.size()>25u*(32u+condition_limit))return false;
     for(const auto& read:f.info_reads)if(!tq::id(read.first))return false;
     for(const auto& [id,d]:f.effects){const auto* n=f.graph.get(id);if(!n||d.dialogue!=f.graph.id||
        d.phrase!=id||!tq::compatible(d,f.journal)||!tq::projected_bags(d,f.scope,f.bags))return false;

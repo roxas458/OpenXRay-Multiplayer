@@ -90,6 +90,39 @@ int main(){
     auto in_hand=refilled;in_hand.weapon.hand=true;CHECK(na::weapon_follows(na::Verb::equip_pm,refilled,in_hand)&&na::weapon_follows(na::Verb::holster_pm,in_hand,refilled));
     CHECK(!na::matches_verb(na::Verb::equip_pm,refilled)&&!na::matches_verb(na::Verb::holster_pm,in_hand));
     CHECK(!na::matches_verb(na::Verb::reload_pm,{na::Status::applied,2,true}));
+    // Staged fire contract: this is a wire/receipt fixture only, NOT an
+    // actual native projectile, target receiver or authorized firing route.
+    static_assert(na::request_ttl_ms(na::Verb::fire_pm)==250&&na::request_ttl_ms(na::Verb::reload_pm)==1800,"one-shot arrival budget");
+    CHECK(na::combat_verb(na::Verb::fire_pm)&&!na::weapon_verb(na::Verb::fire_pm)); // cannot become the old holster dispatcher
+    CHECK(!(na::weapon_caps&na::fire_pm_cap)&&na::negotiated_caps(na::combat_caps,true,true,true,true)==na::weapon_caps);
+    CHECK(na::negotiated_caps(na::combat_caps,true,true,true,true,true)==na::combat_caps);
+    const na::Request fire_req{ack,na::Verb::fire_pm,91};const auto fire_wire=na::wire::encode(fire_req);
+    CHECK(fire_wire.size()==na::wire::header+5&&na::wire::request(fire_wire.data(),fire_wire.size())->verb==na::Verb::fire_pm);
+    auto fire_before=in_hand;fire_before.capabilities=na::combat_caps;
+    CHECK(na::weapon_available(na::Verb::fire_pm,fire_before)&&!na::weapon_available(na::Verb::fire_pm,refilled));
+    auto fire_after=fire_before;fire_after.weapon.rounds=7;fire_after.native_discharge=123;
+    const na::Receipt fire_reply{ack,91,fire_after,true,true,true};const auto fire_bytes=na::wire::encode(fire_reply);
+    CHECK(fire_bytes.size()==na::wire::receipt_size(true,true,true)&&fire_bytes[3]==5);
+    const auto fire_decoded=na::wire::receipt(fire_bytes.data(),fire_bytes.size());
+    CHECK(fire_decoded&&fire_decoded->combat&&fire_decoded->value.native_discharge==123&&na::fire_receipt_follows(fire_req,*fire_decoded,fire_before,122));
+    CHECK(!na::fire_receipt_follows(fire_req,*fire_decoded,fire_before,123)); // serial replay on same exact role
+    auto false_fire=fire_reply;false_fire.value.native_discharge=0;CHECK(!na::fire_receipt_follows(fire_req,false_fire,fire_before,0)); // ammo decrement is not a discharge
+    false_fire=fire_reply;false_fire.value.weapon.rounds=6;CHECK(!na::fire_receipt_follows(fire_req,false_fire,fire_before,0));
+    false_fire=fire_reply;false_fire.value.weapon.reserve=1;CHECK(!na::fire_receipt_follows(fire_req,false_fire,fire_before,0));
+    false_fire=fire_reply;false_fire.value.weapon.hand=false;CHECK(!na::fire_receipt_follows(fire_req,false_fire,fire_before,0));
+    false_fire=fire_reply;++false_fire.ordinal;CHECK(!na::fire_receipt_follows(fire_req,false_fire,fire_before,0));
+    false_fire=fire_reply;++false_fire.ack.solved.role;CHECK(!na::fire_receipt_follows(fire_req,false_fire,fire_before,0));
+    false_fire=fire_reply;++false_fire.ack.scope.identity.birth;CHECK(!na::fire_receipt_follows(fire_req,false_fire,fire_before,0));
+    false_fire=fire_reply;false_fire.combat=false;CHECK(na::wire::encode(false_fire).empty()); // old op4 cannot advertise staged combat
+    CHECK(!na::matches_verb(na::Verb::holster_pm,fire_after));
+    auto denied_fire=fire_reply;denied_fire.value={na::Status::stale};CHECK(na::fire_receipt_follows(fire_req,denied_fire,fire_before,123));
+    // Exact original grant-copy identity is retention-only: altered actor,
+    // role, step or sequence never proves an unacknowledged ordinal.
+    auto issued=ack;issued.op=nr::Op::grant;CHECK(na::issued_ack_copy(issued,ack));
+    auto wrong_issued=issued;++wrong_issued.sequence;CHECK(!na::issued_ack_copy(wrong_issued,ack));
+    wrong_issued=issued;++wrong_issued.solved.step;CHECK(!na::issued_ack_copy(wrong_issued,ack));
+    wrong_issued=issued;++wrong_issued.scope.identity.birth;CHECK(!na::issued_ack_copy(wrong_issued,ack));
+    CHECK(!na::issued_ack_copy(ack,ack));
     // Exact readback is a new nonmutating ordinal, not a resubmitted PM
     // operation or an invented state from a definitive stale receipt.
     req.verb=na::Verb::refresh_weapon;req.ordinal=2;

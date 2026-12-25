@@ -33,7 +33,7 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     // exclusive write into a fresh shared baseline. No network slot name.
     const bool rejoin=exclusive && verify && oxrmp::party_rollback::enter_rejoin_writer(save_name_no_check);
     if (exclusive && save_name_no_check && !std::strncmp(save_name_no_check,"oxrmp_cp_153_",13) && !rejoin) return false;''')
-    change(c,'    xr_strcpy(g_last_saved_game, save_name);\n\n    string_path saveBackup;', '    if (exclusive && xr_strcmp(save_name,save_name_no_check)) return false;\n    xr_strcpy(g_last_saved_game, save_name);\n\n    string_path saveBackup;')
+    change(c,'    xr_strcpy(g_last_saved_game, save_name);\n\n    string_path saveBackup;', '    if (exclusive && xr_strcmp(save_name,save_name_no_check)) return false;\n    string_path oxrmp_prior_last; xr_strcpy(oxrmp_prior_last,g_last_saved_game);\n    xr_strcpy(g_last_saved_game, save_name);\n\n    string_path saveBackup;')
     change(c,'            Log("There is no file name specified!");\n            return;', '            Log("There is no file name specified!");\n            return false;')
     change(c,'    u32 source_count;', '''    static_assert(ALIFE_VERSION == 7 && ALIFE_CHUNK_DATA == 0 && SPAWN_CHUNK_DATA == 1 &&
         OBJECT_CHUNK_DATA == 2 && GAME_TIME_CHUNK_DATA == 5 && REGISTRY_CHUNK_DATA == 9,
@@ -45,8 +45,18 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
             baselineFacts=oxrmp::host_save_baseline::inspect(source_data,source_count);''')
     change(c,'        registry().save(stream);','''        registry().save(stream);
         oxrmp::handoff_runtime::save_chunk(stream);
-        if (auto lineage=oxrmp::party_rollback::local_lineage_for_write(verify && !exclusive))
-            stream.w_chunk(oxrmp::dropin_lineage::tag,lineage->data(),lineage->size());''')
+        const auto lineage=oxrmp::party_rollback::local_lineage_for_write(verify && !exclusive);
+        if (lineage) stream.w_chunk(oxrmp::dropin_lineage::tag,lineage->data(),lineage->size());
+        const auto attribution=oxrmp::party_rollback::managed_attribution_for_write(lineage);
+        if (!attribution)
+        {
+            Msg("! OXRMP: native attribution history not verified; no shared save written");
+            xr_strcpy(m_save_name, saveBackup);
+            xr_strcpy(g_last_saved_game, oxrmp_prior_last);
+            return false;
+        }
+        if (!attribution->empty())
+            stream.w_chunk(oxrmp::managed_guest_attribution::chunk_tag,attribution->data(),attribution->size());''')
     change(c,'    IWriter* writer = FS.w_open(temp);','''    oxrmp::checkpoint_file::Header headerBytes{u32(-1),ALIFE_VERSION,source_count};
     bool published=false;
     if (exclusive)

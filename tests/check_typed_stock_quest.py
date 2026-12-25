@@ -35,7 +35,7 @@ def main():
     assert 'lua_pcall(vm,' not in classifier and 'luaL_loadbuffer(vm,' not in classifier
     assert '"return a:money() >= "+v' in classifier and '"return "+v+" <= a:money()"' in classifier
     predicate=native[native.index('std::optional<bool> graph_predicate('):native.index('std::optional<GraphInspection> inspect_graph(')]
-    ordered(predicate,'sd::info_predicate(known,reads,flag,true)','stock_script_shape::review','verified_money_at_least(stamped,wallet','return allowed&&*enough')
+    ordered(predicate,'sd::info_predicate(known,reads,flag,true)','stock_script_shape::review','verified_money_at_least(stamped,wallet','return *enough')
     assert 'source.expects_present()' in predicate and 'identity=source.identity()' in predicate
     assert 'story.HasInfo' not in predicate
     info=native[native.index('std::optional<stock_dialogue::InfoFlags> canonical_info('):native.index('std::optional<std::vector<shared_str>> available_topics(')]

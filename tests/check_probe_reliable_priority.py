@@ -27,7 +27,8 @@ fixture=(r/'tests/probe_reliable_priority.cpp').read_text()
 assert 'one remaining bulk slot' in fixture and 'presentation.run(' in fixture and 'observed_lanes' in fixture
 assert 'probe_pose_room' in a and 'probe_control_room' in a and 'managed_action.response' in a and 'dialogue.response' in a
 assert 'probe_control_room' in d and 'probe_pose_room' in d and 'probe_control_room' in q
-assert '1800' in q and 'native_guest_view_ttl' in q
+action_codec=(r/'core/include/oxrmp/native_guest_action.hpp').read_text()
+assert 'request_ttl_ms(a.pending->verb)' in q and 'combat_verb(v)?250u:1800u' in action_codec and 'native_guest_view_ttl' in q
 # A bounded room miss is a defer, not an emitted/consumed row or a disconnect.
 for name in ('observer_journal_impl.inc','npc_scene_impl.inc','corpse_scene_impl.inc','native_npc_identity_impl.inc'):
     assert 'probe_scene_room(peer)' in (r/'net/src'/name).read_text(), name

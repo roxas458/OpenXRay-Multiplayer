@@ -431,6 +431,7 @@ public:
     }
 private:
     friend class oxrmp::native_guest::Registry;
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     // Native only, no presently admitted caller. This is the inventory half
     // of a future exclusive, real stock projectile transaction, NOT a trigger
     // permission. Registry must prove actual role, scene, source, and real
@@ -439,30 +440,36 @@ private:
     struct StockPopProof {
         personal::State before;
         LocalPM::StockPop native;
+        managed_projectile::GuestBirth source;
         lifetime::Mark owner,bag,child;
         Gate::ChildTicket ticket;
         std::size_t index;
         lifetime::Owner transaction;
         bool armed=false;
-        StockPopProof(personal::State state,LocalPM::StockPop pop,lifetime::Mark who,lifetime::Mark bag_life,
+        StockPopProof(personal::State state,LocalPM::StockPop pop,managed_projectile::GuestBirth birth,lifetime::Mark bag_life,
                       lifetime::Mark child_life,Gate::ChildTicket child_ticket,std::size_t at)
-            :before(std::move(state)),native(std::move(pop)),owner(who),bag(bag_life),child(child_life),ticket(child_ticket),index(at){}
+            :before(std::move(state)),native(std::move(pop)),source(birth),owner(birth.role),bag(bag_life),child(child_life),ticket(child_ticket),index(at){}
         StockPopProof(const StockPopProof&)=delete;StockPopProof& operator=(const StockPopProof&)=delete;
         ~StockPopProof(){if(armed&&reload::journal().owns(transaction.mark()))reload::journal().fail();}
     };
-    std::unique_ptr<StockPopProof> prepare_stock_pm_mirror(const lifetime::Mark& owner,const Exact& actual,const Own& owned){
-        if(!owner.alive()||!actual||!owned||pending_||world_drop::journal().blocked()||world_pickup::journal().blocked()||
+    std::unique_ptr<StockPopProof> prepare_stock_pm_mirror(const managed_projectile::GuestBirth& source,const Exact& actual,const Own& owned){
+        if(!source.valid()||source.scene!=reinterpret_cast<std::uintptr_t>(g_pGameLevel)||source.actor_id!=actor_.ID()||
+           source.actor!=reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(&actor_))||
+           source.actor_entity!=reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&se_))||
+           source.native_client!=client_.ID.value()||se_.owner!=&client_||client_.owner!=&se_||!actual||!owned||pending_||world_drop::journal().blocked()||world_pickup::journal().blocked()||
            npc_handoff::journal().blocked()||reload::journal().blocked())return {};
         try{
             auto before=capture(actual);const auto layout=stock_layout();
             if(!before||!before->hand||!layout||!layout->held)return {};
             const auto at=*layout->held;auto& u=units_[at];auto* pm=dynamic_cast<LocalPM*>(u.local.get());
             if(!pm||!u.entity||!u.ticket||u.kind!=personal::Kind::pm||u.logical!=before->hand||
-               !actual(*u.entity)||!owned(*u.entity,*u.ticket,u.born.mark()))return {};
-            auto native=pm->prepare_stock_pop(*u.entity);if(!native)return {};
+               source.weapon_id!=u.entity->ID||source.weapon!=reinterpret_cast<std::uintptr_t>(&u.local->object())||
+               source.weapon_entity!=reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(u.entity.get()))||
+               !source.child.same(u.born.mark())||!actual(*u.entity)||!owned(*u.entity,*u.ticket,u.born.mark()))return {};
+            auto native=pm->prepare_stock_pop(*u.entity);if(!native||!pm->stock_pop_ready(*u.entity,*native))return {};
             const auto row=std::find_if(before->items.begin(),before->items.end(),[&](const auto& i){return i.id==before->hand;});
             if(row==before->items.end()||!(*row==native->prior))return {};
-            auto proof=std::make_unique<StockPopProof>(std::move(*before),std::move(*native),owner,identity_.mark(),u.born.mark(),*u.ticket,at);
+            auto proof=std::make_unique<StockPopProof>(std::move(*before),std::move(*native),source,identity_.mark(),u.born.mark(),*u.ticket,at);
             const auto current=capture(actual);
             if(!current||!(*current==proof->before)||!proof->owner.alive()||!proof->bag.alive()||!proof->child.alive()||at>=units_.size())return {};
             const auto& retained=units_[at];
@@ -472,13 +479,14 @@ private:
             proof->armed=true;return proof;
         }catch(...){return {};}
     }
-    // Returns a native inventory receipt, not a shot/hit receipt. Only after
-    // the same real stock operation has been independently receipted may
-    // Registry consume this before-image. No stock local cartridge or wear
-    // mutation is performed by either of these methods.
+    // Only the separate real native receiver can issue the sealed token.
+    // No receiver currently constructs one. A detached probe or a request
+    // cannot settle the stock cartridge. A failed/incoherent result leaves
+    // the gear journal faulted, retaining the previous common checkpoint.
     std::optional<personal::State> finish_stock_pm_mirror(std::unique_ptr<StockPopProof> proof,
-                                                          const lifetime::Mark& owner,const Exact& actual,const Own& owned){
-        if(!proof||!proof->armed||!proof->owner.same(owner)||!reload::journal().owns(proof->transaction.mark())||!proof->bag.same(identity_.mark())||
+                                                          std::unique_ptr<managed_projectile::GuestDischargeReceipt> receipt,
+                                                          const managed_projectile::GuestBirth& source,const Exact& actual,const Own& owned){
+        if(!proof||!proof->armed||!receipt||!proof->source.same(source)||!proof->owner.same(source.role)||!reload::journal().owns(proof->transaction.mark())||!proof->bag.same(identity_.mark())||
            !proof->child.alive()||!actual||!owned||pending_||world_drop::journal().blocked()||world_pickup::journal().blocked()||
            npc_handoff::journal().blocked())return {};
         try{
@@ -490,7 +498,11 @@ private:
             auto expected=proof->before;
             const auto row=std::find_if(expected.items.begin(),expected.items.end(),[&](const auto& i){return i.id==expected.hand;});
             if(row==expected.items.end()||!(*row==proof->native.prior))return {};
-            const auto observed=pm->mirror_stock_pop(*u.entity,proof->native);if(!observed)return {};
+            const auto current=capture(actual);
+            if(!current||!(*current==proof->before)||!pm->stock_pop_ready(*u.entity,proof->native)||
+               !receipt->claim(source,proof->transaction.mark(),Device.dwFrame,proof->native.condition_before,
+                               proof->native.condition_after,proof->native.prior.rounds))return {};
+            const auto observed=pm->commit_stock_pop(*u.entity,proof->native);if(!observed)return {};
             *row=*observed;
             inv_.CalcTotalWeight();inv_.InvalidateState();
             const auto after=capture(actual);
@@ -502,6 +514,7 @@ private:
             proof->armed=false;return after;
         }catch(...){return {};}
     }
+#endif
 public:
     // Read-only, short-lived native shot SOURCE prerequisite. A genuine
     // exact current owner may inspect this one actually held and loaded PM;

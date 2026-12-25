@@ -153,8 +153,8 @@ private:
     bool OXRMP_ApplyStaticStrike(CActor*,float,const Fvector&,bool durable_wounds=false) noexcept;
     bool OXRMP_MedkitCondition(const CActor*,bool durable_wounds=false) noexcept;
     bool OXRMP_CommitMedkitHealth(CActor*,float,bool durable_wounds=false) noexcept;
-    bool OXRMP_ProjectileDamageReady(const CActor*,bool durable_wounds=false) const noexcept;
-    bool OXRMP_ApplyProjectileDamage(CActor*,u16,float,float,const Fvector&,bool durable_wounds) noexcept;
+    bool OXRMP_ProjectileDamageReady(const CActor*,bool durable_wounds=false,bool melee=false) const noexcept;
+    bool OXRMP_ApplyProjectileDamage(CActor*,u16,float,float,const Fvector&,bool durable_wounds,bool melee=false) noexcept;
     bool OXRMP_ZoneDamageReady(const CActor*,bool durable_wounds) const noexcept;
     bool OXRMP_ApplyZoneDamage(CActor*,ALife::EHitType,float,const Fvector&,bool durable_wounds) noexcept;
     bool OXRMP_ScriptedEmissionReady(const CActor*,bool durable_wounds) noexcept;

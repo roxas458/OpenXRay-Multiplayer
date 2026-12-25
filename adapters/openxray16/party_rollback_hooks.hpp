@@ -3,6 +3,7 @@
 #include "dropin_local_package.hpp"
 #include "save_world_witness.hpp"
 #include "pending_inventory_startup.hpp"
+#include "managed_guest_attribution.hpp"
 namespace oxrmp::host_only_rollback {class ManagedEdge;class ManagedLife;}
 namespace oxrmp::lifetime {class Mark;}
 namespace oxrmp::party_rollback {
@@ -37,6 +38,14 @@ void managed_death(host_only_rollback::ManagedEdge&) noexcept;
 // Exact still-owned native condition failed to produce a verifiable edge.
 // This freezes only that live campaign; no fake death or automatic load.
 void managed_condition_fault(std::uint64_t epoch,std::uint64_t level,std::uint32_t world,personal::Guid campaign,const party_profile::World&) noexcept;
+// Actual stock receiver only, after independently verified native target and
+// private weapon custody. No input packet or detached hit probe may call this.
+std::optional<managed_guest_attribution::Attempt> managed_attribution_begin(const personal::Binding&,const managed_guest_attribution::Source&,const managed_guest_attribution::Target&,float actual_before) noexcept;
+std::optional<managed_guest_attribution::Receipt> managed_attribution_commit(managed_guest_attribution::Attempt&,const managed_guest_attribution::Source&,const managed_guest_attribution::Target&,float actual_after,bool actual_alive) noexcept;
+void managed_attribution_fault(managed_guest_attribution::Attempt&) noexcept;
+// Exact original ALife writer only; nullopt denies shared publication,
+// empty bytes leave prior untouched stock save layout unchanged.
+std::optional<managed_guest_attribution::Bytes> managed_attribution_for_write(const std::optional<dropin_lineage::Payload>& lineage) noexcept;
 // An actual claimed local scripted effect could not be verified. Preserve
 // the prior immutable shared checkpoint; never manufacture a death edge.
 void managed_emission_fault(std::uint64_t epoch,std::uint64_t level,std::uint32_t world) noexcept;

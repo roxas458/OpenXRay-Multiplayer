@@ -1,10 +1,12 @@
 #pragma once
 #include "xrCore/_vector3d.h"
 #include <cstdint>
+#include "oxrmp/managed_melee.hpp"
 class CAI_Stalker;
 class CBaseMonster;
 class CInventoryItem;
 class CWeaponMagazined;
+struct SAAParam;
 namespace oxrmp::managed_ai_attention_native {
 // No new target/squad/Ready or persistent stock memory. A successful result
 // is a point on the actual current acknowledged body for one native free-idle
@@ -23,7 +25,8 @@ bool permit_trigger(CAI_Stalker&,CInventoryItem*) noexcept;
 bool permit_stock_shot(CWeaponMagazined&,const ShotPermit&,const Fvector&,const Fvector&) noexcept;
 // Position/node only from an exact, currently visible hostile private actor.
 // This native AI lane never inserts the managed actor in stock EnemyMan.
-struct MonsterThreat {Fvector foot{};std::uint32_t vertex{};bool retreat{},close{};};
+struct MonsterThreat {Fvector foot{};std::uint32_t vertex{};bool retreat{},close{};MeleeKey melee;};
+bool stock_melee_marker(CBaseMonster&,const MeleeIntent&,const SAAParam&) noexcept;
 bool monster_threat(CBaseMonster&,MonsterThreat&) noexcept;
 void refresh_owner_frame() noexcept;
 void clear() noexcept;

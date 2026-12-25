@@ -10,6 +10,7 @@
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "Level_Bullet_Manager.h"
 #include "managed_projectile_stamp.hpp"
+#include "managed_projectile_receipt.hpp"
 #endif
 #include "xrServerEntities/xrServer_Objects_ALife_Items.h"
 #include "xrServerEntities/inventory_space.h"
@@ -438,6 +439,36 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
         row_=old;entity->a_elapsed=old.rounds;entity->m_fCondition=old_wear;
         return {};
     }
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    // Real stock single-cartridge settlement after a separately receipted
+    // native projectile effect. NO generic FireTrace/FireStart, AddBullet,
+    // HUD, audio, particles, global actor control or stock hit attribution.
+    // StockRuck is the sole caller and must claim the sealed receiver token
+    // before invoking this exact same native item operation.
+    bool stock_pop_ready(const CSE_ALifeItem& base,const StockPop& proof){
+        if(!equipped_||proof.frame!=Device.dwFrame||proof.object!=this||proof.entity!=&base||
+           proof.native!=this->ID()||proof.parent!=this->H_Parent()||proof.client!=base.owner||
+           !(proof.prior==row_)||!row_.rounds||!fire_resources_intact()||!exact(base,row_.id)||
+           this->m_iQueueSize!=1||this->m_bHasDifferentFireModes||this->GetConditionMisfireProbability()!=0.f||
+           proof.magazine.size()!=this->m_magazine.size()||observed_condition_word(base)!=std::optional<u32>(proof.condition_before))return false;
+        // A nonzero stock misfire chance requires a separate durable jam
+        // lifecycle. Do not silently force a successful discharge or enter
+        // ordinary CheckForMisfire (which invokes FireEnd/SwitchState).
+        for(std::size_t n=0;n<proof.magazine.size();++n)
+            if(!cartridge_recipe::same_cartridge(this->m_magazine[n],proof.magazine[n]))return false;
+        return true;
+    }
+    std::optional<personal::Item> commit_stock_pop(CSE_ALifeItem& base,const StockPop& proof){
+        if(!stock_pop_ready(base,proof))return {};
+        // Same private native single-shot counter as the stock sequence.
+        // The extracted actual stock routines are also used by ordinary
+        // CWeapon::FireTrace, with its original flags/wear and final pop.
+        this->m_iShotNum=0;++this->m_iShotNum;
+        this->OXRMP_StockTracePrepare(this->m_magazine.back());
+        this->OXRMP_StockTracePop();
+        return mirror_stock_pop(base,proof);
+    }
+#endif
     // StockRuck must prove the current owned bag and paired actual cartridge
     // debit before calling this private credit (or its exact inverse). The
     // weapon alone is not permission to load ammo or a remotely callable
@@ -618,7 +649,15 @@ public:
            round.m_flags.test(CCartridge::cfExplosive|CCartridge::cfMagneticBeam))return {};
         round.m_flags.set(CCartridge::cfTracer,self.m_bHasTracers&&round.m_flags.test(CCartridge::cfTracer));
         if(self.m_u8TracerColorID!=UINT8_MAX)round.param_s.u8ColorID=self.m_u8TracerColorID;
-        const auto dispersion=self.GetFireDispersion(round.param_s.kDisp,false); // actual stock PM+actor dispersion
+        // Original stock FireTrace decreases condition BEFORE calculating
+        // dispersion. Preview both values through the actual shared native
+        // stock base dispersion routine, never mutate the private PM to
+        // prepare a trial projectile or guess a coefficient from a packet.
+        const auto wear=self.prepare_stock_pop(base);
+        if(!wear||!self.stock_pop_ready(base,*wear))return {};
+        const auto current_dispersion=self.GetFireDispersion(round.param_s.kDisp,false);
+        if(current_dispersion!=self.OXRMP_StockBaseDispersionAt(round.param_s.kDisp,self.GetCondition())+current_accuracy)return {};
+        const auto dispersion=self.OXRMP_StockBaseDispersionAt(round.param_s.kDisp,managed_wound::value(wear->condition_after))+current_accuracy;
         const auto direction=actor.cam_FirstEye()->Direction();
         if(!std::isfinite(dispersion)||dispersion<0.f||dispersion>PI||!_valid(direction)||std::abs(direction.magnitude()-1.f)>.001f)return {};
         const auto power=self.fvHitPower[g_SingleGameDifficulty];

@@ -58,36 +58,36 @@ inline std::optional<stock_dialogue::Graph> dialogue_graph_xml(const CUIXml& xml
        !absent(xml,node,{"init_func","action","give_info","disable_info","script_text"})||xml.GetNodesNum(node,"phrase_list")!=1||
        xml.GetNodesNum(node,"caption")>1)return {};
     auto have=sequence(xml,node,"has_info"),lacks=sequence(xml,node,"dont_has_info"),pre=sequence(xml,node,"precondition");
-    const auto list=xml.NavigateToNode(node,"phrase_list",0);if(!list||!have||!lacks||!pre||pre->size()>1)return {};
+    const auto list=xml.NavigateToNode(node,"phrase_list",0);if(!list||!have||!lacks||!pre||pre->size()>stock_dialogue::condition_limit)return {};
     const auto count=xml.GetNodesNum(list,"phrase");if(!count||count>24)return {};
     const auto* caption=xml.Read(node,"caption",0,nullptr);
-    stock_dialogue::Graph out{std::move(dialog),caption?caption:"",xml.ReadAttribInt(node,"priority",0),std::move(*have),std::move(*lacks),pre->empty()?"":pre->front(),{}};
+    stock_dialogue::Graph out{std::move(dialog),caption?caption:"",xml.ReadAttribInt(node,"priority",0),std::move(*have),std::move(*lacks),std::move(*pre),{}};
     for(std::size_t i=0;i<count;++i){
         const auto n=xml.NavigateToNode(list,"phrase",i);if(!n||!absent(xml,n,{"disable_info","script_text"})||
            xml.GetNodesNum(n,"text")!=1||xml.GetNodesNum(n,"goodwill")>1||xml.ReadInt(n,"goodwill",0,-10000)!=-10000||xml.GetNodesNum(n,"is_final")>1)return {};
         const auto* key=xml.ReadAttrib(n,"id",nullptr);const auto* text=xml.Read(n,"text",0,nullptr);const auto finalizer=xml.ReadInt(n,"is_final",0,0);
         auto h=sequence(xml,n,"has_info"),l=sequence(xml,n,"dont_has_info"),p=sequence(xml,n,"precondition"),give=sequence(xml,n,"give_info"),edges=sequence(xml,n,"next"),actions=sequence(xml,n,"action");
-        if(!key||!text||!*text||!h||!l||!p||!give||!edges||!actions||actions->size()>1||p->size()>1||give->size()>1||(finalizer!=0&&finalizer!=1))return {};
-        out.nodes.push_back({key,text,"?",std::move(*h),std::move(*l),p->empty()?"":p->front(),give->empty()?"":give->front(),std::move(*edges),finalizer==1,actions->empty()?"":actions->front()});
+        if(!key||!text||!*text||!h||!l||!p||!give||!edges||!actions||actions->size()>1||p->size()>stock_dialogue::condition_limit||give->size()>1||(finalizer!=0&&finalizer!=1))return {};
+        out.nodes.push_back({key,text,"?",std::move(*h),std::move(*l),std::move(*p),give->empty()?"":give->front(),std::move(*edges),finalizer==1,actions->empty()?"":actions->front()});
     }
     return stock_dialogue::roles(out)?std::optional<stock_dialogue::Graph>(std::move(out)):std::nullopt;
 }
-inline bool helper_exact(const CDialogScriptHelper& helper,const std::vector<std::string>& have,const std::vector<std::string>& lacks,const std::string& pre,const std::string& info,const std::string& action={}){
+inline bool helper_exact(const CDialogScriptHelper& helper,const std::vector<std::string>& have,const std::vector<std::string>& lacks,const std::vector<std::string>& pre,const std::string& info,const std::string& action={}){
     if(typeid(helper)!=typeid(CDialogScriptHelper)||(helper.OXRMP_ContextFlags()&~31u))return false;
     const auto h=strings(helper.OXRMP_HasInfos()),l=strings(helper.OXRMP_LacksInfos()),p=strings(helper.Preconditions()),g=strings(helper.OXRMP_GiveInfos()),a=strings(helper.Actions());
-    return h&&l&&p&&g&&a&&*a==(action.empty()?std::vector<std::string>{}:std::vector<std::string>{action})&&*h==have&&*l==lacks&&*p==(pre.empty()?std::vector<std::string>{}:std::vector<std::string>{pre})&&
+    return h&&l&&p&&g&&a&&*a==(action.empty()?std::vector<std::string>{}:std::vector<std::string>{action})&&*h==have&&*l==lacks&&*p==pre&&
            *g==(info.empty()?std::vector<std::string>{}:std::vector<std::string>{info});
 }
 inline bool loaded_graph(const CPhraseDialog& actual,const stock_dialogue::Graph& g){
     if(!stock_dialogue::roles(g)||typeid(actual)!=typeid(CPhraseDialog)||actual.GetDialogID()!=g.id.c_str())return false;
     const auto* data=actual.get_sd();if(!data||!data->IsLoaded()||data->m_iPriority!=g.priority||
        g.caption!=(data->m_sCaption.c_str()?data->m_sCaption.c_str():"")||data->m_PhraseGraph.vertices().size()!=g.nodes.size()||
-       !helper_exact(data->m_ScriptDialogHelper,g.have,g.lacks,g.condition,""))return false;
+       !helper_exact(data->m_ScriptDialogHelper,g.have,g.lacks,g.conditions,""))return false;
     for(const auto& n:g.nodes){
         const auto* v=data->m_PhraseGraph.vertex(n.id.c_str());if(!v)return false;
         auto* p=v->data();if(!p||typeid(*p)!=typeid(CPhrase)||p->IsDummy()||p->OXRMP_HasDynamicText()||p->GetID()!=n.id.c_str()||
            !same_text(p->GetText(),n.text)||p->GoodwillLevel()!=-10000||p->IsFinalizer()!=n.finalizer||!p->GetScriptHelper()||
-           !helper_exact(*p->GetScriptHelper(),n.have,n.lacks,n.condition,n.info,n.action)||v->edges().size()!=n.next.size())return false;
+           !helper_exact(*p->GetScriptHelper(),n.have,n.lacks,n.conditions,n.info,n.action)||v->edges().size()!=n.next.size())return false;
         std::set<std::string> actual_edges;for(const auto& e:v->edges()){const auto* id=e.vertex_id().c_str();if(!id||!actual_edges.insert(id).second)return false;}
         if(actual_edges!=std::set<std::string>(n.next.begin(),n.next.end()))return false;
     }
