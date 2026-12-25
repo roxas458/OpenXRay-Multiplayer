@@ -27,6 +27,7 @@
 #include "managed_scripted_emission.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "managed_medkit_native.hpp"
+#include "managed_projectile_hooks.hpp"
 #include "host_agent_source.hpp"
 #include "ai/stalker/ai_stalker.h"
 #include "Weapon.h"
@@ -510,7 +511,7 @@ private:
             if(!r||!r->managed||!r->participant||!r->participant->body_native_exact(step)||
                !sample_managed_life(r,lease,binding,step))return false;
             if(r->managed->projectiles.pending()||r->managed->zones.pending())return false; // no new write before genuine pending impact is observed
-            if(r->managed->medkit.active())return false; // active stock-rate restoration is not durable yet
+            if(r->managed->medkit.active()||r->participant->wound_medicine_.active()||r->managed->medkit_fault)return false; // active stock-rate restoration is not durable yet
             // The exact body clock was consumed by sample_managed_life.
             // Persist known wounds only through the bound real stock bag
             // provider. Unknown legacy/no-bag roles still require actual
@@ -711,7 +712,7 @@ public:
         if(!r||r!=row||!r->actor||!r->managed||!r->participant)return se::Result::unavailable;
         // Never reorder the scripted effect ahead of already observed stock
         // damage or a pending personal action. Refuse before consuming serial.
-        if(r->managed->projectiles.pending()||r->managed->zones.pending()||r->managed->medkit.active()||r->managed->medkit_request||
+        if(r->managed->projectiles.pending()||r->managed->zones.pending()||r->managed->medkit.active()||r->participant->wound_medicine_.active()||r->managed->medkit_request||
            r->managed->drop_pending||r->managed->medkit_fault)return se::Result::unavailable;
         if(sheltered){
             if(!source_current()||!ledger.begin(pulse))return se::Result::unavailable;
@@ -750,9 +751,10 @@ public:
     // Actual stock PM origin readiness ONLY. The existing managed attention
     // visitor rechecks exact freshly acknowledged native body/role before
     // and after; no generic action, target, cartridge debit or stock event.
-    bool probe_managed_stock_projectile(){
+    bool probe_managed_stock_projectile(bool* target_ready=nullptr){
+        if(target_ready)*target_ready=false;
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
-        bool verified=false;
+        bool verified=false,target=false;
         const bool current=visit_managed_attention([&](const CActor& actor,const CSE_ALifeCreatureActor& entity,
             const Lease& lease,const Observation& pose,const guest_motion::SolvedBody& solved){
             for(auto& row:rows_)if(row&&row->lease.same_lifetime(lease)&&row->participant&&row->participant->actor_==&actor&&row->actor.get()==&entity){
@@ -769,12 +771,14 @@ public:
                         reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&entity)),reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&e)),role,child};
                     if(!source.valid())return false;
                     const auto draft=weapon.inspect_stock_projectile(actor,e,source,*accuracy);
-                    return draft&&source.same(draft->source)&&!draft->bullet.flags.allow_sendhit&&
-                        draft->bullet.parent_id==pose.id&&draft->bullet.weapon_id==e.ID;
+                    const bool exact_draft=draft&&source.same(draft->source)&&!draft->bullet.flags.allow_sendhit&&draft->bullet.parent_id==pose.id&&draft->bullet.weapon_id==e.ID;
+                    if(exact_draft&&target_ready){const auto candidate=managed_projectile_native::probe_guest_target(source,draft->bullet);target=candidate&&candidate->source.same(source);}
+                    return exact_draft;
                 });
                 return; // the current managed native role is exclusive
             }
         });
+        if(target_ready)*target_ready=current&&verified&&target;
         return current&&verified;
 #else
         return false;

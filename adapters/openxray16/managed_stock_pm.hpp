@@ -25,6 +25,7 @@
 #include <typeinfo>
 #include <thread>
 #include <tuple>
+#include <vector>
 extern ENGINE_API bool g_bRendering;
 namespace oxrmp::managed_supply {
 class StockRuck;
@@ -375,6 +376,67 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
         if(!finite(out.weapon.i)||!finite(out.weapon.j)||!finite(out.weapon.k)||!finite(out.weapon.c)||!finite(out.position)||
            !finite(out.direction)||out.direction.square_magnitude()<EPS_L*EPS_L)return {};
         return out; // actual 3P native muzzle spatial readiness, not a shot direction grant
+    }
+    // Actual stock pop reconciliation is not a discharge. A trusted owner
+    // must independently admit and receipt a real stock projectile. Only
+    // StockRuck may hold this before-image across that exclusive owner frame.
+    struct StockPop {
+        personal::Item prior;
+        u32 condition_before{},condition_after{},frame{};
+        u16 native{};
+        const LocalPM* object{};
+        const CSE_ALifeItem* entity{};
+        const IGameObject* parent{};
+        const xrClientData* client{};
+        std::vector<CCartridge> magazine;
+    };
+    std::optional<StockPop> prepare_stock_pop(const CSE_ALifeItem& base){
+        if(!equipped_||!row_.rounds||!this->H_Parent()||!this->m_pInventory||!base.owner||
+           base.ID_Parent!=this->H_Parent()->ID()||!fire_resources_intact()||!exact(base,row_.id)||
+           this->m_iQueueSize!=1||this->m_bHasDifferentFireModes||this->m_magazine.empty())return {};
+        const auto wear=observed_condition_word(base);if(!wear)return {};
+        // Pinned single-shot stock sequence increments m_iShotNum before
+        // FireTrace; GetWeaponDeterioration then reads conditionDecreasePerShot.
+        // Project wear for validation only. Never apply it here or infer
+        // the actual post-stock condition from this predicted value.
+        const auto& round=this->m_magazine.back();
+        const float delta=-this->conditionDecreasePerShot*round.param_s.impair;
+        if(!std::isfinite(delta)||delta>0.f||round.param_s.buckShot!=1||
+           round.m_flags.test(CCartridge::cfExplosive|CCartridge::cfMagneticBeam))return {};
+        float expected=this->GetCondition();expected+=delta;clamp(expected,0.f,1.f);
+        const auto after=personal::condition_word(expected);if(!after||*after>*wear)return {};
+        return StockPop{row_,*wear,*after,Device.dwFrame,this->ID(),this,&base,this->H_Parent(),base.owner,
+            {this->m_magazine.begin(),this->m_magazine.end()}};
+    }
+    std::optional<personal::Item> mirror_stock_pop(CSE_ALifeItem& base,const StockPop& proof){
+        // The real local count and wear have ALREADY changed in the separate
+        // stock operation. The old server/profile mirrors must still be
+        // untouched. Same object/owner/frame, one exact pop, no ammo grant.
+        if(!owner_context()||!equipped_||!slot_exact()||proof.frame!=Device.dwFrame||proof.object!=this||proof.entity!=&base||
+           proof.native!=this->ID()||base.ID!=proof.native||proof.parent!=this->H_Parent()||!proof.parent||!base.owner||proof.client!=base.owner||
+           base.ID_Parent!=proof.parent->ID()||!(proof.prior==row_)||!row_.rounds||proof.magazine.size()!=row_.rounds||
+           !fire_resources_intact()||this->m_iShotNum!=1||this->GetWeaponDeterioration()!=this->conditionDecreasePerShot||
+           this->GetAmmoElapsed()!=int(row_.rounds)-1||this->m_magazine.size()+1u!=proof.magazine.size())return {};
+        const auto actual_wear=personal::condition_word(this->GetCondition());
+        if(!actual_wear||*actual_wear!=proof.condition_after||*actual_wear>proof.condition_before||
+           personal::condition_word(base.m_fCondition)!=std::optional<u32>(proof.condition_before))return {};
+        auto* entity=dynamic_cast<CSE_ALifeItemWeaponMagazined*>(&base);
+        if(!entity||typeid(*entity)!=typeid(CSE_ALifeItemWeaponMagazined)||entity->a_elapsed!=row_.rounds)return {};
+        for(std::size_t n=0;n<this->m_magazine.size();++n)
+            if(!cartridge_recipe::same_cartridge(this->m_magazine[n],proof.magazine[n]))return {};
+        auto observed=row_;observed.rounds=u8(this->GetAmmoElapsed());
+        // Promote the exact ACTUAL condition even when the previous stored
+        // value was legacy/unknown. Sub-permille wear must not be lost.
+        if(!personal::exact_pm_condition(observed,this->GetCondition()))return {};
+        const auto old=row_;const auto old_wear=entity->m_fCondition;
+        // Only mirror fields. Never debit the already popped cartridge
+        // again, set local condition, recreate a cartridge, or fake a shot.
+        entity->a_elapsed=observed.rounds;entity->m_fCondition=this->GetCondition();row_=observed;
+        try{const auto audited=exact(base,old.id);if(audited&&*audited==observed)return audited;}catch(...){ }
+        // Incoherent post-read: restore only redundant mirror fields, not
+        // the real native pop/wear. Caller leaves the recovery fence latched.
+        row_=old;entity->a_elapsed=old.rounds;entity->m_fCondition=old_wear;
+        return {};
     }
     // StockRuck must prove the current owned bag and paired actual cartridge
     // debit before calling this private credit (or its exact inverse). The

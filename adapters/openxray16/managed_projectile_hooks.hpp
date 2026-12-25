@@ -10,6 +10,7 @@ namespace oxrmp::managed_projectile_native {
 // synchronous callback. Nothing lives in the stock deferred-event list.
 struct Candidate {std::uint64_t epoch{},birth{},step{};std::uint32_t frame{};std::uint16_t actor{},bone{},material{};float range{};};
 struct Impact {float power{},ap{};Fvector direction{};};
+std::optional<managed_projectile::GuestTargetProbe> probe_guest_target(const managed_projectile::GuestBirth&,const SBullet&) noexcept;
 void clear() noexcept;
 void stock_destroyed() noexcept;
 void refresh_owner_frame() noexcept;

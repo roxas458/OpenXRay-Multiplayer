@@ -15,6 +15,19 @@ int main(){
     assert(!valid(Recipe{1.1f,0,0})&&!valid(Recipe{0,.1f,301.f}));
     assert(can_use(instant,.4f,1.f)&&!can_use(instant,1.f,1.f)&&!can_use(instant,0.f,1.f));
     assert(!can_use(instant,-.4f,1.f)&&!can_use(instant,.4f,.3f));
+    const Recipe bleeding{0.f,0.f,0.f,.2f,.07f,.5f};
+    assert(valid(bleeding)&&can_use(bleeding,1.f,1.f,true)&&!can_use(bleeding,.4f,1.f));
+    auto invalid=bleeding;invalid.bleeding_seconds=0.f;assert(!valid(invalid));
+    WoundRestore band;assert(band.begin(bleeding)&&band.active()&&!band.begin(bleeding));
+    auto boost=band.advance(1.f,10.f,true);assert(boost&&boost->bleeding==bleeding.bleeding_rate&&boost->hp==0.f&&band.active());
+    auto frozen=band.advance(5.f,1.f,false);assert(frozen&&frozen->bleeding==bleeding.bleeding_rate&&band.active());
+    assert(!band.advance(6.f,1.f,true)&&band.active());
+    auto expired=band.advance(4.1f,10.f,true);assert(expired&&expired->bleeding==0.f&&!band.active());
+    assert(band.begin(instant)&&!band.active());
+    auto combined=bleeding;combined.rate=.03f;combined.seconds=1.f;
+    assert(band.begin(combined));auto both=band.advance(2.f,10.f,true);assert(both&&both->hp==combined.rate&&both->bleeding==combined.bleeding_rate);
+    auto onlyhp=band.advance(4.f,10.f,true);assert(onlyhp&&onlyhp->hp==combined.rate&&!onlyhp->bleeding&&band.active());
+    auto none=band.advance(5.f,10.f,true);assert(none&&!none->hp&&!none->bleeding&&!band.active());
     Restore effect;
     assert(effect.begin(timed,10000)&&effect.active()&&!effect.begin(timed,10000));
     // Stock boost timer uses game_delta / game_factor. Actual HP restoration

@@ -50,3 +50,16 @@ and transfer require a typed native ownership receipt to extend this policy.
 V4 also coexists with known or unknown wounds. No native firing or wound
 activation is added by this codec; real Windows compilation and two-copy
 playtests are separate requirements.
+
+The native reconciliation prerequisite now verifies one actual stock magazine
+pop and exact wear, preserving the remaining native cartridges. It updates
+only the actual CSE mirror and durable row on an already-proven stock result;
+no client command calls this provider yet. The detached stock projectile
+source has a bounded first-trajectory-segment readback for an exact live
+canonical host NPC. It is not a world shot or target damage receipt. The
+ordinary NPC `eHit` path requires a spawned attacker Lua object, while the
+protected guest intentionally has no such global registration. Ordinary
+stock killer IDs also persist to ALife. A dedicated target condition and death
+receiver with stable guest identity is required before actual guest damage
+and ammunition spending can be enabled; substituting the host actor would
+misattribute campaign consequences.

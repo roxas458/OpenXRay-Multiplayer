@@ -28,7 +28,7 @@ struct Frame {native_guest_actor::Observation actor;std::uint64_t epoch{},step{}
 // projectile worker has no hint and may not query the private Registry.
 thread_local std::optional<Frame> hint;
 thread_local std::uint64_t collision_serial{};
-struct GuestProbe {std::uint64_t epoch{};std::uintptr_t scene{};Clock::time_point at{};bool ready{};};
+struct GuestProbe {std::uint64_t epoch{};std::uintptr_t scene{};Clock::time_point at{};bool ready{},target{};};
 thread_local std::optional<GuestProbe> guest_probe;
 // Conservative exact invalidation: any native CGameObject destruction can
 // recycle a sender/weapon ID/address. No delayed projectile survives it as
@@ -154,6 +154,38 @@ bool nearest(const SBullet& bullet,const collide::ray_defs& ray,const Candidate&
     IGameObject* ignore=bullet.fly_dist<parent_ignore&&!bullet.flags.ricochet_was?source.npc:nullptr;
     return !Level().ObjectSpace.RayQuery(blockers,upto,nullptr,nullptr,nullptr,ignore)&&!blockers.r_count();
 }
+std::optional<managed_projectile::GuestTargetProbe> guest_target_once(const managed_projectile::GuestBirth& source,const SBullet& draft){
+    if(!allowed_world()||!source.valid()||source.epoch!=native::connection_epoch()||source.scene!=address(g_pGameLevel)||draft.parent_id!=source.actor_id||draft.weapon_id!=source.weapon_id||draft.flags.allow_sendhit||!Level().Objects.OXRMP_IsHostParticipantID(source.actor_id))return {};
+    auto* server=Level().Server;const auto* actor=dynamic_cast<const CSE_ALifeCreatureActor*>(server->ID_to_entity(source.actor_id));
+    const auto* gun=dynamic_cast<const CSE_ALifeItemWeaponMagazined*>(server->ID_to_entity(source.weapon_id));
+    if(!actor||!gun||address(static_cast<const CSE_Abstract*>(actor))!=source.actor_entity||address(static_cast<const CSE_Abstract*>(gun))!=source.weapon_entity||!actor->owner||actor->owner->ID.value()!=source.native_client||actor->owner->owner!=actor||gun->owner!=actor->owner||gun->ID_Parent!=actor->ID||std::count(actor->children.begin(),actor->children.end(),gun->ID)!=1||!native_guest_lifecycle::engine_exclude_connect(server,actor->ID,static_cast<const CSE_Abstract*>(actor))||!native_guest_lifecycle::engine_exclude_connect(server,gun->ID,static_cast<const CSE_Abstract*>(gun))||Level().Objects.net_Find(actor->ID)||Level().Objects.net_Find(gun->ID))return {};
+    const auto revision=destroy_revision.load(std::memory_order_relaxed);const auto world=native::ground_generation();const auto frame=Device.dwFrame;
+    if(!revision||revision==UINT64_MAX||!world||!frame)return {};
+    collide::rq_result hit{};Fvector point{},direction{};float time{},speed{};
+    if(!Level().BulletManager().OXRMP_ManagedFirstContact(draft,hit,point,direction,time,speed)||destroy_revision.load(std::memory_order_relaxed)!=revision)return {};
+    auto* target=smart_cast<CGameObject*>(hit.O);const auto owner=campaign_native::HostAgentSource::bind(*g_actor);
+    if(!target||target==g_actor||target->getDestroy()||!target->getReady()||!target->Local()||!owner)return {};
+    auto* living=target->cast_entity_alive();const bool stalker=target->cast_stalker()!=nullptr;const bool mutant=target->cast_base_monster()!=nullptr;
+    if(!living||!living->g_Alive()||stalker==mutant||!owner->owns(*target,stalker))return {};
+    const auto* entity=dynamic_cast<const CSE_ALifeMonsterAbstract*>(owner->host.ID_to_entity(target->ID()));
+    // Only canonical online ALife creature rows (explicitly no transient scripted targets).
+    if(!entity||!entity->m_bALifeControl||!entity->m_bOnline||owner->sim.objects().object(target->ID(),true)!=entity)return {};
+    const auto& scan=campaign_native::state();const auto found=scan.agents.slots.find(target->ID());const auto kind=stalker?AgentKind::stalker:AgentKind::mutant;
+    if(!scan.local_scan_complete||scan.epoch!=source.epoch||found==scan.agents.slots.end()||found->second.life!=AgentLife::alive||found->second.kind!=kind||found->second.level!=scan.level||found->second.story!=target->story_id()||!target->cNameSect().c_str()||found->second.section!=section_id(target->cNameSect().c_str()))return {};
+    auto* rig=target->Visual()?target->Visual()->dcast_PKinematics():nullptr;auto* form=dynamic_cast<CCF_Skeleton*>(target->GetCForm());
+    if(!form||form->Owner()!=static_cast<IGameObject*>(target)||!rig||hit.element<0||std::uint32_t(hit.element)>=rig->LL_BoneCount()||!rig->LL_GetBoneVisible(u16(hit.element)))return {};
+    const auto material=rig->LL_GetData(u16(hit.element)).game_mtl_idx;
+    if(material==UINT16_MAX||material>=GMLib.CountMaterial()||!GMLib.GetMaterialByIdx(material)||revision!=destroy_revision.load(std::memory_order_relaxed)||frame!=Device.dwFrame||!source.valid())return {};
+    managed_projectile::GuestTargetProbe result{source,found->second.id,revision,world,frame,target->ID(),u16(hit.element),material,u8(kind),address(target),address(static_cast<const CSE_Abstract*>(entity)),living->GetfHealth(),hit.range,time,speed,{point.x,point.y,point.z},{direction.x,direction.y,direction.z}};
+    return result.valid()?std::optional<managed_projectile::GuestTargetProbe>(result):std::nullopt;
+}
+#endif
+}
+std::optional<managed_projectile::GuestTargetProbe> probe_guest_target(const managed_projectile::GuestBirth& source,const SBullet& draft) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{const auto first=guest_target_once(source,draft);if(!first)return {};const auto second=guest_target_once(source,draft);return second&&first->same(*second)?second:std::nullopt;}catch(...){return {};}
+#else
+    (void)source;(void)draft;return {};
 #endif
 }
 void clear() noexcept{
@@ -175,10 +207,12 @@ void refresh_owner_frame() noexcept{
         // Bounded diagnostics only: discard the actual detached SBullet
         // immediately, no projectile world admission or cached shot grant.
         if(!guest_probe||guest_probe->epoch!=epoch||guest_probe->scene!=scene||now<guest_probe->at||now-guest_probe->at>=std::chrono::milliseconds(250)){
-            const bool ready=native_guest_host_runtime::probe_managed_stock_projectile();
+            bool target=false;const bool ready=native_guest_host_runtime::probe_managed_stock_projectile(&target);
             if(!guest_probe||guest_probe->epoch!=epoch||guest_probe->scene!=scene||guest_probe->ready!=ready)
                 Msg("OXRMP managed PM: actual stock projectile source %s (world discharge not admitted)",ready?"current":"unavailable");
-            guest_probe=GuestProbe{epoch,scene,now,ready};
+            if(!guest_probe||guest_probe->epoch!=epoch||guest_probe->scene!=scene||guest_probe->target!=target)
+                Msg("OXRMP managed PM: actual first stock trajectory target %s (no hit authority)",target?"current":"unavailable");
+            guest_probe=GuestProbe{epoch,scene,now,ready,target};
         }
         std::optional<Frame> observed;
         const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,

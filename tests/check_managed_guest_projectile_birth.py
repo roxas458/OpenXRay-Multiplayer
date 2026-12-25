@@ -36,8 +36,8 @@ for token in ('source.valid()', 'fire_muzzle(', 'm_magazine.back()', 'GetWeaponA
 for forbidden in ('FireStart(', 'FireBullet(', 'AddBullet(', 'SetAmmoElapsed(', 'ChangeCondition(', 'pop_back('):
     assert forbidden not in probe, forbidden
 registry=(root/'adapters/openxray16/native_guest_registry.hpp').read_text()
-probe=registry[registry.index('bool probe_managed_stock_projectile()'):registry.index('bool managed_projectile_ready(')]
+probe=registry[registry.index('bool probe_managed_stock_projectile('):registry.index('bool managed_projectile_ready(')]
 for token in ('visit_managed_attention', 'complete_supply_scene', 'private_weapon_accuracy(solved.step)', 'owned_supply', 'visit_held_pm', 'inspect_stock_projectile', 'source.valid()'):
     assert token in probe, token
-assert 'probe_managed_stock_projectile()' in native and 'no projectile world admission' in native
+assert 'probe_managed_stock_projectile(' in native and 'no projectile world admission' in native
 print('actual native private PM stock SBullet construction and exact role/child source proof; ordinary stock events remain isolated')

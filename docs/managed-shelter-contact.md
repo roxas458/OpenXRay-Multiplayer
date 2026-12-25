@@ -39,3 +39,10 @@ outside this change. Source checks prove the original pin and source wiring,
 not native compilation or retail gameplay. `python3
  tests/check_shelter_contact_source.py [path-to-pinned-openxray]` is read-only;
 codec, owner and ENet assertions are included for the manual test path.
+
+A clean GOG CoP installation may have no loose `gamedata` directory. The opt-in
+local console command `oxrmp_export_surge_source` in a newly manually built
+OXRMP engine reads the two effective named surge resources via the mounted VFS
+into a fresh private app-data directory. See [local source diagnostics
+(Russian)](local-surge-source-ru.md). It neither installs scripts nor activates
+retail emission logic.

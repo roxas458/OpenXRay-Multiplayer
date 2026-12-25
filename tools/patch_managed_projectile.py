@@ -30,7 +30,7 @@ def edits(engine, prior):
             (b'void CWeaponMagazined::state_Fire(float dt)\n{\n',b'void CWeaponMagazined::state_Fire(float dt)\n{\n'+source_guard)]),
         shooting:patch(shooting,[(b'#include "ShootingObject.h"',b'#include "ShootingObject.h"\n#include "managed_projectile_hooks.hpp"'),
             (b'    const CCartridge& cartridge, u16 parent_id, u16 weapon_id, bool send_hit, int iShotNum /*= 0*/)\n{\n',b'    const CCartridge& cartridge, u16 parent_id, u16 weapon_id, bool send_hit, int iShotNum /*= 0*/)\n{\n    if (oxrmp::managed_projectile_native::block_private_discharge(parent_id, weapon_id)) return;\n')]),
-        hdr:patch(hdr,[(b'#include "WeaponAmmo.h"',b'#include "WeaponAmmo.h"\n#include "managed_projectile_stamp.hpp"'),
+        hdr:patch(hdr,[(b'    void CommitEvents(); // @ the start of frame', b'    bool OXRMP_ManagedFirstContact(const SBullet&, collide::rq_result&, Fvector&, Fvector&, float&, float&);\n    void CommitEvents(); // @ the start of frame'),(b'#include "WeaponAmmo.h"',b'#include "WeaponAmmo.h"\n#include "managed_projectile_stamp.hpp"'),
             (b'    u32 init_frame_num;',b'    oxrmp::managed_projectile::Birth oxrmp_birth{};\n    bool oxrmp_contact_used{};\n    u32 init_frame_num;'),
             # The actual stock SP constructor leaves these inactive fields
             # uninitialized; the reversible trial copy must be well-defined.
@@ -41,7 +41,42 @@ def edits(engine, prior):
     // Only the verified private owner-frame uses this: stock CForm caches
     // world-space elements by Device frame, including before managed pose sync.
     void OXRMP_RefreshManagedProjectile() { BuildTopLevel(); BuildState(); }''')]),
-        src:patch(src,[(b'#include "Level_Bullet_Manager.h"',b'#include "Level_Bullet_Manager.h"\n#include "managed_projectile_hooks.hpp"'),
+        src:patch(src,[(b'bool CBulletManager::trajectory_check_error(Fvector& previous_position,', b'''bool CBulletManager::OXRMP_ManagedFirstContact(const SBullet& draft, collide::rq_result& hit, Fvector& point, Fvector& direction, float& collision_time, float& collision_speed)
+{
+    // Native first-segment preflight only. No live bullet, stock hit callback,
+    // RNG, FX or deferred event. Refuse all ambiguous/blocked geometry.
+    if (!g_pGameLevel || &Level().BulletManager()!=this || GameID()!=eGameIDSingle || Device.Paused() ||
+        !oxrmp::managed_projectile_native::block_private_discharge(draft.parent_id,draft.weapon_id) ||
+        draft.flags.allow_sendhit || draft.flags.explosive || draft.flags.magnetic_beam || draft.oxrmp_birth.valid() ||
+        draft.life_time!=0.f || draft.fly_dist!=0.f || draft.init_frame_num!=Device.dwFrame ||
+        !_valid(draft.start_position) || !_valid(draft.start_velocity) || !_valid(draft.bullet_pos) ||
+        !std::isfinite(draft.speed) || draft.speed<1.f || !std::isfinite(draft.max_dist) || draft.max_dist<=0.f ||
+        !std::isfinite(m_fGravityConst) || m_fGravityConst<=0.f || !std::isfinite(m_fAirResistanceK) || m_fAirResistanceK<=0.f) return false;
+    const float dt=float(Device.dwTimeDelta)*g_bullet_time_factor/1000.f;
+    if(!std::isfinite(dt)||dt<.001f||dt>.25f)return false;
+    const Fvector gravity=Fvector().set(0.f,-m_fGravityConst,0.f);
+    SBullet trial=draft;
+    const float time=trajectory_select_pick_time(trial,0.f,dt,gravity,m_fAirResistanceK);
+    if(!std::isfinite(time)||time<=0.f||time>dt)return false;
+    const auto start=trajectory_position(trial.start_position,trial.start_velocity,gravity,m_fAirResistanceK,0.f);
+    const auto end=trajectory_position(trial.start_position,trial.start_velocity,gravity,m_fAirResistanceK,time);
+    Fvector ray_dir=Fvector().sub(end,start);const float distance=ray_dir.magnitude();
+    if(!_valid(start)||!_valid(end)||!std::isfinite(distance)||distance<=EPS_L)return false;
+    ray_dir.mul(1.f/distance);trial.dir=ray_dir;trial.flags.ricochet_was=0;
+    collide::rq_results hits;const collide::ray_defs ray(start,ray_dir,distance,CDB::OPT_FULL_TEST,collide::rqtBoth);
+    if(!Level().ObjectSpace.RayQuery(hits,ray,nullptr,nullptr,nullptr,nullptr)||!hits.r_count())return false;
+    const auto& first=*hits.r_begin();
+    if(!first.O||first.element<0||!std::isfinite(first.range)||first.range<=EPS_L||first.range>distance)return false;
+    if(hits.r_count()>1){const auto& next=*(hits.r_begin()+1);if(!std::isfinite(next.range)||next.range<=first.range+.001f)return false;}
+    bullet_test_callback_data data{};data.pBullet=&trial;data.high_time=time;
+    data.collide_position=Fvector().mad(trial.bullet_pos,trial.dir,first.range);
+    update_bullet(trial,data,gravity,m_fAirResistanceK);
+    if(!std::isfinite(data.collide_time)||data.collide_time<=0.f||data.collide_time>time||!std::isfinite(trial.speed)||trial.speed<=0.f||!_valid(trial.dir)||!_valid(data.collide_position))return false;
+    hit=first;point=data.collide_position;direction=trial.dir;collision_time=data.collide_time;collision_speed=trial.speed;
+    return true; // borrowed actual result only for the synchronous owner proof
+}
+
+bool CBulletManager::trajectory_check_error(Fvector& previous_position,'''),(b'#include "Level_Bullet_Manager.h"',b'#include "Level_Bullet_Manager.h"\n#include "managed_projectile_hooks.hpp"'),
             (b'    VERIFY(m_thread_id == std::this_thread::get_id());\n\n    VERIFY(u16(-1) != cartridge.bullet_material_idx);',b'''    VERIFY(m_thread_id == std::this_thread::get_id());
 
     // The closed private participant and child cannot enter the ordinary

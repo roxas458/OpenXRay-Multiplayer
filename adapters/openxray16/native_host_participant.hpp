@@ -4,6 +4,7 @@
 #include "pending_resident_book.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
 #include "managed_avatar.hpp"
+#include "managed_medkit.hpp"
 #include "oxrmp/managed_wound.hpp"
 namespace oxrmp::guest_motion {struct SolvedBody;}
 namespace oxrmp::managed_projectile {struct Impact;}
@@ -72,6 +73,9 @@ class HostParticipant final {
     bool apply_static_impact(u64 after,u64 step,bool eligible);
     bool medkit_condition(bool continuation=false)const noexcept;
     bool apply_managed_medkit_health(float amount,bool continuation=false);
+    bool medkit_treatment_ready(const managed_medkit::Recipe&)const noexcept;
+    bool apply_medkit_treatment(const managed_medkit::Recipe&);
+    managed_medkit::WoundRestore wound_medicine_;
     int damage_difficulty_=-1;
     bool prepare_damage_difficulty();
     bool prepare_damage_bones();

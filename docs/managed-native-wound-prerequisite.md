@@ -43,3 +43,20 @@ state because actual wound-healing/bleeding boosters are not implemented; an alr
 restore may continue without mutating wound rows. No stock actor0 hit/death, Lua, particle, bleeding
 booster, mutant attack or generic scripted damage activation is implied. Actual Windows native
 compilation/playtest is still required; source checks are not retail proof.
+
+## Actual paid medkit treatment for known wound owners
+
+The existing H/self-use request selects one real protected stock medkit, preflights its installed
+`SMedicineInfluenceValues` and actual HP/bleeding booster rows, and commits the exact physical item
+debit once. Known current durable wound owner may use it even at full HP if actual wounds can heal.
+The real stock `ChangeBleeding` calls native `CWound::Incarnation`; `UpdateWounds` removes expired
+rows, and exact predicted per-bone/type stock values and the actual complete postdebit bag must agree.
+The supported `eBoostHpRestore` and `eBoostBleedingRestore` values affect the actual owner wound tick
+via stock `BoostHpRestore`/`BoostBleedingRestore` with independently expiring real local game-time/
+stock-factor timers, before `UpdateHealth`. They survive transient ACK absence and changes to held
+items, because a paid treatment is not another peer request. These paid local timers are not durable:
+save/route is blocked while either is active; a partial/uncertain treatment or retirement with an
+active timer cannot replace the previous confirmed durable image. Unknown legacy retains prior HP-only
+admission; no implicit known-wound migration. No separate bandage-use command, unsupported timed
+medicine influence, global actor0/Lua/UI callback, radiation/psy/armor medkit effects or generic item
+use. Actual native Windows build and in-game treatment validation remain outstanding.

@@ -5,6 +5,16 @@ bool HostParticipant::medkit_condition(bool continuation)const noexcept{
         (!continuation||!wound_clock_bound_||damage_wound_owner())&&
         actor_->conditions().OXRMP_MedkitCondition(actor_,continuation&&wound_clock_bound_);
 }
+bool HostParticipant::medkit_treatment_ready(const managed_medkit::Recipe& r)const noexcept{
+    return managed_medkit::valid(r)&&!wound_medicine_.active()&&damage_wound_owner()&&medkit_condition(true)&&
+        actor_->conditions().OXRMP_MedkitWoundReady(actor_,r.wounds,r.bleeding_rate,r.rate);
+}
+bool HostParticipant::apply_medkit_treatment(const managed_medkit::Recipe& r){
+    if(!medkit_treatment_ready(r))return false;
+    managed_medkit::WoundRestore next;if(!next.begin(r))return false;
+    if(!actor_->conditions().OXRMP_CommitMedkitWounds(actor_,r.immediate,r.wounds,r.bleeding_rate,r.rate))return false;
+    wound_medicine_=next;return true;
+}
 bool HostParticipant::apply_managed_medkit_health(float amount,bool continuation){
     return medkit_condition(continuation)&&actor_->conditions().OXRMP_CommitMedkitHealth(actor_,amount,continuation&&wound_clock_bound_);
 }

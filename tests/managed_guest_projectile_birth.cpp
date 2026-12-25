@@ -11,6 +11,10 @@ int main(){
     y=x;y.scene++;CHECK(!x.same(y));y=x;y.weapon_entity++;CHECK(!x.same(y));y=x;y.actor++;CHECK(!x.same(y));
     y=x;y.child=reused.mark();CHECK(y.valid()&&!x.same(y));
     auto invalid=x;invalid.weapon_id=invalid.actor_id;CHECK(!invalid.valid());invalid=x;invalid.role=invalid.child;CHECK(!invalid.valid());
-    child.retire();CHECK(!x.valid()&&!x.same(x)&&!x.same(y)&&y.valid());role.retire();CHECK(!y.valid());
+    managed_projectile::GuestTargetProbe t{x,99,5,7,10,71,0,2,2,100,101,.7f,3.f,.01f,12.f,{1,2,3},{0,0,1}};
+    CHECK(t.valid()&&t.same(t));auto changed=t;changed.destroy_revision++;CHECK(!t.same(changed));
+    changed=t;changed.incarnation++;CHECK(!t.same(changed));changed=t;changed.bone++;CHECK(!t.same(changed));
+    changed=t;changed.direction={0,0,0};CHECK(!changed.valid());changed=t;changed.target_entity++;CHECK(!t.same(changed));
+    child.retire();CHECK(!x.valid()&&!x.same(x)&&!x.same(y)&&y.valid()&&!t.valid());role.retire();CHECK(!y.valid());
     std::cout<<"MANAGED_GUEST_PROJECTILE_BIRTH_OK exact scope/native object IDs/lifetime, no replay of a reused child\n";
 }

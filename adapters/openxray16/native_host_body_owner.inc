@@ -270,7 +270,7 @@ bool HostParticipant::close_body()noexcept{
     if(!oxrmp_destroy_host_participant_body(&level->ObjectSpace,&level->Objects,body,actor_))return false;
     active_body_bound_=false;active_sample_.reset();active_role_={};
     auto& r=*resources_;r.angular.reset();r.accuracy_step=0;r.exact_accuracy_available.reset();
-    wound_clock_bound_=false;wound_clock_step_=0;wound_clock_game_=0;
+    wound_clock_bound_=false;wound_clock_step_=0;wound_clock_game_=0;wound_medicine_.cancel();
     if(active_body_life_){active_body_life_->retire();active_body_life_.reset();}
     return true;
 }

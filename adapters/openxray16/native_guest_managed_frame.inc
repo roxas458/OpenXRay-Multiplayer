@@ -332,6 +332,9 @@ bool close_managed_participant(Row& r){
         if(!r.participant->body_native_exact(step)||!sample_managed_life(&r,r.lease,r.member,step))
             m.wound_capture_fault=true; // inverse must still run, cannot retain a partial/stale state
     }
+    // The existing durable profile has no active treatment timer. A live
+    // paid boost must never be silently discarded and saved as complete.
+    if(m.wound_known&&r.participant&&(m.medkit.active()||r.participant->wound_medicine_.active()||m.medkit_fault))m.wound_capture_fault=true;
     m.closing=true;
     // Withdraw role first, but preserve exact local marks until the actual
     // native inverse. No callback into the stock scheduler at this point.

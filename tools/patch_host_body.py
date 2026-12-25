@@ -162,7 +162,9 @@ private:
     bool OXRMP_WoundOwnerReady(const CActor*) const noexcept;
     std::optional<oxrmp::managed_wound::Snapshot> OXRMP_CaptureWounds(const CActor*) const noexcept;
     bool OXRMP_RestoreWounds(CActor*,const oxrmp::managed_wound::Snapshot&) noexcept;
-    bool OXRMP_TickWounds(CActor*,float) noexcept;
+    bool OXRMP_TickWounds(CActor*,float,float bleeding_restore=0.f,float health_restore=0.f) noexcept;
+    bool OXRMP_MedkitWoundReady(const CActor*,float heal,float boost,float health_restore) noexcept;
+    bool OXRMP_CommitMedkitWounds(CActor*,float hp,float heal,float boost,float health_restore) noexcept;
 public:""",'only the exact native owner may apply its consumed solver damage')
     path=physics/'PHWorld.h';out[path]=replace(out[path],'struct SGameMtlPair;','struct SGameMtl;\nstruct SGameMtlPair;','contact material declaration')
     path=physics/'PHSimpleCharacterInline.h';data=out[path]

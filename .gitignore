@@ -17,3 +17,6 @@
 
 /build-win-native-host-contact/
 /playtest-native-host-contact-local/
+
+# Private extraction from the owner's installed game; never commit.
+**/oxrmp-surge-source*/

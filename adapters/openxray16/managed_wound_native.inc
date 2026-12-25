@@ -4,6 +4,7 @@
 #include "Wound.h"
 #include "Include/xrRender/Kinematics.h"
 #include <cmath>
+#include <algorithm>
 namespace {
 static_assert(ALife::eHitTypeMax==oxrmp::managed_wound::hit_types,"exact pinned stock wound domain");
 }
@@ -67,8 +68,42 @@ bool CActorCondition::OXRMP_RestoreWounds(CActor* owner,const oxrmp::managed_wou
         return true;
     }catch(...){return false;}
 }
-bool CActorCondition::OXRMP_TickWounds(CActor* owner,float seconds)noexcept{
+bool CActorCondition::OXRMP_MedkitWoundReady(const CActor* owner,float heal,float boost,float health_restore)noexcept{
+    const auto rate=m_change_v.m_fV_WoundIncarnation;
+    return OXRMP_MedkitCondition(owner,true)&&OXRMP_CaptureWounds(owner)&&std::isfinite(heal)&&heal>=0.f&&heal<=1.f&&
+        std::isfinite(boost)&&boost>=0.f&&boost<=100.f&&std::isfinite(rate+boost)&&rate+boost<=100.f&&
+        std::isfinite(health_restore)&&health_restore>=0.f&&health_restore<=1.f&&std::abs(m_change_v.m_fV_HealthRestore+health_restore)<=100.f;
+}
+bool CActorCondition::OXRMP_CommitMedkitWounds(CActor* owner,float hp,float heal,float boost,float health_restore)noexcept{
+    namespace mw=oxrmp::managed_wound;
+    if(!OXRMP_MedkitWoundReady(owner,heal,boost,health_restore)||!std::isfinite(hp)||hp<0.f||hp>1.f)return false;
+    auto expected=OXRMP_CaptureWounds(owner);if(!expected)return false;
+    // Exact pinned CWound::Incarnation prediction of the real stock
+    // operation below. Keep surviving native insertion order and the
+    // existing stock bleeding flag until the next real condition tick.
+    for(auto& row:expected->rows){
+        float total=0.f;for(auto word:row.size_bits)total+=mw::value(word);
+        if(fis_zero(total)){row.size_bits.fill(0);continue;}
+        for(auto& word:row.size_bits){const float value=mw::value(word)-heal;
+            word=value<m_fMinWoundSize?0:mw::bits(value);}
+    }
+    expected->rows.erase(std::remove_if(expected->rows.begin(),expected->rows.end(),[](const auto& row){
+        return std::all_of(row.size_bits.begin(),row.size_bits.end(),[](auto word){return word==0;});}),expected->rows.end());
+    if(!mw::valid(*expected))return false;
+    // These are the exact local portions of stock ApplyInfluence; no actor0
+    // sound/UI, generic UseBy or other unrepresented medicine stats.
+    const auto before_hp=GetHealth();ChangeHealth(hp);
+    CEntityCondition::ChangeBleeding(heal);
+    CEntityCondition::UpdateWounds();
+    OXRMP_CommitHealthPowerDeltas();m_fDeltaHealth=0.f;m_fDeltaPower=0.f;OXRMP_ClampHealthPower();
+    const auto actual=OXRMP_CaptureWounds(owner);
+    return actual&&*actual==*expected&&std::abs(GetHealth()-(std::min)(1.f,before_hp+hp))<.00001f;
+}
+bool CActorCondition::OXRMP_TickWounds(CActor* owner,float seconds,float bleeding_restore,float health_restore)noexcept{
+    const auto base=m_change_v.m_fV_WoundIncarnation,health_base=m_change_v.m_fV_HealthRestore;
     if(!std::isfinite(seconds)||seconds<=0.f||seconds>5.f||!OXRMP_CaptureWounds(owner)||
+       !std::isfinite(bleeding_restore)||bleeding_restore<0.f||bleeding_restore>100.f||base+bleeding_restore>100.f||
+       !std::isfinite(health_restore)||health_restore<0.f||health_restore>1.f||std::abs(health_base+health_restore)>100.f||
        !std::isfinite(Device.fTimeGlobal)||!std::isfinite(m_fInvulnerableTime)||!std::isfinite(m_fKillHitTreshold)||
        !std::isfinite(m_fLastChanceHealth)||!std::isfinite(m_fInvulnerableTimeDelta))return false;
     if(GodMode())return true; // stock CActorCondition::UpdateCondition freezes this lane
@@ -77,11 +112,17 @@ bool CActorCondition::OXRMP_TickWounds(CActor* owner,float seconds)noexcept{
     // stock ChangeBleeding/CWound::Incarnation. Do not call full stock
     // UpdateCondition: it invokes actor0-specific UI/Lua and death callbacks.
     SetConditionDeltaTime(seconds);
+    // Exact stock eBoostBleedingRestore modifies wound incarnation rate,
+    // not HP, bleeding damage, or an arbitrary wound percentage. Temporarily
+    // install it for this actual native tick then restore the actual base.
+    BoostHpRestore(health_restore);
+    BoostBleedingRestore(bleeding_restore);
     CEntityCondition::UpdateHealth();
+    m_change_v.m_fV_WoundIncarnation=base;m_change_v.m_fV_HealthRestore=health_base;
     CEntityCondition::UpdateWounds();
     OXRMP_CommitHealthPowerDeltas();m_fDeltaHealth=0.f;m_fDeltaPower=0.f;OXRMP_ClampHealthPower();
     SetConditionDeltaTime(0.f);
-    return std::isfinite(GetHealth())&&std::isfinite(GetPower());
+    return std::isfinite(GetHealth())&&std::isfinite(GetPower())&&(!owner->g_Alive()||OXRMP_CaptureWounds(owner).has_value());
 }
 namespace oxrmp::native_guest {
 bool HostParticipant::damage_wound_owner()const noexcept{
@@ -116,8 +157,14 @@ bool HostParticipant::advance_wound_clock(u64 step)noexcept{
     if(step<wound_clock_step_||game_time<wound_clock_game_)return false;
     const auto elapsed=game_time-wound_clock_game_;
     const bool live=!snapshot->rows.empty()||snapshot->bleeding;
-    if(elapsed&&live){
-        if(elapsed>5000||!prepare_damage_difficulty()||!actor_->conditions().OXRMP_TickWounds(actor_,float(elapsed)/1000.f))return false;
+    if(elapsed&&(live||wound_medicine_.active())){
+        if(elapsed>5000||!prepare_damage_difficulty())return false;
+        const float seconds=float(elapsed)/1000.f;
+        // Stock UpdateBoosters precedes the condition update: a boost that
+        // expires during the interval does not contribute to that tick.
+        // GodMode freezes normal boosters, except stock AF_GODMODE_RT.
+        const auto restore=wound_medicine_.advance(seconds,level->GetGameTimeFactor(),!GodMode()||psActorFlags.test(AF_GODMODE_RT));
+        if(!restore||!actor_->conditions().OXRMP_TickWounds(actor_,seconds,restore->bleeding,restore->hp))return false;
     }
     // A real clear state can rebase across a clock gap because no latent
     // wound progression would be discarded. Nonempty wounds cannot.

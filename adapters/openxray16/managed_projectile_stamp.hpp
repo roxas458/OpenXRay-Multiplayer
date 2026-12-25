@@ -1,5 +1,7 @@
 #pragma once
 #include <cstdint>
+#include <array>
+#include <cmath>
 #include "oxrmp/local_lifetime.hpp"
 namespace oxrmp::managed_projectile {
 // Non-serialized, comparison-only native birth evidence. No game pointer is
@@ -31,4 +33,24 @@ struct GuestBirth {
     }
 };
 
+// Exact same-frame geometric candidate from a detached stock projectile;
+// never an actual damage receipt or a persistent raw target pointer.
+struct GuestTargetProbe {
+    GuestBirth source;
+    std::uint64_t incarnation{},destroy_revision{};
+    std::uint32_t world{},frame{};
+    std::uint16_t target{},bone{},material{};
+    std::uint8_t kind{};
+    std::uintptr_t target_object{},target_entity{};
+    float health{},range{},time{},speed{};
+    std::array<float,3> point{},direction{};
+    bool valid()const noexcept{
+        if(!source.valid()||!incarnation||!destroy_revision||!world||!frame||!target||target==UINT16_MAX||target==source.actor_id||target==source.weapon_id||bone==UINT16_MAX||material==UINT16_MAX||!target_object||!target_entity||target_object==source.actor||target_entity==source.actor_entity||(kind!=1&&kind!=2)||!std::isfinite(health)||health<=0.f||!std::isfinite(range)||range<=0.f||!std::isfinite(time)||time<=0.f||!std::isfinite(speed)||speed<=0.f)return false;
+        float m=0.f;for(unsigned n=0;n<3;++n){if(!std::isfinite(point[n])||!std::isfinite(direction[n]))return false;m+=direction[n]*direction[n];}
+        return std::abs(m-1.f)<=.002f;
+    }
+    bool same(const GuestTargetProbe& x)const noexcept{
+        return valid()&&x.valid()&&source.same(x.source)&&incarnation==x.incarnation&&destroy_revision==x.destroy_revision&&world==x.world&&frame==x.frame&&target==x.target&&bone==x.bone&&material==x.material&&kind==x.kind&&target_object==x.target_object&&target_entity==x.target_entity&&health==x.health&&range==x.range&&time==x.time&&speed==x.speed&&point==x.point&&direction==x.direction;
+    }
+};
 }

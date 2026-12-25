@@ -190,7 +190,9 @@ native_guest_action::Outcome consume_managed_medkit(Row& r){
     namespace na=native_guest_action;
     const auto before=managed_medkit_inventory(r);if(!before)return {na::Status::denied};
     const auto count=medkit_count(*before);const auto denied=known_supply_outcome(na::Status::denied,*before);
-    if(!count||r.managed->medkit.active()||!r.participant->medkit_condition())return denied;
+    const bool known=r.managed->wound_known;
+    if(!count||r.managed->medkit.active()||r.participant->wound_medicine_.active()||!r.participant->medkit_condition(known)||
+       known!=before->wounds.has_value()||(known&&!r.participant->damage_wound_owner()))return denied;
     auto& bag=*r.managed->ruck;
     auto exact=[&](const auto& e){return exact_supply(r,e);};
     auto owned=[&](const auto& e,const auto& t,const auto& birth){return owned_supply(r,e,t,birth);};
@@ -204,25 +206,38 @@ native_guest_action::Outcome consume_managed_medkit(Row& r){
     if(!item||&item->CInventoryItem::object()!=object||object->H_Parent()!=r.participant->actor_||item->m_pInventory!=&r.participant->actor_->inventory()||
        object->ID()!=plan->units.front().native)return denied;
     const auto medicine=managed_medkit::recipe(*item);
-    if(!medicine||!managed_medkit::can_use(*medicine,r.participant->actor_->GetfHealth(),r.participant->actor_->conditions().GetMaxHealth()))return denied;
+    if(!medicine||!managed_medkit::can_use(*medicine,r.participant->actor_->GetfHealth(),r.participant->actor_->conditions().GetMaxHealth(),
+       known&&before->wounds&&!before->wounds->rows.empty()))return denied;
     const auto clock=Level().GetGameTime();const auto factor=Level().GetGameTimeFactor();
     managed_medkit::Restore restore;
-    if(!restore.begin(*medicine,clock)||!std::isfinite(factor)||factor<.01f||factor>1000.f||!r.participant->medkit_condition())return denied;
+    if((!known&&!restore.begin(*medicine,clock))||!clock||!std::isfinite(factor)||factor<.01f||factor>1000.f||
+       (known?!r.participant->medkit_treatment_ready(*medicine):!r.participant->medkit_condition()))return denied;
+    auto fault=[&]()->na::Outcome{
+        r.managed->medkit_fault=true;
+        if(known)r.managed->wound_capture_fault=true; // uncertain paid native treatment must never become durable
+        return {na::Status::recovery};
+    };
     // Atomic owner-thread admission: the existing actual stock unit/CSE
     // inverse is the only debit. No callbacks/allocating stock use after it.
-    if(!bag.commit_debit(*plan,exact,owned,remove)){
-        const auto after=managed_medkit_inventory(r);if(after&&*after==*before)return denied;
-        r.managed->medkit_fault=true;return {na::Status::recovery};
-    }
-    if(!r.participant->apply_managed_medkit_health(medicine->immediate)){
-        r.managed->medkit_fault=true;return {na::Status::recovery};
-    }
-    r.actor->set_health(r.participant->actor_->GetfHealth());r.managed->medkit=restore;
-    const auto after=managed_medkit_inventory(r);
-    const auto health=guest_motion::living_health(r.participant->actor_->GetfHealth());
-    if(!after||!health||after->health!=*health||medkit_count(*after)!=count-1||
-       after->money!=plan->after.money||after->items!=plan->after.items){r.managed->medkit_fault=true;return {na::Status::recovery};}
-    return known_supply_outcome(na::Status::applied,*after);
+    try{
+        if(!bag.commit_debit(*plan,exact,owned,remove)){
+            const auto after=managed_medkit_inventory(r);if(after&&*after==*before)return denied;
+            return fault();
+        }
+        if(known?!r.participant->apply_medkit_treatment(*medicine):!r.participant->apply_managed_medkit_health(medicine->immediate))return fault();
+        r.actor->set_health(r.participant->actor_->GetfHealth());r.managed->medkit=restore;
+        const auto after=managed_medkit_inventory(r);
+        const auto health=guest_motion::living_health(r.participant->actor_->GetfHealth());
+        if(!after||!health)return fault();
+        auto expected=plan->after;expected.health=*health;
+        if(known){ // Native provider already proved exact actual stock ChangeBleeding result.
+            const auto actual=profile_wounds(r);if(!actual||!actual->has_value())return fault();
+            expected.wounds=**actual;
+        }
+        if(medkit_count(*after)!=count-1||!(*after==expected))return fault();
+        const auto outcome=known_supply_outcome(na::Status::applied,*after);
+        return outcome.status==na::Status::applied&&na::valid(outcome)?outcome:fault();
+    }catch(...){return fault();}
 }
 bool managed_medkit_step(const Handle& h,const Lease& lease,const personal::Binding& binding,u64 step){
     namespace na=native_guest_action;
@@ -236,7 +251,9 @@ bool managed_medkit_step(const Handle& h,const Lease& lease,const personal::Bind
         else{
             auto delta=live->managed->medkit.advance(Level().GetGameTime(),Level().GetGameTimeFactor());
             if(delta&&*delta>0.f){
-                if(!live->participant->apply_managed_medkit_health(*delta,true))return false;
+                if(!live->participant->apply_managed_medkit_health(*delta,true)){
+                    live->managed->medkit_fault=true;if(live->managed->wound_known)live->managed->wound_capture_fault=true;return false;
+                }
                 live->actor->set_health(live->participant->actor_->GetfHealth());
             }
         }

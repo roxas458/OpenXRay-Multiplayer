@@ -42,6 +42,7 @@ import patch_host_primary_contact as host_primary_contact
 import patch_managed_ai_attention as managed_ai_attention
 import patch_managed_projectile as managed_projectile
 import patch_managed_zone as managed_zone
+import patch_surge_source as surge_source
 import argparse
 import pathlib
 import subprocess
@@ -90,6 +91,8 @@ def main():
     if subprocess.check_output(["git","-C",str(ENGINE),"status","--porcelain"],text=True).strip():
         raise SystemExit("OpenXRay working tree must be clean")
     checkpoint_files=checkpoint_edits(ENGINE)
+    surge_console=ENGINE/"src/xrGame/console_commands.cpp"
+    checkpoint_files[surge_console]=surge_source.console_source(checkpoint_files[surge_console])
     # Both features hook ALife: build one source image, never let a later
     # dictionary write silently drop the other feature's functional hooks.
     shared=ENGINE/"src/xrGame/alife_update_manager.cpp"
@@ -497,7 +500,7 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
     if args.native_guest_host_resources_fixture: required+=('native_host_resources.inc',)
     if args.native_guest_host_body_fixture: required+=('native_host_body_world.inc','native_host_body_owner.inc','native_host_foot_path.hpp','managed_stock_ruck.hpp','managed_stock_local.hpp','managed_pm_recipe.hpp','managed_stock_cartridge.hpp','managed_stock_pm.hpp','managed_stock_ammo.hpp','managed_pm_reload.hpp','managed_pm_hand.hpp','managed_ruck_layout.hpp','managed_ruck_registry.inc','managed_world_drop_registry.inc','managed_medkit.hpp','managed_medkit_native.hpp','managed_medkit_native.inc','managed_medkit_registry.inc','managed_projectile.hpp','managed_projectile_native.inc','managed_projectile_registry.inc','managed_zone_damage.hpp','managed_zone_damage_native.hpp','managed_zone_damage_native.inc','managed_zone_registry.inc','managed_scripted_emission_native.inc','managed_wound_native.inc','managed_avatar_native.hpp','managed_weapon_visual_native.hpp',)
     if args.native_guest_host_contact_fixture: required+=('native_host_primary_contact_world.inc','native_host_primary_contact_geom.inc','managed_projectile_stamp.hpp','managed_projectile_hooks.hpp','managed_projectile_native.hpp','managed_zone_hooks.hpp','managed_zone_native.hpp','managed_shelter_native.hpp')
-    required+=('managed_scripted_emission.hpp',)
+    required+=('managed_scripted_emission.hpp','surge_source_export_native.hpp')
     required+=('prepared_guest_game_binding.hpp','prepared_guest_game_owner.inc')
     required+=('prepared_guest_world_order.hpp','prepared_guest_world_native.inc','prepared_guest_world_owner.hpp')
     required+=('prepared_empty_inventory.inc','prepared_guest_body_config.hpp','prepared_guest_body_config_native.hpp','oxrmp_prepared_body_native.inc','prepared_guest_body_owner.inc','persistent_guest_frontend.hpp','persistent_guest_owner.inc')
