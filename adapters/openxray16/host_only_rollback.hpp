@@ -104,8 +104,10 @@ public:
 };
 class Gate final {
     struct Armed {Candidate candidate;personal::CheckpointMember member;};
+    struct First {Candidate candidate;personal::Binding binding;};
     std::optional<Owner> owner_;
     std::optional<Armed> armed_;
+    std::optional<First> first_;
     std::optional<ConfirmedDeath> confirmed_;
     std::uint32_t greatest_generation_{};
     struct Present {lifetime::Mark role,body,link;std::uint64_t at;};
@@ -115,7 +117,7 @@ public:
     // A native fence, invalid observation, actor replacement or roster change
     // invalidates both life continuity and the candidate. Keep the generation
     // high water across fences: a used image cannot silently be armed again.
-    void fence() noexcept{present_.reset();owner_.reset();armed_.reset();confirmed_.reset();positive_=false;}
+    void fence() noexcept{present_.reset();owner_.reset();armed_.reset();first_.reset();confirmed_.reset();positive_=false;}
     bool arm(const Owner& owner,Life life,const Candidate& c)noexcept{
         try{
             fence();
@@ -128,6 +130,39 @@ public:
             armed_=Armed{c,std::move(*member)};owner_=owner;positive_=true;
             return true;
         }catch(...){fence();return false;}
+    }
+    // A genuinely pristine managed-first native writer is allowed to
+    // reserve this generation for the initial paired member, whose group
+    // cannot exist before the host export. This is NOT a second arm attempt.
+    // Other missing/unreadable/invalid groups remain permanently ineligible.
+    bool await_first(const Owner& owner,Life life,const Candidate& c)noexcept{
+        try{
+            fence();
+            if(life!=Life::alive||!c.managed_supplies||!native_source(owner,c)||c.package.base.generation<=greatest_generation_)return false;
+            greatest_generation_=c.package.base.generation;
+            if(!dropin_local::io::private_dir(c.transfer)||!dropin_local::io::private_dir(c.transfer.parent_path()))return false;
+            const auto binding=dropin_member::binding(c.transfer,c.package.target,c.package.campaign);
+            std::error_code ec;
+            const auto state=std::filesystem::symlink_status(c.transfer.parent_path()/"oxrmp-personal-v1",ec);
+            if(!binding||state.type()!=std::filesystem::file_type::not_found||(ec&&ec!=std::errc::no_such_file_or_directory))return false;
+            const personal::Store store(c.transfer.parent_path());
+            if(store.load_checkpoint(c.package.target,c.package.campaign,key(c.package)).status!=personal::Status::missing)return false;
+            first_=First{c,*binding};owner_=owner;positive_=true;return true;
+        }catch(...){fence();return false;}
+    }
+    bool confirm_first(const Owner& owner,Life life,const bootstrap::BaselineId& base,pending_inventory::FirstEnrollment& receipt)noexcept{
+        if(!first_)return false;
+        // A stale native owner, unexpected cohort or failed re-read consumes
+        // the one reservation. Do not repair it from a later disk state.
+        auto saved=std::move(first_);first_.reset();
+        try{
+            if(!positive_||!owner_||!owner_->same(owner)||life!=Life::alive||!(saved->candidate.package.base==base)||
+               !native_source(owner,saved->candidate))return false;
+            auto group=local_checkpoint(saved->candidate);
+            if(!group||!matching_binding(group->key,saved->binding)||group->expected_revision!=1||
+                !(group->state==personal::managed_starter())||!receipt.consume(key(saved->candidate.package),*group))return false;
+            armed_=Armed{std::move(saved->candidate),std::move(*group)};return true;
+        }catch(...){return false;}
     }
     std::optional<ConfirmedDeath> take_death()noexcept{auto out=std::move(confirmed_);confirmed_.reset();return out;}
     bool present(const ManagedLife& life,const lifetime::Mark& link,std::uint64_t now)noexcept{
@@ -160,7 +195,7 @@ public:
         if(!owner_||!owner_->same(owner)){fence();owner_=owner;positive_=life==Life::alive;return {};}
         if(life==Life::alive){confirmed_.reset();positive_=true;return {};}
         if(!positive_)return {}; // starting dead, repeated zero, or replay
-        positive_=false;
+        positive_=false;first_.reset(); // no enrollment can follow this closed life edge
         // Irrevocably consume before any disk/group checks. A failure cannot
         // later become a valid death transition merely because files change.
         auto saved=std::move(armed_);armed_.reset();

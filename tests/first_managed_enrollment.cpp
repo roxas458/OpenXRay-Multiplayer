@@ -1,0 +1,92 @@
+#include "host_only_recovery.hpp"
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+using namespace oxrmp;
+namespace hor=host_only_rollback; namespace pi=pending_inventory; namespace fs=std::filesystem;
+#define CHECK(v) do{if(!(v)){std::cerr<<"first managed enrollment failed "<<__LINE__<<": " #v<<"\n";return 1;}}while(false)
+int main(){
+    const auto root=fs::temp_directory_path()/("oxrmp-first-managed-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    CHECK(dropin_local::io::make_private_leaf(root));
+    struct Cleanup{fs::path d;~Cleanup(){std::error_code e;fs::remove_all(d,e);}} cleanup{root};
+    const std::string session="00000000000000010000000000000002",player="00000000000000030000000000000004";
+    const auto marker=session+player;
+    const party_profile::World world{{7,8},{9,10}};
+    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,"local-"+session),wire_version};
+    const auto level=campaign_level_id(profile.adapter);
+    enum class Case{guest_death,host_death,wrong_base,wrong_owner,fenced,dead_before_pair,ordinary_missing,tampered};
+    for(auto which:{Case::guest_death,Case::host_death,Case::wrong_base,Case::wrong_owner,Case::fenced,Case::dead_before_pair,Case::ordinary_missing,Case::tampered}){
+        const auto dir=root/std::to_string(static_cast<unsigned>(which));CHECK(dropin_local::io::make_private_leaf(dir));
+        const auto transfer=dir/"transfer";auto campaign=dropin_local::initialize(transfer);
+        CHECK(campaign&&dropin_local::claim(transfer,*campaign));
+        CHECK(dropin_local::io::write(dir,"guest.member",dropin_local::Bytes(marker.begin(),marker.end())));
+        const auto member=dropin_member::binding(transfer,profile,*campaign);CHECK(member);
+        const personal::Store store(dir);
+        int server,scene,story,actor,other;
+        hor::Owner owner{&server,&scene,&story,&actor,world,77,level,1,0,0};
+        const checkpoint_file::Header h{UINT32_MAX,7,128};const std::string data="first verified stock writer bytes";
+        const auto image=party_disk::capture(h.data(),data.data(),data.size());CHECK(image);
+        const bootstrap::BaselineId base{owner.epoch,level,image->receipt,image->bytes.size(),1};
+        const auto package=dropin_local::describe(profile,world,*campaign,base);CHECK(package);
+        save_world_witness::Ledger ledger;
+        auto sample=std::make_shared<save_world_witness::Sample>();sample->party={world,owner.epoch,level,owner.actor_id,{1}};
+        sample->objects.push_back({owner.actor_id,UINT16_MAX,UINT16_MAX,1});sample->journal={1,0,8,90};sample->object_digest=91;
+        const auto proof=ledger.seal(sample,sample->party,*campaign,base,1);
+        CHECK(proof&&dropin_local::publish(transfer,*package,image));
+        const hor::Candidate candidate{*package,*proof,image,transfer,true};
+        auto legacy=candidate;legacy.managed_supplies=false;
+        hor::Gate gate,unmanaged;
+        CHECK(!unmanaged.await_first(owner,hor::Life::alive,legacy));
+        if(which==Case::ordinary_missing){
+            CHECK(!gate.arm(owner,hor::Life::alive,candidate));
+            CHECK(!gate.await_first(owner,hor::Life::alive,candidate)); // ordinary rejection not repairable
+        }else CHECK(gate.await_first(owner,hor::Life::alive,candidate)&&!gate.observe(owner,hor::Life::alive));
+        if(which==Case::fenced)gate.fence();
+        if(which==Case::dead_before_pair){
+            const auto closed=gate.observe(owner,hor::Life::dead);CHECK(closed&&!closed->eligible);
+            CHECK(!gate.observe(owner,hor::Life::alive));
+        }
+        const auto key=hor::key(*package);const auto witness=[](){return true;};
+        std::optional<pi::FirstEnrollment> first,returning;
+        CHECK(!pi::prepare(store,profile,*campaign,key,*member,pi::Approval::returning,witness,true,&returning)&&!returning);
+        const auto group=pi::prepare(store,profile,*campaign,key,*member,pi::Approval::first,witness,true,&first);
+        CHECK(group&&group->size()==1&&group->front().state==personal::managed_starter()&&first);
+        CHECK(pi::prepare(store,profile,*campaign,key,*member,pi::Approval::first,witness,true,&returning)&&!returning);
+        CHECK(pi::prepare(store,profile,*campaign,key,*member,pi::Approval::returning,witness,true,&returning)&&!returning);
+        hor::Gate later;CHECK(!later.await_first(owner,hor::Life::alive,candidate)); // no longer pristine
+        if(which==Case::tampered){
+            std::fstream f(transfer/(package->slot+".scop"),std::ios::in|std::ios::out|std::ios::binary);
+            f.seekp(-1,std::ios::end);f.put('X');
+        }
+        auto selected=base;auto live=owner;
+        if(which==Case::wrong_base)++selected.generation;
+        if(which==Case::wrong_owner)live.story=&other;
+        const bool ok=which==Case::guest_death||which==Case::host_death;
+        CHECK(gate.confirm_first(live,hor::Life::alive,selected,*first)==ok);
+        CHECK(!gate.confirm_first(owner,hor::Life::alive,base,*first)); // one reservation
+        if(!ok){CHECK(!gate.await_first(owner,hor::Life::alive,candidate)&&!gate.arm(owner,hor::Life::alive,candidate));continue;}
+        // Real owner-local life window evidence after first group; no old
+        // standalone profile, fake ready guest or additional host save.
+        lifetime::Owner role,body,link;hor::ManagedLife life;
+        const native_guest_role::Scope exact{{11,owner.epoch,3,7},99,owner.world_epoch,3,4,{8,9,10,member->player()}};
+        const native_guest_role::Frame ack{native_guest_role::Op::acknowledge,exact,4,{17,30}};
+        CHECK(!life.observe(base,*member,world,exact,17,role.mark(),body.mark(),ack,31,true,1.f));
+        CHECK(gate.present(life,link.mark(),100));
+        if(which==Case::guest_death){
+            auto edge=life.observe(base,*member,world,exact,17,role.mark(),body.mark(),ack,32,false,0.f);CHECK(edge);
+            CHECK(gate.confirm_managed(owner,hor::Life::alive,*edge)&&!gate.confirm_managed(owner,hor::Life::alive,*edge));
+        }else{
+            auto notice=gate.observe(owner,hor::Life::dead,110);CHECK(notice&&notice->eligible&&notice->base==base);
+        }
+        auto death=gate.take_death();hor::Recovery recovery;
+        CHECK(death&&recovery.offer(std::move(*death))&&recovery.automatic());
+        CHECK(recovery.managed()==(which==Case::guest_death));
+        const hor::Context context{owner,profile,transfer,true};
+        const auto host_life=which==Case::guest_death?hor::Life::alive:hor::Life::dead;
+        CHECK(recovery.current_dead(context,host_life,120));
+        const auto original=store.load_checkpoint(profile,*campaign,key);
+        CHECK(pi::exact_group(original,*member,true)&&original.members.front().state==personal::managed_starter());
+    }
+    std::cout<<"FIRST_MANAGED_ENROLLMENT_OK exact single first group, first host/guest death, fences and returning non-mint\n";
+}

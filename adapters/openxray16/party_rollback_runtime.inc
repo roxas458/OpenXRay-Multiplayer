@@ -569,7 +569,14 @@ bool publish_local()noexcept{
             // writer, immutable export, and exact private member group exist.
             // No Ready IDs, rescue receipt, stock slot write or load command.
             if(exact_native_witness)if(const auto owner=observer_owner()){
-                if(r.observer_checkpoint.arm(*owner,observer_life(g_actor->GetfHealth()),{*m,*r.proof,image,dir,pending_inventory::managed_requested()}))
+                const bool managed=pending_inventory::managed_requested();
+                const host_only_rollback::Candidate candidate{*m,*r.proof,image,dir,managed};
+                const auto life=observer_life(g_actor->GetfHealth());
+                const auto* mode=std::getenv("OXRMP_HOST_OBSERVER_ITEMS");
+                if(managed&&mode&&!std::strcmp(mode,"managed-first")&&personal_checkpoint_native::unused_sealed()){
+                    if(r.observer_checkpoint.await_first(*owner,life,candidate))
+                        Msg("OXRMP: waiting for first paired private group before arming generation %u",b.generation);
+                }else if(r.observer_checkpoint.arm(*owner,life,candidate))
                     Msg("OXRMP: verified host-only observer rollback eligibility generation %u (no automatic load)",b.generation);
             }
             if(r.proof && r.proof->base==b){
@@ -602,6 +609,15 @@ void host_save_completed(){
     if(r.generation==UINT32_MAX||!r.host.seal(r.issuer,r.level,++r.generation,native::sync_members(),now())){
         r.incoming.reset();return;}
     r.busy=true;
+}
+void managed_first_enrolled(const bootstrap::BaselineId& base,pending_inventory::FirstEnrollment& receipt) noexcept{
+    using namespace impl;
+    try{
+        if(!session()||r.managed_frozen||!r.package||!(r.package->base==base)||!pending_inventory::managed_requested())return;
+        if(const auto owner=observer_owner())
+            if(r.observer_checkpoint.confirm_first(*owner,observer_life(g_actor->GetfHealth()),base,receipt))
+                Msg("OXRMP: first paired private group verified; common recovery armed generation %u",base.generation);
+    }catch(...){}
 }
 void managed_presence(const host_only_rollback::ManagedLife& life,const lifetime::Mark& link) noexcept{
     using namespace impl;

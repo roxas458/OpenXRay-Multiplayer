@@ -227,7 +227,8 @@ public:
         };
         if(!witness()||!install())return {};
         personal::Store store(a->root);
-        auto group=prepare(store,a->package.target,a->package.campaign,a->key(),key,approval(),witness,true);
+        std::optional<FirstEnrollment> first;
+        auto group=prepare(store,a->package.target,a->package.campaign,a->key(),key,approval(),witness,true,&first);
         if(!group||group->size()!=1||!witness())return {};
         managed_supply::Source source{a->package.target,a->package.campaign,a->key(),group->front()};
         known_=key;
@@ -236,7 +237,10 @@ public:
            live->campaign!=a->package.campaign||live->root!=a->root||live->epoch!=a->authority.session||!witness())return {};
         static_assert(std::is_nothrow_move_constructible_v<managed_supply::TransportWorld>);
         auto state=custody_.acquire(source,owner);
-        if(state)managed_world_.emplace(std::move(*live)); // no old transport pointer or throwing copy after acquire
+        if(state){
+            managed_world_.emplace(std::move(*live)); // no old transport pointer or throwing copy after acquire
+            if(first)party_rollback::managed_first_enrolled(a->package.base,*first);
+        }
         return state;
     }
     bool bind_view(lifetime::Mark owner,const guest_story::Scope& scope,ManagedView read){

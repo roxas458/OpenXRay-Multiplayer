@@ -44,6 +44,7 @@ CHECKS = (
     ("check_probe_reliable_priority.py", ""),
     ("check_manual_shared_rejoin.py", "flag"),
     ("check_managed_returning_source.py", ""),
+    ("check_first_managed_enrollment.py", ""),
     ("journal_clear_fence.py", ""),
 )
 

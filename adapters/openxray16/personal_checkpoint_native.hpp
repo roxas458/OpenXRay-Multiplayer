@@ -44,6 +44,7 @@ public:
             return sealed_=result.status==personal::Status::created||result.status==personal::Status::restored;
         }catch(...){return false;}
     }
+    bool unused_sealed()const noexcept{return current_&&attempted_&&sealed_&&current_->state==CaptureState::unused;}
     void finish(bool package_published)noexcept{
         if(!current_)return;
         const bool ok=package_published&&sealed_;
@@ -55,5 +56,6 @@ inline Gate& gate(){static Gate g;return g;}
 inline bool install(CaptureHook capture,FinishHook finish){return gate().install(capture,finish);}
 inline void begin(bool force_block=false)noexcept{gate().begin(force_block);}
 inline bool seal(const std::filesystem::path& root,const Profile& p,personal::Guid c,personal::CheckpointKey k,bool witness)noexcept{return gate().seal(root,p,c,k,witness);}
+inline bool unused_sealed()noexcept{return gate().unused_sealed();}
 inline void finish(bool published)noexcept{gate().finish(published);}
 }

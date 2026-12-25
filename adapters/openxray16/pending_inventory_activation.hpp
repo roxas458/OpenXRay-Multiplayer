@@ -1,6 +1,7 @@
 #pragma once
 #include "resident_inventory.hpp"
 #include <functional>
+#include <utility>
 
 namespace oxrmp::pending_inventory {
 using resident_inventory::same;
@@ -26,12 +27,34 @@ inline bool exact_group(const personal::CheckpointResult& result,const personal:
     return same(row.key,member)&&row.expected_revision&&(managed?managed_state(row.state):(personal::valid(row.state)&&medkit_count(row.state)<=1));
 }
 using Witness=std::function<bool()>;
+// Single-use local proof of the actual first managed member creation and
+// immutable group publication by prepare(). An existing/restored group can
+// never produce this receipt, including on a second use of FIRST mode.
+class FirstEnrollment final{
+    personal::CheckpointKey key_;
+    personal::CheckpointMember member_;
+    bool spent_{};
+    FirstEnrollment(personal::CheckpointKey key,personal::CheckpointMember member):key_(key),member_(std::move(member)){}
+    friend std::optional<std::vector<personal::CheckpointMember>> prepare(const personal::Store&,const Profile&,
+        personal::Guid,personal::CheckpointKey,const personal::Binding&,Approval,const Witness&,bool,std::optional<FirstEnrollment>*);
+public:
+    FirstEnrollment(const FirstEnrollment&)=delete;
+    FirstEnrollment& operator=(const FirstEnrollment&)=delete;
+    FirstEnrollment(FirstEnrollment&& old):key_(old.key_),member_(std::move(old.member_)),spent_(std::exchange(old.spent_,true)){}
+    bool consume(personal::CheckpointKey key,const personal::CheckpointMember& member) noexcept{
+        if(std::exchange(spent_,true))return false;
+        return resident_inventory::same_checkpoint(key_,key)&&same(member_.key,member.key)&&
+            member_.expected_revision==member.expected_revision&&member_.state==member.state;
+    }
+};
 // Checkpoint bytes and roster are supplied by the actual local host writer /
 // durable pairing; a peer cannot call any of this with a claimed section,
 // save path, arbitrary group contents, or selected durable member.
 inline std::optional<std::vector<personal::CheckpointMember>> prepare(const personal::Store& store,
     const Profile& profile,personal::Guid campaign,personal::CheckpointKey key,
-    const personal::Binding& member,Approval approval,const Witness& witness,bool managed=false){
+    const personal::Binding& member,Approval approval,const Witness& witness,bool managed=false,
+    std::optional<FirstEnrollment>* initial=nullptr){
+    if(initial)initial->reset();
     if(approval==Approval::off||!witness||!party_profile::is_campaign(profile)||member.manifest()!=profile.manifest||
        member.campaign()!=campaign||member.player()==personal::Guid{}||campaign==personal::Guid{}||!witness())return {};
     auto group=store.load_checkpoint(profile,campaign,key);
@@ -48,6 +71,9 @@ inline std::optional<std::vector<personal::CheckpointMember>> prepare(const pers
     if((sealed.status!=personal::Status::created&&sealed.status!=personal::Status::restored)||!witness())return {};
     group=store.load_checkpoint(profile,campaign,key);
     if(!exact_group(group,member,managed)||!witness())return {};
+    if(initial&&managed&&sealed.status==personal::Status::created&&group.members.front().expected_revision==1&&
+       group.members.front().state==personal::managed_starter())
+        initial->emplace(FirstEnrollment(key,group.members.front()));
     return std::move(group.members);
 }
 }
