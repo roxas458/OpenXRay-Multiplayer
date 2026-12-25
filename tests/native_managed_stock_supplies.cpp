@@ -184,6 +184,35 @@ public:
         auto loaded_left=loaded_a.capture(exact),loaded_right=loaded_b.capture(exact);
         ok&=loaded_left&&loaded_right&&*loaded_left==wanted_left&&*loaded_right==wanted_right&&
              inv.m_all.size()==3&&other_inv.m_all.size()==4&&!loaded_b.return_exact(loaded_a,*bread_move,reverse,exact,permitted);
+        // A true consuming action destroys only its exact selected native
+        // supply objects and removes the server IDs/child tickets exactly
+        // once. It is not a world drop or a GiveItem to an NPC.
+        CHECK(loaded_left&&loaded_right);const auto loaded_before=*loaded_left;
+        const auto owns_a=[&](const auto& e,const auto& t,const auto& birth_mark){
+            return gate.owns_child(book.mark(),{*rt,remote.ID,static_cast<CSE_Abstract*>(&remote),static_cast<IClient*>(&guest)},
+                t,e.ID,static_cast<const CSE_Abstract*>(&e),birth_mark);
+        };
+        auto held_for_abort=loaded_a.begin_withdrawal(loaded_before.items.front().id,personal::Kind::medkit,exact);
+        CHECK(held_for_abort);ok&=!loaded_a.debit_plan(loaded_before,personal::Kind::bandage,2,exact,owns_a);
+        CHECK(loaded_a.restore_withdrawal(*held_for_abort,exact));
+        auto spend=loaded_a.debit_plan(loaded_before,personal::Kind::bandage,2,exact,owns_a);CHECK(spend&&spend->units.size()==2);
+        const auto spent0=spend->units[0],spent1=spend->units[1];const auto* survivor=inv.m_ruck.front();
+        auto forged=*spend;forged.units[0].native=UINT16_MAX;
+        auto stale=*spend;stale.units[0].object=survivor;
+        ok&=!loaded_a.commit_debit(forged,exact,owns_a,inverse)&&!loaded_a.commit_debit(stale,exact,owns_a,inverse)&&
+             !loaded_a.debit_plan(loaded_before,personal::Kind::bandage,3,exact,owns_a);
+        CHECK(loaded_a.commit_debit(*spend,exact,owns_a,inverse));
+        auto reduced=loaded_a.capture(exact);
+        ok&=reduced&&*reduced==spend->after&&inv.m_ruck.size()==1&&inv.m_ruck.front()==survivor&&remote.children.size()==1&&
+             !server.ID_to_entity(spent0.native)&&!server.ID_to_entity(spent1.native)&&!spent0.birth.alive()&&!spent1.birth.alive()&&
+             !loaded_a.commit_debit(*spend,exact,owns_a,inverse)&&loaded_b.capture(exact)==loaded_right;
+        CHECK(reduced);
+        const personal::CheckpointKey consumed{campaign_level_id(group.adapter),13,1024};
+        CHECK(store.seal_checkpoint(group,campaign,consumed,{{*member_a,1,*reduced},{*member_b,1,*loaded_right}}).status==personal::Status::created);
+        const auto persisted=store.load_checkpoint(group,campaign,consumed),unchanged_group=store.load_checkpoint(group,campaign,next);
+        ok&=persisted.status==personal::Status::restored&&persisted.members.size()==2&&persisted.members[0].state==*reduced&&
+            persisted.members[1].state==*loaded_right&&unchanged_group.status==personal::Status::restored&&
+            unchanged_group.members.size()==2&&unchanged_group.members[0].state==loaded_before;
         CHECK(loaded_b.unlink(inverse,exact)&&loaded_a.unlink(inverse,exact));
         CHECK(gate.untrack_row(book.mark(),*orow)&&gate.untrack_candidate(book.mark(),*oc));
         other_inv.*InventoryAccess::owner_field()=nullptr;other_client.owner=nullptr;other_se.owner=nullptr;server.erase(other_se);other.setID(UINT16_MAX);
@@ -213,5 +242,5 @@ int main(){
 #endif
         xr_delete(g_object_factory);g_pGamePersistent=nullptr;pSettings=nullptr;sound.Destroy();
     }
-    Memory._destroy();if(!rc)std::puts("NATIVE_MANAGED_SUPPLIES_OK real CActor/CInventory and CSE, exact custody move/inverse and immutable two-owner group");return rc;
+    Memory._destroy();if(!rc)std::puts("NATIVE_MANAGED_SUPPLIES_OK real CActor/CInventory and CSE, exact custody move/inverse, immutable two-owner group and exact native debit");return rc;
 }

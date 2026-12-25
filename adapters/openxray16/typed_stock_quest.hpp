@@ -16,11 +16,12 @@ struct Sibling {
     bool operator==(const Sibling& b)const{return key==b.key&&complete_info==b.complete_info;}
 };
 constexpr std::size_t sibling_limit=64;
-// A narrowly reviewed original terminal member-spoken direct money reward.
-// It is NOT a generic callback plan, payment, trader transfer or wire amount.
+// Exact original terminal member-spoken money reward: either the stock
+// direct give_money mint or finite NPC-to-member transfer_money. The source
+// direction is part of the one-shot definition, never a peer claim.
 struct MintReward {
-    std::string action;std::uint32_t amount{};
-    bool operator==(const MintReward& b)const{return action==b.action&&amount==b.amount;}
+    std::string action;std::uint32_t amount{};bool from_contact{};
+    bool operator==(const MintReward& b)const{return std::tie(action,amount,from_contact)==std::tie(b.action,b.amount,b.from_contact);}
 };
 struct Definition{
     Kind kind{};std::string dialogue,phrase,give_info,task,complete_info,label;
@@ -108,10 +109,21 @@ inline bool verified_supply_bag(const Bag& b){
     }
     return n==b.items.size();
 }
-struct BagStamp{Bag guest,host;bool operator==(const BagStamp& b)const{return guest==b.guest&&host==b.host;}};
+struct NpcBalance {
+    std::uint16_t native_id{};std::uint32_t story{};std::uint64_t agent{};const void* object{};const void* entity{};std::uint32_t money{};
+    bool operator==(const NpcBalance& b)const{return std::tie(native_id,story,agent,object,entity,money)==std::tie(b.native_id,b.story,b.agent,b.object,b.entity,b.money);}
+};
+struct BagStamp{Bag guest,host;std::optional<NpcBalance> counterparty{};
+    bool operator==(const BagStamp& b)const{return guest==b.guest&&host==b.host&&counterparty==b.counterparty;}};
+
 inline bool valid(const BagStamp& b,const Scope& s){
     if(!b.guest.inventory||!b.host.inventory||b.guest.inventory==b.host.inventory||b.guest.actor!=s.actor||b.host.actor||b.guest.items.size()>512||b.host.items.size()>512)return false;
     if(b.host.custody||(b.guest.custody&&(!s.managed||!verified_supply_bag(b.guest))))return false;
+    if(b.counterparty){
+        const auto& npc=*b.counterparty;
+        if(!s.managed||npc.native_id!=s.npc||npc.story!=s.story||npc.agent!=s.agent||npc.object!=s.contact||!npc.entity||
+           npc.entity==npc.object||npc.entity==s.actor_object||npc.entity==s.native_owner||npc.entity==s.context.actor)return false;
+    }
     std::set<std::uint16_t> ids;std::set<const void*> objects;
     for(const auto* bag:{&b.guest,&b.host}){std::uint16_t last=0;for(const auto& i:bag->items){if(!i.id||i.id==UINT16_MAX||i.id<=last||i.id==s.actor||!i.object||!std::isfinite(i.condition)||i.condition<0||i.condition>1||!ids.insert(i.id).second||!objects.insert(i.object).second)return false;last=i.id;}}
     return true;
@@ -122,6 +134,10 @@ inline std::optional<BagStamp> projected_bags(const Definition& d,const Scope& s
     if(d.reward){
         if(!s.managed||!verified_supply_bag(before.guest)||d.reward->amount>UINT32_MAX-before.guest.money)return {};
         after.guest.money+=d.reward->amount;after.guest.custody->money=after.guest.money;
+        if(d.reward->from_contact){
+            if(!after.counterparty||after.counterparty->money<d.reward->amount)return {};
+            after.counterparty->money-=d.reward->amount;
+        }
     }
     return after;
 }

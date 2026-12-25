@@ -2,6 +2,7 @@
 #include "oxrmp/endpoint.hpp"
 #include "static_surface_mode.hpp"
 #include "dropin_member_binding.hpp"
+#include "managed_rejoin.hpp"
 #include "observer_action_panel.hpp"
 #include <chrono>
 #include <cstdlib>
@@ -21,10 +22,14 @@ class Ticket final {
     std::string level_;
     Profile local_profile_;
     personal::Guid local_campaign_;
+    std::filesystem::path transfer_;
+    std::uint16_t port_{};
+    std::optional<personal::Binding> required_rejoin_member_;
+    std::optional<dropin_local::Manifest> required_rejoin_manifest_;
     bool control_capability_=false, control_sent_=false, action_capability_=false,native_actor_capability_=false;
     std::optional<personal::Binding> action_binding_;
     std::uint64_t action_grant_{};
-    bool actions_revoked_=false,paired_once_=false,game_sent_=false,identity_sent_=false,visual_scene_sent_=false,atmosphere_sent_=false,solved_body_sent_=false,combat_sent_=false;
+    bool actions_revoked_=false,paired_once_=false,game_sent_=false,identity_sent_=false,visual_scene_sent_=false,atmosphere_sent_=false,solved_body_sent_=false,combat_sent_=false,perception_sent_=false;
     std::chrono::steady_clock::time_point next_binding_check_{},pairing_deadline_{};
     bool grant_current(std::uint64_t expected)const{
         if(!control_sent_||!control_requested()||!expected||!socket_||!link_.alive()||
@@ -35,7 +40,8 @@ class Ticket final {
     std::optional<personal::Binding> local_binding()const{
         // This profile and campaign are from the locally verified manifest,
         // never the peer's advertised player identity.
-        return dropin_member::configured_binding(local_profile_,local_campaign_);
+        if(!dropin_local::opt_in()||dropin_local::configured()!=transfer_)return {};
+        return dropin_member::binding(transfer_,local_profile_,local_campaign_);
     }
     static bool same_binding(const personal::Binding& a,const personal::Binding& b){
         return a.manifest()==b.manifest()&&a.campaign()==b.campaign()&&a.player()==b.player();
@@ -47,8 +53,8 @@ class Ticket final {
         if(!now||!same_binding(*now,*action_binding_)){actions_revoked_=true;action_binding_.reset();return false;}
         return true;
     }
-    Ticket(std::unique_ptr<Endpoint> socket,bootstrap::Offer offer,party_profile::World world,std::string level,bool control,bool actions,bool native_actor,Profile local,personal::Guid campaign):
-        socket_(std::move(socket)),offer_(std::move(offer)),link_(socket_->dropin_link_lifetime()),world_(world),level_(std::move(level)),local_profile_(std::move(local)),local_campaign_(campaign),control_capability_(control),action_capability_(actions),native_actor_capability_(native_actor){}
+    Ticket(std::unique_ptr<Endpoint> socket,bootstrap::Offer offer,party_profile::World world,std::string level,bool control,bool actions,bool native_actor,Profile local,personal::Guid campaign,std::filesystem::path transfer,std::uint16_t port):
+        socket_(std::move(socket)),offer_(std::move(offer)),link_(socket_->dropin_link_lifetime()),world_(world),level_(std::move(level)),local_profile_(std::move(local)),local_campaign_(campaign),transfer_(std::move(transfer)),port_(port),control_capability_(control),action_capability_(actions),native_actor_capability_(native_actor){}
 public:
     Ticket(const Ticket&)=delete;Ticket& operator=(const Ticket&)=delete;
     const party_profile::World& world()const{return world_;}
@@ -61,6 +67,32 @@ public:
     }
     bool control_capable()const noexcept{return control_capability_;}
     bool native_actor_capable()const noexcept{return native_actor_capability_;}
+    // Capture only after the actual retained local Game/body has ACKed the
+    // managed role. This is a local retry intent, never a new host grant.
+    std::optional<managed_rejoin::Origin> rejoin_origin(const native_guest_role::Frame& installed){
+        if(!native_auto_rejoin_requested()||!native_actor_capability_||!paired_once_||!action_binding_||
+           actions_revoked_||!grant_current(installed.scope.grant)||!binding_still_current()||
+           !socket_->observer_pairing_ready(offer_))return {};
+        return managed_rejoin::origin(offer_,world_,*action_binding_,transfer_,port_,installed);
+    }
+    bool authorize_rejoin(managed_rejoin::Retry& retry,const dropin_local::Manifest& expected,std::uint64_t now){
+        const auto* prior=retry.source();
+        if(!native_auto_rejoin_requested()||!prior||!native_actor_capability_||required_rejoin_member_||
+           !retry.live(now)||!current())return false;
+        const auto local=local_binding();
+        if(!local||!managed_rejoin::successor(*prior,expected,*local,transfer_,port_)||
+           !managed_rejoin::matches(*prior,expected,offer_)||!managed_rejoin::durable_returning(*prior,expected))return false;
+        required_rejoin_member_=*local;required_rejoin_manifest_=expected;
+        if(!retry.complete(expected,offer_,now)){required_rejoin_member_.reset();required_rejoin_manifest_.reset();return false;}
+        return true;
+    }
+    bool automatic_pairing()const noexcept{return required_rejoin_member_.has_value();}
+    bool rejoin_still_current()const {
+        if(!required_rejoin_member_)return true;
+        const auto m=dropin_local::discover(transfer_);const auto local=local_binding();
+        return native_auto_rejoin_requested()&&required_rejoin_manifest_&&m&&local&&
+            dropin_local::same(*m,*required_rejoin_manifest_)&&same_binding(*local,*required_rejoin_member_);
+    }
     // A native descriptor is not a gameplay ID or a spawn request. Expose it
     // only in the same frame as the current, locally re-read confirmed pairing
     // and exact control grant. Actual loaded map proof remains the caller's
@@ -92,6 +124,7 @@ public:
             if(!visual_scene_sent_)visual_scene_sent_=socket_->request_native_visual_scene(offer_,local,grant);
             if(!atmosphere_sent_)atmosphere_sent_=socket_->request_native_atmosphere(offer_,local,grant);
             if(!combat_sent_)combat_sent_=socket_->request_native_combat(offer_,local,grant);
+            if(!perception_sent_)perception_sent_=socket_->request_native_npc_perception(offer_,local,grant);
             sent=game_sent_;
         }))return false;
         return sent;
@@ -172,7 +205,7 @@ public:
     void release_native_role(){if(socket_)socket_->release_native_guest_role();}
     // Called only by the locally verified map owner AFTER installing geometry.
     bool request_observer_control(){
-        if(!enabled()||!control_requested()||!control_capability_||!current())return false;
+        if(!enabled()||!control_requested()||!control_capability_||!current()||!rejoin_still_current())return false;
         if(control_sent_)return true;
         control_sent_=socket_->request_observer_control(offer_);return control_sent_;
     }
@@ -180,13 +213,14 @@ public:
         return grant_current(expected_grant)&&socket_->submit_observer_control(offer_,input);
     }
     bool request_observer_pairing(std::uint64_t expected_grant){
-        if(!actions_requested()||!action_capability_||actions_revoked_||!grant_current(expected_grant))return false;
+        if(!actions_requested()||!action_capability_||actions_revoked_||!grant_current(expected_grant)||!rejoin_still_current())return false;
         if(action_binding_){
             if(action_grant_!=expected_grant||!binding_still_current())return false;
             return true; // one local grant request; never replay a pairing claim
         }
         const auto bound=local_binding();
-        if(!bound||!socket_->request_observer_pairing(offer_,*bound))return false;
+        if(!bound||(required_rejoin_member_&&!same_binding(*bound,*required_rejoin_member_))||
+           !socket_->request_observer_pairing(offer_,*bound))return false;
         action_binding_=*bound;action_grant_=expected_grant;
         const auto now=std::chrono::steady_clock::now();
         next_binding_check_=now+std::chrono::seconds(1);

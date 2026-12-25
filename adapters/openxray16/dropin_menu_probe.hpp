@@ -53,7 +53,7 @@ public:
 inline FileCheck& file_check(){static FileCheck job;return job;}
 class Probe {
     std::filesystem::path dir_;
-    std::optional<dropin_local::Manifest> candidate_;
+    std::optional<dropin_local::Manifest> candidate_,required_;
     std::unique_ptr<Endpoint> socket_;
     std::unique_ptr<static_surface::Ticket> checked_;
     std::optional<bootstrap::Offer> verifying_;
@@ -65,11 +65,16 @@ public:
     std::uint16_t observed_port()const noexcept{return observed_port_;}
     const std::string& observed_level()const noexcept{return observed_level_;}
     const party_profile::World& observed_world()const noexcept{return observed_world_;}
+    // Only the automatic coordinator supplies a required local generation.
+    // The title's normal/manual flow never retains a restriction.
+    void require_candidate(const dropin_local::Manifest& expected){required_=expected;}
+    void clear_requirement()noexcept{required_.reset();}
     Result begin(std::uint16_t port){
         checked_.reset();stop();observed_port_=port;observed_level_.clear();observed_world_={};dir_=dropin_local::configured();
         if(!dir_.is_absolute())return Result::no_candidate;
         candidate_=dropin_local::discover(dir_);
         if(!candidate_)return Result::no_candidate;
+        if(required_&&!dropin_local::same(*required_,*candidate_))return Result::changed;
         socket_=std::make_unique<Endpoint>();
         // The metadata selects which world to ask about. It does NOT prove membership,
         // authorize a level load, or provide an address/name for a stock console command.
@@ -113,7 +118,7 @@ public:
         auto r=file_check().result(job_);
         if(r&&*r&&static_surface::enabled()){
             auto now=current();if(!verifying_||!now||!same(*now,*verifying_)||!candidate_||!complete()||!match(*now))return false;
-            checked_.reset(new static_surface::Ticket(std::move(socket_),*now,observed_world_,observed_level_,control_requested_,actions_requested_,native_actor_requested_,candidate_->target,candidate_->campaign));
+            checked_.reset(new static_surface::Ticket(std::move(socket_),*now,observed_world_,observed_level_,control_requested_,actions_requested_,native_actor_requested_,candidate_->target,candidate_->campaign,dir_,observed_port_));
         }
         return r;
     }

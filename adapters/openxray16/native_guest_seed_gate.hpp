@@ -81,11 +81,19 @@ public:
         // pending body must never become the world authority again.
         return thread()&&row_&&row_->lease.session()==lease.session()&&row_->lease.world()==lease.world()&&bootstrap::same(row_->lease.offer(),lease.offer());
     }
+    // A retired first physical owner still fences its exact pending Body
+    // until the native Book releases it. Another prepared row waits rather
+    // than attempting (and consuming) a second singleton active handoff.
+    bool available(const observer_control::Lease& lease)const noexcept{
+        return (thread_==std::thread::id{}||thread())&&lease.alive()&&
+            (!row_||(!held(lease)&&!row_->lease.alive()));
+    }
     bool begin(const observer_control::Scope& scope,const observer_control::Lease& lease,const lifetime::Mark& role,const Sample& initial,std::uint64_t now)noexcept{
         try{
             if((thread_!=std::thread::id{}&&!thread())||!scope.active()||!lease.alive()||lease.session()!=scope.session||lease.world()!=scope.world||
                lease.offer().base.level!=scope.level||!role.alive()||role.same(lease.body_lifetime())||!valid(initial.seed)||now<initial.sampled_ms||now-initial.sampled_ms>=150)return false;
-            if(row_){if(held(lease)||row_->lease.alive())return false;row_.reset();}
+            if(!available(lease))return false;
+            if(row_)row_.reset();
             thread_=std::this_thread::get_id();row_.emplace(Row{scope,lease,role,{},false});return true;
         }catch(...){return false;}
     }

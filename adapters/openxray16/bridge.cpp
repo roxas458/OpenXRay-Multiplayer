@@ -45,8 +45,7 @@ native_guest_transport::Fence prepared_transport;
 // native level/registry owner is gone. Fixture must explicitly release the
 // borrow during ordinary stop/teardown before the Endpoint destructor runs.
 struct PreparedTransportExitGuard {~PreparedTransportExitGuard(){if(!prepared_transport.idle())std::abort();}} prepared_transport_exit;
-struct PreparedNomination {observer_control::Lease lease;personal::Binding member;};
-std::optional<PreparedNomination> prepared_nomination;
+std::vector<PreparedParticipant> prepared_nominations;
 #endif
 Replicas replicas;
 std::optional<TalkRequest> talk_requested;
@@ -124,7 +123,7 @@ void handoff_observe(const handoff_wire::Packet&);
 void clear_connection() noexcept {
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
     if(!prepared_transport.before_reset(endpoint.get(),epoch))std::abort(); // fixture only, do not delete a borrowed endpoint
-    prepared_nomination.reset();
+    prepared_nominations.clear();
 #endif
     resident_host_open=resident_guest_requested=false;resident_guest_retry={};
     host_load=LoadStage::idle;last_stock.reset();pending_probe.reset();next_probe_capture={};probe_stage_stamp=0;probe_published_notice=false;
@@ -466,6 +465,8 @@ bool observer_feedback(const observer_control::Lease& lease,const companion_inpu
     return observer_control_active(lease)&&endpoint->publish_observer_feedback(lease,body,pitch);
 }
 void publish_observer_scene(const std::vector<observer_scene::Observation>& rows){if(endpoint&&is_host()&&shared_campaign())endpoint->publish_observer_scene(rows);}
+bool capture_native_npc_perception() noexcept{return endpoint&&is_host()&&shared_campaign()&&endpoint->capture_native_npc_perception();}
+void publish_native_npc_perception(std::uint32_t world,const native_npc_perception::HostRows& rows){if(endpoint&&is_host()&&shared_campaign())endpoint->observe_native_npc_perception(world,rows);}
 bool capture_native_combat() noexcept{return endpoint&&is_host()&&shared_campaign()&&endpoint->capture_native_combat();}
 void publish_native_managed_combat(const std::vector<native_combat::ManagedSample>& rows){if(endpoint&&is_host()&&shared_campaign())endpoint->publish_native_managed_combat(rows);}
 
@@ -473,9 +474,9 @@ namespace {
 bool local_observer_actions(const observer_control::Lease& lease){
     if(!observer_native_enabled()||!flag_enabled("OXRMP_HOST_OBSERVER_ACTIONS")||
        lease.session()!=epoch||!endpoint->observer_control_active(lease))return false;
-    const auto local=dropin_member::configured_binding(profile,lease.offer().campaign);
+    const auto local=dropin_member::configured_party_bindings(profile,lease.offer().campaign);
     if(!local){endpoint->disable_observer_actions_host();return false;}
-    return endpoint->enable_observer_actions_host(*local);
+    return endpoint->enable_observer_party_actions_host(*local);
 }
 }
 std::optional<personal::Binding> observer_action_binding(const observer_control::Lease& lease){
@@ -492,48 +493,66 @@ bool prepared_transport_allowed(){
         flag_enabled("OXRMP_HOST_OBSERVER_ACTIONS")&&dropin_local::opt_in()&&address=="127.0.0.1"&&
         endpoint&&epoch&&!ordinary_host_pending()&&sync_members().empty();
 }
+// Build current candidate set from exact owner-frame leases only. Do not
+// trust a candidate's claimed member, a numeric peer, or a duplicate body.
+std::optional<std::vector<PreparedParticipant>> paired_preparations(const std::vector<observer_control::Lease>& candidates){
+    if(candidates.size()>bootstrap::max_guests)return {};
+    std::vector<PreparedParticipant> rows;
+    for(const auto& l:candidates){
+        if(!local_observer_actions(l)||!endpoint->enable_native_guest_actor_host())continue;
+        const auto m=endpoint->native_guest_actor_binding(l);if(!m)continue;
+        for(const auto& old:rows)if(old.lease.same_lifetime(l)||old.lease.peer()==l.peer()||
+                old.member.player()==m->player())return {};
+        rows.push_back({l,*m});
+    }
+    return rows;
+}
+
 }
 std::optional<PreparedTransportBorrow> acquire_prepared_guest_transport(const std::vector<observer_control::Lease>& candidates,
     lifetime::Mark owner,void* context,native_guest_transport::Fence::Retire retire) noexcept{
     try{
         if(!prepared_transport_allowed()||!prepared_transport.idle()||!owner.alive()||!context||!retire||
            candidates.empty()||candidates.size()>bootstrap::max_guests)return {};
-        // Requesting a native descriptor capability alone is not a nomination.
-        // Re-read host-local binding for each current Body lease and accept
-        // only one exact mutually paired NPSB recipient.
-        std::optional<observer_control::Lease> selected;std::optional<personal::Binding> member;
-        for(const auto& l:candidates){
-            if(!local_observer_actions(l)||!endpoint->enable_native_guest_actor_host())continue;
-            const auto m=endpoint->native_guest_actor_binding(l);if(!m)continue;
-            if(selected){endpoint->disable_native_guest_actor_host();return {};}
-            selected=l;member=*m;
-        }
-        if(!selected||!member){endpoint->disable_native_guest_actor_host();return {};}
-        // Prepare both copies before exposing a borrow. A successor Body/grant
-        // cannot use the same local Endpoint ticket by guessing a peer ID.
-        auto result_lease=*selected;auto result_member=*member;
-        prepared_nomination.emplace(PreparedNomination{std::move(*selected),std::move(*member)});
+        auto selected=paired_preparations(candidates);
+        if(!selected||selected->empty()){endpoint->disable_native_guest_actor_host();return {};}
+        // Preserve the first nomination only as the initial source-compatible
+        // witness. The independent borrow owns the entire protected Registry.
+        auto result_lease=selected->front().lease;auto result_member=selected->front().member;
+        prepared_nominations=std::move(*selected);
         auto ticket=prepared_transport.attach(endpoint.get(),epoch,owner,context,retire);
-        if(!ticket){prepared_nomination.reset();endpoint->disable_native_guest_actor_host();return {};}
+        if(!ticket){prepared_nominations.clear();endpoint->disable_native_guest_actor_host();return {};}
         static_assert(std::is_nothrow_move_constructible_v<PreparedTransportBorrow>);
         return PreparedTransportBorrow{endpoint.get(),epoch,std::move(result_lease),std::move(result_member),*ticket};
     }catch(...){
-        if(endpoint&&prepared_transport.idle()){prepared_nomination.reset();endpoint->disable_native_guest_actor_host();}
+        if(endpoint&&prepared_transport.idle()){prepared_nominations.clear();endpoint->disable_native_guest_actor_host();}
         return {};
     }
 }
+std::optional<std::vector<PreparedParticipant>> sync_prepared_guest_transport(const native_guest_transport::Fence::Ticket& ticket,
+    const lifetime::Mark& owner,const std::vector<observer_control::Lease>& candidates) noexcept{
+    try{
+        if(!prepared_transport_allowed()||!prepared_transport.current(ticket,owner,endpoint.get(),epoch))return {};
+        auto selected=paired_preparations(candidates);
+        if(!selected){prepared_nominations.clear();endpoint->disable_native_guest_actor_host();return {};}
+        prepared_nominations=*selected;return selected;
+    }catch(...){return {};}
+}
 bool release_prepared_guest_transport(const native_guest_transport::Fence::Ticket& ticket,const lifetime::Mark& owner) noexcept{
     if(!prepared_transport.release(ticket,owner,endpoint.get(),epoch))return false;
-    prepared_nomination.reset();if(endpoint)endpoint->disable_native_guest_actor_host();
+    prepared_nominations.clear();if(endpoint)endpoint->disable_native_guest_actor_host();
     return true;
 }
 std::optional<personal::Binding> current_prepared_guest_transport(const native_guest_transport::Fence::Ticket& ticket,
     const lifetime::Mark& owner,const observer_control::Lease& lease) noexcept{
     try{
-        if(!prepared_transport_allowed()||!prepared_transport.current(ticket,owner,endpoint.get(),epoch)||!prepared_nomination||
-           !prepared_nomination->lease.same_lifetime(lease)||!local_observer_actions(lease))return {};
-        const auto member=endpoint->native_guest_actor_binding(lease);
-        return member&&observer_action::same(*member,prepared_nomination->member)?member:std::nullopt;
+        if(!prepared_transport_allowed()||!prepared_transport.current(ticket,owner,endpoint.get(),epoch)||
+           !local_observer_actions(lease))return {};
+        for(const auto& row:prepared_nominations)if(row.lease.same_lifetime(lease)){
+            const auto member=endpoint->native_guest_actor_binding(lease);
+            return member&&observer_action::same(*member,row.member)?member:std::nullopt;
+        }
+        return {};
     }catch(...){return {};}
 }
 #endif

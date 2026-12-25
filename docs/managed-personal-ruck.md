@@ -92,3 +92,41 @@ the actual ALife and ordinary Level row with an independent world birth,
 durable world/member ownership, and an exact inverse through verified stock
 lifecycles before the observer boundary is used. No empty/private/escrow
 row is sent to OV5 as a public item.
+
+## Managed guest inspection and narrow consuming-action custody
+
+On the matched persistent frontend, after the actual paired native role and
+solved-body ACK are current, press **I** to request a read-only count of the
+guest's own medkits. The host checks the same private durable member, current
+lease, actual native bag/CSE ownership and exact ACK twice; no peer-declared
+inventory or host actor0 inventory is consulted. It returns 0 through 64 only
+on a successful inspection; unknown remains unknown. The existing OA count
+byte is unchanged; both copies must use the matching code to understand a
+managed stack larger than one. The persistent UI displays only inspection,
+not legacy drop/pick buttons. G/F and other old observer mutations remain
+denied. This is a usable narrow read, not the full stock inventory UI.
+
+For a future independently proven original consuming action, the private
+custody provider can produce an exact debit plan from the real bag and
+requested approved kind/count. The plan selects the earliest relevant
+logical stack(s) and retains the actual local CPhysicsShellHolder, exact CSE,
+native ID, Gate child receipt and live birth of each existing unit. Commit
+requires the matched managed dialogue-contact/ACK owner and the host's
+exclusive typed stock effect window. The entire native plan is rechecked
+before any mutation. It consumes only those selected units, removes actual
+stock parent/backlinks, server entry and child ticket, and releases their
+native IDs/births. Unrelated pointers, logical stacks, balance and life
+remain unchanged. A replay, reused native ID, stale Gate ticket or already
+expired birth cannot debit again. A contradictory post-state fences the
+private checkpoint; the previous immutable group remains available.
+
+This is a consumption helper, **not an implementation of stock
+transfer_item to an NPC, item use/condition effects or a world drop**. The
+current original script classifier has no established equivalent pure
+discard action. Do not substitute destruction for a transfer, eat/health
+behavior, or another arbitrary stock script. The typed quest action remains
+unavailable until its actual semantics are implemented. The portable
+regression checks exact logical projections, native receipt lifetimes and
+managed read-only OA counts; the cold native fixture now includes actual
+debit/refusal and immutable-group assertions. Native and retail Windows
+acceptance remains separate from portable/ENet and source checks.

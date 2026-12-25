@@ -83,11 +83,12 @@ public:
     }
     // Status text is enum-derived and bounded; no untrusted names/text or
     // locally inferred counts. Inventory is explicitly the last host result.
-    std::vector<std::string> lines(bool ru)const{
+    std::vector<std::string> lines(bool ru,bool read_only=false)const{
         using observer_action::Result;
         const auto tr=[ru](const char* en,const char* rus){return ru?rus:en;};
         if(view_.phase==PairingPhase::disabled)return {};
-        std::vector<std::string> out{tr("PRIVATE ACTIONS (TEST)","ЛИЧНЫЕ ДЕЙСТВИЯ (ТЕСТ)")};
+        std::vector<std::string> out{read_only?tr("PERSONAL INVENTORY (READ-ONLY)","ЛИЧНЫЙ ИНВЕНТАРЬ (ПРОСМОТР)"):
+            tr("PRIVATE ACTIONS (TEST)","ЛИЧНЫЕ ДЕЙСТВИЯ (ТЕСТ)")};
         if(view_.phase==PairingPhase::revoked){
             out.emplace_back(tr("Pairing unavailable or lost. Reconnect.","Привязка не подтверждена или потеряна. Переподключись."));return out;
         }
@@ -97,8 +98,11 @@ public:
             else out.emplace_back(tr("P: request local profile pairing","P: привязать локальный профиль"));
             return out;
         }
-        out.emplace_back(tr("E: nearby action   I: inventory","E: взаимодействие   I: инвентарь"));
-        out.emplace_back(tr("G: drop private medkit   F: pick up","G: выброс личной аптечки   F: подобрать"));
+        if(read_only)out.emplace_back(tr("I: refresh actual personal medkit count","I: проверить личные аптечки"));
+        else{
+            out.emplace_back(tr("E: nearby action   I: inventory","E: взаимодействие   I: инвентарь"));
+            out.emplace_back(tr("G: drop private medkit   F: pick up","G: выброс личной аптечки   F: подобрать"));
+        }
         if(waiting_){
             out.emplace_back(timed_out_?tr("No host result. Reconnect before retry.","Нет ответа. Переподключись перед повтором."):
                 tr("Awaiting host result...","Ожидаем ответ хоста..."));
@@ -106,7 +110,7 @@ public:
         }
         if(inventory_blocked_)out.emplace_back(tr("I: refresh count; last result does not allow this.","I: обнови число; текущий ответ не позволяет действие."));
         if(send_failed_)out.emplace_back(tr("Request not sent.","Запрос не отправлен."));
-        if(view_.receipt&&!send_failed_){
+        if(view_.receipt&&!send_failed_&&(!read_only||view_.receipt->kind==observer_action::Kind::inspect)){
             const auto& r=*view_.receipt;
             const char* text=nullptr;
             switch(r.result){
@@ -121,7 +125,7 @@ public:
             case Result::busy:text=tr("Host is busy. Try a new request later.","Хост занят. Повтори позже.");break;
             }
             if(text)out.emplace_back(text);
-            if(r.inventory_known&&r.medkits<=1){
+            if(r.inventory_known&&observer_action::valid(r.kind,{r.result,r.medkits,r.inventory_known})){
                 out.emplace_back(std::string(tr("Private medkits (last host result): ","Личные аптечки (ответ хоста): "))+std::to_string(r.medkits));
                 return out;
             }

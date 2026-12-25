@@ -173,6 +173,21 @@ public:
     // export exclusion applies throughout the transition; the old ticket
     // becomes invalid immediately, even when the child later returns.
     struct ChildOwner {RowTicket ticket;std::uint16_t id;const void* entity;const void* client;};
+    bool owns_child(const lifetime::Mark& mark,const ChildOwner& expected,const ChildTicket& receipt,
+                    std::uint16_t id,const void* entity,const lifetime::Mark& birth)noexcept{
+        try{
+            std::lock_guard<std::mutex> lock(mutex_);
+            if(!owner(mark)||closing_||fault_||receipt.gate_!=this||!id||id==UINT16_MAX||!entity||!birth.alive())return false;
+            const auto* row=find(expected.ticket);
+            if(!row||!(*row)->life.alive()||(*row)->ticket.id_!=expected.id||(*row)->ticket.entity_!=expected.entity)return false;
+            bool client=false;for(const auto& c:candidates_)if(c&&c->ticket.serial_==(*row)->candidate&&
+                c->ticket.client_==expected.client&&c->life.alive())client=true;
+            if(!client)return false;
+            for(const auto& child:children_)if(child.serial==receipt.serial_&&child.parent==(*row)->ticket.serial_&&child.id==id&&
+                child.entity==entity&&child.life.same(birth))return true;
+        }catch(...){}
+        return false;
+    }
     std::optional<ChildTicket> move_child(const lifetime::Mark& mark,const ChildOwner& from,const ChildOwner& to,
           const ChildTicket& previous,std::uint16_t id,const void* entity,const lifetime::Mark& birth)noexcept{
         try{

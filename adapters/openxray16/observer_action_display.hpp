@@ -13,10 +13,10 @@ inline bool russian(){
     const std::string_view s(l);
     return s=="ru"||s=="rus"||s=="russian"||s=="Russian";
 }
-inline void draw(const static_surface::ActionPanel& panel){
+inline void draw(const static_surface::ActionPanel& panel,bool read_only=false){
     auto* font=UI().Font().pFontLetterica18Russian;
     if(!font||Device.dwWidth<320||Device.dwHeight<240)return;
-    const bool ru=russian();const auto lines=panel.lines(ru);
+    const bool ru=russian();const auto lines=panel.lines(ru,read_only);
     if(lines.empty())return;
     // Leave the canonical journal its existing left/top space (60% height).
     // Only bounded enum-derived text, no stock game HUD or inventory widgets.

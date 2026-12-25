@@ -16,6 +16,7 @@ bool native_guest_source_current(const BoundObserverInput& c,Clock::time_point n
 #include "native_ground_scene_impl.inc"
 #include "native_atmosphere_impl.inc"
 #include "native_combat_impl.inc"
+#include "native_npc_perception_impl.inc"
 void flush_native_guest_actor(ENetPeer* peer,Probe& p,Clock::time_point now){
     if(!p.native_guest_capable||!p.control||!p.control->native_guest.source)return;
     auto& c=*p.control;auto& s=c.native_guest;
@@ -41,6 +42,7 @@ bool service_native_guest_actor(const ENetEvent& event,const std::uint8_t* d,std
     if(native_ground_scene::wire::prefix(d,n))return service_native_ground_scene(event,d,n,now);
     if(native_atmosphere::wire::prefix(d,n))return service_native_atmosphere(event,d,n,now);
     if(native_combat::wire::prefix(d,n))return service_native_combat(event,d,n,now);
+    if(native_npc_perception::wire::prefix(d,n))return service_native_npc_perception(event,d,n,now);
     // OV1 has deliberately no incoming verb or acknowledgement at host.
     if(server||!native_guest_actor_requested||event.peer!=remote||event.channelID!=0||!observer_loopback(remote))return true;
     const auto f=native_guest_actor::wire::decode(d,n);if(!f)return false;

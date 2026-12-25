@@ -814,3 +814,62 @@ The portable solved-animation and owner-retirement tests and the pinned
 renderer rig capture/override fixture cover the local contracts. Original
 retail actor animation assets, Windows MSVC build and gameplay acceptance
 remain to be checked using the installed game.
+
+### Stock equipped-item animation evidence (render only)
+
+The active actor's actual ready CWeapon, inventory slot, loaded numbered
+animation group, local model fingerprint and current native stance, zoom and
+reload phase now determine the exact **eligible already-playing** stock
+actor action clip. The public actor0 OV9 source no longer picks a higher-weight
+old weapon's attack/reload/aim blend merely because its name contains the
+appropriate verb. NPC clip naming and previous wire layouts remain unchanged.
+
+A managed protected actor can show an equipped torso only after independently
+confirming the real stock CWeapon object, real active slot, exact CSE child
+and native owner, live local row and visual. Its stock looping hold/aim
+pose is applied to the genuine actor rig. A one-shot action is preserved only
+if the actual expected torso blend is already playing without a gameplay
+callback; this code never invokes equip, fire, reload, hit or stock actor
+animation events. The same-step local bone frame stamps the native held item,
+mesh, section and add-on flags; a later source cannot attach a different
+item to an older grip pose. Unsupported or changed custody hides the display,
+not its independent solver.
+
+The current protected personal inventory still supports only the closed
+ordinary supplies, not an equipped weapon. This is native read-only
+presentation and a stricter live stock actor observation, **not** a new
+managed weapon inventory, shooting, damage or death system. Portable
+selection/receipt tests and the pinned stock source audit verify the
+contract. Native Windows compilation and the actual installed animation
+assets require the matching Windows test build.
+
+
+### Managed cold guest rejoin from a fresh host snapshot
+
+The explicitly retained managed local frontend now waits for a new verified
+common snapshot after its **actual acknowledged native role** loses authority.
+This is enabled only with the existing persistent managed native developer
+switches; set `OXRMP_LOCAL_AUTO_REJOIN=0` to disable it. Explicit Escape/leave
+does not arm a retry. A key, click, controller action or mouse wheel in the
+title menu cancels the pending retry.
+
+The old CActor/Game/body/renderer and input are fully retired first. The title
+uses a new loopback probe (bounded to 90 seconds and 15 attempts). It requires a
+strictly newer host baseline, the same private campaign/world GUIDs, the same
+local member and port, an existing exact returning inventory checkpoint, the
+live complete host offer, byte-verified local export, and the mounted matching
+world/level assets. A host level change must carry a new host session and later
+epoch; an old map or an unrelated campaign is never loaded automatically.
+Only the existing restricted stock CLevel queue may open the new viewer. It
+performs one fresh pairing after the new host control grant, not a replay of
+any input or a stock Ready event.
+
+This can follow a verified post-rollback snapshot or the automatically emitted
+fresh common export after an actual verified private destination load. The
+new host owner must match the previously sealed arrival group; it may create
+only one new exclusive native save. If any host export check fails, the host
+must load/save a verified checkpoint manually. If any guest check fails or
+the host was fully restarted with a lower epoch, the ordinary cooperative menu remains the manual fallback. The
+client never writes a stock save or creates a new starter kit through this
+route. The current bounded group/native-role model and retail Windows
+playthrough remain development gates, not a claim of full campaign admission.

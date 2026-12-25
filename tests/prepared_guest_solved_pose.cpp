@@ -19,7 +19,7 @@ int main(){
     auto bad=n;bad.sample->dimensions[1]=1.01f;CHECK(s::transition(actor,f,next,bad,config)==s::Transition::reject);
     bad=n;bad.solved.role++;CHECK(s::transition(actor,f,next,bad,config)==s::Transition::reject);
     bad=n;bad.scope.actor_sequence++;CHECK(s::transition(actor,f,next,bad,config)==s::Transition::reject);
-    auto far=next;far.body.position[0]+=500;bad=n;bad.sample->body=far.body;CHECK(s::transition(actor,f,far,bad,config)==s::Transition::reject);
+    auto distant_pose=next;distant_pose.body.position[0]+=500;bad=n;bad.sample->body=distant_pose.body;CHECK(s::transition(actor,f,distant_pose,bad,config)==s::Transition::reject);
     bad=n;bad.sample->elapsed_seconds=f.sample->elapsed_seconds;CHECK(s::transition(actor,f,next,bad,config)==s::Transition::reject);
     // Actual stock path may curve or come to a dead stop between snapshots;
     // instantaneous endpoint speeds are not a displacement proof.
@@ -29,12 +29,12 @@ int main(){
     stop.sample->path_distance=10.05;CHECK(s::transition(actor,start,next,stop,config)==s::Transition::reject);
     stop.sample->path_distance=9.9;CHECK(s::transition(actor,start,next,stop,config)==s::Transition::reject);
     stop.sample->path_distance.reset();CHECK(s::transition(actor,start,next,stop,config)==s::Transition::reject);
-    s::Envelope old{.35f,1.6f},small{.35f,1.f},wide{.40f,1.f};
+    s::Envelope old{.35f,1.6f},lower_box{.35f,1.f},wide{.40f,1.f};
     const s::Point a{0,0,0},b{0,.4f,1};
     auto ceiling=[](const s::Point&,const s::Point&,s::Envelope e){return e.height<=1.1f;};
-    CHECK(s::sweep(a,b,old,small,ceiling));CHECK(!s::sweep(a,b,small,old,ceiling));
+    CHECK(s::sweep(a,b,old,lower_box,ceiling));CHECK(!s::sweep(a,b,lower_box,old,ceiling));
     CHECK(!s::sweep(a,b,old,wide,ceiling)); // mixed expansion needs conservative maximum
-    unsigned calls=0;CHECK(s::sweep(a,b,old,small,[&](const auto&,const auto&,auto){++calls;return true;}));CHECK(calls>=40);
-    CHECK(!s::sweep(a,b,old,small,[](const auto&,const auto& y,auto){return y[2]<.5f;}));
+    unsigned calls=0;CHECK(s::sweep(a,b,old,lower_box,[&](const auto&,const auto&,auto){++calls;return true;}));CHECK(calls>=40);
+    CHECK(!s::sweep(a,b,old,lower_box,[](const auto&,const auto& y,auto){return y[2]<.5f;}));
     std::cout<<"exact solved stance, in-air measured displacement and conservative shape sweep\n";
 }

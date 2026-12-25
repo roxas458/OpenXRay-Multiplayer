@@ -1,5 +1,6 @@
 #pragma once
 #include "managed_supply_checkpoint.hpp"
+#include "managed_supply_debit.hpp"
 #include "resident_medkit.hpp"
 #include "native_guest_lifecycle.hpp"
 #include "native_guest_motion.hpp"
@@ -49,6 +50,7 @@ public:
     using Assign=std::function<bool(CSE_ALifeItem&,const lifetime::Mark&,std::optional<Gate::ChildTicket>&)>;
     using Remove=std::function<bool(CSE_ALifeItem&,const Gate::ChildTicket&)>;
     using Exact=std::function<bool(const CSE_ALifeItem&)>;
+    using Own=std::function<bool(const CSE_ALifeItem&,const Gate::ChildTicket&,const lifetime::Mark&)>;
     // A one-shot local receipt only for a native owner-thread transaction.
     // Not a wire ID, a render token, or proof of a world item.
     class Withdrawal {
@@ -306,6 +308,59 @@ public:
             if(!s.items.empty()&&s.items.back().id==u.logical)++s.items.back().count;
             else s.items.push_back({u.logical,u.kind,1,1000,0});}
         return managed_state_ok(s)?std::optional<personal::State>{std::move(s)}:std::nullopt;
+    }
+    // Plan from the actual original native bag. An item predicate/count or a
+    // reported kind is not a destruction authority. Exact native owner/child
+    // witnesses are required for every one of the selected existing objects.
+    std::optional<debit::Plan> debit_plan(const personal::State& expected,personal::Kind kind,u16 count,
+                                         const Exact& actual,const Own& owned) const{
+        if(!owned)return {};
+        const auto before=capture(actual);if(!before||!(*before==expected))return {};
+        const auto after=debit::project(*before,kind,count);if(!after)return {};
+        debit::Plan plan{kind,count,*before,*after,{},identity_.mark()};plan.units.reserve(count);
+        for(const auto& u:units_){
+            if(u.kind!=kind)continue;
+            if(!u.ticket||!owned(*u.entity,*u.ticket,u.born.mark()))return {};
+            // Use the very same CPhysicsShellHolder subobject as the typed quest bag stamp.
+            plan.units.push_back({u.logical,u.entity->ID,&u.local->item().object(),static_cast<const CSE_Abstract*>(u.entity.get()),u.born.mark(),*u.ticket});
+            if(plan.units.size()==count)break;
+        }
+        return debit::valid(plan)?std::optional<debit::Plan>{std::move(plan)}:std::nullopt;
+    }
+    bool commit_debit(const debit::Plan& plan,const Exact& actual,const Own& owned,const Remove& remove){
+        if(!remove||!debit::valid(plan)||!identity_.mark().same(plan.owner))return false;
+        const auto fresh=debit_plan(plan.before,plan.kind,plan.count,actual,owned);
+        if(!fresh||!debit::same(plan,*fresh))return false;
+        // Preflight all exact child tickets and every index before touching
+        // any owner list. No stock Take, Drop, script, spawn, reward or world
+        // projection. The only commit point is actual local+CSE destruction.
+        std::array<std::size_t,personal::capacity> selected{};std::size_t n=0;
+        for(std::size_t at=0;at<units_.size()&&n<plan.units.size();++at){
+            const auto& u=units_[at];const auto& wanted=plan.units[n];
+            if(!u.born.mark().same(wanted.birth))continue;
+            if(!u.ticket||!wanted.ticket.same(*u.ticket)||u.logical!=wanted.logical||u.entity->ID!=wanted.native||
+               &u.local->item().object()!=wanted.object||static_cast<const CSE_Abstract*>(u.entity.get())!=wanted.entity||
+               !owned(*u.entity,*u.ticket,u.born.mark())||!actual(*u.entity))return false;
+            selected[n++]=at;
+        }
+        if(n!=plan.units.size())return false;
+        // No allocations or callbacks into scripts here. Remove in descending
+        // index order; untouched local pointers, order, ID and money remain.
+        while(n){
+            const auto at=selected[--n];auto& u=units_[at];auto& item=u.local->item();auto& entity=*u.entity;
+            inv_.m_all.erase(inv_.m_all.begin()+at);inv_.m_ruck.erase(inv_.m_ruck.begin()+at);se_.children.erase(se_.children.begin()+at);
+            u.local->parent(nullptr);item.m_pInventory=nullptr;item.m_ItemCurrPlace.type=eItemPlaceUndefined;
+            entity.owner=nullptr;entity.ID_Parent=UINT16_MAX;
+            // Under the exclusive owner-frame witness this must be the same
+            // nonthrowing inverse used in unlink. A partial native removal
+            // must never be treated as an ordinary refused/rollback-safe act.
+            try{if(!remove(entity,*u.ticket))std::terminate();}
+            catch(...){std::terminate();}
+            u.ticket.reset();u.born.retire();u.local->object().setID(UINT16_MAX);units_.erase(units_.begin()+at);
+        }
+        inv_.CalcTotalWeight();inv_.InvalidateState();
+        const auto after=capture(actual);
+        return after&&*after==plan.after;
     }
     bool unlink(const Remove& remove,const Exact& exact){
         if(!remove||!exact||!cancel_pending(exact)||!shape(se_))return false;

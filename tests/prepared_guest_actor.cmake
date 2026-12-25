@@ -279,6 +279,10 @@ endif()
 if(OXRMP_TESTS AND Python3_Interpreter_FOUND)
   add_test(NAME managed_host_frame_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_host_frame.py")
 endif()
+if(OXRMP_TESTS AND Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16/src/xrGame/ActorAnimation.cpp")
+  add_test(NAME stock_actor_weapon_visual_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_stock_actor_weapon_visual.py"
+    --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
+endif()
 
 if(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
   add_compile_definitions(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE=1)

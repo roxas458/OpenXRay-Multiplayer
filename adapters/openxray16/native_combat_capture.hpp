@@ -10,30 +10,12 @@
 #include "xrServer.h"
 #include "xrServerEntities/xrServer_Objects_ALife_Monsters.h"
 #include "xrServerEntities/xrServer_Objects_ALife_Items.h"
+#include "managed_weapon_visual_native.hpp"
 #include <cstring>
 #endif
 
 namespace oxrmp::native_combat_capture {
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
-// Exact actual active-item custody, not receipt data from the guest. The
-// current admitted managed actor is independently held by the native Registry
-// visitor. Only stock native CSE child/owner plus real Inventory slot can show
-// a held weapon. Detached CSE inventory or an unverified protected item row
-// cannot stand in for a live world weapon/model.
-inline bool held_custody(const CActor& actor,const native_guest_actor::Observation& pose,const CInventoryItem& item){
-    if(!g_pGameLevel||!Level().Server||actor.ID()!=pose.id)return false;
-    const auto& inv=actor.inventory();const auto& object=item.object();const auto slot=inv.GetActiveSlot();
-    if(slot==NO_ACTIVE_SLOT||slot>inv.LastSlot()||item.CurrSlot()!=slot||item.m_pInventory!=&inv||inv.ActiveItem()!=&item||object.H_Parent()!=&actor||!object.getReady()||object.getDestroy()||
-       object.ID()==UINT16_MAX||Level().Objects.net_Find(object.ID())!=&object||
-       std::count(inv.m_all.begin(),inv.m_all.end(),&item)!=1||item.CurrPlace()!=eItemPlaceSlot)return false;
-    auto& host=*Level().Server;
-    const auto* se=dynamic_cast<const CSE_ALifeCreatureActor*>(host.ID_to_entity(actor.ID()));
-    const auto* held=dynamic_cast<const CSE_ALifeItemWeapon*>(host.ID_to_entity(object.ID()));
-    return se&&held&&se->ID==actor.ID()&&se->owner&&se->owner->ID.value()==pose.native_client&&se->owner->owner==se&&
-        held->ID==object.ID()&&held->owner==se->owner&&held->ID_Parent==se->ID&&
-        std::count(se->children.begin(),se->children.end(),held->ID)==1&&held->s_name.c_str()&&object.cNameSect().c_str()&&
-        !std::strcmp(held->s_name.c_str(),object.cNameSect().c_str());
-}
 inline std::optional<native_combat::ManagedSample> observe(const CActor& actor,const observer_control::Lease& lease,
     const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool admitted){
     namespace nc=native_combat;namespace vo=visual_overlay;
@@ -45,18 +27,14 @@ inline std::optional<native_combat::ManagedSample> observe(const CActor& actor,c
     string_path file;if(name.empty()||!FS.exist(file,"$game_meshes$",(name+".ogf").c_str()))return {};
     const auto model=model_id(name);if(!model)return {};
     nc::ManagedSample row{lease,pose,solved.step,model,0,{vo::Kind::idle,0,0,pose.body.health,false},0};
-    const auto& inventory=actor.inventory();const auto slot=inventory.GetActiveSlot();
-    if(slot==NO_ACTIVE_SLOT)return row;
-    if(slot>inventory.LastSlot())return {};
-    const auto* active=inventory.ActiveItem();
-    if(!active)return row; // exact admitted empty active slot, not a gear spawn
-    const auto* weapon=dynamic_cast<const CWeapon*>(active);
-    if(!weapon)return row; // ordinary nonweapon, no firearm visual claimed
-    if(!held_custody(actor,pose,*active))return {};
-    if(weapon->IsHidden()||weapon->IsHiding())return row;
+    const auto equipment=managed_weapon_visual::sample(actor,pose);
+    if(!equipment)return {}; // unknown or mismatched ownership is not an equipped visual
+    if(!equipment->held)return row;
     const auto observed=vo::observe(actor,{1,model,0,0,pose.body.position,pose.body.yaw},true);
-    if(!observed||!observed->actual||observed->actual->health!=pose.body.health||!observed->held||!observed->addons_known)return {};
-    row.held=observed->held;row.stock=*observed->actual;row.addons=observed->addons;
+    if(!observed||!observed->actual||observed->actual->health!=pose.body.health||
+       observed->held!=equipment->held->held||observed->actual->held_model!=equipment->held->model||
+       observed->addons!=equipment->held->addons||!observed->addons_known)return {};
+    row.held=observed->held;row.stock=*observed->actual;row.addons=observed->addons;row.native_item=equipment->held->native_item;
     return row;
 }
 #endif

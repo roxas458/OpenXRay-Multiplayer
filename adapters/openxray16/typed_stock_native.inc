@@ -389,6 +389,10 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
     const auto member=member_supplies(*actor,*s,*gb);
     const tq::Scope proof{view->context,s->peer,s->native_actor,s->native_client,contact_match->object->ID(),contact_match->object->story_id(),contact_match->agent,s->member.player(),
         s->lease_life,s->actor_life,s->scene_life,s->owner_life,contact_match->object,s->actor,s->native_owner,visit_identity(*s)};
+    std::optional<NpcBalance> npc_cash;
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    if(s->managed)npc_cash=personal_currency::native::managed_npc_balance(ticket,witness,*s,proof);
+#endif
     std::optional<GraphInspection> result;std::set<std::string> seen;
     for(const auto& name:*names){
         if(!name.c_str()||!seen.insert(name.c_str()).second||(topic&&*topic!=name.c_str()))continue;
@@ -398,7 +402,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         if(!graph)continue;
         CPhraseDialog actual;actual.Load(name);if(!metadata::loaded_graph(actual,*graph))continue;
         const auto roles=sd::roles(*graph);if(!roles)continue;
-        sd::Frame frame{proof,std::move(*graph),*view,{*gb,*hb},{},{},{},npc_label};
+        sd::Frame frame{proof,std::move(*graph),*view,{*gb,*hb,npc_cash},{},{},{},npc_label};
         std::string topic_shape;const auto allowed=graph_predicate(*g_actor,frame.graph.have,frame.graph.lacks,frame.graph.condition,member,topic_shape);
         if(!allowed||!*allowed)continue;
         if(!frame.graph.condition.empty())frame.reviewed.emplace("",std::move(topic_shape));
@@ -414,16 +418,18 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             if(!n.info.empty()&&*pass){CGameTask* root=nullptr;auto d=derive_info(frame.graph.id,n.id,n.info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root);
                 if(!d)continue;
                 if(!n.action.empty()){
-                    // Only the original terminal member's direct native mint
-                    // reward, alongside a sole actual info-only stock finish.
-                    // Never re-run Lua; NPC transfer, item/cost, or unknown
-                    // script effects remain unselectable.
+                    // Exact original terminal member speech and sole stock
+                    // completion only. A direct mint or finite NPC cash
+                    // transfer may be reviewed; item/cost and unknown Lua
+                    // effects remain unselectable. Never execute Lua here.
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
                     if(!s->managed||!roles->at(n.id)||!n.next.empty()||d->kind!=Kind::finish||!gb->custody||!GEnv.ScriptEngine)continue;
                     const auto shape=stock_script_shape::review(GEnv.ScriptEngine->lua(),n.action,stock_script_shape::Role::root_action);
-                    if(!shape||shape->required||shape->debit||shape->credit||shape->money_transfer||!shape->money||
-                       !personal_currency::native::managed_mint_available(ticket,witness,*s,*gb->custody,shape->money))continue;
-                    d->reward=MintReward{n.action,shape->money};
+                    if(!shape||shape->required||shape->debit||shape->credit||!shape->money)continue;
+                    if(shape->money_transfer){
+                        if(!npc_cash||!personal_currency::native::managed_transfer_available(ticket,witness,*s,proof,*gb->custody,*npc_cash,shape->money))continue;
+                    }else if(!personal_currency::native::managed_mint_available(ticket,witness,*s,*gb->custody,shape->money))continue;
+                    d->reward=MintReward{n.action,shape->money,shape->money_transfer};
                     if(!projected_bags(*d,frame.scope,frame.bags))continue;
 #else
                     continue;
@@ -449,6 +455,9 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
     const auto fresh_contact=contact(*actor,view->context,*s);
     if(!fresh_contact||fresh_contact->object!=contact_match->object||fresh_contact->agent!=contact_match->agent||
        dialogue_view::label(fresh_contact->owner->Name(),dialogue_hud::russian(),dialogue_name_max)!=result->npc)return {};
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    if(s->managed&&!(npc_cash==personal_currency::native::managed_npc_balance(ticket,witness,check->scope,proof)))return {};
+#endif
     return result;
 }
 void quarantine(const Gate::Receipt& receipt)noexcept{
@@ -463,10 +472,14 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
         const auto own=read_actor(ticket,witness);
         if(!own||own->actor!=v->proof.scope.actor_object||!(visit_identity(own->scope)==v->proof.scope.managed)||
-           !v->proof.bags.guest.custody||
-           !personal_currency::native::managed_mint_available(ticket,witness,own->scope,*v->proof.bags.guest.custody,d.reward->amount)){
+           !v->proof.bags.guest.custody){
             gate().deny_unstarted(receipt);return Status::personal_effect_unavailable;
         }
+        const auto& bags=v->proof.bags;
+        const bool available=d.reward->from_contact?
+            (bags.counterparty&&personal_currency::native::managed_transfer_available(ticket,witness,own->scope,v->proof.scope,*bags.guest.custody,*bags.counterparty,d.reward->amount)):
+            personal_currency::native::managed_mint_available(ticket,witness,own->scope,*bags.guest.custody,d.reward->amount);
+        if(!available){gate().deny_unstarted(receipt);return Status::personal_effect_unavailable;}
 #else
         gate().deny_unstarted(receipt);return Status::personal_effect_unavailable;
 #endif
@@ -504,23 +517,32 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     if(!contact_match||contact_match->object!=v->proof.scope.contact||contact_match->agent!=v->proof.scope.agent||contact_match->object->story_id()!=v->proof.scope.story){quarantine(receipt);return Status::requires_recovery;}
     const typed_stock_quest::Scope fresh{after->context,scope->peer,scope->native_actor,scope->native_client,contact_match->object->ID(),contact_match->object->story_id(),contact_match->agent,scope->member.player(),scope->lease_life,scope->actor_life,scope->scene_life,scope->owner_life,contact_match->object,scope->actor,scope->native_owner,visit_identity(*scope)};
     auto gb=bag(*guest,scope),hb=bag(*story);if(!gb||!hb){quarantine(receipt);return Status::requires_recovery;}
+    std::optional<NpcBalance> npc_cash;
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    if(v->proof.bags.counterparty){
+        npc_cash=personal_currency::native::managed_npc_balance(ticket,witness,*scope,fresh);
+        if(!npc_cash){quarantine(receipt);return Status::requires_recovery;}
+    }
+#endif
     if(d.reward){
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
         // No money until the actual canonical stock transition is complete,
         // other tasks and both bags are unchanged, and our owner receipt
         // has been consumed once for exactly the original reward.
-        const auto mint=gate().claim_reward(receipt,fresh,*after,{*gb,*hb});
-        if(!mint||!gb->custody||!exclusive.clean()||
-           !personal_currency::native::managed_mint_reward(ticket,witness,*scope,*gb->custody,mint->amount)){
-            quarantine(receipt);return Status::requires_recovery;
-        }
+        const auto mint=gate().claim_reward(receipt,fresh,*after,{*gb,*hb,npc_cash});
+        if(!mint||!gb->custody||!exclusive.clean()){quarantine(receipt);return Status::requires_recovery;}
+        const bool paid=mint->from_contact?
+            (npc_cash&&personal_currency::native::managed_transfer_reward(ticket,witness,*scope,fresh,*gb->custody,*npc_cash,mint->amount)):
+            personal_currency::native::managed_mint_reward(ticket,witness,*scope,*gb->custody,mint->amount);
+        if(!paid){quarantine(receipt);return Status::requires_recovery;}
+        if(npc_cash)npc_cash=personal_currency::native::managed_npc_balance(ticket,witness,*scope,fresh);
         gb=bag(*guest,scope);hb=bag(*story);after=canonical();
         if(!after||!exclusive.clean()||!gb||!hb){quarantine(receipt);return Status::requires_recovery;}
 #else
         quarantine(receipt);return Status::requires_recovery;
 #endif
     }
-    if(!gate().finish(receipt,fresh,*after,{*gb,*hb})){
+    if(!gate().finish(receipt,fresh,*after,{*gb,*hb,npc_cash})){
         quarantine(receipt);return Status::requires_recovery;}
     // Existing canonical owner-frame journal updater publishes the actual
     // native postcondition only. No synthetic guest dialogue/reward card.

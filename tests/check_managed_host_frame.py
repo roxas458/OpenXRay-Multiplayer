@@ -34,7 +34,7 @@ observe=body[body.index('HostParticipant::observe_body('):body.index('HostPartic
 ordered(observe,'oxrmp_read_host_participant_body(','active_sample_&&actual.step<=active_sample_->step',
         'a.Position().distance_to_sqr(actual.foot)','guest_motion::living_health(',
         'solved.step!=actual.step','!(solved.body==pose)','solved.pitch!=look->pitch',
-        'managed_avatar::solved(','!a.inventory().ActiveItem()','r.animation.apply(',
+        'managed_avatar::solved(','managed_weapon_visual::sample(a,identity_)','r.animation.apply(',
         'refresh_resources()','body_native_exact(still)','still!=actual.step','managed_avatar::capture(*k,a.XFORM()',
         'oxrmp_read_host_foot_path(','active_sample_=ActiveSample{pose,look->pitch,actual.step,path,std::move(rig)}')
 # Unavailable appearance remains optional, not counterfeit or a replacement
@@ -56,12 +56,12 @@ assert 'native::verified_scope(' not in proof and 'ArmHostPrimaryPairCore' not i
 assert 'if(auto* r=find(h);r&&r->managed)return frame_managed(h,lease,binding);' in registry
 assert registry.index('if(auto* r=find(h);r&&r->managed)return frame_managed')<registry.index('const auto seed=pose_(lease);',registry.index('bool refresh_prepared('))
 close=frame[frame.index('bool close_managed_participant('):]
-ordered(close,'disable_native_guest_role_host(','retire_ruck(r)','managed_hooks_.retire(',
+ordered(close,'retire_native_guest_role(','retire_ruck(r)','managed_hooks_.retire(',
         'role_life.retire()','participant->close()','controller.retire_after_detach()','native::release(')
 retire=pending[pending.index('bool retire_managed('):pending.index('static std::uint64_t preparation_time(')]
 ordered(retire,'managed_.retire(lease,role)','preparation_.forget(lease)','observer_stop_control(lease)')
 assert 'row_->retired=true;row_->actual.reset()' in handoff
-assert runtime.index('registry->has_managed_role()')<runtime.index('fresh_.same_sample(')
+assert runtime.index('registry->has_managed_role(l)')<runtime.index('peer.fresh.same_sample(')
 assert 'OXRMP_HOST_NATIVE_MANAGED_ROLE_FIXTURE' in runtime
 held=pending[pending.index('if(managed_.held(*lease)){\n                        // Arm'):]
 assert held.index('observer_stop_control(*lease)')<held.index('Result::denied')<held.index('b.drive(')

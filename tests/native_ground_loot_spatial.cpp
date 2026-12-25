@@ -22,23 +22,23 @@ int main() {
         SpatialBase drop(db);drop.spatial.type=STYPE_RENDERABLE;
         Fmatrix world;world.identity();world.c.set(10,0,0);
         Fbox box;box.set(.31f,-.1f,-.1f,.49f,.1f,.1f);
-        Fsphere small;small.P.set(.4f,0.f,0.f);small.R=.19f;
-        if(!oxrmp::ground_render::place_bounds(drop,world,box,small) || !visible(&drop))return 1;
-        if(drop.spatial.sphere.R!=small.R || drop.spatial.sphere.R>=1.f)return 2;
+        Fsphere drop_sphere;drop_sphere.P.set(.4f,0.f,0.f);drop_sphere.R=.19f;
+        if(!oxrmp::ground_render::place_bounds(drop,world,box,drop_sphere) || !visible(&drop))return 1;
+        if(drop.spatial.sphere.R!=drop_sphere.R || drop.spatial.sphere.R>=1.f)return 2;
         oxrmp::ground_target::Row row;row.owner=2;row.token=42;
         if(!oxrmp::ground_render::target_bounds(drop,world,box,row))return 6;
         std::vector<oxrmp::ground_target::Row> rows{row};
         if(!oxrmp::ground_target::nearest(rows,{9.f,0.f,0.f},{1.f,0.f,0.f},3.f)||
            oxrmp::ground_target::nearest(rows,{9.f,0.f,0.f},{1.f,0.f,0.f},1.f))return 7;
         world.c.x=-30.f;
-        if(!oxrmp::ground_render::place_bounds(drop,world,box,small) || !visible(nullptr))return 3;
+        if(!oxrmp::ground_render::place_bounds(drop,world,box,drop_sphere) || !visible(nullptr))return 3;
         if(!oxrmp::ground_render::target_bounds(drop,world,box,rows[0])||
            oxrmp::ground_target::nearest(rows,{9.f,0.f,0.f},{1.f,0.f,0.f},3.f))return 8;
-        small.R=std::numeric_limits<float>::quiet_NaN();world.c.x=10.f;
-        if(!oxrmp::ground_render::place_bounds(drop,world,box,small) || !visible(&drop) ||
+        drop_sphere.R=std::numeric_limits<float>::quiet_NaN();world.c.x=10.f;
+        if(!oxrmp::ground_render::place_bounds(drop,world,box,drop_sphere) || !visible(&drop) ||
            !(drop.spatial.sphere.R>0.f && drop.spatial.sphere.R<.2f))return 4;
         box.invalidate();
-        if(oxrmp::ground_render::place_bounds(drop,world,box,small) || !visible(nullptr) || db.Stats.ObjectCount)return 5;
+        if(oxrmp::ground_render::place_bounds(drop,world,box,drop_sphere) || !visible(nullptr) || db.Stats.ObjectCount)return 5;
         if(oxrmp::ground_render::target_bounds(drop,world,box,row))return 9;
     }
     std::puts("native ground meshes: narrow real frustum, move, own fallback bounds, unregister passed");

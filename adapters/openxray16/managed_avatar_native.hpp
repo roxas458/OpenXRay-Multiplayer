@@ -1,6 +1,7 @@
 #pragma once
 #include "managed_avatar.hpp"
 #include "corpse_rig_native.hpp"
+#include "stock_weapon_animation.hpp"
 
 namespace oxrmp::managed_avatar {
 // Passive animation of the actual protected CActor rig. Only existing stock
@@ -11,8 +12,15 @@ class StockAnimation final {
     std::array<MotionID,3> current_{};
     std::uint64_t step_{};
     struct Clips {std::array<MotionID,3> ids;std::array<u16,3> parts;};
-    static std::optional<Clips> resolve(IKinematicsAnimated& a,const IKinematics& k,const Pose& p){
-        Clips out{};const auto names=cycles(p);
+    static std::optional<Clips> resolve(IKinematicsAnimated& a,const IKinematics& k,const Pose& p,
+        const stock_weapon_animation::State* weapon=nullptr){
+        Clips out{};auto names=cycles(p);
+        if(weapon){
+            if(weapon->crouch!=p.crouch)return {};
+            using H=stock_weapon_animation::HoldMotion;
+            names[1]=stock_weapon_animation::hold_name(*weapon,p.gait==Gait::run?H::run:p.gait==Gait::walk?H::walk:H::idle);
+            if(names[1].empty())return {};
+        }
         if(k.LL_BoneCount()==0||k.LL_BoneCount()>64||a.GetUpdateTracksCalback()||a.GetBlendDestroyCallback())return {};
         for(unsigned i=0;i<out.ids.size();++i){
             const auto id=a.ID_Cycle_Safe(names[i].c_str());if(!id.valid())return {};
@@ -25,13 +33,41 @@ class StockAnimation final {
         }
         return out;
     }
+    // If a real stock action clip is already being played on the exact
+    // torso partition, preserve it. Never start, restart or advance a
+    // one-shot attack/reload from a state label, nor steal a whole-body FX.
+    static std::optional<MotionID> preserve_actual_action(IKinematicsAnimated& a,u16 part,const stock_weapon_animation::State& w){
+        using K=visual_overlay::Kind;using P=stock_weapon_animation::Phase;
+        const auto kind=w.phase==P::fire||w.phase==P::fire2?K::fire:w.phase==P::reload?K::reload:K::idle;
+        const auto names=stock_weapon_animation::action_names(w,kind);
+        if(kind==K::idle||a.LL_PartBlendsCount(part)>64)return {};
+        std::optional<MotionID> found;float weight=0;
+        for(const auto& name:names)if(!name.empty()){
+            const auto id=a.ID_Cycle_Safe(name.c_str());if(!id.valid())continue;
+            auto* def=a.LL_GetMotionDef(id);if(!def||def->bone_or_part!=part)continue;
+            for(u32 j=0;j<a.LL_PartBlendsCount(part);++j){
+                const auto* blend=a.LL_PartBlend(part,j);
+                if(blend&&blend->playing&&blend->motionID==id&&!blend->Callback&&!blend->CallbackParam&&
+                   std::isfinite(blend->blendAmount)&&blend->blendAmount>weight){found=id;weight=blend->blendAmount;}
+            }
+        }
+        return found;
+    }
 public:
-    bool apply(IKinematicsAnimated& a,const IKinematics& k,const Pose& pose,std::uint64_t step){
+    bool apply(IKinematicsAnimated& a,const IKinematics& k,const Pose& pose,std::uint64_t step,
+               const stock_weapon_animation::State* weapon=nullptr){
         if(!step||step<=step_)return false;
         // First establish the actual idle partition layout. Validate every
         // replacement clip before mutating ANY native animation part.
-        const auto idle=resolve(a,k,Pose{}),next=resolve(a,k,pose);
+        const auto idle=resolve(a,k,Pose{});auto next=resolve(a,k,pose,weapon);
         if(!idle||!next||next->parts!=idle->parts||(parts_&&*parts_!=idle->parts))return false;
+        // Never mix out a callback-bearing gameplay action: the native
+        // renderer blend may try to invoke it on completion/destruction.
+        for(auto part:next->parts){
+            const auto n=a.LL_PartBlendsCount(part);if(n>64)return false;
+            for(u32 j=0;j<n;++j){const auto* blend=a.LL_PartBlend(part,j);
+                if(!blend||blend->Callback||blend->CallbackParam)return false;}
+        }
         if(!parts_){parts_=idle->parts;current_=idle->ids;} // PreparedView installed these before the native body
         const auto playing=[&](unsigned i){
             const auto part=next->parts[i];const auto n=a.LL_PartBlendsCount(part);if(n>64)return false;
@@ -39,7 +75,10 @@ public:
                 if(blend&&blend->playing&&blend->motionID==next->ids[i]&&!blend->Callback&&!blend->CallbackParam)return true;}
             return false;
         };
+        const auto preserved=weapon?preserve_actual_action(a,next->parts[1],*weapon):std::nullopt;
+        if(preserved)next->ids[1]=*preserved;
         for(unsigned i=0;i<next->ids.size();++i)if(next->ids[i]!=current_[i]||!playing(i)){
+            if(i==1&&preserved){if(!playing(i))return false;continue;} // existing event only
             auto* blend=a.PlayCycle(next->parts[i],next->ids[i],TRUE,nullptr,nullptr);
             if(!blend||blend->motionID!=next->ids[i]||blend->Callback||blend->CallbackParam||!playing(i))return false;
         }

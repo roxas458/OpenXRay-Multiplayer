@@ -1,0 +1,72 @@
+#pragma once
+#include "oxrmp/native_npc_perception.hpp"
+#include "campaign_native.hpp"
+#include "native_guest_host_runtime.hpp"
+#include "ai/stalker/ai_stalker.h"
+#include "ai/monsters/basemonster/base_monster.h"
+#include "memory_manager.h"
+#include "enemy_manager.h"
+#include "visual_memory_manager.h"
+
+namespace oxrmp::native_npc_perception_capture {
+// This pass runs on the stock host's game-owner thread, after its complete
+// A-Life census. Enemy and visual memory managers are READ ONLY. Never store
+// their raw pointers beyond this pass or call methods on an unproven target.
+inline void update(CActor& actor)noexcept{
+    namespace np=native_npc_perception;
+    try{
+        if(!native::is_host()||!native::shared_campaign()||!native::capture_native_npc_perception())return;
+        static np::Clock::time_point next{};const auto now=np::Clock::now();if(now<next)return;next=now+std::chrono::milliseconds(200);
+        std::map<const CEntityAlive*,np::HostRow> known;
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        // A selected private actor can only be recognized if the actual
+        // current role visitor proves its solved body and admission. No local
+        // replica or coincident position is an identity.
+        std::map<const CEntityAlive*,np::HostRow> managed;
+        const bool current=native_guest_host_runtime::visit_managed_solved([&](const CActor& guest,const observer_control::Lease& lease,
+            const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool admitted){
+            if(admitted&&lease.alive()&&solved.step&&pose.body==solved.body&&guest.ID()==pose.id&&guest.g_Alive())
+                managed.emplace(static_cast<const CEntityAlive*>(&guest),np::HostRow{0,0,np::Target::managed,false,native_guest_actor::game_identity(pose)});
+        });
+        if(current)known.insert(managed.begin(),managed.end());
+#endif
+        // The visitor may retire its native role. Only after it returns
+        // borrow the current stock game/pointers for the read-only census.
+        const auto world=native::ground_generation();const auto& scan=campaign_native::state();
+        if(!g_pGameLevel||g_actor!=&actor||!world||!scan.local_scan_complete){native::publish_native_npc_perception(world,{});return;}
+        const auto source=campaign_native::HostAgentSource::bind(actor);
+        if(!source){native::publish_native_npc_perception(world,{});return;}
+        struct Subject {CGameObject* object;CEntityAlive* living;const AgentState* incarnation;std::uint64_t model;};
+        std::vector<Subject> subjects;
+        const auto* story=dynamic_cast<const CSE_ALifeCreatureActor*>(source->host.ID_to_entity(actor.ID()));
+        if(actor.g_Alive()&&story&&story->owner==&source->local&&source->sim.objects().object(actor.ID(),true)==story)
+            known.emplace(static_cast<const CEntityAlive*>(&actor),np::HostRow{0,0,np::Target::story,false,{}});
+        for(const auto& [id,a]:scan.agents.slots){
+            if(a.life!=AgentLife::alive||a.level!=scan.level)continue;
+            auto* obj=smart_cast<CGameObject*>(Level().Objects.net_Find(id));
+            if(!obj||!obj->getReady()||obj->getDestroy()||!obj->Visual()||!obj->cNameSect().c_str()||
+               section_id(obj->cNameSect().c_str())!=a.section||obj->story_id()!=a.story||!source->owns(*obj,a.kind==AgentKind::stalker))continue;
+            auto* living=obj->cast_entity_alive();if(!living||!living->g_Alive())continue;
+            known.emplace(living,np::HostRow{0,0,np::Target::other,false,{}});
+            const auto visual=obj->cNameVisual();const auto model=model_id(npc_scene::model(visual.c_str()?visual.c_str():""));
+            if(model)subjects.push_back({obj,living,&a,model});
+        }
+
+        np::HostRows rows;rows.reserve(subjects.size());
+        for(const auto& npc:subjects){
+            const CEntityAlive* enemy=nullptr;const CVisualMemoryManager* visual=nullptr;
+            if(auto* stalker=npc.object->cast_stalker()){
+                enemy=stalker->memory().enemy().selected();visual=&stalker->memory().visual();
+            }else if(auto* mutant=npc.object->cast_base_monster()){
+                enemy=mutant->EnemyMan.get_enemy();visual=&mutant->memory().visual();
+            }else continue;
+            if(!visual)continue;
+            const auto row=np::observe_target(npc.incarnation->id,npc.model,npc.living,enemy,known,
+                [&](const CEntityAlive* proven){return visual->visible_right_now(proven);});
+            if(row)rows.push_back(*row);
+        }
+        std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.id<b.id;});
+        native::publish_native_npc_perception(world,rows);
+    }catch(...){try{native::publish_native_npc_perception(native::ground_generation(),{});}catch(...){}}
+}
+}

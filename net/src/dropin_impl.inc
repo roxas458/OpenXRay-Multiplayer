@@ -76,6 +76,11 @@ struct NativeGuestStage {
         std::optional<native_combat::Rows> last;
         std::uint32_t sequence{};Clock::time_point sent{};
     } combat;
+    struct PerceptionStage {
+        std::optional<native_npc_perception::Scope> request;
+        native_npc_perception::Rows last;
+        std::uint32_t sequence{};Clock::time_point sent{};
+    } perception;
 };
 struct BoundObserverInput {
     observer_control::Lease lease;
@@ -146,7 +151,7 @@ void revoke_probes(){
     visual_rows.clear();visual_sampled={};
     companion_scene_bodies.clear();companion_scene_sampled={};
     disable_observer_actions();
-    npc_image.reset();npc_identity_rows.clear();npc_observed={};npc_sampled={};camera_pose.reset();camera_observed={};camera_sampled={};host_preview_actor.reset();host_preview_sampled={};
+    npc_image.reset();npc_identity_rows.clear();npc_observed={};npc_sampled={};native_npc_perception_source.clear();native_npc_perception_world=0;native_npc_perception_sampled={};camera_pose.reset();camera_observed={};camera_sampled={};host_preview_actor.reset();host_preview_sampled={};
     entity_base.reset();entity_row.reset();entity_campaign={};entity_seq=0;entity_retired=false;
     if(!probe_host)return;
     for(auto it=probes.begin();it!=probes.end();){
@@ -334,7 +339,8 @@ void flush_probes(Clock::time_point now){
         if(writable()&&!flush_native_npc_identity(peer,m,now)){drop_probe(peer);continue;}
         if(writable()&&!flush_native_ground_scene(peer,m,now)){drop_probe(peer);continue;}
         if(writable()&&!flush_native_atmosphere(peer,m,now)){drop_probe(peer);continue;}
-        if(writable()&&!flush_native_combat(peer,m,now))drop_probe(peer);
+        if(writable()&&!flush_native_combat(peer,m,now)){drop_probe(peer);continue;}
+        if(writable()&&!flush_native_npc_perception(peer,m,now))drop_probe(peer);
 
     }
 }

@@ -8,6 +8,11 @@ void Endpoint::disable_native_guest_role_host(){
         auto& r=x.second.control->native_guest.role;r.retired=true;r.motion.retire();
     }
 }
+void Endpoint::retire_native_guest_role(const observer_control::Lease& lease) noexcept{
+    for(auto& x:p_->probes)if(x.second.control&&x.second.control->lease.same_lifetime(lease)){
+        auto& r=x.second.control->native_guest.role;r.retired=true;r.motion.retire();return;
+    }
+}
 std::optional<native_guest_role::Scope> Endpoint::native_guest_role_request(const observer_control::Lease& lease)const{
     if(!lease.alive())return {};
     for(const auto& x:p_->probes)if(x.second.control&&x.second.control->lease.same_lifetime(lease)){

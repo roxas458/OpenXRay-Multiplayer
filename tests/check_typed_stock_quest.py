@@ -49,7 +49,7 @@ def main():
     visitor=registry[registry.index('bool visit_managed_quest'):registry.index('bool detach_lifecycle')]
     ordered(visitor,'endpoint_.native_guest_role_current(lease)','guest_story::native::verified_managed_motion_scope','visit(endpoint_,lease,story,witness)')
     assert 'typed_stock_quest::native::conversation_update_managed(endpoint,lease,story,witness)' in owner
-    assert 'typed_stock_quest::native::conversation_cancel_managed(local->lease)' in owner
+    assert 'typed_stock_quest::native::conversation_cancel_managed(p.participant.lease)' in owner
     reader=text('adapters/openxray16/guest_story_native.inc')
     contact=reader[reader.index('std::optional<HostActorView> verified_managed_dialogue_contact('):reader.index('bool enter(')]
     ordered(contact,'verified_managed_motion_scope(ticket,current)','registered_managed','managed_relation::source','managed_relation::matches')
@@ -57,10 +57,16 @@ def main():
     assert 'if(!contact_match||' in native and 'tfGetRelationType(&a)' in native and 'NO_REPUTATION' in native
     assert 'gate().finish' in commit and 'read_actor(ticket,witness)' in commit
     ordered(commit,'managed_mint_available','EffectWindow','story->TransferInfo','gate().claim_reward','managed_mint_reward','gate().finish','stock_quest::refresh_canonical_journal')
-    assert 'shape->money_transfer||!shape->money' in native and '!roles->at(n.id)||!n.next.empty()||d->kind!=Kind::finish' in native
+    assert 'shape->debit||shape->credit||!shape->money' in native and '!roles->at(n.id)||!n.next.empty()||d->kind!=Kind::finish' in native
     currency=text('adapters/openxray16/personal_currency_native.inc')
-    exact=currency[currency.index('static std::optional<guest_story::native::HostActorView> managed_source'):currency.index('    static bool current(const Scope& s,const Intent& in)')]
-    ordered(exact,'const auto first=guest_story::native::verified_managed_dialogue_contact','pending_inventory::sample_managed','const auto fresh=guest_story::native::verified_managed_dialogue_contact','BalanceFields::prepare','fields->commit','managed_source(ticket,proof,exact,after)')
+    exact=currency[currency.index('static std::optional<guest_story::native::HostActorView> managed_source'):currency.index('    struct ManagedNpc')]
+    ordered(exact,'const auto first=guest_story::native::verified_managed_dialogue_contact','pending_inventory::sample_managed','const auto fresh=guest_story::native::verified_managed_dialogue_contact')
+    mint=currency[currency.index('static bool managed_mint('):currency.index('    static bool current(const Scope& s,const Intent& in)')]
+    ordered(mint,'managed_source(ticket,proof,exact,expected)','BalanceFields::prepare','fields->commit','managed_source(ticket,proof,exact,after)')
+    ordered(commit,'managed_transfer_available','EffectWindow','story->TransferInfo','gate().claim_reward','managed_transfer_reward','gate().finish','stock_quest::refresh_canonical_journal')
+    transfer=currency[currency.index('static bool managed_transfer('):currency.index('static bool managed_mint(')]
+    ordered(transfer,'managed_source(ticket,proof,exact,expected)','managed_npc_source(exact,contact)','BalanceFields::prepare_pair','fields->commit','managed_source(ticket,proof,exact,member_after)')
+    assert 'audited_npc->stamp==npc_after' in transfer and 'npc->stamp==counterparty' in transfer
     assert 'typed_stock_quest::native::transaction_active()' in currency and 'typed_stock_quest::native::transaction_active()' in registry
 
     assert native.count('story->TransferInfo')==1

@@ -40,12 +40,23 @@ inline std::array<std::string,3> cycles(const Pose& p){
 // Local render handoff only. Reuse the checked bone-transform format, not a
 // corpse stream or wire message. Source and display retain no borrowed actor
 // or renderer pointer. The actual solver step/role must remain current.
-struct Frame {
-    std::uint64_t step{};std::string model;corpse_pose::Snapshot bones;
+// Exact local equipped item identity stamped with these actual solver
+// bones. Never serialized as a weapon identifier or a client request.
+struct Held {
+    std::uint16_t native_item{};std::uint64_t section{},model{};std::uint8_t addons{};
+    bool operator==(const Held& h)const{return std::tie(native_item,section,model,addons)==std::tie(h.native_item,h.section,h.model,h.addons);}
 };
+inline bool valid(Held h){return h.native_item&&h.native_item!=UINT16_MAX&&h.section&&h.model&&h.addons<=7;}
+struct Frame {
+    std::uint64_t step{};std::string model;corpse_pose::Snapshot bones;std::optional<Held> held{};
+};
+inline bool matches_held(const Frame& f,std::uint16_t native_item,std::uint64_t section,std::uint64_t model,std::uint8_t addons){
+    return f.held?valid(*f.held)&&*f.held==Held{native_item,section,model,addons}:!native_item&&!section&&!model&&!addons;
+}
 inline bool valid(const Frame& f,const companion_input::BodyPose& body){
     if(!f.step||!companion_input::valid(body)||f.model.rfind("actors\\",0)!=0||normalize_model(f.model)!=f.model||
-       f.bones.model!=model_id(f.model)||f.bones.root_cm!=body.position||!corpse_pose::valid(f.bones))return false;
+       f.bones.model!=model_id(f.model)||f.bones.root_cm!=body.position||!corpse_pose::valid(f.bones)||
+       (f.held&&(!valid(*f.held)||f.held->native_item==f.bones.id)))return false;
     const auto q=corpse_pose::rotation(f.bones.root_rotation);if(!q)return false;
     const auto angle=body.yaw*native_guest::orientation::rad*.5;
     // Root is real native yaw, including equivalent signed quaternions.

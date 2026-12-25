@@ -1,0 +1,93 @@
+#pragma once
+#include "dropin_member_binding.hpp"
+#include "oxrmp/native_guest_role.hpp"
+#include "pending_inventory_activation.hpp"
+
+// Local same-PC retry after the exact acknowledged native guest has retired.
+// This contains no transport connection, game loader, save writer or Ready.
+namespace oxrmp::managed_rejoin {
+constexpr std::uint64_t timeout_ms=90000,retry_ms=2000;
+constexpr unsigned max_attempts=15;
+struct Origin {
+    dropin_local::Manifest previous;
+    bootstrap::Token socket;
+    personal::Binding member;
+    std::filesystem::path transfer;
+    std::uint16_t port{};
+};
+inline bool stock_map(std::string_view adapter)noexcept{
+    return adapter=="openxray16:zaton"||adapter=="openxray16:jupiter"||adapter=="openxray16:pripyat";
+}
+inline bool same(const personal::Binding& a,const personal::Binding& b)noexcept{
+    return a.manifest()==b.manifest()&&a.campaign()==b.campaign()&&a.player()==b.player();
+}
+inline std::optional<Origin> origin(const bootstrap::Offer& verified,party_profile::World world,
+    const personal::Binding& member,const std::filesystem::path& transfer,std::uint16_t port,
+    const native_guest_role::Frame& installed){
+    const auto m=dropin_local::describe(verified.target,world,verified.campaign,verified.base);
+    if(!m||!stock_map(m->target.adapter)||!port||!transfer.is_absolute()||transfer.filename()!="transfer"||
+       !bootstrap::wire::codec::token_ok(verified.token)||verified.token.epoch!=m->base.epoch||
+       !native_guest_role::valid(installed)||installed.op!=native_guest_role::Op::grant||
+       !(installed.scope.token==verified.token)||installed.scope.identity.member!=member.player()||
+       member.manifest()!=m->target.manifest||member.campaign()!=m->campaign)return {};
+    return Origin{*m,verified.token,member,transfer,port};
+}
+inline bool compatible(const Origin& old,const dropin_local::Manifest& fresh,const personal::Binding& member,
+    const std::filesystem::path& transfer,std::uint16_t port){
+    return dropin_local::valid(fresh)&&stock_map(fresh.target.adapter)&&fresh.world==old.previous.world&&
+        fresh.campaign==old.previous.campaign&&bootstrap::compatible_world(old.previous.target,fresh.target)&&
+        same(old.member,member)&&member.manifest()==fresh.target.manifest&&member.campaign()==fresh.campaign&&
+        transfer==old.transfer&&port==old.port;
+}
+inline bool successor(const Origin& old,const dropin_local::Manifest& fresh,const personal::Binding& member,
+    const std::filesystem::path& transfer,std::uint16_t port){
+    return compatible(old,fresh,member,transfer,port)&&bootstrap::newer(fresh.base,old.previous.base)&&
+        (fresh.base.epoch!=old.previous.base.epoch||fresh.target.adapter==old.previous.target.adapter);
+}
+inline bool matches(const Origin& old,const dropin_local::Manifest& fresh,const bootstrap::Offer& live){
+    if(!successor(old,fresh,old.member,old.transfer,old.port)||!(fresh.base==live.base)||fresh.campaign!=live.campaign||
+       fresh.target.adapter!=live.target.adapter||!bootstrap::compatible_world(fresh.target,live.target)||
+       !bootstrap::wire::codec::token_ok(live.token)||live.token==old.socket||live.token.epoch!=fresh.base.epoch||
+       !bootstrap::valid(live.basis))return false;
+    // The host can keep its exact session during a same-map save/rollback.
+    // A real map/connection restart instead needs a new, later host epoch.
+    return fresh.base.epoch==old.previous.base.epoch?live.token.session==old.socket.session:live.token.session!=old.socket.session;
+}
+inline bool returning_group(const personal::CheckpointResult& group,const personal::Binding& member){
+    if(group.status!=personal::Status::restored||group.members.empty()||group.members.size()>bootstrap::max_guests)return false;
+    unsigned match=0;
+    for(const auto& row:group.members)if(same(row.key,member)){
+        ++match;if(!row.expected_revision||!pending_inventory::managed_state(row.state))return false;
+    }
+    return match==1;
+}
+inline bool durable_returning(const Origin& old,const dropin_local::Manifest& fresh)noexcept{
+    try{
+        const personal::Store store(old.transfer.parent_path());
+        return returning_group(store.load_checkpoint(fresh.target,fresh.campaign,
+            {fresh.base.level,fresh.base.receipt,fresh.base.byte_count}),old.member);
+    }catch(...){return false;}
+}
+class Retry final{
+    std::optional<Origin> source_;
+    std::uint64_t since_{},last_{};
+    unsigned attempts_{};
+public:
+    bool arm(Origin one,std::uint64_t now){
+        if(source_)return false;
+        source_=std::move(one);since_=now;last_=0;attempts_=0;return true;
+    }
+    void clear()noexcept{source_.reset();since_=last_=0;attempts_=0;}
+    const Origin* source()const noexcept{return source_?&*source_:nullptr;}
+    bool live(std::uint64_t now)const noexcept{return source_&&now>=since_&&now-since_<timeout_ms;}
+    bool attempt(std::uint64_t now)noexcept{
+        if(!live(now)||attempts_>=max_attempts||(attempts_&&(now<last_||now-last_<retry_ms)))return false;
+        ++attempts_;last_=now;return true;
+    }
+    bool exhausted()const noexcept{return attempts_>=max_attempts;}
+    bool complete(const dropin_local::Manifest& candidate,const bootstrap::Offer& live_offer,std::uint64_t now){
+        if(!live(now)||!attempts_||!matches(*source_,candidate,live_offer))return false;
+        clear();return true; // one stock queue; no automatic second loader
+    }
+};
+}

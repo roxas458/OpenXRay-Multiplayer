@@ -1,6 +1,7 @@
 #include "persistent_guest_frontend.hpp"
 #include <iostream>
 #include <stdexcept>
+#include <string>
 using namespace oxrmp::guest_frontend;
 #define CHECK(b) do{if(!(b))throw std::runtime_error(std::string("frontend route line ")+std::to_string(__LINE__)+": " #b);}while(false)
 int main()try{

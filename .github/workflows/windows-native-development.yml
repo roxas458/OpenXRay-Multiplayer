@@ -1,0 +1,27 @@
+name: OXRMP Windows native compilation and regression
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  matched-contact-compile:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Compile exact development source (no game or artifact)
+        shell: pwsh
+        run: ./tools/build-native-host-contact.ps1 -DevelopmentOnly -Jobs 2
+  windows-core-regression:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Fetch pinned ENet and stock source
+        run: git submodule update --init third_party/enet engines/openxray16
+      - name: Configure C++17 Debug with assertions
+        run: cmake -S . -B build-net -G "Visual Studio 17 2022" -A x64 -DOXRMP_ENET=ON -DOXRMP_TESTS=ON -DCMAKE_CXX_STANDARD=17
+      - name: Build Windows regression executables
+        run: cmake --build build-net --config Debug --parallel 2
+      - name: Run real Windows tests
+        run: ctest --test-dir build-net -C Debug --output-on-failure --no-tests=error

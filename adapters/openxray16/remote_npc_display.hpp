@@ -196,10 +196,10 @@ class Scene final {
     npc_scene::Track camera_track_;Clock::time_point suppress_npcs_until_{};bool camera_valid_=false;
     const IGame_Level* native_level_{};const IGame_Persistent* native_persistent_{};const IRender* native_renderer_{};
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-    std::string aimed_name_;u32 aimed_frame_=u32(-1);
+    std::string aimed_name_;std::optional<native_npc_perception::Row> aimed_perception_;u32 aimed_frame_=u32(-1);
     native_ground_display::Pool ground_;
     void choose_npc_name(const Endpoint& peer,const bootstrap::Offer& verified){
-        aimed_name_.clear();aimed_frame_=u32(-1);
+        aimed_name_.clear();aimed_perception_.reset();aimed_frame_=u32(-1);
         if(!g_pGameLevel||!Level().game)return;
         const auto names=peer.native_npc_identity_view(verified);const auto poses=peer.npc_scene_view(verified);
         if(!names||!poses)return;
@@ -219,16 +219,18 @@ class Scene final {
         for(const auto& [id,e]:deaths_)test(e.mesh.get(),0,0);
         for(const auto& [id,e]:corpses_)test(e.mesh.get(),0,0);
         for(const auto& [id,e]:pool_)test(e.mesh.get(),id,e.model);
-        if(!aimed||aimed->name.empty())return;
+        if(!aimed)return;
         collide::rq_result blocker{};
         if(Level().ObjectSpace.RayPick(eye,direction,closest+.01f,collide::rqtStatic,blocker,nullptr))return;
+        if(const auto seen=peer.native_npc_perception_view(verified))if(const auto* row=native_npc_perception::match(seen,aimed->id,aimed->model))aimed_perception_=*row;
+        if(aimed->name.empty()&&!aimed_perception_)return; // a nameless mutant may have a real AI target
         aimed_name_=aimed->name;aimed_frame_=Device.dwFrame;
     }
 #endif
     std::uint64_t last_reported_=0,last_host_reported_=0,last_companion_reported_=0,last_corpse_reported_=0;
     void clear_presentation(){pool_.clear();companions_.clear();deaths_.clear();corpses_.clear();recently_dead_.clear();suppress_npcs_until_={};host_={};
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        aimed_name_.clear();aimed_frame_=u32(-1);ground_.clear();
+        aimed_name_.clear();aimed_perception_.reset();aimed_frame_=u32(-1);ground_.clear();
 #endif
     }
     bool native_safe()const{
@@ -446,13 +448,26 @@ public:
     // Stock yellow hover text on the current verified actual mesh only.
     // No invented faction/name, no second actor, no through-wall marker.
     void draw_npc_name(CGameFont* font)const{
-        if(!font||aimed_frame_!=Device.dwFrame||aimed_name_.empty()||Device.dwWidth<160||Device.dwHeight<120)return;
+        if(!font||aimed_frame_!=Device.dwFrame||(aimed_name_.empty()&&!aimed_perception_)||Device.dwWidth<160||Device.dwHeight<120)return;
         auto lang=StringTable().GetCurrentLanguage();const std::string_view l(lang.c_str()?lang.c_str():"");
         const bool ru=l=="ru"||l=="rus"||l=="russian"||l=="Russian";
-        const auto text=dialogue_view::for_font(aimed_name_,font->IsMultibyte(),ru);if(text.empty())return;
+        const auto text=dialogue_view::for_font(aimed_name_,font->IsMultibyte(),ru);if(text.empty()&&!aimed_perception_)return;
         const auto color=font->GetColor();const auto alignment=OXRMP_Alignment(*font);
         font->SetColor(0xfff0e484);font->SetAligment(CGameFont::alCenter);
-        font->Out(float(Device.dwWidth)*.5f,float(Device.dwHeight)*.54f,"%s",text.c_str());
+        if(!text.empty())font->Out(float(Device.dwWidth)*.5f,float(Device.dwHeight)*.54f,"%s",text.c_str());
+        if(aimed_perception_){
+            namespace np=native_npc_perception;const auto& p=*aimed_perception_;
+            std::string label;
+            switch(p.engagement){
+            case np::Engagement::none:label=ru?"\xd0\x9d\xd0\xb5\xd1\x82\x20\xd0\xb2\xd1\x8b\xd0\xb1\xd1\x80\xd0\xb0\xd0\xbd\xd0\xbd\xd0\xbe\xd0\xb9\x20\xd1\x86\xd0\xb5\xd0\xbb\xd0\xb8":"No selected target";break;
+            case np::Engagement::story:label=ru?"\xd0\xa6\xd0\xb5\xd0\xbb\xd1\x8c\x3a\x20\xd1\x85\xd0\xbe\xd1\x81\xd1\x82":"Target: host";break;
+            case np::Engagement::self:label=ru?"\xd0\xa6\xd0\xb5\xd0\xbb\xd1\x8c\x3a\x20\xd0\xb2\xd1\x8b":"Target: you";break;
+            case np::Engagement::other:label=ru?"\xd0\xa6\xd0\xb5\xd0\xbb\xd1\x8c\x3a\x20\xd0\xb4\xd1\x80\xd1\x83\xd0\xb3\xd0\xbe\xd0\xb9":"Target: another";break;
+            }
+            if(p.engagement!=np::Engagement::none)label+=p.visible?(ru?"\x20\x7c\x20\xd0\xb2\xd0\xb8\xd0\xb4\xd0\xb8\xd1\x82":" | visible"):(ru?"\x20\x7c\x20\xd0\xbd\xd0\xb5\x20\xd0\xb2\xd0\xb8\xd0\xb4\xd0\xb8\xd1\x82":" | not visible");
+            const auto selected=dialogue_view::for_font(label,font->IsMultibyte(),ru);
+            if(!selected.empty())font->Out(float(Device.dwWidth)*.5f,float(Device.dwHeight)*(text.empty()?.54f:.56f),"%s",selected.c_str());
+        }
         font->SetAligment(alignment);font->SetColor(color);
     }
     std::optional<std::vector<const ISpatial*>> registered_rows(const Endpoint& peer,const bootstrap::Offer& verified)const{
@@ -480,7 +495,7 @@ public:
     void update(const Endpoint& peer,const bootstrap::Offer& verified){
         // Update before render, never from a renderer worker.
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        aimed_name_.clear();aimed_frame_=u32(-1);
+        aimed_name_.clear();aimed_perception_.reset();aimed_frame_=u32(-1);
 #endif
         if(!bind(peer,verified))return;
         if(!camera_valid_){clear_presentation();return;}

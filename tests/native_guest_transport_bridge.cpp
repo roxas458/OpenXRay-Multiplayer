@@ -59,7 +59,7 @@ int main(){
     const party_profile::World world{{1,2},{3,4}};
     const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,manifest),wire_version};
     const auto level=campaign_level_id(profile.adapter);const auto member=dropin_member::binding(transfer,profile,*campaign);CHECK(member);
-    Endpoint guest;std::uint16_t port=47200;while(port<47290&&!guest.listen(port,profile))++port;
+    Endpoint guest,second;std::uint16_t port=47200;while(port<47290&&!guest.listen(port,profile))++port;
     CHECK(port<47290);guest.close();
     menu_session::Settings cfg;CHECK(menu_session::parse(menu_session::Role::host,"127.0.0.1",std::to_string(port).c_str(),cfg)==menu_session::Input::ok);
     cfg.shared_campaign=true;menu_session::select(cfg);
@@ -67,7 +67,7 @@ int main(){
     auto tick=[&]{
         const float p[]={0.f,0.f,0.f},look[]={0.f,0.f,1.f};native::tick([](const char*){},"zaton",p,look,0,1,Motion::idle,Direction::forward,false,"actors/stalker",{},1.f,{},world);
         if(native::shared_campaign())native::publish_agent_scan(true,{});
-        guest.poll();if(native::is_host()){
+        guest.poll();if(second.active())second.poll();if(native::is_host()){
             const auto links=native::observer_control_links();const auto authority=native::companion_authority();
             observer_control::Scope scope{&server,&scene,&story,authority.session,authority.world,level};
             book.sync(scope,links,[](const auto&){return std::make_unique<Body>();});
@@ -129,5 +129,45 @@ int main(){
     retry.borrow->endpoint->close();CHECK(!native::is_host());tick();
     CHECK(retry.calls==1&&retry.closed&&retry.saw_closed&&!retry.simulated_registry&&native::connection_epoch()!=retry_epoch);
     native::stop();guest.close();
+    // Explicit, local second member. No remote claim can extend this roster.
+    const std::string player2="00000000000000050000000000000012",party=session+player+player2;
+    CHECK(dropin_local::io::write(root,"guest.party",dropin_local::Bytes(party.begin(),party.end())));
+    const auto both=dropin_member::party_bindings(transfer,profile,*campaign);
+    CHECK(both&&both->size()==2&&observer_action::same((*both)[0],*member));
+    CHECK(env("OXRMP_LOCAL_MEMBER_ID",player2)&&dropin_member::configured_binding(profile,*campaign)&&
+          observer_action::same(*dropin_member::configured_binding(profile,*campaign),(*both)[1]));
+    CHECK(env("OXRMP_LOCAL_MEMBER_ID","ffffffffffffffffffffffffffffffff")&&!dropin_member::configured_binding(profile,*campaign));
+    CHECK(env("OXRMP_LOCAL_MEMBER_ID","")&&observer_action::same(*dropin_member::configured_binding(profile,*campaign),*member));
+    tick();CHECK(native::is_host()&&native::shared_campaign());
+    CHECK(native::observe_environment(sky)&&native::observe_journal({}));
+    const auto party_epoch=native::connection_epoch();
+    native::stage_dropin_base(profile,*campaign,{party_epoch,level,680,1024,3});
+    const auto party_witness=native::canonical_journal_scope();CHECK(party_witness&&native::observe_canonical_journal(*party_witness,{}));
+    auto pair=[&](Endpoint& e,const personal::Binding& b)->std::optional<observer_control::Lease>{
+        if(!e.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true)||!wait([&]{return e.dropin_snapshot_complete();}))return {};
+        const auto o=e.dropin_offer();if(!o||!e.request_observer_control(*o)||!wait([&]{return bool(e.observer_control_view(*o));}))return {};
+        const auto lease=book.lease(o->token);if(!lease||!e.request_observer_pairing(*o,b)||!wait([&]{return e.observer_pairing_ready(*o);}))return {};
+        return lease;
+    };
+    const auto first=pair(guest,*member),other_lease=pair(second,(*both)[1]);
+    CHECK(first&&other_lease&&!first->same_lifetime(*other_lease)&&!guest.id()&&!second.id());
+    Fixture group;
+    group.borrow=native::acquire_prepared_guest_transport({*first,*other_lease},group.life.mark(),&group,&Fixture::retire);
+    CHECK(group.borrow);group.simulated_registry=true;
+    const auto fetch=[&](const observer_control::Lease& l){return native::current_prepared_guest_transport(group.borrow->ticket,group.life.mark(),l);};
+    const auto sync=[&](const std::vector<observer_control::Lease>& leases){return native::sync_prepared_guest_transport(group.borrow->ticket,group.life.mark(),leases);};
+    CHECK(fetch(*first)&&fetch(*other_lease)&&observer_action::same(*fetch(*first),*member)&&observer_action::same(*fetch(*other_lease),(*both)[1]));
+    guest.close();CHECK(wait([&]{return !book.lease(first->offer().token);}));
+    const auto remaining=sync({*other_lease});CHECK(remaining&&remaining->size()==1&&!fetch(*first)&&fetch(*other_lease)&&group.calls==0);
+    const auto returned=pair(guest,*member);CHECK(returned&&!first->same_lifetime(*returned));
+    const auto rejoined=sync({*other_lease,*returned});CHECK(rejoined&&rejoined->size()==2&&fetch(*returned)&&fetch(*other_lease)&&!fetch(*first));
+    // The exclusive transport owner didn't become tied to the first retired
+    // lease; actual stop still closes all its native state exactly once.
+    native::stop();CHECK(group.closed&&group.calls==1&&group.ordered&&!group.saw_closed);
+    guest.close();second.close();
+    const auto bad_party=session+player+player;
+    CHECK(dropin_local::io::write(root,"guest.party",dropin_local::Bytes(bad_party.begin(),bad_party.end()),true));
+    CHECK(!dropin_member::party_bindings(transfer,profile,*campaign));
+    std::cout<<"NATIVE_GUEST_PARTY_BRIDGE_OK exact two locally provisioned members, first link disconnect/rejoin, one independent Registry borrow and reset\n";
     std::cout<<"NATIVE_GUEST_TRANSPORT_BRIDGE_OK actual NPSB/paired loopback, fixture opt-in, exact endpoint borrow and reset callback, no Ready/CSE\n";
 }

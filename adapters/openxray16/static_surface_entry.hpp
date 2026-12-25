@@ -14,6 +14,9 @@ bool start(CLevel&,const char* server,const char* client);
 bool stop(CLevel*) noexcept;
 bool owned(const IGame_Level*) noexcept;
 void leave();
+// Cold title-menu pump only; user input can cancel a pending automatic rejoin.
+void rejoin_tick() noexcept;
+void cancel_rejoin() noexcept;
 void cleanup(CLevel*) noexcept;
 void destroyed(CLevel*) noexcept;
 }

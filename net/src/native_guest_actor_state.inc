@@ -30,7 +30,12 @@ Clock::time_point native_solved_body_received{};
 std::optional<native_combat::Scope> native_combat_request;native_combat::Mirror native_combat_mirror;Clock::time_point native_combat_received{};
 struct ManagedCombat{native_combat::ManagedSample actual;native_combat::Row row;};
 std::vector<ManagedCombat> native_managed_combat_rows;Clock::time_point native_managed_combat_sampled{};
+std::optional<native_npc_perception::Scope> native_npc_perception_request;
+native_npc_perception::Mirror native_npc_perception_mirror;
+native_npc_perception::HostRows native_npc_perception_source;
+std::uint32_t native_npc_perception_world{};Clock::time_point native_npc_perception_sampled{};
 void clear_native_guest_actor(){
+    native_npc_perception_request.reset();native_npc_perception_mirror={};
     native_solved_body_requested.reset();native_solved_body_mirror={};native_solved_body_received={};
     clear_native_guest_dialogue();
     native_guest_role_requested.reset();native_guest_role_local.reset();native_guest_role_mirror={};native_guest_role_received={};native_guest_role_ack=0;native_guest_motion_seq=0;native_guest_motion_sent={};

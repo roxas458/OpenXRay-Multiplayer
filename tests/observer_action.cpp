@@ -29,7 +29,10 @@ int main()try{
     for(std::size_t n=0;n<bytes.size();++n)CHECK(!oa::wire::decode(bytes.data(),n));
     oa::Frame result{t,permit,oa::Op::receipt};result.receipt={1,oa::Kind::inspect,oa::Result::inspected,1,true};
     bytes=oa::wire::encode(result);CHECK(oa::wire::decode(bytes.data(),bytes.size())->receipt.medkits==1);
-    result.receipt.medkits=2;CHECK(oa::wire::encode(result).empty());
+    result.receipt.medkits=2;bytes=oa::wire::encode(result);CHECK(oa::wire::decode(bytes.data(),bytes.size())->receipt.medkits==2);
+    result.receipt.medkits=64;bytes=oa::wire::encode(result);CHECK(oa::wire::decode(bytes.data(),bytes.size())->receipt.medkits==64);
+    result.receipt.medkits=65;CHECK(oa::wire::encode(result).empty());
+    result.receipt={1,oa::Kind::pickup_medkit,oa::Result::picked_up,2,true};CHECK(oa::wire::encode(result).empty());
     result.receipt={1,oa::Kind::use_nearby,oa::Result::talk_requested,1,true};CHECK(oa::wire::encode(result).empty());
     Endpoint host,fox,raven,duplicate,reader,disabled;
     // Test private game-only loopback; a fixed small set of separate sockets.
@@ -44,12 +47,12 @@ int main()try{
         CHECK(g->connect_dropin(static_cast<std::uint16_t>(port),profile,"127.0.0.1",true,true,g!=&reader));
     observer_control::Book<Body> book;int server,scene,story;
     bool enabled=false,process=true;
-    int executions=0;
+    int executions=0;std::uint8_t inspect_count=1;
     auto callback=[&](const personal::Binding& b,oa::Kind kind)->oa::Outcome{
         CHECK(b.player()==player&&b.campaign()==campaign&&b.manifest()==profile.manifest);
         ++executions;
         if(kind==oa::Kind::use_nearby)return oa::Result::talk_requested;
-        if(kind==oa::Kind::inspect)return {oa::Result::inspected,1,true};
+        if(kind==oa::Kind::inspect)return {oa::Result::inspected,inspect_count,true};
         if(kind==oa::Kind::drop_medkit)return {oa::Result::dropped,0,true};
         return {oa::Result::picked_up,1,true};
     };
@@ -119,9 +122,14 @@ int main()try{
     CHECK(fox.submit_observer_action(next,oa::Kind::pickup_medkit));
     wait("fresh receipt",[&]{pump();auto rec=fox.observer_action_receipt(next);return rec&&rec->sequence==1&&rec->result==oa::Result::picked_up&&rec->inventory_known&&rec->medkits==1;});
     CHECK(executions==3);
+    till=steady_clock::now()+milliseconds(250);while(steady_clock::now()<till){pump();std::this_thread::sleep_for(milliseconds(2));}
+    inspect_count=64;CHECK(fox.submit_observer_action(next,oa::Kind::inspect));
+    wait("full managed count",[&]{pump();auto rec=fox.observer_action_receipt(next);return rec&&rec->sequence==2&&
+        rec->kind==oa::Kind::inspect&&rec->result==oa::Result::inspected&&rec->inventory_known&&rec->medkits==64;});
+    CHECK(executions==4&&!raven.observer_action_receipt(next)&&!duplicate.observer_action_receipt(next));
     enabled=false;host.disable_observer_actions_host();
     wait("local pairing withdrawn",[&]{pump();return !fox.observer_pairing_ready(next);});
-    CHECK(!fox.observer_action_receipt(next)&&!fox.submit_observer_action(next,oa::Kind::inspect)&&executions==3);
+    CHECK(!fox.observer_action_receipt(next)&&!fox.submit_observer_action(next,oa::Kind::inspect)&&executions==4);
     CHECK(fox.observer_control_view(next)); // pairing revocation does not withdraw movement normally
     std::cout<<"OBSERVER_ACTION_OK\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 2;}

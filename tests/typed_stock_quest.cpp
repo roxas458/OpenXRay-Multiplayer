@@ -83,7 +83,27 @@ int main(){
     CHECK(reward_gate.finish(*reward_receipt,rewarded.scope,done,*expected)&&!reward_gate.poisoned());
     CHECK(!reward_gate.claim_reward(*reward_receipt,rewarded.scope,done,rewarded.bags)&&!reward_gate.take(reward_offer->token,rewarded,now));
     rewarded.journal=done;CHECK(!reward_gate.publish(rewarded,now)); // completed story root irrevocably removes offer
+    // Actual source is a conserved NPC-to-member transfer, NOT minted
+    // currency. Both native balances and the exact contact birth must agree.
+    auto transfer=turn;transfer.scope=rewarded.scope;transfer.bags=rewarded.bags;
+    transfer.definition.reward=tq::MintReward{"stock.pay",500,true};
+    CHECK(!tq::valid(transfer)); // missing NPC source: zero is not proof
+    int entity_cookie=0;transfer.bags.counterparty=tq::NpcBalance{transfer.scope.npc,transfer.scope.story,transfer.scope.agent,transfer.scope.contact,&entity_cookie,600};
+    CHECK(tq::valid(transfer));
+    const auto paid=tq::projected_bags(transfer.definition,transfer.scope,transfer.bags);
+    CHECK(paid&&paid->guest.money==700&&paid->counterparty->money==100&&paid->host==bags.host);
+    auto poor=transfer;poor.bags.counterparty->money=499;CHECK(!tq::valid(poor));
+    auto wrong_npc=transfer;wrong_npc.bags.counterparty->native_id++;CHECK(!tq::valid(wrong_npc));
+    tq::Gate transfer_gate;auto pay_offer=transfer_gate.publish(transfer,now);CHECK(pay_offer);
+    auto pay_receipt=transfer_gate.take(pay_offer->token,transfer,now);CHECK(pay_receipt);
+    CHECK(!transfer_gate.claim_reward(*pay_receipt,transfer.scope,done,poor.bags));
+    const auto pay=transfer_gate.claim_reward(*pay_receipt,transfer.scope,done,transfer.bags);CHECK(pay&&pay->from_contact);
+    auto forged=*paid;forged.counterparty->money=600;
+    CHECK(!transfer_gate.finish(*pay_receipt,transfer.scope,done,forged)&&transfer_gate.poisoned()); // no fabricated minted fallback
+    tq::Gate exact_transfer;pay_offer=exact_transfer.publish(transfer,now);CHECK(pay_offer);
+    pay_receipt=exact_transfer.take(pay_offer->token,transfer,now);CHECK(pay_receipt&&exact_transfer.claim_reward(*pay_receipt,transfer.scope,done,transfer.bags));
+    CHECK(exact_transfer.finish(*pay_receipt,transfer.scope,done,*paid)&&!exact_transfer.claim_reward(*pay_receipt,transfer.scope,done,transfer.bags));
     tq::Gate stale;offer=stale.publish(s,now);CHECK(offer);CHECK(!stale.take(offer->token,s,now+std::chrono::seconds(9)));
     offer=stale.publish(s,now);CHECK(offer);lease.retire();CHECK(!stale.take(offer->token,s,now));
-    std::cout<<"TYPED_STOCK_QUEST_CONTRACT_OK native-derived one transition, exact one-time reviewed private mint or unchanged bags\n";
+    std::cout<<"TYPED_STOCK_QUEST_CONTRACT_OK native-derived one transition, exact one-time private mint or conserved NPC transfer\n";
 }

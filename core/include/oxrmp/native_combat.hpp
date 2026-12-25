@@ -49,6 +49,7 @@ inline std::optional<Row> from_world(const visual_overlay::Row& r){
 struct ManagedSample {
     observer_control::Lease lease;native_guest_actor::Observation actor;
     std::uint64_t step{},model{},held{};Stock stock{};std::uint8_t addons{};
+    std::uint16_t native_item{}; // actual local active item only; never appears in OV9 Row
 };
 inline std::optional<visual_overlay::Row> overlay(const Row& r){
     if(!valid(r))return {};

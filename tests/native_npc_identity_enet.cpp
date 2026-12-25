@@ -6,7 +6,7 @@
 #include <thread>
 using namespace oxrmp;
 using namespace std::chrono;
-namespace ng=native_guest_actor;namespace ni=native_npc_identity;
+namespace ng=native_guest_actor;namespace ni=native_npc_identity;namespace np=native_npc_perception;
 #define CHECK(x) do{if(!(x))throw std::runtime_error(std::string("NPC identity ENet line ")+std::to_string(__LINE__)+": " #x);}while(false)
 // Exact recipient transport fixture. Native CSE/runtime capture is tested
 // independently; no pretend GPU, actual retail NPC or Ready is created here.
@@ -39,6 +39,7 @@ int main()try{
     CHECK(host.publish_agent_scan(true,members));const bootstrap::BaselineId base{epoch,level,821,45000,1};CHECK(host.publish_dropin(profile,campaign,base));
     CHECK(guest.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true)&&legacy.connect_dropin(port,profile,"127.0.0.1",true));
     observer_control::Book<Body> book;int server,scene,story;std::optional<ng::Evidence> proof;
+    std::optional<np::HostRows> perception;
     companion_input::BodyPose actual_body{{1,2,3},9000,1000};
     auto pump=[&]{host.poll();if(guest.active())guest.poll();if(legacy.active())legacy.poll();host.enable_observer_actions_host(member);
         const auto links=host.observer_control_links();const observer_control::Scope s{&server,&scene,&story,epoch,links.world,level};
@@ -47,6 +48,7 @@ int main()try{
             CHECK(host.arm_observer_control(*l));host.publish_observer_feedback(*l,actual_body,-500);}
         CHECK(host.publish_agent_scan(true,members));if(host.capture_npc_models())CHECK(host.observe_npc_models(meshes));
         if(proof)host.publish_guest_actor(*proof);
+        if(perception&&host.capture_native_npc_perception())host.observe_native_npc_perception(host.ground_generation(),*perception);
         CHECK(host.sync_members().empty());};
     auto open=[&](Endpoint& g){wait("snapshot",[&]{pump();return g.dropin_snapshot_complete();});const auto o=*g.dropin_offer();
         CHECK(g.request_observer_control(o));wait("body",[&]{pump();return bool(g.observer_control_view(o));});return o;};
@@ -64,6 +66,20 @@ int main()try{
     CHECK(names&&first&&first->name=="Сталкер 1"&&mutant&&mutant->name.empty());
     CHECK(!ni::match(names,1,mutant_model)&&!legacy.native_npc_identity_view(lo));
     CHECK(!ni::match(names,15,uniform));
+    CHECK(!guest.native_npc_perception_view(o)&&!legacy.native_npc_perception_view(lo));
+    CHECK(!guest.request_native_npc_perception(o,wrong,grant)&&!guest.request_native_npc_perception(o,member,grant+1));
+    CHECK(!legacy.request_native_npc_perception(lo,member,grant));
+    CHECK(guest.request_native_npc_perception(o,member,grant)&&guest.request_native_npc_perception(o,member,grant));
+    const auto identity=ng::game_identity(*guest.native_guest_actor_view(o,member,grant));
+    perception=np::HostRows{{1,uniform,np::Target::story,true,{}},{14,mutant_model,np::Target::managed,false,identity},{15,uniform,np::Target::other,true,{}}};
+    wait("actual host target projection",[&]{pump();auto v=guest.native_npc_perception_view(o);auto* a=np::match(v,1,uniform);auto* b=np::match(v,14,mutant_model);
+        return a&&a->engagement==np::Engagement::story&&a->visible&&!b&&!np::match(v,15,uniform);});
+    CHECK(!legacy.native_npc_perception_view(lo)); // OV1 alone is not admitted managed targeting
+    (*perception)[1].target=np::Target::other;(*perception)[1].managed.reset();
+    wait("actual other target",[&]{pump();auto v=guest.native_npc_perception_view(o);auto* b=np::match(v,14,mutant_model);return b&&b->engagement==np::Engagement::other&&!b->visible;});
+    auto unknown=*perception;unknown[0].model=mutant_model;CHECK(!host.observe_native_npc_perception(host.ground_generation(),unknown));
+    perception.reset();
+    wait("stopped actual perception withdraws while OV1 remains",[&]{pump();return guest.native_guest_actor_view(o,member,grant)&&!np::match(guest.native_npc_perception_view(o),1,uniform);});
     // Current native own body, not the initial descriptor's foot, selects
     // nearby names. Distant NPC remains the exact same live host incarnation.
     actual_body.position[0]=20000;
@@ -99,5 +115,5 @@ int main()try{
     // Exact lease withdrawal must immediately hide stale name view.
     host.fence_dropin();proof.reset();wait("old metadata withdrawn",[&]{pump();return !guest.dropin_offer()&&!guest.native_npc_identity_view(o);});
     CHECK(!guest.id()&&!guest.ready()&&!guest.is_ready()&&host.sync_members().empty());
-    std::cout<<"NATIVE_NPC_IDENTITY_ENET_OK exact subscribed OV3 pages, new incarnation, changed host name, late join, legacy and fence refusal\n";return 0;
+    std::cout<<"NATIVE_NPC_IDENTITY_ENET_OK exact subscribed OV3 pages, new incarnation, changed host name, late join, legacy, fence refusal and actual OV10 source withdrawal\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}

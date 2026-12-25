@@ -185,6 +185,9 @@ int main(int argc,char** argv)try{
     CHECK(!(a->offer->token==old_offer.token)&&!a->ep.native_guest_role_view(old_offer,fox,old_grant,old_local)&&
           !host.native_guest_role_current(old_lease)&&!duplicate.observer_pairing_ready(duplicate_offer));
     CHECK(host.native_guest_role_current(*a->lease)->solved.role==a->solved.role&&host.native_guest_role_current(*b->lease)->solved.role==b->solved.role);
+    // Actual native Registry per-row inverse retires only that role.
+    host.retire_native_guest_role(*b->lease);
+    CHECK(!host.native_guest_role_current(*b->lease)&&host.native_guest_role_current(*a->lease)&&host.observer_action_binding(*b->lease));
     // Independent local roster removal should not retire another player's exact native role.
     expected={fox};wait("Raven removed independently",[&]{pump();return !b->ep.observer_pairing_ready(*b->offer);});
     CHECK(host.native_guest_role_current(*a->lease)&&!host.native_guest_role_current(*b->lease)&&!host.observer_action_binding(*b->lease));

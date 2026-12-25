@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.16)
 project(OXRMP VERSION 0.15.0 LANGUAGES C CXX)
+# The portable targets include checkpoint_file.hpp, which includes Win32.
+# Set this for every Windows test/library target before its headers are read,
+# not just oxrmp_net: legacy min/max macros break numeric_limits and std::min.
+if(WIN32)
+  add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
 option(OXRMP_ENET "Build experimental local ENet transport" OFF)
 option(OXRMP_TESTS "Build OXRMP tests" ON)
 option(OXRMP_MSBUILD_NATIVE_GUEST_FIXTURE "Build the private matched MSBuild native guest transport only" OFF)
@@ -50,6 +56,10 @@ if(OXRMP_TESTS)
   target_include_directories(oxrmp_dropin_menu_flow PRIVATE adapters/openxray16)
   target_link_libraries(oxrmp_dropin_menu_flow PRIVATE oxrmp_core)
   add_test(NAME dropin_menu_flow COMMAND oxrmp_dropin_menu_flow)
+  add_executable(oxrmp_managed_rejoin tests/managed_rejoin.cpp)
+  target_include_directories(oxrmp_managed_rejoin PRIVATE adapters/openxray16)
+  target_link_libraries(oxrmp_managed_rejoin PRIVATE oxrmp_core)
+  add_test(NAME managed_rejoin COMMAND oxrmp_managed_rejoin)
   add_executable(oxrmp_party_profile tests/party_profile_test.cpp)
   target_link_libraries(oxrmp_party_profile PRIVATE oxrmp_core)
   add_test(NAME party_profile COMMAND oxrmp_party_profile)
@@ -77,6 +87,8 @@ if(OXRMP_TESTS)
   add_test(NAME dropin_member_binding COMMAND oxrmp_dropin_member_binding)
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
+    add_test(NAME windows_legacy_macro_identifiers COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows_legacy_macro_audit.py")
     add_test(NAME native_guest_fixture_build_plan COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_guest_fixture_build_plan.py")
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16/src/Layers/xrRender_R2/r2.cpp")
@@ -84,6 +96,8 @@ if(OXRMP_TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows_renderer_symbol_scope.py" "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
       add_test(NAME windows_ode_static_state COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows_ode_static_state.py" "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
+      add_test(NAME windows_physics_script_registration COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows_physics_script_registration.py" "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
     endif()
     add_test(NAME personal_profile_process_race COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/personal_profile_race.py" "$<TARGET_FILE:oxrmp_personal_profile_test>")
@@ -122,6 +136,10 @@ if(OXRMP_TESTS)
       if(CMAKE_CXX_STANDARD AND CMAKE_CXX_STANDARD GREATER 17)
         set(checkpoint_route_standard ${CMAKE_CXX_STANDARD})
       endif()
+      add_test(NAME managed_rejoin_native_runner COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_managed_rejoin_runner.py"
+        --compiler "${CMAKE_CXX_COMPILER}"
+        "--flags=-std=c++${checkpoint_route_standard} -Wall -Wextra -Wpedantic -Werror ${CMAKE_CXX_FLAGS}")
       add_test(NAME checkpoint_native_alone_route COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_shared_alone_route.py"
         --compiler "${CMAKE_CXX_COMPILER}"

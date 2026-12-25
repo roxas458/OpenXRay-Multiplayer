@@ -217,6 +217,19 @@ int main(){
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
     while(consumed->current()&&std::chrono::steady_clock::now()<deadline){host.poll();std::this_thread::sleep_for(std::chrono::milliseconds(2));}
     CHECK(!consumed->current()&&!consumed->visit([](const Endpoint&,const bootstrap::Offer&){})&&host.sync_members().empty());
+    // A cold rejoin must request precisely the newly observed local export,
+    // never silently switch to a different file while opening the socket.
+    const auto fresh=*m;
+    auto stale=fresh;--stale.base.generation;stale.slot=dropin_local::name(stale.base);
+    probe.require_candidate(stale);CHECK(run()==dm::Result::changed);
+    CHECK(!probe.has_surface()&&host.sync_members().empty());
+    CHECK(host.publish_dropin(profile,*campaign,base));
+    probe.require_candidate(fresh);CHECK(run()==dm::Result::verified_locked&&probe.surface_current());
+    auto rejoined=probe.take_surface();CHECK(rejoined&&!rejoined->automatic_pairing()&&rejoined->rejoin_still_current());
+    CHECK(rejoined->visit([&](const Endpoint& peer,const bootstrap::Offer& ticket){
+        (void)peer;if(!(ticket.base==fresh.base))throw std::runtime_error("stale rejoin offer");
+    })&&host.sync_members().empty());
+    probe.clear_requirement();
     CHECK(std::distance(fs::directory_iterator(saves),fs::directory_iterator{})==1);
     std::ifstream f(saves/"sentinel.scop");std::string value;f>>value;CHECK(value=="untouched");
     std::cout<<"Main menu preflight/real loopback: correct offer, exact control/action grant and local pairing fence, stale offer, altered bytes, no gameplay member/guest files\n";

@@ -14,6 +14,7 @@
 #include "oxrmp/native_guest_motion_input.hpp"
 #include "oxrmp/native_guest_dialogue.hpp"
 #include "oxrmp/native_npc_identity.hpp"
+#include "oxrmp/native_npc_perception.hpp"
 #include "oxrmp/native_ground_scene.hpp"
 #include "oxrmp/native_atmosphere.hpp"
 #include "oxrmp/native_combat.hpp"
@@ -55,6 +56,10 @@ public:
     bool capture_native_atmosphere()const;
     bool observe_native_atmosphere(std::uint32_t world,const native_atmosphere::Sample&);
     std::optional<native_atmosphere::Presentation> native_atmosphere_view(const bootstrap::Offer&)const;
+    bool request_native_npc_perception(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
+    bool capture_native_npc_perception()const;
+    bool observe_native_npc_perception(std::uint32_t world,const native_npc_perception::HostRows&);
+    native_npc_perception::View native_npc_perception_view(const bootstrap::Offer&)const;
     // Optional OV9 actual stock visual observation, no combat/gameplay command.
     bool request_native_combat(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
     bool capture_native_combat()const;
@@ -128,6 +133,7 @@ public:
     // OV4 managed-role handshake. No stock client connection or gameplay Ready.
     bool enable_native_guest_role_host();
     void disable_native_guest_role_host();
+    void retire_native_guest_role(const observer_control::Lease&) noexcept;
     std::optional<native_guest_role::Scope> native_guest_role_request(const observer_control::Lease&) const;
     bool publish_native_guest_role(const native_guest_role::HostEvidence&);
     // Fresh actually acknowledged host grant (not a newer in-flight frame).

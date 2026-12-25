@@ -1,6 +1,7 @@
 // Real optional native CInventoryOwner money and server CSE mirrors. This
 // path is not a candidate/managed actor admission or currency initializer.
 #include "personal_currency_native.hpp"
+#include "oxrmp/campaign.hpp"
 #include "stock_script_shape_lua.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
 #include "managed_supply_hooks.hpp"
@@ -14,6 +15,7 @@
 #include "alife_simulator.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 namespace oxrmp::personal_currency {
+namespace tq=::oxrmp::typed_stock_quest;
 class NativeFields final {
     using Scope=guest_story::Scope;
     using Intent=native::Intent;
@@ -77,6 +79,66 @@ public:
            fresh->inventory_owner->m_money!=*expected.money||fresh->entity->m_dwMoney!=*expected.money||
            !finite(fresh->inventory_owner)||fresh->entity->owner!=fresh->client)return {};
         return fresh;
+    }
+    struct ManagedNpc {
+        CInventoryOwner* owner{};
+        CSE_ALifeHumanStalker* stalker{};
+        tq::NpcBalance stamp;
+    };
+    static std::optional<ManagedNpc> managed_npc_source(const Scope& s,const tq::Scope& contact){
+        if(!guest_story::valid(s)||s.role!=guest_story::Role::managed_host_participant||!tq::valid(contact)||
+           !s.managed||!contact.managed||contact.managed->birth!=s.managed->birth||contact.managed->grant!=s.managed->grant||
+           contact.managed->role!=s.managed->role||contact.managed->row!=s.managed->row||
+           contact.peer!=s.peer||contact.actor!=s.native_actor||contact.client!=s.native_client||
+           contact.member!=s.member.player()||contact.actor_object!=s.actor||contact.native_owner!=s.native_owner||
+           !contact.lease.same(s.lease_life)||!contact.actor_life.same(s.actor_life)||!contact.owner_life.same(s.owner_life)||!contact.scene_life.same(s.scene_life)||
+           contact.context.epoch!=s.session||contact.context.generation!=s.generation||!(contact.context.world==s.world)||
+           contact.context.level!=campaign_level_id(s.profile.adapter)||!g_actor||g_actor!=contact.context.actor||
+           !g_pGameLevel||&Level()!=s.scene||!Level().Server||!g_ai_space||!ai().get_alife())return {};
+        auto& server=*Level().Server;auto& sim=ai().alife();auto* local=server.GetServerClient();
+        auto* npc_object=smart_cast<CGameObject*>(Level().Objects.net_Find(contact.npc));
+        auto* npc=npc_object?smart_cast<CInventoryOwner*>(npc_object):nullptr;
+        auto* stalker=dynamic_cast<CSE_ALifeHumanStalker*>(server.ID_to_entity(contact.npc));
+        // Re-resolve the actual contacted stock NPC (never a peer label or
+        // arbitrary trader). Require the same local+CSE object and finite cash.
+        if(!local||!local->flags.bLocal||!local->flags.bConnected||server.ID_to_client(local->ID)!=local||
+           !npc_object||npc_object!=contact.contact||npc_object==g_actor||npc_object==s.object||
+           npc_object->getDestroy()||!npc_object->getReady()||!npc_object->getEnabled()||npc_object->H_Parent()||
+           npc_object->story_id()!=contact.story||!npc_object->cast_stalker()||!npc_object->cast_entity_alive()||
+           !npc_object->cast_entity_alive()->g_Alive()||!npc||!npc->m_inventory||npc->inventory().GetOwner()!=npc||
+           !stalker||stalker->ID!=contact.npc||stalker->owner!=local||!stalker->m_bOnline||!stalker->m_bALifeControl||
+           !stalker->g_Alive()||stalker->m_story_id!=contact.story||stalker->ID_Parent!=UINT16_MAX||stalker->ID_Phantom!=UINT16_MAX||
+           sim.objects().object(stalker->ID,true)!=stalker||sim.story_objects().object(stalker->m_story_id,true)!=stalker||
+           !npc_object->cNameSect().c_str()||!stalker->s_name.c_str()||npc_object->cNameSect()!=stalker->s_name||
+           !finite(npc)||npc->m_money!=stalker->m_dwMoney)return {};
+        return ManagedNpc{npc,stalker,tq::NpcBalance{contact.npc,contact.story,contact.agent,npc_object,stalker,npc->m_money}};
+    }
+    static std::optional<tq::NpcBalance> managed_npc_balance(const native::Ticket& ticket,const native::Proof& proof,const Scope& s,const tq::Scope& contact){
+        const auto verified=guest_story::native::verified_managed_dialogue_contact(ticket,proof);
+        if(!verified||!guest_story::same_owner_scope(verified->scope,s))return {};
+        const auto npc=managed_npc_source(s,contact);return npc?std::optional<tq::NpcBalance>(npc->stamp):std::nullopt;
+    }
+    static bool managed_transfer(const native::Ticket& ticket,const native::Proof& proof,const Scope& exact,
+        const tq::Scope& contact,const personal::State& expected,const tq::NpcBalance& counterparty,std::uint32_t amount,bool apply){
+        const Change change{Kind::npc_credit,amount};const auto next=plan(expected.money,change);
+        if(!next||amount>20000u||counterparty.money<amount)return false;
+        // Allocate postconditions before mutation; read the actual complete
+        // personal source then the exact current contact native fields.
+        auto member_after=expected;member_after.money=next->after;
+        auto npc_after=counterparty;npc_after.money-=amount;
+        const auto member=managed_source(ticket,proof,exact,expected);
+        const auto npc=managed_npc_source(exact,contact);
+        if(!member||!npc||!(npc->stamp==counterparty))return false;
+        auto fields=BalanceFields::prepare_pair(member->inventory_owner->m_money,member->entity->m_dwMoney,*next,
+            npc->owner->m_money,npc->stalker->m_dwMoney,change);
+        if(!fields||!fields->counterparty()||fields->counterparty()->before!=counterparty.money||
+           fields->counterparty()->after!=npc_after.money)return false;
+        if(!apply)return true;
+        if(!fields->commit())return false;
+        const auto audited=managed_source(ticket,proof,exact,member_after);
+        const auto audited_npc=managed_npc_source(exact,contact);
+        return audited&&audited_npc&&audited->entity==member->entity&&audited->inventory_owner==member->inventory_owner&&
+            audited_npc->owner==npc->owner&&audited_npc->stalker==npc->stalker&&audited_npc->stamp==npc_after&&fields->after();
     }
     static bool managed_mint(const native::Ticket& ticket,const native::Proof& proof,const Scope& exact,
         const personal::State& expected,std::uint32_t amount,bool apply){
@@ -173,6 +235,29 @@ struct Owner::Impl{
         };
     }
 };
+std::optional<tq::NpcBalance> managed_npc_balance(const Ticket& ticket,const Proof& proof,const gs::Scope& exact,const tq::Scope& contact)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    try{return NativeFields::managed_npc_balance(ticket,proof,exact,contact);}catch(...){return {};}
+#else
+    (void)ticket;(void)proof;(void)exact;(void)contact;return {};
+#endif
+}
+bool managed_transfer_available(const Ticket& ticket,const Proof& proof,const gs::Scope& exact,const tq::Scope& contact,
+        const personal::State& expected,const tq::NpcBalance& counterparty,std::uint32_t amount)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    try{return !checkpoint_blocked()&&NativeFields::managed_transfer(ticket,proof,exact,contact,expected,counterparty,amount,false);}catch(...){return false;}
+#else
+    (void)ticket;(void)proof;(void)exact;(void)contact;(void)expected;(void)counterparty;(void)amount;return false;
+#endif
+}
+bool managed_transfer_reward(const Ticket& ticket,const Proof& proof,const gs::Scope& exact,const tq::Scope& contact,
+        const personal::State& expected,const tq::NpcBalance& counterparty,std::uint32_t amount)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    try{return tq::native::transaction_active()&&!checkpoint_blocked()&&NativeFields::managed_transfer(ticket,proof,exact,contact,expected,counterparty,amount,true);}catch(...){return false;}
+#else
+    (void)ticket;(void)proof;(void)exact;(void)contact;(void)expected;(void)counterparty;(void)amount;return false;
+#endif
+}
 Owner::Owner(std::unique_ptr<Impl> p):p_(std::move(p)){}
 Owner::~Owner(){
     // A discarded but successfully idle provider can be installed from the

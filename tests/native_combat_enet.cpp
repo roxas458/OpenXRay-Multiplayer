@@ -46,7 +46,7 @@ int main()try{
     vo::Row actual_npc{npc.id,model,gun,0,npc.position,npc.yaw,vo::Kind::idle,true,0,vo::StockState{vo::Kind::fire,0,mesh,1000,false}};
     Pose pose;pose.look={0,0,1000};std::uint32_t stamps=0;bool capture=true,role_live=true,publish_subject=false;
     std::optional<observer_control::Lease> subject_lease;std::optional<ng::Observation> subject;
-    auto sample_managed=[&]{return nc::ManagedSample{*subject_lease,*subject,solved.step,model,gun,{vo::Kind::reload,vo::clip_id("norm_torso_1_reload_0",vo::Kind::reload),mesh,1000,false},0};};
+    auto sample_managed=[&]{return nc::ManagedSample{*subject_lease,*subject,solved.step,model,gun,{vo::Kind::reload,vo::clip_id("norm_torso_1_reload_0",vo::Kind::reload),mesh,1000,false},0,73};};
     auto pump=[&]{host.poll();if(guest.active())guest.poll();if(old.active())old.poll();host.enable_observer_actions_host(member);
         pose.sequence=++stamps;host.publish(pose);
         const auto links=host.observer_control_links();const observer_control::Scope s{&server,&scene,&story,epoch,links.world,level};
@@ -85,6 +85,9 @@ int main()try{
     CHECK(guest.acknowledge_native_guest_role(o,member,grant,local));
     wait("actual role ACK",[&]{pump();guest.acknowledge_native_guest_role(o,member,grant,local);return bool(host.native_guest_role_current(*subject_lease));});
     CHECK(host.publish_native_managed_combat({sample_managed()}));auto false_body=sample_managed();false_body.actor.body.position[0]++;CHECK(!host.publish_native_managed_combat({false_body}));
+    auto false_held=sample_managed();false_held.native_item=0;CHECK(!host.publish_native_managed_combat({false_held}));
+    false_held=sample_managed();false_held.native_item=false_held.actor.id;CHECK(!host.publish_native_managed_combat({false_held}));
+    CHECK(host.publish_native_managed_combat({sample_managed()}));
     publish_subject=true;const auto start=steady_clock::now();while(steady_clock::now()-start<milliseconds(450)){pump();guest.acknowledge_native_guest_role(o,member,grant,local);std::this_thread::sleep_for(milliseconds(2));}
     auto view=guest.native_combat_view(o);CHECK(view&&view->rows.size()==2&&!nc::match(view,nc::Domain::companion,grant,model));
     // Real state can be known without an active clip. Rendering never invents

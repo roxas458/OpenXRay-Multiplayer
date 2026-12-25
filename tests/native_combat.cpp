@@ -1,6 +1,7 @@
 #include "oxrmp/native_combat.hpp"
 #include "pending_resident_display.hpp"
 #include "pending_resident_book.hpp"
+#include "stock_weapon_animation.hpp"
 #include <iostream>
 #include <stdexcept>
 using namespace oxrmp;namespace nc=native_combat;namespace vo=visual_overlay;namespace ng=native_guest_actor;
@@ -10,6 +11,25 @@ int main()try{
     const nc::Scope scope{token,16,5,11,ng::game_identity(own)};
     const auto body=model_id("actors/hero_starter"),gun=section_id("wpn_pm"),mesh=model_id("weapons/pm/model");
     const auto aim=vo::clip_id("norm_torso_1_aim_0",vo::Kind::aim),fire=vo::clip_id("norm_torso_1_attack_1",vo::Kind::fire);CHECK(aim&&fire&&!vo::clip_id("norm_torso_1_aim_1",vo::Kind::aim));
+    // Pinned actor blend families are exact for the current equipped slot,
+    // crouch, actual zoom and active reload phase. A higher-weight outgoing
+    // gun blend is not an event for the new active gun.
+    namespace sw=stock_weapon_animation;
+    sw::State wi{2,false,false,false,true,sw::Phase::fire,0};
+    auto names=sw::action_names(wi,vo::Kind::fire);
+    CHECK(sw::matches(names,"norm_torso_2_attack_1")&&!sw::matches(names,"norm_torso_1_attack_1")&&!sw::matches(names,"norm_torso_2_attack_0"));
+    wi.zoom=true;wi.crouch=true;names=sw::action_names(wi,vo::Kind::fire);
+    CHECK(sw::matches(names,"cr_torso_2_attack_0")&&!sw::matches(names,"cr_torso_2_attack_1")&&!sw::matches(names,"norm_torso_2_attack_0"));
+    wi.phase=sw::Phase::reload;wi.reload_phase=2;names=sw::action_names(wi,vo::Kind::reload);
+    CHECK(sw::matches(names,"cr_torso_2_reload_2")&&!sw::matches(names,"cr_torso_2_reload_0"));
+    wi.phase=sw::Phase::idle;wi.reload_phase=0;
+    CHECK(sw::hold_name(wi,sw::HoldMotion::walk)=="cr_torso_2_aim_0"&&sw::matches(sw::action_names(wi,vo::Kind::aim),"cr_torso_2_aim_0"));
+    wi.zoom=false;CHECK(sw::hold_name(wi,sw::HoldMotion::walk)=="cr_torso_2_aim_2"&&sw::hold_name(wi,sw::HoldMotion::run)=="cr_torso_2_aim_3");
+    CHECK(!sw::matches(sw::action_names(wi,vo::Kind::aim),"cr_torso_2_aim_0"));
+    wi.ordinary_stance=false;CHECK(sw::hold_name(wi,sw::HoldMotion::idle).empty());
+    wi.ordinary_stance=true;wi.slot=0;CHECK(!sw::valid(wi)&&sw::hold_name(wi,sw::HoldMotion::idle).empty());
+    wi.slot=1;wi.knife=true;wi.phase=sw::Phase::fire2;
+    CHECK(sw::matches(sw::action_names(wi,vo::Kind::fire),"cr_all_1_attack_1")&&!sw::matches(sw::action_names(wi,vo::Kind::fire),"cr_all_1_attack_0"));
     // Real state with an unavailable local animation is not a fabricated shot.
     nc::Row host{nc::Domain::host,0,0,0,0,body,gun,{vo::Kind::aim,aim,mesh,1000,true},5,{10,20,30},9000};
     nc::Row player{nc::Domain::companion,22,44,55,100,body,gun,{vo::Kind::fire,0,mesh,900,false},0,{10,20,30},9000};
@@ -58,7 +78,13 @@ int main()try{
     exact.bones.id=17;exact.bones.model=model_id(exact.model);exact.bones.rig=91;exact.bones.visible=1;
     exact.bones.root_cm=own.body.position;exact.bones.root_rotation={0,-23170,0,23170};
     exact.bones.bones=1;exact.bones.root=0;exact.bones.pose.push_back({{0,0,0},{0,0,0,32767}});
-    CHECK(managed_avatar::valid(exact,own.body));
+    CHECK(managed_avatar::valid(exact,own.body)&&managed_avatar::matches_held(exact,0,0,0,0));
+    CHECK(!managed_avatar::matches_held(exact,73,gun,mesh,0));
+    exact.held=managed_avatar::Held{73,gun,mesh,0};
+    CHECK(managed_avatar::valid(exact,own.body)&&managed_avatar::matches_held(exact,73,gun,mesh,0));
+    CHECK(!managed_avatar::matches_held(exact,74,gun,mesh,0)&&!managed_avatar::matches_held(exact,73,gun,mesh,1)&&
+          !managed_avatar::matches_held(exact,73,gun,mesh+1,0)&&!managed_avatar::matches_held(exact,0,0,0,0));
+    auto own_item=exact;own_item.held->native_item=17;CHECK(!managed_avatar::valid(own_item,own.body));
     const observer_control::Presentation actual{*lease,own.body,true,Direction::forward,exact,role.mark()};
     CHECK(display.sync({actual},"actors\\different",[&](const std::string& model){CHECK(model==exact.model);++made;return std::make_unique<Mesh>();},
         [](auto&,const auto&){return true;})==1&&made==2);

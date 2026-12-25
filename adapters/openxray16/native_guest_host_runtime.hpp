@@ -29,7 +29,8 @@ class Runtime final {
     using Nomination=native_guest_seed::Nomination;
     using Registry=native_guest::Registry;
     native_guest_host_owner::Slot<Registry,Borrow> owner_;
-    native_guest_host_owner::Freshness fresh_;
+    struct PeerFrame {native::PreparedParticipant participant;native_guest_host_owner::Freshness fresh;};
+    std::vector<PeerFrame> peers_;
     observer_control::Scope scope_{};
     const IClient* host_{};
     std::array<std::optional<Lease>,bootstrap::max_guests> attempted_{};
@@ -60,7 +61,7 @@ class Runtime final {
             const auto count=server->GetClientsCount();
             if(!game||!local_game||!game->custom_sls_default()||&game->alife()!=&sim||
                game->Type()!=eGameIDSingle||local_game->Type()!=eGameIDSingle||
-               count<1||count>2||(count==2&&!native_guest_lifecycle::engine_has_staged_clients(server)))return {};
+               count<1||count>bootstrap::max_guests+1||server->oxrmp_visible_clients()!=1)return {};
         }
         return Anchor{server,story,story->owner};
     }
@@ -81,15 +82,50 @@ class Runtime final {
         if(!sample||!scope_.same(sample->scope)||!anchor(scope_,host_,true))return {};
         return sample;
     }
-    bool exact_live()const{
+    bool exact_live(const Lease& lease,const personal::Binding& member)const{
         const auto* b=owner_.borrow();
         if(!b||!anchor(scope_,host_,true))return false;
-        const auto live=resident::pending_residents().current_lease(b->lease.offer().token);
-        if(!live||!live->same_lifetime(b->lease)||!resident::pending_residents().walk_position(b->lease))return false;
-        const auto paired=native::current_prepared_guest_transport(b->ticket,owner_.mark(),b->lease);
-        return paired&&observer_action::same(*paired,b->member);
+        const auto live=resident::pending_residents().current_lease(lease.offer().token);
+        if(!live||!live->same_lifetime(lease)||!resident::pending_residents().walk_position(lease))return false;
+        const auto paired=native::current_prepared_guest_transport(b->ticket,owner_.mark(),lease);
+        return paired&&observer_action::same(*paired,member);
     }
-    bool current()const{const auto* b=owner_.borrow();return b&&nomination(b->lease)&&exact_live();}
+    bool current()const{
+        for(const auto& p:peers_)if(exact_live(p.participant.lease,p.participant.member))return true;
+        return false;
+    }
+    bool sync_party(){
+        const auto* b=owner_.borrow();if(!b||!anchor(scope_,host_,true))return false;
+        std::vector<Lease> candidates;
+        auto add=[&](const Lease& l){
+            for(const auto& old:candidates)if(old.same_lifetime(l))return;
+            if(candidates.size()<bootstrap::max_guests)candidates.push_back(l);
+        };
+        // Refresh prior owners even on a transient unreported pending Body
+        // step. Separately nominate new owners only from genuine fresh seeds.
+        for(const auto& p:peers_){
+            const auto& l=p.participant.lease;
+            const auto live=resident::pending_residents().current_lease(l.offer().token);
+            if(live&&live->same_lifetime(l))add(*live);
+        }
+        for(const auto& n:resident::pending_residents().preparation_candidates()){
+            if(!scope_.same(n.scope))continue;
+            bool retained=false;for(const auto& p:peers_)if(p.participant.lease.same_lifetime(n.lease))retained=true;
+            if(retained||!attempted(n.lease))add(n.lease);
+        }
+        auto selected=native::sync_prepared_guest_transport(b->ticket,owner_.mark(),candidates);
+        if(!selected)return false;
+        std::vector<PeerFrame> next;next.reserve(selected->size());
+        for(const auto& n:*selected){
+            const PeerFrame* previous=nullptr;
+            for(const auto& p:peers_)if(p.participant.lease.same_lifetime(n.lease)&&observer_action::same(p.participant.member,n.member)){
+                previous=&p;break;
+            }
+            if(previous)next.push_back(*previous);
+            else if(acquire_once(n.lease))next.push_back({n,{}});
+        }
+        peers_=std::move(next);return !peers_.empty();
+    }
     static std::uint64_t now_ms()noexcept{
         return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count());
@@ -106,12 +142,12 @@ class Runtime final {
             if(!owner_.owner_thread())return false;
             const bool intact=!owner_.needs_anchor()||bool(anchor(scope_,host_,false));
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE) && defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
-            if(const auto* local=owner_.borrow())typed_stock_quest::native::conversation_cancel_managed(local->lease);
+            for(const auto& p:peers_)typed_stock_quest::native::conversation_cancel_managed(p.participant.lease);
 #endif
             if(!owner_.close(intact,[](const Borrow& b,const lifetime::Mark& mark){
                 return native::release_prepared_guest_transport(b.ticket,mark);
             }))return false;
-            scope_={};host_=nullptr;fresh_.clear();return true;
+            scope_={};host_=nullptr;peers_.clear();return true;
         }catch(...){return false;}
     }
     static bool before_reset(void* p,const void* endpoint,std::uint64_t epoch){
@@ -122,28 +158,34 @@ class Runtime final {
     }
     bool drive(){
         auto* registry=owner_.registry();
-        const auto* b=owner_.borrow();
-        if(!b||!registry||!registry->lifecycle_accepting()||!exact_live())return false;
+        if(!owner_.borrow()||!registry||!registry->lifecycle_accepting()||!sync_party()||!current())return false;
+        std::vector<Registry::FrameMember> frames;frames.reserve(peers_.size());
+        for(auto& peer:peers_){
+            const auto& l=peer.participant.lease;
+            if(!exact_live(l,peer.participant.member))continue;
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
-        // Managed host body uses the actual stock frame order, not the old
-        // PendingResidents 50 ms CDB stepping schedule.
-        if(registry->has_managed_role())return owner_.frame([](Registry& r,const Borrow& current){
-            if(!r.frame(current.lease))return false;
-#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
-            (void)r.visit_managed_quest(current.lease,[](Endpoint& endpoint,const Lease& lease,const guest_story::Book::Ticket& story,const guest_story::Book::Witness& witness){
-                (void)typed_stock_quest::native::conversation_update_managed(endpoint,lease,story,witness);
-            });
+            // Actual managed body retains its native solver frame order.
+            if(registry->has_managed_role(l)){frames.push_back({l,true});continue;}
+#endif
+            const auto sample=nomination(l);
+            const auto now=now_ms();
+            if(sample&&!peer.fresh.same_sample(sample->sampled_ms)&&peer.fresh.remember(sample->sampled_ms,now)){
+                frames.push_back({l,true});continue;
+            }
+            // Existing per-member body may delay a stale/unreported step
+            // only within its actual previous sample TTL, never republish.
+            if(registry->has_prepared_native_state(l)&&peer.fresh.defer(now))frames.push_back({l,false});
+        }
+        return owner_.frame([&](Registry& r,const Borrow&){
+            if(!r.frame_party(frames))return false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE) && defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+            for(const auto& frame:frames)if(r.has_managed_role(frame.lease))
+                (void)r.visit_managed_quest(frame.lease,[](Endpoint& endpoint,const Lease& lease,const guest_story::Book::Ticket& story,const guest_story::Book::Witness& witness){
+                    (void)typed_stock_quest::native::conversation_update_managed(endpoint,lease,story,witness);
+                });
 #endif
             return true;
         });
-#endif
-        const auto sample=nomination(b->lease);
-        // No descriptor/native refresh on a transient unreported Body step.
-        // Delay only while the previous actual sample is <150ms old, exact
-        // live native Body/offer/binding still resolve, and no stock boundary.
-        if(!sample||fresh_.same_sample(sample->sampled_ms))return registry->has_prepared_native_state()&&fresh_.defer(now_ms());
-        if(!fresh_.remember(sample->sampled_ms,now_ms()))return false;
-        return owner_.frame([](Registry& r,const Borrow& current){return r.frame(current.lease);});
     }
     void start(){
         if(!enabled()||!psNET_direct_connect||!native::is_host()||!native::shared_campaign())return;
@@ -155,13 +197,13 @@ class Runtime final {
         if(!b){close();return;}
         if(!owner_.adopt(std::move(*b)))std::abort(); // live borrow must have an owner until explicit release
         const auto* borrowed=owner_.borrow();
-        if(!borrowed||!borrowed->endpoint||!acquire_once(borrowed->lease)){close();return;}
+        if(!borrowed||!borrowed->endpoint){close();return;}
         const auto sample=resident::pending_residents().prepared_seed(borrowed->lease);
         if(!sample){close();return;}
         scope_=sample->scope;const auto a=anchor(scope_,nullptr,true);
         if(!a||a->server->GetClientsCount()!=1){close();return;}
         host_=static_cast<IClient*>(a->host);
-        if(!current()){close();return;}
+        if(!sync_party()||!current()){close();return;}
         auto registry=std::make_unique<Registry>(*borrowed->endpoint,*a->server,*a->story,*a->host,scope_,
             [this]{return current();},
             [this](u16 id,const CSE_Abstract* entity){return excluded(id,entity);},
@@ -189,6 +231,7 @@ class Runtime final {
         if(managed&&!std::strcmp(managed,"1")){
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
             Registry::ManagedHooks hooks{
+                [](const Lease& l){return resident::pending_residents().managed_available(l);},
                 [](const Lease& l,const lifetime::Mark& role){return resident::pending_residents().begin_managed(l,role);},
                 [](const Lease& l,const lifetime::Mark& role){return resident::pending_residents().retire_managed(l,role);},
                 [](const Lease& l,const lifetime::Mark& role,const native_guest_seed::Solved& actual){return resident::pending_residents().managed_feedback(l,role,actual);}
@@ -208,7 +251,7 @@ class Runtime final {
 public:
     template<class Visitor>bool visit_managed_solved(Visitor&& inspect){
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
-        auto* registry=owner_.registry();return registry&&exact_live()&&registry->visit_managed_solved(std::forward<Visitor>(inspect));
+        auto* registry=owner_.registry();return registry&&current()&&registry->visit_managed_solved(std::forward<Visitor>(inspect));
 #else
         (void)inspect;return false;
 #endif

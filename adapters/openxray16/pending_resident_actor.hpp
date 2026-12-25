@@ -38,6 +38,9 @@ class PendingResidents final{
         const auto v=managed_.solved(active_scope_,lease,preparation_time(Clock::now()));
         return v&&v->solved.rig&&v->role.alive()?std::optional<observer_control::Presentation>({lease,v->solved.seed.body,v->solved.moving,v->solved.direction,v->solved.rig,v->role}):std::nullopt;
     }
+    bool managed_available(const observer_control::Lease& lease)const{
+        return current(lease)&&managed_.available(lease);
+    }
     bool begin_managed(const observer_control::Lease& lease,const lifetime::Mark& role){
         if(!current(lease))return false;
         const auto now=preparation_time(Clock::now());const auto sample=preparation_.current_sample(active_scope_,lease,now);
@@ -165,7 +168,8 @@ public:
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
         if(!actual.empty()&&current_frame())for(const auto& row:actual)if(current(row.lease)&&managed_.held(row.lease)){
             const auto body=managed_.solved(active_scope_,row.lease,preparation_time(Clock::now()));
-            if(body&&body->solved.step==row.step&&body->solved.seed.body==row.actor.body&&body->solved.seed.pitch==row.actor.pitch)verified.push_back(row);
+            if(body&&body->solved.step==row.step&&body->solved.seed.body==row.actor.body&&body->solved.seed.pitch==row.actor.pitch&&
+               body->solved.rig&&managed_avatar::matches_held(*body->solved.rig,row.native_item,row.held,row.stock.held_model,row.addons))verified.push_back(row);
         }
 #else
         (void)actual;
@@ -323,7 +327,12 @@ public:
                         // movement; pending CDB, quest/loot and stale render
                         // state cannot become authority again.
                         if(!managed_.live(scope,*lease)){preparation_.forget(*lease);native::observer_stop_control(*lease);return true;}
-                        native::handle_observer_action(*lease,[](const personal::Binding&,observer_action::Kind){return observer_action::Outcome{observer_action::Result::denied};});
+                        native::handle_observer_action(*lease,[&](const personal::Binding& member,observer_action::Kind kind){
+                            // Only the exact native private read is admitted.
+                            // The old observer drop/pick/talk paths stay denied.
+                            if(kind!=observer_action::Kind::inspect)return observer_action::Outcome{observer_action::Result::denied};
+                            return pending_inventory::handle(*lease,member,kind);
+                        });
                         return true;
                     }
 #endif

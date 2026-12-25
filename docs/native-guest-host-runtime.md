@@ -22,9 +22,34 @@ for the exact pending verified NPSB offer. Ordinary Ready campaign players
 are excluded. No stock client connect is sent or simulated. A stock
 direct-single host, actual live story actor ID 0, reciprocal locally
 connected owner, actual initialized ALife/game state, one stock local client,
-same Level and exact live private Body grant are required. No independent
-stock guest actor, scene, ALife membership, gameplay admission, NPC script
-execution, damage, HUD or quest reward is enabled by these flags.
+same Level and exact live private Body grant are required. No stock-connected independent guest, ALife membership, gameplay admission,
+NPC script execution, damage, HUD or quest reward is enabled by these flags.
+Optional native participant fixtures may construct a protected, detached CActor
+through the exact native ownership checks.
+
+### Development party provisioning
+
+The optional local `guest.party` file beside the existing protected
+`guest.member` config extends only the development fixture: the same session
+GUID (exactly 32 lowercase hexadecimal characters), immediately followed by
+2–7 distinct 32-character member GUIDs, including the `guest.member` member
+exactly once. The bytes are concatenated without whitespace or separators. Without this file the original single provisioned
+member is unchanged. An individual guest may select its own already
+provisioned member using `OXRMP_LOCAL_MEMBER_ID` (same GUID syntax); the
+default remains the base member. Ambiguous, malformed, duplicate or
+unprovisioned identities fail closed. This is not a remote enrollment or
+launcher feature.
+
+One exact Endpoint borrow and stock lifecycle Gate cover all independently
+prepared rows. Each row has a fresh native client, CSE ID and birth mark,
+exactly paired to its own socket/body/member. Stale or departing members
+are removed individually before a successor can use the same local member.
+A remaining member preserves its native row and descriptor, and a fresh
+reconnect requires a new lease/native lifecycle. Current gameplay-role
+activation is deliberately still single-active: the physical controller,
+story Handoff and durable inventory/rollback ownership are not yet a full
+multi-actor simulation. No Ready or gameplay permission is inferred from
+these prepared rows.
 
 The Level owner calls the new runtime after the current native
 `PendingResidents` collision/feedback step. The nomination must be the same
@@ -87,6 +112,13 @@ argument still held by the native caller.
   destruction refusal and bounded no-refresh deferral.
 - The existing actual stock Registry/PlayersMonitor Gate fixture covers
   candidate-only, reserved pre-map, post-map, committed and refresh teardown.
+  The added native party case also asserts two independently prepared stock
+  clients/CSEs under one Gate, exact one-row departure, new-client reconnect
+  and group inverse. That case requires the matched native test target.
+- Strict portable ENet tests exercised two different locally provisioned
+  sockets, one borrow, independently acknowledged role envelopes, selective
+  departure/rejoin and shared state convergence under 200 ms RTT, loss
+  and duplication. Transport role tests do not confer actual native admission.
 - `tests/check_native_guest_runtime_overlay.py` and the existing lifecycle
   source check verify exact pinned source contexts and operation ordering.
 - Initial host-owner native Level and eight stock TUs compiled against the

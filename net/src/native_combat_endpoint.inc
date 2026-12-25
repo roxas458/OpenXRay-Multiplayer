@@ -19,7 +19,8 @@ bool Endpoint::publish_native_managed_combat(const std::vector<native_combat::Ma
     if(!capture_native_combat()||p_->travel_frozen||actual.size()>bootstrap::max_guests)return clear();
     const auto now=Clock::now();std::vector<Impl::ManagedCombat> rows;
     for(const auto& source:actual){
-        if(!source.lease.alive()||!native_guest_actor::valid(source.actor)||!source.step||!source.model||source.actor.body.health!=source.stock.health)return clear();
+        if(!source.lease.alive()||!native_guest_actor::valid(source.actor)||!source.step||!source.model||source.actor.body.health!=source.stock.health||
+           bool(source.native_item)!=bool(source.held)||source.native_item==UINT16_MAX||source.native_item==source.actor.id)return clear();
         bool found=false;for(const auto& [peer,probe]:p_->probes){
             if(!p_->managed_combat_current(peer,probe,source,now))continue;
             const auto& c=*probe.control;const auto& a=c.native_guest;

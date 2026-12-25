@@ -207,7 +207,10 @@ bool close_managed_participant(Row& r){
     auto& m=*r.managed;if(m.closing)return false;m.closing=true;
     // Withdraw role first, but preserve exact local marks until the actual
     // native inverse. No callback into the stock scheduler at this point.
-    endpoint_.disable_native_guest_role_host();
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    typed_stock_quest::native::conversation_cancel_managed(r.lease);
+#endif
+    endpoint_.retire_native_guest_role(r.lease);
     const auto role=m.role_life.mark();
     if(!retire_ruck(r))return false;
     if(m.held&&!managed_hooks_.retire(r.lease,role))return false;

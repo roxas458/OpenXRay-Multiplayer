@@ -5,6 +5,7 @@
 #include "InventoryOwner.h"
 #include "Inventory.h"
 #include "Weapon.h"
+#include "stock_weapon_animation_native.hpp"
 #include "Include/xrRender/RenderVisual.h"
 #include "Include/xrRender/KinematicsAnimated.h"
 #include <cmath>
@@ -40,29 +41,27 @@ inline MotionID resolve_local_clip(IKinematicsAnimated& anim,std::uint64_t token
 // Observe stock blends that are actually active on this host visual. This is
 // read-only: never select an animation on the real host, update tracks, call a
 // gameplay callback, or infer a death/reload/firing event from inputs.
-inline std::uint64_t active_clip(const CGameObject& object,Kind kind){
+inline std::uint64_t active_clip(const CGameObject& object,Kind kind,const stock_weapon_animation::Names* required=nullptr){
     if(!object.Visual())return 0;
     auto* a=object.Visual()->dcast_PKinematicsAnimated();if(!a)return 0;
     struct Capture final:IterateBlendsCallback{
-        IKinematicsAnimated& model;Kind kind;std::uint64_t best{};float weight{};unsigned seen{};
-        Capture(IKinematicsAnimated& m,Kind k):model(m),kind(k){}
+        IKinematicsAnimated& model;Kind kind;bool exact{};std::array<MotionID,2> ids{};std::array<std::uint64_t,2> tokens{};
+        std::uint64_t best{};float weight{};unsigned seen{};
+        Capture(IKinematicsAnimated& m,Kind k,const stock_weapon_animation::Names* required):model(m),kind(k),exact(required!=nullptr){
+            if(required)for(unsigned i=0;i<ids.size();++i)if(!(*required)[i].empty()){
+                ids[i]=model.ID_Cycle_Safe((*required)[i].c_str());tokens[i]=clip_id((*required)[i],kind);
+            }
+        }
         void operator()(CBlend& b)override{
             if(++seen>64||!b.playing||b.blend_state()==CBlend::eFREE_SLOT||!std::isfinite(b.blendAmount)||b.blendAmount<=weight)return;
-            const auto token=observed_clip(model,b.motionID,kind);if(token){best=token;weight=b.blendAmount;}
+            const auto token=observed_clip(model,b.motionID,kind);if(!token)return;
+            if(exact){bool matches=false;for(unsigned i=0;i<ids.size();++i)if(ids[i].valid()&&ids[i]==b.motionID&&tokens[i]==token)matches=true;if(!matches)return;}
+            best=token;weight=b.blendAmount;
         }
-    } capture(*a,kind);
+    } capture(*a,kind,required);
     a->LL_IterateBlends(capture);return capture.seen<=64?capture.best:0;
 }
-inline std::uint64_t actual_held_model(const CWeapon& weapon){
-    const auto* section=weapon.cNameSect().c_str();
-    if(!section||!weapon.Visual()||!pSettings||!pSettings->section_exist(section)||!pSettings->line_exist(section,"visual")||
-       FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$"))return 0;
-    const auto name=weapon.cNameVisual();const auto* local=pSettings->r_string(section,"visual");
-    const auto actual=normalize_model(name.c_str()?name.c_str():"");
-    if(actual.empty()||actual!=normalize_model(local?local:""))return 0;
-    string_path file;if(!FS.exist(file,"$game_meshes$",(actual+".ogf").c_str()))return 0;
-    return model_id(actual);
-}
+inline std::uint64_t actual_held_model(const CWeapon& weapon){return stock_weapon_animation::actual_held_model(weapon);}
 inline std::optional<Row> observe(const CGameObject& object,Row row,bool living){
     const auto* actual=dynamic_cast<const CEntityAlive*>(&object);
     if(!row.model||!object.Visual()||!actual||bool(actual->g_Alive())!=living)return {};
@@ -75,26 +74,41 @@ inline std::optional<Row> observe(const CGameObject& object,Row row,bool living)
         return valid(row)?std::optional<Row>(row):std::nullopt;
     }
     const auto* owner=dynamic_cast<const CInventoryOwner*>(&object);
-    const auto* weapon=owner?dynamic_cast<const CWeapon*>(owner->inventory().ActiveItem()):nullptr;
+    if(!owner)return {};
+    const auto& inv=owner->inventory();const auto slot=inv.GetActiveSlot();
+    if(slot==NO_ACTIVE_SLOT||slot>inv.LastSlot())return {};
+    const auto* active=inv.ActiveItem();const auto* weapon=dynamic_cast<const CWeapon*>(active);
     if(!weapon||weapon->getDestroy()||weapon->H_Parent()!=&object||weapon->IsHidden()||weapon->IsHiding())return {};
-    const auto* name=weapon->cNameSect().c_str();row.held=name?section_id(name):0;
+    const auto* actor=dynamic_cast<const CActor*>(&object);
+    const auto exact=actor?stock_weapon_animation::actor_item(*actor,*active):std::nullopt;
+    // Actors use explicit numbered stock torso groups. Never choose a
+    // departing gun's attack/reload blend just because its weight is higher.
+    if(actor&&(!exact||!exact->visible))return {};
+    const auto clip_for=[&](Kind kind){
+        if(!actor)return active_clip(object,kind); // native NPC skeletal naming is a separate domain
+        const auto names=stock_weapon_animation::action_names(exact->state,kind);
+        return active_clip(object,kind,&names);
+    };
+    const auto* name=weapon->cNameSect().c_str();row.held=exact?exact->held:(name?section_id(name):0);
     if(!row.held)return {};
     // Actual stock world weapon attachment flags, not authored/model default.
-    row.addons_known=true;row.addons=std::uint8_t((weapon->IsScopeAttached()?1u:0u)|(weapon->IsSilencerAttached()?2u:0u)|(weapon->IsGrenadeLauncherAttached()?4u:0u));
-    const auto state=weapon->GetState();
-    if(state==CWeapon::eFire||state==CWeapon::eFire2)row.kind=Kind::fire;
-    else if(state==CWeapon::eReload)row.kind=Kind::reload;
-    if(row.kind!=Kind::idle)row.clip=active_clip(object,row.kind);
+    row.addons_known=true;row.addons=exact?exact->addons:std::uint8_t((weapon->IsScopeAttached()?1u:0u)|(weapon->IsSilencerAttached()?2u:0u)|(weapon->IsGrenadeLauncherAttached()?4u:0u));
+    const auto state=weapon->GetState();using P=stock_weapon_animation::Phase;
+    const auto phase=exact?exact->state.phase:state==CWeapon::eFire||state==CWeapon::eFire2?P::fire:state==CWeapon::eReload?P::reload:P::other;
+    if(phase==P::fire||phase==P::fire2)row.kind=Kind::fire;
+    else if(phase==P::reload)row.kind=Kind::reload;
+    if(row.kind!=Kind::idle)row.clip=clip_for(row.kind);
     // OV9 retains the genuine state even when no matching active clip exists.
     // Its separate actual model fingerprint prevents a local config fallback.
-    const auto hp=actual->GetfHealth();const auto mesh=actual_held_model(*weapon);
+    const auto hp=actual->GetfHealth();const auto mesh=exact?exact->model:actual_held_model(*weapon);
+    const bool zoom=exact?exact->state.zoom:weapon->IsZoomed();
     if(mesh&&std::isfinite(hp)&&hp>0.f){
         // Match campaign_view::pose's exact native quantization; ordinary
         // engine health >1 is clamped, not a second peer condition value.
         const auto health=std::uint16_t((std::max)(1L,std::lround((std::min)(1.f,hp)*1000.f)));
-        const auto action=row.kind==Kind::idle&&weapon->IsZoomed()?Kind::aim:row.kind;
-        const auto clip=action==Kind::aim?active_clip(object,action):row.clip;
-        if(health)row.actual=StockState{action,clip,mesh,health,weapon->IsZoomed()};
+        const auto action=row.kind==Kind::idle&&zoom?Kind::aim:row.kind;
+        const auto clip=action==Kind::aim?clip_for(action):row.clip;
+        if(health)row.actual=StockState{action,clip,mesh,health,zoom};
     }
     if(row.kind!=Kind::idle&&!row.clip)row.kind=Kind::idle; // legacy v2/v3 unchanged
     return valid(row)?std::optional<Row>(row):std::nullopt;

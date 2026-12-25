@@ -21,6 +21,7 @@ void ground_clear(){
     native_ground_rows.reset();native_ground_sampled={};
     native_atmosphere_source.reset();native_atmosphere_world=0;native_atmosphere_sampled={};
     native_managed_combat_rows.clear();native_managed_combat_sampled={};
+    native_npc_perception_source.clear();native_npc_perception_world=0;native_npc_perception_sampled={};
     for(auto& row:members)row.second.ground_sent.clear();
 }
 void ground_leave(std::uint64_t owner){

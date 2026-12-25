@@ -76,5 +76,39 @@ int main(){
     const auto other=proof(6);CHECK(publish(other)&&wrong_load.seal(other,witness)&&wrong_load.departed(true));
     auto changed=other.image->bytes;changed.back()^=1;CHECK(!wrong_load.load_input(other.slot.c_str(),changed.data(),changed.size()));
     CHECK(!wrong_load.load_input(other.slot.c_str(),other.image->bytes.data(),other.image->bytes.size()));
+    rr::Run follow;CHECK(follow.prepare(frozen,target,61,51,7,saves,witness));
+    CHECK(!follow.follow_writer(fresh,loaded,900,[](const auto&,const auto&){return true;})); // not loaded
+    const auto arrived=proof(7);const auto arrival_key=key(arrived);
+    CHECK(publish(arrived)&&follow.seal(arrived,witness)&&follow.departed(true));
+    CHECK(follow.load_input(arrived.slot.c_str(),arrived.image->bytes.data(),arrived.image->bytes.size()));
+    CHECK(follow.loaded({to,world,campaign,arrival_key,0,42,99},[](const auto&,const auto&){return true;}));
+    auto next=follow.follow_writer(fresh,arrival_key,901,[](const auto&,const auto&){return true;});
+    CHECK(next&&checkpoint_file::valid_slot(next->slot())&&!follow.follow_writer(fresh,arrival_key,902,[](const auto&,const auto&){return true;}));
+    CHECK(!next->enter(next->slot().c_str(),fresh,arrival_key)); // no private capture before actual stock writer
+    auto another=fresh;another.session++;
+    CHECK(!next->current(another,arrival_key));
+    auto wrong_key=arrival_key;wrong_key.receipt++;
+    CHECK(!next->current(fresh,wrong_key));
+    CHECK(next->current(fresh,arrival_key));
+    const auto capture=next->take(fresh,arrival_key);
+    CHECK(capture&&pr::exact_members(capture->members,live)&&!next->take(fresh,arrival_key));
+    CHECK(!next->enter("oxrmp_cp_153_0_0_0",fresh,arrival_key)&&next->enter(next->slot().c_str(),fresh,arrival_key)&&next->entered());
+    CHECK(!next->enter(next->slot().c_str(),fresh,arrival_key));
+    const auto new_image=image(8);const p::CheckpointKey new_key{arrival_key.level,new_image->receipt,new_image->bytes.size()};
+    CHECK(store.seal_checkpoint(to,campaign,new_key,capture->members).status==p::Status::created);
+    auto new_group=store.load_checkpoint(to,campaign,new_key);
+    CHECK(new_group.status==p::Status::restored&&pr::exact_members(new_group.members,live));
+    rr::Run one_shot;CHECK(one_shot.prepare(frozen,target,61,51,10,saves,witness));
+    const auto another_arrival=proof(10);const auto another_key=key(another_arrival);
+    CHECK(publish(another_arrival)&&one_shot.seal(another_arrival,witness)&&one_shot.departed(true));
+    CHECK(one_shot.load_input(another_arrival.slot.c_str(),another_arrival.image->bytes.data(),another_arrival.image->bytes.size()));
+    CHECK(one_shot.loaded({to,world,campaign,another_key,0,42,99},[](const auto&,const auto&){return true;}));
+    auto refused=one_shot.follow_writer(fresh,another_key,903,[](const auto&,const auto&){return true;});
+    CHECK(refused&&refused->take(fresh,another_key));
+    // A matching reserved slot presented by a different actual writer owner
+    // consumes its entry attempt; file restoration cannot make a later retry valid.
+    CHECK(!refused->enter(refused->slot().c_str(),another,another_key)&&!refused->entered());
+    CHECK(!refused->enter(refused->slot().c_str(),fresh,another_key));
     std::cout<<"PRIVATE_ROUTE_RUN_OK exact source freeze to stock proof seal, one loaded-route writer; failed/rollback route never reuses ticket\n";
+    std::cout<<"PRIVATE_ROUTE_FOLLOW_EXPORT_OK exact arrival bytes, fresh owner, one capture/one exclusive writer and unchanged personal groups\n";
 }

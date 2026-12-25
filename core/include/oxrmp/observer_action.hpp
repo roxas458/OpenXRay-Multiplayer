@@ -14,7 +14,11 @@ struct Outcome {
 struct Receipt {std::uint32_t sequence{};Kind kind{};Result result=Result::denied;std::uint8_t medkits{};bool inventory_known{};};
 inline bool valid(Kind k){return k>=Kind::use_nearby&&k<=Kind::pickup_medkit;}
 inline bool valid(Kind k,Outcome o){
-    if(!valid(k)||o.result<Result::denied||o.result>Result::busy||o.medkits>1||(!o.inventory_known&&o.medkits))return false;
+    if(!valid(k)||o.result<Result::denied||o.result>Result::busy||(!o.inventory_known&&o.medkits))return false;
+    // The existing one-byte receipt can now report the real managed bag's
+    // bounded medkit stack on a successful read-only inspection. No legacy
+    // drop/pick operation or failure receives extended mutation authority.
+    if(o.medkits>1&&!(k==Kind::inspect&&o.result==Result::inspected&&o.inventory_known&&o.medkits<=personal::capacity))return false;
     if(k==Kind::use_nearby)return !o.inventory_known&&(o.result==Result::denied||o.result==Result::no_target||
         o.result==Result::inspected||o.result==Result::talk_requested||o.result==Result::host_too_far||o.result==Result::busy);
     if(o.result==Result::denied||o.result==Result::no_target||o.result==Result::busy)return true;
@@ -31,7 +35,7 @@ inline bool matches(const personal::Binding& b,const bootstrap::Offer& o){
 }
 // No target, world position, object ID, section, dialogue choice, quantity or
 // script command can follow a guest verb. Results contain a closed local HUD
-// status and at most one known private medkit count, never host inventory.
+// status and at most 64 known private medkits on inspection, never host inventory.
 enum class Op:std::uint8_t { claim=1,pair_result,request,receipt,unpair };
 struct Frame {
     bootstrap::Token token;

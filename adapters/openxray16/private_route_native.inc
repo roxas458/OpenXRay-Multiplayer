@@ -12,6 +12,7 @@ using Capture=personal_checkpoint_native::Capture;
 using State=personal_checkpoint_native::CaptureState;
 namespace pr=personal_route_carry;
 std::unique_ptr<Run> run;
+std::optional<private_route_run::ArrivalExport> follow;
 private_route_run::SceneLife scenes;
 const void* actual_scene()noexcept{return g_pGameLevel?static_cast<const void*>(&Level()):nullptr;}
 void abort_unsealed(bool before_writer)noexcept{
@@ -39,7 +40,7 @@ std::optional<pr::Owner> fresh_owner(){
 enum class Preparation{unused,captured,blocked};
 Preparation prepare(const std::string& level_name,std::uint32_t graph,std::uint32_t node,const pr::Point& position,const pr::Point& angle,
                     std::uint64_t nonce,std::uint64_t changer,std::uint32_t transaction)noexcept{
-    if(run)return Preparation::blocked;
+    if(run||follow)return Preparation::blocked;
     auto source=pending_inventory::prepare_route_source();
     if(source.capture.state==State::unused)return Preparation::unused;
     if(source.capture.state!=State::captured||!source.owner)return Preparation::blocked;
@@ -75,6 +76,7 @@ void departed(bool ok)noexcept{
     if(!ok||!scenes.departed(actual_scene())||!run->departed(ok)){run->invalidate();run.reset();scenes.clear();}
 }
 void invalidate()noexcept{
+    follow.reset();
     abort_unsealed(false);
     if(run){run->invalidate();run.reset();}
     scenes.clear();
@@ -85,9 +87,10 @@ void scene_birth(const void* scene)noexcept{
 void scene_teardown(const void* scene,bool retiring)noexcept{
     // Stock calls both net_Stop and ~CLevel. Preserve repeated retirement
     // ONLY of the exact old CLevel birth, even after normal State was reset.
-    if(run&&!scenes.teardown(scene,retiring))invalidate();
+    if((run||follow)&&!scenes.teardown(scene,retiring))invalidate();
 }
 bool load_input(const char* slot,const void* bytes,std::size_t n,bool tagged)noexcept{
+    if(follow){invalidate();return true;} // a different actual native load ends this writer intent
     if(!run)return true;
     // The Gate's exact source owner thread may not be silently replaced by
     // an unrelated loader thread. Do not treat that mismatch as an ordinary
@@ -115,7 +118,42 @@ bool loaded_checkpoint(const std::optional<pending_inventory::LoadedCheckpoint>&
     }catch(...){}
     invalidate();return false;
 }
+bool arrival_rejoin_waiting()noexcept{
+    return !follow&&run&&run->phase()==Phase::loaded&&pending_inventory::managed_requested();
+}
+std::optional<std::string> prepare_arrival_rejoin(std::uint32_t generation)noexcept{
+    if(!arrival_rejoin_waiting())return {};
+    try{
+        const auto owner=fresh_owner();const auto loaded=party_rollback::host_loaded_checkpoint();
+        if(!owner||!loaded||!run->source())return {};
+        const auto& group=run->source()->capture.members;
+        if(group.empty()||!std::all_of(group.begin(),group.end(),[](const auto& member){return pending_inventory::managed_state(member.state);}))return {};
+        auto next=run->follow_writer(*owner,loaded->key,generation,[&](const pr::Route&,const pr::Owner& wanted){
+            const auto now=fresh_owner();const auto actual=party_rollback::host_loaded_checkpoint();
+            return now&&actual&&pr::same_owner(*now,wanted)&&pr::same_key(actual->key,loaded->key);
+        });
+        if(!next){invalidate();return {};}
+        follow=std::move(next);run.reset(); // keep exact destination SceneLife until writer returns
+        return follow->slot();
+    }catch(...){invalidate();return {};}
+}
+bool enter_arrival_rejoin_writer(const char* slot)noexcept{
+    if(!follow)return false;
+    try{
+        const auto owner=fresh_owner();const auto loaded=party_rollback::host_loaded_checkpoint();
+        return owner&&loaded&&follow->enter(slot,*owner,loaded->key);
+    }catch(...){return false;}
+}
+bool arrival_rejoin_entered()noexcept{return follow&&follow->entered();}
+void finish_arrival_rejoin()noexcept{if(follow){follow.reset();scenes.clear();}}
 std::optional<Capture> capture_for_writer()noexcept{
+    if(follow){
+        try{
+            const auto owner=fresh_owner();const auto loaded=party_rollback::host_loaded_checkpoint();
+            if(owner&&loaded)if(auto capture=follow->take(*owner,loaded->key))return capture;
+        }catch(...){}
+        invalidate();return Capture{State::blocked,{},{},{}};
+    }
     if(!run)return {};
     try{
         const auto owner=fresh_owner();const auto loaded=party_rollback::host_loaded_checkpoint();

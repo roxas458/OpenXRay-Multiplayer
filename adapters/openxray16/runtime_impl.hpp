@@ -40,6 +40,7 @@
 #include "pending_resident_actor.hpp"
 #include "native_guest_host_runtime.hpp"
 #include "native_combat_capture.hpp"
+#include "native_npc_perception_capture.hpp"
 #include "pending_inventory_native.inc"
 #include "pending_observer_quest_native.inc"
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
@@ -296,6 +297,7 @@ void frame(CActor* actor,const char* level) {
             campaign_native::display().store({});
             diagnostic("OXRMP: campaign observer disabled for this session; player transport retained");
         }
+        native_npc_perception_capture::update(*actor); // actual host AI observation after the campaign census
         // A broken optional campaign observer must not prevent speech rendering.
         try { update_dialogue(); } catch(...) { clear_dialogue(); }
         try { journal_runtime::update(); }

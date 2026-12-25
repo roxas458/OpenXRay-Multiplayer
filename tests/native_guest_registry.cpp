@@ -121,8 +121,9 @@ bool run(){
     for(unsigned i=0;i<2;++i)for(unsigned j=0;j<3;++j)tri[i].verts[j]=faces[i][j];
     CDB::MODEL mesh;mesh.build(v,4,tri,2);Fbox bounds;bounds.vMin.set(-3,-.1f,-3);bounds.vMax.set(3,3,3);
     Book<resident::Body> bodies;
+    std::vector<personal::Binding> expected_members{*member};
     auto pump=[&]{
-        host.poll();if(guest.active())guest.poll();if(unpaired.active())unpaired.poll();host.enable_observer_actions_host(*member);
+        host.poll();if(guest.active())guest.poll();if(unpaired.active())unpaired.poll();host.enable_observer_party_actions_host(expected_members);
         const auto links=host.observer_control_links();bodies.sync(scope,links,[&](const Link&){
             Fvector at;at.set(1,0,1);auto b=resident::Body::at_host(at,fixture_class);
             return b&&b->drive(mesh,bounds,{0,0,9000,-500},0.f)?std::move(b):nullptr;
@@ -383,6 +384,46 @@ bool run(){
     CHECK(lifecycle.before(Target::level(&scene),Boundary::level_remove));
     CHECK(registry->detach_lifecycle());
     CHECK(host.sync_members().empty()&&!guest.id()&&!guest.is_ready());
+    // Two actual independently prepared stock clients/CSEs under the SAME
+    // exclusive native Registry and Gate. Do not copy actor0/native owner.
+    registry.reset();CHECK(fresh_registry());expected_members={*member,*other};
+    host.fence_dropin();CHECK(publish_next());
+    auto pair_on_current=[&](Endpoint& ep,const personal::Binding& b,const std::optional<Lease>& keep={}) -> std::optional<Lease>{
+        auto during=[&](auto condition){return wait([&]{
+            if(keep&&!registry->frame_party({Registry::FrameMember{*keep,true}}))return false;
+            return condition();
+        });};
+        if(!ep.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true)||!during([&]{return ep.dropin_snapshot_complete();}))return {};
+        const auto o=ep.dropin_offer();if(!o||!ep.request_observer_control(*o)||!during([&]{return bool(ep.observer_control_view(*o));}))return {};
+        const auto l=bodies.lease(o->token);if(!l||!ep.request_observer_pairing(*o,b)||!during([&]{return ep.observer_pairing_ready(*o);}))return {};
+        return l;
+    };
+    const auto left=pair_on_current(guest,*member),right=pair_on_current(unpaired,*other);
+    CHECK(left&&right&&host.enable_native_guest_actor_host());
+    auto party_view=[&](Endpoint& ep,const Lease& l,const personal::Binding& b){
+        const auto v=ep.observer_control_view(l.offer());
+        return v?ep.native_guest_actor_view(l.offer(),b,v->grant_serial):std::nullopt;
+    };
+    CHECK(wait([&]{return registry->frame_party({{*left,true},{*right,true}})&&party_view(guest,*left,*member)&&party_view(unpaired,*right,*other);}));
+    const auto left_view=party_view(guest,*left,*member),right_view=party_view(unpaired,*right,*other);
+    CHECK(left_view&&right_view&&left_view->id!=right_view->id&&left_view->native_client!=right_view->native_client&&left_view->birth!=right_view->birth);
+    ClientID left_client,right_client;left_client.set(left_view->native_client);right_client.set(right_view->native_client);
+    auto* a=stock.server().ID_to_entity(left_view->id);auto* b=stock.server().ID_to_entity(right_view->id);
+    CHECK(a&&b&&a!=b&&a->owner==stock.server().ID_to_client(left_client)&&b->owner==stock.server().ID_to_client(right_client)&&
+        a->owner!=b->owner&&a->owner!=&stock.host()&&b->owner!=&stock.host()&&stock.server().GetClientsCount()==3&&stock.count()==3&&stock.stock_ok());
+    CHECK(lifecycle.staged_client(&stock.server(),a->owner)&&lifecycle.staged_client(&stock.server(),b->owner)&&
+        lifecycle.exclude_connect(&stock.server(),left_view->id,a)&&lifecycle.exclude_connect(&stock.server(),right_view->id,b));
+    guest.close();CHECK(wait([&]{return !left->alive();}));
+    CHECK(registry->frame_party({{*right,true}})&&stock.server().GetClientsCount()==2&&stock.count()==2&&
+        !stock.server().ID_to_entity(left_view->id)&&!stock.server().ID_to_client(left_client)&&stock.server().ID_to_entity(right_view->id)==b);
+    const auto returned=pair_on_current(guest,*member,right);CHECK(returned&&!left->same_lifetime(*returned));
+    CHECK(wait([&]{return registry->frame_party({{*returned,true},{*right,true}})&&party_view(guest,*returned,*member)&&party_view(unpaired,*right,*other);}));
+    const auto new_view=party_view(guest,*returned,*member),still=party_view(unpaired,*right,*other);
+    CHECK(new_view&&still&&new_view->birth>left_view->birth&&new_view->native_client!=left_view->native_client&&
+        native_guest_actor::same_identity(*still,*right_view)&&stock.server().ID_to_entity(right_view->id)==b&&stock.count()==3&&stock.stock_ok());
+    CHECK(!party_view(guest,*left,*member)&&!guest.id()&&!unpaired.id()&&!guest.is_ready()&&!unpaired.is_ready()&&host.sync_members().empty());
+    CHECK(lifecycle.before(Target::level(&scene),Boundary::level_remove)&&registry->detach_lifecycle()&&stock.count()==1&&stock.server().GetClientsCount()==1&&stock.stock_ok());
+    std::puts("NATIVE_GUEST_REGISTRY_PARTY_OK two independent actual protected stock clients/CSEs, exact one-row departure, rejoin and group inverse");
     std::puts("NATIVE_GUEST_REGISTRY_OK: actual CSE/id/owner + exact own NPSB descriptor; provider-owned candidate allocation/refresh/unlink, no gameplay Ready");
     return true;
 }

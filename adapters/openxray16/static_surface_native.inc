@@ -8,6 +8,7 @@
 #include "managed_view_input.hpp"
 #endif
 #include "dropin_menu_probe.hpp"
+#include "menu_session.hpp"
 #include "remote_level_entry_native.hpp"
 #include "world_asset_native.hpp"
 #include "remote_npc_display.hpp"
@@ -193,6 +194,7 @@ public:
 #endif
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
 #include "persistent_guest_owner.inc"
+void arm_auto_rejoin(managed_rejoin::Origin);
 #endif
 class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     CLevel& level_;Pending source_;RendererLease renderer_;
@@ -211,12 +213,14 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     environment_native::Atmosphere atmosphere_;
     managed_dialogue_panel::Panel dialogue_;
     ManagedViewInput managed_input_;
+    std::optional<managed_rejoin::Origin> rejoin_origin_;
+    bool rejoin_pair_sent_=false;
 #endif
     std::uint64_t grant_=0;
     Clock::time_point next_assets_{}, wait_until_{}, next_input_{};
     bool renderer_acquired_=false,registered_=false,captured_=false,presented_=false,closing_=false,grab_saved_=false,old_grab_=false;
     u32 render_frame_=u32(-1),waiting_frame_=u32(-1);
-    enum class Receipt {waiting, accepted, rejected};
+    enum class Receipt {waiting, accepted, rejected, authority_lost};
     // Main-thread exact receipt only. Never read desired ObserverInput while
     // building the view; this is a host-body camera, not a local freecam.
     Receipt receive() {
@@ -224,7 +228,7 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
         if(!source_.link->visit([&](const Endpoint& peer,const bootstrap::Offer& offer){
             if(control_){
                 const auto actual=peer.observer_control_view(offer);
-                if(!actual){receipt=grant_?Receipt::rejected:Receipt::waiting;return;}
+                if(!actual){receipt=grant_?Receipt::authority_lost:Receipt::waiting;return;}
                 // New grants are never inherited by old key/mouse state.
                 if(!input_.acknowledge(*actual)||(grant_&&grant_!=actual->grant_serial))return;
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
@@ -244,7 +248,7 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
 #endif
             journal_.update(peer,offer);
             receipt=Receipt::accepted;
-        }))return Receipt::rejected;
+        }))return Receipt::authority_lost;
         return receipt;
     }
     void keyboard(int key,bool down){
@@ -285,6 +289,14 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
         if(!control_||!actions_requested()){actions_.clear();return PairingPhase::disabled;}
         auto current=source_.link->action_view(grant_);
         const auto phase=current.phase;actions_.update(std::move(current),now);
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        // The fresh, renderer-verified automatic ticket permits ONE new
+        // pairing request, only once the real new host control grant exists.
+        // Never replay P, movement, dialogue or an earlier action.
+        if(persistent_mode_&&source_.link->automatic_pairing()&&!rejoin_pair_sent_&&grant_&&actions_.can_pair()){
+            rejoin_pair_sent_=true;actions_.pairing_attempt(source_.link->request_observer_pairing(grant_));
+        }
+#endif
         const auto key=actions_.take(grant_);if(!key)return phase;
         // Exact fresh body/offer were validated in receive() just above. Input
         // is never queued for auto replay after pairing or grant changes.
@@ -292,7 +304,9 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
             if(actions_.can_pair())actions_.pairing_attempt(source_.link->request_observer_pairing(grant_));
         }
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        else if(persistent_mode_){return phase;} // pending typed motion/pairing only; no item or story mutation
+        else if(persistent_mode_&&(*key!=ActionPanel::inventory||!persistent_.managed()||!persistent_.motion_receipt())){
+            return phase; // actual managed read only; no legacy item or story mutation
+        }
 #endif
         else if(actions_.can_submit()){
             using Kind=observer_action::Kind;
@@ -352,9 +366,17 @@ public:
         Msg(control_?"OXRMP: private observer awaiting checked host body; no Ready":"OXRMP: read-only host-camera viewer opened; no Ready or local player");
         return true;
     }
-    void close(){
+    void close(bool authority_lost=false){
         if(closing_)return;
         closing_=true;
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        if(authority_lost&&rejoin_origin_&&native_auto_rejoin_requested()){
+            try{arm_auto_rejoin(std::move(*rejoin_origin_));}catch(...){}
+        }
+        rejoin_origin_.reset();
+#else
+        (void)authority_lost;
+#endif
         if(control_){input_.focus(false);auto neutral=input_.sample();
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
             managed_input_.focus(false);if(persistent_mode_&&persistent_.solved())neutral=persistent_.neutral_observer_wish();
@@ -425,12 +447,18 @@ public:
         if(receipt==Receipt::waiting&&control_&&now<wait_until_){
             waiting_frame_=Device.dwFrame;return;
         }
-        if(receipt!=Receipt::accepted||(control_&&!renderer_.camera_ready(true))){close();return;}
+        if(receipt!=Receipt::accepted){close(receipt==Receipt::authority_lost);return;}
+        if(control_&&!renderer_.camera_ready(true)){close();return;}
         const auto phase=pump_actions(now);
 #if defined(OXRMP_PREPARED_GUEST_ACTOR)
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         if(persistent_mode_){
-            if(!persistent_.frame(source_,grant_,phase,now)){close();return;}
+            if(!persistent_.frame(source_,grant_,phase,now)){
+                // A former acknowledged owner may vanish before the old
+                // offer is withdrawn. Retry only a freshly verified newer
+                // world image; do not loop on this failed local context.
+                close(true);return;
+            }
             if(persistent_.active()){
                 const auto frame=persistent_.camera();
                 bool applied=false;
@@ -441,7 +469,8 @@ public:
                         applied=rows&&persistent_.publish_scene_rows(*rows);
                     });
                 }catch(...){applied=false;}
-                if(!applied||!persistent_.managed_frame(source_,grant_)){close();return;}
+                if(!applied){close();return;}
+                if(!persistent_.managed_frame(source_,grant_)){close(true);return;}
                 dialogue_frame(now);
             }
         }else
@@ -452,6 +481,8 @@ public:
 #endif
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         const auto managed_receipt=persistent_mode_?persistent_.motion_receipt():std::nullopt;
+        if(managed_receipt&&!rejoin_origin_&&native_auto_rejoin_requested())
+            rejoin_origin_=source_.link->rejoin_origin(managed_receipt->role);
         if(managed_receipt&&!dialogue_.active()){
             if(!managed_input_.activate(*managed_receipt)){close();return;}
         }else managed_input_.suspend(dialogue_.active());
@@ -523,7 +554,10 @@ public:
 #endif
             journal_.draw();
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-            if(persistent_mode_&&persistent_.managed())managed_dialogue_display::draw(dialogue_);
+            if(persistent_mode_){
+                if(persistent_.managed())managed_dialogue_display::draw(dialogue_);
+                observer_action_display::draw(actions_,true);
+            }
             else
 #endif
             observer_action_display::draw(actions_);
@@ -563,11 +597,108 @@ public:
     }
 };
 std::unique_ptr<Viewer> viewer;
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+// All UI/engine work remains on the title owner thread. Existing asynchronous
+// jobs verify immutable file bytes and world GUIDs; no stock save is opened
+// for writing or loaded by a client. A later scene uses a completely new
+// Ticket, no retained local CActor/Game/body/role or input state.
+class RejoinRunner final{
+    managed_rejoin::Retry retry_;
+    dropin_menu::Probe probe_;
+    dropin_menu::Flow<dropin_menu::Probe> flow_{probe_};
+    std::optional<dropin_local::Manifest> candidate_;
+    std::uint64_t check_at_{},asset_job_{};
+    bool configured(const managed_rejoin::Origin& origin)const{
+        const auto cfg=menu_session::effective();
+        return native_auto_rejoin_requested()&&dropin_local::opt_in()&&cfg.role==menu_session::Role::client&&cfg.shared_campaign&&
+            std::string_view(cfg.address)=="127.0.0.1"&&cfg.port==origin.port&&dropin_local::configured()==origin.transfer;
+    }
+    void reset_attempt(){
+        flow_.cancel();probe_.forget_surface();probe_.clear_requirement();candidate_.reset();asset_job_=0;
+    }
+    void fail(){
+        cancel();Msg("OXRMP: automatic rejoin ended; the cooperative menu can verify a new host snapshot manually");
+    }
+public:
+    void arm(managed_rejoin::Origin origin){
+        if(!configured(origin))return;
+        cancel();
+        if(retry_.arm(std::move(origin),dropin_menu::time_ms()))
+            Msg("OXRMP: waiting for a fresh common host snapshot; a title key or click cancels automatic rejoin");
+    }
+    void cancel(){reset_attempt();retry_.clear();check_at_=0;}
+    void tick(){
+        const auto* old=retry_.source();if(!old)return;
+        const auto now=dropin_menu::time_ms();
+        if(!retry_.live(now)||!configured(*old)||Engine.Event.Peek("KERNEL:quit")){fail();return;}
+        if(loading||disconnect_requested)return; // actual native inverse still running
+        if(g_pGameLevel||pending||Engine.Event.Peek("KERNEL:start")){cancel();return;}
+        if(!g_pGamePersistent||!g_pGamePersistent->IsMainMenuActive()||
+           Engine.Event.Peek("KERNEL:disconnect")||!Device.b_is_Ready)return;
+        if(flow_.busy()){flow_.tick(now);if(flow_.busy())return;}
+        if(candidate_){
+            if(flow_.result()!=dropin_menu::Result::verified_locked||!probe_.surface_current()){
+                reset_attempt();if(retry_.exhausted())fail();return;
+            }
+            if(!asset_job_){
+                if(remote_entry::inspect_mounted(probe_.observed_level())!=remote_entry::Assets::present){fail();return;}
+                asset_job_=world_asset::archive_job().start(probe_.observed_world());
+                if(!asset_job_){reset_attempt();if(retry_.exhausted())fail();}
+                return;
+            }
+            std::optional<world_asset::Match> asset;
+            const auto checked=world_asset::archive_job().result(asset_job_,&asset);
+            if(!checked)return;
+            asset_job_=0;
+            const auto actual=dropin_local::discover(old->transfer);
+            if(!asset||!actual||!dropin_local::same(*actual,*candidate_)){
+                reset_attempt();if(!asset||retry_.exhausted())fail();return;
+            }
+            auto ticket=probe_.take_surface();
+            if(!ticket||!RendererLease::available()||!asset->current(ticket->world(),nullptr)||
+               !ticket->authorize_rejoin(retry_,*candidate_,now)){
+                fail();return;
+            }
+            // The one-use retry has been consumed. The existing surface
+            // queue verifies all native preconditions again, then creates
+            // only its restricted stock CLevel. Never retry a failed load.
+            const bool queued=queue(std::move(ticket),*asset);
+            cancel();
+            if(queued)Msg("OXRMP: fresh common snapshot verified; reopening the guest frontend with a new pairing");
+            else Msg("OXRMP: automatic rejoin queue refused; use the cooperative menu");
+            return;
+        }
+        if(now<check_at_)return;
+        check_at_=now+managed_rejoin::retry_ms;
+        if(retry_.exhausted()){fail();return;}
+        const auto actual=dropin_local::discover(old->transfer);if(!actual)return;
+        const auto binding=dropin_member::binding(old->transfer,actual->target,actual->campaign);
+        if(!binding||!managed_rejoin::compatible(*old,*actual,*binding,old->transfer,old->port)){fail();return;}
+        if(!managed_rejoin::successor(*old,*actual,*binding,old->transfer,old->port))return; // do not reconnect to stale image
+        if(!managed_rejoin::durable_returning(*old,*actual)){fail();return;} // a missing group never creates another starter kit
+        if(!retry_.attempt(now))return;
+        candidate_=*actual;probe_.require_candidate(*candidate_);
+        flow_.start({true,true,true,true,"127.0.0.1",old->port},now);
+    }
+};
+RejoinRunner& auto_rejoin(){static RejoinRunner runner;return runner;}
+void arm_auto_rejoin(managed_rejoin::Origin one){auto_rejoin().arm(std::move(one));}
+#endif
+}
+void rejoin_tick() noexcept{
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    try{auto_rejoin().tick();}catch(...){auto_rejoin().cancel();}
+#endif
+}
+void cancel_rejoin() noexcept{
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    try{auto_rejoin().cancel();}catch(...){}
+#endif
 }
 Outcome last() noexcept{return outcome;}
 bool queue(std::unique_ptr<Ticket> observed,const world_asset::Match& asset){
     if(!enabled()||!dropin_local::opt_in()||!observed||!stock_name(observed->level())||loading||pending||g_pGameLevel||
-       !g_pGamePersistent||!g_pGamePersistent->m_pLoadingScreen||!g_pGamePersistent->IsMainMenuActive()||GEnv.isDedicatedServer||!CallOfPripyatMode||!observed->current()||!asset.current(observed->world(),nullptr)||
+       !g_pGamePersistent||!g_pGamePersistent->m_pLoadingScreen||!g_pGamePersistent->IsMainMenuActive()||GEnv.isDedicatedServer||!CallOfPripyatMode||!observed->current()||!observed->rejoin_still_current()||!asset.current(observed->world(),nullptr)||
        Engine.Event.Peek("KERNEL:start")||Engine.Event.Peek("KERNEL:disconnect")||Engine.Event.Peek("KERNEL:quit"))return false;
     if(observed->native_actor_capable()!=native_actor_requested())return false;
     if(spectator_requested()){

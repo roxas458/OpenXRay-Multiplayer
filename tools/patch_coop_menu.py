@@ -13,7 +13,12 @@ def menu_edits(engine):
         return data
     main_changes=[
         ('#include "ui/UIDialogWnd.h"','#include "ui/UIDialogWnd.h"\n#include "coop_menu.hpp"'),
-        ('CMainMenu::~CMainMenu()\n{','CMainMenu::~CMainMenu()\n{\n    oxrmp::coop_menu::clear_dialog();\n    oxrmp::dropin_menu::file_check().drain();\n    oxrmp::world_asset::archive_job().drain();'),
+        ('CMainMenu::~CMainMenu()\n{','CMainMenu::~CMainMenu()\n{\n    oxrmp::static_surface::cancel_rejoin();\n    oxrmp::coop_menu::clear_dialog();\n    oxrmp::dropin_menu::file_check().drain();\n    oxrmp::world_asset::archive_job().drain();'),
+        ('void CMainMenu::OnFrame()\n{','void CMainMenu::OnFrame()\n{\n    if (IsActive()) oxrmp::static_surface::rejoin_tick();'),
+        ('void CMainMenu::IR_OnKeyboardPress(int dik)\n{','void CMainMenu::IR_OnKeyboardPress(int dik)\n{\n    if (IsActive()) oxrmp::static_surface::cancel_rejoin();'),
+        ('void CMainMenu::IR_OnControllerPress(int dik, const ControllerAxisState& state)\n{','void CMainMenu::IR_OnControllerPress(int dik, const ControllerAxisState& state)\n{\n    if (IsActive()) oxrmp::static_surface::cancel_rejoin();'),
+        ('void CMainMenu::IR_OnMouseWheel(float x, float y)\n{','void CMainMenu::IR_OnMouseWheel(float x, float y)\n{\n    if (IsActive()) oxrmp::static_surface::cancel_rejoin();'),
+        ('void CMainMenu::IR_OnTextInput(pcstr text)\n{','void CMainMenu::IR_OnTextInput(pcstr text)\n{\n    if (IsActive()) oxrmp::static_surface::cancel_rejoin();'),
         ('bool CMainMenu::ReloadUI()\n{','bool CMainMenu::ReloadUI()\n{\n    oxrmp::coop_menu::clear_dialog();'),
         ('        m_deactivated_frame = Device.dwFrame;','        oxrmp::coop_menu::clear_dialog();\n        m_deactivated_frame = Device.dwFrame;'),
         ('        m_startDialog->HideDialog();\n        xr_delete(m_startDialog);','        oxrmp::coop_menu::clear_dialog();\n        m_startDialog->HideDialog();\n        xr_delete(m_startDialog);')]

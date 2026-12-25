@@ -9,6 +9,13 @@ bool load_input(const char* slot,const void* bytes,std::size_t n,bool tagged) no
 bool loaded_checkpoint(const std::optional<pending_inventory::LoadedCheckpoint>& actual,
     const char* level_name,std::uint32_t graph,std::uint32_t node) noexcept;
 std::optional<personal_checkpoint_native::Capture> capture_for_writer() noexcept;
+// The exact loaded destination scene can generate a single new common
+// writer, after its private arrival group and native graph were verified.
+bool arrival_rejoin_waiting() noexcept;
+std::optional<std::string> prepare_arrival_rejoin(std::uint32_t generation) noexcept;
+bool enter_arrival_rejoin_writer(const char* local_slot) noexcept;
+bool arrival_rejoin_entered() noexcept;
+void finish_arrival_rejoin() noexcept;
 void invalidate() noexcept;
 void scene_birth(const void* scene) noexcept;
 void scene_teardown(const void* scene,bool retiring) noexcept;

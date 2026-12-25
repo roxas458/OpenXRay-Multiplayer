@@ -32,6 +32,11 @@ bool assign_supply(Row& r,CSE_ALifeItem& e,const lifetime::Mark& life,std::optio
     try{if(!server_.entities.emplace(id,&e).second){unwind();return false;}}catch(...){unwind();return false;}
     e.ID=id;return true;
 }
+bool owned_supply(Row& r,const CSE_ALifeItem& e,const Gate::ChildTicket& ticket,const lifetime::Mark& birth){
+    return gate_ready()&&r.row_ticket&&exact_supply(r,e)&&gate_->owns_child(lifecycle_life_.mark(),
+        {*r.row_ticket,r.id,static_cast<CSE_Abstract*>(r.actor.get()),static_cast<IClient*>(r.client)},
+        ticket,e.ID,static_cast<const CSE_Abstract*>(&e),birth);
+}
 bool remove_supply(Row& r,CSE_ALifeItem& e,const Gate::ChildTicket& slot){
     if(!exact_supply(r,e)||e.owner||e.ID_Parent!=UINT16_MAX)return false;
     auto id=e.ID;server_.entities.erase(id);server_.FreeID(id,Device.TimerAsync());e.ID=UINT16_MAX;
@@ -63,7 +68,7 @@ bool install_ruck(Row& initial){
     const auto actual=complete_supply_scene(r)?r.managed->ruck->capture(exact):std::nullopt;
     if(!actual||!(*actual==*source))return false; // exact inverse by owner on failed pre-admission
     const auto scope=r.managed->exact;
-    if(!pending_inventory::bind_managed_view(owner,[this,h,lease,member,scope,owner](const guest_story::Scope* expected)->std::optional<personal::State>{
+    if(!pending_inventory::bind_managed_view(owner,scope,[this,h,lease,member,scope,owner](const guest_story::Scope* expected)->std::optional<personal::State>{
         // Check the current host role twice because its trusted witness can
         // synchronously detach us. A freeze-only snapshot does not need an
         // action grant; predicate reads require the exact actual acknowledged
@@ -85,6 +90,38 @@ bool install_ruck(Row& initial){
         };
         auto first=read();if(!first)return {};auto second=read();return second&&*first==*second?second:std::nullopt;
     }))return false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    // Debit additionally needs the admitted *dialogue contact* source, not a
+    // motion-only token or generic old observer action. Reacquire after every
+    // potentially revoking witness. The typed quest gate supplies the actual
+    // original action/NPC/one-shot commit proof and the native effect window.
+    const auto debit_owner=[this,h,lease,member,scope,owner](const guest_story::Scope& expected)->Row*{
+        if(!owner.alive()||!guest_story::same_owner_scope(scope,expected)||!managed_body_current(h,lease,member,scope))return nullptr;
+        auto* row=find(h);if(!row||!row->managed||!row->managed->story)return nullptr;
+        const auto verified=guest_story::native::verified_managed_dialogue_contact(*row->managed->story,controller_witness(h,lease,member));
+        if(!verified||!guest_story::same_owner_scope(verified->scope,expected)||!acknowledged_motion(h,lease,member,verified->scope))return nullptr;
+        row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner)||!row->managed->ruck||
+            !row->participant||row->participant->actor_!=verified->actor||row->actor.get()!=verified->entity||row->client!=verified->client||
+            !complete_supply_scene(*row))return nullptr;
+        return row;
+    };
+    if(!pending_inventory::bind_managed_debit(owner,
+        [this,debit_owner](const guest_story::Scope& expected,const personal::State& state,personal::Kind kind,u16 count)
+            ->std::optional<pending_inventory::DebitPlan>{
+            auto* row=debit_owner(expected);if(!row)return {};
+            return row->managed->ruck->debit_plan(state,kind,count,
+                [&](const auto& e){return exact_supply(*row,e);},
+                [&](const auto& e,const auto& t,const auto& m){return owned_supply(*row,e,t,m);});
+        },
+        [this,debit_owner](const guest_story::Scope& expected,const pending_inventory::DebitPlan& plan){
+            if(!typed_stock_quest::native::transaction_active())return false;
+            auto* row=debit_owner(expected);if(!row)return false;
+            return row->managed->ruck->commit_debit(plan,
+                [&](const auto& e){return exact_supply(*row,e);},
+                [&](const auto& e,const auto& t,const auto& m){return owned_supply(*row,e,t,m);},
+                [&](auto& e,const auto& t){return remove_supply(*row,e,t);})&&complete_supply_scene(*row);
+        }))return false;
+#endif
     cancel.done=true;return true;
 }
 bool retire_ruck(Row& r){

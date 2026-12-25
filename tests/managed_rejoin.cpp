@@ -1,0 +1,65 @@
+#include "managed_rejoin.hpp"
+#include <iostream>
+#include <chrono>
+using namespace oxrmp;
+using namespace oxrmp::managed_rejoin;
+#define CHECK(b) do{if(!(b)){std::cerr<<"managed rejoin "<<__LINE__<<": " #b "\n";return 1;}}while(false)
+int main(){
+    const party_profile::World world{{11,12},{15,16}};
+    const personal::Guid campaign{17,18},player{3,4};
+    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,"local-00000000000000010000000000000002"),wire_version};
+    const auto member=personal::bind_guest(profile,campaign,player);CHECK(member);
+    const auto old=*dropin_local::describe(profile,world,campaign,{71,campaign_level_id(profile.adapter),9,90,4});
+    auto offer=[&](const dropin_local::Manifest& m,std::uint64_t session,std::uint64_t serial){
+        return bootstrap::Offer{{session,m.base.epoch,8,serial},m.target,m.base,0,0,15,m.campaign,bootstrap::Basis::live_after_save};
+    };
+    const auto initial=offer(old,123,1);
+    native_guest_role::Scope scope{initial.token,99,1,1,1,{8,9,10,player}};
+    const native_guest_role::Frame role{native_guest_role::Op::grant,scope,1,{17,30}};
+    const auto home=std::filesystem::temp_directory_path()/("oxrmp-rejoin-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    CHECK(dropin_local::io::make_private_leaf(home));
+    struct Cleanup{std::filesystem::path p;~Cleanup(){std::error_code e;std::filesystem::remove_all(p,e);}} cleanup{home};
+    const auto dir=home/"transfer";
+    CHECK(!origin(initial,world,*member,dir,29860,{native_guest_role::Op::request,scope,0,{}}));
+    auto wrong_role=role;wrong_role.scope.identity.member={7,8};
+    CHECK(!origin(initial,world,*member,dir,29860,wrong_role));
+    auto source=origin(initial,world,*member,dir,29860,role);CHECK(source);
+    auto next=*dropin_local::describe(profile,world,campaign,{71,old.base.level,10,100,5});
+    CHECK(!successor(*source,old,*member,dir,29860));
+    CHECK(successor(*source,next,*member,dir,29860));
+    CHECK(!successor(*source,next,*member,dir,29861));
+    CHECK(!successor(*source,next,*member,dir.parent_path(),29860));
+    auto foreign_member=personal::bind_guest(profile,campaign,{7,8});
+    CHECK(!successor(*source,next,*foreign_member,dir,29860));
+    auto foreign_world=next;foreign_world.world.graph={99,100};CHECK(!successor(*source,foreign_world,*member,dir,29860));
+    CHECK(!matches(*source,next,offer(next,124,2))); // different transport host at same epoch
+    CHECK(matches(*source,next,offer(next,123,2)));
+    auto target=profile;target.adapter="openxray16:jupiter";
+    const auto travel=*dropin_local::describe(target,world,campaign,{72,campaign_level_id(target.adapter),11,101,1});
+    CHECK(successor(*source,travel,*member,dir,29860)&&matches(*source,travel,offer(travel,124,1)));
+    CHECK(!matches(*source,travel,offer(travel,123,2))); // stale session after level change
+    auto mixed=offer(travel,124,1);mixed.target.adapter=profile.adapter;
+    CHECK(!matches(*source,travel,mixed)); // never queue a guest on old map
+    personal::CheckpointMember bag{*member,5,personal::managed_starter()};
+    bag.state.money=321;bag.state.health=449;
+    CHECK(returning_group({personal::Status::restored,{bag}},*member));
+    CHECK(!returning_group({personal::Status::missing,{}},*member));
+    const personal::Store store(home);
+    const auto enrolled=store.join(*member,personal::Arrival::first,personal::StarterKit::managed_supplies);
+    CHECK(enrolled.status==personal::Status::created&&enrolled.record);
+    bag.expected_revision=enrolled.record->revision;
+    CHECK(!durable_returning(*source,next));
+    CHECK(store.seal_checkpoint(profile,campaign,{next.base.level,next.base.receipt,next.base.byte_count},{bag}).status==personal::Status::created);
+    CHECK(durable_returning(*source,next)&&!durable_returning(*source,travel));
+    const auto observed=store.load_checkpoint(profile,campaign,{next.base.level,next.base.receipt,next.base.byte_count});
+    CHECK(observed.members.size()==1&&observed.members.front().state==bag.state);
+    const auto independent=store.join(*member,personal::Arrival::returning);
+    CHECK(independent.record&&independent.record->revision==enrolled.record->revision&&independent.record->state==enrolled.record->state);
+    bag.state.health=0;CHECK(!returning_group({personal::Status::restored,{bag}},*member));
+    Retry retry;CHECK(retry.arm(*source,100)&&retry.live(101));
+    CHECK(!retry.arm(*source,101)&&!retry.live(100+timeout_ms));retry.clear();CHECK(!retry.live(102));
+    CHECK(retry.arm(*source,200)&&retry.attempt(200)&&!retry.attempt(201)&&retry.attempt(200+retry_ms));
+    CHECK(retry.complete(next,offer(next,123,2),201+retry_ms)&&!retry.complete(travel,offer(travel,124,1),202+retry_ms));
+    CHECK(!retry.live(202+retry_ms));
+    std::cout<<"MANAGED_REJOIN_OK old/foreign member/epoch/world/map denied; fresh durable one-shot cold snapshot accepted\n";
+}

@@ -504,42 +504,49 @@ void managed_death(host_only_rollback::ManagedEdge& edge) noexcept{
 bool enter_rejoin_writer(const char* local_slot) noexcept{
     using namespace impl;
     try{
-        if(!r.rejoin_writing||!r.rejoin||r.managed_frozen||typed_story_unsafe()||native_write_blocked()||!native_custody_clear())return false;
+        if(!r.rejoin_writing||r.managed_frozen||typed_story_unsafe()||native_write_blocked()||!native_custody_clear())return false;
+        if(!r.rejoin)return private_route_native::enter_arrival_rejoin_writer(local_slot);
         const auto ctx=observer_context();const auto loaded=host_loaded_checkpoint();
         return ctx&&loaded&&r.rejoin->enter(local_slot,*ctx,{loaded->world,loaded->campaign,loaded->key,loaded->actor});
     }catch(...){return false;}
 }
 namespace impl {
 void rejoin_export(std::uint64_t t){
-    if(!r.rejoin)return;
-    const auto fail=[](){
+    const bool arrival=!r.rejoin&&private_route_native::arrival_rejoin_waiting();
+    if(!r.rejoin&&!arrival)return;
+    if(arrival&&!r.rejoin_until)r.rejoin_until=t+15000;
+    const auto fail=[arrival](){
+        if(arrival)private_route_native::invalidate();
         r.rejoin.reset();r.rejoin_writing=false;r.rejoin_until=0;
-        notify("Host restored, but the new join snapshot was not verified. Save manually before reconnecting.",
-               u8"Хост восстановлен, но новый снимок входа не подтверждён. Сохранитесь вручную перед подключением.");
+        notify("New common join snapshot not verified. Load or save a verified host checkpoint manually before reconnecting.",
+               u8"Новый общий снимок входа не подтверждён. Загрузите или сохраните проверенную точку хоста вручную перед подключением.");
     };
     try{
     if(!session()||t>=r.rejoin_until||r.managed_frozen||typed_story_unsafe()){fail();return;}
-    if(r.package){r.rejoin.reset();return;} // a newer manual writer already won
+    if(r.package){if(arrival)private_route_native::invalidate();r.rejoin.reset();r.rejoin_until=0;return;} // a newer manual writer already won
     if(native_write_blocked()||!native_custody_clear()||r.busy||r.committed||r.ticket||manual.held||native::ordinary_host_pending()||
        checkpoints::travel_active()||!safe_save()||Device.Paused())return;
     if(!native::companion_authority().open())return; // stock world barrier opens on the following fresh owner frame
     const auto ctx=observer_context();const auto loaded=host_loaded_checkpoint();
     if(!ctx||!loaded||baseline_sequence==UINT32_MAX||!FS.path_exist("$game_saves$")){fail();return;}
-    const auto slot=r.rejoin->prepare(*ctx,{loaded->world,loaded->campaign,loaded->key,loaded->actor},baseline_sequence+1);
+    const auto slot=arrival?private_route_native::prepare_arrival_rejoin(baseline_sequence+1):
+        r.rejoin->prepare(*ctx,{loaded->world,loaded->campaign,loaded->key,loaded->actor},baseline_sequence+1);
     const auto* path=FS.get_path("$game_saves$")->m_Path;
     if(!slot||!path||std::strlen(path)+slot->size()+5+std::strlen(SAVE_EXTENSION)>=sizeof(string_path)){fail();return;}
     r.rejoin_writing=true;
     const auto generation=baseline_sequence;
     host_save_started(); // actual independent group from the exact stock input
     const bool wrote=const_cast<CALifeSimulator*>(ai().get_alife())->oxrmp_checkpoint(slot->c_str(),true);
-    if(wrote&&r.rejoin&&r.rejoin->entered())host_save_completed();
+    const bool entered=arrival?private_route_native::arrival_rejoin_entered():(r.rejoin&&r.rejoin->entered());
+    if(wrote&&entered)host_save_completed();
     else personal_checkpoint_native::finish(false);
+    if(arrival)private_route_native::finish_arrival_rejoin();
     // Disk writer may have succeeded but group/lineage or publication failed.
     // The pinned original recovery slot remains; never retry the same slot.
     if(!r.package||r.package->base.generation<=generation){fail();return;}
     r.rejoin.reset();r.rejoin_writing=false;r.rejoin_until=0;
-    notify("Host restored and a fresh shared snapshot is verified. Rejoin using the cooperative menu.",
-           u8"Хост восстановлен, новый общий снимок подтверждён. Подключитесь снова через меню кооператива.");
+    notify("A fresh common host snapshot is verified. Guests can reconnect to this exact level.",
+           u8"Новый общий снимок хоста подтверждён. Игроки могут подключиться к этой локации снова.");
     }catch(...){personal_checkpoint_native::finish(false);fail();}
 
 }

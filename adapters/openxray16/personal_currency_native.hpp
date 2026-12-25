@@ -1,6 +1,7 @@
 #pragma once
 #include "personal_currency_ledger.hpp"
 #include "live_inventory_native.hpp"
+#include "typed_stock_quest.hpp"
 namespace oxrmp::stock_script_shape{struct Plan;}
 namespace oxrmp::personal_currency::native {
 using Ticket=guest_story::Book::Ticket;
@@ -19,6 +20,14 @@ bool checkpoint_blocked()noexcept;
 // Typed quest caller verifies canonical stock completion before the write.
 bool managed_mint_available(const Ticket&,const Proof&,const guest_story::Scope&,const personal::State&,std::uint32_t)noexcept;
 bool managed_mint_reward(const Ticket&,const Proof&,const guest_story::Scope&,const personal::State&,std::uint32_t)noexcept;
+// Actual finite NPC stock balance, scoped to this already verified
+// conversation contact. Transfer moves both owners' native mirrors; it
+// cannot fall back to mint when either counterparty is stale or insolvent.
+std::optional<typed_stock_quest::NpcBalance> managed_npc_balance(const Ticket&,const Proof&,const guest_story::Scope&,const typed_stock_quest::Scope&)noexcept;
+bool managed_transfer_available(const Ticket&,const Proof&,const guest_story::Scope&,const typed_stock_quest::Scope&,
+    const personal::State&,const typed_stock_quest::NpcBalance&,std::uint32_t)noexcept;
+bool managed_transfer_reward(const Ticket&,const Proof&,const guest_story::Scope&,const typed_stock_quest::Scope&,
+    const personal::State&,const typed_stock_quest::NpcBalance&,std::uint32_t)noexcept;
 
 class Owner final{
     struct Impl;std::unique_ptr<Impl> p_;

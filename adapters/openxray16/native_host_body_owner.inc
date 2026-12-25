@@ -3,6 +3,7 @@
 // A real static-only solver sample is not a full gameplay/action grant.
 #include "native_host_foot_path.hpp"
 #include "native_guest_motion_native.hpp"
+#include "managed_weapon_visual_native.hpp"
 namespace oxrmp::native_guest {
 namespace {
 bool condition_config(){
@@ -145,13 +146,25 @@ std::optional<HostParticipant::ActiveSample> HostParticipant::observe_body(const
     auto* anim=r.model?r.model->dcast_PKinematicsAnimated():nullptr;
     const auto motion=managed_avatar::solved(solved.stance,pose.yaw,solved.velocity,solved.grounded,solved.at_wall,solved.moving,
         isActorAccelerated(a.mstate_real,a.IsZoomAimingMode()));
-    // A modded model with a missing/foreign clip, or an active held item
-    // whose real animation is not supplied yet, must hide the display, not
-    // dismantle the independently valid solver body or simulate a weapon.
-    const bool animated=k&&anim&&!a.inventory().ActiveItem()&&motion&&r.animation.apply(*anim,*k,*motion,actual.step);
+    // Exact current native custody or a genuine empty hand. An owned
+    // visible CWeapon can select its own loaded stock hold/aim torso; a
+    // real active one-shot is preserved only if the rig already plays it.
+    // Unknown custody/clip hides this display, not the physical body.
+    const auto equipment=managed_weapon_visual::sample(a,identity_);
+    const auto* weapon=equipment&&equipment->held?&equipment->held->state:nullptr;
+    const bool animated=k&&anim&&equipment&&motion&&r.animation.apply(*anim,*k,*motion,actual.step,weapon);
     if(!refresh_resources())return {};
     u64 still{};if(!active_body_intact()||!body_native_exact(still)||still!=actual.step)return {};
     auto rig=animated?managed_avatar::capture(*k,a.XFORM(),r.name,a.ID(),pose,actual.step):std::nullopt;
+    if(rig){
+        const auto verified=managed_weapon_visual::sample(a,identity_);
+        if(!verified||!equipment||!(*verified==*equipment))rig.reset();
+        else if(verified->held){
+            const auto& h=*verified->held;
+            rig->held=managed_avatar::Held{h.native_item,h.held,h.model,h.addons};
+            if(!managed_avatar::valid(*rig,pose))rig.reset();
+        }
+    }
     if(r.exact_visual_available!=bool(rig)){
         Msg("OXRMP managed avatar: exact native skeletal presentation %s",rig?"current":"unavailable");
         r.exact_visual_available=bool(rig);

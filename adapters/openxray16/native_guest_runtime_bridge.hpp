@@ -14,10 +14,17 @@ struct PreparedTransportBorrow {
     observer_control::Lease lease;personal::Binding member;
     native_guest_transport::Fence::Ticket ticket;
 };
-// Nominations come only from the actual current native Body feedback gate.
-// Exactly one current mutually paired NPSB lease may borrow the endpoint.
+struct PreparedParticipant {observer_control::Lease lease;personal::Binding member;};
+// Nominations come only from actual current native Body feedback and locally
+// provisioned exact member bindings. A single exclusive owner borrows the
+// Endpoint for its protected Registry; no individual lease owns the borrow.
 std::optional<PreparedTransportBorrow> acquire_prepared_guest_transport(const std::vector<observer_control::Lease>&,
     lifetime::Mark owner,void* context,native_guest_transport::Fence::Retire) noexcept;
+// A later exact member may join or leave without replacing the exclusive
+// Registry borrow. A complete empty result means no current nominations;
+// nullopt means ambiguous/invalid ownership and must fail closed.
+std::optional<std::vector<PreparedParticipant>> sync_prepared_guest_transport(const native_guest_transport::Fence::Ticket&,
+    const lifetime::Mark&,const std::vector<observer_control::Lease>&) noexcept;
 // Release only AFTER the actual native Registry is closed and gone. The
 // independent borrow owner mark must still be live; no stale callbacks.
 bool release_prepared_guest_transport(const native_guest_transport::Fence::Ticket&,const lifetime::Mark&) noexcept;

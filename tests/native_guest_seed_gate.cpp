@@ -54,5 +54,12 @@ int main(){
     CHECK(handoff.solved(scope,*replaced,260)&&!handoff.solved(scope,*replaced,261));
     handoff.retire(*replaced,role.mark());CHECK(handoff.held(*replaced)&&!handoff.solved(scope,*replaced,112));
     CHECK(!handoff.begin(scope,*replaced,other_role.mark(),initial,112)&&!handoff.record(scope,*replaced,role.mark(),{at,2,false,Direction::forward},112));
+    CHECK(!handoff.available(*second)); // tombstoned old Body still alive
+    links.members[0]=links.members[1];links.size=1;
+    CHECK(book.sync(scope,links,make)==1&&!replaced->alive()&&second->alive());
+    CHECK(handoff.available(*second)&&!handoff.available(*replaced));
+    const auto second_seed=samples.current_sample(scope,*second,113);
+    CHECK(second_seed&&handoff.begin(scope,*second,other_role.mark(),*second_seed,113));
+    CHECK(handoff.held(*second)&&!handoff.live(scope,*replaced));
     std::cout<<"NATIVE_GUEST_SEED_OK exact private native body scope/lease, fresh validated feedback, no stale/foreign pose\n";
 }

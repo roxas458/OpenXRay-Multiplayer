@@ -30,6 +30,7 @@ try {
     if((& git -C $root status --porcelain --untracked-files=no) -or $LASTEXITCODE -ne 0){throw 'Tracked OXRMP source must match the exact commit before patching.'}
     $source=(& git -C $root rev-parse HEAD).Trim()
     if($LASTEXITCODE -ne 0 -or $source -cnotmatch '^[0-9a-f]{40}$'){throw 'Missing exact OXRMP source revision.'}
+    Invoke-Checked python @('tests/windows_legacy_macro_audit.py')
     Invoke-Checked python @('tools/native_host_resources_fixture_build.py','source-check','--host-body-development','--host-primary-contact-development')
     $archive=Join-Path $build 'lib'
     Invoke-Checked cmake @('-S','.','-B',$build,'-G','Visual Studio 17 2022','-A','x64','-DOXRMP_ENET=ON','-DOXRMP_TESTS=OFF','-DOXRMP_MSBUILD_NATIVE_GUEST_FIXTURE=ON','-DBUILD_SHARED_LIBS=OFF',"-DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_RELEASE=$archive",'-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL')

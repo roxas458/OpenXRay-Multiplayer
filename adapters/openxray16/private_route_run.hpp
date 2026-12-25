@@ -76,6 +76,39 @@ public:
     }
     void clear()noexcept{source_.reset();target_.reset();departed_=retired_=false;}
 };
+// A post-arrival writer may be opened only by the already consumed Run that
+// validated the actual loaded stock image and frozen independent group. Both
+// the capture and the actual generated exclusive writer enter exactly once.
+class ArrivalExport final {
+    friend class Run;
+    route::Owner owner_;
+    personal::CheckpointKey loaded_;
+    route::Capture capture_;
+    std::filesystem::path root_;
+    std::string slot_;
+    bool captured_{},attempted_{},entered_{};
+    ArrivalExport(route::Owner owner,personal::CheckpointKey key,route::Capture capture,std::filesystem::path root,std::string slot)
+        :owner_(std::move(owner)),loaded_(key),capture_(std::move(capture)),root_(std::move(root)),slot_(std::move(slot)){}
+public:
+    ArrivalExport(ArrivalExport&&)=default;ArrivalExport& operator=(ArrivalExport&&)=default;
+    ArrivalExport(const ArrivalExport&)=delete;ArrivalExport& operator=(const ArrivalExport&)=delete;
+    const std::string& slot()const noexcept{return slot_;}
+    bool current(const route::Owner& live,personal::CheckpointKey key)const noexcept{
+        try{
+            if(!route::same_owner(owner_,live)||!route::same_key(loaded_,key)||!route::owner_valid(live))return false;
+            const personal::Store store(root_);const auto group=store.load_checkpoint(live.profile,live.campaign,key);
+            return group.status==personal::Status::restored&&route::exact_members(group.members,capture_.members);
+        }catch(...){return false;}
+    }
+    std::optional<route::Capture> take(const route::Owner& live,personal::CheckpointKey key)noexcept{
+        try{if(captured_||attempted_||!current(live,key))return {};captured_=true;return capture_;}catch(...){return {};}
+    }
+    bool enter(const char* slot,const route::Owner& live,personal::CheckpointKey key)noexcept{
+        if(!captured_||attempted_||!slot||slot_!=slot)return false;
+        attempted_=true;return entered_=current(live,key);
+    }
+    bool entered()const noexcept{return entered_;}
+};
 // Coordinator owns only immutable data and the exact native Gate ticket, not
 // the existing private CSE Book. The caller separately freezes/thaws/retires
 // that Book only against verified owner state. This contract does not grant
@@ -157,6 +190,20 @@ public:
         if(!capture){burn();return {};}
         // data ONLY for the actual newer native writer's existing checkpoint Gate.
         burn();phase_=Phase::finished;return capture;
+    }
+    std::optional<ArrivalExport> follow_writer(const route::Owner& fresh,personal::CheckpointKey loaded_key,
+        std::uint32_t generation,const route::SceneWitness& witness)noexcept{
+        if(!allowed(Phase::loaded)||!generation||!route::same_key(loaded_key,arrival_))return {};
+        try{
+            // Same reserved exclusive writer namespace as same-Level
+            // recovery. The host's new native session and writer sequence
+            // are included; do not overwrite an existing player save.
+            const auto slot="oxrmp_cp_153_"+std::to_string(fresh.session)+"_"+std::to_string(generation)+"_"+std::to_string(loaded_key.receipt);
+            if(!checkpoint_file::valid_slot(slot))return {};
+            const auto root=source_->root;
+            auto capture=writer(fresh,loaded_key,witness);if(!capture)return {};
+            return ArrivalExport(fresh,loaded_key,std::move(*capture),root,slot);
+        }catch(...){burn();return {};}
     }
     void invalidate()noexcept{if(owner())burn();}
 };

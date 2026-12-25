@@ -1,6 +1,30 @@
 """Explicit real private host solver body; no stock gameplay/AI admission."""
 from patch_prepared_guest_actor import replace
 
+def physics_script_registration(header, script):
+    # PHWorld.h now reaches xrGame through the body contact callbacks. The
+    # stock macro declares an inline static registration node in every DLL
+    # that includes it, and MSVC therefore tries to link the private
+    # xrPhysics-only script_register into xrGame (LNK2001). Keep exactly one
+    # node in the original owning source file; do not export the entire
+    # CPHWorld class or create a second registration in xrGame.
+    header=replace(header,'    DECLARE_SCRIPT_REGISTER_FUNCTION();',"""    static void script_register(lua_State* luaState);
+    template <typename... Args>
+    friend auto xray::script_export::detail::get_dependencies();
+    static const xray::script_export::node* script_export_node()
+    {
+        return &m_script_export_node;
+    }
+    static const xray::script_export::node m_script_export_node;""",'single physics DLL script registration declaration')
+    script=replace(script,'void CPHWorld::script_register(lua_State* luaState)',"""const xray::script_export::node CPHWorld::m_script_export_node
+{
+    &CPHWorld::script_register,
+    xray::script_export::detail::get_dependencies<>
+};
+
+void CPHWorld::script_register(lua_State* luaState)""",'stock physics DLL registration owner')
+    return header,script
+
 def edits(root,prior):
     out={};physics=root/'src/xrPhysics';game=root/'src/xrGame'
     def source(path):return prior[path] if path in prior else path.read_bytes()
@@ -38,7 +62,8 @@ XRPHYSICS_API bool oxrmp_destroy_host_participant_body(const CObjectSpace*,const
     # Header's pragma spelling from the exact pinned source.
     if b'#pragma once' in data:data=replace(data,'#pragma once','#pragma once\n#include <thread>','actual owner frame thread')
     else: raise SystemExit('Unexpected PHWorld header context')
-    out[path]=data
+    script=physics/'PHWorldScript.cpp'
+    out[path],out[script]=physics_script_registration(data,source(script))
     path=physics/'PHWorld.cpp';data=source(path)
     if has_mt:
         data=replace(data,'oxrmp_frame_mt = mt;','oxrmp_frame_mt = mt; oxrmp_frame_thread = std::this_thread::get_id();','record actual registered solver owner thread')

@@ -102,9 +102,10 @@ public:
     // Owner-thread callbacks supplied ONLY by actual host Runtime. Native
     // role proof and body observation are local, never guest pose requests.
     struct ManagedHooks{
+        std::function<bool(const Lease&)> available;
         std::function<bool(const Lease&,const lifetime::Mark&)> begin,retire;
         std::function<bool(const Lease&,const lifetime::Mark&,const native_guest_seed::Solved&)> feedback;
-        explicit operator bool()const noexcept{return begin&&retire&&feedback;}
+        explicit operator bool()const noexcept{return available&&begin&&retire&&feedback;}
     };
 #endif
 private:
@@ -225,6 +226,22 @@ private:
             (!r.owned_client||(gate_&&r.candidate_ticket&&r.row_ticket&&r.client==r.owned_client.get()&&
              !r.client->flags.bVerified&&!r.client->ps&&gate_->staged_client(&server_,static_cast<IClient*>(r.client))&&gate_->exclude_connect(&server_,r.id,static_cast<CSE_Abstract*>(r.actor.get()))));
     }
+    // One ordinary story client plus only our exact protected prepared
+    // clients. Count is a consistency check, not an ownership proof.
+    bool prepared_clients_exact(bool include_stage=false)const{
+        if(!story_anchor()||!gate_)return false;
+        std::size_t n=1;
+        for(const auto& row:rows_)if(row){
+            if(!row->owned_client||!enrolled_native(*row))return false;
+            ++n;
+        }
+        if(include_stage&&staging_&&staging_->client_registered){
+            const auto& row=staging_->row;
+            if(!row.owned_client||!exact_client(row)||!gate_->staged_client(&server_,static_cast<IClient*>(row.client)))return false;
+            ++n;
+        }
+        return n<=bootstrap::max_guests+1&&server_.GetClientsCount()==n;
+    }
     bool enrolled(const Row& r)const{return enrolled_native(r)&&excluded_&&excluded_(r.id,static_cast<CSE_Abstract*>(r.actor.get()));}
     bool actor_settings()const{return pSettings&&g_object_factory&&pSettings->section_exist("actor")&&
         pSettings->line_exist("actor","class")&&pSettings->line_exist("actor","max_item_mass")&&
@@ -321,9 +338,16 @@ private:
     std::optional<Handle> stage_prepared(const Lease& lease,const personal::Binding& binding){
         auto fail=[&]()->std::optional<Handle>{if(!erase_stage())fault_=true;return {};};
         try{
-            if(!gate_ready()||!paired(lease,binding)||!gate_ready()||staging_||server_.GetClientsCount()!=1||
+            if(!gate_ready()||!paired(lease,binding)||!gate_ready()||staging_||!prepared_clients_exact()||
                prepared_client_serial_==UINT32_MAX||birth_serial_==UINT64_MAX||!excluded_||!pose_||!actor_settings()||
-               std::any_of(rows_.begin(),rows_.end(),[](const auto& r){return bool(r);})||!attempt_frame(lease))return {};
+               !attempt_frame(lease))return {};
+            std::size_t slot=rows_.size();
+            for(std::size_t i=0;i<rows_.size();++i){
+                const auto& row=rows_[i];
+                if(row&&(row->lease.peer()==lease.peer()||row->member.player()==binding.player()))return {};
+                if(!row&&slot==rows_.size())slot=i;
+            }
+            if(slot==rows_.size())return {};
             std::optional<Lease>* claim=nullptr;
             for(auto& old:claimed_){if(old&&!old->alive())old.reset();if(old&&old->same_lifetime(lease))return {};if(!old&&!claim)claim=&old;}
             if(!claim)return {};
@@ -337,14 +361,14 @@ private:
             client->m_secret_key={};client->m_last_key_sync_request_seed=0;
             Row row(lease,binding,*client,mark.mark(),std::make_unique<Actor>(*seed));
             if(!row.actor->clean()||row.actor->owner||row.actor->ID!=UINT16_MAX||row.actor->m_tClassID!=story_.m_tClassID||
-               !row.actor->observed()||!paired(lease,binding)||!gate_ready()||server_.GetClientsCount()!=1||server_.ID_to_client(id,true))return {};
+               !row.actor->observed()||!paired(lease,binding)||!gate_ready()||!prepared_clients_exact()||server_.ID_to_client(id,true))return {};
             row.owned_client=std::move(client);row.owned_client_life.emplace(std::move(mark));
             const auto stage_mark=row.mark.mark();staging_.emplace(std::move(row));
             staging_->row.candidate_ticket=gate_->track_candidate(lifecycle_life_.mark(),static_cast<IClient*>(staging_->row.client),staging_->row.client_lifetime);
             if(!staging_->row.candidate_ticket)return fail();
             server_.net_players.AddNewClient(staging_->row.client);staging_->client_registered=true;
             // Deliberate proof boundary while only the tracked client exists.
-            if(!paired(lease,binding)||!stage_live(stage_mark)||!exact_client(staging_->row)||server_.GetClientsCount()!=2)return fail();
+            if(!paired(lease,binding)||!stage_live(stage_mark)||!exact_client(staging_->row)||!prepared_clients_exact(true))return fail();
             const auto entity=server_.PerformIDgen(u16(-1));
             if(entity==UINT16_MAX||server_.ID_to_entity(entity)){fault_=true;return fail();}
             staging_->row.id=entity;staging_->row.actor->ID=entity;staging_->id_reserved=true;
@@ -361,7 +385,8 @@ private:
             staging_->row.birth=++birth_serial_;auto h=handle(staging_->row);
             static_assert(std::is_nothrow_move_constructible_v<Row>);
             static_assert(std::is_nothrow_move_assignable_v<decltype(prepared_claim)>);
-            rows_[0].emplace(std::move(staging_->row));*claim=std::move(prepared_claim);staging_.reset();return h;
+            if(rows_[slot]||!prepared_clients_exact(true))return fail();
+            rows_[slot].emplace(std::move(staging_->row));*claim=std::move(prepared_claim);staging_.reset();return h;
         }catch(...){return fail();}
     }
 #if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
@@ -390,9 +415,9 @@ private:
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
 #include "native_guest_managed_frame.inc"
 #endif
-    bool refresh_prepared(const Handle& h,const Lease& lease,const personal::Binding& binding){
+    bool refresh_prepared(const Handle& h,const Lease& lease,const personal::Binding& binding,bool allow_managed=true){
         try{
-            if(!gate_ready()||!verify(h,lease,binding)||server_.GetClientsCount()!=2||!pose_)return false;
+            if(!gate_ready()||!verify(h,lease,binding)||!prepared_clients_exact()||!pose_)return false;
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
             if(auto* r=find(h);r&&r->managed)return frame_managed(h,lease,binding);
 #endif
@@ -411,10 +436,30 @@ private:
             const auto current=endpoint_.native_guest_actor_binding(lease);
             if(!current||!observer_action::same(*current,binding)||!verify(h,lease,binding))return false;
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
-            if(managed_hooks_){if(const auto request=endpoint_.native_guest_role_request(lease))return begin_managed(h,lease,binding,*request);}
+            // The currently audited physical/stock-story owner remains
+            // single-active. An independently prepared second actor may keep
+            // its native row and descriptor, but must not synthesize an ACK
+            // or enter the active singleton Handoff/Controller/story scope.
+            if(managed_hooks_&&allow_managed&&!has_managed_role()&&managed_hooks_.available(lease)){
+                if(const auto request=endpoint_.native_guest_role_request(lease))return begin_managed(h,lease,binding,*request);
+            }
+#else
+            (void)allow_managed;
 #endif
             return true;
         }catch(...){return false;}
+    }
+    bool erase_prepared(const Handle& h,bool boundary=false){
+        auto* row=find(h);if(!row||!row->owned_client)return false;
+        if(!boundary){
+            if(!excluded_)return false;
+            bool absent=false;try{absent=excluded_(h.id(),static_cast<CSE_Abstract*>(row->actor.get()));}catch(...){}
+            row=find(h);if(!row)return true; // synchronous Gate inverse already consumed it
+            if(!absent)return false;
+        }
+        if(!erase(*row))return false;
+        for(auto& slot:rows_)if(slot&&&*slot==row){slot.reset();return true;}
+        return false;
     }
     bool close_managed(bool boundary){
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
@@ -425,18 +470,8 @@ private:
         if(managed_hooks_)endpoint_.disable_native_guest_role_host();
 #endif
         for(auto& row:rows_)if(row&&row->owned_client){
-            auto h=handle(*row);
-            if(!boundary){
-                // Outside teardown prove continued ALife exclusion. During a
-                // Gate callback avoid re-entering that same proof callback;
-                // the exact tracked native row was excluded before commit.
-                if(!excluded_)return false;
-                bool absent=false;try{absent=excluded_(h.id(),static_cast<CSE_Abstract*>(row->actor.get()));}catch(...){}
-                if(!find(h))continue; // a synchronous Gate callback already consumed this row
-                if(!absent)return false;
-            }
-            auto* actual=find(h);if(!actual||!erase(*actual))return false;
-            row.reset();
+            const auto h=handle(*row);
+            if(!erase_prepared(h,boundary))return false;
         }
         return true;
     }
@@ -481,6 +516,11 @@ public:
     bool has_prepared_native_state()const noexcept{
         return thread_!=std::this_thread::get_id()||bool(staging_)||std::any_of(rows_.begin(),rows_.end(),[](const auto& r){return bool(r);});
     }
+    bool has_prepared_native_state(const Lease& lease)const noexcept{
+        if(thread_!=std::this_thread::get_id())return false;
+        for(const auto& row:rows_)if(row&&row->owned_client&&row->lease.same_lifetime(lease))return true;
+        return false;
+    }
     bool lifecycle_accepting()const noexcept{return thread_==std::this_thread::get_id()&&gate_ready();}
 #if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
     bool enable_host_participant_fixture(bool resources=false)noexcept{
@@ -504,6 +544,11 @@ public:
     }
     bool has_managed_role()const noexcept{
         return thread_==std::this_thread::get_id()&&std::any_of(rows_.begin(),rows_.end(),[](const auto& r){return r&&r->managed;});
+    }
+    bool has_managed_role(const Lease& lease)const noexcept{
+        if(thread_!=std::this_thread::get_id())return false;
+        for(const auto& row:rows_)if(row&&row->managed&&row->lease.same_lifetime(lease))return true;
+        return false;
     }
     // Synchronous checked READ-ONLY visual observer. No actor pointer can
     // escape into transport callbacks or become another movement owner.
@@ -622,30 +667,65 @@ public:
     bool retire(const Handle& h){
         if(thread_!=std::this_thread::get_id())return false;
         auto* r=find(h);if(!r)return false;
-        if(r->owned_client)return close_prepared();
+        if(r->owned_client)return erase_prepared(h);
         if(!erase(*r))return false;
         for(auto& row:rows_)if(row&&&*row==r){row.reset();return true;}return false;
     }
     // Explicit owner-thread frame seam. No native game entry point calls it
     // until the separate lifecycle exclusion/teardown gate is proven. The
     // return says only that a dormant native row is current, never Ready.
-    bool frame(const std::optional<Lease>& lease){
-        if(thread_!=std::this_thread::get_id()||!owns_domain_||!gate_ready()||staging_||frame_active_)return false;
+    struct FrameMember {Lease lease;bool refresh=true;};
+    bool frame_party(const std::vector<FrameMember>& desired){
+        if(thread_!=std::this_thread::get_id()||!owns_domain_||!gate_ready()||staging_||frame_active_||desired.size()>bootstrap::max_guests)return false;
         struct FrameExit{bool& active;~FrameExit(){active=false;}} exit{frame_active_};frame_active_=true;
-        std::optional<personal::Binding> binding;
-        try{if(lease&&open()&&gate_ready())binding=endpoint_.native_guest_actor_binding(*lease);}catch(...){}
+        struct CurrentMember {FrameMember frame;personal::Binding binding;};
+        std::vector<CurrentMember> live;
+        try{
+            for(const auto& member:desired){
+                auto binding=open()&&gate_ready()?endpoint_.native_guest_actor_binding(member.lease):std::nullopt;
+                if(!binding)continue;
+                for(const auto& old:live)if(old.frame.lease.peer()==member.lease.peer()||old.binding.player()==binding->player())return false;
+                live.push_back({member,*binding});
+            }
+        }catch(...){return false;}
         if(!gate_ready())return false;
+        bool retired_active=false;
+        // Exact old rows leave before any successor claims the same local
+        // member; other native owners are never erased by a single dropout.
         for(auto& row:rows_)if(row&&row->owned_client){
+            bool keep=false;for(const auto& item:live)if(row->lease.same_lifetime(item.frame.lease)&&observer_action::same(row->member,item.binding)){keep=true;break;}
+            if(keep)continue;
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+            retired_active=retired_active||bool(row->managed);
+#endif
             const auto h=handle(*row);
-            if(lease&&binding&&refresh_prepared(h,*lease,*binding))return true;
-            if(!close_prepared())fault_=true;
-            return false;
+            if(!erase_prepared(h)){fault_=true;return false;}
+            if(!gate_ready())return false;
         }
-        if(!lease||!binding)return false;
-        const auto h=stage_prepared(*lease,*binding);
-        if(h&&refresh_prepared(*h,*lease,*binding))return true;
-        if(h&&!close_prepared())fault_=true;
-        return false;
+        bool kept=false;
+        for(const auto& item:live){
+            const auto& lease=item.frame.lease;const auto& binding=item.binding;
+            std::optional<Handle> h;
+            for(const auto& row:rows_)if(row&&row->owned_client&&row->lease.same_lifetime(lease)){h=handle(*row);break;}
+            if(!h){
+                if(!item.frame.refresh)continue; // a stale sample cannot create a native row
+                h=stage_prepared(lease,binding);if(!h){if(fault_||!gate_ready())return false;continue;}
+            }
+            bool refresh=item.frame.refresh;
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+            refresh=refresh||has_managed_role(lease);
+#endif
+            if(refresh?refresh_prepared(*h,lease,binding,!retired_active):verify(*h,lease,binding)){kept=true;continue;}
+            if(!gate_ready())return false; // actual stock boundary consumed its native rows
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+            if(const auto* row=find(*h))retired_active=retired_active||bool(row->managed);
+#endif
+            if(find(*h)&&!erase_prepared(*h)){fault_=true;return false;}
+        }
+        return kept&&!fault_&&gate_ready();
+    }
+    bool frame(const std::optional<Lease>& lease){
+        return lease?frame_party({FrameMember{*lease,true}}):frame_party({});
     }
     // Call before native server/client teardown and before destroying their
     // marks. May run after current world proof disappears; the stock owner

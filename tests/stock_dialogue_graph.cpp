@@ -89,6 +89,12 @@ int main(){
     done=pay.choose(reward,first->next->token,"2",now);CHECK(done&&done->quest&&done->quest->reward==rewarded.reward);
     auto wrong_action=reward;wrong_action.graph.nodes[2].action="unknown_action";CHECK(!sd::valid(wrong_action));
     auto wrong_scope=reward;wrong_scope.scope.managed.reset();CHECK(!sd::valid(wrong_scope));
+    auto transfer=reward;transfer.effects["2"].reward->from_contact=true;
+    CHECK(!sd::valid(transfer)); // missing finite original NPC counterparty
+    int entity=0;transfer.bags.counterparty=tq::NpcBalance{transfer.scope.npc,transfer.scope.story,transfer.scope.agent,transfer.scope.contact,&entity,100};
+    CHECK(sd::valid(transfer));offer=pay.begin(transfer,now);CHECK(offer);first=pay.choose(transfer,offer->token,"0",now);
+    CHECK(first&&first->next);done=pay.choose(transfer,first->next->token,"2",now);CHECK(done&&done->quest&&done->quest->reward->from_contact);
+    auto cash_changed=transfer;--cash_changed.bags.counterparty->money;CHECK(!sd::valid(cash_changed));
     lease.retire();CHECK(!s.current(unavailable,now));
     std::cout<<"STOCK_DIALOGUE_GRAPH_OK exact alternating source graph, one terminal effect, replay/ambiguity/expiry rejected\n";
 }

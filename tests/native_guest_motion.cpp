@@ -4,10 +4,12 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <limits>
+#include <string>
 namespace m=oxrmp::guest_motion;
 using oxrmp::companion_input::Move;
 #define CHECK(x) do{if(!(x))throw std::runtime_error(std::string("guest motion line ")+std::to_string(__LINE__)+": " #x);}while(false)
-bool near(float a,float b){return std::abs(a-b)<.0001f;}
+bool close_enough(float a,float b){return std::abs(a-b)<.0001f;}
 int main()try{
     using oxrmp::guest_motion::living_health;
     CHECK(living_health(.0001f)==1&&living_health(.31f)==310&&living_health(1.f)==1000);
@@ -49,28 +51,28 @@ int main()try{
 
     const m::Factors f{10.f,2.f,1.5f,.5f,.25f,.8f,.9f,5.f,1.f,1.f};
     m::Restrictions r{true,true,true,true,false}; // can move/run/jump, grounded, actual weapon not aiming
-    auto plan=m::plan({forward,false},f,r,m::Box::standing);CHECK(plan&&near(plan->local_x,0)&&near(plan->local_z,20.f)&&plan->accelerated);
+    auto plan=m::plan({forward,false},f,r,m::Box::standing);CHECK(plan&&close_enough(plan->local_x,0)&&close_enough(plan->local_z,20.f)&&plan->accelerated);
     auto walk=forward;walk.pace=m::Pace::walk;walk.axes.side=100;walk.axes.forward=0;
-    plan=m::plan({walk,false},f,r,m::Box::standing);CHECK(plan&&near(plan->local_x,8)&&near(plan->local_z,0)&&!plan->accelerated);
+    plan=m::plan({walk,false},f,r,m::Box::standing);CHECK(plan&&close_enough(plan->local_x,8)&&close_enough(plan->local_z,0)&&!plan->accelerated);
     auto diagonal=forward;diagonal.axes.forward=70;diagonal.axes.side=70;
-    plan=m::plan({diagonal,false},f,r,m::Box::standing);CHECK(plan&&near(std::hypot(plan->local_x,plan->local_z),18.f));
-    auto back=forward;back.axes.forward=-100;plan=m::plan({back,false},f,r,m::Box::standing);CHECK(plan&&near(plan->local_z,-15.f));
-    back.pace=m::Pace::walk;plan=m::plan({back,false},f,r,m::Box::standing);CHECK(plan&&near(plan->local_z,-5.f));
+    plan=m::plan({diagonal,false},f,r,m::Box::standing);CHECK(plan&&close_enough(std::hypot(plan->local_x,plan->local_z),18.f));
+    auto back=forward;back.axes.forward=-100;plan=m::plan({back,false},f,r,m::Box::standing);CHECK(plan&&close_enough(plan->local_z,-15.f));
+    back.pace=m::Pace::walk;plan=m::plan({back,false},f,r,m::Box::standing);CHECK(plan&&close_enough(plan->local_z,-5.f));
     auto crouch=forward;crouch.crouch=true;CHECK(m::wanted_box(crouch,r)==m::Box::crouch_run);
-    plan=m::plan({crouch,true},f,r,m::Box::crouch_run);CHECK(plan&&near(plan->local_z,5.f)&&!plan->jump);
+    plan=m::plan({crouch,true},f,r,m::Box::crouch_run);CHECK(plan&&close_enough(plan->local_z,5.f)&&!plan->jump);
     // Failed standing/accelerated crouch transition uses actual collider, never a fake stance.
-    plan=m::plan({forward,false},f,r,m::Box::crouch_walk);CHECK(plan&&near(plan->local_z,2.5f)&&!plan->accelerated);
-    auto aim=forward;aim.aim=true;plan=m::plan({aim,true},f,r,m::Box::standing);CHECK(plan&&near(plan->local_z,10.f)&&!plan->jump&&!plan->accelerated);
-    plan=m::plan({held,true},f,r,m::Box::standing);CHECK(plan&&plan->jump&&near(plan->jump_speed,5.f));
-    r.grounded=false;plan=m::plan({held,true},f,r,m::Box::standing);CHECK(plan&&!plan->jump&&near(plan->local_z,1.f));r.grounded=true;
-    r.move=false;plan=m::plan({held,true},f,r,m::Box::standing);CHECK(plan&&near(plan->local_z,0)&&!plan->jump);r.move=true;
-    r.actual_aim=true;plan=m::plan({held,true},f,r,m::Box::standing);CHECK(plan&&near(plan->local_z,10.f)&&!plan->jump);
+    plan=m::plan({forward,false},f,r,m::Box::crouch_walk);CHECK(plan&&close_enough(plan->local_z,2.5f)&&!plan->accelerated);
+    auto aim=forward;aim.aim=true;plan=m::plan({aim,true},f,r,m::Box::standing);CHECK(plan&&close_enough(plan->local_z,10.f)&&!plan->jump&&!plan->accelerated);
+    plan=m::plan({held,true},f,r,m::Box::standing);CHECK(plan&&plan->jump&&close_enough(plan->jump_speed,5.f));
+    r.grounded=false;plan=m::plan({held,true},f,r,m::Box::standing);CHECK(plan&&!plan->jump&&close_enough(plan->local_z,1.f));r.grounded=true;
+    r.move=false;plan=m::plan({held,true},f,r,m::Box::standing);CHECK(plan&&close_enough(plan->local_z,0)&&!plan->jump);r.move=true;
+    r.actual_aim=true;plan=m::plan({held,true},f,r,m::Box::standing);CHECK(plan&&close_enough(plan->local_z,10.f)&&!plan->jump);
     auto invalid=forward;invalid.axes.forward=100;invalid.axes.side=100;CHECK(!m::plan({invalid,false},f,r,m::Box::standing));
     invalid=forward;invalid.pace=static_cast<m::Pace>(99);CHECK(!m::plan({invalid,false},f,r,m::Box::standing));
     auto malformed=f;malformed.walk=0;CHECK(!m::plan({forward,false},malformed,r,m::Box::standing));
-    const auto standing=m::shape::expected({.6f,1.8f,.8f});CHECK(standing&&near(standing->wheel,.3f)&&near(standing->cylinder,1.2f)&&near(standing->shell_radius,.25f)&&near(standing->cap,.6f));
-    const auto crouched=m::shape::expected({.8f,.5f,.6f});CHECK(crouched&&near(crouched->wheel,.3f)&&near(crouched->cylinder,.01f)&&crouched->shell_height>crouched->cylinder);
-    const auto flat=m::shape::expected({.6f,.6f,.6f});CHECK(flat&&near(flat->cylinder,0.f)); // exact stock clamp is <0, not <=0
+    const auto standing=m::shape::expected({.6f,1.8f,.8f});CHECK(standing&&close_enough(standing->wheel,.3f)&&close_enough(standing->cylinder,1.2f)&&close_enough(standing->shell_radius,.25f)&&close_enough(standing->cap,.6f));
+    const auto crouched=m::shape::expected({.8f,.5f,.6f});CHECK(crouched&&close_enough(crouched->wheel,.3f)&&close_enough(crouched->cylinder,.01f)&&crouched->shell_height>crouched->cylinder);
+    const auto flat=m::shape::expected({.6f,.6f,.6f});CHECK(flat&&close_enough(flat->cylinder,0.f)); // exact stock clamp is <0, not <=0
     CHECK(!m::shape::expected({0,1.8f,.6f})&&!m::shape::expected({.6f,4.f,.6f})&&!m::shape::expected({.6f,NAN,.6f}));
     // Animation follows solved velocity and collider, never a requested
     // direction, blocked stand, or a run intent that did not actually move.
