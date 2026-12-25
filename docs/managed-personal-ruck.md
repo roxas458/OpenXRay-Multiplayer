@@ -289,3 +289,25 @@ A dedicated transaction fault remains in the existing shared inventory/save/
 route fence until actual world replacement; no subsequent action or save may
 silently erase a failed refill. No key, capability, or menu entry calls this
 private provider yet.
+
+### Exact native active-idle PM slot and bag layout
+
+A proven private PM may now occupy only the actual protected `INV_SLOT_2`,
+with the real `CInventory` active and next slot, actual stock idle PM/CSE
+state, and no global HUD or normal stock item callbacks. The private weapon
+object remains separately owned; its exact native model/rig is required by
+the hand transition. `hand` is captured from the actual active slot's native
+item and local logical row, never the serialized desired state. Restoring a
+checkpoint first links the exact full child roster, then installs that real
+slot or performs the exact full inverse on refusal. Teardown holsters the
+actual same item before retiring the native child—even after actor death.
+
+The native all-items vector and CSE children include that PM, while the stock
+ruck vector excludes it. The shared ordered layout also excludes any exact
+withdrawal escrow from both carried vectors. Every actual debit, pickup,
+transfer, checkout/inverse and empty-ammo-box removal now uses the native
+ruck offset rather than assuming it equals the all-items offset. Active-idle
+refill preserves the actual hand and remaining native ammunition. Portable
+regressions enumerate all possible held/escrow positions; source checks
+attest the actual stock slot and parent/child inverse. This does not yet
+establish native firing, damage, shot animation or a completed retail run.

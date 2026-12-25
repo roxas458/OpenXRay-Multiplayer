@@ -1,8 +1,11 @@
 #pragma once
 #include "managed_stock_local.hpp"
 #include "managed_stock_cartridge.hpp"
+#include "stock_weapon_animation.hpp"
 #include "oxrmp/appearance.hpp"
 #include "WeaponPM.h"
+#include "Actor.h"
+#include "Inventory.h"
 #include "xrServerEntities/xrServer_Objects_ALife_Items.h"
 #include "xrServerEntities/inventory_space.h"
 #include "Include/xrRender/Kinematics.h"
@@ -101,9 +104,42 @@ inline bool finite_rig(IKinematics& k){
     }
     return true;
 }
+// A real native idle slot is only admitted when this actual private actor
+// rig can hold the installed stock PM. Read-only preflight of the ordinary
+// standing/crouched hold cycles on the actor's existing torso partition;
+// optional sprint uses the already-supported run fallback. No animation
+// is started here and no weapon rig/asset is synthesized.
+inline bool actor_hold_rig(const CActor& actor,unsigned animation_slot){
+    auto* visual=actor.Visual();auto* k=visual?visual->dcast_PKinematics():nullptr;
+    auto* anim=visual?visual->dcast_PKinematicsAnimated():nullptr;
+    if(!k||!anim||!k->LL_BoneCount()||k->LL_BoneCount()>64||anim->GetUpdateTracksCalback()||anim->GetBlendDestroyCallback())return false;
+    auto partition=[&](const std::string& name)->std::optional<u16>{
+        const auto id=anim->ID_Cycle_Safe(name.c_str());if(!id.valid())return {};
+        auto* def=anim->LL_GetMotionDef(id);if(!def||def->StopAtEnd()||def->bone_or_part>=MAX_PARTS)return {};
+        const auto part=def->bone_or_part;const auto& bones=anim->partitions().part(part);
+        if(!bones.Name.size()||bones.bones.empty()||bones.bones.size()>k->LL_BoneCount())return {};
+        for(const auto b:bones.bones)if(b>=k->LL_BoneCount())return {};
+        return part;
+    };
+    namespace wa=stock_weapon_animation;
+    const auto standing=partition("norm_torso_0_aim_0"),crouch=partition("cr_torso_0_aim_0");
+    if(!standing||!crouch||standing!=crouch)return false;
+    for(bool low:{false,true}){
+        const wa::State state{animation_slot,low,false,false,true,wa::Phase::idle};
+        for(auto gait:{wa::HoldMotion::idle,wa::HoldMotion::walk,wa::HoldMotion::run}){
+            const auto part=partition(wa::hold_name(state,gait));if(part!=standing)return false;
+        }
+    }
+    if(anim->LL_PartBlendsCount(*standing)>64)return false;
+    for(u32 n=0;n<anim->LL_PartBlendsCount(*standing);++n){
+        const auto* blend=anim->LL_PartBlend(*standing,n);if(!blend||blend->Callback||blend->CallbackParam)return false;
+    }
+    return true;
 }
-// Actual private stock CWeaponPM, not a local mesh or fabricated active slot.
-// This stage loads only real passive native item/model/cartridge resources.
+
+}
+// Actual private stock CWeaponPM, never a recipe or a fabricated held prop.
+// The only admitted active state is its exact private native pistol slot.
 // No ordinary weapon Load (HUD/sound/shot setup), net spawn, Ready, processing,
 // physics shell, world registration, player_hud or firing state transition.
 // StockRuck separately owns the exact private CSE ID/child/parent/inverse.
@@ -113,7 +149,7 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
     const std::thread::id thread_{std::this_thread::get_id()};
     pm_native::Config config_;personal::Item row_;
     IRender* renderer_{};IRenderVisual* model_{};
-    bool prepared_{};
+    bool prepared_{},equipped_{};
     u16 flags()const noexcept{return u16(FCanTake|FCanTrade|Fruck|FUsingCondition|(config_.default_to_ruck?FRuckDefault:0)|(config_.sprint_allowed?FAllowSprint:0));}
     bool owner_context()const noexcept{return thread_==std::this_thread::get_id()&&settings_==pSettings&&persistent_==g_pGamePersistent&&pm_native::context();}
     LocalPM(pm_native::Config cfg,const personal::Item& row):config_(std::move(cfg)),row_(row){}
@@ -167,6 +203,27 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
         this->renderable.visual=model_;this->renderable.invisible=true;this->NameVisual=native_name;
         prepared_=true;return true;
     }
+    // Actual CInventory membership, not a logical equipment declaration.
+    // During resource preparation/escrow this is still the detached object.
+    bool slot_exact() const {
+        const auto* self=static_cast<const CInventoryItem*>(this);
+        auto* inv=this->m_pInventory;
+        if(!inv)return !equipped_&&!this->H_Parent()&&this->CurrPlace()==eItemPlaceUndefined&&this->CurrSlot()==NO_ACTIVE_SLOT;
+        const auto* actor=dynamic_cast<const CActor*>(this->H_Parent());
+        if(!actor||actor==g_actor||actor->ID()==0||actor->ID()==UINT16_MAX||&actor->inventory()!=inv||
+           inv->GetOwner()!=static_cast<const CInventoryOwner*>(actor)||inv->m_slots.empty()||
+           inv->m_slots.size()!=std::size_t(inv->LastSlot())+1u||!inv->m_belt.empty()||!inv->m_activ_last_items.empty()||
+           inv->GetPrevActiveSlot()!=NO_ACTIVE_SLOT||std::count(inv->m_all.begin(),inv->m_all.end(),self)!=1)return false;
+        const auto target=equipped_?INV_SLOT_2:NO_ACTIVE_SLOT;
+        if(inv->GetActiveSlot()!=target||inv->GetNextActiveSlot()!=target)return false;
+        if(equipped_&&(inv->LastSlot()<INV_SLOT_2||!inv->m_slots[INV_SLOT_2].CanBeActivated()||!inv->IsSlotsUseful()||
+           inv->m_blocked_slots.size()!=inv->m_slots.size()||inv->IsSlotBlocked(INV_SLOT_2)))return false;
+        for(std::size_t n=0;n<inv->m_slots.size();++n)
+            if(inv->m_slots[n].m_pIItem!=(equipped_&&n==INV_SLOT_2?self:nullptr))return false;
+        return this->CurrPlace()==(equipped_?eItemPlaceSlot:eItemPlaceRuck)&&this->CurrSlot()==target&&
+            std::count(inv->m_ruck.begin(),inv->m_ruck.end(),self)==(equipped_?0:1)&&
+            inv->m_ruck.size()+(equipped_?1u:0u)==inv->m_all.size();
+    }
     // StockRuck must prove the current owned bag and paired actual cartridge
     // debit before calling this private credit (or its exact inverse). The
     // weapon alone is not permission to load ammo or a remotely callable
@@ -189,11 +246,54 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
         try{set(old);if(exact(base,expected.id))return false;}catch(...){ }
         std::terminate();
     }
+    // Exclusive owner frame, or the exact link/unlink inverse. StockRuck
+    // prechecks child ticket, row, whole bag, life and current action scope.
+    // Native Slot/Activate/OnItemSlot would enter the global HUD, scheduler
+    // and callbacks. Change only the real private inventory members and
+    // checked passive/idle native item fields, never a shooting state.
+    bool set_hand(CInventory& inv,CSE_ALifeItem& base,const personal::Item& expected,bool equip,std::size_t ruck_index){
+        if(!(expected==row_)||this->m_pInventory!=&inv||!this->H_Parent()||this->ID()==UINT16_MAX||
+           !base.owner||base.ID_Parent!=this->H_Parent()->ID())return false;
+        auto* actor=dynamic_cast<CActor*>(this->H_Parent());
+        if(!actor||actor==g_actor||&actor->inventory()!=&inv||(equip&&!actor->g_Alive()))return false;
+        try{if(!exact(base,expected.id)||(equip&&!pm_native::actor_hold_rig(*actor,config_.animation_slot)))return false;}catch(...){return false;}
+        auto* entity=dynamic_cast<CSE_ALifeItemWeaponMagazined*>(&base);if(!entity)return false;
+        if(equip==equipped_)return true;
+        auto* self=static_cast<CInventoryItem*>(this);
+        if(ruck_index>=inv.m_all.size()||inv.m_all[ruck_index]!=self||inv.LastSlot()<INV_SLOT_2||
+           inv.m_slots.size()!=std::size_t(inv.LastSlot())+1u||inv.m_ruck.capacity()<inv.m_all.size())return false;
+        // Holster is the exact inverse even when the actor is no longer alive.
+        if(equip&&(!inv.IsSlotsUseful()||!inv.m_slots[INV_SLOT_2].CanBeActivated()||
+           inv.m_blocked_slots.size()!=inv.m_slots.size()||inv.IsSlotBlocked(INV_SLOT_2)||
+           ruck_index>=inv.m_ruck.size()||inv.m_ruck[ruck_index]!=self))return false;
+        if(!equip&&ruck_index>inv.m_ruck.size())return false;
+        auto set=[&](bool held){
+            if(held)inv.m_ruck.erase(inv.m_ruck.begin()+ruck_index);
+            else inv.m_ruck.insert(inv.m_ruck.begin()+ruck_index,self); // capacity reserved before mutation
+            inv.m_slots[INV_SLOT_2].m_pIItem=held?self:nullptr;
+            this->m_ItemCurrPlace.type=held?eItemPlaceSlot:eItemPlaceRuck;
+            this->m_ItemCurrPlace.slot_id=held?INV_SLOT_2:NO_ACTIVE_SLOT;
+            inv.SetActiveSlot(held?INV_SLOT_2:NO_ACTIVE_SLOT);
+            inv.SetPrevActiveSlot(NO_ACTIVE_SLOT);
+            const auto state=held?eIdle:eHidden;
+            this->SetState(state);this->SetNextState(state);entity->wpn_state=state;
+            equipped_=held;
+            inv.CalcTotalWeight();inv.InvalidateState();
+        };
+        // Only pointer-vector moves within reserved capacity and stock field
+        // setters. No allocation/callback before the complete state is linked.
+        set(equip);
+        try{if(exact(base,expected.id))return true;}catch(...){ }
+        // Refusal must retain the exact original native bag and item/CSE.
+        set(!equip);
+        try{if(exact(base,expected.id))return false;}catch(...){ }
+        std::terminate();
+    }
 public:
     ~LocalPM()override{
         // Actual CSE/parent/ruck inverse happens first in StockRuck; the
         // exact local visual is removed before the CGameObject destructor.
-        if(this->m_pInventory||H_Parent()||this->getReady()||this->is_spawned()||this->processing_enabled())std::terminate();
+        if(equipped_||this->m_pInventory||H_Parent()||this->getReady()||this->is_spawned()||this->processing_enabled())std::terminate();
         if(model_){
             if(!owner_context()||renderer_!=GEnv.Render||this->Visual()!=model_||this->cNameVisual()!=config_.model.c_str())std::terminate();
             auto* k=model_->dcast_PKinematics();auto* anim=model_->dcast_PKinematicsAnimated();
@@ -216,9 +316,10 @@ public:
         return std::unique_ptr<LocalUnit>(std::move(local));
     }
     std::optional<personal::Item> exact(const CSE_ALifeItem& base,u16 logical){
-        if(!prepared_||!model_||!owner_context()||renderer_!=GEnv.Render||this->Visual()!=model_||!this->renderable.invisible||this->cNameVisual()!=config_.model.c_str()||
+        const auto native_state=equipped_?eIdle:eHidden;
+        if(!slot_exact()||!prepared_||!model_||!owner_context()||renderer_!=GEnv.Render||this->Visual()!=model_||!this->renderable.invisible||this->cNameVisual()!=config_.model.c_str()||
            logical!=row_.id||this->ID()!=base.ID||this->cNameSect()!=pm_recipe::section||this->getReady()||this->is_spawned()||this->processing_enabled()||this->GetCForm()||this->physics_shell()||this->spatial.node_ptr||
-           this->GetState()!=eHidden||this->GetNextState()!=eHidden||this->IsPending()||this->IsWorking()||this->IsZoomed()||this->GetAddonsState()||
+           this->GetState()!=native_state||this->GetNextState()!=native_state||this->IsPending()||this->IsWorking()||this->IsZoomed()||this->GetAddonsState()||
            !ordinary_flags()||this->BaseSlot()!=INV_SLOT_2||this->m_animation_slot!=config_.animation_slot||this->hud_sect!=config_.hud.c_str()||
            this->eHandDependence!=hd1Hand||this->GetCondition()!=row_.condition*.001f||this->GetAmmoElapsed()!=row_.rounds||this->GetAmmoMagSize()!=int(pm_recipe::magazine_size)||
            this->m_magazine.size()!=row_.rounds||this->m_ammoType!=config_.ammo.fmj_index||this->m_ammoTypes.size()!=config_.ammo.size)return {};
@@ -227,7 +328,7 @@ public:
         const auto& e=*native;const auto now=pm_native::config();
         if(!now||!(*now==config_)||e.m_tClassID!=CLSID_OBJECT_W_PM||!e.s_name.c_str()||std::strcmp(e.s_name.c_str(),pm_recipe::section)||
            !e.get_visual()||normalize_model(e.get_visual())!=config_.model||e.m_fCondition!=this->GetCondition()||e.a_elapsed!=this->GetAmmoElapsed()||e.a_current||
-           e.ammo_type!=this->m_ammoType||e.wpn_state!=eHidden||e.wpn_flags||e.m_bZoom||e.m_addon_flags.get()||e.a_elapsed_grenades.grenades_count||
+           e.ammo_type!=this->m_ammoType||e.wpn_state!=native_state||e.wpn_flags||e.m_bZoom||e.m_addon_flags.get()||e.a_elapsed_grenades.grenades_count||
            e.m_scope_status!=this->get_ScopeStatus()||e.m_silencer_status!=this->get_SilencerStatus()||e.m_grenade_launcher_status!=this->get_GrenadeLauncherStatus()||
            e.m_fMass!=this->CInventoryItem::Weight()||e.m_dwCost!=this->CInventoryItem::Cost()||e.m_fHitPower!=config_.hit_power||e.m_tHitType!=ALife::eHitTypeFireWound||
            e.m_ef_main_weapon_type!=config_.ef_main||e.m_ef_weapon_type!=config_.ef_weapon||e.m_u8CurFireMode||e.m_dwAmmoAvailable||
@@ -247,6 +348,12 @@ public:
         // Actual native local magazine/condition/CSE readback was required.
         return personal::Item{logical,personal::Kind::pm,1,u16(std::lround(this->GetCondition()*1000.f)),u8(this->GetAmmoElapsed())};
     }
+    // Reading the same private native slot/item/real CSE is a presentation
+    // proof only. No public equip or generic gameplay authority.
+    bool held_exact(const CSE_ALifeItem& entity) const {
+        try{return equipped_&&bool(const_cast<LocalPM*>(this)->exact(entity,row_.id));}catch(...){return false;}
+    }
+
 };
 inline std::unique_ptr<LocalUnit> create_pm_local(const personal::Item& row){return LocalPM::create(row);}
 inline CSE_ALifeItem* create_pm_entity(const personal::Item& row){

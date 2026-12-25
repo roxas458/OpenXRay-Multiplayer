@@ -30,6 +30,14 @@ inline std::optional<native_combat::ManagedSample> observe(const CActor& actor,c
     const auto equipment=managed_weapon_visual::sample(actor,pose);
     if(!equipment)return {}; // unknown or mismatched ownership is not an equipped visual
     if(!equipment->held)return row;
+    if(equipment->private_pm){
+        // Same exact actual private slot and installed model only. The stock
+        // private PM is idle: no fire/reload clips, aim or gameplay claims.
+        if(equipment->held->state.phase!=stock_weapon_animation::Phase::idle||!equipment->held->visible||equipment->held->state.zoom)return {};
+        row.held=equipment->held->held;row.stock={vo::Kind::idle,0,equipment->held->model,pose.body.health,false};
+        row.addons=equipment->held->addons;row.native_item=equipment->held->native_item;
+        return row;
+    }
     const auto observed=vo::observe(actor,{1,model,0,0,pose.body.position,pose.body.yaw},true);
     if(!observed||!observed->actual||observed->actual->health!=pose.body.health||
        observed->held!=equipment->held->held||observed->actual->held_model!=equipment->held->model||

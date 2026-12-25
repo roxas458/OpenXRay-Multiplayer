@@ -17,6 +17,10 @@ int main(){
     auto passive=before;passive.items.push_back({10,K::pm,1,513,6});
     const auto with_pm=d::project(passive,K::medkit,3);
     CHECK(with_pm&&with_pm->items.back()==passive.items.back()&&!d::project(passive,K::pm,1)&&!d::project(passive,K::ammo9x18,1));
+    auto active=passive;active.hand=10;
+    const auto active_after=d::project(active,K::medkit,1);
+    CHECK(pending_inventory::managed_state(active)&&active_after&&active_after->hand==10&&active_after->items.back()==active.items.back());
+    CHECK(!d::project(active,K::pm,1)&&!d::project(active,K::ammo9x18,1));
     auto missing=before;missing.money={};CHECK(!d::project(missing,K::medkit,1));
     auto dead=before;dead.health=0;CHECK(!d::project(dead,K::medkit,1));
 

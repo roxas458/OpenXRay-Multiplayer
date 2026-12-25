@@ -72,7 +72,7 @@ bool install_ruck(Row& initial){
     auto put=[&](auto& e,const auto& birth,auto& ticket){return assign_supply(r,e,birth,ticket);};
     auto remove=[&](auto& e,const auto& ticket){return remove_supply(r,e,ticket);};
     auto exact=[&](const auto& e){return exact_supply(r,e);};
-    if(!bag->prepare(*source)||!bag->link(put,remove))return false;
+    if(!bag->prepare(*source)||!bag->link(put,remove,exact))return false;
     r.managed->ruck=std::move(bag);p.ruck_=r.managed->ruck.get();
     // Only the independently allocated protected pair, before any body is
     // activated. Never restore an unrelated story actor's health or save.

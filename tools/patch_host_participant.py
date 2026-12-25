@@ -123,9 +123,9 @@ def edits(root,prior,level):
     out[path]=replace(data,'    friend class oxrmp::guest_actor::Prepared;',
         '    friend class oxrmp::guest_actor::Prepared;\n    friend class oxrmp::native_guest::HostParticipant;','private detached constructor, no generic factory')
     path=game/'Inventory.h';data=replace(source(path),'\nclass CInventoryOwner;',
-        '\nclass CInventoryOwner;\nnamespace oxrmp::native_guest { class HostParticipant; }','narrow inventory owner declaration')
+        '\nclass CInventoryOwner;\nnamespace oxrmp::native_guest { class HostParticipant; }\nnamespace oxrmp::managed_supply { class LocalPM; }','narrow inventory owner declaration')
     out[path]=replace(data,'    friend class CInventoryOwner;',
-        '    friend class CInventoryOwner;\n    friend class oxrmp::native_guest::HostParticipant;','exact fresh private inventory backlink')
+        '    friend class CInventoryOwner;\n    friend class oxrmp::native_guest::HostParticipant;\n    friend class oxrmp::managed_supply::LocalPM;','exact fresh private inventory backlink')
     path=game/'InventoryOwner.h';out[path]=replace(source(path),'class CInventoryOwner : public CAttachmentOwner\n{',
         'namespace oxrmp::native_guest { class HostParticipant; }\nclass CInventoryOwner : public CAttachmentOwner\n{\n    friend class oxrmp::native_guest::HostParticipant;','independent private empty owner state')
     return out,level

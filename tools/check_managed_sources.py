@@ -24,6 +24,8 @@ CHECKS = (
     ("check_managed_host_frame.py", ""),
     ("check_managed_inventory_commands.py", ""),
     ("check_managed_pm_native.py", "positional"),
+    ("check_managed_pm_slot.py", "positional"),
+    ("check_managed_ruck_layout.py", "flag"),
     ("check_managed_stock_pm.py", "flag"),
     ("check_managed_stock_ammo.py", "flag"),
     ("check_managed_pm_reload.py", "flag"),

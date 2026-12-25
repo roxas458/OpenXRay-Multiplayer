@@ -40,6 +40,10 @@ if(OXRMP_TESTS)
   target_include_directories(oxrmp_managed_pm_reload PRIVATE adapters/openxray16)
   target_link_libraries(oxrmp_managed_pm_reload PRIVATE oxrmp_core Threads::Threads)
   add_test(NAME managed_pm_reload COMMAND oxrmp_managed_pm_reload)
+  add_executable(oxrmp_managed_ruck_layout tests/managed_ruck_layout.cpp)
+  target_include_directories(oxrmp_managed_ruck_layout PRIVATE adapters/openxray16)
+  target_link_libraries(oxrmp_managed_ruck_layout PRIVATE oxrmp_core Threads::Threads)
+  add_test(NAME managed_ruck_layout COMMAND oxrmp_managed_ruck_layout)
   add_executable(oxrmp_managed_npc_handoff tests/managed_npc_handoff.cpp)
   target_include_directories(oxrmp_managed_npc_handoff PRIVATE adapters/openxray16)
   target_link_libraries(oxrmp_managed_npc_handoff PRIVATE oxrmp_core Threads::Threads)
@@ -69,6 +73,8 @@ if(OXRMP_TESTS)
   add_test(NAME resident_supplies_contract COMMAND oxrmp_resident_supplies_contract)
 endif()
 if(OXRMP_TESTS AND Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16/src/xrGame/Inventory.cpp")
+  add_test(NAME managed_pm_slot_source COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_pm_slot.py" "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
   add_test(NAME managed_pm_native_source COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_pm_native.py" "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
   add_test(NAME managed_stock_pm_source COMMAND "${Python3_EXECUTABLE}" -B
@@ -80,6 +86,8 @@ if(OXRMP_TESTS AND Python3_Interpreter_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_
   add_test(NAME managed_world_pickup_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_world_pickup.py"
     --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
   add_test(NAME managed_pm_reload_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_pm_reload.py"
+    --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
+  add_test(NAME managed_ruck_layout_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_ruck_layout.py"
     --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")
   add_test(NAME managed_world_drop_source COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_managed_world_drop.py"
     --engine "${CMAKE_CURRENT_SOURCE_DIR}/engines/openxray16")

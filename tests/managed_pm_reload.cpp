@@ -36,7 +36,7 @@ int main(){
     auto s=personal::managed_starter();CHECK(!r::project(s));
     s.items.insert(s.items.begin(),{1,K::pm,1,1000,0});CHECK(!r::project(s));
     s.items.insert(s.items.begin()+1,{2,K::ammo9x18,8,1000,0});CHECK(r::project(s));
-    auto hand=s;hand.hand=1;CHECK(!r::project(hand));
+    auto hand=s;hand.hand=1;auto held=r::project(hand);CHECK(held&&held->after.hand==1&&held->after.items.front().rounds==8);
     auto dead=s;dead.health=0;CHECK(!r::project(dead));
     auto unknown=s;unknown.money.reset();CHECK(!r::project(unknown));
     auto too_many=s;too_many.items[1].count=65;CHECK(!r::project(too_many));

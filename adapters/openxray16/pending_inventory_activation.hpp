@@ -19,29 +19,34 @@ inline unsigned managed_unit_count(const personal::Item& row) noexcept{
 inline unsigned managed_carry_units(const personal::State& state) noexcept{
     unsigned units=0;for(const auto& row:state.items)units+=managed_unit_count(row);return units;
 }
-// Actual managed StockRuck only: ordinary supplies, at most one passive
-// native PM and one passive native ammo box. The native provider must prove
-// the actual stock box_size >= cartridge count and within the closed 1..64
-// bound. Neither passive row grants an active slot or another action.
+// Actual managed StockRuck only: ordinary supplies, at most one native PM
+// and one passive native ammo box. `hand` is the PM's stable personal row ID,
+// never a stock network ID or a requested action. Native capture/restore
+// must independently prove the exact protected stock pistol slot and item.
+// This value predicate alone is not equip permission. The native provider
+// must also prove the actual ammo box_size >= count, within 1..64.
 inline bool managed_state(const personal::State& state) {
-    if(!personal::valid(state)||!state.health||state.hand||state.outfit||state.detector||!state.money)return false;
-    unsigned passive_pm=0,passive_ammo=0;
+    if(!personal::valid(state)||!state.health||state.outfit||state.detector||!state.money)return false;
+    unsigned pm=0,passive_ammo=0;
+    bool matching_hand=!state.hand;
     for(const auto& item:state.items){
         if(item.kind==personal::Kind::pm){
-            if(++passive_pm>1||item.count!=1)return false;
+            if(++pm>1||item.count!=1)return false;
+            matching_hand=matching_hand||item.id==state.hand;
         }else if(item.kind==personal::Kind::ammo9x18){
             if(++passive_ammo>1||item.count>64)return false;
         }else if(std::find(resident_inventory::supplies.begin(),resident_inventory::supplies.end(),item.kind)==resident_inventory::supplies.end())return false;
     }
-    return managed_carry_units(state)<=personal::capacity;
+    return matching_hand&&managed_carry_units(state)<=personal::capacity;
 }
-// The legacy diagnostic book has no native passive equipment provider.
-// Reject known-money, unequipped PM/ammo groups even if their managed shape
-// is invalid; a corrupt managed row must not fall through to logical gear.
-// The historical equipped standard starter and one-medkit rule stay intact.
+// The legacy diagnostic book has no native equipment provider. Known-money
+// PM/ammo rows with no other equipped gear can represent an actual managed
+// group (including an active PM); the old format cannot distinguish them
+// from logical-only gear. Fail closed, even for an invalid managed shape.
+// Historical unknown-money profiles and the one-medkit rule stay intact.
 inline bool legacy_state(const personal::State& state){
     if(!personal::valid(state)||medkit_count(state)>1)return false;
-    return !state.money||state.hand||state.outfit||state.detector||std::none_of(state.items.begin(),state.items.end(),[](const auto& row){return row.kind==personal::Kind::pm||row.kind==personal::Kind::ammo9x18;});
+    return !state.money||state.outfit||state.detector||std::none_of(state.items.begin(),state.items.end(),[](const auto& row){return row.kind==personal::Kind::pm||row.kind==personal::Kind::ammo9x18;});
 }
 inline bool exact_group(const personal::CheckpointResult& result,const personal::Binding& member,bool managed=false){
     if(result.status!=personal::Status::restored||result.members.size()!=1)return false;

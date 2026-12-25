@@ -38,7 +38,7 @@ public:
 inline Journal& journal(){static Journal j;return j;}
 
 inline std::optional<Plan> project(const personal::State& before){
-    if(!pending_inventory::managed_state(before)||before.hand)return {};
+    if(!pending_inventory::managed_state(before))return {};
     const personal::Item* pm=nullptr;const personal::Item* ammo=nullptr;
     for(const auto& row:before.items){
         if(row.kind==personal::Kind::pm){if(pm)return {};pm=&row;}

@@ -38,7 +38,10 @@ struct MintReward {
 // Retain its real birth through the stock adoption and ordinary NPC receipt.
 inline bool handoff_supply(personal::Kind kind)noexcept{return kind==personal::Kind::medkit||kind==personal::Kind::bandage;}
 inline bool unique_handoff_supply(const personal::State& state,personal::Kind kind)noexcept{
-    if(!handoff_supply(kind))return false;
+    // The existing stock NPC receipt provider has been reviewed for the
+    // passive hand only. Active PM custody can witness info/money, but no
+    // original NPC handoff may consume or move a supply in this state yet.
+    if(state.hand||!handoff_supply(kind))return false;
     unsigned count=0;for(const auto& item:state.items)if(item.kind==kind)count+=item.count;
     return count==1;
 }
@@ -190,7 +193,9 @@ struct Bag{
 inline bool verified_supply_bag(const Bag& b){
     // Full native custody already audited CActor/CSE child identity and
     // actual ownership. Reuse the durable managed state contract, including
-    // its optional single passive PM and cartridge-counted native ammo box.
+    // its exact passive or active PM slot and cartridge-counted ammo box.
+    // A native sample must prove that slot; the value predicate alone is
+    // never an equipment grant.
     return b.custody&&pending_inventory::managed_state(*b.custody)&&b.custody->money&&*b.custody->money==b.money&&
         pending_inventory::managed_carry_units(*b.custody)==b.items.size();
 }
@@ -266,7 +271,7 @@ struct Delivery{
     lifetime::Mark birth,bag;std::uint64_t serial{};personal::Kind kind=personal::Kind::medkit;
 };
 inline bool matches_delivery(const ItemPayment& p,const Scope& s,const Delivery& x){
-    if(!managed_supply::debit::valid(p.plan)||!handoff_supply(p.plan.kind)||p.plan.count!=1||!x.serial||x.kind!=p.plan.kind)return false;
+    if(!managed_supply::debit::valid(p.plan)||!unique_handoff_supply(p.plan.before,p.plan.kind)||p.plan.count!=1||!x.serial||x.kind!=p.plan.kind)return false;
     const auto& item=p.plan.units.front();return x.item==item.native&&x.item_entity==item.entity&&x.birth.same(item.birth)&&
         x.bag.same(p.plan.owner)&&x.npc==s.npc&&x.npc_object==s.contact&&x.npc_entity==p.npc_entity;
 }

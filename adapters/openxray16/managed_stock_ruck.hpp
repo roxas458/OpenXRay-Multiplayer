@@ -14,6 +14,8 @@
 #include "managed_stock_pm.hpp"
 #include "managed_stock_ammo.hpp"
 #include "managed_pm_reload.hpp"
+#include "managed_pm_hand.hpp"
+#include "managed_ruck_layout.hpp"
 #include <type_traits>
 #include <typeinfo>
 
@@ -94,15 +96,16 @@ private:
     }
     bool shape_empty() const {
         if(inv_.GetOwner()!=static_cast<CInventoryOwner*>(&actor_)||!inv_.m_ruck.empty()||!inv_.m_all.empty()||!se_.children.empty()||
-           !inv_.m_belt.empty()||actor_.get_money()!=0||se_.m_dwMoney||inv_.GetActiveSlot()!=NO_ACTIVE_SLOT||inv_.GetNextActiveSlot()!=NO_ACTIVE_SLOT)return false;
+           !inv_.m_belt.empty()||!inv_.m_activ_last_items.empty()||actor_.get_money()!=0||se_.m_dwMoney||inv_.GetActiveSlot()!=NO_ACTIVE_SLOT||inv_.GetNextActiveSlot()!=NO_ACTIVE_SLOT||
+           inv_.GetPrevActiveSlot()!=NO_ACTIVE_SLOT||inv_.ItemFromSlot(NO_ACTIVE_SLOT))return false;
         if(inv_.LastSlot()>personal::capacity)return false;
         for(u16 slot=inv_.FirstSlot();slot<=inv_.LastSlot();++slot)if(inv_.ItemFromSlot(slot))return false;
         return true;
     }
-    bool unit_ok(const Unit& u,bool linked,bool in_escrow=false) const {
+    bool unit_ok(const Unit& u,bool linked,bool in_escrow=false,bool held=false) const {
         if(!u.local||!u.entity||!u.born.mark().alive()||settings_!=pSettings)return false;
         const bool pm=u.kind==personal::Kind::pm,ammo=u.kind==personal::Kind::ammo9x18;
-        const auto* r=resident_inventory::recipe(u.kind);if((!pm&&!ammo&&!r)||((pm||ammo)&&in_escrow))return false;
+        const auto* r=resident_inventory::recipe(u.kind);if((!pm&&!ammo&&!r)||((pm||ammo)&&in_escrow)||(held&&(!pm||!linked||in_escrow)))return false;
         constexpr u32 stripped=CSE_ALifeObject::flCanSave|CSE_ALifeObject::flInteractive|CSE_ALifeObject::flUsefulForAI|CSE_ALifeObject::flVisibleForAI;
         if(u.entity->m_flags.get()!=(u.world_flags&~stripped))return false;
         // Same complete real private object/CSE ownership proof for every
@@ -117,8 +120,8 @@ private:
            e.m_story_id!=INVALID_STORY_ID||e.m_spawn_story_id!=INVALID_SPAWN_STORY_ID||e.m_tSpawnID!=ALife::_SPAWN_ID(-1)||e.RespawnTime||
            !e.client_data.empty()||e.m_ini_file||e.m_ini_string.size())return false;
         if(pm){
-            // No fake held/active slot: exact native CWeaponPM and its real
-            // CSE magazine + condition must agree, never the source profile alone.
+            // Exact native CWeaponPM and its real slot/magazine/condition
+            // must agree with the native CSE, never the source profile alone.
             const auto actual=pm_exact(*u.local,e,u.logical);
             if(!actual||actual->kind!=personal::Kind::pm||actual->id!=u.logical||actual->count!=1)return false;
         }else if(ammo){
@@ -132,7 +135,49 @@ private:
         if(!linked)return !u.ticket&&e.ID==UINT16_MAX&&!e.owner&&e.ID_Parent==UINT16_MAX&&!o.H_Parent()&&!i.m_pInventory&&i.CurrPlace()==eItemPlaceUndefined;
         if(!u.ticket||!e.ID||e.ID==UINT16_MAX||o.ID()!=e.ID||e.owner!=&client_)return false;
         if(in_escrow)return e.ID_Parent==UINT16_MAX&&!o.H_Parent()&&!i.m_pInventory&&i.CurrPlace()==eItemPlaceUndefined;
-        return e.ID_Parent==se_.ID&&o.H_Parent()==&actor_&&i.m_pInventory==&inv_&&i.CurrPlace()==eItemPlaceRuck;
+        return e.ID_Parent==se_.ID&&o.H_Parent()==&actor_&&i.m_pInventory==&inv_&&
+            (held?(i.CurrPlace()==eItemPlaceSlot&&i.CurrSlot()==INV_SLOT_2&&inv_.GetActiveSlot()==INV_SLOT_2&&inv_.ItemFromSlot(INV_SLOT_2)==&i):i.CurrPlace()==eItemPlaceRuck);
+    }
+    // Derive the sole possible held unit from the REAL native inventory slot,
+    // not the serialized profile or a network-reported weapon. No other slot
+    // is admitted in this closed managed bag. Actual PM state is checked by
+    // unit_ok/pm_exact; this is only its native ordered roster index.
+    std::optional<RuckLayout> stock_layout()const{
+        RuckLayout layout{units_.size(),{},pending_?std::optional<std::size_t>(pending_->index):std::nullopt};
+        const auto active=inv_.GetActiveSlot();
+        if(inv_.LastSlot()>personal::capacity||inv_.GetNextActiveSlot()!=active||inv_.GetPrevActiveSlot()!=NO_ACTIVE_SLOT||
+           inv_.ItemFromSlot(NO_ACTIVE_SLOT)||(active!=NO_ACTIVE_SLOT&&active!=INV_SLOT_2))return {};
+        auto* held=active==INV_SLOT_2?inv_.ItemFromSlot(active):nullptr;
+        if(active!=NO_ACTIVE_SLOT&&!held)return {};
+        for(u16 slot=inv_.FirstSlot();slot<=inv_.LastSlot();++slot){
+            const auto* item=inv_.ItemFromSlot(slot);
+            if(item&&(slot!=active||item!=held))return {};
+        }
+        if(held){
+            for(std::size_t n=0;n<units_.size();++n){const auto& u=units_[n];
+                if(u.local&&&u.local->item()==held){if(layout.held||u.kind!=personal::Kind::pm)return {};layout.held=n;}}
+            if(!layout.held)return {};
+        }
+        return layout.valid()?std::optional<RuckLayout>(layout):std::nullopt;
+    }
+    bool change_native_hand(std::size_t at,bool equip,const personal::Item& expected,const Exact& actual){
+        if(!actual||pending_||!shape(se_)||at>=units_.size())return false;
+        auto layout=stock_layout();auto& u=units_[at];auto* pm=dynamic_cast<LocalPM*>(u.local.get());
+        if(!layout||!pm||!u.ticket||u.kind!=personal::Kind::pm||u.logical!=expected.id||!actual(*u.entity)||
+           (equip?bool(layout->held):(layout->held!=std::optional<std::size_t>(at))))return false;
+        const auto row=pm_exact(*u.local,*u.entity,u.logical);if(!row||!(*row==expected))return false;
+        const auto offset=layout->ruck_before(at);
+        if(equip?(offset>=inv_.m_ruck.size()||inv_.m_ruck[offset]!=&u.local->item()):
+            (offset>inv_.m_ruck.size()||inv_.m_ruck.capacity()<layout->all_count()))return false;
+        // Real private native slot change; LocalPM checks exact stock owner,
+        // slot flags and active state, and supplies a precise same-unit inverse.
+        if(!pm->set_hand(inv_,*u.entity,expected,equip,offset))return false;
+        try{if(shape(se_)&&actual(*u.entity))return true;}catch(...){ }
+        // If a later exact bag proof fails, return the actual same slot/item
+        // to its previous state before allowing a refused operation.
+        try{if(!pm->set_hand(inv_,*u.entity,expected,!equip,offset)||!shape(se_))std::terminate();}
+        catch(...){std::terminate();}
+        return false;
     }
     std::optional<TransferReceipt> move_unit(StockRuck& target,std::size_t n,u16 keep_logical,
         const TransferScope& scope,const Exact& exact,const std::function<bool()>& current,std::optional<std::size_t> put_back={}){
@@ -184,6 +229,8 @@ private:
         try{target.units_.reserve(size);target.inv_.m_all.reserve(size);target.inv_.m_ruck.reserve(size);target.se_.children.reserve(size);}
         catch(...){return {};}
         if(!scope.owner.alive()||!shape(se_)||!target.shape(target.se_)||!exact(*candidate.entity))return {};
+        const auto source_layout=stock_layout(),target_layout=target.stock_layout();if(!source_layout||!target_layout)return {};
+        const auto source_ruck=source_layout->ruck_before(n),target_ruck=target_layout->ruck_before(at);
         const auto native=candidate.entity->ID;const auto unit=candidate.born.mark();
         auto ticket=scope.gate.move_child(scope.owner,
             {scope.source,se_.ID,static_cast<CSE_Abstract*>(&se_),static_cast<IClient*>(&client_)},
@@ -192,11 +239,11 @@ private:
         if(!ticket)return {}; // no post-move callback, allocation or script
         static_assert(std::is_nothrow_move_constructible_v<Unit>&&std::is_nothrow_move_assignable_v<Unit>);
         auto moved=std::move(candidate);units_.erase(units_.begin()+n);
-        inv_.m_all.erase(inv_.m_all.begin()+n);inv_.m_ruck.erase(inv_.m_ruck.begin()+n);se_.children.erase(se_.children.begin()+n);
+        inv_.m_all.erase(inv_.m_all.begin()+n);inv_.m_ruck.erase(inv_.m_ruck.begin()+source_ruck);se_.children.erase(se_.children.begin()+n);
         auto& item=moved.local->item();auto& entity=*moved.entity;
         moved.logical=logical;moved.ticket=*ticket;moved.local->parent(&target.actor_);
         item.m_pInventory=&target.inv_;entity.owner=&target.client_;entity.ID_Parent=target.se_.ID;
-        target.inv_.m_all.insert(target.inv_.m_all.begin()+at,&item);target.inv_.m_ruck.insert(target.inv_.m_ruck.begin()+at,&item);
+        target.inv_.m_all.insert(target.inv_.m_all.begin()+at,&item);target.inv_.m_ruck.insert(target.inv_.m_ruck.begin()+target_ruck,&item);
         target.se_.children.insert(target.se_.children.begin()+at,native);target.units_.insert(target.units_.begin()+at,std::move(moved));
         inv_.CalcTotalWeight();inv_.InvalidateState();target.inv_.CalcTotalWeight();target.inv_.InvalidateState();
         if(!shape(se_)||!target.shape(target.se_))std::terminate(); // impossible after the prechecked synchronous pointer edits
@@ -264,8 +311,8 @@ public:
         units_=std::move(next);return true;
     }
     static bool managed_state_ok(const personal::State& s){return pending_inventory::managed_state(s);}
-    bool link(const Assign& put,const Remove& remove){
-        if(!shape_empty()||attached_||!put||!remove||!managed_state_ok(source_))return false;
+    bool link(const Assign& put,const Remove& remove,const Exact& actual={}){
+        if(!shape_empty()||attached_||!put||!remove||!managed_state_ok(source_)||(source_.hand&&!actual))return false;
         std::size_t n=0;
         for(;n<units_.size();++n){
             auto& u=units_[n];
@@ -280,21 +327,32 @@ public:
             u.local->parent(&actor_);i.m_pInventory=&inv_;i.m_ItemCurrPlace.type=eItemPlaceRuck;
             e.owner=&client_;e.ID_Parent=se_.ID;inv_.m_all.push_back(&i);inv_.m_ruck.push_back(&i);se_.children.push_back(e.ID);
         }
-        money_=*source_.money;se_.m_dwMoney=money_;inv_.CalcTotalWeight();inv_.InvalidateState();attached_=true;return true;
+        money_=*source_.money;se_.m_dwMoney=money_;inv_.CalcTotalWeight();inv_.InvalidateState();attached_=true;
+        if(source_.hand){
+            const auto unit=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return u.kind==personal::Kind::pm&&u.logical==source_.hand;});
+            const auto row=std::find_if(source_.items.begin(),source_.items.end(),[&](const personal::Item& i){return i.kind==personal::Kind::pm&&i.id==source_.hand;});
+            bool equipped=false;
+            try{equipped=unit!=units_.end()&&row!=source_.items.end()&&change_native_hand(unit-units_.begin(),true,*row,actual);}catch(...){ }
+            if(!equipped){
+                // No partially attached restore ever leaves prepare/link.
+                // Only the same exact native child inverse may undo it.
+                if(!unlink(remove,actual))std::terminate();return false;
+            }
+        }
+        return true;
     }
     bool shape(const CSE_ALifeCreatureActor& row)const{
         if(pending_&&(pending_->index>=units_.size()||!pending_->transaction.mark().alive()))return false;
-        const auto carried=units_.size()-(pending_?1u:0u);
+        const auto layout=stock_layout();if(!layout)return false;
         if(!attached_||&row!=&se_||settings_!=pSettings||row.owner!=&client_||client_.owner!=&row||se_.m_dwMoney!=money_||
-           actor_.get_money()!=money_||inv_.GetOwner()!=static_cast<const CInventoryOwner*>(&actor_)||
-           actor_.ID()!=se_.ID||inv_.m_all.size()!=carried||inv_.m_ruck.size()!=carried||row.children.size()!=carried||
-           !inv_.m_belt.empty()||inv_.GetActiveSlot()!=NO_ACTIVE_SLOT||inv_.GetNextActiveSlot()!=NO_ACTIVE_SLOT)return false;
-        if(inv_.LastSlot()>personal::capacity)return false;
-        for(u16 slot=inv_.FirstSlot();slot<=inv_.LastSlot();++slot)if(inv_.ItemFromSlot(slot))return false;
-        for(std::size_t n=0,k=0;n<units_.size();++n){
-            const auto& u=units_[n];bool outside=pending_&&n==pending_->index;
-            if(!unit_ok(u,true,outside))return false;
-            if(!outside){if(inv_.m_all[k]!=&u.local->item()||inv_.m_ruck[k]!=&u.local->item()||se_.children[k]!=u.entity->ID)return false;++k;}
+           actor_.get_money()!=money_||inv_.GetOwner()!=static_cast<const CInventoryOwner*>(&actor_)||actor_.ID()!=se_.ID||
+           inv_.m_all.size()!=layout->all_count()||inv_.m_ruck.size()!=layout->ruck_count()||row.children.size()!=layout->all_count()||!inv_.m_belt.empty()||!inv_.m_activ_last_items.empty())return false;
+        for(std::size_t n=0;n<units_.size();++n){
+            const auto& u=units_[n];const bool outside=layout->escrow&&*layout->escrow==n,held=layout->held&&*layout->held==n;
+            if(!unit_ok(u,true,outside,held))return false;
+            if(outside)continue;
+            const auto k=layout->all_before(n),r=layout->ruck_before(n);
+            if(inv_.m_all[k]!=&u.local->item()||se_.children[k]!=u.entity->ID||(!held&&inv_.m_ruck[r]!=&u.local->item()))return false;
         }
         return true;
     }
@@ -307,8 +365,9 @@ public:
         const auto found=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return u.logical==logical&&u.kind==kind;});
         if(found==units_.end()||!actual(*found->entity))return {};
         const auto n=std::size_t(found-units_.begin());auto& item=found->local->item();
+        const auto layout=stock_layout();if(!layout)return {};const auto ruck_at=layout->ruck_before(n);
         pending_.emplace(Pending{n,{}}); // allocate the new one-shot generation before relinquishing custody
-        inv_.m_all.erase(inv_.m_all.begin()+n);inv_.m_ruck.erase(inv_.m_ruck.begin()+n);se_.children.erase(se_.children.begin()+n);
+        inv_.m_all.erase(inv_.m_all.begin()+n);inv_.m_ruck.erase(inv_.m_ruck.begin()+ruck_at);se_.children.erase(se_.children.begin()+n);
         found->local->parent(nullptr);item.m_pInventory=nullptr;item.m_ItemCurrPlace.type=eItemPlaceUndefined;found->entity->ID_Parent=UINT16_MAX;
         inv_.CalcTotalWeight();inv_.InvalidateState();
         return Withdrawal(pending_->transaction.mark(),found->born.mark());
@@ -318,10 +377,11 @@ public:
         const auto n=pending_->index;auto& u=units_[n];auto& item=u.local->item();
         if(!u.born.mark().same(receipt.unit_)||!actual(*u.entity)||inv_.m_all.capacity()<units_.size()||
            inv_.m_ruck.capacity()<units_.size()||se_.children.capacity()<units_.size())return false;
+        const auto layout=stock_layout();if(!layout)return false;const auto ruck_at=layout->ruck_before(n);
         // Exact inverse, retaining native ID, life, pointer, count, order and
         // origin. Erasing above preserves vector capacity, no allocations here.
         u.local->parent(&actor_);item.m_pInventory=&inv_;item.m_ItemCurrPlace.type=eItemPlaceRuck;u.entity->ID_Parent=se_.ID;
-        inv_.m_all.insert(inv_.m_all.begin()+n,&item);inv_.m_ruck.insert(inv_.m_ruck.begin()+n,&item);se_.children.insert(se_.children.begin()+n,u.entity->ID);
+        inv_.m_all.insert(inv_.m_all.begin()+n,&item);inv_.m_ruck.insert(inv_.m_ruck.begin()+ruck_at,&item);se_.children.insert(se_.children.begin()+n,u.entity->ID);
         pending_.reset();inv_.CalcTotalWeight();inv_.InvalidateState();return true;
     }
     bool cancel_pending(const Exact& actual){
@@ -335,8 +395,9 @@ public:
         // permille in the solver's float arithmetic, not 2 as in double.
         const auto alive=guest_motion::living_health(actor_.GetfHealth());
         if(!alive||alive!=guest_motion::living_health(se_.get_health()))return {};
-        personal::State s;s.health=*alive;
-        s.money=money_;
+        const auto layout=stock_layout();if(!layout)return {};
+        personal::State s;s.health=*alive;s.money=money_;
+        if(layout->held)s.hand=units_[*layout->held].logical;
         for(const auto& u:units_){if(!actual(*u.entity))return {};
             if(u.kind==personal::Kind::pm){
                 const auto row=pm_exact(*u.local,*u.entity,u.logical);
@@ -390,7 +451,8 @@ public:
         // index order; untouched local pointers, order, ID and money remain.
         while(n){
             const auto at=selected[--n];auto& u=units_[at];auto& item=u.local->item();auto& entity=*u.entity;
-            inv_.m_all.erase(inv_.m_all.begin()+at);inv_.m_ruck.erase(inv_.m_ruck.begin()+at);se_.children.erase(se_.children.begin()+at);
+            const auto layout=stock_layout();if(!layout)std::terminate();const auto ruck_at=layout->ruck_before(at);
+            inv_.m_all.erase(inv_.m_all.begin()+at);inv_.m_ruck.erase(inv_.m_ruck.begin()+ruck_at);se_.children.erase(se_.children.begin()+at);
             u.local->parent(nullptr);item.m_pInventory=nullptr;item.m_ItemCurrPlace.type=eItemPlaceUndefined;
             entity.owner=nullptr;entity.ID_Parent=UINT16_MAX;
             // Under the exclusive owner-frame witness this must be the same
@@ -403,6 +465,29 @@ public:
         inv_.CalcTotalWeight();inv_.InvalidateState();
         const auto after=capture(actual);
         return after&&*after==plan.after;
+    }
+    // Exact private hand transaction. A real existing PM is moved between
+    // the native ruck and the sole reviewed native active idle slot. Never
+    // initiates stock firing, global HUD, or a new weapon/equipment grant.
+    hand::Outcome set_carried_pm_hand(const personal::State& expected,bool equip,const Exact& actual,const Own& owned){
+        using S=hand::Status;
+        if(!actual||!owned||pending_||world_drop::journal().blocked()||world_pickup::journal().blocked()||npc_handoff::journal().blocked())return {};
+        try{
+            auto before=capture(actual);if(!before||!(*before==expected))return {};
+            const auto projected=hand::project(*before,equip);if(!projected)return {S::denied,std::move(before)};
+            const u16 id=equip?projected->hand:before->hand;
+            auto it=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return u.kind==personal::Kind::pm&&u.logical==id;});
+            if(it==units_.end()||!it->ticket||!owned(*it->entity,*it->ticket,it->born.mark())||!actual(*it->entity))return {};
+            const auto row=pm_exact(*it->local,*it->entity,it->logical);if(!row)return {};
+            const auto at=static_cast<std::size_t>(it-units_.begin());
+            if(!change_native_hand(at,equip,*row,actual)){
+                auto unchanged=capture(actual);return unchanged&&*unchanged==*before?hand::Outcome{S::denied,std::move(unchanged)}:hand::Outcome{S::recovery,{}};
+            }
+            auto after=capture(actual);
+            if(after&&*after==*projected&&owned(*it->entity,*it->ticket,it->born.mark()))return {S::applied,std::move(after)};
+            if(!change_native_hand(at,!equip,*row,actual))return {S::recovery,{}};
+            auto restored=capture(actual);return restored&&*restored==*before?hand::Outcome{S::denied,std::move(restored)}:hand::Outcome{S::recovery,{}};
+        }catch(...){return {S::recovery,{}};}
     }
     // Genuine PRIVATE owner-frame refill. No active slot, animation,
     // generic stock reload/script/shot, peer-selected item or ammo grant.
@@ -481,10 +566,11 @@ public:
                 // Only an ACTUALLY empty box is retired. Same exact stock
                 // private parent/child inverse as ordinary supply debit;
                 // the weapon and every unrelated native object remain.
+                const auto layout=stock_layout();if(!layout)return inverse();const auto ruck_at=layout->ruck_before(ammo_at);
                 if(box->m_boxCurr||entity->a_elapsed||box->Useful()||inv_.m_all[ammo_at]!=&ammo.local->item()||
-                   inv_.m_ruck[ammo_at]!=&ammo.local->item()||se_.children[ammo_at]!=entity->ID)return inverse();
+                   ruck_at>=inv_.m_ruck.size()||inv_.m_ruck[ruck_at]!=&ammo.local->item()||se_.children[ammo_at]!=entity->ID)return inverse();
                 committed_empty=true;
-                auto& item=ammo.local->item();inv_.m_all.erase(inv_.m_all.begin()+ammo_at);inv_.m_ruck.erase(inv_.m_ruck.begin()+ammo_at);
+                auto& item=ammo.local->item();inv_.m_all.erase(inv_.m_all.begin()+ammo_at);inv_.m_ruck.erase(inv_.m_ruck.begin()+ruck_at);
                 se_.children.erase(se_.children.begin()+ammo_at);ammo.local->parent(nullptr);item.m_pInventory=nullptr;item.m_ItemCurrPlace.type=eItemPlaceUndefined;
                 entity->owner=nullptr;entity->ID_Parent=UINT16_MAX;
                 // A failed exact native registry inverse cannot be replayed
@@ -525,10 +611,12 @@ public:
         if(!u.ticket||u.entity->ID==key.id){if(!u.ticket||!remove(*u.entity,*u.ticket))std::terminate();return false;}
         const auto at=static_cast<std::size_t>(std::upper_bound(units_.begin(),units_.end(),logical,
             [](u16 id,const Unit& value){return id<value.logical;})-units_.begin());
+        const auto layout=stock_layout();if(!layout){if(!remove(*u.entity,*u.ticket))std::terminate();return false;}
+        const auto ruck_at=layout->ruck_before(at);
         auto& i=u.local->item();auto& entity=*u.entity;
         u.local->object().setID(entity.ID);u.local->parent(&actor_);i.m_pInventory=&inv_;i.m_ItemCurrPlace.type=eItemPlaceRuck;
         entity.owner=&client_;entity.ID_Parent=se_.ID;
-        inv_.m_all.insert(inv_.m_all.begin()+at,&i);inv_.m_ruck.insert(inv_.m_ruck.begin()+at,&i);se_.children.insert(se_.children.begin()+at,entity.ID);
+        inv_.m_all.insert(inv_.m_all.begin()+at,&i);inv_.m_ruck.insert(inv_.m_ruck.begin()+ruck_at,&i);se_.children.insert(se_.children.begin()+at,entity.ID);
         units_.insert(units_.begin()+at,std::move(u));inv_.CalcTotalWeight();inv_.InvalidateState();
         const auto after=capture(exact);return after&&*after==*result;
     }
@@ -576,6 +664,9 @@ public:
     bool unlink(const Remove& remove,const Exact& exact){
         if(!remove||!exact||!cancel_pending(exact)||!shape(se_))return false;
         for(const auto& u:units_)if(!exact(*u.entity))return false;
+        const auto layout=stock_layout();if(!layout)return false;
+        if(layout->held){const auto at=*layout->held;auto& u=units_[at];const auto row=pm_exact(*u.local,*u.entity,u.logical);
+            if(!row||!change_native_hand(at,false,*row,exact))return false;}
         inv_.m_all.clear();inv_.m_ruck.clear();se_.children.clear();
         for(auto& u:units_){auto& e=*u.entity;auto& i=u.local->item();u.local->parent(nullptr);
             i.m_pInventory=nullptr;i.m_ItemCurrPlace.type=eItemPlaceUndefined;e.owner=nullptr;e.ID_Parent=UINT16_MAX;

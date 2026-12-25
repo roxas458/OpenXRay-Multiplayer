@@ -12,10 +12,10 @@ provider=read(a+"pending_inventory_activation.hpp")
 units=between(provider,"inline unsigned managed_unit_count(","inline bool managed_state(")
 ordered(units,"row.kind==personal::Kind::ammo9x18?1u:row.count","managed_carry_units(","units+=managed_unit_count(row)")
 shape=between(provider,"inline bool managed_state(","inline bool legacy_state(")
-ordered(shape,"personal::valid(state)","!state.health","state.hand","state.outfit","state.detector","!state.money",
-        "personal::Kind::pm","++passive_pm>1","item.count!=1","personal::Kind::ammo9x18","++passive_ammo>1","item.count>64","resident_inventory::supplies","managed_carry_units(state)<=personal::capacity")
+ordered(shape,"personal::valid(state)","!state.health","state.outfit","state.detector","!state.money","bool matching_hand=!state.hand",
+        "personal::Kind::pm","++pm>1","item.count!=1","matching_hand=matching_hand||item.id==state.hand","personal::Kind::ammo9x18","++passive_ammo>1","item.count>64","resident_inventory::supplies","matching_hand&&managed_carry_units(state)<=personal::capacity")
 legacy=between(provider,"inline bool legacy_state(","using Witness=")
-ordered(legacy,"personal::valid(state)","medkit_count(state)>1","!state.money||state.hand||state.outfit||state.detector","row.kind==personal::Kind::pm||row.kind==personal::Kind::ammo9x18",
+ordered(legacy,"personal::valid(state)","medkit_count(state)>1","!state.money||state.outfit||state.detector","row.kind==personal::Kind::pm||row.kind==personal::Kind::ammo9x18",
         "managed?managed_state(row.state):legacy_state(row.state)")
 profile=read("core/include/oxrmp/personal_profile.hpp")
 valid=between(profile,"inline bool valid(const State&","inline State starter()")
@@ -44,4 +44,6 @@ catalog=between(supplies,"supplies{{","}};")
 assert "Kind::pm" not in catalog and "Kind::ammo9x18" not in catalog
 debit=read(a+"managed_supply_debit.hpp")
 ordered(debit,"bool supply(","resident_inventory::supplies", "project(","!supply(kind)","auto after=before","pending_inventory::managed_state(after)")
-print("PASSIVE_PM_CHECKPOINT_SOURCE_OK exact passive PM and one ammo box, physical-unit count, no default/returning/equip grant; existing codec, immutable group and recovery routes")
+pickup=read(a+"managed_world_drop.hpp")
+ordered(pickup,"inline std::optional<personal::State> project(","pending_inventory::managed_state(before)","auto next=before")
+print("PASSIVE_PM_CHECKPOINT_SOURCE_OK one exact optional active PM and one ammo box, physical-unit count, no default/returning/equip grant; supply projections preserve exact equipment, existing codec and recovery routes")

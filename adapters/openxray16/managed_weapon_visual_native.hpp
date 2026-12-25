@@ -1,5 +1,6 @@
 #pragma once
 #include "stock_weapon_animation_native.hpp"
+#include "managed_stock_pm.hpp"
 #include "oxrmp/native_guest_actor.hpp"
 #include "Level.h"
 #include "xrServer.h"
@@ -24,13 +25,48 @@ inline bool held_custody(const CActor& actor,const native_guest_actor::Observati
         std::count(se->children.begin(),se->children.end(),held->ID)==1&&held->s_name.c_str()&&object.cNameSect().c_str()&&
         !std::strcmp(held->s_name.c_str(),object.cNameSect().c_str());
 }
-struct Sample {std::optional<stock_weapon_animation::Actual> held;bool operator==(const Sample& s)const{return held==s.held;}};
+// Protected native PMs are deliberately not Ready/public objects. This
+// distinct branch rechecks the SAME actual private slot, loaded local model
+// and exact live CSE owner chain; never infer a visual from a profile row.
+inline std::optional<stock_weapon_animation::Actual> private_pm(const CActor& actor,const native_guest_actor::Observation& pose,const CInventoryItem& item){
+    const auto* pm=dynamic_cast<const managed_supply::LocalPM*>(&item);
+    if(!pm||!g_pGameLevel||!Level().Server||actor.ID()!=pose.id||&actor==g_actor||actor.ID()==0||
+       !Level().Objects.OXRMP_ExactHostParticipant(&actor)||Level().Objects.net_Find(actor.ID()))return {};
+    const auto& inv=actor.inventory();const auto& object=item.object();
+    if(inv.GetActiveSlot()!=INV_SLOT_2||inv.GetNextActiveSlot()!=INV_SLOT_2||item.CurrSlot()!=INV_SLOT_2||
+       item.CurrPlace()!=eItemPlaceSlot||inv.ActiveItem()!=&item||item.m_pInventory!=&inv||object.H_Parent()!=&actor||
+       object.getReady()||object.getDestroy()||object.is_spawned()||object.getEnabled()||object.getVisible()||
+       object.ID()==0||object.ID()==UINT16_MAX||Level().Objects.net_Find(object.ID())||
+       std::count(inv.m_all.begin(),inv.m_all.end(),&item)!=1||std::count(inv.m_ruck.begin(),inv.m_ruck.end(),&item))return {};
+    auto& host=*Level().Server;
+    const auto* se=dynamic_cast<const CSE_ALifeCreatureActor*>(host.ID_to_entity(actor.ID()));
+    const auto* held=dynamic_cast<const CSE_ALifeItemWeaponMagazined*>(host.ID_to_entity(object.ID()));
+    if(!(se&&held&&se->ID==actor.ID()&&se->owner&&se->owner->ID.value()==pose.native_client&&se->owner->owner==se&&
+         held->ID==object.ID()&&held->owner==se->owner&&held->ID_Parent==se->ID&&
+         std::count(se->children.begin(),se->children.end(),held->ID)==1&&pm->held_exact(*held)))return {};
+    // The pinned animation_slot accessor is non-const but only reads the
+    // actual locally loaded animation group; held_exact verifies its config.
+    const auto group=const_cast<managed_supply::LocalPM*>(pm)->animation_slot();
+    const auto movement=actor.MovingState();
+    stock_weapon_animation::State state{group,bool(movement&mcCrouch),false,false,!(movement&mcClimb),stock_weapon_animation::Phase::idle};
+    const auto held_id=section_id(pm->cNameSect().c_str());const auto model=stock_weapon_animation::actual_held_model(*pm);
+    if(!held_id||!model||!stock_weapon_animation::valid(state))return {};
+    return stock_weapon_animation::Actual{state,held_id,model,0,true,object.ID()};
+}
+struct Sample {
+    std::optional<stock_weapon_animation::Actual> held;bool private_pm{};
+    bool operator==(const Sample& s)const{return held==s.held&&private_pm==s.private_pm;}
+};
 inline std::optional<Sample> sample(const CActor& actor,const native_guest_actor::Observation& pose){
     const auto& inv=actor.inventory();const auto slot=inv.GetActiveSlot();
     if(slot==NO_ACTIVE_SLOT)return Sample{};
     if(slot>inv.LastSlot())return {};
     const auto* item=inv.ActiveItem();
     if(!item)return Sample{}; // actual empty hand, never an item selector
+    if(dynamic_cast<const managed_supply::LocalPM*>(item)){
+        const auto actual=private_pm(actor,pose,*item);if(!actual)return {};
+        return Sample{actual,true};
+    }
     if(!held_custody(actor,pose,*item))return {};
     const auto actual=stock_weapon_animation::actor_item(actor,*item);if(!actual)return {};
     return actual->visible?std::optional<Sample>(Sample{actual}):std::optional<Sample>(Sample{});

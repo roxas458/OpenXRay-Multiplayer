@@ -1,4 +1,4 @@
-# Managed passive PM: exact durable checkpoint compatibility
+# Managed PM: exact durable checkpoint compatibility
 
 The existing personal profile codec and immutable common-group format already
 record local row ID, kind, condition, count and loaded rounds. There is no
@@ -7,10 +7,14 @@ starter kit. A distinct optional first-armed mode is described below. A future a
 group through the trusted actual stock custody provider or the exact prior
 sealed group for those stock save bytes.
 
-The managed checkpoint predicate now permits at most one passive PM row
-(count one), within the existing personal condition/rounds bounds. The row
-counts towards the same 64 native item units. The hand, outfit and detector
-remain zero. One optional passive 9x18 ammo row represents a single actual
+The managed checkpoint predicate permits at most one PM row (count one),
+within the existing personal condition/rounds bounds. The row counts towards
+the same 64 native item units. A nonzero hand must be that exact personal
+PM row ID, never a remote/stock ID, and the actual native provider must prove
+one real protected pistol slot and derive the hand from it on capture. Outfit
+and detector remain zero. Both first-start recipes remain unequipped; an
+already sealed active group can be restored only if native custody really
+restores that exact stock slot, not by copying a numeric hand field. One optional passive 9x18 ammo row represents a single actual
 stock box holding 1..64 cartridges, pristine condition, zero loaded rounds. Its
 physical unit cost is one, not the cartridge count. The native provider must
 independently verify the real box capacity and exact cartridge state; this
@@ -31,11 +35,13 @@ load, cold host startup and returning guest join. Thus an exact passive item
 row (including different actual wear and loaded rounds in older/newer groups)
 is not replaced with the latest export or a default. The separate legacy
 diagnostic book has no native PM provider and refuses a managed-shaped
-known-money unequipped PM/ammo group rather than silently presenting it as logical-only
-gear. Its standard historical starter and one-medkit contract are unchanged.
+known-money PM/ammo group without other equipped gear rather than silently presenting it as logical-only
+gear. An old unknown-money standard starter remains compatible; an ambiguous
+known-money logical-only equipped PM group is refused rather than silently
+re-created without native gear. The one-medkit contract is unchanged.
 
 The six ordinary supply selectors remain independent. This change does not
-grant a guest permission to use, fire, equip, reload, trade, drop or mint either passive row.
+grant a guest permission to use, fire, equip, reload, trade, drop or mint either equipment row. Supply projections retain the exact hand and unrelated equipment, but each native debit, pickup or refill still needs its own slot-aware custody proof; no projection grants that action.
 It only admits the exact passive row into existing checkpoint continuity,
 in conjunction with the actual native StockRuck condition/magazine proof.
 
@@ -50,8 +56,12 @@ or persistence has worked in the retail game.
 
 The typed original quest adapter uses the same durable managed-state
 validator and physical-object count after its actual native inventory audit.
-One passive PM and one cartridge-counted native ammo box therefore do not
-hide unrelated supported dialogue, quest and finite-money predicates. They
+One verified unequipped or exact active-slot PM and one cartridge-counted
+native ammo box therefore do not hide unrelated supported dialogue, quest
+and finite-money predicates. Equipping or holstering changes the exact
+snapshot and expires previously offered choices. Actual original NPC
+medkit/bandage handoff stays passive-hand only until the distinct native
+stock handoff receipt provider is reviewed with an active slot. PM and ammo
 remain in the complete exact custody snapshot (including rounds, ammo count,
 condition and native object identity), so any unexpected change invalidates
 a previously offered choice. Neither becomes a consumable selector, quest

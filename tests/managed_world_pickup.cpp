@@ -70,7 +70,8 @@ int main(){
     // One ammo box is ONE physical unit, not 64 separate inventory objects.
     carried.items={{1,personal::Kind::pm,1,627,5},{2,personal::Kind::ammo9x18,64,1000,0},{3,personal::Kind::medkit,61,1000,0}};
     auto full=p::project(carried);CHECK(full&&full->items[1].count==64&&full->items[2].count==62&&!p::project(*full));
-    carried.hand=pm.id;CHECK(!p::project(carried));
+    carried.hand=pm.id;const auto active=p::project(carried);
+    CHECK(pending_inventory::managed_state(carried)&&active&&active->hand==pm.id&&active->items[0]==carried.items[0]&&active->items[1]==carried.items[1]&&!p::project(*active));
     auto receipt=managed_supply::world_drop::actual_receipt(p::Status::applied,*supplies);CHECK(receipt.inventory_known&&receipt.medkits==1&&receipt.bandages_known&&receipt.bandages==3);
     before.items.clear();before.money.reset();CHECK(!p::project(before));
     std::cout<<"MANAGED_WORLD_PICKUP_OK exact stock remove edges/one credit/fault fence/inventory projection\n";

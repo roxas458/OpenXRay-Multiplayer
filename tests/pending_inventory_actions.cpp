@@ -58,7 +58,13 @@ int main(){
         const auto decoded=personal::decode(*managed,persisted);
         CHECK(!persisted.empty()&&persisted[4]==2&&decoded&&decoded->revision==state->front().expected_revision&&decoded->state==changed);
         auto duplicate=changed;duplicate.items.push_back({7,personal::Kind::pm,1,900,0});CHECK(!pi::managed_state(duplicate));
-        auto equipped=changed;equipped.hand=6;CHECK(!pi::managed_state(equipped));
+        auto equipped=changed;equipped.hand=6;CHECK(pi::managed_state(equipped)&&!pi::legacy_state(equipped)&&pi::managed_carry_units(equipped)==pi::managed_carry_units(changed));
+        auto wrong_hand=equipped;wrong_hand.hand=3;CHECK(!pi::managed_state(wrong_hand));
+        wrong_hand.hand=99;CHECK(!pi::managed_state(wrong_hand));
+        // Old logical book cannot distinguish a known-money legacy equipped
+        // PM from actual managed gear. Do not silently downgrade that group.
+        auto ambiguous=personal::starter();ambiguous.money=0;CHECK(!pi::legacy_state(ambiguous));
+        CHECK(pi::legacy_state(personal::starter()));
         auto loose=changed;loose.items.push_back({7,personal::Kind::ammo9x18,64,1000,0});
         CHECK(pi::managed_state(loose)&&!pi::legacy_state(loose)&&pi::managed_unit_count(loose.items.back())==1&&pi::managed_carry_units(loose)==5);
         auto ammo_only=*next;ammo_only.items.push_back({7,personal::Kind::ammo9x18,64,1000,0});
@@ -77,7 +83,7 @@ int main(){
         overflow=changed;overflow.items.front().count=61;CHECK(pi::managed_state(overflow)); // total = 64
         overflow.items.front().count=62;CHECK(!pi::managed_state(overflow));
         auto unknown=changed;unknown.money.reset();CHECK(!pi::managed_state(unknown));
-        changed=loose; // preserve the exact box through capture, rebind, sealed save and restoration.
+        changed=loose;changed.hand=6; // exact active logical PM and box through capture/rebind/save/restore.
         const auto equipment_bytes=personal::encode(*managed,{state->front().expected_revision,changed});
         const auto equipment_decoded=personal::decode(*managed,equipment_bytes);
         CHECK(equipment_decoded&&equipment_decoded->state==changed);
@@ -118,9 +124,17 @@ int main(){
         managed_supply::Handoff restored_pm;const managed_supply::Source pm_source{profile,campaign,target,pm_return->front()};
         lifetime::Owner after_load;
         const auto actual_pm=restored_pm.acquire(pm_source,after_load.mark());
-        CHECK(actual_pm&&*actual_pm==changed&&actual_pm->items[3].kind==personal::Kind::pm&&actual_pm->items[3].condition==537&&actual_pm->items[3].rounds==4);
+        CHECK(actual_pm&&*actual_pm==changed&&actual_pm->hand==6&&actual_pm->items[3].kind==personal::Kind::pm&&actual_pm->items[3].condition==537&&actual_pm->items[3].rounds==4);
         CHECK(actual_pm->items.back().kind==personal::Kind::ammo9x18&&actual_pm->items.back().count==64);
-        CHECK(restored_pm.retire(after_load.mark(),*actual_pm));
+        auto holstered=*actual_pm;holstered.hand=0;
+        CHECK(restored_pm.retire(after_load.mark(),holstered));
+        const personal::CheckpointKey holster_key{missing.level,716,900};
+        const auto holster=restored_pm.snapshot(pm_source);CHECK(holster&&holster->members.front().state==holstered);
+        CHECK(store.seal_checkpoint(profile,campaign,holster_key,holster->members).status==personal::Status::created);
+        const auto old_active=pi::prepare(store,profile,campaign,target,*managed,pi::Approval::returning,proof,true);
+        const auto new_holstered=pi::prepare(store,profile,campaign,holster_key,*managed,pi::Approval::returning,proof,true);
+        CHECK(old_active&&new_holstered&&old_active->front().state==changed&&new_holstered->front().state==holstered);
+        CHECK(!pi::prepare(store,profile,campaign,target,*managed,pi::Approval::returning,proof));
         auto stocked=changed;stocked.items.front().count=3;
         const personal::CheckpointKey stock_key{missing.level,714,900};
         CHECK(store.seal_checkpoint(profile,campaign,stock_key,{{*managed,state->front().expected_revision,stocked}}).status==personal::Status::created);

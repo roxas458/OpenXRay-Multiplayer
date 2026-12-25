@@ -23,8 +23,8 @@ int main(){
     const personal::Store store(root);
     CHECK(store.join(*member,personal::Arrival::first,personal::StarterKit::managed_supplies).status==personal::Status::created);
     auto older=personal::managed_starter();older.money=32;older.health=712;
-    older.items.push_back({6,personal::Kind::pm,1,343,2});
-    auto newer=older;newer.money=91;newer.health=900;newer.items[0].count=3;newer.items.back().condition=889;newer.items.back().rounds=7;
+    older.items.push_back({6,personal::Kind::pm,1,343,2});older.hand=6;
+    auto newer=older;newer.money=91;newer.health=900;newer.hand=0;newer.items[0].count=3;newer.items.back().condition=889;newer.items.back().rounds=7;
     CHECK(pi::managed_state(older)&&pi::managed_state(newer));
     const checkpoint_file::Header header{UINT32_MAX,7,128};const std::string old_data="earlier actual stock load fixture";
     auto old_image=party_disk::capture(header.data(),old_data.data(),old_data.size());CHECK(old_image);

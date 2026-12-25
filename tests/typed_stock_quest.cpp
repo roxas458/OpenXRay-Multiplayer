@@ -108,7 +108,11 @@ int main(){
     CHECK(tq::verified_money_at_least(armed,200,200)==true);
     auto missing_box=armed;missing_box.items.erase(missing_box.items.begin()+1);CHECK(!tq::verified_supply_bag(missing_box)&&!tq::verified_supply_kinds(missing_box));
     auto dishonest_box=armed;dishonest_box.custody->items[1].count=65;CHECK(!tq::verified_supply_bag(dishonest_box));
-    auto equipped=armed;equipped.custody->hand=1;CHECK(!tq::verified_supply_bag(equipped));
+    auto equipped=armed;equipped.custody->hand=1;
+    CHECK(tq::verified_supply_bag(equipped)&&tq::verified_supply_kinds(equipped)==supplies&&!(equipped==armed));
+    CHECK(tq::verified_money_at_least(equipped,200,200)==true);
+    auto non_pm=equipped;non_pm.custody->hand=3;CHECK(!tq::verified_supply_bag(non_pm));
+    auto missing_pm=equipped;missing_pm.custody->items.erase(missing_pm.custody->items.begin());CHECK(!tq::verified_supply_bag(missing_pm));
     auto doubled=armed;doubled.custody->items.push_back({4,personal::Kind::pm,1,1000,0});CHECK(!tq::verified_supply_bag(doubled));
     auto stale_round=armed;--stale_round.custody->items.front().rounds;CHECK(tq::verified_supply_bag(stale_round)&&!(armed==stale_round));
     auto stale_ammo=armed;--stale_ammo.custody->items[1].count;CHECK(tq::verified_supply_bag(stale_ammo)&&!(armed==stale_ammo));
@@ -157,6 +161,24 @@ int main(){
     armed_offer=armed_gate.publish(armed_reward,now);CHECK(armed_offer);auto armed_receipt=armed_gate.take(armed_offer->token,armed_reward,now);CHECK(armed_receipt);
     CHECK(armed_gate.claim_reward(*armed_receipt,armed_reward.scope,done,armed_reward.bags));
     CHECK(armed_gate.finish(*armed_receipt,armed_reward.scope,done,*armed_after));
+    // Active PM is an exact native slot witness, not a reason to block all
+    // original information or finite-money transitions. Equip/holster changes
+    // during an already offered choice still invalidate the whole snapshot.
+    tq::Gate stale_equip;auto equip_offer=stale_equip.publish(armed_reward,now);CHECK(equip_offer);
+    auto equipped_reward=armed_reward;equipped_reward.bags.guest=equipped;
+    CHECK(!stale_equip.take(equip_offer->token,equipped_reward,now));
+    const auto equipped_after=tq::projected_bags(equipped_reward.definition,equipped_reward.scope,equipped_reward.bags);
+    CHECK(equipped_after&&equipped_after->guest.money==700&&equipped_after->guest.custody->hand==1&&
+          equipped_after->guest.items==equipped.items&&equipped_after->guest.custody->items==equipped.custody->items);
+    tq::Gate equipped_gate;equip_offer=equipped_gate.publish(equipped_reward,now);CHECK(equip_offer);
+    auto equip_receipt=equipped_gate.take(equip_offer->token,equipped_reward,now);CHECK(equip_receipt);
+    CHECK(equipped_gate.claim_reward(*equip_receipt,equipped_reward.scope,done,equipped_reward.bags));
+    CHECK(equipped_gate.finish(*equip_receipt,equipped_reward.scope,done,*equipped_after));
+    auto equipped_info=s;equipped_info.scope=rewarded.scope;equipped_info.bags.guest=equipped;
+    tq::Gate equipped_info_gate;auto equipped_info_offer=equipped_info_gate.publish(equipped_info,now);CHECK(equipped_info_offer);
+    auto equipped_info_receipt=equipped_info_gate.take(equipped_info_offer->token,equipped_info,now);CHECK(equipped_info_receipt);
+    CHECK(equipped_info_gate.finish(*equipped_info_receipt,equipped_info.scope,granted(),equipped_info.bags));
+
 
     auto bad_reward=rewarded;bad_reward.scope.managed.reset();CHECK(!tq::valid(bad_reward));
     bad_reward=rewarded;bad_reward.bags.guest.custody.reset();CHECK(!tq::valid(bad_reward));
@@ -185,6 +207,11 @@ int main(){
     CHECK(tq::valid(transfer));
     const auto paid=tq::projected_bags(transfer.definition,transfer.scope,transfer.bags);
     CHECK(paid&&paid->guest.money==700&&paid->counterparty->money==100&&paid->host==bags.host);
+    auto active_transfer=transfer;active_transfer.bags.guest=equipped;
+    const auto active_paid=tq::projected_bags(active_transfer.definition,active_transfer.scope,active_transfer.bags);
+    CHECK(active_paid&&active_paid->guest.custody->hand==1&&active_paid->guest.custody->items==equipped.custody->items&&
+          active_paid->guest.items==equipped.items&&active_paid->guest.money==700&&active_paid->counterparty->money==100);
+
     auto poor=transfer;poor.bags.counterparty->money=499;CHECK(!tq::valid(poor));
     auto wrong_npc=transfer;wrong_npc.bags.counterparty->native_id++;CHECK(!tq::valid(wrong_npc));
     tq::Gate transfer_gate;auto pay_offer=transfer_gate.publish(transfer,now);CHECK(pay_offer);
@@ -234,10 +261,24 @@ int main(){
     const auto after_item=debit::project(before_item,personal::Kind::medkit,1);CHECK(after_item);
     debit::Plan plan{personal::Kind::medkit,1,before_item,*after_item,{{3,21,&item_object,&item_entity,item_life.mark(),*child}},bag_life.mark()};
     for_item.definition.item_payment=tq::ItemPayment{"original_item_payment",plan,&npc_entity};
+    // A native slot-aware ordinary supply debit projection is not yet a
+    // proved original NPC handoff with an active gun. Deny this entire recipe
+    // before claiming a token, even with one unambiguous exact unit.
+    auto active_handoff=for_item;active_handoff.bags.guest.custody->hand=1;
+    active_handoff.bags.guest.custody->items.insert(active_handoff.bags.guest.custody->items.begin(),{1,personal::Kind::pm,1,730,6});
+    active_handoff.bags.guest.items.insert(active_handoff.bags.guest.items.begin(),{20,&passive_pm,.73f});
+    auto active_plan=plan;active_plan.before=*active_handoff.bags.guest.custody;
+    const auto active_after=debit::project(active_plan.before,personal::Kind::medkit,1);CHECK(active_after&&active_after->hand==1);
+    active_plan.after=*active_after;CHECK(debit::valid(active_plan)&&!tq::unique_handoff_supply(active_plan.before,personal::Kind::medkit));
+    active_handoff.definition.item_payment=tq::ItemPayment{"original_item_payment",active_plan,&npc_entity};
+    CHECK(tq::verified_supply_bag(active_handoff.bags.guest)&&!tq::valid(active_handoff)&&!tq::projected_bags(active_handoff.definition,active_handoff.scope,active_handoff.bags));
+    tq::Gate forbidden_handoff;CHECK(!forbidden_handoff.publish(active_handoff,now));
+
     CHECK(tq::valid(for_item));
     auto settled=tq::projected_bags(for_item.definition,for_item.scope,for_item.bags);CHECK(settled&&settled->guest.items.empty());
     settled->guest.modify_frame++;settled->guest.custody->health=997;
     tq::Delivery delivered{21,for_item.scope.npc,&item_entity,for_item.scope.contact,&npc_entity,item_life.mark(),bag_life.mark(),7};
+    CHECK(!tq::matches_delivery(*active_handoff.definition.item_payment,active_handoff.scope,delivered));
     auto wrong_delivery=delivered;wrong_delivery.npc_entity=&story_cookie;
     auto wrong_unit=delivered;wrong_unit.birth=wrong_birth.mark();
     auto wrong_money=*settled;++wrong_money.guest.money;wrong_money.guest.custody->money=wrong_money.guest.money;

@@ -24,8 +24,8 @@ int main(){
     const auto old=make_image("old manual host checkpoint"),newer=make_image("newer host checkpoint"),third=make_image("third host checkpoint"),mixed=make_image("mixed private roster");CHECK(old&&newer&&third&&mixed);
     const auto key=[&](const party_disk::Pinned& image){return personal::CheckpointKey{level,image->receipt,image->bytes.size()};};
     auto old_state=personal::managed_starter();old_state.health=750;old_state.money=321;old_state.items[0].count=3;
-    old_state.items.push_back({6,personal::Kind::pm,1,237,1});
-    auto new_state=old_state;new_state.money=998;new_state.items[0].count=1;new_state.items.back().condition=731;new_state.items.back().rounds=5;
+    old_state.items.push_back({6,personal::Kind::pm,1,237,1});old_state.hand=6;
+    auto new_state=old_state;new_state.money=998;new_state.hand=0;new_state.items[0].count=1;new_state.items.back().condition=731;new_state.items.back().rounds=5;
     CHECK(store.seal_checkpoint(profile,*campaign,key(old),{{*member,1,old_state}}).status==personal::Status::created);
     CHECK(store.seal_checkpoint(profile,*campaign,key(newer),{{*member,1,new_state}}).status==personal::Status::created);
     CHECK(store.seal_checkpoint(profile,*campaign,key(third),{{*member,1,new_state}}).status==personal::Status::created);

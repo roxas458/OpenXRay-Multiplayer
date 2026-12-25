@@ -16,7 +16,8 @@ prepare=ruck[ruck.index('bool prepare('):ruck.index('static bool managed_state_o
 ordered(prepare,'managed_state_ok(s)','shape_empty()','create_pm_local(row)','create_pm_entity(row)','flags=e->m_flags.get()','e->m_bALifeControl=false','unit_ok(next.back(),false)','pm_exact(*next.back().local,*next.back().entity,row.id)','!(*restored==row)')
 link=ruck[ruck.index('bool link('):ruck.index('bool shape(')]
 ordered(link,'put(*u.entity,u.born.mark(),u.ticket)','u.local->object().setID(e.ID)','u.local->parent(&actor_)','e.owner=&client_','e.ID_Parent=se_.ID','inv_.m_all.push_back(&i)','inv_.m_ruck.push_back(&i)','se_.children.push_back(e.ID)')
-shape=ruck[ruck.index('bool shape('):ruck.index('bool local_shape(')];assert 'inv_.GetActiveSlot()!=NO_ACTIVE_SLOT' in shape and 'inv_.ItemFromSlot(slot)' in shape
+layout=ruck[ruck.index('std::optional<RuckLayout> stock_layout()'):ruck.index('bool change_native_hand(')];assert 'inv_.GetActiveSlot()' in layout and 'inv_.ItemFromSlot(slot)' in layout and 'active!=INV_SLOT_2' in layout
+shape=ruck[ruck.index('bool shape('):ruck.index('bool local_shape(')];assert 'layout->all_count()' in shape and 'layout->ruck_count()' in shape and 'unit_ok(u,true,outside,held)' in shape
 capture=ruck[ruck.index('std::optional<personal::State> capture('):ruck.index('// Plan from the actual original native bag.')]
 ordered(capture,'shape(se_)','s.money=money_','actual(*u.entity)','pm_exact(*u.local,*u.entity,u.logical)','s.items.push_back(*row)','managed_state_ok(s)')
 assert 'source_' not in capture
@@ -25,4 +26,4 @@ for entry,limit in [('std::optional<TransferReceipt> move_unit(', 'public:'),('s
 unlink=ruck[ruck.index('bool unlink('):];ordered(unlink,'shape(se_)','exact(*u.entity)','inv_.m_all.clear()','inv_.m_ruck.clear()','se_.children.clear()','u.local->parent(nullptr)','i.m_pInventory=nullptr','e.owner=nullptr','remove(e,*u.ticket)','u.born.retire()','units_.clear()')
 projection=source('managed_world_drop.hpp');assert 'world_drop::supported(kind)||!pending_inventory::managed_state(before)' in projection
 profile=(root/'core/include/oxrmp/personal_profile.hpp').read_text();start=profile.index('inline State managed_starter()');starter=profile[start:profile.index('\n}',start)+2];assert 'Kind::pm' not in starter
-print('MANAGED_STOCK_PM_SOURCE_OK exact private native creation/snapshot/inverse; no active slot or PM supply operations')
+print('MANAGED_STOCK_PM_SOURCE_OK exact private native creation/snapshot/inverse and protected active slot; no PM supply operations')

@@ -522,7 +522,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                         // scripted effect or generic drop. Prove the original
                         // selected native unit and actual eligible NPC now.
                         const auto supply=handoff_supply(*shape);
-                        if(!supply||!tq::unique_handoff_supply(*gb->custody,supply->kind)||!pending_inventory::managed_npc_handoff_available(*s))continue;
+                        if(gb->custody->hand||!supply||!tq::unique_handoff_supply(*gb->custody,supply->kind)||!pending_inventory::managed_npc_handoff_available(*s))continue;
                         const auto plan=pending_inventory::managed_debit_plan(*s,*gb->custody,supply->kind,1);
                         const auto* original=actor->inventory().GetItemFromInventory(supply->section);
                         const auto receiver=ground_native::npc_receiver(*contact_match->object,*actor,supply->kind,true);

@@ -96,6 +96,9 @@ def main():
     member=native[native.index('std::optional<Supplies> member_supplies('):native.index('    auto* owner=smart_cast<CInventoryOwner*>(&a);auto& inv=a.inventory();')]
     assert 'for(const auto kind:*kinds)' in member and 'K::pm' not in member and 'K::ammo9x18' not in member
     assert 'kind==personal::Kind::medkit||kind==personal::Kind::bandage' in portable
+    assert 'if(state.hand||!handoff_supply(kind))return false;' in portable
+    assert '!unique_handoff_supply(p.plan.before,p.plan.kind)' in portable
+    ordered(native,'if(shape->debit)','if(gb->custody->hand||!supply','pending_inventory::managed_debit_plan(*s,*gb->custody,supply->kind,1)')
     registry=text('adapters/openxray16/native_guest_registry.hpp')
     owner=text('adapters/openxray16/native_guest_host_runtime.hpp')
     visitor=registry[registry.index('bool visit_managed_quest'):registry.index('bool detach_lifecycle')]
