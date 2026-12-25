@@ -52,7 +52,7 @@ bool queue_managed_projectile(const CActor& target,const Observation& pose,u64 s
     if(!r->managed->projectiles.push(hit,step))return false;
     r->managed->damage_order=hit.order;return true; // bounded immutable receipt, no HP mutation
 }
-// A real managed-started stock CAI_Boar global animation marker has a
+// A real managed-started closed stock mutant global animation marker has a
 // different source and queue from ordinary firearm ObjectHit. Nothing is
 // retained from the source object beyond this local owner-thread borrow.
 Row* melee_owner(const CActor& target,const Observation& pose,u64 step){
@@ -68,17 +68,16 @@ bool queue_managed_melee(const CActor& target,const Observation& pose,u64 step,u
     if(!intent.active()||key.role!=r->managed->exact.managed->role||key.epoch!=scope_.session||key.birth!=pose.birth||
        key.guest!=pose.id||key.client!=pose.native_client||key.npc!=source_object.ID()||!complete_supply_scene(*r)||
        Level().Objects.net_Find(key.npc)!=&source_object)return false;
-    auto* boar=dynamic_cast<CAI_Boar*>(const_cast<IGameObject*>(&source_object));
+    auto* mutant=dynamic_cast<CBaseMonster*>(const_cast<IGameObject*>(&source_object));
     const auto source=campaign_native::HostAgentSource::bind(*g_actor);
-    if(!boar||typeid(*boar)!=typeid(CAI_Boar)||boar->GetClassId()!=CLSID_AI_BOAR||!source||!source->owns(*boar,false)||
-       !boar->getReady()||boar->getDestroy()||!boar->g_Alive()||boar->GetScriptControl()||boar->is_under_control()||
-       boar->EnemyMan.get_enemy()||!boar->OXRMP_MeleeIntent().same(intent))return false;
-    const auto* cse=dynamic_cast<const CSE_ALifeMonsterBase*>(server_.ID_to_entity(boar->ID()));
-    if(!cse||cse->m_tClassID!=CLSID_AI_BOAR||!cse->m_bALifeControl||!cse->m_bOnline||!cse->g_Alive())return false;
-    const auto& scan=campaign_native::state();const auto row=scan.agents.slots.find(boar->ID());
+    if(!mutant||!source||!source->owns(*mutant,false)||!managed_melee_species_native::engage(*mutant,key.species,target.Position())||
+       mutant->EnemyMan.get_enemy()||!mutant->EnemyMan.is_enemy(&target)||!mutant->OXRMP_MeleeIntent().same(intent))return false;
+    const auto* cse=dynamic_cast<const CSE_ALifeMonsterBase*>(server_.ID_to_entity(mutant->ID()));
+    if(!cse||typeid(*cse)!=typeid(CSE_ALifeMonsterBase)||cse->m_tClassID!=mutant->GetClassId()||!cse->m_bALifeControl||!cse->m_bOnline||!cse->g_Alive())return false;
+    const auto& scan=campaign_native::state();const auto row=scan.agents.slots.find(mutant->ID());
     if(!scan.local_scan_complete||scan.epoch!=key.epoch||row==scan.agents.slots.end()||row->second.id!=key.incarnation||
        row->second.kind!=AgentKind::mutant||row->second.life!=AgentLife::alive||row->second.level!=scan.level||
-       row->second.story!=boar->story_id()||!boar->cNameSect().c_str()||row->second.section!=section_id(boar->cNameSect().c_str()))return false;
+       row->second.story!=mutant->story_id()||!mutant->cNameSect().c_str()||row->second.section!=section_id(mutant->cNameSect().c_str()))return false;
     auto* rig=target.Visual()?target.Visual()->dcast_PKinematics():nullptr;
     if(!rig||bone!=rig->LL_GetBoneRoot()||bone>=rig->LL_BoneCount()||rig->LL_GetData(bone).game_mtl_idx!=material)return false;
     managed_projectile::Impact hit{serial,step,bone,material,power,0.f,{dir.x,dir.y,dir.z},r->managed->damage_order+1,true,true};

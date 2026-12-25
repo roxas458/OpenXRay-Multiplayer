@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <set>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -49,6 +50,7 @@ struct AgentSlots {
 template<class Source> class HostCensus {
     struct Entry {AgentState sample;Source source;};
     std::map<std::uint16_t,Entry> rows_;
+    std::set<std::uint32_t> story_ids_; // native story registry permits exactly one CSE per valid story ID
     bool valid_=true;
 public:
     bool add(std::uint16_t local,AgentState sample,Source source) {
@@ -59,6 +61,10 @@ public:
         sample.id=sample.revision=1;
         if(!valid_agent(sample))return valid_=false;
         sample.id=sample.revision=0;
+        // Reject named duplicates across different local IDs, sections or
+        // life states before committing any prefix. Anonymous NPCs retain
+        // independent incarnation identities; the invalid story ID is not a key.
+        if(sample.story!=UINT32_MAX&&!story_ids_.insert(sample.story).second)return valid_=false;
         if(!rows_.emplace(local,Entry{std::move(sample),source}).second)return valid_=false;
         return true;
     }

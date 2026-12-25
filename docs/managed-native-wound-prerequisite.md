@@ -76,3 +76,24 @@ condition/durable life/checkpoint pipeline as FireWound, including terminal prec
 treatment. No synthetic periodic hit, ordinary actor0 `HitEntity` Lua/UI, raw EnemyMan registration,
 physical impulse, guest claws overlay, or generic mutant attack types are enabled. Flesh still uses
 stock retreat. This is source-only; native retail Windows testing remains required.
+
+## Additional exact original stationary mutant classes
+
+The same actual stock attack marker now supports the exact `CAI_Dog` blind-dog factory class and
+`CZombie` (unaltered base `HitEntity` wound semantics, not zombified stalkers or psy-dog subclasses).
+Dog requires the current stock Home `at_mid_home` test and an actual original attack decision that
+can be established without adding a private actor to global EF/squad memory: zero panic threshold
+or more than two living squad members, where both stock danger outcomes select attack. Its special
+custom rest clip or controlled state is excluded. Zombie's stock state always selects attack for an
+enemy; fake-death and active triple animation or other seized controls are excluded. Both use their
+original stationary `ACT_ATTACK` variants, exact marker and private target proofs; species itself is
+part of playback identity. No special leap, encirclement prediction, controlled/psy attack or
+fake-death logic is replicated. Actual ordinary physical contact now admits their concrete stock
+AI bodies under the same restriction type and owner/birth proof, not a second render entity.
+
+Point chase uses actual valid observed guest vertex and stock native run/walk actions (unhit zombie
+walks). The original attack rebuild intervals (base 100+20*distance, dog 100+25*distance, zombie
+100+50*distance) avoid dereferencing stock EnemyMan. Stock path's 1m attack tolerance replaces the
+old generic 3m rest tolerance which could stop melee outside range; zombie retains its original
+2.5m threshold. No gameplay speed/prediction fabrication or pointer retention. This is source-only;
+retail installed factory assets, animation events, Windows native build and playthrough remain to verify.

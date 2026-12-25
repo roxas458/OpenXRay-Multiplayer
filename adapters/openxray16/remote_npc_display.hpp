@@ -80,9 +80,56 @@ inline std::optional<float> pick_render_mesh(SpatialBase& spatial,IRenderable& r
 #endif
 class Mesh final:public SpatialBase,public RenderableBase {
     bool animated_=false,moving_=false;Direction moving_direction_=Direction::forward;std::atomic<std::uint64_t>& submitted_;
-    visual_overlay::Playback observed_;
+    visual_overlay::RenderHandover observed_;
     held::Visual held_;
-    MotionID local_action_;bool observed_started_=false;unsigned previous_held_slot_=0;std::uint64_t last_actual_shot_{};
+    MotionID local_action_;bool observed_started_=false;visual_overlay::GearKey previous_gear_{};std::uint64_t last_actual_shot_{};
+    bool parts_checked_=false;std::optional<visual_overlay::PartMask> rig_parts_;
+
+    // Stock PlayCycle(MotionID) uses CMotionDef::bone_or_part, and BI_NONE
+    // fans out to all authored parts. Verify the installed rig once before
+    // allowing an actual action to coexist with gait on disjoint bones.
+    std::optional<visual_overlay::PartMask> rig_parts(IKinematicsAnimated& anim,IKinematics& bones){
+        namespace vo=visual_overlay;
+        static_assert(MAX_PARTS==vo::part_limit,"pinned animation partition count");
+        static_assert(BI_NONE==UINT16_MAX,"pinned all-part motion sentinel");
+        if(parts_checked_)return rig_parts_;parts_checked_=true;
+        const auto count=bones.LL_BoneCount();if(!count||count>512)return {};
+        std::array<bool,512> visited{};vo::PartMask mask=0;
+        for(u16 index=0;index<MAX_PARTS;++index){
+            const auto& part=anim.partitions().part(index);
+            if(!part.Name.size()){if(!part.bones.empty())return {};continue;}
+            if(part.bones.empty()||part.bones.size()>count)return {};
+            for(const auto bone:part.bones){if(bone>=count||visited[bone])return {};visited[bone]=true;}
+            mask=vo::PartMask(mask|(1u<<index));
+        }
+        if(mask)rig_parts_=mask;return rig_parts_;
+    }
+    visual_overlay::PartMask motion_parts(IKinematicsAnimated& anim,IKinematics& bones,MotionID motion){
+        const auto available=rig_parts(anim,bones);
+        if(!available||!motion.valid()||motion.slot>=anim.LL_MotionsSlotCount())return 0;
+        const auto* def=anim.LL_GetMotionDef(motion);
+        return def?visual_overlay::authored_parts(def->bone_or_part,*available):0;
+    }
+    static void retire_parts(IKinematicsAnimated& anim,visual_overlay::PartMask parts){
+        // This is the detached renderer rig only, with no callbacks.
+        for(u16 part=0;part<MAX_PARTS;++part)if(parts&(1u<<part))anim.LL_CloseCycle(part,1);
+    }
+    static void play_parts(IKinematicsAnimated& anim,MotionID motion,visual_overlay::PartMask parts,BOOL mixing){
+        for(u16 part=0;part<MAX_PARTS;++part)if(parts&(1u<<part))anim.PlayCycle(part,motion,mixing,nullptr,nullptr);
+    }
+    bool play_gait(IKinematicsAnimated& anim,IKinematics& bones,MotionID motion,BOOL mixing){
+        if(!motion.valid())return false;
+        if(!rig_parts(anim,bones)){
+            // Legacy ordinary locomotion remains available for an unusual
+            // local rig that cannot prove disjoint partitions. Such a rig
+            // cannot have admitted an exact protected action clip.
+            if(observed_.active_parts())return false;
+            anim.PlayCycle(motion,mixing);return true;
+        }
+        const auto authored=motion_parts(anim,bones,motion);if(!authored)return false;
+        const auto playable=observed_.gait_parts(authored);if(!playable)return false;
+        play_parts(anim,motion,playable,mixing);return true;
+    }
 
 public:
     explicit Mesh(const std::string& local,std::atomic<std::uint64_t>& submitted):SpatialBase(g_pGamePersistent->SpatialSpace),submitted_(submitted){
@@ -108,7 +155,8 @@ public:
     bool skeletal()const{return renderable.visual&&renderable.visual->dcast_PKinematics();}
     bool supports(const visual_overlay::Row& r){
         auto* anim=renderable.visual?renderable.visual->dcast_PKinematicsAnimated():nullptr;
-        return anim&&visual_overlay::resolve_local_clip(*anim,r.clip,r.kind).valid();
+        auto* bones=renderable.visual?renderable.visual->dcast_PKinematics():nullptr;
+        return anim&&bones&&motion_parts(*anim,*bones,visual_overlay::resolve_local_clip(*anim,r.clip,r.kind));
     }
     void place(const Fvector& position,float yaw,bool moving,Direction direction=Direction::forward,const visual_overlay::Row* overlay=nullptr,std::uint64_t actual_shot=0){
         if(!skeletal()){hide();return;}
@@ -122,12 +170,21 @@ public:
             if(overlay&&overlay->held)held_slot=held_.select(overlay->held,bones,overlay->addons_known,overlay->addons,overlay->actual?overlay->actual->held_model:0);
             else held_.hide();
         }catch(...){held_.hide();}
-        const bool held_changed=held_slot!=previous_held_slot_;
+        const auto key=visual_overlay::presentation_key(overlay,held_slot);
+        const bool held_changed=!(key.gear==previous_gear_);
         if(auto* anim=renderable.visual->dcast_PKinematicsAnimated()){
-            const auto kind=overlay?overlay->kind:visual_overlay::Kind::idle;
-            const auto clip=overlay?overlay->clip:0;
-            const bool changed=observed_.accept(kind,clip);
-            if(changed){local_action_=clip?visual_overlay::resolve_local_clip(*anim,clip,kind):MotionID{};observed_started_=false;}
+            const auto kind=key.kind;const auto clip=key.clip;
+            const bool changed=observed_.changed(key);
+            if(changed){
+                // A same numeric weapon animation slot is not the same
+                // section/model/addon state. Retire the exact old stock
+                // action partitions before any new gait/prop animation.
+                local_action_=clip?visual_overlay::resolve_local_clip(*anim,clip,kind):MotionID{};
+                const auto parts=motion_parts(*anim,*bones,local_action_);
+                retire_parts(*anim,observed_.replace(key,parts));
+                if(!parts)local_action_=MotionID{};
+                observed_started_=false;
+            }
             // Replaying the same actual fire clip needs a newly observed
             // genuine stock discharge. The first receipt may coincide with
             // the normal state transition, so never play that clip twice.
@@ -141,24 +198,24 @@ public:
                 const std::string walk=std::string("norm_walk_")+suffix+"_0";
                 const char* cycles[]={moving?walk.c_str():"norm_idle_0",moving?"norm_walk_fwd_0":"stand_idle_0",moving?"walk_0":"idle_0","idle_0"};
                 for(auto* cycle:cycles){auto motion=anim->ID_Cycle_Safe(cycle);
-                    if(motion.valid()){anim->PlayCycle(motion,animated_?TRUE:FALSE);break;}}
+                    if(play_gait(*anim,*bones,motion,animated_?TRUE:FALSE))break;}
                 // Only a locally available stock aim/idle fallback. This
                 // stops a previously observed action at withdrawal/expiry.
                 if((overlay||changed||held_changed)&&(!animated_||changed||held_changed)&&(!local_action_.valid()||(!death&&!held_slot))){
                     const auto name=held_slot?std::string("norm_torso_")+std::to_string(held_slot)+"_aim_1":"norm_torso_0_aim_0";
-                    const auto idle=anim->ID_Cycle_Safe(name.c_str());if(idle.valid())anim->PlayCycle(idle,TRUE);
+                    const auto idle=anim->ID_Cycle_Safe(name.c_str());(void)play_gait(*anim,*bones,idle,TRUE);
                 }
                 animated_=true;moving_=moving;moving_direction_=direction;
             }
             // Play only on observed state/clip change; repeated reliable
             // snapshots must not retrigger a one-shot reload/death animation.
             if(!observed_started_&&local_action_.valid()&&(death||held_slot)){
-                anim->PlayCycle(local_action_,animated_?TRUE:FALSE);
+                play_parts(*anim,local_action_,observed_.active_parts(),animated_?TRUE:FALSE);
                 animated_=true;observed_started_=true;
             }
             anim->UpdateTracks();
         }
-        previous_held_slot_=held_slot;
+        previous_gear_=key.gear;
         if(bones)bones->CalculateBones();
         try {held_.position(bones,renderable.xform);}catch(...){held_.hide();}
         const auto& vis=renderable.visual->getVisData();

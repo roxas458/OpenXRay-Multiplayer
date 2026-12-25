@@ -16,8 +16,8 @@ constexpr std::uint8_t drop_bandage_cap=8,pickup_bandage_cap=16,supply_caps=full
 constexpr std::uint8_t take_box_medkit_cap=32,take_box_bandage_cap=64,box_caps=supply_caps|take_box_medkit_cap|take_box_bandage_cap;
 using Caps=std::uint16_t;
 constexpr Caps reload_pm_cap=128,equip_pm_cap=256,holster_pm_cap=512,refresh_weapon_cap=1024,weapon_caps=box_caps|reload_pm_cap|equip_pm_cap|holster_pm_cap|refresh_weapon_cap;
-// Reserved staged combat vocabulary. The production host enable mask stays
-// weapon_caps; no native source/receiver can advertise this bit yet.
+// Optional experimental combat vocabulary. The ordinary host enable mask
+// stays weapon_caps; separate per-lease native-provider readiness is required.
 constexpr Caps fire_pm_cap=2048,combat_caps=weapon_caps|fire_pm_cap;
 // Each older receipt vocabulary keeps its exact format/mask. The ordinal-zero
 // supplies subscription negotiates an additional count, not arbitrary kinds.
@@ -56,7 +56,7 @@ inline std::optional<WeaponState> weapon_state(const personal::State& state){
     w.reserve=std::uint16_t(reserve);return valid(w)?std::optional<WeaponState>(w):std::nullopt;
 }
 struct Outcome{Status status=Status::denied;std::uint8_t medkits{};bool inventory_known{};Caps capabilities{};std::uint8_t bandages{};bool bandages_known{};WeaponState weapon{};
-    // Opaque future native source/receiver commit serial, scoped to this
+    // Opaque native source/receiver commit serial, scoped to this
     // exact role. A detached stock draft, target probe or ammo decrement is
     // never a discharge. Noncombat and unresolved outcomes must keep zero.
     std::uint64_t native_discharge{};
@@ -118,11 +118,11 @@ inline bool issued_ack_copy(const nr::Frame& issued,const nr::Frame& request){
     if(issued.op!=nr::Op::grant||!nr::valid(issued))return false;
     auto copy=issued;copy.op=nr::Op::acknowledge;return same_ack(copy,request);
 }
-// Future receiver-side contract. The exact already admitted ordinal and
+// Receiver-side contract. The exact already admitted ordinal and
 // owner must match; a later ACK of that same role is permitted only for the
 // historical outcome. Serial high-water is per live role, never inherited by
 // a successor. Only genuine native source/receiver + durable inventory commit
-// can supply a serial in production, which remains explicitly disabled.
+// can supply a serial in the explicit experimental provider.
 inline bool fire_receipt_follows(const Request& request,const Receipt& reply,const Outcome& before,std::uint64_t last_native_discharge){
     if(!valid(request)||!combat_verb(request.verb)||!valid(reply)||!reply.combat||request.ordinal!=reply.ordinal||
        !nr::follows(request.ack.scope,reply.ack.scope)||request.ack.sequence>reply.ack.sequence||

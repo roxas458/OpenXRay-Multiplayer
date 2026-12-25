@@ -5,6 +5,7 @@
 #include "native_guest_host_runtime.hpp"
 #include "host_agent_source.hpp"
 #include "managed_relation_native.hpp"
+#include "managed_melee_species_native.hpp"
 #include "runtime_api.hpp"
 #include "campaign_native.hpp"
 #include "Inventory.h"
@@ -295,9 +296,9 @@ bool monster_threat(CBaseMonster& monster,MonsterThreat& out) noexcept {
         const auto state=monster.StateMan->get_state_type();
         if(state!=eStateRest_Idle&&state!=eStateRest_LookOpenPlace&&state!=eStateRest_WalkGraphPoint)return false;
         bool retreat=false;
-        if(typeid(monster)==typeid(CAI_Boar)&&monster.GetClassId()==CLSID_AI_BOAR){if(static_cast<CAI_Boar&>(monster).is_under_control())return false;}
-        else if(typeid(monster)==typeid(CAI_Flesh)&&monster.GetClassId()==CLSID_AI_FLESH){if(static_cast<CAI_Flesh&>(monster).is_under_control())return false;retreat=true;}
-        else return false;
+        const auto species=managed_melee_species_native::ready(monster);
+        if(typeid(monster)==typeid(CAI_Flesh)&&monster.GetClassId()==CLSID_AI_FLESH){if(static_cast<CAI_Flesh&>(monster).is_under_control())return false;retreat=true;}
+        else if(!species)return false;
         const auto source=campaign_native::HostAgentSource::bind(*g_actor);
         if(!source||!source->owns(monster,false))return false;
         const auto* row=dynamic_cast<const CSE_ALifeMonsterBase*>(source->host.ID_to_entity(monster.ID()));
@@ -323,19 +324,21 @@ bool monster_threat(CBaseMonster& monster,MonsterThreat& out) noexcept {
                 return hit.range;
             },[&](const policy::Ray& ray,double distance){collide::rq_result obstruction{};return Level().ObjectSpace.RayPick(vector(ray.origin),vector(ray.direction),float(distance),
                 collide::rq_target(collide::rqtStatic|collide::rqtObject|collide::rqtObstacle),obstruction,&monster);});
-            if(!visible)return;
+            if(!visible||(!retreat&&(!species||!managed_melee_species_native::engage(monster,*species,guest.Position()))))return;
             const auto vertex=guest.ai_location().level_vertex_id();const auto& graph=ai().level_graph();
             if(!graph.valid_vertex_id(vertex)||!graph.inside(vertex,guest.Position())||!monster.control().path_builder().accessible(vertex))return;
             const float distance=monster.Position().distance_to(guest.Position()),range=monster.MeleeChecker.get_min_distance();
-            if(!std::isfinite(distance)||!std::isfinite(range)||range<=0||range>6.f)return;
-            target=MonsterThreat{guest.Position(),vertex,retreat,distance<=range||monster.ai_location().level_vertex_id()==vertex,{}};
+            if(!std::isfinite(distance)||distance>16.f||!std::isfinite(range)||range<=0||range>6.f)return;
+            const auto kind=species.value_or(MeleeSpecies::boar);
+            target=MonsterThreat{guest.Position(),vertex,retreat,distance<=range||
+                (kind==MeleeSpecies::boar&&monster.ai_location().level_vertex_id()==vertex),{},distance,kind};
             // Same AI vertex stops the approach but never admits a strike.
             // A real native wound owner and a stock melee distance are both
             // needed before the actual stock ACT_ATTACK can be selected.
             if(!retreat&&distance>EPS_L&&distance<range){
                 const auto incarnation=monster_incarnation(monster);u64 role{};
                 if(incarnation&&native_guest_host_runtime::managed_melee_role(guest,pose,solved.step,role))
-                    target->melee={frame.epoch,pose.birth,incarnation,role,pose.native_client,pose.id,monster.ID()};
+                    target->melee={frame.epoch,pose.birth,incarnation,role,pose.native_client,pose.id,monster.ID(),kind};
             }
         });
         if(!current||!target||!allowed_world()||monster.EnemyMan.get_enemy()||monster.GetScriptControl())return false;
@@ -352,8 +355,9 @@ bool stock_melee_marker(CBaseMonster& monster,const MeleeIntent& intent,const SA
         // The real global stock eAnimationHit marker is already consumed by
         // its per-playback ordinal. Reborrow actual live source, current
         // visibility and exact same durable role; no stale target pointer.
-        if(!intent.active()||!intent.same(monster.OXRMP_MeleeIntent())||typeid(monster)!=typeid(CAI_Boar)||
-           monster.GetClassId()!=CLSID_AI_BOAR||monster.EnemyMan.get_enemy()||monster.GetScriptControl()||
+        const auto species=managed_melee_species_native::ready(monster);
+        if(!intent.active()||!intent.same(monster.OXRMP_MeleeIntent())||!species||*species!=intent.key.species||
+           monster.EnemyMan.get_enemy()||monster.GetScriptControl()||
            !std::isfinite(params.time)||params.time<0.f||params.time>1.f||!std::isfinite(params.hit_power)||
            params.hit_power<=0.f||params.hit_power>1000.f||!std::isfinite(params.dist)||params.dist<=0.f||params.dist>6.f||
            !_valid(params.impulse_dir)||!fsimilar(params.impulse_dir.square_magnitude(),1.f,EPS_L))return false;
@@ -367,7 +371,8 @@ bool stock_melee_marker(CBaseMonster& monster,const MeleeIntent& intent,const SA
             const auto& key=intent.key;u64 role{};
             if(pose.id!=key.guest||pose.birth!=key.birth||pose.native_client!=key.client||entity.ID!=pose.id||
                !native_guest_host_runtime::managed_melee_role(guest,pose,solved.step,role)||role!=key.role||
-               !intent.same(monster.OXRMP_MeleeIntent())||monster_incarnation(monster)!=key.incarnation||!allowed_world())return;
+               !intent.same(monster.OXRMP_MeleeIntent())||monster_incarnation(monster)!=key.incarnation||!allowed_world()||
+               !managed_melee_species_native::engage(monster,key.species,guest.Position()))return;
             const auto relation=managed_relation::monster_source(entity);
             if(!relation||!managed_relation::monster_matches(guest,*relation)||!monster.EnemyMan.is_enemy(&guest))return;
             Fvector delta;delta.sub(guest.Position(),monster.Position());

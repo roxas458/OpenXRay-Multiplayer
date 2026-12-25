@@ -116,6 +116,8 @@ int main(){
     false_fire=fire_reply;false_fire.combat=false;CHECK(na::wire::encode(false_fire).empty()); // old op4 cannot advertise staged combat
     CHECK(!na::matches_verb(na::Verb::holster_pm,fire_after));
     auto denied_fire=fire_reply;denied_fire.value={na::Status::stale};CHECK(na::fire_receipt_follows(fire_req,denied_fire,fire_before,123));
+    auto prior_ack=denied_fire;--prior_ack.ack.sequence;CHECK(!na::fire_receipt_follows(fire_req,prior_ack,fire_before,123));
+    auto newer_ack=denied_fire;++newer_ack.ack.sequence;CHECK(na::fire_receipt_follows(fire_req,newer_ack,fire_before,123));
     // Exact original grant-copy identity is retention-only: altered actor,
     // role, step or sequence never proves an unacknowledged ordinal.
     auto issued=ack;issued.op=nr::Op::grant;CHECK(na::issued_ack_copy(issued,ack));
@@ -171,5 +173,16 @@ int main(){
     panel.key(na::Verb::refresh_weapon,true);CHECK(!panel.take()); // no held U replay
     panel.key(na::Verb::refresh_weapon,false);panel.key(na::Verb::refresh_weapon,true);CHECK(panel.take()==na::Verb::refresh_weapon);
     panel.key(na::Verb::equip_pm,false);panel.key(na::Verb::equip_pm,true);CHECK(!panel.take()); // no mutation from unknown state
+    // Left mouse uses the same discrete input panel: unavailable down edge
+    // is never replayed after actual capability arrives. Holding does not
+    // trigger a second request, even after the first native receipt.
+    panel.clear();panel.focus(true);panel.update(in_hand,true);
+    panel.key(na::Verb::fire_pm,true);CHECK(!panel.take());
+    panel.update(fire_before,true);panel.key(na::Verb::fire_pm,true);CHECK(!panel.take());
+    panel.key(na::Verb::fire_pm,false);panel.key(na::Verb::fire_pm,true);CHECK(panel.take()==na::Verb::fire_pm);
+    panel.sent(na::Verb::fire_pm);panel.update(fire_after,true);panel.key(na::Verb::fire_pm,true);CHECK(!panel.take());
+    panel.key(na::Verb::fire_pm,false);panel.key(na::Verb::fire_pm,true);panel.update({},false);CHECK(!panel.take());
+    panel.update(fire_after,true);panel.key(na::Verb::fire_pm,true);CHECK(!panel.take());
+    CHECK(!na::fire_receipt_follows(fire_req,fire_reply,fire_before,fire_reply.value.native_discharge));
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

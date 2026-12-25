@@ -107,7 +107,8 @@ inline bool valid(const Definition& d){
                   !id(d.reward->action)||!d.reward->amount||d.reward->amount>20000u))return false;
     if(d.info_action&&(d.reward||d.item_payment||!id(d.info_action->action)||d.info_action->info!=d.give_info))return false;
     if(d.item_payment){const auto& p=*d.item_payment;
-        if(d.reward||!id(p.action)||!p.npc_entity||!handoff_supply(p.plan.kind)||p.plan.count!=1||
+        if((d.reward&&(d.kind!=Kind::finish||d.reward->to_contact||d.reward->action!=p.action))||
+           !id(p.action)||!p.npc_entity||!handoff_supply(p.plan.kind)||p.plan.count!=1||
            !unique_handoff_supply(p.plan.before,p.plan.kind)||!managed_supply::debit::valid(p.plan)||p.npc_entity==p.plan.units.front().entity)return false;
     }
     const JournalKey* prior=nullptr;
@@ -233,35 +234,44 @@ inline bool valid(const BagStamp& b,const Scope& s){
     for(const auto* bag:{&b.guest,&b.host}){std::uint16_t last=0;for(const auto& i:bag->items){if(!i.id||i.id==UINT16_MAX||i.id<=last||i.id==s.actor||!i.object||!std::isfinite(i.condition)||i.condition<0||i.condition>1||!ids.insert(i.id).second||!objects.insert(i.object).second)return false;last=i.id;}}
     return true;
 }
+// Two disjoint projections: physical NPC delivery (wallet unchanged), then
+// one original credit. Never overwrite the paid wallet with the debit plan.
+inline std::optional<BagStamp> projected_item_delivery(const Definition& d,const Scope& s,const BagStamp& before){
+    if(!valid(d)||!d.item_payment||!valid(before,s))return {};
+    const auto& p=*d.item_payment;const auto& unit=p.plan.units.front();
+    if(!s.managed||!verified_supply_bag(before.guest)||!before.guest.custody||!(*before.guest.custody==p.plan.before)||
+       p.npc_entity==s.contact||p.npc_entity==s.actor_object||p.npc_entity==s.native_owner||
+       (d.reward&&((d.reward->from_contact&&!before.counterparty)||
+                   (before.counterparty&&before.counterparty->entity!=p.npc_entity))))return {};
+    auto after=before;
+    const auto found=std::find_if(after.guest.items.begin(),after.guest.items.end(),[&](const Item& i){return i.id==unit.native&&i.object==unit.object;});
+    if(found==after.guest.items.end())return {};
+    after.guest.items.erase(found);after.guest.custody=p.plan.after;
+    return valid(after,s)?std::optional<BagStamp>(std::move(after)):std::nullopt;
+}
+inline std::optional<BagStamp> projected_reward(const MintReward& reward,const Scope& s,const BagStamp& before){
+    if(!valid(before,s)||!s.managed||!verified_supply_bag(before.guest)||!reward.amount||reward.amount>20000u||
+       (reward.from_contact&&reward.to_contact))return {};
+    auto after=before;const auto amount=reward.amount;
+    if(reward.to_contact){
+        if(!after.counterparty||before.guest.money<amount||amount>UINT32_MAX-after.counterparty->money)return {};
+        after.guest.money-=amount;after.counterparty->money+=amount;
+    }else{
+        if(amount>UINT32_MAX-before.guest.money)return {};
+        after.guest.money+=amount;
+        if(reward.from_contact){
+            if(!after.counterparty||after.counterparty->money<amount)return {};
+            after.counterparty->money-=amount;
+        }
+    }
+    after.guest.custody->money=after.guest.money;
+    return valid(after,s)?std::optional<BagStamp>(std::move(after)):std::nullopt;
+}
 inline std::optional<BagStamp> projected_bags(const Definition& d,const Scope& s,const BagStamp& before){
     if(!valid(d)||!valid(before,s))return {};
-    auto after=before;
-    if(d.reward){
-        if(!s.managed||!verified_supply_bag(before.guest))return {};
-        const auto amount=d.reward->amount;
-        if(d.reward->to_contact){
-            if(!after.counterparty||before.guest.money<amount||amount>UINT32_MAX-after.counterparty->money)return {};
-            after.guest.money-=amount;after.counterparty->money+=amount;
-        }else{
-            if(amount>UINT32_MAX-before.guest.money)return {};
-            after.guest.money+=amount;
-            if(d.reward->from_contact){
-                if(!after.counterparty||after.counterparty->money<amount)return {};
-                after.counterparty->money-=amount;
-            }
-        }
-        after.guest.custody->money=after.guest.money;
-    }
-    if(d.item_payment){
-        const auto& p=*d.item_payment;const auto& unit=p.plan.units.front();
-        if(!s.managed||!verified_supply_bag(before.guest)||!before.guest.custody||!(*before.guest.custody==p.plan.before)||
-           p.npc_entity==s.contact||p.npc_entity==s.actor_object||p.npc_entity==s.native_owner)return {};
-        const auto found=std::find_if(after.guest.items.begin(),after.guest.items.end(),[&](const Item& i){return i.id==unit.native&&i.object==unit.object;});
-        if(found==after.guest.items.end())return {};
-        after.guest.items.erase(found);after.guest.custody=p.plan.after;
-        if(!valid(after,s))return {};
-    }
-    return after;
+    auto after=d.item_payment?projected_item_delivery(d,s,before):std::optional<BagStamp>(before);
+    if(!after)return {};
+    return d.reward?projected_reward(*d.reward,s,*after):after;
 }
 // The exact native provider must prove stock NPC parent, inventory and ALife
 // custody before producing this local receipt. No item or NPC selector comes
@@ -276,7 +286,7 @@ inline bool matches_delivery(const ItemPayment& p,const Scope& s,const Delivery&
         x.bag.same(p.plan.owner)&&x.npc==s.npc&&x.npc_object==s.contact&&x.npc_entity==p.npc_entity;
 }
 inline bool delivered_bags(const Definition& d,const Scope& s,const BagStamp& before,const BagStamp& current){
-    auto expected=projected_bags(d,s,before);
+    auto expected=projected_item_delivery(d,s,before);
     if(!d.item_payment||!expected||!valid(current,s)||!current.guest.custody||!current.guest.custody->health)return false;
     // Actual native CInventory::ModifyFrame and independently sampled living
     // health may advance during the wait. Every retained carried asset and
@@ -343,13 +353,21 @@ public:
     bool handoff_ready(const Receipt& r)const noexcept{
         return !poisoned()&&inflight_&&r.gate_==this&&r.token_==inflight_->token&&inflight_->handoff_started&&bool(inflight_->delivered);
     }
-    // Mint once, only after the actual original story transition has been
-    // verified and the exact personal and story bags are still unchanged.
+    std::optional<BagStamp> handoff_snapshot(const Receipt& r)const noexcept{
+        try{return handoff_ready(r)?inflight_->delivered:std::nullopt;}catch(...){return {};}
+    }
+    // Credit once, only after the actual original story transition and the
+    // exact delivered-only (or unchanged for money-only) custody witness.
     std::optional<MintReward> claim_reward(const Receipt& r,const Scope& scope,const stock_quest::View& after,const BagStamp& bags)noexcept{
         if(poisoned()||!inflight_||r.gate_!=this||r.token_!=inflight_->token||inflight_->reward_claimed)return {};
         try{
             const auto& b=inflight_->before;
-            if(!b.definition.reward||!same_scope(b.scope,scope)||!(b.bags==bags)||!projected_bags(b.definition,scope,bags)||!transition(b.definition,b.journal,after))return {};
+            const auto* base=&b.bags;
+            if(b.definition.item_payment){
+                if(!handoff_ready(r)||!inflight_->delivered)return {};
+                base=&*inflight_->delivered;
+            }
+            if(!b.definition.reward||!same_scope(b.scope,scope)||!(*base==bags)||!projected_reward(*b.definition.reward,scope,bags)||!transition(b.definition,b.journal,after))return {};
             auto result=*b.definition.reward;inflight_->reward_claimed=true;return result;
         }catch(...){return {};}
     }
@@ -359,9 +377,13 @@ public:
     bool finish(const Receipt& r,const Scope& scope,const stock_quest::View& after,const BagStamp& bags)noexcept{
         if(poisoned()||!inflight_||r.gate_!=this||r.token_!=inflight_->token)return false;
         try{const auto& b=inflight_->before;
-            const bool custody=b.definition.item_payment?
-                (handoff_ready(r)&&inflight_->delivered==std::optional<BagStamp>(bags)):
-                (!inflight_->handoff_started&&projected_bags(b.definition,scope,b.bags)==std::optional<BagStamp>(bags));
+            std::optional<BagStamp> expected;
+            if(b.definition.item_payment){
+                if(handoff_ready(r)&&inflight_->delivered){
+                    expected=b.definition.reward?projected_reward(*b.definition.reward,scope,*inflight_->delivered):inflight_->delivered;
+                }
+            }else if(!inflight_->handoff_started)expected=projected_bags(b.definition,scope,b.bags);
+            const bool custody=expected&&*expected==bags;
             if(same_scope(b.scope,scope)&&valid(bags,scope)&&bool(b.definition.reward)==inflight_->reward_claimed&&custody&&transition(b.definition,b.journal,after)){
                 inflight_.reset();return true;}
         }catch(...){}

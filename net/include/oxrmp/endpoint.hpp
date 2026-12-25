@@ -195,6 +195,8 @@ public:
     // OV11: explicit managed personal action route, only an acknowledged
     // exact current role. Actual native mutation runs on the owner thread.
     bool enable_native_guest_action_host(native_guest_action::Caps capabilities=native_guest_action::use_medkit_cap);
+    // Experimental local native provider must renew this exact single-party role while genuinely ready.
+    bool set_native_guest_combat_host(const observer_control::Lease&,bool ready);
     bool subscribe_native_guest_action(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
     bool submit_native_guest_action(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&,native_guest_action::Verb);
     std::optional<native_guest_action::Outcome> native_guest_action_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&)const;

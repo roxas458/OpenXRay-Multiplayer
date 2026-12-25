@@ -59,9 +59,11 @@ inline bool operator==(const Receipt& a,const Receipt& b)noexcept{
 struct Source {
     lifetime::Mark lease,role,child;
     std::uint64_t serial{};
-    bool valid()const noexcept{return serial&&lease.alive()&&role.alive()&&child.alive()&&!lease.same(role)&&!lease.same(child)&&!role.same(child);}
+    lifetime::Mark transaction; // same unique stock PM custody journal; never serialized
+    bool valid()const noexcept{return serial&&lease.alive()&&role.alive()&&child.alive()&&transaction.alive()&&
+        !lease.same(role)&&!lease.same(child)&&!role.same(child)&&!transaction.same(lease)&&!transaction.same(role)&&!transaction.same(child);}
     bool same_owner(const Source& x)const noexcept{return lease.same(x.lease)&&role.same(x.role);}
-    bool same(const Source& x)const noexcept{return valid()&&x.valid()&&same_owner(x)&&child.same(x.child)&&serial==x.serial;}
+    bool same(const Source& x)const noexcept{return valid()&&x.valid()&&same_owner(x)&&child.same(x.child)&&serial==x.serial&&transaction.same(x.transaction);}
 };
 struct Snapshot {
     Context context;
@@ -142,7 +144,7 @@ struct Fault {Context context;Target target;};
 // allocation. A missing final proof after begin must fence the shared writer.
 // A full history refuses a new admission BEFORE any stock mutation.
 class Ledger final {
-    struct Pending {Context context;Source source;Receipt receipt;std::uint64_t token;};
+    struct Pending {Context context;Source source;Receipt receipt;std::uint64_t token;bool mutating=false;};
     Snapshot snapshot_;
     std::optional<Pending> pending_;
     std::optional<Source> last_; // weak lifetime + high water; never an actor ID
@@ -154,6 +156,13 @@ class Ledger final {
     bool blocked_unlocked()const noexcept{return broken_||loading_||pending_.has_value();}
     bool has_history_unlocked()const noexcept{return !snapshot_.entries.empty();}
     bool owns(const Attempt& a)const noexcept{return pending_&&a.token_&&pending_->token==a.token_&&life_.mark().same(a.owner_);}
+    bool matches_unlocked(const Attempt& a,const personal::Binding& member,const Source& source,const Target& target,float before)const noexcept{
+        return owns(a)&&pending_->context.campaign==member.campaign()&&pending_->receipt.member==member.player()&&
+            pending_->source.same(source)&&pending_->receipt.target==target&&pending_->receipt.before==before;
+    }
+    bool committed_unlocked(const Receipt& receipt,const Source& source)const noexcept{
+        return !blocked_unlocked()&&last_&&last_->same(source)&&has_history_unlocked()&&snapshot_.entries.back()==receipt;
+    }
     void begin_native_load_unlocked()noexcept{
         if(last_&&last_->lease.alive()&&last_->role.alive())retired_history_=last_;
         snapshot_=Snapshot{};pending_.reset();last_.reset();broken_=false;loading_=true;
@@ -163,6 +172,11 @@ public:
     bool faulted()const noexcept{std::lock_guard<std::mutex> lock(mutex_);return broken_;}
     bool pending()const noexcept{std::lock_guard<std::mutex> lock(mutex_);return pending_.has_value();}
     bool has_history()const noexcept{std::lock_guard<std::mutex> lock(mutex_);return has_history_unlocked();}
+    bool ready(const Context& context)const noexcept{
+        std::lock_guard<std::mutex> lock(mutex_);
+        return !blocked_unlocked()&&context.valid()&&snapshot_.entries.size()<capacity&&token_!=UINT64_MAX&&
+            (!retired_history_||!retired_history_->lease.alive()||!retired_history_->role.alive())&&(!has_history_unlocked()||snapshot_.context==context);
+    }
     std::optional<Attempt> begin(const Context& context,const personal::Binding& member,const Source& source,const Target& target,float before)noexcept{
         try{
             const std::lock_guard<std::mutex> lock(mutex_);
@@ -186,8 +200,20 @@ public:
     std::optional<Context> context(const Attempt& a)const noexcept{std::lock_guard<std::mutex> lock(mutex_);return owns(a)?std::optional<Context>(pending_->context):std::nullopt;}
     bool matches(const Attempt& a,const personal::Binding& member,const Source& source,const Target& target,float before)const noexcept{
         std::lock_guard<std::mutex> lock(mutex_);
-        return owns(a)&&pending_->context.campaign==member.campaign()&&pending_->receipt.member==member.player()&&
-            pending_->source.same(source)&&pending_->receipt.target==target&&pending_->receipt.before==before;
+        return matches_unlocked(a,member,source,target,before);
+    }
+    // The real target receiver alone crosses this boundary directly before
+    // its first stock health/power mutation. A merely reserved impact may
+    // be cancelled; a partially applied one may NEVER become a denied retry.
+    bool enter_native_mutation(Attempt& a,const personal::Binding& member,const Source& source,const Target& target,float before)noexcept{
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(!matches_unlocked(a,member,source,target,before)||pending_->mutating)return false;
+        pending_->mutating=true;return true;
+    }
+    bool cancel(Attempt& a)noexcept{
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(!owns(a)||pending_->mutating)return false;
+        pending_.reset();a.token_=0;return true; // signed local serial stays spent, no stock effect
     }
     // The local native receiver MUST reborrow the same actual source and
     // canonical target, then call this only after verified stock readback.
@@ -195,7 +221,7 @@ public:
     // no stock Die/GE_HIT operation or inference from a probe is reachable.
     std::optional<Receipt> commit(Attempt& a,const Context& context,const Source& source,const Target& target,float actual_after,bool actual_alive)noexcept{
         std::lock_guard<std::mutex> lock(mutex_);
-        if(!owns(a))return {};
+        if(!owns(a)||!pending_->mutating)return {};
         if(!(pending_->context==context)||!pending_->source.same(source)||!(pending_->receipt.target==target))return {};
         auto receipt=pending_->receipt;receipt.after=actual_after;receipt.alive=actual_alive;
         if(!valid(receipt)||snapshot_.entries.size()>=snapshot_.entries.capacity())return {};
@@ -205,6 +231,16 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         if(!owns(a))return {};
         Fault f{pending_->context,pending_->receipt.target};pending_.reset();a.token_=0;broken_=true;return f;
+    }
+    std::optional<Context> committed_context(const Receipt& receipt,const Source& source)const noexcept{
+        std::lock_guard<std::mutex> lock(mutex_);return committed_unlocked(receipt,source)?std::optional<Context>(snapshot_.context):std::nullopt;
+    }
+    // The final gear-journal release itself may fail. Only an exact live
+    // still-owned transaction for this just-committed receipt can poison it.
+    // A prior role, retired mark or another source cannot freeze a new world.
+    std::optional<Fault> fault_committed(const Receipt& receipt,const Source& source)noexcept{
+        std::lock_guard<std::mutex> lock(mutex_);if(!committed_unlocked(receipt,source))return {};
+        broken_=true;return Fault{snapshot_.context,receipt.target};
     }
     std::optional<Bytes> writer(const std::optional<Context>& current)const noexcept{
         try{

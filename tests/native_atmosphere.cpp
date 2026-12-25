@@ -38,6 +38,17 @@ int main()try{
     auto unknown_contact=with_contact;unknown_contact.contact.reset();const auto unknown_bytes=na::wire::encode(unknown_contact);
     CHECK(unknown_bytes.size()==bytes.size()+1&&na::wire::decode(unknown_bytes.data(),unknown_bytes.size())&&!na::wire::decode(unknown_bytes.data(),unknown_bytes.size()-1));
     const auto opt_in=na::wire::encode({na::Op::subscribe_contact,scope,0,{}});CHECK(na::wire::decode(opt_in.data(),opt_in.size()));
+    const auto latest_opt=na::wire::encode({na::Op::subscribe_latest,scope,0,{}});
+    CHECK(na::wire::decode(latest_opt.data(),latest_opt.size())->op==na::Op::subscribe_latest);
+    auto latest=with_contact;latest.op=na::Op::latest_snapshot;latest.sequence=3;latest.sample->sky.revision=9;
+    auto latest_bytes=na::wire::encode(latest);CHECK(latest_bytes.size()==contact_bytes.size());
+    const auto latest_read=na::wire::decode(latest_bytes.data(),latest_bytes.size());CHECK(latest_read&&latest_read->contact&&latest_read->op==na::Op::latest_snapshot);
+    na::Mirror latest_mirror;CHECK(latest_mirror.apply(own,*f));CHECK(latest_mirror.apply(own,*latest_read));
+    CHECK(!latest_mirror.apply(own,*decoded_contact)); // older reliable observation cannot replace latest
+    auto ahead=latest;ahead.sequence=4;ahead.sample->sky.revision=10;ahead.scope.actor_sequence=own.sequence+1;
+    CHECK(!latest_mirror.apply(own,ahead)); // UDP channel overtook actor identity, no stale renewal
+    auto new_owner=own;++new_owner.sequence;CHECK(latest_mirror.apply(new_owner,ahead));
+    CHECK(!na::presentation(latest_mirror.view(),na::ttl_ms));
     na::Mirror mirror;CHECK(mirror.apply(own,*f));CHECK(!mirror.apply(own,*f));
     auto repeated=snapshot;repeated.sequence=2;CHECK(!mirror.apply(own,repeated)); // never renew a stale host sample
     auto changed=snapshot;changed.sequence=3;changed.scope.actor_sequence=12;changed.sample->sky.revision=8;changed.sample->zones=std::nullopt;

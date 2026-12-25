@@ -7,10 +7,11 @@ param(
     [string]$HostRoot,[string]$ClientRoot,[string]$HostSave,
     [ValidateRange(1,65535)][int]$Port=29860,
     [ValidateSet('first','first-armed','returning')][string]$PrivateInventory,
+    [switch]$ExperimentalGuestShot,
     [switch]$DevelopmentOnly
 )
 $ErrorActionPreference='Stop'
-$contactArguments=@{Mode=$Mode;Session=$Session;HostRoot=$HostRoot;ClientRoot=$ClientRoot;HostSave=$HostSave;Port=$Port;PortSpecified=$PSBoundParameters.ContainsKey('Port');PrivateInventory=$PrivateInventory;DevelopmentOnly=$DevelopmentOnly.IsPresent}
+$contactArguments=@{Mode=$Mode;Session=$Session;HostRoot=$HostRoot;ClientRoot=$ClientRoot;HostSave=$HostSave;Port=$Port;PortSpecified=$PSBoundParameters.ContainsKey('Port');PrivateInventory=$PrivateInventory;ExperimentalGuestShot=$ExperimentalGuestShot.IsPresent;DevelopmentOnly=$DevelopmentOnly.IsPresent}
 . (Join-Path $PSScriptRoot 'start-native-guest-fixture.ps1')
 function Get-OxrContactManifest([string]$kitRoot){
     $kitRoot=Get-OxrPath $kitRoot
@@ -106,8 +107,9 @@ function Assert-OxrContactResources($p){
     }
     Write-Host "Matching local game resource files: $($left.Count)."
 }
-function Get-OxrContactLaunch($p,[string]$role,[string]$inventory=''){
+function Get-OxrContactLaunch($p,[string]$role,[string]$inventory='',[bool]$experimentalGuestShot=$false){
     if(!$p.GuestMember){throw 'A distinct durable guest identity is required.'}
+    if($experimentalGuestShot -and $role -ne 'host'){throw 'Only the host can explicitly enable the experimental guest shot.'}
     if($role -eq 'host'){
         $inventory=$inventory.ToLowerInvariant()
         if($inventory -notin @('first','first-armed','returning')){throw 'Host requires explicit -PrivateInventory first, first-armed or returning.'}
@@ -128,6 +130,8 @@ function Get-OxrContactLaunch($p,[string]$role,[string]$inventory=''){
         $v=$si.EnvironmentVariables
         $v['OXRMP_LOCAL_PERSISTENT_GUEST']='1';$v['OXRMP_LOCAL_MANAGED_GUEST']='1'
     }else{throw 'Invalid contact kit role.'}
+    $si.EnvironmentVariables.Remove('OXRMP_HOST_NATIVE_EXPERIMENTAL_PM')
+    if($experimentalGuestShot -and $role -eq 'host'){$si.EnvironmentVariables['OXRMP_HOST_NATIVE_EXPERIMENTAL_PM']='1'}
     if($si.EnvironmentVariables['OXRMP_ADDRESS'] -cne '127.0.0.1'){throw 'Managed development test is local loopback only.'}
     return $si
 }
@@ -135,6 +139,7 @@ function Invoke-OxrNativeHostContact($a){
     if(!(Test-OxrWindows)){throw 'The matched contact game launcher requires Windows.'}
     if(!$a.DevelopmentOnly -or !$a.Mode -or !$a.Session){throw 'Explicit -DevelopmentOnly -Mode setup|check|host|client -Session required. NOT a finished co-op release.'}
     if(($a.Mode -eq 'host' -and !$a.PrivateInventory) -or ($a.Mode -ne 'host' -and $a.PrivateInventory)){throw 'Only host requires explicit -PrivateInventory first|first-armed|returning.'}
+    if($a.ExperimentalGuestShot -and $a.Mode -ne 'host'){throw 'ExperimentalGuestShot is an explicit host-only opt-in.'}
     $manifest=Get-OxrContactManifest $PSScriptRoot
     $base=Get-OxrPath (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'OXRMP-NativeHostContactSessions')
     $homeDir=Get-OxrPath (Join-Path $base ('session-'+$a.Session))
@@ -159,7 +164,7 @@ function Invoke-OxrNativeHostContact($a){
     $roleLock=Get-OxrPath (Join-Path $homeDir ($a.Mode+'.lock'))
     $lock=[IO.File]::Open($roleLock,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
     try{
-        $si=Get-OxrContactLaunch $p $a.Mode $a.PrivateInventory
+        $si=Get-OxrContactLaunch $p $a.Mode $a.PrivateInventory ([bool]$a.ExperimentalGuestShot)
         Write-Host "Launching explicit native contact test at 127.0.0.1:$($p.Port). Diagnostic: $($si.EnvironmentVariables['OXRMP_DIAGNOSTIC_LOG'])"
         $process=[Diagnostics.Process]::Start($si)
         try{$process.WaitForExit();if($process.ExitCode -ne 0){throw "xrEngine exited with code $($process.ExitCode)"}}finally{$process.Dispose()}

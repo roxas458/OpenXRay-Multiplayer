@@ -51,6 +51,8 @@ bool bind_managed_world_drop(lifetime::Mark,WorldBegin,WorldPoll) noexcept;
 managed_supply::world_drop::Outcome begin_managed_world_drop(const guest_story::Scope&,personal::Kind kind=personal::Kind::medkit) noexcept;
 managed_supply::world_drop::Outcome poll_managed_world_drop(const guest_story::Scope&) noexcept;
 bool managed_world_drop_blocked() noexcept; // both pending world custody actions
+// Exact receiver-only query, never blanket release of shared writer fences.
+bool managed_discharge_custody_current(const lifetime::Mark& transaction) noexcept;
 using PickupKey=managed_supply::world_pickup::Key;
 using PickupBegin=std::function<std::optional<PickupKey>(const guest_story::Scope&,const personal::State&,personal::Kind,bool box)>;
 using PickupPoll=std::function<managed_supply::world_drop::Status(const guest_story::Scope&,const PickupKey&,const personal::State&)>;
@@ -69,7 +71,11 @@ bool bind_managed_npc_handoff(lifetime::Mark,NpcBegin,NpcPoll) noexcept;
 bool managed_npc_handoff_available(const guest_story::Scope&) noexcept;
 NpcHandoffOutcome managed_npc_handoff_begin(const guest_story::Scope&,CGameObject&,const DebitPlan&) noexcept;
 NpcHandoffOutcome managed_npc_handoff_poll(const guest_story::Scope&,CGameObject&) noexcept;
-bool managed_npc_handoff_finish(const guest_story::Scope&,CGameObject&,const NpcHandoffReceipt&,bool canonical_committed) noexcept;
+// Rewarded wallet is readback-only, supplied solely after the typed Gate
+// committed the same exact original delivery+canonical task+actual credit.
+// A normal claim/poll still requires the unchanged pre-reward wallet.
+bool managed_npc_handoff_finish(const guest_story::Scope&,CGameObject&,const NpcHandoffReceipt&,bool canonical_committed,
+    std::optional<std::uint32_t> rewarded_wallet={}) noexcept;
 void managed_npc_handoff_abort() noexcept;
 
 

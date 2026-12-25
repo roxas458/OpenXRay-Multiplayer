@@ -445,14 +445,16 @@ private:
         Gate::ChildTicket ticket;
         std::size_t index;
         lifetime::Owner transaction;
-        bool armed=false;
+        std::optional<LocalPM::ActualStockProjectile> projectile;
+        std::optional<personal::State> settled;
+        bool armed=false,settlement_attempted=false;
         StockPopProof(personal::State state,LocalPM::StockPop pop,managed_projectile::GuestBirth birth,lifetime::Mark bag_life,
                       lifetime::Mark child_life,Gate::ChildTicket child_ticket,std::size_t at)
             :before(std::move(state)),native(std::move(pop)),source(birth),owner(birth.role),bag(bag_life),child(child_life),ticket(child_ticket),index(at){}
         StockPopProof(const StockPopProof&)=delete;StockPopProof& operator=(const StockPopProof&)=delete;
         ~StockPopProof(){if(armed&&reload::journal().owns(transaction.mark()))reload::journal().fail();}
     };
-    std::unique_ptr<StockPopProof> prepare_stock_pm_mirror(const managed_projectile::GuestBirth& source,const Exact& actual,const Own& owned){
+    std::unique_ptr<StockPopProof> prepare_stock_pm_mirror(const managed_projectile::GuestBirth& source,float accuracy,const Exact& actual,const Own& owned){
         if(!source.valid()||source.scene!=reinterpret_cast<std::uintptr_t>(g_pGameLevel)||source.actor_id!=actor_.ID()||
            source.actor!=reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(&actor_))||
            source.actor_entity!=reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&se_))||
@@ -476,43 +478,74 @@ private:
             if(retained.entity.get()!=proof->native.entity||dynamic_cast<const LocalPM*>(retained.local.get())!=proof->native.object||
                !retained.ticket||!retained.ticket->same(proof->ticket)||!retained.born.mark().same(proof->child)||
                !owned(*retained.entity,*retained.ticket,proof->child)||!reload::journal().begin(proof->transaction.mark()))return {};
-            proof->armed=true;return proof;
+            proof->armed=true;
+            // Exactly one fresh real stock RNG draw for the admitted intent;
+            // diagnostics never call this. No target, wear or ammo mutation.
+            proof->projectile=pm->actual_stock_projectile(actor_,*retained.entity,source,accuracy,proof->native);
+            if(!proof->projectile){(void)cancel_stock_pm_mirror(std::move(proof),source,actual,owned);return {};}
+            return proof;
         }catch(...){return {};}
     }
+    // While the receiver owns the real target/attribution transaction, the
+    // same exact gear transaction remains active. Before settlement require
+    // the whole old bag; after it require the whole actual settled bag.
+    bool stock_pm_mirror_current(const StockPopProof& proof,const managed_projectile::GuestBirth& source,const Exact& actual,const Own& owned){
+        if(!proof.armed||!proof.source.same(source)||!proof.owner.same(source.role)||!reload::journal().owns(proof.transaction.mark())||!proof.bag.same(identity_.mark())||
+           !proof.child.alive()||!actual||!owned||pending_||world_drop::journal().blocked()||world_pickup::journal().blocked()||
+           npc_handoff::journal().blocked()||(proof.settlement_attempted&&!proof.settled)||proof.index>=units_.size())return false;
+        try{
+            const auto layout=stock_layout();if(!layout||layout->held!=std::optional<std::size_t>(proof.index))return false;
+            const auto& u=units_[proof.index];const auto* pm=dynamic_cast<const LocalPM*>(u.local.get());
+            if(!pm||pm!=proof.native.object||!u.entity||u.entity.get()!=proof.native.entity||u.logical!=proof.before.hand||u.kind!=personal::Kind::pm||
+               !u.ticket||!u.ticket->same(proof.ticket)||!u.born.mark().same(proof.child)||!actual(*u.entity)||!owned(*u.entity,*u.ticket,proof.child))return false;
+            const auto current=capture(actual);
+            return current&&*current==(proof.settled?*proof.settled:proof.before)&&proof.owner.alive()&&proof.bag.alive()&&proof.child.alive();
+        }catch(...){return false;}
+    }
     // Only the separate real native receiver can issue the sealed token.
-    // No receiver currently constructs one. A detached probe or a request
-    // cannot settle the stock cartridge. A failed/incoherent result leaves
-    // the gear journal faulted, retaining the previous common checkpoint.
-    std::optional<personal::State> finish_stock_pm_mirror(std::unique_ptr<StockPopProof> proof,
+    // Its actual target effect has succeeded; settle one stock cartridge,
+    // then retain the journal until actual target reborrow and ledger commit.
+    std::optional<personal::State> settle_stock_pm_mirror(StockPopProof& proof,
                                                           std::unique_ptr<managed_projectile::GuestDischargeReceipt> receipt,
                                                           const managed_projectile::GuestBirth& source,const Exact& actual,const Own& owned){
-        if(!proof||!proof->armed||!receipt||!proof->source.same(source)||!proof->owner.same(source.role)||!reload::journal().owns(proof->transaction.mark())||!proof->bag.same(identity_.mark())||
-           !proof->child.alive()||!actual||!owned||pending_||world_drop::journal().blocked()||world_pickup::journal().blocked()||
-           npc_handoff::journal().blocked())return {};
+        if(!receipt||!proof.projectile||proof.settlement_attempted||!stock_pm_mirror_current(proof,source,actual,owned))return {};
         try{
-            const auto layout=stock_layout();if(!layout||layout->held!=std::optional<std::size_t>(proof->index)||proof->index>=units_.size())return {};
-            auto& u=units_[proof->index];auto* pm=dynamic_cast<LocalPM*>(u.local.get());
-            if(!pm||!u.entity||u.entity.get()!=proof->native.entity||u.logical!=proof->before.hand||u.kind!=personal::Kind::pm||
-               !u.ticket||!u.ticket->same(proof->ticket)||!u.born.mark().same(proof->child)||
-               !actual(*u.entity)||!owned(*u.entity,*u.ticket,proof->child))return {};
-            auto expected=proof->before;
+            auto& u=units_[proof.index];auto* pm=dynamic_cast<LocalPM*>(u.local.get());
+            auto expected=proof.before;
             const auto row=std::find_if(expected.items.begin(),expected.items.end(),[&](const auto& i){return i.id==expected.hand;});
-            if(row==expected.items.end()||!(*row==proof->native.prior))return {};
-            const auto current=capture(actual);
-            if(!current||!(*current==proof->before)||!pm->stock_pop_ready(*u.entity,proof->native)||
-               !receipt->claim(source,proof->transaction.mark(),Device.dwFrame,proof->native.condition_before,
-                               proof->native.condition_after,proof->native.prior.rounds))return {};
-            const auto observed=pm->commit_stock_pop(*u.entity,proof->native);if(!observed)return {};
+            if(!pm||row==expected.items.end()||!(*row==proof.native.prior)||!pm->stock_pop_ready(*u.entity,proof.native)||
+               !receipt->claim(source,proof.transaction.mark(),Device.dwFrame,proof.native.condition_before,
+                               proof.native.condition_after,proof.native.prior.rounds))return {};
+            proof.settlement_attempted=true;
+            const auto& shot=*proof.projectile;
+            const auto observed=pm->commit_stock_pop(*u.entity,proof.native,shot.draft.bullet,shot.sampled,shot.at,shot.prior);if(!observed)return {};
             *row=*observed;
             inv_.CalcTotalWeight();inv_.InvalidateState();
             const auto after=capture(actual);
-            if(!after||!(*after==expected)||!proof->owner.alive()||!proof->bag.alive()||!proof->child.alive()||proof->index>=units_.size())return {};
-            const auto& retained=units_[proof->index];
-            if(retained.entity.get()!=proof->native.entity||dynamic_cast<const LocalPM*>(retained.local.get())!=proof->native.object||
-               !retained.ticket||!retained.ticket->same(proof->ticket)||!retained.born.mark().same(proof->child)||
-               !owned(*retained.entity,*retained.ticket,proof->child)||!reload::journal().finish(proof->transaction.mark()))return {};
-            proof->armed=false;return after;
+            if(!after||!(*after==expected)||!proof.owner.alive()||!proof.bag.alive()||!proof.child.alive()||proof.index>=units_.size())return {};
+            const auto& retained=units_[proof.index];
+            if(retained.entity.get()!=proof.native.entity||dynamic_cast<const LocalPM*>(retained.local.get())!=proof.native.object||
+               !retained.ticket||!retained.ticket->same(proof.ticket)||!retained.born.mark().same(proof.child)||
+               !owned(*retained.entity,*retained.ticket,proof.child))return {};
+            proof.settled=*after;return after;
         }catch(...){return {};}
+    }
+    // Only an actual receiver+ledger applied result can ask to release the
+    // settled gear fence; a denied unchanged result uses the distinct inverse
+    // below. Abandon or any incoherent result leaves prior checkpoint fenced.
+    std::optional<personal::State> finish_stock_pm_mirror(StockPopProof& proof,
+                                                          const managed_projectile::GuestBirth& source,const Exact& actual,const Own& owned){
+        // Keep the unique transaction lifetime alive for the receiver's
+        // exact postcommit attribution fault authentication, if release fails.
+        if(!proof.settlement_attempted||!proof.settled||!stock_pm_mirror_current(proof,source,actual,owned)||
+           !reload::journal().finish(proof.transaction.mark()))return {};
+        proof.armed=false;return std::move(proof.settled);
+    }
+    std::optional<personal::State> cancel_stock_pm_mirror(std::unique_ptr<StockPopProof> proof,
+                                                          const managed_projectile::GuestBirth& source,const Exact& actual,const Own& owned){
+        if(!proof||proof->settlement_attempted||proof->settled||!stock_pm_mirror_current(*proof,source,actual,owned)||
+           !reload::journal().finish(proof->transaction.mark()))return {};
+        proof->armed=false;return std::move(proof->before);
     }
 #endif
 public:

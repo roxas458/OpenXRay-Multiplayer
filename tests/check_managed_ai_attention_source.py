@@ -72,7 +72,7 @@ assert b'set_target_point(ai().level_graph().vertex_position(oxrmp_threat.vertex
 assert b'dir().face_target(oxrmp_threat.foot)' in mutant and b'MonsterSound::eMonsterSoundPanic' in mutant
 startup=out[game/'ai/monsters/basemonster/base_monster_startup.cpp']
 assert startup.count(b'm_oxrmp_managed_threat_path=false;')==2
-for fact in ('typeid(monster)==typeid(CAI_Boar)','typeid(monster)==typeid(CAI_Flesh)','source->owns(monster,false)',
+for fact in ('typeid(monster)==typeid(CAI_Flesh)','source->owns(monster,false)',
              'managed_relation::monster_matches(guest,*seed)','monster.EnemyMan.is_enemy(&guest)',
              'monster.control().path_builder().accessible(vertex)','graph.inside(vertex,guest.Position())'):
     assert fact in new, fact
@@ -98,8 +98,39 @@ for fact in ('distance>EPS_L&&distance<range','native_guest_host_runtime::manage
 assert '->Hit(' not in new and '->Die(' not in new and 'Actor()->' not in new
 native=(root/'adapters/openxray16/managed_projectile_registry.inc').read_text()
 assert 'r->managed->wound_known||!r->managed->melee.ready()' in native and 'r->participant->prepare_melee_damage()' in native
-assert 'key.role!=r->managed->exact.managed->role' in native and 'boar->OXRMP_MeleeIntent().same(intent)' in native
+assert 'key.role!=r->managed->exact.managed->role' in native and 'mutant->OXRMP_MeleeIntent().same(intent)' in native
 assert 'row->second.id!=key.incarnation' in native and 'bone!=rig->LL_GetBoneRoot()' in native and 'r->managed->melee.push(hit,step)' in native
+# Additional exact stock stationary attack classes and source-owned behavior.
+closed=(root/'adapters/openxray16/managed_melee_species_native.hpp').read_text()
+assert 'typeid(monster)==typeid(CAI_Boar)&&monster.GetClassId()==CLSID_AI_BOAR' in closed
+assert 'typeid(monster)==typeid(CAI_Dog)&&monster.GetClassId()==CLSID_AI_DOG_RED' in closed
+assert 'typeid(monster)==typeid(CZombie)&&monster.GetClassId()==CLSID_AI_ZOMBIE' in closed
+assert 'dog.is_under_control()||dog.get_custom_anim_state()||!dog.Home' in closed
+assert 'zombie.is_under_control()||zombie.time_dead_start!=0' in closed and 'monster.com_man().ta_is_active()' in closed
+assert 'dog.Home->at_mid_home(actual_target)' in closed and 'fis_zero(threshold)||squad->squad_alife_count()>2' in closed
+assert 'managed_melee_species_native::engage(*mutant,key.species,target.Position())' in native
+assert 'managed_melee_species_native::engage(monster,key.species,guest.Position())' in new
+assert 'current.melee.same(intent.key)' in new and '*species!=intent.key.species' in new
+for unit,fact in [('dog/dog.cpp','CAI_Dog'),('zombie/zombie.cpp','CZombie')]:
+    stock=(game/'ai/monsters'/unit).read_text(encoding='utf-8-sig')
+    assert 'anim().LinkAction(ACT_ATTACK, eAnimAttack)' in stock and 'eAnimAttack, "stand_attack_"' in stock
+    assert 'void '+fact+'::HitEntity(' not in stock
+assert 'ADD(CAI_Dog, CSE_ALifeMonsterBase, CLSID_AI_DOG_RED' in factory and 'ADD(CZombie, CSE_ALifeMonsterBase, CLSID_AI_ZOMBIE' in factory
+stock_dog=(game/'ai/monsters/dog/dog_state_manager.cpp').read_text(encoding='utf-8-sig')
+assert 'object->Home->at_mid_home(enemy_pos)' in stock_dog and 'state_id == eStatePanic && squad->squad_alife_count() > 2' in stock_dog
+stock_zombie=(game/'ai/monsters/zombie/zombie_state_manager.cpp').read_text(encoding='utf-8-sig')
+assert 'object->com_man().ta_is_active()' in stock_zombie and 'if (enemy)\n        {\n            state_id = eStateAttack;' in stock_zombie
+stock_danger=(game/'ai/ai_monsters_misc.cpp').read_text(encoding='utf-8-sig')
+assert 'if (fis_zero(fMinProbability0))\n        return (0);' in stock_danger
+assert b'set_action(zombie?ACT_WALK_FWD:ACT_RUN)' in mutant and b'path().set_target_point(oxrmp_threat.foot,oxrmp_threat.vertex)' in mutant
+assert b'path().set_rebuild_time(100+u32((zombie?50.f:dog?25.f:20.f)*oxrmp_threat.distance))' in mutant
+assert b'path().set_distance_to_end(zombie?2.5f:1.f)' in mutant
+assert 'm_distance_to_path_end = 1.f;' in (game/'ai/monsters/control_path_builder_base_set.cpp').read_text()
+assert 'set_rebuild_time(100 + u32(50.f * dist))' in (game/'ai/monsters/zombie/zombie_state_attack_run_inline.h').read_text()
+assert 'set_distance_to_end(2.5f)' in (game/'ai/monsters/zombie/zombie_state_attack_run_inline.h').read_text()
+assert 'return 100 + u32(25 * dist);' in (game/'ai/monsters/dog/dog.cpp').read_text()
+assert 'return (100 + u32(20.f * dist));' in (game/'ai/monsters/basemonster/base_monster.cpp').read_text()
+
 
 species=(root/'adapters/openxray16/managed_relation_native.hpp').read_text()
 assert 'NO_MONSTER_COMMUNITY_INDEX' in species and 'MONSTER_COMMUNITY::OXRMP_IndexCount()' in species

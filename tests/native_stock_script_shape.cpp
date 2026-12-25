@@ -12,6 +12,47 @@ stock_fixture={}
 stock_fixture.has_supply=function(player,npc,dialog,phrase,next_phrase)
     return player:object("medkit") ~= nil
 end
+stock_fixture.no_supply=function(player,npc,dialog,phrase,next_phrase)
+    return player:object("medkit") == nil
+end
+stock_fixture.no_supply_reverse=function(player,npc,dialog,phrase,next_phrase)
+    return nil == player:object("bandage")
+end
+stock_fixture.no_supply_other=function(player,npc)
+    return npc:object("medkit") == nil
+end
+stock_fixture.no_unknown_supply=function(player,npc)
+    return player:object("quest_artifact") == nil
+end
+stock_fixture.no_supply_impure=function(player,npc)
+    player:give_money(100)
+    return player:object("bread") == nil
+end
+stock_fixture.faction_eq=function(player,npc,dialog,phrase,next_phrase)
+    return player:character_community() == "stalker"
+end
+stock_fixture.faction_reverse=function(player,npc,dialog,phrase,next_phrase)
+    return "stalker" == player:character_community()
+end
+stock_fixture.faction_ne=function(player,npc)
+    return player:character_community() ~= "dolg"
+end
+stock_fixture.faction_other=function(player,npc)
+    return npc:character_community() == "stalker"
+end
+stock_fixture.faction_dynamic=function(player,npc)
+    return player:character_community() == npc:character_community()
+end
+stock_fixture.faction_global=function(player,npc)
+    return db.actor:character_community() == "stalker"
+end
+stock_fixture.faction_impure=function(player,npc)
+    player:give_money(100)
+    return player:character_community() == "stalker"
+end
+stock_fixture.faction_malformed=function(player,npc)
+    return player:character_community() == "bad'flag"
+end
 stock_fixture.cash_condition=function(player,npc,dialog,phrase,next_phrase)
     return player:money() >= 700
 end
@@ -106,6 +147,35 @@ end
 stock_fixture.bandage_payment=function(player,npc,dialog,phrase)
     player:transfer_item(player:object("bandage"),npc)
 end
+stock_fixture.handoff_reward=function(player,npc,dialog,phrase)
+    player:transfer_item(player:object("medkit"),npc)
+    npc:transfer_money(500,player)
+end
+stock_fixture.handoff_mint=function(player,npc,dialog,phrase)
+    player:transfer_item(player:object("bandage"),npc)
+    player:give_money(700)
+end
+stock_fixture.reward_before_handoff=function(player,npc,dialog,phrase)
+    npc:transfer_money(500,player)
+    player:transfer_item(player:object("medkit"),npc)
+end
+stock_fixture.handoff_extra_effect=function(player,npc,dialog,phrase)
+    player:transfer_item(player:object("medkit"),npc)
+    npc:transfer_money(500,player)
+    player:give_info_portion("another_task")
+end
+stock_fixture.handoff_unknown_item=function(player,npc,dialog,phrase)
+    player:transfer_item(player:object("antirad"),npc)
+    npc:transfer_money(500,player)
+end
+stock_fixture.handoff_wrong_payment=function(player,npc,dialog,phrase)
+    player:transfer_item(player:object("medkit"),npc)
+    player:transfer_money(500,npc)
+end
+stock_fixture.handoff_wrong_owner=function(player,npc,dialog,phrase)
+    player:transfer_item(player:object("medkit"),npc)
+    npc:transfer_money(500,db.actor)
+end
 stock_fixture.exchange=function(player,npc,dialog,phrase)
     player:transfer_item(player:object("medkit"),npc)
     npc:transfer_item(npc:object("antirad"),player)
@@ -170,6 +240,23 @@ setmetatable(stock_fixture,{__index=function() error("must not run") end})
     luaL_openlibs(vm);CHECK(!luaL_loadbuffer(vm,data,std::strlen(data),"@unrelated/fixture.script")&&!lua_pcall(vm,0,0,0));
     const auto top=lua_gettop(vm);const auto condition=review(vm,"stock_fixture.has_supply",Role::dialogue_condition);
     CHECK(condition&&condition->required==Supply::medkit);
+    const auto absent_med=review(vm,"stock_fixture.no_supply",Role::dialogue_condition);
+    const auto absent_bandage=review(vm,"stock_fixture.no_supply_reverse",Role::dialogue_condition);
+    CHECK(absent_med&&absent_med->absent==Supply::medkit&&!absent_med->required&&!absent_med->debit&&!absent_med->money);
+    CHECK(absent_bandage&&absent_bandage->absent==Supply::bandage&&!absent_bandage->required);
+    for(const auto* name:{"stock_fixture.no_supply_other","stock_fixture.no_unknown_supply","stock_fixture.no_supply_impure"})
+        CHECK(!review(vm,name,Role::dialogue_condition));
+    CHECK(!review(vm,"stock_fixture.no_supply",Role::root_action)&&!review(vm,"stock_fixture.no_supply",Role::direct_info_action));
+    for(const auto* name:{"stock_fixture.faction_eq","stock_fixture.faction_reverse"}){
+        const auto faction=review(vm,name,Role::dialogue_condition);
+        CHECK(faction&&faction->community_test&&faction->community_test->id=="stalker"&&faction->community_test->equals);
+        CHECK(!faction->required&&!faction->absent&&!faction->money&&!faction->info_give&&!faction->debit&&!faction->credit);
+        CHECK(!review(vm,name,Role::root_action)&&!review(vm,name,Role::direct_info_action));
+    }
+    const auto different_faction=review(vm,"stock_fixture.faction_ne",Role::dialogue_condition);
+    CHECK(different_faction&&different_faction->community_test&&different_faction->community_test->id=="dolg"&&!different_faction->community_test->equals);
+    for(const auto* name:{"stock_fixture.faction_other","stock_fixture.faction_dynamic","stock_fixture.faction_global","stock_fixture.faction_impure","stock_fixture.faction_malformed"})
+        CHECK(!review(vm,name,Role::dialogue_condition));
     for(const auto* name:{"stock_fixture.cash_condition","stock_fixture.cash_reverse_condition"}){
         const auto cash=review(vm,name,Role::dialogue_condition);
         CHECK(cash&&cash->minimum_money==700&&!cash->required&&!cash->money&&!cash->money_transfer&&!cash->to_contact&&!cash->debit&&!cash->credit);
@@ -208,6 +295,13 @@ setmetatable(stock_fixture,{__index=function() error("must not run") end})
     const auto sell=review(vm,"stock_fixture.sell",Role::root_action);CHECK(sell&&sell->debit==Supply::medkit&&!sell->credit&&!sell->money);
     const auto bandage=review(vm,"stock_fixture.bandage_payment",Role::root_action);
     CHECK(bandage&&bandage->debit==Supply::bandage&&!bandage->credit&&!bandage->money&&!bandage->money_transfer);
+    const auto combined=review(vm,"stock_fixture.handoff_reward",Role::root_action);
+    CHECK(combined&&combined->debit==Supply::medkit&&!combined->credit&&combined->money==500&&combined->money_transfer&&!combined->to_contact);
+    const auto combined_mint=review(vm,"stock_fixture.handoff_mint",Role::root_action);
+    CHECK(combined_mint&&combined_mint->debit==Supply::bandage&&!combined_mint->credit&&combined_mint->money==700&&!combined_mint->money_transfer&&!combined_mint->to_contact);
+    CHECK(!review(vm,"stock_fixture.handoff_reward",Role::dialogue_condition)&&!review(vm,"stock_fixture.handoff_mint",Role::direct_info_action));
+    for(const auto* name:{"stock_fixture.reward_before_handoff","stock_fixture.handoff_extra_effect","stock_fixture.handoff_unknown_item","stock_fixture.handoff_wrong_payment","stock_fixture.handoff_wrong_owner"})
+        CHECK(!review(vm,name,Role::root_action));
     const auto exchange=review(vm,"stock_fixture.exchange",Role::root_action);CHECK(exchange&&exchange->debit==Supply::medkit&&exchange->credit==Supply::antirad);
     const auto reward=review(vm,"stock_fixture.pay",Role::root_action);CHECK(reward&&reward->money==500&&reward->money_transfer&&!reward->to_contact);
     const auto cost=review(vm,"stock_fixture.quest_fee",Role::root_action);

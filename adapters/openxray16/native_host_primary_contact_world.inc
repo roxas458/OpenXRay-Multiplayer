@@ -88,10 +88,13 @@ bool CPHWorld::HostStalkerCurrent(const HostStalkerPair& row)noexcept{
         break;
     case OXRMPHostContactKind::boar:
     case OXRMPHostContactKind::flesh:
-        if(row.owner->IsStalker()||!row.object->cast_base_monster()||
-            row.object->GetClassId()!=(row.kind==OXRMPHostContactKind::boar?CLSID_AI_BOAR:CLSID_AI_FLESH)||
+    case OXRMPHostContactKind::blind_dog:
+    case OXRMPHostContactKind::zombie:{
+        const auto cls=row.kind==OXRMPHostContactKind::boar?CLSID_AI_BOAR:row.kind==OXRMPHostContactKind::flesh?CLSID_AI_FLESH:
+            row.kind==OXRMPHostContactKind::blind_dog?CLSID_AI_DOG_RED:CLSID_AI_ZOMBIE;
+        if(row.owner->IsStalker()||!row.object->cast_base_monster()||row.object->GetClassId()!=cls||
             body->RestrictionType()!=rtMonsterMedium)return false;
-        break;
+        break;}
     default:return false;
     }
     const auto& d=body->GetSpatialData();

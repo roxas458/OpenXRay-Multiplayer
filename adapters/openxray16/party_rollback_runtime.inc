@@ -720,10 +720,28 @@ std::optional<managed_guest_attribution::Context> managed_attribution_context(pe
 }
 }
 #endif
-std::optional<managed_guest_attribution::Attempt> managed_attribution_begin(const personal::Binding& member,const managed_guest_attribution::Source& source,const managed_guest_attribution::Target& target,float before) noexcept{
+bool managed_attribution_ready(const personal::Binding& member,const observer_control::Lease& lease) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    using namespace impl;
+    try{
+        const auto owner=observer_owner();
+        if(!owner||!lease.alive()||lease.session()!=owner->epoch||lease.world()!=owner->world_epoch||actions_blocked()||
+           observer_life(g_actor->GetfHealth())!=host_only_rollback::Life::alive||loaded_lineage.kind!=dropin_lineage::Kind::marked||
+           loaded_lineage.id!=member.campaign()||!r.package||r.package->campaign!=loaded_lineage.id||member.manifest()!=r.package->target.manifest)return false;
+        const auto& offer=lease.offer();const auto& target=r.package->target;
+        if(!(offer.base==r.package->base)||offer.campaign!=r.package->campaign||offer.target.game!=target.game||offer.target.protocol!=target.protocol||
+           offer.target.adapter!=target.adapter||offer.target.manifest!=target.manifest||!(r.package->world==owner->world))return false;
+        return r.observer_checkpoint.managed_checkpoint_ready(*owner,offer.base,member)&&
+            managed_guest_attribution::ledger().ready({owner->world,member.campaign()});
+    }catch(...){return false;}
+#else
+    (void)member;(void)lease;return false;
+#endif
+}
+std::optional<managed_guest_attribution::Attempt> managed_attribution_begin(const personal::Binding& member,const observer_control::Lease& lease,const managed_guest_attribution::Source& source,const managed_guest_attribution::Target& target,float before) noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
-        if(actions_blocked()||pending_inventory::managed_world_drop_blocked()||managed_scripted_emission::ledger().busy()||member.manifest()!=native::campaign_manifest())return {};
+        if(!managed_attribution_ready(member,lease)||!source.lease.same(lease.body_lifetime())||!pending_inventory::managed_discharge_custody_current(source.transaction)||managed_scripted_emission::ledger().busy()||member.manifest()!=native::campaign_manifest())return {};
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
         if(typed_stock_quest::native::transaction_active())return {};
 #endif
@@ -731,7 +749,7 @@ std::optional<managed_guest_attribution::Attempt> managed_attribution_begin(cons
         return context?managed_guest_attribution::ledger().begin(*context,member,source,target,before):std::nullopt;
     }catch(...){return {};}
 #else
-    (void)member;(void)source;(void)target;(void)before;return {};
+    (void)member;(void)lease;(void)source;(void)target;(void)before;return {};
 #endif
 }
 std::optional<managed_guest_attribution::Receipt> managed_attribution_commit(managed_guest_attribution::Attempt& attempt,const managed_guest_attribution::Source& source,const managed_guest_attribution::Target& target,float after,bool alive) noexcept{
@@ -742,7 +760,7 @@ std::optional<managed_guest_attribution::Receipt> managed_attribution_commit(man
         // The current narrow native receiver admits no terminal death path.
         // A genuine future stock Die/quest proof must be separately composed;
         // positive HP alone is never permission to infer a death or a kill.
-        if(context&&alive)if(auto receipt=managed_guest_attribution::ledger().commit(attempt,*context,source,target,after,alive))return receipt;
+        if(context&&alive&&pending_inventory::managed_discharge_custody_current(source.transaction))if(auto receipt=managed_guest_attribution::ledger().commit(attempt,*context,source,target,after,alive))return receipt;
     }catch(...){}
 #else
     (void)source;(void)target;(void)after;(void)alive;
@@ -752,6 +770,21 @@ std::optional<managed_guest_attribution::Receipt> managed_attribution_commit(man
 void managed_attribution_fault(managed_guest_attribution::Attempt& attempt) noexcept{
     if(const auto fault=managed_guest_attribution::ledger().fault(attempt))
         managed_condition_fault(fault->target.epoch,fault->target.level,fault->target.generation,fault->context.campaign,fault->context.world);
+}
+bool managed_attribution_cancel(managed_guest_attribution::Attempt& attempt) noexcept{
+    return managed_guest_attribution::ledger().cancel(attempt);
+}
+void managed_attribution_postcommit_fault(const managed_guest_attribution::Receipt& receipt,const managed_guest_attribution::Source& source) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        const auto prior=managed_guest_attribution::ledger().committed_context(receipt,source);
+        const auto current=prior?impl::managed_attribution_context(prior->campaign,receipt.target):std::nullopt;
+        if(current&&*current==*prior)if(const auto fault=managed_guest_attribution::ledger().fault_committed(receipt,source))
+            managed_condition_fault(fault->target.epoch,fault->target.level,fault->target.generation,fault->context.campaign,fault->context.world);
+    }catch(...){}
+#else
+    (void)receipt;(void)source;
+#endif
 }
 void managed_emission_native_history_loaded() noexcept{managed_scripted_emission::native_load_completed();}
 void managed_emission_fault(std::uint64_t epoch,std::uint64_t level,std::uint32_t world) noexcept{

@@ -33,7 +33,7 @@ for file,chunk in [('alife_time_manager.cpp','GAME_TIME_CHUNK_DATA'),('alife_spa
     assert f'file_stream.find_chunk({chunk})' in read(engine/'src/xrGame'/file)
 assert 'OXRMP' not in stock
 assert 'static Ledger value' in ledger and 'thread_local Ledger' not in ledger
-assert 'if(context&&alive)' in rollback # no unverified stock death activation
+assert 'if(context&&alive&&pending_inventory::managed_discharge_custody_current(source.transaction))' in rollback # no unverified stock death activation
 assert 'source.role' not in receipt and 'destroy_revision' in ledger and 'life_.mark().same(a.owner_)' in ledger
 assert 'retired_history_->lease.alive()&&retired_history_->role.alive()' in ledger
 assert 'managed_guest_attribution::ledger().faulted()' in between(rollback,'bool recovery_required()','bool blocks_travel()')

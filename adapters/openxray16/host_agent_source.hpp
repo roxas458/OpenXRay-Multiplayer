@@ -4,6 +4,7 @@
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
+#include "alife_story_registry.h"
 #include "xrServer.h"
 #include "xrServerEntities/xrMessages.h"
 #include "xrServerEntities/xrServer_Objects_ALife_Monsters.h"
@@ -35,7 +36,7 @@ struct HostAgentSource {
     const CGameGraph& graph;
     static std::optional<HostAgentSource> bind(CActor& actor) {
         if(!g_pGameLevel||!Level().bReady||!Level().Server||!g_ai_space||
-           !g_ai_space->get_alife()||!ai().get_game_graph()||!Level().name().c_str()||
+           !g_ai_space->get_alife()||!ai().alife().initialized()||!ai().get_game_graph()||!Level().name().c_str()||
            g_actor!=&actor||Level().Objects.net_Find(actor.ID())!=&actor)return {};
         auto& host=*Level().Server;auto* local=host.GetServerClient();
         if(!local||!local->flags.bLocal||!local->flags.bConnected||host.ID_to_client(local->ID)!=local)return {};
@@ -49,8 +50,12 @@ struct HostAgentSource {
     }
     bool owns(CGameObject& obj,bool stalker)const {
         if(obj.ID()==UINT16_MAX||obj.H_Parent()||Level().Objects.net_Find(obj.ID())!=&obj)return false;
-        return matches(dynamic_cast<const CSE_ALifeMonsterAbstract*>(host.ID_to_entity(obj.ID())),&local,
-            sim.objects().object(obj.ID(),true),graph,obj.ID(),obj.cNameSect().c_str(),obj.story_id(),stalker,Level().name().c_str());
+        const auto* npc=dynamic_cast<const CSE_ALifeMonsterAbstract*>(host.ID_to_entity(obj.ID()));
+        if(!matches(npc,&local,sim.objects().object(obj.ID(),true),graph,obj.ID(),obj.cNameSect().c_str(),obj.story_id(),stalker,Level().name().c_str()))return false;
+        // A matching story field is not the canonical registered story NPC.
+        // Only the actual host's unambiguous story registry may authorize a
+        // named actor; a stale duplicate local row is not a second story.
+        return npc->m_story_id==INVALID_STORY_ID||sim.story_objects().object(npc->m_story_id,true)==npc;
     }
 };
 }

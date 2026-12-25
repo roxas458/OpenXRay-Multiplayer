@@ -192,10 +192,25 @@ private:''')])
         }
         else
         {
-            m_oxrmp_melee.clear();set_action(ACT_RUN);set_state_sound(MonsterSound::eMonsterSoundAggressive);
+            using oxrmp::managed_ai_attention_native::MeleeSpecies;
+            const bool zombie=oxrmp_threat.species==MeleeSpecies::zombie;
+            const bool dog=oxrmp_threat.species==MeleeSpecies::blind_dog;
+            // Zombie's original unhit chase is walking; the other two use
+            // their stock run action. No private enemy pointer in their
+            // get_attack_rebuild_time() or group prediction controllers.
+            m_oxrmp_melee.clear();set_action(zombie?ACT_WALK_FWD:ACT_RUN);set_state_sound(MonsterSound::eMonsterSoundAggressive);
             anim().accel_activate(eAT_Aggressive);anim().accel_set_braking(false);
-            path().set_target_point(ai().level_graph().vertex_position(oxrmp_threat.vertex),oxrmp_threat.vertex);
+            if(dog||zombie)path().set_target_point(oxrmp_threat.foot,oxrmp_threat.vertex);
+            else path().set_target_point(ai().level_graph().vertex_position(oxrmp_threat.vertex),oxrmp_threat.vertex);
             path().set_generic_parameters();
+            // Actual original attack-run intervals, using the exact same
+            // observed native distance instead of dereferencing EnemyMan.
+            path().set_rebuild_time(100+u32((zombie?50.f:dog?25.f:20.f)*oxrmp_threat.distance));
+            // Generic 3m resting tolerance stopped melee outside reach.
+            // Stock attack path prepare_builder uses 1m; zombie sets 2.5m.
+            path().set_distance_to_end(zombie?2.5f:1.f);
+            if(dog||zombie)path().set_use_covers(false);
+            else path().set_cover_params(0.1f,30.f,1.f,30.f);
         }
     }
     else if(m_oxrmp_managed_threat_path)

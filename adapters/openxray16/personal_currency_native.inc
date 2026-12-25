@@ -111,7 +111,7 @@ public:
            sim.objects().object(stalker->ID,true)!=stalker||sim.story_objects().object(stalker->m_story_id,true)!=stalker||
            !npc_object->cNameSect().c_str()||!stalker->s_name.c_str()||npc_object->cNameSect()!=stalker->s_name||
            !finite(npc)||npc->m_money!=stalker->m_dwMoney)return {};
-        return ManagedNpc{npc,stalker,tq::NpcBalance{contact.npc,contact.story,contact.agent,npc_object,stalker,npc->m_money}};
+        return ManagedNpc{npc,stalker,tq::NpcBalance{contact.npc,contact.story,contact.agent,npc_object,static_cast<const CSE_Abstract*>(stalker),npc->m_money}};
     }
     static std::optional<tq::NpcBalance> managed_npc_balance(const native::Ticket& ticket,const native::Proof& proof,const Scope& s,const tq::Scope& contact){
         const auto verified=guest_story::native::verified_managed_dialogue_contact(ticket,proof);
@@ -190,7 +190,7 @@ struct Reservation {
 std::optional<Change> reviewed(const stock_script_shape::Plan& p)noexcept{
     // The old optional stock-role provider is not the managed typed-quest
     // payment path. Do not silently interpret its new direction as credit.
-    if(p.required||p.debit||p.credit||!p.money||p.to_contact||p.minimum_money||p.info_test||p.info_give)return {};
+    if(p.required||p.debit||p.credit||!p.money||p.to_contact||p.minimum_money||p.info_test||p.info_give||p.absent||p.community_test)return {};
     return Change{p.money_transfer?Kind::npc_credit:Kind::mint_credit,p.money};
 }
 bool accepted(const Proof& witness,const gs::Scope& exact){return witness&&witness(exact)&&li::host(exact);}

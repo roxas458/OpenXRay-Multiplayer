@@ -2,6 +2,8 @@
 #include "managed_projectile_hooks.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "Level_Bullet_Manager.h"
+#include "managed_mutant_impact.hpp"
+#include "managed_supply_hooks.hpp"
 #include "native_guest_host_runtime.hpp"
 #include "native_guest_lifecycle.hpp"
 #include "runtime_api.hpp"
@@ -13,6 +15,7 @@
 #include "host_agent_source.hpp"
 #include "ai/stalker/ai_stalker.h"
 #include "ai/monsters/boar/boar.h"
+#include "EntityCondition.h"
 #include "Weapon.h"
 #include "WeaponPM.h"
 #include "ground_loot_transport.hpp"
@@ -185,23 +188,14 @@ std::optional<managed_projectile::GuestTargetProbe> guest_target_once(const mana
 }
 #endif
 }
+bool guest_transaction_current(const managed_projectile::GuestBirth& source,const lifetime::Mark& tx) noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
-class GuestDischargeReceiver;
-class TargetReceiver;
-// Future actual stock CBulletManager impact (not the detached aim probe).
-// No constructor is reachable from Registry, transport, or diagnostic path.
-class MutantImpact final {
-    friend class ::CBulletManager;
-    friend class TargetReceiver;
-    managed_projectile::GuestTargetProbe target_;
-    SHit actual_;
-    std::uint64_t serial_{};
-    bool attempted_{};
-    MutantImpact(const managed_projectile::GuestTargetProbe& target,const SHit& actual,std::uint64_t serial)
-        :target_(target),actual_(actual),serial_(serial){}
-    MutantImpact(const MutantImpact&)=delete;
-    MutantImpact& operator=(const MutantImpact&)=delete;
-};
+    try{return source.valid()&&tx.alive()&&!tx.same(source.role)&&!tx.same(source.child)&&allowed_world()&&source.epoch==native::connection_epoch()&&source.scene==address(g_pGameLevel)&&pending_inventory::managed_discharge_custody_current(tx);}catch(...){return false;}
+#else
+    (void)source;(void)tx;return false;
+#endif
+}
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 class TargetReceiver final {
     friend class GuestDischargeReceiver;
     struct Current {CAI_Boar* body{};CSE_ALifeMonsterAbstract* entity{};};
@@ -226,32 +220,32 @@ class TargetReceiver final {
         managed_projectile::MutantCondition plan{};return now->body->OXRMP_PlanGuestCondition(i.actual_,plan)?std::optional<managed_projectile::MutantCondition>(plan):std::nullopt;
     }
     struct AttributionStamp {managed_guest_attribution::Source source;managed_guest_attribution::Target target;};
-    static std::optional<AttributionStamp> attribution_stamp(const MutantImpact& i,const observer_control::Lease& lease,const Current& now){
+    static std::optional<AttributionStamp> attribution_stamp(const MutantImpact& i,const observer_control::Lease& lease,const Current& now,const lifetime::Mark& tx){
         const auto& t=i.target_;const auto& source=t.source;
-        if(!lease.alive()||lease.session()!=source.epoch||lease.world()!=t.world||now.entity->m_tSpawnID==UINT16_MAX)return {};
-        managed_guest_attribution::Source src{lease.body_lifetime(),source.role,source.child,i.serial_};
+        if(!lease.alive()||lease.session()!=source.epoch||lease.world()!=t.world||!i.transaction_.same(tx)||!guest_transaction_current(source,tx)||now.entity->m_tSpawnID==UINT16_MAX)return {};
+        managed_guest_attribution::Source src{lease.body_lifetime(),source.role,source.child,i.serial_,tx};
         managed_guest_attribution::Target target{source.epoch,campaign_native::state().level,private_route_native::scene_serial(&Level()),
             managed_scripted_emission::native_load_serial(),t.incarnation,section_id(now.body->cNameSect().c_str()),t.world,t.frame,now.entity->m_tSpawnID,t.kind,t.destroy_revision};
         return src.valid()&&target.valid()?std::optional<AttributionStamp>(AttributionStamp{src,target}):std::nullopt;
     }
     static std::optional<managed_guest_attribution::Attempt> reserve(MutantImpact& i,const personal::Binding& member,
-            const observer_control::Lease& lease,const managed_projectile::MutantCondition& expected){
+            const observer_control::Lease& lease,const managed_projectile::MutantCondition& expected,const lifetime::Mark& tx){
         const auto plan=prepare(i);const auto now=current(i);
         if(!plan||!plan->same(expected)||!now)return {};
-        const auto stamp=attribution_stamp(i,lease,*now);
-        return stamp?party_rollback::managed_attribution_begin(member,stamp->source,stamp->target,expected.before_health):std::nullopt;
+        const auto stamp=attribution_stamp(i,lease,*now,tx);
+        return stamp?party_rollback::managed_attribution_begin(member,lease,stamp->source,stamp->target,expected.before_health):std::nullopt;
     }
     // Real caller must hold the matching stable attribution reservation.
     // Do not finalize it here: actual PM settlement must also succeed and
     // exact source and target must be reborrowed before the final receipt.
     static managed_projectile::MutantCommit apply(MutantImpact& i,const managed_projectile::MutantCondition& expected,
-            const personal::Binding& member,const observer_control::Lease& lease,managed_guest_attribution::Attempt& attribution){
+            const personal::Binding& member,const observer_control::Lease& lease,managed_guest_attribution::Attempt& attribution,const lifetime::Mark& tx){
         using MC=managed_projectile::MutantCommit;
         if(i.attempted_)return MC::denied;
         const auto before=prepare(i);if(!before||!before->same(expected))return MC::denied;
         const auto now=current(i);if(!now||now->body->GetfHealth()!=expected.before_health)return MC::denied;
-        const auto stamp=attribution_stamp(i,lease,*now);
-        if(!stamp||!managed_guest_attribution::ledger().matches(attribution,member,stamp->source,stamp->target,expected.before_health))return MC::denied;
+        const auto stamp=attribution_stamp(i,lease,*now,tx);
+        if(!stamp||!managed_guest_attribution::ledger().enter_native_mutation(attribution,member,stamp->source,stamp->target,expected.before_health))return MC::denied;
         i.attempted_=true;
         const auto result=now->body->OXRMP_CommitGuestCondition(i.actual_,expected);
         if(result!=MC::applied){party_rollback::managed_attribution_fault(attribution);return MC::fault;}
@@ -262,7 +256,17 @@ class TargetReceiver final {
         return MC::applied; // ledger still pending until actual stock PM settlement
     }
 };
+#include "managed_guest_discharge_native.inc"
 #endif
+DischargeOutcome execute_guest_discharge(const managed_projectile::GuestBirth& source,const SBullet& bullet,const personal::Binding& member,
+    const observer_control::Lease& lease,const lifetime::Mark& tx,std::uint32_t wear_before,std::uint32_t wear_after,std::uint8_t rounds,
+    const DischargeCurrent& current,const DischargeSettle& settle) noexcept {
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    return GuestDischargeReceiver::execute(source,bullet,member,lease,tx,wear_before,wear_after,rounds,current,settle);
+#else
+    (void)source;(void)bullet;(void)member;(void)lease;(void)tx;(void)wear_before;(void)wear_after;(void)rounds;(void)current;(void)settle;return {};
+#endif
+}
 std::optional<managed_projectile::GuestTargetProbe> probe_guest_target(const managed_projectile::GuestBirth& source,const SBullet& draft) noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{const auto first=guest_target_once(source,draft);if(!first)return {};const auto second=guest_target_once(source,draft);return second&&first->same(*second)?second:std::nullopt;}catch(...){return {};}

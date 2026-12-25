@@ -13,6 +13,33 @@ int main(){
     CHECK(clip_id("NORM_TORSO_1_ATTACK_1",VKind::fire)==clip_id("norm_torso_1_attack_1",VKind::fire));
     Playback playback;const auto shot=clip_id("norm_torso_1_attack_1",VKind::fire);
     CHECK(playback.accept(VKind::fire,shot)&&!playback.accept(VKind::fire,shot)&&playback.clear()&&!playback.clear());
+    // Actual same-slot equipment handover and stock motion partition masks.
+    // A full-body fallback walking cycle would otherwise fade out an exact
+    // accepted torso fire/reload clip despite an unchanged visual heartbeat.
+    constexpr vo::PartMask torso=2,legs=4,head=8,authored=torso|legs|head;
+    CHECK(vo::authored_parts(UINT16_MAX,authored)==authored&&vo::authored_parts(1,authored)==torso&&vo::authored_parts(0,authored)==0);
+    CHECK(vo::authored_parts(9,authored)==0);
+    const auto held_pm=section_id("wpn_pm"),held_alt=section_id("wpn_hpsa"),body=model_id("actors/fixture"),weapon=model_id("weapons/pm/model");
+    Row current{2,body,held_pm,shot,{1,2,3},0,VKind::fire,true,0,vo::StockState{VKind::fire,shot,weapon,1000,false}};
+    vo::RenderHandover handover;
+    const auto first=vo::presentation_key(&current,1);CHECK(handover.changed(first));
+    CHECK(handover.replace(first,torso)==0&&handover.active_parts()==torso);
+    CHECK(!handover.changed(first)&&handover.replace(first,torso)==0&&handover.active_parts()==torso); // no replay on another heartbeat
+    CHECK(handover.gait_parts(authored)==(legs|head)&&handover.gait_parts(torso)==0&&handover.gait_parts(legs)==legs);
+    auto different=current;different.held=held_alt;different.actual->held_model=model_id("weapons/alt/model");
+    const auto changed_same_slot=vo::presentation_key(&different,1);
+    CHECK(first.gear.slot==changed_same_slot.gear.slot&&handover.changed(changed_same_slot));
+    CHECK(handover.replace(changed_same_slot,torso)==torso&&handover.active_parts()==torso);
+    different.addons=2;const auto changed_addons=vo::presentation_key(&different,1);
+    CHECK(handover.changed(changed_addons)&&handover.replace(changed_addons,torso)==torso);
+    const auto missing=vo::presentation_key(&different,0);
+    CHECK(missing.kind==VKind::idle&&!missing.clip&&!missing.gear.section&&handover.replace(missing,torso)==torso&&handover.active_parts()==0);
+    CHECK(handover.gait_parts(authored)==authored);
+    // Settled corpse/death full-body action never competes with locomotion.
+    const Row death{2,body,0,clip_id("norm_death_0",VKind::death),{1,2,3},0,VKind::death};
+    const auto exact_death=vo::presentation_key(&death,0);
+    CHECK(handover.replace(exact_death,authored)==0&&handover.gait_parts(authored)==0);
+    CHECK(handover.replace(exact_death,authored)==0&&handover.replace(vo::presentation_key(nullptr,0),0)==authored);
     vo::LocalClipMatch exact;exact.offer(shot,VKind::fire,"norm_torso_1_attack_1",123,123);CHECK(exact.value()==123);
     exact.offer(shot,VKind::fire,"norm_torso_1_reload_0",7,7);CHECK(exact.value()==123);
     exact.offer(shot,VKind::fire,"norm_torso_1_attack_1",524,524);CHECK(!exact.value());

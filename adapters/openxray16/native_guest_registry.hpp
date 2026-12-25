@@ -34,6 +34,7 @@
 #include "xrServerEntities/clsid_game.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai/monsters/boar/boar.h"
+#include "managed_melee_species_native.hpp"
 #include "Weapon.h"
 #include "MosquitoBald.h"
 #include "managed_zone_damage_native.hpp"

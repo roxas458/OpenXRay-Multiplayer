@@ -7,6 +7,8 @@
 #include "ai/stalker/ai_stalker.h"
 #include "ai/monsters/boar/boar.h"
 #include "ai/monsters/flesh/flesh.h"
+#include "ai/monsters/dog/dog.h"
+#include "ai/monsters/zombie/zombie.h"
 #include "xrServerEntities/clsid_game.h"
 #include <typeinfo>
 #include "CharacterPhysicsSupport.h"
@@ -54,6 +56,12 @@ inline void refresh_owner_frame() noexcept {
                 if(smart_cast<CAI_Stalker*>(npc)){kind=OXRMPHostContactKind::stalker;cls=npc->GetClassId();}
                 else if(typeid(*npc)==typeid(CAI_Boar)){kind=OXRMPHostContactKind::boar;cls=CLSID_AI_BOAR;}
                 else if(typeid(*npc)==typeid(CAI_Flesh)){kind=OXRMPHostContactKind::flesh;cls=CLSID_AI_FLESH;}
+                else if(typeid(*npc)==typeid(CAI_Dog)){kind=OXRMPHostContactKind::blind_dog;cls=CLSID_AI_DOG_RED;}
+                else if(typeid(*npc)==typeid(CZombie)){
+                    auto* zombie=static_cast<CZombie*>(npc);
+                    if(zombie->time_dead_start||zombie->com_man().ta_is_active())continue;
+                    kind=OXRMPHostContactKind::zombie;cls=CLSID_AI_ZOMBIE;
+                }
                 else continue;
                 if(npc->GetClassId()!=cls)continue;
                 const float distance=npc->Position().distance_to_sqr(guest.Position());

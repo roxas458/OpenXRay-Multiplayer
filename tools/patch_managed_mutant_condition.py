@@ -14,7 +14,7 @@ def edits(engine, prior):
     edit('GameObject.cpp',b'void CGameObject::clear_callbacks() const',b'''bool CGameObject::OXRMP_NoCombatCallbacks() const
 {
     if (!m_callbacks) return false;
-    for (const auto type : {GameObject::eHit, GameObject::eDeath, GameObject::eActorBeforeDeath})
+    for (const auto type : {GameObject::eHit, GameObject::eDeath, GameObject::eActorBeforeDeath, GameObject::eSound})
     {
         const auto it=m_callbacks->find(type);
         if (it!=m_callbacks->end() && it->second) return false;
@@ -37,7 +37,7 @@ namespace oxrmp::managed_projectile {struct MutantCondition;}
 {
     if (m_object!=&target || typeid(*this)!=typeid(CEntityCondition) || !target.g_Alive() || !target.Local() ||
         !CanBeHarmed() || hit.hit_type!=ALife::eHitTypeFireWound || hit.who || hit.whoID || hit.weaponID || hit.add_wound ||
-        hit.impulse!=0.f || m_pWho || m_iWhoID || !m_WoundVector.empty() || m_bIsBleeding || m_fRadiation!=0.f ||
+        !std::isfinite(hit.impulse)||hit.impulse<0.f || m_pWho || m_iWhoID || !m_WoundVector.empty() || m_bIsBleeding || m_fRadiation!=0.f ||
         !m_booster_influences.empty() || m_fBoostFireWoundImmunity!=0.f ||
         m_fDeltaHealth!=0.f || m_fDeltaPower!=0.f || m_fDeltaRadiation!=0.f || m_fDeltaPsyHealth!=0.f ||
         m_fDeltaCircumspection!=0.f || m_fDeltaEntityMorale!=0.f ||
@@ -59,7 +59,7 @@ namespace oxrmp::managed_projectile {struct MutantCondition;}
     const float lost=effective*m_fHealthHitPart*hs, power_loss=effective*m_fPowerHitPart;
     const float after_hp=hp-lost, after_power=std::max(0.f,power-power_loss);
     if (!std::isfinite(lost)||!std::isfinite(power_loss)||lost<=0.f||power_loss<0.f||!std::isfinite(after_hp)||after_hp<=0.f||after_hp>=hp||!std::isfinite(after_power)) return false;
-    out={hp,power,after_hp,after_power,hit.power,hit.armor_piercing,hs,ws,lost,power_loss};
+    out={hp,power,after_hp,after_power,hit.power,hit.armor_piercing,hs,ws,lost,power_loss,hit.impulse};
     return out.valid();
 }
 
@@ -121,9 +121,12 @@ bool CBaseMonster::OXRMP_PlanGuestCondition(const SHit& actual,oxrmp::managed_pr
     if (typeid(*this)!=typeid(CAI_Boar) || !is_spawned() || !Local() || !getReady() || getDestroy() || !g_Alive() ||
         invulnerable() || critically_wounded() || !std::isfinite(m_critical_wound_threshold) || m_critical_wound_threshold>=0.f ||
         story_id()!=INVALID_STORY_ID || !OXRMP_NoCombatCallbacks() || actual.hit_type!=ALife::eHitTypeFireWound ||
-        actual.who || actual.whoID || actual.weaponID || actual.impulse!=0.f || !actual.add_wound ||
+        actual.who || actual.whoID || actual.weaponID || !std::isfinite(actual.impulse)||actual.impulse<0.f || !actual.add_wound || !_valid(actual.dir)||!_valid(actual.p_in_bone_space)||!fsimilar(actual.dir.square_magnitude(),1.f,EPS_L) ||
         !std::isfinite(actual.power)||actual.power<=0.f||!std::isfinite(actual.armor_piercing)||actual.armor_piercing<0.f ||
         !has_protections_sect||!std::isfinite(m_fSkinArmor)||m_fSkinArmor<0.f||!std::isfinite(m_fHitFracMonster)||m_fHitFracMonster<0.f||m_fHitFracMonster>1.f) return false;
+    if(!m_pPhysics_support||!m_pPhysics_support->OXRMP_ManagedNonlethalReady(this)||!m_anim_base||!anim().OXRMP_ManagedHitFXReady()||!_valid(XFORM()))return false;
+    Fvector cross;cross.crossproduct(XFORM().i,XFORM().j);const float det=cross.dotproduct(XFORM().k);
+    if(!std::isfinite(det)||std::abs(det)<=EPS_L)return false;
     auto* rig=Visual()?Visual()->dcast_PKinematics():nullptr;
     if (!rig || actual.boneID>=rig->LL_BoneCount() || !rig->LL_GetBoneVisible(actual.boneID)) return false;
     SHit hit=actual;OXRMP_StockSkin(&hit);
@@ -140,8 +143,50 @@ oxrmp::managed_projectile::MutantCommit CBaseMonster::OXRMP_CommitGuestCondition
     SHit hit=actual;OXRMP_StockSkin(&hit);
     // Only the future exact owner-frame TargetReceiver may call this,
     // after reserving the genuine source/target transaction. Fault != retry.
-    return conditions().OXRMP_CommitMutantNoWound(*this,hit,current)?MutantCommit::applied:MutantCommit::fault;
+    if(!conditions().OXRMP_CommitMutantNoWound(*this,hit,current)||!m_pPhysics_support||!m_pPhysics_support->OXRMP_ManagedNonlethalReady(this)||!OXRMP_NoCombatCallbacks())return MutantCommit::fault;
+    // Exact ordinary CEntity::Hit ordering, sanitized source only. Stock
+    // boar HitSignal plays actual damage FX/sound, morale and null hit memory;
+    // stock PHHit stores the actual sanitized hit for native physics.
+    Fmatrix inv;inv.invert(XFORM());Fvector local;inv.transform_dir(local,hit.dir);local.invert();
+    if(!_valid(local))return MutantCommit::fault;
+    HitSignal(current.health_loss,local,nullptr,hit.boneID);
+    if(!g_Alive()||!m_pPhysics_support->OXRMP_ManagedNonlethalReady(this))return MutantCommit::fault;
+    PHHit(hit);
+    return g_Alive()&&GetfHealth()==current.after_health&&conditions().GetPower()==current.after_power&&m_pPhysics_support->OXRMP_ManagedNonlethalObserved(this,hit)?MutantCommit::applied:MutantCommit::fault;
 }
 
 void CBaseMonster::PHHit(SHit& H)''')
+    edit('CharacterPhysicsSupport.h',b'    void in_Hit(SHit& H, bool is_killing = false);',b'''    void in_Hit(SHit& H, bool is_killing = false);
+    bool OXRMP_ManagedNonlethalReady(const CEntityAlive*) const noexcept;
+    bool OXRMP_ManagedNonlethalObserved(const CEntityAlive*,const SHit&) const noexcept;''')
+    edit('CharacterPhysicsSupport.cpp',b'void CCharacterPhysicsSupport::in_Hit(SHit& H, bool is_killing)',b'''bool CCharacterPhysicsSupport::OXRMP_ManagedNonlethalReady(const CEntityAlive* owner) const noexcept
+{
+    return owner==&m_EntityAlife&&owner->g_Alive()&&m_eType==etBitting&&m_eState==esAlive&&
+        !m_flags.test(fl_block_hit)&&!m_flags.test(fl_death_anim_on)&&!m_pPhysicsShell&&!m_interactive_motion&&
+        m_PhysicMovementControl&&m_PhysicMovementControl->CharacterExist();
+}
+
+bool CCharacterPhysicsSupport::OXRMP_ManagedNonlethalObserved(const CEntityAlive* owner,const SHit& h) const noexcept
+{
+    const auto& a=m_sv_hit;
+    return OXRMP_ManagedNonlethalReady(owner)&&a.is_valide()&&!a.who&&!a.whoID&&!a.weaponID&&
+        a.hit_type==h.hit_type&&a.power==h.power&&a.impulse==h.impulse&&a.boneID==h.boneID&&a.armor_piercing==h.armor_piercing&&a.add_wound==h.add_wound&&a.aim_bullet==h.aim_bullet&&
+        a.dir.x==h.dir.x&&a.dir.y==h.dir.y&&a.dir.z==h.dir.z&&a.p_in_bone_space.x==h.p_in_bone_space.x&&a.p_in_bone_space.y==h.p_in_bone_space.y&&a.p_in_bone_space.z==h.p_in_bone_space.z;
+}
+
+void CCharacterPhysicsSupport::in_Hit(SHit& H, bool is_killing)''')
+    edit('ai/monsters/control_animation_base.h',b'    void FX_Play(EHitSide side, float amount);',b'''    void FX_Play(EHitSide side, float amount);
+    bool OXRMP_ManagedHitFXReady() const;''')
+    edit('ai/monsters/control_animation_base.cpp',b'void CControlAnimationBase::FX_Play(EHitSide side, float amount)',b'''bool CControlAnimationBase::OXRMP_ManagedHitFXReady() const
+{
+    const auto index=static_cast<std::size_t>(cur_anim_info().get_motion());
+    if(!m_object||index>=m_anim_storage.size()||!m_anim_storage[index]||!m_object->Visual())return false;
+    auto* rig=smart_cast<IKinematicsAnimated*>(m_object->Visual());if(!rig)return false;
+    const auto& fx=m_anim_storage[index]->fxs;
+    for (const auto* name : {fx.front.c_str(),fx.back.c_str(),fx.left.c_str(),fx.right.c_str()})
+        if(name&&*name&&!rig->ID_FX_Safe(name).valid())return false;
+    return true;
+}
+
+void CControlAnimationBase::FX_Play(EHitSide side, float amount)''')
     return out

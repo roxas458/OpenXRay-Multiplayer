@@ -9,7 +9,9 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     const auto old=font->GetColor();font->SetColor(0xffe6d9ba);
     auto line=[&](std::string value,float y){const auto bytes=journal_view::font_bytes(value,multi,ru);font->Out(20,y,"%s",bytes.c_str());};
     std::string text;
-    if(view->status==na::Status::waiting)text=journal_view::tr(ru,"Supply action: waiting for host",u8"Предмет: ожидание ответа хоста");
+    if(panel.last()==na::Verb::fire_pm&&view->status==na::Status::applied&&view->native_discharge)text=journal_view::tr(ru,"Experimental PM hit confirmed",u8"Экспериментальное попадание ПМ подтверждено");
+    else if(panel.last()==na::Verb::fire_pm&&(view->status==na::Status::denied||view->status==na::Status::stale))text=journal_view::tr(ru,"Shot refused (no confirmed effect)",u8"Выстрел отклонён (эффект не подтверждён)");
+    else if(view->status==na::Status::waiting)text=journal_view::tr(ru,"Supply action: waiting for host",u8"Предмет: ожидание ответа хоста");
     else if(view->status==na::Status::recovery)text=journal_view::tr(ru,"Supply action unresolved; do not repeat",u8"Действие не подтверждено; не повторяйте");
     else if(view->status==na::Status::denied||view->status==na::Status::stale)text=journal_view::tr(ru,"Supply action refused",u8"Действие с предметом отклонено");
     else if(view->status==na::Status::applied)text=panel.last()==na::Verb::drop_medkit?
@@ -53,6 +55,7 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
         if(!keys.empty())line(std::move(keys),115.f+5.f*spacing);
     }
     if(view->capabilities&na::refresh_weapon_cap)line(journal_view::tr(ru,"U: refresh personal inventory",u8"U: обновить личный инвентарь"),115.f+6.f*spacing);
+    if((view->capabilities&na::fire_pm_cap)&&na::weapon_available(na::Verb::fire_pm,*view))line(journal_view::tr(ru,"LMB: experimental PM (supported nonlethal boar hit only)",u8"ЛКМ: ПМ (эксперимент; только несмертельное попадание в кабана)"),115.f+7.f*spacing);
     font->SetColor(old);
 }
 }

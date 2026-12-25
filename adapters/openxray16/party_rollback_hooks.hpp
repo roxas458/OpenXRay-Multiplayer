@@ -6,6 +6,7 @@
 #include "managed_guest_attribution.hpp"
 namespace oxrmp::host_only_rollback {class ManagedEdge;class ManagedLife;}
 namespace oxrmp::lifetime {class Mark;}
+namespace oxrmp::observer_control {class Lease;}
 namespace oxrmp::party_rollback {
 // Distinguishes our main-thread deferred event from every ordinary/solo QuickLoad.
 constexpr std::uint64_t tag=UINT64_C(0x4f58524d00000000);
@@ -40,9 +41,14 @@ void managed_death(host_only_rollback::ManagedEdge&) noexcept;
 void managed_condition_fault(std::uint64_t epoch,std::uint64_t level,std::uint32_t world,personal::Guid campaign,const party_profile::World&) noexcept;
 // Actual stock receiver only, after independently verified native target and
 // private weapon custody. No input packet or detached hit probe may call this.
-std::optional<managed_guest_attribution::Attempt> managed_attribution_begin(const personal::Binding&,const managed_guest_attribution::Source&,const managed_guest_attribution::Target&,float actual_before) noexcept;
+// Already armed previous exact native common image AND immutable personal
+// group only. No target/RNG, disk rehash, new enrollment or action permission.
+bool managed_attribution_ready(const personal::Binding&,const observer_control::Lease&) noexcept;
+std::optional<managed_guest_attribution::Attempt> managed_attribution_begin(const personal::Binding&,const observer_control::Lease&,const managed_guest_attribution::Source&,const managed_guest_attribution::Target&,float actual_before) noexcept;
 std::optional<managed_guest_attribution::Receipt> managed_attribution_commit(managed_guest_attribution::Attempt&,const managed_guest_attribution::Source&,const managed_guest_attribution::Target&,float actual_after,bool actual_alive) noexcept;
 void managed_attribution_fault(managed_guest_attribution::Attempt&) noexcept;
+bool managed_attribution_cancel(managed_guest_attribution::Attempt&) noexcept; // only verified unused pre-mutation reservation
+void managed_attribution_postcommit_fault(const managed_guest_attribution::Receipt&,const managed_guest_attribution::Source&) noexcept;
 // Exact original ALife writer only; nullopt denies shared publication,
 // empty bytes leave prior untouched stock save layout unchanged.
 std::optional<managed_guest_attribution::Bytes> managed_attribution_for_write(const std::optional<dropin_lineage::Payload>& lineage) noexcept;

@@ -53,6 +53,17 @@ carry precisely their original layout and reject the new local aim kind.
   timed ownership retains an explicit empty marker even when its own OV1
   source is withdrawn while the same observer grant remains live; a legacy
   cache cannot reintroduce a stale fire/death clip on that owner.
+* The remote renderer now keys observed action handover on the actual held
+  section, model fingerprint, attachment state and installed animation slot,
+  not just the slot number or clip. If that source changes or withdraws,
+  close only its prior detached model action parts. Verify the installed
+  native rig's authored partition coverage and non-overlapping bones;
+  stock gait can update its authored parts disjoint from the exact ongoing
+  action. A full-body walking fallback can no longer erase a current torso
+  reload/fire blend, and a direction change does not replay the one-shot
+  action. Missing or unsupported local prop/clip/part hides that action;
+  ordinary legacy locomotion remains available without admitting it.
+  Settled native corpse precedence and exact timed shot receipt stay intact.
 * Managed observations additionally require the Registry's checked
   synchronous `visit_managed_solved` of the exact admitted native CActor,
   lease, actual OV1 identity, native solved body and step, plus actual stock

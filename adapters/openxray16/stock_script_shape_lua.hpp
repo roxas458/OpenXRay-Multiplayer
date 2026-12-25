@@ -1,4 +1,5 @@
 #pragma once
+#include "stock_member_predicates.hpp"
 #include <lua.hpp>
 #include <luajit.h>
 #include <algorithm>
@@ -49,6 +50,8 @@ struct Plan {
     std::optional<std::uint32_t> minimum_money{}; // pure first-speaker read, not a payment
     std::optional<InfoTest> info_test{}; // shared campaign flag, not a guest-local info owner
     std::optional<InfoGive> info_give{}; // direct sole canonical story effect
+    std::optional<Supply> absent{}; // pure absence of a closed supported item
+    std::optional<CommunityTest> community_test{}; // exact local first-speaker read
 };
 namespace detail {
 struct Raw {
@@ -190,7 +193,30 @@ inline std::optional<Plan> review(lua_State* vm,std::string_view callback,Role r
                     }
                 }
             }
-            for(const auto k:supplies)if(detail::matches(scratch.vm,*actual,"return "+detail::item(k,"a")+" ~= nil"))return Plan{k,{},{},0,false};
+            // The pinned stock method returns its actual CInventoryOwner
+            // CharacterInfo().Community().id(), never a peer-provided name.
+            if(std::find(actual->string_constants.begin(),actual->string_constants.end(),"character_community")!=actual->string_constants.end()){
+                for(const auto& id:actual->string_constants)if(valid_community_id(id)){
+                    const auto literal="\""+id+"\"";
+                    for(const bool equals:{true,false}){
+                        const std::string op=equals?" == ":" ~= ";
+                        if(detail::matches(scratch.vm,*actual,"return a:character_community()"+op+literal)||
+                           detail::matches(scratch.vm,*actual,"return "+literal+op+"a:character_community()")){
+                            Plan predicate{};predicate.community_test=CommunityTest{id,equals};return predicate;
+                        }
+                    }
+                }
+            }
+            for(const auto k:supplies){
+                const auto object=detail::item(k,"a");
+                if(detail::matches(scratch.vm,*actual,"return "+object+" ~= nil"))return Plan{k,{},{},0,false};
+                // A missing physical item is not an unknown inventory. The
+                // typed native caller requires complete actual managed custody.
+                if(detail::matches(scratch.vm,*actual,"return "+object+" == nil")||
+                   detail::matches(scratch.vm,*actual,"return nil == "+object)){
+                    Plan predicate{};predicate.absent=k;return predicate;
+                }
+            }
             // Stock script_game_object_script3 binds money() directly to
             // CScriptGameObject::Money, i.e. first speaker's native get_money.
             // Compare exact local dumped prototypes, never run the callback.
@@ -233,6 +259,24 @@ inline std::optional<Plan> review(lua_State* vm,std::string_view callback,Role r
             if(detail::matches(scratch.vm,*actual,"b:transfer_money("+v+",a)"))return Plan{{},{},{},n,true};
             if(detail::matches(scratch.vm,*actual,"a:transfer_money("+v+",b)"))return Plan{{},{},{},n,true,true};
             if(detail::matches(scratch.vm,*actual,"a:give_money("+v+")"))return Plan{{},{},{},n,false};
+        }
+        // Narrow original turn-in followed by one actual credit. Reject
+        // reward-before-transfer, third effects, debit plus money payment,
+        // unsupported sections and arbitrary Lua. The byte search only
+        // avoids compiling irrelevant templates; full prototype equality
+        // below is the ONLY authorization for these two exact effects.
+        const auto mentions=[&](std::string_view word){
+            return std::search(actual->exact.begin(),actual->exact.end(),word.begin(),word.end())!=actual->exact.end();
+        };
+        if(mentions("transfer_item")&&(mentions("transfer_money")||mentions("give_money")))for(const auto k:supplies){
+            if(k!=Supply::medkit&&k!=Supply::bandage)continue;
+            if(!mentions(section(k)))continue;
+            const auto item_then_reward=detail::transfer(k,"a","b")+"; ";
+            for(const auto n:money_amounts){
+                const auto v=std::to_string(n);
+                if(mentions("transfer_money")&&detail::matches(scratch.vm,*actual,item_then_reward+"b:transfer_money("+v+",a)"))return Plan{{},k,{},n,true};
+                if(mentions("give_money")&&detail::matches(scratch.vm,*actual,item_then_reward+"a:give_money("+v+")"))return Plan{{},k,{},n,false};
+            }
         }
         return {};
     }catch(...){return {};}

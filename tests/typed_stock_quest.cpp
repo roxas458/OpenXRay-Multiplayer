@@ -95,8 +95,14 @@ int main(){
     tq::BagStamp bags{{reinterpret_cast<void*>(11),71,200,7,{}},{reinterpret_cast<void*>(12),0,100,5,{}}};
     auto mapped=bags.guest;CHECK(!tq::verified_supply_bag(mapped)); // unknown, not zero
     mapped.custody=personal::State{};mapped.custody->money=200;CHECK(tq::verified_supply_bag(mapped));
+    // A verified empty physical managed ruck is a known absence; the
+    // absence of the native provider or a mismatched child count is not.
+    const auto empty_supplies=tq::verified_supply_kinds(mapped);
+    CHECK(empty_supplies&&empty_supplies->empty()&&!tq::verified_supply_kinds(bags.guest));
     mapped.custody->items={{3,personal::Kind::bandage,2,1000,0}};CHECK(!tq::verified_supply_bag(mapped));
+    CHECK(!tq::verified_supply_kinds(mapped)); // claimed rows not actually all carried
     mapped.items={{40,&contact,1.f},{41,&owner,1.f}};CHECK(tq::verified_supply_bag(mapped));
+    const auto bandages=tq::verified_supply_kinds(mapped);CHECK(bandages&&bandages->count(personal::Kind::bandage)&&!bandages->count(personal::Kind::medkit));
     auto previous=mapped;mapped.custody->items.front().kind=personal::Kind::bread;CHECK(!(previous==mapped));
     mapped.custody->money=199;CHECK(!tq::verified_supply_bag(mapped));
     // Verified passive PM and one actual ammo box are part of the complete
@@ -331,6 +337,48 @@ int main(){
     CHECK(exact_handoff.handoff_ready(*handoff_receipt)&&!exact_handoff.claim_handoff(*handoff_receipt,for_item.scope,before(),*settled,delivered,now));
     CHECK(exact_handoff.finish(*handoff_receipt,for_item.scope,granted(),*settled)&&!exact_handoff.handoff_ready(*handoff_receipt));
     CHECK(!exact_handoff.finish(*handoff_receipt,for_item.scope,granted(),*settled)); // one canonical transition, no duplicate
+    // One original medkit handoff followed by finite same-NPC money reward
+    // is a single terminal quest, not an item-delete and a synthetic mint.
+    auto compound=for_item;compound.definition=finish;compound.journal=granted();
+    compound.definition.item_payment=for_item.definition.item_payment;
+    compound.definition.reward=tq::MintReward{compound.definition.item_payment->action,500,true};
+    compound.bags.counterparty=tq::NpcBalance{compound.scope.npc,compound.scope.story,compound.scope.agent,compound.scope.contact,&npc_entity,600};
+    CHECK(tq::valid(compound));
+    const auto compound_project=tq::projected_bags(compound.definition,compound.scope,compound.bags);
+    auto delivered_only=tq::projected_item_delivery(compound.definition,compound.scope,compound.bags);
+    CHECK(compound_project&&delivered_only&&delivered_only->guest.items.empty()&&delivered_only->guest.money==200&&delivered_only->counterparty->money==600);
+    CHECK(compound_project->guest.items.empty()&&compound_project->guest.money==700&&compound_project->guest.custody->money==700&&compound_project->counterparty->money==100);
+    delivered_only->guest.modify_frame++;delivered_only->guest.custody->health=997;
+    const auto final_paid=tq::projected_reward(*compound.definition.reward,compound.scope,*delivered_only);
+    CHECK(final_paid&&final_paid->guest.custody->health==997&&final_paid->guest.modify_frame==delivered_only->guest.modify_frame&&final_paid->host==compound.bags.host);
+    auto wrong_payee=compound;wrong_payee.bags.counterparty->entity=&story_cookie;CHECK(!tq::valid(wrong_payee));
+    auto insufficient_reward=compound;insufficient_reward.bags.counterparty->money=499;CHECK(!tq::valid(insufficient_reward));
+    auto wrong_recipe=compound;wrong_recipe.definition.reward->action="other_action";CHECK(!tq::valid(wrong_recipe));
+    wrong_recipe=compound;wrong_recipe.definition.reward->from_contact=false;wrong_recipe.definition.reward->to_contact=true;CHECK(!tq::valid(wrong_recipe));
+    auto mint_handoff=compound;mint_handoff.definition.reward->from_contact=false;mint_handoff.bags.counterparty.reset();
+    const auto mint_handoff_final=tq::projected_bags(mint_handoff.definition,mint_handoff.scope,mint_handoff.bags);
+    CHECK(tq::valid(mint_handoff)&&mint_handoff_final&&mint_handoff_final->guest.money==700&&mint_handoff_final->guest.items.empty());
+
+    tq::Gate paid_handoff;auto combined_offer=paid_handoff.publish(compound,now);CHECK(combined_offer);
+    auto combined_receipt=paid_handoff.take(combined_offer->token,compound,now);CHECK(combined_receipt);
+    CHECK(!paid_handoff.claim_reward(*combined_receipt,compound.scope,done,compound.bags)); // real NPC delivery required before credit
+    CHECK(paid_handoff.begin_handoff(*combined_receipt,compound,now));
+    CHECK(!paid_handoff.claim_handoff(*combined_receipt,compound.scope,granted(),*final_paid,delivered,now)); // reward must not precede custody receipt
+    CHECK(paid_handoff.claim_handoff(*combined_receipt,compound.scope,granted(),*delivered_only,delivered,now));
+    CHECK(paid_handoff.handoff_snapshot(*combined_receipt)==delivered_only);
+    CHECK(!paid_handoff.claim_reward(*combined_receipt,compound.scope,granted(),*delivered_only)); // no canonical completion yet
+    CHECK(!paid_handoff.claim_reward(*combined_receipt,compound.scope,done,compound.bags)); // old bag cannot claim reward
+    const auto combined_pay=paid_handoff.claim_reward(*combined_receipt,compound.scope,done,*delivered_only);
+    CHECK(combined_pay&&combined_pay->amount==500&&combined_pay->from_contact&&!paid_handoff.claim_reward(*combined_receipt,compound.scope,done,*delivered_only));
+    CHECK(paid_handoff.finish(*combined_receipt,compound.scope,done,*final_paid)&&!paid_handoff.poisoned());
+    CHECK(!paid_handoff.handoff_snapshot(*combined_receipt)&&!paid_handoff.finish(*combined_receipt,compound.scope,done,*final_paid));
+    tq::Gate partial_handoff;combined_offer=partial_handoff.publish(compound,now);CHECK(combined_offer);
+    combined_receipt=partial_handoff.take(combined_offer->token,compound,now);CHECK(combined_receipt&&partial_handoff.begin_handoff(*combined_receipt,compound,now));
+    CHECK(partial_handoff.claim_handoff(*combined_receipt,compound.scope,granted(),*delivered_only,delivered,now));
+    CHECK(partial_handoff.claim_reward(*combined_receipt,compound.scope,done,*delivered_only));
+    auto false_credit=*final_paid;false_credit.counterparty->money=600; // guest minted instead of debiting actual NPC
+    CHECK(!partial_handoff.finish(*combined_receipt,compound.scope,done,false_credit)&&partial_handoff.poisoned());
+
     // The second reviewed kind has its own exact receipt; a medkit receipt
     // must not satisfy a bandage objective, even at the same native ID/birth.
     auto for_bandage=for_item;

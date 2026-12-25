@@ -1,5 +1,10 @@
 #pragma once
 #include "managed_projectile_stamp.hpp"
+#include "managed_projectile_receipt.hpp"
+#include "managed_guest_attribution.hpp"
+#include "oxrmp/observer_control.hpp"
+#include <functional>
+#include <memory>
 #include "xrCore/_vector3d.h"
 #include <type_traits>
 #include <optional>
@@ -11,6 +16,17 @@ namespace oxrmp::managed_projectile_native {
 struct Candidate {std::uint64_t epoch{},birth{},step{};std::uint32_t frame{};std::uint16_t actor{},bone{},material{};float range{};};
 struct Impact {float power{},ap{};Fvector direction{};};
 std::optional<managed_projectile::GuestTargetProbe> probe_guest_target(const managed_projectile::GuestBirth&,const SBullet&) noexcept;
+bool guest_transaction_current(const managed_projectile::GuestBirth&,const lifetime::Mark&) noexcept;
+enum class DischargeStatus {denied,applied,recovery};
+struct DischargeOutcome {DischargeStatus status=DischargeStatus::denied;std::uint64_t serial{};std::optional<managed_guest_attribution::Receipt> receipt{};};
+// Internal synchronous exact Registry callbacks only. current() verifies
+// the same actual owner/child/complete bag, before and after the stock pop.
+// settle() may consume only the sealed genuine receiver receipt; the gear
+// journal remains held until this function commits the stable history.
+using DischargeCurrent=std::function<bool()>;
+using DischargeSettle=std::function<bool(std::unique_ptr<managed_projectile::GuestDischargeReceipt>)>;
+DischargeOutcome execute_guest_discharge(const managed_projectile::GuestBirth&,const SBullet&,const personal::Binding&,const observer_control::Lease&,const lifetime::Mark& tx,
+    std::uint32_t wear_before,std::uint32_t wear_after,std::uint8_t rounds,const DischargeCurrent&,const DischargeSettle&) noexcept;
 void clear() noexcept;
 void stock_destroyed() noexcept;
 void refresh_owner_frame() noexcept;

@@ -25,7 +25,7 @@ bool permit_trigger(CAI_Stalker&,CInventoryItem*) noexcept;
 bool permit_stock_shot(CWeaponMagazined&,const ShotPermit&,const Fvector&,const Fvector&) noexcept;
 // Position/node only from an exact, currently visible hostile private actor.
 // This native AI lane never inserts the managed actor in stock EnemyMan.
-struct MonsterThreat {Fvector foot{};std::uint32_t vertex{};bool retreat{},close{};MeleeKey melee;};
+struct MonsterThreat {Fvector foot{};std::uint32_t vertex{};bool retreat{},close{};MeleeKey melee;float distance{};MeleeSpecies species{MeleeSpecies::boar};};
 bool stock_melee_marker(CBaseMonster&,const MeleeIntent&,const SAAParam&) noexcept;
 bool monster_threat(CBaseMonster&,MonsterThreat&) noexcept;
 void refresh_owner_frame() noexcept;

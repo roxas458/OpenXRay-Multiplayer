@@ -149,7 +149,8 @@ int main(int argc,char** argv)try{
     wait("both canonical world streams",[&]{pump();return complete(*a)&&complete(*b);});
     // Managed actions are exact role-owned, not the legacy pending OA verb.
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::use_medkit));
-    CHECK(!host.enable_native_guest_action_host(na::combat_caps)); // no actual native receiver, even on a provisioned exact role
+    CHECK(!host.enable_native_guest_action_host(na::combat_caps)); // ordinary inventory API cannot enable combat
+    CHECK(!host.set_native_guest_combat_host(*a->lease,true)); // two physical peer sockets cannot opt in
     CHECK(host.enable_native_guest_action_host(na::all_caps));
     auto action_view=[&](Guest& g){return g.ep.native_guest_action_view(*g.offer,g.binding,g.grant,*g.local);};
     auto subscribe_owner=[&](Guest& g){return host.handle_native_guest_action(*g.lease,[&](const na::Accepted& req){
@@ -453,6 +454,32 @@ int main(int argc,char** argv)try{
     // Independent local roster removal should not retire another player's exact native role.
     expected={fox};wait("Raven removed independently",[&]{pump();return !b->ep.observer_pairing_ready(*b->offer);});
     CHECK(host.native_guest_role_current(*a->lease)&&!host.native_guest_role_current(*b->lease)&&!host.observer_action_binding(*b->lease));
+    // Exact single-party optional op5 transport fixture. Native receiver
+    // itself is tested separately; these owner callbacks only exercise the
+    // ordinal/readback/withdrawal contract over actual local ENet.
+    b->proof.reset();b->role.reset();b->ep.close();duplicate.close();
+    wait("sole exact managed guest",[&]{pump();return host.native_guest_only_party_member(*a->lease);});
+    CHECK(!host.set_native_guest_combat_host(old_lease,true));
+    CHECK(host.enable_native_guest_action_host(na::weapon_caps));
+    auto combat_pump=[&]{pump();(void)host.set_native_guest_combat_host(*a->lease,true);};
+    wait("single exact provider readback",[&]{combat_pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::refresh_weapon);});
+    wait("known experimental source fixture",[&]{combat_pump();return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
+        CHECK(req.request().verb==na::Verb::refresh_weapon);return na::Outcome{na::Status::applied,2,true,0,1,true,{true,true,true,8,0}};});});
+    wait("negotiated exact combat capability",[&]{combat_pump();const auto value=action_view(*a);return value&&value->weapon.known&&(value->capabilities&na::fire_pm_cap);});
+    unsigned discharges=0;
+    wait("one explicit trigger",[&]{combat_pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::fire_pm);});
+    CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::fire_pm));
+    wait("one exact accepted fire ordinal",[&]{combat_pump();return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
+        CHECK(req.request().verb==na::Verb::fire_pm&&req.lease().same_lifetime(*a->lease)&&req.live(native_guest_motion::millis(steady_clock::now())));
+        ++discharges;na::Outcome receipt{na::Status::applied,2,true,0,1,true,{true,true,true,7,0}};receipt.native_discharge=771;return receipt;});});
+    wait("confirmed serial and one-round fixture receipt",[&]{combat_pump();const auto value=action_view(*a);return value&&value->native_discharge==771&&value->weapon.rounds==7;});
+    CHECK(discharges==1&&!host.handle_native_guest_action(*a->lease,consume));
+    // Withdraw authority between subscription and next press. The old HUD
+    // cannot authorize an effect; a definite refusal consumes that ordinal.
+    CHECK(host.set_native_guest_combat_host(*a->lease,false));
+    wait("old display press after withdrawal",[&]{pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::fire_pm);});
+    wait("withdrawn capability definitive denial",[&]{pump();const auto value=action_view(*a);return value&&value->status==na::Status::denied&&!(value->capabilities&na::fire_pm_cap);});
+    CHECK(discharges==1&&!host.handle_native_guest_action(*a->lease,consume));
     // An ambiguous local provisioning list must fail closed instead of
     // creating duplicate entitlements or retaining a previous pair.
     CHECK(!host.enable_observer_party_actions_host({fox,fox}));

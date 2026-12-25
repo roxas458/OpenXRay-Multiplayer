@@ -5,14 +5,19 @@
 #include "ActorCondition.h"
 #include "medkit.h"
 namespace oxrmp::managed_medkit {
-inline std::optional<Recipe> recipe(CMedkit& item,bool durable_wounds){
+inline std::optional<Recipe> recipe(CMedkit& item,bool durable_wounds,personal::Kind kind=personal::Kind::medkit){
     // The selected object must already be a real ordinary private CMedkit.
     // This reads the same installed local recipe as CEatableItem::UseBy. No
     // remote section, generic UseBy/ApplyInfluence/booster callbacks, or
     // invented HP amount. Unsupported effects are a refusal BEFORE debit.
-    if(!resident_inventory::NativeSupply::config(personal::Kind::medkit)||item.cNameSect()!="medkit"||
-       item.GetClassId()!=CLSID_IITEM_MEDKIT||item.GetMaxUses()!=1||item.GetRemainingUses()!=1||!item.CanDelete())return {};
-    const auto* section="medkit";
+    const bool bandage=kind==personal::Kind::bandage;
+    if((kind!=personal::Kind::medkit&&!bandage)||(bandage&&!durable_wounds))return {};
+    const auto* native=resident_inventory::recipe(kind);
+    // Pinned stock factory maps both medkit and bandage to CMedkit, but
+    // their actual section/class and paid physical units are distinct.
+    if(!native||!resident_inventory::NativeSupply::config(kind)||item.cNameSect()!=native->section||
+       item.GetClassId()!=native->cls||item.GetMaxUses()!=1||item.GetRemainingUses()!=1||!item.CanDelete())return {};
+    const auto* section=native->section;
     auto read=[&](const char* key)->std::optional<float>{
         if(!pSettings->line_exist(section,key))return {};
         const auto* raw=pSettings->r_string(section,key);if(!raw)return {};
@@ -41,6 +46,9 @@ inline std::optional<Recipe> recipe(CMedkit& item,bool durable_wounds){
         else if(booster.m_type==eBoostBleedingRestore){result.bleeding_rate=booster.fBoostValue;result.bleeding_seconds=booster.fBoostTime;}
         else return {};
     }
+    // A bandage is a treatment of genuine durable wounds, not a cheap
+    // alternative to an HP-only medkit. Refuse non-wound recipes entirely.
+    if(bandage&&!(result.wounds>0.f||result.bleeding_rate>0.f))return {};
     return valid(result)?std::optional<Recipe>{result}:std::nullopt;
 }
 }

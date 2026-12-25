@@ -12,7 +12,7 @@ $defs=@('OXRMP_PREPARED_GUEST_ACTOR=1','OXRMP_PREPARED_GUEST_GAME_CONTEXT=1','OX
 $phys=@('OXRMP_PREPARED_GUEST_BODY=1','OXRMP_PERSISTENT_GUEST_FRONTEND=1','OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE=1')
 $hostKeys=@('OXRMP_HOST_NATIVE_GUEST_PREPARATION_FIXTURE','OXRMP_HOST_NATIVE_GUEST_RUNTIME_FIXTURE','OXRMP_HOST_NATIVE_PARTICIPANT_FIXTURE','OXRMP_HOST_NATIVE_PARTICIPANT_RESOURCES_FIXTURE','OXRMP_HOST_NATIVE_PARTICIPANT_BODY_FIXTURE','OXRMP_HOST_NATIVE_MANAGED_ROLE_FIXTURE','OXRMP_HOST_NATIVE_MANAGED_MOTION_FIXTURE')
 $guestKeys=@('OXRMP_LOCAL_PREPARED_ACTOR','OXRMP_LOCAL_PREPARED_GAME','OXRMP_LOCAL_PREPARED_PHYSICS','OXRMP_LOCAL_PREPARED_WORLD','OXRMP_LOCAL_PREPARED_BODY','OXRMP_LOCAL_PERSISTENT_GUEST','OXRMP_LOCAL_MANAGED_GUEST')
-$keys=$hostKeys+$guestKeys+@('OXRMP_HOST_OBSERVER_ITEMS','OXRMP_APPLY_WORLD')
+$keys=$hostKeys+$guestKeys+@('OXRMP_HOST_OBSERVER_ITEMS','OXRMP_APPLY_WORLD','OXRMP_HOST_NATIVE_EXPERIMENTAL_PM')
 $old=@{};foreach($k in $keys){$old[$k]=[Environment]::GetEnvironmentVariable($k,'Process')}
 try{
     foreach($d in @($kit,$one,$two)){
@@ -64,6 +64,10 @@ try{
     Check ($h.EnvironmentVariables['OXRMP_HOST_OBSERVER_ITEMS'] -ceq 'managed-first' -and $r.EnvironmentVariables['OXRMP_HOST_OBSERVER_ITEMS'] -ceq 'managed-returning' -and !$g.EnvironmentVariables['OXRMP_HOST_OBSERVER_ITEMS']) 'explicit no replacement starter on return'
     $a=Get-OxrContactLaunch $p host first-armed
     Check ($a.EnvironmentVariables['OXRMP_HOST_OBSERVER_ITEMS'] -ceq 'managed-first-armed') 'armed first is an explicit new-host mode'
+    Check (!$h.EnvironmentVariables['OXRMP_HOST_NATIVE_EXPERIMENTAL_PM'] -and !$a.EnvironmentVariables['OXRMP_HOST_NATIVE_EXPERIMENTAL_PM'] -and !$g.EnvironmentVariables['OXRMP_HOST_NATIVE_EXPERIMENTAL_PM']) 'ambient or ordinary session cannot activate experimental PM'
+    $explicitShot=Get-OxrContactLaunch $p host first-armed $true
+    Check ($explicitShot.EnvironmentVariables['OXRMP_HOST_NATIVE_EXPERIMENTAL_PM'] -ceq '1') 'explicit local host opts in'
+    Reject {Get-OxrContactLaunch $p client '' $true} 'guest cannot opt in the host'
     Check ((Get-OxrContactLaunch $p host FIRST-ARMED).EnvironmentVariables['OXRMP_HOST_OBSERVER_ITEMS'] -ceq 'managed-first-armed') 'PowerShell ValidateSet case canonicalized'
     Reject {Get-OxrContactLaunch $p client first-armed} 'guest cannot provision passive weapon kit'
     $existing=Join-Path $p.Home 'oxrmp-personal-v1';$null=[IO.Directory]::CreateDirectory($existing)

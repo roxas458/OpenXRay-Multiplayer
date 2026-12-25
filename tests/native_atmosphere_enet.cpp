@@ -60,7 +60,7 @@ int main()try{
     CHECK(!guest.native_atmosphere_view(o)&&!old.native_atmosphere_view(lo));
     CHECK(!guest.request_native_atmosphere(o,wrong,grant)&&!guest.request_native_atmosphere(o,member,grant+1));
     CHECK(guest.request_native_atmosphere(o,member,grant)&&guest.request_native_atmosphere(o,member,grant));
-    wait("fresh current sky and nearby actual zone",[&]{pump();auto v=guest.native_atmosphere_view(o);return v&&v->image->sample->sky.revision>1&&v->image->sample->zones&&*v->image->sample->zones==a::Zones{closest};});
+    wait("fresh current sky and nearby actual zone",[&]{pump();auto v=guest.native_atmosphere_view(o);return v&&v->image->op==a::Op::latest_snapshot&&v->image->sample->sky.revision>1&&v->image->sample->zones&&*v->image->sample->zones==a::Zones{closest};});
     CHECK(!old.native_atmosphere_view(lo)&&!guest.environment()&&!guest.is_ready());
 
     // Source's old generation, changed sky data or a peer observer cannot manufacture authority.

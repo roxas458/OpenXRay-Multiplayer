@@ -8,7 +8,7 @@ def edits(root,prior):
     out[path]=replace(prior[path],anchor,anchor+'''
 struct OXRMPHostPrimaryContactSample {u64 joints,last_step;};
 XRPHYSICS_API bool oxrmp_arm_host_actor0_primary_contact(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,CPHCharacter*,IPhysicsShellHolder*) noexcept;
-enum class OXRMPHostContactKind : u8 {stalker,boar,flesh};
+enum class OXRMPHostContactKind : u8 {stalker,boar,flesh,blind_dog,zombie};
 struct OXRMPHostStalkerContact {CPHCharacter* body;IPhysicsShellHolder* owner;OXRMPHostContactKind kind{OXRMPHostContactKind::stalker};};
 XRPHYSICS_API bool oxrmp_set_host_stalker_contacts(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,const OXRMPHostStalkerContact*,u32) noexcept;
 XRPHYSICS_API void oxrmp_clear_host_stalker_contacts() noexcept;

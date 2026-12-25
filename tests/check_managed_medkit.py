@@ -41,7 +41,7 @@ assert 'values.fWoundsHeal' in recipe and 'eBoostBleedingRestore' in recipe and 
 # Stock creates a medicine process even if every direct influence is zero.
 ordered(stock_actor_condition,'bool CActorCondition::ApplyInfluence(','if (V.fTimeTotal < 0.0f)','m_curr_medicine_influence = V;','m_curr_medicine_influence.fTimeCurrent = m_curr_medicine_influence.fTimeTotal;')
 assert 'values.fTimeTotal>=0&&(durable_wounds||values.fHealth!=0||values.fWoundsHeal!=0)' in recipe
-ordered(provider,'recipe(*item,known)','bag.commit_debit')
+ordered(provider,'recipe(*item,known,kind)','bag.commit_debit')
 ordered(wound,'OXRMP_CommitMedkitWounds(','auto expected=OXRMP_CaptureWounds(owner)','mw::value(word)-heal','CEntityCondition::ChangeBleeding(heal)','CEntityCondition::UpdateWounds()','OXRMP_CommitHealthPowerDeltas()','*actual==*expected')
 ordered(wound,'OXRMP_TickWounds(','BoostHpRestore(health_restore)','BoostBleedingRestore(bleeding_restore)','CEntityCondition::UpdateHealth();','m_change_v.m_fV_WoundIncarnation=base','CEntityCondition::UpdateWounds();')
 ordered(wound,'wound_medicine_.advance(seconds,level->GetGameTimeFactor()','OXRMP_TickWounds(actor_,seconds,restore->bleeding,restore->hp)')

@@ -11,6 +11,7 @@
 #include "Level_Bullet_Manager.h"
 #include "managed_projectile_stamp.hpp"
 #include "managed_projectile_receipt.hpp"
+extern void random_dir(Fvector&,const Fvector&,float); // actual pinned WeaponFire.cpp stock RNG
 #endif
 #include "xrServerEntities/xrServer_Objects_ALife_Items.h"
 #include "xrServerEntities/inventory_space.h"
@@ -458,14 +459,27 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
             if(!cartridge_recipe::same_cartridge(this->m_magazine[n],proof.magazine[n]))return false;
         return true;
     }
-    std::optional<personal::Item> commit_stock_pop(CSE_ALifeItem& base,const StockPop& proof){
-        if(!stock_pop_ready(base,proof))return {};
+    bool stock_shot_clock_ready(float at,float prior)const noexcept{
+        return std::isfinite(at)&&std::isfinite(prior)&&std::isfinite(this->fOneShotTime)&&this->fOneShotTime>0.f&&
+            at>0.f&&prior>=0.f&&prior==this->m_fPredBulletTime&&at==Device.fTimeGlobal&&
+            (prior==0.f||(at>=prior&&at-prior>=this->fOneShotTime));
+    }
+    std::optional<personal::Item> commit_stock_pop(CSE_ALifeItem& base,const StockPop& proof,const SBullet& shot,
+                                                const Fvector& sampled,float at,float prior){
+        if(!stock_pop_ready(base,proof)||!stock_shot_clock_ready(at,prior)||shot.init_frame_num!=Device.dwFrame||
+           shot.parent_id!=base.ID_Parent||shot.weapon_id!=base.ID||shot.flags.allow_sendhit||shot.flags.explosive||shot.flags.magnetic_beam||
+           !_valid(sampled)||!_valid(shot.start_position)||std::abs(sampled.square_magnitude()-1.f)>.002f)return {};
         // Same private native single-shot counter as the stock sequence.
         // The extracted actual stock routines are also used by ordinary
         // CWeapon::FireTrace, with its original flags/wear and final pop.
         this->m_iShotNum=0;++this->m_iShotNum;
         this->OXRMP_StockTracePrepare(this->m_magazine.back());
         this->OXRMP_StockTracePop();
+        // Stock CShootingObject::FireBullet's exact private source state;
+        // advance only after the actual receiver token was consumed. No
+        // stock HUD, effect, sound, event or ordinary projectile insertion.
+        this->m_vCurrentShootDir=sampled;this->m_vCurrentShootPos=shot.start_position;
+        this->m_iCurrentParentID=shot.parent_id;this->m_fPredBulletTime=at;
         return mirror_stock_pop(base,proof);
     }
 #endif
@@ -631,6 +645,9 @@ public:
     // inserted into the stock bullet manager or charged a cartridge here.
     // Only the owner Registry can supply the actual current child witness.
     struct StockProjectileDraft {managed_projectile::GuestBirth source;SBullet bullet;float dispersion;};
+private:
+    struct ActualStockProjectile {StockProjectileDraft draft; Fvector sampled; float at{},prior{};};
+public:
     std::optional<StockProjectileDraft> inspect_stock_projectile(const CActor& owner,const CSE_ALifeItem& base,
         const managed_projectile::GuestBirth& source,float current_accuracy) const {
         if(!source.valid()||source.actor_id!=owner.ID()||source.weapon_id!=this->ID()||source.weapon_id!=base.ID||
@@ -674,6 +691,43 @@ public:
            !std::isfinite(bullet.hit_param.power)||bullet.hit_param.power<=0.f||!std::isfinite(bullet.max_dist)||bullet.max_dist<=0.f||
            !source.child.alive()||!source.role.alive()||!self.exact(base,row_.id))return {};
         return StockProjectileDraft{source,std::move(bullet),dispersion};
+    }
+private:
+    // Called exactly once from a live source transaction after the accepted
+    // owner input. The public diagnostic still never consumes stock RNG.
+    std::optional<ActualStockProjectile> actual_stock_projectile(const CActor& owner,const CSE_ALifeItem& base,
+        const managed_projectile::GuestBirth& source,float current_accuracy,const StockPop& proof){
+        auto preview=inspect_stock_projectile(owner,base,source,current_accuracy);
+        const float at=Device.fTimeGlobal,prior=this->m_fPredBulletTime;
+        if(!preview||!stock_pop_ready(base,proof)||!stock_shot_clock_ready(at,prior)||GameID()!=eGameIDSingle||!IsGameTypeSingle())return {};
+        // Pinned native CheckForMisfire draws once before FireTrace. This
+        // bounded provider admits only actual zero probability; invoking the
+        // ordinary callback would enter global FireEnd and SwitchState.
+        const float probability=this->GetConditionMisfireProbability();if(probability!=0.f)return {};
+        const auto misfire_roll=::Random.randF(0.f,1.f);
+        if(!std::isfinite(misfire_roll)||misfire_roll<0.f||misfire_roll>1.f||misfire_roll<probability)return {};
+        Fvector direction;const auto initial=const_cast<CActor&>(owner).cam_FirstEye()->Direction();
+        ::random_dir(direction,initial,preview->dispersion);
+        if(!_valid(direction)||std::abs(direction.square_magnitude()-1.f)>.002f)return {};
+        CCartridge round=this->m_magazine.back();
+        if(!cartridge_recipe::matches(round,config_.cartridge,this->m_ammoType))return {};
+        round.m_flags.set(CCartridge::cfTracer,this->m_bHasTracers&&round.m_flags.test(CCartridge::cfTracer));
+        if(this->m_u8TracerColorID!=UINT8_MAX)round.param_s.u8ColorID=this->m_u8TracerColorID;
+        // Same native stock SP aim-bullet timing and constructor parameters.
+        // FireTrace passes the actual pre-pop loaded count as iShotNum.
+        const bool aimed=this->m_bUseAimBullet&&this->ParentMayHaveAimBullet()&&
+            (prior==0.f||at-prior>=this->m_fTimeToAim);
+        const auto power=this->fvHitPower[g_SingleGameDifficulty];
+        SBullet bullet(preview->bullet.start_position,direction,this->m_fStartBulletSpeed,power,this->fHitImpulse,
+            source.actor_id,source.weapon_id,ALife::eHitTypeFireWound,this->fireDistance,round,this->m_air_resistance_factor,false,proof.prior.rounds);
+        bullet.flags.aim_bullet=aimed;
+        const auto& initial_bullet=preview->bullet;
+        if(bullet.parent_id!=source.actor_id||bullet.weapon_id!=source.weapon_id||bullet.flags.allow_sendhit||bullet.flags.explosive||bullet.flags.magnetic_beam||
+           bullet.init_frame_num!=proof.frame||bullet.hit_param.power!=initial_bullet.hit_param.power||bullet.hit_param.impulse!=initial_bullet.hit_param.impulse||
+           bullet.speed!=initial_bullet.speed||bullet.max_dist!=initial_bullet.max_dist||bullet.air_resistance!=initial_bullet.air_resistance||
+           bullet.armor_piercing!=initial_bullet.armor_piercing||bullet.bullet_material_idx!=initial_bullet.bullet_material_idx||
+           !source.valid()||!stock_pop_ready(base,proof)||!stock_shot_clock_ready(at,prior))return {};
+        return ActualStockProjectile{{source,std::move(bullet),preview->dispersion},direction,at,prior};
     }
 #endif
 

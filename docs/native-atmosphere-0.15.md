@@ -15,6 +15,13 @@ clients.
   refresh a lease. Monotonic source age at send plus local receipt age bounds
   interpolation and expiry. The immutable BP joining baseline is not live
   weather evidence.
+  A newer peer can explicitly opt into disposable latest snapshots on ENet
+  channel 2, rather than replaying obsolete weather through the reliable
+  control queue. An old peer keeps the original reliable OV6 operations.
+  The latest lane rejects oversized/wrap-to-reliable packets and drops a
+  snapshot that overtakes its verified actor observation; an earlier
+  reliable snapshot cannot replace an accepted latest frame. This remains
+  presentation, not an authority for shelter or damage.
 * The native persistent Viewer owns separate private stock `CEnvDescriptor`
   copies. Both descriptor keys must resolve inside its already mounted local
   catalog. The normal stock environment presentation pass uses the verified

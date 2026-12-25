@@ -1,4 +1,5 @@
 #include "stock_dialogue_graph.hpp"
+#include "stock_member_predicates.hpp"
 #include <algorithm>
 #include <iostream>
 using namespace oxrmp;namespace sd=stock_dialogue;namespace tq=typed_stock_quest;
@@ -201,6 +202,25 @@ int main(){
     CHECK(sd::valid(blocked_answer));offer=pay.begin(blocked_answer,now);CHECK(offer);
     auto masked_second=blocked_answer;masked_second.reviewed["2"].back().passed=false;masked_second.info_reads["prior_job_done"]=false;
     CHECK(sd::valid(masked_second)&&!pay.choose(masked_second,offer->token,"0",now)&&!pay.active());
+
+    // Faction comparison uses the actual member value, never a default.
+    // In particular a different known non-target faction may yield the same
+    // boolean while invalidating a previously offered exact original choice.
+    namespace predicates=oxrmp::stock_script_shape;
+    const predicates::CommunityTest equal{"stalker",true},different{"dolg",false};
+    CHECK(!predicates::community_read(equal,std::nullopt)&&!predicates::community_read(equal,std::string("")));
+    const auto first_faction=predicates::community_read(equal,std::string("stalker"));
+    const auto denied_faction=predicates::community_read(equal,std::string("dolg"));
+    CHECK(first_faction&&first_faction->passed&&denied_faction&&!denied_faction->passed);
+    const auto old_faction=predicates::community_read(different,std::string("stalker"));
+    const auto new_faction=predicates::community_read(different,std::string("bandit"));
+    CHECK(old_faction&&new_faction&&old_faction->passed&&new_faction->passed&&old_faction->identity!=new_faction->identity);
+    CHECK(!predicates::valid_community_id(std::string(49,'x'))&&!predicates::valid_community_id("bad;actual=stalker"));
+    auto faction_dialog=f;faction_dialog.graph.nodes[2].conditions={"check_faction"};
+    faction_dialog.reviewed["2"]={{old_faction->identity,old_faction->passed}};
+    CHECK(sd::valid(faction_dialog));offer=pay.begin(faction_dialog,now);CHECK(offer);
+    auto changed_faction=faction_dialog;changed_faction.reviewed["2"]={{new_faction->identity,new_faction->passed}};
+    CHECK(sd::valid(changed_faction)&&!pay.choose(changed_faction,offer->token,"0",now)&&!pay.active());
 
     // Actual action-only info source: the loaded XML has no give_info
     // element, only the exactly reviewed first-speaker Lua action.

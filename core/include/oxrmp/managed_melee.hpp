@@ -1,14 +1,16 @@
 #pragma once
 #include <cstdint>
 namespace oxrmp::managed_ai_attention_native {
-// Numeric closed stock boar intention, not a pointer in EnemyMan. A
+// Numeric closed stock mutant intention, not a pointer in EnemyMan. A
 // discontinuity clears authorization and a newly armed approach cannot
 // receive a hit marker from an earlier playback, even for the same guest.
+enum class MeleeSpecies:std::uint8_t {boar=1,blind_dog,zombie};
+inline bool supported(MeleeSpecies species)noexcept{return species==MeleeSpecies::boar||species==MeleeSpecies::blind_dog||species==MeleeSpecies::zombie;}
 struct MeleeKey {
     std::uint64_t epoch{},birth{},incarnation{},role{};std::uint32_t client{};
-    std::uint16_t guest{},npc{};
-    bool active()const noexcept{return epoch&&birth&&incarnation&&role&&client&&guest&&npc&&guest!=npc&&guest!=UINT16_MAX&&npc!=UINT16_MAX;}
-    bool same(const MeleeKey& b)const noexcept{return active()&&b.active()&&epoch==b.epoch&&birth==b.birth&&incarnation==b.incarnation&&role==b.role&&client==b.client&&guest==b.guest&&npc==b.npc;}
+    std::uint16_t guest{},npc{};MeleeSpecies species{MeleeSpecies::boar};
+    bool active()const noexcept{return epoch&&birth&&incarnation&&role&&client&&guest&&npc&&guest!=npc&&guest!=UINT16_MAX&&npc!=UINT16_MAX&&supported(species);}
+    bool same(const MeleeKey& b)const noexcept{return active()&&b.active()&&epoch==b.epoch&&birth==b.birth&&incarnation==b.incarnation&&role==b.role&&client==b.client&&guest==b.guest&&npc==b.npc&&species==b.species;}
 };
 struct MeleeIntent {
     MeleeKey key{};std::uint64_t generation{};

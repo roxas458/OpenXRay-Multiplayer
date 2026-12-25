@@ -31,6 +31,9 @@ int main(){
     intent.clear();assert(!intent.active()&&!intent.same(old)&&intent.arm(key)&&!intent.same(old));
     auto different=key;different.role++;assert(intent.arm(different)&&!intent.same(play.intent));
     different.npc=different.guest;assert(!intent.arm(different)&&!intent.active());
+    auto dog=key;dog.species=melee::MeleeSpecies::blind_dog;auto zombie=key;zombie.species=melee::MeleeSpecies::zombie;
+    assert(intent.arm(dog)&&!intent.same(old));const auto dog_intent=intent;assert(intent.arm(zombie)&&!intent.same(dog_intent));
+    auto invalid_species=key;invalid_species.species=static_cast<melee::MeleeSpecies>(255);assert(!intent.arm(invalid_species));
     Queue q;Impact one{1,123,1,2,.4f,.1f,{0,0,1}};
     auto claw=one;claw.melee=true;assert(!valid(claw));claw.durable_wounds=true;assert(!valid(claw));
     claw.ap=0.f;claw.material=UINT16_MAX;assert(valid(claw));Queue claw_queue;assert(claw_queue.push(claw,123)&&!claw_queue.push(claw,123));

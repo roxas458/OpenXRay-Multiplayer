@@ -41,7 +41,7 @@ int main() {
     {
         AgentSlots live_slots;
         const auto cap=static_cast<std::uint16_t>(max_campaign_agents);
-        AgentState sample=a;sample.id=sample.revision=0;
+        AgentState sample=a;sample.id=sample.revision=0;sample.story=UINT32_MAX; // distinct anonymous native NPCs
         for(std::uint16_t i=1;i<=cap;++i)if(!live_slots.assign(i,sample,rm))return 21;
         sample.id=0;
         HostCensus<unsigned> interrupted,full;
@@ -55,6 +55,16 @@ int main() {
         if(!full.commit(true,live_slots,retire,update)||drops!=1||updates!=cap||live_slots.issued!=cap+1u||
            live_slots.slots.count(1)||live_slots.slots.at(cap+1).id!=cap+1u)return 26;
         if(!full.commit(true,live_slots,retire,update)||drops!=1||updates!=2*cap)return 27;
+        // A valid story ID is one canonical CSE, regardless of different
+        // local IDs, models, sections or alive/dead observations. Never
+        // publish or retire a prefix from a contradictory census.
+        HostCensus<unsigned> named_duplicate;
+        auto named=sample;named.story=10;auto other=named;other.section=qname;other.life=AgentLife::dead;other.health=0;
+        if(!named_duplicate.add(9,named,9)||named_duplicate.add(10,other,10)||
+           named_duplicate.commit(true,live_slots,retire,update)||drops!=1||updates!=2*cap||live_slots.issued!=cap+1u)return 29;
+        HostCensus<unsigned> unique;
+        if(!unique.add(9,named,9))return 30;
+        other.story=11;if(!unique.add(10,other,10)||!unique.add(11,sample,11)||!unique.add(12,sample,12))return 31;
         HostCensus<unsigned> bad;
         auto invalid=sample;invalid.health=0;
         if(bad.add(17,invalid,17)||bad.commit(true,live_slots,retire,update)||live_slots.issued!=cap+1u)return 28;

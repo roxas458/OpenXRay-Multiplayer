@@ -62,9 +62,10 @@ struct NativeGuestStage {
         std::deque<std::pair<Clock::time_point,native_guest_dialogue::Event>> events;
     } dialogue;
     struct ActionStage {
-        bool subscribed{},handling{},pickup_protocol{},supply_protocol{},box_protocol{},weapon_protocol{},recovery{};std::uint32_t seen{};
+        bool subscribed{},handling{},pickup_protocol{},supply_protocol{},box_protocol{},weapon_protocol{},combat_protocol{},recovery{};std::uint32_t seen{};
+        Clock::time_point combat_ready_at{};std::uint64_t discharge_highwater{};
         Clock::time_point received{};
-        std::optional<native_guest_action::Request> pending,deferred;
+        std::optional<native_guest_action::Request> pending,deferred,receipt_request;
         std::optional<native_guest_action::Outcome> initial;
         std::optional<std::pair<std::uint32_t,native_guest_action::Outcome>> response;
     } managed_action;
@@ -76,7 +77,7 @@ struct NativeGuestStage {
     struct AtmosphereStage {
         std::optional<native_atmosphere::Scope> request;
         std::uint32_t sequence{},revision{};Clock::time_point sent{};
-        bool contact_requested{};
+        bool contact_requested{},latest_requested{};
         struct HostContact {ShelterGuide guide;native_atmosphere::Contact contact;std::uint64_t step{};Clock::time_point at{};};
         std::optional<HostContact> contact;
     } atmosphere;

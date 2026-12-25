@@ -152,4 +152,49 @@ public:
     }
     bool clear(){return accept(Kind::idle,0);}
 };
+
+// Renderer-only authored-part planning. Pinned stock animation uses four
+// partitions; a full-body motion (BI_NONE) writes every authored partition.
+// This helper never invents a clip or invokes any native animation callback.
+using PartMask=std::uint8_t;
+constexpr unsigned part_limit=4;
+constexpr PartMask all_parts=(1u<<part_limit)-1u;
+inline PartMask authored_parts(unsigned definition_part,PartMask available){
+    available=PartMask(available&all_parts);
+    if(definition_part==UINT16_MAX)return available;
+    return definition_part<part_limit?PartMask(available&(1u<<definition_part)):PartMask{};
+}
+struct GearKey {
+    std::uint64_t section{},model{};unsigned slot{};bool addons_known{};std::uint8_t addons{};
+    bool operator==(const GearKey& x)const{return std::tie(section,model,slot,addons_known,addons)==std::tie(x.section,x.model,x.slot,x.addons_known,x.addons);}
+};
+struct RenderActionKey {
+    Kind kind=Kind::idle;std::uint64_t clip{};GearKey gear{};
+    bool operator==(const RenderActionKey& x)const{return kind==x.kind&&clip==x.clip&&gear==x.gear;}
+};
+inline RenderActionKey presentation_key(const Row* source,unsigned actual_slot){
+    if(!source)return {};
+    if(source->kind==Kind::death&&source->clip)return {Kind::death,source->clip,{}};
+    GearKey gear;
+    if(actual_slot&&source->held)gear={source->held,source->actual?source->actual->held_model:0,actual_slot,source->addons_known,source->addons};
+    // Unknown/missing exact prop cannot keep its old firing/reload clip.
+    if(!gear.section||!source->clip||source->kind==Kind::idle)return {Kind::idle,0,gear};
+    return {source->kind,source->clip,gear};
+}
+class RenderHandover {
+    RenderActionKey current_{};
+    PartMask active_{};
+public:
+    bool changed(const RenderActionKey& next)const{return !(current_==next);}
+    // Old exact action partitions are retired once at identity transition.
+    // A caller first resolves the new local motion and authored mask.
+    PartMask replace(const RenderActionKey& next,PartMask resolved){
+        if(!changed(next))return 0; // same observed heartbeat cannot retire/restart an action
+        const auto retired=active_;current_=next;
+        active_=next.kind==Kind::idle||!next.clip?0:PartMask(resolved&all_parts);return retired;
+    }
+    PartMask active_parts()const{return active_;}
+    // Even an authored full-body gait cannot trample a live action part.
+    PartMask gait_parts(PartMask requested)const{return PartMask((requested&all_parts)&~active_);}
+};
 }

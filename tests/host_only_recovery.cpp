@@ -274,9 +274,15 @@ int main(int argc,char** argv){
     saved_wound.size_bits[7]=managed_wound::bits(.034561f);supplies.wounds->rows.push_back(saved_wound);supplies.wounds->bleeding=true;
     CHECK(store.seal_checkpoint(profile,*campaign,hor::key(cargo.package),{{*member,1,supplies}}).status==personal::Status::created);
     hor::Gate legacy;CHECK(!legacy.arm(owner,hor::Life::alive,cargo));
+    CHECK(!legacy.managed_checkpoint_ready(owner,cargo.package.base,*member));
     cargo.managed_supplies=true;
     CHECK(gate.arm(owner,hor::Life::alive,cargo));
+    CHECK(gate.managed_checkpoint_ready(owner,cargo.package.base,*member)); // exact durable V4 group already armed
+    auto stale_owner=owner;stale_owner.world_epoch+=2;CHECK(!gate.managed_checkpoint_ready(stale_owner,cargo.package.base,*member));
+    auto stale_base=cargo.package.base;stale_base.generation++;CHECK(!gate.managed_checkpoint_ready(owner,stale_base,*member));
+    const auto foreign_member=personal::bind_guest(profile,*campaign,{91,92});CHECK(foreign_member&&!gate.managed_checkpoint_ready(owner,cargo.package.base,*foreign_member));
     auto host=gate.observe(owner,hor::Life::dead);auto confirmed=gate.take_death();CHECK(host&&host->eligible&&confirmed&&restore.offer(std::move(*confirmed)));
+    CHECK(!gate.managed_checkpoint_ready(owner,cargo.package.base,*member)); // death irreversibly consumed prior candidate
     CHECK(!restore.current_dead(live,hor::Life::dead,700)); // cannot restore managed ruck as legacy
     auto managed_live=live;managed_live.managed_supplies=true;
     CHECK(restore.current_dead(managed_live,hor::Life::dead,700));queued=restore.prepare(managed_live,hor::Life::dead,saves,115,700);CHECK(queued);

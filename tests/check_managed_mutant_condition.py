@@ -30,9 +30,14 @@ for forbidden in ('KillEntity(', 'u_EventSend(', 'lua_game_object(', 'RELATION_R
 callbacks=edits[game/'GameObject.cpp'].decode().split('bool CGameObject::OXRMP_NoCombatCallbacks()',1)[1].split('void CGameObject::clear_callbacks()',1)[0]
 assert 'm_callbacks->find(type)' in callbacks and 'eHit' in callbacks and 'eDeath' in callbacks and 'callback(' not in callbacks
 native=(root/'adapters/openxray16/managed_projectile_native.hpp').read_text()
-receiver=native.split('class MutantImpact final',1)[1].split('std::optional<managed_projectile::GuestTargetProbe> probe_guest_target',1)[0]
-for token in ('friend class ::CBulletManager;','friend class GuestDischargeReceiver;','i.attempted_','t.source','t.destroy_revision!=destroy_revision.load','owner->owns(*body,false)','entity->m_spawn_story_id!=INVALID_SPAWN_STORY_ID','row->second.id!=t.incarnation','OXRMP_PlanGuestCondition','OXRMP_CommitGuestCondition','now->entity->set_health(now->body->GetfHealth())','get_killer_id()!=UINT16_MAX','managed_attribution_begin','ledger().matches','managed_attribution_fault'):
+impact=(root/'adapters/openxray16/managed_mutant_impact.hpp').read_text()
+assert 'friend class ::CBulletManager;' in impact and 'friend class GuestDischargeReceiver;' in impact
+receiver=native.split('class TargetReceiver final',1)[1].split('std::optional<managed_projectile::GuestTargetProbe> probe_guest_target',1)[0]
+for token in ('friend class GuestDischargeReceiver;','i.attempted_','t.source','t.destroy_revision!=destroy_revision.load','owner->owns(*body,false)','entity->m_spawn_story_id!=INVALID_SPAWN_STORY_ID','row->second.id!=t.incarnation','OXRMP_PlanGuestCondition','OXRMP_CommitGuestCondition','now->entity->set_health(now->body->GetfHealth())','get_killer_id()!=UINT16_MAX','managed_attribution_begin','ledger().enter_native_mutation','managed_attribution_fault'):
     assert token in receiver,token
 assert 'GE_HIT(' not in receiver and 'KillEntity(' not in receiver
-assert 'TargetReceiver::apply(' not in native, 'no impact issuer/caller until complete transaction'
-print('Pinned native boar condition: exact stock skin/bone/HP-power path, no wound/kill/callback, no discharge activation')
+assert '#include "managed_guest_discharge_native.inc"' in native
+composite=(root/'adapters/openxray16/managed_guest_discharge_native.inc').read_text()
+assert composite.index('TargetReceiver::reserve(')<composite.index('TargetReceiver::apply(')<composite.index('settle(std::move(receipt))')<composite.index('managed_attribution_commit(')
+assert 'GE_HIT(' not in composite and 'KillEntity(' not in composite
+print('Pinned native boar condition: exact stock skin/bone/HP-power path, no wound/kill/callback, exact composite stock receiver only')

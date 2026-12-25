@@ -40,6 +40,42 @@ static native_guest_action::Caps managed_supply_caps(const guest_story::Scope& e
     if(caps&(na::reload_pm_cap|na::equip_pm_cap|na::holster_pm_cap))caps|=na::refresh_weapon_cap;
     return caps;
 }
+// Capability is only a disposable readiness observation of the exact native
+// local participant. The receiver separately proves the actual target and
+// commits its source/custody/attribution transaction on an accepted press.
+bool managed_combat_ready(const Handle& h,const Lease& lease,const personal::Binding& binding){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    const auto* opt=std::getenv("OXRMP_HOST_NATIVE_EXPERIMENTAL_PM");
+    if(!opt||std::strcmp(opt,"1")||!managed_action_context()||pending_inventory::managed_world_drop_blocked()||
+       !endpoint_.native_guest_only_party_member(lease)||!party_rollback::managed_attribution_ready(binding,lease))return false;
+    auto* r=find(h);if(!r||!r->managed||!r->managed->story||!r->managed->ruck||!r->managed->solved||!r->participant||!r->actor||
+       r->managed->medkit.active()||r->managed->medkit_fault||r->managed->medkit_request||r->managed->drop_pending||
+       r->managed->action_receipt||r->participant->wound_medicine_.active()||!complete_supply_scene(*r))return false;
+    const auto role=r->managed->role_life.mark();
+    const auto admitted=guest_story::native::verified_managed_motion_scope(*r->managed->story,controller_witness(h,lease,binding));
+    if(!admitted||!acknowledged_motion(h,lease,binding,*admitted))return false;
+    const auto baseline=solved_body_observation(h,lease,binding,*admitted);
+    r=find(h);if(!baseline||!r||!r->managed||!r->managed->ruck||!r->participant||!r->actor||!r->participant->actor_||
+       !r->managed->role_life.mark().same(role)||!guest_story::same_owner_scope(*admitted,r->managed->exact)||
+       r->managed->applied_step!=baseline->solved.step||!complete_supply_scene(*r))return false;
+    const auto pose=native_observation(*r);const auto accuracy=r->participant->private_weapon_accuracy(baseline->solved.step);
+    if(!pose||!accuracy||!(pose->body==baseline->sample.body)||pose->pitch!=baseline->sample.pitch)return false;
+    const auto& actor=*r->participant->actor_;const auto& entity=*r->actor;
+    const auto exact=[&](const CSE_ALifeItem& e){return exact_supply(*r,e);};
+    const auto owned=[&](const CSE_ALifeItem& e,const Gate::ChildTicket& t,const lifetime::Mark& child){return owned_supply(*r,e,t,child);};
+    return r->managed->ruck->visit_held_pm(exact,owned,[&](const managed_supply::LocalPM& weapon,const CSE_ALifeItem& e,const lifetime::Mark& child){
+        const managed_projectile::GuestBirth source{scope_.session,baseline->solved.step,pose->birth,pose->native_client,pose->id,e.ID,
+            reinterpret_cast<std::uintptr_t>(g_pGameLevel),reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(&actor)),
+            reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(&weapon)),reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&entity)),
+            reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&e)),role,child};
+        if(!source.valid())return false;
+        const auto draft=weapon.inspect_stock_projectile(actor,e,source,*accuracy);
+        return draft&&source.same(draft->source)&&!draft->bullet.flags.allow_sendhit;
+    });
+#else
+    (void)h;(void)lease;(void)binding;return false;
+#endif
+}
 static native_guest_action::Outcome world_drop_outcome(const managed_supply::world_drop::Outcome& result){
     using Status=managed_supply::world_drop::Status;
     namespace na=native_guest_action;
@@ -50,6 +86,84 @@ static native_guest_action::Outcome world_drop_outcome(const managed_supply::wor
     case Status::recovery:return {na::Status::recovery};
     }
     return {na::Status::recovery};
+}
+// Closed actual source/receiver transaction. Only the independently
+// admitted experimental one-shot owner callback can enter this path.
+native_guest_action::Outcome consume_managed_discharge(const Handle& h,const Lease& lease,const personal::Binding& binding,
+    const StoryScope& admitted,const native_guest_action::Accepted& accepted,const personal::State& before){
+    namespace na=native_guest_action;
+    namespace projectile=managed_projectile_native;
+    const auto denied=known_supply_outcome(na::Status::denied,before);
+    if(!na::combat_verb(accepted.request().verb)||!accepted.lease().same_lifetime(lease)||!accepted.live(managed_action_now())||
+       !managed_action_context()||pending_inventory::managed_world_drop_blocked()||!endpoint_.native_guest_only_party_member(lease))return denied;
+    auto* row=find(h);if(!row||!row->managed||!row->participant||!row->actor||!row->managed->ruck||!row->managed->story||
+       !row->managed->solved||row->managed->medkit.active()||row->managed->medkit_fault||row->managed->drop_pending||
+       row->participant->wound_medicine_.active()||!complete_supply_scene(*row))return denied;
+    const auto owner=row->managed->role_life.mark();const auto baseline=solved_body_observation(h,lease,binding,admitted);
+    if(!baseline)return denied;
+    row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner)||!row->participant||!row->managed->ruck||
+       !row->managed->solved||row->managed->applied_step!=baseline->solved.step||row->managed->solved->step!=baseline->solved.step)return denied;
+    auto* bag=row->managed->ruck.get();const auto pose=native_observation(*row);
+    const auto accuracy=row->participant->private_weapon_accuracy(baseline->solved.step);
+    if(!pose||!accuracy||!(pose->body==baseline->sample.body)||pose->pitch!=baseline->sample.pitch||!row->participant->actor_)return denied;
+    const auto frame=Device.dwFrame;const auto actor=row->participant->actor_;const auto entity=row->actor.get();
+    // Reborrow the exact admitted row without a blanket action unblock: our
+    // own gear/attribution transaction is intentionally active during receive.
+    const auto current_row=[&]()->Row*{
+        if(!frame_active_||!gate_ready()||!owner.alive()||!lease.alive()||Device.dwFrame!=frame||Device.Paused()||
+           !g_pGameLevel||&Level()!=scope_.scene||!endpoint_.native_guest_only_party_member(lease))return nullptr;
+        auto* r=find(h);if(!r||!r->managed||!r->managed->story||!r->participant||!r->managed->role_life.mark().same(owner)||
+           r->managed->ruck.get()!=bag||r->participant->actor_!=actor||r->actor.get()!=entity)return nullptr;
+        const auto verified=guest_story::native::verified_managed_motion_scope(*r->managed->story,controller_witness(h,lease,binding));
+        if(!verified||!guest_story::same_owner_scope(*verified,admitted)||!acknowledged_motion(h,lease,binding,*verified))return nullptr;
+        const auto actual=solved_body_observation(h,lease,binding,admitted);
+        r=find(h);if(!actual||!(actual->solved==baseline->solved)||!(actual->sample==baseline->sample)||!r||!r->managed||!r->participant||
+           !r->managed->role_life.mark().same(owner)||r->managed->ruck.get()!=bag||r->participant->actor_!=actor||r->actor.get()!=entity||
+           r->managed->applied_step!=baseline->solved.step||!complete_supply_scene(*r))return nullptr;
+        return r;
+    };
+    auto exact=[&](const CSE_ALifeItem& e){const auto* r=find(h);return r&&r->managed&&r->managed->role_life.mark().same(owner)&&exact_supply(*r,e);};
+    auto owned=[&](const CSE_ALifeItem& e,const Gate::ChildTicket& ticket,const lifetime::Mark& child){auto* r=find(h);return r&&r->managed&&r->managed->role_life.mark().same(owner)&&owned_supply(*r,e,ticket,child);};
+    std::optional<managed_projectile::GuestBirth> source;
+    if(!current_row()||!bag->visit_held_pm(exact,owned,[&](const managed_supply::LocalPM& weapon,const CSE_ALifeItem& e,const lifetime::Mark& child){
+        managed_projectile::GuestBirth value{scope_.session,baseline->solved.step,pose->birth,pose->native_client,pose->id,e.ID,
+            reinterpret_cast<std::uintptr_t>(g_pGameLevel),reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(actor)),
+            reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(&weapon)),
+            reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(entity)),reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&e)),owner,child};
+        if(!value.valid())return false;source=value;return true;
+    })||!source||!current_row())return denied;
+    const auto proof_before=bag->capture(exact);if(!proof_before||!(*proof_before==before))return denied;
+    auto proof=bag->prepare_stock_pm_mirror(*source,*accuracy,exact,owned);
+    if(!proof)return pending_inventory::managed_world_drop_blocked()?na::Outcome{na::Status::recovery}:denied;
+    if(!proof->projectile||!proof->before.items.size()||!(proof->before==before))return {na::Status::recovery};
+    const auto tx=proof->transaction.mark();const auto current=[&](){return current_row()&&pending_inventory::managed_discharge_custody_current(tx)&&
+        bag->stock_pm_mirror_current(*proof,*source,exact,owned);};
+    std::optional<personal::State> settled;
+    const auto settle=[&](std::unique_ptr<managed_projectile::GuestDischargeReceipt> receipt){
+        if(!current()||settled)return false;
+        settled=bag->settle_stock_pm_mirror(*proof,std::move(receipt),*source,exact,owned);return settled.has_value()&&current();
+    };
+    const auto result=projectile::execute_guest_discharge(*source,proof->projectile->draft.bullet,binding,lease,tx,
+        proof->native.condition_before,proof->native.condition_after,proof->native.prior.rounds,current,settle);
+    if(result.status==projectile::DischargeStatus::denied){
+        if(settled||result.serial||result.receipt||!current())return {na::Status::recovery};
+        const auto unchanged=bag->cancel_stock_pm_mirror(std::move(proof),*source,exact,owned);
+        return unchanged&&*unchanged==before?denied:na::Outcome{na::Status::recovery};
+    }
+    if(result.status!=projectile::DischargeStatus::applied)return {na::Status::recovery}; // proof destructor latches exact gear fault
+    const auto postcommit_fault=[&]()->na::Outcome{
+        if(result.receipt&&result.serial)party_rollback::managed_attribution_postcommit_fault(*result.receipt,
+            managed_guest_attribution::Source{lease.body_lifetime(),source->role,source->child,result.serial,tx});
+        pending_inventory::managed_equipment_postcondition_fault(admitted,owner);
+        return {na::Status::recovery};
+    };
+    if(!result.serial||!result.receipt||!settled||!current())return postcommit_fault();
+    const auto final=bag->finish_stock_pm_mirror(*proof,*source,exact,owned);
+    if(!final||!(*final==*settled)||!current_row())return postcommit_fault();
+    auto applied=known_supply_outcome(na::Status::applied,*final);applied.native_discharge=result.serial;
+    const auto initial=known_supply_outcome(na::Status::idle,before,na::fire_pm_cap);
+    if(applied.status!=na::Status::applied||!na::valid(applied)||!na::weapon_follows(na::Verb::fire_pm,initial,applied))return postcommit_fault();
+    return applied;
 }
 void managed_action_frame(const Handle& h,const Lease& lease,const personal::Binding& binding){
     namespace na=native_guest_action;namespace nr=native_guest_role;
@@ -82,7 +196,8 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
     }
     if(r->managed->medkit_request||r->managed->action_receipt||pending_inventory::managed_world_drop_blocked()||
        !endpoint_.enable_native_guest_action_host(managed_supply_caps(r->managed->exact)))return;
-    (void)endpoint_.handle_native_guest_action(lease,[&](const na::Accepted& accepted)->na::Outcome{
+    (void)endpoint_.set_native_guest_combat_host(lease,managed_combat_ready(h,lease,binding));
+    const bool handled=endpoint_.handle_native_guest_action(lease,[&](const na::Accepted& accepted)->na::Outcome{
         auto* row=find(h);if(!row||!row->managed||!row->managed->story||!accepted.lease().same_lifetime(lease)||!accepted.live(managed_action_now()))return {na::Status::stale};
         const auto owner=row->managed->role_life.mark();
         const auto admitted=guest_story::native::verified_managed_motion_scope(*row->managed->story,controller_witness(h,lease,binding));
@@ -94,10 +209,15 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         const auto before=managed_medkit_inventory(*row);if(!before)return {na::Status::denied};
         const auto verb=accepted.request().verb;
         const auto denied=known_supply_outcome(na::Status::denied,*before);
-        const auto caps=managed_supply_caps(*admitted);
+        auto caps=managed_supply_caps(*admitted);
+        if(managed_combat_ready(h,lease,binding))caps|=na::fire_pm_cap;
         if(na::subscription(verb))return known_supply_outcome(na::Status::idle,*before,caps);
         if(verb==na::Verb::refresh_weapon)return (caps&na::refresh_weapon_cap)?known_supply_outcome(na::Status::applied,*before):denied;
         if(row->managed->medkit.active()||row->managed->medkit_fault)return denied;
+        if(na::combat_verb(verb)){
+            if(!(caps&na::fire_pm_cap))return denied; // revalidate actual source and ledger before the effect
+            return consume_managed_discharge(h,lease,binding,*admitted,accepted,*before);
+        }
         // Negotiated R/equip/holster are actual owner-only stock magazine
         // and idle slot operations. No arbitrary target, ammo count, stock
         // firing event, global HUD or synthetic active item is accepted.
@@ -160,6 +280,9 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         if(verb!=na::Verb::use_medkit)return denied;
         row->managed->medkit_request.emplace(accepted);return {na::Status::pending};
     });
+    // Equip/refill/holster changes actual source readiness before the receipt
+    // is flushed. A source after the final cartridge is no longer ready.
+    if(handled)(void)endpoint_.set_native_guest_combat_host(lease,managed_combat_ready(h,lease,binding));
 }
 // On a new physical step the prior acknowledged solved sample remains the
 // exact admission witness. A current solved sample cannot exist before the
@@ -186,18 +309,21 @@ Row* medkit_current(const Handle& h,const Lease& lease,const personal::Binding& 
        ack->scope.world!=controller->generation||!(ack->scope.token==lease.offer().token))return nullptr;
     return r;
 }
-native_guest_action::Outcome consume_managed_medkit(Row& r){
+native_guest_action::Outcome consume_managed_medkit(Row& r,personal::Kind kind=personal::Kind::medkit){
     namespace na=native_guest_action;
     const auto before=managed_medkit_inventory(r);if(!before)return {na::Status::denied};
-    const auto count=medkit_count(*before);const auto denied=known_supply_outcome(na::Status::denied,*before);
-    const bool known=r.managed->wound_known;
-    if(!count||r.managed->medkit.active()||r.participant->wound_medicine_.active()||!r.participant->medkit_condition(known)||
+    const auto count=managed_supply::world_drop::count_kind(*before,kind);const auto denied=known_supply_outcome(na::Status::denied,*before);
+    const bool known=r.managed->wound_known,bandage=kind==personal::Kind::bandage;
+    // A real bandage is available only for this native owner's verified
+    // currently durable wounds. Legacy unknown or already clear refuses
+    // without touching the actual carried bandage or issuing a receipt.
+    if((kind!=personal::Kind::medkit&&!bandage)||(bandage&&(!known||!before->wounds||before->wounds->rows.empty()))||!count||r.managed->medkit.active()||r.participant->wound_medicine_.active()||!r.participant->medkit_condition(known)||
        known!=before->wounds.has_value()||(known&&!r.participant->damage_wound_owner()))return denied;
     auto& bag=*r.managed->ruck;
     auto exact=[&](const auto& e){return exact_supply(r,e);};
     auto owned=[&](const auto& e,const auto& t,const auto& birth){return owned_supply(r,e,t,birth);};
     auto remove=[&](auto& e,const auto& t){return remove_supply(r,e,t);};
-    const auto plan=bag.debit_plan(*before,personal::Kind::medkit,1,exact,owned);
+    const auto plan=bag.debit_plan(*before,kind,1,exact,owned);
     if(!plan||plan->units.size()!=1)return denied;
     // Resolve only the actual pointer selected from the verified native bag
     // and exact child ticket, not a peer/native ID or a guessed item recipe.
@@ -205,7 +331,7 @@ native_guest_action::Outcome consume_managed_medkit(Row& r){
     auto* item=smart_cast<CMedkit*>(object);
     if(!item||&item->CInventoryItem::object()!=object||object->H_Parent()!=r.participant->actor_||item->m_pInventory!=&r.participant->actor_->inventory()||
        object->ID()!=plan->units.front().native)return denied;
-    const auto medicine=managed_medkit::recipe(*item,known);
+    const auto medicine=managed_medkit::recipe(*item,known,kind);
     if(!medicine||!managed_medkit::can_use(*medicine,r.participant->actor_->GetfHealth(),r.participant->actor_->conditions().GetMaxHealth(),
        known&&before->wounds&&!before->wounds->rows.empty()))return denied;
     const auto clock=Level().GetGameTime();const auto factor=Level().GetGameTimeFactor();
@@ -234,7 +360,7 @@ native_guest_action::Outcome consume_managed_medkit(Row& r){
             const auto actual=profile_wounds(r);if(!actual||!actual->has_value())return fault();
             expected.wounds=**actual;
         }
-        if(medkit_count(*after)!=count-1||!(*after==expected))return fault();
+        if(managed_supply::world_drop::count_kind(*after,kind)!=count-1||!(*after==expected))return fault();
         const auto outcome=known_supply_outcome(na::Status::applied,*after);
         return outcome.status==na::Status::applied&&na::valid(outcome)?outcome:fault();
     }catch(...){return fault();}

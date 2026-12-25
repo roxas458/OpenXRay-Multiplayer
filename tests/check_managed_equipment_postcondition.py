@@ -22,6 +22,11 @@ assert 'pending_inventory::managed_world_drop_blocked()' in read(a+'party_rollba
 reg=read(a+'managed_medkit_registry.inc')
 gear=between(reg,'if(na::weapon_verb(verb))','// H/G/F')
 ordered(gear,'caps&na::capability(verb)','const auto recovery=','managed_equipment_postcondition_fault(*admitted,owner)','try{','managed_reload_pm(*admitted)','managed_pm_hand(*admitted','row=find(h)','native_result.status==gear::Status::recovery)return recovery()','managed_medkit_inventory(*row)','!actual)return recovery()','!(*actual==*before)','return recovery()','refused.status==na::Status::denied','native_result.status!=gear::Status::applied','return recovery()','applied.status!=na::Status::applied','source.status!=na::Status::idle','na::weapon_follows(verb,source,applied)','return recovery()','return applied;','catch(...){return recovery();}')
-assert 'managed_equipment_postcondition_fault' not in reg[:reg.index('if(na::weapon_verb(verb))')]
+# The new actual combat transaction may also fence after a committed native
+# effect. Restrict the earlier no-fault assertion to unrelated supply/refresh.
+fire=between(reg,'native_guest_action::Outcome consume_managed_discharge(','void managed_action_frame(')
+ordered(fire,'const auto result=projectile::execute_guest_discharge','const auto postcommit_fault=','managed_attribution_postcommit_fault','managed_equipment_postcondition_fault(admitted,owner)')
+prior=reg[:reg.index('if(na::weapon_verb(verb))')].replace(fire,'')
+assert 'managed_equipment_postcondition_fault' not in prior
 assert 'managed_equipment_postcondition_fault' not in reg[reg.index('// H/G/F'):]
 print('MANAGED_EQUIPMENT_POSTCONDITION_SOURCE_OK exact local owner uncertainty blocks later saves/actions; no lost-ACK or refresh fault')

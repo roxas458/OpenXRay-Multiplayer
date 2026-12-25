@@ -456,7 +456,7 @@ public:
             return {wd::Status::pending};
         }catch(...){return world_busy()?npc_fault():NpcHandoffOutcome{};}
     }
-    NpcHandoffOutcome poll_npc(const guest_story::Scope& exact,CGameObject& npc){
+    NpcHandoffOutcome poll_npc(const guest_story::Scope& exact,CGameObject& npc,std::optional<std::uint32_t> rewarded_wallet={}){
         if(!typed_stock_quest::native::npc_handoff_active()||!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact))return {};
         if(!npc_handoff_||!npc_available(exact))return npc_fault();
         try{
@@ -474,7 +474,13 @@ public:
             // only the original receipt until next current frame/deadline.
             if(!current)return {wd::Status::pending};
             const auto& after=npc_handoff_->promotion.after;
-            if(current->items!=after.items||current->money!=after.money||current->hand!=after.hand||current->outfit!=after.outfit||current->detector!=after.detector)return npc_fault();
+            // Only the final committed original reward path may recheck a
+            // higher exact wallet. The public pre-reward poll never supplies
+            // this witness and an outstanding take may not use it.
+            if(rewarded_wallet&&(!after.money||*rewarded_wallet<=*after.money||
+               nh::journal().phase(ticket,nh::Clock::now())!=nh::Journal::Phase::delivered))return npc_fault();
+            const auto expected_money=rewarded_wallet?rewarded_wallet:after.money;
+            if(current->items!=after.items||current->money!=expected_money||current->hand!=after.hand||current->outfit!=after.outfit||current->detector!=after.detector)return npc_fault();
             const auto poll=npc_poll_;const auto status=poll(exact,npc,ticket,key);
             if(!retained())return npc_fault();
             if(status==wd::Status::pending)return {status};
@@ -486,10 +492,10 @@ public:
             return {wd::Status::applied,receipt};
         }catch(...){return npc_fault();}
     }
-    bool finish_npc(const guest_story::Scope& exact,CGameObject& npc,const NpcHandoffReceipt& receipt,bool committed){
+    bool finish_npc(const guest_story::Scope& exact,CGameObject& npc,const NpcHandoffReceipt& receipt,bool committed,std::optional<std::uint32_t> rewarded_wallet){
         if(!typed_stock_quest::native::npc_handoff_active()||!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||!npc_handoff_)return false;
         if(!committed){npc_fault();return false;}
-        const auto current=poll_npc(exact,npc);
+        const auto current=poll_npc(exact,npc,rewarded_wallet);
         if(current.status!=wd::Status::applied||!current.receipt||!nh::same(*current.receipt,receipt)||!npc_handoff_||!nh::journal().committed(npc_handoff_->ticket,receipt,nh::Clock::now())){npc_fault();return false;}
         npc_handoff_.reset();return true;
     }
@@ -840,11 +846,16 @@ NpcHandoffOutcome managed_npc_handoff_begin(const guest_story::Scope& exact,CGam
 NpcHandoffOutcome managed_npc_handoff_poll(const guest_story::Scope& exact,CGameObject& npc)noexcept{
     try{return runtime().poll_npc(exact,npc);}catch(...){wd::journal().fail();nh::journal().fail();return {wd::Status::recovery};}
 }
-bool managed_npc_handoff_finish(const guest_story::Scope& exact,CGameObject& npc,const NpcHandoffReceipt& receipt,bool committed)noexcept{
-    try{return runtime().finish_npc(exact,npc,receipt,committed);}catch(...){wd::journal().fail();nh::journal().fail();return false;}
+bool managed_npc_handoff_finish(const guest_story::Scope& exact,CGameObject& npc,const NpcHandoffReceipt& receipt,bool committed,std::optional<std::uint32_t> rewarded_wallet)noexcept{
+    try{return runtime().finish_npc(exact,npc,receipt,committed,rewarded_wallet);}catch(...){wd::journal().fail();nh::journal().fail();return false;}
 }
 void managed_npc_handoff_abort()noexcept{runtime().abort_npc();}
 bool managed_world_drop_blocked()noexcept{return world_busy();}
+bool managed_discharge_custody_current(const lifetime::Mark& transaction)noexcept{
+    using namespace managed_supply;
+    return transaction.alive()&&reload::journal().owns(transaction)&&!world_drop::journal().blocked()&&
+        !world_pickup::journal().blocked()&&!npc_handoff::journal().blocked();
+}
 std::optional<DebitPlan> managed_debit_plan(const guest_story::Scope& exact,const personal::State& expected,personal::Kind kind,u16 count)noexcept{
     try{return runtime().plan_debit(exact,expected,kind,count);}catch(...){return {};}
 }

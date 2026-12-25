@@ -31,7 +31,7 @@ stamp=(root/'adapters/openxray16/managed_projectile_stamp.hpp').read_text()
 assert 'struct GuestBirth' in stamp and 'role.alive()' in stamp and 'child.alive()' in stamp and 'role.same' in stamp and 'child.same' in stamp
 pm=(root/'adapters/openxray16/managed_stock_pm.hpp').read_text()
 assert 'inspect_stock_projectile(' in pm
-probe=pm[pm.index('inspect_stock_projectile('):pm.index('\n};\ninline std::unique_ptr<LocalUnit> create_pm_local')]
+probe=pm[pm.index('inspect_stock_projectile('):pm.index('// Called exactly once from a live source transaction')]
 for token in ('source.valid()', 'fire_muzzle(', 'm_magazine.back()', 'GetWeaponAccuracy()', 'GetFireDispersion(', 'SBullet bullet(', 'source.actor_id,source.weapon_id', 'bullet.flags.allow_sendhit', 'source.child.alive()'):
     assert token in probe, token
 for forbidden in ('FireStart(', 'FireBullet(', 'AddBullet(', 'SetAmmoElapsed(', 'ChangeCondition(', 'pop_back('):

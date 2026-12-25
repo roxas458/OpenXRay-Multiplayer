@@ -164,6 +164,16 @@ public:
             armed_=Armed{std::move(saved->candidate),std::move(*group)};return true;
         }catch(...){return false;}
     }
+    // Read-only owner-frame eligibility for an experimental native action
+    // that may require rollback. The candidate/member here were already
+    // sealed together and byte-compared by arm() or confirm_first(); a mere
+    // pending enrollment or published metadata is not enough. Recovery
+    // still independently re-verifies exact on-disk bytes and group at use.
+    bool managed_checkpoint_ready(const Owner& owner,const bootstrap::BaselineId& base,const personal::Binding& member)const noexcept{
+        return positive_&&owner_&&owner_->same(owner)&&armed_&&armed_->candidate.managed_supplies&&
+            armed_->candidate.package.base==base&&matching_binding(armed_->member.key,member)&&armed_->member.expected_revision&&
+            armed_->candidate.image&&armed_->candidate.proof.data;
+    }
     std::optional<ConfirmedDeath> take_death()noexcept{auto out=std::move(confirmed_);confirmed_.reset();return out;}
     bool present(const ManagedLife& life,const lifetime::Mark& link,std::uint64_t now)noexcept{
         present_.reset();
