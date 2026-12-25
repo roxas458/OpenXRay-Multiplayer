@@ -39,7 +39,7 @@ engine=a.engine.resolve()
 head=subprocess.check_output(['git','-C',str(engine),'rev-parse','HEAD'],text=True).strip()
 check(head==PIN,'unexpected stock source revision')
 def stock(path):
-    return code(subprocess.check_output(['git','-C',str(engine),'show',f'{PIN}:{path}'],text=True))
+    return code(subprocess.check_output(['git','-C',str(engine),'show',f'{PIN}:{path}'],encoding='utf-8-sig'))
 
 actor_net=stock('src/xrGame/Actor_Network.cpp')
 actor=stock('src/xrGame/Actor.cpp')
@@ -64,8 +64,8 @@ check('inherited::Load(section);' in load and 'character_physics_support()->move
 construct=section(actor,'IFactoryObject* CActor::_construct()','bool CActor::use_center_to_aim()')
 ordered(construct,'new<CCharacterPhysicsSupport>','CEntityAlive::_construct()','CInventoryOwner::_construct()','CStepManager::_construct()')
 
-prepared=(ROOT/'adapters/openxray16/prepared_guest_actor.inc').read_text()
-patch=(ROOT/'tools/patch_prepared_guest_actor.py').read_text()
+prepared=(ROOT/'adapters/openxray16/prepared_guest_actor.inc').read_text(encoding="utf-8-sig")
+patch=(ROOT/'tools/patch_prepared_guest_actor.py').read_text(encoding="utf-8-sig")
 check('new CActor(true)' in prepared and 'a.CEntity::_construct()' in prepared,
       'Prepared no longer constructs the actual detached actor and native condition')
 # Since the matched physics stage, extra native resources may exist but only
@@ -78,7 +78,7 @@ ordered(detached,'!a.getReady()&&!a.is_spawned()&&!a.Local()&&!a.processing_enab
         '(physics_?physics_intact():(!a.character_physics_support()&&!a.m_phSoundPlayer))',
         '#else','!physics_&&!a.character_physics_support()&&!a.m_phSoundPlayer',
         '#endif','!a.spatial.node_ptr','!a.m_memory','!Engine.Sheduler.Registered(&a)')
-physics_owner=(ROOT/'adapters/openxray16/prepared_guest_physics.inc').read_text()
+physics_owner=(ROOT/'adapters/openxray16/prepared_guest_physics.inc').read_text(encoding="utf-8-sig")
 inert=section(physics_owner,'bool Prepared::physics_intact()','bool Prepared::prepare_physics(')
 ordered(inert,'!game_.alive()||physics_world()',
         'support->Type()==CCharacterPhysicsSupport::etActor','movement->prepared_dormant_single(&a)',
@@ -89,7 +89,7 @@ check('m_pPhysics_support = nullptr;' in patch,
       'detached actor constructor no longer clears physics support')
 # The native fixture checks the actual object through this exact preflight,
 # not a model-only fake: allocation must succeed and unregistered() must hold.
-fixture=(ROOT/'tests/native_prepared_guest_actor.cpp').read_text()
+fixture=(ROOT/'tests/native_prepared_guest_actor.cpp').read_text(encoding="utf-8-sig")
 check('Prepared::allocate()' in fixture and 'prepared&&prepared->unregistered()' in fixture,
       'native Prepared prerequisite fixture missing')
 

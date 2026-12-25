@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exact separate local build plan: fail closed on unknown roles/receipts."""
 from pathlib import Path
-import sys,subprocess
+import os,sys,subprocess
 root=Path(__file__).resolve().parents[1];sys.path.insert(0,str(root/'tools'))
 import native_host_resources_fixture_build as fixture
 
@@ -65,4 +65,13 @@ assert '-DevelopmentOnly' in script and 'build-win-native-host-contact' in scrip
 assert '--matched-native-host-contact-development' in script and 'OXRMP_MSBUILD_NATIVE_GUEST_FIXTURE=ON' in script
 assert all(flag in script for flag in fixture.FLAGS+(fixture.BODY_FLAG,fixture.CONTACT_FLAG))
 assert 'stage-overlay.ps1' not in script and 'prepare-playtest.ps1' not in script and 'NATIVE-GUEST-FIXTURE.json' not in script
+# The pinned git-show audit must decode source bytes independent of locale.
+# Linux C/ascii reproduces the Windows legacy-codepage failure; Python's
+# automatic locale coercion and UTF-8 mode must be off for the check.
+engine=root/'engines/openxray16'
+if (engine/'src/xrGame/Actor.cpp').is_file():
+    env=dict(os.environ,LC_ALL='C',PYTHONCOERCECLOCALE='0',PYTHONUTF8='0')
+    checked=subprocess.run([sys.executable,str(root/'tests/native_actor_visual_admission_audit.py'),'--engine',str(engine)],env=env,capture_output=True,encoding='utf-8')
+    assert checked.returncode==0,checked.stderr
+    assert 'NATIVE_ACTOR_VISUAL_ADMISSION_BLOCKED' in checked.stdout
 print('NATIVE_HOST_RESOURCES_BUILD_PLAN_OK')
