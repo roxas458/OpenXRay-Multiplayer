@@ -17,8 +17,12 @@ GAME_DEFINES=base.DEFINES+('OXRMP_PERSISTENT_GUEST_FRONTEND=1','OXRMP_NATIVE_GUE
 PHYSICS_DEFINES=base.PHYSICS_DEFINES+('OXRMP_PERSISTENT_GUEST_FRONTEND=1',)
 TARGETS=base.TARGETS+('oxrmp_check_host_participant_row',)
 RECEIPTS={**base.NATIVE_OUTPUT_REQUIRED,
+    'oxrmp_check_prepared_guest_actor':'native detached CActor: actual camera+condition construction, no registration, stale/failed proof, genuine teardown; not scene admission',
+    'oxrmp_check_prepared_guest_game':'native dormant Game: actual stock single-type, offline local player invalid IDs, exact full clock and no scheduler/profile/world callbacks',
+    'oxrmp_check_prepared_guest_task_manager':'NATIVE_PREPARED_GUEST_TASK_MANAGER_OK actual inert stock managers, no task store, global story selection intact',
+    'oxrmp_check_prepared_guest_physics':'native dormant physics: real single actor controller/material/step/empty sound resources, no body/world, exact unchanged condition/camera and Game lifetime',
     'oxrmp_check_prepared_guest_world': (base.NATIVE_OUTPUT_REQUIRED['oxrmp_check_prepared_guest_world'],
-        'native persistent quarantined CActor/NETID/empty inventory + swept host pose + actual local camera height, zero solver tick',
+        'native persistent quarantined CActor/NETID/empty inventory + actual crouch/air/stand capsule and eye, zero solver tick',
         'native host resource world proof refused absent and actual quiescent guest world'),
     'oxrmp_check_host_participant_row': ('native exact selective host map ownership and teardown; no gameplay Ready',)}
 PORTABLE_TARGETS=base.PORTABLE_TARGETS+('oxrmp_persistent_guest_frontend_gate',)
@@ -37,6 +41,7 @@ RECEIPTS.update({
 })
 CONTACT_RECEIPT='native primary actor0 contact: real two stock native bodies, actual standing/crouch/low caps, denied ceiling expansion, ODE joints and no crossing or generic dynamic callback/damage, exact inverse; production model-less arm denied, no gameplay Ready'
 BODY_RECEIPT='native cold ordinary host solver: real protected CActor stock ODE body, registered Device frame advanced and actual solver moved native foot, exact inverse; production model-less gate denied, no gameplay Ready'
+BODY_IMPACT_RECEIPT='native static strike: actual private stock CActor HP 1.0 -> 0.2495 -> 0.0000, no actor0 or generic Die'
 
 def target_defines(text,target):
     groups=re.findall(r'target_compile_definitions\s*\(\s*'+re.escape(target)+r'\b([^)]*)\)',text)
@@ -47,7 +52,7 @@ def require_defines(text,target,expected):
         raise SystemExit('Incorrect exact native host resources macros: '+target)
 
 def require_receipts(target,output):
-    expected=(CONTACT_RECEIPT,) if target==CONTACT_TARGET else (BODY_RECEIPT,) if target==BODY_TARGET else RECEIPTS.get(target,())
+    expected=(CONTACT_RECEIPT,) if target==CONTACT_TARGET else (BODY_RECEIPT,BODY_IMPACT_RECEIPT) if target==BODY_TARGET else RECEIPTS.get(target,())
     if isinstance(expected,str):expected=(expected,)
     if any(line not in output for line in expected):raise SystemExit('Missing exact native fixture receipt for '+target)
 

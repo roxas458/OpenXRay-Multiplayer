@@ -114,8 +114,27 @@ int main(int argc,char** argv)try{
     wait("OV7 subscribe", [&]{tick();return guest.subscribe_native_guest_dialogue(o,member,grant,local);});
     wait("OV7 subscription receipt", [&]{tick();const auto r=guest.native_guest_dialogue_view(o,member,grant,local);return r&&r->status==nd::Status::idle;});
     unsigned handled=0;nd::Contact contact{41,npc.story,npc.id,"Guide"};
+    if(!transit){
+        // The following deliberately withheld owner poll must start with
+        // a genuinely refreshed game source, not a 249ms-old OV2 that could
+        // expire independently of dialogue admission on a busy machine.
+        const auto game_before=guest.native_guest_game_view(o,member,grant);CHECK(game_before);
+        wait("fresh game source before compressed dialogue", [&]{tick();auto fresh=guest.native_guest_game_view(o,member,grant);
+            return fresh&&fresh->sequence>game_before->sequence&&host.native_guest_role_current(*lease);});
+    }
     wait("targetless BEGIN", [&]{tick();return guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::begin,0,0);});
-    wait("owner-frame BEGIN", [&]{tick();return host.handle_native_guest_dialogue(*lease,[&](const nd::Accepted& a){
+    // Real reliable delivery jitter: the first successfully sent request is
+    // held until its client-side 100ms cooldown has elapsed. The host may
+    // admit it much later than the guest sent it. A legitimate following
+    // choice can then arrive immediately, within the host's own cooldown.
+    // Keep the WAN fixtures' actual relay RTT unchanged.
+    if(!transit){
+        std::this_thread::sleep_for(milliseconds(125));
+        CHECK(host.native_guest_role_current(*lease)&&host.native_guest_dialogue_current(*lease)); // still actual owner before resuming the poll
+    }
+    steady_clock::time_point begin_consumed{};
+    wait("owner-frame BEGIN", [&]{tick();const auto owner_frame=steady_clock::now();return host.handle_native_guest_dialogue(*lease,[&](const nd::Accepted& a){
+        begin_consumed=owner_frame;
         CHECK(a.lease().same_lifetime(*lease)&&a.request().verb==nd::Verb::begin&&a.request().token==0&&a.live(native_guest_motion::millis()));
         ++handled;return nd::Outcome{nd::Status::offered,contact,101,{"Ask about work"},{},{}};
     });});
@@ -124,7 +143,11 @@ int main(int argc,char** argv)try{
           !guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::choose,101,1));
     wait("choice", [&]{tick();return guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::choose,101,0);});
     wait("owner-frame choice", [&]{tick();return host.handle_native_guest_dialogue(*lease,[&](const nd::Accepted& a){
-        CHECK(a.request().verb==nd::Verb::choose&&a.request().token==101&&a.request().row==0);++handled;
+        CHECK(a.request().verb==nd::Verb::choose&&a.request().token==101&&a.request().row==0);
+        // No callback can run before the previous owner's local cooldown.
+        // Deferral retains exactly this request; it must not make us issue it
+        // again, advance a token, or mint a new dialogue offer.
+        CHECK(steady_clock::now()-begin_consumed>=milliseconds(100));++handled;
         return nd::Outcome{nd::Status::spoken,contact,102,{"Yes","No"},"Ask about work","Can you help?"};
     });});
     wait("next original choices", [&]{tick();auto offer=guest.native_guest_dialogue_view(o,member,grant,local);return offer&&offer->token==102&&offer->options.size()==2;});
@@ -185,6 +208,27 @@ int main(int argc,char** argv)try{
         CHECK(!late.is_ready()&&!late.id()&&host.sync_members().empty());late.close();
         std::cout<<"OV7_SHARED_QUEST_ROUNDTRIP_OK accepted and finished once, active guest and late journal agree\n";
     }
+    // A real choice may already be queued while the owner frame is busy.
+    // Withhold only owner handling, not network/role ticks. Expire the
+    // contacted NPC before claiming, so no native callback can produce an
+    // irreversible quest effect from the formerly valid visit.
+    wait("visit for lost NPC", [&]{tick();return guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::begin,0,0);});
+    wait("visit offered", [&]{tick();return host.handle_native_guest_dialogue(*lease,[&](const nd::Accepted&){
+        return nd::Outcome{nd::Status::offered,contact,303,{"Last offer"},{},{}};
+    });});
+    wait("visit choice ready", [&]{tick();auto offer=guest.native_guest_dialogue_view(o,member,grant,local);return offer&&offer->token==303;});
+    wait("visit choice queued", [&]{tick();return guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::choose,303,0);});
+    const auto release_contact=steady_clock::now()+milliseconds(150+2*transit);
+    while(steady_clock::now()<release_contact){tick();std::this_thread::sleep_for(milliseconds(2));}
+    const auto queued=host.native_guest_dialogue_current(*lease);CHECK(queued&&queued->token==303);
+    npc.life=AgentLife::dead;npc.health=0;CHECK(host.observe_agent(npc)&&host.publish_agent_scan(true,{{npc.id,npc.life}}));
+    bool lost_native_callback=false;
+    CHECK(!host.handle_native_guest_dialogue(*lease,[&](const nd::Accepted&){
+        lost_native_callback=true;return nd::Outcome{nd::Status::committed,contact,0,{},"Last offer",{}};
+    })&&!lost_native_callback);
+    wait("lost NPC visit withheld", [&]{tick();auto r=guest.native_guest_dialogue_view(o,member,grant,local);return r&&r->status==nd::Status::stale;});
+    CHECK(!lost_native_callback&&host.native_guest_role_current(*lease));
+    std::cout<<"OV7_LOST_CONTACT_WITHHELD_OK pending valid choice cannot outlive its actual NPC\n";
     std::optional<native_guest_motion::AcceptedWish> accepted;
     wait("actual ENet own active movement",[&]{tick();guest.submit_native_guest_motion(o,member,grant,local,intent);accepted=host.take_native_guest_motion(*lease);return bool(accepted);});
     CHECK(accepted->live(native_guest_motion::millis())&&accepted->lease().same_lifetime(*lease)&&accepted->sample().frame.wish==intent&&accepted->sample().jump_at);

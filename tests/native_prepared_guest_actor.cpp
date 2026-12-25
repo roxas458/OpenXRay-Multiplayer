@@ -44,7 +44,13 @@ int run(){
         CHECK(psActorFlags.get()==flags);
         // If a DEBUG stock actor callback was registered, debug rendering
         // would attempt actor/level access in this no-Level fixture.
+#ifdef DEBUG
         const bool old_debug=bDebug;bDebug=true;Device.seqRender.Process();bDebug=old_debug;
+#else
+        // The pinned Release engine defines bDebug to 0; still exercise its
+        // actual render callback sequence without fabricating a Debug ABI.
+        Device.seqRender.Process();
+#endif
         prepared->clear();prepared->clear();
         CHECK(!prepared->matches(*proof)&&!prepared->unregistered());
         auto second=Prepared::allocate();

@@ -73,12 +73,14 @@ bool service_native_guest_dialogue(const ENetEvent& e,const std::uint8_t* d,std:
         const bool current=nd::has_offer(stage.current.status);
         if((req->verb==nd::Verb::begin&&current)||
            ((req->verb==nd::Verb::choose||req->verb==nd::Verb::cancel)&&
-            (!current||req->token!=stage.current.token||(req->verb==nd::Verb::choose&&req->row>=stage.current.options.size())))||
-           (stage.accepted_at!=Clock::time_point{}&&now-stage.accepted_at<std::chrono::milliseconds(100))){
+            (!current||req->token!=stage.current.token||(req->verb==nd::Verb::choose&&req->row>=stage.current.options.size())))){
             stage.current={nd::Status::stale,{},{},{},{},{}};
             stage.response=std::make_pair(req->ordinal,stage.current);return true;
         }
-        stage.pending=*req;stage.request_at=now;stage.accepted_at=now;return true;
+        // A valid next choice may arrive sooner than the sender's cadence
+        // due to RTT variation or ENet batching. Retain its exact original
+        // arrival in the one pending slot. The owner frame paces admission.
+        stage.pending=*req;stage.request_at=now;return true;
     }
     if(e.peer!=remote||!native_guest_dialogue_subscribed)return true;
     const auto current=guest_role_scope(now);const auto latest=native_guest_role_mirror.view();

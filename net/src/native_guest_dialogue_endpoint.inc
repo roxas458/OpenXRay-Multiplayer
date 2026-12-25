@@ -55,8 +55,25 @@ bool Endpoint::handle_native_guest_dialogue(const observer_control::Lease& lease
         if(!ack||!d.subscribed||!d.pending||d.handling||d.response)return false;
         p_->dialogue_expire(row.second,now);if(!d.pending||d.response)return false;
         if(!nr::same_owner(d.pending->ack.scope,ack->scope)||d.pending->ack.solved.role!=ack->solved.role)return false;
+        // A retained choice is not permission to act on an expired visit.
+        // dialogue_expire leaves the outstanding pending offer intact; check
+        // it again in the owner frame before the callback can have effects.
+        const auto& pending=*d.pending;
+        const bool current=nd::has_offer(d.current.status);
+        if((pending.verb==nd::Verb::begin&&current)||
+           ((pending.verb==nd::Verb::choose||pending.verb==nd::Verb::cancel)&&
+            (!current||now>=d.expires||!p_->dialogue_contact(d.current.contact,now)||pending.token!=d.current.token||
+             (pending.verb==nd::Verb::choose&&pending.row>=d.current.options.size())))){
+            d.current={nd::Status::stale,{},{},{},{},{}};
+            d.response=std::make_pair(pending.ordinal,d.current);d.pending.reset();return false;
+        }
+        // Bound native owner work by actual admission time, not two
+        // separately jittering packet-arrival and client-send intervals.
+        // Leave the original request timestamp untouched, so dialogue_expire
+        // and Accepted::live still enforce the same 1800 ms arrival deadline.
+        if(d.accepted_at!=Clock::time_point{}&&(now<d.accepted_at||now-d.accepted_at<std::chrono::milliseconds(100)))return false;
         if(row.first->reliableDataInTransit>=12288||enet_list_size(&row.first->outgoingCommands)>=24)return false;
-        request=*d.pending;before=d.current;received=native_guest_motion::millis(d.request_at);d.pending.reset();d.handling=true;break;
+        request=*d.pending;before=d.current;received=native_guest_motion::millis(d.request_at);d.pending.reset();d.handling=true;d.accepted_at=now;break;
     }
     if(!request)return false;
     const nd::Accepted intent(lease,*request,received);
