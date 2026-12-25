@@ -2,6 +2,7 @@
 #include "managed_supply_checkpoint.hpp"
 #include "resident_medkit.hpp"
 #include "native_guest_lifecycle.hpp"
+#include "native_guest_motion.hpp"
 #include "Actor.h"
 #include "Inventory.h"
 #include "medkit.h"
@@ -196,14 +197,11 @@ public:
     }
     std::optional<personal::State> capture(const Exact& actual) const {
         if(pending_||!actual||!shape(se_))return {};
-        const auto living_permille=[](float hp)->u16{
-            if(!std::isfinite(hp)||hp<=0.f||hp>1.f)return 0;
-            return static_cast<u16>((std::max)(1l,std::lround(1000.*hp)));
-        };
-        // The solver and the CSE share *wire* precision, not float identity.
-        // Tiny positive live values encode as 1, never as terminal zero.
-        personal::State s;s.health=living_permille(actor_.GetfHealth());
-        if(!s.health||s.health!=living_permille(se_.get_health()))return {};
+        // Use the identical quantizer as OV8: e.g. 0.0025f rounds to 3
+        // permille in the solver's float arithmetic, not 2 as in double.
+        const auto alive=guest_motion::living_health(actor_.GetfHealth());
+        if(!alive||alive!=guest_motion::living_health(se_.get_health()))return {};
+        personal::State s;s.health=*alive;
         s.money=money_;
         for(const auto& u:units_){if(!actual(*u.entity))return {};
             if(!s.items.empty()&&s.items.back().id==u.logical)++s.items.back().count;

@@ -5,6 +5,7 @@
 // fixture; a private test-only friend exercises exactly its native core.
 #include "StdAfx.h"
 #include "Actor.h"
+#include "ActorCondition.h"
 #include "xrPhysics/IPHWorld.h"
 #include "native_host_foot_path.hpp"
 #include "ai_space.h"
@@ -27,6 +28,17 @@
 IGame_Persistent::IGame_Persistent():pEnvironment(nullptr),m_pGShaderConstants(nullptr){}
 IGame_Persistent::~IGame_Persistent()=default;
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"native ordinary host solver:%d: %s\n",__LINE__,#x);return 1;}}while(false)
+// Cold Linux-only executable: the stock condition itself calls OnServer()
+// both at its permission check and at its HP accumulation site. No CLevel
+// exists in this isolated real solver; supply only that single mode query
+// during the scoped condition operation. Never manufacture HP or a hit.
+static bool condition_phase=false;
+static unsigned condition_queries=0;
+bool OnServer() noexcept{
+    if(!condition_phase)return false;
+    if(g_pGameLevel||g_actor||g_ai_space||!g_pGamePersistent||!physics_world())std::abort();
+    ++condition_queries;return true;
+}
 namespace {
 void material_file(const std::filesystem::path& path){
     CMemoryWriter w;
@@ -115,6 +127,33 @@ public:
         CHECK(struck);
         std::printf("native static strike: material %u selected stock contact speed %.3f, solver step %llu; one-use receipt\n",
             unsigned(contact.material),contact.speed,static_cast<unsigned long long>(contact.step));
+        // A stock CActorCondition consumes that very solver result. The host
+        // controls admission in production; this cold owner only exercises the
+        // private factored condition operation, not a live Level/ACK/rollback.
+        a.CInventoryOwner::reload("actor");
+        CHECK(a.inventory().GetOwner()==static_cast<CInventoryOwner*>(&a)&&a.GetfHealth()==1.f);
+        a.conditions().LoadCondition("actor");a.conditions().LoadImmunities("fixture_immunities",pSettings);
+        CHECK(a.conditions().OXRMP_MotionConditionLoaded(&a));
+        auto strike=[&](const OXRMPHostStaticImpact& hit){
+            struct Mode {Mode(){condition_phase=true;}~Mode(){condition_phase=false;}} mode;
+            return a.conditions().OXRMP_ApplyStaticStrike(&a,(hit.speed-cfg->value.crash_min)/(cfg->value.crash_max-cfg->value.crash_min),hit.direction);
+        };
+        CHECK(!condition_phase&&a.conditions().OXRMP_ApplyStaticStrike(&a,
+            (contact.speed-cfg->value.crash_min)/(cfg->value.crash_max-cfg->value.crash_min),contact.direction));
+        CHECK(a.GetfHealth()==1.f&&!condition_queries); // a client cannot accumulate damage
+        CHECK(strike(contact)&&a.g_Alive());
+        const float health=a.GetfHealth();
+        CHECK(std::abs(health-(1.f-.8f*((contact.speed-cfg->value.crash_min)/(cfg->value.crash_max-cfg->value.crash_min))))<.0001f);
+        struck=false;body_->SetVelocity(Fvector().set(0,-24.f,0));
+        for(unsigned n=0;n<20&&!struck;++n){
+            Device.fTimeDelta=.02f;Device.fTimeGlobal+=.02f;Device.dwTimeGlobal+=20;Device.dwFrame++;Device.seqFrame.Process();
+            const auto step=physics_world()->StepsNum();
+            struck=oxrmp_take_host_static_impact(&space_,&list_,body_,&a,prior,step,contact)&&contact.speed>cfg->value.crash_min;
+            prior=step;
+        }
+        CHECK(struck&&strike(contact)&&!a.g_Alive()&&a.GetfHealth()==0.f&&condition_queries>=4);
+        CHECK(!a.getReady()&&!a.is_spawned()&&!list_.net_Find(a.ID())&&list_.OXRMP_ExactHostParticipant(&a));
+        std::printf("native static strike: actual private stock CActor HP 1.0 -> %.4f -> %.4f, no actor0 or generic Die\n",health,a.GetfHealth());
         CHECK(oxrmp_destroy_host_participant_body(&space_,&list_,body_,&a));held_=false;
         CHECK(!body_->get_body()&&!body_->dSpace()&&!body_->GetSpatialData().node_ptr&&!oxrmp_read_host_participant_body(&space_,&list_,body_,&a,after));
         CHECK(list_.OXRMP_UnregisterHostParticipant(&a));registered_=false;
@@ -132,7 +171,15 @@ int run(){
         "[actor]\nclass=O_ACTOR\nph_box0_center=0,.8,0\nph_box0_size=.35,.8,.35\n"
         "ph_box1_center=0,.5,0\nph_box1_size=.35,.5,.35\nph_box2_center=0,.3,0\nph_box2_size=.35,.3,.35\n"
         "ph_mass=89\nph_crash_speed_min=12\nph_crash_speed_max=25\nair_control_param=.2\njump_speed=6\n"
-        "stalker_restrictor_radius=.42\nmedium_monster_restrictor_radius=.75\nph_collision_damage_factor=.8\nmaterial=default\ncamera_height_factor=.83\n";
+        "stalker_restrictor_radius=.42\nmedium_monster_restrictor_radius=.75\nph_collision_damage_factor=.8\nmaterial=default\ncamera_height_factor=.83\n"
+        "radiation_v=0\nradiation_health_v=0\nmorale_v=0\npsy_health_v=0\nbleeding_v=0\nwound_incarnation_v=0\n"
+        "min_wound_size=0.01\nhealth_hit_part=1\npower_hit_part=.25\njump_power=0\nstand_power=0\nwalk_power=0\n"
+        "jump_weight_power=0\nwalk_weight_power=0\noverweight_walk_k=0\noverweight_jump_k=0\naccel_k=0\nsprint_k=0\n"
+        "max_power_leak_speed=0\nalcohol_v=0\nsatiety_critical=.5\nsatiety_v=0\nsatiety_power_v=0\nsatiety_health_v=0\nmax_walk_weight=50\n"
+        "limping_health_begin=.2\nlimping_health_end=.3\nlimping_power_begin=.2\nlimping_power_end=.3\n"
+        "cant_walk_power_begin=.1\ncant_walk_power_end=.3\ncant_sprint_power_begin=.1\ncant_sprint_power_end=.3\n"
+        "[fixture_immunities]\nburn_immunity=1\nstrike_immunity=.8\nshock_immunity=1\nwound_immunity=1\nradiation_immunity=1\n"
+        "telepatic_immunity=1\nchemical_burn_immunity=1\nexplosion_immunity=1\nfire_wound_immunity=1\n";
     static char params[]="-no_cdb_cache";Core.Params=params;
     IReader reader(config,sizeof(config)-1);CInifile settings(&reader);IGame_Persistent persistent;
     g_pGamePersistent=&persistent;pSettings=&settings;CallOfPripyatMode=true;persistent.m_game_params.m_e_game_type=eGameIDSingle;

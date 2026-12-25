@@ -62,7 +62,10 @@ bool HostParticipant::apply_static_impact(u64 after,u64 step,bool eligible){
     auto* movement=resources_->movement;const auto& cfg=resources_->config.value;
     OXRMPHostStaticImpact contact{};
     if(!oxrmp_take_host_static_impact(&level->ObjectSpace,&level->Objects,movement->PHCharacter(),actor_,after,step,contact))return true;
-    if(!eligible||contact.speed<=cfg.crash_min)return true;
+    // Stock GodMode() resolves Game().Type(), so require the actual live
+    // stock game before asking it. This check is outside the private numeric
+    // condition update; cold tests do not install a synthetic Game singleton.
+    if(!eligible||contact.speed<=cfg.crash_min||!level->game||!OnServer()||GameID()!=eGameIDSingle||GodMode())return true;
     if(movement->fMinCrashSpeed!=cfg.crash_min||movement->fMaxCrashSpeed!=cfg.crash_max||cfg.crash_max<=cfg.crash_min||
        (movement->block_damage_step_end!=u64(-1)&&contact.step<movement->block_damage_step_end))return true;
     if(damage_difficulty_!=int(g_SingleGameDifficulty)){
@@ -171,7 +174,7 @@ bool HostParticipant::close_body()noexcept{
 // a verified unarmoured, unboosted owned body, with no pending mixed source
 // delta, may consume a scalar from the exact selected native static contact.
 bool CActorCondition::OXRMP_ApplyStaticStrike(CActor* owner,float power,const Fvector& direction) noexcept{
-    if(!owner||owner!=m_object||owner==g_actor||!owner->g_Alive()||!OnServer()||!CanBeHarmed()||
+    if(!owner||owner!=m_object||owner==g_actor||!owner->g_Alive()||!CanBeHarmed()||
        !OXRMP_MotionConditionLoaded(owner)||!std::isfinite(power)||power<=0||!_valid(direction)||
        owner->inventory().GetOwner()!=static_cast<CInventoryOwner*>(owner)||owner->inventory().ItemFromSlot(OUTFIT_SLOT)||
        owner->inventory().ItemFromSlot(HELMET_SLOT)||
@@ -182,7 +185,7 @@ bool CActorCondition::OXRMP_ApplyStaticStrike(CActor* owner,float power,const Fv
     Fvector normal=direction;
     SHit hit(power,normal,static_cast<IGameObject*>(owner),BI_NONE,Fvector().set(0,0,0),0.f,ALife::eHitTypeStrike,0.f,false);
     hit.add_wound=false;
-    CActorCondition::ConditionHit(&hit); // stock god mode and strike immunity, no CActor::Hit or GE_HIT
+    CEntityCondition::ConditionHit(&hit); // stock strike immunity; exact host already checked stock GodMode()
     OXRMP_CommitHealthPowerDeltas();m_fDeltaHealth=0;m_fDeltaPower=0;OXRMP_ClampHealthPower();
     return std::isfinite(GetHealth())&&std::isfinite(GetPower());
 }

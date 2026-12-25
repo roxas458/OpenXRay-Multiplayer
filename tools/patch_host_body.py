@@ -116,11 +116,12 @@ XRPHYSICS_API bool oxrmp_take_host_static_impact(const CObjectSpace*,const CObje
         data=replace(data,line,line+'\n        if(ph_world)ph_world->NoteHostContact(this,'+param+');','tag exact dominant contact '+kind)
     out[path]=data
     path=game/'ActorCondition.h';data=source(path)
-    data=replace(data,'class CActorCondition : public CEntityCondition', 'namespace oxrmp::native_guest {class HostParticipant;}\nclass CActorCondition : public CEntityCondition', 'typed condition owner declaration')
+    data=replace(data,'class CActorCondition : public CEntityCondition', 'namespace oxrmp::native_guest {class HostParticipant;class HostBodyColdFixture;}\nclass CActorCondition : public CEntityCondition', 'typed condition owner declaration')
     anchor='    bool OXRMP_MotionConditionLoaded(const CActor* owner) const noexcept;'
     out[path]=replace(data,anchor,anchor+"""
 private:
     friend class oxrmp::native_guest::HostParticipant;
+    friend class oxrmp::native_guest::HostBodyColdFixture;
     bool OXRMP_ApplyStaticStrike(CActor*,float,const Fvector&) noexcept;
 public:""",'only the exact native owner may apply its consumed solver damage')
     path=physics/'PHWorld.h';out[path]=replace(out[path],'struct SGameMtlPair;','struct SGameMtl;\nstruct SGameMtlPair;','contact material declaration')

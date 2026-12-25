@@ -58,6 +58,7 @@ public:
         auto before=custody.capture(exact);ok&=before&&*before==profile;
         SetfHealth(.0001f);remote.set_health(.001f);auto tiny=custody.capture(exact);ok&=tiny&&tiny->health==1;
         remote.set_health(0.f);ok&=!custody.capture(exact);SetfHealth(0.f);ok&=!custody.capture(exact);
+        SetfHealth(.0025f);remote.set_health(.003f);auto half=custody.capture(exact);ok&=half&&half->health==3;
         SetfHealth(.002f);remote.set_health(.001f);ok&=!custody.capture(exact);
         SetfHealth(.75f);remote.set_health(.75f);
         remote.m_dwMoney=238;ok&=!custody.capture(exact);remote.m_dwMoney=237;
