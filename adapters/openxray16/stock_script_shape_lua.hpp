@@ -28,7 +28,7 @@ enum class Role {dialogue_condition,root_action};
 // (second). Payment/reward plan is DATA, never authority to mutate either.
 struct Plan {
     std::optional<Supply> required,debit,credit;
-    std::uint32_t money{};bool money_transfer{};
+    std::uint32_t money{};bool money_transfer{},to_contact{};
 };
 namespace detail {
 struct Raw {
@@ -138,6 +138,7 @@ inline std::optional<Plan> review(lua_State* vm,std::string_view callback,Role r
         for(const auto n:{100u,200u,300u,500u,700u,1000u,1500u,2000u,2500u,3000u,3500u,4000u,5000u,7500u,10000u,15000u,20000u}){
             const auto v=std::to_string(n);
             if(detail::matches(scratch.vm,*actual,"b:transfer_money("+v+",a)"))return Plan{{},{},{},n,true};
+            if(detail::matches(scratch.vm,*actual,"a:transfer_money("+v+",b)"))return Plan{{},{},{},n,true,true};
             if(detail::matches(scratch.vm,*actual,"a:give_money("+v+")"))return Plan{{},{},{},n,false};
         }
         return {};

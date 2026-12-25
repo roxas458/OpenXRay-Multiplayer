@@ -9,8 +9,11 @@
 ```powershell
 git clone --branch feature/0.15-native-gameplay https://github.com/roxas458/OpenXRay-Multiplayer.git
 cd OpenXRay-Multiplayer
+powershell.exe -NoProfile -File .\tests\native_host_contact_launcher.ps1
 .\tools\build-native-host-contact.ps1 -DevelopmentOnly -StageLocalKit -Jobs 2
 ```
+
+Первая команда PowerShell после `cd` проверяет только синтетический лаунчер: она не компилирует движок и не запускает игру. Если она вернула ошибку, не устанавливай комплект до исправления.
 
 Скрипт проверяет точную ревизию OpenXRay, все 12 опций и вывод MSBuild. Только после успешной компиляции и локального сжатия штатного compatibility patch создаётся `playtest-native-host-contact-local` с маркером `NATIVE-HOST-CONTACT.json`. Без `-StageLocalKit` выполняется только компиляция. При любой ошибке не подменяй файлы игры частично собранными DLL. Комплект предназначен исключительно для локального использования, не для публикации.
 

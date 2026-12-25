@@ -95,6 +95,16 @@ int main(){
     CHECK(sd::valid(transfer));offer=pay.begin(transfer,now);CHECK(offer);first=pay.choose(transfer,offer->token,"0",now);
     CHECK(first&&first->next);done=pay.choose(transfer,first->next->token,"2",now);CHECK(done&&done->quest&&done->quest->reward->from_contact);
     auto cash_changed=transfer;--cash_changed.bags.counterparty->money;CHECK(!sd::valid(cash_changed));
+    auto charged=reward;
+    charged.journal=journal;charged.graph.nodes[2].info="accept_info";charged.graph.nodes[2].action="buy_quest";
+    auto paid_job=grant;paid_job.phrase="2";paid_job.label="Yes";paid_job.reward=tq::MintReward{"buy_quest",100,false,true};
+    charged.effects={{"2",paid_job}};
+    CHECK(!sd::valid(charged)); // exact finite NPC receiver required, not just guest money
+    charged.bags.counterparty=tq::NpcBalance{charged.scope.npc,charged.scope.story,charged.scope.agent,charged.scope.contact,&entity,500};
+    CHECK(sd::valid(charged));offer=pay.begin(charged,now);CHECK(offer);first=pay.choose(charged,offer->token,"0",now);
+    CHECK(first&&first->next);done=pay.choose(charged,first->next->token,"2",now);
+    CHECK(done&&done->quest&&done->quest->kind==tq::Kind::grant&&done->quest->reward->to_contact);
+    auto broke=charged;broke.bags.guest.money=99;broke.bags.guest.custody->money=99;CHECK(!sd::valid(broke));
     lease.retire();CHECK(!s.current(unavailable,now));
     std::cout<<"STOCK_DIALOGUE_GRAPH_OK exact alternating source graph, one terminal effect, replay/ambiguity/expiry rejected\n";
 }

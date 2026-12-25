@@ -103,6 +103,26 @@ int main(){
     tq::Gate exact_transfer;pay_offer=exact_transfer.publish(transfer,now);CHECK(pay_offer);
     pay_receipt=exact_transfer.take(pay_offer->token,transfer,now);CHECK(pay_receipt&&exact_transfer.claim_reward(*pay_receipt,transfer.scope,done,transfer.bags));
     CHECK(exact_transfer.finish(*pay_receipt,transfer.scope,done,*paid)&&!exact_transfer.claim_reward(*pay_receipt,transfer.scope,done,transfer.bags));
+    // Original member→NPC payment is a different direction, conserved
+    // and never substituted for item debit or a minted quest reward.
+    auto purchase=transfer;purchase.definition=grant;purchase.journal=before();
+    purchase.definition.reward=tq::MintReward{"stock.buy_quest",100,false,true};
+    const auto paid_grant=tq::projected_bags(purchase.definition,purchase.scope,purchase.bags);
+    CHECK(tq::valid(purchase)&&paid_grant&&paid_grant->guest.money==100&&paid_grant->guest.custody->money==100&&paid_grant->counterparty->money==700);
+    auto cannot_pay=purchase;cannot_pay.bags.guest.money=99;cannot_pay.bags.guest.custody->money=99;CHECK(!tq::valid(cannot_pay));
+    cannot_pay=purchase;cannot_pay.bags.counterparty->money=UINT32_MAX-99;CHECK(!tq::valid(cannot_pay));
+    cannot_pay=purchase;cannot_pay.definition.reward->from_contact=true;CHECK(!tq::valid(cannot_pay));
+    cannot_pay=purchase;cannot_pay.bags.counterparty.reset();CHECK(!tq::valid(cannot_pay));
+    tq::Gate payment;auto cost_offer=payment.publish(purchase,now);CHECK(cost_offer);
+    auto cost_receipt=payment.take(cost_offer->token,purchase,now);CHECK(cost_receipt);
+    CHECK(!payment.claim_reward(*cost_receipt,purchase.scope,before(),purchase.bags)); // no canonical task
+    auto cost=payment.claim_reward(*cost_receipt,purchase.scope,granted(),purchase.bags);CHECK(cost&&cost->to_contact&&!cost->from_contact);
+    CHECK(payment.finish(*cost_receipt,purchase.scope,granted(),*paid_grant)&&!payment.claim_reward(*cost_receipt,purchase.scope,granted(),purchase.bags));
+    auto purchase_finish=transfer;purchase_finish.definition.reward=purchase.definition.reward;
+    const auto paid_finish=tq::projected_bags(purchase_finish.definition,purchase_finish.scope,purchase_finish.bags);CHECK(paid_finish&&paid_finish->guest.money==100);
+    tq::Gate turn_in_cost;cost_offer=turn_in_cost.publish(purchase_finish,now);CHECK(cost_offer);
+    auto swapped=purchase_finish;swapped.definition.reward->to_contact=false;swapped.definition.reward->from_contact=true;
+    CHECK(!turn_in_cost.take(cost_offer->token,swapped,now)); // rebound callback direction never reuses prior offer
     tq::Gate stale;offer=stale.publish(s,now);CHECK(offer);CHECK(!stale.take(offer->token,s,now+std::chrono::seconds(9)));
     offer=stale.publish(s,now);CHECK(offer);lease.retire();CHECK(!stale.take(offer->token,s,now));
     std::cout<<"TYPED_STOCK_QUEST_CONTRACT_OK native-derived one transition, exact one-time private mint or conserved NPC transfer\n";

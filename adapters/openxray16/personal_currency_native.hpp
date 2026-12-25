@@ -25,9 +25,9 @@ bool managed_mint_reward(const Ticket&,const Proof&,const guest_story::Scope&,co
 // cannot fall back to mint when either counterparty is stale or insolvent.
 std::optional<typed_stock_quest::NpcBalance> managed_npc_balance(const Ticket&,const Proof&,const guest_story::Scope&,const typed_stock_quest::Scope&)noexcept;
 bool managed_transfer_available(const Ticket&,const Proof&,const guest_story::Scope&,const typed_stock_quest::Scope&,
-    const personal::State&,const typed_stock_quest::NpcBalance&,std::uint32_t)noexcept;
+    const personal::State&,const typed_stock_quest::NpcBalance&,std::uint32_t,bool to_contact)noexcept;
 bool managed_transfer_reward(const Ticket&,const Proof&,const guest_story::Scope&,const typed_stock_quest::Scope&,
-    const personal::State&,const typed_stock_quest::NpcBalance&,std::uint32_t)noexcept;
+    const personal::State&,const typed_stock_quest::NpcBalance&,std::uint32_t,bool to_contact)noexcept;
 
 class Owner final{
     struct Impl;std::unique_ptr<Impl> p_;

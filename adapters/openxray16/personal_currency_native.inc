@@ -119,13 +119,15 @@ public:
         const auto npc=managed_npc_source(s,contact);return npc?std::optional<tq::NpcBalance>(npc->stamp):std::nullopt;
     }
     static bool managed_transfer(const native::Ticket& ticket,const native::Proof& proof,const Scope& exact,
-        const tq::Scope& contact,const personal::State& expected,const tq::NpcBalance& counterparty,std::uint32_t amount,bool apply){
-        const Change change{Kind::npc_credit,amount};const auto next=plan(expected.money,change);
-        if(!next||amount>20000u||counterparty.money<amount)return false;
-        // Allocate postconditions before mutation; read the actual complete
-        // personal source then the exact current contact native fields.
+        const tq::Scope& contact,const personal::State& expected,const tq::NpcBalance& counterparty,std::uint32_t amount,bool to_contact,bool apply){
+        const Change change{to_contact?Kind::npc_debit:Kind::npc_credit,amount};
+        const auto next=plan(expected.money,change);
+        const auto counter=plan(counterparty.money,{to_contact?Kind::npc_credit:Kind::npc_debit,amount});
+        if(!next||!counter||amount>20000u)return false;
+        // Allocate both conserved postconditions before mutation; neither
+        // source can run out of money or receive a clamped/overflow credit.
         auto member_after=expected;member_after.money=next->after;
-        auto npc_after=counterparty;npc_after.money-=amount;
+        auto npc_after=counterparty;npc_after.money=counter->after;
         const auto member=managed_source(ticket,proof,exact,expected);
         const auto npc=managed_npc_source(exact,contact);
         if(!member||!npc||!(npc->stamp==counterparty))return false;
@@ -186,7 +188,9 @@ struct Reservation {
     ~Reservation(){if(!keep)owned.store(false,std::memory_order_release);}
 };
 std::optional<Change> reviewed(const stock_script_shape::Plan& p)noexcept{
-    if(p.required||p.debit||p.credit||!p.money)return {};
+    // The old optional stock-role provider is not the managed typed-quest
+    // payment path. Do not silently interpret its new direction as credit.
+    if(p.required||p.debit||p.credit||!p.money||p.to_contact)return {};
     return Change{p.money_transfer?Kind::npc_credit:Kind::mint_credit,p.money};
 }
 bool accepted(const Proof& witness,const gs::Scope& exact){return witness&&witness(exact)&&li::host(exact);}
@@ -243,19 +247,19 @@ std::optional<tq::NpcBalance> managed_npc_balance(const Ticket& ticket,const Pro
 #endif
 }
 bool managed_transfer_available(const Ticket& ticket,const Proof& proof,const gs::Scope& exact,const tq::Scope& contact,
-        const personal::State& expected,const tq::NpcBalance& counterparty,std::uint32_t amount)noexcept{
+        const personal::State& expected,const tq::NpcBalance& counterparty,std::uint32_t amount,bool to_contact)noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
-    try{return !checkpoint_blocked()&&NativeFields::managed_transfer(ticket,proof,exact,contact,expected,counterparty,amount,false);}catch(...){return false;}
+    try{return !checkpoint_blocked()&&NativeFields::managed_transfer(ticket,proof,exact,contact,expected,counterparty,amount,to_contact,false);}catch(...){return false;}
 #else
-    (void)ticket;(void)proof;(void)exact;(void)contact;(void)expected;(void)counterparty;(void)amount;return false;
+    (void)ticket;(void)proof;(void)exact;(void)contact;(void)expected;(void)counterparty;(void)amount;(void)to_contact;return false;
 #endif
 }
 bool managed_transfer_reward(const Ticket& ticket,const Proof& proof,const gs::Scope& exact,const tq::Scope& contact,
-        const personal::State& expected,const tq::NpcBalance& counterparty,std::uint32_t amount)noexcept{
+        const personal::State& expected,const tq::NpcBalance& counterparty,std::uint32_t amount,bool to_contact)noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
-    try{return tq::native::transaction_active()&&!checkpoint_blocked()&&NativeFields::managed_transfer(ticket,proof,exact,contact,expected,counterparty,amount,true);}catch(...){return false;}
+    try{return tq::native::transaction_active()&&!checkpoint_blocked()&&NativeFields::managed_transfer(ticket,proof,exact,contact,expected,counterparty,amount,to_contact,true);}catch(...){return false;}
 #else
-    (void)ticket;(void)proof;(void)exact;(void)contact;(void)expected;(void)counterparty;(void)amount;return false;
+    (void)ticket;(void)proof;(void)exact;(void)contact;(void)expected;(void)counterparty;(void)amount;(void)to_contact;return false;
 #endif
 }
 Owner::Owner(std::unique_ptr<Impl> p):p_(std::move(p)){}

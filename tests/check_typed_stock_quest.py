@@ -57,7 +57,7 @@ def main():
     assert 'if(!contact_match||' in native and 'tfGetRelationType(&a)' in native and 'NO_REPUTATION' in native
     assert 'gate().finish' in commit and 'read_actor(ticket,witness)' in commit
     ordered(commit,'managed_mint_available','EffectWindow','story->TransferInfo','gate().claim_reward','managed_mint_reward','gate().finish','stock_quest::refresh_canonical_journal')
-    assert 'shape->debit||shape->credit||!shape->money' in native and '!roles->at(n.id)||!n.next.empty()||d->kind!=Kind::finish' in native
+    assert 'shape->debit||shape->credit||!shape->money' in native and '!roles->at(n.id)||!n.next.empty()||!gb->custody' in native
     currency=text('adapters/openxray16/personal_currency_native.inc')
     exact=currency[currency.index('static std::optional<guest_story::native::HostActorView> managed_source'):currency.index('    struct ManagedNpc')]
     ordered(exact,'const auto first=guest_story::native::verified_managed_dialogue_contact','pending_inventory::sample_managed','const auto fresh=guest_story::native::verified_managed_dialogue_contact')
@@ -67,6 +67,9 @@ def main():
     transfer=currency[currency.index('static bool managed_transfer('):currency.index('static bool managed_mint(')]
     ordered(transfer,'managed_source(ticket,proof,exact,expected)','managed_npc_source(exact,contact)','BalanceFields::prepare_pair','fields->commit','managed_source(ticket,proof,exact,member_after)')
     assert 'audited_npc->stamp==npc_after' in transfer and 'npc->stamp==counterparty' in transfer
+    assert 'to_contact?Kind::npc_debit:Kind::npc_credit' in transfer and 'to_contact?Kind::npc_credit:Kind::npc_debit' in transfer
+    assert 'shape->money_transfer&&!shape->to_contact,shape->to_contact' in native and 'd->kind!=Kind::finish&&!shape->to_contact' in native
+    assert 'mint->amount,mint->to_contact' in commit and 'd.reward->amount,d.reward->to_contact' in commit
     assert 'typed_stock_quest::native::transaction_active()' in currency and 'typed_stock_quest::native::transaction_active()' in registry
 
     assert native.count('story->TransferInfo')==1

@@ -1,4 +1,5 @@
-# Explicit 12-option matched-source Windows compiler check only. No package or retail launch.
+# Explicit 12-option matched-source Windows compiler check. Default: no kit or retail launch.
+# -StageLocalKit is a separate manual local-only development output.
 [CmdletBinding()]
 param([switch]$DevelopmentOnly,[ValidateRange(1,4)][int]$Jobs=1,[switch]$StageLocalKit)
 $ErrorActionPreference='Stop'

@@ -419,17 +419,18 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                 if(!d)continue;
                 if(!n.action.empty()){
                     // Exact original terminal member speech and sole stock
-                    // completion only. A direct mint or finite NPC cash
-                    // transfer may be reviewed; item/cost and unknown Lua
-                    // effects remain unselectable. Never execute Lua here.
+                    // task change only. A direct mint or finite conserved cash
+                    // reward/payment may be reviewed. Item custody changes
+                    // and unknown Lua remain unavailable; never execute Lua.
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
-                    if(!s->managed||!roles->at(n.id)||!n.next.empty()||d->kind!=Kind::finish||!gb->custody||!GEnv.ScriptEngine)continue;
+                    if(!s->managed||!roles->at(n.id)||!n.next.empty()||!gb->custody||!GEnv.ScriptEngine)continue;
                     const auto shape=stock_script_shape::review(GEnv.ScriptEngine->lua(),n.action,stock_script_shape::Role::root_action);
-                    if(!shape||shape->required||shape->debit||shape->credit||!shape->money)continue;
+                    if(!shape||shape->required||shape->debit||shape->credit||!shape->money||
+                       (shape->to_contact&&!shape->money_transfer)||(d->kind!=Kind::finish&&!shape->to_contact))continue;
                     if(shape->money_transfer){
-                        if(!npc_cash||!personal_currency::native::managed_transfer_available(ticket,witness,*s,proof,*gb->custody,*npc_cash,shape->money))continue;
+                        if(!npc_cash||!personal_currency::native::managed_transfer_available(ticket,witness,*s,proof,*gb->custody,*npc_cash,shape->money,shape->to_contact))continue;
                     }else if(!personal_currency::native::managed_mint_available(ticket,witness,*s,*gb->custody,shape->money))continue;
-                    d->reward=MintReward{n.action,shape->money,shape->money_transfer};
+                    d->reward=MintReward{n.action,shape->money,shape->money_transfer&&!shape->to_contact,shape->to_contact};
                     if(!projected_bags(*d,frame.scope,frame.bags))continue;
 #else
                     continue;
@@ -476,8 +477,8 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
             gate().deny_unstarted(receipt);return Status::personal_effect_unavailable;
         }
         const auto& bags=v->proof.bags;
-        const bool available=d.reward->from_contact?
-            (bags.counterparty&&personal_currency::native::managed_transfer_available(ticket,witness,own->scope,v->proof.scope,*bags.guest.custody,*bags.counterparty,d.reward->amount)):
+        const bool available=(d.reward->from_contact||d.reward->to_contact)?
+            (bags.counterparty&&personal_currency::native::managed_transfer_available(ticket,witness,own->scope,v->proof.scope,*bags.guest.custody,*bags.counterparty,d.reward->amount,d.reward->to_contact)):
             personal_currency::native::managed_mint_available(ticket,witness,own->scope,*bags.guest.custody,d.reward->amount);
         if(!available){gate().deny_unstarted(receipt);return Status::personal_effect_unavailable;}
 #else
@@ -531,8 +532,8 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         // has been consumed once for exactly the original reward.
         const auto mint=gate().claim_reward(receipt,fresh,*after,{*gb,*hb,npc_cash});
         if(!mint||!gb->custody||!exclusive.clean()){quarantine(receipt);return Status::requires_recovery;}
-        const bool paid=mint->from_contact?
-            (npc_cash&&personal_currency::native::managed_transfer_reward(ticket,witness,*scope,fresh,*gb->custody,*npc_cash,mint->amount)):
+        const bool paid=(mint->from_contact||mint->to_contact)?
+            (npc_cash&&personal_currency::native::managed_transfer_reward(ticket,witness,*scope,fresh,*gb->custody,*npc_cash,mint->amount,mint->to_contact)):
             personal_currency::native::managed_mint_reward(ticket,witness,*scope,*gb->custody,mint->amount);
         if(!paid){quarantine(receipt);return Status::requires_recovery;}
         if(npc_cash)npc_cash=personal_currency::native::managed_npc_balance(ticket,witness,*scope,fresh);

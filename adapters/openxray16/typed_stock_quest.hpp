@@ -16,12 +16,12 @@ struct Sibling {
     bool operator==(const Sibling& b)const{return key==b.key&&complete_info==b.complete_info;}
 };
 constexpr std::size_t sibling_limit=64;
-// Exact original terminal member-spoken money reward: either the stock
-// direct give_money mint or finite NPC-to-member transfer_money. The source
-// direction is part of the one-shot definition, never a peer claim.
+// Exact original terminal member-spoken money effect. Mint for a completed
+// task, finite NPC reward or finite player payment. Source/destination are
+// part of the one-shot original definition; never take a peer amount.
 struct MintReward {
-    std::string action;std::uint32_t amount{};bool from_contact{};
-    bool operator==(const MintReward& b)const{return std::tie(action,amount,from_contact)==std::tie(b.action,b.amount,b.from_contact);}
+    std::string action;std::uint32_t amount{};bool from_contact{},to_contact{};
+    bool operator==(const MintReward& b)const{return std::tie(action,amount,from_contact,to_contact)==std::tie(b.action,b.amount,b.from_contact,b.to_contact);}
 };
 struct Definition{
     Kind kind{};std::string dialogue,phrase,give_info,task,complete_info,label;
@@ -42,7 +42,8 @@ inline bool valid(const Definition& d){
     for(const auto& row:d.have)if(!id(row)||row==d.give_info||!seen.insert(row).second)return false;
     for(const auto& row:d.lacks)if(!id(row)||!seen.insert(row).second)return false;
     if(d.siblings.size()>sibling_limit)return false;
-    if(d.reward&&(d.kind!=Kind::finish||!id(d.reward->action)||!d.reward->amount||d.reward->amount>20000u))return false;
+    if(d.reward&&((d.kind!=Kind::finish&&!d.reward->to_contact)||(d.reward->from_contact&&d.reward->to_contact)||
+                  !id(d.reward->action)||!d.reward->amount||d.reward->amount>20000u))return false;
     const JournalKey* prior=nullptr;
     for(const auto& sibling:d.siblings){
         if(!sibling.key.task||sibling.key.occurrence||(prior&&!(*prior<sibling.key))||!id(sibling.complete_info)||
@@ -132,12 +133,20 @@ inline std::optional<BagStamp> projected_bags(const Definition& d,const Scope& s
     if(!valid(d)||!valid(before,s))return {};
     auto after=before;
     if(d.reward){
-        if(!s.managed||!verified_supply_bag(before.guest)||d.reward->amount>UINT32_MAX-before.guest.money)return {};
-        after.guest.money+=d.reward->amount;after.guest.custody->money=after.guest.money;
-        if(d.reward->from_contact){
-            if(!after.counterparty||after.counterparty->money<d.reward->amount)return {};
-            after.counterparty->money-=d.reward->amount;
+        if(!s.managed||!verified_supply_bag(before.guest))return {};
+        const auto amount=d.reward->amount;
+        if(d.reward->to_contact){
+            if(!after.counterparty||before.guest.money<amount||amount>UINT32_MAX-after.counterparty->money)return {};
+            after.guest.money-=amount;after.counterparty->money+=amount;
+        }else{
+            if(amount>UINT32_MAX-before.guest.money)return {};
+            after.guest.money+=amount;
+            if(d.reward->from_contact){
+                if(!after.counterparty||after.counterparty->money<amount)return {};
+                after.counterparty->money-=amount;
+            }
         }
+        after.guest.custody->money=after.guest.money;
     }
     return after;
 }

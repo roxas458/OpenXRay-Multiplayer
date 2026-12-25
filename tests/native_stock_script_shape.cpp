@@ -21,6 +21,19 @@ end
 stock_fixture.pay=function(player,npc,dialog,phrase)
     npc:transfer_money(500,player)
 end
+stock_fixture.quest_fee=function(player,npc,dialog,phrase)
+    player:transfer_money(700,npc)
+end
+stock_fixture.fee_wrong_owner=function(player,npc,dialog,phrase)
+    player:transfer_money(700,player)
+end
+stock_fixture.fee_twice=function(player,npc,dialog,phrase)
+    player:transfer_money(700,npc)
+    player:transfer_money(700,npc)
+end
+stock_fixture.fee_dynamic=function(player,npc,dialog,phrase)
+    player:transfer_money(npc:get_money(),npc)
+end
 stock_fixture.mint=function(player,npc,dialog,phrase)
     player:give_money(500)
 end
@@ -67,9 +80,13 @@ setmetatable(stock_fixture,{__index=function() error("must not run") end})
     CHECK(condition&&condition->required==Supply::medkit);
     const auto sell=review(vm,"stock_fixture.sell",Role::root_action);CHECK(sell&&sell->debit==Supply::medkit&&!sell->credit&&!sell->money);
     const auto exchange=review(vm,"stock_fixture.exchange",Role::root_action);CHECK(exchange&&exchange->debit==Supply::medkit&&exchange->credit==Supply::antirad);
-    const auto reward=review(vm,"stock_fixture.pay",Role::root_action);CHECK(reward&&reward->money==500&&reward->money_transfer);
+    const auto reward=review(vm,"stock_fixture.pay",Role::root_action);CHECK(reward&&reward->money==500&&reward->money_transfer&&!reward->to_contact);
+    const auto cost=review(vm,"stock_fixture.quest_fee",Role::root_action);
+    CHECK(cost&&cost->money==700&&cost->money_transfer&&cost->to_contact&&!cost->required&&!cost->debit&&!cost->credit);
+    for(const auto* name:{"stock_fixture.fee_wrong_owner","stock_fixture.fee_twice","stock_fixture.fee_dynamic"})
+        CHECK(!review(vm,name,Role::root_action));
     const auto mint=review(vm,"stock_fixture.mint",Role::root_action);
-    CHECK(mint&&mint->money==500&&!mint->money_transfer&&!mint->required&&!mint->debit&&!mint->credit);
+    CHECK(mint&&mint->money==500&&!mint->money_transfer&&!mint->to_contact&&!mint->required&&!mint->debit&&!mint->credit);
     for(const auto* name:{"stock_fixture.mint_wrong_owner","stock_fixture.mint_unreviewed_amount","stock_fixture.mint_twice","stock_fixture.mint_dynamic"})
         CHECK(!review(vm,name,Role::root_action));
     for(const auto* name:{"stock_fixture.unknown","stock_fixture.side_effect","stock_fixture.upvalue","stock_fixture.reversed","stock_fixture.nested","stock_fixture.missing"})
