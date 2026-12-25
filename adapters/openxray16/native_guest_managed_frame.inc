@@ -6,6 +6,72 @@
 #include "managed_ruck_registry.inc"
 using StoryScope=guest_story::Scope;
 using StoryWitness=guest_story::Book::Witness;
+// The only producer of the live bag wound field. No peer, inventory row, or
+// legacy profile may infer a clear native actor. This local callback also
+// works during the exact retirement inverse (before actual body removal),
+// independent of Endpoint admission that has already been withdrawn.
+std::optional<std::optional<managed_wound::Snapshot>> profile_wounds(Row& r){
+    if(thread_!=std::this_thread::get_id()||!r.managed||!r.managed->wound_bound||r.managed->wound_capture_fault||!r.managed->ruck||
+       !r.managed->role_life.mark().alive()||!r.participant||r.participant->ruck_!=r.managed->ruck.get())return {};
+    u64 step{};if(!r.participant->body_native_exact(step))return {};
+    const auto actual=r.participant->capture_wounds(step);if(!actual)return {};
+    if(r.managed->wound_known){
+        if(!r.participant->wound_clock_current(step))return {};
+        return std::optional<std::optional<managed_wound::Snapshot>>{std::in_place,*actual};
+    }
+    if(!actual->rows.empty()||actual->bleeding)return {}; // legacy unknown may never hide a live wound
+    return std::optional<std::optional<managed_wound::Snapshot>>{std::in_place,std::nullopt};
+}
+bool bind_profile_wounds(Row& r,u64 step){
+    auto& m=*r.managed;auto& p=*r.participant;
+    if(!m.ruck)return !m.wound_seed&&!m.wound_fresh; // movement-only fixture remains outside durable wound ownership
+    if(!m.wound_seed||m.wound_bound||p.ruck_!=m.ruck.get())return false;
+    const auto seed=*m.wound_seed;
+    const auto actual_clear=p.capture_wounds(step);
+    if(!actual_clear||!actual_clear->rows.empty()||actual_clear->bleeding)return false;
+    // Existing V1/V2 unknown is NEVER silently promoted. Only the exact
+    // first enrollment receipt (already verified against its immutable
+    // inventory recipe) may establish a known clear fresh native actor.
+    const bool known=seed.wounds.has_value()||m.wound_fresh;
+    if(m.wound_fresh&&seed.wounds)return false;
+    auto expected=seed;
+    if(known){
+        const auto restore=seed.wounds?*seed.wounds:*actual_clear;
+        if(!p.restore_wounds(step,restore)||!p.wound_clock_current(step))return false;
+        expected.wounds=restore;
+    }
+    m.wound_known=known;m.wound_bound=true;
+    const auto h=handle(r);const auto owner=m.role_life.mark();
+    if(!m.ruck->bind_wound_capture([this,h,owner]()->std::optional<std::optional<managed_wound::Snapshot>>{
+        auto* row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner))return {};
+        return profile_wounds(*row);
+    }))return false;
+    // Only AFTER actual body creation + condition resource Load, restore and
+    // full wound readback may the entire original personal state be proved.
+    const auto readback=complete_supply_scene(r)?m.ruck->capture([&](const auto& e){return exact_supply(r,e);}):std::nullopt;
+    if(!readback||!(*readback==expected))return false;
+    m.wound_seed.reset();m.wound_fresh=false;return true;
+}
+bool checkpoint_wounds(Row& r,u64 step){
+    if(!r.managed||!r.participant)return false;
+    if(r.managed->ruck){
+        const auto actual=profile_wounds(r);if(!actual)return false;
+        return r.managed->wound_bound&&r.managed->wound_known==actual->has_value();
+    }
+    const auto actual=r.participant->capture_wounds(step);
+    return actual&&actual->rows.empty()&&!actual->bleeding; // no durable bag, no wounded image
+}
+bool observe_wound_step(Row& r,u64 step){
+    if(!r.managed||!r.participant)return false;
+    if(!r.managed->ruck)return true; // no durable wound lane on movement-only fixture
+    if(!r.managed->wound_bound||r.managed->wound_capture_fault)return false;
+    if(r.managed->wound_known)return r.participant->advance_wound_clock(step);
+    // Unknown legacy remains unknown; inspect real native clear state but
+    // neither start a hidden wound clock nor authorize a wound mutation.
+    const auto actual=r.participant->capture_wounds(step);
+    return actual&&actual->rows.empty()&&!actual->bleeding;
+}
+
 bool managed_owner_current(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){
     if(!gate_ready()||!verify(h,lease,binding))return false;
     auto* r=find(h);if(!r||!r->managed||r->managed->closing||!r->participant||!r->managed->role_life.mark().alive()||
@@ -94,6 +160,10 @@ bool begin_managed(const Handle& h,const Lease& lease,const personal::Binding& b
     r=find(h);if(!r||!r->managed||!r->participant||!r->managed->role_life.mark().same(role))return false;
     r->managed->held=true;
     if(!r->participant->activate_body(role)||!r->participant->active_body_witness())return false;
+    u64 wound_step{};
+    if(!r->participant->body_native_exact(wound_step)||!bind_profile_wounds(*r,wound_step)){
+        r->managed->wound_capture_fault=true;return false;
+    }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     if(managed_motion_&&!r->participant->primary_motion_pair(true))return false;
 #endif
@@ -146,6 +216,10 @@ bool sample_managed_life(Row* r,const Lease& lease,const personal::Binding& bind
            m.exact.native_client!=r->client_id.value()){
             m.native_life.gap();m.damage_armed=false;party_rollback::managed_presence(m.native_life,lease.body_lifetime());return false;
         }
+        // Sample actual native wound progression before the terminal-life
+        // decision and any later body/HP publication. Idempotent same solve
+        // also covers a checkpoint preflight followed by normal owner frame.
+        if(!observe_wound_step(*r,current_step)){m.wound_capture_fault=true;return false;}
         if(!ack||ack->op!=native_guest_role::Op::grant){
             m.native_life.gap();party_rollback::managed_presence(m.native_life,lease.body_lifetime());
             m.damage_armed=false;
@@ -183,7 +257,16 @@ bool sample_managed_life(Row* r,const Lease& lease,const personal::Binding& bind
     // A terminal/indeterminate native value is never a valid new save or
     // movement sample, even when no acknowledged edge could be certified.
     const auto hp=r->participant->actor_->GetfHealth();
-    return std::isfinite(hp)&&hp>0.f&&hp<=1.f&&r->participant->actor_->g_Alive()!=FALSE;
+    if(!std::isfinite(hp)||hp<=0.f||hp>1.f||!r->participant->actor_->g_Alive())return false;
+    if(r->managed->wound_known){
+        // Current stock wound tick may change HP before the inventory action
+        // phase. The actual private CSE must agree before any native bag
+        // captures State; no separate client-supplied HP projection.
+        const auto read=guest_motion::living_health(hp);if(!read)return false;
+        r->actor->set_health(*read*.001f);
+        if(guest_motion::living_health(r->actor->get_health())!=read)return false;
+    }
+    return true;
 }
 bool frame_managed(const Handle& h,const Lease& lease,const personal::Binding& binding){
     if(!verify(h,lease,binding))return false;
@@ -240,7 +323,16 @@ bool frame_managed(const Handle& h,const Lease& lease,const personal::Binding& b
 }
 bool close_managed_participant(Row& r){
     if(!r.managed)return true;
-    auto& m=*r.managed;if(m.closing)return false;m.closing=true;
+    auto& m=*r.managed;if(m.closing)return false;
+    // Preserve the last actual body wound state on an ordinary retirement,
+    // before native role/body/rig marks disappear. A refused/terminal sample
+    // must not replace its prior durable image; native cleanup still follows.
+    if(m.wound_bound&&m.wound_known&&!m.wound_capture_fault&&m.started&&m.held&&r.participant){
+        u64 step{};
+        if(!r.participant->body_native_exact(step)||!sample_managed_life(&r,r.lease,r.member,step))
+            m.wound_capture_fault=true; // inverse must still run, cannot retain a partial/stale state
+    }
+    m.closing=true;
     // Withdraw role first, but preserve exact local marks until the actual
     // native inverse. No callback into the stock scheduler at this point.
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)

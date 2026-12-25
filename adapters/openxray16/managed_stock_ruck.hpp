@@ -50,6 +50,9 @@ public:
     using Assign=std::function<bool(CSE_ALifeItem&,const lifetime::Mark&,std::optional<Gate::ChildTicket>&)>;
     using Remove=std::function<bool(CSE_ALifeItem&,const Gate::ChildTicket&)>;
     using Exact=std::function<bool(const CSE_ALifeItem&)>;
+    // Outer failure blocks the actual bag read. An engaged inner nullopt
+    // is legacy unknown, not a proof of clear wounds or a V3 migration.
+    using WoundCapture=std::function<std::optional<std::optional<managed_wound::Snapshot>>() >;
     using Own=std::function<bool(const CSE_ALifeItem&,const Gate::ChildTicket&,const lifetime::Mark&)>;
     using Promote=std::function<std::optional<world_drop::Key>(CSE_ALifeItem&,const Gate::ChildTicket&,const lifetime::Mark&,const lifetime::Mark&,u32)>;
     // A one-shot local receipt only for a native owner-thread transaction.
@@ -85,6 +88,7 @@ private:
     std::optional<Pending> pending_;
     std::vector<Unit> units_; lifetime::Owner identity_;bool attached_{};
     personal::State source_;
+    WoundCapture wound_capture_;
     const CInifile* settings_{pSettings};
     static std::unique_ptr<LocalUnit> create_local(const resident_inventory::SupplyRecipe& r){
         switch(r.kind){
@@ -311,6 +315,10 @@ public:
         units_=std::move(next);return true;
     }
     static bool managed_state_ok(const personal::State& s){return pending_inventory::managed_state(s);}
+    bool bind_wound_capture(WoundCapture read){
+        if(!attached_||wound_capture_||!read)return false;
+        wound_capture_=std::move(read);return true;
+    }
     bool link(const Assign& put,const Remove& remove,const Exact& actual={}){
         if(!shape_empty()||attached_||!put||!remove||!managed_state_ok(source_)||(source_.hand&&!actual))return false;
         std::size_t n=0;
@@ -410,7 +418,46 @@ public:
             }else if(!s.items.empty()&&s.items.back().id==u.logical){
                 if(s.items.back().kind!=u.kind)return {};++s.items.back().count;
             }else s.items.push_back({u.logical,u.kind,1,1000,0});}
+        if(wound_capture_){
+            // Native Registry supplies this owner-bound read only after the
+            // actual body and original wound snapshot have been proved.
+            try{
+                const auto wound=wound_capture_();if(!wound||!shape(se_))return {};
+                s.wounds=*wound;
+            }catch(...){return {};}
+        }
         return managed_state_ok(s)?std::optional<personal::State>{std::move(s)}:std::nullopt;
+    }
+    // Read-only, short-lived native shot SOURCE prerequisite. A genuine
+    // exact current owner may inspect this one actually held and loaded PM;
+    // no stock discharge, hit, round debit or durable mutation occurs here.
+    // A visitor must not retain native addresses for a later owner frame.
+    using HeldPMVisit=std::function<bool(const LocalPM&,const CSE_ALifeItem&,const lifetime::Mark&)>;
+    bool visit_held_pm(const Exact& actual,const Own& owned,const HeldPMVisit& visit)const{
+        if(!actual||!owned||!visit||pending_||world_drop::journal().blocked()||world_pickup::journal().blocked()||npc_handoff::journal().blocked()||reload::journal().blocked())return false;
+        try{
+            const auto before=capture(actual);const auto layout=stock_layout();
+            if(!before||!before->hand||!layout||!layout->held)return false;
+            const auto at=*layout->held;const auto& u=units_[at];const auto* pm=dynamic_cast<const LocalPM*>(u.local.get());
+            if(!pm||!u.entity||!u.ticket||u.kind!=personal::Kind::pm||u.logical!=before->hand||
+               !actual(*u.entity)||!owned(*u.entity,*u.ticket,u.born.mark()))return false;
+            const auto row=pm_exact(*u.local,*u.entity,u.logical);
+            if(!row||!row->rounds||!pm->held_exact(*u.entity))return false;
+            const auto found=std::find_if(before->items.begin(),before->items.end(),[&](const auto& i){return i.id==before->hand;});
+            if(found==before->items.end()||!(*found==*row))return false;
+            const auto bag=identity_.mark(),birth=u.born.mark();const auto ticket=*u.ticket;
+            const auto* entity=u.entity.get();const auto id=entity->ID;
+            if(!visit(*pm,*entity,birth)||!bag.alive()||!birth.alive())return false;
+            // Revalidate after the caller's independent local proof. No
+            // stale native pointer/role or ABA ticket may authorize a shot.
+            if(at>=units_.size()||pending_||world_drop::journal().blocked()||world_pickup::journal().blocked()||npc_handoff::journal().blocked()||reload::journal().blocked())return false;
+            const auto current=stock_layout();if(!current||current->held!=layout->held)return false;
+            const auto& retained=units_[at];
+            if(!retained.entity||retained.entity.get()!=entity||retained.entity->ID!=id||!retained.born.mark().same(birth)||
+               !retained.ticket||!retained.ticket->same(ticket)||dynamic_cast<const LocalPM*>(retained.local.get())!=pm||
+               !actual(*retained.entity)||!owned(*retained.entity,*retained.ticket,birth))return false;
+            const auto after=capture(actual);return after&&*after==*before&&identity_.mark().same(bag);
+        }catch(...){return false;}
     }
     // Plan from the actual original native bag. An item predicate/count or a
     // reported kind is not a destruction authority. Exact native owner/child

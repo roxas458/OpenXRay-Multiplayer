@@ -26,14 +26,37 @@ assert native.index('staged.reserve(snapshot.rows.size())')<native.index('m_Woun
 assert native.index('m_WoundVector.swap(staged);m_bIsBleeding=snapshot.bleeding')<native.index('const auto readback=OXRMP_CaptureWounds(owner)')
 assert 'm_WoundVector.swap(staged);m_bIsBleeding=false;return false;' in native
 assert 'wound->AddHit(mw::value(row.size_bits[type]),kind)' in native
+assert 'if(GodMode())return true;' in native
 assert native.index('CEntityCondition::UpdateHealth();')<native.index('CEntityCondition::UpdateWounds();')<native.index('OXRMP_CommitHealthPowerDeltas();')
-assert 'step<=wound_clock_step_' in native and 'game_time<wound_clock_game_' in native and 'game_time-wound_clock_game_>5000' in native
+assert 'if(step==wound_clock_step_)return true;' in native and 'step<wound_clock_step_' in native and 'game_time<wound_clock_game_' in native and 'elapsed>5000' in native
 assert 'level->GetGameTime()' in native and 'body_native_exact(actual)' in native
 assert 'CEntityCondition::UpdateCondition(' not in native and 'CActor::Hit(' not in native and 'AddWound(' not in native
 registry=(root/'adapters/openxray16/native_guest_registry.hpp').read_text()
-assert 'r->participant->capture_wounds(step)' in registry and 'if(!wounds||!wounds->rows.empty()||wounds->bleeding)return false;' in registry
-assert 'advance_wound_clock(' not in registry # no wound gameplay admission yet
+assert 'checkpoint_wounds(*r,step)' in registry
+frame=(root/'adapters/openxray16/native_guest_managed_frame.inc').read_text()
+ruck=(root/'adapters/openxray16/managed_stock_ruck.hpp').read_text()
+ruck_registry=(root/'adapters/openxray16/managed_ruck_registry.inc').read_text()
+pending=(root/'adapters/openxray16/pending_inventory_native.inc').read_text()
+assert 'pending_first_->owner.same(owner)&&custody_.owns(owner)' in pending
+assert 'r.managed->wound_fresh=pending_inventory::managed_first_pending(owner)' in ruck_registry
+assert ruck_registry.index('managed_first_pending(owner)')<ruck_registry.index('confirm_managed_first(owner,*stocked)')
+assert 'inventory_source.wounds.reset();' in ruck_registry and '*stocked==inventory_source' in ruck_registry
+assert 'seed.wounds.has_value()||m.wound_fresh' in frame and 'if(m.wound_fresh&&seed.wounds)return false;' in frame
+assert 'if(!actual_clear||!actual_clear->rows.empty()||actual_clear->bleeding)return false;' in frame
+assert frame.index('p.restore_wounds(step,restore)')<frame.index('m.ruck->bind_wound_capture')<frame.index('*readback==expected')
+assert 'std::optional<std::optional<managed_wound::Snapshot>>{std::in_place,std::nullopt}' in frame
+assert 'if(!actual->rows.empty()||actual->bleeding)return {};' in frame
+assert 'if(r.managed->wound_known)return r.participant->advance_wound_clock(step);' in frame
+assert 'if(!observe_wound_step(*r,current_step)){m.wound_capture_fault=true;return false;}' in frame
+assert frame.index('observe_wound_step(*r,current_step)')<frame.index('auto edge=m.native_life.observe')
+assert frame.index('sample_managed_life(&r,r.lease,r.member,step)')<frame.index('if(!retire_ruck(r))return false;')
+assert 'guest_motion::living_health(hp)' in frame and 'r->actor->set_health(*read*.001f)' in frame
+assert 'WoundCapture wound_capture_' in ruck and 's.wounds=*wound;' in ruck
+# The new durable snapshot/clock must not enable new stock wound damage.
+projectile=(root/'adapters/openxray16/managed_projectile_native.inc').read_text()
+assert 'hit.add_wound=false;' in projectile and 'm_WoundVector.empty()' in projectile
+assert 'ConditionHit(' not in frame
 assert 'wound_clock_bound_=false;wound_clock_step_=0;wound_clock_game_=0;' in (root/'adapters/openxray16/native_host_body_owner.inc').read_text()
 patch=(root/'tools/patch_host_body.py').read_text();assert 'OXRMP_CaptureWounds' in patch and 'OXRMP_RestoreWounds' in patch
 ast.parse(patch)
-print('PINNED_MANAGED_WOUND_NATIVE_SOURCE_OK (actual exact CWound snapshot/staged restore/stock health-step owner, unsupported checkpoint veto; no live damage)')
+print('PINNED_MANAGED_WOUND_NATIVE_SOURCE_OK (actual exact CWound snapshot/staged restore/stock health-step owner, exact live V3 capture/clock and legacy fail-closed; no new wound damage)')

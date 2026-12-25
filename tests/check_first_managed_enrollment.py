@@ -42,10 +42,10 @@ ordered(confirm_actual,"std::move(*pending_first_)","pending_first_.reset()","pe
 assert "clear_view(){pending_first_.reset()" in pending
 managed=read("adapters/openxray16/managed_ruck_registry.inc")
 frame=read("adapters/openxray16/native_guest_managed_frame.inc")
-ordered(frame,"bool begin_managed(","install_ruck(*r)","activate_body(role)")
+ordered(frame,"bool begin_managed(","install_ruck(*r)","activate_body(role)","bind_profile_wounds(*r,wound_step)","controller.open(")
 ordered(managed,"const auto preflight=","find(h)","gate_ready()","StockRuck trial(","trial.prepare(personal::managed_armed_starter())",
-        "pending_inventory::acquire_managed(lease,member,owner,preflight)","bag->prepare(*source)","bag->link(","complete_supply_scene(r)",
-        "bind_managed_view(owner","const auto stocked=complete_supply_scene(r)","*stocked==*source","confirm_managed_first(owner,*stocked)","cancel.done=true")
+        "pending_inventory::acquire_managed(lease,member,owner,preflight)","managed_first_pending(owner)","inventory_source.wounds.reset()","bag->prepare(*source)","bag->link(","complete_supply_scene(r)",
+        "bind_managed_view(owner","const auto stocked=complete_supply_scene(r)","*stocked==inventory_source","confirm_managed_first(owner,*stocked)","cancel.done=true")
 store=read("core/src/personal_profile_store.cpp")
 ordered(store,"Store::access(","kit==StarterKit::managed_armed&&(visit!=Arrival::first||next)","fresh_namespace=fs::create_directory(dir)",
         "kit==StarterKit::managed_armed&&!fresh_namespace","Status::conflict","Guard lock(","visit!=Arrival::first||next", "kit==StarterKit::managed_armed&&files","managed_recipe(kit)")

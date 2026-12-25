@@ -140,6 +140,10 @@ private:
         guest_motion::HostController controller;
         host_only_rollback::ManagedLife native_life;
         std::unique_ptr<managed_supply::StockRuck> ruck;
+        // Pre-body inventory proof remains separate from the actual native
+        // wound owner. Fresh provenance is the exact first-enrollment receipt.
+        std::optional<personal::State> wound_seed;
+        bool wound_fresh{},wound_bound{},wound_known{},wound_capture_fault{};
         managed_medkit::Restore medkit;
         managed_projectile::Queue projectiles;
         managed_zone_damage::Queue zones;
@@ -507,11 +511,11 @@ private:
                !sample_managed_life(r,lease,binding,step))return false;
             if(r->managed->projectiles.pending()||r->managed->zones.pending())return false; // no new write before genuine pending impact is observed
             if(r->managed->medkit.active())return false; // active stock-rate restoration is not durable yet
-            // Until exact wound capture is connected to durable personal and
-            // route images, a checkpoint must NOT silently omit any actual
-            // native CWound state. Even unknown capture is not clear.
-            const auto wounds=r->participant->capture_wounds(step);
-            if(!wounds||!wounds->rows.empty()||wounds->bleeding)return false;
+            // The exact body clock was consumed by sample_managed_life.
+            // Persist known wounds only through the bound real stock bag
+            // provider. Unknown legacy/no-bag roles still require actual
+            // clear wounds; absence of a capture is not clear.
+            if(!checkpoint_wounds(*r,step))return false;
             // The life preflight may consume a non-terminal stock strike
             // before the usual full pose publication. Keep the native CSE's
             // health projection in agreement for the immediately following

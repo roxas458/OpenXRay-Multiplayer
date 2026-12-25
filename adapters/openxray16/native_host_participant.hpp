@@ -85,6 +85,7 @@ class HostParticipant final {
     std::optional<managed_wound::Snapshot> capture_wounds(u64 step)const noexcept;
     bool restore_wounds(u64 step,const managed_wound::Snapshot&)noexcept;
     bool advance_wound_clock(u64 step)noexcept;
+    bool wound_clock_current(u64 step)const noexcept{return wound_clock_bound_&&wound_clock_step_==step;}
     u64 wound_clock_step_{},wound_clock_game_{};
     bool wound_clock_bound_{};
     u16 projectile_bones_{};

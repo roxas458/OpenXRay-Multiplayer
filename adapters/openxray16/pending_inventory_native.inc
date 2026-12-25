@@ -258,6 +258,9 @@ public:
         }
         return state;
     }
+    bool first_pending(lifetime::Mark owner)const noexcept{
+        return owner.alive()&&pending_first_&&pending_first_->owner.same(owner)&&custody_.owns(owner)&&!frozen_&&!failed_;
+    }
     bool confirm_first(lifetime::Mark owner,const personal::State& audited){
         if(!pending_first_)return custody_.owns(owner); // existing immutable group, no new receipt
         auto pending=std::move(*pending_first_);pending_first_.reset();
@@ -744,6 +747,9 @@ void finish_save(bool published){try{runtime().finish(published);}catch(...){}}
 }
 std::optional<personal::State> acquire_managed(const observer_control::Lease& l,const personal::Binding& b,lifetime::Mark m,const Witness& first_equipment_ready) noexcept {
     try{return runtime().acquire(l,b,m,first_equipment_ready);}catch(...){return {};}
+}
+bool managed_first_pending(lifetime::Mark m) noexcept{
+    try{return runtime().first_pending(m);}catch(...){return false;}
 }
 bool confirm_managed_first(lifetime::Mark m,const personal::State& audited) noexcept{
     try{return runtime().confirm_first(m,audited);}catch(...){return false;}

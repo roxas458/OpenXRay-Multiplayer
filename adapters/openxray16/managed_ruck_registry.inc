@@ -68,6 +68,11 @@ bool install_ruck(Row& initial){
     auto* found=find(h);
     if(!found||!found->managed||!found->managed->role_life.mark().same(owner)||!found->participant||!found->row_ticket||!gate_ready())return false;
     auto& r=*found;auto& p=*r.participant;
+    r.managed->wound_seed=*source;
+    r.managed->wound_fresh=pending_inventory::managed_first_pending(owner);
+    // Actual native condition is loaded only during body activation. Compare
+    // inventory/HP now; never claim an un-restored wound field matches.
+    auto inventory_source=*source;inventory_source.wounds.reset();
     auto bag=std::make_unique<managed_supply::StockRuck>(*p.actor_,*r.actor,*r.client,p.managed_balance());
     auto put=[&](auto& e,const auto& birth,auto& ticket){return assign_supply(r,e,birth,ticket);};
     auto remove=[&](auto& e,const auto& ticket){return remove_supply(r,e,ticket);};
@@ -79,7 +84,7 @@ bool install_ruck(Row& initial){
     const auto hp=source->health*.001f;
     p.actor_->SetfHealth(hp);r.actor->set_health(hp);
     const auto actual=complete_supply_scene(r)?r.managed->ruck->capture(exact):std::nullopt;
-    if(!actual||!(*actual==*source))return false; // exact inverse by owner on failed pre-admission
+    if(!actual||!(*actual==inventory_source))return false; // exact inventory inverse on failed pre-admission
     const auto scope=r.managed->exact;
     if(!pending_inventory::bind_managed_view(owner,scope,[this,h,lease,member,scope,owner](const guest_story::Scope* expected)->std::optional<personal::State>{
         // Check the current host role twice because its trusted witness can
@@ -254,7 +259,7 @@ bool install_ruck(Row& initial){
     // All native custody hooks are installed now. Re-read the exact actual
     // stock bag before consuming the single first-enrollment recovery proof.
     const auto stocked=complete_supply_scene(r)?r.managed->ruck->capture(exact):std::nullopt;
-    if(!stocked||!(*stocked==*source)||!pending_inventory::confirm_managed_first(owner,*stocked))return false;
+    if(!stocked||!(*stocked==inventory_source)||!pending_inventory::confirm_managed_first(owner,*stocked))return false;
     cancel.done=true;return true;
 }
 bool retire_ruck(Row& r){

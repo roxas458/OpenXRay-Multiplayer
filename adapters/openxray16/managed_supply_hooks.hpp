@@ -78,6 +78,7 @@ std::optional<personal::StarterKit> managed_first_kit() noexcept; // explicit lo
 std::optional<personal::State> acquire_managed(const observer_control::Lease&,const personal::Binding&,lifetime::Mark,const Witness& first_equipment_ready={}) noexcept;
 // Native StockRuck must be completely installed and its independently
 // captured state must equal the first durable group before recovery arms.
+bool managed_first_pending(lifetime::Mark) noexcept;
 bool confirm_managed_first(lifetime::Mark,const personal::State&) noexcept;
 void abandon_managed(lifetime::Mark) noexcept;
 bool retire_managed(lifetime::Mark,const personal::State&) noexcept;

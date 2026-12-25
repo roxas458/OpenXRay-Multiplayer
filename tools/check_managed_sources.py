@@ -25,6 +25,7 @@ CHECKS = (
     ("check_managed_inventory_commands.py", ""),
     ("check_managed_pm_native.py", "positional"),
     ("check_managed_pm_slot.py", "positional"),
+    ("check_managed_held_pm_custody.py", ""),
     ("check_managed_pm_fire_resources.py", "positional"),
     ("check_managed_actor_accuracy.py", "positional"),
     ("check_managed_wound_native.py", "positional"),

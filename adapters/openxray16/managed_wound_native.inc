@@ -71,6 +71,7 @@ bool CActorCondition::OXRMP_TickWounds(CActor* owner,float seconds)noexcept{
     if(!std::isfinite(seconds)||seconds<=0.f||seconds>5.f||!OXRMP_CaptureWounds(owner)||
        !std::isfinite(Device.fTimeGlobal)||!std::isfinite(m_fInvulnerableTime)||!std::isfinite(m_fKillHitTreshold)||
        !std::isfinite(m_fLastChanceHealth)||!std::isfinite(m_fInvulnerableTimeDelta))return false;
+    if(GodMode())return true; // stock CActorCondition::UpdateCondition freezes this lane
     // Isolate only the exact existing stock bleeding/healing calculation.
     // CEntityCondition::UpdateHealth subtracts actual BleedingSpeed and calls
     // stock ChangeBleeding/CWound::Incarnation. Do not call full stock
@@ -84,19 +85,19 @@ bool CActorCondition::OXRMP_TickWounds(CActor* owner,float seconds)noexcept{
 }
 namespace oxrmp::native_guest {
 std::optional<managed_wound::Snapshot> HostParticipant::capture_wounds(u64 step)const noexcept{
-    u64 actual{};if(!step||!body_native_exact(actual)||actual!=step||!actor_)return {};
+    u64 actual{};if(!body_native_exact(actual)||actual!=step||!actor_)return {};
     return actor_->conditions().OXRMP_CaptureWounds(actor_);
 }
 bool HostParticipant::restore_wounds(u64 step,const managed_wound::Snapshot& snapshot)noexcept{
     auto* level=anchor();u64 actual{};
-    if(!level||!step||!actor_||!body_native_exact(actual)||actual!=step||wound_clock_bound_||
+    if(!level||!actor_||!body_native_exact(actual)||actual!=step||wound_clock_bound_||
        !actor_->conditions().OXRMP_RestoreWounds(actor_,snapshot))return false;
     wound_clock_step_=step;wound_clock_game_=level->GetGameTime();wound_clock_bound_=true;
     return true;
 }
 bool HostParticipant::advance_wound_clock(u64 step)noexcept{
     auto* level=anchor();u64 actual{};
-    if(!level||!step||!actor_||!body_native_exact(actual)||actual!=step||!prepare_damage_difficulty())return false;
+    if(!level||!actor_||!body_native_exact(actual)||actual!=step)return false;
     const auto snapshot=capture_wounds(step);if(!snapshot)return false;
     const u64 game_time=level->GetGameTime(); // exact pinned stock UpdateConditionTime source in SP
     if(!wound_clock_bound_){
@@ -105,11 +106,17 @@ bool HostParticipant::advance_wound_clock(u64 step)noexcept{
         if(!snapshot->rows.empty()||snapshot->bleeding)return false;
         wound_clock_step_=step;wound_clock_game_=game_time;wound_clock_bound_=true;return true;
     }
-    if(step<=wound_clock_step_||game_time<wound_clock_game_||game_time-wound_clock_game_>5000)return false;
+    // Pre-writer and normal owner frame can reborrow one solved step. Do not
+    // double age a wound or discard elapsed game time on an equal step.
+    if(step==wound_clock_step_)return true;
+    if(step<wound_clock_step_||game_time<wound_clock_game_)return false;
     const auto elapsed=game_time-wound_clock_game_;
-    if(elapsed&&(!snapshot->rows.empty()||snapshot->bleeding)){
-        if(!actor_->conditions().OXRMP_TickWounds(actor_,float(elapsed)/1000.f))return false;
+    const bool live=!snapshot->rows.empty()||snapshot->bleeding;
+    if(elapsed&&live){
+        if(elapsed>5000||!prepare_damage_difficulty()||!actor_->conditions().OXRMP_TickWounds(actor_,float(elapsed)/1000.f))return false;
     }
+    // A real clear state can rebase across a clock gap because no latent
+    // wound progression would be discarded. Nonempty wounds cannot.
     wound_clock_step_=step;wound_clock_game_=game_time;return true;
 }
 }
