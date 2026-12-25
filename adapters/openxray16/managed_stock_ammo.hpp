@@ -11,7 +11,7 @@ namespace ammo_recipe {
 // This row is ONE actual stock box, count is its contained cartridges. No
 // remote section, amount, item ID or automatic supply grant participates.
 inline bool item(const personal::Item& row)noexcept{
-    return row.id&&row.kind==personal::Kind::ammo9x18&&row.count&&row.count<=64&&row.condition==1000&&!row.rounds;
+    return row.id&&row.kind==personal::Kind::ammo9x18&&row.count&&row.count<=64&&row.condition==1000&&!row.rounds&&!row.condition_bits;
 }
 inline std::optional<cartridge_recipe::Recipe> read(const personal::Item& row){
     const cartridge_recipe::Reader r;const auto* s=pm_recipe::cartridge;

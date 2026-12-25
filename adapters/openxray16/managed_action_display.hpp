@@ -21,7 +21,9 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
         journal_view::tr(ru,"Box bandage taken",u8"Бинт взят из ящика"):panel.last()==na::Verb::reload_pm?
         journal_view::tr(ru,"PM magazine refilled",u8"Магазин ПМ пополнен"):panel.last()==na::Verb::equip_pm?
         journal_view::tr(ru,"PM in hand",u8"ПМ в руке"):panel.last()==na::Verb::holster_pm?
-        journal_view::tr(ru,"PM holstered",u8"ПМ убран"):journal_view::tr(ru,"Medkit used",u8"Аптечка использована");
+        journal_view::tr(ru,"PM holstered",u8"ПМ убран"):panel.last()==na::Verb::refresh_weapon?
+        journal_view::tr(ru,"Personal inventory refreshed",u8"Личный инвентарь обновлён"):panel.last()==na::Verb::use_medkit?
+        journal_view::tr(ru,"Medkit used",u8"Аптечка использована"):journal_view::tr(ru,"Personal inventory updated",u8"Личный инвентарь изменён");
     else text=journal_view::tr(ru,"Personal inventory",u8"Личный инвентарь");
     if(view->inventory_known)text+=" | "+std::to_string(view->medkits)+journal_view::tr(ru," medkits (last receipt)",u8" аптечек (ответ хоста)");
     if(view->bandages_known)text+=" | "+std::to_string(view->bandages)+journal_view::tr(ru," bandages",u8" бинтов");
@@ -50,6 +52,7 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
         if((view->capabilities&na::holster_pm_cap)&&na::weapon_available(na::Verb::holster_pm,*view)){if(!keys.empty())keys+=" | ";keys+=journal_view::tr(ru,"Y: holster PM",u8"Y: убрать ПМ");}
         if(!keys.empty())line(std::move(keys),115.f+5.f*spacing);
     }
+    if(view->capabilities&na::refresh_weapon_cap)line(journal_view::tr(ru,"U: refresh personal inventory",u8"U: обновить личный инвентарь"),115.f+6.f*spacing);
     font->SetColor(old);
 }
 }

@@ -23,7 +23,8 @@ int main(){
         }
     }
     Layout wrong{1,1,{}};CHECK(!wrong.valid());Layout too_many{65,{},{}};CHECK(!too_many.valid());
-    auto old=personal::managed_starter();old.items.insert(old.items.begin(),{1,personal::Kind::pm,1,627,5});
+    auto old=personal::managed_starter();personal::Item pm{1,personal::Kind::pm,1,627,5};
+    CHECK(personal::exact_pm_condition(pm,.62731f)&&pm.condition_bits);old.items.insert(old.items.begin(),pm);
     old.items.insert(old.items.begin()+1,{2,personal::Kind::ammo9x18,12,1000,0});old.money=123;
     auto held=h::project(old,true);CHECK(held&&held->hand==1&&held->items==old.items&&held->money==old.money&&held->health==old.health);
     CHECK(!h::project(*held,true));auto back=h::project(*held,false);CHECK(back&&*back==old&&!h::project(old,false));

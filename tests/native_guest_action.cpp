@@ -90,6 +90,12 @@ int main(){
     auto in_hand=refilled;in_hand.weapon.hand=true;CHECK(na::weapon_follows(na::Verb::equip_pm,refilled,in_hand)&&na::weapon_follows(na::Verb::holster_pm,in_hand,refilled));
     CHECK(!na::matches_verb(na::Verb::equip_pm,refilled)&&!na::matches_verb(na::Verb::holster_pm,in_hand));
     CHECK(!na::matches_verb(na::Verb::reload_pm,{na::Status::applied,2,true}));
+    // Exact readback is a new nonmutating ordinal, not a resubmitted PM
+    // operation or an invented state from a definitive stale receipt.
+    req.verb=na::Verb::refresh_weapon;req.ordinal=2;
+    CHECK(na::wire::request(na::wire::encode(req).data(),na::wire::header+5)->verb==na::Verb::refresh_weapon);
+    CHECK(!(na::box_caps&na::refresh_weapon_cap)&&!na::weapon_verb(na::Verb::refresh_weapon));
+    CHECK(na::matches_verb(na::Verb::refresh_weapon,refilled)&&!na::matches_verb(na::Verb::refresh_weapon,{na::Status::applied,2,true}));
     static_surface::ManagedActionPanel panel;const na::Outcome ready{na::Status::idle,3,true,na::use_medkit_cap};
     panel.focus(true);panel.key(na::Verb::use_medkit,true);panel.update(ready,true);CHECK(!panel.take()); // no pre-capability key replay
     panel.key(na::Verb::use_medkit,false);panel.key(na::Verb::use_medkit,true);CHECK(panel.take()==na::Verb::use_medkit);
@@ -125,5 +131,12 @@ int main(){
     panel.update(refilled,true);panel.key(na::Verb::equip_pm,true);CHECK(!panel.take());
     panel.key(na::Verb::equip_pm,false);panel.key(na::Verb::equip_pm,true);CHECK(panel.take()==na::Verb::equip_pm);
     panel.sent(na::Verb::equip_pm);panel.update(in_hand,true);panel.key(na::Verb::holster_pm,true);CHECK(panel.take()==na::Verb::holster_pm);
+    panel.sent(na::Verb::holster_pm);panel.focus(false);panel.focus(true);panel.update(refilled,true);
+    CHECK(panel.last()==na::Verb::holster_pm); // journal/focus cannot relabel a PM receipt as medkit use
+    panel.sent(na::Verb::holster_pm);panel.key(na::Verb::refresh_weapon,true);CHECK(!panel.take());
+    na::Outcome stale{na::Status::stale,0,false,na::weapon_caps};panel.update(stale,true);
+    panel.key(na::Verb::refresh_weapon,true);CHECK(!panel.take()); // no held U replay
+    panel.key(na::Verb::refresh_weapon,false);panel.key(na::Verb::refresh_weapon,true);CHECK(panel.take()==na::Verb::refresh_weapon);
+    panel.key(na::Verb::equip_pm,false);panel.key(na::Verb::equip_pm,true);CHECK(!panel.take()); // no mutation from unknown state
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

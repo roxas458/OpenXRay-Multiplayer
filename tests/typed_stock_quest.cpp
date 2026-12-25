@@ -1,4 +1,7 @@
 #include "typed_stock_quest.hpp"
+#include "managed_pm_reload.hpp"
+#include "managed_pm_hand.hpp"
+#include <array>
 #include <iostream>
 using namespace oxrmp;namespace tq=typed_stock_quest;
 #define CHECK(x) do{if(!(x)){std::cerr<<"typed stock quest "<<__LINE__<<": " #x "\n";return 1;}}while(false)
@@ -139,6 +142,35 @@ int main(){
     CHECK(receipt&&parallel.finish(*receipt,other_member,concurrent_done,bags)&&!parallel.poisoned());
     auto rewarded=turn;rewarded.scope.managed=tq::ManagedVisit{1,2,3,&actor_object};
     rewarded.bags.guest.custody=personal::State{};rewarded.bags.guest.custody->money=200;
+    // The *actual* explicit managed-first-armed recipe, followed by the
+    // same closed portable projections used by the real R/T/Y providers.
+    // The initial ammo is one physical box despite its eight cartridges.
+    std::array<int,6> first_objects{};
+    auto fresh_armed=s;fresh_armed.scope=rewarded.scope;fresh_armed.bags.guest.money=0;
+    fresh_armed.bags.guest.custody=personal::managed_armed_starter();
+    for(std::size_t n=0;n<first_objects.size();++n)fresh_armed.bags.guest.items.push_back({static_cast<std::uint16_t>(50+n),&first_objects[n],1.f});
+    CHECK(tq::valid(fresh_armed)&&tq::verified_supply_bag(fresh_armed.bags.guest));
+    const auto starter_supply=tq::verified_supply_kinds(fresh_armed.bags.guest);
+    CHECK(starter_supply&&starter_supply->size()==3&&starter_supply->count(personal::Kind::medkit)&&starter_supply->count(personal::Kind::bandage)&&starter_supply->count(personal::Kind::bread));
+    CHECK(tq::verified_money_at_least(fresh_armed.bags.guest,0,1)==false); // finite known zero, not host wallet
+    tq::Gate first_quest;auto first_offer=first_quest.publish(fresh_armed,now);CHECK(first_offer);
+    const auto reload_plan=managed_supply::reload::project(*fresh_armed.bags.guest.custody);CHECK(reload_plan&&reload_plan->moved==8);
+    auto reloaded=fresh_armed;reloaded.bags.guest.custody=reload_plan->after;
+    reloaded.bags.guest.items.erase(reloaded.bags.guest.items.begin()+1);++reloaded.bags.guest.modify_frame;
+    CHECK(tq::valid(reloaded)&&tq::verified_supply_kinds(reloaded.bags.guest)==starter_supply&&!first_quest.take(first_offer->token,reloaded,now));
+    first_offer=first_quest.publish(reloaded,now);CHECK(first_offer);
+    const auto equipped_state=managed_supply::hand::project(*reloaded.bags.guest.custody,true);CHECK(equipped_state);
+    auto first_equipped=reloaded;first_equipped.bags.guest.custody=*equipped_state;++first_equipped.bags.guest.modify_frame;
+    CHECK(tq::valid(first_equipped)&&tq::verified_supply_kinds(first_equipped.bags.guest)==starter_supply&&!first_quest.take(first_offer->token,first_equipped,now));
+    CHECK(!tq::unique_handoff_supply(*first_equipped.bags.guest.custody,personal::Kind::medkit));
+    first_offer=first_quest.publish(first_equipped,now);CHECK(first_offer);
+    const auto holstered_state=managed_supply::hand::project(*first_equipped.bags.guest.custody,false);CHECK(holstered_state);
+    auto first_holstered=first_equipped;first_holstered.bags.guest.custody=*holstered_state;++first_holstered.bags.guest.modify_frame;
+    CHECK(tq::valid(first_holstered)&&tq::unique_handoff_supply(*first_holstered.bags.guest.custody,personal::Kind::medkit));
+    CHECK(!first_quest.take(first_offer->token,first_holstered,now));
+    first_offer=first_quest.publish(first_holstered,now);CHECK(first_offer);
+    auto first_receipt=first_quest.take(first_offer->token,first_holstered,now);CHECK(first_receipt&&first_quest.finish(*first_receipt,first_holstered.scope,granted(),first_holstered.bags));
+
     const auto& known=rewarded.bags.guest;
     CHECK(!tq::verified_money_at_least(bags.guest,200,100)); // unknown personal custody
     CHECK(!tq::verified_money_at_least(known,std::nullopt,100)); // unknown finite native wallet

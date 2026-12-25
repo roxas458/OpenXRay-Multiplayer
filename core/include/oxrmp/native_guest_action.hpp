@@ -6,7 +6,7 @@ namespace oxrmp::native_guest_action {
 // OV11 is a dedicated managed participant's self-use request. There is no
 // target/item ID, amount, health value, slot, stock event or script payload.
 namespace nr=native_guest_role;
-enum class Verb:std::uint8_t {subscribe=1,use_medkit,drop_medkit,pickup_medkit,subscribe_pickup,subscribe_supplies,drop_bandage,pickup_bandage,subscribe_boxes,take_box_medkit,take_box_bandage,subscribe_weapon,reload_pm,equip_pm,holster_pm};
+enum class Verb:std::uint8_t {subscribe=1,use_medkit,drop_medkit,pickup_medkit,subscribe_pickup,subscribe_supplies,drop_bandage,pickup_bandage,subscribe_boxes,take_box_medkit,take_box_bandage,subscribe_weapon,reload_pm,equip_pm,holster_pm,refresh_weapon};
 // all_caps is the already deployed use/drop provider mask. Pickup needs a
 // separate explicit native-provider opt-in; existing host code never gains
 // its bit from a header-only update.
@@ -15,7 +15,7 @@ constexpr std::uint8_t full_caps=all_caps|pickup_medkit_cap;
 constexpr std::uint8_t drop_bandage_cap=8,pickup_bandage_cap=16,supply_caps=full_caps|drop_bandage_cap|pickup_bandage_cap;
 constexpr std::uint8_t take_box_medkit_cap=32,take_box_bandage_cap=64,box_caps=supply_caps|take_box_medkit_cap|take_box_bandage_cap;
 using Caps=std::uint16_t;
-constexpr Caps reload_pm_cap=128,equip_pm_cap=256,holster_pm_cap=512,weapon_caps=box_caps|reload_pm_cap|equip_pm_cap|holster_pm_cap;
+constexpr Caps reload_pm_cap=128,equip_pm_cap=256,holster_pm_cap=512,refresh_weapon_cap=1024,weapon_caps=box_caps|reload_pm_cap|equip_pm_cap|holster_pm_cap|refresh_weapon_cap;
 // Each older receipt vocabulary keeps its exact format/mask. The ordinal-zero
 // supplies subscription negotiates an additional count, not arbitrary kinds.
 // A separate boxes subscription adds two targetless native owner intents;
@@ -27,7 +27,7 @@ inline Caps negotiated_caps(Caps caps,bool pickup_protocol,bool supply_protocol=
 inline Caps capability(Verb v){return v==Verb::use_medkit?use_medkit_cap:v==Verb::drop_medkit?drop_medkit_cap:v==Verb::pickup_medkit?pickup_medkit_cap:
     v==Verb::drop_bandage?drop_bandage_cap:v==Verb::pickup_bandage?pickup_bandage_cap:
     v==Verb::take_box_medkit?take_box_medkit_cap:v==Verb::take_box_bandage?take_box_bandage_cap:
-    v==Verb::reload_pm?reload_pm_cap:v==Verb::equip_pm?equip_pm_cap:v==Verb::holster_pm?holster_pm_cap:0;}
+    v==Verb::reload_pm?reload_pm_cap:v==Verb::equip_pm?equip_pm_cap:v==Verb::holster_pm?holster_pm_cap:v==Verb::refresh_weapon?refresh_weapon_cap:0;}
 inline bool weapon_verb(Verb v){return v==Verb::reload_pm||v==Verb::equip_pm||v==Verb::holster_pm;}
 inline bool box_verb(Verb v){return v==Verb::take_box_medkit||v==Verb::take_box_bandage;}
 inline bool bandage_verb(Verb v){return v==Verb::drop_bandage||v==Verb::pickup_bandage||v==Verb::take_box_bandage;}
@@ -64,6 +64,7 @@ inline bool matches_verb(Verb v,Outcome o){
     if(!valid(o))return false;
     if(subscription(v))return o.status!=Status::applied;
     if(!capability(v)||o.status==Status::idle||(o.status==Status::applied&&bandage_verb(v)&&!o.bandages_known))return false;
+    if(o.status==Status::applied&&v==Verb::refresh_weapon)return o.inventory_known&&o.weapon.known;
     if(o.status==Status::applied&&weapon_verb(v))return o.weapon.known&&o.weapon.present&&
         (v==Verb::reload_pm?o.weapon.rounds>0:v==Verb::equip_pm?o.weapon.hand:!o.weapon.hand);
     return true;

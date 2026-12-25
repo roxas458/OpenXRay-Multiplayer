@@ -276,7 +276,7 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     void keyboard(int key,bool down){
         if(!control_)return;
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        if(persistent_mode_&&(key==SDL_SCANCODE_H||key==SDL_SCANCODE_G||key==SDL_SCANCODE_F||key==SDL_SCANCODE_B||key==SDL_SCANCODE_N||key==SDL_SCANCODE_V||key==SDL_SCANCODE_M||key==SDL_SCANCODE_R||key==SDL_SCANCODE_T||key==SDL_SCANCODE_Y)){
+        if(persistent_mode_&&(key==SDL_SCANCODE_H||key==SDL_SCANCODE_G||key==SDL_SCANCODE_F||key==SDL_SCANCODE_B||key==SDL_SCANCODE_N||key==SDL_SCANCODE_V||key==SDL_SCANCODE_M||key==SDL_SCANCODE_R||key==SDL_SCANCODE_T||key==SDL_SCANCODE_Y||key==SDL_SCANCODE_U)){
             const auto verb=key==SDL_SCANCODE_H?native_guest_action::Verb::use_medkit:
                 key==SDL_SCANCODE_G?native_guest_action::Verb::drop_medkit:
                 key==SDL_SCANCODE_F?native_guest_action::Verb::pickup_medkit:
@@ -285,7 +285,8 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
                 key==SDL_SCANCODE_V?native_guest_action::Verb::take_box_medkit:
                 key==SDL_SCANCODE_M?native_guest_action::Verb::take_box_bandage:
                 key==SDL_SCANCODE_R?native_guest_action::Verb::reload_pm:
-                key==SDL_SCANCODE_T?native_guest_action::Verb::equip_pm:native_guest_action::Verb::holster_pm;
+                key==SDL_SCANCODE_T?native_guest_action::Verb::equip_pm:
+                key==SDL_SCANCODE_Y?native_guest_action::Verb::holster_pm:native_guest_action::Verb::refresh_weapon;
             if(down&&(!persistent_.motion_receipt()||dialogue_.active()))managed_actions_.update({},false);
             managed_actions_.key(verb,down);return;
         }

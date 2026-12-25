@@ -42,6 +42,32 @@ inline bool valid(const Source& a){
         a.member.key.manifest()==a.profile.manifest&&a.member.expected_revision&&a.checkpoint.level==campaign_level_id(a.profile.adapter)&&
         a.checkpoint.receipt&&checkpoint_size::valid_image(a.checkpoint.byte_count)&&pending_inventory::managed_state(a.member.state);
 }
+// Within one admitted managed custody window, the currently reviewed
+// PM operations are R/T/Y (and only a future separately admitted spend).
+// They can move cartridges from the same existing box into the same PM, or
+// spend/decrease actual wear; none can mint/replace that PM, create a box,
+// increase cartridge reserve or improve condition. Compare with the last
+// acquired audited state, not the older exported starter. A real common
+// checkpoint load replaces Handoff entirely, so an intentional rollback is
+// NOT subject to this same-live continuity restriction. Future acquisition,
+// transfer, unloading and repair need explicit typed native custody receipts
+// before extending this closed policy, not a bypass based on a claimed count.
+inline bool closed_pm_continuity(const personal::State& prior,const personal::State& audited) noexcept{
+    const auto kind=[](const personal::State& state,personal::Kind k){
+        return std::find_if(state.items.begin(),state.items.end(),[&](const auto& row){return row.kind==k;});
+    };
+    const auto old_pm=kind(prior,personal::Kind::pm);
+    if(old_pm==prior.items.end())return true; // no prior PM to retain; not a native grant
+    const auto pm=kind(audited,personal::Kind::pm);
+    if(pm==audited.items.end()||pm->id!=old_pm->id)return false;
+    const auto old_value=personal::condition_float(*old_pm),value=personal::condition_float(*pm);
+    if(!old_value||!value||*value>*old_value)return false;
+    const auto old_box=kind(prior,personal::Kind::ammo9x18),box=kind(audited,personal::Kind::ammo9x18);
+    if(box!=audited.items.end()&&(old_box==prior.items.end()||box->id!=old_box->id||box->count>old_box->count))return false;
+    const unsigned before=unsigned(old_pm->rounds)+(old_box==prior.items.end()?0u:old_box->count);
+    const unsigned after=unsigned(pm->rounds)+(box==audited.items.end()?0u:box->count);
+    return after<=before;
+}
 // In-process handoff from immutable prior host group to actual native actor,
 // and back BEFORE destruction. Only a separate, verified native writer seals.
 class Handoff {
@@ -63,14 +89,18 @@ public:
     bool owns(lifetime::Mark owner)const noexcept {return borrowed_&&open_.same(owner);}
     bool retire(lifetime::Mark owner,const personal::State& audited){
         if(!borrowed_||!open_.same(owner)||!base_||!pending_inventory::managed_state(audited)||
-           !personal::retains_wound_knowledge(base_->member.state,audited)||(captured_&&!personal::retains_wound_knowledge(*captured_,audited)))return false;
+           !personal::retains_wound_knowledge(base_->member.state,audited)||!personal::retains_condition_knowledge(base_->member.state,audited)||
+           !closed_pm_continuity(captured_?*captured_:base_->member.state,audited)||
+           (captured_&&(!personal::retains_wound_knowledge(*captured_,audited)||!personal::retains_condition_knowledge(*captured_,audited))))return false;
         captured_=audited;open_={};borrowed_=false;return true;
     }
     std::optional<personal_checkpoint_native::Capture> snapshot_live(const Source& durable,lifetime::Mark owner,
             const personal::State& audited) const{
         using namespace personal_checkpoint_native;
         if(!owns(owner)||!base_||!valid(durable)||!same(*base_,durable)||!pending_inventory::managed_state(audited)||
-           !personal::retains_wound_knowledge(base_->member.state,audited)||(captured_&&!personal::retains_wound_knowledge(*captured_,audited)))return {};
+           !personal::retains_wound_knowledge(base_->member.state,audited)||!personal::retains_condition_knowledge(base_->member.state,audited)||
+           !closed_pm_continuity(captured_?*captured_:base_->member.state,audited)||
+           (captured_&&(!personal::retains_wound_knowledge(*captured_,audited)||!personal::retains_condition_knowledge(*captured_,audited))))return {};
         return Capture{CaptureState::captured,durable.profile,durable.campaign,{{durable.member.key,durable.member.expected_revision,audited}}};
     }
     std::optional<personal_checkpoint_native::Capture> snapshot(const Source& durable)const{

@@ -7,6 +7,10 @@
 #include "Actor.h"
 #include "Inventory.h"
 #include "game_cl_single.h"
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+#include "Level_Bullet_Manager.h"
+#include "managed_projectile_stamp.hpp"
+#endif
 #include "xrServerEntities/xrServer_Objects_ALife_Items.h"
 #include "xrServerEntities/inventory_space.h"
 #include "Include/xrRender/Kinematics.h"
@@ -282,7 +286,8 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
         // loaded actor, scheduler, model or stock script callback is entered.
         this->CHudItemObject::_construct();this->m_section_id=pm_recipe::section;
         this->CInventoryItem::m_flags.assign(flags());this->m_can_trade=true;
-        this->m_weight=config_.weight;this->m_cost=config_.cost;this->SetCondition(row_.condition*.001f);
+        const auto wear=personal::condition_float(row_);if(!wear)return false;
+        this->m_weight=config_.weight;this->m_cost=config_.cost;this->SetCondition(*wear); // exact native binary32 when present
         this->m_ItemCurrPlace.base_slot_id=INV_SLOT_2;this->m_fControlInertionFactor=config_.control_inertion;
         this->m_animation_slot=config_.animation_slot;this->hud_sect=config_.hud.c_str();this->RenderHud(FALSE);
         this->eHandDependence=hd1Hand;this->m_flagsAddOnState=0;
@@ -464,17 +469,20 @@ public:
     }
     std::optional<personal::Item> exact(const CSE_ALifeItem& base,u16 logical){
         const auto native_state=equipped_?eIdle:eHidden;
+        const auto materialized=personal::condition_float(row_);const auto actual_wear=personal::condition_word(this->GetCondition());
+        if(!materialized||!actual_wear||actual_wear!=personal::condition_word(*materialized))return {};
+        const auto display=personal::condition_permille(*actual_wear);if(!display||*display!=row_.condition)return {};
         if(!slot_exact()||!prepared_||!model_||!owner_context()||renderer_!=GEnv.Render||this->Visual()!=model_||!this->renderable.invisible||this->cNameVisual()!=config_.model.c_str()||
            logical!=row_.id||this->ID()!=base.ID||this->cNameSect()!=pm_recipe::section||this->getReady()||this->is_spawned()||this->processing_enabled()||this->GetCForm()||this->physics_shell()||this->spatial.node_ptr||
            this->GetState()!=native_state||this->GetNextState()!=native_state||this->IsPending()||this->IsWorking()||this->IsZoomed()||this->GetAddonsState()||
            !ordinary_flags()||this->BaseSlot()!=INV_SLOT_2||this->m_animation_slot!=config_.animation_slot||this->hud_sect!=config_.hud.c_str()||
-           this->eHandDependence!=hd1Hand||this->GetCondition()!=row_.condition*.001f||this->GetAmmoElapsed()!=row_.rounds||this->GetAmmoMagSize()!=int(pm_recipe::magazine_size)||
+           this->eHandDependence!=hd1Hand||this->GetAmmoElapsed()!=row_.rounds||this->GetAmmoMagSize()!=int(pm_recipe::magazine_size)||
            this->m_magazine.size()!=row_.rounds||this->m_ammoType!=config_.ammo.fmj_index||this->m_ammoTypes.size()!=config_.ammo.size)return {};
         const auto* native=dynamic_cast<const CSE_ALifeItemWeaponMagazined*>(&base);
         if(!native||typeid(*native)!=typeid(CSE_ALifeItemWeaponMagazined))return {};
         const auto& e=*native;const auto now=pm_native::config();
         if(!now||!(*now==config_)||e.m_tClassID!=CLSID_OBJECT_W_PM||!e.s_name.c_str()||std::strcmp(e.s_name.c_str(),pm_recipe::section)||
-           !e.get_visual()||normalize_model(e.get_visual())!=config_.model||e.m_fCondition!=this->GetCondition()||e.a_elapsed!=this->GetAmmoElapsed()||e.a_current||
+           !e.get_visual()||normalize_model(e.get_visual())!=config_.model||personal::condition_word(e.m_fCondition)!=actual_wear||e.a_elapsed!=this->GetAmmoElapsed()||e.a_current||
            e.ammo_type!=this->m_ammoType||e.wpn_state!=native_state||e.wpn_flags||e.m_bZoom||e.m_addon_flags.get()||e.a_elapsed_grenades.grenades_count||
            e.m_scope_status!=this->get_ScopeStatus()||e.m_silencer_status!=this->get_SilencerStatus()||e.m_grenade_launcher_status!=this->get_GrenadeLauncherStatus()||
            e.m_fMass!=this->CInventoryItem::Weight()||e.m_dwCost!=this->CInventoryItem::Cost()||e.m_fHitPower!=config_.hit_power||e.m_tHitType!=ALife::eHitTypeFireWound||
@@ -492,8 +500,25 @@ public:
         if(this->Weight()!=expected_weight||this->Cost()!=expected_cost)return {};
         auto* k=model_->dcast_PKinematics();auto* anim=model_->dcast_PKinematicsAnimated();
         if(!k||!pm_native::model_intact(*k,anim))return {};
-        // Actual native local magazine/condition/CSE readback was required.
-        return personal::Item{logical,personal::Kind::pm,1,u16(std::lround(this->GetCondition()*1000.f)),u8(this->GetAmmoElapsed())};
+        // Actual native local magazine and exact condition word must agree
+        // with the stock CSE. A legacy row is materialized at its old
+        // permille condition, retaining unknown precision until an actual
+        // new wear transition is separately proved. Known precise rows
+        // retain their actual binary32 bits through reload/hand/capture.
+        personal::Item observed{logical,personal::Kind::pm,1,*display,u8(this->GetAmmoElapsed())};
+        if(row_.condition_bits&&!personal::exact_pm_condition(observed,this->GetCondition()))return {};
+        return observed==row_?std::optional<personal::Item>(observed):std::nullopt;
+    }
+    // Actual native condition evidence for a future separately admitted
+    // shot. Even a legacy/fresh PM with absent saved precision can expose
+    // the real current word. This observation does not upgrade the durable
+    // row, apply wear, change ammunition or authorize a discharge.
+    std::optional<std::uint32_t> observed_condition_word(const CSE_ALifeItem& entity)const noexcept{
+        try{
+            if(!const_cast<LocalPM*>(this)->exact(entity,row_.id))return {};
+            const auto word=personal::condition_word(this->GetCondition());
+            return word&&personal::condition_word(entity.m_fCondition)==word?word:std::nullopt;
+        }catch(...){return {};}
     }
     // Reading the same private native slot/item/real CSE is a presentation
     // proof only. No public equip or generic gameplay authority.
@@ -507,15 +532,60 @@ public:
         try{return bool(const_cast<LocalPM*>(this)->fire_muzzle(const_cast<CActor&>(actor),entity));}catch(...){return false;}
     }
 
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    // Detached real stock SBullet preparation, not a discharge. The exact
+    // private role/child source accompanies the native value; it is never
+    // inserted into the stock bullet manager or charged a cartridge here.
+    // Only the owner Registry can supply the actual current child witness.
+    struct StockProjectileDraft {managed_projectile::GuestBirth source;SBullet bullet;float dispersion;};
+    std::optional<StockProjectileDraft> inspect_stock_projectile(const CActor& owner,const CSE_ALifeItem& base,
+        const managed_projectile::GuestBirth& source,float current_accuracy) const {
+        if(!source.valid()||source.actor_id!=owner.ID()||source.weapon_id!=this->ID()||source.weapon_id!=base.ID||
+           source.scene!=reinterpret_cast<std::uintptr_t>(g_pGameLevel)||source.actor!=reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(&owner))||
+           source.weapon!=reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(this))||
+           source.weapon_entity!=reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&base))||
+           !base.owner||base.ID_Parent!=owner.ID()||this->H_Parent()!=&owner||!std::isfinite(current_accuracy)||current_accuracy<0.f||current_accuracy>PI)return {};
+        auto& self=*const_cast<LocalPM*>(this);auto& actor=const_cast<CActor&>(owner);
+        const auto muzzle=self.fire_muzzle(actor,base);if(!muzzle||owner.GetWeaponAccuracy()!=current_accuracy||
+           self.m_magazine.empty()||self.m_magazine.size()!=row_.rounds||g_SingleGameDifficulty<egdNovice||g_SingleGameDifficulty>egdMaster)return {};
+        // Actual native last cartridge; the closed stock FMJ recipe is
+        // homogeneous and single-projectile. A copy gets the exact stock
+        // tracer/color settings, leaving the real magazine untouched.
+        CCartridge round=self.m_magazine.back();
+        if(!cartridge_recipe::matches(round,config_.cartridge,self.m_ammoType)||round.param_s.buckShot!=1||
+           round.m_flags.test(CCartridge::cfExplosive|CCartridge::cfMagneticBeam))return {};
+        round.m_flags.set(CCartridge::cfTracer,self.m_bHasTracers&&round.m_flags.test(CCartridge::cfTracer));
+        if(self.m_u8TracerColorID!=UINT8_MAX)round.param_s.u8ColorID=self.m_u8TracerColorID;
+        const auto dispersion=self.GetFireDispersion(round.param_s.kDisp,false); // actual stock PM+actor dispersion
+        const auto direction=actor.cam_FirstEye()->Direction();
+        if(!std::isfinite(dispersion)||dispersion<0.f||dispersion>PI||!_valid(direction)||std::abs(direction.magnitude()-1.f)>.001f)return {};
+        const auto power=self.fvHitPower[g_SingleGameDifficulty];
+        // The real pinned constructor applies the loaded cartridge's stock
+        // parameters. This diagnostic trial has no RNG, SendHit or world
+        // insertion; actual shot admission must use fresh stock randomness
+        // and a one-shot exact source/target owner transaction.
+        SBullet bullet(muzzle->position,direction,self.m_fStartBulletSpeed,power,self.fHitImpulse,
+            source.actor_id,source.weapon_id,ALife::eHitTypeFireWound,self.fireDistance,round,self.m_air_resistance_factor,false,1);
+        if(bullet.parent_id!=source.actor_id||bullet.weapon_id!=source.weapon_id||bullet.flags.allow_sendhit||bullet.flags.explosive||bullet.flags.magnetic_beam||
+           bullet.hit_type!=ALife::eHitTypeFireWound||bullet.bullet_material_idx!=round.bullet_material_idx||
+           bullet.hit_param.power!=power*round.param_s.kHit||bullet.hit_param.impulse!=self.fHitImpulse*round.param_s.kImpulse||
+           bullet.max_dist!=self.fireDistance*round.param_s.kDist||bullet.speed!=self.m_fStartBulletSpeed||
+           !std::isfinite(bullet.hit_param.power)||bullet.hit_param.power<=0.f||!std::isfinite(bullet.max_dist)||bullet.max_dist<=0.f||
+           !source.child.alive()||!source.role.alive()||!self.exact(base,row_.id))return {};
+        return StockProjectileDraft{source,std::move(bullet),dispersion};
+    }
+#endif
+
 };
 inline std::unique_ptr<LocalUnit> create_pm_local(const personal::Item& row){return LocalPM::create(row);}
 inline CSE_ALifeItem* create_pm_entity(const personal::Item& row){
     if(!pm_recipe::item(row)||!pm_native::context())return nullptr;
+    const auto wear=personal::condition_float(row);if(!wear)return nullptr;
     const auto cfg=pm_native::config();if(!cfg)return nullptr;
     struct Delete{void operator()(CSE_ALifeItemWeaponMagazined* p)const noexcept{xr_delete(p);}};
     std::unique_ptr<CSE_ALifeItemWeaponMagazined,Delete> entity(xr_new<CSE_ALifeItemWeaponMagazined>(pm_recipe::section));
     entity->init(); // actual stock CSE cross-cast; StockRuck performs shared protected identity flags
-    entity->a_current=0;entity->a_elapsed=row.rounds;entity->m_fCondition=row.condition*.001f;
+    entity->a_current=0;entity->a_elapsed=row.rounds;entity->m_fCondition=*wear;
     entity->ammo_type=u8(cfg->ammo.fmj_index);entity->wpn_state=CHUDState::eHidden;entity->wpn_flags=0;entity->m_bZoom=0;
     entity->m_addon_flags.zero();entity->a_elapsed_grenades.grenades_count=0;entity->a_elapsed_grenades.grenades_type=0;
     entity->timestamp=0;entity->m_dwAmmoAvailable=0;entity->m_u8CurFireMode=0;

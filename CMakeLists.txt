@@ -84,6 +84,10 @@ if(OXRMP_TESTS)
   add_executable(oxrmp_personal_currency tests/personal_currency.cpp)
   target_link_libraries(oxrmp_personal_currency PRIVATE oxrmp_core)
   add_test(NAME personal_currency COMMAND oxrmp_personal_currency)
+  add_executable(oxrmp_personal_pm_condition tests/personal_pm_condition.cpp)
+  target_include_directories(oxrmp_personal_pm_condition PRIVATE adapters/openxray16)
+  target_link_libraries(oxrmp_personal_pm_condition PRIVATE oxrmp_core)
+  add_test(NAME personal_pm_condition COMMAND oxrmp_personal_pm_condition)
   add_executable(oxrmp_personal_wounds tests/personal_wounds.cpp)
   target_include_directories(oxrmp_personal_wounds PRIVATE adapters/openxray16)
   target_link_libraries(oxrmp_personal_wounds PRIVATE oxrmp_core)
@@ -120,6 +124,8 @@ if(OXRMP_TESTS)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_local_relay_source.py")
     add_test(NAME managed_pickup_transport_source COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_guest_pickup_transport.py")
+    add_test(NAME managed_action_ack_gap_source COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_guest_action_gap.py")
     add_test(NAME managed_weapon_transport_source COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_guest_weapon_transport.py")
     add_test(NAME observer_pairing_retry_source COMMAND "${Python3_EXECUTABLE}" -B

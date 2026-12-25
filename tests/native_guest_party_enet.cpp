@@ -275,6 +275,37 @@ int main(int argc,char** argv)try{
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::reload_pm));
     weapon_round(na::Verb::equip_pm,9,{true,true,true,8,0});
     weapon_round(na::Verb::holster_pm,10,{true,true,false,8,0});CHECK(weapon_effects==3);
+    std::uint32_t pm_next=11;bool actual_hand=false;
+    if(argc==4){
+        // Synchronous native provider seals its result, then the original
+        // issued ACK temporarily ages out before return. The old code lost
+        // the already applied terminal receipt; no new native callback is valid.
+        wait("equip before synchronous ACK gap",[&]{pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::equip_pm);});
+        unsigned applied=0;
+        wait("synchronous PM outcome survives issued ACK gap",[&]{pump();return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
+            CHECK(req.request().ordinal==pm_next&&req.request().verb==na::Verb::equip_pm);++applied;
+            const na::Outcome committed{na::Status::applied,3,true,0,3,true,{true,true,true,8,0}};
+            a->ack_paused=true;
+            wait("same PM role with aged issued ACK",[&]{pump();CHECK(host.native_guest_role_request(*a->lease));return !host.native_guest_role_current(*a->lease);});
+            return committed;});});
+        CHECK(applied==1&&!host.native_guest_role_current(*a->lease));
+        CHECK(!host.handle_native_guest_action(*a->lease,consume));
+        a->ack_paused=false;
+        wait("one retained PM terminal receipt after fresh ACK",[&]{pump();const auto value=action_view(*a);return value&&value->status==na::Status::applied&&value->weapon.known&&value->weapon.hand;});
+        CHECK(applied==1&&!host.handle_native_guest_action(*a->lease,consume));actual_hand=true;++pm_next;
+    }
+    const auto stale_pm=actual_hand?na::Verb::holster_pm:na::Verb::equip_pm;
+    wait("definitive stale PM request",[&]{pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,stale_pm);});
+    wait("PM no-effect expiry is definitive",[&]{pump();const auto value=action_view(*a);return value&&value->status==na::Status::stale&&!value->weapon.known;});
+    CHECK(!host.handle_native_guest_action(*a->lease,consume)&&!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,stale_pm));
+    ++pm_next;
+    wait("read-only exact inventory refresh",[&]{pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::refresh_weapon);});
+    unsigned refreshes=0;
+    wait("one read-only actual PM snapshot",[&]{pump();return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
+        CHECK(req.request().ordinal==pm_next&&req.request().verb==na::Verb::refresh_weapon);++refreshes;
+        return na::Outcome{na::Status::applied,3,true,0,3,true,{true,true,actual_hand,8,0}};});});
+    wait("verified PM state restored without replay",[&]{pump();const auto value=action_view(*a);return value&&value->status==na::Status::applied&&value->weapon.known&&value->weapon.hand==actual_hand&&value->weapon.rounds==8&&value->weapon.reserve==0;});
+    CHECK(refreshes==1&&!host.handle_native_guest_action(*a->lease,consume));
     CHECK(host.enable_native_guest_action_host(na::box_caps)); // original stale/supplies regression below
 
     // Expired unconsumed action is rejected by the host; no effect, no
@@ -396,7 +427,7 @@ int main(int argc,char** argv)try{
     CHECK(!(a->offer->token==old_offer.token)&&!a->ep.native_guest_role_view(old_offer,fox,old_grant,old_local)&&
           !host.native_guest_role_current(old_lease)&&!duplicate.observer_pairing_ready(duplicate_offer));
     CHECK(host.native_guest_role_current(*a->lease)->solved.role==a->solved.role&&host.native_guest_role_current(*b->lease)->solved.role==b->solved.role);
-    CHECK(!a->ep.native_guest_action_view(old_offer,fox,old_grant,old_local));
+    CHECK(!a->ep.native_guest_action_view(old_offer,fox,old_grant,old_local)&&!action_view(*a));
     CHECK(!host.handle_native_guest_action(old_lease,consume));
     CHECK(!host.native_guest_dialogue_deferred(old_lease)&&!host.complete_native_guest_dialogue(old_lease,*original,final_choice)&&
           !host.complete_native_guest_dialogue(*a->lease,*original,final_choice));

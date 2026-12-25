@@ -747,6 +747,39 @@ public:
         }catch(...){return fail();}
     }
 #endif
+    // Actual stock PM origin readiness ONLY. The existing managed attention
+    // visitor rechecks exact freshly acknowledged native body/role before
+    // and after; no generic action, target, cartridge debit or stock event.
+    bool probe_managed_stock_projectile(){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        bool verified=false;
+        const bool current=visit_managed_attention([&](const CActor& actor,const CSE_ALifeCreatureActor& entity,
+            const Lease& lease,const Observation& pose,const guest_motion::SolvedBody& solved){
+            for(auto& row:rows_)if(row&&row->lease.same_lifetime(lease)&&row->participant&&row->participant->actor_==&actor&&row->actor.get()==&entity){
+                auto& r=*row;if(!r.managed||!r.managed->ruck||!r.managed->story||!r.managed->solved||
+                   r.managed->solved->step!=solved.step||r.managed->applied_step!=solved.step||!complete_supply_scene(r))return;
+                const auto role=r.managed->role_life.mark();const auto accuracy=r.participant->private_weapon_accuracy(solved.step);
+                if(!accuracy||!role.alive())return;
+                const auto exact=[&](const CSE_ALifeItem& e){return exact_supply(r,e);};
+                const auto owned=[&](const CSE_ALifeItem& e,const Gate::ChildTicket& ticket,const lifetime::Mark& birth){return owned_supply(r,e,ticket,birth);};
+                verified=r.managed->ruck->visit_held_pm(exact,owned,[&](const managed_supply::LocalPM& weapon,const CSE_ALifeItem& e,const lifetime::Mark& child){
+                    const managed_projectile::GuestBirth source{scope_.session,solved.step,pose.birth,pose.native_client,pose.id,e.ID,
+                        reinterpret_cast<std::uintptr_t>(g_pGameLevel),reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(&actor)),
+                        reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(&weapon)),
+                        reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&entity)),reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&e)),role,child};
+                    if(!source.valid())return false;
+                    const auto draft=weapon.inspect_stock_projectile(actor,e,source,*accuracy);
+                    return draft&&source.same(draft->source)&&!draft->bullet.flags.allow_sendhit&&
+                        draft->bullet.parent_id==pose.id&&draft->bullet.weapon_id==e.ID;
+                });
+                return; // the current managed native role is exclusive
+            }
+        });
+        return current&&verified;
+#else
+        return false;
+#endif
+    }
     bool managed_projectile_ready(const CActor& target,const Observation& pose,u64 step){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         return projectile_owner(target,pose,step)!=nullptr;

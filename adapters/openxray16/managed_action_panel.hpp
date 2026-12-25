@@ -6,13 +6,18 @@ namespace oxrmp::static_surface {
 // A held/unavailable input or stale frame is never queued for the new role.
 class ManagedActionPanel final{
     using Verb=native_guest_action::Verb;using Outcome=native_guest_action::Outcome;
-    std::array<bool,10> held_{};bool focused_{},armed_{};
+    std::array<bool,11> held_{};bool focused_{},armed_{};
     std::optional<Outcome> view_;std::optional<Verb> queued_,last_;
     bool allowed(Verb verb)const noexcept{return focused_&&armed_&&view_&&
         (view_->capabilities&native_guest_action::capability(verb))&&native_guest_action::weapon_available(verb,*view_);}
 public:
     void clear()noexcept{held_.fill(false);armed_=false;view_.reset();queued_.reset();last_.reset();}
-    void focus(bool active)noexcept{focused_=active;if(!active)clear();}
+    void focus(bool active)noexcept{
+        focused_=active;
+        if(!active){held_.fill(false);armed_=false;view_.reset();queued_.reset();}
+        // Focus/journal loss is not a new role. Retain the last exact sent
+        // verb for its eventual receipt label; clear() owns role teardown.
+    }
     void update(std::optional<Outcome> value,bool exact)noexcept{
         view_=exact?value:std::nullopt;armed_=exact&&bool(view_);
         if(queued_&&!allowed(*queued_))queued_.reset();

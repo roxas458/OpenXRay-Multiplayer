@@ -13,7 +13,8 @@ int main(){
     CHECK(journal.begin(exact.mark()));exact.retire();CHECK(!journal.owns(exact.mark())&&!journal.finish(exact.mark())&&journal.blocked());journal.reset_world();
     for(unsigned loaded=0;loaded<=8;++loaded)for(unsigned loose=1;loose<=64;++loose){
         auto state=personal::managed_starter();state.health=713;state.money=529;
-        const personal::Item pm{1,K::pm,1,627,static_cast<std::uint8_t>(loaded)};
+        personal::Item pm{1,K::pm,1,627,static_cast<std::uint8_t>(loaded)};
+        CHECK(personal::exact_pm_condition(pm,.62731f)&&pm.condition_bits);
         const personal::Item ammo{2,K::ammo9x18,static_cast<std::uint16_t>(loose),1000,0};
         state.items.insert(state.items.begin(),ammo);state.items.insert(state.items.begin(),pm);
         CHECK(pending_inventory::managed_state(state));
@@ -21,7 +22,7 @@ int main(){
         if(loaded==8){CHECK(!plan);continue;}
         const auto moved=std::min<unsigned>(8-loaded,loose);
         CHECK(plan&&plan->before==state&&plan->moved==moved&&plan->pm_before==pm&&plan->ammo_before==ammo);
-        CHECK(plan->pm_after.id==pm.id&&plan->pm_after.condition==pm.condition&&plan->pm_after.rounds==loaded+moved);
+        CHECK(plan->pm_after.id==pm.id&&plan->pm_after.condition==pm.condition&&plan->pm_after.condition_bits==pm.condition_bits&&plan->pm_after.rounds==loaded+moved);
         CHECK(bool(plan->ammo_after)==(loose>moved));
         const unsigned remains=plan->ammo_after?plan->ammo_after->count:0;
         CHECK(remains==loose-moved&&loaded+loose==plan->pm_after.rounds+remains);

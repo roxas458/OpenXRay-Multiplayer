@@ -34,14 +34,16 @@ std::optional<native_guest_action::Outcome> Endpoint::native_guest_action_view(c
         const auto limit=na::world_verb(verb)?std::chrono::seconds(10):std::chrono::seconds(3);
         return na::Outcome{now-p_->native_guest_action_sent<limit?na::Status::waiting:na::Status::recovery};
     }
-    return response->value;
+    auto value=response->value;
+    if(p_->action_dialogue_blocks_guest())value.capabilities=0; // historical state remains visible; no stale action hints during E/choice
+    return value;
 }
 bool Endpoint::submit_native_guest_action(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& owner,native_guest_action::Verb verb){
     namespace na=native_guest_action;namespace nr=native_guest_role;
     const auto now=Clock::now();auto role=native_guest_role_view(verified,local,grant,owner);
     const auto view=native_guest_action_view(verified,local,grant,owner);
     if(!role||p_->native_guest_role_ack!=role->sequence||!view||view->status==na::Status::recovery||!p_->remote||!(view->capabilities&na::capability(verb))||!na::weapon_available(verb,*view)||
-       p_->native_guest_action_outstanding||p_->native_guest_action_ordinal==UINT32_MAX||
+       p_->action_dialogue_blocks_guest()||p_->native_guest_action_outstanding||p_->native_guest_action_ordinal==UINT32_MAX||
        (p_->native_guest_action_ordinal&&now-p_->native_guest_action_sent<std::chrono::milliseconds(150))||!probe_control_room(p_->remote))return false;
     role->op=nr::Op::acknowledge;const na::Request req{*role,verb,p_->native_guest_action_ordinal+1};
     if(!send_bytes(p_->remote,na::wire::encode(req)))return false;
@@ -56,24 +58,34 @@ bool Endpoint::handle_native_guest_action(const observer_control::Lease& lease,c
         auto& a=row.second.control->native_guest.managed_action;
         if(!ack||!a.subscribed||a.handling||a.response)return false;
         p_->action_expire(a,now);if(!a.pending||!probe_control_room(row.first,na::wire::receipt_size(a.supply_protocol,a.weapon_protocol)))return false;
+        if(!na::subscription(a.pending->verb)&&(a.recovery||p_->action_dialogue_blocks_host(row.second))){
+            // No mutation or new owner callback after another lane has held
+            // shared state, or an earlier effect has become unresolved.
+            a.response=std::make_pair(a.pending->ordinal,na::Outcome{a.recovery?na::Status::recovery:na::Status::denied});a.pending.reset();return false;
+        }
         if(!nr::follows(a.pending->ack.scope,ack->scope)||a.pending->ack.solved.role!=ack->solved.role||a.pending->ack.sequence>ack->sequence)return false;
         request=a.pending;a.pending.reset();a.handling=true;received=Impl::millis(a.received);break;
     }
     if(!request)return false;
     const na::Accepted accepted(lease,*request,received);na::Outcome value{na::Status::stale};
     if(accepted.live(Impl::millis(Clock::now()))){try{value=handle(accepted);}catch(...){value={na::Status::recovery};}}
-    const bool deferred=value.status==na::Status::pending&&!na::subscription(request->verb)&&!value.inventory_known&&!value.medkits&&!value.bandages&&!value.bandages_known&&!value.weapon.known;
+    const bool deferred=value.status==na::Status::pending&&!na::subscription(request->verb)&&!value.inventory_known&&!value.medkits&&!value.bandages&&!value.bandages_known&&!value.weapon.known&&na::valid(value.weapon);
     if(!deferred&&!na::matches_verb(request->verb,value))value={na::Status::recovery};
     // The effect can synchronously close/reload the world. Receipt is only
     // returned to that exact still-current owner, never a successor socket.
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
-        const auto now=Clock::now();const auto ack=p_->action_host_ack(row.first,row.second,now);
+        // An already executed synchronous effect is a historical fact. A
+        // brief issued ACK gap cannot erase it from this same live role.
+        const auto now=Clock::now();const auto ack=p_->action_host_retained_ack(row.first,row.second,now);
         auto& a=row.second.control->native_guest.managed_action;
         if(a.handling&&a.seen==request->ordinal){
-            if(deferred){a.deferred=*request;break;} // exact asynchronous native operation, never rerun begin
+            const bool exact=ack&&nr::follows(request->ack.scope,ack->scope)&&request->ack.solved.role==ack->solved.role&&
+                request->ack.sequence<=ack->sequence&&request->ack.solved.step<=ack->solved.step;
+            if(deferred&&exact){a.deferred=*request;break;} // exact asynchronous native operation, never rerun begin
             a.handling=false;
-            if(ack&&nr::follows(request->ack.scope,ack->scope)&&request->ack.solved.role==ack->solved.role){
+            if(exact&&!deferred){
                 if(request->verb==na::Verb::subscribe&&value.status==na::Status::idle)a.initial=value;
+                a.recovery=a.recovery||(!na::subscription(request->verb)&&value.status==na::Status::recovery);
                 a.response=std::make_pair(request->ordinal,value);
             }
         }break;
@@ -87,8 +99,10 @@ bool Endpoint::complete_native_guest_action(const observer_control::Lease& lease
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         auto& a=row.second.control->native_guest.managed_action;
         if(!a.handling||!a.deferred||na::subscription(a.deferred->verb)||a.response||a.seen!=a.deferred->ordinal||!na::matches_verb(a.deferred->verb,value))return false;
-        const auto ack=p_->action_host_ack(row.first,row.second,Clock::now());
-        if(!ack||!nr::follows(a.deferred->ack.scope,ack->scope)||a.deferred->ack.solved.role!=ack->solved.role)return false;
+        const auto ack=p_->action_host_retained_ack(row.first,row.second,Clock::now());
+        if(!ack||!nr::follows(a.deferred->ack.scope,ack->scope)||a.deferred->ack.solved.role!=ack->solved.role||
+           a.deferred->ack.sequence>ack->sequence||a.deferred->ack.solved.step>ack->solved.step)return false;
+        a.recovery=a.recovery||value.status==na::Status::recovery;
         a.response=std::make_pair(a.deferred->ordinal,value);a.deferred.reset();a.handling=false;return true;
     }return false;
 }

@@ -13,10 +13,10 @@ assert 'weapon?15:supplies?10:8' in codec and 'if(!r.weapon&&(r.value.weapon.kno
 assert 'weapon_state(const personal::State& state)' in codec and 'weapon_follows' in codec and 'b.reserve+moved==a.reserve' in codec
 assert 'if(!a.seen&&req->verb==na::Verb::subscribe_weapon)' in impl and 'a.weapon_protocol=true' in impl
 assert 'if(!a.weapon_protocol)value.weapon={};' in impl and 'a.box_protocol,a.weapon_protocol)' in impl
-assert 'weapon_follows(native_guest_action_outstanding->verb' in impl and 'na::same_ack(*ack,req->ack)' in impl
+assert 'weapon_follows(native_guest_action_outstanding->verb' in impl and 'na::same_ack(*retained,req->ack)' in impl
 assert 'req->ordinal!=a.seen+1' in impl and 'p_->native_guest_action_outstanding||' in endpoint
 assert 'na::weapon_available(verb,*view)' in endpoint and 'na::Verb::subscribe_weapon:' in endpoint
-assert 'weapon_available(verb,*view_)' in panel and 'std::array<bool,10>' in panel
+assert 'weapon_available(verb,*view_)' in panel and 'std::array<bool,11>' in panel
 for key,verb in [('R','reload_pm'),('T','equip_pm'),('Y','holster_pm')]:
     assert f'SDL_SCANCODE_{key}' in viewer and f'Verb::{verb}' in viewer
 assert 'PM magazine refilled' in display and 'R: refill magazine' in display and 'last receipt' in display

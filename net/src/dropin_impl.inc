@@ -62,7 +62,7 @@ struct NativeGuestStage {
         std::deque<std::pair<Clock::time_point,native_guest_dialogue::Event>> events;
     } dialogue;
     struct ActionStage {
-        bool subscribed{},handling{},pickup_protocol{},supply_protocol{},box_protocol{},weapon_protocol{};std::uint32_t seen{};
+        bool subscribed{},handling{},pickup_protocol{},supply_protocol{},box_protocol{},weapon_protocol{},recovery{};std::uint32_t seen{};
         Clock::time_point received{};
         std::optional<native_guest_action::Request> pending,deferred;
         std::optional<native_guest_action::Outcome> initial;

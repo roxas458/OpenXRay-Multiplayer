@@ -13,6 +13,7 @@ struct Impact {float power{},ap{};Fvector direction{};};
 void clear() noexcept;
 void stock_destroyed() noexcept;
 void refresh_owner_frame() noexcept;
+bool block_private_discharge(std::uint16_t sender,std::uint16_t weapon) noexcept;
 void born(SBullet&) noexcept;
 bool synchronous_owner_frame() noexcept;
 std::optional<Candidate> probe(const SBullet&,const collide::ray_defs&,float stock_parent_ignore) noexcept;

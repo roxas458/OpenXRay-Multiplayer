@@ -323,3 +323,24 @@ The host offers these optional capabilities only while the matching native
 provider is bound to an exact owned PM. No accepted request contains a
 native item ID, ammo amount, actor target or firing event. This is native
 idle equipment and magazine refill, not a completed firing/combat system.
+
+### Exact native weapon wear prerequisite
+
+The pinned original PM discharge path changes native condition by the real
+stock wear amount before popping its actual cartridge; this can be smaller
+than one permille. A PM with a known precise condition now materializes its
+exact durable binary32 value into both the actual local CWeaponPM and its
+actual CSE and verifies bit-equivalent native readback. The UI permille is
+only a projection. Reloading, equipping, holstering and every existing
+supply operation retain that precise value. A legacy PM row without precise
+wear remains unknown at the original materialized permille value; merely
+restoring it does not invent an exact previous wear history.
+
+The native holder can also expose a read-only witness of the one actual
+held, loaded PM with its exact CSE, child ticket and live native birth; the
+entire original custody and same slot are independently rechecked after
+that inspection. This does not fire, pop a cartridge, alter condition,
+create a projectile or authorize a hit. Any future real native discharge
+must independently prove the actual stock pop and exact wear transition,
+then mirror the observed native state exactly once rather than debit a
+second cartridge or round away sub-permille wear.

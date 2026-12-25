@@ -12,7 +12,7 @@ inline constexpr const char* cartridge="ammo_9x18_fmj";
 inline constexpr const char* alternate="ammo_9x18_pmm";
 inline constexpr unsigned magazine_size=8;
 inline bool item(const personal::Item& row)noexcept{
-    return row.id&&row.kind==personal::Kind::pm&&row.count==1&&row.condition<=1000&&row.rounds<=magazine_size;
+    return row.id&&row.kind==personal::Kind::pm&&row.count==1&&row.condition<=1000&&row.rounds<=magazine_size&&personal::condition_float(row).has_value();
 }
 struct AmmoCatalog {
     std::array<std::string_view,2> names{};unsigned size{},fmj_index{};

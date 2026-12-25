@@ -414,12 +414,19 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
         # The host resource stage already owns this exact stock declaration.
         # Preserve its native CForm preflight and add only the separate
         # managed projectile cache refresh to the same header image.
-        if set(projectile_files)&set().union(checkpoint_files,marker_files,talk_files,coop_files)!={form} or form not in marker_files:
+        weapon=ENGINE/"src/xrGame/WeaponMagazined.cpp"
+        if set(projectile_files)&set().union(checkpoint_files,marker_files,talk_files,coop_files)!={form,weapon} or form not in marker_files or weapon not in coop_files:
             raise SystemExit("Unexpected overlapping managed projectile patch writer")
         merged=projectile_files.pop(form)
         if merged.count(b"OXRMP_PrepareHostOwned(")!=1 or merged.count(b"OXRMP_RefreshManagedProjectile(")!=1:
             raise SystemExit("Lost existing private CForm proof or projectile cache refresh")
         marker_files[form]=merged
+        # Preserve the ordinary NPC's exact managed-target shot loop while
+        # fencing the distinct private PM entry before any stock mutation.
+        merged_weapon=projectile_files.pop(weapon)
+        if merged_weapon.count(b"permit_stock_shot(")!=1 or merged_weapon.count(b"block_private_discharge(")!=2:
+            raise SystemExit("Lost ordinary NPC shot permit or private weapon entry fences")
+        coop_files[weapon]=merged_weapon
         coop_files.update(projectile_files)
         zone_files=managed_zone.edits(ENGINE,{**checkpoint_files,**marker_files,**talk_files,**coop_files})
         if set(zone_files)&set().union(checkpoint_files,marker_files,talk_files,coop_files):

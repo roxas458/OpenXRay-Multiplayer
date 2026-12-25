@@ -126,6 +126,23 @@ void flush_native_guest_dialogue(ENetPeer* peer,Probe& p,Clock::time_point now){
         if(send_bytes(peer,nd::wire::encode(e)))d.events.pop_front();
     }
 }
+// Typed dialogue and actual personal inventory are independently reliable
+// lanes, but their effects share one exact managed bag. No mutation may
+// overtake a pending R/T/Y/supply action (including a deferred handoff).
+// Read-only ordinal-zero subscriptions remain independent.
+bool dialogue_inventory_blocks_guest()const{
+    namespace na=native_guest_action;
+    return bool(native_guest_action_outstanding)||
+        (native_guest_action_response&&native_guest_action_response->value.status==na::Status::recovery);
+}
+std::optional<native_guest_dialogue::Status> dialogue_inventory_block_host(const Probe& p)const{
+    namespace nd=native_guest_dialogue;namespace na=native_guest_action;
+    if(!p.control)return nd::Status::stale;
+    const auto& a=p.control->native_guest.managed_action;
+    if(a.recovery||(a.response&&a.response->second.status==na::Status::recovery))return nd::Status::recovery;
+    if((a.pending&&!na::subscription(a.pending->verb))||a.deferred||(a.handling&&a.seen)||(a.response&&a.response->first))return nd::Status::stale;
+    return {};
+}
 bool service_native_guest_dialogue(const ENetEvent& e,const std::uint8_t* d,std::size_t n,Clock::time_point now){
     namespace nd=native_guest_dialogue;namespace nr=native_guest_role;
     if(e.channelID!=0||!observer_loopback(e.peer))return true;
@@ -141,6 +158,13 @@ bool service_native_guest_dialogue(const ENetEvent& e,const std::uint8_t* d,std:
         if(!stage.subscribed||req->ordinal<=stage.seen)return true;
         if(stage.pending||stage.handling||stage.response)return true; // one in-flight; never advance the retained original ordinal
         stage.seen=req->ordinal;
+        const auto inventory=dialogue_inventory_block_host(p);
+        if(stage.current.status==nd::Status::recovery||inventory){
+            // Return the exact rejected ordinal; never queue old input to
+            // replay after the other lane clears or erase deferred work.
+            const auto status=stage.current.status==nd::Status::recovery?nd::Status::recovery:*inventory;
+            stage.current={status,{},{},{},{},{}};stage.response=std::make_pair(req->ordinal,stage.current);return true;
+        }
         const bool current=nd::has_offer(stage.current.status);
         if((req->verb==nd::Verb::begin&&current)||
            ((req->verb==nd::Verb::choose||req->verb==nd::Verb::cancel)&&

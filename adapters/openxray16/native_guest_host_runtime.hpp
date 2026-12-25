@@ -252,6 +252,13 @@ class Runtime final {
         Msg("OXRMP fixture: matched direct-single native guest owner prepared (not gameplay admission)");
     }
 public:
+    bool probe_managed_stock_projectile(){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        auto* registry=owner_.registry();return registry&&current()&&registry->probe_managed_stock_projectile();
+#else
+        return false;
+#endif
+    }
     template<class Visitor>bool visit_managed_solved(Visitor&& inspect){
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
         auto* registry=owner_.registry();return registry&&current()&&registry->visit_managed_solved(std::forward<Visitor>(inspect));
@@ -370,6 +377,9 @@ inline bool managed_zone_ready(const CActor& actor,const native_guest_actor::Obs
 inline bool record_managed_zone(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,u64 serial,
         const IGameObject& zone,ALife::EHitType type,u16 bone,float power,const Fvector& dir)noexcept{
     try{return runtime().record_managed_zone(actor,pose,step,serial,zone,type,bone,power,dir);}catch(...){return false;}
+}
+inline bool probe_managed_stock_projectile()noexcept{
+    try{return runtime().probe_managed_stock_projectile();}catch(...){return false;}
 }
 template<class Visitor>bool visit_managed_solved(Visitor&& inspect){return runtime().visit_managed_solved(std::forward<Visitor>(inspect));}
 template<class Visitor>bool visit_managed_attention(Visitor&& inspect){return runtime().visit_managed_attention(std::forward<Visitor>(inspect));}

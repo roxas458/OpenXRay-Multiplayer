@@ -2,6 +2,7 @@
 #include "oxrmp/party_profile.hpp"
 #include "oxrmp/managed_wound.hpp"
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <optional>
 #include <vector>
@@ -36,9 +37,44 @@ struct Item {
     Kind kind{};
     std::uint16_t count{},condition{}; // 0..1000 (wear); stackables must be pristine
     std::uint8_t rounds{}; // loaded PM rounds, not included in loose ammunition count
+    // Actual PM stock wear may change by less than one displayed permille.
+    // Legacy V1..V3 values are quantized and never imply exact native bits.
+    std::optional<std::uint32_t> condition_bits{};
 };
 inline bool operator==(const Item& a,const Item& b){
-    return a.id==b.id&&a.kind==b.kind&&a.count==b.count&&a.condition==b.condition&&a.rounds==b.rounds;
+    return a.id==b.id&&a.kind==b.kind&&a.count==b.count&&a.condition==b.condition&&a.rounds==b.rounds&&a.condition_bits==b.condition_bits;
+}
+inline constexpr std::uint32_t max_condition_bits=0x3f800000u; // canonical binary32 +1.f
+inline std::optional<std::uint32_t> condition_word(float actual) noexcept{
+    const auto word=managed_wound::bits(actual);
+    return word<=max_condition_bits?std::optional<std::uint32_t>(word):std::nullopt;
+}
+inline std::optional<std::uint16_t> condition_permille(std::uint32_t word) noexcept{
+    if(word>max_condition_bits)return {};
+    return static_cast<std::uint16_t>(std::lround(managed_wound::value(word)*1000.f));
+}
+// Exact known value only; absent is not a native observation. Reject a word
+// inconsistent with the existing UI projection or on a non-PM item.
+inline std::optional<float> condition_value(const Item& row) noexcept{
+    if(row.kind!=Kind::pm||row.count!=1||!row.condition_bits)return {};
+    const auto projected=condition_permille(*row.condition_bits);
+    if(!projected||*projected!=row.condition)return {};
+    return managed_wound::value(*row.condition_bits);
+}
+// Actual restoration may intentionally use the older quantized materialization
+// when no exact word was saved. This helper never upgrades absent knowledge.
+inline std::optional<float> condition_float(const Item& row) noexcept{
+    if(row.condition_bits)return condition_value(row);
+    if(row.condition>1000)return {};
+    return row.condition*.001f;
+}
+// Called by a separately verified native PM provider after genuine stock
+// readback; not a durability or mutation permission by itself.
+inline bool exact_pm_condition(Item& row,float actual) noexcept{
+    if(row.kind!=Kind::pm||row.count!=1)return false;
+    const auto word=condition_word(actual);if(!word)return false;
+    const auto projected=condition_permille(*word);if(!projected)return false;
+    row.condition=*projected;row.condition_bits=*word;return true;
 }
 struct State {
     std::uint16_t health{1000},hand{},outfit{},detector{}; // 0 means no item equipped
@@ -54,6 +90,16 @@ inline bool operator==(const State& a,const State& b){
     return a.health==b.health&&a.hand==b.hand&&a.outfit==b.outfit&&a.detector==b.detector&&a.items==b.items&&a.money==b.money&&a.wounds==b.wounds;
 }
 inline bool retains_wound_knowledge(const State& before,const State& after) noexcept{return !before.wounds||after.wounds.has_value();}
+inline bool has_condition_knowledge(const State& state) noexcept{
+    return std::any_of(state.items.begin(),state.items.end(),[](const auto& item){return item.condition_bits.has_value();});
+}
+inline bool retains_condition_knowledge(const State& before,const State& after) noexcept{
+    for(const auto& old:before.items)if(old.condition_bits){
+        const auto item=std::find_if(after.items.begin(),after.items.end(),[&](const auto& row){return row.id==old.id;});
+        if(item!=after.items.end()&&(item->kind!=old.kind||!item->condition_bits))return false;
+    }
+    return true; // an actually removed item has no condition to retain
+}
 inline constexpr unsigned capacity=64;
 inline bool valid(const State& s){
     if(s.health>1000||s.items.size()>capacity||(s.wounds&&(!s.money||!managed_wound::valid(*s.wounds))))return false;
@@ -63,7 +109,7 @@ inline bool valid(const State& s){
         if(i.id<=previous||i.kind<Kind::medkit||i.kind>Kind::echo||!i.count||i.count>1024||i.condition>1000)return false;
         previous=i.id;total+=i.count;if(total>4096)return false;
         const bool single=i.kind==Kind::pm||i.kind==Kind::jacket||i.kind==Kind::echo;
-        if((single&&i.count!=1)||(!single&&i.condition!=1000)||i.rounds>(i.kind==Kind::pm?8u:0u))return false;
+        if((single&&i.count!=1)||(!single&&i.condition!=1000)||i.rounds>(i.kind==Kind::pm?8u:0u)||(i.condition_bits&&(!s.money||!condition_value(i))))return false;
         if(i.id==s.hand)hand=i.kind==Kind::pm;
         if(i.id==s.outfit)outfit=i.kind==Kind::jacket;
         if(i.id==s.detector)detector=i.kind==Kind::echo;
@@ -95,9 +141,13 @@ using Bytes=std::vector<std::uint8_t>;
 // V3 has a known balance AND known ordered wounds (including known empty):
 // after item rows, one count byte, one exact bleeding flag, then per wound
 // one bone byte and twelve little-endian binary32 words before the checksum.
+// V4 has at least one exact PM condition word. Header byte 7 is the wound
+// presence flag (0/1) in V4 only. After the item rows, a count byte and ordered
+// (logical row u16, exact condition u32) pairs precede the optional unchanged
+// V3 wound section. Old versions are emitted unchanged for unknown PM words.
 inline constexpr std::size_t fixed_bytes=8+32+4+8+4,currency_bytes=4,row_bytes=8,
-    wound_header_bytes=2,wound_row_bytes=1+4*managed_wound::hit_types,
-    max_bytes=fixed_bytes+currency_bytes+128+capacity*row_bytes+wound_header_bytes+managed_wound::max_rows*wound_row_bytes;
+    condition_header_bytes=1,condition_row_bytes=6,wound_header_bytes=2,wound_row_bytes=1+4*managed_wound::hit_types,
+    max_bytes=fixed_bytes+currency_bytes+128+capacity*row_bytes+condition_header_bytes+capacity*condition_row_bytes+wound_header_bytes+managed_wound::max_rows*wound_row_bytes;
 static_assert(max_bytes<=UINT16_MAX); // immutable group member size is a u16
 namespace detail {
 inline void put(Bytes& b,std::uint64_t x,unsigned n){
@@ -115,7 +165,8 @@ inline std::uint32_t check(const Bytes& b,std::size_t n){
 }
 inline Bytes encode(const Binding& key,const Record& r){
     if(!r.revision||!valid(r.state)||key.manifest().empty()||key.manifest().size()>128)return {};
-    Bytes b{'O','P','R','F',static_cast<std::uint8_t>(r.state.wounds?3:r.state.money?2:1),static_cast<std::uint8_t>(key.manifest().size()),static_cast<std::uint8_t>(r.state.items.size()),0};
+    const auto precise=static_cast<unsigned>(std::count_if(r.state.items.begin(),r.state.items.end(),[](const auto& i){return i.condition_bits.has_value();}));
+    Bytes b{'O','P','R','F',static_cast<std::uint8_t>(precise?4:r.state.wounds?3:r.state.money?2:1),static_cast<std::uint8_t>(key.manifest().size()),static_cast<std::uint8_t>(r.state.items.size()),static_cast<std::uint8_t>(precise&&r.state.wounds?1:0)};
     for(const auto& id:{key.campaign(),key.player()})for(auto v:id)detail::put(b,v,8);
     b.insert(b.end(),key.manifest().begin(),key.manifest().end());
     detail::put(b,r.revision,4);
@@ -124,6 +175,10 @@ inline Bytes encode(const Binding& key,const Record& r){
     for(const auto& i:r.state.items){
         detail::put(b,i.id,2);detail::put(b,static_cast<unsigned>(i.kind),1);detail::put(b,i.count,2);
         detail::put(b,i.condition,2);detail::put(b,i.rounds,1);
+    }
+    if(precise){
+        detail::put(b,precise,1);
+        for(const auto& i:r.state.items)if(i.condition_bits){detail::put(b,i.id,2);detail::put(b,*i.condition_bits,4);}
     }
     if(r.state.wounds){
         detail::put(b,r.state.wounds->rows.size(),1);
@@ -136,9 +191,14 @@ inline Bytes encode(const Binding& key,const Record& r){
 }
 inline std::optional<Record> decode(const Binding& key,const Bytes& b){
     if(b.size()<fixed_bytes||b.size()>max_bytes||b[0]!='O'||b[1]!='P'||b[2]!='R'||b[3]!='F'||
-       (b[4]!=1&&b[4]!=2&&b[4]!=3)||!b[5]||b[5]>128||b[5]!=key.manifest().size()||b[6]>capacity||b[7])return {};
-    const bool known=b[4]>=2,wound_known=b[4]==3;
-    const std::size_t base_size=fixed_bytes+(known?currency_bytes:0)+b[5]+row_bytes*b[6];
+       (b[4]!=1&&b[4]!=2&&b[4]!=3&&b[4]!=4)||!b[5]||b[5]>128||b[5]!=key.manifest().size()||b[6]>capacity||(b[4]!=4&&b[7])||b[7]>1)return {};
+    const bool known=b[4]>=2,precise=b[4]==4,wound_known=b[4]==3||(precise&&b[7]);
+    std::size_t base_size=fixed_bytes+(known?currency_bytes:0)+b[5]+row_bytes*b[6];
+    if(precise){
+        if(b.size()<base_size+condition_header_bytes)return {};
+        const auto count=b[base_size-4];if(!count||count>b[6])return {};
+        base_size+=condition_header_bytes+count*condition_row_bytes;
+    }
     if(wound_known){
         if(b.size()<base_size+wound_header_bytes)return {};
         const auto wound_pos=base_size-4;
@@ -159,6 +219,15 @@ inline std::optional<Record> decode(const Binding& key,const Bytes& b){
     for(unsigned i=0;i<b[6];++i){
         Item entry;entry.id=u16();entry.kind=static_cast<Kind>(detail::get(b,pos,1));entry.count=u16();
         entry.condition=u16();entry.rounds=static_cast<std::uint8_t>(detail::get(b,pos,1));r.state.items.push_back(entry);
+    }
+    if(precise){
+        const auto count=static_cast<unsigned>(detail::get(b,pos,1));std::uint16_t previous=0;
+        for(unsigned n=0;n<count;++n){
+            const auto id=u16();if(id<=previous)return {};
+            const auto item=std::find_if(r.state.items.begin(),r.state.items.end(),[&](const Item& row){return row.id==id;});
+            if(item==r.state.items.end()||item->kind!=Kind::pm||item->condition_bits)return {};
+            item->condition_bits=static_cast<std::uint32_t>(detail::get(b,pos,4));previous=id;
+        }
     }
     if(wound_known){
         managed_wound::Snapshot wound;

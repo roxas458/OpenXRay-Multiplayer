@@ -29,13 +29,13 @@ public:
         if(key>=down_.size())return;
         if(!pressed){down_[key]=false;return;}
         if(down_[key])return;
-        down_[key]=true;if(!ready()||input_)return;
+        down_[key]=true;if(!ready()||view_->status==nd::Status::recovery||input_)return;
         if(!key&&!active())input_=Intent{nd::Verb::begin,0,0};
         else if(key==9&&active())input_=Intent{nd::Verb::cancel,view_->token,0};
         else if(key>=1&&key<=8&&active()&&key<=view_->options.size()&&painted_token_==view_->token&&key<=painted_rows_)input_=Intent{nd::Verb::choose,view_->token,static_cast<std::uint8_t>(key-1)};
     }
     std::optional<Intent> take()noexcept{
-        auto request=input_;input_.reset();if(!request||!ready())return {};
+        auto request=input_;input_.reset();if(!request||!ready()||view_->status==nd::Status::recovery)return {};
         if(request->verb==nd::Verb::begin)return active()?std::nullopt:request;
         return active()&&request->token==view_->token&&request->row<view_->options.size()?request:std::nullopt;
     }

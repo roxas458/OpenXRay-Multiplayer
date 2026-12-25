@@ -7,7 +7,7 @@
 #include <thread>
 using namespace oxrmp;
 using namespace std::chrono;
-namespace ng=native_guest_actor;namespace nr=native_guest_role;namespace nd=native_guest_dialogue;
+namespace ng=native_guest_actor;namespace nr=native_guest_role;namespace nd=native_guest_dialogue;namespace na=native_guest_action;
 #define CHECK(x) do{if(!(x))throw std::runtime_error(std::string("game stream line ")+std::to_string(__LINE__)+": " #x);}while(false)
 // Test-only native evidence source, not a stock CSE or actual game clock. The
 // real native Registry/Level fixture separately proves host-owned sampling.
@@ -115,6 +115,19 @@ int main(int argc,char** argv)try{
     CHECK(!guest.subscribe_native_guest_dialogue(o,wrong,grant,local)&&!legacy.subscribe_native_guest_dialogue(lo,member,grant,local));
     wait("OV7 subscribe", [&]{tick();return guest.subscribe_native_guest_dialogue(o,member,grant,local);});
     wait("OV7 subscription receipt", [&]{tick();const auto r=guest.native_guest_dialogue_view(o,member,grant,local);return r&&r->status==nd::Status::idle;});
+    // Real reliable lanes with a first-armed shaped receipt. The fixture
+    // supplies the exact owner outcome; it is not a retail inventory grant.
+    CHECK(host.enable_native_guest_action_host(na::weapon_caps));
+    auto weapon_view=[&]{return guest.native_guest_action_view(o,member,grant,local);};
+    wait("OV11 first-armed subscribe",[&]{tick();return guest.subscribe_native_guest_action(o,member,grant,local);});
+    wait("OV11 initial owner receipt",[&]{tick();(void)guest.subscribe_native_guest_action(o,member,grant,local);return host.handle_native_guest_action(*lease,[&](const na::Accepted& req){
+        CHECK(na::subscription(req.request().verb)&&req.request().ordinal==0);return na::Outcome{na::Status::idle,1,true,na::weapon_caps,2,true,{true,true,false,0,8}};});});
+    wait("OV11 first-armed readback",[&]{tick();auto a=weapon_view();return a&&a->status==na::Status::idle&&a->weapon.known&&a->weapon.reserve==8;});
+    wait("send native R before dialogue",[&]{tick();return guest.submit_native_guest_action(o,member,grant,local,na::Verb::reload_pm);});
+    CHECK(!guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::begin,0,0)); // R still in flight, no stale E
+    wait("R owner fixture effect",[&]{tick();return host.handle_native_guest_action(*lease,[&](const na::Accepted& req){
+        CHECK(req.request().verb==na::Verb::reload_pm);return na::Outcome{na::Status::applied,1,true,0,2,true,{true,true,false,8,0}};});});
+    wait("R definitive receipt permits dialogue",[&]{tick();auto a=weapon_view();return a&&a->status==na::Status::applied&&a->weapon.rounds==8&&a->weapon.reserve==0;});
     unsigned handled=0;nd::Contact contact{41,npc.story,npc.id,"Guide"};
     if(!transit){
         // The following deliberately withheld owner poll must start with
@@ -125,6 +138,7 @@ int main(int argc,char** argv)try{
             return fresh&&fresh->sequence>game_before->sequence&&host.native_guest_role_current(*lease);});
     }
     wait("targetless BEGIN", [&]{tick();return guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::begin,0,0);});
+    CHECK(!guest.submit_native_guest_action(o,member,grant,local,na::Verb::equip_pm)); // E outstanding, no native T
     // Real reliable delivery jitter: the first successfully sent request is
     // held until its client-side 100ms cooldown has elapsed. The host may
     // admit it much later than the guest sent it. A legitimate following
@@ -141,6 +155,7 @@ int main(int argc,char** argv)try{
         ++handled;return nd::Outcome{nd::Status::offered,contact,101,{"Ask about work"},{},{}};
     });});
     wait("recipient offer", [&]{tick();auto offer=guest.native_guest_dialogue_view(o,member,grant,local);return offer&&offer->status==nd::Status::offered&&offer->token==101;});
+    CHECK(!guest.submit_native_guest_action(o,member,grant,local,na::Verb::equip_pm)); // actual offered quest remains exact
     CHECK(!guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::choose,102,0)&&
           !guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::choose,101,1));
     wait("choice", [&]{tick();return guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::choose,101,0);});
@@ -169,6 +184,11 @@ int main(int argc,char** argv)try{
         CHECK(a.request().token==102&&a.request().row==1);++handled;return nd::Outcome{nd::Status::closed,contact,0,{},"No",{}};
     });});
     wait("closed reply", [&]{tick();auto r=guest.native_guest_dialogue_view(o,member,grant,local);return r&&r->status==nd::Status::closed;});
+    wait("T after exact closed dialogue",[&]{tick();return guest.submit_native_guest_action(o,member,grant,local,na::Verb::equip_pm);});
+    wait("T owner fixture effect",[&]{tick();return host.handle_native_guest_action(*lease,[&](const na::Accepted& req){
+        CHECK(req.request().verb==na::Verb::equip_pm);return na::Outcome{na::Status::applied,1,true,0,2,true,{true,true,true,8,0}};});});
+    wait("T definitive hand receipt",[&]{tick();auto a=weapon_view();return a&&a->status==na::Status::applied&&a->weapon.hand&&a->weapon.rounds==8;});
+
     CHECK(handled==3&&!guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::choose,102,1));
     std::cout<<"OV7_MANAGED_ENET_OK actual ACK gate, exact owner choices, host and guest speech, no pending/legacy/Ready\n";
     {
@@ -293,6 +313,15 @@ int main(int argc,char** argv)try{
     role=fixture3.role(*lease,member,*host.native_guest_role_request(*lease),[&]()->std::optional<nr::Solved>{return sample_role;});
     wait("third role candidate",[&]{++sample_role.step;drive();return bool(guest.native_guest_role_view(o,member,grant,local3));});
     CHECK(guest.acknowledge_native_guest_role(o,member,grant,local3));wait("third ACK",[&]{++sample_role.step;drive();return bool(host.native_guest_role_current(*lease));});
+    auto tick3=[&]{++sample_role.step;drive();if(guest.native_guest_role_view(o,member,grant,local3))CHECK(guest.acknowledge_native_guest_role(o,member,grant,local3));};
+    CHECK(host.enable_native_guest_dialogue_host());
+    wait("third dialogue subscription",[&]{tick3();return guest.subscribe_native_guest_dialogue(o,member,grant,local3);});
+    wait("third dialogue idle",[&]{tick3();auto q=guest.native_guest_dialogue_view(o,member,grant,local3);return q&&q->status==nd::Status::idle;});
+    wait("third dialogue begin",[&]{tick3();return guest.submit_native_guest_dialogue(o,member,grant,local3,nd::Verb::begin,0,0);});
+    wait("native uncertain owner result",[&]{tick3();return host.handle_native_guest_dialogue(*lease,[&](const nd::Accepted&){return nd::Outcome{nd::Status::recovery,{},{},{},{},{}};});});
+    wait("terminal dialogue receipt",[&]{tick3();auto q=guest.native_guest_dialogue_view(o,member,grant,local3);return q&&q->status==nd::Status::recovery;});
+    CHECK(!guest.submit_native_guest_dialogue(o,member,grant,local3,nd::Verb::begin,0,0));
+
     wait("stalled physical solver",[&]{drive();auto r=guest.native_guest_role_view(o,member,grant,local3);if(r)CHECK(guest.acknowledge_native_guest_role(o,member,grant,local3));return !host.native_guest_role_current(*lease);});
     CHECK(!host.publish_native_guest_role(role)&&!host.native_guest_only_party_member(*lease));
     std::cout<<"NATIVE_MANAGED_ROLE_ENET_OK actual role request, independently verified host source, repeated exact scoped ACK, own movement/jump/expiry, proof loss and no stock Ready\n";

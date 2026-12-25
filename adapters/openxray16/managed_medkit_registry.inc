@@ -35,6 +35,9 @@ static native_guest_action::Caps managed_supply_caps(const guest_story::Scope& e
     // and independently bound provider, not a feature flag or wire label.
     if(pending_inventory::managed_reload_pm_provider_available(exact))caps|=na::reload_pm_cap;
     if(pending_inventory::managed_pm_hand_provider_available(exact))caps|=na::equip_pm_cap|na::holster_pm_cap;
+    // A real bound PM owner can re-read the same private bag when the
+    // previous request was definitively refused, without repeating it.
+    if(caps&(na::reload_pm_cap|na::equip_pm_cap|na::holster_pm_cap))caps|=na::refresh_weapon_cap;
     return caps;
 }
 static native_guest_action::Outcome world_drop_outcome(const managed_supply::world_drop::Outcome& result){
@@ -93,6 +96,7 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         const auto denied=known_supply_outcome(na::Status::denied,*before);
         const auto caps=managed_supply_caps(*admitted);
         if(na::subscription(verb))return known_supply_outcome(na::Status::idle,*before,caps);
+        if(verb==na::Verb::refresh_weapon)return (caps&na::refresh_weapon_cap)?known_supply_outcome(na::Status::applied,*before):denied;
         if(row->managed->medkit.active()||row->managed->medkit_fault)return denied;
         // Negotiated R/equip/holster are actual owner-only stock magazine
         // and idle slot operations. No arbitrary target, ammo count, stock

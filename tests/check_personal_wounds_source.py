@@ -14,9 +14,9 @@ ordered(p,'std::optional<managed_wound::Snapshot> wounds','a.wounds==b.wounds','
 assert '.wounds' not in between(p,'inline State managed_starter()','struct Record')
 ordered(p,'wound_header_bytes=2','wound_row_bytes=1+4*managed_wound::hit_types','managed_wound::max_rows*wound_row_bytes','static_assert(max_bytes<=UINT16_MAX)')
 enc=between(p,'inline Bytes encode(','inline std::optional<Record> decode(')
-ordered(enc,'!valid(r.state)','r.state.wounds?3:r.state.money?2:1','if(r.state.money)','i.condition,2','i.rounds,1','if(r.state.wounds)','wounds->rows.size()','wounds->bleeding','row.bone','row.size_bits','detail::check(b,b.size())')
+ordered(enc,'!valid(r.state)','precise?4:r.state.wounds?3:r.state.money?2:1','if(r.state.money)','i.condition,2','i.rounds,1','if(r.state.wounds)','wounds->rows.size()','wounds->bleeding','row.bone','row.size_bits','detail::check(b,b.size())')
 dec=p[p.index('inline std::optional<Record> decode('):]
-ordered(dec,'b.size()<fixed_bytes','b[4]!=1&&b[4]!=2&&b[4]!=3','b[7]','known=b[4]>=2','wound_known=b[4]==3','base_size','b.size()<base_size+wound_header_bytes','wound_pos=base_size-4','rows>managed_wound::max_rows','b[wound_pos+1]>1','b.size()!=base_size+wound_header_bytes+rows*wound_row_bytes','checksum','if(known)r.state.money','entry.rounds','if(wound_known)','wound.rows.reserve','r.state.wounds=std::move(wound)','pos!=b.size()-4','valid(r.state)')
+ordered(dec,'b.size()<fixed_bytes','b[4]!=1&&b[4]!=2&&b[4]!=3&&b[4]!=4','b[7]','known=b[4]>=2','wound_known=b[4]==3||(precise&&b[7])','base_size','b.size()<base_size+wound_header_bytes','wound_pos=base_size-4','rows>managed_wound::max_rows','b[wound_pos+1]>1','b.size()!=base_size+wound_header_bytes+rows*wound_row_bytes','checksum','if(known)r.state.money','entry.rounds','if(wound_known)','wound.rows.reserve','r.state.wounds=std::move(wound)','pos!=b.size()-4','valid(r.state)')
 store=read('core/src/personal_profile_store.cpp')
 assert 'retains_wound_knowledge(old->state,*next)' in store and 'retains_wound_knowledge(prior->state,member.state)' in store
 assert 'group_row+max_bytes' in store and 'row.size()>max_bytes' in store and 'n>max_bytes' in store

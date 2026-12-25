@@ -1,0 +1,103 @@
+#include "oxrmp/personal_profile_store.hpp"
+#include "managed_supply_checkpoint.hpp"
+#include "managed_pm_reload.hpp"
+#include "managed_pm_hand.hpp"
+#include "oxrmp/campaign.hpp"
+#include <chrono>
+#include <filesystem>
+#include <iostream>
+using namespace oxrmp;
+namespace p=personal;namespace rl=managed_supply::reload;namespace ph=managed_supply::hand;namespace fs=std::filesystem;
+#define CHECK(x) do{if(!(x)){std::cerr<<"precise private condition line "<<__LINE__<<": " #x "\n";return 1;}}while(false)
+int main(){
+    const party_profile::World world{{11,12},{13,14}};
+    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,"wear"),wire_version};
+    const p::Guid campaign{1,2};auto fox=p::bind_guest(profile,campaign,{3,4}),raven=p::bind_guest(profile,campaign,{5,6});CHECK(fox&&raven);
+    auto old=p::managed_armed_starter();CHECK(!old.hand&&!old.wounds&&!old.items.front().condition_bits);
+    auto v1=p::encode(*fox,{1,p::starter()}),v2=p::encode(*fox,{1,old});
+    auto wound_before=old;wound_before.wounds=managed_wound::Snapshot{};
+    auto v3=p::encode(*fox,{1,wound_before});
+    CHECK(v1[4]==1&&v2[4]==2&&v3[4]==3);
+    for(const auto* blob:{&v1,&v2,&v3}){auto rec=p::decode(*fox,*blob);CHECK(rec&&!rec->state.items.front().condition_bits&&p::encode(*fox,*rec)==*blob);}
+    CHECK(!p::condition_value(old.items.front())&&p::condition_float(old.items.front())==1.f);
+    auto precise=old;CHECK(p::exact_pm_condition(precise.items.front(),.9999f));
+    CHECK(precise.items.front().condition==1000&&precise.items.front().condition_bits&&p::condition_float(precise.items.front())==.9999f&&!(precise==old));
+    auto precise_next=precise;CHECK(p::exact_pm_condition(precise_next.items.front(),.9998f));
+    CHECK(precise_next.items.front().condition==precise.items.front().condition&&!(precise_next==precise));
+    const auto v4=p::encode(*fox,{2,precise}),v4b=p::encode(*fox,{2,precise_next});
+    CHECK(v4[4]==4&&!v4[7]&&v4!=v4b&&p::decode(*fox,v4)->state==precise&&p::encode(*fox,*p::decode(*fox,v4))==v4&&!p::decode(*raven,v4));
+    auto both=precise;both.wounds=managed_wound::Snapshot{};managed_wound::Row wound{};wound.bone=2;wound.size_bits[7]=managed_wound::bits(.00123f);both.wounds->rows.push_back(wound);
+    auto v4w=p::encode(*fox,{2,both});CHECK(v4w[4]==4&&v4w[7]==1&&p::decode(*fox,v4w)->state==both&&p::encode(*fox,*p::decode(*fox,v4w))==v4w);
+    for(const auto* blob:{&v4,&v4w})for(std::size_t n=0;n<blob->size();++n)CHECK(!p::decode(*fox,{blob->begin(),blob->begin()+n}));
+    auto repair=[](p::Bytes bytes){bytes.resize(bytes.size()-4);p::detail::put(bytes,p::detail::check(bytes,bytes.size()),4);return bytes;};
+    const auto at=v2.size()-4;
+    for(auto invalid:{std::uint32_t{0x80000000u},std::uint32_t{0xbf800000u},std::uint32_t{0x7f800000u},std::uint32_t{0x7fc00000u},std::uint32_t{0x3f800001u},std::uint32_t{0x3f000000u}}){
+        auto bad=precise;bad.items.front().condition_bits=invalid;CHECK(!p::valid(bad)&&p::encode(*fox,{2,bad}).empty());
+        auto corrupt=v4;for(unsigned i=0;i<4;++i)corrupt[at+p::condition_header_bytes+2+i]=static_cast<std::uint8_t>(invalid>>(8*i));
+        CHECK(!p::decode(*fox,repair(corrupt)));
+    }
+    auto malformed=v4;malformed[at]=0;CHECK(!p::decode(*fox,repair(malformed)));
+    malformed=v4;malformed[at]=65;CHECK(!p::decode(*fox,repair(malformed)));
+    malformed=v4;malformed[at+1]=2;CHECK(!p::decode(*fox,repair(malformed))); // ammo row cannot have PM wear
+    malformed=v4;malformed[at+1]=99;CHECK(!p::decode(*fox,repair(malformed)));
+    malformed=v4;malformed[7]=1;CHECK(!p::decode(*fox,repair(malformed))); // missing declared wounds
+    malformed=v4w;malformed[7]=0;CHECK(!p::decode(*fox,repair(malformed))); // extra extension
+    malformed=v4;malformed[7]=2;CHECK(!p::decode(*fox,repair(malformed)));
+    malformed=v4;malformed[4]=3;CHECK(!p::decode(*fox,repair(malformed)));
+    auto bad=old;bad.items[1].condition_bits=managed_wound::bits(1.f);CHECK(!p::valid(bad));
+    bad=precise;bad.money.reset();CHECK(!p::valid(bad));
+    auto two=precise;two.items.push_back({6,p::Kind::pm,1,1000,0});CHECK(p::exact_pm_condition(two.items.back(),.5f));
+    const auto multi=p::encode(*fox,{2,two});CHECK(multi[at+p::row_bytes]==2&&p::decode(*fox,multi)->state==two);
+    malformed=multi;const auto ext=at+p::row_bytes;malformed[ext+p::condition_header_bytes+p::condition_row_bytes]=1;CHECK(!p::decode(*fox,repair(malformed))); // duplicate exact row ID
+    CHECK(!pending_inventory::legacy_state(precise)&&!p::retains_condition_knowledge(precise,old));
+    // Same exact owner-carried item: R/T/Y change rounds, reserve or hand,
+    // never its condition and never grant a second item on re-enrollment.
+    const auto r=rl::project(precise);CHECK(r&&r->after.items.front().condition_bits==precise.items.front().condition_bits&&r->after.items.front().rounds==8&&!rl::project(r->after));
+    const auto t=ph::project(r->after,true);CHECK(t&&t->hand==1&&t->items==r->after.items);
+    const auto y=ph::project(*t,false);CHECK(y&&y->hand==0&&y->items==t->items);
+    const auto root=fs::temp_directory_path()/("oxrmp-pm-wear-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    CHECK(fs::create_directory(root));struct Clean{fs::path d;~Clean(){std::error_code e;fs::remove_all(d,e);}}clean{root};
+    const p::Store store(root);
+    CHECK(store.join(*fox,p::Arrival::first,p::StarterKit::managed_armed).status==p::Status::created&&store.join(*raven,p::Arrival::first).status==p::Status::created);
+    const p::CheckpointKey first{campaign_level_id(profile.adapter),111,500},second{first.level,222,500},third{first.level,333,500};
+    CHECK(store.seal_checkpoint(profile,campaign,first,{{*fox,1,old}}).status==p::Status::created);
+    managed_supply::Handoff custody;const managed_supply::Source source{profile,campaign,first,{*fox,1,old}};lifetime::Owner initial,rejoin;
+    CHECK(custody.acquire(source,initial.mark())==old&&custody.retire(initial.mark(),*t));
+    CHECK(custody.acquire(source,rejoin.mark())==*t); // no new starter/box after transient reconnect
+    auto forgotten=*y;forgotten.items.front().condition_bits.reset();
+    CHECK(!custody.retire(rejoin.mark(),forgotten)&&!custody.snapshot_live(source,rejoin.mark(),forgotten));
+    // A plausible shape is not evidence that the actual previously owned
+    // PM/box/rounds can be replaced during transient custody.
+    auto dupe=*y;dupe.items.insert(dupe.items.begin()+1,{2,p::Kind::ammo9x18,1,1000,0});
+    CHECK(pending_inventory::managed_state(dupe)&&!custody.retire(rejoin.mark(),dupe)&&!custody.snapshot_live(source,rejoin.mark(),dupe));
+    auto replayed_starter=*y;replayed_starter.items.front().rounds=0;replayed_starter.items.insert(replayed_starter.items.begin()+1,{2,p::Kind::ammo9x18,8,1000,0});
+    CHECK(pending_inventory::managed_state(replayed_starter)&&!custody.retire(rejoin.mark(),replayed_starter)); // same total but retired box revived
+    auto replacement=*y;replacement.items.front().id=2;CHECK(pending_inventory::managed_state(replacement)&&!custody.retire(rejoin.mark(),replacement));
+    auto gone=*y;gone.items.erase(gone.items.begin());CHECK(pending_inventory::managed_state(gone)&&!custody.retire(rejoin.mark(),gone));
+    auto repaired=*y;CHECK(p::exact_pm_condition(repaired.items.front(),1.f)&&!custody.retire(rejoin.mark(),repaired));
+    CHECK(custody.retire(rejoin.mark(),*y));
+    // One closed weapon spend can reduce rounds and exact wear; following
+    // a disconnect the same-live prior is that audited spend, not the world
+    // snapshot's starter. This value check is never permission to fire.
+    const p::CheckpointKey loaded_key{first.level,444,500};
+    CHECK(store.seal_checkpoint(profile,campaign,loaded_key,{{*fox,1,*t}}).status==p::Status::created);
+    managed_supply::Handoff spent_custody;const managed_supply::Source loaded_source{profile,campaign,loaded_key,{*fox,1,*t}};
+    lifetime::Owner spent_owner,spent_rejoin;
+    auto spent=*t;--spent.items.front().rounds;CHECK(p::exact_pm_condition(spent.items.front(),.9998f));
+    CHECK(spent_custody.acquire(loaded_source,spent_owner.mark())==*t&&spent_custody.retire(spent_owner.mark(),spent));
+    CHECK(spent_custody.acquire(loaded_source,spent_rejoin.mark())==spent&&!spent_custody.retire(spent_rejoin.mark(),*t));
+    CHECK(spent_custody.retire(spent_rejoin.mark(),spent));
+    const auto current=custody.snapshot(source);CHECK(current&&current->members.front().state==*y);
+    CHECK(store.seal_checkpoint(profile,campaign,first,current->members).status==p::Status::conflict); // identical stock bytes, different private state
+    CHECK(store.seal_checkpoint(profile,campaign,second,current->members).status==p::Status::created);
+    CHECK(store.load_checkpoint(profile,campaign,first).members.front().state==old&&store.load_checkpoint(profile,campaign,second).members.front().state==*y);
+    managed_supply::Handoff actual_rollback;lifetime::Owner new_world;
+    CHECK(actual_rollback.acquire(source,new_world.mark())==old); // genuine new-world old checkpoint is an intentional rollback
+    const auto returning=pending_inventory::prepare(store,profile,campaign,second,*fox,pending_inventory::Approval::first,[](){return true;},true,nullptr,p::StarterKit::managed_armed,[](){return false;});
+    CHECK(returning&&returning->front().state==*y); // even first mode cannot mint again
+    CHECK(store.update(*fox,1,*y).status==p::Status::updated&&store.update(*fox,2,forgotten).status==p::Status::conflict);
+    CHECK(store.seal_checkpoint(profile,campaign,third,{{*fox,2,forgotten}}).status==p::Status::conflict);
+    CHECK(store.seal_checkpoint(profile,campaign,third,{{*fox,2,*t},{*raven,1,p::starter()}}).status==p::Status::created);
+    const auto later=store.load_checkpoint(profile,campaign,third);CHECK(later.members.size()==2&&later.members.front().state==*t&&later.members[1].state==p::starter());
+    std::cout<<"PERSONAL_PM_CONDITION_OK V1/V2/V3 unchanged, exact V4 wear+optional wounds, R/T/Y custody and rejoin, immutable rollback, no starter replay\n";
+}

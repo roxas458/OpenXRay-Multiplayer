@@ -35,11 +35,13 @@ inline void draw(managed_dialogue_panel::Panel& panel){
         line(journal_view::tr(ru,"Esc: end conversation",u8"Esc: завершить разговор"),y,bottom,1);
     }else{
         const auto status=panel.view()->status;
-        if(status==native_guest_dialogue::Status::denied||status==native_guest_dialogue::Status::stale)
-            line(journal_view::tr(ru,"Dialogue unavailable. Move closer and try again.",u8"Диалог недоступен. Подойдите ближе и повторите."),y,bottom);
-        else if(status==native_guest_dialogue::Status::recovery)
-            line(journal_view::tr(ru,"Shared recovery required.",u8"Требуется общее восстановление."),y,bottom);
-        line(journal_view::tr(ru,"E: talk to nearby NPC",u8"E: поговорить с NPC рядом"),y,bottom);
+        if(status==native_guest_dialogue::Status::recovery)
+            line(journal_view::tr(ru,"Shared recovery required. Do not retry the dialogue.",u8"Требуется общее восстановление. Не повторяйте диалог."),y,bottom);
+        else{
+            if(status==native_guest_dialogue::Status::denied||status==native_guest_dialogue::Status::stale)
+                line(journal_view::tr(ru,"Dialogue unavailable. Wait for inventory actions or move closer and try again.",u8"Диалог недоступен. Дождитесь ответа на действие с предметом или подойдите ближе."),y,bottom);
+            line(journal_view::tr(ru,"E: talk to nearby NPC",u8"E: поговорить с NPC рядом"),y,bottom);
+        }
     }
     font->SetColor(old);
 }

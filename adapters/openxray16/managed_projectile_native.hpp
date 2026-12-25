@@ -3,6 +3,7 @@
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "Level_Bullet_Manager.h"
 #include "native_guest_host_runtime.hpp"
+#include "native_guest_lifecycle.hpp"
 #include "runtime_api.hpp"
 #include "checkpoint_hooks.hpp"
 #include "campaign_native.hpp"
@@ -27,6 +28,8 @@ struct Frame {native_guest_actor::Observation actor;std::uint64_t epoch{},step{}
 // projectile worker has no hint and may not query the private Registry.
 thread_local std::optional<Frame> hint;
 thread_local std::uint64_t collision_serial{};
+struct GuestProbe {std::uint64_t epoch{};std::uintptr_t scene{};Clock::time_point at{};bool ready{};};
+thread_local std::optional<GuestProbe> guest_probe;
 // Conservative exact invalidation: any native CGameObject destruction can
 // recycle a sender/weapon ID/address. No delayed projectile survives it as
 // a managed damage candidate. Ordinary bullets remain unaffected.
@@ -167,7 +170,17 @@ void stock_destroyed() noexcept{
 void refresh_owner_frame() noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     clear();try{
-        if(!allowed_world())return;std::optional<Frame> observed;
+        if(!allowed_world()){guest_probe.reset();return;}
+        const auto now=Clock::now();const auto epoch=native::connection_epoch();const auto scene=address(g_pGameLevel);
+        // Bounded diagnostics only: discard the actual detached SBullet
+        // immediately, no projectile world admission or cached shot grant.
+        if(!guest_probe||guest_probe->epoch!=epoch||guest_probe->scene!=scene||now<guest_probe->at||now-guest_probe->at>=std::chrono::milliseconds(250)){
+            const bool ready=native_guest_host_runtime::probe_managed_stock_projectile();
+            if(!guest_probe||guest_probe->epoch!=epoch||guest_probe->scene!=scene||guest_probe->ready!=ready)
+                Msg("OXRMP managed PM: actual stock projectile source %s (world discharge not admitted)",ready?"current":"unavailable");
+            guest_probe=GuestProbe{epoch,scene,now,ready};
+        }
+        std::optional<Frame> observed;
         const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
             const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
             if(!solved.step||!(pose.body==solved.body)||pose.pitch!=solved.pitch||!guest.g_Alive()||!pose.body.health||guest.ID()!=pose.id||entity.ID!=pose.id||
@@ -186,6 +199,21 @@ bool synchronous_owner_frame() noexcept{
     try{return current_hint(true);}catch(...){return false;}
 #else
     return false;
+#endif
+}
+bool block_private_discharge(std::uint16_t sender,std::uint16_t weapon) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    // Never let a current private actor or private native CSE child ID take
+    // the stock AddBullet/GE_HIT route. The generic server hit path rejects
+    // those rows; ordinary NPC/actor0 projectiles remain unchanged. No
+    // public net_Find exposure, alias to actor0 or delayed guest pointer.
+    if(!g_pGameLevel||!Level().Server)return false;
+    auto* server=Level().Server;
+    const auto blocked=[&](u16 id){return id!=UINT16_MAX&&
+        (Level().Objects.OXRMP_IsHostParticipantID(id)||native_guest_lifecycle::engine_exclude_connect(server,id,server->ID_to_entity(id)));};
+    return blocked(sender)||blocked(weapon);
+#else
+    (void)sender;(void)weapon;return false;
 #endif
 }
 void born(SBullet& bullet) noexcept{

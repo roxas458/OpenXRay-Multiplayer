@@ -144,3 +144,30 @@ actual state: move only the verified reserve into the magazine, or preserve
 counts while changing the real hand state. An unresolved action cannot be
 retried implicitly or inherited by a new lease. R denotes a magazine refill,
 not the native stock reload animation. These actions do not add firing.
+
+**Exact receipt recovery.** An already applied, synchronous native result
+can outlive a brief gap in the *original issued ACK age* while its exact
+socket and role remain live. Its consumed ordinal/result is retained, and
+only a freshly acknowledged grant can send the queued response. The guest
+also retains a reliable historical result across a temporary local actor/game
+observation gap, but displays it or admits another action only under its
+fresh exact role. An expired unconsumed ordinal reports definite `stale`,
+never executes later. U explicitly refreshes the same verified private bag
+through its read-only provider, after a definitive stale/denied result. It
+never retries an unresolved mutation. A native terminal recovery fences
+further mutations for that role. Inventory actions and pending/active original
+dialogue are mutually exclusive because both may change the same private bag.
+
+The local OV7 conversation lane and the OV11 inventory lane now use mutually
+exclusive native mutation admission. An unresolved R/T/Y or supply request
+cannot be overtaken by an original guest dialogue, and a pending E or a live
+offer cannot be overtaken by an inventory mutation. Both guest submission and
+host owner-frame admission independently check this boundary. Read-only
+ordinal-zero subscriptions remain separate. A conflicting request from an
+older client receives its exact definitive stale/denied ordinal without
+running a native effect. A definitive normal closure permits new actions; an
+uncertain native recovery receipt fences both mutation lanes until the exact
+role/world is replaced or recovery is resolved. The complete actual bag proof
+still includes every gear row, active hand, ammunition, condition, money and
+native item identity. First-armed R/T/Y projections therefore invalidate only
+the old choice, not subsequent supported original info and finite-money tasks.

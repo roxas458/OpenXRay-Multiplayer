@@ -27,12 +27,12 @@ assert 'n!=header+5' in codec and 'receipt_size(supplies,weapon)' in codec
 assert 'start(r.weapon?4:r.supplies?3:2,r.ack)' in codec and 'if(r.supplies)' in codec
 assert '(!r.supplies' in codec and 'bandages_known' in codec
 assert 'bandage_verb(v)&&!o.bandages_known' in codec
-assert 'na::same_ack(*ack,req->ack)' in impl and 'req->ordinal!=a.seen+1' in impl and 'na::capability(req->verb)' in impl
+assert 'na::same_ack(*retained,req->ack)' in impl and 'req->ordinal!=a.seen+1' in impl and 'na::capability(req->verb)' in impl
 assert 'native_guest_action::weapon_caps' in endpoint and 'view->capabilities&na::capability(verb)' in endpoint
 assert 'na::matches_verb(a.deferred->verb,value)' in endpoint and 'na::matches_verb(native_guest_action_outstanding->verb,reply->value)' in impl
 assert 'a.deferred=*request' in endpoint and 'native_guest_action_outstanding.reset()' not in endpoint
 assert 'SDL_SCANCODE_F' in viewer[viewer.index('if(persistent_mode_&&(key==SDL_SCANCODE_H'):viewer.index('if(persistent_mode_&&persistent_.managed())')]
-assert 'Verb::pickup_medkit' in viewer and 'held_[slot]' in panel and 'std::array<bool,10>' in panel
+assert 'Verb::pickup_medkit' in viewer and 'held_[slot]' in panel and 'std::array<bool,11>' in panel
 assert 'SDL_SCANCODE_B' in viewer and 'SDL_SCANCODE_N' in viewer and 'Verb::drop_bandage' in viewer and 'Verb::pickup_bandage' in viewer
 assert 'na::pickup_medkit_cap' in display and 'Medkit picked up' in display
 assert 'Bandage dropped' in display and 'Bandage picked up' in display and 'bandages_known' in display
