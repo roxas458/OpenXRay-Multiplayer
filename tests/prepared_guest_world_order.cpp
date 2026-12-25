@@ -1,5 +1,6 @@
 #include "prepared_guest_world_order.hpp"
 #include <stdexcept>
+#include <string>
 #include <iostream>
 #include <vector>
 using namespace oxrmp::guest_world;
