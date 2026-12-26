@@ -13,18 +13,20 @@ def armor_preview_edits(data):
         raise SystemExit('Unexpected stock outfit armor wear call sites')
     body=body.replace(b'        Hit(hit_power, hit_type);',b'        apply_wear(hit_power);').replace(b'        Hit(NewHitPower, hit_type);',b'        apply_wear(NewHitPower);')
     body=replace(body,armor_signature,armor_signature+'''
-    return OXRMP_HitThroughArmor(hit_power, element, ap, add_wound, hit_type, nullptr);
+    return OXRMP_HitThroughArmor(hit_power, element, ap, add_wound, hit_type, nullptr, nullptr);
 }
 
-float CCustomOutfit::OXRMP_HitThroughArmor(float hit_power, s16 element, float ap, bool& add_wound, ALife::EHitType hit_type, float* preview_condition)
+float CCustomOutfit::OXRMP_HitThroughArmor(float hit_power, s16 element, float ap, bool& add_wound, ALife::EHitType hit_type, float* preview_condition, float* preview_wear_input)
 {
     if (preview_condition) *preview_condition=GetCondition();
+    if (preview_wear_input) *preview_wear_input=-1.f;
     const auto apply_wear=[&](float power)
     {
         if (!preview_condition) { Hit(power, hit_type); return; }
         // Stock CCustomOutfit::Hit followed by CInventoryItem::ChangeCondition,
         // same float multiply, negate, addition and clamp. Do not call Hit,
         // SetCondition or any event while computing the private preview.
+        if (preview_wear_input) *preview_wear_input=power;
         power *= GetHitImmunity(hit_type);
         *preview_condition += -power;
         clamp(*preview_condition, 0.f, 1.f);
@@ -108,7 +110,7 @@ bool CPHMovementControl::prepared_dormant_single(const CPhysicsShellHolder* owne
     # body. Generic object/scripting, actor visual swap, HUD and bone reload
     # remain outside the protected local item resource constructor.
     path=game/'CustomOutfit.h';out[path]=replace(source(path),'    using inherited = CInventoryItemObject;',
-        '    using inherited = CInventoryItemObject;\nprotected:\n    void OXRMP_LoadOutfitParameters(LPCSTR section);\n    float OXRMP_HitThroughArmor(float power, s16 element, float ap, bool& add_wound, ALife::EHitType type, float* preview_condition);','share original local outfit parameters and stock armor effect preview')
+        '    using inherited = CInventoryItemObject;\nprotected:\n    void OXRMP_LoadOutfitParameters(LPCSTR section);\n    float OXRMP_HitThroughArmor(float power, s16 element, float ap, bool& add_wound, ALife::EHitType type, float* preview_condition, float* preview_wear_input);','share original local outfit parameters and stock armor effect preview')
     path=game/'CustomOutfit.cpp';out[path]=replace(source(path),'    inherited::Load(section);\n\n    m_HitTypeProtection[ALife::eHitTypeBurn]',
         '    inherited::Load(section);\n    OXRMP_LoadOutfitParameters(section);\n}\n\nvoid CCustomOutfit::OXRMP_LoadOutfitParameters(LPCSTR section)\n{\n    m_HitTypeProtection[ALife::eHitTypeBurn]','ordinary and private load use the exact same original values')
     out[path]=armor_preview_edits(out[path])

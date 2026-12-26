@@ -495,6 +495,8 @@ public:
                 if(!row||(!s.items.empty()&&s.items.back().id==u.logical))return {};
                 s.items.push_back(*row); // actual single box's remaining cartridges
             }else if(u.kind==personal::Kind::jacket){
+                const auto* jacket=dynamic_cast<const LocalJacket*>(u.local.get());
+                if(!jacket||!jacket->wear_capture_ready())return {};
                 const auto row=jacket_exact(*u.local,*u.entity,u.logical);
                 if(!row||(!s.items.empty()&&s.items.back().id==u.logical))return {};
                 s.items.push_back(*row); // actual native CStalkerOutfit/CSE in the passive ruck
@@ -529,6 +531,56 @@ public:
     }
 private:
     friend class oxrmp::native_guest::Registry;
+    // Future exact native condition owner must hold this proof across one
+    // real stock ConditionHit call. Mark expiry never permits a duplicate
+    // wear settlement: capture fails closed and teardown abandons it.
+    struct ArmorWearProof {
+        lifetime::Owner transaction;
+        lifetime::Mark owner,bag,child;
+        Gate::ChildTicket ticket;
+        std::size_t index{};CSE_ALifeItem* entity{};u16 native{};
+        personal::Item before;std::optional<LocalJacket::ArmorPreview> preview;bool finished{};
+        ArmorWearProof(lifetime::Mark o,lifetime::Mark b,lifetime::Mark c,Gate::ChildTicket t,std::size_t at,CSE_ALifeItem* e,personal::Item row)
+            :owner(o),bag(b),child(c),ticket(t),index(at),entity(e),native(e->ID),before(row){}
+        ArmorWearProof(const ArmorWearProof&)=delete;ArmorWearProof& operator=(const ArmorWearProof&)=delete;
+    };
+    std::unique_ptr<ArmorWearProof> prepare_stock_armor_wear(const lifetime::Mark& owner,const Exact& actual,const Own& owned,
+            float power,s16 bone,float ap,bool add_wound,ALife::EHitType type){
+        if(!owner.alive()||!actual||!owned||pending_||!shape(se_))return {};
+        const auto layout=stock_layout();if(!layout||!layout->outfit)return {};
+        const auto at=*layout->outfit;auto& u=units_[at];auto* jacket=dynamic_cast<LocalJacket*>(u.local.get());
+        if(!jacket||!u.ticket||!jacket->wear_capture_ready()||!actual(*u.entity)||!owned(*u.entity,*u.ticket,u.born.mark()))return {};
+        const auto row=jacket_exact(*u.local,*u.entity,u.logical);if(!row)return {};
+        // All lifetime/receipt allocations occur before arming the native
+        // wear observation. Only the exact owned local jacket/CSE may arm it.
+        auto proof=std::make_unique<ArmorWearProof>(owner,identity_.mark(),u.born.mark(),*u.ticket,at,u.entity.get(),*row);
+        proof->preview=jacket->begin_stock_wear(*u.entity,proof->transaction.mark(),power,bone,ap,add_wound,type);
+        return proof->preview?std::move(proof):nullptr;
+    }
+    LocalJacket* armor_wear_current(const ArmorWearProof& proof,const Exact& actual,const Own& owned){
+        if(proof.finished||!proof.preview||!proof.owner.alive()||!proof.transaction.mark().alive()||!identity_.mark().same(proof.bag)||
+           !actual||!owned||pending_||!shape(se_)||proof.index>=units_.size())return nullptr;
+        const auto layout=stock_layout();if(!layout||layout->outfit!=std::optional<std::size_t>(proof.index))return nullptr;
+        auto& u=units_[proof.index];auto* jacket=dynamic_cast<LocalJacket*>(u.local.get());
+        if(!jacket||u.logical!=proof.before.id||u.entity.get()!=proof.entity||u.entity->ID!=proof.native||!u.born.mark().same(proof.child)||
+           !u.ticket||!u.ticket->same(proof.ticket)||!actual(*u.entity)||!owned(*u.entity,*u.ticket,proof.child))return nullptr;
+        return jacket;
+    }
+    std::optional<armor_wear::Receipt> finish_stock_armor_wear(ArmorWearProof& proof,const Exact& actual,const Own& owned){
+        auto* jacket=armor_wear_current(proof,actual,owned);if(!jacket)return {};
+        const auto post=jacket->finish_stock_wear(*proof.entity,proof.transaction.mark());
+        proof.finished=true;
+        if(!post||!shape(se_)||!actual(*proof.entity)||!owned(*proof.entity,proof.ticket,proof.child)){
+            jacket->wear_fault_=true;return {};}
+        // The only issuer, after the genuine stock virtual Hit (or exact
+        // stock no-Hit branch) and native CSE mirror have both been proved.
+        return armor_wear::Receipt(proof.owner,proof.bag,proof.child,proof.transaction.mark(),proof.native,proof.before,*post,proof.preview->wear_power.has_value());
+    }
+    bool cancel_stock_armor_wear(ArmorWearProof& proof,const Exact& actual,const Own& owned){
+        auto* jacket=armor_wear_current(proof,actual,owned);if(!jacket)return false;
+        const bool ok=jacket->cancel_stock_wear(*proof.entity,proof.transaction.mark());proof.finished=true;
+        return ok&&shape(se_);
+    }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     // A projectile already paid for may outlive its fired slot and original
     // motion step. Reborrow the same existing native child (never a new
@@ -1115,6 +1167,8 @@ public:
             else if(u.kind==personal::Kind::echo){const auto row=echo_exact(*u.local,*u.entity,u.logical);if(!row||!change_native_echo(at,false,*row,exact))return false;}
             else return false;}
         if(layout->outfit){const auto at=*layout->outfit;auto& u=units_[at];
+            auto* jacket=dynamic_cast<LocalJacket*>(u.local.get());if(!jacket)return false;
+            jacket->abandon_stock_wear(); // old durable group survives any uncertain native wear
             const auto row=jacket_exact(*u.local,*u.entity,u.logical);
             if(!row||!change_native_outfit(at,false,*row,exact))return false;}
         inv_.m_all.clear();inv_.m_ruck.clear();se_.children.clear();

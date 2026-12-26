@@ -4,6 +4,7 @@
 #include "managed_stock_cartridge.hpp"
 #include "corpse_rig_native.hpp"
 #include "oxrmp/appearance.hpp"
+#include "oxrmp/local_lifetime.hpp"
 #include "StalkerOutfit.h"
 #include "Actor.h"
 #include "Inventory.h"
@@ -207,6 +208,12 @@ class LocalJacket final:public CStalkerOutfit,public LocalUnit {
     // same owned CSE and actual actor rig are retained until inverse.
     CSE_ALifeItem* worn_entity_{};IKinematics* worn_rig_{};
     std::unique_ptr<SBoneProtections> worn_table_;
+    struct ArmorPreview {float effective{};bool add_wound{};u32 before{},after{};std::optional<float> wear_power;};
+    struct WearPending {
+        lifetime::Mark transaction;CSE_ALifeItem* entity{};const CActor* actor{};u16 native{};
+        personal::Item before;ArmorPreview preview;ALife::EHitType type{};bool seen{};
+    };
+    std::optional<WearPending> wear_pending_;bool wear_fault_{};
     bool owner_context()const noexcept{return settings_==pSettings&&persistent_==g_pGamePersistent&&thread_==std::this_thread::get_id()&&jacket_native::context();}
     u16 flags()const noexcept{return u16(FCanTake|FCanTrade|Fruck|FUsingCondition|(config_.ruck?FRuckDefault:0)|(config_.sprint?FAllowSprint:0));}
     explicit LocalJacket(jacket_native::Config c,personal::Item row):config_(std::move(c)),row_(row){}
@@ -285,7 +292,6 @@ class LocalJacket final:public CStalkerOutfit,public LocalUnit {
     // This is a private read-only prediction through the same actual native
     // implementation as stock HitThroughArmor. No Hit/SetCondition call is
     // made by the preview, no actual injury/source/authority is represented.
-    struct ArmorPreview {float effective{};bool add_wound{};u32 before{},after{};};
     std::optional<ArmorPreview> preview_stock_armor(const CSE_ALifeItem& e,u16 logical,IKinematics& rig,
             float power,s16 bone,float ap,bool add_wound,ALife::EHitType type){
         if(!std::isfinite(power)||power<0.f||power>1000.f||!std::isfinite(ap)||ap<0.f||ap>1000.f||
@@ -293,23 +299,62 @@ class LocalJacket final:public CStalkerOutfit,public LocalUnit {
            static_cast<u32>(type)>=ALife::eHitTypeMax)return {};
         const auto old=personal::condition_word(GetCondition());if(!old)return {};
         std::optional<ArmorPreview> result;
-        const bool observed=with_stock_armor_table(e,logical,rig,[&]{
-            float projected=GetCondition();bool wound=add_wound;
-            const float effective=OXRMP_HitThroughArmor(power,bone,ap,wound,type,&projected);
+        const auto inspect=[&]{
+            float projected=GetCondition(),wear_power=-1.f;bool wound=add_wound;
+            const float effective=OXRMP_HitThroughArmor(power,bone,ap,wound,type,&projected,&wear_power);
             const auto next=personal::condition_word(projected);
             if(!next||*next>*old||!std::isfinite(effective)||effective<0.f||effective>power||(!add_wound&&wound)||
-               personal::condition_word(GetCondition())!=old||personal::condition_word(e.m_fCondition)!=old)return false;
-            result=ArmorPreview{effective,wound,*old,*next};return true;
-        });
+               !std::isfinite(wear_power)||(wear_power!=-1.f&&(wear_power<0.f||wear_power>power))||
+               (wear_power==-1.f&&*next!=*old)||personal::condition_word(GetCondition())!=old||personal::condition_word(e.m_fCondition)!=old)return false;
+            result=ArmorPreview{effective,wound,*old,*next,wear_power==-1.f?std::nullopt:std::optional<float>(wear_power)};return true;
+        };
+        bool observed=false;
+        if(worn_entity_){
+            if(worn_entity_!=&e||worn_rig_!=&rig||!exact(e,logical)||!worn_table_)return {};
+            const auto actual=jacket_native::stock_bone_table(config_,rig);
+            if(!actual||!jacket_native::same_bone_table(*actual,*worn_table_))return {};
+            observed=inspect();
+        }else observed=with_stock_armor_table(e,logical,rig,inspect);
         return observed&&exact(e,logical)&&result?result:std::nullopt;
     }
+    // One exact native wear window. The actual ConditionHit caller will
+    // consume this using stock HitThroughArmor; this never invokes Hit or
+    // changes a profile/CSE by itself. A no-wear stock branch is distinct
+    // from a real virtual Hit call whose resulting condition happens to be
+    // unchanged. The lifetime is held by the exact StockRuck child proof.
+    std::optional<ArmorPreview> begin_stock_wear(CSE_ALifeItem& e,const lifetime::Mark& tx,float power,s16 bone,float ap,bool add_wound,ALife::EHitType type){
+        if(!tx.alive()||wear_pending_||wear_fault_||worn_entity_!=&e||!worn_rig_||!exact(e,row_.id))return {};
+        const auto* actor=dynamic_cast<const CActor*>(H_Parent());if(!actor||!actor->g_Alive())return {};
+        const auto preview=preview_stock_armor(e,row_.id,*worn_rig_,power,bone,ap,add_wound,type);if(!preview)return {};
+        wear_pending_=WearPending{tx,&e,actor,e.ID,row_,*preview,type,false};return preview;
+    }
+    std::optional<personal::Item> finish_stock_wear(CSE_ALifeItem& e,const lifetime::Mark& tx){
+        if(!wear_pending_||!wear_pending_->transaction.same(tx))return {};
+        const auto proof=*wear_pending_;wear_pending_.reset();auto expected=proof.before;
+        const auto actual=personal::condition_word(GetCondition());
+        if(proof.preview.wear_power&&(!actual||!personal::exact_jacket_condition(expected,GetCondition())))wear_fault_=true;
+        if(wear_fault_||proof.entity!=&e||proof.native!=e.ID||proof.actor!=H_Parent()||worn_entity_!=&e||
+           proof.seen!=proof.preview.wear_power.has_value()||!actual||*actual!=proof.preview.after||
+           !(expected==row_)||!exact(e,row_.id)){wear_fault_=true;return {};}
+        return row_;
+    }
+    bool cancel_stock_wear(CSE_ALifeItem& e,const lifetime::Mark& tx){
+        if(!wear_pending_||!wear_pending_->transaction.same(tx))return false;
+        const auto proof=*wear_pending_;wear_pending_.reset();
+        if(wear_fault_||proof.seen||worn_entity_!=&e||!(proof.before==row_)||!exact(e,row_.id)){wear_fault_=true;return false;}
+        return true;
+    }
+    // Teardown after an abandoned/uncertain receipt may not persist the
+    // jacket, but it can still release the genuine currently-mirrored item.
+    void abandon_stock_wear()noexcept{if(wear_pending_){wear_fault_=true;wear_pending_.reset();}}
+    bool wear_capture_ready()const noexcept{return !wear_pending_&&!wear_fault_;}
     // Genuine native slot transition on this same owned CInventoryItem/CSE.
     // The caller MUST have installed the already verified real actor skin
     // before putting on the jacket, and undo it after taking it off. This
     // method deliberately does neither generic OnMoveToSlot nor actor0
     // ReloadBonesProtection. All native vector growth is staged first.
     bool set_outfit_slot(CInventory& inv,CSE_ALifeItem& e,const personal::Item& expected,bool equip,std::size_t all_index,std::size_t offset){
-        if(equip==bool(worn_entity_)||!(expected==row_)||!exact(e,expected.id)||m_pInventory!=&inv||!e.owner||!H_Parent()||
+        if(wear_pending_||(equip&&wear_fault_)||equip==bool(worn_entity_)||!(expected==row_)||!exact(e,expected.id)||m_pInventory!=&inv||!e.owner||!H_Parent()||
            e.ID_Parent!=H_Parent()->ID()||inv.LastSlot()<OUTFIT_SLOT||inv.m_slots.size()!=std::size_t(inv.LastSlot())+1u||
            all_index>=inv.m_all.size()||inv.m_all[all_index]!=static_cast<CInventoryItem*>(this)||inv.m_ruck.capacity()<inv.m_all.size())return false;
         auto* actor=dynamic_cast<CActor*>(H_Parent());auto* self=static_cast<CInventoryItem*>(this);
@@ -356,7 +401,7 @@ class LocalJacket final:public CStalkerOutfit,public LocalUnit {
     }
 public:
     ~LocalJacket()override{
-        if(m_pInventory||H_Parent()||getReady()||is_spawned()||processing_enabled()||worn_entity_||worn_rig_||worn_table_||!m_boneProtection.m_bones_koeff.empty())std::terminate();
+        if(m_pInventory||H_Parent()||getReady()||is_spawned()||processing_enabled()||wear_pending_||worn_entity_||worn_rig_||worn_table_||!m_boneProtection.m_bones_koeff.empty())std::terminate();
         if(model_){if(!owner_context()||renderer_!=GEnv.Render||Visual()!=model_||cNameVisual()!=config_.model.c_str()||!jacket_native::model_intact(*model_))std::terminate();
             renderer_->model_Delete(renderable.visual);if(renderable.visual)std::terminate();NameVisual=nullptr;model_=nullptr;}
     }
@@ -365,6 +410,31 @@ public:
     CGameObject& object()override{return static_cast<CGameObject&>(*this);}
     bool ordinary_flags()const override{return CInventoryItem::m_flags.get()==flags();}
     void parent(IGameObject* p)override{Parent=p;}
+    // Real stock HitThroughArmor dispatches this single virtual Hit. Never
+    // synthesize wear or set an arbitrary condition. A valid scope matches
+    // the actual native stock call's input; the stock base operation itself
+    // changes the local condition. Mirror only that real observed result to
+    // the already owned CSE and durable item row. Unexpected calls retain
+    // actual native wear but fault the custody/checkpoint (no success receipt).
+    void Hit(float power,ALife::EHitType type)override{
+        try{
+            auto* entity=worn_entity_;const auto before=personal::condition_word(GetCondition());
+            if(!entity||!before||!exact(*entity,row_.id)||!std::isfinite(power)||power<0.f||power>1000.f||
+               static_cast<u32>(type)>=ALife::eHitTypeMax){wear_fault_=true;return;}
+            const bool scoped=wear_pending_&&wear_pending_->transaction.alive()&&!wear_pending_->seen&&
+                wear_pending_->entity==entity&&wear_pending_->native==ID()&&wear_pending_->actor==H_Parent()&&wear_pending_->before==row_&&
+                wear_pending_->type==type&&wear_pending_->preview.wear_power&&*wear_pending_->preview.wear_power==power&&wear_pending_->preview.before==*before;
+            CCustomOutfit::Hit(power,type); // exact original stock immunity and ChangeCondition/clamp
+            const auto after=personal::condition_word(GetCondition());auto observed=row_;
+            if(!after||*after>*before||!personal::exact_jacket_condition(observed,GetCondition())){wear_fault_=true;return;}
+            // Same actual object, same still-owned CSE, one exact observed
+            // condition. Even an unexpected stock call leaves a real mirror
+            // but must never become an accepted source receipt.
+            entity->m_fCondition=GetCondition();row_=observed;
+            if(!scoped||!wear_pending_||wear_pending_->preview.after!=*after||!exact(*entity,row_.id))wear_fault_=true;
+            if(wear_pending_)wear_pending_->seen=true;
+        }catch(...){wear_fault_=true;}
+    }
     static std::unique_ptr<LocalUnit> create(const personal::Item& row){
         if(!jacket_recipe::owned_item(row)||!jacket_native::context())return {};
         auto c=jacket_native::config();if(!c)return {};
@@ -382,7 +452,7 @@ public:
         return observed==row_?std::optional<personal::Item>(observed):std::nullopt;
     }
     bool public_drop_ready(const CSE_ALifeItem& e,u16 logical){
-        return !worn_entity_&&jacket_recipe::item(row_)&&exact(e,logical)&&model_&&jacket_native::world_model_ready(*model_);
+        return !worn_entity_&&wear_capture_ready()&&jacket_recipe::item(row_)&&exact(e,logical)&&model_&&jacket_native::world_model_ready(*model_);
     }
 };
 inline std::unique_ptr<LocalUnit> create_jacket_local(const personal::Item& row){return LocalJacket::create(row);}

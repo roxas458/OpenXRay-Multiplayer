@@ -111,3 +111,27 @@ wear-call wrappers. The `LocalJacket` preview verifies the same existing local
 and server condition did not change; it is not invoked by a gameplay action
 and cannot be an applied-hit or armor-equip receipt. This is a prerequisite
 for repairing the current unarmoured-only wound/radiation/psy preconditions.
+
+The next private stage contains the actual native `OUTFIT_SLOT` pointer/ruck
+transaction and exact inverse for the same existing local jacket and CSE.
+The outfit slot is independent of the primary PM/offhand Echo slot; all
+physical ruck offsets distinguish each slot and any escrow. The primitive
+requires the already verified real installed actor skin and actual stock bone
+table, not an ordinary `OnMoveToSlot` callback or a visual-only replacement.
+A one-shot native stock wear window now distinguishes a genuine original
+virtual `Hit` call (including a condition-clamped unchanged result) from the
+original no-Hit branch. The native `LocalJacket::Hit` calls the original stock
+operation, mirrors only the actual observed condition to that same current
+CSE and V7 personal row, and faults unexpected/uncertain calls instead of
+issuing a success. The private owner/child/transaction receipt is single-use;
+Handoff may alter its exact jacket expectation only with that receipt and a
+real admitted full-bag readback. An abandoned or uncertain receipt prevents
+checkpoint capture, but teardown can still release the genuine native item.
+
+**Not yet activated:** the public managed profile still rejects `State.outfit`,
+no action callback calls the slot or wear window, and no new network capability
+is advertised. A future complete owner-frame equip must retain/invert the
+actual body skin/CForm, coordinate every supported `ConditionHit` before/after
+receipt and physiology/stamina/carry effects, and restore an actual worn slot
+when loading an admitted group. The present code cannot mark a guest equipped
+or pretend armor immunity.

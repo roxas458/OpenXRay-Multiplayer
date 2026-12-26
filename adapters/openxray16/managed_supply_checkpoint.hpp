@@ -2,6 +2,7 @@
 #include "pending_inventory_activation.hpp"
 #include "personal_checkpoint_native.hpp"
 #include "managed_world_drop.hpp"
+#include "managed_jacket_wear_receipt.hpp"
 #include "oxrmp/campaign.hpp"
 #include "oxrmp/checkpoint_size.hpp"
 #include <filesystem>
@@ -118,6 +119,17 @@ public:
            receipt.moved_drop!=bool(jacket_expected_)||carried==bool(jacket_expected_)||
            (carried&&!jacket_recipe::item(*jacket)))return false;
         jacket_expected_=carried?std::optional<personal::Item>(*jacket):std::nullopt;return true;
+    }
+    // Future live outfit path may update this exact jacket expectation only
+    // from a completed genuine native stock Hit receipt on the same child.
+    // Current managed_state deliberately rejects an active outfit, so this
+    // seam does not yet admit or publish any worn profile or wear grant.
+    bool note_jacket_wear(lifetime::Mark owner,const personal::State& audited,armor_wear::Receipt& receipt){
+        if(!owns(owner)||!receipt.valid()||!receipt.owner_.same(owner)||!jacket_expected_||!(receipt.before_==*jacket_expected_)||
+           !pending_inventory::managed_state(audited)||audited.outfit!=receipt.after_.id)return false;
+        const auto jacket=std::find_if(audited.items.begin(),audited.items.end(),[](const auto& row){return row.kind==personal::Kind::jacket;});
+        if(jacket==audited.items.end()||!(*jacket==receipt.after_))return false;
+        jacket_expected_=receipt.after_;receipt.consumed_=true;return true;
     }
     // Actual public source removal plus one exact detached native detector
     // credit. Drop requires a distinct public promotion receipt, never

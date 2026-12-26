@@ -41,7 +41,7 @@ ordered(h,'personal::Item row_;','resources_exact()','personal::condition_float(
         'm_HitTypeProtection[type]!=config_.protection[n]','GetDefHitTypeProtection(type)!=config_.protection[n]*GetCondition()',
         'SetCondition(*wear)','exact(const CSE_ALifeItem& e','logical!=row_.id','jacket_native::native_entity(e,config_,*wear)',
         'row_.condition_bits&&!personal::exact_jacket_condition(observed,GetCondition())','observed==row_',
-        'public_drop_ready','!worn_entity_&&jacket_recipe::item(row_)','create_jacket_entity','e->m_fCondition=*wear')
+        'public_drop_ready','!worn_entity_&&wear_capture_ready()&&jacket_recipe::item(row_)','create_jacket_entity','e->m_fCondition=*wear')
 assert 'jacket_recipe::item(*at)' in pickup and 'before.outfit' in pickup
 fixture=read('tests/personal_pm_condition.cpp')
 assert all(x in fixture for x in ('v7[4]==7&&v7[7]==0','full_v7[4]==7&&full_v7[7]==7','disguised[4]=4','noncanonical[4]=7','!managed_supply::world_drop::project_jacket(jacket)','!pending_inventory::managed_state(bad_jacket)'))
@@ -55,7 +55,8 @@ ordered(h,'same_bone_table','m_bones_koeff.size()!=b.m_bones_koeff.size()','stoc
         'columns<2||columns>3','std::atof(part)','values[1]<-1.f','rig.LL_BoneID(row.first)','bone==BI_NONE','actual.reload(shared_str(c.bones.c_str()),&rig)','same_bone_table(actual,expected)',
         'armor_skin','!exact(e,logical)','std::all_of(config_.restore','with_stock_armor_table','stock_bone_table(config_,rig)','m_bones_koeff.swap(table->m_bones_koeff)',
         'auto restore=','m_bones_koeff.swap(table->m_bones_koeff)','struct Restore','GetBoneArmor(bone)','BonePassBullet(bone)','GetHitTypeProtection(type,bone)','GetCondition()==e.m_fCondition')
-assert 'CCustomOutfit::HitThroughArmor(' not in h and 'Hit(' not in h # no synthetic preflight attack or wear
+preview=h[h.index('std::optional<ArmorPreview> preview_stock_armor('):h.index('std::optional<ArmorPreview> begin_stock_wear(')]
+assert 'CCustomOutfit::Hit(' not in preview and 'SetCondition(' not in preview # no synthetic preflight attack or wear
 resources=read('adapters/openxray16/native_host_resources.inc')
 probe=resources[resources.index('bool HostParticipant::jacket_skin_preflight('):resources.index('bool HostParticipant::close_resources()')]
 ordered(probe,'resources_intact()','active_body_intact()','body_native_exact(step)','ItemFromSlot(OUTFIT_SLOT)','jacket.object().H_Parent()!=actor_',
@@ -110,14 +111,14 @@ new_switch=generated[generated.index(switch,generated.index(start)):generated.in
 assert new_switch.count(b'        apply_wear(hit_power);')==2 and new_switch.count(b'        apply_wear(NewHitPower);')==1
 assert new_switch.replace(b'        apply_wear(hit_power);',b'        Hit(hit_power, hit_type);').replace(b'        apply_wear(NewHitPower);',b'        Hit(NewHitPower, hit_type);')==old_switch
 wrapper=generated[generated.index(start):generated.index(switch,generated.index(start))].decode('utf-8-sig')
-ordered(wrapper,'return OXRMP_HitThroughArmor(hit_power, element, ap, add_wound, hit_type, nullptr)',
+ordered(wrapper,'return OXRMP_HitThroughArmor(hit_power, element, ap, add_wound, hit_type, nullptr, nullptr)',
         'if (preview_condition) *preview_condition=GetCondition()','if (!preview_condition) { Hit(power, hit_type); return; }',
         'power *= GetHitImmunity(hit_type)','*preview_condition += -power','clamp(*preview_condition, 0.f, 1.f)')
 item=(stock/'inventory_item.cpp').read_text(encoding='utf-8-sig')
 ordered(item,'void CInventoryItem::ChangeCondition(float fDeltaCondition)','m_fCondition += fDeltaCondition','clamp(m_fCondition, 0.f, 1.f)')
-ordered(h,'struct ArmorPreview','preview_stock_armor','personal::condition_word(GetCondition())','with_stock_armor_table',
-        'OXRMP_HitThroughArmor(power,bone,ap,wound,type,&projected)','personal::condition_word(projected)','*next>*old',
-        'personal::condition_word(GetCondition())!=old','personal::condition_word(e.m_fCondition)!=old','ArmorPreview{effective,wound,*old,*next}',
+ordered(h,'struct ArmorPreview','preview_stock_armor','personal::condition_word(GetCondition())','const auto inspect=',
+        'OXRMP_HitThroughArmor(power,bone,ap,wound,type,&projected,&wear_power)','personal::condition_word(projected)','*next>*old',
+        'personal::condition_word(GetCondition())!=old','personal::condition_word(e.m_fCondition)!=old','ArmorPreview{effective,wound,*old,*next,wear_power==',
         'observed&&exact(e,logical)&&result')
 assert 'preview_stock_armor(' not in reg and 'preview_stock_armor(' not in probe
 print('MANAGED_STOCK_JACKET_ARMOR_PREVIEW_SOURCE_OK in-memory pinned stock switch parity, same original virtual Hit path, nonmutating exact preview wear; no actual guest hit admission')
@@ -142,3 +143,29 @@ ordered(ruck,'stock_layout()const','ItemFromSlot(OUTFIT_SLOT)','layout.outfit=n'
 assert 'state.outfit||(state.detector&&state.hand)' in policy
 assert 'change_native_outfit(' not in reg
 print('MANAGED_STOCK_JACKET_SLOT_SOURCE_OK real same-object stock OUTFIT_SLOT/table/inverse and independent held/offhand/escrow offsets, no live worn admission')
+
+# The exact actual stock virtual Hit (if any) is differentiated from a
+# zero-wear event and the original negative-armor no-Hit early return.
+ordered(wrapper,'if (preview_wear_input) *preview_wear_input=-1.f','if (!preview_condition) { Hit(power, hit_type); return; }','if (preview_wear_input) *preview_wear_input=power')
+ordered(h,'struct WearPending','wear_pending_;bool wear_fault_','wear_power==-1.f&&*next!=*old','if(worn_entity_)','jacket_native::stock_bone_table(config_,rig)','observed=inspect()',
+        'begin_stock_wear','!tx.alive()','wear_pending_||wear_fault_','preview_stock_armor','WearPending{tx,&e,actor,e.ID,row_,*preview,type,false}',
+        'finish_stock_wear','transaction.same(tx)','wear_pending_.reset()','proof.seen!=proof.preview.wear_power.has_value()','*actual!=proof.preview.after',
+        'cancel_stock_wear','proof.seen','abandon_stock_wear()','wear_capture_ready()')
+hit=h[h.index('void Hit(float power,ALife::EHitType type)override'):h.index('static std::unique_ptr<LocalUnit> create(',h.index('void Hit(float power,ALife::EHitType type)override'))]
+ordered(hit,'worn_entity_','!exact(*entity,row_.id)','transaction.alive()','!wear_pending_->seen','wear_pending_->entity==entity',
+        'wear_pending_->preview.wear_power','*wear_pending_->preview.wear_power==power','CCustomOutfit::Hit(power,type)',
+        'personal::condition_word(GetCondition())','personal::exact_jacket_condition(observed,GetCondition())','entity->m_fCondition=GetCondition();row_=observed',
+        'wear_pending_->preview.after!=*after','wear_fault_=true','wear_pending_->seen=true')
+ordered(ruck,'jacket->wear_capture_ready()','struct ArmorWearProof','prepare_stock_armor_wear','layout->outfit','owned(*u.entity,*u.ticket,u.born.mark())',
+        'std::make_unique<ArmorWearProof>','jacket->begin_stock_wear','armor_wear_current','proof.owner.alive()','proof.transaction.mark().alive()',
+        'u.born.mark().same(proof.child)','u.ticket->same(proof.ticket)','finish_stock_armor_wear','jacket->finish_stock_wear','proof.finished=true','jacket->wear_fault_=true',
+        'armor_wear::Receipt(proof.owner,proof.bag,proof.child,proof.transaction.mark()','cancel_stock_armor_wear','jacket->cancel_stock_wear','jacket->abandon_stock_wear()')
+receipt=read('adapters/openxray16/managed_jacket_wear_receipt.hpp')
+ordered(receipt,'class Receipt final','friend class oxrmp::managed_supply::StockRuck','friend class oxrmp::managed_supply::Handoff',
+        'bool valid()const noexcept','transaction_.alive()','old&&next&&*next<=*old','called_?after_.condition_bits.has_value():after_==before_',
+        'Receipt(const Receipt&)=delete','other.consumed_=true')
+handoff=read('adapters/openxray16/managed_supply_checkpoint.hpp')
+ordered(handoff,'note_jacket_wear','!owns(owner)','!receipt.valid()','!receipt.owner_.same(owner)','receipt.before_==*jacket_expected_',
+        '!pending_inventory::managed_state(audited)','audited.outfit!=receipt.after_.id','*jacket==receipt.after_','jacket_expected_=receipt.after_;receipt.consumed_=true')
+assert 'prepare_stock_armor_wear' not in reg and 'finish_stock_armor_wear' not in reg
+print('MANAGED_STOCK_JACKET_WEAR_RECEIPT_SOURCE_OK exact same-child stock virtual Hit mirror, single-use source/owner/condition receipt, preserves no-Hit branch, no active admission')
