@@ -4,14 +4,17 @@
 #include "resident_medkit.hpp"
 #include "ActorCondition.h"
 #include "medkit.h"
+#include "FoodItem.h"
+#include "managed_consumable_native.hpp"
 namespace oxrmp::managed_medkit {
 // Read the actual installed stock medicine recipe independently of count or
 // current injury. This is capability readiness only, never a paid effect.
 inline std::optional<Recipe> installed_recipe(personal::Kind kind,bool durable_wounds){
     const bool bandage=kind==personal::Kind::bandage;
     if((kind!=personal::Kind::medkit&&!bandage)||(bandage&&!durable_wounds))return {};
-    const auto* native=resident_inventory::recipe(kind);
-    if(!native||!resident_inventory::NativeSupply::config(kind))return {};
+    const auto native=resident_inventory::NativeSupply::private_recipe(kind);
+    if(!native||(native->cls==resident_inventory::NativeSupply::cop_food&&
+       (!durable_wounds||!managed_consumable::ordinary_script_domain())))return {};
     const auto* section=native->section;
     const shared_str actual_section(section);
     auto read=[&](const char* key)->std::optional<float>{
@@ -47,10 +50,17 @@ inline std::optional<Recipe> installed_recipe(personal::Kind kind,bool durable_w
     if(bandage&&!(result.wounds>0.f||result.bleeding_rate>0.f))return {};
     return valid(result)?std::optional<Recipe>{result}:std::nullopt;
 }
-inline std::optional<Recipe> recipe(CMedkit& item,bool durable_wounds,personal::Kind kind=personal::Kind::medkit){
-    // Real selected local item, not remote section or a capability bit.
-    const auto* native=resident_inventory::recipe(kind);
-    if(!native||item.cNameSect()!=native->section||item.GetClassId()!=native->cls||
+inline CEatableItemObject* selected_medicine(CPhysicsShellHolder* object,personal::Kind kind){
+    if(!object||(kind!=personal::Kind::medkit&&kind!=personal::Kind::bandage))return nullptr;
+    const auto native=resident_inventory::NativeSupply::private_recipe(kind);
+    if(!native||object->GetClassId()!=native->cls)return nullptr;
+    return native->cls==resident_inventory::NativeSupply::cop_food
+        ?static_cast<CEatableItemObject*>(smart_cast<CFoodItem*>(object))
+        :static_cast<CEatableItemObject*>(smart_cast<CMedkit*>(object));
+}
+inline std::optional<Recipe> recipe(CEatableItemObject& item,bool durable_wounds,personal::Kind kind=personal::Kind::medkit){
+    const auto native=resident_inventory::NativeSupply::private_recipe(kind);
+    if(!native||item.cNameSect()!=native->section||item.GetClassId()!=native->cls||item.GetCondition()!=1.f||
        item.GetMaxUses()!=1||item.GetRemainingUses()!=1||!item.CanDelete())return {};
     return installed_recipe(kind,durable_wounds);
 }

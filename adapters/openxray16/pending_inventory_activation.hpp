@@ -31,7 +31,7 @@ inline unsigned managed_carry_units(const personal::State& state) noexcept{
 // must also prove the actual ammo box_size >= count, within 1..64.
 inline bool managed_state(const personal::State& state) {
     if(!personal::valid(state)||!state.health||state.outfit||(state.detector&&state.hand)||!state.money||
-       (state.survival&&state.survival->counter))return false; // no native Lua counter restore yet
+       !managed_survival::checkpointable(state.survival))return false; // transient drug continuation is not restored by a bare flag
     unsigned pm=0,passive_ammo=0,passive_jacket=0,passive_echo=0,passive_medusa=0;
     bool matching_hand=!state.hand,matching_detector=!state.detector;
     for(const auto& item:state.items){

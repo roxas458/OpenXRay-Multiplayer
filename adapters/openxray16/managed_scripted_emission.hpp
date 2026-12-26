@@ -29,7 +29,7 @@ inline void native_load_completed()noexcept{
     while(n!=UINT64_MAX&&!serial.compare_exchange_weak(n,n+1,std::memory_order_release,std::memory_order_relaxed)){}
 }
 inline std::uint64_t native_load_serial()noexcept{const auto n=load_sequence().load(std::memory_order_acquire);return n==UINT64_MAX?0:n;}
-enum class Kind:std::uint8_t {direct_health,original_telepatic,original_first_wave};
+enum class Kind:std::uint8_t {direct_health,original_telepatic,original_first_wave,cop_repeat,cop_final};
 struct Pulse {
     World world;std::uint32_t serial{};std::uint16_t shelter{};std::string effect;float loss{};Kind kind=Kind::direct_health;std::uint64_t roster{},stock_game{};std::uint32_t wave_birth{};std::array<std::uint64_t,2> guest{};
     bool operator==(const Pulse& b)const noexcept{return world==b.world&&serial==b.serial&&shelter==b.shelter&&effect==b.effect&&loss==b.loss&&kind==b.kind&&roster==b.roster&&stock_game==b.stock_game&&wave_birth==b.wave_birth&&guest==b.guest;}
@@ -39,6 +39,8 @@ inline bool valid(const Pulse& p)noexcept{
     if(!p.world.valid()||!p.serial||p.effect.empty()||p.effect.size()>128||!std::isfinite(p.loss)||p.loss<=0.f)return false;
     const bool no_wave=!p.wave_birth&&p.guest==std::array<std::uint64_t,2>{};
     if(p.kind==Kind::direct_health)return p.loss<=1.f&&p.shelter&&p.shelter!=UINT16_MAX&&!p.roster&&!p.stock_game&&no_wave;
+    if(p.kind==Kind::cop_repeat||p.kind==Kind::cop_final)return !p.shelter&&p.roster&&p.stock_game&&no_wave&&p.effect=="fx_surge_day_3"&&
+        (p.kind==Kind::cop_final?p.loss==1.f:p.loss<=0.4f);
     if(p.shelter||!p.roster||!p.stock_game||(p.effect!="fx_blowout_day"&&p.effect!="fx_blowout_night"))return false;
     if(p.kind==Kind::original_telepatic)return p.loss<=1.f&&no_wave;
     return p.kind==Kind::original_first_wave&&p.loss==2.5f&&p.wave_birth&&p.guest!=std::array<std::uint64_t,2>{};
@@ -106,7 +108,7 @@ public:
     }
     bool applied(const Pulse& p,const Readback& hp)noexcept{
         if(!busy()||!last_||!(*last_==p)||!std::isfinite(hp.before)||hp.before<=0.f||hp.before>1.f||
-           !std::isfinite(hp.after)||hp.after<-.01f||hp.after>hp.before||!std::isfinite(hp.invulnerable))return false;
+           !std::isfinite(hp.after)||(p.kind==Kind::cop_final?hp.after!=-1.f:hp.after<-.01f)||hp.after>hp.before||!std::isfinite(hp.invulnerable))return false;
         health_=hp;result_=Result::applied;busy_.store(false,std::memory_order_release);return true;
     }
     void fault(const Pulse& p)noexcept{
@@ -121,6 +123,7 @@ public:
 };
 inline Ledger& ledger(){static Ledger value;return value;}
 inline Ledger& psychic_ledger(){static Ledger value;return value;}
+inline Ledger& cop_final_ledger(){static Ledger value;return value;}
 inline Ledger& first_wave_ledger(){static Ledger value;return value;}
 // A witnessed original final-wave crossing in an exposed/conditional-only
 // guest cannot evaluate the original personal survival conditions yet.
@@ -135,6 +138,6 @@ inline bool final_survival_faulted_history(std::uint64_t load)noexcept{
 }
 inline bool checkpoint_faulted()noexcept{
     const auto load=native_load_serial();
-    return ledger().faulted_history(load)||psychic_ledger().faulted_history(load)||first_wave_ledger().faulted_history(load)||final_survival_faulted_history(load);
+    return ledger().faulted_history(load)||psychic_ledger().faulted_history(load)||first_wave_ledger().faulted_history(load)||cop_final_ledger().faulted_history(load)||final_survival_faulted_history(load);
 }
 }

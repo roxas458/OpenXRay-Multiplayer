@@ -1,11 +1,14 @@
 #include "managed_consumable_native.hpp"
 
 std::optional<oxrmp::managed_metabolism::SupplyEffect> CActorCondition::OXRMP_PreviewMetabolismSupply(
-    const CActor* owner,const SMedicineInfluenceValues& value)const noexcept{
+    const CActor* owner,const SMedicineInfluenceValues& value,float hp_restore,float rad_restore)const noexcept{
     namespace meta=oxrmp::managed_metabolism;namespace mw=oxrmp::managed_wound;
     try{
         const auto before=OXRMP_CaptureMetabolism(owner);auto wounds=OXRMP_CaptureWounds(owner);
-        if(!before||!wounds||!OXRMP_MetabolismClockReady(owner)||!oxrmp::managed_consumable::instant(value)||
+        if(!std::isfinite(hp_restore)||hp_restore<0.f||hp_restore>1.f||!std::isfinite(rad_restore)||rad_restore<0.f||rad_restore>1.f||
+           !std::isfinite(m_change_v.m_fV_HealthRestore+hp_restore)||std::abs(m_change_v.m_fV_HealthRestore+hp_restore)>100.f||
+           !std::isfinite(m_change_v.m_fV_Radiation+rad_restore)||m_change_v.m_fV_Radiation+rad_restore>100.f||
+           !before||!wounds||!OXRMP_MetabolismClockReady(owner)||!oxrmp::managed_consumable::instant(value)||
            GodMode()||m_fAlcohol!=0.f||m_fDeltaCircumspection!=0.f||m_fDeltaEntityMorale!=0.f||
            !std::isfinite(Device.fTimeGlobal)||!std::isfinite(m_fInvulnerableTime)||Device.fTimeGlobal<=m_fInvulnerableTime)return {};
         // Actual stock ApplyInfluence performs these calculations before the
@@ -51,11 +54,20 @@ std::optional<managed_metabolism::SupplyEffect> HostParticipant::preview_metabol
     auto* level=anchor();u64 actual{};
     if(!level||!level->game||!OnServer()||GameID()!=eGameIDSingle||!actor_||!ruck_||!metabolism_clock_bound_||
        !body_native_exact(actual)||actual!=step||!wound_clock_current(step)||wound_medicine_.active())return {};
-    return actor_->conditions().OXRMP_PreviewMetabolismSupply(actor_,r.values);
+    if(r.timed&&!managed_medkit::valid(*r.timed))return {};
+    return actor_->conditions().OXRMP_PreviewMetabolismSupply(actor_,r.values,
+        r.timed?r.timed->rate:0.f,r.timed?r.timed->radiation_rate:0.f);
 }
 bool HostParticipant::apply_metabolism_supply(u64 step,const managed_consumable::Recipe& r,
     const managed_metabolism::SupplyEffect& expected)noexcept{
     const auto preview=preview_metabolism_supply(step,r);
-    return preview&&*preview==expected&&actor_->conditions().OXRMP_CommitMetabolismSupply(actor_,r.values,r.section,expected);
+    if(!preview||!(*preview==expected))return false;
+    managed_medkit::WoundRestore paid;
+    if(r.timed&&!paid.begin(*r.timed))return false;
+    if(!actor_->conditions().OXRMP_CommitMetabolismSupply(actor_,r.values,r.section,expected))return false;
+    // The exact count is already debited. Install this exact real owner's
+    // paid timer only after its full instantaneous native readback succeeds.
+    if(r.timed)wound_medicine_=paid;
+    return true;
 }
 }

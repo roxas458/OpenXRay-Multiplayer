@@ -60,13 +60,31 @@ public:
        m_object->Visual()!=m_visual||!m_visual||m_visual->dcast_PKinematics()!=&k||
        !m_skeleton_animated||k.dcast_PKinematicsAnimated()!=m_skeleton_animated||
        m_global.animation().valid()||m_script.animation().valid()||m_object->animation_movement_controlled()||
-       !m_object->sight().enabled()||m_object->weapon_shot_effector().IsActive()||!pSettings)return false;
+       !m_object->sight().enabled()||!pSettings)return false;
     const auto section=m_object->cNameSect().c_str();
     if(!section||!pSettings->section_exist(section))return false;
     const char* names[]={"bone_head","bone_shoulder","bone_spin"};
     const callback_params* parameters[]={&m_head_params,&m_shoulder_params,&m_spine_params};
     const Fmatrix* matrices[]={&m_object->sight().current_head_rotation(),&m_object->sight().current_shoulder_rotation(),
         &m_object->sight().current_spine_rotation()};
+    // Original callback_rotation first applies its sight matrix, then
+    // the same stock shot effector to each of the three bones. Read the
+    // current effect once; never advance it or ask the NPC to fire.
+    // The pinned GetDeltaAngle is a read of m_angle_vert/horiz only.
+    auto& effect=m_object->weapon_shot_effector();
+    const bool active=effect.IsActive();
+    Fmatrix shot_rotation;
+    if(active)
+    {
+        Fvector angles;effect.GetDeltaAngle(angles);
+        if(!_valid(angles))return false;
+        angles.x=angle_normalize_signed(angles.x);
+        angles.y=angle_normalize_signed(angles.y);
+        angles.z=angle_normalize_signed(angles.z);
+        angles.mul(m_object->movement().current_params().cover()?0.f:.1f);
+        shot_rotation.setXYZ(angles);
+        if(!_valid(shot_rotation))return false;
+    }
     std::array<u16,3> actual_ids{};std::array<Fmatrix,3> actual_rotations;
     const auto count=k.LL_BoneCount();if(!count||count>64)return false;
     for(unsigned n=0;n<3;++n)
@@ -83,6 +101,8 @@ public:
            bi.callback_type()!=bctCustom||parameter->m_object!=m_object||parameter->m_blend||
            !parameter->m_forward||parameter->m_rotation!=expected||!_valid(*expected))return false;
         actual_ids[n]=id;actual_rotations[n]=*expected;
+        if(active)actual_rotations[n].mulA_43(shot_rotation);
+        if(!_valid(actual_rotations[n]))return false;
     }
     ids=actual_ids;rotations=actual_rotations;return true;
 }

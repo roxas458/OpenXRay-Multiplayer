@@ -21,7 +21,7 @@ assert 'GetfHealth()' not in pulse and 'story->Position()' not in pulse and 'Cha
 registry=read('adapters/openxray16/native_guest_registry.hpp')
 body=registry[registry.index('managed_scripted_emission::Result apply_scripted_emission('):registry.index('bool managed_projectile_ready(')]
 ordered(body,'scope_.session','ledger.replay(pulse)','visit_single_managed_party','const auto h=handle(*row)','managed_damage_owner','projectiles.pending()','zones.pending()','if(sheltered)','ledger.sheltered(pulse)','sample_managed_life','const auto before=managed_medkit_inventory','apply_scripted_emission(pulse.loss,hp)','const auto prior=guest_motion::living_health(hp.before)','r->actor->set_health(hp.after)','const auto actual=managed_medkit_inventory','sample_managed_life(r,lease,member,step)||r->actor->get_health()!=0.f','ledger.applied(pulse,hp)')
-assert 'const auto before=managed_medkit_inventory(*r);if(!before||(psy&&(!before->psy_health_bits||!before->metabolism||!before->wounds))' in body and '!source_current()||!ledger.begin(pulse))' in body
+assert 'const auto before=managed_medkit_inventory(*r);if(!before||(psy&&(!before->psy_health_bits||!before->metabolism||!before->wounds))' in body and 'if(!source_current()||!ledger.begin(pulse))' in body
 assert 'ledger.fault(pulse);party_rollback::managed_emission_fault' in body and 'party_rollback::recovery_required()' in body
 assert 'typed_stock_quest::native::transaction_active()' in body and 'pending_inventory::managed_world_drop_blocked()' in body and 'medkit.active()' in body
 assert 'r->participant->actor_->g_Alive()' in body and '*actual==want' in body

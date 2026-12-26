@@ -19,6 +19,14 @@ assert 'class LocalPM final:public CWeaponPM,public LocalUnit' in native and 'fr
 assert 'row.kind==personal::Kind::pm' in recipe and 'row.rounds<=magazine_size' in recipe
 cartridge=(root/'adapters/openxray16/managed_stock_cartridge.hpp').read_text()
 ordered(native,'item_script_policy::protected_section', 'CLSID_OBJECT_W_PM','pm_recipe::ammo(', 'cartridge_recipe::read(')
+# The supplied stock CoP registration chooses WP_PM and AMMO_S. Accept a
+# local alias only after the actual expected script registration is observed.
+assert 'xray::make_clsid("WP_PM   ")' in native and '"CWeaponPM","se_item.se_weapon_magazined","wpn_pm_s"' in native
+assert 'xray::make_clsid("AMMO_S  ")' in cartridge and '"CWeaponAmmo","se_item.se_ammo","wpn_ammo_s"' in cartridge
+assert 'OXRMP_MatchesScriptPair' in cartridge and 'OXRMP_SCRIPT_PAIR_WITNESS_PRESENT' in cartridge
+assert 'this->GetClassId()=config_.class_id' in native and 'e.m_tClassID!=config_.class_id' in native
+assert 'class_id==b.class_id' in cartridge and 'class_id' in native.split('bool operator==(const Config& b)')[1].split('};')[0]
+
 ordered(cartridge,'GMLib.GetMaterial(WEAPON_MATERIAL_NAME)', 'GMLib.GetMaterialIdx(WEAPON_MATERIAL_NAME)', 'same_params(')
 ordered(native,'CHudItemObject::_construct()', 'm_ammoTypes.push_back(', 'm_DefaultCartridge.Load(', 'SetAmmoElapsed(', 'model_Create(', 'model_=visual', 'NameVisual=')
 ordered(native,'create_pm_entity(', 'xr_new<CSE_ALifeItemWeaponMagazined>', 'entity->init()', 'entity->a_elapsed=row.rounds', 'entity->m_fCondition=')

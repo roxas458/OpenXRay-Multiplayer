@@ -371,6 +371,14 @@ setmetatable(stock_fixture,{__index=function() error("must not run") end})
 )lua";
     // Only the fixture construction chunk executes. No callback executes.
     luaL_openlibs(vm);CHECK(!luaL_loadbuffer(vm,data,std::strlen(data),"@unrelated/fixture.script")&&!lua_pcall(vm,0,0,0));
+    CHECK(!luaL_dostring(vm,"dialogs={}; dialogs.break_dialog=function(x,y,k) x:stop_talk(); y:stop_talk() end"));
+    CHECK(stock_close_pair(vm,"dialogs.break_dialog")&&!stock_close_pair(vm,"stock_fixture.exchange"));
+    CHECK(!luaL_dostring(vm,"dialogs.break_dialog=function(x,y,k) y:stop_talk(); x:stop_talk() end"));
+    CHECK(!stock_close_pair(vm,"dialogs.break_dialog")); // reversed speakers
+    CHECK(!luaL_dostring(vm,"dialogs.break_dialog=function(x,y,k) x:stop_talk(); y:stop_talk(); x:give_money(10) end"));
+    CHECK(!stock_close_pair(vm,"dialogs.break_dialog")); // extra native effect
+    CHECK(!luaL_dostring(vm,"dialogs.break_dialog=function(x,y) x:stop_talk(); y:stop_talk() end"));
+    CHECK(!stock_close_pair(vm,"dialogs.break_dialog")); // not the witnessed three-parameter prototype
     const auto top=lua_gettop(vm);const auto condition=review(vm,"stock_fixture.has_supply",Role::dialogue_condition);
     CHECK(condition&&condition->required==Supply::medkit);
     const auto absent_med=review(vm,"stock_fixture.no_supply",Role::dialogue_condition);

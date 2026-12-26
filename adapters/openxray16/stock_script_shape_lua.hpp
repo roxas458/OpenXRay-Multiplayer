@@ -205,6 +205,18 @@ inline bool matches(lua_State* scratch,const Code& actual,const std::string& bod
 inline std::string item(Supply s,const char* owner){return std::string(owner)+":object(\""+std::string(section(s))+"\")";}
 inline std::string transfer(Supply s,const char* from,const char* to){return std::string(from)+":transfer_item("+item(s,from)+","+to+")";}
 }
+// A terminal stock CoP two-speaker close; no Lua function is invoked.
+// Exact installed function name and complete local leaf code (including its
+// arity and both receiver identities), not an allowlist by symbol alone.
+inline bool stock_close_pair(lua_State* vm,std::string_view callback)noexcept{
+    if(callback!="dialogs.break_dialog")return false;
+    try{
+        const auto actual=detail::actual(vm,callback);
+        if(!actual||actual->params!=3)return false;
+        detail::Scratch scratch;
+        return detail::matches(scratch.vm,*actual,"a:stop_talk(); b:stop_talk()");
+    }catch(...){return false;}
+}
 inline std::optional<Plan> review(lua_State* vm,std::string_view callback,Role role)noexcept{
     try{
         const auto actual=detail::actual(vm,callback);if(!actual)return {};

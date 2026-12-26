@@ -4,6 +4,9 @@
 #include "pending_inventory_hooks.hpp"
 #include "managed_supply_hooks.hpp"
 #include "pending_inventory_activation.hpp"
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+#include "managed_pstor_source.hpp"
+#endif
 #include "pending_inventory_actions.hpp"
 #include "pending_inventory_startup.hpp"
 #include "managed_scripted_emission.hpp"
@@ -292,6 +295,9 @@ public:
     bool first_pending(lifetime::Mark owner)const noexcept{
         return owner.alive()&&pending_first_&&pending_first_->owner.same(owner)&&custody_.owns(owner)&&!frozen_&&!failed_;
     }
+    bool survival_bound(lifetime::Mark owner,const std::optional<managed_survival::Snapshot>& live)const noexcept{
+        return !frozen_&&!failed_&&view_&&view_life_.same(owner)&&custody_.survival_matches(owner,live);
+    }
     bool confirm_first(lifetime::Mark owner,const personal::State& audited){
         if(!pending_first_)return custody_.owns(owner); // existing immutable group, no new receipt
         auto pending=std::move(*pending_first_);pending_first_.reset();
@@ -300,7 +306,11 @@ public:
         const auto source=managed_source(*a);
         if(!source||!(source->member.state==audited)||!custody_.snapshot_live(*source,owner,audited))return false;
         if(!party_rollback::managed_first_enrolled(pending.base,pending.receipt))return false;
-        return custody_.expect_first_survival(owner,*source,audited,pending.receipt);
+        bool original_pstor=false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        original_pstor=managed_pstor::installed_functions().has_value();
+#endif
+        return custody_.expect_first_survival(owner,*source,audited,pending.receipt,original_pstor);
     }
     bool bind_view(lifetime::Mark owner,const guest_story::Scope& scope,ManagedView read){
         if(!custody_.owns(owner)||view_||!read||scope.role!=guest_story::Role::managed_host_participant||!guest_story::valid(scope))return false;
@@ -468,7 +478,9 @@ public:
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         if(!pickup_available(exact))return false;
         const auto actual=managed_supply::jacket_native::config();
-        return actual&&managed_supply::jacket_native::mesh_exists(*actual);
+        // The private alias does not authorize promotion/acquisition of
+        // a public script-owned object or advertise an unsupported action.
+        return actual&&actual->class_id==CLSID_EQUIPMENT_STALKER&&managed_supply::jacket_native::mesh_exists(*actual);
 #else
         (void)exact;return false;
 #endif
@@ -477,7 +489,9 @@ public:
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         if(!pickup_available(exact))return false;
         const auto actual=managed_supply::echo_native::config();
-        return actual&&managed_supply::echo_native::mesh_exists(*actual);
+        // The private alias does not authorize promotion/acquisition of
+        // a public script-owned object or advertise an unsupported action.
+        return actual&&actual->class_id==CLSID_DETECTOR_SIMPLE&&managed_supply::echo_native::mesh_exists(*actual);
 #else
         (void)exact;return false;
 #endif
@@ -963,6 +977,9 @@ std::optional<personal::State> acquire_managed(const observer_control::Lease& l,
 }
 bool managed_first_pending(lifetime::Mark m) noexcept{
     try{return runtime().first_pending(m);}catch(...){return false;}
+}
+bool managed_survival_bound(lifetime::Mark owner,const std::optional<managed_survival::Snapshot>& live) noexcept{
+    try{return runtime().survival_bound(owner,live);}catch(...){return false;}
 }
 bool confirm_managed_first(lifetime::Mark m,const personal::State& audited) noexcept{
     try{return runtime().confirm_first(m,audited);}catch(...){return false;}

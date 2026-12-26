@@ -46,13 +46,17 @@ int main(){
     exact.psy_health_bits=managed_metabolism::capture_psy(.42f);CHECK(exact.psy_health_bits);
     auto psychic=carried;psychic.members.front().state.psy_health_bits=managed_metabolism::capture_psy(.51f);
     CHECK(pr::canonical_capture(knowledge_route,psychic,known)&&!pr::canonical_capture(knowledge_route,carried,known));
-    exact.survival=managed_survival::Snapshot{12000u,12300u,{}};
+    exact.survival=managed_survival::Snapshot{12000u,{},3u};
     auto info=psychic;info.members.front().state.survival=exact.survival;
     CHECK(pr::canonical_capture(knowledge_route,info,known)&&!pr::canonical_capture(knowledge_route,psychic,known));
     auto retimed_info=info;++*retimed_info.members.front().state.survival->marked;
     CHECK(!pr::canonical_capture(knowledge_route,retimed_info,known));
-    auto cleared_info=info;cleared_info.members.front().state.survival->anabiotic.reset();
+    auto cleared_info=info;cleared_info.members.front().state.survival->marked.reset();
     CHECK(!pr::canonical_capture(knowledge_route,cleared_info,known));
+    auto active_drug=info;active_drug.members.front().state.survival->anabiotic=12300u;
+    CHECK(p::valid(active_drug.members.front().state)&&!pr::canonical_capture(knowledge_route,active_drug,known));
+    auto previous_drug=known;previous_drug.members.front().state.survival->anabiotic=12300u;
+    CHECK(!pr::canonical_capture(knowledge_route,active_drug,previous_drug)&&!pr::canonical_capture(knowledge_route,info,previous_drug));
     bool still=true;const auto witness=[&](const rr::Source& got){return still&&rr::same_source(frozen,got);};
     const auto image=[&](unsigned tx){checkpoint_file::Header h{UINT32_MAX,7,128};const auto s=std::to_string(tx)+" exact native stock writer bytes";return party_disk::capture(h.data(),s.data(),s.size());};
     auto proof=[&](unsigned tx){
@@ -177,7 +181,7 @@ int main(){
     previous_managed.wounds=managed_wound::Snapshot{{wound},true};
     previous_managed.metabolism=managed_metabolism::capture(.68f,.018f,.84f,.92f);
     previous_managed.psy_health_bits=managed_metabolism::capture_psy(.421875f);
-    previous_managed.survival=managed_survival::Snapshot{11000u,11200u,{}};
+    previous_managed.survival=managed_survival::Snapshot{11000u,{},4u};
     CHECK(previous_managed.metabolism&&pending_inventory::managed_state(previous_managed));
     const p::CheckpointKey old_managed{old.level,12,510};
     CHECK(store.seal_checkpoint(from,campaign,old_managed,{{*c,initial.record->revision,previous_managed}}).status==p::Status::created);

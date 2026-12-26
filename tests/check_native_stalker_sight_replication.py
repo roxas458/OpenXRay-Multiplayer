@@ -28,7 +28,7 @@ for token in ('struct SightPose','corpse_pose::Q','corpse_pose::valid','sight_pa
 patch=read('tools/patch_managed_ai_attention.py')
 capture=patch.split('bool CStalkerAnimationManager::OXRMP_ObserveOrdinarySight',1)[1].split('void CStalkerAnimationManager::assign_bone_callbacks()',1)[0]
 for token in ('m_object->Visual()','m_skeleton_animated','m_global.animation().valid()','m_script.animation().valid()',
-              'm_object->sight().enabled()','weapon_shot_effector().IsActive()','&m_head_params','&m_shoulder_params','&m_spine_params',
+              'm_object->sight().enabled()','auto& effect=m_object->weapon_shot_effector()','&m_head_params','&m_shoulder_params','&m_spine_params',
               'LL_BoneID','bi.callback()!=&callback_rotation','bi.callback_param()!=parameter',
               'parameter->m_blend','parameter->m_rotation!=expected','!_valid(*expected)'):
     assert token in capture,token
@@ -51,7 +51,7 @@ assert 'native_stalker_sight::Playback sight_' in mesh
 ordered(mesh,'sight_.update(*bones','bones->CalculateBones()','held_.position')
 assert 'observed_cycle&&observed_cycle->sight?&*observed_cycle->sight:nullptr' in mesh
 assert 'sight_.clear()' in mesh and 'if(!current_life(r.id,LifePhase::living))continue;' in mesh
-assert 'overlay->kind!=visual_overlay::Kind::death&&overlay->kind!=visual_overlay::Kind::fire' in mesh
+assert '!monster_model_&&(!overlay||overlay->kind!=visual_overlay::Kind::death)?sight:nullptr' in mesh
 net=read('net/src/native_npc_perception_impl.inc')
 ep=read('net/src/native_npc_perception_endpoint.inc')
 state=read('net/src/native_guest_actor_state.inc')

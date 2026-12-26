@@ -182,6 +182,7 @@ struct Definition{
     // Original XML gives BEFORE the one task-bearing final InfoPortion.
     // Every prefix flag is independently pure and cannot affect any task.
     std::vector<StoryAddition> grant_prefix{};
+    std::optional<bool> close_member_first{}; // actual terminal stock close after the XML give; false = NPC first
 };
 inline const std::string& selected_signal(const Definition& d){
     static const std::string empty;
@@ -332,6 +333,8 @@ inline bool valid(const Definition& d){
     if(!id(d.dialogue)||!id(d.phrase)||!id(d.give_info)||managed_sleep_story::reserved(d.give_info)||d.have.size()+d.lacks.size()>32||d.source_identity.size()<5||d.source_identity.size()>37||!valid_dialogue_label(d.label,dialogue_label_max))return false;
     const bool story=story_only(d.kind),disable=d.kind==Kind::story_disable,replace=d.kind==Kind::story_replace,sequence=d.kind==Kind::story_sequence;
     const bool compound=bool(d.conjunction_source),group=sequence||compound||(replace&&!d.story_additions.empty());
+    if(d.close_member_first&&(d.reward||d.item_payment||d.info_action||d.replacement||disable||group||
+       !d.grant_prefix.empty()))return false; // only the original single positive give, then both native stops
     if(bool(d.replacement)!=replace||group!=!d.story_additions.empty()||d.story_additions.size()>=story_give_limit||d.outcome_additions.size()>=task_signal_limit||d.grant_prefix.size()>=story_give_limit||
        (compound&&(story||d.kind==Kind::grant||d.symbolic_effect||(d.item_payment&&d.kind!=Kind::finish)||
          (d.reward&&(d.kind!=Kind::finish||d.reward->to_contact))||!valid(*d.conjunction_source))))return false;
@@ -445,7 +448,7 @@ inline bool valid(const Definition& d){
         failure_partial_missing(d.fail_info,d.failure,d.give_info);
     return d.kind==Kind::fail&&failure_last_missing(d.fail_info,d.failure,d.give_info);
 }
-inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment,a.info_action,a.fail_info,a.completion,a.icon,a.map,a.map_grant,a.failure,a.story_info,a.replacement,a.symbolic_effect,a.signals,a.outcome_source,a.story_additions,a.conjunction_source,a.outcome_additions,a.grant_prefix)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment,b.info_action,b.fail_info,b.completion,b.icon,b.map,b.map_grant,b.failure,b.story_info,b.replacement,b.symbolic_effect,b.signals,b.outcome_source,b.story_additions,b.conjunction_source,b.outcome_additions,b.grant_prefix);}
+inline bool same_definition(const Definition& a,const Definition& b){return a.close_member_first==b.close_member_first&&std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment,a.info_action,a.fail_info,a.completion,a.icon,a.map,a.map_grant,a.failure,a.story_info,a.replacement,a.symbolic_effect,a.signals,a.outcome_source,a.story_additions,a.conjunction_source,a.outcome_additions,a.grant_prefix)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment,b.info_action,b.fail_info,b.completion,b.icon,b.map,b.map_grant,b.failure,b.story_info,b.replacement,b.symbolic_effect,b.signals,b.outcome_source,b.story_additions,b.conjunction_source,b.outcome_additions,b.grant_prefix);}
 // Verify actual canonical info readback after the sole original mutation.
 // A completion must satisfy the entire conjunction; every still-dormant
 // unrelated condition (and the failure flag) must be exactly unchanged.

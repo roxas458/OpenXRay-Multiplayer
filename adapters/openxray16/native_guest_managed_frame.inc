@@ -109,6 +109,7 @@ bool bind_profile_wounds(Row& r,u64 step){
     if(!p.bind_survival_info(step,seed.survival,m.wound_fresh))return false;
     const auto survival=p.capture_survival_info(step);
     if(!survival||survival->has_value()!=(seed.survival.has_value()||m.wound_fresh))return false;
+    if(!pending_inventory::managed_survival_bound(m.role_life.mark(),*survival))return false;
     m.survival_known=survival->has_value();expected.survival=*survival;
     if(m.survival_known&&!psy_known)return false;
     const auto h=handle(r);const auto owner=m.role_life.mark();

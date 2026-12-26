@@ -82,6 +82,23 @@ int run(){
         CPhraseDialog::DeleteSharedData();
     }
     {
+        CUIXml xml;CHECK(xml.Set("<dialog id='passive_choice_hub'><phrase_list>"
+            "<phrase id='0'><text>Topic</text><next>a</next></phrase><phrase id='a'><text>Greeting</text><next>b</next></phrase>"
+            "<phrase id='b'><text/><next>c</next></phrase><phrase id='c'><text/><next>d</next><next>e</next></phrase>"
+            "<phrase id='d'><text>Ask</text><next>f</next></phrase><phrase id='f'><text>Reply</text><next>b</next></phrase>"
+            "<phrase id='e'><text>Leave</text></phrase></phrase_list></dialog>",false));
+        const auto hub=m::dialogue_graph_xml(xml,xml.GetRoot(),"passive_choice_hub");
+        CHECK(hub&&hub->nodes.size()==7&&hub->get("b")->text.empty()&&hub->get("c")->text.empty());
+        {
+            Builder builder;CHECK(builder.start_load_shared("passive_choice_hub"));
+            builder.get_sd()->m_ScriptDialogHelper.Load(&xml,xml.GetRoot());builder.add(xml);builder.finish_load_shared();
+            CPhraseDialog actual;actual.Load("passive_choice_hub");
+            CHECK(actual.GetPhrase("b")->IsDummy()&&actual.GetPhrase("c")->IsDummy()&&m::loaded_graph(actual,*hub));
+            actual.GetPhrase("c")->GetScriptHelper()->AddAction("mutated_after_load");CHECK(!m::loaded_graph(actual,*hub));
+        }
+        CPhraseDialog::DeleteSharedData();
+    }
+    {
         CUIXml graph;CHECK(graph.Set("<dialog id='typed_graph'><caption>Talk</caption><phrase_list><phrase id='0'><text>Ask</text><next>1</next><next>5</next></phrase><phrase id='1'><text>Can you help?</text><next>2</next><next>3</next></phrase><phrase id='2'><text>Yes</text><give_info>accept_info</give_info><next>4</next><next>6</next></phrase><phrase id='3'><text>No</text></phrase><phrase id='4'><text>Thank you</text></phrase><phrase id='5'><text>Need a hand?</text><next>2</next><next>3</next></phrase><phrase id='6'><text>Good luck</text></phrase></phrase_list></dialog>",false));
         const auto shape=m::dialogue_graph_xml(graph,graph.GetRoot(),"typed_graph");CHECK(shape&&shape->nodes.size()==7);
         {

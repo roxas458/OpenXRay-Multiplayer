@@ -258,6 +258,50 @@ void CEntity::Die(IGameObject* who)
 }
 void CEntity::OXRMP_StockDeathBody()
 {''')
+    # The protected CoP companion never enters stock net_Spawn or a stock
+    # seniority group. Initialize its native death metadata at construction;
+    # normal constructors and public stock KillEntity/Die/GE_DIE are unchanged.
+    edit('Entity.h',b'class CEntity :',b'namespace oxrmp::native_guest { class HostParticipant; }\nclass CEntity :')
+    edit('Entity.h',b'    ALife::_OBJECT_ID m_killer_id;',b'''    friend class oxrmp::native_guest::HostParticipant;
+    bool OXRMP_CoPSurgeTerminalReady() const;
+    bool OXRMP_CoPSurgeSelfDeath();
+    void OXRMP_StockKillerAndTime(u16);
+    void OXRMP_StockTerminalHealth();
+    ALife::_OBJECT_ID m_killer_id;''')
+    edit('Entity.cpp',b'    m_killer_id = whoID;\n\n    set_death_time();',b'    OXRMP_StockKillerAndTime(whoID);')
+    edit('Entity.cpp',b'    set_ready_to_save();\n    SetfHealth(-1.f);',b'    set_ready_to_save();\n    OXRMP_StockTerminalHealth();')
+    edit('Entity.cpp',b'void CEntity::OXRMP_StockDeathBody()',b'''void CEntity::OXRMP_StockKillerAndTime(u16 whoID)
+{
+    m_killer_id = whoID;
+    set_death_time();
+}
+void CEntity::OXRMP_StockTerminalHealth()
+{
+    SetfHealth(-1.f);
+}
+bool CEntity::OXRMP_CoPSurgeTerminalReady() const
+{
+    // A privately registered real solver body is deliberately NOT a public
+    // stock actor. No host death callback, public corpse or global GE_DIE.
+    return g_pGameLevel && Level().bReady && g_actor && g_actor!=this &&
+        Level().Objects.OXRMP_ExactHostParticipant(this) && Level().Objects.net_Find(ID())==nullptr &&
+        !getReady() && !getDestroy() && !is_spawned() && !m_registered_member &&
+        !psActorFlags.test(AF_GODMODE) && g_Alive() && !GetLevelDeathTime() && !GetGameDeathTime() &&
+        m_killer_id==u16(-1) && ID()!=0 && ID()!=u16(-1) && Device.dwTimeGlobal &&
+        ai().get_alife() && ai().alife().time_manager().game_time() && OXRMP_NoCombatCallbacks();
+}
+bool CEntity::OXRMP_CoPSurgeSelfDeath()
+{
+    if(!OXRMP_CoPSurgeTerminalReady())return false;
+    // The same killer/timestamp and health operations as stock self-kill.
+    // The existing exact terminal ACK immediately requests whole-party
+    // rollback; don't drop items or send a death packet for an invisible ID.
+    OXRMP_StockKillerAndTime(ID());
+    OXRMP_StockTerminalHealth();
+    return !g_Alive() && GetfHealth()==-1.f && m_killer_id==ID() && !m_registered_member &&
+        GetLevelDeathTime()==Device.dwTimeGlobal && GetGameDeathTime()==ai().alife().time_manager().game_time();
+}
+void CEntity::OXRMP_StockDeathBody()''')
     # If the admitted native terminal operation faults after HP crossed
     # zero but before the original local death timestamp, preserve its
     # uncertainty. The ordinary self-kill fallback must not manufacture a

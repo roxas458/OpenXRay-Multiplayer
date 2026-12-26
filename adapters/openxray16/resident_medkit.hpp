@@ -50,11 +50,12 @@ public:
     NativeSupply(const NativeSupply&)=delete;
     NativeSupply& operator=(const NativeSupply&)=delete;
     personal::Kind kind()const noexcept{return kind_;}
-    static bool config(personal::Kind kind=personal::Kind::medkit){
-        const auto* entry=recipe(kind);auto* c=pSettings;
+private:
+    static bool ordinary_config(const SupplyRecipe* entry, CLASS_ID cls){
+        auto* c=pSettings;
         if(!entry||!g_object_factory||item_script_policy::protected_section(c,entry->section))return false;
         const auto* s=entry->section;
-        if(!c->line_exist(s,"class")||c->r_clsid(s,"class")!=entry->cls||
+        if(!c->line_exist(s,"class")||c->r_clsid(s,"class")!=cls||
            !c->line_exist(s,"inv_weight")||!c->line_exist(s,"cost"))return false;
         auto boolean=[&](const char* name,bool expected){return !c->line_exist(s,name)||c->r_bool(s,name)==expected;};
         const auto weight=c->r_float(s,"inv_weight");
@@ -62,6 +63,36 @@ public:
             boolean("quest_item",false)&&boolean("can_take",true)&&boolean("can_trade",true)&&
             boolean("remove_after_use",true)&&(!c->line_exist(s,"max_uses")||c->r_u32(s,"max_uses")==1)&&
             (!c->line_exist(s,"condition")||c->r_float(s,"condition")==1.f);
+    }
+public:
+    // Public ALife operations deliberately keep their original, direct native
+    // factory contract: se_eatable has story/treasure lifecycle callbacks.
+    static bool config(personal::Kind kind=personal::Kind::medkit){
+        const auto* entry=recipe(kind);return entry&&ordinary_config(entry,entry->cls);
+    }
+    static constexpr CLASS_ID cop_food=xray::make_clsid("S_FOOD  ");
+    // Installed CoP maps six ordinary one-use sections to CFoodItem. This
+    // is only the private, unspawned bag: never promote its base CSE as if
+    // it were a public Lua se_eatable, never run its ALife callbacks.
+    static std::optional<SupplyRecipe> private_identity(personal::Kind kind){
+        const auto* base=recipe(kind);auto* c=pSettings;
+        if(!base||!c||!g_object_factory||!c->section_exist(base->section)||!c->line_exist(base->section,"class"))return {};
+        const auto cls=c->r_clsid(base->section,"class");
+        if(cls==base->cls)return *base;
+#ifdef OXRMP_SCRIPT_PAIR_WITNESS_PRESENT
+        if(cls==cop_food&&g_object_factory->OXRMP_MatchesScriptPair(
+            cop_food,"CFoodItem","se_item.se_eatable","obj_food_s"))return SupplyRecipe{kind,base->section,cop_food};
+#endif
+        return {};
+    }
+    static std::optional<SupplyRecipe> private_recipe(personal::Kind kind){
+        const auto entry=private_identity(kind);
+        if(!entry||!ordinary_config(&*entry,entry->cls))return {};
+        const auto* s=entry->section;
+        if(entry->cls==cop_food&&
+           ((pSettings->line_exist(s,"eat_portions_num")&&pSettings->r_s32(s,"eat_portions_num")!=1)||
+            (pSettings->line_exist(s,"empty_weight")&&pSettings->r_float(s,"empty_weight")!=0.f)))return {};
+        return entry;
     }
     bool detached() const {
         const auto& k=item_;const auto* entry=recipe(kind_);

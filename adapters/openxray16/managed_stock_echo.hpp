@@ -9,21 +9,22 @@ class StockRuck;
 namespace echo_native {
 using cartridge_recipe::Reader;
 struct Config {
-    std::string model,hud,immunities;
+    CLASS_ID class_id{};std::string model,hud,immunities;
     std::array<float,ALife::eHitTypeMax> immunity{};
     float weight{},inertion{},af{},zone{},visible{},decay{};
     u32 cost{},animation{};bool use_condition{},ruck{},sprint{};
     bool operator==(const Config& b)const{
-        return std::tie(model,hud,immunities,immunity,weight,inertion,af,zone,visible,decay,cost,animation,use_condition,ruck,sprint)==
-            std::tie(b.model,b.hud,b.immunities,b.immunity,b.weight,b.inertion,b.af,b.zone,b.visible,b.decay,b.cost,b.animation,b.use_condition,b.ruck,b.sprint);
+        return std::tie(class_id,model,hud,immunities,immunity,weight,inertion,af,zone,visible,decay,cost,animation,use_condition,ruck,sprint)==
+            std::tie(b.class_id,b.model,b.hud,b.immunities,b.immunity,b.weight,b.inertion,b.af,b.zone,b.visible,b.decay,b.cost,b.animation,b.use_condition,b.ruck,b.sprint);
     }
 };
 inline std::optional<Config> config(){
     const Reader r;const auto* s=echo_recipe::section;
-    if(!r.ini||!g_object_factory||item_script_policy::protected_section(r.ini,s)||!r.cls(s,CLSID_DETECTOR_SIMPLE)||
+    const auto cls=cartridge_recipe::echo_class(r);
+    if(!cls||
        !r.expected(s,"quest_item",false,false)||!r.expected(s,"can_take",true,true)||!r.expected(s,"can_trade",true,true)||
        !r.expected(s,"belt",false,false)||!r.expected(s,"auto_attach",false,false)||!r.natural(s,"ef_detector_type",1,1))return {};
-    Config c;const auto* mesh=r.text(s,"visual"),*hud=r.text(s,"hud"),*immune=r.text(s,"immunities_sect");
+    Config c;c.class_id=*cls;const auto* mesh=r.text(s,"visual"),*hud=r.text(s,"hud"),*immune=r.text(s,"immunities_sect");
     if(!mesh||!hud||!*hud||xr_strlen(hud)>128||!r.ini->section_exist(hud)||!immune||!*immune||xr_strlen(immune)>128||!r.ini->section_exist(immune))return {};
     c.model=normalize_model(mesh);c.hud=hud;c.immunities=immune;if(c.model.empty())return {};
     const auto weight=r.number(s,"inv_weight",.001f,35.f);const auto cost=r.natural(s,"cost",1,10000000);
@@ -119,7 +120,7 @@ inline bool world_loader_ready(){
 }
 inline bool native_entity(const CSE_ALifeItem& base,const Config& c){
     const auto* e=dynamic_cast<const CSE_ALifeItemDetector*>(&base);
-    return e&&typeid(*e)==typeid(CSE_ALifeItemDetector)&&e->m_tClassID==CLSID_DETECTOR_SIMPLE&&e->s_name.c_str()&&
+    return e&&typeid(*e)==typeid(CSE_ALifeItemDetector)&&e->m_tClassID==c.class_id&&e->s_name.c_str()&&
         !std::strcmp(e->s_name.c_str(),echo_recipe::section)&&e->m_fCondition==1.f&&e->m_fMass==c.weight&&e->m_dwCost==c.cost&&
         e->m_ef_detector_type==1&&e->get_visual()&&normalize_model(e->get_visual())==c.model&&e->m_upgrades.empty();
 }
@@ -153,7 +154,7 @@ class LocalEcho final:public CSimpleDetector,public LocalUnit {
         if(inv->LastSlot()<DETECTOR_SLOT||inv->GetActiveSlot()!=NO_ACTIVE_SLOT||inv->GetNextActiveSlot()!=NO_ACTIVE_SLOT||
            inv->GetPrevActiveSlot()!=NO_ACTIVE_SLOT||inv->ItemFromSlot(DETECTOR_SLOT)!=self||CurrPlace()!=eItemPlaceSlot||CurrSlot()!=DETECTOR_SLOT)return false;
         const CInventoryItem* outfit=inv->LastSlot()>=OUTFIT_SLOT?inv->ItemFromSlot(OUTFIT_SLOT):nullptr;
-        if(outfit&&(outfit->object().GetClassId()!=CLSID_EQUIPMENT_STALKER||outfit->m_pInventory!=inv||outfit->object().H_Parent()!=actor||
+        if(outfit&&(!cartridge_recipe::matches_jacket(*outfit)||outfit->m_pInventory!=inv||outfit->object().H_Parent()!=actor||
            outfit->CurrPlace()!=eItemPlaceSlot||outfit->CurrSlot()!=OUTFIT_SLOT||std::count(inv->m_all.begin(),inv->m_all.end(),outfit)!=1||
            std::count(inv->m_ruck.begin(),inv->m_ruck.end(),outfit)))return false;
         if(inv->m_ruck.size()+1u+(outfit?1u:0u)!=inv->m_all.size())return false;
@@ -220,7 +221,7 @@ class LocalEcho final:public CSimpleDetector,public LocalUnit {
     }
     bool prepare(){
         if(!owner_context()||model_||Visual()||H_Parent()||m_pInventory||getReady()||!detached_lists())return false;
-        GetClassId()=CLSID_DETECTOR_SIMPLE;setID(UINT16_MAX);cName_set(echo_recipe::section);cNameSect_set(echo_recipe::section);
+        GetClassId()=config_.class_id;setID(UINT16_MAX);cName_set(echo_recipe::section);cNameSect_set(echo_recipe::section);
         CHudItemObject::_construct();m_section_id=echo_recipe::section;m_ready_to_destroy=false;
         CInventoryItem::m_flags.assign(flags());m_can_trade=true;m_weight=config_.weight;m_cost=config_.cost;SetCondition(1.f);
         m_ItemCurrPlace.base_slot_id=DETECTOR_SLOT;m_fControlInertionFactor=config_.inertion;
@@ -254,7 +255,7 @@ public:
         return item->prepare()?std::unique_ptr<LocalUnit>(std::move(item)):nullptr;
     }
     std::optional<personal::Item> exact(const CSE_ALifeItem& e,u16 logical){
-        if(!logical||!owner_context()||!resources_exact()||!model_||renderer_!=GEnv.Render||Visual()!=model_||!renderable.invisible||
+        if(!logical||!owner_context()||GetClassId()!=config_.class_id||!resources_exact()||!model_||renderer_!=GEnv.Render||Visual()!=model_||!renderable.invisible||
            cNameVisual()!=config_.model.c_str()||!jacket_native::model_intact(*model_)||!echo_native::native_entity(e,config_)||ID()!=e.ID||
            getReady()||is_spawned()||processing_enabled()||GetCForm()||physics_shell()||spatial.node_ptr||
            !slot_exact())return {};
@@ -275,7 +276,7 @@ public:
         // Stock CPhysicItem::net_Spawn requires a genuine kinematic
         // collision shell. Reuse the already audited rigid-root model
         // gate, never promote a passive static or unsupported joint rig.
-        return !equipped_&&exact(e,logical)&&model_&&jacket_native::world_model_ready(*model_)&&(!stock_load||echo_native::world_loader_ready());
+        return config_.class_id==CLSID_DETECTOR_SIMPLE&&!equipped_&&exact(e,logical)&&model_&&jacket_native::world_model_ready(*model_)&&(!stock_load||echo_native::world_loader_ready());
     }
 };
 inline std::unique_ptr<LocalUnit> create_echo_local(const personal::Item& row){return LocalEcho::create(row);}

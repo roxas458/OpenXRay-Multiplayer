@@ -31,7 +31,7 @@ for fact in ('durable_wounds&&durable_metabolism&&OXRMP_MetabolismClockReady(own
 assert 'm.metabolism_known&&m.wound_known' in provider and 'm.wound_capture_fault=true' in provider
 assert 'r->managed->metabolism_known||!r->managed->wound_known||!complete_supply_scene(*r)' in provider
 wound_tick=(root/'adapters/openxray16/managed_wound_native.inc').read_text()
-assert 'if(metabolism)CEntityCondition::UpdateRadiation();' in wound_tick
+ordered(wound_tick,'if(metabolism){','if(radiation_restore>0.f)BoostRadiationRestore(radiation_restore);','CEntityCondition::UpdateRadiation();','m_change_v.m_fV_Radiation=rad_base;')
 assert 'm_fV_RadiationHealth * m_fRadiation * m_fDeltaTime' in stock_condition
 ordered(condition,'OXRMP_ZoneDamageReady(', 'OXRMP_ApplyZoneDamage(', 'CDamageManager::HitScale(', 'hit.add_wound=false', 'CEntityCondition::ConditionHit(', 'OXRMP_CommitHealthPowerDeltas()', 'OXRMP_ClampHealthPower()')
 ordered(provider,'managed_damage_owner(', 'prepare_zone_damage(', 'GetHitType()', 'managed_zone_stock::pulse(*zone,Device.dwFrame,secondary,pulse)', 'host_world_row(', 'zones.push(')

@@ -104,7 +104,14 @@ int main(){
         CHECK(!custody.expect_first_survival(fresh_owner.mark(),source,recipe,*first));
         CHECK(gate.confirm_first(live,hor::Life::alive,selected,*first)==ok);
         CHECK(!custody.expect_first_survival(foreign_owner.mark(),source,recipe,*first));
-        CHECK(custody.expect_first_survival(fresh_owner.mark(),source,recipe,*first)==ok);
+        const bool pinned_counter=which==Case::armed_guest_death;
+        CHECK(custody.expect_first_survival(fresh_owner.mark(),source,recipe,*first,pinned_counter)==ok);
+        if(ok&&pinned_counter){
+            CHECK(!custody.survival_matches(fresh_owner.mark(),fresh_v8.survival));
+            fresh_v8.survival->counter=0;
+        }
+        if(ok)CHECK(custody.survival_matches(fresh_owner.mark(),fresh_v8.survival)&&
+                    !custody.survival_matches(foreign_owner.mark(),fresh_v8.survival));
         CHECK(!gate.confirm_first(owner,hor::Life::alive,base,*first)); // one reservation
         if(!ok){CHECK(!custody.snapshot_live(source,fresh_owner.mark(),fresh_v8));CHECK(!gate.await_first(owner,hor::Life::alive,candidate)&&!gate.arm(owner,hor::Life::alive,candidate));continue;}
         CHECK(!custody.expect_first_survival(fresh_owner.mark(),source,recipe,*first)); // one-use exact proof

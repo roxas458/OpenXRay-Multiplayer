@@ -299,7 +299,7 @@ public:
         }
         previous_gear_=key.gear;
         if(bones){
-            (void)sight_.update(*bones,!monster_model_&&(!overlay||(overlay->kind!=visual_overlay::Kind::death&&overlay->kind!=visual_overlay::Kind::fire))?sight:nullptr,
+            (void)sight_.update(*bones,!monster_model_&&(!overlay||overlay->kind!=visual_overlay::Kind::death)?sight:nullptr,
                 cycle_sequence,known_age_ms,Clock::now());
             bones->CalculateBones();
         }

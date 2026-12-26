@@ -733,9 +733,11 @@ public:
         if(typed_stock_quest::native::transaction_active())return se::Result::unavailable;
 #endif
         const bool first_wave=pulse.kind==se::Kind::original_first_wave;
-        const bool psy=pulse.kind!=se::Kind::direct_health;
+        const bool final=pulse.kind==se::Kind::cop_final;
+        const bool repeat=pulse.kind==se::Kind::cop_repeat;
+        const bool psy=!final&&pulse.kind!=se::Kind::direct_health;
         if(first_wave&&(sheltered||pulse.guest!=pose.member))return se::Result::unavailable;
-        auto& ledger=first_wave?se::first_wave_ledger():(psy?se::psychic_ledger():se::ledger());
+        auto& ledger=final?se::cop_final_ledger():first_wave?se::first_wave_ledger():(psy?se::psychic_ledger():se::ledger());
         if(const auto replay=ledger.replay(pulse))return *replay;
         bool observed=false;
         if(!visit_single_managed_party(lease,[&](const CActor&,const CSE_ALifeCreatureActor&,const Lease& exact,
@@ -760,15 +762,33 @@ public:
            !r->participant->scripted_emission_ready())||!sample_managed_life(r,lease,member,step))return se::Result::unavailable;
         r=find(h);if(!r||!r->participant||!r->participant->actor_||!r->actor||!r->managed||
             managed_damage_owner(*r->participant->actor_,pose,step)!=r||!endpoint_.native_guest_only_party_member(lease))return se::Result::unavailable;
-        const auto before=managed_medkit_inventory(*r);if(!before||(psy&&(!before->psy_health_bits||!before->metabolism||!before->wounds))||
-            !source_current()||!ledger.begin(pulse))return se::Result::unavailable;
+        const auto before=managed_medkit_inventory(*r);if(!before||(psy&&(!before->psy_health_bits||!before->metabolism||!before->wounds)))return se::Result::unavailable;
+        auto raw=pulse.loss;
+        if(repeat||final){
+            // Exact private native flags, not the host's survival condlist.
+            if(!before->survival)return se::Result::unavailable;
+            const auto& survival=*before->survival;
+            const auto hp=r->participant->actor_->GetfHealth();if(!std::isfinite(hp)||hp<=0.f||hp>1.f)return se::Result::unavailable;
+            if(final){
+                // Positive anabiotic requires an actual consumed drug, *and*
+                // a persistent count increment. Marked survival has separate
+                // original UI and health semantics. Do not invent either.
+                if(survival.marked||survival.anabiotic||!r->participant->cop_terminal_ready(step))return se::Result::unavailable;
+            }else if((survival.marked||survival.anabiotic)&&hp<=raw){
+                raw=static_cast<float>((std::max)(0.,double(hp)-.05));
+                // No synthetic zero-hit: no separately proven outcome.
+                if(raw<=0.f)return se::Result::unavailable;
+            }
+        }
+        if(!source_current()||!ledger.begin(pulse))return se::Result::unavailable;
         auto fail=[&]{ledger.fault(pulse);party_rollback::managed_emission_fault(pulse.world.epoch,pulse.world.level,pulse.world.generation);return se::Result::recovery;};
         // No callback, asynchronous wait or stock packet beyond this
         // one-shot boundary. Any uncertain readback poisons this pulse and
         // freezes the prior verified checkpoint; never rerun the effect.
         try{
             se::Readback hp;
-            const bool applied=psy?r->participant->apply_scripted_telepatic(pulse.loss,hp,first_wave):r->participant->apply_scripted_emission(pulse.loss,hp);
+            const bool applied=final?r->participant->apply_cop_terminal(step,hp):
+                psy?r->participant->apply_scripted_telepatic(raw,hp,first_wave):r->participant->apply_scripted_emission(pulse.loss,hp);
             if(!applied||!r->managed||!r->participant||!r->actor)return fail();
             const auto prior=guest_motion::living_health(hp.before);
             if(!prior||*prior!=before->health||r->participant->actor_->GetfHealth()!=hp.after)return fail();

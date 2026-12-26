@@ -70,6 +70,67 @@ int main(){
     CHECK(live.publish(z,base,s,campaign,Basis::live_after_save));auto o=live.offer(2,z,0);
     CHECK(o&&observer.begin(*o,z));while(auto p=live.next(2))CHECK(observer.receive(*p));
     CHECK(observer.complete()&&!observer.install(z,base,apply)&&!live.accept(2,Ack{*o,o->checksum},1));
+    // Two hours of logical time with 200 ms RTT and alternating ACK
+    // jitter. A separate late arrival calls offer()/expire(); neither it
+    // nor a preview/query can make the original slot checkpoint-ready.
+    CHECK(!live.keep_managed_observation(o->token,0,9,0,10));
+    auto other_token=o->token;++other_token.serial;
+    CHECK(!live.keep_managed_observation(other_token,0,9,1,10));
+    std::uint32_t serial=0;std::uint64_t last=0;
+    for(std::uint64_t tx=0;tx<7200000;tx+=250){
+        last=tx+200+(serial%3)*16;
+        CHECK(live.keep_managed_observation(o->token,0,9,++serial,last));
+        CHECK(!live.keep_managed_observation(o->token,0,9,serial,last+5));
+        if(serial%241==0){auto arriving=live.offer(3,z,last+10);CHECK(arriving);live.leave(3);}
+    }
+    CHECK(live.emitted(o->token));CHECK(!live.ready(2));
+    CHECK(!live.accept(2,Ack{*o,o->checksum},last));
+    CHECK(!live.keep_managed_observation(o->token,0,10,serial+1,last+10)); // no inherited different grant
+    CHECK(live.managed_observation_open(o->token,0,last+observed_grace_ms-1));
+    CHECK(!live.keep_managed_observation(o->token,0,9,serial+1,last+observed_grace_ms));
+    live.expire(last+observed_grace_ms);CHECK(!live.emitted(o->token));
+    ObservationLifetime late;CHECK(!late.acknowledge(900,900+pending_ms,9,1));
+    CHECK(late.open(900,900+pending_ms-1)&&!late.open(900,900+pending_ms));
+    // A checkpoint refresh can occur hours into gameplay. Native rejoin
+    // tears down the old Ticket, then offers a *new* peer the fresh
+    // baseline in the same host session. Neither the old serial nor its
+    // elapsed menu budget may be carried into this new observation slot.
+    Host refresh(336);CHECK(refresh.publish(z,base,s,campaign,Basis::live_after_save));
+    auto old_live=refresh.offer(2,z,0);CHECK(old_live);while(refresh.next(2)){}
+    for(std::uint32_t i=1;i<=280;++i)
+        CHECK(refresh.keep_managed_observation(old_live->token,0,9,i,std::uint64_t(i)*250));
+    const std::uint64_t refreshed_at=70100;
+    auto refreshed=base;++refreshed.generation;++refreshed.receipt;
+    CHECK(refresh.publish(z,refreshed,s,campaign,Basis::live_after_save));
+    CHECK(!refresh.managed_observation_open(old_live->token,0,refreshed_at));
+    CHECK(!refresh.keep_managed_observation(old_live->token,0,9,281,refreshed_at));
+    auto old_socket_offer=refresh.offer(2,z,refreshed_at);CHECK(old_socket_offer);
+    while(refresh.next(2)){}
+    CHECK(!refresh.keep_managed_observation(old_socket_offer->token,0,10,1,refreshed_at+200));
+    refresh.leave(2);
+    auto fresh_socket_offer=refresh.offer(3,z,refreshed_at+500);CHECK(fresh_socket_offer);
+    CHECK(fresh_socket_offer->token.session==old_live->token.session&&fresh_socket_offer->token.peer>old_live->token.peer&&
+        fresh_socket_offer->token.serial>old_live->token.serial&&fresh_socket_offer->base==refreshed);
+    while(refresh.next(3)){}
+    CHECK(refresh.keep_managed_observation(fresh_socket_offer->token,refreshed_at+500,11,1,refreshed_at+700));
+    CHECK(!refresh.ready(3));
+    // A route change advances the epoch and starts a distinct host session.
+    // The local connection budget is new, not keyed to the old host clock.
+    auto route=refreshed;++route.epoch;route.generation=1;route.level=campaign_level_id(j.adapter);
+    auto route_snap=s;route_snap.sky.level=route.level;route_snap.agents.front().level=route.level;
+    Host destination(337);CHECK(destination.publish(j,route,route_snap,campaign,Basis::live_after_save));
+    auto fresh_route_offer=destination.offer(2,z,refreshed_at+2000);CHECK(fresh_route_offer);
+    CHECK(fresh_route_offer->token.session!=old_live->token.session&&fresh_route_offer->base==route);
+    while(destination.next(2)){}
+    CHECK(destination.keep_managed_observation(fresh_route_offer->token,refreshed_at+2000,1,1,refreshed_at+2200));
+    // Announced but not fully sent, mismatched and checkpoint-bound slots
+    // cannot use the managed exception; a fence invalidates it immediately.
+    Host pending(334);CHECK(pending.publish(z,base,s,campaign,Basis::live_after_save));
+    auto waiting=pending.offer(4,z,100);CHECK(waiting&&!pending.keep_managed_observation(waiting->token,90,9,1,101));
+    while(pending.next(4)){}CHECK(pending.keep_managed_observation(waiting->token,90,9,1,102));pending.fence();
+    CHECK(!pending.managed_observation_open(waiting->token,90,103));
+    Host bound(335);CHECK(bound.publish(z,base,s,campaign,Basis::checkpoint_bound));
+    auto normal=bound.offer(4,z,0);CHECK(normal);while(bound.next(4)){}CHECK(!bound.keep_managed_observation(normal->token,0,9,1,100));
     // A new connection cannot re-use the old host confirmations or guest identity.
     Guest different_session(999,2),different_peer(1903,3);
     CHECK(!different_session.begin(*offer,z)&&!different_peer.begin(*offer,z));

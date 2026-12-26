@@ -33,7 +33,23 @@ and unrelated script state are not included. Once all typed rows arrive, the
 guest asks the live host to confirm the same ticket; buffered rows by
 themselves cannot complete preflight. Responses expire after 2.5 seconds,
 and a paused guest must reconnect rather than replay old queued traffic.
-A session probe lasts at most 60 seconds; starting another probe is safe.
+An ordinary session probe lasts at most 60 seconds; starting another probe is safe.
+The separately opted-in native managed CoP runtime can keep that same local
+transport after the first minute: only a newly acknowledged exact OV4 role
+grant from the installed guest and its live host solver renews it. A menu
+query, repeated ACK, unrelated peer or incomplete baseline does not. This
+retains a socket, not an installed checkpoint or permission to act. After
+the minute mark, 2.5 seconds without a qualifying renewal closes it; native
+source, role, action and query freshness limits remain independently shorter.
+A new world/offer does not inherit the renewal.
+The native managed role is scoped to the original socket's immutable offer
+and its paired control grant. Publishing a later verified checkpoint (even
+on the same map and host session) fences the old role. The native rejoin
+coordinator checks the new exported world and sealed private inventory,
+opens a completely new probe and obtains a fresh peer/offer identity. A
+route change also requires the new host session. Thus the new connection
+has its own preflight budget even after hours of play; an old socket or a
+replacement control grant cannot silently resume the previous authority.
 
 **Important:** these are live observations assembled *after* the native
 save, not an atomic sample of the same simulation tick. The production offer

@@ -126,8 +126,12 @@ bool Endpoint::acknowledge_native_guest_role(const bootstrap::Offer& verified,co
     auto f=native_guest_role_view(verified,local,grant,source);if(!f||!p_->remote)return false;
     if(f->sequence==p_->native_guest_role_ack)return true; // no stale duplicate extends host TTL
     if(!probe_control_room(p_->remote))return false;
+    // Reserve locally; a failed enqueue cannot extend the connection. The
+    // caller just matched the actually installed native body and Game.
+    auto retained=p_->managed_probe_lifetime;
+    if(!retained.acknowledge(Impl::millis(p_->started),Impl::millis(Clock::now()),f->scope.grant,f->sequence))return false;
     f->op=nr::Op::acknowledge;if(!send_bytes(p_->remote,nr::wire::encode(*f)))return false;
-    p_->native_guest_role_ack=f->sequence;return true;
+    p_->native_guest_role_ack=f->sequence;p_->managed_probe_lifetime=retained;return true;
 }
 void Endpoint::release_native_guest_role(){
     p_->native_solved_body_mirror.expire();

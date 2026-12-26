@@ -854,7 +854,9 @@ std::vector<Message> Endpoint::poll() {
     std::vector<Message> out;
     if(!active()) return out;
     // A resumed menu must not make queued, pre-pause traffic fresh again.
-    if(p_->dropin&&!p_->server&&p_->remote_offer&&Clock::now()-p_->last_probe_frame>=Impl::probe_ttl){
+    const auto poll_at=Clock::now();
+    if(p_->dropin&&!p_->server&&(!p_->managed_probe_lifetime.open(Impl::millis(p_->started),Impl::millis(poll_at))||
+       (p_->remote_offer&&poll_at-p_->last_probe_frame>=Impl::probe_ttl))){
         close();return {};
     }
     out.swap(p_->local_feed);
@@ -1229,7 +1231,7 @@ std::vector<Message> Endpoint::poll() {
     if(p_->dropin){
         auto now=Clock::now();
         if(p_->server)p_->flush_probes(now);
-        else if(now-p_->started>=std::chrono::milliseconds(bootstrap::pending_ms) ||
+        else if(!p_->managed_probe_lifetime.open(Impl::millis(p_->started),Impl::millis(now)) ||
                 (p_->remote_offer&&now-p_->last_probe_frame>=Impl::probe_ttl)||!p_->refresh_probe(now)){
             close();return {};
         }

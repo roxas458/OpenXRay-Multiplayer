@@ -31,6 +31,62 @@ int main(){
     auto ready=first->next;auto done=s.choose(f,ready->token,"2",now);
     CHECK(done&&done->selected=="Yes"&&done->npc_reply=="Thank you"&&!done->next&&done->quest&&done->quest->phrase=="4"&&!s.active());
     CHECK(!s.choose(f,ready->token,"2",now));
+    // A stock passive member/NPC dummy pair loops to the same original
+    // options without an extra click, fabricated speech or replayed effects.
+    {
+        auto hub=f;hub.effects.clear();hub.graph.id="passive_menu";
+        hub.graph.nodes={
+            {"0","Topic","Topic",{}, {}, {}, "",{"a"},false},
+            {"a","Greeting","Greeting",{}, {}, {}, "",{"b"},false},
+            {"b","","",{}, {}, {}, "",{"c"},false},
+            {"c","","",{}, {}, {}, "",{"d","e"},false},
+            {"d","Ask","Ask",{}, {}, {}, "",{"f"},false},
+            {"e","Leave","Leave",{}, {}, {}, "",{},true},
+            {"f","Reply","Reply",{}, {}, {}, "",{"b"},false}};
+        hub.eligible={"0","a","b","c","d","e","f"};
+        CHECK(sd::valid(hub));
+        auto h=s.begin(hub,now);CHECK(h);
+        auto pick=s.choose(hub,h->token,"0",now);
+        CHECK(pick&&pick->selected=="Topic"&&pick->npc_reply=="Greeting"&&!pick->quest&&pick->next);
+        CHECK(pick->next->options.size()==2&&pick->next->options[0].id=="d"&&pick->next->options[1].id=="e");
+        const auto initial=pick->next->token;
+        CHECK(!s.choose(hub,initial,"b",now)&&!s.choose(hub,initial,"c",now));
+        for(unsigned n=0;n<3;++n){
+            pick=s.choose(hub,pick->next->token,"d",now);
+            CHECK(pick&&pick->selected=="Ask"&&pick->npc_reply=="Reply"&&!pick->quest&&pick->next);
+            CHECK(!s.choose(hub,initial,"d",now));
+        }
+        pick=s.choose(hub,pick->next->token,"e",now);
+        CHECK(pick&&pick->selected=="Leave"&&pick->npc_reply.empty()&&!pick->next&&!pick->quest&&!s.active());
+        auto bad=hub;bad.graph.nodes[2].info="hidden";CHECK(!sd::valid(bad));
+        bad=hub;bad.graph.nodes[4].action="mod.unknown";CHECK(!sd::valid(bad));
+        bad=hub;bad.graph.nodes[1].next.push_back("d");CHECK(!sd::valid(bad));
+        bad=hub;bad.graph.nodes[5].next={"f"};bad.graph.nodes[5].finalizer=false;CHECK(!sd::valid(bad)); // no exit
+        bad=hub;bad.graph.nodes[6].next={"d"};CHECK(!sd::valid(bad)); // loop bypasses the proven connector
+        bad=hub;bad.graph.nodes[2].label="?";CHECK(!sd::valid(bad));
+        bad=hub;bad.eligible.erase("b");CHECK(!sd::valid(bad));
+        h=s.begin(hub,now);CHECK(h);bad=hub;std::reverse(bad.graph.nodes[3].next.begin(),bad.graph.nodes[3].next.end());
+        CHECK(sd::valid(bad)&&!s.choose(bad,h->token,"0",now)&&!s.active());
+    }
+    {
+        auto npc_close=f;npc_close.scope.managed=tq::ManagedVisit{1,2,3,&body};
+        npc_close.graph.nodes[4].action="dialogs.break_dialog";npc_close.effects.at("4").close_member_first=false;
+        CHECK(sd::valid(npc_close));auto op=s.begin(npc_close,now);CHECK(op);
+        auto mid=s.choose(npc_close,op->token,"0",now);CHECK(mid&&mid->next);
+        auto end=s.choose(npc_close,mid->next->token,"2",now);
+        CHECK(end&&end->quest&&end->quest->close_member_first==false&&end->npc_reply=="Thank you"&&!s.active());
+        auto member_close=npc_close;member_close.graph.nodes[2].next.clear();member_close.graph.nodes[2].info="accept_info";
+        member_close.graph.nodes[2].action="dialogs.break_dialog";member_close.graph.nodes.pop_back();member_close.eligible.erase("4");
+        auto personal=grant;personal.phrase="2";personal.label="Yes";personal.close_member_first=true;member_close.effects={{"2",personal}};
+        CHECK(sd::valid(member_close));op=s.begin(member_close,now);CHECK(op);
+        mid=s.choose(member_close,op->token,"0",now);CHECK(mid&&mid->next);
+        end=s.choose(member_close,mid->next->token,"2",now);
+        CHECK(end&&end->quest&&end->quest->close_member_first==true&&!s.active());
+        auto bad=npc_close;bad.scope.managed.reset();CHECK(!sd::valid(bad));
+        bad=npc_close;bad.effects.at("4").close_member_first=true;CHECK(!sd::valid(bad));
+        bad=npc_close;bad.graph.nodes[4].action="extra_reward";CHECK(!sd::valid(bad));
+        bad=npc_close;bad.graph.nodes[4].more_info={"another"};CHECK(!sd::valid(bad));
+    }
     // A real local observer-control Lease provides the live lifetime
     // witness. Throw after the actual provider produced its immutable
     // final result but before the exact deferred ordinal was consumed.

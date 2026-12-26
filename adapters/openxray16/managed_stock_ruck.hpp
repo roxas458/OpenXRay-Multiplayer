@@ -102,6 +102,7 @@ private:
     SurvivalCapture survival_capture_;
     const CInifile* settings_{pSettings};
     static std::unique_ptr<LocalUnit> create_local(const resident_inventory::SupplyRecipe& r){
+        if(r.cls==resident_inventory::NativeSupply::cop_food)return std::make_unique<Local<CFoodItem>>(r);
         switch(r.kind){
         case personal::Kind::medkit:case personal::Kind::bandage:return std::make_unique<Local<CMedkit>>(r);
         case personal::Kind::antirad:return std::make_unique<Local<CAntirad>>(r);
@@ -120,7 +121,9 @@ private:
     bool unit_ok(const Unit& u,bool linked,bool in_escrow=false,bool held=false,bool worn=false) const {
         if(!u.local||!u.entity||!u.born.mark().alive()||settings_!=pSettings)return false;
         const bool pm=u.kind==personal::Kind::pm,ammo=u.kind==personal::Kind::ammo9x18,jacket=u.kind==personal::Kind::jacket,echo=u.kind==personal::Kind::echo,medusa=u.kind==personal::Kind::medusa;
-        const auto* r=resident_inventory::recipe(u.kind);if((!pm&&!ammo&&!jacket&&!echo&&!medusa&&!r)||((pm||ammo)&&in_escrow)||(held&&((!pm&&!echo)||!linked||in_escrow))||(worn&&(!jacket||!linked||in_escrow||held)))return false;
+        // The immutable installed recipe was checked at construction. On every
+        // bag census recheck only live factory/section identity plus actual native state.
+        const auto r=resident_inventory::NativeSupply::private_identity(u.kind);if((!pm&&!ammo&&!jacket&&!echo&&!medusa&&!r)||((pm||ammo)&&in_escrow)||(held&&((!pm&&!echo)||!linked||in_escrow))||(worn&&(!jacket||!linked||in_escrow||held)))return false;
         constexpr u32 stripped=CSE_ALifeObject::flCanSave|CSE_ALifeObject::flInteractive|CSE_ALifeObject::flUsefulForAI|CSE_ALifeObject::flVisibleForAI;
         if(u.entity->m_flags.get()!=(u.world_flags&~stripped))return false;
         // Same complete real private object/CSE ownership proof for every
@@ -340,8 +343,8 @@ public:
         next.reserve(n);inv_.m_ruck.reserve(n);inv_.m_all.reserve(n);se_.children.reserve(n);
         for(const auto& row:s.items){
             const bool pm=row.kind==personal::Kind::pm,ammo=row.kind==personal::Kind::ammo9x18,jacket=row.kind==personal::Kind::jacket,echo=row.kind==personal::Kind::echo,medusa=row.kind==personal::Kind::medusa;
-            const auto* r=resident_inventory::recipe(row.kind);
-            if(pm?row.count!=1:ammo?!ammo_recipe::item(row):jacket?!jacket_recipe::owned_item(row):echo?!echo_recipe::item(row):medusa?!medusa_recipe::item(row):(!r||!resident_inventory::NativeSupply::config(row.kind)))return false;
+            const auto r=resident_inventory::NativeSupply::private_recipe(row.kind);
+            if(pm?row.count!=1:ammo?!ammo_recipe::item(row):jacket?!jacket_recipe::owned_item(row):echo?!echo_recipe::item(row):medusa?!medusa_recipe::item(row):!r)return false;
             for(unsigned k=0;k<pending_inventory::managed_unit_count(row);++k){
                 std::unique_ptr<LocalUnit> local;EntityOwner e;
                 if(pm){

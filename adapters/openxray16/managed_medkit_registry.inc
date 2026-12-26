@@ -789,7 +789,7 @@ native_guest_action::Outcome consume_managed_medkit(Row& r,personal::Kind kind=p
     // Resolve only the actual pointer selected from the verified native bag
     // and exact child ticket, not a peer/native ID or a guessed item recipe.
     auto* object=const_cast<CPhysicsShellHolder*>(static_cast<const CPhysicsShellHolder*>(plan->units.front().object));
-    auto* item=smart_cast<CMedkit*>(object);
+    auto* item=managed_medkit::selected_medicine(object,kind);
     if(!item||&item->CInventoryItem::object()!=object||object->H_Parent()!=r.participant->actor_||item->m_pInventory!=&r.participant->actor_->inventory()||
        object->ID()!=plan->units.front().native)return denied;
     const auto medicine=managed_medkit::recipe(*item,known,kind);

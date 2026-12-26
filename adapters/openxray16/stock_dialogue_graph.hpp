@@ -79,13 +79,68 @@ inline bool pure_closing_replies(const Graph& g,const Node& n){
     }
     return true;
 }
+// A stock "ask another question" hub consists of an invisible member line
+// followed by an invisible NPC line. The originals automatically say BOTH and
+// present the latter's outgoing REAL member choices. Keep all source vertices
+// and edges in the visit identity. No synthetic phrase or stateful loop.
+inline bool has_silent_nodes(const Graph& g){
+    return std::any_of(g.nodes.begin(),g.nodes.end(),[](const Node& n){return n.text.empty();});
+}
+inline std::optional<std::map<std::string,bool>> pure_hub_roles(const Graph& g){
+    const Node* root=g.get("0");if(!root||root->text.empty()||!g.conditions.empty())return {};
+    std::map<std::string,bool> side{{root->id,true}};
+    std::vector<const Node*> todo{root};
+    const Node* auto_member=nullptr;const Node* auto_npc=nullptr;
+    while(!todo.empty()){
+        const auto* n=todo.back();todo.pop_back();const bool member=side.at(n->id);
+        if(!n->have.empty()||!n->lacks.empty()||!n->conditions.empty()||info_effect(*n)||!n->action.empty()||
+           (member&&n->next.size()>1))return {};
+        if(n->text.empty()){
+            auto& target=member?auto_member:auto_npc;
+            if(target||n->finalizer||n->next.empty())return {};
+            target=n;
+        }
+        for(const auto& id:n->next){
+            const auto* child=g.get(id);if(!child)return {};
+            const auto found=side.emplace(id,!member);
+            if(found.second)todo.push_back(child);else if(found.first->second==member)return {};
+        }
+    }
+    if(side.size()!=g.nodes.size()||!auto_member||!auto_npc||
+       auto_member->next.front()!=auto_npc->id)return {};
+    // Never auto-select between a real option and a dummy, or suppress a
+    // spoken line when the automatic NPC is entered from some other line.
+    for(const auto& n:g.nodes)for(const auto& id:n.next){
+        if(id==auto_member->id&&(n.next.size()!=1||n.text.empty()))return {};
+        if(id==auto_npc->id&&n.id!=auto_member->id)return {};
+    }
+    // Every directed cycle must pass the player's real choices; no unrelated
+    // cycles and no closed pocket without an authored way out.
+    std::set<std::string> active,done;
+    std::function<bool(const Node&)> acyclic=[&](const Node& n){
+        if(done.count(n.id))return true;
+        if(!active.insert(n.id).second)return false;
+        for(const auto& id:n.next)if(id!=auto_member->id&&!acyclic(*g.get(id)))return false;
+        active.erase(n.id);done.insert(n.id);return true;
+    };
+    for(const auto& n:g.nodes)if(!acyclic(n))return {};
+    std::set<std::string> can_exit;
+    for(std::size_t round=0;round<g.nodes.size();++round){
+        const auto was=can_exit.size();
+        for(const auto& n:g.nodes)if(n.next.empty()||std::any_of(n.next.begin(),n.next.end(),
+            [&](const std::string& id){return can_exit.count(id)!=0;}))can_exit.insert(n.id);
+        if(can_exit.size()==was)break;
+    }
+    if(can_exit.size()!=g.nodes.size())return {};
+    return side;
+}
 inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     if(!tq::id(g.id)||g.caption.size()>journal_description_max||g.nodes.empty()||g.nodes.size()>24||!flags(g.have,g.lacks)||
        !condition_names(g.conditions))return {};
     std::set<std::string> ids;
     for(const auto& n:g.nodes){
-        if(!tq::id(n.id)||!ids.insert(n.id).second||n.text.empty()||n.text.size()>journal_description_max||
-           !valid_dialogue_label(n.label)||!flags(n.have,n.lacks)||!condition_names(n.conditions)||
+        if(!tq::id(n.id)||!ids.insert(n.id).second||n.text.size()>journal_description_max||
+           (n.text.empty()?!n.label.empty():!valid_dialogue_label(n.label))||!flags(n.have,n.lacks)||!condition_names(n.conditions)||
            (!n.action.empty()&&!tq::id(n.action))||(!n.info.empty()&&!tq::id(n.info))||
            (!n.disable.empty()&&(!tq::id(n.disable)||n.disable==n.info||!n.action.empty()))||
            n.next.size()>8||(n.finalizer&&!n.next.empty()))return {};
@@ -94,6 +149,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
         if(!n.disable.empty()&&gifts.count(n.disable))return {};
         std::set<std::string> edges;for(const auto& k:n.next)if(!tq::id(k)||!edges.insert(k).second)return {};
     }
+    if(has_silent_nodes(g))return pure_hub_roles(g);
     const auto* root=g.get("0");if(!root||!root->conditions.empty()||(root->next.empty()&&(g.nodes.size()!=1||(!info_effect(*root)&&root->action.empty()))))return {};
     std::map<std::string,bool> parity;std::set<std::string> stack;
     std::function<bool(const Node&,bool)> visit=[&](const Node& n,bool guest){
@@ -139,6 +195,7 @@ inline bool valid(const Frame& f){
     const auto parity=roles(f.graph);
     if(!valid_dialogue_label(f.npc_label,dialogue_name_max)||!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!parity)return false;
     for(const auto& k:f.eligible)if(!f.graph.get(k))return false;
+    if(has_silent_nodes(f.graph)&&(!f.effects.empty()||f.eligible.size()!=f.graph.nodes.size()))return false;
     std::map<std::string,std::size_t> requires_review;
     if(!f.graph.conditions.empty())requires_review.emplace("",f.graph.conditions.size());
     for(const auto& n:f.graph.nodes)if(!n.conditions.empty())requires_review.emplace(n.id,n.conditions.size());
@@ -153,6 +210,11 @@ inline bool valid(const Frame& f){
     for(const auto& read:f.info_reads)if(!tq::id(read.first))return false;
     for(const auto& [id,d]:f.effects){const auto* n=f.graph.get(id);if(!n||d.dialogue!=f.graph.id||
        d.phrase!=id||!tq::compatible(d,f.journal)||!tq::projected_bags(d,f.scope,f.bags))return false;
+        if(d.close_member_first){
+            if(!f.scope.managed||*d.close_member_first!=parity->at(id)||n->info!=d.give_info||
+               n->action!="dialogs.break_dialog"||!n->next.empty()||!n->more_info.empty()||!n->disable.empty())return false;
+            continue; // compatible() already verified the independently derived original give
+        }
         if(d.info_action){
             // Exact actor's original direct info action instead of an XML
             // flag. Never silently add, duplicate or skip a loaded effect.
@@ -224,15 +286,21 @@ class Session final{
         return reply;
     }
     static bool viable(const Frame& f,const Node& n,std::map<std::string,bool>& memo){
+        // valid() has proved this entire passive menu has authored exits,
+        // deterministic automatic edges and no per-phrase reads/effects.
+        if(has_silent_nodes(f.graph))return !n.text.empty()&&eligible(f,n);
         auto old=memo.find(n.id);if(old!=memo.end())return old->second;
         const auto effect=f.effects.find(n.id);
         const bool reviewed_action=effect!=f.effects.end()&&
-            ((effect->second.reward&&effect->second.reward->action==n.action)||(effect->second.item_payment&&effect->second.item_payment->action==n.action)||
+            ((effect->second.close_member_first&&n.action=="dialogs.break_dialog")||(effect->second.reward&&effect->second.reward->action==n.action)||(effect->second.item_payment&&effect->second.item_payment->action==n.action)||
              (effect->second.info_action&&effect->second.info_action->action==n.action));
         bool ok=false;if(eligible(f,n)&&(n.action.empty()||reviewed_action)){
             if(n.next.empty())ok=!info_effect(n)||f.effects.count(n.id);
             else if(const auto* npc=npc_after(f,n)){
-                if(!npc->action.empty())ok=false; // it remains an eligible NPC reply, never skip it to resolve a random tie
+                const auto closing=f.effects.find(npc->id);
+                const bool proven_close=closing!=f.effects.end()&&closing->second.close_member_first&&
+                    !*closing->second.close_member_first&&npc->next.empty()&&npc->action=="dialogs.break_dialog";
+                if(!npc->action.empty()&&!proven_close)ok=false; // it remains an eligible NPC reply, never skip it to resolve a random tie
                 else if(npc->next.empty())ok=(info_effect(n)||reviewed_action)?f.effects.count(n.id)!=0:(!info_effect(*npc)||f.effects.count(npc->id));
                 else for(const auto& id:npc->next){const auto* child=f.graph.get(id);if(child&&viable(f,*child,memo)){ok=true;break;}}
             }
@@ -321,7 +389,19 @@ public:
             }
             // Only unique, previously verified NPC reply; only original next
             // actor nodes may be selected in the following generation.
-            result.next=choices(f,terminal->next);if(!result.next){clear();return {};}
+            const auto* successors=&terminal->next;
+            if(has_silent_nodes(f.graph)){
+                const auto* first=f.graph.get(successors->front());
+                if(first&&first->text.empty()){
+                    // Both real stock silent lines were source-checked, with
+                    // exactly one possible automatic route. Never emit text
+                    // or issue an input token for either invisible line.
+                    const auto* silent_reply=f.graph.get(first->next.front());
+                    if(!silent_reply||!silent_reply->text.empty()){clear();return {};}
+                    successors=&silent_reply->next;
+                }
+            }
+            result.next=choices(f,*successors);if(!result.next){clear();return {};}
             // Keep the latest accepted native owner-frame snapshot. The
             // terminal definition always comes from the actual fresh f.
             frame_=f;

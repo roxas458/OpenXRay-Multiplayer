@@ -1,6 +1,7 @@
 #pragma once
 #include "prepared_guest_body_config.hpp"
 #include "resident_medkit.hpp"
+#include "managed_medkit.hpp"
 #include "ActorCondition.h"
 #include "FoodItem.h"
 #include "antirad.h"
@@ -11,14 +12,14 @@
 #include <cmath>
 
 namespace oxrmp::managed_consumable {
-struct Recipe { personal::Kind kind; SMedicineInfluenceValues values; shared_str section; };
+struct Recipe { personal::Kind kind; SMedicineInfluenceValues values; shared_str section; std::optional<managed_medkit::Recipe> timed; };
 inline bool supported(personal::Kind kind)noexcept{
     return kind==personal::Kind::antirad||kind==personal::Kind::bread||kind==personal::Kind::sausage||kind==personal::Kind::tin;
 }
 inline bool instant(const SMedicineInfluenceValues& v)noexcept{
     auto signed_unit=[](float x){return std::isfinite(x)&&x>=-1.f&&x<=1.f;};
     // All nonzero effects must have a durable native representation. A
-    // timer/booster/alcohol or harmful HP callback is a different provider.
+    // stock medicine duration, alcohol or harmful HP callback is a separate provider.
     return std::isfinite(v.fTimeTotal)&&v.fTimeTotal<0.f&&v.fTimeCurrent==-1.f&&v.fAlcohol==0.f&&
         signed_unit(v.fHealth)&&v.fHealth>=0.f&&signed_unit(v.fPower)&&signed_unit(v.fSatiety)&&
         signed_unit(v.fRadiation)&&signed_unit(v.fMaxPowerUp)&&signed_unit(v.fWoundsHeal)&&v.fWoundsHeal>=0.f;
@@ -48,8 +49,8 @@ inline bool ordinary_script_domain(){
     return !code&&clear;
 }
 inline std::optional<Recipe> installed_recipe(personal::Kind kind){
-    const auto* stock=resident_inventory::recipe(kind);
-    if(!supported(kind)||!stock||!resident_inventory::NativeSupply::config(kind)||!ordinary_script_domain())return {};
+    const auto stock=resident_inventory::NativeSupply::private_recipe(kind);
+    if(!supported(kind)||!stock||!ordinary_script_domain())return {};
     const auto* section=stock->section;const shared_str name(section);
     auto read=[&](const char* key)->std::optional<float>{
         if(!pSettings->line_exist(section,key))return {};
@@ -63,21 +64,34 @@ inline std::optional<Recipe> installed_recipe(personal::Kind kind){
     if(!instant(values))return {};
     // CEatableItem::UseBy calls every present stock booster. Do not ignore
     // any positive/negative configured value or a malformed timer field.
-    // The existing paid wound medicine lane is not an arbitrary booster.
+    // The paid host timer below supports only the matched original rate family.
+    std::optional<managed_medkit::Recipe> timed;
     for(u8 i=0;i<static_cast<u8>(eBoostMaxCount);++i){
         const auto* key=ef_boosters_section_names[i];if(!pSettings->line_exist(section,key))continue;
         const auto value=read(key),time=read("boost_time");if(!value||!time)return {};
         SBooster booster;booster.Load(name,static_cast<EBoostParams>(i));
-        if(booster.fBoostValue!=*value||booster.fBoostTime!=*time||booster.fBoostValue!=0.f)return {};
+        if(booster.fBoostValue!=*value||booster.fBoostTime!=*time)return {};
+        if(booster.fBoostValue==0.f)continue;
+        // Only the ordinary original CoP S_FOOD path has a matched timed provider.
+        if(timed||stock->cls!=resident_inventory::NativeSupply::cop_food)return {};
+        managed_medkit::Recipe effect{};
+        if(kind==personal::Kind::antirad&&booster.m_type==eBoostRadiationRestore){
+            effect.radiation_rate=booster.fBoostValue;effect.radiation_seconds=booster.fBoostTime;
+        }else if(kind!=personal::Kind::antirad&&booster.m_type==eBoostHpRestore){
+            effect.rate=booster.fBoostValue;effect.seconds=booster.fBoostTime;
+        }else return {};
+        if(!managed_medkit::valid(effect))return {};
+        timed=effect;
     }
-    if(kind==personal::Kind::antirad?values.fRadiation>=0.f:values.fSatiety<=0.f)return {};
-    return Recipe{kind,values,name};
+    if(kind==personal::Kind::antirad?(values.fRadiation>0.f||(!timed&&values.fRadiation>=0.f)):values.fSatiety<=0.f)return {};
+    return Recipe{kind,values,name,timed};
 }
 inline std::optional<Recipe> selected_recipe(CPhysicsShellHolder& object,personal::Kind kind){
-    auto* concrete=kind==personal::Kind::antirad?static_cast<CEatableItemObject*>(smart_cast<CAntirad*>(&object)):
+    const auto stock=resident_inventory::NativeSupply::private_recipe(kind);
+    if(!stock)return {};
+    auto* concrete=kind==personal::Kind::antirad&&stock->cls!=resident_inventory::NativeSupply::cop_food?static_cast<CEatableItemObject*>(smart_cast<CAntirad*>(&object)):
         static_cast<CEatableItemObject*>(smart_cast<CFoodItem*>(&object));
-    const auto* stock=resident_inventory::recipe(kind);
-    if(!stock||!supported(kind)||!concrete||&concrete->CInventoryItem::object()!=&object||
+    if(!supported(kind)||!concrete||&concrete->CInventoryItem::object()!=&object||
        concrete->cNameSect()!=stock->section||concrete->GetClassId()!=stock->cls||concrete->GetCondition()!=1.f||
        concrete->GetMaxUses()!=1||concrete->GetRemainingUses()!=1||!concrete->CanDelete())return {};
     return installed_recipe(kind);

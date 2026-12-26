@@ -53,8 +53,8 @@ inline bool loaded_dialogue(const CPhraseDialog& d,const StaticDialogue& x){
     if(!give||give->size()!=1||give->front()!=x.info||!dh||!dl||!ph||!pl)return false;
     dh->insert(dh->end(),ph->begin(),ph->end());dl->insert(dl->end(),pl->begin(),pl->end());return *dh==x.have&&*dl==x.lacks;
 }
-// Acyclic, static original graph. Validate all source nodes before stock Load
-// (which recursively calls AddPhrase) to avoid unknown init or graph recursion.
+// Static original graph. Only the exact passive silent-pair hub may cycle;
+// stock AddPhrase stops recursion on an already inserted original vertex.
 inline std::optional<stock_dialogue::Graph> dialogue_graph_xml(const CUIXml& xml,CONST_XML_NODE node,std::string dialog){
     if(!node||xml.IsErrored()||!id(dialog)||!same_text(xml.ReadAttrib(node,"id",nullptr),dialog)||
        !absent(xml,node,{"init_func","action","give_info","disable_info","script_text"})||xml.GetNodesNum(node,"phrase_list")!=1||
@@ -67,12 +67,12 @@ inline std::optional<stock_dialogue::Graph> dialogue_graph_xml(const CUIXml& xml
     for(std::size_t i=0;i<count;++i){
         const auto n=xml.NavigateToNode(list,"phrase",i);if(!n||!absent(xml,n,{"script_text"})||
            xml.GetNodesNum(n,"text")!=1||xml.GetNodesNum(n,"goodwill")>1||xml.ReadInt(n,"goodwill",0,-10000)!=-10000||xml.GetNodesNum(n,"is_final")>1)return {};
-        const auto* key=xml.ReadAttrib(n,"id",nullptr);const auto* text=xml.Read(n,"text",0,nullptr);const auto finalizer=xml.ReadInt(n,"is_final",0,0);
+        const auto* key=xml.ReadAttrib(n,"id",nullptr);const auto* text=xml.Read(n,"text",0,"");const auto finalizer=xml.ReadInt(n,"is_final",0,0);
         auto h=sequence(xml,n,"has_info"),l=sequence(xml,n,"dont_has_info"),p=sequence(xml,n,"precondition"),give=sequence(xml,n,"give_info"),edges=sequence(xml,n,"next"),actions=sequence(xml,n,"action"),disable=sequence(xml,n,"disable_info");
-        if(!key||!text||!*text||!h||!l||!p||!give||!edges||!actions||!disable||disable->size()>1||actions->size()>1||
+        if(!key||!text||!h||!l||!p||!give||!edges||!actions||!disable||disable->size()>1||actions->size()>1||
            p->size()>stock_dialogue::condition_limit||give->size()>story_give_limit||(give->size()>1&&!actions->empty()&&!edges->empty())||(!disable->empty()&&(!actions->empty()||std::find(give->begin(),give->end(),disable->front())!=give->end()))||(finalizer!=0&&finalizer!=1))return {};
         std::vector<std::string> more;if(give->size()>1)more.assign(give->begin()+1,give->end());
-        out.nodes.push_back({key,text,"?",std::move(*h),std::move(*l),std::move(*p),give->empty()?"":give->front(),std::move(*edges),finalizer==1,actions->empty()?"":actions->front(),disable->empty()?"":disable->front(),std::move(more)});
+        out.nodes.push_back({key,text,*text?"?":"",std::move(*h),std::move(*l),std::move(*p),give->empty()?"":give->front(),std::move(*edges),finalizer==1,actions->empty()?"":actions->front(),disable->empty()?"":disable->front(),std::move(more)});
     }
     return stock_dialogue::roles(out)?std::optional<stock_dialogue::Graph>(std::move(out)):std::nullopt;
 }
@@ -91,7 +91,7 @@ inline bool loaded_graph(const CPhraseDialog& actual,const stock_dialogue::Graph
        !helper_exact(data->m_ScriptDialogHelper,g.have,g.lacks,g.conditions,""))return false;
     for(const auto& n:g.nodes){
         const auto* v=data->m_PhraseGraph.vertex(n.id.c_str());if(!v)return false;
-        auto* p=v->data();if(!p||typeid(*p)!=typeid(CPhrase)||p->IsDummy()||p->OXRMP_HasDynamicText()||p->GetID()!=n.id.c_str()||
+        auto* p=v->data();if(!p||typeid(*p)!=typeid(CPhrase)||p->IsDummy()!=n.text.empty()||p->OXRMP_HasDynamicText()||p->GetID()!=n.id.c_str()||
            !same_text(p->GetText(),n.text)||p->GoodwillLevel()!=-10000||p->IsFinalizer()!=n.finalizer||!p->GetScriptHelper()||
            !helper_exact(*p->GetScriptHelper(),n.have,n.lacks,n.conditions,n.info,n.action,n.disable,n.more_info)||v->edges().size()!=n.next.size())return false;
         std::set<std::string> actual_edges;for(const auto& e:v->edges()){const auto* id=e.vertex_id().c_str();if(!id||!actual_edges.insert(id).second)return false;}

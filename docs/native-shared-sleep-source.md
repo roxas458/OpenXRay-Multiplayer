@@ -27,7 +27,10 @@ stock text control. It never advances the script by polling. Solo uses
 and restores the original label. Only a confirmed actual native
 transaction starts the stock UI/camera sequence.
 Before the next original camera/clock callback, the host revalidates the
-captured hours and native authorization. A cancellation or failed
+captured hours and native authorization. The agreed hours belong to the
+transaction, not the hidden UI widget: pinned OpenXRay can finalize the
+sleep dialog after hiding it, and a later callback must not borrow a
+retired or recreated slider. A cancellation or failed
 pre-clock check runs the same original UI/audio/flag cleanup once without
 changing time. A failed clock settlement does not run later weather,
 surge or power effects and allows the already scheduled original cleanup

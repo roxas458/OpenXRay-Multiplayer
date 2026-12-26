@@ -1,5 +1,6 @@
 #pragma once
 #include "original_surge_task_adapter.hpp"
+#include "original_cop_surge.hpp"
 #include "xrCore/Crypto/xr_sha.h"
 #include "xrCore/LocatorAPI.h"
 #include "xrCore/FS.h"
@@ -25,6 +26,22 @@ inline bool installed_config_exact()noexcept{
         return exact_config(source,crypto::xr_sha1::calculate(reinterpret_cast<const u8*>(bytes),static_cast<u32>(config_bytes)));
     }catch(...){return false;}
 }
+// Read exactly the three named mounted dependencies once at module load.
+// Ordinary VFS cache/decompression, byte-for-byte unchanged game content.
+inline bool cop_resource(const char* alias,const char* name,const cop::Pin& pin){
+    if(!xr_FS||!FS.path_exist(alias))return false;
+    string_path file{};if(!FS.update_path(file,alias,name,false))return false;
+    const auto* desc=FS.GetFileDesc(file);
+    if(!desc||desc->size_real!=pin.size||!desc->size_compressed)return false;
+    struct Close{IReader* p;~Close(){if(p)FS.r_close(p);}} in{FS.r_open(file)};
+    if(!in.p||in.p->length()!=pin.size||!in.p->pointer())return false;
+    auto* bytes=static_cast<const char*>(in.p->pointer());
+    return cop::matches(pin,{bytes,pin.size},crypto::xr_sha1::calculate(reinterpret_cast<const u8*>(bytes),static_cast<u32>(pin.size)));
+}
+inline bool installed_cop_sources(){
+    return cop_resource("$game_config$","misc\\surge_manager.ltx",cop::config)&&
+           cop_resource("$game_scripts$","bind_stalker.script",cop::binder)&&cop_resource("$game_scripts$","xr_statistic.script",cop::statistic);
+}
 // Called only for the already mounted stock script reader immediately before
 // the existing namespace compiler. No file write, upload, download, arbitrary
 // path resolution or additional Lua module execution.
@@ -37,6 +54,12 @@ inline std::optional<std::string> installed_source(const char* path,const char* 
             const std::string_view source(bytes,size);
             if(fingerprint(source)!=atmosfear_fingerprint)return {};
             return adapt_atmosfear(source,crypto::xr_sha1::calculate(reinterpret_cast<const u8*>(bytes),static_cast<u32>(size)));
+        }
+        if(!std::strcmp(name,"surge_manager")&&size==cop::manager.size){
+            string_path path2{};
+            if(!FS.path_exist("$game_scripts$")||!FS.update_path(path2,"$game_scripts$","surge_manager.script",false)||
+               std::strcmp(path,path2)||fingerprint({bytes,size})!=cop::manager.stamp||!installed_cop_sources())return {};
+            return cop::adapt({bytes,size},crypto::xr_sha1::calculate(reinterpret_cast<const u8*>(bytes),static_cast<u32>(size)));
         }
         if(std::strcmp(name,"surge_manager")||size!=source_bytes||!FS.path_exist("$game_scripts$"))return {};
         string_path effective{};if(!FS.update_path(effective,"$game_scripts$","surge_manager.script",false)||std::strcmp(path,effective))return {};

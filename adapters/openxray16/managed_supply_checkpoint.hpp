@@ -114,14 +114,19 @@ public:
         base_=durable;open_=owner;borrowed_=true;return next;
     }
     bool owns(lifetime::Mark owner)const noexcept {return borrowed_&&open_.same(owner);}
+    bool survival_matches(lifetime::Mark owner,const std::optional<managed_survival::Snapshot>& readback)const noexcept{
+        return owns(owner)&&readback==survival_expected_;
+    }
     // The immutable first group and actual pre-body ruck have just armed
     // the initial native recovery. Record EXPECTED empty info only, not a
     // capture or a granted flag. The subsequent original native wrapper
     // bind/readback still has to observe that exact empty private vector.
-    bool expect_first_survival(lifetime::Mark owner,const Source& durable,const personal::State& prebody,pending_inventory::FirstEnrollment& receipt){
+    bool expect_first_survival(lifetime::Mark owner,const Source& durable,const personal::State& prebody,pending_inventory::FirstEnrollment& receipt,bool original_pstor=false){
         if(!owns(owner)||!base_||captured_||survival_expected_||!same(*base_,durable)||prebody.survival||
            !(prebody==durable.member.state)||!receipt.take_survival_confirmation(durable.checkpoint,durable.member))return false;
-        survival_expected_.emplace();return true;
+        survival_expected_.emplace();
+        if(original_pstor)survival_expected_->counter=0; // exact installed lookup must independently reproduce it
+        return true;
     }
     // Called only after the actual exclusive native world journal committed
     // its source/CSE/Level receipt and same owner full-bag postcondition.

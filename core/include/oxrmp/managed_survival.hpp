@@ -19,4 +19,11 @@ inline bool valid(const Snapshot& s)noexcept{
     const auto time=[](const auto& t){return !t||(*t&&*t!=UINT64_MAX);};
     return time(s.marked)&&time(s.anabiotic)&&(!s.counter||*s.counter<=1000000u);
 }
+// Original CoP marks are durable; anabiotic is a timed callback state,
+// cleared only after the actual second stage. The profile format retains
+// both for lossless decode, but cannot restore a live drug from this row
+// alone. Until that continuation exists, never checkpoint or import it.
+inline bool checkpointable(const std::optional<Snapshot>& s)noexcept{
+    return !s||!s->anabiotic;
+}
 }

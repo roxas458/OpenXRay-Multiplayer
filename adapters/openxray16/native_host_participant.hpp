@@ -14,6 +14,7 @@ namespace oxrmp::managed_projectile {struct Impact;struct ArmorImpact;}
 namespace oxrmp::managed_zone_damage {struct Impact;}
 namespace oxrmp::managed_scripted_emission {struct Readback;}
 namespace oxrmp::managed_consumable {struct Recipe;}
+namespace oxrmp::managed_pstor {class Store;}
 #endif
 #include <thread>
 #include <array>
@@ -99,6 +100,10 @@ class HostParticipant final {
     bool scripted_emission_ready();
     bool apply_scripted_emission(float,managed_scripted_emission::Readback&);
     bool scripted_telepatic_ready();
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    bool cop_terminal_ready(u64);
+    bool apply_cop_terminal(u64,managed_scripted_emission::Readback&);
+#endif
     bool apply_scripted_telepatic(float,managed_scripted_emission::Readback&,bool first_wave);
     bool apply_projectile_damage(const managed_projectile::Impact&,const managed_projectile::ArmorImpact* armor=nullptr,bool* attempted=nullptr);
     // Actual clock-owned durable wound state, never an action permission.
@@ -110,6 +115,7 @@ class HostParticipant final {
     bool restore_metabolism(u64 step,const managed_metabolism::Snapshot&)noexcept;
     std::optional<u32> capture_psy(u64 step,const CCustomOutfit* armor=nullptr)const noexcept;
     bool restore_psy(u64 step,u32 word)noexcept;
+    std::unique_ptr<managed_pstor::Store> survival_pstor_; // only this exact role, never db.actor
     std::optional<std::optional<managed_survival::Snapshot>> capture_survival_info(u64 step)const noexcept;
     bool bind_survival_info(u64 step,const std::optional<managed_survival::Snapshot>& saved,bool fresh)noexcept;
     void reset_survival_info()noexcept;

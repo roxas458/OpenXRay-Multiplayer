@@ -31,7 +31,7 @@ inline std::optional<cartridge_recipe::Recipe> read(const personal::Item& row){
 class LocalAmmo final:public CWeaponAmmo,public LocalUnit {
 public:
     LocalAmmo(const personal::Item& row,const cartridge_recipe::Recipe& recipe,const CCartridge& cartridge){
-        GetClassId()=CLSID_OBJECT_AMMO;setID(UINT16_MAX);
+        GetClassId()=recipe.class_id;setID(UINT16_MAX);
         cName_set(pm_recipe::cartridge);cNameSect_set(pm_recipe::cartridge);
         CInventoryItemObject::_construct();m_section_id=pm_recipe::cartridge;m_ready_to_destroy=false;
         CInventoryItem::m_flags.zero();CInventoryItem::m_flags.set(FCanTake|FCanTrade|Fruck|FRuckDefault,TRUE);
@@ -72,18 +72,18 @@ inline CSE_ALifeItem* create_ammo_entity(const personal::Item& row){
     auto* entity=xr_new<CSE_ALifeItemAmmo>(pm_recipe::cartridge);
     if(!entity)return nullptr;
     entity->init();
-    if(entity->m_boxSize!=recipe->box_size||entity->m_fMass!=recipe->box_weight||entity->m_dwCost!=recipe->box_cost||entity->m_fCondition!=1.f){xr_delete(entity);return nullptr;}
+    if(entity->m_tClassID!=recipe->class_id||entity->m_boxSize!=recipe->box_size||entity->m_fMass!=recipe->box_weight||entity->m_dwCost!=recipe->box_cost||entity->m_fCondition!=1.f){xr_delete(entity);return nullptr;}
     entity->a_elapsed=row.count;return entity;
 }
 // Snapshot actual local count and native CSE mirror. Source profile rows,
 // current loose ammo text and loaded pistol magazine are never a substitute.
 inline std::optional<personal::Item> ammo_exact(const LocalUnit& local,const CSE_ALifeItem& entity,u16 logical){
     const auto* box=dynamic_cast<const LocalAmmo*>(&local);const auto* e=dynamic_cast<const CSE_ALifeItemAmmo*>(&entity);
-    if(!box||!e||typeid(*e)!=typeid(CSE_ALifeItemAmmo)||entity.m_tClassID!=CLSID_OBJECT_AMMO||!entity.s_name.c_str()||
+    if(!box||!e||typeid(*e)!=typeid(CSE_ALifeItemAmmo)||!entity.s_name.c_str()||
        std::strcmp(entity.s_name.c_str(),pm_recipe::cartridge)||entity.m_fCondition!=1.f||e->a_elapsed!=box->m_boxCurr)return {};
     personal::Item row{logical,personal::Kind::ammo9x18,box->m_boxCurr,1000,0};
     const auto recipe=ammo_recipe::read(row);
-    if(!recipe||e->m_boxSize!=recipe->box_size||entity.m_fMass!=recipe->box_weight||entity.m_dwCost!=recipe->box_cost||!box->exact(*recipe))return {};
+    if(!recipe||entity.m_tClassID!=recipe->class_id||e->m_boxSize!=recipe->box_size||entity.m_fMass!=recipe->box_weight||entity.m_dwCost!=recipe->box_cost||!box->exact(*recipe))return {};
     return row;
 }
 }

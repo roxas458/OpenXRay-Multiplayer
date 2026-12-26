@@ -181,7 +181,7 @@ std::uint64_t native_party_sleep_ticket{};
 std::optional<bootstrap::Offer> remote_offer;
     #include "entity_probe_impl.inc"
     #include "npc_scene_impl.inc"
-static constexpr auto probe_ttl=std::chrono::milliseconds(2500);
+static constexpr auto probe_ttl=std::chrono::milliseconds(bootstrap::observed_grace_ms);
     #include "observer_journal_impl.inc"
 Clock::time_point last_probe_frame{},probe_queried{},probe_confirmed{};
 std::uint32_t query_number{};bool query_pending=false,live_confirmed=false;
@@ -386,7 +386,9 @@ void flush_probes(Clock::time_point now){
     discard_sleep_handshakes(now);
     for(auto it=probes.begin();it!=probes.end();){
         auto curr=it++;auto* peer=curr->first;auto& m=curr->second;
-        if(now-m.started>=std::chrono::milliseconds(pending_ms)){drop_probe(peer);continue;}
+        if(now-m.started>=std::chrono::milliseconds(pending_ms)&&
+           (!m.native_guest_capable||!m.offered||!m.control||m.control->native_guest.role.retired||
+            !probe_host->managed_observation_open(*m.offered,millis(m.started),millis(now)))){drop_probe(peer);continue;}
         expire_observer_actions(peer,m,now);
         flush_observer(peer,m,now);
         flush_native_guest_actor(peer,m,now);

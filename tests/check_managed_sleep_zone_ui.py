@@ -76,9 +76,14 @@ ordered(button,"level.oxrmp_sleep_request(hours)","decision ~= 1 and decision ~=
 for token in ("OnButtonCancel","OnMessageBoxOk","if bind == key_bindings.kQUIT"):
     assert "level.oxrmp_sleep_cancel()" in ui.split(token)[-1][:300],token
 dream=ui.split("function dream_callback()")[1].split("function dream_callback2()")[0]
-ordered(dream,"shared.phase ~= 1","shared.phase = 2","sleep_control.time_track:GetIValue() ~= shared.hours",
-        "level.oxrmp_sleep_cancel()","shared.phase = 3","dream_callback2()","return","level.oxrmp_sleep_time_begin(shared.hours)",
+# The pinned UI can be finalized after HideDialog; the already admitted
+# native transaction must not re-read a destroyed/recreated slider.
+assert "function sleep_dialog:__finalize()\n\tsleep_control = nil" in original
+pre_clock=dream.split("level.oxrmp_sleep_time_begin(shared.hours)",1)[0]
+assert "sleep_control" not in pre_clock, "shared callback depends on hidden/deleted sleep dialog"
+ordered(dream,"shared.phase ~= 1","shared.phase = 2","level.oxrmp_sleep_time_begin(shared.hours)",
         "shared.phase = 3","dream_callback2()","return","level.add_cam_effector",
+        "local hours = shared and shared.hours or sleep_control.time_track:GetIValue()",
         "level.change_game_time(0,hours,0)","level.oxrmp_sleep_time_end(hours)","shared.phase = 3","if not complete then return end","forced_weather_change()",
         "time_forwarded = true","level.stop_weather_fx()","db.actor.power = 1")
 cleanup=ui.split("function dream_callback2()")[1].split("function sleep()")[0]

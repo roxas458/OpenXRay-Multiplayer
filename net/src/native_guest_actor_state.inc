@@ -28,6 +28,7 @@ std::optional<native_guest_role::LocalSource> native_guest_role_local;
 native_guest_role::Mirror native_guest_role_mirror;
 Clock::time_point native_guest_role_received{},native_guest_role_requested_at{};
 unsigned native_guest_role_attempts{};
+bootstrap::ObservationLifetime managed_probe_lifetime{};
 std::uint32_t native_guest_role_ack{},native_guest_motion_seq{};
 Clock::time_point native_guest_motion_sent{};
 std::optional<native_npc_identity::Scope> native_visual_scene_request;
@@ -86,6 +87,7 @@ void clear_native_guest_actor(){
     native_solved_body_requested_at={};native_solved_path_requested_at={};native_solved_psy_requested_at={};native_solved_body_attempts=0;native_solved_path_attempts=0;native_solved_psy_attempts=0;
     clear_native_guest_dialogue();
     clear_native_guest_action();
+    managed_probe_lifetime={};
     native_guest_role_requested.reset();native_guest_role_local.reset();native_guest_role_mirror={};native_guest_role_received={};native_guest_role_requested_at={};native_guest_role_attempts=0;native_guest_role_ack=0;native_guest_motion_seq=0;native_guest_motion_sent={};
     native_guest_actor_mirror={};native_guest_actor_received={};
     native_guest_game_request.reset();native_guest_game_mirror={};native_guest_game_received={};native_guest_game_requested_at={};native_guest_game_attempts=0;

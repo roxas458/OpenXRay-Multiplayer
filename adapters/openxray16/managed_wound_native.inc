@@ -155,11 +155,13 @@ bool CActorCondition::OXRMP_RestorePsyHealth(CActor* owner,u32 word)noexcept{
     if(!current||*current!=word){m_fPsyHealth=mw::value(*old);return false;}
     return true;
 }
-bool CActorCondition::OXRMP_TickWounds(CActor* owner,float seconds,float bleeding_restore,float health_restore,bool metabolism,bool psyche)noexcept{
-    const auto base=m_change_v.m_fV_WoundIncarnation,health_base=m_change_v.m_fV_HealthRestore;
+bool CActorCondition::OXRMP_TickWounds(CActor* owner,float seconds,float bleeding_restore,float health_restore,bool metabolism,bool psyche,float radiation_restore)noexcept{
+    const auto base=m_change_v.m_fV_WoundIncarnation,health_base=m_change_v.m_fV_HealthRestore,rad_base=m_change_v.m_fV_Radiation;
     if(!std::isfinite(seconds)||seconds<=0.f||seconds>5.f||!OXRMP_CaptureWounds(owner)||(metabolism&&!OXRMP_MetabolismClockReady(owner))||
        !std::isfinite(bleeding_restore)||bleeding_restore<0.f||bleeding_restore>100.f||base+bleeding_restore>100.f||
        !std::isfinite(health_restore)||health_restore<0.f||health_restore>1.f||std::abs(health_base+health_restore)>100.f||
+       !std::isfinite(radiation_restore)||radiation_restore<0.f||radiation_restore>1.f||
+       (radiation_restore>0.f&&(!metabolism||!std::isfinite(rad_base+radiation_restore)||rad_base+radiation_restore>100.f))||
        !std::isfinite(Device.fTimeGlobal)||!std::isfinite(m_fInvulnerableTime)||!std::isfinite(m_fKillHitTreshold)||
        !std::isfinite(m_fLastChanceHealth)||!std::isfinite(m_fInvulnerableTimeDelta))return false;
     namespace meta=oxrmp::managed_metabolism;namespace mw=oxrmp::managed_wound;
@@ -191,7 +193,11 @@ bool CActorCondition::OXRMP_TickWounds(CActor* owner,float seconds,float bleedin
     if(metabolism)UpdateSatiety(); // pinned original decay and HP/power influence
     CEntityCondition::UpdateHealth();
     m_change_v.m_fV_WoundIncarnation=base;m_change_v.m_fV_HealthRestore=health_base;
-    if(metabolism)CEntityCondition::UpdateRadiation(); // pinned native dose decay and HP damage
+    if(metabolism){
+        if(radiation_restore>0.f)BoostRadiationRestore(radiation_restore);
+        CEntityCondition::UpdateRadiation(); // actual native decay plus health consequences
+        m_change_v.m_fV_Radiation=rad_base;
+    }
     if(psyche)CEntityCondition::UpdatePsyHealth(); // original elapsed stock psyche regeneration/decay, no camera/tutorial callback
     const bool psy_delta_exact=m_fDeltaPsyHealth==psy_delta;
     CEntityCondition::UpdateWounds();
@@ -280,7 +286,7 @@ bool HostParticipant::advance_wound_clock(u64 step)noexcept{
         // expires during the interval does not contribute to that tick.
         // GodMode freezes normal boosters, except stock AF_GODMODE_RT.
         const auto restore=wound_medicine_.advance(seconds,level->GetGameTimeFactor(),!GodMode()||psActorFlags.test(AF_GODMODE_RT));
-        if(!restore||!actor_->conditions().OXRMP_TickWounds(actor_,seconds,restore->bleeding,restore->hp,metabolism_clock_bound_,psy_clock_bound_))return false;
+        if(!restore||!actor_->conditions().OXRMP_TickWounds(actor_,seconds,restore->bleeding,restore->hp,metabolism_clock_bound_,psy_clock_bound_,restore->radiation))return false;
     }
     // A real clear state can rebase across a clock gap because no latent
     // wound progression would be discarded. Nonempty wounds cannot.

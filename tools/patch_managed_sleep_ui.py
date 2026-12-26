@@ -72,12 +72,9 @@ function sleep_dialog:Update()
 \tif shared then
 \t\tif shared.phase ~= 1 then return end
 \t\tshared.phase = 2
-\t\tif not sleep_control or sleep_control.time_track:GetIValue() ~= shared.hours then
-\t\t\tlevel.oxrmp_sleep_cancel()
-\t\t\tshared.phase = 3
-\t\t\tdream_callback2()
-\t\t\treturn
-\t\tend
+\t\t-- The original dialog may finalize after HideDialog. The confirmed
+\t\t-- native vote already owns these hours; revalidate that transaction,
+\t\t-- never borrow a retired or newly opened slider in the camera callback.
 \t\tif not level.oxrmp_sleep_time_begin(shared.hours) then
 \t\t\tshared.phase = 3
 \t\t\tdream_callback2()

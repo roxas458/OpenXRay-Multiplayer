@@ -154,16 +154,24 @@ int main(){
     CHECK(p::decode(*a,v8)&&p::decode(*a,v8)->state==survival&&p::encode(*a,*p::decode(*a,v8))==v8);
     CHECK(!p::decode(*a,v6)->state.survival&&p::encode(*a,*p::decode(*a,v6))==v6);
     CHECK(!p::retains_survival_knowledge(survival,psyche)&&!p::retains_metabolism_knowledge(survival,psyche));
-    auto flags=survival;flags.survival->marked=12345;flags.survival->anabiotic=12900;
-    const auto flag_bytes=p::encode(*a,{5,flags});
-    CHECK(p::decode(*a,flag_bytes)->state==flags&&!p::decode(*b,flag_bytes));
+    auto flags=survival;flags.survival->marked=12345;
+    auto active_drug=flags;active_drug.survival->anabiotic=12900;
+    const auto flag_bytes=p::encode(*a,{5,active_drug});
+    CHECK(p::decode(*a,flag_bytes)->state==active_drug&&!p::decode(*b,flag_bytes));
+    CHECK(p::encode(*a,*p::decode(*a,flag_bytes))==flag_bytes);
+    CHECK(!pending_inventory::managed_state(active_drug)&&!pending_inventory::exact_group({p::Status::restored,{{*a,5,active_drug}}},*a,true));
     auto future_counter=flags;future_counter.survival->counter=3;
     CHECK(p::decode(*a,p::encode(*a,{5,future_counter}))->state==future_counter);
     CHECK(!p::retains_survival_knowledge(future_counter,flags)); // counter is independently known
-    CHECK(!pending_inventory::managed_state(future_counter)&&!pending_inventory::legacy_state(future_counter)); // codec readable, native restore unsupported
+    CHECK(pending_inventory::managed_state(future_counter)&&!pending_inventory::legacy_state(future_counter)); // bind still needs the actual stock script set
     auto counter_zero=future_counter;counter_zero.survival->counter=0;
-    CHECK(p::valid(counter_zero)&&!pending_inventory::managed_state(counter_zero)); // known zero is not unknown
-    CHECK(!pending_inventory::exact_group({p::Status::restored,{{*a,5,future_counter}}},*a,true));
+    CHECK(p::valid(counter_zero)&&pending_inventory::managed_state(counter_zero)); // known zero is not unknown
+    CHECK(pending_inventory::exact_group({p::Status::restored,{{*a,5,future_counter}}},*a,true));
+    managed_supply::Handoff counter_custody;lifetime::Owner counter_owner;
+    auto counter_source=psychic_source;counter_source.member.state=future_counter;
+    CHECK(counter_custody.acquire(counter_source,counter_owner.mark())==future_counter);
+    CHECK(!counter_custody.retire(counter_owner.mark(),counter_zero)&&!counter_custody.retire(counter_owner.mark(),flags));
+    CHECK(counter_custody.retire(counter_owner.mark(),future_counter));
     auto jacket=survival;jacket.items.push_back({99,p::Kind::jacket,1,1000,0});CHECK(p::exact_jacket_condition(jacket.items.back(),.84375f));
     const auto jacket_v8=p::encode(*a,{5,jacket});
     CHECK(jacket_v8[4]==8&&p::decode(*a,jacket_v8)->state==jacket);
@@ -188,9 +196,20 @@ int main(){
     managed_supply::Handoff known_info;auto flag_source=info_source;flag_source.member.state=flags;lifetime::Owner flags_owner;
     CHECK(known_info.acquire(flag_source,flags_owner.mark())==flags);
     auto retimed=flags;++*retimed.survival->marked;
-    auto cleared=flags;cleared.survival->anabiotic.reset();
+    auto cleared=flags;cleared.survival->marked.reset();
     CHECK(!known_info.retire(flags_owner.mark(),retimed)&&!known_info.snapshot_live(flag_source,flags_owner.mark(),retimed));
     CHECK(!known_info.retire(flags_owner.mark(),cleared)&&!known_info.retire(flags_owner.mark(),survival));
+    CHECK(!known_info.retire(flags_owner.mark(),active_drug)&&!known_info.snapshot_live(flag_source,flags_owner.mark(),active_drug));
     CHECK(known_info.retire(flags_owner.mark(),flags)&&known_info.snapshot(flag_source)->members[0].state==flags);
+    auto active_source=flag_source;active_source.member.state=active_drug;
+    managed_supply::Handoff unresumed_drug;
+    CHECK(!unresumed_drug.acquire(active_source,flags_owner.mark()));
+    // A prior active-drug checkpoint remains readable: reject its native
+    // restore without changing the saved bytes or removing either flag.
+    const p::CheckpointKey active_checkpoint{old.level,778,500};
+    CHECK(store.seal_checkpoint(profile,campaign,active_checkpoint,{{*a,5,active_drug}}).status==p::Status::created);
+    const auto still_active=store.load_checkpoint(profile,campaign,active_checkpoint);
+    CHECK(still_active.status==p::Status::restored&&still_active.members[0].state==active_drug&&
+        !pending_inventory::exact_group(still_active,*a,true));
     std::cout<<"PERSONAL_WOUNDS_OK V1/V2 unknown, V3 exact ordered wound words, malformed semantic/checksum lengths, V5 metabolism/V6 psyche, mixed immutable groups, no known->unknown downgrade\n";
 }

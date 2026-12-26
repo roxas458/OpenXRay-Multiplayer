@@ -169,9 +169,9 @@ private:
     std::optional<u32> OXRMP_CapturePsyHealth(const CActor*,const CCustomOutfit* armor=nullptr) const noexcept;
     bool OXRMP_PsyClockReady(const CActor*) const noexcept;
     bool OXRMP_RestorePsyHealth(CActor*,u32) noexcept;
-    std::optional<oxrmp::managed_metabolism::SupplyEffect> OXRMP_PreviewMetabolismSupply(const CActor*,const SMedicineInfluenceValues&) const noexcept;
+    std::optional<oxrmp::managed_metabolism::SupplyEffect> OXRMP_PreviewMetabolismSupply(const CActor*,const SMedicineInfluenceValues&,float hp_restore=0.f,float rad_restore=0.f) const noexcept;
     bool OXRMP_CommitMetabolismSupply(CActor*,const SMedicineInfluenceValues&,const shared_str&,const oxrmp::managed_metabolism::SupplyEffect&) noexcept;
-    bool OXRMP_TickWounds(CActor*,float,float bleeding_restore=0.f,float health_restore=0.f,bool metabolism=false,bool psyche=false) noexcept;
+    bool OXRMP_TickWounds(CActor*,float,float bleeding_restore=0.f,float health_restore=0.f,bool metabolism=false,bool psyche=false,float radiation_restore=0.f) noexcept;
     std::optional<oxrmp::managed_sleep_condition::Source> OXRMP_ReadSleepCondition(CActor*) noexcept;
     bool OXRMP_CommitSleepCondition(CActor*,const oxrmp::managed_sleep_condition::Source&,u64,const oxrmp::managed_sleep_condition::Result&) noexcept;
     bool OXRMP_MedkitWoundReady(const CActor*,float heal,float boost,float health_restore) noexcept;
@@ -199,4 +199,6 @@ public:""",'only the exact native owner may apply its consumed solver damage')
     data=data.replace(commit,b'    OXRMP_CommitHealthPowerDeltas();',1).replace(clamps,b'    OXRMP_ClampHealthPower();',1)
     newline=b'\r\n' if b'\r\n' in data else b'\n'
     out[path]=data+newline+b'void CEntityCondition::OXRMP_CommitHealthPowerDeltas()'+newline+b'{'+newline+commit+newline+b'}'+newline+b'void CEntityCondition::OXRMP_ClampHealthPower()'+newline+b'{'+newline+clamps+newline+b'}'+newline
+    from patch_cop_factory_pair import edits as factory_pair_edits
+    out.update(factory_pair_edits(root, {**prior, **out}))
     return out

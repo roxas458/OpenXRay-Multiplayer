@@ -4,14 +4,15 @@
 #include <cstdint>
 #include <optional>
 namespace oxrmp::managed_medkit {
-// Exact actual local stock CMedkit recipe, never a wire field. Only
-// immediate HP/wounds and the two verified restoration booster types.
-struct Recipe {float immediate,rate,seconds;float wounds{},bleeding_rate{},bleeding_seconds{};};
+// Native private medicine/food recipe, never a wire field. The paid
+// timer tracks only the verified HP, wound and radiation restore rates.
+struct Recipe {float immediate,rate,seconds;float wounds{},bleeding_rate{},bleeding_seconds{},radiation_rate{},radiation_seconds{};};
 inline bool valid(const Recipe& r) noexcept {
     auto in=[](float x,float a,float b){return std::isfinite(x)&&x>=a&&x<=b;};
     return in(r.immediate,0,1)&&in(r.rate,0,1)&&in(r.seconds,0,120)&&
         ((r.rate>0)==(r.seconds>0))&&in(r.wounds,0,1)&&in(r.bleeding_rate,0,100)&&in(r.bleeding_seconds,0,120)&&
-        ((r.bleeding_rate>0)==(r.bleeding_seconds>0))&&(r.immediate>0||r.rate>0||r.wounds>0||r.bleeding_rate>0);
+        ((r.bleeding_rate>0)==(r.bleeding_seconds>0))&&in(r.radiation_rate,0,1)&&in(r.radiation_seconds,0,120)&&
+        ((r.radiation_rate>0)==(r.radiation_seconds>0))&&(r.immediate>0||r.rate>0||r.wounds>0||r.bleeding_rate>0||r.radiation_rate>0);
 }
 inline bool can_use(const Recipe& r,float hp,float max_hp,bool actual_wounds=false) noexcept {
     return valid(r)&&std::isfinite(hp)&&std::isfinite(max_hp)&&max_hp==1.f&&hp>0&&hp<=max_hp&&
@@ -49,21 +50,22 @@ public:
 // Actual stock UpdateBoosters expires *before* UpdateHealth. A crossing
 // step does not get a fictional partial wound bonus. Only the exact native
 // owner drives this local paid timer from its already checked game clock.
-struct Rates {float hp{},bleeding{};};
+struct Rates {float hp{},bleeding{},radiation{};};
 class WoundRestore final {
-    float hp_left_{},bleeding_left_{};Rates rates_;
+    float hp_left_{},bleeding_left_{},radiation_left_{};Rates rates_;
 public:
-    bool active()const noexcept{return hp_left_>0.f||bleeding_left_>0.f;}
-    void cancel()noexcept{hp_left_=bleeding_left_=0.f;rates_={};}
+    bool active()const noexcept{return hp_left_>0.f||bleeding_left_>0.f||radiation_left_>0.f;}
+    void cancel()noexcept{hp_left_=bleeding_left_=radiation_left_=0.f;rates_={};}
     bool begin(const Recipe& r)noexcept{
         if(active()||!valid(r))return false;
-        hp_left_=r.seconds;bleeding_left_=r.bleeding_seconds;rates_={r.rate,r.bleeding_rate};return true;
+        hp_left_=r.seconds;bleeding_left_=r.bleeding_seconds;radiation_left_=r.radiation_seconds;rates_={r.rate,r.bleeding_rate,r.radiation_rate};return true;
     }
     std::optional<Rates> advance(float game_seconds,float factor,bool tick)noexcept{
         if(!active())return Rates{};
         if(!std::isfinite(game_seconds)||game_seconds<=0.f||game_seconds>5.f||!std::isfinite(factor)||factor<.01f||factor>1000.f)return {};
         if(tick){const auto elapsed=game_seconds/factor;
             if(hp_left_>0.f){hp_left_-=elapsed;if(hp_left_<=0.f){hp_left_=0.f;rates_.hp=0.f;}}
+            if(radiation_left_>0.f){radiation_left_-=elapsed;if(radiation_left_<=0.f){radiation_left_=0.f;rates_.radiation=0.f;}}
             if(bleeding_left_>0.f){bleeding_left_-=elapsed;if(bleeding_left_<=0.f){bleeding_left_=0.f;rates_.bleeding=0.f;}}
         }
         return rates_;

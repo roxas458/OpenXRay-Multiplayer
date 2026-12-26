@@ -34,13 +34,13 @@ class StockRuck;
 namespace pm_native {
 using cartridge_recipe::Reader;
 struct Config {
-    std::string model,hud;pm_recipe::AmmoCatalog ammo;cartridge_recipe::Recipe cartridge;
+    CLASS_ID class_id{};std::string model,hud;pm_recipe::AmmoCatalog ammo;cartridge_recipe::Recipe cartridge;
     guest_actor::body_config::Vec3 position{},orientation{};
     std::array<u32,3> statuses{};u32 animation_slot{},cost{},ef_main{UINT32_MAX},ef_weapon{UINT32_MAX};
     float weight{},hit_power{},control_inertion{1.f};bool sprint_allowed{},default_to_ruck{};
     bool operator==(const Config& b)const noexcept{
-        return std::tie(model,hud,ammo,cartridge,position,orientation,statuses,animation_slot,cost,ef_main,ef_weapon,weight,hit_power,control_inertion,sprint_allowed,default_to_ruck)==
-            std::tie(b.model,b.hud,b.ammo,b.cartridge,b.position,b.orientation,b.statuses,b.animation_slot,b.cost,b.ef_main,b.ef_weapon,b.weight,b.hit_power,b.control_inertion,b.sprint_allowed,b.default_to_ruck);
+        return std::tie(class_id,model,hud,ammo,cartridge,position,orientation,statuses,animation_slot,cost,ef_main,ef_weapon,weight,hit_power,control_inertion,sprint_allowed,default_to_ruck)==
+            std::tie(b.class_id,b.model,b.hud,b.ammo,b.cartridge,b.position,b.orientation,b.statuses,b.animation_slot,b.cost,b.ef_main,b.ef_weapon,b.weight,b.hit_power,b.control_inertion,b.sprint_allowed,b.default_to_ruck);
     }
 };
 // Actual stock CSE constructor uses the first float in hit_power. Validate
@@ -59,10 +59,12 @@ inline std::optional<float> hit_power(const Reader& r,const char* s){
 }
 inline std::optional<Config> config(){
     const Reader r;const auto* s=pm_recipe::section;
-    if(!r.ini||!g_object_factory||item_script_policy::protected_section(r.ini,s)||!r.cls(s,CLSID_OBJECT_W_PM)||
+    if(!r.ini||!g_object_factory||item_script_policy::protected_section(r.ini,s))return {};
+    const auto cls=r.stock_class(s,CLSID_OBJECT_W_PM,xray::make_clsid("WP_PM   "),"CWeaponPM","se_item.se_weapon_magazined","wpn_pm_s");
+    if(!cls||
        !r.expected(s,"quest_item",false,false)||!r.expected(s,"can_take",true,true)||!r.expected(s,"can_trade",true,true)||
        !r.expected(s,"belt",false,false)||!r.expected(s,"use_condition",true,true))return {};
-    Config c;const auto* mesh=r.text(s,"visual"),*hud=r.text(s,"hud"),*ammo=r.text(s,"ammo_class");
+    Config c;c.class_id=*cls;const auto* mesh=r.text(s,"visual"),*hud=r.text(s,"hud"),*ammo=r.text(s,"ammo_class");
     if(!mesh||!hud||!*hud||xr_strlen(hud)>128||!r.ini->section_exist(hud)||!ammo)return {};
     c.model=normalize_model(mesh);c.hud=hud;if(c.model.empty())return {};
     const auto catalog=pm_recipe::ammo(ammo);const auto loaded=cartridge_recipe::read();if(!catalog||!loaded)return {};
@@ -283,7 +285,7 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
     }
     bool prepare(){
         if(!owner_context()||prepared_||model_||this->Visual()||this->H_Parent()||this->m_pInventory||this->getReady())return false;
-        this->GetClassId()=CLSID_OBJECT_W_PM;this->setID(UINT16_MAX);
+        this->GetClassId()=config_.class_id;this->setID(UINT16_MAX);
         this->cName_set(pm_recipe::section);this->cNameSect_set(pm_recipe::section);
         // Real stock inventory/object/HUD cross-casts only. No ordinary
         // loaded actor, scheduler, model or stock script callback is entered.
@@ -352,11 +354,11 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
         // its full exact native identity/table proof from StockRuck. PM and
         // offhand Echo remain mutually exclusive.
         const CInventoryItem* detector=!equipped_&&inv->LastSlot()>=DETECTOR_SLOT?inv->ItemFromSlot(DETECTOR_SLOT):nullptr;
-        if(detector&&(detector->object().GetClassId()!=CLSID_DETECTOR_SIMPLE||detector->m_pInventory!=inv||
+        if(detector&&(!cartridge_recipe::matches_echo(*detector)||detector->m_pInventory!=inv||
            detector->object().H_Parent()!=actor||detector->CurrPlace()!=eItemPlaceSlot||detector->CurrSlot()!=DETECTOR_SLOT||
            std::count(inv->m_all.begin(),inv->m_all.end(),detector)!=1||std::count(inv->m_ruck.begin(),inv->m_ruck.end(),detector)))return false;
         const CInventoryItem* outfit=inv->LastSlot()>=OUTFIT_SLOT?inv->ItemFromSlot(OUTFIT_SLOT):nullptr;
-        if(outfit&&(outfit->object().GetClassId()!=CLSID_EQUIPMENT_STALKER||outfit->m_pInventory!=inv||outfit->object().H_Parent()!=actor||
+        if(outfit&&(!cartridge_recipe::matches_jacket(*outfit)||outfit->m_pInventory!=inv||outfit->object().H_Parent()!=actor||
            outfit->CurrPlace()!=eItemPlaceSlot||outfit->CurrSlot()!=OUTFIT_SLOT||std::count(inv->m_all.begin(),inv->m_all.end(),outfit)!=1||
            std::count(inv->m_ruck.begin(),inv->m_ruck.end(),outfit)))return false;
         for(std::size_t n=0;n<inv->m_slots.size();++n)
@@ -599,7 +601,7 @@ public:
         const auto* native=dynamic_cast<const CSE_ALifeItemWeaponMagazined*>(&base);
         if(!native||typeid(*native)!=typeid(CSE_ALifeItemWeaponMagazined))return {};
         const auto& e=*native;const auto now=pm_native::config();
-        if(!now||!(*now==config_)||e.m_tClassID!=CLSID_OBJECT_W_PM||!e.s_name.c_str()||std::strcmp(e.s_name.c_str(),pm_recipe::section)||
+        if(!now||!(*now==config_)||e.m_tClassID!=config_.class_id||this->GetClassId()!=config_.class_id||!e.s_name.c_str()||std::strcmp(e.s_name.c_str(),pm_recipe::section)||
            !e.get_visual()||normalize_model(e.get_visual())!=config_.model||personal::condition_word(e.m_fCondition)!=actual_wear||e.a_elapsed!=this->GetAmmoElapsed()||e.a_current||
            e.ammo_type!=this->m_ammoType||e.wpn_state!=native_state||e.wpn_flags||e.m_bZoom||e.m_addon_flags.get()||e.a_elapsed_grenades.grenades_count||
            e.m_scope_status!=this->get_ScopeStatus()||e.m_silencer_status!=this->get_SilencerStatus()||e.m_grenade_launcher_status!=this->get_GrenadeLauncherStatus()||
@@ -751,6 +753,7 @@ inline CSE_ALifeItem* create_pm_entity(const personal::Item& row){
     struct Delete{void operator()(CSE_ALifeItemWeaponMagazined* p)const noexcept{xr_delete(p);}};
     std::unique_ptr<CSE_ALifeItemWeaponMagazined,Delete> entity(xr_new<CSE_ALifeItemWeaponMagazined>(pm_recipe::section));
     entity->init(); // actual stock CSE cross-cast; StockRuck performs shared protected identity flags
+    if(entity->m_tClassID!=cfg->class_id)return nullptr;
     entity->a_current=0;entity->a_elapsed=row.rounds;entity->m_fCondition=*wear;
     entity->ammo_type=u8(cfg->ammo.fmj_index);entity->wpn_state=CHUDState::eHidden;entity->wpn_flags=0;entity->m_bZoom=0;
     entity->m_addon_flags.zero();entity->a_elapsed_grenades.grenades_count=0;entity->a_elapsed_grenades.grenades_type=0;

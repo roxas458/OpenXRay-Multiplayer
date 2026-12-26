@@ -28,8 +28,8 @@ ordered(native,'HostParticipant::capture_survival_info','thread_!=std::this_thre
         'rows.size()>2','row.receive_time>now','actor_marked_by_zone_3_times','snapshot.marked=row.receive_time',
         'anabiotic_in_process','snapshot.anabiotic=row.receive_time','si::valid(snapshot)','std::in_place,snapshot',
         'HostParticipant::bind_survival_info','before->has_value()','fresh&&saved','if(!fresh&&!saved)return true',
-        'expected.counter','expected.marked>now','KNOW'+'N_INFO_VECTOR staged','staged.emplace_back(shared_str("actor_marked_by_zone_3_times")',
-        'staged.emplace_back(shared_str("anabiotic_in_process")','oxrmp_survival_infos.swap(staged)',
+        '!si::checkpointable(saved)','expected.marked>now','expected.counter&&!code','KNOW'+'N_INFO_VECTOR staged','staged.emplace_back(shared_str("actor_marked_by_zone_3_times")',
+        'survival_pstor_=std::move(pstor)','oxrmp_survival_infos.swap(staged)',
         'oxrmp_survival_owner=actor_','capture_survival_info(step)','**readback!=expected','reset_survival_info()',
         'HostParticipant::reset_survival_info','oxrmp_survival_infos.clear()','oxrmp_survival_owner=nullptr')
 assert not any(x in native for x in ('TransferInfo(', 'OnReceiveInfo(', 'RunScriptActions(', 'registry().init(', 'registry().objects(', '->Die(', '->Hit('))
@@ -58,11 +58,13 @@ assert 'reset_survival_info()' in read('adapters/openxray16/native_host_body_own
 assert 'a.survival==b.survival' in read('adapters/openxray16/typed_stock_quest.hpp')
 assert 'next.survival=profile->state.survival' in read('core/include/oxrmp/personal_apply.hpp')
 assert 'unresolved_final_survival(' in read('adapters/openxray16/managed_shelter_native.hpp')
-# The V8 codec accepts a well-formed known future Lua counter, but the
-# actual native wrapper cannot restore it. Reject that group before any
-# native Join/restore, while keeping the bytes/unknown legacy intact.
+# V8 Lua knowledge is validated against the original per-body provider;
+# legacy absence, including a V8 owner with only info flags, remains unknown.
 policy=read('adapters/openxray16/pending_inventory_activation.hpp')
-assert '(state.survival&&state.survival->counter)' in policy
+assert '(state.survival&&state.survival->counter)' not in policy
+assert '!managed_survival::checkpointable(state.survival)' in policy
+assert 'staged.emplace_back(shared_str("anabiotic_in_process")' not in native
+assert 'return !s||!s->anabiotic;' in read('core/include/oxrmp/managed_survival.hpp')
 ordered(policy,'class FirstEnrollment final','friend class oxrmp::managed_supply::Handoff','take_survival_confirmation(', 'std::exchange(confirmed_,false)', 'bool consume(', 'confirmed_=resident_inventory::same_checkpoint(')
 handoff=read('adapters/openxray16/managed_supply_checkpoint.hpp')
 ordered(handoff,'survival_expected_','std::optional<personal::State> acquire(', 'survival_expected_=next.survival','expect_first_survival(', 'captured_', 'prebody==durable.member.state','receipt.take_survival_confirmation(', 'survival_expected_.emplace()', 'bool retire(', 'audited.survival!=survival_expected_', 'snapshot_live(', 'audited.survival!=survival_expected_')
@@ -71,8 +73,9 @@ confirm=pending[pending.index('bool confirm_first('):pending.index('bool bind_vi
 ordered(confirm,'custody_.snapshot_live(', 'party_rollback::managed_first_enrolled(', 'custody_.expect_first_survival(')
 route=read('adapters/openxray16/personal_route_carry.hpp')
 assert 'y.state.survival&&x.state.survival!=y.state.survival' in route
+assert '!managed_survival::checkpointable(x.state.survival)||!managed_survival::checkpointable(y.state.survival)' in route
 fixture=read('tests/personal_wounds.cpp')
 assert all(x in fixture for x in ('v8[4]==8&&v8[7]==7','!p::decode(*a,v6)->state.survival',
        '!p::retains_survival_knowledge(survival,psyche)','jacket_v8[4]==8','bad_v8[survival_at+1]=1',
        'store.update(*a,5,psyche).status==p::Status::conflict','!detached_info.retire(info_owner.mark(),psyche)'))
-print('MANAGED_SURVIVAL_INFO_SOURCE_OK actual detached native INFO_DATA owner, exact V8 durable presence/timestamps, legacy unknown and unsupported Lua counter explicit; no personal flag award or final death')
+print('MANAGED_SURVIVAL_INFO_SOURCE_OK actual detached native INFO_DATA owner, exact V8 durable presence/timestamps, legacy unknown and private original Lua counter or true legacy unknown; no personal flag award or final death')

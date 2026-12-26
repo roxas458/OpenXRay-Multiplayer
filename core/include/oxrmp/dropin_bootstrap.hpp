@@ -14,6 +14,25 @@
 namespace oxrmp::bootstrap {
 constexpr unsigned max_guests=7;
 constexpr std::uint64_t pending_ms=60000;
+constexpr std::uint64_t observed_grace_ms=2500;
+// A handshake has a hard deadline; it is not the lifetime of an already
+// running CoP participant. Only a strictly newer, actually acknowledged
+// native role receipt may retain this socket past preflight. It grants no
+// install/action permission and cannot revive an expired ticket.
+class ObservationLifetime {
+    std::uint64_t grant_{},last_{};
+    std::uint32_t sequence_{};
+public:
+    bool open(std::uint64_t start,std::uint64_t now)const noexcept{
+        return now>=start&&(!sequence_||now>=last_)&&
+            (now-start<pending_ms||(sequence_&&now-last_<observed_grace_ms));
+    }
+    bool acknowledge(std::uint64_t start,std::uint64_t now,std::uint64_t grant,std::uint32_t sequence)noexcept{
+        if(!open(start,now)||!grant||!sequence||grant<grant_||(grant==grant_&&sequence<=sequence_)||
+           (sequence_&&grant!=grant_&&now-start>=pending_ms))return false;
+        grant_=grant;sequence_=sequence;last_=now;return true;
+    }
+};
 struct BaselineId {
     // Epoch is from the live HOST, not a local guest connection counter. Receipt
     // and size identify the verified host checkpoint, not a guest's personal save.
@@ -111,7 +130,7 @@ inline std::uint64_t checksum(const Snapshot& s){
 // A new immutable coherent baseline is published explicitly. No slot survives it;
 // never reuse a session nonce across host process/session restarts.
 class Host {
-    struct Slot {Offer offer;std::uint64_t start{};std::size_t sent{};bool ready{};};
+    struct Slot {Offer offer;std::uint64_t start{};std::size_t sent{};bool ready{};ObservationLifetime observation{};};
     std::uint64_t session_,serial_{},checksum_{};
     Profile target_{};
     party_profile::Guid campaign_{};
@@ -130,7 +149,7 @@ public:
     void expire(std::uint64_t now){
         for(auto it=slots_.begin();it!=slots_.end();){
             const auto& s=it->second;
-            if(!s.ready&&now>=s.start&&now-s.start>=pending_ms)it=slots_.erase(it);else ++it;
+            if(!s.ready&&!s.observation.open(s.start,now))it=slots_.erase(it);else ++it;
         }
     }
     std::optional<Offer> offer(std::uint64_t peer,const Profile& installed,std::uint64_t now){
@@ -159,6 +178,19 @@ public:
     // only request its own fully emitted immutable baseline.
     bool emitted(const Token& token)const{auto it=slots_.find(token.peer);return it!=slots_.end()&&
         it->second.offer.token==token&&it->second.sent==it->second.offer.count();}
+    // Transport retention only. Live-after-save observations never produce
+    // checkpoint installation receipts or change Slot::ready. Use the actual
+    // connection start as well as the (potentially later) offer start.
+    bool keep_managed_observation(const Token& token,std::uint64_t connected,std::uint64_t grant,std::uint32_t sequence,std::uint64_t now){
+        auto it=slots_.find(token.peer);
+        if(it==slots_.end()||it->second.offer.basis!=Basis::live_after_save||!emitted(token)||connected>it->second.start)return false;
+        return it->second.observation.acknowledge(connected,now,grant,sequence);
+    }
+    bool managed_observation_open(const Token& token,std::uint64_t connected,std::uint64_t now)const{
+        auto it=slots_.find(token.peer);
+        return it!=slots_.end()&&it->second.offer.basis==Basis::live_after_save&&emitted(token)&&
+            connected<=it->second.start&&it->second.observation.open(connected,now);
+    }
     bool ready(std::uint64_t peer)const{auto it=slots_.find(peer);return it!=slots_.end()&&it->second.ready;}
     void leave(std::uint64_t peer){slots_.erase(peer);}
 };

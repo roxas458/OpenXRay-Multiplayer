@@ -87,6 +87,10 @@ bool service_native_guest_role(const ENetEvent& e,const std::uint8_t* d,std::siz
         // 750ms view TTL); no fabricated scalar ACK extends this role.
         for(const auto& issued:r.issued)if(issued&&now>=issued->at&&now-issued->at<native_guest_view_ttl&&
             f->sequence==issued->frame.sequence&&f->solved==issued->frame.solved&&native_guest_motion::exact_scope(f->scope,issued->frame.scope)){
+            // This verified, advancing OV4 receipt belongs to a separately
+            // witnessed live native role. A keepalive query or menu preview
+            // cannot extend either the socket or its immutable baseline slot.
+            if(!probe_host||!probe_host->keep_managed_observation(f->scope.token,millis(p.started),f->scope.grant,f->sequence,millis(now)))return true;
             r.acknowledged=*issued;r.ack_sequence=f->sequence;r.ack_at=now;
             (void)r.motion.confirm_ack(*f,native_guest_motion::millis(now));break;
         }

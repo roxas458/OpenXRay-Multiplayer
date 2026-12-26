@@ -69,6 +69,7 @@ inline bool canonical_capture(const Route& r,Capture& captured,const personal::C
         const auto& x=captured.members[n];const auto& y=old.members[n];
         if(!key_equal(x.key,y.key)||x.key.player()==personal::Guid{}||x.key.campaign()!=r.source.campaign||x.key.manifest()!=r.source.profile.manifest||
            !x.expected_revision||x.expected_revision!=y.expected_revision||!personal::valid(x.state)||
+           !managed_survival::checkpointable(x.state.survival)||!managed_survival::checkpointable(y.state.survival)||
            // No live native survival producer exists yet. A known flag's
            // complete receive timestamp must survive route capture, not
            // merely the fact that its optional snapshot still exists.

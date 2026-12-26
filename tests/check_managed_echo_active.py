@@ -25,7 +25,7 @@ ordered(local,"bool slot_exact()","CurrSlot()==NO_ACTIVE_SLOT","inv->ItemFromSlo
         "inv.m_ruck.erase","inv.m_slots[DETECTOR_SLOT].m_pIItem=on?self:nullptr","m_bWorking=on","equipped_=on",
         "change(equip)","OXRMP_ClearDetachedMetadata()","change(!equip)","exact(base,row.id)")
 assert "m_artefacts.OXRMP_ScanDetached(position,H_Parent(),m_fAfVisRadius,cohort)" in local
-assert "return !equipped_&&exact(e,logical)&&model_" in local
+assert "return config_.class_id==CLSID_DETECTOR_SIMPLE&&!equipped_&&exact(e,logical)&&model_" in local
 patch=read("tools/patch_host_resources.py")
 ordered(patch,"bool load_sounds = true","if (load_sounds) HUD_SOUND_ITEM::LoadSound","OXRMP_DetachedConfigured()","OXRMP_ClearDetachedMetadata()",
         "OXRMP_ScanDetached(Fvector","CAfList::OXRMP_ScanDetached(","list.m_ItemInfos.clear()","!feel_touch_contact(a)","m_ItemInfos.try_emplace(a)",

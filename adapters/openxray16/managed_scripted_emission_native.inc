@@ -7,6 +7,24 @@ bool HostParticipant::scripted_emission_ready(){
 bool HostParticipant::apply_scripted_emission(float loss,managed_scripted_emission::Readback& out){
     return scripted_emission_ready()&&actor_->conditions().OXRMP_CommitScriptedEmission(actor_,loss,out.before,out.after,out.invulnerable,wound_clock_bound_);
 }
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+bool HostParticipant::cop_terminal_ready(u64 step){
+#ifdef ACTOR_BEFORE_DEATH_CALLBACK
+    // Do not skip modded actor-before-death logic which can veto the kill.
+    (void)step;return false;
+#else
+    u64 actual{};return step&&body_native_exact(actual)&&step==actual&&scripted_emission_ready()&&
+        actor_->OXRMP_CoPSurgeTerminalReady();
+#endif
+}
+bool HostParticipant::apply_cop_terminal(u64 step,managed_scripted_emission::Readback& out){
+    if(!cop_terminal_ready(step))return false;
+    out.before=actor_->GetfHealth();out.invulnerable=actor_->conditions().m_fInvulnerableTime;
+    if(!std::isfinite(out.invulnerable)||!actor_->OXRMP_CoPSurgeSelfDeath())return false;
+    out.after=actor_->GetfHealth();return !actor_->g_Alive()&&out.after==-1.f&&actor_->killer_id()==actor_->ID()&&
+        actor_->GetLevelDeathTime()==Device.dwTimeGlobal&&actor_->GetGameDeathTime()!=0;
+}
+#endif
 bool HostParticipant::scripted_telepatic_ready(){
     return psy_clock_bound_&&metabolism_clock_bound_&&wound_clock_bound_&&scripted_emission_ready()&&
         prepare_zone_damage(ALife::eHitTypeTelepatic);

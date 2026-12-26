@@ -77,6 +77,18 @@ int main(){
     CHECK(!psyche.faulted_history(replacement.world.load)&&psyche.begin(replacement)&&psyche.sheltered(replacement));
     CHECK(!adapter::adapt_atmosfear(std::string(adapter::atmosfear_bytes,'x'),adapter::atmosfear_sha1));
     CHECK(!adapter::exact_config(std::string(adapter::config_bytes,'x'),adapter::config_sha1));
+    // Vanilla stage and effect are not an AtmosFear wave. Its final is
+    // either sheltered, verified stock self-death (-1) or unresolved.
+    Pulse cop{p.world,20,0,"fx_surge_day_3",.2f,Kind::cop_repeat,5,7000};
+    Ledger repeat_cop,final_cop;CHECK(valid(cop)&&repeat_cop.begin(cop));
+    CHECK(!repeat_cop.applied(cop,{.7f,-1.f,0.f})&&repeat_cop.applied(cop,{.7f,.5f,0.f}));
+    CHECK(repeat_cop.replay(cop)==Result::applied&&!repeat_cop.begin(cop));
+    auto invalid_cop=cop;invalid_cop.effect="fx_blowout_day";CHECK(!valid(invalid_cop));
+    invalid_cop=cop;invalid_cop.loss=.41f;CHECK(!valid(invalid_cop));
+    auto final_cop_event=cop;final_cop_event.kind=Kind::cop_final;CHECK(!valid(final_cop_event));
+    final_cop_event.loss=1.f;CHECK(valid(final_cop_event)&&final_cop.begin(final_cop_event));
+    CHECK(!final_cop.applied(final_cop_event,{.8f,0.f,0.f})&&final_cop.applied(final_cop_event,{.8f,-1.f,0.f}));
+    CHECK(!final_cop.begin(final_cop_event)&&final_cop.replay(final_cop_event)==Result::applied);
     // A real first-wave birth cannot be fabricated from a mid-phase
     // load/recreated wave or an arbitrary projected plane. The independent
     // guest stage is only armed by a fresh observed ahead position.

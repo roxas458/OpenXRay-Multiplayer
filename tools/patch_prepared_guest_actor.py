@@ -64,7 +64,7 @@ def edits(root):
         "CPhysicsShellHolder::CPhysicsShellHolder() : CPhysicsShellHolder(false) {}\nCPhysicsShellHolder::CPhysicsShellHolder(bool detached_preparation) : CGameObject(detached_preparation)\n{\n    if (!detached_preparation) init();\n    else\n    {\n        // CPHSoundPlayer teardown requires a real sound manager even unloaded.\n        m_pPhysicsShell = nullptr;\n        m_phSoundPlayer = nullptr;\n        b_sheduled = false;\n    }\n}","physics holder")
     path=root/"src/xrGame/Entity.cpp"
     out[path]=replace(path.read_bytes(),"CEntity::CEntity() { m_registered_member = false; }",
-        "CEntity::CEntity() : CEntity(false) {}\nCEntity::CEntity(bool detached_preparation) : CPhysicsShellHolder(detached_preparation) { m_registered_member = false; }","entity")
+        "CEntity::CEntity() : CEntity(false) {}\nCEntity::CEntity(bool detached_preparation) : CPhysicsShellHolder(detached_preparation) { m_registered_member = false; if (detached_preparation) { m_level_death_time=0; m_game_death_time=0; m_killer_id=u16(-1); } }","entity")
     path=root/"src/xrGame/entity_alive.cpp"
     out[path]=replace(path.read_bytes(),"CEntityAlive::CEntityAlive()\n    : m_bMobility",
         "CEntityAlive::CEntityAlive() : CEntityAlive(false) {}\nCEntityAlive::CEntityAlive(bool detached_preparation)\n    : CEntity(detached_preparation), m_bMobility","alive entity")

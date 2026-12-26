@@ -189,3 +189,23 @@ cover new format, old projections, malformed rig/rotation, wrong
 species, expiry, withdrawal and monotone upgrade. Pinned source and
 overlay checks run only; native Windows compilation and paired retail
 validation remain user-run.
+
+### Ordinary sight while a stalker fires
+
+The former ordinary-sight limitation on active weapon shot effectors has
+been removed. The host now reads the same live effector delta as the
+original stock callback, without running a callback, advancing the effect
+or firing again. The three actual rotations include the original
+pitch/yaw normalization, cover handling and post-sight rotation, in native
+matrix order. A stalker firing from smart cover therefore keeps its
+ordinary gaze without adding the standing recoil offset. A real fire
+animation no longer clears fresh same-NPC sight on the receiving renderer.
+The existing OV10 sight row carries the resolved rotations at the same
+size; there is no new event, aim target, damage or extra bone transform.
+
+The effect is a sampled visual pose, not per-shot event timing. Sight
+still requires the exact canonical living NPC, ordinary callbacks, matching
+rig, nearby scope and fresh samples. Global or scripted blend callbacks,
+death, missing observations and inconsistent rigs still withdraw it. The
+older client still suppresses gaze when it sees a fire action. No claim
+of a Windows playtest or complete NPC combat follows from this change.

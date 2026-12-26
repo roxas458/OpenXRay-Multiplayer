@@ -13,7 +13,7 @@ assert 'OXRMP_StockDeathBefore();' in base, 'stock death prefix/suffix must be s
 assert 'OXRMP_StockDeathAfter(is_special_killer(who));' in base
 entity=prior[game/'Entity.cpp'].decode()
 assert 'void CEntity::OXRMP_StockDeathBody()' in entity
-for token in ('set_death_time()', 'SetfHealth(-1.f)','m_registered_member = false','unregister_member(this)'):
+for token in ('set_death_time()', 'OXRMP_StockTerminalHealth();','m_registered_member = false','unregister_member(this)'):
     assert token in entity.split('void CEntity::OXRMP_StockDeathBody()',1)[1].split('//',1)[0], token
 alive=prior[game/'entity_alive.cpp'].decode()
 death=alive.split('void CEntityAlive::Die(IGameObject* who)',1)[1].split('void CEntityAlive::OXRMP_StockDeathPhysical()',1)[0]
@@ -33,7 +33,9 @@ def function_body(source, sig):
 
 for path, sig, calls in (
     ('Entity.cpp','void CEntity::Die(IGameObject* who)',
-     (('OXRMP_StockDeathBody();','void CEntity::OXRMP_StockDeathBody()',None),)),
+     (('OXRMP_StockDeathBody();','void CEntity::OXRMP_StockDeathBody()',None),('OXRMP_StockTerminalHealth();','void CEntity::OXRMP_StockTerminalHealth()',None))),
+    ('Entity.cpp','void CEntity::KillEntity(u16 whoID, bool bypass_actor_check)',
+     (('OXRMP_StockKillerAndTime(whoID);','void CEntity::OXRMP_StockKillerAndTime(u16 whoID)',None),)),
     ('entity_alive.cpp','void CEntityAlive::Die(IGameObject* who)',
      (('OXRMP_StockDeathPhysical();','void CEntityAlive::OXRMP_StockDeathPhysical()',None),)),
     ('CustomMonster.cpp','void CCustomMonster::Die(IGameObject* who)',

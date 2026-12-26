@@ -34,7 +34,7 @@ ordered(installed,'std::getenv("OXRMP_MODE")','std::getenv("OXRMP_SHARED_CAMPAIG
         'std::strcmp(mode,"host")','std::strcmp(name,"surge_manager")','size!=source_bytes','FS.path_exist("$game_scripts$")',
         'FS.update_path(effective,"$game_scripts$","surge_manager.script",false)','std::strcmp(path,effective)',
         'fingerprint(source)!=source_fingerprint','crypto::xr_sha1::calculate','return adapt(source,digest,installed_config_exact())')
-assert 'FS.w_open' not in installed and installed.count('FS.r_open(')==1
+assert 'FS.w_open' not in installed and installed.count('FS.r_open(')==2
 adapter=read('adapters/openxray16/original_surge_task_adapter.hpp')
 ordered(adapter,'source_bytes=52108','source_sha1','source_fingerprint=UINT64_C(0xfe1c51a020eb38c5)',
         'local function oxrmp_observe_surge_roster','pcall(function()','candidate:id()', 'candidate.condlist == nil and 1 or 0',

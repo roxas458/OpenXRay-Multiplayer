@@ -28,6 +28,14 @@ int main(){
     assert(band.begin(combined));auto both=band.advance(2.f,10.f,true);assert(both&&both->hp==combined.rate&&both->bleeding==combined.bleeding_rate);
     auto onlyhp=band.advance(4.f,10.f,true);assert(onlyhp&&onlyhp->hp==combined.rate&&!onlyhp->bleeding&&band.active());
     auto none=band.advance(5.f,10.f,true);assert(none&&!none->hp&&!none->bleeding&&!band.active());
+    // The CoP antirad removes accumulated dose over ten seconds; it does not
+    // grant an immediate cure. God-mode freeze and final tick follow stock.
+    Recipe antirad{};antirad.radiation_rate=.01f;antirad.radiation_seconds=10.f;
+    assert(valid(antirad)&&band.begin(antirad)&&band.active()&&!band.begin(antirad));
+    auto tick=band.advance(5.f,1.f,true);assert(tick&&tick->radiation==.01f&&!tick->hp&&!tick->bleeding);
+    auto pause=band.advance(5.f,1.f,false);assert(pause&&pause->radiation==.01f&&band.active());
+    auto end=band.advance(5.f,1.f,true);assert(end&&!end->radiation&&!band.active());
+    antirad.radiation_seconds=0.f;assert(!valid(antirad)&&!band.begin(antirad));
     Restore effect;
     assert(effect.begin(timed,10000)&&effect.active()&&!effect.begin(timed,10000));
     // Stock boost timer uses game_delta / game_factor. Actual HP restoration

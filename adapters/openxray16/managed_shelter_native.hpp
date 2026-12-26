@@ -135,7 +135,7 @@ inline int original_surge_party_active()noexcept{
         if(!env.bWFX||!env.CurrentWeather||!env.Current[0]||!env.Current[1]||env.CurrentWeatherName.empty()||
            !std::isfinite(env.wfx_time)||env.wfx_time<=0.f||env.wfx_time>86400.f)return -1;
         const std::string_view effect(env.CurrentWeatherName.c_str());
-        return effect=="fx_blowout_day"||effect=="fx_blowout_night"?1:-1;
+        return effect=="fx_blowout_day"||effect=="fx_blowout_night"||effect=="fx_surge_day_3"?1:-1;
     }catch(...){return -1;}
 #else
     return -1;
@@ -252,6 +252,69 @@ inline int original_surge_telepatic_pulse(const char* manifest,double serial,dou
     }catch(...){return unavailable;}
 #else
     (void)manifest;(void)serial;(void)power;return unavailable;
+#endif
+}
+// Only reached from our two pin-checked insertions in the installed vanilla
+// manager. Both are after stock selected a real phase / began its final
+// consequence. Neither borrows host cover, HP, immunity or quest flags.
+inline int cop_surge_event(const char* manifest,double serial,double phase,bool final)noexcept{
+    namespace se=managed_scripted_emission;namespace sr=original_surge_shelter;
+    const auto unavailable=static_cast<int>(se::Result::unavailable);
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        if(!std::isfinite(serial)||std::floor(serial)!=serial||serial<1||serial>UINT32_MAX||
+           !std::isfinite(phase)||std::floor(phase)!=phase||(final?phase!=0.:(phase<141.||phase>=190.))||
+           !exact_original_surge_callsite(original_surge_task::cop::native_line,
+               final?original_surge_task::cop::final_line:original_surge_task::cop::update_line))return unavailable;
+        auto scope=[]() -> se::World {
+            if(original_surge_party_active()!=1||
+               std::string_view(g_pGamePersistent->Environment().CurrentWeatherName.c_str())!="fx_surge_day_3")return {};
+            return {native::connection_epoch(),native::campaign_level(),native::ground_generation(),
+                private_route_native::scene_serial(g_pGameLevel),se::native_load_serial()};
+        };
+        const auto initial=scope();if(!initial.valid())return unavailable;
+        const int observation=observe_original_surge_roster(manifest,0.,false,[&](int status,const observer_control::Lease& lease,
+            const native_guest_actor::Observation& pose,u64 step,float,const auto& current){
+            if(!current())return unavailable;
+            const auto& env=g_pGamePersistent->Environment();
+            if(std::string_view(env.CurrentWeatherName.c_str())!="fx_surge_day_3")return unavailable;
+            const se::World world{native::connection_epoch(),native::campaign_level(),native::ground_generation(),
+                private_route_native::scene_serial(g_pGameLevel),se::native_load_serial()};
+            auto unresolved=[&]{
+                se::unresolved_final_survival(world.load);
+                party_rollback::managed_emission_fault(world.epoch,world.level,world.generation);
+                return static_cast<int>(se::Result::recovery);
+            };
+            if(status!=static_cast<int>(sr::Guest::outside)&&status!=static_cast<int>(sr::Guest::unconditional))
+                return final?unresolved():unavailable;
+            // Pinned stock Lua computes in double, then writes hit.power (float).
+            const double ramp=1.-(185.-phase)/45.;
+            const float amount=final?1.f:static_cast<float>(ramp*ramp*ramp*0.3);
+            const se::Pulse pulse{world,static_cast<u32>(serial),0,env.CurrentWeatherName.c_str(),amount,
+                final?se::Kind::cop_final:se::Kind::cop_repeat,original_surge_task::fingerprint(manifest),Level().GetGameTime()};
+            if(!se::valid(pulse))return unavailable;
+            const auto result=native_guest_host_runtime::apply_scripted_emission(pulse,lease,pose,step,
+                status==static_cast<int>(sr::Guest::unconditional),current);
+            // Do not write a living guest after a witnessed but unresolved final.
+            return final&&result==se::Result::unavailable?unresolved():static_cast<int>(result);
+        });
+        if(!final||observation!=unavailable||!(scope()==initial))return observation;
+        // An unavailable or malformed final cover list is NOT a survival
+        // result. Only a stable, actually admitted guest in this same stock
+        // phase can fence future checkpoints. Do not disturb a solo actor.
+        bool witnessed=false;
+        const bool current=native_guest_host_runtime::visit_single_managed_party([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+            const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+            witnessed=scope()==initial&&lease.alive()&&&guest!=g_actor&&guest.g_Alive()&&!guest.getDestroy()&&
+                guest.ID()==pose.id&&entity.ID==pose.id&&solved.step&&pose.body==solved.body&&pose.pitch==solved.pitch&&!guest.spatial.node_ptr;
+        });
+        if(!current||!witnessed||!(scope()==initial))return unavailable;
+        se::unresolved_final_survival(initial.load);
+        party_rollback::managed_emission_fault(initial.epoch,initial.level,initial.generation);
+        return static_cast<int>(se::Result::recovery);
+    }catch(...){return unavailable;}
+#else
+    (void)manifest;(void)serial;(void)phase;(void)final;return unavailable;
 #endif
 }
 // Exact original first-wave birth: source call immediately follows the

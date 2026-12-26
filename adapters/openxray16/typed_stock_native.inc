@@ -9,6 +9,9 @@
 #include "personal_currency_native.hpp"
 #endif
 #include "managed_relation_native.hpp"
+#include "ai/stalker/ai_stalker.h"
+#include "UIGameSP.h"
+#include "ui/UITalkWnd.h"
 #include "prepared_guest_view_contract.hpp"
 #include "CharacterPhysicsSupport.h"
 #include "PHMovementControl.h"
@@ -1029,6 +1032,17 @@ std::optional<bool> graph_predicate(const sd::InfoFlags& known,sd::InfoReads& re
         return member->count(*checked->required)!=0;
     });
 }
+// Only exact native managed member and stock NPC, idle as native talk owners:
+// neither can be in a separate host dialogue. Verify the menu pointer even
+// when hidden since the stock StopTalk method reads it unconditionally in SP.
+bool stock_close_idle(CActor& actor,const Contact& c){
+    auto* ui=smart_cast<CUIGameSP*>(CurrentGameUI());
+    return g_actor&&g_actor!=&actor&&c.object&&c.object!=g_actor&&typeid(actor)==typeid(CActor)&&
+        typeid(*c.object)==typeid(CAI_Stalker)&&c.owner&&c.owner==smart_cast<CInventoryOwner*>(c.object)&&
+        ui&&ui->TalkMenu&&!ui->TalkMenu->IsShown()&&!ui->TopInputReceiver()&&
+        !g_actor->IsTalking()&&!g_actor->GetTalkPartner()&&!actor.IsTalking()&&!actor.GetTalkPartner()&&
+        !c.owner->IsTalking()&&!c.owner->GetTalkPartner();
+}
 std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,ActorReader read_actor,const std::string* topic=nullptr,std::vector<sd::Frame>* other_topics=nullptr){
     const auto host=read_actor(ticket,witness);const auto* s=host?&host->scope:nullptr;auto view=canonical();if(!s||!view||!g_actor||!callbacks_clear(*g_actor))return {};
     auto* actor=current_actor(*host,view->context);if(!actor)return {};
@@ -1048,7 +1062,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         if(gb->custody)wallet=personal_currency::native::managed_wallet(ticket,witness,*s,*gb->custody);
     }
 #endif
-    std::optional<GraphInspection> result;std::set<std::string> seen;
+    std::optional<GraphInspection> result;std::vector<GraphInspection> passive_hubs;std::set<std::string> seen;
     for(const auto& name:*names){
         if(!name.c_str()||!seen.insert(name.c_str()).second||(topic&&*topic!=name.c_str()))continue;
         const auto* source=unique<CPhraseDialog>(name);if(!source||!source->_xml)continue;
@@ -1064,6 +1078,11 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         std::map<std::string,CGameTask*> roots;bool unsupported=false;
         for(auto& n:frame.graph.nodes){
             const auto& raw=(n.id=="0"&&!frame.graph.caption.empty())?frame.graph.caption:n.text;
+            if(n.text.empty()){
+                // Exact original automatic routing vertex. roles() excluded
+                // all phrase effects and predicates before native Load.
+                n.label.clear();frame.eligible.insert(n.id);continue;
+            }
             n.label=dialogue_view::label(StringTable().translate(raw.c_str()).c_str(),dialogue_hud::russian(),dialogue_label_max);
             if(!valid_dialogue_label(n.label)){unsupported=true;break;}
             sd::PredicateReads condition_shape;const auto pass=graph_predicate(*known,frame.info_reads,n.have,n.lacks,n.conditions,member,*gb,wallet,community,condition_shape);
@@ -1076,7 +1095,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             // from the exact locally loaded prototype rather than inventing
             // an XML give_info or executing the guest Lua callback.
             std::optional<stock_script_shape::Plan> shape;
-            if(!n.action.empty()&&roles->at(n.id)&&GEnv.ScriptEngine&&
+            if(!n.action.empty()&&n.action!="dialogs.break_dialog"&&roles->at(n.id)&&GEnv.ScriptEngine&&
                (n.next.empty()||(n.info.empty()&&sd::pure_closing_replies(frame.graph,n))))
                 shape=stock_script_shape::review(GEnv.ScriptEngine->lua(),n.action,n.info.empty()?
                     stock_script_shape::Role::direct_info_action:stock_script_shape::Role::root_action);
@@ -1096,6 +1115,10 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             const bool sequence_action=sequence_credit||sequence_handoff;
             const bool disable=!n.disable.empty()||(direct_info&&shape->info_give->disable);
             const auto& info=direct_info?shape->info_give->id:(disable&&!pair?n.disable:n.info);
+            const bool close_pair=s->managed&&!n.info.empty()&&!pair&&!sequence&&n.next.empty()&&
+                n.action=="dialogs.break_dialog"&&GEnv.ScriptEngine&&stock_close_idle(*actor,*contact_match)&&
+                stock_script_shape::stock_close_pair(GEnv.ScriptEngine->lua(),n.action);
+            if(n.action=="dialogs.break_dialog"&&!close_pair)continue;
             if(!info.empty()){
                 CGameTask* root=nullptr;
                 auto d=sequence?((n.action.empty()||(sequence_action&&n.disable.empty()))?derive_story_sequence(frame.graph.id,n.id,n.info,n.more_info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root,n.disable):std::nullopt):
@@ -1105,7 +1128,8 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                 if(direct_info){
                     d->info_action=InfoAction{n.action,shape->info_give->id,shape->info_give->returned,shape->info_give->disable};
                 }
-                if(!n.action.empty()&&(!direct_info||shape->money)){
+                if(close_pair)d->close_member_first=roles->at(n.id);
+                else if(!n.action.empty()&&(!direct_info||shape->money)){
                     // Exact terminal member speech and sole stock task
                     // change only. Credit after one exact direct info action
                     // uses the same real native money gate as reviewed XML
@@ -1146,12 +1170,29 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         // The narrow managed UI has eight selection keys. Keep only original
         // supported topics; never collapse an overflow into an implicit first.
         // The old single-topic normal transport is unchanged.
-        if(unsupported||frame.effects.empty()||!sd::valid(frame))continue;
+        if(unsupported||!sd::valid(frame))continue;
+        if(frame.effects.empty()){
+            // Do not change legacy one-topic resolution or displace any
+            // previously supported task when adding optional conversation.
+            if(!sd::has_silent_nodes(frame.graph)||(!other_topics&&!topic)||passive_hubs.size()>=8)continue;
+            passive_hubs.push_back({std::move(frame),g_actor,{},npc_label,community});continue;
+        }
         if(result){
             if(!other_topics||other_topics->size()>=7)return {};
             other_topics->push_back(std::move(frame));continue;
         }
         result=GraphInspection{std::move(frame),g_actor,std::move(roots),npc_label,community};
+    }
+    // Fill only unused catalogue slots, preserving original task options
+    // and avoiding duplicate display labels. Source order is deterministic;
+    // begin_topics applies the original priorities to admitted candidates.
+    std::set<std::string> displayed;
+    if(result)displayed.insert(result->frame.graph.get("0")->label);
+    if(other_topics)for(const auto& f:*other_topics)displayed.insert(f.graph.get("0")->label);
+    for(auto& hub:passive_hubs){
+        if(!displayed.insert(hub.frame.graph.get("0")->label).second)continue;
+        if(!result)result=std::move(hub);
+        else if(other_topics&&other_topics->size()<7)other_topics->push_back(std::move(hub.frame));
     }
     const auto check=read_actor(ticket,witness);
     if(!result||!check||!guest_story::same_owner_scope(*s,check->scope)||check->actor!=actor||
@@ -1211,6 +1252,27 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         if(d.item_payment){quarantine(receipt);return Status::requires_recovery;}
         gate().deny_unstarted(receipt);return Status::stale;
     }
+    using CloseOwners=std::pair<CInventoryOwner*,CInventoryOwner*>;
+    // Reacquire from the live lease/ray/world on this owner frame. The
+    // participant (not g_actor) and that exact story NPC are the speakers.
+    const auto close_owners=[&]()->std::optional<CloseOwners>{
+        if(!d.close_member_first||!GEnv.ScriptEngine||
+           !stock_script_shape::stock_close_pair(GEnv.ScriptEngine->lua(),"dialogs.break_dialog"))return {};
+        const auto own=read_actor(ticket,witness);if(!own||!own->scope.managed)return {};
+        auto* member=current_actor(*own,v->proof.scope.context);
+        if(!member||member!=v->proof.scope.actor_object)return {};
+        const auto c=contact(*member,v->proof.scope.context,own->scope);
+        if(!c||!stock_close_idle(*member,*c)||!exclusive.clean())return {};
+        const auto& s=own->scope;
+        const tq::Scope exact{v->proof.scope.context,s.peer,s.native_actor,s.native_client,c->object->ID(),
+            c->object->story_id(),c->agent,s.member.player(),s.lease_life,s.actor_life,s.scene_life,s.owner_life,
+            c->object,s.actor,s.native_owner,visit_identity(s)};
+        if(!same_scope(exact,v->proof.scope))return {};
+        CInventoryOwner* a=member;CInventoryOwner* b=c->owner;
+        return *d.close_member_first?CloseOwners{a,b}:CloseOwners{b,a};
+    };
+    const auto expected_close=d.close_member_first?close_owners():std::nullopt;
+    if(d.close_member_first&&!expected_close){gate().deny_unstarted(receipt);return Status::stale;}
     if(d.reward){
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
         if(d.conjunction_source){
@@ -1527,6 +1589,16 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     if(!exclusive.clean()||!immediate||!(immediate->context==v->proof.scope.context)||g_actor!=story||!terminal_info_readback(d,[&](const std::string& flag){return story->HasInfo(flag.c_str());},false)||!callbacks_clear(*story)){quarantine(receipt);return Status::requires_recovery;}
     if(d.symbolic_effect&&!(current_story_source(d.give_info)==d.symbolic_effect)){
         quarantine(receipt);return Status::requires_recovery;
+    }
+    if(expected_close){
+        // Pinned CPhrase's TWO-speaker Action transfers its original XML
+        // info FIRST. Never close another conversation, replay Lua or issue
+        // a second info write when the exact participant is lost afterwards.
+        const auto owners=close_owners();
+        if(!owners||owners!=expected_close){quarantine(receipt);return Status::requires_recovery;}
+        owners->first->StopTalk();
+        owners->second->StopTalk();
+        if(close_owners()!=expected_close||!exclusive.clean()){quarantine(receipt);return Status::requires_recovery;}
     }
     if(d.kind!=Kind::grant&&!story_only(d.kind)){
         // Exactly the original loaded native terminal predicate. Stock

@@ -315,6 +315,7 @@ static bool native_checkpoint_inputs_blocked(bool sleep_preflight) noexcept {
     // A native pulse already entered the actual condition commit. Its
     // uncertain postcondition survives even if managed_emission_fault could
     // not borrow/fence the old endpoint and bind() replaced Runtime.
+    if(managed_scripted_emission::cop_final_ledger().busy())return true;
     if(managed_scripted_emission::ledger().busy()||managed_scripted_emission::psychic_ledger().busy()||managed_scripted_emission::first_wave_ledger().busy())return true;
     if(menu_session::wants_campaign()&&managed_scripted_emission::checkpoint_faulted())return true;
     if(menu_session::wants_campaign()&&(managed_scripted_emission::first_wave_book().checkpoint_blocked()||managed_scripted_emission::final_wave_book().checkpoint_blocked()))return true;

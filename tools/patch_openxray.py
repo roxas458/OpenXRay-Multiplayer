@@ -508,6 +508,7 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
         b'        def("oxrmp_original_first_wave_end", +[](double wave) -> bool { return oxrmp::runtime::original_first_wave_end(wave); }),'+nl+
         b'        def("oxrmp_original_final_wave_birth", +[](double serial,double tick,double origin,double prior,double phase) -> bool { return oxrmp::runtime::original_final_wave_birth(serial,tick,origin,prior,phase); }),'+nl+
         b'        def("oxrmp_original_final_wave_observation", +[](const char* roster,double wave,double tick,double z) -> int { return oxrmp::runtime::original_final_wave_observation(roster,wave,tick,z); }),'+nl+
+        b'        def("oxrmp_cop_surge_event", +[](const char* roster,double serial,double phase,bool final) -> int { return oxrmp::runtime::cop_surge_event(roster,serial,phase,final); }),'+nl+
         b'        def("oxrmp_original_final_wave_end", +[](double wave) -> bool { return oxrmp::runtime::original_final_wave_end(wave); }),'+nl+
         b'        def("oxrmp_emission_health_pulse", +[](double shelter,double serial,double loss) -> int { return oxrmp::runtime::scripted_emission_health_pulse(shelter,serial,loss); }),'+nl+
         b'        def("oxrmp_sleep_status", +[](double hours,CGameFont* font) -> const char* { return oxrmp::runtime::sleep_status(hours,font); }),'+nl+
@@ -533,7 +534,7 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
     script_data=script_data.replace(stock_read,sn.join((
         b'    const auto oxrmp_original_surge = oxrmp::original_surge_task::installed_source(caScriptName, caNameSpaceName,',
         b'        static_cast<LPCSTR>(l_tpFileReader->pointer()), l_tpFileReader->length());',
-        b'    if (oxrmp_original_surge) Msg("OXRMP: exact mounted AtmosFear cooperative shelter task observation enabled");',
+        b'    if (oxrmp_original_surge) Msg("OXRMP: exact mounted cooperative surge adapter enabled");',
         b'    if (!load_buffer(lua(), oxrmp_original_surge ? oxrmp_original_surge->data() : static_cast<LPCSTR>(l_tpFileReader->pointer()),',
         b'        oxrmp_original_surge ? oxrmp_original_surge->size() : l_tpFileReader->length(), l_caLuaFileName, caNameSpaceName))')),1)
     coop_files[script_engine]=script_data
@@ -608,10 +609,11 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
     if args.native_guest_host_participant_fixture: required+=('native_host_participant.hpp','native_host_participant.inc')
     if args.native_guest_host_participant_fixture: required+=('native_guest_managed_frame.inc',)
     if args.native_guest_host_resources_fixture: required+=('native_host_resources.inc',)
+    if args.native_guest_host_body_fixture: required+=('managed_pstor_source.hpp','managed_pstor_native.hpp')
     if args.native_guest_host_body_fixture: required+=('native_host_body_world.inc','native_host_body_owner.inc','native_host_foot_path.hpp','managed_stock_ruck.hpp','managed_stock_local.hpp','managed_pm_recipe.hpp','managed_stock_cartridge.hpp','managed_stock_pm.hpp','managed_stock_ammo.hpp','managed_stock_jacket.hpp','managed_stock_echo.hpp','managed_medusa_recipe.hpp','managed_stock_medusa.hpp','managed_echo_active.hpp','managed_echo_scan_native.hpp','managed_pm_reload.hpp','managed_pm_hand.hpp','managed_ruck_layout.hpp','managed_ruck_registry.inc','managed_world_drop_registry.inc','managed_medkit.hpp','managed_medkit_native.hpp','managed_medkit_native.inc','managed_medkit_registry.inc','managed_consumable_native.hpp','managed_consumable_native.inc','managed_projectile.hpp','managed_projectile_native.inc','managed_projectile_registry.inc','managed_zone_damage.hpp','managed_zone_damage_native.hpp','managed_zone_damage_native.inc','managed_zone_registry.inc','managed_scripted_emission_native.inc','managed_wound_native.inc','managed_survival_native.inc','managed_sleep_condition.hpp','managed_sleep_condition_native.inc','managed_avatar_native.hpp','managed_weapon_visual_native.hpp',)
     if args.native_guest_host_contact_fixture: required+=('native_host_primary_contact_world.inc','native_host_primary_contact_geom.inc','native_host_contact_classes.hpp','managed_projectile_stamp.hpp','managed_projectile_receipt.hpp','managed_mutant_impact.hpp','managed_mutant_species_native.hpp','managed_guest_flight.hpp','managed_guest_flight_target.inc','managed_guest_flight_contact.inc','managed_projectile_hooks.hpp','managed_projectile_native.hpp','managed_zone_hooks.hpp','managed_zone_native.hpp','managed_zone_stock_native.hpp','managed_shelter_native.hpp','managed_sleep_zone.hpp')
     if args.native_guest_host_contact_fixture: required+=('managed_guest_discharge_native.inc',)
-    required+=('managed_scripted_emission.hpp','managed_scripted_first_wave.hpp','managed_scripted_final_wave.hpp','managed_guest_attribution.hpp','surge_source_export_native.hpp','sleep_source_export_native.hpp','original_surge_task_adapter.hpp','original_surge_task_adapter_native.hpp','original_surge_shelter_roster.hpp')
+    required+=('managed_scripted_emission.hpp','managed_scripted_first_wave.hpp','managed_scripted_final_wave.hpp','managed_guest_attribution.hpp','surge_source_export_native.hpp','sleep_source_export_native.hpp','original_surge_task_adapter.hpp','original_surge_task_adapter_native.hpp','original_cop_surge.hpp','original_surge_shelter_roster.hpp')
     required+=('prepared_guest_game_binding.hpp','prepared_guest_game_owner.inc')
     required+=('prepared_guest_world_order.hpp','prepared_guest_world_native.inc','prepared_guest_world_owner.hpp')
     required+=('prepared_empty_inventory.inc','prepared_guest_body_config.hpp','prepared_guest_body_config_native.hpp','oxrmp_prepared_body_native.inc','prepared_guest_body_owner.inc','persistent_guest_frontend.hpp','persistent_guest_owner.inc')
