@@ -47,6 +47,23 @@ int main(){
     CHECK(!adapter::adapt("surge_manager",adapter::source_sha1));
     const std::string unknown(adapter::source_bytes,'x');
     CHECK(!adapter::adapt(unknown,adapter::source_sha1)); // same length/digest argument is not enough
+    // The original repeated psychic effect has a separate local ledger
+    // and exact monotonically observed game clock. Transport changes never
+    // replay a previous pulse or admit a later serial for the same tick.
+    Pulse psychic{{9,16,3,11,2},1,0,"fx_blowout_day",.015f,Kind::original_telepatic,7,5000};Ledger psyche;
+    CHECK(valid(psychic)&&psyche.begin(psychic)&&psyche.sheltered(psychic));
+    auto duplicate=psychic;++duplicate.serial;
+    CHECK(!psyche.begin(duplicate)&&psyche.replay(duplicate)==Result::unavailable);
+    auto new_tick=duplicate;++new_tick.stock_game;
+    CHECK(psyche.begin(new_tick)&&psyche.applied(new_tick,*ordinary)&&psyche.replay(new_tick)==Result::applied);
+    auto no_roster=new_tick;no_roster.roster=0;CHECK(!valid(no_roster));
+    auto wrong_weather=new_tick;wrong_weather.effect="unverified";CHECK(!valid(wrong_weather));
+    auto wrong_kind=new_tick;wrong_kind.kind=Kind::direct_health;CHECK(!valid(wrong_kind));
+    auto reopened_psi=new_tick;++reopened_psi.world.epoch;CHECK(psyche.replay(reopened_psi)==Result::applied&&!psyche.begin(reopened_psi));
+    auto stale=duplicate;++stale.world.epoch;CHECK(!psyche.begin(stale));
+    auto restored_psi=psychic;++restored_psi.world.load;CHECK(psyche.begin(restored_psi)&&psyche.sheltered(restored_psi));
+    CHECK(!adapter::adapt_atmosfear(std::string(adapter::atmosfear_bytes,'x'),adapter::atmosfear_sha1));
+    CHECK(!adapter::exact_config(std::string(adapter::config_bytes,'x'),adapter::config_sha1));
     CHECK(adapter::fingerprint("hello")==UINT64_C(0xa430d84680aabd0b));
     return 0;
 }

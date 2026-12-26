@@ -104,6 +104,7 @@ bool campaign_actions_blocked() noexcept {
 int party_restrictor_status(double id) noexcept { return managed_shelter_native::party_restrictor_status(id); }
 int original_surge_party_active() noexcept { return managed_shelter_native::original_surge_party_active(); }
 int original_surge_roster_status(const char* manifest,double nearest) noexcept { return managed_shelter_native::original_surge_roster_status(manifest,nearest); }
+int original_surge_telepatic_pulse(const char* manifest,double serial,double power) noexcept { return managed_shelter_native::original_surge_telepatic_pulse(manifest,serial,power); }
 int scripted_emission_health_pulse(double restrictor,double serial,double loss) noexcept { return managed_shelter_native::scripted_emission_health_pulse(restrictor,serial,loss); }
 const char* sleep_status(double hours,CGameFont* actual_font) noexcept{
     try{

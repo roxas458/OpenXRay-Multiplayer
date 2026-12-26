@@ -21,7 +21,7 @@ assert 'GetfHealth()' not in pulse and 'story->Position()' not in pulse and 'Cha
 registry=read('adapters/openxray16/native_guest_registry.hpp')
 body=registry[registry.index('managed_scripted_emission::Result apply_scripted_emission('):registry.index('bool managed_projectile_ready(')]
 ordered(body,'scope_.session','ledger.replay(pulse)','visit_single_managed_party','const auto h=handle(*row)','managed_damage_owner','projectiles.pending()','zones.pending()','if(sheltered)','ledger.sheltered(pulse)','sample_managed_life','const auto before=managed_medkit_inventory','apply_scripted_emission(pulse.loss,hp)','const auto prior=guest_motion::living_health(hp.before)','r->actor->set_health(hp.after)','const auto actual=managed_medkit_inventory','sample_managed_life(r,lease,member,step)||r->actor->get_health()!=0.f','ledger.applied(pulse,hp)')
-assert 'const auto before=managed_medkit_inventory(*r);if(!before||!source_current()||!ledger.begin(pulse))' in body
+assert 'const auto before=managed_medkit_inventory(*r);if(!before||(psy&&(!before->psy_health_bits||!before->metabolism||!before->wounds))' in body and '!source_current()||!ledger.begin(pulse))' in body
 assert 'ledger.fault(pulse);party_rollback::managed_emission_fault' in body and 'party_rollback::recovery_required()' in body
 assert 'typed_stock_quest::native::transaction_active()' in body and 'pending_inventory::managed_world_drop_blocked()' in body and 'medkit.active()' in body
 assert 'r->participant->actor_->g_Alive()' in body and '*actual==want' in body
@@ -33,7 +33,7 @@ assert '->Die(' not in provider and '->Hit(' not in provider and 'SetHealth(' no
 recovery=read('adapters/openxray16/party_rollback_runtime.inc');fault=recovery[recovery.index('void managed_emission_fault('):recovery.index('// Called only by the checked stock writer')]
 assert 'r.managed_revoke=r.managed_frozen=true' in fault and 'r.managed_schedule=false' in fault
 assert 'native::ground_generation()!=world' in fault and 'managed_death(' not in fault
-assert 'if(managed_scripted_emission::ledger().busy())return true;' in recovery
+assert 'if(managed_scripted_emission::ledger().busy()||managed_scripted_emission::psychic_ledger().busy())return true;' in recovery
 frame=read('adapters/openxray16/native_guest_managed_frame.inc');assert 'if(!before_alive)return terminal_ack(before)' in frame and 'party_rollback::managed_death(edge)' in frame
 ledger=read('adapters/openxray16/managed_scripted_emission.hpp')
 assert 'p.serial<last_->serial' in ledger and 'p.same_event(*last_)?result_' in ledger and 'result_==Result::recovery' in ledger
@@ -59,3 +59,25 @@ helper=read('modding/oxrmp_party_conditions.script')
 assert 'level.oxrmp_emission_health_pulse(restrictor_id, serial, loss)' in helper and 'return nil, "recovery"' in helper
 assert 'db.actor' not in helper and 'ChangeHealth(' not in helper
 print('SCRIPTED_EMISSION_SOURCE_OK actual local authored WFX/shelter pulse, stock health commit, exact participant/replay and rollback proof; no retail script activation')
+
+# Separate exact original repeat branch, actual stock telepathic condition
+# readback, not a zone pulse or direct HP approximation.
+stock_hit=(pin/'src/xrGame/script_game_object2.cpp').read_text(encoding='utf-8-sig')
+assert 'HS.boneID = (s16(0));' in stock_hit
+stock_protection=(pin/'src/xrGame/script_game_object3.cpp').read_text(encoding='utf-8-sig')
+assert 'if (!o)\n        return 0.0f;' in stock_protection
+original=source[source.index('inline int original_surge_telepatic_pulse('):source.index('inline int scripted_emission_health_pulse(')]
+ordered(original,'original_repeat_callsite()','installed_config_exact()','observe_original_surge_roster(manifest,0.,false',
+    'sr::Guest::outside','sr::Guest::unconditional','source_current()','se::Kind::original_telepatic','Level().GetGameTime()','native_guest_host_runtime::apply_scripted_emission')
+ordered(provider,'HostParticipant::scripted_telepatic_ready','psy_clock_bound_&&metabolism_clock_bound_&&wound_clock_bound_','prepare_zone_damage(ALife::eHitTypeTelepatic)',
+    'HostParticipant::apply_scripted_telepatic','OXRMP_CommitScriptedTelepatic(actor_,power')
+tele=provider[provider.index('bool CActorCondition::OXRMP_CommitScriptedTelepatic('):]
+ordered(tele,'OXRMP_ScriptedEmissionReady','OXRMP_ZoneDamageReady(owner,ALife::eHitTypeTelepatic','before=GetHealth()','!GodMode()&&!OXRMP_ApplyZoneDamage',
+    'Fvector().set(0.f,0.f,1.f)','durable_wounds,durable_metabolism,durable_psy,false,1,true','after=GetHealth()')
+native_receiver=read('adapters/openxray16/managed_zone_damage_native.inc')
+assert 'scripted_telepatic&&(type!=ALife::eHitTypeTelepatic||field||secondary||count!=1' in native_receiver
+assert 'm_fBoostTelepaticProtection==0.f&&m_fBoostTelepaticImmunity==0.f' in native_receiver
+assert 'psy?se::psychic_ledger():se::ledger()' in body and 'psy?(!r->managed->psy_known||!r->managed->metabolism_known||!r->managed->wound_known' in body
+assert 'want.metabolism->power_bits=actual->metabolism->power_bits;want.psy_health_bits=actual->psy_health_bits' in body
+assert 'p.stock_game<=last_->stock_game' in ledger and 'inline Ledger& psychic_ledger()' in ledger
+print('ORIGINAL_REPEAT_SURGE_CONDITION_SOURCE_OK exact V6 independent no-protection native stock psyche/HP/power; separate original pulse ledger and full bag/terminal recovery checks')

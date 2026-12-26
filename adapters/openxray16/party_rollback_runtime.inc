@@ -306,7 +306,7 @@ static bool native_checkpoint_inputs_blocked(bool sleep_preflight) noexcept {
     // condition state remains fenced even across transient transport loss.
     if(menu_session::wants_campaign()&&managed_clock_change::checkpoint_blocked())return true;
     if(menu_session::wants_campaign()&&managed_sleep::busy())return true;
-    if(managed_scripted_emission::ledger().busy())return true;
+    if(managed_scripted_emission::ledger().busy()||managed_scripted_emission::psychic_ledger().busy())return true;
     if(native::is_host()&&native::shared_campaign()&&managed_guest_attribution::ledger().blocked())return true;
     if(pending_inventory::managed_world_drop_blocked())return true;
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
@@ -789,7 +789,7 @@ bool managed_attribution_ready(const personal::Binding& member,const observer_co
 std::optional<managed_guest_attribution::Attempt> managed_attribution_begin(const personal::Binding& member,const observer_control::Lease& lease,const managed_guest_attribution::Source& source,const managed_guest_attribution::Target& target,float before) noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
-        if(source.domain!=managed_guest_attribution::SourceDomain::gear||!managed_attribution_ready(member,lease)||!source.lease.same(lease.body_lifetime())||!pending_inventory::managed_discharge_custody_current(source.transaction)||managed_scripted_emission::ledger().busy()||member.manifest()!=native::campaign_manifest())return {};
+        if(source.domain!=managed_guest_attribution::SourceDomain::gear||!managed_attribution_ready(member,lease)||!source.lease.same(lease.body_lifetime())||!pending_inventory::managed_discharge_custody_current(source.transaction)||managed_scripted_emission::ledger().busy()||managed_scripted_emission::psychic_ledger().busy()||member.manifest()!=native::campaign_manifest())return {};
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
         if(typed_stock_quest::native::transaction_active())return {};
 #endif
@@ -825,7 +825,7 @@ std::optional<managed_guest_attribution::Attempt> managed_attribution_begin_flig
     try{
         if(source.domain!=SourceDomain::flight||!managed_attribution_ready(member,lease)||!source.lease.same(lease.body_lifetime())||
            !g_pGameLevel||!Level().BulletManager().OXRMP_ManagedFlightAttributionCurrent(source)||
-           pending_inventory::managed_world_drop_blocked()||managed_scripted_emission::ledger().busy()||member.manifest()!=native::campaign_manifest())return {};
+           pending_inventory::managed_world_drop_blocked()||managed_scripted_emission::ledger().busy()||managed_scripted_emission::psychic_ledger().busy()||member.manifest()!=native::campaign_manifest())return {};
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
         if(typed_stock_quest::native::transaction_active())return {};
 #endif

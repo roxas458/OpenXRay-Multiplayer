@@ -4,8 +4,12 @@
 #include "managed_scripted_emission.hpp"
 #include "original_surge_shelter_roster.hpp"
 #include "managed_zone_geometry.hpp"
+#include "original_surge_task_adapter.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "native_guest_host_runtime.hpp"
+#include "original_surge_task_adapter_native.hpp"
+#include "xrScriptEngine/script_engine.hpp"
+#include <lua.hpp>
 #include "environment_native.hpp"
 #include "host_agent_source.hpp"
 #include "checkpoint_hooks.hpp"
@@ -16,6 +20,29 @@
 namespace oxrmp::managed_shelter_native {
 namespace {
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+// Verify the actual current Lua call stack, not merely a supplied effect
+// label. The pinned source loader adds no Lua line break to its namespace
+// preamble. Only the exact independently inserted repeat callback line and
+// the enclosing original update call site can reach this provider.
+bool original_repeat_callsite()noexcept{
+    try{
+        if(!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread()||!xr_FS||!FS.path_exist("$game_scripts$"))return false;
+        auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm))return false;
+        string_path effective{};if(!FS.update_path(effective,"$game_scripts$","surge_manager.script",false))return false;
+        const std::string source_name=std::string("@")+effective;
+        bool native_line=false;
+        for(int depth=0;depth<16;++depth){
+            lua_Debug frame{};if(!lua_getstack(vm,depth,&frame))break;
+            if(!lua_getinfo(vm,"Sl",&frame)||!frame.what||!frame.source)return false;
+            if(std::strcmp(frame.what,"C")==0)continue;
+            if(!native_line){
+                if(source_name!=frame.source||frame.currentline!=original_surge_task::repeat_native_line)return false;
+                native_line=true;
+            }else if(source_name==frame.source&&frame.currentline==original_surge_task::repeat_update_line)return true;
+        }
+        return false;
+    }catch(...){return false;}
+}
 bool same_vec(const Fvector& a,const Fvector& b){return _valid(a)&&_valid(b)&&a.x==b.x&&a.y==b.y&&a.z==b.z;}
 bool real_shape(const CSE_ALifeSpaceRestrictor& entity,CSpaceRestrictor& target){
     auto* form=dynamic_cast<CCF_Shape*>(target.GetCForm());
@@ -112,16 +139,21 @@ inline int original_surge_party_active()noexcept{
     return -1;
 #endif
 }
-inline int original_surge_roster_status(const char* manifest,double nearest)noexcept{
+// Shared complete original roster observation. The task query additionally
+// proves the story actor actually inside its original chosen cover; the
+// genuine repeating scripted pulse never borrows that host-local decision.
+template<class Complete>
+inline int observe_original_surge_roster(const char* manifest,double nearest,bool require_host_cover,Complete&& complete)noexcept{
     namespace sr=original_surge_shelter;
     constexpr int unavailable=static_cast<int>(sr::Guest::unavailable);
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
-        if(!manifest||!std::isfinite(nearest)||nearest<1||nearest>=UINT16_MAX||std::floor(nearest)!=nearest||original_surge_party_active()!=1)return unavailable;
+        if(!manifest||!std::isfinite(nearest)||nearest>=UINT16_MAX||std::floor(nearest)!=nearest||
+           (require_host_cover?nearest<1:nearest!=0)||original_surge_party_active()!=1)return unavailable;
         std::size_t bytes=0;while(bytes<=sr::max_text&&manifest[bytes])++bytes;
         if(bytes>sr::max_text)return unavailable;
         const auto roster=sr::parse(std::string_view(manifest,bytes));const auto host_cover=static_cast<u16>(nearest);
-        if(!roster||!roster->contains(host_cover))return unavailable;
+        if(!roster||(require_host_cover&&!roster->contains(host_cover)))return unavailable;
         const auto* scene=g_pGameLevel;auto* story=g_actor;const auto* server=Level().Server;auto& env=g_pGamePersistent->Environment();
         const auto epoch=native::connection_epoch(),level=native::campaign_level();const auto generation=native::ground_generation();
         const auto scene_birth=private_route_native::scene_serial(scene),load=managed_scripted_emission::native_load_serial();
@@ -134,13 +166,16 @@ inline int original_surge_roster_status(const char* manifest,double nearest)noex
             env.Current[0]==first&&env.Current[1]==second&&env.wfx_time==remaining&&effect==env.CurrentWeatherName.c_str()&&native::connection_epoch()==epoch&&
             native::campaign_level()==level&&native::ground_generation()==generation&&private_route_native::scene_serial(scene)==scene_birth&&
             managed_scripted_emission::native_load_serial()==load;};
-        auto* host_target=smart_cast<CSpaceRestrictor*>(Level().Objects.net_Find(host_cover));
-        if(!source_current()||!host_target||!owned(*host_target)||!host_target->inside(story_point))return unavailable;
+        auto* host_target=require_host_cover?smart_cast<CSpaceRestrictor*>(Level().Objects.net_Find(host_cover)):nullptr;
+        const auto host_still=[&]{return !require_host_cover||(host_target&&Level().Objects.net_Find(host_cover)==host_target&&
+            owned(*host_target)&&host_target->inside(story_point));};
+        if(!source_current()||!host_still())return unavailable;
         // One exact admitted guest visitor, not a series of unscoped query
         // calls. A missing/stale/unsupported roster row means unknown, never
         // infer exposure from only a prefix of the original cover list.
         struct CoverSample{std::uintptr_t body{},cse{};u32 spawned{};bool inside{};};
         std::array<CoverSample,sr::max_rows> cover_samples{};std::optional<Fsphere> observed_guest;
+        std::optional<observer_control::Lease> observed_lease;std::optional<native_guest_actor::Observation> observed_pose;u64 observed_step{};
         int result=unavailable;
         const bool current=native_guest_host_runtime::visit_single_managed_party([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
             const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
@@ -160,24 +195,61 @@ inline int original_surge_roster_status(const char* manifest,double nearest)noex
                 if(inside){if(row.unconditional)inside_unconditional=true;else inside_conditional=true;}
             }
             if(source_current()&&same_vec(guest.Position(),guest_point.P)){
-                observed_guest=guest_point;result=static_cast<int>(sr::classify(inside_unconditional,inside_conditional));
+                observed_guest=guest_point;observed_lease=lease;observed_pose=pose;observed_step=solved.step;
+                result=static_cast<int>(sr::classify(inside_unconditional,inside_conditional));
             }
         });
-        if(!current||result<0||!observed_guest||!source_current()||Level().Objects.net_Find(host_cover)!=host_target||!owned(*host_target)||!host_target->inside(story_point))return unavailable;
+        if(!current||result<0||!observed_guest||!observed_lease||!observed_pose||!observed_step||!source_current()||!host_still())return unavailable;
         // The visitor's final owner proof may have observed stock callbacks.
         // Re-resolve every cover birth and its actual geometry result at the
-        // same exact solved point before reporting a complete roster result.
-        for(std::size_t i=0;i<roster->count;++i){
-            const auto row=roster->rows[i];const auto& observed=cover_samples[i];
-            if(!source_current())return unavailable;
-            auto* exact=smart_cast<CSpaceRestrictor*>(Level().Objects.net_Find(row.id));const auto* cse=Level().Server->ID_to_entity(row.id);
-            if(!exact||!cse||reinterpret_cast<std::uintptr_t>(exact)!=observed.body||reinterpret_cast<std::uintptr_t>(cse)!=observed.cse||
-               exact->spawn_time()!=observed.spawned||!owned(*exact)||exact->inside(*observed_guest)!=observed.inside)return unavailable;
-        }
-        return source_current()?result:unavailable;
+        // same exact solved point both now and before any native effect.
+        const auto roster_current=[&]{
+            if(!observed_lease->alive()||!source_current()||!host_still())return false;
+            for(std::size_t i=0;i<roster->count;++i){
+                const auto row=roster->rows[i];const auto& observed=cover_samples[i];
+                if(!source_current())return false;
+                auto* exact=smart_cast<CSpaceRestrictor*>(Level().Objects.net_Find(row.id));const auto* cse=Level().Server->ID_to_entity(row.id);
+                if(!exact||!cse||reinterpret_cast<std::uintptr_t>(exact)!=observed.body||reinterpret_cast<std::uintptr_t>(cse)!=observed.cse||
+                   exact->spawn_time()!=observed.spawned||!owned(*exact)||exact->inside(*observed_guest)!=observed.inside)return false;
+            }
+            return source_current()&&host_still();
+        };
+        return roster_current()?complete(result,*observed_lease,*observed_pose,observed_step,roster_current):unavailable;
     }catch(...){return unavailable;}
 #else
-    (void)manifest;(void)nearest;return unavailable;
+    (void)manifest;(void)nearest;(void)require_host_cover;(void)complete;return unavailable;
+#endif
+}
+inline int original_surge_roster_status(const char* manifest,double nearest)noexcept{
+    return observe_original_surge_roster(manifest,nearest,true,[](int status,const auto&...){return status;});
+}
+// The original exact injected local callback is distinct from the existing
+// authored-mod direct HP API. It is not a wire request, generic Lua hit or
+// permission to supply an arbitrary target/second wave/survival decision.
+inline int original_surge_telepatic_pulse(const char* manifest,double serial,double power)noexcept{
+    namespace se=managed_scripted_emission;namespace sr=original_surge_shelter;
+    const auto unavailable=static_cast<int>(se::Result::unavailable);
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        if(!std::isfinite(serial)||serial<1||serial>UINT32_MAX||std::floor(serial)!=serial||
+           !std::isfinite(power)||power<=0.||power>1.||!original_repeat_callsite()||
+           !original_surge_task::installed_config_exact())return unavailable;
+        return observe_original_surge_roster(manifest,0.,false,[&](int status,const observer_control::Lease& lease,
+            const native_guest_actor::Observation& pose,u64 step,const auto& source_current){
+            if(status!=static_cast<int>(sr::Guest::outside)&&status!=static_cast<int>(sr::Guest::unconditional))return unavailable;
+            if(!source_current())return unavailable;
+            auto& env=g_pGamePersistent->Environment();
+            const auto roster=original_surge_task::fingerprint(std::string_view(manifest));
+            const se::Pulse pulse{{native::connection_epoch(),native::campaign_level(),native::ground_generation(),
+                private_route_native::scene_serial(g_pGameLevel),se::native_load_serial()},static_cast<std::uint32_t>(serial),0,
+                env.CurrentWeatherName.c_str(),static_cast<float>(power),se::Kind::original_telepatic,roster,Level().GetGameTime()};
+            if(!se::valid(pulse))return unavailable;
+            return static_cast<int>(native_guest_host_runtime::apply_scripted_emission(pulse,lease,pose,step,
+                status==static_cast<int>(sr::Guest::unconditional),source_current));
+        });
+    }catch(...){return unavailable;}
+#else
+    (void)manifest;(void)serial;(void)power;return unavailable;
 #endif
 }
 // Opt-in local modding hook for an authored emission manager's single

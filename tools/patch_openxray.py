@@ -502,6 +502,7 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
         b'        def("oxrmp_party_restrictor_status", +[](double id) -> int { return oxrmp::runtime::party_restrictor_status(id); }),'+nl+
         b'        def("oxrmp_surge_party_active", +[]() -> int { return oxrmp::runtime::original_surge_party_active(); }),'+nl+
         b'        def("oxrmp_surge_roster_status", +[](const char* roster,double nearest) -> int { return oxrmp::runtime::original_surge_roster_status(roster,nearest); }),'+nl+
+        b'        def("oxrmp_original_surge_telepatic", +[](const char* roster,double serial,double power) -> int { return oxrmp::runtime::original_surge_telepatic_pulse(roster,serial,power); }),'+nl+
         b'        def("oxrmp_emission_health_pulse", +[](double shelter,double serial,double loss) -> int { return oxrmp::runtime::scripted_emission_health_pulse(shelter,serial,loss); }),'+nl+
         b'        def("oxrmp_sleep_status", +[](double hours,CGameFont* font) -> const char* { return oxrmp::runtime::sleep_status(hours,font); }),'+nl+
         b'        def("oxrmp_sleep_request", +[](double hours) -> int { return oxrmp::runtime::sleep_request(hours); }),'+nl+

@@ -88,6 +88,8 @@ class HostParticipant final {
     bool apply_zone_damage(const managed_zone_damage::Impact&);
     bool scripted_emission_ready();
     bool apply_scripted_emission(float,managed_scripted_emission::Readback&);
+    bool scripted_telepatic_ready();
+    bool apply_scripted_telepatic(float,managed_scripted_emission::Readback&);
     bool apply_projectile_damage(const managed_projectile::Impact&);
     // Actual clock-owned durable wound state, never an action permission.
     bool damage_wound_owner()const noexcept;

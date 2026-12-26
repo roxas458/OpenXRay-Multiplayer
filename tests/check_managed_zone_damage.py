@@ -38,7 +38,7 @@ ordered(provider,'managed_damage_owner(', 'prepare_zone_damage(', 'GetHitType()'
 assert 'eZoneStateBlowout' in provider and 'managed_zone_stock::family(*zone)' in provider and 'm_owner_id!=u32(-1)' in provider
 assert 'managed_zone_stock::entity_matches(*zone,*cse)' in provider and 'pulse.secondary!=secondary' in provider and 'pulse.state!=u8(zone->ZoneState())' in provider
 assert 'story_objects().object(cse->m_story_id,true)!=cse' in provider
-assert 'hit.secondary' in condition and 'power<=(secondary?0.f:.01f)' in condition and 'x.power>(x.secondary?0.f:.01f)' in queue
+assert 'hit.secondary' in condition and 'power<=((secondary||scripted_telepatic)?0.f:.01f)' in condition and 'x.power>(x.secondary?0.f:.01f)' in queue
 assert 'order' in queue and 'serial<=last_' in queue
 ordered(frame,'consume_managed_damage(', 'apply_static_impact(', 'native_life.observe(', 'managed_medkit_step(', 'controller.observe(')
 assert 'advanced&&p.actor_->g_Alive()&&!p.apply_static_impact(' in frame # lethal old pulse cannot lose its terminal vote to later solver read

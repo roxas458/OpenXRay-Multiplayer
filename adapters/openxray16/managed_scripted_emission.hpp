@@ -28,13 +28,16 @@ inline void native_load_completed()noexcept{
     while(n!=UINT64_MAX&&!serial.compare_exchange_weak(n,n+1,std::memory_order_release,std::memory_order_relaxed)){}
 }
 inline std::uint64_t native_load_serial()noexcept{const auto n=load_sequence().load(std::memory_order_acquire);return n==UINT64_MAX?0:n;}
+enum class Kind:std::uint8_t {direct_health,original_telepatic};
 struct Pulse {
-    World world;std::uint32_t serial{};std::uint16_t shelter{};std::string effect;float loss{};
-    bool operator==(const Pulse& b)const noexcept{return world==b.world&&serial==b.serial&&shelter==b.shelter&&effect==b.effect&&loss==b.loss;}
-    bool same_event(const Pulse& b)const noexcept{return world.same_history(b.world)&&serial==b.serial&&shelter==b.shelter&&effect==b.effect&&loss==b.loss;}
+    World world;std::uint32_t serial{};std::uint16_t shelter{};std::string effect;float loss{};Kind kind=Kind::direct_health;std::uint64_t roster{},stock_game{};
+    bool operator==(const Pulse& b)const noexcept{return world==b.world&&serial==b.serial&&shelter==b.shelter&&effect==b.effect&&loss==b.loss&&kind==b.kind&&roster==b.roster&&stock_game==b.stock_game;}
+    bool same_event(const Pulse& b)const noexcept{return world.same_history(b.world)&&serial==b.serial&&shelter==b.shelter&&effect==b.effect&&loss==b.loss&&kind==b.kind&&roster==b.roster&&stock_game==b.stock_game;}
 };
-inline bool valid(const Pulse& p)noexcept{return p.world.valid()&&p.serial&&p.shelter&&p.shelter!=UINT16_MAX&&
-    !p.effect.empty()&&p.effect.size()<=128&&std::isfinite(p.loss)&&p.loss>0.f&&p.loss<=1.f;}
+inline bool valid(const Pulse& p)noexcept{return p.world.valid()&&p.serial&&
+    !p.effect.empty()&&p.effect.size()<=128&&std::isfinite(p.loss)&&p.loss>0.f&&p.loss<=1.f&&
+    (p.kind==Kind::direct_health?(p.shelter&&p.shelter!=UINT16_MAX&&!p.roster&&!p.stock_game):
+     (p.kind==Kind::original_telepatic&&!p.shelter&&p.roster&&p.stock_game&&(p.effect=="fx_blowout_day"||p.effect=="fx_blowout_night")));}
 // Pure audit of the pinned stock CEntityCondition health commit. This does
 // NOT write a predicted HP: the native method must execute ChangeHealth and
 // the shared stock commit/clamp, then compare actual condition readback.
@@ -69,7 +72,8 @@ public:
         if(result_==Result::recovery)return Result::recovery;
         if(p.serial<last_->serial)return Result::unavailable;
         if(p.serial==last_->serial)return p.same_event(*last_)?result_:Result::unavailable;
-        if(!p.world.transport_current(last_->world))return Result::unavailable;
+        if(!p.world.transport_current(last_->world)||p.kind!=last_->kind||
+           (p.kind==Kind::original_telepatic&&p.stock_game<=last_->stock_game))return Result::unavailable;
         return {};
     }
     bool begin(const Pulse& p){
@@ -89,4 +93,5 @@ public:
     std::optional<Readback> readback(const Pulse& p)const noexcept{return last_&&p.same_event(*last_)&&result_==Result::applied?health_:std::nullopt;}
 };
 inline Ledger& ledger(){static Ledger value;return value;}
+inline Ledger& psychic_ledger(){static Ledger value;return value;}
 }

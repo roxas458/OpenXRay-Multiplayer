@@ -46,11 +46,15 @@ bool CActorCondition::OXRMP_ZoneDamageReady(const CActor* owner,ALife::EHitType 
     }
     return m_fBoostBurnImmunity==0.f&&m_fBoostShockImmunity==0.f&&m_fBoostChemicalBurnImmunity==0.f&&m_fBoostChemicalBurnProtection==0.f;
 }
-bool CActorCondition::OXRMP_ApplyZoneDamage(CActor* owner,ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool durable_wounds,bool durable_metabolism,bool durable_psy,bool secondary,u8 count) noexcept{
+bool CActorCondition::OXRMP_ApplyZoneDamage(CActor* owner,ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool durable_wounds,bool durable_metabolism,bool durable_psy,bool secondary,u8 count,bool scripted_telepatic) noexcept{
     const bool field=bone==BI_NONE;
+    // The independently proven original script hit uses the same stock
+    // bone 0 and direction, but is NOT a native zone pulse or secondary hit.
+    if(scripted_telepatic&&(type!=ALife::eHitTypeTelepatic||field||secondary||count!=1||
+       dir.x!=0.f||dir.y!=0.f||dir.z!=1.f||power>1.f))return false;
     if(!OXRMP_ZoneDamageReady(owner,type,durable_wounds,durable_metabolism,durable_psy)||!std::isfinite(power)||power>1000.f||!_valid(dir)||
        (field?(type!=ALife::eHitTypeRadiation||secondary||count<1||count>3||power<=0.f||dir.x!=0.f||dir.y!=0.f||dir.z!=0.f):
-        (count!=1||bone!=0||power<=(secondary?0.f:.01f))))return false;
+        (count!=1||bone!=0||power<=((secondary||scripted_telepatic)?0.f:.01f))))return false;
     // Radiation dose and telepathic psyche/power can change even when
     // CanBeHarmed() suppresses HP. Only actual stock GodMode suppresses
     // the entire accepted hit.

@@ -733,7 +733,8 @@ public:
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
         if(typed_stock_quest::native::transaction_active())return se::Result::unavailable;
 #endif
-        auto& ledger=se::ledger();if(const auto replay=ledger.replay(pulse))return *replay;
+        const bool psy=pulse.kind==se::Kind::original_telepatic;
+        auto& ledger=psy?se::psychic_ledger():se::ledger();if(const auto replay=ledger.replay(pulse))return *replay;
         bool observed=false;
         if(!visit_single_managed_party(lease,[&](const CActor&,const CSE_ALifeCreatureActor&,const Lease& exact,
             const Observation& actual,const guest_motion::SolvedBody& solved){
@@ -753,17 +754,20 @@ public:
             if(!source_current()||!ledger.begin(pulse))return se::Result::unavailable;
             return ledger.sheltered(pulse)?se::Result::sheltered:se::Result::unavailable;
         }
-        if(!r->participant->scripted_emission_ready()||!sample_managed_life(r,lease,member,step))return se::Result::unavailable;
+        if((psy?(!r->managed->psy_known||!r->managed->metabolism_known||!r->managed->wound_known||!r->participant->scripted_telepatic_ready()):
+           !r->participant->scripted_emission_ready())||!sample_managed_life(r,lease,member,step))return se::Result::unavailable;
         r=find(h);if(!r||!r->participant||!r->participant->actor_||!r->actor||!r->managed||
             managed_damage_owner(*r->participant->actor_,pose,step)!=r||!endpoint_.native_guest_only_party_member(lease))return se::Result::unavailable;
-        const auto before=managed_medkit_inventory(*r);if(!before||!source_current()||!ledger.begin(pulse))return se::Result::unavailable;
+        const auto before=managed_medkit_inventory(*r);if(!before||(psy&&(!before->psy_health_bits||!before->metabolism||!before->wounds))||
+            !source_current()||!ledger.begin(pulse))return se::Result::unavailable;
         auto fail=[&]{ledger.fault(pulse);party_rollback::managed_emission_fault(pulse.world.epoch,pulse.world.level,pulse.world.generation);return se::Result::recovery;};
         // No callback, asynchronous wait or stock packet beyond this
         // one-shot boundary. Any uncertain readback poisons this pulse and
         // freezes the prior verified checkpoint; never rerun the effect.
         try{
             se::Readback hp;
-            if(!r->participant->apply_scripted_emission(pulse.loss,hp)||!r->managed||!r->participant||!r->actor)return fail();
+            const bool applied=psy?r->participant->apply_scripted_telepatic(pulse.loss,hp):r->participant->apply_scripted_emission(pulse.loss,hp);
+            if(!applied||!r->managed||!r->participant||!r->actor)return fail();
             const auto prior=guest_motion::living_health(hp.before);
             if(!prior||*prior!=before->health||r->participant->actor_->GetfHealth()!=hp.after)return fail();
             if(r->participant->actor_->g_Alive()){
@@ -771,6 +775,13 @@ public:
                 r->actor->set_health(hp.after);
                 auto want=*before;want.health=*health;
                 const auto actual=managed_medkit_inventory(*r);
+                if(psy){
+                    // The shared genuine stock condition already verified
+                    // the exact psyche/power deltas. Only those two fields
+                    // and actual living HP may change in this full bag.
+                    if(!actual||!actual->metabolism||!actual->psy_health_bits)return fail();
+                    want.metabolism->power_bits=actual->metabolism->power_bits;want.psy_health_bits=actual->psy_health_bits;
+                }
                 if(!actual||!(*actual==want)||guest_motion::living_health(r->actor->get_health())!=health||
                    !sample_managed_life(r,lease,member,step))return fail();
             }else{
