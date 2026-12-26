@@ -74,7 +74,19 @@ int main(){
         CHECK(pi::managed_state(ammo_only)&&!pi::legacy_state(ammo_only));
         auto jacket=loose;jacket.items.push_back({8,personal::Kind::jacket,1,1000,0});
         CHECK(pi::managed_state(jacket)&&!pi::legacy_state(jacket)&&pi::managed_carry_units(jacket)==6);
-        auto equipped_jacket=jacket;equipped_jacket.outfit=8;CHECK(!pi::managed_state(equipped_jacket));
+        auto equipped_jacket=jacket;equipped_jacket.outfit=8;
+        CHECK(personal::valid(equipped_jacket)&&!pi::managed_state(equipped_jacket)&&!pi::legacy_state(equipped_jacket));
+        auto old_logical_outfit=equipped_jacket;old_logical_outfit.money.reset();
+        CHECK(pi::legacy_state(old_logical_outfit)); // genuine old unknown-money logical format stays readable
+        // A structurally valid but not-yet-admitted known native outfit can
+        // exist in an immutable profile format. Legacy diagnostic restore
+        // must never become its alternate provider or mint a new starter.
+        const personal::CheckpointKey active_outfit_key{missing.level,991,500};
+        CHECK(store.seal_checkpoint(profile,campaign,active_outfit_key,{{*managed,state->front().expected_revision,equipped_jacket}}).status==personal::Status::created);
+        const auto active_outfit_group=store.load_checkpoint(profile,campaign,active_outfit_key);
+        CHECK(active_outfit_group.status==personal::Status::restored&&active_outfit_group.members.front().state==equipped_jacket);
+        CHECK(!pi::exact_group(active_outfit_group,*managed,false)&&!pi::prepare(store,profile,campaign,active_outfit_key,*managed,pi::Approval::returning,proof));
+        CHECK(!pi::prepare(store,profile,campaign,active_outfit_key,*managed,pi::Approval::first,proof));
         auto damaged_jacket=jacket;damaged_jacket.items.back().condition=999;CHECK(!pi::managed_state(damaged_jacket));
         auto extra_jacket=jacket;extra_jacket.items.push_back({9,personal::Kind::jacket,1,1000,0});CHECK(!pi::managed_state(extra_jacket));
         CHECK(managed_supply::closed_pm_continuity(jacket,jacket)&&!managed_supply::closed_pm_continuity(jacket,loose));
@@ -185,13 +197,17 @@ int main(){
         CHECK(equipment_decoded&&equipment_decoded->state==changed);
         CHECK(custody.retire(born.mark(),changed));
         const auto saved=custody.snapshot(previous);CHECK(saved&&saved->members.front().state==changed);
-        const managed_supply::TransportWorld old_world{profile,{{1,2},{3,4}},campaign,dir,18,71,0};
+        const managed_supply::TransportWorld old_world{profile,{{1,2},{3,4}},campaign,dir,18,71,0,9};
         auto new_transport=old_world;new_transport.epoch++;
         auto recovered=managed_supply::transport_rebind_capture(custody,old_world,new_transport,*managed);
         CHECK(recovered&&recovered->members.size()==1&&recovered->members.front().state==changed);
         CHECK(!managed_supply::transport_rebind_capture(custody,old_world,old_world,*managed)); // not a transport replacement
         auto wrong_scene=new_transport;wrong_scene.scene_birth++;
         CHECK(!managed_supply::transport_rebind_capture(custody,old_world,wrong_scene,*managed));
+        auto wrong_load=new_transport;wrong_load.stock_load++;
+        CHECK(!managed_supply::transport_rebind_capture(custody,old_world,wrong_load,*managed)); // same actual scene and actor ID, new stock reader
+        auto unknown_history=new_transport;unknown_history.stock_load=0;
+        CHECK(!managed_supply::transport_rebind_capture(custody,old_world,unknown_history,*managed));
         auto wrong_world=new_transport;wrong_world.world.graph[0]++;
         CHECK(!managed_supply::transport_rebind_capture(custody,old_world,wrong_world,*managed));
         auto wrong_actor=new_transport;wrong_actor.actor++;
@@ -212,6 +228,28 @@ int main(){
         CHECK(store.load_checkpoint(profile,campaign,rebound).members.front().state==changed);
         // Same immutable exact state must be re-created only through the
         // managed native provider, not the legacy logical-only item book.
+        // V7 exact owned passive jacket plus independent V6 physiology.
+        // A same-stock-history transport replacement must preserve every
+        // exact bit, but the same Level/actor ID after an actual QuickLoad
+        // must use that newly read immutable group, not this retired bag.
+        auto v7=jacket;
+        CHECK(personal::exact_jacket_condition(v7.items.back(),.99983f));
+        v7.wounds=managed_wound::Snapshot{};
+        v7.metabolism=managed_metabolism::capture(.5f,.01f,.75f,.9f);CHECK(v7.metabolism);
+        v7.psy_health_bits=managed_metabolism::capture_psy(.421875f);
+        CHECK(pi::managed_state(v7)&&!pi::legacy_state(v7));
+        const personal::CheckpointKey v7_key{missing.level,992,500};
+        CHECK(store.seal_checkpoint(profile,campaign,v7_key,{{*managed,state->front().expected_revision,v7}}).status==personal::Status::created);
+        const auto v7_group=store.load_checkpoint(profile,campaign,v7_key);CHECK(pi::exact_group(v7_group,*managed,true));
+        managed_supply::Handoff v7_custody;const managed_supply::Source v7_source{profile,campaign,v7_key,v7_group.members.front()};
+        lifetime::Owner v7_owner;
+        CHECK(v7_custody.acquire(v7_source,v7_owner.mark())==v7);
+        auto current_v7=v7;current_v7.health=733;
+        CHECK(v7_custody.retire(v7_owner.mark(),current_v7));
+        auto rebound_v7=managed_supply::transport_rebind_capture(v7_custody,old_world,new_transport,*managed);
+        CHECK(rebound_v7&&rebound_v7->members.size()==1&&rebound_v7->members.front().state==current_v7);
+        CHECK(!managed_supply::transport_rebind_capture(v7_custody,old_world,wrong_load,*managed));
+        CHECK(store.load_checkpoint(profile,campaign,v7_key).members.front().state==v7); // prior durable state never rewritten
         const auto pm_group=store.load_checkpoint(profile,campaign,target);
         CHECK(pi::exact_group(pm_group,*managed,true)&&!pi::exact_group(pm_group,*managed,false));
         CHECK(!pi::prepare(store,profile,campaign,target,*managed,pi::Approval::returning,proof));

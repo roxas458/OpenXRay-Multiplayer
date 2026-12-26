@@ -34,10 +34,10 @@ custody=read('adapters/openxray16/managed_supply_checkpoint.hpp')
 ordered(custody,'std::optional<personal::State> acquire(', 'borrowed_||(base_&&!same(*base_,durable))','captured_?*captured_:durable.member.state','borrowed_=true', 'bool retire(', 'captured_=audited','borrowed_=false')
 native=read('adapters/openxray16/pending_inventory_native.inc')
 world=native[native.index('std::optional<managed_supply::TransportWorld> live_transport_world()'):native.index('bool pristine_namespace()')]
-ordered(world,'host_writer_scope()', 'live.members!=std::vector<std::uint64_t>{1}', 'private_dir(transfer)', 'marker(transfer)',
-        'local_lineage_for_write(false)','scene_serial(&Level())','result.valid()')
+ordered(world,'scene_serial(&Level())','native_load_serial()', '!birth||!load','host_writer_scope()', 'live.members!=std::vector<std::uint64_t>{1}', 'private_dir(transfer)', 'marker(transfer)',
+        'local_lineage_for_write(false)','scene_serial(&Level())','native_load_serial()!=load','host_writer_scope()==live','result.valid()')
 acquire=native[native.index('std::optional<personal::State> acquire('):native.index('bool bind_view(')]
-ordered(acquire,'current_anchor()', 'prepare(store', 'live_transport_world()', 'custody_.acquire(', 'managed_world_.emplace(')
+ordered(acquire,'current_anchor()', 'live_transport_world()', 'native_load_serial()==stock->stock_load', 'prepare(store', 'live_transport_world()', 'same_stock_world(', 'custody_.acquire(', 'managed_world_.emplace(')
 capture=native[native.index('Capture capture(){'):native.index('void finish(bool published)')]
 ordered(capture,'world_busy()', 'failed_', 'custody_.engaged()', 'current_anchor()', '!party_rollback::host_local_package()',
         '!custody_.live()', 'live_transport_world()', 'dropin_member::binding(', 'transport_rebind_capture(')
@@ -45,6 +45,8 @@ shutdown=native[native.index('void shutdown(){'):native.index('Runtime& runtime(
 assert 'custody_={};managed_world_.reset();' in shutdown
 fallback=custody[custody.index('inline std::optional<personal_checkpoint_native::Capture> transport_rebind_capture('):]
 ordered(fallback,'retired_source()', 'continued_transport_world(', 'resident_inventory::same(', 'load_checkpoint(', 'exact_group(', 'custody.snapshot(')
-assert 'old.scene_birth==live.scene_birth' in custody and 'live.epoch>old.epoch' in custody
-print('MANAGED_TRANSPORT_REBIND_SOURCE_OK audited detached custody only, identical native scene/world and later host epoch')
+assert 'old.scene_birth==live.scene_birth' in custody and 'old.stock_load==live.stock_load' in custody and 'live.epoch>old.epoch' in custody
+fixture=read('tests/pending_inventory_actions.cpp')
+ordered(fixture,'wrong_load.stock_load++','!managed_supply::transport_rebind_capture(custody,old_world,wrong_load', 'exact_jacket_condition(v7.items.back()', 'v7.psy_health_bits=', 'v7_custody.retire(', 'transport_rebind_capture(v7_custody,old_world,new_transport', '!managed_supply::transport_rebind_capture(v7_custody,old_world,wrong_load')
+print('MANAGED_TRANSPORT_REBIND_SOURCE_OK audited detached custody only, identical native scene/world/stock-load and later host epoch')
 print('MANAGED_RETURNING_SOURCE_OK same-live exact new Probe, durable member and actual retired bag; no Ready')

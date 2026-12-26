@@ -47,13 +47,14 @@ inline bool managed_state(const personal::State& state) {
     return matching_hand&&matching_detector&&managed_carry_units(state)<=personal::capacity;
 }
 // The legacy diagnostic book has no native equipment provider. Known-money
-// PM/ammo/carried jacket rows with no other equipped gear can represent an actual managed
-// group (including an active PM); the old format cannot distinguish them
-// from logical-only gear. Fail closed, even for an invalid managed shape.
-// Historical unknown-money profiles and the one-medkit rule stay intact.
+// PM/ammo/jacket/Echo rows with known money can represent an actual managed
+// group, including an equipped PM, detector or future native outfit. The
+// diagnostic book cannot distinguish them from logical-only gear. An
+// outfit flag is NOT permission to downgrade that group. Historical
+// unknown-money profiles and the one-medkit rule stay intact.
 inline bool legacy_state(const personal::State& state){
     if(!personal::valid(state)||state.wounds||state.metabolism||personal::has_condition_knowledge(state)||medkit_count(state)>1)return false;
-    return !state.money||state.outfit||std::none_of(state.items.begin(),state.items.end(),[](const auto& row){return row.kind==personal::Kind::pm||row.kind==personal::Kind::ammo9x18||row.kind==personal::Kind::jacket||row.kind==personal::Kind::echo;});
+    return !state.money||std::none_of(state.items.begin(),state.items.end(),[](const auto& row){return row.kind==personal::Kind::pm||row.kind==personal::Kind::ammo9x18||row.kind==personal::Kind::jacket||row.kind==personal::Kind::echo;});
 }
 inline bool exact_group(const personal::CheckpointResult& result,const personal::Binding& member,bool managed=false){
     if(result.status!=personal::Status::restored||result.members.size()!=1)return false;

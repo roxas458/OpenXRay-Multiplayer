@@ -192,17 +192,21 @@ struct TransportWorld {
     std::filesystem::path root;
     std::uint64_t scene_birth{},epoch{};
     std::uint16_t actor=UINT16_MAX;
+    std::uint64_t stock_load{}; // actual completed ALife reader/new-game, even same CLevel
     bool valid()const{
         if(!party_profile::is_campaign(profile)||!world.valid()||campaign==personal::Guid{}||!root.is_absolute()||
-           !scene_birth||!epoch||actor==UINT16_MAX)return false;
+           !scene_birth||!epoch||actor==UINT16_MAX||!stock_load||stock_load==UINT64_MAX)return false;
         const auto label=profile.manifest.rfind(':');
         return label!=std::string::npos&&party_profile::manifest(world,profile.manifest.substr(label+1))==profile.manifest;
     }
 };
 inline bool same_profile(const Profile& a,const Profile& b){return a.game==b.game&&a.adapter==b.adapter&&a.manifest==b.manifest&&a.protocol==b.protocol;}
-inline bool continued_transport_world(const TransportWorld& old,const TransportWorld& live){
+inline bool same_stock_world(const TransportWorld& old,const TransportWorld& live){
     return old.valid()&&live.valid()&&same_profile(old.profile,live.profile)&&old.world==live.world&&old.campaign==live.campaign&&
-        old.root==live.root&&old.scene_birth==live.scene_birth&&old.actor==live.actor&&live.epoch>old.epoch;
+        old.root==live.root&&old.scene_birth==live.scene_birth&&old.stock_load==live.stock_load&&old.actor==live.actor;
+}
+inline bool continued_transport_world(const TransportWorld& old,const TransportWorld& live){
+    return same_stock_world(old,live)&&live.epoch>old.epoch;
 }
 inline std::optional<personal_checkpoint_native::Capture> transport_rebind_capture(const Handoff& custody,
         const TransportWorld& old,const TransportWorld& live,const personal::Binding& selected)noexcept{

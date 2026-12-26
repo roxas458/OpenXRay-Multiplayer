@@ -15,8 +15,11 @@ shape=between(provider,"inline bool managed_state(","inline bool legacy_state(")
 ordered(shape,"personal::valid(state)","!state.health","state.outfit","state.detector","!state.money","bool matching_hand=!state.hand",
         "personal::Kind::pm","++pm>1","item.count!=1","matching_hand=matching_hand||item.id==state.hand","personal::Kind::ammo9x18","++passive_ammo>1","item.count>64","resident_inventory::supplies","matching_hand&&matching_detector&&managed_carry_units(state)<=personal::capacity")
 legacy=between(provider,"inline bool legacy_state(","using Witness=")
-ordered(legacy,"personal::valid(state)","medkit_count(state)>1","!state.money||state.outfit","row.kind==personal::Kind::pm||row.kind==personal::Kind::ammo9x18",
+ordered(legacy,"personal::valid(state)","medkit_count(state)>1","!state.money||std::none_of","row.kind==personal::Kind::pm||row.kind==personal::Kind::ammo9x18",
         "managed?managed_state(row.state):legacy_state(row.state)")
+assert "||state.outfit" not in legacy # known-money native outfit never falls back to legacy diagnostic
+fixture=read("tests/pending_inventory_actions.cpp")
+ordered(fixture,"equipped_jacket.outfit=8","!pi::legacy_state(equipped_jacket)","old_logical_outfit.money.reset()","pi::legacy_state(old_logical_outfit)","active_outfit_group", "!pi::exact_group(active_outfit_group,*managed,false)","active_outfit_key,*managed,pi::Approval::first")
 profile=read("core/include/oxrmp/personal_profile.hpp")
 valid=between(profile,"inline bool valid(const State&","inline State starter()")
 assert "i.condition>1000" in valid and "i.kind==Kind::pm" in valid and "i.rounds>(i.kind==Kind::pm?8u:0u)" in valid and "single&&i.count!=1" in valid

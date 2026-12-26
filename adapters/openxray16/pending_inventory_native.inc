@@ -6,6 +6,7 @@
 #include "pending_inventory_activation.hpp"
 #include "pending_inventory_actions.hpp"
 #include "pending_inventory_startup.hpp"
+#include "managed_scripted_emission.hpp"
 #include "resident_medkit.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "managed_stock_jacket.hpp"
@@ -112,15 +113,23 @@ std::optional<StartupSource> startup_source(){
 // must still resolve; no fake current-anchor/source is constructed here.
 std::optional<managed_supply::TransportWorld> live_transport_world(){
     if(!managed_requested()||!dropin_local::opt_in()||!native::is_host()||!native::shared_campaign()||!g_pGameLevel)return {};
+    const auto birth=private_route_native::scene_serial(&Level());
+    const auto load=managed_scripted_emission::native_load_serial();
+    if(!birth||!load)return {};
     const auto live=party_rollback::host_writer_scope();
     if(!live.valid()||live.members!=std::vector<std::uint64_t>{1})return {};
     const auto transfer=dropin_local::configured();
     if(transfer.empty()||!dropin_local::io::private_dir(transfer)||!dropin_local::io::private_dir(transfer.parent_path()))return {};
     const auto campaign=dropin_local::marker(transfer);const auto lineage=party_rollback::local_lineage_for_write(false);
     if(!campaign||!lineage||*lineage!=dropin_lineage::encode(*campaign))return {};
+    // Marker/config/owner reads can outlive an old authority. Recheck both
+    // the actual native stock-history identities and the complete current
+    // writer scope before dereferencing the actual Level again; identical
+    // actor ID alone does not distinguish QuickLoad.
+    if(!g_pGameLevel||private_route_native::scene_serial(&Level())!=birth||managed_scripted_emission::native_load_serial()!=load||
+       !(party_rollback::host_writer_scope()==live))return {};
     const Profile profile{Game::call_of_pripyat,std::string("openxray16:")+g_pGameLevel->name().c_str(),native::campaign_manifest(),wire_version};
-    const auto birth=private_route_native::scene_serial(&Level());
-    managed_supply::TransportWorld result{profile,live.world,*campaign,transfer.parent_path(),birth,live.epoch,live.actor};
+    managed_supply::TransportWorld result{profile,live.world,*campaign,transfer.parent_path(),birth,live.epoch,live.actor,load};
     return campaign_level_id(profile.adapter)==live.level&&result.valid()?std::optional<managed_supply::TransportWorld>(std::move(result)):std::nullopt;
 }
 bool pristine_namespace(){
@@ -239,9 +248,17 @@ public:
         if(!managed_requested()||!owner.alive()||book_||frozen_||failed_||capture_pending_||route_source_||custody_.live()||pending_first_||
            (known_&&!same(*known_,key)))return {};
         const auto a=current_anchor();if(!a||!matches_offer(*a,lease,key))return {};
+        // Prove the actual stock reader incarnation before a first-member
+        // durable write, not only after Store::join/seal_checkpoint created a
+        // non-repeatable FirstEnrollment receipt. Every paired witness then
+        // rechecks that exact stock history during the native acquisition.
+        const auto stock=live_transport_world();
+        if(!stock||!managed_supply::same_profile(stock->profile,a->package.target)||!(stock->world==a->package.world)||
+           stock->campaign!=a->package.campaign||stock->root!=a->root||stock->epoch!=a->authority.session)return {};
         auto witness=[&]{
             const auto now=current_anchor();const auto pair=native::observer_action_binding(lease);
-            return now&&equal(*now,*a)&&matches_offer(*now,lease,key)&&owner.alive()&&native::observer_control_active(lease)&&pair&&same(*pair,key);
+            return now&&equal(*now,*a)&&matches_offer(*now,lease,key)&&owner.alive()&&native::observer_control_active(lease)&&pair&&same(*pair,key)&&
+                g_pGameLevel&&private_route_native::scene_serial(&Level())==stock->scene_birth&&managed_scripted_emission::native_load_serial()==stock->stock_load;
         };
         if(!witness()||!install())return {};
         personal::Store store(a->root);
@@ -253,8 +270,7 @@ public:
         managed_supply::Source source{a->package.target,a->package.campaign,a->key(),group->front()};
         known_=key;
         auto live=live_transport_world();
-        if(!live||!managed_supply::same_profile(live->profile,a->package.target)||!(live->world==a->package.world)||
-           live->campaign!=a->package.campaign||live->root!=a->root||live->epoch!=a->authority.session||!witness())return {};
+        if(!live||!managed_supply::same_stock_world(*stock,*live)||live->epoch!=stock->epoch||!witness())return {};
         static_assert(std::is_nothrow_move_constructible_v<managed_supply::TransportWorld>);
         auto state=custody_.acquire(source,owner);
         if(state){
