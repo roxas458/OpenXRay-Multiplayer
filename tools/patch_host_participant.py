@@ -128,4 +128,22 @@ def edits(root,prior,level):
         '    friend class CInventoryOwner;\n    friend class oxrmp::native_guest::HostParticipant;\n    friend class oxrmp::managed_supply::LocalPM;\n    friend class oxrmp::managed_supply::LocalEcho;\n    friend class oxrmp::managed_supply::LocalJacket;','exact fresh private inventory backlink')
     path=game/'InventoryOwner.h';out[path]=replace(source(path),'class CInventoryOwner : public CAttachmentOwner\n{',
         'namespace oxrmp::native_guest { class HostParticipant; }\nclass CInventoryOwner : public CAttachmentOwner\n{\n    friend class oxrmp::native_guest::HostParticipant;','independent private empty owner state')
+    path=game/'alife_registry_wrapper.h'
+    out[path]=replace(source(path),'    IC void init(u16 id) { holder_id = id; }',
+        '    IC void init(u16 id) { holder_id = id; }\n    bool OXRMP_UnboundRegistry() const noexcept { return holder_id==u16(-1)&&local_registry.empty(); }',
+        'read-only proof of the original uninitialized ALife registry wrapper')
+    path=game/'alife_registry_wrappers.h'
+    out[path]=replace(source(path),'class CInfoPortionWrapper : public CALifeRegistryWrapperObject<CALifeRegistryWrapper<CInfoPortionRegistry>>\n{\n};',
+        """class CActor;
+namespace oxrmp::native_guest { class HostParticipant; }
+class CInfoPortionWrapper : public CALifeRegistryWrapperObject<CALifeRegistryWrapper<CInfoPortionRegistry>>
+{
+    // Private NativeHostParticipant owner only. Never published into the
+    // canonical ALife info registry keyed by transient server ID. Ordinary
+    // stock callbacks and registry() behavior remain unchanged.
+    friend class oxrmp::native_guest::HostParticipant;
+    const CActor* oxrmp_survival_owner{};
+    u16 oxrmp_survival_id{u16(-1)};
+    KNOWN_INFO_VECTOR oxrmp_survival_infos;
+};""",'detached native survival INFO_DATA owner without canonical ALife flags')
     return out,level

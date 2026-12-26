@@ -18,6 +18,36 @@ int main(){
     tq::Definition grant{tq::Kind::grant,"actual_loaded_dialog","0","canonical_info","test_stock_task","finish_info","title",{"world_ready"},{"old_info"},{},{"phrase","caption","title","objective","1"}};
     CHECK(tq::valid(grant)&&tq::compatible(grant,before()));auto finish=grant;finish.kind=tq::Kind::finish;finish.give_info="finish_info";finish.root=new_key;
     CHECK(tq::valid(finish)&&tq::compatible(finish,granted())&&!tq::compatible(grant,granted()));
+    // Actual task-bearing InfoPortion must be the LAST original give.
+    // One to three earlier pure flags neither create another job nor
+    // affect existing/dormant or the new task's objective predicates.
+    int grant_prefix_index=0,grant_prefix_data=0,grant_prefix_catalogue=0,grant_prefix_symbolic=0,grant_prefix_third_index=0,grant_prefix_third_data=0;
+    auto prefixed_grant=grant;
+    prefixed_grant.grant_prefix={{"narrative_first",{&grant_prefix_index,&grant_prefix_data,{"earlier_topic"}}},
+        {"narrative_second",{nullptr,&grant_prefix_symbolic,{},&grant_prefix_catalogue,4}},
+        {"narrative_third",{&grant_prefix_third_index,&grant_prefix_third_data,{}}}};
+    const std::set<std::string> grant_prefix_before{"world_ready","unrelated"};
+    auto grant_prefix_only=grant_prefix_before;grant_prefix_only.insert({"narrative_first","narrative_second","narrative_third"});
+    auto grant_prefix_after=grant_prefix_only;grant_prefix_after.insert(grant.give_info);
+    CHECK(tq::valid(prefixed_grant)&&tq::info_receipt_required(prefixed_grant)&&tq::compatible(prefixed_grant,before()));
+    CHECK(tq::transition(prefixed_grant,before(),granted())&&tq::progress_before(prefixed_grant,grant_prefix_before));
+    CHECK(tq::progress_delta(prefixed_grant,grant_prefix_before,grant_prefix_after));
+    CHECK(!tq::progress_delta(prefixed_grant,grant_prefix_before,grant_prefix_only)); // no actual final grant
+    auto partial_grant_prefix=grant_prefix_after;partial_grant_prefix.erase("narrative_second");
+    CHECK(!tq::progress_delta(prefixed_grant,grant_prefix_before,partial_grant_prefix));
+    auto held_grant_prefix=grant_prefix_before;held_grant_prefix.insert("narrative_first");CHECK(!tq::progress_before(prefixed_grant,held_grant_prefix));
+    auto grant_prefix_bad=prefixed_grant;grant_prefix_bad.complete_info="narrative_first";CHECK(!tq::valid(grant_prefix_bad));
+    grant_prefix_bad=prefixed_grant;grant_prefix_bad.fail_info="narrative_second";CHECK(!tq::valid(grant_prefix_bad));
+    grant_prefix_bad=prefixed_grant;grant_prefix_bad.signals.complete="narrative_third";CHECK(!tq::valid(grant_prefix_bad));
+    grant_prefix_bad=prefixed_grant;grant_prefix_bad.siblings={{old_key,"narrative_first"}};CHECK(!tq::valid(grant_prefix_bad));
+    grant_prefix_bad=prefixed_grant;grant_prefix_bad.siblings={{old_key,"other_complete"}};grant_prefix_bad.siblings.front().signals.complete="narrative_second";CHECK(!tq::valid(grant_prefix_bad));
+    grant_prefix_bad=prefixed_grant;grant_prefix_bad.grant_prefix[1].source.data=&grant_prefix_data;CHECK(!tq::valid(grant_prefix_bad));
+    grant_prefix_bad=prefixed_grant;grant_prefix_bad.grant_prefix[1].flag=grant.give_info;CHECK(!tq::valid(grant_prefix_bad));
+    grant_prefix_bad=prefixed_grant;grant_prefix_bad.grant_prefix[1].flag="sleep_active";CHECK(!tq::valid(grant_prefix_bad));
+    grant_prefix_bad=prefixed_grant;grant_prefix_bad.reward=tq::MintReward{"unreviewed_fee",100,false,true};CHECK(!tq::valid(grant_prefix_bad));
+    grant_prefix_bad=prefixed_grant;std::swap(grant_prefix_bad.grant_prefix[0],grant_prefix_bad.grant_prefix[1]);
+    CHECK(tq::valid(grant_prefix_bad)&&!tq::same_definition(prefixed_grant,grant_prefix_bad)); // exact source order, not a set
+    CHECK(!tq::compatible(prefixed_grant,granted())); // actual native root already exists; no second grant
     // Original narrative choices may affect the actual story info registry
     // without granting or advancing a native task. No fictional root.
     int story_index=0,story_data=0;
@@ -415,6 +445,32 @@ int main(){
     auto tampered=s;tampered.definition.source_identity.back()="different priority";CHECK(!gate.take(offer->token,tampered,now));CHECK(!gate.take(offer->token,s,now));
     offer=gate.publish(s,now);CHECK(offer);auto receipt=gate.take(offer->token,s,now);CHECK(receipt&&!gate.take(offer->token,s,now));
     CHECK(gate.finish(*receipt,scope,granted(),bags)&&!gate.poisoned());
+    // Actual original graph has three pure flags then the last grant
+    // flag, not a synthetic task selected by the first displayed word.
+    const stock_dialogue::Graph grant_prefix_graph{prefixed_grant.dialogue,"",0,{}, {}, {},{
+        {prefixed_grant.phrase,"Original job",prefixed_grant.label,prefixed_grant.have,prefixed_grant.lacks,{},"narrative_first",{},false,"","",
+         {"narrative_second","narrative_third",grant.give_info}}}};
+    const stock_dialogue::Frame grant_prefix_frame{scope,grant_prefix_graph,before(),bags,{"0"},{{"0",prefixed_grant}}, {},"Guide",{{"world_ready",true},{"old_info",false}}};
+    CHECK(stock_dialogue::valid(grant_prefix_frame));stock_dialogue::Session grant_prefix_session;
+    const auto grant_prefix_choice=grant_prefix_session.begin(grant_prefix_frame,now);CHECK(grant_prefix_choice);
+    const auto grant_prefix_step=grant_prefix_session.choose(grant_prefix_frame,grant_prefix_choice->token,"0",now);
+    CHECK(grant_prefix_step&&grant_prefix_step->quest&&tq::same_definition(*grant_prefix_step->quest,prefixed_grant));
+    auto wrong_prefix_graph=grant_prefix_frame;std::swap(wrong_prefix_graph.graph.nodes.front().more_info[0],wrong_prefix_graph.graph.nodes.front().more_info[2]);
+    CHECK(!stock_dialogue::valid(wrong_prefix_graph)); // grant not last
+    wrong_prefix_graph=grant_prefix_frame;wrong_prefix_graph.graph.nodes.front().action="unreviewed_effect";CHECK(!stock_dialogue::valid(wrong_prefix_graph));
+    const tq::Snapshot grant_prefix_visit{scope,prefixed_grant,before(),bags};tq::Gate grant_prefix_gate;
+    auto grant_prefix_offer=grant_prefix_gate.publish(grant_prefix_visit,now);CHECK(grant_prefix_offer);
+    auto grant_prefix_receipt=grant_prefix_gate.take(grant_prefix_offer->token,grant_prefix_visit,now);CHECK(grant_prefix_receipt);
+    CHECK(grant_prefix_gate.prepare_progress(*grant_prefix_receipt,grant_prefix_before));
+    CHECK(grant_prefix_gate.confirm_progress(*grant_prefix_receipt,scope,granted(),bags,grant_prefix_after));
+    CHECK(!grant_prefix_gate.claim_reward(*grant_prefix_receipt,scope,granted(),bags));
+    CHECK(grant_prefix_gate.finish(*grant_prefix_receipt,scope,granted(),bags)&&!grant_prefix_gate.take(grant_prefix_offer->token,grant_prefix_visit,now));
+    tq::Gate grant_prefix_partial;grant_prefix_offer=grant_prefix_partial.publish(grant_prefix_visit,now);CHECK(grant_prefix_offer);
+    grant_prefix_receipt=grant_prefix_partial.take(grant_prefix_offer->token,grant_prefix_visit,now);CHECK(grant_prefix_receipt&&grant_prefix_partial.prepare_progress(*grant_prefix_receipt,grant_prefix_before));
+    CHECK(!grant_prefix_partial.confirm_progress(*grant_prefix_receipt,scope,granted(),bags,partial_grant_prefix)&&grant_prefix_partial.poisoned());
+    tq::Gate grant_prefix_no_task;grant_prefix_offer=grant_prefix_no_task.publish(grant_prefix_visit,now);CHECK(grant_prefix_offer);
+    grant_prefix_receipt=grant_prefix_no_task.take(grant_prefix_offer->token,grant_prefix_visit,now);CHECK(grant_prefix_receipt&&grant_prefix_no_task.prepare_progress(*grant_prefix_receipt,grant_prefix_before));
+    CHECK(!grant_prefix_no_task.confirm_progress(*grant_prefix_receipt,scope,before(),bags,grant_prefix_only)&&grant_prefix_no_task.poisoned());
     // Real native flag receipt can unlock the subsequent original topic
     // with an unchanged empty journal; replay or unrelated registry edits
     // cannot produce a second accepted choice.
@@ -656,6 +712,12 @@ int main(){
     auto grant_map_receipt=grant_map_gate.take(grant_map_offer->token,mapped_grant,now);
     CHECK(grant_map_receipt&&grant_map_gate.finish(*grant_map_receipt,scope,granted(),bags));
     CHECK(!grant_map_gate.take(grant_map_offer->token,mapped_grant,now));
+    auto mapped_prefix_grant=mapped_grant;mapped_prefix_grant.definition.grant_prefix=prefixed_grant.grant_prefix;
+    CHECK(tq::valid(mapped_prefix_grant));tq::Gate mapped_prefix_gate;
+    auto mapped_prefix_offer=mapped_prefix_gate.publish(mapped_prefix_grant,now);CHECK(mapped_prefix_offer);
+    auto mapped_prefix_receipt=mapped_prefix_gate.take(mapped_prefix_offer->token,mapped_prefix_grant,now);CHECK(mapped_prefix_receipt&&mapped_prefix_gate.prepare_progress(*mapped_prefix_receipt,grant_prefix_before));
+    CHECK(marker::exact_marker_added(map_grant,map,mapped_prefix_grant.definition.task,factory_before,factory_after));
+    CHECK(mapped_prefix_gate.confirm_progress(*mapped_prefix_receipt,scope,granted(),bags,grant_prefix_after)&&mapped_prefix_gate.finish(*mapped_prefix_receipt,scope,granted(),bags));
     tq::Gate parallel;auto multis=s;multis.definition=g2;multis.journal=concurrent_before;
     offer=parallel.publish(multis,now);CHECK(offer);receipt=parallel.take(offer->token,multis,now);
     CHECK(receipt&&parallel.finish(*receipt,scope,concurrent_grant,bags)&&!parallel.take(offer->token,multis,now));

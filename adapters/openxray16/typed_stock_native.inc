@@ -614,26 +614,46 @@ bool handoff_outputs_preflight(const Definition& d,CActor& story){
     return flags&&rows&&rows->size()+1+d.story_additions.size()+outcome_count(d)<=8192&&progress_before(d,*flags);
 }
 #endif
+// Exact group of pure flags that PRECEDES a task-bearing original flag.
+// This does not resolve or create the actual grant source; it only rereads
+// the independent installed pure InfoPortions and actual host presence.
+bool current_grant_prefix(const Definition& d,CActor& story,bool present){
+    if(d.kind!=Kind::grant||d.grant_prefix.empty())return false;
+    for(const auto& addition:d.grant_prefix){
+        const auto source=current_story_source(addition.flag);
+        if(!source||!(*source==addition.source)||bool(story.HasInfo(addition.flag.c_str()))!=present)return false;
+    }
+    return true;
+}
 // Re-read every actual active native root, both ordered dormant terminal
-// lists and held subsets. A pure story flag may not alter a quest, including
-// a task whose unchanged journal text could conceal a changed predicate.
-bool story_roots_unchanged(const Definition& d,const stock_quest::View& view,CActor& story){
-    if(!story_only(d.kind)||!compatible(d,view))return false;
+// lists and held subsets. Pure story flags (including the pure prefix
+// BEFORE a genuine new grant exists) may not alter any native quest. After
+// a prefixed stock grant, additionally match its ONE actual new root and
+// exact native dormant predicates while retaining every original sibling.
+bool story_roots_unchanged(const Definition& d,const stock_quest::View& view,CActor& story,const CGameTask* granted=nullptr){
+    const bool prefix=d.kind==Kind::grant&&!d.grant_prefix.empty();
+    if(granted){if(!prefix||!valid(d)||!view.valid())return false;}
+    else if((!story_only(d.kind)&&!prefix)||!compatible(d,view))return false;
     const auto* rows=Level().GameTaskManager().OXRMP_TaskRows();
-    if(!rows)return view.roots.empty()&&d.siblings.empty();
-    std::vector<Sibling> actual;
+    if(!rows)return !granted&&view.roots.empty()&&d.siblings.empty();
+    std::vector<Sibling> actual;unsigned granted_count=0;
     const auto known=[&](const std::string& flag){return story.HasInfo(flag.c_str());};
     for(const auto& row:*rows){
         const auto* task=row.game_task;if(!task||!task->m_ID.c_str()||row.task_id!=task->m_ID)return false;
         if(task->GetTaskState()!=eTaskStateInProgress)continue;
-        if(actual.size()>=sibling_limit)return false;
         const JournalKey key{journal_capture::content(task->m_ID.c_str()),task->m_ReceiveTime,0};
         const auto root=view.roots.find(key);const auto flags=metadata::dormant_info(*task,known);
         if(root==view.roots.end()||root->second!=task||!flags)return false;
+        if(task==granted){
+            if(++granted_count!=1||task->m_ID!=d.task.c_str()||flags->complete_info!=d.complete_info||flags->fail_info!=d.fail_info||
+               !(flags->completion==d.completion)||!(flags->failure==d.failure)||!(flags->signals==d.signals))return false;
+            continue;
+        }
+        if(actual.size()>=sibling_limit)return false;
         actual.push_back({key,flags->complete_info,flags->fail_info,flags->completion,flags->failure,flags->signals});
     }
     std::sort(actual.begin(),actual.end(),[](const Sibling& a,const Sibling& b){return a.key<b.key;});
-    return actual==d.siblings;
+    return actual==d.siblings&&granted_count==(granted?1u:0u);
 }
 std::optional<Definition> derive_info(const std::string& dialogue,const std::string& phrase,const std::string& info_id,const std::string& label,
     const std::string& raw,const std::string& caption,const std::vector<std::string>& have,const std::vector<std::string>& lacks,
@@ -768,8 +788,9 @@ std::optional<Definition> derive_story_pair(const std::string& dialogue,const st
 }
 // The actual stock helper iterates its give list in original XML order.
 // Either all sources are pure narrative, or every original flag is a
-// missing condition of the SAME actual dormant single-root stock task.
-// A mixed root, opposite predicate, unknown task or payment is not inferred.
+// missing condition of the SAME actual dormant single-root stock task,
+// or a pure narrative prefix followed by ONE original task-bearing flag.
+// A mixed root, earlier grant, opposite predicate or unknown effect is not inferred.
 std::optional<Definition> derive_story_sequence(const std::string& dialogue,const std::string& phrase,
     const std::string& first_flag,const std::vector<std::string>& additional,const std::string& label,const std::string& raw,const std::string& caption,
     const std::vector<std::string>& have,const std::vector<std::string>& lacks,CActor& story,const stock_quest::View& view,CGameTask*& selected_root){
@@ -781,8 +802,18 @@ std::optional<Definition> derive_story_sequence(const std::string& dialogue,cons
     const auto primary=current_story_source(first_flag);if(!primary)return {};
     auto* exact_root=root;
     for(const auto& flag:additional){
-        root=nullptr;const auto next=derive_info(dialogue,phrase,flag,label,raw,caption,have,lacks,story,view,root);
+        root=nullptr;auto next=derive_info(dialogue,phrase,flag,label,raw,caption,have,lacks,story,view,root);
         if(!next||first->siblings!=next->siblings)return {};
+        if(!compound&&!root&&next->kind==Kind::grant&&(&flag==&additional.back())){
+            // Exactly one genuine original indexed grant as the last flag.
+            // Every previously read entry is the independently pure source
+            // already proved against the same actual pre-grant native roots.
+            if(!(*primary==*first->story_info))return {};
+            next->grant_prefix.push_back({first_flag,*primary});
+            next->grant_prefix.insert(next->grant_prefix.end(),first->story_additions.begin(),first->story_additions.end());
+            if(!compatible(*next,view))return {};
+            selected_root=nullptr;return next;
+        }
         if(compound){
             // Every individual choice is still only progress in the
             // original before-state; it must identify the same root,
@@ -1235,7 +1266,9 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     std::optional<StoryMarkers> before_story_markers;const vGameTasks* before_story_tasks=nullptr;
     std::optional<metadata::InfoRows> expected_removed_info,before_pair_info;
     std::optional<metadata::InfoRows> before_sequence_info,expected_sequence_info;
+    std::optional<metadata::InfoRows> before_grant_prefix_info,expected_grant_prefix_info,expected_grant_info;
     std::optional<metadata::InfoRows> before_outcome_info,first_outcome_info,expected_outcome_info;
+    bool prefix_started=false;
     const auto& signal=selected_signal(d);
     const auto outcome_preflight_failure=[&](){
         if(d.item_payment){quarantine(receipt);return Status::requires_recovery;}
@@ -1286,6 +1319,13 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
                !exclusive.clean())return outcome_preflight_failure();
         }
     }
+    if(!d.grant_prefix.empty()){
+        before_grant_prefix_info=canonical_info_rows(*story);
+        before_story_tasks=Level().GameTaskManager().OXRMP_TaskRows();before_story_markers=story_markers();
+        if(!before_grant_prefix_info||before_grant_prefix_info->size()+1+d.grant_prefix.size()>8192||
+           !before_story_tasks||!before_story_markers||v->root||!before_xml||!current_grant_prefix(d,*story,false)||
+           !story_roots_unchanged(d,v->proof.journal,*story)||!callbacks_clear(*story)||!stock_story_queue_idle(*story)||!exclusive.clean())return outcome_preflight_failure();
+    }
     if(info_receipt_required(d)){
         const auto flags=canonical_info(*story);
         if(!flags||!gate().prepare_progress(receipt,*flags)||!exclusive.clean())return outcome_preflight_failure();
@@ -1293,11 +1333,60 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     // Same native game-owner frame: no common save/travel or participant
     // destruction while a stock task and its private reward are being sealed.
     EffectWindow effect;
+    if(!d.grant_prefix.empty()){
+        auto expected=before_grant_prefix_info;
+        // The original stock dialogue gives these pure narrative flags in
+        // order BEFORE its one task-bearing final InfoPortion. Use the same
+        // direct-local native receive override; no redundant self echo.
+        for(const auto& addition:d.grant_prefix){
+            const auto checked=current_story_source(addition.flag);
+            if(!expected||!checked||!(*checked==addition.source)||story->HasInfo(addition.flag.c_str())||
+               !callbacks_clear(*story)||!stock_story_queue_idle(*story)||!(canonical_info_rows(*story)==expected)||!exclusive.clean()){
+                if(prefix_started){quarantine(receipt);return Status::requires_recovery;}
+                return outcome_preflight_failure();
+            }
+            if(!prefix_started)oxrmp::native::invalidate_journal_observation();
+            prefix_started=true;const auto earliest=Level().GetGameTime();
+            story->OnReceiveInfo(addition.flag.c_str());
+            const auto latest=Level().GetGameTime();const auto actual=canonical_info_rows(*story);const auto intermediate=canonical();
+            if(!actual||!metadata::exact_info_append(*expected,*actual,addition.flag,earliest,latest)||!intermediate||
+               !(intermediate->context==v->proof.journal.context)||intermediate->roots!=v->proof.journal.roots||
+               !(intermediate->book.rows==v->proof.journal.book.rows)||!story_roots_unchanged(d,*intermediate,*story)||
+               Level().GameTaskManager().OXRMP_TaskRows()!=before_story_tasks||!(story_markers()==before_story_markers)||
+               !callbacks_clear(*story)||!stock_story_queue_idle(*story)||!exclusive.clean()){
+                quarantine(receipt);return Status::requires_recovery;
+            }
+            expected=*actual;
+        }
+        expected_grant_prefix_info=std::move(expected);
+        // The pure prefix has not altered any native prior root or marker.
+        // Re-derive the actual last indexed InfoPortion grant from its
+        // installed source while that root is still absent. The selected
+        // dialogue's original predicates were evaluated before the list,
+        // not spuriously re-applied to the just received prefix flags.
+        const auto intermediate=canonical();CGameTask* exact_root=nullptr;
+        if(!intermediate||!(intermediate->context==v->proof.journal.context)||intermediate->roots!=v->proof.journal.roots||
+           !(intermediate->book.rows==v->proof.journal.book.rows)||!story_roots_unchanged(d,*intermediate,*story)){
+            quarantine(receipt);return Status::requires_recovery;
+        }
+        auto checked=derive_info(d.dialogue,d.phrase,d.give_info,d.label,d.source_identity[0],d.source_identity[1],d.have,d.lacks,*story,*intermediate,exact_root);
+        const auto latest=canonical();
+        if(!checked||exact_root||checked->kind!=Kind::grant||!latest||!(latest->context==intermediate->context)||latest->roots!=intermediate->roots||
+           !(latest->book.rows==intermediate->book.rows)||!story_roots_unchanged(d,*latest,*story)||!current_grant_prefix(d,*story,true)||
+           Level().GameTaskManager().OXRMP_TaskRows()!=before_story_tasks||!(canonical_info_rows(*story)==expected_grant_prefix_info)||
+           !(story_markers()==before_story_markers)||!callbacks_clear(*story)||!stock_story_queue_idle(*story)||!exclusive.clean()){
+            quarantine(receipt);return Status::requires_recovery;
+        }
+        checked->grant_prefix=d.grant_prefix;
+        if(!same_definition(*checked,d)){quarantine(receipt);return Status::requires_recovery;}
+    }
+    // Any native map enum override is reserved ONLY for the one actual
+    // task constructor, after all preceding purely narrative receives.
     std::optional<task_marker::GrantLookup> lookup;
     if(d.map_grant){
         lookup.emplace(d.task,d.map_grant->source.story_name,d.map_grant->story);
         if(!lookup->entered()){
-            if(d.item_payment){quarantine(receipt);return Status::requires_recovery;}
+            if(d.item_payment||prefix_started){quarantine(receipt);return Status::requires_recovery;}
             gate().deny_unstarted(receipt);return Status::stale;
         }
     }
@@ -1306,6 +1395,10 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     // check guards the event echo and repeat across reconnect/save.
     oxrmp::native::invalidate_journal_observation();
     const auto primary_time=Level().GetGameTime();
+    if(prefix_started&&(!expected_grant_prefix_info||!(canonical_info_rows(*story)==expected_grant_prefix_info)||
+       !current_grant_prefix(d,*story,true)||!callbacks_clear(*story)||!stock_story_queue_idle(*story)||!exclusive.clean())){
+        quarantine(receipt);return Status::requires_recovery;
+    }
     if(d.outcome_source&&(!stock_story_queue_idle(*story)||!(canonical_info_rows(*story)==before_outcome_info)||!exclusive.clean()))return outcome_preflight_failure();
     if(d.kind==Kind::story_sequence||d.conjunction_source){
         // Same stock OnReceiveInfo override as TransferInfo(true), exact
@@ -1373,6 +1466,14 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         story->OnDisableInfo(d.give_info.c_str());
     }else story->TransferInfo(d.give_info.c_str(),true);
     const auto primary_end=Level().GetGameTime();
+    if(prefix_started){
+        expected_grant_info=canonical_info_rows(*story);
+        if(!expected_grant_prefix_info||!expected_grant_info||
+           !metadata::exact_info_append(*expected_grant_prefix_info,*expected_grant_info,d.give_info,primary_time,primary_end)||
+           !current_grant_prefix(d,*story,true)||!callbacks_clear(*story)||!exclusive.clean()){
+            quarantine(receipt);return Status::requires_recovery;
+        }
+    }
     if(d.outcome_source){
         first_outcome_info=d.conjunction_source?expected_sequence_info:canonical_info_rows(*story);
         if(!before_outcome_info||!first_outcome_info||!current_outcome_sources(d,*story,false)||
@@ -1478,9 +1579,10 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         if(!npc_cash){quarantine(receipt);return Status::requires_recovery;}
     }
 #endif
-    if(d.outcome_source||(d.conjunction_source&&!flag_only(d.kind))){
+    if(!d.grant_prefix.empty()&&(!task||!story_roots_unchanged(d,*after,*story,task))){quarantine(receipt);return Status::requires_recovery;}
+    if(d.outcome_source||(d.conjunction_source&&!flag_only(d.kind))||!d.grant_prefix.empty()){
         const auto flags=canonical_info(*story);
-        const auto& expected=d.outcome_source?expected_outcome_info:expected_sequence_info;
+        const auto& expected=!d.grant_prefix.empty()?expected_grant_info:d.outcome_source?expected_outcome_info:expected_sequence_info;
         if(!flags||!expected||!(canonical_info_rows(*story)==expected)||
            !exclusive.clean()||!gate().confirm_progress(receipt,fresh,*after,{*gb,*hb,npc_cash},*flags)){
             quarantine(receipt);return Status::requires_recovery;
@@ -1542,6 +1644,15 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
            ((!d.map||d.kind==Kind::progress)&&!(story_markers()==before_story_markers))){
             quarantine(receipt);return Status::requires_recovery;
         }
+    }
+    if(!d.grant_prefix.empty()){
+        // The real grant and optional exact marker constructor are already
+        // verified above. Preserve the whole ordered native info vector and
+        // native task registry; an unmarked grant cannot alter any marker.
+        if(!prefix_started||!expected_grant_info||!(canonical_info_rows(*story)==expected_grant_info)||
+           !current_grant_prefix(d,*story,true)||!callbacks_clear(*story)||
+           Level().GameTaskManager().OXRMP_TaskRows()!=before_story_tasks||
+           (!d.map_grant&&!(story_markers()==before_story_markers))){quarantine(receipt);return Status::requires_recovery;}
     }
     if(flag_only(d.kind)){
         const auto flags=canonical_info(*story);

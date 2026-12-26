@@ -53,7 +53,7 @@ inline bool managed_state(const personal::State& state) {
 // outfit flag is NOT permission to downgrade that group. Historical
 // unknown-money profiles and the one-medkit rule stay intact.
 inline bool legacy_state(const personal::State& state){
-    if(!personal::valid(state)||state.wounds||state.metabolism||personal::has_condition_knowledge(state)||medkit_count(state)>1)return false;
+    if(!personal::valid(state)||state.wounds||state.metabolism||state.survival||personal::has_condition_knowledge(state)||medkit_count(state)>1)return false;
     return !state.money||std::none_of(state.items.begin(),state.items.end(),[](const auto& row){return row.kind==personal::Kind::pm||row.kind==personal::Kind::ammo9x18||row.kind==personal::Kind::jacket||row.kind==personal::Kind::echo;});
 }
 inline bool exact_group(const personal::CheckpointResult& result,const personal::Binding& member,bool managed=false){

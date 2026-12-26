@@ -24,6 +24,7 @@ namespace oxrmp::native_guest {
 #include "managed_zone_damage_native.inc"
 #include "managed_scripted_emission_native.inc"
 #include "managed_wound_native.inc"
+#include "managed_survival_native.inc"
 #include "managed_consumable_native.inc"
 #include "managed_sleep_condition_native.inc"
 #endif

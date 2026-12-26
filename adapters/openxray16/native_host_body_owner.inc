@@ -268,7 +268,7 @@ bool HostParticipant::close_body()noexcept{
     // retire synchronously, before actor CForm/model or controller deletion.
     resource_busy_=true;struct Busy{bool& active;~Busy(){active=false;}} busy{resource_busy_};
     if(!oxrmp_destroy_host_participant_body(&level->ObjectSpace,&level->Objects,body,actor_))return false;
-    active_body_bound_=false;active_sample_.reset();active_role_={};cancel_sleep();
+    active_body_bound_=false;active_sample_.reset();active_role_={};cancel_sleep();reset_survival_info();
     auto& r=*resources_;r.angular.reset();r.accuracy_step=0;r.exact_accuracy_available.reset();
     wound_clock_bound_=false;wound_clock_step_=0;wound_clock_game_=0;metabolism_clock_bound_=false;psy_clock_bound_=false;wound_medicine_.cancel();
     if(active_body_life_){active_body_life_->retire();active_body_life_.reset();}

@@ -139,6 +139,20 @@ int run(){
             wrong=*multi;wrong.nodes.front().more_info.pop_back();CHECK(!m::loaded_graph(actual,wrong));
         }
         CPhraseDialog::DeleteSharedData();
+        // Original authored fixture: three pure narrative receives then
+        // the one actual task-bearing flag. The native phrase loader keeps
+        // every source entry, including the final grant, in exact order.
+        CUIXml grant_prefix_xml;CHECK(grant_prefix_xml.Set("<dialog id='grant_prefix'><phrase_list><phrase id='0'><text>Take job</text><give_info>narrative_first</give_info><give_info>narrative_second</give_info><give_info>narrative_third</give_info><give_info>typed_info_fixture</give_info></phrase></phrase_list></dialog>",false));
+        const auto native_grant_prefix=m::dialogue_graph_xml(grant_prefix_xml,grant_prefix_xml.GetRoot(),"grant_prefix");
+        const std::vector<std::string> native_grant_order={"narrative_second","narrative_third","typed_info_fixture"};
+        CHECK(native_grant_prefix&&native_grant_prefix->nodes.front().info=="narrative_first"&&native_grant_prefix->nodes.front().more_info==native_grant_order);
+        {
+            Builder builder;CHECK(builder.start_load_shared("grant_prefix"));builder.get_sd()->m_ScriptDialogHelper.Load(&grant_prefix_xml,grant_prefix_xml.GetRoot());builder.add(grant_prefix_xml);builder.finish_load_shared();
+            CPhraseDialog actual;actual.Load("grant_prefix");CHECK(m::loaded_graph(actual,*native_grant_prefix));
+            auto wrong=*native_grant_prefix;std::swap(wrong.nodes.front().more_info[0],wrong.nodes.front().more_info[2]);CHECK(!m::loaded_graph(actual,wrong));
+            wrong=*native_grant_prefix;wrong.nodes.front().more_info.pop_back();CHECK(!m::loaded_graph(actual,wrong));
+        }
+        CPhraseDialog::DeleteSharedData();
         CUIXml duplicate_give;CHECK(duplicate_give.Set("<dialog id='multi_give'><phrase_list><phrase id='0'><text>Invalid</text><give_info>same</give_info><give_info>same</give_info></phrase></phrase_list></dialog>",false));
         CHECK(!m::dialogue_graph_xml(duplicate_give,duplicate_give.GetRoot(),"multi_give"));
         CUIXml mixed_give;CHECK(mixed_give.Set("<dialog id='multi_give'><phrase_list><phrase id='0'><text>Invalid</text><give_info>a</give_info><give_info>b</give_info><disable_info>c</disable_info></phrase></phrase_list></dialog>",false));

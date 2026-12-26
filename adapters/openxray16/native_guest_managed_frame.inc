@@ -54,6 +54,16 @@ std::optional<std::optional<u32>> profile_psy(Row& r){
     if(r.participant->psy_clock_bound_||*actual!=managed_metabolism::one)return {};
     return std::optional<std::optional<u32>>{std::in_place,std::nullopt};
 }
+// Independent exact native info owner. Returning unknown remains unknown
+// and no original Lua flag/counter can be read from the canonical story actor.
+std::optional<std::optional<managed_survival::Snapshot>> profile_survival(Row& r){
+    if(thread_!=std::this_thread::get_id()||!r.managed||!r.managed->wound_bound||r.managed->wound_capture_fault||
+       !r.managed->ruck||!r.managed->role_life.mark().alive()||!r.participant||r.participant->ruck_!=r.managed->ruck.get())return {};
+    u64 step{};if(!r.participant->body_native_exact(step))return {};
+    const auto actual=r.participant->capture_survival_info(step);
+    if(!actual||actual->has_value()!=r.managed->survival_known)return {};
+    return actual;
+}
 bool bind_profile_wounds(Row& r,u64 step){
     auto& m=*r.managed;auto& p=*r.participant;
     if(!m.ruck)return !m.wound_seed&&!m.wound_fresh; // movement-only fixture remains outside durable wound ownership
@@ -96,6 +106,11 @@ bool bind_profile_wounds(Row& r,u64 step){
         expected.psy_health_bits=restore;
     }
     m.psy_known=psy_known;
+    if(!p.bind_survival_info(step,seed.survival,m.wound_fresh))return false;
+    const auto survival=p.capture_survival_info(step);
+    if(!survival||survival->has_value()!=(seed.survival.has_value()||m.wound_fresh))return false;
+    m.survival_known=survival->has_value();expected.survival=*survival;
+    if(m.survival_known&&!psy_known)return false;
     const auto h=handle(r);const auto owner=m.role_life.mark();
     if(!m.ruck->bind_wound_capture([this,h,owner]()->std::optional<std::optional<managed_wound::Snapshot>>{
         auto* row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner))return {};
@@ -109,6 +124,10 @@ bool bind_profile_wounds(Row& r,u64 step){
         auto* row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner))return {};
         return profile_psy(*row);
     }))return false;
+    if(!m.ruck->bind_survival_capture([this,h,owner]()->std::optional<std::optional<managed_survival::Snapshot>>{
+        auto* row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner))return {};
+        return profile_survival(*row);
+    }))return false;
     // Only AFTER actual body creation + condition resource Load, restore and
     // full wound readback may the entire original personal state be proved.
     const auto readback=complete_supply_scene(r)?m.ruck->capture([&](const auto& e){return exact_supply(r,e);}):std::nullopt;
@@ -119,9 +138,10 @@ bool checkpoint_wounds(Row& r,u64 step){
     if(!r.managed||!r.participant)return false;
     if(r.managed->ruck){
         const auto actual=profile_wounds(r);const auto metabolism=profile_metabolism(r);const auto psyche=profile_psy(r);
-        if(!actual||!metabolism||!psyche)return false;
+        const auto survival=profile_survival(r);
+        if(!actual||!metabolism||!psyche||!survival)return false;
         return r.managed->wound_bound&&r.managed->wound_known==actual->has_value()&&r.managed->metabolism_known==metabolism->has_value()&&
-            r.managed->psy_known==psyche->has_value();
+            r.managed->psy_known==psyche->has_value()&&r.managed->survival_known==survival->has_value();
     }
     const auto actual=r.participant->capture_wounds(step);const auto psyche=r.participant->capture_psy(step);
     return actual&&actual->rows.empty()&&!actual->bleeding&&psyche&&*psyche==managed_metabolism::one; // no durable bag, no wounded/psyche image

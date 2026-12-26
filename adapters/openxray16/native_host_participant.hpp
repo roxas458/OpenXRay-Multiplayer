@@ -7,6 +7,7 @@
 #include "managed_medkit.hpp"
 #include "oxrmp/managed_wound.hpp"
 #include "oxrmp/managed_metabolism.hpp"
+#include "oxrmp/managed_survival.hpp"
 #include "managed_sleep_condition.hpp"
 namespace oxrmp::guest_motion {struct SolvedBody;}
 namespace oxrmp::managed_projectile {struct Impact;}
@@ -104,6 +105,9 @@ class HostParticipant final {
     bool restore_metabolism(u64 step,const managed_metabolism::Snapshot&)noexcept;
     std::optional<u32> capture_psy(u64 step)const noexcept;
     bool restore_psy(u64 step,u32 word)noexcept;
+    std::optional<std::optional<managed_survival::Snapshot>> capture_survival_info(u64 step)const noexcept;
+    bool bind_survival_info(u64 step,const std::optional<managed_survival::Snapshot>& saved,bool fresh)noexcept;
+    void reset_survival_info()noexcept;
     std::optional<managed_metabolism::SupplyEffect> preview_metabolism_supply(u64 step,const managed_consumable::Recipe&)const noexcept;
     bool apply_metabolism_supply(u64 step,const managed_consumable::Recipe&,const managed_metabolism::SupplyEffect&)noexcept;
     // One staged private sleep receipt. No arbitrary clock, power or health

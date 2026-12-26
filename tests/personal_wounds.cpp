@@ -146,5 +146,39 @@ int main(){
     CHECK(!psychic_handoff.retire(psychic_owner.mark(),metabolism)&&!psychic_handoff.snapshot_live(psychic_source,psychic_owner.mark(),metabolism));
     auto recovered=psyche;recovered.psy_health_bits=meta::one;
     CHECK(psychic_handoff.retire(psychic_owner.mark(),recovered)&&psychic_handoff.snapshot(psychic_source)->members[0].state==recovered);
+    // V8 contains genuinely known independent native info presence, not a
+    // reconstruction of an older profile or a copy of the story actor.
+    auto survival=psyche;survival.survival=managed_survival::Snapshot{};
+    const auto v8=p::encode(*a,{5,survival});
+    CHECK(v8[4]==8&&v8[7]==7&&v8.size()==v6.size()+p::survival_bytes);
+    CHECK(p::decode(*a,v8)&&p::decode(*a,v8)->state==survival&&p::encode(*a,*p::decode(*a,v8))==v8);
+    CHECK(!p::decode(*a,v6)->state.survival&&p::encode(*a,*p::decode(*a,v6))==v6);
+    CHECK(!p::retains_survival_knowledge(survival,psyche)&&!p::retains_metabolism_knowledge(survival,psyche));
+    auto flags=survival;flags.survival->marked=12345;flags.survival->anabiotic=12900;
+    const auto flag_bytes=p::encode(*a,{5,flags});
+    CHECK(p::decode(*a,flag_bytes)->state==flags&&!p::decode(*b,flag_bytes));
+    auto future_counter=flags;future_counter.survival->counter=3;
+    CHECK(p::decode(*a,p::encode(*a,{5,future_counter}))->state==future_counter);
+    CHECK(!p::retains_survival_knowledge(future_counter,flags)); // counter is independently known
+    auto jacket=survival;jacket.items.push_back({99,p::Kind::jacket,1,1000,0});CHECK(p::exact_jacket_condition(jacket.items.back(),.84375f));
+    const auto jacket_v8=p::encode(*a,{5,jacket});
+    CHECK(jacket_v8[4]==8&&p::decode(*a,jacket_v8)->state==jacket);
+    const auto survival_at=psyche_at+p::psy_health_bytes;
+    auto bad_v8=v8;bad_v8[survival_at]=8;CHECK(!p::decode(*a,repair(bad_v8)));
+    bad_v8=v8;bad_v8[survival_at+1]=1;CHECK(!p::decode(*a,repair(bad_v8))); // absent marked time must be zero
+    bad_v8=v8;bad_v8[survival_at]=1;CHECK(!p::decode(*a,repair(bad_v8))); // positive row needs exact actual time
+    bad_v8=v8;bad_v8[7]=3;CHECK(!p::decode(*a,repair(bad_v8)));
+    auto incomplete_survival=survival;incomplete_survival.psy_health_bits.reset();CHECK(!p::valid(incomplete_survival));
+    for(std::size_t n=0;n<v8.size();++n)CHECK(!p::decode(*a,{v8.begin(),v8.begin()+n}));
+    CHECK(store.update(*a,4,survival).status==p::Status::updated&&store.join(*a,p::Arrival::returning).record->state==survival);
+    CHECK(store.update(*a,5,psyche).status==p::Status::conflict);
+    CHECK(!pending_inventory::legacy_state(survival));
+    const p::CheckpointKey independent{old.level,777,500};
+    CHECK(store.seal_checkpoint(profile,campaign,independent,{{*a,5,survival},{*b,1,legacy}}).status==p::Status::created);
+    CHECK(store.load_checkpoint(profile,campaign,independent).members[0].state==survival);
+    managed_supply::Handoff detached_info;const managed_supply::Source info_source{profile,campaign,independent,{*a,5,survival}};lifetime::Owner info_owner;
+    CHECK(detached_info.acquire(info_source,info_owner.mark())==survival);
+    CHECK(!detached_info.retire(info_owner.mark(),psyche)&&!detached_info.snapshot_live(info_source,info_owner.mark(),psyche));
+    CHECK(detached_info.retire(info_owner.mark(),survival));
     std::cout<<"PERSONAL_WOUNDS_OK V1/V2 unknown, V3 exact ordered wound words, malformed semantic/checksum lengths, V5 metabolism/V6 psyche, mixed immutable groups, no known->unknown downgrade\n";
 }

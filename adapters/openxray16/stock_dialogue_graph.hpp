@@ -161,6 +161,16 @@ inline bool valid(const Frame& f){
             if(d.reward&&!n->next.empty())return false;
             continue;
         }
+        if(!d.grant_prefix.empty()){
+            // Exactly the whole original ordered list: pure prefix flags
+            // FIRST, one actual task-bearing grant LAST. Never omit or
+            // reorder the original list or attach a scripted effect.
+            if(n->info!=d.grant_prefix.front().flag||n->more_info.size()!=d.grant_prefix.size()||
+               n->more_info.back()!=d.give_info||!n->action.empty()||!n->disable.empty()||
+               (!n->next.empty()&&!pure_closing_replies(f.graph,*n)))return false;
+            for(std::size_t i=1;i<d.grant_prefix.size();++i)if(d.grant_prefix[i].flag!=n->more_info[i-1])return false;
+            continue;
+        }
         if(d.kind==tq::Kind::story_sequence||d.conjunction_source){
             if(n->info.empty()||d.give_info!=n->info||!n->disable.empty()||
                (!n->action.empty()&&(!d.conjunction_source||(!d.reward&&!d.item_payment)))||

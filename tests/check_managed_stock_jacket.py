@@ -36,7 +36,7 @@ print('MANAGED_STOCK_JACKET_SOURCE_OK exact passive pristine native CStalkerOutf
 ordered(profile,'exact_jacket_condition(Item& row,float actual)','row.kind!=Kind::jacket','condition_word(actual)',
         'const bool jacket_wear=std::any_of','jacket_wear?7:r.state.psy_health_bits?6','r.state.wounds?1u:0u','r.state.metabolism?2u:0u','r.state.psy_health_bits?4u:0u',
         'const bool jacket_version=b[4]==7','metabolism_known=jacket_version?bool(b[7]&2)','psy_known=b[4]==6||(jacket_version&&bool(b[7]&4))',
-        '(!jacket_version||item->kind!=Kind::jacket)','jacket_wear!=jacket_version')
+        '((!jacket_version&&!survival_version)||item->kind!=Kind::jacket)','jacket_wear!=jacket_version')
 ordered(h,'personal::Item row_;','resources_exact()','personal::condition_float(row_)','personal::condition_word(GetCondition())!=personal::condition_word(*wear)',
         'm_HitTypeProtection[type]!=config_.protection[n]','GetDefHitTypeProtection(type)!=config_.protection[n]*GetCondition()',
         'SetCondition(*wear)','exact(const CSE_ALifeItem& e','logical!=row_.id','jacket_native::native_entity(e,config_,*wear)',

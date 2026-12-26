@@ -59,6 +59,7 @@ public:
     using WoundCapture=std::function<std::optional<std::optional<managed_wound::Snapshot>>() >;
     using MetabolismCapture=std::function<std::optional<std::optional<managed_metabolism::Snapshot>>() >;
     using PsyCapture=std::function<std::optional<std::optional<u32>>() >;
+    using SurvivalCapture=std::function<std::optional<std::optional<managed_survival::Snapshot>>() >;
     using Own=std::function<bool(const CSE_ALifeItem&,const Gate::ChildTicket&,const lifetime::Mark&)>;
     using Promote=std::function<std::optional<world_drop::Key>(CSE_ALifeItem&,const Gate::ChildTicket&,const lifetime::Mark&,const lifetime::Mark&,u32)>;
     // A one-shot local receipt only for a native owner-thread transaction.
@@ -97,6 +98,7 @@ private:
     WoundCapture wound_capture_;
     MetabolismCapture metabolism_capture_;
     PsyCapture psy_capture_;
+    SurvivalCapture survival_capture_;
     const CInifile* settings_{pSettings};
     static std::unique_ptr<LocalUnit> create_local(const resident_inventory::SupplyRecipe& r){
         switch(r.kind){
@@ -383,6 +385,10 @@ public:
         if(!attached_||!metabolism_capture_||psy_capture_||!read)return false;
         psy_capture_=std::move(read);return true;
     }
+    bool bind_survival_capture(SurvivalCapture read){
+        if(!attached_||!psy_capture_||survival_capture_||!read)return false;
+        survival_capture_=std::move(read);return true;
+    }
     bool link(const Assign& put,const Remove& remove,const Exact& actual={}){
         if(!shape_empty()||attached_||!put||!remove||!managed_state_ok(source_)||((source_.hand||source_.detector)&&!actual))return false;
         std::size_t n=0;
@@ -525,6 +531,12 @@ public:
             try{
                 const auto actual_psy=psy_capture_();if(!actual_psy||!shape(se_))return {};
                 s.psy_health_bits=*actual_psy;
+            }catch(...){return {};}
+        }
+        if(survival_capture_){
+            try{
+                const auto survival=survival_capture_();if(!survival||!shape(se_))return {};
+                s.survival=*survival;
             }catch(...){return {};}
         }
         return managed_state_ok(s)?std::optional<personal::State>{std::move(s)}:std::nullopt;
