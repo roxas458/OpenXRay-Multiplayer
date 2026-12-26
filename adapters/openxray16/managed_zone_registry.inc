@@ -11,15 +11,15 @@ bool queue_managed_zone(const CActor& target,const Observation& pose,u64 step,u6
     auto* r=zone_owner(target,pose,step);if(!r||!g_actor||!g_pGameLevel)return false;
     managed_zone_damage::Impact hit{serial,step,r->managed->damage_order+1,*kind,bone,power,{dir.x,dir.y,dir.z},secondary};
     if(!managed_zone_damage::valid(hit)||Level().Objects.net_Find(zone_object.ID())!=&zone_object)return false;
-    auto* zone=smart_cast<CMosquitoBald*>(const_cast<IGameObject*>(&zone_object));
+    auto* zone=smart_cast<CCustomZone*>(const_cast<IGameObject*>(&zone_object));
     const auto source=campaign_native::HostAgentSource::bind(*g_actor);
-    if(!zone||typeid(*zone)!=typeid(CMosquitoBald)||!source||zone->getDestroy()||!zone->getReady()||zone->H_Parent()||
+    if(!zone||!managed_zone_stock::family(*zone)||!source||zone->getDestroy()||!zone->getReady()||zone->H_Parent()||
        !zone->GetCForm()||!zone->IsEnabled()||(!secondary&&zone->ZoneState()!=CCustomZone::eZoneStateBlowout)||zone->GetHitType()!=type)return false;
     managed_zone_native::StockPulse pulse;
-    const bool witnessed=secondary?zone->OXRMP_ManagedSecondaryPulse(Device.dwFrame,pulse):zone->OXRMP_ManagedBlowout(Device.dwFrame,pulse);
+    const bool witnessed=managed_zone_stock::pulse(*zone,Device.dwFrame,secondary,pulse);
     if(!witnessed||pulse.secondary!=secondary||pulse.state!=u8(zone->ZoneState())||pulse.type!=static_cast<u16>(type))return false;
     const auto* cse=dynamic_cast<const CSE_ALifeAnomalousZone*>(server_.ID_to_entity(zone->ID()));
-    if(!cse||typeid(*cse)!=typeid(CSE_ALifeAnomalousZone)||!cse->m_bALifeControl||cse->m_owner_id!=u32(-1)||cse->m_tHitType!=type||
+    if(!cse||!managed_zone_stock::entity_matches(*zone,*cse)||!cse->m_bALifeControl||cse->m_owner_id!=u32(-1)||cse->m_tHitType!=type||
        cse->m_tClassID!=zone->GetClassId()||
        (cse->m_story_id!=INVALID_STORY_ID&&source->sim.story_objects().object(cse->m_story_id,true)!=cse)||
        !campaign_native::host_world_row(cse,&source->local,source->sim.objects().object(cse->ID,true),source->graph,

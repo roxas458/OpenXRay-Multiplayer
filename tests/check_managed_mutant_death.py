@@ -54,6 +54,39 @@ for path, sig, calls in (
 physics=prior[game/'CharacterPhysicsSupport.cpp'].decode()
 for token in ('m_EntityAlife.animation_movement_controlled()','ID_Cycle_Safe("death_init")','in_Hit(h,false)','m_eState==esDead','m_pPhysicsShell->isFullActive()','!m_PhysicMovementControl->CharacterExist()'):
     assert token in physics,token
-# Current target planner remains living-only until exact CSE/ALife and durable receipt are composed.
-assert 'after_hp<=0.f' in prior[game/'EntityCondition.cpp'].decode()
-print('Shared stock real corpse lifecycle is sealed behind native pre/post guards; terminal target still unadvertised')
+# Terminal preview uses stock last chance, not an HP-only fake death.
+condition=prior[game/'EntityCondition.cpp'].decode()
+for token in ('m_fKillHitTreshold','m_fLastChanceHealth','MIN_HEALTH','now.terminal()'):
+    assert token in condition.split('OXRMP_PreviewMutantNoWound',1)[1],token
+assert 'current.terminal()' in base and 'OXRMP_CommitGuestFatalLifecycle(hit)' in base
+native=(root/'adapters/openxray16/managed_projectile_native.hpp').read_text()
+receiver=native.split('class TargetReceiver final',1)[1].split('std::optional<managed_projectile::GuestTargetProbe> probe_guest_target',1)[0]
+for token in ('enum class Phase','Phase::local_dead','Phase::corpse','typeid(*now.entity)!=typeid(CSE_ALifeMonsterBase)','now.entity->m_tClassID!=CLSID_AI_BOAR','m_group_id','squad_members()','sim.graph().level()','level.object(','on_death(local->entity,nullptr)','NativeDeathWitness','OXRMP_ManagedFatalObserved()','m_game_death_time'):
+    assert token in receiver,token
+def ordered(s,*tokens):
+    i=0
+    for token in tokens:i=s.index(token,i)+len(token)
+ordered(receiver,'static managed_projectile::MutantCommit apply(','expected.terminal()','death_preflight(','enter_native_mutation(','OXRMP_CommitGuestCondition(','current(i,Phase::local_dead)','ai().alife().on_death(local->entity,nullptr)','current(i,Phase::corpse)','death_observed(')
+composite=(root/'adapters/openxray16/managed_guest_discharge_native.inc').read_text()
+ordered(composite,'TargetReceiver::reserve(','TargetReceiver::apply(','settle(std::move(receipt))','TargetReceiver::current(','TargetReceiver::death_receipt(','managed_attribution_commit(')
+for forbidden in ('KillEntity(', 'set_killer_id(', 'GE_ASSIGN_KILLER','GE_DIE','RELATION_REGISTRY('):
+    assert forbidden not in receiver,forbidden
+# The actual narrow stock server simulator death path does not dereference
+# the killer. The ordinary network game_sv path DOES, and is forbidden here.
+alife=(game/'alife_simulator_base2.cpp').read_text()
+stock_cse=(engine/'src/xrServerEntities/xrServer_Objects_ALife_Monsters.cpp').read_text()
+group=(game/'alife_online_offline_group.cpp').read_text()
+stock_death=function_body(stock_cse,'void CSE_ALifeCreatureAbstract::on_death(CSE_Abstract* killer)')
+assert 'm_game_death_time = ' in stock_death and 'fHealth = -1.f' in stock_death and 'killer' not in stock_death
+stock_sim=function_body(alife,'void CALifeSimulatorBase::on_death(CSE_Abstract* killed, CSE_Abstract* killer)')
+ordered(stock_sim,'creature->on_death(killer)','member->m_group_id == 0xffff','groups().object(member->m_group_id).notify_on_member_death(member)')
+stock_group=function_body(group,'void CSE_ALifeOnlineOfflineGroup::unregister_member(ALife::_OBJECT_ID member_id)')
+ordered(stock_group,'m_group_id = 0xffff','graph.update','scheduled().add','m_members.erase')
+assert 'world->Processing()' in physics and 'psDeviceFlags.test(mtPhysics)' in physics
+assert 'LL_GetBoneRoot()' in physics
+assert 'OXRMP_SetManagedFatalPending(true)' in base and 'if(observed)OXRMP_SetManagedFatalPending(false)' in base
+assert '!AlreadyDie() && !OXRMP_ManagedFatalPending()' in entity and '!AlreadyDie() && !OXRMP_ManagedFatalPending()' in alive
+assert 'm_oxrmp_fatal_pending=false' in entity and 'roster.emplace_back(row.first,address(row.second))' in receiver
+runtime=(root/'adapters/openxray16/party_rollback_runtime.inc').read_text()
+ordered(runtime,'managed_attribution_commit(','native_death&&after==-1.f&&native_death->matches(source,target)','managed_discharge_custody_current(source.transaction)','ledger().commit(')
+print('Shared stock real corpse lifecycle, exact CSE/ALife membership and durable native death proof, no raw killer event')

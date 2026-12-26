@@ -69,7 +69,7 @@ public:
             // original bullet again or duplicate material RNG/effects.
             auto impact=Level().BulletManager().OXRMP_ManagedDischarge(source,bullet,tx);
             if(!impact||!impact->serial_||!impact->target_.source.same(source)||!impact->transaction_.same(tx)||!source_current())return {};
-            const auto plan=TargetReceiver::prepare(*impact);if(!plan)return {};
+            const auto plan=TargetReceiver::prepare(*impact);if(!plan)return {}; // unsupported/miss or unproved terminal scope is unchanged
             auto attribution=TargetReceiver::reserve(*impact,member,lease,*plan,tx);if(!attribution)return {};
             // Every exception or uncertain result after reservation freezes
             // that exact ledger, unless we explicitly proved pre-write denial.
@@ -81,7 +81,8 @@ public:
             } guard{*attribution};
             const auto deny_unused=[&]{return party_rollback::managed_attribution_cancel(*attribution)?DischargeOutcome{}:recovery();};
             if(!source_current())return deny_unused();
-            const auto applied=TargetReceiver::apply(*impact,*plan,member,lease,*attribution,tx);
+            std::optional<TargetReceiver::DeathPlan> death;
+            const auto applied=TargetReceiver::apply(*impact,*plan,member,lease,*attribution,tx,&death);
             using MC=managed_projectile::MutantCommit;
             if(applied==MC::denied)return deny_unused();
             if(applied!=MC::applied)return recovery();
@@ -96,16 +97,20 @@ public:
             // stock prepare/pop and complete native bag readback. Its unique
             // gear journal is still held here. Reborrow both live source and
             // actual canonical target AFTER that independent native mutation.
-            const auto target=TargetReceiver::current(*impact);
-            if(!target||!target->body->g_Alive()||target->body->GetfHealth()!=plan->after_health||
-               target->body->conditions().GetPower()!=plan->after_power||target->entity->get_health()!=plan->after_health||
+            if(plan->terminal()!=death.has_value())return recovery();
+            const auto target=TargetReceiver::current(*impact,death?TargetReceiver::Phase::corpse:TargetReceiver::Phase::living);
+            const float final_health=death?-1.f:plan->after_health;
+            if(!target||bool(target->body->g_Alive())==death.has_value()||target->body->GetfHealth()!=final_health||
+               target->body->conditions().GetPower()!=plan->after_power||target->entity->get_health()!=final_health||
                target->entity->get_killer_id()!=UINT16_MAX)return recovery();
             const auto stamp=TargetReceiver::attribution_stamp(*impact,lease,*target,tx);
             if(!stamp||!managed_guest_attribution::ledger().matches(*attribution,member,stamp->source,stamp->target,plan->before_health))return recovery();
+            const auto witnessed=death?TargetReceiver::death_receipt(*impact,*death,*stamp):std::nullopt;
+            if(death&&!witnessed)return recovery();
             // LAST durable commit, while the actual independent PM custody
             // journal is still active. Registry releases that exact gear
             // reservation only after this receipt is returned as applied.
-            auto committed=party_rollback::managed_attribution_commit(*attribution,stamp->source,stamp->target,target->body->GetfHealth(),true);
+            auto committed=party_rollback::managed_attribution_commit(*attribution,stamp->source,stamp->target,target->body->GetfHealth(),!death,witnessed?&*witnessed:nullptr);
             if(!committed)return recovery();
             return {DischargeStatus::applied,impact->serial_,std::move(committed)};
         }catch(...){

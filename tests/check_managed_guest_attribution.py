@@ -38,7 +38,8 @@ assert 'static Ledger value' in ledger and 'thread_local Ledger' not in ledger
 for token in ('struct NativeDeath {','std::optional<NativeDeath> death','death_row_size','r.after==-1.f','r.death.has_value()','entry.death=','death.game_time','death.level_time','NativeDeathWitness','friend class ::oxrmp::managed_projectile_native::TargetReceiver'):
     assert token in ledger, token
 ordered(ledger,'std::optional<Receipt> commit(','receipt.after=actual_after','receipt.death=death','!actual_alive&&!death','valid(receipt)','push_back')
-assert 'if(context&&alive&&pending_inventory::managed_discharge_custody_current(source.transaction))' in rollback # no unverified stock death activation
+assert 'native_death&&after==-1.f&&native_death->matches(source,target)' in rollback
+assert 'if(context&&observed&&source.domain==managed_guest_attribution::SourceDomain::gear&&pending_inventory::managed_discharge_custody_current(source.transaction))' in rollback # actual sealed stock death only
 assert 'source.role' not in receipt and 'destroy_revision' in ledger and 'life_.mark().same(a.owner_)' in ledger
 assert 'retired_history_->lease.alive()&&retired_history_->role.alive()' in ledger
 assert 'managed_guest_attribution::ledger().faulted()' in between(rollback,'bool recovery_required()','bool blocks_travel()')

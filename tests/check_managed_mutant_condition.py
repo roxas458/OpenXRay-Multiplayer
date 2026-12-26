@@ -19,7 +19,7 @@ plan=base.split('bool CBaseMonster::OXRMP_PlanGuestCondition',1)[1].split('oxrmp
 for token in ('typeid(*this)!=typeid(CAI_Boar)','m_critical_wound_threshold>=0.f','story_id()!=INVALID_STORY_ID','OXRMP_NoCombatCallbacks()','OXRMP_StockSkin(&hit)','if (hit.add_wound) return false','CDamageManager::HitScale','OXRMP_PreviewMutantNoWound'):
     assert token in plan,token
 preview=cond.split('bool CEntityCondition::OXRMP_PreviewMutantNoWound(',1)[1].split('bool CEntityCondition::OXRMP_CommitMutantNoWound',1)[0]
-for token in ('typeid(*this)!=typeid(CEntityCondition)','m_pWho || m_iWhoID','!m_WoundVector.empty()','m_fDeltaHealth!=0.f','m_fDeltaPower!=0.f','m_booster_influences.empty()','ItemFromSlot(OUTFIT_SLOT)','GetHitImmunity(ALife::eHitTypeFireWound)','after_hp<=0.f'):
+for token in ('typeid(*this)!=typeid(CEntityCondition)','m_pWho || m_iWhoID','!m_WoundVector.empty()','m_fDeltaHealth!=0.f','m_fDeltaPower!=0.f','m_booster_influences.empty()','ItemFromSlot(OUTFIT_SLOT)','GetHitImmunity(ALife::eHitTypeFireWound)','m_fKillHitTreshold','m_fLastChanceHealth','MIN_HEALTH'):
     assert token in preview,token
 commit=cond.split('bool CEntityCondition::OXRMP_CommitMutantNoWound(',1)[1].split('CWound* CEntityCondition::ConditionHit(SHit* pHDS)',1)[0]
 for token in ('OXRMP_PreviewMutantNoWound','ConditionHit(&hit)','OXRMP_CommitHealthPowerDeltas','OXRMP_ClampHealthPower','restore();return false','GetHealth()!=now.after_health'):
@@ -43,4 +43,4 @@ composite=(root/'adapters/openxray16/managed_guest_discharge_native.inc').read_t
 composite=composite[composite.index('static DischargeOutcome execute('):]
 assert composite.index('TargetReceiver::reserve(')<composite.index('TargetReceiver::apply(')<composite.index('settle(std::move(receipt))')<composite.index('managed_attribution_commit(')
 assert 'GE_HIT(' not in composite and 'KillEntity(' not in composite
-print('Pinned native boar condition: exact stock skin/bone/HP-power path, no wound/kill/callback, exact composite stock receiver only')
+print('Pinned native boar condition: exact stock skin/bone/HP-power path, no wound or raw killer callback, exact composite stock receiver only')

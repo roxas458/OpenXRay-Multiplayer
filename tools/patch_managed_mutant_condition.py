@@ -57,8 +57,20 @@ namespace oxrmp::managed_projectile {struct MutantCondition;}
     // Preview only; actual mutation always calls ConditionHit.
     float effective=hit.power; effective*=immunity;
     const float lost=effective*m_fHealthHitPart*hs, power_loss=effective*m_fPowerHitPart;
-    const float after_hp=hp-lost, after_power=std::max(0.f,power-power_loss);
-    if (!std::isfinite(lost)||!std::isfinite(power_loss)||lost<=0.f||power_loss<0.f||!std::isfinite(after_hp)||after_hp<=0.f||after_hp>=hp||!std::isfinite(after_power)) return false;
+    const float raw_hp=hp-lost;
+    if(!std::isfinite(lost)||!std::isfinite(power_loss)||lost<=0.f||power_loss<0.f||!std::isfinite(raw_hp)||
+       !std::isfinite(m_fKillHitTreshold)||!std::isfinite(m_fLastChanceHealth)||!std::isfinite(m_fInvulnerableTimeDelta)||
+       m_fInvulnerableTimeDelta<0.f)return false;
+    // The pinned stock OXRMP_CommitHealthPowerDeltas branch may leave
+    // last-chance health instead of death; reflect it, never infer from
+    // raw projectile power. Apply the same stock health/power clamps.
+    float expected_health=raw_hp;
+    if(hp>m_fKillHitTreshold&&raw_hp<0.f){
+        if(!std::isfinite(Device.fTimeGlobal+m_fInvulnerableTimeDelta))return false;
+        expected_health=m_fLastChanceHealth;
+    }
+    const float after_hp=(std::max)(MIN_HEALTH,(std::min)(health_max,expected_health)), after_power=(std::max)(0.f,power-power_loss);
+    if(!std::isfinite(after_hp)||after_hp>=hp||!std::isfinite(after_power))return false;
     out={hp,power,after_hp,after_power,hit.power,hit.armor_piercing,hs,ws,lost,power_loss,hit.impulse};
     return out.valid();
 }
@@ -83,7 +95,7 @@ bool CEntityCondition::OXRMP_CommitMutantNoWound(CEntityAlive& target,SHit& hit,
         m_fDeltaHealth!=-now.health_loss || m_fDeltaPower!=-now.power_loss) {restore();return false;}
     SetConditionDeltaTime(0.f);
     OXRMP_CommitHealthPowerDeltas();m_fDeltaHealth=0.f;m_fDeltaPower=0.f;OXRMP_ClampHealthPower();
-    if (!target.g_Alive()||GetHealth()!=now.after_health||GetPower()!=now.after_power||m_pWho||m_iWhoID||!m_WoundVector.empty()){restore();return false;}
+    if (bool(target.g_Alive())==now.terminal()||GetHealth()!=now.after_health||GetPower()!=now.after_power||m_pWho||m_iWhoID||!m_WoundVector.empty()){restore();return false;}
     return true;
 }
 
@@ -132,7 +144,7 @@ bool CBaseMonster::OXRMP_PlanGuestCondition(const SHit& actual,oxrmp::managed_pr
     SHit hit=actual;OXRMP_StockSkin(&hit);
     if (hit.add_wound) return false; // penetration/wound/bleed needs separate durable attribution
     float hs{},ws{};CDamageManager::HitScale(hit.boneID,hs,ws,hit.aim_bullet);
-    return conditions().OXRMP_PreviewMutantNoWound(*this,hit,hs,ws,result);
+    return conditions().OXRMP_PreviewMutantNoWound(*this,hit,hs,ws,result)&&(!result.terminal()||OXRMP_ManagedFatalReady());
 }
 
 oxrmp::managed_projectile::MutantCommit CBaseMonster::OXRMP_CommitGuestCondition(const SHit& actual,const oxrmp::managed_projectile::MutantCondition& expected)
@@ -143,7 +155,21 @@ oxrmp::managed_projectile::MutantCommit CBaseMonster::OXRMP_CommitGuestCondition
     SHit hit=actual;OXRMP_StockSkin(&hit);
     // Only the future exact owner-frame TargetReceiver may call this,
     // after reserving the genuine source/target transaction. Fault != retry.
-    if(!conditions().OXRMP_CommitMutantNoWound(*this,hit,current)||!m_pPhysics_support||!m_pPhysics_support->OXRMP_ManagedNonlethalReady(this)||!OXRMP_NoCombatCallbacks())return MutantCommit::fault;
+    if(current.terminal())OXRMP_SetManagedFatalPending(true);
+    if(!conditions().OXRMP_CommitMutantNoWound(*this,hit,current)||!m_pPhysics_support||!OXRMP_NoCombatCallbacks()){
+        // Stock condition restored a living body or the admitted actual
+        // terminal state is unresolved; never synthesize its killer.
+        if(g_Alive()&&current.terminal())OXRMP_SetManagedFatalPending(false);
+        return MutantCommit::fault;
+    }
+    if(current.terminal()){
+        // Complete the original physical death immediately, before the stock
+        // scheduler can misattribute the dead body to itself. No generic Die.
+        const bool observed=OXRMP_CommitGuestFatalLifecycle(hit)&&conditions().GetPower()==current.after_power;
+        if(observed)OXRMP_SetManagedFatalPending(false);
+        return observed?MutantCommit::applied:MutantCommit::fault;
+    }
+    if(!m_pPhysics_support->OXRMP_ManagedNonlethalReady(this))return MutantCommit::fault;
     // Exact ordinary CEntity::Hit ordering, sanitized source only. Stock
     // boar HitSignal plays actual damage FX/sound, morale and null hit memory;
     // stock PHHit stores the actual sanitized hit for native physics.
@@ -195,7 +221,10 @@ void CControlAnimationBase::FX_Play(EHitSide side, float amount)''')
     void OXRMP_StockDeathBody();
     bool OXRMP_DeathBodyReady() const;
     bool OXRMP_DeathBodyObserved() const;
+    bool OXRMP_ManagedFatalPending() const noexcept{return m_oxrmp_fatal_pending;}
+    void OXRMP_SetManagedFatalPending(bool pending) noexcept{m_oxrmp_fatal_pending=pending;}
 private:
+    bool m_oxrmp_fatal_pending=false; // only this actual body; never serialized
     bool OXRMP_DeathMembership(bool expected) const;
     bool m_registered_member;''')
     edit('Entity.cpp',b'void CEntity::Die(IGameObject* who)\n{',b'''bool CEntity::OXRMP_DeathMembership(bool expected) const
@@ -228,6 +257,13 @@ void CEntity::Die(IGameObject* who)
 }
 void CEntity::OXRMP_StockDeathBody()
 {''')
+    # If the admitted native terminal operation faults after HP crossed
+    # zero but before the original local death timestamp, preserve its
+    # uncertainty. The ordinary self-kill fallback must not manufacture a
+    # killer while the previous verified checkpoint is required.
+    edit('Entity.cpp',b'    if (Local() && !g_Alive() && !AlreadyDie() && (m_killer_id == ALife::_OBJECT_ID(-1)))',b'    if (Local() && !g_Alive() && !AlreadyDie() && !OXRMP_ManagedFatalPending() && (m_killer_id == ALife::_OBJECT_ID(-1)))')
+    edit('Entity.cpp',b'    m_level_death_time = 0;\n    m_game_death_time = 0;',b'    m_level_death_time = 0;\n    m_game_death_time = 0;\n    m_oxrmp_fatal_pending=false;')
+    edit('entity_alive.cpp',b'    if (Local() && !g_Alive() && !AlreadyDie())',b'    if (Local() && !g_Alive() && !AlreadyDie() && !OXRMP_ManagedFatalPending())')
     edit('entity_alive.h',b'    virtual void Die(IGameObject* who);',b'''    virtual void Die(IGameObject* who);
 protected:
     void OXRMP_StockDeathPhysical();
@@ -276,7 +312,9 @@ void CMonsterSquadManager::remove_member(u8 team_id, u8 squad_id, u8 group_id, C
     edit('CharacterPhysicsSupport.cpp',b'const u32 hit_valide_time = 1000;',b'''const u32 hit_valide_time = 1000;
 bool CCharacterPhysicsSupport::OXRMP_ManagedFatalReady(const CEntityAlive* owner) const noexcept
 {
-    if(!OXRMP_ManagedNonlethalReady(owner)||!Device.dwTimeGlobal||Device.dwTimeGlobal>u32(-1)-hit_valide_time||
+    auto* world=physics_world();
+    if(!world||world->Processing()||psDeviceFlags.test(mtPhysics)||!OXRMP_ManagedNonlethalReady(owner)||
+        !Device.dwTimeGlobal||Device.dwTimeGlobal>u32(-1)-hit_valide_time||
         m_EntityAlife.animation_movement_controlled()||!m_EntityAlife.Visual())return false;
     // Ordinary stock CreateShell lazily constructs the physics skeleton.
     // Prove the existing actual rig; do not require a separate prebuilt corpse.
@@ -286,7 +324,9 @@ bool CCharacterPhysicsSupport::OXRMP_ManagedFatalReady(const CEntityAlive* owner
 }
 bool CCharacterPhysicsSupport::OXRMP_ManagedFatalPrime(const CEntityAlive* owner,SHit& h) noexcept
 {
-    if(owner!=&m_EntityAlife||owner->g_Alive()||m_eType!=etBitting||m_eState!=esAlive||m_pPhysicsShell||
+    auto* world=physics_world();
+    if(!world||world->Processing()||psDeviceFlags.test(mtPhysics)||owner!=&m_EntityAlife||owner->g_Alive()||
+        m_eType!=etBitting||m_eState!=esAlive||m_pPhysicsShell||
         !m_PhysicMovementControl||!m_PhysicMovementControl->CharacterExist()||
         m_flags.test(fl_block_hit)||m_flags.test(fl_death_anim_on)||m_interactive_motion||
         !Device.dwTimeGlobal||Device.dwTimeGlobal>u32(-1)-hit_valide_time||

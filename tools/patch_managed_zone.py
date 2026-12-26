@@ -1,6 +1,9 @@
 """Exact original primary/secondary anomaly callbacks, no private Feel::Touch enrollment."""
 def edits(engine,prior):
     zone=engine/'src/xrGame/CustomZone.cpp'
+    zone_header=engine/'src/xrGame/CustomZone.h'
+    hairs=engine/'src/xrGame/HairsZone.cpp'
+    hairs_header=engine/'src/xrGame/HairsZone.h'
     mosquito=engine/'src/xrGame/MosquitoBald.cpp'
     header=engine/'src/xrGame/MosquitoBald.h'
     def patch(path,changes):
@@ -82,7 +85,118 @@ def edits(engine,prior):
         }
     }
 }'''
+    hairs_affect=b'''void CHairsZone::Affect(SZoneObjectInfo* O)
+{
+    CPhysicsShellHolder* pGameObject = smart_cast<CPhysicsShellHolder*>(O->object);
+    if (!pGameObject)
+        return;
+
+    if (O->zone_ignore)
+        return;
+
+    Fvector P;
+    XFORM().transform_tiny(P, GetCForm()->getSphere().P);
+
+    Fvector hit_dir;
+    hit_dir.set(::Random.randF(-.5f, .5f), ::Random.randF(.0f, 1.f), ::Random.randF(-.5f, .5f));
+    hit_dir.normalize();
+
+    Fvector position_in_bone_space;
+
+    P.y = pGameObject->Position().y;
+
+    float power = Power(pGameObject->Position().distance_to(P), Radius());
+    float impulse = m_fHitImpulseScale * power * pGameObject->GetMass();
+
+    if (power > 0.01f)
+    {
+        position_in_bone_space.set(0.f, 0.f, 0.f);
+
+        CreateHit(pGameObject->ID(), ID(), hit_dir, power, 0, position_in_bone_space, impulse, m_eHitTypeBlowout);
+
+        PlayHitParticles(pGameObject);
+    }
+}'''
+    hairs_awake=b'''void CHairsZone::CheckForAwaking()
+{
+    for (auto it = m_ObjectInfoMap.begin(); m_ObjectInfoMap.end() != it; ++it)
+    {
+        IGameObject* pObject = (*it).object;
+        if (!pObject)
+            continue;
+
+        CEntityAlive* pEnt = smart_cast<CEntityAlive*>(pObject);
+        if (pEnt)
+        {
+            float sp = pEnt->character_physics_support()->movement()->GetVelocityActual();
+            if (sp > m_min_speed_to_react)
+            {
+                SwitchZoneState(eZoneStateAwaking);
+                return;
+            }
+        }
+    }
+}'''
     return {
+        zone_header:patch(zone_header,[(b'#include "xrEngine/Feel_Touch.h"',b'#include "xrEngine/Feel_Touch.h"\n#include "managed_zone_hooks.hpp"'),
+            (b'    IC ALife::EHitType GetHitType() { return m_eHitTypeBlowout; }',b'''    IC ALife::EHitType GetHitType() { return m_eHitTypeBlowout; }
+    // Read-only actual stock geometry/phase/recipe shared by exact supported
+    // concrete classes, called only after independent host CSE/role proof.
+    bool OXRMP_ManagedTouch(CActor& target);
+    bool OXRMP_ManagedActivationReady(bool allow_secondary);
+    bool OXRMP_ManagedPrimaryPulse(u32 frame,oxrmp::managed_zone_native::StockPulse& pulse) const;''')]),
+        hairs_header:patch(hairs_header,[(b'#include "ZoneVisual.h"',b'#include "ZoneVisual.h"\nclass CPhysicsShellHolder;'),(b'    virtual void Affect(SZoneObjectInfo* O);',b'''    virtual void Affect(SZoneObjectInfo* O);
+    bool OXRMP_ManagedHairsContact(CActor& target,bool awakens,float actual_speed);
+    bool OXRMP_HairsHit(CPhysicsShellHolder& target,Fvector& hit_dir,float& power,float& impulse);''')]),
+        hairs:patch(hairs,[(b'#include "HairsZone.h"',b'#include "HairsZone.h"\n#include "Actor.h"\n#include "managed_zone_hooks.hpp"\n#include <cmath>'),
+            (hairs_awake,hairs_awake[:-1]+b'''    // The original moving-object decision above is unchanged. The
+    // exact current private native body may be an additional eligible
+    // genuine stock contact, never inserted into this map.
+    if(oxrmp::managed_zone_native::hairs_awaking_contact(*this))
+        SwitchZoneState(eZoneStateAwaking);
+}'''),
+            (hairs_affect,b'''bool CHairsZone::OXRMP_ManagedHairsContact(CActor& target,bool awakens,float actual_speed)
+{
+    if(!OXRMP_ManagedActivationReady(false)||!OXRMP_ManagedTouch(target)||
+       !std::isfinite(m_min_speed_to_react)||m_min_speed_to_react<0.f)return false;
+    // The ordinary active census is independent of motion. Only the
+    // original CheckForAwaking override requires this stock velocity test.
+    return !awakens||(std::isfinite(actual_speed)&&actual_speed>=0.f&&actual_speed>m_min_speed_to_react);
+}
+
+bool CHairsZone::OXRMP_HairsHit(CPhysicsShellHolder& target,Fvector& hit_dir,float& power,float& impulse)
+{
+    Fvector P;
+    XFORM().transform_tiny(P, GetCForm()->getSphere().P);
+    hit_dir.set(::Random.randF(-.5f,.5f),::Random.randF(.0f,1.f),::Random.randF(-.5f,.5f));
+    hit_dir.normalize();
+    // Exactly CHairsZone's stock horizontal power falloff, NOT common
+    // mosquito-bald distance minus target radius.
+    P.y=target.Position().y;
+    power=Power(target.Position().distance_to(P),Radius());
+    impulse=m_fHitImpulseScale*power*target.GetMass();
+    return power>0.01f;
+}
+
+void CHairsZone::Affect(SZoneObjectInfo* O)
+{
+    CPhysicsShellHolder* pGameObject = smart_cast<CPhysicsShellHolder*>(O->object);
+    if (!pGameObject)
+        return;
+
+    if (O->zone_ignore)
+        return;
+
+    Fvector hit_dir;
+    float power,impulse;
+    if(OXRMP_HairsHit(*pGameObject,hit_dir,power,impulse))
+    {
+        Fvector position_in_bone_space;
+        position_in_bone_space.set(0.f, 0.f, 0.f);
+        CreateHit(pGameObject->ID(), ID(), hit_dir, power, 0, position_in_bone_space, impulse, m_eHitTypeBlowout);
+        PlayHitParticles(pGameObject);
+    }
+}''')]),
         header:patch(header,[(b'#include "CustomZone.h"',b'#include "CustomZone.h"\n#include "managed_zone_hooks.hpp"\nclass CPhysicsShellHolder;'),
             (b'    virtual void Affect(SZoneObjectInfo* O);',b'''    virtual void Affect(SZoneObjectInfo* O);
     // Shared original primary hit calculation; managed path only consumes the
@@ -90,7 +204,6 @@ def edits(engine,prior):
     bool OXRMP_PrimaryHit(CPhysicsShellHolder& target, Fvector& hit_dir, float& power, float& impulse);
     bool OXRMP_ManagedBlowout(u32 frame, oxrmp::managed_zone_native::StockPulse& pulse) const;
     bool OXRMP_ManagedActiveContact(CActor& target);
-    bool OXRMP_ManagedTouch(CActor& target);
     bool OXRMP_SecondaryHit(CPhysicsShellHolder& target,Fvector& hit_dir,float& power,float& impulse);
     bool OXRMP_ManagedSecondaryPulse(u32 frame,oxrmp::managed_zone_native::StockPulse& pulse) const;'''),(b'    bool m_bLastBlowoutUpdate;',b'''    bool m_bLastBlowoutUpdate;
     // Local witness minted only after the actual stock secondary loop returns
@@ -98,32 +211,8 @@ def edits(engine,prior):
     u32 m_oxrmp_secondary_frame{};
     u32 m_oxrmp_secondary_time{};
     bool m_oxrmp_secondary_completed{};''')]),
-        zone:patch(zone,[(b'#include "CustomZone.h"',b'#include "CustomZone.h"\n#include "managed_zone_hooks.hpp"'),
-            (b'''        if (eZoneStateIdle == m_eZoneState)
-            CheckForAwaking();''',b'''        // Stock contact census starts fresh every schedule pass. The
-        // protected companion is never entered in Feel::Touch or ObjectInfoMap.
-        // A genuine current accepted contact contributes only the ordinary
-        // native active flag. The original state machine owns all phase events.
-        if (!m_zone_flags.test(eZoneIsActive) && oxrmp::managed_zone_native::active_contact(*this))
-            m_zone_flags.set(eZoneIsActive, TRUE);
-
-        if (eZoneStateIdle == m_eZoneState)
-            CheckForAwaking();'''),
-            (b'''        if (!(*it).object->getDestroy())
-            Affect(&(*it));
-    }
-}
-
-void CCustomZone::UpdateBlowout()''',b'''        if (!(*it).object->getDestroy())
-            Affect(&(*it));
-    }
-    // Same real stock phase/frame pulse, after all ordinary stock objects.
-    // The local native companion is never added to m_ObjectInfoMap.
-    oxrmp::managed_zone_native::pulse(*this);
-}
-
-void CCustomZone::UpdateBlowout()''')]),
-        mosquito:patch(mosquito,[(b'#include "PhysicsShellHolder.h"',b'#include "PhysicsShellHolder.h"\n#include "Actor.h"\n#include <algorithm>\n#include <cmath>'),(affect,b'''bool CMosquitoBald::OXRMP_ManagedActiveContact(CActor& target)
+        zone:patch(zone,[(b'#include "CustomZone.h"',b'#include "CustomZone.h"\n#include "managed_zone_hooks.hpp"\n#include <algorithm>\n#include <cmath>'),
+            (b'bool CCustomZone::feel_touch_contact(IGameObject* O)',b'''bool CCustomZone::OXRMP_ManagedActivationReady(bool allow_secondary)
 {
     // Do not awaken moving, scripted, one-shot or artefact-spawning
     // behavior. Exact type/ALife and current solved owner are checked by
@@ -141,7 +230,7 @@ void CCustomZone::UpdateBlowout()''')]),
         m_StateTime[eZoneStateAwaking] < 0 || m_StateTime[eZoneStateBlowout] <= 0 ||
         m_StateTime[eZoneStateAccumulate] < 0 || m_dwBlowoutExplosionTime >= u32(m_StateTime[eZoneStateBlowout]))
         return false;
-    if (m_zone_flags.test(eUseSecondaryHit) && (!std::isfinite(m_fSecondaryHitPower) ||
+    if (m_zone_flags.test(eUseSecondaryHit) && (!allow_secondary || !std::isfinite(m_fSecondaryHitPower) ||
         m_fSecondaryHitPower < 0.f || m_fSecondaryHitPower > 1000.f))
         return false;
     switch (m_eHitTypeBlowout)
@@ -152,10 +241,10 @@ void CCustomZone::UpdateBlowout()''')]),
     case ALife::eHitTypeShock: break;
     default: return false;
     }
-    return OXRMP_ManagedTouch(target);
+    return true;
 }
 
-bool CMosquitoBald::OXRMP_ManagedTouch(CActor& target)
+bool CCustomZone::OXRMP_ManagedTouch(CActor& target)
 {
     if (!IsEnabled() || !target.g_Alive() || target.getDestroy() ||
         !target.getReady() || target.H_Parent())
@@ -183,10 +272,9 @@ bool CMosquitoBald::OXRMP_ManagedTouch(CActor& target)
     return _valid(body.P) && sphere.intersect(body) && feel_touch_contact(&target);
 }
 
-bool CMosquitoBald::OXRMP_ManagedBlowout(u32 frame, oxrmp::managed_zone_native::StockPulse& pulse) const
+bool CCustomZone::OXRMP_ManagedPrimaryPulse(u32 frame, oxrmp::managed_zone_native::StockPulse& pulse) const
 {
     if (m_dwAffectFrameNum != frame || Device.dwFrame != frame || Device.dwPrecacheFrame ||
-        (m_oxrmp_secondary_completed && m_oxrmp_secondary_frame == frame && m_oxrmp_secondary_time == Device.dwTimeGlobal) ||
         m_eZoneState != eZoneStateBlowout || m_owner_id != u32(-1) ||
         m_iPreviousStateTime < 0 || m_iStateTime <= m_iPreviousStateTime ||
         m_dwBlowoutExplosionTime < u32(m_iPreviousStateTime) || m_dwBlowoutExplosionTime >= u32(m_iStateTime))
@@ -203,6 +291,42 @@ bool CMosquitoBald::OXRMP_ManagedBlowout(u32 frame, oxrmp::managed_zone_native::
     pulse = {u32(m_iPreviousStateTime), u32(m_iStateTime), m_dwBlowoutExplosionTime, u16(m_eHitTypeBlowout),
         !!m_zone_flags.test(eIgnoreSmall), {m_fMaxPower, m_fAttenuation, m_fEffectiveRadius, m_fHitImpulseScale}, false, u8(m_eZoneState)};
     return true;
+}
+
+bool CCustomZone::feel_touch_contact(IGameObject* O)'''),
+            (b'''        if (eZoneStateIdle == m_eZoneState)
+            CheckForAwaking();''',b'''        // Stock contact census starts fresh every schedule pass. The
+        // protected companion is never entered in Feel::Touch or ObjectInfoMap.
+        // A genuine current accepted contact contributes only the ordinary
+        // native active flag. The original state machine owns all phase events.
+        if (!m_zone_flags.test(eZoneIsActive) && oxrmp::managed_zone_native::active_contact(*this))
+            m_zone_flags.set(eZoneIsActive, TRUE);
+
+        if (eZoneStateIdle == m_eZoneState)
+            CheckForAwaking();'''),
+            (b'''        if (!(*it).object->getDestroy())
+            Affect(&(*it));
+    }
+}
+
+void CCustomZone::UpdateBlowout()''',b'''        if (!(*it).object->getDestroy())
+            Affect(&(*it));
+    }
+    // Same real stock phase/frame pulse, after all ordinary stock objects.
+    // The local native companion is never added to m_ObjectInfoMap.
+    oxrmp::managed_zone_native::pulse(*this);
+}
+
+void CCustomZone::UpdateBlowout()''')]),
+        mosquito:patch(mosquito,[(b'#include "PhysicsShellHolder.h"',b'#include "PhysicsShellHolder.h"\n#include "Actor.h"\n#include <algorithm>\n#include <cmath>'),(affect,b'''bool CMosquitoBald::OXRMP_ManagedActiveContact(CActor& target)
+{
+    return OXRMP_ManagedActivationReady(true)&&OXRMP_ManagedTouch(target);
+}
+
+bool CMosquitoBald::OXRMP_ManagedBlowout(u32 frame,oxrmp::managed_zone_native::StockPulse& pulse) const
+{
+    if(m_oxrmp_secondary_completed&&m_oxrmp_secondary_frame==frame&&m_oxrmp_secondary_time==Device.dwTimeGlobal)return false;
+    return OXRMP_ManagedPrimaryPulse(frame,pulse);
 }
 
 bool CMosquitoBald::OXRMP_ManagedSecondaryPulse(u32 frame,oxrmp::managed_zone_native::StockPulse& pulse) const

@@ -38,3 +38,6 @@ assert 'enum class SourceDomain' in ledger and 'domain==x.domain' in ledger
 recovery=(root/'adapters/openxray16/party_rollback_runtime.inc').read_text()
 assert 'managed_attribution_begin_flight(' in recovery and 'managed_attribution_commit_flight(' in recovery and 'OXRMP_ManagedFlightAttributionCurrent(' in recovery
 print('MANAGED_DELAYED_FLIGHT_CONTACT_SOURCE_OK actual paid flight identity, stock dynamic impact, one native durable target transaction')
+
+assert "source.domain!=managed_guest_attribution::SourceDomain::gear" in recovery
+assert "source.domain==managed_guest_attribution::SourceDomain::gear" in recovery

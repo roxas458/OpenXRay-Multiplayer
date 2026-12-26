@@ -10,6 +10,7 @@ zone=result[pin/'src/xrGame/CustomZone.cpp'].decode()
 mosq=result[pin/'src/xrGame/MosquitoBald.cpp'].decode()
 header=result[pin/'src/xrGame/MosquitoBald.h'].decode()
 source=(root/'adapters/openxray16/managed_zone_native.hpp').read_text()
+closed=(root/'adapters/openxray16/managed_zone_stock_native.hpp').read_text()
 impl=(root/'adapters/openxray16/runtime_impl.hpp').read_text()
 # Original scheduler/phase and duplicate-frame gate remain; exactly one hook
 # after the ordinary object's original Affect loop.
@@ -23,9 +24,9 @@ assert 'OXRMP_PrimaryHit(*pGameObject' in stock and 'CreateHit(pGameObject->ID()
 assert 'm_iPreviousStateTime' in mosq and 'm_dwAffectFrameNum != frame' in mosq and 'm_owner_id != u32(-1)' in mosq
 assert mosq.count('power = Power(dist > 0.f ? dist : 0.f, Radius());')==1
 assert 'visit_managed_attention' in source and 'managed_zone_ready' in source and 'record_managed_zone' in source
-assert 'current_zone->OXRMP_ManagedTouch' in source and 'feel_touch_contact(&target)' in mosq
-assert 'zone->OXRMP_PrimaryHit' in source and 'zone->OXRMP_SecondaryHit' in source
-assert 'typeid(zone)!=typeid(CMosquitoBald)' in source and 'CSE_ALifeAnomalousZone' in source and 'host_world_row' in source
+assert 'current_zone->OXRMP_ManagedTouch' in source and 'feel_touch_contact(&target)' in zone
+assert 'managed_zone_stock::power(*zone' in source and 'common.OXRMP_PrimaryHit' in closed and 'common.OXRMP_SecondaryHit' in closed
+assert 'typeid(zone)==typeid(CMosquitoBald)' in closed and 'typeid(entity)==typeid(CSE_ALifeAnomalousZone)' in closed and 'host_world_row' in source
 assert 'physics_world()->StepsNum()' in source and 'p.step==solved.step' in source and 'p.frame!=Device.dwFrame' in source
 assert 'm_ObjectInfoMap' not in source and 'feel_touch_new' not in source and 'GE_HIT' not in source
 assert 'checkpoint_clear()' in source and 'stock_destroyed()' in source
@@ -50,5 +51,33 @@ proof=mosq.split('bool CMosquitoBald::OXRMP_ManagedSecondaryPulse',1)[1].split('
 assert 'm_oxrmp_secondary_completed' in proof and 'm_oxrmp_secondary_frame != frame' in proof and 'm_oxrmp_secondary_time != Device.dwTimeGlobal' in proof
 assert 'm_dwAffectFrameNum != frame' in proof and 'm_zone_flags.test(eUseSecondaryHit)' in proof
 assert 'm_eZoneState != eZoneStateAwaking && m_eZoneState != eZoneStateBlowout && m_eZoneState != eZoneStateAccumulate' in proof
-assert 'm_oxrmp_secondary_completed && m_oxrmp_secondary_frame == frame' in mosq.split('bool CMosquitoBald::OXRMP_ManagedBlowout',1)[1].split('bool CMosquitoBald::OXRMP_ManagedSecondaryPulse',1)[0]
+assert 'm_oxrmp_secondary_completed&&m_oxrmp_secondary_frame==frame' in mosq.split('bool CMosquitoBald::OXRMP_ManagedBlowout',1)[1].split('bool CMosquitoBald::OXRMP_ManagedSecondaryPulse',1)[0]
+assert 'OXRMP_ManagedPrimaryPulse(frame,pulse)' in mosq and 'bool CCustomZone::OXRMP_ManagedPrimaryPulse' in zone
 print('PINNED_MANAGED_ZONE_SOURCE_OK (real primary or completed secondary stock callback, shared frame, exact native contact, original hit recipes)')
+
+hairs=result[pin/'src/xrGame/HairsZone.cpp'].decode()
+hairs_header=result[pin/'src/xrGame/HairsZone.h'].decode()
+stock_hairs=(pin/'src/xrGame/HairsZone.cpp').read_text(encoding='utf-8-sig')
+stock_visual=(pin/'src/xrGame/ZoneVisual.cpp').read_text(encoding='utf-8-sig')
+factory=(pin/'src/xrServerEntities/object_factory_register.cpp').read_text(encoding='utf-8-sig')
+assert 'ADD(CHairsZone, CSE_ALifeZoneVisual, CLSID_Z_BFUZZ' in factory and 'ADD(CHairsZone, CSE_ALifeZoneVisual, CLSID_Z_RUSTYH' in factory
+assert 'typeid(zone)==typeid(CHairsZone)' in closed and 'CLSID_Z_BFUZZ||zone.GetClassId()==CLSID_Z_RUSTYH' in closed
+assert 'typeid(entity)==typeid(CSE_ALifeZoneVisual)' in closed and 'zone.Visual()->dcast_PKinematicsAnimated()' in closed
+assert '*kind==Family::hairs)return !secondary&&zone.OXRMP_ManagedPrimaryPulse(frame,out)' in closed
+assert 'OXRMP_ManagedHairsContact' in hairs_header and 'OXRMP_HairsHit' in hairs_header
+assert 'GetVelocityActual()' in stock_hairs and 'if (sp > m_min_speed_to_react)' in stock_hairs
+assert 'P.y = pGameObject->Position().y;' in stock_hairs and 'Power(pGameObject->Position().distance_to(P), Radius())' in stock_hairs
+awake=hairs.split('void CHairsZone::CheckForAwaking()',1)[1].split('void CHairsZone::Load(',1)[0]
+assert awake.index('GetVelocityActual()')<awake.index('if (sp > m_min_speed_to_react)')<awake.index('hairs_awaking_contact(*this)')
+assert awake.index('hairs_awaking_contact(*this)')<awake.rindex('SwitchZoneState(eZoneStateAwaking)')
+assert 'm_ObjectInfoMap.push_back' not in awake
+assert 'OXRMP_ManagedActivationReady(false)' in hairs and 'actual_speed>m_min_speed_to_react' in hairs
+assert 'P.y=target.Position().y;' in hairs and 'Power(target.Position().distance_to(P),Radius())' in hairs
+assert hairs.count('CreateHit(pGameObject->ID()')==1 and 'OXRMP_HairsHit(*pGameObject' in hairs
+assert 'void CVisualZone::UpdateBlowout()' in stock_visual and 'inherited::UpdateBlowout();' in stock_visual and 'PlayCycle(m_attack_animation)' in stock_visual
+movement=(pin/'src/xrGame/PHMovementControl.cpp').read_text(encoding='utf-8-sig')
+assert 'm_character->GetSavedVelocity(vVelocity);' in movement and 'fActualVelocity = vVelocity.magnitude();' in movement
+assert 'oxrmp_host_participant_body_exact(&Level().ObjectSpace,&Level().Objects,body,&target,exact_step)' in source
+assert 'exact_step!=step' in source and 'body->GetSavedVelocity(saved)' in source and 'stock_speed=saved.magnitude()' in source
+assert 'observe_active_contact(zone,true)' in source and 'state!=CCustomZone::eZoneStateIdle' in source
+print('PINNED_MANAGED_HAIRS_SOURCE_OK (actual stock wake speed, original visual anomaly phase/primary calculation, exact native body)')

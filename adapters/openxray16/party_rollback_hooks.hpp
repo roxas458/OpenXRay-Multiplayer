@@ -45,7 +45,7 @@ void managed_condition_fault(std::uint64_t epoch,std::uint64_t level,std::uint32
 // group only. No target/RNG, disk rehash, new enrollment or action permission.
 bool managed_attribution_ready(const personal::Binding&,const observer_control::Lease&) noexcept;
 std::optional<managed_guest_attribution::Attempt> managed_attribution_begin(const personal::Binding&,const observer_control::Lease&,const managed_guest_attribution::Source&,const managed_guest_attribution::Target&,float actual_before) noexcept;
-std::optional<managed_guest_attribution::Receipt> managed_attribution_commit(managed_guest_attribution::Attempt&,const managed_guest_attribution::Source&,const managed_guest_attribution::Target&,float actual_after,bool actual_alive) noexcept;
+std::optional<managed_guest_attribution::Receipt> managed_attribution_commit(managed_guest_attribution::Attempt&,const managed_guest_attribution::Source&,const managed_guest_attribution::Target&,float actual_after,bool actual_alive,const managed_guest_attribution::NativeDeathWitness* native_death=nullptr) noexcept;
 // Only the actual paid CBulletManager flight's synchronous later impact.
 // This separate lane must not reuse expired source gear custody.
 std::optional<managed_guest_attribution::Attempt> managed_attribution_begin_flight(const personal::Binding&,const observer_control::Lease&,const managed_guest_attribution::Source&,const managed_guest_attribution::Target&,float actual_before) noexcept;

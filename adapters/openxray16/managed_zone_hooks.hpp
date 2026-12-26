@@ -20,6 +20,8 @@ struct StockPulse {
 // CheckForAwaking/AccumulateState. A true result contributes one genuine
 // living eligible contact, not a zone state transition or synthesized hit.
 bool active_contact(CCustomZone&) noexcept;
+// Separate exact stock CHairsZone idle wake decision (requires motion).
+bool hairs_awaking_contact(CCustomZone&) noexcept;
 void pulse(CCustomZone&) noexcept;
 void secondary_pulse(CCustomZone&) noexcept;
 void stock_destroyed() noexcept;

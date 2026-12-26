@@ -741,7 +741,7 @@ bool managed_attribution_ready(const personal::Binding& member,const observer_co
 std::optional<managed_guest_attribution::Attempt> managed_attribution_begin(const personal::Binding& member,const observer_control::Lease& lease,const managed_guest_attribution::Source& source,const managed_guest_attribution::Target& target,float before) noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
-        if(!managed_attribution_ready(member,lease)||!source.lease.same(lease.body_lifetime())||!pending_inventory::managed_discharge_custody_current(source.transaction)||managed_scripted_emission::ledger().busy()||member.manifest()!=native::campaign_manifest())return {};
+        if(source.domain!=managed_guest_attribution::SourceDomain::gear||!managed_attribution_ready(member,lease)||!source.lease.same(lease.body_lifetime())||!pending_inventory::managed_discharge_custody_current(source.transaction)||managed_scripted_emission::ledger().busy()||member.manifest()!=native::campaign_manifest())return {};
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
         if(typed_stock_quest::native::transaction_active())return {};
 #endif
@@ -752,18 +752,22 @@ std::optional<managed_guest_attribution::Attempt> managed_attribution_begin(cons
     (void)member;(void)lease;(void)source;(void)target;(void)before;return {};
 #endif
 }
-std::optional<managed_guest_attribution::Receipt> managed_attribution_commit(managed_guest_attribution::Attempt& attempt,const managed_guest_attribution::Source& source,const managed_guest_attribution::Target& target,float after,bool alive) noexcept{
+std::optional<managed_guest_attribution::Receipt> managed_attribution_commit(managed_guest_attribution::Attempt& attempt,const managed_guest_attribution::Source& source,const managed_guest_attribution::Target& target,float after,bool alive,const managed_guest_attribution::NativeDeathWitness* native_death) noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
         const auto prior=managed_guest_attribution::ledger().context(attempt);
         const auto context=prior?impl::managed_attribution_context(prior->campaign,target):std::nullopt;
-        // The current narrow native receiver admits no terminal death path.
-        // A genuine future stock Die/quest proof must be separately composed;
-        // positive HP alone is never permission to infer a death or a kill.
-        if(context&&alive&&pending_inventory::managed_discharge_custody_current(source.transaction))if(auto receipt=managed_guest_attribution::ledger().commit(attempt,*context,source,target,after,alive))return receipt;
+        // A terminal commit must be a positively verified original stock
+        // physical body AND simulator death, sealed by the exact target
+        // receiver. No bare dead HP, actor0 credit, or raw native killer.
+        const bool observed=alive?!native_death:(native_death&&after==-1.f&&native_death->matches(source,target));
+        if(context&&observed&&source.domain==managed_guest_attribution::SourceDomain::gear&&pending_inventory::managed_discharge_custody_current(source.transaction)){
+            const auto death=native_death?std::optional<managed_guest_attribution::NativeDeath>(native_death->observation()):std::nullopt;
+            if(auto receipt=managed_guest_attribution::ledger().commit(attempt,*context,source,target,after,alive,death))return receipt;
+        }
     }catch(...){}
 #else
-    (void)source;(void)target;(void)after;(void)alive;
+    (void)source;(void)target;(void)after;(void)alive;(void)native_death;
 #endif
     managed_attribution_fault(attempt);return {};
 }

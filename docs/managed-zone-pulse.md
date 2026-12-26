@@ -1,4 +1,4 @@
-# Managed companion: actual host common anomaly primary and secondary effects
+# Managed companion: actual host common and visual hairs anomaly effects
 
 This matched native contact fixture connects actual stock primary and secondary
 anomaly hits to the existing native managed life/condition owner. It does not
@@ -10,7 +10,8 @@ simulate a zone or request damage over the network.
   `CMosquitoBald` (not any subclass), enabled blowout, whose original explosion
   time crossed this exact stock `m_dwAffectFrameNum`. It verifies the actual
   CSE_ALifeAnomalousZone, ALife registry, story/section, host server owner and
-  same level. Only unowned stationary single-sphere environmental zones and
+  same level. The exact visual hairs classes below can use the same original
+  primary callback with their own original power formula. Only unowned stationary single-sphere environmental zones and
   four original no-wound HP/power hit types are supported: Burn, LightBurn,
   ChemicalBurn and Shock. The live original shape, transform, power,
   attenuation, radius, ignore-small configuration and phase are revalidated.
@@ -68,10 +69,31 @@ simulate a zone or request damage over the network.
   The subsequent real explosion follows the existing affect/condition route
   above; the activation does not cause a synthetic hit.
 
-Limited scope: the exact ordinary common primary/secondary zone class only.
-Activation excludes one-shot, timed on/off, artefact-spawning, moving and
-subclass behaviors, and requires a finite installed awaking/blowout/accumulate
-recipe and valid secondary configuration when used. The private companion
+* The two exact original visual hairs factory classes (`CHairsZone` with
+  `CLSID_Z_BFUZZ` or `CLSID_Z_RUSTYH`, paired with real
+  `CSE_ALifeZoneVisual` and an installed animated visual) now use their
+  original `CVisualZone` phase/animation state machine and actual primary
+  `AffectObjects` callback. This is not common mosquito-bald power: it
+  shares the exact original `CHairsZone::Affect` horizontal falloff
+  calculation with ordinary objects. The normal native active contact
+  census still accounts for contact independent of speed; only the real
+  `CHairsZone::CheckForAwaking` (after its unchanged ordinary object loop)
+  may awaken the zone for a protected companion whose actual native body
+  speed exceeds the installed `min_speed_to_react`. The admitted body is
+  revalidated at the exact solved step and the original actor
+  `CPHMovementControl::Calculate` velocity source
+  (`GetSavedVelocity().magnitude()`) is read directly from that body,
+  rather than its unexecuted generic controller's stale speed or any
+  received input value. The original host visual animation and stock
+  `SwitchZoneState` remain the only effect/phase owner. No fake trigger,
+  guest registration or guest-local visual animation is introduced.
+
+Limited scope: the exact ordinary common primary/secondary and two stock
+visual hairs primary classes only, still the same unowned stationary
+single-sphere shape and four no-wound hit types. Activation excludes one-shot,
+timed on/off, artefact-spawning, moving and subclass behaviors, and requires a
+finite installed awaking/blowout/accumulate recipe and valid secondary
+configuration when used. Hairs does not admit a secondary provider. The private companion
 does not participate in arbitrary zone hit casts, radiation/telepathy effects,
 gravi impulses, artefact scripts, campfire state or private local stock
 particles/audio. Host phase effects

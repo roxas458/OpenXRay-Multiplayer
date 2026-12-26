@@ -39,6 +39,7 @@
 #include "MosquitoBald.h"
 #include "managed_zone_damage_native.hpp"
 #include "managed_zone_hooks.hpp"
+#include "managed_zone_stock_native.hpp"
 #include "oxrmp/native_guest_action.hpp"
 #endif
 #include "alife_simulator.h"

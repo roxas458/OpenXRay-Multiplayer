@@ -14,6 +14,11 @@
 #include "managed_scripted_emission.hpp"
 #include "campaign_native.hpp"
 #include "host_agent_source.hpp"
+#include "alife_group_registry.h"
+#include "alife_graph_registry.h"
+#include "alife_level_registry.h"
+#include "alife_time_manager.h"
+#include "xrServerEntities/clsid_game.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai/monsters/boar/boar.h"
 #include "EntityCondition.h"
@@ -26,6 +31,7 @@
 #include "xrMaterialSystem/GameMtlLib.h"
 #include <atomic>
 #include <chrono>
+#include <vector>
 #endif
 namespace oxrmp::managed_projectile_native {
 namespace {
@@ -269,8 +275,9 @@ class TargetReceiver final {
     friend class GuestDischargeReceiver;
     friend class FlightTargetReceiver;
     struct Current {CAI_Boar* body{};CSE_ALifeMonsterAbstract* entity{};};
+    enum class Phase {living,local_dead,corpse};
     // All pointers are transient borrows inside one stock owner frame.
-    static std::optional<Current> current(const MutantImpact& i){
+    static std::optional<Current> current(const MutantImpact& i,Phase phase=Phase::living){
         const auto& t=i.target_;const auto& b=t.source;
         if(!i.serial_||!t.valid()||t.kind!=u8(AgentKind::mutant)||!allowed_world()||b.epoch!=native::connection_epoch()||b.scene!=address(g_pGameLevel)||t.world!=native::ground_generation()||t.frame!=Device.dwFrame||t.destroy_revision!=destroy_revision.load(std::memory_order_relaxed))return {};
         auto* server=Level().Server;const auto* actor=dynamic_cast<const CSE_ALifeCreatureActor*>(server->ID_to_entity(b.actor_id));
@@ -278,19 +285,107 @@ class TargetReceiver final {
         if(!actor||!gun||address(static_cast<const CSE_Abstract*>(actor))!=b.actor_entity||address(static_cast<const CSE_Abstract*>(gun))!=b.weapon_entity||!actor->owner||actor->owner->ID.value()!=b.native_client||actor->owner->owner!=actor||gun->owner!=actor->owner||gun->ID_Parent!=actor->ID||std::count(actor->children.begin(),actor->children.end(),gun->ID)!=1||!native_guest_lifecycle::engine_exclude_connect(server,actor->ID,static_cast<const CSE_Abstract*>(actor))||!native_guest_lifecycle::engine_exclude_connect(server,gun->ID,static_cast<const CSE_Abstract*>(gun))||Level().Objects.net_Find(actor->ID)||Level().Objects.net_Find(gun->ID))return {};
         const auto owner=campaign_native::HostAgentSource::bind(*g_actor);if(!owner)return {};
         auto* body=dynamic_cast<CAI_Boar*>(Level().Objects.net_Find(t.target));auto* entity=dynamic_cast<CSE_ALifeMonsterAbstract*>(owner->host.ID_to_entity(t.target));
-        if(!body||!entity||address(static_cast<CGameObject*>(body))!=t.target_object||address(static_cast<const CSE_Abstract*>(entity))!=t.target_entity||!owner->owns(*body,false)||!body->is_spawned()||!body->Local()||!body->getReady()||body->getDestroy()||!body->g_Alive()||body->story_id()!=INVALID_STORY_ID||entity->m_story_id!=INVALID_STORY_ID||entity->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||!entity->m_bALifeControl||!entity->m_bOnline||entity->get_killer_id()!=UINT16_MAX||owner->sim.objects().object(t.target,true)!=entity||entity->get_health()!=body->GetfHealth())return {};
+        if(!body||!entity||address(static_cast<CGameObject*>(body))!=t.target_object||address(static_cast<const CSE_Abstract*>(entity))!=t.target_entity||!owner->owns(*body,false)||!body->is_spawned()||!body->Local()||!body->getReady()||body->getDestroy()||body->story_id()!=INVALID_STORY_ID||entity->m_story_id!=INVALID_STORY_ID||entity->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||!entity->m_bALifeControl||!entity->m_bOnline||entity->get_killer_id()!=UINT16_MAX||owner->sim.objects().object(t.target,true)!=entity)return {};
+        if(phase==Phase::living){
+            if(!body->g_Alive()||entity->get_health()!=body->GetfHealth())return {};
+        }else{
+            // The local native death and stock simulator death are separate
+            // original lifecycle operations. Borrow anew before and after the
+            // latter; never use a stale native CSE after physical teardown.
+            if(body->g_Alive()||body->GetfHealth()!=-1.f||!body->OXRMP_ManagedFatalObserved())return {};
+            if(phase==Phase::local_dead){
+                if(entity->get_health()!=t.health||entity->m_game_death_time)return {};
+            }else if(entity->get_health()!=-1.f||entity->m_game_death_time!=body->GetGameDeathTime())return {};
+        }
         const auto& scan=campaign_native::state();const auto row=scan.agents.slots.find(t.target);
         if(!scan.local_scan_complete||scan.epoch!=b.epoch||row==scan.agents.slots.end()||row->second.id!=t.incarnation||row->second.kind!=AgentKind::mutant||row->second.life!=AgentLife::alive||row->second.level!=scan.level||row->second.story!=body->story_id()||!body->cNameSect().c_str()||row->second.section!=section_id(body->cNameSect().c_str()))return {};
         const auto& h=i.actual_;auto* rig=body->Visual()?body->Visual()->dcast_PKinematics():nullptr;
-        if(h.hit_type!=ALife::eHitTypeFireWound||h.who||h.whoID||h.weaponID||h.boneID!=t.bone||!_valid(h.dir)||!_valid(h.p_in_bone_space)||h.dir.square_magnitude()<=EPS_L||!rig||t.bone>=rig->LL_BoneCount()||!rig->LL_GetBoneVisible(t.bone)||rig->LL_GetData(t.bone).game_mtl_idx!=t.material||!body->OXRMP_NoCombatCallbacks())return {};
+        if(h.hit_type!=ALife::eHitTypeFireWound||h.who||h.whoID||h.weaponID||h.boneID!=t.bone||!_valid(h.dir)||!_valid(h.p_in_bone_space)||h.dir.square_magnitude()<=EPS_L||!rig||t.bone>=rig->LL_BoneCount()||(phase==Phase::living&&!rig->LL_GetBoneVisible(t.bone))||rig->LL_GetData(t.bone).game_mtl_idx!=t.material||!body->OXRMP_NoCombatCallbacks())return {};
         return Current{body,entity};
+    }
+    // Actual canonical world membership witness lives only on the owner
+    // stack (not in the receipt, never used after the source frame). No
+    // arbitrary scripted creature, story group, attached loot, or raw killer.
+    struct DeathPlan {
+        std::uint16_t group=UINT16_MAX;
+        std::uintptr_t group_incarnation{};
+        std::vector<std::pair<std::uint16_t,std::uintptr_t>> roster; // pre-write exact group membership
+        GameGraph::_GRAPH_ID vertex{};
+        managed_guest_attribution::NativeDeath time{};
+    };
+    static bool death_world(const Current& now,const DeathPlan& p,bool complete){
+        const auto owner=campaign_native::HostAgentSource::bind(*g_actor);if(!owner)return false;
+        if(!now.body||!now.entity||typeid(*now.entity)!=typeid(CSE_ALifeMonsterBase)||
+           now.entity->m_tClassID!=CLSID_AI_BOAR||now.body->GetClassId()!=CLSID_AI_BOAR||
+           !now.entity->m_bDirectControl||now.entity->m_tGraphID!=p.vertex||!now.entity->children.empty()||
+           now.entity->ID_Parent!=UINT16_MAX||now.body->H_Parent()||
+           now.body->g_Team()!=now.entity->s_team||now.body->g_Squad()!=now.entity->s_squad||now.body->g_Group()!=now.entity->s_group||
+           now.entity->m_group_id!=(complete?UINT16_MAX:p.group)||!owner->owns(*now.body,false)||
+           owner->sim.objects().object(now.entity->ID,true)!=now.entity||!owner->graph.valid_vertex_id(p.vertex))return false;
+        const auto* actor=owner->sim.graph().actor();if(!actor||actor->ID!=g_actor->ID())return false;
+        const auto& level=owner->sim.graph().level();
+        if(owner->graph.vertex(p.vertex)->level_id()!=level.level_id()||
+           level.object(now.entity->ID,true)!=((complete||p.group==UINT16_MAX)?now.entity:nullptr))return false;
+        if(p.group==UINT16_MAX)return !p.group_incarnation&&p.roster.empty();
+        const auto& groups=owner->sim.groups().objects();const auto group=groups.find(p.group);
+        if(group==groups.end()||!group->second||address(group->second)!=p.group_incarnation||
+           typeid(*group->second)!=typeid(CSE_ALifeOnlineOfflineGroup)||
+           group->second->ID!=p.group||!group->second->m_bALifeControl||!group->second->m_bOnline||
+           group->second->m_story_id!=INVALID_STORY_ID||group->second->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||
+           owner->sim.objects().object(p.group,true)!=group->second||p.roster.empty())return false;
+        const auto& members=group->second->squad_members();const auto member=members.find(now.entity->ID);
+        if(complete?members.size()!=p.roster.size()-1||member!=members.end():
+            members.size()!=p.roster.size()||member==members.end()||member->second!=now.entity)return false;
+        for(const auto& row:p.roster){
+            if(complete&&row.first==now.entity->ID)continue;
+            const auto prior=members.find(row.first);
+            if(prior==members.end()||!prior->second||address(prior->second)!=row.second||prior->second->ID!=row.first||
+               prior->second->m_group_id!=p.group||owner->sim.objects().object(row.first,true)!=prior->second)return false;
+        }
+        return true;
+    }
+    static std::optional<DeathPlan> death_preflight(const Current& now){
+        if(!now.body||!now.entity||!now.body->OXRMP_ManagedFatalReady()||now.entity->m_game_death_time||
+           typeid(*now.entity)!=typeid(CSE_ALifeMonsterBase)||now.entity->m_tClassID!=CLSID_AI_BOAR||
+           now.entity->m_tSpawnID==UINT16_MAX||now.entity->get_killer_id()!=UINT16_MAX||
+           !now.entity->children.empty()||!now.entity->g_Alive())return {};
+        const auto owner=campaign_native::HostAgentSource::bind(*g_actor);if(!owner)return {};
+        DeathPlan p{};p.group=now.entity->m_group_id;p.vertex=now.entity->m_tGraphID;
+        p.time={owner->sim.time_manager().game_time(),Device.dwTimeGlobal};
+        if(!p.time.valid())return {};
+        if(p.group!=UINT16_MAX){
+            const auto& groups=owner->sim.groups().objects();const auto group=groups.find(p.group);
+            if(group==groups.end()||!group->second)return {};
+            p.group_incarnation=address(group->second);const auto& members=group->second->squad_members();
+            if(members.empty()||members.size()>256)return {};
+            p.roster.reserve(members.size());
+            for(const auto& row:members){if(!row.second)return {};p.roster.emplace_back(row.first,address(row.second));}
+        }
+        return death_world(now,p,false)?std::optional<DeathPlan>(p):std::nullopt;
+    }
+    static bool death_observed(const Current& now,const DeathPlan& p){
+        return p.time.valid()&&now.body->OXRMP_ManagedFatalObserved()&&now.body->GetLevelDeathTime()==p.time.level_time&&
+            now.body->GetGameDeathTime()==p.time.game_time&&now.body->GetfHealth()==-1.f&&
+            now.entity->get_health()==-1.f&&now.entity->get_killer_id()==UINT16_MAX&&
+            now.entity->m_game_death_time==p.time.game_time&&death_world(now,p,true);
     }
     static std::optional<managed_projectile::MutantCondition> prepare(MutantImpact& i){
         if(i.attempted_)return {};const auto now=current(i);if(!now||now->body->GetfHealth()!=i.target_.health)return {};
-        managed_projectile::MutantCondition plan{};return now->body->OXRMP_PlanGuestCondition(i.actual_,plan)?std::optional<managed_projectile::MutantCondition>(plan):std::nullopt;
+        managed_projectile::MutantCondition plan{};
+        if(!now->body->OXRMP_PlanGuestCondition(i.actual_,plan)||(plan.terminal()&&!death_preflight(*now)))return {};
+        return plan;
     }
     #include "managed_guest_flight_target.inc"
     struct AttributionStamp {managed_guest_attribution::Source source;managed_guest_attribution::Target target;};
+    static std::optional<managed_guest_attribution::NativeDeathWitness> death_receipt(const MutantImpact& i,const DeathPlan& death,const AttributionStamp& stamp){
+        const auto corpse=current(i,Phase::corpse);
+        if(!corpse||!death_observed(*corpse,death)||!stamp.source.valid()||!stamp.target.valid()||
+           stamp.target.incarnation!=i.target_.incarnation||stamp.target.frame!=i.target_.frame||
+           stamp.target.destroy_revision!=i.target_.destroy_revision||stamp.source.serial!=i.serial_||
+           !stamp.source.transaction.same(i.transaction_))return {};
+        return managed_guest_attribution::NativeDeathWitness(
+            {corpse->body->GetGameDeathTime(),corpse->body->GetLevelDeathTime()},stamp.source,stamp.target);
+    }
     static std::optional<AttributionStamp> attribution_stamp(const MutantImpact& i,const observer_control::Lease& lease,const Current& now,const lifetime::Mark& tx){
         const auto& t=i.target_;const auto& source=t.source;
         if(!lease.alive()||lease.session()!=source.epoch||lease.world()!=t.world||!i.transaction_.same(tx)||!guest_transaction_current(source,tx)||now.entity->m_tSpawnID==UINT16_MAX)return {};
@@ -310,16 +405,37 @@ class TargetReceiver final {
     // Do not finalize it here: actual PM settlement must also succeed and
     // exact source and target must be reborrowed before the final receipt.
     static managed_projectile::MutantCommit apply(MutantImpact& i,const managed_projectile::MutantCondition& expected,
-            const personal::Binding& member,const observer_control::Lease& lease,managed_guest_attribution::Attempt& attribution,const lifetime::Mark& tx){
+            const personal::Binding& member,const observer_control::Lease& lease,managed_guest_attribution::Attempt& attribution,const lifetime::Mark& tx,
+            std::optional<DeathPlan>* terminal=nullptr){
         using MC=managed_projectile::MutantCommit;
         if(i.attempted_)return MC::denied;
         const auto before=prepare(i);if(!before||!before->same(expected))return MC::denied;
         const auto now=current(i);if(!now||now->body->GetfHealth()!=expected.before_health)return MC::denied;
+        if(terminal)terminal->reset();
+        auto death=expected.terminal()&&terminal?death_preflight(*now):std::nullopt;
+        if(expected.terminal()&&!death)return MC::denied; // delayed/nonterminal callers cannot commit a death
         const auto stamp=attribution_stamp(i,lease,*now,tx);
         if(!stamp||!managed_guest_attribution::ledger().enter_native_mutation(attribution,member,stamp->source,stamp->target,expected.before_health))return MC::denied;
         i.attempted_=true;
         const auto result=now->body->OXRMP_CommitGuestCondition(i.actual_,expected);
         if(result!=MC::applied){party_rollback::managed_attribution_fault(attribution);return MC::fault;}
+        if(death){
+            const auto local=current(i,Phase::local_dead);
+            if(!local||!death_world(*local,*death,false)||local->body->GetLevelDeathTime()!=death->time.level_time||
+               local->body->GetGameDeathTime()!=death->time.game_time){
+                party_rollback::managed_attribution_fault(attribution);return MC::fault;
+            }
+            // Exact stock CSE_ALifeCreatureAbstract::on_death ignores the
+            // killer argument, stamps native game time and health=-1; stock
+            // simulator on_death then unregisters the exact group member.
+            // No game_sv generic killer path or Lua quest callback here.
+            ai().alife().on_death(local->entity,nullptr);
+            const auto corpse=current(i,Phase::corpse);
+            if(!corpse||!death_observed(*corpse,*death)){
+                party_rollback::managed_attribution_fault(attribution);return MC::fault;
+            }
+            *terminal=std::move(death);return MC::applied;
+        }
         now->entity->set_health(now->body->GetfHealth());
         if(!now->body->g_Alive()||now->body->GetfHealth()!=expected.after_health||now->entity->get_health()!=expected.after_health||now->entity->get_killer_id()!=UINT16_MAX){
             party_rollback::managed_attribution_fault(attribution);return MC::fault;
