@@ -117,10 +117,22 @@ class Dialog final: public CUIDialogWnd {
             shown_=dropin_menu::Result::off;paint_probe();
         }catch(...){stop_probe();error_=true;status_->SetText(dropin_menu::message(dropin_menu::Result::bad_package,ru_));}
     }
+    bool checked_endpoint_current() const {
+        const auto* ip=ip_->GetText();menu_session::Settings cfg;
+        return ip&&std::string_view(ip)=="127.0.0.1"&&
+            menu_session::parse(Role::client,"127.0.0.1",port_->GetText(),cfg)==menu_session::Input::ok&&
+            cfg.port==probe_.observed_port();
+    }
     void tick_probe(){
         if(!check_.busy()&&!guid_job_&&!(surface_&&probe_.has_surface()))return;
         try{
             if(g_pGameLevel){stop_probe();error_=true;status_->SetText(dropin_menu::message(dropin_menu::Result::front_only,ru_));return;}
+            // Editing either endpoint while a probe, archive check or checked
+            // ticket is live invalidates that exact authorization immediately.
+            if(!checked_endpoint_current()){
+                stop_probe();error_=true;status_->SetTextColor(0xffffa281);
+                status_->SetText(dropin_menu::message(dropin_menu::Result::changed,ru_));return;
+            }
             check_.tick(dropin_menu::time_ms());paint_probe();
             if(surface_&&probe_.has_surface()&&(std::chrono::steady_clock::now()>=surface_until_||!probe_.surface_current())){
                 revoke_surface();guid_job_=0;status_->SetText(dropin_menu::message(dropin_menu::Result::changed,ru_));return;
@@ -245,11 +257,17 @@ public:
             if(surface_&&from==surface_){
                 menu_session::Settings cfg;
                 const bool valid=campaign_&&asset_&&probe_.has_surface()&&std::chrono::steady_clock::now()<surface_until_&&
-                    std::string_view(ip_->GetText())=="127.0.0.1"&&
+                    ip_->GetText()&&std::string_view(ip_->GetText())=="127.0.0.1"&&
                     menu_session::parse(Role::client,"127.0.0.1",port_->GetText(),cfg)==menu_session::Input::ok&&
                     cfg.port==probe_.observed_port();
                 bool queued=false,denied=false;
                 if(valid){
+                    // The explicit managed Join is the same name-commit
+                    // boundary as ordinary Join. Read-only preflight never
+                    // changes the name; an invalid edit keeps the ticket so
+                    // the player can fix it without repeating disk validation.
+                    if(static_surface::native_managed_requested()&&!save_name(false))return;
+                    release_edit();
                     auto ticket=probe_.take_surface();
                     // A checked host is not an implicit Join. A failed
                     // managed profile/offer check must not silently open

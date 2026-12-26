@@ -21,6 +21,7 @@ CHECKS = (
     ("check_native_contact_canonical_classes.py", "positional"),
     ("windows_legacy_macro_audit.py", ""),
     ("check_managed_initial_pairing.py", ""),
+    ("check_managed_menu_inputs.py", ""),
     ("check_explicit_managed_reconnect.py", ""),
     ("check_observer_pairing_retry.py", ""),
     ("check_managed_host_frame.py", ""),
