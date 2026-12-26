@@ -44,8 +44,8 @@ assert 'extern xr_vector<std::pair<shared_str,int>> story_ids;' in native
 assert 'sim.story_objects().object' in native and 'sim.objects().object' in native
 assert 'OXRMP_MapOwnerEntity()' in native and 'typeid(*marker)==typeid(CMapLocation)' in native
 assert 'marker_task_refs' in native and 'selected_marker' in native
-assert 'if(grant||!root)return {};' in native
+assert 'if(d.map&&(d.kind==Kind::grant' in model and 'map_grant_witness(*tx,story)' in native
 execute=native[native.index('Status execute('):native.index('bool journal_unchanged(')]
 ordered(execute,'active_task_marker','EffectWindow effect','story->TransferInfo','active_task_marker','Level().GameTaskManager().SetTaskState','exact_task_marker_removed','gate().claim_reward','gate().finish','stock_quest::refresh_canonical_journal')
 assert 'RemoveMapLocation(' not in execute and 'AddMapLocation(' not in execute
-print('STOCK_TASK_MARKER_SOURCE_OK real original CSE marker owner, exact native task inverse and roster/queue, no script lookup, grant remains fenced')
+print('STOCK_TASK_MARKER_SOURCE_OK real original CSE marker owner, exact native task inverse and roster/queue, no script lookup, separate grant proof')

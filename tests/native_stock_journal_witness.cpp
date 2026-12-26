@@ -28,6 +28,7 @@ int main(){
         CMemoryWriter w;IWriter& sink=w;sw::Writer pass(&sink,scope);
         SavedRegistryFixtureRow actor{0,UINT16_MAX,12,"actor",{}};SavedRegistryFixture rows{{0,&actor}};
         if(!pass.registry_begin(&sink,rows))return {};
+        observe_stock_fixture(pass,&sink,rows);
         w.open_chunk(ALIFE_CHUNK_DATA);w.w_u32(ALIFE_VERSION);w.close_chunk();
         w.open_chunk(GAME_TIME_CHUNK_DATA);w.w_u64(113);w.w_float(12.f);w.w_float(12.f);w.close_chunk();
         w.open_chunk(SPAWN_CHUNK_DATA);w.open_chunk(0);w.w_stringZ("all");w.w(scope.world.spawn.data(),16);

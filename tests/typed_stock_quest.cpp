@@ -1,5 +1,6 @@
 #include "typed_stock_quest.hpp"
 #include "stock_task_marker.hpp"
+#include "stock_task_marker_lookup.hpp"
 #include "managed_pm_reload.hpp"
 #include "managed_pm_hand.hpp"
 #include <array>
@@ -174,6 +175,51 @@ int main(){
     map_offer=map_gate.publish(mapped_turn,now);CHECK(map_offer);
     auto map_receipt=map_gate.take(map_offer->token,mapped_turn,now);CHECK(map_receipt&&map_gate.finish(*map_receipt,scope,done,bags));
     CHECK(!map_gate.take(map_offer->token,mapped_turn,now));
+    // Separate actual new-map stock factory: no preexisting mark of that
+    // quest. The original constructor may resolve its exact enum once;
+    // native caller must then witness a genuinely new exact roster row.
+    int factory_entity=0,spot_xml=0,spot_node=0,enum_vm=0,enum_class=0,enum_meta=0,enum_index=0,ref_node=0;
+    tq::TaskMapGrant map_grant{};map_grant.source=map.source;map_grant.story=map.story;map_grant.object=map.object;
+    map_grant.entity=map.entity;map_grant.factory=&other_marker;map_grant.factory_entity=&factory_entity;
+    map_grant.manager=map.manager;map_grant.rows=map.rows;map_grant.spot_xml=&spot_xml;map_grant.spot_node=&spot_node;
+    map_grant.enum_vm=&enum_vm;map_grant.enum_class=&enum_class;map_grant.enum_meta=&enum_meta;map_grant.enum_index=&enum_index;
+    map_grant.visuals=1;map_grant.references[0]="stock_template";map_grant.reference_nodes[0]=&ref_node;
+    auto mapped_grant=s;mapped_grant.definition.map_grant=map_grant;CHECK(tq::valid(mapped_grant));
+    auto wrong_grant=mapped_grant;wrong_grant.definition.map_grant->reference_nodes[0]=nullptr;CHECK(!tq::valid(wrong_grant));
+    wrong_grant=mapped_turn;wrong_grant.definition.map_grant=map_grant;CHECK(!tq::valid(wrong_grant));
+    marker::Roster factory_before{&map_manager,&map_rows,{{&other_marker,12,map.source.type,"another_task",true,true,false}},{&pending_marker}};
+    CHECK(marker::grant_factory(map_grant,mapped_grant.definition.task,factory_before));
+    auto factory_after=factory_before;factory_after.rows.push_back({&map_marker,12,map.source.type,mapped_grant.definition.task,true,true,false});
+    CHECK(marker::exact_marker_added(map_grant,map,mapped_grant.definition.task,factory_before,factory_after));
+    auto changed_factory=factory_before;changed_factory.rows.front().owner=mapped_grant.definition.task;
+    CHECK(!marker::grant_factory(map_grant,mapped_grant.definition.task,changed_factory));
+    auto false_add=factory_after;false_add.rows.front().actual=false;CHECK(!marker::exact_marker_added(map_grant,map,mapped_grant.definition.task,factory_before,false_add));
+    false_add=factory_after;false_add.deferred.clear();CHECK(!marker::exact_marker_added(map_grant,map,mapped_grant.definition.task,factory_before,false_add));
+    false_add=factory_after;false_add.rows.back().marker=&other_marker;CHECK(!marker::exact_marker_added(map_grant,map,mapped_grant.definition.task,factory_before,false_add));
+    CHECK(!marker::GrantLookup::resolve("test_stock_task","original_story_target")); // normal stock lookup unchanged
+    {
+        marker::GrantLookup once("test_stock_task","original_story_target",81);
+        CHECK(once.entered()&&!once.accepted());
+        CHECK(marker::GrantLookup::resolve("test_stock_task","original_story_target")==81u&&once.accepted());
+        CHECK(marker::GrantLookup::resolve("test_stock_task","original_story_target")==UINT32_MAX&&!once.accepted());
+    }
+    {
+        marker::GrantLookup wrong("test_stock_task","original_story_target",81);
+        CHECK(marker::GrantLookup::resolve("other_task","original_story_target")==UINT32_MAX&&!wrong.accepted());
+    }
+    {
+        marker::GrantLookup outer("test_stock_task","original_story_target",81);
+        marker::GrantLookup nested("test_stock_task","original_story_target",81);
+        CHECK(!nested.entered()&&!outer.entered()&&marker::GrantLookup::resolve("test_stock_task","original_story_target")==UINT32_MAX);
+    }
+    CHECK(!marker::GrantLookup::resolve("test_stock_task","original_story_target"));
+    tq::Gate grant_map_gate;auto grant_map_offer=grant_map_gate.publish(mapped_grant,now);CHECK(grant_map_offer);
+    auto rebound_factory=mapped_grant;rebound_factory.definition.map_grant->enum_index=&pending_marker;
+    CHECK(tq::valid(rebound_factory)&&!grant_map_gate.take(grant_map_offer->token,rebound_factory,now));
+    grant_map_offer=grant_map_gate.publish(mapped_grant,now);CHECK(grant_map_offer);
+    auto grant_map_receipt=grant_map_gate.take(grant_map_offer->token,mapped_grant,now);
+    CHECK(grant_map_receipt&&grant_map_gate.finish(*grant_map_receipt,scope,granted(),bags));
+    CHECK(!grant_map_gate.take(grant_map_offer->token,mapped_grant,now));
     tq::Gate parallel;auto multis=s;multis.definition=g2;multis.journal=concurrent_before;
     offer=parallel.publish(multis,now);CHECK(offer);receipt=parallel.take(offer->token,multis,now);
     CHECK(receipt&&parallel.finish(*receipt,scope,concurrent_grant,bags)&&!parallel.take(offer->token,multis,now));

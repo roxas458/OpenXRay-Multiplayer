@@ -32,16 +32,15 @@ inline bool same_objects(const std::vector<Object>& a,const std::vector<Object>&
 struct RegistryRow {
     Object object;
     std::uintptr_t instance{};
-    bool saveable{},redundant_root{};
     std::vector<std::uint16_t> children;
 };
 inline bool operator==(const RegistryRow& a,const RegistryRow& b)noexcept{
-    return same_object(a.object,b.object)&&a.instance==b.instance&&a.saveable==b.saveable&&
-        a.redundant_root==b.redundant_root&&a.children==b.children;
+    return same_object(a.object,b.object)&&a.instance==b.instance&&a.children==b.children;
 }
 struct RegistryPlan {
     std::vector<RegistryRow> rows;
-    std::vector<Object> expected;
+    std::vector<std::int32_t> index;
+    std::vector<bool> rooted;
 };
 template<class Row> std::optional<Object> registry_object(const Row* entity,std::uint16_t id)noexcept{
     if(!entity||id==UINT16_MAX||entity->ID!=id||entity->ID_Parent==id)return {};
@@ -52,54 +51,86 @@ template<class Row> std::optional<Object> registry_object(const Row* entity,std:
     const auto section=checkpoint_file::fingerprint(name,n);
     return section?std::optional<Object>(Object{id,entity->ID_Parent,entity->m_tSpawnID,section}):std::nullopt;
 }
-// Mirror the original stock root-order/depth-first child save traversal:
-// root can_save && !redundant; each registered child requires only can_save.
-// Unregistered transient child IDs are intentionally skipped by stock. A
-// *registered* saveable orphan, cycle, duplicate or wrong backlink is NOT
-// evidence of an exact persistent world even when stock would silently omit it.
+// Raw canonical structure only. NEVER invoke a CSE virtual eligibility
+// method here: script-backed can_save is a Lua wrapper, and repeating even
+// a const callback can alter the original stock campaign. Decisions are
+// observed at their real call sites, once, in the original writer below.
 template<class Map> std::optional<RegistryPlan> persistent_registry(const Map& native)noexcept{
     try{
         if(native.empty()||native.size()>UINT16_MAX)return {};
-        RegistryPlan p;p.rows.reserve(native.size());p.expected.reserve(native.size());
-        std::vector<std::int32_t> index(65536,-1);
+        RegistryPlan p;p.rows.reserve(native.size());p.index.assign(65536,-1);
         std::size_t refs=0;
         for(const auto& entry:native){
-            const auto o=registry_object(entry.second,entry.first);if(!o||index[o->id]>=0||(!p.rows.empty()&&p.rows.back().object.id>=o->id))return {};
+            const auto o=registry_object(entry.second,entry.first);if(!o||p.index[o->id]>=0||(!p.rows.empty()&&p.rows.back().object.id>=o->id))return {};
             if(entry.second->children.size()>2u*UINT16_MAX-refs)return {};
             refs+=entry.second->children.size();
-            RegistryRow row{*o,reinterpret_cast<std::uintptr_t>(entry.second),entry.second->can_save(),false,{}};
-            if(row.saveable&&o->parent==UINT16_MAX)row.redundant_root=entry.second->redundant();
+            RegistryRow row{*o,reinterpret_cast<std::uintptr_t>(entry.second),{}};
             row.children.assign(entry.second->children.begin(),entry.second->children.end());
-            index[o->id]=static_cast<std::int32_t>(p.rows.size());p.rows.push_back(std::move(row));
+            p.index[o->id]=static_cast<std::int32_t>(p.rows.size());p.rows.push_back(std::move(row));
         }
-        // Every persistent native child must be linked by its actual parent
-        // exactly once. Validate reverse edges BEFORE calling the recursive
-        // stock serializer (never recurse ourselves into a corrupt tree).
+        // Structural corruption can make the original recursive traversal
+        // unsafe. A missing unregistered transient child retains the stock
+        // skip, and actual eligibility of a registered orphan is resolved
+        // ONLY by the stock decisions, not a second script callback.
         std::vector<unsigned> inbound(p.rows.size(),0);
         for(const auto& row:p.rows)for(const auto id:row.children){
-            const auto at=index[id];if(at<0)continue; // original transient skip
+            const auto at=p.index[id];if(at<0)continue;
             if(p.rows[at].object.parent!=row.object.id||++inbound[at]!=1)return {};
         }
-        for(const auto& row:p.rows)if(row.saveable&&row.object.parent!=UINT16_MAX&&
-            (index[row.object.parent]<0||inbound[index[row.object.id]]!=1))return {};
-        std::vector<bool> seen(p.rows.size(),false);
-        struct Pending {std::size_t index;bool parent_saved;};
-        std::vector<Pending> todo;todo.reserve(p.rows.size());
+        p.rooted.assign(p.rows.size(),false);
+        std::vector<std::size_t> todo;todo.reserve(p.rows.size());
         for(std::size_t i=0;i<p.rows.size();++i){
             if(p.rows[i].object.parent!=UINT16_MAX)continue;
-            todo.push_back({i,!p.rows[i].redundant_root});
+            todo.push_back(i);
             while(!todo.empty()){
-                const auto next=todo.back();todo.pop_back();
-                if(seen[next.index])return {};
-                seen[next.index]=true;
-                const auto& row=p.rows[next.index];const bool saved=next.parent_saved&&row.saveable;
-                if(saved)p.expected.push_back(row.object);
-                for(auto it=row.children.rbegin();it!=row.children.rend();++it)if(index[*it]>=0)
-                    todo.push_back({static_cast<std::size_t>(index[*it]),saved});
+                const auto at=todo.back();todo.pop_back();
+                if(p.rooted[at])return {};
+                p.rooted[at]=true;
+                for(auto it=p.rows[at].children.rbegin();it!=p.rows[at].children.rend();++it)if(p.index[*it]>=0)
+                    todo.push_back(static_cast<std::size_t>(p.index[*it]));
             }
         }
-        for(std::size_t i=0;i<p.rows.size();++i)if(p.rows[i].saveable&&!seen[i])return {};
-        return p.expected.empty()?std::nullopt:std::optional<RegistryPlan>(std::move(p));
+        return p;
+    }catch(...){return {};}
+}
+struct StockDecision {
+    std::optional<bool> root_save,root_redundant;
+    struct Child {std::uint16_t id;bool present,save;};
+    std::vector<Child> children;
+};
+// Reconstruct the exact original selection from the observed original
+// virtual calls, not from assumptions about their value or purity. The
+// root and child calls for the same object need NOT return equal values:
+// those are distinct calls the stock recursion makes, and only the
+// observed child decision determines the child serialization.
+inline std::optional<std::vector<Object>> observed_persistent(const RegistryPlan& p,const std::vector<StockDecision>& choices,
+    const std::vector<std::uint16_t>& entered)noexcept{
+    try{
+        if(p.rows.size()!=choices.size()||p.rows.size()!=p.rooted.size()||p.index.size()!=65536)return {};
+        std::vector<Object> expected;expected.reserve(p.rows.size());
+        std::vector<bool> seen(p.rows.size(),false);
+        std::vector<std::size_t> todo;todo.reserve(p.rows.size());
+        for(std::size_t i=0;i<p.rows.size();++i){
+            const auto& d=choices[i];const auto& r=p.rows[i];
+            if(!d.root_save||(*d.root_save!=d.root_redundant.has_value())||(*d.root_save&&!p.rooted[i]))return {};
+            if(r.object.parent!=UINT16_MAX||!*d.root_save||*d.root_redundant)continue;
+            todo.push_back(i);
+            while(!todo.empty()){
+                const auto at=todo.back();todo.pop_back();
+                if(seen[at])return {};
+                seen[at]=true;
+                const auto& row=p.rows[at];const auto& cd=choices[at].children;
+                if(cd.size()!=row.children.size()||expected.size()>=entered.size()||entered[expected.size()]!=row.object.id)return {};
+                expected.push_back(row.object);
+                for(std::size_t j=cd.size();j>0;--j){
+                    const auto& child=cd[j-1];const auto index=p.index[child.id];
+                    if(child.id!=row.children[j-1]||child.present!=(index>=0)||(!child.present&&child.save))return {};
+                    if(child.save)todo.push_back(static_cast<std::size_t>(index));
+                }
+            }
+        }
+        for(std::size_t i=0;i<p.rows.size();++i)if(!seen[i]&&!choices[i].children.empty())return {};
+        return !expected.empty()&&expected.size()==entered.size()?std::optional<std::vector<Object>>(std::move(expected)):std::nullopt;
     }catch(...){return {};}
 }
 struct Journal {std::uint32_t owners{},tasks{};std::uint64_t bytes{},digest{};};
@@ -172,32 +203,69 @@ template<class Map> bool verify_loaded_registry(const void* ptr,std::size_t n,co
 class Writer;
 inline thread_local Writer* active=nullptr;
 class Writer {
-    const void* owner_;Scope scope_;Writer* prev_;bool open_,have_=false;
+    const void* owner_;Scope scope_;Writer* prev_;bool open_,watching_,have_=false;
     std::size_t first_{},end_{};std::uint32_t owners_{},tasks_{};
     std::optional<RegistryPlan> registry_;
+    std::vector<StockDecision> decisions_;
+    std::vector<std::uint16_t> entered_;
     std::vector<Object> expected_;
     bool registry_verified_=false;
 public:
     Writer(const void* owner,Scope scope)noexcept:owner_(owner),scope_(std::move(scope)),prev_(active),
-        open_(owner&&scope_.valid()&&!prev_){if(prev_)prev_->open_=false;active=this;}
+        open_(owner&&scope_.valid()&&!prev_),watching_(open_){if(prev_)prev_->open_=false;active=this;}
     ~Writer(){active=prev_;}
     Writer(const Writer&)=delete;Writer& operator=(const Writer&)=delete;
     bool watches(const void* owner)const noexcept{return open_&&owner_==owner;}
     template<class Map> bool registry_begin(const void* owner,const Map& actual)noexcept{
-        if(!open_)return true; // ordinary unwatched stock writer is untouched
+        if(!open_)return !watching_; // only ordinary unwatched stock writers proceed
         if(owner_!=owner||active!=this||registry_||registry_verified_){open_=false;return false;}
         registry_=persistent_registry(actual);
         if(!registry_){open_=false;return false;}
+        try{
+            decisions_.resize(registry_->rows.size());entered_.reserve(registry_->rows.size());
+            for(std::size_t i=0;i<decisions_.size();++i)decisions_[i].children.reserve(registry_->rows[i].children.size());
+        }catch(...){open_=false;return false;}
         return true;
     }
+    std::optional<std::size_t> registry_row(const void* owner,std::uint16_t id,std::uintptr_t instance)noexcept{
+        if(!open_)return {};
+        if(owner_!=owner||active!=this||!registry_){open_=false;return {};}
+        const auto i=registry_->index[id];
+        if(i<0||registry_->rows[i].instance!=instance){open_=false;return {};}
+        return static_cast<std::size_t>(i);
+    }
+    void root_save(const void* owner,std::uint16_t id,std::uintptr_t instance,bool save)noexcept{
+        const auto row=registry_row(owner,id,instance);if(!row)return;
+        auto& d=decisions_[*row];if(d.root_save){open_=false;return;}d.root_save=save;
+    }
+    void root_redundant(const void* owner,std::uint16_t id,std::uintptr_t instance,bool redundant)noexcept{
+        const auto row=registry_row(owner,id,instance);if(!row)return;
+        auto& d=decisions_[*row];
+        if(!d.root_save||!*d.root_save||d.root_redundant){open_=false;return;}d.root_redundant=redundant;
+    }
+    void object_enter(const void* owner,std::uint16_t id,std::uintptr_t instance)noexcept{
+        const auto row=registry_row(owner,id,instance);if(!row)return;
+        if(entered_.size()>=decisions_.size()){open_=false;return;}
+        entered_.push_back(id); // pre-reserved, no allocation in stock callback
+    }
+    void child_save(const void* owner,std::uint16_t parent,std::uintptr_t parent_instance,std::uint16_t child,
+                    std::uintptr_t child_instance,bool save)noexcept{
+        const auto row=registry_row(owner,parent,parent_instance);if(!row)return;
+        const auto& r=registry_->rows[*row];auto& d=decisions_[*row];const auto child_at=registry_->index[child];
+        if(d.children.size()>=r.children.size()||r.children[d.children.size()]!=child||
+           ((child_at>=0)!=(child_instance!=0))||(child_at>=0&&registry_->rows[child_at].instance!=child_instance)||(!child_instance&&save)){
+            open_=false;return;
+        }
+        d.children.push_back({child,child_instance!=0,save}); // pre-reserved
+    }
     template<class Map> bool registry_end(const void* owner,const Map& actual)noexcept{
-        if(!open_)return true;
+        if(!open_)return !watching_;
         if(owner_!=owner||active!=this||!registry_||registry_verified_){open_=false;return false;}
         auto after=persistent_registry(actual);
-        if(!after||after->rows!=registry_->rows||!same_objects(after->expected,registry_->expected)){
-            open_=false;return false;
-        }
-        expected_=std::move(registry_->expected);registry_.reset();
+        if(!after||after->rows!=registry_->rows){open_=false;return false;}
+        auto expected=observed_persistent(*registry_,decisions_,entered_);
+        if(!expected){open_=false;return false;}
+        expected_=std::move(*expected);registry_.reset();decisions_.clear();entered_.clear();
         registry_verified_=true;return true;
     }
     void journal(const void* owner,std::size_t first,std::size_t end,std::size_t owners,std::size_t tasks)noexcept{
@@ -225,6 +293,22 @@ public:
         }catch(...){return {};}
     }
 };
+// These are inserted immediately around the actual original native
+// CALifeObjectRegistry::save branches. They only record the result already
+// returned by the stock virtual call, never call a script/virtual method.
+inline void stock_root_save(const void* owner,std::uint16_t id,std::uintptr_t instance,bool save)noexcept{
+    if(active)active->root_save(owner,id,instance,save);
+}
+inline void stock_root_redundant(const void* owner,std::uint16_t id,std::uintptr_t instance,bool redundant)noexcept{
+    if(active)active->root_redundant(owner,id,instance,redundant);
+}
+inline void stock_object_enter(const void* owner,std::uint16_t id,std::uintptr_t instance)noexcept{
+    if(active)active->object_enter(owner,id,instance);
+}
+inline void stock_child_save(const void* owner,std::uint16_t parent,std::uintptr_t parent_instance,std::uint16_t child,
+                             std::uintptr_t child_instance,bool save)noexcept{
+    if(active)active->child_save(owner,parent,parent_instance,child,child_instance,save);
+}
 inline void journal_range(const void* owner,std::size_t a,std::size_t b,std::size_t owners,std::size_t tasks)noexcept{
     if(active)active->journal(owner,a,b,owners,tasks);
 }

@@ -30,7 +30,9 @@ int main(){
     SavedRegistryFixture rows{{0,&actor},{12,&kit}};
     auto sample=[&](const Example& x,sw::Scope c){
         sw::Writer w(&owner,c);sw::journal_range(&owner,x.j,x.j+13,1,0);
-        if(!w.registry_begin(&owner,rows)||!w.registry_end(&owner,rows))return sw::Frozen{};
+        if(!w.registry_begin(&owner,rows))return sw::Frozen{};
+        observe_stock_fixture(w,&owner,rows);
+        if(!w.registry_end(&owner,rows))return sw::Frozen{};
         return w.freeze(x.bytes.data(),x.bytes.size(),2,99);
     };
     auto x=make();auto p=sample(x,scope);CHECK(p&&p->objects.size()==2&&p->objects[1].parent==0&&p->party.members.size()==2);
@@ -52,26 +54,35 @@ int main(){
     {sw::Writer w(&owner,scope);sw::journal_range(&owner,4,10,1,0);CHECK(!w.freeze(x.bytes.data(),x.bytes.size(),2,99));}
     {sw::Writer w(&owner,scope);sw::journal_range(&owner,x.j,x.j+13,1,0);sw::journal_range(&owner,x.j,x.j+13,1,0);CHECK(!w.freeze(x.bytes.data(),x.bytes.size(),2,99));}
     {sw::Writer w(&owner,scope);{sw::Writer nest(&other,scope);sw::journal_range(&other,x.j,x.j+13,1,0);CHECK(!nest.freeze(x.bytes.data(),x.bytes.size(),2,99));}CHECK(!w.freeze(x.bytes.data(),x.bytes.size(),2,99));}
-    {sw::Writer w(&owner,scope);sw::journal_range(&owner,x.j,x.j+13,1,0);CHECK(w.registry_begin(&owner,rows)&&w.registry_end(&owner,rows));CHECK(w.freeze(x.bytes.data(),x.bytes.size(),2,99));CHECK(!w.freeze(x.bytes.data(),x.bytes.size(),2,99));}
+    {sw::Writer w(&owner,scope);sw::journal_range(&owner,x.j,x.j+13,1,0);CHECK(w.registry_begin(&owner,rows));observe_stock_fixture(w,&owner,rows);CHECK(w.registry_end(&owner,rows));CHECK(w.freeze(x.bytes.data(),x.bytes.size(),2,99));CHECK(!w.freeze(x.bytes.data(),x.bytes.size(),2,99));}
     CHECK(sw::verify_loaded_registry(x.bytes.data(),x.bytes.size(),rows,0));
     // Original stock roots and descendants, including offline rows;
     // a registered persistent orphan cannot be passed off as complete.
-    auto plan=sw::persistent_registry(rows);CHECK(plan&&plan->expected.size()==2);
-    actor.children.clear();CHECK(!sw::persistent_registry(rows));actor.children={12};
+    auto plan=sw::persistent_registry(rows);CHECK(plan&&plan->rows.size()==2);
+    actor.save_calls=actor.redundant_calls=kit.save_calls=kit.redundant_calls=0;
+    CHECK(sample(x,scope));CHECK(actor.save_calls==1&&actor.redundant_calls==1&&kit.save_calls==2&&kit.redundant_calls==1);
+    actor.children.clear();CHECK(sw::persistent_registry(rows)&&!sample(x,scope));actor.children={12};
     actor.children={12,12};CHECK(!sw::persistent_registry(rows));actor.children={12};
-    actor.children.push_back(60000);CHECK(sw::persistent_registry(rows)->expected.size()==2);actor.children.pop_back(); // native skips unregistered transient IDs
+    actor.children.push_back(60000);CHECK(sample(x,scope));actor.children.pop_back(); // native skips unregistered transient IDs
     kit.ID_Parent=66;CHECK(!sw::persistent_registry(rows));CHECK(!sw::verify_loaded_registry(x.bytes.data(),x.bytes.size(),rows,0));kit.ID_Parent=0;
-    actor.ID_Parent=12;kit.children={0};CHECK(!sw::persistent_registry(rows));actor.ID_Parent=UINT16_MAX;kit.children.clear();
+    actor.ID_Parent=12;kit.children={0};CHECK(sw::persistent_registry(rows)&&!sample(x,scope));actor.ID_Parent=UINT16_MAX;kit.children.clear();
     SavedRegistryFixtureRow offline{33,UINT16_MAX,71,"ordinary_boar",{}};
-    rows.emplace(33,&offline);CHECK(sw::persistent_registry(rows)->expected.size()==3);
+    rows.emplace(33,&offline);CHECK(sw::persistent_registry(rows)->rows.size()==3);
     CHECK(!sample(x,scope)&&!sw::verify_loaded_registry(x.bytes.data(),x.bytes.size(),rows,0)); // omitted actual persistent ALife row
-    offline.redundant_root=true;CHECK(sw::persistent_registry(rows)->expected.size()==2&&sample(x,scope));
+    offline.redundant_root=true;CHECK(sample(x,scope));
     offline.redundant_root=false;offline.saveable=false;CHECK(sample(x,scope)); // actual stock exclusions
     rows.erase(33);
     {sw::Writer w(&owner,scope);sw::journal_range(&owner,x.j,x.j+13,1,0);
-     CHECK(w.registry_begin(&owner,rows));auto replacement=kit;rows[12]=&replacement;
+     CHECK(w.registry_begin(&owner,rows));observe_stock_fixture(w,&owner,rows);auto replacement=kit;rows[12]=&replacement;
      CHECK(!w.registry_end(&owner,rows)&&!w.freeze(x.bytes.data(),x.bytes.size(),2,99));rows[12]=&kit;} // recycled native CSE identity
     {sw::Writer w(&owner,scope);sw::journal_range(&owner,x.j,x.j+13,1,0);CHECK(!w.freeze(x.bytes.data(),x.bytes.size(),2,99));} // no fake serialized-only proof
+    {sw::Writer w(&owner,scope);sw::journal_range(&owner,x.j,x.j+13,1,0);CHECK(w.registry_begin(&owner,rows));
+     CHECK(!w.registry_end(&owner,rows));} // missing actual eligibility/serialization observations
+    // A duplicated or re-witnessed virtual call is itself an invalid pass.
+    {sw::Writer w(&owner,scope);CHECK(w.registry_begin(&owner,rows));
+     w.root_save(&owner,0,reinterpret_cast<std::uintptr_t>(&actor),true);
+     w.root_save(&owner,0,reinterpret_cast<std::uintptr_t>(&actor),true);
+     CHECK(!w.registry_end(&owner,rows));}
     // Loaded exact registry comparison includes parent, original spawn and section.
     kit.m_tSpawnID++;CHECK(!sw::verify_loaded_registry(x.bytes.data(),x.bytes.size(),rows,0));kit.m_tSpawnID--;
     kit.s_name="other_medkit";CHECK(!sw::verify_loaded_registry(x.bytes.data(),x.bytes.size(),rows,0));kit.s_name="medkit";

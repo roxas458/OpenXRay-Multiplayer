@@ -30,5 +30,5 @@ native=text('adapters/openxray16/typed_stock_native.inc')
 assert 'd.icon=tx->icon' in native
 assert 'before_xml->icon==d.icon' in native and 'current_xml->icon==d.icon' in native and 'tx->icon==d.icon' in native
 ordered(native[native.index('Status execute('):],'before_xml->icon==d.icon','EffectWindow effect','story->TransferInfo')
-ordered(native[native.index('Status execute('):],'current_xml->icon==d.icon','metadata::loaded_task(*v->root,*current_xml,d.map)','SetTaskState','tx->icon==d.icon','metadata::loaded_task(*task,*tx,d.map,true)','gate().finish')
+ordered(native[native.index('Status execute('):],'current_xml->icon==d.icon','metadata::loaded_task(*v->root,*current_xml,d.map)','SetTaskState','tx->icon==d.icon','metadata::loaded_task(*task,*tx,actual_map,!d.map_grant)','gate().finish')
 print('STOCK_TASK_ICON_SOURCE_OK actual stock atlas/loaded registry and exact task icon rectangle/source in owner snapshot; no map/article/script widening')

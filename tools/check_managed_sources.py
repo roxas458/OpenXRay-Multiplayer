@@ -67,6 +67,7 @@ CHECKS = (
     ("check_stock_finite_money.py", ""),
     ("check_stock_task_icon.py", "positional"),
     ("check_stock_task_marker.py", "positional"),
+    ("check_stock_task_map_grant.py", "positional"),
     ("check_native_guest_pickup_transport.py", ""),
     ("check_native_guest_weapon_transport.py", ""),
     ("check_native_guest_action_gap.py", ""),

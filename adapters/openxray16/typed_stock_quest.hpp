@@ -91,6 +91,20 @@ struct TaskMap{
     const void* entity{};const void* marker{};const void* manager{};const void* rows{};
     bool operator==(const TaskMap& b)const{return std::tie(source,story,object,entity,marker,manager,rows)==std::tie(b.source,b.story,b.object,b.entity,b.marker,b.manager,b.rows);}
 };
+// Exact original grant factory witness (not a marker yet). All addresses
+// are current local source cookies and never serialized. A real new TaskMap
+// can only be obtained by the original stock constructor's postcondition.
+struct TaskMapGrant{
+    TaskMapSource source;
+    std::uint32_t story{};std::uint16_t object{};
+    const void* entity{};const void* factory{};const void* factory_entity{};const void* manager{};const void* rows{};
+    const void* spot_xml{};const void* spot_node{};
+    const void* enum_vm{};const void* enum_class{};const void* enum_meta{};const void* enum_index{};
+    unsigned visuals{};
+    std::array<std::string,6> references{};
+    std::array<const void*,6> reference_nodes{};
+    bool operator==(const TaskMapGrant& b)const{return std::tie(source,story,object,entity,factory,factory_entity,manager,rows,spot_xml,spot_node,enum_vm,enum_class,enum_meta,enum_index,visuals,references,reference_nodes)==std::tie(b.source,b.story,b.object,b.entity,b.factory,b.factory_entity,b.manager,b.rows,b.spot_xml,b.spot_node,b.enum_vm,b.enum_class,b.enum_meta,b.enum_index,b.visuals,b.references,b.reference_nodes);}
+};
 struct Definition{
     Kind kind{};std::string dialogue,phrase,give_info,task,complete_info,label;
     std::vector<std::string> have,lacks;
@@ -107,6 +121,7 @@ struct Definition{
     CompletionWitness completion{};
     std::optional<TaskIcon> icon{};
     std::optional<TaskMap> map{};
+    std::optional<TaskMapGrant> map_grant{};
 };
 inline bool id(std::string_view s){if(s.empty()||s.size()>128)return false;for(char c:s)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'||c==':'))return false;return true;}
 inline bool valid(const TaskMapSource& source){
@@ -118,8 +133,21 @@ inline bool valid(const TaskMap& map){
     return valid(map.source)&&map.story!=UINT32_MAX&&map.object&&map.object!=UINT16_MAX&&map.entity&&map.marker&&map.manager&&map.rows&&
         map.entity!=map.marker&&map.entity!=map.manager&&map.marker!=map.manager&&map.rows!=map.marker&&map.rows!=map.entity;
 }
-inline bool map_source_matches(const std::optional<TaskMapSource>& source,const std::optional<TaskMap>& map){
-    return bool(source)==bool(map)&&(!source||(valid(*map)&&map->source==*source));
+inline bool valid(const TaskMapGrant& grant){
+    if(!valid(grant.source)||grant.story==UINT32_MAX||!grant.object||grant.object==UINT16_MAX||!grant.entity||!grant.factory||!grant.factory_entity||
+       !grant.manager||!grant.rows||!grant.spot_xml||!grant.spot_node||!grant.enum_vm||!grant.enum_class||!grant.enum_meta||!grant.enum_index||
+       grant.factory==grant.entity||grant.factory==grant.factory_entity||grant.factory==grant.manager||grant.factory==grant.rows||!grant.visuals||(grant.visuals&~7u))return false;
+    for(std::size_t i=0;i<grant.references.size();++i){
+        if(grant.references[i].empty()){if(grant.reference_nodes[i])return false;}
+        else if(!id(grant.references[i])||!grant.reference_nodes[i])return false;
+        if(!(i&1u)&&bool(grant.reference_nodes[i])!=bool(grant.visuals&(1u<<(i/2))))return false;
+    }
+    return true;
+}
+inline bool map_source_matches(const std::optional<TaskMapSource>& source,const std::optional<TaskMap>& map,const std::optional<TaskMapGrant>& grant={}){
+    if(map&&grant)return false;
+    if(!source)return !map&&!grant;
+    return map?(valid(*map)&&map->source==*source):(grant&&valid(*grant)&&grant->source==*source);
 }
 inline bool completion_has(const std::string& primary,const CompletionWitness& c,const std::string& flag){
     return primary==flag||std::find(c.additional.begin(),c.additional.end(),flag)!=c.additional.end();
@@ -147,9 +175,10 @@ inline bool valid(const Definition& d){
     if(!id(d.dialogue)||!id(d.phrase)||!id(d.give_info)||!id(d.task)||!id(d.complete_info)||d.have.size()+d.lacks.size()>32||d.source_identity.size()<5||d.source_identity.size()>37||!valid_dialogue_label(d.label,dialogue_label_max))return false;
     if(!completion_valid(d.complete_info,d.completion)||(!d.fail_info.empty()&&(!id(d.fail_info)||completion_has(d.complete_info,d.completion,d.fail_info))))return false;
     if(d.icon&&!valid(*d.icon))return false;
-    // New map construction goes through stock Lua enum/UI callbacks; this
-    // exact already-created owner proof only permits finishing/failing it.
-    if(d.map&&(d.kind==Kind::grant||!valid(*d.map)))return false;
+    // Already-created marker and one original new factory proof are
+    // disjoint. Only the exact stock constructor can establish a grant.
+    if(d.map&&(d.kind==Kind::grant||!valid(*d.map)||d.map_grant))return false;
+    if(d.map_grant&&(d.kind!=Kind::grant||!valid(*d.map_grant)||d.map))return false;
     if(d.kind==Kind::fail&&(d.reward||d.item_payment))return false; // no reward/fee on a rejected failure recipe
     for(const auto& field:d.source_identity)if(field.size()>journal_description_max)return false;
     std::set<std::string> seen;
@@ -182,7 +211,7 @@ inline bool valid(const Definition& d){
     if(d.kind==Kind::finish)return completion_last_missing(d.complete_info,d.completion,d.give_info);
     return d.kind==Kind::fail&&!d.fail_info.empty()&&d.fail_info==d.give_info;
 }
-inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment,a.info_action,a.fail_info,a.completion,a.icon,a.map)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment,b.info_action,b.fail_info,b.completion,b.icon,b.map);}
+inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment,a.info_action,a.fail_info,a.completion,a.icon,a.map,a.map_grant)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment,b.info_action,b.fail_info,b.completion,b.icon,b.map,b.map_grant);}
 // Verify actual canonical info readback after the sole original mutation.
 // A completion must satisfy the entire conjunction; every still-dormant
 // unrelated condition (and the failure flag) must be exactly unchanged.

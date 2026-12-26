@@ -31,6 +31,27 @@ inline bool selected_marker(const TaskMap& map,std::string_view task,const Roste
     }
     return selected==1;
 }
+inline bool grant_factory(const TaskMapGrant& grant,std::string_view task,const Roster& r){
+    if(!id(task)||!typed_stock_quest::valid(grant)||!valid(r)||grant.manager!=r.manager||grant.rows!=r.registry)return false;
+    unsigned found=0;
+    for(const auto& row:r.rows){
+        if(std::string_view(row.owner)==task)return false; // no existing marker of the new task
+        if(row.marker==grant.factory){
+            if(row.type!=grant.source.type||!row.actual||!row.serializable||row.user_defined)return false;
+            ++found;
+        }
+    }
+    return found==1;
+}
+inline bool exact_marker_added(const TaskMapGrant& grant,const TaskMap& actual,std::string_view task,const Roster& before,const Roster& after){
+    if(!grant_factory(grant,task,before)||!selected_marker(actual,task,after)||!(actual.source==grant.source)||actual.story!=grant.story||actual.object!=grant.object||
+       actual.entity!=grant.entity||actual.manager!=grant.manager||actual.rows!=grant.rows)return false;
+    if(std::any_of(before.rows.begin(),before.rows.end(),[&](const Row& row){return row.marker==actual.marker;})||
+       std::find(before.deferred.begin(),before.deferred.end(),actual.marker)!=before.deferred.end())return false;
+    auto expected=before;
+    expected.rows.push_back({actual.marker,actual.object,actual.source.type,std::string(task),true,true,false});
+    return expected==after;
+}
 inline bool exact_marker_removed(const TaskMap& map,std::string_view task,const Roster& before,const Roster& after){
     if(!selected_marker(map,task,before)||!valid(after))return false;
     auto expected=before;

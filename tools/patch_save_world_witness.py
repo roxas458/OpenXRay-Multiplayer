@@ -53,6 +53,49 @@ def save_world_edits(engine, checkpoints, extras):
                 oxrmp::checkpoints::arrival_writer_serialized(save_name,source_data,source_count,*arrivalFacts);
             }
         }''')
+    # Record the actual answers of original stock virtual calls. Some CSE
+    # types implement can_save through Lua; NEVER ask an extra time before
+    # or after serialization to infer eligibility. Preserve exact stock
+    # evaluation order and original recursive call count.
+    c='alife_object_registry.cpp'
+    change(extras,c,'#include "xrServerEntities/xrMessages.h"','#include "xrServerEntities/xrMessages.h"\n#include "save_world_witness.hpp"')
+    change(extras,c,'    ++object_count;','''    ++object_count;
+    const auto oxrmp_parent_id=object->ID;
+    const auto oxrmp_parent_instance=reinterpret_cast<std::uintptr_t>(object);
+    oxrmp::save_world_witness::stock_object_enter(&memory_stream,oxrmp_parent_id,oxrmp_parent_instance);''')
+    change(extras,c,'''        CSE_ALifeDynamicObject* child = this->object(*I, true);
+        if (!child)
+            continue;
+
+        if (!child->can_save())
+            continue;''','''        const auto oxrmp_child_id=*I;
+        CSE_ALifeDynamicObject* child = this->object(oxrmp_child_id, true);
+        if (!child)
+        {
+            oxrmp::save_world_witness::stock_child_save(&memory_stream,oxrmp_parent_id,oxrmp_parent_instance,oxrmp_child_id,0,false);
+            continue;
+        }
+        const auto oxrmp_child_instance=reinterpret_cast<std::uintptr_t>(child);
+        const bool oxrmp_child_save=child->can_save();
+        oxrmp::save_world_witness::stock_child_save(&memory_stream,oxrmp_parent_id,oxrmp_parent_instance,oxrmp_child_id,oxrmp_child_instance,oxrmp_child_save);
+        if (!oxrmp_child_save)
+            continue;''')
+    change(extras,c,'''        if (!(*I).second->can_save())
+            continue;
+
+        if ((*I).second->redundant())
+            continue;''','''        const auto oxrmp_root_id=(*I).first;
+        const auto oxrmp_root_instance=reinterpret_cast<std::uintptr_t>((*I).second);
+        const bool oxrmp_root_save=(*I).second->can_save();
+        oxrmp::save_world_witness::stock_root_save(&memory_stream,oxrmp_root_id,oxrmp_root_instance,oxrmp_root_save);
+        if (!oxrmp_root_save)
+            continue;
+
+        const auto oxrmp_redundant_instance=reinterpret_cast<std::uintptr_t>((*I).second);
+        const bool oxrmp_root_redundant=(*I).second->redundant();
+        oxrmp::save_world_witness::stock_root_redundant(&memory_stream,oxrmp_root_id,oxrmp_redundant_instance,oxrmp_root_redundant);
+        if (oxrmp_root_redundant)
+            continue;''')
     f='alife_registry_container.cpp'
     change(extras,f,'#include "alife_registry_container.h"','#include "alife_registry_container.h"\n#include "save_world_witness.hpp"')
     a='''        if constexpr (isSerializable)

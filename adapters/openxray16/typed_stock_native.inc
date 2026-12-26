@@ -14,6 +14,8 @@ extern float cammera_into_collision_shift;
 #include "oxrmp/endpoint.hpp"
 #include "typed_stock_metadata.hpp"
 #include "stock_task_marker.hpp"
+#include "stock_task_marker_lookup.hpp"
+#include "stock_task_marker_enum_native.hpp"
 #include "map_manager.h"
 #include "map_location.h"
 #include "alife_story_registry.h"
@@ -354,6 +356,63 @@ bool exact_task_marker_removed(const TaskMap& map,const std::string& task,const 
     return target&&target->story==map.story&&target->object==map.object&&target->entity==map.entity&&after&&refs&&!*refs&&
         task_marker::exact_marker_removed(map,task,before,*after);
 }
+struct MapGrantFactory{TaskMapGrant proof;task_marker::Roster roster;};
+bool grant_enum_matches(const TaskMapGrant& grant){
+    if(!GEnv.ScriptEngine||grant.story>INT32_MAX)return false;
+    const auto checked=marker_enum::checked_story_enum(GEnv.ScriptEngine->lua(),grant.source.story_name,static_cast<int>(grant.story),story_ids.size());
+    return checked&&checked->vm==grant.enum_vm&&checked->native_class==grant.enum_class&&checked->metatable==grant.enum_meta&&checked->index==grant.enum_index;
+}
+std::optional<MapGrantFactory> map_grant_witness(const metadata::TaskXml& source,CActor& story){
+    if(!source.map||&story!=g_actor||!callbacks_clear(story)||!story.OXRMP_NoBoundCallback(GameObject::eMapLocationAdded)||!GEnv.ScriptEngine)return {};
+    const auto target=map_story_target(*source.map);auto roster=map_roster();
+    if(!target||target->story>INT32_MAX||!roster)return {};
+    const auto native_enum=marker_enum::checked_story_enum(GEnv.ScriptEngine->lua(),source.map->story_name,static_cast<int>(target->story),story_ids.size());
+    if(!native_enum)return {};
+    // Stock MapManager's actual installed spot XML. OnUIReset reloads all
+    // existing native locations with this source. Require an already-live
+    // ordinary rendered location of exactly this type rather than assume
+    // a factory exists or construct a probing marker. No asset path is
+    // accepted from the wire and no renderer/shader is created for proof.
+    const auto& xml=CMapManager::m_uiSpotXml;const auto xml_root=xml.GetRoot();
+    const auto& type=source.map->type;
+    if(xml.IsErrored()||!xml_root||(xml.GetLocalRoot()&&xml.GetLocalRoot()!=xml_root)||type.find(':')!=std::string::npos||xml.GetNodesNum(xml_root,type.c_str())!=1)return {};
+    const auto node=xml.NavigateToNode(xml_root,type.c_str(),0);if(!node)return {};
+    const auto* ttl=xml.ReadAttrib(node,"ttl",nullptr);
+    if((ttl&&std::string_view(ttl)!="0")||xml.ReadAttrib(node,"pos_to_actor",nullptr)||
+       (xml.ReadAttrib(node,"no_offline",nullptr)&&!target->entity->m_bOnline))return {};
+    TaskMapGrant prototype{*source.map,target->story,target->object,target->entity,nullptr,nullptr,roster->manager,roster->registry,
+                           &xml,node,native_enum->vm,native_enum->native_class,native_enum->metatable,native_enum->index};
+    static constexpr std::array<const char*,3> spots{"level_map","mini_map","complex_spot"};
+    static constexpr std::array<const char*,2> fields{"spot","pointer"};
+    for(std::size_t n=0;n<spots.size();++n){
+        const auto count=xml.GetNodesNum(node,spots[n]);if(count>1)return {};
+        if(!count)continue;
+        const auto group=xml.NavigateToNode(node,spots[n],0);if(!group)return {};
+        for(std::size_t j=0;j<fields.size();++j){
+            const auto* ref=xml.ReadAttrib(group,fields[j],nullptr);if(!ref||!*ref)continue;
+            if(!id(ref))return {};
+            const auto actual=xml.NavigateToNode(xml_root,ref,0);if(!actual)return {};
+            prototype.references[n*2+j]=ref;prototype.reference_nodes[n*2+j]=actual;
+            if(!j)prototype.visuals|=1u<<n;
+        }
+    }
+    if(!prototype.visuals)return {};
+    for(const auto& row:roster->rows){
+        if(row.owner==source.task)return {}; // new task must not already own any location
+    }
+    for(const auto& row:roster->rows){
+        if(row.type!=type||!row.actual||!row.serializable||row.user_defined)continue;
+        auto* factory=static_cast<const CMapLocation*>(row.marker);
+        if(!factory||typeid(*factory)!=typeid(CMapLocation))continue;
+        const auto* owner=factory->OXRMP_MapOwnerEntity();
+        if(!owner||ai().alife().objects().object(row.object,true)!=owner||owner->ID!=row.object)continue;
+        const unsigned actual=(factory->LevelMapSpot()?1u:0u)|(factory->MiniMapSpot()?2u:0u)|(factory->complex_spot()?4u:0u);
+        if(actual!=prototype.visuals)continue;
+        auto proof=prototype;proof.factory=factory;proof.factory_entity=owner;
+        if(task_marker::grant_factory(proof,source.task,*roster))return MapGrantFactory{std::move(proof),std::move(*roster)};
+    }
+    return {};
+}
 std::optional<Definition> derive_info(const std::string& dialogue,const std::string& phrase,const std::string& info_id,const std::string& label,
     const std::string& raw,const std::string& caption,const std::vector<std::string>& have,const std::vector<std::string>& lacks,
     CActor& story,const stock_quest::View& view,CGameTask*& root){
@@ -395,13 +454,17 @@ std::optional<Definition> derive_info(const std::string& dialogue,const std::str
     const auto tx=metadata::task_xml(CGameTaskManager::m_gameTaskXml,task);
     if(!tx||!unique<CInfoPortion>(tx->complete_info.c_str())||(!tx->fail_info.empty()&&!unique<CInfoPortion>(tx->fail_info.c_str())))return {};
     for(const auto& flag:tx->complete_additional)if(!unique<CInfoPortion>(flag.c_str()))return {};
-    std::optional<TaskMap> marker;
+    std::optional<TaskMap> marker;std::optional<TaskMapGrant> map_grant;
     if(tx->map){
-        // New stock map construction performs Lua enum resolution and a UI
-        // callback; do not activate that path from an existing-marker proof.
-        if(grant||!root)return {};
-        const auto actual=active_task_marker(root,*tx);if(!actual)return {};
-        marker=actual->proof;
+        if(grant){
+            // Actual native enum and same already-instantiated stock spot
+            // factory; no generic new UI location or Lua dispatch.
+            const auto factory=map_grant_witness(*tx,story);if(!factory)return {};
+            map_grant=factory->proof;
+        }else{
+            const auto actual=active_task_marker(root,*tx);if(!actual)return {};
+            marker=actual->proof;
+        }
     }
     if(grant){
         if(CGameTaskManager::m_gameTaskXml.GetLocalRoot()&&CGameTaskManager::m_gameTaskXml.GetLocalRoot()!=CGameTaskManager::m_gameTaskXml.GetRoot())return {};
@@ -413,7 +476,7 @@ std::optional<Definition> derive_info(const std::string& dialogue,const std::str
     std::vector<std::string> identity{raw,caption,tx->title,tx->text,std::to_string(tx->priority)};
     identity.insert(identity.end(),unlocks->begin(),unlocks->end());
     Definition d{kind,dialogue,phrase,info_id,task,tx->complete_info,label,have,lacks,root_key,std::move(identity),std::move(siblings)};
-    d.fail_info=tx->fail_info;d.completion=selected_flags->completion;d.icon=tx->icon;d.map=std::move(marker);
+    d.fail_info=tx->fail_info;d.completion=selected_flags->completion;d.icon=tx->icon;d.map=std::move(marker);d.map_grant=std::move(map_grant);
     return compatible(d,view)?std::optional<Definition>(std::move(d)):std::nullopt;
 }
 std::optional<Definition> derive(const shared_str& dialog,CActor& story,const stock_quest::View& view,CGameTask*& root,const std::optional<Supplies>& member,Status& denial){
@@ -761,7 +824,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     // immediately before any original mutation. An already delivered item
     // cannot be silently denied on a now unavailable presentation witness.
     const auto before_xml=metadata::task_xml(CGameTaskManager::m_gameTaskXml,d.task);
-    if(!before_xml||!(before_xml->icon==d.icon)||!map_source_matches(before_xml->map,d.map)){
+    if(!before_xml||!(before_xml->icon==d.icon)||!map_source_matches(before_xml->map,d.map,d.map_grant)){
         if(d.item_payment){quarantine(receipt);return Status::requires_recovery;}
         gate().deny_unstarted(receipt);return Status::stale;
     }
@@ -773,15 +836,32 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
             gate().deny_unstarted(receipt);return Status::stale;
         }
         before_markers=exact->roster;
+    }else if(d.map_grant){
+        const auto factory=map_grant_witness(*before_xml,*story);
+        if(!factory||!(factory->proof==*d.map_grant)){
+            if(d.item_payment){quarantine(receipt);return Status::requires_recovery;}
+            gate().deny_unstarted(receipt);return Status::stale;
+        }
+        before_markers=factory->roster;
     }
     // Same native game-owner frame: no common save/travel or participant
     // destruction while a stock task and its private reward are being sealed.
     EffectWindow effect;
+    std::optional<task_marker::GrantLookup> lookup;
+    if(d.map_grant){
+        lookup.emplace(d.task,d.map_grant->source.story_name,d.map_grant->story);
+        if(!lookup->entered()){
+            if(d.item_payment){quarantine(receipt);return Status::requires_recovery;}
+            gate().deny_unstarted(receipt);return Status::stale;
+        }
+    }
     // One exact stock host actor0 info operation, no original guest Lua,
     // no task ID from wire. Stock duplicate info
     // check guards the event echo and repeat across reconnect/save.
     oxrmp::native::invalidate_journal_observation();
     story->TransferInfo(d.give_info.c_str(),true);
+    const bool resolved=!lookup||lookup->accepted();lookup.reset(); // no grant lookup during subsequent native effects
+    if(!resolved){quarantine(receipt);return Status::requires_recovery;}
     const auto immediate=canonical();
     if(!exclusive.clean()||!immediate||!(immediate->context==v->proof.scope.context)||g_actor!=story||!terminal_info_readback(d,[&](const std::string& flag){return story->HasInfo(flag.c_str());})||!callbacks_clear(*story)){quarantine(receipt);return Status::requires_recovery;}
     if(d.kind!=Kind::grant){
@@ -809,9 +889,15 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     // Reconfirm the exact actual native root from loaded stock metadata.
     const auto tx=metadata::task_xml(CGameTaskManager::m_gameTaskXml,d.task);const auto* rows=Level().GameTaskManager().OXRMP_TaskRows();
     CGameTask* task=nullptr;if(rows)for(const auto& row:*rows)if(row.game_task&&row.game_task->m_ID==d.task.c_str()){if(task){quarantine(receipt);return Status::requires_recovery;}task=row.game_task;}
-    if(!tx||!task||g_actor!=story||tx->complete_info!=d.complete_info||tx->fail_info!=d.fail_info||tx->complete_additional!=d.completion.additional||!(tx->icon==d.icon)||!metadata::loaded_task(*task,*tx,d.map,true)||
+    std::optional<ActiveTaskMarker> granted_marker;
+    if(d.map_grant&&tx&&task)granted_marker=active_task_marker(task,*tx);
+    const auto actual_map=granted_marker?std::optional<TaskMap>(granted_marker->proof):d.map;
+    if(!tx||!task||g_actor!=story||tx->complete_info!=d.complete_info||tx->fail_info!=d.fail_info||tx->complete_additional!=d.completion.additional||!(tx->icon==d.icon)||
+       !map_source_matches(tx->map,d.map,d.map_grant)||!metadata::loaded_task(*task,*tx,actual_map,!d.map_grant)||
        !terminal_info_readback(d,[&](const std::string& flag){return story->HasInfo(flag.c_str());})||
-       (d.map&&(!before_markers||!exact_task_marker_removed(*d.map,d.task,*before_markers)))){
+       (d.map&&(!before_markers||!exact_task_marker_removed(*d.map,d.task,*before_markers)))||
+       (d.map_grant&&(!before_markers||!granted_marker||!grant_enum_matches(*d.map_grant)||!story->OXRMP_NoBoundCallback(GameObject::eMapLocationAdded)||
+          !task_marker::exact_marker_added(*d.map_grant,granted_marker->proof,d.task,*before_markers,granted_marker->roster)))){
         quarantine(receipt);return Status::requires_recovery;}
     const auto contact_match=contact(*guest,after->context,*scope);
     if(!contact_match||contact_match->object!=v->proof.scope.contact||contact_match->agent!=v->proof.scope.agent||contact_match->object->story_id()!=v->proof.scope.story){quarantine(receipt);return Status::requires_recovery;}
@@ -841,6 +927,13 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
 #else
         quarantine(receipt);return Status::requires_recovery;
 #endif
+    }
+    if(d.map_grant){
+        const auto final_marker=active_task_marker(task,*tx);
+        if(!before_markers||!granted_marker||!final_marker||!(final_marker->proof==granted_marker->proof)||!grant_enum_matches(*d.map_grant)||
+           g_actor!=story||!story->OXRMP_NoBoundCallback(GameObject::eMapLocationAdded)||!task_marker::exact_marker_added(*d.map_grant,final_marker->proof,d.task,*before_markers,final_marker->roster)){
+            quarantine(receipt);return Status::requires_recovery;
+        }
     }
     if((d.map&&(!before_markers||!exact_task_marker_removed(*d.map,d.task,*before_markers)))||!gate().finish(receipt,fresh,*after,{*gb,*hb,npc_cash})){
         quarantine(receipt);return Status::requires_recovery;}

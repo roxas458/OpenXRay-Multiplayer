@@ -24,6 +24,18 @@ def edits(engine,prior):
     }
 
     SGameTaskObjective();''')
+    change('GameTask.cpp','#include "map_manager.h"','#include "map_manager.h"\n#include "stock_task_marker_lookup.hpp"')
+    change('GameTask.cpp','            const ALife::_STORY_ID _sid = story_id(object_story_id);','''            const auto verified_story = oxrmp::typed_stock_quest::marker::GrantLookup::resolve(id.c_str(), object_story_id);
+            const ALife::_STORY_ID _sid = verified_story ? *verified_story : story_id(object_story_id);''')
+    change('alife_simulator_script.cpp','#include "alife_simulator.h"','#include "alife_simulator.h"\n#include "stock_task_marker_enum_native.hpp"')
+    change('alife_simulator_script.cpp','''        luabind::module(luaState)[instance];
+    }
+
+    class CALifeSimulatorExporter2''','''        luabind::module(luaState)[instance];
+        oxrmp::typed_stock_quest::marker_enum::capture_registered_story_enum(luaState);
+    }
+
+    class CALifeSimulatorExporter2''')
     change('map_manager.h','    void ResetStorage() { m_locations = nullptr; }','''    const vLocations* OXRMP_MapLocationRows() const noexcept { return m_locations; }
     const auto& OXRMP_MapDeferredDestroy() const noexcept { return m_deffered_destroy_queue; }
     void ResetStorage() { m_locations = nullptr; }''')

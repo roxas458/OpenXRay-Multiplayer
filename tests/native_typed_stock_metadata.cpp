@@ -4,6 +4,7 @@
 #include "StdAfx.h"
 #include "GametaskManager.h"
 #include "typed_stock_metadata.hpp"
+#include "stock_task_marker_enum_native.hpp"
 #include "managed_relation_native.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -233,6 +234,30 @@ int run(){
     wrong_map=map_proof;wrong_map.source.hint="other_hint";CHECK(!m::loaded_task(legacy_task,*mapped_xml,wrong_map));
     legacy_task.m_map_location=nullptr;legacy_task.m_map_object_id=UINT16_MAX;legacy_task.m_linked_map_location=nullptr;
     CHECK(m::loaded_task(legacy_task,*mapped_xml,map_proof,true)&&!m::loaded_task(legacy_task,*mapped_xml,map_proof));
+    // Real pinned Luabind enum/class representation, from independently
+    // authored fixture data. No callback or story script executes. Same
+    // registration shape as the native ALife script exporter.
+    namespace marker_enum=oxrmp::typed_stock_quest::marker_enum;
+    struct FixtureStoryEnum{};
+    auto* vm=luaL_newstate();CHECK(vm);luaL_openlibs(vm);luabind::open(vm);
+    {
+        luabind::class_<FixtureStoryEnum> builtin("story_ids");
+        builtin.enum_("_story_ids")[luabind::value("fixture_story",81)];
+        builtin.enum_("_story_ids")[luabind::value("INVALID_STORY_ID",-1)];
+        luabind::module(vm)[builtin];
+        marker_enum::capture_registered_story_enum(vm);
+    }
+    const int top=lua_gettop(vm);
+    const auto exact_enum=marker_enum::checked_story_enum(vm,"fixture_story",81,2);
+    CHECK(exact_enum&&lua_gettop(vm)==top);
+    CHECK(!marker_enum::checked_story_enum(vm,"fixture_story",82,2)&&!marker_enum::checked_story_enum(vm,"missing",81,2)&&!marker_enum::checked_story_enum(vm,"fixture_story",81,3));
+    // Even the same class pointer cannot inherit a rebound native lookup.
+    lua_getglobal(vm,"story_ids");CHECK(lua_getmetatable(vm,-1));lua_pushliteral(vm,"__index");
+    lua_pushcfunction(vm,[](lua_State*)->int{return 0;});lua_rawset(vm,-3);lua_pop(vm,2);
+    CHECK(!marker_enum::checked_story_enum(vm,"fixture_story",81,2)&&lua_gettop(vm)==top);
+    lua_newtable(vm);lua_pushliteral(vm,"fixture_story");lua_pushinteger(vm,81);lua_rawset(vm,-3);lua_setglobal(vm,"story_ids");
+    CHECK(!marker_enum::checked_story_enum(vm,"fixture_story",81,2)); // table replacement is not builtin native enum
+    CHECK(lua_gettop(vm)==top);marker_enum::capture_registered_story_enum(nullptr);lua_close(vm);
     return 0;
 }
 }
