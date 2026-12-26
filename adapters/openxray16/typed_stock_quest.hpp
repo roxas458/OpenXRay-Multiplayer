@@ -52,6 +52,8 @@ struct ItemPayment{
 // Original script-only info action: exactly one native give_info_portion
 // call, separately identified from an XML <give_info>. The reviewed local
 // literal must match the canonical transition; never inject it into the graph.
+// A terminal direct (not returned) call may precede just one actual credit
+// from the exact same original callback, proven by the existing reward gate.
 struct InfoAction{
     std::string action,info;bool returned{};
     bool operator==(const InfoAction& b)const{return std::tie(action,info,returned)==std::tie(b.action,b.info,b.returned);}
@@ -105,7 +107,8 @@ inline bool valid(const Definition& d){
     if(d.siblings.size()>sibling_limit)return false;
     if(d.reward&&((d.kind!=Kind::finish&&!d.reward->to_contact)||(d.reward->from_contact&&d.reward->to_contact)||
                   !id(d.reward->action)||!d.reward->amount||d.reward->amount>20000u))return false;
-    if(d.info_action&&(d.reward||d.item_payment||!id(d.info_action->action)||d.info_action->info!=d.give_info))return false;
+    if(d.info_action&&(d.item_payment||!id(d.info_action->action)||d.info_action->info!=d.give_info||
+       (d.reward&&(d.info_action->returned||d.kind!=Kind::finish||d.reward->to_contact||d.reward->action!=d.info_action->action))))return false;
     if(d.item_payment){const auto& p=*d.item_payment;
         if((d.reward&&(d.kind!=Kind::finish||d.reward->to_contact||d.reward->action!=p.action))||
            !id(p.action)||!p.npc_entity||!handoff_supply(p.plan.kind)||p.plan.count!=1||

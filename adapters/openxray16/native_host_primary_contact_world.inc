@@ -89,9 +89,13 @@ bool CPHWorld::HostStalkerCurrent(const HostStalkerPair& row)noexcept{
     case OXRMPHostContactKind::boar:
     case OXRMPHostContactKind::flesh:
     case OXRMPHostContactKind::blind_dog:
-    case OXRMPHostContactKind::zombie:{
+    case OXRMPHostContactKind::zombie:
+    case OXRMPHostContactKind::snork:
+    case OXRMPHostContactKind::pseudodog:
+    case OXRMPHostContactKind::fracture:{
         const auto cls=row.kind==OXRMPHostContactKind::boar?CLSID_AI_BOAR:row.kind==OXRMPHostContactKind::flesh?CLSID_AI_FLESH:
-            row.kind==OXRMPHostContactKind::blind_dog?CLSID_AI_DOG_RED:CLSID_AI_ZOMBIE;
+            row.kind==OXRMPHostContactKind::blind_dog?CLSID_AI_DOG_RED:row.kind==OXRMPHostContactKind::zombie?CLSID_AI_ZOMBIE:
+            row.kind==OXRMPHostContactKind::snork?CLSID_AI_SNORK:row.kind==OXRMPHostContactKind::pseudodog?CLSID_AI_DOG_BLACK:CLSID_AI_FRACTURE;
         if(row.owner->IsStalker()||!row.object->cast_base_monster()||row.object->GetClassId()!=cls||
             body->RestrictionType()!=rtMonsterMedium)return false;
         break;}

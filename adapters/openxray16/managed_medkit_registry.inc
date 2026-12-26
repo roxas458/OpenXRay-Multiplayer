@@ -40,6 +40,27 @@ static native_guest_action::Caps managed_supply_caps(const guest_story::Scope& e
     if(caps&(na::reload_pm_cap|na::equip_pm_cap|na::holster_pm_cap))caps|=na::refresh_weapon_cap;
     return caps;
 }
+// Stable exact bandage provider availability. Known clear wounds and an
+// empty bag are still legitimate readiness (an injury/item may arrive later).
+// Actual use revalidates a nonempty native wound set and one selected child.
+bool managed_bandage_treatment_ready(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){
+    if(!managed_action_context()||pending_inventory::managed_world_drop_blocked()||
+       !managed_medkit::installed_recipe(personal::Kind::bandage,true))return false;
+    auto* r=find(h);if(!r||!r->managed||!r->managed->story||!r->managed->ruck||!r->participant||!r->managed->role_life.mark().alive())return false;
+    const auto owner=r->managed->role_life.mark();
+    const auto admitted=guest_story::native::verified_managed_motion_scope(*r->managed->story,controller_witness(h,lease,binding));
+    if(!admitted||!guest_story::same_owner_scope(*admitted,exact)||!acknowledged_motion(h,lease,binding,*admitted))return false;
+    r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(owner)||!r->participant||!r->managed->ruck||
+       !r->managed->wound_bound||!r->managed->wound_known||r->managed->wound_capture_fault||r->managed->medkit_fault||
+       !r->participant->damage_wound_owner()||!complete_supply_scene(*r))return false;
+    const auto actual=managed_medkit_inventory(*r);
+    return actual&&actual->wounds.has_value();
+}
+native_guest_action::Caps managed_action_caps(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){
+    auto caps=managed_supply_caps(exact);
+    if(managed_bandage_treatment_ready(h,lease,binding,exact))caps|=native_guest_action::use_bandage_cap|native_guest_action::refresh_weapon_cap;
+    return caps;
+}
 // Capability is only a disposable readiness observation of the exact native
 // local participant. The receiver separately proves the actual target and
 // commits its source/custody/attribution transaction on an accepted press.
@@ -194,8 +215,13 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         if(endpoint_.complete_native_guest_action(lease,outcome))r->managed->action_receipt.reset();
         return;
     }
-    if(r->managed->medkit_request||r->managed->action_receipt||pending_inventory::managed_world_drop_blocked()||
-       !endpoint_.enable_native_guest_action_host(managed_supply_caps(r->managed->exact)))return;
+    if(r->managed->medkit_request||r->managed->action_receipt||pending_inventory::managed_world_drop_blocked())return;
+    const auto exact_scope=r->managed->exact;
+    const auto action_caps=managed_action_caps(h,lease,binding,exact_scope);
+    if(!endpoint_.enable_native_guest_action_host(action_caps&~na::use_bandage_cap))return;
+    // K is scoped to this exact verified owner, never to the host's other
+    // guest rows or a global capability mask. U remains read-only inventory.
+    (void)endpoint_.set_native_guest_treatment_host(lease,(action_caps&na::use_bandage_cap)!=0);
     (void)endpoint_.set_native_guest_combat_host(lease,managed_combat_ready(h,lease,binding));
     const bool handled=endpoint_.handle_native_guest_action(lease,[&](const na::Accepted& accepted)->na::Outcome{
         auto* row=find(h);if(!row||!row->managed||!row->managed->story||!accepted.lease().same_lifetime(lease)||!accepted.live(managed_action_now()))return {na::Status::stale};
@@ -209,14 +235,22 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         const auto before=managed_medkit_inventory(*row);if(!before)return {na::Status::denied};
         const auto verb=accepted.request().verb;
         const auto denied=known_supply_outcome(na::Status::denied,*before);
-        auto caps=managed_supply_caps(*admitted);
+        auto caps=managed_action_caps(h,lease,binding,*admitted);
         if(managed_combat_ready(h,lease,binding))caps|=na::fire_pm_cap;
+        row=find(h);if(!row||!row->managed||!row->participant||!row->managed->role_life.mark().same(owner))return {na::Status::stale};
         if(na::subscription(verb))return known_supply_outcome(na::Status::idle,*before,caps);
         if(verb==na::Verb::refresh_weapon)return (caps&na::refresh_weapon_cap)?known_supply_outcome(na::Status::applied,*before):denied;
         if(row->managed->medkit.active()||row->managed->medkit_fault)return denied;
         if(na::combat_verb(verb)){
             if(!(caps&na::fire_pm_cap))return denied; // revalidate actual source and ledger before the effect
             return consume_managed_discharge(h,lease,binding,*admitted,accepted,*before);
+        }
+        if(na::treatment_verb(verb)){
+            const bool bandage=na::bandage_treatment(verb);
+            const auto treatment=bandage?personal::Kind::bandage:personal::Kind::medkit;
+            if((bandage&&(!(caps&na::use_bandage_cap)||!before->wounds||before->wounds->rows.empty()))||
+               !managed_supply::world_drop::count_kind(*before,treatment)||row->participant->wound_medicine_.active())return denied;
+            row->managed->medkit_request.emplace(accepted);return {na::Status::pending};
         }
         // Negotiated R/equip/holster are actual owner-only stock magazine
         // and idle slot operations. No arbitrary target, ammo count, stock
@@ -277,8 +311,7 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
             }
             return outcome;
         }
-        if(verb!=na::Verb::use_medkit)return denied;
-        row->managed->medkit_request.emplace(accepted);return {na::Status::pending};
+        return denied;
     });
     // Equip/refill/holster changes actual source readiness before the receipt
     // is flushed. A source after the final cartridge is no longer ready.
@@ -317,7 +350,7 @@ native_guest_action::Outcome consume_managed_medkit(Row& r,personal::Kind kind=p
     // A real bandage is available only for this native owner's verified
     // currently durable wounds. Legacy unknown or already clear refuses
     // without touching the actual carried bandage or issuing a receipt.
-    if((kind!=personal::Kind::medkit&&!bandage)||(bandage&&(!known||!before->wounds||before->wounds->rows.empty()))||!count||r.managed->medkit.active()||r.participant->wound_medicine_.active()||!r.participant->medkit_condition(known)||
+    if((kind!=personal::Kind::medkit&&!bandage)||(bandage&&(!known||!before->wounds||before->wounds->rows.empty()||count>UINT8_MAX))||!count||r.managed->medkit.active()||r.participant->wound_medicine_.active()||!r.participant->medkit_condition(known)||
        known!=before->wounds.has_value()||(known&&!r.participant->damage_wound_owner()))return denied;
     auto& bag=*r.managed->ruck;
     auto exact=[&](const auto& e){return exact_supply(r,e);};
@@ -361,7 +394,10 @@ native_guest_action::Outcome consume_managed_medkit(Row& r,personal::Kind kind=p
             expected.wounds=**actual;
         }
         if(managed_supply::world_drop::count_kind(*after,kind)!=count-1||!(*after==expected))return fault();
-        const auto outcome=known_supply_outcome(na::Status::applied,*after);
+        auto outcome=known_supply_outcome(na::Status::applied,*after);
+        // Actual native pre-debit bandage count travels only on K applied.
+        // The guest may have an older OV11 HUD snapshot after an OV7 action.
+        if(bandage)outcome.native_bandage_before=static_cast<std::uint8_t>(count);
         return outcome.status==na::Status::applied&&na::valid(outcome)?outcome:fault();
     }catch(...){return fault();}
 }
@@ -388,7 +424,9 @@ bool managed_medkit_step(const Handle& h,const Lease& lease,const personal::Bind
     if(r->managed->medkit_request){
         const auto accepted=*r->managed->medkit_request;r->managed->medkit_request.reset();
         auto* live=medkit_current(h,lease,binding,step,&accepted);
-        const auto outcome=live?consume_managed_medkit(*live):na::Outcome{na::Status::stale};
+        const auto verb=accepted.request().verb;
+        const auto treatment=na::bandage_treatment(verb)?personal::Kind::bandage:personal::Kind::medkit;
+        const auto outcome=live&&na::treatment_verb(verb)?consume_managed_medkit(*live,treatment):na::Outcome{na::Status::stale};
         r=find(h);if(!r||!r->managed)return false;
         r->managed->action_receipt=outcome;
     }

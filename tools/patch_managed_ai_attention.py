@@ -195,8 +195,8 @@ private:''')])
             using oxrmp::managed_ai_attention_native::MeleeSpecies;
             const bool zombie=oxrmp_threat.species==MeleeSpecies::zombie;
             const bool dog=oxrmp_threat.species==MeleeSpecies::blind_dog;
-            // Zombie's original unhit chase is walking; the other two use
-            // their stock run action. No private enemy pointer in their
+            // Zombie's original unhit chase is walking; all other
+            // admitted classes use their stock run action. No private enemy pointer in their
             // get_attack_rebuild_time() or group prediction controllers.
             m_oxrmp_melee.clear();set_action(zombie?ACT_WALK_FWD:ACT_RUN);set_state_sound(MonsterSound::eMonsterSoundAggressive);
             anim().accel_activate(eAT_Aggressive);anim().accel_set_braking(false);

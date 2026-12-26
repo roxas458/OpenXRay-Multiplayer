@@ -6,10 +6,10 @@ namespace oxrmp::static_surface {
 // A held/unavailable input or stale frame is never queued for the new role.
 class ManagedActionPanel final{
     using Verb=native_guest_action::Verb;using Outcome=native_guest_action::Outcome;
-    std::array<bool,12> held_{};bool focused_{},armed_{};
+    std::array<bool,13> held_{};bool focused_{},armed_{};
     std::optional<Outcome> view_;std::optional<Verb> queued_,last_;
     bool allowed(Verb verb)const noexcept{return focused_&&armed_&&view_&&
-        (view_->capabilities&native_guest_action::capability(verb))&&native_guest_action::weapon_available(verb,*view_);}
+        (view_->capabilities&native_guest_action::capability(verb))&&native_guest_action::weapon_available(verb,*view_)&&native_guest_action::bandage_available(verb,*view_);}
 public:
     void clear()noexcept{held_.fill(false);armed_=false;view_.reset();queued_.reset();last_.reset();}
     void focus(bool active)noexcept{

@@ -72,11 +72,17 @@ bool action_combat_current(ENetPeer* peer,const Probe& p,Clock::time_point now)c
         if(other==peer?other->state!=ENET_PEER_STATE_CONNECTED:other->state!=ENET_PEER_STATE_DISCONNECTED)return false;
     }return true;
 }
+bool action_treatment_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    const auto& a=p.control->native_guest.managed_action;
+    return !a.recovery&&a.treatment_ready_at!=Clock::time_point{}&&now>=a.treatment_ready_at&&
+        now-a.treatment_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
+}
 native_guest_action::Caps action_caps(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
     namespace na=native_guest_action;const auto& a=p.control->native_guest.managed_action;
     auto caps=native_guest_action_enabled;
     if(a.combat_protocol&&action_combat_current(peer,p,now))caps|=na::fire_pm_cap;
-    return na::negotiated_caps(caps,a.pickup_protocol,a.supply_protocol,a.box_protocol,a.weapon_protocol,a.combat_protocol);
+    if(a.treatment_protocol&&action_treatment_current(peer,p,now))caps|=na::use_bandage_cap;
+    return na::negotiated_caps(caps,a.pickup_protocol,a.supply_protocol,a.box_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol);
 }
 void action_expire(NativeGuestStage::ActionStage& a,Clock::time_point now){
     if(a.pending&&(now<a.received||now-a.received>=std::chrono::milliseconds(native_guest_action::request_ttl_ms(a.pending->verb)))){
@@ -93,7 +99,7 @@ void flush_native_guest_action(ENetPeer* peer,Probe& p,Clock::time_point now){
     if(!action_host_retained_ack(peer,p,now))return;
     action_expire(a,now); // unconsumed ordinal keeps its original expiry even during an issued-age gap
     if(!action_host_ack(peer,p,now))return;
-    if(a.response&&probe_control_room(peer,na::wire::receipt_size(a.supply_protocol,a.weapon_protocol,a.combat_protocol))){
+    if(a.response&&probe_control_room(peer,na::wire::receipt_size(a.supply_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol))){
         const auto ack=action_host_ack(peer,p,now);if(!ack)return;
         // A known issued-but-unacknowledged copy can only consume a stale
         // ordinal, but its final historical receipt still needs an ACK at
@@ -110,7 +116,7 @@ void flush_native_guest_action(ENetPeer* peer,Probe& p,Clock::time_point now){
         if(!a.response->first&&value.status!=na::Status::idle)value.capabilities=0;
         if(!a.supply_protocol){value.bandages=0;value.bandages_known=false;}
         if(!a.weapon_protocol)value.weapon={};
-        if(send_bytes(peer,na::wire::encode(na::Receipt{*ack,a.response->first,value,a.supply_protocol,a.weapon_protocol,a.combat_protocol}))){a.response.reset();a.receipt_request.reset();}
+        if(send_bytes(peer,na::wire::encode(na::Receipt{*ack,a.response->first,value,a.supply_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol}))){a.response.reset();a.receipt_request.reset();}
     }
 }
 bool service_native_guest_action(const ENetEvent& e,const std::uint8_t* d,std::size_t n,Clock::time_point now){
@@ -131,6 +137,7 @@ bool service_native_guest_action(const ENetEvent& e,const std::uint8_t* d,std::s
             if(!a.seen&&req->verb==na::Verb::subscribe_boxes){a.pickup_protocol=true;a.supply_protocol=true;a.box_protocol=true;}
             if(!a.seen&&req->verb==na::Verb::subscribe_weapon){a.pickup_protocol=true;a.supply_protocol=true;a.box_protocol=true;a.weapon_protocol=true;}
             if(!a.seen&&req->verb==na::Verb::subscribe_combat){a.pickup_protocol=true;a.supply_protocol=true;a.box_protocol=true;a.weapon_protocol=true;a.combat_protocol=true;}
+            if(!a.seen&&req->verb==na::Verb::subscribe_treatment){a.pickup_protocol=true;a.supply_protocol=true;a.box_protocol=true;a.weapon_protocol=true;a.combat_protocol=true;a.treatment_protocol=true;}
             // Subscription is nonmutating and safely retryable. Once an
             // action has been admitted, no idle frame may replace its result.
             if(!a.seen&&!a.pending&&!a.handling&&!a.response){
@@ -159,6 +166,7 @@ bool service_native_guest_action(const ENetEvent& e,const std::uint8_t* d,std::s
     }else{
         if(!native_guest_action_outstanding||native_guest_action_outstanding->ordinal!=reply->ordinal)return true;
         if(!na::matches_verb(native_guest_action_outstanding->verb,reply->value))return false;
+        if(na::bandage_treatment(native_guest_action_outstanding->verb)&&(!native_guest_action_response||!na::bandage_receipt_follows(*native_guest_action_outstanding,*reply,native_guest_action_response->value)))return false;
         if(na::combat_verb(native_guest_action_outstanding->verb)){
             if(!native_guest_action_response||!na::fire_receipt_follows(*native_guest_action_outstanding,*reply,native_guest_action_response->value,native_guest_action_discharge_highwater))return false;
             if(reply->value.native_discharge)native_guest_action_discharge_highwater=reply->value.native_discharge;

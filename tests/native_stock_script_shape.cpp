@@ -135,6 +135,39 @@ stock_fixture.info_grant_money=function(player,npc)
     player:give_info_portion("zat_b30_job_done")
     player:give_money(100)
 end
+stock_fixture.info_npc_reward=function(player,npc,dialog,phrase)
+    player:give_info_portion("zat_b30_job_done")
+    npc:transfer_money(500,player)
+end
+stock_fixture.info_reward_reversed=function(player,npc)
+    npc:transfer_money(500,player)
+    player:give_info_portion("zat_b30_job_done")
+end
+stock_fixture.info_reward_third=function(player,npc)
+    player:give_info_portion("zat_b30_job_done")
+    player:give_money(100)
+    player:give_money(100)
+end
+stock_fixture.info_reward_other=function(player,npc)
+    player:give_info_portion("zat_b30_job_done")
+    npc:give_money(100)
+end
+stock_fixture.info_reward_fee=function(player,npc)
+    player:give_info_portion("zat_b30_job_done")
+    player:transfer_money(500,npc)
+end
+stock_fixture.info_reward_unknown_amount=function(player,npc)
+    player:give_info_portion("zat_b30_job_done")
+    player:give_money(123)
+end
+stock_fixture.info_reward_dynamic=function(player,npc)
+    player:give_info_portion("zat_b30_job_done")
+    player:give_money(npc:money())
+end
+stock_fixture.info_reward_returned=function(player,npc)
+    player:give_info_portion("zat_b30_job_done")
+    return player:give_money(100)
+end
 stock_fixture.info_remove=function(player,npc)
     player:disable_info_portion("zat_b30_job_done")
 end
@@ -288,6 +321,18 @@ setmetatable(stock_fixture,{__index=function() error("must not run") end})
     CHECK(!review(vm,"stock_fixture.grant_story",Role::dialogue_condition)&&!review(vm,"stock_fixture.turn_in_story",Role::dialogue_condition));
     CHECK(review(vm,"stock_fixture.grant_story",Role::direct_info_action)&&review(vm,"stock_fixture.turn_in_story",Role::direct_info_action));
     CHECK(!review(vm,"stock_fixture.pay",Role::direct_info_action)&&!review(vm,"stock_fixture.sell",Role::direct_info_action));
+    const auto direct_mint=review(vm,"stock_fixture.info_grant_money",Role::direct_info_action);
+    CHECK(direct_mint&&direct_mint->info_give&&direct_mint->info_give->id=="zat_b30_job_done"&&!direct_mint->info_give->returned&&
+          direct_mint->money==100&&!direct_mint->money_transfer&&!direct_mint->to_contact&&!direct_mint->debit&&!direct_mint->credit);
+    const auto direct_reward=review(vm,"stock_fixture.info_npc_reward",Role::direct_info_action);
+    CHECK(direct_reward&&direct_reward->info_give&&direct_reward->info_give->id=="zat_b30_job_done"&&!direct_reward->info_give->returned&&
+          direct_reward->money==500&&direct_reward->money_transfer&&!direct_reward->to_contact&&!direct_reward->debit&&!direct_reward->credit);
+    CHECK(!review(vm,"stock_fixture.info_npc_reward",Role::root_action)&&!review(vm,"stock_fixture.info_grant_money",Role::root_action));
+    CHECK(!review(vm,"stock_fixture.info_npc_reward",Role::dialogue_condition)&&!review(vm,"stock_fixture.info_grant_money",Role::dialogue_condition));
+    for(const auto* name:{"stock_fixture.info_reward_reversed","stock_fixture.info_reward_third","stock_fixture.info_reward_other",
+                          "stock_fixture.info_reward_fee","stock_fixture.info_reward_unknown_amount","stock_fixture.info_reward_dynamic","stock_fixture.info_reward_returned",
+                          "stock_fixture.info_double_grant","stock_fixture.info_dynamic_grant","stock_fixture.info_wrong_owner"})
+        CHECK(!review(vm,name,Role::direct_info_action));
 
     for(const auto* name:{"stock_fixture.info_wrong_api","stock_fixture.info_wrong_owner","stock_fixture.info_double_grant",
                           "stock_fixture.info_dynamic_grant","stock_fixture.info_grant_money","stock_fixture.info_remove","stock_fixture.info_malformed_grant"})

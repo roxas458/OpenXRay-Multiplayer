@@ -25,7 +25,8 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
         journal_view::tr(ru,"PM in hand",u8"ПМ в руке"):panel.last()==na::Verb::holster_pm?
         journal_view::tr(ru,"PM holstered",u8"ПМ убран"):panel.last()==na::Verb::refresh_weapon?
         journal_view::tr(ru,"Personal inventory refreshed",u8"Личный инвентарь обновлён"):panel.last()==na::Verb::use_medkit?
-        journal_view::tr(ru,"Medkit used",u8"Аптечка использована"):journal_view::tr(ru,"Personal inventory updated",u8"Личный инвентарь изменён");
+        journal_view::tr(ru,"Medkit used",u8"Аптечка использована"):panel.last()==na::Verb::use_bandage?
+        journal_view::tr(ru,"Bandage used",u8"Бинт использован"):journal_view::tr(ru,"Personal inventory updated",u8"Личный инвентарь изменён");
     else text=journal_view::tr(ru,"Personal inventory",u8"Личный инвентарь");
     if(view->inventory_known)text+=" | "+std::to_string(view->medkits)+journal_view::tr(ru," medkits (last receipt)",u8" аптечек (ответ хоста)");
     if(view->bandages_known)text+=" | "+std::to_string(view->bandages)+journal_view::tr(ru," bandages",u8" бинтов");
@@ -39,6 +40,7 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     std::string supplies;
     if(view->capabilities&na::drop_bandage_cap)supplies=journal_view::tr(ru,"B: drop bandage",u8"B: выбросить бинт");
     if(view->capabilities&na::pickup_bandage_cap){if(!supplies.empty())supplies+=" | ";supplies+=journal_view::tr(ru,"N: pick up nearby bandage",u8"N: подобрать бинт рядом");}
+    if((view->capabilities&na::use_bandage_cap)&&na::bandage_available(na::Verb::use_bandage,*view)){if(!supplies.empty())supplies+=" | ";supplies+=journal_view::tr(ru,"K: treat wounds",u8"K: перевязать раны");}
     if(!supplies.empty())line(std::move(supplies),115.f+2.f*spacing);
     std::string boxes;
     if(view->capabilities&na::take_box_medkit_cap)boxes=journal_view::tr(ru,"V: take nearby box medkit",u8"V: взять аптечку из ящика рядом");

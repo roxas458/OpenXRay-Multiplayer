@@ -9,6 +9,9 @@
 #include "ai/monsters/flesh/flesh.h"
 #include "ai/monsters/dog/dog.h"
 #include "ai/monsters/zombie/zombie.h"
+#include "ai/monsters/snork/snork.h"
+#include "ai/monsters/pseudodog/pseudodog.h"
+#include "ai/monsters/fracture/fracture.h"
 #include "xrServerEntities/clsid_game.h"
 #include <typeinfo>
 #include "CharacterPhysicsSupport.h"
@@ -61,6 +64,13 @@ inline void refresh_owner_frame() noexcept {
                     auto* zombie=static_cast<CZombie*>(npc);
                     if(zombie->time_dead_start||zombie->com_man().ta_is_active())continue;
                     kind=OXRMPHostContactKind::zombie;cls=CLSID_AI_ZOMBIE;
+                }
+                else if(typeid(*npc)==typeid(CSnork)||typeid(*npc)==typeid(CAI_PseudoDog)||typeid(*npc)==typeid(CFracture)){
+                    auto* mutant=static_cast<CBaseMonster*>(npc);
+                    if(mutant->com_man().is_jumping()||mutant->com_man().ta_is_active()||mutant->control().is_captured_pure())continue;
+                    if(typeid(*npc)==typeid(CSnork)){kind=OXRMPHostContactKind::snork;cls=CLSID_AI_SNORK;}
+                    else if(typeid(*npc)==typeid(CAI_PseudoDog)){kind=OXRMPHostContactKind::pseudodog;cls=CLSID_AI_DOG_BLACK;}
+                    else {kind=OXRMPHostContactKind::fracture;cls=CLSID_AI_FRACTURE;}
                 }
                 else continue;
                 if(npc->GetClassId()!=cls)continue;

@@ -130,6 +130,31 @@ assert 'set_rebuild_time(100 + u32(50.f * dist))' in (game/'ai/monsters/zombie/z
 assert 'set_distance_to_end(2.5f)' in (game/'ai/monsters/zombie/zombie_state_attack_run_inline.h').read_text()
 assert 'return 100 + u32(25 * dist);' in (game/'ai/monsters/dog/dog.cpp').read_text()
 assert 'return (100 + u32(20.f * dist));' in (game/'ai/monsters/basemonster/base_monster.cpp').read_text()
+# Exact next original classes admit only the common stationary attack when
+# the *actual* zero danger threshold makes stock eWeak independent of EF.
+for directory,cls,factory_id,kind in (
+        ('snork','CSnork','CLSID_AI_SNORK','snork'),
+        ('pseudodog','CAI_PseudoDog','CLSID_AI_DOG_BLACK','pseudodog'),
+        ('fracture','CFracture','CLSID_AI_FRACTURE','fracture')):
+    assert 'typeid(monster)==typeid('+cls+')&&monster.GetClassId()=='+factory_id in closed
+    assert 'Species::'+kind in closed
+    assert 'ADD('+cls+', CSE_ALifeMonsterBase, '+factory_id in factory
+    stock=(game/'ai/monsters'/directory/(directory+'.cpp')).read_text(encoding='utf-8-sig')
+    state=(game/'ai/monsters'/directory/(directory+'_state_manager.cpp')).read_text(encoding='utf-8-sig')
+    assert 'anim().LinkAction(ACT_ATTACK, eAnimAttack)' in stock and 'eAnimAttack, "stand_attack_"' in stock
+    assert 'void '+cls+'::HitEntity(' not in stock and '::get_attack_rebuild_time(' not in stock
+    assert 'case eStrong: state_id = eStatePanic;' in state and 'case eWeak: state_id = eStateAttack;' in state
+assert 'static_cast<CSnork&>(monster).start_threaten' in closed
+assert 'monster.m_controlled&&monster.m_controlled->is_under_control()' in closed
+assert 'monster.com_man().is_jumping()||monster.can_attack_on_move()||!monster.Home' in closed
+assert 'threshold<=1.f&&fis_zero(threshold)' in closed and '!monster.Morale.is_despondent()' in closed
+assert 'monster.at_home()&&monster.Home->at_home()&&monster.Home->at_home(actual_target)' in closed
+assert 'CLSID_AI_DOG_PSY' not in closed and 'eControlTripleAnimation' in (game/'ai/monsters/basemonster/base_monster.cpp').read_text()
+assert '(kind!=MeleeSpecies::blind_dog&&kind!=MeleeSpecies::zombie&&monster.ai_location().level_vertex_id()==vertex)' in new
+assert 'if (fis_zero(fMinProbability0))\n        return (0);' in stock_danger
+guard=(game/'ai/monsters/monster_enemy_manager.cpp').read_text()
+assert 'case 0: danger_type = eWeak;' in guard
+
 
 
 species=(root/'adapters/openxray16/managed_relation_native.hpp').read_text()

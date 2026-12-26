@@ -157,12 +157,15 @@ int main(int argc,char** argv)try{
     auto subscribe_owner=[&](Guest& g){return host.handle_native_guest_action(*g.lease,[&](const na::Accepted& req){
         CHECK(req.request().verb==na::Verb::subscribe&&req.request().ordinal==0&&req.lease().same_lifetime(*g.lease));
         return na::Outcome{na::Status::idle,3,true};});};
-    wait("managed action subscribe",[&]{pump();
+    wait("managed action subscribe",[&]{pump();(void)host.set_native_guest_treatment_host(*a->lease,true);
         a->ep.subscribe_native_guest_action(*a->offer,fox,a->grant,*a->local);
         b->ep.subscribe_native_guest_action(*b->offer,raven,b->grant,*b->local);
         (void)subscribe_owner(*a);(void)subscribe_owner(*b);
         const auto x=action_view(*a),y=action_view(*b);return x&&y&&x->status==na::Status::idle&&y->status==na::Status::idle;});
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::fire_pm));
+    CHECK((action_view(*a)->capabilities&na::use_bandage_cap)&&!(action_view(*b)->capabilities&na::use_bandage_cap));
+    CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::use_bandage)); // actual count not known
+    CHECK(host.set_native_guest_treatment_host(*a->lease,false));
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::pickup_medkit)); // old provider did not advertise pickup
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::take_box_medkit)); // no actual box provider enabled
     CHECK(!a->ep.submit_native_guest_action(*a->offer,raven,a->grant,*a->local,na::Verb::use_medkit));
@@ -462,11 +465,24 @@ int main(int argc,char** argv)try{
     wait("sole exact managed guest",[&]{pump();return host.native_guest_only_party_member(*a->lease);});
     CHECK(!host.set_native_guest_combat_host(old_lease,true));
     CHECK(host.enable_native_guest_action_host(na::weapon_caps));
-    auto combat_pump=[&]{pump();(void)host.set_native_guest_combat_host(*a->lease,true);};
+    auto combat_pump=[&]{pump();(void)host.set_native_guest_combat_host(*a->lease,true);(void)host.set_native_guest_treatment_host(*a->lease,true);};
     wait("single exact provider readback",[&]{combat_pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::refresh_weapon);});
     wait("known experimental source fixture",[&]{combat_pump();return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
         CHECK(req.request().verb==na::Verb::refresh_weapon);return na::Outcome{na::Status::applied,2,true,0,1,true,{true,true,true,8,0}};});});
     wait("negotiated exact combat capability",[&]{combat_pump();const auto value=action_view(*a);return value&&value->weapon.known&&(value->capabilities&na::fire_pm_cap);});
+    // Real ENet exact owner K: test-only pre/post bag fixture, independent
+    // of the actual native wound treatment (covered by source regression).
+    unsigned treatments=0;
+    wait("separately negotiated K action",[&]{combat_pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::use_bandage);});
+    wait("one native treatment admission fixture",[&]{combat_pump();return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
+        CHECK(req.request().verb==na::Verb::use_bandage&&req.lease().same_lifetime(*a->lease));++treatments;return na::Outcome{na::Status::pending};});});
+    CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::use_bandage));
+    na::Outcome applied_bandage{na::Status::applied,2,true,0,1,true,{true,true,true,8,0}};
+    CHECK(!host.complete_native_guest_action(*a->lease,applied_bandage)); // no actual pre-debit count
+    applied_bandage.native_bandage_before=2; // real owner fixture changed after earlier HUD snapshot
+    wait("exact owner final bandage debit fixture",[&]{combat_pump();return host.complete_native_guest_action(*a->lease,applied_bandage);});
+    wait("native pre/post K receipt",[&]{combat_pump();auto value=action_view(*a);return value&&value->native_bandage_before==2&&value->bandages==1;});
+    CHECK(treatments==1&&!host.complete_native_guest_action(*a->lease,applied_bandage));
     unsigned discharges=0;
     wait("one explicit trigger",[&]{combat_pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::fire_pm);});
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::fire_pm));

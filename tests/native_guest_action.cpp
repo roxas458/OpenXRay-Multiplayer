@@ -184,5 +184,28 @@ int main(){
     panel.key(na::Verb::fire_pm,false);panel.key(na::Verb::fire_pm,true);panel.update({},false);CHECK(!panel.take());
     panel.update(fire_after,true);panel.key(na::Verb::fire_pm,true);CHECK(!panel.take());
     CHECK(!na::fire_receipt_follows(fire_req,fire_reply,fire_before,fire_reply.value.native_discharge));
+    // K uses a distinct negotiated vocabulary and exact native pre-debit
+    // count. A previous local HUD count may be older than a quest handoff.
+    CHECK(na::treatment_verb(na::Verb::use_medkit)&&na::treatment_verb(na::Verb::use_bandage)&&!na::world_verb(na::Verb::use_bandage));
+    CHECK(na::negotiated_caps(na::treatment_caps,true,true,true,true,true)==na::combat_caps);
+    CHECK(na::negotiated_caps(na::treatment_caps,true,true,true,true,true,true)==na::treatment_caps);
+    const na::Request treatment_sub{ack,na::Verb::subscribe_treatment,0};CHECK(!na::wire::encode(treatment_sub).empty());
+    const na::Request k{ack,na::Verb::use_bandage,92};CHECK(!na::wire::encode(k).empty());
+    auto old_hud=fire_before;old_hud.capabilities=na::treatment_caps;old_hud.bandages_known=true;old_hud.bandages=1;
+    auto k_actual=old_hud;k_actual.status=na::Status::applied;k_actual.native_bandage_before=3;k_actual.bandages=2;
+    const na::Receipt k_receipt{ack,92,k_actual,true,true,true,true};
+    const auto k_wire=na::wire::encode(k_receipt);CHECK(k_wire.size()==na::wire::receipt_size(true,true,true,true)&&k_wire[3]==6);
+    const auto k_decoded=na::wire::receipt(k_wire.data(),k_wire.size());CHECK(k_decoded&&na::bandage_receipt_follows(k,*k_decoded,old_hud));
+    auto bad_k=k_receipt;bad_k.value.native_bandage_before=2;CHECK(!na::bandage_receipt_follows(k,bad_k,old_hud));
+    bad_k=k_receipt;bad_k.value.native_bandage_before=0;CHECK(!na::bandage_receipt_follows(k,bad_k,old_hud));
+    bad_k=k_receipt;bad_k.treatment=false;CHECK(na::wire::encode(bad_k).empty()); // old op5 remains unchanged and cannot carry K pre-count
+    bad_k=k_receipt;++bad_k.ordinal;CHECK(!na::bandage_receipt_follows(k,bad_k,old_hud));
+    bad_k=k_receipt;--bad_k.ack.sequence;CHECK(!na::bandage_receipt_follows(k,bad_k,old_hud));
+    CHECK(!na::matches_verb(na::Verb::drop_bandage,k_actual)&&!na::matches_verb(na::Verb::use_medkit,k_actual));
+    auto empty=old_hud;empty.bandages=0;CHECK(!na::bandage_available(na::Verb::use_bandage,empty));
+    panel.clear();panel.focus(true);panel.update(fire_before,true);panel.key(na::Verb::use_bandage,true);CHECK(!panel.take());
+    panel.update(old_hud,true);panel.key(na::Verb::use_bandage,true);CHECK(!panel.take());
+    panel.key(na::Verb::use_bandage,false);panel.key(na::Verb::use_bandage,true);CHECK(panel.take()==na::Verb::use_bandage);
+    panel.sent(na::Verb::use_bandage);panel.update(k_actual,true);panel.key(na::Verb::use_bandage,true);CHECK(!panel.take());
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

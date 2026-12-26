@@ -13,6 +13,10 @@ struct StockPulse {
     bool operator==(const StockPulse& b)const noexcept{return previous==b.previous&&current==b.current&&explosion==b.explosion&&
         type==b.type&&ignore_small==b.ignore_small&&config==b.config;}
 };
+// Called only from the actual stock zone touch census before its usual
+// CheckForAwaking/AccumulateState. A true result contributes one genuine
+// living eligible contact, not a zone state transition or synthesized hit.
+bool active_contact(CCustomZone&) noexcept;
 void pulse(CCustomZone&) noexcept;
 void stock_destroyed() noexcept;
 void clear() noexcept;

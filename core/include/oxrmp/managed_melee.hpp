@@ -4,8 +4,14 @@ namespace oxrmp::managed_ai_attention_native {
 // Numeric closed stock mutant intention, not a pointer in EnemyMan. A
 // discontinuity clears authorization and a newly armed approach cannot
 // receive a hit marker from an earlier playback, even for the same guest.
-enum class MeleeSpecies:std::uint8_t {boar=1,blind_dog,zombie};
-inline bool supported(MeleeSpecies species)noexcept{return species==MeleeSpecies::boar||species==MeleeSpecies::blind_dog||species==MeleeSpecies::zombie;}
+enum class MeleeSpecies:std::uint8_t {boar=1,blind_dog,zombie,snork,pseudodog,fracture};
+inline bool supported(MeleeSpecies species)noexcept{
+    switch(species){
+    case MeleeSpecies::boar:case MeleeSpecies::blind_dog:case MeleeSpecies::zombie:
+    case MeleeSpecies::snork:case MeleeSpecies::pseudodog:case MeleeSpecies::fracture:return true;
+    default:return false;
+    }
+}
 struct MeleeKey {
     std::uint64_t epoch{},birth{},incarnation{},role{};std::uint32_t client{};
     std::uint16_t guest{},npc{};MeleeSpecies species{MeleeSpecies::boar};

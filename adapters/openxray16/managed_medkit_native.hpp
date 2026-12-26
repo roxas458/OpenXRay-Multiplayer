@@ -5,19 +5,15 @@
 #include "ActorCondition.h"
 #include "medkit.h"
 namespace oxrmp::managed_medkit {
-inline std::optional<Recipe> recipe(CMedkit& item,bool durable_wounds,personal::Kind kind=personal::Kind::medkit){
-    // The selected object must already be a real ordinary private CMedkit.
-    // This reads the same installed local recipe as CEatableItem::UseBy. No
-    // remote section, generic UseBy/ApplyInfluence/booster callbacks, or
-    // invented HP amount. Unsupported effects are a refusal BEFORE debit.
+// Read the actual installed stock medicine recipe independently of count or
+// current injury. This is capability readiness only, never a paid effect.
+inline std::optional<Recipe> installed_recipe(personal::Kind kind,bool durable_wounds){
     const bool bandage=kind==personal::Kind::bandage;
     if((kind!=personal::Kind::medkit&&!bandage)||(bandage&&!durable_wounds))return {};
     const auto* native=resident_inventory::recipe(kind);
-    // Pinned stock factory maps both medkit and bandage to CMedkit, but
-    // their actual section/class and paid physical units are distinct.
-    if(!native||!resident_inventory::NativeSupply::config(kind)||item.cNameSect()!=native->section||
-       item.GetClassId()!=native->cls||item.GetMaxUses()!=1||item.GetRemainingUses()!=1||!item.CanDelete())return {};
+    if(!native||!resident_inventory::NativeSupply::config(kind))return {};
     const auto* section=native->section;
+    const shared_str actual_section(section);
     auto read=[&](const char* key)->std::optional<float>{
         if(!pSettings->line_exist(section,key))return {};
         const auto* raw=pSettings->r_string(section,key);if(!raw)return {};
@@ -27,7 +23,7 @@ inline std::optional<Recipe> recipe(CMedkit& item,bool durable_wounds,personal::
     for(auto* key:{"eat_health","eat_power","eat_satiety","eat_radiation","wounds_heal_perc"})if(!read(key))return {};
     for(auto* key:{"eat_max_power","eat_alcohol","apply_time_sec"})
         if(pSettings->line_exist(section,key)&&!read(key))return {};
-    SMedicineInfluenceValues values;values.Load(item.cNameSect());
+    SMedicineInfluenceValues values;values.Load(actual_section);
     // Stock CActorCondition::ApplyInfluence starts a separate medicine
     // process for nonnegative apply_time_sec, even with zero direct stats.
     // Known durable treatment does not serialize that process. Preserve the
@@ -39,7 +35,7 @@ inline std::optional<Recipe> recipe(CMedkit& item,bool durable_wounds,personal::
     for(u8 i=0;i<static_cast<u8>(eBoostMaxCount);++i){
         const auto key=ef_boosters_section_names[i];if(!pSettings->line_exist(section,key))continue;
         const auto raw=read(key),time=read("boost_time");if(!raw||!time)return {};
-        SBooster booster;booster.Load(item.cNameSect(),static_cast<EBoostParams>(i));
+        SBooster booster;booster.Load(actual_section,static_cast<EBoostParams>(i));
         if(!std::isfinite(booster.fBoostValue)||booster.fBoostValue!=*raw||booster.fBoostTime!=*time||booster.fBoostValue<0)return {};
         if(booster.fBoostValue==0)continue;
         if(booster.m_type==eBoostHpRestore){result.rate=booster.fBoostValue;result.seconds=booster.fBoostTime;}
@@ -50,5 +46,12 @@ inline std::optional<Recipe> recipe(CMedkit& item,bool durable_wounds,personal::
     // alternative to an HP-only medkit. Refuse non-wound recipes entirely.
     if(bandage&&!(result.wounds>0.f||result.bleeding_rate>0.f))return {};
     return valid(result)?std::optional<Recipe>{result}:std::nullopt;
+}
+inline std::optional<Recipe> recipe(CMedkit& item,bool durable_wounds,personal::Kind kind=personal::Kind::medkit){
+    // Real selected local item, not remote section or a capability bit.
+    const auto* native=resident_inventory::recipe(kind);
+    if(!native||item.cNameSect()!=native->section||item.GetClassId()!=native->cls||
+       item.GetMaxUses()!=1||item.GetRemainingUses()!=1||!item.CanDelete())return {};
+    return installed_recipe(kind,durable_wounds);
 }
 }

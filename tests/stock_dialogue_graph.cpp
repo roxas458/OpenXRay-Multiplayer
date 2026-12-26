@@ -112,6 +112,24 @@ int main(){
     reward.effects={{"2",rewarded}};CHECK(sd::valid(reward));offer=pay.begin(reward,now);CHECK(offer);
     first=pay.choose(reward,offer->token,"0",now);CHECK(first&&first->next&&first->next->options.size()==2);
     done=pay.choose(reward,first->next->token,"2",now);CHECK(done&&done->quest&&done->quest->reward==rewarded.reward);
+    // Script-only original terminal completion, no XML give_info. Its
+    // exact local callback may contain the same one subsequent credit.
+    auto direct_paid=reward;direct_paid.graph.nodes[2].info.clear();
+    direct_paid.effects["2"].info_action=tq::InfoAction{"stock_reward","done_info",false};
+    CHECK(sd::valid(direct_paid));offer=pay.begin(direct_paid,now);CHECK(offer);
+    first=pay.choose(direct_paid,offer->token,"0",now);CHECK(first&&first->next);
+    done=pay.choose(direct_paid,first->next->token,"2",now);
+    CHECK(done&&done->quest&&done->quest->info_action&&done->quest->reward==rewarded.reward&&!pay.active());
+    CHECK(!pay.choose(direct_paid,first->next->token,"2",now));
+    auto duplicate_paid_info=direct_paid;duplicate_paid_info.graph.nodes[2].info="done_info";CHECK(!sd::valid(duplicate_paid_info));
+    auto rebound_paid_action=direct_paid;rebound_paid_action.effects["2"].reward->action="other_action";CHECK(!sd::valid(rebound_paid_action));
+    auto returned_paid_info=direct_paid;returned_paid_info.effects["2"].info_action->returned=true;CHECK(!sd::valid(returned_paid_info));
+    auto continued_paid=direct_paid;continued_paid.graph.nodes[2].next={"4"};
+    continued_paid.graph.nodes.push_back({"4","Thanks","Thanks",{}, {}, {}, "",{},false});continued_paid.eligible.insert("4");
+    CHECK(!sd::valid(continued_paid)); // no extra utterance can be skipped
+    offer=pay.begin(direct_paid,now);CHECK(offer);first=pay.choose(direct_paid,offer->token,"0",now);CHECK(first&&first->next);
+    auto reward_changed=direct_paid;reward_changed.effects["2"].reward->amount=200;
+    CHECK(sd::valid(reward_changed)&&!pay.choose(reward_changed,first->next->token,"2",now)&&!pay.active());
     auto wrong_action=reward;wrong_action.graph.nodes[2].action="unknown_action";CHECK(!sd::valid(wrong_action));
     auto wrong_scope=reward;wrong_scope.scope.managed.reset();CHECK(!sd::valid(wrong_scope));
     auto transfer=reward;transfer.effects["2"].reward->from_contact=true;

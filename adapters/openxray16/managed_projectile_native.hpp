@@ -3,6 +3,7 @@
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "Level_Bullet_Manager.h"
 #include "managed_mutant_impact.hpp"
+#include "managed_guest_flight.hpp"
 #include "managed_supply_hooks.hpp"
 #include "native_guest_host_runtime.hpp"
 #include "native_guest_lifecycle.hpp"
@@ -193,6 +194,26 @@ bool guest_transaction_current(const managed_projectile::GuestBirth& source,cons
     try{return source.valid()&&tx.alive()&&!tx.same(source.role)&&!tx.same(source.child)&&allowed_world()&&source.epoch==native::connection_epoch()&&source.scene==address(g_pGameLevel)&&pending_inventory::managed_discharge_custody_current(tx);}catch(...){return false;}
 #else
     (void)source;(void)tx;return false;
+#endif
+}
+std::uint32_t guest_flight_world(const managed_projectile::GuestBirth& source) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        if(!source.valid()||!allowed_world()||source.epoch!=native::connection_epoch()||source.scene!=address(g_pGameLevel)||!Level().Objects.OXRMP_IsHostParticipantID(source.actor_id))return 0;
+        auto* server=Level().Server;const auto* actor=dynamic_cast<const CSE_ALifeCreatureActor*>(server->ID_to_entity(source.actor_id));
+        const auto* gun=dynamic_cast<const CSE_ALifeItemWeaponMagazined*>(server->ID_to_entity(source.weapon_id));
+        if(!actor||!gun||address(static_cast<const CSE_Abstract*>(actor))!=source.actor_entity||address(static_cast<const CSE_Abstract*>(gun))!=source.weapon_entity||!actor->owner||actor->owner->ID.value()!=source.native_client||actor->owner->owner!=actor||gun->owner!=actor->owner||gun->ID_Parent!=actor->ID||std::count(actor->children.begin(),actor->children.end(),gun->ID)!=1||!native_guest_lifecycle::engine_exclude_connect(server,actor->ID,static_cast<const CSE_Abstract*>(actor))||!native_guest_lifecycle::engine_exclude_connect(server,gun->ID,static_cast<const CSE_Abstract*>(gun))||Level().Objects.net_Find(actor->ID)||Level().Objects.net_Find(gun->ID))return 0;
+        return native::ground_generation();
+    }catch(...){return 0;}
+#else
+    (void)source;return 0;
+#endif
+}
+bool protected_flight_ready(const managed_projectile::GuestBirth& source) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{return guest_flight_world(source)&&Level().BulletManager().OXRMP_ProtectedFlightReady(source);}catch(...){return false;}
+#else
+    (void)source;return false;
 #endif
 }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)

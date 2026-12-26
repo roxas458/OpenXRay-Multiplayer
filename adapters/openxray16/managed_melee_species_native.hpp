@@ -4,6 +4,10 @@
 #include "ai/monsters/boar/boar.h"
 #include "ai/monsters/dog/dog.h"
 #include "ai/monsters/zombie/zombie.h"
+#include "ai/monsters/snork/snork.h"
+#include "ai/monsters/pseudodog/pseudodog.h"
+#include "ai/monsters/fracture/fracture.h"
+#include "ai/monsters/controlled_entity.h"
 #include "ai/monsters/monster_home.h"
 #include "ai/monsters/ai_monster_squad_manager.h"
 #include "ai/monsters/ai_monster_squad.h"
@@ -33,11 +37,32 @@ inline std::optional<Species> ready(CBaseMonster& monster){
         if(zombie.is_under_control()||zombie.time_dead_start!=0)return {};
         return Species::zombie;
     }
-    return {};
+    // These three normal factory classes can use the original base
+    // stationary eAnimAttack, but not a seized jump/threaten/psy or
+    // attack-on-move controller. Never substitute a derived class.
+    std::optional<Species> kind;
+    if(typeid(monster)==typeid(CSnork)&&monster.GetClassId()==CLSID_AI_SNORK){
+        if(static_cast<CSnork&>(monster).start_threaten)return {};
+        kind=Species::snork;
+    }
+    else if(typeid(monster)==typeid(CAI_PseudoDog)&&monster.GetClassId()==CLSID_AI_DOG_BLACK)kind=Species::pseudodog;
+    else if(typeid(monster)==typeid(CFracture)&&monster.GetClassId()==CLSID_AI_FRACTURE)kind=Species::fracture;
+    if(!kind||(monster.m_controlled&&monster.m_controlled->is_under_control())||
+       monster.com_man().is_jumping()||monster.can_attack_on_move()||!monster.Home)return {};
+    return kind;
 }
 inline bool engage(CBaseMonster& monster,Species expected,const Fvector& actual_target){
     const auto kind=ready(monster);if(!kind||*kind!=expected||!_valid(actual_target))return false;
-    if(*kind!=Species::blind_dog)return true; // CZombie stock selects attack on any enemy
+    if(*kind==Species::boar||*kind==Species::zombie)return true; // existing closed native paths
+    if(*kind!=Species::blind_dog){
+        // CStateManagerSnork/Pseudodog/Fracture choose eStateAttack for eWeak
+        // and eStatePanic for eStrong. The original dwfChooseAction zero
+        // threshold branch returns 0 (eWeak) before touching global EF.
+        // No guessed odds, temporarily substituted actor, or raw squad target.
+        const auto threshold=monster.panic_threshold();
+        return std::isfinite(threshold)&&threshold>=0.f&&threshold<=1.f&&fis_zero(threshold)&&
+            monster.at_home()&&monster.Home->at_home()&&monster.Home->at_home(actual_target)&&!monster.Morale.is_despondent();
+    }
     auto& dog=static_cast<CAI_Dog&>(monster);
     // Dog's original state manager uses this real home test and squad
     // danger decision. We cannot insert the private actor in global EF or

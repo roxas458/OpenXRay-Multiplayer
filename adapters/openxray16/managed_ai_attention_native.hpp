@@ -331,7 +331,7 @@ bool monster_threat(CBaseMonster& monster,MonsterThreat& out) noexcept {
             if(!std::isfinite(distance)||distance>16.f||!std::isfinite(range)||range<=0||range>6.f)return;
             const auto kind=species.value_or(MeleeSpecies::boar);
             target=MonsterThreat{guest.Position(),vertex,retreat,distance<=range||
-                (kind==MeleeSpecies::boar&&monster.ai_location().level_vertex_id()==vertex),{},distance,kind};
+                (kind!=MeleeSpecies::blind_dog&&kind!=MeleeSpecies::zombie&&monster.ai_location().level_vertex_id()==vertex),{},distance,kind};
             // Same AI vertex stops the approach but never admits a strike.
             // A real native wound owner and a stock melee distance are both
             // needed before the actual stock ACT_ATTACK can be selected.

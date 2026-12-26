@@ -43,18 +43,16 @@ bool allowed(){return native::is_host()&&native::shared_campaign()&&g_pGameLevel
     physics_world()&&!physics_world()->Processing();}
 bool hint_current(){const auto now=Clock::now();return hint&&hint->lease.alive()&&now>=hint->at&&now-hint->at<std::chrono::milliseconds(150)&&allowed()&&
     hint->epoch==native::connection_epoch()&&hint->scene==addr(g_pGameLevel)&&hint->physics==addr(physics_world());}
-std::optional<Source> proof(CCustomZone& zone){
+std::optional<Source> owned_shape(CCustomZone& zone){
     // Exact common stock mosquito-bald implementation only: no subclasses
     // with moving shapes, campfire state, scripts or different Affect logic.
-    if(typeid(zone)!=typeid(CMosquitoBald)||!zone.IsEnabled()||zone.ZoneState()!=CCustomZone::eZoneStateBlowout||zone.ID()==UINT16_MAX||
+    if(typeid(zone)!=typeid(CMosquitoBald)||!zone.IsEnabled()||zone.ID()==UINT16_MAX||
        zone.getDestroy()||!zone.getReady()||zone.H_Parent()||Level().Objects.net_Find(zone.ID())!=&zone)return {};
-    auto* m=static_cast<CMosquitoBald*>(&zone);StockPulse phase;
-    if(!m->OXRMP_ManagedBlowout(Device.dwFrame,phase)||phase.type!=u16(zone.GetHitType()))return {};
-    const auto& c=phase.config;if(!std::isfinite(c[0])||c[0]<=0.f||c[0]>1000.f||!std::isfinite(c[1])||c[1]<0.f||
-        !std::isfinite(c[2])||c[2]<=0.f||c[2]>1000.f||!std::isfinite(c[3])||c[3]<0.f)return {};
     const auto host=campaign_native::HostAgentSource::bind(*g_actor);if(!host)return {};
     const auto* entity=dynamic_cast<const CSE_ALifeAnomalousZone*>(host->host.ID_to_entity(zone.ID()));
-    if(!entity||entity->ID_Phantom!=UINT16_MAX||!entity->m_bALifeControl||entity->m_owner_id!=u32(-1)||entity->m_tHitType!=zone.GetHitType()||
+    if(!entity||typeid(*entity)!=typeid(CSE_ALifeAnomalousZone)||entity->ID_Phantom!=UINT16_MAX||!entity->m_bALifeControl||
+       entity->m_owner_id!=u32(-1)||entity->m_tClassID!=zone.GetClassId()||entity->m_tHitType!=zone.GetHitType()||
+       (entity->m_story_id!=INVALID_STORY_ID&&host->sim.story_objects().object(entity->m_story_id,true)!=entity)||
        !campaign_native::host_world_row(entity,&host->local,host->sim.objects().object(zone.ID(),true),host->graph,zone.ID(),zone.cNameSect().c_str(),zone.story_id(),Level().name().c_str()))return {};
     auto* shape=dynamic_cast<CCF_Shape*>(zone.GetCForm());
     if(!shape||shape->Owner()!=&zone||shape->Shapes().size()!=1||shape->Shapes()[0].type!=0)return {};
@@ -62,8 +60,17 @@ std::optional<Source> proof(CCustomZone& zone){
     if(!_valid(s.P)||!_valid(bound.P)||!_valid(x.i)||!_valid(x.j)||!_valid(x.k)||!_valid(x.c)||
        !std::isfinite(s.R)||s.R<=0.f||!std::isfinite(bound.R)||bound.R<=0.f||!std::isfinite(radius)||radius<=0.f||radius>1000.f)return {};
     const auto rev=destroy_revision.load(std::memory_order_relaxed);if(!rev||rev==UINT64_MAX)return {};
-    return Source{zone.ID(),addr(&zone),addr(entity),rev,phase,{x.i.x,x.i.y,x.i.z,x.j.x,x.j.y,x.j.z,x.k.x,x.k.y,x.k.z,x.c.x,x.c.y,x.c.z,
+    return Source{zone.ID(),addr(&zone),addr(entity),rev,{}, {x.i.x,x.i.y,x.i.z,x.j.x,x.j.y,x.j.z,x.k.x,x.k.y,x.k.z,x.c.x,x.c.y,x.c.z,
         s.P.x,s.P.y,s.P.z,s.R,bound.P.x,bound.P.y,bound.P.z,bound.R,radius}};
+}
+std::optional<Source> proof(CCustomZone& zone){
+    if(zone.ZoneState()!=CCustomZone::eZoneStateBlowout)return {};
+    auto source=owned_shape(zone);if(!source)return {};
+    auto* m=static_cast<CMosquitoBald*>(&zone);StockPulse phase;
+    if(!m->OXRMP_ManagedBlowout(Device.dwFrame,phase)||phase.type!=u16(zone.GetHitType()))return {};
+    const auto& c=phase.config;if(!std::isfinite(c[0])||c[0]<=0.f||c[0]>1000.f||!std::isfinite(c[1])||c[1]<0.f||
+        !std::isfinite(c[2])||c[2]<=0.f||c[2]>1000.f||!std::isfinite(c[3])||c[3]<0.f)return {};
+    source->phase=phase;return source;
 }
 bool same_frame(const Pulse& p){return p.frame==Device.dwFrame&&p.epoch==native::connection_epoch()&&p.scene==addr(g_pGameLevel)&&
     physics_world()&&p.physics==addr(physics_world())&&!physics_world()->Processing()&&p.step==physics_world()->StepsNum()&&p.lease.alive();}
@@ -135,6 +142,38 @@ bool checkpoint_clear() noexcept{
     prune();for(const auto& p:pending)if(p)return false;
 #endif
     return true;
+}
+bool active_contact(CCustomZone& zone) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        // Unlike a pending real pulse, an activation cannot borrow a previous
+        // transform. A stock schedule pass without a current solved native
+        // body changes absolutely nothing; the next real pass can observe it.
+        if(!hint_current())return false;
+        const auto step=physics_world()->StepsNum();if(!step)return false;
+        const auto source=owned_shape(zone);if(!source)return false;
+        const auto state=zone.ZoneState();
+        bool contact=false;
+        const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+            const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+            if(!hint->lease.same_lifetime(lease)||!native_guest_actor::same_identity(hint->actor,pose)||solved.step!=step||
+               !(pose.body==solved.body)||pose.pitch!=solved.pitch||&guest==g_actor||!guest.g_Alive()||!pose.body.health||
+               guest.ID()!=pose.id||entity.ID!=pose.id||guest.spatial.node_ptr||Level().Objects.net_Find(guest.ID())||
+               !guest.Visual()||!guest.GetCForm()||!hint_current())return;
+            const auto checked=owned_shape(zone);if(!checked||!source->same(*checked)||zone.ZoneState()!=state)return;
+            // Do not activate a condition lane that cannot accept the actual
+            // stock no-wound health/power receipt once the blowout occurs.
+            if(!static_cast<CMosquitoBald&>(zone).OXRMP_ManagedActiveContact(const_cast<CActor&>(guest))||
+               !native_guest_host_runtime::managed_zone_ready(guest,pose,step))return;
+            contact=true;
+        });
+        if(!current||!contact||!hint_current()||physics_world()->StepsNum()!=step)return false;
+        const auto checked=owned_shape(zone);
+        return checked&&source->same(*checked)&&zone.ZoneState()==state;
+    }catch(...){return false;}
+#else
+    (void)zone;return false;
+#endif
 }
 void pulse(CCustomZone& zone) noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)

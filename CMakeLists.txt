@@ -130,6 +130,8 @@ if(OXRMP_TESTS)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_guest_pickup_transport.py")
     add_test(NAME managed_fire_contract_source COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_guest_fire_contract.py")
+    add_test(NAME managed_bandage_treatment_transport_source COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_bandage_treatment_transport.py")
     add_test(NAME managed_action_ack_gap_source COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_guest_action_gap.py")
     add_test(NAME managed_weapon_transport_source COMMAND "${Python3_EXECUTABLE}" -B

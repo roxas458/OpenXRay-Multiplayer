@@ -13,13 +13,14 @@ path=engine/'src/xrGame/Level_Bullet_Manager.cpp'
 body=patched[path].decode()
 header=patched[engine/'src/xrGame/Level_Bullet_Manager.h'].decode()
 issuer=body.split('CBulletManager::OXRMP_ManagedDischarge(',1)[1].split('bool CBulletManager::OXRMP_ManagedFirstContact(',1)[0]
-for token in ('guest_transaction_current(source,tx)','probe_guest_target(source,actual)','OXRMP_ManagedFirstContactTrial(trial','typeid(*body)!=typeid(CAI_Boar)','in_solid_state()','LL_GetBoneInstance(target->bone).mTransform','test_callback(ray,hit.O,&data)','ObjectHit(&stock_hit,&trial','trial.speed!=0.f','trial.flags.ricochet_was','rechecked->same(*target)','SHit impact(stock_hit.power,direction,nullptr','stock_hit.impulse','compare_exchange_weak','new mp::MutantImpact(*target,impact,serial,tx)'):
+for token in ('guest_transaction_current(source,tx)','probe_guest_target(source,actual)','OXRMP_ManagedFirstContactTrial(trial','typeid(*body)!=typeid(CAI_Boar)','in_solid_state()','LL_GetBoneInstance(target->bone).mTransform','test_callback(ray,hit.O,&data)','ObjectHit(&stock_hit,&trial','trial.speed!=0.f','trial.flags.ricochet_was','rechecked->same(*target)','SHit impact(stock_hit.power,direction,nullptr','stock_hit.impulse','oxrmp_next_guest_discharge_serial()','new mp::MutantImpact(*target,impact,serial,tx)'):
     assert token in issuer,token
 order=('OXRMP_ManagedFirstContactTrial(trial','test_callback(ray,hit.O,&data)','ObjectHit(&stock_hit,&trial','trial.speed!=0.f','rechecked->same(*target)','new mp::MutantImpact')
 assert list(map(issuer.index,order))==sorted(map(issuer.index,order))
 for forbidden in ('RegisterEvent(', 'u_EventSend(', 'm_Bullets.emplace', 'm_Events.emplace', 'GE_HIT('):
     assert forbidden not in issuer,forbidden
 assert 'friend class oxrmp::managed_projectile_native::GuestDischargeReceiver;' in header
+assert 'compare_exchange_weak' in body.split('oxrmp_next_guest_discharge_serial()',1)[1].split('OXRMP_ProtectedFlightReady',1)[0]
 trial=body.split('bool CBulletManager::OXRMP_ManagedFirstContactTrial(',1)[1].split('bool CBulletManager::trajectory_check_error',1)[0]
 assert 'trajectory_select_pick_time(trial' in trial and 'ObjectSpace.RayQuery(' in trial and 'update_bullet(trial' in trial and 'ObjectHit(' not in trial
 seal=(root/'adapters/openxray16/managed_mutant_impact.hpp').read_text()

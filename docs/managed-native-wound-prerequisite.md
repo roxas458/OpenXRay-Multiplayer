@@ -97,3 +97,22 @@ walks). The original attack rebuild intervals (base 100+20*distance, dog 100+25*
 old generic 3m rest tolerance which could stop melee outside range; zombie retains its original
 2.5m threshold. No gameplay speed/prediction fabrication or pointer retention. This is source-only;
 retail installed factory assets, animation events, Windows native build and playthrough remain to verify.
+
+
+Exact `CSnork`, ordinary `CAI_PseudoDog` (`CLSID_AI_DOG_BLACK`, not either psychic dog
+class) and `CFracture` can now use that same **real stationary stock attack** marker when their
+installed native panic threshold is zero (the original `dwfChooseAction` immediate eWeak return)
+and the actual home, morale, controls and normal melee prerequisites permit it. Nonzero panic
+decisions require original EF enemy context and are refused, not guessed. The variant is not
+eligible while controlled, jumping, using an attack-on-move controller or a special animation;
+the snork's pending threaten action is also excluded. The known wounded native target,
+global animation event, actual source/birth, current exact geometry/range/facing, complete
+health/wound and rollback checks are unchanged. The ordinary original base attack run uses the
+actual accepted guest vertex and stock native run action, original rebuild interval and 1m
+tolerance, with no private actor in group prediction.
+
+Physical contact additionally admits these three exact ordinary living CSE/native classes and
+verified stock AI bodies with the existing collision-only restriction and no generic damage
+callbacks, while active jumps/seized/triple controllers are refused. This does not open special
+jump attacks, psi attacks, different danger decisions, special corpse actions or the rest of the
+original AI FSM; source checks do not prove installed retail configuration or Windows gameplay.

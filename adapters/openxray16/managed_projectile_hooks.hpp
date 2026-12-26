@@ -17,6 +17,8 @@ struct Candidate {std::uint64_t epoch{},birth{},step{};std::uint32_t frame{};std
 struct Impact {float power{},ap{};Fvector direction{};};
 std::optional<managed_projectile::GuestTargetProbe> probe_guest_target(const managed_projectile::GuestBirth&,const SBullet&) noexcept;
 bool guest_transaction_current(const managed_projectile::GuestBirth&,const lifetime::Mark&) noexcept;
+std::uint32_t guest_flight_world(const managed_projectile::GuestBirth&) noexcept;
+bool protected_flight_ready(const managed_projectile::GuestBirth&) noexcept;
 enum class DischargeStatus {denied,applied,recovery};
 struct DischargeOutcome {DischargeStatus status=DischargeStatus::denied;std::uint64_t serial{};std::optional<managed_guest_attribution::Receipt> receipt{};};
 // Internal synchronous exact Registry callbacks only. current() verifies

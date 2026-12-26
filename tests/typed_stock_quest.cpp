@@ -235,6 +235,23 @@ int main(){
     CHECK(credit&&credit->amount==500&&!reward_gate.claim_reward(*reward_receipt,rewarded.scope,done,rewarded.bags));
     CHECK(reward_gate.finish(*reward_receipt,rewarded.scope,done,*expected)&&!reward_gate.poisoned());
     CHECK(!reward_gate.claim_reward(*reward_receipt,rewarded.scope,done,rewarded.bags)&&!reward_gate.take(reward_offer->token,rewarded,now));
+    // The exact script-only info call and its one same-callback credit use
+    // the existing actual canonical task proof and real personal wallet.
+    auto script_credit=rewarded;script_credit.definition.info_action=tq::InfoAction{rewarded.definition.reward->action,rewarded.definition.give_info,false};
+    CHECK(tq::valid(script_credit)&&tq::projected_bags(script_credit.definition,script_credit.scope,script_credit.bags)==expected);
+    auto incorrect_action=script_credit;incorrect_action.definition.info_action->action="other_script";CHECK(!tq::valid(incorrect_action));
+    incorrect_action=script_credit;incorrect_action.definition.info_action->info="other_flag";CHECK(!tq::valid(incorrect_action));
+    incorrect_action=script_credit;incorrect_action.definition.info_action->returned=true;CHECK(!tq::valid(incorrect_action));
+    incorrect_action=script_credit;incorrect_action.definition.reward->to_contact=true;CHECK(!tq::valid(incorrect_action));
+    incorrect_action=script_credit;incorrect_action.definition=grant;incorrect_action.definition.info_action=tq::InfoAction{"rewarded_script",grant.give_info,false};
+    incorrect_action.definition.reward=tq::MintReward{"rewarded_script",500};incorrect_action.journal=before();CHECK(!tq::valid(incorrect_action));
+    tq::Gate script_gate;auto script_offer=script_gate.publish(script_credit,now);CHECK(script_offer);
+    auto script_receipt=script_gate.take(script_offer->token,script_credit,now);CHECK(script_receipt);
+    CHECK(!script_gate.claim_reward(*script_receipt,script_credit.scope,granted(),script_credit.bags));
+    CHECK(script_gate.claim_reward(*script_receipt,script_credit.scope,done,script_credit.bags));
+    CHECK(!script_gate.claim_reward(*script_receipt,script_credit.scope,done,script_credit.bags));
+    CHECK(script_gate.finish(*script_receipt,script_credit.scope,done,*expected)&&!script_gate.poisoned());
+    script_credit.journal=done;CHECK(!script_gate.publish(script_credit,now)&&!script_gate.take(script_offer->token,script_credit,now));
     rewarded.journal=done;CHECK(!reward_gate.publish(rewarded,now)); // completed story root irrevocably removes offer
     // Actual source is a conserved NPC-to-member transfer, NOT minted
     // currency. Both native balances and the exact contact birth must agree.
@@ -261,6 +278,17 @@ int main(){
     tq::Gate exact_transfer;pay_offer=exact_transfer.publish(transfer,now);CHECK(pay_offer);
     pay_receipt=exact_transfer.take(pay_offer->token,transfer,now);CHECK(pay_receipt&&exact_transfer.claim_reward(*pay_receipt,transfer.scope,done,transfer.bags));
     CHECK(exact_transfer.finish(*pay_receipt,transfer.scope,done,*paid)&&!exact_transfer.claim_reward(*pay_receipt,transfer.scope,done,transfer.bags));
+    // Direct script-only info then finite NPC money has precisely the same
+    // native source/destination proof; insufficient balance is no-effect.
+    auto script_pay=transfer;script_pay.definition.info_action=tq::InfoAction{transfer.definition.reward->action,transfer.definition.give_info,false};
+    CHECK(tq::valid(script_pay));
+    auto script_poor=script_pay;script_poor.bags.counterparty->money=499;CHECK(!tq::valid(script_poor));
+    tq::Gate script_transfer;auto script_pay_offer=script_transfer.publish(script_pay,now);CHECK(script_pay_offer);
+    auto script_pay_receipt=script_transfer.take(script_pay_offer->token,script_pay,now);CHECK(script_pay_receipt);
+    CHECK(!script_transfer.claim_reward(*script_pay_receipt,script_pay.scope,granted(),script_pay.bags));
+    const auto script_paid=script_transfer.claim_reward(*script_pay_receipt,script_pay.scope,done,script_pay.bags);
+    CHECK(script_paid&&script_paid->from_contact&&!script_transfer.claim_reward(*script_pay_receipt,script_pay.scope,done,script_pay.bags));
+    CHECK(script_transfer.finish(*script_pay_receipt,script_pay.scope,done,*paid)&&!script_transfer.poisoned());
     // Original member→NPC payment is a different direction, conserved
     // and never substituted for item debit or a minted quest reward.
     auto purchase=transfer;purchase.definition=grant;purchase.journal=before();

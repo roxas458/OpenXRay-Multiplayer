@@ -40,10 +40,28 @@ simulate a zone or request damage over the network.
   impacts. No `Actor().Hit/Die`, global actor substitution, guessed radiation,
   or hidden local damage simulation.
 
-Limited scope: an already active ordinary primary blowout. The private
-companion does not independently awaken idle anomalies, participate in
-secondary/continuous hit casts, radiation/telepathy effects, gravi impulses,
-artefact scripts, campfire state or stock particles/audio. Physics impulse is
+* Original host anomaly activation also accepts a genuinely current solved
+  managed companion contact in the **actual** `CCustomZone::shedule_Update`
+  touch census, after ordinary objects and before `CheckForAwaking`. The
+  protected target is not inserted into `Feel::Touch` or `m_ObjectInfoMap`.
+  It may contribute only `eZoneIsActive` after exact canonical CSE/ALife,
+  native role/step, installed primary recipe, the ordinary nearest sphere,
+  ignore-small/deny list, original `CCF_Shape` and actor restrictor predicates.
+  `CheckForAwaking`, `AwakingState`, `BlowoutState`, the actual stock
+  `GE_ZONE_STATE_CHANGE` and accumulation remain the sole phase owner.
+  Each fresh stock schedule resets the flag. Missing contact, expired
+  ownership or an unavailable actual condition receiver grants nothing.
+  The subsequent real explosion follows the existing affect/condition route
+  above; the activation does not cause a synthetic hit.
+
+Limited scope: the exact ordinary common primary zone only. Activation
+excludes one-shot, timed on/off, secondary-hit, artefact-spawning, moving and
+subclass behaviors, and requires a finite installed awaking/blowout/accumulate
+recipe. The private companion does not participate in secondary/continuous
+hit casts, radiation/telepathy effects, gravi impulses, artefact scripts,
+campfire state or private local stock particles/audio. Host phase effects
+still run through the original stock state machine and existing environment
+observations; this is not a new guest anomaly renderer. Physics impulse is
 not applied through this HP/power-only condition path. Broad source-destruction
 fence and exact same-frame/same-step expiry are intentionally conservative.
 Ordinary solo continues its original phase, affect and network paths.
@@ -52,3 +70,5 @@ Read-only source regression: `python3 tests/check_managed_zone_source.py
 [path-to-pinned-openxray]`. It checks actual pinned source and generated patch
 composition, not compilation or real Windows gameplay. Real GOG party tests
 still required.
+
+Activation and phase order source regression: `python3 tests/check_managed_zone_damage.py [path-to-pinned-openxray]`.

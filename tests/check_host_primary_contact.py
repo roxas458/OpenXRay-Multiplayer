@@ -39,15 +39,26 @@ def main():
     assert "typeid(*stock)!=typeid(CSE_ALifeMonsterBase)" in owner and "stock->m_tClassID!=cls" in owner
     assert "row.object->cast_base_monster()" in native and "body->RestrictionType()!=rtMonsterMedium" in native
     assert "row.kind==OXRMPHostContactKind::boar?CLSID_AI_BOAR" in native
-    assert "row.kind==OXRMPHostContactKind::blind_dog?CLSID_AI_DOG_RED:CLSID_AI_ZOMBIE" in native
+    assert "row.kind==OXRMPHostContactKind::blind_dog?CLSID_AI_DOG_RED:row.kind==OXRMPHostContactKind::zombie?CLSID_AI_ZOMBIE" in native
     assert "typeid(*npc)==typeid(CAI_Dog)" in owner and "typeid(*npc)==typeid(CZombie)" in owner
     assert "zombie->time_dead_start||zombie->com_man().ta_is_active()" in owner
+    for kind,cls,factory_id in (("snork","CSnork","CLSID_AI_SNORK"),
+            ("pseudodog","CAI_PseudoDog","CLSID_AI_DOG_BLACK"),("fracture","CFracture","CLSID_AI_FRACTURE")):
+        assert "typeid(*npc)==typeid("+cls+")" in owner
+        assert "kind=OXRMPHostContactKind::"+kind+";cls="+factory_id in owner
+        assert "case OXRMPHostContactKind::"+kind+":" in native
+    assert "mutant->com_man().is_jumping()||mutant->com_man().ta_is_active()||mutant->control().is_captured_pure()" in owner
+    assert "row.kind==OXRMPHostContactKind::snork?CLSID_AI_SNORK:row.kind==OXRMPHostContactKind::pseudodog?CLSID_AI_DOG_BLACK:CLSID_AI_FRACTURE" in native
+    assert 'CLSID_AI_DOG_PSY' not in native
     # Pinned stock factory and actual normal monster controller path, not
     # an invented or detached collision-only companion creature.
     factory=read("xrServerEntities/object_factory_register.cpp")
     assert 'ADD(CAI_Flesh, CSE_ALifeMonsterBase, CLSID_AI_FLESH' in factory
     assert 'ADD(CAI_Boar, CSE_ALifeMonsterBase, CLSID_AI_BOAR' in factory
     assert 'ADD(CAI_Dog, CSE_ALifeMonsterBase, CLSID_AI_DOG_RED' in factory and 'ADD(CZombie, CSE_ALifeMonsterBase, CLSID_AI_ZOMBIE' in factory
+    assert 'ADD(CSnork, CSE_ALifeMonsterBase, CLSID_AI_SNORK' in factory
+    assert 'ADD(CAI_PseudoDog, CSE_ALifeMonsterBase, CLSID_AI_DOG_BLACK' in factory
+    assert 'ADD(CFracture, CSE_ALifeMonsterBase, CLSID_AI_FRACTURE' in factory
     assert "CCharacterPhysicsSupport::etBitting, this" in read("xrGame/ai/monsters/basemonster/base_monster.cpp")
     support=read("xrGame/CharacterPhysicsSupport.cpp")
     bitting=support[support.index("case etBitting:"):support.index("void CCharacterPhysicsSupport::SetRemoved")]
@@ -72,5 +83,5 @@ def main():
     assert "if(oxrmp_current_primary_other==oxrmp_host_contact.body)" in native # no NPC joint counted as actor0 receipt
     assert native.index("if(!HostPrimaryPairAllowed(top,counterpart")<native.index("!c1->HostPrimaryGeom(g.g1)")
     assert "ClearHostStalkerContacts();\n    oxrmp_host_contact={}" in native
-    print("actual scoped primary actor0/stalker/boar/flesh/dog/zombie contact-only route and collision-checked same-foot stance, ordinary pairs unchanged")
+    print("actual scoped primary actor0/stalker/boar/flesh/dog/zombie/snork/pseudodog/fracture contact-only route and collision-checked same-foot stance, ordinary pairs unchanged")
 if __name__=="__main__":main()

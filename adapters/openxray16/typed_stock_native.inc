@@ -536,21 +536,24 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                (n.next.empty()||(n.info.empty()&&sd::pure_closing_replies(frame.graph,n))))
                 shape=stock_script_shape::review(GEnv.ScriptEngine->lua(),n.action,n.info.empty()?
                     stock_script_shape::Role::direct_info_action:stock_script_shape::Role::root_action);
-            const bool direct_info=shape&&shape->info_give&&!shape->required&&!shape->debit&&!shape->credit&&!shape->money&&
-                !shape->money_transfer&&!shape->to_contact&&!shape->minimum_money&&!shape->info_test&&!shape->absent&&!shape->community_test&&n.info.empty();
+            const bool direct_info=shape&&shape->info_give&&!shape->required&&!shape->debit&&!shape->credit&&
+                (!shape->money_transfer||shape->money)&&!shape->to_contact&&!shape->minimum_money&&!shape->info_test&&!shape->absent&&!shape->community_test&&n.info.empty()&&
+                (!shape->money||(!shape->info_give->returned&&n.next.empty()));
             const auto& info=direct_info?shape->info_give->id:n.info;
             if(!info.empty()){
                 CGameTask* root=nullptr;auto d=derive_info(frame.graph.id,n.id,info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root);
                 if(!d)continue;
                 if(direct_info){
                     d->info_action=InfoAction{n.action,shape->info_give->id,shape->info_give->returned};
-                }else if(!n.action.empty()){
+                }
+                if(!n.action.empty()&&(!direct_info||shape->money)){
                     // Exact terminal member speech and sole stock task
-                    // change only. Review closed native item/payment recipes;
-                    // only reviewed direct item-then-credit composition is allowed.
+                    // change only. Credit after one exact direct info action
+                    // uses the same real native money gate as reviewed XML
+                    // info and closed item-then-credit recipes.
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
                     if(!s->managed||!roles->at(n.id)||!n.next.empty()||!gb->custody||!GEnv.ScriptEngine)continue;
-                    if(!shape||shape->required||shape->minimum_money||shape->info_test||shape->info_give||shape->credit||shape->absent||shape->community_test)continue;
+                    if(!shape||shape->required||shape->minimum_money||shape->info_test||(shape->info_give&&!direct_info)||shape->credit||shape->absent||shape->community_test)continue;
                     if(shape->debit){
                         // Exactly original direct transfer_item for medkit
                         // or bandage. No other inventory section, exchange,

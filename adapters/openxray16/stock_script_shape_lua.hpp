@@ -49,7 +49,7 @@ struct Plan {
     std::uint32_t money{};bool money_transfer{},to_contact{};
     std::optional<std::uint32_t> minimum_money{}; // pure first-speaker read, not a payment
     std::optional<InfoTest> info_test{}; // shared campaign flag, not a guest-local info owner
-    std::optional<InfoGive> info_give{}; // direct sole canonical story effect
+    std::optional<InfoGive> info_give{}; // one direct canonical story effect; may precede exact terminal credit
     std::optional<Supply> absent{}; // pure absence of a closed supported item
     std::optional<CommunityTest> community_test{}; // exact local first-speaker read
 };
@@ -83,10 +83,12 @@ inline bool bounded_info_id(std::string_view s)noexcept{
 }
 inline std::vector<std::string> pure_strings(const Raw& raw,std::size_t p,std::size_t end,std::uint32_t gc,std::uint32_t num){
     // Pinned LuaJIT 5a5cd82 src/lj_bcdump.h: KGC string type=5+byte length;
-    // after instructions and zero upvalue slots. Direct method+literal has
-    // no numeric constants and at most two string constants. This extraction
-    // does NOT authorize anything; the COMPLETE prototype must still match.
-    if(!gc||gc>2||num||p>end)return {};
+    // after instructions and zero upvalue slots. Direct method+literal plus
+    // at most one reward method has <=3 strings; the closed integer reward
+    // values fit the LuaJIT immediate signed short range. Reject all other
+    // constant kinds here. Extracting a literal is NOT authorization; the
+    // COMPLETE prototype must still match a fixed local template.
+    if(!gc||gc>3||num||p>end)return {};
     std::vector<std::string> out;
     while(gc--){
         std::uint32_t type{};if(!number(raw,p,type,end)||type<5)return {};
@@ -241,11 +243,27 @@ inline std::optional<Plan> review(lua_State* vm,std::string_view callback,Role r
                 for(const bool returned:{false,true})if(detail::matches(scratch.vm,*actual,returned?"return "+body:body)){
                     Plan info{};info.info_give=InfoGive{id,returned};return info;
                 }
+                // The exact same action-only terminal callback may credit
+                // the member AFTER the one canonical flag. Native task
+                // completion, real wallet/counterparty, and one-shot receipt
+                // are independently required. Never add this shape to XML
+                // give_info, accept a reversed order, or run the callback.
+                if(role!=Role::direct_info_action)continue;
+                const bool transfer=actual->params>=2&&std::find(actual->string_constants.begin(),actual->string_constants.end(),"transfer_money")!=actual->string_constants.end();
+                const bool mint=std::find(actual->string_constants.begin(),actual->string_constants.end(),"give_money")!=actual->string_constants.end();
+                if(!transfer&&!mint)continue;
+                const auto info_then_reward=body+"; ";
+                for(const auto amount:money_amounts){
+                    const auto v=std::to_string(amount);
+                    const bool transferred=transfer&&detail::matches(scratch.vm,*actual,info_then_reward+"b:transfer_money("+v+",a)");
+                    if(transferred||(mint&&detail::matches(scratch.vm,*actual,info_then_reward+"a:give_money("+v+")"))){
+                        Plan info{};info.info_give=InfoGive{id,false};info.money=amount;info.money_transfer=transferred;return info;
+                    }
+                }
             }
         }
-        // A script-only topic cannot be an inventory/currency action. Do
-        // not run the expensive legacy payment-template scan for an
-        // unsupported action-only phrase.
+        // No other script-only inventory/currency action. Do not run the
+        // expensive legacy payment-template scan for an unsupported action.
         if(role==Role::direct_info_action||actual->params<2)return {};
         for(const auto k:supplies){
             if(detail::matches(scratch.vm,*actual,detail::transfer(k,"a","b")))return Plan{{},k,{},0,false};

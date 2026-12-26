@@ -8,6 +8,7 @@
 #include "native_guest_registry.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "managed_zone_hooks.hpp"
+#include "Level_Bullet_Manager.h"
 #endif
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE) && defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
 #include "typed_stock_native.hpp"
@@ -356,14 +357,20 @@ public:
     // before stock save/travel, but never perform the inverse on this stack.
     bool checkpoint_clear()noexcept{
         if(!owner_.owner_thread())return false;
-        if(owner_.idle())return true;
+        if(owner_.idle()){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+            return !g_pGameLevel||!Level().bReady||Level().BulletManager().OXRMP_ManagedFlightCheckpointClear();
+#else
+            return true;
+#endif
+        }
         // Reserve the existing borrow's owner frame so a reentrant stock
         // write or transport inverse cannot delete its Registry mid-sample.
         if(!owner_.frame([](Registry& registry,const Borrow&){return registry.checkpoint_clear();}))return false;
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         // A stock zone pulse can precede this frame's managed body sampling.
         // Native terminal observation above must win before this raw-pulse veto.
-        return managed_zone_native::checkpoint_clear();
+        return managed_zone_native::checkpoint_clear()&&Level().BulletManager().OXRMP_ManagedFlightCheckpointClear();
 #else
         return true;
 #endif

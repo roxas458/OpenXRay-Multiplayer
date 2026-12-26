@@ -148,6 +148,9 @@ inline bool valid(const Frame& f){
             // Exact actor's original direct info action instead of an XML
             // flag. Never silently add, duplicate or skip a loaded effect.
             if(!n->info.empty()||n->action!=d.info_action->action||!parity->at(id)||!pure_closing_replies(f.graph,*n))return false;
+            // A compound info+credit action must end on that same original
+            // member utterance, not skip or reorder any NPC continuation.
+            if(d.reward&&!n->next.empty())return false;
             continue;
         }
         if(n->info.empty()||d.give_info!=n->info)return false;
