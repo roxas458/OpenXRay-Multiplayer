@@ -19,7 +19,7 @@ no critical-wound accumulator, no pending incompatible condition effects,
 and no original script hit/death/sound callback. Unsupported conditions
 remain unavailable rather than applying a generalized damage shortcut.
 
-The same exact three ordinary factory classes now admit the immediate and
+The original three exact ordinary factory classes admit the immediate and
 already-paid later protected-flight native terminal path when the verified
 stock corpse preflight succeeds. The
 pinned flesh/dog classes inherit the original `CBaseMonster::Die` and their
@@ -48,3 +48,37 @@ actual factory/class definitions, absence of the relevant overrides, exact
 shared issuer/receiver and the closed exact shared terminal fences. The manual matched
 Windows build and original game resources/playtest remain necessary to
 confirm the installed stock protection and condition configurations.
+
+## Exact Fracture and Tushkano extension
+
+The same actual immediate/paid-flight condition and terminal receiver now
+accepts the pinned original native Fracture (`CFracture`, `CLSID_AI_FRACTURE`)
+and Tushkano (`CTushkano`, `CLSID_AI_TUSHKANO`). The stock object factory
+uses the exact ordinary `CSE_ALifeMonsterBase` for both. Neither class
+overrides the common stock Hit/HitSignal/PHHit/condition or Die path and
+their state managers use the same inherited native critical finalization
+with ordinary monster states. Fracture's corpse-check sequencer captures
+pure controls; externally controlled Tushkano, a seized controller,
+script/animation override, active jump/triple animation, or native
+animation movement controller are excluded. This does not enable special
+species, script-factory aliases or an additional native hit mechanism.
+
+Both classes still have to pass the complete current host-owner/CSE/scene,
+stock skin/no-wound effect, actual local condition and FX checks, no story
+or combat callback rule, exact physical death-init, squad membership and
+ALife corpse transaction. If a Tushkano rig has no installed native death
+initialization resource or actual condition cannot prove the originally
+admitted effect, the terminal path remains denied. A paid native flight
+still consumes ammunition once at original admission, not again at impact.
+
+New source regression `tests/check_managed_ordinary_mutant_extension.py`
+checks the actual original native class/factory and inherited states and
+the closed common receiver. For manual matched Windows testing, use
+ordinary direct factory Fracture and Tushkano without story ownership,
+then check separately an admitted no-wound living hit and actual terminal
+condition (including later native flight impact), local and CSE health,
+actual corpse visibility, one death attribution and unchanged source
+ammunition after the already-paid flight. Reject unproven aliases,
+control/override, penetrating wounds, absent death-init or callbacks.
+No native runtime validation or arbitrary original creature support is
+claimed.

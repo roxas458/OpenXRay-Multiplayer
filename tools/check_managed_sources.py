@@ -33,6 +33,7 @@ CHECKS = (
     ("check_managed_guest_target_probe.py", "positional"),
     ("check_managed_mutant_condition.py", "positional"),
     ("check_managed_mutant_species.py", "positional"),
+    ("check_managed_ordinary_mutant_extension.py", "positional"),
     ("check_managed_mutant_death.py", "positional"),
     ("check_managed_terminal_stock_discharge.py", "positional"),
     ("check_managed_protected_flight.py", "positional"),
