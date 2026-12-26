@@ -113,7 +113,7 @@ private:
     bool unit_ok(const Unit& u,bool linked,bool in_escrow=false,bool held=false) const {
         if(!u.local||!u.entity||!u.born.mark().alive()||settings_!=pSettings)return false;
         const bool pm=u.kind==personal::Kind::pm,ammo=u.kind==personal::Kind::ammo9x18,jacket=u.kind==personal::Kind::jacket;
-        const auto* r=resident_inventory::recipe(u.kind);if((!pm&&!ammo&&!jacket&&!r)||((pm||ammo||jacket)&&in_escrow)||(held&&(!pm||!linked||in_escrow)))return false;
+        const auto* r=resident_inventory::recipe(u.kind);if((!pm&&!ammo&&!jacket&&!r)||((pm||ammo)&&in_escrow)||(held&&(!pm||!linked||in_escrow)))return false;
         constexpr u32 stripped=CSE_ALifeObject::flCanSave|CSE_ALifeObject::flInteractive|CSE_ALifeObject::flUsefulForAI|CSE_ALifeObject::flVisibleForAI;
         if(u.entity->m_flags.get()!=(u.world_flags&~stripped))return false;
         // Same complete real private object/CSE ownership proof for every
@@ -384,17 +384,23 @@ public:
     // Checkout removes exactly one *existing* unit of a logical stack. The
     // entry stays privately owned and Gate-filtered while both sides prepare.
     // There is NO world representation, durable debit or observer event yet.
-    std::optional<Withdrawal> begin_withdrawal(u16 logical,personal::Kind kind,const Exact& actual){
-        if(pending_||!logical||!debit::supply(kind)||!actual||!shape(se_))return {};
+private:
+    std::optional<Withdrawal> checkout_world(u16 logical,personal::Kind kind,const Exact& actual,bool jacket_world){
+        if(pending_||!logical||(!debit::supply(kind)&&!(jacket_world&&kind==personal::Kind::jacket))||!actual||!shape(se_))return {};
         const auto found=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return u.logical==logical&&u.kind==kind;});
         if(found==units_.end()||!actual(*found->entity))return {};
         const auto n=std::size_t(found-units_.begin());auto& item=found->local->item();
-        const auto layout=stock_layout();if(!layout)return {};const auto ruck_at=layout->ruck_before(n);
+        const auto layout=stock_layout();if(!layout||layout->held==n)return {};const auto ruck_at=layout->ruck_before(n);
         pending_.emplace(Pending{n,{}}); // allocate the new one-shot generation before relinquishing custody
         inv_.m_all.erase(inv_.m_all.begin()+n);inv_.m_ruck.erase(inv_.m_ruck.begin()+ruck_at);se_.children.erase(se_.children.begin()+n);
         found->local->parent(nullptr);item.m_pInventory=nullptr;item.m_ItemCurrPlace.type=eItemPlaceUndefined;found->entity->ID_Parent=UINT16_MAX;
         inv_.CalcTotalWeight();inv_.InvalidateState();
         return Withdrawal(pending_->transaction.mark(),found->born.mark());
+    }
+public:
+    std::optional<Withdrawal> begin_withdrawal(u16 logical,personal::Kind kind,const Exact& actual){
+        if(!debit::supply(kind))return {}; // never grant generic equipment escrow/transfer
+        return checkout_world(logical,kind,actual,false);
     }
     bool restore_withdrawal(const Withdrawal& receipt,const Exact& actual){
         if(!pending_||!pending_->transaction.mark().same(receipt.transaction_)||!actual||!shape(se_))return false;
@@ -864,6 +870,22 @@ public:
     bool grant_removed_medkit(const world_pickup::Key& key,const personal::State& expected,const Exact& exact,const Assign& assign,const Remove& remove){
         return key.kind==personal::Kind::medkit&&grant_removed_supply(key,expected,exact,assign,remove);
     }
+private:
+    std::optional<debit::Unit> select_jacket_drop(const personal::State& expected,const Exact& actual,const Own& owned) const{
+        if(!actual||!owned)return {};
+        const auto before=capture(actual);if(!before||!(*before==expected)||!world_drop::project_jacket(*before))return {};
+        const auto row=std::find_if(before->items.begin(),before->items.end(),[](const auto& item){return item.kind==personal::Kind::jacket;});
+        if(row==before->items.end())return {};
+        const auto u=std::find_if(units_.begin(),units_.end(),[&](const auto& unit){return unit.logical==row->id&&unit.kind==personal::Kind::jacket;});
+        if(u==units_.end()||!u->ticket||!actual(*u->entity)||!owned(*u->entity,*u->ticket,u->born.mark()))return {};
+        auto* jacket=dynamic_cast<LocalJacket*>(u->local.get());const auto exact_row=jacket_exact(*u->local,*u->entity,u->logical);
+        if(!exact_row||!(*exact_row==*row)||!jacket||!jacket->public_drop_ready(*u->entity,u->logical))return {};
+        return debit::Unit{u->logical,u->entity->ID,&u->local->item().object(),static_cast<const CSE_Abstract*>(u->entity.get()),u->born.mark(),*u->ticket};
+    }
+public:
+    bool can_drop_jacket(const personal::State& expected,const Exact& actual,const Own& owned)const{
+        return bool(select_jacket_drop(expected,actual,owned));
+    }
     // Actual world handoff: the *same* CSE and reserved server ID become
     // owned by the stock ALife registry, not a private ground proxy or a
     // second spawn. The former inert local carried representation retires.
@@ -871,11 +893,21 @@ public:
     std::optional<world_drop::Promotion> drop_first(const personal::State& expected,personal::Kind kind,
         const Exact& actual,const Own& owned,const Promote& promote){
         if(!promote||!owned||world_drop::journal().blocked()||world_pickup::journal().blocked())return {};
-        const auto plan=debit_plan(expected,kind,1,actual,owned);
-        if(!plan)return {};
-        const auto& wanted=plan->units.front();
-        auto projected=plan->after; // all state growth before native transfer
-        const auto hold=begin_withdrawal(wanted.logical,kind,actual);
+        std::optional<debit::Unit> selection;personal::State projected;
+        const bool jacket=kind==personal::Kind::jacket;
+        if(jacket){
+            // No jacket in the consuming debit or generic transfer allowlist.
+            // Select the real sole passive native child from a complete bag
+            // readback, not a peer-provided logical or engine ID.
+            const auto after=world_drop::project_jacket(expected);if(!after)return {};
+            selection=select_jacket_drop(expected,actual,owned);if(!selection)return {};
+            projected=*after;
+        }else{
+            const auto plan=debit_plan(expected,kind,1,actual,owned);if(!plan)return {};
+            selection.emplace(plan->units.front());projected=plan->after;
+        }
+        const auto& wanted=*selection; // all state growth before native transfer
+        const auto hold=jacket?checkout_world(wanted.logical,kind,actual,true):begin_withdrawal(wanted.logical,kind,actual);
         if(!hold)return {};
         auto& u=units_[pending_->index];const auto key_id=u.entity->ID;const auto birth=u.born.mark(),bag=identity_.mark();
         auto undo=[&](){
@@ -884,7 +916,9 @@ public:
             return std::optional<world_drop::Promotion>{};
         };
         bool ready=false;
-        try{ready=wanted.birth.same(birth)&&u.ticket&&wanted.ticket.same(*u.ticket)&&owned(*u.entity,*u.ticket,birth);}
+        try{ready=wanted.birth.same(birth)&&u.ticket&&wanted.ticket.same(*u.ticket)&&wanted.native==key_id&&
+            wanted.entity==static_cast<const CSE_Abstract*>(u.entity.get())&&wanted.object==&u.local->item().object()&&
+            shape(se_)&&actual(*u.entity)&&owned(*u.entity,*u.ticket,birth);}
         catch(...){return undo();}
         if(!ready)return undo();
         std::optional<world_drop::Key> key;

@@ -59,6 +59,16 @@ int main(){
     first_page.sequence=2;first_page.scope.actor_sequence=own.sequence;
     CHECK(slow.apply(own,first_page,slow_now+seconds(3))&&!slow.fresh(slow_now+seconds(3)));
     repair.sequence=2;repair.scope.actor_sequence=++own.sequence;CHECK(!slow.apply(own,repair,slow_now+seconds(3)));
+    ni::Mirror first_gap;first_page.sequence=1;last_page.sequence=1;
+    first_page.scope=scope;last_page.scope=scope;
+    CHECK(first_gap.apply(own,first_page,slow_now)&&!first_gap.seen());
+    CHECK(first_gap.apply(own,last_page,slow_now+milliseconds(1800))&&!first_gap.fresh(slow_now+milliseconds(1800))&&!first_gap.seen());
+    first_page.sequence=2;last_page.sequence=2;
+    CHECK(first_gap.apply(own,first_page,slow_now+seconds(3))&&!first_gap.seen());
+    CHECK(first_gap.apply(own,last_page,slow_now+seconds(3)+milliseconds(200))&&first_gap.seen());
+    CHECK(!first_gap.fresh(slow_now+seconds(5))&&first_gap.seen());
+    ni::Mirror absent;auto gone=revoked;gone.scope.actor_sequence=own.sequence;
+    CHECK(absent.apply(own,gone,slow_now)&&absent.retired()&&absent.seen());
     namespace nr=native_agent_roster;
     using namespace std::chrono;
     constexpr std::uint64_t level=12345;

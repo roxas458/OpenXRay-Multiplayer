@@ -1,22 +1,27 @@
 bool Endpoint::request_native_npc_perception(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant){
     namespace np=native_npc_perception;
     const auto own=native_guest_actor_view(verified,local,grant);
-    if(!own||!p_->remote||!probe_control_room(p_->remote))return false;
+    if(!own||!p_->remote)return false;
     const np::Scope scope{own->offer,own->grant,own->world,own->sequence,native_guest_actor::game_identity(*own)};
-    // First request the deployed format. Older hosts silently ignore the
-    // separate upgrade request and continue unchanged target observations.
-    if(!p_->native_npc_perception_request){
-        if(!send_bytes(p_->remote,np::wire::encode({np::Op::subscribe,scope,0,0,{}})))return false;
-        p_->native_npc_perception_request=scope;
-    }else if(!np::same_owner(*p_->native_npc_perception_request,scope))return false;
-    if(!p_->native_npc_perception_cycles_requested){
-        if(!send_bytes(p_->remote,np::wire::encode({np::Op::subscribe_cycles,scope,0,0,{}})))return false;
-        p_->native_npc_perception_cycles_requested=true;
-    }
-    if(!p_->native_npc_perception_stalker_requested){
-        if(!send_bytes(p_->remote,np::wire::encode({np::Op::subscribe_stalker,scope,0,0,{}})))return false;
-        p_->native_npc_perception_stalker_requested=true;
-    }
+    if(p_->native_npc_perception_request&&!np::same_owner(*p_->native_npc_perception_request,scope))return false;
+    const auto now=Clock::now();
+    auto& retry=p_->native_npc_perception_retry;
+    const auto seen=p_->native_npc_perception_mirror.projection_rank();
+    const auto queue=[&](np::Op op){
+        if(!retry.due(op,seen,now))return true;
+        if(!probe_control_room(p_->remote))return false;
+        const auto bytes=np::wire::encode({op,scope,0,0,{}});
+        if(bytes.empty()||!send_bytes(p_->remote,bytes))return false;
+        retry.sent(op,now);return true;
+    };
+    // First request the deployed format. Older hosts safely ignore optional
+    // upgrades. A current accepted higher format also proves the lower ones.
+    if(!queue(np::Op::subscribe))return false;
+    if(!p_->native_npc_perception_request)p_->native_npc_perception_request=scope;
+    if(!queue(np::Op::subscribe_cycles))return false;
+    p_->native_npc_perception_cycles_requested=true;
+    if(!queue(np::Op::subscribe_stalker))return false;
+    p_->native_npc_perception_stalker_requested=true;
     return true;
 }
 bool Endpoint::capture_native_npc_perception()const{

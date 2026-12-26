@@ -46,3 +46,18 @@ fixture=read('tests/corpse_scene_enet.cpp')
 assert 'recipient_rows(' in fixture and 'source_ids(' in fixture and 'distant_peer.corpse_scene_view' in fixture
 assert 'contains_exact_source(crowded,near_rows)' in fixture and 'contains_exact_source(changed_source,near_rows)' in fixture
 print('CORPSE_RECIPIENT_SCENE_SOURCE_OK actual complete host sleeping corpse candidates, bounded per-recipient stock poses, immutable four-row wire and exact spatial budget')
+
+# Model identity is not proof of successful native renderer creation.
+# If local asset lookup was temporarily unavailable, continue only bounded
+# retries for the same current actual model/palette, never a fallback mesh.
+assert 'Clock::time_point retry_at{}' in scene, 'missing bounded model retry state'
+host_mesh=scene.split('void update_host(')[1].split('void update_companions(')[0]
+ordered(host_mesh,'if(host_.model!=h.model&&host_.model)host_={}','if(host_.model!=h.model)host_.model=h.model','!host_.mesh&&created<2&&now>=host_.retry_at','host_.retry_at=now+std::chrono::seconds(2)','npc_scene::host_model(models_.get(h.model))')
+companions=scene.split('void update_companions(')[1].split('void update_corpses(')[0]
+ordered(companions,'if(e.model!=row.model&&e.model)e={}','if(e.model!=row.model)e.model=row.model','!e.mesh&&created<2&&now>=e.retry_at','e.retry_at=now+std::chrono::seconds(2)','npc_scene::host_model(models_.get(row.model))')
+corpse=scene.split('void update_corpses(')[1].split('void update_deaths(')[0]
+ordered(corpse,'if(!entry.pose||!(*entry.pose==row))','entry.pose=row','if(entry.mesh||created>=2||now<entry.retry_at)continue','entry.retry_at=now+std::chrono::seconds(2)','models_.get(row.model)')
+dying=scene.split('void update_deaths(')[1].split('bool present_camera_basis(')[0]
+ordered(dying,'if(e.model!=row.model)','e.model=row.model','!e.mesh&&created<2&&now>=e.retry_at','e.retry_at=now+std::chrono::seconds(2)','mesh->supports(row)')
+ordered(update,'auto& e=pool_[r.id]','if(e.model!=r.model)','e.model=r.model','if(!e.mesh&&created<2&&now>=e.retry_at)','e.retry_at=now+std::chrono::seconds(2)','models_.get(r.model)')
+print('NATIVE_NPC_ASSET_RETRY_SOURCE_OK actual scoped model and palette retries, limited per-frame budget')

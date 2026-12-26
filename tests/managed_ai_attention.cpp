@@ -33,5 +33,15 @@ int main(){
     CHECK(!cone(attack,{0,0,9},.8)&&cone(attack,{0,0,7},.8));
     auto invalid=stock;invalid.edge_range=21;CHECK(!cone(invalid,{0,0,2},.8));
     invalid.edge_range=std::numeric_limits<double>::quiet_NaN();CHECK(!cone(invalid,{0,0,2},.8));
-    std::cout<<"managed stock attention requires current idle/hostile role, true eye cone, actual body intersection and unobstructed space\n";
+    // A genuine neutral/friendly relation is eligible only in the distinct
+    // head-only stock-sight lane, and never competes with a primary actor
+    // that the native visual memory already sees.
+    auto friendly=idle;friendly.hostile=false;friendly.nonhostile=true;
+    CHECK(!observe(friendly,view,center,.8,target,open));
+    CHECK(observe(friendly,view,center,.8,target,open,Purpose::stock_sight));
+    friendly.primary_visible=true;CHECK(!observe(friendly,view,center,.8,target,open,Purpose::stock_sight));
+    friendly.primary_visible=false;friendly.no_conversation=false;CHECK(!observe(friendly,view,center,.8,target,open,Purpose::stock_sight));
+    friendly.no_conversation=true;friendly.hostile=true;CHECK(!eligible(friendly,Purpose::stock_sight)&&!eligible(friendly));
+    friendly.hostile=false;friendly.nonhostile=false;CHECK(!eligible(friendly,Purpose::stock_sight));
+    std::cout<<"managed stock attention: exact native relation, separate hostile action and friendly sight, actual body intersection and unobstructed space\n";
 }

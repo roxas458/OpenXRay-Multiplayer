@@ -16,6 +16,29 @@ using host_only_rollback::Context;
 using host_only_rollback::Owner;
 using host_only_rollback::StockFacts;
 using personal_checkpoint_native::Capture;
+// A cold FIRST mode may export an actual marked stock checkpoint before
+// any guest has ever enrolled. This is the same strict absence proof as the
+// native first writer, not a way to restore a missing/corrupt personal row.
+inline bool pristine_private_namespace(const std::filesystem::path& transfer)noexcept{
+    try{
+        namespace fs=std::filesystem;
+        if(!dropin_local::seeded(transfer)||!dropin_local::io::private_dir(transfer.parent_path()))return false;
+        std::error_code ec;
+        const auto state=fs::symlink_status(transfer.parent_path()/"oxrmp-personal-v1",ec);
+        return state.type()==fs::file_type::not_found&&(!ec||ec==std::errc::no_such_file_or_directory);
+    }catch(...){return false;}
+}
+inline bool pristine_first_checkpoint(const Profile& profile,personal::Guid campaign,const personal::CheckpointKey& key,
+    const personal::Binding& member,const std::filesystem::path& transfer)noexcept{
+    try{
+        if(!pristine_private_namespace(transfer))return false;
+        const auto selected=dropin_member::binding(transfer,profile,campaign);
+        if(!selected||!host_only_rollback::matching_binding(*selected,member))return false;
+        const personal::Store store(transfer.parent_path());
+        const auto group=store.load_checkpoint(profile,campaign,key);
+        return group.status==personal::Status::missing&&pristine_private_namespace(transfer);
+    }catch(...){return false;}
+}
 class Run final {
     friend class CrossLoad;
     friend class ColdLoad;
@@ -32,13 +55,15 @@ class Run final {
     std::uint64_t started_{};
     std::uint32_t cross_generation_{}; // actual new open owner after stock scene replacement
     std::uint64_t cold_nonce_{}; // native process restart may reuse sequence values on disk
+    std::optional<personal::StarterKit> pristine_first_kit_; // cold-only; absent durable namespace, no actual guest state
     static constexpr auto restore_ms=managed_rejoin_timing::native_load_ms;
     Run(Context source,personal::Guid campaign,personal::Binding member,std::string slot,std::uint64_t now)
         :source_(std::move(source)),campaign_(campaign),member_(std::move(member)),source_slot_(std::move(slot)),started_(now){}
     bool owner()const noexcept{return thread_==std::this_thread::get_id();}
     bool fail()noexcept{phase_=Phase::failed;return false;}
     bool profile_matches(const Context& live)const noexcept{
-        return live.managed_supplies&&live.transfer==source_.transfer&&live.target.game==source_.target.game&&
+        return live.managed_supplies&&(!pristine_first_kit_||live.first_kit==pristine_first_kit_)&&
+            live.transfer==source_.transfer&&live.target.game==source_.target.game&&
             live.target.adapter==source_.target.adapter&&live.target.manifest==source_.target.manifest&&live.target.protocol==source_.target.protocol;
     }
     bool exact_facts(const StockFacts& f)const noexcept{
@@ -62,6 +87,8 @@ class Run final {
         }catch(...){return {};}
     }
     bool group_exact(const StockFacts& actual)const noexcept{
+        if(pristine_first_kit_)return !saved_&&exact_facts(actual)&&
+            pristine_first_checkpoint(source_.target,campaign_,actual.key,member_,source_.transfer);
         const auto row=group(actual);
         return row&&saved_&&host_only_rollback::matching_member(*row,*saved_);
     }
@@ -133,7 +160,12 @@ public:
         if(!owner()||phase_!=Phase::prepared)return {};
         try{
             if(!current(live,actual)){fail();return {};}
-            Capture capture{personal_checkpoint_native::CaptureState::captured,live.target,campaign_,{*saved_}};
+            // The new stock writer may publish only an UNUSED private
+            // capture in the strictly pristine first case. Actual native
+            // enrollment and initial inventory creation still happen after
+            // the new exact package, pairing and native resource witness.
+            Capture capture=pristine_first_kit_?Capture{personal_checkpoint_native::CaptureState::unused,live.target,campaign_,{}}:
+                Capture{personal_checkpoint_native::CaptureState::captured,live.target,campaign_,{*saved_}};
             phase_=Phase::captured;return capture;
         }catch(...){fail();return {};}
     }
@@ -143,5 +175,9 @@ public:
         phase_=Phase::entered;return true;
     }
     bool entered()const noexcept{return owner()&&phase_==Phase::entered;}
+    bool pristine_first()const noexcept{return pristine_first_kit_.has_value();}
+    bool publication_current(const Context& live,const StockFacts& actual)const noexcept{
+        return entered()&&current(live,actual);
+    }
 };
 }

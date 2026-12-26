@@ -141,6 +141,19 @@ inline std::optional<std::vector<std::string>> info(const CInfoPortion& p){
        p.GameTasks().size()>1||!strings(p.DialogNames()))return {};
     return strings(p.GameTasks());
 }
+// Only loaded original pure InfoPortion data may witness a narrative
+// action that does not create/settle any task. The indexed source cookie
+// is supplied independently by the verified current native catalogue.
+inline std::optional<std::vector<std::string>> narrative_xml(const CUIXml& xml,CONST_XML_NODE node,const std::string& flag){
+    const auto names=unlock_names(xml,node,flag);
+    if(!names||!absent(xml,node,{"task","disable","article","article_disable","precondition","action","has_info","dont_has_info","give_info","disable_info","script_text"}))return {};
+    return names;
+}
+inline std::optional<StoryInfo> narrative_info(const void* index,const CInfoPortion& portion,const std::vector<std::string>& source){
+    const auto tasks=info(portion);if(!tasks||!tasks->empty()||!loaded_unlocks(portion,source))return {};
+    StoryInfo out{index,portion.get_sd(),source};
+    return valid(out)?std::optional<StoryInfo>(std::move(out)):std::nullopt;
+}
 // Stock GameTask::Load supports an explicit legacy texture rectangle or
 // a named rectangle from the already installed UITextureMaster registry.
 // Inspect only those local facts; no texture creation/loading, lookup with

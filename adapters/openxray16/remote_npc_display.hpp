@@ -286,10 +286,10 @@ public:
     }
 };
 class Scene final {
-    struct Entry {std::uint64_t model{},visual_clip{};npc_scene::Track pose;std::unique_ptr<Mesh> mesh;};
+    struct Entry {std::uint64_t model{},visual_clip{};npc_scene::Track pose;std::unique_ptr<Mesh> mesh;Clock::time_point retry_at{};};
     // Counter's lifetime strictly encloses all mesh references.
     std::atomic<std::uint64_t> submitted_{0},submitted_host_{0},submitted_companions_{0},submitted_corpses_{0};
-    struct CorpseEntry{std::optional<corpse_pose::Snapshot> pose;std::unique_ptr<CorpseMesh> mesh;};
+    struct CorpseEntry{std::optional<corpse_pose::Snapshot> pose;std::unique_ptr<CorpseMesh> mesh;Clock::time_point retry_at{};};
     std::map<std::uint64_t,CorpseEntry> corpses_;
     std::map<std::uint64_t,Entry> pool_,companions_,deaths_;Entry host_;Models models_;std::optional<bootstrap::Token> token_;lifetime::Mark link_;
     using LifePhase=npc_scene::LifePhase;
@@ -298,38 +298,47 @@ class Scene final {
     npc_scene::Track camera_track_;bool camera_valid_=false;
     const IGame_Level* native_level_{};const IGame_Persistent* native_persistent_{};const IRender* native_renderer_{};
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-    std::string aimed_name_;std::optional<native_npc_perception::Row> aimed_perception_;std::uint64_t aimed_item_section_{};u32 aimed_frame_=u32(-1);
+    enum class PlayerRole{none,host,companion};
+    std::string aimed_name_;std::optional<native_npc_perception::Row> aimed_perception_;std::uint64_t aimed_item_section_{};PlayerRole aimed_player_=PlayerRole::none;u32 aimed_frame_=u32(-1);
     native_ground_display::Pool ground_;
     native_world_props::Pool world_props_;
     void choose_npc_name(const Endpoint& peer,const bootstrap::Offer& verified){
-        aimed_name_.clear();aimed_perception_.reset();aimed_item_section_=0;aimed_frame_=u32(-1);
+        aimed_name_.clear();aimed_perception_.reset();aimed_item_section_=0;aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);
         if(!g_pGameLevel||!Level().game)return;
         const auto names=peer.native_npc_identity_view(verified);const auto poses=peer.npc_scene_view(verified);
+        const auto host_view=peer.npc_host_view(verified);const auto companion_view=peer.observer_scene_view(verified);
         const auto eye=Device.vCameraPosition,direction=Device.vCameraDirection;
-        float closest=30.f;const native_npc_identity::Row* aimed=nullptr;std::uint64_t item_section{};
+        float closest=30.f;const native_npc_identity::Row* aimed=nullptr;std::uint64_t item_section{};PlayerRole player_role=PlayerRole::none;
         // Every actual visible body can occlude the name. A nearer unknown,
         // unnamed companion, host or corpse must not label a distant NPC.
-        auto test=[&](auto* mesh,std::uint64_t id,std::uint64_t model,std::uint64_t section=0){
+        auto test=[&](auto* mesh,std::uint64_t id,std::uint64_t model,std::uint64_t section=0,PlayerRole role=PlayerRole::none){
             if(!mesh)return;
             const auto t=pick_render_mesh(*mesh,*mesh,eye,direction,closest);if(!t)return;
-            closest=*t;aimed=nullptr;item_section=0;
+            closest=*t;aimed=nullptr;item_section=0;player_role=PlayerRole::none;
+            if(role!=PlayerRole::none)player_role=role;
             if(id&&names&&poses&&std::any_of(poses->rows.begin(),poses->rows.end(),[&](const auto& r){return r.id==id&&r.model==model;}))
                 aimed=native_npc_identity::match(names,id,model);
             // Near actual host supply visual only. This label is not a
             // claim of exclusive proximity, pristine custody or pickup permission.
             if(section&&*t<=3.f&&ground_loot::allowed(section))item_section=section;
         };
-        test(host_.mesh.get(),0,0);
-        for(const auto& [id,e]:companions_)test(e.mesh.get(),0,0);
+        // The singleton host actor and private companion render serials
+        // are independent from NPC identity and ordinary Ready roster IDs.
+        test(host_.mesh.get(),0,0,0,host_view&&host_view->actor.model==host_.model?PlayerRole::host:PlayerRole::none);
+        for(const auto& [id,e]:companions_){
+            const bool exact=companion_view&&std::any_of(companion_view->rows.begin(),companion_view->rows.end(),[&](const auto& r){return r.visual==id&&r.model==e.model;});
+            test(e.mesh.get(),0,0,0,exact?PlayerRole::companion:PlayerRole::none);
+        }
         for(const auto& [id,e]:deaths_)test(e.mesh.get(),0,0);
         for(const auto& [id,e]:corpses_)test(e.mesh.get(),0,0);
         for(const auto& [id,e]:pool_)test(e.mesh.get(),id,e.model);
         (void)world_props_.registered([&](auto,auto,auto* mesh){test(mesh,0,0);return true;});
         (void)ground_.registered_targets([&](auto,auto section,auto* mesh){test(mesh,0,0,section);return true;});
-        if(!aimed&&!item_section)return;
+        if(!aimed&&!item_section&&player_role==PlayerRole::none)return;
         collide::rq_result blocker{};
         if(Level().ObjectSpace.RayPick(eye,direction,closest+.01f,collide::rqtStatic,blocker,nullptr))return;
         if(item_section){aimed_item_section_=item_section;aimed_frame_=Device.dwFrame;return;}
+        if(player_role!=PlayerRole::none){aimed_player_=player_role;aimed_frame_=Device.dwFrame;return;}
         if(const auto seen=peer.native_npc_perception_view(verified))if(const auto* row=native_npc_perception::match(seen,aimed->id,aimed->model))
             if(row->engagement!=native_npc_perception::Engagement::unknown)aimed_perception_=*row;
         if(aimed->name.empty()&&!aimed_perception_)return; // a nameless mutant may have a real AI target
@@ -339,7 +348,7 @@ class Scene final {
     std::uint64_t last_reported_=0,last_host_reported_=0,last_companion_reported_=0,last_corpse_reported_=0,shot_seen_=0;
     void clear_presentation(){pool_.clear();companions_.clear();deaths_.clear();corpses_.clear();host_={};roster_frame_=u32(-1);
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        aimed_name_.clear();aimed_perception_.reset();aimed_item_section_=0;aimed_frame_=u32(-1);ground_.clear();world_props_.clear();
+        aimed_name_.clear();aimed_perception_.reset();aimed_item_section_=0;aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);ground_.clear();world_props_.clear();
 #endif
     }
     void withdraw_view(){clear_presentation();camera_track_={};camera_valid_=false;}
@@ -414,9 +423,9 @@ class Scene final {
         if(!bounds.contains(position(p))||!npc_scene::host_body_visible(target,camera)||!npc_scene::host_body_visible(p,camera)){
             if(host_.mesh)host_.mesh->hide();return;
         }
-        if(host_.model!=h.model){
-            if(created>=2)return;
-            host_.model=h.model;
+        if(host_.model!=h.model)host_.model=h.model;
+        if(!host_.mesh&&created<2&&now>=host_.retry_at){
+            host_.retry_at=now+std::chrono::seconds(2);
             // Host player needs a local ACTOR mesh. No monsters/props and no
             // synthesized fallback outfit if the exact verified asset is absent.
             const auto path=npc_scene::host_model(models_.get(h.model));
@@ -448,9 +457,10 @@ class Scene final {
             if(!bounds.contains(position(shown))||!npc_scene::host_body_visible(shown,camera)){
                 if(e.mesh)e.mesh->hide();continue;
             }
-            if(e.model!=row.model){
-                if(created>=2)continue;
-                e.model=row.model;const auto path=npc_scene::host_model(models_.get(row.model));
+            if(e.model!=row.model)e.model=row.model;
+            if(!e.mesh&&created<2&&now>=e.retry_at){
+                e.retry_at=now+std::chrono::seconds(2);
+                const auto path=npc_scene::host_model(models_.get(row.model));
                 if(!path.empty()){string_path file;const auto asset=path+".ogf";
                     if(FS.exist(file,"$game_meshes$",asset.c_str())){
                         auto model=std::make_unique<Mesh>(path,submitted_companions_);++created;
@@ -467,16 +477,17 @@ class Scene final {
     }
     void update_corpses(const std::shared_ptr<const corpse_pose::Received>& image,unsigned& created){
         if(!image){corpses_.clear();return;}
-        std::set<std::uint64_t> seen;
+        const auto now=Clock::now();std::set<std::uint64_t> seen;
         const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
         for(const auto& row:image->rows){
             if(!current_life(row.id,LifePhase::corpse))continue;
             Fmatrix root;if(!corpse_pose::native_rig::root_matrix(row,root)||
                 !bounds.contains(root.c)||Device.vCameraPosition.distance_to_sqr(root.c)>22500.f)continue;
             seen.insert(row.id);auto& entry=corpses_[row.id];
-            if(entry.pose&&*entry.pose==row)continue;
-            entry={};if(created>=2)continue;
-            entry.pose=row;const auto path=models_.get(row.model);if(path.empty())continue;
+            if(!entry.pose||!(*entry.pose==row)){entry={};entry.pose=row;}
+            if(entry.mesh||created>=2||now<entry.retry_at)continue;
+            entry.retry_at=now+std::chrono::seconds(2);
+            const auto path=models_.get(row.model);if(path.empty())continue;
             string_path file;if(!FS.exist(file,"$game_meshes$",(path+".ogf").c_str()))continue;
             auto mesh=std::make_unique<CorpseMesh>(path,row,submitted_corpses_);++created;
             if(mesh->ready())entry.mesh=std::move(mesh);
@@ -486,7 +497,7 @@ class Scene final {
         if(n&&!last_corpse_reported_){Msg("OXRMP: observer first settled native corpse main-pass visual submission");last_corpse_reported_=n;}
     }
     void update_deaths(const visual_overlay::Frame* actions,unsigned& created){
-        std::set<std::uint64_t> seen;
+        const auto now=Clock::now();std::set<std::uint64_t> seen;
         const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
         if(actions)for(const auto& row:actions->rows){
             if(row.kind!=visual_overlay::Kind::death||!current_life(row.id,LifePhase::dying))continue;
@@ -494,8 +505,9 @@ class Scene final {
             const auto pos=position(pose);
             if(!bounds.contains(pos)||Device.vCameraPosition.distance_to_sqr(pos)>22500.f)continue;
             seen.insert(row.id);auto& e=deaths_[row.id];
-            if(e.model!=row.model){
-                e={};if(created>=2)continue;e.model=row.model;
+            if(e.model!=row.model){e={};e.model=row.model;}
+            if(!e.mesh&&created<2&&now>=e.retry_at){
+                e.retry_at=now+std::chrono::seconds(2);
                 const auto path=models_.get(row.model);if(path.empty())continue;
                 string_path file;if(!FS.exist(file,"$game_meshes$",(path+".ogf").c_str()))continue;
                 auto mesh=std::make_unique<Mesh>(path,submitted_);++created;
@@ -587,10 +599,12 @@ public:
     // Stock yellow hover text on the current verified actual mesh only.
     // No invented faction/name, no second actor, no through-wall marker.
     void draw_npc_name(CGameFont* font)const{
-        if(!font||aimed_frame_!=Device.dwFrame||(aimed_name_.empty()&&!aimed_perception_&&!aimed_item_section_)||Device.dwWidth<160||Device.dwHeight<120)return;
+        if(!font||aimed_frame_!=Device.dwFrame||(aimed_name_.empty()&&!aimed_perception_&&!aimed_item_section_&&aimed_player_==PlayerRole::none)||Device.dwWidth<160||Device.dwHeight<120)return;
         auto lang=StringTable().GetCurrentLanguage();const std::string_view l(lang.c_str()?lang.c_str():"");
         const bool ru=l=="ru"||l=="rus"||l=="russian"||l=="Russian";
         std::string name=aimed_name_;
+        if(aimed_player_==PlayerRole::host)name=ru?"\xd0\xa5\xd0\xbe\xd1\x81\xd1\x82":"Host";
+        else if(aimed_player_==PlayerRole::companion)name=ru?"\xd0\x9d\xd0\xb0\xd0\xbf\xd0\xb0\xd1\x80\xd0\xbd\xd0\xb8\xd0\xba":"Companion";
         if(aimed_item_section_){
             const auto* section=ground_loot::local_section(aimed_item_section_);if(!section)return;
             name=section;
@@ -663,7 +677,7 @@ public:
     void update(const Endpoint& peer,const bootstrap::Offer& verified){
         // Update before render, never from a renderer worker.
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        aimed_name_.clear();aimed_perception_.reset();aimed_item_section_=0;aimed_frame_=u32(-1);
+        aimed_name_.clear();aimed_perception_.reset();aimed_item_section_=0;aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);
         // Sample exact owner context BEFORE making changes to its current
         // registered scene. The old spatial set is intentionally stale
         // inside the admission seam; do not lower living NPC capacity in
@@ -729,12 +743,12 @@ public:
         for(auto it=pool_.begin();it!=pool_.end();)if(!seen.count(it->first))it=pool_.erase(it);else ++it;
         for(const auto& n:nearby){
             const auto& r=*n.second;auto& e=pool_[r.id];
-            if(e.model!=r.model){
-                // Model loads are expensive on modest PCs. Spread creation
-                // over frame updates rather than stalling on a dense roster.
-                if(e.mesh)e=Entry{};
-                if(created>=2)continue;
-                e.model=r.model;const auto path=models_.get(r.model);
+            if(e.model!=r.model){e=Entry{};e.model=r.model;}
+            // A previously failed local model allocation is not a permanent
+            // acknowledgement of appearance. Retry only the same actual
+            // current model, with the shared two-creations-per-frame budget.
+            if(!e.mesh&&created<2&&now>=e.retry_at){
+                e.retry_at=now+std::chrono::seconds(2);const auto path=models_.get(r.model);
                 if(!path.empty()){string_path file;const auto asset=path+".ogf";
                     if(FS.exist(file,"$game_meshes$",asset.c_str())){auto mesh=std::make_unique<Mesh>(path,submitted_);++created;if(mesh->skeletal())e.mesh=std::move(mesh);}}
             }

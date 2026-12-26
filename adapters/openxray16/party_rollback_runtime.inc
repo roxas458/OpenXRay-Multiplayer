@@ -200,7 +200,7 @@ std::optional<host_only_rollback::Owner> observer_owner(bool closed=false){
 std::optional<host_only_rollback::Context> observer_context(bool closed=false){
     const auto owner=observer_owner(closed);if(!owner)return {};
     return host_only_rollback::Context{*owner,{Game::call_of_pripyat,std::string("openxray16:")+g_pGameLevel->name().c_str(),
-        native::campaign_manifest(),wire_version},dropin_local::configured(),pending_inventory::managed_requested()};
+        native::campaign_manifest(),wire_version},dropin_local::configured(),pending_inventory::managed_requested(),pending_inventory::managed_first_kit()};
 }
 // Match the exact pinned storage basename bounds before deferring the stock
 // event. Stock CALifeStorageManager truncates names based on its VFS path.
@@ -602,6 +602,14 @@ bool publish_local()noexcept{
                     u8"Полный мир A-Life не подтверждён. Новый снимок входа не опубликован.");
                 return false;
             }
+            // Recheck the cold/pristine receipt after the actual stock save
+            // and before publishing its unused private capture. No concurrent
+            // enrollment, changed mode or changed loaded facts may turn this
+            // unoccupied world into a returning profile by accident.
+            if(r.rejoin_writing&&r.manual_rejoin&&r.manual_rejoin->pristine_first()){
+                const auto owner=observer_context();const auto loaded=host_loaded_checkpoint();
+                if(!owner||!loaded||!r.manual_rejoin->publication_current(*owner,{loaded->world,loaded->campaign,loaded->key,loaded->actor}))return false;
+            }
             // Single atomic group publication precedes the stock-world export.
             // If any participant/ground item is uncertain, the host save is not
             // advertised as a coherent drop-in baseline.
@@ -996,13 +1004,14 @@ bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged
     const bool native_input=private_input&&dropin_local::opt_in()&&role&&!std::strcmp(role,"host")&&private_loaded.begin(slot,bytes,n);
     // Title/cold host load is a native read with no prior live network owner.
     // It may be a selected older save; absence of a session is NOT permission
-    // to use the newest disk candidate. An actual matching group is required.
+    // to use the newest disk candidate. Require the exact existing group
+    // or an explicit first mode with no private namespace at reader start.
     if(native_input&&!tagged&&!native::session_ready()&&!r.manual_rejoin&&!cross_load&&
        pending_inventory::managed_requested()&&menu_session::wants_campaign()&&checkpoint_options::shared()){
         try{
             const auto transfer=dropin_local::configured();
             if(g_pGameLevel&&dropin_local::io::separate(transfer,directory()))
-                cold_load=manual_shared_rejoin::ColdLoad::input(slot,transfer,private_route_native::scene_serial(&Level()),now());
+                cold_load=manual_shared_rejoin::ColdLoad::input(slot,transfer,private_route_native::scene_serial(&Level()),now(),pending_inventory::managed_first_kit());
         }catch(...){cold_load.reset();}
     }
     if(r.manual_rejoin){

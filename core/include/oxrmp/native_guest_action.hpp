@@ -6,7 +6,7 @@ namespace oxrmp::native_guest_action {
 // OV11 is a dedicated managed participant's self-use request. There is no
 // target/item ID, amount, health value, slot, stock event or script payload.
 namespace nr=native_guest_role;
-enum class Verb:std::uint8_t {subscribe=1,use_medkit,drop_medkit,pickup_medkit,subscribe_pickup,subscribe_supplies,drop_bandage,pickup_bandage,subscribe_boxes,take_box_medkit,take_box_bandage,subscribe_weapon,reload_pm,equip_pm,holster_pm,refresh_weapon,subscribe_combat,fire_pm,subscribe_treatment,use_bandage,subscribe_flight,fire_pm_flight,subscribe_extended,drop_antirad,pickup_antirad,drop_bread,pickup_bread,drop_sausage,pickup_sausage,drop_tin,pickup_tin,subscribe_consumption,consume_antirad,consume_bread,consume_sausage,consume_tin,subscribe_gear,pickup_jacket,subscribe_expanded_boxes,take_box_antirad,take_box_bread,take_box_sausage,take_box_tin};
+enum class Verb:std::uint8_t {subscribe=1,use_medkit,drop_medkit,pickup_medkit,subscribe_pickup,subscribe_supplies,drop_bandage,pickup_bandage,subscribe_boxes,take_box_medkit,take_box_bandage,subscribe_weapon,reload_pm,equip_pm,holster_pm,refresh_weapon,subscribe_combat,fire_pm,subscribe_treatment,use_bandage,subscribe_flight,fire_pm_flight,subscribe_extended,drop_antirad,pickup_antirad,drop_bread,pickup_bread,drop_sausage,pickup_sausage,drop_tin,pickup_tin,subscribe_consumption,consume_antirad,consume_bread,consume_sausage,consume_tin,subscribe_gear,pickup_jacket,subscribe_expanded_boxes,take_box_antirad,take_box_bread,take_box_sausage,take_box_tin,subscribe_jacket_drop,drop_jacket};
 // all_caps is the already deployed use/drop provider mask. Pickup needs a
 // separate explicit native-provider opt-in; existing host code never gains
 // its bit from a header-only update.
@@ -51,20 +51,21 @@ constexpr Verb consume_from_code(unsigned n){return n?consume_action(n-1u):Verb{
 // A box receipt is not a ground pickup receipt. Neither takes a remote item,
 // container, amount, slot, equip intent or location from the client.
 constexpr bool jacket_verb(Verb v){return v==Verb::pickup_jacket;}
+constexpr bool jacket_drop_verb(Verb v){return v==Verb::drop_jacket;}
 constexpr bool expanded_box_verb(Verb v){return v>=Verb::take_box_antirad&&v<=Verb::take_box_tin;}
 constexpr unsigned expanded_box_index(Verb v){return expanded_box_verb(v)?unsigned(v)-unsigned(Verb::take_box_antirad):4u;}
 constexpr std::uint8_t expanded_box_bit(Verb v){return expanded_box_verb(v)?std::uint8_t(1u<<expanded_box_index(v)):0;}
 constexpr Verb expanded_box_action(unsigned n){return n<extended_kinds.size()?Verb(unsigned(Verb::take_box_antirad)+n):Verb{};}
 constexpr std::uint8_t expanded_box_code(Verb v){return expanded_box_verb(v)?std::uint8_t(expanded_box_index(v)+1u):0;}
 constexpr Verb expanded_box_from_code(unsigned n){return n?expanded_box_action(n-1u):Verb{};}
-constexpr bool extended_provider_verb(Verb v){return consume_verb(v)||jacket_verb(v)||expanded_box_verb(v);}
+constexpr bool extended_provider_verb(Verb v){return consume_verb(v)||jacket_verb(v)||expanded_box_verb(v)||jacket_drop_verb(v);}
 
 
 // Each older receipt vocabulary keeps its exact format/mask. The ordinal-zero
 // supplies subscription negotiates an additional count, not arbitrary kinds.
 // A separate boxes subscription adds two targetless native owner intents;
 // it does not change receipt fields or grant access to container contents.
-inline bool subscription(Verb v){return v==Verb::subscribe||v==Verb::subscribe_pickup||v==Verb::subscribe_supplies||v==Verb::subscribe_boxes||v==Verb::subscribe_weapon||v==Verb::subscribe_combat||v==Verb::subscribe_treatment||v==Verb::subscribe_flight||v==Verb::subscribe_extended||v==Verb::subscribe_consumption||v==Verb::subscribe_gear||v==Verb::subscribe_expanded_boxes;}
+inline bool subscription(Verb v){return v==Verb::subscribe||v==Verb::subscribe_pickup||v==Verb::subscribe_supplies||v==Verb::subscribe_boxes||v==Verb::subscribe_weapon||v==Verb::subscribe_combat||v==Verb::subscribe_treatment||v==Verb::subscribe_flight||v==Verb::subscribe_extended||v==Verb::subscribe_consumption||v==Verb::subscribe_gear||v==Verb::subscribe_expanded_boxes||v==Verb::subscribe_jacket_drop;}
 inline Caps negotiated_caps(Caps caps,bool pickup_protocol,bool supply_protocol=false,bool box_protocol=false,bool weapon_protocol=false,bool combat_protocol=false,bool treatment_protocol=false,bool flight_protocol=false,bool extended_protocol=false){
     return caps&(extended_protocol?extended_caps:flight_protocol?flight_caps:treatment_protocol?treatment_caps:combat_protocol?combat_caps:weapon_protocol?weapon_caps:box_protocol?box_caps:supply_protocol?supply_caps:pickup_protocol?full_caps:all_caps);
 }
@@ -82,7 +83,7 @@ constexpr std::uint64_t request_ttl_ms(Verb v){return combat_verb(v)?250u:1800u;
 inline bool weapon_verb(Verb v){return v==Verb::reload_pm||v==Verb::equip_pm||v==Verb::holster_pm;}
 inline bool box_verb(Verb v){return v==Verb::take_box_medkit||v==Verb::take_box_bandage;}
 inline bool bandage_verb(Verb v){return v==Verb::drop_bandage||v==Verb::pickup_bandage||v==Verb::take_box_bandage;}
-inline bool world_verb(Verb v){return v==Verb::drop_medkit||v==Verb::pickup_medkit||bandage_verb(v)||box_verb(v)||extended_verb(v)||jacket_verb(v)||expanded_box_verb(v);}
+inline bool world_verb(Verb v){return v==Verb::drop_medkit||v==Verb::pickup_medkit||bandage_verb(v)||box_verb(v)||extended_verb(v)||jacket_verb(v)||expanded_box_verb(v)||jacket_drop_verb(v);}
 enum class Status:std::uint8_t {idle=1,applied,denied,stale,recovery,waiting,pending}; // last two are LOCAL only
 // Exact native inventory readback only: no item ID, requested rounds or
 // simulated weapon state. Unknown and a known empty bag are distinct.
@@ -120,6 +121,7 @@ struct Outcome{Status status=Status::denied;std::uint8_t medkits{};bool inventor
     std::uint8_t consume_mask{},native_consumed_code{},native_consumed_before{};
     bool jacket_known{},jacket_carried{},jacket_pickup_available{},native_jacket_pickup{}; // actual 0->1 passive native custody, NOT equip
     std::uint8_t box_mask{},native_box_code{},native_box_before{}; // distinct actual box source, same-kind before/+1
+    bool jacket_drop_available{},native_jacket_drop{}; // distinct actual carried 1->0 plus verified public stock object, NOT unequip
 
 };
 // A known extended bag has all six ordinary supply counts. A known PM
@@ -155,6 +157,9 @@ inline bool valid(Outcome o){
        (o.jacket_known&&(!o.inventory_known||!o.extended.known||!o.weapon.known))||
        (o.jacket_pickup_available&&(o.jacket_carried||extended_units(o)>=personal::capacity))||
        (o.native_jacket_pickup&&(o.status!=Status::applied||!o.jacket_carried||o.native_box_code||o.native_extended_code||o.native_consumed_code||o.native_discharge||o.native_bandage_before)))return false;
+    if((!o.jacket_known&&(o.jacket_drop_available||o.native_jacket_drop))||
+       (o.jacket_drop_available&&!o.jacket_carried)||
+       (o.native_jacket_drop&&(o.status!=Status::applied||o.jacket_carried||o.native_jacket_pickup||o.native_box_code||o.native_extended_code||o.native_consumed_code||o.native_discharge||o.native_bandage_before||extended_units(o)+1u>personal::capacity)))return false;
     if(o.box_mask>15||(o.box_mask&&(!o.jacket_known||!o.extended.known||!o.weapon.known)))return false;
     if(o.native_box_code){
         const auto verb=expanded_box_from_code(o.native_box_code);
@@ -190,13 +195,17 @@ inline bool jacket_available(Verb v,const Outcome& o){
 inline bool expanded_box_available(Verb v,const Outcome& o){
     return !expanded_box_verb(v)||(valid(o)&&o.jacket_known&&o.extended.known&&(o.box_mask&expanded_box_bit(v))&&extended_units(o)<personal::capacity);
 }
+inline bool jacket_drop_available(Verb v,const Outcome& o){
+    return !jacket_drop_verb(v)||(valid(o)&&o.jacket_known&&o.jacket_carried&&o.jacket_drop_available);
+}
 inline bool action_available(Verb v,const Outcome& o){
-    return consume_verb(v)?consume_available(v,o):jacket_verb(v)?jacket_available(v,o):expanded_box_verb(v)?expanded_box_available(v,o):bool(o.capabilities&capability(v));
+    return consume_verb(v)?consume_available(v,o):jacket_verb(v)?jacket_available(v,o):expanded_box_verb(v)?expanded_box_available(v,o):jacket_drop_verb(v)?jacket_drop_available(v,o):bool(o.capabilities&capability(v));
 }
 inline bool matches_verb(Verb v,Outcome o){
-    if(!valid(o)||(o.native_jacket_pickup&&!jacket_verb(v))||(o.native_box_code&&o.native_box_code!=expanded_box_code(v))||(o.native_consumed_code&&o.native_consumed_code!=consume_code(v))||(o.native_extended_code&&o.native_extended_code!=extended_code(v))||(o.native_discharge&&!combat_verb(v))||(o.native_discharge_flight&&v!=Verb::fire_pm_flight)||(o.native_bandage_before&&!bandage_treatment(v)))return false;
+    if(!valid(o)||(o.native_jacket_drop&&!jacket_drop_verb(v))||(o.native_jacket_pickup&&!jacket_verb(v))||(o.native_box_code&&o.native_box_code!=expanded_box_code(v))||(o.native_consumed_code&&o.native_consumed_code!=consume_code(v))||(o.native_extended_code&&o.native_extended_code!=extended_code(v))||(o.native_discharge&&!combat_verb(v))||(o.native_discharge_flight&&v!=Verb::fire_pm_flight)||(o.native_bandage_before&&!bandage_treatment(v)))return false;
     if(subscription(v))return o.status!=Status::applied;
     if((!capability(v)&&!extended_provider_verb(v))||o.status==Status::idle||(o.status==Status::applied&&bandage_verb(v)&&!o.bandages_known))return false;
+    if(o.status==Status::applied&&jacket_drop_verb(v))return o.native_jacket_drop;
     if(o.status==Status::applied&&jacket_verb(v))return o.native_jacket_pickup;
     if(o.status==Status::applied&&expanded_box_verb(v))return o.native_box_code==expanded_box_code(v);
     if(o.status==Status::applied&&consume_verb(v))return o.native_consumed_code==consume_code(v);
@@ -221,9 +230,11 @@ inline bool weapon_follows(Verb verb,const Outcome& before,const Outcome& after)
 }
 struct Request{nr::Frame ack;Verb verb;std::uint32_t ordinal{};};
 inline bool valid(const Request& r){return r.ack.op==nr::Op::acknowledge&&nr::valid(r.ack)&&
-    ((subscription(r.verb)&&!r.ordinal)||((capability(r.verb)||consume_verb(r.verb)||jacket_verb(r.verb)||expanded_box_verb(r.verb))&&r.ordinal));}
-struct Receipt{nr::Frame ack;std::uint32_t ordinal{};Outcome value;bool supplies{},weapon{},combat{},treatment{},flight{},extended{},consumption{},gear{},expanded_boxes{};};
+    ((subscription(r.verb)&&!r.ordinal)||((capability(r.verb)||consume_verb(r.verb)||jacket_verb(r.verb)||expanded_box_verb(r.verb)||jacket_drop_verb(r.verb))&&r.ordinal));}
+struct Receipt{nr::Frame ack;std::uint32_t ordinal{};Outcome value;bool supplies{},weapon{},combat{},treatment{},flight{},extended{},consumption{},gear{},expanded_boxes{},jacket_drop{};};
 inline bool valid(const Receipt& r){
+    if(r.jacket_drop&&!r.expanded_boxes)return false;
+    if(!r.jacket_drop&&(r.value.jacket_drop_available||r.value.native_jacket_drop))return false;
     if(r.expanded_boxes&&!r.gear)return false;
     if(!r.expanded_boxes&&(r.value.box_mask||r.value.native_box_code||r.value.native_box_before))return false;
     if(r.gear&&!r.consumption)return false;
@@ -243,7 +254,7 @@ inline bool valid(const Receipt& r){
     if(!r.supplies&&(r.value.bandages||r.value.bandages_known||(r.value.capabilities&~full_caps)))return false;
     return r.ack.op==nr::Op::acknowledge&&nr::valid(r.ack)&&valid(r.value)&&
         (r.ordinal?r.value.status!=Status::idle:r.value.status!=Status::applied)&&
-        (r.value.status==Status::idle?bool(r.value.capabilities||r.value.jacket_pickup_available||r.value.box_mask):true);
+        (r.value.status==Status::idle?bool(r.value.capabilities||r.value.jacket_pickup_available||r.value.box_mask||r.value.jacket_drop_available):true);
 }
 // A cached ordinal-zero idle is only a disposable read-only reply, not
 // an admitted gameplay action. A following exact first ordinal may replace
@@ -268,9 +279,15 @@ inline Verb gear_box_upgrade_candidate(const Receipt& previous,unsigned attempt)
     const unsigned choices=previous.gear?1u:previous.consumption?2u:previous.extended?3u:4u;
     switch(attempt%choices){case 0:return Verb::subscribe_expanded_boxes;case 1:return Verb::subscribe_gear;case 2:return Verb::subscribe_consumption;default:return Verb::subscribe_extended;}
 }
+constexpr unsigned jacket_drop_last_attempt=gear_box_last_attempt+3;
+constexpr Verb jacket_drop_candidate(unsigned attempt){return attempt<3?Verb::subscribe_jacket_drop:gear_box_candidate(attempt-3);}
+inline Verb jacket_drop_upgrade_candidate(const Receipt& previous,unsigned attempt){
+    const unsigned choices=previous.expanded_boxes?1u:previous.gear?2u:previous.consumption?3u:previous.extended?4u:5u;
+    const auto pick=attempt%choices;return !pick?Verb::subscribe_jacket_drop:gear_box_upgrade_candidate(previous,pick-1);
+}
 inline bool upgrades_extended_idle(const Receipt& previous,const Receipt& next){
     return valid(previous)&&valid(next)&&cached_idle_disposable(previous.ordinal,previous.value)&&cached_idle_disposable(next.ordinal,next.value)&&
-        ((!previous.expanded_boxes&&next.expanded_boxes)||(!previous.gear&&next.gear)||(!previous.consumption&&next.consumption)||(!previous.extended&&next.extended))&&nr::follows(previous.ack.scope,next.ack.scope)&&previous.ack.sequence<=next.ack.sequence&&
+        ((!previous.jacket_drop&&next.jacket_drop)||(!previous.expanded_boxes&&next.expanded_boxes)||(!previous.gear&&next.gear)||(!previous.consumption&&next.consumption)||(!previous.extended&&next.extended))&&nr::follows(previous.ack.scope,next.ack.scope)&&previous.ack.sequence<=next.ack.sequence&&
         previous.ack.solved.role==next.ack.solved.role&&previous.ack.solved.step<=next.ack.solved.step;
 }
 inline bool same_ack(const nr::Frame& a,const nr::Frame& b){return a.op==nr::Op::acknowledge&&b.op==nr::Op::acknowledge&&
@@ -332,6 +349,14 @@ inline bool expanded_box_receipt_follows(const Request& request,const Receipt& r
         request.ack.solved.step<=reply.ack.solved.step&&matches_verb(request.verb,reply.value)&&
         (reply.value.status!=Status::applied||expanded_box_available(request.verb,before));
 }
+// A distinct completed stock promotion, never a pickup, equipped item
+// change or a peer-supplied position. Exact original ordinal survives ACK.
+inline bool jacket_drop_receipt_follows(const Request& request,const Receipt& reply,const Outcome& before){
+    return valid(request)&&jacket_drop_verb(request.verb)&&valid(reply)&&reply.jacket_drop&&request.ordinal==reply.ordinal&&
+        nr::follows(request.ack.scope,reply.ack.scope)&&request.ack.sequence<=reply.ack.sequence&&request.ack.solved.role==reply.ack.solved.role&&
+        request.ack.solved.step<=reply.ack.solved.step&&matches_verb(request.verb,reply.value)&&
+        (reply.value.status!=Status::applied||jacket_drop_available(request.verb,before));
+}
 // Already received on the exact live socket/ACK; only the owner thread may
 // construct this token. The actual native action provider still verifies its
 // own participant/custody/controller evidence before any mutation.
@@ -348,7 +373,7 @@ public:
 namespace wire {
 namespace c=bootstrap::wire::codec;
 constexpr std::size_t header=4+nr::wire::size;
-constexpr std::size_t receipt_size(bool supplies,bool weapon=false,bool combat=false,bool treatment=false,bool flight=false,bool extended=false,bool consumption=false,bool gear=false,bool expanded_boxes=false){return header+(expanded_boxes?59:gear?56:consumption?55:extended?33:flight?25:treatment?24:combat?23:weapon?15:supplies?10:8);}
+constexpr std::size_t receipt_size(bool supplies,bool weapon=false,bool combat=false,bool treatment=false,bool flight=false,bool extended=false,bool consumption=false,bool gear=false,bool expanded_boxes=false,bool jacket_drop=false){return header+(jacket_drop?60:expanded_boxes?59:gear?56:consumption?55:extended?33:flight?25:treatment?24:combat?23:weapon?15:supplies?10:8);}
 inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=3&&d[0]=='O'&&d[1]=='V'&&d[2]==11;}
 inline Bytes start(std::uint8_t op,const nr::Frame& ack){
     const auto frame=nr::wire::encode(ack);if(frame.size()!=nr::wire::size)return {};
@@ -365,7 +390,7 @@ inline std::optional<Request> request(const std::uint8_t* d,std::size_t n){
     const auto ack=read(d,n,1);if(!ack||n!=header+5)return {};c::Reader r{d+header,n-header};
     const auto ordinal=std::uint32_t(r.get(4));Request out{*ack,Verb(r.get(1)),ordinal};return valid(out)?std::optional<Request>(out):std::nullopt;
 }
-inline Bytes encode(const Receipt& r){if(!valid(r))return {};auto b=start(r.expanded_boxes?11:r.gear?10:r.consumption?9:r.extended?8:r.flight?7:r.treatment?6:r.combat?5:r.weapon?4:r.supplies?3:2,r.ack);if(b.empty())return {};
+inline Bytes encode(const Receipt& r){if(!valid(r))return {};auto b=start(r.jacket_drop?12:r.expanded_boxes?11:r.gear?10:r.consumption?9:r.extended?8:r.flight?7:r.treatment?6:r.combat?5:r.weapon?4:r.supplies?3:2,r.ack);if(b.empty())return {};
     c::put(b,r.ordinal,4);c::put(b,std::uint8_t(r.value.status),1);c::put(b,r.value.medkits,1);c::put(b,r.value.inventory_known?1:0,1);c::put(b,r.value.capabilities&0xffu,1);
     if(r.supplies){c::put(b,r.value.bandages,1);c::put(b,r.value.bandages_known?1:0,1);}
     if(r.weapon){const auto& w=r.value.weapon;c::put(b,r.value.capabilities>>8,1);
@@ -385,9 +410,10 @@ inline Bytes encode(const Receipt& r){if(!valid(r))return {};auto b=start(r.expa
     }
     if(r.gear)c::put(b,(r.value.jacket_known?1u:0u)|(r.value.jacket_carried?2u:0u)|(r.value.jacket_pickup_available?4u:0u)|(r.value.native_jacket_pickup?8u:0u),1);
     if(r.expanded_boxes){c::put(b,r.value.box_mask,1);c::put(b,r.value.native_box_code,1);c::put(b,r.value.native_box_before,1);}
+    if(r.jacket_drop)c::put(b,(r.value.jacket_drop_available?1u:0u)|(r.value.native_jacket_drop?2u:0u),1);
     return b;}
 inline std::optional<Receipt> receipt(const std::uint8_t* d,std::size_t n){
-    auto ack=read(d,n,2);bool supplies=false,weapon=false,combat=false,treatment=false,flight=false,extended=false,consumption=false,gear=false,expanded_boxes=false;if(!ack){ack=read(d,n,3);supplies=bool(ack);}
+    auto ack=read(d,n,2);bool supplies=false,weapon=false,combat=false,treatment=false,flight=false,extended=false,consumption=false,gear=false,expanded_boxes=false,jacket_drop=false;if(!ack){ack=read(d,n,3);supplies=bool(ack);}
     if(!ack){ack=read(d,n,4);supplies=weapon=bool(ack);}
     if(!ack){ack=read(d,n,5);supplies=weapon=combat=bool(ack);}
     if(!ack){ack=read(d,n,6);supplies=weapon=combat=treatment=bool(ack);}
@@ -396,7 +422,8 @@ inline std::optional<Receipt> receipt(const std::uint8_t* d,std::size_t n){
     if(!ack){ack=read(d,n,9);supplies=weapon=combat=treatment=flight=extended=consumption=bool(ack);}
     if(!ack){ack=read(d,n,10);supplies=weapon=combat=treatment=flight=extended=consumption=gear=bool(ack);}
     if(!ack){ack=read(d,n,11);supplies=weapon=combat=treatment=flight=extended=consumption=gear=expanded_boxes=bool(ack);}
-    if(!ack||n!=receipt_size(supplies,weapon,combat,treatment,flight,extended,consumption,gear,expanded_boxes))return {};c::Reader r{d+header,n-header};
+    if(!ack){ack=read(d,n,12);supplies=weapon=combat=treatment=flight=extended=consumption=gear=expanded_boxes=jacket_drop=bool(ack);}
+    if(!ack||n!=receipt_size(supplies,weapon,combat,treatment,flight,extended,consumption,gear,expanded_boxes,jacket_drop))return {};c::Reader r{d+header,n-header};
     const auto ordinal=std::uint32_t(r.get(4));const auto status=Status(r.get(1));const auto count=std::uint8_t(r.get(1));const auto known=r.get(1);auto caps=Caps(r.get(1));
     const auto bandages=supplies?std::uint8_t(r.get(1)):std::uint8_t{};const auto bandages_known=supplies?r.get(1):0;
     WeaponState w{};unsigned flags=0;if(weapon){caps|=Caps(r.get(1)<<8);flags=unsigned(r.get(1));
@@ -407,7 +434,7 @@ inline std::optional<Receipt> receipt(const std::uint8_t* d,std::size_t n){
     ExtendedSupplyState extras{};unsigned extra_known=0;std::uint8_t mask=0,code=0,extra_before=0;
     if(extended){extra_known=unsigned(r.get(1));extras.known=extra_known!=0;for(auto& x:extras.counts)x=std::uint8_t(r.get(1));
         mask=std::uint8_t(r.get(1));code=std::uint8_t(r.get(1));extra_before=std::uint8_t(r.get(1));}
-    Receipt out{*ack,ordinal,{status,count,known!=0,caps,bandages,bandages_known!=0,w,discharge,bandage_before,source_flight!=0,extras,mask,code,extra_before},supplies,weapon,combat,treatment,flight,extended,consumption,gear,expanded_boxes};
+    Receipt out{*ack,ordinal,{status,count,known!=0,caps,bandages,bandages_known!=0,w,discharge,bandage_before,source_flight!=0,extras,mask,code,extra_before},supplies,weapon,combat,treatment,flight,extended,consumption,gear,expanded_boxes,jacket_drop};
     if(consumption){
         const auto known_metabolism=r.get(1);managed_metabolism::Snapshot m;
         m.satiety_bits=std::uint32_t(r.get(4));m.radiation_bits=std::uint32_t(r.get(4));m.power_bits=std::uint32_t(r.get(4));m.max_power_bits=std::uint32_t(r.get(4));
@@ -419,6 +446,7 @@ inline std::optional<Receipt> receipt(const std::uint8_t* d,std::size_t n){
         out.value.jacket_known=bool(jflags&1u);out.value.jacket_carried=bool(jflags&2u);
         out.value.jacket_pickup_available=bool(jflags&4u);out.value.native_jacket_pickup=bool(jflags&8u);}
     if(expanded_boxes){out.value.box_mask=std::uint8_t(r.get(1));out.value.native_box_code=std::uint8_t(r.get(1));out.value.native_box_before=std::uint8_t(r.get(1));}
+    if(jacket_drop){const auto dflags=r.get(1);if(dflags>3)return {};out.value.jacket_drop_available=bool(dflags&1u);out.value.native_jacket_drop=bool(dflags&2u);}
     return extra_known<=1&&source_flight<=1&&known<=1&&bandages_known<=1&&flags<=7&&!r.n&&valid(out)?std::optional<Receipt>(out):std::nullopt;
 }
 }

@@ -13,7 +13,7 @@ assert 'width=18,cycle_width=width+15' in codec and 'static_assert(limit<1200' i
 assert 'f.op==Op::snapshot&&(r.cycle||r.engagement==Engagement::unknown)' in codec
 assert 'r.cycle&&f.source_age_ms>=cycle_ttl_ms' in codec
 assert 'cycles_&&!cycle_snapshot(f.op)' in codec and 'fresh_cycles' in codec
-assert 'np::Op::subscribe,scope' in endpoint and 'np::Op::subscribe_cycles,scope' in endpoint
+assert 'queue(np::Op::subscribe)' in endpoint and 'queue(np::Op::subscribe_cycles)' in endpoint
 assert 'same_owner(*stage.request,f->scope)' in impl and 'stage.cycles=true' in impl
 assert 'stage.cycles?np::Op::cycle_snapshot:np::Op::snapshot' in impl
 assert 'if(!np::valid(projected))continue' in impl and 'np::cycle_only(source)' in impl

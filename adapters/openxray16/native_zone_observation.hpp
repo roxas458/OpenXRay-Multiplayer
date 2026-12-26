@@ -16,7 +16,7 @@ namespace oxrmp::environment_native {
 // Actual current host ALife custom zones only. Read-only idle particle
 // resource proof is an optional additional source, not a phase guess,
 // detector assertion, damage event or raw native ID.
-inline std::optional<native_atmosphere::Zones> observe_host_zones(native_atmosphere::IdleParticles* idle=nullptr){
+inline std::optional<native_atmosphere::Zones> observe_host_zones(native_atmosphere::IdleParticles* idle=nullptr,native_atmosphere::BurstParticles* bursts=nullptr){
     namespace ns=native_atmosphere;
     if(!g_pGameLevel||!g_actor||!Level().Server||!Level().bReady||Level().CurrentEntity()!=g_actor||
        !g_ai_space||!g_ai_space->get_alife()||!Level().name().c_str())return {};
@@ -24,7 +24,7 @@ inline std::optional<native_atmosphere::Zones> observe_host_zones(native_atmosph
     auto& objects=Level().Objects;const auto count=objects.o_count();const auto* graph=ai().get_game_graph();
     if(!local||!local->flags.bLocal||!local->flags.bConnected||host.ID_to_client(local->ID)!=local||!graph||count>8192)return {};
     ns::Zones result;
-    if(idle)idle->clear();
+    if(idle)idle->clear();if(bursts)bursts->clear();
     for(u32 j=0;j<count;++j){
         auto* obj=smart_cast<CGameObject*>(objects.o_get_by_iterator(j));auto* zone=obj?obj->cast_custom_zone():nullptr;
         if(!zone||!obj->getReady()||obj->getDestroy())continue;
@@ -52,6 +52,19 @@ inline std::optional<native_atmosphere::Zones> observe_host_zones(native_atmosph
         }
         if(zone->IsEnabled()!=(row.phase!=ns::Phase::disabled)||!ns::valid(row)||result.size()>=ns::source_limit)return {};
         result.push_back(row);
+        if(bursts&&obj->Local()&&obj->is_spawned()&&cse->m_tClassID==obj->GetClassId()){
+            for(unsigned slot=0;slot<4;++slot){
+                shared_str asset;Fmatrix parent;u64 birth{};u32 duration{},age{};
+                if(!zone->OXRMP_ObservedBurst(slot,asset,parent,birth,duration,age)||duration>5000||age>=duration)continue;
+                const auto rotation=corpse_pose::native_rig::orientation(parent);
+                const auto fingerprint=ns::idle_asset(asset.c_str()?asset.c_str():"");
+                if(!rotation||!fingerprint||!Level().ObjectSpace.GetBoundingVolume().contains(parent.c))continue;
+                ns::BurstParticle burst{{birth,fingerprint,{},*rotation},std::uint16_t(duration),std::uint16_t(age)};
+                const float p[]={parent.c.x,parent.c.y,parent.c.z};bool good=true;
+                for(unsigned k=0;k<3;++k){if(!std::isfinite(p[k])||std::abs(p[k])>1000000.f){good=false;break;}burst.particle.origin_cm[k]=std::int32_t(std::llround(double(p[k])*100.));}
+                if(good&&ns::valid(burst))bursts->push_back(burst);
+            }
+        }
         if(idle&&obj->Local()&&obj->is_spawned()&&cse->m_tClassID==obj->GetClassId()){
             shared_str asset;Fmatrix parent;u64 birth{};
             if(zone->OXRMP_ObservedIdleParticle(asset,parent,birth)){
@@ -67,6 +80,12 @@ inline std::optional<native_atmosphere::Zones> observe_host_zones(native_atmosph
         }
     }
     if(idle)std::sort(idle->begin(),idle->end(),[](const auto& a,const auto& b){return a.id<b.id;});
+    if(bursts){
+        std::sort(bursts->begin(),bursts->end(),[](const auto& a,const auto& b){return a.particle.id<b.particle.id;});
+        // Only the most recent bounded actual event window. Never charge
+        // a missed older burst as a fresh event in a later source sample.
+        if(bursts->size()>ns::burst_source_limit)bursts->erase(bursts->begin(),bursts->end()-ns::burst_source_limit);
+    }
     std::sort(result.begin(),result.end(),[](const auto& a,const auto& b){return a.key()<b.key();});
     return ns::valid_zones(result,ns::source_limit)?std::optional<ns::Zones>(std::move(result)):std::nullopt;
 }

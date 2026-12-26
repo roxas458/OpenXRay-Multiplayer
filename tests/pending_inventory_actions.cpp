@@ -82,6 +82,26 @@ int main(){
         CHECK(!managed_supply::world_drop::supported(personal::Kind::jacket)&&!managed_supply::debit::supply(personal::Kind::jacket));
         const auto jacket_receipt=managed_supply::world_drop::movement_receipt(*picked_jacket,personal::Kind::jacket,0,false);
         CHECK(jacket_receipt.status==managed_supply::world_drop::Status::applied&&jacket_receipt.jacket_known&&jacket_receipt.jacket_carried&&jacket_receipt.moved_kind==personal::Kind::jacket);
+        namespace wd=managed_supply::world_drop;
+        CHECK(wd::promotion_supported(personal::Kind::jacket)&&!wd::supported(personal::Kind::jacket)&&!wd::box_supported(personal::Kind::jacket)&&!wd::reviewed_handoff(personal::Kind::jacket));
+        CHECK(wd::project_jacket(jacket)==std::optional<personal::State>(loose)&&!wd::project_jacket(loose)&&!wd::project_jacket(equipped_jacket)&&!wd::project_jacket(damaged_jacket)&&!wd::project_jacket(extra_jacket));
+        const auto drop_jacket_receipt=wd::movement_receipt(loose,personal::Kind::jacket,1,true);
+        CHECK(drop_jacket_receipt.status==wd::Status::applied&&drop_jacket_receipt.jacket_known&&!drop_jacket_receipt.jacket_carried&&drop_jacket_receipt.moved_drop&&drop_jacket_receipt.moved_before==1);
+        CHECK(wd::movement_receipt(loose,personal::Kind::jacket,0,true).status==wd::Status::recovery&&wd::movement_receipt(jacket,personal::Kind::jacket,1,true).status==wd::Status::recovery&&wd::movement_receipt(loose,personal::Kind::jacket,1,true,true).status==wd::Status::recovery);
+        // Independent same-baseline handoff with an actual previously
+        // captured jacket. No undocumented disappearance/new ID is accepted.
+        managed_supply::Handoff jacket_custody;auto jacket_source=previous;jacket_source.member.state=jacket;
+        CHECK(jacket_custody.acquire(jacket_source,born.mark())==std::optional<personal::State>(jacket));
+        const auto old_jacket=std::optional<personal::Item>(jacket.items.back());auto wrong_jacket=*old_jacket;wrong_jacket.id=42;
+        CHECK(!jacket_custody.snapshot_live(jacket_source,born.mark(),loose)&&!jacket_custody.note_jacket_world(other.mark(),old_jacket,loose,drop_jacket_receipt));
+        CHECK(!jacket_custody.note_jacket_world(born.mark(),wrong_jacket,loose,drop_jacket_receipt));
+        CHECK(jacket_custody.note_jacket_world(born.mark(),old_jacket,loose,drop_jacket_receipt)&&!jacket_custody.note_jacket_world(born.mark(),old_jacket,loose,drop_jacket_receipt));
+        CHECK(jacket_custody.snapshot_live(jacket_source,born.mark(),loose)&&!jacket_custody.snapshot_live(jacket_source,born.mark(),*picked_jacket));
+        CHECK(jacket_custody.note_jacket_world(born.mark(),std::nullopt,*picked_jacket,jacket_receipt)&&jacket_custody.retire(born.mark(),*picked_jacket));
+        CHECK(jacket_custody.acquire(jacket_source,other.mark())==picked_jacket&&!jacket_custody.retire(other.mark(),loose));
+        const auto picked_row=std::find_if(picked_jacket->items.begin(),picked_jacket->items.end(),[](const auto& row){return row.kind==personal::Kind::jacket;});CHECK(picked_row!=picked_jacket->items.end());
+        CHECK(jacket_custody.note_jacket_world(other.mark(),*picked_row,loose,drop_jacket_receipt)&&jacket_custody.retire(other.mark(),loose));
+        CHECK(jacket_custody.snapshot(jacket_source));
 
         auto extra_box=loose;extra_box.items.push_back({8,personal::Kind::ammo9x18,1,1000,0});
         CHECK(!pi::managed_state(extra_box)&&!pi::legacy_state(extra_box));

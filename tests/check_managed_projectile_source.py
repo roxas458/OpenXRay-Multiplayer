@@ -18,13 +18,13 @@ trial=body.split('SBullet oxrmp_trial = bullet;',1)[1].split('if (!oxrmp_hit)',1
 assert 'test_callback(RD, hit.O' in trial and 'ObjectHit(&stock_hit, &oxrmp_trial' in trial
 assert 'RegisterEvent(' not in trial and 'm_Events' not in trial and 'GE_HIT' not in trial
 assert 'bullet = std::move(oxrmp_trial)' in trial and 'oxrmp_contact_used = true' in trial
-assert 'void OXRMP_RefreshManagedProjectile()' in form and 'BuildTopLevel(); BuildState();' in form
+assert 'void OXRMP_RefreshManagedProjectile(u64 birth,u64 step,u32 frame)' in form and 'BuildTopLevel(); BuildState();' in form
 assert 'oxrmp::managed_projectile::Birth oxrmp_birth{}' in header and 'm_dwID{}' in header
 assert 'std::uintptr_t' in (root/'adapters/openxray16/managed_projectile_stamp.hpp').read_text()
 assert 'visit_managed_attention' in native and 'managed_projectile_ready' in native and 'record_managed_projectile' in native
 assert 'form->_RayQuery' in native and 'RayQuery(blockers' in native and 'nullptr,nullptr,nullptr,ignore' in native
 assert 'Level().Objects.net_Find(bullet.parent_id)' in native and 'source->owns(*npc,true)' in native
-assert 'oxrmp_contact_used' in native and 'ccf->OXRMP_RefreshManagedProjectile()' in native
+assert 'oxrmp_contact_used' in native and 'ccf->OXRMP_RefreshManagedProjectile(pose.birth,solved.step,Device.dwFrame)' in native
 assert 'managed_projectile_native::stock_destroyed()' in impl
 assert impl.index('native_guest_host_runtime::update();') < impl.index('managed_projectile_native::refresh_owner_frame();')
 # The patched owner frame refresh must precede the real stock bullet work

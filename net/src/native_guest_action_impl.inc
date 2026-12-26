@@ -97,6 +97,11 @@ std::uint8_t action_expanded_boxes_mask(ENetPeer* peer,const Probe& p,Clock::tim
     return a.expanded_boxes_protocol&&!a.recovery&&a.expanded_boxes_ready_at!=Clock::time_point{}&&now>=a.expanded_boxes_ready_at&&
         now-a.expanded_boxes_ready_at<std::chrono::milliseconds(250)&&action_host_ack(peer,p,now)?a.expanded_boxes_ready_mask:0;
 }
+bool action_jacket_drop_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    const auto& a=p.control->native_guest.managed_action;
+    return a.jacket_drop_protocol&&!a.recovery&&a.jacket_drop_ready_at!=Clock::time_point{}&&now>=a.jacket_drop_ready_at&&
+        now-a.jacket_drop_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
+}
 native_guest_action::Caps action_caps(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
     namespace na=native_guest_action;const auto& a=p.control->native_guest.managed_action;
     auto caps=native_guest_action_enabled;
@@ -120,7 +125,7 @@ void flush_native_guest_action(ENetPeer* peer,Probe& p,Clock::time_point now){
     if(!action_host_retained_ack(peer,p,now))return;
     action_expire(a,now); // unconsumed ordinal keeps its original expiry even during an issued-age gap
     if(!action_host_ack(peer,p,now))return;
-    if(a.response&&probe_control_room(peer,na::wire::receipt_size(a.supply_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol,a.extended_protocol,a.consumption_protocol,a.gear_protocol,a.expanded_boxes_protocol))){
+    if(a.response&&probe_control_room(peer,na::wire::receipt_size(a.supply_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol,a.extended_protocol,a.consumption_protocol,a.gear_protocol,a.expanded_boxes_protocol,a.jacket_drop_protocol))){
         const auto ack=action_host_ack(peer,p,now);if(!ack)return;
         // A known issued-but-unacknowledged copy can only consume a stale
         // ordinal, but its final historical receipt still needs an ACK at
@@ -147,7 +152,9 @@ void flush_native_guest_action(ENetPeer* peer,Probe& p,Clock::time_point now){
         value.box_mask=value.jacket_known&&value.extended.known&&value.status!=na::Status::recovery?action_expanded_boxes_mask(peer,p,now):0;
         if(!a.gear_protocol){value.jacket_known=value.jacket_carried=value.jacket_pickup_available=value.native_jacket_pickup=false;}
         if(!a.expanded_boxes_protocol){value.box_mask=value.native_box_code=value.native_box_before=0;}
-        if(send_bytes(peer,na::wire::encode(na::Receipt{*ack,a.response->first,value,a.supply_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol,a.extended_protocol,a.consumption_protocol,a.gear_protocol,a.expanded_boxes_protocol}))){a.response.reset();a.receipt_request.reset();}
+        value.jacket_drop_available=value.jacket_known&&value.jacket_carried&&value.status!=na::Status::recovery&&action_jacket_drop_current(peer,p,now);
+        if(!a.jacket_drop_protocol){value.jacket_drop_available=value.native_jacket_drop=false;}
+        if(send_bytes(peer,na::wire::encode(na::Receipt{*ack,a.response->first,value,a.supply_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol,a.extended_protocol,a.consumption_protocol,a.gear_protocol,a.expanded_boxes_protocol,a.jacket_drop_protocol}))){a.response.reset();a.receipt_request.reset();}
     }
 }
 bool service_native_guest_action(const ENetEvent& e,const std::uint8_t* d,std::size_t n,Clock::time_point now){
@@ -177,6 +184,10 @@ bool service_native_guest_action(const ENetEvent& e,const std::uint8_t* d,std::s
                 a.flight_protocol=true;a.extended_protocol=true;a.consumption_protocol=true;a.gear_protocol=true;
                 if(req->verb==na::Verb::subscribe_expanded_boxes)a.expanded_boxes_protocol=true;
             }
+            if(!a.seen&&req->verb==na::Verb::subscribe_jacket_drop){
+                a.pickup_protocol=true;a.supply_protocol=true;a.box_protocol=true;a.weapon_protocol=true;a.combat_protocol=true;a.treatment_protocol=true;
+                a.flight_protocol=true;a.extended_protocol=true;a.consumption_protocol=true;a.gear_protocol=true;a.expanded_boxes_protocol=true;a.jacket_drop_protocol=true;
+            }
             // Subscription is nonmutating and safely retryable. Once an
             // action has been admitted, no idle frame may replace its result.
             if(!a.seen&&!a.pending&&!a.handling&&!a.response){
@@ -204,6 +215,7 @@ bool service_native_guest_action(const ENetEvent& e,const std::uint8_t* d,std::s
            (na::consume_verb(req->verb)&&!(action_consumption_mask(e.peer,p,now)&na::consume_bit(req->verb)))||
            (na::jacket_verb(req->verb)&&!action_jacket_current(e.peer,p,now))||
            (na::expanded_box_verb(req->verb)&&!(action_expanded_boxes_mask(e.peer,p,now)&na::expanded_box_bit(req->verb)))||
+           (na::jacket_drop_verb(req->verb)&&!action_jacket_drop_current(e.peer,p,now))||
            (na::extended_verb(req->verb)&&!(action_extended_mask(e.peer,p,now)&na::extended_bit(req->verb)))){a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::denied});return true;}
         a.pending=*req;a.received=now;return true;
     }
@@ -226,6 +238,8 @@ bool service_native_guest_action(const ENetEvent& e,const std::uint8_t* d,std::s
            !na::jacket_receipt_follows(*native_guest_action_outstanding,*reply,native_guest_action_response->value)))return false;
         if(na::expanded_box_verb(native_guest_action_outstanding->verb)&&(!native_guest_action_response||
            !na::expanded_box_receipt_follows(*native_guest_action_outstanding,*reply,native_guest_action_response->value)))return false;
+        if(na::jacket_drop_verb(native_guest_action_outstanding->verb)&&(!native_guest_action_response||
+           !na::jacket_drop_receipt_follows(*native_guest_action_outstanding,*reply,native_guest_action_response->value)))return false;
         if(na::combat_verb(native_guest_action_outstanding->verb)){
             if(!native_guest_action_response||!na::fire_receipt_follows(*native_guest_action_outstanding,*reply,native_guest_action_response->value,native_guest_action_discharge_highwater))return false;
             if(reply->value.native_discharge)native_guest_action_discharge_highwater=reply->value.native_discharge;

@@ -1,6 +1,7 @@
 #pragma once
 #include "pending_inventory_activation.hpp"
 #include "personal_checkpoint_native.hpp"
+#include "managed_world_drop.hpp"
 #include "oxrmp/campaign.hpp"
 #include "oxrmp/checkpoint_size.hpp"
 #include <filesystem>
@@ -52,14 +53,18 @@ inline bool valid(const Source& a){
 // NOT subject to this same-live continuity restriction. Future acquisition,
 // transfer, unloading and repair need explicit typed native custody receipts
 // before extending this closed policy, not a bypass based on a claimed count.
-inline bool closed_pm_continuity(const personal::State& prior,const personal::State& audited) noexcept{
+inline bool closed_pm_continuity(const personal::State& prior,const personal::State& audited,
+        const std::optional<personal::Item>* jacket_expected=nullptr) noexcept{
     const auto kind=[](const personal::State& state,personal::Kind k){
         return std::find_if(state.items.begin(),state.items.end(),[&](const auto& row){return row.kind==k;});
     };
-    // A prior genuine carried novice outfit cannot disappear, change its
-    // personal identity or become equipped in this passive-only stage.
+    // Preserve the last confirmed native jacket custody. Only a separate
+    // completed stock-world receipt updates it; neither a claimed absence
+    // nor a changed personal ID in an arbitrary capture suffices.
     const auto old_jacket=kind(prior,personal::Kind::jacket),jacket=kind(audited,personal::Kind::jacket);
-    if(old_jacket!=prior.items.end()&&(jacket==audited.items.end()||!(*old_jacket==*jacket)))return false;
+    if(jacket_expected){
+        if(bool(*jacket_expected)!=(jacket!=audited.items.end())||(*jacket_expected&&!(*jacket==**jacket_expected)))return false;
+    }else if(old_jacket!=prior.items.end()&&(jacket==audited.items.end()||!(*old_jacket==*jacket)))return false;
     const auto old_pm=kind(prior,personal::Kind::pm);
     if(old_pm==prior.items.end())return true; // no prior PM to retain; not a native grant
     const auto pm=kind(audited,personal::Kind::pm);
@@ -78,6 +83,7 @@ class Handoff {
     std::optional<Source> base_;
     std::optional<personal::State> captured_;
     lifetime::Mark open_;
+    std::optional<personal::Item> jacket_expected_;
     bool borrowed_=false;
 public:
     bool engaged()const noexcept{return bool(base_);}
@@ -88,13 +94,29 @@ public:
     std::optional<personal::State> acquire(const Source& durable,lifetime::Mark owner){
         if(!valid(durable)||!owner.alive()||borrowed_||(base_&&!same(*base_,durable)))return {};
         personal::State next=captured_?*captured_:durable.member.state;
+        const auto jacket=std::find_if(next.items.begin(),next.items.end(),[](const auto& row){return row.kind==personal::Kind::jacket;});
+        jacket_expected_=jacket==next.items.end()?std::nullopt:std::optional<personal::Item>(*jacket);
         base_=durable;open_=owner;borrowed_=true;return next;
     }
     bool owns(lifetime::Mark owner)const noexcept {return borrowed_&&open_.same(owner);}
+    // Called only after the actual exclusive native world journal committed
+    // its source/CSE/Level receipt and same owner full-bag postcondition.
+    // Track the exact resulting logical item (or confirmed absence) for the
+    // next checkpoint/retirement, including repeated drop/pick cycles.
+    bool note_jacket_world(lifetime::Mark owner,const std::optional<personal::Item>& prior,const personal::State& audited,const world_drop::Outcome& receipt){
+        if(!owns(owner)||!(prior==jacket_expected_)||receipt.status!=world_drop::Status::applied||receipt.moved_kind!=personal::Kind::jacket||receipt.moved_box||
+           !receipt.jacket_known||!receipt.inventory_known||!pending_inventory::managed_state(audited))return false;
+        const auto jacket=std::find_if(audited.items.begin(),audited.items.end(),[](const auto& row){return row.kind==personal::Kind::jacket;});
+        const bool carried=jacket!=audited.items.end();
+        if(carried!=receipt.jacket_carried||receipt.moved_before!=unsigned(bool(jacket_expected_))||
+           receipt.moved_drop!=bool(jacket_expected_)||carried==bool(jacket_expected_)||
+           (carried&&!jacket_recipe::item(*jacket)))return false;
+        jacket_expected_=carried?std::optional<personal::Item>(*jacket):std::nullopt;return true;
+    }
     bool retire(lifetime::Mark owner,const personal::State& audited){
         if(!borrowed_||!open_.same(owner)||!base_||!pending_inventory::managed_state(audited)||
            !personal::retains_wound_knowledge(base_->member.state,audited)||!personal::retains_condition_knowledge(base_->member.state,audited)||!personal::retains_metabolism_knowledge(base_->member.state,audited)||
-           !closed_pm_continuity(captured_?*captured_:base_->member.state,audited)||
+           !closed_pm_continuity(captured_?*captured_:base_->member.state,audited,&jacket_expected_)||
            (captured_&&(!personal::retains_wound_knowledge(*captured_,audited)||!personal::retains_condition_knowledge(*captured_,audited)||!personal::retains_metabolism_knowledge(*captured_,audited))))return false;
         captured_=audited;open_={};borrowed_=false;return true;
     }
@@ -103,7 +125,7 @@ public:
         using namespace personal_checkpoint_native;
         if(!owns(owner)||!base_||!valid(durable)||!same(*base_,durable)||!pending_inventory::managed_state(audited)||
            !personal::retains_wound_knowledge(base_->member.state,audited)||!personal::retains_condition_knowledge(base_->member.state,audited)||!personal::retains_metabolism_knowledge(base_->member.state,audited)||
-           !closed_pm_continuity(captured_?*captured_:base_->member.state,audited)||
+           !closed_pm_continuity(captured_?*captured_:base_->member.state,audited,&jacket_expected_)||
            (captured_&&(!personal::retains_wound_knowledge(*captured_,audited)||!personal::retains_condition_knowledge(*captured_,audited)||!personal::retains_metabolism_knowledge(*captured_,audited))))return {};
         return Capture{CaptureState::captured,durable.profile,durable.campaign,{{durable.member.key,durable.member.expected_revision,audited}}};
     }

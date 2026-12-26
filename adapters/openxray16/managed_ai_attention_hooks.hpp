@@ -12,6 +12,9 @@ namespace oxrmp::managed_ai_attention_native {
 // is a point on the actual current acknowledged body for one native free-idle
 // head sight pass. Nothing holds a guest or NPC pointer across engine frames.
 bool look(CAI_Stalker&,Fvector&) noexcept;
+// Native free-idle head sight only. Real neutral/friendly relations can
+// glance at a nearby body, never authorize a weapon goal or enemy selection.
+bool sight_look(CAI_Stalker&,Fvector&) noexcept;
 // Native stock weapon goal only, no target pointer stored in the planner.
 enum class WeaponGoal {none,ready,fire};
 struct ShotPermit {

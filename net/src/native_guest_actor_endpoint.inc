@@ -134,9 +134,9 @@ bool Endpoint::request_native_npc_identity(const bootstrap::Offer& verified,cons
     if(p_->native_npc_identity_request){
         if(!names::same_owner(*p_->native_npc_identity_request,scope))return false;
         // An optional read-only subscription can cross a temporary host
-        // source gap. Bounded same-owner retries stop on the first frame;
+        // source gap. Bounded same-owner retries stop on an accepted complete or terminal image;
         // an older host can keep ignoring the extension with no mutation.
-        if(p_->native_npc_identity_mirror.sequence()||p_->native_npc_identity_attempts>=4||
+        if(p_->native_npc_identity_mirror.seen()||p_->native_npc_identity_attempts>=4||
            now-p_->native_npc_identity_requested_at<std::chrono::milliseconds(700))return true;
     }
     if(!probe_control_room(p_->remote))return false;

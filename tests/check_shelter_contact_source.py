@@ -13,7 +13,7 @@ assert 'observe_native_shelter_contact' in source and 'clear_native_shelter_cont
 endpoint=(root/'net/src/native_atmosphere_endpoint.inc').read_text()
 impl=(root/'net/src/native_atmosphere_impl.inc').read_text()
 codec=(root/'core/include/oxrmp/native_atmosphere.hpp').read_text()
-assert 'for(const auto op:{ns::Op::subscribe,ns::Op::subscribe_contact,ns::Op::subscribe_latest,ns::Op::subscribe_idle})' in endpoint
+assert 'for(const auto op:{ns::Op::subscribe,ns::Op::subscribe_contact,ns::Op::subscribe_latest,ns::Op::subscribe_idle,ns::Op::subscribe_burst})' in endpoint
 assert 'ns::wire::encode({op,scope,0,{}})' in endpoint and 'native_atmosphere_retry.due(op,now)' in endpoint
 assert 'native_guest_role_current(lease)' in endpoint and 'solved.step!=step' in endpoint
 assert 'stage.contact_requested?ns::Op::contact_snapshot:ns::Op::snapshot' in impl

@@ -17,6 +17,26 @@ int main(){
     tq::Definition grant{tq::Kind::grant,"actual_loaded_dialog","0","canonical_info","test_stock_task","finish_info","title",{"world_ready"},{"old_info"},{},{"phrase","caption","title","objective","1"}};
     CHECK(tq::valid(grant)&&tq::compatible(grant,before()));auto finish=grant;finish.kind=tq::Kind::finish;finish.give_info="finish_info";finish.root=new_key;
     CHECK(tq::valid(finish)&&tq::compatible(finish,granted())&&!tq::compatible(grant,granted()));
+    // Original narrative choices may affect the actual story info registry
+    // without granting or advancing a native task. No fictional root.
+    int story_index=0,story_data=0;
+    tq::Definition narrative{tq::Kind::story,"actual_narrative","0","story_ready",{},{}, "Tell the truth",{}, {"story_ready"},{},
+        {"phrase","caption","pure_original_info","story_ready","0","later_topic"}};
+    narrative.story_info=tq::StoryInfo{&story_index,&story_data,{"later_topic"}};
+    CHECK(tq::valid(narrative)&&tq::compatible(narrative,before())&&tq::transition(narrative,before(),before()));
+    auto fake_story=narrative;fake_story.task="fake_task";CHECK(!tq::valid(fake_story));
+    fake_story=narrative;fake_story.reward=tq::MintReward{"unreviewed_double_reward",100};CHECK(!tq::valid(fake_story));
+    fake_story=narrative;fake_story.story_info->unlocks={"unexpected_topic"};CHECK(!tq::valid(fake_story));
+    fake_story=narrative;fake_story.story_info->indexed=&story_data;CHECK(!tq::valid(fake_story));
+    const std::set<std::string> narrative_before{"old_story","world_ready"};
+    auto narrative_after=narrative_before;narrative_after.insert("story_ready");
+    CHECK(tq::progress_delta(narrative,narrative_before,narrative_after));
+    CHECK(!tq::progress_before(narrative,narrative_after));
+    CHECK(!tq::transition(narrative,before(),granted()));
+    auto narrative_sibling=narrative;narrative_sibling.siblings={{new_key,"finish_info"}};
+    CHECK(tq::compatible(narrative_sibling,granted())&&tq::transition(narrative_sibling,granted(),granted()));
+    auto colliding_story=narrative_sibling;colliding_story.siblings.front().complete_info=narrative.give_info;CHECK(!tq::valid(colliding_story));
+    colliding_story=narrative_sibling;colliding_story.siblings.front().fail_info=narrative.give_info;CHECK(!tq::valid(colliding_story));
     auto wrong=grant;wrong.give_info="";CHECK(!tq::valid(wrong));
     auto empty=grant;empty.complete_info="";CHECK(!tq::valid(empty));
     auto contradictory=grant;contradictory.lacks.push_back("world_ready");CHECK(!tq::valid(contradictory));
@@ -205,6 +225,22 @@ int main(){
     auto tampered=s;tampered.definition.source_identity.back()="different priority";CHECK(!gate.take(offer->token,tampered,now));CHECK(!gate.take(offer->token,s,now));
     offer=gate.publish(s,now);CHECK(offer);auto receipt=gate.take(offer->token,s,now);CHECK(receipt&&!gate.take(offer->token,s,now));
     CHECK(gate.finish(*receipt,scope,granted(),bags)&&!gate.poisoned());
+    // Real native flag receipt can unlock the subsequent original topic
+    // with an unchanged empty journal; replay or unrelated registry edits
+    // cannot produce a second accepted choice.
+    const stock_quest::View absent_task_vector{ctx,{},{}};
+    tq::Snapshot narrative_visit{scope,narrative,absent_task_vector,bags};
+    tq::Gate narrative_gate;auto story_offer=narrative_gate.publish(narrative_visit,now);CHECK(story_offer&&story_offer->kind==tq::Kind::story);
+    auto story_receipt=narrative_gate.take(story_offer->token,narrative_visit,now);CHECK(story_receipt);
+    CHECK(narrative_gate.prepare_progress(*story_receipt,narrative_before));
+    CHECK(narrative_gate.confirm_progress(*story_receipt,scope,absent_task_vector,bags,narrative_after));
+    CHECK(!narrative_gate.claim_reward(*story_receipt,scope,absent_task_vector,bags));
+    CHECK(narrative_gate.finish(*story_receipt,scope,absent_task_vector,bags));
+    CHECK(!narrative_gate.take(story_offer->token,narrative_visit,now));
+    story_offer=narrative_gate.publish(narrative_visit,now);CHECK(story_offer);
+    story_receipt=narrative_gate.take(story_offer->token,narrative_visit,now);CHECK(story_receipt);
+    CHECK(!narrative_gate.prepare_progress(*story_receipt,narrative_after)); // actual host already holds it
+    narrative_gate.deny_unstarted(*story_receipt);
     tq::Snapshot step{scope,partial,granted(),bags};
     // An unchanged task journal alone is not a successful step.
     tq::Gate no_info;auto no_info_offer=no_info.publish(step,now);CHECK(no_info_offer);

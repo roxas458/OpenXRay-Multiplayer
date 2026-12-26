@@ -78,6 +78,24 @@ enum class Op:std::uint8_t{subscribe=1,snapshot=2,subscribe_cycles=3,cycle_snaps
 inline bool subscription(Op op){return op==Op::subscribe||op==Op::subscribe_cycles||op==Op::subscribe_stalker;}
 inline bool cycle_snapshot(Op op){return op==Op::cycle_snapshot||op==Op::stalker_snapshot;}
 inline bool snapshot(Op op){return op==Op::snapshot||op==Op::cycle_snapshot||op==Op::stalker_snapshot;}
+// Optional read-only negotiation. An enqueued subscription is not an
+// acknowledgement: the host may temporarily lack a current own-body source.
+// Each supported format gets at most four actual enqueues, spaced 700ms.
+// Accepted newer snapshots (including empty ones) subsume lower formats.
+inline unsigned subscription_rank(Op op)noexcept{return op==Op::subscribe?1u:op==Op::subscribe_cycles?2u:op==Op::subscribe_stalker?3u:0u;}
+class SubscribeRetry final{
+    struct Attempt{unsigned count{};Clock::time_point at{};};
+    std::array<Attempt,3> attempts_{};
+public:
+    bool due(Op op,unsigned seen,Clock::time_point now)const noexcept{
+        const auto rank=subscription_rank(op);if(!rank||rank<=seen)return false;
+        const auto& a=attempts_[rank-1];
+        return a.count<4&&(!a.count||(now>=a.at&&now-a.at>=std::chrono::milliseconds(700)));
+    }
+    void sent(Op op,Clock::time_point now)noexcept{
+        const auto rank=subscription_rank(op);if(rank&&due(op,0,now)){auto& a=attempts_[rank-1];++a.count;a.at=now;}
+    }
+};
 struct Frame {Op op;Scope scope;std::uint32_t sequence{};std::uint16_t source_age_ms{};Rows rows;};
 inline bool valid(const Frame& f){
     if(!native_npc_identity::valid(f.scope))return false;
@@ -127,6 +145,7 @@ class Mirror final{
     std::array<std::uint64_t,max_campaign_agents> highest_{};View view_;Clock::time_point received_{};std::uint32_t sequence_{};bool cycles_{},stalker_{};
 public:
     std::uint32_t sequence()const noexcept{return sequence_;}
+    unsigned projection_rank()const noexcept{return stalker_?3u:cycles_?2u:sequence_?1u:0u;}
     bool apply(const native_guest_actor::View& own,const Frame& f,Clock::time_point now){
         if(!valid(f)||!snapshot(f.op)||(cycles_&&!cycle_snapshot(f.op))||(stalker_&&f.op!=Op::stalker_snapshot)||f.sequence<=sequence_||!native_npc_identity::matches(own,f.scope)||
            (view_&&(!same_owner(view_->scope,f.scope)||f.scope.actor_sequence<view_->scope.actor_sequence||now<received_)))return false;

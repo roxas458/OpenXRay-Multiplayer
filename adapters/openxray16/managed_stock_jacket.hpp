@@ -2,6 +2,7 @@
 #include "managed_stock_local.hpp"
 #include "managed_jacket_recipe.hpp"
 #include "managed_stock_cartridge.hpp"
+#include "corpse_rig_native.hpp"
 #include "oxrmp/appearance.hpp"
 #include "StalkerOutfit.h"
 #include "xrServerEntities/inventory_space.h"
@@ -109,6 +110,35 @@ inline bool model_intact(IRenderVisual& model){
     for(u16 n=0;n<k->LL_BoneCount();++n){auto& b=k->LL_GetBoneInstance(n);if(b.callback()||b.callback_param())return false;}
     return true;
 }
+// The ordinary CPhysicItem::net_Spawn and CPHShellSimpleCreator expect a
+// genuine kinematic model with collision shapes. Passive custody may load
+// a static visual, but it MUST NOT promote that visual to stock physics.
+// First promoted outfit variant is a bounded rigid-root physics shell.
+inline bool world_model_ready(IRenderVisual& model){
+    auto* k=model.dcast_PKinematics();if(!k||k->dcast_RenderVisual()!=&model||!model_intact(model)||!corpse_pose::native_rig::signature(*k))return false;
+    const auto count=k->LL_BoneCount(),root=k->LL_GetBoneRoot();
+    if(!k->LL_GetBoneVisible(root))return false;
+    const auto positive=[](float v){return std::isfinite(v)&&v>.001f&&v<=10.f;};
+    const auto extent=[&](const Fvector& v){return positive(v.x)&&positive(v.y)&&positive(v.z);};
+    for(u16 n=0;n<count;++n){
+        const auto& bone=k->GetBoneData(n);const auto& shape=bone.get_shape();
+        if(bone.get_IK_data().ik_flags.test(SJointIKData::flBreakable))return false;
+        if(n!=root){if(shape.type!=SBoneShape::stNone&&!shape.flags.test(SBoneShape::sfNoPhysics))return false;continue;}
+        if(shape.flags.test(SBoneShape::sfNoPhysics)||!shape.Valid()||!std::isfinite(bone.get_mass())||bone.get_mass()<=0.f||bone.get_mass()>1000.f||
+           !_valid(bone.get_center_of_mass())||!_valid(bone.get_obb())||!extent(bone.get_obb().m_halfsize))return false;
+        const auto mat=bone.GetMaterialName();auto idx=bone.get_game_mtl_idx();
+        if(idx==UINT16_MAX){if(!mat.c_str()||!GMLib.GetMaterial(mat.c_str()))return false;idx=GMLib.GetMaterialIdx(mat.c_str());}
+        if(idx>=GMLib.CountMaterial()||!GMLib.GetMaterialByIdx(idx))return false;
+        switch(shape.type){
+        case SBoneShape::stBox:if(!_valid(shape.box)||!extent(shape.box.m_halfsize))return false;break;
+        case SBoneShape::stSphere:if(!_valid(shape.sphere)||!positive(shape.sphere.R))return false;break;
+        case SBoneShape::stCylinder:if(!_valid(shape.cylinder)||!positive(shape.cylinder.m_height)||!positive(shape.cylinder.m_radius)||
+            !std::isfinite(shape.cylinder.m_direction.square_magnitude())||std::abs(shape.cylinder.m_direction.square_magnitude()-1.f)>.001f)return false;break;
+        default:return false;
+        }
+    }
+    return true;
+}
 }
 // Actual stock CStalkerOutfit carried in a real protected CInventory. The
 // stock actor-skin/bone-reload callbacks are NOT safe on a map-only actor;
@@ -173,6 +203,9 @@ public:
            getReady()||is_spawned()||processing_enabled()||GetCForm()||physics_shell()||spatial.node_ptr||m_ready_to_destroy||
            (m_pInventory?(!H_Parent()||CurrPlace()!=eItemPlaceRuck):H_Parent()||CurrPlace()!=eItemPlaceUndefined))return {};
         return personal::Item{logical,personal::Kind::jacket,1,1000,0};
+    }
+    bool public_drop_ready(const CSE_ALifeItem& e,u16 logical){
+        return exact(e,logical)&&model_&&jacket_native::world_model_ready(*model_);
     }
 };
 inline std::unique_ptr<LocalUnit> create_jacket_local(const personal::Item& row){return LocalJacket::create(row);}

@@ -9,7 +9,7 @@ bool Endpoint::request_native_atmosphere(const bootstrap::Offer& verified,const 
     // unobserved version owns a bounded retry; a queued request alone never
     // proves admission. Older hosts ignore optional verbs. No effect or
     // cached image is re-issued, and every retry cites the same own scope.
-    for(const auto op:{ns::Op::subscribe,ns::Op::subscribe_contact,ns::Op::subscribe_latest,ns::Op::subscribe_idle}){
+    for(const auto op:{ns::Op::subscribe,ns::Op::subscribe_contact,ns::Op::subscribe_latest,ns::Op::subscribe_idle,ns::Op::subscribe_burst}){
         if(!p_->native_atmosphere_retry.due(op,now))continue;
         if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,ns::wire::encode({op,scope,0,{}})))return bool(p_->native_atmosphere_request);
         p_->native_atmosphere_retry.sent(op,now);
@@ -17,6 +17,7 @@ bool Endpoint::request_native_atmosphere(const bootstrap::Offer& verified,const 
         if(op==ns::Op::subscribe_contact)p_->native_atmosphere_contact_requested=true;
         if(op==ns::Op::subscribe_latest)p_->native_atmosphere_latest_requested=true;
         if(op==ns::Op::subscribe_idle)p_->native_atmosphere_idle_requested=true;
+        if(op==ns::Op::subscribe_burst)p_->native_atmosphere_burst_requested=true;
     }
     return true;
 }

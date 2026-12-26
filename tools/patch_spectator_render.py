@@ -144,6 +144,14 @@ extern "C" XR_EXPORT bool oxrmp_idle_particle_group_v1(IRender* expected, std::u
         !oxrmp_spectator_sync || !oxrmp_spectator_camera_allowed || ::g_bRendering)
         return false;
     return RImplementation.PSLibrary.OXRMP_ResolveIdleGroup(fingerprint, output, capacity);
+}
+extern "C" XR_EXPORT bool oxrmp_burst_particle_group_v1(IRender* expected, std::uint64_t fingerprint, std::uint32_t duration, char* output, std::size_t capacity)
+{
+    if (expected != &RImplementation || expected != GEnv.Render ||
+        !oxrmp_spectator_sync || !oxrmp_spectator_camera_allowed || ::g_bRendering ||
+        !duration || duration > 5000)
+        return false;
+    return RImplementation.PSLibrary.OXRMP_ResolveIdleGroup(fingerprint, output, capacity, duration);
 }''')
     ])
     replace('xrRender/PSLibrary.h',[
@@ -153,7 +161,7 @@ extern "C" XR_EXPORT bool oxrmp_idle_particle_group_v1(IRender* expected, std::u
         (b'    PS::CPGDef* FindPGD(LPCSTR name);',b'''    PS::CPGDef* FindPGD(LPCSTR name);
     // Closed local query for detached guest idle rendering only. Resolves
     // actual dependencies before stock creation, with no stock path changes.
-    bool OXRMP_ResolveIdleGroup(std::uint64_t fingerprint, char* output, std::size_t capacity);''')
+    bool OXRMP_ResolveIdleGroup(std::uint64_t fingerprint, char* output, std::size_t capacity, std::uint32_t duration = 0);''')
     ])
     replace('xrRender/PSLibrary.cpp',[
         (b'#include "ParticleGroup.h"',b'''#include "ParticleGroup.h"
@@ -182,7 +190,7 @@ std::uint64_t oxrmp_idle_fingerprint(std::string_view name)
 }
 } // namespace
 
-bool CPSLibrary::OXRMP_ResolveIdleGroup(std::uint64_t fingerprint, char* output, std::size_t capacity)
+bool CPSLibrary::OXRMP_ResolveIdleGroup(std::uint64_t fingerprint, char* output, std::size_t capacity, std::uint32_t duration)
 {
     if (!output || !capacity) return false;
     output[0] = 0;
@@ -205,10 +213,18 @@ bool CPSLibrary::OXRMP_ResolveIdleGroup(std::uint64_t fingerprint, char* output,
         chosen = candidate;
     }
     if (!chosen || FindPGD(chosen->m_Name.c_str()) != chosen ||
-        !std::isfinite(chosen->m_fTimeLimit) || chosen->m_fTimeLimit > 0.f ||
+        !std::isfinite(chosen->m_fTimeLimit) ||
         chosen->m_Effects.empty() || chosen->m_Effects.size() > 64 ||
         chosen->m_Name.size() >= capacity)
         return false;
+    // Duration zero is strictly the original idle loop API. A finite event
+    // must independently match the exact stock iFloor(time_limit*1000.f)
+    // lifetime observed on its original auto-removing host particles.
+    if (!duration) {if (chosen->m_fTimeLimit > 0.f) return false;}
+    else {
+        const float ms=chosen->m_fTimeLimit*1000.f;
+        if(!std::isfinite(ms)||ms<1.f||ms>5000.f||std::uint32_t(ms)!=duration)return false;
+    }
 
     before = nullptr;
     for (auto* candidate : m_PEDs)

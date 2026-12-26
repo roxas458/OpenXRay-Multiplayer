@@ -67,6 +67,36 @@ int main(){
     CHECK(newer.apply(own,legs,now+milliseconds(410)));
     CHECK(newer.cycle_age(now+milliseconds(510))==300&&!newer.cycle_age(now+milliseconds(710)));
     upgraded.sequence=4;CHECK(!newer.apply(own,upgraded,now+milliseconds(520))); // no extension downgrade
+    // A real host can ignore one read-only upgrade during a temporary
+    // own-source gap. A queued request never proves the selected projection.
+    p::SubscribeRetry retry;p::Mirror negotiated;
+    const auto base=p::Op::subscribe,cycles=p::Op::subscribe_cycles,stalker_op=p::Op::subscribe_stalker;
+    const auto stamp=p::Clock::time_point{}+seconds(20);
+    const auto due=[&](p::Op op,int ms){return retry.due(op,negotiated.projection_rank(),stamp+milliseconds(ms));};
+    CHECK(due(base,0)&&due(cycles,0)&&due(stalker_op,0));
+    retry.sent(base,stamp);retry.sent(cycles,stamp);retry.sent(stalker_op,stamp);
+    CHECK(!due(base,-1)&&!due(base,699)&&!due(cycles,699)&&!due(stalker_op,699));
+    retry.sent(base,stamp+milliseconds(699)); // blocked enqueue does not consume attempt
+    CHECK(due(base,700)&&due(cycles,700)&&due(stalker_op,700));
+    auto received=legacy;received.sequence=1;received.rows.clear();
+    auto wrong_actor=own;++wrong_actor.birth;
+    CHECK(!negotiated.apply(wrong_actor,received,stamp+milliseconds(700))&&due(base,700));
+    CHECK(negotiated.apply(own,received,stamp+milliseconds(700))&&!due(base,700));
+    CHECK(due(cycles,700)&&due(stalker_op,700));
+    retry.sent(cycles,stamp+milliseconds(700));retry.sent(stalker_op,stamp+milliseconds(700));
+    auto received_cycles=upgraded;received_cycles.sequence=2;received_cycles.rows.clear();
+    CHECK(negotiated.apply(own,received_cycles,stamp+milliseconds(900))&&negotiated.projection_rank()==2);
+    CHECK(!due(cycles,1400)&&due(stalker_op,1400));
+    retry.sent(stalker_op,stamp+milliseconds(1400));
+    CHECK(due(stalker_op,2100));retry.sent(stalker_op,stamp+milliseconds(2100));
+    CHECK(!due(stalker_op,2800)&&!due(stalker_op,9000)); // old host: bounded, no spam
+    auto received_stalker=legs;received_stalker.sequence=3;received_stalker.rows.clear();
+    CHECK(negotiated.apply(own,received_stalker,stamp+milliseconds(2900))&&negotiated.projection_rank()==3);
+    CHECK(!due(base,9000)&&!due(cycles,9000)&&!due(stalker_op,9000));
+    // Fresh role resets retries and mirror; expiry of content isn't a new
+    // subscription, and empty accepted format still proves negotiation.
+    retry={};negotiated={};
+    CHECK(due(base,9000)&&due(cycles,9000)&&due(stalker_op,9000));
     const auto corrected=p::advance_phase(*leg,.97f,200);CHECK(corrected&&std::abs(*corrected-.13f)<.001f);
     auto stop=*leg;stop.stop=true;const auto terminal=p::advance_phase(stop,.97f,200);CHECK(terminal&&std::abs(*terminal-.97f)<.001f);
     CHECK(!p::advance_phase(*leg,.97f,500)&&!p::advance_phase(*leg,.5f,0));

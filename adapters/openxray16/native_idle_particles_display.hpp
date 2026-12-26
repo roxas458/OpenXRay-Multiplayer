@@ -52,6 +52,29 @@ inline std::string local_idle_group(CEnvironment& environment,std::uint64_t asse
 #endif
     return {};
 }
+inline std::string local_burst_group(CEnvironment& environment,std::uint64_t asset,std::uint32_t duration){
+    if(!asset||!duration||duration>5000||!environment.m_pRender||!GEnv.Render)return {};
+    using Query=bool(*)(IRender*,std::uint64_t,std::uint32_t,char*,std::size_t);
+    const auto checked=[&](Query query)->std::string{
+        char name[161]{};
+        if(!query||!query(GEnv.Render,asset,duration,name,sizeof(name))||name[160]||!name[0]||
+           ns::idle_asset(name)!=asset)return {};
+        return name;
+    };
+    constexpr const char* symbol="oxrmp_burst_particle_group_v1";
+#if defined(_WIN32)
+    for(const auto* module:{L"xrRender_GL.dll",L"xrRender_R4.dll",L"xrRenderPC_R4.dll"}){
+        auto handle=GetModuleHandleW(module);if(!handle)continue;
+        auto found=checked(reinterpret_cast<Query>(GetProcAddress(handle,symbol)));
+        if(!found.empty())return found;
+    }
+#elif defined(__linux__)
+    if(auto* handle=dlopen("xrRender_GL.so",RTLD_NOLOAD|RTLD_NOW)){
+        auto query=reinterpret_cast<Query>(dlsym(handle,symbol));auto found=checked(query);dlclose(handle);return found;
+    }
+#endif
+    return {};
+}
 // An ordinary renderer-only visual. CParticlesObject/CPS_Instance would
 // register the stock game scheduler and particle owner lists: never create
 // either on this guest. Only the local IParticleCustom renderer is advanced.
@@ -156,4 +179,115 @@ public:
         for(auto it=entries_.begin();it!=entries_.end();)if(!seen.count(it->first))it=entries_.erase(it);else ++it;
     }
 };
+// Finite event visual, not an idle mesh. One accepted real source Play
+// is started at most once and advanced by its measured arrival age, then
+// by ordinary local renderer frames. No local stock zone or scheduler.
+class BurstMesh final:public SpatialBase,public RenderableBase {
+    IParticleCustom* effect_{};bool ready_=false,started_=false;u32 tick_{};std::uint16_t duration_{};
+    bool bounds(){
+        ready_=false;
+        if(!effect_||!effect_->IsPlaying()){spatial_unregister();return false;}
+        const auto& vis=renderable.visual->getVisData();
+        ready_=ground_render::place_bounds(*this,renderable.xform,vis.box,vis.sphere,ground_render::BoundsKind::physical_prop)&&spatial.node_ptr;
+        return true;
+    }
+public:
+    BurstMesh(const std::string& local,std::uint64_t asset,std::uint16_t duration):SpatialBase(g_pGamePersistent->SpatialSpace),duration_(duration){
+        spatial.type=STYPE_RENDERABLE;renderable.pROS_Allowed=false;
+        if(local.empty()||ns::idle_asset(local)!=asset||!duration||duration>5000)return;
+        renderable.visual=GEnv.Render->model_CreateParticles(local.c_str());
+        auto* v=renderable.visual&&renderable.visual->getType()==MT_PARTICLE_GROUP?
+            smart_cast<IParticleCustom*>(renderable.visual):nullptr;
+        if(!v||v->GetHudMode())return;
+        const float milliseconds=v->GetTimeLimit()*1000.f;
+        if(!std::isfinite(milliseconds)||milliseconds<1.f||milliseconds>5000.f||u32(milliseconds)!=duration)return;
+        const auto actual=v->Name();if(!actual.c_str()||local!=actual.c_str())return;
+        effect_=v;
+    }
+    ~BurstMesh()override{spatial_unregister();if(effect_)effect_->Stop(FALSE);}
+    IRenderable* dcast_Renderable()override{return this;}
+    void renderable_Render(u32 context,IRenderable* root)override{
+        if(ready_&&renderable.visual)GEnv.Render->add_Visual(context,root,renderable.visual,renderable.xform);
+    }
+    bool start(const ns::BurstParticle& row,std::uint64_t age){
+        if(!effect_||started_||!ns::valid(row)||row.duration_ms!=duration_||age>ns::burst_start_ms||age>=duration_)return false;
+        const auto& p=row.particle;Fmatrix parent;const Fvector at=Fvector().set(p.origin_cm[0]*.01f,p.origin_cm[1]*.01f,p.origin_cm[2]*.01f);
+        if(!corpse_pose::native_rig::matrix(p.rotation,at,parent))return false;
+        Fvector zero;zero.set(0,0,0);effect_->UpdateParent(parent,zero,FALSE);
+        effect_->Play();started_=true;tick_=Device.dwTimeGlobal;
+        // The original CParticlesObject::Play runs one 33ms visual frame.
+        // Catch up at most the verified recent source age, in the stock
+        // renderer's <=99ms steps (no new game clock or simulation).
+        auto elapsed=u32(age)+33u;
+        while(elapsed&&effect_->IsPlaying()){
+            const auto dt=(std::min)(elapsed,u32(99));effect_->OnFrame(dt);elapsed-=dt;
+        }
+        return bounds();
+    }
+    bool update(){
+        if(!effect_||!started_)return false;
+        const auto now=Device.dwTimeGlobal;const auto dt=(std::min)(u32(now-tick_),u32(99));tick_=now;
+        if(dt)effect_->OnFrame(dt);
+        return bounds();
+    }
+};
+class BurstParticles final {
+    using Clock=std::chrono::steady_clock;
+    struct Entry{ns::BurstParticle source;std::unique_ptr<BurstMesh> mesh;Clock::time_point deadline;};
+    std::map<std::uint64_t,Entry> entries_;std::optional<ns::Scope> owner_;ns::BurstEdges edges_;
+public:
+    void discard_visuals(){entries_.clear();}
+    void clear(){discard_visuals();owner_.reset();edges_={};}
+    std::optional<std::vector<const ISpatial*>> registered_rows()const{
+        namespace sr=guest_actor::scene_rows;
+        static_assert(ns::burst_limit==sr::max_burst_particles,"exact burst spatial budget");
+        if(entries_.size()>ns::burst_limit||!g_pGamePersistent)return {};
+        sr::Inventory<const ISpatial*> owned;
+        for(const auto& [id,e]:entries_){
+            auto* mesh=e.mesh.get();if(!mesh||!mesh->spatial.node_ptr)continue;
+            if(!owner_||mesh->spatial.space!=&g_pGamePersistent->SpatialSpace||mesh->dcast_GameObject()||
+               mesh->dcast_FeelSound()||mesh->dcast_Light()||mesh->dcast_Renderable()!=static_cast<IRenderable*>(mesh)||
+               !mesh->GetRenderData().visual||mesh->GetRenderData().visual->getType()!=MT_PARTICLE_GROUP||mesh->renderable_Invisible()||
+               (mesh->spatial.type&~u32(STYPEFLAG_INVALIDSECTOR))!=STYPE_RENDERABLE||
+               !owned.add({sr::Kind::particle,id,e.source.particle.asset,static_cast<const ISpatial*>(mesh)}))return {};
+        }
+        return owned.pointers();
+    }
+    void frame(CEnvironment& environment,const std::optional<ns::Presentation>& view){
+        // A missing projection retires local visuals but never resets the
+        // same owner's edge high-water (no replay after packet gaps).
+        if(!view||!view->image||!view->image->sample||view->image->op!=ns::Op::burst_snapshot||
+           !view->image->sample->bursts||!GEnv.Render||!g_pGameLevel||!g_pGamePersistent||
+           !ns::valid_bursts(*view->image->sample->bursts,ns::burst_limit)||view->source_elapsed_ms>=ns::burst_ttl_ms){
+            entries_.clear();return;
+        }
+        if(!owner_||!ns::same_owner(*owner_,view->image->scope)){clear();owner_=view->image->scope;}
+        const auto& rows=*view->image->sample->bursts;
+        if(edges_.seed(rows))return; // do not replay a pre-join source window
+        const auto now=Clock::now();std::set<std::uint64_t> seen;unsigned created=0;
+        for(const auto& row:rows){
+            const auto& p=row.particle;const auto id=p.id;
+            const auto age=view->source_elapsed_ms+row.age_ms;
+            const bool fresh=edges_.take(id);
+            if(!ns::burst_current(row,view->source_elapsed_ms))continue;
+            const Fvector at=Fvector().set(p.origin_cm[0]*.01f,p.origin_cm[1]*.01f,p.origin_cm[2]*.01f);
+            if(!Level().ObjectSpace.GetBoundingVolume().contains(at)||Device.vCameraPosition.distance_to_sqr(at)>22500.f)continue;
+            const auto expires=now+std::chrono::milliseconds(row.duration_ms-age);
+            auto it=entries_.find(id);
+            if(it!=entries_.end()){
+                auto& e=it->second;e.deadline=(std::min)(e.deadline,expires);
+                if(!(e.source.particle==p)||e.source.duration_ms!=row.duration_ms||now>=e.deadline||!e.mesh->update())continue;
+                seen.insert(id);
+            }else if(fresh&&age<=ns::burst_start_ms&&created<2&&entries_.size()<ns::burst_limit){
+                const auto local=local_burst_group(environment,p.asset,row.duration_ms);
+                if(local.empty())continue;
+                auto mesh=std::make_unique<BurstMesh>(local,p.asset,row.duration_ms);++created;
+                if(!mesh->start(row,age))continue;
+                entries_.emplace(id,Entry{row,std::move(mesh),expires});seen.insert(id);
+            }
+        }
+        for(auto it=entries_.begin();it!=entries_.end();)if(!seen.count(it->first))it=entries_.erase(it);else ++it;
+    }
+};
+
 }

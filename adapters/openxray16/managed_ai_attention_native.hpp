@@ -48,7 +48,7 @@ namespace {
 namespace policy=managed_ai_attention;
 using Clock=std::chrono::steady_clock;
 struct Frame {native_guest_actor::Observation actor;std::string profile,specific;int community,rank,reputation;
-    std::uint64_t epoch;const void* level;const void* settings;Clock::time_point at;};
+    std::uint64_t epoch,step;const void* level;const void* settings;Clock::time_point at;};
 // Only the real Level owner-frame can populate this thread-local hint. AI
 // worker threads have no hint and do not touch the native runtime/Endpoint.
 // This hint contains NO game object pointer and grants no live ownership.
@@ -76,7 +76,7 @@ std::optional<policy::View> stock_view(CCustomMonster& npc,double cap){
     return policy::View{vec(npc.eye_matrix.c),vec(npc.eye_matrix.k),fov,double(range)*params.m_max_view_distance,
         double(range)*params.m_min_view_distance,cap};
 }
-std::optional<policy::Vec> direct_guest_view(CCustomMonster& npc,const CActor& guest,const policy::IdleFacts& facts,double cap){
+std::optional<policy::Vec> direct_guest_view(CCustomMonster& npc,const CActor& guest,const policy::IdleFacts& facts,double cap,policy::Purpose purpose=policy::Purpose::hostile_action){
     // The protected actor has no ordinary spatial enrollment. Borrow the
     // exact current skeleton and test actual geometry plus the stock world.
     auto* form=dynamic_cast<CCF_Skeleton*>(guest.GetCForm());
@@ -92,7 +92,7 @@ std::optional<policy::Vec> direct_guest_view(CCustomMonster& npc,const CActor& g
         if(hit.O!=static_cast<const IGameObject*>(&guest)||hit.element<0||std::uint32_t(hit.element)>=rig->LL_BoneCount()||!rig->LL_GetBoneVisible(u16(hit.element)))return {};
         return hit.range;
     },[&](const policy::Ray& ray,double distance){collide::rq_result obstruction{};return Level().ObjectSpace.RayPick(vector(ray.origin),vector(ray.direction),float(distance),
-        collide::rq_target(collide::rqtStatic|collide::rqtObject|collide::rqtObstacle),obstruction,&npc);});
+        collide::rq_target(collide::rqtStatic|collide::rqtObject|collide::rqtObstacle),obstruction,&npc);},purpose);
 }
 std::uint64_t current_incarnation(CGameObject& obj,bool stalker,const campaign_native::HostAgentSource& source){
     if(!hint||!source.owns(obj,stalker))return 0; // mutation remains exact direct stock factory only
@@ -125,28 +125,45 @@ bool relation_current(const CActor& guest,const CSE_ALifeCreatureActor& entity,c
         (entity.m_community_index==NO_COMMUNITY_INDEX||entity.m_community_index==frame.community)&&
         (entity.m_rank==NO_RANK||entity.m_rank==frame.rank)&&(entity.m_reputation==NO_REPUTATION||entity.m_reputation==frame.reputation);
 }
+bool exact_frame_body(const CActor& guest,const CSE_ALifeCreatureActor& entity,const native_guest_actor::Observation& pose,
+    const guest_motion::SolvedBody& solved,const Frame& frame){
+    // Body geometry belongs to the exact native solve captured/refreshed by
+    // this owner's hint, not just its persistent member/ID across motion.
+    return frame.step&&solved.step==frame.step&&native_guest_actor::same_identity(frame.actor,pose)&&
+        frame.actor.body==pose.body&&frame.actor.pitch==pose.pitch&&guest.ID()==pose.id&&entity.ID==pose.id&&&guest!=g_actor&&guest.g_Alive()&&
+        pose.body.health&&(pose.body==solved.body)&&pose.pitch==solved.pitch&&guest.Visual()&&guest.GetCForm()&&
+        !guest.spatial.node_ptr&&!Level().Objects.net_Find(guest.ID());
+}
 std::optional<policy::Vec> attention(CAI_Stalker& npc,const CActor& guest,const CSE_ALifeCreatureActor& entity,
-    const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,const Frame& frame){
-    if(!native_guest_actor::same_identity(frame.actor,pose)||guest.ID()!=pose.id||entity.ID!=pose.id||&guest==g_actor||!guest.g_Alive()||
-       pose.body.health==0||!solved.step||!(pose.body==solved.body)||pose.pitch!=solved.pitch||!guest.Visual()||!guest.GetCForm()||
-       guest.spatial.node_ptr||!relation_current(guest,entity,frame)||!idle(npc))return {};
+    const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,const Frame& frame,
+    policy::Purpose purpose=policy::Purpose::hostile_action){
+    if(!exact_frame_body(guest,entity,pose,solved,frame)||!relation_current(guest,entity,frame)||!idle(npc))return {};
     const auto source=campaign_native::HostAgentSource::bind(*g_actor);
     if(!source||!source->owns(npc,true)||!current_incarnation(npc,true,*source))return {};
     // A prepared private native ID may have been used by some earlier
     // stock entity. Do not inherit its personal or per-character faction
     // goodwill; non-neutral historical ID data is an unresolved relation.
-    if(npc.Community()==NO_COMMUNITY_INDEX||guest.Community()==NO_COMMUNITY_INDEX||npc.Rank()==NO_RANK||npc.Reputation()==NO_REPUTATION)return {};
+    const auto count=CHARACTER_COMMUNITY::OXRMP_IndexCount();
+    if(!count||count>8192||npc.Community()<0||guest.Community()<0||std::size_t(npc.Community())>=count||std::size_t(guest.Community())>=count||
+       npc.Rank()==NO_RANK||npc.Reputation()==NO_REPUTATION)return {};
     const RELATION_REGISTRY relations;
     if(relations.GetGoodwill(npc.ID(),guest.ID())!=NEUTRAL_GOODWILL||
-       relations.GetCommunityGoodwill(npc.Community(),guest.ID())!=NEUTRAL_GOODWILL||
-       relations.GetCommunityRelation(npc.Community(),guest.Community())>=NEUTRAL_GOODWILL)return {};
+       relations.GetCommunityGoodwill(npc.Community(),guest.ID())!=NEUTRAL_GOODWILL)return {};
+    const auto community=relations.GetCommunityRelation(npc.Community(),guest.Community());if(community==NO_GOODWILL)return {};
     // Exactly that companion's fixed native relation, never global Actor().
     const auto rel=npc.tfGetRelationType(&guest);
-    if(rel!=ALife::eRelationTypeEnemy&&rel!=ALife::eRelationTypeWorstEnemy)return {};
+    const bool hostile=community<NEUTRAL_GOODWILL&&(rel==ALife::eRelationTypeEnemy||rel==ALife::eRelationTypeWorstEnemy);
+    const bool nonhostile=purpose==policy::Purpose::stock_sight&&community>=NEUTRAL_GOODWILL&&
+        (rel==ALife::eRelationTypeFriend||rel==ALife::eRelationTypeNeutral);
+    if(!hostile&&!nonhostile)return {};
+    // For ordinary friendly attention, preserve a primary actor already
+    // visible in this NPC's actual stock memory. No new memory link or
+    // competing dialogue is created, and no friendly weapon goal is legal.
+    if(nonhostile&&(!npc.getVisible()||!npc.memory().visual().enabled()))return {};
+    const bool primary_visible=nonhostile&&npc.memory().visual().visible_right_now(g_actor);
     const policy::IdleFacts facts{allowed_world(),source->owns(npc,true),idle(npc),!npc.memory().enemy().selected(),!npc.GetScriptControl(),
-        !npc.IsTalking()&&!npc.IsTrading()&&!npc.GetTalkPartner(),rel==ALife::eRelationTypeEnemy||rel==ALife::eRelationTypeWorstEnemy,
-        native_guest_actor::same_identity(frame.actor,pose)&&guest.g_Alive()&&solved.step&&pose.body==solved.body};
-    return direct_guest_view(npc,guest,facts,24.);
+        !npc.IsTalking()&&!npc.IsTrading()&&!npc.GetTalkPartner(),hostile,exact_frame_body(guest,entity,pose,solved,frame),nonhostile,primary_visible};
+    return direct_guest_view(npc,guest,facts,hostile?24.:8.,purpose);
 }
 bool owned_threat(CAI_Stalker& npc){return npc.OXRMP_ManagedWeaponThreat()&&hint&&idle_action(npc);}
 std::uint64_t source_incarnation(CAI_Stalker& npc){
@@ -224,17 +241,24 @@ void refresh_owner_frame() noexcept{
         std::optional<Frame> observed;
         const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
             const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
-            if(!solved.step||!(pose.body==solved.body)||!guest.g_Alive()||pose.body.health==0)return;
             const auto seed=managed_relation::source(entity);if(!seed||!managed_relation::matches(guest,*seed))return;
-            observed=Frame{pose,seed->profile.c_str(),seed->specific.c_str(),seed->community,seed->rank,seed->reputation,
-                native::connection_epoch(),g_pGameLevel,pSettings,Clock::now()};
+            const Frame frame{pose,seed->profile.c_str(),seed->specific.c_str(),seed->community,seed->rank,seed->reputation,
+                native::connection_epoch(),solved.step,g_pGameLevel,pSettings,Clock::now()};
+            if(!exact_frame_body(guest,entity,pose,solved,frame))return;
+            auto* form=dynamic_cast<CCF_Skeleton*>(guest.GetCForm());
+            if(!form||form->Owner()!=static_cast<const IGameObject*>(&guest)||!guest.Visual()->dcast_PKinematics())return;
+            // Same actual stock CForm cache as native projectile contact.
+            // Refresh once after this real managed pose, before any AI hint.
+            form->OXRMP_RefreshManagedProjectile(pose.birth,solved.step,Device.dwFrame);
+            observed=frame;
         });
         if(current&&observed)hint=std::move(observed);
     }catch(...){clear();}
 #endif
 }
-bool look(CAI_Stalker& npc,Fvector& point) noexcept{
+namespace {
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+bool look_current(CAI_Stalker& npc,Fvector& point,policy::Purpose purpose) noexcept{
     try{
         const auto now=Clock::now();if(!hint||now<hint->at||now-hint->at>=std::chrono::milliseconds(250))return false;
         // Same owner thread, actual live world. No foreign thread reads.
@@ -244,10 +268,23 @@ bool look(CAI_Stalker& npc,Fvector& point) noexcept{
         if(npc.Position().distance_to_sqr(approx)>26.f*26.f)return false; // optimization only, not perception
         const auto frame=*hint;std::optional<policy::Vec> hit;
         const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
-            const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){hit=attention(npc,guest,entity,pose,solved,frame);});
+            const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){hit=attention(npc,guest,entity,pose,solved,frame,purpose);});
         if(!current||!hit||!allowed_world()||!idle(npc))return false;
         point=vector(*hit);return _valid(point);
     }catch(...){return false;}
+}
+#endif
+}
+bool look(CAI_Stalker& npc,Fvector& point) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    return look_current(npc,point,policy::Purpose::hostile_action);
+#else
+    (void)npc;(void)point;return false;
+#endif
+}
+bool sight_look(CAI_Stalker& npc,Fvector& point) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    return look_current(npc,point,policy::Purpose::stock_sight);
 #else
     (void)npc;(void)point;return false;
 #endif
@@ -332,8 +369,7 @@ bool monster_threat(CBaseMonster& monster,MonsterThreat& out) noexcept {
         const auto frame=*hint;std::optional<MonsterThreat> target;
         const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
             const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
-            if(!native_guest_actor::same_identity(frame.actor,pose)||guest.ID()!=pose.id||entity.ID!=pose.id||&guest==g_actor||!guest.g_Alive()||
-               !pose.body.health||!solved.step||!(pose.body==solved.body)||pose.pitch!=solved.pitch||guest.spatial.node_ptr)return;
+            if(!exact_frame_body(guest,entity,pose,solved,frame))return;
             const auto seed=managed_relation::monster_source(entity);
             if(!seed||!managed_relation::monster_matches(guest,*seed)||!monster.EnemyMan.is_enemy(&guest))return;
             if(!_valid(guest.Position()))return;
@@ -392,8 +428,7 @@ bool monster_notice(CBaseMonster& monster,Fvector& out) noexcept {
         const auto frame=*hint;std::optional<Fvector> point;
         const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
             const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
-            if(!native_guest_actor::same_identity(frame.actor,pose)||guest.ID()!=pose.id||entity.ID!=pose.id||&guest==g_actor||!guest.g_Alive()||
-               !pose.body.health||!solved.step||!(pose.body==solved.body)||pose.pitch!=solved.pitch||guest.spatial.node_ptr)return;
+            if(!exact_frame_body(guest,entity,pose,solved,frame))return;
             const auto seed=managed_relation::monster_source(entity);
             if(!seed||!managed_relation::monster_matches(guest,*seed)||!monster.EnemyMan.is_enemy(&guest))return;
             if(!_valid(guest.Position()))return;
@@ -427,12 +462,13 @@ bool stock_melee_marker(CBaseMonster& monster,const MeleeIntent& intent,const SA
         for(const auto a:{params.foh.from_yaw,params.foh.to_yaw,params.foh.from_pitch,params.foh.to_pitch})
             if(!std::isfinite(a)||std::abs(a)>=PI_DIV_2)return false;
         MonsterThreat current{};
-        if(!monster_threat(monster,current)||!current.melee.same(intent.key))return false;
+        if(!monster_threat(monster,current)||!current.melee.same(intent.key)||!hint)return false;
+        const auto frame=*hint;
         bool attempted=false,queued=false;
         const bool observed=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
             const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
             const auto& key=intent.key;u64 role{};
-            if(pose.id!=key.guest||pose.birth!=key.birth||pose.native_client!=key.client||entity.ID!=pose.id||
+            if(!exact_frame_body(guest,entity,pose,solved,frame)||pose.id!=key.guest||pose.birth!=key.birth||pose.native_client!=key.client||entity.ID!=pose.id||
                !native_guest_host_runtime::managed_melee_role(guest,pose,solved.step,role)||role!=key.role||
                !intent.same(monster.OXRMP_MeleeIntent())||monster_incarnation(monster)!=key.incarnation||!allowed_world()||
                !managed_melee_species_native::engage(monster,key.species,guest.Position()))return;

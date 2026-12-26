@@ -143,6 +143,23 @@ int run(){
         data->m_InfoScriptHelper.AddAction("do_not_pay");CHECK(!m::info(portion));
     }
     CInfoPortion::DeleteSharedData();
+    {
+        // Actual loaded stock shared data plus indexed source XML:
+        // a pure narrative flag unlocks a real original topic, no task.
+        CUIXml narrative;CHECK(narrative.Set("<info_portion id='typed_narrative'><dialog>later_topic</dialog></info_portion>",false));
+        const auto names=m::narrative_xml(narrative,narrative.GetRoot(),"typed_narrative");
+        CHECK(names&&names->size()==1&&names->front()=="later_topic");
+        CInfoPortion portion;CHECK(portion.start_load_shared("typed_narrative"));auto* data=portion.get_sd();data->m_DialogNames.emplace_back("later_topic");portion.finish_load_shared();
+        int indexed=0;const auto proof=m::narrative_info(&indexed,portion,*names);
+        CHECK(proof&&proof->indexed==&indexed&&proof->data==data&&proof->unlocks==*names);
+        auto wrong=*names;wrong.front()="unknown_topic";CHECK(!m::narrative_info(&indexed,portion,wrong));
+        CUIXml side_effect;CHECK(side_effect.Set("<info_portion id='typed_narrative'><dialog>later_topic</dialog><disable>other_flag</disable></info_portion>",false));
+        CHECK(!m::narrative_xml(side_effect,side_effect.GetRoot(),"typed_narrative"));
+        data->m_GameTasks.emplace_back("other_task");CHECK(!m::narrative_info(&indexed,portion,*names));data->m_GameTasks.clear();
+        data->m_DisableInfo.emplace_back("other_flag");CHECK(!m::narrative_info(&indexed,portion,*names));data->m_DisableInfo.clear();
+        data->m_InfoScriptHelper.AddAction("unknown_callback");CHECK(!m::narrative_info(&indexed,portion,*names));
+    }
+    CInfoPortion::DeleteSharedData();
     auto& task_xml=CGameTaskManager::m_gameTaskXml;
     CHECK(task_xml.Set("<game_tasks><game_task id='typed_fixture_task' prio='1'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>finish_info</infoportion_complete></objective></game_task></game_tasks>",false));
     const auto tx=m::task_xml(task_xml,"typed_fixture_task");CHECK(tx&&tx->complete_info=="finish_info");

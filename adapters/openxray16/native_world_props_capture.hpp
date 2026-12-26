@@ -127,6 +127,21 @@ inline std::optional<Row> observe(CGameObject& obj,const Slot& slot,const corpse
     if(!visual_current(obj,slot.birth.kind)||obj.Visual()!=visual||root(obj)!=std::optional<Position>(expected))return {};
     Row result{wire_kind(slot.birth.kind),std::move(row)};return valid(result)?std::optional<Row>(std::move(result)):std::nullopt;
 }
+// A native jacket promotion may acknowledge only an actual public stock
+// renderer row. Admit its real placement ID in the same canonical source
+// state used by collect; do not manufacture a six-supply ground token or
+// a synthetic skeletal palette. This creates no gameplay object or packet.
+inline bool confirm_loose_jacket(CActor& actor,CGameObject& obj,const CSE_Abstract& expected,std::uint64_t epoch,std::uint32_t world){
+    if(!epoch||!world)return false;
+    const auto source=campaign_native::HostAgentSource::bind(actor);if(!source||source->host.ID_to_entity(obj.ID())!=&expected)return false;
+    const auto birth=prove(*source,obj,SourceKind::jacket);const auto cm=root(obj);if(!birth||!cm)return false;
+    auto& owner=state();if(owner.epoch!=epoch||owner.world!=world)owner=State{epoch,0,world,{}};
+    const auto prior=owner.slots.find(obj.ID());const bool same=prior!=owner.slots.end()&&prior->second.birth==*birth;
+    if(!same&&owner.issued==UINT64_MAX)return false;
+    const Slot slot{*birth,same?prior->second.id:owner.issued+1};
+    const auto row=observe(obj,slot,*cm);if(!row||row->kind!=Kind::physical)return false;
+    owner.slots.insert_or_assign(obj.ID(),slot);if(!same)owner.issued=slot.id;return true;
+}
 // The scene evidence is local and bounded. Rank cheap roots for the exact
 // current guest bodies first, then read the genuine palette only for their
 // nearby union. Unsupported, missing or hidden render sources are omitted;

@@ -118,9 +118,18 @@ public:
             (b'float material_piercing;',b'float material_piercing{};'),
             (b'u32 m_dwID;',b'u32 m_dwID{};'),(b'float density;',b'float density{};'),(b'Fvector begin_density;',b'Fvector begin_density{};')]),
         form:patch(form,[(b'    const ElementVec& _GetElements() { return elements; }',b'''    const ElementVec& _GetElements() { return elements; }
-    // Only the verified private owner-frame uses this: stock CForm caches
-    // world-space elements by Device frame, including before managed pose sync.
-    void OXRMP_RefreshManagedProjectile() { BuildTopLevel(); BuildState(); }''')]),
+private:
+    u64 oxrmp_managed_birth{},oxrmp_managed_step{};
+    u32 oxrmp_managed_frame{};
+public:
+    // Verified private owner-frame only. Stock caches world-space elements
+    // by Device frame, potentially before the managed pose sync. AI sight
+    // and projectile contact share this actual stock refresh once per solve.
+    void OXRMP_RefreshManagedProjectile(u64 birth,u64 step,u32 frame) {
+        if(!birth||!step||(oxrmp_managed_birth==birth&&oxrmp_managed_step==step&&oxrmp_managed_frame==frame))return;
+        BuildTopLevel(); BuildState();
+        oxrmp_managed_birth=birth;oxrmp_managed_step=step;oxrmp_managed_frame=frame;
+    }''')]),
         src:patch(src,[(b'bool CBulletManager::trajectory_check_error(Fvector& previous_position,', b'''static std::uint64_t oxrmp_next_guest_discharge_serial() noexcept
 {
     static std::atomic<std::uint64_t> next{1};auto serial=next.load(std::memory_order_relaxed);

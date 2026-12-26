@@ -21,7 +21,49 @@ int main(){
     const auto level=campaign_level_id(profile.adapter);
     auto member=dropin_member::binding(transfer,profile,*campaign);CHECK(member);
     const personal::Store store(root);
+    // Real stock-reader fixture before any independent profile/group exists.
+    // Cold first mode may re-export this marked world, but cannot create or
+    // reconstruct the first guest until a subsequent genuine native pairing.
+    const checkpoint_file::Header first_header{UINT32_MAX,7,128};
+    const std::string first_bytes="marked host checkpoint before any guest has enrolled";
+    auto first_image=party_disk::capture(first_header.data(),first_bytes.data(),first_bytes.size());CHECK(first_image);
+    constexpr char first_slot[]="original_first_campaign_stock";
+    pi::LoadedWitness first_reader;
+    CHECK(first_reader.begin(first_slot,first_image->bytes.data(),first_image->bytes.size()));
+    const dropin_lineage::State first_mark{dropin_lineage::Kind::marked,*campaign};
+    CHECK(first_reader.finish(first_slot,first_mark,world,level,0));
+    const auto first_loaded=first_reader.current(first_mark,world,level,0);CHECK(first_loaded);
+    const hor::StockFacts first_facts{first_loaded->world,first_loaded->campaign,first_loaded->key,first_loaded->actor};
+    int first_server,first_scene,first_story,first_actor;
+    const hor::Context first_live{{&first_server,&first_scene,&first_story,&first_actor,world,1,level,1,0,0},profile,transfer,true,personal::StarterKit::managed_armed};
+    auto fresh_input=[&](){return mr::ColdLoad::input(first_slot,transfer,41,20,personal::StarterKit::managed_armed);};
+    auto fresh_loaded=[&]()->std::optional<mr::ColdLoad>{
+        auto receipt=fresh_input();if(!receipt||!receipt->loaded(first_slot,profile,first_facts,41,21)||!receipt->returned(41))return {};
+        return receipt;
+    };
+    auto absent=mr::ColdLoad::input(first_slot,transfer,41,20);CHECK(absent&&!absent->loaded(first_slot,profile,first_facts,41,21));
+    auto wrong_first=fresh_input();auto bad_first=first_facts;++bad_first.campaign[0];CHECK(wrong_first&&!wrong_first->loaded(first_slot,profile,bad_first,41,21));
+    wrong_first=fresh_loaded();auto switching=first_live;switching.first_kit=personal::StarterKit::managed_supplies;
+    CHECK(wrong_first&&!wrong_first->adopt(switching,first_facts,41,22,661));
+    wrong_first=fresh_loaded();switching=first_live;switching.first_kit.reset();
+    CHECK(wrong_first&&!wrong_first->adopt(switching,first_facts,41,22,662));
+    auto new_guest=fresh_loaded();CHECK(new_guest);
+    auto pristine_writer=new_guest->adopt(first_live,first_facts,41,22,663);CHECK(pristine_writer&&pristine_writer->pristine_first());
+    auto first_output=pristine_writer->prepare(first_live,first_facts,1);CHECK(first_output&&checkpoint_file::valid_slot(*first_output));
+    CHECK(!pristine_writer->enter(first_output->c_str(),first_live,first_facts));
+    auto unused=pristine_writer->take(first_live,first_facts);CHECK(unused&&unused->state==personal_checkpoint_native::CaptureState::unused&&unused->members.empty());
+    CHECK(!pristine_writer->take(first_live,first_facts));
+    CHECK(pristine_writer->enter(first_output->c_str(),first_live,first_facts)&&pristine_writer->publication_current(first_live,first_facts));
+    CHECK(!pristine_writer->publication_current(switching,first_facts));
+    CHECK(store.load_checkpoint(profile,*campaign,first_facts.key).status==personal::Status::missing&&mr::pristine_private_namespace(transfer));
+    auto concurrent_input=fresh_input();auto concurrent_loaded=fresh_loaded();CHECK(concurrent_input&&concurrent_loaded);
+    // Actual standalone creation elsewhere is neither a verified prior group
+    // nor absence. It must revoke a reserved pristine receipt at any stage.
     CHECK(store.join(*member,personal::Arrival::first,personal::StarterKit::managed_supplies).status==personal::Status::created);
+    CHECK(!pristine_writer->publication_current(first_live,first_facts));
+    CHECK(!concurrent_input->loaded(first_slot,profile,first_facts,41,21));
+    CHECK(!concurrent_loaded->adopt(first_live,first_facts,41,22,664));
+    auto missing_after_enrollment=fresh_input();CHECK(missing_after_enrollment&&!missing_after_enrollment->loaded(first_slot,profile,first_facts,41,21));
     auto older=personal::managed_starter();older.money=32;older.health=712;
     older.items.push_back({6,personal::Kind::pm,1,343,2});older.hand=6;
     auto newer=older;newer.money=91;newer.health=900;newer.hand=0;newer.items[0].count=3;newer.items.back().condition=889;newer.items.back().rounds=7;
@@ -66,6 +108,11 @@ int main(){
     wrong=completed();foreign=fact;foreign.key=new_key;CHECK(wrong&&!wrong->adopt(live,foreign,42,120,774)); // newest group not actual input
     wrong=completed();mixed=live;mixed.owner.world_epoch=0;CHECK(wrong&&!wrong->adopt(mixed,fact,42,120,775));
     wrong=completed();CHECK(wrong&&!wrong->adopt(live,fact,42,120,0));
+    // A prior exact group still follows the returning path even with an
+    // explicit first flag from the launcher. No retroactive first receipt.
+    auto prior_group=mr::ColdLoad::input(slot,transfer,42,100,personal::StarterKit::managed_supplies);
+    CHECK(prior_group&&prior_group->loaded(slot,profile,fact,42,110)&&prior_group->returned(42));
+    auto prior_run=prior_group->adopt(live,fact,42,120,8800);CHECK(prior_run&&!prior_run->pristine_first());
     auto cold=completed();CHECK(cold&&cold->awaiting_owner());
     auto run=cold->adopt(live,fact,42,120,8801);CHECK(run&&run->ready()&&!cold->adopt(live,fact,42,120,8802));
     auto writer=run->prepare(live,fact,1);CHECK(writer&&checkpoint_file::valid_slot(*writer));
@@ -86,5 +133,5 @@ int main(){
     {std::fstream f(store.checkpoint_file(profile,*campaign,old_key),std::ios::in|std::ios::out|std::ios::binary);
         f.seekg(-1,std::ios::end);char byte{};f.get(byte);f.seekp(-1,std::ios::end);f.put(static_cast<char>(byte^1));}
     CHECK(!tamper->adopt(live,fact,42,120,8803));
-    std::cout<<"COLD_SHARED_REJOIN_OK selected stock group, exact new owner, unique exclusive writer, never latest/starter\n";
+    std::cout<<"COLD_SHARED_REJOIN_OK selected stock group or strictly pristine first, exact new owner, exclusive writer; no guest mint\n";
 }

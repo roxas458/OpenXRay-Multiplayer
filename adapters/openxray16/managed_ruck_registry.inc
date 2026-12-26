@@ -160,7 +160,7 @@ bool install_ruck(Row& initial){
         }))return false;
     if(!pending_inventory::bind_managed_world_drop(owner,
         [this,drop_owner](const guest_story::Scope& exact,const personal::State& state,personal::Kind kind)->std::optional<pending_inventory::WorldPromotion>{
-            if(!managed_supply::world_drop::supported(kind))return {};
+            if(!managed_supply::world_drop::promotion_supported(kind))return {};
             auto* row=drop_owner(exact);if(!row)return {};
             const auto site=managed_drop_site(*row);if(!site)return {};
             return row->managed->ruck->drop_first(state,kind,
@@ -170,7 +170,7 @@ bool install_ruck(Row& initial){
         },
         [drop_owner](const guest_story::Scope& exact,const managed_supply::world_drop::Key& key){
             using S=managed_supply::world_drop::Status;
-            if(!managed_supply::world_drop::supported(key.kind))return S::recovery;
+            if(!managed_supply::world_drop::promotion_supported(key.kind))return S::recovery;
             if(!drop_owner(exact))return S::pending; // a fresh current ACK may arrive next owner frame
             if(!g_ai_space||!g_ai_space->get_alife()||!g_pGameLevel)return S::recovery;
             const auto& registry=ai().alife().objects();if(&registry!=key.registry)return S::recovery;
@@ -178,6 +178,7 @@ bool install_ruck(Row& initial){
             if(!e||static_cast<const CSE_Abstract*>(e)!=key.entity||e->ID!=key.id||e->ID_Parent!=UINT16_MAX||!e->m_bALifeControl||
                !e->can_save())return S::recovery;
             if(!e->m_bOnline)return e->owner?S::recovery:S::pending;
+            if(key.kind==personal::Kind::jacket)return ground_native::confirm_promoted_jacket(key.id,key.registry,key.entity,key.birth,key.origin)?S::applied:S::pending;
             return ground_native::confirm_promoted(key.id,key.registry,key.entity,key.birth,key.origin,key.kind)?S::applied:S::pending;
         }))return false;
     if(!pending_inventory::bind_managed_world_pickup(owner,

@@ -37,7 +37,7 @@ unsigned native_visual_scene_attempts{};
 std::optional<native_ground_scene::Rows> native_ground_rows;
 Clock::time_point native_ground_sampled{};
 std::optional<native_atmosphere::Scope> native_atmosphere_request;
-bool native_atmosphere_contact_requested{},native_atmosphere_latest_requested{},native_atmosphere_latest_seen{},native_atmosphere_idle_requested{};
+bool native_atmosphere_contact_requested{},native_atmosphere_latest_requested{},native_atmosphere_latest_seen{},native_atmosphere_idle_requested{},native_atmosphere_burst_requested{};
 native_atmosphere::Mirror native_atmosphere_mirror;
 native_atmosphere::SubscribeRetry native_atmosphere_retry;
 Clock::time_point native_atmosphere_received{};
@@ -56,6 +56,7 @@ struct ManagedCombat{native_combat::ManagedSample actual;native_combat::Row row;
 std::vector<ManagedCombat> native_managed_combat_rows;Clock::time_point native_managed_combat_sampled{};
 std::optional<native_npc_perception::Scope> native_npc_perception_request;bool native_npc_perception_cycles_requested{},native_npc_perception_stalker_requested{};
 native_npc_perception::Mirror native_npc_perception_mirror;
+native_npc_perception::SubscribeRetry native_npc_perception_retry;
 native_npc_perception::HostRows native_npc_perception_source;
 std::uint32_t native_npc_perception_world{};Clock::time_point native_npc_perception_sampled{};
 std::optional<native_guest_role::Frame> native_quest_marker_request;
@@ -70,7 +71,7 @@ struct NativeQuestMarkerSource {
 void clear_native_guest_actor(){
     native_world_props_request.reset();native_world_props_mirror={};native_world_props_requested_at={};native_world_props_attempts=0;
     native_quest_marker_request.reset();native_quest_marker_mirror={};native_quest_marker_requested_at={};native_quest_marker_attempts=0;
-    native_npc_perception_request.reset();native_npc_perception_cycles_requested=false;native_npc_perception_stalker_requested=false;native_npc_perception_mirror={};
+    native_npc_perception_request.reset();native_npc_perception_cycles_requested=false;native_npc_perception_stalker_requested=false;native_npc_perception_mirror={};native_npc_perception_retry={};
     native_solved_body_requested.reset();native_solved_body_mirror={};native_solved_body_received={};
     native_solved_body_requested_at={};native_solved_path_requested_at={};native_solved_body_attempts=0;native_solved_path_attempts=0;
     clear_native_guest_dialogue();
@@ -83,7 +84,7 @@ void clear_native_guest_actor(){
     native_agent_roster_requested_at={};native_npc_identity_requested_at={};native_agent_roster_attempts=0;native_npc_identity_attempts=0;
     if(native_visual_scene_request){visual_mirror={};visual_received={};corpse_mirror={};}
     native_visual_scene_request.reset();native_ground_mirror={};native_visual_scene_requested_at={};native_visual_scene_attempts=0;
-    native_atmosphere_request.reset();native_atmosphere_contact_requested=false;native_atmosphere_latest_requested=false;native_atmosphere_latest_seen=false;native_atmosphere_idle_requested=false;native_atmosphere_mirror={};native_atmosphere_retry={};native_atmosphere_received={};
+    native_atmosphere_request.reset();native_atmosphere_contact_requested=false;native_atmosphere_latest_requested=false;native_atmosphere_latest_seen=false;native_atmosphere_idle_requested=false;native_atmosphere_burst_requested=false;native_atmosphere_mirror={};native_atmosphere_retry={};native_atmosphere_received={};
     native_combat_request.reset();native_combat_timed_requested=false;native_combat_shots_requested=false;native_combat_latest_shots_requested=false;native_combat_mirror={};native_combat_received={};
     native_combat_guest_shots.clear();native_combat_guest_shot_serial=0;
 }

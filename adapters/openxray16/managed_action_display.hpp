@@ -28,6 +28,8 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     else if(view->status==na::Status::waiting)text=journal_view::tr(ru,"Supply action: waiting for host",u8"Предмет: ожидание ответа хоста");
     else if(view->status==na::Status::recovery)text=journal_view::tr(ru,"Supply action unresolved; do not repeat",u8"Действие не подтверждено; не повторяйте");
     else if(view->status==na::Status::denied||view->status==na::Status::stale)text=journal_view::tr(ru,"Supply action refused",u8"Действие с предметом отклонено");
+    else if(verb==na::Verb::drop_jacket&&view->status==na::Status::applied&&view->native_jacket_drop)
+        text=journal_view::tr(ru,"Novice outfit dropped (actual world confirmed)",u8"Куртка новичка выброшена (мир подтверждён)");
     else if(verb==na::Verb::pickup_jacket&&view->status==na::Status::applied&&view->native_jacket_pickup)
         text=journal_view::tr(ru,"Novice outfit picked up (carried)",u8"Куртка новичка подобрана (в рюкзаке)");
     else if(verb&&na::consume_verb(*verb)&&view->status==na::Status::applied&&view->native_consumed_code==na::consume_code(*verb))
@@ -103,6 +105,7 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
         std::string jacket=view->jacket_carried?journal_view::tr(ru,"Novice outfit: carried, not worn",u8"Куртка новичка: в рюкзаке, не надета"):
             journal_view::tr(ru,"Novice outfit: none",u8"Куртка новичка: нет");
         if(na::jacket_available(na::Verb::pickup_jacket,*view))jacket+=" | "+journal_view::tr(ru,"0: pick up nearby in view",u8"0: подобрать рядом по направлению взгляда");
+        if(na::jacket_drop_available(na::Verb::drop_jacket,*view))jacket+=" | "+journal_view::tr(ru,"9: drop carried outfit",u8"9: выбросить куртку из рюкзака");
         line(std::move(jacket),top+10.f*spacing);
     }
     font->SetColor(old);

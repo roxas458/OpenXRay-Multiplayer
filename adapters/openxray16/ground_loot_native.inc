@@ -230,11 +230,11 @@ bool remember_promoted(u16 id){
     if(!recent_current(s,id,now))s.recent[id]={row->token,life->birth,now+std::chrono::seconds(3)};
     return true;
 }
-bool ready_promoted(std::uint16_t id) noexcept {
+bool ready_promoted(std::uint16_t id,personal::Kind kind) noexcept {
     try{
-        if(!id||id==UINT16_MAX||!native::is_host()||!sync_context())return false;
+        if(!managed_supply::world_drop::promotion_supported(kind)||!id||id==UINT16_MAX||!native::is_host()||!sync_context())return false;
         const auto& s=state();return !s.items.binding(id)&&!s.public_items.get(id)&&!s.stock_edges.pending(id)&&!s.stock_births.count(id)&&
-            projection_room_possible(s,id);
+            (kind==personal::Kind::jacket||projection_room_possible(s,id));
     }catch(...){return false;}
 }
 // The antirad extension is an actual pristine CAntirad with the pinned
@@ -344,6 +344,27 @@ bool visible_jacket(CGameObject& obj,const CSE_Abstract& expected) noexcept{
     }catch(...){return false;}
 #else
     (void)obj;(void)expected;return false;
+#endif
+}
+bool confirm_promoted_jacket(std::uint16_t id,const void* registry,const void* exact_cse,const lifetime::Mark& birth,
+        const std::array<std::int32_t,3>& origin) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        if(!birth.alive()||!exact_cse||!registry||!id||id==UINT16_MAX||!native::is_host()||!sync_context()||
+           !g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized()||!Level().Server||!g_actor)return false;
+        const auto& actual_registry=ai().alife().objects();
+        if(&actual_registry!=registry||static_cast<const CSE_Abstract*>(actual_registry.object(id,true))!=exact_cse||
+           Level().Server->ID_to_entity(id)!=exact_cse)return false;
+        auto* obj=smart_cast<CGameObject*>(Level().Objects.net_Find(id));
+        auto* item=obj?smart_cast<CInventoryItem*>(obj):nullptr;std::array<std::int32_t,3> at{};
+        auto* entity=item?ordinary_jacket_source(*obj,*item,at):nullptr;
+        if(!entity||static_cast<const CSE_Abstract*>(entity)!=exact_cse||!ground_loot::within_cm(origin,at,300))return false;
+        // Exact stock online identity and genuine existing native palette,
+        // with no insertion into the old six-supply public ground registry.
+        return native_world_props::confirm_loose_jacket(*g_actor,*obj,*entity,native::connection_epoch(),native::ground_generation());
+    }catch(...){return false;}
+#else
+    (void)id;(void)registry;(void)exact_cse;(void)birth;(void)origin;return false;
 #endif
 }
 std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,personal::Kind kind) noexcept{

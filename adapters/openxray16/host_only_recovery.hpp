@@ -8,7 +8,9 @@ inline std::string slot_name(const bootstrap::BaselineId& b){
     if(!b.epoch||!b.generation||!b.receipt)return {};
     return "oxrmp_cp_152_"+std::to_string(b.epoch)+"_"+std::to_string(b.generation)+"_"+std::to_string(b.receipt);
 }
-struct Context {Owner owner;Profile target;std::filesystem::path transfer;bool managed_supplies=false;};
+struct Context {Owner owner;Profile target;std::filesystem::path transfer;bool managed_supplies=false;
+    std::optional<personal::StarterKit> first_kit{}; // explicit local provisioning mode, never supplied by a peer
+};
 struct StockFacts {party_profile::World world;personal::Guid campaign;personal::CheckpointKey key;std::uint16_t actor=UINT16_MAX;};
 struct Command {std::string slot;std::uint64_t ticket{};};
 // A second, single-purpose receipt: the pinned original stock load really

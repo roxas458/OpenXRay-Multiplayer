@@ -62,8 +62,8 @@ ordered(safe,'oxrmp_idle_fingerprint(std::string_view name)','name.size() > 160'
         'hash ^= c;','hash *= 1099511628211ull','bool CPSLibrary::OXRMP_ResolveIdleGroup','output[0] = 0',
         'm_PGDs.size() > 32768','m_PEDs.size() > 32768','for (auto* candidate : m_PGDs)',
         'xr_strcmp(before, name) > 0','oxrmp_idle_fingerprint(name) != fingerprint','if (chosen) return false;',
-        'FindPGD(chosen->m_Name.c_str()) != chosen','chosen->m_fTimeLimit > 0.f','chosen->m_Effects.empty()',
-        'chosen->m_Name.size() >= capacity','for (auto* candidate : m_PEDs)','xr_strcmp(before, candidate->Name()) > 0',
+        'FindPGD(chosen->m_Name.c_str()) != chosen','chosen->m_Effects.empty()',
+        'chosen->m_Name.size() >= capacity','chosen->m_fTimeLimit > 0.f','for (auto* candidate : m_PEDs)','xr_strcmp(before, candidate->Name()) > 0',
         'if (FindPED(chosen->m_Name.c_str())) return false;',
         'const auto exact_effect','FindPEDIt(name)','it != m_PEDs.begin()','it + 1 != m_PEDs.end()',
         'def.m_MaxParticles <= 0','def.m_Actions.size() < sizeof(u32)','actions > 1024',
@@ -99,7 +99,7 @@ codec=(root/'core/include/oxrmp/native_atmosphere.hpp').read_text()
 ordered(codec,'idle_limit=8','idle_ttl_ms=1000','valid_idle','rows[i-1].id>=rows[i].id',
         'near_idle(','distance_cm2(at,row.origin_cm)','idle_particles{}','subscribe_idle=8,idle_snapshot=9',
         '!f.sample->idle_particles||f.op==Op::idle_snapshot','idle_size=36','f.op==Op::idle_snapshot',
-        'count>idle_limit||r.n!=count*idle_size','scope_=f.scope;sequence_=f.sequence','idle_current=view->op==Op::idle_snapshot',
+        'count>idle_limit||r.n<count*idle_size','scope_=f.scope;sequence_=f.sequence','idle_current=(view->op==Op::idle_snapshot||view->op==Op::burst_snapshot)',
         'age_ms<idle_ttl_ms')
 net=(root/'net/src/native_atmosphere_impl.inc').read_text()
 ordered(net,'native_atmosphere_current(peer,p,now)','source.sky.revision<=stage.revision','ns::near_zones',
@@ -112,13 +112,13 @@ viewer=(root/'adapters/openxray16/static_surface_native.inc').read_text()
 # The persistent owner checks the exact normal spatial tree each frame.
 # A particle cannot be registered outside its only scene update seam.
 ordered(viewer,'persistent_.begin_scene_rows()','scene_.update(peer,offer)','idle_particles_.frame(g_pGamePersistent->Environment(),weather)',
-        'scene_.registered_rows(peer,offer)','idle_particles_.registered_rows()','rows->insert','scene_rows::normalize(*rows)','persistent_.publish_scene_rows(*rows)',
+        'scene_.registered_rows(peer,offer)','idle_particles_.registered_rows()','rows->insert','rows->insert(rows->end(),bursts->begin(),bursts->end())','scene_rows::normalize(*rows)','persistent_.publish_scene_rows(*rows)',
         'atmosphere_.frame(g_pGamePersistent->Environment(),weather)','renderer_acquired_&&!renderer_.finish_render()',
         'idle_particles_.clear(); // renderer-only particle visuals','renderer_.clear()')
 assert viewer.count('idle_particles_.frame(')==1
 assert 'sr::Kind::particle' in render and 'owned.pointers()' in render and 'mesh->dcast_GameObject()' in render
 rows=(root/'adapters/openxray16/prepared_guest_scene_rows.hpp').read_text()
-assert 'max_idle_particles=8' in rows and 'max_rows==123' in rows
+assert 'max_idle_particles=8' in rows and 'max_rows==127' in rows
 world=(root/'adapters/openxray16/prepared_guest_world_native.inc').read_text()
 assert 'sd.sphere.R>50.f' in world and 'scene.see(item)' in world and 'lights.complete()&&scene.complete()' in world
 print('PINNED_NATIVE_IDLE_PARTICLES_SOURCE_OK actual stock playing group birth/parent, local installed lookup, bounded optional OV6, renderer-only lifetime')

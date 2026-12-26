@@ -17,12 +17,13 @@ def edits(engine, prior):
     else
         object().sight().SetLessCoverLook(m_object->ai_location().level_vertex(), m_path);'''
     replace(old,old+b'''
-    // Preserve the ordinary cover/body action. Only a verified living hostile
-    // guest in this actual stock free-idle sight pass may adjust head target.
+    // Preserve the ordinary cover/body action. A verified living guest
+    // may adjust head target during this exact free-idle sight pass; an
+    // ordinary friendly glance never authorizes a weapon goal.
     if (m_sight_type == SightManager::eSightTypeCover && !m_torso_look && m_path)
     {
         Fvector oxrmp_point{};
-        if (oxrmp::managed_ai_attention_native::look(object(), oxrmp_point))
+        if (oxrmp::managed_ai_attention_native::sight_look(object(), oxrmp_point))
             object().sight().SetPointLookAngles(oxrmp_point, object().movement().m_head.target.yaw,
                 object().movement().m_head.target.pitch, m_object->eye_matrix.c);
     }''')

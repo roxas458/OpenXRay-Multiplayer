@@ -526,7 +526,7 @@ void refresh_owner_frame() noexcept{
                &guest==g_actor||guest.spatial.node_ptr||Level().Objects.net_Find(guest.ID())||!guest.Visual())return;
             auto* ccf=dynamic_cast<CCF_Skeleton*>(guest.GetCForm());if(!ccf||ccf->Owner()!=static_cast<const IGameObject*>(&guest)||!smart_cast<IKinematics*>(guest.Visual()))return;
             if(!native_guest_host_runtime::managed_projectile_ready(guest,pose,solved.step))return;
-            ccf->OXRMP_RefreshManagedProjectile();
+            ccf->OXRMP_RefreshManagedProjectile(pose.birth,solved.step,Device.dwFrame);
             observed=Frame{pose,native::connection_epoch(),solved.step,Device.dwFrame,address(g_pGameLevel),Clock::now()};
         });
         if(current&&observed)hint=std::move(observed);

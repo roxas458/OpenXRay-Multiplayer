@@ -67,6 +67,24 @@ int main()try{
     CHECK(na::presentation(fx_mirror.view(),899)->idle_current&&!na::presentation(fx_mirror.view(),900)->idle_current);
     old_fx.sequence=5;old_fx.sample->sky.revision=11;CHECK(fx_mirror.apply(own,old_fx)&&!na::presentation(fx_mirror.view(),0)->idle_current);
     CHECK(!fx_mirror.apply(own,*fx_read));
+    const na::BurstParticle early{{20,asset,{100,200,300},{0,0,0,32767}},1400,150},
+        later{{21,asset,{100,200,300},{0,0,0,32767}},600,20};
+    const na::BurstParticles actual_bursts{early,later};
+    CHECK(na::valid_bursts(actual_bursts,na::burst_source_limit));
+    const auto near_burst=na::near_bursts(actual_bursts,own.body.position,na::burst_limit,100);
+    CHECK(near_burst&&*near_burst==actual_bursts&&na::near_bursts(actual_bursts,own.body.position,na::burst_limit,700)->size()==1);
+    auto burst=fx;burst.op=na::Op::burst_snapshot;burst.sequence=6;burst.sample->sky.revision=12;burst.sample->bursts=near_burst;
+    const auto burst_bytes=na::wire::encode(burst);CHECK(burst_bytes.size()==fx_bytes.size()+2+2*na::wire::burst_size);
+    const auto burst_read=na::wire::decode(burst_bytes.data(),burst_bytes.size());CHECK(burst_read&&burst_read->sample==burst.sample);
+    for(std::size_t n=0;n<burst_bytes.size();++n)CHECK(!na::wire::decode(burst_bytes.data(),n));
+    auto wrong_burst=burst;wrong_burst.op=na::Op::idle_snapshot;CHECK(na::wire::encode(wrong_burst).empty());
+    wrong_burst=burst;wrong_burst.sample->bursts->front().duration_ms=100;CHECK(na::wire::encode(wrong_burst).empty());
+    wrong_burst=burst;wrong_burst.sample->bursts->back().age_ms=550;CHECK(na::wire::encode(wrong_burst).empty());
+    na::BurstEdges edges;CHECK(!edges.take(19)&&edges.seed({early})&&!edges.take(20)&&edges.take(21)&&!edges.take(21)&&!edges.take(19));
+    CHECK(!edges.seed({})&&edges.take(22)); // missing window cannot clear one-shot highwater
+    CHECK(na::burst_current(early,900)&&!na::burst_current(early,1000)&&!na::burst_current(later,580));
+    CHECK(fx_mirror.apply(own,*burst_read)&&na::presentation(fx_mirror.view(),200)->source_elapsed_ms==300);
+    const auto burst_opt=na::wire::encode({na::Op::subscribe_burst,scope,0,{}});CHECK(na::wire::decode(burst_opt.data(),burst_opt.size())->op==na::Op::subscribe_burst);
     auto ahead=latest;ahead.sequence=4;ahead.sample->sky.revision=10;ahead.scope.actor_sequence=own.sequence+1;
     CHECK(!latest_mirror.apply(own,ahead)); // UDP channel overtook actor identity, no stale renewal
     auto new_owner=own;++new_owner.sequence;CHECK(latest_mirror.apply(new_owner,ahead));
@@ -109,6 +127,8 @@ int main()try{
     na::SubscribeRetry idle_seen;idle_seen.sent(na::Op::subscribe_idle,1000);
     idle_seen.observe(na::Op::idle_snapshot); // even a known empty or unavailable particle group is a real negotiated receipt
     CHECK(!idle_seen.due(na::Op::subscribe_idle,1700));idle_seen.observe(na::Op::latest_snapshot);CHECK(!idle_seen.due(na::Op::subscribe_idle,1700));
+    CHECK(idle_seen.due(na::Op::subscribe_burst,1700));idle_seen.sent(na::Op::subscribe_burst,1700);idle_seen.observe(na::Op::burst_snapshot);
+    CHECK(!idle_seen.due(na::Op::subscribe_burst,2400));
     na::SubscribeRetry revoked;revoked.observe(na::Op::withdraw);CHECK(!revoked.due(na::Op::subscribe,1000)&&!revoked.due(na::Op::subscribe_idle,1000));
     std::cout<<"native OV6 sky/WFX/zone scope, real host revision/expiry/withdrawal and bounded codec OK\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

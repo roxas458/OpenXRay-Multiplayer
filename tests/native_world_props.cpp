@@ -19,6 +19,18 @@ int main(){
     CHECK(mirror.fresh(t+milliseconds(1699))->rows==rows&&!mirror.fresh(t+milliseconds(1700)));
     auto invalid=second;invalid.sequence=2;CHECK(!mirror.apply(own,invalid,t+seconds(2)));
     wp::Page missing{wp::Op::incomplete,scope,2};CHECK(mirror.apply(own,missing,t+seconds(2))&&!mirror.fresh(t+seconds(2)));
+    // Only an accepted complete/unavailable projection proves subscription.
+    // A delayed or abandoned first prefix cannot stop the bounded repair.
+    wp::Mirror initial;
+    CHECK(initial.apply(own,p,t)&&!initial.seen()&&!initial.fresh(t));
+    CHECK(initial.apply(own,second,t+seconds(2))&&!initial.seen()&&!initial.fresh(t+seconds(2)));
+    auto new_first=p;new_first.sequence=2;auto new_last=second;new_last.sequence=2;
+    CHECK(initial.apply(own,new_first,t+seconds(3))&&!initial.seen());
+    CHECK(initial.apply(own,new_last,t+seconds(3)+milliseconds(100))&&initial.seen());
+    CHECK(!initial.fresh(t+seconds(6))&&initial.seen()); // expiry doesn't restart negotiation
+    wp::Mirror absent;CHECK(absent.apply(own,missing,t)&&absent.seen()&&!absent.fresh(t));
+    wp::Mirror empty;wp::Page empty_page{wp::Op::page,scope,1,0,0,0,{}};
+    CHECK(empty.apply(own,empty_page,t)&&empty.seen()&&empty.fresh(t)->rows.empty());
     auto moved=rows;++moved[0].pose.root_cm[0];CHECK(!wp::contains_exact_source(moved,{rows[0]})&&wp::contains_source_identity(moved,{rows[0]}));
     moved[0].pose.model++;CHECK(!wp::contains_source_identity(moved,{rows[0]}));
     moved=rows;moved.erase(moved.begin());CHECK(!wp::contains_source_identity(moved,{rows[0]}));

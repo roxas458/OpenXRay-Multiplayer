@@ -12,7 +12,12 @@ reader=between(rollback,"bool recovery_image(","void loaded(")
 ordered(reader,"private_route_native::load_input(","native_shutdown()","private_loaded.clear()",
         'menu_session::launch_value("OXRMP_MODE")',"private_loaded.begin(","!tagged","!native::session_ready()",
         "!r.manual_rejoin","!cross_load","managed_requested()","wants_campaign()","checkpoint_options::shared()",
-        "io::separate(","ColdLoad::input(","scene_serial(&Level())")
+        "io::separate(","ColdLoad::input(","scene_serial(&Level())","managed_first_kit()")
+context=between(rollback,"std::optional<host_only_rollback::Context> observer_context(","bool safe_recovery_slot(")
+ordered(context,"observer_owner(closed)","dropin_local::configured()","pending_inventory::managed_requested()","pending_inventory::managed_first_kit()")
+publish=between(rollback,"bool publish_local()","void host_save_completed()")
+ordered(publish,"if(!exact_native_witness)","r.manual_rejoin->pristine_first()","observer_context()","host_loaded_checkpoint()","publication_current(",
+        "personal_checkpoint_native::seal(","dropin_local::publish(","unused_sealed()","await_first(")
 loaded=between(rollback,"void loaded(","void event_ended(")
 ordered(loaded,"private_loaded.finish(","private_loaded.current(","private_route_native::loaded_checkpoint(",
         "if(cold_load)","launch_value(","scene_serial(","private_route_native::arrival_rejoin_waiting()",
@@ -32,15 +37,24 @@ assert "cold_load.reset();" in between(rollback,"void local_lineage_new_game()",
 assert "cold_load.reset();" in between(rollback,"bool begin_travel()","bool awaiting_actor()")
 cold=read("adapters/openxray16/cold_shared_rejoin.hpp")
 assert "const void*" not in cold and "Context source_" not in cold and "Owner source_" not in cold
-ordered(cold,"bool facts_valid(","f.actor==0","bool same_facts(","same_checkpoint(","std::optional<personal::CheckpointMember> group(",
-        "dropin_member::binding(","store.load_checkpoint(","exact_group(")
-ordered(cold,"static std::optional<ColdLoad> input(","seeded(transfer)","marker(transfer)","bool loaded(",
-        "source_slot_!=slot","scene(birth)","group(target,actual)","Phase::loaded","bool returned(","Phase::returned",
+ordered(cold,"bool facts_valid(","f.actor==0","bool same_facts(","same_checkpoint(","std::optional<personal::Binding> binding(",
+        "dropin_member::binding(","std::optional<personal::CheckpointMember> group(","store.load_checkpoint(","exact_group(")
+ordered(cold,"static std::optional<ColdLoad> input(","seeded(transfer)","marker(transfer)","personal::managed_kit(*first_kit)","pristine_private_namespace(transfer)",
+        "bool loaded(","source_slot_!=slot","scene(birth)","group(target,actual)","first_kit_","pristine_first_checkpoint(","Phase::loaded","bool returned(","Phase::returned",
         "std::optional<Run> adopt(","scene(birth)","live.owner.valid()","same_facts(actual)","group(live.target,actual)",
-        "matching_member(","Run result(live,","cold_nonce_=nonce","Phase::restored")
+        "matching_member(","live.first_kit!=first_kit_","pristine_first_checkpoint(","Run result(live,","pristine_first_kit_","cold_nonce_=nonce","Phase::restored")
 assert "Store::join" not in cold and "personal::starter" not in cold and "candidate.bin" not in cold
 manual=read("adapters/openxray16/manual_shared_rejoin.hpp")
-ordered(manual,"friend class ColdLoad;","cold_nonce_","group_exact(actual)","writer_slot_=\"oxrmp_cp_153_","if(cold_nonce_)","valid_slot(writer_slot_)")
+pristine=between(manual,"inline bool pristine_first_checkpoint(","class Run final")
+ordered(pristine,"pristine_private_namespace(transfer)","dropin_member::binding(","matching_binding(","store.load_checkpoint(","Status::missing","pristine_private_namespace(transfer)")
+ordered(manual,"friend class ColdLoad;","cold_nonce_","pristine_first_kit_","live.first_kit==pristine_first_kit_","bool group_exact(","pristine_first_checkpoint(","group_exact(actual)","writer_slot_=\"oxrmp_cp_153_","if(cold_nonce_)","valid_slot(writer_slot_)")
+ordered(between(manual,"std::optional<Capture> take(","bool enter("),"current(live,actual)","pristine_first_kit_?Capture{personal_checkpoint_native::CaptureState::unused", "CaptureState::captured", "Phase::captured")
+# The private provider can consume a *verified unused* cold writer receipt, but
+# it must still be explicit first and completely absent native/durable custody.
+provider=read("adapters/openxray16/pending_inventory_native.inc")
+unused=between(provider,"if(auto manual=party_rollback::manual_rejoin_capture())","if(auto arrived=private_route_native::capture_for_writer())")
+ordered(unused,"manual->state==CaptureState::unused","managed_first_kit()","!known_","!book_","!custody_.engaged()","manual->members.empty()","pristine_namespace()","frozen_=false;capture_pending_=false;","return std::move(*manual)")
+assert "Store::join" not in manual
 # Process-local epoch/generation may repeat with identical serialized bytes.
 # Only a new exact death/group may read an already identical reserved slot.
 recovery=read("adapters/openxray16/host_only_recovery.hpp")
@@ -51,4 +65,4 @@ disk=between(recovery,"bool disk_exact()","bool exact_stock(")
 ordered(disk,"safe_dir(","ordinary(file,false)","hard_link_count(file)==1","equal_bytes(")
 authorize=between(recovery,"bool authorize(","party_disk::Pinned loading(")
 ordered(authorize,"exact_dead(live,life)","disk_exact()","Phase::authorized")
-print("COLD_SHARED_REJOIN_SOURCE_OK actual cold reader and scene, exact old durable group, one new exclusive native save; no old body/starter")
+print("COLD_SHARED_REJOIN_SOURCE_OK actual cold reader/scene, exact prior group or explicit pristine first, one exclusive writer; no guest mint")

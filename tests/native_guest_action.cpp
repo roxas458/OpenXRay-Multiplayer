@@ -391,5 +391,40 @@ int main(){
     panel.focus(false);panel.focus(true);panel.update(box_only,true);panel.expanded_box_key(true);CHECK(!panel.take());
     panel.expanded_box_key(false);panel.expanded_box_key(true);CHECK(panel.take()==na::Verb::take_box_sausage);
     CHECK(na::wire::encode(consumed_receipt)==consumed_bytes); // op9 old exact byte layout unchanged
+    // Independent op12 exact passive jacket promotion. No legacy pickup,
+    // box or equip bit can grant a drop, and old op11 cannot carry proof.
+    CHECK(na::jacket_drop_candidate(0)==na::Verb::subscribe_jacket_drop&&na::jacket_drop_candidate(2)==na::Verb::subscribe_jacket_drop&&
+          na::jacket_drop_candidate(3)==na::Verb::subscribe_expanded_boxes&&na::jacket_drop_candidate(na::jacket_drop_last_attempt)==na::Verb::subscribe);
+    CHECK(na::jacket_drop_upgrade_candidate(box_idle,4)==na::Verb::subscribe_jacket_drop);
+    auto drop_ready_new=jacket_applied;drop_ready_new.status=na::Status::idle;drop_ready_new.native_jacket_pickup=false;drop_ready_new.jacket_drop_available=true;
+    CHECK(na::valid(drop_ready_new)&&na::action_available(na::Verb::drop_jacket,drop_ready_new)&&!na::action_available(na::Verb::drop_jacket,jacket_applied));
+    CHECK(!na::capability(na::Verb::drop_jacket)&&na::world_verb(na::Verb::drop_jacket)&&!na::jacket_verb(na::Verb::drop_jacket));
+    const na::Receipt drop_idle{ack,0,drop_ready_new,true,true,true,true,true,true,true,true,true,true};
+    CHECK(na::upgrades_extended_idle(box_idle,drop_idle)&&!na::upgrades_extended_idle(drop_idle,box_idle));
+    const na::Request jacket_drop_intent{ack,na::Verb::drop_jacket,99};const auto drop_intent_bytes=na::wire::encode(jacket_drop_intent);
+    CHECK(drop_intent_bytes.size()==na::wire::header+5&&na::wire::request(drop_intent_bytes.data(),drop_intent_bytes.size())->verb==jacket_drop_intent.verb);
+    auto drop_applied_new=drop_ready_new;drop_applied_new.status=na::Status::applied;drop_applied_new.jacket_carried=false;drop_applied_new.native_jacket_drop=true;drop_applied_new.jacket_drop_available=false;
+    const na::Receipt jacket_drop_reply{ack,99,drop_applied_new,true,true,true,true,true,true,true,true,true,true};
+    const auto jacket_drop_bytes=na::wire::encode(jacket_drop_reply);
+    CHECK(jacket_drop_bytes.size()==na::wire::receipt_size(true,true,true,true,true,true,true,true,true,true)&&jacket_drop_bytes[3]==12);
+    const auto native_drop_decoded=na::wire::receipt(jacket_drop_bytes.data(),jacket_drop_bytes.size());
+    CHECK(native_drop_decoded&&na::jacket_drop_receipt_follows(jacket_drop_intent,*native_drop_decoded,drop_ready_new)&&!na::action_available(na::Verb::drop_jacket,drop_applied_new));
+    auto bad_jacket_drop=jacket_drop_reply;bad_jacket_drop.jacket_drop=false;CHECK(na::wire::encode(bad_jacket_drop).empty());
+    bad_jacket_drop=jacket_drop_reply;bad_jacket_drop.value.native_jacket_drop=false;CHECK(!na::jacket_drop_receipt_follows(jacket_drop_intent,bad_jacket_drop,drop_ready_new));
+    bad_jacket_drop=jacket_drop_reply;bad_jacket_drop.value.jacket_carried=true;CHECK(!na::valid(bad_jacket_drop));
+    bad_jacket_drop=jacket_drop_reply;++bad_jacket_drop.ack.scope.identity.birth;CHECK(!na::jacket_drop_receipt_follows(jacket_drop_intent,bad_jacket_drop,drop_ready_new));
+    bad_jacket_drop=jacket_drop_reply;++bad_jacket_drop.ordinal;CHECK(!na::jacket_drop_receipt_follows(jacket_drop_intent,bad_jacket_drop,drop_ready_new));
+    CHECK(!na::matches_verb(na::Verb::pickup_jacket,drop_applied_new)&&!na::matches_verb(na::Verb::take_box_antirad,drop_applied_new));
+    auto full_after=bag_full;full_after.jacket_carried=false;full_after.status=na::Status::applied;full_after.native_jacket_drop=true;
+    ++full_after.extended.counts[0];CHECK(!na::valid(full_after)); // impossible pre-promotion total 65
+    auto malformed_drop=jacket_drop_bytes;malformed_drop.back()|=4;CHECK(!na::wire::receipt(malformed_drop.data(),malformed_drop.size()));
+    CHECK(na::wire::encode(box_reply)==box_bytes); // exact older op11 bytes
+    panel.clear();panel.focus(true);panel.update(jacket_applied,true);panel.jacket_drop_key(true);CHECK(!panel.take());
+    panel.update(drop_ready_new,true);panel.jacket_drop_key(true);CHECK(!panel.take()); // older held 9 cannot replay on op12
+    panel.jacket_drop_key(false);panel.jacket_drop_key(true);CHECK(panel.take()==na::Verb::drop_jacket);
+    panel.jacket_key(true);CHECK(!panel.take()); // 0 is not 9, already carrying
+    panel.focus(false);panel.focus(true);panel.update(drop_ready_new,true);panel.jacket_drop_key(true);CHECK(!panel.take());
+    panel.jacket_drop_key(false);panel.jacket_drop_key(true);CHECK(panel.take()==na::Verb::drop_jacket);
+    panel.sent(na::Verb::drop_jacket);panel.update(drop_applied_new,true);panel.jacket_drop_key(true);CHECK(!panel.take());
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

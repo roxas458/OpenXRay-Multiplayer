@@ -8,12 +8,12 @@
 #include <vector>
 
 namespace oxrmp::guest_actor::scene_rows {
-constexpr std::size_t max_native_living=64,max_legacy_living=32,max_world_props=12,max_idle_particles=8;
+constexpr std::size_t max_native_living=64,max_legacy_living=32,max_world_props=12,max_idle_particles=8,max_burst_particles=4;
 // 64 living + 16 death clips + 4 corpses + host + 6 other participants +
-// 12 native ground rows + 12 native world props + 8 verified idle particle groups.
+// 12 native ground rows + 12 native world props + 8 idle and 4 finite actual particle groups.
 // Exact spatial proof required.
-constexpr std::size_t max_rows=max_native_living+16+4+1+6+12+max_world_props+max_idle_particles;
-static_assert(max_rows==123,"exact combined scene budget");
+constexpr std::size_t max_rows=max_native_living+16+4+1+6+12+max_world_props+max_idle_particles+max_burst_particles;
+static_assert(max_rows==127,"exact combined scene budget");
 // NPC alive/dying/corpse share one host-incarnation domain. Host and private
 // companion rendering are separately typed even if numeric IDs happen to match.
 enum class Kind{host,living,companion,dying,corpse,ground,prop,particle};

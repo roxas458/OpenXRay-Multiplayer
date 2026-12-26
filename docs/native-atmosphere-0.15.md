@@ -70,9 +70,20 @@ clients.
   `CParticlesObject`/`CPS_Instance` is created and there is no guest anomaly
   scheduler, damage or gameplay object. This visualizes the same active
   installed asset, not a byte-identical particle simulation or phase.
-  Unsupported standalone effects, transient awaking/blowout/accumulation
-  bursts, sound/light/physics, detection and artifact inventory remain
-  separate. Native guest Echo activation is not yet supported: the managed
+  OV6 operations 10/11 additionally observe finite original stock
+  awaking, blowout and accumulation group `Play(false)` completions, not
+  the zone phase. Each copied actual play birth carries the applied parent,
+  finite auto-remove lifetime (at most five seconds) and measured event age.
+  Only the bounded recent same-world source from the current canonical
+  zone is eligible. Renderer-side finite-group dependency preflight must
+  agree on that exact native stock lifetime. A fresh event is presented
+  once, with bounded local native renderer catch-up for at most 500ms of
+  observed age; initial/older/replayed serials are ignored. Local visuals
+  retire on source omission, age, original finite lifetime or ownership
+  withdrawal, and share the exact owned scene transaction. This is authored
+  effect presentation, not exact host random particles or an authority for
+  damage/light/sound. Unsupported standalone effects, sounds, light,
+  physics, detection and artifact inventory remain separate. Native guest Echo activation is not yet supported: the managed
   gear state refuses detector slots, and the original `CCustomDetector`
   requires the current stock view/entity and global player HUD; no fake
   reveal is performed.

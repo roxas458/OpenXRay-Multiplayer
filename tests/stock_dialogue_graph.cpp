@@ -28,6 +28,44 @@ int main(){
     auto ready=first->next;auto done=s.choose(f,ready->token,"2",now);
     CHECK(done&&done->selected=="Yes"&&done->npc_reply=="Thank you"&&!done->next&&done->quest&&done->quest->phrase=="4"&&!s.active());
     CHECK(!s.choose(f,ready->token,"2",now));
+    // The genuine original closing line can grant a pure story flag even
+    // when it has no task. Then the next original topic's exact condition
+    // reads that flag from the canonical host store.
+    int narrative_index=0,narrative_data=0;
+    tq::Definition flag{tq::Kind::story,"guide_topic","4","narrative_ready",{},{}, "Thank you",{}, {},{},
+        {"source","caption","pure_original_info","narrative_ready","0","later_topic"}};
+    flag.story_info=tq::StoryInfo{&narrative_index,&narrative_data,{"later_topic"}};
+    auto narrative_frame=f;narrative_frame.graph.nodes[4].info=flag.give_info;narrative_frame.effects={{"4",flag}};
+    CHECK(sd::valid(narrative_frame));offer=s.begin(narrative_frame,now);CHECK(offer);
+    first=s.choose(narrative_frame,offer->token,"0",now);CHECK(first&&first->next);
+    done=s.choose(narrative_frame,first->next->token,"2",now);
+    CHECK(done&&done->quest&&done->quest->kind==tq::Kind::story&&!done->quest->root&&done->quest->task.empty());
+    const tq::Snapshot narrative_visit{scope,*done->quest,journal,bags};tq::Gate narrative_gate;
+    auto flag_offer=narrative_gate.publish(narrative_visit,now);CHECK(flag_offer);
+    auto flag_receipt=narrative_gate.take(flag_offer->token,narrative_visit,now);CHECK(flag_receipt);
+    sd::InfoFlags actual_flags;sd::InfoReads before_unlock;
+    CHECK(sd::info_predicate(actual_flags,before_unlock,"narrative_ready",true)==false);
+    CHECK(narrative_gate.prepare_progress(*flag_receipt,actual_flags));
+    CHECK(actual_flags.insert(flag.give_info).second); // fixture's actual host info-store change
+    CHECK(narrative_gate.confirm_progress(*flag_receipt,scope,journal,bags,actual_flags));
+    CHECK(narrative_gate.finish(*flag_receipt,scope,journal,bags));
+    sd::InfoReads after_unlock;CHECK(sd::info_predicate(actual_flags,after_unlock,"narrative_ready",true)==true);
+    auto later=f;later.graph.id="later_topic";later.graph.have={"narrative_ready"};later.effects.at("4").dialogue=later.graph.id;
+    later.info_reads=after_unlock;
+    CHECK(sd::valid(later));offer=s.begin(later,now);CHECK(offer);s.clear();
+    auto story_changed=narrative_frame;story_changed.effects.at("4").story_info->data=&body;
+    offer=s.begin(narrative_frame,now);CHECK(offer);
+    CHECK(!s.choose(story_changed,offer->token,"0",now)&&!s.active());
+    // Exact direct stock give_info_portion on the guest's own utterance
+    // is the same real flag effect, not an added XML give_info.
+    auto direct_narrative=narrative_frame;direct_narrative.graph.nodes[4].info.clear();
+    direct_narrative.graph.nodes[2].action="tell_original_story";auto direct_flag=flag;direct_flag.phrase="2";direct_flag.label="Yes";
+    direct_flag.info_action=tq::InfoAction{"tell_original_story",flag.give_info,false};
+    direct_narrative.effects={{"2",direct_flag}};
+    CHECK(sd::valid(direct_narrative));offer=s.begin(direct_narrative,now);CHECK(offer);
+    first=s.choose(direct_narrative,offer->token,"0",now);CHECK(first&&first->next);
+    done=s.choose(direct_narrative,first->next->token,"2",now);
+    CHECK(done&&done->quest&&done->quest->kind==tq::Kind::story&&done->quest->info_action);
     offer=s.begin(f,now);CHECK(offer);first=s.choose(f,offer->token,"0",now);CHECK(first&&first->next);
     done=s.choose(f,first->next->token,"3",now);CHECK(done&&!done->quest&&!done->next&&done->selected=="No");
     auto with_condition=f;with_condition.graph.nodes[2].conditions={"check_supply"};with_condition.reviewed={{"2",{{"medkit",true}}}};

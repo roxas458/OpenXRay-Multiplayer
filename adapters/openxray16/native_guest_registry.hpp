@@ -159,7 +159,7 @@ private:
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         std::optional<native_guest_action::Accepted> medkit_request;
         std::optional<native_guest_action::Outcome> action_receipt;
-        bool medkit_fault{},drop_pending{},jacket_pending{};
+        bool medkit_fault{},drop_pending{},jacket_pending{},jacket_drop_pending{};
         std::uint8_t box_pending{};
 #endif
         u64 applied_step{},damage_after{};

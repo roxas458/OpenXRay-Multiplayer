@@ -22,7 +22,7 @@ assert 'if(d.kind==Kind::grant)return false;' in model
 assert 'if(row.key!=*d.root){if(row.phase==QuestPhase::active)return false;continue;}' in model
 assert 'if(row.objective||row.phase!=QuestPhase::active)return false;' in model
 assert 'row.key.task==hash&&row.key!=*d.root&&!(*old==row)' in model
-assert 'matched==(d.kind==Kind::grant?0u:1u)' in model
+assert 'matched==((d.kind==Kind::grant||d.kind==Kind::story)?0u:1u)' in model
 assert 'it->second!=pair.second' in model
 witness=read('adapters/openxray16/stock_quest_witness.hpp')
 assert 'if(row.key.occurrence||it==roots.end()||!it->second)return false;' in witness
@@ -35,7 +35,7 @@ execute=native[native.index('Status execute('):native.index('bool journal_unchan
 ordered(execute,'story->TransferInfo','Level().GameTaskManager().SetTaskState','exact_task_family(*rows,*after,d.task)',
         'after->roots.find(*d.root)','selected->second!=v->root','row.game_task==v->root','row.game_task->m_ReceiveTime!=d.root->received',
         'gate().claim_reward','gate().finish')
-assert 'else if(rows)for(const auto& row:*rows)' in execute # existing static grant only still unique
+assert 'else if(d.kind==Kind::grant&&rows)for(const auto& row:*rows)' in execute # existing static grant only still unique
 fixture=read('tests/typed_stock_quest.cpp')
 assert 'past_done{new_key.task,89,0},past_fail{new_key.task,94,0}' in fixture
 assert 'repeat_before,repeat_after' in fixture and 'same_tick' in fixture

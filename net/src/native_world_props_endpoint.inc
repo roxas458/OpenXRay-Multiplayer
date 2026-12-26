@@ -36,7 +36,7 @@ bool Endpoint::request_native_world_props(const bootstrap::Offer& verified,const
     const auto now=Clock::now();
     if(p_->native_world_props_request){
         if(!native_npc_identity::same_owner(*p_->native_world_props_request,scope))return false;
-        if(p_->native_world_props_mirror.sequence()||p_->native_world_props_attempts>=4||
+        if(p_->native_world_props_mirror.seen()||p_->native_world_props_attempts>=4||
            now-p_->native_world_props_requested_at<std::chrono::milliseconds(700))return true;
     }
     if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,np::wire::encode({np::Op::subscribe,scope,0,0,0,0,{}})))return false;

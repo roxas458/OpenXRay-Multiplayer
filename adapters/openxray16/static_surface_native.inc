@@ -215,6 +215,7 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     PersistentFrontend persistent_;
     environment_native::Atmosphere atmosphere_;
     environment_native::IdleParticles idle_particles_;
+    environment_native::BurstParticles burst_particles_;
     guest_level_modifiers::Owner level_modifiers_;
     managed_dialogue_panel::Panel dialogue_;
     ManagedViewInput managed_input_;
@@ -236,8 +237,11 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
             if(control_){
                 const auto actual=peer.observer_control_view(offer);
                 if(!actual){receipt=grant_?Receipt::authority_lost:Receipt::waiting;return;}
-                // New grants are never inherited by old key/mouse state.
-                if(!input_.acknowledge(*actual)||(grant_&&grant_!=actual->grant_serial))return;
+                // The verified host has replaced the old grant. This is
+                // authority loss, not an ordinary local input/camera failure.
+                // Never acknowledge the new grant into the old owner/input.
+                if(grant_&&grant_!=actual->grant_serial){receipt=Receipt::authority_lost;return;}
+                if(!input_.acknowledge(*actual))return;
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
                 if(!persistent_.active()&&!scene_.apply_observer_camera(peer,offer))return;
 #else
@@ -283,6 +287,10 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
         if(persistent_mode_&&key==SDL_SCANCODE_0){
             if(down&&(!persistent_.motion_receipt()||dialogue_.active()))managed_actions_.update({},false);
             managed_actions_.jacket_key(down);return;
+        }
+        if(persistent_mode_&&key==SDL_SCANCODE_9){
+            if(down&&(!persistent_.motion_receipt()||dialogue_.active()))managed_actions_.update({},false);
+            managed_actions_.jacket_drop_key(down);return;
         }
         if(persistent_mode_&&(key==SDL_SCANCODE_C||key==SDL_SCANCODE_Z||key==SDL_SCANCODE_L||key==SDL_SCANCODE_O||key==SDL_SCANCODE_Q)){
             if(down&&(!persistent_.motion_receipt()||dialogue_.active()))managed_actions_.update({},false);
@@ -553,23 +561,29 @@ public:
             journal_.update_markers({});
             if(persistent_.active()){
                 const auto frame=persistent_.camera();
-                bool applied=false;
+                bool applied=false,authority_lost=false;
                 try{
-                    if(frame)source_.link->visit([&](const Endpoint& peer,const bootstrap::Offer& offer){
+                    // This visit polls independently of receive(). A save,
+                    // transition or disconnect can revoke the exact checked
+                    // offer between them. Only a false visit proves lost
+                    // authority; a callback failure/throw is still local.
+                    if(frame)authority_lost=!source_.link->visit([&](const Endpoint& peer,const bootstrap::Offer& offer){
                         if(!scene_.apply_prepared_camera(peer,offer,*frame)||!persistent_.begin_scene_rows())return;
                         scene_.update(peer,offer);
                         // Every detached renderer-only particle must be
                         // made/retired inside this same exact scene seam.
                         const auto weather=peer.native_atmosphere_view(offer);
                         try{idle_particles_.frame(g_pGamePersistent->Environment(),weather);}catch(...){idle_particles_.clear();}
+                        try{burst_particles_.frame(g_pGamePersistent->Environment(),weather);}catch(...){burst_particles_.discard_visuals();}
                         auto rows=scene_.registered_rows(peer,offer);
-                        const auto particles=idle_particles_.registered_rows();
-                        if(!rows||!particles)return;
+                        const auto particles=idle_particles_.registered_rows();const auto bursts=burst_particles_.registered_rows();
+                        if(!rows||!particles||!bursts)return;
                         rows->insert(rows->end(),particles->begin(),particles->end());
+                        rows->insert(rows->end(),bursts->begin(),bursts->end());
                         applied=guest_actor::scene_rows::normalize(*rows)&&persistent_.publish_scene_rows(*rows);
                     });
                 }catch(...){applied=false;}
-                if(!applied){close();return;}
+                if(!applied){close(authority_lost);return;}
                 if(!persistent_.managed_frame(source_,grant_)){close(true);return;}
                 dialogue_frame(now);
                 quest_marker_frame();
@@ -708,7 +722,7 @@ public:
         if(renderer_acquired_&&!renderer_.finish_render())std::abort();
         scene_.clear();journal_.clear();actions_.clear(); // renderer + native spatial space still live
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        idle_particles_.clear(); // renderer-only particle visuals; no stock scheduler or game object
+        burst_particles_.clear();idle_particles_.clear(); // renderer-only particle visuals; no stock scheduler or game object
         atmosphere_.clear(); // native renderer descriptor refs after exact drain, before environment/renderer teardown
         dialogue_.clear();managed_input_.clear();managed_actions_.clear();persistent_.release_managed(source_);persistent_.clear(); // exact actual actor/view/row/body/Game then solver
 #endif

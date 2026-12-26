@@ -168,10 +168,11 @@ struct Image{Scope scope;std::uint32_t sequence{};Rows rows;};
 using View=std::shared_ptr<const Image>;
 class Mirror final{
     std::optional<Scope> scope_;std::uint32_t sequence_{};std::uint8_t expected_{};
-    std::uint16_t source_age_{};Rows staged_;View image_;bool discarded_{};
+    std::uint16_t source_age_{};Rows staged_;View image_;bool discarded_{},seen_{};
     Clock::time_point started_{},received_{};std::uint16_t received_age_{};
 public:
     std::uint32_t sequence()const noexcept{return sequence_;}
+    bool seen()const noexcept{return seen_;}
     bool apply(const native_guest_actor::View& own,const Page& p,Clock::time_point now){
         if(!valid(p)||p.op==Op::subscribe||!native_npc_identity::matches(own,p.scope)||
            (scope_&&(!native_npc_identity::same_owner(*scope_,p.scope)||p.scope.actor_sequence<scope_->actor_sequence||now<started_||now<received_)))return false;
@@ -188,9 +189,9 @@ public:
                 discarded_=true;staged_.clear();return true;
             }
         }
-        if(p.op==Op::incomplete){image_.reset();return true;}
+        if(p.op==Op::incomplete){image_.reset();seen_=true;return true;}
         if(p.row){if(!staged_.empty()&&staged_.back().pose.id>=p.row->pose.id)return false;staged_.push_back(*p.row);}
-        if(staged_.size()==expected_){received_=started_;received_age_=source_age_;image_=std::make_shared<const Image>(Image{*scope_,sequence_,std::move(staged_)});}
+        if(staged_.size()==expected_){received_=started_;received_age_=source_age_;image_=std::make_shared<const Image>(Image{*scope_,sequence_,std::move(staged_)});seen_=true;}
         return true;
     }
     View fresh(Clock::time_point now)const{

@@ -30,9 +30,9 @@ assert execute.count('story->TransferInfo(')==1
 portable=read('adapters/openxray16/typed_stock_quest.hpp')
 assert 'd.kind==Kind::progress&&(d.reward||d.item_payment)' in portable
 assert 'c.held.size()<c.additional.size()&&completion_has(primary,c,flag)' in portable
-assert 'd.kind==Kind::progress)return before.roots==after.roots&&before.book.rows==after.book.rows' in portable
+assert 'flag_only(d.kind))return before.roots==after.roots&&before.book.rows==after.book.rows' in portable
 assert 'after.size()!=before.size()+1' in portable and 'std::includes(after.begin(),after.end(),before.begin(),before.end())' in portable
-assert 'b.definition.kind!=Kind::progress||inflight_->progress_confirmed' in portable
+assert '!flag_only(b.definition.kind)||inflight_->progress_confirmed' in portable
 assert 'fail(r);return false; // actual native flag was attempted' in portable
 fixture=read('tests/typed_stock_quest.cpp')
 assert 'no_info.finish(*no_info_receipt' in fixture and 'altered_flag.poisoned()' in fixture

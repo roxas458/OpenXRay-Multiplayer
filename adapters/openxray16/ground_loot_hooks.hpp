@@ -18,9 +18,13 @@ std::optional<std::uint16_t> managed_item(std::uint32_t token,const lifetime::Ma
 bool managed_gone(std::uint32_t token,const lifetime::Mark& independent_world_birth) noexcept;
 // A pending exact same-CSE world adoption may complete only after ordinary
 // native online spawning and actual public mesh/token evidence.
-bool ready_promoted(std::uint16_t local) noexcept;
+bool ready_promoted(std::uint16_t local,personal::Kind kind=personal::Kind::medkit) noexcept;
 std::optional<std::uint32_t> confirm_promoted(std::uint16_t local,const void* registry,const void* exact_cse,
     const lifetime::Mark& birth,const std::array<std::int32_t,3>& origin,personal::Kind kind=personal::Kind::medkit) noexcept;
+// Actual jacket promotion has its own existing native physical pose identity,
+// never a token forged in the six-supply OV5 ground catalogue.
+bool confirm_promoted_jacket(std::uint16_t local,const void* registry,const void* exact_cse,
+    const lifetime::Mark& birth,const std::array<std::int32_t,3>& origin) noexcept;
 // Read-only existing ordinary loose jacket source proof for OV13. The caller
 // supplies the currently reborrowed host CSE, not a received identity. The
 // result does not reserve a pickup or publish into the legacy supply catalogue.

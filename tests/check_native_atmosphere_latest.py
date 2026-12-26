@@ -23,7 +23,7 @@ for token in ('class SubscribeRetry final', 'rank<=seen_', 'a.count<4', 'now>=a.
               'accepted==Op::withdraw', 'seen_=(std::max)(seen_,projection_rank(accepted))'):
     assert token in codec,token
 for token in ('ns::same_owner(*p_->native_atmosphere_request,scope)',
-              'for(const auto op:{ns::Op::subscribe,ns::Op::subscribe_contact,ns::Op::subscribe_latest,ns::Op::subscribe_idle})',
+              'for(const auto op:{ns::Op::subscribe,ns::Op::subscribe_contact,ns::Op::subscribe_latest,ns::Op::subscribe_idle,ns::Op::subscribe_burst})',
               'native_atmosphere_retry.due(op,now)', 'native_atmosphere_retry.sent(op,now)',
               'if(!p_->native_atmosphere_request)p_->native_atmosphere_request=scope'):
     assert token in endpoint,token

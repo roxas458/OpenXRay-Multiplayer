@@ -24,13 +24,13 @@ ordered(c,'consume_tin,subscribe_gear,pickup_jacket,subscribe_expanded_boxes,tak
         'jacket_receipt_follows','reply.gear','request.ordinal==reply.ordinal','nr::follows(request.ack.scope,reply.ack.scope)','jacket_available(request.verb,before)',
         'expanded_box_receipt_follows','reply.expanded_boxes','request.ordinal==reply.ordinal','nr::follows(request.ack.scope,reply.ack.scope)','expanded_box_available(request.verb,before)',
         'expanded_boxes?59:gear?56:consumption?55:extended?33:flight?25:treatment?24:combat?23:weapon?15:supplies?10:8',
-        'n!=header+5','start(r.expanded_boxes?11:r.gear?10:r.consumption?9:r.extended?8','if(r.gear)c::put','if(r.expanded_boxes){c::put',
+        'n!=header+5','start(r.jacket_drop?12:r.expanded_boxes?11:r.gear?10:r.consumption?9:r.extended?8','if(r.gear)c::put','if(r.expanded_boxes){c::put',
         'if(!ack){ack=read(d,n,10)','if(!ack){ack=read(d,n,11)','jflags>15','out.value.jacket_known','out.value.native_jacket_pickup','out.value.native_box_code')
 assert 'struct Request{nr::Frame ack;Verb verb;std::uint32_t ordinal{};};' in c
 end=read('net/src/native_guest_action_endpoint.inc');impl=read('net/src/native_guest_action_impl.inc')
 ordered(end,'set_native_guest_jacket_host','lease.same_lifetime','jacket_ready_at={}','native_guest_role_current(lease)','jacket_ready_at=Clock::now()',
         'set_native_guest_expanded_boxes_host','mask>15','lease.same_lifetime','expanded_boxes_ready_mask=0','native_guest_role_current(lease)','expanded_boxes_ready_mask=mask',
-        'prior->expanded_boxes','native_guest_action_upgrade_attempts>=12','na::gear_box_upgrade_candidate','na::gear_box_candidate(attempts)',
+        'prior->jacket_drop','native_guest_action_upgrade_attempts>=15','na::jacket_drop_upgrade_candidate','na::jacket_drop_candidate(attempts)',
         'value.jacket_pickup_available=false;value.box_mask=0','!na::action_available(verb,*view)',
         'action_jacket_current(row.first,row.second,now)','action_expanded_boxes_mask(row.first,row.second,now)&na::expanded_box_bit(a.pending->verb)',
         'const na::Accepted accepted','!value.jacket_known','!value.native_jacket_pickup','!value.native_box_code','a.deferred=*request','complete_native_guest_action','matches_verb(a.deferred->verb,value)')

@@ -19,10 +19,10 @@ game=engine/'src/xrGame'
 assert set(out)=={path,game/'ai/stalker/ai_stalker.h',game/'ai/stalker/ai_stalker.cpp',game/'stalker_alife_actions.cpp',game/'object_actions.cpp',game/'WeaponMagazined.h',game/'WeaponMagazined.cpp',game/'ai/monsters/basemonster/base_monster.h',game/'ai/monsters/basemonster/base_monster_startup.cpp',game/'ai/monsters/basemonster/base_monster_think.cpp',game/'ai/monsters/basemonster/base_monster.cpp',game/'ai/monsters/control_animation.h',game/'ai/monsters/control_animation.cpp',game/'ai/monsters/control_animation_base.h',game/'ai/monsters/control_animation_base.cpp'}
 source=out[path]
 assert path.read_bytes()==before
-assert source.count(b'oxrmp::managed_ai_attention_native::look(object(), oxrmp_point)')==1
+assert source.count(b'oxrmp::managed_ai_attention_native::sight_look(object(), oxrmp_point)')==1
 old=b'    else\n        object().sight().SetLessCoverLook(m_object->ai_location().level_vertex(), m_path);'
 section=source.split(b'void CSightAction::execute_cover()')[1].split(b'void CSightAction::execute_search()')[0]
-assert section.index(old)<section.index(b'managed_ai_attention_native::look')<section.index(b'#ifdef SIGHT_TEST')
+assert section.index(old)<section.index(b'managed_ai_attention_native::sight_look')<section.index(b'#ifdef SIGHT_TEST')
 assert b'if (m_sight_type == SightManager::eSightTypeCover && !m_torso_look && m_path)' in section
 assert b'SetPointLookAngles(oxrmp_point' in section and b'SetFirePointLookAngles' not in section
 new=(root/'adapters/openxray16/managed_ai_attention_native.hpp').read_text()
@@ -164,7 +164,7 @@ stock_view=new.split('std::optional<policy::View> stock_view(')[1].split('std::o
 for fact in ('npc.memory().visual().enabled()','npc.update_range_fov(range,fov,initial_range,initial_fov)',
              'params.m_min_view_distance','params.m_max_view_distance'):
     assert fact in stock_view, fact
-assert 'direct_guest_view(npc,guest,facts,24.)' in new
+assert 'direct_guest_view(npc,guest,facts,hostile?24.:8.,purpose)' in new
 assert 'direct_guest_view(monster,guest,facts,8.)' in new and 'direct_guest_view(monster,guest,facts,24.)' in new
 stock_custom=(game/'CustomMonster.cpp').read_text(encoding='utf-8-sig')
 weather=stock_custom.split('void CCustomMonster::update_range_fov(')[1].split('void CCustomMonster::eye_pp_s1()')[0]
@@ -187,7 +187,7 @@ for fact in ('monster.anim().m_tAction!=ACT_STAND_IDLE','monster.anim().has_over
              'monster.control().is_captured_pure()','monster.com_man().ta_is_active()','monster.com_man().is_jumping()',
              'monster.m_controlled&&monster.m_controlled->is_under_control()','eStateRest_Idle||state==eStateRest_LookOpenPlace',
              'current_incarnation(monster,false,*source)','source->owns(monster,false)','row->m_bALifeControl','row->m_bOnline',
-             'monster.EnemyMan.is_enemy(&guest)','managed_relation::monster_matches(guest,*seed)','guest.spatial.node_ptr',
+             'monster.EnemyMan.is_enemy(&guest)','managed_relation::monster_matches(guest,*seed)','exact_frame_body(guest,entity,pose,solved,frame)',
              'direct_guest_view(monster,guest,facts,24.)','idle_look()'):
     assert fact in notice, fact
 for forbidden in ('ACT_ATTACK','set_target_point','record_managed_melee','set_action(','EnemyMan.add_enemy','EnemyMemory.add_enemy','script_enemy('):

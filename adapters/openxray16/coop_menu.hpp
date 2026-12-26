@@ -256,6 +256,16 @@ public:
                     // an unpaired spectator or send a pending control wish.
                     denied=static_surface::native_managed_requested()&&(!ticket||!ticket->authorize_initial_pairing());
                     if(!denied)queued=static_surface::queue(std::move(ticket),*asset_);
+                    // The title verified this exact port and accepted the
+                    // restricted queue. Its Ticket owns an independent Probe,
+                    // not the ordinary bridge socket. Remember only a
+                    // successful managed Join in the owner-thread settings;
+                    // automatic rejoin otherwise compares the acknowledged
+                    // Origin to stale launch/default settings. No Ready or
+                    // profile creation, and no setting change on refusal.
+                    if(queued&&static_surface::native_managed_requested()){
+                        cfg.shared_campaign=true;menu_session::select(cfg);
+                    }
                 }
                 revoke_surface();if(!queued)status_->SetText(denied?dropin_menu::managed_join_refused(ru_):dropin_menu::message(dropin_menu::Result::changed,ru_));
                 return;

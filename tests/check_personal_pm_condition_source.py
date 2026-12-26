@@ -15,7 +15,7 @@ ordered(p,'inline std::optional<Record> decode(','b[4]!=1&&b[4]!=2&&b[4]!=3&&b[4
 store=read('core/src/personal_profile_store.cpp')
 assert 'retains_condition_knowledge(old->state,*next)' in store and 'retains_condition_knowledge(prior->state,member.state)' in store
 h=read('adapters/openxray16/managed_supply_checkpoint.hpp')
-ordered(h,'inline bool closed_pm_continuity(','old_pm==prior.items.end()','pm==audited.items.end()||pm->id!=old_pm->id','condition_float(*old_pm)','*value>*old_value','old_box==prior.items.end()||box->id!=old_box->id||box->count>old_box->count','old_pm->rounds','pm->rounds','after<=before','bool retire(','retains_condition_knowledge','closed_pm_continuity(captured_?*captured_:base_->member.state,audited)','captured_=audited','snapshot_live(','retains_condition_knowledge','closed_pm_continuity(captured_?*captured_:base_->member.state,audited)','durable.member.expected_revision,audited')
+ordered(h,'inline bool closed_pm_continuity(','old_pm==prior.items.end()','pm==audited.items.end()||pm->id!=old_pm->id','condition_float(*old_pm)','*value>*old_value','old_box==prior.items.end()||box->id!=old_box->id||box->count>old_box->count','old_pm->rounds','pm->rounds','after<=before','bool retire(','retains_condition_knowledge','closed_pm_continuity(captured_?*captured_:base_->member.state,audited,&jacket_expected_)','captured_=audited','snapshot_live(','retains_condition_knowledge','closed_pm_continuity(captured_?*captured_:base_->member.state,audited,&jacket_expected_)','durable.member.expected_revision,audited')
 for src in ('managed_pm_reload.hpp','managed_pm_hand.hpp'):
     s=read('adapters/openxray16/'+src)
     assert 'before' in s and 'condition_bits=' not in s

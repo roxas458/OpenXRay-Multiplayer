@@ -6,10 +6,14 @@
 #include <algorithm>
 namespace oxrmp::managed_ai_attention {
 using Vec=std::array<double,3>;
+enum class Purpose {hostile_action,stock_sight};
 struct IdleFacts {
-    bool host{},exact_npc{},free_idle{},no_enemy{},no_script{},no_conversation{},hostile{},exact_body{};
+    bool host{},exact_npc{},free_idle{},no_enemy{},no_script{},no_conversation{},hostile{},exact_body{},nonhostile{},primary_visible{};
 };
-inline bool eligible(const IdleFacts& f){return f.host&&f.exact_npc&&f.free_idle&&f.no_enemy&&f.no_script&&f.no_conversation&&f.hostile&&f.exact_body;}
+inline bool eligible(const IdleFacts& f,Purpose purpose=Purpose::hostile_action){
+    const bool relation=(f.hostile&&!f.nonhostile)||(purpose==Purpose::stock_sight&&f.nonhostile&&!f.hostile&&!f.primary_visible);
+    return f.host&&f.exact_npc&&f.free_idle&&f.no_enemy&&f.no_script&&f.no_conversation&&relation&&f.exact_body;
+}
 struct View {
     Vec eye,forward;double fov_degrees,range;
     // Actual visual-memory edge range (stock linear angular falloff). No
@@ -46,8 +50,8 @@ inline std::optional<Ray> cone(const View& v,const Vec& center,double radius){
 // intersection and ordinary-world obstruction test. No hit or target is
 // synthesized from a radius, guessed location or network coordinate.
 template<class ActualIntersection,class ActualBlocked>
-std::optional<Vec> observe(const IdleFacts& facts,const View& view,const Vec& center,double radius,ActualIntersection intersect,ActualBlocked blocked){
-    if(!eligible(facts))return {};
+std::optional<Vec> observe(const IdleFacts& facts,const View& view,const Vec& center,double radius,ActualIntersection intersect,ActualBlocked blocked,Purpose purpose=Purpose::hostile_action){
+    if(!eligible(facts,purpose))return {};
     const auto ray=cone(view,center,radius);if(!ray)return {};
     const auto hit=intersect(*ray);
     if(!hit||!std::isfinite(*hit)||*hit<=.05||*hit<ray->distance-radius-.05||*hit>ray->range||blocked(*ray,*hit))return {};
