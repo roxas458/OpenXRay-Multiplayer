@@ -13,7 +13,14 @@ ordered(core,"class Ballot","request(","answer(","begin(","finish(")
 assert "std::chrono::seconds(30)" in core and "hours<=24" in core
 impl=read("net/src/native_party_sleep_impl.inc")
 ordered(impl,"sleep_only_socket","host->peerCount","ENET_PEER_STATE_DISCONNECTED")
-ordered(impl,"service_native_party_sleep","sleep_host_ack","same_ack","Op::subscribe","ballot.answer")
+# Reliable vote retention crosses only a transient issued-ACK gap. New
+# subscription still needs current ACK; the retained decision is one exact
+# actual issued copy and must wait for an independent fresh admitted ACK.
+ordered(core,"class Ballot","retain_answer(","confirm_answer(")
+ordered(impl,"sleep_answer_issued","sleep_only_socket","host_role_live","role.issued")
+ordered(impl,"flush_native_party_sleep","ballot.expire","sleep_host_ack","ballot.confirm_answer")
+ordered(impl,"service_native_party_sleep","sleep_host_ack","Op::subscribe","same_ack","sleep_answer_issued","ballot.retain_answer")
+assert "Ballot" in core and "pending_answer_.reset()" in core
 assert "action_guest_retained" in impl and "probe_control_room(peer" in impl
 ep=read("net/src/native_party_sleep_endpoint.inc")
 ordered(ep,"request_native_party_sleep","native_guest_only_party_member","sleep_mutation_clear","ballot.request")
@@ -34,3 +41,5 @@ for name in ("OV16 exact sleep subscription","one deliberate guest decline","own
 pure=read("tests/native_party_sleep.cpp")
 assert "ballot.expire(time+seconds(90),false);CHECK(ballot.blocked())" in pure
 assert "!ballot.answer(answer.state,time+seconds(101))" in pure
+
+assert 'delayed.retain_answer' in pure and 'delayed.confirm_answer' in pure and 'seconds(40)' in pure

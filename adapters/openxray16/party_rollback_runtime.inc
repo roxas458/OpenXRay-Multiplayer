@@ -219,7 +219,7 @@ host_only_rollback::Life observer_life(float hp)noexcept{
     return host_only_rollback::Life::unknown;
 }
 host_save_baseline::Context host_context(){
-    if(r.managed_frozen||managed_clock_change::checkpoint_blocked()||native::ordinary_host_pending()||!safe_save()||manual.held||r.busy||r.committed||r.ticket||r.unmanaged_load||!matching_host_actor())return {};
+    if(r.managed_frozen||managed_clock_change::checkpoint_blocked()||managed_scripted_emission::checkpoint_faulted()||native::ordinary_host_pending()||!safe_save()||manual.held||r.busy||r.committed||r.ticket||r.unmanaged_load||!matching_host_actor())return {};
     return {campaign_world::capture(),r.epoch,r.level};
 }
 void command(const RescueFrame& f){
@@ -306,7 +306,11 @@ static bool native_checkpoint_inputs_blocked(bool sleep_preflight) noexcept {
     // condition state remains fenced even across transient transport loss.
     if(menu_session::wants_campaign()&&managed_clock_change::checkpoint_blocked())return true;
     if(menu_session::wants_campaign()&&managed_sleep::busy())return true;
+    // A native pulse already entered the actual condition commit. Its
+    // uncertain postcondition survives even if managed_emission_fault could
+    // not borrow/fence the old endpoint and bind() replaced Runtime.
     if(managed_scripted_emission::ledger().busy()||managed_scripted_emission::psychic_ledger().busy())return true;
+    if(menu_session::wants_campaign()&&managed_scripted_emission::checkpoint_faulted())return true;
     if(native::is_host()&&native::shared_campaign()&&managed_guest_attribution::ledger().blocked())return true;
     if(pending_inventory::managed_world_drop_blocked())return true;
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
@@ -1134,7 +1138,7 @@ void event_ended(std::uint64_t ticket) noexcept{
 void reset() noexcept{using namespace impl;personal_checkpoint_native::finish(false);owner_epoch=0;fence_local();if(observer_recovery.fenced())private_loaded.clear();observer_recovery.clear();observer_actor_until=0;try{if(uncertain_departure())lock();r=Runtime{};}catch(...){r.ticket=0;r.authorized=false;}}
 bool recovery_required() noexcept {
     using namespace impl;
-    return menu_session::wants_campaign() && (loaded_registry_bad || r.managed_frozen || managed_clock_change::checkpoint_blocked() || managed_sleep::faulted() || (native::is_host()&&native::shared_campaign()&&managed_guest_attribution::ledger().faulted()) || bool(manual.held) || observer_recovery.fenced() || (!session()&&uncertain_departure()));
+    return menu_session::wants_campaign() && (loaded_registry_bad || r.managed_frozen || managed_clock_change::checkpoint_blocked() || managed_scripted_emission::checkpoint_faulted() || managed_sleep::faulted() || (native::is_host()&&native::shared_campaign()&&managed_guest_attribution::ledger().faulted()) || bool(manual.held) || observer_recovery.fenced() || (!session()&&uncertain_departure()));
 }
 bool blocks_travel() noexcept {
     using namespace impl;
@@ -1176,6 +1180,15 @@ void tick(){
     if(!bind()){if(r.epoch)reset();return;}
     owner_epoch=(native::is_host()&&session())?r.epoch:0;
     const auto t=now();
+    // Reconcile the persistent native history fault to this actual owner
+    // immediately after a transport rebind. This revokes stale offers, never
+    // invents a terminal edge, and leaves an existing verified rollback
+    // request untouched. Only the completed native stock load clears it.
+    if(native::is_host()&&managed_scripted_emission::checkpoint_faulted()&&!r.managed_frozen){
+        r.managed_frozen=r.managed_revoke=true;r.managed_schedule=false;
+        try{notify("Scripted emission result could not be verified. Load the previous verified host checkpoint.",
+                   u8"Результат сценарного выброса не подтверждён. Загрузите предыдущее проверенное сохранение хоста.");}catch(...){}
+    }
     if(r.managed_revoke){r.managed_revoke=false;fence_local();r.baseline.clear();}
     if(native::ordinary_host_pending()){
         if(observer_recovery.awaiting_live()){

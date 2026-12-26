@@ -46,5 +46,32 @@ int main(){
     CHECK(ballot.answer({3,24,ns::Vote::declined},time+seconds(133))&&!ballot.begin(3,time+seconds(134)));
     CHECK(ballot.request(4,4,time+seconds(135)));
     ballot.expire(time+seconds(136),false);CHECK(!ballot.blocked()&&!ballot.begin(4,time+seconds(137)));
+    // A real vote may arrive after its grant's short issued-ACK age, while
+    // the same installed owner remains live. Retain the single answer only;
+    // another independently admitted ACK must cover its original grant.
+    ns::Ballot delayed;
+    auto received=answer;received.sequence=0;received.state={1,8,ns::Vote::consented};
+    ++received.ack.sequence;++received.ack.solved.step;
+    auto issued=received.ack;issued.op=nr::Op::grant;
+    CHECK(delayed.request(1,8,time));
+    auto unrelated=issued;++unrelated.scope.identity.birth;
+    CHECK(!delayed.retain_answer(received,unrelated,time+seconds(1)));
+    CHECK(delayed.retain_answer(received,issued,time+seconds(1)));
+    auto contrary=received;contrary.state.vote=ns::Vote::declined;
+    CHECK(!delayed.retain_answer(contrary,issued,time+seconds(1)));
+    CHECK(!delayed.confirm_answer(ack,time+seconds(2))&&!delayed.begin(1,time+seconds(2)));
+    auto renewed=received.ack;++renewed.sequence;++renewed.solved.step;
+    CHECK(delayed.confirm_answer(renewed,time+seconds(2))&&delayed.begin(1,time+seconds(2)));
+    CHECK(!delayed.confirm_answer(renewed,time+seconds(3))&&delayed.finish(1,true));
+    // A pending vote never moves its original host deadline, and a new
+    // ticket/party cannot inherit the retained decision.
+    received.state={2,8,ns::Vote::consented};
+    CHECK(delayed.request(2,8,time+seconds(10))&&delayed.retain_answer(received,issued,time+seconds(39)));
+    CHECK(!delayed.confirm_answer(renewed,time+seconds(40))&&!delayed.blocked());
+    CHECK(delayed.request(3,8,time+seconds(41))&&!delayed.confirm_answer(renewed,time+seconds(42)));
+    received.state={3,8,ns::Vote::declined};
+    CHECK(delayed.retain_answer(received,issued,time+seconds(42)));
+    delayed.expire(time+seconds(43),false);
+    CHECK(!delayed.confirm_answer(renewed,time+seconds(44))&&delayed.state().vote==ns::Vote::cancelled);
     return 0;
 }

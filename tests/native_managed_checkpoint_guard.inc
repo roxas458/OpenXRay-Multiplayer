@@ -199,6 +199,23 @@ int main(int argc,char** argv){
     clock_role.retire();native::host=false;
     CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);native::host=true;
     managed_clock_change::reset_stock_world(); // controlled fixture world reset only
+    // Actual started-but-uncertain original pulse: the old callback lost
+    // transport authority, so managed_frozen intentionally remains false.
+    // The independently stored native history must still reject both save
+    // and its dedicated sleep preflight before querying a new owner row.
+    namespace se=managed_scripted_emission;
+    se::native_load_completed();
+    const se::Pulse pulse{{owner.epoch,owner.level,owner.world_epoch,9,se::native_load_serial()},
+        1,0,"fx_blowout_day",.015f,se::Kind::original_telepatic,7,5000};
+    CHECK(se::psychic_ledger().begin(pulse));se::psychic_ledger().fault(pulse);
+    CHECK(!r.managed_frozen&&se::checkpoint_faulted());
+    CHECK(party_rollback::native_write_blocked()&&party_rollback::native_sleep_preflight_blocked()&&registry.verifies==0);
+    native::host=false;
+    CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);native::host=true;
+    auto reopened=pulse;++reopened.world.epoch;++reopened.world.scene;++reopened.serial;++reopened.stock_game;
+    CHECK(!se::psychic_ledger().begin(reopened));
+    se::native_load_completed(); // verified stock reconstruction double
+    CHECK(!se::checkpoint_faulted()&&!r.managed_frozen);
     loaded_registry_bad=true;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);
     loaded_registry_bad=false;
     pending_inventory::world_drop_pending=true;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);

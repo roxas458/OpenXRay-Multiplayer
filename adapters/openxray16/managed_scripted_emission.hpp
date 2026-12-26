@@ -61,14 +61,29 @@ inline std::optional<Readback> expected(const Condition& c,float loss)noexcept{
 // ID never starts again. Only a genuinely newer stock scene or successful
 // ALife load/new game permits a distinct pulse history.
 class Ledger final {
-    std::optional<Pulse> last_;Result result_=Result::unavailable;bool busy_{};
+    std::optional<Pulse> last_;Result result_=Result::unavailable;std::atomic<bool> busy_{false};
     std::optional<Readback> health_;
+    // The failed stock-history witness is independent of the current role,
+    // transport gate and writer thread. Only a genuinely new completed
+    // ALife reader/new-game serial can make that uncertain history obsolete.
+    std::atomic<std::uint64_t> fault_load_{0};
 public:
-    bool busy()const noexcept{return busy_;}
+    bool busy()const noexcept{return busy_.load(std::memory_order_acquire);}
+    bool faulted_history(std::uint64_t load)const noexcept{
+        const auto fault=fault_load_.load(std::memory_order_acquire);
+        return fault&&(!load||load<=fault);
+    }
     std::optional<Result> replay(const Pulse& p)const noexcept{
-        if(!valid(p)||busy_)return Result::unavailable;
+        if(!valid(p)||busy())return Result::unavailable;
         if(!last_)return {};
-        if(!p.world.same_history(last_->world))return p.world.newer_history(last_->world)?std::nullopt:std::optional<Result>{Result::unavailable};
+        if(!p.world.same_history(last_->world)){
+            if(!p.world.newer_history(last_->world))return Result::unavailable;
+            // A new native Level birth can precede a completed stock load.
+            // It is not proof of recovery from an uncertain effect in the
+            // old stock history, so a later valid pulse cannot heal the fault.
+            if(faulted_history(p.world.load))return Result::recovery;
+            return {};
+        }
         if(result_==Result::recovery)return Result::recovery;
         if(p.serial<last_->serial)return Result::unavailable;
         if(p.serial==last_->serial)return p.same_event(*last_)?result_:Result::unavailable;
@@ -78,20 +93,31 @@ public:
     }
     bool begin(const Pulse& p){
         if(replay(p))return false;
-        last_=p;result_=Result::unavailable;health_.reset();busy_=true;return true;
+        last_=p;result_=Result::unavailable;health_.reset();busy_.store(true,std::memory_order_release);return true;
     }
     bool sheltered(const Pulse& p)noexcept{
-        if(!busy_||!last_||!(*last_==p))return false;
-        busy_=false;result_=Result::sheltered;return true;
+        if(!busy()||!last_||!(*last_==p))return false;
+        result_=Result::sheltered;busy_.store(false,std::memory_order_release);return true;
     }
     bool applied(const Pulse& p,const Readback& hp)noexcept{
-        if(!busy_||!last_||!(*last_==p)||!std::isfinite(hp.before)||hp.before<=0.f||hp.before>1.f||
+        if(!busy()||!last_||!(*last_==p)||!std::isfinite(hp.before)||hp.before<=0.f||hp.before>1.f||
            !std::isfinite(hp.after)||hp.after<-.01f||hp.after>hp.before||!std::isfinite(hp.invulnerable))return false;
-        health_=hp;busy_=false;result_=Result::applied;return true;
+        health_=hp;result_=Result::applied;busy_.store(false,std::memory_order_release);return true;
     }
-    void fault(const Pulse& p)noexcept{if(last_&&*last_==p){busy_=false;result_=Result::recovery;health_.reset();}}
+    void fault(const Pulse& p)noexcept{
+        if(last_&&*last_==p){
+            // Store before releasing busy: an independent writer must see
+            // the failed history even if the old transport cannot be fenced.
+            fault_load_.store(p.world.load,std::memory_order_release);
+            result_=Result::recovery;health_.reset();busy_.store(false,std::memory_order_release);
+        }
+    }
     std::optional<Readback> readback(const Pulse& p)const noexcept{return last_&&p.same_event(*last_)&&result_==Result::applied?health_:std::nullopt;}
 };
 inline Ledger& ledger(){static Ledger value;return value;}
 inline Ledger& psychic_ledger(){static Ledger value;return value;}
+inline bool checkpoint_faulted()noexcept{
+    const auto load=native_load_serial();
+    return ledger().faulted_history(load)||psychic_ledger().faulted_history(load);
+}
 }

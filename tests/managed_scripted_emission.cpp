@@ -5,7 +5,7 @@ using namespace oxrmp::managed_scripted_emission;
 #define CHECK(x) do{if(!(x))return __LINE__;}while(false)
 int main(){
     Pulse p{{9,16,3,11,2},1,17,"local_reviewed_wfx",.5f};Ledger book;
-    CHECK(valid(p)&&!book.replay(p)&&book.begin(p)&&!book.begin(p));
+    CHECK(valid(p)&&!book.faulted_history(0)&&!book.replay(p)&&book.begin(p)&&!book.begin(p));
     CHECK(book.sheltered(p)&&book.replay(p)==Result::sheltered&&!book.begin(p));
     auto altered=p;altered.loss=.6f;CHECK(book.replay(altered)==Result::unavailable&&!book.begin(altered));
     auto next=p;++next.serial;CHECK(book.begin(next)&&book.busy());
@@ -26,9 +26,11 @@ int main(){
     auto fault=death;++fault.serial;CHECK(book.begin(fault));book.fault(fault);CHECK(book.replay(fault)==Result::recovery&&!book.busy());
     auto blocked=fault;++blocked.serial;CHECK(!book.begin(blocked));
     auto fence=fault;++fence.world.generation;fence.serial=1;CHECK(book.replay(fence)==Result::recovery&&!book.begin(fence));
-    auto world=fault;++world.world.scene;world.serial=1;CHECK(book.begin(world)&&book.sheltered(world));
-    CHECK(book.replay(fault)==Result::unavailable&&!book.begin(fault));
-    auto restored=world;++restored.world.load;CHECK(book.begin(restored)&&book.sheltered(restored)); // real in-place stock load
+    CHECK(book.faulted_history(0)&&book.faulted_history(fault.world.load)&&!book.faulted_history(fault.world.load+1));
+    auto world=fault;++world.world.scene;world.serial=1;
+    CHECK(book.replay(world)==Result::recovery&&!book.begin(world)); // new Level birth is not a completed native load
+    auto restored=world;++restored.world.load;CHECK(book.begin(restored)&&book.sheltered(restored)); // real stock load
+    CHECK(!book.faulted_history(restored.world.load)&&book.replay(fault)==Result::unavailable&&!book.begin(fault));
     CHECK(book.replay(world)==Result::unavailable&&!book.begin(world));
     CHECK(native_load_serial()==0);native_load_completed();CHECK(native_load_serial()==1);native_load_completed();CHECK(native_load_serial()==2);
     c.hp=.5f;c.invulnerable=12.f;auto shield=expected(c,1.f);CHECK(shield&&shield->after==c.hp);
@@ -62,6 +64,15 @@ int main(){
     auto reopened_psi=new_tick;++reopened_psi.world.epoch;CHECK(psyche.replay(reopened_psi)==Result::applied&&!psyche.begin(reopened_psi));
     auto stale=duplicate;++stale.world.epoch;CHECK(!psyche.begin(stale));
     auto restored_psi=psychic;++restored_psi.world.load;CHECK(psyche.begin(restored_psi)&&psyche.sheltered(restored_psi));
+    // A settled transport can be replaced while the actual original pulse
+    // is still uncertain. No subsequent pulse in this stock history clears it.
+    auto failed_psi=restored_psi;++failed_psi.serial;++failed_psi.stock_game;
+    CHECK(psyche.begin(failed_psi));psyche.fault(failed_psi);
+    CHECK(psyche.faulted_history(failed_psi.world.load));
+    auto replacement=failed_psi;++replacement.world.epoch;++replacement.world.scene;replacement.serial=1;
+    CHECK(psyche.replay(replacement)==Result::recovery&&!psyche.begin(replacement));
+    ++replacement.world.load;
+    CHECK(!psyche.faulted_history(replacement.world.load)&&psyche.begin(replacement)&&psyche.sheltered(replacement));
     CHECK(!adapter::adapt_atmosfear(std::string(adapter::atmosfear_bytes,'x'),adapter::atmosfear_sha1));
     CHECK(!adapter::exact_config(std::string(adapter::config_bytes,'x'),adapter::config_sha1));
     CHECK(adapter::fingerprint("hello")==UINT64_C(0xa430d84680aabd0b));

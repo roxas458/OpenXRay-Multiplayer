@@ -62,6 +62,11 @@ inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
 // A timeout never finishes or silently releases an executing stock sleep.
 class Ballot {
     State state_{};Clock::time_point started_{};
+    std::optional<Frame> pending_answer_;
+    bool matches_answer(const State& vote)const noexcept{
+        return state_.vote==Vote::pending&&vote.ticket==state_.ticket&&vote.hours==state_.hours&&
+            (vote.vote==Vote::consented||vote.vote==Vote::declined);
+    }
 public:
     const State& state()const noexcept{return state_;}
     bool blocked()const noexcept{return active(state_.vote);}
@@ -71,18 +76,33 @@ public:
     }
     void expire(Clock::time_point now,bool same_party){
         if(state_.vote==Vote::pending||state_.vote==Vote::consented)
-            if(!same_party||current(now)==Vote::cancelled)state_.vote=Vote::cancelled;
+            if(!same_party||current(now)==Vote::cancelled){state_.vote=Vote::cancelled;pending_answer_.reset();}
     }
     bool request(std::uint64_t ticket,std::uint8_t hours,Clock::time_point now){
         expire(now,true);
         if(blocked()||!ticket||ticket<=state_.ticket||!valid_hours(hours))return false;
-        state_={ticket,hours,Vote::pending};started_=now;return true;
+        pending_answer_.reset();state_={ticket,hours,Vote::pending};started_=now;return true;
     }
     bool answer(const State& vote,Clock::time_point now){
         expire(now,true);
-        if(state_.vote!=Vote::pending||vote.ticket!=state_.ticket||vote.hours!=state_.hours||
-           (vote.vote!=Vote::consented&&vote.vote!=Vote::declined))return false;
+        if(pending_answer_||!matches_answer(vote))return false;
         state_.vote=vote.vote;return true;
+    }
+    // The host transport already checked the sole live original socket and
+    // found a real issued grant copy. Retain the answer without admitting a
+    // vote or advancing its original host deadline. Only a fresh actual ACK
+    // covering that grant may settle it; a different decision never replaces it.
+    bool retain_answer(const Frame& f,const nr::Frame& issued,Clock::time_point now){
+        expire(now,true);
+        if(pending_answer_||!valid(f)||f.op!=Op::answer||!matches_answer(f.state)||
+           !nr::valid(issued)||issued.op!=nr::Op::grant||!follows(f.ack,issued)||!follows(issued,f.ack))return false;
+        pending_answer_=f;return true;
+    }
+    bool confirm_answer(const nr::Frame& current_ack,Clock::time_point now){
+        expire(now,true);
+        if(!pending_answer_||!nr::valid(current_ack)||current_ack.op!=nr::Op::acknowledge||
+           !follows(pending_answer_->ack,current_ack))return false;
+        const auto vote=pending_answer_->state;pending_answer_.reset();return answer(vote,now);
     }
     bool begin(std::uint64_t ticket,Clock::time_point now){
         expire(now,true);
@@ -91,7 +111,7 @@ public:
     }
     bool finish(std::uint64_t ticket,bool committed){
         if(ticket!=state_.ticket||!active(state_.vote)||(committed&&state_.vote!=Vote::executing))return false;
-        state_.vote=committed?Vote::committed:Vote::cancelled;return true;
+        pending_answer_.reset();state_.vote=committed?Vote::committed:Vote::cancelled;return true;
     }
 };
 class Mirror{

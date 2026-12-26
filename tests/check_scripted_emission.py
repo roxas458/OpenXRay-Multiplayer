@@ -43,6 +43,23 @@ assert 'p.serial<last_->serial' in ledger and 'p.same_event(*last_)?result_' in 
 assert 'p.world.same_history(last_->world)' in ledger and 'p.world.newer_history(last_->world)' in ledger
 assert 'scene>=b.scene&&load>=b.load&&(scene>b.scene||load>b.load)' in ledger
 assert 'p.world.transport_current(last_->world)' in ledger
+# An actual attempted effect can fault after the old transport/ground gate
+# closes. Runtime::managed_frozen is link-scoped; the native ledger's failed
+# load serial must independently guard all shared persistence and recovery.
+assert 'std::atomic<std::uint64_t> fault_load_' in ledger and 'std::atomic<bool> busy_' in ledger
+ordered(ledger[ledger.index('void fault('):], 'fault_load_.store(p.world.load', 'busy_.store(false,std::memory_order_release)')
+ordered(ledger,'bool faulted_history(', 'if(!p.world.same_history(last_->world))', 'faulted_history(p.world.load)', 'void fault(', 'fault_load_.store(p.world.load', 'inline bool checkpoint_faulted()')
+assert 'return fault&&(!load||load<=fault);' in ledger
+assert 'ledger().faulted_history(load)||psychic_ledger().faulted_history(load)' in ledger
+host_context=recovery[recovery.index('host_save_baseline::Context host_context()'):recovery.index('void command(')]
+write_guard=recovery[recovery.index('static bool native_checkpoint_inputs_blocked('):recovery.index('bool native_custody_clear()')]
+required=recovery[recovery.index('bool recovery_required() noexcept'):recovery.index('bool blocks_travel()')]
+assert 'managed_scripted_emission::checkpoint_faulted()' in host_context
+ordered(write_guard,'managed_scripted_emission::ledger().busy()||managed_scripted_emission::psychic_ledger().busy()', 'menu_session::wants_campaign()&&managed_scripted_emission::checkpoint_faulted()', 'native_guest_host_runtime::checkpoint_clear()')
+assert 'managed_scripted_emission::checkpoint_faulted()' in required
+owner_tick=recovery[recovery.index('void tick(){'):]
+ordered(owner_tick,'if(native::is_host()&&managed_scripted_emission::checkpoint_faulted()&&!r.managed_frozen)', 'r.managed_frozen=r.managed_revoke=true', 'if(r.managed_revoke)')
+
 assert 'private_route_native::scene_serial(scene),se::native_load_serial()' in pulse
 assert 'private_route_native::scene_serial(scene)!=pulse.world.scene||se::native_load_serial()!=pulse.world.load' in pulse
 history=recovery[recovery.index('void managed_emission_native_history_loaded() noexcept'):recovery.index('void managed_emission_fault(')]
