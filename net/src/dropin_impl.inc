@@ -113,7 +113,7 @@ struct NativeGuestStage {
         Clock::time_point verified_at{},sent_at{};bool retired{},withdrawn{},path_requested{},psy_requested{};
     } solved_body;
     struct CombatStage {
-        std::optional<native_combat::Scope> request;bool timed{},shots_requested{},shots_disposable{};std::uint64_t shot_cursor{};
+        std::optional<native_combat::Scope> request;bool timed{},shots_requested{},shots_disposable{},reload_phase{};std::uint64_t shot_cursor{};
         std::optional<native_combat::Rows> last;std::optional<native_combat::Scope> last_scope;
         std::uint32_t sequence{};Clock::time_point sent{},considered{};
     } combat;

@@ -51,7 +51,8 @@ public:
     edit('stalker_animation_manager.h',[
         (b'#include "xrCommon/xr_deque.h"',b'#include "xrCommon/xr_deque.h"\n#include <array>'),
         (b'    void assign_bone_callbacks();',b'''    void assign_bone_callbacks();
-    bool OXRMP_ObserveOrdinarySight(IKinematics&,std::array<u16,3>&,std::array<Fmatrix,3>&) const;''')])
+    bool OXRMP_ObserveOrdinarySight(IKinematics&,std::array<u16,3>&,std::array<Fmatrix,3>&) const;
+    bool OXRMP_ObserveOrdinaryReload(const CWeapon&,IKinematicsAnimated&,MotionID,const CBlend*) const;''')])
     edit('stalker_animation_callbacks.cpp',[
         (b'void CStalkerAnimationManager::assign_bone_callbacks()',b'''bool CStalkerAnimationManager::OXRMP_ObserveOrdinarySight(IKinematics& k,std::array<u16,3>& ids,std::array<Fmatrix,3>& rotations) const
 {
@@ -87,6 +88,41 @@ public:
 }
 
 void CStalkerAnimationManager::assign_bone_callbacks()''')])
+    # Read the same loaded native torso table and selected pair as the
+    # original weapon_animation reload branch. No call to a selector or
+    # manager update (both can mutate stock animation state).
+    edit('stalker_animation_torso.cpp',[
+        (b'MotionID CStalkerAnimationManager::assign_torso_animation()',b'''bool CStalkerAnimationManager::OXRMP_ObserveOrdinaryReload(const CWeapon& weapon,IKinematicsAnimated& anim,MotionID motion,const CBlend* blend) const
+{
+    if(!m_object||!m_object->getReady()||!m_object->g_Alive()||m_object->getDestroy()||
+       m_object->Visual()!=m_visual||m_skeleton_animated!=&anim||!m_data_storage||m_weapon!=&weapon||
+       weapon.H_Parent()!=m_object||!weapon.getReady()||weapon.getDestroy()||weapon.strapped_mode()||
+       weapon.GetState()!=CWeapon::eReload||m_global.animation().valid()||m_script.animation().valid()||
+       m_object->animation_movement_controlled()||!m_torso.actual()||m_torso.global_animation()||
+       m_torso.animation()!=motion||!blend||m_torso.blend()!=blend)return false;
+    const auto& inv=m_object->inventory();const auto active=inv.GetActiveSlot();
+    const auto* item=static_cast<const CInventoryItem*>(&weapon);
+    if(active==NO_ACTIVE_SLOT||active>inv.LastSlot()||inv.GetOwner()!=static_cast<const CInventoryOwner*>(m_object)||
+       inv.ItemFromSlot(active)!=item||item->CurrPlace()!=eItemPlaceSlot||item->CurrSlot()!=active||
+       item->m_pInventory!=&inv||std::count(inv.m_all.begin(),inv.m_all.end(),item)!=1)return false;
+    const auto body=body_state();const auto slot=object_slot();
+    const auto& states=m_data_storage->m_part_animations.A;
+    if(u32(body)>=states.size())return false;
+    const auto& torso=states[body].m_torso.A;
+    if(slot>=torso.size()||torso[slot].A.size()<=4)return false;
+    const auto& variants=torso[slot].A[4].A;
+    u32 index=0;
+    switch(weapon.GetReloadState())
+    {
+        case CWeapon::eSubstateReloadBegin:index=0;break;
+        case CWeapon::eSubstateReloadInProcess:index=1;break;
+        case CWeapon::eSubstateReloadEnd:index=2;break;
+        default:return false;
+    }
+    return index<variants.size()&&variants[index]==motion;
+}
+
+MotionID CStalkerAnimationManager::assign_torso_animation()''')])
     edit('stalker_alife_actions.cpp',[
         (b'#include "stalker_alife_actions.h"',b'#include "stalker_alife_actions.h"\n#include "managed_ai_attention_hooks.hpp"\n#include "xrEngine/xr_level_controller.h"'),
         (b'void CStalkerActionNoALife::initialize()\n{',b'void CStalkerActionNoALife::initialize()\n{\n    object().OXRMP_ManagedWeaponThreat(false);'),

@@ -201,6 +201,7 @@ CHECKS = (
     ("check_native_view_subscription_retry.py", ""),
     ("check_native_world_props_transport.py", ""),
     ("check_native_combat_continuity.py", ""),
+    ("check_native_reload_phase.py", "positional"),
     ("check_local_relay_source.py", ""),
     ("check_manual_shared_rejoin.py", "flag"),
     ("check_private_arrival_pin.py", "positional"),

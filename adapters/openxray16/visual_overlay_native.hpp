@@ -9,6 +9,11 @@
 #include "Include/xrRender/RenderVisual.h"
 #include "Include/xrRender/KinematicsAnimated.h"
 #include <cmath>
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+#include "ai/stalker/ai_stalker.h"
+#include "stalker_animation_manager.h"
+#include <typeinfo>
+#endif
 
 namespace oxrmp::visual_overlay {
 inline std::uint64_t observed_clip(IKinematicsAnimated& anim,MotionID id,Kind kind){
@@ -61,6 +66,40 @@ inline std::uint64_t active_clip(const CGameObject& object,Kind kind,const stock
     } capture(*a,kind,required);
     a->LL_IterateBlends(capture);return capture.seen<=64?capture.best:0;
 }
+// The phase must be the same actual reload clip on the same visual as
+// the active stock weapon sample, not the outgoing blend selected by name.
+inline std::optional<ReloadPhase> observe_reload_phase(const CGameObject& object,const CWeapon& weapon,IKinematicsAnimated& anim,std::uint64_t clip){
+    const auto motion=resolve_local_clip(anim,clip,Kind::reload);if(!motion.valid())return {};
+    auto* def=anim.LL_GetMotionDef(motion);
+    if(!def||def->bone_or_part>=MAX_PARTS||!def->StopAtEnd())return {};
+    const auto part=def->bone_or_part;
+    const auto count=anim.LL_PartBlendsCount(part);if(!count||count>32)return {};
+    const CBlend* best=nullptr;float next=0.f;
+    for(u32 n=0;n<count;++n){
+        const auto* b=anim.LL_PartBlend(part,n);
+        if(!b||b->bone_or_part!=part)return {};
+        if(b->channel)continue;
+        if(b->blend_state()==CBlend::eFREE_SLOT||!std::isfinite(b->blendAmount)||b->blendAmount<0.f||b->blendAmount>1.001f)return {};
+        if(!best||b->blendAmount>best->blendAmount){if(best)next=best->blendAmount;best=b;}
+        else next=(std::max)(next,b->blendAmount);
+    }
+    if(!best||best->blend_state()!=CBlend::eAccrue||best->motionID!=motion||!best->playing||
+       !best->stop_at_end||best->fall_at_end||best->blendAmount<.5f||best->blendAmount-next<=.05f)return {};
+    // Only the canonical ordinary NPC source currently has the exact
+    // visual census age in OV9. Its original manager must prove the current
+    // actual torso pair, cached native weapon and loaded reload substate.
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    const auto* stalker=dynamic_cast<const CAI_Stalker*>(&object);
+    if(!stalker||typeid(*stalker)!=typeid(CAI_Stalker)||!stalker->animation().OXRMP_ObserveOrdinaryReload(weapon,anim,motion,best))return {};
+#else
+    (void)object;(void)weapon;return {};
+#endif
+    const auto* root=anim.LL_GetRootMotion(motion);
+    if(!root||root->GetLength()!=best->timeTotal)return {};
+    const auto usable=(std::max)(0.f,best->timeTotal-(SAMPLE_SPF+EPS));
+    if(usable<=0.f||best->timeCurrent>usable+.00001f)return {};
+    return capture_reload_phase(best->timeCurrent,best->timeTotal,best->speed,std::uint8_t(part+1));
+}
 inline std::uint64_t actual_held_model(const CWeapon& weapon){return stock_weapon_animation::actual_held_model(weapon);}
 inline std::optional<Row> observe(const CGameObject& object,Row row,bool living){
     const auto* actual=dynamic_cast<const CEntityAlive*>(&object);
@@ -108,7 +147,11 @@ inline std::optional<Row> observe(const CGameObject& object,Row row,bool living)
         const auto health=std::uint16_t((std::max)(1L,std::lround((std::min)(1.f,hp)*1000.f)));
         const auto action=row.kind==Kind::idle&&zoom?Kind::aim:row.kind;
         const auto clip=action==Kind::aim?clip_for(action):row.clip;
-        if(health)row.actual=StockState{action,clip,mesh,health,zoom};
+        if(health){
+            row.actual=StockState{action,clip,mesh,health,zoom};
+            if(!actor&&action==Kind::reload&&clip)if(auto* anim=object.Visual()->dcast_PKinematicsAnimated())
+                row.actual->reload_phase=observe_reload_phase(object,*weapon,*anim,clip);
+        }
     }
     if(row.kind!=Kind::idle&&!row.clip)row.kind=Kind::idle; // legacy v2/v3 unchanged
     return valid(row)?std::optional<Row>(row):std::nullopt;

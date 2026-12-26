@@ -64,6 +64,24 @@ carry precisely their original layout and reject the new local aim kind.
   action. Missing or unsupported local prop/clip/part hides that action;
   ordinary legacy locomotion remains available without admitting it.
   Settled native corpse precedence and exact timed shot receipt stay intact.
+* The optional OV9 op10/11 projection now carries one actual finite
+  reload phase with its exact canonical ordinary NPC held/action row.
+  The pinned native stalker manager must read back the same current
+  weapon, actual ordinary torso pair/blend and loaded reload-substate
+  table entry, excluding outgoing/ambiguous, scripted or global blends.
+  The detached rig independently verifies the same clip, authored part,
+  duration, stopping mode and unique callback-free local action. It may
+  advance that already active visual toward the actual captured phase
+  using source age and local residence; no rewind, restart, gameplay
+  callback, weapon state or ammo mutation. This is intentionally not an
+  inferred reload from independent OV10 cycles, nor a shot event.
+  Old op1–9 and ON bytes remain unchanged; op11 is sent only after the
+  same exact owner opts in, with a 2-byte phase presence mask and six
+  extra bytes per actual phase (1193-byte worst-case packet). Timed
+  shot anchors and explicit empty death/lifetime withdrawal remain exact.
+  Story-host and managed-companion phase correction is not claimed:
+  their composite body/visual age and original action-instance source
+  need separate validation. Windows paired visual testing is pending.
 * Managed observations additionally require the Registry's checked
   synchronous `visit_managed_solved` of the exact admitted native CActor,
   lease, actual OV1 identity, native solved body and step, plus actual stock

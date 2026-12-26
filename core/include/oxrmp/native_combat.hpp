@@ -28,6 +28,7 @@ using Rows=std::vector<Row>;
 inline bool valid(const Row& r){
     if(r.domain>Domain::companion||!r.model||r.stock.kind>Kind::aim||r.stock.health>1000||r.addons>7||
        r.yaw<-18000||r.yaw>18000||!std::all_of(r.cm.begin(),r.cm.end(),[](auto n){return n>=-100000000&&n<=100000000;}))return false;
+    if(r.stock.reload_phase&&(!visual_overlay::valid(*r.stock.reload_phase)||r.stock.kind!=Kind::reload||!r.stock.clip||r.domain!=Domain::npc))return false;
     if((r.domain==Domain::host&&r.id)||(r.domain!=Domain::host&&!r.id))return false;
     if(r.domain==Domain::companion){if(!r.birth||!r.role||!r.step||r.stock.kind==Kind::death)return false;}
     else if(r.birth||r.role||r.step)return false;
@@ -72,17 +73,19 @@ inline std::optional<visual_overlay::Row> overlay(const Row& r){
     if(!r.stock.clip)out.kind=Kind::idle; // no inferred animation: real prop only
     return out; // local renderer only; legacy valid()/wire rejects Kind::aim
 }
-enum class Op:std::uint8_t {subscribe=1,snapshot=2,withdraw=3,subscribe_timed=4,timed_snapshot=5,subscribe_shots=6,shot_receipt=7,subscribe_shots_latest=8,latest_shot_receipt=9};
-inline bool subscription(Op op){return op==Op::subscribe||op==Op::subscribe_timed||op==Op::subscribe_shots||op==Op::subscribe_shots_latest;}
-// Four independent read-only negotiation lanes. Sending a packet is not
+enum class Op:std::uint8_t {subscribe=1,snapshot=2,withdraw=3,subscribe_timed=4,timed_snapshot=5,subscribe_shots=6,shot_receipt=7,subscribe_shots_latest=8,latest_shot_receipt=9,subscribe_reload_phase=10,reload_phase_snapshot=11};
+inline bool subscription(Op op){return op==Op::subscribe||op==Op::subscribe_timed||op==Op::subscribe_shots||op==Op::subscribe_shots_latest||op==Op::subscribe_reload_phase;}
+inline bool reload_phase_snapshot(Op op){return op==Op::reload_phase_snapshot;}
+inline bool timed_snapshot(Op op){return op==Op::timed_snapshot||reload_phase_snapshot(op);}
+// Five independent read-only negotiation lanes. Sending a packet is not
 // an observed host capability. A current timed image subsumes legacy base;
 // an actual latest receipt subsumes the reliable fallback, but no snapshot
 // alone proves shot presentation was requested. Never retry a shot itself.
 class SubscribeRetry final{
     struct Attempt{unsigned count{};std::uint64_t at{};};
-    std::array<Attempt,4> attempts_{};unsigned seen_{};bool retired_{};
+    std::array<Attempt,5> attempts_{};unsigned seen_{};bool retired_{};
     static constexpr unsigned lane(Op op){
-        return op==Op::subscribe?0u:op==Op::subscribe_timed?1u:op==Op::subscribe_shots_latest?2u:op==Op::subscribe_shots?3u:4u;
+        return op==Op::subscribe?0u:op==Op::subscribe_timed?1u:op==Op::subscribe_shots_latest?2u:op==Op::subscribe_shots?3u:op==Op::subscribe_reload_phase?4u:5u;
     }
 public:
     bool due(Op op,std::uint64_t now)const noexcept{
@@ -97,6 +100,7 @@ public:
         switch(accepted){
             case Op::snapshot:seen_|=1u;break;
             case Op::timed_snapshot:seen_|=3u;break;
+            case Op::reload_phase_snapshot:seen_|=19u;break;
             case Op::shot_receipt:seen_|=8u;break;
             case Op::latest_shot_receipt:seen_|=12u;break;
             case Op::withdraw:retired_=true;break;
@@ -104,16 +108,16 @@ public:
         }
     }
 };
-struct Frame {Op op;Scope scope;std::uint32_t sequence{};Rows rows;std::vector<std::uint16_t> source_age_ms{};};
+struct Frame {Op op;Scope scope;std::uint32_t sequence{};Rows rows;std::vector<std::uint16_t> source_age_ms{};std::uint16_t local_residence_ms{};};
 inline bool valid(const Frame& f){
-    if(!native_npc_identity::valid(f.scope))return false;
+    if(!native_npc_identity::valid(f.scope)||f.local_residence_ms>=view_ttl_ms||(!reload_phase_snapshot(f.op)&&f.local_residence_ms))return false;
     if(subscription(f.op))return !f.sequence&&f.rows.empty()&&f.source_age_ms.empty();
     if(f.op==Op::withdraw)return f.sequence&&f.rows.empty()&&f.source_age_ms.empty();
-    if((f.op!=Op::snapshot&&f.op!=Op::timed_snapshot)||!f.sequence||f.rows.size()>max_rows)return false;
-    if(f.op==Op::timed_snapshot){
+    if((f.op!=Op::snapshot&&!timed_snapshot(f.op))||!f.sequence||f.rows.size()>max_rows)return false;
+    if(timed_snapshot(f.op)){
         if(f.source_age_ms.size()!=f.rows.size()||std::any_of(f.source_age_ms.begin(),f.source_age_ms.end(),[](auto n){return n>=source_ttl_ms;}))return false;
     }else if(!f.source_age_ms.empty())return false;
-    for(std::size_t i=0;i<f.rows.size();++i){const auto& r=f.rows[i];if(!valid(r)||(i&&!(f.rows[i-1].key()<r.key()))||(r.domain==Domain::companion&&r.id==f.scope.grant))return false;}
+    for(std::size_t i=0;i<f.rows.size();++i){const auto& r=f.rows[i];if(!valid(r)||(r.stock.reload_phase&&!reload_phase_snapshot(f.op))||(i&&!(f.rows[i-1].key()<r.key()))||(r.domain==Domain::companion&&r.id==f.scope.grant))return false;}
     return true;
 }
 // A separate actual stock projectile creation receipt. No impact, direction,
@@ -145,30 +149,55 @@ inline std::uint64_t matching_shot(const Row* row,const ShotRows& shots){
 }
 namespace wire {
 namespace c=bootstrap::wire::codec;
-constexpr std::size_t header=87,width=84,limit=header+max_rows*(width+2);
-static_assert(limit<1200,"Both OV9 formats remain one bounded scene receipt");
+constexpr std::size_t header=87,width=84,legacy_limit=header+max_rows*(width+2);
+constexpr std::size_t phase_mask_width=2,phase_width=6,limit=legacy_limit+phase_mask_width+max_rows*phase_width;
+static_assert(max_rows<=phase_mask_width*8&&limit<1200,"All OV9 snapshot formats remain one bounded scene receipt");
 inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=3&&d[0]=='O'&&d[1]=='V'&&d[2]==9;}
 inline Bytes encode(const Frame& f){
-    if(!valid(f))return {};
+    if(!valid(f)||f.local_residence_ms)return {};
     const auto& s=f.scope;Bytes b{'O','V',9,std::uint8_t(f.op)};c::put_token(b,s.token);c::put(b,s.grant,8);c::put(b,s.world,4);c::put(b,s.actor_sequence,4);c::put(b,f.sequence,4);
     c::put(b,s.identity.id,2);c::put(b,s.identity.native_client,4);c::put(b,s.identity.birth,8);for(auto x:s.identity.member)c::put(b,x,8);
     c::put(b,f.rows.size(),1);
     for(const auto& r:f.rows){c::put(b,std::uint8_t(r.domain),1);for(auto v:{r.id,r.birth,r.role,r.step,r.model,r.held,r.stock.held_model,r.stock.clip})c::put(b,v,8);
         for(auto v:r.cm){c::put(b,std::uint32_t(v),4);}
         c::put(b,std::uint16_t(r.yaw),2);c::put(b,r.stock.health,2);c::put(b,std::uint8_t(r.stock.kind),1);c::put(b,r.addons,1);c::put(b,r.stock.zoom?1:0,1);}
-    if(f.op==Op::timed_snapshot)for(const auto age:f.source_age_ms)c::put(b,age,2);
-    return b;
+    if(timed_snapshot(f.op))for(const auto age:f.source_age_ms)c::put(b,age,2);
+    if(reload_phase_snapshot(f.op)){
+        std::uint16_t present=0;
+        for(std::size_t i=0;i<f.rows.size();++i)if(f.rows[i].stock.reload_phase)present|=std::uint16_t(1u<<i);
+        c::put(b,present,phase_mask_width);
+        for(const auto& row:f.rows)if(row.stock.reload_phase){const auto& p=*row.stock.reload_phase;
+            c::put(b,p.at_ms,2);c::put(b,p.total_ms,2);
+            c::put(b,std::uint16_t(p.speed_milli|((p.part-1u)<<13)),2);
+        }
+    }
+    return b.size()<=limit?std::move(b):Bytes{};
 }
 inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
-    if(!prefix(d,n)||n<header||n>limit||d[3]<1||(d[3]>6&&d[3]!=std::uint8_t(Op::subscribe_shots_latest)))return {};
+    if(!prefix(d,n)||n<header||n>limit||d[3]<1||d[3]>11||d[3]==7||d[3]==9)return {};
     c::Reader r{d+4,n-4};Frame f{Op(d[3]),{r.token(),r.get(8),std::uint32_t(r.get(4)),std::uint32_t(r.get(4)),{}},std::uint32_t(r.get(4)),{}};
     auto& i=f.scope.identity;i.id=std::uint16_t(r.get(2));i.native_client=std::uint32_t(r.get(4));i.birth=r.get(8);for(auto& x:i.member)x=r.get(8);
-    const bool timed=f.op==Op::timed_snapshot;
-    const auto count=r.get(1);if(count>max_rows||r.n!=count*(width+(timed?2:0)))return {};
+    const bool timed=timed_snapshot(f.op),phased=reload_phase_snapshot(f.op);
+    const auto count=r.get(1);if(count>max_rows)return {};
+    const auto base=count*(width+(timed?2:0));
+    if((!phased&&r.n!=base)||(phased&&r.n<base+phase_mask_width))return {};
     for(std::size_t n=0;n<count;++n){Row x;x.domain=Domain(r.get(1));x.id=r.get(8);x.birth=r.get(8);x.role=r.get(8);x.step=r.get(8);x.model=r.get(8);x.held=r.get(8);x.stock.held_model=r.get(8);x.stock.clip=r.get(8);
         for(auto& p:x.cm){const auto u=r.get(4);p=std::int32_t(u<=INT32_MAX?std::int64_t(u):std::int64_t(u)-4294967296LL);}const auto yaw=r.get(2);x.yaw=std::int16_t(yaw<=INT16_MAX?int(yaw):int(yaw)-65536);
         x.stock.health=std::uint16_t(r.get(2));x.stock.kind=Kind(r.get(1));x.addons=std::uint8_t(r.get(1));const auto zoom=r.get(1);if(zoom>1)return {};x.stock.zoom=zoom!=0;f.rows.push_back(x);}
     if(timed)for(std::size_t i=0;i<count;++i)f.source_age_ms.push_back(std::uint16_t(r.get(2)));
+    if(phased){
+        const auto mask=r.get(phase_mask_width);
+        if(mask>>count)return {};
+        for(std::size_t i=0;i<count;++i)if(mask&(1u<<i)){
+            if(r.n<phase_width)return {};
+            visual_overlay::ReloadPhase p;
+            p.at_ms=std::uint16_t(r.get(2));p.total_ms=std::uint16_t(r.get(2));const auto packed=r.get(2);
+            if(packed&0x8000u)return {};
+            p.speed_milli=std::uint16_t(packed&0x1fffu);p.part=std::uint8_t((packed>>13)+1u);
+            if(!visual_overlay::valid(p))return {};
+            f.rows[i].stock.reload_phase=p;
+        }
+    }
     return !r.n&&valid(f)?std::optional<Frame>(std::move(f)):std::nullopt;
 }
 constexpr std::size_t shot_size=header-5+64; // common scope, no frame sequence/count, one exact event
@@ -209,15 +238,15 @@ inline const Row* match(const View& view,Domain domain,std::uint64_t id,std::uin
 // cannot revive an earlier discharge even if the same model later reappears.
 inline bool anchored_shot(const View& view,const ShotReceipt& event){
     if(!event.snapshot_sequence)return true; // deployed legacy reliable readback
-    if(!view||view->op!=Op::timed_snapshot||event.snapshot_sequence!=view->sequence||
+    if(!view||!timed_snapshot(view->op)||event.snapshot_sequence!=view->sequence||
        !same_owner(event.scope,view->scope)||event.scope.actor_sequence!=view->scope.actor_sequence)return false;
     const auto* row=match(view,event.shot.domain,event.shot.id,event.shot.model);
     return row&&shot_subject(*row,event.shot);
 }
 inline View empty_timed(const View& view){
-    if(!view||view->op!=Op::timed_snapshot||!valid(*view))return {};
+    if(!view||!timed_snapshot(view->op)||!valid(*view))return {};
     if(view->rows.empty())return view;
-    return std::make_shared<const Frame>(Frame{Op::timed_snapshot,view->scope,view->sequence,{},{}});
+    return std::make_shared<const Frame>(Frame{view->op,view->scope,view->sequence,{},{}});
 }
 // Preserve the known age of the actual source before it entered ENet. This
 // does not estimate an unknown one-way transit time. A delayed reliable
@@ -226,17 +255,39 @@ inline View empty_timed(const View& view){
 // ON animation cache would otherwise replay the very observation we hid.
 inline View presentation(const View& view,std::uint64_t elapsed_ms){
     if(!view||!valid(*view))return {};
-    if(view->op!=Op::timed_snapshot)return elapsed_ms<view_ttl_ms?view:View{};
+    if(!timed_snapshot(view->op))return elapsed_ms<view_ttl_ms?view:View{};
     const auto fresh_age=[&](std::uint16_t age){return elapsed_ms<std::uint64_t(view_ttl_ms)-age;};
-    if(std::all_of(view->source_age_ms.begin(),view->source_age_ms.end(),fresh_age))return view;
+    // Keep old projection allocation behavior. A phased row needs the
+    // actual local residence even if all rows are still fresh.
+    const bool phase=reload_phase_snapshot(view->op)&&std::any_of(view->rows.begin(),view->rows.end(),[](const auto& row){return bool(row.stock.reload_phase);});
+    if(!phase&&std::all_of(view->source_age_ms.begin(),view->source_age_ms.end(),fresh_age))return view;
     Frame fresh{view->op,view->scope,view->sequence,{},{}};
+    if(phase&&elapsed_ms<view_ttl_ms)fresh.local_residence_ms=std::uint16_t(elapsed_ms);
     for(std::size_t i=0;i<view->rows.size();++i)if(fresh_age(view->source_age_ms[i])){
         fresh.rows.push_back(view->rows[i]);fresh.source_age_ms.push_back(view->source_age_ms[i]);
     }
     return std::make_shared<const Frame>(std::move(fresh));
 }
+// A phase belongs to the exact current snapshot row and its original
+// source age; presentation adds local residence, never guessed transit.
+inline std::optional<std::uint16_t> reload_phase_age(const View& view,const Row* current){
+    if(!view||!current||!reload_phase_snapshot(view->op)||!valid(*view))return {};
+    for(std::size_t i=0;i<view->rows.size();++i)if(&view->rows[i]==current&&current->stock.reload_phase){
+        const auto age=unsigned(view->source_age_ms[i])+view->local_residence_ms;
+        if(age<view_ttl_ms)return std::uint16_t(age);
+    }
+    return {};
+}
+inline std::optional<visual_overlay::Row> renderer_overlay(const View& view,const Row* current){
+    if(!current)return {};
+    auto result=overlay(*current);
+    if(result)if(const auto age=reload_phase_age(view,current)){
+        result->reload_phase_sequence=view->sequence;result->reload_phase_age_ms=*age;
+    }
+    return result;
+}
 inline std::optional<visual_overlay::Frame> timed_deaths(const View& view){
-    if(!view||view->op!=Op::timed_snapshot||!valid(*view))return {};
+    if(!view||!timed_snapshot(view->op)||!valid(*view))return {};
     visual_overlay::Frame deaths{view->scope.token,view->scope.grant,view->sequence,{}};
     for(const auto& row:view->rows)if(row.domain==Domain::npc&&row.stock.kind==Kind::death){
         if(auto exact=overlay(row))deaths.rows.push_back(std::move(*exact));
@@ -245,27 +296,28 @@ inline std::optional<visual_overlay::Frame> timed_deaths(const View& view){
 }
 class Mirror final {
     struct Subject{std::uint64_t birth{},role{},step{};};
-    View view_;std::optional<Scope> scope_;std::uint32_t sequence_{};bool retired_=false,timed_=false;
+    View view_;std::optional<Scope> scope_;std::uint32_t sequence_{};bool retired_=false,timed_=false,phased_=false;
     std::map<std::uint64_t,Subject> subjects_; // bounded across transient withdrawals of rows
 public:
     bool apply(const native_guest_actor::View& own,const Frame& f){
-        if(retired_||!valid(f)||subscription(f.op)||(timed_&&f.op==Op::snapshot)||f.sequence<=sequence_||!native_npc_identity::matches(own,f.scope)||
+        if(retired_||!valid(f)||f.local_residence_ms||subscription(f.op)||(timed_&&f.op==Op::snapshot)||(phased_&&!reload_phase_snapshot(f.op)&&f.op!=Op::withdraw)||f.sequence<=sequence_||!native_npc_identity::matches(own,f.scope)||
            (scope_&&(!same_owner(*scope_,f.scope)||f.scope.actor_sequence<scope_->actor_sequence)))return false;
         auto next=subjects_;for(const auto& r:f.rows)if(r.domain==Domain::companion){const auto it=next.find(r.id);
             if(it!=next.end()&&(it->second.birth!=r.birth||it->second.role!=r.role||r.step<it->second.step))return false;
             if(it==next.end()&&next.size()>=256)return false;
             next[r.id]={r.birth,r.role,r.step};}
-        subjects_=std::move(next);scope_=f.scope;sequence_=f.sequence;timed_=timed_||f.op==Op::timed_snapshot;
+        subjects_=std::move(next);scope_=f.scope;sequence_=f.sequence;timed_=timed_||timed_snapshot(f.op);phased_=phased_||reload_phase_snapshot(f.op);
         if(f.op==Op::withdraw){
             // Explicit timed retirement also owns the empty presentation;
             // do not let an independent legacy cache recreate the clip.
-            if(timed_)view_=std::make_shared<const Frame>(Frame{Op::timed_snapshot,f.scope,f.sequence,{},{}});
+            if(timed_)view_=std::make_shared<const Frame>(Frame{phased_?Op::reload_phase_snapshot:Op::timed_snapshot,f.scope,f.sequence,{},{}});
             else view_.reset();
             retired_=true;
         }else view_=std::make_shared<const Frame>(f);
         return true;
     }
     bool timed()const noexcept{return timed_;}
+    bool phased()const noexcept{return phased_;}
     std::uint32_t sequence()const noexcept{return sequence_;}
     const View& view()const noexcept{return view_;}
 };

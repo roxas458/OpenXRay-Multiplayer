@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/npc_scene.hpp"
 #include <cctype>
+#include <cmath>
 #include <memory>
 
 namespace oxrmp::visual_overlay {
@@ -39,9 +40,30 @@ inline std::uint64_t clip_id(std::string_view name,Kind kind){
 }
 // Exact native observation attached locally to legacy host/NPC capture. The
 // existing ON v2/v3 serializers deliberately ignore it; only OV9 carries it.
+// Exactly one observed finite reload on a stock base-channel authored part.
+// No animation event, gameplay time, peer trigger or inferred ammo state.
+struct ReloadPhase {
+    std::uint16_t at_ms{},total_ms{},speed_milli{};std::uint8_t part{}; // actual local partition + 1
+    bool operator==(const ReloadPhase& b)const{return std::tie(at_ms,total_ms,speed_milli,part)==std::tie(b.at_ms,b.total_ms,b.speed_milli,b.part);}
+};
+inline bool valid(const ReloadPhase& p){return p.total_ms>=34&&p.total_ms<=60000&&p.at_ms<=p.total_ms&&p.speed_milli<=8000&&p.part>=1&&p.part<=4;}
+inline std::optional<ReloadPhase> capture_reload_phase(float at,float total,float speed,std::uint8_t part){
+    if(!std::isfinite(at)||!std::isfinite(total)||!std::isfinite(speed)||at<0.f||total<.034f||total>60.f||at>total||speed<0.f||speed>8.f)return {};
+    ReloadPhase p{std::uint16_t(std::lround(at*1000.f)),std::uint16_t(std::lround(total*1000.f)),std::uint16_t(std::lround(speed*1000.f)),part};
+    return valid(p)?std::optional<ReloadPhase>(p):std::nullopt;
+}
+// Only visual correction towards the known native finite phase, never
+// rewind/replay a local cycle or guess unmeasured one-way network transit.
+inline std::optional<float> advance_reload_phase(const ReloadPhase& p,float usable,float local,std::uint16_t known_age){
+    if(!valid(p)||known_age>=500||!std::isfinite(usable)||usable<=0.f||!std::isfinite(local)||local<0.f||local>usable+.001f)return {};
+    const auto at=float(p.at_ms)/1000.f;
+    if(at>usable+.001f)return {};
+    const float advanced=(std::min)(usable,at+float(p.speed_milli)*float(known_age)/1000000.f);
+    return (std::max)(local,advanced);
+}
 struct StockState {
-    Kind kind=Kind::idle;std::uint64_t clip{},held_model{};std::uint16_t health{};bool zoom{};
-    bool operator==(const StockState& b)const{return std::tie(kind,clip,held_model,health,zoom)==std::tie(b.kind,b.clip,b.held_model,b.health,b.zoom);}
+    Kind kind=Kind::idle;std::uint64_t clip{},held_model{};std::uint16_t health{};bool zoom{};std::optional<ReloadPhase> reload_phase{};
+    bool operator==(const StockState& b)const{return std::tie(kind,clip,held_model,health,zoom,reload_phase)==std::tie(b.kind,b.clip,b.held_model,b.health,b.zoom,b.reload_phase);}
 };
 // id=0 is the host body, a positive id is an existing canonical campaign NPC.
 // No player/AI/native entity IDs, weapon state writes, sound or hit decisions.
@@ -52,6 +74,7 @@ struct Row {
     Kind kind=Kind::idle;
     bool addons_known=false;std::uint8_t addons=0; // actual stock attached state only
     std::optional<StockState> actual{}; // local-only, never sent by legacy ON
+    std::uint32_t reload_phase_sequence{};std::optional<std::uint16_t> reload_phase_age_ms{}; // local presentation only
 };
 inline bool valid(const Row& r){
     if(!r.model||r.yaw < -18000||r.yaw>18000||r.kind<Kind::idle||r.kind>Kind::death||r.addons>7||

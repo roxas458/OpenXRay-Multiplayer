@@ -85,6 +85,7 @@ class Mesh final:public SpatialBase,public RenderableBase {
     native_stalker_sight::Playback sight_;
     MotionID local_action_;bool observed_started_=false;visual_overlay::GearKey previous_gear_{};std::uint64_t last_actual_shot_{};
     bool parts_checked_=false;std::optional<visual_overlay::PartMask> rig_parts_;
+    std::uint32_t corrected_reload_{}; // exact current OV9 phase receipt, no replay
 
     // Stock PlayCycle(MotionID) uses CMotionDef::bone_or_part, and BI_NONE
     // fans out to all authored parts. Verify the installed rig once before
@@ -130,6 +131,45 @@ class Mesh final:public SpatialBase,public RenderableBase {
         const auto authored=motion_parts(anim,bones,motion);if(!authored)return false;
         const auto playable=visual_overlay::PartMask(observed_.gait_parts(authored)&~creature_cycle_.active_parts());if(!playable)return false;
         play_parts(anim,motion,playable,mixing);return true;
+    }
+
+    // Correct only an already started renderer-owned ordinary finite
+    // reload, using the phase from the SAME actual OV9 held/action row.
+    // Never replay a shot, start a clip, control gameplay, or touch a host
+    // actor or an unrelated local partition. A late phase never rewinds.
+    void correct_reload_phase(IKinematicsAnimated& anim,const visual_overlay::RenderActionKey& key,const visual_overlay::Row* overlay){
+        if(key.kind!=visual_overlay::Kind::reload||!key.clip||!key.gear.model||!overlay||!overlay->actual||
+           !overlay->actual->reload_phase||!overlay->reload_phase_age_ms||
+           !overlay->reload_phase_sequence||overlay->reload_phase_sequence<=corrected_reload_)return;
+        const auto& p=*overlay->actual->reload_phase;
+        if(!visual_overlay::valid(p)||overlay->actual->kind!=key.kind||overlay->actual->clip!=key.clip||
+           overlay->actual->held_model!=key.gear.model)return;
+        const auto mask=visual_overlay::PartMask(1u<<(p.part-1));
+        if(observed_.active_parts()!=mask||!observed_started_||!local_action_.valid())return;
+        auto* def=anim.LL_GetMotionDef(local_action_);
+        const auto part=u16(p.part-1);
+        if(!def||def->bone_or_part!=part||!def->StopAtEnd())return;
+        const auto* root=anim.LL_GetRootMotion(local_action_);if(!root)return;
+        const float total=root->GetLength(),usable=(std::max)(0.f,total-(SAMPLE_SPF+EPS));
+        const auto authored=visual_overlay::capture_reload_phase(0.f,total,0.f,p.part);
+        if(!authored||authored->total_ms!=p.total_ms)return;
+        const auto count=anim.LL_PartBlendsCount(part);if(!count||count>32)return;
+        CBlend* b=nullptr;
+        for(u32 n=0;n<count;++n){
+            auto* actual=anim.LL_PartBlend(part,n);
+            if(!actual||actual->bone_or_part!=part)return;
+            if(actual->channel||actual->motionID!=local_action_||actual->blend_state()!=CBlend::eAccrue)continue;
+            if(b)return;b=actual;
+        }
+        if(!b||b->Callback||b->CallbackParam||!b->playing||!b->stop_at_end||b->fall_at_end||b->timeTotal!=total)return;
+        const auto phase=visual_overlay::advance_reload_phase(p,usable,b->timeCurrent,*overlay->reload_phase_age_ms);
+        if(!phase)return;
+        if(*phase>b->timeCurrent){
+            b->timeCurrent=*phase;
+            b->dwFrame=Device.dwFrame; // this correction already includes this render frame's known residence
+        }
+        b->speed=float(p.speed_milli)/1000.f;
+        corrected_reload_=overlay->reload_phase_sequence;
     }
 
 public:
@@ -252,6 +292,7 @@ public:
                 play_parts(*anim,local_action_,observed_.active_parts(),animated_?TRUE:FALSE);
                 animated_=true;observed_started_=true;
             }
+            correct_reload_phase(*anim,key,overlay);
             anim->UpdateTracks();
         }
         previous_gear_=key.gear;
@@ -451,7 +492,7 @@ class Scene final {
                 if(FS.exist(file,"$game_meshes$",asset.c_str())){auto mesh=std::make_unique<Mesh>(path,submitted_host_);++created;if(mesh->skeletal())host_.mesh=std::move(mesh);}}
         }
         const visual_overlay::Row* overlay=nullptr;std::optional<visual_overlay::Row> exact;const native_combat::Row* actual=nullptr;
-        if(combat){actual=native_combat::match(combat,native_combat::Domain::host,0,h.model);if(actual)exact=native_combat::overlay(*actual);if(exact)overlay=&*exact;}
+        if(combat){actual=native_combat::match(combat,native_combat::Domain::host,0,h.model);if(actual)exact=native_combat::renderer_overlay(combat,actual);if(exact)overlay=&*exact;}
         else if(actions)for(const auto& row:actions->rows)if(!row.id&&row.model==h.model){overlay=&row;break;}
         if(host_.mesh)host_.mesh->place(position(p),p.yaw,host_.pose.moving(now),host_.pose.direction(now),overlay,native_combat::matching_shot(actual,shots));
     }
@@ -578,7 +619,7 @@ class Scene final {
             }
             if(!e.mesh)continue;
             const visual_overlay::Row* overlay=nullptr;std::optional<visual_overlay::Row> exact;const native_combat::Row* actual=nullptr;
-            if(combat){actual=native_combat::match(combat,native_combat::Domain::npc,r.id,r.model);if(actual&&actual->stock.kind!=visual_overlay::Kind::death)exact=native_combat::overlay(*actual);if(exact)overlay=&*exact;}
+            if(combat){actual=native_combat::match(combat,native_combat::Domain::npc,r.id,r.model);if(actual&&actual->stock.kind!=visual_overlay::Kind::death)exact=native_combat::renderer_overlay(combat,actual);if(exact)overlay=&*exact;}
             else if(actions)for(const auto& x:actions->rows)if(x.id==r.id&&x.model==r.model&&x.kind!=visual_overlay::Kind::death){overlay=&x;break;}
             const auto* observed_cycle=native_npc_perception::match(creature_cycles,r.id,r.model);
             e.mesh->place(position(p),p.yaw,e.pose.moving(now),e.pose.direction(now),overlay,native_combat::matching_shot(actual,shots),

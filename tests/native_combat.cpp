@@ -119,6 +119,47 @@ int main()try{
     CHECK(nc::timed_deaths(partial)&&nc::timed_deaths(partial)->rows.empty());
     auto withdrawn=nc::presentation(timed_view,480);CHECK(withdrawn&&withdrawn->rows.empty()&&nc::timed_deaths(withdrawn)); // no stale legacy replay on an empty exact timed view
     CHECK(!nc::timed_deaths(std::make_shared<const nc::Frame>(frame))&&!nc::presentation(std::make_shared<const nc::Frame>(frame),500));
+    // Explicit phase upgrade preserves existing timed bytes, receipt age,
+    // disposable-shot anchoring and empty timed withdrawal.
+    auto reload=host;reload.domain=nc::Domain::npc;reload.id=1;reload.stock={vo::Kind::reload,vo::clip_id("norm_torso_1_reload_0",vo::Kind::reload),mesh,1000,false};
+    reload.stock.reload_phase=vo::capture_reload_phase(.5f,1.5f,1.f,2);
+    CHECK(reload.stock.reload_phase&&nc::valid(reload));
+    auto phase_frame=timed;phase_frame.op=nc::Op::reload_phase_snapshot;phase_frame.sequence=4;
+    phase_frame.rows[0]=reload;phase_frame.source_age_ms={20,350,399};
+    const auto phase_bytes=nc::wire::encode(phase_frame);
+    CHECK(phase_bytes.size()==dated.size()+nc::wire::phase_mask_width+nc::wire::phase_width);
+    const auto parsed_phase=nc::wire::decode(phase_bytes.data(),phase_bytes.size());
+    CHECK(parsed_phase&&parsed_phase->rows==phase_frame.rows&&parsed_phase->source_age_ms==phase_frame.source_age_ms);
+    CHECK(!nc::wire::decode(phase_bytes.data(),phase_bytes.size()-1));
+    auto malformed=phase_bytes;malformed[dated.size()]=0xff;CHECK(!nc::wire::decode(malformed.data(),malformed.size()));
+    auto phase_wrong=phase_frame;phase_wrong.op=nc::Op::timed_snapshot;CHECK(!nc::valid(phase_wrong)&&nc::wire::encode(phase_wrong).empty());
+    phase_wrong=phase_frame;phase_wrong.rows[0].stock.kind=vo::Kind::fire;CHECK(!nc::valid(phase_wrong));
+    phase_wrong=phase_frame;phase_wrong.rows[0].stock.reload_phase->part=5;CHECK(!nc::valid(phase_wrong));
+    phase_wrong=phase_frame;phase_wrong.rows[0].stock.reload_phase->speed_milli=8001;CHECK(!nc::valid(phase_wrong));
+    phase_wrong=phase_frame;phase_wrong.rows[0].stock.clip=0;CHECK(!nc::valid(phase_wrong));
+    phase_wrong=phase_frame;phase_wrong.rows[0].domain=nc::Domain::host;phase_wrong.rows[0].id=0;CHECK(!nc::valid(phase_wrong));
+    phase_wrong=phase_frame;phase_wrong.rows.back().stock.reload_phase=reload.stock.reload_phase;CHECK(!nc::valid(phase_wrong));
+    auto phase_view=std::make_shared<const nc::Frame>(*parsed_phase);
+    auto phased_presentation=nc::presentation(phase_view,120);
+    const auto* exact_reload=nc::match(phased_presentation,nc::Domain::npc,1,body);
+    CHECK(exact_reload&&nc::reload_phase_age(phased_presentation,exact_reload)==140);
+    CHECK(!nc::reload_phase_age(phased_presentation,&reload)); // foreign row, even byte equal
+    const auto phase_overlay=nc::renderer_overlay(phased_presentation,exact_reload);
+    CHECK(phase_overlay&&phase_overlay->reload_phase_age_ms==140&&phase_overlay->reload_phase_sequence==4);
+    CHECK(nc::wire::encode(*phased_presentation).empty()&&nc::timed_deaths(phased_presentation));
+    const auto& p=*reload.stock.reload_phase;
+    CHECK(vo::advance_reload_phase(p,1.46f,0.f,140)&&std::abs(*vo::advance_reload_phase(p,1.46f,0.f,140)-.64f)<.001f);
+    CHECK(vo::advance_reload_phase(p,1.46f,.9f,140)==.9f); // no local rewind
+    CHECK(!vo::advance_reload_phase(p,1.46f,0.f,500));
+    CHECK(!nc::reload_phase_age(nc::presentation(phase_view,480),exact_reload));
+    auto phase_anchor=anchor_frame;phase_anchor.op=nc::Op::reload_phase_snapshot;
+    CHECK(nc::anchored_shot(std::make_shared<const nc::Frame>(phase_anchor),anchored));
+    nc::Mirror phase_mirror;CHECK(phase_mirror.apply(own,timed)&&phase_mirror.apply(own,phase_frame)&&phase_mirror.phased()&&phase_mirror.timed());
+    auto old_after_phase=timed;old_after_phase.sequence=5;CHECK(!phase_mirror.apply(own,old_after_phase));
+    CHECK(phase_mirror.apply(own,{nc::Op::withdraw,scope,5,{}})&&phase_mirror.view()->op==nc::Op::reload_phase_snapshot&&phase_mirror.view()->rows.empty());
+    nc::SubscribeRetry phase_retry;CHECK(phase_retry.due(nc::Op::subscribe_reload_phase,1000));phase_retry.sent(nc::Op::subscribe_reload_phase,1000);
+    CHECK(!phase_retry.due(nc::Op::subscribe_reload_phase,1699));phase_retry.observe(nc::Op::reload_phase_snapshot);
+    CHECK(!phase_retry.due(nc::Op::subscribe_reload_phase,1700)&&!phase_retry.due(nc::Op::subscribe_timed,1700)&&phase_retry.due(nc::Op::subscribe_shots_latest,1700));
     nc::Mirror timed_mirror;CHECK(timed_mirror.apply(own,frame)&&timed_mirror.apply(own,timed)&&timed_mirror.timed());
     auto downgrade=frame;downgrade.sequence=3;CHECK(!timed_mirror.apply(own,downgrade));
     auto renewed=timed;renewed.sequence=3;renewed.source_age_ms={0,0,0};CHECK(timed_mirror.apply(own,renewed)&&nc::presentation(timed_mirror.view(),150)->rows.size()==3);
