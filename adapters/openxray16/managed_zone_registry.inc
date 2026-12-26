@@ -3,7 +3,13 @@
 // This second verification binds the exact live managed actor and stock zone.
 Row* zone_owner(const CActor& target,const Observation& pose,u64 step,ALife::EHitType type){
     auto* r=managed_damage_owner(target,pose,step);
-    if(!r||!r->managed->zones.ready()||!r->participant->prepare_zone_damage(type))return nullptr;
+    if(!r||!r->managed->zones.ready())return nullptr;
+    if(target.GetOutfit()){
+        if(!managed_zone_damage::worn_condition_type(type))return nullptr;
+        const auto worn=worn_condition_readback(*r,step);
+        if(!worn||!pending_inventory::managed_jacket_damage_source(r->managed->exact,r->managed->role_life.mark(),worn->state)||
+           !r->participant->prepare_zone_damage(type,worn->jacket))return nullptr;
+    }else if(!r->participant->prepare_zone_damage(type))return nullptr;
     if(type==ALife::eHitTypeRadiation&&(!r->managed->metabolism_known||!r->managed->wound_known||!complete_supply_scene(*r)))return nullptr;
     if(type==ALife::eHitTypeTelepatic&&(!r->managed->psy_known||!r->managed->metabolism_known||!r->managed->wound_known||
        !complete_supply_scene(*r)))return nullptr;
@@ -84,7 +90,7 @@ bool consume_managed_damage(Row& r,u64 step,bool eligible){
             const bool custody=!hit.durable_wounds||wound_custody_checked||complete_supply_scene(r);
             if(hit.durable_wounds&&custody)wound_custody_checked=true; // no world/custody mutation in this owner-thread batch
             if(hit.order<=last||!custody||hit.durable_wounds!=m.wound_known||
-               (p.actor_->GetOutfit()?(take_melee||!apply_worn_projectile(r,hit,step)):
+               (p.actor_->GetOutfit()?!apply_worn_projectile(r,hit,step):
                    ((hit.durable_wounds&&!p.damage_wound_owner())||!p.apply_projectile_damage(hit)))){
                 if(m.wound_known)m.wound_capture_fault=true; // refuse retaining a partial native damage state
                 return false;
@@ -97,7 +103,7 @@ bool consume_managed_damage(Row& r,u64 step,bool eligible){
             const bool custody=!(rad||psyche)||(m.metabolism_known&&m.wound_known&&(!psyche||m.psy_known)&&
                 (wound_custody_checked||complete_supply_scene(r)));
             if((rad||psyche)&&custody)wound_custody_checked=true;
-            if(hit.order<=last||!custody||!p.apply_zone_damage(hit)){
+            if(hit.order<=last||!custody||(p.actor_->GetOutfit()?!apply_worn_zone(r,hit,step):!p.apply_zone_damage(hit))){
                 if(m.wound_known)m.wound_capture_fault=true;return false;
             }
             last=hit.order;}

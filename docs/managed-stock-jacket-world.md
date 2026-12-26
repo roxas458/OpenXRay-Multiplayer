@@ -169,11 +169,33 @@ existing native life/rollback path instead of writing a living personal save.
 Any uncertain postcondition faults the existing condition recovery fence,
 never issues a successful detached armor wear grant.
 
-This is wired into the local owner damage-queue receiver, but the live worn
-outfit admission, persisted active restore, normal gear UI and all other
-worn damage/clock lanes are still closed. In particular ordinary melee,
-static impacts, radiation/psy/zone/emission effects and periodic
-stamina/physiology must not silently skip damage while armored. Until these
-and the actual lasting skin/slot lifetime are integrated and verified, the
-public managed profile and normal bag capture explicitly refuse an active
-outfit. No Windows/game execution or native compilation was run.
+## Shared stock wound, static strike and ordinary anomaly condition scope
+
+The same local owner/child wear transaction is now shared by the already
+accepted ordinary NPC firearm and exact native mutant melee marker queues,
+the actual one-time static solver collision, and supported ordinary
+Burn/LightBurn/ChemicalBurn/Shock zone pulses. Each source passes the original
+raw input only to the appropriate stock `ConditionHit` once. The native
+melee source retains its exact root-bone and zero-AP proof. The static source
+retains the original self/BI_NONE identity, crash threshold, damage-block and
+landing receipt; the same destructive contact read invokes the worn owner
+callback, never a second contact query. An actually worn accepted static
+impact lacking that callback faults instead of silently ignoring the hit.
+
+The ordinary anomaly source requires the genuine original stock one-pulse
+phase/contact; the Burn and LightBurn branches share stock Burn immunity and
+the real bone HP multiplier, while ChemicalBurn/Shock use their original
+unscaled HP fraction. Static and these four zone domains never add a wound.
+The original native wear receipt now seals the precise supported hit kind;
+the final independent Handoff readback cannot buy a wound change from a
+no-wound domain. The full actual other item/wallet/psyche/radiation/satiety/
+survival and private condition state still must match, and terminal HP is
+handled by actual life/rollback rather than an alive profile.
+
+The live worn outfit admission, persistent active restore, normal gear UI,
+radiation/telepathic worn effects (including grouped field doses and original
+scripted emissions), periodic physiology/stamina/carry and other unproved
+wearable scope remain closed. Until those and the actual lasting skin/slot
+lifetime are integrated and verified, the public managed profile and normal
+bag capture explicitly refuse an active outfit. No Windows/game execution
+or native compilation was run.

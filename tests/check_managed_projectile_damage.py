@@ -74,8 +74,8 @@ ordered(armor_condition,'const auto* outfit=armor?armor->outfit:nullptr','OXRMP_
         'm_fDeltaPower==-expected_power','OXRMP_CommitHealthPowerDeltas()','if(!stock_armor_result',
         'if(!owner->g_Alive())return true;','OXRMP_CaptureWounds(owner,outfit)','wound_follows(*before,*after')
 assert armor_condition.count('CEntityCondition::ConditionHit(&hit)')==1
-assert 'owner->GetOutfit()==armor&&(armor?(durable_wounds&&!melee):!owner->inventory().ItemFromSlot(OUTFIT_SLOT))' in condition
-ordered(consume,'hit.durable_wounds!=m.wound_known','p.actor_->GetOutfit()?(take_melee||!apply_worn_projectile(r,hit,step))','p.apply_projectile_damage(hit)')
+assert 'owner->GetOutfit()==armor&&(armor?durable_wounds:!owner->inventory().ItemFromSlot(OUTFIT_SLOT))' in condition
+ordered(consume,'hit.durable_wounds!=m.wound_known','p.actor_->GetOutfit()?!apply_worn_projectile(r,hit,step)','p.apply_projectile_damage(hit)')
 # The public condition clock/other damage receivers still use the default
 # no-armor guard. Nothing exposes a worn gameplay profile or equipment key.
 policy=(root/'adapters/openxray16/pending_inventory_activation.hpp').read_text()
@@ -83,4 +83,4 @@ assert 'state.outfit||(state.detector&&state.hand)' in policy
 wound=(root/'adapters/openxray16/managed_wound_native.inc').read_text()
 assert 'owner->GetOutfit()!=armor||(!armor&&owner->inventory().ItemFromSlot(OUTFIT_SLOT))' in wound
 assert 'OXRMP_TickWounds(actor_,seconds,restore->bleeding,restore->hp,metabolism_clock_bound_,psy_clock_bound_)' in wound
-print('managed projectile stock HP, exact owner/ACK/native bone+sender, one-shot wear+full private bag receipt for worn FireWound, no live wearable admission')
+print('managed projectile stock HP, exact owner/ACK/native bone+sender, one-shot wear+full private bag receipt for worn FireWound and exact native melee Wound, no live wearable admission')

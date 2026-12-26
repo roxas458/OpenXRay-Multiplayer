@@ -79,7 +79,10 @@ class HostParticipant final {
     bool activate_body(const lifetime::Mark& managed_role);
     bool jacket_skin_preflight(managed_supply::LocalJacket&,const CSE_ALifeItem&,u16,const std::function<bool(bool)>& slot,bool& inverse_fault);
     bool return_original_jacket_skin()noexcept;
-    bool apply_static_impact(u64 after,u64 step,bool eligible);
+    using WornStaticApply=std::function<bool(float,const std::array<float,3>&)>;
+    bool apply_static_impact(u64 after,u64 step,bool eligible,const WornStaticApply& worn={});
+    bool prepare_worn_static_damage(const CCustomOutfit* armor);
+    bool apply_worn_static_damage(float,const std::array<float,3>&,const managed_projectile::ArmorImpact&,bool& attempted);
     bool medkit_condition(bool continuation=false)const noexcept;
     bool apply_managed_medkit_health(float amount,bool continuation=false);
     bool medkit_treatment_ready(const managed_medkit::Recipe&)const noexcept;
@@ -89,9 +92,9 @@ class HostParticipant final {
     bool prepare_damage_difficulty();
     bool prepare_damage_bones(const CCustomOutfit* armor=nullptr);
     bool prepare_projectile_damage(const CCustomOutfit* armor=nullptr);
-    bool prepare_melee_damage();
-    bool prepare_zone_damage(ALife::EHitType);
-    bool apply_zone_damage(const managed_zone_damage::Impact&);
+    bool prepare_melee_damage(const CCustomOutfit* armor=nullptr);
+    bool prepare_zone_damage(ALife::EHitType,const CCustomOutfit* armor=nullptr);
+    bool apply_zone_damage(const managed_zone_damage::Impact&,const managed_projectile::ArmorImpact* armor=nullptr,bool* attempted=nullptr);
     bool scripted_emission_ready();
     bool apply_scripted_emission(float,managed_scripted_emission::Readback&);
     bool scripted_telepatic_ready();

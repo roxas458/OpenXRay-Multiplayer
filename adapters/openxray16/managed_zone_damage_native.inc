@@ -1,8 +1,10 @@
 #include "managed_zone_damage_native.hpp"
+#include "managed_projectile.hpp"
 namespace oxrmp::native_guest {
-bool HostParticipant::prepare_zone_damage(ALife::EHitType type){
-    if(!actor_||!g_actor||(wound_clock_bound_&&!damage_wound_owner())||!prepare_damage_bones()||
-       !actor_->conditions().OXRMP_ZoneDamageReady(actor_,type,wound_clock_bound_,metabolism_clock_bound_,psy_clock_bound_))return false;
+bool HostParticipant::prepare_zone_damage(ALife::EHitType type,const CCustomOutfit* armor){
+    if(armor&&(!managed_zone_damage::worn_condition_type(type)||!wound_clock_bound_||!metabolism_clock_bound_||!psy_clock_bound_))return false;
+    if(!actor_||!g_actor||(wound_clock_bound_&&!damage_wound_owner(armor))||!prepare_damage_bones(armor)||
+       !actor_->conditions().OXRMP_ZoneDamageReady(actor_,type,wound_clock_bound_,metabolism_clock_bound_,psy_clock_bound_,armor))return false;
     if(type==ALife::eHitTypeRadiation||type==ALife::eHitTypeTelepatic){
         u64 step{};
         if(!metabolism_clock_bound_||!damage_wound_owner()||!body_native_exact(step)||!capture_metabolism(step)||
@@ -16,9 +18,10 @@ bool HostParticipant::prepare_zone_damage(ALife::EHitType type){
         if(actor_->conditions().GetHitImmunity(immunity_type)!=g_actor->conditions().GetHitImmunity(immunity_type))return false;
     return true;
 }
-bool HostParticipant::apply_zone_damage(const managed_zone_damage::Impact& hit){
-    if(!managed_zone_damage::valid(hit))return false;
-    const auto type=managed_zone_damage::stock_type(hit.type);if(!type||!prepare_zone_damage(*type)||!projectile_bones_)return false;
+bool HostParticipant::apply_zone_damage(const managed_zone_damage::Impact& hit,const managed_projectile::ArmorImpact* armor,bool* attempted){
+    if(attempted)*attempted=false;
+    if(!managed_zone_damage::valid(hit)||(armor&&(!armor->outfit||!attempted||hit.field||hit.count!=1)))return false;
+    const auto type=managed_zone_damage::stock_type(hit.type);if(!type||!prepare_zone_damage(*type,armor?armor->outfit:nullptr)||!projectile_bones_)return false;
     // Actual stock CMosquitoBald passes bone 0. Read back that managed
     // actor's genuine loaded native scale; never a radius-based HP guess.
     float hp{},wound{};actor_->CDamageManager::HitScale(hit.bone,hp,wound,false);
@@ -26,12 +29,13 @@ bool HostParticipant::apply_zone_damage(const managed_zone_damage::Impact& hit){
     // factors are read too, though Radiation itself never multiplies HP.
     if(hit.field){if(!std::isfinite(hp)||hp<0.f||hp>1000.f||!std::isfinite(wound)||wound<0.f||wound>1000.f)return false;}
     else if(hp!=projectile_health_[0]||wound!=projectile_wound_[0])return false;
-    if(GodMode())return true;
-    return actor_->conditions().OXRMP_ApplyZoneDamage(actor_,*type,hit.bone,hit.power,Fvector().set(hit.direction[0],hit.direction[1],hit.direction[2]),wound_clock_bound_,metabolism_clock_bound_,psy_clock_bound_,hit.secondary,hit.count);
+    if(GodMode())return !armor;
+    return actor_->conditions().OXRMP_ApplyZoneDamage(actor_,*type,hit.bone,hit.power,Fvector().set(hit.direction[0],hit.direction[1],hit.direction[2]),wound_clock_bound_,metabolism_clock_bound_,psy_clock_bound_,hit.secondary,hit.count,false,false,armor,attempted);
 }
 }
-bool CActorCondition::OXRMP_ZoneDamageReady(const CActor* owner,ALife::EHitType type,bool durable_wounds,bool durable_metabolism,bool durable_psy)const noexcept{
-    if(!OXRMP_ProjectileDamageReady(owner,durable_wounds)||!oxrmp::managed_zone_damage::from_stock(type))return false;
+bool CActorCondition::OXRMP_ZoneDamageReady(const CActor* owner,ALife::EHitType type,bool durable_wounds,bool durable_metabolism,bool durable_psy,const CCustomOutfit* armor)const noexcept{
+    if(armor&&(!oxrmp::managed_zone_damage::worn_condition_type(type)||!durable_wounds||!durable_metabolism||!durable_psy))return false;
+    if(!OXRMP_ProjectileDamageReady(owner,durable_wounds,false,armor)||!oxrmp::managed_zone_damage::from_stock(type))return false;
     if(type==ALife::eHitTypeRadiation){
         const auto immunity=GetHitImmunity(type);
         return durable_wounds&&durable_metabolism&&OXRMP_MetabolismClockReady(owner)&&
@@ -46,20 +50,25 @@ bool CActorCondition::OXRMP_ZoneDamageReady(const CActor* owner,ALife::EHitType 
     }
     return m_fBoostBurnImmunity==0.f&&m_fBoostShockImmunity==0.f&&m_fBoostChemicalBurnImmunity==0.f&&m_fBoostChemicalBurnProtection==0.f;
 }
-bool CActorCondition::OXRMP_ApplyZoneDamage(CActor* owner,ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool durable_wounds,bool durable_metabolism,bool durable_psy,bool secondary,u8 count,bool scripted_telepatic,bool first_wave) noexcept{
+bool CActorCondition::OXRMP_ApplyZoneDamage(CActor* owner,ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool durable_wounds,bool durable_metabolism,bool durable_psy,bool secondary,u8 count,bool scripted_telepatic,bool first_wave,
+        const oxrmp::managed_projectile::ArmorImpact* armor,bool* attempted) noexcept{
+    if(attempted)*attempted=false;
     const bool field=bone==BI_NONE;
+    if(armor&&(!attempted||!armor->outfit||armor->adds_wound||!oxrmp::managed_zone_damage::worn_condition_type(type)||
+       field||count!=1||scripted_telepatic||first_wave||!std::isfinite(armor->effective)||armor->effective<0.f||armor->effective>power))return false;
+    const auto* outfit=armor?armor->outfit:nullptr;
     // The independently proven original script hit uses the same stock
     // bone 0 and direction, but is NOT a native zone pulse or secondary hit.
     if(first_wave&&!scripted_telepatic)return false;
     if(scripted_telepatic&&(type!=ALife::eHitTypeTelepatic||field||secondary||count!=1||
        dir.x!=0.f||dir.y!=0.f||dir.z!=1.f||(first_wave?power!=2.5f:power>1.f)))return false;
-    if(!OXRMP_ZoneDamageReady(owner,type,durable_wounds,durable_metabolism,durable_psy)||!std::isfinite(power)||power>1000.f||!_valid(dir)||
+    if(!OXRMP_ZoneDamageReady(owner,type,durable_wounds,durable_metabolism,durable_psy,outfit)||!std::isfinite(power)||power>1000.f||!_valid(dir)||
        (field?(type!=ALife::eHitTypeRadiation||secondary||count<1||count>3||power<=0.f||dir.x!=0.f||dir.y!=0.f||dir.z!=0.f):
         (count!=1||bone!=0||power<=((secondary||scripted_telepatic)?0.f:.01f))))return false;
     // Radiation dose and telepathic psyche/power can change even when
     // CanBeHarmed() suppresses HP. Only actual stock GodMode suppresses
     // the entire accepted hit.
-    if(type!=ALife::eHitTypeRadiation&&type!=ALife::eHitTypeTelepatic&&!CanBeHarmed())return true;
+    if(type!=ALife::eHitTypeRadiation&&type!=ALife::eHitTypeTelepatic&&!CanBeHarmed())return !armor;
     auto* k=owner->Visual()?owner->Visual()->dcast_PKinematics():nullptr;if(!k||!k->LL_BoneCount())return false;
     float scale{},wound{};owner->CDamageManager::HitScale(bone,scale,wound,false);
     if(!std::isfinite(scale)||scale<0.f||scale>1000.f||!std::isfinite(wound)||wound<0.f||wound>1000.f)return false;
@@ -126,8 +135,28 @@ bool CActorCondition::OXRMP_ApplyZoneDamage(CActor* owner,ALife::EHitType type,u
         const auto actual_wounds=OXRMP_CaptureWounds(owner);const auto actual_psy=OXRMP_CapturePsyHealth(owner);
         return actual_wounds&&*actual_wounds==*wounds&&actual_psy==expected_psy_word;
     }
-    CEntityCondition::ConditionHit(&hit); // actual stock no-wound zone HP/power and correct immunity/bone branch
+    // Actual no-wound zone HP/power. Stock Burn and LightBurn share
+    // Burn immunity and the bone HP multiplier; chemical and shock do not
+    // use that multiplier. The armor preview is the original effective
+    // power BEFORE these stock condition branches.
+    const auto before=armor?OXRMP_CaptureWounds(owner,outfit):std::nullopt;
+    const bool burn=type==ALife::eHitTypeBurn||type==ALife::eHitTypeLightBurn;
+    const auto immunity=armor?GetHitImmunity(burn?ALife::eHitTypeBurn:type):0.f;
+    const float effective=armor?armor->effective*immunity:0.f;
+    const float expected_hp=burn?effective*m_fHealthHitPart*scale:effective*m_fHealthHitPart;
+    const float expected_power=effective*m_fPowerHitPart;
+    if(armor&&(!before||!std::isfinite(immunity)||immunity<0.f||immunity>1000.f||
+       !std::isfinite(expected_hp)||!std::isfinite(expected_power))){
+        m_fHitBoneScale=before_h;m_fWoundBoneScale=before_w;return false;
+    }
+    CWound* actual{};
+    try{if(attempted)*attempted=true;actual=CEntityCondition::ConditionHit(&hit);}catch(...){
+        m_fHitBoneScale=before_h;m_fWoundBoneScale=before_w;m_fDeltaHealth=0.f;m_fDeltaPower=0.f;return false;
+    }
+    const bool stock_result=!armor||(!actual&&m_fHealthLost==expected_hp&&m_fDeltaHealth==-expected_hp&&m_fDeltaPower==-expected_power&&
+        m_fDeltaRadiation==0.f&&m_fDeltaPsyHealth==0.f);
     OXRMP_CommitHealthPowerDeltas();m_fDeltaHealth=0.f;m_fDeltaPower=0.f;OXRMP_ClampHealthPower();
     m_fHitBoneScale=before_h;m_fWoundBoneScale=before_w;
-    return std::isfinite(GetHealth())&&std::isfinite(GetPower());
+    if(!stock_result||!std::isfinite(GetHealth())||!std::isfinite(GetPower()))return false;
+    return !armor||!owner->g_Alive()||OXRMP_CaptureWounds(owner,outfit)==before;
 }

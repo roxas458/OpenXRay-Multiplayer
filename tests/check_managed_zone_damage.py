@@ -165,3 +165,29 @@ assert 'CActor::Hit(' not in condition and '->Die(' not in condition and 'Change
 assert 'x.field)return x.type==Kind::radiation' in queue
 assert 'fake_field.type=Kind::telepatic' in (root/'tests/managed_zone_queue.cpp').read_text()
 print('PINNED_MANAGED_TELEPATHIC_ZONE_SOURCE_OK exact existing ordinary native pulse, no-wound stock psyche/HP/power deltas only for V6 actual owner; no Lua surge claim')
+
+
+# Exact stock ordinary no-wound armor branch shares the native owner wear
+# transaction. LightBurn uses Burn immunity and the same stock HP bone
+# multiplier; ChemicalBurn and Shock use the original unscaled HP part.
+burn_stock=stock_condition.split('case ALife::eHitTypeLightBurn:')[1].split('case ALife::eHitTypeChemicalBurn:')[0]
+ordered(burn_stock,'GetHitImmunity(ALife::eHitTypeBurn) - m_fBoostBurnImmunity','hit_power * m_fHealthHitPart * m_fHitBoneScale','bAddWound = false')
+for name,next_name in [('eHitTypeChemicalBurn','eHitTypeShock'),('eHitTypeShock','eHitTypeRadiation')]:
+    branch=stock_condition.split('case ALife::'+name+':')[1].split('case ALife::'+next_name+':')[0]
+    assert 'm_fHealthLost = hit_power * m_fHealthHitPart;' in branch and 'm_fHitBoneScale' not in branch and 'bAddWound = false' in branch
+native=(root/'adapters/openxray16/managed_zone_damage_native.inc').read_text()
+worn=native[native.index('// Actual no-wound zone HP/power.'):];ordered(worn,'OXRMP_CaptureWounds(owner,outfit)',
+    'type==ALife::eHitTypeBurn||type==ALife::eHitTypeLightBurn','GetHitImmunity(burn?ALife::eHitTypeBurn:type)',
+    'armor->effective*immunity','expected_hp=burn?effective*m_fHealthHitPart*scale:effective*m_fHealthHitPart',
+    'if(attempted)*attempted=true','CEntityCondition::ConditionHit(&hit)','!actual&&m_fHealthLost==expected_hp&&m_fDeltaHealth==-expected_hp',
+    'm_fDeltaPower==-expected_power','OXRMP_CommitHealthPowerDeltas()','OXRMP_CaptureWounds(owner,outfit)==before')
+assert worn.count('CEntityCondition::ConditionHit(&hit)')==1
+assert 'SHit hit(power,actual_direction,nullptr,bone' in native and 'hit.add_wound=false' in native
+assert 'field||count!=1||scripted_telepatic||first_wave' in native
+domain=(root/'adapters/openxray16/managed_zone_damage_native.hpp').read_text().split('bool worn_condition_type')[1].split('inline std::optional<Kind>')[0]
+for kind in ('eHitTypeBurn','eHitTypeLightBurn','eHitTypeChemicalBurn','eHitTypeShock'):assert kind in domain
+assert 'eHitTypeRadiation' not in domain and 'eHitTypeTelepatic' not in domain
+ordered(provider,'target.GetOutfit()','!managed_zone_damage::worn_condition_type(type)','worn_condition_readback','managed_jacket_damage_source',
+    'prepare_zone_damage(type,worn->jacket)','else if(!r->participant->prepare_zone_damage(type))',
+    'p.actor_->GetOutfit()?!apply_worn_zone(r,hit,step):!p.apply_zone_damage(hit)')
+print('PINNED_MANAGED_WORN_ORDINARY_ZONE_SOURCE_OK exact original HP/power, no wound, original raw hit and one wear scope, no radiation/psy or live outfit activation')

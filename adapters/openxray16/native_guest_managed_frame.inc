@@ -386,8 +386,15 @@ bool sample_managed_life(Row* r,const Lease& lease,const personal::Binding& bind
             // solved step. Apply their exact local order before a NEW solver
             // contact; the terminal sample still wins every downstream step.
             if(advanced&&!consume_managed_damage(*r,current_step,exact_ack))return fault();
-#endif
+            // The one actual static contact read may invoke the same exact
+            // worn owner/child condition transaction as the previous queue.
+            if(advanced&&p.actor_->g_Alive()&&!p.apply_static_impact(m.damage_armed?m.damage_after:current_step,current_step,m.damage_armed&&exact_ack,
+                [&](float power,const std::array<float,3>& direction){return apply_worn_static_strike(*r,current_step,power,direction);})){
+                if(m.wound_known)m.wound_capture_fault=true;return fault();
+            }
+#else
             if(advanced&&p.actor_->g_Alive()&&!p.apply_static_impact(m.damage_armed?m.damage_after:current_step,current_step,m.damage_armed&&exact_ack))return fault();
+#endif
             m.damage_after=current_step;m.damage_armed=exact_ack;
             const auto hp=p.actor_->GetfHealth();const bool alive=p.actor_->g_Alive()!=FALSE;
             if(!coherent(alive,hp))return fault();

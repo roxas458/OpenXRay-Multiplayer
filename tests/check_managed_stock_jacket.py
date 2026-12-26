@@ -180,31 +180,65 @@ ordered(hit,'worn_entity_','!exact(*entity,row_.id)','transaction.alive()','!wea
         'wear_pending_->preview.wear_power','*wear_pending_->preview.wear_power==power','CCustomOutfit::Hit(power,type)',
         'personal::condition_word(GetCondition())','personal::exact_jacket_condition(observed,GetCondition())','entity->m_fCondition=GetCondition();row_=observed',
         'wear_pending_->preview.after!=*after','wear_fault_=true','wear_pending_->seen=true')
-ordered(ruck,'jacket->wear_capture_ready()','struct ArmorWearProof','prepare_stock_armor_wear','layout->outfit','owned(*u.entity,*u.ticket,u.born.mark())',
+ordered(ruck,'jacket->wear_capture_ready()','struct ArmorWearProof','armor_wear::Kind kind','prepare_stock_armor_wear','case ALife::eHitTypeFireWound:kind=K::fire_wound','case ALife::eHitTypeWound:kind=K::wound','case ALife::eHitTypeStrike:kind=K::strike','case ALife::eHitTypeShock:kind=K::shock','default:return {}','add_wound!=armor_wear::can_add_wound(kind)','layout->outfit','owned(*u.entity,*u.ticket,u.born.mark())',
         'std::make_unique<ArmorWearProof>','jacket->begin_stock_wear','armor_wear_current','proof.owner.alive()','proof.transaction.mark().alive()',
         'u.born.mark().same(proof.child)','u.ticket->same(proof.ticket)','finish_stock_armor_wear','jacket->finish_stock_wear','proof.finished=true','jacket->wear_fault_=true',
-        'armor_wear::Receipt(proof.owner,proof.bag,proof.child,proof.transaction.mark()','cancel_stock_armor_wear','jacket->cancel_stock_wear','jacket->abandon_stock_wear()')
+        'armor_wear::Receipt(proof.owner,proof.bag,proof.child,proof.transaction.mark(),proof.native,proof.kind','cancel_stock_armor_wear','jacket->cancel_stock_wear','jacket->abandon_stock_wear()')
 receipt=read('adapters/openxray16/managed_jacket_wear_receipt.hpp')
-ordered(receipt,'class Receipt final','friend class oxrmp::managed_supply::StockRuck','friend class oxrmp::managed_supply::Handoff',
-        'bool valid()const noexcept','transaction_.alive()','old&&next&&*next<=*old','called_?after_.condition_bits.has_value():after_==before_',
+ordered(receipt,'enum class Kind:std::uint8_t','can_add_wound(Kind kind)','kind==Kind::fire_wound||kind==Kind::wound','class Receipt final','friend class oxrmp::managed_supply::StockRuck','friend class oxrmp::managed_supply::Handoff',
+        'bool valid()const noexcept','transaction_.alive()','kind_>=Kind::fire_wound&&kind_<=Kind::shock','old&&next&&*next<=*old','called_?after_.condition_bits.has_value():after_==before_',
         'Receipt(const Receipt&)=delete','other.consumed_=true')
 handoff=read('adapters/openxray16/managed_supply_checkpoint.hpp')
 ordered(handoff,'private_worn_readback','!audited.outfit','personal::valid(audited)','projected.outfit=0','pending_inventory::managed_state(projected)',
         'jacket_damage_source','!owns(owner)','!private_worn_readback(audited)','audited.survival!=survival_expected_','*jacket==*jacket_expected_',
         'note_jacket_wear','!jacket_damage_source(owner,before)','!receipt.valid()','!receipt.owner_.same(owner)','receipt.before_==*jacket_expected_',
         '!private_worn_readback(audited)','audited.outfit!=receipt.after_.id','*jacket=receipt.after_',
-        'expected.health=audited.health','expected.wounds=audited.wounds','expected.metabolism->power_bits=audited.metabolism->power_bits',
+        'expected.health=audited.health','if(armor_wear::can_add_wound(receipt.kind_))expected.wounds=audited.wounds','expected.metabolism->power_bits=audited.metabolism->power_bits',
         'expected==audited','jacket_expected_=receipt.after_;receipt.consumed_=true')
 assert 'prepare_stock_armor_wear' not in reg and 'finish_stock_armor_wear' not in reg # no equipment/UI action
 projectile=read('adapters/openxray16/managed_projectile_registry.inc')
-ordered(projectile,'worn_projectile_readback','exact_worn_jacket(exact,owned)','bag.capture_inventory(exact)','p.capture_wounds(step,jacket)',
+ordered(projectile,'worn_condition_readback','exact_worn_jacket(exact,owned)','bag.capture_inventory(exact)','p.capture_wounds(step,jacket)',
         'p.capture_metabolism(step,jacket)','p.capture_psy(step,jacket)','profile_survival(r)','private_worn_readback(*state)',
-        'apply_worn_projectile','managed_jacket_damage_source(scope,owner,before->state)','prepare_stock_armor_wear',
-        'armor_wear_current','const managed_projectile::ArmorImpact','p.apply_projectile_damage(hit,&armor,&attempted)',
-        'if(!attempted)bag.cancel_stock_armor_wear','finish_stock_armor_wear','if(!p.actor_->g_Alive())','worn_projectile_readback(r,step)',
-        'settle_managed_jacket_damage(scope,owner,before->state,after->state,*receipt)')
+        'apply_worn_condition','managed_jacket_damage_source(scope,owner,before->state)','prepare_stock_armor_wear',
+        'armor_wear_current','const managed_projectile::ArmorImpact','const bool applied=apply(p,armor,attempted)',
+        'if(!attempted)bag.cancel_stock_armor_wear','finish_stock_armor_wear','if(!p.actor_->g_Alive())','worn_condition_readback(r,step)',
+        'settle_managed_jacket_damage(scope,owner,before->state,after->state,*receipt)',
+        'bool apply_worn_projectile','hit.melee?ALife::eHitTypeWound:ALife::eHitTypeFireWound',
+        'hit.melee?p.prepare_melee_damage(jacket):p.prepare_projectile_damage(jacket)','p.apply_projectile_damage(hit,&armor,&attempted)',
+        'bool apply_worn_static_strike','ALife::eHitTypeStrike,static_cast<s16>(BI_NONE)',
+        'p.prepare_worn_static_damage(jacket)','p.apply_worn_static_damage(power,direction,armor,attempted)',
+        'bool apply_worn_zone','managed_zone_damage::worn_condition_type(*type)','hit.field||hit.count!=1',
+        'p.prepare_zone_damage(*type,jacket)','p.apply_zone_damage(hit,&armor,&attempted)')
+shared=projectile[projectile.index('bool apply_worn_condition('):projectile.index('bool apply_worn_projectile(')]
+assert shared.count('prepare_stock_armor_wear(')==1 and shared.count('finish_stock_armor_wear(')==1 and shared.count('settle_managed_jacket_damage(')==1
+ordered(shared,'const bool strike=','zone=managed_zone_damage::worn_condition_type(type)','zone&&(bone!=0||ap!=0.f)',
+        'prepare_stock_armor_wear(owner,exact,owned,power,bone,ap,!strike&&!zone,type)')
+melee=projectile[projectile.index('Row* melee_owner('):projectile.index('bool queue_managed_melee(')]
+ordered(melee,'target.GetOutfit()','worn_condition_readback','managed_jacket_damage_source','prepare_melee_damage(worn->jacket)','profile_wounds(*r)')
+# The same actual local native collision is destructively consumed once,
+# then forwarded to the exact owner callback only if actually worn.
+body=read('adapters/openxray16/native_host_body_owner.inc')
+static_contact=body[body.index('bool HostParticipant::apply_static_impact('):body.index('bool HostParticipant::prepare_worn_static_damage(')]
+ordered(static_contact,'oxrmp_take_host_static_impact','block_damage_step_end','const float power=','landing_contact=','GodMode()',
+        'actor_->GetOutfit())return worn&&worn(power,{contact.direction.x,contact.direction.y,contact.direction.z})','OXRMP_ApplyStaticStrike')
+assert static_contact.count('oxrmp_take_host_static_impact(')==1
+stock_conditions=(stock/'EntityCondition.cpp').read_text(encoding='utf-8-sig')
+static_stock=stock_conditions.split('case ALife::eHitTypeStrike:')[1].split('case ALife::eHitTypeFireWound:')[0]
+ordered(static_stock,'case ALife::eHitTypePhysicStrike:','GetHitImmunity(pHDS->hit_type) - m_fBoostStrikeImmunity',
+        'm_fHealthLost = hit_power * m_fHealthHitPart;','m_fDeltaPower -= hit_power * m_fPowerHitPart;','bAddWound = false;')
+assert 'm_fHitBoneScale' not in static_stock
+static_damage=body[body.index('bool CActorCondition::OXRMP_ApplyStaticStrike('):]
+ordered(static_damage,'!armor->outfit||!durable_wounds||armor->adds_wound','owner->GetOutfit()!=outfit','OXRMP_CaptureWounds(owner,outfit)',
+        'armor->effective*immunity','SHit hit(power,normal,static_cast<IGameObject*>(owner),BI_NONE','hit.add_wound=false',
+        'if(attempted)*attempted=true','CEntityCondition::ConditionHit(&hit)','m_fHealthLost==expected_hp&&m_fDeltaHealth==-expected_hp',
+        'OXRMP_CommitHealthPowerDeltas','!stock_result','OXRMP_CaptureWounds(owner,outfit)==before')
+assert static_damage.count('CEntityCondition::ConditionHit(&hit)')==1
+frame=read('adapters/openxray16/native_guest_managed_frame.inc')
+ordered(frame,'consume_managed_damage(*r,current_step,exact_ack)','p.apply_static_impact(m.damage_armed',
+        'apply_worn_static_strike(*r,current_step,power,direction)','m.wound_capture_fault=true;return fault()')
+
 ordered(pending,'bool jacket_damage_source','!capture_pending_&&!route_source_&&!world_busy()',
         'custody_.jacket_damage_source(owner,before)','bool settle_jacket_damage','custody_.note_jacket_wear(owner,before,after,receipt)')
 assert 'if(!inventory||inventory->outfit)return {};' in ruck
 assert 'state.outfit||(state.detector&&state.hand)' in policy
-print('MANAGED_STOCK_JACKET_WEAR_RECEIPT_SOURCE_OK exact same-child stock virtual Hit mirror, single-use source/owner/condition receipt, preserves no-Hit branch, exact worn native FireWound receipt wired into owner queue, no live active admission')
+print('MANAGED_STOCK_JACKET_WEAR_RECEIPT_SOURCE_OK exact same-child stock virtual Hit mirror, single-use source/owner/condition receipt, preserves no-Hit branch, exact shared native FireWound/Wound/Strike/ordinary zone receipts wired into owner queue and one stock contact, no live active admission')

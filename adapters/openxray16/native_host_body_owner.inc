@@ -4,6 +4,7 @@
 #include "native_host_foot_path.hpp"
 #include "native_guest_motion_native.hpp"
 #include "managed_weapon_visual_native.hpp"
+#include "managed_projectile.hpp"
 namespace oxrmp::native_guest {
 namespace {
 bool condition_config(){
@@ -68,7 +69,7 @@ bool HostParticipant::prepare_damage_difficulty(){
     }
     return actor_->HitProbability()==g_actor->HitProbability();
 }
-bool HostParticipant::apply_static_impact(u64 after,u64 step,bool eligible){
+bool HostParticipant::apply_static_impact(u64 after,u64 step,bool eligible,const WornStaticApply& worn){
     auto* level=anchor();if(!level||!resources_||!resources_->movement||!actor_||!active_body_intact()||!active_role_.alive())return false;
     auto& r=*resources_;auto* movement=r.movement;const auto& cfg=r.config.value;
     // The pre-writer and normal owner frame can inspect the same actual
@@ -89,9 +90,23 @@ bool HostParticipant::apply_static_impact(u64 after,u64 step,bool eligible){
     // GodMode suppresses the damage mutation, not the actual landing pose.
     // Stock Game() is resolved above, never through an invented singleton.
     if(power<=0.f||GodMode())return true;
+    // A real worn native slot cannot silently skip an accepted collision.
+    // The exact Registry owner settles this same destructive contact read;
+    // no second solver query or synthetic static damage is introduced.
+    if(actor_->GetOutfit())return worn&&worn(power,{contact.direction.x,contact.direction.y,contact.direction.z});
     if(!prepare_damage_difficulty()||actor_->conditions().GetHitImmunity(ALife::eHitTypeStrike)!=g_actor->conditions().GetHitImmunity(ALife::eHitTypeStrike))return true;
     if(wound_clock_bound_&&!damage_wound_owner())return false;
     return actor_->conditions().OXRMP_ApplyStaticStrike(actor_,power,contact.direction,wound_clock_bound_);
+}
+bool HostParticipant::prepare_worn_static_damage(const CCustomOutfit* armor){
+    return armor&&actor_&&g_actor&&actor_->GetOutfit()==armor&&active_body_intact()&&wound_clock_bound_&&
+        damage_wound_owner(armor)&&prepare_damage_difficulty()&&
+        actor_->conditions().GetHitImmunity(ALife::eHitTypeStrike)==g_actor->conditions().GetHitImmunity(ALife::eHitTypeStrike);
+}
+bool HostParticipant::apply_worn_static_damage(float power,const std::array<float,3>& direction,const managed_projectile::ArmorImpact& armor,bool& attempted){
+    attempted=false;
+    if(!prepare_worn_static_damage(armor.outfit)||GodMode()||armor.adds_wound)return false;
+    return actor_->conditions().OXRMP_ApplyStaticStrike(actor_,power,Fvector().set(direction[0],direction[1],direction[2]),true,&armor,&attempted);
 }
 bool HostParticipant::activate_body(const lifetime::Mark& role){
     const auto actor_mark=actor_witness(),controller_mark=controller_resource_witness();auto* level=anchor();
@@ -275,22 +290,41 @@ bool HostParticipant::close_body()noexcept{
     return true;
 }
 }
-// This native-only method is private/friend-bound to HostParticipant. Only
-// a verified unarmoured, unboosted owned body, with no pending mixed source
-// delta, may consume a scalar from the exact selected native static contact.
-bool CActorCondition::OXRMP_ApplyStaticStrike(CActor* owner,float power,const Fvector& direction,bool durable_wounds) noexcept{
+// The same actual selected stock static solver contact, no second read.
+// The native-only worn branch requires the exact owner/child wear scope;
+// no generic armor, helmet, booster or unresolved condition delta.
+bool CActorCondition::OXRMP_ApplyStaticStrike(CActor* owner,float power,const Fvector& direction,bool durable_wounds,
+        const oxrmp::managed_projectile::ArmorImpact* armor,bool* attempted) noexcept{
+    if(attempted)*attempted=false;
+    if(armor&&(!attempted||!armor->outfit||!durable_wounds||armor->adds_wound||!std::isfinite(armor->effective)||
+       armor->effective<0.f||armor->effective>power))return false;
+    const auto* outfit=armor?armor->outfit:nullptr;
     if(!owner||owner!=m_object||owner==g_actor||!owner->g_Alive()||!CanBeHarmed()||
        !OXRMP_MotionConditionLoaded(owner)||!std::isfinite(power)||power<=0||!_valid(direction)||
-       owner->inventory().GetOwner()!=static_cast<CInventoryOwner*>(owner)||owner->inventory().ItemFromSlot(OUTFIT_SLOT)||
-       owner->inventory().ItemFromSlot(HELMET_SLOT)||
-       (durable_wounds?!OXRMP_CaptureWounds(owner).has_value():!m_WoundVector.empty()||m_bIsBleeding)||!m_booster_influences.empty()||m_fBoostStrikeImmunity!=0.f||
+       owner->inventory().GetOwner()!=static_cast<CInventoryOwner*>(owner)||owner->GetOutfit()!=outfit||
+       (!armor&&owner->inventory().ItemFromSlot(OUTFIT_SLOT))||owner->inventory().ItemFromSlot(HELMET_SLOT)||
+       (durable_wounds?!OXRMP_CaptureWounds(owner,outfit).has_value():!m_WoundVector.empty()||m_bIsBleeding)||!m_booster_influences.empty()||m_fBoostStrikeImmunity!=0.f||
        m_fDeltaHealth!=0.f||m_fDeltaPower!=0.f||m_fDeltaRadiation!=0.f||m_fDeltaPsyHealth!=0.f||
        !std::isfinite(m_fHealthHitPart)||m_fHealthHitPart<0||m_fHealthHitPart>100.f||
-       !std::isfinite(m_fPowerHitPart)||m_fPowerHitPart<0||m_fPowerHitPart>100.f||!std::isfinite(Device.fTimeGlobal))return true;
+       !std::isfinite(m_fPowerHitPart)||m_fPowerHitPart<0||m_fPowerHitPart>100.f||!std::isfinite(Device.fTimeGlobal))return !armor;
+    const auto before=armor?OXRMP_CaptureWounds(owner,outfit):std::nullopt;
+    const auto immunity=armor?GetHitImmunity(ALife::eHitTypeStrike):0.f;
+    const float effective=armor?armor->effective*immunity:0.f;
+    const float expected_hp=effective*m_fHealthHitPart,expected_power=effective*m_fPowerHitPart;
+    if(armor&&(!before||!std::isfinite(immunity)||immunity<0.f||immunity>1000.f||
+       !std::isfinite(expected_hp)||!std::isfinite(expected_power)))return false;
     Fvector normal=direction;
     SHit hit(power,normal,static_cast<IGameObject*>(owner),BI_NONE,Fvector().set(0,0,0),0.f,ALife::eHitTypeStrike,0.f,false);
     hit.add_wound=false;
-    CEntityCondition::ConditionHit(&hit); // stock strike immunity; exact host already checked stock GodMode()
-    OXRMP_CommitHealthPowerDeltas();m_fDeltaHealth=0;m_fDeltaPower=0;OXRMP_ClampHealthPower();
-    return std::isfinite(GetHealth())&&std::isfinite(GetPower());
+    // Original raw stock input, original self/BI_NONE identity and native
+    // armor/immunity. The preview is never submitted as a second hit.
+    CWound* actual{};
+    try{if(attempted)*attempted=true;actual=CEntityCondition::ConditionHit(&hit);}catch(...){
+        m_fDeltaHealth=0.f;m_fDeltaPower=0.f;return false;
+    }
+    const bool stock_result=!armor||(!actual&&m_fHealthLost==expected_hp&&m_fDeltaHealth==-expected_hp&&m_fDeltaPower==-expected_power&&
+        m_fDeltaRadiation==0.f&&m_fDeltaPsyHealth==0.f);
+    OXRMP_CommitHealthPowerDeltas();m_fDeltaHealth=0.f;m_fDeltaPower=0.f;OXRMP_ClampHealthPower();
+    if(!stock_result||!std::isfinite(GetHealth())||!std::isfinite(GetPower()))return false;
+    return !armor||!owner->g_Alive()||OXRMP_CaptureWounds(owner,outfit)==before;
 }

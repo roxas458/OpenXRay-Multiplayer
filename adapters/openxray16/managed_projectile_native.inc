@@ -71,14 +71,14 @@ bool HostParticipant::prepare_damage_bones(const CCustomOutfit* armor){
 bool HostParticipant::prepare_projectile_damage(const CCustomOutfit* armor){
     return prepare_damage_bones(armor)&&actor_->conditions().GetHitImmunity(ALife::eHitTypeFireWound)==g_actor->conditions().GetHitImmunity(ALife::eHitTypeFireWound);
 }
-bool HostParticipant::prepare_melee_damage(){
-    return wound_clock_bound_&&damage_wound_owner()&&prepare_damage_bones()&&actor_->conditions().OXRMP_ProjectileDamageReady(actor_,true,true)&&
+bool HostParticipant::prepare_melee_damage(const CCustomOutfit* armor){
+    return wound_clock_bound_&&damage_wound_owner(armor)&&prepare_damage_bones(armor)&&actor_->conditions().OXRMP_ProjectileDamageReady(actor_,true,true,armor)&&
         actor_->conditions().GetHitImmunity(ALife::eHitTypeWound)==g_actor->conditions().GetHitImmunity(ALife::eHitTypeWound);
 }
 bool HostParticipant::apply_projectile_damage(const managed_projectile::Impact& hit,const managed_projectile::ArmorImpact* armor,bool* attempted){
     if(attempted)*attempted=false;
-    if(armor&&(hit.melee||!hit.durable_wounds||!armor->outfit||!attempted))return false;
-    if(!managed_projectile::valid(hit)||hit.durable_wounds!=wound_clock_bound_||(hit.melee?!prepare_melee_damage():!prepare_projectile_damage(armor?armor->outfit:nullptr)))return false;
+    if(armor&&(!hit.durable_wounds||!armor->outfit||!attempted))return false;
+    if(!managed_projectile::valid(hit)||hit.durable_wounds!=wound_clock_bound_||(hit.melee?!prepare_melee_damage(armor?armor->outfit:nullptr):!prepare_projectile_damage(armor?armor->outfit:nullptr)))return false;
     auto* k=actor_->Visual()->dcast_PKinematics();
     if(!k||hit.bone>=projectile_bones_||k->LL_GetData(hit.bone).game_mtl_idx!=hit.material||(hit.melee&&hit.bone!=k->LL_GetBoneRoot()))return false;
     float hp{},wound{};actor_->CDamageManager::HitScale(hit.bone,hp,wound,false);
@@ -88,14 +88,14 @@ bool HostParticipant::apply_projectile_damage(const managed_projectile::Impact& 
 }
 }
 // Immediate native HP/power part of an exact already-resolved stock firearm
-// impact only. Stock actor SP clears aim_bullet, and with no belt/outfit the
-// original power is unchanged. Secondary wound/script/UI/AI events are NOT
+// or original native melee marker. Stock actor SP clears aim_bullet. The
+// original native armor receiver (when scoped) precedes immunity and bone scale. Secondary wound/script/UI/AI events are NOT
 // supported on this isolated role except the separately durable exact
 // CWound owner. No stale hitter pointer is retained.
 bool CActorCondition::OXRMP_ProjectileDamageReady(const CActor* owner,bool durable_wounds,bool melee,const CCustomOutfit* armor)const noexcept{
     return owner&&owner==m_object&&owner!=g_actor&&owner->g_Alive()&&OXRMP_MotionConditionLoaded(owner)&&
        owner->inventory().GetOwner()==static_cast<const CInventoryOwner*>(owner)&&owner->inventory().m_belt.empty()&&
-       owner->GetOutfit()==armor&&(armor?(durable_wounds&&!melee):!owner->inventory().ItemFromSlot(OUTFIT_SLOT))&&!owner->inventory().ItemFromSlot(HELMET_SLOT)&&
+       owner->GetOutfit()==armor&&(armor?durable_wounds:!owner->inventory().ItemFromSlot(OUTFIT_SLOT))&&!owner->inventory().ItemFromSlot(HELMET_SLOT)&&
        (durable_wounds?OXRMP_CaptureWounds(owner,armor).has_value():m_WoundVector.empty()&&!m_bIsBleeding)&&m_booster_influences.empty()&&m_fBoostFireWoundImmunity==0.f&&(!melee||m_fBoostWoundImmunity==0.f)&&
        m_fDeltaHealth==0.f&&m_fDeltaPower==0.f&&m_fDeltaRadiation==0.f&&m_fDeltaPsyHealth==0.f&&
        std::isfinite(m_fHealthHitPart)&&m_fHealthHitPart>=0.f&&m_fHealthHitPart<=100.f&&
@@ -108,7 +108,7 @@ bool CActorCondition::OXRMP_ProjectileDamageReady(const CActor* owner,bool durab
 bool CActorCondition::OXRMP_ApplyProjectileDamage(CActor* owner,u16 bone,float power,float ap,const Fvector& direction,bool durable_wounds,bool melee,
         const oxrmp::managed_projectile::ArmorImpact* armor,bool* attempted) noexcept{
     if(attempted)*attempted=false;
-    if(armor&&(!attempted||!armor->outfit||melee||!durable_wounds||!std::isfinite(armor->effective)||
+    if(armor&&(!attempted||!armor->outfit||!durable_wounds||!std::isfinite(armor->effective)||
        armor->effective<0.f||armor->effective>power))return false;
     const auto* outfit=armor?armor->outfit:nullptr;
     if(!OXRMP_ProjectileDamageReady(owner,durable_wounds,melee,outfit)||!std::isfinite(power)||power<=0.f||power>1000.f||

@@ -570,22 +570,33 @@ private:
         lifetime::Owner transaction;
         lifetime::Mark owner,bag,child;
         Gate::ChildTicket ticket;
-        std::size_t index{};CSE_ALifeItem* entity{};u16 native{};
+        std::size_t index{};CSE_ALifeItem* entity{};u16 native{};armor_wear::Kind kind{};
         personal::Item before;std::optional<LocalJacket::ArmorPreview> preview;bool finished{};
-        ArmorWearProof(lifetime::Mark o,lifetime::Mark b,lifetime::Mark c,Gate::ChildTicket t,std::size_t at,CSE_ALifeItem* e,personal::Item row)
-            :owner(o),bag(b),child(c),ticket(t),index(at),entity(e),native(e->ID),before(row){}
+        ArmorWearProof(lifetime::Mark o,lifetime::Mark b,lifetime::Mark c,Gate::ChildTicket t,std::size_t at,CSE_ALifeItem* e,personal::Item row,armor_wear::Kind k)
+            :owner(o),bag(b),child(c),ticket(t),index(at),entity(e),native(e->ID),kind(k),before(row){}
         ArmorWearProof(const ArmorWearProof&)=delete;ArmorWearProof& operator=(const ArmorWearProof&)=delete;
     };
     std::unique_ptr<ArmorWearProof> prepare_stock_armor_wear(const lifetime::Mark& owner,const Exact& actual,const Own& owned,
             float power,s16 bone,float ap,bool add_wound,ALife::EHitType type){
-        if(!owner.alive()||!actual||!owned||pending_||!shape(se_))return {};
+        using K=armor_wear::Kind;K kind{};
+        switch(type){
+        case ALife::eHitTypeFireWound:kind=K::fire_wound;break;
+        case ALife::eHitTypeWound:kind=K::wound;break;
+        case ALife::eHitTypeStrike:kind=K::strike;break;
+        case ALife::eHitTypeBurn:kind=K::burn;break;
+        case ALife::eHitTypeLightBurn:kind=K::light_burn;break;
+        case ALife::eHitTypeChemicalBurn:kind=K::chemical_burn;break;
+        case ALife::eHitTypeShock:kind=K::shock;break;
+        default:return {};
+        }
+        if(add_wound!=armor_wear::can_add_wound(kind)||!owner.alive()||!actual||!owned||pending_||!shape(se_))return {};
         const auto layout=stock_layout();if(!layout||!layout->outfit)return {};
         const auto at=*layout->outfit;auto& u=units_[at];auto* jacket=dynamic_cast<LocalJacket*>(u.local.get());
         if(!jacket||!u.ticket||!jacket->wear_capture_ready()||!actual(*u.entity)||!owned(*u.entity,*u.ticket,u.born.mark()))return {};
         const auto row=jacket_exact(*u.local,*u.entity,u.logical);if(!row)return {};
         // All lifetime/receipt allocations occur before arming the native
         // wear observation. Only the exact owned local jacket/CSE may arm it.
-        auto proof=std::make_unique<ArmorWearProof>(owner,identity_.mark(),u.born.mark(),*u.ticket,at,u.entity.get(),*row);
+        auto proof=std::make_unique<ArmorWearProof>(owner,identity_.mark(),u.born.mark(),*u.ticket,at,u.entity.get(),*row,kind);
         proof->preview=jacket->begin_stock_wear(*u.entity,proof->transaction.mark(),power,bone,ap,add_wound,type);
         return proof->preview?std::move(proof):nullptr;
     }
@@ -606,7 +617,7 @@ private:
             jacket->wear_fault_=true;return {};}
         // The only issuer, after the genuine stock virtual Hit (or exact
         // stock no-Hit branch) and native CSE mirror have both been proved.
-        return armor_wear::Receipt(proof.owner,proof.bag,proof.child,proof.transaction.mark(),proof.native,proof.before,*post,proof.preview->wear_power.has_value());
+        return armor_wear::Receipt(proof.owner,proof.bag,proof.child,proof.transaction.mark(),proof.native,proof.kind,proof.before,*post,proof.preview->wear_power.has_value());
     }
     bool cancel_stock_armor_wear(ArmorWearProof& proof,const Exact& actual,const Own& owned){
         auto* jacket=armor_wear_current(proof,actual,owned);if(!jacket)return false;

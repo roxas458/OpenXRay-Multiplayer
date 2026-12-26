@@ -157,11 +157,14 @@ public:
         const auto jacket=std::find_if(expected.items.begin(),expected.items.end(),[](const auto& row){return row.kind==personal::Kind::jacket;});
         if(jacket==expected.items.end()||!(*jacket==receipt.before_))return false;
         *jacket=receipt.after_;
-        // Actual stock FireWound may change health, power and one exact
-        // wound. Registry has checked that full condition result; nothing
+        // Actual stock FireWound/Wound, Strike and ordinary HP/power zone
+        // hits may change health and power; the first two may add one exact
+        // native wound. Registry has checked that type-specific result; nothing
         // else (including money, other gear, satiety, dose, psyche or
         // survival state) may change within this one local transaction.
-        expected.health=audited.health;expected.wounds=audited.wounds;expected.metabolism->power_bits=audited.metabolism->power_bits;
+        expected.health=audited.health;
+        if(armor_wear::can_add_wound(receipt.kind_))expected.wounds=audited.wounds;
+        expected.metabolism->power_bits=audited.metabolism->power_bits;
         if(!(expected==audited))return false;
         jacket_expected_=receipt.after_;receipt.consumed_=true;return true;
     }

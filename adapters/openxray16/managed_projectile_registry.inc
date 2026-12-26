@@ -22,11 +22,11 @@ Row* managed_damage_owner(const CActor& target,const Observation& pose,u64 step)
 // A worn inventory is deliberately NOT a managed_state/profile admission.
 // This private condition reader belongs only to the actual exact owner row
 // with an independently installed stock outfit and the native body clock.
-struct WornProjectileReadback {
+struct WornConditionReadback {
     managed_supply::LocalJacket* jacket{};
     personal::State state;
 };
-std::optional<WornProjectileReadback> worn_projectile_readback(Row& r,u64 step){
+std::optional<WornConditionReadback> worn_condition_readback(Row& r,u64 step){
     try{
         if(!r.managed||!r.participant||!r.managed->ruck||!r.actor||!r.participant->actor_||!step||
            r.managed->wound_capture_fault||!r.managed->wound_bound||!r.managed->wound_known||!r.managed->metabolism_known||!r.managed->psy_known||
@@ -45,17 +45,25 @@ std::optional<WornProjectileReadback> worn_projectile_readback(Row& r,u64 step){
            bag.exact_worn_jacket(exact,owned)!=jacket)return {};
         state->wounds=*wounds;state->metabolism=*metabolism;state->psy_health_bits=*psyche;state->survival=*survival;
         if(!managed_supply::Handoff::private_worn_readback(*state))return {};
-        return WornProjectileReadback{jacket,std::move(*state)};
+        return WornConditionReadback{jacket,std::move(*state)};
     }catch(...){return {};}
 }
-// Actual consumed ordinary native NPC FireWound only. Bind the real stock
-// armor preview to this single owner/child/impact, call original ConditionHit
-// ONCE with the original power, settle the native CSE mirror and full bag.
-// The unsupported live outfit admission remains closed elsewhere.
-bool apply_worn_projectile(Row& r,const managed_projectile::Impact& hit,u64 step){
+// Shared exact owner transaction for one actually consumed stock hit.
+// Each source-specific caller supplies its original raw native effect and
+// independent readiness/apply routine. The same real child wear receipt and
+// complete native condition/bag settlement cover firearm, melee, static
+// Strike and the exact ordinary one-pulse HP/power anomaly types.
+// This is NOT a generic effect/peer authority and does not enable wearing.
+template<class Prepare,class Apply>
+bool apply_worn_condition(Row& r,u64 step,ALife::EHitType type,s16 bone,float power,float ap,
+        const Prepare& prepare,const Apply& apply){
+    const bool strike=type==ALife::eHitTypeStrike,zone=managed_zone_damage::worn_condition_type(type);
+    if((!strike&&!zone&&type!=ALife::eHitTypeFireWound&&type!=ALife::eHitTypeWound)||
+       !std::isfinite(power)||power<=0.f||power>1000.f||!std::isfinite(ap)||ap<0.f||ap>1000.f||
+       (strike?(bone!=static_cast<s16>(BI_NONE)||ap!=0.f):(bone<0||bone>=64))||
+       (zone&&(bone!=0||ap!=0.f))||(type==ALife::eHitTypeWound&&ap!=0.f))return false;
     try{
-        if(!r.managed||!r.participant||!r.actor||!r.managed->ruck||!r.participant->actor_||
-           !managed_projectile::valid(hit)||hit.melee||!hit.durable_wounds||hit.step>=step)return false;
+        if(!r.managed||!r.participant||!r.actor||!r.managed->ruck||!r.participant->actor_||!step)return false;
         auto& p=*r.participant;auto& bag=*r.managed->ruck;
         const auto owner=r.managed->role_life.mark();const auto scope=r.managed->exact;const auto h=handle(r);
         const auto exact=[&](const auto& e){return exact_supply(r,e);};
@@ -66,18 +74,18 @@ bool apply_worn_projectile(Row& r,const managed_projectile::Impact& hit,u64 step
         const auto mirror_hp=[&](){if(!current())return false;const auto hp=guest_motion::living_health(p.actor_->GetfHealth());
             if(!hp)return false;r.actor->set_health(p.actor_->GetfHealth());return guest_motion::living_health(r.actor->get_health())==hp;};
         if(!mirror_hp())return false;
-        const auto before=worn_projectile_readback(r,step);if(!before||!p.prepare_projectile_damage(before->jacket)||!current()||
+        const auto before=worn_condition_readback(r,step);if(!before||!prepare(p,before->jacket)||!current()||
            !pending_inventory::managed_jacket_damage_source(scope,owner,before->state))return false;
         // Ordinary stock invulnerability suppresses the entire hit; do not arm
         // or issue a wear receipt for an effect the engine did not execute.
         if(GodMode()||!p.actor_->conditions().CanBeHarmed())return true;
-        auto proof=bag.prepare_stock_armor_wear(owner,exact,owned,hit.power,s16(hit.bone),hit.ap,true,ALife::eHitTypeFireWound);
+        auto proof=bag.prepare_stock_armor_wear(owner,exact,owned,power,bone,ap,!strike&&!zone,type);
         if(!proof||!proof->preview)return false;
         const auto* jacket=bag.armor_wear_current(*proof,exact,owned);
         if(jacket!=before->jacket||!current())return false; // actual owner fault, never retarget
         const managed_projectile::ArmorImpact armor{jacket,proof->preview->effective,proof->preview->add_wound};
         bool attempted=false;
-        const bool applied=p.apply_projectile_damage(hit,&armor,&attempted);
+        const bool applied=apply(p,armor,attempted);
         if(!applied||!attempted){
             // Only a genuine pre-mutation refusal may cancel. A partially
             // executed ConditionHit must retain the old common checkpoint.
@@ -90,10 +98,37 @@ bool apply_worn_projectile(Row& r,const managed_projectile::Impact& hit,u64 step
         // receipt. Never persist an alive bag or reset the damaged jacket.
         if(!p.actor_->g_Alive())return std::isfinite(p.actor_->GetfHealth())&&p.actor_->GetfHealth()<=0.f;
         if(!mirror_hp())return false;
-        const auto after=worn_projectile_readback(r,step);
+        const auto after=worn_condition_readback(r,step);
         if(!after||after->jacket!=before->jacket||!current())return false;
         return pending_inventory::settle_managed_jacket_damage(scope,owner,before->state,after->state,*receipt);
     }catch(...){return false;} // enclosing exact owner frame faults the old checkpoint
+}
+// Only the already consumed distinct ordinary NPC projectile / native
+// mutant animation marker can call this on the exact next owner solve.
+bool apply_worn_projectile(Row& r,const managed_projectile::Impact& hit,u64 step){
+    if(!managed_projectile::valid(hit)||!hit.durable_wounds||hit.step>=step)return false;
+    return apply_worn_condition(r,step,hit.melee?ALife::eHitTypeWound:ALife::eHitTypeFireWound,s16(hit.bone),hit.power,hit.ap,
+        [&](auto& p,const auto* jacket){return hit.melee?p.prepare_melee_damage(jacket):p.prepare_projectile_damage(jacket);},
+        [&](auto& p,const auto& armor,bool& attempted){return p.apply_projectile_damage(hit,&armor,&attempted);});
+}
+// Called only within HostParticipant's genuine destructive static contact
+// read (after stock threshold, landing and damage-block checks). No queue
+// token or other producer can invent another static impact here.
+bool apply_worn_static_strike(Row& r,u64 step,float power,const std::array<float,3>& direction){
+    if(!std::all_of(direction.begin(),direction.end(),[](float v){return std::isfinite(v);}))return false;
+    return apply_worn_condition(r,step,ALife::eHitTypeStrike,static_cast<s16>(BI_NONE),power,0.f,
+        [](auto& p,const auto* jacket){return p.prepare_worn_static_damage(jacket);},
+        [&](auto& p,const auto& armor,bool& attempted){return p.apply_worn_static_damage(power,direction,armor,attempted);});
+}
+// Same exact authoritative native zone receipt, no inferred tick/field
+// damage. Radiation/psy require other durable effects and remain disabled.
+bool apply_worn_zone(Row& r,const managed_zone_damage::Impact& hit,u64 step){
+    const auto type=managed_zone_damage::stock_type(hit.type);
+    if(!managed_zone_damage::valid(hit)||!type||!managed_zone_damage::worn_condition_type(*type)||
+       hit.step>=step||hit.field||hit.count!=1)return false;
+    return apply_worn_condition(r,step,*type,s16(hit.bone),hit.power,0.f,
+        [&](auto& p,const auto* jacket){return p.prepare_zone_damage(*type,jacket);},
+        [&](auto& p,const auto& armor,bool& attempted){return p.apply_zone_damage(hit,&armor,&attempted);});
 }
 Row* projectile_owner(const CActor& target,const Observation& pose,u64 step){
     auto* r=managed_damage_owner(target,pose,step);
@@ -102,7 +137,7 @@ Row* projectile_owner(const CActor& target,const Observation& pose,u64 step){
     // The existing active outfit admission is still disabled; the branch
     // only becomes reachable after genuine durable equip in a later stage.
     if(target.GetOutfit()){
-        const auto worn=worn_projectile_readback(*r,step);
+        const auto worn=worn_condition_readback(*r,step);
         return worn&&pending_inventory::managed_jacket_damage_source(r->managed->exact,r->managed->role_life.mark(),worn->state)&&
             r->participant->prepare_projectile_damage(worn->jacket)?r:nullptr;
     }
@@ -142,6 +177,11 @@ bool queue_managed_projectile(const CActor& target,const Observation& pose,u64 s
 Row* melee_owner(const CActor& target,const Observation& pose,u64 step){
     auto* r=managed_damage_owner(target,pose,step);
     if(!r||!r->managed->wound_known||!r->managed->melee.ready())return nullptr;
+    if(target.GetOutfit()){
+        const auto worn=worn_condition_readback(*r,step);
+        return worn&&pending_inventory::managed_jacket_damage_source(r->managed->exact,r->managed->role_life.mark(),worn->state)&&
+            r->participant->prepare_melee_damage(worn->jacket)?r:nullptr;
+    }
     const auto actual=profile_wounds(*r);
     return actual&&actual->has_value()&&r->participant->prepare_melee_damage()?r:nullptr;
 }
