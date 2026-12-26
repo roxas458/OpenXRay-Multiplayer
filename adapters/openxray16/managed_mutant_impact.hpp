@@ -5,9 +5,11 @@ class CBulletManager;
 namespace oxrmp::managed_projectile_native {
 class GuestDischargeReceiver;
 class TargetReceiver;
+class FlightTargetReceiver;
 class MutantImpact final {
     friend class ::CBulletManager;
     friend class TargetReceiver;
+    friend class FlightTargetReceiver;
     friend class GuestDischargeReceiver;
     managed_projectile::GuestTargetProbe target_;
     SHit actual_;

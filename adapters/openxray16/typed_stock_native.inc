@@ -317,7 +317,7 @@ std::optional<Definition> derive_info(const std::string& dialogue,const std::str
     std::vector<std::string> identity{raw,caption,tx->title,tx->text,std::to_string(tx->priority)};
     identity.insert(identity.end(),unlocks->begin(),unlocks->end());
     Definition d{kind,dialogue,phrase,info_id,task,tx->complete_info,label,have,lacks,root_key,std::move(identity),std::move(siblings)};
-    d.fail_info=tx->fail_info;d.completion=selected_flags->completion;
+    d.fail_info=tx->fail_info;d.completion=selected_flags->completion;d.icon=tx->icon;
     return compatible(d,view)?std::optional<Definition>(std::move(d)):std::nullopt;
 }
 std::optional<Definition> derive(const shared_str& dialog,CActor& story,const stock_quest::View& view,CGameTask*& root,const std::optional<Supplies>& member,Status& denial){
@@ -660,6 +660,15 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         gate().deny_unstarted(receipt);return Status::personal_effect_unavailable;
 #endif
     }
+    // A grant's stock Load would resolve its named icon by an asserting
+    // lookup. Verify the same exact installed source and rectangle again
+    // immediately before any original mutation. An already delivered item
+    // cannot be silently denied on a now unavailable presentation witness.
+    const auto before_xml=metadata::task_xml(CGameTaskManager::m_gameTaskXml,d.task);
+    if(!before_xml||!(before_xml->icon==d.icon)){
+        if(d.item_payment){quarantine(receipt);return Status::requires_recovery;}
+        gate().deny_unstarted(receipt);return Status::stale;
+    }
     // Same native game-owner frame: no common save/travel or participant
     // destruction while a stock task and its private reward are being sealed.
     EffectWindow effect;
@@ -679,7 +688,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         const auto current_xml=metadata::task_xml(CGameTaskManager::m_gameTaskXml,d.task);
         const auto terminal=d.kind==Kind::fail?eTaskStateFail:eTaskStateCompleted;
         if(!d.root||!v->root||!checked->roots.count(*d.root)||checked->roots.at(*d.root)!=v->root||!current_xml||
-           current_xml->complete_info!=d.complete_info||current_xml->fail_info!=d.fail_info||current_xml->complete_additional!=d.completion.additional||!metadata::loaded_task(*v->root,*current_xml)||
+           current_xml->complete_info!=d.complete_info||current_xml->fail_info!=d.fail_info||current_xml->complete_additional!=d.completion.additional||!(current_xml->icon==d.icon)||!metadata::loaded_task(*v->root,*current_xml)||
            v->root->Objective(ROOT_TASK_OBJECTIVE).UpdateState()!=terminal){quarantine(receipt);return Status::requires_recovery;}
         Level().GameTaskManager().SetTaskState(v->root,terminal,ROOT_TASK_OBJECTIVE);
     }
@@ -691,7 +700,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     // Reconfirm the exact actual native root from loaded stock metadata.
     const auto tx=metadata::task_xml(CGameTaskManager::m_gameTaskXml,d.task);const auto* rows=Level().GameTaskManager().OXRMP_TaskRows();
     CGameTask* task=nullptr;if(rows)for(const auto& row:*rows)if(row.game_task&&row.game_task->m_ID==d.task.c_str()){if(task){quarantine(receipt);return Status::requires_recovery;}task=row.game_task;}
-    if(!tx||!task||g_actor!=story||tx->complete_info!=d.complete_info||tx->fail_info!=d.fail_info||tx->complete_additional!=d.completion.additional||!metadata::loaded_task(*task,*tx)||
+    if(!tx||!task||g_actor!=story||tx->complete_info!=d.complete_info||tx->fail_info!=d.fail_info||tx->complete_additional!=d.completion.additional||!(tx->icon==d.icon)||!metadata::loaded_task(*task,*tx)||
        !terminal_info_readback(d,[&](const std::string& flag){return story->HasInfo(flag.c_str());})){
         quarantine(receipt);return Status::requires_recovery;}
     const auto contact_match=contact(*guest,after->context,*scope);

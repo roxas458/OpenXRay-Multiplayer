@@ -30,6 +30,11 @@ int main(){
     auto wrong_kind=*second;wrong_kind.kind=personal::Kind::medkit;CHECK(!p::same(*second,wrong_kind)&&!j.claim(wrong_kind,bag.mark(),now));
     j.removing(&registry,73);CHECK(j.server_returned(*second,true,now));j.destroying(&scene,73,&object);
     CHECK(j.complete_removal(*second,true,now)&&!j.claim(wrong_kind,bag.mark(),now)&&j.claim(*second,bag.mark(),now)&&j.credited(*second,now));
+    auto antirad=source;antirad.kind=personal::Kind::antirad;
+    second=j.begin(antirad,placement.mark(),now);CHECK(second);
+    auto stale_bandage=*second;stale_bandage.kind=personal::Kind::bandage;
+    j.removing(&registry,73);CHECK(j.server_returned(*second,true,now));j.destroying(&scene,73,&object);
+    CHECK(j.complete_removal(*second,true,now)&&!j.claim(stale_bandage,bag.mark(),now)&&j.claim(*second,bag.mark(),now)&&j.credited(*second,now));
     auto unsupported=source;unsupported.kind=personal::Kind::bread;CHECK(!j.begin(unsupported,placement.mark(),now));
     j.reset_world();second=j.begin(source,placement.mark(),now);CHECK(second);j.registry_gone(&registry);
     CHECK(j.state(*second,now)==p::Status::recovery);j.reset_world();placement.retire();CHECK(!j.begin(source,placement.mark(),now));
@@ -38,6 +43,7 @@ int main(){
     lifetime::Owner new_placement;int box_object{},box_entity{};
     auto box=source;box.box=p::Box{&box_object,&box_entity,91,5};
     CHECK(!j.begin(box,new_placement.mark(),now)&&!j.begin_box(source,now));
+    auto antirad_box=box;antirad_box.kind=personal::Kind::antirad;CHECK(!j.begin_box(antirad_box,now));
     auto box_key=j.begin_box(box,now);CHECK(box_key&&j.box_locked(&scene,91,&box_object)&&!j.box_locked(&scene,91,&other));
     auto wrong_box=*box_key;wrong_box.box->graph=7;CHECK(!p::same(*box_key,wrong_box)&&!j.box_detach(wrong_box,true,now));
     j.removing(&registry,73);CHECK(j.server_returned(*box_key,true,now));
@@ -56,6 +62,9 @@ int main(){
     before.items.erase(before.items.begin());after=p::project(before);CHECK(after&&after->items.front().kind==personal::Kind::medkit&&after->items.front().id==1&&before.items.front().id==4);
     before.items={{3,personal::Kind::medkit,64,1000,0}};CHECK(!p::project(before));
     auto starter=personal::managed_starter();auto supplies=p::project(starter,personal::Kind::bandage);CHECK(supplies&&supplies->items[0]==starter.items[0]&&supplies->items[1].id==4&&supplies->items[1].count==3);
+    const auto medicine=p::project(starter,personal::Kind::antirad);CHECK(medicine&&medicine->money==starter.money&&medicine->health==starter.health&&medicine->hand==starter.hand);
+    const auto medicine_receipt=managed_supply::world_drop::actual_receipt(p::Status::applied,*medicine);
+    CHECK(medicine_receipt.antirads_known&&medicine_receipt.antirads==managed_supply::world_drop::count_kind(starter,personal::Kind::antirad)+1);
     CHECK(!p::project(starter,personal::Kind::bread));
     // A real passive PM is a separate exact durable unit. Ordinary supply
     // pickup/extraction cannot add a second gun or erase its rounds/wear.

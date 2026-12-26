@@ -12,6 +12,7 @@
 #include "host_ground_source.hpp"
 #include "InventoryBox.h"
 #include "resident_medkit.hpp"
+#include "antirad.h"
 #include "pending_observer_reach.hpp"
 #include "prepared_guest_view_contract.hpp"
 #include "CharacterPhysicsSupport.h"
@@ -194,6 +195,18 @@ bool ready_promoted(std::uint16_t id) noexcept {
             s.stock_births.size()<ground_loot::max_drops;
     }catch(...){return false;}
 }
+// The antirad extension is an actual pristine CAntirad with the pinned
+// factory section, not any eatable item advertising the same section hash.
+// This extra check only affects the newly supported closed ground recipe.
+bool exact_antirad(CGameObject& obj,CInventoryItem& supply,const CSE_ALifeItem& entity){
+    if(typeid(obj)!=typeid(CAntirad)||typeid(entity)!=typeid(CSE_ALifeItem)||
+       obj.GetClassId()!=CLSID_IITEM_ANTIRAD||entity.m_tClassID!=CLSID_IITEM_ANTIRAD||
+       !entity.s_name.c_str()||std::strcmp(entity.s_name.c_str(),"antirad")||
+       !obj.cNameSect().c_str()||std::strcmp(obj.cNameSect().c_str(),"antirad")||supply.GetCondition()!=1.f||entity.m_fCondition!=1.f||
+       supply.Weight()!=entity.m_fMass||supply.Cost()!=entity.m_dwCost)return false;
+    auto* eat=supply.cast_eatable_item();
+    return eat&&eat->GetMaxUses()==1&&eat->GetRemainingUses()==1&&resident_inventory::NativeSupply::config(personal::Kind::antirad);
+}
 std::optional<std::uint32_t> confirm_promoted(std::uint16_t id,const void* registry,const void* exact_cse,const lifetime::Mark& birth,const std::array<std::int32_t,3>& origin,personal::Kind kind) noexcept {
     try{
         const auto* recipe=resident_inventory::recipe(kind);if(!managed_supply::world_drop::supported(kind)||!recipe)return {};
@@ -204,6 +217,11 @@ std::optional<std::uint32_t> confirm_promoted(std::uint16_t id,const void* regis
            Level().Server->ID_to_entity(id)!=exact_cse)return {};
         auto* obj=smart_cast<CGameObject*>(Level().Objects.net_Find(id));
         if(!obj||public_server(*obj)!=exact_cse)return {};
+        if(kind==personal::Kind::antirad){
+            auto* native=smart_cast<CInventoryItem*>(obj);
+            const auto* entity=dynamic_cast<const CSE_ALifeItem*>(Level().Server->ID_to_entity(id));
+            if(!native||!entity||!exact_antirad(*obj,*native,*entity))return {};
+        }
         std::uint64_t section{};std::array<std::int32_t,3> at{};
         if(!actual(id,section,at)||section!=section_id(recipe->section)||obj->GetClassId()!=recipe->cls||!ground_loot::within_cm(origin,at,300)||
            !stock_admit(id)||!actual_visual(id,section,at))return {};
@@ -257,6 +275,7 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
                e->RespawnTime||!e->children.empty()||e->m_ini_file||e->m_ini_string.size()||!e->client_data.empty()||!e->m_upgrades.empty()||e->m_fCondition!=1.f||
                e->m_tClassID!=recipe->cls||!e->s_name.c_str()||std::strcmp(e->s_name.c_str(),recipe->section)||e->m_fMass!=kit->Weight()||e->m_dwCost!=kit->Cost()||
                sim.graph().level().object(obj->ID(),true)!=e)continue;
+            if(kind==personal::Kind::antirad&&!exact_antirad(*obj,*kit,*e))continue;
             const auto& points=sim.graph().objects();if(!e->match_configuration()||e->m_tGraphID>=points.size()||points[e->m_tGraphID].objects().objects().count(e->ID))continue;
             Fvector center;obj->Center(center);
             if(!geom::visible(*mesh,Level().ObjectSpace.GetBoundingVolume(),g_pGamePersistent->SpatialSpace,eye,obj->Position(),center,
@@ -332,7 +351,7 @@ CSE_ALifeItem* box_item(CInventoryBox& box,CSE_ALifeInventoryBox& container,CGam
 }
 std::optional<pickup::Key> begin_box_pickup(CActor& actor,lifetime::Mark bag,personal::Kind kind) noexcept{
     try{
-        const auto* recipe=resident_inventory::recipe(kind);if(!managed_supply::world_drop::supported(kind)||!recipe||!resident_inventory::NativeSupply::config(kind)||
+        const auto* recipe=resident_inventory::recipe(kind);if(!managed_supply::world_drop::reviewed_handoff(kind)||!recipe||!resident_inventory::NativeSupply::config(kind)||
            !native::is_host()||!sync_context()||!bag.alive()||pickup::journal().blocked()||managed_supply::world_drop::journal().blocked()||managed_supply::npc_handoff::journal().blocked()||
            &actor==g_actor||!actor.g_Alive()||!g_pGamePersistent||!g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized()||!ai().get_game_graph()||
            !psNET_direct_connect||!OnServer()||Level().IsDemoPlayStarted()||Level().IsDemoPlayFinished()||!Level().Server||!reconcile_stock())return {};
@@ -430,7 +449,7 @@ namespace {
 struct HandoffEventRows {CAI_Stalker* npc{};CInventoryItem* item{};CSE_ALifeHumanStalker* server_npc{};CSE_ALifeItem* server_item{};};
 std::optional<HandoffEventRows> actual_handoff_event(const handoff_npc::Ticket& t,CGameObject& npc,CGameObject* obj,bool attached){
     const auto* recipe=resident_inventory::recipe(t.kind);
-    if(!managed_supply::world_drop::supported(t.kind)||!recipe||!g_pGameLevel||g_pGameLevel!=t.receiver.scene||Level().Server!=t.receiver.server||
+    if(!managed_supply::world_drop::reviewed_handoff(t.kind)||!recipe||!g_pGameLevel||g_pGameLevel!=t.receiver.scene||Level().Server!=t.receiver.server||
        !psNET_direct_connect||!OnServer()||!g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized()||&ai().alife().objects()!=t.receiver.registry||
        &npc!=t.receiver.object||static_cast<IGameObject*>(&npc)!=t.receiver.parent||npc.ID()!=t.receiver.id||Level().Objects.net_Find(npc.ID())!=&npc||
        !obj||obj->ID()!=t.id||Level().Objects.net_Find(t.id)!=obj||obj->H_Parent()||obj->getDestroy()||obj->object_removed()||!obj->Local())return {};
@@ -483,7 +502,7 @@ bool npc_handoff_skip_unlinked_reject(CGameObject& npc,std::uint16_t id,IGameObj
 }
 std::optional<handoff_npc::Receiver> npc_receiver(CGameObject& npc,CActor& guest,personal::Kind kind,bool require_capacity) noexcept{
     try{
-        const auto* recipe=resident_inventory::recipe(kind);if(!managed_supply::world_drop::supported(kind)||!recipe)return {};
+        const auto* recipe=resident_inventory::recipe(kind);if(!managed_supply::world_drop::reviewed_handoff(kind)||!recipe)return {};
         if(!native::is_host()||!sync_context()||!g_pGameLevel||!Level().Server||!g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized()||
            &guest==g_actor||!guest.g_Alive()||!psNET_direct_connect||!OnServer()||Level().IsDemoPlayStarted()||Level().IsDemoPlayFinished()||
            npc.ID()==UINT16_MAX||npc.ID()==0||Level().Objects.net_Find(npc.ID())!=&npc||npc.story_id()==INVALID_STORY_ID||
@@ -512,7 +531,7 @@ managed_supply::world_drop::Status poll_npc_handoff(const handoff_npc::Ticket& t
         auto& journal=handoff_npc::journal();const auto phase=journal.phase(ticket,handoff_npc::Clock::now());
         if(!g_pGameLevel||g_pGameLevel!=ticket.receiver.scene||Level().Server!=ticket.receiver.server||&npc!=ticket.receiver.object||
            Level().Objects.net_Find(ticket.receiver.id)!=ticket.receiver.parent)return S::recovery;
-        const auto* recipe=resident_inventory::recipe(key.kind);if(!wd::supported(key.kind)||!recipe)return S::recovery;
+        const auto* recipe=resident_inventory::recipe(key.kind);if(!wd::reviewed_handoff(key.kind)||!recipe)return S::recovery;
         const auto receiver=npc_receiver(npc,guest,key.kind,phase==P::promoting);
         if(!handoff_npc::matches(ticket,key)||!receiver||!handoff_npc::same(*receiver,ticket.receiver)||phase==P::fault||phase==P::idle)return S::recovery;
         const auto& sim=ai().alife();auto& host=*Level().Server;auto* target=smart_cast<CAI_Stalker*>(&npc);

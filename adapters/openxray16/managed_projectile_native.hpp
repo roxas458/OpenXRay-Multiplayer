@@ -162,6 +162,7 @@ bool nearest(const SBullet& bullet,const collide::ray_defs& ray,const Candidate&
     IGameObject* ignore=bullet.fly_dist<parent_ignore&&!bullet.flags.ricochet_was?source.npc:nullptr;
     return !Level().ObjectSpace.RayQuery(blockers,upto,nullptr,nullptr,nullptr,ignore)&&!blockers.r_count();
 }
+std::optional<managed_projectile::GuestTargetProbe> guest_flight_target_snapshot(const managed_projectile::GuestBirth&,const collide::rq_result&,const Fvector&,const Fvector&,float,float,std::uint32_t,std::uint32_t,std::uint64_t);
 std::optional<managed_projectile::GuestTargetProbe> guest_target_once(const managed_projectile::GuestBirth& source,const SBullet& draft){
     if(!allowed_world()||!source.valid()||source.epoch!=native::connection_epoch()||source.scene!=address(g_pGameLevel)||draft.parent_id!=source.actor_id||draft.weapon_id!=source.weapon_id||draft.flags.allow_sendhit||!Level().Objects.OXRMP_IsHostParticipantID(source.actor_id))return {};
     auto* server=Level().Server;const auto* actor=dynamic_cast<const CSE_ALifeCreatureActor*>(server->ID_to_entity(source.actor_id));
@@ -171,6 +172,16 @@ std::optional<managed_projectile::GuestTargetProbe> guest_target_once(const mana
     if(!revision||revision==UINT64_MAX||!world||!frame)return {};
     collide::rq_result hit{};Fvector point{},direction{};float time{},speed{};
     if(!Level().BulletManager().OXRMP_ManagedFirstContact(draft,hit,point,direction,time,speed)||destroy_revision.load(std::memory_order_relaxed)!=revision)return {};
+    return guest_flight_target_snapshot(source,hit,point,direction,time,speed,world,frame,revision);
+}
+// Common read-only identity for an actual borrowed stock contact. The
+// diagnostic first segment and the distinct paid later flight both use the
+// exact same native CSE/census/bone proof, never a retained target pointer.
+std::optional<managed_projectile::GuestTargetProbe> guest_flight_target_snapshot(const managed_projectile::GuestBirth& source,
+        const collide::rq_result& hit,const Fvector& point,const Fvector& direction,float time,float speed,
+        std::uint32_t world,std::uint32_t frame,std::uint64_t revision){
+    if(!world||!frame||!revision||revision==UINT64_MAX||!source.valid()||!allowed_world()||source.epoch!=native::connection_epoch()||
+       source.scene!=address(g_pGameLevel)||world!=native::ground_generation()||frame!=Device.dwFrame||revision!=destroy_revision.load(std::memory_order_relaxed))return {};
     auto* target=smart_cast<CGameObject*>(hit.O);const auto owner=campaign_native::HostAgentSource::bind(*g_actor);
     if(!target||target==g_actor||target->getDestroy()||!target->getReady()||!target->Local()||!owner)return {};
     auto* living=target->cast_entity_alive();const bool stalker=target->cast_stalker()!=nullptr;const bool mutant=target->cast_base_monster()!=nullptr;
@@ -216,9 +227,47 @@ bool protected_flight_ready(const managed_projectile::GuestBirth& source) noexce
     (void)source;return false;
 #endif
 }
+bool guest_flight_owner_current(const managed_projectile::GuestBirth& source,const personal::Binding& member,const observer_control::Lease& lease) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{return native_guest_host_runtime::managed_flight_owner_current(source,member,lease);}catch(...){return false;}
+#else
+    (void)source;(void)member;(void)lease;return false;
+#endif
+}
+std::optional<managed_projectile::GuestTargetProbe> probe_guest_flight_contact(const managed_projectile::GuestBirth& source,std::uint32_t world,
+        const collide::rq_result& hit,const Fvector& point,const Fvector& direction,float time,float speed) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        if(!world||guest_flight_world(source)!=world)return {};
+        return guest_flight_target_snapshot(source,hit,point,direction,time,speed,world,Device.dwFrame,destroy_revision.load(std::memory_order_relaxed));
+    }catch(...){return {};}
+#else
+    (void)source;(void)world;(void)hit;(void)point;(void)direction;(void)time;(void)speed;return {};
+#endif
+}
+std::optional<managed_projectile::GuestTargetProbe> recheck_guest_flight_contact(const managed_projectile::GuestTargetProbe& expected,
+        const collide::rq_result& hit,const Fvector& point,const Fvector& direction,float time,float speed) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        // Never dereference the old borrowed collision pointer after an
+        // actual stock operation without the *prior* destruction witness.
+        if(!expected.valid()||expected.destroy_revision!=destroy_revision.load(std::memory_order_relaxed)||
+           expected.frame!=Device.dwFrame||guest_flight_world(expected.source)!=expected.world)return {};
+        auto* object=Level().Objects.net_Find(expected.target);
+        if(!object||object!=hit.O)return {}; // comparison only; no dereference of an obsolete result
+        auto* target=smart_cast<CGameObject*>(object);
+        if(!target||address(target)!=expected.target_object)return {};
+        const auto now=guest_flight_target_snapshot(expected.source,hit,point,direction,time,speed,expected.world,expected.frame,expected.destroy_revision);
+        return now&&now->same(expected)?now:std::nullopt;
+    }catch(...){return {};}
+#else
+    (void)expected;(void)hit;(void)point;(void)direction;(void)time;(void)speed;return {};
+#endif
+}
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 class TargetReceiver final {
     friend class GuestDischargeReceiver;
+    friend class FlightTargetReceiver;
     struct Current {CAI_Boar* body{};CSE_ALifeMonsterAbstract* entity{};};
     // All pointers are transient borrows inside one stock owner frame.
     static std::optional<Current> current(const MutantImpact& i){
@@ -240,6 +289,7 @@ class TargetReceiver final {
         if(i.attempted_)return {};const auto now=current(i);if(!now||now->body->GetfHealth()!=i.target_.health)return {};
         managed_projectile::MutantCondition plan{};return now->body->OXRMP_PlanGuestCondition(i.actual_,plan)?std::optional<managed_projectile::MutantCondition>(plan):std::nullopt;
     }
+    #include "managed_guest_flight_target.inc"
     struct AttributionStamp {managed_guest_attribution::Source source;managed_guest_attribution::Target target;};
     static std::optional<AttributionStamp> attribution_stamp(const MutantImpact& i,const observer_control::Lease& lease,const Current& now,const lifetime::Mark& tx){
         const auto& t=i.target_;const auto& source=t.source;
@@ -278,7 +328,15 @@ class TargetReceiver final {
     }
 };
 #include "managed_guest_discharge_native.inc"
+#include "managed_guest_flight_contact.inc"
 #endif
+bool resolve_guest_flight_contact(GuestFlightContact& contact) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    return FlightTargetReceiver::resolve(contact);
+#else
+    (void)contact;return false;
+#endif
+}
 DischargeOutcome execute_guest_discharge(const managed_projectile::GuestBirth& source,const SBullet& bullet,const personal::Binding& member,
     const observer_control::Lease& lease,const lifetime::Mark& tx,std::uint32_t wear_before,std::uint32_t wear_after,std::uint8_t rounds,
     bool allow_flight,const DischargeCurrent& current,const DischargeSettle& settle) noexcept {

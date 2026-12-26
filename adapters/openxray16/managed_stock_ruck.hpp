@@ -432,6 +432,29 @@ public:
 private:
     friend class oxrmp::native_guest::Registry;
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    // A projectile already paid for may outlive its fired slot and original
+    // motion step. Reborrow the same existing native child (never a new
+    // cartridge grant). No raw address retained by the flight is dereferenced.
+    bool flight_pm_current(const managed_projectile::GuestBirth& source,const Exact& actual,const Own& owned)const{
+        if(!source.valid()||!actual||!owned||!identity_.mark().alive()||pending_||!shape(se_)||
+           source.actor_id!=se_.ID||source.native_client!=client_.ID.value()||
+           source.actor!=reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(&actor_))||
+           source.actor_entity!=reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&se_)))return false;
+        const auto layout=stock_layout();if(!layout)return false;
+        unsigned matched=0;
+        for(std::size_t n=0;n<units_.size();++n){
+            const auto& u=units_[n];if(!u.entity||!u.local||!actual(*u.entity)||!u.ticket||
+                !owned(*u.entity,*u.ticket,u.born.mark()))return false;
+            if(u.kind!=personal::Kind::pm)continue;
+            if(++matched!=1||!dynamic_cast<const LocalPM*>(u.local.get())||u.entity->ID!=source.weapon_id||
+               source.weapon!=reinterpret_cast<std::uintptr_t>(&u.local->object())||
+               source.weapon_entity!=reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(u.entity.get()))||
+               !source.child.same(u.born.mark())||!unit_ok(u,true,false,layout->held==n))return false;
+        }
+        // The magazine may now be empty, and the same PM may be holstered.
+        // Confirm only actual current ownership, not a second shot permit.
+        return matched==1&&source.valid()&&shape(se_);
+    }
     // Native only, no presently admitted caller. This is the inventory half
     // of a future exclusive, real stock projectile transaction, NOT a trigger
     // permission. Registry must prove actual role, scene, source, and real

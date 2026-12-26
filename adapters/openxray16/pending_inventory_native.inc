@@ -378,13 +378,16 @@ public:
         return pickup_begin_&&pickup_poll_&&view_scope_&&guest_story::same_owner_scope(*view_scope_,exact)&&custody_.owns(view_life_)&&
             !frozen_&&!failed_;
     }
-    bool bandage_available(const guest_story::Scope& exact)const{
-        const auto* recipe=resident_inventory::recipe(personal::Kind::bandage);
+    bool ordinary_ground_available(const guest_story::Scope& exact,personal::Kind kind)const{
+        if(!wd::supported(kind))return false;
+        const auto* recipe=resident_inventory::recipe(kind);
         if(!drop_begin_||!drop_poll_||!pickup_available(exact)||!recipe||!resident_inventory::NativeSupply::config(recipe->kind)||
            !pSettings||!pSettings->line_exist(recipe->section,"visual")||FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$"))return false;
         const auto* visual=pSettings->r_string(recipe->section,"visual");const auto model=normalize_model(visual?visual:"");
         string_path file;return !model.empty()&&FS.exist(file,"$game_meshes$",(model+".ogf").c_str());
     }
+    bool bandage_available(const guest_story::Scope& exact)const{return ordinary_ground_available(exact,personal::Kind::bandage);}
+    bool antirad_available(const guest_story::Scope& exact)const{return ordinary_ground_available(exact,personal::Kind::antirad);}
     bool box_available(const guest_story::Scope& exact)const{
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         const char* section="inventory_box";
@@ -396,7 +399,7 @@ public:
 #endif
     }
     wd::Outcome begin_pickup(const guest_story::Scope& exact,personal::Kind kind,bool box=false){
-        if(!wd::supported(kind)||(box&&!box_available(exact))||(kind==personal::Kind::bandage&&!bandage_available(exact))||!pickup_available(exact)||world_busy()||capture_pending_||route_source_||Device.Paused()||party_rollback::actions_blocked()||
+        if(!wd::supported(kind)||(box&&(!wd::reviewed_handoff(kind)||!box_available(exact)))||(kind==personal::Kind::bandage&&!bandage_available(exact))||(kind==personal::Kind::antirad&&!antirad_available(exact))||!pickup_available(exact)||world_busy()||capture_pending_||route_source_||Device.Paused()||party_rollback::actions_blocked()||
            typed_stock_quest::native::transaction_active())return {};
         const auto before=view(exact);if(!before||!wp::project(*before,kind))return {};
         // Retain expected assets before stock callbacks. Health may change
@@ -433,7 +436,7 @@ public:
     NpcHandoffOutcome npc_fault()noexcept{world_fault();return {wd::Status::recovery};}
     NpcHandoffOutcome begin_npc(const guest_story::Scope& exact,CGameObject& npc,const DebitPlan& plan){
         if(!typed_stock_quest::native::npc_handoff_active()||!npc_available(exact)||world_busy()||capture_pending_||route_source_||Device.Paused()||party_rollback::actions_blocked()||
-           !managed_supply::debit::valid(plan)||!wd::supported(plan.kind)||plan.count!=1)return {};
+           !managed_supply::debit::valid(plan)||!wd::reviewed_handoff(plan.kind)||plan.count!=1)return {};
         // The native caller resolved this reference in its original contact
         // frame. Pin the stock scene/NETID before any witness may revoke it.
         const auto* scene=g_pGameLevel;const auto npc_id=npc.ID();const auto* npc_object=static_cast<IGameObject*>(&npc);
@@ -501,7 +504,7 @@ public:
     }
     void abort_npc()noexcept{if(typed_stock_quest::native::npc_handoff_active()&&(npc_handoff_||nh::journal().blocked()))npc_fault();}
     wd::Outcome begin_drop(const guest_story::Scope& exact,personal::Kind kind){
-        if(!wd::supported(kind)||(kind==personal::Kind::bandage&&!bandage_available(exact))||!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||!custody_.owns(view_life_))return {};
+        if(!wd::supported(kind)||(kind==personal::Kind::bandage&&!bandage_available(exact))||(kind==personal::Kind::antirad&&!antirad_available(exact))||!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||!custody_.owns(view_life_))return {};
         if(wp::journal().blocked()||nh::journal().blocked())return {};
         if(world_busy()){
             if(!drop_||failed_||frozen_)return {wd::Status::recovery};
@@ -836,6 +839,10 @@ wd::Outcome begin_managed_box_pickup(const guest_story::Scope& exact,personal::K
 }
 bool managed_world_bandage_available(const guest_story::Scope& exact)noexcept{
     try{return runtime().bandage_available(exact);}catch(...){return false;}
+}
+// Internal native provider; no existing OV11 key/legacy wire grants it.
+bool managed_world_antirad_available(const guest_story::Scope& exact)noexcept{
+    try{return runtime().antirad_available(exact);}catch(...){return false;}
 }
 bool managed_npc_handoff_available(const guest_story::Scope& exact)noexcept{
     try{return runtime().npc_available(exact);}catch(...){return false;}

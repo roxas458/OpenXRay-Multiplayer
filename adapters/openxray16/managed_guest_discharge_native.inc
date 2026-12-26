@@ -9,11 +9,11 @@ class GuestDischargeReceiver final {
     // its source once, then activate the same staged flight. Misses and
     // continuing trajectories need no invented target receipt.
     template<class Current>static DischargeOutcome flight(const managed_projectile::GuestBirth& source,const SBullet& bullet,
-            const observer_control::Lease& lease,const lifetime::Mark& tx,std::uint32_t wear_before,std::uint32_t wear_after,
+            const personal::Binding& member,const observer_control::Lease& lease,const lifetime::Mark& tx,std::uint32_t wear_before,std::uint32_t wear_after,
             std::uint8_t rounds,const Current& source_current,const DischargeSettle& settle){
         if(!source_current())return {};
         auto& manager=Level().BulletManager();
-        auto admission=manager.OXRMP_StageProtectedFlight(source,bullet,tx);
+        auto admission=manager.OXRMP_StageProtectedFlight(source,bullet,tx,member,lease);
         if(!admission)return {}; // actual manager refused; no native source mutation
         bool attempted=false,committed=false;
         const auto cancel=[&](){return !committed&&manager.OXRMP_CancelProtectedFlight(*admission);};
@@ -62,7 +62,7 @@ public:
                 const auto candidate=probe_guest_target(source,bullet);
                 if(!source_current())return {};
                 if(!candidate||candidate->kind!=2)
-                    return flight(source,bullet,lease,tx,wear_before,wear_after,rounds,source_current,settle);
+                    return flight(source,bullet,member,lease,tx,wear_before,wear_after,rounds,source_current,settle);
             }
             // Exactly one actual native stock impact issuer. If this path
             // refuses after its real stock collision test, DO NOT stage the

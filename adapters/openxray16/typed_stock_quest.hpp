@@ -4,6 +4,7 @@
 #include "oxrmp/local_lifetime.hpp"
 #include "oxrmp/personal_profile.hpp"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <set>
@@ -59,6 +60,24 @@ struct InfoAction{
     std::string action,info;bool returned{};
     bool operator==(const InfoAction& b)const{return std::tie(action,info,returned)==std::tie(b.action,b.info,b.returned);}
 };
+// Exact root task icon is presentation, not an action or a network asset.
+// Stock stores atlas x/y plus width/height, including the resolved texture
+// file for a named UITextureMaster alias. Keep both local source and result.
+struct TaskIcon{
+    std::string source,texture;
+    std::array<float,4> rect{};
+    bool operator==(const TaskIcon& b)const{return source==b.source&&texture==b.texture&&rect==b.rect;}
+};
+inline bool texture_id(std::string_view s){
+    if(s.empty()||s.size()>128)return false;
+    for(char c:s)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'||c=='/'||c=='\\'))return false;
+    return true;
+}
+inline bool valid(const TaskIcon& icon){
+    if(!texture_id(icon.source)||!texture_id(icon.texture))return false;
+    for(float v:icon.rect)if(!std::isfinite(v)||v<0.f||v>32768.f)return false;
+    return icon.rect[2]>0.f&&icon.rect[3]>0.f;
+}
 struct Definition{
     Kind kind{};std::string dialogue,phrase,give_info,task,complete_info,label;
     std::vector<std::string> have,lacks;
@@ -73,6 +92,7 @@ struct Definition{
     std::optional<InfoAction> info_action{};
     std::string fail_info{}; // actual optional single stock failure predicate
     CompletionWitness completion{};
+    std::optional<TaskIcon> icon{};
 };
 inline bool id(std::string_view s){if(s.empty()||s.size()>128)return false;for(char c:s)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'||c==':'))return false;return true;}
 inline bool completion_has(const std::string& primary,const CompletionWitness& c,const std::string& flag){
@@ -100,6 +120,7 @@ inline bool completion_overlaps(const std::string& a,const CompletionWitness& aw
 inline bool valid(const Definition& d){
     if(!id(d.dialogue)||!id(d.phrase)||!id(d.give_info)||!id(d.task)||!id(d.complete_info)||d.have.size()+d.lacks.size()>32||d.source_identity.size()<5||d.source_identity.size()>37||!valid_dialogue_label(d.label,dialogue_label_max))return false;
     if(!completion_valid(d.complete_info,d.completion)||(!d.fail_info.empty()&&(!id(d.fail_info)||completion_has(d.complete_info,d.completion,d.fail_info))))return false;
+    if(d.icon&&!valid(*d.icon))return false;
     if(d.kind==Kind::fail&&(d.reward||d.item_payment))return false; // no reward/fee on a rejected failure recipe
     for(const auto& field:d.source_identity)if(field.size()>journal_description_max)return false;
     std::set<std::string> seen;
@@ -132,7 +153,7 @@ inline bool valid(const Definition& d){
     if(d.kind==Kind::finish)return completion_last_missing(d.complete_info,d.completion,d.give_info);
     return d.kind==Kind::fail&&!d.fail_info.empty()&&d.fail_info==d.give_info;
 }
-inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment,a.info_action,a.fail_info,a.completion)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment,b.info_action,b.fail_info,b.completion);}
+inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment,a.info_action,a.fail_info,a.completion,a.icon)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment,b.info_action,b.fail_info,b.completion,b.icon);}
 // Verify actual canonical info readback after the sole original mutation.
 // A completion must satisfy the entire conjunction; every still-dormant
 // unrelated condition (and the failure flag) must be exactly unchanged.

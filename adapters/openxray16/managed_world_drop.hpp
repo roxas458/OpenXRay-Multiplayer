@@ -11,12 +11,13 @@
 namespace oxrmp::managed_supply::world_drop {
 // Local owner-frame status. Pending is NOT a successful wire/world receipt.
 enum class Status{denied,pending,applied,recovery};
-struct Outcome{Status status=Status::denied;std::uint8_t medkits{};bool inventory_known{};std::uint8_t bandages{};bool bandages_known{};};
+struct Outcome{Status status=Status::denied;std::uint8_t medkits{};bool inventory_known{};std::uint8_t bandages{};bool bandages_known{};std::uint8_t antirads{};bool antirads_known{};};
 inline unsigned count_kind(const personal::State& s,personal::Kind k)noexcept{unsigned n=0;for(const auto& item:s.items)if(item.kind==k)n+=item.count;return n;}
 inline Outcome actual_receipt(Status status,const personal::State& s)noexcept{
     const auto kits=count_kind(s,personal::Kind::medkit),bandages=count_kind(s,personal::Kind::bandage);
-    if(kits>personal::capacity||bandages>personal::capacity||kits+bandages>personal::capacity)return {Status::recovery};
-    return {status,static_cast<std::uint8_t>(kits),true,static_cast<std::uint8_t>(bandages),true};
+    const auto antirads=count_kind(s,personal::Kind::antirad);
+    if(kits>personal::capacity||bandages>personal::capacity||antirads>personal::capacity||kits+bandages+antirads>personal::capacity)return {Status::recovery};
+    return {status,static_cast<std::uint8_t>(kits),true,static_cast<std::uint8_t>(bandages),true,static_cast<std::uint8_t>(antirads),true};
 }
 using Clock=std::chrono::steady_clock;
 struct Key{
@@ -24,9 +25,11 @@ struct Key{
     lifetime::Mark birth,bag;std::array<std::int32_t,3> origin{};
     personal::Kind kind=personal::Kind::medkit;
 };
-// These two pinned recipe sections use the same actual CMedkit/CSE_ALifeItem
-// stock lifecycle. All other supplies and scripted items remain refused.
-inline bool supported(personal::Kind kind)noexcept{return kind==personal::Kind::medkit||kind==personal::Kind::bandage;}
+// Ground only: three fixed actual stock recipes (CMedkit/CAntirad and
+// CSE_ALifeItem). Original NPC handoff and box extraction deliberately retain
+// their smaller reviewed set; neither inherits the new ground recipe.
+inline bool reviewed_handoff(personal::Kind kind)noexcept{return kind==personal::Kind::medkit||kind==personal::Kind::bandage;}
+inline bool supported(personal::Kind kind)noexcept{return reviewed_handoff(kind)||kind==personal::Kind::antirad;}
 inline bool valid(const Key& k){return supported(k.kind)&&k.registry&&k.entity&&k.id&&k.id!=UINT16_MAX&&k.birth.alive()&&k.bag.alive()&&!k.birth.same(k.bag);}
 inline bool cookie(const Key& a,const Key& b){return a.registry==b.registry&&a.entity==b.entity&&a.id==b.id;}
 inline bool same(const Key& a,const Key& b){return valid(a)&&valid(b)&&cookie(a,b)&&
@@ -107,7 +110,7 @@ struct Key {
 };
 inline bool same(const Key& a,const Key& b)noexcept{return a.serial&&a.serial==b.serial&&a.scene==b.scene&&a.server==b.server&&
     a.registry==b.registry&&a.object==b.object&&a.entity==b.entity&&a.id==b.id&&a.graph==b.graph&&a.kind==b.kind&&a.bag.same(b.bag)&&bool(a.box)==bool(b.box)&&(!a.box||same(*a.box,*b.box));}
-// Only a single pristine medkit or bandage, selected by an explicit typed
+// Only a single pristine medkit, bandage or antirad, selected by an explicit typed
 // action. Stable logical stack IDs, no change to currency or health.
 inline std::optional<personal::State> project(const personal::State& before,personal::Kind kind=personal::Kind::medkit){
     if(!world_drop::supported(kind)||!pending_inventory::managed_state(before))return {};
@@ -140,7 +143,7 @@ public:
     // public ground placement birth. A distinct transaction is never allowed
     // to reinterpret ordinary pickup as a box extraction.
     std::optional<Key> begin_box(Key k,Clock::time_point t)noexcept{
-        try{std::lock_guard<std::mutex> l(m_);if(!k.box||!valid(*k.box)||k.box->id==k.id||k.box->object==k.object||k.box->entity==k.entity)return {};return start(k,t);}catch(...){return {};}
+        try{std::lock_guard<std::mutex> l(m_);if(!world_drop::reviewed_handoff(k.kind)||!k.box||!valid(*k.box)||k.box->id==k.id||k.box->object==k.object||k.box->entity==k.entity)return {};return start(k,t);}catch(...){return {};}
     }
     std::optional<Key> pending_box(const void* scene,std::uint16_t id)const noexcept{
         try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::idle&&key_.box&&key_.scene==scene&&key_.id==id)return key_;return {};}catch(...){return {};}
@@ -240,7 +243,7 @@ public:
     std::optional<Ticket> begin(Ticket t,Clock::time_point now)noexcept{
         try{std::lock_guard<std::mutex> l(m_);const auto& r=t.receiver;
             if(phase_!=Phase::idle||!r.scene||!r.server||!r.registry||!r.object||!r.parent||!r.entity||!r.id||r.id==UINT16_MAX||
-               !world_drop::supported(t.kind)||!t.entity||!t.id||t.id==UINT16_MAX||t.id==r.id||t.entity==r.entity||!t.birth.alive()||!t.bag.alive()||t.birth.same(t.bag)||serial_==UINT64_MAX)return {};
+               !world_drop::reviewed_handoff(t.kind)||!t.entity||!t.id||t.id==UINT16_MAX||t.id==r.id||t.entity==r.entity||!t.birth.alive()||!t.bag.alive()||t.birth.same(t.bag)||serial_==UINT64_MAX)return {};
             t.serial=++serial_;ticket_=t;deadline_=now+std::chrono::seconds(12);phase_=Phase::promoting;object_=nullptr;attached_=client_admitted_=reject_expected_=false;return ticket_;
         }catch(...){return {};}
     }

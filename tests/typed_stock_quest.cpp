@@ -130,6 +130,17 @@ int main(){
     auto tampered=s;tampered.definition.source_identity.back()="different priority";CHECK(!gate.take(offer->token,tampered,now));CHECK(!gate.take(offer->token,s,now));
     offer=gate.publish(s,now);CHECK(offer);auto receipt=gate.take(offer->token,s,now);CHECK(receipt&&!gate.take(offer->token,s,now));
     CHECK(gate.finish(*receipt,scope,granted(),bags)&&!gate.poisoned());
+    auto marked=s;marked.definition.icon=tq::TaskIcon{"quest_icon_lookup","ui/task_atlas",{8.f,16.f,32.f,48.f}};
+    CHECK(tq::valid(marked)&&!tq::same_definition(marked.definition,s.definition));
+    tq::Gate icon_gate;auto icon_offer=icon_gate.publish(marked,now);CHECK(icon_offer);
+    auto edited_icon=marked;edited_icon.definition.icon->rect[2]+=1.f;
+    CHECK(tq::valid(edited_icon)&&!icon_gate.take(icon_offer->token,edited_icon,now));
+    icon_offer=icon_gate.publish(marked,now);CHECK(icon_offer);
+    edited_icon=marked;edited_icon.definition.icon->source="other_alias";CHECK(tq::valid(edited_icon)&&!icon_gate.take(icon_offer->token,edited_icon,now));
+    edited_icon=marked;edited_icon.definition.icon->rect[2]=0.f;CHECK(!tq::valid(edited_icon));
+    edited_icon=marked;edited_icon.definition.icon->texture="";CHECK(!tq::valid(edited_icon));
+    icon_offer=icon_gate.publish(marked,now);CHECK(icon_offer);
+    auto icon_receipt=icon_gate.take(icon_offer->token,marked,now);CHECK(icon_receipt&&icon_gate.finish(*icon_receipt,scope,granted(),bags));
     tq::Snapshot cancel_snapshot{scope,cancel,granted(),bags};
     tq::Gate cancel_gate;auto cancel_offer=cancel_gate.publish(cancel_snapshot,now);CHECK(cancel_offer&&cancel_offer->kind==tq::Kind::fail);
     auto cancel_receipt=cancel_gate.take(cancel_offer->token,cancel_snapshot,now);CHECK(cancel_receipt);

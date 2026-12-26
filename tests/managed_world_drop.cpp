@@ -40,6 +40,9 @@ int main(){
     auto bandage=key;bandage.kind=personal::Kind::bandage;
     CHECK(w::valid(bandage)&&!w::same(key,bandage)&&!j.visible(bandage,now));
     j.reset_world();CHECK(j.begin(bandage,now)&&j.adopted(bandage)&&!j.visible(key,now)&&j.visible(bandage,now));
+    auto antirad=key;antirad.kind=personal::Kind::antirad;
+    CHECK(w::valid(antirad)&&!w::reviewed_handoff(antirad.kind)&&!w::same(antirad,key)&&!w::same(antirad,bandage));
+    CHECK(j.begin(antirad,now)&&j.adopted(antirad)&&!j.visible(bandage,now)&&j.visible(antirad,now));
     auto unsafe=key;unsafe.kind=personal::Kind::bread;CHECK(!w::valid(unsafe)&&!j.begin(unsafe,now));
     CHECK(j.begin(key,now)&&j.adopted(key));
     bag.retire();CHECK(j.pending(key,now)==w::Status::recovery&&!j.visible(key,now)&&j.blocked());

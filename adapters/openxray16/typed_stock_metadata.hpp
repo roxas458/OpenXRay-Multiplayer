@@ -5,6 +5,8 @@
 #include "InfoPortion.h"
 #include "GameTask.h"
 #include "xrUICore/XML/xrUIXmlParser.h"
+#include "xrUICore/XML/UITextureMaster.h"
+#include <cstdlib>
 #include <typeinfo>
 #include <utility>
 namespace oxrmp::typed_stock_quest::metadata {
@@ -139,7 +141,42 @@ inline std::optional<std::vector<std::string>> info(const CInfoPortion& p){
        p.GameTasks().size()>1||!strings(p.DialogNames()))return {};
     return strings(p.GameTasks());
 }
-struct TaskXml{std::string task,title,text,complete_info;std::uint32_t priority{};std::string fail_info{};std::vector<std::string> complete_additional{};};
+// Stock GameTask::Load supports an explicit legacy texture rectangle or
+// a named rectangle from the already installed UITextureMaster registry.
+// Inspect only those local facts; no texture creation/loading, lookup with
+// assert fallback, Lua or guessed UI paths.
+inline std::optional<TaskIcon> task_icon(const CUIXml& xml,CONST_XML_NODE objective){
+    const auto* source=xml.Read(objective,"icon",0,nullptr);
+    if(!source||!texture_id(source))return {};
+    TaskIcon icon;icon.source=source;
+    if(xr_stricmp(source,"ui\\ui_icons_task")==0){
+        icon.texture=source;
+        static constexpr std::array<const char*,4> fields{"x","y","width","height"};
+        for(std::size_t n=0;n<fields.size();++n){
+            const auto* literal=xml.ReadAttrib(objective,"icon",0,fields[n],nullptr);
+            if(!literal||!*literal||std::string_view(literal).size()>32)return {};
+            char* end=nullptr;const auto value=std::strtod(literal,&end);
+            if(end==literal||*end||!std::isfinite(value)||value<0.||value>32768.)return {};
+            const auto actual=xml.ReadAttribFlt(objective,"icon",0,fields[n]);
+            if(actual!=static_cast<float>(value))return {};
+            icon.rect[n]=actual;
+        }
+    }else{
+        TEX_INFO entry{};
+        if(!CUITextureMaster::FindItem(shared_str(source),entry)||!entry.file.c_str())return {};
+        icon.texture=entry.file.c_str();
+        // Same stock rectangle conversion, retaining the original atlas
+        // origin and converting rb to width/height (not right/bottom).
+        icon.rect={entry.rect.x1,entry.rect.y1,entry.rect.x2-entry.rect.x1,entry.rect.y2-entry.rect.y1};
+    }
+    return valid(icon)?std::optional<TaskIcon>(std::move(icon)):std::nullopt;
+}
+inline bool loaded_icon(const CGameTask& task,const std::optional<TaskIcon>& expected){
+    if(!expected)return !task.m_icon_texture_name.size(); // unused rect need not be initialized
+    return valid(*expected)&&same_text(task.m_icon_texture_name.c_str(),expected->texture)&&
+        std::array<float,4>{task.m_icon_rect.x1,task.m_icon_rect.y1,task.m_icon_rect.x2,task.m_icon_rect.y2}==expected->rect;
+}
+struct TaskXml{std::string task,title,text,complete_info;std::uint32_t priority{};std::string fail_info{};std::vector<std::string> complete_additional{};std::optional<TaskIcon> icon{};};
 // Scan bounded actual stock game_tasks.xml by local registry ID; no root
 // override, task construction, functor lookup or arbitrary task selection.
 inline std::optional<TaskXml> task_xml(const CUIXml& xml,std::string task){
@@ -148,8 +185,10 @@ inline std::optional<TaskXml> task_xml(const CUIXml& xml,std::string task){
     XML_NODE node=nullptr;
     for(std::size_t i=0;i<count;++i){const auto e=xml.NavigateToNode(xml.GetRoot(),"game_task",i);if(e&&same_text(xml.ReadAttrib(e,"id",nullptr),task)){if(node)return {};node=e;}}
     if(!node||xml.GetNodesNum(node,"objective")!=1||xml.GetNodesNum(node,"title")!=1)return {};
-    const auto objective=xml.NavigateToNode(node,"objective",0);if(!objective||xml.GetNodesNum(objective,"text")!=1||
-       !absent(xml,objective,{"function_complete","function_fail","function_call_complete","function_call_fail","infoportion_set_complete","infoportion_set_fail","article","map_location_type","object_story_id","icon"}))return {};
+    const auto objective=xml.NavigateToNode(node,"objective",0);if(!objective||xml.GetNodesNum(objective,"text")!=1||xml.GetNodesNum(objective,"icon")>1||
+       !absent(xml,objective,{"function_complete","function_fail","function_call_complete","function_call_fail","infoportion_set_complete","infoportion_set_fail","article","map_location_type","object_story_id"}))return {};
+    std::optional<TaskIcon> icon;
+    if(xml.GetNodesNum(objective,"icon")){icon=task_icon(xml,objective);if(!icon)return {};}
     auto complete=sequence(xml,objective,"infoportion_complete"),fail=sequence(xml,objective,"infoportion_fail");
     const auto title=xml.Read(node,"title",0,nullptr),text=xml.Read(objective,"text",0,nullptr);
     // Stock UpdateState tests failure before the exact conjunction of
@@ -159,7 +198,7 @@ inline std::optional<TaskXml> task_xml(const CUIXml& xml,std::string task){
        !title||!*title||!text||!*text||std::string_view(title).size()>journal_title_max||std::string_view(text).size()>journal_description_max)return {};
     CompletionWitness conditions{std::vector<std::string>(complete->begin()+1,complete->end()),{}};
     if(!completion_valid(complete->front(),conditions)||(!fail->empty()&&completion_has(complete->front(),conditions,fail->front())))return {};
-    return TaskXml{std::move(task),title,text,complete->front(),static_cast<std::uint32_t>(xml.ReadAttribInt(node,"prio",-1)),fail->empty()?"":fail->front(),std::move(conditions.additional)};
+    return TaskXml{std::move(task),title,text,complete->front(),static_cast<std::uint32_t>(xml.ReadAttribInt(node,"prio",-1)),fail->empty()?"":fail->front(),std::move(conditions.additional),std::move(icon)};
 }
 struct TaskFlags{std::string complete_info,fail_info;CompletionWitness completion{};};
 // Read the actual loaded objective's flags, separately from the XML proof.
@@ -193,7 +232,7 @@ template<class Known>std::optional<TaskFlags> dormant_info(const CGameTask& task
 // A Lua-created or modified task must never inherit an XML proof by matching id.
 inline bool loaded_task(const CGameTask& task,const TaskXml& x){
     if(task.m_ID!=x.task.c_str()||task.GetObjectivesCount(false)!=1||task.m_priority!=x.priority||!same_text(task.m_Title.c_str(),x.title)||
-       !same_text(task.m_Description.c_str(),x.text)||task.OXRMP_TypedSideEffects()||task.m_article_id.size()||task.m_map_location.size()||task.m_icon_texture_name.size()||task.m_linked_map_location||
+       !same_text(task.m_Description.c_str(),x.text)||task.OXRMP_TypedSideEffects()||task.m_article_id.size()||task.m_map_location.size()||!loaded_icon(task,x.icon)||task.m_linked_map_location||
        task.m_ReceiveTime!=task.m_TimeToComplete||task.m_timer_finish!=task.m_ReceiveTime)return false;
     const auto flags=loaded_flags(task);return flags&&flags->complete_info==x.complete_info&&flags->fail_info==x.fail_info&&flags->completion.additional==x.complete_additional;
 }

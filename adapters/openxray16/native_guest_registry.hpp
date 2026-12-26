@@ -789,6 +789,35 @@ public:
         return false;
 #endif
     }
+    // Historical paid projectile origin, not current input authority.
+    // Called outside Registry drive by the stock flight owner frame. A
+    // newer solver/ACK or an empty/holstered original PM is legitimate;
+    // a replaced child, member, lease, scene or actor is not.
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    bool managed_flight_owner_current(const managed_projectile::GuestBirth& birth,const personal::Binding& member,const Lease& lease){
+        if(thread_!=std::this_thread::get_id()||frame_active_||!birth.valid()||!gate_ready()||!managed_motion_||
+           !g_pGameLevel||&Level()!=scope_.scene||birth.scene!=reinterpret_cast<std::uintptr_t>(g_pGameLevel)||
+           birth.epoch!=scope_.session||lease.session()!=scope_.session||lease.world()!=scope_.world||
+           !lease.alive()||Device.Paused()||party_rollback::actions_blocked())return false;
+        for(const auto& row:rows_)if(row&&row->lease.same_lifetime(lease)&&observer_action::same(row->member,member)){
+            if(!row->managed||!row->managed->story||!row->managed->ruck||!row->participant||
+               !row->managed->role_life.mark().same(birth.role)||row->birth!=birth.actor_birth||
+               row->id!=birth.actor_id||row->client_id.value()!=birth.native_client)return false;
+            const auto h=handle(*row);const auto story=*row->managed->story;const auto expected=row->managed->exact;
+            const auto proof=guest_story::native::verified_managed_controller_scope(story,controller_witness(h,lease,member));
+            auto* r=find(h);
+            if(!proof||!guest_story::same_owner_scope(*proof,expected)||!r||!r->actor||!r->participant||
+               !r->participant->actor_||!r->participant->actor_->g_Alive()||!r->actor->g_Alive()||!r->managed||
+               !r->managed->role_life.mark().same(birth.role)||!r->managed->ruck||!r->managed->solved||
+               r->managed->applied_step<birth.step||r->managed->solved->step<birth.step||
+               !guest_story::same_owner_scope(r->managed->exact,expected)||!complete_supply_scene(*r))return false;
+            const auto actual=[&](const CSE_ALifeItem& e){return exact_supply(*r,e);};
+            const auto owned=[&](const CSE_ALifeItem& e,const Gate::ChildTicket& ticket,const lifetime::Mark& mark){return owned_supply(*r,e,ticket,mark);};
+            return r->managed->ruck->flight_pm_current(birth,actual,owned)&&birth.valid()&&lease.alive();
+        }
+        return false;
+    }
+#endif
     bool managed_projectile_ready(const CActor& target,const Observation& pose,u64 step){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         return projectile_owner(target,pose,step)!=nullptr;

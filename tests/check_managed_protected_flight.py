@@ -27,9 +27,14 @@ for t in ('RayQuery(storage,RD,nullptr','update_bullet(bullet,data,gravity,air_r
 for t in ('RegisterEvent(', 'GE_HIT(', 'firetrace_callback(', 'm_Bullets.emplace'):
     assert t not in branch,t
 assert 'trajectory_check_error(previous_position, storage, bullet, low, time, gravity, air_resistance,flight)' in body and 'try_update_bullet(' in body
-assert body.count('const auto serial=oxrmp_next_guest_discharge_serial()')==2
+# The same process high water covers initial source admission, immediate
+# target impact and actual later paid-flight contact (three distinct sites).
+assert body.count('const auto serial=oxrmp_next_guest_discharge_serial()')==3
+assert 'm_oxrmp_flight.emplace(actual,source,tx,serial,Device.dwFrame,world,member,lease)' in stage
+assert 'OXRMP_ProtectedDynamicContact(*flight,hit,data.collide_position,data.collide_time,RD)' in branch
+assert branch.index('OXRMP_ProtectedDynamicContact(*flight')<branch.index('bullet.speed=0.f;',branch.index('OXRMP_ProtectedDynamicContact(*flight'))
 assert 'm_BulletsRendered.push_back(m_oxrmp_flight->bullet)' in body and 'OXRMP_UpdateProtectedFlight();' in body
 assert 'void CBulletManager::Clear()\n{\n    m_oxrmp_flight.reset();' in body
 runtime=(root/'adapters/openxray16/native_guest_host_runtime.hpp').read_text()
 assert 'managed_zone_native::checkpoint_clear()&&Level().BulletManager().OXRMP_ManagedFlightCheckpointClear()' in runtime
-print('MANAGED_PROTECTED_FLIGHT_SOURCE_OK actual stock segmented flight, static material/mark, delayed dynamic stop, private source and checkpoint scope')
+print('MANAGED_PROTECTED_FLIGHT_SOURCE_OK actual stock segmented flight, static material/mark, sealed later dynamic contact, private source and checkpoint scope')

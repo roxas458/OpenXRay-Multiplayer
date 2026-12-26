@@ -19,6 +19,14 @@ std::optional<managed_projectile::GuestTargetProbe> probe_guest_target(const man
 bool guest_transaction_current(const managed_projectile::GuestBirth&,const lifetime::Mark&) noexcept;
 std::uint32_t guest_flight_world(const managed_projectile::GuestBirth&) noexcept;
 bool protected_flight_ready(const managed_projectile::GuestBirth&) noexcept;
+bool guest_flight_owner_current(const managed_projectile::GuestBirth&,const personal::Binding&,const observer_control::Lease&) noexcept;
+class GuestFlightContact;
+// Read-only canonical identity of the actual borrowed later native contact.
+std::optional<managed_projectile::GuestTargetProbe> probe_guest_flight_contact(const managed_projectile::GuestBirth&,std::uint32_t world,const collide::rq_result&,const Fvector&,const Fvector&,float,float) noexcept;
+std::optional<managed_projectile::GuestTargetProbe> recheck_guest_flight_contact(const managed_projectile::GuestTargetProbe&,const collide::rq_result&,const Fvector&,const Fvector&,float,float) noexcept;
+// Only the stock manager constructs GuestFlightContact. No client data or
+// detached aim probe can authorize the later native target mutation.
+bool resolve_guest_flight_contact(GuestFlightContact&) noexcept;
 enum class DischargeStatus {denied,applied,recovery};
 // Typed source-only result: real protected manager flight activation, not
 // an impact/death or fictional target ledger entry. Mark remains live until

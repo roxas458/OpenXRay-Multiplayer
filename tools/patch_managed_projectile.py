@@ -76,15 +76,18 @@ float CWeapon::OXRMP_StockBaseDispersionAt(float cartridge_k,float condition)
     friend class oxrmp::managed_projectile_native::GuestDischargeReceiver;
     bool OXRMP_ManagedFirstContactTrial(SBullet&, collide::rq_result&, Fvector&, Fvector&, float&, float&, Fvector&, float&);
     std::unique_ptr<oxrmp::managed_projectile_native::MutantImpact> OXRMP_ManagedDischarge(const oxrmp::managed_projectile::GuestBirth&,const SBullet&,const oxrmp::lifetime::Mark&);
-    std::unique_ptr<oxrmp::managed_projectile_native::GuestFlightAdmission> OXRMP_StageProtectedFlight(const oxrmp::managed_projectile::GuestBirth&,const SBullet&,const oxrmp::lifetime::Mark&);
+    std::unique_ptr<oxrmp::managed_projectile_native::GuestFlightAdmission> OXRMP_StageProtectedFlight(const oxrmp::managed_projectile::GuestBirth&,const SBullet&,const oxrmp::lifetime::Mark&,const oxrmp::personal::Binding&,const oxrmp::observer_control::Lease&);
+    bool OXRMP_StockTerminalMutantImpact(SBullet&,collide::rq_result&,const oxrmp::managed_projectile::GuestTargetProbe&,const Fvector&,const Fvector&,const collide::ray_defs&,SHit&);
+    void OXRMP_ProtectedDynamicContact(ManagedFlight&,collide::rq_result&,const Fvector&,float,const collide::ray_defs&);
     bool OXRMP_CommitProtectedFlight(oxrmp::managed_projectile_native::GuestFlightAdmission&) noexcept;
     bool OXRMP_CancelProtectedFlight(oxrmp::managed_projectile_native::GuestFlightAdmission&) noexcept;
 public:
     bool OXRMP_ManagedFlightPending() const noexcept {return m_oxrmp_flight.has_value();}
     bool OXRMP_ManagedFlightCheckpointClear() noexcept;
+    bool OXRMP_ManagedFlightAttributionCurrent(const oxrmp::managed_guest_attribution::Source&) const noexcept;
     bool OXRMP_ProtectedFlightReady(const oxrmp::managed_projectile::GuestBirth&) const noexcept;
     bool OXRMP_ManagedFirstContact(const SBullet&, collide::rq_result&, Fvector&, Fvector&, float&, float&);
-    void CommitEvents(); // @ the start of frame'''),(b'#include "WeaponAmmo.h"',b'#include "WeaponAmmo.h"\n#include "managed_projectile_stamp.hpp"\n#include <memory>\n#include <optional>\nnamespace oxrmp::managed_projectile_native { class MutantImpact; class GuestDischargeReceiver; class GuestFlightAdmission; }'),
+    void CommitEvents(); // @ the start of frame'''),(b'#include "WeaponAmmo.h"',b'#include "WeaponAmmo.h"\n#include "managed_projectile_stamp.hpp"\n#include "oxrmp/personal_profile.hpp"\n#include "oxrmp/observer_control.hpp"\n#include <memory>\n#include <optional>\nstruct SHit;\nnamespace oxrmp::managed_guest_attribution { struct Source; }\nnamespace oxrmp::managed_projectile_native { class MutantImpact; class GuestDischargeReceiver; class GuestFlightAdmission; }'),
             (b'    float m_fTracerLengthMin;',b'''    float m_fTracerLengthMin;
     // Separate actual native working set; never ordinary m_Bullets/Events.
     struct ManagedFlight {
@@ -92,12 +95,17 @@ public:
         oxrmp::managed_projectile::GuestBirth source;
         oxrmp::lifetime::Mark tx;
         oxrmp::lifetime::Owner identity;
-        std::uint64_t serial{};
+        // Real durable member and actual lease retained BEFORE the source
+        // stock pop, not reconstructed from a numeric shooter ID later.
+        oxrmp::personal::Binding member;
+        oxrmp::observer_control::Lease lease;
+        std::uint64_t serial{},contact_serial{};
         std::uint32_t frame{},world{},last_frame{};
         float age_ms{};
-        bool active{};
-        ManagedFlight(const SBullet& b,const oxrmp::managed_projectile::GuestBirth& src,const oxrmp::lifetime::Mark& t,std::uint64_t s,std::uint32_t f,std::uint32_t w)
-            :bullet(b),source(src),tx(t),serial(s),frame(f),world(w){}
+        bool active{},resolving{};
+        ManagedFlight(const SBullet& b,const oxrmp::managed_projectile::GuestBirth& src,const oxrmp::lifetime::Mark& t,std::uint64_t s,std::uint32_t f,std::uint32_t w,
+                      const oxrmp::personal::Binding& m,const oxrmp::observer_control::Lease& l)
+            :bullet(b),source(src),tx(t),member(m),lease(l),serial(s),frame(f),world(w){}
     };
     std::optional<ManagedFlight> m_oxrmp_flight;
     void OXRMP_UpdateProtectedFlight();'''),
@@ -123,7 +131,8 @@ bool CBulletManager::OXRMP_ProtectedFlightReady(const oxrmp::managed_projectile:
 {
     return !m_oxrmp_flight&&g_pGameLevel&&&Level().BulletManager()==this&&Device.dwFrame&&!Device.dwPrecacheFrame&&!Device.Paused()&&oxrmp::managed_projectile_native::guest_flight_world(source)&&std::isfinite(m_fGravityConst)&&m_fGravityConst>0.f&&std::isfinite(m_fAirResistanceK)&&m_fAirResistanceK>0.f;
 }
-std::unique_ptr<oxrmp::managed_projectile_native::GuestFlightAdmission> CBulletManager::OXRMP_StageProtectedFlight(const oxrmp::managed_projectile::GuestBirth& source,const SBullet& actual,const oxrmp::lifetime::Mark& tx)
+std::unique_ptr<oxrmp::managed_projectile_native::GuestFlightAdmission> CBulletManager::OXRMP_StageProtectedFlight(const oxrmp::managed_projectile::GuestBirth& source,const SBullet& actual,const oxrmp::lifetime::Mark& tx,
+        const oxrmp::personal::Binding& member,const oxrmp::observer_control::Lease& lease)
 {
     namespace mp=oxrmp::managed_projectile_native;
 #ifdef DEBUG
@@ -131,6 +140,8 @@ std::unique_ptr<oxrmp::managed_projectile_native::GuestFlightAdmission> CBulletM
 #endif
     const auto world=mp::guest_flight_world(source);
     if(!OXRMP_ProtectedFlightReady(source)||!world||Device.dwPrecacheFrame||!Device.dwFrame||!mp::guest_transaction_current(source,tx)||
+       !lease.alive()||lease.session()!=source.epoch||lease.world()!=world||member.campaign()!=lease.offer().campaign||
+       member.manifest()!=lease.offer().target.manifest||member.player()==member.campaign()||
        actual.parent_id!=source.actor_id||actual.weapon_id!=source.weapon_id||actual.flags.allow_sendhit||actual.flags.explosive||actual.flags.magnetic_beam||actual.oxrmp_birth.valid()||actual.hit_type!=ALife::eHitTypeFireWound||
        actual.init_frame_num!=Device.dwFrame||actual.life_time!=0.f||actual.fly_dist!=0.f||!_valid(actual.start_position)||!_valid(actual.start_velocity)||!_valid(actual.bullet_pos)||!_valid(actual.dir)||
        actual.bullet_pos.distance_to_sqr(actual.start_position)!=0.f||!fsimilar(actual.dir.square_magnitude(),1.f,EPS_L)||!Level().ObjectSpace.GetBoundingVolume().contains(actual.start_position)||
@@ -142,7 +153,7 @@ std::unique_ptr<oxrmp::managed_projectile_native::GuestFlightAdmission> CBulletM
     try{
         // Actual native SBullet admitted to distinct manager custody now,
         // but no simulation/render until real source stock settlement.
-        m_oxrmp_flight.emplace(actual,source,tx,serial,Device.dwFrame,world);
+        m_oxrmp_flight.emplace(actual,source,tx,serial,Device.dwFrame,world,member,lease);
         auto& f=*m_oxrmp_flight;
         return std::unique_ptr<mp::GuestFlightAdmission>(new mp::GuestFlightAdmission(source,tx,f.identity.mark(),serial,f.frame,f.world));
     }catch(...){m_oxrmp_flight.reset();return {};}
@@ -152,7 +163,7 @@ bool CBulletManager::OXRMP_CommitProtectedFlight(oxrmp::managed_projectile_nativ
     namespace mp=oxrmp::managed_projectile_native;
     if(!m_oxrmp_flight||a.settled_)return false;auto& f=*m_oxrmp_flight;
     if(f.active||f.serial!=a.serial_||f.frame!=a.frame_||f.world!=a.world_||f.frame!=Device.dwFrame||!f.source.same(a.source_)||!f.tx.same(a.transaction_)||!f.identity.mark().same(a.flight_)||
-       !mp::guest_transaction_current(f.source,f.tx)||mp::guest_flight_world(f.source)!=f.world)return false;
+       !mp::guest_transaction_current(f.source,f.tx)||mp::guest_flight_world(f.source)!=f.world||!f.lease.alive())return false;
     a.settled_=true;f.active=true;return true;
 }
 bool CBulletManager::OXRMP_CancelProtectedFlight(oxrmp::managed_projectile_native::GuestFlightAdmission& a) noexcept
@@ -165,8 +176,10 @@ bool CBulletManager::OXRMP_CancelProtectedFlight(oxrmp::managed_projectile_nativ
 bool CBulletManager::OXRMP_ManagedFlightCheckpointClear() noexcept
 {
     if(!m_oxrmp_flight)return true;
-    if(!m_oxrmp_flight->active)return false;
-    // Paid transient flight has no deferred dynamic damage in this lane.
+    if(!m_oxrmp_flight->active||m_oxrmp_flight->resolving)return false;
+    // No target transaction may be interrupted. A paused or retired paid
+    // projectile can be discarded at a checkpoint before any next contact,
+    // exactly like an original transient stock projectile.
     if(Device.Paused()||oxrmp::managed_projectile_native::guest_flight_world(m_oxrmp_flight->source)!=m_oxrmp_flight->world){m_oxrmp_flight.reset();return true;}
     return false;
 }
@@ -175,7 +188,8 @@ void CBulletManager::OXRMP_UpdateProtectedFlight()
     namespace mp=oxrmp::managed_projectile_native;
     if(!m_oxrmp_flight)return;auto& f=*m_oxrmp_flight;
     if(!f.active){if(f.frame!=Device.dwFrame||!f.tx.alive())m_oxrmp_flight.reset();return;}
-    if(mp::guest_flight_world(f.source)!=f.world||Device.dwPrecacheFrame){m_oxrmp_flight.reset();return;}
+    if(f.resolving)return; // synchronous native contact owns this exact working set
+    if(mp::guest_flight_world(f.source)!=f.world||!f.lease.alive()||Device.dwPrecacheFrame){m_oxrmp_flight.reset();return;}
     if(f.last_frame==Device.dwFrame)return;
     const float dt=float(Device.dwTimeDelta)*g_bullet_time_factor;
     if(!std::isfinite(dt)||dt<0.f||dt>250.f){m_oxrmp_flight.reset();return;}
@@ -232,6 +246,72 @@ std::unique_ptr<oxrmp::managed_projectile_native::MutantImpact> CBulletManager::
     SHit impact(stock_hit.power,direction,nullptr,target->bone,point_bone,stock_hit.impulse,actual.hit_type,ap,actual.flags.aim_bullet);
     const auto serial=oxrmp_next_guest_discharge_serial();if(!serial)return {};
     return std::unique_ptr<mp::MutantImpact>(new mp::MutantImpact(*target,impact,serial,tx));
+}
+
+bool CBulletManager::OXRMP_ManagedFlightAttributionCurrent(const oxrmp::managed_guest_attribution::Source& source) const noexcept
+{
+    namespace mp=oxrmp::managed_projectile_native;
+    using oxrmp::managed_guest_attribution::SourceDomain;
+    if(!m_oxrmp_flight||source.domain!=SourceDomain::flight||!source.valid())return false;
+    const auto& f=*m_oxrmp_flight;
+    return f.active&&f.resolving&&f.contact_serial==source.serial&&source.serial>f.serial&&f.last_frame==Device.dwFrame&&
+        f.identity.mark().same(source.transaction)&&f.lease.body_lifetime().same(source.lease)&&f.source.role.same(source.role)&&
+        f.source.child.same(source.child)&&mp::guest_flight_world(f.source)==f.world&&mp::guest_flight_owner_current(f.source,f.member,f.lease);
+}
+bool CBulletManager::OXRMP_StockTerminalMutantImpact(SBullet& bullet,collide::rq_result& hit,const oxrmp::managed_projectile::GuestTargetProbe& target,
+        const Fvector& point,const Fvector& direction,const collide::ray_defs& ray,SHit& actual)
+{
+    // Exactly the stock dynamic target material and bone-space conversion,
+    // on the manager's actual current later native projectile, not a ray
+    // from a packet or a newly constructed muzzle/target.
+    auto* body=dynamic_cast<CAI_Boar*>(smart_cast<CGameObject*>(hit.O));
+    if(!body||typeid(*body)!=typeid(CAI_Boar)||!body->g_Alive()||!body->in_solid_state()||body->ID()!=target.target||
+       reinterpret_cast<std::uintptr_t>(static_cast<CGameObject*>(body))!=target.target_object||body->GetfHealth()!=target.health||
+       hit.element!=target.bone||hit.range!=target.range||bullet.speed!=target.speed||!_valid(point)||!_valid(direction))return false;
+    auto* rig=body->Visual()?body->Visual()->dcast_PKinematics():nullptr;
+    if(!rig||target.bone>=rig->LL_BoneCount()||!rig->LL_GetBoneVisible(target.bone)||rig->LL_GetData(target.bone).game_mtl_idx!=target.material||
+       target.material==UINT16_MAX||target.material>=GMLib.CountMaterial()||!GMLib.GetMaterialByIdx(target.material))return false;
+    const auto invertible=[](const Fmatrix& m){Fvector cross;cross.crossproduct(m.i,m.j);const float det=cross.dotproduct(m.k);return _valid(m)&&std::isfinite(det)&&std::abs(det)>EPS_L;};
+    const auto& world=body->XFORM();const auto& bone=rig->LL_GetBoneInstance(target.bone).mTransform;
+    if(!invertible(world)||!invertible(bone))return false;
+    Fmatrix inv_world,inv_bone;inv_world.invert(world);inv_bone.invert(bone);
+    Fvector point_obj,point_bone;inv_world.transform_tiny(point_obj,point);inv_bone.transform_tiny(point_bone,point_obj);
+    if(!_valid(point_bone))return false;
+    bullet_test_callback_data data{};data.pBullet=&bullet;
+    if(!test_callback(ray,hit.O,&data))return false; // exact boar, never actor/stalker whine/probability
+    const float ap=bullet.armor_piercing;SBullet_Hit stock_hit{};Fvector normal{};
+    if(!ObjectHit(&stock_hit,&bullet,point,hit,target.material,normal))return false;
+    if(bullet.speed!=0.f||bullet.flags.ricochet_was||!_valid(normal)||!std::isfinite(stock_hit.power)||stock_hit.power<=0.f||
+       !std::isfinite(stock_hit.impulse)||stock_hit.impulse<0.f)return false;
+    // Sanitized actual stock receiver, true guest attribution is separate.
+    Fvector dir=direction;
+    actual=SHit(stock_hit.power,dir,nullptr,target.bone,point_bone,stock_hit.impulse,bullet.hit_type,ap,bullet.flags.aim_bullet);
+    return true;
+}
+void CBulletManager::OXRMP_ProtectedDynamicContact(ManagedFlight& flight,collide::rq_result& hit,const Fvector& point,float time,const collide::ray_defs& ray)
+{
+    namespace mp=oxrmp::managed_projectile_native;
+    if(!m_oxrmp_flight||&*m_oxrmp_flight!=&flight||!flight.active||flight.resolving||flight.contact_serial||
+       !flight.lease.alive()||mp::guest_flight_world(flight.source)!=flight.world||!mp::guest_flight_owner_current(flight.source,flight.member,flight.lease))return;
+    const Fvector direction=flight.bullet.dir;const float speed=flight.bullet.speed;
+    const auto target=mp::probe_guest_flight_contact(flight.source,flight.world,hit,point,direction,time,speed);
+    if(!target||target->kind!=2)return;
+    SHit actual;
+    if(!OXRMP_StockTerminalMutantImpact(flight.bullet,hit,*target,point,direction,ray,actual))return;
+    const auto again=mp::recheck_guest_flight_contact(*target,hit,point,direction,time,speed);
+    if(!again||!again->same(*target)||mp::guest_flight_world(flight.source)!=flight.world)return;
+    const auto serial=oxrmp_next_guest_discharge_serial();if(!serial||serial<=flight.serial)return;
+    const auto mark=flight.identity.mark();
+    try{
+        auto impact=std::unique_ptr<mp::MutantImpact>(new mp::MutantImpact(*target,actual,serial,mark));
+        mp::GuestFlightContact contact(std::move(impact),flight.member,flight.lease,mark,flight.serial);
+        flight.contact_serial=serial;flight.resolving=true;
+        // The sealed manager contact verifies the same paid flight in every
+        // native ledger step. No source stock pop, duplicate round or retry.
+        (void)mp::resolve_guest_flight_contact(contact);
+    }catch(...){/* No effect unless the native receiver's guarded ledger committed. */}
+    if(m_oxrmp_flight&&m_oxrmp_flight->identity.mark().same(mark))
+    {m_oxrmp_flight->resolving=false;}
 }
 
 bool CBulletManager::OXRMP_ManagedFirstContact(const SBullet& draft, collide::rq_result& hit, Fvector& point, Fvector& direction, float& collision_time, float& collision_speed)
@@ -319,9 +399,11 @@ bool CBulletManager::trajectory_check_error(Fvector& previous_position,'''),(b'#
             result=true;
             if(hit.O)
             {
-                // Genuine physical dynamic contact. Until delayed source
-                // attribution and native target receiver are safe, this
-                // restricted flight ends here WITHOUT applying damage.
+                // Genuine later contact in the actual native stock segment.
+                // The paid flight may authorize only the sealed closed
+                // native target receiver; unsupported dynamic stops remain
+                // physical contacts without an invented HP/death effect.
+                OXRMP_ProtectedDynamicContact(*flight,hit,data.collide_position,data.collide_time,RD);
                 bullet.speed=0.f;
             }
             else

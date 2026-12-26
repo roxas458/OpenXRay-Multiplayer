@@ -201,7 +201,7 @@ bool install_ruck(Row& initial){
     if(!pending_inventory::bind_managed_npc_handoff(owner,
         [this,debit_owner](const guest_story::Scope& exact,CGameObject& npc,const pending_inventory::DebitPlan& plan)->std::optional<pending_inventory::NpcHandoffPending>{
             namespace nh=managed_supply::npc_handoff;
-            if(!typed_stock_quest::native::npc_handoff_active()||!managed_supply::debit::valid(plan)||!managed_supply::world_drop::supported(plan.kind)||plan.count!=1)return {};
+            if(!typed_stock_quest::native::npc_handoff_active()||!managed_supply::debit::valid(plan)||!managed_supply::world_drop::reviewed_handoff(plan.kind)||plan.count!=1)return {};
             const auto* scene=g_pGameLevel;const auto npc_id=npc.ID();const auto* npc_object=static_cast<IGameObject*>(&npc);
             if(!scene||npc_id==UINT16_MAX||Level().Objects.net_Find(npc_id)!=npc_object)return {};
             auto* row=debit_owner(exact);if(!row||g_pGameLevel!=scene||Level().Objects.net_Find(npc_id)!=npc_object)return {};

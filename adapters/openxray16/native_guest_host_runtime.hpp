@@ -300,6 +300,16 @@ public:
         return current?result:se::Result::unavailable;
     }
 #endif
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    bool managed_flight_owner_current(const managed_projectile::GuestBirth& birth,const personal::Binding& member,const Lease& lease){
+        if(!owner_.owner_thread()||!exact_live(lease,member))return false;
+        // Hold the existing native owner frame against reentrant teardown,
+        // but do not run a new Registry input/solve or require a current ACK.
+        return owner_.frame([&](Registry& registry,const Borrow&){
+            return registry.managed_flight_owner_current(birth,member,lease)&&exact_live(lease,member);
+        });
+    }
+#endif
     bool managed_projectile_ready(const CActor& actor,const native_guest_actor::Observation& pose,u64 step){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         if(!owner_.owner_thread()||!current())return false;
@@ -390,6 +400,11 @@ inline void close()noexcept{runtime().close();}
 inline void update()noexcept{runtime().update();}
 inline bool checkpoint_clear()noexcept{return runtime().checkpoint_clear();}
 inline bool retire_for_recovery()noexcept{return runtime().retire_for_recovery();}
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+inline bool managed_flight_owner_current(const managed_projectile::GuestBirth& birth,const personal::Binding& member,const observer_control::Lease& lease)noexcept{
+    try{return runtime().managed_flight_owner_current(birth,member,lease);}catch(...){return false;}
+}
+#endif
 inline bool managed_projectile_ready(const CActor& actor,const native_guest_actor::Observation& pose,u64 step)noexcept{
     try{return runtime().managed_projectile_ready(actor,pose,step);}catch(...){return false;}
 }

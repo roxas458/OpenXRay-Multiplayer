@@ -67,14 +67,16 @@ inline bool operator==(const Receipt& a,const Receipt& b)noexcept{
 // Weak native lifetime marks are used only by the live synchronous owner.
 // serial is an actual one-shot local stock impact receipt, NOT a client
 // sequence/input or a detached trajectory probe. Never serialized.
+enum class SourceDomain : std::uint8_t { gear=1,flight=2 };
 struct Source {
     lifetime::Mark lease,role,child;
     std::uint64_t serial{};
-    lifetime::Mark transaction; // same unique stock PM custody journal; never serialized
-    bool valid()const noexcept{return serial&&lease.alive()&&role.alive()&&child.alive()&&transaction.alive()&&
+    lifetime::Mark transaction; // live gear journal or exact paid native flight; never serialized
+    SourceDomain domain=SourceDomain::gear;
+    bool valid()const noexcept{return (domain==SourceDomain::gear||domain==SourceDomain::flight)&&serial&&lease.alive()&&role.alive()&&child.alive()&&transaction.alive()&&
         !lease.same(role)&&!lease.same(child)&&!role.same(child)&&!transaction.same(lease)&&!transaction.same(role)&&!transaction.same(child);}
     bool same_owner(const Source& x)const noexcept{return lease.same(x.lease)&&role.same(x.role);}
-    bool same(const Source& x)const noexcept{return valid()&&x.valid()&&same_owner(x)&&child.same(x.child)&&serial==x.serial&&transaction.same(x.transaction);}
+    bool same(const Source& x)const noexcept{return valid()&&x.valid()&&same_owner(x)&&child.same(x.child)&&serial==x.serial&&domain==x.domain&&transaction.same(x.transaction);}
 };
 // A transient typed verification receipt, never stored in the save or
 // network. Only TargetReceiver can seal the actual local+CSE/ALife readback.

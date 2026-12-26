@@ -767,6 +767,41 @@ std::optional<managed_guest_attribution::Receipt> managed_attribution_commit(man
 #endif
     managed_attribution_fault(attempt);return {};
 }
+std::optional<managed_guest_attribution::Attempt> managed_attribution_begin_flight(const personal::Binding& member,const observer_control::Lease& lease,const managed_guest_attribution::Source& source,const managed_guest_attribution::Target& target,float before) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    using namespace managed_guest_attribution;
+    try{
+        if(source.domain!=SourceDomain::flight||!managed_attribution_ready(member,lease)||!source.lease.same(lease.body_lifetime())||
+           !g_pGameLevel||!Level().BulletManager().OXRMP_ManagedFlightAttributionCurrent(source)||
+           pending_inventory::managed_world_drop_blocked()||managed_scripted_emission::ledger().busy()||member.manifest()!=native::campaign_manifest())return {};
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+        if(typed_stock_quest::native::transaction_active())return {};
+#endif
+        const auto context=impl::managed_attribution_context(member.campaign(),target);
+        return context?ledger().begin(*context,member,source,target,before):std::nullopt;
+    }catch(...){return {};}
+#else
+    (void)member;(void)lease;(void)source;(void)target;(void)before;return {};
+#endif
+}
+std::optional<managed_guest_attribution::Receipt> managed_attribution_commit_flight(managed_guest_attribution::Attempt& attempt,const managed_guest_attribution::Source& source,const managed_guest_attribution::Target& target,float after) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    using namespace managed_guest_attribution;
+    try{
+        const auto prior=ledger().context(attempt);
+        const auto context=prior?impl::managed_attribution_context(prior->campaign,target):std::nullopt;
+        // Unlike the immediate gear-coupled path, the source round is
+        // already independently paid. Only the exact live flight and its
+        // current contact may finalize this nonlethal target transaction.
+        if(context&&source.domain==SourceDomain::flight&&after>0.f&&g_pGameLevel&&
+           Level().BulletManager().OXRMP_ManagedFlightAttributionCurrent(source))
+            if(auto receipt=ledger().commit(attempt,*context,source,target,after,true))return receipt;
+    }catch(...){}
+#else
+    (void)source;(void)target;(void)after;
+#endif
+    managed_attribution_fault(attempt);return {};
+}
 void managed_attribution_fault(managed_guest_attribution::Attempt& attempt) noexcept{
     if(const auto fault=managed_guest_attribution::ledger().fault(attempt))
         managed_condition_fault(fault->target.epoch,fault->target.level,fault->target.generation,fault->context.campaign,fault->context.world);

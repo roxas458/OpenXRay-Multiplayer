@@ -174,7 +174,44 @@ int run(){
     CHECK(!m::dormant_info(combined,[](const std::string& f){return f=="cancel_info";}));
     auto wrong_compound=*compound;wrong_compound.complete_additional.clear();CHECK(!m::loaded_task(combined,wrong_compound));
     combined.AddCompleteInfo_script("first_flag");CHECK(!m::loaded_task(combined,*compound)&&!m::dormant_info(combined,[](const std::string&){return false;}));
-    task_xml.ClearInternal();return 0;
+    task_xml.ClearInternal();
+    // Real stock CGameTask::Load presentation fields. Legacy explicit atlas
+    // is read directly from stock XML, not an arbitrary renderer resource.
+    CHECK(task_xml.Set("<game_tasks><game_task id='typed_icon_fixture'><title>Icon title</title><objective><text>Icon objective</text><icon x='8' y='16' width='32' height='48'>ui\\ui_icons_task</icon><infoportion_complete>finish_info</infoportion_complete></objective></game_task></game_tasks>",false));
+    const auto legacy_icon=m::task_xml(task_xml,"typed_icon_fixture");
+    const std::array<float,4> legacy_rect{8.f,16.f,32.f,48.f};
+    CHECK(legacy_icon&&legacy_icon->icon&&legacy_icon->icon->source=="ui\\ui_icons_task"&&legacy_icon->icon->texture=="ui\\ui_icons_task"&&legacy_icon->icon->rect==legacy_rect);
+    CGameTask legacy_task("typed_icon_fixture");CHECK(m::loaded_task(legacy_task,*legacy_icon));
+    ++legacy_task.m_icon_rect.x2;CHECK(!m::loaded_task(legacy_task,*legacy_icon));--legacy_task.m_icon_rect.x2;
+    CHECK(m::loaded_task(legacy_task,*legacy_icon));
+    auto removed_icon=*legacy_icon;removed_icon.icon.reset();CHECK(!m::loaded_task(legacy_task,removed_icon));
+    task_xml.ClearInternal();
+    // Named icon from the *actual* installed stock UITextureMaster lookup.
+    // No renderer creation or game asset files are needed by this fixture.
+    CUIXml textures;CHECK(textures.Set("<w><file name='fixture_texture'><texture id='fixture_task_icon' x='11' y='13' width='17' height='19'/></file></w>",false));
+    textures.SetLocalRoot(textures.GetRoot());CUITextureMaster::ParseShTexInfo(textures,true);
+    CHECK(task_xml.Set("<game_tasks><game_task id='typed_named_icon'><title>Named title</title><objective><text>Named objective</text><icon>fixture_task_icon</icon><infoportion_complete>finish_info</infoportion_complete></objective></game_task></game_tasks>",false));
+    const auto named_icon=m::task_xml(task_xml,"typed_named_icon");
+    const std::array<float,4> named_rect{11.f,13.f,17.f,19.f};
+    CHECK(named_icon&&named_icon->icon&&named_icon->icon->source=="fixture_task_icon"&&named_icon->icon->texture=="fixture_texture"&&named_icon->icon->rect==named_rect);
+    CGameTask named_task("typed_named_icon");CHECK(m::loaded_task(named_task,*named_icon));
+    auto wrong_texture=*named_icon;wrong_texture.icon->texture="other_texture";CHECK(!m::loaded_task(named_task,wrong_texture));
+    CUIXml changed_textures;CHECK(changed_textures.Set("<w><file name='fixture_texture'><texture id='fixture_task_icon' x='11' y='13' width='18' height='19'/></file></w>",false));
+    changed_textures.SetLocalRoot(changed_textures.GetRoot());CUITextureMaster::ParseShTexInfo(changed_textures,true);
+    const auto changed_icon=m::task_xml(task_xml,"typed_named_icon");CHECK(changed_icon&&changed_icon->icon&&!(*changed_icon->icon==*named_icon->icon)&&!m::loaded_task(named_task,*changed_icon));
+    CUITextureMaster::FreeTexInfo();CHECK(!m::task_xml(task_xml,"typed_named_icon")); // no asserting registry fallback
+    task_xml.ClearInternal();
+    for(auto invalid:{"<icon>missing_fixture_alias</icon>",
+        "<icon x='bad' y='1' width='3' height='4'>ui\\ui_icons_task</icon>",
+        "<icon x='0' y='1' width='0' height='4'>ui\\ui_icons_task</icon>",
+        "<icon x='0' y='1' width='3'>ui\\ui_icons_task</icon>",
+        "<icon x='0' y='1' width='3' height='4'>ui\\ui_icons_task</icon><icon>duplicate</icon>",
+        "<map_location_type>fixture_spot</map_location_type><object_story_id>fixture_story</object_story_id>",
+        "<article>unknown_story_article</article>"}){
+        CUIXml bad;const std::string source="<game_tasks><game_task id='bad_icon'><title>Bad</title><objective><text>Bad</text><infoportion_complete>finish_info</infoportion_complete>"+std::string(invalid)+"</objective></game_task></game_tasks>";
+        CHECK(bad.Set(source.c_str(),false)&&!m::task_xml(bad,"bad_icon"));
+    }
+    return 0;
 }
 }
 int main(){Memory._initialize();static char params[]="";Core.Params=params;GEnv.isDedicatedServer=true;const int rc=run();Memory._destroy();if(!rc)std::puts("TYPED_STOCK_METADATA_NATIVE_OK actual XML parser, stock loaded CPhrase/CInfoPortion/CGameTask; no live owner or stock commit");return rc;}
