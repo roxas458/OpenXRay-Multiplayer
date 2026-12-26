@@ -93,7 +93,11 @@ ordered(body_exact,'anchor()','base_dormant()','character_physics_support()','PH
 world=read('adapters/openxray16/native_host_body_world.inc')
 world_exact=world[world.index('bool CPHWorld::HostBodyExact('):world.index('bool CPHWorld::PrepareHostBody(')]
 assert 'ObjectCollisionModel' not in world_exact and 'ObjectKinematics' not in world_exact
-ordered(world_exact,'HostBodyWorldExact','body->PhysicsRefObject()!=owner','OXRMP_ExactHostParticipant','dSpaceGetNumGeoms','PreparedBodyGeoms','GetSpatialData','m_steps_num')
+ordered(world_exact,'HostBodyWorldExact','FindHostBody(body)','row->owner!=owner','HostBodyCurrent(*row)','m_steps_num')
+current=world[world.index('bool CPHWorld::HostBodyCurrent('):world.index('bool CPHWorld::HostBodyExact(')]
+assert 'ObjectCollisionModel' not in current and 'ObjectKinematics' not in current
+ordered(current,'OXRMP_ExactHostParticipant','body->PhysicsRefObject()!=owner','row.ode!=body->get_body()',
+        'row.creation!=body->m_creation_step','row.space!=body->dSpace()','dSpaceGetNumGeoms','PreparedBodyGeoms','GetSpatialData')
 actor=(stock/'Actor_Network.cpp').read_text(encoding='utf-8-sig');callbacks=actor[actor.index('void CActor::SetCallbacks()'):actor.index('void CActor::ResetCallbacks()')]
 assert callbacks.count('.set_callback(')==4 and 'm_spine=' not in callbacks and 'm_head=' not in callbacks
 collidable=(a.engine/'src/xrEngine/ICollidable.h').read_text(encoding='utf-8-sig')

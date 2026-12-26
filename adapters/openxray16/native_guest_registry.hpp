@@ -657,6 +657,9 @@ public:
     // escape into transport callbacks or become another movement owner.
     template<class Visitor>bool visit_managed_solved(Visitor&& inspect){
         if(thread_!=std::this_thread::get_id()||frame_active_||!gate_ready())return false;
+        // A legacy bootstrap observation is only one native managed body.
+        // Never allow its old first-row return to masquerade as a cohort.
+        if(std::count_if(rows_.begin(),rows_.end(),[](const auto& row){return row&&row->managed;})>1)return false;
         for(auto& row:rows_)if(row&&row->managed&&row->managed->solved&&row->managed->story&&row->participant){
             const auto h=handle(*row);const auto lease=row->lease;const auto member=row->member;const auto scope=row->managed->exact;
             const auto ticket=*row->managed->story;const auto witness=controller_witness(h,lease,member);
@@ -693,6 +696,84 @@ public:
         (void)inspect;
 #endif
         return false;
+    }
+    // A complete, independently acknowledged sensory cohort. This separate
+    // synchronous visitor does not change the first-owner attack visitor or
+    // the stricter single-party gameplay/rollback guard. Callback receives
+    // only const actor/CSE references and numeric pose/step witnesses.
+    template<class Visitor>bool visit_managed_sensory_party(Visitor&& inspect){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        if(thread_!=std::this_thread::get_id()||frame_active_||!gate_ready()||!managed_motion_||staging_||!prepared_clients_exact())return false;
+        const auto party=endpoint_.native_guest_party_members();
+        if(!party||party->empty()||party->size()>bootstrap::max_managed_guests)return false;
+        if(std::size_t(std::count_if(rows_.begin(),rows_.end(),[](const auto& row){return bool(row);}))!=party->size())return false;
+        struct FrameExit{bool& active;~FrameExit(){active=false;}} exit{frame_active_};frame_active_=true;
+        struct Witness{Handle handle;Lease lease;personal::Binding binding;StoryScope scope;
+            Observation pose;native_solved_body::NativeSample initial;bool admitted;};
+        std::vector<Witness> witnessed;witnessed.reserve(party->size());
+        auto same_party=[&]{
+            if(!gate_ready()||staging_||!prepared_clients_exact())return false;
+            const auto actual=endpoint_.native_guest_party_members();
+            if(!actual||actual->size()!=party->size())return false;
+            for(std::size_t i=0;i<party->size();++i){
+                const auto& a=(*party)[i];const auto& b=(*actual)[i];
+                if(!a.lease.same_lifetime(b.lease)||!observer_action::same(a.binding,b.binding)||
+                   a.acknowledged.sequence!=b.acknowledged.sequence||!(a.acknowledged.solved==b.acknowledged.solved)||
+                   !native_guest_role::same_owner(a.acknowledged.scope,b.acknowledged.scope)||
+                   a.acknowledged.scope.actor_sequence!=b.acknowledged.scope.actor_sequence||
+                   a.acknowledged.scope.game_sequence!=b.acknowledged.scope.game_sequence)return false;
+            }
+            return std::size_t(std::count_if(rows_.begin(),rows_.end(),[](const auto& row){return bool(row);}))==party->size();
+        };
+        for(const auto& member:*party){
+            Row* row=nullptr;
+            for(auto& candidate:rows_)if(candidate&&candidate->lease.same_lifetime(member.lease)){
+                if(row)return false;row=&*candidate;
+            }
+            if(!row||!observer_action::same(row->member,member.binding)||!row->managed||!row->managed->solved||
+               !row->managed->story||!row->actor||!row->participant)return false;
+            const auto h=handle(*row);const auto scope=row->managed->exact;const auto ticket=*row->managed->story;
+            const auto proof=controller_witness(h,member.lease,member.binding);
+            const auto motion=guest_story::native::verified_managed_motion_scope(ticket,proof);
+            if(!motion||!guest_story::same_owner_scope(*motion,scope)||!acknowledged_motion(h,member.lease,member.binding,*motion))return false;
+            const auto initial=solved_body_observation(h,member.lease,member.binding,scope);
+            const bool admitted=guest_story::native::verified_scope(ticket,proof).has_value();
+            auto* r=find(h);if(!initial||!r||!r->actor||!r->managed||!r->managed->solved||!r->participant||!r->participant->actor_)return false;
+            const auto pose=native_observation(*r);
+            if(!pose||!(pose->body==initial->sample.body)||pose->pitch!=initial->sample.pitch||
+               !(native_guest_actor::game_identity(*pose)==member.acknowledged.scope.identity)||
+               initial->solved.role!=member.acknowledged.solved.role||initial->solved.step<member.acknowledged.solved.step)return false;
+            witnessed.push_back({h,member.lease,member.binding,scope,*pose,*initial,admitted});
+        }
+        auto current=[&](const Witness& w){
+            const auto actual=solved_body_observation(w.handle,w.lease,w.binding,w.scope);
+            auto* r=find(w.handle);
+            if(!actual||!(actual->solved==w.initial.solved)||!(actual->sample==w.initial.sample)||
+               !r||!r->actor||!r->managed||!r->managed->story||!r->managed->solved||!r->participant||!r->participant->actor_)return false;
+            const auto ticket=*r->managed->story;const auto proof=controller_witness(w.handle,w.lease,w.binding);
+            const auto pose=native_observation(*r);
+            if(!pose||!native_guest_actor::same_identity(*pose,w.pose)||!(pose->body==w.pose.body)||pose->pitch!=w.pose.pitch)return false;
+            const auto motion=guest_story::native::verified_managed_motion_scope(ticket,proof);
+            return motion&&guest_story::same_owner_scope(*motion,w.scope)&&acknowledged_motion(w.handle,w.lease,w.binding,*motion)&&
+                guest_story::native::verified_scope(ticket,proof).has_value()==w.admitted;
+        };
+        if(!same_party()||!std::all_of(witnessed.begin(),witnessed.end(),current))return false;
+        for(const auto& w:witnessed){
+            if(!current(w))return false;
+            auto* r=find(w.handle);
+            if(!r||!r->actor||!r->participant||!r->participant->actor_||!r->managed||!r->managed->solved)return false;
+            const auto solved=*r->managed->solved;
+            inspect(static_cast<const CActor&>(*r->participant->actor_),static_cast<const CSE_ALifeCreatureActor&>(*r->actor),
+                w.lease,w.pose,solved,w.admitted);
+            // Re-find, never retain a mutable native pointer across a
+            // callback. Any membership, scope, body or ACK drift voids the
+            // entire cohort; caller publishes no partially gathered result.
+            if(!same_party()||!std::all_of(witnessed.begin(),witnessed.end(),current))return false;
+        }
+        return same_party();
+#else
+        (void)inspect;return false;
+#endif
     }
     // Two-player script conditions must not silently observe a first guest
     // and omit another still-pending or managed row. Keep the existing

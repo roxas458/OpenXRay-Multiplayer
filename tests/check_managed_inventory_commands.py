@@ -16,7 +16,7 @@ def ordered(text, *seams):
         at = text.index(seam, at) + len(seam)
 
 inspect = runtime[runtime.index("Outcome managed_inspect("):runtime.index("Outcome handle(")]
-ordered(inspect, "party_rollback::actions_blocked()", "custody_.owns(view_life_)", "current_anchor()",
+ordered(inspect, "party_rollback::actions_blocked()", "custody_.owns(view_life_)", "active_anchor()",
         "observer_action_binding(lease)", "matches_offer(*anchor,lease,key)", "scope.lease_life.same(lease.body_lifetime())",
         "if(!witness())", "auto actual=view(scope)", "medkit_count(*actual)")
 managed = held[held.index("if(managed_.held(*lease)){\n                        // Arm"):held.index("const auto neighbors=reservations")]

@@ -51,10 +51,19 @@ void material_file(const std::filesystem::path& path){
 namespace oxrmp::native_guest {
 class HostBodyColdFixture final {
     CObjectSpace& space_;CObjectList& list_;CActor* actor_{},*other_{};CPHCharacter* body_{},*other_body_{};bool registered_{},world_{},held_{},ordinary_registered_{};
+    struct Extra {CActor* actor{};CPHCharacter* body{};bool registered{},held{};} extra_[2]{};
+    void remove_extra(Extra& e){
+        if(e.held&&!oxrmp_destroy_host_participant_body(&space_,&list_,e.body,e.actor))std::abort();
+        if(e.registered&&!list_.OXRMP_UnregisterHostParticipant(e.actor))std::abort();
+        if(e.actor){e.actor->setID(u16(-1));delete e.actor;}
+        e={};
+    }
+    void clear_primary(CPHWorld& world){if(auto* row=world.FindHostBody(body_))world.ClearHostPrimaryPair(*row);}
 public:
     HostBodyColdFixture(CObjectSpace& space,CObjectList& list):space_(space),list_(list){}
     ~HostBodyColdFixture(){
-        if(auto* world=dynamic_cast<CPHWorld*>(physics_world()))world->ClearHostPrimaryPair();
+        for(auto& e:extra_)remove_extra(e);
+        if(auto* world=dynamic_cast<CPHWorld*>(physics_world()))clear_primary(*world);
         if(other_body_&&other_body_->b_exist)other_body_->Destroy();
         if(ordinary_registered_)list_.net_Unregister(other_);
         if(other_){other_->setID(u16(-1));delete other_;}
@@ -106,13 +115,13 @@ public:
         CHECK(other_body_&&other_body_->b_exist&&other_body_->get_body()&&other_body_->dSpace()&&other_body_->GetSpatialData().node_ptr&&other_body_->PhysicsRefObject()==&story);
         CHECK(world->HostBootstrapPairDenied(body_,other_body_)&&!world->HostPrimaryPairAllowed(body_,other_body_,reinterpret_cast<dGeomID>(body_->dSpace()),reinterpret_cast<dGeomID>(other_body_->dSpace())));
         // Real production arm must refuse renderer-less, non-Ready actor0.
-        CHECK(!world->ArmHostPrimaryPair(other_body_,&story));
+        CHECK(!world->ArmHostPrimaryPair(body_,&a,other_body_,&story));
         // A real host role can resize only its own body, with an already
         // live primary pair. Keep the standing restrictors and exact foot;
         // never freeze/step the stock world just to change pose.
         Fvector compact=p.size;compact.y=1.f;u64 unchanged{};
         CHECK(!oxrmp_try_host_primary_stance(&space_,&list_,body_,&a,other_body_,&story,p.size,compact));
-        CHECK(world->ArmHostPrimaryPairCore(other_body_,&story,true));
+        CHECK(world->ArmHostPrimaryPairCore(body_,&a,other_body_,&story,true));
         CHECK(oxrmp_try_host_primary_stance(&space_,&list_,body_,&a,other_body_,&story,p.size,compact));
         Fvector crouched;body_->GetPosition(crouched);
         CHECK(crouched.distance_to_sqr(foot)<.0005f*.0005f&&oxrmp_host_participant_body_exact(&space_,&list_,body_,&a,unchanged)&&unchanged==birth);
@@ -122,8 +131,8 @@ public:
         CHECK(!oxrmp_try_host_primary_stance(&space_,&list_,body_,&a,other_body_,&story,compact,too_tall)); // actual low overhead CFORM
         auto low=compact;low.y=.6f;CHECK(oxrmp_try_host_primary_stance(&space_,&list_,body_,&a,other_body_,&story,compact,low));
         CHECK(oxrmp_try_host_primary_stance(&space_,&list_,body_,&a,other_body_,&story,low,p.size));
-        OXRMPHostPrimaryContactSample initial_pair{};CHECK(world->ReadHostPrimaryPair(other_body_,&story,initial_pair)&&initial_pair.joints==0);
-        world->ClearHostPrimaryPair();
+        OXRMPHostPrimaryContactSample initial_pair{};CHECK(world->ReadHostPrimaryPair(body_,&a,other_body_,&story,initial_pair)&&initial_pair.joints==0);
+        clear_primary(*world);
         body_->SetObjectContactCallback(count_dynamic);other_body_->SetObjectContactCallback(count_dynamic);
         auto frame=[&]{Device.fTimeDelta=.05f;Device.fTimeGlobal+=.05f;Device.dwTimeGlobal+=50;Device.dwFrame++;Device.seqFrame.Process();};
         for(int i=0;i<3;++i)frame();
@@ -149,10 +158,10 @@ public:
         (void)body_->CollisionDamageInfo()->ContactVelocity();(void)other_body_->CollisionDamageInfo()->ContactVelocity();
         // Test-only friend arms the EXACT physical pair, never the production
         // admission. Actual primary contacts/ODE joints, not a fake counter.
-        CHECK(!world->ArmHostPrimaryPairCore(body_,&a,true));
-        CHECK(world->ArmHostPrimaryPairCore(other_body_,&story,true));
+        CHECK(!world->ArmHostPrimaryPairCore(body_,&a,body_,&a,true));
+        CHECK(world->ArmHostPrimaryPairCore(body_,&a,other_body_,&story,true));
         CHECK(!world->HostPrimaryPairAllowed(body_,other_body_,reinterpret_cast<dGeomID>(body_->dSpace()),reinterpret_cast<dGeomID>(other_body_->dSpace()))); // outside actual Step collision phase
-        OXRMPHostPrimaryContactSample initial{};CHECK(!world->ReadHostPrimaryPair(body_,&a,initial)&&world->ReadHostPrimaryPair(other_body_,&story,initial)&&initial.joints==0);
+        OXRMPHostPrimaryContactSample initial{};CHECK(!world->ReadHostPrimaryPair(body_,&a,body_,&a,initial)&&world->ReadHostPrimaryPair(body_,&a,other_body_,&story,initial)&&initial.joints==0);
         start_motion();
         OXRMPHostPrimaryContactSample observed{};float smallest=guest_start.x-story_start.x;
         for(int i=0;i<24;++i){
@@ -160,7 +169,7 @@ public:
             CHECK(_valid(g)&&_valid(o)&&g.x>o.x);
             smallest=std::min(smallest,g.x-o.x);
             CHECK(body_->CollisionDamageInfo()->ContactVelocity()==0.f&&other_body_->CollisionDamageInfo()->ContactVelocity()==0.f);
-            CHECK(world->ReadHostPrimaryPair(other_body_,&story,observed));
+            CHECK(world->ReadHostPrimaryPair(body_,&a,other_body_,&story,observed));
         }
         CHECK(observed.joints>0&&observed.last_step>birth&&observed.last_step<=physics_world()->StepsNum()&&dynamic_callbacks==0);
         const float nominal_shell_sum=(body_->FootRadius()+other_body_->FootRadius())/1.2f;
@@ -172,10 +181,67 @@ public:
         // Actual old map row loss revokes this exact pairing permanently;
         // the same pointer returned to the ordinary map cannot revive it.
         list_.net_Unregister(&story);ordinary_registered_=false;
-        CHECK(!world->ReadHostPrimaryPair(other_body_,&story,observed));
+        CHECK(!world->ReadHostPrimaryPair(body_,&a,other_body_,&story,observed));
         list_.net_Register(&story);ordinary_registered_=true;
-        CHECK(!world->ReadHostPrimaryPair(other_body_,&story,observed));
-        world->ClearHostPrimaryPair();CHECK(!world->ReadHostPrimaryPair(other_body_,&story,observed));
+        CHECK(!world->ReadHostPrimaryPair(body_,&a,other_body_,&story,observed));
+        clear_primary(*world);CHECK(!world->ReadHostPrimaryPair(body_,&a,other_body_,&story,observed));
+        // Independent simultaneous dormant protected bodies, all using real
+        // stock ordinary-world CActor shapes and one ordinary actor0. No
+        // production gameplay admission is performed in this cold fixture.
+        const auto place=[](CPHCharacter* body,const Fvector& position){
+            body->SetAcceleration(Fvector().set(0,0,0));body->SetVelocity(Fvector().set(0,0,0));body->SetPosition(position);
+        };
+        place(body_,Fvector().set(101.3f,2,203));place(other_body_,Fvector().set(103,2,201.1f));
+        for(int i=0;i<3;++i)frame();
+        const Fvector party_feet[]={Fvector().set(104.7f,2,203),Fvector().set(103,2,204.8f)};
+        for(unsigned n=0;n<2;++n){
+            auto& e=extra_[n];const auto f=party_feet[n];e.actor=new CActor(true);auto& g=*e.actor;
+            g.CLS_ID=CLSID_OBJECT_ACTOR;g.setID(u16(25+n));g.cName_set("native_party_cold");g.cNameSect_set("actor");g.XFORM().translate(f);
+            CHECK(g.CEntity::_construct()==static_cast<IFactoryObject*>(&g)&&!g.is_spawned()&&!g.getReady());
+            g.m_pPhysics_support=CCharacterPhysicsSupport::prepare_host_single(&g);
+            CHECK(g.m_pPhysics_support&&g.prepare_detached_material());auto* m=g.character_physics_support()->movement();
+            CHECK(m&&m->configure_prepared_body(&g,cfg->value,f)&&m->host_resource_dormant(&g,f));
+            g.material().Load("actor");g.material().reinit();g.CPhysicsShellHolder::init();e.body=m->PHCharacter();
+            e.registered=list_.OXRMP_RegisterHostParticipant(&g);CHECK(e.registered&&list_.OXRMP_ExactHostParticipant(&g)&&!list_.net_Find(g.ID()));
+            auto params=p;params.foot=f;params.collision_damage_squared=m->prepared_collision_factor();
+            CHECK(!oxrmp_prepare_host_participant_body(&space_,&list_,e.body,&g,params));
+            e.held=world->PrepareHostBodyCore(&space_,&list_,e.body,&g,params);CHECK(e.held);
+            e.body->SetObjectContactCallback(count_dynamic);
+        }
+        u64 party_step{};CHECK(world->HostBodyExact(&space_,&list_,body_,&a,party_step));
+        for(auto& e:extra_){u64 step{};CHECK(world->HostBodyExact(&space_,&list_,e.body,e.actor,step)&&step==party_step);
+            CHECK(e.body->get_body()!=body_->get_body()&&!world->HostBodyExact(&space_,&list_,e.body,&a,step));}
+        CHECK(extra_[0].body->get_body()!=extra_[1].body->get_body());
+        CHECK(world->ArmHostPrimaryPairCore(body_,&a,other_body_,&story,true));
+        CHECK(world->ArmHostPrimaryPairCore(extra_[0].body,extra_[0].actor,other_body_,&story,true));
+        CHECK(!world->HostPairBothCurrent(*world->FindHostBody(body_),*world->FindHostBody(extra_[1].body)));
+        CHECK(world->ArmHostPrimaryPairCore(extra_[1].body,extra_[1].actor,other_body_,&story,true));
+        CHECK(world->HostPairBothCurrent(*world->FindHostBody(body_),*world->FindHostBody(extra_[0].body)));
+        CHECK(world->HostPairBothCurrent(*world->FindHostBody(extra_[0].body),*world->FindHostBody(extra_[1].body)));
+        for(int i=0;i<3;++i)frame();
+        // The middle guest stays off the contact axis. The other two approach
+        // just one another, not actor0; neither can increment actor0 receipts.
+        body_->SetMaximumVelocity(4.f);extra_[0].body->SetMaximumVelocity(4.f);
+        body_->SetVelocity(Fvector().set(2,0,0));extra_[0].body->SetVelocity(Fvector().set(-2,0,0));
+        float closest=10.f;
+        for(int i=0;i<36;++i){
+            body_->SetAcceleration(Fvector().set(30,0,0));extra_[0].body->SetAcceleration(Fvector().set(-30,0,0));frame();
+            Fvector x,y;body_->GetPosition(x);extra_[0].body->GetPosition(y);CHECK(_valid(x)&&_valid(y)&&x.x<y.x);closest=std::min(closest,y.x-x.x);
+        }
+        CHECK(closest<1.2f&&closest>nominal_shell_sum*.60f&&dynamic_callbacks==0);
+        OXRMPHostPrimaryContactSample left{},right{},idle_pair{};
+        CHECK(world->ReadHostPrimaryPair(body_,&a,other_body_,&story,left)&&left.joints==0);
+        CHECK(world->ReadHostPrimaryPair(extra_[0].body,extra_[0].actor,other_body_,&story,right)&&right.joints==0);
+        CHECK(world->ReadHostPrimaryPair(extra_[1].body,extra_[1].actor,other_body_,&story,idle_pair)&&idle_pair.joints==0);
+        // Independent path samples: newly admitted extra body must not share
+        // the first guest's deliberately invalidated (test-only teleport) path.
+        double moved{};OXRMPHostBodySample extra_pose{};
+        CHECK(oxrmp_read_host_participant_body(&space_,&list_,extra_[0].body,extra_[0].actor,extra_pose)&&
+            oxrmp_read_host_foot_path(&space_,&list_,extra_[0].body,extra_[0].actor,extra_pose.step,moved)&&moved>0.1);
+        CHECK(!oxrmp_read_host_foot_path(&space_,&list_,body_,&a,extra_pose.step,moved));
+        remove_extra(extra_[0]); // this exact inverse cannot clear surviving receipts or detach another body
+        CHECK(world->ReadHostPrimaryPair(extra_[1].body,extra_[1].actor,other_body_,&story,idle_pair)&&world->ReadHostPrimaryPair(body_,&a,other_body_,&story,left));
+        remove_extra(extra_[1]);clear_primary(*world);
         other_body_->Destroy();CHECK(!other_body_->get_body()&&!other_body_->GetSpatialData().node_ptr);
         list_.net_Unregister(&story);ordinary_registered_=false;
         OXRMPHostBodySample after{};CHECK(!a.is_spawned()&&!a.getReady()&&!story.is_spawned()&&!story.getReady()&&!list_.net_Find(a.ID())&&list_.OXRMP_ExactHostParticipant(&a));

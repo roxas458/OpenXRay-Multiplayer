@@ -177,8 +177,8 @@ assert 'allowed=(std::min)(allowed,(std::min)(v.cap,24.));' in policy
 identity=new.split('std::uint64_t canonical_incarnation(')[1].split('CStalkerActionNoALife* idle_action(')[0]
 for fact in ('source.owns(obj,stalker)','source.birth(obj,stalker)','scan.agents.same_birth(obj.ID(),witness)','scan.local_scan_complete'):
     assert fact in identity, fact
-assert 'if(!hint||!source.owns(obj,stalker))return 0;' in identity
-assert 'return canonical_incarnation(obj,stalker,source);' in identity
+assert 'if((!hint&&!observed_epoch)||!source.owns(obj,stalker))return 0;' in identity
+assert 'return canonical_incarnation(obj,stalker,source,observed_epoch);' in identity
 visible=new.split('std::optional<policy::Vec> direct_guest_view(')[1].split('std::uint64_t canonical_incarnation(')[0]
 for fact in ('form->Owner()!=static_cast<const IGameObject*>(&guest)','rig->LL_GetBoneVisible(u16(hit.element))','form->_RayQuery','ObjectSpace.RayPick'):
     assert fact in visible, fact
@@ -188,13 +188,13 @@ notice=new.split('bool monster_notice(')[1].split('bool stock_melee_marker(')[0]
 for fact in ('monster.anim().m_tAction!=ACT_STAND_IDLE','monster.anim().has_override_animation()',
              'monster.control().is_captured_pure()','monster.com_man().ta_is_active()','monster.com_man().is_jumping()',
              'monster.m_controlled&&monster.m_controlled->is_under_control()','eStateRest_Idle||state==eStateRest_LookOpenPlace',
-             'notice_incarnation(monster,*source)','row->m_bALifeControl','row->m_bOnline',
+             'notice_incarnation(monster,*source,epoch)','row->m_bALifeControl','row->m_bOnline',
              'monster.EnemyMan.is_enemy(&guest)','managed_relation::monster_matches(guest,*seed)','exact_frame_body(guest,entity,pose,solved,frame)',
              'direct_guest_view(monster,guest,facts,24.)','idle_look()'):
     assert fact in notice, fact
 notice_source=new.split('std::uint64_t notice_incarnation(')[1].split('thread_local std::uint64_t melee_serial')[0]
-assert 'current_incarnation(monster,false,source)' in notice_source and 'managed_melee_species_native::ready(monster)' in notice_source
-assert 'monster_incarnation(monster,*kind,source)' in notice_source
+assert 'current_incarnation(monster,false,source,epoch)' in notice_source and 'managed_melee_species_native::ready(monster)' in notice_source
+assert 'managed_melee_species_native::source_incarnation(monster,*kind,source,epoch,native::campaign_level())' in notice_source
 assert 'source.owns(monster,false)' in closed and 'scan.agents.same_birth(monster.ID(),birth)' in closed
 for forbidden in ('ACT_ATTACK','set_target_point','record_managed_melee','set_action(','EnemyMan.add_enemy','EnemyMemory.add_enemy','script_enemy('):
     assert forbidden not in notice, forbidden

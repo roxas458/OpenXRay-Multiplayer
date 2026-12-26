@@ -61,8 +61,42 @@ int main(){
         CHECK(pi::select_member(settled->members,*low)->state==pi::select_member(*initial,*low)->state);
         CHECK(pi::select_member(settled->members,*high)->state==pi::select_member(*initial,*high)->state);
         CHECK(custody.retire(selected_owner.mark(),*live)&&pi::same_members(custody.snapshot(source)->members,settled->members));
-        CHECK(parties.seal_checkpoint(profile,campaign,missing,settled->members).status==personal::Status::created);
-        CHECK(pi::same_members(parties.load_checkpoint(profile,campaign,missing).members,settled->members));
+        managed_supply::RetiredBank bank;
+        const managed_supply::TransportWorld native_world{profile,{{1,2},{3,4}},campaign,group_root,11,45,0,9};
+        CHECK(native_world.valid());
+        CHECK(bank.stash(custody,native_world)&&!custody.engaged()&&bank.contains(*key));
+        const auto* low_row=pi::select_member(*initial,*low);CHECK(low_row);
+        const managed_supply::Source low_source{profile,campaign,checkpoint,*low_row,*initial};
+        lifetime::Owner low_owner;
+        CHECK(bank.restore(custody,low_source,native_world)); // low has no earlier unsealed custody
+        auto low_live=custody.acquire(low_source,low_owner.mark());CHECK(low_live);low_live->money=71;
+        CHECK(!bank.stash(custody,native_world)); // actual native role has not retired
+        const auto low_capture=custody.snapshot_live(low_source,low_owner.mark(),*low_live);CHECK(low_capture);
+        const auto both=bank.compose(low_source,native_world,*low_capture);CHECK(both);
+        CHECK(pi::select_member(both->members,*key)->state.money==28);
+        CHECK(pi::select_member(both->members,*low)->state.money==71);
+        CHECK(pi::select_member(both->members,*high)->state==pi::select_member(*initial,*high)->state);
+        auto wrong_world=native_world;++wrong_world.stock_load;
+        CHECK(!bank.compose(low_source,wrong_world,*low_capture)&&!bank.can_resume(source,wrong_world));
+        auto unearned=*low_capture;for(auto& row:unearned.members)if(ri::same(row.key,*high))row.state.money=100;
+        CHECK(!bank.compose(low_source,native_world,unearned)); // incoming selected role cannot change the dormant member
+        CHECK(custody.retire(low_owner.mark(),*low_live)&&bank.stash(custody,native_world));
+        CHECK(bank.contains(*key)&&bank.contains(*low)&&!bank.can_resume(changed_base,native_world));
+        CHECK(!bank.restore(custody,changed_base,native_world)&&bank.contains(*key));
+        CHECK(bank.restore(custody,source,native_world)&&!bank.contains(*key));
+        lifetime::Owner new_owner;
+        auto resumed=custody.acquire(source,new_owner.mark());CHECK(resumed&&resumed->money==28);
+        CHECK(!custody.retire(selected_owner.mark(),*resumed)); // old native owner cannot mutate re-enrolled role
+        resumed->money=35;
+        const auto second_capture=custody.snapshot_live(source,new_owner.mark(),*resumed);CHECK(second_capture);
+        const auto final_party=bank.compose(source,native_world,*second_capture);
+        CHECK(final_party&&pi::select_member(final_party->members,*key)->state.money==35&&
+            pi::select_member(final_party->members,*low)->state.money==71);
+        CHECK(custody.retire(new_owner.mark(),*resumed));
+        const auto group_save=bank.compose(source,native_world,*custody.snapshot(source));
+        CHECK(group_save&&pi::same_members(group_save->members,final_party->members));
+        CHECK(parties.seal_checkpoint(profile,campaign,missing,group_save->members).status==personal::Status::created);
+        CHECK(pi::same_members(parties.load_checkpoint(profile,campaign,missing).members,group_save->members));
         // Interrupted first roster can leave standalone private files, but no
         // missing immutable group can be repaired from those rows.
         const auto interrupted_root=dir/"interrupted";CHECK(fs::create_directory(interrupted_root));

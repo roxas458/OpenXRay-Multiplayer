@@ -17,22 +17,22 @@ assert 'case make_clsid("AI_STL_S"):' in spawner and 'return SpawnCategory::Crea
 native=read('adapters/openxray16/managed_ai_attention_native.hpp')
 assert 'std::uint64_t canonical_incarnation(' in native
 canon=native.split('std::uint64_t canonical_incarnation(',1)[1].split('std::uint64_t current_incarnation(',1)[0]
-for token in ('scan.local_scan_complete','scan.epoch!=hint->epoch','scan.level!=native::campaign_level()',
+for token in ('scan.local_scan_complete','scan.epoch!=epoch','scan.level!=native::campaign_level()',
               'source.birth(obj,stalker)','scan.agents.same_birth(obj.ID(),witness)','AgentLife::alive',
               'row->second.story!=obj.story_id()','row->second.section!=section_id(obj.cNameSect().c_str())'):
     assert token in canon,token
 direct=native.split('std::uint64_t current_incarnation(',1)[1].split('CStalkerActionNoALife* idle_action(',1)[0]
-assert 'source.owns(obj,stalker)' in direct and 'canonical_incarnation(obj,stalker,source)' in direct
+assert 'source.owns(obj,stalker)' in direct and 'canonical_incarnation(obj,stalker,source,observed_epoch)' in direct
 alias=native.split('std::uint64_t stalker_sight_incarnation(',1)[1].split('bool relation_current(',1)[0]
-ordered(alias,'current_incarnation(npc,true,source)','purpose!=policy::Purpose::stock_sight',
+ordered(alias,'current_incarnation(npc,true,source,observed_epoch)','purpose!=policy::Purpose::stock_sight',
         'typeid(npc)!=typeid(CAI_Stalker)','npc.GetClassId()!=xray::make_clsid("AI_STL_S")',
         'idle(npc)','npc.animation_movement_controlled()','npc.getVisible()',
         'dynamic_cast<const CSE_ALifeHumanStalker*>','entity->m_tClassID!=npc.GetClassId()',
         'entity->owner!=&source.local','entity->m_bALifeControl','entity->m_bOnline',
         'source.sim.objects().object(npc.ID(),true)!=entity','census_entity(*entity,AgentKind::stalker)',
-        'npc.memory().visual().visible_right_now(g_actor)','canonical_incarnation(npc,true,source)')
+        'npc.memory().visual().visible_right_now(g_actor)','canonical_incarnation(npc,true,source,observed_epoch)')
 attention=native.split('std::optional<policy::Vec> attention(',1)[1].split('bool owned_threat(',1)[0]
-assert 'stalker_sight_incarnation(npc,*source,purpose)' in attention and 'IdleFacts facts{allowed_world(),incarnation!=0' in attention
+assert 'stalker_sight_incarnation(npc,*source,purpose,frame.epoch)' in attention and 'IdleFacts facts{allowed_world(),incarnation!=0' in attention
 look=native.split('bool look_current(',1)[1].split('bool look(',1)[0]
 ordered(look,'stalker_sight_incarnation(npc,*source,purpose)','visit_managed_attention','Level().Objects.net_Find(id)!=&npc',
         'HostAgentSource::bind(*g_actor)','stalker_sight_incarnation(npc,*current_source,purpose)!=incarnation','point=vector(*hit)')

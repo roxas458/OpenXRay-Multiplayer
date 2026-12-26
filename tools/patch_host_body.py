@@ -43,17 +43,28 @@ XRPHYSICS_API bool oxrmp_destroy_host_participant_body(const CObjectSpace*,const
     data=replace(data,'    bool oxrmp_frame_registered{};', '''    bool oxrmp_frame_registered{};
     std::thread::id oxrmp_frame_thread{};
     enum class HostBodyPhase : u8 {empty,adding,held,removing};
-    HostBodyPhase oxrmp_host_body_phase{HostBodyPhase::empty};
-    CPHActorCharacter* oxrmp_host_body{};
-    IPhysicsShellHolder* oxrmp_host_body_owner{};
-    u64 oxrmp_host_body_birth_step{};
-    OXRMPPreparedBodyParams oxrmp_host_body_params{};
+    struct HostBodyRow {
+        HostBodyPhase phase{HostBodyPhase::empty};
+        CPHActorCharacter* body{}; IPhysicsShellHolder* owner{};
+        IGameObject* object{}; u16 id{u16(-1)};
+        dBodyID ode{}; dSpaceID space{}; u64 creation{},birth{};
+        OXRMPPreparedBodyParams params{};
+        struct Path {Fvector last{};u64 step{},started{};double distance{};bool valid{};} path;
+        OXRMPHostStaticImpact impact{};u64 impact_birth{};dBodyID impact_ode{};
+    };
+    HostBodyRow oxrmp_host_bodies[3]{};
+    const HostBodyRow* FindHostBody(const CPHObject*) const noexcept;
+    HostBodyRow* FindHostBody(const CPHObject*) noexcept;
+    bool HostBodyCurrent(const HostBodyRow&) noexcept;
+    void HostBodyPathTick(bool finished) noexcept;
     bool PrepareHostBodyCore(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,const OXRMPPreparedBodyParams&);
     friend class oxrmp::native_guest::HostBodyColdFixture;
-    bool HostBodyWorldExact(const CObjectSpace*,const CObjectList*) noexcept;'''+('' if has_mt else '\n    bool oxrmp_frame_mt{};'),'separate one exact host physical row and actual registration role')
+    bool HostBodyWorldExact(const CObjectSpace*,const CObjectList*) noexcept;'''+('' if has_mt else '\n    bool oxrmp_frame_mt{};'),'three independent protected ordinary host body owners')
     data=replace(data,'class CPHWorld final : public IPHWorld,','namespace oxrmp::native_guest { class HostBodyColdFixture; }\nclass CPHWorld final : public IPHWorld,','test-only native solver fixture declaration')
     data=replace(data,'    bool PreparedBodyAdding(const CPHObject*) noexcept;', '''    bool PreparedBodyAdding(const CPHObject*) noexcept;
     bool HostBodyAdding(const CPHObject*) noexcept;
+    void GuardHostBodyDestroy(const CPHObject*) noexcept;
+    bool ReadHostFootPath(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,u64,double&) noexcept;
     bool HostBootstrapPairDenied(const CPHObject*,const CPHObject*) const noexcept;
     bool PrepareHostBody(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,const OXRMPPreparedBodyParams&);
     bool HostBodyExact(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,u64&) noexcept;
@@ -73,12 +84,11 @@ XRPHYSICS_API bool oxrmp_destroy_host_participant_body(const CObjectSpace*,const
             'if (!prepared) { Device.AddSeqFrame(this, mt); oxrmp_frame_registered = true; oxrmp_frame_mt = mt; oxrmp_frame_thread = std::this_thread::get_id(); }','actual stock non-MT frame registration evidence')
         data=replace(data,'if (oxrmp_frame_registered) { Device.RemoveSeqFrame(this); oxrmp_frame_registered = false; }',
             'if (oxrmp_frame_registered) { Device.RemoveSeqFrame(this); oxrmp_frame_registered = false; oxrmp_frame_mt = false; oxrmp_frame_thread = {}; }','actual frame registration inverse')
-    data=replace(data,'void CPHWorld::Destroy()\n{','void CPHWorld::Destroy()\n{\n    if (oxrmp_host_body || oxrmp_host_body_phase!=HostBodyPhase::empty) std::abort();','Gate must remove exact host body before stock world destruction')
-    # Only the single actually held managed native body is observed. Stock
-    # actors never allocate path state or participate in this measurement.
-    data=replace(data,'void CPHWorld::Step()\n{', 'static void oxrmp_host_path_tick(CPHWorld*,CPHActorCharacter*,u64,bool) noexcept;\nvoid CPHWorld::Step()\n{','host path private native tick declaration')
-    data=replace(data,'    ++m_steps_num;','    ++m_steps_num;\n    if(b_processing&&!IsFreezed()&&oxrmp_host_body)oxrmp_host_path_tick(this,oxrmp_host_body,m_steps_num,false);','capture actual managed foot before ordinary solve')
-    data=replace(data,'    if (physics_step_time_callback)','    if(b_processing&&!IsFreezed()&&oxrmp_host_body)oxrmp_host_path_tick(this,oxrmp_host_body,m_steps_num,true);\n    if (physics_step_time_callback)','capture actual managed foot after ordinary stock updates')
+    data=replace(data,'void CPHWorld::Destroy()\n{','void CPHWorld::Destroy()\n{\n    for(const auto& row:oxrmp_host_bodies) if(row.phase!=HostBodyPhase::empty||row.body) std::abort();','Gate must remove exact host body before stock world destruction')
+    # Only actually held protected bodies contribute measured solver motion.
+    # Ordinary actors never acquire path state.
+    data=replace(data,'    ++m_steps_num;','    ++m_steps_num;\n    if(b_processing&&!IsFreezed())HostBodyPathTick(false);','capture actual managed foot before ordinary solve')
+    data=replace(data,'    if (physics_step_time_callback)','    if(b_processing&&!IsFreezed())HostBodyPathTick(true);\n    if (physics_step_time_callback)','capture actual managed foot after ordinary stock updates')
     out[path]=data+b'\n#include "native_host_body_world.inc"\n'
     path=physics/'PHSimpleCharacter.cpp';out[path]=replace(source(path),
         'R_ASSERT(ph_world && (!deferred ? !ph_world->PreparedOnly() : ph_world->PreparedBodyAdding(this)));',
@@ -92,6 +102,10 @@ XRPHYSICS_API bool oxrmp_destroy_host_participant_body(const CObjectSpace*,const
     // Initial stock solver body uses actual static contacts, but no host
     // gameplay/audio/contact-effect callbacks while the role is quarantined.
     if(host) SetStaticContactCallBack(nullptr);''','real ordinary-host deferred ODE body and static-only bootstrap')
+    data=replace(data,'CPHActorCharacter::~CPHActorCharacter(void) { ClearRestrictors(); }',
+        'CPHActorCharacter::~CPHActorCharacter(void) { if(ph_world)ph_world->GuardHostBodyDestroy(this); ClearRestrictors(); }','guard protected actor deletion before restrictor retirement')
+    data=replace(data,'void CPHActorCharacter::Destroy()\n{\n    if (!b_exist)\n        return;',
+        'void CPHActorCharacter::Destroy()\n{\n    if (!b_exist)\n        return;\n    if(ph_world)ph_world->GuardHostBodyDestroy(this);','exact private body inverse before restrictor or ODE unlink')
     out[path]=data
     path=physics/'Physics.cpp';data=replace(source(path),'#include "Physics.h"','#include "Physics.h"\n#include "PHWorld.h"','exact registered host body pair guard')
     out[path]=replace(data,'void NearCallback(CPHObject* obj1, CPHObject* obj2, dGeomID o1, dGeomID o2)\n{\n    CPHIsland* island1 =',

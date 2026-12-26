@@ -10,6 +10,12 @@ int main(){
     auto b=a;b.id=2;b.root_cm={10000,0,0};
     wp::Rows rows{{wp::Kind::physical,a},{wp::Kind::container,b}};CHECK(wp::valid(rows));
     CHECK(wp::contains_exact_source(rows,{rows[0]})&&wp::recipient_rows(rows,{0,0,0})==rows);
+    // Keep exactly the nearest 12, breaking equal distances by stable ID.
+    wp::Rows many;
+    for(std::uint64_t id=1;id<=24;++id){auto v=a;v.id=id;v.root_cm={id<=4?100:10,0,0};many.push_back({wp::Kind::physical,v});}
+    const auto nearest_rows=wp::recipient_rows(many,{0,0,0});CHECK(nearest_rows.size()==wp::max_rows);
+    for(std::size_t i=0;i<nearest_rows.size();++i)CHECK(nearest_rows[i].pose.id==i+5);
+
     wp::Page p{wp::Op::page,scope,1,100,2,0,rows[0]};auto bytes=wp::wire::encode(p);CHECK(!bytes.empty()&&bytes.size()<1200);
     auto decoded=wp::wire::decode(bytes.data(),bytes.size());CHECK(decoded&&decoded->row==p.row);
     for(std::size_t n=0;n<bytes.size();++n)CHECK(!wp::wire::decode(bytes.data(),n));

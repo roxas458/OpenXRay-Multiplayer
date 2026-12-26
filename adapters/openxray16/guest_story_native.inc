@@ -15,7 +15,34 @@ extern ENGINE_API bool g_bRendering;
 namespace oxrmp::guest_story::native {
 namespace {
 Book& book(){static Book value;return value;}
-std::optional<ManagedEvidence>& managed_proof(){static std::optional<ManagedEvidence> value;return value;}
+// One genuine provisioning/controller/contact evidence per exact Book
+// ticket. A role replacement or foreign ticket cannot inherit a proof.
+struct ProofRecord{Book::Ticket ticket;ManagedEvidence proof;};
+struct ProofSlot{bool reserved=false;std::optional<ProofRecord> record;};
+std::array<ProofSlot,bootstrap::max_managed_guests>& managed_proofs(){static std::array<ProofSlot,bootstrap::max_managed_guests> value;return value;}
+std::mutex& proof_lock(){static std::mutex value;return value;}
+struct ProofReservation final{
+    ProofSlot* slot=nullptr;
+    ProofReservation(){
+        std::lock_guard<std::mutex> lock(proof_lock());
+        for(auto& row:managed_proofs())if(!row.reserved&&!row.record){row.reserved=true;slot=&row;break;}
+    }
+    ProofReservation(const ProofReservation&)=delete;ProofReservation& operator=(const ProofReservation&)=delete;
+    ~ProofReservation(){if(slot){std::lock_guard<std::mutex> lock(proof_lock());slot->reserved=false;}}
+    void remember(const Book::Ticket& ticket,ManagedEvidence proof){
+        std::lock_guard<std::mutex> lock(proof_lock());
+        slot->record.emplace(ProofRecord{ticket,std::move(proof)});
+    }
+};
+std::optional<ManagedEvidence> proof_for(const Book::Ticket& ticket){
+    std::lock_guard<std::mutex> lock(proof_lock());
+    for(const auto& row:managed_proofs())if(row.record&&row.record->ticket.same_claim_id(ticket))return row.record->proof;
+    return {};
+}
+void erase_proof(const Book::Ticket& ticket){
+    std::lock_guard<std::mutex> lock(proof_lock());
+    for(auto& row:managed_proofs())if(row.record&&row.record->ticket.same_claim_id(ticket)){row.record.reset();return;}
+}
 // Do not cache actual engine pointers across callbacks. Protected IGameObject
 // is compared to the exact private map pointer BEFORE dereferencing it.
 std::optional<HostActorView> registered_managed(const Scope& s){
@@ -59,15 +86,18 @@ bool active_managed_body(const Scope& s){
 #endif
 }
 enum class Access{provision,motion,actions};
-bool managed_controller(const Scope& s,const Book::Witness& actual,Access mode){
+bool managed_controller(const Book::Ticket& ticket,const Scope& s,const Book::Witness& actual,Access mode){
     // Copy evidence; callbacks may synchronously tear down the native owner
     // and clear its static slot. Weak marks and native registration are
     // revalidated after every callback on the same thread.
-    if(!managed_proof()||!registered_managed(s)||!actual)return false;
-    const auto proof=*managed_proof();
+    const auto selected=proof_for(ticket);
+    if(!selected||!same_owner_scope(selected->scope(),s)||!registered_managed(s)||!actual)return false;
+    const auto& proof=*selected;
     if(!active_managed_body(s)||!proof.controller(s)||!actual(s)||!active_managed_body(s))return false;
     const bool allowed=mode==Access::actions?proof.admitted(s):mode==Access::motion?proof.motion(s):proof.controller(s);
-    return allowed&&active_managed_body(s)&&managed_proof()&&same_owner_scope(managed_proof()->scope(),s);
+    if(!allowed||!active_managed_body(s))return false;
+    const auto latest=proof_for(ticket);const auto current=book().current(ticket);
+    return latest&&current&&same_owner_scope(latest->scope(),s)&&same_owner_scope(*current,s);
 }
 bool registered(const Scope& s){
     if(s.role==Role::managed_host_participant)return false; // separate actual owner path
@@ -120,12 +150,13 @@ bool detached(const Scope& s){
 std::optional<Book::Ticket> claim_managed(ManagedEvidence proof)noexcept{
     static_assert(std::is_nothrow_move_constructible_v<ManagedEvidence>);
     try{
-        const auto scope=proof.scope();if(managed_proof()||book().active()||!registered_managed(scope)||!proof.provisioned(scope))return {};
+        const auto scope=proof.scope();if(!registered_managed(scope))return {};
+        ProofReservation reservation;if(!reservation.slot)return {};
         // This is deny-only, before activating the real native body. It is
         // NOT verified_scope for actions. Only actual managed host resources
         // from the private Registry can ever install the exclusion.
         auto t=book().install(scope,[&](const Scope& exact){return registered_managed(exact)&&proof.provisioned(exact)&&registered_managed(exact);});
-        if(t)managed_proof().emplace(std::move(proof));
+        if(t)reservation.remember(*t,std::move(proof));
         return t;
     }catch(...){return {};}
 }
@@ -134,13 +165,13 @@ std::optional<Book::Ticket> claim(Scope s,const Book::Witness& admission_current
     try{return book().install(std::move(s),[&](const Scope& exact){return registered(exact)&&admission_current&&admission_current(exact)&&registered(exact);});}catch(...){return {};}
 }
 std::optional<Scope> verified_managed_controller_scope(const Book::Ticket& ticket,const Book::Witness& current)noexcept{
-    try{return book().verified(ticket,[&](const Scope& exact){return exact.role==Role::managed_host_participant&&managed_controller(exact,current,Access::provision);});}catch(...){return {};}
+    try{return book().verified(ticket,[&](const Scope& exact){return exact.role==Role::managed_host_participant&&managed_controller(ticket,exact,current,Access::provision);});}catch(...){return {};}
 }
 std::optional<Scope> verified_managed_motion_scope(const Book::Ticket& ticket,const Book::Witness& current)noexcept{
-    try{return book().verified(ticket,[&](const Scope& exact){return exact.role==Role::managed_host_participant&&managed_controller(exact,current,Access::motion);});}catch(...){return {};}
+    try{return book().verified(ticket,[&](const Scope& exact){return exact.role==Role::managed_host_participant&&managed_controller(ticket,exact,current,Access::motion);});}catch(...){return {};}
 }
 std::optional<Scope> verified_scope(const Book::Ticket& ticket,const Book::Witness& admission_current)noexcept{
-    try{return book().verified(ticket,[&](const Scope& exact){return exact.role==Role::managed_host_participant?managed_controller(exact,admission_current,Access::actions):
+    try{return book().verified(ticket,[&](const Scope& exact){return exact.role==Role::managed_host_participant?managed_controller(ticket,exact,admission_current,Access::actions):
         registered(exact)&&admission_current&&admission_current(exact)&&registered(exact);});}catch(...){return {};}
 }
 std::optional<HostActorView> verified_host_actor(const Book::Ticket& ticket,const Book::Witness& admission_current)noexcept{
@@ -167,13 +198,13 @@ std::optional<HostActorView> verified_managed_dialogue_contact(const Book::Ticke
 #endif
 }
 bool enter(const Book::Ticket& ticket,const Book::Witness& admission_current)noexcept{
-    try{return book().enter(ticket,[&](const Scope& exact){return exact.role==Role::managed_host_participant?managed_controller(exact,admission_current,Access::actions):
+    try{return book().enter(ticket,[&](const Scope& exact){return exact.role==Role::managed_host_participant?managed_controller(ticket,exact,admission_current,Access::actions):
         registered(exact)&&admission_current&&admission_current(exact)&&registered(exact);});}catch(...){return false;}
 }
 void leave(const Book::Ticket& ticket)noexcept{book().leave(ticket);}
 bool release(const Book::Ticket& ticket)noexcept{try{
     const auto s=book().current(ticket);if(!s||!book().release(ticket,&detached))return false;
-    if(s->role==Role::managed_host_participant)managed_proof().reset();
+    if(s->role==Role::managed_host_participant)erase_proof(ticket);
     return true;
 }catch(...){return false;}}
 bool active()noexcept{return book().active();}

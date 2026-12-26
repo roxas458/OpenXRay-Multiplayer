@@ -31,14 +31,14 @@ ordered(prepare,"class FirstEnrollment final","bool consume(","std::exchange(spe
 pending=read("adapters/openxray16/pending_inventory_native.inc")
 ordered(pending,"managed_first_kit() noexcept","managed-first","StarterKit::managed_supplies","managed-first-armed","StarterKit::managed_armed")
 acquire=fn(pending,"std::optional<personal::State> acquire(","bool confirm_first(")
-ordered(acquire,"current_anchor()","native::observer_action_binding(lease)","native::observer_control_active(lease)",
+ordered(acquire,"current_anchor(&key)","native::observer_action_binding(lease)","native::observer_control_active(lease)",
         "managed_first_kit()","!known_&&pristine_namespace()","first_equipment_ready()&&witness()&&pristine_namespace()",
         "prepare(store","true,&first,kit,fresh_equipment","live_transport_world()","!witness()","custody_.acquire(","if(state)",
         "if(first)pending_first_.emplace(")
 assert "managed_first_enrolled(" not in acquire
 confirm_actual=fn(pending,"bool confirm_first(","bool bind_view(")
 ordered(confirm_actual,"std::move(*pending_first_)","pending_first_.reset()","pending.owner.same(owner)","view_life_.same(owner)",
-        "current_anchor()","package.base==pending.base","managed_source(*a)","source->member.state==audited","custody_.snapshot_live(","party_rollback::managed_first_enrolled(")
+        "active_anchor()","package.base==pending.base","managed_source(*a)","source->member.state==audited","custody_.snapshot_live(","party_rollback::managed_first_enrolled(")
 assert "clear_view(){pending_first_.reset()" in pending
 managed=read("adapters/openxray16/managed_ruck_registry.inc")
 frame=read("adapters/openxray16/native_guest_managed_frame.inc")

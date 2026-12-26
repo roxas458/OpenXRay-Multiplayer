@@ -11,6 +11,8 @@ codec=(root/'core/include/oxrmp/native_world_props.hpp').read_text()
 assert "'O','V',13" in codec and 'source_age_ms' in codec and 'received_=started_' in codec
 assert 'corpse_pose::wire::encode' in codec and 'corpse_pose::wire::decode' in codec
 assert 'recipient_rows(' in codec and 'max_source_rows=128' in codec and 'max_rows=12' in codec
+assert 'std::partial_sort' in codec and 'keep_nearest(ranked,max_rows,' in codec
+assert 'keep_nearest(ranked,per_guest,' in (root/'adapters/openxray16/native_world_props_capture.hpp').read_text()
 assert 'class Track final' in codec and 'blend_pose(' in codec and 'same_layout(' in codec, 'moving props still snap on every received palette'
 capture=(root/'adapters/openxray16/native_world_props_capture.hpp').read_text()
 assert 'CSE_ALifeObjectPhysic' in capture and 'CSE_ALifeInventoryBox' in capture and 'host_world_row(' in capture
@@ -30,6 +32,23 @@ assert 'world_props_.update(' in scene and 'world_props_.registered(' in scene a
 assert 'Kind::prop' in scene and 'max_rows==127' in (root/'adapters/openxray16/prepared_guest_scene_rows.hpp').read_text()
 assert 'native_world_props_capture.hpp' in (root/'adapters/openxray16/campaign_native.hpp').read_text()
 print('NATIVE_WORLD_PROPS_SOURCE_OK actual stock physical pose, same-owner explicit visual-only stream, no guest stock object')
+# Loose original weapons must be observed from the actual registered CWeapon
+# and its CSE, not a local fake or inferred inventory icon. The observation
+# never broadens the closed public item pickup/gear promotion API.
+assert 'loose_weapon' in capture and 'obj.cast_weapon()' in capture
+assert 'dynamic_cast<const CSE_ALifeItemWeapon*>(cse)' in capture
+assert 'loose_weapon_source(obj)' in capture and 'if(kind==SourceKind::loose_weapon)' in capture
+assert 'weapon->get_visual()' in capture and 'model(installed)!=mesh' in capture
+# Original jacket/Echo script aliases are independent read-only sources,
+# never the strict public direct-class pickup or promotion source.
+assert 'retail_jacket' in capture and 'retail_echo' in capture
+assert 'OXRMP_MatchesScriptPair' in capture and 'OXRMP_SCRIPT_PAIR_WITNESS_PRESENT' in capture
+assert 'dynamic_cast<const CSE_ALifeItemCustomOutfit*>(cse)' in capture and 'dynamic_cast<const CSE_ALifeItemDetector*>(cse)' in capture
+confirm=capture[capture.index('inline bool confirm_loose_gear'):capture.index('inline bool confirm_loose_jacket')]
+assert 'SourceKind::retail_' not in confirm
+
+assert 'native_world_props::weapon_object(obj)' in (root/'adapters/openxray16/ground_loot_native.inc').read_text()
+
 
 # Actual stock artefact read-only extension. Neither detector rank/guess nor
 # HUD hidden state creates a world object; only the real stock visibility.

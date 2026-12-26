@@ -53,6 +53,18 @@ int main()try{
     nc::Row player{nc::Domain::companion,22,44,55,100,body,gun,{vo::Kind::fire,0,mesh,900,false},0,{10,20,30},9000};
     nc::Row npc{nc::Domain::npc,22,0,0,0,body,0,{vo::Kind::death,vo::clip_id("death_1",vo::Kind::death),0,0,false},0,{10,20,30},0};
     CHECK(nc::valid(host)&&nc::valid(player)&&nc::valid(npc));
+    // Coalesce only stationary monotone solver-step changes until the next
+    // timed heartbeat; never hide a changed item, pose, incarnation or leave.
+    auto idle_player=player;idle_player.stock.kind=vo::Kind::idle;
+    auto later_player=idle_player;++later_player.step;CHECK(nc::same_visual_state({host,idle_player},{host,later_player}));
+    CHECK(!nc::same_visual_state({host,later_player},{host,idle_player}));
+    auto changed_player=later_player;changed_player.cm[0]++;CHECK(!nc::same_visual_state({host,idle_player},{host,changed_player}));
+    changed_player=later_player;changed_player.addons=2;CHECK(!nc::same_visual_state({host,idle_player},{host,changed_player}));
+    changed_player=later_player;changed_player.stock.health--;CHECK(!nc::same_visual_state({host,idle_player},{host,changed_player}));
+    changed_player=later_player;changed_player.birth++;CHECK(!nc::same_visual_state({host,idle_player},{host,changed_player}));
+    changed_player=later_player;changed_player.role++;CHECK(!nc::same_visual_state({host,idle_player},{host,changed_player}));
+    changed_player=player;++changed_player.step;CHECK(!nc::same_visual_state({host,player},{host,changed_player})); // active state cadence unchanged
+    CHECK(!nc::same_visual_state({host,player},{host}));
     // An actual shot receipt has its own closed wire shape and cannot be
     // converted into a command or a synthetic local clip.
     auto firing=host;firing.stock={vo::Kind::fire,fire,mesh,1000,false};

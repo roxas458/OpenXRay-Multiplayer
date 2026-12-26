@@ -11,6 +11,7 @@ def ordered(s,*tokens):
     for t in tokens:i=s.index(t,i)+len(t)
 factory=stock('xrServerEntities/object_factory_register.cpp')
 assert 'ADD(CElectricBall, CSE_ALifeItemArtefact, make_clsid("SCRPTART")' in factory
+assert 'ADD(CGraviArtefact, CSE_ALifeItemArtefact, CLSID_ARTEFACT' in factory
 assert 'void CElectricBall::Load(LPCSTR section) { inherited::Load(section); }' in stock('xrGame/ElectricBall.cpp')
 artefact=stock('xrGame/Artefact.cpp')
 ordered(artefact,'void CArtefact::Load','inherited::Load(section)','m_sParticlesName','m_bLightsEnabled','m_fHealthRestoreSpeed',
@@ -23,11 +24,11 @@ recipe=read('adapters/openxray16/managed_medusa_recipe.hpp')
 assert 'section[]="af_medusa"' in recipe and 'row.kind==personal::Kind::medusa&&row.count==1&&row.condition==1000&&!row.rounds&&!row.condition_bits' in recipe
 native=read('adapters/openxray16/managed_stock_medusa.hpp')
 ordered(native,'native_class=xray::make_clsid("SCRPTART")','bool load_table','std::optional<Config> config()',
-        'item_script_policy::protected_section','r.cls(s,native_class)','can_be_controlled','artefact_spawn_zones','hit_absorbation_sect',
+        'r.cls(s,cop_class)','r.cls(s,native_class)','item_script_policy::protected_section','bind_artefact.bind','can_be_controlled','artefact_spawn_zones','hit_absorbation_sect',
         'load_table(r,immune,c.hit,false)','load_table(r,absorb,c.protection,true)','af_rank",1,1','health_restore_speed',
         'native_entity(','typeid(*e)==typeid(CSE_ALifeItemArtefact)','m_fAnomalyValue==100.f',
         'numeric_exact(','a.GetHealthPower()','a.m_ArtefactHitImmunities.GetHitImmunity',
-        'class LocalMedusa final:public CElectricBall,public LocalUnit','resources_exact()','m_activationObj||m_detectorObj||m_pTrailLight',
+        'template<class Base> class LocalMedusa final:public Base,public LocalUnit','resources_exact()','m_activationObj||this->m_detectorObj||this->m_pTrailLight',
         'bool prepare()','CHudItemObject::_construct()','m_ItemCurrPlace.base_slot_id','CHitImmunity::LoadImmunities',
         'OXRMP_LoadPassiveArtefactParameters','mesh_exists(config_)','renderer->model_Create','model_intact','renderable.invisible=true',
         '~LocalMedusa()','renderer_->model_Delete','ActivateItem()override{return false;}','Action(u16,u32)override{return false;}',
@@ -36,9 +37,9 @@ ordered(native,'native_class=xray::make_clsid("SCRPTART")','bool load_table','st
 assert all(x not in native for x in ('net_Spawn(', 'ActivateArtefact(', 'SetParent(', 'OnH_A_Chield(', 'SwitchVisibility(', 'GiveItem('))
 ground=read('adapters/openxray16/ground_loot_native.inc')
 source=ground[ground.index('CSE_ALifeItem* ordinary_medusa_source('):ground.index('bool visible_jacket(')]
-ordered(source,'typeid(obj)!=typeid(CElectricBall)','supply.m_pInventory','!obj.getVisible()','medusa_native::native_class','generated_name',
+ordered(source,'typeid(obj)!=typeid(CGraviArtefact)','typeid(obj)!=typeid(CElectricBall)','supply.m_pInventory','!obj.getVisible()','obj.GetClassId()!=config->class_id','generated_name',
         'GetScriptBinderObject','supply.GetCondition()!=1.f','OXRMP_DetectorRevealOwner()','numeric_exact(*a,*config)','public_server(obj)',
-        'medusa_native::native_entity','m_tSpawnID!=ALife::_SPAWN_ID(-1)','graph().level().object','ground_position','e->match_configuration()')
+        'medusa_native::native_entity','m_tSpawnID!=ALife::_SPAWN_ID(-1)','graph().level().object','ground_position','cop_medusa::ordinary(obj.ID(),&obj)','e->match_configuration()')
 ordered(ground[ground.index('std::optional<pickup::Key> begin_pickup('):],
         'medusa=kind==personal::Kind::medusa','ordinary_medusa_source(*obj,*kit,at)','geom::visible','if(selected)return {};','ordinary_medusa_source(*selected,*item,checked)!=entity',
         'private_placement.emplace()','pickup::journal().begin','selected->DestroyObject()','server_returned(*key,pickup_server_absent(*key)','if(jacket||echo||medusa)native_world_props::forget(key->id)')
@@ -66,4 +67,4 @@ fixture=read('tests/pending_inventory_actions.cpp')
 assert all(x in fixture for x in ('medusa_custody.medusa_pickup_source','!medusa_custody.snapshot_live(jacket_source,born.mark(),*medusa)',
     'medusa_receipt.medusa_known','!wd::promotion_supported(personal::Kind::medusa)','medusa_custody.note_medusa_pickup',
     '!medusa_custody.retire(other.mark(),jacket)','medusa_decoded->state==*medusa'))
-print('MANAGED_NATIVE_MEDUSA_SOURCE_OK actual exact visible ordinary artifact, private CElectricBall/CSE and one-use native removal/readback, passive custody only; no new wire or belt/effect/drop')
+print('MANAGED_NATIVE_MEDUSA_SOURCE_OK actual exact visible ordinary artifact, private direct CGraviArtefact or legacy CElectricBall/CSE and one-use native removal/readback, passive custody only; no new wire or belt/effect/drop')

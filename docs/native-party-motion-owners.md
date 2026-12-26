@@ -77,3 +77,42 @@ source-only result until the user's manual compilation and execution.
 The actual HostParticipant construction/attach and active Registry
 admission remain deliberately single-active; the physical world and
 contact-pair owners are not widened by this map prerequisite.
+
+## Independent protected native PHWorld bodies and contact pairs
+
+The optional matched ordinary host world now maintains three physical body
+owners, with distinct actual native IGameObject/ID, CPHActorCharacter,
+IPhysicsShellHolder, ODE body and space, creation/solver birth steps and
+configured geometry. Exact protected NETID and spatial/active membership
+remain required; an occupied/overlapping native footprint or fourth body
+is still refused. Each held body is observed across the real stock solver
+frame with separate measured path and one-use native static impact. The
+exact inverse clears only that body's measurements and contact witnesses
+before retiring its ODE body. Unexpected native teardown is not permitted
+while a protected row is held; ordinary never-enrolled bodies are unchanged.
+
+Each body slot has its own actor0 contact receipt, last-step/joint count,
+stance parameters and bounded eight-creature census. Replacing or retiring
+one body does not clear a different body's contact or impact state. NPC
+witnesses are still short-lived and stock canonical body class/identity is
+rechecked before the ordinary solver attaches contact joints. Stock NPC
+retirement invalidates that object in every retained per-body census.
+
+Managed-body pairs can pass the native NearCallback guard only if *both*
+physical bodies and their independently armed actor0 receipts remain current
+and name the same exact ordinary actor0 object, native body, ODE and creation.
+Only the existing exact solid primary-shape contact route is used. It denies
+motion rays, cap/restrictor/foreign shapes, invalid material and any generic
+near/object callback or pair damage. Managed↔managed and NPC joints never
+increment another body's actor0 receipt. Stance resizing remains restricted
+to the requesting body and exact current stock CDB/physical broadphase.
+
+The expanded cold fixture source exercises three actual renderer-less CActors
+and the ordinary actor0, cross-owner rejection, dual receipt gating, physical
+noncrossing of two guest bodies, zero actor0 joint receipts for that pair,
+independent measured path and retirement without clearing the surviving
+pairs. This fixture has not been compiled or run. The production
+HostParticipant construction/attach and Registry active admission remain
+single-active. This change prepares real solver/contact isolation; it does
+not yet claim three simultaneously active networked gameplay roles or
+a complete four-player campaign.

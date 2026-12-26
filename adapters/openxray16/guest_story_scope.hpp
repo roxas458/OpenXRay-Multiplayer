@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/personal_profile.hpp"
 #include "oxrmp/local_lifetime.hpp"
+#include "oxrmp/dropin_bootstrap.hpp"
 #include <array>
 #include <functional>
 #include <mutex>
@@ -53,69 +54,132 @@ inline bool valid(const Scope& s){
     for(std::size_t i=0;i<marks.size();++i)for(std::size_t j=0;j<i;++j)if(marks[i].same(marks[j]))return false;
     return true;
 }
+// Two protected roles may coexist only as distinct managed bodies in the
+// exact same native host scene and canonical campaign. An expired lease is
+// not permission to alias the still-protected original actor, owner or ID.
+inline bool coexist_managed(const Scope& a,const Scope& b){
+    if(a.role!=Role::managed_host_participant||b.role!=Role::managed_host_participant||!a.managed||!b.managed||
+       a.session!=b.session||a.generation!=b.generation||a.scene!=b.scene||!a.scene_life.same(b.scene_life)||
+       a.profile.game!=b.profile.game||a.profile.adapter!=b.profile.adapter||a.profile.protocol!=b.profile.protocol||
+       a.profile.manifest!=b.profile.manifest||!(a.world==b.world)||a.member.campaign()!=b.member.campaign()||
+       !(a.managed->story==b.managed->story)||a.member.player()==b.member.player()||a.peer==b.peer||
+       a.native_actor==b.native_actor||a.native_client==b.native_client||a.managed->birth==b.managed->birth||a.managed->role==b.managed->role)return false;
+    const std::array<const void*,6> left{{a.actor,a.object,a.info_owner,a.inventory,a.native_owner,a.managed->row}};
+    const std::array<const void*,6> right{{b.actor,b.object,b.info_owner,b.inventory,b.native_owner,b.managed->row}};
+    for(const auto* x:left)for(const auto* y:right)if(x==y)return false;
+    const std::array<lifetime::Mark,3> lm{{a.actor_life,a.owner_life,a.lease_life}},rm{{b.actor_life,b.owner_life,b.lease_life}};
+    for(const auto& x:lm)for(const auto& y:rm)if(x.same(y))return false;
+    return true;
+}
 class Book final{
 public:
     class Ticket final{
         friend class Book;
         const Book* book_{};std::uint64_t serial_{};lifetime::Mark claim_;
         Ticket(const Book* book,std::uint64_t serial,lifetime::Mark claim):book_(book),serial_(serial),claim_(claim){}
+    public:
+        // Cleanup identity only. Never substitutes for current()/verified():
+        // a native proof must be removed even after its weak claim retires.
+        bool same_claim_id(const Ticket& rhs)const noexcept{return book_==rhs.book_&&serial_==rhs.serial_;}
     };
     using Witness=std::function<bool(const Scope&)>;
 private:
+    struct Entry{Scope scope;lifetime::Owner claim_life;std::uint64_t serial{};bool context=false;};
     mutable std::mutex mutex_;
-    std::optional<Scope> scope_;std::optional<lifetime::Owner> claim_life_;std::uint64_t serial_{};std::thread::id thread_{};bool context_=false;
-    bool matches(const Ticket& t)const noexcept{return scope_&&claim_life_&&t.book_==this&&t.serial_==serial_&&claim_life_->mark().same(t.claim_)&&thread_==std::this_thread::get_id();}
+    std::array<std::optional<Entry>,bootstrap::max_managed_guests> entries_{};
+    std::uint64_t serial_{};std::thread::id thread_{};bool installing_=false,entering_=false;
+    bool any()const noexcept{for(const auto& row:entries_)if(row)return true;return false;}
+    bool any_context()const noexcept{for(const auto& row:entries_)if(row&&row->context)return true;return false;}
+    const Entry* matches(const Ticket& t)const noexcept{
+        if(t.book_!=this||thread_!=std::this_thread::get_id())return nullptr;
+        for(const auto& row:entries_)if(row&&row->serial==t.serial_&&row->claim_life.mark().same(t.claim_))return &*row;
+        return nullptr;
+    }
+    Entry* matches(const Ticket& t)noexcept{return const_cast<Entry*>(static_cast<const Book&>(*this).matches(t));}
+    bool can_install(const Scope& s)const{
+        if(serial_==UINT64_MAX||any_context()||(thread_!=std::thread::id{}&&thread_!=std::this_thread::get_id()))return false;
+        bool free=false;for(const auto& row:entries_)if(row){if(!coexist_managed(row->scope,s))return false;}else free=true;
+        return free;
+    }
+    void clear_thread()noexcept{if(!any()&&!installing_&&!entering_)thread_={};}
+    // Never hold the administrative mutex around an engine witness. A
+    // separate reservation makes re-entrant installs/enters fail closed,
+    // preserving the exact same-scene collision checks across the callback.
+    struct Operation final{
+        Book& book;bool& pending;
+        ~Operation(){std::lock_guard<std::mutex> lock(book.mutex_);pending=false;book.clear_thread();}
+    };
     bool blocked(const void* receiver,bool owner)const noexcept{
         std::lock_guard<std::mutex> lock(mutex_);
-        if(!scope_)return false; // exact stock behavior without explicit admitted role
-        // A dead lease does not make an extant guest actor ordinary stock.
-        // Keep excluding until actual actor and native registration teardown.
-        return context_||thread_!=std::this_thread::get_id()||scope_->role==Role::local_frontend||
-            (receiver&&receiver==(owner?scope_->info_owner:scope_->object));
+        for(const auto& row:entries_)if(row){
+            // A dead lease does not make an extant guest actor ordinary
+            // stock. All protected objects stay blocked until native detach.
+            const auto& s=row->scope;
+            if(row->context||thread_!=std::this_thread::get_id()||s.role==Role::local_frontend||
+               (receiver&&receiver==(owner?s.info_owner:s.object)))return true;
+        }
+        return false;
     }
 public:
     Book()=default;Book(const Book&)=delete;Book& operator=(const Book&)=delete;
-    bool active()const noexcept{std::lock_guard<std::mutex> lock(mutex_);return bool(scope_);}
+    bool active()const noexcept{std::lock_guard<std::mutex> lock(mutex_);return any();}
     bool blocked_object(const void* object)const noexcept{return blocked(object,false);}
     bool blocked_owner(const void* owner)const noexcept{return blocked(owner,true);}
     std::optional<Ticket> install(Scope s,const Witness& actual)noexcept{
         try{
-            if(!actual||!valid(s)||active()||!actual(s)||!valid(s))return {};
+            if(!actual||!valid(s))return {};
+            {std::lock_guard<std::mutex> lock(mutex_);
+             if(installing_||entering_||!can_install(s))return {};
+             installing_=true;thread_=std::this_thread::get_id();}
+            Operation guard{*this,installing_};
+            if(!actual(s)||!valid(s))return {};
             std::lock_guard<std::mutex> lock(mutex_);
-            if(scope_||serial_==UINT64_MAX||!live(s))return {};
-            lifetime::Owner next;scope_.emplace(std::move(s));claim_life_.emplace(std::move(next));thread_=std::this_thread::get_id();return Ticket(this,++serial_,claim_life_->mark());
+            if(!can_install(s)||!live(s))return {};
+            for(auto& row:entries_)if(!row){
+                lifetime::Owner next;
+                row.emplace(Entry{std::move(s),std::move(next),serial_+1,false});
+                return Ticket(this,++serial_,row->claim_life.mark());
+            }
+            return {};
         }catch(...){return {};}
     }
     std::optional<Scope> current(const Ticket& ticket)const{
-        std::lock_guard<std::mutex> lock(mutex_);return matches(ticket)?scope_:std::nullopt;
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto* row=matches(ticket);return row?std::optional<Scope>(row->scope):std::nullopt;
     }
     // Read-only actual role proof. Witness may invalidate/reenter; never
     // return an old ticket or lease after external/native verification.
     std::optional<Scope> verified(const Ticket& ticket,const Witness& actual)const noexcept{
         try{
             auto s=current(ticket);if(!s||!actual||!valid(*s)||!actual(*s))return {};
-            auto again=current(ticket);return again&&valid(*again)?std::move(again):std::nullopt;
+            auto again=current(ticket);return again&&valid(*again)&&same_owner_scope(*s,*again)?std::move(again):std::nullopt;
         }catch(...){return {};}
     }
-    // Explicit participant script context only as an EXTRA exclusion. Success
-    // does not authorize any stock callback or give it access to actor0.
+    // Explicit participant script context only as an EXTRA exclusion. At
+    // most one context for the entire party; it blocks even actor-zero stock
+    // calls. A motion-only proof still cannot enter this context.
     bool enter(const Ticket& ticket,const Witness& actual)noexcept{
         try{
-            auto s=current(ticket);if(!s||!actual||!live(*s)||!actual(*s))return false;
-            std::lock_guard<std::mutex> lock(mutex_);
-            if(!matches(ticket)||context_||!live(*scope_))return false;
-            context_=true;return true;
+            auto s=current(ticket);if(!s||!actual||!live(*s))return false;
+            {std::lock_guard<std::mutex> lock(mutex_);if(!matches(ticket)||any_context()||entering_||installing_)return false;entering_=true;}
+            Operation guard{*this,entering_};
+            if(!actual(*s))return false;
+            std::lock_guard<std::mutex> lock(mutex_);auto* row=matches(ticket);
+            if(!row||any_context()||!live(row->scope))return false;
+            row->context=true;return true;
         }catch(...){return false;}
     }
-    void leave(const Ticket& ticket)noexcept{std::lock_guard<std::mutex> lock(mutex_);if(matches(ticket))context_=false;}
+    void leave(const Ticket& ticket)noexcept{std::lock_guard<std::mutex> lock(mutex_);if(auto* row=matches(ticket))row->context=false;}
     // Actual scene/registry and actor-lifetime proof REQUIRED. Merely expired
     // control, disconnected socket or new owner cannot resume stock callbacks.
     bool release(const Ticket& ticket,const Witness& detached)noexcept{
         try{
             auto s=current(ticket);if(!s||s->actor_life.alive()||!detached||!detached(*s))return false;
             std::lock_guard<std::mutex> lock(mutex_);
-            if(!matches(ticket)||context_||scope_->actor_life.alive())return false;
-            scope_.reset();claim_life_.reset();thread_={};return true;
+            const auto* selected=matches(ticket);
+            if(!selected||any_context()||entering_||selected->scope.actor_life.alive())return false;
+            for(auto& row:entries_)if(row&& &*row==selected){row.reset();clear_thread();return true;}
+            return false;
         }catch(...){return false;}
     }
 };

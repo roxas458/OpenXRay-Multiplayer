@@ -7,6 +7,7 @@
 #include "oxrmp/checkpoint_size.hpp"
 #include <filesystem>
 #include <string>
+#include <type_traits>
 
 namespace oxrmp::managed_supply {
 // The stock parent vector alone cannot prove custody: another CSE might
@@ -292,6 +293,89 @@ inline bool same_stock_world(const TransportWorld& old,const TransportWorld& liv
 inline bool continued_transport_world(const TransportWorld& old,const TransportWorld& live){
     return same_stock_world(old,live)&&live.epoch>old.epoch;
 }
+// The protected native body registry still admits one active body. Keep
+// each already AUDITED retired guest separately while another configured
+// member occupies that native role. No body/rig, lease or native callback
+// survives in the bank. Every retained bag must match the SAME immutable
+// common base and completed native stock history before capture or reuse.
+class RetiredBank final {
+    struct Entry {Handoff custody;TransportWorld world;};
+    std::array<std::optional<Entry>,pending_inventory::managed_party_limit> entries_{};
+    static bool member(const Entry& e,const personal::Binding& b)noexcept{
+        const auto* src=e.custody.retired_source();
+        return src&&resident_inventory::same(src->member.key,b);
+    }
+    const Entry* find(const personal::Binding& b)const noexcept{
+        for(const auto& e:entries_)if(e&&member(*e,b))return &*e;
+        return nullptr;
+    }
+public:
+    bool empty()const noexcept{return std::none_of(entries_.begin(),entries_.end(),[](const auto& e){return e.has_value();});}
+    bool contains(const personal::Binding& b)const noexcept{return find(b)!=nullptr;}
+    void clear()noexcept{for(auto& e:entries_)e.reset();}
+    bool can_resume(const Source& exact,const TransportWorld& live)const{
+        const auto* e=find(exact.member.key);
+        if(!e)return true; // no earlier unsaved custody for this identity
+        return same_stock_world(e->world,live)&&e->world.epoch<=live.epoch&&e->custody.snapshot(exact).has_value();
+    }
+    bool stash(Handoff& retired,const TransportWorld& world){
+        const auto* src=retired.retired_source();
+        if(!src||!valid(*src)||!world.valid()||src->group.size()<2||
+           !same_profile(src->profile,world.profile)||src->campaign!=world.campaign||contains(src->member.key))return false;
+        for(const auto& e:entries_)if(e&&(!same_stock_world(e->world,world)||!e->custody.retired_source()||
+            !resident_inventory::same_checkpoint(e->custody.retired_source()->checkpoint,src->checkpoint)||
+            !pending_inventory::same_members(e->custody.retired_source()->group,src->group)))return false;
+        for(auto& slot:entries_)if(!slot){
+            auto copy=world; // may allocate; do it BEFORE moving audited custody
+            static_assert(std::is_nothrow_move_constructible_v<Handoff>&&std::is_nothrow_move_assignable_v<Handoff>);
+            static_assert(std::is_nothrow_move_constructible_v<TransportWorld>);
+            slot.emplace(Entry{std::move(retired),std::move(copy)});
+            retired={};return true;
+        }
+        return false;
+    }
+    bool restore(Handoff& into,const Source& exact,const TransportWorld& live){
+        if(into.engaged()||!can_resume(exact,live))return false;
+        for(auto& slot:entries_)if(slot&&member(*slot,exact.member.key)){
+            into=std::move(slot->custody);slot.reset();return true;
+        }
+        return true; // no cached state: independently restore exact durable row
+    }
+    std::optional<personal_checkpoint_native::Capture> compose(const Source& durable,const TransportWorld& live,
+            personal_checkpoint_native::Capture actual)const{
+        using namespace personal_checkpoint_native;
+        if(!valid(durable)||!live.valid()||!same_profile(durable.profile,live.profile)||durable.campaign!=live.campaign||
+           actual.state!=CaptureState::captured||!same_profile(actual.profile,durable.profile)||actual.campaign!=durable.campaign)return {};
+        if(empty())return actual;
+        if(durable.group.size()<2||actual.members.size()!=durable.group.size()||contains(durable.member.key))return {};
+        // This capture was made by the current role: every other original
+        // member/revision/state must still be identical before the bank
+        // overlays only that member's own separately retired Handoff.
+        for(const auto& base:durable.group){
+            const auto* row=pending_inventory::select_member(actual.members,base.key);
+            if(!row||row->expected_revision!=base.expected_revision||!pending_inventory::managed_state(row->state)||
+               (!resident_inventory::same(base.key,durable.member.key)&&!(row->state==base.state)))return {};
+        }
+        for(const auto& slot:entries_)if(slot){
+            const auto* source=slot->custody.retired_source();
+            if(!source||!same_stock_world(slot->world,live)||slot->world.epoch>live.epoch)return {};
+            const auto* base=pending_inventory::select_member(durable.group,source->member.key);
+            if(!base)return {};
+            const Source exact{durable.profile,durable.campaign,durable.checkpoint,*base,durable.group};
+            const auto saved=slot->custody.snapshot(exact);
+            const auto* row=saved?pending_inventory::select_member(saved->members,base->key):nullptr;
+            if(!row||saved->members.size()!=durable.group.size()||row->expected_revision!=base->expected_revision||
+               !pending_inventory::managed_state(row->state))return {};
+            // The Handoff is the sole source of this exact audited inactive
+            // owner's state. Never copy the selected actor's wallet or gear.
+            auto target=std::find_if(actual.members.begin(),actual.members.end(),[&](const auto& candidate){
+                return resident_inventory::same(candidate.key,base->key);});
+            if(target==actual.members.end())return {};
+            target->state=row->state;
+        }
+        return actual;
+    }
+};
 inline std::optional<personal_checkpoint_native::Capture> transport_rebind_capture(const Handoff& custody,
         const TransportWorld& old,const TransportWorld& live,const personal::Binding& selected,
         const pending_inventory::Roster& configured={})noexcept{

@@ -51,10 +51,18 @@ inline void update()noexcept{
         if(!native::is_host()||!native::shared_campaign())return;
         std::vector<native_combat::ManagedSample> rows;
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
-        const bool current=native_guest_host_runtime::visit_managed_solved([&](const CActor& actor,const observer_control::Lease& lease,
+        const auto collect=[&](const CActor& actor,const observer_control::Lease& lease,
             const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool admitted){
             if(auto actual=observe(actor,lease,pose,solved,admitted))rows.push_back(std::move(*actual));
+        };
+        // Complete current endpoint ACK cohort + actual native body receipts
+        // for every managed owner. Do not retain partial results on a failed
+        // final cohort check. The legacy fallback is exact-single-row only.
+        bool current=native_guest_host_runtime::visit_managed_sensory_party([&](const CActor& actor,const CSE_ALifeCreatureActor&,
+            const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool admitted){
+            collect(actor,lease,pose,solved,admitted);
         });
+        if(!current){rows.clear();current=native_guest_host_runtime::visit_managed_solved(collect);}
         if(!current)rows.clear();
 #endif
         resident::pending_residents().apply_native_combat(rows); // host local existing proxy even without another native recipient

@@ -121,6 +121,31 @@ int main()try{
     wait("fourth native guest rejected",[&]{pump();return !extra.active();});
     CHECK(!extra.dropin_offer());
     wait("three admitted roles survive rejected fourth",[&]{pump();const auto live=host.native_guest_party_members();return live&&live->size()==3;});
+    // Two other actual managed visuals share a recipient. An invalid/stale
+    // step of one subject must withdraw only that subject's overlay.
+    const auto model=model_id("actors/hero_starter");
+    CHECK(a.ep.request_native_combat(*a.offer,a.binding,a.grant));
+    wait("managed combat subscription",[&]{pump();return host.capture_native_combat();});
+    bool stale_c=false;
+    auto visual_pump=[&]{
+        pump();std::vector<observer_scene::Observation> scene_rows;
+        std::vector<native_combat::ManagedSample> rows;
+        for(auto g:guests){const auto body=g->actor_view();CHECK(body);
+            scene_rows.push_back({*g->lease,body->body,model,false,Direction::forward});
+            rows.push_back({*g->lease,*body,g->solved.step,model,0,{visual_overlay::Kind::idle,0,0,body->body.health,false}});
+        }
+        CHECK(host.publish_observer_scene(scene_rows));
+        if(stale_c)--rows.back().step;
+        CHECK(host.publish_native_managed_combat(rows)==!stale_c);
+    };
+    wait("both other managed body overlays",[&]{visual_pump();const auto view=a.ep.native_combat_view(*a.offer);
+        return native_combat::match(view,native_combat::Domain::companion,b.grant,model)&&native_combat::match(view,native_combat::Domain::companion,c.grant,model);});
+    stale_c=true;
+    wait("a stale visual lane cannot erase another guest",[&]{visual_pump();const auto view=a.ep.native_combat_view(*a.offer);
+        return native_combat::match(view,native_combat::Domain::companion,b.grant,model)&&!native_combat::match(view,native_combat::Domain::companion,c.grant,model);});
+    stale_c=false;
+    wait("fresh independent body restores its own overlay",[&]{visual_pump();const auto view=a.ep.native_combat_view(*a.offer);
+        return native_combat::match(view,native_combat::Domain::companion,b.grant,model)&&native_combat::match(view,native_combat::Domain::companion,c.grant,model);});
     CHECK(host.enable_native_guest_action_host(na::all_caps));
     wait("three exact action subscriptions",[&]{pump();bool complete=true;for(auto g:guests){
         (void)g->ep.subscribe_native_guest_action(*g->offer,g->binding,g->grant,*g->local);

@@ -29,6 +29,6 @@ ready=between(rollback,'bool managed_attribution_ready(', 'std::optional<managed
 ordered(ready,'observer_owner()','loaded_lineage.kind','lease.offer()','offer.base==r.package->base','managed_checkpoint_ready(','ledger().ready(')
 assert 'managed_attribution_ready(member,lease)' in between(rollback,'managed_attribution_begin(', 'managed_attribution_commit(')
 gate=between(read(a/'host_only_rollback.hpp'),'bool managed_checkpoint_ready(', 'std::optional<ConfirmedDeath> take_death(')
-ordered(gate,'positive_','owner_->same(owner)','armed_->candidate.managed_supplies','armed_->candidate.package.base==base','matching_binding(armed_->member.key,member)')
+ordered(gate,'select_member(armed_->party,member)','positive_','owner_->same(owner)','armed_->candidate.managed_supplies','armed_->candidate.package.base==base')
 assert 'local_checkpoint(' not in gate and 'native_source(' not in gate, 'no save-file rehash each Registry frame'
 print('MANAGED_DISCHARGE_TRANSACTION_SOURCE_OK sealed stock impact, exact active magazine journal, stable target damage, full settlement then ledger, no retry')

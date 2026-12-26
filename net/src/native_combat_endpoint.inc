@@ -31,20 +31,28 @@ bool Endpoint::publish_native_managed_combat(const std::vector<native_combat::Ma
     if(!p_->server||!p_->dropin)return false;
     const auto clear=[&](){p_->native_managed_combat_rows.clear();p_->native_managed_combat_sampled={};return false;};
     if(!capture_native_combat()||p_->travel_frozen||actual.size()>bootstrap::max_guests)return clear();
-    const auto now=Clock::now();std::vector<Impl::ManagedCombat> rows;
-    for(const auto& source:actual){
-        if(!source.lease.alive()||!native_guest_actor::valid(source.actor)||!source.step||!source.model||source.actor.body.health!=source.stock.health||
+    const auto now=Clock::now();std::vector<Impl::ManagedCombat> rows;bool complete=true;
+    for(std::size_t n=0;n<actual.size();++n){
+        const auto& source=actual[n];
+        if(!native_guest_actor::valid(source.actor)||!source.step||!source.model||source.actor.body.health!=source.stock.health||
+           !(source.actor.offer==source.lease.offer().token)||source.actor.world!=source.lease.world()||
            bool(source.native_item)!=bool(source.held)||source.native_item==UINT16_MAX||source.native_item==source.actor.id)return clear();
+        // A duplicate or aliased native identity is not a partial source.
+        for(std::size_t prior=0;prior<n;++prior)if(actual[prior].lease.peer()==source.lease.peer()||
+            native_guest_actor::same_party_actor(native_guest_actor::game_identity(actual[prior].actor),native_guest_actor::game_identity(source.actor)))return clear();
         bool found=false;for(const auto& [peer,probe]:p_->probes){
-            if(!p_->managed_combat_current(peer,probe,source,now))continue;
+            const auto witnessed=p_->managed_combat_current(peer,probe,source,now);
+            if(!witnessed||now<*witnessed||now-*witnessed>=std::chrono::milliseconds(nc::source_ttl_ms))continue;
             const auto& c=*probe.control;const auto& a=c.native_guest;
             nc::Row row{nc::Domain::companion,c.input.key().serial,source.actor.birth,a.role.solved->role,source.step,source.model,source.held,source.stock,source.addons,source.actor.body.position,source.actor.body.yaw};
             if(!nc::valid(row)||std::any_of(rows.begin(),rows.end(),[&](const auto& other){return other.row.id==row.id;}))return clear();
-            rows.push_back({source,row});found=true;break;
+            rows.push_back({source,row,*witnessed});found=true;break;
         }
-        if(!found)return clear();
+        // A delayed or retired individual source withdraws this one lane;
+        // it must not clear the healthy observations of unrelated guests.
+        if(!found)complete=false;
     }
-    p_->native_managed_combat_rows=std::move(rows);p_->native_managed_combat_sampled=now;return true;
+    p_->native_managed_combat_rows=std::move(rows);p_->native_managed_combat_sampled=now;return complete;
 }
 native_combat::View Endpoint::native_combat_view(const bootstrap::Offer& verified)const{
     namespace nc=native_combat;

@@ -25,6 +25,21 @@ struct Row {
         std::tie(x.domain,x.id,x.birth,x.role,x.step,x.model,x.held,x.stock,x.addons,x.cm,x.yaw);}
 };
 using Rows=std::vector<Row>;
+// Timed render-only heartbeats need not retransmit stationary companions
+// for every physics step. The decoder still receives the true newer step
+// on the next heartbeat; no row age is renewed by this comparison.
+inline bool same_visual_state(const Rows& previous,const Rows& current){
+    if(previous.size()!=current.size())return false;
+    for(std::size_t n=0;n<current.size();++n){
+        auto prior=previous[n];const auto& next=current[n];
+        if(prior.domain==Domain::companion&&next.domain==Domain::companion&&prior.stock.kind==Kind::idle&&next.stock.kind==Kind::idle){
+            if(next.step<prior.step)return false;
+            prior.step=next.step;
+        }
+        if(!(prior==next))return false;
+    }
+    return true;
+}
 namespace wire {
 constexpr std::size_t header=87,width=84,legacy_limit=header+max_rows*(width+2);
 constexpr std::size_t phase_mask_width=2,phase_width=6,phase_limit=legacy_limit+phase_mask_width+max_rows*phase_width;

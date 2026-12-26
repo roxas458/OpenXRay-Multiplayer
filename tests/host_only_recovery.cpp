@@ -368,5 +368,30 @@ int main(int argc,char** argv){
         CHECK(!linked.prepare(restarted,hor::Life::dead,saves,172,920)&&!linked.offered());
         CHECK(fs::exists(extra)&&fs::last_write_time(old_file)==old_time&&dropin_local::io::equal_bytes(extra,repeated.image->bytes));
     }
+    // A different legitimately selected member can later possess the
+    // real native role. Recovery still pins the entire immutable group,
+    // not the member whose UUID sorts first or the launcher primary.
+    const std::string secondary_id="00000000000000610000000000000062";
+    const auto secondary=personal::bind_guest(profile,*campaign,{97,98});
+    CHECK(secondary&&store.join(*secondary,personal::Arrival::first,personal::StarterKit::managed_supplies).status==personal::Status::created);
+    const auto roster=session+secondary_id+player;
+    CHECK(dropin_local::io::write(root,"guest.party",dropin_local::Bytes(roster.begin(),roster.end())));
+    auto party_case=package(20,false);party_case.managed_supplies=true;
+    auto secondary_state=personal::managed_starter();secondary_state.money=87;
+    CHECK(store.seal_checkpoint(profile,*campaign,hor::key(party_case.package),{{*member,1,supplies},{*secondary,1,secondary_state}}).status==personal::Status::created);
+    hor::Gate party_gate;hor::Recovery party_restore;
+    CHECK(party_gate.arm(owner,hor::Life::alive,party_case));
+    CHECK(party_gate.managed_checkpoint_ready(owner,party_case.package.base,*secondary));
+    auto secondary_scope=exact;secondary_scope.identity.member=secondary->player();
+    auto secondary_ack=ack;secondary_ack.scope=secondary_scope;
+    hor::ManagedLife secondary_life;lifetime::Owner secondary_role,secondary_body,secondary_link;
+    CHECK(!secondary_life.observe(party_case.package.base,*secondary,world,secondary_scope,17,
+        secondary_role.mark(),secondary_body.mark(),secondary_ack,31,true,1.f));
+    CHECK(party_gate.present(secondary_life,secondary_link.mark(),1000));
+    auto party_edge=secondary_life.observe(party_case.package.base,*secondary,world,secondary_scope,17,
+        secondary_role.mark(),secondary_body.mark(),secondary_ack,32,false,0.f);
+    CHECK(party_edge&&party_gate.confirm_managed(owner,hor::Life::alive,*party_edge));
+    auto party_death=party_gate.take_death();CHECK(party_death&&party_restore.offer(std::move(*party_death)));
+    CHECK(party_restore.managed()&&party_restore.current_dead(managed_live,hor::Life::alive,1001));
     std::cout<<"HOST_ONLY_RECOVERY_OK manual dead-owner confirmation, generated exclusive slot, exact stock input, loaded graph and live actor proof, no fake guest load\n";
 }

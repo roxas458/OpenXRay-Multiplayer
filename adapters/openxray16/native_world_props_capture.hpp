@@ -4,6 +4,10 @@
 #include "PhysicObject.h"
 #include "InventoryBox.h"
 #include "Artefact.h"
+#include "Weapon.h"
+#include "StalkerOutfit.h"
+#include "SimpleDetector.h"
+#include "object_factory.h"
 #include "HairsZone.h"
 #include "AmebaZone.h"
 #include "Include/xrRender/KinematicsAnimated.h"
@@ -16,7 +20,7 @@ namespace oxrmp::native_world_props {
 // SourceKind is owner-local. Artefacts, exact loose jackets and Echo detectors,
 // and ordinary stock visual anomalies reuse the physical visual wire row;
 // it never grants new interaction, native collision or scripted action.
-enum class SourceKind {physical,container,artefact,jacket,echo,visual_zone};
+enum class SourceKind {physical,container,artefact,jacket,echo,visual_zone,loose_weapon,retail_jacket,retail_echo};
 inline Kind wire_kind(SourceKind kind)noexcept{return kind==SourceKind::container?Kind::container:Kind::physical;}
 // Value-only stock source identity. Never serialize a native ID or retain a
 // pointer for a later dereference. The net_Destroy hook retires recycled IDs.
@@ -63,11 +67,46 @@ inline bool world_visual_zone(CGameObject& obj){
     default:return false;
     }
 }
+// Loose stock firearms use their actual CWeapon model and registered CSE.
+// This is read-only visual evidence, not an item transfer or shot capability.
+inline bool weapon_object(CGameObject& obj){
+    const auto* weapon=obj.cast_weapon();const auto* item=obj.cast_inventory_item();
+    return weapon&&static_cast<const CGameObject*>(weapon)==&obj&&item==static_cast<const CInventoryItem*>(weapon)&&&item->object()==&obj;
+}
+inline bool loose_weapon_source(CGameObject& obj){
+    if(!weapon_object(obj)||obj.H_Parent()||obj.object_removed()||!obj.getReady()||obj.getDestroy()||
+       !obj.getEnabled()||!obj.getVisible()||!obj.Visual())return false;
+    const auto* item=obj.cast_inventory_item();return item&&!item->m_pInventory;
+}
+// Source-only original CoP script aliases. Distinct from the current
+// direct-class public pickup predicates: these may only supply an existing
+// visible native mesh, never promote/copy/transfer the scripted CSE.
+inline std::optional<SourceKind> retail_gear_object(CGameObject& obj){
+    const auto section=obj.cNameSect();if(!section.c_str())return {};
+    if(obj.GetClassId()==xray::make_clsid("E_STLK  ")&&!std::strcmp(section.c_str(),managed_supply::jacket_recipe::section)&&
+       dynamic_cast<CStalkerOutfit*>(&obj))return SourceKind::retail_jacket;
+    if(obj.GetClassId()==xray::make_clsid("DET_SIMP")&&!std::strcmp(section.c_str(),managed_supply::echo_recipe::section)&&
+       dynamic_cast<CSimpleDetector*>(&obj))return SourceKind::retail_echo;
+    return {};
+}
+inline bool retail_gear_source(CGameObject& obj,SourceKind kind){
+#if defined(OXRMP_SCRIPT_PAIR_WITNESS_PRESENT)
+    if(retail_gear_object(obj)!=kind||!g_object_factory||!pSettings||!pSettings->section_exist(obj.cNameSect().c_str())||
+       !pSettings->line_exist(obj.cNameSect().c_str(),"class")||pSettings->r_clsid(obj.cNameSect().c_str(),"class")!=obj.GetClassId()||
+       obj.H_Parent()||obj.object_removed()||!obj.getReady()||obj.getDestroy()||!obj.getEnabled()||!obj.getVisible()||!obj.Visual())return false;
+    const auto* item=obj.cast_inventory_item();if(!item||&item->object()!=&obj||item->m_pInventory)return false;
+    if(kind==SourceKind::retail_jacket)return g_object_factory->OXRMP_MatchesScriptPair(obj.GetClassId(),"CStalkerOutfit","se_item.se_outfit","equ_stalker_s");
+    if(kind==SourceKind::retail_echo)return g_object_factory->OXRMP_MatchesScriptPair(obj.GetClassId(),"CSimpleDetector","se_item.se_detector","detector_simple_s");
+#endif
+    return false;
+}
 inline std::optional<SourceKind> source_kind(CGameObject& obj){
     if(jacket_section(obj))return SourceKind::jacket;
     if(echo_section(obj))return SourceKind::echo;
+    if(const auto gear=retail_gear_object(obj))return retail_gear_source(obj,*gear)?gear:std::nullopt;
     if(obj.cast_artefact())return artefact_class(obj.GetClassId())?std::optional<SourceKind>{SourceKind::artefact}:std::nullopt;
     if(obj.cast_custom_zone())return world_visual_zone(obj)?std::optional<SourceKind>{SourceKind::visual_zone}:std::nullopt;
+    if(obj.cast_weapon())return loose_weapon_source(obj)?std::optional<SourceKind>{SourceKind::loose_weapon}:std::nullopt;
     if(smart_cast<CInventoryBox*>(&obj))return SourceKind::container;
     if(smart_cast<CPhysicObject*>(&obj))return SourceKind::physical;
     return {};
@@ -90,6 +129,8 @@ inline bool visual_current(CGameObject& obj,SourceKind kind){
         auto* item=obj.cast_inventory_item();return echo_section(obj)&&item&&&item->object()==&obj&&
             !obj.H_Parent()&&!item->m_pInventory&&!obj.object_removed()&&obj.getReady()&&!obj.getDestroy()&&obj.getEnabled()&&obj.getVisible()&&obj.Visual();
     }
+    if(kind==SourceKind::loose_weapon)return loose_weapon_source(obj);
+    if(kind==SourceKind::retail_jacket||kind==SourceKind::retail_echo)return retail_gear_source(obj,kind);
     if(kind==SourceKind::visual_zone){
         auto* visual=obj.Visual();auto* animated=visual?visual->dcast_PKinematicsAnimated():nullptr;
         // Actual native visibility and animated visual only. Zone phase is
@@ -106,6 +147,9 @@ inline std::optional<Birth> prove(const campaign_native::HostAgentSource& s,CGam
        !campaign_native::host_world_row(cse,&s.local,s.sim.objects().object(id,true),s.graph,id,obj.cNameSect().c_str(),obj.story_id(),Level().name().c_str()))return {};
     if(cse->m_story_id!=INVALID_STORY_ID&&s.sim.story_objects().object(cse->m_story_id,true)!=cse)return {};
     const auto* artifact=kind==SourceKind::artefact?dynamic_cast<const CSE_ALifeItemArtefact*>(cse):nullptr;
+    const auto* weapon=kind==SourceKind::loose_weapon?dynamic_cast<const CSE_ALifeItemWeapon*>(cse):nullptr;
+    const auto* retail_jacket=kind==SourceKind::retail_jacket?dynamic_cast<const CSE_ALifeItemCustomOutfit*>(cse):nullptr;
+    const auto* retail_echo=kind==SourceKind::retail_echo?dynamic_cast<const CSE_ALifeItemDetector*>(cse):nullptr;
     const auto* visual_zone=kind==SourceKind::visual_zone?dynamic_cast<const CSE_ALifeZoneVisual*>(cse):nullptr;
     if(kind==SourceKind::jacket){
         // Full existing stock pickup predicate, including exact CStalkerOutfit
@@ -121,12 +165,35 @@ inline std::optional<Birth> prove(const campaign_native::HostAgentSource& s,CGam
         // original A-Life zone custody and the matching registered world row.
         if(!visual_zone||!world_visual_zone(obj)||!cse->m_bALifeControl||!cse->m_bOnline||
            cse->ID_Phantom!=UINT16_MAX||s.sim.objects().object(id,true)!=cse)return {};
+    }else if(kind==SourceKind::loose_weapon){
+        if(!weapon||!loose_weapon_source(obj)||!cse->m_bALifeControl||!cse->m_bOnline||
+           cse->ID_Phantom!=UINT16_MAX||s.sim.objects().object(id,true)!=cse)return {};
+    }else if(kind==SourceKind::retail_jacket||kind==SourceKind::retail_echo){
+        if((kind==SourceKind::retail_jacket?!retail_jacket:!retail_echo)||!retail_gear_source(obj,kind)||
+           !cse->m_bALifeControl||!cse->m_bOnline||cse->ID_Phantom!=UINT16_MAX||s.sim.objects().object(id,true)!=cse)return {};
     }else if(kind==SourceKind::artefact?(!artifact||!world_artefact(obj)):
        (kind==SourceKind::physical?!dynamic_cast<const CSE_ALifeObjectPhysic*>(cse):!dynamic_cast<const CSE_ALifeInventoryBox*>(cse)))return {};
     const auto sect=obj.cNameSect();const auto* name=sect.c_str();if(!name||!*name)return {};
     const auto section=section_id(name);const auto visual=obj.cNameVisual();
     const auto mesh=model(visual.c_str()?visual.c_str():"");const auto hash=model_id(mesh);
     if(!section||mesh.empty()||!hash)return {};
+    if(retail_jacket||retail_echo){
+        const auto* stock=retail_jacket?retail_jacket->get_visual():retail_echo->get_visual();
+        if(!stock||model(stock)!=mesh||!pSettings||!pSettings->section_exist(name)||!pSettings->line_exist(name,"visual")||
+           FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$"))return {};
+        const auto* installed=pSettings->r_string(name,"visual");
+        string_path file;if(!installed||model(installed)!=mesh||!FS.exist(file,"$game_meshes$",(mesh+".ogf").c_str()))return {};
+    }
+    if(weapon){
+        // Match actual mounted original model with the real world CSE and
+        // current visible CWeapon. Unknown/modded replacement visuals are
+        // withheld; the wire still carries only the existing physical palette.
+        const auto* stock=weapon->get_visual();
+        if(!stock||model(stock)!=mesh||!pSettings||!pSettings->section_exist(name)||!pSettings->line_exist(name,"visual")||
+           FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$"))return {};
+        const auto* installed=pSettings->r_string(name,"visual");
+        string_path file;if(!installed||model(installed)!=mesh||!FS.exist(file,"$game_meshes$",(mesh+".ogf").c_str()))return {};
+    }
     if(artifact){
         // Independent source checks: the actual stock artefact world model,
         // canonical server visual and this installation's section agree.
@@ -247,7 +314,7 @@ inline std::optional<Rows> collect(CActor& actor,std::uint64_t epoch,std::uint32
     for(const auto& center:interests){if(!corpse_pose::valid_position(center))return {};
         std::vector<std::pair<double,std::uint64_t>> ranked;
         for(const auto& row:candidates){const auto d=corpse_pose::distance_cm2(center,row.cm);if(d<=16000.*16000.)ranked.emplace_back(d,row.slot.id);}
-        std::sort(ranked.begin(),ranked.end());if(ranked.size()>per_guest)ranked.resize(per_guest);
+        keep_nearest(ranked,per_guest,[](const auto& a,const auto& b){return a<b;});
         for(const auto& row:ranked)selected.insert(row.second);
     }
     Rows result;result.reserve(selected.size());VisibleIds present;present.reserve(candidates.size());

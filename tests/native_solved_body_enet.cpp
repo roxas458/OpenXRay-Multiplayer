@@ -106,6 +106,22 @@ int main()try{
     wait("movement from the actual ACK", [&]{frame();if(guest.native_guest_role_view(o,member,grant,local))CHECK(guest.acknowledge_native_guest_role(o,member,grant,local));
         (void)guest.submit_native_guest_motion(o,member,grant,local,walk);auto input=host.take_native_guest_motion(*lease);
         return input&&input->lease().same_lifetime(*lease)&&input->sample().frame.wish==walk;});
+    // A genuinely newer native solved sample may be withheld from the
+    // outgoing OV8/next grant because OV1 presentation is independently paced.
+    CHECK(guest.request_native_combat(o,member,grant));
+    wait("exact OV9 subscription",[&]{frame();if(guest.native_guest_role_view(o,member,grant,local))CHECK(guest.acknowledge_native_guest_role(o,member,grant,local));
+        return host.capture_native_combat();});
+    wait("new actual OV8 body can precede its next OV4 grant",[&]{
+        frame();if(guest.native_guest_role_view(o,member,grant,local))CHECK(guest.acknowledge_native_guest_role(o,member,grant,local));
+        const auto sent_body=host.native_solved_body_published(*lease);const auto ack=host.native_guest_role_current(*lease);
+        if(!sent_body||!ack||actual.solved.step<=sent_body->solved.step)return false;
+        native_combat::ManagedSample visual{*lease,fixture.row,actual.solved.step,model_id("actors/hero_starter"),0,
+            {visual_overlay::Kind::idle,0,0,fixture.row.body.health,false}};
+        CHECK(host.publish_native_managed_combat({visual}));
+        auto old_step=visual;--old_step.step;CHECK(!host.publish_native_managed_combat({old_step}));
+        auto wrong_pose=visual;wrong_pose.actor.body.position[0]++;CHECK(!host.publish_native_managed_combat({wrong_pose}));
+        CHECK(host.publish_native_managed_combat({visual}));return true;
+    });
     // Current independent optional condition telemetry shares the exact
     // solved Step/owner and does not wait for an inventory action receipt.
     actual.sample.psy_health_bits=managed_metabolism::capture_psy(.422f);

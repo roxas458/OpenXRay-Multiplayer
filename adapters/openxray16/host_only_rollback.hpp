@@ -122,6 +122,12 @@ class Gate final {
     struct Present {lifetime::Mark role,body,link;std::uint64_t at;};
     std::optional<Present> present_;
     bool positive_{};
+    bool enrolled(personal::Guid campaign,personal::Guid player)const noexcept{
+        if(!armed_||campaign==personal::Guid{}||player==personal::Guid{})return false;
+        return std::count_if(armed_->party.begin(),armed_->party.end(),[&](const auto& member){
+            return member.expected_revision&&member.key.campaign()==campaign&&member.key.player()==player;
+        })==1;
+    }
 public:
     // A native fence, invalid observation, actor replacement or roster change
     // invalidates both life continuity and the candidate. Keep the generation
@@ -186,9 +192,9 @@ public:
     // pending enrollment or published metadata is not enough. Recovery
     // still independently re-verifies exact on-disk bytes and group at use.
     bool managed_checkpoint_ready(const Owner& owner,const bootstrap::BaselineId& base,const personal::Binding& member)const noexcept{
-        return positive_&&owner_&&owner_->same(owner)&&armed_&&armed_->candidate.managed_supplies&&
-            armed_->candidate.package.base==base&&matching_binding(armed_->member.key,member)&&armed_->member.expected_revision&&
-            armed_->candidate.image&&armed_->candidate.proof.data;
+        const auto* row=armed_?pending_inventory::select_member(armed_->party,member):nullptr;
+        return positive_&&owner_&&owner_->same(owner)&&armed_&&row&&row->expected_revision&&armed_->candidate.managed_supplies&&
+            armed_->candidate.package.base==base&&armed_->candidate.image&&armed_->candidate.proof.data;
     }
     std::optional<ConfirmedDeath> take_death()noexcept{auto out=std::move(confirmed_);confirmed_.reset();return out;}
     bool present(const ManagedLife& life,const lifetime::Mark& link,std::uint64_t now)noexcept{
@@ -197,15 +203,14 @@ public:
         const auto& a=*life.last_;const auto& c=armed_->candidate;
         if(!a.role.alive()||!a.body.alive()||a.role.same(link)||a.body.same(link)||
            !(a.base==c.package.base)||!(a.world==owner_->world)||a.scope.world!=owner_->world_epoch||
-           a.campaign!=armed_->member.key.campaign()||a.scope.identity.member!=armed_->member.key.player())return false;
+           !enrolled(a.campaign,a.scope.identity.member))return false;
         present_=Present{a.role,a.body,link,now};return true;
     }
     bool confirm_managed(const Owner& owner,Life story,ManagedEdge& edge)noexcept{
         if(std::exchange(edge.spent_,true)||!owner_||!owner_->same(owner)||story==Life::unknown||!armed_||
            !(edge.world_==owner.world)||edge.scope_.world!=owner.world_epoch||edge.scope_.token.epoch!=owner.epoch||
            !edge.role_||!edge.step_||edge.scope_.identity.id==owner.actor_id||
-           !(edge.base_==armed_->candidate.package.base)||edge.campaign_!=armed_->member.key.campaign()||
-           edge.player_!=armed_->member.key.player())return false;
+           !(edge.base_==armed_->candidate.package.base)||!enrolled(edge.campaign_,edge.player_)||edge.scope_.identity.member!=edge.player_)return false;
         // An exact death consumes the candidate even if its durable state no
         // longer matches. It cannot be made valid later by restoring files.
         auto saved=std::move(*armed_);armed_.reset();positive_=false;

@@ -23,13 +23,13 @@ def main():
     path=Path(__file__).resolve().parents[1]/"adapters"/"openxray16"
     native=(path/"native_host_primary_contact_world.inc").read_text()
     stance=native[native.index("bool CPHWorld::TryHostPrimaryStance"):native.index("bool oxrmp_try_host_primary_stance")]
-    assert "ReadHostPrimaryPair(story_body,story_owner,contact)" in stance and "body_clearance(geometry,foot,envelope)" in stance
+    assert "ReadHostPrimaryPair(body,owner,story_body,story_owner,contact)" in stance and "body_clearance(geometry,foot,envelope)" in stance
     assert stance.index("q_box(nearby")<stance.index("apply(resized)")<stance.index("apply(old)")
     assert "->SetPosition(" not in stance and "->Step(" not in stance and "->Freeze(" not in stance
     # Exact same ordinary stock contact joints, no callback or damage path
     # is opened for an arbitrary dynamic object, remote or model-only NPC.
     header=read("xrPhysics/PHWorld.h")
-    assert "HostStalkerPair oxrmp_host_stalkers[8]" in header
+    assert "HostStalkerPair stalkers[8]" in header
     assert simple.index("RetireHostStalkerContact(this)")<simple.index("b_exist = false;",simple.index("void CPHSimpleCharacter::Destroy"))
     owner=(path/"managed_stalker_contact_native.hpp").read_text()
     runtime=(path/"runtime_impl.hpp").read_text()
@@ -72,8 +72,8 @@ def main():
     assert "managed_stalker_contact_native::clear();" in runtime and "managed_stalker_contact_native::refresh_owner_frame();" in runtime
     assert runtime.index("native_guest_host_runtime::update();")<runtime.index("managed_stalker_contact_native::refresh_owner_frame();")
     assert "net_Find(row.id)!=row.object" in native and "body->m_creation_step!=row.creation" in native and "body->get_body()!=row.ode" in native
-    assert "row.owner->IsStalker()" in native and "CastAICharacter()" in native and "m_steps_num-oxrmp_host_stalker_step>32" in native
-    assert "const auto* row=HostStalkerAllowed(other);" in native and "ordinary_outer==row->space&&HostPrimaryBodyCurrent" in native
+    assert "row.owner->IsStalker()" in native and "CastAICharacter()" in native and "m_steps_num-bank.step>32" in native
+    assert "const auto* row=HostStalkerAllowed(*bank,other);" in native and "ordinary_outer==row->space&&HostPrimaryBodyCurrent" in native
     # The base CPHObject virtual is protected, while CPHSimpleCharacter's
     # override is public. Do not call it on an unchecked base pointer.
     base=read("xrPhysics/PHObject.h")
@@ -84,10 +84,10 @@ def main():
     for wrong in ("a->dSpacedGeom()","b->dSpacedGeom()","body,body->get_body(),body->dSpacedGeom()"):
         assert wrong not in native
     assert "concrete->dSpacedGeom()" in native and "top=oxrmp_step_colliding==a?c1:c2" in native
-    assert "if(oxrmp_host_contact.body==body)oxrmp_host_contact.revoked=true;" in native
-    assert "return current&&ordinary_outer==p.body->dSpacedGeom();" in native
-    assert "if(oxrmp_current_primary_other==oxrmp_host_contact.body)" in native # no NPC joint counted as actor0 receipt
+    assert "if(bank.pair.body==body)bank.pair.revoked=true;" in native
+    assert "HostActor0PairCurrent(*managed,p)&&ordinary_outer==p.body->dSpacedGeom();" in native
+    assert "if(oxrmp_current_primary_other==row->pair.body)" in native # no NPC joint counted as actor0 receipt
     assert native.index("if(!HostPrimaryPairAllowed(top,counterpart")<native.index("!c1->HostPrimaryGeom(g.g1)")
-    assert "ClearHostStalkerContacts();\n    oxrmp_host_contact={}" in native
+    assert "ClearHostStalkerContacts(*row);\n    row->pair={}" in native
     print("actual scoped primary actor0/stalker/boar/flesh/dog/zombie/snork/pseudodog/fracture/tushkano contact-only route and collision-checked same-foot stance, ordinary pairs unchanged")
 if __name__=="__main__":main()

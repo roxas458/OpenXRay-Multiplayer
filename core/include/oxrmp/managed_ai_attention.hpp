@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <cstdint>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -22,6 +23,19 @@ struct View {
     double cap=24.;
 };
 struct Ray {Vec origin,direction;double distance,range;};
+// A point has already passed exact local native visibility. Compare only
+// these actual observations, never a peer coordinate, slot or packet order.
+// Hostility is preferred to an ordinary friendly glance at the same NPC.
+using MemberSight=std::array<std::uint64_t,2>;
+struct SightRank {MemberSight member{};double squared{};bool hostile{};};
+inline bool valid(const SightRank& r){return r.member!=MemberSight{}&&std::isfinite(r.squared)&&r.squared>0.&&r.squared<=26.*26.;}
+inline bool better(const SightRank& candidate,const SightRank& selected){
+    if(!valid(candidate))return false;
+    if(!valid(selected))return true;
+    if(candidate.hostile!=selected.hostile)return candidate.hostile;
+    if(candidate.squared!=selected.squared)return candidate.squared<selected.squared;
+    return candidate.member<selected.member;
+}
 inline bool finite(const Vec& v){return std::all_of(v.begin(),v.end(),[](double x){return std::isfinite(x)&&std::abs(x)<1000000.;});}
 inline std::optional<Ray> cone(const View& v,const Vec& center,double radius){
     if(!finite(v.eye)||!finite(v.forward)||!finite(center)||!std::isfinite(v.fov_degrees)||v.fov_degrees<=0||v.fov_degrees>=180||

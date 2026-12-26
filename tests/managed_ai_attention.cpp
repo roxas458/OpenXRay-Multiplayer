@@ -43,5 +43,18 @@ int main(){
     friendly.primary_visible=false;friendly.no_conversation=false;CHECK(!observe(friendly,view,center,.8,target,open,Purpose::stock_sight));
     friendly.no_conversation=true;friendly.hostile=true;CHECK(!eligible(friendly,Purpose::stock_sight)&&!eligible(friendly));
     friendly.hostile=false;friendly.nonhostile=false;CHECK(!eligible(friendly,Purpose::stock_sight));
+    // A real private-body observation is already admitted before ranking.
+    // No endpoint order or ephemeral ID decides equal native distances.
+    const SightRank friendly_near{{1,4},4.,false};
+    const SightRank hostile_far{{2,1},36.,true};
+    const SightRank hostile_near{{3,1},9.,true};
+    const SightRank hostile_tie{{2,2},9.,true};
+    const SightRank invalid_rank{{},1.,true};
+    CHECK(better(hostile_far,friendly_near)&&!better(friendly_near,hostile_far));
+    CHECK(better(hostile_near,hostile_far)&&!better(hostile_far,hostile_near));
+    CHECK(better(hostile_tie,hostile_near)&&!better(hostile_near,hostile_tie));
+    CHECK(!better(invalid_rank,hostile_near)&&better(hostile_near,invalid_rank));
+    auto nonfinite=hostile_near;nonfinite.squared=std::numeric_limits<double>::quiet_NaN();
+    CHECK(!valid(nonfinite)&&!better(nonfinite,hostile_near));
     std::cout<<"managed stock attention: exact native relation, separate hostile action and friendly sight, actual body intersection and unobstructed space\n";
 }

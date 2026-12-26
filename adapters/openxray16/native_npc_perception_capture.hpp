@@ -94,14 +94,19 @@ inline void update(CActor& actor)noexcept{
         // current role visitor proves its solved body and admission. No local
         // replica or coincident position is an identity.
         std::map<const CEntityAlive*,np::HostRow> managed;
-        const bool current=native_guest_host_runtime::visit_managed_solved([&](const CActor& guest,const observer_control::Lease& lease,
+        const auto collect=[&](const CActor& guest,const observer_control::Lease& lease,
             const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool admitted){
             if(admitted&&lease.alive()&&solved.step&&pose.body==solved.body&&guest.ID()==pose.id&&guest.g_Alive()){
                 managed.emplace(static_cast<const CEntityAlive*>(&guest),np::HostRow{0,0,np::Target::managed,false,native_guest_actor::game_identity(pose)});
-                if(sight_interests.size()<bootstrap::max_guests&&corpse_pose::valid_position(pose.body.position))
+                if(sight_interests.size()<bootstrap::max_managed_guests&&corpse_pose::valid_position(pose.body.position))
                     sight_interests.push_back(pose.body.position);
             }
+        };
+        bool current=native_guest_host_runtime::visit_managed_sensory_party([&](const CActor& guest,const CSE_ALifeCreatureActor&,
+            const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool admitted){
+            collect(guest,lease,pose,solved,admitted);
         });
+        if(!current){managed.clear();sight_interests.clear();current=native_guest_host_runtime::visit_managed_solved(collect);}
         if(current)known.insert(managed.begin(),managed.end());else sight_interests.clear();
 #endif
         // The visitor may retire its native role. Only after it returns

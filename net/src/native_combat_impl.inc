@@ -13,11 +13,26 @@ bool native_combat_current(Clock::time_point now)const{
     return row&&row->row&&now>=native_guest_actor_received&&now-native_guest_actor_received<native_guest_view_ttl&&
         native_npc_identity::matches({*row->row,row->grant,row->sequence},*native_combat_request);
 }
-bool managed_combat_current(ENetPeer* peer,const Probe& probe,const native_combat::ManagedSample& source,Clock::time_point now)const{
-    if(!probe.control||!probe.control->lease.same_lifetime(source.lease)||!host_role_live(peer,probe,now))return false;
+std::optional<Clock::time_point> managed_combat_current(ENetPeer* peer,const Probe& probe,const native_combat::ManagedSample& source,Clock::time_point now)const{
+    if(!probe.control||!probe.control->lease.same_lifetime(source.lease)||!host_role_live(peer,probe,now))return {};
     const auto& a=probe.control->native_guest;const auto& role=a.role;
-    return a.identity&&a.source&&a.source->alive()&&role.acknowledged&&role.solved&&role.solved->step==source.step&&
-        native_guest_actor::same_identity(*a.identity,source.actor)&&a.identity->body==source.actor.body&&a.identity->pitch==source.actor.pitch;
+    if(!a.identity||!a.source||!a.source->alive()||!role.acknowledged||!role.solved||
+       role.acknowledged->frame.solved.role!=role.solved->role||role.acknowledged->frame.solved.step>source.step||
+       !native_guest_actor::same_identity(*a.identity,source.actor)||!(a.identity->body==source.actor.body)||a.identity->pitch!=source.actor.pitch)return {};
+    // OV4 follows the last *sent* OV8 anchor at its own cadence. A newly
+    // observed native body is often ahead before that grant (or a congested
+    // outgoing packet) rotates. For visuals only, accept its exact latest
+    // independently witnessed local solved sample; no ACK is minted and no
+    // input or effect is allowed at this newer step. Never let a stale OV8
+    // subscriber fall back to a role-only position source.
+    const auto& body=a.solved_body;
+    if(body.request){
+        if(!solved_body_live(peer,probe,now)||!body.last||body.last->solved.role!=role.solved->role||
+           body.last->solved.step!=source.step||!(body.last->sample.body==source.actor.body)||body.last->sample.pitch!=source.actor.pitch)return {};
+        return (std::min)(a.verified_at,body.verified_at);
+    }
+    if(role.solved->step!=source.step)return {}; // unchanged exact legacy role witness
+    return (std::min)(a.verified_at,role.step_at);
 }
 bool shot_source_current(const native_combat::Shot& shot,Clock::time_point now)const{
     namespace nc=native_combat;
@@ -112,7 +127,7 @@ bool flush_native_combat(ENetPeer* peer,Probe& p,Clock::time_point now){
         for(const auto& source:native_managed_combat_rows){
             // Overlay is attached only to an existing current other managed
             // private visual, never a new body, recipient self or a stale grant.
-            if(source.row.id==c.input.key().serial)continue;
+            if(source.row.id==c.input.key().serial||now<source.source_at||now-source.source_at>=std::chrono::milliseconds(nc::source_ttl_ms))continue;
             const bool body=std::any_of(companion_scene_bodies.begin(),companion_scene_bodies.end(),[&](const auto& b){
                 return b.lease.same_lifetime(source.actual.lease)&&b.row.visual==source.row.id&&b.row.model==source.row.model&&b.row.cm==source.row.cm&&b.row.yaw==source.row.yaw;});
             if(!body)continue;
@@ -127,13 +142,21 @@ bool flush_native_combat(ENetPeer* peer,Probe& p,Clock::time_point now){
     if(!stage.weapon_mount)for(auto& row:rows)row.stock.weapon_mount.reset();
     rows=stage.weapon_mount?nc::recipient_rows(std::move(rows),actor.identity->body.position,true):
         nc::recipient_rows(std::move(rows),actor.identity->body.position);
-    if(now-stage.sent<std::chrono::milliseconds(80)||(stage.last&&*stage.last==rows&&now-stage.sent<std::chrono::milliseconds(250)))return flush_native_combat_shots(peer,p,scope,now);
+    const bool unchanged=stage.last&&(stage.timed?nc::same_visual_state(*stage.last,rows):*stage.last==rows);
+    if(now-stage.sent<std::chrono::milliseconds(80)||(unchanged&&now-stage.sent<std::chrono::milliseconds(250)))return flush_native_combat_shots(peer,p,scope,now);
     nc::Frame frame{stage.weapon_mount?nc::Op::weapon_mount_snapshot:stage.reload_phase?nc::Op::reload_phase_snapshot:stage.timed?nc::Op::timed_snapshot:nc::Op::snapshot,scope,stage.sequence+1,rows,{}};
     if(stage.timed)for(const auto& row:rows){
         // The visual and the body must both have been actually sampled;
         // choose the older timestamp when the observation uses both sources.
-        const auto sampled=row.domain==nc::Domain::companion?(std::min)(native_managed_combat_sampled,companion_scene_sampled):
+        auto sampled=row.domain==nc::Domain::companion?(std::min)(native_managed_combat_sampled,companion_scene_sampled):
             row.domain==nc::Domain::host?(std::min)(visual_sampled,host_preview_sampled):visual_sampled;
+        if(row.domain==nc::Domain::companion){
+            const auto source=std::find_if(native_managed_combat_rows.begin(),native_managed_combat_rows.end(),[&](const auto& held){return held.row.id==row.id;});
+            if(source==native_managed_combat_rows.end())return true;
+            // Do not renew another guest's older observation simply because
+            // some other body supplied a new image in this same frame.
+            sampled=(std::min)(sampled,source->source_at);
+        }
         const auto age=std::chrono::duration_cast<std::chrono::milliseconds>(now-sampled).count();
         if(now<sampled||age<0||age>=nc::source_ttl_ms)return true;
         frame.source_age_ms.push_back(std::uint16_t(age));

@@ -20,14 +20,14 @@ order(h,"struct Source","Members group{}","same_members(a.group,b.group)","exact
       "carried(const Source& durable","durable.group.empty()","same(row.key,durable.member.key)","row.state=audited",
       "bool retire(","snapshot_live(","carried(durable,audited)","snapshot(const Source& durable)","carried(durable,*captured_)")
 n=read(a+"pending_inventory_native.inc")
-order(n,"current_anchor()","party_bindings(dir,m->target,m->campaign)","managed_source(const Anchor& a)",
+order(n,"current_anchor(const personal::Binding* selected","party_bindings(dir,m->target,m->campaign)","managed_source(const Anchor& a)",
       "exact_group(group,a.party,true)","select_member(group.members,a.binding)","group=prepare(store",
       "fresh_equipment,a->party","select_member(*group,key)","custody_.acquire(source,owner)")
 order(n,"prepare_route()","managed_capture(*src)","exact_group({personal::Status::restored,rows},a->party",
       "route_seal_current(","custody_.snapshot(*durable)","same_capture(src.capture,*retired)",
       "accept_capture(const Capture& captured","party_bindings(dir,captured.profile,captured.campaign)",
       "select_member(captured.members,*primary)","known_=*primary","capture()","accept_capture(*manual,true)","accept_capture(*arrived,managed_requested())",
-      "transport_rebind_capture(custody_,*managed_world_,*now,*member,*party)")
+      "transport_rebind_capture(custody_,*managed_world_,*now,*known_,*party)")
 roll=read(a+"host_only_rollback.hpp")
 order(roll,"local_checkpoint(const Candidate& c,pending_inventory::Members* complete","party_bindings(c.transfer",
       "exact_group(group,*roster,c.managed_supplies)","select_member(group.members,*member)","if(complete)*complete=std::move(group.members)")

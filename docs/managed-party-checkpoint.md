@@ -39,3 +39,38 @@ changes. A missing, extra, or duplicate roster entry must block rather than
 re-seed a group. An interrupted first enrollment must not reconstruct an
 absent group; use a clean private test namespace to retry deliberately.
 No compilation or gameplay is part of the static source suite.
+
+## Sequential native guests in the same live session
+
+The existing single native-body role is no longer tied to the launcher
+primary after the complete managed party group is sealed. A different
+configured guest may enter using their own verified observer binding **after
+the previous body retired**. The previously audited Handoff has no live
+actor, scene pointer, network callback or lease; a bounded per-member bank
+retains that guest's confirmed inventory and V8 survival values. A returning
+guest gets their own last audited bag only when its original immutable group,
+stock scene/load history and stable ID still match. No earlier unsaved bag
+can be overwritten by a fallback starter. First-party group provisioning
+still requires the primary; merely joining with an older unknown personal
+state does not upgrade the guest's unknown survival/wound knowledge.
+
+Native save/travel and transport rebind now merge every retained inactive
+member into the whole common capture, using only each member's exact
+retired Handoff; other untouched rows remain unchanged. The final route
+seal verifies the whole capture again after native-body retirement. A
+failed member switch, changed group, or unconfirmed native retirement
+blocks the new save instead of silently omitting previously played members.
+A verified whole-party save clears the bank, while actual stock load
+intentionally discards all unsealed states. The recovery gate recognizes
+an actual acknowledged life edge from any enrolled guest, while preserving
+and revalidating the whole immutable group.
+
+Manual acceptance, after the developer starts the Windows build: enroll
+the primary, change its bag, disconnect with successful native retirement,
+then connect a different configured guest and change that bag. Reconnect
+the first guest without a save; its original changes must persist. Save,
+load, and rejoin each identity; both bags and the untouched third profile
+must match independently. A guest death must request the same verified
+common rollback. This is sequential guest admission only; simultaneous
+native owner replication and multi-live quorum remain unverified and
+conservatively gated.

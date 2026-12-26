@@ -45,7 +45,7 @@ ordered(physics,"bool CPHWorld::HostStalkerCurrent","net_Find(row.id)!=row.objec
 assert "u64 cls{}" in patch
 assert "if(!managed_pair)obj2->near_callback(obj1);" in patch and "!managed_pair && usr_data_" in patch
 assert "if(!suppress_pair_damage)" in patch and "RetireHostStalkerContact(this)" in patch
-assert "m_steps_num-oxrmp_host_stalker_step>32" in physics and "HostPrimaryGeom(g.g1)" in physics
+assert "m_steps_num-bank.step>32" in physics and "HostPrimaryGeom(g.g1)" in physics
 assert "CCharacterPhysicsSupport::etBitting, this" in stock("xrGame/ai/monsters/basemonster/base_monster.cpp")
 support=stock("xrGame/CharacterPhysicsSupport.cpp")
 assert "AllocateCharacterObject(CPHMovementControl::ai)" in support and "SetRestrictionType(rtMonsterMedium)" in support

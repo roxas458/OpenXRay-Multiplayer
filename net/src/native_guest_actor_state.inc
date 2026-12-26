@@ -53,7 +53,7 @@ struct RecordedNativeShot {native_combat::Shot shot;Clock::time_point at;};
 std::deque<RecordedNativeShot> native_combat_shots;
 std::uint64_t native_combat_shot_serial{},native_combat_guest_shot_serial{};
 std::deque<std::pair<Clock::time_point,native_combat::ShotReceipt>> native_combat_guest_shots;
-struct ManagedCombat{native_combat::ManagedSample actual;native_combat::Row row;};
+struct ManagedCombat{native_combat::ManagedSample actual;native_combat::Row row;Clock::time_point source_at;};
 std::vector<ManagedCombat> native_managed_combat_rows;Clock::time_point native_managed_combat_sampled{};
 std::optional<native_npc_perception::Scope> native_npc_perception_request;bool native_npc_perception_cycles_requested{},native_npc_perception_stalker_requested{},native_npc_perception_parts_requested{},native_npc_perception_global_requested{},native_npc_perception_sight_requested{};
 native_npc_perception::Mirror native_npc_perception_mirror;

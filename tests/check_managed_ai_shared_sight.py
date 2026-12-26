@@ -40,6 +40,38 @@ for beginning,ending in (('bool monster_threat(','bool monster_notice('),('bool 
 assert 'ccf->OXRMP_RefreshManagedProjectile(pose.birth,solved.step,Device.dwFrame)' in projectile
 assert 'oxrmp_managed_birth==birth&&oxrmp_managed_step==step&&oxrmp_managed_frame==frame' in form
 assert form.index('if(!birth||!step||(oxrmp_managed_birth')<form.index('BuildTopLevel(); BuildState();')<form.index('oxrmp_managed_birth=birth;oxrmp_managed_step=step;oxrmp_managed_frame=frame;')
+# Four-player sight is a separate exact native cohort, not attack scope.
+registry=(r/'adapters/openxray16/native_guest_registry.hpp').read_text()
+runtime=(r/'adapters/openxray16/native_guest_host_runtime.hpp').read_text()
+visual=registry.split('bool visit_managed_solved(',1)[1].split('bool visit_managed_attention(',1)[0]
+assert 'row&&row->managed;})>1)return false;' in visual
+solo=registry.split('bool visit_managed_attention(',1)[1].split('bool visit_managed_sensory_party(',1)[0]
+assert 'return after&&after->solved==initial->solved' in solo and 'native_guest_party_members' not in solo
+cohort=registry.split('bool visit_managed_sensory_party(',1)[1].split('bool visit_single_managed_party(',1)[0]
+for token in ('endpoint_.native_guest_party_members()','party->size()>bootstrap::max_managed_guests','prepared_clients_exact()',
+              'frame_active_=true','verified_managed_motion_scope','acknowledged_motion','solved_body_observation',
+              'member.acknowledged.scope.identity','initial->solved.role','initial->solved.step','member.binding',
+              'same_owner(a.acknowledged.scope,b.acknowledged.scope)','native_guest_actor::same_identity(*pose,w.pose)',
+              'actual->sample==w.initial.sample','guest_story::native::verified_scope(ticket,proof).has_value()==w.admitted',
+              'static_cast<const CActor&>','static_cast<const CSE_ALifeCreatureActor&>','w.admitted',
+              'same_party()||!std::all_of(witnessed.begin(),witnessed.end(),current)'):
+    assert token in cohort,token
+assert 'native_guest_only_party_member(expected)' in registry
+guard=runtime.split('bool visit_managed_sensory_party(',1)[1].split('bool visit_single_managed_party(',1)[0]
+assert 'owner_.frame(' in guard and 'n==expected.size()&&same_party()' in guard
+selection=native.split('select_sensory_point(CCustomMonster& npc',1)[1].split('bool look_current(',1)[0]
+for token in ('const auto frames=sensory_hints','visit_managed_sensory_party','exact_frame_body(guest,entity,pose,solved,frames[n])',
+              'seen[n]=true','!seen[i]','sensory_hints[i].step!=frames[i].step','form->_RayQuery(ray,hits)',
+              'c.rank.member==pose.member','rig->LL_GetBoneVisible(u16(hit.element))','c.blocked=true','policy::better(c.rank,best->rank)',
+              'Purpose::stock_sight','stalker_sight_incarnation(npc,*proof,purpose,epoch)!=incarnation'):
+    assert token in selection,token
+assert 'if(purpose==policy::Purpose::stock_sight)return cohort_stalker_sight(npc,point);' in native
+notice=native.split('bool monster_notice(',1)[1].split('bool stock_melee_marker(',1)[0]
+assert 'select_sensory_point(monster' in notice and 'monster.EnemyMan.is_enemy(&guest)' in notice
+for restricted in ('record_managed_melee','record_managed_projectile','ACT_ATTACK','set_goal(','u_EventSend(','set_target_point'):
+    assert restricted not in selection and restricted not in notice,restricted
+assert 'candidate.member<selected.member' in policy and 'candidate.hostile!=selected.hostile' in policy
+print('MANAGED_PARTY_NATIVE_SIGHT_SOURCE_OK full acknowledged native cohort, actual private occlusion and deterministic hostile-first head/look; attack provider remains singular')
 if len(sys.argv)>1:
     engine=Path(sys.argv[1])/'src'
     cf=(engine/'xrEngine/xr_collide_form.cpp').read_text()

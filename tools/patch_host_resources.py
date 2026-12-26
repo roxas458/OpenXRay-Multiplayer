@@ -194,6 +194,7 @@ bool CArtefact::OXRMP_DetectorRevealOwner() const noexcept
         'void CArtefact::Load(LPCSTR section)\n{\n    inherited::Load(section);',
         'void CArtefact::Load(LPCSTR section)\n{\n    inherited::Load(section);\n    OXRMP_LoadPassiveArtefactParameters(section);\n}\nvoid CArtefact::OXRMP_LoadPassiveArtefactParameters(LPCSTR section)\n{',
         'ordinary original CArtefact parameters and private passive owner')
+    path=game/'GraviArtifact.h';out[path]=replace(source(path),'    virtual void Load(LPCSTR section);','    virtual void Load(LPCSTR section);\n    float OXRMP_PassiveJumpHeight() const noexcept { return m_fJumpHeight; }','exact original passive gravitation parameter readback')
     path=game/'ShootingObject.h';out[path]=replace(source(path),'class CShootingObject : public IAnticheatDumpable\n{',
         'namespace oxrmp::managed_supply { class LocalPM; }\nclass CShootingObject : public IAnticheatDumpable\n{\n    friend class oxrmp::managed_supply::LocalPM;','private stock PM fire resource initialization only')
     path=engine/'xr_collide_form.h';data=replace(source(path),'class ENGINE_API CCF_Skeleton : public ICollisionForm',

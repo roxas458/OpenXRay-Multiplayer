@@ -92,7 +92,7 @@ inline GroupRead returning_status(const Origin& old,const dropin_local::Manifest
         if(group.status==personal::Status::unavailable)return GroupRead::retry;
         const auto primary=dropin_member::binding(old.transfer,fresh.target,fresh.campaign);
         const auto party=dropin_member::party_bindings(old.transfer,fresh.target,fresh.campaign);
-        return primary&&party&&resident_inventory::same(*primary,old.member)&&pending_inventory::exact_group(group,*party,true)?
+        return primary&&party&&pending_inventory::select_member(group.members,old.member)&&pending_inventory::exact_group(group,*party,true)?
             GroupRead::verified:GroupRead::invalid;
     }catch(...){return GroupRead::retry;}
 }
@@ -128,7 +128,7 @@ inline bool explicit_returning(const Origin& old,const dropin_local::Manifest& f
         // substitution after a known prior live managed admission.
         const auto primary=dropin_member::binding(transfer,fresh.target,fresh.campaign);
         const auto party=dropin_member::party_bindings(transfer,fresh.target,fresh.campaign);
-        return primary&&party&&resident_inventory::same(*primary,member)&&pending_inventory::exact_group(rows,*party,true);
+        return primary&&party&&pending_inventory::select_member(rows.members,member)&&pending_inventory::exact_group(rows,*party,true);
     }catch(...){return false;}
 }
 class ExplicitHistory final{

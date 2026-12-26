@@ -22,6 +22,8 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
+#include <vector>
 
 namespace oxrmp::native_guest_host_runtime {
 // Explicitly local preparation only. One direct-single stock server/owner,
@@ -276,6 +278,41 @@ public:
         (void)inspect;return false;
 #endif
     }
+    // Complete read-only native party, not an action dispatch. Keep the
+    // owner alive across callbacks and verify each Runtime transport owner
+    // both before and after the Registry's exact all-row proof.
+    template<class Visitor>bool visit_managed_sensory_party(Visitor&& inspect){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        if(!owner_.owner_thread()||peers_.empty()||peers_.size()>bootstrap::max_managed_guests)return false;
+        std::vector<std::pair<Lease,personal::Binding>> expected;expected.reserve(peers_.size());
+        for(const auto& peer:peers_){
+            const auto& p=peer.participant;
+            if(!exact_live(p.lease,p.member))return false;
+            expected.emplace_back(p.lease,p.member);
+        }
+        const auto same_party=[&]{
+            if(peers_.size()!=expected.size())return false;
+            for(const auto& e:expected){
+                unsigned matches=0;
+                for(const auto& p:peers_)if(p.participant.lease.same_lifetime(e.first)&&observer_action::same(p.participant.member,e.second))++matches;
+                if(matches!=1||!exact_live(e.first,e.second))return false;
+            }
+            return true;
+        };
+        return same_party()&&owner_.frame([&](Registry& registry,const Borrow&){
+            std::size_t n=0;
+            const bool complete=registry.visit_managed_sensory_party([&](const CActor& actor,const CSE_ALifeCreatureActor& entity,
+                const Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool admitted){
+                for(const auto& e:expected)if(lease.same_lifetime(e.first)&&pose.member==e.second.player()){
+                    ++n;inspect(actor,entity,lease,pose,solved,admitted);return;
+                }
+            });
+            return complete&&n==expected.size()&&same_party();
+        });
+#else
+        (void)inspect;return false;
+#endif
+    }
     template<class Visitor>bool visit_single_managed_party(Visitor&& inspect){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         if(!owner_.owner_thread()||peers_.size()!=1)return false;
@@ -449,6 +486,7 @@ inline bool probe_managed_stock_projectile(bool* target_ready=nullptr)noexcept{
 }
 template<class Visitor>bool visit_managed_solved(Visitor&& inspect){return runtime().visit_managed_solved(std::forward<Visitor>(inspect));}
 template<class Visitor>bool visit_managed_attention(Visitor&& inspect){return runtime().visit_managed_attention(std::forward<Visitor>(inspect));}
+template<class Visitor>bool visit_managed_sensory_party(Visitor&& inspect){return runtime().visit_managed_sensory_party(std::forward<Visitor>(inspect));}
 template<class Visitor>bool visit_single_managed_party(Visitor&& inspect){return runtime().visit_single_managed_party(std::forward<Visitor>(inspect));}
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 template<class Verify>inline managed_scripted_emission::Result apply_scripted_emission(const managed_scripted_emission::Pulse& pulse,
@@ -465,6 +503,7 @@ inline bool checkpoint_clear()noexcept{return true;}
 inline bool retire_for_recovery()noexcept{return true;}
 template<class Visitor>bool visit_managed_solved(Visitor&&){return false;}
 template<class Visitor>bool visit_managed_attention(Visitor&&){return false;}
+template<class Visitor>bool visit_managed_sensory_party(Visitor&&){return false;}
 template<class Visitor>bool visit_single_managed_party(Visitor&&){return false;}
 }
 #endif

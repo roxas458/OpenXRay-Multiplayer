@@ -76,3 +76,23 @@ dialogue writes cannot overlap the original custody transaction.
 This is source-level isolation, not a four-player gameplay acceptance result.
 The portable test fixture exercises three exact local leases and the retained
 writer fence; it still needs a manually built Windows campaign playtest.
+
+### Three independent protected native story roles
+
+A managed story Book now holds up to the exact three-guest Shared Campaign
+capacity. Only bodies with distinct native actor/client IDs, participant
+owner identities, object/inventory addresses, birth/role and lifetime marks
+may coexist, and only while they belong to the same original host scene,
+world generation and campaign. An ordinary or frontend story role remains
+exclusive. A live role's native provisioning/body/motion/action witnesses
+are retained by its own immutable local Book ticket, not a process-wide
+last guest. The motion and full-action admission checks remain separate.
+
+Every protected guest object and inventory owner remains excluded from stock
+story scripts until its actual native actor lifetime and registration have
+ended, even if its socket lease expires. Releasing a single ticket leaves
+the other exact participants fenced. Explicit participant script context
+is still a single global deny-only exclusion and cannot give a guest the
+canonical actor-zero authority. This change lifts the story-role singleton;
+it does not relax native body activation, solver, personal inventory or
+checkpoint gates and is not evidence that four-player gameplay has passed.

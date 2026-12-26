@@ -10,7 +10,7 @@ for extra in ([],['--persistent-guest-frontend']):
 world=(root/'adapters/openxray16/native_host_body_world.inc').read_text()
 owner=(root/'adapters/openxray16/native_host_body_owner.inc').read_text()
 patch=(root/'tools/patch_host_body.py').read_text()
-for token in ('!oxrmp_frame_mt','HostBodyAdding','CreatePreparedBody','body_clearance','OXRMP_ExactHostParticipant','m_steps_num<=oxrmp_host_body_birth_step','body->Destroy()','HostBootstrapPairDenied'):
+for token in ('!oxrmp_frame_mt','HostBodyAdding','CreatePreparedBody','body_clearance','OXRMP_ExactHostParticipant','m_steps_num<=row->birth','body->Destroy()','HostBootstrapPairDenied'):
  assert token in world or token in patch,token
 assert patch.index('HostBootstrapPairDenied(obj1,obj2)')<patch.index('CPHIsland* island1 =',patch.index('HostBootstrapPairDenied(obj1,obj2)'))
 assert owner.index('role.alive()')<owner.index('oxrmp_prepare_host_participant_body')<owner.index('active_body_life_.emplace()')

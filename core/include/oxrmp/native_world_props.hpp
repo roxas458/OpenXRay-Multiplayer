@@ -46,12 +46,21 @@ inline bool valid_visible_ids(const VisibleIds& ids,const Rows& rows){
     for(const auto& row:rows)if(!std::binary_search(ids.begin(),ids.end(),row.pose.id))return false;
     return true;
 }
+// Only the bounded near-prefix is ever transmitted. Preserve exactly the
+// original (distance, stable placement id) order, without sorting the whole
+// relevant map for each of the host's three independent recipients.
+template<class T,class Less> void keep_nearest(std::vector<T>& ranked,std::size_t limit,Less less){
+    if(!limit){ranked.clear();return;}
+    if(ranked.size()>limit){
+        std::partial_sort(ranked.begin(),ranked.begin()+limit,ranked.end(),less);
+        ranked.resize(limit);
+    }else std::sort(ranked.begin(),ranked.end(),less);
+}
 inline Rows recipient_rows(const Rows& source,const corpse_pose::Position& center){
     if(!valid(source)||!corpse_pose::valid_position(center))return {};
     std::vector<std::pair<double,const Row*>> ranked;
     for(const auto& row:source){const auto d=corpse_pose::distance_cm2(center,row.pose.root_cm);if(d<=16000.*16000.)ranked.emplace_back(d,&row);}
-    std::sort(ranked.begin(),ranked.end(),[](auto a,auto b){return std::tie(a.first,a.second->pose.id)<std::tie(b.first,b.second->pose.id);});
-    if(ranked.size()>max_rows)ranked.resize(max_rows);
+    keep_nearest(ranked,max_rows,[](auto a,auto b){return std::tie(a.first,a.second->pose.id)<std::tie(b.first,b.second->pose.id);});
     Rows result;for(const auto& row:ranked)result.push_back(*row.second);
     std::sort(result.begin(),result.end(),[](const auto& a,const auto& b){return a.pose.id<b.pose.id;});return result;
 }

@@ -13,7 +13,7 @@ class ManagedEvidence final {
     Book::Witness owner_,body_,action_,motion_;
     ManagedEvidence(Scope s,lifetime::Mark role,lifetime::Mark controller,Book::Witness owner,Book::Witness body,Book::Witness action,Book::Witness motion={})
         :scope_(std::move(s)),role_(role),controller_(controller),thread_(std::this_thread::get_id()),owner_(std::move(owner)),body_(std::move(body)),action_(std::move(action)),motion_(std::move(motion)){}
-    bool anchored(const Scope& s)const noexcept{
+    bool anchored(const Scope& s)const{
         if(thread_!=std::this_thread::get_id()||s.role!=Role::managed_host_participant||!valid(s)||!same_owner_scope(scope_,s)||
            !role_.alive()||!controller_.alive()||role_.same(controller_))return false;
         for(const auto& mark:{s.scene_life,s.actor_life,s.owner_life,s.lease_life})if(role_.same(mark)||controller_.same(mark))return false;

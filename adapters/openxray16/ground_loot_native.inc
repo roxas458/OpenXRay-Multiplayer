@@ -18,6 +18,7 @@
 #include "managed_stock_jacket.hpp"
 #include "managed_stock_echo.hpp"
 #include "managed_stock_medusa.hpp"
+#include "cop_medusa_script.hpp"
 #endif
 #include "medkit.h"
 #include "antirad.h"
@@ -362,14 +363,16 @@ CSE_ALifeItem* ordinary_echo_source(CGameObject& obj,CInventoryItem& supply,std:
 // existing loose equipment transactions; no guessed detector row.
 CSE_ALifeItem* ordinary_medusa_source(CGameObject& obj,CInventoryItem& supply,std::array<std::int32_t,3>& at){
     using namespace managed_supply;
-    if(typeid(obj)!=typeid(CElectricBall)||&supply.object()!=&obj||obj.H_Parent()||supply.m_pInventory||
+    const auto config=medusa_native::config();
+    if(!config||(config->class_id==medusa_native::cop_class?typeid(obj)!=typeid(CGraviArtefact):typeid(obj)!=typeid(CElectricBall))||
+       &supply.object()!=&obj||obj.H_Parent()||supply.m_pInventory||
        !obj.Local()||!obj.is_spawned()||!obj.getReady()||obj.getDestroy()||obj.object_removed()||!obj.getEnabled()||!obj.getVisible()||!obj.Visual()||
-       obj.GetClassId()!=medusa_native::native_class||!obj.cNameSect().c_str()||std::strcmp(obj.cNameSect().c_str(),medusa_recipe::section)||
+       obj.GetClassId()!=config->class_id||!obj.cNameSect().c_str()||std::strcmp(obj.cNameSect().c_str(),medusa_recipe::section)||
        !obj.cName().c_str()||!handoff::generated_name(medusa_recipe::section,obj.cName().c_str(),obj.ID())||
-       obj.story_id()!=INVALID_STORY_ID||obj.GetScriptBinderObject()||obj.spawn_ini()||supply.IsQuestItem()||
+       obj.story_id()!=INVALID_STORY_ID||bool(obj.GetScriptBinderObject())!=config->script_binding||obj.spawn_ini()||supply.IsQuestItem()||
        supply.is_helper_item()||supply.has_any_upgrades()||supply.GetDropManual()||!supply.CanTake()||!supply.CanTrade()||
        supply.GetCondition()!=1.f||!supply.Belt())return nullptr;
-    auto* a=obj.cast_artefact();const auto config=medusa_native::config();
+    auto* a=obj.cast_artefact();
     if(!a||static_cast<CGameObject*>(a)!=&obj||!a->CanBeInvisible()||!a->OXRMP_DetectorRevealOwner()||
        !config||!medusa_native::mesh_exists(*config)||!obj.cNameVisual().c_str()||
        normalize_model(obj.cNameVisual().c_str())!=config->model||!medusa_native::numeric_exact(*a,*config))return nullptr;
@@ -379,6 +382,10 @@ CSE_ALifeItem* ordinary_medusa_source(CGameObject& obj,CInventoryItem& supply,st
        e->RespawnTime||!e->children.empty()||e->m_ini_file||e->m_ini_string.size()||!e->client_data.empty()||e->ID_Parent!=UINT16_MAX||
        sim.graph().level().object(obj.ID(),true)!=e||!Level().ObjectSpace.GetBoundingVolume().contains(obj.Position())||
        !inventory_native::ground_position(obj,at))return nullptr;
+    // Original native ARTEFACT may have the ordinary client binder. Prove
+    // its actual loaded removal callback and exact no-story/no-anomaly
+    // ownership before the stock destruction, never bypass the binder.
+    if(config->script_binding&&!cop_medusa::ordinary(obj.ID(),&obj))return nullptr;
     const auto& points=sim.graph().objects();return e->match_configuration()&&e->m_tGraphID<points.size()&&
         !points[e->m_tGraphID].objects().objects().count(e->ID)?e:nullptr;
 }
@@ -786,6 +793,14 @@ managed_supply::world_drop::Status poll_pickup(const pickup::Key& k) noexcept{
         for(u32 n=0;n<count;++n){auto* object=list.o_get_by_iterator(n);if(!object){pickup::journal().fail();return S::recovery;}
             if(object->ID()==k.id){if(smart_cast<CGameObject*>(object)!=k.object){pickup::journal().fail();return S::recovery;}return S::pending;}}
         if(current)return S::pending;
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        // The script-backed original Medusa credits private custody only
+        // after the stock net_Destroy also removed its actual db row.
+        if(k.kind==personal::Kind::medusa){
+            const auto config=managed_supply::medusa_native::config();
+            if(!config||(config->script_binding&&!cop_medusa::ordinary(k.id,nullptr))){pickup::journal().fail();return S::recovery;}
+        }
+#endif
         return pickup::journal().complete_removal(k,true,pickup::Clock::now())?S::applied:S::pending;
     }catch(...){pickup::journal().fail();return S::recovery;}
 }
@@ -948,6 +963,7 @@ void stock_parent_changing(CGameObject& obj,IGameObject* target,bool just_before
         // Retire its OV13 placement before the real parent transition, even
         // when there was no legacy ground token and no intervening scan.
         if(native_world_props::jacket_section(obj)||native_world_props::echo_section(obj))native_world_props::forget(obj.ID());
+        if(native_world_props::weapon_object(obj)||native_world_props::retail_gear_object(obj))native_world_props::forget(obj.ID());
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
         if(auto k=pickup::journal().pending_box(g_pGameLevel,obj.ID())){
             auto* box=box_after_server(*k);
@@ -974,6 +990,7 @@ void stock_destroying(CGameObject& obj) noexcept {
         pickup::journal().destroying(g_pGameLevel,obj.ID(),&obj);
         handoff_npc::journal().destroying(g_pGameLevel,obj.ID());
         if(native_world_props::jacket_section(obj)||native_world_props::echo_section(obj))native_world_props::forget(obj.ID());
+        if(native_world_props::weapon_object(obj)||native_world_props::retail_gear_object(obj))native_world_props::forget(obj.ID());
         retire_pending_promotion(obj);stock_scope();auto* item=smart_cast<CInventoryItem*>(&obj);
         if(item&&(state().items.binding(obj.ID())||state().stock_edges.pending(obj.ID())||ordinary_metadata(obj,*item)))state().stock_edges.retire(obj.ID(),&obj);
     }catch(...){state().stock_edges.invalidate();gone(obj.ID());}

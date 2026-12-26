@@ -80,7 +80,7 @@ Approval approval()noexcept{
 // This is an actual completed host native writer proof, not idle network
 // presence or the client's downloaded baseline claim. This first mode has
 // precisely one pending locally paired guest, not mixed stock Ready peers.
-std::optional<Anchor> current_anchor(){
+std::optional<Anchor> current_anchor(const personal::Binding* selected=nullptr){
     if(approval()==Approval::off||!dropin_local::opt_in()||!resident::observer_walk_enabled()||
        !native::is_host()||!native::shared_campaign()||!native::sync_members().empty())return {};
     auto m=party_rollback::host_local_package();const auto proof=party_rollback::host_world_proof();
@@ -94,13 +94,17 @@ std::optional<Anchor> current_anchor(){
     auto binding=dropin_member::binding(dir,m->target,m->campaign);
     auto party=dropin_member::party_bindings(dir,m->target,m->campaign);
     if(!binding||!party||party->size()>managed_party_limit||(!managed_requested()&&party->size()!=1))return {};
+    if(selected){
+        if(std::none_of(party->begin(),party->end(),[&](const auto& member){return same(member,*selected);}))return {};
+        binding=*selected;
+    }
     return Anchor{std::move(*m),std::move(*binding),std::move(*party),dir.parent_path(),authority};
 }
 // Only actual loaded native save data may seed a returning host's first
 // group before any pending observer connects. No candidate.bin or latest
 // sidecar guess, nor ordinary individual-profile restoration.
-std::optional<StartupSource> startup_source(){
-    if(auto now=current_anchor())return StartupSource{now->package.target,now->package.campaign,now->key(),now->binding,now->root,now->party};
+std::optional<StartupSource> startup_source(const personal::Binding* selected=nullptr){
+    if(auto now=current_anchor(selected))return StartupSource{now->package.target,now->package.campaign,now->key(),now->binding,now->root,now->party};
     // A current package whose proof or binding was rejected is never a reason
     // to silently choose an older loaded receipt.
     if(party_rollback::host_local_package())return {};
@@ -113,6 +117,10 @@ std::optional<StartupSource> startup_source(){
     auto binding=dropin_member::binding(dir,profile,loaded->campaign);
     auto party=dropin_member::party_bindings(dir,profile,loaded->campaign);
     if(!binding||!party||party->size()>managed_party_limit||(!managed_requested()&&party->size()!=1))return {};
+    if(selected){
+        if(std::none_of(party->begin(),party->end(),[&](const auto& member){return same(member,*selected);}))return {};
+        binding=*selected;
+    }
     return StartupSource{profile,loaded->campaign,loaded->key,*binding,dir.parent_path(),*party};
 }
 // Fresh actual stock owner scope, independent of the current probe package.
@@ -159,6 +167,7 @@ Capture capture_for_save();void finish_save(bool published);
 class Runtime final {
     std::optional<Anchor> anchor_;
     managed_supply::Handoff custody_;
+    managed_supply::RetiredBank retired_;
     std::optional<managed_supply::TransportWorld> managed_world_;
     struct PendingFirst{bootstrap::BaselineId base;lifetime::Mark owner;FirstEnrollment receipt;};
     std::optional<PendingFirst> pending_first_;
@@ -172,12 +181,19 @@ class Runtime final {
     void clear_view(){pending_first_.reset();view_={};view_life_={};view_scope_.reset();reload_apply_={};hand_apply_={};echo_apply_={};echo_ready_={};debit_read_={};debit_apply_={};drop_begin_={};drop_poll_={};pickup_begin_={};pickup_poll_={};npc_begin_={};npc_poll_={};}
     wd::Outcome world_fault()noexcept{wd::journal().fail();wp::journal().fail();nh::journal().fail();rl::journal().fail();mark_capture_failed();frozen_=true;return {wd::Status::recovery};}
 
+    std::optional<Capture> merge_retired(const managed_supply::Source& source,std::optional<Capture> actual,
+            const managed_supply::TransportWorld* world=nullptr)const{
+        if(!actual)return {};
+        if(retired_.empty())return actual;
+        if(!world){if(!managed_world_)return {};world=&*managed_world_;}
+        return retired_.compose(source,*world,std::move(*actual));
+    }
     std::optional<Capture> managed_capture(const managed_supply::Source& source)const{
-        if(!custody_.live())return custody_.snapshot(source);
+        if(!custody_.live())return merge_retired(source,custody_.snapshot(source));
         if(!frozen_||!custody_.owns(view_life_)||!view_)return {};
         const auto read=view_;const auto owner=view_life_;
         auto state=read(nullptr);
-        return state?custody_.snapshot_live(source,owner,*state):std::nullopt;
+        return state?merge_retired(source,custody_.snapshot_live(source,owner,*state)):std::nullopt;
     }
     std::optional<managed_supply::Source> managed_source(const Anchor& a)const {
         const personal::Store store(a.root);
@@ -189,6 +205,8 @@ class Runtime final {
     // Retain already enrolled durable member metadata even if the body/socket
     // reconnects or the newly sealed group has no live native book yet.
     std::optional<personal::Binding> known_;
+    std::optional<Anchor> active_anchor()const{return current_anchor(known_?&*known_:nullptr);}
+
     std::unique_ptr<RI> book_;
     std::optional<observer_control::Lease> action_lease_;
     std::optional<Anchor> route_anchor_;
@@ -204,7 +222,7 @@ class Runtime final {
         }
     }
     bool current()const{
-        const auto now=current_anchor();return anchor_&&now&&equal(*anchor_,*now);
+        const auto now=active_anchor();return anchor_&&now&&equal(*anchor_,*now);
     }
     bool same_scope(const resident_inventory::Scope& s)const{
         return anchor_&&s.session==anchor_->authority.session&&s.world==anchor_->authority.world&&s.campaign==anchor_->package.campaign&&
@@ -262,9 +280,8 @@ class Runtime final {
     }
 public:
     std::optional<personal::State> acquire(const observer_control::Lease& lease,const personal::Binding& key,lifetime::Mark owner,const Witness& first_equipment_ready){
-        if(!managed_requested()||!owner.alive()||book_||frozen_||failed_||capture_pending_||route_source_||custody_.live()||pending_first_||
-           (known_&&!same(*known_,key)))return {};
-        const auto a=current_anchor();if(!a||!matches_offer(*a,lease,key))return {};
+        if(!managed_requested()||!owner.alive()||book_||frozen_||failed_||capture_pending_||route_source_||custody_.live()||pending_first_||world_busy())return {};
+        const auto a=current_anchor(&key);if(!a||!matches_offer(*a,lease,key))return {};
         // Prove the actual stock reader incarnation before a first-member
         // durable write, not only after Store::join/seal_checkpoint created a
         // non-repeatable FirstEnrollment receipt. Every paired witness then
@@ -273,12 +290,18 @@ public:
         if(!stock||!managed_supply::same_profile(stock->profile,a->package.target)||!(stock->world==a->package.world)||
            stock->campaign!=a->package.campaign||stock->root!=a->root||stock->epoch!=a->authority.session)return {};
         auto witness=[&]{
-            const auto now=current_anchor();const auto pair=native::observer_action_binding(lease);
+            const auto now=current_anchor(&key);const auto pair=native::observer_action_binding(lease);
             return now&&equal(*now,*a)&&matches_offer(*now,lease,key)&&owner.alive()&&native::observer_control_active(lease)&&pair&&same(*pair,key)&&
                 g_pGameLevel&&private_route_native::scene_serial(&Level())==stock->scene_birth&&managed_scripted_emission::native_load_serial()==stock->stock_load;
         };
         if(!witness()||!install())return {};
         personal::Store store(a->root);
+        // Only the original primary may bootstrap a genuinely missing
+        // party group. Every other configured guest needs complete durable
+        // group evidence; never infer FIRST from an individual profile.
+        const auto primary=current_anchor();
+        if(!primary||(!same(primary->binding,key)&&
+           !exact_group(store.load_checkpoint(a->package.target,a->package.campaign,a->key()),a->party,true)))return {};
         std::optional<FirstEnrollment> first;
         const auto kit=managed_first_kit().value_or(personal::StarterKit::managed_supplies);
         auto fresh_equipment=[&]{return !known_&&pristine_namespace()&&first_equipment_ready&&first_equipment_ready()&&witness()&&pristine_namespace();};
@@ -286,9 +309,21 @@ public:
         if(!group||!witness())return {};
         const auto* selected=select_member(*group,key);if(!selected)return {};
         managed_supply::Source source{a->package.target,a->package.campaign,a->key(),*selected,a->party.size()>1?*group:Members{}};
-        known_=key;
         auto live=live_transport_world();
         if(!live||!managed_supply::same_stock_world(*stock,*live)||live->epoch!=stock->epoch||!witness())return {};
+        // Mutable native callbacks cannot follow the old personal identity.
+        // Only its already-audited retired Handoff can be moved to the bank.
+        if(!retired_.can_resume(source,*live))return {};
+        if(custody_.engaged()&&known_&&!same(*known_,key)){
+            const auto* old=custody_.retired_source();
+            if(!old||!managed_world_||!managed_supply::same_stock_world(*managed_world_,*live)||
+               !resident_inventory::same_checkpoint(old->checkpoint,source.checkpoint)||
+               !same_members(old->group,source.group)||!retired_.stash(custody_,*managed_world_))return {};
+            clear_view();managed_world_.reset();known_.reset();
+        }
+        if(!custody_.engaged()&&!retired_.restore(custody_,source,*live))return {};
+        if(custody_.engaged()&&managed_world_&&!managed_supply::same_stock_world(*managed_world_,*live))return {};
+        known_=key;
         static_assert(std::is_nothrow_move_constructible_v<managed_supply::TransportWorld>);
         auto state=custody_.acquire(source,owner);
         if(state){
@@ -307,7 +342,7 @@ public:
         if(!pending_first_)return custody_.owns(owner); // existing immutable group, no new receipt
         auto pending=std::move(*pending_first_);pending_first_.reset();
         if(!pending.owner.same(owner)||!custody_.owns(owner)||!view_life_.same(owner)||!view_||failed_||frozen_)return false;
-        const auto a=current_anchor();if(!a||!(a->package.base==pending.base))return false;
+        const auto a=active_anchor();if(!a||!(a->package.base==pending.base))return false;
         const auto source=managed_source(*a);
         if(!source||!(source->member.state==audited)||!custody_.snapshot_live(*source,owner,audited))return false;
         if(!party_rollback::managed_first_enrolled(pending.base,pending.receipt))return false;
@@ -753,10 +788,10 @@ public:
             owner.alive()&&view_life_.same(owner)&&custody_.owns(owner)&&view_&&view_scope_&&guest_story::live(*view_scope_)&&
             view_scope_->lease_life.same(lease.body_lifetime())&&same(view_scope_->member,member)&&known_&&same(*known_,member);};
         if(!current())return false;
-        const auto a=current_anchor();if(!a||!matches_offer(*a,lease,member))return false;
+        const auto a=active_anchor();if(!a||!matches_offer(*a,lease,member))return false;
         const auto source=managed_source(*a);
-        if(!source||!custody_.snapshot_live(*source,owner,audited))return false;
-        const auto now=current_anchor();return now&&equal(*a,*now)&&matches_offer(*now,lease,member)&&current();
+        if(!source||!merge_retired(*source,custody_.snapshot_live(*source,owner,audited)))return false;
+        const auto now=active_anchor();return now&&equal(*a,*now)&&matches_offer(*now,lease,member)&&current();
     }
     void abandon(lifetime::Mark owner){if(custody_.owns(owner)){if(world_busy())world_fault();mark_capture_failed();frozen_=true;clear_view();custody_={};managed_world_.reset();}}
     bool retire(lifetime::Mark owner,const personal::State& audited){
@@ -777,7 +812,7 @@ public:
         if(!view_scope_||!view_||!custody_.owns(view_life_)||!known_||!same(*known_,key))return Result::denied;
         const auto scope=*view_scope_;const auto owner=view_life_;
         auto witness=[&](){
-            const auto anchor=current_anchor();const auto paired=native::observer_action_binding(lease);
+            const auto anchor=active_anchor();const auto paired=native::observer_action_binding(lease);
             return owner.alive()&&custody_.owns(owner)&&anchor&&matches_offer(*anchor,lease,key)&&
                 native::observer_control_active(lease)&&paired&&same(*paired,key)&&scope.peer==lease.peer()&&scope.session==lease.session()&&
                 scope.generation==lease.world()&&same(scope.member,key)&&scope.lease_life.same(lease.body_lifetime());
@@ -791,7 +826,7 @@ public:
         if(managed_requested()||custody_.engaged())return kind==Kind::inspect?managed_inspect(lease,key):Outcome{Result::denied};
         if(kind!=Kind::inspect&&kind!=Kind::drop_medkit&&kind!=Kind::pickup_medkit)return Result::denied;
         if(frozen_||failed_||party_rollback::actions_blocked()||Device.Paused())return Result::busy;
-        auto a=current_anchor();if(!a||!matches_offer(*a,lease,key))return Result::denied;
+        auto a=active_anchor();if(!a||!matches_offer(*a,lease,key))return Result::denied;
         if(!prepare_book(*a,lease,key)||!book_||!verified_pair(lease,key))return Result::denied;
         action_lease_=lease;struct Reset{std::optional<observer_control::Lease>& l;~Reset(){l.reset();}}reset{action_lease_};
         const auto link=resident::pending_residents().custody_link(lease);if(!link||!position(*link))return Result::denied;
@@ -809,9 +844,9 @@ public:
         using SR=private_route_run::Source;
         const SR blocked{{CaptureState::blocked,{},{},{}},{},{},{}};
         if(approval()==Approval::off)return {{CaptureState::unused,{},{},{}},{},{},{}};
-        if(world_busy()||!route_enabled()||failed_||frozen_||capture_pending_||route_source_)return blocked;
+        if((!retired_.empty()&&!custody_.engaged())||world_busy()||!route_enabled()||failed_||frozen_||capture_pending_||route_source_)return blocked;
         if(!book_&&!known_&&approval()==Approval::first&&pristine_namespace())return {{CaptureState::unused,{},{},{}},{},{},{}};
-        const auto a=current_anchor();const auto proof=party_rollback::host_world_proof();
+        const auto a=active_anchor();const auto proof=party_rollback::host_world_proof();
         if(!a||!proof||!proof->data||proof->data->party.members!=std::vector<std::uint64_t>{1}||
            (known_&&!same(*known_,a->binding))||(book_&&(!anchor_||!equal(*anchor_,*a))))return blocked;
         frozen_=true;
@@ -854,7 +889,7 @@ public:
             // anchor is retained exactly for this check: the ordinary
             // begin_travel fence already revoked the public join package.
             const auto durable=managed_source(*route_anchor_);
-            const auto retired=durable?custody_.snapshot(*durable):std::nullopt;
+            const auto retired=durable?merge_retired(*durable,custody_.snapshot(*durable)):std::nullopt;
             return retired&&private_route_run::same_capture(src.capture,*retired);
         }
         // Offline/legacy source: the Gate independently rechecks the
@@ -863,7 +898,7 @@ public:
     }
     bool route_current(const private_route_run::Source& src)const{
         if(!route_frozen(src))return false;
-        const auto a=current_anchor();if(!a||!equal(*route_anchor_,*a))return false;
+        const auto a=active_anchor();if(!a||!equal(*route_anchor_,*a))return false;
         if(custody_.engaged()){
             auto durable=managed_source(*a);
             auto actual=durable?managed_capture(*durable):std::nullopt;
@@ -886,7 +921,7 @@ public:
         const bool ok=sealed?route_seal_current(src):(unchanged&&route_current(src));
         route_source_.reset();route_anchor_.reset();route_thread_={};
         if(!ok){mark_capture_failed();frozen_=true;Msg("! OXRMP: private travel failed; previous checkpoint retained, load a verified common save");return false;}
-        if(sealed){action_lease_.reset();book_.reset();anchor_.reset();custody_={};managed_world_.reset();clear_view();}
+        if(sealed){action_lease_.reset();book_.reset();anchor_.reset();custody_={};retired_.clear();managed_world_.reset();clear_view();}
         frozen_=false;return true;
     }
     bool accept_capture(const Capture& captured,bool managed){
@@ -896,7 +931,10 @@ public:
         if(captured.state!=CaptureState::captured||!primary||!party||
            !exact_group({personal::Status::restored,captured.members},*party,managed)||
            !select_member(captured.members,*primary))return false;
-        known_=*primary;return true;
+        if(known_){
+            if(!select_member(captured.members,*known_))return false;
+        }else known_=*primary;
+        return true;
     }
     Capture capture(){
         if(world_busy())return {CaptureState::blocked,{},{},{}};
@@ -905,27 +943,27 @@ public:
         // Every attempted native save fences writes before any proof/read,
         // even if the package or group is no longer available.
         frozen_=true;capture_pending_=true;
-        if(failed_)return {CaptureState::blocked,{},{},{}};
+        if(failed_||(!retired_.empty()&&!custody_.engaged()))return {CaptureState::blocked,{},{},{}};
         if(auto manual=party_rollback::manual_rejoin_capture()){
             // Only the exact pristine cold-reader Run can supply UNUSED.
             // Never replace live/retired/known custody with an empty group.
             if(manual->state==CaptureState::unused&&managed_first_kit()&&!known_&&!book_&&!custody_.engaged()&&
-                manual->members.empty()&&pristine_namespace()){
+                manual->members.empty()&&retired_.empty()&&pristine_namespace()){
                 frozen_=false;capture_pending_=false;return std::move(*manual);
             }
-            if(managed_requested()&&accept_capture(*manual,true)){
+            if(managed_requested()&&retired_.empty()&&accept_capture(*manual,true)){
                 return std::move(*manual);
             }
             return {CaptureState::blocked,{},{},{}};
         }
         if(auto arrived=private_route_native::capture_for_writer()){
-            if(accept_capture(*arrived,managed_requested())){
+            if(retired_.empty()&&accept_capture(*arrived,managed_requested())){
                 return std::move(*arrived);
             }
             return {CaptureState::blocked,{},{},{}};
         }
         if(custody_.engaged()){
-            const auto a=current_anchor();
+            const auto a=active_anchor();
             auto durable=a?managed_source(*a):std::nullopt;
             auto actual=durable?managed_capture(*durable):std::nullopt;
             if(!actual&&!a&&!party_rollback::host_local_package()&&managed_world_&&!custody_.live()&&known_){
@@ -936,19 +974,23 @@ public:
                 const auto now=live_transport_world();
                 const auto member=now?dropin_member::binding(dropin_local::configured(),now->profile,now->campaign):std::nullopt;
                 const auto party=now?dropin_member::party_bindings(dropin_local::configured(),now->profile,now->campaign):std::nullopt;
-                if(now&&member&&party&&same(*known_,*member))actual=managed_supply::transport_rebind_capture(custody_,*managed_world_,*now,*member,*party);
+                if(now&&member&&party&&std::any_of(party->begin(),party->end(),[&](const auto& b){return same(b,*known_);})){
+                    auto rebound=managed_supply::transport_rebind_capture(custody_,*managed_world_,*now,*known_,*party);
+                    const auto* original=custody_.retired_source();
+                    if(rebound&&original)actual=merge_retired(*original,std::move(rebound),&*now);
+                }
             }
             return actual?std::move(*actual):Capture{CaptureState::blocked,{},{},{}};
         }
         if(!book_){
             // Startup or a disconnected member after an earlier seal. The
             // exact group must be restored/captured BEFORE new package export.
-            auto captured=capture_startup(approval(),pristine_namespace(),startup_source(),known_,managed_requested());
+            auto captured=capture_startup(approval(),pristine_namespace(),startup_source(known_?&*known_:nullptr),known_,managed_requested());
             if(captured.state==CaptureState::captured&&!accept_capture(captured,managed_requested()))return {CaptureState::blocked,{},{},{}};
             if(captured.state==CaptureState::unused){frozen_=false;capture_pending_=false;}
             return captured;
         }
-        auto a=current_anchor();
+        auto a=active_anchor();
         if(!a||!known_||!same(a->binding,*known_))return {CaptureState::blocked,{},{},{}};
         if(book_){
             if(!anchor_||!equal(*anchor_,*a))return {CaptureState::blocked,{},{},{}};
@@ -966,7 +1008,7 @@ public:
         if(!published){mark_capture_failed();Msg("OXRMP: private inventory save not sealed; custody fenced, last confirmed group retained");return;}
         // Only the native writer has confirmed atomic publication. Old native
         // objects are released before any new exact group is read/instantiated.
-        action_lease_.reset();book_.reset();anchor_.reset();custody_={};managed_world_.reset();clear_view();frozen_=false;
+        action_lease_.reset();book_.reset();anchor_.reset();custody_={};retired_.clear();managed_world_.reset();clear_view();frozen_=false;
     }
     void shutdown(){
         action_lease_.reset();
@@ -980,7 +1022,7 @@ public:
         // Do NOT release managed_failed_load_ here: the actual reader may
         // still refuse. Only a genuinely newer completed stock load makes
         // that prior uncertainty obsolete to the shared writer.
-        known_.reset();custody_={};managed_world_.reset();clear_view();drop_.reset();drop_count_before_.reset();drop_jacket_before_.reset();drop_echo_before_.reset();pickup_.reset();pickup_before_.reset();npc_handoff_.reset();wd::journal().reset_world();wp::journal().reset_world();nh::journal().reset_world();rl::journal().reset_world();
+        known_.reset();custody_={};retired_.clear();managed_world_.reset();clear_view();drop_.reset();drop_count_before_.reset();drop_jacket_before_.reset();drop_echo_before_.reset();pickup_.reset();pickup_before_.reset();npc_handoff_.reset();wd::journal().reset_world();wp::journal().reset_world();nh::journal().reset_world();rl::journal().reset_world();
     }
 };
 Runtime& runtime(){static Runtime instance;return instance;}

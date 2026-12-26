@@ -62,7 +62,7 @@ ordered(tick,'observer_context(true)', 'private_loaded.current(', 'private_owner
 export=rollback[rollback.index('void rejoin_export('):rollback.index('bool host_recovery_key()')]
 ordered(export,'manual_ready?', 'manual_rejoin->prepare(', 'host_save_started()', 'oxrmp_checkpoint(', 'manual_rejoin->entered()', 'host_save_completed()')
 capture=text('pending_inventory_native.inc');capture=capture[capture.index('Capture capture(){'):capture.index('void finish(bool published)')]
-ordered(capture,'if(failed_)','manual_rejoin_capture()', 'accept_capture(*manual,true)', 'private_route_native::capture_for_writer()', 'custody_.engaged()')
+ordered(capture,'if(failed_||','manual_rejoin_capture()', 'accept_capture(*manual,true)', 'private_route_native::capture_for_writer()', 'custody_.engaged()')
 run=text('manual_shared_rejoin.hpp')
 ordered(run,'load_checkpoint(', 'exact_group(', 'group_exact(')
 assert 'source_slot_!=slot' in run and 'phase_!=Phase::input' in run and 'phase_!=Phase::loaded' in run

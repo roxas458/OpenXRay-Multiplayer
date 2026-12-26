@@ -10,6 +10,26 @@ The dedicated native map-stage owner calls `remote_npc_display::Scene::update(pe
 
 `ctest -R verified_live_npc_scene` exercises 53 synthetic native-capture rows across real ENet connections: multiple pages, atomic swap, two different clients, new pose/model, death, loss of a complete scan, expiry and rollback. It also checks a full 256-slot roster (255 alive) sampled by a host running at 10 FPS and rejects duplicate slot incarnations across pages. It is not a two-copy Windows graphics test.
 
+## Managed party visual observations
+
+The host's read-only visual capture uses the complete current managed ACK
+cohort and the independently verified native body of each participant. Its
+older exact-single-body observation remains available for a legacy spectator
+or pending observer. A failed complete witness never publishes a partially
+visited multi-owner cohort. This does not grant NPC attack, inventory,
+sleep, checkpoint or other gameplay authority.
+
+OV9 accepts a newer real local OV8 body observation while the recipient's
+last emitted OV4 grant is still on its original pacing interval. The native
+body and identity must match exactly, with a live independently acknowledged
+role. Missing/stale body proof removes just that managed visual lane instead
+of discarding unrelated guests' current equipment observations. Timed rows
+carry the older independently observed per-source timestamp. For identical
+idle companion poses and props only, advancing solver steps wait until the
+existing 250 ms timed heartbeat; changes in gear, health, pose, incarnation,
+withdrawal or active clips retain the existing cadence. No delayed source is
+made fresh by another participant, and old wire formats remain unchanged.
+
 ## Persistent local spectator (experimental)
 
 Subsequent native map-stage work can retain the verified loopback ticket while

@@ -20,7 +20,7 @@ int main(){
     CHECK(!roles.install(host,no)&&!roles.active());
     auto ticket=roles.install(host,yes);CHECK(ticket&&roles.active()&&roles.blocked_object(&object)&&roles.blocked_owner(&info_owner));
     CHECK(!roles.blocked_object(&story)&&!roles.blocked_object(&npc)&&!roles.blocked_owner(&npc));
-    CHECK(!roles.install(host,yes)); // one native owner only until real enrollment supports more
+    CHECK(!roles.install(host,yes)); // ordinary roles remain exclusive
     CHECK(!roles.enter(*ticket,no));
     CHECK(roles.verified(*ticket,yes)&&!roles.verified(*ticket,no));
     CHECK(!roles.verified(*ticket,{}));
