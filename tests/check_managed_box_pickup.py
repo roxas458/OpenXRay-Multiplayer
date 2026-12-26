@@ -28,3 +28,28 @@ runtime=source('pending_inventory_native.inc');ordered(runtime,'box_available(co
 provider=source('managed_ruck_registry.inc');ordered(provider,'bag.can_pickup(state','ground_native::begin_box_pickup','ground_native::begin_pickup','ground_native::poll_pickup','bag.grant_removed_supply')
 handler=source('managed_medkit_registry.inc');ordered(handler,'managed_world_box_available(exact)','na::box_caps','managed_world_bandage_available(exact)','na::supply_caps','na::box_verb(verb)','managed_world_box_available(*admitted)','begin_managed_box_pickup(*admitted,kind)','begin_managed_world_pickup(*admitted,kind)','drop_pending=outcome.status==na::Status::pending')
 print('MANAGED_BOX_PICKUP_SOURCE_OK exact stock parent roster/reject+destroy/one verified private credit; ordinary ground route unchanged')
+
+# Exact independent box recipe widening, without extending quest NPC
+# handoff or silently activating a new player input/wire operation.
+assert 'bool box_supported(personal::Kind kind)noexcept{return reviewed_handoff(kind)||kind==personal::Kind::antirad||food(kind);}' in ledger
+assert 'bool reviewed_handoff(personal::Kind kind)noexcept{return kind==personal::Kind::medkit||kind==personal::Kind::bandage;}' in ledger
+assert '!world_drop::box_supported(k.kind)' in ledger and '!world_drop::reviewed_handoff(t.kind)' in ledger
+assert '(box&&(!wd::box_supported(kind)||!box_available(exact)))' in runtime
+item=proof[proof.index('CSE_ALifeItem* box_item('):proof.index('bool box_roster_after(const pickup::Key& k,')]
+for token in ('world_drop::box_supported(recipe.kind)','obj.is_spawned()','!exact_antirad(obj,*item,*e)','!exact_food(obj,*item,*e,recipe)',
+              'item->GetCondition()!=1.f','e->m_fCondition!=1.f','GetRemainingUses()!=1','GetMaxUses()!=1','e->m_tSpawnID!=ALife::_SPAWN_ID(-1)'):
+    assert token in item, token
+ordered(proof,'begin_box_pickup(CActor&','world_drop::box_supported(kind)','world_drop::box_supported(row->kind)','box_item(*selected,*container','children.push_back','source.box=pickup::Box','selected->spawn_time()','std::sort(children.begin()', 'source.box->remaining[source.box->remaining_count++]=child','pickup::valid(*source.box)','pickup::journal().begin_box','item->DestroyObject()')
+# The actual stock target callback can span a transient server/client
+# parent mismatch for that target only. Every other child is immutable
+# until full private credit, and unrelated changes fence the journal.
+post=proof[proof.index('bool box_roster_after(const pickup::Key& k,'):proof.index('std::optional<pickup::Key> begin_box_pickup(')]
+for token in ('container.children.size()!=k.box->remaining_count','obj!=old.object','obj->spawn_time()!=old.spawned','box_item(box,container,*obj,*recipe)',
+              'actual)!=old.entity','local_roster!=expected','local_children!=expected','alife_children==expected','removed_entry>1','removed_child>1'):
+    assert token in post, token
+assert 'box->spawn_time()!=k.box->spawned' in proof and '!box_roster_after(k,*box,*e)' in proof
+assert 'a.remaining==b.remaining' in ledger and 'retained(*key_.box,id)' in ledger and 'key_.box->object==from_box||key_.box->object==to_box' in ledger
+assert 'pickup::journal().parent_changing(g_pGameLevel,obj.ID(),obj.H_Parent()?' in parent
+codec=(root/'core/include/oxrmp/native_guest_action.hpp').read_text()
+assert 'take_box_antirad' not in codec and 'take_box_bread' not in codec # separate negotiated activation pending, no fake V/M expansion
+print('MANAGED_BOX_SUPPLY_SOURCE_OK six exact native boxed supply kinds, retained stock child roster, separate dormant provider')

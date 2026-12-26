@@ -39,7 +39,18 @@ int main(){
     CHECK(!mirror.fresh(ack,republished,29,1100)); // equal revision after withdrawal is not the same complete image
     auto wrong=ack;++wrong.solved.role;CHECK(!mirror.fresh(wrong,book,29,1100));
     CHECK(!mirror.apply(ack,ack,frame,book,1200)); // no replay freshness
-    frame.sequence++;frame.available=false;frame.revision=0;frame.age=0;frame.source={};
-    CHECK(mirror.apply(ack,ack,frame,book,1200)&&!mirror.fresh(ack,book,29,1201));
+    // Channel-zero grant can precede a historical read-only snapshot from
+    // the previous actual ACK. Store it during the gap, never expose it
+    // using the unacknowledged grant itself. Original receipt age persists.
+    auto later_grant=ack;later_grant.op=nr::Op::grant;++later_grant.scope.actor_sequence;++later_grant.sequence;++later_grant.solved.step;
+    ++frame.sequence;frame.age=100;CHECK(mirror.apply(ack,later_grant,frame,book,1200));
+    CHECK(!mirror.fresh(later_grant,book,29,1201));
+    auto later_ack=later_grant;later_ack.op=nr::Op::acknowledge;
+    CHECK(mirror.fresh(later_ack,book,29,2699)&&!mirror.fresh(later_ack,book,29,2700));
+    ++frame.sequence;CHECK(!mirror.apply(ack,later_grant,frame,book,1199));
+    // An actual host withdrawal on that same historical ACK must survive
+    // the gap as well; the subsequent actual ACK must not revive the map.
+    frame.available=false;frame.revision=0;frame.age=0;frame.source={};
+    CHECK(mirror.apply(ack,later_grant,frame,book,1300)&&!mirror.fresh(later_ack,book,29,1301));
     std::cout<<"NATIVE_QUEST_MARKERS_OK exact signed host coordinates, active objectives, duplicate/replay/role and edition/expiry fences\n";
 }

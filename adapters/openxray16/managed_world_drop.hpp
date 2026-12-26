@@ -11,17 +11,18 @@
 namespace oxrmp::managed_supply::world_drop {
 // Local owner-frame status. Pending is NOT a successful wire/world receipt.
 enum class Status{denied,pending,applied,recovery};
-struct Outcome{Status status=Status::denied;std::uint8_t medkits{};bool inventory_known{};std::uint8_t bandages{};bool bandages_known{};std::uint8_t antirads{};bool antirads_known{};std::array<std::uint8_t,3> foods{};bool foods_known{};personal::Kind moved_kind{};std::uint8_t moved_before{};bool moved_drop{};};
+struct Outcome{Status status=Status::denied;std::uint8_t medkits{};bool inventory_known{};std::uint8_t bandages{};bool bandages_known{};std::uint8_t antirads{};bool antirads_known{};std::array<std::uint8_t,3> foods{};bool foods_known{};personal::Kind moved_kind{};std::uint8_t moved_before{};bool moved_drop{};bool jacket_known{},jacket_carried{};};
 inline unsigned count_kind(const personal::State& s,personal::Kind k)noexcept{unsigned n=0;for(const auto& item:s.items)if(item.kind==k)n+=item.count;return n;}
 inline Outcome actual_receipt(Status status,const personal::State& s)noexcept{
     const auto kits=count_kind(s,personal::Kind::medkit),bandages=count_kind(s,personal::Kind::bandage);
     const auto antirads=count_kind(s,personal::Kind::antirad);
     const auto bread=count_kind(s,personal::Kind::bread),sausage=count_kind(s,personal::Kind::sausage),tin=count_kind(s,personal::Kind::tin);
-    if(kits>personal::capacity||bandages>personal::capacity||antirads>personal::capacity||
+    const auto jacket=count_kind(s,personal::Kind::jacket);
+    if(jacket>1||kits>personal::capacity||bandages>personal::capacity||antirads>personal::capacity||
        bread>personal::capacity||sausage>personal::capacity||tin>personal::capacity||
        kits+bandages+antirads+bread+sausage+tin>personal::capacity)return {Status::recovery};
     return {status,static_cast<std::uint8_t>(kits),true,static_cast<std::uint8_t>(bandages),true,static_cast<std::uint8_t>(antirads),true,
-        {static_cast<std::uint8_t>(bread),static_cast<std::uint8_t>(sausage),static_cast<std::uint8_t>(tin)},true};
+        {static_cast<std::uint8_t>(bread),static_cast<std::uint8_t>(sausage),static_cast<std::uint8_t>(tin)},true,{},0,false,true,jacket!=0};
 }
 using Clock=std::chrono::steady_clock;
 struct Key{
@@ -29,21 +30,24 @@ struct Key{
     lifetime::Mark birth,bag;std::array<std::int32_t,3> origin{};
     personal::Kind kind=personal::Kind::medkit;
 };
-// Ground only: six fixed actual pristine stock supply recipes
-// (CMedkit/CAntirad/CFoodItem and CSE_ALifeItem). Original NPC handoff and
-// box extraction deliberately retain their smaller reviewed set; neither
-// inherits the new ground recipes or arbitrary contents.
+// Six fixed actual pristine stock supply recipes. Box extraction separately
+// admits the same six exact native recipes. The NPC handoff stays limited
+// to the original independently reviewed medkit/bandage quest semantics;
+// neither path admits arbitrary contents or equipment.
 inline bool reviewed_handoff(personal::Kind kind)noexcept{return kind==personal::Kind::medkit||kind==personal::Kind::bandage;}
 inline bool food(personal::Kind kind)noexcept{return kind==personal::Kind::bread||kind==personal::Kind::sausage||kind==personal::Kind::tin;}
 inline bool supported(personal::Kind kind)noexcept{return reviewed_handoff(kind)||kind==personal::Kind::antirad||food(kind);}
+// Deliberately separate from world pickup (which may later admit passive
+// equipment) and the typed story NPC handoff. No new input capability here.
+inline bool box_supported(personal::Kind kind)noexcept{return reviewed_handoff(kind)||kind==personal::Kind::antirad||food(kind);}
 // Exact actual before/after count alongside the transaction's native
 // full-bag postcondition. Old H/G/F/B/N/V/M retain their prior receipts.
 inline Outcome movement_receipt(const personal::State& after,personal::Kind kind,unsigned before,bool drop)noexcept{
     auto result=actual_receipt(Status::applied,after);
-    if(result.status!=Status::applied||!supported(kind)||before>personal::capacity)return {Status::recovery};
+    if(result.status!=Status::applied||(!supported(kind)&&(drop||kind!=personal::Kind::jacket))||before>personal::capacity)return {Status::recovery};
     const auto now=count_kind(after,kind);
     if(drop?before!=now+1u:now!=before+1u)return {Status::recovery};
-    if(kind==personal::Kind::antirad||food(kind)){result.moved_kind=kind;result.moved_before=std::uint8_t(before);result.moved_drop=drop;}
+    if(kind==personal::Kind::antirad||food(kind)||kind==personal::Kind::jacket){result.moved_kind=kind;result.moved_before=std::uint8_t(before);result.moved_drop=drop;}
     return result;
 }
 inline bool valid(const Key& k){return supported(k.kind)&&k.registry&&k.entity&&k.id&&k.id!=UINT16_MAX&&k.birth.alive()&&k.bag.alive()&&!k.birth.same(k.bag);}
@@ -112,11 +116,39 @@ inline Journal& journal(){static Journal j;return j;}
 
 namespace oxrmp::managed_supply::world_pickup {
 using world_drop::Clock;using world_drop::Status;
+// Passive novice outfit can be acquired only from a proved ordinary loose
+// stock object. Existing drop and original NPC/box policies are unchanged.
+inline bool supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::jacket;}
 // A box source is a real, ordinary registered stock parent; it is not a
 // network ID or a publicly dropped object. Keep both native identities.
-struct Box {const void* object{};const void* entity{};std::uint16_t id{};std::uint32_t graph{};};
-inline bool same(const Box& a,const Box& b)noexcept{return a.object==b.object&&a.entity==b.entity&&a.id==b.id&&a.graph==b.graph;}
-inline bool valid(const Box& b)noexcept{return b.object&&b.entity&&b.id&&b.id!=UINT16_MAX&&b.object!=b.entity;}
+// The non-target children are part of the proof, not another bag. Their
+// addresses are numeric identity witnesses only, reborrowed from the real
+// stock registries by the native provider before every inspection.
+struct BoxChild {
+    const void* object{};const void* entity{};std::uint16_t id{};std::uint32_t spawned{};personal::Kind kind{};
+    bool operator==(const BoxChild& b)const noexcept{return object==b.object&&entity==b.entity&&id==b.id&&spawned==b.spawned&&kind==b.kind;}
+};
+struct Box {
+    const void* object{};const void* entity{};std::uint16_t id{};std::uint32_t graph{},spawned{};
+    std::uint8_t remaining_count{};std::array<BoxChild,personal::capacity> remaining{};
+};
+inline bool same(const Box& a,const Box& b)noexcept{return a.object==b.object&&a.entity==b.entity&&a.id==b.id&&a.graph==b.graph&&
+    a.spawned==b.spawned&&a.remaining_count==b.remaining_count&&a.remaining==b.remaining;}
+inline bool valid(const Box& b)noexcept{
+    if(!b.object||!b.entity||!b.id||b.id==UINT16_MAX||b.object==b.entity||b.remaining_count>=b.remaining.size())return false;
+    std::uint16_t previous{};
+    for(std::size_t n=0;n<b.remaining_count;++n){const auto& c=b.remaining[n];
+        if(!c.object||!c.entity||c.object==c.entity||c.object==b.object||c.object==b.entity||c.entity==b.object||c.entity==b.entity||c.id<=previous||c.id==UINT16_MAX||c.id==b.id||
+           !world_drop::box_supported(c.kind))return false;
+        for(std::size_t i=0;i<n;++i)if(b.remaining[i].object==c.object||b.remaining[i].object==c.entity||b.remaining[i].entity==c.object||b.remaining[i].entity==c.entity)return false;
+        previous=c.id;
+    }
+    for(std::size_t n=b.remaining_count;n<b.remaining.size();++n)if(!(b.remaining[n]==BoxChild{}))return false;
+    return true;
+}
+inline bool retained(const Box& b,std::uint16_t id)noexcept{
+    for(std::size_t n=0;n<b.remaining_count&&n<b.remaining.size();++n)if(b.remaining[n].id==id)return true;return false;
+}
 // Exact ordinary native source + private destination. No network target.
 struct Key {
     const void* scene{};const void* server{};const void* registry{};
@@ -129,11 +161,11 @@ inline bool same(const Key& a,const Key& b)noexcept{return a.serial&&a.serial==b
 // Only a single pristine closed ordinary supply, selected by an explicit typed
 // action. Stable logical stack IDs, no change to currency or health.
 inline std::optional<personal::State> project(const personal::State& before,personal::Kind kind=personal::Kind::medkit){
-    if(!world_drop::supported(kind)||!pending_inventory::managed_state(before))return {};
+    if(!supported(kind)||!pending_inventory::managed_state(before))return {};
     const auto n=pending_inventory::managed_carry_units(before);
     if(n>=personal::capacity)return {};
     auto next=before;
-    for(auto& row:next.items)if(row.kind==kind){++row.count;return next;}
+    for(auto& row:next.items)if(row.kind==kind){if(kind==personal::Kind::jacket)return {}; ++row.count;return next;}
     for(std::uint16_t id=1;id<=personal::capacity;++id){
         auto at=std::lower_bound(next.items.begin(),next.items.end(),id,[](const auto& row,auto value){return row.id<value;});
         if(at==next.items.end()||at->id!=id){next.items.insert(at,{id,kind,1,1000,0});return next;}
@@ -146,7 +178,7 @@ class Journal final {
     bool matches(const Key& k)const noexcept{return same(key_,k);}
     bool fresh(Clock::time_point t)const noexcept{return key_.bag.alive()&&t<deadline_;}
     std::optional<Key> start(Key k,Clock::time_point t){
-        if(phase_!=Phase::idle||!world_drop::supported(k.kind)||!k.scene||!k.server||!k.registry||!k.object||!k.entity||
+        if(phase_!=Phase::idle||!supported(k.kind)||!k.scene||!k.server||!k.registry||!k.object||!k.entity||
            !k.id||k.id==UINT16_MAX||!k.bag.alive()||serial_==UINT64_MAX)return {};
         k.serial=++serial_;key_=k;deadline_=t+std::chrono::seconds(8);phase_=Phase::requesting;
         registry_removed_=local_destroyed_=false;box_detached_=false;return key_;
@@ -159,7 +191,9 @@ public:
     // public ground placement birth. A distinct transaction is never allowed
     // to reinterpret ordinary pickup as a box extraction.
     std::optional<Key> begin_box(Key k,Clock::time_point t)noexcept{
-        try{std::lock_guard<std::mutex> l(m_);if(!world_drop::reviewed_handoff(k.kind)||!k.box||!valid(*k.box)||k.box->id==k.id||k.box->object==k.object||k.box->entity==k.entity)return {};return start(k,t);}catch(...){return {};}
+        try{std::lock_guard<std::mutex> l(m_);if(!world_drop::box_supported(k.kind)||!k.box||!valid(*k.box)||k.box->id==k.id||k.box->object==k.object||k.box->entity==k.entity||retained(*k.box,k.id))return {};
+            for(std::size_t n=0;n<k.box->remaining_count;++n)if(k.box->remaining[n].object==k.object||k.box->remaining[n].object==k.entity||k.box->remaining[n].entity==k.object||k.box->remaining[n].entity==k.entity)return {};
+            return start(k,t);}catch(...){return {};}
     }
     std::optional<Key> pending_box(const void* scene,std::uint16_t id)const noexcept{
         try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::idle&&key_.box&&key_.scene==scene&&key_.id==id)return key_;return {};}catch(...){return {};}
@@ -169,18 +203,19 @@ public:
     }
     void removing(const void* registry,std::uint16_t id)noexcept{
         try{std::lock_guard<std::mutex> l(m_);if(phase_==Phase::idle||key_.registry!=registry)return;
-            if(key_.box&&key_.box->id==id){phase_=Phase::fault;return;}if(key_.id!=id)return;
+            if(key_.box&&(key_.box->id==id||retained(*key_.box,id))){phase_=Phase::fault;return;}if(key_.id!=id)return;
             if(phase_!=Phase::requesting||registry_removed_)phase_=Phase::fault;else registry_removed_=true;}catch(...){}
     }
     // Called at the real CGameObject::net_Destroy edge, not its request.
     void destroying(const void* scene,std::uint16_t id,const void* object)noexcept{
         try{std::lock_guard<std::mutex> l(m_);if(phase_==Phase::idle||key_.scene!=scene)return;
-            if(key_.box&&key_.box->id==id){phase_=Phase::fault;return;}if(key_.id!=id)return;
+            if(key_.box&&(key_.box->id==id||retained(*key_.box,id))){phase_=Phase::fault;return;}if(key_.id!=id)return;
             if((phase_!=Phase::requesting&&phase_!=Phase::waiting)||key_.object!=object||!registry_removed_||local_destroyed_||(key_.box&&!box_detached_))phase_=Phase::fault;
             else local_destroyed_=true;}catch(...){}
     }
-    void parent_changing(const void* scene,std::uint16_t id)noexcept{
-        try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::idle&&key_.scene==scene&&(key_.id==id||(key_.box&&key_.box->id==id)))phase_=Phase::fault;}catch(...){}
+    void parent_changing(const void* scene,std::uint16_t id,const void* from_box=nullptr,const void* to_box=nullptr)noexcept{
+        try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::idle&&key_.scene==scene&&(key_.id==id||(key_.box&&
+            (key_.box->id==id||retained(*key_.box,id)||key_.box->object==from_box||key_.box->object==to_box))))phase_=Phase::fault;}catch(...){}
     }
     // Only the native stock just-before-destroy reject, after exact server
     // deletion and local box roster erase, can consume this one detach edge.

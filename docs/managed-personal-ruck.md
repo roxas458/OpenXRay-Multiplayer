@@ -237,6 +237,32 @@ the pending transaction; unrelated stock containers are unchanged. Any
 uncertainty blocks shared checkpoint writes until common recovery; no success
 is claimed on request, server-only absence, stale ID, or projection alone.
 
+The exact native container provider now also accepts one ordinary pristine
+`CAntirad` (`antirad`) or single-use `CFoodItem` (`bread`, `kolbasa`, or
+`conserva`) under the same installed factory, native CSE, recipe and full
+ownership checks as the world-ground supplies. Every item in the selected
+box must be from the six reviewed recipes; no arbitrary equipment, weapon,
+quest item or other container kind is admitted. This is intentionally a
+**dormant native provider for these four additional box kinds**: the existing
+V/M wire/input still allows only medkits and bandages, and existing Z/L
+extended verbs remain ground-only. Future explicit negotiated box verbs and
+UI are required before the new types can be extracted by a guest. Story NPC
+handoff remains separately restricted to medkit/bandage.
+
+The non-target stock box roster is now frozen as a bounded exact native
+identity set (actual remaining game object and CSE, native spawn birth and
+recipe). After the real direct server deletion, before the stock local
+parent detachment, and again before private credit, the host reborrows the
+actual same box and rechecks every remaining native child against its CSE
+children, ALife registry and scene parent/list membership. Only the single
+removed target may be transiently present in the local container between
+server removal and the ordinary stock reject. Any unexpected retained child
+removal/reparent, new child entering the locked box, wrong native birth, or
+unrelated roster discrepancy faults the existing shared recovery fence.
+This prevents confusing a successful target withdrawal with an uncertain
+modified container. No new stock events, fake inventory items or blanket
+container permission are introduced.
+
 These are source integration and portable regression assertions, not a
 verified retail Windows playtest; dynamic stock boxes satisfying this narrow
 contract must exist in the actual game to use the provider.

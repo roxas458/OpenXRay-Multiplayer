@@ -43,11 +43,16 @@ bool service_native_quest_markers(const ENetEvent& e,const std::uint8_t* d,std::
         return true;
     }
     if(e.peer!=remote||!native_quest_marker_request)return true;
-    const auto ack=dialogue_guest_ack(now);
-    if(!ack||!f||f->op!=qm::Op::snapshot||!remote_offer||f->level!=remote_offer->base.level)return true;
-    // Journal pages and this snapshot share ordered channel 0. No row is
-    // visible until it matches the complete current host edition.
+    if(!f||f->op!=qm::Op::snapshot||!remote_offer||f->level!=remote_offer->base.level||!action_guest_retained(f->ack))return true;
+    // A newer OV4 grant may already be in the same reliable dispatch,
+    // before the owner can acknowledge it. The snapshot can name the
+    // previous real ACK. Retain the exact already acknowledged owner
+    // observation (including withdrawal); never mint permission from the
+    // newer, not-yet-ACKed role. Native_quest_markers_view still requires
+    // a current actual ACK and the same complete verified JournalPtr.
+    const auto retained=native_guest_role_mirror.view();if(!retained)return true;
+    // Journal pages and this snapshot share ordered channel 0.
     const auto book=observer_journal_mirror.view();
-    (void)native_quest_marker_mirror.apply(*native_quest_marker_request,*ack,*f,book,native_guest_motion::millis(now));
+    (void)native_quest_marker_mirror.apply(*native_quest_marker_request,*retained,*f,book,native_guest_motion::millis(now));
     return true;
 }

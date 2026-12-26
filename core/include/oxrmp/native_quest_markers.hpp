@@ -74,13 +74,18 @@ class Mirror{
     View frame_;JournalPtr book_;std::uint64_t received_{};
 public:
     bool apply(const nr::Frame& request,const nr::Frame& current,const Frame& f,const JournalPtr& book,std::uint64_t now){
-        if(!valid(f)||f.op!=Op::snapshot||(f.available&&!edition(f,book))||!follows(request,f.ack)||!follows(f.ack,current)||
-           (frame_&&(f.sequence<=frame_->sequence||!follows(frame_->ack,f.ack))))return false;
+        // current may be the newer retained grant while its actual ACK is
+        // pending. Endpoint has already proved f.ack against the real
+        // local ACK floor; current here is only the monotone role bound.
+        if(!nr::valid(request)||request.op!=nr::Op::acknowledge||!nr::valid(current)||
+           (current.op!=nr::Op::grant&&current.op!=nr::Op::acknowledge)||
+           !valid(f)||f.op!=Op::snapshot||(f.available&&!edition(f,book))||!follows(request,f.ack)||!follows(f.ack,current)||
+           (frame_&&(now<received_||f.sequence<=frame_->sequence||!follows(frame_->ack,f.ack))))return false;
         frame_=std::make_shared<const Frame>(f);book_=f.available?book:JournalPtr{};received_=now;return true;
     }
     bool received()const{return bool(frame_);}
     View fresh(const nr::Frame& current,const JournalPtr& book,std::uint64_t level,std::uint64_t now)const{
-        return frame_&&frame_->level==level&&follows(frame_->ack,current)&&now>=received_&&
+        return frame_&&current.op==nr::Op::acknowledge&&nr::valid(current)&&frame_->level==level&&follows(frame_->ack,current)&&now>=received_&&
             now-received_ < ttl_ms-frame_->age&&book==book_&&edition_header(*frame_,book)?frame_:View{};
     }
 };

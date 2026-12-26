@@ -33,21 +33,28 @@ assert native.index('capture_quest_markers(*rows,*book)')<native.index('const au
 core=read('core/include/oxrmp/native_quest_markers.hpp')
 assert "'O','V',14" in core and 'root->phase!=QuestPhase::active' in core
 assert 'b->epoch==f.ack.scope.world&&b->revision==f.revision' in core
-assert 'f.sequence<=frame_->sequence' in core and 'ttl_ms-frame_->age' in core and 'book==book_' in core and 'f.available&&!edition(f,book)' in core
+assert 'f.sequence<=frame_->sequence' in core and 'now<received_' in core and 'current.op==nr::Op::acknowledge' in core and 'ttl_ms-frame_->age' in core and 'book==book_' in core and 'f.available&&!edition(f,book)' in core
 net=read('net/src/native_quest_markers_impl.inc')
 for s in ('host_role_live(peer,p,now)','r.ack_sequence!=r.acknowledged->frame.sequence',
           'source.book==journal_host.book()', 'source.book==p.observer_journal.sent',
           'source.book->epoch==ground_generation','native_guest_dialogue::same_ack(f->ack,*ack)',
-          'observer_journal_mirror.view()', 'native_quest_marker_mirror.apply(*native_quest_marker_request,*ack,*f,book','probe_scene_room(peer,bytes.size())'):
+          'observer_journal_mirror.view()', 'action_guest_retained(f->ack)', 'native_guest_role_mirror.view()', 'native_quest_marker_mirror.apply(*native_quest_marker_request,*retained,*f,book','probe_scene_room(peer,bytes.size())'):
     assert s in net
 api=read('net/src/native_quest_markers_endpoint.inc')
 assert 'native_guest_role_view(verified,local,grant,owner)' in api
 assert 'dropin_journal_view(verified)' in api and 'book!=p_->journal_host.book()' in api
+receive=net.split('if(e.peer!=remote||!native_quest_marker_request)return true;')[1]
+assert 'dialogue_guest_ack(now)' not in receive
+assert 'const auto ack=p_->dialogue_guest_ack(now)' in api
+assert 'native_quest_marker_mirror.fresh(*ack,dropin_journal_view(verified)' in api
 view=read('adapters/openxray16/observer_journal_display.hpp')
 assert 'native_quest_markers::selected(markers_,book_,*chosen)' in view and 'if(next!=book_)markers_.reset()' in view
 assert 'Host map target' in view and 'X %.1f / Z %.1f' in view
 viewer=read('adapters/openxray16/static_surface_native.inc')
 assert 'if(!owner||!persistent_.motion_receipt()||!source_.link)' in viewer and 'quest_marker_frame();' in viewer
+fixture=read('tests/native_quest_markers.cpp')
+for phrase in ('mirror.apply(ack,later_grant,frame,book,1200)', '!mirror.fresh(later_grant,book,29,1201)', 'mirror.fresh(later_ack,book,29,2699)', '!mirror.apply(ack,later_grant,frame,book,1199)', '!mirror.fresh(later_ack,book,29,1301)'):
+    assert phrase in fixture
 assert 'check_native_quest_markers.py' in read('tools/check_managed_sources.py')
 assert 'native_quest_markers_codec' in read('tests/observer_control.cmake')
 print('NATIVE_QUEST_MARKERS_SOURCE_OK actual completed stock map cache, canonical quest identity/revision, role ACK, bounded read-only J target')

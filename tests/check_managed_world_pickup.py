@@ -28,7 +28,7 @@ ordered(ground,'pickup_server_absent(','ID_to_entity(k.id)','objects().object(k.
         'Status poll_pickup(','pickup_server_absent(k)','list.net_Find(k.id)','list.o_get_by_iterator(n)','complete_removal(k,true')
 assert 'world_drop::supported(kind)' in ground and 'obj->GetClassId()!=recipe->cls' in ground and 'section!=section_id(recipe->section)' in ground
 assert 'entity->m_tGraphID,bag,0,kind' in ground and 'actual_visual(selected->ID(),section_id(recipe->section)' in ground
-assert 'pickup::journal().parent_changing(g_pGameLevel,obj.ID())' in ground and 'pickup::journal().destroying(g_pGameLevel,obj.ID(),&obj)' in ground
+assert 'pickup::journal().parent_changing(g_pGameLevel,obj.ID(),obj.H_Parent()?' in ground and 'pickup::journal().destroying(g_pGameLevel,obj.ID(),&obj)' in ground
 origin=source('registry_origin_runtime.inc');assert 'world_pickup::journal().registry_gone(registry)' in origin and 'world_pickup::journal().removing(registry,local_id)' in origin
 ruck=source('managed_stock_ruck.hpp');grant=ruck[ruck.index('bool grant_removed_supply('):ruck.index('// Actual world handoff:')]
 ordered(grant,'can_pickup(expected,exact,key.kind)','journal().claim','create_local(recipe)','xr_new<CSE_ALifeItem>','assign(*u.entity','u.entity->ID==key.id','entity.owner=&client_','se_.children.insert','capture(exact)')

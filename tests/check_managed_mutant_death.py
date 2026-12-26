@@ -66,7 +66,11 @@ for token in ('enum class Phase','Phase::local_dead','Phase::corpse','typeid(*no
 def ordered(s,*tokens):
     i=0
     for token in tokens:i=s.index(token,i)+len(token)
-ordered(receiver,'static managed_projectile::MutantCommit apply(','expected.terminal()','death_preflight(','enter_native_mutation(','OXRMP_CommitGuestCondition(','current(i,Phase::local_dead)','ai().alife().on_death(local->entity,nullptr)','current(i,Phase::corpse)','death_observed(')
+shared=receiver.split('static bool complete_native_death(',1)[1].split('static std::optional<managed_projectile::MutantCondition> prepare(',1)[0]
+ordered(shared,'current(i,Phase::local_dead)','death_world(*local,death,false)','ai().alife().on_death(local->entity,nullptr)','current(i,Phase::corpse)','death_observed(')
+assert receiver.count('ai().alife().on_death(local->entity,nullptr)')==1
+ordered(receiver,'static managed_projectile::MutantCommit apply(','expected.terminal()','death_preflight(','enter_native_mutation(','OXRMP_CommitGuestCondition(','complete_native_death(i,*death)')
+
 composite=(root/'adapters/openxray16/managed_guest_discharge_native.inc').read_text()
 ordered(composite,'TargetReceiver::reserve(','TargetReceiver::apply(','settle(std::move(receipt))','TargetReceiver::current(','TargetReceiver::death_receipt(','managed_attribution_commit(')
 for forbidden in ('KillEntity(', 'set_killer_id(', 'GE_ASSIGN_KILLER','GE_DIE','RELATION_REGISTRY('):

@@ -49,8 +49,37 @@ int main(){
     lifetime::Owner new_placement;int box_object{},box_entity{};
     auto box=source;box.box=p::Box{&box_object,&box_entity,91,5};
     CHECK(!j.begin(box,new_placement.mark(),now)&&!j.begin_box(source,now));
-    auto antirad_box=box;antirad_box.kind=personal::Kind::antirad;CHECK(!j.begin_box(antirad_box,now));
-    auto food_box=box;food_box.kind=personal::Kind::bread;CHECK(!j.begin_box(food_box,now));
+    // Distinct exact ordinary box extraction can now admit the full six
+    // pristine supply recipes internally, never PM, armor or other items.
+    for(const auto kind:{personal::Kind::antirad,personal::Kind::bread,personal::Kind::sausage,personal::Kind::tin}){
+        auto supply_box=box;supply_box.kind=kind;
+        auto receipt=j.begin_box(supply_box,now);CHECK(receipt&&receipt->kind==kind&&receipt->box);
+        j.removing(&registry,73);CHECK(j.server_returned(*receipt,true,now));
+        CHECK(j.box_detach(*receipt,true,now));j.destroying(&scene,73,&object);
+        CHECK(j.complete_removal(*receipt,true,now)&&j.claim(*receipt,bag.mark(),now)&&j.credited(*receipt,now));
+    }
+    auto unsupported_box=box;unsupported_box.kind=personal::Kind::jacket;CHECK(!j.begin_box(unsupported_box,now));
+    unsupported_box.kind=personal::Kind::pm;CHECK(!j.begin_box(unsupported_box,now));
+    CHECK(!managed_supply::world_drop::reviewed_handoff(personal::Kind::antirad)&&!managed_supply::world_drop::reviewed_handoff(personal::Kind::bread));
+    // Remaining original child identity and lifetime are part of the proof.
+    int child_go{},child_cse{},added{};
+    auto retained_box=box;retained_box.box->spawned=123;retained_box.box->remaining_count=1;
+    retained_box.box->remaining[0]={&child_go,&child_cse,89,456,personal::Kind::bandage};
+    CHECK(p::valid(*retained_box.box)&&p::retained(*retained_box.box,89));
+    auto forged_box=retained_box;forged_box.box->remaining[0].id=73;CHECK(!j.begin_box(forged_box,now));
+    forged_box=retained_box;forged_box.box->remaining[0].kind=personal::Kind::pm;CHECK(!j.begin_box(forged_box,now));
+    auto retained_key=j.begin_box(retained_box,now);CHECK(retained_key);
+    forged_box=*retained_key;forged_box.box->remaining[0].spawned++;CHECK(!p::same(*retained_key,forged_box));
+    j.parent_changing(&scene,99,nullptr,&box_object); // unrelated new child enters the locked exact box
+    CHECK(j.state(*retained_key,now)==p::Status::recovery);j.reset_world();
+    retained_key=j.begin_box(retained_box,now);CHECK(retained_key);j.removing(&registry,89);
+    CHECK(j.state(*retained_key,now)==p::Status::recovery);j.reset_world();
+    retained_key=j.begin_box(retained_box,now);CHECK(retained_key);j.destroying(&scene,89,&child_go);
+    CHECK(j.state(*retained_key,now)==p::Status::recovery);j.reset_world();
+    retained_key=j.begin_box(retained_box,now);CHECK(retained_key);j.parent_changing(&scene,99,&added,nullptr);
+    CHECK(j.state(*retained_key,now)==p::Status::pending);j.removing(&registry,73);CHECK(j.server_returned(*retained_key,true,now));
+    CHECK(j.box_detach(*retained_key,true,now));j.destroying(&scene,73,&object);
+    CHECK(j.complete_removal(*retained_key,true,now)&&j.claim(*retained_key,bag.mark(),now)&&j.credited(*retained_key,now));
     auto box_key=j.begin_box(box,now);CHECK(box_key&&j.box_locked(&scene,91,&box_object)&&!j.box_locked(&scene,91,&other));
     auto wrong_box=*box_key;wrong_box.box->graph=7;CHECK(!p::same(*box_key,wrong_box)&&!j.box_detach(wrong_box,true,now));
     j.removing(&registry,73);CHECK(j.server_returned(*box_key,true,now));

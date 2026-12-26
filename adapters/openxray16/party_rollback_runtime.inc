@@ -807,7 +807,7 @@ std::optional<managed_guest_attribution::Attempt> managed_attribution_begin_flig
     (void)member;(void)lease;(void)source;(void)target;(void)before;return {};
 #endif
 }
-std::optional<managed_guest_attribution::Receipt> managed_attribution_commit_flight(managed_guest_attribution::Attempt& attempt,const managed_guest_attribution::Source& source,const managed_guest_attribution::Target& target,float after) noexcept{
+std::optional<managed_guest_attribution::Receipt> managed_attribution_commit_flight(managed_guest_attribution::Attempt& attempt,const managed_guest_attribution::Source& source,const managed_guest_attribution::Target& target,float after,bool alive,const managed_guest_attribution::NativeDeathWitness* native_death) noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     using namespace managed_guest_attribution;
     try{
@@ -815,13 +815,18 @@ std::optional<managed_guest_attribution::Receipt> managed_attribution_commit_fli
         const auto context=prior?impl::managed_attribution_context(prior->campaign,target):std::nullopt;
         // Unlike the immediate gear-coupled path, the source round is
         // already independently paid. Only the exact live flight and its
-        // current contact may finalize this nonlethal target transaction.
-        if(context&&source.domain==SourceDomain::flight&&after>0.f&&g_pGameLevel&&
-           Level().BulletManager().OXRMP_ManagedFlightAttributionCurrent(source))
-            if(auto receipt=ledger().commit(attempt,*context,source,target,after,true))return receipt;
+        // current contact may finalize. A terminal result additionally
+        // requires the same sealed canonical native death witness; a bare
+        // negative HP or fabricated clock is not durable kill credit.
+        const bool observed=alive?(after>0.f&&!native_death):(native_death&&after==-1.f&&native_death->matches(source,target));
+        if(context&&observed&&source.domain==SourceDomain::flight&&g_pGameLevel&&
+           Level().BulletManager().OXRMP_ManagedFlightAttributionCurrent(source)){
+            const auto death=native_death?std::optional<NativeDeath>(native_death->observation()):std::nullopt;
+            if(auto receipt=ledger().commit(attempt,*context,source,target,after,alive,death))return receipt;
+        }
     }catch(...){}
 #else
-    (void)source;(void)target;(void)after;
+    (void)source;(void)target;(void)after;(void)alive;(void)native_death;
 #endif
     managed_attribution_fault(attempt);return {};
 }

@@ -12,6 +12,9 @@
 #include "host_ground_source.hpp"
 #include "InventoryBox.h"
 #include "resident_medkit.hpp"
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+#include "managed_stock_jacket.hpp"
+#endif
 #include "antirad.h"
 #include "FoodItem.h"
 #include "pending_observer_reach.hpp"
@@ -298,13 +301,46 @@ bool pickup_server_absent(const pickup::Key& k){
     const auto& points=ai().alife().graph().objects();return k.graph<points.size()&&points[k.graph].objects().objects().count(k.id)==0&&
         (!k.box||(k.box->graph<points.size()&&points[k.box->graph].objects().objects().count(k.id)==0));
 }
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+// Exact loose pristine outfit is independent of the legacy six-supply
+// presentation catalogue. A native pickup witness never creates a fake
+// ground projection or changes older peer wire/asset validation.
+CSE_ALifeItem* ordinary_jacket_source(CGameObject& obj,CInventoryItem& supply,std::array<std::int32_t,3>& at){
+    using namespace managed_supply;
+    if(typeid(obj)!=typeid(CStalkerOutfit)||&supply.object()!=&obj||obj.H_Parent()||supply.m_pInventory||
+       !obj.Local()||!obj.is_spawned()||!obj.getReady()||obj.getDestroy()||obj.object_removed()||!obj.getEnabled()||!obj.getVisible()||!obj.Visual()||
+       obj.GetClassId()!=CLSID_EQUIPMENT_STALKER||!obj.cNameSect().c_str()||std::strcmp(obj.cNameSect().c_str(),jacket_recipe::section)||
+       !obj.cName().c_str()||!handoff::generated_name(jacket_recipe::section,obj.cName().c_str(),obj.ID())||
+       obj.story_id()!=INVALID_STORY_ID||obj.GetScriptBinderObject()||obj.spawn_ini()||supply.IsQuestItem()||
+       supply.is_helper_item()||supply.has_any_upgrades()||supply.GetDropManual()||!supply.CanTake()||!supply.CanTrade()||
+       supply.GetCondition()!=1.f||!supply.IsUsingCondition()||supply.BaseSlot()!=OUTFIT_SLOT)return nullptr;
+    const auto config=jacket_native::config();const auto* outfit=dynamic_cast<const CStalkerOutfit*>(&obj);
+    if(!config||!outfit||!jacket_native::mesh_exists(*config)||!obj.cNameVisual().c_str()||normalize_model(obj.cNameVisual().c_str())!=config->model||
+       supply.Weight()!=config->weight||supply.Cost()!=config->cost||outfit->ef_equipment_type()!=config->equipment)return nullptr;
+    for(u32 n=0;n<ALife::eHitTypeMax;++n){const auto type=static_cast<ALife::EHitType>(n);
+        if(outfit->GetDefHitTypeProtection(type)!=config->protection[n]||outfit->GetHitImmunity(type)!=config->immunity[n])return nullptr;}
+    auto* e=dynamic_cast<CSE_ALifeItem*>(public_server(obj));
+    const auto& sim=ai().alife();
+    if(!e||!jacket_native::native_entity(*e,*config)||!e->m_bALifeControl||!e->m_bOnline||e->m_alife_simulator!=&sim||!e->can_save()||
+       e->m_story_id!=INVALID_STORY_ID||e->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||e->m_tSpawnID!=ALife::_SPAWN_ID(-1)||e->ID_Phantom!=UINT16_MAX||
+       e->RespawnTime||!e->children.empty()||e->m_ini_file||e->m_ini_string.size()||!e->client_data.empty()||e->ID_Parent!=UINT16_MAX||
+       sim.graph().level().object(obj.ID(),true)!=e||!Level().ObjectSpace.GetBoundingVolume().contains(obj.Position())||
+       !inventory_native::ground_position(obj,at))return nullptr;
+    const auto& points=sim.graph().objects();return e->match_configuration()&&e->m_tGraphID<points.size()&&
+        !points[e->m_tGraphID].objects().objects().count(e->ID)?e:nullptr;
+}
+#endif
 std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,personal::Kind kind) noexcept{
     try{
-        const auto* recipe=resident_inventory::recipe(kind);if(!managed_supply::world_drop::supported(kind)||!recipe)return {};
+        const bool jacket=kind==personal::Kind::jacket;const auto* recipe=resident_inventory::recipe(kind);
+        if(!pickup::supported(kind)||(!recipe&&!jacket))return {};
+#if !defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        if(jacket)return {};
+#endif
         if(!native::is_host()||!sync_context()||!bag.alive()||pickup::journal().blocked()||managed_supply::world_drop::journal().blocked()||
            &actor==g_actor||!actor.g_Alive()||!g_pGamePersistent||!g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized()||
            !psNET_direct_connect||!OnServer()||Level().IsDemoPlayStarted()||Level().IsDemoPlayFinished()||!Level().Server||!reconcile_stock()||
-           !resident_inventory::NativeSupply::config(kind))return {};
+           (!jacket&&!resident_inventory::NativeSupply::config(kind)))return {};
         auto* local=Level().Server->GetServerClient();if(!local||local->ID.value()!=1||!local->flags.bLocal||!local->flags.bConnected||
             Level().Server->ID_to_client(local->ID)!=local||!ai().alife().graph().actor()||ai().alife().graph().actor()->owner!=local)return {};
         // Current native stance + accepted first-eye orientation. Reuse the
@@ -321,10 +357,19 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
         CGameObject* selected=nullptr;CSE_ALifeItem* entity=nullptr;std::array<std::int32_t,3> position{};
         for(u32 n=0;n<count;++n){
             auto* obj=smart_cast<CGameObject*>(list.o_get_by_iterator(n));if(!obj||!obj->Local()||obj->object_removed()||!obj->getEnabled()||!geom::in_range(eye,obj->Position()))continue;
-            auto* kit=smart_cast<CInventoryItem*>(obj);if(!kit||obj->GetClassId()!=recipe->cls||kit->GetCondition()!=1.f||
+            auto* kit=smart_cast<CInventoryItem*>(obj);if(!kit)continue;
+            std::array<std::int32_t,3> at{};CSE_ALifeItem* e=nullptr;
+            if(jacket){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+                e=ordinary_jacket_source(*obj,*kit,at);if(!e||state().stock_edges.pending(obj->ID()))continue;
+#else
+                continue;
+#endif
+            }else{
+            if(obj->GetClassId()!=recipe->cls||kit->GetCondition()!=1.f||
                kit->GetDropManual()||!kit->cast_eatable_item()||kit->cast_eatable_item()->GetRemainingUses()!=1||kit->cast_eatable_item()->GetMaxUses()!=1)continue;
-            std::uint64_t section{};std::array<std::int32_t,3> at{};if(!actual(obj->ID(),section,at)||section!=section_id(recipe->section)||state().stock_edges.pending(obj->ID()))continue;
-            auto* e=dynamic_cast<CSE_ALifeItem*>(public_server(*obj));
+            std::uint64_t section{};if(!actual(obj->ID(),section,at)||section!=section_id(recipe->section)||state().stock_edges.pending(obj->ID()))continue;
+            e=dynamic_cast<CSE_ALifeItem*>(public_server(*obj));
             if(!e||typeid(*e)!=typeid(CSE_ALifeItem)||!e->m_bALifeControl||!e->m_bOnline||e->m_alife_simulator!=&sim||!e->can_save()||
                e->m_story_id!=INVALID_STORY_ID||e->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||e->m_tSpawnID!=ALife::_SPAWN_ID(-1)||e->ID_Phantom!=UINT16_MAX||
                e->RespawnTime||!e->children.empty()||e->m_ini_file||e->m_ini_string.size()||!e->client_data.empty()||!e->m_upgrades.empty()||e->m_fCondition!=1.f||
@@ -333,16 +378,33 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
             if(kind==personal::Kind::antirad&&!exact_antirad(*obj,*kit,*e))continue;
             if(managed_supply::world_drop::food(kind)&&!exact_food(*obj,*kit,*e,*recipe))continue;
             const auto& points=sim.graph().objects();if(!e->match_configuration()||e->m_tGraphID>=points.size()||points[e->m_tGraphID].objects().objects().count(e->ID))continue;
+            }
             Fvector center;obj->Center(center);
             if(!geom::visible(*mesh,Level().ObjectSpace.GetBoundingVolume(),g_pGamePersistent->SpatialSpace,eye,obj->Position(),center,
                 [&](ISpatial& row){auto* o=row.dcast_GameObject();return o!=obj&&o!=&actor&&resident::dynamic_walk::stock_blocker(row);}))continue;
             if(selected)return {}; // ambiguous aim: never remove an arbitrary second item
             selected=obj;entity=e;position=at;
         }
-        if(!selected||!entity||!make_projection_room(selected->ID())||!stock_admit(selected->ID())||!actual_visual(selected->ID(),section_id(recipe->section),position))return {};
-        const auto* birth=state().public_items.get(selected->ID());if(!birth||!birth->matches(selected,static_cast<const CSE_Abstract*>(entity)))return {};
+        if(!selected||!entity)return {};
+        std::optional<lifetime::Owner> private_placement;std::optional<lifetime::Mark> placement;
+        if(jacket){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+            // Reborrow the exact ordinary item and independent actual host
+            // CSE/ALife/Level ownership before issuing a one-use placement
+            // mark. No persistence of a presentation or spoofed world ID.
+            auto* item=smart_cast<CInventoryItem*>(selected);std::array<std::int32_t,3> checked{};
+            if(!item||ordinary_jacket_source(*selected,*item,checked)!=entity||checked!=position)return {};
+            private_placement.emplace();placement=private_placement->mark();
+#else
+            return {};
+#endif
+        }else{
+            if(!make_projection_room(selected->ID())||!stock_admit(selected->ID())||!actual_visual(selected->ID(),section_id(recipe->section),position))return {};
+            const auto* birth=state().public_items.get(selected->ID());if(!birth||!birth->matches(selected,static_cast<const CSE_Abstract*>(entity)))return {};
+            placement=birth->birth;
+        }
         const pickup::Key source{g_pGameLevel,Level().Server,&sim.objects(),selected,static_cast<const CSE_Abstract*>(entity),selected->ID(),entity->m_tGraphID,bag,0,kind};
-        const auto key=pickup::journal().begin(source,birth->birth,pickup::Clock::now());if(!key)return {};
+        if(!placement)return {};const auto key=pickup::journal().begin(source,*placement,pickup::Clock::now());if(!key)return {};
         // Actual stock action on the ordinary world item owned by actor0's
         // local server client, NOT a protected participant receiving GE_*.
         selected->DestroyObject();
@@ -358,7 +420,7 @@ namespace {
 // story/spawn/script object, no bound use callback, no host loot menu.
 CSE_ALifeInventoryBox* ordinary_box(CInventoryBox& box){
     const auto id=box.ID();const auto section=box.cNameSect(),name=box.cName();
-    if(!id||id==UINT16_MAX||!box.Local()||!box.getReady()||box.getDestroy()||box.object_removed()||box.H_Parent()||
+    if(!id||id==UINT16_MAX||!box.Local()||!box.is_spawned()||!box.getReady()||box.getDestroy()||box.object_removed()||box.H_Parent()||
        !box.getVisible()||!box.getEnabled()||!box.Visual()||box.GetClassId()!=CLSID_INVENTORY_BOX||!section.c_str()||std::strcmp(section.c_str(),"inventory_box")||
        !name.c_str()||!handoff::generated_name(section.c_str(),name.c_str(),id)||!pSettings||!pSettings->section_exist(section.c_str())||
        item_script_policy::protected_section(pSettings,section.c_str())||box.story_id()!=INVALID_STORY_ID||box.spawn_ini()||box.GetScriptBinderObject()||
@@ -377,6 +439,9 @@ CSE_ALifeInventoryBox* ordinary_box(CInventoryBox& box){
     unsigned seen=0;for(u32 at=0;at<count;++at){auto* row=list.o_get_by_iterator(at);if(!row)return nullptr;if(row->ID()==id){if(row!=&box)return nullptr;++seen;}}
     return seen==1?e:nullptr;
 }
+// The exact retained non-target roster must survive the actual server
+// removal and subsequent stock local parent-detach/destruction callbacks.
+bool box_roster_after(const pickup::Key&,CInventoryBox&,CSE_ALifeInventoryBox&);
 // After server release, the local item may still be attached until the
 // packaged stock reject arrives. Never dereference a retained CSE address.
 CInventoryBox* box_after_server(const pickup::Key& k){
@@ -384,12 +449,13 @@ CInventoryBox* box_after_server(const pickup::Key& k){
     auto* box=smart_cast<CInventoryBox*>(Level().Objects.net_Find(k.box->id));
     if(!box||static_cast<CInventoryBox*>(box)!=k.box->object)return nullptr;
     auto* e=ordinary_box(*box);
-    if(!e||static_cast<const CSE_Abstract*>(e)!=k.box->entity||e->m_tGraphID!=k.box->graph||std::count(e->children.begin(),e->children.end(),k.id))return nullptr;
+    if(!e||static_cast<const CSE_Abstract*>(e)!=k.box->entity||e->m_tGraphID!=k.box->graph||box->spawn_time()!=k.box->spawned||
+       std::count(e->children.begin(),e->children.end(),k.id)||!box_roster_after(k,*box,*e))return nullptr;
     return box;
 }
 CSE_ALifeItem* box_item(CInventoryBox& box,CSE_ALifeInventoryBox& container,CGameObject& obj,const resident_inventory::SupplyRecipe& recipe){
     auto* item=smart_cast<CInventoryItem*>(&obj);const auto id=obj.ID();
-    if(!item||!id||id==UINT16_MAX||!obj.Local()||!obj.getReady()||obj.getDestroy()||obj.object_removed()||obj.H_Parent()!=&box||
+    if(!managed_supply::world_drop::box_supported(recipe.kind)||!item||!id||id==UINT16_MAX||!obj.Local()||!obj.is_spawned()||!obj.getReady()||obj.getDestroy()||obj.object_removed()||obj.H_Parent()!=&box||
        Level().Objects.net_Find(id)!=&obj||item->m_pInventory||item->GetDropManual()||item->GetCondition()!=1.f||!item->CanTake()||!item->CanTrade()||
        !item->cast_eatable_item()||item->cast_eatable_item()->GetRemainingUses()!=1||item->cast_eatable_item()->GetMaxUses()!=1||
        obj.GetClassId()!=recipe.cls||ordinary_metadata(obj,*item)!=section_id(recipe.section)||state().stock_edges.pending(id)||
@@ -401,13 +467,49 @@ CSE_ALifeItem* box_item(CInventoryBox& box,CSE_ALifeInventoryBox& container,CGam
        !e->client_data.empty()||!e->m_upgrades.empty()||e->m_fCondition!=1.f||e->m_tClassID!=recipe.cls||!e->match_configuration()||
        !e->name_replace()||!handoff::generated_name(recipe.section,e->name_replace(),id)||
        e->m_fMass!=item->Weight()||e->m_dwCost!=item->Cost()||sim.graph().level().object(id,true))return nullptr;
+    if(recipe.kind==personal::Kind::antirad&&!exact_antirad(obj,*item,*e))return nullptr;
+    if(managed_supply::world_drop::food(recipe.kind)&&!exact_food(obj,*item,*e,recipe))return nullptr;
     const auto& points=sim.graph().objects();if(e->m_tGraphID>=points.size()||points[e->m_tGraphID].objects().objects().count(id))return nullptr;
     return e;
+}
+bool box_roster_after(const pickup::Key& k,CInventoryBox& box,CSE_ALifeInventoryBox& container){
+    if(!k.box||!pickup::valid(*k.box)||container.children.size()!=k.box->remaining_count)return false;
+    auto& list=Level().Objects;const u32 count=list.o_count();if(count>8192)return false;
+    std::set<u16> expected;
+    for(std::size_t n=0;n<k.box->remaining_count;++n){
+        const auto& old=k.box->remaining[n];const auto* recipe=resident_inventory::recipe(old.kind);
+        auto* obj=smart_cast<CGameObject*>(list.net_Find(old.id));
+        if(!recipe||!obj||obj!=old.object||!obj->is_spawned()||obj->spawn_time()!=old.spawned||!expected.insert(old.id).second)return false;
+        const auto* actual=box_item(box,container,*obj,*recipe);
+        if(!actual||static_cast<const CSE_Abstract*>(actual)!=old.entity)return false;
+    }
+    // Stock reject erases the target m_items entry before H_SetParent.
+    // Its local GO can still be parented (or already detached) at these
+    // exact intermediate callbacks. Ignore only that one confirmed target;
+    // all non-target children must match all three current native domains.
+    std::set<u16> local_roster;unsigned removed_entry=0;
+    for(const auto id:box.m_items){
+        if(id==k.id){if(++removed_entry>1)return false;continue;}
+        if(!expected.count(id)||!local_roster.insert(id).second)return false;
+    }
+    if(local_roster!=expected)return false;
+    std::set<u16> local_children;unsigned removed_child=0;
+    for(u32 n=0;n<count;++n){const auto* row=list.o_get_by_iterator(n);if(!row)return false;
+        if(row->H_Parent()!=&box)continue;
+        if(row->ID()==k.id){if(++removed_child>1||smart_cast<const CGameObject*>(row)!=k.object||list.net_Find(k.id)!=row)return false;continue;}
+        if(!expected.count(row->ID())||list.net_Find(row->ID())!=row||!local_children.insert(row->ID()).second)return false;
+    }
+    if(local_children!=expected)return false;
+    const auto& registered=ai().alife().objects().objects();if(registered.size()>UINT16_MAX)return false;
+    std::set<u16> alife_children;
+    for(const auto& row:registered){const auto* e=row.second;if(!e||e->ID!=row.first)return false;
+        if(e->ID_Parent==container.ID&&(!expected.count(e->ID)||Level().Server->ID_to_entity(e->ID)!=e||!alife_children.insert(e->ID).second))return false;}
+    return alife_children==expected;
 }
 }
 std::optional<pickup::Key> begin_box_pickup(CActor& actor,lifetime::Mark bag,personal::Kind kind) noexcept{
     try{
-        const auto* recipe=resident_inventory::recipe(kind);if(!managed_supply::world_drop::reviewed_handoff(kind)||!recipe||!resident_inventory::NativeSupply::config(kind)||
+        const auto* recipe=resident_inventory::recipe(kind);if(!managed_supply::world_drop::box_supported(kind)||!recipe||!resident_inventory::NativeSupply::config(kind)||
            !native::is_host()||!sync_context()||!bag.alive()||pickup::journal().blocked()||managed_supply::world_drop::journal().blocked()||managed_supply::npc_handoff::journal().blocked()||
            &actor==g_actor||!actor.g_Alive()||!g_pGamePersistent||!g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized()||!ai().get_game_graph()||
            !psNET_direct_connect||!OnServer()||Level().IsDemoPlayStarted()||Level().IsDemoPlayFinished()||!Level().Server||!reconcile_stock())return {};
@@ -435,13 +537,15 @@ std::optional<pickup::Key> begin_box_pickup(CActor& actor,lifetime::Mark bag,per
         // Complete unordered roster in both native domains. Do not select any
         // item from a box which contains an unknown or protected child.
         std::set<u16> ids;CGameObject* item=nullptr;CSE_ALifeItem* entity=nullptr;
+        std::vector<pickup::BoxChild> children;children.reserve(selected->m_items.size());
         for(const auto id:selected->m_items){
             if(!ids.insert(id).second)return {};
             auto* obj=smart_cast<CGameObject*>(list.net_Find(id));if(!obj||obj->ID()!=id)return {};
             const resident_inventory::SupplyRecipe* row=nullptr;
             for(const auto& r:resident_inventory::supply_recipes)if(obj->cNameSect()==r.section){row=&r;break;}
-            if(!row||!resident_inventory::NativeSupply::config(row->kind))return {};
+            if(!row||!managed_supply::world_drop::box_supported(row->kind)||!resident_inventory::NativeSupply::config(row->kind))return {};
             auto* e=box_item(*selected,*container,*obj,*row);if(!e)return {};
+            children.push_back({obj,static_cast<const CSE_Abstract*>(e),id,obj->spawn_time(),row->kind});
             // All equivalent pristine units are genuine stock objects. A
             // deterministic local choice avoids peer-selected native IDs.
             if(row->kind==kind&&(!item||id<item->ID())){item=obj;entity=e;}
@@ -457,7 +561,13 @@ std::optional<pickup::Key> begin_box_pickup(CActor& actor,lifetime::Mark bag,per
             if(e->ID_Parent==container->ID&&(!ids.count(e->ID)||Level().Server->ID_to_entity(e->ID)!=e||!alife_children.insert(e->ID).second))return {};}
         if(alife_children!=ids)return {};
         pickup::Key source{g_pGameLevel,Level().Server,&sim.objects(),item,static_cast<const CSE_Abstract*>(entity),item->ID(),entity->m_tGraphID,bag,0,kind};
-        source.box=pickup::Box{selected,static_cast<const CSE_Abstract*>(container),selected->ID(),container->m_tGraphID};
+        source.box=pickup::Box{selected,static_cast<const CSE_Abstract*>(container),selected->ID(),container->m_tGraphID,selected->spawn_time()};
+        std::sort(children.begin(),children.end(),[](const auto& a,const auto& b){return a.id<b.id;});
+        for(const auto& child:children)if(child.id!=source.id){
+            if(source.box->remaining_count>=source.box->remaining.size())return {};
+            source.box->remaining[source.box->remaining_count++]=child;
+        }
+        if(std::size_t(source.box->remaining_count)+1u!=children.size()||!pickup::valid(*source.box))return {};
         const auto key=pickup::journal().begin_box(source,pickup::Clock::now());if(!key)return {};
         // The child's ordinary stock DestroyObject emits one direct local
         // server GE_DESTROY. Stock Process_event_destroy detaches the actual
@@ -652,7 +762,7 @@ void stock_parent_changing(CGameObject& obj,IGameObject* target,bool just_before
 #else
         (void)just_before_destroy;
 #endif
-        pickup::journal().parent_changing(g_pGameLevel,obj.ID());
+        pickup::journal().parent_changing(g_pGameLevel,obj.ID(),obj.H_Parent()?smart_cast<CInventoryBox*>(obj.H_Parent()):nullptr,target?smart_cast<CInventoryBox*>(target):nullptr);
         handoff_npc::journal().changing(g_pGameLevel,obj.ID(),&obj,target);
         retire_pending_promotion(obj);stock_scope();auto* item=smart_cast<CInventoryItem*>(&obj);
         if(!item||(!state().items.binding(obj.ID())&&!state().stock_edges.pending(obj.ID())&&!ordinary_metadata(obj,*item)))return;

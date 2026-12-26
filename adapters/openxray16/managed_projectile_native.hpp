@@ -372,6 +372,31 @@ class TargetReceiver final {
             now.entity->get_health()==-1.f&&now.entity->get_killer_id()==UINT16_MAX&&
             now.entity->m_game_death_time==p.time.game_time&&death_world(now,p,true);
     }
+    // Actual target lineage/stock identity for both independent native
+    // transaction domains. The caller has freshly reborrowed Current.
+    static std::optional<managed_guest_attribution::Target> target_stamp(const MutantImpact& i,const Current& now){
+        const auto& t=i.target_;const auto& source=t.source;
+        if(!now.body||!now.entity||now.entity->m_tSpawnID==UINT16_MAX)return {};
+        managed_guest_attribution::Target target{source.epoch,campaign_native::state().level,private_route_native::scene_serial(&Level()),
+            managed_scripted_emission::native_load_serial(),t.incarnation,section_id(now.body->cNameSect().c_str()),t.world,t.frame,now.entity->m_tSpawnID,t.kind,t.destroy_revision};
+        return target.valid()?std::optional<managed_guest_attribution::Target>(target):std::nullopt;
+    }
+    // Both the immediate gear-coupled hit and the already-paid flight
+    // have entered the exact ledger mutation and performed the original
+    // stock local fatal condition/body first. Complete the SAME actual
+    // canonical simulator death and reborrow all required corpse facts.
+    static bool complete_native_death(MutantImpact& i,const DeathPlan& death){
+        const auto local=current(i,Phase::local_dead);
+        if(!local||!death_world(*local,death,false)||local->body->GetLevelDeathTime()!=death.time.level_time||
+           local->body->GetGameDeathTime()!=death.time.game_time)return false;
+        // Exact stock CSE_ALifeCreatureAbstract::on_death ignores the
+        // killer argument, stamps native game time and health=-1; stock
+        // simulator on_death then unregisters the exact group member.
+        // No game_sv generic killer path or Lua quest callback here.
+        ai().alife().on_death(local->entity,nullptr);
+        const auto corpse=current(i,Phase::corpse);
+        return corpse&&death_observed(*corpse,death);
+    }
     static std::optional<managed_projectile::MutantCondition> prepare(MutantImpact& i){
         if(i.attempted_)return {};const auto now=current(i);if(!now||now->body->GetfHealth()!=i.target_.health)return {};
         managed_projectile::MutantCondition plan{};
@@ -381,11 +406,19 @@ class TargetReceiver final {
     #include "managed_guest_flight_target.inc"
     struct AttributionStamp {managed_guest_attribution::Source source;managed_guest_attribution::Target target;};
     static std::optional<managed_guest_attribution::NativeDeathWitness> death_receipt(const MutantImpact& i,const DeathPlan& death,const AttributionStamp& stamp){
+        using managed_guest_attribution::SourceDomain;
         const auto corpse=current(i,Phase::corpse);
         if(!corpse||!death_observed(*corpse,death)||!stamp.source.valid()||!stamp.target.valid()||
-           stamp.target.incarnation!=i.target_.incarnation||stamp.target.frame!=i.target_.frame||
-           stamp.target.destroy_revision!=i.target_.destroy_revision||stamp.source.serial!=i.serial_||
-           !stamp.source.transaction.same(i.transaction_))return {};
+           stamp.source.serial!=i.serial_||!stamp.source.transaction.same(i.transaction_)||
+           !stamp.source.role.same(i.target_.source.role)||!stamp.source.child.same(i.target_.source.child))return {};
+        const auto actual=target_stamp(i,*corpse);
+        if(!actual||!(*actual==stamp.target))return {};
+        // Sealing a death witness is itself tied to the still-live exact
+        // source transaction, never just a matching native corpse.
+        if(stamp.source.domain==SourceDomain::flight){
+            if(!Level().BulletManager().OXRMP_ManagedFlightAttributionCurrent(stamp.source))return {};
+        }else if(stamp.source.domain!=SourceDomain::gear||
+                 !guest_transaction_current(i.target_.source,stamp.source.transaction))return {};
         return managed_guest_attribution::NativeDeathWitness(
             {corpse->body->GetGameDeathTime(),corpse->body->GetLevelDeathTime()},stamp.source,stamp.target);
     }
@@ -393,9 +426,8 @@ class TargetReceiver final {
         const auto& t=i.target_;const auto& source=t.source;
         if(!lease.alive()||lease.session()!=source.epoch||lease.world()!=t.world||!i.transaction_.same(tx)||!guest_transaction_current(source,tx)||now.entity->m_tSpawnID==UINT16_MAX)return {};
         managed_guest_attribution::Source src{lease.body_lifetime(),source.role,source.child,i.serial_,tx};
-        managed_guest_attribution::Target target{source.epoch,campaign_native::state().level,private_route_native::scene_serial(&Level()),
-            managed_scripted_emission::native_load_serial(),t.incarnation,section_id(now.body->cNameSect().c_str()),t.world,t.frame,now.entity->m_tSpawnID,t.kind,t.destroy_revision};
-        return src.valid()&&target.valid()?std::optional<AttributionStamp>(AttributionStamp{src,target}):std::nullopt;
+        const auto target=target_stamp(i,now);
+        return src.valid()&&target?std::optional<AttributionStamp>(AttributionStamp{src,*target}):std::nullopt;
     }
     static std::optional<managed_guest_attribution::Attempt> reserve(MutantImpact& i,const personal::Binding& member,
             const observer_control::Lease& lease,const managed_projectile::MutantCondition& expected,const lifetime::Mark& tx){
@@ -416,25 +448,14 @@ class TargetReceiver final {
         const auto now=current(i);if(!now||now->body->GetfHealth()!=expected.before_health)return MC::denied;
         if(terminal)terminal->reset();
         auto death=expected.terminal()&&terminal?death_preflight(*now):std::nullopt;
-        if(expected.terminal()&&!death)return MC::denied; // delayed/nonterminal callers cannot commit a death
+        if(expected.terminal()&&!death)return MC::denied; // no terminal mutation without exact native corpse plan
         const auto stamp=attribution_stamp(i,lease,*now,tx);
         if(!stamp||!managed_guest_attribution::ledger().enter_native_mutation(attribution,member,stamp->source,stamp->target,expected.before_health))return MC::denied;
         i.attempted_=true;
         const auto result=now->body->OXRMP_CommitGuestCondition(i.actual_,expected);
         if(result!=MC::applied){party_rollback::managed_attribution_fault(attribution);return MC::fault;}
         if(death){
-            const auto local=current(i,Phase::local_dead);
-            if(!local||!death_world(*local,*death,false)||local->body->GetLevelDeathTime()!=death->time.level_time||
-               local->body->GetGameDeathTime()!=death->time.game_time){
-                party_rollback::managed_attribution_fault(attribution);return MC::fault;
-            }
-            // Exact stock CSE_ALifeCreatureAbstract::on_death ignores the
-            // killer argument, stamps native game time and health=-1; stock
-            // simulator on_death then unregisters the exact group member.
-            // No game_sv generic killer path or Lua quest callback here.
-            ai().alife().on_death(local->entity,nullptr);
-            const auto corpse=current(i,Phase::corpse);
-            if(!corpse||!death_observed(*corpse,*death)){
+            if(!complete_native_death(i,*death)){
                 party_rollback::managed_attribution_fault(attribution);return MC::fault;
             }
             *terminal=std::move(death);return MC::applied;

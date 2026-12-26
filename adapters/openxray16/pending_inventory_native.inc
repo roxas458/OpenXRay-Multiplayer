@@ -7,6 +7,9 @@
 #include "pending_inventory_actions.hpp"
 #include "pending_inventory_startup.hpp"
 #include "resident_medkit.hpp"
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+#include "managed_stock_jacket.hpp"
+#endif
 #include "dropin_member_binding.hpp"
 #include "personal_checkpoint_native.hpp"
 #include "party_rollback_hooks.hpp"
@@ -389,6 +392,15 @@ public:
     bool bandage_available(const guest_story::Scope& exact)const{return ordinary_ground_available(exact,personal::Kind::bandage);}
     bool antirad_available(const guest_story::Scope& exact)const{return ordinary_ground_available(exact,personal::Kind::antirad);}
     bool food_available(const guest_story::Scope& exact,personal::Kind kind)const{return wd::food(kind)&&ordinary_ground_available(exact,kind);}
+    bool jacket_available(const guest_story::Scope& exact)const{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        if(!pickup_available(exact))return false;
+        const auto actual=managed_supply::jacket_native::config();
+        return actual&&managed_supply::jacket_native::mesh_exists(*actual);
+#else
+        (void)exact;return false;
+#endif
+    }
     bool box_available(const guest_story::Scope& exact)const{
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         const char* section="inventory_box";
@@ -400,7 +412,7 @@ public:
 #endif
     }
     wd::Outcome begin_pickup(const guest_story::Scope& exact,personal::Kind kind,bool box=false){
-        if(!wd::supported(kind)||(box&&(!wd::reviewed_handoff(kind)||!box_available(exact)))||(kind==personal::Kind::bandage&&!bandage_available(exact))||(kind==personal::Kind::antirad&&!antirad_available(exact))||(wd::food(kind)&&!food_available(exact,kind))||!pickup_available(exact)||world_busy()||capture_pending_||route_source_||Device.Paused()||party_rollback::actions_blocked()||
+        if(!wp::supported(kind)||(kind==personal::Kind::jacket&&(box||!jacket_available(exact)))||(box&&(!wd::box_supported(kind)||!box_available(exact)))||(kind==personal::Kind::bandage&&!bandage_available(exact))||(kind==personal::Kind::antirad&&!antirad_available(exact))||(wd::food(kind)&&!food_available(exact,kind))||!pickup_available(exact)||world_busy()||capture_pending_||route_source_||Device.Paused()||party_rollback::actions_blocked()||
            typed_stock_quest::native::transaction_active())return {};
         const auto before=view(exact);if(!before||!wp::project(*before,kind))return {};
         // Retain expected assets before stock callbacks. Health may change
@@ -832,6 +844,9 @@ wd::Outcome poll_managed_world_drop(const guest_story::Scope& exact)noexcept{
 }
 bool bind_managed_world_pickup(lifetime::Mark m,PickupBegin begin,PickupPoll poll)noexcept{
     try{return runtime().bind_pickup(m,std::move(begin),std::move(poll));}catch(...){return false;}
+}
+bool managed_world_jacket_available(const guest_story::Scope& exact)noexcept{
+    try{return runtime().jacket_available(exact);}catch(...){return false;}
 }
 bool managed_world_pickup_available(const guest_story::Scope& exact)noexcept{
     try{return runtime().pickup_available(exact);}catch(...){return false;}

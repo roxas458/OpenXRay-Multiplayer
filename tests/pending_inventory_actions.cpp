@@ -1,5 +1,7 @@
 #include "pending_inventory_actions.hpp"
 #include "managed_supply_checkpoint.hpp"
+#include "managed_world_drop.hpp"
+#include "managed_supply_debit.hpp"
 #include "oxrmp/campaign.hpp"
 #include <chrono>
 #include <filesystem>
@@ -75,6 +77,12 @@ int main(){
         auto damaged_jacket=jacket;damaged_jacket.items.back().condition=999;CHECK(!pi::managed_state(damaged_jacket));
         auto extra_jacket=jacket;extra_jacket.items.push_back({9,personal::Kind::jacket,1,1000,0});CHECK(!pi::managed_state(extra_jacket));
         CHECK(managed_supply::closed_pm_continuity(jacket,jacket)&&!managed_supply::closed_pm_continuity(jacket,loose));
+        const auto picked_jacket=managed_supply::world_pickup::project(loose,personal::Kind::jacket);
+        CHECK(picked_jacket&&pi::managed_state(*picked_jacket)&&!managed_supply::world_pickup::project(*picked_jacket,personal::Kind::jacket));
+        CHECK(!managed_supply::world_drop::supported(personal::Kind::jacket)&&!managed_supply::debit::supply(personal::Kind::jacket));
+        const auto jacket_receipt=managed_supply::world_drop::movement_receipt(*picked_jacket,personal::Kind::jacket,0,false);
+        CHECK(jacket_receipt.status==managed_supply::world_drop::Status::applied&&jacket_receipt.jacket_known&&jacket_receipt.jacket_carried&&jacket_receipt.moved_kind==personal::Kind::jacket);
+
         auto extra_box=loose;extra_box.items.push_back({8,personal::Kind::ammo9x18,1,1000,0});
         CHECK(!pi::managed_state(extra_box)&&!pi::legacy_state(extra_box));
         auto oversized_box=loose;oversized_box.items.back().count=65;

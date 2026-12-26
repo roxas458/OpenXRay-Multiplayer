@@ -804,9 +804,24 @@ public:
         }catch(...){return committed_empty?reload::Outcome{S::recovery,{}}:inverse();}
     }
     bool can_pickup(const personal::State& expected,const Exact& exact,personal::Kind kind=personal::Kind::medkit)const{
-        const auto* recipe=resident_inventory::recipe(kind);if(!world_drop::supported(kind)||!recipe)return false;
-        auto now=capture(exact);if(!now||!(*now==expected)||!world_pickup::project(expected,kind)||!resident_inventory::NativeSupply::config(kind))return false;
-        float weight=pSettings->r_float(recipe->section,"inv_weight");for(const auto& u:units_)weight+=u.local->item().Weight();
+        const bool jacket=kind==personal::Kind::jacket;const auto* recipe=resident_inventory::recipe(kind);
+        if(!world_pickup::supported(kind)||(!jacket&&!recipe))return false;
+        auto now=capture(exact);const auto projected=world_pickup::project(expected,kind);
+        if(!now||!(*now==expected)||!projected)return false;
+        float weight{};
+        if(jacket){
+            // Before destroying a real public jacket, prove the exact next
+            // detached private native resource/CSE and full capacity. No
+            // child registration or durable grant in this preflight.
+            const auto row=std::find_if(projected->items.begin(),projected->items.end(),[](const auto& item){return item.kind==personal::Kind::jacket;});
+            if(row==projected->items.end())return false;
+            auto local=create_jacket_local(*row);EntityOwner e(create_jacket_entity(*row));
+            if(!local||!e)return false;const auto readback=jacket_exact(*local,*e,row->id);
+            if(!readback||!(*readback==*row))return false;weight=local->item().Weight();
+        }else{
+            if(!resident_inventory::NativeSupply::config(kind))return false;weight=pSettings->r_float(recipe->section,"inv_weight");
+        }
+        for(const auto& u:units_)weight+=u.local->item().Weight();
         return std::isfinite(weight)&&std::isfinite(inv_.GetMaxWeight())&&weight<=inv_.GetMaxWeight();
     }
     lifetime::Mark pickup_bag()const noexcept{return identity_.mark();}
@@ -818,9 +833,16 @@ public:
         if(!world_pickup::journal().claim(key,identity_.mark(),world_pickup::Clock::now()))return false;
         // Construct the private unit only after real public source removal.
         // No public spawn, stock actor inventory call or cloning old CSE.
-        const auto& recipe=*resident_inventory::recipe(key.kind);
-        auto local=create_local(recipe);EntityOwner e(xr_new<CSE_ALifeItem>(recipe.section));
-        e->init();e->State.position=e->o_Position;const auto flags=e->m_flags.get();e->m_wVersion=SPAWN_VERSION;e->m_bALifeControl=false;e->m_bDirectControl=false;
+        std::unique_ptr<LocalUnit> local;EntityOwner e;
+        if(key.kind==personal::Kind::jacket){
+            const auto row=std::find_if(result->items.begin(),result->items.end(),[&](const auto& item){return item.id==logical&&item.kind==key.kind;});
+            if(row==result->items.end())return false;local=create_jacket_local(*row);e.reset(create_jacket_entity(*row));
+            if(!local||!e)return false;const auto actual=jacket_exact(*local,*e,logical);if(!actual||!(*actual==*row))return false;
+        }else{
+            const auto& recipe=*resident_inventory::recipe(key.kind);local=create_local(recipe);e.reset(xr_new<CSE_ALifeItem>(recipe.section));
+            if(!local||!e)return false;e->init();
+        }
+        e->State.position=e->o_Position;const auto flags=e->m_flags.get();e->m_wVersion=SPAWN_VERSION;e->m_bALifeControl=false;e->m_bDirectControl=false;
         e->m_flags.set(e->flCanSave|e->flInteractive|e->flUsefulForAI|e->flVisibleForAI,false);
         e->s_flags.set(M_SPAWN_OBJECT_LOCAL|M_SPAWN_OBJECT_ASPLAYER|M_SPAWN_OBJECT_PHANTOM,false);
         Unit u{key.kind,logical,std::move(local),std::move(e),{},{},flags};

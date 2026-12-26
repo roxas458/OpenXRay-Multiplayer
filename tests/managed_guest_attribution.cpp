@@ -103,6 +103,30 @@ int main(){
     CHECK(final_death&&final_death->death==witnessed.entries.back().death);
     const auto saved_death=death_ledger.writer(context);CHECK(saved_death&&saved_death->at(4)==2);
     death_ledger.begin_native_load();CHECK(death_ledger.restore(ga::inspect_root(prior.data(),prior.size()),context)&&death_ledger.writer(context)==exact);
+    // Portable ledger scope regression: an already-paid flight's later
+    // contact uses an independent live mark, not its retired source gear
+    // journal. This checks durable receipt identity/codec, not stock death.
+    lifetime::Owner flight_lease,flight_role,flight_child,paid_gear,paid_flight;
+    ga::Source paid_source{flight_lease.mark(),flight_role.mark(),flight_child.mark(),9,paid_gear.mark()};
+    ga::Source flight_source{flight_lease.mark(),flight_role.mark(),flight_child.mark(),10,paid_flight.mark(),ga::SourceDomain::flight};
+    ga::Ledger flight_ledger;
+    auto paid=flight_ledger.begin(context,*member,paid_source,target,.6f);
+    CHECK(paid&&flight_ledger.enter_native_mutation(*paid,*member,paid_source,target,.6f));
+    CHECK(flight_ledger.commit(*paid,context,paid_source,target,.4f,true));
+    paid_gear.retire();CHECK(!paid_source.valid()&&flight_source.valid());
+    auto later_target=target;later_target.frame++;
+    auto later=flight_ledger.begin(context,*member,flight_source,later_target,.4f);CHECK(later);
+    auto wrong_domain=flight_source;wrong_domain.domain=ga::SourceDomain::gear;
+    CHECK(!flight_ledger.enter_native_mutation(*later,*member,wrong_domain,later_target,.4f));
+    CHECK(flight_ledger.enter_native_mutation(*later,*member,flight_source,later_target,.4f));
+    CHECK(!flight_ledger.commit(*later,context,wrong_domain,later_target,-1.f,false,witnessed.entries.back().death));
+    CHECK(!flight_ledger.commit(*later,context,flight_source,later_target,-1.f,false)); // no unwitnessed actual death
+    const auto flight_death=flight_ledger.commit(*later,context,flight_source,later_target,-1.f,false,witnessed.entries.back().death);
+    CHECK(flight_death&&flight_death->member==member->player()&&flight_death->target==later_target&&flight_death->death);
+    CHECK(!flight_ledger.begin(context,*member,flight_source,later_target,.4f)); // actual contact once
+    const auto flight_save=flight_ledger.writer(context);CHECK(flight_save&&flight_save->at(4)==2);
+    const auto flight_read=ga::decode(flight_save->data(),flight_save->size());
+    CHECK(flight_read&&flight_read->entries.size()==2&&flight_read->entries.back()==*flight_death);
     ga::Snapshot full{context,{}};full.entries.reserve(ga::capacity);
     for(std::size_t i=0;i<ga::capacity;++i){auto row=*first;row.ordinal=i+1;full.entries.push_back(row);}
     ledger.begin_native_load();CHECK(ledger.restore({ga::Load::present,std::move(full)},context));

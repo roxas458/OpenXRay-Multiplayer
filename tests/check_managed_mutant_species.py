@@ -65,5 +65,6 @@ for lane in (world,preflight):
     assert 'now.entity->m_tClassID!=now.body->GetClassId()' in lane and 'CLSID_AI_BOAR' not in lane
     assert 'typeid(*now.entity)!=typeid(CSE_ALifeMonsterBase)' in lane and 'mutant_species::terminal(*now.body)' in lane
 flight=(root/'adapters/openxray16/managed_guest_flight_target.inc').read_text()
-assert 'expected.after_health<=0.f' in flight and 'OXRMP_CommitGuestCondition' in flight
-print('MANAGED_MUTANT_SPECIES_SOURCE_OK exact original boar/flesh/ordinary dog, closed actual stock condition, exact immediate terminal lifecycle; delayed remains nonlethal')
+assert 'OXRMP_CommitGuestCondition' in flight and 'complete_native_death(i,*death)' in flight and 'death_preflight(*now)' in flight
+assert 'expected.terminal()&&!death' in flight
+print('MANAGED_MUTANT_SPECIES_SOURCE_OK exact original boar/flesh/ordinary dog, closed actual stock condition and shared exact terminal lifecycle for immediate/paid flight')

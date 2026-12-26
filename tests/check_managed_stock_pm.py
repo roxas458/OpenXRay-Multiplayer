@@ -24,6 +24,6 @@ assert 'source_' not in capture
 for entry,limit in [('std::optional<TransferReceipt> move_unit(', 'public:'),('std::optional<TransferReceipt> transfer_one(', '// A precise inverse'),('std::optional<Withdrawal> begin_withdrawal(', 'bool restore_withdrawal(')]:
     at=ruck.index(entry);assert 'debit::supply(' in ruck[at:ruck.index(limit,at)]
 unlink=ruck[ruck.index('bool unlink('):];ordered(unlink,'shape(se_)','exact(*u.entity)','inv_.m_all.clear()','inv_.m_ruck.clear()','se_.children.clear()','u.local->parent(nullptr)','i.m_pInventory=nullptr','e.owner=nullptr','remove(e,*u.ticket)','u.born.retire()','units_.clear()')
-projection=source('managed_world_drop.hpp');assert 'world_drop::supported(kind)||!pending_inventory::managed_state(before)' in projection
+projection=source('managed_world_drop.hpp');assert '!supported(kind)||!pending_inventory::managed_state(before)' in projection
 profile=(root/'core/include/oxrmp/personal_profile.hpp').read_text();start=profile.index('inline State managed_starter()');starter=profile[start:profile.index('\n}',start)+2];assert 'Kind::pm' not in starter
 print('MANAGED_STOCK_PM_SOURCE_OK exact private native creation/snapshot/inverse and protected active slot; no PM supply operations')

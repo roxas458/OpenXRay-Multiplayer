@@ -403,7 +403,12 @@ bool CBulletManager::trajectory_check_error(Fvector& previous_position,'''),(b'#
                 // The paid flight may authorize only the sealed closed
                 // native target receiver; unsupported dynamic stops remain
                 // physical contacts without an invented HP/death effect.
+                // The native query has already returned and the nearest
+                // result is copied. Retire the other borrowed pointers now,
+                // before the exact terminal path may replace target physics.
+                storage.r_clear();
                 OXRMP_ProtectedDynamicContact(*flight,hit,data.collide_position,data.collide_time,RD);
+                hit.O=nullptr;
                 bullet.speed=0.f;
             }
             else
