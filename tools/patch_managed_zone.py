@@ -4,6 +4,8 @@ def edits(engine,prior):
     zone_header=engine/'src/xrGame/CustomZone.h'
     hairs=engine/'src/xrGame/HairsZone.cpp'
     hairs_header=engine/'src/xrGame/HairsZone.h'
+    radio=engine/'src/xrGame/RadioactiveZone.cpp'
+    radio_header=engine/'src/xrGame/RadioactiveZone.h'
     mosquito=engine/'src/xrGame/MosquitoBald.cpp'
     header=engine/'src/xrGame/MosquitoBald.h'
     def patch(path,changes):
@@ -211,6 +213,21 @@ void CHairsZone::Affect(SZoneObjectInfo* O)
     u32 m_oxrmp_secondary_frame{};
     u32 m_oxrmp_secondary_time{};
     bool m_oxrmp_secondary_completed{};''')]),
+        radio_header:patch(radio_header,[(b'    float nearest_shape_radius(SZoneObjectInfo* O);',b'    float nearest_shape_radius(SZoneObjectInfo* O);\n    float OXRMP_FieldPower(const CGameObject&,float nearest_radius);')]),
+        radio:patch(radio,[(b'void CRadioactiveZone::Affect(SZoneObjectInfo* O)',b'''float CRadioactiveZone::OXRMP_FieldPower(const CGameObject& target,float nearest_radius)
+{
+    Fvector pos;
+    XFORM().transform_tiny(pos,GetCForm()->getSphere().P);
+    return Power(target.Position().distance_to(pos),nearest_radius);
+}
+
+void CRadioactiveZone::Affect(SZoneObjectInfo* O)'''),
+            (b'''    Fvector pos;
+    XFORM().transform_tiny(pos, GetCForm()->getSphere().P);
+
+    Fvector dir = {0, 0, 0};
+    float power = Power(O->object->Position().distance_to(pos), nearest_shape_radius(O));''',b'''    Fvector dir = {0, 0, 0};
+    float power = OXRMP_FieldPower(*O->object,nearest_shape_radius(O));''')]),
         zone:patch(zone,[(b'#include "CustomZone.h"',b'#include "CustomZone.h"\n#include "managed_zone_hooks.hpp"\n#include <algorithm>\n#include <cmath>'),
             (b'bool CCustomZone::feel_touch_contact(IGameObject* O)',b'''bool CCustomZone::OXRMP_ManagedActivationReady(bool allow_secondary)
 {
@@ -238,7 +255,8 @@ void CHairsZone::Affect(SZoneObjectInfo* O)
     case ALife::eHitTypeBurn:
     case ALife::eHitTypeLightBurn:
     case ALife::eHitTypeChemicalBurn:
-    case ALife::eHitTypeShock: break;
+    case ALife::eHitTypeShock:
+    case ALife::eHitTypeRadiation: break;
     default: return false;
     }
     return true;
@@ -285,7 +303,8 @@ bool CCustomZone::OXRMP_ManagedPrimaryPulse(u32 frame, oxrmp::managed_zone_nativ
     case ALife::eHitTypeBurn:
     case ALife::eHitTypeLightBurn:
     case ALife::eHitTypeChemicalBurn:
-    case ALife::eHitTypeShock: break;
+    case ALife::eHitTypeShock:
+    case ALife::eHitTypeRadiation: break;
     default: return false;
     }
     pulse = {u32(m_iPreviousStateTime), u32(m_iStateTime), m_dwBlowoutExplosionTime, u16(m_eHitTypeBlowout),
@@ -299,7 +318,11 @@ bool CCustomZone::feel_touch_contact(IGameObject* O)'''),
         // protected companion is never entered in Feel::Touch or ObjectInfoMap.
         // A genuine current accepted contact contributes only the ordinary
         // native active flag. The original state machine owns all phase events.
-        if (!m_zone_flags.test(eZoneIsActive) && oxrmp::managed_zone_native::active_contact(*this))
+        // Radiation keeps a stock per-contact clock even when an ordinary
+        // actor already activated the zone. Observe its private contact on
+        // the SAME ordinary stock schedule after the actual contact census.
+        const bool oxrmp_radio=oxrmp::managed_zone_native::radioactive_contact(*this);
+        if (!m_zone_flags.test(eZoneIsActive) && (oxrmp_radio || oxrmp::managed_zone_native::active_contact(*this)))
             m_zone_flags.set(eZoneIsActive, TRUE);
 
         if (eZoneStateIdle == m_eZoneState)
@@ -344,7 +367,8 @@ bool CMosquitoBald::OXRMP_ManagedSecondaryPulse(u32 frame,oxrmp::managed_zone_na
     case ALife::eHitTypeBurn:
     case ALife::eHitTypeLightBurn:
     case ALife::eHitTypeChemicalBurn:
-    case ALife::eHitTypeShock: break;
+    case ALife::eHitTypeShock:
+    case ALife::eHitTypeRadiation: break;
     default: return false;
     }
     pulse = {u32(m_iPreviousStateTime), u32(m_iStateTime), m_dwBlowoutExplosionTime, u16(m_eHitTypeBlowout),

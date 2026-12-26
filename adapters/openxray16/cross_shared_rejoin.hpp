@@ -20,7 +20,7 @@ class CrossLoad final {
     personal::CheckpointKey loaded_key_{};
     std::optional<personal::CheckpointMember> saved_;
     std::thread::id thread_=std::this_thread::get_id();
-    static constexpr std::uint64_t deadline_ms=90000;
+    static constexpr auto deadline_ms=managed_rejoin_timing::native_load_ms;
     CrossLoad(const Context& old,personal::Guid campaign,personal::Binding member,std::string slot,std::uint64_t tag,std::uint64_t birth,std::uint64_t now)
         :source_(old.target),world_(old.owner.world),campaign_(campaign),member_(std::move(member)),transfer_(old.transfer),slot_(std::move(slot)),
          tag_(tag),old_epoch_(old.owner.epoch),old_level_(old.owner.level),old_birth_(birth),started_(now),actor_id_(old.owner.actor_id){}

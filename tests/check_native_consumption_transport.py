@@ -1,0 +1,23 @@
+"""Source-only exact new OV11 op9 native paid-use vocabulary and UI edge."""
+from pathlib import Path
+r=Path(__file__).resolve().parents[1]
+def read(n):return (r/n).read_text()
+def ordered(s,*tokens):
+    start=0
+    for token in tokens:
+        at=s.find(token,start);assert at>=0,token
+        start=at+len(token)
+c=read('core/include/oxrmp/native_guest_action.hpp')
+ordered(c,'pickup_tin,subscribe_consumption,consume_antirad,consume_bread,consume_sausage,consume_tin','consume_verb(Verb v)','consume_bit(Verb v)','consume_action(unsigned n)','std::optional<managed_metabolism::Snapshot> metabolism','metabolic_health','consume_mask{},native_consumed_code{},native_consumed_before{}','if(o.consume_mask>15','!managed_metabolism::valid(*o.metabolism)','if(o.native_consumed_code)','consume_from_code','o.native_extended_code||o.native_discharge||o.native_bandage_before','o.native_consumed_before>personal::capacity','+1u!=o.native_consumed_before','consume_available(Verb v','o.consume_mask&consume_bit(v)','action_available(Verb v','native_consumed_code!=consume_code(v)','o.status==Status::applied&&consume_verb(v)','capability(r.verb)||consume_verb(r.verb)','if(r.consumption&&!r.extended)','if(!r.consumption&&','consumption_candidate(unsigned attempt)','!previous.consumption&&next.consumption','consumption_receipt_follows','reply.consumption','request.ordinal==reply.ordinal','consume_available(request.verb,before)','consumption?55:extended?33','start(r.consumption?9:r.extended?8','if(r.consumption)','m.satiety_bits,m.radiation_bits,m.power_bits,m.max_power_bits','if(!ack){ack=read(d,n,9)','known_metabolism>1','out.value.metabolism=m')
+assert 'n!=header+5' in c
+n=read('net/src/native_guest_action_endpoint.inc');i=read('net/src/native_guest_action_impl.inc')
+ordered(n,'set_native_guest_consumption_host','mask>15','lease.same_lifetime','consumption_ready_mask=0','native_guest_role_current(lease)','consumption_ready_mask=mask','prior->consumption','native_guest_action_upgrade_attempts>=6','na::consumption_candidate(attempts)','value.consume_mask=0','!na::action_available(verb,*view)','action_consumption_mask(row.first,row.second,now)&na::consume_bit(a.pending->verb)','const na::Accepted accepted','!value.metabolism','!value.native_consumed_code')
+ordered(i,'action_consumption_mask','a.consumption_protocol&&!a.recovery','now-a.consumption_ready_at<std::chrono::milliseconds(250)','action_host_ack(peer,p,now)','value.consume_mask=value.metabolism','if(!a.consumption_protocol)','value.metabolism.reset()','na::Receipt{*ack','subscribe_consumption','a.consumption_protocol=true','req->ordinal!=a.seen+1','action_consumption_mask(e.peer,p,now)&na::consume_bit(req->verb)','consumption_receipt_follows')
+reg=read('adapters/openxray16/managed_medkit_registry.inc')
+ordered(reg,'managed_consumption_mask','verified_managed_motion_scope','acknowledged_motion','metabolism_known','wound_known','managed_medkit_inventory','body_native_exact(step)','wound_clock_current(step)','installed_recipe(na::extended_kinds[n])','preview_metabolism_supply','set_native_guest_consumption_host','if(na::consume_verb(verb))','managed_consumption_mask(h,lease,binding,*admitted)&na::consume_bit(verb)','medkit_request.emplace(accepted)','managed_medkit_step','medkit_current(h,lease,binding,step,&accepted)','live&&na::consume_verb(verb)','consume_managed_metabolism_supply(*live','native_consumed_code=na::consume_code(verb)','native_consumed_before=used.before_count','matches_verb(verb,outcome)','wound_capture_fault=true')
+assert 'outcome.metabolism=state.metabolism;outcome.metabolic_health=state.health' in reg
+panel=read('adapters/openxray16/managed_action_panel.hpp');ordered(panel,'consume_held_','action_available(verb,*view_)','consume_key(bool down)','if(consume_held_)return','consume_action(selected_)','allowed(verb)&&!queued_')
+view=read('adapters/openxray16/static_surface_native.inc');ordered(view,'SDL_SCANCODE_O','motion_receipt()||dialogue_.active()','SDL_SCANCODE_O)managed_actions_.consume_key(down)')
+display=read('adapters/openxray16/managed_action_display.hpp');assert all(x in display for x in ('Used (native effect confirmed)','O: use','Last native receipt: satiety','m.radiation_bits','m.power_bits'))
+fixture=read('tests/native_guest_action.cpp');assert all(x in fixture for x in ('wrong_consumed.value.native_consumed_before=1','wrong_consumed.value.metabolism.reset()','radiation_bits=0x7fc00000','older held O cannot replay','consumed_bytes[3]==9','old_consume.consumption=false'))
+print('NATIVE_CONSUMPTION_TRANSPORT_SOURCE_OK separate op9, exact per-owner recipe capability and native debit/V5 receipt, old op2–8 formats retained, O edge')

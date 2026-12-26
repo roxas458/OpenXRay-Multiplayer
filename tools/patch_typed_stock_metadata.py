@@ -40,7 +40,14 @@ def edits(engine,prior):
     const auto& OXRMP_MapDeferredDestroy() const noexcept { return m_deffered_destroy_queue; }
     void ResetStorage() { m_locations = nullptr; }''')
     change('map_location.h','    u16 ObjectID() { return m_objectID; }','''    const CSE_ALifeDynamicObject* OXRMP_MapOwnerEntity() const noexcept { return m_owner_se_object; }
+    const CMapSpotPointer* OXRMP_MapPointer(unsigned group) const noexcept
+    {
+        switch (group) { case 0: return m_level_spot_pointer; case 1: return m_minimap_spot_pointer; case 2: return m_complex_spot_pointer; default: return nullptr; }
+    }
+    const char* OXRMP_MapBorderName(unsigned index) const noexcept { return index < 6 ? m_spot_border_names[index].c_str() : nullptr; }
     u16 ObjectID() { return m_objectID; }''')
+    change('map_spot.h','    CMapLocation* MapLocation() { return m_map_location; }','''    const CMapLocation* OXRMP_MapLocationOwner() const noexcept { return m_map_location; }
+    CMapLocation* MapLocation() { return m_map_location; }''')
     change('GameObject.h','    void clear_callbacks() const;',
            '    // Read-only witness; never create a callback slot to inspect one.\n    bool OXRMP_NoBoundCallback(GameObject::ECallbackType type) const noexcept;\n    void clear_callbacks() const;')
     change('../xrServerEntities/character_info.h','    shared_str Profile() const;','''    const shared_str& OXRMP_SpecificCharacterId() const noexcept { return m_SpecificCharacterId; }

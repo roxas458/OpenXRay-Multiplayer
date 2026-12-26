@@ -11,6 +11,7 @@ namespace oxrmp::guest_motion {struct SolvedBody;}
 namespace oxrmp::managed_projectile {struct Impact;}
 namespace oxrmp::managed_zone_damage {struct Impact;}
 namespace oxrmp::managed_scripted_emission {struct Readback;}
+namespace oxrmp::managed_consumable {struct Recipe;}
 #endif
 #include <thread>
 #include <array>
@@ -82,7 +83,7 @@ class HostParticipant final {
     bool prepare_damage_bones();
     bool prepare_projectile_damage();
     bool prepare_melee_damage();
-    bool prepare_zone_damage();
+    bool prepare_zone_damage(ALife::EHitType);
     bool apply_zone_damage(const managed_zone_damage::Impact&);
     bool scripted_emission_ready();
     bool apply_scripted_emission(float,managed_scripted_emission::Readback&);
@@ -94,6 +95,8 @@ class HostParticipant final {
     bool advance_wound_clock(u64 step)noexcept;
     std::optional<managed_metabolism::Snapshot> capture_metabolism(u64 step)const noexcept;
     bool restore_metabolism(u64 step,const managed_metabolism::Snapshot&)noexcept;
+    std::optional<managed_metabolism::SupplyEffect> preview_metabolism_supply(u64 step,const managed_consumable::Recipe&)const noexcept;
+    bool apply_metabolism_supply(u64 step,const managed_consumable::Recipe&,const managed_metabolism::SupplyEffect&)noexcept;
     bool metabolism_clock_bound_{}; // shared genuine wound/game clock, no independent time source
     bool wound_clock_current(u64 step)const noexcept{return wound_clock_bound_&&wound_clock_step_==step;}
     u64 wound_clock_step_{},wound_clock_game_{};

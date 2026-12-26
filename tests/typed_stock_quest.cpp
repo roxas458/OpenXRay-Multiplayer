@@ -178,12 +178,15 @@ int main(){
     // Separate actual new-map stock factory: no preexisting mark of that
     // quest. The original constructor may resolve its exact enum once;
     // native caller must then witness a genuinely new exact roster row.
-    int factory_entity=0,spot_xml=0,spot_node=0,enum_vm=0,enum_class=0,enum_meta=0,enum_index=0,ref_node=0;
+    int factory_entity=0,spot_xml=0,spot_node=0,factory_node=0,enum_vm=0,enum_class=0,enum_meta=0,enum_index=0,ref_node=0,border_node=0,widget=0;
     tq::TaskMapGrant map_grant{};map_grant.source=map.source;map_grant.story=map.story;map_grant.object=map.object;
     map_grant.entity=map.entity;map_grant.factory=&other_marker;map_grant.factory_entity=&factory_entity;
     map_grant.manager=map.manager;map_grant.rows=map.rows;map_grant.spot_xml=&spot_xml;map_grant.spot_node=&spot_node;
     map_grant.enum_vm=&enum_vm;map_grant.enum_class=&enum_class;map_grant.enum_meta=&enum_meta;map_grant.enum_index=&enum_index;
-    map_grant.visuals=1;map_grant.references[0]="stock_template";map_grant.reference_nodes[0]=&ref_node;
+    map_grant.groups=1;map_grant.visuals=1;map_grant.references[0]="stock_template";map_grant.reference_nodes[0]=&ref_node;
+    map_grant.references[2]="level_map_spot_border";map_grant.reference_nodes[2]=&border_node;
+    map_grant.factory_type=map.source.type;map_grant.factory_spot_node=&spot_node;map_grant.factory_object=12;map_grant.factory_parts[0]=&widget;
+    map_grant.source_hint="task hint";map_grant.factory_hint="task hint";
     auto mapped_grant=s;mapped_grant.definition.map_grant=map_grant;CHECK(tq::valid(mapped_grant));
     auto wrong_grant=mapped_grant;wrong_grant.definition.map_grant->reference_nodes[0]=nullptr;CHECK(!tq::valid(wrong_grant));
     wrong_grant=mapped_turn;wrong_grant.definition.map_grant=map_grant;CHECK(!tq::valid(wrong_grant));
@@ -191,6 +194,28 @@ int main(){
     CHECK(marker::grant_factory(map_grant,mapped_grant.definition.task,factory_before));
     auto factory_after=factory_before;factory_after.rows.push_back({&map_marker,12,map.source.type,mapped_grant.definition.task,true,true,false});
     CHECK(marker::exact_marker_added(map_grant,map,mapped_grant.definition.task,factory_before,factory_after));
+    // Distinct actual factory type with the same exact live constructor
+    // layout. The *new* stock row must retain the original task source type,
+    // not inherit the factory's label or be a copied widget.
+    auto alias_grant=map_grant;alias_grant.factory_type="other_original_spot";alias_grant.factory_spot_node=&factory_node;alias_grant.factory_hint="different factory hint";
+    alias_grant.factory_store=true;
+    CHECK(tq::valid(alias_grant));
+    auto alias_before=factory_before;alias_before.rows.front().type=alias_grant.factory_type;
+    CHECK(!marker::grant_factory(alias_grant,mapped_grant.definition.task,factory_before));
+    CHECK(marker::grant_factory(alias_grant,mapped_grant.definition.task,alias_before));
+    auto alias_after=alias_before;alias_after.rows.push_back({&map_marker,12,map.source.type,mapped_grant.definition.task,true,true,false});
+    CHECK(marker::exact_marker_added(alias_grant,map,mapped_grant.definition.task,alias_before,alias_after));
+    auto copied_type=alias_after;copied_type.rows.back().type=alias_grant.factory_type;
+    CHECK(!marker::exact_marker_added(alias_grant,map,mapped_grant.definition.task,alias_before,copied_type));
+    auto inconsistent_alias=alias_grant;inconsistent_alias.factory_spot_node=&spot_node;CHECK(!tq::valid(inconsistent_alias));
+    inconsistent_alias=alias_grant;inconsistent_alias.factory_parts[0]=nullptr;CHECK(!tq::valid(inconsistent_alias));
+    inconsistent_alias=alias_grant;inconsistent_alias.references[2].clear();inconsistent_alias.reference_nodes[2]=nullptr;CHECK(!tq::valid(inconsistent_alias));
+    auto alias_snapshot=mapped_grant;alias_snapshot.definition.map_grant=alias_grant;
+    tq::Gate alias_gate;auto alias_offer=alias_gate.publish(alias_snapshot,now);CHECK(alias_offer);
+    auto replaced_layout=alias_snapshot;replaced_layout.definition.map_grant->factory_hint="changed source";
+    CHECK(tq::valid(replaced_layout)&&!alias_gate.take(alias_offer->token,replaced_layout,now));
+    alias_offer=alias_gate.publish(alias_snapshot,now);CHECK(alias_offer);
+    auto alias_receipt=alias_gate.take(alias_offer->token,alias_snapshot,now);CHECK(alias_receipt&&alias_gate.finish(*alias_receipt,scope,granted(),bags));
     auto changed_factory=factory_before;changed_factory.rows.front().owner=mapped_grant.definition.task;
     CHECK(!marker::grant_factory(map_grant,mapped_grant.definition.task,changed_factory));
     auto false_add=factory_after;false_add.rows.front().actual=false;CHECK(!marker::exact_marker_added(map_grant,map,mapped_grant.definition.task,factory_before,false_add));

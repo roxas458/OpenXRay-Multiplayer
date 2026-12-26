@@ -104,12 +104,16 @@ std::optional<native_guest_actor::View> Endpoint::native_guest_actor_view(const 
 bool Endpoint::request_native_guest_game(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant){
     using namespace native_guest_actor;
     const auto own=native_guest_actor_view(verified,local,grant);
-    if(!own||!p_->remote||!probe_control_room(p_->remote))return false;
+    if(!own||!p_->remote||p_->native_guest_game_mirror.retired())return false;
     GameFrame f{GameOp::subscribe,verified.token,grant,own->world,own->sequence,0,game_identity(*own),{}};
+    const auto now=Clock::now();
     if(p_->native_guest_game_request){const auto& old=*p_->native_guest_game_request;
-        return old.token==f.token&&old.grant==f.grant&&old.world==f.world&&old.identity==f.identity;}
-    if(!send_bytes(p_->remote,game_wire::encode(f)))return false;
-    p_->native_guest_game_request=f;return true;
+        if(!(old.token==f.token&&old.grant==f.grant&&old.world==f.world&&old.identity==f.identity))return false;
+        if(p_->native_guest_game_mirror.sequence()||p_->native_guest_game_attempts>=4||
+           now-p_->native_guest_game_requested_at<std::chrono::milliseconds(500))return true;
+    }
+    if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,game_wire::encode(f)))return bool(p_->native_guest_game_request);
+    p_->native_guest_game_request=f;p_->native_guest_game_requested_at=now;++p_->native_guest_game_attempts;return true;
 }
 std::optional<native_guest_actor::GameView> Endpoint::native_guest_game_view(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant)const{
     using namespace native_guest_actor;
@@ -178,6 +182,7 @@ native_agent_roster::View Endpoint::native_agent_roster_view(const bootstrap::Of
     return p_->native_agent_roster_mirror.fresh(Clock::now());
 }
 
+#include "native_world_props_endpoint.inc"
 #include "native_guest_role_endpoint.inc"
 
 bool Endpoint::request_native_visual_scene(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant){

@@ -25,6 +25,18 @@ struct NativeGuestStage {
     std::uint32_t sequence{};
     Clock::time_point verified_at{},sent_at{};
     bool retired=false,withdrawn=false;
+    struct WorldPropsStage{
+        std::optional<native_world_props::Scope> request;
+        struct Pending{
+            native_world_props::Scope scope;
+            native_world_props::Rows rows;
+            Clock::time_point source_at{},started{};
+            std::uint16_t source_age{};std::uint8_t index{};
+        };
+        std::optional<Pending> pending;
+        std::optional<native_world_props::Rows> last;
+        std::uint32_t sequence{};bool complete{},sent_incomplete{};Clock::time_point sent{};
+    } world_props;
     struct GameStage {
         bool requested=false,retired=false,withdrawn=false;
         std::optional<native_guest_actor::GameClock> last;
@@ -66,9 +78,9 @@ struct NativeGuestStage {
         std::deque<std::pair<Clock::time_point,native_guest_dialogue::Event>> events;
     } dialogue;
     struct ActionStage {
-        bool subscribed{},handling{},pickup_protocol{},supply_protocol{},box_protocol{},weapon_protocol{},combat_protocol{},treatment_protocol{},flight_protocol{},extended_protocol{},flight_ready{},recovery{};std::uint32_t seen{};
-        Clock::time_point combat_ready_at{},treatment_ready_at{},extended_ready_at{};std::uint64_t discharge_highwater{};
-        std::uint8_t extended_ready_mask{};
+        bool subscribed{},handling{},pickup_protocol{},supply_protocol{},box_protocol{},weapon_protocol{},combat_protocol{},treatment_protocol{},flight_protocol{},extended_protocol{},consumption_protocol{},flight_ready{},recovery{};std::uint32_t seen{};
+        Clock::time_point combat_ready_at{},treatment_ready_at{},extended_ready_at{},consumption_ready_at{};std::uint64_t discharge_highwater{};
+        std::uint8_t extended_ready_mask{},consumption_ready_mask{};
         Clock::time_point received{};
         std::optional<native_guest_action::Request> pending,deferred,receipt_request;
         std::optional<native_guest_action::Outcome> initial;
@@ -179,6 +191,7 @@ void revoke_probes(){
     native_guest_dialogue_host_events.clear();native_guest_dialogue_enabled=false;native_guest_dialogue_host_seq=0;
     native_guest_action_enabled=false;
     native_ground_rows.reset();native_ground_sampled={};
+    native_world_props_source.reset();native_world_props_world=0;native_world_props_sampled={};
     native_atmosphere_source.reset();native_atmosphere_world=0;native_atmosphere_sampled={};
     native_managed_combat_rows.clear();native_managed_combat_sampled={};native_combat_shots.clear();native_combat_shot_serial=0;
     corpse_image.reset();corpse_sampled={};corpse_observed={};
@@ -396,6 +409,7 @@ void flush_probes(Clock::time_point now){
             case probe_scene_schedule::Stream::atmosphere:return flush_native_atmosphere(peer,m,now);
             case probe_scene_schedule::Stream::combat:return flush_native_combat(peer,m,now);
             case probe_scene_schedule::Stream::perception:return flush_native_npc_perception(peer,m,now);
+            case probe_scene_schedule::Stream::world_props:return flush_native_world_props(peer,m,now);
             case probe_scene_schedule::Stream::end:break;
             }
             return false;

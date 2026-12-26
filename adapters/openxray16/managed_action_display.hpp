@@ -26,6 +26,8 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     else if(view->status==na::Status::waiting)text=journal_view::tr(ru,"Supply action: waiting for host",u8"Предмет: ожидание ответа хоста");
     else if(view->status==na::Status::recovery)text=journal_view::tr(ru,"Supply action unresolved; do not repeat",u8"Действие не подтверждено; не повторяйте");
     else if(view->status==na::Status::denied||view->status==na::Status::stale)text=journal_view::tr(ru,"Supply action refused",u8"Действие с предметом отклонено");
+    else if(verb&&na::consume_verb(*verb)&&view->status==na::Status::applied&&view->native_consumed_code==na::consume_code(*verb))
+        text=extended_label(ru,na::consume_index(*verb))+" | "+journal_view::tr(ru,"Used (native effect confirmed)",u8"Использовано (штатный эффект подтверждён)");
     else if(verb&&na::extended_verb(*verb)&&view->status==na::Status::applied&&view->native_extended_code==na::extended_code(*verb))
         text=extended_label(ru,na::extended_index(*verb))+" | "+(na::extended_drop(*verb)?
             journal_view::tr(ru,"Dropped",u8"Выброшено"):journal_view::tr(ru,"Picked up",u8"Подобрано"));
@@ -74,14 +76,21 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     if(view->capabilities&na::refresh_weapon_cap)line(journal_view::tr(ru,"U: refresh personal inventory",u8"U: обновить личный инвентарь"),115.f+6.f*spacing);
     if((view->capabilities&na::flight_pm_cap)&&na::weapon_available(na::Verb::fire_pm_flight,*view))line(journal_view::tr(ru,"LMB: experimental PM (flight; hit may be unconfirmed)",u8"ЛКМ: ПМ (эксперимент; попадание может быть не подтверждено)"),115.f+7.f*spacing);
     else if((view->capabilities&na::fire_pm_cap)&&na::weapon_available(na::Verb::fire_pm,*view))line(journal_view::tr(ru,"LMB: experimental PM (supported nonlethal boar hit only)",u8"ЛКМ: ПМ (эксперимент; только несмертельное попадание в кабана)"),115.f+7.f*spacing);
-    if(view->extended.known&&(view->capabilities&na::extended_direction_caps)&&view->extended_mask){
+    if(view->extended.known&&((view->capabilities&na::extended_direction_caps)||view->consume_mask)&&(view->extended_mask|view->consume_mask)){
         const auto selected=panel.selected_extended();const auto drop=na::extended_action(selected,true),pick=na::extended_action(selected,false);
-        if(selected<view->extended.counts.size()&&(view->extended_mask&na::extended_bit(drop))){
+        if(selected<view->extended.counts.size()&&((view->extended_mask|view->consume_mask)&na::extended_bit(drop))){
             auto extra=extended_label(ru,selected)+": "+std::to_string(view->extended.counts[selected])+" | "+journal_view::tr(ru,"C: select supply",u8"C: выбрать предмет");
             if((view->capabilities&na::drop_extended_cap)&&na::extended_available(drop,*view))extra+=" | "+journal_view::tr(ru,"Z: drop",u8"Z: выбросить");
             if((view->capabilities&na::pickup_extended_cap)&&na::extended_available(pick,*view))extra+=" | "+journal_view::tr(ru,"L: pick up nearby",u8"L: подобрать рядом");
+            if(na::consume_available(na::consume_action(selected),*view))extra+=" | "+journal_view::tr(ru,"O: use",u8"O: использовать");
             line(std::move(extra),115.f+8.f*spacing);
         }
+    }
+    if(view->metabolism){
+        const auto& m=*view->metabolism;auto perc=[](std::uint32_t word){return std::to_string(int(managed_wound::value(word)*100.f+.5f));};
+        line(journal_view::tr(ru,"Last native receipt: satiety ",u8"Ответ хоста: сытость ")+perc(m.satiety_bits)+"% | "+
+            journal_view::tr(ru,"radiation ",u8"радиация ")+perc(m.radiation_bits)+"% | "+
+            journal_view::tr(ru,"power ",u8"выносливость ")+perc(m.power_bits)+"% | "+journal_view::tr(ru,"HP ",u8"здоровье ")+std::to_string((view->metabolic_health+5u)/10u)+"%",115.f+9.f*spacing);
     }
     font->SetColor(old);
 }

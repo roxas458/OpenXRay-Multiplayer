@@ -21,4 +21,15 @@ inline std::optional<Snapshot> capture(float satiety,float radiation,float power
     Snapshot m{managed_wound::bits(satiety),managed_wound::bits(radiation),managed_wound::bits(power),managed_wound::bits(max_power)};
     return valid(m)?std::optional<Snapshot>{m}:std::nullopt;
 }
+// A local expected effect is compared to the exact actual native result
+// before the corresponding paid item transaction can report success.
+struct SupplyEffect {
+    Snapshot metabolism;
+    managed_wound::Snapshot wounds;
+    std::uint32_t health_bits{};
+    bool operator==(const SupplyEffect& x)const noexcept{
+        return metabolism==x.metabolism&&wounds==x.wounds&&health_bits==x.health_bits;
+    }
+};
+
 }

@@ -16,7 +16,7 @@ skin=base.split('void CBaseMonster::OXRMP_StockSkin',1)[1].split('bool CBaseMons
 for token in ('hit_power *= d_hit_power','hit_power *= m_fHitFracMonster','pHDS->add_wound = false'):
     assert token in skin,token
 plan=base.split('bool CBaseMonster::OXRMP_PlanGuestCondition',1)[1].split('oxrmp::managed_projectile::MutantCommit CBaseMonster::OXRMP_CommitGuestCondition',1)[0]
-for token in ('typeid(*this)!=typeid(CAI_Boar)','m_critical_wound_threshold>=0.f','story_id()!=INVALID_STORY_ID','OXRMP_NoCombatCallbacks()','OXRMP_StockSkin(&hit)','if (hit.add_wound) return false','CDamageManager::HitScale','OXRMP_PreviewMutantNoWound'):
+for token in ('mutant_species::ready(*this)','m_critical_wound_threshold>=0.f','story_id()!=INVALID_STORY_ID','OXRMP_NoCombatCallbacks()','OXRMP_StockSkin(&hit)','if (hit.add_wound) return false','CDamageManager::HitScale','OXRMP_PreviewMutantNoWound'):
     assert token in plan,token
 preview=cond.split('bool CEntityCondition::OXRMP_PreviewMutantNoWound(',1)[1].split('bool CEntityCondition::OXRMP_CommitMutantNoWound',1)[0]
 for token in ('typeid(*this)!=typeid(CEntityCondition)','m_pWho || m_iWhoID','!m_WoundVector.empty()','m_fDeltaHealth!=0.f','m_fDeltaPower!=0.f','m_booster_influences.empty()','ItemFromSlot(OUTFIT_SLOT)','GetHitImmunity(ALife::eHitTypeFireWound)','m_fKillHitTreshold','m_fLastChanceHealth','MIN_HEALTH'):
@@ -43,4 +43,4 @@ composite=(root/'adapters/openxray16/managed_guest_discharge_native.inc').read_t
 composite=composite[composite.index('static DischargeOutcome execute('):]
 assert composite.index('TargetReceiver::reserve(')<composite.index('TargetReceiver::apply(')<composite.index('settle(std::move(receipt))')<composite.index('managed_attribution_commit(')
 assert 'GE_HIT(' not in composite and 'KillEntity(' not in composite
-print('Pinned native boar condition: exact stock skin/bone/HP-power path, no wound or raw killer callback, exact composite stock receiver only')
+print('Pinned native closed ordinary mutant condition: exact stock skin/bone/HP-power path, no wound or raw killer callback, exact composite stock receiver only')

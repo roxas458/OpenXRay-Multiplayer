@@ -13,7 +13,7 @@ path=engine/'src/xrGame/Level_Bullet_Manager.cpp'
 body=patched[path].decode()
 header=patched[engine/'src/xrGame/Level_Bullet_Manager.h'].decode()
 issuer=body.split('CBulletManager::OXRMP_ManagedDischarge(',1)[1].split('bool CBulletManager::OXRMP_ManagedFirstContact(',1)[0]
-for token in ('guest_transaction_current(source,tx)','probe_guest_target(source,actual)','OXRMP_ManagedFirstContactTrial(trial','typeid(*body)!=typeid(CAI_Boar)','in_solid_state()','LL_GetBoneInstance(target->bone).mTransform','test_callback(ray,hit.O,&data)','ObjectHit(&stock_hit,&trial','trial.speed!=0.f','trial.flags.ricochet_was','rechecked->same(*target)','SHit impact(stock_hit.power,direction,nullptr','stock_hit.impulse','oxrmp_next_guest_discharge_serial()','new mp::MutantImpact(*target,impact,serial,tx)'):
+for token in ('guest_transaction_current(source,tx)','probe_guest_target(source,actual)','OXRMP_ManagedFirstContactTrial(trial','mutant_species::ready(*body)','in_solid_state()','LL_GetBoneInstance(target->bone).mTransform','test_callback(ray,hit.O,&data)','ObjectHit(&stock_hit,&trial','trial.speed!=0.f','trial.flags.ricochet_was','rechecked->same(*target)','SHit impact(stock_hit.power,direction,nullptr','stock_hit.impulse','oxrmp_next_guest_discharge_serial()','new mp::MutantImpact(*target,impact,serial,tx)'):
     assert token in issuer,token
 order=('OXRMP_ManagedFirstContactTrial(trial','test_callback(ray,hit.O,&data)','ObjectHit(&stock_hit,&trial','trial.speed!=0.f','rechecked->same(*target)','new mp::MutantImpact')
 assert list(map(issuer.index,order))==sorted(map(issuer.index,order))

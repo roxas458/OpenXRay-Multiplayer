@@ -10,6 +10,7 @@
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
 #include "prepared_guest_scene_rows.hpp"
 #include "native_ground_display.hpp"
+#include "native_world_props_display.hpp"
 #include "prepared_guest_view_contract.hpp"
 #include "persistent_guest_frontend.hpp"
 #include "xrEngine/GameFont.h"
@@ -285,6 +286,7 @@ class Scene final {
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
     std::string aimed_name_;std::optional<native_npc_perception::Row> aimed_perception_;u32 aimed_frame_=u32(-1);
     native_ground_display::Pool ground_;
+    native_world_props::Pool world_props_;
     void choose_npc_name(const Endpoint& peer,const bootstrap::Offer& verified){
         aimed_name_.clear();aimed_perception_.reset();aimed_frame_=u32(-1);
         if(!g_pGameLevel||!Level().game)return;
@@ -306,6 +308,7 @@ class Scene final {
         for(const auto& [id,e]:deaths_)test(e.mesh.get(),0,0);
         for(const auto& [id,e]:corpses_)test(e.mesh.get(),0,0);
         for(const auto& [id,e]:pool_)test(e.mesh.get(),id,e.model);
+        (void)world_props_.registered([&](auto,auto,auto* mesh){test(mesh,0,0);return true;});
         if(!aimed)return;
         collide::rq_result blocker{};
         if(Level().ObjectSpace.RayPick(eye,direction,closest+.01f,collide::rqtStatic,blocker,nullptr))return;
@@ -317,7 +320,7 @@ class Scene final {
     std::uint64_t last_reported_=0,last_host_reported_=0,last_companion_reported_=0,last_corpse_reported_=0,shot_seen_=0;
     void clear_presentation(){pool_.clear();companions_.clear();deaths_.clear();corpses_.clear();host_={};roster_frame_=u32(-1);
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        aimed_name_.clear();aimed_perception_.reset();aimed_frame_=u32(-1);ground_.clear();
+        aimed_name_.clear();aimed_perception_.reset();aimed_frame_=u32(-1);ground_.clear();world_props_.clear();
 #endif
     }
     void withdraw_view(){clear_presentation();camera_track_={};camera_valid_=false;}
@@ -605,7 +608,7 @@ public:
     std::optional<std::vector<const ISpatial*>> registered_rows(const Endpoint& peer,const bootstrap::Offer& verified)const{
         namespace sr=guest_actor::scene_rows;
         static_assert(sr::max_rows>=sr::max_native_living+visual_overlay::max_rows+corpse_pose::max_rows+
-            1+observer_scene::max_others+ground_loot::max_drops,"complete bounded native spatial budget");
+            1+observer_scene::max_others+ground_loot::max_drops+native_world_props::max_rows,"complete bounded native spatial budget");
         const auto ticket=peer.dropin_offer();const auto link=peer.dropin_link_lifetime();
         if(!token_||!(*token_==verified.token)||!link_.same(link)||!ticket||!bootstrap::same(*ticket,verified)||!peer.dropin_snapshot_complete()||
            !g_pGameLevel||!Level().game||native_level_!=g_pGameLevel||native_persistent_!=g_pGamePersistent||native_renderer_!=GEnv.Render)return {};
@@ -623,6 +626,7 @@ public:
         for(const auto& [id,e]:deaths_)if(!current_life(id,LifePhase::dying)||!add(sr::Kind::dying,id,e.model,e.mesh.get()))return {};
         for(const auto& [id,e]:corpses_)if(!current_life(id,LifePhase::corpse)||!add(sr::Kind::corpse,id,e.pose?e.pose->model:0,e.mesh.get()))return {};
         if(!ground_.registered([&](std::uint32_t id,std::uint64_t model,auto* mesh){return add(sr::Kind::ground,id,model,mesh);}))return {};
+        if(!world_props_.registered([&](std::uint64_t id,std::uint64_t model,auto* mesh){return add(sr::Kind::prop,id,model,mesh);}))return {};
         return owned.pointers();
     }
 #endif
@@ -660,6 +664,8 @@ public:
         // persistent owner. Never feed stock or old projected pickup logic.
         if(Level().game)ground_.update(peer.native_ground_scene_view(verified),Device.vCameraPosition,Level().ObjectSpace.GetBoundingVolume(),created);
         else ground_.clear();
+        if(Level().game)world_props_.update(peer.native_world_props_view(verified),Device.vCameraPosition,Level().ObjectSpace.GetBoundingVolume(),created);
+        else world_props_.clear();
 #endif
         const auto main=submitted_host_.load(std::memory_order_relaxed);
         if(main&&!last_host_reported_){Msg("OXRMP: spectator first native host player main-pass visual submission");last_host_reported_=main;}

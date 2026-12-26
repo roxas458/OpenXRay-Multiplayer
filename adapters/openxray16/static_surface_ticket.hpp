@@ -151,14 +151,15 @@ public:
         if(!native_game_requested())return false;
         bool sent=false;
         if(!visit_native_actor(grant,[&](const auto&,const auto&,const auto&,const personal::Binding& local,const auto&,const auto&){
-            // Retry only before the Endpoint accepted the local subscription;
-            // never enqueue a second request or reuse another grant.
-            if(!game_sent_)game_sent_=socket_->request_native_guest_game(offer_,local,grant);
+            // Endpoint owns bounded same-owner read-only retries until an
+            // actual received clock image. Never retry an action or another grant.
+            game_sent_=socket_->request_native_guest_game(offer_,local,grant);
             // Optional OV3 metadata; absence on older host never blocks the
             // actual OV2/Game resource. Only exact same native owner requests.
             // Each optional subscription owns its bounded, exact-owner retry.
             socket_->request_native_npc_identity(offer_,local,grant);
             socket_->request_native_agent_roster(offer_,local,grant);
+            if(native_persistent_requested())socket_->request_native_world_props(offer_,local,grant);
             if(!visual_scene_sent_)visual_scene_sent_=socket_->request_native_visual_scene(offer_,local,grant);
             if(!atmosphere_sent_)atmosphere_sent_=socket_->request_native_atmosphere(offer_,local,grant);
             if(!combat_sent_)combat_sent_=socket_->request_native_combat(offer_,local,grant);
@@ -182,7 +183,7 @@ public:
         if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_))return false;
         bool sent=false;return visit_native_game(grant,[&](const auto&,const auto&,const auto&,const personal::Binding& local,const auto&,const auto&,const auto&){
             sent=socket_->request_native_guest_role(offer_,local,grant,owner);
-            if(sent&&!solved_body_sent_)solved_body_sent_=socket_->request_native_solved_body(offer_,local,grant,owner);
+            if(sent)solved_body_sent_=socket_->request_native_solved_body(offer_,local,grant,owner);
         })&&sent;
     }
     // Called inside visit_native_game's exact current owner callback. Do not

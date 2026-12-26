@@ -13,7 +13,7 @@ ordered(match,'candidate(', 'token==old.socket','same_baseline(', 'token.session
 runner=read('adapters/openxray16/static_surface_native.inc')
 runner=runner[runner.index('class RejoinRunner final'):]
 ordered(runner,'loading||disconnect_requested','flow_.busy()','surface_current()', 'take_surface()', 'authorize_rejoin(', 'queue(')
-ordered(runner,'configured_binding(', 'managed_rejoin::candidate(', 'durable_returning(', 'retry_.attempt(', 'probe_.require_candidate(', 'flow_.start(')
+ordered(runner,'configured_binding(', 'managed_rejoin::candidate(', 'retry_.nominate(', 'returning_status(', 'retry_.attempt(', 'probe_.require_candidate(', 'flow_.start(')
 ticket=read('adapters/openxray16/static_surface_ticket.hpp')
 auth=ticket[ticket.index('bool authorize_rejoin('):ticket.index('bool authorize_initial_pairing(')]
 ordered(auth,'current()', 'local_binding()', 'candidate(', 'matches(', 'durable_returning(', 'required_rejoin_member_=', 'retry.complete(')

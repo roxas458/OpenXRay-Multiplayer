@@ -100,10 +100,17 @@ struct TaskMapGrant{
     const void* entity{};const void* factory{};const void* factory_entity{};const void* manager{};const void* rows{};
     const void* spot_xml{};const void* spot_node{};
     const void* enum_vm{};const void* enum_class{};const void* enum_meta{};const void* enum_index{};
-    unsigned visuals{};
-    std::array<std::string,6> references{};
-    std::array<const void*,6> reference_nodes{};
-    bool operator==(const TaskMapGrant& b)const{return std::tie(source,story,object,entity,factory,factory_entity,manager,rows,spot_xml,spot_node,enum_vm,enum_class,enum_meta,enum_index,visuals,references,reference_nodes)==std::tie(b.source,b.story,b.object,b.entity,b.factory,b.factory_entity,b.manager,b.rows,b.spot_xml,b.spot_node,b.enum_vm,b.enum_class,b.enum_meta,b.enum_index,b.visuals,b.references,b.reference_nodes);}
+    unsigned groups{},visuals{};
+    // Per stock level/mini/complex group: spot, pointer, active border,
+    // inactive border. All paths and installed XML nodes must match the
+    // real factory layout, even if its native location type name differs.
+    std::array<std::string,12> references{};
+    std::array<const void*,12> reference_nodes{};
+    std::string factory_type;const void* factory_spot_node{};std::uint16_t factory_object=UINT16_MAX;
+    std::array<const void*,6> factory_parts{}; // actual native spot/pointer widgets, never copied
+    std::string source_hint,factory_hint;
+    bool source_store{},source_no_offline{},factory_store{},factory_no_offline{};
+    bool operator==(const TaskMapGrant& b)const{return std::tie(source,story,object,entity,factory,factory_entity,manager,rows,spot_xml,spot_node,enum_vm,enum_class,enum_meta,enum_index,groups,visuals,references,reference_nodes,factory_type,factory_spot_node,factory_object,factory_parts,source_hint,factory_hint,source_store,source_no_offline,factory_store,factory_no_offline)==std::tie(b.source,b.story,b.object,b.entity,b.factory,b.factory_entity,b.manager,b.rows,b.spot_xml,b.spot_node,b.enum_vm,b.enum_class,b.enum_meta,b.enum_index,b.groups,b.visuals,b.references,b.reference_nodes,b.factory_type,b.factory_spot_node,b.factory_object,b.factory_parts,b.source_hint,b.factory_hint,b.source_store,b.source_no_offline,b.factory_store,b.factory_no_offline);}
 };
 struct Definition{
     Kind kind{};std::string dialogue,phrase,give_info,task,complete_info,label;
@@ -136,11 +143,29 @@ inline bool valid(const TaskMap& map){
 inline bool valid(const TaskMapGrant& grant){
     if(!valid(grant.source)||grant.story==UINT32_MAX||!grant.object||grant.object==UINT16_MAX||!grant.entity||!grant.factory||!grant.factory_entity||
        !grant.manager||!grant.rows||!grant.spot_xml||!grant.spot_node||!grant.enum_vm||!grant.enum_class||!grant.enum_meta||!grant.enum_index||
-       grant.factory==grant.entity||grant.factory==grant.factory_entity||grant.factory==grant.manager||grant.factory==grant.rows||!grant.visuals||(grant.visuals&~7u))return false;
-    for(std::size_t i=0;i<grant.references.size();++i){
-        if(grant.references[i].empty()){if(grant.reference_nodes[i])return false;}
-        else if(!id(grant.references[i])||!grant.reference_nodes[i])return false;
-        if(!(i&1u)&&bool(grant.reference_nodes[i])!=bool(grant.visuals&(1u<<(i/2))))return false;
+       grant.factory==grant.entity||grant.factory==grant.factory_entity||grant.factory==grant.manager||grant.factory==grant.rows||
+       !id(grant.factory_type)||grant.factory_type.find(':')!=std::string::npos||grant.source.type.find(':')!=std::string::npos||!grant.factory_spot_node||grant.factory_object==UINT16_MAX||
+       (grant.factory_type==grant.source.type)!=(grant.factory_spot_node==grant.spot_node)||!grant.visuals||(grant.groups&~7u)||(grant.visuals&~grant.groups))return false;
+    const auto hint=[](std::string_view value){
+        if(value.size()>journal_description_max)return false;
+        for(const unsigned char c:value)if(c<32u||c==127u)return false;
+        return true;
+    };
+    if(!hint(grant.source_hint)||!hint(grant.factory_hint))return false;
+    std::set<const void*> parts;
+    for(std::size_t group=0;group<3;++group){
+        const bool present=(grant.groups&(1u<<group))!=0;
+        const bool visual=(grant.visuals&(1u<<group))!=0;
+        for(std::size_t slot=0;slot<4;++slot){
+            const auto i=group*4+slot;const bool reference=!grant.references[i].empty();
+            if(reference!=bool(grant.reference_nodes[i])||(reference&&(!present||!id(grant.references[i]))))return false;
+            if(!slot&&reference!=visual)return false;
+            if(slot==2&&present&&!reference)return false; // original default/explicit active border
+            if(slot<2){
+                const auto* part=grant.factory_parts[group*2+slot];
+                if(bool(part)!=reference||(part&&!parts.insert(part).second))return false;
+            }
+        }
     }
     return true;
 }

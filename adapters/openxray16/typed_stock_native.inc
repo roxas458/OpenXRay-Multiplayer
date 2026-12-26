@@ -14,10 +14,12 @@ extern float cammera_into_collision_shift;
 #include "oxrmp/endpoint.hpp"
 #include "typed_stock_metadata.hpp"
 #include "stock_task_marker.hpp"
+#include "stock_task_spot_recipe.hpp"
 #include "stock_task_marker_lookup.hpp"
 #include "stock_task_marker_enum_native.hpp"
 #include "map_manager.h"
 #include "map_location.h"
+#include "map_spot.h"
 #include "alife_story_registry.h"
 #include "alife_registry_wrappers.h"
 #include "stock_script_shape_lua.hpp"
@@ -362,56 +364,92 @@ bool grant_enum_matches(const TaskMapGrant& grant){
     const auto checked=marker_enum::checked_story_enum(GEnv.ScriptEngine->lua(),grant.source.story_name,static_cast<int>(grant.story),story_ids.size());
     return checked&&checked->vm==grant.enum_vm&&checked->native_class==grant.enum_class&&checked->metatable==grant.enum_meta&&checked->index==grant.enum_index;
 }
+using task_marker::MapSpotRecipe;
+using task_marker::map_spot_recipe;
+using task_marker::same_spot_layout;
+std::optional<std::array<const void*,6>> map_spot_parts(const CMapLocation* factory,const MapSpotRecipe& recipe){
+    if(!factory||typeid(*factory)!=typeid(CMapLocation))return {};
+    const std::array<const CMapSpot*,3> spots{factory->LevelMapSpot(),factory->MiniMapSpot(),factory->complex_spot()};
+    const std::array<const std::type_info*,3> types{&typeid(CMapSpot),&typeid(CMiniMapSpot),&typeid(CComplexMapSpot)};
+    std::array<const void*,6> parts{};
+    for(std::size_t n=0;n<spots.size();++n){
+        const auto* spot=spots[n];const auto* pointer=factory->OXRMP_MapPointer(static_cast<unsigned>(n));
+        if(bool(spot)!=bool(recipe.nodes[n*4])||bool(pointer)!=bool(recipe.nodes[n*4+1]))return {};
+        if(spot&&(typeid(*spot)!=*types[n]||spot->OXRMP_MapLocationOwner()!=factory))return {};
+        if(pointer&&(typeid(*pointer)!=typeid(CMapSpotPointer)||pointer->OXRMP_MapLocationOwner()!=factory))return {};
+        if(recipe.groups&(1u<<n))for(unsigned j=0;j<2;++j){
+            const auto* name=factory->OXRMP_MapBorderName(static_cast<unsigned>(n*2+j));
+            if(std::string_view(name?name:"")!=std::string_view(recipe.references[n*4+2+j]))return {};
+        }
+        parts[n*2]=spot;parts[n*2+1]=pointer;
+    }
+    return parts;
+}
 std::optional<MapGrantFactory> map_grant_witness(const metadata::TaskXml& source,CActor& story){
     if(!source.map||&story!=g_actor||!callbacks_clear(story)||!story.OXRMP_NoBoundCallback(GameObject::eMapLocationAdded)||!GEnv.ScriptEngine)return {};
     const auto target=map_story_target(*source.map);auto roster=map_roster();
     if(!target||target->story>INT32_MAX||!roster)return {};
     const auto native_enum=marker_enum::checked_story_enum(GEnv.ScriptEngine->lua(),source.map->story_name,static_cast<int>(target->story),story_ids.size());
     if(!native_enum)return {};
-    // Stock MapManager's actual installed spot XML. OnUIReset reloads all
-    // existing native locations with this source. Require an already-live
-    // ordinary rendered location of exactly this type rather than assume
-    // a factory exists or construct a probing marker. No asset path is
-    // accepted from the wire and no renderer/shader is created for proof.
-    const auto& xml=CMapManager::m_uiSpotXml;const auto xml_root=xml.GetRoot();
-    const auto& type=source.map->type;
-    if(xml.IsErrored()||!xml_root||(xml.GetLocalRoot()&&xml.GetLocalRoot()!=xml_root)||type.find(':')!=std::string::npos||xml.GetNodesNum(xml_root,type.c_str())!=1)return {};
-    const auto node=xml.NavigateToNode(xml_root,type.c_str(),0);if(!node)return {};
-    const auto* ttl=xml.ReadAttrib(node,"ttl",nullptr);
-    if((ttl&&std::string_view(ttl)!="0")||xml.ReadAttrib(node,"pos_to_actor",nullptr)||
-       (xml.ReadAttrib(node,"no_offline",nullptr)&&!target->entity->m_bOnline))return {};
+    // OnUIReset reloads existing native locations from this exact installed
+    // map XML. A different native location type can be a real factory for
+    // this original XML type only if ALL original template references and
+    // the actual native spot/pointer layout agree. Never create a probing
+    // UI location, copy native widgets, or substitute the factory's type.
+    const auto& xml=CMapManager::m_uiSpotXml;const auto recipe=map_spot_recipe(xml,source.map->type);
+    if(!recipe||(recipe->no_offline&&!target->entity->m_bOnline))return {};
     TaskMapGrant prototype{*source.map,target->story,target->object,target->entity,nullptr,nullptr,roster->manager,roster->registry,
-                           &xml,node,native_enum->vm,native_enum->native_class,native_enum->metatable,native_enum->index};
-    static constexpr std::array<const char*,3> spots{"level_map","mini_map","complex_spot"};
-    static constexpr std::array<const char*,2> fields{"spot","pointer"};
-    for(std::size_t n=0;n<spots.size();++n){
-        const auto count=xml.GetNodesNum(node,spots[n]);if(count>1)return {};
-        if(!count)continue;
-        const auto group=xml.NavigateToNode(node,spots[n],0);if(!group)return {};
-        for(std::size_t j=0;j<fields.size();++j){
-            const auto* ref=xml.ReadAttrib(group,fields[j],nullptr);if(!ref||!*ref)continue;
-            if(!id(ref))return {};
-            const auto actual=xml.NavigateToNode(xml_root,ref,0);if(!actual)return {};
-            prototype.references[n*2+j]=ref;prototype.reference_nodes[n*2+j]=actual;
-            if(!j)prototype.visuals|=1u<<n;
-        }
-    }
-    if(!prototype.visuals)return {};
-    for(const auto& row:roster->rows){
-        if(row.owner==source.task)return {}; // new task must not already own any location
-    }
-    for(const auto& row:roster->rows){
-        if(row.type!=type||!row.actual||!row.serializable||row.user_defined)continue;
+                           &xml,recipe->node,native_enum->vm,native_enum->native_class,native_enum->metatable,native_enum->index};
+    prototype.groups=recipe->groups;prototype.visuals=recipe->visuals;prototype.references=recipe->references;prototype.reference_nodes=recipe->nodes;
+    prototype.source_hint=recipe->hint;prototype.source_store=recipe->store;prototype.source_no_offline=recipe->no_offline;
+    for(const auto& row:roster->rows)if(row.owner==source.task)return {}; // new task must not already own any location
+    // Prefer the actual same type; only search bounded distinct aliases if
+    // it has no live witness. Cache local XML recipe reads by native type.
+    std::map<std::string,std::optional<MapSpotRecipe>> aliases;
+    for(bool exact_type:{true,false})for(const auto& row:roster->rows){
+        if((row.type==source.map->type)!=exact_type||!row.actual||!row.serializable||row.user_defined)continue;
         auto* factory=static_cast<const CMapLocation*>(row.marker);
         if(!factory||typeid(*factory)!=typeid(CMapLocation))continue;
         const auto* owner=factory->OXRMP_MapOwnerEntity();
         if(!owner||ai().alife().objects().object(row.object,true)!=owner||owner->ID!=row.object)continue;
-        const unsigned actual=(factory->LevelMapSpot()?1u:0u)|(factory->MiniMapSpot()?2u:0u)|(factory->complex_spot()?4u:0u);
-        if(actual!=prototype.visuals)continue;
-        auto proof=prototype;proof.factory=factory;proof.factory_entity=owner;
+        const MapSpotRecipe* factory_recipe=&*recipe;
+        if(!exact_type){
+            auto found=aliases.find(row.type);
+            if(found==aliases.end()){
+                if(aliases.size()>=256)return {};
+                found=aliases.emplace(row.type,map_spot_recipe(xml,row.type)).first;
+            }
+            if(!found->second)continue;
+            factory_recipe=&*found->second;
+        }
+        if((factory_recipe->no_offline&&!owner->m_bOnline)||!same_spot_layout(*recipe,*factory_recipe))continue;
+        const auto parts=map_spot_parts(factory,*factory_recipe);if(!parts)continue;
+        auto proof=prototype;proof.factory=factory;proof.factory_entity=owner;proof.factory_object=row.object;proof.factory_type=row.type;proof.factory_spot_node=factory_recipe->node;
+        proof.factory_parts=*parts;proof.factory_hint=factory_recipe->hint;proof.factory_store=factory_recipe->store;proof.factory_no_offline=factory_recipe->no_offline;
         if(task_marker::grant_factory(proof,source.task,*roster))return MapGrantFactory{std::move(proof),std::move(*roster)};
     }
     return {};
+}
+bool granted_map_appearance(const TaskMapGrant& grant,const TaskMap& actual){
+    // Caller has already proved the exact stock append, including the live
+    // identities of both the new actual marker and its original factory.
+    const auto& xml=CMapManager::m_uiSpotXml;
+    const auto recipe=map_spot_recipe(xml,grant.source.type),factory_recipe=map_spot_recipe(xml,grant.factory_type);
+    if(&xml!=grant.spot_xml||!recipe||!factory_recipe||recipe->node!=grant.spot_node||factory_recipe->node!=grant.factory_spot_node||
+       recipe->groups!=grant.groups||recipe->visuals!=grant.visuals||recipe->references!=grant.references||recipe->nodes!=grant.reference_nodes||
+       recipe->hint!=grant.source_hint||recipe->store!=grant.source_store||recipe->no_offline!=grant.source_no_offline||
+       factory_recipe->hint!=grant.factory_hint||factory_recipe->store!=grant.factory_store||factory_recipe->no_offline!=grant.factory_no_offline||
+       !same_spot_layout(*recipe,*factory_recipe))return false;
+    const auto* factory=static_cast<const CMapLocation*>(grant.factory);const auto* marker=static_cast<const CMapLocation*>(actual.marker);
+    const auto target=map_story_target(grant.source);
+    if(!target||target->entity!=actual.entity||(recipe->no_offline&&!target->entity->m_bOnline)||!factory||!marker)return false;
+    const auto* factory_owner=ai().alife().objects().object(grant.factory_object,true);
+    if(!factory_owner||factory_owner!=grant.factory_entity||factory_owner->ID!=grant.factory_object||
+       (factory_recipe->no_offline&&!factory_owner->m_bOnline)||factory->OXRMP_MapOwnerEntity()!=factory_owner||marker->OXRMP_MapOwnerEntity()!=actual.entity)return false;
+    const auto old_parts=map_spot_parts(factory,*factory_recipe),new_parts=map_spot_parts(marker,*recipe);
+    if(!old_parts||!new_parts||*old_parts!=grant.factory_parts)return false;
+    for(const auto* part:*new_parts)if(part&&std::find(old_parts->begin(),old_parts->end(),part)!=old_parts->end())return false;
+    return true; // newly constructed stock widgets, never aliased to the original factory
 }
 std::optional<Definition> derive_info(const std::string& dialogue,const std::string& phrase,const std::string& info_id,const std::string& label,
     const std::string& raw,const std::string& caption,const std::vector<std::string>& have,const std::vector<std::string>& lacks,
@@ -897,7 +935,8 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
        !terminal_info_readback(d,[&](const std::string& flag){return story->HasInfo(flag.c_str());})||
        (d.map&&(!before_markers||!exact_task_marker_removed(*d.map,d.task,*before_markers)))||
        (d.map_grant&&(!before_markers||!granted_marker||!grant_enum_matches(*d.map_grant)||!story->OXRMP_NoBoundCallback(GameObject::eMapLocationAdded)||
-          !task_marker::exact_marker_added(*d.map_grant,granted_marker->proof,d.task,*before_markers,granted_marker->roster)))){
+          !task_marker::exact_marker_added(*d.map_grant,granted_marker->proof,d.task,*before_markers,granted_marker->roster)||
+          !granted_map_appearance(*d.map_grant,granted_marker->proof)))){
         quarantine(receipt);return Status::requires_recovery;}
     const auto contact_match=contact(*guest,after->context,*scope);
     if(!contact_match||contact_match->object!=v->proof.scope.contact||contact_match->agent!=v->proof.scope.agent||contact_match->object->story_id()!=v->proof.scope.story){quarantine(receipt);return Status::requires_recovery;}
@@ -931,7 +970,8 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     if(d.map_grant){
         const auto final_marker=active_task_marker(task,*tx);
         if(!before_markers||!granted_marker||!final_marker||!(final_marker->proof==granted_marker->proof)||!grant_enum_matches(*d.map_grant)||
-           g_actor!=story||!story->OXRMP_NoBoundCallback(GameObject::eMapLocationAdded)||!task_marker::exact_marker_added(*d.map_grant,final_marker->proof,d.task,*before_markers,final_marker->roster)){
+           g_actor!=story||!story->OXRMP_NoBoundCallback(GameObject::eMapLocationAdded)||!task_marker::exact_marker_added(*d.map_grant,final_marker->proof,d.task,*before_markers,final_marker->roster)||
+           !granted_map_appearance(*d.map_grant,final_marker->proof)){
             quarantine(receipt);return Status::requires_recovery;
         }
     }

@@ -345,21 +345,21 @@ public:
         (void)actor;(void)pose;(void)step;(void)serial;(void)source;(void)intent;(void)bone;(void)material;(void)power;(void)dir;return false;
 #endif
     }
-    bool managed_zone_ready(const CActor& actor,const native_guest_actor::Observation& pose,u64 step){
+    bool managed_zone_ready(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,ALife::EHitType type){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         if(!owner_.owner_thread()||!current())return false;
-        return owner_.frame([&](Registry& registry,const Borrow&){return registry.managed_zone_ready(actor,pose,step);});
+        return owner_.frame([&](Registry& registry,const Borrow&){return registry.managed_zone_ready(actor,pose,step,type);});
 #else
-        (void)actor;(void)pose;(void)step;return false;
+        (void)actor;(void)pose;(void)step;(void)type;return false;
 #endif
     }
     bool record_managed_zone(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,u64 serial,
-            const IGameObject& zone,ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool secondary){
+            const IGameObject& zone,ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool secondary,u8 count){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         if(!owner_.owner_thread()||!current())return false;
-        return owner_.frame([&](Registry& registry,const Borrow&){return registry.record_managed_zone(actor,pose,step,serial,zone,type,bone,power,dir,secondary);});
+        return owner_.frame([&](Registry& registry,const Borrow&){return registry.record_managed_zone(actor,pose,step,serial,zone,type,bone,power,dir,secondary,count);});
 #else
-        (void)actor;(void)pose;(void)step;(void)serial;(void)zone;(void)type;(void)bone;(void)power;(void)dir;(void)secondary;return false;
+        (void)actor;(void)pose;(void)step;(void)serial;(void)zone;(void)type;(void)bone;(void)power;(void)dir;(void)secondary;(void)count;return false;
 #endif
     }
     bool idle()const noexcept{return owner_.idle();}
@@ -419,12 +419,12 @@ inline bool record_managed_melee(const CActor& actor,const native_guest_actor::O
     const IGameObject& source,const managed_ai_attention_native::MeleeIntent& intent,u16 bone,u16 material,float power,const Fvector& dir)noexcept{
     try{return runtime().record_managed_melee(actor,pose,step,serial,source,intent,bone,material,power,dir);}catch(...){return false;}
 }
-inline bool managed_zone_ready(const CActor& actor,const native_guest_actor::Observation& pose,u64 step)noexcept{
-    try{return runtime().managed_zone_ready(actor,pose,step);}catch(...){return false;}
+inline bool managed_zone_ready(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,ALife::EHitType type)noexcept{
+    try{return runtime().managed_zone_ready(actor,pose,step,type);}catch(...){return false;}
 }
 inline bool record_managed_zone(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,u64 serial,
-        const IGameObject& zone,ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool secondary)noexcept{
-    try{return runtime().record_managed_zone(actor,pose,step,serial,zone,type,bone,power,dir,secondary);}catch(...){return false;}
+        const IGameObject& zone,ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool secondary,u8 count=1)noexcept{
+    try{return runtime().record_managed_zone(actor,pose,step,serial,zone,type,bone,power,dir,secondary,count);}catch(...){return false;}
 }
 inline bool probe_managed_stock_projectile(bool* target_ready=nullptr)noexcept{
     if(target_ready)*target_ready=false;

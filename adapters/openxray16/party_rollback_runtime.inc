@@ -18,6 +18,7 @@
 #include "manual_shared_rejoin.hpp"
 #include "cross_shared_rejoin.hpp"
 #include "cold_shared_rejoin.hpp"
+#include "managed_rejoin_timing.hpp"
 #include "game_sv_single.h"
 #include "party_rollback_travel.hpp"
 #include "rescue_transport.hpp"
@@ -875,7 +876,7 @@ void rejoin_export(std::uint64_t t){
     const bool manual_ready=!r.rejoin&&r.manual_rejoin&&r.manual_rejoin->ready();
     const bool arrival=!r.rejoin&&!manual_ready&&private_route_native::arrival_rejoin_waiting();
     if(!r.rejoin&&!manual_ready&&!arrival)return;
-    if(arrival&&!r.rejoin_until)r.rejoin_until=t+15000;
+    if(arrival&&!r.rejoin_until)r.rejoin_until=t+managed_rejoin_timing::host_export_ms;
     const auto fail=[arrival](){
         if(arrival)private_route_native::invalidate();
         r.rejoin.reset();r.manual_rejoin.reset();r.rejoin_writing=false;r.rejoin_until=0;
@@ -883,13 +884,18 @@ void rejoin_export(std::uint64_t t){
                u8"Новый общий снимок входа не подтверждён. Загрузите или сохраните проверенную точку хоста вручную перед подключением.");
     };
     try{
-    if(!session()||t>=r.rejoin_until||r.managed_frozen||typed_story_unsafe()){fail();return;}
+    if(!session()||t>=r.rejoin_until||r.managed_frozen||loaded_registry_bad||typed_story_unsafe()){fail();return;}
     if(r.package){if(arrival)private_route_native::invalidate();r.rejoin.reset();r.manual_rejoin.reset();r.rejoin_until=0;return;} // a newer manual writer already won
     if(native_write_blocked()||!native_custody_clear()||r.busy||r.committed||r.ticket||manual.held||native::ordinary_host_pending()||
        checkpoints::travel_active()||!safe_save()||Device.Paused())return;
     if(!native::companion_authority().open())return; // stock world barrier opens on the following fresh owner frame
     const auto ctx=observer_context();const auto loaded=host_loaded_checkpoint();
-    if(!ctx||!loaded||baseline_sequence==UINT32_MAX||!FS.path_exist("$game_saves$")){fail();return;}
+    // A native map can finish its stock file load before the actual local
+    // actor/CSE/scene ownership and old private teardown become observable.
+    // Wait inside the bounded post-load window; absence is never a grant,
+    // but that temporary frame must not burn the valid destination receipt.
+    if(!ctx||!loaded||!private_owner_retired())return;
+    if(baseline_sequence==UINT32_MAX||!FS.path_exist("$game_saves$")){fail();return;}
     const host_only_rollback::StockFacts facts{loaded->world,loaded->campaign,loaded->key,loaded->actor};
     const auto slot=arrival?private_route_native::prepare_arrival_rejoin(baseline_sequence+1):
         manual_ready?r.manual_rejoin->prepare(*ctx,facts,baseline_sequence+1):r.rejoin->prepare(*ctx,facts,baseline_sequence+1);
@@ -1077,7 +1083,7 @@ void loaded(const char* slot,const party_disk::Pinned& bytes,bool matched) noexc
 void event_ended(std::uint64_t ticket) noexcept{
     using namespace impl;
     if(observer_ticket(ticket)){
-        if(observer_recovery.event_ended(ticket))observer_actor_until=now()+60000;
+        if(observer_recovery.event_ended(ticket))observer_actor_until=now()+managed_rejoin_timing::native_load_ms;
         else{private_loaded.clear();Msg("! OXRMP: host-only recovery lacked a verified stock load receipt; world remains fenced");}
         return;
     }
@@ -1137,7 +1143,7 @@ void tick(){
             else if(const auto ctx=observer_context(true)){
                 if(observer_recovery.finish(*ctx,observer_life(g_actor->GetfHealth()))){
                     r.rejoin=observer_recovery.take_resume();
-                    if(r.rejoin)r.rejoin_until=t+15000;
+                    if(r.rejoin)r.rejoin_until=t+managed_rejoin_timing::host_export_ms;
                     native::ordinary_load_actor(true);observer_actor_until=0;r.managed_frozen=false;
                     if(!r.rejoin)notify("Host checkpoint restored. Save again to verify a new shared snapshot before reconnecting observers.",
                         u8"Сохранение хоста восстановлено. Сохранитесь заново для общего снимка и повторного подключения наблюдателей.");
@@ -1153,7 +1159,7 @@ void tick(){
                 const auto loaded=private_loaded.current(loaded_lineage,ctx->owner.world,ctx->owner.level,ctx->owner.actor_id);
                 if(loaded&&private_owner_retired()&&observer_life(g_actor->GetfHealth())==host_only_rollback::Life::alive&&
                    r.manual_rejoin->restore(*ctx,{loaded->world,loaded->campaign,loaded->key,loaded->actor},t)){
-                    r.rejoin_until=t+15000;native::ordinary_load_actor(true);
+                    r.rejoin_until=t+managed_rejoin_timing::host_export_ms;native::ordinary_load_actor(true);
                 }else{
                     r.manual_rejoin.reset();native::ordinary_load_actor(matching_host_actor());
                     notify("Loaded host owner or private group did not match. No automatic rejoin.",
@@ -1234,7 +1240,7 @@ void tick(){
                 const auto loaded=host_loaded_checkpoint();const auto birth=private_route_native::scene_serial(ctx->owner.scene);
                 if(loaded)r.manual_rejoin=cross_load->adopt(*ctx,{loaded->world,loaded->campaign,loaded->key,loaded->actor},birth,t);
                 cross_load.reset();
-                if(r.manual_rejoin)r.rejoin_until=t+15000;
+                if(r.manual_rejoin)r.rejoin_until=t+managed_rejoin_timing::host_export_ms;
                 else notify("Loaded destination does not match the confirmed private party group. No automatic rejoin.",
                     u8"Загруженная локация не совпала с подтверждённой личной группой. Автоматического подключения нет.");
             }
@@ -1257,7 +1263,7 @@ void tick(){
                         r.manual_rejoin=cold_load->adopt(*ctx,{loaded->world,loaded->campaign,loaded->key,loaded->actor},birth,t,writer_nonce);
                 }catch(...){}
                 cold_load.reset();
-                if(r.manual_rejoin)r.rejoin_until=t+15000;
+                if(r.manual_rejoin)r.rejoin_until=t+managed_rejoin_timing::host_export_ms;
                 else notify("Cold host save has no matching loaded private group. Save a verified host checkpoint manually.",
                     u8"Личная группа загруженного сохранения хоста не подтверждена. Сохраните проверенную общую точку вручную.");
             }

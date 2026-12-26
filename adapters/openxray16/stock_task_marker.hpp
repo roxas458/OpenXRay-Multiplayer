@@ -37,7 +37,7 @@ inline bool grant_factory(const TaskMapGrant& grant,std::string_view task,const 
     for(const auto& row:r.rows){
         if(std::string_view(row.owner)==task)return false; // no existing marker of the new task
         if(row.marker==grant.factory){
-            if(row.type!=grant.source.type||!row.actual||!row.serializable||row.user_defined)return false;
+            if(row.type!=grant.factory_type||row.object!=grant.factory_object||!row.actual||!row.serializable||row.user_defined)return false;
             ++found;
         }
     }

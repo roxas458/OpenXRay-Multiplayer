@@ -55,18 +55,40 @@ struct Sample {Frame frame;std::uint64_t received_at{};std::optional<std::uint64
 class Buffer final {
     std::optional<Scope> scope_;std::uint64_t role_{};
     std::uint32_t seen_{};std::uint64_t seen_at_{},accepted_at_{};
-    std::optional<Sample> sample_;std::optional<std::uint64_t> jump_at_;
+    std::optional<Sample> sample_,before_ack_;std::optional<std::uint64_t> jump_at_;
     bool held_{},accepted_{},retired_{};
 public:
     bool push(const Frame& f,std::uint64_t now){
         if(retired_||!valid(f)||(scope_&&(!native_guest_role::same_owner(*scope_,f.scope)||role_!=f.solved.role))||
            f.ordinal<=seen_||(seen_&&now<seen_at_))return false;
         if(!scope_){scope_=f.scope;role_=f.solved.role;}
-        seen_=f.ordinal;seen_at_=now;const bool edge=f.wish.jump&&!held_;held_=f.wish.jump;
+        seen_=f.ordinal;seen_at_=now;
+        if(before_ack_&&f.ordinal>=before_ack_->frame.ordinal)before_ack_.reset();
+        const bool edge=f.wish.jump&&!held_;held_=f.wish.jump;
         if(accepted_&&now-accepted_at_<20)return false;
         if(jump_at_&&(now<*jump_at_||now-*jump_at_>=companion_input::hold_ms))jump_at_.reset();
         if(edge)jump_at_=now;
         sample_=Sample{f,now,{}};accepted_at_=now;accepted_=true;return true;
+    }
+    // A disposable channel-two intent may arrive before its separate
+    // ordered ACK. Keep at most ONE latest exact recently issued-copy
+    // candidate. Staging changes no accepted ordinal, held state or jump;
+    // only the independently received matching ACK can promote it.
+    bool stage_before_ack(const Frame& f,const native_guest_role::Frame& issued,std::uint32_t ack_floor,std::uint64_t received){
+        if(retired_||issued.op!=native_guest_role::Op::grant||!exact_ack(f,issued)||f.ack_sequence<=ack_floor||
+           (scope_&&(!native_guest_role::same_owner(*scope_,f.scope)||role_!=f.solved.role))||f.ordinal<=seen_||(seen_&&received<seen_at_)||
+           (before_ack_&&(!native_guest_role::same_owner(before_ack_->frame.scope,f.scope)||before_ack_->frame.solved.role!=f.solved.role||
+               f.ordinal<=before_ack_->frame.ordinal||f.ack_sequence<before_ack_->frame.ack_sequence||received<before_ack_->received_at)))return false;
+        before_ack_=Sample{f,received,{}};return true;
+    }
+    bool confirm_ack(const native_guest_role::Frame& ack,std::uint64_t now){
+        if(retired_||!before_ack_||ack.op!=native_guest_role::Op::acknowledge||!native_guest_role::valid(ack)||
+           ack.sequence<before_ack_->frame.ack_sequence)return false;
+        const auto candidate=*before_ack_;before_ack_.reset();
+        if(!exact_ack(candidate.frame,ack)||now<candidate.received_at||now-candidate.received_at>=companion_input::hold_ms)return false;
+        // The arrival time is never replaced with the later ACK time.
+        // push retains the existing ordinal/rate/edge high-water checks.
+        return push(candidate.frame,candidate.received_at);
     }
     std::optional<Sample> take(std::uint64_t now){
         if(retired_||!sample_)return {};
@@ -75,7 +97,7 @@ public:
         if(jump_at_&&now>=*jump_at_&&now-*jump_at_<companion_input::hold_ms)out.jump_at=jump_at_;
         jump_at_.reset();return out;
     }
-    void retire(){retired_=true;sample_.reset();jump_at_.reset();}
+    void retire(){retired_=true;sample_.reset();before_ack_.reset();jump_at_.reset();}
 };
 // Only the actual host Endpoint can mint this after exact current local
 // paired lease + acknowledged host role + arrival validation. No peer can

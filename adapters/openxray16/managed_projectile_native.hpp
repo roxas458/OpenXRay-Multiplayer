@@ -20,7 +20,7 @@
 #include "alife_time_manager.h"
 #include "xrServerEntities/clsid_game.h"
 #include "ai/stalker/ai_stalker.h"
-#include "ai/monsters/boar/boar.h"
+#include "managed_mutant_species_native.hpp"
 #include "EntityCondition.h"
 #include "Weapon.h"
 #include "WeaponPM.h"
@@ -274,7 +274,7 @@ std::optional<managed_projectile::GuestTargetProbe> recheck_guest_flight_contact
 class TargetReceiver final {
     friend class GuestDischargeReceiver;
     friend class FlightTargetReceiver;
-    struct Current {CAI_Boar* body{};CSE_ALifeMonsterAbstract* entity{};};
+    struct Current {CBaseMonster* body{};CSE_ALifeMonsterAbstract* entity{};};
     enum class Phase {living,local_dead,corpse};
     // All pointers are transient borrows inside one stock owner frame.
     static std::optional<Current> current(const MutantImpact& i,Phase phase=Phase::living){
@@ -284,8 +284,11 @@ class TargetReceiver final {
         const auto* gun=dynamic_cast<const CSE_ALifeItemWeaponMagazined*>(server->ID_to_entity(b.weapon_id));
         if(!actor||!gun||address(static_cast<const CSE_Abstract*>(actor))!=b.actor_entity||address(static_cast<const CSE_Abstract*>(gun))!=b.weapon_entity||!actor->owner||actor->owner->ID.value()!=b.native_client||actor->owner->owner!=actor||gun->owner!=actor->owner||gun->ID_Parent!=actor->ID||std::count(actor->children.begin(),actor->children.end(),gun->ID)!=1||!native_guest_lifecycle::engine_exclude_connect(server,actor->ID,static_cast<const CSE_Abstract*>(actor))||!native_guest_lifecycle::engine_exclude_connect(server,gun->ID,static_cast<const CSE_Abstract*>(gun))||Level().Objects.net_Find(actor->ID)||Level().Objects.net_Find(gun->ID))return {};
         const auto owner=campaign_native::HostAgentSource::bind(*g_actor);if(!owner)return {};
-        auto* body=dynamic_cast<CAI_Boar*>(Level().Objects.net_Find(t.target));auto* entity=dynamic_cast<CSE_ALifeMonsterAbstract*>(owner->host.ID_to_entity(t.target));
-        if(!body||!entity||address(static_cast<CGameObject*>(body))!=t.target_object||address(static_cast<const CSE_Abstract*>(entity))!=t.target_entity||!owner->owns(*body,false)||!body->is_spawned()||!body->Local()||!body->getReady()||body->getDestroy()||body->story_id()!=INVALID_STORY_ID||entity->m_story_id!=INVALID_STORY_ID||entity->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||!entity->m_bALifeControl||!entity->m_bOnline||entity->get_killer_id()!=UINT16_MAX||owner->sim.objects().object(t.target,true)!=entity)return {};
+        auto* body=dynamic_cast<CBaseMonster*>(Level().Objects.net_Find(t.target));auto* entity=dynamic_cast<CSE_ALifeMonsterAbstract*>(owner->host.ID_to_entity(t.target));
+        if(!body||!entity||mutant_species::exact(*body)==mutant_species::Species::none||
+           typeid(*entity)!=typeid(CSE_ALifeMonsterBase)||entity->m_tClassID!=body->GetClassId()||
+           (phase!=Phase::living&&!mutant_species::terminal(*body)))return {};
+        if(address(static_cast<CGameObject*>(body))!=t.target_object||address(static_cast<const CSE_Abstract*>(entity))!=t.target_entity||!owner->owns(*body,false)||!body->is_spawned()||!body->Local()||!body->getReady()||body->getDestroy()||body->story_id()!=INVALID_STORY_ID||entity->m_story_id!=INVALID_STORY_ID||entity->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||!entity->m_bALifeControl||!entity->m_bOnline||entity->get_killer_id()!=UINT16_MAX||owner->sim.objects().object(t.target,true)!=entity)return {};
         if(phase==Phase::living){
             if(!body->g_Alive()||entity->get_health()!=body->GetfHealth())return {};
         }else{
@@ -315,7 +318,7 @@ class TargetReceiver final {
     };
     static bool death_world(const Current& now,const DeathPlan& p,bool complete){
         const auto owner=campaign_native::HostAgentSource::bind(*g_actor);if(!owner)return false;
-        if(!now.body||!now.entity||typeid(*now.entity)!=typeid(CSE_ALifeMonsterBase)||
+        if(!now.body||!now.entity||!mutant_species::terminal(*now.body)||typeid(*now.entity)!=typeid(CSE_ALifeMonsterBase)||
            now.entity->m_tClassID!=CLSID_AI_BOAR||now.body->GetClassId()!=CLSID_AI_BOAR||
            !now.entity->m_bDirectControl||now.entity->m_tGraphID!=p.vertex||!now.entity->children.empty()||
            now.entity->ID_Parent!=UINT16_MAX||now.body->H_Parent()||
@@ -345,7 +348,7 @@ class TargetReceiver final {
         return true;
     }
     static std::optional<DeathPlan> death_preflight(const Current& now){
-        if(!now.body||!now.entity||!now.body->OXRMP_ManagedFatalReady()||now.entity->m_game_death_time||
+        if(!now.body||!now.entity||!mutant_species::terminal(*now.body)||!now.body->OXRMP_ManagedFatalReady()||now.entity->m_game_death_time||
            typeid(*now.entity)!=typeid(CSE_ALifeMonsterBase)||now.entity->m_tClassID!=CLSID_AI_BOAR||
            now.entity->m_tSpawnID==UINT16_MAX||now.entity->get_killer_id()!=UINT16_MAX||
            !now.entity->children.empty()||!now.entity->g_Alive())return {};

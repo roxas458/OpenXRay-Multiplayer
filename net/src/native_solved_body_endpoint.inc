@@ -3,12 +3,26 @@ bool Endpoint::request_native_solved_body(const bootstrap::Offer& verified,const
     const auto actor=native_guest_actor_view(verified,local,grant);const auto game=native_guest_game_view(verified,local,grant);
     if(!actor||!game||!p_->native_guest_role_requested||!p_->native_guest_role_local||!p_->native_guest_role_local->same(owner)||!p_->remote||p_->native_solved_body_mirror.retired())return false;
     const auto current=nr::scope(*actor,*game);if(!current||!nr::follows(*p_->native_guest_role_requested,*current))return false;
-    if(p_->native_solved_body_requested)return nr::follows(*p_->native_solved_body_requested,*current);
-    if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe,*current,0,{}, {}})))return false;
-    p_->native_solved_body_requested=current;
-    // Old hosts ignore the extra optional request; never change ordinary
-    // snapshot layout without the receiving viewer's explicit opt-in.
-    if(probe_control_room(p_->remote))(void)send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe_path,*current,0,{}, {}}));
+    if(p_->native_solved_body_requested&&!nr::follows(*p_->native_solved_body_requested,*current))return false;
+    const auto now=Clock::now();
+    // The local send is not a host subscription receipt. Retry the
+    // same-owner read-only request through a short source/queue gap, then
+    // stop on the first actual solved frame. Separately negotiate the path
+    // extension; absence of queue room for it must not become permanent.
+    if(!p_->native_solved_body_mirror.sequence()&&p_->native_solved_body_attempts<4&&
+       (!p_->native_solved_body_requested||now-p_->native_solved_body_requested_at>=std::chrono::milliseconds(500))){
+        if(probe_control_room(p_->remote)&&send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe,*current,0,{}, {}}))){
+            if(!p_->native_solved_body_requested)p_->native_solved_body_requested=current;
+            p_->native_solved_body_requested_at=now;++p_->native_solved_body_attempts;
+        }
+    }
+    if(!p_->native_solved_body_requested)return false;
+    const auto last=p_->native_solved_body_mirror.view();
+    if((!last||!last->sample||!last->sample->path_distance)&&p_->native_solved_path_attempts<4&&
+       (!p_->native_solved_path_attempts||now-p_->native_solved_path_requested_at>=std::chrono::milliseconds(500))&&
+       probe_control_room(p_->remote)&&send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe_path,*current,0,{}, {}}))){
+        p_->native_solved_path_requested_at=now;++p_->native_solved_path_attempts;
+    }
     return true;
 }
 bool Endpoint::publish_native_solved_body(const native_solved_body::HostEvidence& proof){

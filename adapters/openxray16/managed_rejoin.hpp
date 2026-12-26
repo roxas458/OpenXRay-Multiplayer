@@ -2,12 +2,13 @@
 #include "dropin_member_binding.hpp"
 #include "oxrmp/native_guest_role.hpp"
 #include "pending_inventory_activation.hpp"
+#include "managed_rejoin_timing.hpp"
 
 // Local same-PC retry after the exact acknowledged native guest has retired.
 // This contains no transport connection, game loader, save writer or Ready.
 namespace oxrmp::managed_rejoin {
-constexpr std::uint64_t timeout_ms=90000,retry_ms=2000;
-constexpr unsigned max_attempts=15;
+constexpr auto timeout_ms=managed_rejoin_timing::guest_wait_ms,retry_ms=managed_rejoin_timing::probe_retry_ms;
+constexpr unsigned max_attempts=managed_rejoin_timing::per_candidate_attempts,max_total_attempts=managed_rejoin_timing::total_attempts;
 struct Origin {
     dropin_local::Manifest previous;
     bootstrap::Token socket;
@@ -76,19 +77,24 @@ inline bool matches(const Origin& old,const dropin_local::Manifest& fresh,const 
     return fresh.base.epoch==old.previous.base.epoch?live.token.session==old.socket.session:live.token.session!=old.socket.session;
 }
 inline bool returning_group(const personal::CheckpointResult& group,const personal::Binding& member){
-    if(group.status!=personal::Status::restored||group.members.empty()||group.members.size()>bootstrap::max_guests)return false;
-    unsigned match=0;
-    for(const auto& row:group.members)if(same(row.key,member)){
-        ++match;if(!row.expected_revision||!pending_inventory::managed_state(row.state))return false;
-    }
-    return match==1;
+    // Native host restoration currently accepts exactly one independent
+    // managed member. Never queue a group the actual owner cannot restore.
+    return pending_inventory::exact_group(group,member,true);
 }
-inline bool durable_returning(const Origin& old,const dropin_local::Manifest& fresh)noexcept{
+enum class GroupRead { verified,retry,invalid };
+inline GroupRead returning_status(const Origin& old,const dropin_local::Manifest& fresh)noexcept{
     try{
         const personal::Store store(old.transfer.parent_path());
-        return returning_group(store.load_checkpoint(fresh.target,fresh.campaign,
-            {fresh.base.level,fresh.base.receipt,fresh.base.byte_count}),old.member);
-    }catch(...){return false;}
+        const auto group=store.load_checkpoint(fresh.target,fresh.campaign,
+            {fresh.base.level,fresh.base.receipt,fresh.base.byte_count});
+        // Another local writer can hold the durable store lock briefly.
+        // Its transient unavailability is not a missing or foreign group.
+        if(group.status==personal::Status::unavailable)return GroupRead::retry;
+        return returning_group(group,old.member)?GroupRead::verified:GroupRead::invalid;
+    }catch(...){return GroupRead::retry;}
+}
+inline bool durable_returning(const Origin& old,const dropin_local::Manifest& fresh)noexcept{
+    return returning_status(old,fresh)==GroupRead::verified;
 }
 // Explicit checked Join after a previous actual managed actor retired.
 // A complete fresh Probe on the locally verified export may name a new
@@ -136,23 +142,43 @@ public:
 inline ExplicitHistory& explicit_history(){static ExplicitHistory history;return history;}
 class Retry final{
     std::optional<Origin> source_;
+    std::optional<dropin_local::Manifest> newest_;
     std::uint64_t since_{},last_{};
-    unsigned attempts_{};
+    unsigned candidate_attempts_{},total_attempts_{};
+    bool rejected_=false;
 public:
     bool arm(Origin one,std::uint64_t now){
         if(source_)return false;
-        source_=std::move(one);since_=now;last_=0;attempts_=0;return true;
+        source_=std::move(one);since_=now;last_=0;candidate_attempts_=total_attempts_=0;newest_.reset();rejected_=false;return true;
     }
-    void clear()noexcept{source_.reset();since_=last_=0;attempts_=0;}
+    void clear()noexcept{source_.reset();newest_.reset();since_=last_=0;candidate_attempts_=total_attempts_=0;rejected_=false;}
     const Origin* source()const noexcept{return source_?&*source_:nullptr;}
     bool live(std::uint64_t now)const noexcept{return source_&&now>=since_&&now-since_<timeout_ms;}
-    bool attempt(std::uint64_t now)noexcept{
-        if(!live(now)||attempts_>=max_attempts||(attempts_&&(now<last_||now-last_<retry_ms)))return false;
-        ++attempts_;last_=now;return true;
+    bool global_exhausted()const noexcept{return total_attempts_>=max_total_attempts;}
+    // Old same-baseline probes may time out while the real host transitions.
+    // Once a genuinely newer compatible candidate appears, budget it
+    // independently. Never revive an older candidate or same-generation
+    // substituted receipt even if the transfer directory temporarily reverts.
+    bool nominate(const dropin_local::Manifest& fresh){
+        if(!source_||!candidate(*source_,fresh,source_->member,source_->transfer,source_->port))return false;
+        if(newest_){
+            if(dropin_local::same(*newest_,fresh))return true;
+            if(!bootstrap::newer(fresh.base,newest_->base))return false;
+        }
+        newest_=fresh;candidate_attempts_=0;rejected_=false;return true;
     }
-    bool exhausted()const noexcept{return attempts_>=max_attempts;}
+    void reject_candidate(const dropin_local::Manifest& fresh)noexcept{
+        if(newest_&&dropin_local::same(*newest_,fresh))rejected_=true;
+    }
+    bool candidate_exhausted()const noexcept{return rejected_||candidate_attempts_>=max_attempts;}
+    bool attempt(const dropin_local::Manifest& fresh,std::uint64_t now){
+        if(!live(now)||global_exhausted()||!nominate(fresh)||candidate_exhausted()||
+           (total_attempts_&&(now<last_||now-last_<retry_ms)))return false;
+        ++candidate_attempts_;++total_attempts_;last_=now;return true;
+    }
     bool complete(const dropin_local::Manifest& candidate,const bootstrap::Offer& live_offer,std::uint64_t now){
-        if(!live(now)||!attempts_||!matches(*source_,candidate,live_offer))return false;
+        if(!live(now)||!candidate_attempts_||rejected_||!newest_||!dropin_local::same(*newest_,candidate)||
+           !matches(*source_,candidate,live_offer))return false;
         clear();return true; // one stock queue; no automatic second loader
     }
 };

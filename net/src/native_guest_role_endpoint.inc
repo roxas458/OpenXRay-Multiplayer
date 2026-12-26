@@ -41,13 +41,26 @@ bool Endpoint::publish_native_guest_role(const native_guest_role::HostEvidence& 
             if(r.source)r.retired=true;
             return false;
         }
+        auto grant_scope=*current;
+        const auto& body=x.second.control->native_guest.solved_body;
+        if(body.request){
+            // A paced OV1/OV2 or a blocked OV8 can leave the latest actor
+            // scope ahead of the actual solved frame. A managed grant must
+            // cite the exact sent physical frame from which the native
+            // provider obtained this step, not an unrelated newer scope.
+            if(!body.sent||!body.sent->sample||!(body.sent->solved==*sample)||
+               !p_->solved_body_live(x.first,x.second,now)||!nr::follows(*r.request,body.sent->scope)||
+               !nr::follows(body.sent->scope,*current))return false;
+            grant_scope=body.sent->scope;
+        }
+        if(r.sent&&!nr::follows(r.sent->scope,grant_scope))return false;
         if(!r.source)r.source=proof.source_;
         if(!r.solved||sample->step>r.solved->step)r.step_at=now;
         r.solved=*sample;r.verified_at=now;
         if(r.sent&&now-r.sent_at<Impl::native_guest_refresh)return true;
         if(r.sent&&r.sent->sequence==UINT32_MAX){r.retired=true;return false;}
         if(!probe_control_room(x.first))return false;
-        const nr::Frame frame{nr::Op::grant,*current,r.sent?r.sent->sequence+1:1,*sample};
+        const nr::Frame frame{nr::Op::grant,grant_scope,r.sent?r.sent->sequence+1:1,*sample};
         if(!send_bytes(x.first,nr::wire::encode(frame)))return false;
         if(!r.sent)r.first_sent=now;
         r.sent=frame;r.sent_at=now;
@@ -88,9 +101,17 @@ bool Endpoint::request_native_guest_role(const bootstrap::Offer& verified,const 
     const auto actor=native_guest_actor_view(verified,local,grant);const auto game=native_guest_game_view(verified,local,grant);
     if(!actor||!game||!source.alive()||!source.socket.same(dropin_link_lifetime())||!p_->remote||p_->native_guest_role_mirror.retired())return false;
     const auto scope=nr::scope(*actor,*game);if(!scope)return false;
-    if(p_->native_guest_role_requested)return p_->native_guest_role_local&&p_->native_guest_role_local->same(source)&&nr::follows(*p_->native_guest_role_requested,*scope);
-    if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,nr::wire::encode({nr::Op::request,*scope,0,{}})))return false;
-    p_->native_guest_role_requested=scope;p_->native_guest_role_local=source;return true;
+    const auto now=Clock::now();
+    if(p_->native_guest_role_requested){
+        if(!p_->native_guest_role_local||!p_->native_guest_role_local->same(source)||!nr::follows(*p_->native_guest_role_requested,*scope))return false;
+        if(p_->native_guest_role_mirror.sequence()||p_->native_guest_role_attempts>=4||
+           now-p_->native_guest_role_requested_at<std::chrono::milliseconds(500))return true;
+    }
+    if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,nr::wire::encode({nr::Op::request,*scope,0,{}})))return bool(p_->native_guest_role_requested);
+    // Keep the original local owner/earliest scope. Retry only the
+    // nonmutating request, never install a new source or advance authority.
+    if(!p_->native_guest_role_requested){p_->native_guest_role_requested=scope;p_->native_guest_role_local=source;}
+    p_->native_guest_role_requested_at=now;++p_->native_guest_role_attempts;return true;
 }
 std::optional<native_guest_role::Frame> Endpoint::native_guest_role_view(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& source)const{
     namespace nr=native_guest_role;

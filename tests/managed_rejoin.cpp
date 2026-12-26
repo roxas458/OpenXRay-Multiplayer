@@ -76,7 +76,11 @@ int main(){
     CHECK(history.prior()&&history.prior()->socket==source->socket&&!history.unavailable());
     personal::CheckpointMember bag{*member,5,personal::managed_starter()};
     bag.state.money=321;bag.state.health=449;bag.state.items.push_back({6,personal::Kind::pm,1,567,6});bag.state.hand=6;bag.state.items.push_back({7,personal::Kind::ammo9x18,23,1000,0});
+    bag.state.wounds=managed_wound::Snapshot{};
+    bag.state.metabolism=managed_metabolism::capture(.5f,.01f,.75f,.9f);CHECK(bag.state.metabolism);
     CHECK(returning_group({personal::Status::restored,{bag}},*member));
+    auto other_bag=bag;other_bag.key=*foreign_member;
+    CHECK(!returning_group({personal::Status::restored,{bag,other_bag}},*member));
     CHECK(!returning_group({personal::Status::missing,{}},*member));
     const personal::Store store(home);
     const auto enrolled=store.join(*member,personal::Arrival::first,personal::StarterKit::managed_supplies);
@@ -101,10 +105,22 @@ int main(){
     bag.state.health=0;CHECK(!returning_group({personal::Status::restored,{bag}},*member));
     Retry retry;CHECK(retry.arm(*source,100)&&retry.live(101));
     CHECK(!retry.arm(*source,101)&&!retry.live(100+timeout_ms));retry.clear();CHECK(!retry.live(102));
-    CHECK(retry.arm(*source,200)&&retry.attempt(200)&&!retry.attempt(201)&&retry.attempt(200+retry_ms));
+    CHECK(retry.arm(*source,200)&&retry.attempt(next,200)&&!retry.attempt(next,201)&&retry.attempt(next,200+retry_ms));
     CHECK(retry.complete(next,offer(next,123,2),201+retry_ms)&&!retry.complete(travel,offer(travel,124,1),202+retry_ms));
     CHECK(!retry.live(202+retry_ms));
-    CHECK(retry.arm(*source,5000)&&retry.attempt(5000)&&!retry.complete(old,initial,5001));
+    CHECK(retry.arm(*source,5000)&&retry.attempt(old,5000)&&!retry.complete(old,initial,5001));
     CHECK(retry.complete(old,same_live,5001)&&!retry.complete(old,same_live,5002));
+    // Exhausting an old baseline while the native host is loading cannot
+    // prevent the later committed map from getting a fresh bounded Probe.
+    Retry long_retry;CHECK(long_retry.arm(*source,10000));
+    for(unsigned n=0;n<max_attempts;++n)CHECK(long_retry.attempt(old,10000+n*retry_ms));
+    CHECK(long_retry.candidate_exhausted()&&!long_retry.global_exhausted());
+    const auto later=10000+120000;
+    CHECK(!long_retry.attempt(old,later)&&long_retry.attempt(travel,later));
+    CHECK(!long_retry.attempt(old,later+retry_ms)&&!long_retry.complete(old,same_live,later));
+    CHECK(long_retry.complete(travel,offer(travel,124,1),later+1));
+    Retry invalid;CHECK(invalid.arm(*source,10000)&&invalid.nominate(next));
+    invalid.reject_candidate(next);CHECK(!invalid.attempt(next,later)&&invalid.nominate(travel));
+    CHECK(!invalid.attempt(next,later)&&invalid.attempt(travel,later));
     std::cout<<"MANAGED_REJOIN_OK stale token/foreign member/epoch/world/map denied; current same-live or newer durable snapshot accepted once\n";
 }

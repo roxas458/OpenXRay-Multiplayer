@@ -16,6 +16,7 @@
 #include "oxrmp/native_guest_action.hpp"
 #include "oxrmp/native_npc_identity.hpp"
 #include "oxrmp/native_agent_roster.hpp"
+#include "oxrmp/native_world_props.hpp"
 #include "oxrmp/native_npc_perception.hpp"
 #include "oxrmp/native_ground_scene.hpp"
 #include "oxrmp/native_atmosphere.hpp"
@@ -57,6 +58,12 @@ public:
     bool request_native_agent_roster(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
     bool native_agent_roster_supported(const bootstrap::Offer&)const;
     native_agent_roster::View native_agent_roster_view(const bootstrap::Offer&)const;
+    // Optional OV13 actual host physical object palettes; render-only.
+    bool capture_native_world_props()const;
+    std::vector<corpse_pose::Position> native_world_props_interests()const;
+    bool observe_native_world_props(std::uint32_t world,native_world_props::Rows rows,bool complete);
+    bool request_native_world_props(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
+    native_world_props::View native_world_props_view(const bootstrap::Offer&)const;
     // OV5 optional exact own subscription. Host actual observation only.
     bool request_native_visual_scene(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
     std::vector<std::array<std::int32_t,3>> native_ground_interests()const;
@@ -205,6 +212,7 @@ public:
     bool set_native_guest_combat_host(const observer_control::Lease&,bool ready,bool flight_ready=false);
     bool set_native_guest_treatment_host(const observer_control::Lease&,bool ready);
     bool set_native_guest_extended_supply_host(const observer_control::Lease&,std::uint8_t actual_recipe_mask);
+    bool set_native_guest_consumption_host(const observer_control::Lease&,std::uint8_t actual_recipe_mask);
     bool subscribe_native_guest_action(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
     bool submit_native_guest_action(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&,native_guest_action::Verb);
     std::optional<native_guest_action::Outcome> native_guest_action_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&)const;

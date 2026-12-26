@@ -1,4 +1,4 @@
-"""Exact stock zone phase/contact condition bridge; no radiation/psy/fake HP."""
+"""Exact stock zone phase/contact and durable radiation; no psy/fake HP."""
 from pathlib import Path
 import sys
 root=Path(__file__).resolve().parents[1]
@@ -16,7 +16,23 @@ def ordered(source,*seams):
     for seam in seams: at=source.index(seam,at)+len(seam)
 for kind in ('eHitTypeBurn','eHitTypeLightBurn','eHitTypeChemicalBurn','eHitTypeShock'):
     assert kind in condition
-assert 'eHitTypeRadiation' not in condition and 'eHitTypeTelepatic' not in condition
+assert 'eHitTypeRadiation' in condition and 'eHitTypeTelepatic' not in condition
+stock_condition=(stock/'EntityCondition.cpp').read_text(encoding='utf-8-sig')
+rad_stock=stock_condition.split('case ALife::eHitTypeRadiation:')[1].split('case ALife::eHitTypeExplosion:')[0]
+ordered(rad_stock,'m_fBoostRadiationProtection','GetHitImmunity(pHDS->hit_type) - m_fBoostRadiationImmunity','m_fDeltaRadiation += hit_power','return NULL')
+for fact in ('durable_wounds&&durable_metabolism&&OXRMP_MetabolismClockReady(owner)',
+             'm_fBoostRadiationProtection==0.f&&m_fBoostRadiationImmunity==0.f','type!=ALife::eHitTypeRadiation&&!CanBeHarmed()',
+             'actor_->conditions().GetHitImmunity(type)!=g_actor->conditions().GetHitImmunity(type)',
+             'metabolism_clock_bound_||!damage_wound_owner()','const float one_delta=power*GetHitImmunity(type)',
+             'm_fDeltaRadiation==delta&&m_fDeltaHealth==0.f&&m_fDeltaPower==0.f&&m_fDeltaPsyHealth==0.f',
+             'm_fRadiation+=m_fDeltaRadiation;m_fDeltaRadiation=0.f;clamp(m_fRadiation,0.f,m_fRadiationMax)',
+             'actual&&*actual==expected&&GetHealth()==hp&&actual_wounds&&*actual_wounds==*wounds'):
+    assert fact in condition, fact
+assert 'm.metabolism_known&&m.wound_known' in provider and 'm.wound_capture_fault=true' in provider
+assert 'r->managed->metabolism_known||!r->managed->wound_known||!complete_supply_scene(*r)' in provider
+wound_tick=(root/'adapters/openxray16/managed_wound_native.inc').read_text()
+assert 'if(metabolism)CEntityCondition::UpdateRadiation();' in wound_tick
+assert 'm_fV_RadiationHealth * m_fRadiation * m_fDeltaTime' in stock_condition
 ordered(condition,'OXRMP_ZoneDamageReady(', 'OXRMP_ApplyZoneDamage(', 'CDamageManager::HitScale(', 'hit.add_wound=false', 'CEntityCondition::ConditionHit(', 'OXRMP_CommitHealthPowerDeltas()', 'OXRMP_ClampHealthPower()')
 ordered(provider,'managed_damage_owner(', 'prepare_zone_damage(', 'GetHitType()', 'managed_zone_stock::pulse(*zone,Device.dwFrame,secondary,pulse)', 'host_world_row(', 'zones.push(')
 assert 'eZoneStateBlowout' in provider and 'managed_zone_stock::family(*zone)' in provider and 'm_owner_id!=u32(-1)' in provider
@@ -42,7 +58,8 @@ assert 'u_EventGen(P, GE_ZONE_STATE_CHANGE, ID());' in original and 'OnStateSwit
 overlay=generated[stock/'CustomZone.cpp'].decode('utf-8-sig').replace('\r\n','\n')
 schedule=overlay[overlay.index('void CCustomZone::shedule_Update('):overlay.index('void CCustomZone::CheckForAwaking()')]
 ordered(schedule,'m_zone_flags.set(eZoneIsActive, FALSE)','feel_touch_update(P, s.R)','info.zone_ignore == false',
-        'if (!m_zone_flags.test(eZoneIsActive) && oxrmp::managed_zone_native::active_contact(*this))',
+        'managed_zone_native::radioactive_contact(*this)',
+        'if (!m_zone_flags.test(eZoneIsActive) && (oxrmp_radio || oxrmp::managed_zone_native::active_contact(*this)))',
         'm_zone_flags.set(eZoneIsActive, TRUE)','CheckForAwaking()','inherited::shedule_Update(dt)')
 assert schedule.count('managed_zone_native::active_contact(*this)')==1 and 'm_ObjectInfoMap.push_back' not in schedule
 mosquito=generated[stock/'MosquitoBald.cpp'].decode('utf-8-sig').replace('\r\n','\n')
@@ -74,3 +91,44 @@ ordered(secondary,'if (m_dwAffectFrameNum == Device.dwFrame)','m_dwAffectFrameNu
 assert 'record_managed_zone(' not in secondary
 assert 'managed_zone_stock::power(*zone' in bridge and 'zone->GetHitType(),u16(0),power,direction,secondary' in bridge
 print('PINNED_MANAGED_ANOMALY_ACTIVATION_SOURCE_OK (actual stock touch census flag, existing state machine and primary explosion callback)')
+
+# Distinct native CRadioactiveZone actual source; the private per-contact
+# clock is only advanced by original schedule/contact and AffectObjects.
+stock_radio=(stock/'RadioactiveZone.cpp').read_text(encoding='utf-8-sig')
+radio=generated[stock/'RadioactiveZone.cpp'].decode('utf-8-sig').replace('\r\n','\n')
+radio_hdr=generated[stock/'RadioactiveZone.h'].decode('utf-8-sig')
+stock_hdr=(stock/'CustomZone.h').read_text(encoding='utf-8-sig')
+assert 'SZoneObjectInfo() : f_time_affected(Device.fTimeGlobal)' in stock_hdr
+assert 'if (!result)\n        UpdateBlowout();' in stock_radio
+assert 'if (Sh->Shapes().size() == 1)' in stock_radio and 'return Radius();' in stock_radio
+assert 'float OXRMP_FieldPower(const CGameObject&,float nearest_radius);' in radio_hdr
+assert 'return Power(target.Position().distance_to(pos),nearest_radius);' in radio
+assert 'float power = OXRMP_FieldPower(*O->object,nearest_shape_radius(O));' in radio
+ordinary=radio.split('void CRadioactiveZone::Affect(')[1].split('void CRadioactiveZone::feel_touch_new')[0]
+ordered(ordinary,'float one = 0.1f','O->f_time_affected + one > Device.fTimeGlobal','clamp(O->f_time_affected, tg - (one * 3), tg)',
+        'float power = OXRMP_FieldPower','if (power < EPS)','float send_power = power * one','while (O->f_time_affected + one < tg)',
+        'CreateHit(O->object->ID(), ID(), dir, send_power, BI_NONE','O->f_time_affected += one')
+factory=(stock.parent/'xrServerEntities/object_factory_register.cpp').read_text()
+assert 'ADD(CRadioactiveZone, CSE_ALifeAnomalousZone, CLSID_Z_RADIO' in factory and 'ADD(CRadioactiveZone, CSE_ALifeAnomalousZone, make_clsid("ZS_RADIO")' in factory
+closed=(root/'adapters/openxray16/managed_zone_stock_native.hpp').read_text()
+for fact in ('typeid(zone)==typeid(CRadioactiveZone)','Family::radiation','zone.GetHitType()==ALife::eHitTypeRadiation',
+             'typeid(entity)==typeid(CSE_ALifeAnomalousZone)','OXRMP_FieldPower(target,zone.Radius())'):
+    assert fact in closed, fact
+assert 'if(*kind==Family::radiation)return !secondary&&zone.OXRMP_ManagedPrimaryPulse(frame,out);' in closed
+assert 'source.spawned!=Device.dwFrame||row->source.revision==source.revision' in bridge
+assert 'row->source.same_lifetime(source)' in bridge and 'now-row->observed<=.3f' in bridge
+assert 'zone.is_spawned()' in bridge and 'zone.spawn_time()' in bridge and 'zone.Local()' in bridge
+assert 'if(radio&&inspected&&(!current||!contact))forget_radio(zone.ID());' in bridge
+assert 'radio_contacts)c.reset()' in bridge and 'now-row->observed>.3f' in bridge
+field=bridge.split('if(family&&*family==managed_zone_stock::Family::radiation)')[1].split('Fvector direction{};float power{},impulse{};')[0]
+ordered(field,'managed_zone_stock::contact(*zone','remember_radio(*ready_source','managed_zone_stock::radiation_power','managed_zone_damage::field_plan',
+        'if(!plan->count)','proof(*zone,false)','same_frame(p)','record_managed_zone(guest,pose,solved.step,++serial', 'BI_NONE,plan->dose,Fvector().set(0.f,0.f,0.f),false,plan->count',
+        'remember_radio(*still','committed->affected=plan->affected')
+assert 'field_plan(' not in contact and 'record_managed_zone(' not in contact
+assert 'field!=(*family==managed_zone_stock::Family::radiation)' in provider
+assert 'power!=*raw*.1f' in provider and 'managed_zone_damage::Impact hit' in provider and 'secondary,field,count' in provider
+assert 'x.field)return x.type==Kind::radiation&&!x.secondary&&x.bone==UINT16_MAX&&x.count>=1&&x.count<=3' in queue
+assert 'while(p.affected+one<now)' in queue and 'p.count==3||next<=p.affected' in queue
+assert 'for(u8 i=0;i<count;++i)if(CEntityCondition::ConditionHit(&hit))no_wound=false;' in condition
+assert 'for(u8 i=0;i<count;++i)delta+=one_delta;' in condition
+print('PINNED_MANAGED_RADIO_FIELD_SOURCE_OK (actual radio zone contact clock, original phase Power and grouped native radiation hits)')

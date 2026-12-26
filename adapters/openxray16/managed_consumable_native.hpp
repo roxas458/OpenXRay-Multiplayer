@@ -1,0 +1,85 @@
+#pragma once
+#include "prepared_guest_body_config.hpp"
+#include "resident_medkit.hpp"
+#include "ActorCondition.h"
+#include "FoodItem.h"
+#include "antirad.h"
+#include "xrScriptEngine/script_engine.hpp"
+#include <lua.hpp>
+#include <luajit.h>
+#include <algorithm>
+#include <cmath>
+
+namespace oxrmp::managed_consumable {
+struct Recipe { personal::Kind kind; SMedicineInfluenceValues values; shared_str section; };
+inline bool supported(personal::Kind kind)noexcept{
+    return kind==personal::Kind::antirad||kind==personal::Kind::bread||kind==personal::Kind::sausage||kind==personal::Kind::tin;
+}
+inline bool instant(const SMedicineInfluenceValues& v)noexcept{
+    auto signed_unit=[](float x){return std::isfinite(x)&&x>=-1.f&&x<=1.f;};
+    // All nonzero effects must have a durable native representation. A
+    // timer/booster/alcohol or harmful HP callback is a different provider.
+    return std::isfinite(v.fTimeTotal)&&v.fTimeTotal<0.f&&v.fTimeCurrent==-1.f&&v.fAlcohol==0.f&&
+        signed_unit(v.fHealth)&&v.fHealth>=0.f&&signed_unit(v.fPower)&&signed_unit(v.fSatiety)&&
+        signed_unit(v.fRadiation)&&signed_unit(v.fMaxPowerUp)&&signed_unit(v.fWoundsHeal)&&v.fWoundsHeal>=0.f;
+}
+// Stock CInventory::Eat may invoke a mod's global inventory callback. Raw
+// inspection only; no executing a hook, auto-loading a script or Lua lookup
+// with a metatable. Unverified custom consumption must remain unavailable.
+inline int unhooked_read(lua_State* vm){
+    auto* clear=static_cast<bool*>(lua_touserdata(vm,1));
+    if(!clear||!lua_checkstack(vm,4))return 0;
+    lua_pushvalue(vm,LUA_GLOBALSINDEX);
+    // Stock CScriptEngine::function_object skips autoload for _G;
+    // namespace_loaded uses rawget and object() enumerates the real table.
+    // The pinned global autoload metatable does not change this predicate.
+    if(!lua_istable(vm,-1))return 0;
+    lua_pushliteral(vm,"_G");lua_rawget(vm,-2);
+    if(!lua_rawequal(vm,-1,-2))return 0;
+    lua_pop(vm,1);lua_pushliteral(vm,"CInventory__eat");lua_rawget(vm,-2);
+    *clear=lua_isnil(vm,-1);return 0;
+}
+inline bool ordinary_script_domain(){
+    if(!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread())return false;
+    auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm))return false;
+    const auto top=lua_gettop(vm);const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;
+    lua_gc(vm,LUA_GCSTOP,0);bool clear=false;const auto code=lua_cpcall(vm,unhooked_read,&clear);
+    lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);
+    return !code&&clear;
+}
+inline std::optional<Recipe> installed_recipe(personal::Kind kind){
+    const auto* stock=resident_inventory::recipe(kind);
+    if(!supported(kind)||!stock||!resident_inventory::NativeSupply::config(kind)||!ordinary_script_domain())return {};
+    const auto* section=stock->section;const shared_str name(section);
+    auto read=[&](const char* key)->std::optional<float>{
+        if(!pSettings->line_exist(section,key))return {};
+        const auto* raw=pSettings->r_string(section,key);if(!raw)return {};
+        const auto value=guest_actor::body_config::detail::scalar(raw);
+        return value&&std::isfinite(*value)&&pSettings->r_float(section,key)==*value?value:std::nullopt;
+    };
+    for(auto* key:{"eat_health","eat_power","eat_satiety","eat_radiation","wounds_heal_perc"})if(!read(key))return {};
+    for(auto* key:{"eat_max_power","eat_alcohol","apply_time_sec"})if(pSettings->line_exist(section,key)&&!read(key))return {};
+    SMedicineInfluenceValues values;values.Load(name);
+    if(!instant(values))return {};
+    // CEatableItem::UseBy calls every present stock booster. Do not ignore
+    // any positive/negative configured value or a malformed timer field.
+    // The existing paid wound medicine lane is not an arbitrary booster.
+    for(u8 i=0;i<static_cast<u8>(eBoostMaxCount);++i){
+        const auto* key=ef_boosters_section_names[i];if(!pSettings->line_exist(section,key))continue;
+        const auto value=read(key),time=read("boost_time");if(!value||!time)return {};
+        SBooster booster;booster.Load(name,static_cast<EBoostParams>(i));
+        if(booster.fBoostValue!=*value||booster.fBoostTime!=*time||booster.fBoostValue!=0.f)return {};
+    }
+    if(kind==personal::Kind::antirad?values.fRadiation>=0.f:values.fSatiety<=0.f)return {};
+    return Recipe{kind,values,name};
+}
+inline std::optional<Recipe> selected_recipe(CPhysicsShellHolder& object,personal::Kind kind){
+    auto* concrete=kind==personal::Kind::antirad?static_cast<CEatableItemObject*>(smart_cast<CAntirad*>(&object)):
+        static_cast<CEatableItemObject*>(smart_cast<CFoodItem*>(&object));
+    const auto* stock=resident_inventory::recipe(kind);
+    if(!stock||!supported(kind)||!concrete||&concrete->CInventoryItem::object()!=&object||
+       concrete->cNameSect()!=stock->section||concrete->GetClassId()!=stock->cls||concrete->GetCondition()!=1.f||
+       concrete->GetMaxUses()!=1||concrete->GetRemainingUses()!=1||!concrete->CanDelete())return {};
+    return installed_recipe(kind);
+}
+}

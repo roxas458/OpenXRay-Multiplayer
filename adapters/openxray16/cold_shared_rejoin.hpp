@@ -18,7 +18,7 @@ class ColdLoad final{
     std::optional<Profile> target_;
     std::optional<StockFacts> facts_;
     std::optional<personal::CheckpointMember> saved_;
-    static constexpr std::uint64_t deadline_ms=90000;
+    static constexpr auto deadline_ms=managed_rejoin_timing::native_load_ms;
     ColdLoad(std::filesystem::path transfer,std::string slot,personal::Guid campaign,std::uint64_t birth,std::uint64_t now)
         :transfer_(std::move(transfer)),source_slot_(std::move(slot)),campaign_(campaign),scene_birth_(birth),started_(now){}
     bool owner()const noexcept{return thread_==std::this_thread::get_id();}

@@ -21,6 +21,26 @@ int main(){
     const pr::Owner source{from,world,campaign,91,3,0,0};
     const rr::Source frozen{{personal_checkpoint_native::CaptureState::captured,from,campaign,live},source,old,profiles};
     const pr::Target target{to,42,99,{1,2,3},{0,1,0}};
+    // The durable previous group may know exact native state while the
+    // standalone legacy enrollment record still does not. A live route
+    // must not silently downgrade that knowledge on its next checkpoint.
+    const pr::Route knowledge_route{source,old,target,5,7,9};
+    auto known=p::CheckpointResult{p::Status::restored,previous};
+    auto& exact=known.members.front().state;
+    exact.wounds=managed_wound::Snapshot{};
+    exact.metabolism=managed_metabolism::capture(.5f,.01f,.75f,.9f);CHECK(exact.metabolism);
+    CHECK(p::exact_pm_condition(exact.items.front(),.9999f));
+    auto lost=frozen.capture;CHECK(!pr::canonical_capture(knowledge_route,lost,known));
+    auto carried=frozen.capture;carried.members.front().state=exact;
+    carried.members.front().state.metabolism=managed_metabolism::capture(.45f,.008f,.6f,.9f);
+    CHECK(carried.members.front().state.metabolism&&pr::canonical_capture(knowledge_route,carried,known));
+    auto lost_metabolism=carried;lost_metabolism.members.front().state.metabolism.reset();
+    CHECK(!pr::canonical_capture(knowledge_route,lost_metabolism,known));
+    auto lost_condition=carried;lost_condition.members.front().state.items.front().condition_bits.reset();
+    CHECK(!pr::canonical_capture(knowledge_route,lost_condition,known));
+    auto lost_wounds=carried;lost_wounds.members.front().state.metabolism.reset();lost_wounds.members.front().state.wounds.reset();
+    CHECK(!pr::canonical_capture(knowledge_route,lost_wounds,known));
+    CHECK(pr::canonical_capture(knowledge_route,carried,{p::Status::restored,previous}));
     bool still=true;const auto witness=[&](const rr::Source& got){return still&&rr::same_source(frozen,got);};
     const auto image=[&](unsigned tx){checkpoint_file::Header h{UINT32_MAX,7,128};const auto s=std::to_string(tx)+" exact native stock writer bytes";return party_disk::capture(h.data(),s.data(),s.size());};
     auto proof=[&](unsigned tx){

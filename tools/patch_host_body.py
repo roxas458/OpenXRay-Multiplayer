@@ -155,8 +155,8 @@ private:
     bool OXRMP_CommitMedkitHealth(CActor*,float,bool durable_wounds=false) noexcept;
     bool OXRMP_ProjectileDamageReady(const CActor*,bool durable_wounds=false,bool melee=false) const noexcept;
     bool OXRMP_ApplyProjectileDamage(CActor*,u16,float,float,const Fvector&,bool durable_wounds,bool melee=false) noexcept;
-    bool OXRMP_ZoneDamageReady(const CActor*,bool durable_wounds) const noexcept;
-    bool OXRMP_ApplyZoneDamage(CActor*,ALife::EHitType,float,const Fvector&,bool durable_wounds,bool secondary) noexcept;
+    bool OXRMP_ZoneDamageReady(const CActor*,ALife::EHitType,bool durable_wounds,bool durable_metabolism) const noexcept;
+    bool OXRMP_ApplyZoneDamage(CActor*,ALife::EHitType,u16,float,const Fvector&,bool durable_wounds,bool durable_metabolism,bool secondary,u8 count) noexcept;
     bool OXRMP_ScriptedEmissionReady(const CActor*,bool durable_wounds) noexcept;
     bool OXRMP_CommitScriptedEmission(CActor*,float,float&,float&,float&,bool durable_wounds) noexcept;
     bool OXRMP_WoundOwnerReady(const CActor*) const noexcept;
@@ -165,6 +165,8 @@ private:
     bool OXRMP_MetabolismClockReady(const CActor*) const noexcept;
     std::optional<oxrmp::managed_metabolism::Snapshot> OXRMP_CaptureMetabolism(const CActor*) const noexcept;
     bool OXRMP_RestoreMetabolism(CActor*,const oxrmp::managed_metabolism::Snapshot&) noexcept;
+    std::optional<oxrmp::managed_metabolism::SupplyEffect> OXRMP_PreviewMetabolismSupply(const CActor*,const SMedicineInfluenceValues&) const noexcept;
+    bool OXRMP_CommitMetabolismSupply(CActor*,const SMedicineInfluenceValues&,const shared_str&,const oxrmp::managed_metabolism::SupplyEffect&) noexcept;
     bool OXRMP_TickWounds(CActor*,float,float bleeding_restore=0.f,float health_restore=0.f,bool metabolism=false) noexcept;
     bool OXRMP_MedkitWoundReady(const CActor*,float heal,float boost,float health_restore) noexcept;
     bool OXRMP_CommitMedkitWounds(CActor*,float hp,float heal,float boost,float health_restore) noexcept;

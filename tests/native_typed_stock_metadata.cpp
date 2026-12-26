@@ -5,6 +5,7 @@
 #include "GametaskManager.h"
 #include "typed_stock_metadata.hpp"
 #include "stock_task_marker_enum_native.hpp"
+#include "stock_task_spot_recipe.hpp"
 #include "managed_relation_native.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -258,6 +259,29 @@ int run(){
     lua_newtable(vm);lua_pushliteral(vm,"fixture_story");lua_pushinteger(vm,81);lua_rawset(vm,-3);lua_setglobal(vm,"story_ids");
     CHECK(!marker_enum::checked_story_enum(vm,"fixture_story",81,2)); // table replacement is not builtin native enum
     CHECK(lua_gettop(vm)==top);marker_enum::capture_registered_story_enum(nullptr);lua_close(vm);
+    // Actual pinned XML parser for two original native map spot type aliases.
+    // Same exact constructor template nodes, different original hint/store
+    // and no-offline flags. Cold source fixture does not instantiate widgets.
+    namespace marker=oxrmp::typed_stock_quest::marker;
+    CUIXml spot_xml;
+    CHECK(spot_xml.Set("<w><level_template/><pointer_template/><level_map_spot_border/><inactive_border/><other_border/>"
+        "<actual_type hint='first' store='1'><level_map spot='level_template' pointer='pointer_template' spot_na='inactive_border'/></actual_type>"
+        "<alias_type hint='second' no_offline='1'><level_map spot='level_template' pointer='pointer_template' spot_na='inactive_border'/></alias_type>"
+        "<different_border><level_map spot='level_template' pointer='pointer_template' spot_na='other_border'/></different_border>"
+        "<different_pointer><level_map spot='level_template' spot_na='inactive_border'/></different_pointer>"
+        "<missing_template><level_map spot='not_installed'/></missing_template>"
+        "<unknown_timer ttl='1'><level_map spot='level_template'/></unknown_timer>"
+        "<pos_actor pos_to_actor='1'><level_map spot='level_template'/></pos_actor></w>",false));
+    spot_xml.SetLocalRoot(spot_xml.GetRoot());
+    const auto real_layout=marker::map_spot_recipe(spot_xml,"actual_type");
+    const auto alias_layout=marker::map_spot_recipe(spot_xml,"alias_type");
+    const auto border_layout=marker::map_spot_recipe(spot_xml,"different_border");
+    const auto pointer_layout=marker::map_spot_recipe(spot_xml,"different_pointer");
+    CHECK(real_layout&&alias_layout&&real_layout->node!=alias_layout->node&&marker::same_spot_layout(*real_layout,*alias_layout));
+    CHECK(real_layout->hint=="first"&&alias_layout->hint=="second"&&real_layout->store&&!alias_layout->store&&!real_layout->no_offline&&alias_layout->no_offline);
+    CHECK(border_layout&&!marker::same_spot_layout(*real_layout,*border_layout));
+    CHECK(pointer_layout&&!marker::same_spot_layout(*real_layout,*pointer_layout));
+    CHECK(!marker::map_spot_recipe(spot_xml,"missing_template")&&!marker::map_spot_recipe(spot_xml,"unknown_timer")&&!marker::map_spot_recipe(spot_xml,"pos_actor"));
     return 0;
 }
 }

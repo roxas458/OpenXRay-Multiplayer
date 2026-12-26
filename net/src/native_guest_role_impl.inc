@@ -50,10 +50,21 @@ bool service_native_guest_role(const ENetEvent& e,const std::uint8_t* d,std::siz
         const auto f=native_guest_motion::wire::decode(d,n);if(!f)return true;
         auto it=probes.find(e.peer);if(it==probes.end()||!it->second.control)return true;auto& p=it->second;auto& r=p.control->native_guest.role;
         const auto current=host_role_scope(e.peer,p,now);
-        if(!current||!host_role_live(e.peer,p,now)||!r.ack_sequence||!r.acknowledged||
-           now<r.acknowledged->at||now-r.acknowledged->at>=native_guest_view_ttl||
-           !native_guest_motion::exact_ack(*f,r.acknowledged->frame)||!nr::follows(f->scope,*current))return true;
-        (void)r.motion.push(*f,native_guest_motion::millis(now));return true;
+        if(!current||!host_role_live(e.peer,p,now)||!nr::follows(f->scope,*current))return true;
+        const auto received=native_guest_motion::millis(now);
+        if(r.ack_sequence&&r.acknowledged&&now>=r.acknowledged->at&&now-r.acknowledged->at<native_guest_view_ttl&&
+           native_guest_motion::exact_ack(*f,r.acknowledged->frame)){
+            (void)r.motion.push(*f,received);return true;
+        }
+        // Channel 2 can overtake channel 0 during an ordinary grant rotation.
+        // A real issued copy is only a bounded identity witness: no accepted
+        // motion exists until the exact independently received ACK below.
+        if(f->ack_sequence<=r.ack_sequence)return true;
+        for(const auto& issued:r.issued)if(issued&&now>=issued->at&&now-issued->at<native_guest_view_ttl&&
+            native_guest_motion::exact_ack(*f,issued->frame)){
+            (void)r.motion.stage_before_ack(*f,issued->frame,r.ack_sequence,received);break;
+        }
+        return true;
     }
     if(e.channelID!=0)return true;
     const auto f=nr::wire::decode(d,n);
@@ -74,7 +85,8 @@ bool service_native_guest_role(const ENetEvent& e,const std::uint8_t* d,std::siz
         // 750ms view TTL); no fabricated scalar ACK extends this role.
         for(const auto& issued:r.issued)if(issued&&now>=issued->at&&now-issued->at<native_guest_view_ttl&&
             f->sequence==issued->frame.sequence&&f->solved==issued->frame.solved&&native_guest_motion::exact_scope(f->scope,issued->frame.scope)){
-            r.acknowledged=*issued;r.ack_sequence=f->sequence;r.ack_at=now;break;
+            r.acknowledged=*issued;r.ack_sequence=f->sequence;r.ack_at=now;
+            (void)r.motion.confirm_ack(*f,native_guest_motion::millis(now));break;
         }
         return true;
     }

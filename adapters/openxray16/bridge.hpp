@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/native_world_props.hpp"
 #include "oxrmp/resident_links.hpp"
 #include "oxrmp/resident_control.hpp"
 #include "oxrmp/observer_control.hpp"
@@ -94,6 +95,9 @@ bool record_native_combat_shot(std::uint32_t world,const native_combat::Row& act
 bool capture_corpse_scene() noexcept;
 std::vector<corpse_pose::Position> corpse_scene_interests();
 void publish_corpse_scene(corpse_pose::Rows);
+bool capture_native_world_props() noexcept;
+std::vector<corpse_pose::Position> world_props_interests();
+void publish_native_world_props(bool complete,native_world_props::Rows rows);
 bool agent_scan_verified();
 bool observe_agent(const AgentState& state);
 bool observe_quest(const QuestState& state);

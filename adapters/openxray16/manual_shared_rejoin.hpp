@@ -1,6 +1,7 @@
 #pragma once
 #include "host_only_recovery.hpp"
 #include "personal_checkpoint_native.hpp"
+#include "managed_rejoin_timing.hpp"
 #include <thread>
 #include <string_view>
 
@@ -31,7 +32,7 @@ class Run final {
     std::uint64_t started_{};
     std::uint32_t cross_generation_{}; // actual new open owner after stock scene replacement
     std::uint64_t cold_nonce_{}; // native process restart may reuse sequence values on disk
-    static constexpr std::uint64_t restore_ms=60000;
+    static constexpr auto restore_ms=managed_rejoin_timing::native_load_ms;
     Run(Context source,personal::Guid campaign,personal::Binding member,std::string slot,std::uint64_t now)
         :source_(std::move(source)),campaign_(campaign),member_(std::move(member)),source_slot_(std::move(slot)),started_(now){}
     bool owner()const noexcept{return thread_==std::this_thread::get_id();}

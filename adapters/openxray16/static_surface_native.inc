@@ -278,9 +278,10 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     void keyboard(int key,bool down){
         if(!control_)return;
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        if(persistent_mode_&&(key==SDL_SCANCODE_C||key==SDL_SCANCODE_Z||key==SDL_SCANCODE_L)){
+        if(persistent_mode_&&(key==SDL_SCANCODE_C||key==SDL_SCANCODE_Z||key==SDL_SCANCODE_L||key==SDL_SCANCODE_O)){
             if(down&&(!persistent_.motion_receipt()||dialogue_.active()))managed_actions_.update({},false);
             if(key==SDL_SCANCODE_C)managed_actions_.cycle_extended(down);
+            else if(key==SDL_SCANCODE_O)managed_actions_.consume_key(down);
             else managed_actions_.extended_key(key==SDL_SCANCODE_Z,down);
             return;
         }
@@ -734,12 +735,13 @@ public:
         if(flow_.busy()){flow_.tick(now);if(flow_.busy())return;}
         if(candidate_){
             if(flow_.result()!=dropin_menu::Result::verified_locked||!probe_.surface_current()){
-                reset_attempt();if(retry_.exhausted())fail();return;
+                reset_attempt();if(retry_.global_exhausted())fail();return;
             }
             if(!asset_job_){
                 if(remote_entry::inspect_mounted(probe_.observed_level())!=remote_entry::Assets::present){fail();return;}
                 asset_job_=world_asset::archive_job().start(probe_.observed_world());
-                if(!asset_job_){reset_attempt();if(retry_.exhausted())fail();}
+                // Another archive scan may still own the asynchronous job.
+                // Keep this exact verified Probe while it finishes.
                 return;
             }
             std::optional<world_asset::Match> asset;
@@ -748,12 +750,16 @@ public:
             asset_job_=0;
             const auto actual=dropin_local::discover(old->transfer);
             if(!asset||!actual||!dropin_local::same(*actual,*candidate_)){
-                reset_attempt();if(!asset||retry_.exhausted())fail();return;
+                reset_attempt();if(!asset||retry_.global_exhausted())fail();return;
             }
             auto ticket=probe_.take_surface();
             if(!ticket||!RendererLease::available()||!asset->current(ticket->world(),nullptr)||
                !ticket->authorize_rejoin(retry_,*candidate_,now)){
-                fail();return;
+                // A verified offer can expire while the host is loading, or
+                // the profile store can still be locked by its native writer.
+                // Discard the whole ticket; repeat only a fresh Probe within
+                // the bounded candidate/session retry, never reuse the token.
+                reset_attempt();return;
             }
             // The one-use retry has been consumed. The existing surface
             // queue verifies all native preconditions again, then creates
@@ -766,13 +772,16 @@ public:
         }
         if(now<check_at_)return;
         check_at_=now+managed_rejoin::retry_ms;
-        if(retry_.exhausted()){fail();return;}
+        if(retry_.global_exhausted()){fail();return;}
         const auto actual=dropin_local::discover(old->transfer);if(!actual)return;
         const auto binding=dropin_local::configured()==old->transfer?dropin_member::configured_binding(actual->target,actual->campaign):std::nullopt;
         if(!binding||!managed_rejoin::compatible(*old,*actual,*binding,old->transfer,old->port)){fail();return;}
         if(!managed_rejoin::candidate(*old,*actual,*binding,old->transfer,old->port))return; // still needs fresh live Probe proof
-        if(!managed_rejoin::durable_returning(*old,*actual)){fail();return;} // a missing group never creates another starter kit
-        if(!retry_.attempt(now))return;
+        if(!retry_.nominate(*actual)||retry_.candidate_exhausted())return; // await a newer committed destination
+        const auto group=managed_rejoin::returning_status(*old,*actual);
+        if(group==managed_rejoin::GroupRead::retry)return; // same local store lock, no probe spent
+        if(group!=managed_rejoin::GroupRead::verified){retry_.reject_candidate(*actual);return;} // no starter or unknown group
+        if(!retry_.attempt(*actual,now))return;
         candidate_=*actual;probe_.require_candidate(*candidate_);
         flow_.start({true,true,true,true,"127.0.0.1",old->port},now);
     }

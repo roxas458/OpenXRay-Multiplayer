@@ -216,8 +216,8 @@ std::unique_ptr<oxrmp::managed_projectile_native::MutantImpact> CBulletManager::
     if(!target||target->kind!=2)return {};
     SBullet trial=actual;collide::rq_result hit{};Fvector point{},direction{},chord{};float time{},speed{},chord_range{};
     if(!OXRMP_ManagedFirstContactTrial(trial,hit,point,direction,time,speed,chord,chord_range))return {};
-    auto* body=dynamic_cast<CAI_Boar*>(smart_cast<CGameObject*>(hit.O));
-    if(!body||typeid(*body)!=typeid(CAI_Boar)||!body->g_Alive()||!body->in_solid_state()||body->ID()!=target->target||
+    auto* body=dynamic_cast<CBaseMonster*>(smart_cast<CGameObject*>(hit.O));
+    if(!body||!mp::mutant_species::ready(*body)||!body->g_Alive()||!body->in_solid_state()||body->ID()!=target->target||
        reinterpret_cast<std::uintptr_t>(static_cast<CGameObject*>(body))!=target->target_object||
        hit.element!=target->bone||hit.range!=target->range||time!=target->time||speed!=target->speed||
        point.x!=target->point[0]||point.y!=target->point[1]||point.z!=target->point[2]||
@@ -264,8 +264,8 @@ bool CBulletManager::OXRMP_StockTerminalMutantImpact(SBullet& bullet,collide::rq
     // Exactly the stock dynamic target material and bone-space conversion,
     // on the manager's actual current later native projectile, not a ray
     // from a packet or a newly constructed muzzle/target.
-    auto* body=dynamic_cast<CAI_Boar*>(smart_cast<CGameObject*>(hit.O));
-    if(!body||typeid(*body)!=typeid(CAI_Boar)||!body->g_Alive()||!body->in_solid_state()||body->ID()!=target.target||
+    auto* body=dynamic_cast<CBaseMonster*>(smart_cast<CGameObject*>(hit.O));
+    if(!body||!oxrmp::managed_projectile_native::mutant_species::ready(*body)||!body->g_Alive()||!body->in_solid_state()||body->ID()!=target.target||
        reinterpret_cast<std::uintptr_t>(static_cast<CGameObject*>(body))!=target.target_object||body->GetfHealth()!=target.health||
        hit.element!=target.bone||hit.range!=target.range||bullet.speed!=target.speed||!_valid(point)||!_valid(direction))return false;
     auto* rig=body->Visual()?body->Visual()->dcast_PKinematics():nullptr;
@@ -278,7 +278,7 @@ bool CBulletManager::OXRMP_StockTerminalMutantImpact(SBullet& bullet,collide::rq
     Fvector point_obj,point_bone;inv_world.transform_tiny(point_obj,point);inv_bone.transform_tiny(point_bone,point_obj);
     if(!_valid(point_bone))return false;
     bullet_test_callback_data data{};data.pBullet=&bullet;
-    if(!test_callback(ray,hit.O,&data))return false; // exact boar, never actor/stalker whine/probability
+    if(!test_callback(ray,hit.O,&data))return false; // exact ordinary mutant, never actor/stalker whine/probability
     const float ap=bullet.armor_piercing;SBullet_Hit stock_hit{};Fvector normal{};
     if(!ObjectHit(&stock_hit,&bullet,point,hit,target.material,normal))return false;
     if(bullet.speed!=0.f||bullet.flags.ricochet_was||!_valid(normal)||!std::isfinite(stock_hit.power)||stock_hit.power<=0.f||
@@ -354,7 +354,7 @@ bool CBulletManager::OXRMP_ManagedFirstContactTrial(SBullet& trial, collide::rq_
     return true; // borrowed actual result only for the synchronous owner proof
 }
 
-bool CBulletManager::trajectory_check_error(Fvector& previous_position,'''),(b'#include "Level_Bullet_Manager.h"',b'#include "Level_Bullet_Manager.h"\n#include "managed_projectile_hooks.hpp"\n#include "managed_mutant_impact.hpp"\n#include "managed_guest_flight.hpp"\n#include "ai/monsters/boar/boar.h"\n#include "xrMaterialSystem/GameMtlLib.h"\n#include <atomic>'),
+bool CBulletManager::trajectory_check_error(Fvector& previous_position,'''),(b'#include "Level_Bullet_Manager.h"',b'#include "Level_Bullet_Manager.h"\n#include "managed_projectile_hooks.hpp"\n#include "managed_mutant_impact.hpp"\n#include "managed_guest_flight.hpp"\n#include "managed_mutant_species_native.hpp"\n#include "xrMaterialSystem/GameMtlLib.h"\n#include <atomic>'),
             (b'    VERIFY(m_thread_id == std::this_thread::get_id());\n\n    VERIFY(u16(-1) != cartridge.bullet_material_idx);',b'''    VERIFY(m_thread_id == std::this_thread::get_id());
 
     // The closed private participant and child cannot enter the ordinary

@@ -291,5 +291,35 @@ int main(){
     panel.extended_key(false,true);CHECK(panel.take()==na::Verb::pickup_bread); // distinct L physical edge
     panel.focus(false);panel.focus(true);panel.update(extra,true);panel.extended_key(false,true);CHECK(!panel.take());
     panel.extended_key(false,false);panel.extended_key(false,true);CHECK(panel.take()==na::Verb::pickup_bread);
+    // Op9 has a separate capability domain: no old 16-bit direction
+    // cap grants consumption, no new fields can appear in an old receipt.
+    CHECK(na::consumption_candidate(0)==na::Verb::subscribe_consumption&&na::consumption_candidate(2)==na::Verb::subscribe_consumption&&
+          na::consumption_candidate(3)==na::Verb::subscribe_extended&&na::consumption_candidate(13)==na::Verb::subscribe);
+    const auto metabolic=managed_metabolism::capture(.25f,.125f,.5f,.75f);CHECK(metabolic);
+    auto consume_before=extended_idle;consume_before.metabolism=metabolic;consume_before.metabolic_health=900;consume_before.consume_mask=2;
+    CHECK(na::valid(consume_before)&&na::action_available(na::Verb::consume_bread,consume_before));
+    CHECK(!na::capability(na::Verb::consume_bread)&&!na::action_available(na::Verb::consume_bread,extended_idle)&&
+          !na::action_available(na::Verb::consume_antirad,consume_before));
+    na::Receipt consume_idle{ack,0,consume_before,true,true,true,true,true,true,true};
+    CHECK(na::upgrades_extended_idle(upper_idle,consume_idle)&&!na::upgrades_extended_idle(consume_idle,upper_idle));
+    auto old_consume=consume_idle;old_consume.consumption=false;CHECK(na::wire::encode(old_consume).empty());
+    const na::Request consume_request{ack,na::Verb::consume_bread,96};const auto consume_wire=na::wire::encode(consume_request);
+    CHECK(consume_wire.size()==na::wire::header+5&&na::wire::request(consume_wire.data(),consume_wire.size())->verb==consume_request.verb);
+    auto consumed=consume_before;consumed.status=na::Status::applied;consumed.extended.counts[1]=1;consumed.native_consumed_code=na::consume_code(consume_request.verb);
+    consumed.native_consumed_before=2;consumed.metabolism=managed_metabolism::capture(.75f,.125f,.6f,.75f);consumed.metabolic_health=950;
+    const na::Receipt consumed_receipt{ack,96,consumed,true,true,true,true,true,true,true};
+    const auto consumed_bytes=na::wire::encode(consumed_receipt);CHECK(consumed_bytes.size()==na::wire::receipt_size(true,true,true,true,true,true,true)&&consumed_bytes[3]==9);
+    const auto decoded_consumed=na::wire::receipt(consumed_bytes.data(),consumed_bytes.size());
+    CHECK(decoded_consumed&&decoded_consumed->value.metabolism==consumed.metabolism&&na::consumption_receipt_follows(consume_request,*decoded_consumed,consume_before));
+    auto wrong_consumed=consumed_receipt;wrong_consumed.value.native_consumed_before=1;CHECK(!na::consumption_receipt_follows(consume_request,wrong_consumed,consume_before));
+    wrong_consumed=consumed_receipt;wrong_consumed.value.native_consumed_code=na::consume_code(na::Verb::consume_tin);CHECK(!na::consumption_receipt_follows(consume_request,wrong_consumed,consume_before));
+    wrong_consumed=consumed_receipt;wrong_consumed.value.metabolism.reset();CHECK(!na::valid(wrong_consumed));
+    wrong_consumed=consumed_receipt;wrong_consumed.value.metabolism->radiation_bits=0x7fc00000;CHECK(!na::valid(wrong_consumed));
+    wrong_consumed=consumed_receipt;++wrong_consumed.ordinal;CHECK(!na::consumption_receipt_follows(consume_request,wrong_consumed,consume_before));
+    panel.clear();panel.focus(true);panel.update(extended_idle,true);panel.consume_key(true);CHECK(!panel.take());
+    panel.update(consume_before,true);panel.cycle_extended(true);CHECK(panel.selected_extended()==1);
+    panel.consume_key(true);CHECK(!panel.take()); // older held O cannot replay after op9 negotiation
+    panel.consume_key(false);panel.consume_key(true);CHECK(panel.take()==na::Verb::consume_bread);
+    panel.cycle_extended(false);panel.cycle_extended(true);panel.consume_key(true);CHECK(!panel.take());
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

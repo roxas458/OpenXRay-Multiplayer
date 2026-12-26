@@ -4,6 +4,7 @@
 #include "ai/monsters/bloodsucker/bloodsucker.h"
 #include "visual_overlay_native.hpp"
 #include "corpse_capture_native.hpp"
+#include "native_world_props_capture.hpp"
 #include "oxrmp/npc_scene.hpp"
 #include "shared_quest_panel.hpp"
 #include "host_field.hpp"
@@ -56,6 +57,7 @@ inline void clear() {
 // from net_Destroy; flag the slot before the engine can recycle its numeric ID.
 inline void destroyed(std::uint16_t local) noexcept {
     origin::scene_gone(local);
+    native_world_props::forget(local);
     host_field::forget(local);
     auto& locals=state().local_stories;locals.erase(std::remove_if(locals.begin(),locals.end(),[local](const auto& l){return l.local==local;}),locals.end());
     auto& slots=state().agents.slots;
@@ -85,6 +87,10 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
     const u32 count=objects.o_count();
     s.local_scan_complete=false;
     const bool shared=native::shared_campaign();
+    if(host&&shared&&native::capture_native_world_props()){
+        const auto props=native_world_props::collect(actor,s.epoch,native::ground_generation(),native::world_props_interests());
+        native::publish_native_world_props(bool(props),props?*props:native_world_props::Rows{});
+    }
     if(count>8192){if(host&&shared){native::publish_agent_scan(false,{});if(native::capture_npc_models()){native::publish_npc_models({});native::publish_npc_camera(std::nullopt);}if(native::capture_npc_host())native::publish_npc_host(std::nullopt);if(native::capture_visual_overlay())native::publish_visual_overlay({});if(native::capture_corpse_scene())native::publish_corpse_scene({});}s.corpse_settled.clear();return;}
     bool complete=true;
     agent_roster::List roster;

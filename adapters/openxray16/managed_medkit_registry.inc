@@ -25,7 +25,8 @@ static native_guest_action::Outcome known_supply_outcome(native_guest_action::St
     const auto weapon=native_guest_action::weapon_state(state);
     if(!count.inventory_known||!count.bandages_known||!count.antirads_known||!count.foods_known||!weapon)return {native_guest_action::Status::recovery};
     native_guest_action::Outcome outcome{status,count.medkits,true,capabilities,count.bandages,true,*weapon};
-    outcome.extended={true,{count.antirads,count.foods[0],count.foods[1],count.foods[2]}};return outcome;
+    outcome.extended={true,{count.antirads,count.foods[0],count.foods[1],count.foods[2]}};
+    if(state.metabolism){outcome.metabolism=state.metabolism;outcome.metabolic_health=state.health;}return outcome;
 }
 static std::uint8_t managed_extended_supply_mask(const guest_story::Scope& exact){
     namespace na=native_guest_action;std::uint8_t mask=0;
@@ -66,9 +67,32 @@ bool managed_bandage_treatment_ready(const Handle& h,const Lease& lease,const pe
     const auto actual=managed_medkit_inventory(*r);
     return actual&&actual->wounds.has_value();
 }
+// Each usable kind is proved from this exact current native actor and actual
+// locally loaded ordinary instantaneous stock recipe. Not the ground mask.
+std::uint8_t managed_consumption_mask(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){
+    namespace na=native_guest_action;
+    if(!managed_action_context()||pending_inventory::managed_world_drop_blocked())return 0;
+    auto* r=find(h);if(!r||!r->managed||!r->managed->story||!r->managed->ruck||!r->participant)return 0;
+    const auto owner=r->managed->role_life.mark();
+    const auto admitted=guest_story::native::verified_managed_motion_scope(*r->managed->story,controller_witness(h,lease,binding));
+    if(!admitted||!guest_story::same_owner_scope(*admitted,exact)||!acknowledged_motion(h,lease,binding,*admitted))return 0;
+    r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(owner)||!r->participant||!r->managed->metabolism_known||
+       !r->managed->wound_known||r->managed->wound_capture_fault||r->managed->medkit.active()||r->managed->medkit_fault||
+       r->managed->drop_pending||r->participant->wound_medicine_.active())return 0;
+    const auto state=managed_medkit_inventory(*r);u64 step{};
+    if(!state||!state->metabolism||!state->wounds||!r->participant->body_native_exact(step)||!r->participant->wound_clock_current(step))return 0;
+    std::uint8_t mask=0;
+    for(unsigned n=0;n<na::extended_kinds.size();++n)
+        if(const auto recipe=managed_consumable::installed_recipe(na::extended_kinds[n]);recipe&&r->participant->preview_metabolism_supply(step,*recipe))mask|=na::consume_bit(na::consume_action(n));
+    return mask;
+}
 native_guest_action::Caps managed_action_caps(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){
     auto caps=managed_supply_caps(exact);
     if(managed_bandage_treatment_ready(h,lease,binding,exact))caps|=native_guest_action::use_bandage_cap|native_guest_action::refresh_weapon_cap;
+    // V5 readback remains available even when a temporary condition or a
+    // later unsupported recipe withdraws every use capability. U never pays.
+    if(auto* r=find(h);r&&r->managed&&r->managed->metabolism_known&&r->managed->wound_known&&
+       !r->managed->wound_capture_fault&&guest_story::same_owner_scope(r->managed->exact,exact))caps|=native_guest_action::refresh_weapon_cap;
     return caps;
 }
 // Capability is only a disposable readiness observation of the exact native
@@ -225,6 +249,7 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
     if(r->managed->action_receipt){
         const auto mask=r->managed->action_receipt->status==na::Status::recovery?std::uint8_t{}:managed_extended_supply_mask(r->managed->exact);
         (void)endpoint_.set_native_guest_extended_supply_host(lease,mask);
+        (void)endpoint_.set_native_guest_consumption_host(lease,r->managed->action_receipt->status==na::Status::recovery?std::uint8_t{}:managed_consumption_mask(h,lease,binding,r->managed->exact));
         if(endpoint_.complete_native_guest_action(lease,*r->managed->action_receipt))r->managed->action_receipt.reset();
     }
     if(r->managed->drop_pending){
@@ -256,7 +281,8 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         // an otherwise valid next inventory press.
         if(outcome.status==na::Status::recovery)(void)pending_inventory::managed_world_postcondition_fault(*admitted,mark);
         (void)endpoint_.set_native_guest_extended_supply_host(lease,outcome.status==na::Status::recovery?std::uint8_t{}:managed_extended_supply_mask(*admitted));
-        r->managed->drop_pending=false;r->managed->action_receipt=outcome;
+        r->managed->drop_pending=false;
+        (void)endpoint_.set_native_guest_consumption_host(lease,outcome.status==na::Status::recovery?std::uint8_t{}:managed_consumption_mask(h,lease,binding,*admitted));r->managed->action_receipt=outcome;
         if(endpoint_.complete_native_guest_action(lease,outcome))r->managed->action_receipt.reset();
         return;
     }
@@ -268,6 +294,7 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
     // guest rows or a global capability mask. U remains read-only inventory.
     (void)endpoint_.set_native_guest_treatment_host(lease,(action_caps&na::use_bandage_cap)!=0);
     (void)endpoint_.set_native_guest_extended_supply_host(lease,managed_extended_supply_mask(exact_scope));
+    (void)endpoint_.set_native_guest_consumption_host(lease,managed_consumption_mask(h,lease,binding,exact_scope));
     update_managed_combat_caps(h,lease,binding);
     const bool handled=endpoint_.handle_native_guest_action(lease,[&](const na::Accepted& accepted)->na::Outcome{
         auto* row=find(h);if(!row||!row->managed||!row->managed->story||!accepted.lease().same_lifetime(lease)||!accepted.live(managed_action_now()))return {na::Status::stale};
@@ -293,6 +320,14 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         if(na::combat_verb(verb)){
             if(!(caps&na::capability(verb)))return denied; // revalidate the exact negotiated terminal/flight provider before the effect
             return consume_managed_discharge(h,lease,binding,*admitted,accepted,*before);
+        }
+        if(na::consume_verb(verb)){
+            if(!(managed_consumption_mask(h,lease,binding,*admitted)&na::consume_bit(verb))||
+               !managed_supply::world_drop::count_kind(*before,na::extended_kinds[na::consume_index(verb)]))return denied;
+            // Same exclusive deferred local condition slot as H/K. No action
+            // is executed until the next real solved step survives damage.
+            row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner))return {na::Status::stale};
+            row->managed->medkit_request.emplace(accepted);return {na::Status::pending};
         }
         if(na::treatment_verb(verb)){
             const bool bandage=na::bandage_treatment(verb);
@@ -451,6 +486,64 @@ native_guest_action::Outcome consume_managed_medkit(Row& r,personal::Kind kind=p
         return outcome.status==na::Status::applied&&na::valid(outcome)?outcome:fault();
     }catch(...){return fault();}
 }
+// Only a previously admitted discrete action on a new genuine solver step
+// can call this owner-frame provider. Full V5 and wound knowledge is required.
+// A missing native recipe/readback is denial before the destructive debit;
+// any uncertain paid effect poisons the same actual personal checkpoint.
+struct MetabolismSupplyResult {
+    enum class Status {denied,applied,recovery};
+    Status status=Status::denied;
+    std::optional<personal::State> state;
+    std::uint8_t before_count{};
+};
+MetabolismSupplyResult consume_managed_metabolism_supply(Row& r,personal::Kind kind,u64 step){
+    using Status=MetabolismSupplyResult::Status;
+    const auto before=managed_medkit_inventory(r);
+    if(!before)return {};
+    const auto denied=MetabolismSupplyResult{Status::denied,*before};
+    if(!managed_consumable::supported(kind)||!before->metabolism||!before->wounds||
+       !r.managed||!r.managed->metabolism_known||!r.managed->wound_known||r.managed->wound_capture_fault||
+       r.managed->medkit.active()||r.managed->medkit_fault||r.managed->drop_pending||!r.participant||
+       !r.participant->metabolism_clock_bound_||r.participant->wound_medicine_.active()||!r.participant->damage_wound_owner()||
+       pending_inventory::managed_world_drop_blocked())return denied;
+    const auto count=managed_supply::world_drop::count_kind(*before,kind);if(!count||count>UINT8_MAX)return denied;
+    auto& bag=*r.managed->ruck;
+    auto exact=[&](const auto& e){return exact_supply(r,e);};
+    auto owned=[&](const auto& e,const auto& t,const auto& birth){return owned_supply(r,e,t,birth);};
+    auto remove=[&](auto& e,const auto& t){return remove_supply(r,e,t);};
+    const auto fault=[&]()->MetabolismSupplyResult{
+        r.managed->medkit_fault=true;r.managed->wound_capture_fault=true;
+        return {Status::recovery};
+    };
+    bool spending=false;
+    try{
+        const auto plan=bag.debit_plan(*before,kind,1,exact,owned);
+        if(!plan||plan->units.size()!=1)return denied;
+        auto* object=const_cast<CPhysicsShellHolder*>(static_cast<const CPhysicsShellHolder*>(plan->units.front().object));
+        if(!object||object->ID()!=plan->units.front().native||object->H_Parent()!=r.participant->actor_)return denied;
+        auto* item=smart_cast<CInventoryItem*>(object);
+        if(!item||&item->object()!=object||item->m_pInventory!=&r.participant->actor_->inventory())return denied;
+        const auto recipe=managed_consumable::selected_recipe(*object,kind);
+        if(!recipe)return denied;
+        const auto expected_effect=r.participant->preview_metabolism_supply(step,*recipe);
+        if(!expected_effect)return denied;
+        const auto hp=guest_motion::living_health(managed_wound::value(expected_effect->health_bits));if(!hp)return denied;
+        auto expected=plan->after;expected.health=*hp;expected.metabolism=expected_effect->metabolism;expected.wounds=expected_effect->wounds;
+        if(!pending_inventory::managed_state(expected))return denied;
+        // Preflight projection above before removing the exact local+CSE
+        // unit. No stock event, global UI, generic UseBy or duplicated item.
+        spending=true;
+        if(!bag.commit_debit(*plan,exact,owned,remove)){
+            const auto actual=managed_medkit_inventory(r);if(actual&&*actual==*before)return denied;
+            return fault();
+        }
+        if(!r.participant->apply_metabolism_supply(step,*recipe,*expected_effect))return fault();
+        r.actor->set_health(r.participant->actor_->GetfHealth());
+        const auto actual=managed_medkit_inventory(r);
+        if(!actual||!(*actual==expected)||managed_supply::world_drop::count_kind(*actual,kind)+1!=count)return fault();
+        return {Status::applied,*actual,static_cast<std::uint8_t>(count)};
+    }catch(...){return spending?fault():denied;}
+}
 bool managed_medkit_step(const Handle& h,const Lease& lease,const personal::Binding& binding,u64 step){
     namespace na=native_guest_action;
     auto* r=find(h);if(!r||!r->managed)return false;
@@ -476,7 +569,19 @@ bool managed_medkit_step(const Handle& h,const Lease& lease,const personal::Bind
         auto* live=medkit_current(h,lease,binding,step,&accepted);
         const auto verb=accepted.request().verb;
         const auto treatment=na::bandage_treatment(verb)?personal::Kind::bandage:personal::Kind::medkit;
-        const auto outcome=live&&na::treatment_verb(verb)?consume_managed_medkit(*live,treatment):na::Outcome{na::Status::stale};
+        auto outcome=live&&na::treatment_verb(verb)?consume_managed_medkit(*live,treatment):na::Outcome{na::Status::stale};
+        if(live&&na::consume_verb(verb)){
+            const auto used=consume_managed_metabolism_supply(*live,na::extended_kinds[na::consume_index(verb)],step);
+            using Status=MetabolismSupplyResult::Status;
+            if(used.status==Status::applied&&used.state){
+                outcome=known_supply_outcome(na::Status::applied,*used.state);
+                outcome.native_consumed_code=na::consume_code(verb);outcome.native_consumed_before=used.before_count;
+                if(!na::matches_verb(verb,outcome)){
+                    live->managed->medkit_fault=true;live->managed->wound_capture_fault=true;outcome={na::Status::recovery};
+                }
+            }else if(used.status==Status::denied)outcome=used.state?known_supply_outcome(na::Status::denied,*used.state):na::Outcome{na::Status::denied};
+            else outcome={na::Status::recovery};
+        }
         r=find(h);if(!r||!r->managed)return false;
         r->managed->action_receipt=outcome;
     }

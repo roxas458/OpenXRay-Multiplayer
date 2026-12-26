@@ -90,16 +90,16 @@ simulate a zone or request damage over the network.
 
 Limited scope: the exact ordinary common primary/secondary and two stock
 visual hairs primary classes only, still the same unowned stationary
-single-sphere shape and four no-wound hit types. Activation excludes one-shot,
+single-sphere shape and four no-wound health/power hit types plus radiation for known V5 physiology. The exact stock radioactive field has a separate route below. Activation excludes one-shot,
 timed on/off, artefact-spawning, moving and subclass behaviors, and requires a
 finite installed awaking/blowout/accumulate recipe and valid secondary
 configuration when used. Hairs does not admit a secondary provider. The private companion
-does not participate in arbitrary zone hit casts, radiation/telepathy effects,
+does not participate in arbitrary zone hit casts, telepathy effects,
 gravi impulses, artefact scripts, campfire state or private local stock
 particles/audio. Host phase effects
 still run through the original stock state machine and existing environment
 observations; this is not a new guest anomaly renderer. Physics impulse is
-not applied through this HP/power-only condition path. Broad source-destruction
+not applied through this independent condition path. Broad source-destruction
 fence and exact same-frame/same-step expiry are intentionally conservative.
 Ordinary solo continues its original phase, affect and network paths.
 
@@ -109,3 +109,57 @@ composition, not compilation or real Windows gameplay. Real GOG party tests
 still required.
 
 Activation and phase order source regression: `python3 tests/check_managed_zone_damage.py [path-to-pinned-openxray]`.
+
+## Durable stock radiation condition
+
+The same exact ordinary common/hairs stock pulse types can now carry an
+actual installed `eHitTypeRadiation` recipe, only when the managed body
+has known, fully bound V5 native condition and wound ownership plus exact
+inventory custody. Legacy profiles with unknown metabolism neither activate
+nor receive this new condition. The original CActorCondition immunity
+(`GetHitImmunity(eHitTypeRadiation)` from the same currently loaded stock
+difficulty as the real local host) and no-unrepresented-gear/boost rules
+apply. The local base `CEntityCondition::ConditionHit` radiation branch
+accumulates actual dose in `m_fDeltaRadiation`; the owner commits and clamps
+that actual native field with exact binary32 readback, verifying that HP,
+power, satiety and wound rows are unchanged by this immediate pulse. The
+actual existing V5 game-clock `UpdateRadiation()` path then decays dose and
+applies the stock radiation-health effect, so damage/death can follow the
+normal shared rollback. GodMode retains stock immunity. Receipt order and
+checkpoint veto cover the dose, and any uncertain partial known condition
+fences the durable owner rather than saving a fabricated state. No generic
+HP substitute, radiation UI or arbitrary source support. Native
+`CRadioactiveZone` has its distinct stock per-contact recipe below.
+
+## Native radioactive field (additional stock source)
+
+Exact ordinary `CRadioactiveZone` factory (`CLSID_Z_RADIO` or the original
+registered `ZS_RADIO`, matching actual C++ object and native
+`CSE_ALifeAnomalousZone`) now supports the same independently validated
+V5 dose receiver. The owner must prove the real stationary single-sphere
+shape, unowned canonical current ALife row, native spawn birth, existing
+stock `AffectObjects` phase/frame, actual protected guest CCF/Actor
+contact and enabled original recipe. No private actor is inserted into the
+stock object-info or touch arrays. The real stock schedule contact census
+observes the protected contact even when normal actors already keep the
+zone active, maintaining only a bounded numeric equivalent of its actual
+`SZoneObjectInfo::f_time_affected(Device.fTimeGlobal)` clock. Missing or
+changed roles, contact loss, stale observations, zone replacement, shape
+change and travel retire that clock rather than charging unknown elapsed
+contact. Real stock activation continues through `CheckForAwaking` and the
+original state machine. There is no independent wall-clock periodic event.
+
+At the actual one-per-frame stock `AffectObjects` callback, a live exact
+contact uses the same original radioactive `Power(distance,nearest radius)`
+helper as the ordinary `CRadioactiveZone::Affect` implementation. Its own
+stock 0.1-second interval, three-interval clamp, strict comparison and EPS
+power rule produce a bounded group of at most three equal doses, with the
+stock `BI_NONE` bone and zero direction. Admission of the callback group is
+atomic; no partial or duplicate group. The receiver calls the actual native
+radiation `ConditionHit` once per dose in that group, verifies the accumulated
+native binary32 delta and commits it once. Every other ordinary stock hit,
+phase, packet and contact continues unchanged. As above, V5 exact condition
+and no equipment/booster ambiguity are required, not arbitrary radiation
+zones, multiplayer custom scripts, screen effects or all anomaly shapes.
+The portable timing/receipt regression is included for the manual build;
+source checks do not claim a retail radioactive field playtest.

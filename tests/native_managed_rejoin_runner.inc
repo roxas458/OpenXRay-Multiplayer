@@ -118,12 +118,14 @@ int main(){
     const auto member=dropin_member::configured_binding(profile,*campaign);CHECK(member);
     const personal::Store store(root);const auto joined=store.join(*member,personal::Arrival::first,personal::StarterKit::managed_supplies);
     CHECK(joined.status==personal::Status::created&&joined.record);
+    auto saved=joined.record->state;saved.wounds=managed_wound::Snapshot{};
+    saved.metabolism=managed_metabolism::capture(.65f,.002f,.7f,.9f);CHECK(saved.metabolism);
     auto publish=[&](Profile p,std::uint64_t epoch,std::uint32_t gen){
         const checkpoint_file::Header header{UINT32_MAX,7,90};
         const auto text=std::to_string(epoch)+":"+std::to_string(gen);
         const auto bytes=party_disk::capture(header.data(),text.data(),text.size());
         const auto m=*dropin_local::describe(p,world,*campaign,{epoch,campaign_level_id(p.adapter),bytes->receipt,bytes->bytes.size(),gen});
-        if(store.seal_checkpoint(p,*campaign,{m.base.level,m.base.receipt,m.base.byte_count},{{*member,joined.record->revision,joined.record->state}}).status!=personal::Status::created||
+        if(store.seal_checkpoint(p,*campaign,{m.base.level,m.base.receipt,m.base.byte_count},{{*member,joined.record->revision,saved}}).status!=personal::Status::created||
            !dropin_local::publish(dir,m,bytes))throw std::runtime_error("publish");
         test::current_offer=bootstrap::Offer{{epoch==71?123u:124u,epoch,8,gen},p,m.base,0,0,15,*campaign,bootstrap::Basis::live_after_save};
         return m;
@@ -146,9 +148,20 @@ int main(){
     test::current_offer=returned;runner.arm(*origin);runner.tick();CHECK(test::probes==2);
     runner.tick();runner.tick();runner.tick();CHECK(test::queues==1&&test::queued_level==profile.adapter);
     runner.tick();CHECK(test::queues==1);
-    // Continue separately with fresh checkpoint and cross-map regression.
+    // A real host load may take longer than all attempts at the OLD
+    // baseline. Retain the same automatic origin until a committed
+    // successor actually appears; do not arm from a fresh title click.
     test::probes=test::file_checks=test::asset_checks=test::queues=0;
-    test::bytes_ready=test::assets_ready=false;runner.arm(*origin);
+    test::current_offer=original_offer;test::bytes_ready=test::assets_ready=true;runner.arm(*origin);
+    for(unsigned n=0;n<managed_rejoin::max_attempts;++n){
+        test::clock_ms+=managed_rejoin::retry_ms;
+        runner.tick();runner.tick();runner.tick();runner.tick();
+        CHECK(test::probes==n+1&&!test::queues);
+    }
+    test::clock_ms+=100000;runner.tick();
+    CHECK(test::probes==managed_rejoin::max_attempts&&!test::queues);
+    test::probes=test::file_checks=test::asset_checks=test::queues=0;
+    test::bytes_ready=test::assets_ready=false;
     publish(profile,71,2);test::clock_ms+=managed_rejoin::retry_ms;
     runner.tick();CHECK(test::probes==1&&!test::queues);
     runner.tick();runner.tick();CHECK(test::file_checks==1&&!test::asset_checks&&!test::queues);
@@ -162,7 +175,9 @@ int main(){
     // in progress. Never enqueue the old map; repeat the full fresh preflight.
     runner.arm(*origin);runner.tick();runner.tick();runner.tick();
     test::assets_ready=false;runner.tick();CHECK(test::asset_checks==2);
-    auto next=profile;next.adapter="openxray16:jupiter";publish(next,72,1);
+    auto next=profile;next.adapter="openxray16:jupiter";const auto dest=publish(next,72,1);
+    const auto carried=store.load_checkpoint(next,*campaign,{dest.base.level,dest.base.receipt,dest.base.byte_count});
+    CHECK(carried.members.size()==1&&carried.members.front().state==saved);
     test::assets_ready=true;runner.tick();CHECK(test::queues==1);
     test::clock_ms+=managed_rejoin::retry_ms;runner.tick();runner.tick();runner.tick();runner.tick();runner.tick();
     CHECK(test::queues==2&&test::queued_level==next.adapter);

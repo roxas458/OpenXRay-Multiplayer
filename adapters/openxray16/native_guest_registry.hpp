@@ -28,6 +28,7 @@
 #include "managed_scripted_emission.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "managed_medkit_native.hpp"
+#include "managed_consumable_native.hpp"
 #include "managed_projectile_hooks.hpp"
 #include "host_agent_source.hpp"
 #include "campaign_native.hpp"
@@ -851,19 +852,19 @@ public:
         (void)target;(void)pose;(void)step;(void)serial;(void)source;(void)intent;(void)bone;(void)material;(void)power;(void)dir;return false;
 #endif
     }
-    bool managed_zone_ready(const CActor& target,const Observation& pose,u64 step){
+    bool managed_zone_ready(const CActor& target,const Observation& pose,u64 step,ALife::EHitType type){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
-        return zone_owner(target,pose,step)!=nullptr;
+        return zone_owner(target,pose,step,type)!=nullptr;
 #else
-        (void)target;(void)pose;(void)step;return false;
+        (void)target;(void)pose;(void)step;(void)type;return false;
 #endif
     }
     bool record_managed_zone(const CActor& target,const Observation& pose,u64 step,u64 serial,
-            const IGameObject& zone,ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool secondary){
+            const IGameObject& zone,ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool secondary,u8 count){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
-        return queue_managed_zone(target,pose,step,serial,zone,type,bone,power,dir,secondary);
+        return queue_managed_zone(target,pose,step,serial,zone,type,bone,power,dir,secondary,count);
 #else
-        (void)target;(void)pose;(void)step;(void)serial;(void)zone;(void)type;(void)bone;(void)power;(void)dir;(void)secondary;return false;
+        (void)target;(void)pose;(void)step;(void)serial;(void)zone;(void)type;(void)bone;(void)power;(void)dir;(void)secondary;(void)count;return false;
 #endif
     }
     // Only the typed quest reader may use this narrow contact path. The

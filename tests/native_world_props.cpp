@@ -1,0 +1,38 @@
+#include "oxrmp/native_world_props.hpp"
+#include <cstdio>
+using namespace oxrmp;
+namespace wp=native_world_props;
+#define CHECK(x) do{if(!(x)){std::fprintf(stderr,"native props line %d: %s\n",__LINE__,#x);return 1;}}while(false)
+int main(){
+    const native_guest_actor::View own{{17,3,{{100,200,-300},9000,750},3000,6,{44,71,2,7},{5,17},5},11,19};
+    const wp::Scope scope{own.offer,own.grant,own.world,own.sequence,native_guest_actor::game_identity(own)};
+    corpse_pose::Snapshot a;a.id=1;a.model=2;a.rig=3;a.visible=1;a.bones=1;a.root_rotation={0,0,0,32767};a.pose.push_back({{0,0,0},{0,0,0,32767}});
+    auto b=a;b.id=2;b.root_cm={10000,0,0};
+    wp::Rows rows{{wp::Kind::physical,a},{wp::Kind::container,b}};CHECK(wp::valid(rows));
+    CHECK(wp::contains_exact_source(rows,{rows[0]})&&wp::recipient_rows(rows,{0,0,0})==rows);
+    wp::Page p{wp::Op::page,scope,1,100,2,0,rows[0]};auto bytes=wp::wire::encode(p);CHECK(!bytes.empty()&&bytes.size()<1200);
+    auto decoded=wp::wire::decode(bytes.data(),bytes.size());CHECK(decoded&&decoded->row==p.row);
+    for(std::size_t n=0;n<bytes.size();++n)CHECK(!wp::wire::decode(bytes.data(),n));
+    using namespace std::chrono;const auto t=wp::Clock::time_point{}+seconds(10);
+    wp::Mirror mirror;CHECK(mirror.apply(own,p,t)&&!mirror.fresh(t));
+    auto second=p;second.index=1;second.row=rows[1];CHECK(mirror.apply(own,second,t+milliseconds(100)));
+    CHECK(mirror.fresh(t+milliseconds(1699))->rows==rows&&!mirror.fresh(t+milliseconds(1700)));
+    auto invalid=second;invalid.sequence=2;CHECK(!mirror.apply(own,invalid,t+seconds(2)));
+    wp::Page missing{wp::Op::incomplete,scope,2};CHECK(mirror.apply(own,missing,t+seconds(2))&&!mirror.fresh(t+seconds(2)));
+    auto moved=rows;++moved[0].pose.root_cm[0];CHECK(!wp::contains_exact_source(moved,{rows[0]})&&wp::contains_source_identity(moved,{rows[0]}));
+    moved[0].pose.model++;CHECK(!wp::contains_source_identity(moved,{rows[0]}));
+    moved=rows;moved.erase(moved.begin());CHECK(!wp::contains_source_identity(moved,{rows[0]}));
+    // A very delayed legitimate final page must discard, not disconnect
+    // the same live owner, resurrect a prop, or freshen the previous image.
+    p.sequence=3;second.sequence=3;CHECK(mirror.apply(own,p,t+seconds(3)));
+    CHECK(mirror.apply(own,second,t+seconds(5))&&!mirror.fresh(t+seconds(5)));
+    CHECK(mirror.apply(own,second,t+seconds(5))&&!mirror.fresh(t+seconds(5)));
+    p.sequence=4;second.sequence=4;
+    CHECK(mirror.apply(own,p,t+seconds(6)));
+    auto changed_age=second;++changed_age.source_age_ms;CHECK(!mirror.apply(own,changed_age,t+seconds(6)));
+    CHECK(mirror.apply(own,second,t+seconds(6)+milliseconds(10))&&mirror.fresh(t+seconds(6))->rows==rows);
+    auto rewind=p;rewind.sequence=5;CHECK(!mirror.apply(own,rewind,t+seconds(5)));
+    wp::Page rewind_incomplete{wp::Op::incomplete,scope,5};CHECK(!mirror.apply(own,rewind_incomplete,t+seconds(5)));
+    CHECK(wp::model("physics\\door\\sample.ogf")=="physics\\door\\sample"&&wp::model("actors\\stalker").empty());
+    return 0;
+}

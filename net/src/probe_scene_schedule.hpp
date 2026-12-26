@@ -5,7 +5,7 @@ namespace oxrmp::probe_scene_schedule {
 // Independent presentation streams, not authoritative actions. Existing
 // stream codecs own their snapshots, cursors, expiry and scope; rotation
 // chooses only which stream may spend available reliable capacity first.
-enum class Stream:std::size_t {entity,camera,host_preview,observer_journal,companion,visual,corpse,npc,identity,ground,atmosphere,combat,perception,end};
+enum class Stream:std::size_t {entity,camera,host_preview,observer_journal,companion,visual,corpse,npc,identity,ground,atmosphere,combat,perception,world_props,end};
 constexpr auto count=static_cast<std::size_t>(Stream::end);
 
 template<std::size_t Count> class Rotation {

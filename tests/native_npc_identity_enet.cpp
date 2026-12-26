@@ -6,7 +6,7 @@
 #include <thread>
 using namespace oxrmp;
 using namespace std::chrono;
-namespace ng=native_guest_actor;namespace ni=native_npc_identity;namespace np=native_npc_perception;namespace nr=native_agent_roster;
+namespace ng=native_guest_actor;namespace ni=native_npc_identity;namespace np=native_npc_perception;namespace nr=native_agent_roster;namespace wp=native_world_props;
 #define CHECK(x) do{if(!(x))throw std::runtime_error(std::string("NPC identity ENet line ")+std::to_string(__LINE__)+": " #x);}while(false)
 // Exact recipient transport fixture. Native CSE/runtime capture is tested
 // independently; no pretend GPU, actual retail NPC or Ready is created here.
@@ -42,6 +42,7 @@ int main()try{
     CHECK(guest.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true)&&legacy.connect_dropin(port,profile,"127.0.0.1",true));
     observer_control::Book<Body> book;int server,scene,story;std::optional<ng::Evidence> proof;
     std::optional<np::HostRows> perception;bool complete_scan=true;
+    std::optional<wp::Rows> props;bool props_complete=true;
     companion_input::BodyPose actual_body{{1,2,3},9000,1000};
     auto pump=[&]{host.poll();if(guest.active())guest.poll();if(legacy.active())legacy.poll();host.enable_observer_actions_host(member);
         const auto links=host.observer_control_links();const observer_control::Scope s{&server,&scene,&story,epoch,links.world,level};
@@ -51,6 +52,7 @@ int main()try{
         CHECK(host.publish_agent_scan(complete_scan,complete_scan?members:agent_roster::List{}));if(host.capture_npc_models()){const auto ok=host.observe_npc_models(meshes);CHECK(ok==complete_scan);}
         if(proof)host.publish_guest_actor(*proof);
         if(perception&&host.capture_native_npc_perception())host.observe_native_npc_perception(host.ground_generation(),*perception);
+        if(host.capture_native_world_props())CHECK(host.observe_native_world_props(host.ground_generation(),props_complete&&props?*props:wp::Rows{},props_complete&&bool(props)));
         CHECK(host.sync_members().empty());};
     auto open=[&](Endpoint& g){wait("snapshot",[&]{pump();return g.dropin_snapshot_complete();});const auto o=*g.dropin_offer();
         CHECK(g.request_observer_control(o));wait("body",[&]{pump();return bool(g.observer_control_view(o));});return o;};
@@ -59,6 +61,22 @@ int main()try{
     CHECK(host.enable_native_guest_actor_host());auto lease=book.lease(o.token);CHECK(lease);auto grant=guest.observer_control_view(o)->grant_serial;
     native_guest::Registry fixture;proof=fixture.proof(*lease,member,1,actual_body);
     wait("own OV1",[&]{pump();return bool(guest.native_guest_actor_view(o,member,grant));});
+    // Actual typed local prop observation stays independent from NPCs and
+    // legacy peers. No real stock object/physics is synthesized by fixture.
+    corpse_pose::Snapshot prop;prop.id=1;prop.model=model_id("physics/fixture_prop");prop.rig=3;prop.visible=1;prop.bones=1;
+    prop.root_rotation={0,0,0,32767};prop.pose.push_back({{0,0,0},{0,0,0,32767}});
+    auto distant_prop=prop;distant_prop.id=2;distant_prop.root_cm={20000,0,0};
+    props=wp::Rows{{wp::Kind::physical,prop},{wp::Kind::container,distant_prop}};
+    CHECK(!guest.native_world_props_view(o)&&!legacy.native_world_props_view(lo)&&!host.capture_native_world_props());
+    CHECK(!guest.request_native_world_props(o,wrong,grant)&&!legacy.request_native_world_props(lo,member,grant));
+    CHECK(guest.request_native_world_props(o,member,grant));
+    wait("OV13 own near complete native props",[&]{pump();auto v=guest.native_world_props_view(o);auto centers=host.native_world_props_interests();
+        return v&&v->rows.size()==1&&v->rows[0].pose.id==1&&centers.size()==1&&centers[0]==actual_body.position;});
+    CHECK(!legacy.native_world_props_view(lo));
+    props_complete=false;
+    wait("OV13 incomplete source withdraws",[&]{pump();return !guest.native_world_props_view(o);});
+    props_complete=true;(*props)[0].pose.root_cm[0]=100;
+    wait("OV13 actual moved source repaired",[&]{pump();auto v=guest.native_world_props_view(o);return v&&v->rows.size()==1&&v->rows[0].pose.root_cm[0]==100;});
     CHECK(!guest.native_npc_identity_view(o)&&!legacy.native_npc_identity_view(lo));
     CHECK(!guest.native_agent_roster_supported(o)&&!legacy.native_agent_roster_supported(lo));
     CHECK(!guest.request_native_agent_roster(o,wrong,grant)&&!legacy.request_native_agent_roster(lo,member,grant));
@@ -95,6 +113,7 @@ int main()try{
     // nearby names. Distant NPC remains the exact same live host incarnation.
     actual_body.position[0]=20000;
     wait("actual native body moved to distant live identity",[&]{pump();auto v=guest.native_npc_identity_view(o);auto r=ni::match(v,15,uniform);return r&&r->name=="Дальний"&&!ni::match(v,1,uniform);});
+    wait("OV13 actual recipient changes relevance",[&]{pump();auto v=guest.native_world_props_view(o);return v&&v->rows.size()==1&&v->rows[0].pose.id==2;});
     actual_body.position[0]=1;
     wait("actual native body returned",[&]{pump();auto v=guest.native_npc_identity_view(o);return ni::match(v,1,uniform)&&!ni::match(v,15,uniform);});
     // Stable name heartbeat must preserve complete image and avoid flicker.
@@ -131,8 +150,10 @@ int main()try{
     wait("late current names",[&]{pump();auto v=guest.native_npc_identity_view(o);const auto* row=ni::match(v,spawned.id,uniform);return row&&row->name==spawned.name&&!ni::match(v,1,uniform);});
     CHECK(!guest.native_agent_roster_supported(original_offer)&&!guest.native_agent_roster_supported(o)&&guest.request_native_agent_roster(o,member,grant));
     wait("late current complete canonical membership, including last retired slot",[&]{pump();auto v=guest.native_agent_roster_view(o);return v&&v->complete&&nr::life(v,16)==AgentLife::retired&&nr::life(v,spawned.id)==AgentLife::alive&&!nr::life(v,1);});
+    CHECK(!guest.native_world_props_view(original_offer)&&!guest.native_world_props_view(o)&&guest.request_native_world_props(o,member,grant));
+    wait("OV13 late current actual near source",[&]{pump();auto v=guest.native_world_props_view(o);return v&&v->rows.size()==1&&v->rows[0].pose.id==1&&v->rows[0].pose.root_cm[0]==100;});
     // Exact lease withdrawal must immediately hide stale name view.
-    host.fence_dropin();proof.reset();wait("old metadata withdrawn",[&]{pump();return !guest.dropin_offer()&&!guest.native_npc_identity_view(o)&&!guest.native_agent_roster_supported(o)&&!guest.native_agent_roster_view(o);});
+    host.fence_dropin();proof.reset();wait("old metadata withdrawn",[&]{pump();return !guest.dropin_offer()&&!guest.native_npc_identity_view(o)&&!guest.native_agent_roster_supported(o)&&!guest.native_agent_roster_view(o)&&!guest.native_world_props_view(o);});
     CHECK(!guest.id()&&!guest.ready()&&!guest.is_ready()&&host.sync_members().empty());
     std::cout<<"NATIVE_NPC_IDENTITY_ENET_OK exact subscribed OV3 pages, new incarnation, changed host name, late join, legacy, fence refusal and actual OV10 source withdrawal\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}

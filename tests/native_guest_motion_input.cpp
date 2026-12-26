@@ -38,5 +38,31 @@ int main(){
     fresh.ordinal=12;CHECK(!b.push(fresh,499));CHECK(b.push(fresh,540));CHECK(!b.take(760));
     fresh.ordinal=13;fresh.scope.identity.birth++;CHECK(!b.push(fresh,780));fresh.scope.identity.birth--;CHECK(b.push(fresh,780));
     b.retire();CHECK(!b.take(780)&&!b.push(fresh,800));
+    // Actual channel-two movement can overtake its separately issued
+    // reliable role ACK. No sample or edge is usable before the exact ACK.
+    nm::Buffer crossing;
+    CHECK(crossing.stage_before_ack(f,grant,0,100)&&!crossing.take(101));
+    auto ack=grant;ack.op=nr::Op::acknowledge;
+    auto older=ack;--older.sequence;CHECK(!crossing.confirm_ack(older,110)&&!crossing.take(111));
+    CHECK(crossing.confirm_ack(ack,150));got=crossing.take(151);
+    CHECK(got&&got->frame.ordinal==1&&got->received_at==100&&got->jump_at==100);
+    CHECK(!crossing.confirm_ack(ack,152)&&!crossing.take(152));
+    auto next_grant=grant;++next_grant.sequence;++next_grant.solved.step;
+    auto next=f;next.ack_sequence=next_grant.sequence;next.solved=next_grant.solved;next.ordinal=2;
+    CHECK(crossing.stage_before_ack(next,next_grant,grant.sequence,180)&&!crossing.take(181));
+    CHECK(!crossing.stage_before_ack(next,next_grant,grant.sequence,190)); // no duplicate arrival refresh
+    auto latest=next;latest.ordinal=3;latest.wish=move;
+    CHECK(crossing.stage_before_ack(latest,next_grant,grant.sequence,200));
+    auto ack_next=next_grant;ack_next.op=nr::Op::acknowledge;
+    CHECK(crossing.confirm_ack(ack_next,230));got=crossing.take(231);
+    CHECK(got&&got->frame.ordinal==3&&got->received_at==200&&!got->jump_at);
+    auto newer_grant=next_grant;++newer_grant.sequence;++newer_grant.solved.step;
+    auto stale=next;stale.ack_sequence=newer_grant.sequence;stale.solved=newer_grant.solved;stale.ordinal=4;
+    CHECK(crossing.stage_before_ack(stale,newer_grant,ack_next.sequence,260));
+    auto ack_newer=newer_grant;ack_newer.op=nr::Op::acknowledge;
+    CHECK(!crossing.confirm_ack(ack_newer,260+companion_input::hold_ms)&&!crossing.take(500));
+    CHECK(!crossing.confirm_ack(ack_newer,500)); // expired candidate cannot be revived
+    nm::Buffer retired_pending;CHECK(retired_pending.stage_before_ack(f,grant,0,100));
+    retired_pending.retire();CHECK(!retired_pending.confirm_ack(ack,110)&&!retired_pending.take(110));
     std::cout<<"typed exact OV4 input receipt, closed axes, bounded sample/edge lifetime and anti-replay\n";
 }

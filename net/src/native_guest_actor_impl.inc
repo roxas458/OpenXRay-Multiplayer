@@ -14,6 +14,7 @@ bool native_guest_source_current(const BoundObserverInput& c,Clock::time_point n
 #include "native_solved_body_impl.inc"
 #include "native_npc_identity_impl.inc"
 #include "native_agent_roster_impl.inc"
+#include "native_world_props_impl.inc"
 #include "native_ground_scene_impl.inc"
 #include "native_atmosphere_impl.inc"
 #include "native_combat_impl.inc"
@@ -41,6 +42,7 @@ bool service_native_guest_actor(const ENetEvent& event,const std::uint8_t* d,std
     if(native_guest_actor::game_wire::prefix(d,n))return service_native_guest_game(event,d,n,now);
     if(native_npc_identity::wire::prefix(d,n))return service_native_npc_identity(event,d,n,now);
     if(native_agent_roster::wire::prefix(d,n))return service_native_agent_roster(event,d,n,now);
+    if(native_world_props::wire::prefix(d,n))return service_native_world_props(event,d,n,now);
     if(native_ground_scene::wire::prefix(d,n))return service_native_ground_scene(event,d,n,now);
     if(native_atmosphere::wire::prefix(d,n))return service_native_atmosphere(event,d,n,now);
     if(native_combat::wire::prefix(d,n))return service_native_combat(event,d,n,now);

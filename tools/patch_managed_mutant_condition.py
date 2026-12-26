@@ -110,7 +110,7 @@ namespace oxrmp::managed_projectile_native {class TargetReceiver;}''')
     oxrmp::managed_projectile::MutantCommit OXRMP_CommitGuestCondition(const SHit&,const oxrmp::managed_projectile::MutantCondition&);''')
     edit('ai/monsters/basemonster/base_monster.cpp',b'#include "base_monster.h"',b'''#include "base_monster.h"
 #include "managed_projectile_stamp.hpp"
-#include "ai/monsters/boar/boar.h"
+#include "managed_mutant_species_native.hpp"
 #include "Include/xrRender/Kinematics.h"''')
     # Share exact pinned ordinary Hit skin calculation, preserve stock order.
     start=b'    if (pHDS->hit_type == ALife::eHitTypeFireWound && has_protections_sect)'
@@ -128,9 +128,9 @@ namespace oxrmp::managed_projectile_native {class TargetReceiver;}''')
 
 bool CBaseMonster::OXRMP_PlanGuestCondition(const SHit& actual,oxrmp::managed_projectile::MutantCondition& result)
 {
-    // Closed native class; special species override Hit. No bypass of an
-    // active stock critical-wound accumulator.
-    if (typeid(*this)!=typeid(CAI_Boar) || !is_spawned() || !Local() || !getReady() || getDestroy() || !g_Alive() ||
+    // Closed original factory classes sharing the same native Hit.
+    // No bypass of special/scripted controls or critical-wound accumulator.
+    if (!oxrmp::managed_projectile_native::mutant_species::ready(*this) || !is_spawned() || !Local() || !getReady() || getDestroy() || !g_Alive() ||
         invulnerable() || critically_wounded() || !std::isfinite(m_critical_wound_threshold) || m_critical_wound_threshold>=0.f ||
         story_id()!=INVALID_STORY_ID || !OXRMP_NoCombatCallbacks() || actual.hit_type!=ALife::eHitTypeFireWound ||
         actual.who || actual.whoID || actual.weaponID || !std::isfinite(actual.impulse)||actual.impulse<0.f || !actual.add_wound || !_valid(actual.dir)||!_valid(actual.p_in_bone_space)||!fsimilar(actual.dir.square_magnitude(),1.f,EPS_L) ||
@@ -144,7 +144,8 @@ bool CBaseMonster::OXRMP_PlanGuestCondition(const SHit& actual,oxrmp::managed_pr
     SHit hit=actual;OXRMP_StockSkin(&hit);
     if (hit.add_wound) return false; // penetration/wound/bleed needs separate durable attribution
     float hs{},ws{};CDamageManager::HitScale(hit.boneID,hs,ws,hit.aim_bullet);
-    return conditions().OXRMP_PreviewMutantNoWound(*this,hit,hs,ws,result)&&(!result.terminal()||OXRMP_ManagedFatalReady());
+    return conditions().OXRMP_PreviewMutantNoWound(*this,hit,hs,ws,result)&&
+        (!result.terminal()||(oxrmp::managed_projectile_native::mutant_species::terminal(*this)&&OXRMP_ManagedFatalReady()));
 }
 
 oxrmp::managed_projectile::MutantCommit CBaseMonster::OXRMP_CommitGuestCondition(const SHit& actual,const oxrmp::managed_projectile::MutantCondition& expected)
@@ -171,7 +172,7 @@ oxrmp::managed_projectile::MutantCommit CBaseMonster::OXRMP_CommitGuestCondition
     }
     if(!m_pPhysics_support->OXRMP_ManagedNonlethalReady(this))return MutantCommit::fault;
     // Exact ordinary CEntity::Hit ordering, sanitized source only. Stock
-    // boar HitSignal plays actual damage FX/sound, morale and null hit memory;
+    // inherited HitSignal plays actual damage FX/sound, morale and null hit memory;
     // stock PHHit stores the actual sanitized hit for native physics.
     Fmatrix inv;inv.invert(XFORM());Fvector local;inv.transform_dir(local,hit.dir);local.invert();
     if(!_valid(local))return MutantCommit::fault;
