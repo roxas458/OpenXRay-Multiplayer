@@ -331,7 +331,7 @@ public:
     bool set_dialogue_offer(const DialogueOffer&,std::uint64_t recipient);
     std::uint64_t dialogue_offer_owner() const noexcept;
     DialogueOffer dialogue_offer() const;
-    bool report_dialogue(const std::string& npc,const std::string& line);
+    bool report_dialogue(const std::string& npc,const std::string& line,const std::optional<native_guest_dialogue::Contact>& host_contact={});
     bool request_dialogue(const DialogueChoice&);
     // Invite a story NPC; only host's explicit, revalidated UI consent may open talk.
     bool invite_dialogue(std::uint64_t level,std::uint64_t npc);

@@ -59,7 +59,11 @@ int main(){
     nd::Event host_speech{ack,8,1,npc,"Host answer",{},false};
     const auto host_bytes=nd::wire::encode(host_speech);
     CHECK(!host_bytes.empty()&&nd::wire::event(host_bytes.data(),host_bytes.size())->speaker==1);
-    host_speech.committed=true;CHECK(!nd::valid(host_speech));
+    host_speech.selected=std::string(dialogue_observed_text_max,'a');
+    const auto long_host=nd::wire::encode(host_speech);
+    CHECK(!long_host.empty()&&nd::wire::event(long_host.data(),long_host.size())->selected==host_speech.selected);
+    host_speech.speaker=3;CHECK(!nd::valid(host_speech)); // old guest bound unchanged
+    host_speech.speaker=1;host_speech.committed=true;CHECK(!nd::valid(host_speech));
     host_speech.committed=false;host_speech.npc_reply="Invented";CHECK(!nd::valid(host_speech));
     std::cout<<"OV7_CODEC_OK exact role ACK, bounded choices, host-only outcome/feed types\n";
 }

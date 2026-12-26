@@ -184,8 +184,18 @@ void CUITalkWnd::OXRMP_ObserveOriginal(){
  const auto lu=ox_russian();const auto speaker=m_pOthersInvOwner->Name();
  const auto name=speaker&&*speaker?dialogue_view::label(StringTable().translate(speaker).c_str(),lu,64):std::string{};
  const auto line=caption.size()?dialogue_view::label(StringTable().translate(caption).c_str(),lu,dialogue_observed_text_max):std::string{};
+ // Even a non-offered original answer may be shown to a managed
+ // observer. Capture only the current native canonical contact, prior
+ // to stock mutation; no ambient/unknown ID is treated as a quest target.
+ auto* contact=smart_cast<CGameObject*>(m_pOthersInvOwner);
+ const auto agent=contact?runtime::talk_agent(contact->ID()):0;
+ const auto host_speech_contact=native::is_host()&&native::shared_campaign()&&contact&&agent&&
+    contact->story_id()!=UINT32_MAX&&!name.empty()?
+    std::optional<native_guest_dialogue::Contact>{{contact->ID(),contact->story_id(),agent,name}}:std::nullopt;
  dialogue_feed::after_native(name.empty()?"NPC":name,line,[this]{return OXRMP_OriginalAskQuestion();},
-    [](const std::string& npc,const std::string& phrase){native::talk_observe(npc,phrase);});
+    [&action,&host_speech_contact](const std::string& npc,const std::string& phrase){
+        native::talk_observe(npc,phrase,action.clean()?host_speech_contact:std::nullopt);
+    });
 }
 void CUITalkWnd::AskQuestion(){
  using namespace oxrmp;if(OXRMP_Blocked()||m_oxrmpBusy)return;

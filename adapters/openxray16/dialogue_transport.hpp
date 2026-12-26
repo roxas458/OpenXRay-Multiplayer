@@ -28,7 +28,7 @@ void talk_finish(const TalkRequest&,DialogueResult,std::uint64_t task=0,const Ta
 void talk_announce(const DialogueChoice&,const std::string&,const std::string&,std::uint64_t,const TaskCard& card={},const std::optional<native_guest_dialogue::Contact>& host_contact={});
 std::vector<std::pair<std::string,TaskCard>> talk_task_cards();
 std::vector<std::string> talk_notices();
-bool talk_observe(const std::string& npc,const std::string& phrase);
+bool talk_observe(const std::string& npc,const std::string& phrase,const std::optional<native_guest_dialogue::Contact>& host_contact={});
 std::vector<dialogue_feed::Line> talk_spoken();
 void talk_local(std::string notice);
 }

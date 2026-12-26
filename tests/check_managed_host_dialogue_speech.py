@@ -19,4 +19,11 @@ ordered(impl,'if(req->verb==nd::Verb::subscribe_host_speech)','stage.subscribed'
 ordered(impl,'void publish_native_host_dialogue_speech','dialogue_contact(contact,now)','stage.host_speech','nd::Event event','queue.emplace_back')
 ordered(host,'bool Endpoint::announce_dialogue','dialogue_option(p_->offer,c)','p_->committed(1,c','publish_native_host_dialogue_speech','p_->close_offer()')
 ordered(ui,'host_speech_contact','OXRMP_OriginalAskQuestion()','else native::talk_announce','action.clean()?host_speech_contact')
+# Stock original choices not in the shared offer also use the observed
+# native callback, but only with the exact canonical contact and clean world.
+observation=read('net/src/dialogue_observation_endpoint.inc')
+ordered(observation,'valid_dialogue_observation(msg.observation)','if(p_->server)','host_contact','publish_native_host_dialogue_speech','++p_->local_report_sequence')
+fallback=ui[ui.index('void CUITalkWnd::OXRMP_ObserveOriginal()'):ui.index('void CUITalkWnd::AskQuestion()')]
+ordered(fallback,'host_speech_contact','dialogue_feed::after_native','OXRMP_OriginalAskQuestion()','native::talk_observe','action.clean()?host_speech_contact')
+assert 'e.speaker==1?dialogue_observed_text_max:dialogue_label_max' in wire
 print('MANAGED_HOST_DIALOGUE_SPEECH_SOURCE_OK exact accepted native host choice, optional read-only capability, no guest execution')

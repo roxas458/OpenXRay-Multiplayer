@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/native_guest_motion_input.hpp"
 #include "oxrmp/dialogue.hpp"
+#include "oxrmp/dialogue_observation.hpp"
 #include "oxrmp/observer_control.hpp"
 #include <tuple>
 #include <type_traits>
@@ -97,7 +98,7 @@ struct Event{
     nr::Frame ack;std::uint32_t sequence{};std::uint64_t speaker{};Contact contact;std::string selected,npc_reply;bool committed{};
 };
 inline bool valid(const Event& e){return e.ack.op==nr::Op::acknowledge&&nr::valid(e.ack)&&e.sequence&&e.speaker&&valid(e.contact)&&
-    (e.speaker==1?(!e.committed&&e.npc_reply.empty()):true)&&valid_dialogue_label(e.selected)&&(e.npc_reply.empty()||valid_dialogue_label(e.npc_reply));}
+    (e.speaker==1?(!e.committed&&e.npc_reply.empty()):true)&&valid_dialogue_label(e.selected,e.speaker==1?dialogue_observed_text_max:dialogue_label_max)&&(e.npc_reply.empty()||valid_dialogue_label(e.npc_reply));}
 class Accepted final {
     friend class ::oxrmp::Endpoint;
     observer_control::Lease lease_;Request request_;std::uint64_t received_{};
@@ -170,7 +171,7 @@ inline std::optional<Event> event(const std::uint8_t* d,std::size_t n){
     const auto ack=read(d,n,3);if(!ack||n-header<13)return {};
     c::Reader r{d+header,n-header};Event f{*ack,std::uint32_t(r.get(4)),r.get(8),{},{},{},false};
     const auto committed=r.get(1);if(committed>1)return {};f.committed=committed==1;
-    if(!get_contact(r,f.contact)||!get_text(r,f.selected,dialogue_label_max)||!get_text(r,f.npc_reply,dialogue_label_max)||r.n||!valid(f))return {};
+    if(!get_contact(r,f.contact)||!get_text(r,f.selected,f.speaker==1?dialogue_observed_text_max:dialogue_label_max)||!get_text(r,f.npc_reply,dialogue_label_max)||r.n||!valid(f))return {};
     return f;
 }
 }
