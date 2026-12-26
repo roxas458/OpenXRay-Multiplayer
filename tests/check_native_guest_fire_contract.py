@@ -17,9 +17,9 @@ assert 'fire_receipt_follows' in impl and 'native_guest_action_discharge_highwat
 assert 'managed_combat_ready' in registry and 'OXRMP_HOST_NATIVE_EXPERIMENTAL_PM' in registry
 assert 'weapon.GetConditionMisfireProbability()!=0.f' in registry
 assert 'set_native_guest_combat_host' in registry and 'consume_managed_discharge' in registry
-assert 'key==MOUSE_1' in viewer and 'Verb::fire_pm,true' in viewer and 'Verb::fire_pm,false' in viewer
+assert 'key==MOUSE_1' in viewer and 'managed_actions_.trigger(true)' in viewer and 'managed_actions_.trigger(false)' in viewer
 panel=(r/'adapters/openxray16/managed_action_panel.hpp').read_text()
-assert 'std::array<bool,13>' in panel and 'if(held)return' in panel
+assert 'std::array<bool,14>' in panel and 'if(held)return' in panel
 launcher=(r/'tools/start-native-host-contact.ps1').read_text()
 assert 'ExperimentalGuestShot' in launcher and 'OXRMP_HOST_NATIVE_EXPERIMENTAL_PM' in launcher
 assert 'a.receipt_request=*req' in impl and 'receipt_request->ack.sequence>ack->sequence' in impl and 'a.receipt_request.reset()' in impl

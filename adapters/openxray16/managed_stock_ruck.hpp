@@ -447,7 +447,9 @@ private:
         lifetime::Owner transaction;
         std::optional<LocalPM::ActualStockProjectile> projectile;
         std::optional<personal::State> settled;
-        bool armed=false,settlement_attempted=false;
+        lifetime::Mark settled_flight;
+        std::uint64_t settled_serial{};
+        bool source_only=false,armed=false,settlement_attempted=false;
         StockPopProof(personal::State state,LocalPM::StockPop pop,managed_projectile::GuestBirth birth,lifetime::Mark bag_life,
                       lifetime::Mark child_life,Gate::ChildTicket child_ticket,std::size_t at)
             :before(std::move(state)),native(std::move(pop)),source(birth),owner(birth.role),bag(bag_life),child(child_life),ticket(child_ticket),index(at){}
@@ -492,7 +494,7 @@ private:
     bool stock_pm_mirror_current(const StockPopProof& proof,const managed_projectile::GuestBirth& source,const Exact& actual,const Own& owned){
         if(!proof.armed||!proof.source.same(source)||!proof.owner.same(source.role)||!reload::journal().owns(proof.transaction.mark())||!proof.bag.same(identity_.mark())||
            !proof.child.alive()||!actual||!owned||pending_||world_drop::journal().blocked()||world_pickup::journal().blocked()||
-           npc_handoff::journal().blocked()||(proof.settlement_attempted&&!proof.settled)||proof.index>=units_.size())return false;
+           npc_handoff::journal().blocked()||(proof.settlement_attempted&&!proof.settled)||(proof.source_only&&!proof.settled_flight.alive())||proof.index>=units_.size())return false;
         try{
             const auto layout=stock_layout();if(!layout||layout->held!=std::optional<std::size_t>(proof.index))return false;
             const auto& u=units_[proof.index];const auto* pm=dynamic_cast<const LocalPM*>(u.local.get());
@@ -517,6 +519,7 @@ private:
                !receipt->claim(source,proof.transaction.mark(),Device.dwFrame,proof.native.condition_before,
                                proof.native.condition_after,proof.native.prior.rounds))return {};
             proof.settlement_attempted=true;
+            proof.settled_serial=receipt->receiver_serial_;proof.source_only=receipt->source_only_;proof.settled_flight=receipt->flight_;
             const auto& shot=*proof.projectile;
             const auto observed=pm->commit_stock_pop(*u.entity,proof.native,shot.draft.bullet,shot.sampled,shot.at,shot.prior);if(!observed)return {};
             *row=*observed;

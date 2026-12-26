@@ -4,11 +4,50 @@
 // and the independently held real PM both settle under one stable journal.
 class GuestDischargeReceiver final {
     static DischargeOutcome recovery()noexcept{return {DischargeStatus::recovery,0,{}};}
+    // Real native protected SBullet working-set admission, separate from a
+    // later hit/target attribution. Stage the actual stock object first; pay
+    // its source once, then activate the same staged flight. Misses and
+    // continuing trajectories need no invented target receipt.
+    template<class Current>static DischargeOutcome flight(const managed_projectile::GuestBirth& source,const SBullet& bullet,
+            const observer_control::Lease& lease,const lifetime::Mark& tx,std::uint32_t wear_before,std::uint32_t wear_after,
+            std::uint8_t rounds,const Current& source_current,const DischargeSettle& settle){
+        if(!source_current())return {};
+        auto& manager=Level().BulletManager();
+        auto admission=manager.OXRMP_StageProtectedFlight(source,bullet,tx);
+        if(!admission)return {}; // actual manager refused; no native source mutation
+        bool attempted=false,committed=false;
+        const auto cancel=[&](){return !committed&&manager.OXRMP_CancelProtectedFlight(*admission);};
+        try{
+            if(!admission->source_.same(source)||!admission->transaction_.same(tx)||!admission->flight_.alive()||
+               admission->flight_.same(tx)||!admission->serial_||admission->frame_!=Device.dwFrame||admission->world_!=lease.world()||
+               admission->settled_||!source_current())return cancel()?DischargeOutcome{}:recovery();
+            // There is no target ledger effect here. Only this verified live
+            // manager stage can issue the sealed source-only cartridge permit.
+            auto receipt=std::unique_ptr<managed_projectile::GuestDischargeReceipt>(new managed_projectile::GuestDischargeReceipt(
+                admission->source_,tx,admission->serial_,admission->frame_,admission->flight_,wear_before,wear_after,rounds));
+            attempted=true;
+            if(!settle(std::move(receipt))||!source_current()){
+                (void)cancel();return recovery(); // real stock pop may already have occurred
+            }
+            // Same actual staged native flight becomes active only after
+            // independent real CWeaponPM+CSE/profile readback succeeds.
+            if(!manager.OXRMP_CommitProtectedFlight(*admission)){
+                (void)cancel();return recovery();
+            }
+            committed=true;
+            const FlightSettlement result{admission->source_,admission->transaction_,admission->flight_,admission->serial_,admission->frame_,admission->world_};
+            if(!admission->settled_||!result.valid()||!source_current())return recovery();
+            return {DischargeStatus::applied,result.serial,{},result}; // actual source spend only, NOT a hit
+        }catch(...){
+            const bool canceled=cancel();
+            return !attempted&&canceled?DischargeOutcome{}:recovery();
+        }
+    }
 public:
     static DischargeOutcome execute(const managed_projectile::GuestBirth& source,const SBullet& bullet,
             const personal::Binding& member,const observer_control::Lease& lease,const lifetime::Mark& tx,
             std::uint32_t wear_before,std::uint32_t wear_after,std::uint8_t rounds,
-            const DischargeCurrent& current,const DischargeSettle& settle)noexcept{
+            bool allow_flight,const DischargeCurrent& current,const DischargeSettle& settle)noexcept{
         if(!current||!settle||!source.valid()||!tx.alive()||!lease.alive()||lease.session()!=source.epoch||
            !rounds||rounds>8||wear_before>0x3f800000u||wear_after>wear_before)return {};
         const auto source_current=[&]{return lease.alive()&&lease.session()==source.epoch&&
@@ -16,11 +55,21 @@ public:
             guest_transaction_current(source,tx)&&current();};
         try{
             if(!source_current())return {};
-            // ONLY this private stock CBulletManager issuer can construct the
-            // receipt. A detached aim proof or transport request cannot.
+            // Choose the new protected flight BEFORE any native ObjectHit
+            // material/RNG callback. The geometry probe is read-only and
+            // never a target authority. Old peers retain terminal-hit only.
+            if(allow_flight){
+                const auto candidate=probe_guest_target(source,bullet);
+                if(!source_current())return {};
+                if(!candidate||candidate->kind!=2)
+                    return flight(source,bullet,lease,tx,wear_before,wear_after,rounds,source_current,settle);
+            }
+            // Exactly one actual native stock impact issuer. If this path
+            // refuses after its real stock collision test, DO NOT stage the
+            // original bullet again or duplicate material RNG/effects.
             auto impact=Level().BulletManager().OXRMP_ManagedDischarge(source,bullet,tx);
             if(!impact||!impact->serial_||!impact->target_.source.same(source)||!impact->transaction_.same(tx)||!source_current())return {};
-            const auto plan=TargetReceiver::prepare(*impact);if(!plan)return {}; // unsupported/miss/terminal NPC is unchanged
+            const auto plan=TargetReceiver::prepare(*impact);if(!plan)return {};
             auto attribution=TargetReceiver::reserve(*impact,member,lease,*plan,tx);if(!attribution)return {};
             // Every exception or uncertain result after reservation freezes
             // that exact ledger, unless we explicitly proved pre-write denial.

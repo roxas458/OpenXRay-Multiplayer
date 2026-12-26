@@ -64,7 +64,7 @@ native_guest_action::Caps managed_action_caps(const Handle& h,const Lease& lease
 // Capability is only a disposable readiness observation of the exact native
 // local participant. The receiver separately proves the actual target and
 // commits its source/custody/attribution transaction on an accepted press.
-bool managed_combat_ready(const Handle& h,const Lease& lease,const personal::Binding& binding){
+bool managed_combat_ready(const Handle& h,const Lease& lease,const personal::Binding& binding,bool flight=false){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     const auto* opt=std::getenv("OXRMP_HOST_NATIVE_EXPERIMENTAL_PM");
     if(!opt||std::strcmp(opt,"1")||!managed_action_context()||pending_inventory::managed_world_drop_blocked()||
@@ -91,11 +91,17 @@ bool managed_combat_ready(const Handle& h,const Lease& lease,const personal::Bin
             reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&e)),role,child};
         if(!source.valid()||weapon.GetConditionMisfireProbability()!=0.f)return false;
         const auto draft=weapon.inspect_stock_projectile(actor,e,source,*accuracy);
-        return draft&&source.same(draft->source)&&!draft->bullet.flags.allow_sendhit;
+        return draft&&source.same(draft->source)&&!draft->bullet.flags.allow_sendhit&&
+            (!flight||managed_projectile_native::protected_flight_ready(source));
     });
 #else
-    (void)h;(void)lease;(void)binding;return false;
+    (void)h;(void)lease;(void)binding;(void)flight;return false;
 #endif
+}
+void update_managed_combat_caps(const Handle& h,const Lease& lease,const personal::Binding& binding){
+    const bool ready=managed_combat_ready(h,lease,binding);
+    const bool flight_ready=ready&&managed_combat_ready(h,lease,binding,true);
+    (void)endpoint_.set_native_guest_combat_host(lease,ready,flight_ready);
 }
 static native_guest_action::Outcome world_drop_outcome(const managed_supply::world_drop::Outcome& result){
     using Status=managed_supply::world_drop::Status;
@@ -165,9 +171,9 @@ native_guest_action::Outcome consume_managed_discharge(const Handle& h,const Lea
         settled=bag->settle_stock_pm_mirror(*proof,std::move(receipt),*source,exact,owned);return settled.has_value()&&current();
     };
     const auto result=projectile::execute_guest_discharge(*source,proof->projectile->draft.bullet,binding,lease,tx,
-        proof->native.condition_before,proof->native.condition_after,proof->native.prior.rounds,current,settle);
+        proof->native.condition_before,proof->native.condition_after,proof->native.prior.rounds,accepted.allows_flight(),current,settle);
     if(result.status==projectile::DischargeStatus::denied){
-        if(settled||result.serial||result.receipt||!current())return {na::Status::recovery};
+        if(settled||result.serial||result.receipt||result.flight||!current())return {na::Status::recovery};
         const auto unchanged=bag->cancel_stock_pm_mirror(std::move(proof),*source,exact,owned);
         return unchanged&&*unchanged==before?denied:na::Outcome{na::Status::recovery};
     }
@@ -175,15 +181,24 @@ native_guest_action::Outcome consume_managed_discharge(const Handle& h,const Lea
     const auto postcommit_fault=[&]()->na::Outcome{
         if(result.receipt&&result.serial)party_rollback::managed_attribution_postcommit_fault(*result.receipt,
             managed_guest_attribution::Source{lease.body_lifetime(),source->role,source->child,result.serial,tx});
+        // The exact source-only transaction may already have released its
+        // gear journal before a final local read fails. Latch it while the
+        // source frame/transaction is still live; no dummy target receipt.
+        if(Device.dwFrame==frame&&g_pGameLevel&&&Level()==scope_.scene&&tx.alive())
+            managed_supply::reload::journal().fault_after(tx);
         pending_inventory::managed_equipment_postcondition_fault(admitted,owner);
         return {na::Status::recovery};
     };
-    if(!result.serial||!result.receipt||!settled||!current())return postcommit_fault();
+    const bool target_result=result.receipt&&!result.flight&&!proof->source_only;
+    const bool flight_result=accepted.allows_flight()&&!result.receipt&&result.flight&&proof->source_only&&result.flight->valid()&&
+        result.flight->source.same(*source)&&result.flight->transaction.same(tx)&&result.flight->frame==frame&&
+        result.flight->world==lease.world()&&result.flight->serial==result.serial&&result.flight->flight.same(proof->settled_flight);
+    if(!result.serial||proof->settled_serial!=result.serial||(!target_result&&!flight_result)||!settled||!current())return postcommit_fault();
     const auto final=bag->finish_stock_pm_mirror(*proof,*source,exact,owned);
     if(!final||!(*final==*settled)||!current_row())return postcommit_fault();
-    auto applied=known_supply_outcome(na::Status::applied,*final);applied.native_discharge=result.serial;
-    const auto initial=known_supply_outcome(na::Status::idle,before,na::fire_pm_cap);
-    if(applied.status!=na::Status::applied||!na::valid(applied)||!na::weapon_follows(na::Verb::fire_pm,initial,applied))return postcommit_fault();
+    auto applied=known_supply_outcome(na::Status::applied,*final);applied.native_discharge=result.serial;applied.native_discharge_flight=flight_result;
+    const auto initial=known_supply_outcome(na::Status::idle,before,na::capability(accepted.request().verb));
+    if(applied.status!=na::Status::applied||!na::valid(applied)||!na::weapon_follows(accepted.request().verb,initial,applied))return postcommit_fault();
     return applied;
 }
 void managed_action_frame(const Handle& h,const Lease& lease,const personal::Binding& binding){
@@ -222,7 +237,7 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
     // K is scoped to this exact verified owner, never to the host's other
     // guest rows or a global capability mask. U remains read-only inventory.
     (void)endpoint_.set_native_guest_treatment_host(lease,(action_caps&na::use_bandage_cap)!=0);
-    (void)endpoint_.set_native_guest_combat_host(lease,managed_combat_ready(h,lease,binding));
+    update_managed_combat_caps(h,lease,binding);
     const bool handled=endpoint_.handle_native_guest_action(lease,[&](const na::Accepted& accepted)->na::Outcome{
         auto* row=find(h);if(!row||!row->managed||!row->managed->story||!accepted.lease().same_lifetime(lease)||!accepted.live(managed_action_now()))return {na::Status::stale};
         const auto owner=row->managed->role_life.mark();
@@ -236,13 +251,16 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         const auto verb=accepted.request().verb;
         const auto denied=known_supply_outcome(na::Status::denied,*before);
         auto caps=managed_action_caps(h,lease,binding,*admitted);
-        if(managed_combat_ready(h,lease,binding))caps|=na::fire_pm_cap;
+        if(managed_combat_ready(h,lease,binding)){
+            caps|=na::fire_pm_cap;
+            if(managed_combat_ready(h,lease,binding,true))caps|=na::flight_pm_cap;
+        }
         row=find(h);if(!row||!row->managed||!row->participant||!row->managed->role_life.mark().same(owner))return {na::Status::stale};
         if(na::subscription(verb))return known_supply_outcome(na::Status::idle,*before,caps);
         if(verb==na::Verb::refresh_weapon)return (caps&na::refresh_weapon_cap)?known_supply_outcome(na::Status::applied,*before):denied;
         if(row->managed->medkit.active()||row->managed->medkit_fault)return denied;
         if(na::combat_verb(verb)){
-            if(!(caps&na::fire_pm_cap))return denied; // revalidate actual source and ledger before the effect
+            if(!(caps&na::capability(verb)))return denied; // revalidate the exact negotiated terminal/flight provider before the effect
             return consume_managed_discharge(h,lease,binding,*admitted,accepted,*before);
         }
         if(na::treatment_verb(verb)){
@@ -315,7 +333,7 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
     });
     // Equip/refill/holster changes actual source readiness before the receipt
     // is flushed. A source after the final cartridge is no longer ready.
-    if(handled)(void)endpoint_.set_native_guest_combat_host(lease,managed_combat_ready(h,lease,binding));
+    if(handled)update_managed_combat_caps(h,lease,binding);
 }
 // On a new physical step the prior acknowledged solved sample remains the
 // exact admission witness. A current solved sample cannot exist before the

@@ -6,7 +6,7 @@ namespace oxrmp::native_guest_action {
 // OV11 is a dedicated managed participant's self-use request. There is no
 // target/item ID, amount, health value, slot, stock event or script payload.
 namespace nr=native_guest_role;
-enum class Verb:std::uint8_t {subscribe=1,use_medkit,drop_medkit,pickup_medkit,subscribe_pickup,subscribe_supplies,drop_bandage,pickup_bandage,subscribe_boxes,take_box_medkit,take_box_bandage,subscribe_weapon,reload_pm,equip_pm,holster_pm,refresh_weapon,subscribe_combat,fire_pm,subscribe_treatment,use_bandage};
+enum class Verb:std::uint8_t {subscribe=1,use_medkit,drop_medkit,pickup_medkit,subscribe_pickup,subscribe_supplies,drop_bandage,pickup_bandage,subscribe_boxes,take_box_medkit,take_box_bandage,subscribe_weapon,reload_pm,equip_pm,holster_pm,refresh_weapon,subscribe_combat,fire_pm,subscribe_treatment,use_bandage,subscribe_flight,fire_pm_flight};
 // all_caps is the already deployed use/drop provider mask. Pickup needs a
 // separate explicit native-provider opt-in; existing host code never gains
 // its bit from a header-only update.
@@ -22,19 +22,22 @@ constexpr Caps fire_pm_cap=2048,combat_caps=weapon_caps|fire_pm_cap;
 // New separate treatment vocabulary; older op5 clients never receive the
 // new bit or extra pre-debit count. A host must bind the exact native role.
 constexpr Caps use_bandage_cap=4096,treatment_caps=combat_caps|use_bandage_cap;
+// Exact actual source-only flight admission is different from a committed
+// terminal hit. Older clients may only submit the original terminal verb.
+constexpr Caps flight_pm_cap=8192,flight_caps=treatment_caps|flight_pm_cap;
 // Each older receipt vocabulary keeps its exact format/mask. The ordinal-zero
 // supplies subscription negotiates an additional count, not arbitrary kinds.
 // A separate boxes subscription adds two targetless native owner intents;
 // it does not change receipt fields or grant access to container contents.
-inline bool subscription(Verb v){return v==Verb::subscribe||v==Verb::subscribe_pickup||v==Verb::subscribe_supplies||v==Verb::subscribe_boxes||v==Verb::subscribe_weapon||v==Verb::subscribe_combat||v==Verb::subscribe_treatment;}
-inline Caps negotiated_caps(Caps caps,bool pickup_protocol,bool supply_protocol=false,bool box_protocol=false,bool weapon_protocol=false,bool combat_protocol=false,bool treatment_protocol=false){
-    return caps&(treatment_protocol?treatment_caps:combat_protocol?combat_caps:weapon_protocol?weapon_caps:box_protocol?box_caps:supply_protocol?supply_caps:pickup_protocol?full_caps:all_caps);
+inline bool subscription(Verb v){return v==Verb::subscribe||v==Verb::subscribe_pickup||v==Verb::subscribe_supplies||v==Verb::subscribe_boxes||v==Verb::subscribe_weapon||v==Verb::subscribe_combat||v==Verb::subscribe_treatment||v==Verb::subscribe_flight;}
+inline Caps negotiated_caps(Caps caps,bool pickup_protocol,bool supply_protocol=false,bool box_protocol=false,bool weapon_protocol=false,bool combat_protocol=false,bool treatment_protocol=false,bool flight_protocol=false){
+    return caps&(flight_protocol?flight_caps:treatment_protocol?treatment_caps:combat_protocol?combat_caps:weapon_protocol?weapon_caps:box_protocol?box_caps:supply_protocol?supply_caps:pickup_protocol?full_caps:all_caps);
 }
 inline Caps capability(Verb v){return v==Verb::use_medkit?use_medkit_cap:v==Verb::drop_medkit?drop_medkit_cap:v==Verb::pickup_medkit?pickup_medkit_cap:
     v==Verb::drop_bandage?drop_bandage_cap:v==Verb::pickup_bandage?pickup_bandage_cap:
     v==Verb::take_box_medkit?take_box_medkit_cap:v==Verb::take_box_bandage?take_box_bandage_cap:
-    v==Verb::reload_pm?reload_pm_cap:v==Verb::equip_pm?equip_pm_cap:v==Verb::holster_pm?holster_pm_cap:v==Verb::refresh_weapon?refresh_weapon_cap:v==Verb::fire_pm?fire_pm_cap:v==Verb::use_bandage?use_bandage_cap:0;}
-constexpr bool combat_verb(Verb v){return v==Verb::fire_pm;}
+    v==Verb::reload_pm?reload_pm_cap:v==Verb::equip_pm?equip_pm_cap:v==Verb::holster_pm?holster_pm_cap:v==Verb::refresh_weapon?refresh_weapon_cap:v==Verb::fire_pm?fire_pm_cap:v==Verb::use_bandage?use_bandage_cap:v==Verb::fire_pm_flight?flight_pm_cap:0;}
+constexpr bool combat_verb(Verb v){return v==Verb::fire_pm||v==Verb::fire_pm_flight;}
 constexpr bool bandage_treatment(Verb v){return v==Verb::use_bandage;}
 constexpr bool treatment_verb(Verb v){return v==Verb::use_medkit||bandage_treatment(v); }
 // Deliberate one-shot input, never a held trigger, delayed replay or a
@@ -66,11 +69,13 @@ struct Outcome{Status status=Status::denied;std::uint8_t medkits{};bool inventor
     // never a discharge. Noncombat and unresolved outcomes must keep zero.
     std::uint64_t native_discharge{};
     std::uint8_t native_bandage_before{}; // actual native pre-debit count, only a successful K treatment
+    bool native_discharge_flight{}; // actual admitted stock projectile, no confirmed target damage
 };
 inline bool valid(Outcome o){
-    if(o.status<Status::idle||o.status>Status::recovery||o.medkits>personal::capacity||(!o.inventory_known&&o.medkits)||(o.capabilities&~treatment_caps)||!valid(o.weapon)||(o.weapon.known&&!o.inventory_known)||
+    if(o.status<Status::idle||o.status>Status::recovery||o.medkits>personal::capacity||(!o.inventory_known&&o.medkits)||(o.capabilities&~flight_caps)||!valid(o.weapon)||(o.weapon.known&&!o.inventory_known)||
        (o.bandages_known?!o.inventory_known||unsigned(o.medkits)+o.bandages>personal::capacity:bool(o.bandages)))return false;
     if(o.native_bandage_before&&!(o.status==Status::applied&&o.inventory_known&&o.bandages_known&&o.weapon.known&&!o.native_discharge&&unsigned(o.bandages)+1u==o.native_bandage_before&&unsigned(o.medkits)+o.native_bandage_before<=personal::capacity))return false;
+    if(o.native_discharge_flight&&!o.native_discharge)return false;
     if(o.native_discharge&&(o.status!=Status::applied||!o.inventory_known||!o.weapon.known||!o.weapon.present||!o.weapon.hand))return false;
     if(o.status==Status::stale||o.status==Status::recovery)return !o.inventory_known;
     if(o.status==Status::idle)return o.inventory_known;
@@ -85,7 +90,7 @@ inline bool bandage_available(Verb v,const Outcome& o){
     return !bandage_treatment(v)||(valid(o)&&o.inventory_known&&o.bandages_known&&o.bandages>0);
 }
 inline bool matches_verb(Verb v,Outcome o){
-    if(!valid(o)||(o.native_discharge&&!combat_verb(v))||(o.native_bandage_before&&!bandage_treatment(v)))return false;
+    if(!valid(o)||(o.native_discharge&&!combat_verb(v))||(o.native_discharge_flight&&v!=Verb::fire_pm_flight)||(o.native_bandage_before&&!bandage_treatment(v)))return false;
     if(subscription(v))return o.status!=Status::applied;
     if(!capability(v)||o.status==Status::idle||(o.status==Status::applied&&bandage_verb(v)&&!o.bandages_known))return false;
     if(o.status==Status::applied&&bandage_treatment(v))return o.native_bandage_before!=0;
@@ -109,8 +114,10 @@ inline bool weapon_follows(Verb verb,const Outcome& before,const Outcome& after)
 struct Request{nr::Frame ack;Verb verb;std::uint32_t ordinal{};};
 inline bool valid(const Request& r){return r.ack.op==nr::Op::acknowledge&&nr::valid(r.ack)&&
     ((subscription(r.verb)&&!r.ordinal)||(capability(r.verb)&&r.ordinal));}
-struct Receipt{nr::Frame ack;std::uint32_t ordinal{};Outcome value;bool supplies{},weapon{},combat{},treatment{};};
+struct Receipt{nr::Frame ack;std::uint32_t ordinal{};Outcome value;bool supplies{},weapon{},combat{},treatment{},flight{};};
 inline bool valid(const Receipt& r){
+    if(r.flight&&!r.treatment)return false;
+    if(!r.flight&&(r.value.native_discharge_flight||(r.value.capabilities&~treatment_caps)))return false;
     if(r.treatment&&!r.combat)return false;
     if(!r.treatment&&(r.value.native_bandage_before||(r.value.capabilities&~combat_caps)))return false;
     if(r.combat&&!r.weapon)return false;
@@ -140,7 +147,8 @@ inline bool fire_receipt_follows(const Request& request,const Receipt& reply,con
     if(!valid(request)||!combat_verb(request.verb)||!valid(reply)||!reply.combat||request.ordinal!=reply.ordinal||
        !nr::follows(request.ack.scope,reply.ack.scope)||request.ack.sequence>reply.ack.sequence||
        request.ack.solved.role!=reply.ack.solved.role||request.ack.solved.step>reply.ack.solved.step||!matches_verb(request.verb,reply.value))return false;
-    return reply.value.status==Status::applied?(before.capabilities&fire_pm_cap)&&weapon_follows(request.verb,before,reply.value)&&reply.value.native_discharge>last_native_discharge:!reply.value.native_discharge;
+    if(request.verb==Verb::fire_pm_flight&&!reply.flight)return false;
+    return reply.value.status==Status::applied?(before.capabilities&capability(request.verb))&&weapon_follows(request.verb,before,reply.value)&&reply.value.native_discharge>last_native_discharge:!reply.value.native_discharge;
 }
 // A quest may legitimately change another supply after the prior UI sample.
 // Hence the pre-debit count is the actual owner-frame native readback, not
@@ -156,17 +164,18 @@ inline bool bandage_receipt_follows(const Request& request,const Receipt& reply,
 // own participant/custody/controller evidence before any mutation.
 class Accepted final{
     friend class ::oxrmp::Endpoint;
-    observer_control::Lease lease_;Request request_;std::uint64_t received_{};
-    Accepted(const observer_control::Lease& lease,const Request& request,std::uint64_t at):lease_(lease),request_(request),received_(at){}
+    observer_control::Lease lease_;Request request_;std::uint64_t received_{};bool flight_{};
+    Accepted(const observer_control::Lease& lease,const Request& request,std::uint64_t at,bool flight):lease_(lease),request_(request),received_(at),flight_(flight){}
 public:
     const observer_control::Lease& lease()const noexcept{return lease_;}
     const Request& request()const noexcept{return request_;}
+    bool allows_flight()const noexcept{return flight_&&request_.verb==Verb::fire_pm_flight;}
     bool live(std::uint64_t now)const noexcept{return lease_.alive()&&now>=received_&&now-received_<request_ttl_ms(request_.verb);}
 };
 namespace wire {
 namespace c=bootstrap::wire::codec;
 constexpr std::size_t header=4+nr::wire::size;
-constexpr std::size_t receipt_size(bool supplies,bool weapon=false,bool combat=false,bool treatment=false){return header+(treatment?24:combat?23:weapon?15:supplies?10:8);}
+constexpr std::size_t receipt_size(bool supplies,bool weapon=false,bool combat=false,bool treatment=false,bool flight=false){return header+(flight?25:treatment?24:combat?23:weapon?15:supplies?10:8);}
 inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=3&&d[0]=='O'&&d[1]=='V'&&d[2]==11;}
 inline Bytes start(std::uint8_t op,const nr::Frame& ack){
     const auto frame=nr::wire::encode(ack);if(frame.size()!=nr::wire::size)return {};
@@ -183,28 +192,31 @@ inline std::optional<Request> request(const std::uint8_t* d,std::size_t n){
     const auto ack=read(d,n,1);if(!ack||n!=header+5)return {};c::Reader r{d+header,n-header};
     const auto ordinal=std::uint32_t(r.get(4));Request out{*ack,Verb(r.get(1)),ordinal};return valid(out)?std::optional<Request>(out):std::nullopt;
 }
-inline Bytes encode(const Receipt& r){if(!valid(r))return {};auto b=start(r.treatment?6:r.combat?5:r.weapon?4:r.supplies?3:2,r.ack);if(b.empty())return {};
+inline Bytes encode(const Receipt& r){if(!valid(r))return {};auto b=start(r.flight?7:r.treatment?6:r.combat?5:r.weapon?4:r.supplies?3:2,r.ack);if(b.empty())return {};
     c::put(b,r.ordinal,4);c::put(b,std::uint8_t(r.value.status),1);c::put(b,r.value.medkits,1);c::put(b,r.value.inventory_known?1:0,1);c::put(b,r.value.capabilities&0xffu,1);
     if(r.supplies){c::put(b,r.value.bandages,1);c::put(b,r.value.bandages_known?1:0,1);}
     if(r.weapon){const auto& w=r.value.weapon;c::put(b,r.value.capabilities>>8,1);
         c::put(b,(w.known?1u:0u)|(w.present?2u:0u)|(w.hand?4u:0u),1);c::put(b,w.rounds,1);c::put(b,w.reserve,2);}
     if(r.combat)c::put(b,r.value.native_discharge,8);
     if(r.treatment)c::put(b,r.value.native_bandage_before,1);
+    if(r.flight)c::put(b,r.value.native_discharge_flight?1u:0u,1);
     return b;}
 inline std::optional<Receipt> receipt(const std::uint8_t* d,std::size_t n){
-    auto ack=read(d,n,2);bool supplies=false,weapon=false,combat=false,treatment=false;if(!ack){ack=read(d,n,3);supplies=bool(ack);}
+    auto ack=read(d,n,2);bool supplies=false,weapon=false,combat=false,treatment=false,flight=false;if(!ack){ack=read(d,n,3);supplies=bool(ack);}
     if(!ack){ack=read(d,n,4);supplies=weapon=bool(ack);}
     if(!ack){ack=read(d,n,5);supplies=weapon=combat=bool(ack);}
     if(!ack){ack=read(d,n,6);supplies=weapon=combat=treatment=bool(ack);}
-    if(!ack||n!=receipt_size(supplies,weapon,combat,treatment))return {};c::Reader r{d+header,n-header};
+    if(!ack){ack=read(d,n,7);supplies=weapon=combat=treatment=flight=bool(ack);}
+    if(!ack||n!=receipt_size(supplies,weapon,combat,treatment,flight))return {};c::Reader r{d+header,n-header};
     const auto ordinal=std::uint32_t(r.get(4));const auto status=Status(r.get(1));const auto count=std::uint8_t(r.get(1));const auto known=r.get(1);auto caps=Caps(r.get(1));
     const auto bandages=supplies?std::uint8_t(r.get(1)):std::uint8_t{};const auto bandages_known=supplies?r.get(1):0;
     WeaponState w{};unsigned flags=0;if(weapon){caps|=Caps(r.get(1)<<8);flags=unsigned(r.get(1));
         w={bool(flags&1),bool(flags&2),bool(flags&4),std::uint8_t(r.get(1)),std::uint16_t(r.get(2))};}
     const auto discharge=combat?r.get(8):0u;
     const auto bandage_before=treatment?std::uint8_t(r.get(1)):std::uint8_t{};
-    Receipt out{*ack,ordinal,{status,count,known!=0,caps,bandages,bandages_known!=0,w,discharge,bandage_before},supplies,weapon,combat,treatment};
-    return known<=1&&bandages_known<=1&&flags<=7&&!r.n&&valid(out)?std::optional<Receipt>(out):std::nullopt;
+    const auto source_flight=flight?r.get(1):0u;
+    Receipt out{*ack,ordinal,{status,count,known!=0,caps,bandages,bandages_known!=0,w,discharge,bandage_before,source_flight!=0},supplies,weapon,combat,treatment,flight};
+    return source_flight<=1&&known<=1&&bandages_known<=1&&flags<=7&&!r.n&&valid(out)?std::optional<Receipt>(out):std::nullopt;
 }
 }
 }

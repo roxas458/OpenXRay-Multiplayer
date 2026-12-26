@@ -6,12 +6,12 @@ namespace oxrmp::static_surface {
 // A held/unavailable input or stale frame is never queued for the new role.
 class ManagedActionPanel final{
     using Verb=native_guest_action::Verb;using Outcome=native_guest_action::Outcome;
-    std::array<bool,13> held_{};bool focused_{},armed_{};
+    std::array<bool,14> held_{};bool focused_{},armed_{},trigger_held_{};
     std::optional<Outcome> view_;std::optional<Verb> queued_,last_;
     bool allowed(Verb verb)const noexcept{return focused_&&armed_&&view_&&
         (view_->capabilities&native_guest_action::capability(verb))&&native_guest_action::weapon_available(verb,*view_)&&native_guest_action::bandage_available(verb,*view_);}
 public:
-    void clear()noexcept{held_.fill(false);armed_=false;view_.reset();queued_.reset();last_.reset();}
+    void clear()noexcept{held_.fill(false);trigger_held_=false;armed_=false;view_.reset();queued_.reset();last_.reset();}
     void focus(bool active)noexcept{
         focused_=active;
         if(!active){held_.fill(false);armed_=false;view_.reset();queued_.reset();}
@@ -31,6 +31,17 @@ public:
         if(held)return;
         held=true;
         if(allowed(verb)&&!queued_)queued_=verb;
+    }
+    // One physical mouse edge, not two independent verb buttons. A newer
+    // capability arriving while LMB stays held cannot reinterpret the old
+    // terminal request as a flight or create a second discharge.
+    void trigger(bool down)noexcept{
+        if(!down){trigger_held_=false;return;}
+        if(trigger_held_)return;
+        trigger_held_=true;
+        if(queued_)return;
+        if(allowed(Verb::fire_pm_flight))queued_=Verb::fire_pm_flight;
+        else if(allowed(Verb::fire_pm))queued_=Verb::fire_pm;
     }
     std::optional<Verb> take()noexcept{
         auto queued=queued_;queued_.reset();return queued&&allowed(*queued)?queued:std::nullopt;

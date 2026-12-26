@@ -3,14 +3,14 @@ bool Endpoint::enable_native_guest_action_host(native_guest_action::Caps capabil
     if(!p_->server||!p_->dropin||!p_->native_guest_role_host_enabled||!p_->local_control_address||!is_ready()||!ground_generation())return false;
     p_->native_guest_action_enabled=capabilities;return true;
 }
-bool Endpoint::set_native_guest_combat_host(const observer_control::Lease& lease,bool ready){
+bool Endpoint::set_native_guest_combat_host(const observer_control::Lease& lease,bool ready,bool flight_ready){
     if(!lease.alive()||!p_->server)return false;
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         auto& a=row.second.control->native_guest.managed_action;
-        a.combat_ready_at={};
+        a.combat_ready_at={};a.flight_ready=false;
         if(!ready)return true;
         if(!p_->native_guest_action_enabled||a.recovery||!native_guest_only_party_member(lease))return false;
-        a.combat_ready_at=Clock::now();return true;
+        a.combat_ready_at=Clock::now();a.flight_ready=flight_ready;return true;
     }return false;
 }
 bool Endpoint::set_native_guest_treatment_host(const observer_control::Lease& lease,bool ready){
@@ -30,14 +30,14 @@ bool Endpoint::subscribe_native_guest_action(const bootstrap::Offer& verified,co
     const auto last=p_->native_guest_action_subscribed_at;
     if(last!=Clock::time_point{}&&now>=last&&now-last<std::chrono::milliseconds(500))return true;
     role->op=nr::Op::acknowledge;
-    // All seven are nonmutating ordinal-zero requests. Older hosts ignore
+    // All eight are nonmutating ordinal-zero requests. Older hosts ignore
     // unrecognized subscriptions, then receive their original vocabulary.
     // Never use this fallback to retry an actual inventory operation.
     const auto attempts=p_->native_guest_action_subscribe_attempts;
-    const auto verb=!attempts?na::Verb::subscribe_treatment:attempts==1?na::Verb::subscribe_combat:attempts==2?na::Verb::subscribe_weapon:attempts==3?na::Verb::subscribe_boxes:attempts==4?na::Verb::subscribe_supplies:
-        attempts==5?na::Verb::subscribe_pickup:na::Verb::subscribe;
+    const auto verb=!attempts?na::Verb::subscribe_flight:attempts==1?na::Verb::subscribe_treatment:attempts==2?na::Verb::subscribe_combat:attempts==3?na::Verb::subscribe_weapon:attempts==4?na::Verb::subscribe_boxes:attempts==5?na::Verb::subscribe_supplies:
+        attempts==6?na::Verb::subscribe_pickup:na::Verb::subscribe;
     if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,na::wire::encode(na::Request{*role,verb,0})))return false;
-    p_->native_guest_action_subscribed_at=now;if(attempts<6)++p_->native_guest_action_subscribe_attempts;return true;
+    p_->native_guest_action_subscribed_at=now;if(attempts<7)++p_->native_guest_action_subscribe_attempts;return true;
 }
 std::optional<native_guest_action::Outcome> Endpoint::native_guest_action_view(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& owner)const{
     namespace na=native_guest_action;
@@ -71,13 +71,14 @@ bool Endpoint::submit_native_guest_action(const bootstrap::Offer& verified,const
 bool Endpoint::handle_native_guest_action(const observer_control::Lease& lease,const std::function<native_guest_action::Outcome(const native_guest_action::Accepted&)>& handle){
     namespace na=native_guest_action;namespace nr=native_guest_role;
     if(!lease.alive()||!handle)return false;
-    std::optional<na::Request> request;std::uint64_t received{};
+    std::optional<na::Request> request;std::uint64_t received{};bool flight=false;
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         const auto now=Clock::now();const auto ack=p_->action_host_ack(row.first,row.second,now);
         auto& a=row.second.control->native_guest.managed_action;
         if(!ack||!a.subscribed||a.handling||a.response)return false;
-        p_->action_expire(a,now);if(!a.pending||!probe_control_room(row.first,na::wire::receipt_size(a.supply_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol)))return false;
+        p_->action_expire(a,now);if(!a.pending||!probe_control_room(row.first,na::wire::receipt_size(a.supply_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol)))return false;
         if(na::combat_verb(a.pending->verb)&&(!p_->action_combat_current(row.first,row.second,now)||!a.combat_protocol)){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
+        if(a.pending->verb==na::Verb::fire_pm_flight&&(!a.flight_protocol||!a.flight_ready)){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
         if(na::bandage_treatment(a.pending->verb)&&(!p_->action_treatment_current(row.first,row.second,now)||!a.treatment_protocol)){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
         if(!na::subscription(a.pending->verb)&&(a.recovery||p_->action_dialogue_blocks_host(row.second))){
             // No mutation or new owner callback after another lane has held
@@ -85,13 +86,13 @@ bool Endpoint::handle_native_guest_action(const observer_control::Lease& lease,c
             a.response=std::make_pair(a.pending->ordinal,na::Outcome{a.recovery?na::Status::recovery:na::Status::denied});a.pending.reset();return false;
         }
         if(!nr::follows(a.pending->ack.scope,ack->scope)||a.pending->ack.solved.role!=ack->solved.role||a.pending->ack.sequence>ack->sequence)return false;
-        request=a.pending;a.pending.reset();a.handling=true;received=Impl::millis(a.received);break;
+        request=a.pending;flight=request->verb==na::Verb::fire_pm_flight&&a.flight_protocol&&a.flight_ready;a.pending.reset();a.handling=true;received=Impl::millis(a.received);break;
     }
     if(!request)return false;
-    const na::Accepted accepted(lease,*request,received);na::Outcome value{na::Status::stale};
+    const na::Accepted accepted(lease,*request,received,flight);na::Outcome value{na::Status::stale};
     if(accepted.live(Impl::millis(Clock::now()))){try{value=handle(accepted);}catch(...){value={na::Status::recovery};}}
-    const bool deferred=value.status==na::Status::pending&&!na::subscription(request->verb)&&!na::combat_verb(request->verb)&&!value.inventory_known&&!value.medkits&&!value.bandages&&!value.bandages_known&&!value.weapon.known&&!value.native_discharge&&!value.native_bandage_before&&na::valid(value.weapon);
-    if(!deferred&&!na::matches_verb(request->verb,value))value={na::Status::recovery};
+    const bool deferred=value.status==na::Status::pending&&!na::subscription(request->verb)&&!na::combat_verb(request->verb)&&!value.inventory_known&&!value.medkits&&!value.bandages&&!value.bandages_known&&!value.weapon.known&&!value.native_discharge&&!value.native_bandage_before&&!value.native_discharge_flight&&na::valid(value.weapon);
+    if(!deferred&&(!na::matches_verb(request->verb,value)||(value.native_discharge_flight&&!accepted.allows_flight())))value={na::Status::recovery};
     // The effect can synchronously close/reload the world. Receipt is only
     // returned to that exact still-current owner, never a successor socket.
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){

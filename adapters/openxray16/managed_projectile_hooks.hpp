@@ -20,7 +20,19 @@ bool guest_transaction_current(const managed_projectile::GuestBirth&,const lifet
 std::uint32_t guest_flight_world(const managed_projectile::GuestBirth&) noexcept;
 bool protected_flight_ready(const managed_projectile::GuestBirth&) noexcept;
 enum class DischargeStatus {denied,applied,recovery};
-struct DischargeOutcome {DischargeStatus status=DischargeStatus::denied;std::uint64_t serial{};std::optional<managed_guest_attribution::Receipt> receipt{};};
+// Typed source-only result: real protected manager flight activation, not
+// an impact/death or fictional target ledger entry. Mark remains live until
+// the manager's actual stock flight terminates or is retired.
+struct FlightSettlement {
+    managed_projectile::GuestBirth source;
+    lifetime::Mark transaction,flight;
+    std::uint64_t serial{};
+    std::uint32_t frame{},world{};
+    bool valid()const noexcept{return source.valid()&&transaction.alive()&&flight.alive()&&serial&&frame&&world&&
+        !transaction.same(flight)&&!source.role.same(flight)&&!source.child.same(flight);}
+};
+struct DischargeOutcome {DischargeStatus status=DischargeStatus::denied;std::uint64_t serial{};
+    std::optional<managed_guest_attribution::Receipt> receipt{};std::optional<FlightSettlement> flight{};};
 // Internal synchronous exact Registry callbacks only. current() verifies
 // the same actual owner/child/complete bag, before and after the stock pop.
 // settle() may consume only the sealed genuine receiver receipt; the gear
@@ -28,7 +40,7 @@ struct DischargeOutcome {DischargeStatus status=DischargeStatus::denied;std::uin
 using DischargeCurrent=std::function<bool()>;
 using DischargeSettle=std::function<bool(std::unique_ptr<managed_projectile::GuestDischargeReceipt>)>;
 DischargeOutcome execute_guest_discharge(const managed_projectile::GuestBirth&,const SBullet&,const personal::Binding&,const observer_control::Lease&,const lifetime::Mark& tx,
-    std::uint32_t wear_before,std::uint32_t wear_after,std::uint8_t rounds,const DischargeCurrent&,const DischargeSettle&) noexcept;
+    std::uint32_t wear_before,std::uint32_t wear_after,std::uint8_t rounds,bool allow_flight,const DischargeCurrent&,const DischargeSettle&) noexcept;
 void clear() noexcept;
 void stock_destroyed() noexcept;
 void refresh_owner_frame() noexcept;

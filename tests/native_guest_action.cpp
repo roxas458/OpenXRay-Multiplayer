@@ -207,5 +207,29 @@ int main(){
     panel.update(old_hud,true);panel.key(na::Verb::use_bandage,true);CHECK(!panel.take());
     panel.key(na::Verb::use_bandage,false);panel.key(na::Verb::use_bandage,true);CHECK(panel.take()==na::Verb::use_bandage);
     panel.sent(na::Verb::use_bandage);panel.update(k_actual,true);panel.key(na::Verb::use_bandage,true);CHECK(!panel.take());
+    // A native source-only actual flight is not a hit. It has a distinct
+    // exact owner intent and receipt; old op5/6 must not carry or display it.
+    CHECK(na::negotiated_caps(na::flight_caps,true,true,true,true,true,true)==na::treatment_caps);
+    CHECK(na::negotiated_caps(na::flight_caps,true,true,true,true,true,true,true)==na::flight_caps);
+    const na::Request flight_req{ack,na::Verb::fire_pm_flight,93};CHECK(!na::wire::encode(flight_req).empty());
+    const na::Request flight_sub{ack,na::Verb::subscribe_flight,0};CHECK(!na::wire::encode(flight_sub).empty());
+    auto flight_before=fire_before;flight_before.capabilities=na::flight_caps;
+    auto actual_flight=flight_before;actual_flight.weapon.rounds=7;actual_flight.native_discharge=124;actual_flight.native_discharge_flight=true;
+    actual_flight.status=na::Status::applied;
+    const na::Receipt flight_receipt{ack,93,actual_flight,true,true,true,true,true};
+    const auto flight_wire=na::wire::encode(flight_receipt);CHECK(flight_wire.size()==na::wire::receipt_size(true,true,true,true,true)&&flight_wire[3]==7);
+    const auto decoded_flight=na::wire::receipt(flight_wire.data(),flight_wire.size());CHECK(decoded_flight&&na::fire_receipt_follows(flight_req,*decoded_flight,flight_before,123));
+    CHECK(!na::fire_receipt_follows(flight_req,flight_receipt,flight_before,124));
+    auto bad_flight=flight_receipt;bad_flight.flight=false;CHECK(na::wire::encode(bad_flight).empty());
+    bad_flight=flight_receipt;bad_flight.value.native_discharge=0;CHECK(!na::valid(bad_flight));
+    auto invalid_flag=flight_wire;invalid_flag.back()=2;CHECK(!na::wire::receipt(invalid_flag.data(),invalid_flag.size()));
+    auto legacy_intent=flight_req;legacy_intent.verb=na::Verb::fire_pm;CHECK(!na::fire_receipt_follows(legacy_intent,flight_receipt,flight_before,122));
+    auto terminal_from_new=flight_receipt;terminal_from_new.value.native_discharge_flight=false;
+    CHECK(na::fire_receipt_follows(flight_req,terminal_from_new,flight_before,123));
+    panel.clear();panel.focus(true);panel.update(fire_before,true);panel.trigger(true);CHECK(panel.take()==na::Verb::fire_pm);
+    panel.sent(na::Verb::fire_pm);panel.update(flight_before,true);panel.trigger(true);CHECK(!panel.take()); // cap upgrade cannot replay one held LMB
+    panel.trigger(false);panel.trigger(true);CHECK(panel.take()==na::Verb::fire_pm_flight);
+    panel.focus(false);panel.focus(true);panel.update(flight_before,true);panel.trigger(true);CHECK(!panel.take());
+    panel.trigger(false);panel.trigger(true);CHECK(panel.take()==na::Verb::fire_pm_flight);
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

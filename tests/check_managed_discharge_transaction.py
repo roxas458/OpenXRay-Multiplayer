@@ -12,7 +12,12 @@ p=a/'managed_guest_discharge_native.inc'
 assert p.is_file(),'missing actual composite stock receiver transaction'
 transaction=read(p)
 ordered(transaction,'OXRMP_ManagedDischarge(','impact->transaction_.same(tx)','TargetReceiver::prepare(','TargetReceiver::reserve(','TargetReceiver::apply(','new managed_projectile::GuestDischargeReceipt','settle(std::move(receipt))','TargetReceiver::current(','TargetReceiver::attribution_stamp(','managed_attribution_commit(','DischargeStatus::applied')
-assert 'probe_guest_target(' not in transaction and 'GE_HIT' not in transaction and '.FireTrace(' not in transaction
+execute=transaction[transaction.index('static DischargeOutcome execute('):]
+ordered(execute,'if(allow_flight)','probe_guest_target(source,bullet)','source_current()','return flight(','OXRMP_ManagedDischarge(')
+# No fallback after the actual stock ObjectHit attempt (its material RNG
+# must not run again). The earlier read-only probe selects the new lane.
+assert 'return flight(' not in execute[execute.index('OXRMP_ManagedDischarge('):]
+assert 'GE_HIT' not in transaction and '.FireTrace(' not in transaction
 ledger=read(a/'managed_guest_attribution.hpp');ordered(ledger,'struct Source','transaction','transaction.alive()','transaction.same(x.transaction)')
 ordered(ledger,'bool enter_native_mutation(','matches_unlocked','mutating=true','bool cancel(','pending_->mutating','std::optional<Receipt> commit(','!pending_->mutating','snapshot_.entries.push_back','std::optional<Fault> fault_committed(')
 rollback=read(a/'party_rollback_runtime.inc');ordered(rollback,'managed_attribution_begin(','managed_discharge_custody_current(source.transaction)','ledger().begin(','managed_attribution_commit(','managed_discharge_custody_current(source.transaction)','ledger().commit(')

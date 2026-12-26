@@ -38,6 +38,9 @@ for token in ('friend class GuestDischargeReceiver;','i.attempted_','t.source','
 assert 'GE_HIT(' not in receiver and 'KillEntity(' not in receiver
 assert '#include "managed_guest_discharge_native.inc"' in native
 composite=(root/'adapters/openxray16/managed_guest_discharge_native.inc').read_text()
+# The independent source-only flight has no target settlement. Audit the
+# actual immediate stock target path specifically.
+composite=composite[composite.index('static DischargeOutcome execute('):]
 assert composite.index('TargetReceiver::reserve(')<composite.index('TargetReceiver::apply(')<composite.index('settle(std::move(receipt))')<composite.index('managed_attribution_commit(')
 assert 'GE_HIT(' not in composite and 'KillEntity(' not in composite
 print('Pinned native boar condition: exact stock skin/bone/HP-power path, no wound/kill/callback, exact composite stock receiver only')

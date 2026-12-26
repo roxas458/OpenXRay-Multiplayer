@@ -189,4 +189,172 @@ void CCharacterPhysicsSupport::in_Hit(SHit& H, bool is_killing)''')
 }
 
 void CControlAnimationBase::FX_Play(EHitSide side, float amount)''')
+    # Separate stock corpse mechanics from the generic raw killer event.
+    # No ordinary death path changes; the native receiver is still unarmed.
+    edit('Entity.h',b'private:\n    bool m_registered_member;',b'''protected:
+    void OXRMP_StockDeathBody();
+    bool OXRMP_DeathBodyReady() const;
+    bool OXRMP_DeathBodyObserved() const;
+private:
+    bool OXRMP_DeathMembership(bool expected) const;
+    bool m_registered_member;''')
+    edit('Entity.cpp',b'void CEntity::Die(IGameObject* who)\n{',b'''bool CEntity::OXRMP_DeathMembership(bool expected) const
+{
+    if (!IsGameTypeSingle() || !g_pGameLevel || m_registered_member!=expected ||
+        g_Team()<0 || g_Squad()<0 || g_Group()<0) return false;
+    const auto& teams=Level().seniority_holder().teams();
+    const auto t=static_cast<size_t>(g_Team()),s=static_cast<size_t>(g_Squad()),g=static_cast<size_t>(g_Group());
+    if(t>=teams.size()||!teams[t])return false;
+    const auto& squads=teams[t]->squads();
+    if(s>=squads.size()||!squads[s])return false;
+    const auto& groups=squads[s]->groups();
+    if(g>=groups.size()||!groups[g])return false;
+    const auto& members=groups[g]->members();
+    return std::count(members.begin(),members.end(),this)==(expected?1:0);
+}
+bool CEntity::OXRMP_DeathBodyReady() const
+{
+    return Local() && !getDestroy() && getReady() && !GetLevelDeathTime() && !GetGameDeathTime() &&
+        m_killer_id==u16(-1) && Device.dwTimeGlobal && OXRMP_DeathMembership(true);
+}
+bool CEntity::OXRMP_DeathBodyObserved() const
+{
+    return Local() && !getDestroy() && getReady() && !g_Alive() && GetfHealth()==-1.f &&
+        GetLevelDeathTime() && GetGameDeathTime() && m_killer_id==u16(-1) && OXRMP_DeathMembership(false);
+}
+void CEntity::Die(IGameObject* who)
+{
+    OXRMP_StockDeathBody();
+}
+void CEntity::OXRMP_StockDeathBody()
+{''')
+    edit('entity_alive.h',b'    virtual void Die(IGameObject* who);',b'''    virtual void Die(IGameObject* who);
+protected:
+    void OXRMP_StockDeathPhysical();
+public:''')
+    edit('entity_alive.cpp',b'    // disable react to sound\n    ISpatial* self = smart_cast<ISpatial*>(this);',b'''    OXRMP_StockDeathPhysical();
+}
+void CEntityAlive::OXRMP_StockDeathPhysical()
+{
+    // disable react to sound
+    ISpatial* self = smart_cast<ISpatial*>(this);''')
+    edit('CustomMonster.h',b'    virtual void Die(IGameObject* who);',b'''    virtual void Die(IGameObject* who);
+protected:
+    void OXRMP_StockDeathVisibility();
+public:''')
+    edit('CustomMonster.cpp',b'    inherited::Die(who);\n    // Level().RemoveMapLocationByID(this->ID());',b'''    inherited::Die(who);
+    OXRMP_StockDeathVisibility();
+}
+void CCustomMonster::OXRMP_StockDeathVisibility()
+{
+    // Level().RemoveMapLocationByID(this->ID());''')
+    edit('ai/monsters/ai_monster_squad.h',b'    void RemoveMember(CEntity* pE);',b'''    void RemoveMember(CEntity* pE);
+    bool OXRMP_MemberState(const CEntity*,bool expected) const;''')
+    edit('ai/monsters/ai_monster_squad.cpp',b'void CMonsterSquad::RemoveMember(CEntity* pE)',b'''bool CMonsterSquad::OXRMP_MemberState(const CEntity* e,bool expected) const
+{
+    const bool goal=m_goals.find(const_cast<CEntity*>(e))!=m_goals.end();
+    const bool command=m_commands.find(e)!=m_commands.end();
+    return e && goal==expected && command==expected && (expected||leader!=e);
+}
+
+void CMonsterSquad::RemoveMember(CEntity* pE)''')
+    edit('ai/monsters/ai_monster_squad_manager.h',b'    void remove_member(u8 team_id, u8 squad_id, u8 group_id, CEntity* e);',b'''    void remove_member(u8 team_id, u8 squad_id, u8 group_id, CEntity* e);
+    bool OXRMP_MemberState(const CEntity*,bool expected) const;''')
+    edit('ai/monsters/ai_monster_squad_manager.cpp',b'void CMonsterSquadManager::remove_member(u8 team_id, u8 squad_id, u8 group_id, CEntity* e)',b'''bool CMonsterSquadManager::OXRMP_MemberState(const CEntity* e,bool expected) const
+{
+    if(!e||e->g_Team()<0||e->g_Squad()<0||e->g_Group()<0)return false;
+    const auto t=static_cast<size_t>(e->g_Team()),s=static_cast<size_t>(e->g_Squad()),g=static_cast<size_t>(e->g_Group());
+    return t<team.size()&&s<team[t].size()&&g<team[t][s].size()&&team[t][s][g]&&
+        team[t][s][g]->OXRMP_MemberState(e,expected);
+}
+
+void CMonsterSquadManager::remove_member(u8 team_id, u8 squad_id, u8 group_id, CEntity* e)''')
+    edit('CharacterPhysicsSupport.h',b'    bool OXRMP_ManagedNonlethalObserved(const CEntityAlive*,const SHit&) const noexcept;',b'''    bool OXRMP_ManagedNonlethalObserved(const CEntityAlive*,const SHit&) const noexcept;
+    bool OXRMP_ManagedFatalReady(const CEntityAlive*) const noexcept;
+    bool OXRMP_ManagedFatalPrime(const CEntityAlive*,SHit&) noexcept;
+    bool OXRMP_ManagedFatalObserved(const CEntityAlive*) const noexcept;''')
+    edit('CharacterPhysicsSupport.cpp',b'const u32 hit_valide_time = 1000;',b'''const u32 hit_valide_time = 1000;
+bool CCharacterPhysicsSupport::OXRMP_ManagedFatalReady(const CEntityAlive* owner) const noexcept
+{
+    if(!OXRMP_ManagedNonlethalReady(owner)||!Device.dwTimeGlobal||Device.dwTimeGlobal>u32(-1)-hit_valide_time||
+        m_EntityAlife.animation_movement_controlled()||!m_EntityAlife.Visual())return false;
+    // Ordinary stock CreateShell lazily constructs the physics skeleton.
+    // Prove the existing actual rig; do not require a separate prebuilt corpse.
+    auto* bones=m_EntityAlife.Visual()->dcast_PKinematics();
+    auto* rig=m_EntityAlife.Visual()->dcast_PKinematicsAnimated();
+    return bones&&bones->LL_BoneCount()&&bones->LL_BoneRoot()<bones->LL_BoneCount()&&rig&&rig->ID_Cycle_Safe("death_init").valid();
+}
+bool CCharacterPhysicsSupport::OXRMP_ManagedFatalPrime(const CEntityAlive* owner,SHit& h) noexcept
+{
+    if(owner!=&m_EntityAlife||owner->g_Alive()||m_eType!=etBitting||m_eState!=esAlive||m_pPhysicsShell||
+        !m_PhysicMovementControl||!m_PhysicMovementControl->CharacterExist()||
+        m_flags.test(fl_block_hit)||m_flags.test(fl_death_anim_on)||m_interactive_motion||
+        !Device.dwTimeGlobal||Device.dwTimeGlobal>u32(-1)-hit_valide_time||
+        h.who||h.whoID||h.weaponID||!h.is_valide()||h.hit_type!=ALife::eHitTypeFireWound)return false;
+    // Stock in_Hit first stores the actual sanitized hit. Because native
+    // condition is already dead, it does not apply a living-body impulse.
+    in_Hit(h,false);
+    return m_sv_hit.is_valide()&&!m_sv_hit.who&&!m_sv_hit.whoID&&!m_sv_hit.weaponID&&
+        m_hit_valide_time==Device.dwTimeGlobal+hit_valide_time&&m_eState==esAlive&&!m_pPhysicsShell&&
+        m_PhysicMovementControl->CharacterExist();
+}
+bool CCharacterPhysicsSupport::OXRMP_ManagedFatalObserved(const CEntityAlive* owner) const noexcept
+{
+    return owner==&m_EntityAlife&&!owner->g_Alive()&&m_eType==etBitting&&m_eState==esDead&&
+        m_pPhysicsShell&&m_pPhysicsShell->isFullActive()&&!m_physics_skeleton&&
+        m_PhysicMovementControl&&!m_PhysicMovementControl->CharacterExist()&&
+        m_sv_hit.is_valide()&&!m_sv_hit.who&&!m_sv_hit.whoID&&!m_sv_hit.weaponID;
+}''')
+    edit('ai/monsters/basemonster/base_monster.h',b'    void OXRMP_StockSkin(SHit*);',b'''    void OXRMP_StockSkin(SHit*);
+    void OXRMP_StockDeathBefore();
+    void OXRMP_StockDeathAfter(bool anomaly);
+    bool OXRMP_ManagedFatalReady();
+    bool OXRMP_ManagedFatalObserved();
+    bool OXRMP_CommitGuestFatalLifecycle(SHit&);''')
+    edit('ai/monsters/basemonster/base_monster.cpp',b'void CBaseMonster::Die(IGameObject* who)\n{',b'''void CBaseMonster::Die(IGameObject* who)
+{
+    OXRMP_StockDeathBefore();
+    inherited::Die(who);
+    OXRMP_StockDeathAfter(is_special_killer(who));
+}
+
+void CBaseMonster::OXRMP_StockDeathBefore()
+{''')
+    edit('ai/monsters/basemonster/base_monster.cpp',b'    inherited::Die(who);\n\n    if (is_special_killer(who))',b'''}
+void CBaseMonster::OXRMP_StockDeathAfter(bool anomaly)
+{
+    if (anomaly)''')
+    edit('ai/monsters/basemonster/base_monster.cpp',b'void CBaseMonster::Hit(SHit* pHDS)',b'''bool CBaseMonster::OXRMP_ManagedFatalReady()
+{
+    if(typeid(*this)!=typeid(CAI_Boar)||!g_Alive()||story_id()!=INVALID_STORY_ID||
+        !OXRMP_NoCombatCallbacks()||!OXRMP_DeathBodyReady()||!StateMan||m_anti_aim||
+        (m_controlled&&m_controlled->is_under_control())||!m_pPhysics_support||
+        !g_monster_squad)return false;
+    return m_pPhysics_support->OXRMP_ManagedFatalReady(this)&&monster_squad().OXRMP_MemberState(this,true);
+}
+bool CBaseMonster::OXRMP_ManagedFatalObserved()
+{
+    return typeid(*this)==typeid(CAI_Boar)&&OXRMP_NoCombatCallbacks()&&OXRMP_DeathBodyObserved()&&
+        g_monster_squad&&monster_squad().OXRMP_MemberState(this,false)&&m_pPhysics_support&&
+        m_pPhysics_support->OXRMP_ManagedFatalObserved(this);
+}
+bool CBaseMonster::OXRMP_CommitGuestFatalLifecycle(SHit& hit)
+{
+    // Only the eventual exact TargetReceiver may call this after the
+    // actual stock condition crossed zero under a reserved transaction.
+    // No synthesized killer event, actor0 credit, or invented death script.
+    if(typeid(*this)!=typeid(CAI_Boar)||g_Alive()||story_id()!=INVALID_STORY_ID||
+        !OXRMP_NoCombatCallbacks()||!OXRMP_DeathBodyReady()||!StateMan||m_anti_aim||
+        (m_controlled&&m_controlled->is_under_control())||!m_pPhysics_support||
+        !g_monster_squad||!monster_squad().OXRMP_MemberState(this,true)||
+        !m_pPhysics_support->OXRMP_ManagedFatalPrime(this,hit))return false;
+    OXRMP_StockDeathBefore();
+    OXRMP_StockDeathBody();
+    OXRMP_StockDeathPhysical();
+    OXRMP_StockDeathVisibility();
+    OXRMP_StockDeathAfter(false);
+    return OXRMP_ManagedFatalObserved();
+}
+
+void CBaseMonster::Hit(SHit* pHDS)''')
     return out

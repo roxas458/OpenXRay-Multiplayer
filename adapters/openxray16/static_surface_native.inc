@@ -483,12 +483,12 @@ public:
     void IR_OnMousePress(int key)override{
         if(persistent_mode_&&key==MOUSE_1){
             if(closing_||journal_.visible()||!control_||!persistent_.motion_receipt()||dialogue_.active())managed_actions_.update({},false);
-            managed_actions_.key(native_guest_action::Verb::fire_pm,true);return;
+            managed_actions_.trigger(true);return;
         }
         if(!closing_&&!journal_.visible()&&persistent_mode_&&persistent_.solved()&&key==MOUSE_2)managed_input_.key(ManagedViewInput::precision,true);
     }
     void IR_OnMouseRelease(int key)override{
-        if(persistent_mode_&&key==MOUSE_1){managed_actions_.key(native_guest_action::Verb::fire_pm,false);return;}
+        if(persistent_mode_&&key==MOUSE_1){managed_actions_.trigger(false);return;}
         if(persistent_mode_&&key==MOUSE_2)managed_input_.key(ManagedViewInput::precision,false);
     }
 #endif

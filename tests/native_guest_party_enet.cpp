@@ -487,16 +487,31 @@ int main(int argc,char** argv)try{
     wait("one explicit trigger",[&]{combat_pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::fire_pm);});
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::fire_pm));
     wait("one exact accepted fire ordinal",[&]{combat_pump();return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
-        CHECK(req.request().verb==na::Verb::fire_pm&&req.lease().same_lifetime(*a->lease)&&req.live(native_guest_motion::millis(steady_clock::now())));
+        CHECK(req.request().verb==na::Verb::fire_pm&&!req.allows_flight()&&req.lease().same_lifetime(*a->lease)&&req.live(native_guest_motion::millis(steady_clock::now())));
         ++discharges;na::Outcome receipt{na::Status::applied,2,true,0,1,true,{true,true,true,7,0}};receipt.native_discharge=771;return receipt;});});
     wait("confirmed serial and one-round fixture receipt",[&]{combat_pump();const auto value=action_view(*a);return value&&value->native_discharge==771&&value->weapon.rounds==7;});
     CHECK(discharges==1&&!host.handle_native_guest_action(*a->lease,consume));
+    // Source-only stock flight receipt fixture has distinct disposition. It
+    // cannot be mislabeled as terminal hit by an older op5/6 client, and a
+    // provider must explicitly renew the additional capability for this role.
+    CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::fire_pm_flight));
+    auto flight_pump=[&]{combat_pump();(void)host.set_native_guest_combat_host(*a->lease,true,true);};
+    wait("read current actual flight provider",[&]{flight_pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::refresh_weapon);});
+    wait("known flight-capable exact source fixture",[&]{flight_pump();return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
+        CHECK(req.request().verb==na::Verb::refresh_weapon&&!req.allows_flight());return na::Outcome{na::Status::applied,2,true,0,1,true,{true,true,true,7,0}};});});
+    wait("explicit negotiated stock flight cap",[&]{flight_pump();const auto value=action_view(*a);return value&&(value->capabilities&na::flight_pm_cap)&&value->weapon.rounds==7;});
+    wait("new exact flight intent",[&]{flight_pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::fire_pm_flight);});
+    wait("one native flight receipt fixture",[&]{flight_pump();return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
+        CHECK(req.request().verb==na::Verb::fire_pm_flight&&req.allows_flight()&&req.lease().same_lifetime(*a->lease));++discharges;
+        na::Outcome receipt{na::Status::applied,2,true,0,1,true,{true,true,true,6,0}};receipt.native_discharge=772;receipt.native_discharge_flight=true;return receipt;});});
+    wait("source discharge, not terminal hit",[&]{flight_pump();auto value=action_view(*a);return value&&value->native_discharge==772&&value->native_discharge_flight&&value->weapon.rounds==6;});
+    CHECK(discharges==2&&!host.handle_native_guest_action(*a->lease,consume));
     // Withdraw authority between subscription and next press. The old HUD
     // cannot authorize an effect; a definite refusal consumes that ordinal.
     CHECK(host.set_native_guest_combat_host(*a->lease,false));
     wait("old display press after withdrawal",[&]{pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::fire_pm);});
     wait("withdrawn capability definitive denial",[&]{pump();const auto value=action_view(*a);return value&&value->status==na::Status::denied&&!(value->capabilities&na::fire_pm_cap);});
-    CHECK(discharges==1&&!host.handle_native_guest_action(*a->lease,consume));
+    CHECK(discharges==2&&!host.handle_native_guest_action(*a->lease,consume));
     // An ambiguous local provisioning list must fail closed instead of
     // creating duplicate entitlements or retaining a previous pair.
     CHECK(!host.enable_observer_party_actions_host({fox,fox}));

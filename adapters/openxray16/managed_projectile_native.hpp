@@ -281,11 +281,11 @@ class TargetReceiver final {
 #endif
 DischargeOutcome execute_guest_discharge(const managed_projectile::GuestBirth& source,const SBullet& bullet,const personal::Binding& member,
     const observer_control::Lease& lease,const lifetime::Mark& tx,std::uint32_t wear_before,std::uint32_t wear_after,std::uint8_t rounds,
-    const DischargeCurrent& current,const DischargeSettle& settle) noexcept {
+    bool allow_flight,const DischargeCurrent& current,const DischargeSettle& settle) noexcept {
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
-    return GuestDischargeReceiver::execute(source,bullet,member,lease,tx,wear_before,wear_after,rounds,current,settle);
+    return GuestDischargeReceiver::execute(source,bullet,member,lease,tx,wear_before,wear_after,rounds,allow_flight,current,settle);
 #else
-    (void)source;(void)bullet;(void)member;(void)lease;(void)tx;(void)wear_before;(void)wear_after;(void)rounds;(void)current;(void)settle;return {};
+    (void)source;(void)bullet;(void)member;(void)lease;(void)tx;(void)wear_before;(void)wear_after;(void)rounds;(void)allow_flight;(void)current;(void)settle;return {};
 #endif
 }
 std::optional<managed_projectile::GuestTargetProbe> probe_guest_target(const managed_projectile::GuestBirth& source,const SBullet& draft) noexcept{

@@ -437,7 +437,7 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
             raise SystemExit("Unexpected overlapping managed zone patch writer")
         coop_files.update(zone_files)
         mutant_files=mutant_condition.edits(ENGINE,{**checkpoint_files,**marker_files,**talk_files,**coop_files,game_object:go})
-        expected_mutant={ENGINE/'src/xrGame'/name for name in ('GameObject.h','GameObject.cpp','EntityCondition.h','EntityCondition.cpp','CharacterPhysicsSupport.h','CharacterPhysicsSupport.cpp','ai/monsters/control_animation_base.h','ai/monsters/control_animation_base.cpp','ai/monsters/basemonster/base_monster.h','ai/monsters/basemonster/base_monster.cpp')}
+        expected_mutant={ENGINE/'src/xrGame'/name for name in ('GameObject.h','GameObject.cpp','EntityCondition.h','EntityCondition.cpp','CharacterPhysicsSupport.h','CharacterPhysicsSupport.cpp','ai/monsters/control_animation_base.h','ai/monsters/control_animation_base.cpp','ai/monsters/basemonster/base_monster.h','ai/monsters/basemonster/base_monster.cpp','Entity.h','Entity.cpp','entity_alive.h','entity_alive.cpp','CustomMonster.h','CustomMonster.cpp','ai/monsters/ai_monster_squad.h','ai/monsters/ai_monster_squad.cpp','ai/monsters/ai_monster_squad_manager.h','ai/monsters/ai_monster_squad_manager.cpp')}
         if set(mutant_files)!=expected_mutant:
             raise SystemExit("Unexpected managed mutant condition patch writers")
         # GameObject.cpp is held in the direct writer (written after the maps).
