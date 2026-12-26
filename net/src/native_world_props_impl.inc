@@ -24,18 +24,22 @@ bool flush_native_world_props(ENetPeer* peer,Probe& p,Clock::time_point now){
     const bool complete=ground_open()&&!travel_frozen&&native_world_props_world==ground_generation&&native_world_props_source&&
         now>=native_world_props_sampled&&now-native_world_props_sampled<std::chrono::milliseconds(np::source_ttl_ms);
     const auto begin_sequence=[&]{return stage.sequence<UINT32_MAX;};
-    if(!complete){
-        // A missing/incomplete actual source is not an authoritative empty
-        // world. Withdraw the render image once, preserving the lease and
-        // native player's separate role; future genuine sources may repair it.
+    const auto withdraw_image=[&]{
+        // Missing/unsupported source is not an authoritative empty world.
+        // Withdraw this render image once; retain the exact player role.
         stage.pending.reset();if(stage.sent_incomplete||!begin_sequence())return true;
         const auto bytes=np::wire::encode({np::Op::incomplete,current,stage.sequence+1,0,0,0,{}});
         if(bytes.empty())return false;
         if(!probe_scene_room(peer,bytes.size()))return true;
         if(!send_bytes(peer,bytes))return false;
         ++stage.sequence;stage.complete=false;stage.sent_incomplete=true;stage.last.reset();stage.sent=now;return true;
-    }
+    };
+    if(!complete)return withdraw_image();
     const auto& source=*native_world_props_source;
+    // While replacement pages assemble, previous complete image can still
+    // be drawn. Withdraw FIRST if its actual visible identity or selected
+    // rig ceased to be observed. Ranking out alone is not withdrawal.
+    if(stage.last&&np::withdrew_visible_source(source,native_world_props_visible,*stage.last))return withdraw_image();
     // A changed physical palette can be a genuine moving original prop.
     // Keep an immutable already sampled page while its exact incarnation,
     // type/rig/model and visibility remain present, but not beyond original
@@ -52,8 +56,7 @@ bool flush_native_world_props(ENetPeer* peer,Probe& p,Clock::time_point now){
     if(!stage.pending){
         auto rows=np::recipient_rows(source,actor.identity->body.position);
         if(stage.complete&&stage.last&&*stage.last==rows&&now-stage.sent<std::chrono::milliseconds(650))return true;
-        const bool removed=stage.last&&!np::contains_source_identity(source,*stage.last);
-        if(stage.complete&&!removed&&now-stage.sent<std::chrono::milliseconds(150))return true;
+        if(stage.complete&&now-stage.sent<std::chrono::milliseconds(150))return true;
         if(!begin_sequence())return true;
         stage.pending=NativeGuestStage::WorldPropsStage::Pending{current,std::move(rows),native_world_props_sampled,now,0,0};
         ++stage.sequence;stage.sent_incomplete=false;

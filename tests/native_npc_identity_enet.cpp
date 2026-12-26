@@ -52,7 +52,8 @@ int main()try{
         CHECK(host.publish_agent_scan(complete_scan,complete_scan?members:agent_roster::List{}));if(host.capture_npc_models()){const auto ok=host.observe_npc_models(meshes);CHECK(ok==complete_scan);}
         if(proof)host.publish_guest_actor(*proof);
         if(perception&&host.capture_native_npc_perception())host.observe_native_npc_perception(host.ground_generation(),*perception);
-        if(host.capture_native_world_props())CHECK(host.observe_native_world_props(host.ground_generation(),props_complete&&props?*props:wp::Rows{},props_complete&&bool(props)));
+        if(host.capture_native_world_props()){wp::VisibleIds visible;if(props_complete&&props)for(const auto& row:*props)visible.push_back(row.pose.id);
+            CHECK(host.observe_native_world_props(host.ground_generation(),props_complete&&props?*props:wp::Rows{},props_complete&&bool(props),std::move(visible)));}
         CHECK(host.sync_members().empty());};
     auto open=[&](Endpoint& g){wait("snapshot",[&]{pump();return g.dropin_snapshot_complete();});const auto o=*g.dropin_offer();
         CHECK(g.request_observer_control(o));wait("body",[&]{pump();return bool(g.observer_control_view(o));});return o;};
@@ -77,6 +78,10 @@ int main()try{
     wait("OV13 incomplete source withdraws",[&]{pump();return !guest.native_world_props_view(o);});
     props_complete=true;(*props)[0].pose.root_cm[0]=100;
     wait("OV13 actual moved source repaired",[&]{pump();auto v=guest.native_world_props_view(o);return v&&v->rows.size()==1&&v->rows[0].pose.root_cm[0]==100;});
+    const auto hidden_prop=props->front();props->erase(props->begin());
+    wait("OV13 actual visible incarnation withdrawn",[&]{pump();auto v=guest.native_world_props_view(o);return !v||v->rows.empty();});
+    props->insert(props->begin(),hidden_prop);
+    wait("OV13 actual same birth reveals again",[&]{pump();auto v=guest.native_world_props_view(o);return v&&v->rows.size()==1&&v->rows[0]==hidden_prop;});
     CHECK(!guest.native_npc_identity_view(o)&&!legacy.native_npc_identity_view(lo));
     CHECK(!guest.native_agent_roster_supported(o)&&!legacy.native_agent_roster_supported(lo));
     CHECK(!guest.request_native_agent_roster(o,wrong,grant)&&!legacy.request_native_agent_roster(lo,member,grant));

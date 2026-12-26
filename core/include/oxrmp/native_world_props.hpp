@@ -10,11 +10,20 @@ using Clock=std::chrono::steady_clock;
 constexpr std::size_t max_source_rows=128,max_rows=12;
 constexpr std::uint16_t source_ttl_ms=600,ttl_ms=1800;
 enum class Kind:std::uint8_t {physical=1,container=2};
-inline constexpr std::array<const char*,5> model_roots{{"physics\\","dynamics\\","objects\\","props\\","equipments\\"}};
+inline constexpr std::array<const char*,6> model_roots{{"physics\\","dynamics\\","objects\\","props\\","equipments\\","artefacts\\"}};
 inline std::string model(std::string_view local){
     auto key=normalize_model(local);
     for(const auto* root:model_roots)if(key.compare(0,std::char_traits<char>::length(root),root)==0)return key;
     return {};
+}
+
+// Local capture policy, not wire permission. An unseen hidden artefact
+// must not even consume a new public token. A previously observed exact
+// hidden birth retains only its private slot, never a render row.
+enum class SlotAdmission {withhold,retain,issue};
+inline SlotAdmission source_admission(bool artefact,bool actual_visible,bool same_birth)noexcept{
+    if(artefact&&!actual_visible&&!same_birth)return SlotAdmission::withhold;
+    return same_birth?SlotAdmission::retain:SlotAdmission::issue;
 }
 
 struct Row {Kind kind;corpse_pose::Snapshot pose;bool operator==(const Row& x)const{return kind==x.kind&&pose==x.pose;}};
@@ -23,6 +32,18 @@ inline bool valid(const Row& r){return (r.kind==Kind::physical||r.kind==Kind::co
 inline bool valid(const Rows& rows,std::size_t cap=max_source_rows){
     if(rows.size()>cap)return false;std::uint64_t last=0;
     for(const auto& row:rows){if(!valid(row)||row.pose.id<=last)return false;last=row.pose.id;}
+    return true;
+}
+// Host-local full visible incarnation census. Unlike the near-ranked pose
+// union it proves a visible supported native identity is still observed,
+// without retaining any hidden artefact ID or transmitting extra locations.
+using VisibleIds=std::vector<std::uint64_t>;
+constexpr std::size_t max_visible_ids=8192;
+inline bool valid_visible_ids(const VisibleIds& ids,const Rows& rows){
+    if(ids.size()>max_visible_ids)return false;
+    std::uint64_t last=0;
+    for(auto id:ids){if(id<=last)return false;last=id;}
+    for(const auto& row:rows)if(!std::binary_search(ids.begin(),ids.end(),row.pose.id))return false;
     return true;
 }
 inline Rows recipient_rows(const Rows& source,const corpse_pose::Position& center){
@@ -34,6 +55,62 @@ inline Rows recipient_rows(const Rows& source,const corpse_pose::Position& cente
     Rows result;for(const auto& row:ranked)result.push_back(*row.second);
     std::sort(result.begin(),result.end(),[](const auto& a,const auto& b){return a.pose.id<b.pose.id;});return result;
 }
+// Visual-only interpolation between two actual host palettes. A changed
+// rig/visibility/incarnation or large position correction snaps instead of
+// interpolating through another object. No prediction of gameplay motion.
+inline bool same_layout(const Row& a,const Row& b){
+    return a.kind==b.kind&&a.pose.id==b.pose.id&&a.pose.model==b.pose.model&&a.pose.rig==b.pose.rig&&
+        a.pose.bones==b.pose.bones&&a.pose.root==b.pose.root&&a.pose.visible==b.pose.visible&&a.pose.pose.size()==b.pose.pose.size();
+}
+// Called only on the already validated current stock scan. A rank change
+// alone is not a despawn: absent near palette + present exact ID remains
+// supported. Actual visible identity or selected rig withdrawal is not.
+inline bool withdrew_visible_source(const Rows& source,const VisibleIds& visible,const Rows& previous){
+    for(const auto& row:previous){
+        if(!std::binary_search(visible.begin(),visible.end(),row.pose.id))return true;
+        const auto i=std::lower_bound(source.begin(),source.end(),row.pose.id,[](const auto& a,std::uint64_t id){return a.pose.id<id;});
+        if(i!=source.end()&&i->pose.id==row.pose.id&&!same_layout(*i,row))return true;
+    }
+    return false;
+}
+inline std::optional<corpse_pose::Q> blend_rotation(const corpse_pose::Q& a,const corpse_pose::Q& b,double t){
+    const auto x=corpse_pose::rotation(a),y=corpse_pose::rotation(b);if(!x||!y)return {};
+    double dot=0.;for(unsigned i=0;i<4;++i)dot+=double((*x)[i])*(*y)[i];
+    std::array<float,4> q{};double norm=0.;
+    for(unsigned i=0;i<4;++i){q[i]=float((1.-t)*(*x)[i]+t*(dot<0.?-(*y)[i]:(*y)[i]));norm+=double(q[i])*q[i];}
+    if(norm<.00001)return {};
+    for(auto& c:q)c=float(c/std::sqrt(norm));return corpse_pose::quantize(q);
+}
+inline Row blend_pose(const Row& from,const Row& target,double t){
+    if(!same_layout(from,target)||!valid(from)||!valid(target)||!std::isfinite(t)||t>=1.)return target;
+    if(t<=0.)return from;
+    Row out=target;auto& p=out.pose;const auto& a=from.pose;const auto& b=target.pose;
+    const auto q=blend_rotation(a.root_rotation,b.root_rotation,t);if(!q)return target;p.root_rotation=*q;
+    for(unsigned i=0;i<3;++i)p.root_cm[i]=std::int32_t(std::llround((1.-t)*a.root_cm[i]+t*b.root_cm[i]));
+    for(std::size_t n=0;n<p.pose.size();++n){
+        const auto rotation=blend_rotation(a.pose[n].q,b.pose[n].q,t);if(!rotation)return target;p.pose[n].q=*rotation;
+        for(unsigned i=0;i<3;++i)p.pose[n].mm[i]=std::int16_t(std::llround((1.-t)*a.pose[n].mm[i]+t*b.pose[n].mm[i]));
+    }
+    return valid(out)?out:target;
+}
+class Track final {
+    std::optional<Row> from_,target_;Clock::time_point started_{};
+    static constexpr auto duration=std::chrono::milliseconds(100);
+public:
+    std::optional<Row> sample(Clock::time_point now)const{
+        if(!target_)return {};
+        if(!from_||now<started_||now-started_>=duration)return target_;
+        const auto t=std::chrono::duration<double>(now-started_).count()/std::chrono::duration<double>(duration).count();
+        return blend_pose(*from_,*target_,t);
+    }
+    bool accept(const Row& row,Clock::time_point now){
+        if(!valid(row))return false;
+        if(target_&&*target_==row)return true; // unchanged heartbeat never restarts a blend
+        const auto prior=sample(now);
+        from_=prior&&same_layout(*prior,row)&&now>=started_&&corpse_pose::distance_cm2(prior->pose.root_cm,row.pose.root_cm)<=40000.?prior:std::nullopt;
+        target_=row;started_=now;return true;
+    }
+};
 inline bool contains_exact_source(const Rows& source,const Rows& pending){
     if(!valid(source)||!valid(pending,max_rows))return false;
     for(const auto& row:pending){const auto i=std::lower_bound(source.begin(),source.end(),row.pose.id,[](const auto& a,std::uint64_t id){return a.pose.id<id;});if(i==source.end()||!(*i==row))return false;}

@@ -8,8 +8,8 @@ Hit, HitSignal, condition and PHHit implementation used by the boar.
 The exact C++ type, native class ID and actual ordinary CSE must agree;
 derived or script-factory special species are not inferred from a name.
 
-This is a nonlethal extension of both the existing immediate stock collision
-and the already-paid native protected flight's actual contact path, with
+The existing immediate stock collision and the already-paid native protected
+flight's actual contact path share the closed native condition lane, with
 the same stable guest attribution and exact native condition/CSE checks.
 The flesh/dog must have ordinary unseized native controls; custom dog
 animations, jumps, scripted control and external control are excluded.
@@ -19,14 +19,26 @@ no critical-wound accumulator, no pending incompatible condition effects,
 and no original script hit/death/sound callback. Unsupported conditions
 remain unavailable rather than applying a generalized damage shortcut.
 
-Only the original, separately verified ordinary boar terminal lifecycle is
-enabled here. Flesh/dog death, penetrating wounds, other creatures, generic
-stalker hits, script combat consequences and full campaign playthrough are
-not established by this change. No peer-authored target or health mutation,
-ordinary private killer event, or synthesized equipment result is admitted.
+The same exact three ordinary factory classes now admit the immediate native
+terminal path when the already verified stock corpse preflight succeeds. The
+pinned flesh/dog classes inherit the original `CBaseMonster::Die` and their
+stock state managers inherit its critical finalization. Both use the same
+controlled-entity template and ordinary `CSE_ALifeMonsterBase` lifecycle.
+The actual installed native physics shell/rig death-init, squad and ALife
+graph/group membership, exact creature CSE health/time, no native killer ID,
+no attached children and no story/script callbacks are still mandatory.
+Stock death before/physical/visibility/after and simulator membership are
+executed and reborrowed before the durable exact guest death receipt. The
+additional species are not admitted to this path merely by reaching zero HP.
+
+Delayed protected-flight contact remains nonlethal. Penetrating wounds,
+other creatures, generic stalker hits, script kill consequences and full
+campaign playthrough are not established by this change. No peer-authored
+target or health mutation, ordinary private killer event, or synthesized
+equipment result is admitted.
 
 The pinned source check `tests/check_managed_mutant_species.py` confirms the
 actual factory/class definitions, absence of the relevant overrides, exact
-shared issuer/receiver and boar-only terminal fences. The manual matched
+shared issuer/receiver and the closed exact immediate-terminal fences. The manual matched
 Windows build and original game resources/playtest remain necessary to
 confirm the installed stock protection and condition configurations.

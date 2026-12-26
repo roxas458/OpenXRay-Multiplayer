@@ -33,6 +33,45 @@ int main(){
     CHECK(mirror.apply(own,second,t+seconds(6)+milliseconds(10))&&mirror.fresh(t+seconds(6))->rows==rows);
     auto rewind=p;rewind.sequence=5;CHECK(!mirror.apply(own,rewind,t+seconds(5)));
     wp::Page rewind_incomplete{wp::Op::incomplete,scope,5};CHECK(!mirror.apply(own,rewind_incomplete,t+seconds(5)));
+    // Actual source visibility and near rank are distinct. A current
+    // visible ID can rank out of the expensive palette union without
+    // clearing a previously visible image. Real hide/pickup omits the ID.
+    const wp::Rows rank_shift{rows[1]};
+    CHECK(wp::valid_visible_ids({1,2},rank_shift)&&!wp::withdrew_visible_source(rank_shift,{1,2},rows));
+    CHECK(wp::valid_visible_ids({2},rank_shift)&&wp::withdrew_visible_source(rank_shift,{2},rows));
+    CHECK(!wp::valid_visible_ids({1,1,2},rank_shift)&&!wp::valid_visible_ids({1},rank_shift));
+    auto replaced=rows;replaced[0].pose.rig++;
+    CHECK(wp::withdrew_visible_source(replaced,{1,2},rows));
+    auto moved_palette=rows;moved_palette[0].pose.root_cm[0]++;
+    CHECK(!wp::withdrew_visible_source(moved_palette,{1,2},rows));
+    // While an actual replacement is assembled over several delayed pages,
+    // the explicit incomplete generation discards the old committed image.
+    // A previous last fragment cannot restore the hidden prop.
+    const auto fresh_time=t+seconds(6)+milliseconds(100);
+    CHECK(mirror.fresh(fresh_time));
+    wp::Page withdrawal{wp::Op::incomplete,scope,5};
+    CHECK(mirror.apply(own,withdrawal,fresh_time)&&!mirror.fresh(fresh_time));
+    CHECK(!mirror.apply(own,second,fresh_time+milliseconds(10))&&!mirror.fresh(fresh_time+milliseconds(10)));
+    p.sequence=6;second.sequence=6;
+    CHECK(mirror.apply(own,p,fresh_time+milliseconds(20))&&!mirror.fresh(fresh_time+milliseconds(400)));
+    CHECK(mirror.apply(own,second,fresh_time+milliseconds(400))&&mirror.fresh(fresh_time+milliseconds(400))->rows==rows);
+    wp::Track track;auto moved_row=rows[0];moved_row.pose.root_cm[0]=100;moved_row.pose.pose[0].mm[1]=100;
+    CHECK(track.accept(rows[0],t)&&track.accept(moved_row,t+milliseconds(100)));
+    const auto midpoint=track.sample(t+milliseconds(150));CHECK(midpoint&&midpoint->pose.root_cm[0]==50&&midpoint->pose.pose[0].mm[1]==50);
+    CHECK(track.accept(moved_row,t+milliseconds(160))&&track.sample(t+milliseconds(200))==std::optional<wp::Row>(moved_row));
+    auto teleported=moved_row;teleported.pose.root_cm[0]=9000;CHECK(track.accept(teleported,t+milliseconds(300))&&track.sample(t+milliseconds(301))==std::optional<wp::Row>(teleported));
     CHECK(wp::model("physics\\door\\sample.ogf")=="physics\\door\\sample"&&wp::model("actors\\stalker").empty());
+    CHECK(wp::model("dynamics\\artefacts\\af_sample.ogf")=="dynamics\\artefacts\\af_sample");
+    CHECK(wp::model("artefacts\\af_sample.ogf")=="artefacts\\af_sample"&&wp::model("artefacts\\..\\actors\\x.ogf").empty());
+    // An actual unseen hidden artefact consumes no public ID. Previously
+    // observed native birth remains private on hide, reveals the same ID;
+    // an unrelated replacement may not inherit a stale visible artifact.
+    using Admission=wp::SlotAdmission;
+    CHECK(wp::source_admission(true,false,false)==Admission::withhold);
+    CHECK(wp::source_admission(true,false,true)==Admission::retain);
+    CHECK(wp::source_admission(true,true,true)==Admission::retain);
+    CHECK(wp::source_admission(true,true,false)==Admission::issue);
+    CHECK(wp::source_admission(false,false,false)==Admission::issue); // ordinary canonical prop policy unchanged
+
     return 0;
 }

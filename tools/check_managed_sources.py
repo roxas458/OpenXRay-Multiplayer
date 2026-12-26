@@ -59,6 +59,7 @@ CHECKS = (
     ("check_managed_equipment_postcondition.py", ""),
     ("check_managed_view_input.py", ""),
     ("check_managed_health_display.py", ""),
+    ("check_managed_hud_layout.py", ""),
     ("check_managed_medkit.py", "positional"),
     ("check_managed_bandage_treatment.py", "positional"),
     ("check_managed_world_drop.py", "flag"),

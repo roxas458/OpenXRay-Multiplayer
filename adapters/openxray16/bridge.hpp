@@ -97,7 +97,7 @@ std::vector<corpse_pose::Position> corpse_scene_interests();
 void publish_corpse_scene(corpse_pose::Rows);
 bool capture_native_world_props() noexcept;
 std::vector<corpse_pose::Position> world_props_interests();
-void publish_native_world_props(bool complete,native_world_props::Rows rows);
+void publish_native_world_props(bool complete,native_world_props::Rows rows,native_world_props::VisibleIds visible);
 bool agent_scan_verified();
 bool observe_agent(const AgentState& state);
 bool observe_quest(const QuestState& state);

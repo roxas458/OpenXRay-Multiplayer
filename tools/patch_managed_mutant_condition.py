@@ -367,7 +367,8 @@ void CBaseMonster::OXRMP_StockDeathAfter(bool anomaly)
     if (anomaly)''')
     edit('ai/monsters/basemonster/base_monster.cpp',b'void CBaseMonster::Hit(SHit* pHDS)',b'''bool CBaseMonster::OXRMP_ManagedFatalReady()
 {
-    if(typeid(*this)!=typeid(CAI_Boar)||!g_Alive()||story_id()!=INVALID_STORY_ID||
+    if(!oxrmp::managed_projectile_native::mutant_species::terminal(*this)||
+        !oxrmp::managed_projectile_native::mutant_species::ready(*this)||!g_Alive()||story_id()!=INVALID_STORY_ID||
         !OXRMP_NoCombatCallbacks()||!OXRMP_DeathBodyReady()||!StateMan||m_anti_aim||
         (m_controlled&&m_controlled->is_under_control())||!m_pPhysics_support||
         !g_monster_squad)return false;
@@ -375,7 +376,7 @@ void CBaseMonster::OXRMP_StockDeathAfter(bool anomaly)
 }
 bool CBaseMonster::OXRMP_ManagedFatalObserved()
 {
-    return typeid(*this)==typeid(CAI_Boar)&&OXRMP_NoCombatCallbacks()&&OXRMP_DeathBodyObserved()&&
+    return oxrmp::managed_projectile_native::mutant_species::terminal(*this)&&OXRMP_NoCombatCallbacks()&&OXRMP_DeathBodyObserved()&&
         g_monster_squad&&monster_squad().OXRMP_MemberState(this,false)&&m_pPhysics_support&&
         m_pPhysics_support->OXRMP_ManagedFatalObserved(this);
 }
@@ -384,7 +385,8 @@ bool CBaseMonster::OXRMP_CommitGuestFatalLifecycle(SHit& hit)
     // Only the eventual exact TargetReceiver may call this after the
     // actual stock condition crossed zero under a reserved transaction.
     // No synthesized killer event, actor0 credit, or invented death script.
-    if(typeid(*this)!=typeid(CAI_Boar)||g_Alive()||story_id()!=INVALID_STORY_ID||
+    if(!oxrmp::managed_projectile_native::mutant_species::terminal(*this)||
+        !oxrmp::managed_projectile_native::mutant_species::ordinary_controls(*this)||g_Alive()||story_id()!=INVALID_STORY_ID||
         !OXRMP_NoCombatCallbacks()||!OXRMP_DeathBodyReady()||!StateMan||m_anti_aim||
         (m_controlled&&m_controlled->is_under_control())||!m_pPhysics_support||
         !g_monster_squad||!monster_squad().OXRMP_MemberState(this,true)||

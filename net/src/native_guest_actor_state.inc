@@ -19,6 +19,7 @@ native_world_props::Mirror native_world_props_mirror;
 Clock::time_point native_world_props_requested_at{};
 unsigned native_world_props_attempts{};
 std::optional<native_world_props::Rows> native_world_props_source;
+native_world_props::VisibleIds native_world_props_visible;
 std::uint32_t native_world_props_world{};
 Clock::time_point native_world_props_sampled{};
 bool native_guest_role_host_enabled=false;

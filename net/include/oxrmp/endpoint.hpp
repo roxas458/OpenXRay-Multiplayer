@@ -61,7 +61,7 @@ public:
     // Optional OV13 actual host physical object palettes; render-only.
     bool capture_native_world_props()const;
     std::vector<corpse_pose::Position> native_world_props_interests()const;
-    bool observe_native_world_props(std::uint32_t world,native_world_props::Rows rows,bool complete);
+    bool observe_native_world_props(std::uint32_t world,native_world_props::Rows rows,bool complete,native_world_props::VisibleIds visible);
     bool request_native_world_props(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
     native_world_props::View native_world_props_view(const bootstrap::Offer&)const;
     // OV5 optional exact own subscription. Host actual observation only.

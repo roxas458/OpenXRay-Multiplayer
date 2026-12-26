@@ -16,7 +16,9 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     const auto& view=panel.view();if(!font||!view||Device.dwWidth<320||Device.dwHeight<240)return;
     const bool ru=observer_action_display::russian(),multi=font->IsMultibyte();
     const auto old=font->GetColor();font->SetColor(0xffe6d9ba);
-    auto line=[&](std::string value,float y){const auto bytes=journal_view::font_bytes(value,multi,ru);font->Out(20,y,"%s",bytes.c_str());};
+    // Native census owns y=115; inventory begins on a distinct HUD row.
+    const float top=145.f;
+    auto line=[&](std::string value,float y){if(y+font->CurrentHeight_()>float(Device.dwHeight))return;const auto bytes=journal_view::font_bytes(value,multi,ru);font->Out(20,y,"%s",bytes.c_str());};
     std::string text;
     const auto verb=panel.last();const bool combat_last=verb&&na::combat_verb(*verb);
     if(combat_last&&view->status==na::Status::applied&&view->native_discharge)text=view->native_discharge_flight?
@@ -47,35 +49,35 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     else text=journal_view::tr(ru,"Personal inventory",u8"Личный инвентарь");
     if(view->inventory_known)text+=" | "+std::to_string(view->medkits)+journal_view::tr(ru," medkits (last receipt)",u8" аптечек (ответ хоста)");
     if(view->bandages_known)text+=" | "+std::to_string(view->bandages)+journal_view::tr(ru," bandages",u8" бинтов");
-    line(std::move(text),115.f);
+    line(std::move(text),top);
     std::string help;
     if(view->capabilities&na::use_medkit_cap)help=journal_view::tr(ru,"H: use medkit",u8"H: использовать аптечку");
     if(view->capabilities&na::drop_medkit_cap){if(!help.empty())help+=" | ";help+=journal_view::tr(ru,"G: drop medkit",u8"G: выбросить аптечку");}
     if(view->capabilities&na::pickup_medkit_cap){if(!help.empty())help+=" | ";help+=journal_view::tr(ru,"F: pick up nearby medkit",u8"F: подобрать аптечку рядом");}
     const auto spacing=std::max(14.f,font->CurrentHeight_()+3.f);
-    if(!help.empty())line(std::move(help),115.f+spacing);
+    if(!help.empty())line(std::move(help),top+spacing);
     std::string supplies;
     if(view->capabilities&na::drop_bandage_cap)supplies=journal_view::tr(ru,"B: drop bandage",u8"B: выбросить бинт");
     if(view->capabilities&na::pickup_bandage_cap){if(!supplies.empty())supplies+=" | ";supplies+=journal_view::tr(ru,"N: pick up nearby bandage",u8"N: подобрать бинт рядом");}
     if((view->capabilities&na::use_bandage_cap)&&na::bandage_available(na::Verb::use_bandage,*view)){if(!supplies.empty())supplies+=" | ";supplies+=journal_view::tr(ru,"K: treat wounds",u8"K: перевязать раны");}
-    if(!supplies.empty())line(std::move(supplies),115.f+2.f*spacing);
+    if(!supplies.empty())line(std::move(supplies),top+2.f*spacing);
     std::string boxes;
     if(view->capabilities&na::take_box_medkit_cap)boxes=journal_view::tr(ru,"V: take nearby box medkit",u8"V: взять аптечку из ящика рядом");
     if(view->capabilities&na::take_box_bandage_cap){if(!boxes.empty())boxes+=" | ";boxes+=journal_view::tr(ru,"M: take nearby box bandage",u8"M: взять бинт из ящика рядом");}
-    if(!boxes.empty())line(std::move(boxes),115.f+3.f*spacing);
+    if(!boxes.empty())line(std::move(boxes),top+3.f*spacing);
     if(view->weapon.known&&view->weapon.present){
         std::string weapon=journal_view::tr(ru,view->weapon.hand?"PM in hand: ":"PM carried: ",view->weapon.hand?u8"ПМ в руке: ":u8"ПМ в рюкзаке: ");
         weapon+=std::to_string(view->weapon.rounds)+"/8 | "+std::to_string(view->weapon.reserve)+journal_view::tr(ru," reserve (last receipt)",u8" запас (ответ хоста)");
-        line(std::move(weapon),115.f+4.f*spacing);
+        line(std::move(weapon),top+4.f*spacing);
         std::string keys;
         if((view->capabilities&na::reload_pm_cap)&&na::weapon_available(na::Verb::reload_pm,*view))keys=journal_view::tr(ru,"R: refill magazine",u8"R: пополнить магазин");
         if((view->capabilities&na::equip_pm_cap)&&na::weapon_available(na::Verb::equip_pm,*view)){if(!keys.empty())keys+=" | ";keys+=journal_view::tr(ru,"T: equip PM",u8"T: взять ПМ в руки");}
         if((view->capabilities&na::holster_pm_cap)&&na::weapon_available(na::Verb::holster_pm,*view)){if(!keys.empty())keys+=" | ";keys+=journal_view::tr(ru,"Y: holster PM",u8"Y: убрать ПМ");}
-        if(!keys.empty())line(std::move(keys),115.f+5.f*spacing);
+        if(!keys.empty())line(std::move(keys),top+5.f*spacing);
     }
-    if(view->capabilities&na::refresh_weapon_cap)line(journal_view::tr(ru,"U: refresh personal inventory",u8"U: обновить личный инвентарь"),115.f+6.f*spacing);
-    if((view->capabilities&na::flight_pm_cap)&&na::weapon_available(na::Verb::fire_pm_flight,*view))line(journal_view::tr(ru,"LMB: experimental PM (flight; hit may be unconfirmed)",u8"ЛКМ: ПМ (эксперимент; попадание может быть не подтверждено)"),115.f+7.f*spacing);
-    else if((view->capabilities&na::fire_pm_cap)&&na::weapon_available(na::Verb::fire_pm,*view))line(journal_view::tr(ru,"LMB: experimental PM (supported nonlethal boar hit only)",u8"ЛКМ: ПМ (эксперимент; только несмертельное попадание в кабана)"),115.f+7.f*spacing);
+    if(view->capabilities&na::refresh_weapon_cap)line(journal_view::tr(ru,"U: refresh personal inventory",u8"U: обновить личный инвентарь"),top+6.f*spacing);
+    if((view->capabilities&na::flight_pm_cap)&&na::weapon_available(na::Verb::fire_pm_flight,*view))line(journal_view::tr(ru,"LMB: experimental PM (flight; hit may be unconfirmed)",u8"ЛКМ: ПМ (эксперимент; попадание может быть не подтверждено)"),top+7.f*spacing);
+    else if((view->capabilities&na::fire_pm_cap)&&na::weapon_available(na::Verb::fire_pm,*view))line(journal_view::tr(ru,"LMB: experimental PM (supported native mutant hit)",u8"ЛКМ: ПМ (эксперимент; проверенное попадание в мутанта)"),top+7.f*spacing);
     if(view->extended.known&&((view->capabilities&na::extended_direction_caps)||view->consume_mask)&&(view->extended_mask|view->consume_mask)){
         const auto selected=panel.selected_extended();const auto drop=na::extended_action(selected,true),pick=na::extended_action(selected,false);
         if(selected<view->extended.counts.size()&&((view->extended_mask|view->consume_mask)&na::extended_bit(drop))){
@@ -83,14 +85,14 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
             if((view->capabilities&na::drop_extended_cap)&&na::extended_available(drop,*view))extra+=" | "+journal_view::tr(ru,"Z: drop",u8"Z: выбросить");
             if((view->capabilities&na::pickup_extended_cap)&&na::extended_available(pick,*view))extra+=" | "+journal_view::tr(ru,"L: pick up nearby",u8"L: подобрать рядом");
             if(na::consume_available(na::consume_action(selected),*view))extra+=" | "+journal_view::tr(ru,"O: use",u8"O: использовать");
-            line(std::move(extra),115.f+8.f*spacing);
+            line(std::move(extra),top+8.f*spacing);
         }
     }
     if(view->metabolism){
         const auto& m=*view->metabolism;auto perc=[](std::uint32_t word){return std::to_string(int(managed_wound::value(word)*100.f+.5f));};
         line(journal_view::tr(ru,"Last native receipt: satiety ",u8"Ответ хоста: сытость ")+perc(m.satiety_bits)+"% | "+
             journal_view::tr(ru,"radiation ",u8"радиация ")+perc(m.radiation_bits)+"% | "+
-            journal_view::tr(ru,"power ",u8"выносливость ")+perc(m.power_bits)+"% | "+journal_view::tr(ru,"HP ",u8"здоровье ")+std::to_string((view->metabolic_health+5u)/10u)+"%",115.f+9.f*spacing);
+            journal_view::tr(ru,"power ",u8"выносливость ")+perc(m.power_bits)+"% | "+journal_view::tr(ru,"HP ",u8"здоровье ")+std::to_string((view->metabolic_health+5u)/10u)+"%",top+9.f*spacing);
     }
     font->SetColor(old);
 }

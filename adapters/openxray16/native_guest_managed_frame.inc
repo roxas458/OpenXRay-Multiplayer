@@ -308,8 +308,13 @@ bool sample_managed_life(Row* r,const Lease& lease,const personal::Binding& bind
             if(!ack&&m.wound_known)m.native_life.ack_gap();else m.native_life.gap();
             party_rollback::managed_presence(m.native_life,lease.body_lifetime());
             m.damage_armed=false;
+            // The preceding exact stock callbacks already admitted these
+            // effects, and a radio contact may already have advanced its
+            // source clock. A later missing ACK must not quietly erase
+            // them or authorize a stale hit. Fence the prior durable image
+            // only when the necessary next solve cannot settle a real queue.
+            if(advanced&&(m.projectiles.pending()||m.melee.pending()||m.zones.pending()))return fault();
             if(advanced&&!p.apply_static_impact(current_step,current_step,false))return fault();
-            if(advanced){m.projectiles.clear();m.melee.clear();m.zones.clear();} // absent current acknowledged role: never apply stale native impact
         }else{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
             // All actual stock event lanes were captured at the preceding
@@ -404,6 +409,16 @@ bool close_managed_participant(Row& r){
         u64 step{};
         if(!r.participant->body_native_exact(step)||!sample_managed_life(&r,r.lease,r.member,step))
             m.wound_capture_fault=true; // inverse must still run, cannot retain a partial/stale state
+    }
+    // At retirement the pending impact queues will lose their actual
+    // body/role. If that preceding genuine solver step could not drain an
+    // accepted receipt (including a same-step disconnect), do not commit a
+    // conveniently undamaged returning profile. The exact current host
+    // lineage/authority check inside this fence excludes unrelated/new
+    // worlds and a previously confirmed terminal rollback.
+    if(m.projectiles.pending()||m.melee.pending()||m.zones.pending()){
+        m.wound_capture_fault=true;m.native_life.gap();m.damage_armed=false;
+        party_rollback::managed_condition_fault(r.lease.offer().base.epoch,r.lease.offer().base.level,scope_.world,r.member.campaign(),m.exact.world);
     }
     // The existing durable profile has no active treatment timer. A live
     // paid boost must never be silently discarded and saved as complete.

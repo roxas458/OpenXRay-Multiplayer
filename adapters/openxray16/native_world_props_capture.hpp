@@ -3,33 +3,77 @@
 #include "corpse_capture_native.hpp"
 #include "PhysicObject.h"
 #include "InventoryBox.h"
+#include "Artefact.h"
+#include "xrServerEntities/xrServer_Objects_ALife_Items.h"
 #include "oxrmp/native_world_props.hpp"
 namespace oxrmp::native_world_props {
+// SourceKind is owner-local. Artefacts reuse the existing physical visual
+// row on the wire, never a new detector/ownership/interaction command.
+enum class SourceKind {physical,container,artefact};
+inline Kind wire_kind(SourceKind kind)noexcept{return kind==SourceKind::container?Kind::container:Kind::physical;}
 // Value-only stock source identity. Never serialize a native ID or retain a
 // pointer for a later dereference. The net_Destroy hook retires recycled IDs.
 struct Birth {
-    std::uintptr_t body{},cse{};std::uint64_t cls{},section{},model{};std::uint32_t spawned{};Kind kind{};
+    std::uintptr_t body{},cse{};std::uint64_t cls{},section{},model{};std::uint32_t spawned{};SourceKind kind{};
     bool operator==(const Birth& b)const{return std::tie(body,cse,cls,section,model,spawned,kind)==std::tie(b.body,b.cse,b.cls,b.section,b.model,b.spawned,b.kind);}
 };
 struct Slot{Birth birth;std::uint64_t id{};};
 struct State{std::uint64_t epoch{},issued{};std::uint32_t world{};std::map<u16,Slot> slots;};
 inline State& state(){static State s;return s;}
 inline void forget(u16 local)noexcept{state().slots.erase(local);}
-inline std::optional<Kind> kind(CGameObject& obj){
-    if(smart_cast<CInventoryBox*>(&obj))return Kind::container;
-    if(smart_cast<CPhysicObject*>(&obj))return Kind::physical;
+// Actual pinned stock world artefact factory classes, including the native
+// SCRPTART alias. CTA is a different multiplayer artifact lifecycle. This
+// is read-only presentation, not permission for any script-side mutation.
+inline bool artefact_class(CLASS_ID cls)noexcept{
+    switch(cls){
+    case CLSID_AF_MERCURY_BALL:case CLSID_AF_BLACKDROPS:case CLSID_AF_NEEDLES:case CLSID_AF_BAST:
+    case CLSID_AF_BLACK_GRAVI:case CLSID_AF_DUMMY:case CLSID_AF_ZUDA:case CLSID_AF_THORN:
+    case CLSID_AF_FADED_BALL:case CLSID_AF_ELECTRIC_BALL:case CLSID_AF_RUSTY_HAIR:case CLSID_AF_GALANTINE:
+    case CLSID_AF_GRAVI:case CLSID_ARTEFACT:case xray::make_clsid("SCRPTART"):return true;
+    default:return false;
+    }
+}
+inline std::optional<SourceKind> source_kind(CGameObject& obj){
+    if(obj.cast_artefact())return artefact_class(obj.GetClassId())?std::optional<SourceKind>{SourceKind::artefact}:std::nullopt;
+    if(smart_cast<CInventoryBox*>(&obj))return SourceKind::container;
+    if(smart_cast<CPhysicObject*>(&obj))return SourceKind::physical;
     return {};
 }
-inline std::optional<Birth> prove(const campaign_native::HostAgentSource& s,CGameObject& obj,Kind kind){
-    const auto id=obj.ID();if(id==UINT16_MAX||!obj.Local()||!obj.is_spawned()||!obj.getReady()||obj.getDestroy()||obj.H_Parent()||Level().Objects.net_Find(id)!=&obj)return {};
+inline bool world_artefact(CGameObject& obj){
+    auto* artifact=obj.cast_artefact();auto* item=obj.cast_inventory_item();
+    return artifact&&static_cast<CGameObject*>(artifact)==&obj&&item==static_cast<CInventoryItem*>(artifact)&&
+        &item->object()==&obj&&!obj.H_Parent()&&!item->m_pInventory&&artefact_class(obj.GetClassId());
+}
+inline bool visual_current(CGameObject& obj,SourceKind kind){
+    // SArtefactDetectorsSupport::SetVisible writes this real stock flag.
+    // CArtefact::IsHidden refers to HUD animation and is NOT its actual
+    // unparented world visibility. No computation from detector rank/range,
+    // no SwitchVisibility, no fake reveal or private guest target here.
+    return obj.getVisible()&&obj.Visual()&&(kind!=SourceKind::artefact||world_artefact(obj));
+}
+inline std::optional<Birth> prove(const campaign_native::HostAgentSource& s,CGameObject& obj,SourceKind kind){
+    const auto id=obj.ID();if(id==UINT16_MAX||!obj.Local()||!obj.is_spawned()||!obj.getReady()||obj.getDestroy()||obj.H_Parent()||Level().Objects.net_Find(id)!=&obj||source_kind(obj)!=kind)return {};
     const auto* cse=dynamic_cast<const CSE_ALifeDynamicObject*>(s.host.ID_to_entity(id));
     if(!cse||cse->m_tClassID!=obj.GetClassId()||
-       (kind==Kind::physical?!dynamic_cast<const CSE_ALifeObjectPhysic*>(cse):!dynamic_cast<const CSE_ALifeInventoryBox*>(cse))||
        !campaign_native::host_world_row(cse,&s.local,s.sim.objects().object(id,true),s.graph,id,obj.cNameSect().c_str(),obj.story_id(),Level().name().c_str()))return {};
     if(cse->m_story_id!=INVALID_STORY_ID&&s.sim.story_objects().object(cse->m_story_id,true)!=cse)return {};
-    const auto section=section_id(obj.cNameSect().c_str());const auto visual=obj.cNameVisual();
+    const auto* artifact=kind==SourceKind::artefact?dynamic_cast<const CSE_ALifeItemArtefact*>(cse):nullptr;
+    if(kind==SourceKind::artefact?(!artifact||!world_artefact(obj)):
+       (kind==SourceKind::physical?!dynamic_cast<const CSE_ALifeObjectPhysic*>(cse):!dynamic_cast<const CSE_ALifeInventoryBox*>(cse)))return {};
+    const auto sect=obj.cNameSect();const auto* name=sect.c_str();if(!name||!*name)return {};
+    const auto section=section_id(name);const auto visual=obj.cNameVisual();
     const auto mesh=model(visual.c_str()?visual.c_str():"");const auto hash=model_id(mesh);
     if(!section||mesh.empty()||!hash)return {};
+    if(artifact){
+        // Independent source checks: the actual stock artefact world model,
+        // canonical server visual and this installation's section agree.
+        // No guessed icon, remote model string or arbitrary substitute.
+        const auto* stock=artifact->get_visual();
+        if(!stock||model(stock)!=mesh||!pSettings||!pSettings->section_exist(name)||!pSettings->line_exist(name,"visual")||
+           FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$"))return {};
+        const auto* installed=pSettings->r_string(name,"visual");
+        string_path file;if(!installed||model(installed)!=mesh||!FS.exist(file,"$game_meshes$",(mesh+".ogf").c_str()))return {};
+    }
     return Birth{reinterpret_cast<std::uintptr_t>(&obj),reinterpret_cast<std::uintptr_t>(cse),static_cast<std::uint64_t>(obj.GetClassId()),section,hash,obj.spawn_time(),kind};
 }
 inline std::optional<corpse_pose::Position> root(const CGameObject& object){
@@ -42,7 +86,7 @@ inline std::optional<corpse_pose::Position> root(const CGameObject& object){
 // renderer matrices. Never step the shell or advance any host animation.
 inline std::optional<Row> observe(CGameObject& obj,const Slot& slot,const corpse_pose::Position& expected){
     using namespace corpse_pose;
-    if(!obj.getVisible()||!obj.Visual()||root(obj)!=std::optional<Position>(expected))return {};
+    if(!visual_current(obj,slot.birth.kind)||root(obj)!=std::optional<Position>(expected))return {};
     auto* visual=obj.Visual();auto* k=visual->dcast_PKinematics();
     // IKinematics is a visual interface, not a CForm: the pinned stock
     // renderer exposes no Owner() here. Prove the same actual visual via
@@ -62,28 +106,39 @@ inline std::optional<Row> observe(CGameObject& obj,const Slot& slot,const corpse
         if(!close_matrix(rendered,k->LL_GetTransform_R(i),.001f,.002f))return {};
         row.pose.push_back(*value);
     }
-    Row result{slot.birth.kind,std::move(row)};return valid(result)?std::optional<Row>(std::move(result)):std::nullopt;
+    // A real visibility withdrawal must not leave the previous mesh in
+    // the new complete observation, even if the cached rig still exists.
+    if(!visual_current(obj,slot.birth.kind)||obj.Visual()!=visual||root(obj)!=std::optional<Position>(expected))return {};
+    Row result{wire_kind(slot.birth.kind),std::move(row)};return valid(result)?std::optional<Row>(std::move(result)):std::nullopt;
 }
 // The scene evidence is local and bounded. Rank cheap roots for the exact
 // current guest bodies first, then read the genuine palette only for their
 // nearby union. Unsupported, missing or hidden render sources are omitted;
 // no substitute mesh or gameplay authority is derived from the visual lane.
-inline std::optional<Rows> collect(CActor& actor,std::uint64_t epoch,std::uint32_t world,const std::vector<corpse_pose::Position>& interests){
+inline std::optional<Rows> collect(CActor& actor,std::uint64_t epoch,std::uint32_t world,const std::vector<corpse_pose::Position>& interests,VisibleIds& visible){
+    visible.clear();
     auto& owner=state();if(owner.epoch!=epoch||owner.world!=world)owner=State{epoch,0,world,{}};
     if(!epoch||!world||interests.empty()||interests.size()>bootstrap::max_guests)return {};
     const auto source=campaign_native::HostAgentSource::bind(actor);if(!source)return {};
-    auto& objects=Level().Objects;const auto count=objects.o_count();if(count>8192)return {};
+    auto& objects=Level().Objects;const auto count=objects.o_count();if(count>max_visible_ids)return {};
     struct Candidate{u16 local;Slot slot;corpse_pose::Position cm;};
     std::map<u16,Slot> next;std::vector<Candidate> candidates;auto issued=owner.issued;
     for(u32 n=0;n<count;++n){
         auto* obj=smart_cast<CGameObject*>(objects.o_get_by_iterator(n));if(!obj||obj->getDestroy())continue;
-        const auto k=kind(*obj);if(!k)continue;
-        const auto birth=prove(*source,*obj,*k);if(!birth)continue;
+        const auto k=source_kind(*obj);if(!k)continue;
         const auto local=obj->ID();const auto prior=owner.slots.find(local);
-        std::uint64_t id{};if(prior!=owner.slots.end()&&prior->second.birth==*birth)id=prior->second.id;
+        // Do not allocate an ID or sample coordinates for an unseen hidden
+        // artefact. A previously observed exact birth can retain only its
+        // private slot while hidden; there is no outgoing hidden row.
+        if(*k==SourceKind::artefact&&!visual_current(*obj,*k)&&prior==owner.slots.end())continue;
+        const auto birth=prove(*source,*obj,*k);if(!birth)continue;
+        const bool same=prior!=owner.slots.end()&&prior->second.birth==*birth;
+        const auto admission=source_admission(*k==SourceKind::artefact,visual_current(*obj,*k),same);
+        if(admission==SlotAdmission::withhold)continue;
+        std::uint64_t id{};if(admission==SlotAdmission::retain)id=prior->second.id;
         else{if(issued==UINT64_MAX)return {};id=++issued;}
         const Slot slot{*birth,id};if(!next.emplace(local,slot).second)return {};
-        if(!obj->getVisible()||!obj->Visual()||!obj->Visual()->dcast_PKinematics())continue;
+        if(!visual_current(*obj,*k)||!obj->Visual()->dcast_PKinematics())continue;
         if(const auto cm=root(*obj))candidates.push_back({local,slot,*cm});
     }
     std::set<std::uint64_t> selected;
@@ -94,13 +149,19 @@ inline std::optional<Rows> collect(CActor& actor,std::uint64_t epoch,std::uint32
         std::sort(ranked.begin(),ranked.end());if(ranked.size()>per_guest)ranked.resize(per_guest);
         for(const auto& row:ranked)selected.insert(row.second);
     }
-    Rows result;result.reserve(selected.size());
-    for(const auto& candidate:candidates)if(selected.count(candidate.slot.id)){
+    Rows result;result.reserve(selected.size());VisibleIds present;present.reserve(candidates.size());
+    for(const auto& candidate:candidates){
+        // Every cheap root above already proved actual visible stock birth.
+        // Only selected candidates read the more expensive bone palette.
+        // Losing rank does not mean that previously visible birth vanished.
+        if(!selected.count(candidate.slot.id)){present.push_back(candidate.slot.id);continue;}
         auto* obj=smart_cast<CGameObject*>(objects.net_Find(candidate.local));if(!obj)continue;
         const auto actual=prove(*source,*obj,candidate.slot.birth.kind);if(!actual||!(*actual==candidate.slot.birth))continue;
-        if(auto row=observe(*obj,candidate.slot,candidate.cm))result.push_back(std::move(*row));
+        if(auto row=observe(*obj,candidate.slot,candidate.cm)){present.push_back(candidate.slot.id);result.push_back(std::move(*row));}
     }
     std::sort(result.begin(),result.end(),[](const auto& a,const auto& b){return a.pose.id<b.pose.id;});
-    if(!valid(result))return {};owner.issued=issued;owner.slots=std::move(next);return result;
+    std::sort(present.begin(),present.end());
+    if(!valid(result)||!valid_visible_ids(present,result))return {};
+    visible=std::move(present);owner.issued=issued;owner.slots=std::move(next);return result;
 }
 }

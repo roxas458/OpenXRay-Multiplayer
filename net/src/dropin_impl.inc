@@ -191,7 +191,7 @@ void revoke_probes(){
     native_guest_dialogue_host_events.clear();native_guest_dialogue_enabled=false;native_guest_dialogue_host_seq=0;
     native_guest_action_enabled=false;
     native_ground_rows.reset();native_ground_sampled={};
-    native_world_props_source.reset();native_world_props_world=0;native_world_props_sampled={};
+    native_world_props_source.reset();native_world_props_visible.clear();native_world_props_world=0;native_world_props_sampled={};
     native_atmosphere_source.reset();native_atmosphere_world=0;native_atmosphere_sampled={};
     native_managed_combat_rows.clear();native_managed_combat_sampled={};native_combat_shots.clear();native_combat_shot_serial=0;
     corpse_image.reset();corpse_sampled={};corpse_observed={};

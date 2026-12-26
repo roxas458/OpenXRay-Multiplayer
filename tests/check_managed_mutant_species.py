@@ -16,17 +16,25 @@ for path,cls,code in (('boar','CAI_Boar','BOAR'),('flesh','CAI_Flesh','FLESH'),(
     cpp=(game/f'ai/monsters/{path}/{path}.cpp').read_text()
     assert f'class {cls} : public CBaseMonster' in h
     assert f'ADD({cls}, CSE_ALifeMonsterBase, CLSID_AI_{code},' in factory
-    for meth in ('Hit','HitSignal','PHHit','CalcCondition','feel_sound_new','in_solid_state'):
+    for meth in ('Hit','HitSignal','PHHit','CalcCondition','feel_sound_new','in_solid_state','Die','KillEntity','on_die'):
         assert not re.search(r'\b'+meth+r'\s*\(',h), (cls,meth)
         assert not re.search(r'\b'+cls+r'::'+meth+r'\s*\(',cpp), (cls,meth)
+    manager=(game/f'ai/monsters/{path}/{path}_state_manager.h').read_text()
+    assert f'public CMonsterStateManager<{cls}>' in manager
+    assert 'critical_finalize(' not in manager and 'on_die(' not in manager
+    assert f'public CControlledEntity<{cls}>' in h
+
 helper=(root/'adapters/openxray16/managed_mutant_species_native.hpp').read_text()
 for cls,code in (('CAI_Boar','BOAR'),('CAI_Flesh','FLESH'),('CAI_Dog','DOG_RED')):
     assert f'typeid(body)==typeid({cls})&&body.GetClassId()==CLSID_AI_{code}' in helper
 assert 'return Species::none' in helper
 for token in ('GetScriptControl()','is_under_control()','is_captured_pure()','ta_is_active()','is_jumping()','get_custom_anim_state()'):
     assert token in helper,token
-terminal=helper.split('bool terminal(',1)[1].split('bool ready(',1)[0]
-assert 'Species::boar' in terminal and 'Species::flesh' not in terminal and 'Species::dog' not in terminal
+terminal=helper.split('bool terminal(',1)[1].split('bool ordinary_controls(',1)[0]
+assert 'exact(body)' in terminal and 'Species::boar' in terminal and 'Species::flesh' in terminal and 'Species::dog' in terminal
+controls=helper.split('bool ordinary_controls(',1)[1].split('bool ready(',1)[0]
+for token in ('GetScriptControl()','is_under_control()','is_captured_pure()','ta_is_active()','is_jumping()','get_custom_anim_state()'):
+    assert token in controls
 prior=attention.edits(engine,{})
 mb=mutant.edits(engine,prior)[game/'ai/monsters/basemonster/base_monster.cpp'].decode()
 plan=mb.split('bool CBaseMonster::OXRMP_PlanGuestCondition',1)[1].split('CBaseMonster::OXRMP_CommitGuestCondition',1)[0]
@@ -34,7 +42,8 @@ assert 'mutant_species::ready(*this)' in plan and 'mutant_species::terminal(*thi
 for token in ('OXRMP_NoCombatCallbacks()','m_critical_wound_threshold>=0.f','has_protections_sect','if (hit.add_wound) return false','OXRMP_ManagedHitFXReady()','OXRMP_PreviewMutantNoWound'):
     assert token in plan
 fatal=mb.split('bool CBaseMonster::OXRMP_ManagedFatalReady()',1)[1].split('void CBaseMonster::Hit(SHit* pHDS)',1)[0]
-assert 'typeid(*this)!=typeid(CAI_Boar)' in fatal
+assert 'mutant_species::terminal(*this)' in fatal and 'mutant_species::ready(*this)' in fatal and 'mutant_species::ordinary_controls(*this)' in fatal
+assert 'OXRMP_StockDeathBefore();' in fatal and 'OXRMP_StockDeathAfter(false);' in fatal
 pb=projectile.edits(engine,prior)[game/'Level_Bullet_Manager.cpp'].decode()
 for a,b in (('CBulletManager::OXRMP_ManagedDischarge(','CBulletManager::OXRMP_ManagedFlightAttributionCurrent('),
             ('CBulletManager::OXRMP_StockTerminalMutantImpact(','CBulletManager::OXRMP_ProtectedDynamicContact(')):
@@ -50,6 +59,11 @@ assert 'phase!=Phase::living&&!mutant_species::terminal(*body)' in receiver
 for token in ('owner->owns(*body,false)','entity->m_spawn_story_id!=INVALID_SPAWN_STORY_ID','row->second.id!=t.incarnation','OXRMP_NoCombatCallbacks()'):
     assert token in receiver
 assert 'if(!now.body||!now.entity||!mutant_species::terminal(*now.body)' in native
+world=native.split('static bool death_world(',1)[1].split('static std::optional<DeathPlan> death_preflight',1)[0]
+preflight=native.split('static std::optional<DeathPlan> death_preflight',1)[1].split('static bool death_observed',1)[0]
+for lane in (world,preflight):
+    assert 'now.entity->m_tClassID!=now.body->GetClassId()' in lane and 'CLSID_AI_BOAR' not in lane
+    assert 'typeid(*now.entity)!=typeid(CSE_ALifeMonsterBase)' in lane and 'mutant_species::terminal(*now.body)' in lane
 flight=(root/'adapters/openxray16/managed_guest_flight_target.inc').read_text()
 assert 'expected.after_health<=0.f' in flight and 'OXRMP_CommitGuestCondition' in flight
-print('MANAGED_MUTANT_SPECIES_SOURCE_OK exact original boar/flesh/ordinary dog, closed actual nonlethal stock condition; boar-only terminal unchanged')
+print('MANAGED_MUTANT_SPECIES_SOURCE_OK exact original boar/flesh/ordinary dog, closed actual stock condition, exact immediate terminal lifecycle; delayed remains nonlethal')

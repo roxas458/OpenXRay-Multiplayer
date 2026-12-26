@@ -88,8 +88,9 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
     s.local_scan_complete=false;
     const bool shared=native::shared_campaign();
     if(host&&shared&&native::capture_native_world_props()){
-        const auto props=native_world_props::collect(actor,s.epoch,native::ground_generation(),native::world_props_interests());
-        native::publish_native_world_props(bool(props),props?*props:native_world_props::Rows{});
+        native_world_props::VisibleIds visible;
+        const auto props=native_world_props::collect(actor,s.epoch,native::ground_generation(),native::world_props_interests(),visible);
+        native::publish_native_world_props(bool(props),props?*props:native_world_props::Rows{},std::move(visible));
     }
     if(count>8192){if(host&&shared){native::publish_agent_scan(false,{});if(native::capture_npc_models()){native::publish_npc_models({});native::publish_npc_camera(std::nullopt);}if(native::capture_npc_host())native::publish_npc_host(std::nullopt);if(native::capture_visual_overlay())native::publish_visual_overlay({});if(native::capture_corpse_scene())native::publish_corpse_scene({});}s.corpse_settled.clear();return;}
     bool complete=true;

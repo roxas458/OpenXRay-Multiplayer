@@ -21,7 +21,7 @@ assert 'GE_ASSIGN_KILLER' in death and 'callback(GameObject::eDeath)' in death a
 physical=alive.split('void CEntityAlive::OXRMP_StockDeathPhysical()',1)[1].split('float CEntityAlive::CalcCondition',1)[0]
 assert 'STYPE_REACTTOSOUND' in physical and 'in_Die()' in physical
 fatal=base.split('bool CBaseMonster::OXRMP_ManagedFatalReady()',1)[1].split('void CBaseMonster::Hit(SHit* pHDS)',1)[0]
-for token in ('typeid(*this)!=typeid(CAI_Boar)','OXRMP_NoCombatCallbacks()','OXRMP_DeathBodyReady()','is_under_control()','OXRMP_ManagedFatalReady(this)','OXRMP_MemberState(this,true)','OXRMP_StockDeathBefore()','OXRMP_StockDeathBody()','OXRMP_StockDeathPhysical()','OXRMP_StockDeathVisibility()','OXRMP_StockDeathAfter(false)','OXRMP_DeathBodyObserved()','OXRMP_MemberState(this,false)','OXRMP_ManagedFatalObserved(this)'):
+for token in ('mutant_species::terminal(*this)','mutant_species::ready(*this)','mutant_species::ordinary_controls(*this)','OXRMP_NoCombatCallbacks()','OXRMP_DeathBodyReady()','is_under_control()','OXRMP_ManagedFatalReady(this)','OXRMP_MemberState(this,true)','OXRMP_StockDeathBefore()','OXRMP_StockDeathBody()','OXRMP_StockDeathPhysical()','OXRMP_StockDeathVisibility()','OXRMP_StockDeathAfter(false)','OXRMP_DeathBodyObserved()','OXRMP_MemberState(this,false)','OXRMP_ManagedFatalObserved(this)'):
     assert token in fatal, token
 for forbidden in ('KillEntity(', 'u_EventSend(', 'inherited::Die(', 'callback(', 'RELATION_REGISTRY(', 'GE_DIE'):
     assert forbidden not in fatal, forbidden
@@ -61,7 +61,7 @@ for token in ('m_fKillHitTreshold','m_fLastChanceHealth','MIN_HEALTH','now.termi
 assert 'current.terminal()' in base and 'OXRMP_CommitGuestFatalLifecycle(hit)' in base
 native=(root/'adapters/openxray16/managed_projectile_native.hpp').read_text()
 receiver=native.split('class TargetReceiver final',1)[1].split('std::optional<managed_projectile::GuestTargetProbe> probe_guest_target',1)[0]
-for token in ('enum class Phase','Phase::local_dead','Phase::corpse','typeid(*now.entity)!=typeid(CSE_ALifeMonsterBase)','now.entity->m_tClassID!=CLSID_AI_BOAR','m_group_id','squad_members()','sim.graph().level()','level.object(','on_death(local->entity,nullptr)','NativeDeathWitness','OXRMP_ManagedFatalObserved()','m_game_death_time'):
+for token in ('enum class Phase','Phase::local_dead','Phase::corpse','typeid(*now.entity)!=typeid(CSE_ALifeMonsterBase)','now.entity->m_tClassID!=now.body->GetClassId()','mutant_species::terminal(*now.body)','m_group_id','squad_members()','sim.graph().level()','level.object(','on_death(local->entity,nullptr)','NativeDeathWitness','OXRMP_ManagedFatalObserved()','m_game_death_time'):
     assert token in receiver,token
 def ordered(s,*tokens):
     i=0

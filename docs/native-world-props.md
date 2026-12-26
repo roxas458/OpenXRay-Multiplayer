@@ -25,7 +25,9 @@ container ownership or interaction command is created in the guest.
 
 An original animated door or physical container can therefore have the actual
 host-observed model-space bone transforms rather than a guessed open/closed
-state. Unsupported/non-skeletal visuals, models outside the installed prop
+state. The renderer interpolates between two verified palettes over a bounded
+100 ms interval; new identity, rig/visibility changes or large corrections snap,
+unchanged heartbeats do not restart a blend. Unsupported/non-skeletal visuals, models outside the installed prop
 catalog, invalid geometry, missing or expired observations are withheld. This
 is not proof of all original doors/containers, vehicles, script interactions,
 or real in-game correctness. Native host collision and all commands continue to
@@ -38,3 +40,36 @@ or disappearance must not leave the old independently rendered model. Keep
 logs when the model is absent; the pinned rig, asset category, native ownership
 and freshness guards may withhold it. No build or retail scene test was run
 by the source-only regression suite.
+
+## Actual revealed stock artefacts
+
+The same existing physical visual row can now represent an ordinary actual
+host world artefact, not a second local loot or detector simulation. The
+owner-local source subtype requires a pinned native CArtefact factory class
+(including the original `SCRPTART` registration, not CTA multiplayer), a
+matching `CSE_ALifeItemArtefact` and the real ready, local, spawned,
+unparented CInventoryItemObject with no owning inventory. Its actual
+canonical CSE/ALife and story identity and stock section are revalidated on
+each sample. The native object's actual named model, CSE visual and installed
+section `visual` resource must resolve to the same locally available OGF
+fingerprint; the guest still checks the exact stock bone rig and pose.
+`dynamics/` and `artefacts/` model roots are covered without sending an asset,
+path, native ID or section identifier to the guest.
+
+The original `SArtefactDetectorsSupport::SetVisible` changes the actual
+stock `getVisible` flag. Only the currently visible, unparented genuine
+world artefact can be ranked and rendered. The stock HUD `eHidden` state
+alone does not hide an unparented world model. No unseen hidden artefact
+gets a row, coordinates, or new public token. If the same previously
+projected real birth becomes hidden, the next actual host capture omits
+it immediately (retaining only the private identity for a later actual
+reveal); actual pickup/parent change/despawn removes its lifetime entirely.
+The existing complete physical snapshot path cancels a stale in-flight image
+when source identity/visibility is withdrawn. Delivery still has normal
+network/source cadence, not instantaneous distant vision. No guest detector
+rank/radius guesses, local `SwitchVisibility`, hidden artefact projection,
+A-Life spawn, activation, pickup, quest mutation or inventory/equipment side
+effect is added. Only actual stock host reveals are visible to the party;
+independent guest detector gameplay and real artifact transfer remain
+separate work. Unsupported or mismatched native meshes are withheld. This
+is source-checked, not a retail Windows playtest.

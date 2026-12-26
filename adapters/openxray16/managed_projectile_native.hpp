@@ -319,7 +319,7 @@ class TargetReceiver final {
     static bool death_world(const Current& now,const DeathPlan& p,bool complete){
         const auto owner=campaign_native::HostAgentSource::bind(*g_actor);if(!owner)return false;
         if(!now.body||!now.entity||!mutant_species::terminal(*now.body)||typeid(*now.entity)!=typeid(CSE_ALifeMonsterBase)||
-           now.entity->m_tClassID!=CLSID_AI_BOAR||now.body->GetClassId()!=CLSID_AI_BOAR||
+           now.entity->m_tClassID!=now.body->GetClassId()||
            !now.entity->m_bDirectControl||now.entity->m_tGraphID!=p.vertex||!now.entity->children.empty()||
            now.entity->ID_Parent!=UINT16_MAX||now.body->H_Parent()||
            now.body->g_Team()!=now.entity->s_team||now.body->g_Squad()!=now.entity->s_squad||now.body->g_Group()!=now.entity->s_group||
@@ -349,7 +349,7 @@ class TargetReceiver final {
     }
     static std::optional<DeathPlan> death_preflight(const Current& now){
         if(!now.body||!now.entity||!mutant_species::terminal(*now.body)||!now.body->OXRMP_ManagedFatalReady()||now.entity->m_game_death_time||
-           typeid(*now.entity)!=typeid(CSE_ALifeMonsterBase)||now.entity->m_tClassID!=CLSID_AI_BOAR||
+           typeid(*now.entity)!=typeid(CSE_ALifeMonsterBase)||now.entity->m_tClassID!=now.body->GetClassId()||
            now.entity->m_tSpawnID==UINT16_MAX||now.entity->get_killer_id()!=UINT16_MAX||
            !now.entity->children.empty()||!now.entity->g_Alive())return {};
         const auto owner=campaign_native::HostAgentSource::bind(*g_actor);if(!owner)return {};

@@ -47,7 +47,9 @@ bool queue_managed_zone(const CActor& target,const Observation& pose,u64 step,u6
 bool consume_managed_damage(Row& r,u64 step,bool eligible){
     auto& m=*r.managed;auto& p=*r.participant;
     if(!m.projectiles.pending()&&!m.melee.pending()&&!m.zones.pending())return true;
-    if(!eligible){m.projectiles.clear();m.melee.clear();m.zones.clear();return true;}
+    // Accepted native effects are never consumed without the exact next
+    // owner scope. Let the caller fence recovery rather than lose them.
+    if(!eligible)return false;
     std::optional<managed_projectile::Batch> shots,melee;
     std::optional<managed_zone_damage::Batch> zones;
     if(m.projectiles.pending()){shots=m.projectiles.take(m.applied_step,step);if(!shots)return false;}

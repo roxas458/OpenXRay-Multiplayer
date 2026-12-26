@@ -18,11 +18,15 @@ inline Species exact(CBaseMonster& body)noexcept{
     return Species::none; // no derived/scripted special species or unmatched native class
 }
 inline bool terminal(CBaseMonster& body)noexcept{
-    return exact(body)==Species::boar; // only the previous verified canonical stock corpse lifecycle
-}
-inline bool ready(CBaseMonster& body){
+    // All three original classes inherit CBaseMonster::Die, its original
+    // state-manager critical_finalize and the same ordinary native CSE.
+    // The target receiver still has to prove the actual corpse lifecycle.
     const auto species=exact(body);
-    if(species==Species::none||body.GetScriptControl()||!body.g_Alive()||!body.getReady()||body.getDestroy())return false;
+    return species==Species::boar||species==Species::flesh||species==Species::dog;
+}
+inline bool ordinary_controls(CBaseMonster& body){
+    const auto species=exact(body);
+    if(species==Species::none||body.GetScriptControl())return false;
     if(species==Species::boar)return !static_cast<CAI_Boar&>(body).is_under_control();
     // Additional classes admit only ordinary independently running stock
     // controls. Do not interrupt a seized animation, special leap, custom
@@ -31,5 +35,8 @@ inline bool ready(CBaseMonster& body){
     if(species==Species::flesh)return !static_cast<CAI_Flesh&>(body).is_under_control();
     auto& dog=static_cast<CAI_Dog&>(body);
     return !dog.is_under_control()&&!dog.get_custom_anim_state();
+}
+inline bool ready(CBaseMonster& body){
+    return body.g_Alive()&&body.getReady()&&!body.getDestroy()&&ordinary_controls(body);
 }
 }

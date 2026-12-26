@@ -54,7 +54,7 @@ public:
     }
 };
 class Pool final {
-    struct Entry{std::optional<Row> previous;std::unique_ptr<Mesh> mesh;Clock::time_point retry{};};
+    struct Entry{std::optional<Row> previous;Track track;std::unique_ptr<Mesh> mesh;Clock::time_point retry{};};
     std::atomic<std::uint64_t> submitted_{0};bool reported_=false;
     std::map<std::uint64_t,Entry> entries_;std::optional<Scope> scope_;Models models_;
 public:
@@ -67,12 +67,14 @@ public:
             const auto& p=row.pose;const Fvector at=Fvector().set(p.root_cm[0]*.01f,p.root_cm[1]*.01f,p.root_cm[2]*.01f);
             if(!bounds.contains(at)||eye.distance_to_sqr(at)>22500.f)continue;
             if(!seen.insert(p.id).second)continue;auto& e=entries_[p.id];
-            if(e.previous&&(e.previous->kind!=row.kind||e.previous->pose.model!=p.model||e.previous->pose.rig!=p.rig))e=Entry{};
+            if(e.previous&&!same_layout(*e.previous,row))e=Entry{};
+            if(!e.track.accept(row,now))continue;
             if(!e.mesh&&created<2&&now>=e.retry){e.retry=now+std::chrono::seconds(2);
                 const auto path=models_.get(p.model);string_path file;
                 if(!path.empty()&&model_id(path)==p.model&&FS.exist(file,"$game_meshes$",(path+".ogf").c_str())){e.mesh=std::make_unique<Mesh>(path,submitted_);++created;}}
-            if(e.mesh&&(!e.previous||!(*e.previous==row))){
-                if(e.mesh->place(p))e.previous=row;else{e.mesh.reset();e.previous.reset();}}
+            const auto shown=e.track.sample(now);
+            if(e.mesh&&shown&&(!e.previous||!(*e.previous==*shown))){
+                if(e.mesh->place(shown->pose))e.previous=*shown;else{e.mesh.reset();e.previous.reset();}}
         }
         for(auto it=entries_.begin();it!=entries_.end();)if(!seen.count(it->first))it=entries_.erase(it);else ++it;
         if(!reported_&&submitted_.load(std::memory_order_relaxed)){reported_=true;Msg("OXRMP: first actual canonical host physical prop native main-pass submission");}

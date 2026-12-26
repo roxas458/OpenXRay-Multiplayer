@@ -644,7 +644,7 @@ std::vector<corpse_pose::Position> corpse_scene_interests(){return endpoint&&hos
 void publish_corpse_scene(corpse_pose::Rows rows){if(endpoint)endpoint->publish_corpse_scene(std::move(rows));}
 bool capture_native_world_props() noexcept{return endpoint&&hosting&&endpoint->capture_native_world_props();}
 std::vector<corpse_pose::Position> world_props_interests(){return endpoint&&hosting?endpoint->native_world_props_interests():std::vector<corpse_pose::Position>{};}
-void publish_native_world_props(bool complete,native_world_props::Rows rows){if(endpoint&&hosting)endpoint->observe_native_world_props(endpoint->ground_generation(),std::move(rows),complete);}
+void publish_native_world_props(bool complete,native_world_props::Rows rows,native_world_props::VisibleIds visible){if(endpoint&&hosting)endpoint->observe_native_world_props(endpoint->ground_generation(),std::move(rows),complete,std::move(visible));}
 bool publish_agent_scan(bool complete,agent_roster::List rows){return endpoint&&endpoint->publish_agent_scan(complete,std::move(rows));}
 bool agent_scan_verified(){return endpoint&&endpoint->agent_scan_verified();}
 bool observe_agent(const AgentState& state) { return is_host() && endpoint->observe_agent(state); }

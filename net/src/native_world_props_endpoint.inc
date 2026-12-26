@@ -15,18 +15,18 @@ std::vector<corpse_pose::Position> Endpoint::native_world_props_interests()const
     if(rows.size()>bootstrap::max_guests)rows.clear();
     return rows;
 }
-bool Endpoint::observe_native_world_props(std::uint32_t world,native_world_props::Rows rows,bool complete){
+bool Endpoint::observe_native_world_props(std::uint32_t world,native_world_props::Rows rows,bool complete,native_world_props::VisibleIds visible){
     namespace np=native_world_props;
     if(!p_->server||!p_->dropin||!world||world!=ground_generation())return false;
     // Only the actual native owner's explicit complete scan can publish an
     // empty or populated scene; a rejected/partial scan is INCOMPLETE.
     p_->native_world_props_world=world;p_->native_world_props_sampled=Clock::now();
     if(!complete||!capture_native_world_props()||p_->travel_frozen||!p_->ground_open()){
-        p_->native_world_props_source.reset();return !complete;
+        p_->native_world_props_source.reset();p_->native_world_props_visible.clear();return !complete;
     }
     std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.pose.id<b.pose.id;});
-    if(!np::valid(rows)){p_->native_world_props_source.reset();return false;}
-    p_->native_world_props_source=std::move(rows);return true;
+    if(!np::valid(rows)||!np::valid_visible_ids(visible,rows)){p_->native_world_props_source.reset();p_->native_world_props_visible.clear();return false;}
+    p_->native_world_props_visible=std::move(visible);p_->native_world_props_source=std::move(rows);return true;
 }
 bool Endpoint::request_native_world_props(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant){
     namespace np=native_world_props;
