@@ -17,7 +17,7 @@ from patch_checkpoints import checkpoint_edits
 import patch_remote_scene as scene_witness
 from patch_resident_actor import resident_edits
 import patch_static_surface as static_surface
-from patch_spectator_render import renderer_edits
+from patch_spectator_render import renderer_edits, idle_library_edits
 import patch_prepared_guest_actor as prepared_guest_actor
 import patch_prepared_guest_game as prepared_guest_game
 import patch_prepared_guest_tasks as prepared_guest_tasks
@@ -121,6 +121,11 @@ def main():
     spectator_files=renderer_edits(ENGINE)
     if set(spectator_files).intersection(marker_files):raise SystemExit("Overlapping spectator renderer source")
     marker_files.update(spectator_files)
+    particle_library_files=idle_library_edits(ENGINE,marker_files)
+    expected_particle_overlap={ENGINE/'src/Layers/xrRender_R2/r2.cpp'}
+    if set(particle_library_files).intersection(marker_files)!=expected_particle_overlap:
+        raise SystemExit("Unexpected idle particle library source overlap")
+    marker_files.update(particle_library_files)
     if args.prepared_guest_actor:
         prepared_files=prepared_guest_actor.edits(ENGINE)
         if set(prepared_files).intersection(marker_files):raise SystemExit("Overlapping prepared native actor source")

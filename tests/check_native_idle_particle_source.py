@@ -37,10 +37,54 @@ ordered(h,'sim.objects().object(cse->ID,true)!=cse','graph->valid_vertex_id(cse-
         'OXRMP_ObservedIdleParticle(asset,parent,birth)','native_rig::orientation(parent)','ns::idle_asset','contains(parent.c)',
         'particle{birth,fingerprint','particle.origin_cm','idle->push_back(particle)')
 render=(root/'adapters/openxray16/native_idle_particles_display.hpp').read_text()
-ordered(render,'environment.m_pRender->particles_systems_library()','particles_group_begin()','particles_group_end()',
-        'particles_group_id(**it)','ns::idle_asset(name)==asset','if(!found.empty())return {};','if(it==end)return found','particles_group_next(it)')
-lib=(pin/'src/Layers/xrRender/PSLibrary.cpp').read_text()
-assert '&m_PGDs.back()' in lib and 'VERIFY(iterator < particles_group_end())' in lib
+# The renderer's versioned local preflight stays in its own backend. The
+# guest never traverses cross-backend CPGDef pointers or accepts an asset
+# before resolution of all actual stock group effect dependencies.
+from patch_spectator_render import renderer_edits,idle_library_edits
+spectator=renderer_edits(pin)
+checked=idle_library_edits(pin,spectator)
+renderer=pin/'src/Layers/xrRender_R2/r2.cpp'
+library=pin/'src/Layers/xrRender/PSLibrary.cpp'
+assert set(spectator)&set(checked)=={renderer}
+assert set(checked)=={renderer,library,pin/'src/Layers/xrRender/PSLibrary.h'}
+safe_render=checked[renderer].decode('utf-8-sig')
+ordered(safe_render,'extern ENGINE_API bool g_bRendering;','namespace xray::render::RENDER_NAMESPACE',
+        'oxrmp_idle_particle_group_v1(IRender* expected','expected != &RImplementation || expected != GEnv.Render',
+        '!oxrmp_spectator_sync || !oxrmp_spectator_camera_allowed || ::g_bRendering',
+        'RImplementation.PSLibrary.OXRMP_ResolveIdleGroup(fingerprint, output, capacity)')
+# Do not alter primary or group stock allocation paths.
+original=renderer.read_text(encoding='utf-8-sig')
+def stock_create(txt):
+    return txt[txt.index('IRenderVisual* CRender::model_CreatePE('):txt.index('void CRender::models_Prefetch()')]
+assert stock_create(original)==stock_create(safe_render)
+safe=checked[library].decode('utf-8-sig')
+ordered(safe,'oxrmp_idle_fingerprint(std::string_view name)','name.size() > 160','14695981039346656037ull',
+        'hash ^= c;','hash *= 1099511628211ull','bool CPSLibrary::OXRMP_ResolveIdleGroup','output[0] = 0',
+        'm_PGDs.size() > 32768','m_PEDs.size() > 32768','for (auto* candidate : m_PGDs)',
+        'xr_strcmp(before, name) > 0','oxrmp_idle_fingerprint(name) != fingerprint','if (chosen) return false;',
+        'FindPGD(chosen->m_Name.c_str()) != chosen','chosen->m_fTimeLimit > 0.f','chosen->m_Effects.empty()',
+        'chosen->m_Name.size() >= capacity','for (auto* candidate : m_PEDs)','xr_strcmp(before, candidate->Name()) > 0',
+        'if (FindPED(chosen->m_Name.c_str())) return false;',
+        'const auto exact_effect','FindPEDIt(name)','it != m_PEDs.begin()','it + 1 != m_PEDs.end()',
+        'def.m_MaxParticles <= 0','def.m_Actions.size() < sizeof(u32)','actions > 1024',
+        'PS::CPEDef::dfTimeLimit','free_child && !timed',
+        'for (const auto* effect : chosen->m_Effects)','!exact_effect(effect->m_EffectName, false)',
+        'E::flOnPlayChild) && !exact_effect(effect->m_OnPlayChildName, false)',
+        'E::flOnBirthChild) && !exact_effect(effect->m_OnBirthChildName, true)',
+        'E::flOnDeadChild) && !exact_effect(effect->m_OnDeadChildName, true)',
+        'E::flOnPlayChildRewind)','if (!enabled) return false;',
+        'std::memcpy(output, chosen->m_Name.c_str(), chosen->m_Name.size() + 1)')
+assert 'particles_systems_library_interface.hpp' not in render and 'particles_group_begin()' not in render
+group=(pin/'src/Layers/xrRender/ParticleGroup.cpp').read_text(encoding='utf-8-sig')
+ordered(group,'void CParticleGroup::SItem::StartRelatedChild','RImplementation.model_CreatePE(eff_name)',
+        'void CParticleGroup::SItem::StartFreeChild','RImplementation.model_CreatePE(nm)','if (!C->IsLooped())',
+        "Can't use looped effect", 'void OnGroupParticleBirth','flOnBirthChild','m_OnBirthChildName',
+        'flOnPlayChild','m_OnPlayChildName','void OnGroupParticleDead','flOnDeadChild','m_OnDeadChildName',
+        'BOOL CParticleGroup::Compile','m_Def->m_Effects.begin()','model_CreatePE((*e_it)->m_EffectName.c_str())')
+ordered(render,'if(!asset||!environment.m_pRender||!GEnv.Render)return {};','using Query=bool(*)(IRender*,std::uint64_t,char*,std::size_t)',
+        'char name[161]{}','query(GEnv.Render,asset,name,sizeof(name))','name[160]','ns::idle_asset(name)!=asset',
+        'oxrmp_idle_particle_group_v1','GetModuleHandleW(module)','GetProcAddress(handle,symbol)',
+        'dlopen("xrRender_GL.so",RTLD_NOLOAD|RTLD_NOW)','dlsym(handle,symbol)','checked(query);dlclose(handle)')
 ordered(render,'class IdleMesh final:public SpatialBase,public RenderableBase','ns::idle_asset(local)!=asset',
         'model_CreateParticles(local.c_str())','getType()==MT_PARTICLE_GROUP','v->GetHudMode()','v->GetTimeLimit()>0.f','v->Name()',
         'effect_=v;','~IdleMesh()','spatial_unregister();','effect_->Stop(FALSE)',

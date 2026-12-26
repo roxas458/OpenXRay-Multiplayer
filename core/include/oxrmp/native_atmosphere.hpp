@@ -90,6 +90,28 @@ struct Contact {ContactState state=ContactState::unknown;std::array<std::int32_t
 inline bool valid(const Contact& c){return (c.state==ContactState::outside||c.state==ContactState::inside)&&c.role&&c.step&&c.source_age_ms<250&&
     companion_input::valid(companion_input::BodyPose{c.position,0,1});}
 enum class Op:std::uint8_t {subscribe=1,snapshot=2,withdraw=3,subscribe_contact=4,contact_snapshot=5,subscribe_latest=6,latest_snapshot=7,subscribe_idle=8,idle_snapshot=9};
+// Read-only optional subscription progress, not a received image or
+// a native permission. Count only actually queued requests and accepted
+// projection versions. An idle snapshot with no particle group still
+// proves support, and a terminal withdrawal stops every retry.
+class SubscribeRetry final{
+    struct Attempt{unsigned count{};std::uint64_t at{};};
+    std::array<Attempt,4> attempts_{};unsigned seen_{};bool retired_{};
+    static constexpr unsigned request_rank(Op op){return op==Op::subscribe?1u:op==Op::subscribe_contact?2u:op==Op::subscribe_latest?3u:op==Op::subscribe_idle?4u:0u;}
+    static constexpr unsigned projection_rank(Op op){return op==Op::snapshot?1u:op==Op::contact_snapshot?2u:op==Op::latest_snapshot?3u:op==Op::idle_snapshot?4u:0u;}
+public:
+    bool due(Op op,std::uint64_t now)const noexcept{
+        const auto rank=request_rank(op);if(retired_||!rank||rank<=seen_)return false;
+        const auto& a=attempts_[rank-1];return a.count<4&&(!a.count||(now>=a.at&&now-a.at>=700));
+    }
+    void sent(Op op,std::uint64_t now)noexcept{
+        if(!due(op,now))return;auto& a=attempts_[request_rank(op)-1];++a.count;a.at=now;
+    }
+    void observe(Op accepted)noexcept{
+        if(accepted==Op::withdraw){retired_=true;return;}
+        if(!retired_)seen_=(std::max)(seen_,projection_rank(accepted));
+    }
+};
 struct Frame {Op op;Scope scope;std::uint32_t sequence{};std::optional<Sample> sample;std::uint16_t source_age_ms{};std::optional<Contact> contact{};};
 inline bool valid(const Frame& f){
     if(!native_npc_identity::valid(f.scope))return false;

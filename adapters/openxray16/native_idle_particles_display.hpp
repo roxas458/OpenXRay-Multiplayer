@@ -9,7 +9,6 @@
 #include "xrEngine/Render.h"
 #include "xrCore/FMesh.hpp"
 #include "Include/xrRender/EnvironmentRender.h"
-#include "Include/xrRender/particles_systems_library_interface.hpp"
 #include "Include/xrRender/ParticleCustom.h"
 #include "Include/xrRender/RenderVisual.h"
 #include "Level.h"
@@ -17,30 +16,40 @@
 #include <map>
 #include <memory>
 #include <set>
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
 
 namespace oxrmp::environment_native {
 namespace ns=native_atmosphere;
-// The pinned public library iterator exposes GROUPS only. The last pointer
-// is inclusive (PSLibrary::particles_group_end returns &m_PGDs.back()).
-// Resolve the exact local group again before creation, no arbitrary path,
-// case-folded name, assumed section recipe, or unknown effect fallback.
+// Renderer-side exact group and dependency preflight. This optional C ABI
+// is resolved only in the already-loaded active renderer; no foreign paths
+// or backend-dependent CPGDef layout in xrGame. An older renderer without
+// this capability cannot prepare an idle mesh.
 inline std::string local_idle_group(CEnvironment& environment,std::uint64_t asset){
-    if(!asset||!environment.m_pRender)return {};
-    const auto& library=environment.m_pRender->particles_systems_library();
-    auto it=library.particles_group_begin();const auto end=library.particles_group_end();
-    if(!it||!end)return {};
-    std::string found;
-    for(unsigned n=0;n<32768;++n){
-        if(!*it)return {};
-        const auto& id=library.particles_group_id(**it);
-        const auto* name=id.c_str();
-        if(name&&ns::idle_asset(name)==asset){
-            if(!found.empty())return {}; // ambiguous installed group fingerprint
-            found=name;
-        }
-        if(it==end)return found;
-        library.particles_group_next(it);
+    if(!asset||!environment.m_pRender||!GEnv.Render)return {};
+    using Query=bool(*)(IRender*,std::uint64_t,char*,std::size_t);
+    const auto checked=[&](Query query)->std::string{
+        char name[161]{};
+        if(!query||!query(GEnv.Render,asset,name,sizeof(name))||name[160]||!name[0]||
+           ns::idle_asset(name)!=asset)return {};
+        return name;
+    };
+    constexpr const char* symbol="oxrmp_idle_particle_group_v1";
+#if defined(_WIN32)
+    for(const auto* module:{L"xrRender_GL.dll",L"xrRender_R4.dll",L"xrRenderPC_R4.dll"}){
+        auto handle=GetModuleHandleW(module);if(!handle)continue;
+        auto found=checked(reinterpret_cast<Query>(GetProcAddress(handle,symbol)));
+        if(!found.empty())return found;
     }
+#elif defined(__linux__)
+    if(auto* handle=dlopen("xrRender_GL.so",RTLD_NOLOAD|RTLD_NOW)){
+        auto query=reinterpret_cast<Query>(dlsym(handle,symbol));
+        // The module is already loaded by the current renderer. Hold the
+        // temporary reference across the local query, then release it.
+        auto found=checked(query);dlclose(handle);return found;
+    }
+#endif
     return {};
 }
 // An ordinary renderer-only visual. CParticlesObject/CPS_Instance would

@@ -1,28 +1,22 @@
 bool Endpoint::request_native_atmosphere(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant){
     namespace ns=native_atmosphere;
     const auto own=native_guest_actor_view(verified,local,grant);
-    if(!own||!p_->remote||!probe_control_room(p_->remote))return false;
+    if(!own||!p_->remote)return false;
     const ns::Scope scope{own->offer,own->grant,own->world,own->sequence,native_guest_actor::game_identity(*own)};
     if(p_->native_atmosphere_request&&!ns::same_owner(*p_->native_atmosphere_request,scope))return false;
-    if(!p_->native_atmosphere_request){
-        if(!send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe,scope,0,{}})))return false;
-        p_->native_atmosphere_request=scope;
-    }
-    // Legacy hosts ignore the extra unknown operation and continue ordinary
-    // OV6; only an explicit upgraded subscriber receives contact_snapshot.
-    if(!p_->native_atmosphere_contact_requested){
-        if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe_contact,scope,0,{}})))return false;
-        p_->native_atmosphere_contact_requested=true;
-    }
-    // New peers can consume the latest presentation without retransmitting it
-    // behind authoritative control. Older hosts ignore this optional op.
-    if(!p_->native_atmosphere_latest_requested){
-        if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe_latest,scope,0,{}})))return false;
-        p_->native_atmosphere_latest_requested=true;
-    }
-    if(!p_->native_atmosphere_idle_requested){
-        if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe_idle,scope,0,{}})))return false;
-        p_->native_atmosphere_idle_requested=true;
+    const auto now=Impl::millis(Clock::now());
+    // Ordered base, contact, disposable latest and idle negotiation. Each
+    // unobserved version owns a bounded retry; a queued request alone never
+    // proves admission. Older hosts ignore optional verbs. No effect or
+    // cached image is re-issued, and every retry cites the same own scope.
+    for(const auto op:{ns::Op::subscribe,ns::Op::subscribe_contact,ns::Op::subscribe_latest,ns::Op::subscribe_idle}){
+        if(!p_->native_atmosphere_retry.due(op,now))continue;
+        if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,ns::wire::encode({op,scope,0,{}})))return bool(p_->native_atmosphere_request);
+        p_->native_atmosphere_retry.sent(op,now);
+        if(!p_->native_atmosphere_request)p_->native_atmosphere_request=scope;
+        if(op==ns::Op::subscribe_contact)p_->native_atmosphere_contact_requested=true;
+        if(op==ns::Op::subscribe_latest)p_->native_atmosphere_latest_requested=true;
+        if(op==ns::Op::subscribe_idle)p_->native_atmosphere_idle_requested=true;
     }
     return true;
 }

@@ -93,5 +93,22 @@ int main()try{
     auto bad=sample;bad.zones=na::Zones{close,close};CHECK(!na::valid(bad));bad.zones=na::Zones{{11,{150,200,300},0,na::Phase::idle}};CHECK(!na::valid(bad));
     const na::Frame withdraw{na::Op::withdraw,changed.scope,4,{}};CHECK(mirror.apply(own,withdraw)&&!mirror.view()&&!mirror.apply(own,changed));
     const auto req=na::wire::encode({na::Op::subscribe,scope,0,{}});CHECK(na::wire::decode(req.data(),req.size()));
+    // A queued request is not a projection. Retry each missing layer at
+    // most four times, only on the current exact role. An older host may
+    // return base weather; optional upgrades remain bounded independently.
+    na::SubscribeRetry retry;
+    for(auto op:{na::Op::subscribe,na::Op::subscribe_contact,na::Op::subscribe_latest,na::Op::subscribe_idle}){
+        CHECK(retry.due(op,1000));retry.sent(op,1000);CHECK(!retry.due(op,1699)&&retry.due(op,1700));
+    }
+    retry.observe(na::Op::snapshot);CHECK(!retry.due(na::Op::subscribe,1700)&&retry.due(na::Op::subscribe_contact,1700));
+    retry.observe(na::Op::latest_snapshot);CHECK(!retry.due(na::Op::subscribe_contact,1700)&&!retry.due(na::Op::subscribe_latest,1700));
+    CHECK(retry.due(na::Op::subscribe_idle,1700));retry.sent(na::Op::subscribe_idle,1700);
+    CHECK(retry.due(na::Op::subscribe_idle,2400));retry.sent(na::Op::subscribe_idle,2400);
+    CHECK(retry.due(na::Op::subscribe_idle,3100));retry.sent(na::Op::subscribe_idle,3100);
+    CHECK(!retry.due(na::Op::subscribe_idle,3800)&&!retry.due(na::Op::subscribe_idle,10000));
+    na::SubscribeRetry idle_seen;idle_seen.sent(na::Op::subscribe_idle,1000);
+    idle_seen.observe(na::Op::idle_snapshot); // even a known empty or unavailable particle group is a real negotiated receipt
+    CHECK(!idle_seen.due(na::Op::subscribe_idle,1700));idle_seen.observe(na::Op::latest_snapshot);CHECK(!idle_seen.due(na::Op::subscribe_idle,1700));
+    na::SubscribeRetry revoked;revoked.observe(na::Op::withdraw);CHECK(!revoked.due(na::Op::subscribe,1000)&&!revoked.due(na::Op::subscribe_idle,1000));
     std::cout<<"native OV6 sky/WFX/zone scope, real host revision/expiry/withdrawal and bounded codec OK\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

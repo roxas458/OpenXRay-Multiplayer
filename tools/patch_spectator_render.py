@@ -114,3 +114,167 @@ extern bool oxrmp_spectator_camera_allowed;''')
 void CDetailManager::DispatchMTCalc()''')
     ])
     return files
+
+
+def idle_library_edits(engine,prior):
+    # Compose after the ordinary spectator capability. The original source
+    # renderer overlay remains independently usable and unchanged.
+    files={}
+    def replace(name,replacements):
+        p=engine/'src/Layers'/name
+        data=prior.get(p,p.read_bytes())
+        for a,b in replacements:data=edit(data,a,b)
+        files[p]=data
+    replace('xrRender_R2/r2.cpp',[
+        (b'#include "xrCore/PostProcess/PPInfo.hpp"',b'''#include "xrCore/PostProcess/PPInfo.hpp"
+#include <cstddef>
+#include <cstdint>
+extern ENGINE_API bool g_bRendering;'''),
+        (b'''    oxrmp_spectator_camera_allowed = action == 5;
+    return true;
+}''',b'''    oxrmp_spectator_camera_allowed = action == 5;
+    return true;
+}
+// Separate versioned local resource query. No virtual ABI change and no
+// resource creation/ordinary renderer mutation. An older renderer simply
+// lacks this optional capability, even if it supports spectator v2.
+extern "C" XR_EXPORT bool oxrmp_idle_particle_group_v1(IRender* expected, std::uint64_t fingerprint, char* output, std::size_t capacity)
+{
+    if (expected != &RImplementation || expected != GEnv.Render ||
+        !oxrmp_spectator_sync || !oxrmp_spectator_camera_allowed || ::g_bRendering)
+        return false;
+    return RImplementation.PSLibrary.OXRMP_ResolveIdleGroup(fingerprint, output, capacity);
+}''')
+    ])
+    replace('xrRender/PSLibrary.h',[
+        (b'#include "Include/xrRender/particles_systems_library_interface.hpp"',b'''#include "Include/xrRender/particles_systems_library_interface.hpp"
+#include <cstddef>
+#include <cstdint>'''),
+        (b'    PS::CPGDef* FindPGD(LPCSTR name);',b'''    PS::CPGDef* FindPGD(LPCSTR name);
+    // Closed local query for detached guest idle rendering only. Resolves
+    // actual dependencies before stock creation, with no stock path changes.
+    bool OXRMP_ResolveIdleGroup(std::uint64_t fingerprint, char* output, std::size_t capacity);''')
+    ])
+    replace('xrRender/PSLibrary.cpp',[
+        (b'#include "ParticleGroup.h"',b'''#include "ParticleGroup.h"
+#include <cmath>
+#include <cstring>
+#include <string_view>'''),
+        (b'void CPSLibrary::RenamePED(PS::CPEDef* src, LPCSTR new_name)',b'''namespace
+{
+std::uint64_t oxrmp_idle_fingerprint(std::string_view name)
+{
+    // Same exact byte domain as native_atmosphere::idle_asset, NOT a path
+    // from the peer, normalized display name or arbitrary model lookup.
+    if (name.empty() || name.size() > 160 || name.front() == '\\' ||
+        name.back() == '\\' || name.find("\\\\") != std::string_view::npos)
+        return 0;
+    std::uint64_t hash = 14695981039346656037ull;
+    for (unsigned char c : name)
+    {
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '\\'))
+            return 0;
+        hash ^= c;
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+} // namespace
+
+bool CPSLibrary::OXRMP_ResolveIdleGroup(std::uint64_t fingerprint, char* output, std::size_t capacity)
+{
+    if (!output || !capacity) return false;
+    output[0] = 0;
+    if (!fingerprint || m_PGDs.empty() || m_PGDs.size() > 32768 ||
+        m_PEDs.empty() || m_PEDs.size() > 32768)
+        return false;
+
+    // Prove the exact loaded group is unique, and the same sorted stock
+    // library used by FindPGD/FindPED will resolve it at creation time.
+    PS::CPGDef* chosen = nullptr;
+    pcstr before = nullptr;
+    for (auto* candidate : m_PGDs)
+    {
+        if (!candidate || !candidate->m_Name.c_str() || !candidate->m_Name.size()) return false;
+        const auto* name = candidate->m_Name.c_str();
+        if (before && xr_strcmp(before, name) > 0) return false;
+        before = name;
+        if (oxrmp_idle_fingerprint(name) != fingerprint) continue;
+        if (chosen) return false;
+        chosen = candidate;
+    }
+    if (!chosen || FindPGD(chosen->m_Name.c_str()) != chosen ||
+        !std::isfinite(chosen->m_fTimeLimit) || chosen->m_fTimeLimit > 0.f ||
+        chosen->m_Effects.empty() || chosen->m_Effects.size() > 64 ||
+        chosen->m_Name.size() >= capacity)
+        return false;
+
+    before = nullptr;
+    for (auto* candidate : m_PEDs)
+    {
+        if (!candidate || !candidate->Name() || !candidate->m_Name.size()) return false;
+        if (before && xr_strcmp(before, candidate->Name()) > 0) return false;
+        before = candidate->Name();
+    }
+    // CRender::model_CreateParticles first looks up a PED. Even a valid
+    // group must not be masked by a same-named standalone effect.
+    if (FindPED(chosen->m_Name.c_str())) return false;
+
+    const auto exact_effect = [&](const shared_str& ref, bool free_child) -> bool
+    {
+        const auto* name = ref.c_str();
+        if (!name || !oxrmp_idle_fingerprint(name)) return false;
+        const auto it = FindPEDIt(name);
+        if (it == m_PEDs.end() || xr_strcmp((*it)->Name(), name) != 0 ||
+            (it != m_PEDs.begin() && xr_strcmp((*(it - 1))->Name(), name) == 0) ||
+            (it + 1 != m_PEDs.end() && xr_strcmp((*(it + 1))->Name(), name) == 0))
+            return false;
+        auto& def = **it;
+        if (def.m_MaxParticles <= 0 || def.m_MaxParticles > 8192 ||
+            !def.m_Actions.pointer() || def.m_Actions.size() < sizeof(u32) ||
+            def.m_Actions.size() > 1048576u)
+            return false;
+        // Bound the already loaded stock action list header; the renderer
+        // still owns interpretation of its original effect program.
+        u32 actions = 0;
+        std::memcpy(&actions, def.m_Actions.pointer(), sizeof(actions));
+        if (!actions || actions > 1024 || def.m_Actions.size() < sizeof(u32) * (1u + actions)) return false;
+        const bool timed = def.m_Flags.is(PS::CPEDef::dfTimeLimit);
+        if ((timed && (!std::isfinite(def.m_fTimeLimit) || def.m_fTimeLimit <= 0.f)) ||
+            (free_child && !timed))
+            return false; // stock StartFreeChild fatals on a looped emitter
+        if (def.m_Flags.is_any(PS::CPEDef::dfFramed | PS::CPEDef::dfRandomFrame) &&
+            (def.m_Frame.m_iFrameCount <= 0 || def.m_Frame.m_iFrameCount > 256 ||
+             def.m_Frame.m_iFrameDimX <= 0 || !std::isfinite(def.m_Frame.m_fSpeed)))
+            return false;
+        return true;
+    };
+    using E = PS::CPGDef::SEffect;
+    const u32 supported = E::flDefferedStop | E::flOnPlayChild | E::flEnabled |
+        E::flOnPlayChildRewind | E::flOnBirthChild | E::flOnDeadChild;
+    bool enabled = false;
+    for (const auto* effect : chosen->m_Effects)
+    {
+        // Compile creates ALL primary emitters, even disabled ones. The
+        // separate later birth/play/death callbacks may create children on
+        // different visual frames. Validate every flagged dependency now.
+        if (!effect || (effect->m_Flags.get() & ~supported) ||
+            !std::isfinite(effect->m_Time0) || !std::isfinite(effect->m_Time1) ||
+            effect->m_Time0 < 0.f || effect->m_Time0 > 86400.f || std::abs(effect->m_Time1) > 86400.f ||
+            !exact_effect(effect->m_EffectName, false))
+            return false;
+        if (effect->m_Flags.is(E::flOnPlayChild) && !exact_effect(effect->m_OnPlayChildName, false)) return false;
+        if (effect->m_Flags.is(E::flOnBirthChild) && !exact_effect(effect->m_OnBirthChildName, true)) return false;
+        if (effect->m_Flags.is(E::flOnDeadChild) && !exact_effect(effect->m_OnDeadChildName, true)) return false;
+        if (effect->m_Flags.is(E::flOnPlayChildRewind) && !effect->m_Flags.is(E::flOnPlayChild)) return false;
+        enabled = enabled || effect->m_Flags.is(E::flEnabled);
+    }
+    if (!enabled) return false;
+    std::memcpy(output, chosen->m_Name.c_str(), chosen->m_Name.size() + 1);
+    return true;
+}
+
+void CPSLibrary::RenamePED(PS::CPEDef* src, LPCSTR new_name)''')
+    ])
+    return files

@@ -11,7 +11,7 @@ bool native_atmosphere_current(Clock::time_point now)const{
        !observer_guest_current(native_atmosphere_request->token,now)||native_atmosphere_request->grant!=observer_permit->key.serial||
        native_atmosphere_request->world!=observer_permit->key.epoch||native_atmosphere_request->identity.member!=observer_pair_claim->member)return false;
     const auto& row=native_guest_actor_mirror.view();
-    return row&&row->row&&now-native_guest_actor_received<native_guest_view_ttl&&
+    return row&&row->row&&now>=native_guest_actor_received&&now-native_guest_actor_received<native_guest_view_ttl&&
         native_npc_identity::matches({*row->row,row->grant,row->sequence},*native_atmosphere_request);
 }
 bool flush_native_atmosphere(ENetPeer* peer,Probe& p,Clock::time_point now){
@@ -92,5 +92,8 @@ bool service_native_atmosphere(const ENetEvent& e,const std::uint8_t* d,std::siz
     // that transient unmatched frame; never fail the connection or replay it.
     if(!native_atmosphere_mirror.apply({*own->row,own->grant,own->sequence},*f))return latest;
     if(latest)native_atmosphere_latest_seen=true;
+    // Only an actually validated projection (including an empty idle
+    // group) ends that version's retries. No old packet is replayed.
+    native_atmosphere_retry.observe(f->op);
     native_atmosphere_received=now;return true;
 }

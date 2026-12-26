@@ -39,6 +39,7 @@ Clock::time_point native_ground_sampled{};
 std::optional<native_atmosphere::Scope> native_atmosphere_request;
 bool native_atmosphere_contact_requested{},native_atmosphere_latest_requested{},native_atmosphere_latest_seen{},native_atmosphere_idle_requested{};
 native_atmosphere::Mirror native_atmosphere_mirror;
+native_atmosphere::SubscribeRetry native_atmosphere_retry;
 Clock::time_point native_atmosphere_received{};
 std::optional<native_atmosphere::Sample> native_atmosphere_source;
 std::uint32_t native_atmosphere_world{};Clock::time_point native_atmosphere_sampled{};
@@ -82,7 +83,7 @@ void clear_native_guest_actor(){
     native_agent_roster_requested_at={};native_npc_identity_requested_at={};native_agent_roster_attempts=0;native_npc_identity_attempts=0;
     if(native_visual_scene_request){visual_mirror={};visual_received={};corpse_mirror={};}
     native_visual_scene_request.reset();native_ground_mirror={};native_visual_scene_requested_at={};native_visual_scene_attempts=0;
-    native_atmosphere_request.reset();native_atmosphere_contact_requested=false;native_atmosphere_latest_requested=false;native_atmosphere_latest_seen=false;native_atmosphere_idle_requested=false;native_atmosphere_mirror={};native_atmosphere_received={};
+    native_atmosphere_request.reset();native_atmosphere_contact_requested=false;native_atmosphere_latest_requested=false;native_atmosphere_latest_seen=false;native_atmosphere_idle_requested=false;native_atmosphere_mirror={};native_atmosphere_retry={};native_atmosphere_received={};
     native_combat_request.reset();native_combat_timed_requested=false;native_combat_shots_requested=false;native_combat_latest_shots_requested=false;native_combat_mirror={};native_combat_received={};
     native_combat_guest_shots.clear();native_combat_guest_shot_serial=0;
 }

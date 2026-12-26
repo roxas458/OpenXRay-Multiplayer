@@ -54,7 +54,16 @@ clients.
   including host source age. Old OV6 bytes and peers remain unchanged.
 * The persistent Viewer resolves the fingerprint against the **installed
   renderer particle group library** before native creation, rejecting
-  missing/ambiguous assets and the wrong actual visual type/name. It owns
+  missing/ambiguous assets and the wrong actual visual type/name. A separate
+  versioned C capability on the exact already-loaded renderer resolves the
+  actual group and all its primary and flagged play/birth/death child
+  effect definitions before calling stock model creation. It rejects a
+  duplicate or same-named standalone effect shadow, absent/empty definitions,
+  malformed or unbounded group headers, and looped free birth/death children
+  (the original renderer otherwise aborts on those). Older renderers without
+  the query deny this optional projection rather than using a new vtable
+  slot or cross-backend private layout. This is a dependency/header preflight,
+  not a parser for adversarial retail particle programs. The Viewer owns
   a detached `IParticleCustom` renderer instance and its genuine native
   visual bounds, advances only the local renderer frame, and stops/releases
   it on withdrawal, expiry, owner's change or viewer teardown. No stock
