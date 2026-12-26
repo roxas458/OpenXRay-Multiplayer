@@ -19,6 +19,32 @@ int main(){
     CHECK(!ns::wire::decode(measured.data(),measured.size()-1));
     auto upgrade=ns::wire::encode({ns::Op::subscribe_path,own,0,{}, {}});
     CHECK(upgrade.size()==nr::wire::size&&ns::wire::decode(upgrade.data(),upgrade.size())->op==ns::Op::subscribe_path);
+    auto psychic=extended;psychic.psyche_protocol=true;psychic.sample->psy_health_bits=managed_metabolism::capture_psy(.421875f);
+    const auto psyche=ns::wire::encode(psychic);const auto projected=ns::wire::decode(psyche.data(),psyche.size());
+    CHECK(psyche.size()==ns::wire::psyche_size&&projected&&projected->psyche_protocol&&projected->sample==psychic.sample);
+    CHECK(!ns::wire::decode(psyche.data(),psyche.size()-1));
+    auto psyche_request=ns::wire::encode({ns::Op::subscribe_psy,own,0,{}, {}});
+    CHECK(psyche_request.size()==nr::wire::size&&ns::wire::decode(psyche_request.data(),psyche_request.size())->op==ns::Op::subscribe_psy);
+    auto malformed=psychic;malformed.psyche_protocol=false;CHECK(!ns::valid(malformed));
+    malformed=psychic;malformed.sample->path_distance.reset();CHECK(!ns::valid(malformed));
+    malformed=psychic;malformed.sample->psy_health_bits=0x80000000u;CHECK(!ns::valid(malformed));
+    auto invalid_wire=psyche;invalid_wire[invalid_wire.size()-ns::wire::psy_bytes]=2;CHECK(!ns::wire::decode(invalid_wire.data(),invalid_wire.size()));
+    invalid_wire=psyche;invalid_wire[invalid_wire.size()-ns::wire::psy_bytes]=0;CHECK(!ns::wire::decode(invalid_wire.data(),invalid_wire.size()));
+    // A real zero is different from an unavailable/legacy source. Explicit
+    // unknown withdraws only the psyche meter, not the existing body/role.
+    psychic.sample->psy_health_bits=0u;const auto zero_bytes=ns::wire::encode(psychic);
+    const auto zero=ns::wire::decode(zero_bytes.data(),zero_bytes.size());CHECK(zero&&zero->sample->psy_health_bits==0u);
+    ns::Mirror conditions;CHECK(conditions.apply(own,psychic));
+    auto unavailable=psychic;unavailable.sample->psy_health_bits.reset();++unavailable.sequence;++unavailable.solved.step;
+    ++unavailable.sample->body_step;unavailable.sample->elapsed_seconds+=.02;
+    const auto unknown_bytes=ns::wire::encode(unavailable);const auto missing=ns::wire::decode(unknown_bytes.data(),unknown_bytes.size());
+    CHECK(missing&&missing->psyche_protocol&&!missing->sample->psy_health_bits&&conditions.apply(own,*missing));
+    CHECK(conditions.view()&&conditions.view()->sample&&!conditions.view()->sample->psy_health_bits);
+    auto downgrade=unavailable;downgrade.psyche_protocol=false;++downgrade.sequence;++downgrade.solved.step;
+    ++downgrade.sample->body_step;downgrade.sample->elapsed_seconds+=.02;
+    CHECK(ns::valid(downgrade)&&!conditions.apply(own,downgrade)&&!conditions.apply(own,psychic));
+    auto final=unavailable;final.op=ns::Op::withdraw;final.sample.reset();final.psyche_protocol=false;++final.sequence;
+    CHECK(conditions.apply(own,final)&&!conditions.view());
     for(const double invalid:{-1.,std::numeric_limits<double>::quiet_NaN(),std::numeric_limits<double>::infinity()}){
         extended.sample->path_distance=invalid;CHECK(!ns::valid(extended));
     }

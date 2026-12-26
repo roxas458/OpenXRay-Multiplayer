@@ -104,7 +104,7 @@ struct NativeGuestStage {
         std::optional<native_solved_body::HostSource> source;
         std::optional<native_solved_body::NativeSample> last;
         std::optional<native_solved_body::Frame> sent;
-        Clock::time_point verified_at{},sent_at{};bool retired{},withdrawn{},path_requested{};
+        Clock::time_point verified_at{},sent_at{};bool retired{},withdrawn{},path_requested{},psy_requested{};
     } solved_body;
     struct CombatStage {
         std::optional<native_combat::Scope> request;bool timed{},shots_requested{},shots_disposable{};std::uint64_t shot_cursor{};
@@ -113,7 +113,7 @@ struct NativeGuestStage {
     } combat;
     struct PerceptionStage {
         std::optional<native_npc_perception::Scope> request;
-        native_npc_perception::Rows last;bool cycles{},stalker{},parts{};
+        native_npc_perception::Rows last;bool cycles{},stalker{},parts{},global{};
         std::uint32_t sequence{};Clock::time_point sent{};
     } perception;
     struct QuestMarkerStage {

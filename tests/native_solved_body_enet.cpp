@@ -106,6 +106,20 @@ int main()try{
     wait("movement from the actual ACK", [&]{frame();if(guest.native_guest_role_view(o,member,grant,local))CHECK(guest.acknowledge_native_guest_role(o,member,grant,local));
         (void)guest.submit_native_guest_motion(o,member,grant,local,walk);auto input=host.take_native_guest_motion(*lease);
         return input&&input->lease().same_lifetime(*lease)&&input->sample().frame.wish==walk;});
+    // Current independent optional condition telemetry shares the exact
+    // solved Step/owner and does not wait for an inventory action receipt.
+    actual.sample.psy_health_bits=managed_metabolism::capture_psy(.422f);
+    wait("actual negotiated psyche", [&]{
+        CHECK(guest.request_native_solved_body(o,member,grant,local));frame();
+        const auto v=guest.native_solved_body_view(o,member,grant,local);
+        return v&&v->psyche_protocol&&v->sample&&v->sample->psy_health_bits==actual.sample.psy_health_bits;
+    });
+    actual.sample.psy_health_bits=0u;
+    wait("actual zero psyche", [&]{frame();const auto v=guest.native_solved_body_view(o,member,grant,local);
+        return v&&v->psyche_protocol&&v->sample&&v->sample->psy_health_bits==0u;});
+    actual.sample.psy_health_bits.reset();
+    wait("exact unknown psyche withdrawal", [&]{frame();const auto v=guest.native_solved_body_view(o,member,grant,local);
+        return v&&v->psyche_protocol&&v->sample&&!v->sample->psy_health_bits;});
     CHECK(!guest.ready()&&!guest.id()&&host.sync_members().empty());
     fixture.withdraw();wait("native source withdrawn",[&]{drive();return guest.native_solved_body_withdrawn(local)&&!guest.native_solved_body_view(o,member,grant,local);});
     CHECK(!host.native_solved_body_published(*lease)&&!host.native_guest_role_current(*lease)&&!guest.ready());

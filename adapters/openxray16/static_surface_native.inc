@@ -40,6 +40,7 @@
 #endif
 #include <cstring>
 #include <cstdlib>
+#include <cmath>
 // The existing stock render guard also used by RenderableBase's destructor.
 extern ENGINE_API bool g_bRendering;
 namespace oxrmp::static_surface {
@@ -227,6 +228,7 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     bool sleep_yes_held_=false,sleep_no_held_=false,sleep_answered_=false;
     bool sleep_active()const{return sleep_state_&&native_party_sleep::active(sleep_state_->vote);}
     std::optional<std::uint16_t> managed_health_;
+    std::optional<std::uint32_t> managed_psy_;
     managed_party_radar::Rows party_radar_;
     std::optional<managed_rejoin::Origin> rejoin_origin_;
     bool automatic_pair_attempted_=false;
@@ -592,6 +594,7 @@ public:
     void OnFrame()override{
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         managed_health_.reset(); // no previous frame's stale HP
+        managed_psy_.reset(); // only a current admitted native V6 psyche
         party_radar_.clear(); // no previous frame's stale party position
 #endif
         if(closing_)return;
@@ -659,6 +662,7 @@ public:
         const auto managed_receipt=persistent_mode_?persistent_.motion_receipt():std::nullopt;
         if(managed_receipt){
             managed_health_=persistent_.verified_health(now);
+            managed_psy_=persistent_.verified_psy(now);
             if(!dialogue_.active()&&!journal_.visible())try{
                 if(!source_.link->visit([&](const Endpoint& peer,const bootstrap::Offer& offer){
                     party_radar_=managed_party_radar::capture(peer,offer,managed_receipt->host,managed_receipt->role,level_.ObjectSpace.GetBoundingVolume());
@@ -772,6 +776,12 @@ public:
                         const auto old=font->GetColor();const auto hp=unsigned(*managed_health_);
                         font->SetColor(hp<=250?0xffef6666:0xffe6d9ba);
                         font->Out(float(Device.dwWidth)-155.f,float(Device.dwHeight)-45.f,"HP %u.%u%%",hp/10,hp%10);
+                        font->SetColor(old);
+                    }
+                    if(managed_psy_&&Device.dwWidth>=320&&Device.dwHeight>=240){
+                        const auto old=font->GetColor();const auto psi=unsigned(std::lround(managed_wound::value(*managed_psy_)*1000.f));
+                        font->SetColor(psi<=250?0xffef6666:0xffb5caff);
+                        font->Out(float(Device.dwWidth)-155.f,float(Device.dwHeight)-65.f,"PSY %u.%u%%",psi/10,psi%10);
                         font->SetColor(old);
                     }
                 }

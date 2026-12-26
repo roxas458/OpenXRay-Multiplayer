@@ -84,6 +84,12 @@ public:
         const auto hp=last_solved_->sample->body.health;
         return hp&&hp<=1000?std::optional<std::uint16_t>(hp):std::nullopt;
     }
+    std::optional<std::uint32_t> verified_psy(Clock::time_point now)const noexcept{
+        // Reuse the exact current installed body, owner/ACK and source
+        // deadline already required for health; zero psyche is a known value.
+        if(!verified_health(now)||!last_solved_->psyche_protocol||!last_solved_->sample->psy_health_bits)return {};
+        return last_solved_->sample->psy_health_bits;
+    }
     companion_input::Move neutral_observer_wish()const noexcept{
         return last_host_?companion_input::Move{0,0,last_host_->body.yaw,last_host_->pitch}:companion_input::Move{};
     }

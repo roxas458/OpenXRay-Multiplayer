@@ -98,7 +98,9 @@ bool finish_native_guest_dialogue(ENetPeer* peer,Probe& p,const observer_control
     const bool historical_commit=result.status==nd::Status::committed;
     if(!nd::follows_request(request,before,result)||
        (!historical_commit&&(nd::has_offer(result.status)||nd::accepted(result.status))&&!dialogue_contact(result.contact,now)))
-        result={deferred?nd::Status::recovery:nd::Status::denied,{},{},{},{},{}};
+        // A provider claiming a commit with inconsistent exact proof may
+        // already have changed native state; only recovery is truthful.
+        result={deferred||historical_commit?nd::Status::recovery:nd::Status::denied,{},{},{},{},{}};
     d.handling=false;d.deferred.reset();d.current=result;d.expires=now+std::chrono::seconds(20);
     d.response=std::make_pair(request.ordinal,result);
     if(nd::accepted(result.status)&&native_guest_dialogue_host_seq!=UINT32_MAX){

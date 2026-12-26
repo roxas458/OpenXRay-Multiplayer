@@ -1,5 +1,6 @@
 #pragma once
 #include "oxrmp/native_guest_role.hpp"
+#include "oxrmp/managed_metabolism.hpp"
 #include <array>
 #include <cmath>
 
@@ -14,12 +15,13 @@ struct Sample{
     std::uint64_t body_step{};float step_seconds{};double elapsed_seconds{};Stance stance=Stance::standing;
     bool jumping{},moving{},grounded{},at_wall{},support_contact{};
     std::optional<double> path_distance{}; // actual native cumulative foot path, negotiated OV8 extension
+    std::optional<std::uint32_t> psy_health_bits{}; // current exact private V6 stock condition, never a peer claim
 };
 inline bool operator==(const Sample& a,const Sample& b){return a.body==b.body&&a.pitch==b.pitch&&a.dimensions==b.dimensions&&a.wheel_radius==b.wheel_radius&&
     a.velocity==b.velocity&&a.body_step==b.body_step&&a.step_seconds==b.step_seconds&&a.elapsed_seconds==b.elapsed_seconds&&a.stance==b.stance&&a.jumping==b.jumping&&a.moving==b.moving&&
-    a.grounded==b.grounded&&a.at_wall==b.at_wall&&a.support_contact==b.support_contact&&a.path_distance==b.path_distance;}
+    a.grounded==b.grounded&&a.at_wall==b.at_wall&&a.support_contact==b.support_contact&&a.path_distance==b.path_distance&&a.psy_health_bits==b.psy_health_bits;}
 inline bool valid(const Sample& s,std::uint64_t step){
-    if((s.path_distance&&(!std::isfinite(*s.path_distance)||*s.path_distance<0||*s.path_distance>1.e12))||!step||!s.body_step||s.body_step>step||s.stance>Stance::low||!companion_input::valid(s.body)||s.pitch<-8900||s.pitch>8900||
+    if((s.psy_health_bits&&!managed_metabolism::valid_psy(*s.psy_health_bits))||(s.path_distance&&(!std::isfinite(*s.path_distance)||*s.path_distance<0||*s.path_distance>1.e12))||!step||!s.body_step||s.body_step>step||s.stance>Stance::low||!companion_input::valid(s.body)||s.pitch<-8900||s.pitch>8900||
        !std::isfinite(s.step_seconds)||s.step_seconds<.0001f||s.step_seconds>.1f||!std::isfinite(s.elapsed_seconds)||s.elapsed_seconds<double(s.step_seconds)||s.elapsed_seconds>1.e12||!std::isfinite(s.wheel_radius)||s.wheel_radius<.05f||s.wheel_radius>1.f||
        (s.grounded&&s.at_wall)||(s.support_contact&&s.body_step!=step))return false;
     for(std::size_t n=0;n<3;++n)if(!std::isfinite(s.dimensions[n])||s.dimensions[n]<.1f||s.dimensions[n]>(n==1?3.2f:2.f)||!std::isfinite(s.velocity[n])||std::abs(s.velocity[n])>200.f)return false;
@@ -27,13 +29,14 @@ inline bool valid(const Sample& s,std::uint64_t step){
     return speed2<=40000.01&&std::abs(s.wheel_radius-std::min(s.dimensions[0],s.dimensions[2])*.5f)<=.0005f;
 }
 using Scope=native_guest_role::Scope;using Solved=native_guest_role::Solved;
-enum class Op:std::uint8_t{subscribe=1,snapshot=2,subscribe_path=3,withdraw=4};
-struct Frame {Op op;Scope scope;std::uint32_t sequence{};Solved solved;std::optional<Sample> sample;};
+enum class Op:std::uint8_t{subscribe=1,snapshot=2,subscribe_path=3,withdraw=4,subscribe_psy=5};
+struct Frame {Op op;Scope scope;std::uint32_t sequence{};Solved solved;std::optional<Sample> sample;bool psyche_protocol{};};
 inline bool valid(const Frame& f){
     if(!native_guest_role::valid(f.scope))return false;
-    switch(f.op){case Op::subscribe_path:case Op::subscribe:return !f.sequence&&!f.solved.role&&!f.solved.step&&!f.sample;
-        case Op::snapshot:return f.sequence&&native_guest_role::valid(f.solved)&&f.sample&&valid(*f.sample,f.solved.step);
-        case Op::withdraw:return f.sequence&&native_guest_role::valid(f.solved)&&!f.sample;}
+    switch(f.op){case Op::subscribe_psy:case Op::subscribe_path:case Op::subscribe:return !f.sequence&&!f.solved.role&&!f.solved.step&&!f.sample&&!f.psyche_protocol;
+        case Op::snapshot:return f.sequence&&native_guest_role::valid(f.solved)&&f.sample&&valid(*f.sample,f.solved.step)&&
+            (f.psyche_protocol?f.sample->path_distance.has_value():!f.sample->psy_health_bits);
+        case Op::withdraw:return f.sequence&&native_guest_role::valid(f.solved)&&!f.sample&&!f.psyche_protocol;}
     return false;
 }
 inline bool matches(const native_guest_actor::View& actor,const native_guest_actor::GameView& game,const Frame& f){
@@ -43,24 +46,27 @@ inline bool matches(const native_guest_actor::View& actor,const native_guest_act
 namespace wire {
 namespace nr=native_guest_role;namespace c=bootstrap::wire::codec;namespace g=native_guest_actor::game_wire;
 constexpr auto header=nr::wire::size;
-constexpr std::size_t sample_size=68,size=header+sample_size;
+constexpr std::size_t sample_size=68,size=header+sample_size,path_bytes=8,psy_bytes=5;
+constexpr std::size_t psyche_size=size+path_bytes+psy_bytes;
 inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=3&&d[0]=='O'&&d[1]=='V'&&d[2]==8;}
 inline std::uint64_t double_bits(double v){static_assert(sizeof(v)==sizeof(std::uint64_t)&&std::numeric_limits<double>::is_iec559);std::uint64_t bits;std::memcpy(&bits,&v,sizeof(v));return bits;}
 inline double double_value(std::uint64_t bits){double v;std::memcpy(&v,&bits,sizeof(v));return v;}
 inline Bytes encode(const Frame& f){
     if(!valid(f))return {};
-    auto b=nr::wire::encode({f.op==Op::subscribe_path?nr::Op::request:static_cast<nr::Op>(f.op),f.scope,f.sequence,f.solved});if(b.size()!=header)return {};
+    auto b=nr::wire::encode({(f.op==Op::subscribe_path||f.op==Op::subscribe_psy)?nr::Op::request:static_cast<nr::Op>(f.op),f.scope,f.sequence,f.solved});if(b.size()!=header)return {};
     b[2]=8;b[3]=std::uint8_t(f.op);
     if(f.sample){const auto& s=*f.sample;for(auto x:s.body.position)c::put(b,std::uint32_t(x),4);c::put(b,int(s.body.yaw)+18000,2);c::put(b,s.body.health,2);c::put(b,int(s.pitch)+8900,2);
         for(auto x:s.dimensions)c::put(b,g::float_bits(x),4);
         c::put(b,g::float_bits(s.wheel_radius),4);for(auto x:s.velocity)c::put(b,g::float_bits(x),4);
         c::put(b,s.body_step,8);c::put(b,g::float_bits(s.step_seconds),4);c::put(b,double_bits(s.elapsed_seconds),8);b.push_back(std::uint8_t(s.stance));
-        b.push_back(std::uint8_t(s.jumping)|(s.moving?2:0)|(s.grounded?4:0)|(s.at_wall?8:0)|(s.support_contact?16:0));if(s.path_distance)c::put(b,double_bits(*s.path_distance),8);}
+        b.push_back(std::uint8_t(s.jumping)|(s.moving?2:0)|(s.grounded?4:0)|(s.at_wall?8:0)|(s.support_contact?16:0));if(s.path_distance)c::put(b,double_bits(*s.path_distance),path_bytes);
+        if(f.psyche_protocol){b.push_back(s.psy_health_bits?1u:0u);c::put(b,s.psy_health_bits.value_or(0),4);}}
+
     return b;
 }
 inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
-    if(!prefix(d,n)||n<header||d[3]<1||d[3]>4||(d[3]==2?(n!=size&&n!=size+8):n!=header))return {};
-    std::array<std::uint8_t,header> base{};std::copy_n(d,header,base.begin());base[2]=4;if(base[3]==3)base[3]=1;
+    if(!prefix(d,n)||n<header||d[3]<1||d[3]>5||(d[3]==2?(n!=size&&n!=size+path_bytes&&n!=psyche_size):n!=header))return {};
+    std::array<std::uint8_t,header> base{};std::copy_n(d,header,base.begin());base[2]=4;if(base[3]==3||base[3]==5)base[3]=1;
     const auto f=nr::wire::decode(base.data(),base.size());if(!f)return {};
     Frame out{Op(d[3]),f->scope,f->sequence,f->solved,{}};
     if(out.op==Op::snapshot){c::Reader r{d+header,n-header};Sample s;
@@ -71,7 +77,15 @@ inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
         s.wheel_radius=g::float_value(std::uint32_t(r.get(4)));
         for(auto& x:s.velocity)x=g::float_value(std::uint32_t(r.get(4)));
         s.body_step=r.get(8);s.step_seconds=g::float_value(std::uint32_t(r.get(4)));s.elapsed_seconds=double_value(r.get(8));
-        const auto stance=r.get(1),flags=r.get(1);if(r.n==8)s.path_distance=double_value(r.get(8));if(r.n||stance>2||flags>31)return {};
+        const auto stance=r.get(1),flags=r.get(1);
+        if(r.n==path_bytes||r.n==path_bytes+psy_bytes)s.path_distance=double_value(r.get(path_bytes));
+        if(r.n==psy_bytes){
+            const auto known=r.get(1);const auto word=static_cast<std::uint32_t>(r.get(4));
+            if(known>1||(!known&&word)||(known&&!managed_metabolism::valid_psy(word)))return {};
+            if(known)s.psy_health_bits=word;
+            out.psyche_protocol=true; // explicit unknown clears the previous observed value
+        }
+        if(r.n||stance>2||flags>31)return {};
         s.stance=Stance(stance);s.jumping=flags&1;s.moving=flags&2;s.grounded=flags&4;s.at_wall=flags&8;s.support_contact=flags&16;out.sample=s;}
     return valid(out)?std::optional<Frame>(out):std::nullopt;
 }
@@ -117,7 +131,7 @@ public:
     bool apply(const Scope& current,const Frame& f){
         if(retired_||!valid(f)||!native_guest_role::follows(f.scope,current)||(f.op!=Op::snapshot&&f.op!=Op::withdraw)||
            (last_&&(!native_guest_role::follows(last_->scope,f.scope)||f.sequence<=last_->sequence||f.solved.role!=last_->solved.role||f.solved.step<last_->solved.step||
-               (f.sample&&last_->sample&&(f.solved.step<=last_->solved.step||f.sample->body_step<last_->sample->body_step||f.sample->elapsed_seconds<=last_->sample->elapsed_seconds||!follows_path(*last_->sample,*f.sample))))))return false;
+               (f.sample&&last_->sample&&((last_->psyche_protocol&&!f.psyche_protocol)||f.solved.step<=last_->solved.step||f.sample->body_step<last_->sample->body_step||f.sample->elapsed_seconds<=last_->sample->elapsed_seconds||!follows_path(*last_->sample,*f.sample))))))return false;
         last_=f;if(f.op==Op::withdraw)retired_=true;return true;
     }
     void expire(){retired_=true;}

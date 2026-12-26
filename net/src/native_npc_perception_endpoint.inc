@@ -24,6 +24,8 @@ bool Endpoint::request_native_npc_perception(const bootstrap::Offer& verified,co
     p_->native_npc_perception_stalker_requested=true;
     if(!queue(np::Op::subscribe_parts))return false;
     p_->native_npc_perception_parts_requested=true;
+    if(!queue(np::Op::subscribe_global))return false;
+    p_->native_npc_perception_global_requested=true;
     return true;
 }
 bool Endpoint::capture_native_npc_perception()const{

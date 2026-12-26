@@ -9,6 +9,7 @@ finish=impl[impl.index("bool finish_native_guest_dialogue("):impl.index("void fl
 assert "deferred?dialogue_host_ack(peer,p,now):dialogue_host_retained_ack(peer,p,now)" in finish, "completed synchronous result is lost during original issued ACK gap"
 assert "const bool historical_commit=result.status==nd::Status::committed;" in finish, "actual synchronous committed choice may be rewritten denied"
 assert "nd::follows_request(request,before,result)" in finish
+assert "result={deferred||historical_commit?nd::Status::recovery:nd::Status::denied" in finish, "an inconsistent reported committed result cannot claim no effect"
 choice=impl[impl.index("bool dialogue_choice_current("):impl.index("bool deferred_dialogue_current(")]
 assert "d.receipt_request&&nd::same_request(*d.receipt_request,request)" in choice
 assert "d.handling&&!d.pending&&!d.response" in choice
@@ -20,4 +21,5 @@ assert admission.index("p_->dialogue_host_ack")<admission.index("result=handle(i
 fixture=read("tests/native_guest_party_enet.cpp")
 assert "synchronous quest result survives issued ACK gap" in fixture
 assert "one retained synchronous quest receipt after fresh ACK" in fixture
+assert "inconsistent synchronous committed owner result" in fixture and "terminal recovery not no-effect denial" in fixture
 print("NATIVE_DIALOGUE_SYNC_COMMIT_GAP_SOURCE_OK completed original result survives same-live issue age, fresh delivery only, no second mutation")

@@ -100,3 +100,37 @@ callback, AI, head orientation prediction or stock body motion is created.
 Portable codec/live-ENet regression sources cover mixed-part receipts,
 legacy byte equality, expiry, overlap, budget and unsupported species;
 manual Windows/GOG and native playtest are still required.
+
+## Actual stock global/scripted visual group (OV10 optional op9/10)
+
+Pinned stock humanoid global and script animation pairs are different from
+ordinary independent parts: the manager selects one actual global motion,
+plays that cycle on every installed non-head part, holds the callback-bearing
+first actual blend, and retains a separately selected native head pair. The
+new optional op9/10 format observes that actual dominant selected group only
+when every required installed non-head part matches the same unique native
+unpartitioned motion and the real head is on the stock authored head part
+derived from the pinned first head clip. Each part retains its own actual
+phase and speed (a stock global modifier can change the first part). The
+observation is all-or-none at capture; it is not guessed from a script name,
+motion controller, NPC position or peer input.
+
+Op1--8 retain all previous bytes and projections. A recipient must separately
+request op9; the selected group carries an explicit new flag only in op10.
+A legacy recipient receives only existing target data while a global group is
+active, never a partial ordinary gait mislabeled as the selected global
+cycle. Op10 bounds the group to at most four actual distinct partitions,
+preserves the 1,199-byte total cap and exact current canonical owner and
+life/model fences, and cannot be downgraded by an older op8 receipt.
+
+The renderer verifies that the complete group owns precisely the installed
+local non-head mask and exact authored head partition. A conflict with
+existing proven OV9 action ownership or any incompatible local clip,
+duration/phase, or failed local blend withdraws the whole group to conservative
+fallback. No guest-side script callback, actor movement controller, animation
+event, damage or AI behavior is invoked. This improves the visible actual
+stock global/script animation when the full native source and local asset
+agree; it does not yet replicate additive FX, animation blending weights,
+bone IK/head turns, host movement-controller logic or arbitrary script
+effects. Source regression is checked against the pinned engine; native
+Windows compilation and real two-copy retail playback remain user-run.

@@ -253,8 +253,16 @@ std::optional<native_solved_body::NativeSample> solved_body_observation(const Ha
     auto* r=find(h);if(!r||!r->managed||!r->managed->solved||!r->participant||!exact.managed)return {};
     const auto& s=*r->managed->solved;u64 step{};
     if(!r->participant->body_native_exact(step)||step!=s.step||!r->participant->active_sample_||r->participant->active_sample_->step!=step)return {};
-    const native_solved_body::Sample sample{s.body,s.pitch,s.dimensions,s.wheel_radius,s.velocity,s.body_step,s.step_seconds,s.elapsed_seconds,
+    native_solved_body::Sample sample{s.body,s.pitch,s.dimensions,s.wheel_radius,s.velocity,s.body_step,s.step_seconds,s.elapsed_seconds,
         static_cast<native_solved_body::Stance>(s.stance),s.jumping,s.moving,s.grounded,s.at_wall,s.support_contact,r->participant->active_sample_->path_distance};
+    // The unacknowledged bootstrap body may still be observed for admission,
+    // but no private condition is presented unless its real current role
+    // and actual V6 native condition clock both already exist.
+    const auto ack=endpoint_.native_guest_role_current(lease);
+    if(r->managed->psy_known&&ack&&ack->solved.role==exact.managed->role&&ack->solved.step<=step){
+        const auto actual=profile_psy(*r);
+        if(actual&&actual->has_value())sample.psy_health_bits=**actual;
+    }
     return native_solved_body::valid(sample,step)?std::optional<native_solved_body::NativeSample>{{{exact.managed->role,step},sample}}:std::nullopt;
 }
 void publish_solved_body_observation(const Handle& h,const Lease& lease,const personal::Binding& binding){

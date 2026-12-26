@@ -138,6 +138,46 @@ int main(){
     auto accepted_parts=parts_frame;accepted_parts.sequence=1;accepted_parts.rows.clear();
     CHECK(negotiated.apply(own,accepted_parts,stamp+milliseconds(9000))&&negotiated.projection_rank()==4);
     CHECK(!due(p::Op::subscribe_parts,10000)&&!due(stalker_op,10000));
+    // A real stock global/script body uses the first selected non-head
+    // callback owner, every other actual non-head part, and the head.
+    const auto global=p::capture_cycle(p::creature_clip("norm_escape_0"),.4f,1.3f,1.5f,false,2,true);
+    CHECK(global&&global->grouped);
+    auto global_legs=*global;global_legs.part=3;global_legs.at_ms=350;
+    auto global_aux=*global;global_aux.part=4;global_aux.speed_milli=1000;
+    p::HostRow global_host{3,model,p::Target::other,true,{},global,{*head,global_legs,global_aux}};
+    CHECK(p::valid(global_host)&&p::cycle_only(global_host));
+    const auto prior=p::for_recipient(global_host,identity,true,true,true);
+    CHECK(!prior.cycle&&prior.extra.empty()&&prior.engagement==p::Engagement::other);
+    const auto modern=p::for_recipient(global_host,identity,true,true,true,true);
+    CHECK(modern.cycle==global&&modern.extra==global_host.extra);
+    auto global_frame=p::Frame{p::Op::global_snapshot,scope,5,100,{modern}};
+    const auto global_bytes=p::wire::encode(global_frame);
+    CHECK(global_bytes.size()==p::wire::header+p::wire::cycle_width+1+3*p::wire::part_width);
+    const auto read_global=p::wire::decode(global_bytes.data(),global_bytes.size());
+    CHECK(read_global&&read_global->rows==global_frame.rows);
+    for(std::size_t n=0;n<global_bytes.size();++n)CHECK(!p::wire::decode(global_bytes.data(),n));
+    auto forged_global=global_bytes;forged_global[3]=std::uint8_t(p::Op::parts_snapshot);
+    CHECK(!p::wire::decode(forged_global.data(),forged_global.size()));
+    forged_global=global_bytes;forged_global.back()|=32u;
+    CHECK(!p::wire::decode(forged_global.data(),forged_global.size()));
+    auto incomplete_group=global_frame;incomplete_group.rows[0].extra.erase(incomplete_group.rows[0].extra.begin());
+    CHECK(!p::valid(incomplete_group));
+    incomplete_group=global_frame;incomplete_group.rows[0].extra[1].clip++;
+    CHECK(!p::valid(incomplete_group));
+    incomplete_group=global_frame;incomplete_group.rows[0].extra[1].grouped=false;
+    CHECK(!p::valid(incomplete_group));
+    incomplete_group=global_frame;std::swap(*incomplete_group.rows[0].cycle,incomplete_group.rows[0].extra[1]);
+    CHECK(!p::valid(incomplete_group)); // not the first actual selected owner
+    auto old_body=global_frame;old_body.op=p::Op::parts_snapshot;CHECK(!p::valid(old_body));
+    auto ordinary_latest=parts_frame;ordinary_latest.op=p::Op::global_snapshot;
+    auto modern_ordinary_bytes=p::wire::encode(ordinary_latest);
+    modern_ordinary_bytes[3]=std::uint8_t(p::Op::parts_snapshot);
+    CHECK(modern_ordinary_bytes==parts_bytes); // ordinary op8 remains byte-for-byte unchanged
+    CHECK(newer.apply(own,global_frame,now+milliseconds(700))&&newer.projection_rank()==5);
+    parts_frame.sequence=6;CHECK(!newer.apply(own,parts_frame,now+milliseconds(800)));
+    CHECK(due(p::Op::subscribe_global,10000));retry.sent(p::Op::subscribe_global,stamp+milliseconds(10000));
+    global_frame.sequence=2;CHECK(negotiated.apply(own,global_frame,stamp+milliseconds(10200))&&negotiated.projection_rank()==5);
+    CHECK(!due(p::Op::subscribe_global,11000));
     const auto corrected=p::advance_phase(*leg,.97f,200);CHECK(corrected&&std::abs(*corrected-.13f)<.001f);
     auto stop=*leg;stop.stop=true;const auto terminal=p::advance_phase(stop,.97f,200);CHECK(terminal&&std::abs(*terminal-.97f)<.001f);
     CHECK(!p::advance_phase(*leg,.97f,500)&&!p::advance_phase(*leg,.5f,0));

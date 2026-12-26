@@ -23,6 +23,14 @@ bool Endpoint::request_native_solved_body(const bootstrap::Offer& verified,const
        probe_control_room(p_->remote)&&send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe_path,*current,0,{}, {}}))){
         p_->native_solved_path_requested_at=now;++p_->native_solved_path_attempts;
     }
+    // No psyche telemetry is added to legacy OV8 bytes until this separate
+    // exact current-role subscription succeeds; explicit unknown is proof
+    // of protocol support and stops bounded retries too.
+    if((!last||!last->psyche_protocol)&&p_->native_solved_psy_attempts<4&&
+       (!p_->native_solved_psy_attempts||now-p_->native_solved_psy_requested_at>=std::chrono::milliseconds(500))&&
+       probe_control_room(p_->remote)&&send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe_psy,*current,0,{}, {}}))){
+        p_->native_solved_psy_requested_at=now;++p_->native_solved_psy_attempts;
+    }
     return true;
 }
 bool Endpoint::publish_native_solved_body(const native_solved_body::HostEvidence& proof){
@@ -54,6 +62,8 @@ bool Endpoint::publish_native_solved_body(const native_solved_body::HostEvidence
         if(!probe_control_room(x.first))return false;
         ns::Frame frame{ns::Op::snapshot,*current,s.sent?s.sent->sequence+1:1,sample->solved,sample->sample};
         if(!s.path_requested)frame.sample->path_distance.reset();
+        frame.psyche_protocol=s.psy_requested&&frame.sample->path_distance.has_value();
+        if(!frame.psyche_protocol)frame.sample->psy_health_bits.reset();
         if(!send_bytes(x.first,ns::wire::encode(frame)))return false;
         s.sent=frame;s.sent_at=now;return true;
     }return false;

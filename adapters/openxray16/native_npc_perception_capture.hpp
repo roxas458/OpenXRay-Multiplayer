@@ -29,13 +29,45 @@ inline std::optional<native_npc_perception::CreatureCycle> observe_stalker_pair(
     return native_npc_perception::capture_cycle(token,b->timeCurrent,b->timeTotal,b->speed,b->stop_at_end,std::uint8_t(part+1));
 }
 struct StalkerParts {std::optional<native_npc_perception::CreatureCycle> legs;native_npc_perception::ExtraCycles extra;};
+// Exact actual original play_global_animation mask and first callback
+// owner. A stock script/global selector is never executed by this observer.
+inline StalkerParts observe_stalker_global(const CStalkerAnimationPair& pair,const CStalkerAnimationPair& head,
+    IKinematicsAnimated& anim,IKinematics& bones,visual_overlay::PartMask all,const CAI_Stalker& stalker){
+    namespace np=native_npc_perception;
+    if(!pair.global_animation()||!pair.actual()||!pair.animation().valid()||!pair.blend())return {};
+    const auto motion=pair.animation();
+    const auto body=native_creature_cycle::global_parts(anim,bones);if(!body)return {};
+    const auto token=native_creature_cycle::observed_token(anim,motion);if(!token)return {};
+    // The local asset must be authored as a real stock unpartitioned
+    // animation, not an ordinary torso clip replayed on arbitrary bones.
+    const auto* def=anim.LL_GetMotionDef(motion);if(!def||def->bone_or_part!=BI_NONE)return {};
+    StalkerParts out;
+    for(u16 part=0;part<MAX_PARTS;++part)if(body&(1u<<part)){
+        const auto* b=native_creature_cycle::dominant(anim,part);if(!b||b->motionID!=motion)return {};
+        if(!out.legs){if(b!=pair.blend()||!b->Callback||b->CallbackParam!=&stalker)return {};}
+        else if(b->Callback||b->CallbackParam)return {};
+        const auto actual=np::capture_cycle(token,b->timeCurrent,b->timeTotal,b->speed,b->stop_at_end,std::uint8_t(part+1),true);
+        if(!actual)return {};
+        if(!out.legs)out.legs=actual;else out.extra.push_back(*actual);
+    }
+    const auto h=observe_stalker_pair(head,anim,all);
+    if(!h||visual_overlay::PartMask(1u<<(h->part-1))!=visual_overlay::PartMask(all&~body))return {};
+    out.extra.push_back(*h);
+    std::sort(out.extra.begin(),out.extra.end(),[](const auto& a,const auto& b){return a.part<b.part;});
+    return np::valid_cycles(out.legs,out.extra)?out:StalkerParts{};
+}
 inline StalkerParts observe_stalker_parts(CAI_Stalker& stalker,IKinematicsAnimated& anim,IKinematics& bones){
     namespace np=native_npc_perception;
     const auto all=native_creature_cycle::full_parts(anim,bones);if(!all)return {};
     auto& manager=stalker.animation();
-    // Script/global motion uses a separate native multi-part path. Do not
-    // label even a real concurrently scripted head as ordinary pair state.
-    if(manager.global().animation().valid()||manager.script().animation().valid())return {};
+    // Stock script selection has priority over the global selector. Only
+    // one actual selected owner may be observed; no ordinary fallback from
+    // a partially retired global/script animation.
+    if(manager.global().animation().valid()&&manager.script().animation().valid())return {};
+    if(manager.global().animation().valid())
+        return observe_stalker_global(manager.global(),manager.head(),anim,bones,all,stalker);
+    if(manager.script().animation().valid())
+        return observe_stalker_global(manager.script(),manager.head(),anim,bones,all,stalker);
     StalkerParts out;out.legs=observe_stalker_pair(manager.legs(),anim,all);
     if(auto torso=observe_stalker_pair(manager.torso(),anim,all))out.extra.push_back(*torso);
     if(auto head=observe_stalker_pair(manager.head(),anim,all))out.extra.push_back(*head);

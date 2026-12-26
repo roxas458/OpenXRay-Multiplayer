@@ -55,12 +55,24 @@ inline bool authored_full(IKinematicsAnimated& anim,MotionID motion,Mask all){
     const auto part=def->bone_or_part==BI_NONE?anim.LL_PartID("default"):def->bone_or_part;
     return part<MAX_PARTS&&all==Mask(1u<<part);
 }
-inline Mask target_parts(IKinematicsAnimated& anim,MotionID motion,Mask all,std::uint8_t part){
+// Pinned CStalkerAnimationManager::reload chooses the first installed
+// stock head cycle's actual authored part; the original list starts with
+// head_idle_0. Only rigs with that exact unique installed motion qualify.
+inline Mask global_parts(IKinematicsAnimated& anim,IKinematics& bones){
+    const auto all=full_parts(anim,bones);if(!all)return 0;
+    const auto head=anim.ID_Cycle_Safe("head_idle_0");
+    if(!head.valid()||resolve(anim,np::creature_clip("head_idle_0"))!=head)return 0;
+    const auto* def=anim.LL_GetMotionDef(head);if(!def||def->bone_or_part>=MAX_PARTS)return 0;
+    const auto head_part=Mask(1u<<def->bone_or_part);
+    return all&head_part?Mask(all&~head_part):Mask{};
+}
+inline Mask target_parts(IKinematicsAnimated& anim,IKinematics& bones,MotionID motion,Mask all,std::uint8_t part,bool grouped){
     if(!part)return authored_full(anim,motion,all)?all:Mask{};
     if(part>MAX_PARTS||!motion.valid())return 0;
     const auto mask=Mask(1u<<(part-1));const auto* def=anim.LL_GetMotionDef(motion);
     // Exact local authored ordinary part, not a peer-defined bone mask or
     // an animation name interpreted as a guessed humanoid body state.
+    if(grouped)return def&&def->bone_or_part==BI_NONE&&(global_parts(anim,bones)&mask)?mask:Mask{};
     return (all&mask)&&def&&def->bone_or_part==part-1?mask:Mask{};
 }
 inline const CBlend* dominant(IKinematicsAnimated& anim,u16 part){
@@ -89,7 +101,7 @@ inline std::optional<np::CreatureCycle> observe(IKinematicsAnimated& anim,IKinem
 // Owned by a detached native renderer rig only. Never retain a CBlend pointer,
 // invoke host callbacks/animation signals, create a game object, or call AI.
 class Playback final {
-    std::uint64_t token_{};MotionID motion_;std::uint8_t part_{};Mask parts_{},resolved_parts_{};std::uint32_t corrected_{};bool active_{},retired_{};
+    std::uint64_t token_{};MotionID motion_;std::uint8_t part_{};Mask parts_{},resolved_parts_{};std::uint32_t corrected_{};bool active_{},retired_{},grouped_{};
     void retire(IKinematicsAnimated& anim){
         if(active_){retired_=true;for(u16 part=0;part<MAX_PARTS;++part)if(parts_&(1u<<part))anim.LL_CloseCycle(part,1);}
         active_=false;parts_=0;corrected_=0;
@@ -110,10 +122,10 @@ public:
     Mask active_parts()const noexcept{return active_?parts_:Mask{};}
     bool take_retirement()noexcept{const bool out=retired_;retired_=false;return out;}
     bool update(IKinematicsAnimated& anim,IKinematics& bones,const np::CreatureCycle* cycle,std::uint32_t sequence,std::uint16_t known_age_ms,u32 frame,Mask forbidden=0){
-        if(!cycle||!sequence||!np::valid(*cycle)){retire(anim);token_=0;part_=0;motion_={};resolved_parts_=0;return false;}
-        if(token_!=cycle->clip||part_!=cycle->part){
-            retire(anim);token_=cycle->clip;part_=cycle->part;motion_=resolve(anim,token_);
-            resolved_parts_=target_parts(anim,motion_,full_parts(anim,bones),part_);
+        if(!cycle||!sequence||!np::valid(*cycle)){retire(anim);token_=0;part_=0;grouped_=false;motion_={};resolved_parts_=0;return false;}
+        if(token_!=cycle->clip||part_!=cycle->part||grouped_!=cycle->grouped){
+            retire(anim);token_=cycle->clip;part_=cycle->part;grouped_=cycle->grouped;motion_=resolve(anim,token_);
+            resolved_parts_=target_parts(anim,bones,motion_,full_parts(anim,bones),part_,grouped_);
         }
         if(!motion_.valid())return false;
         const auto parts=resolved_parts_;
@@ -160,6 +172,9 @@ public:
 // in a separate pass first. No additional gameplay or AI animation authority.
 class PlaybackSet final {
     std::array<Playback,MAX_PARTS+1> lanes_{};
+    // This PlaybackSet belongs only to one fixed loaded renderer model.
+    // Avoid re-indexing every installed motion on every visual tick.
+    bool grouped_layout_checked_{};Mask grouped_all_{},grouped_body_{};std::uint32_t rejected_group_sequence_{};
 public:
     bool active()const noexcept{return active_parts()!=0;}
     Mask active_parts()const noexcept{
@@ -179,12 +194,38 @@ public:
             if(cycle)requested[cycle->part]=cycle;
             for(const auto& actual:others)requested[actual.part]=&actual;
         }
+        // Global/script body is one native observation of all installed
+        // non-head parts and the separate actual head. If the recipient rig,
+        // another proven OV9 action, or any native local phase disagrees,
+        // withdraw the WHOLE group rather than play an arbitrary subset.
+        const bool grouped=cycle&&np::valid(*cycle)&&cycle->grouped&&requested[cycle->part];
+        Mask all=0;
+        if(grouped){
+            if(!grouped_layout_checked_){
+                grouped_all_=full_parts(anim,bones);grouped_body_=global_parts(anim,bones);
+                grouped_layout_checked_=true;
+            }
+            all=grouped_all_;Mask grouped_parts=0,all_requested=0;
+            for(const auto* part:requested)if(part){
+                const auto mask=Mask(1u<<(part->part-1));all_requested=Mask(all_requested|mask);
+                if(part->grouped)grouped_parts=Mask(grouped_parts|mask);
+            }
+            if((sequence&&sequence==rejected_group_sequence_)||!all||all_requested!=all||!grouped_parts||
+               grouped_parts!=grouped_body_||(all&forbidden))requested.fill(nullptr);
+        }
         // Withdraw absent/invalid old owners before any new blend. This
         // also handles transition to/from the full-creature single part.
         for(std::size_t n=0;n<lanes_.size();++n)if(!requested[n])
             (void)lanes_[n].update(anim,bones,nullptr,sequence,known_age_ms,frame,forbidden);
         for(std::size_t n=0;n<lanes_.size();++n)if(requested[n])
             (void)lanes_[n].update(anim,bones,requested[n],sequence,known_age_ms,frame,forbidden);
+        if(grouped&&active_parts()!=all){
+            // A failed complete group must not recreate and retire every
+            // other valid local part on every render frame. Retry only on
+            // a new actual receipt (including when OV9 ownership changes).
+            rejected_group_sequence_=sequence;
+            for(auto& lane:lanes_)(void)lane.update(anim,bones,nullptr,sequence,known_age_ms,frame,forbidden);
+        }else if(!grouped)rejected_group_sequence_=0;
         return active();
     }
 };

@@ -715,6 +715,27 @@ int main(int argc,char** argv)try{
     wait("old display press after withdrawal",[&]{pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::fire_pm);});
     wait("withdrawn capability definitive denial",[&]{pump();const auto value=action_view(*a);return value&&value->status==na::Status::denied&&!(value->capabilities&na::fire_pm_cap);});
     CHECK(discharges==2&&!host.handle_native_guest_action(*a->lease,consume));
+    // A native callback reporting an inconsistent committed result might
+    // have already changed state. It is not a no-effect denial and cannot
+    // permit another dialogue or inventory mutation on this live role.
+    CHECK(host.enable_native_guest_dialogue_host());
+    wait("fresh role dialogue subscription for malformed terminal check",[&]{pump();(void)a->ep.subscribe_native_guest_dialogue(*a->offer,fox,a->grant,*a->local);
+        const auto v=a->ep.native_guest_dialogue_view(*a->offer,fox,a->grant,*a->local);return v&&v->status==nd::Status::idle;});
+    const nd::Contact final_contact{41,npc.story,npc.id,npc.name};
+    wait("exact visit for inconsistent commit",[&]{pump();return a->ep.submit_native_guest_dialogue(*a->offer,fox,a->grant,*a->local,nd::Verb::begin,0,0);});
+    wait("exact offered row before inconsistent commit",[&]{pump();return host.handle_native_guest_dialogue(*a->lease,[&](const nd::Accepted& req){
+        CHECK(req.request().verb==nd::Verb::begin);return nd::Outcome{nd::Status::offered,final_contact,303,{"One genuine choice"},{},{}};});});
+    wait("visible exact offered row",[&]{pump();const auto v=a->ep.native_guest_dialogue_view(*a->offer,fox,a->grant,*a->local);return v&&v->token==303;});
+    wait("one original selected row",[&]{pump();return a->ep.submit_native_guest_dialogue(*a->offer,fox,a->grant,*a->local,nd::Verb::choose,303,0);});
+    unsigned inconsistent_commits=0;
+    wait("inconsistent synchronous committed owner result",[&]{pump();return host.handle_native_guest_dialogue(*a->lease,[&](const nd::Accepted& req){
+        CHECK(req.request().verb==nd::Verb::choose&&req.request().token==303);++inconsistent_commits;
+        return nd::Outcome{nd::Status::committed,final_contact,0,{},"Different reported choice","Done"};});});
+    wait("terminal recovery not no-effect denial",[&]{pump();const auto v=a->ep.native_guest_dialogue_view(*a->offer,fox,a->grant,*a->local);return v&&v->status==nd::Status::recovery;});
+    CHECK(inconsistent_commits==1&&host.take_native_guest_dialogue_events().empty()&&
+        !a->ep.submit_native_guest_dialogue(*a->offer,fox,a->grant,*a->local,nd::Verb::begin,0,0)&&
+        !a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::use_medkit)&&
+        !host.handle_native_guest_dialogue(*a->lease,[&](const nd::Accepted&){++inconsistent_commits;return nd::Outcome{};}));
     // An ambiguous local provisioning list must fail closed instead of
     // creating duplicate entitlements or retaining a previous pair.
     CHECK(!host.enable_observer_party_actions_host({fox,fox}));
