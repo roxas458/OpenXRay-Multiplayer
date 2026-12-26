@@ -1881,8 +1881,9 @@ bool conversation_update_managed(Endpoint& endpoint,const observer_control::Leas
         // Only actual accepted typed speech is displayed; canonical quest
         // progress travels in the already verified shared journal, not a card.
         for(auto& line:endpoint.take_native_guest_dialogue_events()){
-            dialogue_hud::say(dialogue_feed::make("P"+std::to_string(line.speaker),line.contact.npc,line.selected,false));
-            if(!line.npc_reply.empty())dialogue_hud::push(line.contact.npc+": "+line.npc_reply);
+            auto speaker=endpoint.dialogue_speaker_name(line);
+            if(speaker.empty())speaker="P"+std::to_string(line.speaker);
+            dialogue_hud::say(dialogue_feed::make(speaker,line.contact.npc,line.selected,false,line.npc_reply));
         }
         return true;
     }catch(...){conversation_cancel_managed(lease);return false;}

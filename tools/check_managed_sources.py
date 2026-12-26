@@ -85,6 +85,7 @@ CHECKS = (
     ("check_native_quest_markers.py", "positional"),
     ("check_managed_party_radar.py", ""),
     ("check_native_player_names.py", ""),
+    ("check_managed_dialogue_feed.py", ""),
     ("check_native_party_sleep.py", ""),
     ("check_native_guest_pickup_transport.py", ""),
     ("check_native_guest_weapon_transport.py", ""),

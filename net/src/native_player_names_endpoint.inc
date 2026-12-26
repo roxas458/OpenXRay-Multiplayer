@@ -41,3 +41,22 @@ std::string Endpoint::native_managed_player_name(const observer_control::Lease& 
     }
     return {};
 }
+
+// Host-only presentation of an already accepted original dialogue event.
+// A speaker ID is not a visual/grant ID. Never attribute old speech to
+// a replacement role or infer a name from the recipient's ACK.
+std::string Endpoint::dialogue_speaker_name(const native_guest_dialogue::Event& event)const{
+    namespace nd=native_guest_dialogue;namespace nr=native_guest_role;
+    if(!p_->server||!nd::valid(event)||event.speaker!=event.ack.scope.token.peer)return {};
+    const auto now=Clock::now();
+    for(const auto& entry:p_->probes){
+        const auto& source=entry.second;if(!source.control)continue;
+        const auto& lease=source.control->lease;
+        if(!lease.alive()||!(event.speaker==lease.peer())||!(event.ack.scope.token==lease.offer().token))continue;
+        const auto ack=p_->dialogue_host_ack(entry.first,source,now);
+        if(ack&&nr::follows(event.ack.scope,ack->scope)&&event.ack.solved.role==ack->solved.role&&
+            event.ack.sequence<=ack->sequence&&event.ack.solved.step<=ack->solved.step)
+            return native_managed_player_name(lease);
+    }
+    return {};
+}

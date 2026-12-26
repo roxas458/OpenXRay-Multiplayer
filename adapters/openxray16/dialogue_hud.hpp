@@ -146,6 +146,7 @@ inline void draw(IUIShader& shader){
   const auto& s=it->line;
   append(s.player+"  >  "+s.npc,0xf4daa1u,a,2);
   append(s.phrase,0xfffcf0u,a,4);
+  if(!s.npc_reply.empty())append(s.npc+": "+s.npc_reply,0xaccfc6u,a,3);
   if(s.local)append(journal_view::tr(ru,"Local conversation",u8"Личный диалог"),0x9db6b0u,a,1);
  }
  for(const auto& notice:data->notices){auto a=dialogue_view::Notices::alpha(notice,stamp);if(a)append(notice.text,0xd7deccu,a,2);}

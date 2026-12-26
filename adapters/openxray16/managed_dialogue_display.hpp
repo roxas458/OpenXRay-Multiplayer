@@ -18,8 +18,8 @@ inline void draw(managed_dialogue_panel::Panel& panel){
     float y=20.f;const auto top=float(Device.dwHeight)*.42f;
     font->SetColor(0xffe6d9ba);
     // Verified accepted speech only, never local optimistic button text.
-    for(const auto& row:panel.lines()){
-        const auto& e=row.event;
+    for(auto it=panel.lines().rbegin();it!=panel.lines().rend();++it){
+        const auto& e=it->event;
         line("P"+std::to_string(e.speaker)+" > "+e.contact.npc+": "+e.selected,y,top);
         if(!e.npc_reply.empty())line(e.contact.npc+": "+e.npc_reply,y,top);
     }
