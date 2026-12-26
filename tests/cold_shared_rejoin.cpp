@@ -29,10 +29,10 @@ int main(){
     auto first_image=party_disk::capture(first_header.data(),first_bytes.data(),first_bytes.size());CHECK(first_image);
     constexpr char first_slot[]="original_first_campaign_stock";
     pi::LoadedWitness first_reader;
-    CHECK(first_reader.begin(first_slot,first_image->bytes.data(),first_image->bytes.size()));
+    CHECK(first_reader.begin(first_slot,first_image->bytes.data(),first_image->bytes.size(),{41,0}));
     const dropin_lineage::State first_mark{dropin_lineage::Kind::marked,*campaign};
-    CHECK(first_reader.finish(first_slot,first_mark,world,level,0));
-    const auto first_loaded=first_reader.current(first_mark,world,level,0);CHECK(first_loaded);
+    CHECK(first_reader.finish(first_slot,first_mark,world,level,0,{41,1}));
+    const auto first_loaded=first_reader.current(first_mark,world,level,0,{41,1});CHECK(first_loaded);
     const hor::StockFacts first_facts{first_loaded->world,first_loaded->campaign,first_loaded->key,first_loaded->actor};
     int first_server,first_scene,first_story,first_actor;
     const hor::Context first_live{{&first_server,&first_scene,&first_story,&first_actor,world,1,level,1,0,0},profile,transfer,true,personal::StarterKit::managed_armed};
@@ -81,10 +81,10 @@ int main(){
     const auto source_file=saves/"oxrmp_cp_152_7_7_7.scop";
     CHECK(checkpoint_file::verify(source_file,header,old_data.data(),old_data.size()));
     pi::LoadedWitness reader;
-    CHECK(reader.begin("oxrmp_cp_152_7_7_7",old_image->bytes.data(),old_image->bytes.size()));
+    CHECK(reader.begin("oxrmp_cp_152_7_7_7",old_image->bytes.data(),old_image->bytes.size(),{42,1}));
     const dropin_lineage::State marked{dropin_lineage::Kind::marked,*campaign};
-    CHECK(reader.finish("oxrmp_cp_152_7_7_7",marked,world,level,0));
-    const auto loaded=reader.current(marked,world,level,0);CHECK(loaded&&resident_inventory::same_checkpoint(loaded->key,old_key));
+    CHECK(reader.finish("oxrmp_cp_152_7_7_7",marked,world,level,0,{42,2}));
+    const auto loaded=reader.current(marked,world,level,0,{42,2});CHECK(loaded&&resident_inventory::same_checkpoint(loaded->key,old_key));
     const hor::StockFacts fact{loaded->world,loaded->campaign,loaded->key,loaded->actor};
     int server,scene,story,actor;
     const hor::Context live{{&server,&scene,&story,&actor,world,1,level,1,0,0},profile,transfer,true};

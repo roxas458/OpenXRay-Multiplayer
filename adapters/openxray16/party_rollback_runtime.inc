@@ -89,6 +89,10 @@ dropin_lineage::State loaded_lineage{};
 // actual new game may clear it.
 bool loaded_registry_bad=false;
 pending_inventory::LoadedWitness private_loaded; // survives transport reset during the actual stock load
+pending_inventory::ReaderWorld native_reader_world() noexcept{
+    const auto* scene=g_pGameLevel?static_cast<const void*>(&Level()):nullptr;
+    return {private_route_native::scene_serial(scene),managed_scripted_emission::native_load_serial()};
+}
 // Unlike Runtime (which dies with the old transport), this receipt carries
 // only scalar native scene/session identities, selected slot, verified loaded
 // key and independent group. Its local console dispatch tag cannot be sent.
@@ -457,7 +461,9 @@ std::optional<pending_inventory::LoadedCheckpoint> host_loaded_checkpoint() noex
     using namespace impl;
     try{
         const auto live=host_writer_scope();if(loaded_registry_bad||!live.valid()||live.members.size()!=1)return {};
-        return private_loaded.current(loaded_lineage,live.world,live.level,live.actor);
+        const auto* sim=ai().get_alife();const auto* actor=sim?sim->graph().actor():nullptr;
+        if(!actor||!actor->m_bALifeControl||actor->ID!=live.actor||sim->objects().object(actor->ID,true)!=actor)return {};
+        return private_loaded.current(loaded_lineage,live.world,live.level,live.actor,native_reader_world());
     }catch(...){return {};}
 }
 // Only the actual untagged Local QuickLoad handler initiates this request.
@@ -1036,7 +1042,7 @@ bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged
     private_loaded.clear();
     const auto* role=menu_session::launch_value("OXRMP_MODE");
     // Stock loading may occur before the shared host endpoint is ready.
-    const bool native_input=private_input&&dropin_local::opt_in()&&role&&!std::strcmp(role,"host")&&private_loaded.begin(slot,bytes,n);
+    const bool native_input=private_input&&dropin_local::opt_in()&&role&&!std::strcmp(role,"host")&&private_loaded.begin(slot,bytes,n,native_reader_world());
     // Title/cold host load is a native read with no prior live network owner.
     // It may be a selected older save; absence of a session is NOT permission
     // to use the newest disk candidate. Require the exact existing group
@@ -1075,16 +1081,20 @@ void loaded(const char* slot,const party_disk::Pinned& bytes,bool matched) noexc
     try{
         const auto* sim=ai().get_alife();const auto* graph=ai().get_game_graph();
         const auto* actor=sim?sim->graph().actor():nullptr;
-        if(loaded_registry_bad||!actor||!graph||!graph->valid_vertex_id(actor->m_tGraphID))private_loaded.clear();
+        // A complete read witness is itself durable admission evidence.
+        // Never install it before proving actual canonical ALife ownership:
+        // refusing only the local `actual` copy left stale complete_ available
+        // to startup_source() by reused world/actor ID on a later frame.
+        if(loaded_registry_bad||!actor||!graph||!actor->m_bALifeControl||sim->objects().object(actor->ID,true)!=actor||!graph->valid_vertex_id(actor->m_tGraphID))private_loaded.clear();
         else{
             const auto& levels=graph->header().levels();const auto at=levels.find(graph->vertex(actor->m_tGraphID)->level_id());
             const char* name=at==levels.end()?nullptr:at->second.name().c_str();
             if(!name||!*name)private_loaded.clear();
             else{
                 const auto world=campaign_world::capture();const auto level=campaign_level_id(std::string("openxray16:")+name);
-                private_loaded.finish(slot,loaded_lineage,world,level,actor->ID);
-                if(actor->m_bALifeControl&&sim->objects().object(actor->ID,true)==actor){
-                    actual=private_loaded.current(loaded_lineage,world,level,actor->ID);
+                const auto reader=native_reader_world();
+                if(private_loaded.finish(slot,loaded_lineage,world,level,actor->ID,reader)){
+                    actual=private_loaded.current(loaded_lineage,world,level,actor->ID,reader);
                     if(actual){destination=name;loaded_graph=actor->m_tGraphID;loaded_node=actor->m_tNodeID;}
                 }
             }
@@ -1214,7 +1224,7 @@ void tick(){
             if(r.manual_rejoin->expired(t)){
                 r.manual_rejoin.reset();native::ordinary_load_actor(matching_host_actor());
             }else if(const auto ctx=observer_context(true)){
-                const auto loaded=private_loaded.current(loaded_lineage,ctx->owner.world,ctx->owner.level,ctx->owner.actor_id);
+                const auto loaded=private_loaded.current(loaded_lineage,ctx->owner.world,ctx->owner.level,ctx->owner.actor_id,native_reader_world());
                 if(loaded&&private_owner_retired()&&observer_life(g_actor->GetfHealth())==host_only_rollback::Life::alive&&
                    r.manual_rejoin->restore(*ctx,{loaded->world,loaded->campaign,loaded->key,loaded->actor},t)){
                     r.rejoin_until=t+managed_rejoin_timing::host_export_ms;native::ordinary_load_actor(true);

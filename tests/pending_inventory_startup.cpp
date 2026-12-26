@@ -14,15 +14,27 @@ int main(){
     const auto level=campaign_level_id(profile.adapter);const dropin_lineage::State lineage{dropin_lineage::Kind::marked,campaign};
     std::array<std::uint32_t,4> image{{UINT32_MAX,7,500,91}};
     pi::LoadedWitness witness;
-    CHECK(!witness.current(lineage,world,level,2));
-    CHECK(witness.begin("world.scop",image.data(),sizeof(image))&&!witness.current(lineage,world,level,2)); // pre-load is not proof
-    CHECK(!witness.finish("different.scop",lineage,world,level,2));
-    CHECK(!witness.current(lineage,world,level,2));
-    CHECK(witness.begin("world.scop",image.data(),sizeof(image)));
-    CHECK(witness.finish("world.scop",lineage,world,level,2));
-    CHECK(!witness.current({dropin_lineage::Kind::marked,{1,2}},world,level,2));
-    CHECK(!witness.current(lineage,{{11,12},{31,32}},level,2)&&!witness.current(lineage,world,level,3));
-    auto loaded=witness.current(lineage,world,level,2);CHECK(loaded&&loaded->key.receipt==checkpoint_file::fingerprint(image.data(),sizeof(image)));
+    const pi::ReaderWorld before{41,0},after{41,1};
+    CHECK(!witness.current(lineage,world,level,2,after));
+    CHECK(!witness.begin("world.scop",image.data(),sizeof(image),{0,0}));
+    CHECK(witness.begin("world.scop",image.data(),sizeof(image),before)&&!witness.current(lineage,world,level,2,after)); // pre-load is not proof
+    CHECK(!witness.finish("different.scop",lineage,world,level,2,after));
+    CHECK(!witness.current(lineage,world,level,2,after));
+    // Same actor ID/world after an unrelated scene or without exactly the
+    // original reader's next stock completion cannot become a loaded group.
+    CHECK(witness.begin("world.scop",image.data(),sizeof(image),before));
+    CHECK(!witness.finish("world.scop",lineage,world,level,2,{42,1}));
+    CHECK(!witness.current(lineage,world,level,2,after));
+    CHECK(witness.begin("world.scop",image.data(),sizeof(image),before));
+    CHECK(!witness.finish("world.scop",lineage,world,level,2,before));
+    CHECK(witness.begin("world.scop",image.data(),sizeof(image),before));
+    CHECK(!witness.finish("world.scop",lineage,world,level,2,{41,2}));
+    CHECK(witness.begin("world.scop",image.data(),sizeof(image),before));
+    CHECK(witness.finish("world.scop",lineage,world,level,2,after));
+    CHECK(!witness.current({dropin_lineage::Kind::marked,{1,2}},world,level,2,after));
+    CHECK(!witness.current(lineage,{{11,12},{31,32}},level,2,after)&&!witness.current(lineage,world,level,3,after));
+    CHECK(!witness.current(lineage,world,level,2,{42,1})&&!witness.current(lineage,world,level,2,{41,2}));
+    auto loaded=witness.current(lineage,world,level,2,after);CHECK(loaded&&loaded->reader==after&&loaded->key.receipt==checkpoint_file::fingerprint(image.data(),sizeof(image)));
     namespace fs=std::filesystem;
     auto dir=fs::temp_directory_path()/("oxrmp-private-startup-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     CHECK(fs::create_directory(dir));struct Clean{fs::path d;~Clean(){std::error_code e;fs::remove_all(d,e);}}clean{dir};
@@ -47,6 +59,6 @@ int main(){
     auto mismatched=source;mismatched.key.receipt++;
     CHECK(pi::capture_startup(pi::Approval::returning,false,mismatched,std::nullopt).state==pc::CaptureState::blocked);
     CHECK(pi::capture_startup(pi::Approval::first,false,mismatched,std::nullopt).state==pc::CaptureState::blocked);
-    witness.clear();CHECK(!witness.current(lineage,world,level,2)); // published/new level cannot fallback to old load
+    witness.clear();CHECK(!witness.current(lineage,world,level,2,after)); // published/new level cannot fallback to old load
     std::cout<<"private startup: verified native load, exact offline group, first namespace and returning fail closed passed\n";
 }

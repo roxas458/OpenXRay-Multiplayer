@@ -87,15 +87,15 @@ int main(int argc,char** argv){
     IReader r(const_cast<std::uint8_t*>(pin->bytes.data()),pin->bytes.size());
     CHECK(CSavedGameWrapper::valid_saved_game(r)); // exact stock reader consumes the first two header fields
     CHECK(restore.input(command->slot.c_str(),r.begin(),r.length(),true));
-    pending_inventory::LoadedWitness witness;CHECK(witness.begin(command->slot.c_str(),r.begin(),r.length()));
+    pending_inventory::LoadedWitness witness;CHECK(witness.begin(command->slot.c_str(),r.begin(),r.length(),{9,3}));
     const auto source_count=r.r_u32();CHECK(source_count==n);
     std::vector<std::uint8_t> raw(source_count);
     CHECK(rtc_decompress(raw.data(),source_count,r.pointer(),r.length()-3*sizeof(u32))==source_count&&!std::memcmp(raw.data(),w.pointer(),n));
     auto label=dropin_lineage::inspect(raw.data(),raw.size());CHECK(label.kind==dropin_lineage::Kind::marked&&label.id==*campaign);
     // The following graph/world and replacement actor facts are a fixture, not
     // a real stock ALife restart. Production gets them only after native load.
-    CHECK(witness.finish(command->slot.c_str(),label,world,level,owner.actor_id));
-    auto stock=witness.current(label,world,level,owner.actor_id);CHECK(stock);
+    CHECK(witness.finish(command->slot.c_str(),label,world,level,owner.actor_id,{9,4}));
+    auto stock=witness.current(label,world,level,owner.actor_id,{9,4});CHECK(stock);
     CHECK(restore.stock_loaded(command->slot.c_str(),pin,{stock->world,stock->campaign,stock->key,stock->actor}));
     CHECK(restore.event_ended(111));
     int restored_story,restored_actor;auto replacement=live;replacement.owner.story=&restored_story;replacement.owner.actor=&restored_actor;replacement.owner.world_epoch=0;

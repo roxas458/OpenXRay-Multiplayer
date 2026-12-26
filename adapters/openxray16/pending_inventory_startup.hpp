@@ -8,34 +8,42 @@
 namespace oxrmp::pending_inventory {
 // Only the trusted native load callbacks feed these facts. Header and digest
 // identify the exact stock bytes; the proof is not exposed as a network token.
-struct LoadedCheckpoint {personal::CheckpointKey key;personal::Guid campaign{};party_profile::World world{};std::uint16_t actor=UINT16_MAX;};
+// Read identity is tied to actual CLevel birth and the completed stock
+// ALife load serial, never to the replaceable Endpoint generation or a
+// borrowed old CActor pointer. The first loader may start at serial zero.
+struct ReaderWorld {
+    std::uint64_t scene{},load{};
+    bool operator==(const ReaderWorld& b)const noexcept{return scene==b.scene&&load==b.load;}
+};
+struct LoadedCheckpoint {personal::CheckpointKey key;personal::Guid campaign{};party_profile::World world{};std::uint16_t actor=UINT16_MAX;ReaderWorld reader{};};
 class LoadedWitness final{
-    struct Pending{std::string slot;std::uint64_t receipt{},size{};};
+    struct Pending{std::string slot;std::uint64_t receipt{},size{};ReaderWorld before;};
     std::optional<Pending> pending_;std::optional<LoadedCheckpoint> complete_;
 public:
     void clear()noexcept{pending_.reset();complete_.reset();}
-    bool begin(const char* slot,const void* bytes,std::size_t n)noexcept{
+    bool begin(const char* slot,const void* bytes,std::size_t n,ReaderWorld before)noexcept{
         clear();
         try{
-            if(!slot||!bytes||!checkpoint_size::valid_image(n))return false;
+            if(!slot||!bytes||!checkpoint_size::valid_image(n)||!before.scene||before.load==UINT64_MAX)return false;
             const std::string_view name(slot);if(name.empty()||name.size()>128)return false;
             checkpoint_file::Header h{};std::memcpy(h.data(),bytes,sizeof(h));
             if(h[0]!=UINT32_MAX||h[1]!=7||!h[2]||h[2]>512u*1024u*1024u)return false;
             const auto receipt=checkpoint_file::fingerprint(bytes,n);if(!receipt)return false;
-            pending_=Pending{std::string(name),receipt,n};return true;
+            pending_=Pending{std::string(name),receipt,n,before};return true;
         }catch(...){clear();return false;}
     }
     bool finish(const char* slot,const dropin_lineage::State& lineage,const party_profile::World& world,
-                std::uint64_t level,std::uint16_t actor)noexcept{
+                std::uint64_t level,std::uint16_t actor,ReaderWorld after)noexcept{
         auto pending=std::move(pending_);clear();
         if(!pending||!slot||pending->slot!=slot||lineage.kind!=dropin_lineage::Kind::marked||lineage.id==personal::Guid{}||
-           !world.valid()||!level||actor==UINT16_MAX)return false;
-        complete_=LoadedCheckpoint{{level,pending->receipt,pending->size},lineage.id,world,actor};return true;
+           !world.valid()||!level||actor==UINT16_MAX||!after.load||after.load==UINT64_MAX||
+           pending->before.scene!=after.scene||after.load!=pending->before.load+1)return false;
+        complete_=LoadedCheckpoint{{level,pending->receipt,pending->size},lineage.id,world,actor,after};return true;
     }
     std::optional<LoadedCheckpoint> current(const dropin_lineage::State& lineage,const party_profile::World& world,
-                                             std::uint64_t level,std::uint16_t actor)const noexcept{
+                                             std::uint64_t level,std::uint16_t actor,ReaderWorld live)const noexcept{
         if(!complete_||lineage.kind!=dropin_lineage::Kind::marked||lineage.id!=complete_->campaign||!(world==complete_->world)||
-           level!=complete_->key.level||actor!=complete_->actor)return {};
+           level!=complete_->key.level||actor!=complete_->actor||!(complete_->reader==live))return {};
         return complete_;
     }
 };

@@ -19,7 +19,17 @@ publish=between(rollback,"bool publish_local()","void host_save_completed()")
 ordered(publish,"if(!exact_native_witness)","r.manual_rejoin->pristine_first()","observer_context()","host_loaded_checkpoint()","publication_current(",
         "personal_checkpoint_native::seal(","dropin_local::publish(","unused_sealed()","await_first(")
 loaded=between(rollback,"void loaded(","void event_ended(")
-ordered(loaded,"private_loaded.finish(","private_loaded.current(","private_route_native::loaded_checkpoint(",
+# World GUID and a stock actor ID are reusable. Native reader proof must
+# not remain complete if actual canonical ALife membership failed, or be
+# accepted by a later Level birth / completed stock load.
+witness=read("adapters/openxray16/pending_inventory_startup.hpp")
+assert "struct ReaderWorld" in witness and "ReaderWorld reader" in witness
+ordered(witness,"bool begin(","!before.scene","pending_=Pending{", "bool finish(", "pending->before.scene!=after.scene", "after.load!=pending->before.load+1", "complete_=LoadedCheckpoint", "std::optional<LoadedCheckpoint> current(", "complete_->reader==live")
+assert "ReaderWorld native_reader_world()" in rollback
+ordered(reader,"private_loaded.begin(slot,bytes,n,native_reader_world())","!tagged","!native::session_ready()")
+current=between(rollback,"std::optional<pending_inventory::LoadedCheckpoint> host_loaded_checkpoint()", "void manual_load_requested(")
+ordered(current,"sim->graph().actor()","!actor->m_bALifeControl","sim->objects().object(actor->ID,true)!=actor","private_loaded.current(","native_reader_world()")
+ordered(loaded,"managed_emission_native_history_loaded()", "actor->m_bALifeControl", "sim->objects().object(actor->ID,true)!=actor", "private_loaded.finish(","private_loaded.current(","private_route_native::loaded_checkpoint(",
         "if(cold_load)","launch_value(","scene_serial(","private_route_native::arrival_rejoin_waiting()",
         "Profile target","cold_load->loaded(")
 returned=between(rollback,"void manual_cross_load_returned(","std::optional<personal_checkpoint_native::Capture> manual_rejoin_capture(")
@@ -65,4 +75,9 @@ disk=between(recovery,"bool disk_exact()","bool exact_stock(")
 ordered(disk,"safe_dir(","ordinary(file,false)","hard_link_count(file)==1","equal_bytes(")
 authorize=between(recovery,"bool authorize(","party_disk::Pinned loading(")
 ordered(authorize,"exact_dead(live,life)","disk_exact()","Phase::authorized")
+# Extracted writer-guard fixture uses the actual first-wave book, not a
+# silently missing declaration or optimistic stub after recent integration.
+fixture=read("tests/native_managed_checkpoint_guard.inc")
+assert '#include "managed_scripted_first_wave.hpp"' in fixture
+ordered(fixture,"first_wave_book().born(wave)","party_rollback::native_write_blocked()", "native::host=false", "native::host=true", "!se::first_wave_book().end(wave.serial,wave.world.scene+1", "first_wave_book().end(wave.serial,wave.world.scene,wave.world.load)")
 print("COLD_SHARED_REJOIN_SOURCE_OK actual cold reader/scene, exact prior group or explicit pristine first, one exclusive writer; no guest mint")

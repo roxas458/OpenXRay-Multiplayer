@@ -1,6 +1,7 @@
 #include "host_only_recovery.hpp"
 #include "native_guest_motion.hpp"
 #include "managed_scripted_emission.hpp"
+#include "managed_scripted_first_wave.hpp"
 #include "managed_clock_change_native.hpp"
 #include "managed_sleep_state.hpp"
 #include "managed_sleep_story.hpp"
@@ -216,6 +217,18 @@ int main(int argc,char** argv){
     CHECK(!se::psychic_ledger().begin(reopened));
     se::native_load_completed(); // verified stock reconstruction double
     CHECK(!se::checkpoint_faulted()&&!r.managed_frozen);
+    // A real first-wave stage is not a durable profile field. Its save
+    // interlock remains while the observer socket disappears, until exact
+    // original end or the actual subsequent stock reader resets this stage.
+    const se::WaveBirth wave{{owner.epoch,owner.level,owner.world_epoch,9,se::native_load_serial()},1,120,119,120,10000,500.f};
+    CHECK(se::first_wave_book().born(wave));
+    CHECK(party_rollback::native_write_blocked()&&party_rollback::native_sleep_preflight_blocked()&&registry.verifies==0);
+    native::host=false;
+    CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);native::host=true;
+    CHECK(!se::first_wave_book().end(wave.serial,wave.world.scene+1,wave.world.load));
+    CHECK(party_rollback::native_write_blocked());
+    CHECK(se::first_wave_book().end(wave.serial,wave.world.scene,wave.world.load));
+    CHECK(!se::first_wave_book().checkpoint_blocked());
     loaded_registry_bad=true;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);
     loaded_registry_bad=false;
     pending_inventory::world_drop_pending=true;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);
