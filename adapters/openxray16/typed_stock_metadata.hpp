@@ -103,6 +103,25 @@ inline std::optional<std::vector<std::string>> unlock_names(const CUIXml& xml,CO
     if(!node||xml.IsErrored()||!id(expected)||!same_text(xml.ReadAttrib(node,"id",nullptr),expected))return {};
     return sequence(xml,node,"dialog");
 }
+// Exact actual installed index lookup. Distinguish no row from an absent
+// catalogue, malformed index, duplicate selected ID, or conflicting native
+// lookup. GetById is never called on an uninitialized vector.
+struct InfoCatalogue{
+    const void* identity{};std::size_t count{};const ITEM_DATA* row{};
+    bool operator==(const InfoCatalogue& b)const{return std::tie(identity,count,row)==std::tie(b.identity,b.count,b.row);}
+};
+template<class Catalogue>std::optional<InfoCatalogue> info_catalogue(const std::string& flag){
+    const auto* identity=Catalogue::OXRMP_IndexIdentity();const auto count=Catalogue::OXRMP_IndexCount();
+    if(!identity||!count||count>8192||!id(flag))return {};
+    const ITEM_DATA* one=nullptr;
+    for(std::size_t i=0;i<count;++i){
+        const auto* item=Catalogue::GetByIndex(static_cast<int>(i),true);
+        if(!item||!item->id.c_str()||!item->id.size()||item->index!=static_cast<int>(i)||!item->_xml)return {};
+        if(flag==item->id.c_str()){if(one)return {};one=item;}
+    }
+    if(Catalogue::GetById(flag.c_str(),true)!=one||Catalogue::OXRMP_IndexIdentity()!=identity||Catalogue::OXRMP_IndexCount()!=count)return {};
+    return InfoCatalogue{identity,count,one};
+}
 inline bool loaded_unlocks(const CInfoPortion& p,const std::vector<std::string>& names){
     if(!p.get_sd()||!p.get_sd()->IsLoaded())return false;
     const auto loaded=strings(p.DialogNames());return loaded&&*loaded==names;
@@ -184,6 +203,16 @@ inline std::optional<std::vector<std::string>> narrative_xml(const CUIXml& xml,C
 inline std::optional<StoryInfo> narrative_info(const void* index,const CInfoPortion& portion,const std::vector<std::string>& source){
     const auto tasks=info(portion);if(!tasks||!tasks->empty()||!loaded_unlocks(portion,source))return {};
     StoryInfo out{index,portion.get_sd(),source};
+    return valid(out)?std::optional<StoryInfo>(std::move(out)):std::nullopt;
+}
+// CoP's stock shared loader leaves a missing InfoPortion entirely empty
+// and marks its real data loaded. The caller proves actual catalogue
+// absence before and after Load; a cached nonempty resource is not a
+// symbolic flag and never accepted.
+inline std::optional<StoryInfo> symbolic_info(const InfoCatalogue& catalogue,const CInfoPortion& portion){
+    if(catalogue.row||!catalogue.identity||!catalogue.count)return {};
+    const auto tasks=info(portion);if(!tasks||!tasks->empty()||!portion.DialogNames().empty())return {};
+    StoryInfo out{nullptr,portion.get_sd(),{},catalogue.identity,catalogue.count};
     return valid(out)?std::optional<StoryInfo>(std::move(out)):std::nullopt;
 }
 // Stock GameTask::Load supports an explicit legacy texture rectangle or

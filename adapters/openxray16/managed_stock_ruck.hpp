@@ -14,6 +14,7 @@
 #include "managed_stock_pm.hpp"
 #include "managed_stock_ammo.hpp"
 #include "managed_stock_jacket.hpp"
+#include "managed_stock_echo.hpp"
 #include "managed_pm_reload.hpp"
 #include "managed_pm_hand.hpp"
 #include "managed_ruck_layout.hpp"
@@ -31,7 +32,7 @@ public:
         this->cName_set(r.section);this->cNameSect_set(r.section);
         // Bind native CInventoryItem / attachable cross-casts only. The stock
         // full game object constructor/Load would install unrelated resources.
-        this->CEatableItem::_construct();this->m_section_id=r.section;
+        this->CEatableItem::_construct();this->m_section_id=r.section;this->m_ready_to_destroy=false;
         this->CInventoryItem::m_flags.zero();
         this->CInventoryItem::m_flags.set(this->FCanTake|this->FCanTrade|this->Fruck|this->FRuckDefault,TRUE);
         this->m_weight=pSettings->r_float(r.section,"inv_weight");this->m_cost=pSettings->r_u32(r.section,"cost");
@@ -112,8 +113,8 @@ private:
     }
     bool unit_ok(const Unit& u,bool linked,bool in_escrow=false,bool held=false) const {
         if(!u.local||!u.entity||!u.born.mark().alive()||settings_!=pSettings)return false;
-        const bool pm=u.kind==personal::Kind::pm,ammo=u.kind==personal::Kind::ammo9x18,jacket=u.kind==personal::Kind::jacket;
-        const auto* r=resident_inventory::recipe(u.kind);if((!pm&&!ammo&&!jacket&&!r)||((pm||ammo)&&in_escrow)||(held&&(!pm||!linked||in_escrow)))return false;
+        const bool pm=u.kind==personal::Kind::pm,ammo=u.kind==personal::Kind::ammo9x18,jacket=u.kind==personal::Kind::jacket,echo=u.kind==personal::Kind::echo;
+        const auto* r=resident_inventory::recipe(u.kind);if((!pm&&!ammo&&!jacket&&!echo&&!r)||((pm||ammo||echo)&&in_escrow)||(held&&(!pm||!linked||in_escrow)))return false;
         constexpr u32 stripped=CSE_ALifeObject::flCanSave|CSE_ALifeObject::flInteractive|CSE_ALifeObject::flUsefulForAI|CSE_ALifeObject::flVisibleForAI;
         if(u.entity->m_flags.get()!=(u.world_flags&~stripped))return false;
         // Same complete real private object/CSE ownership proof for every
@@ -139,6 +140,9 @@ private:
             // No active outfit, body visual change or synthetic armor stats.
             const auto actual=jacket_exact(*u.local,e,u.logical);
             if(!actual||!jacket_recipe::item(*actual))return false;
+        }else if(echo){
+            const auto actual=echo_exact(*u.local,e,u.logical);
+            if(!actual||!echo_recipe::item(*actual))return false;
         }else{
             auto* eat=i.cast_eatable_item();if(!eat||eat->GetMaxUses()!=1||eat->GetRemainingUses()!=1||i.GetCondition()!=1.f||
                i.Weight()!=e.m_fMass||i.Cost()!=e.m_dwCost||o.GetClassId()!=r->cls||o.cNameSect()!=r->section||
@@ -293,9 +297,9 @@ public:
         for(const auto& row:s.items)n+=pending_inventory::managed_unit_count(row);
         next.reserve(n);inv_.m_ruck.reserve(n);inv_.m_all.reserve(n);se_.children.reserve(n);
         for(const auto& row:s.items){
-            const bool pm=row.kind==personal::Kind::pm,ammo=row.kind==personal::Kind::ammo9x18,jacket=row.kind==personal::Kind::jacket;
+            const bool pm=row.kind==personal::Kind::pm,ammo=row.kind==personal::Kind::ammo9x18,jacket=row.kind==personal::Kind::jacket,echo=row.kind==personal::Kind::echo;
             const auto* r=resident_inventory::recipe(row.kind);
-            if(pm?row.count!=1:ammo?!ammo_recipe::item(row):jacket?!jacket_recipe::item(row):(!r||!resident_inventory::NativeSupply::config(row.kind)))return false;
+            if(pm?row.count!=1:ammo?!ammo_recipe::item(row):jacket?!jacket_recipe::item(row):echo?!echo_recipe::item(row):(!r||!resident_inventory::NativeSupply::config(row.kind)))return false;
             for(unsigned k=0;k<pending_inventory::managed_unit_count(row);++k){
                 std::unique_ptr<LocalUnit> local;EntityOwner e;
                 if(pm){
@@ -308,6 +312,9 @@ public:
                 }else if(jacket){
                     local=create_jacket_local(row);if(!local)return false;
                     e.reset(create_jacket_entity(row));if(!e)return false;
+                }else if(echo){
+                    local=create_echo_local(row);if(!local)return false;
+                    e.reset(create_echo_entity(row));if(!e)return false;
                 }else {
                     local=create_local(*r);if(!local)return false;
                     e.reset(xr_new<CSE_ALifeItem>(r->section));if(!e)return false;e->init();
@@ -320,6 +327,7 @@ public:
                 if(pm){const auto restored=pm_exact(*next.back().local,*next.back().entity,row.id);if(!restored||!(*restored==row))return false;}
                 if(ammo){const auto restored=ammo_exact(*next.back().local,*next.back().entity,row.id);if(!restored||!(*restored==row))return false;}
                 if(jacket){const auto restored=jacket_exact(*next.back().local,*next.back().entity,row.id);if(!restored||!(*restored==row))return false;}
+                if(echo){const auto restored=echo_exact(*next.back().local,*next.back().entity,row.id);if(!restored||!(*restored==row))return false;}
                 weight+=next.back().local->item().Weight();
             }
         }
@@ -441,6 +449,10 @@ public:
                 const auto row=jacket_exact(*u.local,*u.entity,u.logical);
                 if(!row||(!s.items.empty()&&s.items.back().id==u.logical))return {};
                 s.items.push_back(*row); // actual native CStalkerOutfit/CSE in the passive ruck
+            }else if(u.kind==personal::Kind::echo){
+                const auto row=echo_exact(*u.local,*u.entity,u.logical);
+                if(!row||(!s.items.empty()&&s.items.back().id==u.logical))return {};
+                s.items.push_back(*row); // actual detached native CSimpleDetector/CSE, not a held/active detector
             }else if(!s.items.empty()&&s.items.back().id==u.logical){
                 if(s.items.back().kind!=u.kind)return {};++s.items.back().count;
             }else s.items.push_back({u.logical,u.kind,1,1000,0});}
@@ -810,8 +822,8 @@ public:
         }catch(...){return committed_empty?reload::Outcome{S::recovery,{}}:inverse();}
     }
     bool can_pickup(const personal::State& expected,const Exact& exact,personal::Kind kind=personal::Kind::medkit)const{
-        const bool jacket=kind==personal::Kind::jacket;const auto* recipe=resident_inventory::recipe(kind);
-        if(!world_pickup::supported(kind)||(!jacket&&!recipe))return false;
+        const bool jacket=kind==personal::Kind::jacket,echo=kind==personal::Kind::echo;const auto* recipe=resident_inventory::recipe(kind);
+        if(!world_pickup::supported(kind)||(!jacket&&!echo&&!recipe))return false;
         auto now=capture(exact);const auto projected=world_pickup::project(expected,kind);
         if(!now||!(*now==expected)||!projected)return false;
         float weight{};
@@ -823,6 +835,14 @@ public:
             if(row==projected->items.end())return false;
             auto local=create_jacket_local(*row);EntityOwner e(create_jacket_entity(*row));
             if(!local||!e)return false;const auto readback=jacket_exact(*local,*e,row->id);
+            if(!readback||!(*readback==*row))return false;weight=local->item().Weight();
+        }else if(echo){
+            // Genuine detached stock detector and server child preflight
+            // before deleting that actual public source; no grant yet.
+            const auto row=std::find_if(projected->items.begin(),projected->items.end(),[](const auto& item){return item.kind==personal::Kind::echo;});
+            if(row==projected->items.end())return false;
+            auto local=create_echo_local(*row);EntityOwner e(create_echo_entity(*row));
+            if(!local||!e)return false;const auto readback=echo_exact(*local,*e,row->id);
             if(!readback||!(*readback==*row))return false;weight=local->item().Weight();
         }else{
             if(!resident_inventory::NativeSupply::config(kind))return false;weight=pSettings->r_float(recipe->section,"inv_weight");
@@ -844,6 +864,10 @@ public:
             const auto row=std::find_if(result->items.begin(),result->items.end(),[&](const auto& item){return item.id==logical&&item.kind==key.kind;});
             if(row==result->items.end())return false;local=create_jacket_local(*row);e.reset(create_jacket_entity(*row));
             if(!local||!e)return false;const auto actual=jacket_exact(*local,*e,logical);if(!actual||!(*actual==*row))return false;
+        }else if(key.kind==personal::Kind::echo){
+            const auto row=std::find_if(result->items.begin(),result->items.end(),[&](const auto& item){return item.id==logical&&item.kind==key.kind;});
+            if(row==result->items.end())return false;local=create_echo_local(*row);e.reset(create_echo_entity(*row));
+            if(!local||!e)return false;const auto actual=echo_exact(*local,*e,logical);if(!actual||!(*actual==*row))return false;
         }else{
             const auto& recipe=*resident_inventory::recipe(key.kind);local=create_local(recipe);e.reset(xr_new<CSE_ALifeItem>(recipe.section));
             if(!local||!e)return false;e->init();

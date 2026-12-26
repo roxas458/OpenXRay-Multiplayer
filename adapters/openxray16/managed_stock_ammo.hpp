@@ -33,7 +33,7 @@ public:
     LocalAmmo(const personal::Item& row,const cartridge_recipe::Recipe& recipe,const CCartridge& cartridge){
         GetClassId()=CLSID_OBJECT_AMMO;setID(UINT16_MAX);
         cName_set(pm_recipe::cartridge);cNameSect_set(pm_recipe::cartridge);
-        CInventoryItemObject::_construct();m_section_id=pm_recipe::cartridge;
+        CInventoryItemObject::_construct();m_section_id=pm_recipe::cartridge;m_ready_to_destroy=false;
         CInventoryItem::m_flags.zero();CInventoryItem::m_flags.set(FCanTake|FCanTrade|Fruck|FRuckDefault,TRUE);
         m_weight=recipe.box_weight;m_cost=recipe.box_cost;SetCondition(1.f);
         m_boxSize=recipe.box_size;m_boxCurr=row.count;

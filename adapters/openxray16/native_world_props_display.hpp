@@ -1,5 +1,5 @@
 #pragma once
-#include "oxrmp/native_world_props.hpp"
+#include "oxrmp/world_prop_model_catalog.hpp"
 #include "ground_loot_spatial.hpp"
 #include "corpse_rig_native.hpp"
 #include "xrEngine/IRenderable.h"
@@ -36,23 +36,39 @@ public:
     }
 };
 class Models final{
-    std::map<std::uint64_t,std::string> files_;bool built_=false;
+    LocalModelCatalog catalog_;
 public:
-    void clear(){files_.clear();built_=false;}
+    static bool current(){
+        return FS.path_exist("$game_meshes$")&&!FS.m_Flags.test(CLocatorAPI::flNeedRescan);
+    }
+    void clear(){catalog_.clear();}
+    void withdraw(Clock::time_point now){catalog_.withdraw(now);}
     std::string get(std::uint64_t hash){
-        if(!built_){
-            if(!FS.path_exist("$game_meshes$")||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return {};
-            built_=true;std::size_t budget=32768;
-            for(const auto* root:model_roots){
-                auto* files=FS.file_list_open("$game_meshes$",root,FS_ListFiles);if(!files)continue;
-                struct Close {decltype(files) p;~Close(){FS.file_list_close(p);}} close{files};
-                if(files->size()>budget){files_.clear();return {};}budget-=files->size();
-                for(const char* leaf:*files){if(!leaf)continue;std::string path(leaf);if(path.size()<5||path.substr(path.size()-4)!=".ogf")continue;
-                    const auto name=model(std::string(root)+path);if(name.empty())continue;
-                    const auto h=model_id(name);auto it=files_.emplace(h,name);if(!it.second&&it.first->second!=name)it.first->second.clear();}
-            }
+        if(!current()){clear();return {};}
+        const auto now=Clock::now();
+        const auto path=catalog_.get(hash,now,[](const auto& offer){
+            // A complete actual root-folder census proves which optional
+            // model roots are absent. A null present-root list is failure,
+            // not evidence that it is empty.
+            auto* folders=FS.file_list_open("$game_meshes$","",FS_ListFolders|FS_RootOnly);if(!folders)return false;
+            struct Close {decltype(folders) p;~Close(){FS.file_list_close(p);}} close{folders};
+            if(folders->size()>LocalModelCatalog::max_folders)return false;
+            for(const char* folder:*folders)if(!folder||!offer(folder))return false;
+            return current();
+        },[](const char* root,std::size_t remaining,const auto& offer){
+            auto* files=FS.file_list_open("$game_meshes$",root,FS_ListFiles);if(!files)return false;
+            struct Close {decltype(files) p;~Close(){FS.file_list_close(p);}} close{files};
+            if(files->size()>remaining)return false;
+            for(const char* leaf:*files)if(!leaf||!offer(leaf))return false;
+            return current();
+        });
+        if(!current()){clear();return {};}
+        if(path.empty())return {};
+        string_path file;
+        if(model_id(path)!=hash||!FS.exist(file,"$game_meshes$",(path+".ogf").c_str())||!current()){
+            catalog_.withdraw(now);return {};
         }
-        const auto it=files_.find(hash);return it==files_.end()?std::string{}:it->second;
+        return path;
     }
 };
 class Pool final {
@@ -63,6 +79,7 @@ public:
     void clear(){entries_.clear();scope_.reset();models_.clear();submitted_.store(0,std::memory_order_relaxed);reported_=false;}
     void update(const View& view,const Fvector& eye,const Fbox& bounds,unsigned& created){
         if(!view||!GEnv.Render||!g_pGamePersistent||!valid(view->rows,max_rows)){entries_.clear();return;}
+        if(!Models::current()){clear();return;}
         if(!scope_||!native_npc_identity::same_owner(*scope_,view->scope)){clear();scope_=view->scope;}
         const auto now=Clock::now();std::set<std::uint64_t> seen;
         for(const auto& row:view->rows){
@@ -73,7 +90,11 @@ public:
             if(!e.track.accept(row,now))continue;
             if(!e.mesh&&created<2&&now>=e.retry){e.retry=now+std::chrono::seconds(2);
                 const auto path=models_.get(p.model);string_path file;
-                if(!path.empty()&&model_id(path)==p.model&&FS.exist(file,"$game_meshes$",(path+".ogf").c_str())){e.mesh=std::make_unique<Mesh>(path,submitted_);++created;}}
+                if(!path.empty()){
+                    if(model_id(path)==p.model&&FS.exist(file,"$game_meshes$",(path+".ogf").c_str())&&Models::current()){
+                        e.mesh=std::make_unique<Mesh>(path,submitted_);++created;
+                    }else models_.withdraw(now);
+                }}
             const auto shown=e.track.sample(now);
             if(e.mesh&&shown&&(!e.previous||!(*e.previous==*shown))){
                 if(e.mesh->place(shown->pose))e.previous=*shown;else{e.mesh.reset();e.previous.reset();}}

@@ -293,6 +293,12 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
             if(down&&(!persistent_.motion_receipt()||dialogue_.active()))managed_actions_.update({},false);
             managed_actions_.jacket_drop_key(down);return;
         }
+        if(persistent_mode_&&key==SDL_SCANCODE_RIGHTBRACKET){
+            // Dedicated physical ] edge; dialogue choices 1..8 remain
+            // entirely independent. Do not retain an action during dialogue.
+            if(down&&(!persistent_.motion_receipt()||dialogue_.active()))managed_actions_.update({},false);
+            managed_actions_.echo_key(down);return;
+        }
         if(persistent_mode_&&(key==SDL_SCANCODE_C||key==SDL_SCANCODE_Z||key==SDL_SCANCODE_L||key==SDL_SCANCODE_O||key==SDL_SCANCODE_Q)){
             if(down&&(!persistent_.motion_receipt()||dialogue_.active()))managed_actions_.update({},false);
             if(key==SDL_SCANCODE_C)managed_actions_.cycle_extended(down);

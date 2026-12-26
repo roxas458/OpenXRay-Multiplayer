@@ -426,5 +426,42 @@ int main(){
     panel.focus(false);panel.focus(true);panel.update(drop_ready_new,true);panel.jacket_drop_key(true);CHECK(!panel.take());
     panel.jacket_drop_key(false);panel.jacket_drop_key(true);CHECK(panel.take()==na::Verb::drop_jacket);
     panel.sent(na::Verb::drop_jacket);panel.update(drop_applied_new,true);panel.jacket_drop_key(true);CHECK(!panel.take());
+    // OP13 is a passive detector credit, not an equipped/working detector.
+    CHECK(na::echo_candidate(0)==na::Verb::subscribe_echo&&na::echo_candidate(2)==na::Verb::subscribe_echo&&
+          na::echo_candidate(3)==na::Verb::subscribe_jacket_drop&&na::echo_candidate(na::echo_last_attempt)==na::Verb::subscribe);
+    CHECK(na::echo_upgrade_candidate(drop_idle,3)==na::Verb::subscribe_echo);
+    auto echo_ready=drop_ready_new;echo_ready.echo_known=true;echo_ready.echo_pickup_available=true;
+    CHECK(na::valid(echo_ready)&&na::action_available(na::Verb::pickup_echo,echo_ready)&&!na::action_available(na::Verb::pickup_echo,drop_ready_new));
+    CHECK(!na::capability(na::Verb::pickup_echo)&&na::world_verb(na::Verb::pickup_echo));
+    const na::Receipt echo_idle{ack,0,echo_ready,true,true,true,true,true,true,true,true,true,true,true};
+    CHECK(na::upgrades_extended_idle(drop_idle,echo_idle)&&!na::upgrades_extended_idle(echo_idle,drop_idle));
+    const na::Request echo_intent{ack,na::Verb::pickup_echo,100};
+    const auto echo_intent_bytes=na::wire::encode(echo_intent);
+    CHECK(echo_intent_bytes.size()==na::wire::header+5&&na::wire::request(echo_intent_bytes.data(),echo_intent_bytes.size())->verb==echo_intent.verb);
+    auto echo_applied=echo_ready;echo_applied.status=na::Status::applied;echo_applied.echo_carried=true;
+    echo_applied.echo_pickup_available=false;echo_applied.native_echo_pickup=true;
+    const na::Receipt echo_reply{ack,100,echo_applied,true,true,true,true,true,true,true,true,true,true,true};
+    const auto echo_bytes=na::wire::encode(echo_reply);
+    CHECK(echo_bytes.size()==na::wire::receipt_size(true,true,true,true,true,true,true,true,true,true,true)&&echo_bytes[3]==13);
+    const auto echo_decoded=na::wire::receipt(echo_bytes.data(),echo_bytes.size());
+    CHECK(echo_decoded&&na::echo_receipt_follows(echo_intent,*echo_decoded,echo_ready)&&!na::action_available(na::Verb::pickup_echo,echo_applied));
+    auto bad_echo=echo_reply;bad_echo.echo=false;CHECK(na::wire::encode(bad_echo).empty());
+    bad_echo=echo_reply;bad_echo.value.echo_carried=false;CHECK(!na::valid(bad_echo));
+    bad_echo=echo_reply;bad_echo.value.native_echo_pickup=false;CHECK(!na::echo_receipt_follows(echo_intent,bad_echo,echo_ready));
+    bad_echo=echo_reply;bad_echo.value.native_jacket_pickup=true;CHECK(!na::valid(bad_echo)); // distinct native receipt
+    bad_echo=echo_reply;++bad_echo.ack.scope.identity.birth;CHECK(!na::echo_receipt_follows(echo_intent,bad_echo,echo_ready));
+    bad_echo=echo_reply;++bad_echo.ordinal;CHECK(!na::echo_receipt_follows(echo_intent,bad_echo,echo_ready));
+    auto malformed_echo=echo_bytes;malformed_echo.back()|=16;CHECK(!na::wire::receipt(malformed_echo.data(),malformed_echo.size()));
+    auto full_echo=bag_full;full_echo.echo_known=true;full_echo.echo_carried=true;
+    CHECK(!na::valid(full_echo)); // passive Echo is another real physical unit
+    --full_echo.extended.counts[0];CHECK(na::valid(full_echo)&&na::extended_units(full_echo)==personal::capacity);
+    CHECK(na::wire::encode(jacket_drop_reply)==jacket_drop_bytes); // exact older op12 bytes
+    panel.clear();panel.focus(true);panel.update(drop_ready_new,true);panel.echo_key(true);CHECK(!panel.take());
+    panel.update(echo_ready,true);panel.echo_key(true);CHECK(!panel.take()); // older held ] cannot replay
+    panel.echo_key(false);panel.echo_key(true);CHECK(panel.take()==na::Verb::pickup_echo);
+    panel.echo_key(false);panel.update({},false);panel.echo_key(true);CHECK(!panel.take()); // action disarmed while dialogue is open
+    panel.update(echo_ready,true);panel.echo_key(true);CHECK(!panel.take()); // ending dialogue cannot submit held key
+    panel.echo_key(false);panel.echo_key(true);CHECK(panel.take()==na::Verb::pickup_echo);
+    panel.sent(na::Verb::pickup_echo);panel.update(echo_applied,true);panel.echo_key(true);CHECK(!panel.take());
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

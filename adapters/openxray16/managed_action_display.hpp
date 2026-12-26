@@ -28,6 +28,8 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     else if(view->status==na::Status::waiting)text=journal_view::tr(ru,"Supply action: waiting for host",u8"Предмет: ожидание ответа хоста");
     else if(view->status==na::Status::recovery)text=journal_view::tr(ru,"Supply action unresolved; do not repeat",u8"Действие не подтверждено; не повторяйте");
     else if(view->status==na::Status::denied||view->status==na::Status::stale)text=journal_view::tr(ru,"Supply action refused",u8"Действие с предметом отклонено");
+    else if(verb==na::Verb::pickup_echo&&view->status==na::Status::applied&&view->native_echo_pickup)
+        text=journal_view::tr(ru,"Echo picked up (carried, not active)",u8"Отклик подобран (в рюкзаке, не активен)");
     else if(verb==na::Verb::drop_jacket&&view->status==na::Status::applied&&view->native_jacket_drop)
         text=journal_view::tr(ru,"Novice outfit dropped (actual world confirmed)",u8"Куртка новичка выброшена (мир подтверждён)");
     else if(verb==na::Verb::pickup_jacket&&view->status==na::Status::applied&&view->native_jacket_pickup)
@@ -107,6 +109,12 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
         if(na::jacket_available(na::Verb::pickup_jacket,*view))jacket+=" | "+journal_view::tr(ru,"0: pick up nearby in view",u8"0: подобрать рядом по направлению взгляда");
         if(na::jacket_drop_available(na::Verb::drop_jacket,*view))jacket+=" | "+journal_view::tr(ru,"9: drop carried outfit",u8"9: выбросить куртку из рюкзака");
         line(std::move(jacket),top+10.f*spacing);
+    }
+    if(view->echo_known){
+        std::string echo=view->echo_carried?journal_view::tr(ru,"Echo detector: carried, not active",u8"Детектор Отклик: в рюкзаке, не активен"):
+            journal_view::tr(ru,"Echo detector: none",u8"Детектор Отклик: нет");
+        if(na::echo_available(na::Verb::pickup_echo,*view))echo+=" | "+journal_view::tr(ru,"]: pick up nearby Echo",u8"]: подобрать Отклик рядом");
+        line(std::move(echo),top+11.f*spacing);
     }
     font->SetColor(old);
 }

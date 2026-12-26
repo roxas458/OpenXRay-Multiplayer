@@ -119,7 +119,12 @@ struct TaskMapGrant{
 // catalogue unlocks; keep exact source cookies and ordered literals.
 struct StoryInfo{
     const void* indexed{};const void* data{};std::vector<std::string> unlocks;
-    bool operator==(const StoryInfo& b)const{return indexed==b.indexed&&data==b.data&&unlocks==b.unlocks;}
+    // CoP accepts an original symbolic flag even when its installed
+    // InfoPortion catalogue has no row. Keep a real absence witness and
+    // the actual loaded empty native data, not a fictional XML cookie.
+    const void* catalogue{};std::size_t catalogue_count{};
+    bool symbolic()const noexcept{return !indexed&&catalogue&&catalogue_count;}
+    bool operator==(const StoryInfo& b)const{return std::tie(indexed,data,unlocks,catalogue,catalogue_count)==std::tie(b.indexed,b.data,b.unlocks,b.catalogue,b.catalogue_count);}
 };
 // Exact secondary source of the original ordered XML give/disable pair.
 struct StoryRemoval{
@@ -146,10 +151,15 @@ struct Definition{
     CompletionWitness failure{}; // optional bounded failure AND; same stock CheckInfo semantics
     std::optional<StoryInfo> story_info{};
     std::optional<StoryRemoval> replacement{};
+    // Only a non-grant stock task selected by the real symbolic original
+    // action. Pure story actions retain this same witness in story_info.
+    std::optional<StoryInfo> symbolic_effect{};
 };
 inline bool id(std::string_view s){if(s.empty()||s.size()>128)return false;for(char c:s)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'||c==':'))return false;return true;}
 inline bool valid(const StoryInfo& info){
-    if(!info.indexed||!info.data||info.indexed==info.data||info.unlocks.size()>32)return false;
+    if(!info.data||info.indexed==info.data||info.unlocks.size()>32)return false;
+    if(info.symbolic())return info.catalogue!=info.data&&info.catalogue_count<=8192&&info.unlocks.empty();
+    if(!info.indexed||info.catalogue||info.catalogue_count)return false;
     std::set<std::string> unique;
     for(const auto& name:info.unlocks)if(!id(name)||!unique.insert(name).second)return false;
     return true;
@@ -247,8 +257,9 @@ inline bool valid(const Definition& d){
     const bool story=story_only(d.kind),disable=d.kind==Kind::story_disable,replace=d.kind==Kind::story_replace;
     if(bool(d.replacement)!=replace)return false;
     if(replace&&(!d.story_info||!id(d.replacement->flag)||d.replacement->flag==d.give_info||
-        !valid(d.replacement->source)||d.replacement->source.indexed==d.story_info->indexed||
+        !valid(d.replacement->source)||(d.replacement->source.indexed&&d.replacement->source.indexed==d.story_info->indexed)||
         d.replacement->source.data==d.story_info->data||d.info_action))return false;
+    if(d.symbolic_effect&&(story||d.kind==Kind::grant||!d.symbolic_effect->symbolic()||!valid(*d.symbolic_effect)))return false;
     if(story){
         // No made-up task ID, root, completion predicate, or payout for
         // a real pure original narrative flag.
@@ -303,7 +314,7 @@ inline bool valid(const Definition& d){
         failure_partial_missing(d.fail_info,d.failure,d.give_info);
     return d.kind==Kind::fail&&failure_last_missing(d.fail_info,d.failure,d.give_info);
 }
-inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment,a.info_action,a.fail_info,a.completion,a.icon,a.map,a.map_grant,a.failure,a.story_info,a.replacement)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment,b.info_action,b.fail_info,b.completion,b.icon,b.map,b.map_grant,b.failure,b.story_info,b.replacement);}
+inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment,a.info_action,a.fail_info,a.completion,a.icon,a.map,a.map_grant,a.failure,a.story_info,a.replacement,a.symbolic_effect)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment,b.info_action,b.fail_info,b.completion,b.icon,b.map,b.map_grant,b.failure,b.story_info,b.replacement,b.symbolic_effect);}
 // Verify actual canonical info readback after the sole original mutation.
 // A completion must satisfy the entire conjunction; every still-dormant
 // unrelated condition (and the failure flag) must be exactly unchanged.

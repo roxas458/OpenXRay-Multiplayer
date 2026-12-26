@@ -4,14 +4,19 @@
 #include "PhysicObject.h"
 #include "InventoryBox.h"
 #include "Artefact.h"
+#include "HairsZone.h"
+#include "AmebaZone.h"
+#include "Include/xrRender/KinematicsAnimated.h"
 #include "managed_jacket_recipe.hpp"
+#include "managed_echo_recipe.hpp"
 #include "ground_loot_hooks.hpp"
 #include "xrServerEntities/xrServer_Objects_ALife_Items.h"
 #include "oxrmp/native_world_props.hpp"
 namespace oxrmp::native_world_props {
-// SourceKind is owner-local. Artefacts and exact loose jackets reuse the
-// existing physical visual row on the wire, never a new interaction command.
-enum class SourceKind {physical,container,artefact,jacket};
+// SourceKind is owner-local. Artefacts, exact loose jackets and Echo detectors,
+// and ordinary stock visual anomalies reuse the physical visual wire row;
+// it never grants new interaction, native collision or scripted action.
+enum class SourceKind {physical,container,artefact,jacket,echo,visual_zone};
 inline Kind wire_kind(SourceKind kind)noexcept{return kind==SourceKind::container?Kind::container:Kind::physical;}
 // Value-only stock source identity. Never serialize a native ID or retain a
 // pointer for a later dereference. The net_Destroy hook retires recycled IDs.
@@ -39,9 +44,30 @@ inline bool jacket_section(CGameObject& obj){
     const auto section=obj.cNameSect();return obj.GetClassId()==CLSID_EQUIPMENT_STALKER&&section.c_str()&&
         !std::strcmp(section.c_str(),managed_supply::jacket_recipe::section);
 }
+inline bool echo_section(CGameObject& obj){
+    const auto section=obj.cNameSect();return obj.GetClassId()==CLSID_DETECTOR_SIMPLE&&section.c_str()&&
+        !std::strcmp(section.c_str(),managed_supply::echo_recipe::section);
+}
+// The pinned factory binds CHairsZone and CAmebaZone (including the
+// scripted server aliases) to CSE_ALifeZoneVisual. These are actual
+// native CVisualZone animated meshes; other anomalies may have only a
+// CForm/particles and must not invent a model from their section name.
+inline bool world_visual_zone(CGameObject& obj){
+    auto* zone=obj.cast_custom_zone();
+    if(!zone||static_cast<CGameObject*>(zone)!=&obj||!zone->GetCForm()||obj.H_Parent())return false;
+    switch(obj.GetClassId()){
+    case CLSID_Z_BFUZZ:case CLSID_Z_RUSTYH:case xray::make_clsid("ZS_BFUZZ"):
+        return dynamic_cast<CHairsZone*>(zone)!=nullptr;
+    case CLSID_Z_AMEBA:case xray::make_clsid("ZS_AMEBA"):
+        return dynamic_cast<CAmebaZone*>(zone)!=nullptr;
+    default:return false;
+    }
+}
 inline std::optional<SourceKind> source_kind(CGameObject& obj){
     if(jacket_section(obj))return SourceKind::jacket;
+    if(echo_section(obj))return SourceKind::echo;
     if(obj.cast_artefact())return artefact_class(obj.GetClassId())?std::optional<SourceKind>{SourceKind::artefact}:std::nullopt;
+    if(obj.cast_custom_zone())return world_visual_zone(obj)?std::optional<SourceKind>{SourceKind::visual_zone}:std::nullopt;
     if(smart_cast<CInventoryBox*>(&obj))return SourceKind::container;
     if(smart_cast<CPhysicObject*>(&obj))return SourceKind::physical;
     return {};
@@ -60,6 +86,17 @@ inline bool visual_current(CGameObject& obj,SourceKind kind){
         auto* item=obj.cast_inventory_item();return jacket_section(obj)&&item&&&item->object()==&obj&&
             !obj.H_Parent()&&!item->m_pInventory&&!obj.object_removed()&&obj.getReady()&&!obj.getDestroy()&&obj.getEnabled()&&obj.getVisible()&&obj.Visual();
     }
+    if(kind==SourceKind::echo){
+        auto* item=obj.cast_inventory_item();return echo_section(obj)&&item&&&item->object()==&obj&&
+            !obj.H_Parent()&&!item->m_pInventory&&!obj.object_removed()&&obj.getReady()&&!obj.getDestroy()&&obj.getEnabled()&&obj.getVisible()&&obj.Visual();
+    }
+    if(kind==SourceKind::visual_zone){
+        auto* visual=obj.Visual();auto* animated=visual?visual->dcast_PKinematicsAnimated():nullptr;
+        // Actual native visibility and animated visual only. Zone phase is
+        // deliberately NOT a mesh-visibility or animation-cycle substitute.
+        return world_visual_zone(obj)&&obj.getVisible()&&animated&&animated->dcast_RenderVisual()==visual&&
+            animated->dcast_PKinematics()==visual->dcast_PKinematics();
+    }
     return obj.getVisible()&&obj.Visual()&&(kind!=SourceKind::artefact||world_artefact(obj));
 }
 inline std::optional<Birth> prove(const campaign_native::HostAgentSource& s,CGameObject& obj,SourceKind kind){
@@ -69,11 +106,21 @@ inline std::optional<Birth> prove(const campaign_native::HostAgentSource& s,CGam
        !campaign_native::host_world_row(cse,&s.local,s.sim.objects().object(id,true),s.graph,id,obj.cNameSect().c_str(),obj.story_id(),Level().name().c_str()))return {};
     if(cse->m_story_id!=INVALID_STORY_ID&&s.sim.story_objects().object(cse->m_story_id,true)!=cse)return {};
     const auto* artifact=kind==SourceKind::artefact?dynamic_cast<const CSE_ALifeItemArtefact*>(cse):nullptr;
+    const auto* visual_zone=kind==SourceKind::visual_zone?dynamic_cast<const CSE_ALifeZoneVisual*>(cse):nullptr;
     if(kind==SourceKind::jacket){
         // Full existing stock pickup predicate, including exact CStalkerOutfit
         // and CSE type, pristine weight/protection/condition and installed model.
         // No public row while parented, private, stale, scripted or removed.
         if(!visual_current(obj,kind)||!ground_native::visible_jacket(obj,*cse))return {};
+    }else if(kind==SourceKind::echo){
+        // Read actual original ordinary visible off detector only. No
+        // detector scanning, signal, activation or revealed artefact row.
+        if(!visual_current(obj,kind)||!ground_native::visible_echo(obj,*cse))return {};
+    }else if(kind==SourceKind::visual_zone){
+        // Unlike transient visual objects, this lane requires actual online
+        // original A-Life zone custody and the matching registered world row.
+        if(!visual_zone||!world_visual_zone(obj)||!cse->m_bALifeControl||!cse->m_bOnline||
+           cse->ID_Phantom!=UINT16_MAX||s.sim.objects().object(id,true)!=cse)return {};
     }else if(kind==SourceKind::artefact?(!artifact||!world_artefact(obj)):
        (kind==SourceKind::physical?!dynamic_cast<const CSE_ALifeObjectPhysic*>(cse):!dynamic_cast<const CSE_ALifeInventoryBox*>(cse)))return {};
     const auto sect=obj.cNameSect();const auto* name=sect.c_str();if(!name||!*name)return {};
@@ -89,6 +136,23 @@ inline std::optional<Birth> prove(const campaign_native::HostAgentSource& s,CGam
            FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$"))return {};
         const auto* installed=pSettings->r_string(name,"visual");
         string_path file;if(!installed||model(installed)!=mesh||!FS.exist(file,"$game_meshes$",(mesh+".ogf").c_str()))return {};
+    }
+    if(visual_zone){
+        // CVisualZone::net_Spawn binds exactly these stock CSE model and
+        // startup/attack cycles. The actual current palette is sampled by
+        // observe(), never reconstructed by running either animation here.
+        const auto* stock=visual_zone->get_visual();auto* actual=obj.Visual();
+        auto* animated=actual?actual->dcast_PKinematicsAnimated():nullptr;
+        if(!stock||model(stock)!=mesh||!animated||animated->dcast_RenderVisual()!=actual||
+           animated->dcast_PKinematics()!=actual->dcast_PKinematics()||
+           !visual_zone->startup_animation.size()||!visual_zone->attack_animation.size()||
+           !animated->ID_Cycle_Safe(visual_zone->startup_animation).valid()||
+           !animated->ID_Cycle_Safe(visual_zone->attack_animation).valid()||
+           !pSettings||!pSettings->section_exist(name)||FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$"))return {};
+        // The serialized stock CSE can deliberately override its LTX visual.
+        // Match that actual value and installed original mesh, not a guessed
+        // default section texture or a peer-supplied path.
+        string_path file;if(!FS.exist(file,"$game_meshes$",(mesh+".ogf").c_str()))return {};
     }
     return Birth{reinterpret_cast<std::uintptr_t>(&obj),reinterpret_cast<std::uintptr_t>(cse),static_cast<std::uint64_t>(obj.GetClassId()),section,hash,obj.spawn_time(),kind};
 }

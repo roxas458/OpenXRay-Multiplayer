@@ -24,7 +24,7 @@ derive=native[native.index('std::optional<Definition> derive_info('):native.inde
 ordered(derive,'metadata::dormant_info(*t,known)','failure_has(info->fail_info,info->failure,info_id)',
     'kind=failing?Kind::fail:Kind::finish','failure_last_missing(info->fail_info,info->failure,info_id)',
     'failure_partial_missing(info->fail_info,info->failure,info_id)','siblings.push_back({key,info->complete_info,info->fail_info,info->completion,info->failure})',
-    'for(const auto& flag:tx->fail_additional)if(!unique<CInfoPortion>(flag.c_str()))return {}','d.failure=selected_flags->failure')
+    'for(const auto& flag:tx->fail_additional)if(!task_info_reference(flag))return {}','d.failure=selected_flags->failure')
 execute=native[native.index('Status execute('):native.index('bool journal_unchanged(')]
 assert 'current_xml->fail_additional!=d.failure.additional' in execute and 'tx->fail_additional!=d.failure.additional' in execute
 ordered(execute,'story->TransferInfo','terminal_info_readback','d.kind==Kind::progress?eTaskStateInProgress',

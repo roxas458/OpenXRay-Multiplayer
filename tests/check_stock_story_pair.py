@@ -39,4 +39,4 @@ assert 'd.kind==tq::Kind::story_replace' in graph and 'd.replacement->flag!=n->d
 assert 'replacement_receipt' in read('tests/typed_stock_quest.cpp')
 assert 'mixed_pair' in read('tests/stock_dialogue_graph.cpp')
 assert 'exact_info_append' in read('tests/native_typed_stock_metadata.cpp')
-print('STOCK_STORY_PAIR_SOURCE_OK stock give-before-disable, two pure indexed sources, no inverse echo, exact ordered info record exchange, unchanged task/marker/custody')
+print('STOCK_STORY_PAIR_SOURCE_OK stock give-before-disable, two pure indexed/symbolic original sources, no inverse echo, exact ordered info record exchange, unchanged task/marker/custody')

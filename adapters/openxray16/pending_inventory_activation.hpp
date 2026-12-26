@@ -1,6 +1,7 @@
 #pragma once
 #include "resident_inventory.hpp"
 #include "managed_jacket_recipe.hpp"
+#include "managed_echo_recipe.hpp"
 #include <functional>
 #include <utility>
 
@@ -28,7 +29,7 @@ inline unsigned managed_carry_units(const personal::State& state) noexcept{
 // must also prove the actual ammo box_size >= count, within 1..64.
 inline bool managed_state(const personal::State& state) {
     if(!personal::valid(state)||!state.health||state.outfit||state.detector||!state.money)return false;
-    unsigned pm=0,passive_ammo=0,passive_jacket=0;
+    unsigned pm=0,passive_ammo=0,passive_jacket=0,passive_echo=0;
     bool matching_hand=!state.hand;
     for(const auto& item:state.items){
         if(item.kind==personal::Kind::pm){
@@ -38,6 +39,8 @@ inline bool managed_state(const personal::State& state) {
             if(++passive_ammo>1||item.count>64)return false;
         }else if(item.kind==personal::Kind::jacket){
             if(++passive_jacket>1||!managed_supply::jacket_recipe::item(item))return false;
+        }else if(item.kind==personal::Kind::echo){
+            if(++passive_echo>1||!managed_supply::echo_recipe::item(item))return false;
         }else if(std::find(resident_inventory::supplies.begin(),resident_inventory::supplies.end(),item.kind)==resident_inventory::supplies.end())return false;
     }
     return matching_hand&&managed_carry_units(state)<=personal::capacity;
@@ -49,7 +52,7 @@ inline bool managed_state(const personal::State& state) {
 // Historical unknown-money profiles and the one-medkit rule stay intact.
 inline bool legacy_state(const personal::State& state){
     if(!personal::valid(state)||state.wounds||state.metabolism||personal::has_condition_knowledge(state)||medkit_count(state)>1)return false;
-    return !state.money||state.outfit||state.detector||std::none_of(state.items.begin(),state.items.end(),[](const auto& row){return row.kind==personal::Kind::pm||row.kind==personal::Kind::ammo9x18||row.kind==personal::Kind::jacket;});
+    return !state.money||state.outfit||state.detector||std::none_of(state.items.begin(),state.items.end(),[](const auto& row){return row.kind==personal::Kind::pm||row.kind==personal::Kind::ammo9x18||row.kind==personal::Kind::jacket||row.kind==personal::Kind::echo;});
 }
 inline bool exact_group(const personal::CheckpointResult& result,const personal::Binding& member,bool managed=false){
     if(result.status!=personal::Status::restored||result.members.size()!=1)return false;

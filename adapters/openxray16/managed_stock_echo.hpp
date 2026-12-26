@@ -1,0 +1,134 @@
+#pragma once
+#include "managed_stock_local.hpp"
+#include "managed_echo_recipe.hpp"
+#include "managed_stock_jacket.hpp" // shared genuine passive renderer resource/inverse
+#include "SimpleDetector.h"
+namespace oxrmp::managed_supply {
+namespace echo_native {
+using cartridge_recipe::Reader;
+struct Config {
+    std::string model,hud,immunities;
+    std::array<float,ALife::eHitTypeMax> immunity{};
+    float weight{},inertion{},af{},zone{},visible{},decay{};
+    u32 cost{},animation{};bool use_condition{},ruck{},sprint{};
+    bool operator==(const Config& b)const{
+        return std::tie(model,hud,immunities,immunity,weight,inertion,af,zone,visible,decay,cost,animation,use_condition,ruck,sprint)==
+            std::tie(b.model,b.hud,b.immunities,b.immunity,b.weight,b.inertion,b.af,b.zone,b.visible,b.decay,b.cost,b.animation,b.use_condition,b.ruck,b.sprint);
+    }
+};
+inline std::optional<Config> config(){
+    const Reader r;const auto* s=echo_recipe::section;
+    if(!r.ini||!g_object_factory||item_script_policy::protected_section(r.ini,s)||!r.cls(s,CLSID_DETECTOR_SIMPLE)||
+       !r.expected(s,"quest_item",false,false)||!r.expected(s,"can_take",true,true)||!r.expected(s,"can_trade",true,true)||
+       !r.expected(s,"belt",false,false)||!r.natural(s,"ef_detector_type",1,1))return {};
+    Config c;const auto* mesh=r.text(s,"visual"),*hud=r.text(s,"hud"),*immune=r.text(s,"immunities_sect");
+    if(!mesh||!hud||!*hud||xr_strlen(hud)>128||!r.ini->section_exist(hud)||!immune||!*immune||xr_strlen(immune)>128||!r.ini->section_exist(immune))return {};
+    c.model=normalize_model(mesh);c.hud=hud;c.immunities=immune;if(c.model.empty())return {};
+    const auto weight=r.number(s,"inv_weight",.001f,35.f);const auto cost=r.natural(s,"cost",1,10000000);
+    const auto slot=r.natural(s,"slot",DETECTOR_SLOT-1,DETECTOR_SLOT-1),anim=r.present(s,"animation_slot")?r.natural(s,"animation_slot",1,13):std::optional<u32>(7);
+    const auto condition=r.flag(s,"use_condition",false),ruck=r.flag(s,"default_to_ruck",true),sprint=r.flag(s,"sprint_allowed",true);
+    const auto inertion=r.present(s,"control_inertion_factor")?r.number(s,"control_inertion_factor",.01f,100.f):std::optional<float>(1.f);
+    if(!weight||!cost||!slot||!anim||!condition||!ruck||!sprint||!inertion)return {};
+    c.weight=*weight;c.cost=*cost;c.animation=*anim;c.use_condition=*condition;c.ruck=*ruck;c.sprint=*sprint;c.inertion=*inertion;
+    auto number=[&](float& out,const char* key,float lo,float hi,float fallback){
+        const auto v=r.present(s,key)?r.number(s,key,lo,hi):std::optional<float>(fallback);
+        if(!v||!std::isfinite(*v)||*v<lo||*v>hi)return false;out=*v;return true;
+    };
+    if(!number(c.af,"af_radius",.001f,100.f,30.f)||!number(c.zone,"radius",.001f,100.f,c.af)||
+       !number(c.visible,"af_vis_radius",0.f,c.af,3.f)||!number(c.decay,"decay_rate",0.f,1.f,0.f))return {};
+    if(r.present(s,"condition")&&!r.number(s,"condition",1.f,1.f))return {};
+    for(auto key:{"health_value","food_value"})if(r.present(s,key)&&!r.natural(s,key,0,0))return {};
+    c.immunity.fill(1.f);
+    constexpr std::pair<ALife::EHitType,const char*> keys[]{{ALife::eHitTypeBurn,"burn_immunity"},{ALife::eHitTypeStrike,"strike_immunity"},
+        {ALife::eHitTypeShock,"shock_immunity"},{ALife::eHitTypeWound,"wound_immunity"},{ALife::eHitTypeRadiation,"radiation_immunity"},
+        {ALife::eHitTypeTelepatic,"telepatic_immunity"},{ALife::eHitTypeChemicalBurn,"chemical_burn_immunity"},
+        {ALife::eHitTypeExplosion,"explosion_immunity"},{ALife::eHitTypeFireWound,"fire_wound_immunity"}};
+    for(const auto& key:keys){const auto v=r.number(immune,key.second,0.f,100.f);if(!v)return {};c.immunity[key.first]=*v;}
+    if(r.present(immune,"physic_strike_wound_immunity")){const auto x=r.number(immune,"physic_strike_wound_immunity",0.f,100.f);if(!x)return {};c.immunity[ALife::eHitTypePhysicStrike]=*x;}
+    c.immunity[ALife::eHitTypeLightBurn]=c.immunity[ALife::eHitTypeBurn];return c;
+}
+inline bool native_entity(const CSE_ALifeItem& base,const Config& c){
+    const auto* e=dynamic_cast<const CSE_ALifeItemDetector*>(&base);
+    return e&&typeid(*e)==typeid(CSE_ALifeItemDetector)&&e->m_tClassID==CLSID_DETECTOR_SIMPLE&&e->s_name.c_str()&&
+        !std::strcmp(e->s_name.c_str(),echo_recipe::section)&&e->m_fCondition==1.f&&e->m_fMass==c.weight&&e->m_dwCost==c.cost&&
+        e->m_ef_detector_type==1&&e->get_visual()&&normalize_model(e->get_visual())==c.model&&e->m_upgrades.empty();
+}
+inline bool mesh_exists(const Config& c){
+    if(FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$"))return false;
+    string_path file;return FS.exist(file,"$game_meshes$",(c.model+".ogf").c_str());
+}
+}
+// Actual stock CSimpleDetector in the protected CInventory, with the two
+// stock Feel::Touch lists deliberately detached and empty. Never enter
+// detector ToggleDetector/Scan, ordinary HUD, sound, Lua, or stock spawn.
+class LocalEcho final:public CSimpleDetector,public LocalUnit {
+    const CInifile* settings_{pSettings};const IGame_Persistent* persistent_{g_pGamePersistent};
+    const std::thread::id thread_{std::this_thread::get_id()};
+    echo_native::Config config_;
+    IRender* renderer_{};IRenderVisual* model_{};
+    explicit LocalEcho(echo_native::Config c):CSimpleDetector(true),config_(std::move(c)){}
+    bool owner_context()const noexcept{return settings_==pSettings&&persistent_==g_pGamePersistent&&thread_==std::this_thread::get_id()&&jacket_native::context();}
+    bool detached_lists()const noexcept{return m_artefacts.OXRMP_DetachedEmpty()&&m_zones.OXRMP_DetachedEmpty();}
+    u16 flags()const noexcept{return u16(FCanTake|FCanTrade|Fruck|(config_.use_condition?FUsingCondition:0)|(config_.ruck?FRuckDefault:0)|(config_.sprint?FAllowSprint:0));}
+    bool resources_exact(){
+        const auto now=echo_native::config();if(!now||!(*now==config_)||!ordinary_flags()||GetCondition()!=1.f||
+           m_ready_to_destroy||BaseSlot()!=DETECTOR_SLOT||CurrSlot()!=NO_ACTIVE_SLOT||Weight()!=config_.weight||Cost()!=config_.cost||ef_detector_type()!=1||
+           m_fControlInertionFactor!=config_.inertion||m_animation_slot!=config_.animation||hud_sect!=config_.hud.c_str()||RenderHud()||IsPending()||
+           GetState()!=eHidden||GetNextState()!=eHidden||m_current_motion_def||m_bStopAtEndAnimIsRunning||!detached_lists()||
+           !OXRMP_StockLooseDetectorOff(config_.af,config_.zone,config_.visible,config_.decay))return false;
+        for(u32 n=0;n<ALife::eHitTypeMax;++n)if(GetHitImmunity(static_cast<ALife::EHitType>(n))!=config_.immunity[n])return false;
+        return true;
+    }
+    bool prepare(){
+        if(!owner_context()||model_||Visual()||H_Parent()||m_pInventory||getReady()||!detached_lists())return false;
+        GetClassId()=CLSID_DETECTOR_SIMPLE;setID(UINT16_MAX);cName_set(echo_recipe::section);cNameSect_set(echo_recipe::section);
+        CHudItemObject::_construct();m_section_id=echo_recipe::section;m_ready_to_destroy=false;
+        CInventoryItem::m_flags.assign(flags());m_can_trade=true;m_weight=config_.weight;m_cost=config_.cost;SetCondition(1.f);
+        m_ItemCurrPlace.base_slot_id=DETECTOR_SLOT;m_fControlInertionFactor=config_.inertion;
+        m_animation_slot=config_.animation;hud_sect=config_.hud.c_str();RenderHud(FALSE);SetState(eHidden);SetNextState(eHidden);SetPending(FALSE);
+        CHitImmunity::LoadImmunities(config_.immunities.c_str(),pSettings);
+        OXRMP_LoadDetectorParameters(echo_recipe::section); // actual original stock numeric loader only
+        if(!resources_exact()||!echo_native::mesh_exists(config_))return false;
+        auto* renderer=GEnv.Render;IRenderVisual* visual=renderer->model_Create(config_.model.c_str());
+        struct Guard{IRender* owner;IRenderVisual*& ptr;~Guard(){if(ptr)owner->model_Delete(ptr);}} guard{renderer,visual};
+        if(!visual||!jacket_native::model_intact(*visual)||!owner_context()||renderer!=GEnv.Render)return false;
+        const shared_str name(config_.model.c_str());renderer_=renderer;model_=visual;visual=nullptr;
+        renderable.visual=model_;renderable.invisible=true;NameVisual=name;return true;
+    }
+public:
+    ~LocalEcho()override{
+        if(m_pInventory||H_Parent()||getReady()||is_spawned()||processing_enabled()||!detached_lists()||m_bWorking||m_ui)std::terminate();
+        if(model_){if(!owner_context()||renderer_!=GEnv.Render||Visual()!=model_||cNameVisual()!=config_.model.c_str()||!jacket_native::model_intact(*model_))std::terminate();
+            renderer_->model_Delete(renderable.visual);if(renderable.visual)std::terminate();NameVisual=nullptr;model_=nullptr;}
+    }
+    LocalEcho(const LocalEcho&)=delete;LocalEcho& operator=(const LocalEcho&)=delete;
+    CInventoryItem& item()override{return *this;}
+    CGameObject& object()override{return static_cast<CGameObject&>(*this);}
+    bool ordinary_flags()const override{return CInventoryItem::m_flags.get()==flags();}
+    void parent(IGameObject* p)override{Parent=p;}
+    bool ActivateItem()override{return false;}
+    void DeactivateItem()override{} // no generic HUD activation/deactivation
+    static std::unique_ptr<LocalUnit> create(const personal::Item& row){
+        if(!echo_recipe::item(row)||!jacket_native::context())return {};
+        auto c=echo_native::config();if(!c)return {};
+        auto item=std::unique_ptr<LocalEcho>(new LocalEcho(std::move(*c)));
+        return item->prepare()?std::unique_ptr<LocalUnit>(std::move(item)):nullptr;
+    }
+    std::optional<personal::Item> exact(const CSE_ALifeItem& e,u16 logical){
+        if(!logical||!owner_context()||!resources_exact()||!model_||renderer_!=GEnv.Render||Visual()!=model_||!renderable.invisible||
+           cNameVisual()!=config_.model.c_str()||!jacket_native::model_intact(*model_)||!echo_native::native_entity(e,config_)||ID()!=e.ID||
+           getReady()||is_spawned()||processing_enabled()||GetCForm()||physics_shell()||spatial.node_ptr||
+           (m_pInventory?(!H_Parent()||CurrPlace()!=eItemPlaceRuck):H_Parent()||CurrPlace()!=eItemPlaceUndefined))return {};
+        return personal::Item{logical,personal::Kind::echo,1,1000,0};
+    }
+};
+inline std::unique_ptr<LocalUnit> create_echo_local(const personal::Item& row){return LocalEcho::create(row);}
+inline CSE_ALifeItem* create_echo_entity(const personal::Item& row){
+    if(!echo_recipe::item(row))return nullptr;const auto cfg=echo_native::config();if(!cfg)return nullptr;
+    auto* e=xr_new<CSE_ALifeItemDetector>(echo_recipe::section);if(!e)return nullptr;e->init();
+    if(!echo_native::native_entity(*e,*cfg)){xr_delete(e);return nullptr;}return e;
+}
+inline std::optional<personal::Item> echo_exact(LocalUnit& local,const CSE_ALifeItem& e,u16 logical){
+    auto* detector=dynamic_cast<LocalEcho*>(&local);return detector?detector->exact(e,logical):std::nullopt;
+}
+}

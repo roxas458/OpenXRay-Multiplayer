@@ -168,7 +168,7 @@ class LocalJacket final:public CStalkerOutfit,public LocalUnit {
     bool prepare(){
         if(!owner_context()||model_||Visual()||H_Parent()||m_pInventory||getReady())return false;
         GetClassId()=CLSID_EQUIPMENT_STALKER;setID(UINT16_MAX);cName_set(jacket_recipe::section);cNameSect_set(jacket_recipe::section);
-        CInventoryItemObject::_construct();m_section_id=jacket_recipe::section;CInventoryItem::m_flags.assign(flags());m_can_trade=true;
+        CInventoryItemObject::_construct();m_section_id=jacket_recipe::section;m_ready_to_destroy=false;CInventoryItem::m_flags.assign(flags());m_can_trade=true;
         m_weight=config_.weight;m_cost=config_.cost;SetCondition(1.f);m_ItemCurrPlace.base_slot_id=OUTFIT_SLOT;
         m_fControlInertionFactor=config_.inertion;
         CHitImmunity::LoadImmunities(config_.immunities.c_str(),pSettings);

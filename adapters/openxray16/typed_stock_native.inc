@@ -530,8 +530,23 @@ std::optional<StoryInfo> story_info_witness(const ITEM_DATA* indexed,const CInfo
     const auto source=metadata::narrative_xml(xml,node,indexed->id.c_str());
     return source?metadata::narrative_info(indexed,portion,*source):std::nullopt;
 }
+bool symbolic_info_mode()noexcept{return CallOfPripyatMode&&!ShadowOfChernobylMode&&!ClearSkyMode;}
+bool task_info_reference(const std::string& flag){
+    // Native CheckInfo uses HasInfo on the XML's exact ID, not a loaded
+    // InfoPortion. A genuine absent CoP index row is a valid symbolic read;
+    // no load/mutation or fabricated definition for a mere predicate.
+    const auto source=metadata::info_catalogue<CInfoPortion>(flag);
+    return source&&(source->row||symbolic_info_mode());
+}
 std::optional<StoryInfo> current_story_source(const std::string& flag){
-    const auto* indexed=unique<CInfoPortion>(flag.c_str());if(!indexed||!indexed->_xml)return {};
+    const auto catalogue=metadata::info_catalogue<CInfoPortion>(flag);if(!catalogue)return {};
+    if(!catalogue->row){
+        if(!symbolic_info_mode())return {};
+        CInfoPortion portion;portion.Load(flag.c_str());
+        if(!(metadata::info_catalogue<CInfoPortion>(flag)==catalogue))return {};
+        return metadata::symbolic_info(*catalogue,portion);
+    }
+    const auto* indexed=catalogue->row;if(!indexed->_xml)return {};
     RestoreXmlRoot restore{*indexed->_xml,indexed->_xml->GetLocalRoot()};
     const auto& xml=*indexed->_xml;if(!xml.GetRoot()||xml.IsErrored())return {};
     if(!metadata::narrative_xml(xml,xml.NavigateToNode(xml.GetRoot(),"info_portion",indexed->pos_in_file),flag))return {};
@@ -569,17 +584,30 @@ bool story_roots_unchanged(const Definition& d,const stock_quest::View& view,CAc
 std::optional<Definition> derive_info(const std::string& dialogue,const std::string& phrase,const std::string& info_id,const std::string& label,
     const std::string& raw,const std::string& caption,const std::vector<std::string>& have,const std::vector<std::string>& lacks,
     CActor& story,const stock_quest::View& view,CGameTask*& root,bool disable=false){
-    const auto* indexed_info=unique<CInfoPortion>(info_id.c_str());
-    if(bool(story.HasInfo(info_id.c_str()))!=disable||!indexed_info||!indexed_info->_xml)return {};
+    const auto catalogue=metadata::info_catalogue<CInfoPortion>(info_id);
+    if(!catalogue||bool(story.HasInfo(info_id.c_str()))!=disable)return {};
     if(disable&&(!removal_callbacks_clear(story)||!stock_story_queue_idle(story)))return {};
-    RestoreXmlRoot restore_info{*indexed_info->_xml,indexed_info->_xml->GetLocalRoot()};
-    const auto& info_xml=*indexed_info->_xml;if(!info_xml.GetRoot()||info_xml.IsErrored())return {};
-    const auto info_node=info_xml.NavigateToNode(info_xml.GetRoot(),"info_portion",indexed_info->pos_in_file);
-    if(!metadata::unlock_names(info_xml,info_node,info_id))return {};
-    // The pinned loader asserts nonempty article/task values; reject
-    // malformed indexed source before reading its native shared data.
-    for(const auto tag:{"task","article","article_disable"})if(!metadata::sequence(info_xml,info_node,tag))return {};
-    CInfoPortion portion;portion.Load(info_id.c_str());const auto tasks=metadata::info(portion);if(!tasks)return {};
+    const auto* indexed_info=catalogue->row;CInfoPortion portion;std::optional<StoryInfo> symbolic;
+    if(indexed_info){
+        RestoreXmlRoot restore_info{*indexed_info->_xml,indexed_info->_xml->GetLocalRoot()};
+        const auto& info_xml=*indexed_info->_xml;if(!info_xml.GetRoot()||info_xml.IsErrored())return {};
+        const auto info_node=info_xml.NavigateToNode(info_xml.GetRoot(),"info_portion",indexed_info->pos_in_file);
+        if(!metadata::unlock_names(info_xml,info_node,info_id))return {};
+        // The pinned loader asserts nonempty article/task values; reject
+        // malformed indexed source before reading its native shared data.
+        for(const auto tag:{"task","article","article_disable"})if(!metadata::sequence(info_xml,info_node,tag))return {};
+        portion.Load(info_id.c_str());
+    }else{
+        // The original XML/complete local prototype supplies this exact ID,
+        // never the peer. CoP stock explicitly accepts missing index rows.
+        // Load creates/returns the genuine empty shared data for that ID;
+        // it does not dispatch any arbitrary original Lua.
+        if(!symbolic_info_mode())return {};
+        portion.Load(info_id.c_str());
+        if(!(metadata::info_catalogue<CInfoPortion>(info_id)==catalogue))return {};
+        symbolic=metadata::symbolic_info(*catalogue,portion);if(!symbolic)return {};
+    }
+    const auto tasks=metadata::info(portion);if(!tasks)return {};
     const bool grant=!tasks->empty();if(disable&&grant)return {};std::string task;std::optional<JournalKey> root_key;Kind kind=grant?Kind::grant:Kind::finish;
     std::optional<metadata::TaskFlags> selected_flags;
     auto& manager=Level().GameTaskManager();const auto* rows=manager.OXRMP_TaskRows();
@@ -623,7 +651,7 @@ std::optional<Definition> derive_info(const std::string& dialogue,const std::str
         // No native task or terminal predicate mentions this original info
         // portion; it can still be a genuine narrative choice and unlock
         // later stock dialogue. Do not invent a task to fit the gate.
-        const auto info=story_info_witness(indexed_info,portion);if(!info)return {};
+        const auto info=symbolic?symbolic:story_info_witness(indexed_info,portion);if(!info)return {};
         std::vector<std::string> identity{raw,caption,disable?"pure_original_info_disable":"pure_original_info",info_id,"0"};
         identity.insert(identity.end(),info->unlocks.begin(),info->unlocks.end());
         Definition d{disable?Kind::story_disable:Kind::story,dialogue,phrase,info_id,{},{},label,have,lacks,{},std::move(identity),std::move(siblings)};
@@ -631,9 +659,9 @@ std::optional<Definition> derive_info(const std::string& dialogue,const std::str
         return compatible(d,view)?std::optional<Definition>(std::move(d)):std::nullopt;
     }
     const auto tx=metadata::task_xml(CGameTaskManager::m_gameTaskXml,task);
-    if(!tx||!unique<CInfoPortion>(tx->complete_info.c_str())||(!tx->fail_info.empty()&&!unique<CInfoPortion>(tx->fail_info.c_str())))return {};
-    for(const auto& flag:tx->complete_additional)if(!unique<CInfoPortion>(flag.c_str()))return {};
-    for(const auto& flag:tx->fail_additional)if(!unique<CInfoPortion>(flag.c_str()))return {};
+    if(!tx||!task_info_reference(tx->complete_info)||(!tx->fail_info.empty()&&!task_info_reference(tx->fail_info)))return {};
+    for(const auto& flag:tx->complete_additional)if(!task_info_reference(flag))return {};
+    for(const auto& flag:tx->fail_additional)if(!task_info_reference(flag))return {};
     std::optional<TaskMap> marker;std::optional<TaskMapGrant> map_grant;
     if(tx->map){
         if(grant){
@@ -657,6 +685,7 @@ std::optional<Definition> derive_info(const std::string& dialogue,const std::str
     identity.insert(identity.end(),unlocks->begin(),unlocks->end());
     Definition d{kind,dialogue,phrase,info_id,task,tx->complete_info,label,have,lacks,root_key,std::move(identity),std::move(siblings)};
     d.fail_info=tx->fail_info;d.completion=selected_flags->completion;d.failure=selected_flags->failure;d.icon=tx->icon;d.map=std::move(marker);d.map_grant=std::move(map_grant);
+    d.symbolic_effect=symbolic; // selected non-grant symbolic operation, actual empty native source
     // Historical rows of an already-active repeatable native task may
     // share its ID but not its receive key. Prove real registry pointers
     // and exact source IDs, not merely a display-hash equality. No static
@@ -665,8 +694,8 @@ std::optional<Definition> derive_info(const std::string& dialogue,const std::str
     return compatible(d,view)?std::optional<Definition>(std::move(d)):std::nullopt;
 }
 // The actual stock helper gives before it disables, irrespective of XML
-// tag order. Both sides must independently be indexed, pure narrative
-// portions, and neither may alter any active task's terminal predicates.
+// tag order. Both sides must independently be pure narrative portions
+// (indexed or exact CoP symbolic), and neither may alter active task predicates.
 std::optional<Definition> derive_story_pair(const std::string& dialogue,const std::string& phrase,
     const std::string& give,const std::string& disable,const std::string& label,const std::string& raw,const std::string& caption,
     const std::vector<std::string>& have,const std::vector<std::string>& lacks,CActor& story,const stock_quest::View& view){
@@ -998,6 +1027,12 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
 #endif
 
     const auto& d=v->proof.definition;auto* story=v->story;
+    if(d.symbolic_effect&&!(current_story_source(d.give_info)==d.symbolic_effect)){
+        // A physical handoff may already be irreversible. Do not silently
+        // clear its receipt when the original symbolic source becomes stale.
+        if(d.item_payment){quarantine(receipt);return Status::requires_recovery;}
+        gate().deny_unstarted(receipt);return Status::stale;
+    }
     if(v->member_community&&!community_matches(v->member_community,read_actor(ticket,witness))){
         if(d.item_payment){quarantine(receipt);return Status::requires_recovery;}
         gate().deny_unstarted(receipt);return Status::stale;
@@ -1134,6 +1169,9 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     if(!resolved){quarantine(receipt);return Status::requires_recovery;}
     const auto immediate=canonical();
     if(!exclusive.clean()||!immediate||!(immediate->context==v->proof.scope.context)||g_actor!=story||!terminal_info_readback(d,[&](const std::string& flag){return story->HasInfo(flag.c_str());})||!callbacks_clear(*story)){quarantine(receipt);return Status::requires_recovery;}
+    if(d.symbolic_effect&&!(current_story_source(d.give_info)==d.symbolic_effect)){
+        quarantine(receipt);return Status::requires_recovery;
+    }
     if(d.kind!=Kind::grant&&!story_only(d.kind)){
         // Exactly the original loaded native terminal predicate. Stock
         // UpdateState checks failure before the completion conjunction;

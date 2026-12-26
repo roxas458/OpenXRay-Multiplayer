@@ -29,6 +29,7 @@ bool confirm_promoted_jacket(std::uint16_t local,const void* registry,const void
 // supplies the currently reborrowed host CSE, not a received identity. The
 // result does not reserve a pickup or publish into the legacy supply catalogue.
 bool visible_jacket(CGameObject&,const CSE_Abstract&) noexcept;
+bool visible_echo(CGameObject&,const CSE_Abstract&) noexcept;
 // Actual stock local-owner removal, followed by exact client destruction.
 std::optional<managed_supply::world_pickup::Key> begin_pickup(CActor&,lifetime::Mark bag,personal::Kind kind=personal::Kind::medkit) noexcept;
 std::optional<managed_supply::world_pickup::Key> begin_box_pickup(CActor&,lifetime::Mark bag,personal::Kind kind) noexcept;

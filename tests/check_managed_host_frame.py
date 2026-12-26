@@ -36,7 +36,15 @@ ordered(write,'frame_active_','verify(h,lease,binding)','body_native_exact(step)
 # A native clock advance or rewind (e.g. original script time jump) after
 # that step must not become a new private bag checkpoint or a retired bag.
 clock_clear=registry[registry.index('bool checkpoint_clock_clear('):registry.index('bool managed_checkpoint_clear()')]
-ordered(clock_clear,'if(!r.managed||!r.participant)return false;','if(!r.managed->wound_known)return true;','p.anchor()','body_native_exact(actual)','actual!=step','wound_clock_current(step)','level->GetGameTime()','game>=p.wound_clock_game_','game-p.wound_clock_game_<=5000')
+ordered(clock_clear,'if(!r.managed||!r.participant)return false;','if(!r.managed->wound_known)return true;', 'r.participant->wound_clock_current(step)')
+# sample_managed_life already reborrowed the real native body. The clock
+# query itself must not re-enter anchor() / the virtual stock can_save()
+# callbacks a second time merely to read the same consumed clock.
+assert 'p.anchor()' not in clock_clear and 'body_native_exact(' not in clock_clear
+native_clock=(root/'adapters/openxray16/managed_wound_native.inc').read_text()
+exact_read=native_clock[native_clock.index('bool HostParticipant::wound_clock_current('):native_clock.index('bool HostParticipant::damage_wound_owner(')]
+ordered(exact_read,'checkpoint_blocked()','wound_clock_step_','scope_.active()', 'registry_.alive()', 'row_.alive()', 'client_.alive()', 'dynamic_cast<CLevel*>(g_pGameLevel)', 'level==scope_.scene', 'level->Server==scope_.server','managed_clock_change::current_step(wound_clock_step_,wound_clock_game_,step,level->GetGameTime())')
+assert 'auto* level=anchor()' not in exact_read and '->can_save()' not in exact_read
 ordered(write,'sample_managed_life(r,lease,binding,step)','checkpoint_clock_clear(*r,step)','checkpoint_wounds(*r,step)','r->actor->set_health')
 close_clock=frame[frame.index('bool close_managed_participant('):]
 ordered(close_clock,'sample_managed_life(&r,r.lease,r.member,step)','else if(!checkpoint_clock_clear(r,step))','m.wound_capture_fault=true','party_rollback::managed_condition_fault(','m.closing=true','retire_ruck(r)')

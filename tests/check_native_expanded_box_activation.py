@@ -31,7 +31,7 @@ ordered(handler,'set_native_guest_expanded_boxes_host(lease,managed_expanded_box
         'na::extended_kinds[na::expanded_box_index(verb)]','extended&&!na::extended_drop(verb)','const bool box=na::box_verb(verb)||expanded_box',
         'managed_world_box_available(*admitted)','begin_managed_box_pickup(*admitted,kind)','begin_managed_world_pickup(*admitted,kind)','drop_pending=outcome.status==na::Status::pending','box_pending=expanded_box&&row->managed->drop_pending?na::expanded_box_code(verb):0','if(outcome.status==na::Status::applied)','managed_world_postcondition_fault(*admitted,owner)')
 panel=(a/'managed_action_panel.hpp').read_text()
-ordered(panel,'box_held_','cycle_held_=consume_held_=box_held_=jacket_held_=jacket_drop_held_=false','view_->extended_mask|view_->consume_mask|view_->box_mask','cycle_extended(bool down)',
+ordered(panel,'box_held_','cycle_held_=consume_held_=box_held_=jacket_held_=jacket_drop_held_=echo_held_=false','view_->extended_mask|view_->consume_mask|view_->box_mask','cycle_extended(bool down)',
         'view_->extended_mask|view_->consume_mask|view_->box_mask','extended_key(bool drop,bool down)','consume_key(bool down)','expanded_box_key(bool down)',
         'if(!down){box_held_=false;return;}if(box_held_)return;box_held_=true','expanded_box_action(selected_)','allowed(verb)&&!queued_')
 view=(a/'static_surface_native.inc').read_text()

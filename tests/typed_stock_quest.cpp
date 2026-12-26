@@ -71,6 +71,19 @@ int main(){
     auto unrelated=granted();unrelated.book.rows[0].description="changed";CHECK(!tq::transition(grant,before(),unrelated));
     CHECK(tq::transition(grant,before(),granted()));
     auto done=granted();done.book.rows.back().phase=QuestPhase::completed;done.book.rows.back().selected=false;
+    int symbolic_catalogue=0,symbolic_data=0,symbolic_old_data=0;
+    auto symbolic_finish=finish;symbolic_finish.symbolic_effect=tq::StoryInfo{nullptr,&symbolic_data,{},&symbolic_catalogue,5};
+    CHECK(tq::valid(symbolic_finish)&&tq::transition(symbolic_finish,granted(),done));
+    auto symbolic_changed=symbolic_finish;symbolic_changed.symbolic_effect->catalogue_count=6;CHECK(tq::valid(symbolic_changed)&&!tq::same_definition(symbolic_finish,symbolic_changed));
+    symbolic_changed=symbolic_finish;symbolic_changed.symbolic_effect->unlocks={"unexpected"};CHECK(!tq::valid(symbolic_changed));
+    symbolic_changed=symbolic_finish;symbolic_changed.symbolic_effect->catalogue=nullptr;CHECK(!tq::valid(symbolic_changed));
+    auto symbolic_grant=grant;symbolic_grant.symbolic_effect=symbolic_finish.symbolic_effect;CHECK(!tq::valid(symbolic_grant));
+    auto symbolic_story=narrative;symbolic_story.story_info=symbolic_finish.symbolic_effect;symbolic_story.source_identity.resize(5);
+    CHECK(tq::valid(symbolic_story)&&tq::progress_delta(symbolic_story,narrative_before,narrative_after));
+    auto symbolic_pair=replacement;symbolic_pair.story_info=symbolic_story.story_info;symbolic_pair.source_identity.resize(5);
+    symbolic_pair.replacement->source={nullptr,&symbolic_old_data,{},&symbolic_catalogue,5};
+    CHECK(tq::valid(symbolic_pair)&&tq::progress_delta(symbolic_pair,narrative_before,replacement_after));
+    symbolic_pair.replacement->source.data=&symbolic_data;CHECK(!tq::valid(symbolic_pair));
     CHECK(tq::transition(finish,granted(),done));auto replaced=done;replaced.roots[new_key]=old_root;CHECK(!tq::transition(finish,granted(),replaced));
     auto extra=done;extra.book.rows.front().phase=QuestPhase::active;CHECK(!tq::transition(finish,granted(),extra));
     // A real repeatable native task may have historical instances with
@@ -249,6 +262,16 @@ int main(){
     auto stale_round=armed;--stale_round.custody->items.front().rounds;CHECK(tq::verified_supply_bag(stale_round)&&!(armed==stale_round));
     auto stale_ammo=armed;--stale_ammo.custody->items[1].count;CHECK(tq::verified_supply_bag(stale_ammo)&&!(armed==stale_ammo));
 
+    {
+        tq::Gate symbolic_gate;const auto time=tq::Clock::now();
+        tq::Snapshot exact{scope,symbolic_finish,granted(),bags};
+        auto token=symbolic_gate.publish(exact,time);CHECK(token);
+        auto stale=exact;++stale.definition.symbolic_effect->catalogue_count;
+        CHECK(!symbolic_gate.take(token->token,stale,time)); // real lookup/source changed
+        token=symbolic_gate.publish(exact,time);CHECK(token);
+        auto receipt=symbolic_gate.take(token->token,exact,time);CHECK(receipt);
+        CHECK(symbolic_gate.finish(*receipt,scope,done,bags)&&!symbolic_gate.take(token->token,exact,time));
+    }
     tq::Snapshot s{scope,grant,before(),bags};tq::Gate gate;auto now=tq::Clock::now();auto offer=gate.publish(s,now);CHECK(offer&&offer->kind==tq::Kind::grant);
     auto tampered=s;tampered.definition.source_identity.back()="different priority";CHECK(!gate.take(offer->token,tampered,now));CHECK(!gate.take(offer->token,s,now));
     offer=gate.publish(s,now);CHECK(offer);auto receipt=gate.take(offer->token,s,now);CHECK(receipt&&!gate.take(offer->token,s,now));

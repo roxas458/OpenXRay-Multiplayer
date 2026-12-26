@@ -13,6 +13,21 @@
 namespace m=oxrmp::typed_stock_quest::metadata;
 #define CHECK(x) do{if(!(x)){std::printf("typed stock metadata %d: %s\n",__LINE__,#x);return 1;}}while(false)
 namespace {
+// Local authored index fixture exercises the exact lookup template. The
+// runtime passes the actual installed stock CInfoPortion catalogue.
+struct SymbolicCatalogue{
+    static inline const ITEM_DATA* rows=nullptr;
+    static inline std::size_t count=0;
+    static inline bool conflicting_lookup=false;
+    static const void* OXRMP_IndexIdentity() noexcept{return rows;}
+    static std::size_t OXRMP_IndexCount() noexcept{return count;}
+    static const ITEM_DATA* GetByIndex(int i,bool)noexcept{return i>=0&&std::size_t(i)<count?rows+i:nullptr;}
+    static const ITEM_DATA* GetById(const shared_str& key,bool)noexcept{
+        if(conflicting_lookup)return rows;
+        for(std::size_t i=0;i<count;++i)if(rows[i].id==key)return rows+i;
+        return nullptr;
+    }
+};
 struct Builder : CPhraseDialog {
     void add(CUIXml& xml){auto node=xml.NavigateToNode(xml.GetRoot(),"phrase_list",0);xml.SetLocalRoot(node);AddPhrase(&xml,xml.NavigateToNode(node,"phrase",0),"0","");}
 };
@@ -199,6 +214,32 @@ int run(){
         data->m_GameTasks.emplace_back("other_task");CHECK(!m::narrative_info(&indexed,portion,*names));data->m_GameTasks.clear();
         data->m_DisableInfo.emplace_back("other_flag");CHECK(!m::narrative_info(&indexed,portion,*names));data->m_DisableInfo.clear();
         data->m_InfoScriptHelper.AddAction("unknown_callback");CHECK(!m::narrative_info(&indexed,portion,*names));
+    }
+    CInfoPortion::DeleteSharedData();
+    {
+        CUIXml xml;CHECK(xml.Set("<info_portion id='already_indexed'/>",false));
+        ITEM_DATA rows[2]{};rows[0].id="already_indexed";rows[0].index=0;rows[0].pos_in_file=0;rows[0]._xml=&xml;
+        CHECK(!m::info_catalogue<SymbolicCatalogue>("symbolic_finish")); // no installed index
+        SymbolicCatalogue::rows=rows;SymbolicCatalogue::count=1;
+        const auto missing=m::info_catalogue<SymbolicCatalogue>("symbolic_finish");
+        const auto existing=m::info_catalogue<SymbolicCatalogue>("already_indexed");
+        CHECK(missing&&missing->row==nullptr&&missing->identity==rows&&missing->count==1&&existing&&existing->row==rows);
+        SymbolicCatalogue::conflicting_lookup=true;CHECK(!m::info_catalogue<SymbolicCatalogue>("symbolic_finish"));
+        SymbolicCatalogue::conflicting_lookup=false;
+        rows[1]=rows[0];rows[1].index=1;SymbolicCatalogue::count=2;CHECK(!m::info_catalogue<SymbolicCatalogue>("already_indexed"));
+        rows[1].index=0;CHECK(!m::info_catalogue<SymbolicCatalogue>("symbolic_finish")); // broken index
+        SymbolicCatalogue::count=1;
+        // Real stock shared data, same zero fields and loaded state as the
+        // pinned CoP missing-index return; no installed retail FS fixture.
+        CInfoPortion symbolic;CHECK(symbolic.start_load_shared("symbolic_finish"));
+        CHECK(!m::symbolic_info(*missing,symbolic));symbolic.finish_load_shared();
+        const auto proof=m::symbolic_info(*missing,symbolic);
+        CHECK(proof&&proof->symbolic()&&proof->catalogue==rows&&proof->data==symbolic.get_sd()&&proof->unlocks.empty());
+        CHECK(!m::symbolic_info(*existing,symbolic));
+        auto* data=symbolic.get_sd();data->m_DialogNames.emplace_back("fake_topic");CHECK(!m::symbolic_info(*missing,symbolic));data->m_DialogNames.clear();
+        data->m_GameTasks.emplace_back("fake_task");CHECK(!m::symbolic_info(*missing,symbolic));data->m_GameTasks.clear();
+        data->m_InfoScriptHelper.AddAction("unknown_callback");CHECK(!m::symbolic_info(*missing,symbolic));
+        SymbolicCatalogue::rows=nullptr;SymbolicCatalogue::count=0;
     }
     CInfoPortion::DeleteSharedData();
     auto& task_xml=CGameTaskManager::m_gameTaskXml;

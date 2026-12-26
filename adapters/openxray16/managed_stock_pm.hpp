@@ -287,7 +287,7 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
         this->cName_set(pm_recipe::section);this->cNameSect_set(pm_recipe::section);
         // Real stock inventory/object/HUD cross-casts only. No ordinary
         // loaded actor, scheduler, model or stock script callback is entered.
-        this->CHudItemObject::_construct();this->m_section_id=pm_recipe::section;
+        this->CHudItemObject::_construct();this->m_section_id=pm_recipe::section;this->m_ready_to_destroy=false;
         this->CInventoryItem::m_flags.assign(flags());this->m_can_trade=true;
         const auto wear=personal::condition_float(row_);if(!wear)return false;
         this->m_weight=config_.weight;this->m_cost=config_.cost;this->SetCondition(*wear); // exact native binary32 when present

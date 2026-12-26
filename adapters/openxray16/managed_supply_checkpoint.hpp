@@ -54,7 +54,7 @@ inline bool valid(const Source& a){
 // transfer, unloading and repair need explicit typed native custody receipts
 // before extending this closed policy, not a bypass based on a claimed count.
 inline bool closed_pm_continuity(const personal::State& prior,const personal::State& audited,
-        const std::optional<personal::Item>* jacket_expected=nullptr) noexcept{
+        const std::optional<personal::Item>* jacket_expected=nullptr,const std::optional<personal::Item>* echo_expected=nullptr) noexcept{
     const auto kind=[](const personal::State& state,personal::Kind k){
         return std::find_if(state.items.begin(),state.items.end(),[&](const auto& row){return row.kind==k;});
     };
@@ -65,6 +65,10 @@ inline bool closed_pm_continuity(const personal::State& prior,const personal::St
     if(jacket_expected){
         if(bool(*jacket_expected)!=(jacket!=audited.items.end())||(*jacket_expected&&!(*jacket==**jacket_expected)))return false;
     }else if(old_jacket!=prior.items.end()&&(jacket==audited.items.end()||!(*old_jacket==*jacket)))return false;
+    const auto old_echo=kind(prior,personal::Kind::echo),echo=kind(audited,personal::Kind::echo);
+    if(echo_expected){
+        if(bool(*echo_expected)!=(echo!=audited.items.end())||(*echo_expected&&!(*echo==**echo_expected)))return false;
+    }else if(old_echo!=prior.items.end()&&(echo==audited.items.end()||!(*old_echo==*echo)))return false;
     const auto old_pm=kind(prior,personal::Kind::pm);
     if(old_pm==prior.items.end())return true; // no prior PM to retain; not a native grant
     const auto pm=kind(audited,personal::Kind::pm);
@@ -83,7 +87,7 @@ class Handoff {
     std::optional<Source> base_;
     std::optional<personal::State> captured_;
     lifetime::Mark open_;
-    std::optional<personal::Item> jacket_expected_;
+    std::optional<personal::Item> jacket_expected_,echo_expected_;
     bool borrowed_=false;
 public:
     bool engaged()const noexcept{return bool(base_);}
@@ -96,6 +100,8 @@ public:
         personal::State next=captured_?*captured_:durable.member.state;
         const auto jacket=std::find_if(next.items.begin(),next.items.end(),[](const auto& row){return row.kind==personal::Kind::jacket;});
         jacket_expected_=jacket==next.items.end()?std::nullopt:std::optional<personal::Item>(*jacket);
+        const auto echo=std::find_if(next.items.begin(),next.items.end(),[](const auto& row){return row.kind==personal::Kind::echo;});
+        echo_expected_=echo==next.items.end()?std::nullopt:std::optional<personal::Item>(*echo);
         base_=durable;open_=owner;borrowed_=true;return next;
     }
     bool owns(lifetime::Mark owner)const noexcept {return borrowed_&&open_.same(owner);}
@@ -113,10 +119,23 @@ public:
            (carried&&!jacket_recipe::item(*jacket)))return false;
         jacket_expected_=carried?std::optional<personal::Item>(*jacket):std::nullopt;return true;
     }
+    // Actual public source removal plus one exact detached native detector
+    // credit. No drop, arbitrary transfer, duplicate or active slot yet.
+    bool echo_pickup_source(lifetime::Mark owner,const personal::State& audited)const{
+        return owns(owner)&&!echo_expected_&&pending_inventory::managed_state(audited)&&!world_drop::count_kind(audited,personal::Kind::echo);
+    }
+    bool note_echo_pickup(lifetime::Mark owner,const personal::State& audited,const world_drop::Outcome& receipt){
+        if(!owns(owner)||echo_expected_||receipt.status!=world_drop::Status::applied||receipt.moved_kind!=personal::Kind::echo||
+           receipt.moved_drop||receipt.moved_box||receipt.moved_before||!receipt.echo_known||!receipt.echo_carried||
+           !receipt.inventory_known||!pending_inventory::managed_state(audited))return false;
+        const auto echo=std::find_if(audited.items.begin(),audited.items.end(),[](const auto& row){return row.kind==personal::Kind::echo;});
+        if(echo==audited.items.end()||!echo_recipe::item(*echo))return false;
+        echo_expected_=*echo;return true;
+    }
     bool retire(lifetime::Mark owner,const personal::State& audited){
         if(!borrowed_||!open_.same(owner)||!base_||!pending_inventory::managed_state(audited)||
            !personal::retains_wound_knowledge(base_->member.state,audited)||!personal::retains_condition_knowledge(base_->member.state,audited)||!personal::retains_metabolism_knowledge(base_->member.state,audited)||
-           !closed_pm_continuity(captured_?*captured_:base_->member.state,audited,&jacket_expected_)||
+           !closed_pm_continuity(captured_?*captured_:base_->member.state,audited,&jacket_expected_,&echo_expected_)||
            (captured_&&(!personal::retains_wound_knowledge(*captured_,audited)||!personal::retains_condition_knowledge(*captured_,audited)||!personal::retains_metabolism_knowledge(*captured_,audited))))return false;
         captured_=audited;open_={};borrowed_=false;return true;
     }
@@ -125,7 +144,7 @@ public:
         using namespace personal_checkpoint_native;
         if(!owns(owner)||!base_||!valid(durable)||!same(*base_,durable)||!pending_inventory::managed_state(audited)||
            !personal::retains_wound_knowledge(base_->member.state,audited)||!personal::retains_condition_knowledge(base_->member.state,audited)||!personal::retains_metabolism_knowledge(base_->member.state,audited)||
-           !closed_pm_continuity(captured_?*captured_:base_->member.state,audited,&jacket_expected_)||
+           !closed_pm_continuity(captured_?*captured_:base_->member.state,audited,&jacket_expected_,&echo_expected_)||
            (captured_&&(!personal::retains_wound_knowledge(*captured_,audited)||!personal::retains_condition_knowledge(*captured_,audited)||!personal::retains_metabolism_knowledge(*captured_,audited))))return {};
         return Capture{CaptureState::captured,durable.profile,durable.campaign,{{durable.member.key,durable.member.expected_revision,audited}}};
     }

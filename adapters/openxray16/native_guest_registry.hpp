@@ -160,7 +160,7 @@ private:
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         std::optional<native_guest_action::Accepted> medkit_request;
         std::optional<native_guest_action::Outcome> action_receipt;
-        bool medkit_fault{},drop_pending{},jacket_pending{},jacket_drop_pending{};
+        bool medkit_fault{},drop_pending{},jacket_pending{},jacket_drop_pending{},echo_pending{};
         std::uint8_t box_pending{};
 #endif
         u64 applied_step{},damage_after{};
@@ -515,10 +515,11 @@ private:
     bool checkpoint_clock_clear(const Row& r,u64 step)const noexcept{
         if(!r.managed||!r.participant)return false;
         if(!r.managed->wound_known)return true;
-        const auto& p=*r.participant;auto* level=p.anchor();u64 actual{};
-        if(!level||!p.body_native_exact(actual)||actual!=step||!p.wound_clock_current(step))return false;
-        const u64 game=level->GetGameTime();
-        return game>=p.wound_clock_game_&&game-p.wound_clock_game_<=5000;
+        // Both callers just sampled this exact native body and step.
+        // The strengthened clock witness rechecks the owner and live game
+        // time without re-entering anchor()/stock virtual can_save() merely
+        // to repeat the already verified body resource observation.
+        return r.participant->wound_clock_current(step);
     }
 #endif
     // This is a separate, non-retiring preflight reached before checkpoint

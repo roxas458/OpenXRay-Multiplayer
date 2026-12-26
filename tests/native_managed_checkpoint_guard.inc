@@ -1,6 +1,7 @@
 #include "host_only_recovery.hpp"
 #include "native_guest_motion.hpp"
 #include "managed_scripted_emission.hpp"
+#include "managed_clock_change_native.hpp"
 #include "managed_guest_attribution.hpp"
 #include <chrono>
 #include <string>
@@ -36,7 +37,6 @@ namespace campaign_world {
 namespace checkpoints {bool travelling=false;bool travel_active(){return travelling;}}
 namespace typed_stock_quest::native {bool transaction=false;bool transaction_active(){return transaction;}}
 namespace oxrmp::menu_session {bool wanted=true;bool wants_campaign()noexcept{return wanted;}}
-namespace oxrmp::managed_clock_change {bool unsettled=false;bool checkpoint_blocked()noexcept{return unsettled;}}
 namespace oxrmp::pending_inventory {bool world_drop_pending=false;bool managed_world_drop_blocked()noexcept{return world_drop_pending;}}
 namespace native_guest_host_runtime {bool checkpoint_clear()noexcept;}
 namespace party_rollback {
@@ -71,9 +71,11 @@ struct Participant {
     u64 step=31,contact_step=0;
     unsigned strikes=0,wound_ticks=0;
     u64 wound_step{},wound_clock_game_{};bool wound_tick_terminal=false,wound_tick_fault=false;
-    struct NativeClock{u64 game=10000;u64 GetGameTime()const{return game;}} clock;
-    const NativeClock* anchor()const noexcept{return available?&clock:nullptr;}
-    bool wound_clock_current(u64 step)const noexcept{return wound_step==step;}
+    struct NativeClock{u64 game=10000;} clock;
+    // Actual portable clock interval predicate; the fixture only doubles
+    // the already verified native host scene/body owner and its clock read.
+    bool wound_clock_current(u64 step)const noexcept{return available&&!managed_clock_change::checkpoint_blocked()&&
+        managed_clock_change::current_step(wound_step,wound_clock_game_,step,clock.game);}
     struct { bool held=false; bool active() const noexcept { return held; } } wound_medicine_;
     bool available=true;
     bool body_native_exact(u64& out)const{out=step;return available;}
@@ -183,11 +185,17 @@ int main(int argc,char** argv){
     party_rollback::managed_condition_fault(owner.epoch+1,owner.level,owner.world_epoch,*campaign,world);
     party_rollback::managed_condition_fault(owner.epoch,owner.level,owner.world_epoch,*campaign,{});
     CHECK(!r.managed_frozen&&!r.managed_schedule); // stale/foreign world cannot poison current game
-    managed_clock_change::unsettled=true;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);
+    // The production local fence, exercised with exact scene/server/role
+    // doubles (not a synthetic gameplay/sleep claim).
+    lifetime::Owner clock_role;
+    CHECK(managed_clock_change::watch(&scene,&server,clock_role.mark()));
+    CHECK(managed_clock_change::record_stock_change(&scene,&server,3600,3600000,100,3600100));
+    CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);
     // Same host lineage, temporary loss of the ordinary transport does not
     // release an actual clock change whose native condition is unsettled.
-    native::host=false;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);native::host=true;
-    managed_clock_change::unsettled=false;
+    clock_role.retire();native::host=false;
+    CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);native::host=true;
+    managed_clock_change::reset_stock_world(); // controlled fixture world reset only
     loaded_registry_bad=true;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);
     loaded_registry_bad=false;
     pending_inventory::world_drop_pending=true;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);

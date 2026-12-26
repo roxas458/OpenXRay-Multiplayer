@@ -42,3 +42,19 @@ local listings, retries and later asset availability. Pinned source checks
 verify the stock VFS API, native owner-frame allocation and existing exact
 lifetime fences. No compiler, game or CI was run. Actual renderer allocation
 and retail CoP visual verification remain the user's manual Windows test.
+
+### Optional physical-prop roots
+
+Detached physical-prop rendering uses the same bounded model allocation
+schedule, but its local catalogue has optional roots. The actual mounted
+`$game_meshes$` folder census, with stock `FS_ListFolders | FS_RootOnly`,
+distinguishes truly absent optional roots from a failed enumeration of a
+present root. The six existing approved model roots are unchanged. Only a
+complete list of each present root within the existing combined 32,768-file
+budget can publish the staged index; ambiguously hashed local names remain
+unresolved. Partial/null listings, budget overflow and rescan withdraw the
+index. A failed scan or a withdrawn local file can retry after two seconds;
+an unknown model in a complete catalogue can trigger a fresh actual census
+after ten seconds. Before any detached model allocation the current exact
+hash and installed virtual file are rechecked. This is local visual recovery
+only, not new world object, script, physics or interaction authority.

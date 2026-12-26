@@ -1,4 +1,4 @@
-#include "oxrmp/native_world_props.hpp"
+#include "oxrmp/world_prop_model_catalog.hpp"
 #include <cstdio>
 using namespace oxrmp;
 namespace wp=native_world_props;
@@ -89,6 +89,67 @@ int main(){
     CHECK(wp::model("physics\\door\\sample.ogf")=="physics\\door\\sample"&&wp::model("actors\\stalker").empty());
     CHECK(wp::model("dynamics\\artefacts\\af_sample.ogf")=="dynamics\\artefacts\\af_sample");
     CHECK(wp::model("artefacts\\af_sample.ogf")=="artefacts\\af_sample"&&wp::model("artefacts\\..\\actors\\x.ogf").empty());
+    // Actual local prop folders are optional. A failed whole parent
+    // census or any known-present root must not publish an earlier prefix.
+    wp::LocalModelCatalog catalog;
+    const auto door_id=model_id("physics\\door\\sample"),art_id=model_id("artefacts\\sample");
+    unsigned root_scans=0,file_scans=0;bool parent_ok=false,dynamics_ok=false,artefacts=false,unexpected_root=false;
+    const auto scan_roots=[&](const auto& offer){
+        ++root_scans;
+        if(!offer("PHYSICS/")||!offer("dynamics\\")||!offer("actors\\"))return false;
+        if(artefacts&&!offer("artefacts\\"))return false;
+        return parent_ok;
+    };
+    const auto scan_files=[&](const char* root,std::size_t remaining,const auto& offer){
+        ++file_scans;const std::string_view name(root);
+        if(!remaining)return false;
+        if(name=="physics\\")return offer("door\\sample.OGF")&&offer("../unsafe.ogf")&&offer("not_a_model.dds");
+        if(name=="dynamics\\")return dynamics_ok; // genuine empty present root
+        if(name=="artefacts\\"&&artefacts)return offer("sample.ogf");
+        unexpected_root=true;return false;
+    };
+    CHECK(catalog.get(door_id,t,scan_roots,scan_files).empty()&&!catalog.built()&&root_scans==1&&!file_scans);
+    parent_ok=true;
+    CHECK(catalog.get(door_id,t+seconds(1),scan_roots,scan_files).empty()&&root_scans==1);
+    CHECK(catalog.get(door_id,t+seconds(2),scan_roots,scan_files).empty()&&!catalog.built()&&file_scans==2);
+    dynamics_ok=true;
+    CHECK(catalog.get(door_id,t+seconds(3),scan_roots,scan_files).empty()&&file_scans==2);
+    CHECK(catalog.get(door_id,t+seconds(4),scan_roots,scan_files)=="physics\\door\\sample"&&catalog.built()&&!unexpected_root);
+    CHECK(catalog.get(door_id,t+seconds(5),scan_roots,scan_files)=="physics\\door\\sample"&&root_scans==3);
+    artefacts=true;
+    CHECK(catalog.get(art_id,t+seconds(13),scan_roots,scan_files).empty()&&root_scans==3);
+    CHECK(catalog.get(art_id,t+seconds(14),scan_roots,scan_files)=="artefacts\\sample"&&root_scans==4&&!unexpected_root);
+    // Exact local existence can disappear even after a successful listing;
+    // invalidate the catalogue and back off rather than trust the cached path.
+    catalog.withdraw(t+seconds(15));
+    CHECK(!catalog.built()&&catalog.get(door_id,t+seconds(16),scan_roots,scan_files).empty()&&root_scans==4);
+    CHECK(catalog.get(door_id,t+seconds(17),scan_roots,scan_files)=="physics\\door\\sample"&&root_scans==5);
+    // Same total file budget across all roots, including non-model entries.
+    // The portable policy independently refuses overflow even if the native
+    // callback ignored its abort signal; prefix must remain unavailable.
+    wp::LocalModelCatalog bounded;
+    bool overflow=true;
+    const auto two_roots=[](const auto& offer){return offer("physics\\")&&offer("dynamics\\");};
+    const auto many=[&](const char* root,std::size_t remaining,const auto& offer){
+        if(std::string_view(root)=="physics\\"){
+            if(remaining!=wp::LocalModelCatalog::max_files||!offer("door\\sample.ogf"))return false;
+            for(std::size_t n=1;n<wp::LocalModelCatalog::max_files;++n)if(!offer("unused.dds"))return false;
+            return true;
+        }
+        if(remaining)return false;
+        if(overflow)(void)offer("x.ogf"); // ignore false intentionally
+        return true;
+    };
+    CHECK(bounded.get(door_id,t,two_roots,many).empty()&&!bounded.built());
+    overflow=false;
+    CHECK(bounded.get(door_id,t+seconds(2),two_roots,many)=="physics\\door\\sample"&&bounded.built());
+    wp::LocalModelCatalog folders_bound;
+    const auto bad_folders=[](const auto& offer){
+        for(std::size_t i=0;i<=wp::LocalModelCatalog::max_folders;++i)(void)offer("physics\\");
+        return true;
+    };
+    CHECK(folders_bound.get(door_id,t,bad_folders,many).empty()&&!folders_bound.built());
+
     // An actual unseen hidden artefact consumes no public ID. Previously
     // observed native birth remains private on hide, reveals the same ID;
     // an unrelated replacement may not inherit a stale visible artifact.

@@ -79,4 +79,6 @@ protected:''')
     shared_str Profile() const;''')
     for f,anchor in [('../xrServerEntities/xml_str_id_loader.h','    static int GetMaxIndex()'),('ini_id_loader.h','    static const T_INDEX GetMaxIndex()')]:
         change(f,anchor,'    static size_t OXRMP_IndexCount() noexcept { return m_pItemDataVector ? m_pItemDataVector->size() : 0; }\n'+anchor)
+    change('../xrServerEntities/xml_str_id_loader.h','    static int GetMaxIndex()',
+           '    static const void* OXRMP_IndexIdentity() noexcept { return m_pItemDataVector; }\n    static int GetMaxIndex()')
     return out

@@ -15,6 +15,7 @@
 #include "resident_medkit.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "managed_stock_jacket.hpp"
+#include "managed_stock_echo.hpp"
 #endif
 #include "antirad.h"
 #include "FoodItem.h"
@@ -330,6 +331,29 @@ CSE_ALifeItem* ordinary_jacket_source(CGameObject& obj,CInventoryItem& supply,st
     const auto& points=sim.graph().objects();return e->match_configuration()&&e->m_tGraphID<points.size()&&
         !points[e->m_tGraphID].objects().objects().count(e->ID)?e:nullptr;
 }
+CSE_ALifeItem* ordinary_echo_source(CGameObject& obj,CInventoryItem& supply,std::array<std::int32_t,3>& at){
+    using namespace managed_supply;
+    if(typeid(obj)!=typeid(CSimpleDetector)||&supply.object()!=&obj||obj.H_Parent()||supply.m_pInventory||
+       !obj.Local()||!obj.is_spawned()||!obj.getReady()||obj.getDestroy()||obj.object_removed()||!obj.getEnabled()||!obj.getVisible()||!obj.Visual()||
+       obj.GetClassId()!=CLSID_DETECTOR_SIMPLE||!obj.cNameSect().c_str()||std::strcmp(obj.cNameSect().c_str(),echo_recipe::section)||
+       !obj.cName().c_str()||!handoff::generated_name(echo_recipe::section,obj.cName().c_str(),obj.ID())||
+       obj.story_id()!=INVALID_STORY_ID||obj.GetScriptBinderObject()||obj.spawn_ini()||supply.IsQuestItem()||
+       supply.is_helper_item()||supply.has_any_upgrades()||supply.GetDropManual()||!supply.CanTake()||!supply.CanTrade()||
+       supply.GetCondition()!=1.f||supply.BaseSlot()!=DETECTOR_SLOT)return nullptr;
+    const auto config=echo_native::config();const auto* detector=dynamic_cast<const CSimpleDetector*>(&obj);
+    if(!config||!detector||!echo_native::mesh_exists(*config)||!obj.cNameVisual().c_str()||normalize_model(obj.cNameVisual().c_str())!=config->model||
+       supply.Weight()!=config->weight||supply.Cost()!=config->cost||supply.IsUsingCondition()!=config->use_condition||detector->ef_detector_type()!=1||
+       !detector->OXRMP_StockLooseDetectorOff(config->af,config->zone,config->visible,config->decay))return nullptr;
+    for(u32 n=0;n<ALife::eHitTypeMax;++n)if(detector->GetHitImmunity(static_cast<ALife::EHitType>(n))!=config->immunity[n])return nullptr;
+    auto* e=dynamic_cast<CSE_ALifeItem*>(public_server(obj));const auto& sim=ai().alife();
+    if(!e||!echo_native::native_entity(*e,*config)||!e->m_bALifeControl||!e->m_bOnline||e->m_alife_simulator!=&sim||!e->can_save()||
+       e->m_story_id!=INVALID_STORY_ID||e->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||e->m_tSpawnID!=ALife::_SPAWN_ID(-1)||e->ID_Phantom!=UINT16_MAX||
+       e->RespawnTime||!e->children.empty()||e->m_ini_file||e->m_ini_string.size()||!e->client_data.empty()||e->ID_Parent!=UINT16_MAX||
+       sim.graph().level().object(obj.ID(),true)!=e||!Level().ObjectSpace.GetBoundingVolume().contains(obj.Position())||
+       !inventory_native::ground_position(obj,at))return nullptr;
+    const auto& points=sim.graph().objects();return e->match_configuration()&&e->m_tGraphID<points.size()&&
+        !points[e->m_tGraphID].objects().objects().count(e->ID)?e:nullptr;
+}
 #endif
 bool visible_jacket(CGameObject& obj,const CSE_Abstract& expected) noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
@@ -341,6 +365,18 @@ bool visible_jacket(CGameObject& obj,const CSE_Abstract& expected) noexcept{
            !g_ai_space->get_alife()||!ai().alife().initialized()||state().stock_edges.pending(obj.ID()))return false;
         auto* item=smart_cast<CInventoryItem*>(&obj);std::array<std::int32_t,3> at{};
         return item&&static_cast<const CSE_Abstract*>(ordinary_jacket_source(obj,*item,at))==&expected;
+    }catch(...){return false;}
+#else
+    (void)obj;(void)expected;return false;
+#endif
+}
+bool visible_echo(CGameObject& obj,const CSE_Abstract& expected) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        if(!native::is_host()||!native::shared_campaign()||!g_pGameLevel||!Level().Server||!g_ai_space||
+           !g_ai_space->get_alife()||!ai().alife().initialized()||state().stock_edges.pending(obj.ID()))return false;
+        auto* item=smart_cast<CInventoryItem*>(&obj);std::array<std::int32_t,3> at{};
+        return item&&static_cast<const CSE_Abstract*>(ordinary_echo_source(obj,*item,at))==&expected;
     }catch(...){return false;}
 #else
     (void)obj;(void)expected;return false;
@@ -369,15 +405,15 @@ bool confirm_promoted_jacket(std::uint16_t id,const void* registry,const void* e
 }
 std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,personal::Kind kind) noexcept{
     try{
-        const bool jacket=kind==personal::Kind::jacket;const auto* recipe=resident_inventory::recipe(kind);
-        if(!pickup::supported(kind)||(!recipe&&!jacket))return {};
+        const bool jacket=kind==personal::Kind::jacket,echo=kind==personal::Kind::echo;const auto* recipe=resident_inventory::recipe(kind);
+        if(!pickup::supported(kind)||(!recipe&&!jacket&&!echo))return {};
 #if !defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
-        if(jacket)return {};
+        if(jacket||echo)return {};
 #endif
         if(!native::is_host()||!sync_context()||!bag.alive()||pickup::journal().blocked()||managed_supply::world_drop::journal().blocked()||
            &actor==g_actor||!actor.g_Alive()||!g_pGamePersistent||!g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized()||
            !psNET_direct_connect||!OnServer()||Level().IsDemoPlayStarted()||Level().IsDemoPlayFinished()||!Level().Server||!reconcile_stock()||
-           (!jacket&&!resident_inventory::NativeSupply::config(kind)))return {};
+           (!jacket&&!echo&&!resident_inventory::NativeSupply::config(kind)))return {};
         auto* local=Level().Server->GetServerClient();if(!local||local->ID.value()!=1||!local->flags.bLocal||!local->flags.bConnected||
             Level().Server->ID_to_client(local->ID)!=local||!ai().alife().graph().actor()||ai().alife().graph().actor()->owner!=local)return {};
         // Current native stance + accepted first-eye orientation. Reuse the
@@ -399,6 +435,12 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
             if(jacket){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
                 e=ordinary_jacket_source(*obj,*kit,at);if(!e||state().stock_edges.pending(obj->ID()))continue;
+#else
+                continue;
+#endif
+            }else if(echo){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+                e=ordinary_echo_source(*obj,*kit,at);if(!e||state().stock_edges.pending(obj->ID()))continue;
 #else
                 continue;
 #endif
@@ -435,6 +477,14 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
 #else
             return {};
 #endif
+        }else if(echo){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+            auto* item=smart_cast<CInventoryItem*>(selected);std::array<std::int32_t,3> checked{};
+            if(!item||ordinary_echo_source(*selected,*item,checked)!=entity||checked!=position)return {};
+            private_placement.emplace();placement=private_placement->mark();
+#else
+            return {};
+#endif
         }else{
             if(!make_projection_room(selected->ID())||!stock_admit(selected->ID())||!actual_visual(selected->ID(),section_id(recipe->section),position))return {};
             const auto* birth=state().public_items.get(selected->ID());if(!birth||!birth->matches(selected,static_cast<const CSE_Abstract*>(entity)))return {};
@@ -447,7 +497,7 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
         selected->DestroyObject();
         // Direct send may have deleted entity. Never dereference it here.
         if(!pickup::journal().server_returned(*key,pickup_server_absent(*key),pickup::Clock::now()))return {};
-        if(jacket)native_world_props::forget(key->id);
+        if(jacket||echo)native_world_props::forget(key->id);
         gone(key->id);state().next={};return key;
     }catch(...){pickup::journal().fail();return {};}
 }
@@ -793,7 +843,7 @@ void stock_parent_changing(CGameObject& obj,IGameObject* target,bool just_before
         // A stock jacket pickup/drop can preserve native IDs and spawn_time.
         // Retire its OV13 placement before the real parent transition, even
         // when there was no legacy ground token and no intervening scan.
-        if(native_world_props::jacket_section(obj))native_world_props::forget(obj.ID());
+        if(native_world_props::jacket_section(obj)||native_world_props::echo_section(obj))native_world_props::forget(obj.ID());
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
         if(auto k=pickup::journal().pending_box(g_pGameLevel,obj.ID())){
             auto* box=box_after_server(*k);
@@ -819,7 +869,7 @@ void stock_destroying(CGameObject& obj) noexcept {
         if(!native::is_host()||!native::shared_campaign()||!g_pGameLevel)return;
         pickup::journal().destroying(g_pGameLevel,obj.ID(),&obj);
         handoff_npc::journal().destroying(g_pGameLevel,obj.ID());
-        if(native_world_props::jacket_section(obj))native_world_props::forget(obj.ID());
+        if(native_world_props::jacket_section(obj)||native_world_props::echo_section(obj))native_world_props::forget(obj.ID());
         retire_pending_promotion(obj);stock_scope();auto* item=smart_cast<CInventoryItem*>(&obj);
         if(item&&(state().items.binding(obj.ID())||state().stock_edges.pending(obj.ID())||ordinary_metadata(obj,*item)))state().stock_edges.retire(obj.ID(),&obj);
     }catch(...){state().stock_edges.invalidate();gone(obj.ID());}

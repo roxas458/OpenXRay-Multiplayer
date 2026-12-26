@@ -20,7 +20,7 @@ assert "public CInventoryItem, public CPhysicItem" in stock("inventory_item_obje
 ordered(stock("inventory_item_object.cpp"),"bool CInventoryItemObject::net_Spawn", "CPhysicItem::net_Spawn(DC)")
 ordered(stock("physic_item.cpp"),"bool CPhysicItem::net_Spawn", "smart_cast<IKinematics*>(Visual())", "pK->CalculateBones(TRUE)", "0xffff == abstract->ID_Parent", "setup_physic_shell()", "setVisible(TRUE)")
 cap=read("adapters/openxray16/native_world_props_capture.hpp")
-ordered(cap,"enum class SourceKind {physical,container,artefact,jacket}","return kind==SourceKind::container?Kind::container:Kind::physical;", "inline bool jacket_section", "CLSID_EQUIPMENT_STALKER","managed_supply::jacket_recipe::section","if(jacket_section(obj))return SourceKind::jacket;")
+ordered(cap,"enum class SourceKind {physical,container,artefact,jacket","return kind==SourceKind::container?Kind::container:Kind::physical;", "inline bool jacket_section", "CLSID_EQUIPMENT_STALKER","managed_supply::jacket_recipe::section","if(jacket_section(obj))return SourceKind::jacket;")
 current=cap.split("inline bool visual_current")[1].split("inline std::optional<Birth> prove")[0]
 ordered(current,"if(kind==SourceKind::jacket)","obj.cast_inventory_item()","&item->object()==&obj","!obj.H_Parent()","!item->m_pInventory","!obj.object_removed()","obj.getReady()","!obj.getDestroy()","obj.getEnabled()","obj.getVisible()","obj.Visual()")
 prove=cap.split("inline std::optional<Birth> prove")[1].split("inline std::optional<corpse_pose::Position> root")[0]
@@ -40,10 +40,10 @@ ordered(cap,"inline std::optional<Row> observe", "k->dcast_RenderVisual()!=visua
 # Real ownership/destroy edge retires prior placement even if the native ID
 # and pointer survive a host pickup/drop between two canonical scans.
 parent=source.split("void stock_parent_changing")[1].split("void stock_destroying")[0]
-ordered(parent,"if(native_world_props::jacket_section(obj))native_world_props::forget(obj.ID());","pickup::journal().parent_changing","ordinary_metadata")
+ordered(parent,"if(native_world_props::jacket_section(obj)||native_world_props::echo_section(obj))native_world_props::forget(obj.ID());","pickup::journal().parent_changing","ordinary_metadata")
 ordered(source.split("void stock_destroying")[1],"native_world_props::forget(obj.ID())")
 pick=source.split("std::optional<pickup::Key> begin_pickup")[1].split("namespace {")[0]
-ordered(pick,"selected->DestroyObject()","server_returned(*key,pickup_server_absent(*key)","if(jacket)native_world_props::forget(key->id);")
+ordered(pick,"selected->DestroyObject()","server_returned(*key,pickup_server_absent(*key)","if(jacket||echo)native_world_props::forget(key->id);")
 assert "native_world_props::forget(local);" in read("adapters/openxray16/campaign_native.hpp")
 # Old wire peers: only existing OV13 physical kind, exact model/rig, no new
 # section value in legacy six-item ground catalog, no collision or GO spawn.
