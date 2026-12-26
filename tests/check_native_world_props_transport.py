@@ -27,7 +27,7 @@ ordered(core,"using VisibleIds=", "valid_visible_ids(", "ids.size()>max_visible_
 capture=read("adapters/openxray16/native_world_props_capture.hpp")
 ordered(capture,"VisibleIds& visible", "visible.clear();", "if(!visual_current(*obj,*k)||!obj->Visual()->dcast_PKinematics())continue;", "cm=root(*obj)", "if(!selected.count(candidate.slot.id)){present.push_back(candidate.slot.id);continue;}", "if(auto row=observe(*obj,candidate.slot,candidate.cm))", "present.push_back(candidate.slot.id)", "valid_visible_ids(present,result)", "visible=std::move(present)")
 assert "VisibleIds" not in core.split("namespace wire {")[1].split("struct Image")[0]
-assert "perception,world_props,quest_markers,end" in read("net/src/probe_scene_schedule.hpp")
+assert "perception,world_props,quest_markers,player_names,end" in read("net/src/probe_scene_schedule.hpp")
 for phrase in ("OV13 own near complete native props","OV13 incomplete source withdraws","OV13 actual moved source repaired","OV13 actual visible incarnation withdrawn","OV13 actual same birth reveals again","OV13 actual recipient changes relevance","OV13 late current actual near source"):
     assert phrase in fixture,phrase
 pure=read("tests/native_world_props.cpp")

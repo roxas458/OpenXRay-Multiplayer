@@ -141,6 +141,22 @@ end
 stock_fixture.turn_in_story=function(player,npc,dialog,phrase)
     return player:give_info_portion("zat_b30_job_done")
 end
+stock_fixture.forget_story=function(player)
+    player:disable_info_portion("zat_b30_job_done")
+end
+stock_fixture.forget_story_return=function(player,npc,dialog,phrase)
+    return player:disable_info_portion("zat_b30_job_done")
+end
+stock_fixture.forget_other=function(player,npc)
+    npc:disable_info_portion("zat_b30_job_done")
+end
+stock_fixture.forget_then_grant=function(player)
+    player:disable_info_portion("zat_b30_job_done")
+    player:give_info_portion("different_flag")
+end
+stock_fixture.forget_dynamic=function(player,npc,flag)
+    player:disable_info_portion(flag)
+end
 stock_fixture.info_wrong_api=function(player,npc)
     player:give_info("zat_b30_job_done")
 end
@@ -384,6 +400,14 @@ setmetatable(stock_fixture,{__index=function() error("must not run") end})
     CHECK(direct_finish&&direct_finish->info_give&&direct_finish->info_give->id=="zat_b30_job_done"&&direct_finish->info_give->returned);
     CHECK(!review(vm,"stock_fixture.grant_story",Role::dialogue_condition)&&!review(vm,"stock_fixture.turn_in_story",Role::dialogue_condition));
     CHECK(review(vm,"stock_fixture.grant_story",Role::direct_info_action)&&review(vm,"stock_fixture.turn_in_story",Role::direct_info_action));
+    const auto direct_forget=review(vm,"stock_fixture.forget_story",Role::direct_info_action);
+    CHECK(direct_forget&&direct_forget->info_give&&direct_forget->info_give->disable&&!direct_forget->info_give->returned&&
+          direct_forget->info_give->id=="zat_b30_job_done");
+    const auto returned_forget=review(vm,"stock_fixture.forget_story_return",Role::direct_info_action);
+    CHECK(returned_forget&&returned_forget->info_give&&returned_forget->info_give->disable&&returned_forget->info_give->returned);
+    CHECK(!review(vm,"stock_fixture.forget_story",Role::root_action)&&!review(vm,"stock_fixture.forget_story",Role::dialogue_condition));
+    for(const auto* name:{"stock_fixture.forget_other","stock_fixture.forget_then_grant","stock_fixture.forget_dynamic"})
+        CHECK(!review(vm,name,Role::direct_info_action));
     CHECK(!review(vm,"stock_fixture.pay",Role::direct_info_action)&&!review(vm,"stock_fixture.sell",Role::direct_info_action));
     const auto direct_mint=review(vm,"stock_fixture.info_grant_money",Role::direct_info_action);
     CHECK(direct_mint&&direct_mint->info_give&&direct_mint->info_give->id=="zat_b30_job_done"&&!direct_mint->info_give->returned&&

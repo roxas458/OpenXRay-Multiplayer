@@ -228,6 +228,20 @@ public:
         });
         return contact;
     }
+    template<class Visitor>void visit_managed_labels(Visitor&& visit){
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+        if(!current_frame())return;
+        render_.visit_label_meshes([&](PendingMesh& mesh,const observer_control::Lease& lease){
+            if(!current(lease)||!managed_.held(lease))return;
+            const auto body=managed_.solved(active_scope_,lease,preparation_time(Clock::now()));
+            if(!body||!body->role.alive()||!body->solved.rig||!body->solved.seed.body.health)return;
+            const auto bounds=mesh.managed_label_bounds(lease,body->role,body->solved.step);
+            if(bounds)visit(lease,body->role,*bounds);
+        });
+#else
+        (void)visit;
+#endif
+    }
     std::vector<observer_control::Presentation> body_presentations(){
         std::vector<observer_control::Presentation> rows;if(!current_frame())return rows;
         const auto links=native::observer_control_links();

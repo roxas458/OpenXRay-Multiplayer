@@ -68,7 +68,12 @@ struct NativeQuestMarkerSource {
     native_quest_markers::Source source;
     Clock::time_point sampled{};
 } native_quest_marker_source;
+std::optional<native_player_names::Frame> native_player_names_request;
+native_player_names::Mirror native_player_names_mirror;
+Clock::time_point native_player_names_requested_at{};
+unsigned native_player_names_attempts{};
 void clear_native_guest_actor(){
+    native_player_names_request.reset();native_player_names_mirror={};native_player_names_requested_at={};native_player_names_attempts=0;
     native_world_props_request.reset();native_world_props_mirror={};native_world_props_requested_at={};native_world_props_attempts=0;
     native_quest_marker_request.reset();native_quest_marker_mirror={};native_quest_marker_requested_at={};native_quest_marker_attempts=0;
     native_npc_perception_request.reset();native_npc_perception_cycles_requested=false;native_npc_perception_stalker_requested=false;native_npc_perception_mirror={};native_npc_perception_retry={};

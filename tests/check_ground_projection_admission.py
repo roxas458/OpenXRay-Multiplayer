@@ -51,5 +51,6 @@ print('NATIVE_GROUND_HOVER_SOURCE_OK actual exact visible detached mesh label, o
 # not an NPC ID or an unrelated legacy player roster/nickname.
 ordered(choose,'peer.npc_host_view(verified)','peer.observer_scene_view(verified)','pick_render_mesh','closest=*t;aimed=nullptr;item_section=0;player_role=PlayerRole::none','test(host_.mesh.get()','host_view->actor.model==host_.model','companion_view->rows','r.visual==id&&r.model==e.model','PlayerRole::companion','RayPick(eye,direction,closest+.01f,collide::rqtStatic','aimed_player_=player_role')
 assert 'identities()' not in choose and 'peer_name(' not in choose
+ordered(choose,'RayPick(eye,direction,closest+.01f,collide::rqtStatic','peer.native_player_name(verified,player_visual,player_model)','aimed_player_=player_role');assert 'if(!name.empty()&&!player_role_name.empty())role_line=player_role_name' in label
 assert 'aimed_player_==PlayerRole::host' in label and 'PlayerRole::companion' in label
 print('NATIVE_PLAYER_HOVER_SOURCE_OK exact current host and companion body role, no invented nickname/faction')

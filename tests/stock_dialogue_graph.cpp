@@ -66,6 +66,26 @@ int main(){
     first=s.choose(direct_narrative,offer->token,"0",now);CHECK(first&&first->next);
     done=s.choose(direct_narrative,first->next->token,"2",now);
     CHECK(done&&done->quest&&done->quest->kind==tq::Kind::story&&done->quest->info_action);
+    // Exact original single XML disable_info or reviewed direct bound
+    // action. Neither may be an unreviewed info effect or mixed pair.
+    auto removal=narrative_frame;removal.graph.nodes[4].info.clear();removal.graph.nodes[4].disable=flag.give_info;
+    auto remove_flag=flag;remove_flag.kind=tq::Kind::story_disable;remove_flag.source_identity[2]="pure_original_info_disable";
+    removal.effects={{"4",remove_flag}};
+    CHECK(sd::valid(removal));offer=s.begin(removal,now);CHECK(offer);
+    first=s.choose(removal,offer->token,"0",now);CHECK(first&&first->next);
+    done=s.choose(removal,first->next->token,"2",now);
+    CHECK(done&&done->quest&&done->quest->kind==tq::Kind::story_disable&&done->quest->give_info==flag.give_info);
+    auto no_proof=removal;no_proof.effects.clear();offer=s.begin(no_proof,now);CHECK(offer);
+    first=s.choose(no_proof,offer->token,"0",now);CHECK(first&&first->next&&first->next->options.size()==1&&first->next->options.front().id=="3");s.clear();
+    auto mixed=removal;mixed.graph.nodes[4].info="other_grant";CHECK(!sd::valid(mixed));
+    auto direct_removal=direct_narrative;direct_removal.graph.nodes[2].action="forget_story";
+    auto direct_remove=remove_flag;direct_remove.phrase="2";direct_remove.label="Yes";direct_remove.info_action=tq::InfoAction{"forget_story",flag.give_info,false,true};
+    direct_removal.effects={{"2",direct_remove}};
+    CHECK(sd::valid(direct_removal));offer=s.begin(direct_removal,now);CHECK(offer);
+    first=s.choose(direct_removal,offer->token,"0",now);CHECK(first&&first->next);
+    done=s.choose(direct_removal,first->next->token,"2",now);
+    CHECK(done&&done->quest&&done->quest->kind==tq::Kind::story_disable&&done->quest->info_action->disable);
+    auto wrong_direction=direct_removal;wrong_direction.effects.at("2").info_action->disable=false;CHECK(!sd::valid(wrong_direction));
     offer=s.begin(f,now);CHECK(offer);first=s.choose(f,offer->token,"0",now);CHECK(first&&first->next);
     done=s.choose(f,first->next->token,"3",now);CHECK(done&&!done->quest&&!done->next&&done->selected=="No");
     auto with_condition=f;with_condition.graph.nodes[2].conditions={"check_supply"};with_condition.reviewed={{"2",{{"medkit",true}}}};

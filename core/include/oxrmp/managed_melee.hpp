@@ -1,16 +1,28 @@
 #pragma once
 #include <cstdint>
+#include <cmath>
 namespace oxrmp::managed_ai_attention_native {
 // Numeric closed stock mutant intention, not a pointer in EnemyMan. A
 // discontinuity clears authorization and a newly armed approach cannot
 // receive a hit marker from an earlier playback, even for the same guest.
-enum class MeleeSpecies:std::uint8_t {boar=1,blind_dog,zombie,snork,pseudodog,fracture};
+enum class MeleeSpecies:std::uint8_t {boar=1,blind_dog,zombie,snork,pseudodog,fracture,flesh,tushkano};
 inline bool supported(MeleeSpecies species)noexcept{
     switch(species){
     case MeleeSpecies::boar:case MeleeSpecies::blind_dog:case MeleeSpecies::zombie:
-    case MeleeSpecies::snork:case MeleeSpecies::pseudodog:case MeleeSpecies::fracture:return true;
+    case MeleeSpecies::snork:case MeleeSpecies::pseudodog:case MeleeSpecies::fracture:
+    case MeleeSpecies::flesh:case MeleeSpecies::tushkano:return true;
     default:return false;
     }
+}
+// Exact stock CMeleeChecker uses a strict minimum to start a melee
+// action, and a distinct maximum to finish it. This is eligibility for an
+// actual animation only; native marker range/field of hit still decides it.
+inline bool range_valid(float minimum,float maximum)noexcept{
+    return std::isfinite(minimum)&&std::isfinite(maximum)&&minimum>0.f&&minimum<=6.f&&maximum>=minimum&&maximum<=16.f;
+}
+inline bool strike_reach(float distance,float minimum,float maximum,bool continuing)noexcept{
+    return range_valid(minimum,maximum)&&std::isfinite(distance)&&distance>0.f&&
+        (continuing?distance<=maximum:distance<minimum);
 }
 struct MeleeKey {
     std::uint64_t epoch{},birth{},incarnation{},role{};std::uint32_t client{};

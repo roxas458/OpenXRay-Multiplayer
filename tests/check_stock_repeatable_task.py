@@ -22,7 +22,7 @@ assert 'if(d.kind==Kind::grant)return false;' in model
 assert 'if(row.key!=*d.root){if(row.phase==QuestPhase::active)return false;continue;}' in model
 assert 'if(row.objective||row.phase!=QuestPhase::active)return false;' in model
 assert 'row.key.task==hash&&row.key!=*d.root&&!(*old==row)' in model
-assert 'matched==((d.kind==Kind::grant||d.kind==Kind::story)?0u:1u)' in model
+assert 'matched==((d.kind==Kind::grant||story_only(d.kind))?0u:1u)' in model
 assert 'it->second!=pair.second' in model
 witness=read('adapters/openxray16/stock_quest_witness.hpp')
 assert 'if(row.key.occurrence||it==roots.end()||!it->second)return false;' in witness

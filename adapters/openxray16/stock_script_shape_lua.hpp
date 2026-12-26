@@ -45,7 +45,7 @@ struct InfoTest{
         return {};
     }
 };
-struct InfoGive{std::string id;bool returned{};}; // exact bound give_info_portion, no arbitrary action
+struct InfoGive{std::string id;bool returned{},disable{};}; // exact bound give/disable_info_portion, no arbitrary action
 struct Plan {
     std::optional<Supply> required,debit,credit;
     std::uint32_t money{};bool money_transfer{},to_contact{};
@@ -257,6 +257,17 @@ inline std::optional<Plan> review(lua_State* vm,std::string_view callback,Role r
             return {};
         }
         if((role!=Role::root_action&&role!=Role::direct_info_action)||actual->params>4)return {};
+        // A single, exact original first-speaker disable_info_portion
+        // is independently classified, never composed with a second
+        // info/money/item effect or an XML give_info.
+        if(role==Role::direct_info_action&&std::find(actual->string_constants.begin(),actual->string_constants.end(),"disable_info_portion")!=actual->string_constants.end()){
+            for(const auto& id:actual->string_constants){
+                const auto body="a:disable_info_portion(\""+id+"\")";
+                for(const bool returned:{false,true})if(detail::matches(scratch.vm,*actual,returned?"return "+body:body)){
+                    Plan info{};info.info_give=InfoGive{id,returned,true};return info;
+                }
+            }
+        }
         // Pinned CPhraseDialog::SayPhrase supplies the current speaker first;
         // CDialogScriptHelper::Action invokes functor<void>. The exact bound
         // method is give_info_portion (NOT give_info). Both direct call and

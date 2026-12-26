@@ -308,14 +308,14 @@ class Scene final {
         const auto names=peer.native_npc_identity_view(verified);const auto poses=peer.npc_scene_view(verified);
         const auto host_view=peer.npc_host_view(verified);const auto companion_view=peer.observer_scene_view(verified);
         const auto eye=Device.vCameraPosition,direction=Device.vCameraDirection;
-        float closest=30.f;const native_npc_identity::Row* aimed=nullptr;std::uint64_t item_section{};PlayerRole player_role=PlayerRole::none;
+        float closest=30.f;const native_npc_identity::Row* aimed=nullptr;std::uint64_t item_section{},player_visual{},player_model{};PlayerRole player_role=PlayerRole::none;
         // Every actual visible body can occlude the name. A nearer unknown,
         // unnamed companion, host or corpse must not label a distant NPC.
-        auto test=[&](auto* mesh,std::uint64_t id,std::uint64_t model,std::uint64_t section=0,PlayerRole role=PlayerRole::none){
+        auto test=[&](auto* mesh,std::uint64_t id,std::uint64_t model,std::uint64_t section=0,PlayerRole role=PlayerRole::none,std::uint64_t visual=0){
             if(!mesh)return;
             const auto t=pick_render_mesh(*mesh,*mesh,eye,direction,closest);if(!t)return;
-            closest=*t;aimed=nullptr;item_section=0;player_role=PlayerRole::none;
-            if(role!=PlayerRole::none)player_role=role;
+            closest=*t;aimed=nullptr;item_section=0;player_role=PlayerRole::none;player_visual=player_model=0;
+            if(role!=PlayerRole::none){player_role=role;player_visual=visual;player_model=model;}
             if(id&&names&&poses&&std::any_of(poses->rows.begin(),poses->rows.end(),[&](const auto& r){return r.id==id&&r.model==model;}))
                 aimed=native_npc_identity::match(names,id,model);
             // Near actual host supply visual only. This label is not a
@@ -324,10 +324,10 @@ class Scene final {
         };
         // The singleton host actor and private companion render serials
         // are independent from NPC identity and ordinary Ready roster IDs.
-        test(host_.mesh.get(),0,0,0,host_view&&host_view->actor.model==host_.model?PlayerRole::host:PlayerRole::none);
+        test(host_.mesh.get(),0,host_.model,0,host_view&&host_view->actor.model==host_.model?PlayerRole::host:PlayerRole::none);
         for(const auto& [id,e]:companions_){
             const bool exact=companion_view&&std::any_of(companion_view->rows.begin(),companion_view->rows.end(),[&](const auto& r){return r.visual==id&&r.model==e.model;});
-            test(e.mesh.get(),0,0,0,exact?PlayerRole::companion:PlayerRole::none);
+            test(e.mesh.get(),0,e.model,0,exact?PlayerRole::companion:PlayerRole::none,id);
         }
         for(const auto& [id,e]:deaths_)test(e.mesh.get(),0,0);
         for(const auto& [id,e]:corpses_)test(e.mesh.get(),0,0);
@@ -338,7 +338,12 @@ class Scene final {
         collide::rq_result blocker{};
         if(Level().ObjectSpace.RayPick(eye,direction,closest+.01f,collide::rqtStatic,blocker,nullptr))return;
         if(item_section){aimed_item_section_=item_section;aimed_frame_=Device.dwFrame;return;}
-        if(player_role!=PlayerRole::none){aimed_player_=player_role;aimed_frame_=Device.dwFrame;return;}
+        if(player_role!=PlayerRole::none){
+            // Optional exact native role-bound player name. No ordinary
+            // player-ID lookup or guessed nickname for a companion serial.
+            aimed_name_=peer.native_player_name(verified,player_visual,player_model);
+            aimed_player_=player_role;aimed_frame_=Device.dwFrame;return;
+        }
         if(const auto seen=peer.native_npc_perception_view(verified))if(const auto* row=native_npc_perception::match(seen,aimed->id,aimed->model))
             if(row->engagement!=native_npc_perception::Engagement::unknown)aimed_perception_=*row;
         if(aimed->name.empty()&&!aimed_perception_)return; // a nameless mutant may have a real AI target
@@ -602,9 +607,11 @@ public:
         if(!font||aimed_frame_!=Device.dwFrame||(aimed_name_.empty()&&!aimed_perception_&&!aimed_item_section_&&aimed_player_==PlayerRole::none)||Device.dwWidth<160||Device.dwHeight<120)return;
         auto lang=StringTable().GetCurrentLanguage();const std::string_view l(lang.c_str()?lang.c_str():"");
         const bool ru=l=="ru"||l=="rus"||l=="russian"||l=="Russian";
-        std::string name=aimed_name_;
-        if(aimed_player_==PlayerRole::host)name=ru?"\xd0\xa5\xd0\xbe\xd1\x81\xd1\x82":"Host";
-        else if(aimed_player_==PlayerRole::companion)name=ru?"\xd0\x9d\xd0\xb0\xd0\xbf\xd0\xb0\xd1\x80\xd0\xbd\xd0\xb8\xd0\xba":"Companion";
+        std::string name=aimed_name_,player_role_name,role_line;
+        if(aimed_player_==PlayerRole::host)player_role_name=ru?"\xd0\xa5\xd0\xbe\xd1\x81\xd1\x82":"Host";
+        else if(aimed_player_==PlayerRole::companion)player_role_name=ru?"\xd0\x9d\xd0\xb0\xd0\xbf\xd0\xb0\xd1\x80\xd0\xbd\xd0\xb8\xd0\xba":"Companion";
+        if(!name.empty()&&!player_role_name.empty())role_line=player_role_name;
+        else if(name.empty())name=player_role_name;
         if(aimed_item_section_){
             const auto* section=ground_loot::local_section(aimed_item_section_);if(!section)return;
             name=section;
@@ -618,6 +625,10 @@ public:
         const auto color=font->GetColor();const auto alignment=OXRMP_Alignment(*font);
         font->SetColor(0xfff0e484);font->SetAligment(CGameFont::alCenter);
         if(!text.empty())font->Out(float(Device.dwWidth)*.5f,float(Device.dwHeight)*.54f,"%s",text.c_str());
+        if(!role_line.empty()){
+            const auto role=dialogue_view::for_font(role_line,font->IsMultibyte(),ru);
+            if(!role.empty())font->Out(float(Device.dwWidth)*.5f,float(Device.dwHeight)*.56f,"%s",role.c_str());
+        }
         if(aimed_perception_){
             namespace np=native_npc_perception;const auto& p=*aimed_perception_;
             std::string label;

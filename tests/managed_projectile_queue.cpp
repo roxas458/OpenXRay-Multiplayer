@@ -33,12 +33,23 @@ int main(){
     different.npc=different.guest;assert(!intent.arm(different)&&!intent.active());
     auto dog=key;dog.species=melee::MeleeSpecies::blind_dog;auto zombie=key;zombie.species=melee::MeleeSpecies::zombie;
     assert(intent.arm(dog)&&!intent.same(old));const auto dog_intent=intent;assert(intent.arm(zombie)&&!intent.same(dog_intent));
-    for(auto species:{melee::MeleeSpecies::snork,melee::MeleeSpecies::pseudodog,melee::MeleeSpecies::fracture}){
+    for(auto species:{melee::MeleeSpecies::snork,melee::MeleeSpecies::pseudodog,melee::MeleeSpecies::fracture,melee::MeleeSpecies::flesh,melee::MeleeSpecies::tushkano}){
         const auto previous=intent;auto next=key;next.species=species;
         assert(intent.arm(next)&&intent.active()&&!intent.same(previous)&&!intent.same(dog_intent));
         assert(intent.arm(next)&&intent.key.same(next));
     }
     auto invalid_species=key;invalid_species.species=static_cast<melee::MeleeSpecies>(255);assert(!intent.arm(invalid_species));
+    // Stock melee selection is hysteretic: exact new target must be inside
+    // minimum, while the same already armed target may continue to maximum.
+    // This alone is not a native marker hit or damage authorization.
+    assert(melee::range_valid(1.f,1.5f)&&melee::strike_reach(.9f,1.f,1.5f,false));
+    assert(!melee::strike_reach(1.f,1.f,1.5f,false)&&!melee::strike_reach(1.2f,1.f,1.5f,false));
+    assert(melee::strike_reach(1.2f,1.f,1.5f,true)&&melee::strike_reach(1.5f,1.f,1.5f,true));
+    assert(!melee::strike_reach(1.51f,1.f,1.5f,true)&&!melee::strike_reach(0.f,1.f,1.5f,true));
+    assert(!melee::range_valid(1.f,.9f)&&!melee::range_valid(1.f,17.f));
+    assert(!melee::strike_reach(std::numeric_limits<float>::quiet_NaN(),1.f,1.5f,true));
+    auto fresh_focus=key;fresh_focus.birth++;assert(!fresh_focus.same(key));
+    fresh_focus=key;++fresh_focus.role;assert(!fresh_focus.same(key));
     Queue q;Impact one{1,123,1,2,.4f,.1f,{0,0,1}};
     auto claw=one;claw.melee=true;assert(!valid(claw));claw.durable_wounds=true;assert(!valid(claw));
     claw.ap=0.f;claw.material=UINT16_MAX;assert(valid(claw));Queue claw_queue;assert(claw_queue.push(claw,123)&&!claw_queue.push(claw,123));

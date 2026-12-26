@@ -3,6 +3,8 @@
 #include "oxrmp/environment.hpp"
 #include "oxrmp/corpse_pose.hpp"
 #include <cmath>
+#include <map>
+#include <set>
 
 namespace oxrmp::native_atmosphere {
 // OV6 is an optional presentation receipt only. No raw stock clock, damage,
@@ -108,6 +110,52 @@ public:
         if(seeded_)return false;seeded_=true;if(!rows.empty())seen_=rows.back().particle.id;return true;
     }
     bool take(std::uint64_t id){if(!seeded_||!id||id<=seen_)return false;seen_=id;return true;}
+};
+// A fresh observed birth may wait solely for the owner's bounded renderer
+// allocation budget. Keep it only while the same current source still
+// contains the exact immutable play identity and duration. Taking consumes
+// it before lookup/creation; a missing asset or failed Play cannot retry.
+class BurstPending final{
+public:
+    struct Admission{
+        BurstParticle source;std::uint64_t age{},at{};
+        std::optional<std::uint64_t> live_age(std::uint64_t now)const{
+            if(!valid(source)||age>burst_start_ms||age>=source.duration_ms||now<at||now-at>burst_start_ms-age)return {};
+            const auto elapsed=age+(now-at);
+            return elapsed<source.duration_ms?std::optional<std::uint64_t>(elapsed):std::nullopt;
+        }
+    };
+private:
+    std::map<std::uint64_t,Admission> pending_;
+public:
+    void clear(){pending_.clear();}
+    std::size_t size()const noexcept{return pending_.size();}
+    void frame(const BurstParticles& current,const std::set<std::uint64_t>& fresh,std::uint64_t elapsed,std::uint64_t now){
+        std::map<std::uint64_t,Admission> next;
+        if(!valid_bursts(current,burst_limit)){clear();return;}
+        for(const auto& row:current){
+            const auto id=row.particle.id;
+            if(!burst_current(row,elapsed))continue;
+            auto age=elapsed+row.age_ms;
+            const auto prior=pending_.find(id);
+            if(prior!=pending_.end()){
+                const auto& old=prior->second;
+                if(!(old.source.particle==row.particle)||old.source.duration_ms!=row.duration_ms)continue;
+                const auto actual=old.live_age(now);if(!actual)continue;
+                age=(std::max)(age,*actual); // never extend the original fresh-start deadline
+            }else if(!fresh.count(id))continue;
+            Admission candidate{row,age,now};
+            if(candidate.live_age(now))next.emplace(id,std::move(candidate));
+        }
+        pending_.swap(next); // absent/scope-retired/changed observations are never retained
+    }
+    std::optional<Admission> take(std::uint64_t now){
+        while(!pending_.empty()){
+            auto it=pending_.begin();auto value=it->second;pending_.erase(it);
+            if(value.live_age(now))return value;
+        }
+        return {};
+    }
 };
 struct Sample {
     EnvironmentState sky;

@@ -19,6 +19,7 @@
 #include "oxrmp/native_world_props.hpp"
 #include "oxrmp/native_npc_perception.hpp"
 #include "oxrmp/native_quest_markers.hpp"
+#include "oxrmp/native_player_names.hpp"
 #include "oxrmp/native_ground_scene.hpp"
 #include "oxrmp/native_atmosphere.hpp"
 #include "oxrmp/native_combat.hpp"
@@ -85,6 +86,10 @@ public:
     bool subscribe_native_quest_markers(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
     native_quest_markers::View native_quest_markers_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&)const;
     bool observe_native_quest_markers(const JournalPtr&,const std::optional<native_quest_markers::Source>&);
+    // OV15 exact native display labels; visual=0 identifies the current host preview only.
+    bool subscribe_native_player_names(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&,const std::string&);
+    std::string native_player_name(const bootstrap::Offer&,std::uint64_t visual,std::uint64_t model)const;
+    std::string native_managed_player_name(const observer_control::Lease&)const;
     // Optional OV9 actual stock visual observation, no combat/gameplay command.
     bool request_native_combat(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
     bool capture_native_combat()const;

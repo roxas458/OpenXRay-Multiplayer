@@ -234,9 +234,10 @@ public:
 class BurstParticles final {
     using Clock=std::chrono::steady_clock;
     struct Entry{ns::BurstParticle source;std::unique_ptr<BurstMesh> mesh;Clock::time_point deadline;};
-    std::map<std::uint64_t,Entry> entries_;std::optional<ns::Scope> owner_;ns::BurstEdges edges_;
+    std::map<std::uint64_t,Entry> entries_;std::optional<ns::Scope> owner_;ns::BurstEdges edges_;ns::BurstPending pending_;
+    static std::uint64_t millis(Clock::time_point now){return std::uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());}
 public:
-    void discard_visuals(){entries_.clear();}
+    void discard_visuals(){entries_.clear();pending_.clear();}
     void clear(){discard_visuals();owner_.reset();edges_={};}
     std::optional<std::vector<const ISpatial*>> registered_rows()const{
         namespace sr=guest_actor::scene_rows;
@@ -259,12 +260,12 @@ public:
         if(!view||!view->image||!view->image->sample||view->image->op!=ns::Op::burst_snapshot||
            !view->image->sample->bursts||!GEnv.Render||!g_pGameLevel||!g_pGamePersistent||
            !ns::valid_bursts(*view->image->sample->bursts,ns::burst_limit)||view->source_elapsed_ms>=ns::burst_ttl_ms){
-            entries_.clear();return;
+            discard_visuals();return;
         }
         if(!owner_||!ns::same_owner(*owner_,view->image->scope)){clear();owner_=view->image->scope;}
         const auto& rows=*view->image->sample->bursts;
         if(edges_.seed(rows))return; // do not replay a pre-join source window
-        const auto now=Clock::now();std::set<std::uint64_t> seen;unsigned created=0;
+        const auto now=Clock::now();std::set<std::uint64_t> seen,fresh_ids;ns::BurstParticles candidates;
         for(const auto& row:rows){
             const auto& p=row.particle;const auto id=p.id;
             const auto age=view->source_elapsed_ms+row.age_ms;
@@ -278,15 +279,29 @@ public:
                 auto& e=it->second;e.deadline=(std::min)(e.deadline,expires);
                 if(!(e.source.particle==p)||e.source.duration_ms!=row.duration_ms||now>=e.deadline||!e.mesh->update())continue;
                 seen.insert(id);
-            }else if(fresh&&age<=ns::burst_start_ms&&created<2&&entries_.size()<ns::burst_limit){
-                const auto local=local_burst_group(environment,p.asset,row.duration_ms);
-                if(local.empty())continue;
-                auto mesh=std::make_unique<BurstMesh>(local,p.asset,row.duration_ms);++created;
-                if(!mesh->start(row,age))continue;
-                entries_.emplace(id,Entry{row,std::move(mesh),expires});seen.insert(id);
+            }else if(age<=ns::burst_start_ms){
+                // Record fresh genuine or previously budget-deferred current
+                // births. The portable pending gate independently checks
+                // immutable identity, age and exact current membership.
+                candidates.push_back(row);if(fresh)fresh_ids.insert(id);
             }
         }
+        // Free old spatial slots before allocating anything. At most two
+        // actual preflight/create attempts per frame; the other observed
+        // fresh groups may wait only while their original source stays live.
         for(auto it=entries_.begin();it!=entries_.end();)if(!seen.count(it->first))it=entries_.erase(it);else ++it;
+        pending_.frame(candidates,fresh_ids,view->source_elapsed_ms,millis(now));
+        for(unsigned attempted=0;attempted<2&&entries_.size()<ns::burst_limit;++attempted){
+            auto admission=pending_.take(millis(Clock::now()));if(!admission)break;
+            const auto& row=admission->source;const auto& p=row.particle;
+            const auto local=local_burst_group(environment,p.asset,row.duration_ms);
+            if(local.empty()||!admission->live_age(millis(Clock::now())))continue;
+            auto mesh=std::make_unique<BurstMesh>(local,p.asset,row.duration_ms);
+            const auto started=Clock::now();const auto age=admission->live_age(millis(started));
+            if(!age||!mesh->start(row,*age))continue;
+            const auto expires=started+std::chrono::milliseconds(row.duration_ms-*age);
+            entries_.emplace(p.id,Entry{row,std::move(mesh),expires});
+        }
     }
 };
 

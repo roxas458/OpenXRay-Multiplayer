@@ -320,7 +320,13 @@ void frame(CActor* actor,const char* level) {
             }
             visual::clear();
         }
-        try { peer_label::capture(*actor); }catch(...){ peer_label::clear(); }
+        try {
+            std::vector<peer_label::ManagedLabel> managed_labels;
+            resident::pending_residents().visit_managed_labels([&](const auto& lease,const auto& role,const auto& bounds){
+                managed_labels.push_back({lease,role,bounds,native::native_managed_player_name(lease)});
+            });
+            peer_label::capture(*actor,managed_labels);
+        }catch(...){ peer_label::clear(); }
         try { campaign_native::update(*actor); }
         catch(...) {
             // A Shared Campaign must never permanently stop its authoritative

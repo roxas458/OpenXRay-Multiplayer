@@ -41,7 +41,8 @@ struct Node{
     std::vector<std::string> conditions;std::string info;
     std::vector<std::string> next;
     bool finalizer{};std::string action{}; // actual stock action: this path is never executed
-    bool operator==(const Node& n)const{return std::tie(id,text,label,have,lacks,conditions,info,next,finalizer,action)==std::tie(n.id,n.text,n.label,n.have,n.lacks,n.conditions,n.info,n.next,n.finalizer,n.action);}
+    std::string disable{}; // exactly one original XML disable_info; never mixed with give/action
+    bool operator==(const Node& n)const{return std::tie(id,text,label,have,lacks,conditions,info,next,finalizer,action,disable)==std::tie(n.id,n.text,n.label,n.have,n.lacks,n.conditions,n.info,n.next,n.finalizer,n.action,n.disable);}
 };
 struct Graph{
     std::string id,caption;int priority{};
@@ -59,8 +60,9 @@ inline bool flags(const std::vector<std::string>& have,const std::vector<std::st
 // ordered actor successors and finalizer can be treated as flavor text.
 // Different eligibility flags are evaluated against the current host state;
 // no callback or information transfer may be hidden by choosing one branch.
+inline bool info_effect(const Node& n){return !n.info.empty()||!n.disable.empty();}
 inline bool equivalent_npc_reply(const Node& a,const Node& b){
-    return a.action.empty()&&b.action.empty()&&a.info.empty()&&b.info.empty()&&
+    return a.action.empty()&&b.action.empty()&&!info_effect(a)&&!info_effect(b)&&
         a.conditions.empty()&&b.conditions.empty()&&a.next==b.next&&a.finalizer==b.finalizer;
 }
 // Original info effects may have no continuation or only unconditional,
@@ -71,7 +73,7 @@ inline bool pure_closing_replies(const Graph& g,const Node& n){
     for(const auto& id:n.next){
         const auto* reply=g.get(id);
         if(!reply||!reply->next.empty()||!reply->have.empty()||!reply->lacks.empty()||!reply->conditions.empty()||
-           !reply->info.empty()||!reply->action.empty()||(first&&!equivalent_npc_reply(*first,*reply)))return false;
+           info_effect(*reply)||!reply->action.empty()||(first&&!equivalent_npc_reply(*first,*reply)))return false;
         if(!first)first=reply;
     }
     return true;
@@ -83,10 +85,12 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     for(const auto& n:g.nodes){
         if(!tq::id(n.id)||!ids.insert(n.id).second||n.text.empty()||n.text.size()>journal_description_max||
            !valid_dialogue_label(n.label)||!flags(n.have,n.lacks)||!condition_names(n.conditions)||
-           (!n.action.empty()&&!tq::id(n.action))||(!n.info.empty()&&!tq::id(n.info))||n.next.size()>8||(n.finalizer&&!n.next.empty()))return {};
+           (!n.action.empty()&&!tq::id(n.action))||(!n.info.empty()&&!tq::id(n.info))||
+           (!n.disable.empty()&&(!tq::id(n.disable)||!n.info.empty()||!n.action.empty()))||
+           n.next.size()>8||(n.finalizer&&!n.next.empty()))return {};
         std::set<std::string> edges;for(const auto& k:n.next)if(!tq::id(k)||!edges.insert(k).second)return {};
     }
-    const auto* root=g.get("0");if(!root||!root->conditions.empty()||(root->next.empty()&&(g.nodes.size()!=1||(root->info.empty()&&root->action.empty()))))return {};
+    const auto* root=g.get("0");if(!root||!root->conditions.empty()||(root->next.empty()&&(g.nodes.size()!=1||(!info_effect(*root)&&root->action.empty()))))return {};
     std::map<std::string,bool> parity;std::set<std::string> stack;
     std::function<bool(const Node&,bool)> visit=[&](const Node& n,bool guest){
         if(stack.count(n.id))return false;
@@ -100,7 +104,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     // A final member answer may also contain the sole original info effect
     // followed by an unconditional pure NPC closing line, or equivalent
     // alternatives. No predicate may depend on the uncommitted info change.
-    for(const auto& n:g.nodes)if(n.action.empty()&&!n.info.empty()&&!n.next.empty()){
+    for(const auto& n:g.nodes)if(n.action.empty()&&info_effect(n)&&!n.next.empty()){
         if(!parity.at(n.id)||!pure_closing_replies(g,n))return {};
     }
     return parity;
@@ -147,13 +151,15 @@ inline bool valid(const Frame& f){
         if(d.info_action){
             // Exact actor's original direct info action instead of an XML
             // flag. Never silently add, duplicate or skip a loaded effect.
-            if(!n->info.empty()||n->action!=d.info_action->action||!parity->at(id)||!pure_closing_replies(f.graph,*n))return false;
+            if(info_effect(*n)||n->action!=d.info_action->action||!parity->at(id)||!pure_closing_replies(f.graph,*n))return false;
             // A compound info+credit action must end on that same original
             // member utterance, not skip or reorder any NPC continuation.
             if(d.reward&&!n->next.empty())return false;
             continue;
         }
-        if(n->info.empty()||d.give_info!=n->info)return false;
+        if(d.kind==tq::Kind::story_disable){
+            if(n->disable.empty()||d.give_info!=n->disable||!n->info.empty()||!n->action.empty())return false;
+        }else if(n->info.empty()||d.give_info!=n->info||!n->disable.empty())return false;
         if(d.reward||d.item_payment){
             // Exact terminal member speech only. Never skip an intermediate
             // original action or substitute a debit for a real NPC handoff.
@@ -200,10 +206,10 @@ class Session final{
             ((effect->second.reward&&effect->second.reward->action==n.action)||(effect->second.item_payment&&effect->second.item_payment->action==n.action)||
              (effect->second.info_action&&effect->second.info_action->action==n.action));
         bool ok=false;if(eligible(f,n)&&(n.action.empty()||reviewed_action)){
-            if(n.next.empty())ok=n.info.empty()||f.effects.count(n.id);
+            if(n.next.empty())ok=!info_effect(n)||f.effects.count(n.id);
             else if(const auto* npc=npc_after(f,n)){
                 if(!npc->action.empty())ok=false; // it remains an eligible NPC reply, never skip it to resolve a random tie
-                else if(npc->next.empty())ok=(!n.info.empty()||reviewed_action)?f.effects.count(n.id)!=0:(npc->info.empty()||f.effects.count(npc->id));
+                else if(npc->next.empty())ok=(info_effect(n)||reviewed_action)?f.effects.count(n.id)!=0:(!info_effect(*npc)||f.effects.count(npc->id));
                 else for(const auto& id:npc->next){const auto* child=f.graph.get(id);if(child&&viable(f,*child,memo)){ok=true;break;}}
             }
         }
@@ -286,7 +292,7 @@ public:
                 if(spoken!=f.effects.end()&&response!=f.effects.end()&&spoken!=response){clear();return {};}
                 if(spoken!=f.effects.end())result.quest=spoken->second;
                 else if(response!=f.effects.end())result.quest=response->second;
-                else if(!selected->info.empty()||!selected->action.empty()||!terminal->info.empty()||!terminal->action.empty()){clear();return {};}
+                else if(info_effect(*selected)||!selected->action.empty()||info_effect(*terminal)||!terminal->action.empty()){clear();return {};}
                 clear();return result;
             }
             // Only unique, previously verified NPC reply; only original next

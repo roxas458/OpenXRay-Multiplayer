@@ -16,7 +16,7 @@ before=path.read_bytes()
 assert b'managed_ai_attention' not in before
 out=patch.edits(engine,{})
 game=engine/'src/xrGame'
-assert set(out)=={path,game/'ai/stalker/ai_stalker.h',game/'ai/stalker/ai_stalker.cpp',game/'stalker_alife_actions.cpp',game/'object_actions.cpp',game/'WeaponMagazined.h',game/'WeaponMagazined.cpp',game/'ai/monsters/basemonster/base_monster.h',game/'ai/monsters/basemonster/base_monster_startup.cpp',game/'ai/monsters/basemonster/base_monster_think.cpp',game/'ai/monsters/basemonster/base_monster.cpp',game/'ai/monsters/control_animation.h',game/'ai/monsters/control_animation.cpp',game/'ai/monsters/control_animation_base.h',game/'ai/monsters/control_animation_base.cpp'}
+assert set(out)=={path,game/'ai/stalker/ai_stalker.h',game/'ai/stalker/ai_stalker.cpp',game/'stalker_alife_actions.cpp',game/'object_actions.cpp',game/'WeaponMagazined.h',game/'WeaponMagazined.cpp',game/'ai/monsters/melee_checker.h',game/'ai/monsters/basemonster/base_monster.h',game/'ai/monsters/basemonster/base_monster_startup.cpp',game/'ai/monsters/basemonster/base_monster_think.cpp',game/'ai/monsters/basemonster/base_monster.cpp',game/'ai/monsters/control_animation.h',game/'ai/monsters/control_animation.cpp',game/'ai/monsters/control_animation_base.h',game/'ai/monsters/control_animation_base.cpp'}
 source=out[path]
 assert path.read_bytes()==before
 assert source.count(b'oxrmp::managed_ai_attention_native::sight_look(object(), oxrmp_point)')==1
@@ -72,7 +72,7 @@ assert b'set_target_point(ai().level_graph().vertex_position(oxrmp_threat.vertex
 assert b'dir().face_target(oxrmp_threat.foot)' in mutant and b'MonsterSound::eMonsterSoundPanic' in mutant
 startup=out[game/'ai/monsters/basemonster/base_monster_startup.cpp']
 assert startup.count(b'm_oxrmp_managed_threat_path=false;')==2
-for fact in ('typeid(monster)==typeid(CAI_Flesh)','source->owns(monster,false)',
+for fact in ('kind==MeleeSpecies::flesh&&!attack','source->owns(monster,false)',
              'managed_relation::monster_matches(guest,*seed)','monster.EnemyMan.is_enemy(&guest)',
              'monster.control().path_builder().accessible(vertex)','graph.inside(vertex,guest.Position())'):
     assert fact in new, fact
@@ -90,7 +90,7 @@ assert b'&part!=&m_data.global&&event.event_id==eAnimationHit' in anim and b'm_o
 assert base.index(b'm_oxrmp_selected_melee=m_object->OXRMP_MeleeIntent()')<base.index(b'ctrl_data->global.set_motion(cur_anim);')
 assert b'params.motion==motion&&params.time==time_perc' in base and b'count!=1||!playback.consume(match)' in base
 assert b'playback.intent.same(m_object->OXRMP_MeleeIntent())' in base and b'playback.started!=started' in base
-for fact in ('distance>EPS_L&&distance<range','native_guest_host_runtime::managed_melee_role(guest,pose,solved.step,role)',
+for fact in ('distance>EPS_L&&(distance<range||(focus&&previous.active()&&distance<=maximum))','native_guest_host_runtime::managed_melee_role(guest,pose,solved.step,role)',
              'current.melee.same(intent.key)','monster_incarnation(monster)!=key.incarnation','delta.magnitude()>params.dist',
              '!is_angle_between(h,hy,ty)||!is_angle_between(p,hp,tp)','rig->LL_GetBoneRoot()',
              'monster.XFORM().transform_dir(direction,params.impulse_dir)','native_guest_host_runtime::record_managed_melee(guest,pose,solved.step,++melee_serial'):

@@ -58,10 +58,21 @@ ordered(view,'local_burst_group(CEnvironment& environment','query(GEnv.Render,as
         'getType()==MT_PARTICLE_GROUP','v->GetTimeLimit()*1000.f','u32(milliseconds)!=duration','~BurstMesh()',
         'effect_->Stop(FALSE)','if(!effect_||started_','age>ns::burst_start_ms','effect_->UpdateParent(parent,zero,FALSE)',
         'effect_->Play();started_=true','auto elapsed=u32(age)+33u','while(elapsed&&effect_->IsPlaying())','effect_->OnFrame(dt)',
-        'class BurstParticles final','void discard_visuals(){entries_.clear();}','edges_={}',
-        'view->image->op!=ns::Op::burst_snapshot','entries_.clear();return;','edges_.seed(rows)','edges_.take(id)',
-        'e.deadline=(std::min)(e.deadline,expires)','fresh&&age<=ns::burst_start_ms','local_burst_group(environment,p.asset,row.duration_ms)',
-        'mesh->start(row,age)','if(!seen.count(it->first))it=entries_.erase(it)')
+        'class BurstParticles final','ns::BurstPending pending_','void discard_visuals(){entries_.clear();pending_.clear();}','edges_={}',
+        'view->image->op!=ns::Op::burst_snapshot','discard_visuals();return;','edges_.seed(rows)','edges_.take(id)',
+        'e.deadline=(std::min)(e.deadline,expires)','candidates.push_back(row);if(fresh)fresh_ids.insert(id)',
+        'if(!seen.count(it->first))it=entries_.erase(it)','pending_.frame(candidates,fresh_ids,view->source_elapsed_ms,millis(now))',
+        'attempted<2&&entries_.size()<ns::burst_limit','pending_.take(millis(Clock::now()))','local_burst_group(environment,p.asset,row.duration_ms)',
+        'local.empty()||!admission->live_age','make_unique<BurstMesh>','admission->live_age(millis(started))','mesh->start(row,*age)')
+ordered(codec,'class BurstPending final','live_age(std::uint64_t now)','now<at||now-at>burst_start_ms-age',
+        'age+(now-at)','elapsed<source.duration_ms','valid_bursts(current,burst_limit)','burst_current(row,elapsed)',
+        '!(old.source.particle==row.particle)||old.source.duration_ms!=row.duration_ms','old.live_age(now)',
+        'age=(std::max)(age,*actual)','else if(!fresh.count(id))continue','pending_.swap(next)',
+        'pending_.erase(it)','if(value.live_age(now))return value')
+fixture=(r/'tests/native_atmosphere.cpp').read_text()
+for token in ('pending.size()==4','pending.size()==2','delayed_third->live_age(1050)==170',
+              'no retry after failed resource lookup / Play','fourth was absent; not replayable','effective age 501','pending.clear()'):
+    assert token in fixture,token
 net=(r/'net/src/native_atmosphere_impl.inc').read_text()
 ordered(net,'stage.burst_requested&&room>=2','ns::near_bursts(*source.bursts,actor.identity->body.position','ns::wire::burst_size',
         'ns::Op::burst_snapshot','outgoingUnreliableSequenceNumber==UINT16_MAX','send_bytes(peer,bytes,2)',

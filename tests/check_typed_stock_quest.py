@@ -163,10 +163,10 @@ def main():
     assert 'if(role==Role::direct_info_action||actual->params<2)return {};' in classifier
     assert 'stock_script_shape::Role::direct_info_action:stock_script_shape::Role::root_action' in native
     graph=native[native.index('std::optional<GraphInspection> inspect_graph('):native.index('void quarantine(')]
-    ordered(graph,'metadata::loaded_graph','stock_script_shape::review','const bool direct_info=','shape->info_give->id:n.info','derive_info(','d->info_action=InfoAction{n.action,shape->info_give->id,shape->info_give->returned}')
+    ordered(graph,'metadata::loaded_graph','stock_script_shape::review','const bool direct_info=','shape->info_give->id:(disable?n.disable:n.info)','derive_info(','d->info_action=InfoAction{n.action,shape->info_give->id,shape->info_give->returned,shape->info_give->disable}')
     assert 'n.info.empty()' in graph and 'n.info=' not in graph
     graph_contract=text('adapters/openxray16/stock_dialogue_graph.hpp')
-    assert '!n->info.empty()||n->action!=d.info_action->action||!parity->at(id)||!pure_closing_replies' in graph_contract
+    assert 'info_effect(*n)||n->action!=d.info_action->action||!parity->at(id)||!pure_closing_replies' in graph_contract
     assert 'd.info_action->info!=d.give_info' in portable
 
     assert native.count('story->TransferInfo')==1

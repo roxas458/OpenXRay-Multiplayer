@@ -32,6 +32,18 @@ int main(){
     auto narrative_after=narrative_before;narrative_after.insert("story_ready");
     CHECK(tq::progress_delta(narrative,narrative_before,narrative_after));
     CHECK(!tq::progress_before(narrative,narrative_after));
+    auto forget=narrative;forget.kind=tq::Kind::story_disable;forget.have={forget.give_info};forget.lacks.clear();
+    forget.source_identity[2]="pure_original_info_disable";
+    CHECK(tq::valid(forget)&&tq::compatible(forget,before())&&tq::transition(forget,before(),before()));
+    CHECK(tq::progress_before(forget,narrative_after)&&!tq::progress_before(forget,narrative_before));
+    CHECK(tq::progress_delta(forget,narrative_after,narrative_before));
+    auto lost_other_flag=narrative_before;lost_other_flag.erase("old_story");CHECK(!tq::progress_delta(forget,narrative_after,lost_other_flag));
+    auto inserted_other_flag=narrative_before;inserted_other_flag.insert("unreviewed_flag");CHECK(!tq::progress_delta(forget,narrative_after,inserted_other_flag));
+    auto missing_source=forget;missing_source.source_identity[2]="pure_original_info";CHECK(!tq::valid(missing_source));
+    auto wrong_action=forget;wrong_action.info_action=tq::InfoAction{"forget_story",forget.give_info,false};CHECK(!tq::valid(wrong_action));
+    wrong_action.info_action->disable=true;CHECK(tq::valid(wrong_action));
+    auto sibling_removal=forget;sibling_removal.siblings={{new_key,forget.give_info}};CHECK(!tq::valid(sibling_removal));
+    sibling_removal=forget;sibling_removal.siblings={{new_key,"other_complete",forget.give_info}};CHECK(!tq::valid(sibling_removal));
     CHECK(!tq::transition(narrative,before(),granted()));
     auto narrative_sibling=narrative;narrative_sibling.siblings={{new_key,"finish_info"}};
     CHECK(tq::compatible(narrative_sibling,granted())&&tq::transition(narrative_sibling,granted(),granted()));
@@ -241,6 +253,20 @@ int main(){
     story_receipt=narrative_gate.take(story_offer->token,narrative_visit,now);CHECK(story_receipt);
     CHECK(!narrative_gate.prepare_progress(*story_receipt,narrative_after)); // actual host already holds it
     narrative_gate.deny_unstarted(*story_receipt);
+    // Real host registry removal, then a later original re-grant. No task,
+    // inventory or reward changes, and no replayed removal receipt.
+    tq::Snapshot removal_visit{scope,forget,absent_task_vector,bags};
+    auto removal_offer=narrative_gate.publish(removal_visit,now);CHECK(removal_offer&&removal_offer->kind==tq::Kind::story_disable);
+    auto removal_receipt=narrative_gate.take(removal_offer->token,removal_visit,now);CHECK(removal_receipt);
+    CHECK(narrative_gate.prepare_progress(*removal_receipt,narrative_after));
+    CHECK(narrative_gate.confirm_progress(*removal_receipt,scope,absent_task_vector,bags,narrative_before));
+    CHECK(!narrative_gate.claim_reward(*removal_receipt,scope,absent_task_vector,bags));
+    CHECK(narrative_gate.finish(*removal_receipt,scope,absent_task_vector,bags)&&!narrative_gate.take(removal_offer->token,removal_visit,now));
+    auto regrant_offer=narrative_gate.publish(narrative_visit,now);CHECK(regrant_offer);
+    auto regrant_receipt=narrative_gate.take(regrant_offer->token,narrative_visit,now);CHECK(regrant_receipt);
+    CHECK(narrative_gate.prepare_progress(*regrant_receipt,narrative_before));
+    CHECK(narrative_gate.confirm_progress(*regrant_receipt,scope,absent_task_vector,bags,narrative_after));
+    CHECK(narrative_gate.finish(*regrant_receipt,scope,absent_task_vector,bags));
     tq::Snapshot step{scope,partial,granted(),bags};
     // An unchanged task journal alone is not a successful step.
     tq::Gate no_info;auto no_info_offer=no_info.publish(step,now);CHECK(no_info_offer);

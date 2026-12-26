@@ -78,7 +78,12 @@ clients.
   zone is eligible. Renderer-side finite-group dependency preflight must
   agree on that exact native stock lifetime. A fresh event is presented
   once, with bounded local native renderer catch-up for at most 500ms of
-  observed age; initial/older/replayed serials are ignored. Local visuals
+  observed age; initial/older/replayed serials are ignored. When more than
+  two real new births coincide in one renderer frame, only budget-deferred
+  exact still-current births wait; their first age window can only shrink.
+  Missing/changed/expired source, no local asset or one taken attempt
+  permanently retires that birth. Old visual rows are removed before
+  allocating the next budget. Local visuals
   retire on source omission, age, original finite lifetime or ownership
   withdrawal, and share the exact owned scene transaction. This is authored
   effect presentation, not exact host random particles or an authority for

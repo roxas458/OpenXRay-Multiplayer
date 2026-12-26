@@ -458,6 +458,9 @@ std::optional<companion_input::Move> observer_control(const observer_control::Le
 bool observer_control_active(const observer_control::Lease& lease){
     return observer_native_enabled()&&lease.session()==epoch&&endpoint->observer_control_active(lease);
 }
+std::string native_managed_player_name(const observer_control::Lease& lease){
+    return observer_control_active(lease)&&hosting?endpoint->native_managed_player_name(lease):std::string{};
+}
 bool observer_stop_control(const observer_control::Lease& lease){
     return is_host()&&shared_campaign()&&lease.session()==epoch&&endpoint->retire_observer_control(lease);
 }

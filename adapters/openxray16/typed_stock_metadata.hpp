@@ -65,20 +65,21 @@ inline std::optional<stock_dialogue::Graph> dialogue_graph_xml(const CUIXml& xml
     const auto* caption=xml.Read(node,"caption",0,nullptr);
     stock_dialogue::Graph out{std::move(dialog),caption?caption:"",xml.ReadAttribInt(node,"priority",0),std::move(*have),std::move(*lacks),std::move(*pre),{}};
     for(std::size_t i=0;i<count;++i){
-        const auto n=xml.NavigateToNode(list,"phrase",i);if(!n||!absent(xml,n,{"disable_info","script_text"})||
+        const auto n=xml.NavigateToNode(list,"phrase",i);if(!n||!absent(xml,n,{"script_text"})||
            xml.GetNodesNum(n,"text")!=1||xml.GetNodesNum(n,"goodwill")>1||xml.ReadInt(n,"goodwill",0,-10000)!=-10000||xml.GetNodesNum(n,"is_final")>1)return {};
         const auto* key=xml.ReadAttrib(n,"id",nullptr);const auto* text=xml.Read(n,"text",0,nullptr);const auto finalizer=xml.ReadInt(n,"is_final",0,0);
-        auto h=sequence(xml,n,"has_info"),l=sequence(xml,n,"dont_has_info"),p=sequence(xml,n,"precondition"),give=sequence(xml,n,"give_info"),edges=sequence(xml,n,"next"),actions=sequence(xml,n,"action");
-        if(!key||!text||!*text||!h||!l||!p||!give||!edges||!actions||actions->size()>1||p->size()>stock_dialogue::condition_limit||give->size()>1||(finalizer!=0&&finalizer!=1))return {};
-        out.nodes.push_back({key,text,"?",std::move(*h),std::move(*l),std::move(*p),give->empty()?"":give->front(),std::move(*edges),finalizer==1,actions->empty()?"":actions->front()});
+        auto h=sequence(xml,n,"has_info"),l=sequence(xml,n,"dont_has_info"),p=sequence(xml,n,"precondition"),give=sequence(xml,n,"give_info"),edges=sequence(xml,n,"next"),actions=sequence(xml,n,"action"),disable=sequence(xml,n,"disable_info");
+        if(!key||!text||!*text||!h||!l||!p||!give||!edges||!actions||!disable||disable->size()>1||actions->size()>1||
+           p->size()>stock_dialogue::condition_limit||give->size()>1||(!disable->empty()&&(!give->empty()||!actions->empty()))||(finalizer!=0&&finalizer!=1))return {};
+        out.nodes.push_back({key,text,"?",std::move(*h),std::move(*l),std::move(*p),give->empty()?"":give->front(),std::move(*edges),finalizer==1,actions->empty()?"":actions->front(),disable->empty()?"":disable->front()});
     }
     return stock_dialogue::roles(out)?std::optional<stock_dialogue::Graph>(std::move(out)):std::nullopt;
 }
-inline bool helper_exact(const CDialogScriptHelper& helper,const std::vector<std::string>& have,const std::vector<std::string>& lacks,const std::vector<std::string>& pre,const std::string& info,const std::string& action={}){
-    if(typeid(helper)!=typeid(CDialogScriptHelper)||(helper.OXRMP_ContextFlags()&~31u))return false;
-    const auto h=strings(helper.OXRMP_HasInfos()),l=strings(helper.OXRMP_LacksInfos()),p=strings(helper.Preconditions()),g=strings(helper.OXRMP_GiveInfos()),a=strings(helper.Actions());
-    return h&&l&&p&&g&&a&&*a==(action.empty()?std::vector<std::string>{}:std::vector<std::string>{action})&&*h==have&&*l==lacks&&*p==pre&&
-           *g==(info.empty()?std::vector<std::string>{}:std::vector<std::string>{info});
+inline bool helper_exact(const CDialogScriptHelper& helper,const std::vector<std::string>& have,const std::vector<std::string>& lacks,const std::vector<std::string>& pre,const std::string& info,const std::string& action={},const std::string& disable={}){
+    if(typeid(helper)!=typeid(CDialogScriptHelper)||(helper.OXRMP_ContextFlags()&~63u))return false;
+    const auto h=strings(helper.OXRMP_HasInfos()),l=strings(helper.OXRMP_LacksInfos()),p=strings(helper.Preconditions()),g=strings(helper.OXRMP_GiveInfos()),a=strings(helper.Actions()),d=strings(helper.OXRMP_DisableInfos());
+    return h&&l&&p&&g&&a&&d&&*a==(action.empty()?std::vector<std::string>{}:std::vector<std::string>{action})&&*h==have&&*l==lacks&&*p==pre&&
+           *g==(info.empty()?std::vector<std::string>{}:std::vector<std::string>{info})&&*d==(disable.empty()?std::vector<std::string>{}:std::vector<std::string>{disable});
 }
 inline bool loaded_graph(const CPhraseDialog& actual,const stock_dialogue::Graph& g){
     if(!stock_dialogue::roles(g)||typeid(actual)!=typeid(CPhraseDialog)||actual.GetDialogID()!=g.id.c_str())return false;
@@ -89,7 +90,7 @@ inline bool loaded_graph(const CPhraseDialog& actual,const stock_dialogue::Graph
         const auto* v=data->m_PhraseGraph.vertex(n.id.c_str());if(!v)return false;
         auto* p=v->data();if(!p||typeid(*p)!=typeid(CPhrase)||p->IsDummy()||p->OXRMP_HasDynamicText()||p->GetID()!=n.id.c_str()||
            !same_text(p->GetText(),n.text)||p->GoodwillLevel()!=-10000||p->IsFinalizer()!=n.finalizer||!p->GetScriptHelper()||
-           !helper_exact(*p->GetScriptHelper(),n.have,n.lacks,n.conditions,n.info,n.action)||v->edges().size()!=n.next.size())return false;
+           !helper_exact(*p->GetScriptHelper(),n.have,n.lacks,n.conditions,n.info,n.action,n.disable)||v->edges().size()!=n.next.size())return false;
         std::set<std::string> actual_edges;for(const auto& e:v->edges()){const auto* id=e.vertex_id().c_str();if(!id||!actual_edges.insert(id).second)return false;}
         if(actual_edges!=std::set<std::string>(n.next.begin(),n.next.end()))return false;
     }
@@ -115,6 +116,28 @@ template<class Rows> std::optional<stock_dialogue::InfoFlags> campaign_info_flag
     if(canonical)for(const auto& row:*canonical)
         if(!row.info_id.c_str()||!id(row.info_id.c_str())||!known.emplace(row.info_id.c_str()).second)return {};
     return known;
+}
+// Exact actual ordered known-info records, including original receive
+// times. Removing one flag must preserve all other native records, not just
+// the set of their identifiers.
+using InfoRows=std::vector<std::pair<std::string,std::uint64_t>>;
+template<class Rows> std::optional<InfoRows> campaign_info_rows(const Rows* canonical,const Rows* installed){
+    if(canonical!=installed||(canonical&&canonical->size()>8192))return {};
+    InfoRows known;std::set<std::string> seen;
+    if(canonical)for(const auto& row:*canonical){
+        if(!row.info_id.c_str()||!id(row.info_id.c_str())||!seen.insert(row.info_id.c_str()).second)return {};
+        known.emplace_back(row.info_id.c_str(),row.receive_time);
+    }
+    return known;
+}
+inline std::optional<InfoRows> remove_info_row(const InfoRows& before,std::string_view flag){
+    if(!id(flag)||before.size()>8192)return {};
+    InfoRows after=before;
+    const auto row=std::find_if(after.begin(),after.end(),[&](const auto& entry){return entry.first==flag;});
+    if(row==after.end())return {};
+    after.erase(row);
+    if(std::any_of(after.begin(),after.end(),[&](const auto& entry){return entry.first==flag;}))return {};
+    return after;
 }
 template<class Rows,class NpcTopics,class Read> std::optional<std::vector<shared_str>> campaign_topics(
     const Rows* canonical,const Rows* installed,const NpcTopics& npc,Read&& read){

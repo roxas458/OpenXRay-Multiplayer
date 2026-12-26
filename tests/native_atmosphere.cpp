@@ -82,6 +82,32 @@ int main()try{
     wrong_burst=burst;wrong_burst.sample->bursts->back().age_ms=550;CHECK(na::wire::encode(wrong_burst).empty());
     na::BurstEdges edges;CHECK(!edges.take(19)&&edges.seed({early})&&!edges.take(20)&&edges.take(21)&&!edges.take(21)&&!edges.take(19));
     CHECK(!edges.seed({})&&edges.take(22)); // missing window cannot clear one-shot highwater
+    // Four actual simultaneous births, two renderer attempts in the first
+    // owner frame. The other two stay pending, only for the exact same
+    // current source and a non-extended age/deadline. Taking consumes first.
+    auto third=later;third.particle.id=22;auto fourth=later;fourth.particle.id=23;
+    const na::BurstParticles four{early,later,third,fourth};
+    na::BurstPending pending;
+    pending.frame(four,{20,21,22,23},100,1000);CHECK(pending.size()==4);
+    const auto first=pending.take(1000),second=pending.take(1001);
+    CHECK(first&&first->source.particle.id==20&&second&&second->source.particle.id==21&&pending.size()==2);
+    pending.frame({third,fourth},{},50,1050); // younger arrival age cannot renew a deferred deadline
+    CHECK(pending.size()==2);
+    const auto delayed_third=pending.take(1050),delayed_fourth=pending.take(1050);
+    CHECK(delayed_third&&delayed_third->source.particle.id==22&&delayed_third->live_age(1050)==170);
+    CHECK(delayed_fourth&&delayed_fourth->source.particle.id==23&&!pending.size()&&!pending.take(1050));
+    pending.frame(four,{},50,1060);CHECK(!pending.size()); // no retry after failed resource lookup / Play
+    pending.frame({third,fourth},{22,23},100,2000);CHECK(pending.size()==2);
+    pending.frame({third},{},120,2020);CHECK(pending.size()==1);
+    pending.frame({third,fourth},{},140,2040);CHECK(pending.size()==1); // fourth was absent; not replayable
+    auto different=third;++different.particle.origin_cm[0];
+    pending.frame({different},{},140,2050);CHECK(!pending.size());
+    pending.frame({third},{22},450,3000);CHECK(pending.size()==1);
+    pending.frame({third},{},0,3031);CHECK(!pending.size()); // effective age 501 despite a younger packet
+    pending.frame({third},{22},0,4000);CHECK(pending.size());
+    pending.frame({third},{},0,3999);CHECK(!pending.size());
+    pending.frame({fourth},{23},20,5000);CHECK(pending.size());pending.clear();
+    pending.frame({fourth},{},30,5010);CHECK(!pending.size());
     CHECK(na::burst_current(early,900)&&!na::burst_current(early,1000)&&!na::burst_current(later,580));
     CHECK(fx_mirror.apply(own,*burst_read)&&na::presentation(fx_mirror.view(),200)->source_elapsed_ms==300);
     const auto burst_opt=na::wire::encode({na::Op::subscribe_burst,scope,0,{}});CHECK(na::wire::decode(burst_opt.data(),burst_opt.size())->op==na::Op::subscribe_burst);

@@ -111,6 +111,21 @@ int run(){
             CPhraseDialog actual;actual.Load("direct_info");CHECK(m::loaded_graph(actual,*direct));
         }
         CPhraseDialog::DeleteSharedData();
+        // One exact loaded stock disable-info node. The pure source
+        // may not combine a give, a second removal or a script.
+        CUIXml disable_xml;CHECK(disable_xml.Set("<dialog id='disable_story'><phrase_list><phrase id='0'><text>Close topic</text><disable_info>old_story_flag</disable_info></phrase></phrase_list></dialog>",false));
+        const auto removed=m::dialogue_graph_xml(disable_xml,disable_xml.GetRoot(),"disable_story");
+        CHECK(removed&&removed->nodes.size()==1&&removed->nodes.front().disable=="old_story_flag"&&removed->nodes.front().info.empty());
+        {
+            Builder builder;CHECK(builder.start_load_shared("disable_story"));builder.get_sd()->m_ScriptDialogHelper.Load(&disable_xml,disable_xml.GetRoot());builder.add(disable_xml);builder.finish_load_shared();
+            CPhraseDialog actual;actual.Load("disable_story");CHECK(m::loaded_graph(actual,*removed));
+            auto wrong=*removed;wrong.nodes.front().disable="other_flag";CHECK(!m::loaded_graph(actual,wrong));
+        }
+        CPhraseDialog::DeleteSharedData();
+        CUIXml combined_disable;CHECK(combined_disable.Set("<dialog id='disable_story'><phrase_list><phrase id='0'><text>Invalid</text><give_info>new_flag</give_info><disable_info>old_story_flag</disable_info></phrase></phrase_list></dialog>",false));
+        CHECK(!m::dialogue_graph_xml(combined_disable,combined_disable.GetRoot(),"disable_story"));
+        CUIXml duplicate_disable;CHECK(duplicate_disable.Set("<dialog id='disable_story'><phrase_list><phrase id='0'><text>Invalid</text><disable_info>old_story_flag</disable_info><disable_info>other_flag</disable_info></phrase></phrase_list></dialog>",false));
+        CHECK(!m::dialogue_graph_xml(duplicate_disable,duplicate_disable.GetRoot(),"disable_story"));
         CUIXml cyclic;CHECK(cyclic.Set("<dialog id='typed_graph'><phrase_list><phrase id='0'><text>Ask</text><next>1</next></phrase><phrase id='1'><text>No</text><next>0</next></phrase></phrase_list></dialog>",false));
         CHECK(!m::dialogue_graph_xml(cyclic,cyclic.GetRoot(),"typed_graph"));
     }
@@ -124,6 +139,12 @@ int run(){
         auto changed=*source;changed.front()="other_topic";CHECK(!m::loaded_unlocks(portion,changed));
         // Actor 0's actual INFO_DATA rows supply unlocks, not an NPC's own knowledge or the guest's rows.
         KNOWN_INFO_VECTOR campaign;campaign.emplace_back("typed_info_fixture",42);KNOWN_INFO_VECTOR other;
+        KNOWN_INFO_VECTOR removable;removable.emplace_back("untouched",31);removable.emplace_back("removed",42);removable.emplace_back("later",53);
+        const auto rows=m::campaign_info_rows(&removable,&removable);CHECK(rows&&rows->size()==3);
+        const auto expected=m::remove_info_row(*rows,"removed");
+        CHECK(expected&&expected->size()==2&&expected->front().first=="untouched"&&expected->front().second==31&&expected->back().second==53);
+        CHECK(!m::remove_info_row(*rows,"absent")&&!m::campaign_info_rows(&removable,&other));
+        removable.emplace_back("removed",99);CHECK(!m::campaign_info_rows(&removable,&removable));
         const auto flags=m::campaign_info_flags(&campaign,&campaign);
         CHECK(flags&&flags->count("typed_info_fixture")&&!flags->count("not_received"));
         CHECK(!m::campaign_info_flags(&campaign,&other));

@@ -79,3 +79,20 @@ assert 'OXRMP_HOST_NATIVE_MANAGED_ROLE_FIXTURE' in runtime
 held=pending[pending.index('if(managed_.held(*lease)){\n                        // Arm'):]
 assert held.index('observer_stop_control(*lease)')<held.index('Result::denied')<held.index('b.drive(')
 print('actual managed native frame bootstrap: exclusive old-authority handoff, same-step native solve/rig/feedback/role, exact retirement, no generic gameplay grant')
+
+# A slot with an exact live lease but no renderer mesh is retryable, not
+# permanently blacklisted. The actual role fence must precede allocation.
+assert 'Clock::time_point retry_at{}' in slots and 'Clock::time_point now=Clock::now()' in slots
+ordered(slots,'if(!selected&&empty)','selected->lease=row.lease','if(!selected)continue','selected->role&&(!row.actual||!selected->role->same(row.role))','if(row.actual&&!selected->role)selected->role=row.role','!selected->mesh&&now>=selected->retry_at','selected->retry_at=now+std::chrono::seconds(2)','selected->mesh=create(chosen)','place(*selected->mesh,row)')
+print('HOST_MANAGED_DISPLAY_RETRY_SOURCE_OK exact live role, bounded renderer retry, no foreign body fallback')
+
+# Host hover labels use exact displayed managed participant geometry and
+# current native role/step/lease, never an ordinary Ready roster ID.
+ordered(display,'managed_label_bounds(','exact_step_!=step','exact_role_.same(role)','exact_lease_->same_lifetime(lease)','spatial.node_ptr','getVisData().box','world.xform','bounds.valid()')
+ordered(pending,'visit_managed_labels(','current_frame()','render_.visit_label_meshes','current(lease)','managed_.held(lease)','managed_.solved(','mesh.managed_label_bounds(lease,body->role,body->solved.step)')
+peer_label=(root/'adapters/openxray16/peer_label_native.hpp').read_text()
+runtime_impl=(root/'adapters/openxray16/runtime_impl.hpp').read_text()
+ordered(runtime_impl,'resident::pending_residents().visit_managed_labels','native::native_managed_player_name(lease)','peer_label::capture(*actor,managed_labels)')
+assert 'row.lease->alive()&&row.native_role.alive()' in peer_label and 'if(live(row))active.push_back(row)' in peer_label and 'r.id==p->id&&live(r)' in peer_label
+assert "std::shared_ptr<const Frame> source" in peer_label and "Pick{h.id,f->epoch,f}" in peer_label and "p->source!=f" in peer_label, "same-epoch frame-local pick index cannot be reused after capture"
+print('HOST_MANAGED_PLAYER_NAME_SOURCE_OK current exact rendered body and received name, distinct local display ID, no stale role')

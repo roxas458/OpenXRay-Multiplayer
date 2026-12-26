@@ -7,6 +7,8 @@
 #include "ai/monsters/snork/snork.h"
 #include "ai/monsters/pseudodog/pseudodog.h"
 #include "ai/monsters/fracture/fracture.h"
+#include "ai/monsters/flesh/flesh.h"
+#include "ai/monsters/tushkano/tushkano.h"
 #include "ai/monsters/controlled_entity.h"
 #include "ai/monsters/monster_home.h"
 #include "ai/monsters/ai_monster_squad_manager.h"
@@ -37,7 +39,7 @@ inline std::optional<Species> ready(CBaseMonster& monster){
         if(zombie.is_under_control()||zombie.time_dead_start!=0)return {};
         return Species::zombie;
     }
-    // These three normal factory classes can use the original base
+    // These ordinary exact factory classes can use the original base
     // stationary eAnimAttack, but not a seized jump/threaten/psy or
     // attack-on-move controller. Never substitute a derived class.
     std::optional<Species> kind;
@@ -47,6 +49,8 @@ inline std::optional<Species> ready(CBaseMonster& monster){
     }
     else if(typeid(monster)==typeid(CAI_PseudoDog)&&monster.GetClassId()==CLSID_AI_DOG_BLACK)kind=Species::pseudodog;
     else if(typeid(monster)==typeid(CFracture)&&monster.GetClassId()==CLSID_AI_FRACTURE)kind=Species::fracture;
+    else if(typeid(monster)==typeid(CAI_Flesh)&&monster.GetClassId()==CLSID_AI_FLESH)kind=Species::flesh;
+    else if(typeid(monster)==typeid(CTushkano)&&monster.GetClassId()==CLSID_AI_TUSHKANO)kind=Species::tushkano;
     if(!kind||(monster.m_controlled&&monster.m_controlled->is_under_control())||
        monster.com_man().is_jumping()||monster.can_attack_on_move()||!monster.Home)return {};
     return kind;
@@ -55,8 +59,9 @@ inline bool engage(CBaseMonster& monster,Species expected,const Fvector& actual_
     const auto kind=ready(monster);if(!kind||*kind!=expected||!_valid(actual_target))return false;
     if(*kind==Species::boar||*kind==Species::zombie)return true; // existing closed native paths
     if(*kind!=Species::blind_dog){
-        // CStateManagerSnork/Pseudodog/Fracture choose eStateAttack for eWeak
-        // and eStatePanic for eStrong. The original dwfChooseAction zero
+        // CStateManagerSnork/Pseudodog/Fracture/Tushkano and Flesh choose
+        // ordinary eStateAttack for eWeak (Flesh only panics for an unhit
+        // eStrong enemy). The original dwfChooseAction zero
         // threshold branch returns 0 (eWeak) before touching global EF.
         // No guessed odds, temporarily substituted actor, or raw squad target.
         const auto threshold=monster.panic_threshold();

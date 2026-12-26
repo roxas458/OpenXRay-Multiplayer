@@ -7,9 +7,24 @@ def edits(engine,prior):
         if b.count(a)!=1:raise SystemExit('Unexpected typed stock metadata boundary '+n)
         out[p]=b.replace(a,r,1)
     change('PhraseScript.h','    unsigned char OXRMP_ContextFlags() const noexcept','''    const auto& OXRMP_GiveInfos() const noexcept { return m_GiveInfo; }
+    const auto& OXRMP_DisableInfos() const noexcept { return m_DisableInfo; }
     const auto& OXRMP_HasInfos() const noexcept { return m_HasInfo; }
     const auto& OXRMP_LacksInfos() const noexcept { return m_DontHasInfo; }
     unsigned char OXRMP_ContextFlags() const noexcept''')
+    # Read-only exact local receive-queue state. Do not Retrieve/Release or
+    # consume any queued stock packet to make a story operation admissible.
+    for header,lock,unlock in (('../xrNetServer/NET_Client.h','Lock()','Unlock()'),
+                               ('../xrNetServer/empty/NET_Client.h','LockQ()','UnlockQ()')):
+        change(header,'    void Release();','''    void Release();
+    bool OXRMP_ReadyEmpty()
+    {
+        '''+lock+'''; const bool empty = ready.empty(); '''+unlock+'''; return empty;
+    }''')
+        change(header,'    INetQueue net_Queue;','''    INetQueue net_Queue;
+
+public:
+    bool OXRMP_StockReceiveIdle() { return net_Queue.OXRMP_ReadyEmpty(); }
+protected:''')
     change('GameTask.h','    SGameTaskObjective();','''    const auto& OXRMP_TypedCompleteInfos() const noexcept { return m_completeInfos; }
     const auto& OXRMP_TypedFailInfos() const noexcept { return m_failInfos; }
     // Pure stock fail-info is observed separately and matched exactly;

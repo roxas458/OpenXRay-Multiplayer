@@ -1,6 +1,7 @@
 #pragma once
 #include "pending_resident_display.hpp"
 #include "oxrmp/appearance.hpp"
+#include "oxrmp/actor_bounds.hpp"
 #include "actor_spatial.hpp"
 #include "oxrmp/native_combat.hpp"
 #include "visual_overlay_native.hpp"
@@ -81,6 +82,18 @@ public:
         visual::sync_actor_spatial(*this,renderable.xform,vis.sphere);
         initialized_=true;moving_=row.moving;direction_=row.direction;return true;
     }
+    // Query-only enclosing cylinder of this actual current registered
+    // detached native avatar mesh. Not a collider or native actor pointer.
+    std::optional<ActorBounds> managed_label_bounds(const observer_control::Lease& lease,const lifetime::Mark& role,std::uint64_t step){
+        if(!step||exact_step_!=step||!exact_role_.alive()||!exact_role_.same(role)||!exact_lease_||
+           !exact_lease_->same_lifetime(lease)||!lease.alive()||!spatial.node_ptr||renderable_Invisible()||!loaded())return {};
+        const auto& box=renderable.visual->getVisData().box;if(!box.is_valid())return {};
+        Fbox world;world.xform(box,renderable.xform);if(!world.is_valid())return {};
+        Fvector extent;world.getsize(extent);
+        ActorBounds bounds{{(world.vMin.x+world.vMax.x)*.5f,world.vMin.y,(world.vMin.z+world.vMax.z)*.5f},
+            .5f*std::hypot(extent.x,extent.z),extent.y};
+        return bounds.valid()&&bounds.radius<=1.f&&bounds.height<=3.5f?std::optional<ActorBounds>(bounds):std::nullopt;
+    }
     // Keep using this existing host private renderer mesh. The native actor
     // is still the separate actual source, never submitted a second time.
     void combat(const native_combat::ManagedSample* actual){
@@ -107,6 +120,9 @@ class PendingRender final{
     observer_control::DisplayBook<PendingMesh> models_;
 public:
     void clear(){models_.clear();}
+    template<class Visitor>void visit_label_meshes(Visitor&& visit){
+        models_.visit_live([&](PendingMesh& mesh,const observer_control::Lease& lease,const std::string&){visit(mesh,lease);});
+    }
     void apply_combat(const std::vector<native_combat::ManagedSample>& rows){
         try{
             if(!rows.empty())held::catalog().configure(pSettings,"actor");

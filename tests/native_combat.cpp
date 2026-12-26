@@ -137,6 +137,18 @@ int main()try{
     const auto lease=book.lease(offer.token);CHECK(lease);
     struct Mesh{int updates{};};observer_control::DisplayBook<Mesh> display;unsigned made=0,visited=0;
     CHECK(display.sync({{*lease,own.body,false,Direction::forward}},"actors\\hero_starter",[&](const auto&){++made;return std::make_unique<Mesh>();},[](auto&,const auto&){return true;})==1);
+    // A real camera/display slot can survive transient local model lookup
+    // failure. It must not stay permanently invisible or spin allocations.
+    observer_control::DisplayBook<Mesh> retry_display;unsigned attempts=0;
+    const auto now=std::chrono::steady_clock::time_point{}+std::chrono::seconds(10);
+    const std::vector<observer_control::Presentation> retry_rows{{*lease,own.body,false,Direction::forward}};
+    auto retry_factory=[&](const std::string&){++attempts;return attempts==1?std::unique_ptr<Mesh>{}:std::make_unique<Mesh>();};
+    const auto retry_place=[](Mesh&,const auto&){return true;};
+    CHECK(retry_display.sync(retry_rows,"actors\\hero_starter",retry_factory,retry_place,now)==0&&attempts==1);
+    CHECK(retry_display.sync(retry_rows,"actors\\hero_starter",retry_factory,retry_place,now+std::chrono::milliseconds(1999))==0&&attempts==1);
+    CHECK(retry_display.sync(retry_rows,"actors\\hero_starter",retry_factory,retry_place,now+std::chrono::seconds(2))==1&&attempts==2);
+    CHECK(retry_display.sync(retry_rows,"actors\\hero_starter",retry_factory,retry_place,now+std::chrono::seconds(3))==1&&attempts==2);
+    CHECK(retry_display.sync({},"actors\\hero_starter",retry_factory,retry_place,now+std::chrono::seconds(4))==0);
     auto apply=[&](Mesh& mesh,const observer_control::Lease& exact,const std::string& model){CHECK(exact.same_lifetime(*lease)&&model_id(model)==body);++mesh.updates;++visited;};
     display.visit_live(apply);display.visit_live(apply);CHECK(visited==2&&made==1);
     // A verified actual native rig chooses its own installed model, not the

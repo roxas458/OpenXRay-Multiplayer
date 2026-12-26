@@ -121,6 +121,12 @@ struct NativeGuestStage {
         std::uint32_t sequence{};Clock::time_point sent{};
         bool available{};
     } quest_markers;
+    struct PlayerNameStage{
+        std::optional<native_guest_role::Frame> request;
+        std::uint32_t proposal{},sent_proposal{},sequence{};
+        std::string nickname;native_player_names::Rows last;
+        Clock::time_point updated{},sent{};
+    } player_names;
 };
 struct BoundObserverInput {
     observer_control::Lease lease;
@@ -418,6 +424,7 @@ void flush_probes(Clock::time_point now){
             case probe_scene_schedule::Stream::perception:return flush_native_npc_perception(peer,m,now);
             case probe_scene_schedule::Stream::world_props:return flush_native_world_props(peer,m,now);
             case probe_scene_schedule::Stream::quest_markers:return flush_native_quest_markers(peer,m,now);
+            case probe_scene_schedule::Stream::player_names:return flush_native_player_names(peer,m,now);
             case probe_scene_schedule::Stream::end:break;
             }
             return false;

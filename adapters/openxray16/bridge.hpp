@@ -51,6 +51,7 @@ std::optional<companion_input::BodyPose> resident_control_view();
 observer_control::Links observer_control_links();
 std::optional<companion_input::Move> observer_control(const observer_control::Lease&);
 bool observer_control_active(const observer_control::Lease&);
+std::string native_managed_player_name(const observer_control::Lease&);
 bool observer_stop_control(const observer_control::Lease&);
 bool observer_feedback(const observer_control::Lease&,const companion_input::BodyPose&,std::int16_t pitch);
 void publish_observer_scene(const std::vector<observer_scene::Observation>&);

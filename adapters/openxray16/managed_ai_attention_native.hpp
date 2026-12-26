@@ -356,10 +356,7 @@ bool monster_threat(CBaseMonster& monster,MonsterThreat& out) noexcept {
            monster.hear_dangerous_sound||monster.hear_interesting_sound||monster.PPhysicsShell()||!monster.Visual()||!monster.GetCForm())return false;
         const auto state=monster.StateMan->get_state_type();
         if(state!=eStateRest_Idle&&state!=eStateRest_LookOpenPlace&&state!=eStateRest_WalkGraphPoint)return false;
-        bool retreat=false;
-        const auto species=managed_melee_species_native::ready(monster);
-        if(typeid(monster)==typeid(CAI_Flesh)&&monster.GetClassId()==CLSID_AI_FLESH){if(static_cast<CAI_Flesh&>(monster).is_under_control())return false;retreat=true;}
-        else if(!species)return false;
+        const auto species=managed_melee_species_native::ready(monster);if(!species)return false;
         const auto source=campaign_native::HostAgentSource::bind(*g_actor);
         if(!source||!source->owns(monster,false)||!current_incarnation(monster,false,*source))return false;
         const auto* row=dynamic_cast<const CSE_ALifeMonsterBase*>(source->host.ID_to_entity(monster.ID()));
@@ -374,22 +371,37 @@ bool monster_threat(CBaseMonster& monster,MonsterThreat& out) noexcept {
             if(!seed||!managed_relation::monster_matches(guest,*seed)||!monster.EnemyMan.is_enemy(&guest))return;
             if(!_valid(guest.Position()))return;
             const policy::IdleFacts facts{true,true,true,true,true,true,true,true};
-            const auto visible=direct_guest_view(monster,guest,facts,8.);
-            if(!visible||(!retreat&&(!species||!managed_melee_species_native::engage(monster,*species,guest.Position()))))return;
+            const auto visible=direct_guest_view(monster,guest,facts,8.);if(!visible)return;
+            const auto kind=*species;const bool attack=managed_melee_species_native::engage(monster,kind,guest.Position());
+            // Flesh used a conservative retreat before the exact stock weak
+            // decision was supported. Keep that fallback, never infer an
+            // actual danger score from the private guest's numeric ID.
+            const bool retreat=kind==MeleeSpecies::flesh&&!attack;
+            if(!attack&&!retreat)return;
             const auto vertex=guest.ai_location().level_vertex_id();const auto& graph=ai().level_graph();
             if(!graph.valid_vertex_id(vertex)||!graph.inside(vertex,guest.Position())||!monster.control().path_builder().accessible(vertex))return;
-            const float distance=monster.Position().distance_to(guest.Position()),range=monster.MeleeChecker.get_min_distance();
-            if(!std::isfinite(distance)||distance>16.f||!std::isfinite(range)||range<=0||range>6.f)return;
-            const auto kind=species.value_or(MeleeSpecies::boar);
+            const bool focus=!retreat&&monster.OXRMP_ManagedAttackFocus(frame.epoch,pose.birth);
+            const float distance=monster.Position().distance_to(guest.Position());
+            const float range=focus?monster.MeleeChecker.get_min_distance():monster.MeleeChecker.OXRMP_ManagedInitialMin();
+            const float maximum=focus?monster.MeleeChecker.get_max_distance():monster.MeleeChecker.OXRMP_ManagedInitialMax();
+            if(!std::isfinite(distance)||distance>16.f||!range_valid(range,maximum))return;
             target=MonsterThreat{guest.Position(),vertex,retreat,distance<=range||
-                (kind!=MeleeSpecies::blind_dog&&kind!=MeleeSpecies::zombie&&monster.ai_location().level_vertex_id()==vertex),{},distance,kind};
-            // Same AI vertex stops the approach but never admits a strike.
-            // A real native wound owner and a stock melee distance are both
-            // needed before the actual stock ACT_ATTACK can be selected.
-            if(!retreat&&distance>EPS_L&&distance<range){
+                (kind!=MeleeSpecies::blind_dog&&kind!=MeleeSpecies::zombie&&monster.ai_location().level_vertex_id()==vertex),{},distance,kind,frame.epoch,pose.birth};
+            // Same AI vertex stops the stock approach but never admits a
+            // strike. The actual configured minimum starts a new attack;
+            // only a current exact armed managed target can continue to the
+            // original adaptive maximum. Marker impact still has its own
+            // actual native range/FOH/wound-owner proof.
+            const auto& previous=monster.OXRMP_MeleeIntent();
+            if(!retreat&&distance>EPS_L&&(distance<range||(focus&&previous.active()&&distance<=maximum))){
                 const auto incarnation=monster_incarnation(monster);u64 role{};
-                if(incarnation&&native_guest_host_runtime::managed_melee_role(guest,pose,solved.step,role))
-                    target->melee={frame.epoch,pose.birth,incarnation,role,pose.native_client,pose.id,monster.ID(),kind};
+                if(incarnation&&native_guest_host_runtime::managed_melee_role(guest,pose,solved.step,role)){
+                    const MeleeKey key{frame.epoch,pose.birth,incarnation,role,pose.native_client,pose.id,monster.ID(),kind};
+                    const bool continuing=focus&&previous.active()&&previous.key.same(key);
+                    if(key.active()&&strike_reach(distance,range,maximum,continuing)){
+                        target->melee=key;target->close=true;
+                    }
+                }
             }
         });
         if(!current||!target||!allowed_world()||monster.EnemyMan.get_enemy()||monster.GetScriptControl())return false;

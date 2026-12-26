@@ -63,6 +63,8 @@ int main(int argc,char** argv)try{
     AgentState npc;npc.id=71;npc.story=19;npc.section=9;npc.level=level;npc.health=1000;npc.name="Guide";
     JournalBook journal;journal.rows.push_back({{17,66,0},0,QuestPhase::active,true,"Meet Guide","Speak at camp"});
     agent_roster::List members{{npc.id,npc.life}};
+    const auto host_model=model_id("actors/host"),companion_model=model_id("actors/companion");
+    CHECK(host.set_identity({"Ведущий",0}));
     const auto model=model_id("actors/npc");std::map<std::uint64_t,std::uint64_t> meshes{{npc.id,model}};
     ns::Rows drops{{1,section_id("medkit"),{30,20,10},{}}};
     ground_loot::List source{{1,section_id("medkit"),{30,20,10}}};
@@ -87,6 +89,11 @@ int main(int argc,char** argv)try{
             if(g->role){++g->solved.step;host.publish_native_guest_role(*g->role);}
             if(!g->ack_paused&&g->role_view())CHECK(g->ep.acknowledge_native_guest_role(*g->offer,g->binding,g->grant,*g->local));
         }
+        if(host.capture_npc_host())(void)host.observe_npc_host(npc_scene::HostActor{host_model,{0,0,0},0});
+        std::vector<observer_scene::Observation> scene_rows;
+        for(auto* g:{a.get(),b.get()})if(g->lease&&g->role&&host.native_guest_role_current(*g->lease))
+            scene_rows.push_back({*g->lease,{{g->cm,2,3},9000,1000},companion_model,false,Direction::forward});
+        (void)host.publish_observer_scene(scene_rows);
         CHECK(host.sync_members().empty());
     };
     auto open=[&](Endpoint& ep){
@@ -127,6 +134,20 @@ int main(int argc,char** argv)try{
           !a->ep.native_guest_role_view(*a->offer,fox,a->grant,*b->local));
     CHECK(host.native_guest_actor_binding(*a->lease)->player()==fox.player()&&host.native_guest_actor_binding(*b->lease)->player()==raven.player());
 
+    // Actual scoped nickname packet on each distinct managed socket;
+    // host's ordinary roster contains only its own canonical nickname.
+    CHECK(!a->ep.subscribe_native_player_names(*a->offer,raven,a->grant,*a->local,"Fake")&&
+          !a->ep.subscribe_native_player_names(*a->offer,fox,a->grant,*b->local,"Fake"));
+    CHECK(host.native_managed_player_name(*a->lease).empty()&&host.native_managed_player_name(*b->lease).empty());
+    wait("OV15 exact independent nickname and companion projection",[&]{pump();
+        (void)a->ep.subscribe_native_player_names(*a->offer,fox,a->grant,*a->local,"Лис");
+        (void)b->ep.subscribe_native_player_names(*b->offer,raven,b->grant,*b->local,"Ворон");
+        return host.native_managed_player_name(*a->lease)=="Лис"&&host.native_managed_player_name(*b->lease)=="Ворон"&&
+            a->ep.native_player_name(*a->offer,0,host_model)=="Ведущий"&&b->ep.native_player_name(*b->offer,0,host_model)=="Ведущий"&&
+            a->ep.native_player_name(*a->offer,b->grant,companion_model)=="Ворон"&&b->ep.native_player_name(*b->offer,a->grant,companion_model)=="Лис";});
+    CHECK(a->ep.native_player_name(*a->offer,a->grant,companion_model).empty()&&
+          b->ep.native_player_name(*b->offer,a->grant,host_model).empty());
+    CHECK(host.identities().size()==1&&!a->ep.is_ready()&&!b->ep.is_ready()&&!a->ep.id()&&!b->ep.id());
     const native_guest_motion::Wish va{{70,70,-9000,500},native_guest_motion::Pace::run,true,false,true};
     const native_guest_motion::Wish vb{{-30,55,7000,-100},native_guest_motion::Pace::walk,false,true,false};
     std::array<unsigned,2> received{};
@@ -499,6 +520,8 @@ int main(int argc,char** argv)try{
     CHECK(!host.native_guest_role_current(old_lease)&&!host.observer_action_binding(old_lease)&&host.native_guest_role_current(*b->lease));
     CHECK(!host.native_guest_dialogue_retained(old_lease,*abandoned)&&!host.native_guest_dialogue_deferred(old_lease)&&
           !host.complete_native_guest_dialogue(old_lease,*abandoned,nd::Outcome{}));
+    CHECK(host.native_managed_player_name(old_lease).empty());
+    wait("OV15 departed visual cannot retain nickname",[&]{pump();return b->ep.native_player_name(*b->offer,old_grant,companion_model).empty();});
     // Same host keeps running. Change canonical world while Fox is offline.
     drops.clear();source.clear();
     auto old_npc=npc;old_npc.life=AgentLife::retired;old_npc.health=0;CHECK(host.observe_agent(old_npc));
@@ -511,6 +534,7 @@ int main(int argc,char** argv)try{
     CHECK(!(a->offer->token==old_offer.token)&&!a->ep.native_guest_role_view(old_offer,fox,old_grant,old_local)&&
           !host.native_guest_role_current(old_lease)&&!duplicate.observer_pairing_ready(duplicate_offer));
     CHECK(host.native_guest_role_current(*a->lease)->solved.role==a->solved.role&&host.native_guest_role_current(*b->lease)->solved.role==b->solved.role);
+    CHECK(host.native_managed_player_name(*a->lease).empty()&&a->ep.native_player_name(old_offer,0,host_model).empty());
     CHECK(!a->ep.native_guest_action_view(old_offer,fox,old_grant,old_local)&&!action_view(*a));
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::fire_pm)); // old ordinals/effects cannot cross rejoin
     CHECK(!host.handle_native_guest_action(old_lease,consume));

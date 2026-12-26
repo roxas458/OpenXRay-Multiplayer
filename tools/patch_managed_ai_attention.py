@@ -134,18 +134,29 @@ public:
                 StopShooting();
                 return;
             }''')])
+    edit('ai/monsters/melee_checker.h',[
+        (b'    IC float get_min_distance();',b'''    IC float get_min_distance();
+    // The true loaded stock attack distances before initializing a new
+    // private target focus; never inherit another enemy's adaptive range.
+    float OXRMP_ManagedInitialMin() const noexcept {return m_min_attack_distance;}
+    float OXRMP_ManagedInitialMax() const noexcept {return m_max_attack_distance;}''')])
     edit('ai/monsters/basemonster/base_monster.h',[
         (b'#include "ai/monsters/monster_aura.h"',b'#include "ai/monsters/monster_aura.h"\n#include "managed_ai_attention_hooks.hpp"'),
         (b'class CBaseMonster : public CCustomMonster, public CStepManager, public CInventoryOwner\n{',b'''class CBaseMonster : public CCustomMonster, public CStepManager, public CInventoryOwner
 {
-    bool m_oxrmp_managed_threat_path{};
+    bool m_oxrmp_managed_threat_path{},m_oxrmp_managed_retreat{};
+    u64 m_oxrmp_managed_threat_epoch{},m_oxrmp_managed_threat_birth{};
     oxrmp::managed_ai_attention_native::MeleeIntent m_oxrmp_melee;
 public:
     const oxrmp::managed_ai_attention_native::MeleeIntent& OXRMP_MeleeIntent()const noexcept{return m_oxrmp_melee;}
+    bool OXRMP_ManagedAttackFocus(u64 epoch,u64 birth)const noexcept{
+        return m_oxrmp_managed_threat_path&&!m_oxrmp_managed_retreat&&epoch&&birth&&
+            m_oxrmp_managed_threat_epoch==epoch&&m_oxrmp_managed_threat_birth==birth;
+    }
 private:''')])
     edit('ai/monsters/basemonster/base_monster_startup.cpp',[
-        (b'void CBaseMonster::reinit()\n{',b'void CBaseMonster::reinit()\n{\n    m_oxrmp_managed_threat_path=false;\n    m_oxrmp_melee={};'),
-        (b'void CBaseMonster::net_Destroy()\n{',b'void CBaseMonster::net_Destroy()\n{\n    m_oxrmp_managed_threat_path=false;\n    m_oxrmp_melee={};')])
+        (b'void CBaseMonster::reinit()\n{',b'void CBaseMonster::reinit()\n{\n    m_oxrmp_managed_threat_path=false;m_oxrmp_managed_retreat=false;\n    m_oxrmp_managed_threat_epoch=0;m_oxrmp_managed_threat_birth=0;\n    m_oxrmp_melee={};'),
+        (b'void CBaseMonster::net_Destroy()\n{',b'void CBaseMonster::net_Destroy()\n{\n    m_oxrmp_managed_threat_path=false;m_oxrmp_managed_retreat=false;\n    m_oxrmp_managed_threat_epoch=0;m_oxrmp_managed_threat_birth=0;\n    m_oxrmp_melee={};')])
     edit('ai/monsters/basemonster/base_monster_think.cpp',[
         (b'#include "base_monster.h"',b'''#include "base_monster.h"
 #include "managed_ai_attention_hooks.hpp"
@@ -163,7 +174,8 @@ private:''')])
     if(m_oxrmp_managed_threat_path&&!oxrmp::managed_ai_attention_native::monster_threat(*this,oxrmp_threat))
     {
         if(!GetScriptControl()&&(!m_controlled||!m_controlled->is_under_control()))path().prepare_builder();
-        m_oxrmp_managed_threat_path=false;m_oxrmp_melee.clear();
+        m_oxrmp_managed_threat_path=false;m_oxrmp_managed_retreat=false;
+        m_oxrmp_managed_threat_epoch=0;m_oxrmp_managed_threat_birth=0;m_oxrmp_melee.clear();
     }
     StateMan->update();
     // Reborrow actual current visibility after stock FSM decisions. The
@@ -171,8 +183,19 @@ private:''')])
     // script control, sounds, wounded/dead or other non-rest stock states.
     if(oxrmp::managed_ai_attention_native::monster_threat(*this,oxrmp_threat))
     {
-        if(!m_oxrmp_managed_threat_path)path().prepare_builder();
-        m_oxrmp_managed_threat_path=true;
+        const bool same_focus=m_oxrmp_managed_threat_path&&m_oxrmp_managed_retreat==oxrmp_threat.retreat&&
+            m_oxrmp_managed_threat_epoch==oxrmp_threat.epoch&&m_oxrmp_managed_threat_birth==oxrmp_threat.birth;
+        if(!same_focus)
+        {
+            path().prepare_builder();m_oxrmp_melee.clear();
+            // Stock CStateMonsterAttack::initialize resets the real adaptive
+            // distance for a new enemy. Our point-only reaction has no
+            // EnemyMan entry/state initialization, so perform it once for
+            // this exact private attack focus (not on every approach frame).
+            if(!oxrmp_threat.retreat)MeleeChecker.init_attack();
+        }
+        m_oxrmp_managed_threat_path=true;m_oxrmp_managed_retreat=oxrmp_threat.retreat;
+        m_oxrmp_managed_threat_epoch=oxrmp_threat.epoch;m_oxrmp_managed_threat_birth=oxrmp_threat.birth;
         if(oxrmp_threat.retreat)
         {
             // Genuine stock panic-run control: flee the observed position
@@ -216,7 +239,8 @@ private:''')])
     }
     else if(m_oxrmp_managed_threat_path)
     {
-        m_oxrmp_managed_threat_path=false;m_oxrmp_melee.clear();
+        m_oxrmp_managed_threat_path=false;m_oxrmp_managed_retreat=false;
+        m_oxrmp_managed_threat_epoch=0;m_oxrmp_managed_threat_birth=0;m_oxrmp_melee.clear();
         // If the stock FSM just selected another moving state, its newly
         // installed path must survive. Reset only the still-idle old path.
         const auto state=StateMan->get_state_type();

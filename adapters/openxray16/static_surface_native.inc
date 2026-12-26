@@ -9,6 +9,7 @@
 #include "managed_dialogue_display.hpp"
 #include "managed_action_display.hpp"
 #include "managed_view_input.hpp"
+#include "peer_identity_native.hpp"
 #endif
 #include "dropin_menu_probe.hpp"
 #include "menu_session.hpp"
@@ -397,6 +398,7 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
         const auto owner=persistent_.dialogue_source();
         if(!owner||!persistent_.motion_receipt()||!source_.link){journal_.update_markers({});return;}
         (void)source_.link->subscribe_native_quest_markers(grant_,*owner);
+        (void)source_.link->subscribe_native_player_names(grant_,*owner,identity_native::desired());
         journal_.update_markers(source_.link->native_quest_marker_view(grant_,*owner));
     }
     void dialogue_frame(Clock::time_point now){
