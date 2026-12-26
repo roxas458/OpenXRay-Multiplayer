@@ -717,6 +717,13 @@ bool observe_canonical_journal(const CanonicalJournalScope& witnessed,JournalBoo
         fence_dropin_base();return false;
     }
 }
+void observe_canonical_quest_markers(const CanonicalJournalScope& witnessed,const std::optional<native_quest_markers::Source>& source) noexcept {
+    try{
+        const auto current=canonical_journal_scope();
+        if(!current||!(*current==witnessed))return;
+        (void)endpoint->observe_native_quest_markers(endpoint->journal(),source);
+    }catch(...){ /* Journal observation remains independent of optional marker capture. */ }
+}
 bool ordinary_host_pending() noexcept {return host_load!=LoadStage::idle;}
 void ordinary_load_begin() noexcept {
     if(!shared_campaign())return;

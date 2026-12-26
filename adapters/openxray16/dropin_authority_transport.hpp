@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/dropin_bootstrap.hpp"
 #include "oxrmp/journal.hpp"
+#include "oxrmp/native_quest_markers.hpp"
 #include <optional>
 namespace oxrmp::native {
 // Trusted game thread only; no paths or save data. Only an independently
@@ -23,4 +24,5 @@ void invalidate_journal_observation() noexcept;
 // ordinary journal publication (including dialogue cards) or network tick
 // must not emit a freshly staged drop-in offer.
 bool observe_canonical_journal(const CanonicalJournalScope&,JournalBook) noexcept;
+void observe_canonical_quest_markers(const CanonicalJournalScope&,const std::optional<native_quest_markers::Source>&) noexcept;
 }

@@ -34,7 +34,7 @@ assert re.search(r"try\s*\{\s*journal_runtime::update\(\);\s*\}\s*catch\s*\(\.\.
 bridge = function_body("adapters/openxray16/bridge.cpp", "void invalidate_journal_observation() noexcept")
 assert bridge == "if(endpoint&&is_host()&&shared_campaign())endpoint->invalidate_journal_observation();"
 endpoint = function_body("net/src/endpoint.cpp", "void Endpoint::invalidate_journal_observation() noexcept")
-assert endpoint == "if(p_->server&&party_profile::is_campaign(p_->profile))p_->journal_observed={};"
+assert endpoint == "if(p_->server&&party_profile::is_campaign(p_->profile)){p_->journal_observed={};p_->native_quest_marker_source={};}"
 # The managed/late Viewer must consume the exact same live canonical edition
 # as the old summary, never reconstruct native tasks or expose an expired book.
 observer=(root/"adapters/openxray16/observer_journal_display.hpp").read_text(encoding="utf-8-sig")

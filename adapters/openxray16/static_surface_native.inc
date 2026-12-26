@@ -378,6 +378,12 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
         if(const auto verb=managed_actions_.take())
             if(source_.link->send_managed_action(grant_,*owner,installed->role,*verb))managed_actions_.sent(*verb);
     }
+    void quest_marker_frame(){
+        const auto owner=persistent_.dialogue_source();
+        if(!owner||!persistent_.motion_receipt()||!source_.link){journal_.update_markers({});return;}
+        (void)source_.link->subscribe_native_quest_markers(grant_,*owner);
+        journal_.update_markers(source_.link->native_quest_marker_view(grant_,*owner));
+    }
     void dialogue_frame(Clock::time_point now){
         const auto owner=persistent_.dialogue_source();
         if(!owner||!source_.link){dialogue_.clear();return;}
@@ -534,6 +540,7 @@ public:
                 // world image; do not loop on this failed local context.
                 close(true);return;
             }
+            journal_.update_markers({});
             if(persistent_.active()){
                 const auto frame=persistent_.camera();
                 bool applied=false;
@@ -547,6 +554,7 @@ public:
                 if(!applied){close();return;}
                 if(!persistent_.managed_frame(source_,grant_)){close(true);return;}
                 dialogue_frame(now);
+                quest_marker_frame();
                 managed_action_frame();
             }
         }else

@@ -71,8 +71,15 @@ bool CPHMovementControl::prepared_dormant_single(const CPhysicsShellHolder* owne
     path=physics/'PHWorld.h';out[path]=replace(source(path),'    bool PreparedOnly() const noexcept { return oxrmp_prepared_only; }',
         '    bool PreparedOnly() const noexcept { return oxrmp_prepared_only; }\n    bool OXRMP_HostResourcesExact(const CObjectSpace* os,const CObjectList* lo) const noexcept\n    { return !PreparedOnly() && b_exist && oxrmp_frame_registered && !b_processing && !b_world_freezed && os && lo && m_object_space==os && m_level_objects==lo; }','exact existing ordinary solver identity')
     path=physics/'PHWorld.cpp';out[path]=source(path)+b'\nbool OXRMP_host_resource_world_exact(const IPHWorld* world,const CObjectSpace* os,const CObjectList* lo) noexcept\n{ return ph_world && world==ph_world && ph_world->OXRMP_HostResourcesExact(os,lo); }\n'
-    path=game/'GameObject.h';data=replace(source(path),'namespace oxrmp::guest_actor { class PreparedView; }','namespace oxrmp::guest_actor { class PreparedView; }\nnamespace oxrmp::native_guest { class HostParticipant; }\nnamespace oxrmp::managed_supply { class LocalPM; }','native model+AI resource owner')
-    out[path]=replace(data,'    friend class oxrmp::guest_actor::PreparedView;', '    friend class oxrmp::guest_actor::PreparedView;\n    friend class oxrmp::native_guest::HostParticipant;\n    friend class oxrmp::managed_supply::LocalPM;','private exact model and AI location')
+    path=game/'GameObject.h';data=replace(source(path),'namespace oxrmp::guest_actor { class PreparedView; }','namespace oxrmp::guest_actor { class PreparedView; }\nnamespace oxrmp::native_guest { class HostParticipant; }\nnamespace oxrmp::managed_supply { class LocalPM; class LocalJacket; }','native model+AI resource owner')
+    out[path]=replace(data,'    friend class oxrmp::guest_actor::PreparedView;', '    friend class oxrmp::guest_actor::PreparedView;\n    friend class oxrmp::native_guest::HostParticipant;\n    friend class oxrmp::managed_supply::LocalPM;\n    friend class oxrmp::managed_supply::LocalJacket;','private exact model and AI location')
+    # Real passive outfit parameters are the same original native loader
+    # body. Generic object/scripting, actor visual swap, HUD and bone reload
+    # remain outside the protected local item resource constructor.
+    path=game/'CustomOutfit.h';out[path]=replace(source(path),'    using inherited = CInventoryItemObject;',
+        '    using inherited = CInventoryItemObject;\nprotected:\n    void OXRMP_LoadOutfitParameters(LPCSTR section);','share original local outfit parameter load')
+    path=game/'CustomOutfit.cpp';out[path]=replace(source(path),'    inherited::Load(section);\n\n    m_HitTypeProtection[ALife::eHitTypeBurn]',
+        '    inherited::Load(section);\n    OXRMP_LoadOutfitParameters(section);\n}\n\nvoid CCustomOutfit::OXRMP_LoadOutfitParameters(LPCSTR section)\n{\n    m_HitTypeProtection[ALife::eHitTypeBurn]','ordinary and private load use the exact same original values')
     path=game/'ShootingObject.h';out[path]=replace(source(path),'class CShootingObject : public IAnticheatDumpable\n{',
         'namespace oxrmp::managed_supply { class LocalPM; }\nclass CShootingObject : public IAnticheatDumpable\n{\n    friend class oxrmp::managed_supply::LocalPM;','private stock PM fire resource initialization only')
     path=engine/'xr_collide_form.h';data=replace(source(path),'class ENGINE_API CCF_Skeleton : public ICollisionForm',

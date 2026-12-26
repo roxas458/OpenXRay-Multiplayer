@@ -18,6 +18,7 @@
 #include "oxrmp/native_agent_roster.hpp"
 #include "oxrmp/native_world_props.hpp"
 #include "oxrmp/native_npc_perception.hpp"
+#include "oxrmp/native_quest_markers.hpp"
 #include "oxrmp/native_ground_scene.hpp"
 #include "oxrmp/native_atmosphere.hpp"
 #include "oxrmp/native_combat.hpp"
@@ -80,6 +81,9 @@ public:
     bool capture_native_npc_perception()const;
     bool observe_native_npc_perception(std::uint32_t world,const native_npc_perception::HostRows&);
     native_npc_perception::View native_npc_perception_view(const bootstrap::Offer&)const;
+    bool subscribe_native_quest_markers(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
+    native_quest_markers::View native_quest_markers_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&)const;
+    bool observe_native_quest_markers(const JournalPtr&,const std::optional<native_quest_markers::Source>&);
     // Optional OV9 actual stock visual observation, no combat/gameplay command.
     bool request_native_combat(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
     bool capture_native_combat()const;

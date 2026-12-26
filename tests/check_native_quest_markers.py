@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Read-only pinned native marker proof + optional OV14 journal projection."""
+from pathlib import Path
+import sys
+root=Path(__file__).resolve().parents[1]
+engine=Path(sys.argv[1])
+def read(p): return (root/p).read_text(encoding="utf-8-sig")
+device=(engine/'src/xrEngine/device.cpp').read_text()
+frame=device[device.index('void CRenderDevice::ProcessFrame()'):device.index('void CRenderDevice::ProcessEvent')]
+assert frame.index('FrameMove();')<frame.index('TaskScheduler->AddTask')<frame.index('TaskScheduler->Wait(processSeqParallel)')
+assert 'seqParallel[pit]()' in frame
+level=(engine/'src/xrGame/Level.cpp').read_text()
+assert 'm_map_manager, &CMapManager::Update' in level and 'MapManager().Update();' in level
+stock=(engine/'src/xrGame/map_location.cpp').read_text()
+assert 'm_position_global = m_owner_se_object->draw_level_position();' in stock
+assert 'm_position_global = pObject->Position();' in stock
+assert 'm_cached.m_updatedFrame = Device.dwFrame;' in stock
+assert 'm_cached.m_Position.set(m_position_global.x, m_position_global.z)' in stock
+patch=read('tools/patch_typed_stock_metadata.py')
+for s in ('m_cached.m_updatedFrame == frame-1','m_cached.m_Actuality','!m_flags.test(ePosToActor)','m_actual_time >= now','SpotEnabled() && !IsUserDefined()'):
+    assert s in patch
+capture=read('adapters/openxray16/native_quest_marker_capture.hpp')
+assert 'OXRMP_MapLocationRows()' in capture and 'OXRMP_MapDeferredDestroy()' in capture
+assert capture.index('registered==locations.end()')<capture.index('spot->ObjectID()')
+for s in ('refs[spot]!=1','owner->ID!=native.object_id','owner->m_flags.test(CSE_ALifeObject::flVisibleForMap)',
+          'spot->GetLevelName()!=Level().name()','owner->m_tGraphID','Level().Server->ID_to_entity',
+          'spot->GetLastPosition()','!Level().ObjectSpace.GetBoundingVolume().contains(pos)',
+          'key.occurrence=ordinals','phase!=row.phase','task->GetTaskState()!=eTaskStateInProgress'):
+    assert s in capture
+assert all(x not in capture for x in ('AddMapLocation(', 'RemoveMapLocation(', 'SetTaskState(', 'TransferInfo(', 'CalcPosition();'))
+native=read('adapters/openxray16/stock_quest_native.inc')
+assert native.index('capture_quest_markers(*rows,*book)')<native.index('const auto after=canonical_context()')<native.index('observe_canonical_journal(*publication')<native.index('observe_canonical_quest_markers(*publication')
+core=read('core/include/oxrmp/native_quest_markers.hpp')
+assert "'O','V',14" in core and 'root->phase!=QuestPhase::active' in core
+assert 'b->epoch==f.ack.scope.world&&b->revision==f.revision' in core
+assert 'f.sequence<=frame_->sequence' in core and 'ttl_ms-frame_->age' in core and 'book==book_' in core and 'f.available&&!edition(f,book)' in core
+net=read('net/src/native_quest_markers_impl.inc')
+for s in ('host_role_live(peer,p,now)','r.ack_sequence!=r.acknowledged->frame.sequence',
+          'source.book==journal_host.book()', 'source.book==p.observer_journal.sent',
+          'source.book->epoch==ground_generation','native_guest_dialogue::same_ack(f->ack,*ack)',
+          'observer_journal_mirror.view()', 'native_quest_marker_mirror.apply(*native_quest_marker_request,*ack,*f,book','probe_scene_room(peer,bytes.size())'):
+    assert s in net
+api=read('net/src/native_quest_markers_endpoint.inc')
+assert 'native_guest_role_view(verified,local,grant,owner)' in api
+assert 'dropin_journal_view(verified)' in api and 'book!=p_->journal_host.book()' in api
+view=read('adapters/openxray16/observer_journal_display.hpp')
+assert 'native_quest_markers::selected(markers_,book_,*chosen)' in view and 'if(next!=book_)markers_.reset()' in view
+assert 'Host map target' in view and 'X %.1f / Z %.1f' in view
+viewer=read('adapters/openxray16/static_surface_native.inc')
+assert 'if(!owner||!persistent_.motion_receipt()||!source_.link)' in viewer and 'quest_marker_frame();' in viewer
+assert 'check_native_quest_markers.py' in read('tools/check_managed_sources.py')
+assert 'native_quest_markers_codec' in read('tests/observer_control.cmake')
+print('NATIVE_QUEST_MARKERS_SOURCE_OK actual completed stock map cache, canonical quest identity/revision, role ACK, bounded read-only J target')

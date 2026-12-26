@@ -69,6 +69,12 @@ int main(){
         CHECK(pi::managed_state(loose)&&!pi::legacy_state(loose)&&pi::managed_unit_count(loose.items.back())==1&&pi::managed_carry_units(loose)==5);
         auto ammo_only=*next;ammo_only.items.push_back({7,personal::Kind::ammo9x18,64,1000,0});
         CHECK(pi::managed_state(ammo_only)&&!pi::legacy_state(ammo_only));
+        auto jacket=loose;jacket.items.push_back({8,personal::Kind::jacket,1,1000,0});
+        CHECK(pi::managed_state(jacket)&&!pi::legacy_state(jacket)&&pi::managed_carry_units(jacket)==6);
+        auto equipped_jacket=jacket;equipped_jacket.outfit=8;CHECK(!pi::managed_state(equipped_jacket));
+        auto damaged_jacket=jacket;damaged_jacket.items.back().condition=999;CHECK(!pi::managed_state(damaged_jacket));
+        auto extra_jacket=jacket;extra_jacket.items.push_back({9,personal::Kind::jacket,1,1000,0});CHECK(!pi::managed_state(extra_jacket));
+        CHECK(managed_supply::closed_pm_continuity(jacket,jacket)&&!managed_supply::closed_pm_continuity(jacket,loose));
         auto extra_box=loose;extra_box.items.push_back({8,personal::Kind::ammo9x18,1,1000,0});
         CHECK(!pi::managed_state(extra_box)&&!pi::legacy_state(extra_box));
         auto oversized_box=loose;oversized_box.items.back().count=65;

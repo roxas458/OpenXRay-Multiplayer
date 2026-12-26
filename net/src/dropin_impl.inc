@@ -115,6 +115,11 @@ struct NativeGuestStage {
         native_npc_perception::Rows last;
         std::uint32_t sequence{};Clock::time_point sent{};
     } perception;
+    struct QuestMarkerStage {
+        std::optional<native_guest_role::Frame> request;
+        std::uint32_t sequence{};Clock::time_point sent{};
+        bool available{};
+    } quest_markers;
 };
 struct BoundObserverInput {
     observer_control::Lease lease;
@@ -189,6 +194,7 @@ void probe_left(ENetPeer* peer){
 void drop_probe(ENetPeer* p){probe_left(p);enet_peer_disconnect_now(p,0);}
 void revoke_probes(){
     native_guest_dialogue_host_events.clear();native_guest_dialogue_enabled=false;native_guest_dialogue_host_seq=0;
+    native_quest_marker_source={};
     native_guest_action_enabled=false;
     native_ground_rows.reset();native_ground_sampled={};
     native_world_props_source.reset();native_world_props_visible.clear();native_world_props_world=0;native_world_props_sampled={};
@@ -410,6 +416,7 @@ void flush_probes(Clock::time_point now){
             case probe_scene_schedule::Stream::combat:return flush_native_combat(peer,m,now);
             case probe_scene_schedule::Stream::perception:return flush_native_npc_perception(peer,m,now);
             case probe_scene_schedule::Stream::world_props:return flush_native_world_props(peer,m,now);
+            case probe_scene_schedule::Stream::quest_markers:return flush_native_quest_markers(peer,m,now);
             case probe_scene_schedule::Stream::end:break;
             }
             return false;

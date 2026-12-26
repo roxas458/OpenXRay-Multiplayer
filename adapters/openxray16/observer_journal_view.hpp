@@ -22,6 +22,7 @@ public:
         source_=std::move(next);return source_?model_.update(*source_):model_.update(JournalBook{});
     }
     bool visible()const noexcept{return model_.open();}
+    const JournalRow* selected()const noexcept{return model_.item();}
     bool press(journal_view::Action key){return model_.press(key,step_,last_detail_);}
     template<class Width>journal_view::Page page(bool ru,float pixels,std::size_t rows,Width width){
         auto result=journal_view::page(model_,ru,pixels,rows,width);

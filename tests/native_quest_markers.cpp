@@ -1,0 +1,45 @@
+#include "oxrmp/native_quest_markers.hpp"
+#include <iostream>
+using namespace oxrmp;
+namespace qm=native_quest_markers;namespace nr=native_guest_role;
+#define CHECK(x) do{if(!(x)){std::cerr<<"quest marker line "<<__LINE__<<": " #x "\n";return 1;}}while(false)
+int main(){
+    const bootstrap::Token token{44,71,2,7};
+    nr::Frame ack{nr::Op::acknowledge,{token,16,5,11,7,{17,91,3,{5,17}}},20,{8,12}};
+    CHECK(nr::valid(ack));
+    JournalKey first{2,4,0},repeat{2,4,1},completed{3,5,0};
+    JournalBook canonical{7,0,{{first,0,QuestPhase::active,true,"Task","Target"},
+        {first,1,QuestPhase::active,true,"Goal",""},
+        {repeat,0,QuestPhase::active,false,"Task",""},
+        {completed,0,QuestPhase::completed,false,"Done",""}},5};
+    const auto book=std::make_shared<const JournalBook>(canonical);
+    qm::Source source{{{first,1,-1276,9123},{repeat,0,1,-200}},0};
+    CHECK(qm::matches(canonical,source));
+    auto bad=source;bad.rows.push_back({completed,0,0,0});CHECK(!qm::matches(canonical,bad));
+    bad=source;bad.rows[1].key=first;bad.rows[1].objective=1;CHECK(!qm::valid(bad));
+    bad=source;bad.rows[0].x_cm=100000001;CHECK(!qm::valid(bad));
+    qm::Frame request{ack,qm::Op::subscribe,0,0,29,0,false,{}};
+    CHECK(qm::valid(request));
+    request.source=source;CHECK(!qm::valid(request));
+    qm::Frame frame{ack,qm::Op::snapshot,1,canonical.revision,29,40,true,source};
+    auto bytes=qm::wire::encode(frame);auto decoded=qm::wire::decode(bytes.data(),bytes.size());
+    CHECK(decoded&&decoded->source==source&&decoded->revision==7&&decoded->age==40);
+    CHECK(!qm::wire::decode(bytes.data(),bytes.size()-1));
+    qm::Mirror mirror;
+    CHECK(mirror.apply(ack,ack,frame,book,1000));
+    const auto view=mirror.fresh(ack,book,29,1100);
+    CHECK(view&&qm::selected(view,book,canonical.rows[1])->x_cm==-1276);
+    CHECK(qm::selected(view,book,canonical.rows[2])->x_cm==1);
+    CHECK(!qm::selected(view,book,canonical.rows[0])); // do not invent root from another objective
+    CHECK(!qm::selected(view,book,canonical.rows[3]));
+    CHECK(!mirror.fresh(ack,book,30,1100)&&!mirror.fresh(ack,book,29,2560));
+    auto next=canonical;++next.revision;const auto newer=std::make_shared<const JournalBook>(next);
+    CHECK(!mirror.fresh(ack,newer,29,1100)&&!mirror.fresh(ack,{},29,1100));
+    const auto republished=std::make_shared<const JournalBook>(canonical);
+    CHECK(!mirror.fresh(ack,republished,29,1100)); // equal revision after withdrawal is not the same complete image
+    auto wrong=ack;++wrong.solved.role;CHECK(!mirror.fresh(wrong,book,29,1100));
+    CHECK(!mirror.apply(ack,ack,frame,book,1200)); // no replay freshness
+    frame.sequence++;frame.available=false;frame.revision=0;frame.age=0;frame.source={};
+    CHECK(mirror.apply(ack,ack,frame,book,1200)&&!mirror.fresh(ack,book,29,1201));
+    std::cout<<"NATIVE_QUEST_MARKERS_OK exact signed host coordinates, active objectives, duplicate/replay/role and edition/expiry fences\n";
+}

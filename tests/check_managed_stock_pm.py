@@ -11,7 +11,7 @@ def ordered(text,*needles):
 factory=(stock/'xrServerEntities'/'object_factory_register.cpp').read_text(encoding='utf-8-sig')
 assert 'CWeaponPM, CSE_ALifeItemWeaponMagazined' in factory
 ruck=source('managed_stock_ruck.hpp');unit=ruck[ruck.index('bool unit_ok('):ruck.index('std::optional<TransferReceipt> move_unit(')]
-ordered(unit,'u.born.mark().alive()','const bool pm=u.kind==personal::Kind::pm','((pm||ammo)&&in_escrow)','e.m_tClassID!=o.GetClassId()','e.m_bALifeControl','pm_exact(*u.local,e,u.logical)','actual->kind!=personal::Kind::pm','eat->GetMaxUses()!=1','e.ID_Parent==se_.ID','i.CurrPlace()==eItemPlaceRuck')
+ordered(unit,'u.born.mark().alive()','const bool pm=u.kind==personal::Kind::pm','((pm||ammo||jacket)&&in_escrow)','e.m_tClassID!=o.GetClassId()','e.m_bALifeControl','pm_exact(*u.local,e,u.logical)','actual->kind!=personal::Kind::pm','eat->GetMaxUses()!=1','e.ID_Parent==se_.ID','i.CurrPlace()==eItemPlaceRuck')
 prepare=ruck[ruck.index('bool prepare('):ruck.index('static bool managed_state_ok(')]
 ordered(prepare,'managed_state_ok(s)','shape_empty()','create_pm_local(row)','create_pm_entity(row)','flags=e->m_flags.get()','e->m_bALifeControl=false','unit_ok(next.back(),false)','pm_exact(*next.back().local,*next.back().entity,row.id)','!(*restored==row)')
 link=ruck[ruck.index('bool link('):ruck.index('bool shape(')]

@@ -178,7 +178,7 @@ struct Endpoint::Impl {
     JournalReceiver journal_guest{};
     std::optional<lifetime::Owner> admitted_journal_link; // normal campaign guest only
     void invalidate_journal(){
-        journal_guest=JournalReceiver{};journal_host=JournalStore{};journal_observed={};
+        journal_guest=JournalReceiver{};journal_host=JournalStore{};journal_observed={};native_quest_marker_source={};
         for(auto& row:members)row.second.journal=JournalStream{};
     }
     std::map<std::uint64_t,Clock::time_point> agent_observed;
@@ -487,6 +487,7 @@ bool Endpoint::connect_with_data(std::uint16_t port,const Profile& profile,const
 }
 bool Endpoint::observe_journal(JournalBook book) {
     if(!p_->server || !is_ready())return false;
+    p_->native_quest_marker_source={}; // fresh marker capture must accompany the exact canonical edition
     const bool party=party_profile::is_campaign(p_->profile);
     const auto epoch=party?ground_generation():0u;
     if(party&&!epoch)return false;
@@ -498,7 +499,7 @@ bool Endpoint::observe_journal(JournalBook book) {
     return changed;
 }
 void Endpoint::invalidate_journal_observation() noexcept {
-    if(p_->server&&party_profile::is_campaign(p_->profile))p_->journal_observed={};
+    if(p_->server&&party_profile::is_campaign(p_->profile)){p_->journal_observed={};p_->native_quest_marker_source={};}
 }
 JournalPtr Endpoint::journal()const {
     if(!is_ready() || (party_profile::is_campaign(p_->profile)&&!ground_generation()))return {};

@@ -237,6 +237,14 @@ public:
         if(socket_->acknowledge_native_guest_role(offer_,*action_binding_,grant,owner))return NativeAckProgress::accepted;
         return grant_current(grant)&&binding_still_current()&&exact_current()?NativeAckProgress::pending:NativeAckProgress::lost;
     }
+    bool subscribe_native_quest_markers(std::uint64_t grant,const native_guest_role::LocalSource& owner){
+        if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_)||!grant_current(grant)||!binding_still_current())return false;
+        return socket_->subscribe_native_quest_markers(offer_,*action_binding_,grant,owner);
+    }
+    native_quest_markers::View native_quest_marker_view(std::uint64_t grant,const native_guest_role::LocalSource& owner){
+        if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_)||!grant_current(grant)||!binding_still_current())return {};
+        return socket_->native_quest_markers_view(offer_,*action_binding_,grant,owner);
+    }
     bool subscribe_native_dialogue(std::uint64_t grant,const native_guest_role::LocalSource& owner){
         if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_)||!grant_current(grant)||!binding_still_current())return false;
         return socket_->subscribe_native_guest_dialogue(offer_,*action_binding_,grant,owner);

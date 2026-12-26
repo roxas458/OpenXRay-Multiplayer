@@ -56,6 +56,10 @@ inline bool closed_pm_continuity(const personal::State& prior,const personal::St
     const auto kind=[](const personal::State& state,personal::Kind k){
         return std::find_if(state.items.begin(),state.items.end(),[&](const auto& row){return row.kind==k;});
     };
+    // A prior genuine carried novice outfit cannot disappear, change its
+    // personal identity or become equipped in this passive-only stage.
+    const auto old_jacket=kind(prior,personal::Kind::jacket),jacket=kind(audited,personal::Kind::jacket);
+    if(old_jacket!=prior.items.end()&&(jacket==audited.items.end()||!(*old_jacket==*jacket)))return false;
     const auto old_pm=kind(prior,personal::Kind::pm);
     if(old_pm==prior.items.end())return true; // no prior PM to retain; not a native grant
     const auto pm=kind(audited,personal::Kind::pm);

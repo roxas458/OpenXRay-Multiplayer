@@ -230,3 +230,4 @@ native_ground_scene::View Endpoint::native_ground_scene_view(const bootstrap::Of
 #include "native_combat_endpoint.inc"
 
 #include "native_npc_perception_endpoint.inc"
+#include "native_quest_markers_endpoint.inc"

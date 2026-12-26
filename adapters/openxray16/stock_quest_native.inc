@@ -9,6 +9,9 @@
 #include "checkpoint_transport.hpp"
 #include "ordinary_load.hpp"
 #include "dropin_authority_transport.hpp"
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+#include "native_quest_marker_capture.hpp"
+#endif
 namespace oxrmp::stock_quest {
 thread_local bool owner_frame=false;
 // The passive observer and stock dialogue witness use the same local host
@@ -73,12 +76,17 @@ bool refresh_canonical_journal()noexcept{
         auto& m=Level().GameTaskManager();
         const auto* rows=m.OXRMP_TaskRows();
         auto book=capture_observation(registry,rows,[&](const vGameTasks& list){return journal_runtime::read_book(m,list,dialogue_hud::russian());});
+        std::optional<native_quest_markers::Source> markers;
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+        if(book&&rows)try{markers=capture_quest_markers(*rows,*book);}catch(...){markers.reset();}
+#endif
         const auto after=canonical_context();
         if(!book||!after||!(*after==*c)||&Level().GameTaskManager()!=&m||m.OXRMP_TaskRows()!=rows||owner_rows(registry)!=rows)return unavailable();
         // This is the only gameplay route allowed to emit a staged drop-in
         // offer. The stamp was captured before reading the native registry;
         // an intervening stage/fence (even the same save) cannot use it.
         if(!native::observe_canonical_journal(*publication,std::move(*book)))return unavailable();
+        native::observe_canonical_quest_markers(*publication,markers);
         hints.arm({c->epoch,c->level,c->generation,c->registry,&m});
         return true;
     }catch(...){return unavailable();}

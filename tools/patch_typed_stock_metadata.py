@@ -40,6 +40,16 @@ def edits(engine,prior):
     const auto& OXRMP_MapDeferredDestroy() const noexcept { return m_deffered_destroy_queue; }
     void ResetStorage() { m_locations = nullptr; }''')
     change('map_location.h','    u16 ObjectID() { return m_objectID; }','''    const CSE_ALifeDynamicObject* OXRMP_MapOwnerEntity() const noexcept { return m_owner_se_object; }
+    // Owner-frame read of the stock map cache, including the last completed
+    // threaded map update (Device waits for seqParallel before FrameMove).
+    bool OXRMP_MapProjectionCurrent(u32 frame,u32 now) const noexcept
+    {
+        return m_cached.m_updatedFrame != u32(-1) &&
+            (m_cached.m_updatedFrame == frame || (frame && m_cached.m_updatedFrame == frame-1)) &&
+            m_cached.m_Actuality && !m_flags.test(ePosToActor) &&
+            (!m_flags.test(eTTL) || m_actual_time >= now) && SpotEnabled() && !IsUserDefined();
+    }
+    bool OXRMP_MapHideOffline() const noexcept { return !!m_flags.test(eHideInOffline); }
     const CMapSpotPointer* OXRMP_MapPointer(unsigned group) const noexcept
     {
         switch (group) { case 0: return m_level_spot_pointer; case 1: return m_minimap_spot_pointer; case 2: return m_complex_spot_pointer; default: return nullptr; }
