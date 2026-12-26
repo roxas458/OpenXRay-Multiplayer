@@ -154,6 +154,7 @@ CHECKS = (
     ("check_stock_story_flag.py", "positional"),
     ("check_stock_story_disable.py", "positional"),
     ("check_stock_story_pair.py", "positional"),
+    ("check_stock_story_sequence_replace.py", "positional"),
     ("check_stock_story_sequence.py", "positional"),
     ("check_stock_task_multigive.py", "positional"),
     ("check_stock_grant_prefix.py", "positional"),

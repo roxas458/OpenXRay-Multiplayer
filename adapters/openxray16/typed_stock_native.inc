@@ -564,7 +564,7 @@ std::optional<StoryRemoval> current_story_removal(const Definition& d){
     return StoryRemoval{d.replacement->flag,*source};
 }
 bool current_story_additions(const Definition& d){
-    if((d.kind!=Kind::story_sequence&&!d.conjunction_source)||d.story_additions.empty())return false;
+    if((d.kind!=Kind::story_sequence&&d.kind!=Kind::story_replace&&!d.conjunction_source)||d.story_additions.empty())return false;
     for(const auto& addition:d.story_additions){
         const auto actual=current_story_source(addition.flag);
         if(!actual||!(*actual==addition.source))return false;
@@ -790,21 +790,23 @@ std::optional<Definition> derive_story_pair(const std::string& dialogue,const st
 // Either all sources are pure narrative, or every original flag is a
 // missing condition of the SAME actual dormant single-root stock task,
 // or a pure narrative prefix followed by ONE original task-bearing flag.
+// A pure give list followed by one pure original removal is also allowed.
 // A mixed root, earlier grant, opposite predicate or unknown effect is not inferred.
 std::optional<Definition> derive_story_sequence(const std::string& dialogue,const std::string& phrase,
     const std::string& first_flag,const std::vector<std::string>& additional,const std::string& label,const std::string& raw,const std::string& caption,
-    const std::vector<std::string>& have,const std::vector<std::string>& lacks,CActor& story,const stock_quest::View& view,CGameTask*& selected_root){
+    const std::vector<std::string>& have,const std::vector<std::string>& lacks,CActor& story,const stock_quest::View& view,CGameTask*& selected_root,const std::string& disable={}){
     if(additional.empty()||additional.size()>=story_give_limit||!callbacks_clear(story)||!stock_story_queue_idle(story))return {};
     CGameTask* root=nullptr;auto first=derive_info(dialogue,phrase,first_flag,label,raw,caption,have,lacks,story,view,root);
     if(!first)return {};
     const bool compound=root&&first->kind==Kind::progress&&first->root;
+    if(compound&&!disable.empty())return {}; // never remove an info flag in a task-bearing group
     if(!compound&&(root||first->kind!=Kind::story||!first->story_info))return {};
     const auto primary=current_story_source(first_flag);if(!primary)return {};
     auto* exact_root=root;
     for(const auto& flag:additional){
         root=nullptr;auto next=derive_info(dialogue,phrase,flag,label,raw,caption,have,lacks,story,view,root);
         if(!next||first->siblings!=next->siblings)return {};
-        if(!compound&&!root&&next->kind==Kind::grant&&(&flag==&additional.back())){
+        if(disable.empty()&&!compound&&!root&&next->kind==Kind::grant&&(&flag==&additional.back())){
             // Exactly one genuine original indexed grant as the last flag.
             // Every previously read entry is the independently pure source
             // already proved against the same actual pre-grant native roots.
@@ -834,6 +836,15 @@ std::optional<Definition> derive_story_sequence(const std::string& dialogue,cons
     }else{
         if(!(*primary==*first->story_info))return {};
         first->kind=Kind::story_sequence;first->source_identity[2]="pure_original_info_sequence";
+        if(!disable.empty()){
+            // Same genuine pre-choice facts for all gives and the one
+            // already-held original removal. No task/payout/script effect.
+            CGameTask* removed_root=nullptr;
+            const auto removed=derive_info(dialogue,phrase,disable,label,raw,caption,have,lacks,story,view,removed_root,true);
+            if(!removed||removed_root||removed->kind!=Kind::story_disable||!removed->story_info||first->siblings!=removed->siblings)return {};
+            first->kind=Kind::story_replace;first->source_identity[2]="pure_original_info_replace";
+            first->replacement=StoryRemoval{disable,*removed->story_info};
+        }
     }
     if(!compatible(*first,view))return {};
     selected_root=compound?exact_root:nullptr;
@@ -1087,7 +1098,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             const auto& info=direct_info?shape->info_give->id:(disable&&!pair?n.disable:n.info);
             if(!info.empty()){
                 CGameTask* root=nullptr;
-                auto d=sequence?((n.action.empty()||sequence_action)&&n.disable.empty()?derive_story_sequence(frame.graph.id,n.id,n.info,n.more_info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root):std::nullopt):
+                auto d=sequence?((n.action.empty()||(sequence_action&&n.disable.empty()))?derive_story_sequence(frame.graph.id,n.id,n.info,n.more_info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root,n.disable):std::nullopt):
                     pair?(n.action.empty()?derive_story_pair(frame.graph.id,n.id,n.info,n.disable,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view):std::nullopt):
                     derive_info(frame.graph.id,n.id,info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root,disable);
                 if(!d||(sequence_action&&(!d->conjunction_source||d->kind!=Kind::finish)))continue;
@@ -1292,7 +1303,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         if(v->root||!before_story_markers||!(current_story_info(d)==d.story_info)||
            !story_roots_unchanged(d,v->proof.journal,*story)||!exclusive.clean()||
            (d.kind==Kind::story_sequence&&(!current_story_additions(d)||!callbacks_clear(*story)||!stock_story_queue_idle(*story)))||
-           (d.kind==Kind::story_replace&&(!(current_story_removal(d)==d.replacement)||!removal_callbacks_clear(*story)||!stock_story_queue_idle(*story)))||
+           (d.kind==Kind::story_replace&&(!(current_story_removal(d)==d.replacement)||(!d.story_additions.empty()&&!current_story_additions(d))||!removal_callbacks_clear(*story)||!stock_story_queue_idle(*story)))||
            (d.kind==Kind::story_disable&&(!removal_callbacks_clear(*story)||!stock_story_queue_idle(*story)))||
            (d.kind==Kind::story&&psNET_direct_connect&&!stock_story_queue_idle(*story))){
             gate().deny_unstarted(receipt);return Status::stale;
@@ -1307,7 +1318,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     }
     if(d.kind==Kind::story_replace){
         before_pair_info=canonical_info_rows(*story);
-        if(!before_pair_info||!metadata::remove_info_row(*before_pair_info,d.replacement->flag)||before_pair_info->size()>=8192){
+        if(!before_pair_info||!metadata::remove_info_row(*before_pair_info,d.replacement->flag)||before_pair_info->size()+1+d.story_additions.size()>8192){
             gate().deny_unstarted(receipt);return Status::stale;
         }
     }
@@ -1449,7 +1460,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         const auto earliest=Level().GetGameTime();
         story->OnReceiveInfo(d.give_info.c_str()); // stock return also depends on local UI; verify registry instead
         const auto latest=Level().GetGameTime();
-        const auto added=canonical_info_rows(*story);const auto intermediate=canonical();
+        auto added=canonical_info_rows(*story);const auto intermediate=canonical();
         if(!added||!metadata::exact_info_append(*before_pair_info,*added,d.give_info,earliest,latest)||
            !intermediate||!transition(d,v->proof.journal,*intermediate)||!exclusive.clean()||
            !story_roots_unchanged(d,*intermediate,*story)||Level().GameTaskManager().OXRMP_TaskRows()!=before_story_tasks||
@@ -1457,8 +1468,32 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
            !callbacks_clear(*story)||!removal_callbacks_clear(*story)||!stock_story_queue_idle(*story)){
             quarantine(receipt);return Status::requires_recovery;
         }
+        // The pinned stock helper walks the complete m_GiveInfo list
+        // before any m_DisableInfo. Prove each remaining actual receive
+        // and preserve the original root/marker/INFO_DATA registries.
+        for(const auto& addition:d.story_additions){
+            const auto source=current_story_source(addition.flag);
+            if(!source||!(*source==addition.source)||story->HasInfo(addition.flag.c_str())||
+               !(canonical_info_rows(*story)==added)||!exclusive.clean()||!callbacks_clear(*story)||
+               !removal_callbacks_clear(*story)||!stock_story_queue_idle(*story)){
+                quarantine(receipt);return Status::requires_recovery;
+            }
+            const auto earliest_addition=Level().GetGameTime();
+            story->OnReceiveInfo(addition.flag.c_str());
+            const auto latest_addition=Level().GetGameTime();const auto next=canonical_info_rows(*story);const auto exact=canonical();
+            if(!next||!metadata::exact_info_append(*added,*next,addition.flag,earliest_addition,latest_addition)||!exact||
+               !transition(d,v->proof.journal,*exact)||!story_roots_unchanged(d,*exact,*story)||!exclusive.clean()||
+               Level().GameTaskManager().OXRMP_TaskRows()!=before_story_tasks||!(story_markers()==before_story_markers)||
+               !(current_story_removal(d)==d.replacement)||!callbacks_clear(*story)||!removal_callbacks_clear(*story)||!stock_story_queue_idle(*story)){
+                quarantine(receipt);return Status::requires_recovery;
+            }
+            added=*next;
+        }
         expected_removed_info=metadata::remove_info_row(*added,d.replacement->flag);
-        if(!expected_removed_info){quarantine(receipt);return Status::requires_recovery;}
+        if(!expected_removed_info||!(canonical_info_rows(*story)==added)||!(current_story_removal(d)==d.replacement)||
+           !exclusive.clean()||!callbacks_clear(*story)||!removal_callbacks_clear(*story)||!stock_story_queue_idle(*story)){
+            quarantine(receipt);return Status::requires_recovery;
+        }
         story->OnDisableInfo(d.replacement->flag.c_str());
     }else if(d.kind==Kind::story_disable){
         // The actual public actor override removes the flag and performs
@@ -1634,7 +1669,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
            !(current_story_info(d)==d.story_info)||!story_roots_unchanged(d,*after,*story)||
            (d.kind==Kind::story_sequence&&(!expected_sequence_info||!(canonical_info_rows(*story)==expected_sequence_info)||
              !current_story_additions(d)||!callbacks_clear(*story)||!stock_story_queue_idle(*story)))||
-           (d.kind==Kind::story_replace&&!(current_story_removal(d)==d.replacement))||
+           (d.kind==Kind::story_replace&&(!(current_story_removal(d)==d.replacement)||!(d.story_additions.empty()||current_story_additions(d))))||
            ((d.kind==Kind::story_disable||d.kind==Kind::story_replace)&&(!expected_removed_info||!(canonical_info_rows(*story)==expected_removed_info)||
              !removal_callbacks_clear(*story)||!stock_story_queue_idle(*story)))){
             quarantine(receipt);return Status::requires_recovery;

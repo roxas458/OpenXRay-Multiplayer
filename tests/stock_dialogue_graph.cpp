@@ -148,6 +148,21 @@ int main(){
     done=s.choose(multi_frame,first->next->token,"2",now);CHECK(done&&done->quest&&done->quest->story_additions==multi_flag.story_additions);
     auto wrong_sequence=multi_frame;std::reverse(wrong_sequence.graph.nodes[4].more_info.begin(),wrong_sequence.graph.nodes[4].more_info.end());CHECK(!sd::valid(wrong_sequence));
     wrong_sequence=multi_frame;wrong_sequence.effects={{"4",flag}};CHECK(!sd::valid(wrong_sequence));
+    // The original exact graph may give several distinct flags, then
+    // disable one already-held pure source. All entries remain obligatory.
+    auto mixed_sequence_frame=multi_frame;mixed_sequence_frame.graph.nodes[4].disable="old_story";
+    auto mixed_sequence_flag=multi_flag;mixed_sequence_flag.kind=tq::Kind::story_replace;
+    mixed_sequence_flag.source_identity[2]="pure_original_info_replace";mixed_sequence_flag.replacement=pair.replacement;
+    mixed_sequence_frame.effects={{"4",mixed_sequence_flag}};CHECK(sd::valid(mixed_sequence_frame));
+    offer=s.begin(mixed_sequence_frame,now);CHECK(offer);first=s.choose(mixed_sequence_frame,offer->token,"0",now);CHECK(first&&first->next);
+    done=s.choose(mixed_sequence_frame,first->next->token,"2",now);
+    CHECK(done&&done->quest&&done->quest->story_additions==mixed_sequence_flag.story_additions&&
+          done->quest->replacement->flag=="old_story");
+    auto wrong_mixed_sequence=mixed_sequence_frame;wrong_mixed_sequence.graph.nodes[4].disable="second_flag";CHECK(!sd::valid(wrong_mixed_sequence));
+    wrong_mixed_sequence=mixed_sequence_frame;wrong_mixed_sequence.effects={{"4",multi_flag}};CHECK(!sd::valid(wrong_mixed_sequence));
+    wrong_mixed_sequence=mixed_sequence_frame;wrong_mixed_sequence.effects={{"4",pair}};CHECK(!sd::valid(wrong_mixed_sequence));
+    wrong_mixed_sequence=mixed_sequence_frame;std::reverse(wrong_mixed_sequence.graph.nodes[4].more_info.begin(),wrong_mixed_sequence.graph.nodes[4].more_info.end());CHECK(!sd::valid(wrong_mixed_sequence));
+    wrong_mixed_sequence=mixed_sequence_frame;wrong_mixed_sequence.graph.nodes[4].action="unknown";CHECK(!sd::valid(wrong_mixed_sequence));
     // The same exact original multi-give list can address one existing
     // native AND root, never silently settle two separate tasks.
     auto compound_gives=multi_frame;

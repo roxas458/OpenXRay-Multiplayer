@@ -12,7 +12,7 @@ stock=(e/'src/xrGame/PhraseScript.cpp').read_text()
 transfer=stock[stock.index('void CDialogScriptHelper::TransferInfo('):stock.index('pcstr CDialogScriptHelper::GetScriptText(')]
 ordered(transfer,'for (const auto& info_id : m_GiveInfo)','Actor()->TransferInfo(info_id, true)','for (const auto& info_id : m_DisableInfo)')
 metadata=read('adapters/openxray16/typed_stock_metadata.hpp')
-assert 'give->size()>story_give_limit' in metadata and 'give->size()>1&&(!disable->empty()||(!actions->empty()&&!edges->empty()))' in metadata
+assert 'give->size()>story_give_limit' in metadata and 'give->size()>1&&!actions->empty()&&!edges->empty()' in metadata
 assert 'expected_give.insert(expected_give.end(),more_info.begin(),more_info.end())' in metadata and '*g==expected_give' in metadata
 assert 'n.info,n.action,n.disable,n.more_info)' in metadata
 model=read('adapters/openxray16/typed_stock_quest.hpp')

@@ -331,7 +331,7 @@ inline std::optional<Kind> group_result(const Definition& d){
 inline bool valid(const Definition& d){
     if(!id(d.dialogue)||!id(d.phrase)||!id(d.give_info)||managed_sleep_story::reserved(d.give_info)||d.have.size()+d.lacks.size()>32||d.source_identity.size()<5||d.source_identity.size()>37||!valid_dialogue_label(d.label,dialogue_label_max))return false;
     const bool story=story_only(d.kind),disable=d.kind==Kind::story_disable,replace=d.kind==Kind::story_replace,sequence=d.kind==Kind::story_sequence;
-    const bool compound=bool(d.conjunction_source),group=sequence||compound;
+    const bool compound=bool(d.conjunction_source),group=sequence||compound||(replace&&!d.story_additions.empty());
     if(bool(d.replacement)!=replace||group!=!d.story_additions.empty()||d.story_additions.size()>=story_give_limit||d.outcome_additions.size()>=task_signal_limit||d.grant_prefix.size()>=story_give_limit||
        (compound&&(story||d.kind==Kind::grant||d.symbolic_effect||(d.item_payment&&d.kind!=Kind::finish)||
          (d.reward&&(d.kind!=Kind::finish||d.reward->to_contact))||!valid(*d.conjunction_source))))return false;
@@ -343,7 +343,9 @@ inline bool valid(const Definition& d){
         for(const auto& addition:d.story_additions)
             if(!id(addition.flag)||managed_sleep_story::reserved(addition.flag)||!valid(addition.source)||!flags.insert(addition.flag).second||
                !data.insert(addition.source.data).second||(addition.source.indexed&&!indices.insert(addition.source.indexed).second)||
-               std::find(d.have.begin(),d.have.end(),addition.flag)!=d.have.end())return false;
+               std::find(d.have.begin(),d.have.end(),addition.flag)!=d.have.end()||
+               (replace&&(addition.flag==d.replacement->flag||addition.source.data==d.replacement->source.data||
+                  (addition.source.indexed&&addition.source.indexed==d.replacement->source.indexed))))return false;
         if(d.outcome_source&&(!data.insert(d.outcome_source->data).second||
            (d.outcome_source->indexed&&!indices.insert(d.outcome_source->indexed).second)))return false;
         for(const auto& addition:d.outcome_additions)
@@ -504,7 +506,7 @@ inline bool progress_delta(const Definition& d,const std::set<std::string>& befo
         if(after.size()!=before.size()+1+outcome_count(d)||before.count(selected_signal(d))||!after.count(d.give_info)||!after.count(selected_signal(d))||
            !std::includes(after.begin(),after.end(),before.begin(),before.end()))return false;
     }else if(d.kind==Kind::story_replace){
-        if(before.size()!=after.size()||!after.count(d.give_info)||!before.count(d.replacement->flag)||after.count(d.replacement->flag))return false;
+        if(after.size()!=before.size()+d.story_additions.size()||!after.count(d.give_info)||!before.count(d.replacement->flag)||after.count(d.replacement->flag))return false;
         for(const auto& flag:before)if(flag!=d.replacement->flag&&!after.count(flag))return false;
     }else if(d.kind==Kind::story_disable){
         if(after.size()+1!=before.size()||after.count(d.give_info)||

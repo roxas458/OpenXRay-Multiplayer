@@ -155,8 +155,24 @@ int run(){
         CPhraseDialog::DeleteSharedData();
         CUIXml duplicate_give;CHECK(duplicate_give.Set("<dialog id='multi_give'><phrase_list><phrase id='0'><text>Invalid</text><give_info>same</give_info><give_info>same</give_info></phrase></phrase_list></dialog>",false));
         CHECK(!m::dialogue_graph_xml(duplicate_give,duplicate_give.GetRoot(),"multi_give"));
-        CUIXml mixed_give;CHECK(mixed_give.Set("<dialog id='multi_give'><phrase_list><phrase id='0'><text>Invalid</text><give_info>a</give_info><give_info>b</give_info><disable_info>c</disable_info></phrase></phrase_list></dialog>",false));
-        CHECK(!m::dialogue_graph_xml(mixed_give,mixed_give.GetRoot(),"multi_give"));
+        // The native helper stores separate original lists; its stock
+        // TransferInfo gives all flags first and then one distinct removal.
+        CUIXml mixed_give;CHECK(mixed_give.Set("<dialog id='mixed_give'><phrase_list><phrase id='0'><text>Continue</text><give_info>a</give_info><give_info>b</give_info><give_info>c</give_info><disable_info>d</disable_info></phrase></phrase_list></dialog>",false));
+        const auto mixed_sequence=m::dialogue_graph_xml(mixed_give,mixed_give.GetRoot(),"mixed_give");
+        const std::vector<std::string> mixed_order{"b","c"};
+        CHECK(mixed_sequence&&mixed_sequence->nodes.front().info=="a"&&mixed_sequence->nodes.front().more_info==mixed_order&&mixed_sequence->nodes.front().disable=="d");
+        {
+            Builder builder;CHECK(builder.start_load_shared("mixed_give"));builder.get_sd()->m_ScriptDialogHelper.Load(&mixed_give,mixed_give.GetRoot());builder.add(mixed_give);builder.finish_load_shared();
+            CPhraseDialog actual;actual.Load("mixed_give");CHECK(m::loaded_graph(actual,*mixed_sequence));
+            auto wrong=*mixed_sequence;std::reverse(wrong.nodes.front().more_info.begin(),wrong.nodes.front().more_info.end());CHECK(!m::loaded_graph(actual,wrong));
+            wrong=*mixed_sequence;wrong.nodes.front().more_info.pop_back();CHECK(!m::loaded_graph(actual,wrong));
+            wrong=*mixed_sequence;wrong.nodes.front().disable.clear();CHECK(!m::loaded_graph(actual,wrong));
+        }
+        CPhraseDialog::DeleteSharedData();
+        CUIXml overlapping_give;CHECK(overlapping_give.Set("<dialog id='mixed_give'><phrase_list><phrase id='0'><text>Invalid</text><give_info>a</give_info><give_info>b</give_info><disable_info>b</disable_info></phrase></phrase_list></dialog>",false));
+        CHECK(!m::dialogue_graph_xml(overlapping_give,overlapping_give.GetRoot(),"mixed_give"));
+        CUIXml mixed_unknown;CHECK(mixed_unknown.Set("<dialog id='mixed_give'><phrase_list><phrase id='0'><text>Invalid</text><give_info>a</give_info><give_info>b</give_info><disable_info>c</disable_info><action>stock_fixture.pay</action></phrase></phrase_list></dialog>",false));
+        CHECK(!m::dialogue_graph_xml(mixed_unknown,mixed_unknown.GetRoot(),"mixed_give"));
         // The exact terminal member phrase may contain one original
         // action. Its loaded name is not execution permission; independent
         // full bytecode and native wallet proof are still necessary.

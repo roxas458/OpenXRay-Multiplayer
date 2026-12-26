@@ -18,7 +18,7 @@ assert 'known_info.emplace_back(info_id, Level().GetGameTime())' in receive
 model=read('adapters/openxray16/typed_stock_quest.hpp')
 assert 'Kind::story_replace' in model and 'd.replacement->flag' in model
 assert 'before.count(d.replacement->flag)' in model and 'after.count(d.replacement->flag)' in model
-assert 'before.size()!=after.size()' in model
+assert 'after.size()!=before.size()+d.story_additions.size()' in model
 native=read('adapters/openxray16/typed_stock_native.inc')
 derive=native[native.index('std::optional<Definition> derive_story_pair('):native.index('std::optional<Definition> derive(')]
 ordered(derive,'auto first=derive_info(','first->kind!=Kind::story','const auto second=derive_info(','second->kind!=Kind::story_disable','first->kind=Kind::story_replace','compatible(')

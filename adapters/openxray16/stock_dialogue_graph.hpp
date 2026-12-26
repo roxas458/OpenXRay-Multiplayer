@@ -89,8 +89,9 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
            (!n.action.empty()&&!tq::id(n.action))||(!n.info.empty()&&!tq::id(n.info))||
            (!n.disable.empty()&&(!tq::id(n.disable)||n.disable==n.info||!n.action.empty()))||
            n.next.size()>8||(n.finalizer&&!n.next.empty()))return {};
-        if(n.more_info.size()>=tq::story_give_limit||(!n.more_info.empty()&&(n.info.empty()||!n.disable.empty()||(!n.action.empty()&&!n.next.empty()))))return {};
+        if(n.more_info.size()>=tq::story_give_limit||(!n.more_info.empty()&&(n.info.empty()||(!n.action.empty()&&!n.next.empty()))))return {};
         std::set<std::string> gifts{n.info};for(const auto& flag:n.more_info)if(!tq::id(flag)||!gifts.insert(flag).second)return {};
+        if(!n.disable.empty()&&gifts.count(n.disable))return {};
         std::set<std::string> edges;for(const auto& k:n.next)if(!tq::id(k)||!edges.insert(k).second)return {};
     }
     const auto* root=g.get("0");if(!root||!root->conditions.empty()||(root->next.empty()&&(g.nodes.size()!=1||(!info_effect(*root)&&root->action.empty()))))return {};
@@ -171,8 +172,8 @@ inline bool valid(const Frame& f){
             for(std::size_t i=1;i<d.grant_prefix.size();++i)if(d.grant_prefix[i].flag!=n->more_info[i-1])return false;
             continue;
         }
-        if(d.kind==tq::Kind::story_sequence||d.conjunction_source){
-            if(n->info.empty()||d.give_info!=n->info||!n->disable.empty()||
+        if(d.kind==tq::Kind::story_sequence||d.conjunction_source||d.kind==tq::Kind::story_replace){
+            if(n->info.empty()||d.give_info!=n->info||(!n->disable.empty()&&d.kind!=tq::Kind::story_replace)||
                (!n->action.empty()&&(!d.conjunction_source||(!d.reward&&!d.item_payment)))||
                d.story_additions.size()!=n->more_info.size())return false;
             for(std::size_t i=0;i<n->more_info.size();++i)if(d.story_additions[i].flag!=n->more_info[i])return false;

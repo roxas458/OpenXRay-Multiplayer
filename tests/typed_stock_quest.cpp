@@ -132,6 +132,26 @@ int main(){
     incorrect_multi=multi;incorrect_multi.siblings={{new_key,"third_flag"}};CHECK(!tq::valid(incorrect_multi));
     incorrect_multi=multi;incorrect_multi.have.push_back("fourth_flag");CHECK(!tq::valid(incorrect_multi));
     incorrect_multi=multi;std::reverse(incorrect_multi.story_additions.begin(),incorrect_multi.story_additions.end());CHECK(!tq::same_definition(multi,incorrect_multi));
+    // The original helper may first grant several pure infos and then
+    // remove one distinct existing flag. No partial grant is successful.
+    auto mixed_sequence=multi;mixed_sequence.kind=tq::Kind::story_replace;
+    mixed_sequence.source_identity[2]="pure_original_info_replace";
+    mixed_sequence.replacement=replacement.replacement;
+    auto mixed_sequence_after=multi_after;mixed_sequence_after.erase("old_story");
+    CHECK(tq::valid(mixed_sequence)&&tq::progress_before(mixed_sequence,narrative_before)&&
+          tq::progress_delta(mixed_sequence,narrative_before,mixed_sequence_after));
+    CHECK(!tq::progress_delta(mixed_sequence,narrative_before,multi_after)); // all gives but missing removal
+    CHECK(!tq::progress_delta(mixed_sequence,narrative_before,replacement_after)); // omitted actual gives
+    CHECK(!tq::progress_delta(mixed_sequence,narrative_before,multi_partial)); // incomplete list
+    CHECK(!tq::progress_before(mixed_sequence,mixed_sequence_after)); // replay
+    CHECK(!tq::progress_before(mixed_sequence,absent_old)&&!tq::progress_before(mixed_sequence,prior_gift));
+    auto invalid_mixed=mixed_sequence;invalid_mixed.story_additions.front().flag="old_story";CHECK(!tq::valid(invalid_mixed));
+    invalid_mixed=mixed_sequence;invalid_mixed.story_additions.front().source.data=&old_story_data;CHECK(!tq::valid(invalid_mixed));
+    invalid_mixed=mixed_sequence;invalid_mixed.story_additions[1].source.indexed=&old_story_index;CHECK(!tq::valid(invalid_mixed));
+    invalid_mixed=mixed_sequence;invalid_mixed.siblings={{new_key,"other_complete","third_flag"}};CHECK(!tq::valid(invalid_mixed));
+    invalid_mixed=mixed_sequence;invalid_mixed.reward=tq::MintReward{"unreviewed_double_reward",100};CHECK(!tq::valid(invalid_mixed));
+    invalid_mixed=mixed_sequence;std::reverse(invalid_mixed.story_additions.begin(),invalid_mixed.story_additions.end());
+    CHECK(tq::valid(invalid_mixed)&&!tq::same_definition(mixed_sequence,invalid_mixed));
     CHECK(!tq::transition(narrative,before(),granted()));
     auto narrative_sibling=narrative;narrative_sibling.siblings={{new_key,"finish_info"}};
     CHECK(tq::compatible(narrative_sibling,granted())&&tq::transition(narrative_sibling,granted(),granted()));
@@ -528,6 +548,19 @@ int main(){
     tq::Gate incomplete_multi;multi_offer=incomplete_multi.publish(multi_visit,now);CHECK(multi_offer);
     multi_receipt=incomplete_multi.take(multi_offer->token,multi_visit,now);CHECK(multi_receipt&&incomplete_multi.prepare_progress(*multi_receipt,narrative_before));
     CHECK(!incomplete_multi.confirm_progress(*multi_receipt,scope,absent_task_vector,bags,multi_partial)&&incomplete_multi.poisoned());
+    const tq::Snapshot mixed_sequence_visit{scope,mixed_sequence,absent_task_vector,bags};
+    tq::Gate mixed_sequence_gate;auto mixed_sequence_offer=mixed_sequence_gate.publish(mixed_sequence_visit,now);
+    CHECK(mixed_sequence_offer&&mixed_sequence_offer->kind==tq::Kind::story_replace);
+    auto mixed_sequence_receipt=mixed_sequence_gate.take(mixed_sequence_offer->token,mixed_sequence_visit,now);
+    CHECK(mixed_sequence_receipt&&mixed_sequence_gate.prepare_progress(*mixed_sequence_receipt,narrative_before));
+    CHECK(mixed_sequence_gate.confirm_progress(*mixed_sequence_receipt,scope,absent_task_vector,bags,mixed_sequence_after));
+    CHECK(!mixed_sequence_gate.claim_reward(*mixed_sequence_receipt,scope,absent_task_vector,bags));
+    CHECK(mixed_sequence_gate.finish(*mixed_sequence_receipt,scope,absent_task_vector,bags)&&
+          !mixed_sequence_gate.take(mixed_sequence_offer->token,mixed_sequence_visit,now));
+    tq::Gate incomplete_mixed_sequence;mixed_sequence_offer=incomplete_mixed_sequence.publish(mixed_sequence_visit,now);CHECK(mixed_sequence_offer);
+    mixed_sequence_receipt=incomplete_mixed_sequence.take(mixed_sequence_offer->token,mixed_sequence_visit,now);
+    CHECK(mixed_sequence_receipt&&incomplete_mixed_sequence.prepare_progress(*mixed_sequence_receipt,narrative_before));
+    CHECK(!incomplete_mixed_sequence.confirm_progress(*mixed_sequence_receipt,scope,absent_task_vector,bags,multi_after)&&incomplete_mixed_sequence.poisoned());
     // The full multi-condition receipt is mandatory even for a terminal
     // stock task with no extra output. A partial write poisons the gate.
     const tq::Snapshot grouped_visit{scope,group_finish,granted(),bags};
