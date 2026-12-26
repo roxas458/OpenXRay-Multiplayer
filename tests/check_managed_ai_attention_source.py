@@ -174,10 +174,12 @@ assert 'float distance = (1.f - alpha / fov) * (max_view_distance - min_view_dis
 policy=(root/'core/include/oxrmp/managed_ai_attention.hpp').read_text()
 assert 'allowed=(1.-angle/half_fov)*(v.range-*v.edge_range)+*v.edge_range;' in policy
 assert 'allowed=(std::min)(allowed,(std::min)(v.cap,24.));' in policy
-identity=new.split('std::uint64_t current_incarnation(')[1].split('CStalkerActionNoALife* idle_action(')[0]
+identity=new.split('std::uint64_t canonical_incarnation(')[1].split('CStalkerActionNoALife* idle_action(')[0]
 for fact in ('source.owns(obj,stalker)','source.birth(obj,stalker)','scan.agents.same_birth(obj.ID(),witness)','scan.local_scan_complete'):
     assert fact in identity, fact
-visible=new.split('std::optional<policy::Vec> direct_guest_view(')[1].split('std::uint64_t current_incarnation(')[0]
+assert 'if(!hint||!source.owns(obj,stalker))return 0;' in identity
+assert 'return canonical_incarnation(obj,stalker,source);' in identity
+visible=new.split('std::optional<policy::Vec> direct_guest_view(')[1].split('std::uint64_t canonical_incarnation(')[0]
 for fact in ('form->Owner()!=static_cast<const IGameObject*>(&guest)','rig->LL_GetBoneVisible(u16(hit.element))','form->_RayQuery','ObjectSpace.RayPick'):
     assert fact in visible, fact
 # For all other actual direct stock native idle monsters, reuse their

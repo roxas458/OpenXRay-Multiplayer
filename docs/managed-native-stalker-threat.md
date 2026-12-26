@@ -51,3 +51,32 @@ and actual private-body effects only when the exact original native
 collision receiver confirms them. No claim is made for all original
 stock AI, all equipped weapons, arbitrary consecutive automatic action,
 or retail campaign validation.
+
+## Original stalker factory-alias head-only reaction
+
+The actual pinned spawner also recognizes the common original stalker
+factory alias `AI_STL_S`. Its native server object can be a
+script-derived `CSE_ALifeHumanStalker`, so the direct mutation/weapon
+class check deliberately cannot admit it. The original
+`CSightAction::execute_cover` head-only stock pass now admits this alias
+only when the real client C++ object is exactly `CAI_Stalker`, its native
+current CSE and global ALife object registry match, and its actual
+current scene birth agrees with the complete canonical census. It must
+be visible, alive, ordinary free-idle with no animation movement
+controller, scripted control, conversation or selected ordinary enemy.
+The primary story actor already visible in its actual stock visual
+memory has priority. The same canonical source is reborrowed after
+visiting the live private guest before supplying the stock head-look
+point.
+
+The actual independent guest's existing native relation, stock eye/FOV
+and world obstruction checks still provide that point. Nothing invokes
+a script callback, registers a protected NPC enemy/squad link, changes
+the stock body/torso or weapon goal, or authorizes alias projectile or
+damage mutation. The direct exact stock factory gate remains unchanged
+for weapon, combat and other native ownership providers. Original
+AI_STL_S support here is specifically the real stock head-only sight
+reaction, not full NPC combat or original script side-effect support.
+The new pinned source check `tests/check_managed_stalker_alias_sight.py`
+verifies this narrow admission and reborrow; native runtime/manual
+two-copy Windows acceptance is still required.

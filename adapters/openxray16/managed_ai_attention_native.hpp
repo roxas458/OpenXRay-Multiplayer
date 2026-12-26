@@ -101,14 +101,20 @@ std::optional<policy::Vec> direct_guest_view(CCustomMonster& npc,const CActor& g
     },[&](const policy::Ray& ray,double distance){collide::rq_result obstruction{};return Level().ObjectSpace.RayPick(vector(ray.origin),vector(ray.direction),float(distance),
         collide::rq_target(collide::rqtStatic|collide::rqtObject|collide::rqtObstacle),obstruction,&npc);},purpose);
 }
-std::uint64_t current_incarnation(CGameObject& obj,bool stalker,const campaign_native::HostAgentSource& source){
-    if(!hint||!source.owns(obj,stalker))return 0; // mutation remains exact direct stock factory only
+// Observation identity alone is not a native gameplay mutation gate.
+std::uint64_t canonical_incarnation(CGameObject& obj,bool stalker,const campaign_native::HostAgentSource& source){
+    if(!hint)return 0;
     const auto& scan=campaign_native::state();const auto row=scan.agents.slots.find(obj.ID());
     const auto witness=source.birth(obj,stalker);
-    if(!scan.local_scan_complete||scan.epoch!=hint->epoch||!witness||!scan.agents.same_birth(obj.ID(),witness)||
+    if(!scan.local_scan_complete||scan.epoch!=hint->epoch||scan.level!=native::campaign_level()||
+       !witness||!scan.agents.same_birth(obj.ID(),witness)||
        row==scan.agents.slots.end()||row->second.life!=AgentLife::alive||row->second.kind!=(stalker?AgentKind::stalker:AgentKind::mutant)||
        row->second.level!=scan.level||row->second.story!=obj.story_id()||!obj.cNameSect().c_str()||row->second.section!=section_id(obj.cNameSect().c_str()))return 0;
     return row->second.id;
+}
+std::uint64_t current_incarnation(CGameObject& obj,bool stalker,const campaign_native::HostAgentSource& source){
+    if(!hint||!source.owns(obj,stalker))return 0; // mutation remains exact direct stock factory only
+    return canonical_incarnation(obj,stalker,source);
 }
 CStalkerActionNoALife* idle_action(CAI_Stalker& npc){
     if(!npc.g_Alive()||!npc.getReady()||npc.getDestroy())return nullptr;
@@ -122,6 +128,25 @@ bool idle(CAI_Stalker& npc){
     if(!npc.g_Alive()||!npc.getReady()||npc.getDestroy()||npc.H_Parent()||npc.GetScriptControl()||npc.IsTalking()||npc.IsTrading()||npc.GetTalkPartner()||npc.wounded()||
        npc.movement().mental_state()!=MonsterSpace::eMentalStateFree||npc.memory().enemy().selected())return false;
     return idle_action(npc)!=nullptr;
+}
+// This pinned stock script-factory alias may own a Lua-derived server CSE.
+// Only the exact native CAI_Stalker head-only free-idle sight pass can use
+// it. Do not grant the direct native factory's weapon or mutation authority.
+std::uint64_t stalker_sight_incarnation(CAI_Stalker& npc,const campaign_native::HostAgentSource& source,policy::Purpose purpose){
+    if(const auto direct=current_incarnation(npc,true,source))return direct;
+    if(purpose!=policy::Purpose::stock_sight||typeid(npc)!=typeid(CAI_Stalker)||
+       npc.GetClassId()!=xray::make_clsid("AI_STL_S")||!idle(npc)||npc.animation_movement_controlled()||
+       !npc.getVisible()||!npc.Visual()||!npc.GetCForm()||!npc.memory().visual().enabled())return 0;
+    const auto* entity=dynamic_cast<const CSE_ALifeHumanStalker*>(source.host.ID_to_entity(npc.ID()));
+    if(!entity||entity->m_tClassID!=npc.GetClassId()||entity->owner!=&source.local||
+       !entity->m_bALifeControl||!entity->m_bOnline||!entity->g_Alive()||
+       source.sim.objects().object(npc.ID(),true)!=entity||
+       !campaign_native::HostAgentSource::census_entity(*entity,AgentKind::stalker))return 0;
+    // The common stock actor already visible in this ordinary native
+    // NPC's real visual memory has priority. No new memory link, Lua
+    // call, torso/fire look, selected or squad target is created.
+    if(npc.memory().visual().visible_right_now(g_actor))return 0;
+    return canonical_incarnation(npc,true,source);
 }
 bool relation_current(const CActor& guest,const CSE_ALifeCreatureActor& entity,const Frame& frame){
     const auto& info=guest.CharacterInfo();const auto profile=info.Profile(),specific=info.OXRMP_SpecificCharacterId();
@@ -146,7 +171,7 @@ std::optional<policy::Vec> attention(CAI_Stalker& npc,const CActor& guest,const 
     policy::Purpose purpose=policy::Purpose::hostile_action){
     if(!exact_frame_body(guest,entity,pose,solved,frame)||!relation_current(guest,entity,frame)||!idle(npc))return {};
     const auto source=campaign_native::HostAgentSource::bind(*g_actor);
-    if(!source||!source->owns(npc,true)||!current_incarnation(npc,true,*source))return {};
+    const auto incarnation=source?stalker_sight_incarnation(npc,*source,purpose):0;if(!incarnation)return {};
     // A prepared private native ID may have been used by some earlier
     // stock entity. Do not inherit its personal or per-character faction
     // goodwill; non-neutral historical ID data is an unresolved relation.
@@ -168,7 +193,7 @@ std::optional<policy::Vec> attention(CAI_Stalker& npc,const CActor& guest,const 
     // competing dialogue is created, and no friendly weapon goal is legal.
     if(nonhostile&&(!npc.getVisible()||!npc.memory().visual().enabled()))return {};
     const bool primary_visible=nonhostile&&npc.memory().visual().visible_right_now(g_actor);
-    const policy::IdleFacts facts{allowed_world(),source->owns(npc,true),idle(npc),!npc.memory().enemy().selected(),!npc.GetScriptControl(),
+    const policy::IdleFacts facts{allowed_world(),incarnation!=0,idle(npc),!npc.memory().enemy().selected(),!npc.GetScriptControl(),
         !npc.IsTalking()&&!npc.IsTrading()&&!npc.GetTalkPartner(),hostile,exact_frame_body(guest,entity,pose,solved,frame),nonhostile,primary_visible};
     return direct_guest_view(npc,guest,facts,hostile?24.:8.,purpose);
 }
@@ -299,10 +324,17 @@ bool look_current(CAI_Stalker& npc,Fvector& point,policy::Purpose purpose) noexc
         const auto& p=hint->actor.body.position;
         const auto approx=Fvector().set(p[0]*.01f,p[1]*.01f,p[2]*.01f);
         if(npc.Position().distance_to_sqr(approx)>26.f*26.f)return false; // optimization only, not perception
-        const auto frame=*hint;std::optional<policy::Vec> hit;
+        const auto source=campaign_native::HostAgentSource::bind(*g_actor);
+        const auto incarnation=source?stalker_sight_incarnation(npc,*source,purpose):0;
+        if(!incarnation)return false;
+        const auto id=npc.ID();const auto frame=*hint;std::optional<policy::Vec> hit;
         const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
             const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){hit=attention(npc,guest,entity,pose,solved,frame,purpose);});
-        if(!current||!hit||!allowed_world()||!idle(npc))return false;
+        if(!current||!hit||!allowed_world()||Level().Objects.net_Find(id)!=&npc||!idle(npc))return false;
+        // Reborrow after visiting the private owner; a despawn/reused ID,
+        // new source or changed ordinary stock state withdraws the point.
+        const auto current_source=campaign_native::HostAgentSource::bind(*g_actor);
+        if(!current_source||stalker_sight_incarnation(npc,*current_source,purpose)!=incarnation)return false;
         point=vector(*hit);return _valid(point);
     }catch(...){return false;}
 }

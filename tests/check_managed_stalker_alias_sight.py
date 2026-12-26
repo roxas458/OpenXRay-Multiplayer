@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Read-only proof of actual stock alias head-only sight, not combat admission."""
+from pathlib import Path
+import sys
+r=Path(__file__).resolve().parents[1]
+engine=Path(sys.argv[1]) if len(sys.argv)>1 else r/'engines/openxray16'
+def read(p):return (r/p).read_text()
+def stock(p):return (engine/'src'/p).read_text(encoding='utf-8-sig')
+def ordered(s,*tokens):
+    at=0
+    for token in tokens:
+        at=s.find(token,at)
+        assert at>=0,token
+        at+=len(token)
+spawner=stock('xrServerEntities/object_factory_spawner.h')
+assert 'case make_clsid("AI_STL_S"):' in spawner and 'return SpawnCategory::CreaturesStalkers;' in spawner
+native=read('adapters/openxray16/managed_ai_attention_native.hpp')
+assert 'std::uint64_t canonical_incarnation(' in native
+canon=native.split('std::uint64_t canonical_incarnation(',1)[1].split('std::uint64_t current_incarnation(',1)[0]
+for token in ('scan.local_scan_complete','scan.epoch!=hint->epoch','scan.level!=native::campaign_level()',
+              'source.birth(obj,stalker)','scan.agents.same_birth(obj.ID(),witness)','AgentLife::alive',
+              'row->second.story!=obj.story_id()','row->second.section!=section_id(obj.cNameSect().c_str())'):
+    assert token in canon,token
+direct=native.split('std::uint64_t current_incarnation(',1)[1].split('CStalkerActionNoALife* idle_action(',1)[0]
+assert 'source.owns(obj,stalker)' in direct and 'canonical_incarnation(obj,stalker,source)' in direct
+alias=native.split('std::uint64_t stalker_sight_incarnation(',1)[1].split('bool relation_current(',1)[0]
+ordered(alias,'current_incarnation(npc,true,source)','purpose!=policy::Purpose::stock_sight',
+        'typeid(npc)!=typeid(CAI_Stalker)','npc.GetClassId()!=xray::make_clsid("AI_STL_S")',
+        'idle(npc)','npc.animation_movement_controlled()','npc.getVisible()',
+        'dynamic_cast<const CSE_ALifeHumanStalker*>','entity->m_tClassID!=npc.GetClassId()',
+        'entity->owner!=&source.local','entity->m_bALifeControl','entity->m_bOnline',
+        'source.sim.objects().object(npc.ID(),true)!=entity','census_entity(*entity,AgentKind::stalker)',
+        'npc.memory().visual().visible_right_now(g_actor)','canonical_incarnation(npc,true,source)')
+attention=native.split('std::optional<policy::Vec> attention(',1)[1].split('bool owned_threat(',1)[0]
+assert 'stalker_sight_incarnation(npc,*source,purpose)' in attention and 'IdleFacts facts{allowed_world(),incarnation!=0' in attention
+look=native.split('bool look_current(',1)[1].split('bool look(',1)[0]
+ordered(look,'stalker_sight_incarnation(npc,*source,purpose)','visit_managed_attention','Level().Objects.net_Find(id)!=&npc',
+        'HostAgentSource::bind(*g_actor)','stalker_sight_incarnation(npc,*current_source,purpose)!=incarnation','point=vector(*hit)')
+assert 'look_current(npc,point,policy::Purpose::stock_sight)' in native
+assert 'look_current(npc,point,policy::Purpose::hostile_action)' in native
+weapon=native.split('CWeaponMagazined* stock_managed_weapon(',1)[1].split('bool ordinary_cartridge(',1)[0]
+assert 'source->owns(npc,true)' in weapon and 'source_incarnation(npc)' in weapon
+assert 'stalker_sight_incarnation' not in weapon
+assert 'set_goal' not in alias and 'EnemyMan' not in alias and 'callback(' not in alias
+patch=read('tools/patch_managed_ai_attention.py')
+assert 'm_sight_type == SightManager::eSightTypeCover && !m_torso_look && m_path' in patch
+assert 'sight_look(object(), oxrmp_point)' in patch and 'SetPointLookAngles(oxrmp_point' in patch
+assert 'SetFirePointLookAngles(oxrmp_point' not in patch
+print('MANAGED_STALKER_ALIAS_SIGHT_SOURCE_OK exact AI_STL_S stock CAI_Stalker, canonical birth/current native CSE, real head-only sight and direct-only weapon gate')

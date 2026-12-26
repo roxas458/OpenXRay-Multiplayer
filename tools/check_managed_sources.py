@@ -115,6 +115,7 @@ CHECKS = (
     ("check_managed_ai_attention_source.py", "flag"),
     ("check_managed_native_npc_magazine.py", "positional"),
     ("check_managed_ai_shared_sight.py", "positional"),
+    ("check_managed_stalker_alias_sight.py", "positional"),
     ("check_managed_melee_focus.py", "positional"),
     ("check_managed_melee_alias_source.py", "positional"),
     ("check_native_host_story_identity.py", "positional"),
