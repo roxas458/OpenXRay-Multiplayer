@@ -1,29 +1,21 @@
 bool Endpoint::request_native_combat(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant){
     namespace nc=native_combat;
     const auto own=native_guest_actor_view(verified,local,grant);
-    if(!own||!p_->remote||!probe_control_room(p_->remote))return false;
+    if(!own||!p_->remote)return false;
     const nc::Scope scope{own->offer,own->grant,own->world,own->sequence,native_guest_actor::game_identity(*own)};
     if(p_->native_combat_request&&!nc::same_owner(*p_->native_combat_request,scope))return false;
-    if(!p_->native_combat_request){
-        if(!send_bytes(p_->remote,nc::wire::encode({nc::Op::subscribe,scope,0,{}})))return false;
-        p_->native_combat_request=scope;
-    }
-    // Legacy hosts safely ignore the new subscription and continue sending
-    // their original snapshots. Only an explicit upgrade receives timed rows.
-    if(!p_->native_combat_timed_requested){
-        if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,nc::wire::encode({nc::Op::subscribe_timed,scope,0,{}})))return false;
-        p_->native_combat_timed_requested=true;
-    }
-    // Offer the disposable format first on the ordered control channel.
-    // New hosts cannot accidentally queue a reliable fallback shot while
-    // its upgrade is in flight; older hosts simply ignore the new verb.
-    if(!p_->native_combat_latest_shots_requested){
-        if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,nc::wire::encode({nc::Op::subscribe_shots_latest,scope,0,{}})))return false;
-        p_->native_combat_latest_shots_requested=true;
-    }
-    if(!p_->native_combat_shots_requested){
-        if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,nc::wire::encode({nc::Op::subscribe_shots,scope,0,{}})))return false;
-        p_->native_combat_shots_requested=true;
+    const auto now=Impl::millis(Clock::now());
+    // Retry only optional read-only subscriptions on this same exact native
+    // owner. Base and timed are independent; send the disposable upgrade
+    // before fallback on ordered control. No duplicate birth or replay.
+    for(const auto op:{nc::Op::subscribe,nc::Op::subscribe_timed,nc::Op::subscribe_shots_latest,nc::Op::subscribe_shots}){
+        if(!p_->native_combat_retry.due(op,now))continue;
+        if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,nc::wire::encode({op,scope,0,{}})))return bool(p_->native_combat_request);
+        p_->native_combat_retry.sent(op,now);
+        if(!p_->native_combat_request)p_->native_combat_request=scope;
+        if(op==nc::Op::subscribe_timed)p_->native_combat_timed_requested=true;
+        if(op==nc::Op::subscribe_shots_latest)p_->native_combat_latest_shots_requested=true;
+        if(op==nc::Op::subscribe_shots)p_->native_combat_shots_requested=true;
     }
     return true;
 }

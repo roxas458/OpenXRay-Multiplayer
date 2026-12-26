@@ -1,5 +1,6 @@
 #include "managed_scripted_emission.hpp"
 #include "managed_scripted_first_wave.hpp"
+#include "managed_scripted_final_wave.hpp"
 #include "original_surge_task_adapter.hpp"
 #include "original_surge_shelter_roster.hpp"
 using namespace oxrmp::managed_scripted_emission;
@@ -125,6 +126,40 @@ int main(){
     CHECK(valid(first));auto wrong_wave=first;wrong_wave.loss=1.f;CHECK(!valid(wrong_wave));
     wrong_wave=first;wrong_wave.guest={};CHECK(!valid(wrong_wave));
     Ledger first_receipts;CHECK(first_receipts.begin(first)&&first_receipts.applied(first,*ordinary)&&first_receipts.replay(first)==Result::applied);
+    // Second wave has a separate genuine phase and spends even a
+    // sheltered crossing. Never infer a missing personal survival flag.
+    FinalWaveBook final_waves;auto final_birth=birth;
+    final_birth.serial=2;final_birth.tick=840;final_birth.previous_phase=167;final_birth.phase=168;final_birth.game=30000;
+    auto bad_final=final_birth;bad_final.previous_phase=168;
+    CHECK(!final_waves.born(bad_final)&&final_waves.born(final_birth)&&!final_waves.checkpoint_blocked());
+    using FD=FinalWaveDecision;
+    WaveOwner guest{{5,17},9,31,20,3,101,17},late{{5,18},9,32,20,3,102,18};
+    WavePlane final_plane{final_birth.world,2,840,30000,10.f};
+    CHECK(final_waves.observe_plane(final_plane)&&final_waves.observe_guest(guest,0.f,WaveCover::outside)==FD::none);
+    CHECK(final_waves.checkpoint_blocked()&&final_waves.observe_guest(late,12.f,WaveCover::outside)==FD::none);
+    ++final_plane.tick;++final_plane.game;final_plane.z=7.f;++guest.step;++late.step;
+    CHECK(final_waves.observe_plane(final_plane)&&final_waves.observe_guest(guest,8.f,WaveCover::unconditional)==FinalWaveDecision::sheltered);
+    CHECK(final_waves.observe_guest(late,9.f,WaveCover::outside)==FD::none);
+    ++final_plane.tick;++final_plane.game;final_plane.z=4.f;++guest.step;++late.step;
+    CHECK(final_waves.observe_plane(final_plane)&&final_waves.observe_guest(guest,8.f,WaveCover::outside)==FD::none);
+    CHECK(final_waves.observe_guest(late,0.f,WaveCover::outside)==FD::none);
+    ++final_plane.tick;++final_plane.game;final_plane.z=1.f;++late.step;
+    CHECK(final_waves.observe_plane(final_plane)&&final_waves.observe_guest(late,2.f,WaveCover::unknown)==FinalWaveDecision::unresolved_survival);
+    const auto current_load=native_load_serial();
+    unresolved_final_survival(current_load);
+    CHECK(checkpoint_faulted()&&final_survival_faulted_history(current_load));
+    CHECK(!final_waves.end(2,final_birth.world.scene+1,final_birth.world.load)&&final_waves.checkpoint_blocked());
+    CHECK(final_waves.end(2,final_birth.world.scene,final_birth.world.load)&&!final_waves.checkpoint_blocked()&&checkpoint_faulted());
+    native_load_completed();final_waves.reset_stock_world();CHECK(!checkpoint_faulted());
+    auto final_next=final_birth;++final_next.serial;++final_next.world.load;final_next.game=40000;
+    CHECK(final_waves.born(final_next));final_plane={final_next.world,3,840,40000,10.f};
+    CHECK(final_waves.observe_plane(final_plane)&&final_waves.observe_guest(late,0.f,WaveCover::outside)==FD::none);
+    final_plane.tick+=2;final_plane.game+=2;final_plane.z=4.f;++late.step;
+    CHECK(final_waves.observe_plane(final_plane)&&final_waves.observe_guest(late,5.f,WaveCover::outside)==FD::none); // missing source tick
+    ++final_plane.tick;++final_plane.game;final_plane.z=1.f;++late.step;
+    CHECK(final_waves.observe_plane(final_plane)&&final_waves.observe_guest(late,-2.f,WaveCover::outside)==FD::none);
+    ++final_plane.tick;++final_plane.game;final_plane.z=-2.f;++late.step;
+    CHECK(final_waves.observe_plane(final_plane)&&final_waves.observe_guest(late,-1.f,WaveCover::outside)==FinalWaveDecision::unresolved_survival);
     CHECK(adapter::fingerprint("hello")==UINT64_C(0xa430d84680aabd0b));
     return 0;
 }

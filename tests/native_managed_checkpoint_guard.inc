@@ -2,6 +2,7 @@
 #include "native_guest_motion.hpp"
 #include "managed_scripted_emission.hpp"
 #include "managed_scripted_first_wave.hpp"
+#include "managed_scripted_final_wave.hpp"
 #include "managed_clock_change_native.hpp"
 #include "managed_sleep_state.hpp"
 #include "managed_sleep_story.hpp"
@@ -229,6 +230,23 @@ int main(int argc,char** argv){
     CHECK(party_rollback::native_write_blocked());
     CHECK(se::first_wave_book().end(wave.serial,wave.world.scene,wave.world.load));
     CHECK(!se::first_wave_book().checkpoint_blocked());
+    // The final-wave hold requires a real ahead sample; only a verified
+    // stock load (not an end or transport rebind) clears unresolved survival.
+    const se::WaveBirth final_wave{wave.world,2,840,167,168,20000,10.f};
+    se::WavePlane final_plane{final_wave.world,2,840,20000,10.f};
+    se::WaveOwner final_owner{{5,17},owner.epoch,31,20,owner.world_epoch,101,17};
+    CHECK(se::final_wave_book().born(final_wave));
+    CHECK(!se::final_wave_book().checkpoint_blocked());
+    CHECK(se::final_wave_book().observe_plane(final_plane)&&se::final_wave_book().observe_guest(final_owner,0.f,se::WaveCover::outside)==se::FinalWaveDecision::none);
+    CHECK(party_rollback::native_write_blocked()&&party_rollback::native_sleep_preflight_blocked()&&registry.verifies==0);
+    ++final_plane.tick;++final_plane.game;final_plane.z=7.f;++final_owner.step;
+    CHECK(se::final_wave_book().observe_plane(final_plane)&&se::final_wave_book().observe_guest(final_owner,8.f,se::WaveCover::outside)==se::FinalWaveDecision::unresolved_survival);
+    se::unresolved_final_survival(final_wave.world.load);
+    CHECK(se::final_wave_book().end(final_wave.serial,final_wave.world.scene,final_wave.world.load));
+    native::host=false;
+    CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);native::host=true;
+    se::native_load_completed();se::final_wave_book().reset_stock_world();
+    CHECK(!se::checkpoint_faulted()&&!se::final_wave_book().checkpoint_blocked());
     loaded_registry_bad=true;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);
     loaded_registry_bad=false;
     pending_inventory::world_drop_pending=true;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);

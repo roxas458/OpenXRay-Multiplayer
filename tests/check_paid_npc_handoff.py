@@ -29,7 +29,7 @@ assert 'gate().handoff_snapshot(receipt)' in native
 assert 'reward_preflight_failure' in native and 'if(d.item_payment){quarantine(receipt)' in native
 assert 'if(shape->money)' in native and 'd->item_payment=ItemPayment' in native
 assert 'fresh->item_payment=d.item_payment;fresh->reward=d.reward' in native
-assert 'shape->money!=d.reward->amount' in native
+assert 'p.money==d.reward->amount' in native and 'p.money_transfer==d.reward->from_contact' in native and 'exact_handoff_action(d,node->action,*shape)' in native
 assert 'managed_npc_handoff_finish(s,*npc,delivered,true,rewarded_wallet)' in native
 poll=native[native.index('void poll_handoff('):native.index('bool conversation_update_managed(')]
 ordered(poll,'projected_bags(old.definition,old.scope,old.bags)','gate().claim_handoff','execute(&handoff()->terminal','managed_npc_handoff_finish','stock_quest::refresh_canonical_journal','nd::Status::committed')

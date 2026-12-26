@@ -74,6 +74,36 @@ inline std::optional<visual_overlay::Row> overlay(const Row& r){
 }
 enum class Op:std::uint8_t {subscribe=1,snapshot=2,withdraw=3,subscribe_timed=4,timed_snapshot=5,subscribe_shots=6,shot_receipt=7,subscribe_shots_latest=8,latest_shot_receipt=9};
 inline bool subscription(Op op){return op==Op::subscribe||op==Op::subscribe_timed||op==Op::subscribe_shots||op==Op::subscribe_shots_latest;}
+// Four independent read-only negotiation lanes. Sending a packet is not
+// an observed host capability. A current timed image subsumes legacy base;
+// an actual latest receipt subsumes the reliable fallback, but no snapshot
+// alone proves shot presentation was requested. Never retry a shot itself.
+class SubscribeRetry final{
+    struct Attempt{unsigned count{};std::uint64_t at{};};
+    std::array<Attempt,4> attempts_{};unsigned seen_{};bool retired_{};
+    static constexpr unsigned lane(Op op){
+        return op==Op::subscribe?0u:op==Op::subscribe_timed?1u:op==Op::subscribe_shots_latest?2u:op==Op::subscribe_shots?3u:4u;
+    }
+public:
+    bool due(Op op,std::uint64_t now)const noexcept{
+        const auto i=lane(op);if(retired_||i>=attempts_.size()||(seen_&(1u<<i)))return false;
+        const auto& a=attempts_[i];return a.count<4&&(!a.count||(now>=a.at&&now-a.at>=700));
+    }
+    void sent(Op op,std::uint64_t now)noexcept{
+        if(!due(op,now))return;auto& a=attempts_[lane(op)];++a.count;a.at=now;
+    }
+    void observe(Op accepted)noexcept{
+        if(retired_)return;
+        switch(accepted){
+            case Op::snapshot:seen_|=1u;break;
+            case Op::timed_snapshot:seen_|=3u;break;
+            case Op::shot_receipt:seen_|=8u;break;
+            case Op::latest_shot_receipt:seen_|=12u;break;
+            case Op::withdraw:retired_=true;break;
+            default:break;
+        }
+    }
+};
 struct Frame {Op op;Scope scope;std::uint32_t sequence{};Rows rows;std::vector<std::uint16_t> source_age_ms{};};
 inline bool valid(const Frame& f){
     if(!native_npc_identity::valid(f.scope))return false;

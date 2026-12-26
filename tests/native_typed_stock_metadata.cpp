@@ -160,6 +160,22 @@ int run(){
         CHECK(!m::dialogue_graph_xml(continuing_action_give,continuing_action_give.GetRoot(),"paid_group"));
         CUIXml npc_action_give;CHECK(npc_action_give.Set("<dialog id='paid_group'><phrase_list><phrase id='0'><text>Ask</text><next>1</next></phrase><phrase id='1'><text>Reply</text><give_info>a</give_info><give_info>b</give_info><action>stock_fixture.pay</action></phrase></phrase_list></dialog>",false));
         CHECK(!m::dialogue_graph_xml(npc_action_give,npc_action_give.GetRoot(),"paid_group"));
+        // A genuine native static phrase also keeps the entire original
+        // group and the exact local handoff callback name. Metadata alone
+        // never authorizes invocation; the native item and reviewed LuaJIT
+        // transfer recipe must independently be verified by the provider.
+        CUIXml compound_handoff_native;CHECK(compound_handoff_native.Set("<dialog id='handoff_group'><phrase_list><phrase id='0'><text>Deliver</text><give_info>one</give_info><give_info>two</give_info><give_info>three</give_info><give_info>four</give_info><action>stock_fixture.handoff_reward</action></phrase></phrase_list></dialog>",false));
+        const auto loaded_handoff_group=m::dialogue_graph_xml(compound_handoff_native,compound_handoff_native.GetRoot(),"handoff_group");
+        const std::vector<std::string> handoff_group_order={"two","three","four"};
+        CHECK(loaded_handoff_group&&loaded_handoff_group->nodes.front().info=="one"&&loaded_handoff_group->nodes.front().more_info==handoff_group_order&&loaded_handoff_group->nodes.front().action=="stock_fixture.handoff_reward");
+        {
+            Builder builder;CHECK(builder.start_load_shared("handoff_group"));builder.get_sd()->m_ScriptDialogHelper.Load(&compound_handoff_native,compound_handoff_native.GetRoot());builder.add(compound_handoff_native);builder.finish_load_shared();
+            CPhraseDialog actual;actual.Load("handoff_group");CHECK(m::loaded_graph(actual,*loaded_handoff_group));
+            auto reordered=*loaded_handoff_group;std::swap(reordered.nodes.front().more_info[0],reordered.nodes.front().more_info[1]);
+            CHECK(!m::loaded_graph(actual,reordered));
+            reordered=*loaded_handoff_group;reordered.nodes.front().action="stock_fixture.handoff_extra_effect";CHECK(!m::loaded_graph(actual,reordered));
+        }
+        CPhraseDialog::DeleteSharedData();
         // One exact loaded stock disable-info node. The pure source
         // may not omit the other flag, allow a second removal or a script.
         CUIXml disable_xml;CHECK(disable_xml.Set("<dialog id='disable_story'><phrase_list><phrase id='0'><text>Close topic</text><disable_info>old_story_flag</disable_info></phrase></phrase_list></dialog>",false));

@@ -122,8 +122,19 @@ public:
 inline Ledger& ledger(){static Ledger value;return value;}
 inline Ledger& psychic_ledger(){static Ledger value;return value;}
 inline Ledger& first_wave_ledger(){static Ledger value;return value;}
+// A witnessed original final-wave crossing in an exposed/conditional-only
+// guest cannot evaluate the original personal survival conditions yet.
+// Record uncertainty by actual stock history, not as HP or a death event.
+inline std::atomic<std::uint64_t>& final_survival_fault_load(){static std::atomic<std::uint64_t> value{0};return value;}
+inline void unresolved_final_survival(std::uint64_t load)noexcept{
+    if(load&&load==native_load_serial())final_survival_fault_load().store(load,std::memory_order_release);
+}
+inline bool final_survival_faulted_history(std::uint64_t load)noexcept{
+    const auto fault=final_survival_fault_load().load(std::memory_order_acquire);
+    return fault&&(!load||load<=fault);
+}
 inline bool checkpoint_faulted()noexcept{
     const auto load=native_load_serial();
-    return ledger().faulted_history(load)||psychic_ledger().faulted_history(load)||first_wave_ledger().faulted_history(load);
+    return ledger().faulted_history(load)||psychic_ledger().faulted_history(load)||first_wave_ledger().faulted_history(load)||final_survival_faulted_history(load);
 }
 }

@@ -2,6 +2,7 @@
 #include "party_rollback_hooks.hpp"
 #include "managed_scripted_emission.hpp"
 #include "managed_scripted_first_wave.hpp"
+#include "managed_scripted_final_wave.hpp"
 #include "managed_clock_change_native.hpp"
 #include "managed_sleep_state.hpp"
 #include "personal_checkpoint_native.hpp"
@@ -316,7 +317,7 @@ static bool native_checkpoint_inputs_blocked(bool sleep_preflight) noexcept {
     // not borrow/fence the old endpoint and bind() replaced Runtime.
     if(managed_scripted_emission::ledger().busy()||managed_scripted_emission::psychic_ledger().busy()||managed_scripted_emission::first_wave_ledger().busy())return true;
     if(menu_session::wants_campaign()&&managed_scripted_emission::checkpoint_faulted())return true;
-    if(menu_session::wants_campaign()&&managed_scripted_emission::first_wave_book().checkpoint_blocked())return true;
+    if(menu_session::wants_campaign()&&(managed_scripted_emission::first_wave_book().checkpoint_blocked()||managed_scripted_emission::final_wave_book().checkpoint_blocked()))return true;
     if(native::is_host()&&native::shared_campaign()&&managed_guest_attribution::ledger().blocked())return true;
     if(pending_inventory::managed_world_drop_blocked())return true;
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
@@ -896,6 +897,7 @@ void managed_emission_native_history_loaded() noexcept{
     // a mere load request, reader rejection, save, scene fence or reconnect.
     managed_scripted_emission::native_load_completed();
     managed_scripted_emission::first_wave_book().reset_stock_world();
+    managed_scripted_emission::final_wave_book().reset_stock_world();
     managed_clock_change::reset_stock_world();
     managed_sleep::reset_stock_world();
 }

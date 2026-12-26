@@ -99,7 +99,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
         if(stack.count(n.id))return false;
         auto found=parity.find(n.id);if(found!=parity.end())return found->second==guest;
         if(!guest&&!n.conditions.empty())return false; // first speaker would be NPC, never guest inventory
-        if(!guest&&!n.more_info.empty()&&!n.action.empty())return false; // grouped credit must be member's actual utterance
+        if(!guest&&!n.more_info.empty()&&!n.action.empty())return false; // grouped native action must be member's actual utterance
         parity.emplace(n.id,guest);stack.insert(n.id);
         for(const auto& id:n.next){const auto* child=g.get(id);if(!child||!visit(*child,!guest))return false;}
         stack.erase(n.id);return true;
@@ -163,7 +163,7 @@ inline bool valid(const Frame& f){
         }
         if(d.kind==tq::Kind::story_sequence||d.conjunction_source){
             if(n->info.empty()||d.give_info!=n->info||!n->disable.empty()||
-               (!n->action.empty()&&(!d.conjunction_source||!d.reward))||
+               (!n->action.empty()&&(!d.conjunction_source||(!d.reward&&!d.item_payment)))||
                d.story_additions.size()!=n->more_info.size())return false;
             for(std::size_t i=0;i<n->more_info.size();++i)if(d.story_additions[i].flag!=n->more_info[i])return false;
         }else if(!n->more_info.empty())return false;

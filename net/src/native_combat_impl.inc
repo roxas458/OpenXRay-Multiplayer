@@ -154,7 +154,8 @@ bool service_native_combat(const ENetEvent& e,const std::uint8_t* d,std::size_t 
         // snapshot arrive. A newer received snapshot invalidates it.
         if(latest&&native_combat_mirror.sequence()>event->snapshot_sequence)return true;
         if(native_combat_guest_shots.size()>=nc::shot_queue_limit)native_combat_guest_shots.pop_front();
-        native_combat_guest_shots.emplace_back(now,*event);return true;
+        native_combat_guest_shots.emplace_back(now,*event);
+        native_combat_retry.observe(latest?nc::Op::latest_shot_receipt:nc::Op::shot_receipt);return true;
     }
     if(e.channelID!=0)return true;
     const auto f=nc::wire::decode(d,n);
@@ -184,5 +185,5 @@ bool service_native_combat(const ENetEvent& e,const std::uint8_t* d,std::size_t 
        (native_combat_mirror.timed()&&f->op==nc::Op::snapshot)||!nc::same_owner(*native_combat_request,f->scope)||f->sequence<=native_combat_mirror.sequence())return true;
     const auto& own=native_guest_actor_mirror.view();if(!own||!own->row)return true;
     if(!native_combat_mirror.apply({*own->row,own->grant,own->sequence},*f))return false;
-    native_combat_received=now;return true;
+    native_combat_received=now;native_combat_retry.observe(f->op);return true;
 }

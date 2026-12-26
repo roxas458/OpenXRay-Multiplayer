@@ -3,6 +3,7 @@
 #include <cmath>
 #include "managed_scripted_emission.hpp"
 #include "managed_scripted_first_wave.hpp"
+#include "managed_scripted_final_wave.hpp"
 #include "original_surge_shelter_roster.hpp"
 #include "managed_zone_geometry.hpp"
 #include "original_surge_task_adapter.hpp"
@@ -334,6 +335,78 @@ inline bool original_first_wave_end(double wave)noexcept{
            !g_pGameLevel||!Level().IsServer()||!Level().Server||!g_actor||g_actor->ID()!=0||Level().Objects.net_Find(0)!=g_actor)return false;
         namespace se=managed_scripted_emission;
         return se::first_wave_book().end(static_cast<u32>(wave),private_route_native::scene_serial(g_pGameLevel),se::native_load_serial());
+    }catch(...){return false;}
+#else
+    (void)wave;return false;
+#endif
+}
+// Independent second-wave witness from the exact original birth and
+// playing plane. This does not execute the host's kill_actor/kill_all
+// routines, replay NPC consequences or infer guest survival flags.
+inline bool original_final_wave_birth(double serial,double tick,double origin,double prior,double phase)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        const auto whole=[](double n,double min,double max){return std::isfinite(n)&&n>=min&&n<=max&&std::floor(n)==n;};
+        if(!whole(serial,1.,UINT32_MAX)||!whole(tick,0.,100000.)||!whole(prior,0.,167.)||!whole(phase,168.,170.)||
+           !std::isfinite(origin)||std::abs(origin)>1000000.||double(static_cast<float>(origin))!=origin||
+           !exact_original_surge_callsite(original_surge_task::final_birth_native_line,original_surge_task::final_birth_update_line)||
+           !original_surge_task::installed_config_exact()||original_surge_party_active()!=1)return false;
+        namespace se=managed_scripted_emission;
+        const se::WaveBirth birth{{native::connection_epoch(),native::campaign_level(),native::ground_generation(),
+            private_route_native::scene_serial(g_pGameLevel),se::native_load_serial()},static_cast<u32>(serial),static_cast<u32>(tick),
+            static_cast<u32>(prior),static_cast<u32>(phase),Level().GetGameTime(),static_cast<float>(origin)};
+        return se::final_wave_book().born(birth);
+    }catch(...){return false;}
+#else
+    (void)serial;(void)tick;(void)origin;(void)prior;(void)phase;return false;
+#endif
+}
+inline int original_final_wave_observation(const char* manifest,double wave,double tick,double z)noexcept{
+    namespace se=managed_scripted_emission;namespace sr=original_surge_shelter;
+    const auto unavailable=static_cast<int>(se::Result::unavailable);
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        const auto whole=[](double n,double min,double max){return std::isfinite(n)&&n>=min&&n<=max&&std::floor(n)==n;};
+        if(!whole(wave,1.,UINT32_MAX)||!whole(tick,0.,100000.)||!std::isfinite(z)||std::abs(z)>1000000.||
+           double(static_cast<float>(z))!=z||
+           !exact_original_surge_callsite(original_surge_task::final_plane_native_line,original_surge_task::final_plane_update_line)||
+           !original_surge_task::installed_config_exact()||original_surge_party_active()!=1)return unavailable;
+        auto& book=se::final_wave_book();
+        const se::WavePlane plane{{native::connection_epoch(),native::campaign_level(),native::ground_generation(),
+            private_route_native::scene_serial(g_pGameLevel),se::native_load_serial()},static_cast<u32>(wave),static_cast<u32>(tick),
+            Level().GetGameTime(),static_cast<float>(z)};
+        if(!book.observe_plane(plane))return unavailable;
+        return observe_original_surge_roster(manifest,0.,false,[&](int status,const observer_control::Lease& lease,
+            const native_guest_actor::Observation& pose,u64 step,float actual_z,const auto& source_current){
+            if(!source_current()||(status!=static_cast<int>(sr::Guest::outside)&&status!=static_cast<int>(sr::Guest::unconditional)&&
+               status!=static_cast<int>(sr::Guest::conditional_unknown)))return unavailable;
+            const se::WaveOwner owner{pose.member,lease.session(),pose.birth,step,pose.world,pose.native_client,pose.id};
+            const auto cover=status==static_cast<int>(sr::Guest::outside)?se::WaveCover::outside:
+                status==static_cast<int>(sr::Guest::unconditional)?se::WaveCover::unconditional:se::WaveCover::unknown;
+            const auto decision=book.observe_guest(owner,actual_z,cover);
+            if(decision==se::FinalWaveDecision::sheltered)return static_cast<int>(se::Result::sheltered);
+            if(decision!=se::FinalWaveDecision::unresolved_survival)return unavailable;
+            // The real crossing requires an original personal consequence
+            // that cannot presently be evaluated on this native guest.
+            // Persist the independent history fence BEFORE notifying the
+            // current role; transport loss cannot permit a false save.
+            se::unresolved_final_survival(plane.world.load);
+            party_rollback::managed_emission_fault(plane.world.epoch,plane.world.level,plane.world.generation);
+            return static_cast<int>(se::Result::recovery);
+        });
+    }catch(...){return unavailable;}
+#else
+    (void)manifest;(void)wave;(void)tick;(void)z;return unavailable;
+#endif
+}
+inline bool original_final_wave_end(double wave)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        if(!std::isfinite(wave)||wave<1||wave>UINT32_MAX||std::floor(wave)!=wave||
+           !exact_original_surge_callsite(original_surge_task::final_end_native_line,original_surge_task::final_end_update_line)||
+           !g_pGameLevel||!Level().IsServer()||!Level().Server||!g_actor||g_actor->ID()!=0||Level().Objects.net_Find(0)!=g_actor)return false;
+        namespace se=managed_scripted_emission;
+        return se::final_wave_book().end(static_cast<u32>(wave),private_route_native::scene_serial(g_pGameLevel),se::native_load_serial());
     }catch(...){return false;}
 #else
     (void)wave;return false;

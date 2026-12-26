@@ -193,16 +193,19 @@ bool Endpoint::request_native_visual_scene(const bootstrap::Offer& verified,cons
     const auto now=Clock::now();
     if(p_->native_visual_scene_request){
         if(!native_npc_identity::same_owner(*p_->native_visual_scene_request,scope))return false;
-        if(p_->native_ground_mirror.sequence()||p_->native_visual_scene_attempts>=5||
-           now-p_->native_visual_scene_requested_at<std::chrono::milliseconds(700))return true;
+        if(now<p_->native_visual_scene_requested_at||now-p_->native_visual_scene_requested_at<std::chrono::milliseconds(700))return true;
     }
-    // New hosts support actual source age; older ones ignore the new
-    // subscription. Try only bounded read-only same-owner requests, with
-    // a legacy fallback, until one actual scene image or withdrawal arrives.
-    const auto op=p_->native_visual_scene_attempts<3?ns::Op::subscribe_timed:ns::Op::subscribe;
-    if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,ns::wire::encode({op,scope,0,{}})))return bool(p_->native_visual_scene_request);
+    // Legacy fallback confirms that format only. If early timed requests
+    // crossed a source gap, retry a separate bounded upgrade on this actual
+    // owner after legacy receipt. Old hosts keep their original projections.
+    const auto op=p_->native_ground_mirror.subscription_candidate(p_->native_visual_scene_attempts,p_->native_visual_scene_upgrade_attempts);
+    if(!op)return true;
+    if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,ns::wire::encode({*op,scope,0,{}})))return bool(p_->native_visual_scene_request);
     if(!p_->native_visual_scene_request)p_->native_visual_scene_request=scope;
-    p_->native_visual_scene_requested_at=now;++p_->native_visual_scene_attempts;return true;
+    p_->native_visual_scene_requested_at=now;
+    if(p_->native_ground_mirror.sequence())++p_->native_visual_scene_upgrade_attempts;
+    else ++p_->native_visual_scene_attempts;
+    return true;
 }
 std::vector<std::array<std::int32_t,3>> Endpoint::native_ground_interests()const{
     std::vector<std::array<std::int32_t,3>> rows;

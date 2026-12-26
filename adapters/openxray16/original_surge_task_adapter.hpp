@@ -133,19 +133,61 @@ oxrmp_note_wave_end = function(manager)
         if closed then oxrmp_wave_state = nil end
     end)
 end
+-- Observe the independent original second-wave stage; do not read host
+-- 2ndwavehit, persistent mark counter, anabiotic flags or survival result.
+local oxrmp_final_state = nil
+local oxrmp_final_serial = 0
+local function oxrmp_note_final_birth(manager, prior, phase, tick)
+    if not level or type(level.oxrmp_original_final_wave_birth) ~= 'function' or not atmosfear or
+       type(atmosfear.oxrmp_final_wave_enabled) ~= 'function' or type(prior) ~= 'number' or
+       prior >= 168 or phase < 168 or phase > 170 or phase - prior > 2 or
+       oxrmp_final_serial >= 4294967295 or not manager.started then return end
+    pcall(function()
+        local wave = manager.blowout_waves[2]
+        if not wave or not wave.effect or wave.inited_time ~= tick or not wave.inited_pos or
+           not atmosfear.oxrmp_final_wave_enabled(manager.atmosfear) then return end
+        oxrmp_final_serial = oxrmp_final_serial + 1
+        local accepted = level.oxrmp_original_final_wave_birth(oxrmp_final_serial, tick, wave.inited_pos.z, prior, phase)
+        if accepted then oxrmp_final_state = {manager=manager, stages=manager.stages, wave=wave, serial=oxrmp_final_serial} end
+    end)
+end
+local function oxrmp_observe_final_wave(manager, wave, roster, tick, position_z)
+    local w = oxrmp_final_state
+    if not w or w.manager ~= manager or w.stages ~= manager.stages or w.wave ~= wave or
+       manager.blowout_waves[2] ~= wave or not manager.started or not atmosfear or
+       type(atmosfear.oxrmp_final_wave_enabled) ~= 'function' then return end
+    pcall(function()
+        if not atmosfear.oxrmp_final_wave_enabled(manager.atmosfear) then return end
+        level.oxrmp_original_final_wave_observation(roster or '', w.serial, tick, position_z)
+    end)
+end
+oxrmp_note_final_wave_end = function(manager)
+    local w = oxrmp_final_state
+    if not w or w.manager ~= manager or manager.started or not manager.finished or
+       not level or type(level.oxrmp_original_final_wave_end) ~= 'function' then return end
+    pcall(function()
+        if level.oxrmp_original_final_wave_end(w.serial) then oxrmp_final_state = nil end
+    end)
+end
+
 )LUA";
-inline constexpr std::string_view wave_forward=R"LUA(local oxrmp_note_wave_end
+inline constexpr std::string_view wave_forward=R"LUA(local oxrmp_note_wave_end, oxrmp_note_final_wave_end
 )LUA";
 inline constexpr std::string_view wave_ended=R"LUA(
     if oxrmp_note_wave_end then oxrmp_note_wave_end(self) end
+    if oxrmp_note_final_wave_end then oxrmp_note_final_wave_end(self) end
 )LUA";
 inline constexpr std::string_view wave_phase=R"LUA(local oxrmp_prior_wave_phase = oxrmp_observe_wave_phase(self, diff_sec)
             )LUA";
 inline constexpr std::string_view wave_born=R"LUA(
                 oxrmp_note_wave_birth(self, oxrmp_prior_wave_phase, diff_sec, diff_game_sec)
 )LUA";
+inline constexpr std::string_view final_born=R"LUA(
+                oxrmp_note_final_birth(self, oxrmp_prior_wave_phase, diff_sec, diff_game_sec)
+)LUA";
 inline constexpr std::string_view wave_observed=R"LUA(
                     if k == 1 then oxrmp_observe_first_wave(self, wave, oxrmp_pulse_roster, diff_game_sec, wave_pos.z) end
+                    if k == 2 then oxrmp_observe_final_wave(self, wave, oxrmp_pulse_roster, diff_game_sec, wave_pos.z) end
 )LUA";
 inline constexpr std::string_view capture=R"LUA(        oxrmp_observe_surge_roster(self, hides)
 )LUA";
@@ -154,8 +196,9 @@ inline constexpr std::string_view update_capture_begin="oxrmp_observe_update_cov
 inline constexpr std::string_view update_capture_end=" end)";
 // Exact generated (not original private) Lua call-site line numbers. The
 // pinned namespace preamble is one physical Lua source line with no newline.
-constexpr int repeat_native_line=353,repeat_update_line=806;
-constexpr int wave_birth_native_line=381,wave_birth_update_line=638,wave_plane_native_line=394,wave_plane_update_line=820,wave_end_native_line=402,wave_end_update_line=277;
+constexpr int repeat_native_line=354,repeat_update_line=846;
+constexpr int wave_birth_native_line=382,wave_birth_update_line=676,wave_plane_native_line=395,wave_plane_update_line=860,wave_end_native_line=403,wave_end_update_line=277;
+constexpr int final_birth_native_line=421,final_birth_update_line=700,final_plane_native_line=432,final_plane_update_line=861,final_end_native_line=440,final_end_update_line=278;
 inline constexpr std::string_view repeat_observed=R"LUA(
                     oxrmp_observe_repeat_pulse(self, oxrmp_pulse_roster, self.hitFactor, h.type)
 )LUA";
@@ -204,13 +247,14 @@ end
 struct Insertion{std::size_t offset;std::uint64_t context;std::string_view text;bool pulse{};};
 // Offset windows are independent hashes of the private source's exact
 // insertion boundaries. No original function body/line is embedded here.
-inline constexpr std::array<Insertion,13> inserts{{
+inline constexpr std::array<Insertion,14> inserts{{
     {1070,UINT64_C(0xfbedbad7ba3e990d),wave_forward},
     {9265,UINT64_C(0xd96601e529a51ef8),wave_ended,true},
     {9771,UINT64_C(0x2336ac0590f7882d),observer},
     {9924,UINT64_C(0x4ed606ccc17a5d8),capture},
     {20209,UINT64_C(0x7166fcea2e32884c),wave_phase,true},
     {20335,UINT64_C(0x64520342e15b5511),wave_born,true},
+    {21440,UINT64_C(0x99116ad31bd1cd44),final_born,true},
     {25970,UINT64_C(0x728f0eb5b926b37e),update_capture_name,true},
     {25973,UINT64_C(0x03689849680746d3),update_capture_begin,true},
     {25997,UINT64_C(0x1b61da862239e530),update_capture_end,true},
@@ -264,6 +308,12 @@ do
         if not manager or manager ~= atmosfear or type(original_power) ~= 'function' or manager.hit_power ~= original_power or
            manager.god_mode then return nil end
         return 2.5
+    end
+    -- Exact original manager/method proof, not outfit proof or a personal
+    -- survival query. Only normal non-God-mode original final branches.
+    function oxrmp_final_wave_enabled(manager)
+        return manager and manager == atmosfear and type(original_power) == 'function' and
+            manager.hit_power == original_power and not manager.god_mode and type(manager.opt_blowout_fate) == 'string'
     end
 end
 )LUA";

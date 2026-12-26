@@ -27,6 +27,22 @@ int main(){
     // their optional source age. Receiver expiry accounts for the oldest
     // exact current host observation, not an arbitrary later arrival.
     using namespace std::chrono;const auto receipt=ng::Clock::time_point{}+seconds(20);
+    // A real legacy fallback is not evidence that a current host cannot
+    // negotiate timed withdrawal. Give the same exact scope a few more
+    // read-only timed attempts, but older hosts keep their bounded fallback.
+    ng::Mirror negotiation;
+    CHECK(negotiation.subscription_candidate(0,0)==ng::Op::subscribe_timed&&
+          negotiation.subscription_candidate(3,0)==ng::Op::subscribe&&
+          !negotiation.subscription_candidate(5,0));
+    CHECK(negotiation.apply(own,frame,receipt));
+    CHECK(negotiation.subscription_candidate(5,0)==ng::Op::subscribe_timed&&
+          negotiation.subscription_candidate(5,2)==ng::Op::subscribe_timed&&
+          !negotiation.subscription_candidate(5,3));
+    const ng::Frame accepted_timed{ng::Op::timed_incomplete,scope,2,{}};
+    CHECK(negotiation.apply(own,accepted_timed,receipt+milliseconds(100))&&
+          !negotiation.subscription_candidate(5,1)&&!negotiation.fresh(receipt+milliseconds(101)));
+    ng::Mirror retired;CHECK(retired.apply(own,frame,receipt)&&retired.apply(own,{ng::Op::withdraw,scope,2,{}},receipt+milliseconds(100))&&
+          !retired.subscription_candidate(5,0));
     CHECK(bytes.size()==ng::wire::header+2*ng::wire::row_fixed+ng::wire::row_visual&&bytes[3]==2);
     const ng::Frame timed_sub{ng::Op::subscribe_timed,scope,0,{}};
     CHECK(ng::wire::encode(timed_sub).size()==ng::wire::timed_header);

@@ -30,6 +30,24 @@ int main()try{
     wi.ordinary_stance=true;wi.slot=0;CHECK(!sw::valid(wi)&&sw::hold_name(wi,sw::HoldMotion::idle).empty());
     wi.slot=1;wi.knife=true;wi.phase=sw::Phase::fire2;
     CHECK(sw::matches(sw::action_names(wi,vo::Kind::fire),"cr_all_1_attack_1")&&!sw::matches(sw::action_names(wi,vo::Kind::fire),"cr_all_1_attack_0"));
+    // A queued optional subscription may be ignored during a transient
+    // exact owner-source gap. Retry the same read-only projection a bounded
+    // number of times until an actual compatible receipt, not send success.
+    nc::SubscribeRetry retry;
+    for(auto op:{nc::Op::subscribe,nc::Op::subscribe_timed,nc::Op::subscribe_shots_latest,nc::Op::subscribe_shots}){
+        CHECK(retry.due(op,1000));retry.sent(op,1000);
+        CHECK(!retry.due(op,1699)&&retry.due(op,1700));
+    }
+    retry.observe(nc::Op::snapshot);CHECK(!retry.due(nc::Op::subscribe,1700)&&retry.due(nc::Op::subscribe_timed,1700));
+    retry.observe(nc::Op::timed_snapshot);CHECK(!retry.due(nc::Op::subscribe_timed,1700)&&retry.due(nc::Op::subscribe_shots_latest,1700));
+    retry.observe(nc::Op::shot_receipt);CHECK(!retry.due(nc::Op::subscribe_shots,1700)&&retry.due(nc::Op::subscribe_shots_latest,1700));
+    retry.observe(nc::Op::latest_shot_receipt);CHECK(!retry.due(nc::Op::subscribe_shots_latest,1700));
+    nc::SubscribeRetry latest;latest.observe(nc::Op::latest_shot_receipt);
+    CHECK(!latest.due(nc::Op::subscribe_shots,1000)&&!latest.due(nc::Op::subscribe_shots_latest,1000)&&latest.due(nc::Op::subscribe_timed,1000));
+    nc::SubscribeRetry old_peer;
+    for(unsigned n=0;n<4;++n){const auto at=1000+700*n;CHECK(old_peer.due(nc::Op::subscribe_timed,at));old_peer.sent(nc::Op::subscribe_timed,at);}
+    CHECK(!old_peer.due(nc::Op::subscribe_timed,10000));
+    old_peer.observe(nc::Op::withdraw);CHECK(!old_peer.due(nc::Op::subscribe,10000)&&!old_peer.due(nc::Op::subscribe_shots_latest,10000));
     // Real state with an unavailable local animation is not a fabricated shot.
     nc::Row host{nc::Domain::host,0,0,0,0,body,gun,{vo::Kind::aim,aim,mesh,1000,true},5,{10,20,30},9000};
     nc::Row player{nc::Domain::companion,22,44,55,100,body,gun,{vo::Kind::fire,0,mesh,900,false},0,{10,20,30},9000};

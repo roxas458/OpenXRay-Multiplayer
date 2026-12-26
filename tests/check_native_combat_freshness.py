@@ -12,7 +12,7 @@ assert 'f.source_age_ms.size()!=f.rows.size()' in codec and 'f.source_age_ms.emp
 assert 'width+(timed?2:0)' in codec # old OV9 rows remain byte-identical
 assert 'elapsed_ms<std::uint64_t(view_ttl_ms)-age' in codec and 'fresh_age(view->source_age_ms[i])' in codec
 assert 'stage.timed' in impl and 'native_combat_timed_requested' in state and 'native_combat_timed_requested=false;' in state
-assert end.index('nc::Op::subscribe,scope')<end.index('nc::Op::subscribe_timed,scope')
+assert 'nc::Op::subscribe,nc::Op::subscribe_timed,nc::Op::subscribe_shots_latest,nc::Op::subscribe_shots' in end
 assert 'visual_sampled' in impl and 'native_managed_combat_sampled' in impl and 'frame.source_age_ms.push_back' in impl
 assert 'nc::presentation(f,' in end and 'now<p_->native_combat_received' in end
 assert 'nc::timed_deaths' in codec or 'timed_deaths(' in codec

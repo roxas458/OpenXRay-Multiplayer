@@ -11,7 +11,7 @@ assert 'event.snapshot_sequence!=view->sequence' in codec and 'event.scope.actor
 assert 'if(!event.snapshot_sequence)return true' in codec
 assert 'empty_timed(' in codec and 'return nc::empty_timed(f)' in end
 assert 'shots_disposable' in impl and 'native_combat_latest_shots_requested' in state
-assert end.index('nc::Op::subscribe_shots_latest,scope')<end.index('nc::Op::subscribe_shots,scope')
+assert end.index('nc::Op::subscribe_shots_latest,nc::Op::subscribe_shots')<end.index('native_combat_retry.due(op,now)')
 assert 'send_bytes(peer,encoded,2)' in impl and 'send_bytes(peer,encoded)' in impl
 assert 'latest_shot_prefix' in impl and 'e.channelID!=2' in impl
 assert 'outgoingUnreliableSequenceNumber==UINT16_MAX' in impl and 'e.packet->flags&ENET_PACKET_FLAG_RELIABLE' in impl
@@ -25,3 +25,16 @@ relay=(r/'tests/native_combat_delay.py').read_text()
 assert 'wan150' in relay and 'wan200' in relay and 'old_retransmit' in relay and 'shot_serial == 2' in relay
 assert 'native_combat_delay.py' in (r/'tests/observer_control.cmake').read_text()
 print('NATIVE_COMBAT_CONTINUITY_SOURCE_OK exact timed ownership, snapshot-bound disposable readback, legacy shot shape retained, no stale replay')
+
+# Source continuity: the live ticket pumps the bounded read-only retry; an
+# actual matching accepted snapshot/shot observation ends its own lane, not
+# simply a successfully queued send. Duplicate host negotiation has no old
+# event replay and cannot reset an established cursor or downgrade.
+assert 'class SubscribeRetry final' in codec and 'a.count<4' in codec and 'now-a.at>=700' in codec
+assert 'native_combat_retry.sent(op,now)' in end and 'native_combat_retry.observe(f->op)' in impl
+assert 'native_combat_retry.observe(latest?nc::Op::latest_shot_receipt:nc::Op::shot_receipt)' in impl
+assert 'native_combat_retry={}' in state
+assert '!stage.shots_requested' in impl and '!stage.shots_disposable' in impl
+assert 'if(!combat_sent_)' not in (r/'adapters/openxray16/static_surface_ticket.hpp').read_text()
+assert 'socket_->request_native_combat(offer_,local,grant);' in (r/'adapters/openxray16/static_surface_ticket.hpp').read_text()
+assert 'old_peer.due(nc::Op::subscribe_timed,10000)' in fixture and 'retry.observe(nc::Op::snapshot)' in fixture

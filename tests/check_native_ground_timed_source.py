@@ -31,11 +31,11 @@ ordered(h,'native_guest_visual_current(peer,p,now)','source=ground_owners.find(s
         'stage.timed=stage.timed||f->op==ns::Op::subscribe_timed','native_guest_visual_current(now)', 'native_ground_mirror.apply(own,*f,now)')
 e=read('net/src/native_guest_actor_endpoint.inc')
 ordered(e,'bool Endpoint::request_native_visual_scene','native_guest_actor_view(verified,local,grant)','native_npc_identity::same_owner(*p_->native_visual_scene_request,scope)',
-        'p_->native_ground_mirror.sequence()||p_->native_visual_scene_attempts>=5','std::chrono::milliseconds(700)',
-        'p_->native_visual_scene_attempts<3?ns::Op::subscribe_timed:ns::Op::subscribe','probe_control_room(p_->remote)',
-        'if(!p_->native_visual_scene_request)p_->native_visual_scene_request=scope','++p_->native_visual_scene_attempts',
+        'std::chrono::milliseconds(700)', 'native_ground_mirror.subscription_candidate(p_->native_visual_scene_attempts,p_->native_visual_scene_upgrade_attempts)',
+        'probe_control_room(p_->remote)', 'if(!p_->native_visual_scene_request)p_->native_visual_scene_request=scope',
+        'if(p_->native_ground_mirror.sequence())++p_->native_visual_scene_upgrade_attempts','else ++p_->native_visual_scene_attempts',
         'native_ground_scene_view','native_ground_mirror.fresh(now)','native_guest_visual_current(now)','native_npc_identity::matches(actor,f->scope)')
-state=read('net/src/native_guest_actor_state.inc');assert 'native_visual_scene_requested_at={};native_visual_scene_attempts=0' in state
+state=read('net/src/native_guest_actor_state.inc');assert 'native_visual_scene_requested_at={};native_visual_scene_attempts=0;native_visual_scene_upgrade_attempts=0' in state
 assert 'socket_->request_native_visual_scene(offer_,local,grant);' in read('adapters/openxray16/static_surface_ticket.hpp')
 assert 'if(!visual_scene_sent_)' not in read('adapters/openxray16/static_surface_ticket.hpp')
 fixture=read('tests/native_ground_scene.cpp')
@@ -48,3 +48,7 @@ for phrase in ('actual timed host ground and v3 visual','missing native source e
                'actual complete empty differs from incomplete','late exact ground custody census'):
     assert phrase in party,phrase
 print('NATIVE_GROUND_TIMED_SOURCE_OK explicit same-owner subscription retry, oldest source age and bounded reliable bytes, incomplete preserves actual token history, old OV5 unchanged')
+
+ordered(c,'subscription_candidate(unsigned initial,unsigned upgrade)','if(retired_||timed_)return {}','if(sequence_)return upgrade<3?std::optional<Op>(Op::subscribe_timed):std::nullopt','if(initial>=5)return {}','initial<3?Op::subscribe_timed:Op::subscribe')
+assert 'negotiation.subscription_candidate(5,2)==ng::Op::subscribe_timed' in fixture
+assert '!negotiation.subscription_candidate(5,1)' in fixture and '!retired.subscription_candidate(5,0)' in fixture

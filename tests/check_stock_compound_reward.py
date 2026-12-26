@@ -25,7 +25,7 @@ assert 'detail::matches(scratch.vm,*actual,"b:transfer_money("+v+",a)")' in shap
 assert 'detail::matches(scratch.vm,*actual,"a:give_money("+v+")")' in shape
 owner=read('adapters/openxray16/typed_stock_native.inc')
 inspect=owner[owner.index('std::optional<GraphInspection> inspect_graph('):owner.index('void quarantine(')]
-ordered(inspect,'stock_script_shape::review','Role::root_action','const bool sequence_credit','stock_script_shape::pure_terminal_credit(*shape)','derive_story_sequence','sequence_credit&&(!d->conjunction_source||d->kind!=Kind::finish)','managed_transfer_available','d->reward=MintReward','projected_bags')
+ordered(inspect,'stock_script_shape::review','Role::root_action','const bool sequence_credit','stock_script_shape::pure_terminal_credit(*shape)','derive_story_sequence','sequence_action&&(!d->conjunction_source||d->kind!=Kind::finish)','managed_transfer_available','d->reward=MintReward','projected_bags')
 execute=owner[owner.index('Status execute('):owner.index('bool journal_unchanged(')]
 ordered(execute,'managed_transfer_available','gate().prepare_progress','EffectWindow effect','story->OnReceiveInfo(flag.c_str())','UpdateState()!=terminal','SetTaskState(v->root,terminal,ROOT_TASK_OBJECTIVE)','gate().confirm_progress','gate().claim_reward','managed_transfer_reward','gate().finish')
 assert 'd.outcome_source||(d.conjunction_source&&!flag_only(d.kind))' in execute
@@ -38,7 +38,7 @@ assert '((b.definition.outcome_source||b.definition.conjunction_source)&&!inflig
 assert '(!info_receipt_required(b.definition)||inflight_->progress_confirmed)' in model
 graph=read('adapters/openxray16/stock_dialogue_graph.hpp')
 assert '(!guest&&!n.more_info.empty()&&!n.action.empty())' in graph
-assert '(!n->action.empty()&&(!d.conjunction_source||!d.reward))' in graph
+assert '(!n->action.empty()&&(!d.conjunction_source||(!d.reward&&!d.item_payment)))' in graph
 assert 'n->action!=action||!n->next.empty()||!parity->at(id)' in graph
 fixture=read('tests/typed_stock_quest.cpp')
 assert 'group_credit_receipt' in fixture and 'group_transfer_receipt' in fixture

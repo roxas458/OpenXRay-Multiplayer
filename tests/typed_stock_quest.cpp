@@ -1,4 +1,5 @@
 #include "typed_stock_quest.hpp"
+#include "stock_dialogue_graph.hpp"
 #include "stock_task_marker.hpp"
 #include "stock_task_marker_lookup.hpp"
 #include "managed_pm_reload.hpp"
@@ -1128,6 +1129,61 @@ int main(){
     CHECK(!handoff_no_credit.claim_reward(*handoff_outputs_receipt,handoff_outputs_unpaid.scope,done,*delivered_only)&&handoff_no_credit.finish(*handoff_outputs_receipt,handoff_outputs_unpaid.scope,done,*delivered_only));
     auto handoff_failed_outputs=handoff_outputs_unpaid;handoff_failed_outputs.definition=multi_output_fail;handoff_failed_outputs.definition.item_payment=handoff_outputs_unpaid.definition.item_payment;
     CHECK(!tq::valid(handoff_failed_outputs)); // no item debit for a failure branch
+
+    // Actual original compound same-root turn-in: the exact terminal
+    // member phrase supplies every missing AND flag, hands one real item
+    // to the ordinary NPC, emits the selected original stock outputs and
+    // may carry the existing one exact finite currency credit.
+    namespace sd=stock_dialogue;
+    auto group_handoff_paid=compound;group_handoff_paid.definition=grouped_multi_output;
+    group_handoff_paid.definition.item_payment=compound.definition.item_payment;group_handoff_paid.definition.reward=compound.definition.reward;
+    CHECK(tq::valid(group_handoff_paid)&&tq::info_receipt_required(group_handoff_paid.definition));
+    const auto& group_handoff_d=group_handoff_paid.definition;
+    const sd::Graph group_handoff_graph{group_handoff_d.dialogue,"",0,{}, {}, {},{
+        {group_handoff_d.phrase,"Original turn in",group_handoff_d.label,group_handoff_d.have,group_handoff_d.lacks,{},group_handoff_d.give_info,{},false,
+         group_handoff_d.item_payment->action,"",{"group_other"}}}};
+    const sd::Frame group_handoff_frame{group_handoff_paid.scope,group_handoff_graph,group_handoff_paid.journal,group_handoff_paid.bags,{"0"},
+        {{"0",group_handoff_d}}, {},"Guide",{{"world_ready",true},{"old_info",false}}};
+    CHECK(sd::valid(group_handoff_frame));sd::Session group_handoff_session;
+    auto group_handoff_choice=group_handoff_session.begin(group_handoff_frame,now);CHECK(group_handoff_choice);
+    const auto group_handoff_step=group_handoff_session.choose(group_handoff_frame,group_handoff_choice->token,"0",now);
+    CHECK(group_handoff_step&&group_handoff_step->quest&&tq::same_definition(*group_handoff_step->quest,group_handoff_d)&&!group_handoff_session.active());
+    auto group_handoff_changed=group_handoff_frame;group_handoff_changed.graph.nodes.front().more_info={"different"};
+    CHECK(!sd::valid(group_handoff_changed));
+    group_handoff_changed=group_handoff_frame;group_handoff_changed.graph.nodes.front().action="unreviewed_transfer";CHECK(!sd::valid(group_handoff_changed));
+    auto group_handoff_progress=group_handoff_paid;group_handoff_progress.definition.kind=tq::Kind::progress;
+    group_handoff_progress.definition.completion.additional.push_back("later_required");group_handoff_progress.definition.reward.reset();
+    group_handoff_progress.definition.outcome_source.reset();group_handoff_progress.definition.outcome_additions.clear();
+    CHECK(tq::group_result(group_handoff_progress.definition)==tq::Kind::progress&&!tq::valid(group_handoff_progress)); // never pay or transfer for partial AND
+    tq::Gate group_handoff_gate;auto group_handoff_offer=group_handoff_gate.publish(group_handoff_paid,now);CHECK(group_handoff_offer);
+    auto group_handoff_receipt=group_handoff_gate.take(group_handoff_offer->token,group_handoff_paid,now);CHECK(group_handoff_receipt);
+    CHECK(!group_handoff_gate.prepare_progress(*group_handoff_receipt,group_before));
+    CHECK(group_handoff_gate.begin_handoff(*group_handoff_receipt,group_handoff_paid,now));
+    CHECK(!group_handoff_gate.prepare_progress(*group_handoff_receipt,group_before));
+    CHECK(!group_handoff_gate.claim_handoff(*group_handoff_receipt,group_handoff_paid.scope,granted(),*delivered_only,wrong_delivery,now));
+    CHECK(group_handoff_gate.claim_handoff(*group_handoff_receipt,group_handoff_paid.scope,granted(),*delivered_only,delivered,now));
+    CHECK(group_handoff_gate.prepare_progress(*group_handoff_receipt,group_before)&&!group_handoff_gate.claim_reward(*group_handoff_receipt,group_handoff_paid.scope,done,*delivered_only));
+    CHECK(group_handoff_gate.confirm_progress(*group_handoff_receipt,group_handoff_paid.scope,done,*delivered_only,grouped_multi_after));
+    const auto group_handoff_reward=group_handoff_gate.claim_reward(*group_handoff_receipt,group_handoff_paid.scope,done,*delivered_only);
+    CHECK(group_handoff_reward&&group_handoff_reward->from_contact&&group_handoff_reward->amount==500);
+    CHECK(!group_handoff_gate.claim_reward(*group_handoff_receipt,group_handoff_paid.scope,done,*delivered_only));
+    CHECK(group_handoff_gate.finish(*group_handoff_receipt,group_handoff_paid.scope,done,*final_paid)&&!group_handoff_gate.take(group_handoff_offer->token,group_handoff_paid,now));
+    tq::Gate group_handoff_partial;group_handoff_offer=group_handoff_partial.publish(group_handoff_paid,now);CHECK(group_handoff_offer);
+    group_handoff_receipt=group_handoff_partial.take(group_handoff_offer->token,group_handoff_paid,now);CHECK(group_handoff_receipt&&group_handoff_partial.begin_handoff(*group_handoff_receipt,group_handoff_paid,now));
+    CHECK(group_handoff_partial.claim_handoff(*group_handoff_receipt,group_handoff_paid.scope,granted(),*delivered_only,delivered,now));
+    CHECK(group_handoff_partial.prepare_progress(*group_handoff_receipt,group_before));
+    CHECK(!group_handoff_partial.confirm_progress(*group_handoff_receipt,group_handoff_paid.scope,done,*delivered_only,group_after)&&group_handoff_partial.poisoned()); // no fake outcome after only dialogue flags
+    CHECK(!group_handoff_partial.claim_reward(*group_handoff_receipt,group_handoff_paid.scope,done,*delivered_only));
+    auto group_handoff_no_credit=compound;group_handoff_no_credit.definition=group_finish;
+    group_handoff_no_credit.definition.item_payment=compound.definition.item_payment;CHECK(tq::valid(group_handoff_no_credit)); // no stock output or wallet effect
+    auto pure_handoff_frame=group_handoff_frame;pure_handoff_frame.effects.at("0")=group_handoff_no_credit.definition;
+    CHECK(sd::valid(pure_handoff_frame));
+    tq::Gate group_handoff_unpaid_gate;group_handoff_offer=group_handoff_unpaid_gate.publish(group_handoff_no_credit,now);CHECK(group_handoff_offer);
+    group_handoff_receipt=group_handoff_unpaid_gate.take(group_handoff_offer->token,group_handoff_no_credit,now);CHECK(group_handoff_receipt&&group_handoff_unpaid_gate.begin_handoff(*group_handoff_receipt,group_handoff_no_credit,now));
+    CHECK(group_handoff_unpaid_gate.claim_handoff(*group_handoff_receipt,group_handoff_no_credit.scope,granted(),*delivered_only,delivered,now));
+    CHECK(group_handoff_unpaid_gate.prepare_progress(*group_handoff_receipt,group_before));
+    CHECK(group_handoff_unpaid_gate.confirm_progress(*group_handoff_receipt,group_handoff_no_credit.scope,done,*delivered_only,group_after));
+    CHECK(!group_handoff_unpaid_gate.claim_reward(*group_handoff_receipt,group_handoff_no_credit.scope,done,*delivered_only)&&group_handoff_unpaid_gate.finish(*group_handoff_receipt,group_handoff_no_credit.scope,done,*delivered_only));
 
     // The second reviewed kind has its own exact receipt; a medkit receipt
     // must not satisfy a bandage objective, even at the same native ID/birth.

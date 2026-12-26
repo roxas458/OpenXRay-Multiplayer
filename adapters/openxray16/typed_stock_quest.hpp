@@ -329,7 +329,7 @@ inline bool valid(const Definition& d){
     const bool story=story_only(d.kind),disable=d.kind==Kind::story_disable,replace=d.kind==Kind::story_replace,sequence=d.kind==Kind::story_sequence;
     const bool compound=bool(d.conjunction_source),group=sequence||compound;
     if(bool(d.replacement)!=replace||group!=!d.story_additions.empty()||d.story_additions.size()>=story_give_limit||d.outcome_additions.size()>=task_signal_limit||
-       (compound&&(story||d.kind==Kind::grant||d.symbolic_effect||d.item_payment||
+       (compound&&(story||d.kind==Kind::grant||d.symbolic_effect||(d.item_payment&&d.kind!=Kind::finish)||
          (d.reward&&(d.kind!=Kind::finish||d.reward->to_contact))||!valid(*d.conjunction_source))))return false;
     if(group){
         const auto& primary=compound?d.conjunction_source:d.story_info;

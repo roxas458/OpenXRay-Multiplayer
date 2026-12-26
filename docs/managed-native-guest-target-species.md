@@ -82,3 +82,40 @@ ammunition after the already-paid flight. Reject unproven aliases,
 control/override, penetrating wounds, absent death-init or callbacks.
 No native runtime validation or arbitrary original creature support is
 claimed.
+
+## Ordinary native Snork/Pseudodog targets
+
+The exact direct factory classes `CSnork/CLSID_AI_SNORK` and
+`CAI_PseudoDog/CLSID_AI_DOG_BLACK` also inherit the stock ordinary
+`CBaseMonster` Hit/HitSignal/PHHit/condition and Die path and use the
+same original direct `CSE_ALifeMonsterBase` factory. Their original
+state managers inherit the same native critical finalization but these
+classes have additional special native motions/controllers, so their
+existing native incoming condition/death lane is now enabled only
+for the exact original native state-manager C++ instance in an
+ordinary rest, locomotion, stationary melee, panic locomotion or
+already-hit ordinary state. The current native animation must be an
+actual ordinary stand, turn, walk, run, damaged locomotion or
+stationary attack, never a threaten, jump, psy or other special
+motion. An armed Snork threaten request, captured controller,
+triple animation, actual jump/animation movement controller,
+script/override or externally controlled object are excluded.
+
+The existing exact direct native target owner/CSE/current scene,
+no-story/no-original-combat-callback, skin/no-wound/native FX,
+physical corpse, ALife membership and final durable attribution
+requirements apply without broadening the shared receiver. A derived
+psy-dog or script-factory alias is not this original native class.
+The exact later paid flight still does not debit the source again.
+
+The new read-only pinned source regression
+`tests/check_managed_ordinary_special_mutant_targets.py` verifies the
+original factories, absence of overriding native damage/death and
+ordinary state manager, real stock ordinary motion definitions and
+special-state/controller exclusion. Manual Windows gameplay acceptance
+must distinguish ordinary admitted stock skin/no-wound hit and native
+terminal corpse from a blocked special/jump/psy/controlled state,
+check canonical HP and stock ALife corpse witness, and verify that
+the already-paid flight's source ammunition is unchanged at impact.
+No runtime compilation or special attack, penetrating wound, generic
+creature or original whole-campaign support is claimed.

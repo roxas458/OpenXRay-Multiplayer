@@ -144,6 +144,16 @@ public:
         else {last_complete_=f.rows;view_=std::make_shared<const Frame>(f);}
         return true;
     }
+    // A real legacy snapshot confirms the old lane, not the absence of
+    // newer support. After initial fallback, permit a separate bounded
+    // timed upgrade on this owner. An actual timed snapshot/incomplete or
+    // terminal withdrawal stops negotiation. No token/lifetime is renewed.
+    std::optional<Op> subscription_candidate(unsigned initial,unsigned upgrade)const noexcept{
+        if(retired_||timed_)return {};
+        if(sequence_)return upgrade<3?std::optional<Op>(Op::subscribe_timed):std::nullopt;
+        if(initial>=5)return {};
+        return initial<3?Op::subscribe_timed:Op::subscribe;
+    }
     std::uint32_t sequence()const noexcept{return sequence_;}
     const View& view()const noexcept{return view_;}
     View fresh(Clock::time_point now)const{

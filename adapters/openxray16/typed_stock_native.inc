@@ -602,13 +602,16 @@ bool current_outcome_sources(const Definition& d,CActor& story,bool applied){
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
 // Before the first irreversible native promotion, and again before
 // claiming the actual delivered NPC receipt, prove that all original
-// terminal flags are still absent, pure and fit the canonical info store.
+// compound dialogue and stock output flags are still absent, pure and fit
+// the complete canonical info store.
 // This is an inspection only, never a receipt or a write permission.
 bool handoff_outputs_preflight(const Definition& d,CActor& story){
-    if(!d.outcome_source)return true;
-    if(!callbacks_clear(story)||!stock_story_queue_idle(story)||!current_outcome_sources(d,story,false))return false;
+    if(!d.outcome_source&&!d.conjunction_source)return true;
+    if(!callbacks_clear(story)||!stock_story_queue_idle(story)||
+       (d.conjunction_source&&(!(current_story_source(d.give_info)==d.conjunction_source)||!current_story_additions(d)))||
+       (d.outcome_source&&!current_outcome_sources(d,story,false)))return false;
     const auto flags=canonical_info(story);const auto rows=canonical_info_rows(story);
-    return flags&&rows&&rows->size()+1+outcome_count(d)<=8192&&progress_before(d,*flags);
+    return flags&&rows&&rows->size()+1+d.story_additions.size()+outcome_count(d)<=8192&&progress_before(d,*flags);
 }
 #endif
 // Re-read every actual active native root, both ordered dormant terminal
@@ -910,6 +913,16 @@ std::optional<HandoffSupply> handoff_supply(const stock_script_shape::Plan& p){
     }
 }
 
+// Re-review the entire original direct transfer (and at most its existing
+// finite native credit) against the exact retained original definition.
+// This neither invokes the Lua prototype nor substitutes a stock item ID.
+bool exact_handoff_action(const Definition& d,const std::string& action,const stock_script_shape::Plan& p){
+    const auto supply=handoff_supply(p);
+    return d.item_payment&&action==d.item_payment->action&&supply&&supply->kind==d.item_payment->plan.kind&&
+        bool(p.money)==bool(d.reward)&&(!d.reward||(p.money==d.reward->amount&&p.money_transfer==d.reward->from_contact&&
+        !p.to_contact&&!d.reward->to_contact&&d.reward->action==action));
+}
+
 struct EffectWindow{
     bool previous=effect_window;
     EffectWindow(){effect_window=true;}
@@ -1026,19 +1039,23 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                 (!shape->info_give->disable||!shape->money)&&(!shape->money||(!shape->info_give->returned&&n.next.empty()));
             const bool pair=!n.info.empty()&&!n.disable.empty();
             const bool sequence=!n.more_info.empty();
-            // The pinned two-speaker helper applies XML TransferInfo before
-            // the action. Only a reviewed direct finite member credit may
-            // follow a complete native compound task; no item or fee.
+            // The pinned two-speaker helper applies the original XML give
+            // list and its exact terminal action. The closed direct member
+            // credit or genuine medkit/bandage NPC transfer is the only
+            // reviewed group action, never a fee or arbitrary local Lua.
             const bool sequence_credit=sequence&&!n.action.empty()&&n.next.empty()&&roles->at(n.id)&&
                 shape&&stock_script_shape::pure_terminal_credit(*shape);
+            const bool sequence_handoff=sequence&&!n.action.empty()&&n.next.empty()&&roles->at(n.id)&&
+                shape&&handoff_supply(*shape);
+            const bool sequence_action=sequence_credit||sequence_handoff;
             const bool disable=!n.disable.empty()||(direct_info&&shape->info_give->disable);
             const auto& info=direct_info?shape->info_give->id:(disable&&!pair?n.disable:n.info);
             if(!info.empty()){
                 CGameTask* root=nullptr;
-                auto d=sequence?((n.action.empty()||sequence_credit)&&n.disable.empty()?derive_story_sequence(frame.graph.id,n.id,n.info,n.more_info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root):std::nullopt):
+                auto d=sequence?((n.action.empty()||sequence_action)&&n.disable.empty()?derive_story_sequence(frame.graph.id,n.id,n.info,n.more_info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root):std::nullopt):
                     pair?(n.action.empty()?derive_story_pair(frame.graph.id,n.id,n.info,n.disable,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view):std::nullopt):
                     derive_info(frame.graph.id,n.id,info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root,disable);
-                if(!d||(sequence_credit&&(!d->conjunction_source||d->kind!=Kind::finish)))continue;
+                if(!d||(sequence_action&&(!d->conjunction_source||d->kind!=Kind::finish)))continue;
                 if(direct_info){
                     d->info_action=InfoAction{n.action,shape->info_give->id,shape->info_give->returned,shape->info_give->disable};
                 }
@@ -1153,8 +1170,10 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         if(d.conjunction_source){
             const auto checked=GEnv.ScriptEngine?stock_script_shape::review(GEnv.ScriptEngine->lua(),d.reward->action,
                 stock_script_shape::Role::root_action):std::nullopt;
-            if(!checked||!stock_script_shape::pure_terminal_credit(*checked)||checked->money!=d.reward->amount||
-               checked->money_transfer!=d.reward->from_contact||d.reward->to_contact||!exclusive.clean()){
+            if(!checked||(d.item_payment?!exact_handoff_action(d,d.reward->action,*checked):
+                (!stock_script_shape::pure_terminal_credit(*checked)||checked->money!=d.reward->amount||
+                 checked->money_transfer!=d.reward->from_contact||d.reward->to_contact))||!exclusive.clean()){
+                if(d.item_payment){quarantine(receipt);return Status::requires_recovery;}
                 gate().deny_unstarted(receipt);return Status::stale;
             }
         }
@@ -1177,6 +1196,13 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
 #else
         gate().deny_unstarted(receipt);return Status::personal_effect_unavailable;
 #endif
+    }
+    if(d.conjunction_source&&d.item_payment&&!d.reward){
+        const auto checked=GEnv.ScriptEngine?stock_script_shape::review(GEnv.ScriptEngine->lua(),d.item_payment->action,
+            stock_script_shape::Role::root_action):std::nullopt;
+        if(!checked||!exact_handoff_action(d,d.item_payment->action,*checked)||!exclusive.clean()){
+            quarantine(receipt);return Status::requires_recovery;
+        }
     }
     // A grant's stock Load would resolve its named icon by an asserting
     // lookup. Verify the same exact installed source and rectangle again
@@ -1250,18 +1276,14 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     }
     if(d.kind==Kind::story_sequence||d.conjunction_source){
         before_sequence_info=canonical_info_rows(*story);
-        if(!before_sequence_info||before_sequence_info->size()+1+d.story_additions.size()+outcome_count(d)>8192){
-            gate().deny_unstarted(receipt);return Status::stale;
-        }
+        if(!before_sequence_info||before_sequence_info->size()+1+d.story_additions.size()+outcome_count(d)>8192)return outcome_preflight_failure();
         if(d.conjunction_source){
             before_story_tasks=Level().GameTaskManager().OXRMP_TaskRows();
             before_story_markers=story_markers(); // all markers remain unchanged until actual SetTaskState
             if(!before_story_tasks||!before_story_markers||!v->root||!before_xml||
                !(current_story_source(d.give_info)==d.conjunction_source)||!current_story_additions(d)||
                !metadata::loaded_task(*v->root,*before_xml,d.map)||!callbacks_clear(*story)||!stock_story_queue_idle(*story)||
-               !exclusive.clean()){
-                gate().deny_unstarted(receipt);return Status::stale;
-            }
+               !exclusive.clean())return outcome_preflight_failure();
         }
     }
     if(info_receipt_required(d)){
@@ -1316,7 +1338,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         if(all)for(const auto& addition:d.story_additions)if(!apply(addition.flag,addition.source)){all=false;break;}
         if(!all){
             if(started){quarantine(receipt);return Status::requires_recovery;}
-            gate().deny_unstarted(receipt);return Status::stale;
+            return outcome_preflight_failure();
         }
         expected_sequence_info=std::move(expected);
     }else if(d.kind==Kind::story_replace){
@@ -1469,8 +1491,9 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         if(d.conjunction_source){
             const auto checked=GEnv.ScriptEngine?stock_script_shape::review(GEnv.ScriptEngine->lua(),d.reward->action,
                 stock_script_shape::Role::root_action):std::nullopt;
-            if(!checked||!stock_script_shape::pure_terminal_credit(*checked)||checked->money!=d.reward->amount||
-               checked->money_transfer!=d.reward->from_contact||d.reward->to_contact||!exclusive.clean()){
+            if(!checked||(d.item_payment?!exact_handoff_action(d,d.reward->action,*checked):
+                (!stock_script_shape::pure_terminal_credit(*checked)||checked->money!=d.reward->amount||
+                 checked->money_transfer!=d.reward->from_contact||d.reward->to_contact))||!exclusive.clean()){
                 // The original native root/flags already changed; never
                 // pay a rebound callback or abandon a partly committed job.
                 quarantine(receipt);return Status::requires_recovery;
@@ -1588,12 +1611,13 @@ bool recheck_handoff_source(const DeferredHandoff& p,const gs::HostActorView& ho
     if(!(*graph==p.visit.graph)||reads!=p.visit.info_reads||eligible!=p.visit.eligible||reviewed!=p.visit.reviewed)return false;
     const auto* node=graph->get(d.phrase);if(!node||!node->next.empty()||node->action!=d.item_payment->action)return false;
     const auto shape=stock_script_shape::review(GEnv.ScriptEngine->lua(),node->action,stock_script_shape::Role::root_action);
-    const auto supply=shape?handoff_supply(*shape):std::nullopt;
-    if(!supply||supply->kind!=d.item_payment->plan.kind||bool(shape->money)!=bool(d.reward))return false;
-    if(d.reward&&(shape->money!=d.reward->amount||shape->money_transfer!=d.reward->from_contact||
-       shape->to_contact||d.reward->to_contact||d.reward->action!=node->action))return false;
+    if(!shape||!exact_handoff_action(d,node->action,*shape))return false;
+    // A physical handoff may accompany only the whole original same-root
+    // AND completion, never a discounted first flag or a new guessed task.
+    if(bool(d.conjunction_source)!=!node->more_info.empty())return false;
     CGameTask* exact_root=nullptr;const auto& raw=(node->id=="0"&&!graph->caption.empty())?graph->caption:node->text;
-    auto fresh=derive_info(graph->id,node->id,node->info,node->label,node->text,raw,node->have,node->lacks,*g_actor,journal,exact_root);
+    auto fresh=d.conjunction_source?derive_story_sequence(graph->id,node->id,node->info,node->more_info,node->label,node->text,raw,node->have,node->lacks,*g_actor,journal,exact_root):
+        derive_info(graph->id,node->id,node->info,node->label,node->text,raw,node->have,node->lacks,*g_actor,journal,exact_root);
     if(!fresh||exact_root!=p.terminal.root)return false;
     fresh->item_payment=d.item_payment;fresh->reward=d.reward;
     return tq::same_definition(*fresh,d)&&known==canonical_info(*g_actor);
@@ -1857,7 +1881,7 @@ bool waiting_handoff_output_queue(Endpoint& endpoint,const observer_control::Lea
     const Delivery& delivered,const stock_quest::Window& exclusive){
     if(!handoff()||handoff()->final||!handoff()->lease.same_lifetime(lease)||Clock::now()>=handoff()->deadline||!exclusive.clean())return false;
     const auto& p=*handoff();const auto& old=p.terminal.proof;
-    if(!old.definition.outcome_source||!old.definition.item_payment||!matches_delivery(*old.definition.item_payment,old.scope,delivered)||
+    if((!old.definition.outcome_source&&!old.definition.conjunction_source)||!old.definition.item_payment||!matches_delivery(*old.definition.item_payment,old.scope,delivered)||
        !g_actor||g_actor!=p.terminal.story||!callbacks_clear(*g_actor))return false;
     const auto original=endpoint.native_guest_dialogue_deferred(lease);
     return original&&nd::same_request(*original,p.request)&&!stock_story_queue_idle(*g_actor);
@@ -1913,9 +1937,11 @@ void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const 
                     if(unchanged&&waiting_handoff_output_queue(endpoint,lease,arrived,exclusive))return;
                     if(!unchanged||!recheck_handoff_source(*handoff(),*host,*journal,*gb,ticket,current)||!exclusive.clean()){
                         // The provider may already own a genuine delivered
-                        // receipt; if the issued ACK aged during readback,
-                        // simply recheck that same receipt on a fresh frame.
-                        if(waiting_handoff_ack(endpoint,lease))return;
+                        // receipt; if the issued ACK aged or a stock event
+                        // arrived during readback, recheck only that same
+                        // delivered receipt on a later current frame.
+                        if(waiting_handoff_ack(endpoint,lease)||
+                           (unchanged&&waiting_handoff_output_queue(endpoint,lease,arrived,exclusive)))return;
                         fail_handoff();
                     }else{
                         const auto& s=host->scope;
@@ -1938,6 +1964,7 @@ void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const 
                             }
                             if(waiting_handoff_output_queue(endpoint,lease,arrived,exclusive))return;
                             if(!g_actor||g_actor!=handoff()->terminal.story||!handoff_outputs_preflight(old.definition,*g_actor)||!exclusive.clean()){
+                                if(waiting_handoff_ack(endpoint,lease)||waiting_handoff_output_queue(endpoint,lease,arrived,exclusive))return;
                                 fail_handoff();return;
                             }
                             const auto current_request=endpoint.native_guest_dialogue_deferred(lease);

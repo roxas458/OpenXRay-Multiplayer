@@ -69,9 +69,9 @@ if len(sys.argv)>2:
     b=Path(sys.argv[2]).read_bytes()
     assert len(b)==52108 and hashlib.sha1(b).hexdigest()=='240686a7a7056b5284f03ba89011addbe38f6bf7'
     assert hashlib.sha256(b).hexdigest()=='9b3aa18f0c7b6458cc48e70888d382c355aae92f883421c04fded4b674b220a2' and fnv(b)==0xfe1c51a020eb38c5
-    chunks=dict(re.findall(r'std::string_view (\w+)=R"LUA\((.*?)\)LUA";',adapter,re.S));chunks.update(dict(re.findall(r'std::string_view (\w+)="([^"]*)";',adapter)));assert len(chunks)==15
+    chunks=dict(re.findall(r'std::string_view (\w+)=R"LUA\((.*?)\)LUA";',adapter,re.S));chunks.update(dict(re.findall(r'std::string_view (\w+)="([^"]*)";',adapter)));assert len(chunks)==16
     inserts=[(int(off),int(ctx,16),name,bool(pulse)) for off,ctx,name,pulse in re.findall(r'\{(\d+),UINT64_C\((0x[0-9a-f]+)\),(\w+)(,true)?\}',adapter)]
-    assert len(inserts)==13
+    assert len(inserts)==14
     for off,ctx,name,_ in inserts:assert fnv(b[off-16:off+16])==ctx and name in chunks
     for pulses in (False,True):
         selected=[i for i in inserts if pulses or not i[3]]
@@ -82,15 +82,21 @@ if len(sys.argv)>2:
             assert b'local cover, oxrmp_pulse_roster = oxrmp_observe_update_cover(self, function() return self:get_nearest_cover() end)' in transformed
             call=b'level.oxrmp_original_surge_telepatic(roster, oxrmp_surge_serial, power)'
             outer=b'oxrmp_observe_repeat_pulse(self, oxrmp_pulse_roster, self.hitFactor, h.type)'
-            assert transformed[:transformed.index(call)].count(b'\n')+1==353
-            assert transformed[:transformed.index(outer)].count(b'\n')+1==806
+            assert transformed[:transformed.index(call)].count(b'\n')+1==354
+            assert transformed[:transformed.index(outer)].count(b'\n')+1==846
             actual_sites={
-                b'level.oxrmp_original_first_wave_birth(oxrmp_wave_birth_serial':381,
-                b'oxrmp_note_wave_birth(self, oxrmp_prior_wave_phase':638,
-                b'level.oxrmp_original_first_wave_observation(roster or':394,
-                b'oxrmp_observe_first_wave(self, wave, oxrmp_pulse_roster':820,
-                b'level.oxrmp_original_first_wave_end(w.serial)':402,
-                b'oxrmp_note_wave_end(self) end':277
+                b'level.oxrmp_original_first_wave_birth(oxrmp_wave_birth_serial':382,
+                b'oxrmp_note_wave_birth(self, oxrmp_prior_wave_phase':676,
+                b'level.oxrmp_original_first_wave_observation(roster or':395,
+                b'oxrmp_observe_first_wave(self, wave, oxrmp_pulse_roster':860,
+                b'level.oxrmp_original_first_wave_end(w.serial)':403,
+                b'oxrmp_note_wave_end(self) end':277,
+                b'level.oxrmp_original_final_wave_birth(oxrmp_final_serial':421,
+                b'oxrmp_note_final_birth(self, oxrmp_prior_wave_phase':700,
+                b'level.oxrmp_original_final_wave_observation(roster or':432,
+                b'oxrmp_observe_final_wave(self, wave, oxrmp_pulse_roster':861,
+                b'level.oxrmp_original_final_wave_end(w.serial)':440,
+                b'oxrmp_note_final_wave_end(self) end':278
             }
             for term,line in actual_sites.items():
                 assert transformed.count(term)==1 and transformed[:transformed.index(term)].count(b'\n')+1==line
@@ -119,7 +125,7 @@ assert 'pulses||!item.pulse' in adapter and 'if(!use(item))continue' in adapter
 assert "type(original_power) ~= 'function'" in adapter and 'manager ~= atmosfear' in adapter and 'manager.hit_power ~= original_power' in adapter
 assert 'manager.atmosfear, factor/50, pulse_type' in adapter and 'level.oxrmp_original_surge_telepatic(roster, oxrmp_surge_serial, power)' in adapter
 assert 'oxrmp_observe_repeat_pulse(self, oxrmp_pulse_roster, self.hitFactor, h.type)' in adapter
-assert 'repeat_native_line=353,repeat_update_line=806' in adapter
+assert 'repeat_native_line=354,repeat_update_line=846' in adapter
 assert 'lua_getstack(vm,depth,&frame)' in native and 'lua_getinfo(vm,"Sl",&frame)' in native and 'frame.currentline!=native_call_line' in native
 assert 'frame.currentline==update_call_line' in native and 'exact_original_surge_callsite(original_surge_task::repeat_native_line,original_surge_task::repeat_update_line)' in native
 assert 'observe_original_surge_roster(manifest,0.,false' in native and 'observe_original_surge_roster(manifest,nearest,true' in native
@@ -133,7 +139,7 @@ ordered(adapter,'local oxrmp_wave_phase = nil','old.manager == manager and old.s
     'oxrmp_unprotected_surge_wave(manager.atmosfear)','level.oxrmp_original_first_wave_observation','manager.started or not manager.finished',
     'level.oxrmp_original_first_wave_end')
 assert 'return 2.5' in adapter and 'manager.hit_power ~= original_power' in adapter
-assert 'wave_birth_native_line=381,wave_birth_update_line=638,wave_plane_native_line=394,wave_plane_update_line=820,wave_end_native_line=402,wave_end_update_line=277' in adapter
+assert 'wave_birth_native_line=382,wave_birth_update_line=676,wave_plane_native_line=395,wave_plane_update_line=860,wave_end_native_line=403,wave_end_update_line=277' in adapter
 assert 'wave_ended,true' in adapter and 'wave_phase,true' in adapter and 'wave_born,true' in adapter and 'wave_observed,true' in adapter
 birth=native[native.index('inline bool original_first_wave_birth('):native.index('inline int original_first_wave_observation(')]
 ordered(birth,'exact_original_surge_callsite(original_surge_task::wave_birth_native_line','installed_config_exact()','original_surge_party_active()!=1',
@@ -144,7 +150,7 @@ ordered(first,'exact_original_surge_callsite(original_surge_task::wave_plane_nat
     'WaveOwner owner{pose.member','sr::Guest::outside','book.observe_guest(owner,actual_z,cover)','book.eligible(owner,plane)',
     'Kind::original_first_wave','native_guest_host_runtime::apply_scripted_emission','book.settle(owner,plane,result)')
 assert 'first_wave_ledger().fault(pulse)' in first and 'managed_emission_fault' in first
-end=native[native.index('inline bool original_first_wave_end('):native.index('inline int scripted_emission_health_pulse(')]
+end=native[native.index('inline bool original_first_wave_end('):native.index('inline bool original_final_wave_birth(')]
 ordered(end,'exact_original_surge_callsite(original_surge_task::wave_end_native_line','Level().IsServer()','first_wave_book().end(',
     'private_route_native::scene_serial(g_pGameLevel),se::native_load_serial()')
 book=read('adapters/openxray16/managed_scripted_first_wave.hpp')
@@ -159,3 +165,50 @@ recovery=read('adapters/openxray16/party_rollback_runtime.inc')
 assert 'first_wave_book().checkpoint_blocked()' in recovery and 'first_wave_book().reset_stock_world()' in recovery
 assert 'def("oxrmp_original_first_wave_birth"' in patch and 'def("oxrmp_original_first_wave_observation"' in patch and 'def("oxrmp_original_first_wave_end"' in patch
 print('ORIGINAL_FIRST_WAVE_SOURCE_OK actual original phase/Play/plane, independently armed per-member stage, exact 2.5 unprotected V6 effect, durable checkpoint fence; no final survival claim')
+
+# Original final stage: actual birth and playing plane, current exact source,
+# independent personal shelter. An unresolved real crossing is a durable
+# history fence, not a native damage/kill callback or fabricated rollback.
+ordered(adapter,'local oxrmp_final_state = nil','prior >= 168','phase - prior > 2',
+        'manager.blowout_waves[2]','wave.inited_time ~= tick','oxrmp_final_wave_enabled(manager.atmosfear)',
+        'level.oxrmp_original_final_wave_birth','w.stages ~= manager.stages','w.wave ~= wave',
+        'level.oxrmp_original_final_wave_observation','level.oxrmp_original_final_wave_end')
+assert 'final_birth_native_line=421,final_birth_update_line=700,final_plane_native_line=432,final_plane_update_line=861,final_end_native_line=440,final_end_update_line=278' in adapter
+assert 'final_born,true' in adapter and 'if k == 2 then oxrmp_observe_final_wave' in adapter
+final_birth=native[native.index('inline bool original_final_wave_birth('):native.index('inline int original_final_wave_observation(')]
+ordered(final_birth,'exact_original_surge_callsite(original_surge_task::final_birth_native_line','installed_config_exact()',
+        'original_surge_party_active()!=1','WaveBirth birth','Level().GetGameTime()','final_wave_book().born(birth)')
+final=native[native.index('inline int original_final_wave_observation('):native.index('inline bool original_final_wave_end(')]
+ordered(final,'exact_original_surge_callsite(original_surge_task::final_plane_native_line','installed_config_exact()',
+        'original_surge_party_active()!=1','WavePlane plane','book.observe_plane(plane)',
+        'observe_original_surge_roster(manifest,0.,false','source_current()','sr::Guest::conditional_unknown',
+        'WaveOwner owner{pose.member','book.observe_guest(owner,actual_z,cover)','FinalWaveDecision::sheltered',
+        'FinalWaveDecision::unresolved_survival','unresolved_final_survival(plane.world.load)','managed_emission_fault')
+assert not any(x in final for x in ('apply_scripted_emission(', 'ChangeHealth(', '->Die(', '->Hit(', 'managed_death('))
+final_end=native[native.index('inline bool original_final_wave_end('):native.index('inline int scripted_emission_health_pulse(')]
+ordered(final_end,'exact_original_surge_callsite(original_surge_task::final_end_native_line','Level().IsServer()',
+        'final_wave_book().end(', 'private_route_native::scene_serial(g_pGameLevel),se::native_load_serial()')
+final_book=read('adapters/openxray16/managed_scripted_final_wave.hpp')
+ordered(final_book,'bool born(','b.previous_phase>=168','b.phase<168||b.phase>170','b.phase-b.previous_phase>2',
+        'bool observe_plane(','p.z!=expected','consecutive_=plane_&&!gap_','FinalWaveDecision observe_guest(',
+        'if(z>plane_->z-.02f)return D::none','row->spent','row->owner.same_body(owner)&&owner.step>=row->owner.step&&consecutive_',
+        'if(!current)row->armed=false','held_.store(true,std::memory_order_release)',
+        'row->spent=true;row->armed=false','cover==WaveCover::unconditional?D::sheltered:D::unresolved_survival','bool end(')
+assert 'held_.load(std::memory_order_acquire)' in final_book and 'held_.store(false,std::memory_order_release)' in final_book
+ledger=read('adapters/openxray16/managed_scripted_emission.hpp')
+ordered(ledger,'void unresolved_final_survival(', 'load==native_load_serial()', 'store(load,std::memory_order_release)',
+        'bool final_survival_faulted_history(', 'load(std::memory_order_acquire)', 'return fault&&(!load||load<=fault)',
+        'checkpoint_faulted()', 'final_survival_faulted_history(load)')
+assert 'final_wave_book().checkpoint_blocked()' in recovery and 'final_wave_book().reset_stock_world()' in recovery
+assert 'def("oxrmp_original_final_wave_birth"' in patch and 'def("oxrmp_original_final_wave_observation"' in patch and 'def("oxrmp_original_final_wave_end"' in patch
+assert 'FinalWaveDecision::sheltered' in fixture and 'FinalWaveDecision::unresolved_survival' in fixture
+print('ORIGINAL_FINAL_WAVE_SOURCE_OK actual original final crossing, unconditional shelter only, persistent unresolved-survival fence; no invented death or personal flag borrowing')
+
+# Integrated checkpoint fixture must import the actual new book and exercise
+# a genuinely observed crossing before testing the persistent write fence.
+guard_fixture=(r/'tests/native_managed_checkpoint_guard.inc').read_text()
+assert '#include "managed_scripted_final_wave.hpp"' in guard_fixture
+ordered(guard_fixture,'final_wave_book().born(final_wave)', 'final_wave_book().observe_plane(final_plane)',
+    'FinalWaveDecision::unresolved_survival','unresolved_final_survival(final_wave.world.load)',
+    'final_wave_book().end(final_wave.serial','native::host=false','native_write_blocked()',
+    'native_load_completed();se::final_wave_book().reset_stock_world()')

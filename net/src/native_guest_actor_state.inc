@@ -33,7 +33,7 @@ Clock::time_point native_guest_motion_sent{};
 std::optional<native_npc_identity::Scope> native_visual_scene_request;
 native_ground_scene::Mirror native_ground_mirror;
 Clock::time_point native_visual_scene_requested_at{};
-unsigned native_visual_scene_attempts{};
+unsigned native_visual_scene_attempts{},native_visual_scene_upgrade_attempts{};
 std::optional<native_ground_scene::Rows> native_ground_rows;
 Clock::time_point native_ground_sampled{};
 std::optional<native_atmosphere::Scope> native_atmosphere_request;
@@ -47,7 +47,7 @@ std::optional<native_solved_body::Scope> native_solved_body_requested;
 native_solved_body::Mirror native_solved_body_mirror;
 Clock::time_point native_solved_body_received{},native_solved_body_requested_at{},native_solved_path_requested_at{},native_solved_psy_requested_at{};
 unsigned native_solved_body_attempts{},native_solved_path_attempts{},native_solved_psy_attempts{};
-std::optional<native_combat::Scope> native_combat_request;bool native_combat_timed_requested{},native_combat_shots_requested{},native_combat_latest_shots_requested{};native_combat::Mirror native_combat_mirror;Clock::time_point native_combat_received{};
+std::optional<native_combat::Scope> native_combat_request;bool native_combat_timed_requested{},native_combat_shots_requested{},native_combat_latest_shots_requested{};native_combat::Mirror native_combat_mirror;native_combat::SubscribeRetry native_combat_retry;Clock::time_point native_combat_received{};
 struct RecordedNativeShot {native_combat::Shot shot;Clock::time_point at;};
 std::deque<RecordedNativeShot> native_combat_shots;
 std::uint64_t native_combat_shot_serial{},native_combat_guest_shot_serial{};
@@ -93,8 +93,8 @@ void clear_native_guest_actor(){
     native_agent_roster_request.reset();native_agent_roster_mirror={};
     native_agent_roster_requested_at={};native_npc_identity_requested_at={};native_agent_roster_attempts=0;native_npc_identity_attempts=0;
     if(native_visual_scene_request){visual_mirror={};visual_received={};corpse_mirror={};}
-    native_visual_scene_request.reset();native_ground_mirror={};native_visual_scene_requested_at={};native_visual_scene_attempts=0;
+    native_visual_scene_request.reset();native_ground_mirror={};native_visual_scene_requested_at={};native_visual_scene_attempts=0;native_visual_scene_upgrade_attempts=0;
     native_atmosphere_request.reset();native_atmosphere_contact_requested=false;native_atmosphere_latest_requested=false;native_atmosphere_latest_seen=false;native_atmosphere_idle_requested=false;native_atmosphere_burst_requested=false;native_atmosphere_mirror={};native_atmosphere_retry={};native_atmosphere_received={};
-    native_combat_request.reset();native_combat_timed_requested=false;native_combat_shots_requested=false;native_combat_latest_shots_requested=false;native_combat_mirror={};native_combat_received={};
+    native_combat_request.reset();native_combat_timed_requested=false;native_combat_shots_requested=false;native_combat_latest_shots_requested=false;native_combat_mirror={};native_combat_retry={};native_combat_received={};
     native_combat_guest_shots.clear();native_combat_guest_shot_serial=0;
 }

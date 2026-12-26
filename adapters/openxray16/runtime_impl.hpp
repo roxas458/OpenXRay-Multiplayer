@@ -108,6 +108,9 @@ int original_surge_telepatic_pulse(const char* manifest,double serial,double pow
 bool original_first_wave_birth(double serial,double tick,double origin,double prior,double phase) noexcept{return managed_shelter_native::original_first_wave_birth(serial,tick,origin,prior,phase);}
 int original_first_wave_observation(const char* manifest,double wave,double serial,double tick,double z,double power) noexcept{return managed_shelter_native::original_first_wave_observation(manifest,wave,serial,tick,z,power);}
 bool original_first_wave_end(double wave) noexcept{return managed_shelter_native::original_first_wave_end(wave);}
+bool original_final_wave_birth(double serial,double tick,double origin,double prior,double phase) noexcept{return managed_shelter_native::original_final_wave_birth(serial,tick,origin,prior,phase);}
+int original_final_wave_observation(const char* manifest,double wave,double tick,double z) noexcept{return managed_shelter_native::original_final_wave_observation(manifest,wave,tick,z);}
+bool original_final_wave_end(double wave) noexcept{return managed_shelter_native::original_final_wave_end(wave);}
 int scripted_emission_health_pulse(double restrictor,double serial,double loss) noexcept { return managed_shelter_native::scripted_emission_health_pulse(restrictor,serial,loss); }
 const char* sleep_status(double hours,CGameFont* actual_font) noexcept{
     try{
