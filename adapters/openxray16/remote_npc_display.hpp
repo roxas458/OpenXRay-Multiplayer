@@ -211,7 +211,8 @@ public:
         renderable.xform.i.set(c,0,-s);renderable.xform.k.set(s,0,c);renderable.xform.c=position;
         auto* bones=renderable.visual->dcast_PKinematics();
         unsigned held_slot=0;try{
-            if(overlay&&overlay->held)held_slot=held_.select(overlay->held,bones,overlay->addons_known,overlay->addons,overlay->actual?overlay->actual->held_model:0);
+            if(overlay&&overlay->held)held_slot=held_.select(overlay->held,bones,overlay->addons_known,overlay->addons,overlay->actual?overlay->actual->held_model:0,
+                overlay->actual&&overlay->actual->kind==visual_overlay::Kind::reload);
             else held_.hide();
         }catch(...){held_.hide();}
         const auto key=visual_overlay::presentation_key(overlay,held_slot);

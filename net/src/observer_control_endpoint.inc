@@ -82,7 +82,8 @@ bool Endpoint::submit_observer_control(const bootstrap::Offer& verified,const co
     ++p_->observer_move_seq;p_->observer_move_at=now;return true;
 }
 std::optional<observer_control::View> Endpoint::observer_control_view(const bootstrap::Offer& verified)const{
-    return has_observer_control(verified)&&p_->observer_view&&Clock::now()-p_->observer_view_at<std::chrono::milliseconds(companion_input::hold_ms)?p_->observer_view:std::nullopt;
+    const auto now=Clock::now();
+    return has_observer_control(verified)&&p_->observer_view&&now>=p_->observer_view_at&&now-p_->observer_view_at<std::chrono::milliseconds(companion_input::hold_ms)?p_->observer_view:std::nullopt;
 }
 
 bool Endpoint::publish_observer_scene(const std::vector<observer_scene::Observation>& actual){

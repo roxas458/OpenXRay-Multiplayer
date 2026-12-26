@@ -86,6 +86,8 @@ visual = ..\untrusted
     Asset asset;
     if(!resolve(cat,oxrmp::section_id("rifle"),asset,installed) || asset.one_hand || asset.slot!=3 || !asset.offset.c.similar(Fvector().set(0,0,.1f)))return 7;
     if(!resolve(cat,oxrmp::section_id("pistol"),asset,installed) || !asset.one_hand) return 8;
+    if(support_anchor(false,false)!=1||support_anchor(false,true)!=2||
+       support_anchor(true,false)!=2||support_anchor(true,true)!=2||support_anchor(false,false)!=1)return 24;
     for(const char* item:{"bad","missing","not_in_local_ini","actor"}) if(resolve(cat,oxrmp::section_id(item),asset,installed))return 9;
     if(resolve(cat,0,asset,installed))return 10;
     using namespace oxrmp::loadout;using State=oxrmp::OutfitState;

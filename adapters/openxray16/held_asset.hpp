@@ -30,6 +30,9 @@ struct Catalog {
         }
     }
 };
+// Stock CWeapon::UpdateXForm replaces the two-handed support bone with
+// its right auxiliary while the actual weapon is reloading.
+inline unsigned support_anchor(bool one_hand,bool stock_reload) noexcept{return one_hand||stock_reload?2u:1u;}
 struct Asset {std::string mesh; Fmatrix offset{}; unsigned slot=0; bool one_hand=false; std::array<int,3> addon_status{};};
 template<class Installed> inline bool resolve(const Catalog& c,std::uint64_t id,Asset& out,Installed installed) {
     const auto it=c.sections.find(id);

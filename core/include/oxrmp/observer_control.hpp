@@ -3,6 +3,7 @@
 #include "oxrmp/dropin_bootstrap_wire.hpp"
 #include "oxrmp/local_lifetime.hpp"
 #include <array>
+#include <chrono>
 #include <utility>
 namespace oxrmp { class Endpoint; }
 namespace oxrmp::resident { class PendingResidents; }
@@ -35,6 +36,45 @@ public:
 };
 struct View {companion_input::BodyPose body;std::int16_t pitch{};std::uint32_t sequence{};std::uint64_t grant_serial{};};
 struct Frame {bootstrap::Token token;companion_input::Packet input;std::int16_t pitch{};};
+// Disposable host body feedback can overtake its separately ordered permit.
+// Keep ONE exact next-window observation (or first window on an unarmed
+// verified offer). No body view, grant, input permission or sequence floor
+// changes until the independently received actual reliable permit matches.
+class FeedbackCrossing final{
+    using Clock=std::chrono::steady_clock;
+    struct Pending{Frame frame;Clock::time_point at;};
+    std::optional<Pending> pending_;
+public:
+    struct Observation{View view;Clock::time_point at;};
+    struct Promotion{std::uint32_t sequence{};std::optional<Observation> observation;};
+    bool stage(const bootstrap::Token& bound,const std::optional<companion_input::Permit>& current,bool initial,
+        std::uint32_t seen,const Frame& f,Clock::time_point now){
+        using namespace companion_input;
+        const auto& permit=f.input.permit;
+        if(!(f.token==bound)||!bootstrap::wire::codec::token_ok(bound)||f.input.op!=Op::feedback||
+           !valid(permit.key)||permit.key.session!=bound.session||!permit.window||!f.input.seq||f.input.seq<=seen||
+           !valid(f.input.body)||!(f.input.axes==Move{})||f.pitch<-8900||f.pitch>8900)return false;
+        if(current){
+            if(!(current->key==permit.key)||current->window==UINT32_MAX||permit.window!=current->window+1)return false;
+        }else if(!initial||permit.window!=1)return false;
+        if(pending_&&(!(pending_->frame.token==bound)||!(pending_->frame.input.permit==permit)||
+           f.input.seq<=pending_->frame.input.seq||now<pending_->at))return false;
+        pending_=Pending{f,now};return true;
+    }
+    std::optional<Promotion> confirm(const bootstrap::Token& bound,const companion_input::Permit& permit,
+        std::uint32_t seen,Clock::time_point now){
+        using namespace companion_input;
+        if(!pending_)return {};
+        const auto held=*pending_;pending_.reset();
+        if(!(held.frame.token==bound)||!(held.frame.input.permit==permit)||held.frame.input.seq<=seen)return {};
+        // An expired confirmed observation is just an ordinal floor. It must
+        // never revive a body view or gain a newer local arrival timestamp.
+        if(now<held.at||now-held.at>=std::chrono::milliseconds(hold_ms))return Promotion{held.frame.input.seq,{}};
+        return Promotion{held.frame.input.seq,Observation{{held.frame.input.body,held.frame.pitch,held.frame.input.seq,permit.key.serial},held.at}};
+    }
+    void clear()noexcept{pending_.reset();}
+    void clear_for(const companion_input::Key& key)noexcept{if(pending_&&pending_->frame.input.permit.key==key)clear();}
+};
 namespace wire {
 namespace c=bootstrap::wire::codec;
 inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='Q'&&d[2]==1&&d[3]==0;}

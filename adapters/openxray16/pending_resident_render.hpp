@@ -102,7 +102,7 @@ public:
         if(!loaded()||(!observed_weapon&&!combat_seen_))return;
         combat_seen_=observed_weapon;
         auto* bones=renderable.visual->dcast_PKinematics();unsigned slot=0;
-        try{if(actual&&actual->held)slot=held_.select(actual->held,bones,true,actual->addons,actual->stock.held_model);else held_.hide();}
+        try{if(actual&&actual->held)slot=held_.select(actual->held,bones,true,actual->addons,actual->stock.held_model,actual->stock.kind==visual_overlay::Kind::reload);else held_.hide();}
         catch(...){held_.hide();}
         const auto kind=actual&&slot&&actual->stock.clip?actual->stock.kind:visual_overlay::Kind::idle;
         const auto clip=kind!=visual_overlay::Kind::idle?actual->stock.clip:0;

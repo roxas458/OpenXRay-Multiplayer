@@ -5,10 +5,11 @@ std::uint64_t observer_serial=0,observer_guest_serial=0;
 std::optional<bootstrap::Token> observer_requested;
 std::optional<companion_input::Permit> observer_permit;
 std::optional<observer_control::View> observer_view;
+observer_control::FeedbackCrossing observer_feedback_crossing;
 Clock::time_point observer_permit_at{},observer_view_at{},observer_move_at{};
 std::uint32_t observer_move_seq=0,observer_feedback_seq=0;
 void reset_observer_guest(){
-    clear_observer_action_guest();
+    observer_feedback_crossing.clear();clear_observer_action_guest();
     observer_requested.reset();observer_permit.reset();observer_view.reset();observer_guest_serial=0;
     observer_move_seq=observer_feedback_seq=0;observer_permit_at=observer_view_at=observer_move_at={};
 }
@@ -56,15 +57,31 @@ bool service_observer(const ENetEvent& event,const std::uint8_t* d,std::size_t n
     }
     if(event.peer!=remote||!observer_guest_current(f->token,now))return true;
     const auto k=f->input.permit.key;
-    if(op==Op::stop){if(observer_permit&&observer_permit->key==k){observer_permit.reset();observer_view.reset();clear_observer_action_guest();}return true;}
+    if(op==Op::stop){
+        observer_feedback_crossing.clear_for(k);
+        if(observer_permit&&observer_permit->key==k){observer_permit.reset();observer_view.reset();observer_feedback_crossing.clear();clear_observer_action_guest();}
+        return true;
+    }
     if(op==Op::permit){
         if(k.serial<observer_guest_serial||(k.serial==observer_guest_serial&&(!observer_permit||f->input.permit.window<=observer_permit->window)))return true;
         if(k.serial>observer_guest_serial){clear_observer_action_guest();observer_guest_serial=k.serial;observer_move_seq=observer_feedback_seq=0;observer_view.reset();observer_move_at={};}
-        observer_permit=f->input.permit;observer_permit_at=now;return true;
+        observer_permit=f->input.permit;observer_permit_at=now;
+        if(const auto promoted=observer_feedback_crossing.confirm(f->token,*observer_permit,observer_feedback_seq,now)){
+            observer_feedback_seq=promoted->sequence;
+            if(promoted->observation){observer_view=promoted->observation->view;observer_view_at=promoted->observation->at;}
+        }
+        return true;
     }
-    if(op==Op::feedback&&observer_permit&&f->input.permit==*observer_permit&&
-       now-observer_permit_at<std::chrono::milliseconds(window_ms)&&f->input.seq>observer_feedback_seq){
-        observer_feedback_seq=f->input.seq;observer_view=observer_control::View{f->input.body,f->pitch,f->input.seq,k.serial};observer_view_at=now;
+    if(op==Op::feedback){
+        const bool current=observer_permit&&now>=observer_permit_at&&now-observer_permit_at<std::chrono::milliseconds(window_ms);
+        if(current&&f->input.permit==*observer_permit&&f->input.seq>observer_feedback_seq){
+            observer_feedback_seq=f->input.seq;observer_view=observer_control::View{f->input.body,f->pitch,f->input.seq,k.serial};observer_view_at=now;
+        }else if(current||(!observer_permit&&!observer_guest_serial)){
+            // Channel two can already carry the actual next-window body
+            // while channel zero repairs its permit. Retain the observation
+            // only; the independently received exact permit confirms it.
+            (void)observer_feedback_crossing.stage(f->token,observer_permit,!observer_guest_serial,observer_feedback_seq,*f,now);
+        }
     }
     return true;
 }
