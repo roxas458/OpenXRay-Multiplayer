@@ -19,6 +19,7 @@
 #include "typed_stock_native.hpp"
 #include "oxrmp/appearance.hpp"
 #include <type_traits>
+#include <atomic>
 
 namespace oxrmp::pending_inventory {
 bool managed_requested() noexcept {
@@ -162,7 +163,7 @@ class Runtime final {
     std::optional<PickupKey> pickup_;std::optional<personal::State> pickup_before_;
     NpcBegin npc_begin_;NpcPoll npc_poll_;std::optional<NpcHandoffPending> npc_handoff_;
     void clear_view(){pending_first_.reset();view_={};view_life_={};view_scope_.reset();reload_apply_={};hand_apply_={};echo_apply_={};echo_ready_={};debit_read_={};debit_apply_={};drop_begin_={};drop_poll_={};pickup_begin_={};pickup_poll_={};npc_begin_={};npc_poll_={};}
-    wd::Outcome world_fault()noexcept{wd::journal().fail();wp::journal().fail();nh::journal().fail();rl::journal().fail();failed_=true;frozen_=true;return {wd::Status::recovery};}
+    wd::Outcome world_fault()noexcept{wd::journal().fail();wp::journal().fail();nh::journal().fail();rl::journal().fail();mark_capture_failed();frozen_=true;return {wd::Status::recovery};}
 
     std::optional<Capture> managed_capture(const managed_supply::Source& source)const{
         if(!custody_.live())return custody_.snapshot(source);
@@ -186,6 +187,14 @@ class Runtime final {
     std::optional<private_route_run::Source> route_source_;
     std::thread::id route_thread_{};
     bool frozen_=false,installed_=false,capture_pending_=false,failed_=false;
+    std::atomic<std::uint64_t> managed_failed_load_{0};
+    void mark_capture_failed()noexcept{
+        failed_=true;
+        if(managed_requested()||custody_.engaged()){
+            const auto load=managed_scripted_emission::native_load_serial();
+            managed_failed_load_.store(load?load:UINT64_MAX,std::memory_order_release);
+        }
+    }
     bool current()const{
         const auto now=current_anchor();return anchor_&&now&&equal(*anchor_,*now);
     }
@@ -689,7 +698,7 @@ public:
         // A canonical typed quest transition might already have committed.
         // Never seal an uncertain/incomplete item consumption; common
         // recovery retains the previous immutable group.
-        failed_=true;frozen_=true;return false;
+        mark_capture_failed();frozen_=true;return false;
     }
     std::optional<personal::State> view(const guest_story::Scope& exact) const{
         if(frozen_||failed_||!custody_.owns(view_life_)||!view_||!view_scope_||!guest_story::valid(exact)||
@@ -697,7 +706,28 @@ public:
         const auto read=view_;const auto owner=view_life_;auto actual=read(&exact);
         return actual&&custody_.owns(owner)&&!frozen_&&!failed_?actual:std::nullopt;
     }
-    void abandon(lifetime::Mark owner){if(custody_.owns(owner)){if(world_busy())world_fault();failed_=frozen_=true;clear_view();custody_={};managed_world_.reset();}}
+    bool checkpoint_faulted()const noexcept{
+        const auto failed=managed_failed_load_.load(std::memory_order_acquire);
+        const auto load=managed_scripted_emission::native_load_serial();
+        // Zero means the stock reader has not completed (or the serial
+        // is exhausted). The sentinel fences that unknown history, not
+        // every future genuinely completed nonzero history.
+        return failed==UINT64_MAX?!load:failed&&(!load||load<=failed);
+    }
+    bool checkpoint_managed(const observer_control::Lease& lease,const personal::Binding& member,lifetime::Mark owner,const personal::State& audited)const{
+        // No nested native view/condition capture. The Registry owns the
+        // actual readback on this stack; validate its live Handoff and
+        // original immutable group before any stock writer/role retirement.
+        const auto current=[&]{return managed_requested()&&!failed_&&!frozen_&&!capture_pending_&&!route_source_&&!pending_first_&&!world_busy()&&
+            owner.alive()&&view_life_.same(owner)&&custody_.owns(owner)&&view_&&view_scope_&&guest_story::live(*view_scope_)&&
+            view_scope_->lease_life.same(lease.body_lifetime())&&same(view_scope_->member,member)&&known_&&same(*known_,member);};
+        if(!current())return false;
+        const auto a=current_anchor();if(!a||!matches_offer(*a,lease,member))return false;
+        const auto source=managed_source(*a);
+        if(!source||!custody_.snapshot_live(*source,owner,audited))return false;
+        const auto now=current_anchor();return now&&equal(*a,*now)&&matches_offer(*now,lease,member)&&current();
+    }
+    void abandon(lifetime::Mark owner){if(custody_.owns(owner)){if(world_busy())world_fault();mark_capture_failed();frozen_=true;clear_view();custody_={};managed_world_.reset();}}
     bool retire(lifetime::Mark owner,const personal::State& audited){
         // An unconfirmed jacket debit/credit is not a valid new carried
         // identity on disconnect. Fence before any capture or retirement.
@@ -824,7 +854,7 @@ public:
         // prove the original owner still current before any writer attempt.
         const bool ok=sealed?route_seal_current(src):(unchanged&&route_current(src));
         route_source_.reset();route_anchor_.reset();route_thread_={};
-        if(!ok){failed_=true;frozen_=true;Msg("! OXRMP: private travel failed; previous checkpoint retained, load a verified common save");return false;}
+        if(!ok){mark_capture_failed();frozen_=true;Msg("! OXRMP: private travel failed; previous checkpoint retained, load a verified common save");return false;}
         if(sealed){action_lease_.reset();book_.reset();anchor_.reset();custody_={};managed_world_.reset();clear_view();}
         frozen_=false;return true;
     }
@@ -892,7 +922,7 @@ public:
     void finish(bool published){
         if(!capture_pending_)return;
         capture_pending_=false;
-        if(!published){failed_=true;Msg("OXRMP: private inventory save not sealed; custody fenced, last confirmed group retained");return;}
+        if(!published){mark_capture_failed();Msg("OXRMP: private inventory save not sealed; custody fenced, last confirmed group retained");return;}
         // Only the native writer has confirmed atomic publication. Old native
         // objects are released before any new exact group is read/instantiated.
         action_lease_.reset();book_.reset();anchor_.reset();custody_={};managed_world_.reset();clear_view();frozen_=false;
@@ -906,6 +936,9 @@ public:
         anchor_.reset();route_anchor_.reset();route_source_.reset();route_thread_={};frozen_=false;capture_pending_=false;failed_=false;
         // The next actual native world must prove its loaded exact group;
         // no authorization or unsaved snapshot crosses a native teardown.
+        // Do NOT release managed_failed_load_ here: the actual reader may
+        // still refuse. Only a genuinely newer completed stock load makes
+        // that prior uncertainty obsolete to the shared writer.
         known_.reset();custody_={};managed_world_.reset();clear_view();drop_.reset();drop_count_before_.reset();drop_jacket_before_.reset();drop_echo_before_.reset();pickup_.reset();pickup_before_.reset();npc_handoff_.reset();wd::journal().reset_world();wp::journal().reset_world();nh::journal().reset_world();rl::journal().reset_world();
     }
 };
@@ -1038,6 +1071,10 @@ bool managed_world_postcondition_fault(const guest_story::Scope& exact,lifetime:
     try{return runtime().world_readback_fault(exact,owner);}catch(...){return false;}
 }
 bool managed_world_drop_blocked()noexcept{return world_busy();}
+bool managed_checkpoint_faulted()noexcept{return runtime().checkpoint_faulted();}
+bool checkpoint_managed(const observer_control::Lease& lease,const personal::Binding& member,lifetime::Mark owner,const personal::State& audited)noexcept{
+    try{return runtime().checkpoint_managed(lease,member,owner,audited);}catch(...){return false;}
+}
 bool managed_discharge_custody_current(const lifetime::Mark& transaction)noexcept{
     using namespace managed_supply;
     return transaction.alive()&&reload::journal().owns(transaction)&&!world_drop::journal().blocked()&&

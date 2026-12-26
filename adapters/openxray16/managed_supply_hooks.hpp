@@ -107,6 +107,10 @@ std::optional<personal::State> acquire_managed(const observer_control::Lease&,co
 // captured state must equal the first durable group before recovery arms.
 bool managed_first_pending(lifetime::Mark) noexcept;
 bool confirm_managed_first(lifetime::Mark,const personal::State&) noexcept;
+// Full native checkpoint preflight, not a gameplay action: the Registry
+// supplies one actual owner's full StockRuck/condition readback after life
+// sampling. Recheck the immutable prior group before retiring that owner.
+bool checkpoint_managed(const observer_control::Lease&,const personal::Binding&,lifetime::Mark,const personal::State&) noexcept;
 void abandon_managed(lifetime::Mark) noexcept;
 bool retire_managed(lifetime::Mark,const personal::State&) noexcept;
 }

@@ -79,6 +79,7 @@ class HostParticipant final {
     bool activate_body(const lifetime::Mark& managed_role);
     bool jacket_skin_preflight(managed_supply::LocalJacket&,const CSE_ALifeItem&,u16,const std::function<bool(bool)>& slot,bool& inverse_fault);
     bool return_original_jacket_skin()noexcept;
+    bool checkpoint_resources_clear()const noexcept;
     using WornStaticApply=std::function<bool(float,const std::array<float,3>&)>;
     bool apply_static_impact(u64 after,u64 step,bool eligible,const WornStaticApply& worn={});
     bool prepare_worn_static_damage(const CCustomOutfit* armor);

@@ -35,7 +35,7 @@ assert native.index('if(step<wound_clock_step_||game_time<wound_clock_game_)retu
 assert 'level->GetGameTime()' in native and 'body_native_exact(actual)' in native
 assert 'CEntityCondition::UpdateCondition(' not in native and 'CActor::Hit(' not in native and 'AddWound(' not in native
 registry=(root/'adapters/openxray16/native_guest_registry.hpp').read_text()
-assert 'checkpoint_wounds(*r,step)' in registry
+assert 'checkpoint_managed_ruck(h,lease,binding,step)' in registry
 frame=(root/'adapters/openxray16/native_guest_managed_frame.inc').read_text()
 ruck=(root/'adapters/openxray16/managed_stock_ruck.hpp').read_text()
 ruck_registry=(root/'adapters/openxray16/managed_ruck_registry.inc').read_text()

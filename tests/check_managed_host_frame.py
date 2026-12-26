@@ -45,12 +45,30 @@ native_clock=(root/'adapters/openxray16/managed_wound_native.inc').read_text()
 exact_read=native_clock[native_clock.index('bool HostParticipant::wound_clock_current('):native_clock.index('bool HostParticipant::damage_wound_owner(')]
 ordered(exact_read,'checkpoint_blocked()','wound_clock_step_','scope_.active()', 'registry_.alive()', 'row_.alive()', 'client_.alive()', 'dynamic_cast<CLevel*>(g_pGameLevel)', 'level==scope_.scene', 'level->Server==scope_.server','managed_clock_change::current_step(wound_clock_step_,wound_clock_game_,step,level->GetGameTime())')
 assert 'auto* level=anchor()' not in exact_read and '->can_save()' not in exact_read
-ordered(write,'sample_managed_life(r,lease,binding,step)','checkpoint_clock_clear(*r,step)','checkpoint_wounds(*r,step)','r->actor->set_health')
+ordered(write,'sample_managed_life(r,lease,binding,step)','checkpoint_clock_clear(*r,step)','r->actor->set_health','checkpoint_managed_ruck(h,lease,binding,step)')
+assert 'checkpoint_wounds(*r,step)' not in write # managed full capture once, not duplicate condition probes
+ruck=(root/'adapters/openxray16/managed_ruck_registry.inc').read_text()
+proof=ruck[ruck.index('bool checkpoint_managed_ruck('):ruck.index('bool retire_ruck(')]
+ordered(proof,'find(h)','!r->managed->ruck','!pending_inventory::managed_requested()','checkpoint_wounds(*r,step)','const auto owner=', 'checkpoint_resources_clear()', 'complete_supply_scene(', 'bag->capture(', 'pending_inventory::checkpoint_managed(', 'checkpoint_clock_clear(')
+assert proof.count('bag->capture(')==1
+resources=(root/'adapters/openxray16/native_host_resources.inc').read_text()
+clear=resources[resources.index('bool HostParticipant::checkpoint_resources_clear()'):resources.index('bool HostParticipant::return_original_jacket_skin()')]
+assert 'resource_busy_' in clear and 'retained_jacket_skin' in clear and 'GetOutfit()' in clear and 'anchor()' not in clear and 'can_save()' not in clear
+custody_runtime=(root/'adapters/openxray16/pending_inventory_native.inc').read_text()
+preflight=custody_runtime[custody_runtime.index('bool checkpoint_managed('):custody_runtime.index('void abandon(lifetime::Mark owner)')]
+ordered(preflight,'custody_.owns(owner)','current_anchor()', 'matches_offer(', 'managed_source(', 'custody_.snapshot_live(', 'current_anchor()', 'equal(*a,*now)')
+assert 'view_(' not in preflight # no nested managed callback or second native capture
+assert 'managed_checkpoint_faulted()' in custody_runtime and 'managed_failed_load_.store(load?load:UINT64_MAX,std::memory_order_release)' in custody_runtime
+assert 'return failed==UINT64_MAX?!load:failed&&(!load||load<=failed);' in custody_runtime
+shutdown=custody_runtime[custody_runtime.index('void shutdown(){'):custody_runtime.index('Runtime& runtime()')]
+assert 'managed_failed_load_.store(' not in shutdown # actual completed native load, not early shutdown request
+
+
 close_clock=frame[frame.index('bool close_managed_participant('):]
 ordered(close_clock,'sample_managed_life(&r,r.lease,r.member,step)','else if(!checkpoint_clock_clear(r,step))','m.wound_capture_fault=true','party_rollback::managed_condition_fault(','m.closing=true','retire_ruck(r)')
 rollback=(root/'adapters/openxray16/party_rollback_runtime.inc').read_text()
 writer_guard=rollback[rollback.index('static bool native_checkpoint_inputs_blocked('):rollback.index('bool native_custody_clear()')]
-ordered(writer_guard,'managed_world_drop_blocked()','transaction_active()','r.managed_frozen','checkpoints::travel_active()','native_guest_host_runtime::checkpoint_clear()')
+ordered(writer_guard,'managed_checkpoint_faulted()','managed_world_drop_blocked()','transaction_active()','r.managed_frozen','checkpoints::travel_active()','native_guest_host_runtime::checkpoint_clear()')
 # Original native clock changes can be observed while the guest's exact
 # condition state cannot be settled. The durable checkpoint must remain
 # fenced, even if its socket/owner disappeared before the next body solve.

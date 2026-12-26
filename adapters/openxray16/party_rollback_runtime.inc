@@ -225,7 +225,7 @@ host_only_rollback::Life observer_life(float hp)noexcept{
     return host_only_rollback::Life::unknown;
 }
 host_save_baseline::Context host_context(){
-    if(r.managed_frozen||managed_clock_change::checkpoint_blocked()||managed_scripted_emission::checkpoint_faulted()||native::ordinary_host_pending()||!safe_save()||manual.held||r.busy||r.committed||r.ticket||r.unmanaged_load||!matching_host_actor())return {};
+    if(r.managed_frozen||managed_clock_change::checkpoint_blocked()||managed_scripted_emission::checkpoint_faulted()||pending_inventory::managed_checkpoint_faulted()||native::ordinary_host_pending()||!safe_save()||manual.held||r.busy||r.committed||r.ticket||r.unmanaged_load||!matching_host_actor())return {};
     return {campaign_world::capture(),r.epoch,r.level};
 }
 void command(const RescueFrame& f){
@@ -319,6 +319,10 @@ static bool native_checkpoint_inputs_blocked(bool sleep_preflight) noexcept {
     if(menu_session::wants_campaign()&&managed_scripted_emission::checkpoint_faulted())return true;
     if(menu_session::wants_campaign()&&(managed_scripted_emission::first_wave_book().checkpoint_blocked()||managed_scripted_emission::final_wave_book().checkpoint_blocked()))return true;
     if(native::is_host()&&native::shared_campaign()&&managed_guest_attribution::ledger().blocked())return true;
+    // A native inverse may have retired every physical row but refused its
+    // exact private bag. Do not proceed to overwrite a stock save merely
+    // because the old Registry is now empty; real load recovery remains.
+    if(menu_session::wants_campaign()&&pending_inventory::managed_checkpoint_faulted())return true;
     if(pending_inventory::managed_world_drop_blocked())return true;
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
     if(typed_stock_quest::native::transaction_active())return true;
@@ -1153,7 +1157,7 @@ void event_ended(std::uint64_t ticket) noexcept{
 void reset() noexcept{using namespace impl;personal_checkpoint_native::finish(false);owner_epoch=0;fence_local();if(observer_recovery.fenced())private_loaded.clear();observer_recovery.clear();observer_actor_until=0;try{if(uncertain_departure())lock();r=Runtime{};}catch(...){r.ticket=0;r.authorized=false;}}
 bool recovery_required() noexcept {
     using namespace impl;
-    return menu_session::wants_campaign() && (loaded_registry_bad || r.managed_frozen || managed_clock_change::checkpoint_blocked() || managed_scripted_emission::checkpoint_faulted() || managed_sleep::faulted() || (native::is_host()&&native::shared_campaign()&&managed_guest_attribution::ledger().faulted()) || bool(manual.held) || observer_recovery.fenced() || (!session()&&uncertain_departure()));
+    return menu_session::wants_campaign() && (loaded_registry_bad || r.managed_frozen || managed_clock_change::checkpoint_blocked() || managed_scripted_emission::checkpoint_faulted() || pending_inventory::managed_checkpoint_faulted() || managed_sleep::faulted() || (native::is_host()&&native::shared_campaign()&&managed_guest_attribution::ledger().faulted()) || bool(manual.held) || observer_recovery.fenced() || (!session()&&uncertain_departure()));
 }
 bool blocks_travel() noexcept {
     using namespace impl;

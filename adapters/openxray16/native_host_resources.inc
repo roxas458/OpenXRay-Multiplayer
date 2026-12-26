@@ -216,6 +216,20 @@ bool HostParticipant::refresh_resources(){
     return guest_actor::PreparedView::finite_rig(*k)&&r.form->OXRMP_PrepareHostOwned(&a)&&resources_intact();
 }
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+// Read-only checkpoint seam after the exact native body was sampled.
+// A temporary/faulted outfit inverse may still leave a real CForm or slot
+// alive; it is not the publicly admitted passive profile. Do not repeat
+// the stock owner/virtual eligibility check merely to inspect these owned
+// resource pointers. Full native bag/condition capture follows separately.
+bool HostParticipant::checkpoint_resources_clear()const noexcept{
+    if(thread_!=std::this_thread::get_id()||resource_busy_||!resources_||!resources_->complete||resources_->retained_jacket_skin||
+       !actor_||actor_==g_actor||g_bRendering||!active_role_.alive())return false;
+    auto* level=dynamic_cast<CLevel*>(g_pGameLevel);
+    if(!level||level!=scope_.scene||level->Server!=scope_.server)return false;
+    const auto& r=*resources_;auto& a=*actor_;
+    return r.model&&r.form&&r.renderer==GEnv.Render&&a.Visual()==r.model&&a.GetCForm()==r.form&&
+        a.NameVisual.c_str()&&r.name==a.NameVisual.c_str()&&!a.GetOutfit();
+}
 // Restore the independently retained original actual skin/form only after
 // the SAME native jacket slot has been removed. The alternate rig can
 // never die while its actual stock armor table borrows it.

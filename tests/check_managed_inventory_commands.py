@@ -29,7 +29,7 @@ ordered(registry, "verified_managed_dialogue_contact(", "acknowledged_motion(", 
         "remove_supply(*row,e,t)")
 commit = runtime[runtime.index("bool commit_debit("):runtime.index("std::optional<personal::State> view(")]
 ordered(commit, "transaction_active()", "plan_debit(exact,plan.before", "debit::same(*fresh,plan)", "apply(exact,plan)",
-        "after=view(exact)", "*after==plan.after", "failed_=true;frozen_=true")
+        "after=view(exact)", "*after==plan.after", "mark_capture_failed();frozen_=true")
 debit = ruck[ruck.index("bool commit_debit("):ruck.index("bool unlink(")]
 ordered(debit, "debit_plan(plan.before", "debit::same(plan,*fresh)", "owned(*u.entity,*u.ticket", "n!=plan.units.size()",
         "m_all.erase(", "entity.owner=nullptr", "remove(entity,*u.ticket)", "u.born.retire()", "capture(actual)")

@@ -546,11 +546,6 @@ private:
             if(!checkpoint_clock_clear(*r,step))return false; // no stale V5 bag after a same-solve native clock jump
             if(r->managed->projectiles.pending()||r->managed->melee.pending()||r->managed->zones.pending())return false; // no new write before genuine pending impact is observed
             if(r->managed->medkit.active()||r->participant->wound_medicine_.active()||r->managed->medkit_fault)return false; // active stock-rate restoration is not durable yet
-            // The exact body clock was consumed by sample_managed_life.
-            // Persist known wounds only through the bound real stock bag
-            // provider. Unknown legacy/no-bag roles still require actual
-            // clear wounds; absence of a capture is not clear.
-            if(!checkpoint_wounds(*r,step))return false;
             // The life preflight may consume a non-terminal stock strike
             // before the usual full pose publication. Keep the native CSE's
             // health projection in agreement for the immediately following
@@ -559,6 +554,10 @@ private:
             if(!hp)return false;
             r->actor->set_health(*hp*.001f);
             if(guest_motion::living_health(r->actor->get_health())!=hp)return false;
+            // Exact whole bag (or the existing no-bag wound witness) wins
+            // over a later writer failure. No private active outfit/skin
+            // transaction, old item identity or changed V8 flags are sealed.
+            if(!checkpoint_managed_ruck(h,lease,binding,step))return false;
         }
 #endif
         return true;

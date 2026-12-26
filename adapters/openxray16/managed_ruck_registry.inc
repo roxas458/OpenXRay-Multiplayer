@@ -282,6 +282,32 @@ bool install_ruck(Row& initial){
     if(!stocked||!(*stocked==inventory_source)||!pending_inventory::confirm_managed_first(owner,*stocked))return false;
     cancel.done=true;return true;
 }
+// Shared writer/route preflight. Existing life sampling already owns the
+// exact native row and solved step. For a real private bag read it ONCE,
+// including the bound wound/metabolism/psyche/survival providers, and prove
+// Handoff against its immutable group before any stock writer retires it.
+bool checkpoint_managed_ruck(const Handle& h,const Lease& lease,const personal::Binding& binding,u64 step){
+    auto* r=find(h);if(!r||!r->managed||!r->participant||!r->actor)return false;
+    if(!r->managed->ruck)return !pending_inventory::managed_requested()&&!r->participant->ruck_&&checkpoint_wounds(*r,step); // explicit movement-only path
+    const auto owner=r->managed->role_life.mark();const auto* bag=r->managed->ruck.get();
+    const auto current=[&]()->Row*{
+        auto* row=find(h);
+        if(!row||!row->lease.same_lifetime(lease)||!observer_action::same(row->member,binding)||!row->managed||!row->participant||
+           !row->managed->role_life.mark().same(owner)||!owner.alive()||row->managed->ruck.get()!=bag||row->participant->ruck_!=bag||
+           !row->participant->checkpoint_resources_clear())return nullptr;
+        return row;
+    };
+    r=current();if(!r||!complete_supply_scene(*r))return false;
+    auto state=bag->capture([&](const auto& e){const auto* row=current();return row&&exact_supply(*row,e);});
+    r=current();if(!r||!state||!complete_supply_scene(*r)||!pending_inventory::managed_state(*state))return false;
+    if(!pending_inventory::checkpoint_managed(lease,binding,owner,*state))return false;
+    // The local disk/group check does not invoke a native bag or effect
+    // callback. Reborrow its actual role and already consumed clock/HP;
+    // no second native condition or stock can_save witness is needed.
+    r=current();return r&&checkpoint_clock_clear(*r,step)&&r->actor&&
+        guest_motion::living_health(r->participant->actor_->GetfHealth())==state->health&&
+        guest_motion::living_health(r->actor->get_health())==state->health;
+}
 bool retire_ruck(Row& r){
     if(!r.managed||!r.managed->ruck)return !r.participant||!r.participant->ruck_;
     auto& bag=*r.managed->ruck;auto* p=r.participant.get();

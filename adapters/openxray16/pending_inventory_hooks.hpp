@@ -5,6 +5,9 @@ namespace oxrmp::pending_inventory {
 // No common save/travel while an adopted stock world item is awaiting
 // public native confirmation (or requires exact old-checkpoint recovery).
 bool managed_world_drop_blocked() noexcept;
+// Actual failed managed custody persists through endpoint/role replacement
+// until the next completed stock ALife load/new game, not a new save.
+bool managed_checkpoint_faulted() noexcept;
 
 // Called once for an exact currently paired action from the private host body
 // owner frame. No target IDs, paths, local CActor inventory or Lua calls.

@@ -41,7 +41,12 @@ namespace campaign_world {
 namespace checkpoints {bool travelling=false;bool travel_active(){return travelling;}}
 namespace typed_stock_quest::native {bool transaction=false;bool transaction_active(){return transaction;}}
 namespace oxrmp::menu_session {bool wanted=true;bool wants_campaign()noexcept{return wanted;}}
-namespace oxrmp::pending_inventory {bool world_drop_pending=false;bool managed_world_drop_blocked()noexcept{return world_drop_pending;}bool managed_requested()noexcept{return true;}}
+namespace oxrmp::pending_inventory {
+    bool world_drop_pending=false,custody_failed=false;
+    bool managed_world_drop_blocked()noexcept{return world_drop_pending;}
+    bool managed_checkpoint_faulted()noexcept{return custody_failed;}
+    bool managed_requested()noexcept{return true;}
+}
 namespace oxrmp::managed_sleep_story{std::optional<Flags> observed=Flags{};auto flags()noexcept{return observed;}}
 namespace native_guest_host_runtime {bool checkpoint_clear()noexcept;}
 namespace party_rollback {
@@ -118,7 +123,7 @@ struct Row {
 struct Registry {
     std::thread::id thread_=std::this_thread::get_id();
     bool frame_active_=false,staging_=false,verified=true;
-    unsigned verifies=0;
+    unsigned verifies=0,custody_checks=0;bool custody_current=true;
     struct Scope {std::uint32_t world=1;} scope_;
     struct Endpoint {std::optional<native_guest_role::Frame> ack;auto native_guest_role_current(const Lease&){return ack;}} endpoint_;
     std::array<std::unique_ptr<Row>,1> rows_;
@@ -136,6 +141,14 @@ struct Registry {
         return !p.wound_tick_fault;
     }
     bool checkpoint_wounds(Row& row,u64){return !row.managed->wound_capture_fault;}
+    // Controlled whole native bag/Handoff preflight. The extracted actual
+    // checkpoint function must invoke this after life+health and reject a
+    // mismatch while both native row and previously sealed group remain.
+    bool checkpoint_managed_ruck(unsigned h,const Lease&,const personal::Binding&,u64 step){
+        ++custody_checks;const auto* row=find(h);
+        return custody_current&&row&&row->participant->step==step&&!row->managed->wound_capture_fault&&
+            guest_motion::living_health(row->participant->actor.hp)==guest_motion::living_health(row->actor->hp);
+    }
     /*NATIVE_LIFE*/
 #define OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE 1
     /*NATIVE_CHECKPOINT*/
@@ -251,10 +264,21 @@ int main(int argc,char** argv){
     loaded_registry_bad=false;
     pending_inventory::world_drop_pending=true;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);
     pending_inventory::world_drop_pending=false;
+    // Actual failed managed custody is distinct from an outstanding journal
+    // or a remaining Registry row, and still fences the next stock writer.
+    pending_inventory::custody_failed=true;
+    CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);native::host=false;
+    CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);native::host=true;
+    pending_inventory::custody_failed=false; // controlled verified completed stock load
     typed_stock_quest::native::transaction=true;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);
     typed_stock_quest::native::transaction=false;
     registry.verified=false;CHECK(party_rollback::native_write_blocked()&&!r.managed_frozen);
     registry.verified=true;CHECK(!party_rollback::native_write_blocked()); // establishes actual positive sample
+    const auto bag_checks=registry.custody_checks;registry.custody_current=false;
+    CHECK(party_rollback::native_write_blocked()&&registry.custody_checks==bag_checks+1&&!r.managed_frozen);
+    // An ordinary temporarily unavailable full native read is not a fake
+    // death or persistent custody failure. The same owner can retry safely.
+    registry.custody_current=true;CHECK(!party_rollback::native_write_blocked()&&registry.custody_checks==bag_checks+2);
     // Opening the original dialog before any vote, declining/expiry while
     // still open, and non-idle/orphaned stock flags are not durable saves.
     // The exact native read-only sleep preflight does not self-block on its
