@@ -1,5 +1,8 @@
 #include "stock_dialogue_graph.hpp"
 #include "stock_member_predicates.hpp"
+#include "stock_dialogue_final_receipt.hpp"
+#include "pending_resident_book.hpp"
+#include <new>
 #include <algorithm>
 #include <iostream>
 using namespace oxrmp;namespace sd=stock_dialogue;namespace tq=typed_stock_quest;
@@ -28,6 +31,52 @@ int main(){
     auto ready=first->next;auto done=s.choose(f,ready->token,"2",now);
     CHECK(done&&done->selected=="Yes"&&done->npc_reply=="Thank you"&&!done->next&&done->quest&&done->quest->phrase=="4"&&!s.active());
     CHECK(!s.choose(f,ready->token,"2",now));
+    // A real local observer-control Lease provides the live lifetime
+    // witness. Throw after the actual provider produced its immutable
+    // final result but before the exact deferred ordinal was consumed.
+    namespace nd=native_guest_dialogue;namespace nr=native_guest_role;
+    const bootstrap::Token receipt_token{44,71,2,7};
+    const Profile receipt_profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest({{1,2},{3,4}},"final-quest-receipt"),wire_version};
+    const auto receipt_level=campaign_level_id(receipt_profile.adapter);
+    const observer_control::Scope receipt_scope{&client,&body,&story,71,7,receipt_level};
+    lifetime::Owner receipt_socket;
+    const bootstrap::Offer receipt_offer{receipt_token,receipt_profile,{71,receipt_level,821,45000,1},0,0,123,{700,414},bootstrap::Basis::live_after_save};
+    observer_control::Links receipt_links{};receipt_links.world=7;receipt_links.size=1;
+    receipt_links.members[0]={receipt_offer,receipt_socket.mark(),7};
+    struct ReceiptBody{};observer_control::Book<ReceiptBody> receipt_lease_book,replacement_book;
+    const auto make_receipt_body=[](const auto&){return std::make_unique<ReceiptBody>();};
+    CHECK(receipt_lease_book.sync(receipt_scope,receipt_links,make_receipt_body)==1);
+    CHECK(replacement_book.sync(receipt_scope,receipt_links,make_receipt_body)==1);
+    const auto receipt_lease=receipt_lease_book.lease(receipt_token),replacement_receipt_lease=replacement_book.lease(receipt_token);
+    CHECK(receipt_lease&&replacement_receipt_lease&&receipt_lease->alive()&&!receipt_lease->same_lifetime(*replacement_receipt_lease));
+    const nr::Frame receipt_ack{nr::Op::acknowledge,{receipt_token,5,7,9,10,{11,12,13,{14,15}}},16,{17,18}};
+    const nd::Request original_receipt_request{receipt_ack,nd::Verb::choose,11,101,0};
+    const std::optional<nd::Outcome> immutable_final{nd::Outcome{nd::Status::committed,{51,61,71,"Guide"},0,{},"Yes","Thank you"}};
+    const auto initial_final=*immutable_final;
+    unsigned retained_checks=0,send_attempts=0;
+    const auto retained=[&](const observer_control::Lease& current,const nd::Request& request){
+        ++retained_checks;return receipt_lease->same_lifetime(current)&&nd::same_request(request,original_receipt_request);
+    };
+    auto failed_send=[&](){try{++send_attempts;throw std::bad_alloc();}
+        catch(...){return sd::retry_final_receipt(*receipt_lease,*receipt_lease,original_receipt_request,immutable_final,retained);}};
+    CHECK(failed_send()&&send_attempts==1&&retained_checks==1&&*immutable_final==initial_final);
+    CHECK(sd::retry_final_receipt(*receipt_lease,*receipt_lease,original_receipt_request,immutable_final,retained)); // receipt only
+    auto wrong_receipt_request=original_receipt_request;++wrong_receipt_request.ordinal;
+    CHECK(!sd::retry_final_receipt(*receipt_lease,*receipt_lease,wrong_receipt_request,immutable_final,retained));
+    const auto checks_before=retained_checks;
+    wrong_receipt_request=original_receipt_request;++wrong_receipt_request.ack.scope.token.serial;
+    CHECK(!sd::retry_final_receipt(*receipt_lease,*receipt_lease,wrong_receipt_request,immutable_final,retained));
+    CHECK(!sd::retry_final_receipt(*receipt_lease,*replacement_receipt_lease,original_receipt_request,immutable_final,retained));
+    CHECK(!sd::retry_final_receipt(*receipt_lease,*receipt_lease,original_receipt_request,std::nullopt,retained));
+    auto malformed_final=immutable_final;malformed_final->status=nd::Status::pending;
+    CHECK(!sd::retry_final_receipt(*receipt_lease,*receipt_lease,original_receipt_request,malformed_final,retained));
+    CHECK(retained_checks==checks_before); // do not even consult another lifetime or unfinished receipt
+    CHECK(!sd::retry_final_receipt(*receipt_lease,*receipt_lease,original_receipt_request,immutable_final,
+        [](const auto&,const auto&)->bool{throw std::bad_alloc();})); // guard itself cannot throw
+    const std::optional<nd::Outcome> recovery_final{nd::Outcome{nd::Status::recovery,{},{},{},{},{}}};
+    CHECK(sd::retry_final_receipt(*receipt_lease,*receipt_lease,original_receipt_request,recovery_final,retained));
+    receipt_lease_book.clear();CHECK(!receipt_lease->alive());
+    CHECK(!sd::retry_final_receipt(*receipt_lease,*receipt_lease,original_receipt_request,immutable_final,retained));
     // The genuine original closing line can grant a pure story flag even
     // when it has no task. Then the next original topic's exact condition
     // reads that flag from the canonical host store.

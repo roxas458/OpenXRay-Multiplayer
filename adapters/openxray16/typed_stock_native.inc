@@ -2,6 +2,7 @@
 // no pending observer, script dispatch, invented task or personal payment.
 #include "typed_stock_native.hpp"
 #include "managed_sleep_story_native.hpp"
+#include "stock_dialogue_final_receipt.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
 #include "managed_supply_hooks.hpp"
 #include "ground_loot_hooks.hpp"
@@ -1813,6 +1814,16 @@ bool waiting_handoff_ack(Endpoint& endpoint,const observer_control::Lease& lease
     return handoff()&&!handoff()->final&&retained_lease(*handoff(),lease)&&Clock::now()<handoff()->deadline&&
         !endpoint.native_guest_dialogue_deferred(lease)&&endpoint.native_guest_dialogue_retained(lease,handoff()->request);
 }
+// Transport delivery or local speech construction may fail AFTER the
+// exact native transaction has settled. Retain the immutable final only
+// while the same live lease still owns that exact deferred ordinal. This
+// cannot reopen the native item/quest or bypass a new role/scene admission.
+bool keep_final_handoff_receipt(Endpoint& endpoint,const observer_control::Lease& lease)noexcept{
+    if(!handoff())return false;
+    const auto& p=*handoff();
+    return stock_dialogue::retry_final_receipt(p.lease,lease,p.request,p.final,
+        [&](const observer_control::Lease& exact,const nd::Request& request){return endpoint.native_guest_dialogue_retained(exact,request);});
+}
 void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness){
     if(!handoff()||!retained_lease(*handoff(),lease))return;
     if(!handoff()->final){
@@ -1970,7 +1981,16 @@ bool conversation_update_managed(Endpoint& endpoint,const observer_control::Leas
             dialogue_hud::say(dialogue_feed::make(speaker,line.contact.npc,line.selected,false,line.npc_reply));
         }
         return true;
-    }catch(...){conversation_cancel_managed(lease);return false;}
+    }catch(...){
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        // If copying/queuing the FINAL receipt threw before the transport
+        // consumed its exact reservation, allow only its receipt retry on
+        // the next owner frame. Unfinished native custody still faults via
+        // ordinary cancel; an already accepted or retired reply is dropped.
+        if(keep_final_handoff_receipt(endpoint,lease))return false;
+#endif
+        conversation_cancel_managed(lease);return false;
+    }
 }
 void conversation_cancel_managed(const observer_control::Lease& lease)noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)

@@ -150,6 +150,7 @@ CHECKS = (
     ("check_stock_task_multigive.py", "positional"),
     ("check_stock_compound_reward.py", "positional"),
     ("check_dialogue_condition_clock.py", ""),
+    ("check_stock_final_receipt_retry.py", ""),
     ("check_managed_sleep_story.py", "positional"),
     ("check_stock_symbolic_info.py", "positional"),
     ("check_stock_task_consequence.py", "positional"),

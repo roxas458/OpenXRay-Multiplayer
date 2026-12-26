@@ -1,6 +1,6 @@
-# Managed passive Echo detector
+# Managed stock Echo detector
 
-The owner-side inventory can now materialize the existing personal Echo item as
+The original passive-only custody stage can materialize the existing personal Echo item as
 one actual pristine stock `CSimpleDetector` plus `CSE_ALifeItemDetector`, in the
 same private native child/ruck lifecycle as other managed gear. It is not in the
 starter kit and cannot replace a different or already carried detector. Native
@@ -9,7 +9,7 @@ parameters, condition, rank, immunity and CSE ownership are checked on actual
 capture and restoration. The private detector's two Feel::Touch lists use the
 existing detached relcase constructor/sentinel and are audited empty and
 unregistered. No ordinary detector HUD, sound, touch/scan list, reveal or active
-slot is created. Its protected private renderer resource is destroyed with the
+slot is created by the original OP13 passive pickup alone. Its protected private renderer resource is destroyed with the
 same exact inverse as other carried stock gear.
 
 An actual ordinary loose pristine stock Echo, with exact current local server
@@ -22,8 +22,8 @@ child is credited. No synthetic world object, arbitrary section, generic item
 debit, box extraction or new legacy OV5 token is used. The existing journal
 fences all writes until the real removal/credit is complete. Same-role capture
 and durable recovery require the exact last confirmed detector identity, not an
-unexplained new item or disappearance. Active detector slot, detection sounds,
-artifact reveal and arbitrary other detectors are not activated by this work.
+unexplained new item or disappearance. OP13 alone does not activate a detector slot, detection sounds,
+artifact reveal or arbitrary other detectors. See OP15 below.
 
 Before runtime acceptance, manually test a supported pristine originally loose
 Echo while both players share the same installed CoP assets; verify its real
@@ -41,7 +41,7 @@ format. The availability hint is scoped to the current native owner and installe
 provider; actual accepted pickup still independently proves the unique visible
 world source and complete native capacity/weight.
 
-## Exact stock public promotion of the carried Echo
+## Exact stock public promotion of the carried Echo (OP14)
 
 The sole actual passive carried Echo may be transferred back into stock world
 custody through the same reserved CSE ID and direct `CSE_ALifeItemDetector`
@@ -62,16 +62,16 @@ transitions retain the old common checkpoint rather than duplicate the detector.
 A same-role Handoff verifies the exact last carried logical row even before
 checkout, clears it only after the actual public/personal completion receipt,
 and permits another actual 0→1 pickup. The ordinary stock detector can be picked
-up again, but the managed player's detector stays passive: no active scan,
-artifact reveal, equipped slot, HUD activation, generic item debit or box/NPC
-handoff is added.
+up again, but OP14 drop/pick remains passive and cannot itself activate an
+active scan, artifact reveal, equipped slot, HUD, generic item debit or box/NPC
+handoff.
 
 The separately negotiated OV11 operation 14 exposes **[**
 (`SDL_SCANCODE_LEFTBRACKET`) to drop the carried Echo. **]** remains its distinct
 actual pickup; old OP2–13 formats are unchanged. Test actual 0→1→0→1 custody in
 a common world, with the original same stock mesh visible after drop and no
-duplicate item, then save/rejoin at each confirmed state. The HUD still reports
-the detector as carried/off, not equipped or scanning. Source checks are not a
+duplicate item, then save/rejoin at each confirmed state. An OP14 peer reports only the passive carried/off state, not an equipped or
+scanning state. Source checks are not a
 Windows native build, audio/resource decoder test, or retail playtest.
 
 ## Protected active slot and native artefact scan (OP15)
@@ -104,3 +104,6 @@ claimed for the protected guest. It supports the bounded actual artefact
 reveal mechanic, not arbitrary detector models or artefact pickup. The
 original host detector remains unchanged. Actual Windows paired testing
 still requires the user's manual matched build.
+
+For the exact two-copy Windows activation and save/rejoin checklist, see
+[the local managed playtest guide](windows-managed-contact-local-ru.md#проверка-детектора-отклик-подбор-включение-и-сохранение).

@@ -140,6 +140,30 @@ int main(){
         const auto echo_decoded=personal::decode(*managed,echo_bytes);CHECK(echo_decoded&&echo_decoded->state==*echo);
         const auto active_bytes=personal::encode(*managed,{state->front().expected_revision,active_echo});
         const auto active_decoded=personal::decode(*managed,active_bytes);CHECK(active_decoded&&active_decoded->state==active_echo);
+        // Combined later V6 native profile, not a new starter or a defaulted
+        // psyche. Slot toggles and same-baseline rejoin must retain the exact
+        // existing condition image alongside the same logical Echo and PM.
+        auto active_v6=active_echo;active_v6.wounds=managed_wound::Snapshot{};
+        active_v6.metabolism=managed_metabolism::capture(.625f,.015625f,.5f,.875f);
+        active_v6.psy_health_bits=managed_metabolism::capture_psy(.421875f);
+        CHECK(active_v6.metabolism&&active_v6.psy_health_bits&&pi::managed_state(active_v6));
+        const auto active_v6_bytes=personal::encode(*managed,{state->front().expected_revision,active_v6});
+        const auto active_v6_decoded=personal::decode(*managed,active_v6_bytes);
+        CHECK(!active_v6_bytes.empty()&&active_v6_bytes[4]==6&&active_v6_decoded&&active_v6_decoded->state==active_v6);
+        CHECK(personal::encode(*managed,*active_v6_decoded)==active_v6_bytes);
+        auto inactive_v6=active_v6;inactive_v6.detector=0;
+        CHECK(managed_supply::echo_active::project(active_v6,false)==std::optional<personal::State>(inactive_v6)&&
+            managed_supply::echo_active::project(inactive_v6,true)==std::optional<personal::State>(active_v6));
+        managed_supply::Handoff echo_v6_custody;auto echo_v6_source=previous;echo_v6_source.member.state=active_v6;
+        lifetime::Owner echo_v6_owner,echo_v6_rejoin;
+        CHECK(echo_v6_custody.acquire(echo_v6_source,echo_v6_owner.mark())==std::optional<personal::State>(active_v6));
+        auto lost_psy=inactive_v6;lost_psy.psy_health_bits.reset();
+        CHECK(!echo_v6_custody.snapshot_live(echo_v6_source,echo_v6_owner.mark(),lost_psy)&&!echo_v6_custody.retire(echo_v6_owner.mark(),lost_psy));
+        CHECK(echo_v6_custody.retire(echo_v6_owner.mark(),inactive_v6));
+        CHECK(echo_v6_custody.acquire(echo_v6_source,echo_v6_rejoin.mark())==std::optional<personal::State>(inactive_v6));
+        CHECK(echo_v6_custody.retire(echo_v6_rejoin.mark(),active_v6));
+        const auto echo_v6_checkpoint=echo_v6_custody.snapshot(echo_v6_source);
+        CHECK(echo_v6_checkpoint&&echo_v6_checkpoint->members.front().state==active_v6);
 
         auto extra_box=loose;extra_box.items.push_back({8,personal::Kind::ammo9x18,1,1000,0});
         CHECK(!pi::managed_state(extra_box)&&!pi::legacy_state(extra_box));
