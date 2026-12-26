@@ -176,6 +176,12 @@ public:
     bool expected_slot(const char* slot)const noexcept{
         try{return owner()&&slot&&route_&&std::string_view(slot)==route::slot_name(*route_);}catch(...){return false;}
     }
+    party_disk::Pinned pin_input(const char* slot)noexcept{
+        try{
+            if(!allowed(Phase::departing)||!expected_slot(slot))return {};
+            return gate_->pin_input(*ticket_,slot);
+        }catch(...){return {};}
+    }
     bool load_input(const char* slot,const void* bytes,std::size_t n)noexcept{
         if(!owner())return false;
         if(!allowed(Phase::departing)||!slot){burn();return false;}

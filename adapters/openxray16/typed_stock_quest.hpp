@@ -12,7 +12,7 @@
 namespace oxrmp::typed_stock_quest {
 // No wire IDs or script functions. A future host adapter fills this ONLY from
 // actual loaded static stock dialogue/info/task definitions, never a packet.
-enum class Kind{grant,finish,fail};
+enum class Kind{grant,finish,fail,progress};
 // The stock CheckInfo predicate is an AND. Keep the loaded order of
 // additional conditions and the actual held subset, independently of the
 // one original selected info effect. A dormant root has >=1 missing flag.
@@ -191,6 +191,12 @@ inline bool completion_last_missing(const std::string& primary,const CompletionW
     return completion_valid(primary,c)&&c.held.size()==c.additional.size()&&completion_has(primary,c,flag)&&
            std::find(c.held.begin(),c.held.end(),flag)==c.held.end();
 }
+// A genuine earlier condition of the stock AND must have been absent,
+// and at least one other required condition must remain absent after it.
+inline bool completion_partial_missing(const std::string& primary,const CompletionWitness& c,const std::string& flag){
+    return completion_valid(primary,c)&&c.held.size()<c.additional.size()&&completion_has(primary,c,flag)&&
+        std::find(c.held.begin(),c.held.end(),flag)==c.held.end();
+}
 inline bool completion_overlaps(const std::string& a,const CompletionWitness& aw,const std::string& b,const CompletionWitness& bw){
     if(completion_has(b,bw,a))return true;
     for(const auto& flag:aw.additional)if(completion_has(b,bw,flag))return true;
@@ -205,6 +211,7 @@ inline bool valid(const Definition& d){
     if(d.map&&(d.kind==Kind::grant||!valid(*d.map)||d.map_grant))return false;
     if(d.map_grant&&(d.kind!=Kind::grant||!valid(*d.map_grant)||d.map))return false;
     if(d.kind==Kind::fail&&(d.reward||d.item_payment))return false; // no reward/fee on a rejected failure recipe
+    if(d.kind==Kind::progress&&(d.reward||d.item_payment))return false; // no unreviewed payment for a nonterminal step
     for(const auto& field:d.source_identity)if(field.size()>journal_description_max)return false;
     std::set<std::string> seen;
     for(const auto& row:d.have)if(!id(row)||row==d.give_info||!seen.insert(row).second)return false;
@@ -234,6 +241,7 @@ inline bool valid(const Definition& d){
     if(d.kind==Kind::grant)return !d.root&&!completion_has(d.complete_info,d.completion,d.give_info)&&d.give_info!=d.fail_info;
     if(!d.root||d.root->task!=journal_capture::content(d.task.c_str())||d.root->occurrence)return false;
     if(d.kind==Kind::finish)return completion_last_missing(d.complete_info,d.completion,d.give_info);
+    if(d.kind==Kind::progress)return completion_partial_missing(d.complete_info,d.completion,d.give_info);
     return d.kind==Kind::fail&&!d.fail_info.empty()&&d.fail_info==d.give_info;
 }
 inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment,a.info_action,a.fail_info,a.completion,a.icon,a.map,a.map_grant)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment,b.info_action,b.fail_info,b.completion,b.icon,b.map,b.map_grant);}
@@ -242,24 +250,53 @@ inline bool same_definition(const Definition& a,const Definition& b){return std:
 // unrelated condition (and the failure flag) must be exactly unchanged.
 template<class Known>bool terminal_info_readback(const Definition& d,Known&& known){
     if(!valid(d)||!known(d.give_info))return false;
-    auto matches=[&](const std::string& primary,const CompletionWitness& c,bool all){
-        auto present=[&](const std::string& flag){return all||std::find(c.held.begin(),c.held.end(),flag)!=c.held.end();};
+    auto matches=[&](const std::string& primary,const CompletionWitness& c,bool all,const std::string* added=nullptr){
+        auto present=[&](const std::string& flag){return all||(added&&*added==flag)||std::find(c.held.begin(),c.held.end(),flag)!=c.held.end();};
         if(known(primary)!=present(primary))return false;
         for(const auto& flag:c.additional)if(known(flag)!=present(flag))return false;
         return true;
     };
-    if(!matches(d.complete_info,d.completion,d.kind==Kind::finish)||
+    if(!matches(d.complete_info,d.completion,d.kind==Kind::finish,d.kind==Kind::progress?&d.give_info:nullptr)||
        (!d.fail_info.empty()&&known(d.fail_info)!=(d.kind==Kind::fail)))return false;
     for(const auto& sibling:d.siblings)if(!matches(sibling.complete_info,sibling.completion,false)||
        (!sibling.fail_info.empty()&&known(sibling.fail_info)))return false;
     return true;
+}
+// A progress receipt has no new journal row or terminal state. Its real
+// proof is the complete canonical known-info registry and exact one-flag
+// delta, not the mere fact that the journal remains unchanged.
+inline bool progress_before(const Definition& d,const std::set<std::string>& known){
+    if(d.kind!=Kind::progress||!valid(d)||known.size()>8191||known.count(d.give_info))return false;
+    for(const auto& flag:d.have)if(!known.count(flag))return false;
+    for(const auto& flag:d.lacks)if(known.count(flag))return false;
+    const auto held=[&](const std::string& primary,const CompletionWitness& c){
+        const auto agrees=[&](const std::string& flag){return bool(known.count(flag))==
+            (std::find(c.held.begin(),c.held.end(),flag)!=c.held.end());};
+        return agrees(primary)&&std::all_of(c.additional.begin(),c.additional.end(),agrees);
+    };
+    if(!held(d.complete_info,d.completion)||(!d.fail_info.empty()&&known.count(d.fail_info)))return false;
+    for(const auto& sibling:d.siblings)if(!held(sibling.complete_info,sibling.completion)||
+        (!sibling.fail_info.empty()&&known.count(sibling.fail_info)))return false;
+    return true;
+}
+inline bool progress_delta(const Definition& d,const std::set<std::string>& before,const std::set<std::string>& after){
+    if(!progress_before(d,before)||after.size()!=before.size()+1||!after.count(d.give_info)||
+       !std::includes(after.begin(),after.end(),before.begin(),before.end()))return false;
+    return terminal_info_readback(d,[&](const std::string& flag){return bool(after.count(flag));});
 }
 inline bool compatible(const Definition& d,const stock_quest::View& v){
     if(!valid(d)||!v.valid())return false;
     std::size_t active_siblings=0,matched=0;const auto hash=journal_capture::content(d.task.c_str());
     for(const auto& row:v.book.rows){
         if(row.key.task==hash){
-            if(d.kind==Kind::grant||row.key!=*d.root||row.objective||row.phase!=QuestPhase::active)return false;
+            // The static InfoPortion grant uses the stock default
+            // bCheckExisting=true; a past native instance still forbids
+            // that grant. For an already-active repeatable task selected by
+            // its exact receive key, preserve every distinct terminal
+            // historical instance instead of treating its name as an alias.
+            if(d.kind==Kind::grant)return false;
+            if(row.key!=*d.root){if(row.phase==QuestPhase::active)return false;continue;}
+            if(row.objective||row.phase!=QuestPhase::active)return false;
             ++matched;
         }else if(!row.objective&&row.phase==QuestPhase::active){
             const auto it=std::lower_bound(d.siblings.begin(),d.siblings.end(),row.key,
@@ -273,6 +310,9 @@ inline bool compatible(const Definition& d,const stock_quest::View& v){
 inline bool same_row_except_selected(const JournalRow& a,const JournalRow& b){return std::tie(a.key,a.objective,a.phase,a.title,a.description)==std::tie(b.key,b.objective,b.phase,b.title,b.description);}
 inline bool transition(const Definition& d,const stock_quest::View& before,const stock_quest::View& after){
     if(!compatible(d,before)||!after.valid()||!(before.context==after.context))return false;
+    // A nonterminal native flag may never create/finish/fail an objective
+    // or change another root. Real effect is sealed by Gate's info receipt.
+    if(d.kind==Kind::progress)return before.roots==after.roots&&before.book.rows==after.book.rows;
     const bool grant=d.kind==Kind::grant;const auto delta=grant?1u:0u;
     const auto terminal=d.kind==Kind::fail?QuestPhase::failed:QuestPhase::completed;
     if(after.roots.size()!=before.roots.size()+delta||after.book.rows.size()!=before.book.rows.size()+delta)return false;
@@ -282,6 +322,9 @@ inline bool transition(const Definition& d,const stock_quest::View& before,const
         auto old=std::find_if(before.book.rows.begin(),before.book.rows.end(),[&](const auto& r){return r.key==row.key&&r.objective==row.objective;});
         if(old==before.book.rows.end()){if(!grant||row.objective||row.key.task!=hash||row.key.occurrence||row.phase!=QuestPhase::active)return false;++changed;continue;}
         if(!grant&&row.key==*d.root&&!row.objective){if(old->phase!=QuestPhase::active||row.phase!=terminal||old->title!=row.title||old->description!=row.description)return false;++changed;continue;}
+        // Preserve the full historical rows (even local selection) of this
+        // repeated native ID. They never become a second reward source.
+        if(!grant&&row.key.task==hash&&row.key!=*d.root&&!(*old==row))return false;
         if(!same_row_except_selected(*old,row))return false;
     }
     return changed==1;
@@ -413,6 +456,7 @@ struct Offer{std::uint64_t token{};Kind kind{};std::string label;};
 class Gate final{
     struct Pending{std::uint64_t token;Clock::time_point expires;Snapshot before;bool reward_claimed{};
         bool handoff_started{};Clock::time_point handoff_deadline{};std::optional<BagStamp> delivered{};
+        std::optional<std::set<std::string>> progress_flags{};bool progress_confirmed{};
     };
     const std::thread::id thread_=std::this_thread::get_id();std::optional<Pending> pending_,inflight_;std::uint64_t next_{};bool poisoned_=false;
     bool owner()const noexcept{return thread_==std::this_thread::get_id();}
@@ -479,6 +523,27 @@ public:
             auto result=*b.definition.reward;inflight_->reward_claimed=true;return result;
         }catch(...){return {};}
     }
+    bool prepare_progress(const Receipt& r,const std::set<std::string>& known)noexcept{
+        if(poisoned()||!inflight_||r.gate_!=this||r.token_!=inflight_->token||
+           inflight_->progress_flags||inflight_->progress_confirmed)return false;
+        try{
+            if(!progress_before(inflight_->before.definition,known))return false;
+            inflight_->progress_flags=known;return true;
+        }catch(...){return false;}
+    }
+    bool confirm_progress(const Receipt& r,const Scope& scope,const stock_quest::View& after,const BagStamp& bags,
+        const std::set<std::string>& known)noexcept{
+        if(poisoned()||!inflight_||r.gate_!=this||r.token_!=inflight_->token||
+           !inflight_->progress_flags||inflight_->progress_confirmed)return false;
+        try{
+            const auto& b=inflight_->before;
+            if(same_scope(b.scope,scope)&&b.bags==bags&&transition(b.definition,b.journal,after)&&
+               progress_delta(b.definition,*inflight_->progress_flags,known)){
+                inflight_->progress_confirmed=true;return true;
+            }
+        }catch(...){}
+        fail(r);return false; // actual native flag was attempted; never retry the effect
+    }
     void cancel_pending()noexcept{if(owner()&&!inflight_)pending_.reset();}
     void cancel(std::uint64_t token)noexcept{if(owner()&&pending_&&pending_->token==token)pending_.reset();}
     void fail(const Receipt& r)noexcept{if(owner()&&inflight_&&r.gate_==this&&r.token_==inflight_->token){poisoned_=true;inflight_.reset();pending_.reset();}}
@@ -492,7 +557,8 @@ public:
                 }
             }else if(!inflight_->handoff_started)expected=projected_bags(b.definition,scope,b.bags);
             const bool custody=expected&&*expected==bags;
-            if(same_scope(b.scope,scope)&&valid(bags,scope)&&bool(b.definition.reward)==inflight_->reward_claimed&&custody&&transition(b.definition,b.journal,after)){
+            if(same_scope(b.scope,scope)&&valid(bags,scope)&&bool(b.definition.reward)==inflight_->reward_claimed&&custody&&
+               (b.definition.kind!=Kind::progress||inflight_->progress_confirmed)&&transition(b.definition,b.journal,after)){
                 inflight_.reset();return true;}
         }catch(...){}
         fail(r);return false;

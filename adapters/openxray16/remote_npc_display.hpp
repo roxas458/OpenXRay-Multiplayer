@@ -4,6 +4,7 @@
 #include "oxrmp/endpoint.hpp"
 #include "oxrmp/scene_motion.hpp"
 #include "visual_overlay_native.hpp"
+#include "native_creature_cycle.hpp"
 #include "corpse_rig_native.hpp"
 #include "held_visual.hpp"
 #include "ground_loot_spatial.hpp"
@@ -85,6 +86,7 @@ class Mesh final:public SpatialBase,public RenderableBase {
     std::atomic<std::uint64_t>& submitted_;
     visual_overlay::RenderHandover observed_;
     held::Visual held_;
+    native_creature_cycle::Playback creature_cycle_;
     MotionID local_action_;bool observed_started_=false;visual_overlay::GearKey previous_gear_{};std::uint64_t last_actual_shot_{};
     bool parts_checked_=false;std::optional<visual_overlay::PartMask> rig_parts_;
 
@@ -162,7 +164,8 @@ public:
         auto* bones=renderable.visual?renderable.visual->dcast_PKinematics():nullptr;
         return anim&&bones&&motion_parts(*anim,*bones,visual_overlay::resolve_local_clip(*anim,r.clip,r.kind));
     }
-    void place(const Fvector& position,float yaw,bool moving,Direction direction=Direction::forward,const visual_overlay::Row* overlay=nullptr,std::uint64_t actual_shot=0){
+    void place(const Fvector& position,float yaw,bool moving,Direction direction=Direction::forward,const visual_overlay::Row* overlay=nullptr,std::uint64_t actual_shot=0,
+        const native_npc_perception::CreatureCycle* cycle=nullptr,std::uint32_t cycle_sequence=0){
         if(!skeletal()){hide();return;}
         renderable.xform.identity();
         // Host sends atan2(forward.x,forward.z); form the basis explicitly so
@@ -197,7 +200,14 @@ public:
                 last_actual_shot_=actual_shot;
             }
             const bool death=kind==visual_overlay::Kind::death&&local_action_.valid();
-            if(!death&&(!gait_attempted_||moving!=moving_||direction!=moving_direction_||changed||held_changed)){
+            // Exact host creature base cycle takes precedence over the old
+            // translation-derived gait. On withdrawal restart fallback once.
+            const bool previously_native=creature_cycle_.active();
+            const bool native_cycle=creature_cycle_.update(*anim,*bones,monster_model_&&!overlay?cycle:nullptr,cycle_sequence);
+            const bool retired_native=creature_cycle_.take_retirement();
+            if((previously_native||retired_native)&&!native_cycle)gait_attempted_=false;
+            if(native_cycle)animated_=true;
+            if(!native_cycle&&!death&&(!gait_attempted_||moving!=moving_||direction!=moving_direction_||changed||held_changed)){
                 bool started=false;
                 const auto try_cycles=[&](const auto& cycles){
                     for(auto* cycle:cycles){
@@ -312,7 +322,8 @@ class Scene final {
         if(!aimed)return;
         collide::rq_result blocker{};
         if(Level().ObjectSpace.RayPick(eye,direction,closest+.01f,collide::rqtStatic,blocker,nullptr))return;
-        if(const auto seen=peer.native_npc_perception_view(verified))if(const auto* row=native_npc_perception::match(seen,aimed->id,aimed->model))aimed_perception_=*row;
+        if(const auto seen=peer.native_npc_perception_view(verified))if(const auto* row=native_npc_perception::match(seen,aimed->id,aimed->model))
+            if(row->engagement!=native_npc_perception::Engagement::unknown)aimed_perception_=*row;
         if(aimed->name.empty()&&!aimed_perception_)return; // a nameless mutant may have a real AI target
         aimed_name_=aimed->name;aimed_frame_=Device.dwFrame;
     }
@@ -582,9 +593,10 @@ public:
             case np::Engagement::none:label=ru?"\xd0\x9d\xd0\xb5\xd1\x82\x20\xd0\xb2\xd1\x8b\xd0\xb1\xd1\x80\xd0\xb0\xd0\xbd\xd0\xbd\xd0\xbe\xd0\xb9\x20\xd1\x86\xd0\xb5\xd0\xbb\xd0\xb8":"No selected target";break;
             case np::Engagement::story:label=ru?"\xd0\xa6\xd0\xb5\xd0\xbb\xd1\x8c\x3a\x20\xd1\x85\xd0\xbe\xd1\x81\xd1\x82":"Target: host";break;
             case np::Engagement::self:label=ru?"\xd0\xa6\xd0\xb5\xd0\xbb\xd1\x8c\x3a\x20\xd0\xb2\xd1\x8b":"Target: you";break;
+            case np::Engagement::unknown:break; // cycle-only row does not establish a selected target
             case np::Engagement::other:label=ru?"\xd0\xa6\xd0\xb5\xd0\xbb\xd1\x8c\x3a\x20\xd0\xb4\xd1\x80\xd1\x83\xd0\xb3\xd0\xbe\xd0\xb9":"Target: another";break;
             }
-            if(p.engagement!=np::Engagement::none)label+=p.visible?(ru?"\x20\x7c\x20\xd0\xb2\xd0\xb8\xd0\xb4\xd0\xb8\xd1\x82":" | visible"):(ru?"\x20\x7c\x20\xd0\xbd\xd0\xb5\x20\xd0\xb2\xd0\xb8\xd0\xb4\xd0\xb8\xd1\x82":" | not visible");
+            if(p.engagement!=np::Engagement::none&&p.engagement!=np::Engagement::unknown)label+=p.visible?(ru?"\x20\x7c\x20\xd0\xb2\xd0\xb8\xd0\xb4\xd0\xb8\xd1\x82":" | visible"):(ru?"\x20\x7c\x20\xd0\xbd\xd0\xb5\x20\xd0\xb2\xd0\xb8\xd0\xb4\xd0\xb8\xd1\x82":" | not visible");
             const auto selected=dialogue_view::for_font(label,font->IsMultibyte(),ru);
             if(!selected.empty())font->Out(float(Device.dwWidth)*.5f,float(Device.dwHeight)*(text.empty()?.54f:.56f),"%s",selected.c_str());
         }
@@ -640,6 +652,7 @@ public:
         const auto actions=peer.visual_overlay_view(verified);
         const auto combat=peer.native_combat_view(verified);
         const auto rows=peer.npc_scene_view(verified);
+        const auto creature_cycles=peer.native_npc_perception_cycle_view(verified);
         const auto corpses=peer.corpse_scene_view(verified);
         // A current timed observation, including an explicit empty one,
         // owns death presentation instead of the independent legacy cache.
@@ -704,7 +717,9 @@ public:
             const visual_overlay::Row* overlay=nullptr;std::optional<visual_overlay::Row> exact;const native_combat::Row* actual=nullptr;
             if(combat){actual=native_combat::match(combat,native_combat::Domain::npc,r.id,r.model);if(actual&&actual->stock.kind!=visual_overlay::Kind::death)exact=native_combat::overlay(*actual);if(exact)overlay=&*exact;}
             else if(actions)for(const auto& x:actions->rows)if(x.id==r.id&&x.model==r.model&&x.kind!=visual_overlay::Kind::death){overlay=&x;break;}
-            e.mesh->place(position(p),p.yaw,e.pose.moving(now),e.pose.direction(now),overlay,native_combat::matching_shot(actual,shots));
+            const auto* observed_cycle=native_npc_perception::match(creature_cycles,r.id,r.model);
+            e.mesh->place(position(p),p.yaw,e.pose.moving(now),e.pose.direction(now),overlay,native_combat::matching_shot(actual,shots),
+                observed_cycle&&observed_cycle->cycle?&*observed_cycle->cycle:nullptr,creature_cycles?creature_cycles->sequence:0);
         }
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         choose_npc_name(peer,verified);

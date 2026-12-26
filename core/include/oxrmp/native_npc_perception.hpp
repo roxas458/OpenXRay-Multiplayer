@@ -1,5 +1,6 @@
 #pragma once
 #include "oxrmp/native_npc_identity.hpp"
+#include "oxrmp/visual_overlay.hpp"
 #include <chrono>
 namespace oxrmp::native_npc_perception {
 // OV10: observed selected target and actual native visual memory only. Never
@@ -11,11 +12,32 @@ using Clock=std::chrono::steady_clock;
 using native_guest_actor::GameIdentity;
 constexpr std::size_t max_rows=32;
 constexpr std::uint64_t ttl_ms=1000;
-enum class Target:std::uint8_t {none,story,other,managed};
-enum class Engagement:std::uint8_t {none,story,other,self};
+enum class Target:std::uint8_t {none,story,other,managed,unknown};
+enum class Engagement:std::uint8_t {none,story,other,self,unknown};
+// OV10 cycle extension: actual native base-channel stock animation on an
+// alive canonical mutant. A bounded local name hash identifies the installed
+// cycle; never a supplied file path, animation event or gameplay command.
+struct CreatureCycle {
+    std::uint64_t clip{};std::uint16_t at_ms{},total_ms{},speed_milli{};bool stop{};
+    bool operator==(const CreatureCycle& b)const{return std::tie(clip,at_ms,total_ms,speed_milli,stop)==std::tie(b.clip,b.at_ms,b.total_ms,b.speed_milli,b.stop);}
+};
+inline bool valid(const CreatureCycle& c){return c.clip&&c.total_ms>=34&&c.total_ms<=60000&&c.at_ms<=c.total_ms&&c.speed_milli<=8000;}
+inline std::uint64_t creature_clip(std::string_view local){const auto name=visual_overlay::clip_name(local);return name.empty()?0:model_id(name);}
+inline std::optional<CreatureCycle> capture_cycle(std::uint64_t clip,float at,float total,float speed,bool stop){
+    if(!std::isfinite(at)||!std::isfinite(total)||!std::isfinite(speed)||at<0.f||total<.034f||total>60.f||at>total||speed<0.f||speed>8.f)return {};
+    CreatureCycle c{clip,std::uint16_t(std::lround(at*1000.f)),std::uint16_t(std::lround(total*1000.f)),std::uint16_t(std::lround(speed*1000.f)),stop};
+    return valid(c)?std::optional<CreatureCycle>(c):std::nullopt;
+}
+constexpr std::uint16_t cycle_ttl_ms=500; // source age plus local residence; no renewed animation on stale traffic
 // Host-only identity; never serialize a selected managed target's raw IDs.
-struct HostRow{std::uint64_t id{},model{};Target target{};bool visible{};std::optional<GameIdentity> managed;};
-inline bool valid(const HostRow& r){return r.id&&r.model&&r.target<=Target::managed&&(r.target==Target::managed?(r.managed&&native_guest_actor::valid(*r.managed)):!r.managed)&&(r.target!=Target::none||!r.visible);}
+struct HostRow{std::uint64_t id{},model{};Target target{};bool visible{};std::optional<GameIdentity> managed;std::optional<CreatureCycle> cycle{};};
+inline bool valid(const HostRow& r){return r.id&&r.model&&r.target<=Target::unknown&&
+    (r.target==Target::managed?(r.managed&&native_guest_actor::valid(*r.managed)):!r.managed)&&
+    ((r.target!=Target::none&&r.target!=Target::unknown)||!r.visible)&&
+    (!r.cycle||valid(*r.cycle))&&(r.target!=Target::unknown||r.cycle);}
+inline std::optional<HostRow> cycle_only(const HostRow& r){
+    if(!r.cycle)return {};HostRow out{r.id,r.model,Target::unknown,false,{},r.cycle};return valid(out)?std::optional<HostRow>(out):std::nullopt;
+}
 // The stock manager may retain a selected pointer. Resolve it only against
 // the current exact live source set before invoking native visual memory.
 // A stale, self or unknown selection is unknown, never an idle row.
@@ -32,41 +54,54 @@ std::optional<HostRow> observe_target(std::uint64_t id,std::uint64_t model,const
     return valid(row)?std::optional<HostRow>(row):std::nullopt;
 }
 using HostRows=std::vector<HostRow>;
-struct Row{std::uint64_t id{},model{};Engagement engagement{};bool visible{};
-    bool operator==(const Row& b)const{return std::tie(id,model,engagement,visible)==std::tie(b.id,b.model,b.engagement,b.visible);}};
-inline bool valid(const Row& r){return r.id&&r.model&&r.engagement<=Engagement::self&&(r.engagement!=Engagement::none||!r.visible);}
-inline Row for_recipient(const HostRow& source,const GameIdentity& own){
+struct Row{std::uint64_t id{},model{};Engagement engagement{};bool visible{};std::optional<CreatureCycle> cycle{};
+    bool operator==(const Row& b)const{return std::tie(id,model,engagement,visible,cycle)==std::tie(b.id,b.model,b.engagement,b.visible,b.cycle);}};
+inline bool valid(const Row& r){return r.id&&r.model&&r.engagement<=Engagement::unknown&&
+    ((r.engagement!=Engagement::none&&r.engagement!=Engagement::unknown)||!r.visible)&&
+    (!r.cycle||valid(*r.cycle))&&(r.engagement!=Engagement::unknown||r.cycle);}
+inline Row for_recipient(const HostRow& source,const GameIdentity& own,bool cycles=false){
     const auto target=source.target==Target::managed?(source.managed&&*source.managed==own?Engagement::self:Engagement::other):Engagement(source.target);
-    return {source.id,source.model,target,source.visible};
+    return {source.id,source.model,target,source.visible,cycles?source.cycle:std::nullopt};
 }
 using Rows=std::vector<Row>;
-enum class Op:std::uint8_t{subscribe=1,snapshot=2};
+enum class Op:std::uint8_t{subscribe=1,snapshot=2,subscribe_cycles=3,cycle_snapshot=4};
+inline bool subscription(Op op){return op==Op::subscribe||op==Op::subscribe_cycles;}
+inline bool snapshot(Op op){return op==Op::snapshot||op==Op::cycle_snapshot;}
 struct Frame {Op op;Scope scope;std::uint32_t sequence{};std::uint16_t source_age_ms{};Rows rows;};
 inline bool valid(const Frame& f){
     if(!native_npc_identity::valid(f.scope))return false;
-    if(f.op==Op::subscribe)return !f.sequence&&!f.source_age_ms&&f.rows.empty();
-    if(f.op!=Op::snapshot||!f.sequence||f.source_age_ms>=ttl_ms||f.rows.size()>max_rows)return false;
+    if(subscription(f.op))return !f.sequence&&!f.source_age_ms&&f.rows.empty();
+    if(!snapshot(f.op)||!f.sequence||f.source_age_ms>=ttl_ms||f.rows.size()>max_rows)return false;
     std::bitset<max_campaign_agents> used;std::uint64_t last=0;
-    for(const auto& r:f.rows){if(!valid(r)||r.id<=last||used.test(campaign_agent_slot(r.id)))return false;used.set(campaign_agent_slot(r.id));last=r.id;}
+    for(const auto& r:f.rows){if(!valid(r)||(r.cycle&&f.source_age_ms>=cycle_ttl_ms)||(f.op==Op::snapshot&&(r.cycle||r.engagement==Engagement::unknown))||r.id<=last||used.test(campaign_agent_slot(r.id)))return false;used.set(campaign_agent_slot(r.id));last=r.id;}
     return true;
 }
 namespace wire {
 namespace c=bootstrap::wire::codec;
-constexpr std::size_t header=89,width=18,limit=header+max_rows*width;
+constexpr std::size_t header=89,width=18,cycle_width=width+15,limit=header+max_rows*cycle_width;
+static_assert(limit<1200,"Both OV10 formats remain one bounded scene receipt");
 inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=3&&d[0]=='O'&&d[1]=='V'&&d[2]==10;}
 inline Bytes encode(const Frame& f){
     if(!valid(f))return {};
     const auto& s=f.scope;Bytes b{'O','V',10,std::uint8_t(f.op)};c::put_token(b,s.token);c::put(b,s.grant,8);c::put(b,s.world,4);c::put(b,s.actor_sequence,4);c::put(b,f.sequence,4);
     c::put(b,s.identity.id,2);c::put(b,s.identity.native_client,4);c::put(b,s.identity.birth,8);for(auto x:s.identity.member)c::put(b,x,8);
     c::put(b,f.source_age_ms,2);c::put(b,f.rows.size(),1);
-    for(const auto& r:f.rows){c::put(b,r.id,8);c::put(b,r.model,8);c::put(b,std::uint8_t(r.engagement),1);c::put(b,r.visible?1:0,1);}return b;
+    for(const auto& r:f.rows){c::put(b,r.id,8);c::put(b,r.model,8);c::put(b,std::uint8_t(r.engagement),1);c::put(b,r.visible?1:0,1);
+        if(f.op==Op::cycle_snapshot){const auto cycle=r.cycle.value_or(CreatureCycle{});
+            c::put(b,cycle.clip,8);c::put(b,cycle.at_ms,2);c::put(b,cycle.total_ms,2);c::put(b,cycle.speed_milli,2);c::put(b,cycle.stop?1:0,1);}}
+    return b;
 }
 inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
-    if(!prefix(d,n)||n<header||n>limit||d[3]<1||d[3]>2)return {};
+    if(!prefix(d,n)||n<header||n>limit||d[3]<1||d[3]>4)return {};
     c::Reader r{d+4,n-4};Frame f{Op(d[3]),{r.token(),r.get(8),std::uint32_t(r.get(4)),std::uint32_t(r.get(4)),{}},std::uint32_t(r.get(4)),0,{}};
     auto& i=f.scope.identity;i.id=std::uint16_t(r.get(2));i.native_client=std::uint32_t(r.get(4));i.birth=r.get(8);for(auto& x:i.member)x=r.get(8);
-    f.source_age_ms=std::uint16_t(r.get(2));const auto count=r.get(1);if(count>max_rows||r.n!=count*width)return {};
-    for(std::size_t j=0;j<count;++j){Row row{r.get(8),r.get(8),Engagement(r.get(1)),false};const auto seen=r.get(1);if(seen>1)return {};row.visible=seen!=0;f.rows.push_back(row);}
+    f.source_age_ms=std::uint16_t(r.get(2));const auto count=r.get(1);if(count>max_rows||r.n!=count*(f.op==Op::cycle_snapshot?cycle_width:width))return {};
+    for(std::size_t j=0;j<count;++j){Row row{r.get(8),r.get(8),Engagement(r.get(1)),false};const auto seen=r.get(1);if(seen>1)return {};row.visible=seen!=0;
+        if(f.op==Op::cycle_snapshot){CreatureCycle cycle{r.get(8),std::uint16_t(r.get(2)),std::uint16_t(r.get(2)),std::uint16_t(r.get(2)),false};
+            const auto stop=r.get(1);if(stop>1)return {};cycle.stop=stop!=0;
+            if(cycle.clip){if(!valid(cycle))return {};row.cycle=cycle;}
+            else if(cycle.at_ms||cycle.total_ms||cycle.speed_milli||cycle.stop)return {};}
+        f.rows.push_back(row);}
     return !r.n&&valid(f)?std::optional<Frame>(std::move(f)):std::nullopt;
 }
 }
@@ -77,15 +112,19 @@ inline const Row* match(const View& view,std::uint64_t id,std::uint64_t model){
     return i!=view->rows.end()&&i->id==id&&i->model==model?&*i:nullptr;
 }
 class Mirror final{
-    std::array<std::uint64_t,max_campaign_agents> highest_{};View view_;Clock::time_point received_{};std::uint32_t sequence_{};
+    std::array<std::uint64_t,max_campaign_agents> highest_{};View view_;Clock::time_point received_{};std::uint32_t sequence_{};bool cycles_{};
 public:
     std::uint32_t sequence()const noexcept{return sequence_;}
     bool apply(const native_guest_actor::View& own,const Frame& f,Clock::time_point now){
-        if(!valid(f)||f.op!=Op::snapshot||f.sequence<=sequence_||!native_npc_identity::matches(own,f.scope)||
+        if(!valid(f)||!snapshot(f.op)||(cycles_&&f.op!=Op::cycle_snapshot)||f.sequence<=sequence_||!native_npc_identity::matches(own,f.scope)||
            (view_&&(!same_owner(view_->scope,f.scope)||f.scope.actor_sequence<view_->scope.actor_sequence||now<received_)))return false;
         auto next_highest=highest_;
         for(const auto& r:f.rows){auto& highest=next_highest[campaign_agent_slot(r.id)];if(r.id<highest)return false;highest=r.id;}
-        auto copy=std::make_shared<const Frame>(f);highest_=next_highest;sequence_=f.sequence;received_=now;view_=std::move(copy);return true;
+        auto copy=std::make_shared<const Frame>(f);highest_=next_highest;sequence_=f.sequence;received_=now;cycles_=cycles_||f.op==Op::cycle_snapshot;view_=std::move(copy);return true;
+    }
+    bool fresh_cycles(Clock::time_point now)const{
+        return cycles_&&view_&&view_->op==Op::cycle_snapshot&&now>=received_&&
+            now-received_+std::chrono::milliseconds(view_->source_age_ms)<std::chrono::milliseconds(cycle_ttl_ms);
     }
     View fresh(Clock::time_point now)const{
         if(!view_||now<received_)return {};

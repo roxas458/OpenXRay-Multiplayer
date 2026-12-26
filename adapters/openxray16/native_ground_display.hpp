@@ -51,7 +51,7 @@ inline std::string resolve(std::uint64_t section){
 // Mesh instances, not stock inventory objects or any local pickup target.
 class Pool final {
     using Clock=std::chrono::steady_clock;
-    struct Entry{std::uint64_t section{},model{};std::unique_ptr<Mesh> mesh;Clock::time_point retry{};};
+    struct Entry{std::uint64_t section{},model{};std::unique_ptr<Mesh> mesh;native_ground_scene::VisualTrack track;Clock::time_point retry{};};
     std::atomic<std::uint64_t> submitted_{0};
     bool reported_=false;std::map<std::uint32_t,Entry> entries_;
     std::optional<native_npc_identity::Scope> scope_;
@@ -67,10 +67,13 @@ public:
             if(!row.visual)continue;
             const Fvector at=Fvector().set(row.cm[0]*.01f,row.cm[1]*.01f,row.cm[2]*.01f);
             if(!bounds.contains(at)||eye.distance_to_sqr(at)>120.f*120.f)continue;
-            Fmatrix transform;if(!corpse_pose::native_rig::matrix(row.visual->q,at,transform))continue;
             if(!seen.insert(row.token).second)continue;
             auto& e=entries_[row.token];
             if(e.section!=row.section||e.model!=row.visual->model){e=Entry{};e.section=row.section;e.model=row.visual->model;}
+            if(!e.track.accept(row,now))continue;
+            const auto shown=e.track.sample(now);if(!shown||!shown->visual)continue;
+            Fmatrix transform;const Fvector display=Fvector().set(shown->cm[0]*.01f,shown->cm[1]*.01f,shown->cm[2]*.01f);
+            if(!corpse_pose::native_rig::matrix(shown->visual->q,display,transform)){e.mesh.reset();continue;}
             if(!e.mesh&&created<2&&now>=e.retry){
                 e.retry=now+std::chrono::seconds(2);
                 const auto model=resolve(e.section);

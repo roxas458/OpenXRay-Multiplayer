@@ -1,0 +1,143 @@
+#pragma once
+#include "oxrmp/native_npc_perception.hpp"
+#include "Include/xrRender/Kinematics.h"
+#include "Include/xrRender/KinematicsAnimated.h"
+
+namespace oxrmp::native_creature_cycle {
+namespace np=native_npc_perception;
+using Mask=visual_overlay::PartMask;
+// The first native cycle lane covers only a rig whose actual authored parts
+// are complete and disjoint, playing one exact full-body base cycle. Mixed
+// torso/leg states are not mislabeled as one base cycle; additive FX
+// remains a separate unsupported presentation state.
+inline Mask full_parts(IKinematicsAnimated& anim,IKinematics& bones){
+    const auto count=bones.LL_BoneCount();if(!count||count>512)return 0;
+    std::array<bool,512> visited{};Mask out=0;unsigned covered=0;
+    for(u16 part=0;part<MAX_PARTS;++part){
+        const auto& p=anim.partitions().part(part);
+        if(!p.Name.size()){if(!p.bones.empty())return 0;continue;}
+        if(p.bones.empty()||p.bones.size()>count)return 0;
+        for(const auto bone:p.bones){if(bone>=count||visited[bone])return 0;visited[bone]=true;++covered;}
+        out=Mask(out|(1u<<part));
+    }
+    return covered==count?out:0;
+}
+inline MotionID resolve(IKinematicsAnimated& model,std::uint64_t token){
+    if(!token||model.LL_MotionsSlotCount()>32)return {};
+    MotionID found;
+    for(u16 slot=0;slot<model.LL_MotionsSlotCount();++slot){
+        const auto* cycles=model.LL_MotionsSlot(slot).cycle();if(!cycles||cycles->size()>8192)return {};
+        for(const auto& item:*cycles){
+            if(!item.first.c_str()||np::creature_clip(item.first.c_str())!=token)continue;
+            const MotionID exact(slot,item.second);
+            if(found.valid()||model.ID_Cycle_Safe(item.first.c_str())!=exact)return {};
+            found=exact;
+        }
+    }
+    return found;
+}
+inline std::uint64_t observed_token(IKinematicsAnimated& model,MotionID current){
+    if(!current.valid()||current.slot>=model.LL_MotionsSlotCount()||model.LL_MotionsSlotCount()>32)return 0;
+    const auto* cycles=model.LL_MotionsSlot(current.slot).cycle();if(!cycles||cycles->size()>8192)return 0;
+    std::uint64_t token=0;
+    for(const auto& item:*cycles)if(item.second==current.idx&&item.first.c_str()){
+        const auto hash=np::creature_clip(item.first.c_str());if(!hash)continue;
+        if(token||model.ID_Cycle_Safe(item.first.c_str())!=current)return 0;token=hash;
+    }
+    return token&&resolve(model,token)==current?token:0;
+}
+inline bool authored_full(IKinematicsAnimated& anim,MotionID motion,Mask all){
+    if(!all||!motion.valid())return false;
+    const auto* def=anim.LL_GetMotionDef(motion);
+    // CControlAnimation::play_part maps BI_NONE to the stock 'default' part.
+    // It may be a whole body on a mutant, but require the actual part proof.
+    if(!def)return false;
+    const auto part=def->bone_or_part==BI_NONE?anim.LL_PartID("default"):def->bone_or_part;
+    return part<MAX_PARTS&&all==Mask(1u<<part);
+}
+inline const CBlend* dominant(IKinematicsAnimated& anim,u16 part){
+    const auto count=anim.LL_PartBlendsCount(part);if(!count||count>32)return nullptr;
+    const CBlend* best=nullptr;float next=0.f;
+    for(u32 n=0;n<count;++n){
+        const auto* b=anim.LL_PartBlend(part,n);if(!b||b->bone_or_part!=part)return nullptr;
+        if(b->channel!=0)continue; // actual additive/FX is a separate unsupported state
+        if(b->blend_state()==CBlend::eFREE_SLOT||!std::isfinite(b->blendAmount)||b->blendAmount<0.f||b->blendAmount>1.001f)return nullptr;
+        if(!best||b->blendAmount>best->blendAmount){if(best)next=best->blendAmount;best=b;}
+        else next=(std::max)(next,b->blendAmount);
+    }
+    // Do not turn a transition's retiring old blend or ambiguous overlap into
+    // a known actual attack/run. Wait for the real dominant authored cycle.
+    return best&&best->playing&&best->blend_state()==CBlend::eAccrue&&best->blendAmount>=.5f&&best->blendAmount-next>.05f?best:nullptr;
+}
+inline std::optional<np::CreatureCycle> observe(IKinematicsAnimated& anim,IKinematics& bones){
+    const auto all=full_parts(anim,bones);if(!all||((all&(all-1))!=0))return {};
+    for(u16 part=0;part<MAX_PARTS;++part)if(all&(1u<<part)){
+        const auto* b=dominant(anim,part);if(!b)return {};
+        const auto token=observed_token(anim,b->motionID);if(!token||!authored_full(anim,b->motionID,all))return {};
+        return np::capture_cycle(token,b->timeCurrent,b->timeTotal,b->speed,b->stop_at_end);
+    }
+    return {};
+}
+// Owned by a detached native renderer rig only. Never retain a CBlend pointer,
+// invoke host callbacks/animation signals, create a game object, or call AI.
+class Playback final {
+    std::uint64_t token_{};MotionID motion_;Mask parts_{};std::uint32_t corrected_{};bool active_{},retired_{};
+    void retire(IKinematicsAnimated& anim){
+        if(active_){retired_=true;for(u16 part=0;part<MAX_PARTS;++part)if(parts_&(1u<<part))anim.LL_CloseCycle(part,1);}
+        active_=false;parts_=0;corrected_=0;
+    }
+    CBlend* local(IKinematicsAnimated& anim)const{
+        if(!active_)return nullptr;
+        for(u16 part=0;part<MAX_PARTS;++part)if(parts_&(1u<<part)){
+            if(anim.LL_PartBlendsCount(part)!=1)return nullptr;
+            auto* b=anim.LL_PartBlend(part,0);
+            if(!b||b->motionID!=motion_||b->bone_or_part!=part||b->channel||b->Callback||b->CallbackParam||
+               b->blend_state()!=CBlend::eAccrue||!b->playing)return nullptr;
+            return b;
+        }
+        return nullptr;
+    }
+public:
+    bool active()const noexcept{return active_;}
+    bool take_retirement()noexcept{const bool out=retired_;retired_=false;return out;}
+    bool update(IKinematicsAnimated& anim,IKinematics& bones,const np::CreatureCycle* cycle,std::uint32_t sequence){
+        if(!cycle||!sequence||!np::valid(*cycle)){retire(anim);token_=0;motion_={};return false;}
+        if(token_!=cycle->clip){
+            retire(anim);token_=cycle->clip;motion_=resolve(anim,token_);
+            const auto parts=full_parts(anim,bones);
+            if(!authored_full(anim,motion_,parts)){motion_={};return false;}
+        }
+        if(!motion_.valid())return false;
+        // Exact local root duration and stopping mode are checked before
+        // changing the renderer rig. These are native asset readbacks.
+        const auto* root=anim.LL_GetRootMotion(motion_);auto* def=anim.LL_GetMotionDef(motion_);
+        const auto length=root?root->GetLength():0.f;
+        const auto authored=np::capture_cycle(token_,0.f,length,0.f,def&&def->StopAtEnd());
+        if(!authored||authored->total_ms!=cycle->total_ms||authored->stop!=cycle->stop){retire(anim);return false;}
+        // Stock UpdateTracks caps its per-frame delta at 66 ms and loops
+        // subtract the usable duration once. Refuse an incompatible extreme
+        // speed/length or phase rather than index beyond this local motion.
+        const float usable=(std::max)(0.f,length-(SAMPLE_SPF+EPS));
+        const float speed=float(cycle->speed_milli)/1000.f,phase=float(cycle->at_ms)/1000.f;
+        if(phase>usable+.001f||(!cycle->stop&&speed*.066f>usable)){retire(anim);return false;}
+        if(!active_){
+            const auto parts=full_parts(anim,bones);if(!authored_full(anim,motion_,parts))return false;
+            parts_=parts;active_=true;
+            for(u16 part=0;part<MAX_PARTS;++part)if(parts_&(1u<<part))
+                anim.PlayCycle(part,motion_,FALSE,nullptr,nullptr);
+        }
+        auto* b=local(anim);
+        const auto actual=b?np::capture_cycle(token_,b->timeCurrent,b->timeTotal,b->speed,b->stop_at_end):std::nullopt;
+        if(!actual||actual->total_ms!=cycle->total_ms||actual->stop!=cycle->stop||b->timeTotal!=length){retire(anim);return false;}
+        if(sequence!=corrected_){
+            // The real host phase/speed corrects the exact installed local
+            // clip once per fresh receipt. Subsequent render frames advance
+            // this independent blend through ordinary stock UpdateTracks.
+            b->timeCurrent=(std::min)(usable,phase);
+            b->speed=speed;
+            corrected_=sequence;
+        }
+        return true;
+    }
+};
+}

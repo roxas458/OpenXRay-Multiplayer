@@ -23,6 +23,18 @@ int main(){
     auto swapped=replacement;swapped.sequence=4;swapped.rows[0].section=section_id("bandage");CHECK(!m.apply(own,swapped));
     const ground_loot::List real{{1,dropped.section,dropped.cm},{2,withheld.section,withheld.cm}};
     CHECK(ng::matches_actual(frame.rows,real));auto wrong=real;wrong[0].position[0]++;CHECK(!ng::matches_actual(frame.rows,wrong));
+    // Genuine moving stock drops interpolate only while the same visible
+    // token/section/model remains present. Picked-up/withheld source erases
+    // the local track immediately, and later identity appearance snaps.
+    using namespace std::chrono;const auto t=ng::VisualTrack::Clock::time_point{}+seconds(10);
+    ng::VisualTrack track;auto moved=dropped;moved.cm[1]=100;moved.visual->q={0,0,0,32767};
+    CHECK(track.accept(dropped,t)&&track.accept(moved,t+milliseconds(200)));
+    auto half=track.sample(t+milliseconds(300));CHECK(half&&half->cm[1]==150&&half->visual->q!=dropped.visual->q&&half->visual->q!=moved.visual->q);
+    CHECK(track.accept(moved,t+milliseconds(350))&&track.sample(t+milliseconds(400))==std::optional<ng::Row>(moved));
+    auto hidden=moved;hidden.visual.reset();CHECK(!track.accept(hidden,t+milliseconds(410))&&!track.sample(t+milliseconds(411)));
+    CHECK(track.accept(dropped,t+milliseconds(420))&&track.sample(t+milliseconds(420))==std::optional<ng::Row>(dropped));
+    auto replaced=dropped;replaced.token++;replaced.cm[1]=300;
+    CHECK(track.accept(replaced,t+milliseconds(510))&&track.sample(t+milliseconds(510))==std::optional<ng::Row>(replaced));
     // The existing visual overlay format stays byte-identical for old peers.
     visual_overlay::Row weapon{0,8,7,0,{0,0,0},0,visual_overlay::Kind::idle};weapon.addons_known=true;weapon.addons=5;
     visual_overlay::Frame visual{own.offer,own.grant,1,{weapon}};

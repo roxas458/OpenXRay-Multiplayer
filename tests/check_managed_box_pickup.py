@@ -24,13 +24,13 @@ parent=native[native.index('void stock_parent_changing('):native.index('void sto
 ordered(parent,'pending_box(g_pGameLevel,obj.ID())','box_after_server(*k)','obj.H_Parent()==box&&!target&&just_before_destroy','std::count(box->m_items.begin(),box->m_items.end(),obj.ID())==0','box_detach(*k,exact')
 poll=native[native.index('Status poll_pickup('):native.index('namespace handoff_npc=')];ordered(poll,'pickup_server_absent(k)','box_after_server(k)','pickup::journal().detached(k)','box->m_items','complete_removal(k,true')
 ledger=source('managed_world_drop.hpp');assert 'k.box||!placement.alive()' in ledger and 'key_.box&&!box_detached_' in ledger
-runtime=source('pending_inventory_native.inc');ordered(runtime,'box_available(const guest_story::Scope& exact)','begin_pickup(const guest_story::Scope& exact','world_busy()','begin(exact,*before,kind,box)','bool(key->box)!=box','poll_pickup(const guest_story::Scope& exact','movement_receipt(*after,key.kind,wd::count_kind(before,key.kind),false)','receipt.status!=wd::Status::applied','journal().credited','return receipt')
+runtime=source('pending_inventory_native.inc');ordered(runtime,'box_available(const guest_story::Scope& exact)','begin_pickup(const guest_story::Scope& exact','world_busy()','begin(exact,*before,kind,box)','bool(key->box)!=box','poll_pickup(const guest_story::Scope& exact','movement_receipt(*after,key.kind,wd::count_kind(before,key.kind),false,bool(key.box))','receipt.status!=wd::Status::applied','journal().credited','return receipt')
 provider=source('managed_ruck_registry.inc');ordered(provider,'bag.can_pickup(state','ground_native::begin_box_pickup','ground_native::begin_pickup','ground_native::poll_pickup','bag.grant_removed_supply')
 handler=source('managed_medkit_registry.inc');ordered(handler,'managed_world_box_available(exact)','na::box_caps','managed_world_bandage_available(exact)','na::supply_caps','na::box_verb(verb)','managed_world_box_available(*admitted)','begin_managed_box_pickup(*admitted,kind)','begin_managed_world_pickup(*admitted,kind)','drop_pending=outcome.status==na::Status::pending')
 print('MANAGED_BOX_PICKUP_SOURCE_OK exact stock parent roster/reject+destroy/one verified private credit; ordinary ground route unchanged')
 
 # Exact independent box recipe widening, without extending quest NPC
-# handoff or silently activating a new player input/wire operation.
+# handoff or silently reinterpreting a legacy player input/wire operation.
 assert 'bool box_supported(personal::Kind kind)noexcept{return reviewed_handoff(kind)||kind==personal::Kind::antirad||food(kind);}' in ledger
 assert 'bool reviewed_handoff(personal::Kind kind)noexcept{return kind==personal::Kind::medkit||kind==personal::Kind::bandage;}' in ledger
 assert '!world_drop::box_supported(k.kind)' in ledger and '!world_drop::reviewed_handoff(t.kind)' in ledger
@@ -50,6 +50,5 @@ for token in ('container.children.size()!=k.box->remaining_count','obj!=old.obje
 assert 'box->spawn_time()!=k.box->spawned' in proof and '!box_roster_after(k,*box,*e)' in proof
 assert 'a.remaining==b.remaining' in ledger and 'retained(*key_.box,id)' in ledger and 'key_.box->object==from_box||key_.box->object==to_box' in ledger
 assert 'pickup::journal().parent_changing(g_pGameLevel,obj.ID(),obj.H_Parent()?' in parent
-codec=(root/'core/include/oxrmp/native_guest_action.hpp').read_text()
-assert 'take_box_antirad' not in codec and 'take_box_bread' not in codec # separate negotiated activation pending, no fake V/M expansion
-print('MANAGED_BOX_SUPPLY_SOURCE_OK six exact native boxed supply kinds, retained stock child roster, separate dormant provider')
+assert 'expanded_box_verb(verb)' in handler and 'na::box_verb(verb)||expanded_box' in handler
+print('MANAGED_BOX_SUPPLY_SOURCE_OK six exact native boxed supply kinds, retained stock child roster, separate expanded box operation')

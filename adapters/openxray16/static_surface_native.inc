@@ -278,10 +278,15 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     void keyboard(int key,bool down){
         if(!control_)return;
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        if(persistent_mode_&&(key==SDL_SCANCODE_C||key==SDL_SCANCODE_Z||key==SDL_SCANCODE_L||key==SDL_SCANCODE_O)){
+        if(persistent_mode_&&key==SDL_SCANCODE_0){
+            if(down&&(!persistent_.motion_receipt()||dialogue_.active()))managed_actions_.update({},false);
+            managed_actions_.jacket_key(down);return;
+        }
+        if(persistent_mode_&&(key==SDL_SCANCODE_C||key==SDL_SCANCODE_Z||key==SDL_SCANCODE_L||key==SDL_SCANCODE_O||key==SDL_SCANCODE_Q)){
             if(down&&(!persistent_.motion_receipt()||dialogue_.active()))managed_actions_.update({},false);
             if(key==SDL_SCANCODE_C)managed_actions_.cycle_extended(down);
             else if(key==SDL_SCANCODE_O)managed_actions_.consume_key(down);
+            else if(key==SDL_SCANCODE_Q)managed_actions_.expanded_box_key(down);
             else managed_actions_.extended_key(key==SDL_SCANCODE_Z,down);
             return;
         }

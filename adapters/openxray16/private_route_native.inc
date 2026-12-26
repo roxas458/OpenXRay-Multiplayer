@@ -13,6 +13,10 @@ using State=personal_checkpoint_native::CaptureState;
 namespace pr=personal_route_carry;
 std::unique_ptr<Run> run;
 std::optional<private_route_run::ArrivalExport> follow;
+// Value-only reservation left by an actual committed departure. A failed
+// replacement SceneLife may burn Run, but must not thereby turn the very
+// same pending stock read into an ordinary mutable-file load.
+std::optional<std::string> expected_departure;
 private_route_run::SceneLife scenes;
 const void* actual_scene()noexcept{return g_pGameLevel?static_cast<const void*>(&Level()):nullptr;}
 void abort_unsealed(bool before_writer)noexcept{
@@ -40,7 +44,7 @@ std::optional<pr::Owner> fresh_owner(){
 enum class Preparation{unused,captured,blocked};
 Preparation prepare(const std::string& level_name,std::uint32_t graph,std::uint32_t node,const pr::Point& position,const pr::Point& angle,
                     std::uint64_t nonce,std::uint64_t changer,std::uint32_t transaction)noexcept{
-    if(run||follow)return Preparation::blocked;
+    if(run||follow||expected_departure)return Preparation::blocked;
     auto source=pending_inventory::prepare_route_source();
     if(source.capture.state==State::unused)return Preparation::unused;
     if(source.capture.state!=State::captured||!source.owner)return Preparation::blocked;
@@ -73,6 +77,12 @@ bool seal(const std::optional<native_arrival_writer::Proof>& proof)noexcept{
 void departed(bool ok)noexcept{
     if(!run)return;
     if(run->phase()==Phase::prepared){abort_unsealed(false);return;}
+    // Preserve the intended exact local reserved slot even if an unexpected
+    // old/new scene invalidates the usable route ticket after departure.
+    if(ok&&run->phase()==Phase::sealed&&run->description()){
+        try{expected_departure=pr::slot_name(*run->description());}
+        catch(...){invalidate();return;}
+    }
     if(!ok||!scenes.departed(actual_scene())||!run->departed(ok)){run->invalidate();run.reset();scenes.clear();}
 }
 void invalidate()noexcept{
@@ -80,6 +90,11 @@ void invalidate()noexcept{
     abort_unsealed(false);
     if(run){run->invalidate();run.reset();}
     scenes.clear();
+}
+void abandon_arrival_input()noexcept {
+    // Actual failed expected reader/new game; the previously sealed common
+    // save is still available for an explicit later ordinary recovery.
+    expected_departure.reset();invalidate();
 }
 std::uint64_t scene_serial(const void* scene)noexcept{return scenes.serial(scene);}
 void scene_birth(const void* scene)noexcept{
@@ -90,9 +105,26 @@ void scene_teardown(const void* scene,bool retiring)noexcept{
     // ONLY of the exact old CLevel birth, even after normal State was reset.
     if((run||follow)&&!scenes.teardown(scene,retiring))invalidate();
 }
+bool requires_arrival_pin(const char* slot)noexcept{
+    // Do not turn a wrong-thread attempt into an ordinary disk fallback.
+    return (expected_departure&&slot&&*expected_departure==slot)||
+        (run&&(!run->owner_thread()||run->expected_slot(slot)));
+}
+party_disk::Pinned loading_image(const char* slot)noexcept{
+    if(!expected_departure||!slot||*expected_departure!=slot||!run||!run->owner_thread()||!run->expected_slot(slot)||
+       !scenes.destination(actual_scene())||run->phase()!=Phase::departing)return {};
+    return run->pin_input(slot);
+}
+bool arrival_input_consumed(const char* slot)noexcept{
+    return expected_departure&&slot&&*expected_departure==slot&&
+        run&&run->owner_thread()&&run->expected_slot(slot)&&scenes.destination(actual_scene())&&run->phase()==Phase::read;
+}
 bool load_input(const char* slot,const void* bytes,std::size_t n,bool tagged)noexcept{
-    if(follow){invalidate();return true;} // a different actual native load ends this writer intent
-    if(!run)return true;
+    if(follow){abandon_arrival_input();return true;} // a different actual native load ends this writer intent
+    if(!run){
+        if(expected_departure&&slot&&*expected_departure==slot)return false;
+        expected_departure.reset();return true; // actual unrelated ordinary reader
+    }
     // The Gate's exact source owner thread may not be silently replaced by
     // an unrelated loader thread. Do not treat that mismatch as an ordinary
     // unrelated-slot load and thereby bypass the exact-byte route check.
@@ -100,13 +132,17 @@ bool load_input(const char* slot,const void* bytes,std::size_t n,bool tagged)noe
     const bool expected=run->expected_slot(slot);
     // An ordinary/different save or a rollback must discard the unconsumed
     // in-process route, and may establish its OWN exact loaded group instead.
-    if(!expected){invalidate();return true;}
-    if(tagged||!scenes.destination(actual_scene())||run->phase()!=Phase::departing||!run->load_input(slot,bytes,n)){invalidate();return false;}
+    if(!expected){abandon_arrival_input();return true;}
+    if(!expected_departure||!slot||*expected_departure!=slot||tagged||!scenes.destination(actual_scene())||
+       run->phase()!=Phase::departing||!run->load_input(slot,bytes,n)){invalidate();return false;}
     return true;
 }
 bool loaded_checkpoint(const std::optional<pending_inventory::LoadedCheckpoint>& actual,
                        const char* level_name,std::uint32_t graph,std::uint32_t node)noexcept{
-    if(!run)return true;
+    if(!run){
+        const bool unrelated=!expected_departure;
+        expected_departure.reset();return unrelated;
+    }
     try{
         if(scenes.destination(actual_scene())&&run->phase()==Phase::read&&actual&&level_name&&*level_name&&run->description()){
             auto profile=run->description()->target.profile;profile.adapter=std::string("openxray16:")+level_name;
@@ -114,10 +150,10 @@ bool loaded_checkpoint(const std::optional<pending_inventory::LoadedCheckpoint>&
             // Actual native loader supplies these facts only after stock groups
             // and graph actor/ALife registration verification, never from wire.
             if(run->loaded(facts,[&](const pr::Route&,const pr::Loaded& got){return got.actor==actual->actor&&
-                got.world==actual->world&&got.campaign==actual->campaign&&pr::same_key(got.key,actual->key);})){return true;}
+                got.world==actual->world&&got.campaign==actual->campaign&&pr::same_key(got.key,actual->key);})){expected_departure.reset();return true;}
         }
     }catch(...){}
-    invalidate();return false;
+    abandon_arrival_input();return false;
 }
 bool arrival_rejoin_waiting()noexcept{
     return !follow&&run&&run->phase()==Phase::loaded&&pending_inventory::managed_requested();

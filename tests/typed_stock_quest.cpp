@@ -25,6 +25,34 @@ int main(){
     auto done=granted();done.book.rows.back().phase=QuestPhase::completed;done.book.rows.back().selected=false;
     CHECK(tq::transition(finish,granted(),done));auto replaced=done;replaced.roots[new_key]=old_root;CHECK(!tq::transition(finish,granted(),replaced));
     auto extra=done;extra.book.rows.front().phase=QuestPhase::active;CHECK(!tq::transition(finish,granted(),extra));
+    // A real repeatable native task may have historical instances with
+    // the same symbolic ID but different receive keys and native roots.
+    // Only the single actual currently active one can be turned in.
+    const JournalKey past_done{new_key.task,89,0},past_fail{new_key.task,94,0};
+    int past_done_root=0,past_fail_root=0;
+    auto repeat_before=granted(),repeat_after=done;
+    for(auto* v:{&repeat_before,&repeat_after}){
+        v->roots.emplace(past_done,&past_done_root);v->roots.emplace(past_fail,&past_fail_root);
+        v->book.rows.push_back({past_done,0,QuestPhase::completed,false,"Previous run","Old objective"});
+        v->book.rows.push_back({past_fail,0,QuestPhase::failed,false,"Previous run","Failed objective"});
+    }
+    CHECK(tq::compatible(finish,repeat_before)&&tq::transition(finish,repeat_before,repeat_after));
+    CHECK(!tq::compatible(grant,repeat_after)&&!tq::compatible(finish,repeat_after));
+    auto previous_choice=finish;previous_choice.root=past_done;
+    CHECK(!tq::compatible(previous_choice,repeat_before)); // prior instance never eligible
+    auto competing=repeat_before;competing.book.rows.back().phase=QuestPhase::active;
+    CHECK(!tq::compatible(finish,competing)); // ambiguous concurrent same-ID instance
+    auto old_changed=repeat_after;old_changed.book.rows.back().selected=true;
+    CHECK(!tq::transition(finish,repeat_before,old_changed));
+    old_changed=repeat_after;old_changed.book.rows.back().description="Changed older objective";
+    CHECK(!tq::transition(finish,repeat_before,old_changed));
+    auto old_replaced=repeat_after;old_replaced.roots[past_done]=&past_fail_root;
+    CHECK(!tq::transition(finish,repeat_before,old_replaced));
+    auto same_tick=repeat_before;auto duplicate_key=new_key;duplicate_key.occurrence=1;
+    same_tick.roots.emplace(duplicate_key,&past_done_root);
+    same_tick.book.rows.push_back({duplicate_key,0,QuestPhase::completed,false,"Ambiguous run",""});
+    CHECK(!tq::compatible(finish,same_tick)); // still reject ambiguous same-tick grant identity
+
     // A stock task with one genuine failure flag is still a valid dormant
     // quest. Its cancel/failure transition is canonical and cannot masquerade
     // as completion or execute an unrelated personal reward.
@@ -45,6 +73,23 @@ int main(){
     CHECK(!tq::valid(compound_finish)); // more than one missing
     compound_finish.completion.held={"other_needed"};
     CHECK(tq::valid(compound_finish)&&tq::transition(compound_finish,granted(),done));
+    // A real earlier original AND-condition is now an independently
+    // receipted progress step, not completion and not a fake journal row.
+    auto partial=compound_finish;partial.kind=tq::Kind::progress;partial.give_info="other_needed";partial.completion.held.clear();
+    CHECK(tq::valid(partial)&&tq::transition(partial,granted(),granted()));
+    CHECK(!tq::transition(partial,granted(),done));
+    auto held_progress=partial;held_progress.completion.held={"other_needed"};CHECK(!tq::valid(held_progress));
+    auto last_progress=partial;last_progress.completion.held={"finish_info"};CHECK(!tq::valid(last_progress));
+    auto paid_progress=partial;paid_progress.reward=tq::MintReward{"unreviewed_progress_money",100,false,true};CHECK(!tq::valid(paid_progress));
+    const std::set<std::string> flags_before{"world_ready","canonical_info","unrelated_held"};
+    auto flags_after=flags_before;flags_after.insert("other_needed");
+    CHECK(tq::progress_before(partial,flags_before)&&tq::progress_delta(partial,flags_before,flags_after));
+    CHECK(!tq::progress_before(partial,flags_after)&&!tq::progress_delta(partial,flags_before,flags_before));
+    auto lost_other=flags_after;lost_other.erase("unrelated_held");CHECK(!tq::progress_delta(partial,flags_before,lost_other));
+    auto extra_flag=flags_after;extra_flag.insert("unreviewed_info");CHECK(!tq::progress_delta(partial,flags_before,extra_flag));
+    auto wrong_flag=flags_before;wrong_flag.insert("finish_info");CHECK(!tq::progress_delta(partial,flags_before,wrong_flag));
+    CHECK(tq::terminal_info_readback(partial,[&](const std::string& f){return bool(flags_after.count(f));}));
+    CHECK(!tq::terminal_info_readback(partial,[&](const std::string& f){return bool(flags_before.count(f));}));
     CHECK(tq::terminal_info_readback(compound_finish,[](const std::string& f){return f=="finish_info"||f=="other_needed";}));
     CHECK(!tq::terminal_info_readback(compound_finish,[](const std::string& f){return f=="finish_info";})); // lost prerequisite
 
@@ -132,6 +177,37 @@ int main(){
     auto tampered=s;tampered.definition.source_identity.back()="different priority";CHECK(!gate.take(offer->token,tampered,now));CHECK(!gate.take(offer->token,s,now));
     offer=gate.publish(s,now);CHECK(offer);auto receipt=gate.take(offer->token,s,now);CHECK(receipt&&!gate.take(offer->token,s,now));
     CHECK(gate.finish(*receipt,scope,granted(),bags)&&!gate.poisoned());
+    tq::Snapshot step{scope,partial,granted(),bags};
+    // An unchanged task journal alone is not a successful step.
+    tq::Gate no_info;auto no_info_offer=no_info.publish(step,now);CHECK(no_info_offer);
+    auto no_info_receipt=no_info.take(no_info_offer->token,step,now);CHECK(no_info_receipt);
+    CHECK(!no_info.finish(*no_info_receipt,scope,granted(),bags)&&no_info.poisoned());
+    tq::Gate altered_flag;auto bad_progress_offer=altered_flag.publish(step,now);CHECK(bad_progress_offer);
+    auto bad_progress_receipt=altered_flag.take(bad_progress_offer->token,step,now);CHECK(bad_progress_receipt);
+    CHECK(altered_flag.prepare_progress(*bad_progress_receipt,flags_before));
+    CHECK(!altered_flag.confirm_progress(*bad_progress_receipt,scope,granted(),bags,extra_flag)&&altered_flag.poisoned());
+    CHECK(!altered_flag.confirm_progress(*bad_progress_receipt,scope,granted(),bags,flags_after));
+    tq::Gate real_progress;auto progress_offer=real_progress.publish(step,now);CHECK(progress_offer&&progress_offer->kind==tq::Kind::progress);
+    auto progress_receipt=real_progress.take(progress_offer->token,step,now);CHECK(progress_receipt);
+    CHECK(real_progress.prepare_progress(*progress_receipt,flags_before)&&!real_progress.prepare_progress(*progress_receipt,flags_before));
+    CHECK(!real_progress.claim_reward(*progress_receipt,scope,granted(),bags));
+    CHECK(real_progress.confirm_progress(*progress_receipt,scope,granted(),bags,flags_after));
+    CHECK(!real_progress.confirm_progress(*progress_receipt,scope,granted(),bags,flags_after));
+    CHECK(real_progress.finish(*progress_receipt,scope,granted(),bags)&&!real_progress.take(progress_offer->token,step,now));
+    // Another verified player can finish the same root from the held flag;
+    // the previous guest's wallet and the host inventory remain separate.
+    lifetime::Owner other_lease,other_actor,other_scene,other_owner;int second_actor=0,second_native=0,second_bag=0;
+    auto second_scope=scope;second_scope.peer=4;second_scope.actor=72;second_scope.client=43;second_scope.member={25,26};
+    second_scope.lease=other_lease.mark();second_scope.actor_life=other_actor.mark();second_scope.scene_life=other_scene.mark();second_scope.owner_life=other_owner.mark();
+    second_scope.actor_object=&second_actor;second_scope.native_owner=&second_native;
+    auto second_bags=bags;second_bags.guest.inventory=&second_bag;second_bags.guest.actor=72;second_bags.guest.money=90;
+    tq::Snapshot final_step{second_scope,compound_finish,granted(),second_bags};
+    auto final_offer=real_progress.publish(final_step,now);CHECK(final_offer&&final_offer->kind==tq::Kind::finish);
+    auto final_receipt=real_progress.take(final_offer->token,final_step,now);CHECK(final_receipt);
+    auto all_flags=flags_after;all_flags.insert("finish_info");
+    CHECK(tq::terminal_info_readback(compound_finish,[&](const std::string& f){return bool(all_flags.count(f));}));
+    CHECK(real_progress.finish(*final_receipt,second_scope,done,second_bags));
+
     auto marked=s;marked.definition.icon=tq::TaskIcon{"quest_icon_lookup","ui/task_atlas",{8.f,16.f,32.f,48.f}};
     CHECK(tq::valid(marked)&&!tq::same_definition(marked.definition,s.definition));
     tq::Gate icon_gate;auto icon_offer=icon_gate.publish(marked,now);CHECK(icon_offer);
@@ -342,6 +418,21 @@ int main(){
     CHECK(credit&&credit->amount==500&&!reward_gate.claim_reward(*reward_receipt,rewarded.scope,done,rewarded.bags));
     CHECK(reward_gate.finish(*reward_receipt,rewarded.scope,done,*expected)&&!reward_gate.poisoned());
     CHECK(!reward_gate.claim_reward(*reward_receipt,rewarded.scope,done,rewarded.bags)&&!reward_gate.take(reward_offer->token,rewarded,now));
+    // A newly active repeat instance gets only its own original reward.
+    // Preserved old completed/failed runs cannot produce another payout.
+    auto repeat_reward=rewarded;repeat_reward.journal=repeat_before;
+    tq::Gate repeated;auto repeated_offer=repeated.publish(repeat_reward,now);CHECK(repeated_offer);
+    auto previous_instance=repeat_reward;previous_instance.definition.root=past_done;
+    CHECK(!repeated.take(repeated_offer->token,previous_instance,now));
+    repeated_offer=repeated.publish(repeat_reward,now);CHECK(repeated_offer);
+    auto repeated_receipt=repeated.take(repeated_offer->token,repeat_reward,now);CHECK(repeated_receipt);
+    CHECK(!repeated.claim_reward(*repeated_receipt,repeat_reward.scope,repeat_before,repeat_reward.bags));
+    CHECK(!repeated.claim_reward(*repeated_receipt,repeat_reward.scope,old_changed,repeat_reward.bags));
+    const auto repeat_credit=repeated.claim_reward(*repeated_receipt,repeat_reward.scope,repeat_after,repeat_reward.bags);
+    CHECK(repeat_credit&&repeat_credit->amount==500&&!repeated.claim_reward(*repeated_receipt,repeat_reward.scope,repeat_after,repeat_reward.bags));
+    CHECK(repeated.finish(*repeated_receipt,repeat_reward.scope,repeat_after,*expected));
+    repeat_reward.journal=repeat_after;CHECK(!repeated.publish(repeat_reward,now));
+
     // The exact script-only info call and its one same-callback credit use
     // the existing actual canonical task proof and real personal wallet.
     auto script_credit=rewarded;script_credit.definition.info_action=tq::InfoAction{rewarded.definition.reward->action,rewarded.definition.give_info,false};

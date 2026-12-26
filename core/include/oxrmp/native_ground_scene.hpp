@@ -33,6 +33,37 @@ inline bool matches_actual(const Rows& rows,const ground_loot::List& actual){
     for(std::size_t n=0;n<rows.size();++n)if(rows[n].token!=actual[n].token||rows[n].section!=actual[n].section||rows[n].cm!=actual[n].position)return false;
     return true;
 }
+// Local renderer only. Actual token/section/model observations own the
+// visual lifetime, independent of the authoritative pick/drop coordinates.
+class VisualTrack final {
+public:
+    using Clock=std::chrono::steady_clock;
+private:
+    std::optional<Row> from_,target_;Clock::time_point changed_{};
+    std::chrono::milliseconds duration_{100};
+public:
+    std::optional<Row> sample(Clock::time_point now)const{
+        if(!target_)return {};
+        if(!from_||now<changed_||now-changed_>=duration_)return target_;
+        const double t=std::chrono::duration<double>(now-changed_).count()/std::chrono::duration<double>(duration_).count();
+        auto shown=*target_;
+        const auto rotation=corpse_pose::blend_rotation(from_->visual->q,target_->visual->q,t);if(!rotation)return target_;
+        shown.visual->q=*rotation;
+        for(unsigned i=0;i<3;++i)shown.cm[i]=std::int32_t(std::llround((1.-t)*from_->cm[i]+t*target_->cm[i]));
+        return valid(shown)?std::optional<Row>(std::move(shown)):target_;
+    }
+    bool accept(const Row& row,Clock::time_point now){
+        if(!valid(row)||!row.visual){from_.reset();target_.reset();return false;}
+        if(target_&&now<changed_)return false;
+        if(target_&&*target_==row)return true;
+        const auto prior=sample(now);
+        const auto interval=target_?now-changed_:Clock::duration::zero();
+        const bool same=prior&&prior->token==row.token&&prior->section==row.section&&prior->visual->model==row.visual->model;
+        from_=same&&interval<=std::chrono::milliseconds(650)&&corpse_pose::distance_cm2(prior->cm,row.cm)<=40000.?prior:std::nullopt;
+        duration_=from_?std::clamp(std::chrono::duration_cast<std::chrono::milliseconds>(interval),std::chrono::milliseconds(75),std::chrono::milliseconds(300)):std::chrono::milliseconds(100);
+        target_=row;changed_=now;return true;
+    }
+};
 enum class Op:std::uint8_t {subscribe=1,snapshot=2,withdraw=3};
 struct Frame {Op op;Scope scope;std::uint32_t sequence{};Rows rows;};
 inline bool valid(const Frame& f){

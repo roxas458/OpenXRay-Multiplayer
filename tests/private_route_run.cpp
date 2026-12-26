@@ -81,8 +81,15 @@ int main(){
     auto exact=proof(4);CHECK(publish(exact));
     bool off_owner=false;std::thread other_thread([&](){off_owner=!good.owner_thread()&&!good.seal(exact,witness);good.invalidate();});other_thread.join();
     CHECK(off_owner&&good.phase()==rr::Run::Phase::prepared&&good.seal(exact,witness)&&good.phase()==rr::Run::Phase::sealed);
+    CHECK(!good.pin_input(exact.slot.c_str())); // sealed but not actually departed
     CHECK(good.departed(true)&&good.phase()==rr::Run::Phase::departing&&good.expected_slot(exact.slot.c_str()));
-    CHECK(good.load_input(exact.slot.c_str(),exact.image->bytes.data(),exact.image->bytes.size()));
+    // Simulate ordinary FS no longer able to open the generated arrival
+    // file after actual native seal. Only the fixture's temporary file is
+    // removed, NOT the previous immutable group or standalone profiles.
+    CHECK(fs::remove(saves/(exact.slot+".scop")));
+    CHECK(!good.pin_input("unrelated"));
+    const auto held=good.pin_input(exact.slot.c_str());CHECK(held==exact.image&&!good.pin_input(exact.slot.c_str()));
+    CHECK(good.load_input(exact.slot.c_str(),held->bytes.data(),held->bytes.size()));
     const auto loaded=key(exact);
     CHECK(good.loaded({to,world,campaign,loaded,0,42,99},[](const auto&,const auto&){return true;}));
     const pr::Owner fresh{to,world,campaign,92,1,0,0};
@@ -94,12 +101,15 @@ int main(){
     CHECK(!failed.load_input(arrival.slot.c_str(),arrival.image->bytes.data(),arrival.image->bytes.size())&&store.load_checkpoint(to,campaign,key(arrival)).status==p::Status::restored);
     rr::Run wrong_load;CHECK(wrong_load.prepare(frozen,target,61,51,6,saves,witness));
     const auto other=proof(6);CHECK(publish(other)&&wrong_load.seal(other,witness)&&wrong_load.departed(true));
-    auto changed=other.image->bytes;changed.back()^=1;CHECK(!wrong_load.load_input(other.slot.c_str(),changed.data(),changed.size()));
+    const auto other_pin=wrong_load.pin_input(other.slot.c_str());CHECK(other_pin==other.image);
+    // Even byte-identical copies are not this actual private stock reader.
+    auto copied=other_pin->bytes;CHECK(!wrong_load.load_input(other.slot.c_str(),copied.data(),copied.size()));
     CHECK(!wrong_load.load_input(other.slot.c_str(),other.image->bytes.data(),other.image->bytes.size()));
     rr::Run follow;CHECK(follow.prepare(frozen,target,61,51,7,saves,witness));
     CHECK(!follow.follow_writer(fresh,loaded,900,[](const auto&,const auto&){return true;})); // not loaded
     const auto arrived=proof(7);const auto arrival_key=key(arrived);
     CHECK(publish(arrived)&&follow.seal(arrived,witness)&&follow.departed(true));
+    CHECK(follow.pin_input(arrived.slot.c_str())==arrived.image);
     CHECK(follow.load_input(arrived.slot.c_str(),arrived.image->bytes.data(),arrived.image->bytes.size()));
     CHECK(follow.loaded({to,world,campaign,arrival_key,0,42,99},[](const auto&,const auto&){return true;}));
     auto next=follow.follow_writer(fresh,arrival_key,901,[](const auto&,const auto&){return true;});
@@ -124,6 +134,7 @@ int main(){
     rr::Run one_shot;CHECK(one_shot.prepare(frozen,target,61,51,10,saves,witness));
     const auto another_arrival=proof(10);const auto another_key=key(another_arrival);
     CHECK(publish(another_arrival)&&one_shot.seal(another_arrival,witness)&&one_shot.departed(true));
+    CHECK(one_shot.pin_input(another_arrival.slot.c_str())==another_arrival.image);
     CHECK(one_shot.load_input(another_arrival.slot.c_str(),another_arrival.image->bytes.data(),another_arrival.image->bytes.size()));
     CHECK(one_shot.loaded({to,world,campaign,another_key,0,42,99},[](const auto&,const auto&){return true;}));
     auto refused=one_shot.follow_writer(fresh,another_key,903,[](const auto&,const auto&){return true;});

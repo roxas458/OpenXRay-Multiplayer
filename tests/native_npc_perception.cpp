@@ -33,5 +33,28 @@ int main(){
     ++frame.sequence;frame.rows[0]=host;CHECK(!mirror.apply(own,frame,now));
     frame.rows.clear();CHECK(mirror.apply(own,frame,now)&&mirror.fresh(now)->rows.empty());
     auto wrong=own;++wrong.birth;CHECK(!mirror.apply(wrong,frame,now));
-    std::cout<<"Native NPC perception scope, target privacy and actual source age OK\n";
+    // Explicit upgraded native creature cycle, exact old bytes before it.
+    const auto cycle=p::capture_cycle(p::creature_clip("stand_run_fwd_0"),.25f,1.2f,1.5f,false);
+    CHECK(cycle&&p::valid(*cycle)&&cycle->at_ms==250&&cycle->total_ms==1200&&cycle->speed_milli==1500);
+    CHECK(!p::capture_cycle(cycle->clip,2.f,1.f,1.f,false)&&!p::capture_cycle(cycle->clip,0.f,1.f,9.f,false));
+    p::HostRow creature{3,model,p::Target::other,true,{},cycle};
+    CHECK(p::valid(creature)&&!p::for_recipient(creature,identity).cycle);
+    const auto cycle_only=p::cycle_only(creature);CHECK(cycle_only&&cycle_only->target==p::Target::unknown&&!cycle_only->visible);
+    const auto cycle_row=p::for_recipient(*cycle_only,identity,true);
+    CHECK(cycle_row.cycle==cycle&&cycle_row.engagement==p::Engagement::unknown&&!cycle_row.visible);
+    p::Frame upgraded{p::Op::cycle_snapshot,scope,1,200,{cycle_row}};
+    auto extended=p::wire::encode(upgraded);CHECK(extended.size()==p::wire::header+p::wire::cycle_width);
+    auto back=p::wire::decode(extended.data(),extended.size());CHECK(back&&back->rows==upgraded.rows);
+    CHECK(bytes.size()==p::wire::header+p::wire::width); // unchanged deployed wire
+    auto invalid=upgraded;invalid.op=p::Op::snapshot;CHECK(!p::valid(invalid));
+    invalid=upgraded;invalid.source_age_ms=p::cycle_ttl_ms;CHECK(!p::valid(invalid));
+    invalid=upgraded;invalid.rows[0].cycle.reset();CHECK(!p::valid(invalid));
+    extended.back()=2;CHECK(!p::wire::decode(extended.data(),extended.size()));
+    p::Mirror newer;
+    CHECK(newer.apply(own,upgraded,now)&&newer.fresh_cycles(now+milliseconds(299))&&!newer.fresh_cycles(now+milliseconds(300)));
+    CHECK(newer.fresh(now+milliseconds(300))); // ordinary target view longer, not old cycle
+    CHECK(!newer.apply(own,upgraded,now+milliseconds(400))); // duplicate cannot revive
+    p::Frame legacy{p::Op::snapshot,scope,2,0,{host}};CHECK(!newer.apply(own,legacy,now+milliseconds(400)));
+    upgraded.sequence=2;upgraded.rows.clear();CHECK(newer.apply(own,upgraded,now+milliseconds(400))&&newer.fresh_cycles(now+milliseconds(400))&&newer.fresh(now+milliseconds(400))->rows.empty());
+    std::cout<<"Native NPC perception scope, target privacy and actual source age/creature cycle OK\n";
 }

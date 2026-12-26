@@ -42,6 +42,26 @@ bool Endpoint::set_native_guest_consumption_host(const observer_control::Lease& 
         a.consumption_ready_at=Clock::now();a.consumption_ready_mask=mask;return true;
     }return false;
 }
+// Two independent optional native providers, same exact lease/role checks.
+// A stamp is not a request or proof of a later mutation; it expires quickly.
+bool Endpoint::set_native_guest_jacket_host(const observer_control::Lease& lease,bool ready){
+    if(!lease.alive()||!p_->server)return false;
+    for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
+        auto& a=row.second.control->native_guest.managed_action;a.jacket_ready_at={};
+        if(!ready)return true;
+        if(!p_->native_guest_action_enabled||a.recovery||!native_guest_role_current(lease))return false;
+        a.jacket_ready_at=Clock::now();return true;
+    }return false;
+}
+bool Endpoint::set_native_guest_expanded_boxes_host(const observer_control::Lease& lease,std::uint8_t mask){
+    if(mask>15||!lease.alive()||!p_->server)return false;
+    for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
+        auto& a=row.second.control->native_guest.managed_action;a.expanded_boxes_ready_at={};a.expanded_boxes_ready_mask=0;
+        if(!mask)return true;
+        if(!p_->native_guest_action_enabled||a.recovery||!native_guest_role_current(lease))return false;
+        a.expanded_boxes_ready_at=Clock::now();a.expanded_boxes_ready_mask=mask;return true;
+    }return false;
+}
 bool Endpoint::subscribe_native_guest_action(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& owner){
     namespace na=native_guest_action;namespace nr=native_guest_role;
     const auto now=Clock::now();auto role=native_guest_role_view(verified,local,grant,owner);
@@ -49,19 +69,19 @@ bool Endpoint::subscribe_native_guest_action(const bootstrap::Offer& verified,co
     if(p_->native_guest_action_ordinal||p_->native_guest_action_outstanding)return true;
     const auto& prior=p_->native_guest_action_response;
     const bool idle=prior&&prior->value.status==na::Status::idle;
-    if(idle&&(prior->consumption||p_->native_guest_action_upgrade_attempts>=6))return true;
+    if(idle&&(prior->expanded_boxes||p_->native_guest_action_upgrade_attempts>=12))return true;
     const auto last=p_->native_guest_action_subscribed_at;
     if(last!=Clock::time_point{}&&now>=last&&now-last<std::chrono::milliseconds(idle?1000:500))return true;
     role->op=nr::Op::acknowledge;
     // A preferred subscription can cross an ACK gap. Before the first
-    // action, retry read-only op9 and (when needed) op8 after an older
-    // idle fallback, at most six times. No mutation is ever reissued.
+    // action, retry only read-only newer vocabularies after older idle
+    // fallback, at most three rounds of four. No mutation is reissued.
     const auto attempts=p_->native_guest_action_subscribe_attempts;
-    const auto verb=idle?((!prior->extended&&(p_->native_guest_action_upgrade_attempts%2u))?na::Verb::subscribe_extended:na::Verb::subscribe_consumption):na::consumption_candidate(attempts);
+    const auto verb=idle?na::gear_box_upgrade_candidate(*prior,p_->native_guest_action_upgrade_attempts):na::gear_box_candidate(attempts);
     if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,na::wire::encode(na::Request{*role,verb,0})))return false;
     p_->native_guest_action_subscribed_at=now;
     if(idle)++p_->native_guest_action_upgrade_attempts;
-    else if(attempts<na::consumption_last_attempt)++p_->native_guest_action_subscribe_attempts;
+    else if(attempts<na::gear_box_last_attempt)++p_->native_guest_action_subscribe_attempts;
     return true;
 }
 std::optional<native_guest_action::Outcome> Endpoint::native_guest_action_view(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& owner)const{
@@ -79,7 +99,7 @@ std::optional<native_guest_action::Outcome> Endpoint::native_guest_action_view(c
         return na::Outcome{now-p_->native_guest_action_sent<limit?na::Status::waiting:na::Status::recovery};
     }
     auto value=response->value;
-    if(p_->action_dialogue_blocks_guest()){value.capabilities=0;value.extended_mask=0;value.consume_mask=0;} // historical state remains visible; no stale action hints during E/choice
+    if(p_->action_dialogue_blocks_guest()){value.capabilities=0;value.extended_mask=0;value.consume_mask=0;value.jacket_pickup_available=false;value.box_mask=0;} // historical state remains visible; no stale action hints during E/choice
     return value;
 }
 bool Endpoint::submit_native_guest_action(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& owner,native_guest_action::Verb verb){
@@ -101,12 +121,14 @@ bool Endpoint::handle_native_guest_action(const observer_control::Lease& lease,c
         const auto now=Clock::now();const auto ack=p_->action_host_ack(row.first,row.second,now);
         auto& a=row.second.control->native_guest.managed_action;
         if(!ack||!a.subscribed||a.handling||a.response)return false;
-        p_->action_expire(a,now);if(!a.pending||!probe_control_room(row.first,na::wire::receipt_size(a.supply_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol,a.extended_protocol,a.consumption_protocol)))return false;
+        p_->action_expire(a,now);if(!a.pending||!probe_control_room(row.first,na::wire::receipt_size(a.supply_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol,a.extended_protocol,a.consumption_protocol,a.gear_protocol,a.expanded_boxes_protocol)))return false;
         if(na::combat_verb(a.pending->verb)&&(!p_->action_combat_current(row.first,row.second,now)||!a.combat_protocol)){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
         if(a.pending->verb==na::Verb::fire_pm_flight&&(!a.flight_protocol||!a.flight_ready)){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
         if(na::bandage_treatment(a.pending->verb)&&(!p_->action_treatment_current(row.first,row.second,now)||!a.treatment_protocol)){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
         if(na::extended_verb(a.pending->verb)&&!(p_->action_extended_mask(row.first,row.second,now)&na::extended_bit(a.pending->verb))){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
         if(na::consume_verb(a.pending->verb)&&!(p_->action_consumption_mask(row.first,row.second,now)&na::consume_bit(a.pending->verb))){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
+        if(na::jacket_verb(a.pending->verb)&&!p_->action_jacket_current(row.first,row.second,now)){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
+        if(na::expanded_box_verb(a.pending->verb)&&!(p_->action_expanded_boxes_mask(row.first,row.second,now)&na::expanded_box_bit(a.pending->verb))){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
         if(!na::subscription(a.pending->verb)&&(a.recovery||p_->action_dialogue_blocks_host(row.second))){
             // No mutation or new owner callback after another lane has held
             // shared state, or an earlier effect has become unresolved.
@@ -118,7 +140,7 @@ bool Endpoint::handle_native_guest_action(const observer_control::Lease& lease,c
     if(!request)return false;
     const na::Accepted accepted(lease,*request,received,flight);na::Outcome value{na::Status::stale};
     if(accepted.live(Impl::millis(Clock::now()))){try{value=handle(accepted);}catch(...){value={na::Status::recovery};}}
-    const bool deferred=value.status==na::Status::pending&&!na::subscription(request->verb)&&!na::combat_verb(request->verb)&&!value.inventory_known&&!value.medkits&&!value.bandages&&!value.bandages_known&&!value.weapon.known&&!value.native_discharge&&!value.native_bandage_before&&!value.native_discharge_flight&&!value.extended.known&&!value.extended_mask&&!value.native_extended_code&&!value.native_extended_before&&!value.metabolism&&!value.metabolic_health&&!value.consume_mask&&!value.native_consumed_code&&!value.native_consumed_before&&na::valid(value.weapon)&&na::valid(value.extended);
+    const bool deferred=value.status==na::Status::pending&&!na::subscription(request->verb)&&!na::combat_verb(request->verb)&&!value.inventory_known&&!value.medkits&&!value.bandages&&!value.bandages_known&&!value.weapon.known&&!value.native_discharge&&!value.native_bandage_before&&!value.native_discharge_flight&&!value.extended.known&&!value.extended_mask&&!value.native_extended_code&&!value.native_extended_before&&!value.metabolism&&!value.metabolic_health&&!value.consume_mask&&!value.native_consumed_code&&!value.native_consumed_before&&!value.jacket_known&&!value.jacket_carried&&!value.jacket_pickup_available&&!value.native_jacket_pickup&&!value.box_mask&&!value.native_box_code&&!value.native_box_before&&na::valid(value.weapon)&&na::valid(value.extended);
     if(!deferred&&(!na::matches_verb(request->verb,value)||(value.native_discharge_flight&&!accepted.allows_flight())))value={na::Status::recovery};
     // The effect can synchronously close/reload the world. Receipt is only
     // returned to that exact still-current owner, never a successor socket.

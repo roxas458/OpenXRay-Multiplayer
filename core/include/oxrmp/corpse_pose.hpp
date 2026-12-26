@@ -44,6 +44,16 @@ inline std::optional<std::array<float,4>> rotation(const Q& q){
     const auto norm=std::sqrt(squared);
     return std::array<float,4>{float(q[0]/norm),float(q[1]/norm),float(q[2]/norm),float(q[3]/norm)};
 }
+// Shortest-arc normalized interpolation of two verified local visual
+// rotations. It never advances gameplay physics beyond observations.
+inline std::optional<Q> blend_rotation(const Q& a,const Q& b,double t){
+    const auto x=rotation(a),y=rotation(b);if(!x||!y||!std::isfinite(t)||t<0.||t>1.)return {};
+    double dot=0.;for(unsigned i=0;i<4;++i)dot+=double((*x)[i])*(*y)[i];
+    std::array<float,4> q{};double norm=0.;
+    for(unsigned i=0;i<4;++i){q[i]=float((1.-t)*(*x)[i]+t*(dot<0.?-(*y)[i]:(*y)[i]));norm+=double(q[i])*q[i];}
+    if(norm<.00001)return {};
+    for(auto& c:q)c=float(c/std::sqrt(norm));return quantize(q);
+}
 struct Bone {std::array<std::int16_t,3> mm{};Q q{};
     bool operator==(const Bone& b)const{return mm==b.mm&&q==b.q;}
 };

@@ -93,7 +93,7 @@ private:
     const fs::path profiles_,saves_;
     const std::thread::id thread_=std::this_thread::get_id();
     Phase phase_=Phase::idle;
-    bool busy_=false;
+    bool busy_=false,reader_pinned_=false;
     std::shared_ptr<Tag> tag_;
     std::optional<Route> route_;
     Capture capture_;
@@ -122,7 +122,7 @@ private:
         checkpoint_file::Header h{};std::memcpy(h.data(),a.image->bytes.data(),sizeof(h));
         return checkpoint_file::verify(file,h,a.image->bytes.data()+sizeof(h),a.image->bytes.size()-sizeof(h));
     }
-    void clear()noexcept{phase_=Phase::idle;tag_.reset();route_.reset();capture_={};source_group_.clear();image_.reset();arrival_key_={};}
+    void clear()noexcept{phase_=Phase::idle;tag_.reset();route_.reset();capture_={};source_group_.clear();image_.reset();arrival_key_={};reader_pinned_=false;}
 public:
     explicit Gate(fs::path private_root,fs::path stock_saves):profiles_(std::move(private_root)),saves_(std::move(stock_saves)){}
     Gate(const Gate&)=delete;Gate& operator=(const Gate&)=delete;
@@ -178,18 +178,29 @@ public:
             image_=a.image;arrival_key_=key;phase_=Phase::sealed;return true;
         }catch(...){return false;}
     }
-    // BEFORE native unload, compare the actual read bytes and originating slot
-    // against the still-pinned exclusive writer bytes. An ordinary load of an
-    // older save or a different destination cannot consume this route permit.
+    // The verified exclusive native writer already sealed this exact image
+    // and its entire private group. The actual departing Run may borrow the
+    // SAME immutable allocation once for its matching stock reader. Do not
+    // reopen the generated arrival .scop and accidentally load later changed
+    // bytes or fall back to a fresh campaign if that file disappears.
+    party_disk::Pinned pin_input(const Ticket& t,const std::string& slot)noexcept{
+        try{
+            if(!knows(t)||phase_!=Phase::sealed||reader_pinned_||!image_||slot!=slot_name(*route_))return {};
+            reader_pinned_=true;return image_;
+        }catch(...){return {};}
+    }
+    // BEFORE native unload, prove this is the actual pinned stock IReader,
+    // not equal bytes from an unrelated disk reader. The exact immutable
+    // group is checked again after the actual native graph/registry load.
     bool load_input(const Ticket& t,const std::string& slot,const void* bytes,std::size_t size)noexcept{
         if(!knows(t)||phase_!=Phase::sealed)return false;
         phase_=Phase::failed;
-        // Never keep a second large allocation during destination loading.
-        // The exact input comparison is complete here; the post-load hook
-        // only needs the already pinned content identity and graph facts.
+        // The stock IReader still owns the same shared allocation. Release
+        // the route's reference; no additional large buffer is retained.
         auto image=std::move(image_);
         try{
-            if(!image||slot!=slot_name(*route_)||!bytes||size!=image->bytes.size()||std::memcmp(bytes,image->bytes.data(),size))return false;
+            if(!image||!reader_pinned_||slot!=slot_name(*route_)||!bytes||
+               size!=image->bytes.size()||bytes!=image->bytes.data()||!image_valid(image))return false;
             phase_=Phase::read;return true;
         }catch(...){return false;}
     }

@@ -221,8 +221,9 @@ flags, no story/spawn/script identity or bound use callback, and a complete
 stock child roster containing only the reviewed pristine supplies. Quest,
 scripted or preplaced/named containers, corpses, ambiguous aim, occupied host
 loot UI, unknown contents and unsupported sections are deliberately refused.
-Only one medkit (V) or bandage (M) is extracted per explicitly negotiated command;
-this is not general stash access, trade, or a full inventory-box menu.
+Only one selected item is extracted per explicitly negotiated command (V/M
+for medkit/bandage; Q for an eligible expanded supply); this is not general
+stash access, trade, or a full inventory-box menu.
 
 The host invokes the actual child `CGameObject::DestroyObject()` once. In
 pinned direct-SP stock code the server first performs the real ALife detach,
@@ -242,12 +243,18 @@ The exact native container provider now also accepts one ordinary pristine
 `conserva`) under the same installed factory, native CSE, recipe and full
 ownership checks as the world-ground supplies. Every item in the selected
 box must be from the six reviewed recipes; no arbitrary equipment, weapon,
-quest item or other container kind is admitted. This is intentionally a
-**dormant native provider for these four additional box kinds**: the existing
-V/M wire/input still allows only medkits and bandages, and existing Z/L
-extended verbs remain ground-only. Future explicit negotiated box verbs and
-UI are required before the new types can be extracted by a guest. Story NPC
-handoff remains separately restricted to medkit/bandage.
+quest item or other container kind is admitted. OV11 operation 11 separately
+negotiates these four expanded box verbs. C selects the ordinary supply
+and a fresh Q press requests one unit from an eligible nearby stock box.
+The host advertises a current per-kind box provider mask, rechecks the
+exact acknowledged owner and recipe on acceptance, and polls the original
+stock custody transaction rather than starting it again. A successful
+receipt carries a distinct box code and actual before/after count; it
+cannot be mistaken for an earlier ground pickup. Existing V/M remain
+medkit and bandage only, and Z/L remain ground-only. A missing, ambiguous,
+ineligible or changed container is not a successful receipt. Older peers
+without operation 11 do not receive Q availability. Story NPC handoff
+remains separately restricted to medkit/bandage.
 
 The non-target stock box roster is now frozen as a bounded exact native
 identity set (actual remaining game object and CSE, native spawn birth and

@@ -21,3 +21,14 @@ scan=ground[ground.index('void discover_stock('):ground.index('void clear()')]
 ordered(scan,'protected_count','limit=ground_loot::max_drops-protected_count','s.recent.begin()','recent_current(s,id,now)','candidates.begin()','pins.emplace_back','std::sort(pins.rbegin()','nearest_fair(candidates,centers,limit-selected.size(),radius,selected)','gone(id)','stock_admit(id)')
 assert 'state().stock_births.erase(id);state().recent.erase(id)' in ground and 's.stock_births.clear();s.recent.clear()' in ground
 print('GROUND_PROJECTION_ADMISSION_SOURCE_OK dense scene visual budget never implies item stock loss; actual drops retain short exact priority; fair bounded relevance')
+
+# Rendering interpolates exact same actual visible host drop and never its
+# stock custody/pickup coordinates. Unknown visual destroys old track.
+core=(a.parents[1]/'core/include/oxrmp/native_ground_scene.hpp').read_text()
+display=(a/'native_ground_display.hpp').read_text()
+assert 'class VisualTrack final' in core, 'ground items still snap to each actual host sample'
+for fact in ('row.token','row.section','row.visual->model','corpse_pose::blend_rotation','if(!valid(row)||!row.visual)','from_.reset()'):
+    assert fact in core,fact
+assert 'e.track.accept(row,now)' in display and 'e.track.sample(now)' in display
+assert 'if(!row.visual)continue;' in display and 'if(!seen.count(it->first))it=entries_.erase(it)' in display
+print('GROUND_VISUAL_CADENCE_SOURCE_OK')

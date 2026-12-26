@@ -52,7 +52,7 @@ std::uint64_t native_combat_shot_serial{},native_combat_guest_shot_serial{};
 std::deque<std::pair<Clock::time_point,native_combat::ShotReceipt>> native_combat_guest_shots;
 struct ManagedCombat{native_combat::ManagedSample actual;native_combat::Row row;};
 std::vector<ManagedCombat> native_managed_combat_rows;Clock::time_point native_managed_combat_sampled{};
-std::optional<native_npc_perception::Scope> native_npc_perception_request;
+std::optional<native_npc_perception::Scope> native_npc_perception_request;bool native_npc_perception_cycles_requested{};
 native_npc_perception::Mirror native_npc_perception_mirror;
 native_npc_perception::HostRows native_npc_perception_source;
 std::uint32_t native_npc_perception_world{};Clock::time_point native_npc_perception_sampled{};
@@ -68,7 +68,7 @@ struct NativeQuestMarkerSource {
 void clear_native_guest_actor(){
     native_world_props_request.reset();native_world_props_mirror={};native_world_props_requested_at={};native_world_props_attempts=0;
     native_quest_marker_request.reset();native_quest_marker_mirror={};native_quest_marker_requested_at={};native_quest_marker_attempts=0;
-    native_npc_perception_request.reset();native_npc_perception_mirror={};
+    native_npc_perception_request.reset();native_npc_perception_cycles_requested=false;native_npc_perception_mirror={};
     native_solved_body_requested.reset();native_solved_body_mirror={};native_solved_body_received={};
     native_solved_body_requested_at={};native_solved_path_requested_at={};native_solved_body_attempts=0;native_solved_path_attempts=0;
     clear_native_guest_dialogue();

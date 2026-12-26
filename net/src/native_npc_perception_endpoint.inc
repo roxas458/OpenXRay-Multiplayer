@@ -3,9 +3,17 @@ bool Endpoint::request_native_npc_perception(const bootstrap::Offer& verified,co
     const auto own=native_guest_actor_view(verified,local,grant);
     if(!own||!p_->remote||!probe_control_room(p_->remote))return false;
     const np::Scope scope{own->offer,own->grant,own->world,own->sequence,native_guest_actor::game_identity(*own)};
-    if(p_->native_npc_perception_request)return np::same_owner(*p_->native_npc_perception_request,scope);
-    if(!send_bytes(p_->remote,np::wire::encode({np::Op::subscribe,scope,0,0,{}})))return false;
-    p_->native_npc_perception_request=scope;return true;
+    // First request the deployed format. Older hosts silently ignore the
+    // separate upgrade request and continue unchanged target observations.
+    if(!p_->native_npc_perception_request){
+        if(!send_bytes(p_->remote,np::wire::encode({np::Op::subscribe,scope,0,0,{}})))return false;
+        p_->native_npc_perception_request=scope;
+    }else if(!np::same_owner(*p_->native_npc_perception_request,scope))return false;
+    if(!p_->native_npc_perception_cycles_requested){
+        if(!send_bytes(p_->remote,np::wire::encode({np::Op::subscribe_cycles,scope,0,0,{}})))return false;
+        p_->native_npc_perception_cycles_requested=true;
+    }
+    return true;
 }
 bool Endpoint::capture_native_npc_perception()const{
     if(!p_->server||!p_->dropin||!is_ready()||!p_->ground_open()||!p_->entity_base)return false;
@@ -25,8 +33,9 @@ bool Endpoint::observe_native_npc_perception(std::uint32_t world,const native_np
         last=row.id;
         const auto a=p_->campaign.agent(row.id);
         const auto pose=std::lower_bound(p_->npc_image->rows.begin(),p_->npc_image->rows.end(),row.id,[](const auto& r,std::uint64_t id){return r.id<id;});
-        if(!a||a->life!=AgentLife::alive||a->level!=p_->entity_base->level||pose==p_->npc_image->rows.end()||pose->id!=row.id||pose->model!=row.model)return clear();
+        if(!a||a->life!=AgentLife::alive||a->level!=p_->entity_base->level||pose==p_->npc_image->rows.end()||pose->id!=row.id||pose->model!=row.model||(row.cycle&&a->kind!=AgentKind::mutant))return clear();
         if(!row.managed||p_->perception_target_current(*row.managed,now))admitted.push_back(row);
+        else if(auto cycle=np::cycle_only(row))admitted.push_back(std::move(*cycle));
     }
     p_->native_npc_perception_source=std::move(admitted);p_->native_npc_perception_world=world;p_->native_npc_perception_sampled=now;return true;
 }
@@ -35,4 +44,8 @@ native_npc_perception::View Endpoint::native_npc_perception_view(const bootstrap
     if(!live||!bootstrap::same(*live,verified)||!p_->native_npc_perception_guest_current(now))return {};
     const auto f=p_->native_npc_perception_mirror.fresh(now);const auto& own=p_->native_guest_actor_mirror.view();
     return f&&native_npc_identity::matches({*own->row,own->grant,own->sequence},f->scope)?f:native_npc_perception::View{};
+}
+native_npc_perception::View Endpoint::native_npc_perception_cycle_view(const bootstrap::Offer& verified)const{
+    const auto now=Clock::now();if(!p_->native_npc_perception_cycles_requested||!p_->native_npc_perception_mirror.fresh_cycles(now))return {};
+    return native_npc_perception_view(verified);
 }

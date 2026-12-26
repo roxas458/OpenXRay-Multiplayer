@@ -1,3 +1,4 @@
+#include <set>
 #include "oxrmp/endpoint.hpp"
 #include "pending_resident_book.hpp"
 #include "typed_stock_quest.hpp"
@@ -202,10 +203,13 @@ int main(int argc,char** argv)try{
             tq::ManagedVisit{request.identity.birth,request.grant,sample_role.role,&body_cookie}};
         tq::BagStamp bags{{&bag,qs.actor,17,1,{}},{&stable_bag,0,66,2,{}}};
         stock_quest::View progress{context,{},{}};const JournalKey key{journal_capture::content("fixture_job"),55,0};
-        tq::Gate once;std::uint64_t token=0;unsigned commits=0;
-        auto round=[&](bool finish){
-            tq::Definition d{finish?tq::Kind::finish:tq::Kind::grant,"job","0",finish?"job_done":"job_given","fixture_job","job_done",
-                finish?"Finish job":"Take job",{},{},finish?std::optional<JournalKey>(key):std::nullopt,{"text","caption","title","objective","1"}};
+        tq::Gate once;std::uint64_t token=0;unsigned commits=0;std::set<std::string> flags;
+        auto round=[&](tq::Kind kind){
+            const bool grant_task=kind==tq::Kind::grant,finish=kind==tq::Kind::finish;
+            tq::Definition d{kind,"job","0",grant_task?"job_given":finish?"job_done":"earlier_flag","fixture_job","job_done",
+                grant_task?"Take job":finish?"Finish job":"Advance job",{},{},grant_task?std::nullopt:std::optional<JournalKey>(key),{"text","caption","title","objective","1"}};
+            d.completion.additional={"earlier_flag"};
+            if(finish)d.completion.held={"earlier_flag"};
             tq::Snapshot proof{qs,d,progress,bags};CHECK(tq::valid(proof));
             wait("quest BEGIN",[&]{tick();return guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::begin,0,0);});
             wait("quest offer",[&]{tick();return host.handle_native_guest_dialogue(*lease,[&](const nd::Accepted& intent){
@@ -218,24 +222,30 @@ int main(int argc,char** argv)try{
                 CHECK(intent.live(native_guest_motion::millis())&&intent.request().verb==nd::Verb::choose&&intent.request().token==token);
                 auto r=once.take(token,proof,tq::Clock::now());CHECK(r);
                 auto after=progress;
+                if(kind==tq::Kind::progress)CHECK(once.prepare_progress(*r,flags));
+                CHECK(flags.insert(d.give_info).second); // fixture's actual host info-store effect
                 if(finish){after.book.rows.front().phase=QuestPhase::completed;after.book.rows.front().selected=false;}
-                else{after.roots.emplace(key,&task);after.book.rows.push_back({key,0,QuestPhase::active,true,"Fixture job",""});}
+                else if(grant_task){after.roots.emplace(key,&task);after.book.rows.push_back({key,0,QuestPhase::active,true,"Fixture job",""});}
+                else CHECK(once.confirm_progress(*r,qs,after,bags,flags));
+                CHECK(tq::terminal_info_readback(d,[&](const std::string& flag){return bool(flags.count(flag));}));
                 CHECK(once.finish(*r,qs,after,bags)&&!once.take(token,proof,tq::Clock::now()));progress=std::move(after);++commits;
-                CHECK(host.observe_journal(progress.book));return nd::Outcome{nd::Status::committed,contact,0,{},d.label,{}};
+                CHECK(host.observe_journal(progress.book)==(kind!=tq::Kind::progress));return nd::Outcome{nd::Status::committed,contact,0,{},d.label,{}};
             });});
             wait("guest canonical quest",[&]{tick();host.observe_journal(progress.book);auto q=guest.dropin_journal_view(o);
                 auto r=guest.native_guest_dialogue_view(o,member,grant,local);
-                return q&&q->rows==progress.book.rows&&r&&r->status==nd::Status::committed;});
+                return q&&q->rows==progress.book.rows&&r&&r->status==nd::Status::committed&&r->selected==d.label;});
             CHECK(!guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::choose,token,0)&&!host.handle_native_guest_dialogue(*lease,[&](const nd::Accepted&){++commits;return nd::Outcome{};}));
         };
-        round(false);round(true);CHECK(commits==2&&progress.book.rows.size()==1&&progress.book.rows.front().phase==QuestPhase::completed);
+        round(tq::Kind::grant);round(tq::Kind::progress);
+        CHECK(commits==2&&flags.count("earlier_flag")&&!flags.count("job_done")&&progress.book.rows.front().phase==QuestPhase::active);
+        round(tq::Kind::finish);CHECK(commits==3&&progress.book.rows.size()==1&&progress.book.rows.front().phase==QuestPhase::completed);
         Endpoint late;CHECK(late.connect_dropin(port,profile,"127.0.0.1",true));
         wait("late completed journal",[&]{tick();host.observe_journal(progress.book);late.poll();const auto newer=late.dropin_offer();
             const auto journal=newer?late.dropin_journal_view(*newer):nullptr;return journal&&journal->rows==progress.book.rows&&host.native_guest_role_current(*lease);});
         CHECK(!late.is_ready()&&!late.id()&&host.sync_members().empty());
         CHECK(host.native_guest_role_current(*lease)&&!host.native_guest_only_party_member(*lease)); // late pending observer, not stale ACK
         late.close();
-        std::cout<<"OV7_SHARED_QUEST_ROUNDTRIP_OK accepted and finished once, active guest and late journal agree\n";
+        std::cout<<"OV7_SHARED_QUEST_ROUNDTRIP_OK accepted, progressed and finished once; active guest and late journal agree\n";
     }
     // A real choice may already be queued while the owner frame is busy.
     // Withhold only owner handling, not network/role ticks. Expire the

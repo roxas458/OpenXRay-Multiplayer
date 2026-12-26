@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/native_npc_perception.hpp"
 #include "campaign_native.hpp"
+#include "native_creature_cycle.hpp"
 #include "native_guest_host_runtime.hpp"
 #include "ai/stalker/ai_stalker.h"
 #include "ai/monsters/basemonster/base_monster.h"
@@ -62,10 +63,23 @@ inline void update(CActor& actor)noexcept{
             }else if(auto* mutant=npc.object->cast_base_monster()){
                 enemy=mutant->EnemyMan.get_enemy();visual=&mutant->memory().visual();
             }else continue;
-            if(!visual)continue;
-            const auto row=np::observe_target(npc.incarnation->id,npc.model,npc.living,enemy,known,
-                [&](const CEntityAlive* proven){return visual->visible_right_now(proven);});
-            if(row)rows.push_back(*row);
+            std::optional<np::CreatureCycle> cycle;
+            if(npc.incarnation->kind==AgentKind::mutant&&npc.object->cast_base_monster()){
+                const auto mesh=npc.object->cNameVisual();
+                if(npc_scene::model(mesh.c_str()?mesh.c_str():"").compare(0,9,"monsters\\")==0){
+                    auto* anim=npc.object->Visual()->dcast_PKinematicsAnimated();auto* bones=npc.object->Visual()->dcast_PKinematics();
+                    if(anim&&bones)cycle=native_creature_cycle::observe(*anim,*bones);
+                }
+            }
+            if(!visual&&!cycle)continue;
+            auto row=visual?np::observe_target(npc.incarnation->id,npc.model,npc.living,enemy,known,
+                [&](const CEntityAlive* proven){return visual->visible_right_now(proven);}):std::nullopt;
+            if(row){row->cycle=cycle;rows.push_back(std::move(*row));}
+            else if(cycle){
+                // The selected enemy wasn't proven. Keep only the real
+                // native animation, never claim that the NPC has no target.
+                rows.push_back({npc.incarnation->id,npc.model,np::Target::unknown,false,{},cycle});
+            }
         }
         std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.id<b.id;});
         native::publish_native_npc_perception(world,rows);

@@ -321,5 +321,69 @@ int main(){
     panel.consume_key(true);CHECK(!panel.take()); // older held O cannot replay after op9 negotiation
     panel.consume_key(false);panel.consume_key(true);CHECK(panel.take()==na::Verb::consume_bread);
     panel.cycle_extended(false);panel.cycle_extended(true);panel.consume_key(true);CHECK(!panel.take());
+    // Op10 is only genuine passive jacket pickup, not an equip operation.
+    // Op11 independently negotiates fixed actual ordinary box recipes.
+    CHECK(na::gear_box_candidate(0)==na::Verb::subscribe_expanded_boxes&&na::gear_box_candidate(2)==na::Verb::subscribe_expanded_boxes&&
+          na::gear_box_candidate(3)==na::Verb::subscribe_gear&&na::gear_box_candidate(5)==na::Verb::subscribe_gear&&
+          na::gear_box_candidate(6)==na::Verb::subscribe_consumption&&na::gear_box_candidate(na::gear_box_last_attempt)==na::Verb::subscribe);
+    auto jacket_ready=consume_before;jacket_ready.jacket_known=true;jacket_ready.jacket_pickup_available=true;
+    CHECK(na::valid(jacket_ready)&&na::action_available(na::Verb::pickup_jacket,jacket_ready)&&!na::action_available(na::Verb::pickup_jacket,consume_before));
+    CHECK(!na::capability(na::Verb::pickup_jacket)&&na::world_verb(na::Verb::pickup_jacket));
+    na::Receipt gear_idle{ack,0,jacket_ready,true,true,true,true,true,true,true,true};
+    CHECK(na::upgrades_extended_idle(consume_idle,gear_idle)&&!na::upgrades_extended_idle(gear_idle,consume_idle));
+    CHECK(na::gear_box_upgrade_candidate(gear_idle,7)==na::Verb::subscribe_expanded_boxes);
+    const na::Request jacket_intent{ack,na::Verb::pickup_jacket,97};
+    const auto jacket_request_bytes=na::wire::encode(jacket_intent);
+    CHECK(jacket_request_bytes.size()==na::wire::header+5&&na::wire::request(jacket_request_bytes.data(),jacket_request_bytes.size())->verb==jacket_intent.verb);
+    auto jacket_applied=jacket_ready;jacket_applied.status=na::Status::applied;jacket_applied.jacket_carried=true;
+    jacket_applied.jacket_pickup_available=false;jacket_applied.native_jacket_pickup=true;
+    const na::Receipt jacket_reply{ack,97,jacket_applied,true,true,true,true,true,true,true,true};
+    const auto jacket_bytes=na::wire::encode(jacket_reply);
+    CHECK(jacket_bytes.size()==na::wire::receipt_size(true,true,true,true,true,true,true,true)&&jacket_bytes[3]==10);
+    const auto jacket_decoded=na::wire::receipt(jacket_bytes.data(),jacket_bytes.size());
+    CHECK(jacket_decoded&&na::jacket_receipt_follows(jacket_intent,*jacket_decoded,jacket_ready)&&!na::action_available(na::Verb::pickup_jacket,jacket_applied));
+    auto wrong_jacket=jacket_reply;wrong_jacket.value.jacket_carried=false;CHECK(!na::valid(wrong_jacket));
+    wrong_jacket=jacket_reply;wrong_jacket.value.native_jacket_pickup=false;CHECK(!na::jacket_receipt_follows(jacket_intent,wrong_jacket,jacket_ready));
+    wrong_jacket=jacket_reply;wrong_jacket.gear=false;CHECK(na::wire::encode(wrong_jacket).empty());
+    wrong_jacket=jacket_reply;++wrong_jacket.ack.scope.identity.birth;CHECK(!na::jacket_receipt_follows(jacket_intent,wrong_jacket,jacket_ready));
+    auto invalid_jacket_bytes=jacket_bytes;invalid_jacket_bytes.back()|=16;CHECK(!na::wire::receipt(invalid_jacket_bytes.data(),invalid_jacket_bytes.size()));
+    auto bag_full=extended_idle;bag_full.medkits=0;bag_full.bandages=0;bag_full.extended.counts={62,0,0,0};bag_full.weapon={true,true,true,8,1};
+    bag_full.jacket_known=true;bag_full.jacket_carried=true;CHECK(!na::valid(bag_full)); // include actual jacket in 64 physical units
+    --bag_full.extended.counts[0];CHECK(na::valid(bag_full)&&!na::extended_available(na::Verb::pickup_antirad,bag_full));
+    auto box_ready=jacket_ready;box_ready.box_mask=5;
+    const na::Receipt box_idle{ack,0,box_ready,true,true,true,true,true,true,true,true,true};
+    CHECK(na::upgrades_extended_idle(gear_idle,box_idle)&&!na::upgrades_extended_idle(box_idle,gear_idle));
+    CHECK(!na::action_available(na::Verb::take_box_antirad,jacket_ready)&&na::action_available(na::Verb::take_box_antirad,box_ready)&&
+          na::action_available(na::Verb::take_box_sausage,box_ready)&&!na::action_available(na::Verb::take_box_bread,box_ready));
+    for(unsigned n=0;n<4;++n){const auto verb=na::expanded_box_action(n);CHECK(na::expanded_box_index(verb)==n&&na::world_verb(verb)&&
+        na::expanded_box_from_code(na::expanded_box_code(verb))==verb&&!na::capability(verb));}
+    const na::Request box_intent{ack,na::Verb::take_box_sausage,98};
+    auto box_applied=box_ready;box_applied.status=na::Status::applied;box_applied.extended.counts[2]=1;
+    box_applied.native_box_code=na::expanded_box_code(box_intent.verb);box_applied.native_box_before=0;
+    const na::Receipt box_reply{ack,98,box_applied,true,true,true,true,true,true,true,true,true};
+    const auto box_bytes=na::wire::encode(box_reply);CHECK(box_bytes.size()==na::wire::receipt_size(true,true,true,true,true,true,true,true,true)&&box_bytes[3]==11);
+    const auto box_decoded=na::wire::receipt(box_bytes.data(),box_bytes.size());CHECK(box_decoded&&na::expanded_box_receipt_follows(box_intent,*box_decoded,box_ready));
+    auto wrong_box=box_reply;wrong_box.value.native_box_before=1;CHECK(!na::expanded_box_receipt_follows(box_intent,wrong_box,box_ready));
+    wrong_box=box_reply;wrong_box.value.native_box_code=na::expanded_box_code(na::Verb::take_box_bread);CHECK(!na::expanded_box_receipt_follows(box_intent,wrong_box,box_ready));
+    wrong_box=box_reply;wrong_box.expanded_boxes=false;CHECK(na::wire::encode(wrong_box).empty());
+    wrong_box=box_reply;wrong_box.value.native_extended_code=na::extended_code(na::Verb::pickup_sausage);CHECK(!na::valid(wrong_box));
+    wrong_box=box_reply;++wrong_box.ordinal;CHECK(!na::expanded_box_receipt_follows(box_intent,wrong_box,box_ready));
+    CHECK(!na::matches_verb(na::Verb::pickup_sausage,box_applied));
+    panel.clear();panel.focus(true);panel.update(consume_before,true);panel.jacket_key(true);CHECK(!panel.take());
+    panel.update(jacket_ready,true);panel.jacket_key(true);CHECK(!panel.take()); // older held 0 never replays on op10
+    panel.jacket_key(false);panel.jacket_key(true);CHECK(panel.take()==na::Verb::pickup_jacket);
+    panel.sent(na::Verb::pickup_jacket);panel.update(jacket_applied,true);panel.jacket_key(true);CHECK(!panel.take());
+    panel.clear();panel.focus(true);panel.update(consume_before,true);panel.expanded_box_key(true);CHECK(!panel.take());
+    // Select using only box capabilities to prove C/Q do not reuse the old
+    // ground or consumption flags/keys. Holding Q across selection is not a request.
+    auto box_only=box_ready;box_only.capabilities=na::weapon_caps;box_only.extended_mask=0;box_only.consume_mask=0;
+    panel.update(box_only,true);panel.expanded_box_key(true);CHECK(!panel.take()); // older held Q never replays on op11
+    panel.expanded_box_key(false);panel.expanded_box_key(true);CHECK(panel.take()==na::Verb::take_box_antirad);
+    panel.cycle_extended(true);CHECK(panel.selected_extended()==2);panel.expanded_box_key(true);CHECK(!panel.take());
+    panel.expanded_box_key(false);panel.expanded_box_key(true);CHECK(panel.take()==na::Verb::take_box_sausage);
+    panel.extended_key(false,true);CHECK(!panel.take()); // L is not Q
+    panel.focus(false);panel.focus(true);panel.update(box_only,true);panel.expanded_box_key(true);CHECK(!panel.take());
+    panel.expanded_box_key(false);panel.expanded_box_key(true);CHECK(panel.take()==na::Verb::take_box_sausage);
+    CHECK(na::wire::encode(consumed_receipt)==consumed_bytes); // op9 old exact byte layout unchanged
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

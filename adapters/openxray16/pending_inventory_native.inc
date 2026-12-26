@@ -436,7 +436,7 @@ public:
             if(status==wd::Status::pending)return {wd::Status::pending};
             if(status!=wd::Status::applied||!custody_.owns(owner))return world_fault();
             const auto after=view(exact);if(!after||!custody_.owns(owner)||!pickup_||!wp::same(*pickup_,key)||!(*after==*expected))return world_fault();
-            const auto receipt=wd::movement_receipt(*after,key.kind,wd::count_kind(before,key.kind),false);
+            const auto receipt=wd::movement_receipt(*after,key.kind,wd::count_kind(before,key.kind),false,bool(key.box));
             if(receipt.status!=wd::Status::applied||!wp::journal().credited(key,wp::Clock::now()))return world_fault();
             pickup_.reset();pickup_before_.reset();return receipt;
         }catch(...){return world_fault();}
@@ -866,12 +866,11 @@ wd::Outcome begin_managed_box_pickup(const guest_story::Scope& exact,personal::K
 bool managed_world_bandage_available(const guest_story::Scope& exact)noexcept{
     try{return runtime().bandage_available(exact);}catch(...){return false;}
 }
-// Internal native provider; no existing OV11 key/legacy wire grants it.
+// Native ordinary supply readiness; actions require their separately negotiated OV11 operation.
 bool managed_world_antirad_available(const guest_story::Scope& exact)noexcept{
     try{return runtime().antirad_available(exact);}catch(...){return false;}
 }
-// As for antirad: only the internal exact native provider, no existing
-// OV11 command is reinterpreted as a food action.
+// As for antirad: no legacy OV11 command is reinterpreted as a food action.
 bool managed_world_food_available(const guest_story::Scope& exact,personal::Kind kind)noexcept{
     try{return runtime().food_available(exact,kind);}catch(...){return false;}
 }

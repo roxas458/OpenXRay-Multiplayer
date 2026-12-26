@@ -32,7 +32,7 @@ public:
         // Only our detached local rig, no host simulation or stock animation.
         k->CalculateBones(TRUE);if(!pose_.verify(row)){spatial_unregister();return false;}
         const auto& vis=renderable.visual->getVisData();
-        ready_=ground_render::place_bounds(*this,renderable.xform,vis.box,vis.sphere)&&spatial.node_ptr;return ready_;
+        ready_=ground_render::place_bounds(*this,renderable.xform,vis.box,vis.sphere,ground_render::BoundsKind::physical_prop)&&spatial.node_ptr;return ready_;
     }
 };
 class Models final{

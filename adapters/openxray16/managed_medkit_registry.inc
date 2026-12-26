@@ -23,9 +23,10 @@ std::optional<personal::State> managed_medkit_inventory(Row& r){
 static native_guest_action::Outcome known_supply_outcome(native_guest_action::Status status,const personal::State& state,native_guest_action::Caps capabilities=0){
     const auto count=managed_supply::world_drop::actual_receipt(managed_supply::world_drop::Status::applied,state);
     const auto weapon=native_guest_action::weapon_state(state);
-    if(!count.inventory_known||!count.bandages_known||!count.antirads_known||!count.foods_known||!weapon)return {native_guest_action::Status::recovery};
+    if(!count.inventory_known||!count.bandages_known||!count.antirads_known||!count.foods_known||!count.jacket_known||!weapon)return {native_guest_action::Status::recovery};
     native_guest_action::Outcome outcome{status,count.medkits,true,capabilities,count.bandages,true,*weapon};
     outcome.extended={true,{count.antirads,count.foods[0],count.foods[1],count.foods[2]}};
+    outcome.jacket_known=true;outcome.jacket_carried=count.jacket_carried; // actual native CStalkerOutfit/CSE row, never equipped
     if(state.metabolism){outcome.metabolism=state.metabolism;outcome.metabolic_health=state.health;}return outcome;
 }
 static std::uint8_t managed_extended_supply_mask(const guest_story::Scope& exact){
@@ -36,6 +37,14 @@ static std::uint8_t managed_extended_supply_mask(const guest_story::Scope& exact
         if(available)mask|=na::extended_bit(na::extended_action(n,true));
     }
     return mask;
+}
+// Box readiness is its own negotiated selector, with both the original
+// exact inventory_box registration and the actual per-kind supply config.
+// This does not claim that a suitable visible container is currently near;
+// the native begin provider proves its roster, distance and custody again.
+static std::uint8_t managed_expanded_box_mask(const guest_story::Scope& exact){
+    if(!pending_inventory::managed_world_box_available(exact))return 0;
+    return managed_extended_supply_mask(exact);
 }
 static native_guest_action::Caps managed_supply_caps(const guest_story::Scope& exact){
     namespace na=native_guest_action;na::Caps caps{};
@@ -48,7 +57,7 @@ static native_guest_action::Caps managed_supply_caps(const guest_story::Scope& e
     if(pending_inventory::managed_pm_hand_provider_available(exact))caps|=na::equip_pm_cap|na::holster_pm_cap;
     // A real bound PM owner can re-read the same private bag when the
     // previous request was definitively refused, without repeating it.
-    if((caps&(na::reload_pm_cap|na::equip_pm_cap|na::holster_pm_cap))||managed_extended_supply_mask(exact))caps|=na::refresh_weapon_cap;
+    if((caps&(na::reload_pm_cap|na::equip_pm_cap|na::holster_pm_cap))||managed_extended_supply_mask(exact)||pending_inventory::managed_world_jacket_available(exact))caps|=na::refresh_weapon_cap;
     return caps;
 }
 // Stable exact bandage provider availability. Known clear wounds and an
@@ -85,6 +94,23 @@ std::uint8_t managed_consumption_mask(const Handle& h,const Lease& lease,const p
     for(unsigned n=0;n<na::extended_kinds.size();++n)
         if(const auto recipe=managed_consumable::installed_recipe(na::extended_kinds[n]);recipe&&r->participant->preview_metabolism_supply(step,*recipe))mask|=na::consume_bit(na::consume_action(n));
     return mask;
+}
+// Disposable capability for this current exact role only. The actual
+// native transaction independently proves a single nearby visible original
+// loose outfit and preflights its real detached stock resources/weight.
+bool managed_jacket_ready(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){
+    if(!managed_action_context()||pending_inventory::managed_world_drop_blocked())return false;
+    auto* r=find(h);if(!r||!r->managed||!r->managed->story||!r->managed->ruck||!r->participant)return false;
+    const auto owner=r->managed->role_life.mark();
+    const auto admitted=guest_story::native::verified_managed_motion_scope(*r->managed->story,controller_witness(h,lease,binding));
+    if(!admitted||!guest_story::same_owner_scope(*admitted,exact)||!acknowledged_motion(h,lease,binding,*admitted))return false;
+    r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(owner)||!r->participant||!r->managed->ruck||
+       r->managed->medkit.active()||r->managed->medkit_fault||r->managed->drop_pending||r->participant->wound_medicine_.active())return false;
+    const auto state=managed_medkit_inventory(*r);
+    // No passive duplicate or equipped jacket. The live State is derived
+    // from the actual local ruck and exact CSE children, not the last HUD.
+    return state&&!state->outfit&&!managed_supply::world_drop::count_kind(*state,personal::Kind::jacket)&&
+        pending_inventory::managed_carry_units(*state)<personal::capacity&&pending_inventory::managed_world_jacket_available(exact);
 }
 native_guest_action::Caps managed_action_caps(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){
     auto caps=managed_supply_caps(exact);
@@ -145,12 +171,28 @@ static native_guest_action::Outcome world_drop_outcome(const managed_supply::wor
     case Status::applied:case Status::denied:{
         na::Outcome value{result.status==Status::applied?na::Status::applied:na::Status::denied,result.medkits,result.inventory_known,0,result.bandages,result.bandages_known};
         if(result.antirads_known&&result.foods_known)value.extended={true,{result.antirads,result.foods[0],result.foods[1],result.foods[2]}};
-        if(result.moved_kind!=personal::Kind{}){
-            value.native_extended_code=na::extended_code(na::extended_action(result.moved_kind,result.moved_drop));
-            value.native_extended_before=result.moved_before;
-            if(!value.native_extended_code)return {na::Status::recovery};
-        }
-        return na::valid(value)?value:na::Outcome{na::Status::recovery};
+        value.jacket_known=result.jacket_known;value.jacket_carried=result.jacket_carried;
+        if(result.moved_kind==personal::Kind::jacket){
+            // Exactly one actual native passive jacket credit, never box or drop.
+            if(result.status!=Status::applied||result.moved_before!=0||result.moved_drop||result.moved_box||!result.jacket_known||!result.jacket_carried)return {na::Status::recovery};
+            value.native_jacket_pickup=true;
+        }else if(result.moved_kind!=personal::Kind{}){
+            if(result.moved_box){
+                const auto kind=na::extended_index(na::extended_action(result.moved_kind,false));
+                if(result.moved_drop||kind>=na::extended_kinds.size())return {na::Status::recovery};
+                value.native_box_code=na::expanded_box_code(na::expanded_box_action(kind));
+                value.native_box_before=result.moved_before;
+                if(!value.native_box_code)return {na::Status::recovery};
+            }else{
+                value.native_extended_code=na::extended_code(na::extended_action(result.moved_kind,result.moved_drop));
+                value.native_extended_before=result.moved_before;
+                if(!value.native_extended_code)return {na::Status::recovery};
+            }
+        }else if(result.moved_box)return {na::Status::recovery};
+        // Local counts-only provider evidence, NOT an admissible wire
+        // Outcome yet. The single deferred world poll below reborrows the
+        // full actual inventory/equipment before any successful receipt.
+        return value;
     }
     case Status::recovery:return {na::Status::recovery};
     }
@@ -249,7 +291,9 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
     if(r->managed->action_receipt){
         const auto mask=r->managed->action_receipt->status==na::Status::recovery?std::uint8_t{}:managed_extended_supply_mask(r->managed->exact);
         (void)endpoint_.set_native_guest_extended_supply_host(lease,mask);
+        (void)endpoint_.set_native_guest_expanded_boxes_host(lease,r->managed->action_receipt->status==na::Status::recovery?std::uint8_t{}:managed_expanded_box_mask(r->managed->exact));
         (void)endpoint_.set_native_guest_consumption_host(lease,r->managed->action_receipt->status==na::Status::recovery?std::uint8_t{}:managed_consumption_mask(h,lease,binding,r->managed->exact));
+        (void)endpoint_.set_native_guest_jacket_host(lease,r->managed->action_receipt->status!=na::Status::recovery&&managed_jacket_ready(h,lease,binding,r->managed->exact));
         if(endpoint_.complete_native_guest_action(lease,*r->managed->action_receipt))r->managed->action_receipt.reset();
     }
     if(r->managed->drop_pending){
@@ -267,22 +311,35 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         // negotiated weapon extension independently re-reads the exact same
         // actual bag instead of carrying stale magazine state across a drop.
         if(outcome.status==na::Status::applied||outcome.status==na::Status::denied){
+            const bool applied=outcome.status==na::Status::applied;
+            const auto incomplete=[&](){return na::Outcome{applied?na::Status::recovery:na::Status::denied};};
             if(const auto state=managed_medkit_inventory(*r)){
                 auto complete=known_supply_outcome(outcome.status,*state);
                 if(complete.inventory_known&&(!outcome.inventory_known||complete.medkits==outcome.medkits)&&
                    (!outcome.bandages_known||complete.bandages==outcome.bandages)&&
-                   (!outcome.extended.known||(complete.extended.known&&complete.extended.counts==outcome.extended.counts))){
-                    complete.native_extended_code=outcome.native_extended_code;complete.native_extended_before=outcome.native_extended_before;outcome=complete;
-                }else if(outcome.native_extended_code)outcome={na::Status::recovery};
-            }
+                   (!outcome.extended.known||(complete.extended.known&&complete.extended.counts==outcome.extended.counts))&&
+                   (!outcome.jacket_known||(complete.jacket_known&&complete.jacket_carried==outcome.jacket_carried))){
+                    complete.native_extended_code=outcome.native_extended_code;complete.native_extended_before=outcome.native_extended_before;
+                    complete.native_jacket_pickup=outcome.native_jacket_pickup;
+                    complete.native_box_code=outcome.native_box_code;complete.native_box_before=outcome.native_box_before;
+                    const bool box_matches=!complete.native_box_code||
+                        na::matches_verb(na::expanded_box_action(complete.native_box_code-1u),complete);
+                    const bool jacket_matches=!complete.native_jacket_pickup||na::matches_verb(na::Verb::pickup_jacket,complete);
+                    outcome=na::valid(complete)&&jacket_matches&&box_matches?complete:incomplete();
+                }else outcome=incomplete();
+            }else outcome=incomplete();
+            if(outcome.status==na::Status::applied&&(r->managed->jacket_pending!=outcome.native_jacket_pickup||
+               r->managed->box_pending!=outcome.native_box_code))outcome={na::Status::recovery};
         }
         // The native provider is no longer pending. Re-stamp this exact role
         // before the historical receipt is queued; stale caps cannot strand
         // an otherwise valid next inventory press.
         if(outcome.status==na::Status::recovery)(void)pending_inventory::managed_world_postcondition_fault(*admitted,mark);
         (void)endpoint_.set_native_guest_extended_supply_host(lease,outcome.status==na::Status::recovery?std::uint8_t{}:managed_extended_supply_mask(*admitted));
-        r->managed->drop_pending=false;
-        (void)endpoint_.set_native_guest_consumption_host(lease,outcome.status==na::Status::recovery?std::uint8_t{}:managed_consumption_mask(h,lease,binding,*admitted));r->managed->action_receipt=outcome;
+        (void)endpoint_.set_native_guest_expanded_boxes_host(lease,outcome.status==na::Status::recovery?std::uint8_t{}:managed_expanded_box_mask(*admitted));
+        r->managed->drop_pending=false;r->managed->jacket_pending=false;r->managed->box_pending=0;
+        (void)endpoint_.set_native_guest_consumption_host(lease,outcome.status==na::Status::recovery?std::uint8_t{}:managed_consumption_mask(h,lease,binding,*admitted));
+        (void)endpoint_.set_native_guest_jacket_host(lease,outcome.status!=na::Status::recovery&&managed_jacket_ready(h,lease,binding,*admitted));r->managed->action_receipt=outcome;
         if(endpoint_.complete_native_guest_action(lease,outcome))r->managed->action_receipt.reset();
         return;
     }
@@ -294,7 +351,9 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
     // guest rows or a global capability mask. U remains read-only inventory.
     (void)endpoint_.set_native_guest_treatment_host(lease,(action_caps&na::use_bandage_cap)!=0);
     (void)endpoint_.set_native_guest_extended_supply_host(lease,managed_extended_supply_mask(exact_scope));
+    (void)endpoint_.set_native_guest_expanded_boxes_host(lease,managed_expanded_box_mask(exact_scope));
     (void)endpoint_.set_native_guest_consumption_host(lease,managed_consumption_mask(h,lease,binding,exact_scope));
+    (void)endpoint_.set_native_guest_jacket_host(lease,managed_jacket_ready(h,lease,binding,exact_scope));
     update_managed_combat_caps(h,lease,binding);
     const bool handled=endpoint_.handle_native_guest_action(lease,[&](const na::Accepted& accepted)->na::Outcome{
         auto* row=find(h);if(!row||!row->managed||!row->managed->story||!accepted.lease().same_lifetime(lease)||!accepted.live(managed_action_now()))return {na::Status::stale};
@@ -317,6 +376,21 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         if(na::subscription(verb))return known_supply_outcome(na::Status::idle,*before,caps);
         if(verb==na::Verb::refresh_weapon)return (caps&na::refresh_weapon_cap)?known_supply_outcome(na::Status::applied,*before):denied;
         if(row->managed->medkit.active()||row->managed->medkit_fault)return denied;
+        if(verb==na::Verb::pickup_jacket){
+            if(!denied.jacket_known||denied.jacket_carried||!managed_jacket_ready(h,lease,binding,*admitted))return denied;
+            const auto outcome=world_drop_outcome(pending_inventory::begin_managed_world_pickup(*admitted,personal::Kind::jacket));
+            row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner))return {na::Status::recovery};
+            // The real stock server and Level removal must both complete
+            // before a protected CStalkerOutfit child can be credited.
+            row->managed->drop_pending=outcome.status==na::Status::pending;row->managed->jacket_pending=row->managed->drop_pending;
+            if(outcome.status==na::Status::denied&&!pending_inventory::managed_world_drop_blocked()){
+                const auto actual=managed_medkit_inventory(*row);return actual?known_supply_outcome(na::Status::denied,*actual):na::Outcome{na::Status::denied};
+            }
+            if(outcome.status==na::Status::applied){ // no synchronous begin is a removal/credit receipt
+                (void)pending_inventory::managed_world_postcondition_fault(*admitted,owner);return {na::Status::recovery};
+            }
+            return outcome;
+        }
         if(na::combat_verb(verb)){
             if(!(caps&na::capability(verb)))return denied; // revalidate the exact negotiated terminal/flight provider before the effect
             return consume_managed_discharge(h,lease,binding,*admitted,accepted,*before);
@@ -372,15 +446,22 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         // H/G/F and B/N retain their ordinary ground/supply semantics. V/M
         // are independently negotiated exact stock container extractions.
         const bool bandage=na::bandage_verb(verb),extended=na::extended_verb(verb);
+        const bool expanded_box=na::expanded_box_verb(verb);
+        if(expanded_box&&!(managed_expanded_box_mask(*admitted)&na::expanded_box_bit(verb)))return denied;
         if(bandage&&!pending_inventory::managed_world_bandage_available(*admitted))return denied;
         if(extended&&!(managed_extended_supply_mask(*admitted)&na::extended_bit(verb)))return denied;
-        const auto kind=extended?na::extended_kinds[na::extended_index(verb)]:(bandage?personal::Kind::bandage:personal::Kind::medkit);
-        if(verb==na::Verb::pickup_medkit||verb==na::Verb::pickup_bandage||na::box_verb(verb)||(extended&&!na::extended_drop(verb))){
-            const bool box=na::box_verb(verb);
+        const auto kind=expanded_box?na::extended_kinds[na::expanded_box_index(verb)]:
+            (extended?na::extended_kinds[na::extended_index(verb)]:(bandage?personal::Kind::bandage:personal::Kind::medkit));
+        if(verb==na::Verb::pickup_medkit||verb==na::Verb::pickup_bandage||na::box_verb(verb)||expanded_box||(extended&&!na::extended_drop(verb))){
+            const bool box=na::box_verb(verb)||expanded_box;
             if(box?!pending_inventory::managed_world_box_available(*admitted):!pending_inventory::managed_world_pickup_available(*admitted))return denied;
             const auto outcome=world_drop_outcome(box?pending_inventory::begin_managed_box_pickup(*admitted,kind):pending_inventory::begin_managed_world_pickup(*admitted,kind));
             row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner))return {na::Status::recovery};
             row->managed->drop_pending=outcome.status==na::Status::pending;
+            row->managed->box_pending=expanded_box&&row->managed->drop_pending?na::expanded_box_code(verb):0;
+            if(outcome.status==na::Status::applied){ // no synchronous begin is a removal/credit receipt
+                (void)pending_inventory::managed_world_postcondition_fault(*admitted,owner);return {na::Status::recovery};
+            }
             if(outcome.status==na::Status::denied&&!pending_inventory::managed_world_drop_blocked()){
                 const auto actual=managed_medkit_inventory(*row);return actual?known_supply_outcome(na::Status::denied,*actual):na::Outcome{na::Status::denied};
             }

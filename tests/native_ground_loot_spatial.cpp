@@ -41,6 +41,20 @@ int main() {
         if(oxrmp::ground_render::place_bounds(drop,world,box,drop_sphere) || !visible(nullptr) || db.Stats.ObjectCount)return 5;
         if(oxrmp::ground_render::target_bounds(drop,world,box,row))return 9;
     }
+    {
+        // Ordinary ground supplies remain small. A real installed skeletal
+        // physical gate can be >5m; use its own bounding sphere rather than
+        // wrongly omitting it with the ground-supply admission ceiling.
+        SpatialBase prop(db);prop.spatial.type=STYPE_RENDERABLE;
+        Fmatrix world;world.identity();world.c.set(10,0,0);
+        Fbox box;box.set(-6.f,-.2f,-.2f,6.f,.2f,.2f);
+        Fsphere sphere;sphere.P.set(0,0,0);sphere.R=6.01f;
+        using Kind=oxrmp::ground_render::BoundsKind;
+        if(oxrmp::ground_render::place_bounds(prop,world,box,sphere)||db.Stats.ObjectCount)return 10;
+        if(!oxrmp::ground_render::place_bounds(prop,world,box,sphere,Kind::physical_prop)||!visible(&prop)||prop.spatial.sphere.R!=sphere.R)return 11;
+        sphere.R=51.f;
+        if(oxrmp::ground_render::place_bounds(prop,world,box,sphere,Kind::physical_prop)||db.Stats.ObjectCount)return 12;
+    }
     std::puts("native ground meshes: narrow real frustum, move, own fallback bounds, unregister passed");
     return 0;
 }

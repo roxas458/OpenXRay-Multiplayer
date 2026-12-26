@@ -30,7 +30,9 @@ state. The renderer interpolates between two verified palettes over a bounded
 rig/visibility changes, idle gaps or large corrections snap. Unchanged heartbeats
 do not restart a blend. A stable installed local rig refreshes its already-owned
 bone callback palette without rebuilding the rig fingerprint or resetting every
-callback on every interpolated render frame. Unsupported/non-skeletal visuals, models outside the installed prop
+callback on every interpolated render frame. Larger original skeletal props
+use their own verified local model sphere (bounded to 50 m), while ordinary
+ground items retain their independent 5 m ceiling. Unsupported/non-skeletal visuals, models outside the installed prop
 catalog, invalid geometry, missing or expired observations are withheld. This
 is not proof of all original doors/containers, vehicles, script interactions,
 or real in-game correctness. Native host collision and all commands continue to

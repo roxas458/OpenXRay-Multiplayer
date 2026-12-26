@@ -451,6 +451,22 @@ bool granted_map_appearance(const TaskMapGrant& grant,const TaskMap& actual){
     for(const auto* part:*new_parts)if(part&&std::find(old_parts->begin(),old_parts->end(),part)!=old_parts->end())return false;
     return true; // newly constructed stock widgets, never aliased to the original factory
 }
+// Compare each real instance of this display-hash family to the exact
+// original task ID and canonical receive-key pointer, before and after the
+// native transaction. A hash collision is not a second instance.
+bool exact_task_family(const vGameTasks& rows,const stock_quest::View& view,std::string_view task){
+    const auto task_hash=journal_capture::content(task);if(!task_hash)return false;
+    for(const auto& entry:rows){
+        const auto* t=entry.game_task;
+        if(!t||!t->m_ID.c_str()||entry.task_id!=t->m_ID)return false;
+        if(journal_capture::content(t->m_ID.c_str())!=task_hash)continue;
+        if(std::string_view(t->m_ID.c_str())!=task)return false;
+        const JournalKey key{task_hash,t->m_ReceiveTime,0};
+        const auto instance=view.roots.find(key);
+        if(instance==view.roots.end()||instance->second!=t)return false;
+    }
+    return true;
+}
 std::optional<Definition> derive_info(const std::string& dialogue,const std::string& phrase,const std::string& info_id,const std::string& label,
     const std::string& raw,const std::string& caption,const std::vector<std::string>& have,const std::vector<std::string>& lacks,
     CActor& story,const stock_quest::View& view,CGameTask*& root){
@@ -477,10 +493,14 @@ std::optional<Definition> derive_info(const std::string& dialogue,const std::str
         if(completion_has(info->complete_info,info->completion,info_id)||(!info->fail_info.empty()&&info->fail_info==info_id)){
             if(grant||root)return {}; // cannot cause a second task transition
             kind=info->fail_info==info_id?Kind::fail:Kind::finish;
-            // An original info grant may only close the selected root if
-            // it is the actual last missing condition. No partial unrelated
-            // quest effects, even if they would leave its phase unchanged.
-            if(kind==Kind::finish&&!completion_last_missing(info->complete_info,info->completion,info_id))return {};
+            // The very last missing condition still completes the task.
+            // A preceding missing condition is a real native progress
+            // effect, not a terminal transition, and may affect ONLY this
+            // reviewed root. Already-held/unknown flags remain refused.
+            if(kind==Kind::finish&&!completion_last_missing(info->complete_info,info->completion,info_id)){
+                if(!completion_partial_missing(info->complete_info,info->completion,info_id))return {};
+                kind=Kind::progress;
+            }
             root=t;root_key=key;task=t->m_ID.c_str();selected_flags=info;
         }else{
             if(siblings.size()>=sibling_limit)return {};
@@ -515,6 +535,11 @@ std::optional<Definition> derive_info(const std::string& dialogue,const std::str
     identity.insert(identity.end(),unlocks->begin(),unlocks->end());
     Definition d{kind,dialogue,phrase,info_id,task,tx->complete_info,label,have,lacks,root_key,std::move(identity),std::move(siblings)};
     d.fail_info=tx->fail_info;d.completion=selected_flags->completion;d.icon=tx->icon;d.map=std::move(marker);d.map_grant=std::move(map_grant);
+    // Historical rows of an already-active repeatable native task may
+    // share its ID but not its receive key. Prove real registry pointers
+    // and exact source IDs, not merely a display-hash equality. No static
+    // InfoPortion grant ever bypasses the stock bCheckExisting default.
+    if(!exact_task_family(*rows,view,d.task))return {};
     return compatible(d,view)?std::optional<Definition>(std::move(d)):std::nullopt;
 }
 std::optional<Definition> derive(const shared_str& dialog,CActor& story,const stock_quest::View& view,CGameTask*& root,const std::optional<Supplies>& member,Status& denial){
@@ -882,6 +907,14 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         }
         before_markers=factory->roster;
     }
+    // A nonterminal progress flag needs more than an unchanged journal:
+    // capture the entire actual canonical info vector before the sole write.
+    if(d.kind==Kind::progress){
+        const auto flags=canonical_info(*story);
+        if(!flags||!gate().prepare_progress(receipt,*flags)||!exclusive.clean()){
+            gate().deny_unstarted(receipt);return Status::stale;
+        }
+    }
     // Same native game-owner frame: no common save/travel or participant
     // destruction while a stock task and its private reward are being sealed.
     EffectWindow effect;
@@ -909,7 +942,8 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         // successful turn-in.
         const auto& checked=immediate;
         const auto current_xml=metadata::task_xml(CGameTaskManager::m_gameTaskXml,d.task);
-        const auto terminal=d.kind==Kind::fail?eTaskStateFail:eTaskStateCompleted;
+        const auto terminal=d.kind==Kind::progress?eTaskStateInProgress:
+            (d.kind==Kind::fail?eTaskStateFail:eTaskStateCompleted);
         if(!d.root||!v->root||!checked->roots.count(*d.root)||checked->roots.at(*d.root)!=v->root||!current_xml||
            current_xml->complete_info!=d.complete_info||current_xml->fail_info!=d.fail_info||current_xml->complete_additional!=d.completion.additional||!(current_xml->icon==d.icon)||!metadata::loaded_task(*v->root,*current_xml,d.map)||
            v->root->Objective(ROOT_TASK_OBJECTIVE).UpdateState()!=terminal){quarantine(receipt);return Status::requires_recovery;}
@@ -917,7 +951,9 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
             const auto exact=active_task_marker(v->root,*current_xml);
             if(!before_markers||!exact||!(exact->proof==*d.map)||!(exact->roster==*before_markers)){quarantine(receipt);return Status::requires_recovery;}
         }
-        Level().GameTaskManager().SetTaskState(v->root,terminal,ROOT_TASK_OBJECTIVE);
+        // A genuine earlier AND condition leaves the actual task active.
+        // SetTaskState(inprogress) is not harmless: do not call it at all.
+        if(d.kind!=Kind::progress)Level().GameTaskManager().SetTaskState(v->root,terminal,ROOT_TASK_OBJECTIVE);
     }
     auto after=canonical();const auto host=read_actor(ticket,witness);const auto* scope=host?&host->scope:nullptr;
     auto* guest=after&&host?current_actor(*host,after->context):nullptr;
@@ -926,14 +962,37 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         quarantine(receipt);return Status::requires_recovery;}
     // Reconfirm the exact actual native root from loaded stock metadata.
     const auto tx=metadata::task_xml(CGameTaskManager::m_gameTaskXml,d.task);const auto* rows=Level().GameTaskManager().OXRMP_TaskRows();
-    CGameTask* task=nullptr;if(rows)for(const auto& row:*rows)if(row.game_task&&row.game_task->m_ID==d.task.c_str()){if(task){quarantine(receipt);return Status::requires_recovery;}task=row.game_task;}
+    if(!rows||!exact_task_family(*rows,*after,d.task)){quarantine(receipt);return Status::requires_recovery;}
+    CGameTask* task=nullptr;
+    if(d.root){
+        // Native active instance identity remains exact across the write.
+        // Do not select by task name: an earlier completed/failed instance
+        // of a repeatable stock job can have exactly the same ID.
+        const auto selected=after->roots.find(*d.root);
+        if(!v->root||selected==after->roots.end()||selected->second!=v->root){quarantine(receipt);return Status::requires_recovery;}
+        if(rows)for(const auto& row:*rows)if(row.game_task==v->root){
+            if(task||row.task_id!=d.task.c_str()||row.game_task->m_ID!=d.task.c_str()||
+               row.game_task->m_ReceiveTime!=d.root->received){quarantine(receipt);return Status::requires_recovery;}
+            task=row.game_task;
+        }
+    }else if(rows)for(const auto& row:*rows)if(row.game_task&&row.game_task->m_ID==d.task.c_str()){
+        // New static constructor must create exactly one original ID.
+        if(task||row.task_id!=d.task.c_str()){quarantine(receipt);return Status::requires_recovery;}
+        task=row.game_task;
+    }
     std::optional<ActiveTaskMarker> granted_marker;
     if(d.map_grant&&tx&&task)granted_marker=active_task_marker(task,*tx);
     const auto actual_map=granted_marker?std::optional<TaskMap>(granted_marker->proof):d.map;
+    const auto retained_progress_marker=[&](){
+        if(d.kind!=Kind::progress||!d.map||!before_markers||!tx||!task)return false;
+        const auto current=active_task_marker(task,*tx);
+        return current&&current->proof==*d.map&&current->roster==*before_markers;
+    };
+    const bool settled=d.kind==Kind::finish||d.kind==Kind::fail;
     if(!tx||!task||g_actor!=story||tx->complete_info!=d.complete_info||tx->fail_info!=d.fail_info||tx->complete_additional!=d.completion.additional||!(tx->icon==d.icon)||
-       !map_source_matches(tx->map,d.map,d.map_grant)||!metadata::loaded_task(*task,*tx,actual_map,!d.map_grant)||
+       !map_source_matches(tx->map,d.map,d.map_grant)||!metadata::loaded_task(*task,*tx,actual_map,settled)||
        !terminal_info_readback(d,[&](const std::string& flag){return story->HasInfo(flag.c_str());})||
-       (d.map&&(!before_markers||!exact_task_marker_removed(*d.map,d.task,*before_markers)))||
+       (d.map&&(!before_markers||(d.kind==Kind::progress?!retained_progress_marker():!exact_task_marker_removed(*d.map,d.task,*before_markers))))||
        (d.map_grant&&(!before_markers||!granted_marker||!grant_enum_matches(*d.map_grant)||!story->OXRMP_NoBoundCallback(GameObject::eMapLocationAdded)||
           !task_marker::exact_marker_added(*d.map_grant,granted_marker->proof,d.task,*before_markers,granted_marker->roster)||
           !granted_map_appearance(*d.map_grant,granted_marker->proof)))){
@@ -975,7 +1034,16 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
             quarantine(receipt);return Status::requires_recovery;
         }
     }
-    if((d.map&&(!before_markers||!exact_task_marker_removed(*d.map,d.task,*before_markers)))||!gate().finish(receipt,fresh,*after,{*gb,*hb,npc_cash})){
+    if(d.kind==Kind::progress){
+        const auto flags=canonical_info(*story);
+        // Gate confirms exactly one new real info flag, all previously held
+        // flags and actual task identities unchanged, and no wallet/item
+        // effect. Only then can this owner frame acknowledge the choice.
+        if(!flags||!exclusive.clean()||!gate().confirm_progress(receipt,fresh,*after,{*gb,*hb,npc_cash},*flags)){
+            quarantine(receipt);return Status::requires_recovery;
+        }
+    }
+    if((d.map&&(!before_markers||(d.kind==Kind::progress?!retained_progress_marker():!exact_task_marker_removed(*d.map,d.task,*before_markers))))||!gate().finish(receipt,fresh,*after,{*gb,*hb,npc_cash})){
         quarantine(receipt);return Status::requires_recovery;}
     // Existing canonical owner-frame journal updater publishes the actual
     // native postcondition only. No synthetic guest dialogue/reward card.

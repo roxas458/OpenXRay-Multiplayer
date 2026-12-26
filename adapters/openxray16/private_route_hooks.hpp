@@ -2,9 +2,13 @@
 #include "private_route_run.hpp"
 #include "pending_inventory_startup.hpp"
 namespace oxrmp::private_route_native {
-// Actual stock load/new writer hooks. Absent transaction is legacy/ordinary.
-// A mismatched expected arrival refuses the loaded-key witness but does not
-// claim to prevent an independently requested ordinary native load.
+// Actual stock load/new writer hooks. Absent transaction or unrelated slot
+// is legacy/ordinary. One exact accepted replacement scene receives the
+// existing verified exclusive writer allocation instead of reopening disk.
+bool requires_arrival_pin(const char* slot) noexcept;
+party_disk::Pinned loading_image(const char* slot) noexcept;
+bool arrival_input_consumed(const char* slot) noexcept;
+void abandon_arrival_input() noexcept; // actual failed reader or genuine new game
 bool load_input(const char* slot,const void* bytes,std::size_t n,bool tagged) noexcept;
 bool loaded_checkpoint(const std::optional<pending_inventory::LoadedCheckpoint>& actual,
     const char* level_name,std::uint32_t graph,std::uint32_t node) noexcept;

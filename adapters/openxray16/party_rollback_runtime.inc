@@ -340,7 +340,7 @@ void host_save_failed() noexcept {
 void local_lineage_new_game() noexcept {
     managed_guest_attribution::new_native_game(); // actual stock new-game entry, never a transport reset
     ground_native::reset_stock_world();
-    private_route_native::invalidate();
+    private_route_native::abandon_arrival_input(); // actual new game cancels the value-only departure intent
     pending_inventory::native_shutdown();
     if(impl::observer_recovery.requires_pinned())impl::observer_recovery.invalidate();
     else{impl::observer_recovery.clear();impl::observer_actor_until=0;}

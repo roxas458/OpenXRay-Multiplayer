@@ -96,3 +96,10 @@ for fact in ('owner_!=&k','row.rig!=rig_','row.id!=id_','row.model!=model_','cal
 assert 'reset_callback(' not in refresh and 'signature(' not in refresh and 'LL_SetBonesVisible(' not in refresh
 assert 'pose_.refresh(*k,row)' in render and 'pose_.bind(*k,row)' in render
 print('NATIVE_WORLD_PROP_RIG_REFRESH_SOURCE_OK')
+
+# Physical props are not tiny ground loot: original large gates must fit
+# their genuine bounded local mesh sphere. Preserve small item ceiling.
+spatial=(root/'adapters/openxray16/ground_loot_spatial.hpp').read_text()
+assert 'BoundsKind::physical_prop' in render, 'large physical props incorrectly limited to 5m ground-loot bounds'
+assert 'BoundsKind kind=BoundsKind::small_item' in spatial and 'kind==BoundsKind::physical_prop?50.f:5.f' in spatial
+print('NATIVE_WORLD_LARGE_PROP_BOUNDS_SOURCE_OK')

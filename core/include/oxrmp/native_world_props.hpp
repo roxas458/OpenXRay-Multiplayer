@@ -73,22 +73,14 @@ inline bool withdrew_visible_source(const Rows& source,const VisibleIds& visible
     }
     return false;
 }
-inline std::optional<corpse_pose::Q> blend_rotation(const corpse_pose::Q& a,const corpse_pose::Q& b,double t){
-    const auto x=corpse_pose::rotation(a),y=corpse_pose::rotation(b);if(!x||!y)return {};
-    double dot=0.;for(unsigned i=0;i<4;++i)dot+=double((*x)[i])*(*y)[i];
-    std::array<float,4> q{};double norm=0.;
-    for(unsigned i=0;i<4;++i){q[i]=float((1.-t)*(*x)[i]+t*(dot<0.?-(*y)[i]:(*y)[i]));norm+=double(q[i])*q[i];}
-    if(norm<.00001)return {};
-    for(auto& c:q)c=float(c/std::sqrt(norm));return corpse_pose::quantize(q);
-}
 inline Row blend_pose(const Row& from,const Row& target,double t){
     if(!same_layout(from,target)||!valid(from)||!valid(target)||!std::isfinite(t)||t>=1.)return target;
     if(t<=0.)return from;
     Row out=target;auto& p=out.pose;const auto& a=from.pose;const auto& b=target.pose;
-    const auto q=blend_rotation(a.root_rotation,b.root_rotation,t);if(!q)return target;p.root_rotation=*q;
+    const auto q=corpse_pose::blend_rotation(a.root_rotation,b.root_rotation,t);if(!q)return target;p.root_rotation=*q;
     for(unsigned i=0;i<3;++i)p.root_cm[i]=std::int32_t(std::llround((1.-t)*a.root_cm[i]+t*b.root_cm[i]));
     for(std::size_t n=0;n<p.pose.size();++n){
-        const auto rotation=blend_rotation(a.pose[n].q,b.pose[n].q,t);if(!rotation)return target;p.pose[n].q=*rotation;
+        const auto rotation=corpse_pose::blend_rotation(a.pose[n].q,b.pose[n].q,t);if(!rotation)return target;p.pose[n].q=*rotation;
         for(unsigned i=0;i<3;++i)p.pose[n].mm[i]=std::int16_t(std::llround((1.-t)*a.pose[n].mm[i]+t*b.pose[n].mm[i]));
     }
     return valid(out)?out:target;

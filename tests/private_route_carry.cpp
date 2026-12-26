@@ -71,7 +71,10 @@ int main(){
     for(const auto* k:{&*a,&*b,&*c})CHECK(store.join(*k,p::Arrival::returning).record->state==p::starter()); // no sequential profile rewrite
     const pr::Owner at{to,world,campaign,52,1,0,0};
     CHECK(!good.capture_for_writer(*permit,at,scene_witness)); // a verified arrival file is not a loaded destination
-    CHECK(good.load_input(*permit,actual.slot,stock->bytes.data(),stock->bytes.size()));
+    CHECK(!good.pin_input(*ticket,actual.slot)&&!good.pin_input(*permit,"unrelated"));
+    const auto pinned=good.pin_input(*permit,actual.slot);
+    CHECK(pinned==stock&&!good.pin_input(*permit,actual.slot));
+    CHECK(good.load_input(*permit,actual.slot,pinned->bytes.data(),pinned->bytes.size()));
     const pr::Loaded facts{to,world,campaign,key,0,42,99};
     CHECK(good.stock_loaded(*permit,facts,load_witness));
     auto carry=good.capture_for_writer(*permit,at,scene_witness);CHECK(carry&&carry->state==pc::CaptureState::captured&&carry->profile.adapter==to.adapter&&carry->members.size()==3);
@@ -98,6 +101,7 @@ int main(){
     pr::Gate wrong_load(profiles,saves);route.transaction=6;wt=wrong_load.prepare(route,clean_capture,source_witness);CHECK(wt);
     const auto good_file=image("arrival exact source but wrong load input");CHECK(good_file&&publish(route,good_file));
     CHECK(wrong_load.seal_arrival(*wt,{route,pr::slot_name(route),good_file},writer_witness));
+    CHECK(wrong_load.pin_input(*wt,pr::slot_name(route))==good_file);
     auto altered=good_file->bytes;altered.back()^=1;CHECK(!wrong_load.load_input(*wt,pr::slot_name(route),altered.data(),altered.size()));
     CHECK(!wrong_load.load_input(*wt,pr::slot_name(route),good_file->bytes.data(),good_file->bytes.size())&&!wrong_load.capture_for_writer(*wt,at,scene_witness));
     // A successful stock arrival still does not authorize Ready promotion,
@@ -107,6 +111,7 @@ int main(){
         pr::Gate wrong_scene(profiles,saves);route.transaction=7+n;wt=wrong_scene.prepare(route,clean_capture,source_witness);CHECK(wt);
         const auto verified=image("wrong ready-owner fixture "+std::to_string(n));CHECK(verified&&publish(route,verified));
         CHECK(wrong_scene.seal_arrival(*wt,{route,pr::slot_name(route),verified},writer_witness));
+        CHECK(wrong_scene.pin_input(*wt,pr::slot_name(route))==verified);
         CHECK(wrong_scene.load_input(*wt,pr::slot_name(route),verified->bytes.data(),verified->bytes.size()));
         CHECK(wrong_scene.stock_loaded(*wt,{to,world,campaign,arrival_key(verified),0,42,99},load_witness));
         auto bad=at;if(n==0)bad.session=source.session;if(n==1)bad.ready=1;if(n==2)scene=false;
@@ -118,6 +123,7 @@ int main(){
     pr::Gate wrong_stock(profiles,saves);route.transaction=10;wt=wrong_stock.prepare(route,clean_capture,source_witness);CHECK(wt);
     const auto wrong_graph=image("wrong actual loaded graph fixture");CHECK(wrong_graph&&publish(route,wrong_graph));
     CHECK(wrong_stock.seal_arrival(*wt,{route,pr::slot_name(route),wrong_graph},writer_witness));
+    CHECK(wrong_stock.pin_input(*wt,pr::slot_name(route))==wrong_graph);
     CHECK(wrong_stock.load_input(*wt,pr::slot_name(route),wrong_graph->bytes.data(),wrong_graph->bytes.size()));
     auto bad_graph=pr::Loaded{to,world,campaign,arrival_key(wrong_graph),0,43,99};
     CHECK(!wrong_stock.stock_loaded(*wt,bad_graph,load_witness));bad_graph.graph=42;

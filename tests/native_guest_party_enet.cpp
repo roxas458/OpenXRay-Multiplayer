@@ -347,6 +347,45 @@ int main(int argc,char** argv)try{
             !(action_view(*b)->capabilities&na::extended_direction_caps));
     };
     extended_round(na::Verb::drop_bread);extended_round(na::Verb::pickup_bread);CHECK(extended_effects==2&&extra_counts[1]==2);
+    // Independent op10/11 readiness and actual owner callback fixture.
+    // No provider on Raven, no jacket/box result mixed with ground pickup.
+    bool jacket_provider=true;std::uint8_t box_provider=9;unsigned new_effects=0;
+    auto gear_pump=[&]{pump();(void)host.set_native_guest_jacket_host(*a->lease,jacket_provider);
+        (void)host.set_native_guest_expanded_boxes_host(*a->lease,box_provider);};
+    CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::pickup_jacket));
+    CHECK(!b->ep.submit_native_guest_action(*b->offer,raven,b->grant,*b->local,na::Verb::take_box_tin));
+    ++pm_next;wait("Fox exact new custody inventory refresh",[&]{gear_pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::refresh_weapon);});
+    wait("Fox actual passive gear and box provider snapshot",[&]{gear_pump();return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
+        CHECK(req.request().ordinal==pm_next&&req.request().verb==na::Verb::refresh_weapon);
+        na::Outcome state{na::Status::applied,3,true,0,3,true,{true,true,actual_hand,8,0}};
+        state.extended={true,extra_counts};state.jacket_known=true;return state;});});
+    wait("Fox negotiated jacket and selected box capabilities",[&]{gear_pump();const auto value=action_view(*a);return value&&value->jacket_known&&value->jacket_pickup_available&&value->box_mask==box_provider;});
+    CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::take_box_bread));
+    CHECK(!b->ep.submit_native_guest_action(*b->offer,raven,b->grant,*b->local,na::Verb::pickup_jacket));
+    auto custody_round=[&](na::Verb verb){
+        ++pm_next;wait("Fox exact gear/box intent",[&]{gear_pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,verb);});
+        wait("Fox one genuine owner fixture callback",[&]{gear_pump();return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
+            CHECK(req.request().ordinal==pm_next&&req.request().verb==verb&&req.lease().same_lifetime(*a->lease));++new_effects;return na::Outcome{na::Status::pending};});});
+        CHECK(!host.handle_native_guest_action(*a->lease,consume)&&!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,verb));
+        na::Outcome post{na::Status::applied,3,true,0,3,true,{true,true,actual_hand,8,0}};
+        post.jacket_known=true;post.jacket_carried=true;
+        if(na::jacket_verb(verb)){post.native_jacket_pickup=true;jacket_provider=false;}
+        else{const auto n=na::expanded_box_index(verb);post.native_box_before=extra_counts[n]++;post.native_box_code=na::expanded_box_code(verb);}
+        post.extended={true,extra_counts};
+        CHECK(!host.complete_native_guest_action(*b->lease,post));
+        auto wrong=post;wrong.native_jacket_pickup=false;wrong.native_box_code=wrong.native_box_before=0;
+        CHECK(!host.complete_native_guest_action(*a->lease,wrong));
+        wait("Fox exact native gear/box final receipt",[&]{gear_pump();return host.complete_native_guest_action(*a->lease,post);});
+        wait("Fox exact new native custody readback",[&]{gear_pump();const auto value=action_view(*a);return value&&value->status==na::Status::applied&&value->jacket_known&&value->jacket_carried&&
+            value->native_jacket_pickup==post.native_jacket_pickup&&value->native_box_code==post.native_box_code&&value->extended.counts==extra_counts;});
+        CHECK(!host.complete_native_guest_action(*a->lease,post)&&!host.handle_native_guest_action(*a->lease,consume));
+    };
+    custody_round(na::Verb::pickup_jacket);CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::pickup_jacket));
+    custody_round(na::Verb::take_box_tin);CHECK(new_effects==2);
+    box_provider=0;CHECK(host.set_native_guest_expanded_boxes_host(*a->lease,0));
+    wait("old display press after box provider withdrawal",[&]{gear_pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::take_box_tin);});
+    wait("withdrawn box provider denies without replay",[&]{gear_pump();const auto v=action_view(*a);return v&&v->status==na::Status::denied;});
+    CHECK(new_effects==2&&!host.handle_native_guest_action(*a->lease,consume));
     CHECK(host.set_native_guest_extended_supply_host(*a->lease,0));
     CHECK(host.enable_native_guest_action_host(na::box_caps)); // original stale/supplies regression below
 
@@ -472,6 +511,8 @@ int main(int argc,char** argv)try{
     CHECK(!a->ep.native_guest_action_view(old_offer,fox,old_grant,old_local)&&!action_view(*a));
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::fire_pm)); // old ordinals/effects cannot cross rejoin
     CHECK(!host.handle_native_guest_action(old_lease,consume));
+    CHECK(!host.set_native_guest_jacket_host(old_lease,true)&&!host.set_native_guest_expanded_boxes_host(old_lease,15));
+    CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::pickup_jacket)&&!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::take_box_tin));
     CHECK(!host.native_guest_dialogue_deferred(old_lease)&&!host.complete_native_guest_dialogue(old_lease,*original,final_choice)&&
           !host.complete_native_guest_dialogue(*a->lease,*original,final_choice));
     CHECK(!host.native_guest_dialogue_retained(*a->lease,*abandoned)&&!host.complete_native_guest_dialogue(*a->lease,*abandoned,nd::Outcome{}));

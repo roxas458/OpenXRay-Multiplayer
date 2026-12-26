@@ -11,7 +11,7 @@ def checkpoint_edits(engine):
     h='alife_storage_manager.h'; c='alife_storage_manager.cpp'; u='alife_update_manager.cpp'
     change(h,'    void prepare_objects_for_save();','    bool oxrmp_write(LPCSTR name, bool update, bool verify, bool exclusive);\n    void prepare_objects_for_save();')
     change(h,'    void save(NET_Packet& net_packet);','    void save(NET_Packet& net_packet);\n    bool oxrmp_checkpoint(LPCSTR slot, bool prepare);')
-    change(c,'#include "autosave_manager.h"','#include "autosave_manager.h"\n#include "checkpoint_hooks.hpp"\n#include "checkpoint_file.hpp"\n#include "party_rollback_hooks.hpp"\n#include "arrival_writer_hooks.hpp"\n#include "handoff_save_chunks.hpp"')
+    change(c,'#include "autosave_manager.h"','#include "autosave_manager.h"\n#include "checkpoint_hooks.hpp"\n#include "checkpoint_file.hpp"\n#include "party_rollback_hooks.hpp"\n#include "private_route_hooks.hpp"\n#include "arrival_writer_hooks.hpp"\n#include "handoff_save_chunks.hpp"')
     change(c,'void CALifeStorageManager::save(LPCSTR save_name_no_check, bool update_name)\n{','''void CALifeStorageManager::save(LPCSTR name, bool update)
 {
     oxrmp_write(name,update,false,false);
@@ -96,23 +96,39 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
         return false;
     }''')
     change(c,'    if (!update_name)\n        xr_strcpy(m_save_name, saveBackup);\n}', '    if (!update_name)\n        xr_strcpy(m_save_name, saveBackup);\n    return true;\n}')
-    # For a tagged QuickLoad only, pin the exact bytes verified before any game objects
-    # were removed. Normal loads still open/close via the engine locator.
-    change(c,'    IReader* stream = FS.r_open(file_name);','''    const auto party_image = oxrmp::party_rollback::loading(save_name);
+    # Tagged QuickLoad and the one exact accepted private arrival each use
+    # their own verified immutable stock reader. The arrival is NOT tagged
+    # rollback. Unrelated ordinary loads still use the original locator.
+    change(c,'    IReader* stream = FS.r_open(file_name);','''    const bool arrival_required=oxrmp::private_route_native::requires_arrival_pin(save_name);
+    const auto party_image = oxrmp::party_rollback::loading(save_name);
+    const auto arrival_image=arrival_required&&!party_image?oxrmp::private_route_native::loading_image(save_name):oxrmp::party_disk::Pinned{};
+    if (arrival_required&&(!arrival_image||party_image))
+    {
+        Msg("! OXRMP: expected private arrival could not borrow its exact native image");
+        xr_strcpy(m_save_name, saveBackup);
+        return false;
+    }
     if (oxrmp::party_rollback::host_pinned_required() && !party_image)
     {
         Msg("! OXRMP: host-only recovery refused an unpinned native load");
         return false;
     }
-    IReader party_reader(party_image ? const_cast<std::uint8_t*>(party_image->bytes.data()) : nullptr,
-        party_image ? party_image->bytes.size() : 0);
-    IReader* stream = party_image ? &party_reader : FS.r_open(file_name);''')
-    change(c,'    FS.r_close(stream);\n    load(source_data', '    if (!party_image) FS.r_close(stream);\n    load(source_data')
+    const auto stock_image=party_image?party_image:arrival_image;
+    IReader party_reader(stock_image ? const_cast<std::uint8_t*>(stock_image->bytes.data()) : nullptr,
+        stock_image ? stock_image->bytes.size() : 0);
+    IReader* stream = stock_image ? &party_reader : FS.r_open(file_name);''')
+    change(c,'    FS.r_close(stream);\n    load(source_data', '    if (!stock_image) FS.r_close(stream);\n    load(source_data')
     change(c,'    VERIFY(graph().actor());','    VERIFY(graph().actor());\n    oxrmp::party_rollback::loaded(save_name,party_image,party_recovery_match);')
     change(c,'    registry().load(source);','''    registry().load(source);
     oxrmp::handoff_runtime::load_chunk(source);
     oxrmp::party_rollback::local_lineage_loaded(source.begin(),source.length());''')
     change(c,'    unload();\n    reload(m_section);','''    const bool party_recovery_match=oxrmp::party_rollback::recovery_image(save_name,stream->begin(),stream->length(),bool(party_image));
+    if (arrival_required&&!oxrmp::private_route_native::arrival_input_consumed(save_name))
+    {
+        Msg("! OXRMP: exact private arrival read was not consumed; refusing stock unload");
+        xr_strcpy(m_save_name, saveBackup);
+        return false;
+    }
     const auto receipt_content=oxrmp::handoff_runtime::audit_enabled() ?
         oxrmp::checkpoint_file::fingerprint(stream->begin(),stream->length()) : 0;
     unload();
@@ -149,7 +165,18 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     const bool ok=alife().change_level(net_packet);
     oxrmp::checkpoints::travel_outcome(ok);
     return ok;''')
-    change(u,'#include "alife_update_manager.h"','#include "alife_update_manager.h"\n#include "checkpoint_hooks.hpp"\n#include "arrival_writer_hooks.hpp"')
+    change(u,'#include "alife_update_manager.h"','#include "alife_update_manager.h"\n#include "checkpoint_hooks.hpp"\n#include "private_route_hooks.hpp"\n#include "arrival_writer_hooks.hpp"')
+    # The stock load(false) branch otherwise may create a NEW game. An
+    # already accepted private arrival may never fall back that way.
+    change(u,'    if (new_only || !CALifeStorageManager::load(game_name))\n    {','''    const bool oxrmp_arrival_required=!new_only&&oxrmp::private_route_native::requires_arrival_pin(game_name);
+    if (new_only || !CALifeStorageManager::load(game_name))
+    {
+        if (oxrmp_arrival_required)
+        {
+            oxrmp::private_route_native::abandon_arrival_input();
+            R_ASSERT2(false, "OXRMP private arrival not verified; load the previous common checkpoint");
+            return;
+        }''')
     route_entry='bool CALifeUpdateManager::change_level(NET_Packet& net_packet)\n{\n    if (m_changing_level)\n        return (false);'
     change(u,route_entry,route_entry+'\n    if (!oxrmp::checkpoints::begin_native_route(net_packet)) return false;')
     change(u,'        funct(&net_packet);','        funct(&net_packet);\n    if (!oxrmp::checkpoints::confirmed_route(net_packet)) return false;')

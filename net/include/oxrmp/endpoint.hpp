@@ -81,6 +81,7 @@ public:
     bool capture_native_npc_perception()const;
     bool observe_native_npc_perception(std::uint32_t world,const native_npc_perception::HostRows&);
     native_npc_perception::View native_npc_perception_view(const bootstrap::Offer&)const;
+    native_npc_perception::View native_npc_perception_cycle_view(const bootstrap::Offer&)const;
     bool subscribe_native_quest_markers(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
     native_quest_markers::View native_quest_markers_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&)const;
     bool observe_native_quest_markers(const JournalPtr&,const std::optional<native_quest_markers::Source>&);
@@ -217,6 +218,8 @@ public:
     bool set_native_guest_treatment_host(const observer_control::Lease&,bool ready);
     bool set_native_guest_extended_supply_host(const observer_control::Lease&,std::uint8_t actual_recipe_mask);
     bool set_native_guest_consumption_host(const observer_control::Lease&,std::uint8_t actual_recipe_mask);
+    bool set_native_guest_jacket_host(const observer_control::Lease&,bool actual_provider_ready);
+    bool set_native_guest_expanded_boxes_host(const observer_control::Lease&,std::uint8_t actual_recipe_mask);
     bool subscribe_native_guest_action(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
     bool submit_native_guest_action(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&,native_guest_action::Verb);
     std::optional<native_guest_action::Outcome> native_guest_action_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&)const;
