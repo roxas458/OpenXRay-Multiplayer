@@ -28,6 +28,12 @@ int main(){
     CHECK(v4[4]==4&&!v4[7]&&v4!=v4b&&p::decode(*fox,v4)->state==precise&&p::encode(*fox,*p::decode(*fox,v4))==v4&&!p::decode(*raven,v4));
     auto both=precise;both.wounds=managed_wound::Snapshot{};managed_wound::Row wound{};wound.bone=2;wound.size_bits[7]=managed_wound::bits(.00123f);both.wounds->rows.push_back(wound);
     auto v4w=p::encode(*fox,{2,both});CHECK(v4w[4]==4&&v4w[7]==1&&p::decode(*fox,v4w)->state==both&&p::encode(*fox,*p::decode(*fox,v4w))==v4w);
+    // Exact PM bits and real condition words coexist; no reinterpretation
+    // of the old V4 binary rows.
+    auto both_metabolism=both;both_metabolism.metabolism=managed_metabolism::capture(.55f,.001f,.75f,.8f);
+    const auto v5=p::encode(*fox,{2,both_metabolism});
+    CHECK(v5[4]==5&&v5[7]==1&&v5.size()==v4w.size()+p::metabolism_bytes&&p::decode(*fox,v5)->state==both_metabolism);
+    CHECK(p::encode(*fox,*p::decode(*fox,v4w))==v4w&&!p::decode(*fox,v4w)->state.metabolism);
     for(const auto* blob:{&v4,&v4w})for(std::size_t n=0;n<blob->size();++n)CHECK(!p::decode(*fox,{blob->begin(),blob->begin()+n}));
     auto repair=[](p::Bytes bytes){bytes.resize(bytes.size()-4);p::detail::put(bytes,p::detail::check(bytes,bytes.size()),4);return bytes;};
     const auto at=v2.size()-4;

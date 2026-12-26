@@ -26,7 +26,7 @@ assert native.index('staged.reserve(snapshot.rows.size())')<native.index('m_Woun
 assert native.index('m_WoundVector.swap(staged);m_bIsBleeding=snapshot.bleeding')<native.index('const auto readback=OXRMP_CaptureWounds(owner)')
 assert 'm_WoundVector.swap(staged);m_bIsBleeding=false;return false;' in native
 assert 'wound->AddHit(mw::value(row.size_bits[type]),kind)' in native
-assert 'if(GodMode())return true;' in native
+assert 'if(GodMode()){' in native and 'if(metabolism&&psActorFlags.test(AF_GODMODE_RT))' in native and 'SetConditionDeltaTime(seconds);UpdateSatiety();SetConditionDeltaTime(0.f);' in native
 tick=native[native.index('bool CActorCondition::OXRMP_TickWounds'):native.index('namespace oxrmp::native_guest')]
 assert tick.index('CEntityCondition::UpdateHealth();')<tick.index('CEntityCondition::UpdateWounds();')<tick.index('OXRMP_CommitHealthPowerDeltas();')
 assert 'if(step==wound_clock_step_)return true;' in native and 'step<wound_clock_step_' in native and 'game_time<wound_clock_game_' in native and 'elapsed>5000' in native

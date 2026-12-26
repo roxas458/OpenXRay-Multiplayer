@@ -156,6 +156,9 @@ std::vector<corpse_pose::Position> Endpoint::corpse_scene_interests()const{
 bool Endpoint::publish_corpse_scene(corpse_pose::Rows actual){
     if(!p_->server||!p_->dropin)return false;
     auto clear=[&]{
+        // An actual invalid/incomplete source may recover before the next
+        // transport flush. Never carry its old in-flight prefix across it.
+        for(auto& entry:p_->probes)p_->abandon_corpse_pending(entry.second);
         if(p_->corpse_image&&!p_->corpse_image->rows.empty()&&p_->corpse_sequence<UINT32_MAX){
             p_->corpse_sampled=p_->corpse_observed=Clock::now();
             p_->corpse_image=std::make_shared<const corpse_pose::Image>(corpse_pose::Image{++p_->corpse_sequence,{}});
@@ -170,7 +173,10 @@ bool Endpoint::publish_corpse_scene(corpse_pose::Rows actual){
         const auto agent=p_->campaign.agent(r.id);
         if(!agent||agent->level!=p_->entity_base->level||agent->life!=AgentLife::dead||agent->position!=r.root_cm)return clear();
     }
-    const auto now=Clock::now();p_->corpse_observed=now;
+    const auto now=Clock::now();
+    if(p_->corpse_image&&(now<p_->corpse_observed||now-p_->corpse_observed>=std::chrono::milliseconds(400)))
+        for(auto& entry:p_->probes)p_->abandon_corpse_pending(entry.second);
+    p_->corpse_observed=now;
     if(p_->corpse_image&&p_->corpse_image->rows==actual&&now-p_->corpse_sampled<std::chrono::milliseconds(400))return true;
     p_->corpse_sampled=now;
     p_->corpse_image=std::make_shared<const corpse_pose::Image>(corpse_pose::Image{++p_->corpse_sequence,std::move(actual)});return true;

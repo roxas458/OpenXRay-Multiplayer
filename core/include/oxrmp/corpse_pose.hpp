@@ -104,6 +104,18 @@ inline Rows recipient_rows(const Rows& source,const Position& center){
     std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.id<b.id;});
     return rows;
 }
+// A still-paged projection need not be the latest nearest rank. It may
+// complete only while every exact pose remains in the current complete
+// source. Moving bodies, retired/recycled identities and source omission
+// invalidate the old prefix; additions and relevance changes do not.
+inline bool contains_exact_source(const Rows& source,const Rows& pending){
+    if(source.size()>max_source_rows||pending.size()>max_rows)return false;
+    for(const auto& row:pending){
+        const auto found=std::lower_bound(source.begin(),source.end(),row.id,[](const auto& a,std::uint64_t id){return a.id<id;});
+        if(found==source.end()||!(*found==row))return false;
+    }
+    return true;
+}
 // No settled result is retained after a complete source scan omits it, a
 // pose changes/wakes up, or the host skips the timely observation window.
 using Clock=std::chrono::steady_clock;

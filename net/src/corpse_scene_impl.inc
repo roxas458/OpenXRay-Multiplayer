@@ -19,10 +19,13 @@ std::optional<corpse_pose::Position> corpse_interest(ENetPeer* peer,const Probe&
        now-c.observed_body_at>=std::chrono::milliseconds(companion_input::hold_ms)||!companion_input::valid(*c.observed_body))return {};
     return c.observed_body->position;
 }
+static void abandon_corpse_pending(Probe& p)noexcept{
+    p.corpse_pending.reset();p.corpse_pending_source=0;p.corpse_index=0;
+}
 bool flush_corpse_scene(ENetPeer* peer,Probe& p,Clock::time_point now){
     if((!p.corpse_capable&&!native_guest_visual_current(peer,p,now))||!p.control||!p.offered||
-       !observer_lease_current(peer,p,p.control->lease,now))return true;
-    const auto permit=p.control->input.current(millis(now));if(!permit)return true;
+       !observer_lease_current(peer,p,p.control->lease,now)){abandon_corpse_pending(p);return true;}
+    const auto permit=p.control->input.current(millis(now));if(!permit){abandon_corpse_pending(p);return true;}
     if(p.corpse_grant!=permit->key.serial){
         // No old cached corpse can acquire a successor body's new grant.
         p.corpse_grant=permit->key.serial;p.corpse_floor=corpse_sequence;
@@ -31,7 +34,7 @@ bool flush_corpse_scene(ENetPeer* peer,Probe& p,Clock::time_point now){
     }
     const auto center=corpse_interest(peer,p,now);
     if(!center||!corpse_image||corpse_image->sequence<=p.corpse_floor||now<corpse_observed||
-       now-corpse_observed>=std::chrono::milliseconds(400))return true;
+       now-corpse_observed>=std::chrono::milliseconds(400)){abandon_corpse_pending(p);return true;}
     // No repeated skeletal-pose validation or ranking on a transport
     // heartbeat for an unchanged actual source and recipient position.
     if(p.corpse_ranked_source!=corpse_image->sequence||!p.corpse_center||*p.corpse_center!=*center){
@@ -39,12 +42,14 @@ bool flush_corpse_scene(ENetPeer* peer,Probe& p,Clock::time_point now){
         p.corpse_ranked_source=corpse_image->sequence;p.corpse_center=center;
     }
     const auto& rows=p.corpse_ranked;
-    // Keep an immutable per-recipient image while paging. A changed nearby
-    // result (even on the same host source generation) abandons its prefix
-    // and uses a new wire sequence, never mixes two unrelated subsets.
-    if(p.corpse_pending&&(p.corpse_pending->rows!=rows||now<p.corpse_started||
+    // Complete an already-started immutable image despite recipient
+    // movement or unrelated source additions, but only while EVERY pending
+    // pose remains exact in the current fresh complete host source. Never
+    // restart its original page clock or complete a withdrawn/changed body.
+    // The guest independently hides corpses outside current render radius.
+    if(p.corpse_pending&&(!corpse_pose::contains_exact_source(corpse_image->rows,p.corpse_pending->rows)||now<p.corpse_started||
        now-p.corpse_started>=std::chrono::milliseconds(600))){
-        p.corpse_pending.reset();p.corpse_pending_source=0;p.corpse_index=0;
+        abandon_corpse_pending(p);
     }
     if(!p.corpse_pending){
         if(p.corpse_sent==corpse_image->sequence&&p.corpse_last&&p.corpse_last->rows==rows)return true;

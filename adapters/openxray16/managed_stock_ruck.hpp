@@ -54,6 +54,7 @@ public:
     // Outer failure blocks the actual bag read. An engaged inner nullopt
     // is legacy unknown, not a proof of clear wounds or a V3 migration.
     using WoundCapture=std::function<std::optional<std::optional<managed_wound::Snapshot>>() >;
+    using MetabolismCapture=std::function<std::optional<std::optional<managed_metabolism::Snapshot>>() >;
     using Own=std::function<bool(const CSE_ALifeItem&,const Gate::ChildTicket&,const lifetime::Mark&)>;
     using Promote=std::function<std::optional<world_drop::Key>(CSE_ALifeItem&,const Gate::ChildTicket&,const lifetime::Mark&,const lifetime::Mark&,u32)>;
     // A one-shot local receipt only for a native owner-thread transaction.
@@ -90,6 +91,7 @@ private:
     std::vector<Unit> units_; lifetime::Owner identity_;bool attached_{};
     personal::State source_;
     WoundCapture wound_capture_;
+    MetabolismCapture metabolism_capture_;
     const CInifile* settings_{pSettings};
     static std::unique_ptr<LocalUnit> create_local(const resident_inventory::SupplyRecipe& r){
         switch(r.kind){
@@ -320,6 +322,10 @@ public:
         if(!attached_||wound_capture_||!read)return false;
         wound_capture_=std::move(read);return true;
     }
+    bool bind_metabolism_capture(MetabolismCapture read){
+        if(!attached_||!wound_capture_||metabolism_capture_||!read)return false;
+        metabolism_capture_=std::move(read);return true;
+    }
     bool link(const Assign& put,const Remove& remove,const Exact& actual={}){
         if(!shape_empty()||attached_||!put||!remove||!managed_state_ok(source_)||(source_.hand&&!actual))return false;
         std::size_t n=0;
@@ -425,6 +431,12 @@ public:
             try{
                 const auto wound=wound_capture_();if(!wound||!shape(se_))return {};
                 s.wounds=*wound;
+            }catch(...){return {};}
+        }
+        if(metabolism_capture_){
+            try{
+                const auto actual_metabolism=metabolism_capture_();if(!actual_metabolism||!shape(se_))return {};
+                s.metabolism=*actual_metabolism;
             }catch(...){return {};}
         }
         return managed_state_ok(s)?std::optional<personal::State>{std::move(s)}:std::nullopt;

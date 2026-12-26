@@ -84,5 +84,35 @@ int main(){
     CHECK(from_unknown.acquire(older,after_reconnect.mark())==hurt);
     CHECK(!from_unknown.snapshot_live(older,after_reconnect.mark(),unknown)&&!from_unknown.retire(after_reconnect.mark(),unknown));
     CHECK(from_unknown.retire(after_reconnect.mark(),clear));
+    // V5 exact native metabolism words accompany the same known wound
+    // image. Neither old profile reconstruction nor a reconnect may
+    // replace small live hunger/radiation/stamina changes with defaults.
+    namespace meta=managed_metabolism;
+    auto metabolism=hurt;metabolism.metabolism=meta::capture(.999999f,.0000001f,.61328125f,.9f);
+    CHECK(metabolism.metabolism&&p::valid(metabolism)&&!pending_inventory::legacy_state(metabolism));
+    const auto v5=p::encode(*a,{3,metabolism});
+    CHECK(v5[4]==5&&v5[7]==1&&v5.size()==data.size()+p::condition_header_bytes+p::metabolism_bytes);
+    CHECK(p::decode(*a,v5)&&p::decode(*a,v5)->state==metabolism&&p::encode(*a,*p::decode(*a,v5))==v5&&!p::decode(*b,v5));
+    CHECK(!p::decode(*a,v1)->state.metabolism&&!p::decode(*a,v2)->state.metabolism&&!p::decode(*a,data)->state.metabolism);
+    CHECK(!p::retains_metabolism_knowledge(metabolism,hurt)&&p::retains_metabolism_knowledge(hurt,metabolism));
+    CHECK(!meta::capture(-0.f,0.f,1.f,1.f)&&!meta::capture(1.f,2.f,1.f,1.f)&&!meta::capture(1.f,0.f,.9f,.8f)&&!meta::capture(1.f,0.f,0.f,.01f));
+    auto lost=metabolism;lost.wounds.reset();CHECK(!p::valid(lost));lost=metabolism;lost.money.reset();CHECK(!p::valid(lost));
+    for(std::size_t n=0;n<v5.size();++n)CHECK(!p::decode(*a,{v5.begin(),v5.begin()+n}));
+    auto bad_v5=v5;bad_v5[7]=0;CHECK(!p::decode(*a,repair(bad_v5)));
+    bad_v5=v5;bad_v5[4]=4;CHECK(!p::decode(*a,repair(bad_v5))); // V4 may not smuggle a zero-count physiology extension
+    bad_v5=v5;const auto metabolic_at=at+p::condition_header_bytes;
+    for(unsigned n=0;n<4;++n)bad_v5[metabolic_at+n]=static_cast<std::uint8_t>(0x80000000u>>(8*n));
+    CHECK(!p::decode(*a,repair(bad_v5)));
+    CHECK(store.update(*a,2,metabolism).status==p::Status::updated&&store.join(*a,p::Arrival::returning).record->state==metabolism);
+    CHECK(store.update(*a,3,hurt).status==p::Status::conflict);
+    const p::CheckpointKey physiological{old.level,444,500};
+    CHECK(store.seal_checkpoint(profile,campaign,physiological,{{*a,3,hurt},{*b,1,legacy}}).status==p::Status::conflict);
+    CHECK(store.seal_checkpoint(profile,campaign,physiological,{{*a,3,metabolism},{*b,1,legacy}}).status==p::Status::created);
+    CHECK(store.load_checkpoint(profile,campaign,physiological).members[0].state==metabolism&&store.load_checkpoint(profile,campaign,mixed).members[0].state==hurt);
+    managed_supply::Handoff physiological_handoff;const managed_supply::Source physiology_source{profile,campaign,physiological,{*a,3,metabolism}};lifetime::Owner physiology_owner;
+    CHECK(physiological_handoff.acquire(physiology_source,physiology_owner.mark())==metabolism);
+    CHECK(!physiological_handoff.retire(physiology_owner.mark(),hurt)&&!physiological_handoff.snapshot_live(physiology_source,physiology_owner.mark(),hurt));
+    auto later=metabolism;later.metabolism=meta::capture(.6f,0.f,.3f,.9f);
+    CHECK(physiological_handoff.retire(physiology_owner.mark(),later)&&physiological_handoff.snapshot(physiology_source)->members[0].state==later);
     std::cout<<"PERSONAL_WOUNDS_OK V1/V2 unknown, V3 exact ordered wound words, malformed semantic/checksum lengths, mixed immutable groups, no known->unknown downgrade\n";
 }

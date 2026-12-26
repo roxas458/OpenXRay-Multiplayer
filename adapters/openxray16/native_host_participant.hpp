@@ -6,6 +6,7 @@
 #include "managed_avatar.hpp"
 #include "managed_medkit.hpp"
 #include "oxrmp/managed_wound.hpp"
+#include "oxrmp/managed_metabolism.hpp"
 namespace oxrmp::guest_motion {struct SolvedBody;}
 namespace oxrmp::managed_projectile {struct Impact;}
 namespace oxrmp::managed_zone_damage {struct Impact;}
@@ -91,6 +92,9 @@ class HostParticipant final {
     std::optional<managed_wound::Snapshot> capture_wounds(u64 step)const noexcept;
     bool restore_wounds(u64 step,const managed_wound::Snapshot&)noexcept;
     bool advance_wound_clock(u64 step)noexcept;
+    std::optional<managed_metabolism::Snapshot> capture_metabolism(u64 step)const noexcept;
+    bool restore_metabolism(u64 step,const managed_metabolism::Snapshot&)noexcept;
+    bool metabolism_clock_bound_{}; // shared genuine wound/game clock, no independent time source
     bool wound_clock_current(u64 step)const noexcept{return wound_clock_bound_&&wound_clock_step_==step;}
     u64 wound_clock_step_{},wound_clock_game_{};
     bool wound_clock_bound_{};

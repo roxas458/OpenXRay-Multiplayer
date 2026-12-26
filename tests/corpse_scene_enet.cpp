@@ -48,6 +48,15 @@ int main(){
     CHECK(near_rows.size()==cp::max_rows&&near_rows.front().id==7&&near_rows.back().id==10);
     CHECK(far_rows.size()==cp::max_rows&&far_rows.front().id==1&&far_rows.back().id==4);
     CHECK(cp::source_ids(candidates,{{0,0,0},{20000,0,0}}).size()==12);
+    // Crossing a relevance boundary while a four-page prefix is queued
+    // cannot starve the receiver. Exact old rows remain genuine despite
+    // a new rank; only actual changed/removed source pose invalidates it.
+    CHECK(near_rows!=far_rows&&cp::contains_exact_source(crowded,near_rows)&&cp::contains_exact_source(crowded,far_rows));
+    auto changed_source=crowded;
+    changed_source[6].pose.front().mm[0]++;
+    CHECK(!cp::contains_exact_source(changed_source,near_rows)&&cp::contains_exact_source(changed_source,far_rows));
+    changed_source=crowded;changed_source.erase(changed_source.begin()+6);
+    CHECK(!cp::contains_exact_source(changed_source,near_rows)&&cp::contains_exact_source(changed_source,far_rows));
     cp::Settled source_settled;
     CHECK(source_settled.observe(crowded,now).empty()&&source_settled.observe(crowded,now+milliseconds(100)).size()==12);
 

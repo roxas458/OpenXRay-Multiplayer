@@ -91,7 +91,7 @@ inline bool exact_restored(const Source& source,const guest_story::Scope& scope,
 // live native capture under the new owner's freeze and before retirement.
 // Never update the individual profile or publish a sidecar by this helper.
 inline std::optional<personal_checkpoint_native::Capture> captured_single(const Source& source,const guest_story::Scope& scope,const personal::State& audited){
-    if(!source_for(source,scope)||!personal::valid(audited)||!personal::retains_wound_knowledge(source.state,audited)||!personal::retains_condition_knowledge(source.state,audited))return {};
+    if(!source_for(source,scope)||!personal::valid(audited)||!personal::retains_wound_knowledge(source.state,audited)||!personal::retains_condition_knowledge(source.state,audited)||!personal::retains_metabolism_knowledge(source.state,audited))return {};
     return personal_checkpoint_native::Capture{personal_checkpoint_native::CaptureState::captured,scope.profile,scope.member.campaign(),{{scope.member,source.expected_revision,audited}}};
 }
 }

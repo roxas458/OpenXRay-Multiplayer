@@ -99,14 +99,55 @@ bool CActorCondition::OXRMP_CommitMedkitWounds(CActor* owner,float hp,float heal
     const auto actual=OXRMP_CaptureWounds(owner);
     return actual&&*actual==*expected&&std::abs(GetHealth()-(std::min)(1.f,before_hp+hp))<.00001f;
 }
-bool CActorCondition::OXRMP_TickWounds(CActor* owner,float seconds,float bleeding_restore,float health_restore)noexcept{
+// Same actual native owner and loaded condition resource as the wound
+// lane. Read all four values without projecting from UI or a profile.
+std::optional<oxrmp::managed_metabolism::Snapshot> CActorCondition::OXRMP_CaptureMetabolism(const CActor* owner)const noexcept{
+    if(!OXRMP_WoundOwnerReady(owner)||m_fRadiationMax!=1.f||!std::isfinite(m_curr_medicine_influence.fTimeCurrent)||
+       m_curr_medicine_influence.fTimeCurrent>0.f)return {};
+    return oxrmp::managed_metabolism::capture(m_fSatiety,GetRadiation(),GetPower(),GetMaxPower());
+}
+bool CActorCondition::OXRMP_MetabolismClockReady(const CActor* owner)const noexcept{
+    return OXRMP_CaptureMetabolism(owner).has_value()&&IsGameTypeSingle()&&
+        std::isfinite(m_fSatietyCritical)&&m_fSatietyCritical>0.f&&m_fSatietyCritical<1.f&&
+        std::isfinite(m_fV_Satiety)&&m_fV_Satiety>=0.f&&m_fV_Satiety<=100.f&&
+        std::isfinite(m_fV_SatietyHealth)&&std::abs(m_fV_SatietyHealth)<=100.f&&
+        std::isfinite(m_fV_SatietyPower)&&std::abs(m_fV_SatietyPower)<=100.f&&
+        std::isfinite(m_change_v.m_fV_Radiation)&&m_change_v.m_fV_Radiation>=0.f&&m_change_v.m_fV_Radiation<=100.f&&
+        std::isfinite(m_change_v.m_fV_RadiationHealth)&&m_change_v.m_fV_RadiationHealth>=0.f&&m_change_v.m_fV_RadiationHealth<=100.f;
+}
+bool CActorCondition::OXRMP_RestoreMetabolism(CActor* owner,const oxrmp::managed_metabolism::Snapshot& snapshot)noexcept{
+    namespace meta=oxrmp::managed_metabolism;namespace mw=oxrmp::managed_wound;
+    const auto old=OXRMP_CaptureMetabolism(owner);
+    // Only the freshly allocated real private body may be restored. Do not
+    // rewrite an already running actor or infer condition from an absent
+    // legacy field. The pinned real stock initial native values are checked.
+    if(!old||!OXRMP_MetabolismClockReady(owner)||!meta::valid(snapshot)||
+       old->satiety_bits!=meta::one||old->radiation_bits||old->power_bits!=meta::one||old->max_power_bits!=meta::one)return false;
+    auto restore=[&](const meta::Snapshot& m){
+        m_fSatiety=mw::value(m.satiety_bits);m_fRadiation=mw::value(m.radiation_bits);
+        SetMaxPower(mw::value(m.max_power_bits));SetPower(mw::value(m.power_bits));
+    };
+    restore(snapshot);
+    const auto actual=OXRMP_CaptureMetabolism(owner);
+    if(!actual||!(*actual==snapshot)){restore(*old);return false;}
+    return true;
+}
+bool CActorCondition::OXRMP_TickWounds(CActor* owner,float seconds,float bleeding_restore,float health_restore,bool metabolism)noexcept{
     const auto base=m_change_v.m_fV_WoundIncarnation,health_base=m_change_v.m_fV_HealthRestore;
-    if(!std::isfinite(seconds)||seconds<=0.f||seconds>5.f||!OXRMP_CaptureWounds(owner)||
+    if(!std::isfinite(seconds)||seconds<=0.f||seconds>5.f||!OXRMP_CaptureWounds(owner)||(metabolism&&!OXRMP_MetabolismClockReady(owner))||
        !std::isfinite(bleeding_restore)||bleeding_restore<0.f||bleeding_restore>100.f||base+bleeding_restore>100.f||
        !std::isfinite(health_restore)||health_restore<0.f||health_restore>1.f||std::abs(health_base+health_restore)>100.f||
        !std::isfinite(Device.fTimeGlobal)||!std::isfinite(m_fInvulnerableTime)||!std::isfinite(m_fKillHitTreshold)||
        !std::isfinite(m_fLastChanceHealth)||!std::isfinite(m_fInvulnerableTimeDelta))return false;
-    if(GodMode())return true; // stock CActorCondition::UpdateCondition freezes this lane
+    if(GodMode()){
+        // Actual stock AF_GODMODE_RT still updates satiety, but not the
+        // ordinary radiation/health lane. No actor0 camera or booster call.
+        if(metabolism&&psActorFlags.test(AF_GODMODE_RT)){
+            SetConditionDeltaTime(seconds);UpdateSatiety();SetConditionDeltaTime(0.f);
+            return OXRMP_CaptureMetabolism(owner).has_value();
+        }
+        return true;
+    }
     // Isolate only the exact existing stock bleeding/healing calculation.
     // CEntityCondition::UpdateHealth subtracts actual BleedingSpeed and calls
     // stock ChangeBleeding/CWound::Incarnation. Do not call full stock
@@ -117,12 +158,17 @@ bool CActorCondition::OXRMP_TickWounds(CActor* owner,float seconds,float bleedin
     // install it for this actual native tick then restore the actual base.
     BoostHpRestore(health_restore);
     BoostBleedingRestore(bleeding_restore);
+    if(metabolism)UpdateSatiety(); // pinned original decay and HP/power influence
     CEntityCondition::UpdateHealth();
     m_change_v.m_fV_WoundIncarnation=base;m_change_v.m_fV_HealthRestore=health_base;
+    if(metabolism)CEntityCondition::UpdateRadiation(); // pinned native dose decay and HP damage
     CEntityCondition::UpdateWounds();
-    OXRMP_CommitHealthPowerDeltas();m_fDeltaHealth=0.f;m_fDeltaPower=0.f;OXRMP_ClampHealthPower();
+    OXRMP_CommitHealthPowerDeltas();
+    if(metabolism){m_fRadiation+=m_fDeltaRadiation;m_fDeltaRadiation=0.f;clamp(m_fRadiation,0.f,m_fRadiationMax);}
+    m_fDeltaHealth=0.f;m_fDeltaPower=0.f;OXRMP_ClampHealthPower();
     SetConditionDeltaTime(0.f);
-    return std::isfinite(GetHealth())&&std::isfinite(GetPower())&&(!owner->g_Alive()||OXRMP_CaptureWounds(owner).has_value());
+    return std::isfinite(GetHealth())&&std::isfinite(GetPower())&&(!owner->g_Alive()||
+        (OXRMP_CaptureWounds(owner).has_value()&&(!metabolism||OXRMP_CaptureMetabolism(owner).has_value())));
 }
 namespace oxrmp::native_guest {
 bool HostParticipant::damage_wound_owner()const noexcept{
@@ -140,10 +186,19 @@ bool HostParticipant::restore_wounds(u64 step,const managed_wound::Snapshot& sna
     wound_clock_step_=step;wound_clock_game_=level->GetGameTime();wound_clock_bound_=true;
     return true;
 }
+std::optional<managed_metabolism::Snapshot> HostParticipant::capture_metabolism(u64 step)const noexcept{
+    u64 actual{};if(!body_native_exact(actual)||actual!=step||!actor_)return {};
+    return actor_->conditions().OXRMP_CaptureMetabolism(actor_);
+}
+bool HostParticipant::restore_metabolism(u64 step,const managed_metabolism::Snapshot& snapshot)noexcept{
+    u64 actual{};if(!actor_||!body_native_exact(actual)||actual!=step||!wound_clock_current(step)||metabolism_clock_bound_||
+        !actor_->conditions().OXRMP_RestoreMetabolism(actor_,snapshot))return false;
+    metabolism_clock_bound_=true;return true;
+}
 bool HostParticipant::advance_wound_clock(u64 step)noexcept{
     auto* level=anchor();u64 actual{};
     if(!level||!actor_||!body_native_exact(actual)||actual!=step)return false;
-    const auto snapshot=capture_wounds(step);if(!snapshot)return false;
+    const auto snapshot=capture_wounds(step);if(!snapshot||(metabolism_clock_bound_&&!capture_metabolism(step)))return false;
     const u64 game_time=level->GetGameTime(); // exact pinned stock UpdateConditionTime source in SP
     if(!wound_clock_bound_){
         // Fresh/native-restored clear state may start a clock once. A live
@@ -157,14 +212,14 @@ bool HostParticipant::advance_wound_clock(u64 step)noexcept{
     if(step<wound_clock_step_||game_time<wound_clock_game_)return false;
     const auto elapsed=game_time-wound_clock_game_;
     const bool live=!snapshot->rows.empty()||snapshot->bleeding;
-    if(elapsed&&(live||wound_medicine_.active())){
+    if(elapsed&&(live||wound_medicine_.active()||metabolism_clock_bound_)){
         if(elapsed>5000||!prepare_damage_difficulty())return false;
         const float seconds=float(elapsed)/1000.f;
         // Stock UpdateBoosters precedes the condition update: a boost that
         // expires during the interval does not contribute to that tick.
         // GodMode freezes normal boosters, except stock AF_GODMODE_RT.
         const auto restore=wound_medicine_.advance(seconds,level->GetGameTimeFactor(),!GodMode()||psActorFlags.test(AF_GODMODE_RT));
-        if(!restore||!actor_->conditions().OXRMP_TickWounds(actor_,seconds,restore->bleeding,restore->hp))return false;
+        if(!restore||!actor_->conditions().OXRMP_TickWounds(actor_,seconds,restore->bleeding,restore->hp,metabolism_clock_bound_))return false;
     }
     // A real clear state can rebase across a clock gap because no latent
     // wound progression would be discarded. Nonempty wounds cannot.

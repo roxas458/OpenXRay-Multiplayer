@@ -141,7 +141,7 @@ XRPHYSICS_API bool oxrmp_take_host_static_impact(const CObjectSpace*,const CObje
         data=replace(data,line,line+'\n        if(ph_world)ph_world->NoteHostContact(this,'+param+');','tag exact dominant contact '+kind)
     out[path]=data
     path=game/'ActorCondition.h';data=source(path)
-    data=replace(data,'#include "EntityCondition.h"','#include "EntityCondition.h"\n#include "oxrmp/managed_wound.hpp"\n#include <optional>','exact local wound snapshot type')
+    data=replace(data,'#include "EntityCondition.h"','#include "EntityCondition.h"\n#include "oxrmp/managed_wound.hpp"\n#include "oxrmp/managed_metabolism.hpp"\n#include <optional>','exact local wound snapshot type')
     data=replace(data,'class CActorCondition : public CEntityCondition', 'namespace oxrmp::native_guest {class HostParticipant;class HostBodyColdFixture;}\nnamespace oxrmp::guest_motion {class HostController;}\nclass CActorCondition : public CEntityCondition', 'typed condition owner declaration')
     anchor='    bool OXRMP_MotionConditionLoaded(const CActor* owner) const noexcept;'
     out[path]=replace(data,anchor,anchor+"""
@@ -162,7 +162,10 @@ private:
     bool OXRMP_WoundOwnerReady(const CActor*) const noexcept;
     std::optional<oxrmp::managed_wound::Snapshot> OXRMP_CaptureWounds(const CActor*) const noexcept;
     bool OXRMP_RestoreWounds(CActor*,const oxrmp::managed_wound::Snapshot&) noexcept;
-    bool OXRMP_TickWounds(CActor*,float,float bleeding_restore=0.f,float health_restore=0.f) noexcept;
+    bool OXRMP_MetabolismClockReady(const CActor*) const noexcept;
+    std::optional<oxrmp::managed_metabolism::Snapshot> OXRMP_CaptureMetabolism(const CActor*) const noexcept;
+    bool OXRMP_RestoreMetabolism(CActor*,const oxrmp::managed_metabolism::Snapshot&) noexcept;
+    bool OXRMP_TickWounds(CActor*,float,float bleeding_restore=0.f,float health_restore=0.f,bool metabolism=false) noexcept;
     bool OXRMP_MedkitWoundReady(const CActor*,float heal,float boost,float health_restore) noexcept;
     bool OXRMP_CommitMedkitWounds(CActor*,float hp,float heal,float boost,float health_restore) noexcept;
 public:""",'only the exact native owner may apply its consumed solver damage')

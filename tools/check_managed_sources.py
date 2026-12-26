@@ -48,6 +48,7 @@ CHECKS = (
     ("check_managed_pm_fire_resources.py", "positional"),
     ("check_managed_actor_accuracy.py", "positional"),
     ("check_managed_wound_native.py", "positional"),
+    ("check_managed_metabolism_source.py", "flag"),
     ("check_managed_terminal_wound_source.py", ""),
     ("check_managed_ruck_layout.py", "flag"),
     ("check_managed_stock_pm.py", "flag"),

@@ -45,7 +45,7 @@ inline bool managed_state(const personal::State& state) {
 // from logical-only gear. Fail closed, even for an invalid managed shape.
 // Historical unknown-money profiles and the one-medkit rule stay intact.
 inline bool legacy_state(const personal::State& state){
-    if(!personal::valid(state)||state.wounds||personal::has_condition_knowledge(state)||medkit_count(state)>1)return false;
+    if(!personal::valid(state)||state.wounds||state.metabolism||personal::has_condition_knowledge(state)||medkit_count(state)>1)return false;
     return !state.money||state.outfit||state.detector||std::none_of(state.items.begin(),state.items.end(),[](const auto& row){return row.kind==personal::Kind::pm||row.kind==personal::Kind::ammo9x18;});
 }
 inline bool exact_group(const personal::CheckpointResult& result,const personal::Binding& member,bool managed=false){
