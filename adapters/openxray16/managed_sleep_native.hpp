@@ -51,10 +51,34 @@ class Session final{
     std::uint64_t ticket_{},settled_step_{};
     std::uint8_t hours_{};
     bool callback2_seen_{};
+    struct Cancellation {observer_control::Lease lease;Scope scope;std::uint64_t ticket;};
+    // Allocate the exact undo identity BEFORE minting the network request.
+    // An exception copying the later scene receipt must not lose an already
+    // executing ballot. The transition to negative-only cleanup never copies
+    // a Lease or calls a native body/ACK witness.
+    std::optional<Cancellation> ballot_;
+    bool cancelling_{};
+    bool reserve_cancel(const observer_control::Lease& lease,const Scope& scope){
+        if(ballot_||!scope.valid()||lease.session()!=scope.epoch)return false;
+        ballot_.emplace(Cancellation{lease,scope,0});return true;
+    }
+    void remember_cancelled()noexcept{
+        if(ballot_&&ballot_->ticket)cancelling_=true;
+        else{ballot_.reset();cancelling_=false;}
+    }
+    bool retry_cancelled()noexcept{
+        if(!cancelling_)return true;
+        if(!ballot_)return false;
+        const auto& c=*ballot_;
+        const bool plan=native_guest_host_runtime::runtime().cancel_sleep_plan(c.lease,c.scope);
+        const bool ballot=native::cancel_native_sleep_vote(c.lease,c.scope.epoch,c.ticket);
+        if(!plan||!ballot)return false;
+        ballot_.reset();cancelling_=false;return true;
+    }
     template<class Callback>bool borrow(const Membership& zone,Callback&& cb){
         return native_guest_host_runtime::runtime().with_sleep_party(zone.lease,std::forward<Callback>(cb));
     }
-    void forget()noexcept{zone_.reset();scope_.reset();prepared_.reset();ticket_=settled_step_=0;hours_=0;callback2_seen_=false;}
+    void forget()noexcept{remember_cancelled();zone_.reset();scope_.reset();prepared_.reset();ticket_=settled_step_=0;hours_=0;callback2_seen_=false;}
     std::optional<Membership> current(){
         if(!zone_||!scope_||!ticket_||!scope_->valid())return {};
         auto actual=live_zone();if(!actual||!zone_->same_scope(*actual)||!matches(*scope_,*actual))return {};
@@ -77,18 +101,14 @@ public:
     void cancel()noexcept{
         try{
             auto& gate=managed_sleep::gate();
-            // Cancel only the exact old transport vote and actual role-local
-            // plan if it still exists; never reborrow a returning role.
-            if(zone_&&scope_&&ticket_){
-                const auto old=*scope_;
-                borrow(*zone_,[&](Registry& r,const observer_control::Lease& lease){
-                    const auto current=r.sleep_current(lease);
-                    if(!current||!current->same(old))return false;
-                    r.sleep_cancel_prepared(lease,old);
-                    return r.sleep_finish(lease,ticket_,false);
-                });
-            }
+            // Negative cancellation owns only this old lease/ticket and its
+            // local plan. Losing the current body ACK/standing position is
+            // precisely when a vote must still be cancelable; never require
+            // sleep_current/visit on this inverse. Retry if the owner stack
+            // is temporarily borrowed. A successor lease is never touched.
+            remember_cancelled();
             gate.cancel();
+            (void)retry_cancelled();
             if(gate.phase()==Phase::cancelled_ui||gate.phase()==Phase::cancelled_echo){prepared_.reset();return;}
             forget();
             if(gate.faulted())Msg("! OXRMP: incomplete shared sleep after native clock mutation; restore previous verified common checkpoint");
@@ -98,11 +118,12 @@ public:
     // retains the original behavior; shared mode never falls back to solo.
     int request(double value){
         auto& gate=managed_sleep::gate();
+        if(gate.phase()==Phase::idle)forget(); // successful native stock load reset, cancel stale exact ballot only
+        if(!retry_cancelled())return 0;
         if(!menu_session::wants_campaign()&&!native::shared_campaign())return gate.busy()?0:1;
         const auto requested=hours(value);if(!requested||gate.faulted())return 0;
-        if(gate.phase()==Phase::idle)forget(); // successful native stock load reset, no old vote/plan import
         if(gate.busy()&&gate.phase()!=Phase::proposal)return 0; // original button cannot replay a running sleep
-        if(gate.phase()==Phase::proposal&&*requested!=hours_)cancel();
+        if(gate.phase()==Phase::proposal&&*requested!=hours_){cancel();if(!retry_cancelled())return 0;}
         if(gate.expired(now_ms())){cancel();return 0;}
         if(!input_phase(false)||!managed_sleep_story::echo_idle())return 0;
         if(gate.phase()==Phase::idle){
@@ -111,12 +132,13 @@ public:
             std::optional<Scope> exact;std::optional<std::uint64_t> ticket;
             const bool sent=borrow(*zone,[&](Registry& r,const observer_control::Lease& lease){
                 const auto candidate=r.sleep_prepare(lease,*requested,Level().GetGameTime(),false);
-                if(!candidate||!matches(candidate->scope,*zone))return false;
-                exact=candidate->scope;ticket=r.sleep_request(lease,*requested);return ticket.has_value();
+                if(!candidate||!matches(candidate->scope,*zone)||!reserve_cancel(lease,candidate->scope))return false;
+                exact=candidate->scope;ticket=r.sleep_request(lease,*requested);
+                if(ticket)ballot_->ticket=*ticket;
+                return ticket.has_value();
             });
             if(!sent||!exact||!ticket){
-                if(ticket)borrow(*zone,[&](Registry& r,const observer_control::Lease& lease){return r.sleep_finish(lease,*ticket,false);});
-                return 0;
+                remember_cancelled();(void)retry_cancelled();return 0;
             }
             zone_=*zone;scope_=*exact;ticket_=*ticket;hours_=*requested;
             if(!gate.propose(*scope_,ticket_,hours_,now_ms())){cancel();return 0;}
@@ -134,10 +156,16 @@ public:
             if(*vote!=Vote::consented)return true;
             const auto candidate=r.sleep_prepare(lease,hours_,Level().GetGameTime(),false);
             if(!candidate||!candidate->scope.same(*scope_)||!r.sleep_begin(lease,ticket_))return false;
-            accepted=true;return gate.begin(*scope_,ticket_,hours_,now_ms());
+            accepted=true;return true;
         });
-        if(declined||(!ok&&accepted)){cancel();return 0;}
-        return ok&&accepted?2:0;
+        if(declined){cancel();return 0;}
+        if(!accepted)return 0;
+        // Do not enter the original UI-start phase merely because the
+        // network ballot consumed consent inside the Registry borrow. The
+        // outer current-owner postcheck may still refuse the second click;
+        // the original Lua button has not run and will never call callback2.
+        if(!ok||!gate.begin(*scope_,ticket_,hours_,now_ms())){cancel();return 0;}
+        return 2;
     }
     bool time_begin(double value){
         const auto h=hours(value);auto& gate=managed_sleep::gate();
@@ -211,8 +239,9 @@ public:
         callback2_seen_=true;
     }
     void tick(){
+        (void)retry_cancelled();
         auto& gate=managed_sleep::gate();
-        if(gate.phase()==Phase::idle){forget();return;}
+        if(gate.phase()==Phase::idle){forget();(void)retry_cancelled();return;}
         if(gate.faulted())return;
         if(gate.phase()==Phase::cancelled_ui||gate.phase()==Phase::cancelled_echo){
             // No clock was applied. The actual original host UI cleanup may
@@ -234,7 +263,9 @@ public:
             return executing(r,lease,*zone)&&r.sleep_finish(lease,ticket_,true);
         });
         if(!ok||!gate.finish(*scope_,ticket_,hours_,now_ms())){cancel();return;}
-        forget();Msg("OXRMP: original shared sleep completed, exact private condition and native story cleanup verified");
+        // This is the only success path: the old exact ballot was already
+        // committed. Discard its negative-only custody without cancellation.
+        ballot_.reset();cancelling_=false;forget();Msg("OXRMP: original shared sleep completed, exact private condition and native story cleanup verified");
     }
 };
 Session& session(){static Session instance;return instance;}

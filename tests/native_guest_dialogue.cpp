@@ -5,6 +5,15 @@ using namespace oxrmp;namespace nd=native_guest_dialogue;namespace nr=native_gue
 int main(){
     const nr::Frame ack{nr::Op::acknowledge,{{1,2,3,4},5,7,9,10,{11,12,13,{14,15}}},16,{17,18}};
     CHECK(nr::valid(ack));
+    CHECK(nd::receipt_ack_follows(ack,ack));
+    auto newer=ack;++newer.sequence;++newer.solved.step;
+    CHECK(nd::receipt_ack_follows(ack,newer)&&!nd::receipt_ack_follows(newer,ack));
+    auto wrong_owner=newer;++wrong_owner.scope.identity.birth;
+    CHECK(!nd::receipt_ack_follows(ack,wrong_owner));
+    auto wrong_role=newer;++wrong_role.solved.role;
+    CHECK(!nd::receipt_ack_follows(ack,wrong_role));
+    auto unacked=newer;unacked.op=nr::Op::grant;
+    CHECK(!nd::receipt_ack_follows(ack,unacked));
     nd::Request req{ack,nd::Verb::choose,11,101,2};
     auto data=nd::wire::encode(req);CHECK(!data.empty());const auto r=nd::wire::request(data.data(),data.size());
     CHECK(r&&r->verb==req.verb&&r->ordinal==11&&r->token==101&&r->row==2&&nd::same_ack(r->ack,ack));
@@ -19,6 +28,13 @@ int main(){
     invalid=reply;invalid.value.options[0]="\x01";CHECK(nd::wire::encode(invalid).empty());
     const nd::Outcome before{nd::Status::offered,npc,101,{"One","Two","Three"},{},{}};
     const nd::Outcome local_pending{nd::Status::pending,{},{},{},{},{}};
+    // A definite no-effect stale receipt retains exactly the sent ordinal
+    // and may close the old offer only after a fresh ACK, never replay it.
+    const nd::Outcome stale{nd::Status::stale,{},{},{},{},{}};
+    CHECK(nd::follows_request(req,before,stale));
+    const auto stale_bytes=nd::wire::encode(nd::Reply{newer,9,req.ordinal,stale});
+    const auto stale_reply=nd::wire::reply(stale_bytes.data(),stale_bytes.size());
+    CHECK(stale_reply&&stale_reply->request==req.ordinal&&nd::receipt_ack_follows(req.ack,stale_reply->ack)&&stale_reply->value==stale);
     CHECK(nd::defer_choice(req,before,local_pending)&&!nd::valid(local_pending)&&nd::same_request(req,*r));
     invalid=reply;invalid.value=local_pending;CHECK(nd::wire::encode(invalid).empty());
     auto later=req;++later.ordinal;CHECK(!nd::same_request(req,later));

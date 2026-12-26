@@ -22,7 +22,30 @@ assert 'case Phase::started:case Phase::authorized:stage(Phase::cancelled_ui)' i
 assert 'void reset_loaded_world()noexcept{clear();thread_={};}' in gate
 assert 'real_loader.join();CHECK(!gate.busy());' in r('tests/managed_sleep_state.cpp')
 native=a('managed_sleep_native.hpp'); req=native[native.index('int request(double value)'):native.index('bool time_begin(double value)')]
-ordered(req,'!menu_session::wants_campaign()&&!native::shared_campaign()','input_phase(false)','echo_idle()', 'native_write_blocked()', 'sleep_prepare(', 'sleep_request(', 'gate.propose(', 'return 0;', 'current_role(', 'sleep_vote(', 'Vote::consented', 'sleep_prepare(', 'sleep_begin(', 'gate.begin(', 'return ok&&accepted?2:0;')
+ordered(req,'!menu_session::wants_campaign()&&!native::shared_campaign()','input_phase(false)','echo_idle()', 'native_write_blocked()', 'sleep_prepare(', 'sleep_request(', 'gate.propose(', 'return 0;', 'current_role(', 'sleep_vote(', 'Vote::consented', 'sleep_prepare(', 'sleep_begin(', 'accepted=true;return true;', 'gate.begin(', 'return 2;')
+# No original button has run if the outer native reborrow fails after network
+# consent was consumed. The UI-start phase belongs only AFTER that check.
+second=req[req.index('// Explicit SECOND click after consent.'):]
+ordered(second,'accepted=true;return true;', 'if(!ok||!gate.begin(*scope_,ticket_,hours_,now_ms()))','cancel();return 0;', 'return 2;')
+# The exact negative ticket remains cancelable during ACK/ground loss. An
+# executing ballot has no transport timeout; preserve/retry a failed cleanup.
+retry=native[native.index('bool retry_cancelled()'):native.index('template<class Callback>')]
+ordered(retry,'cancel_sleep_plan(', 'cancel_native_sleep_vote(', 'if(!plan||!ballot)return false;', 'ballot_.reset()')
+cancel=native[native.index('void cancel()noexcept'):native.index('// Patched stock button')]
+ordered(cancel,'remember_cancelled()', 'gate.cancel()', 'retry_cancelled()')
+assert all(x not in retry+cancel for x in ('r.sleep_current(', 'current_role(', 'live_zone('))
+ordered(req,'reserve_cancel(lease,candidate->scope)', 'sleep_request(lease,*requested)', 'ballot_->ticket=*ticket')
+assert 'if(!retry_cancelled())return 0;' in req
+assert 'retry_cancelled();' in native[native.index('void tick()'):]
+bridge=a('bridge.cpp');negative=bridge[bridge.index('bool cancel_native_sleep_vote('):bridge.index('companion::Authority companion_authority')]
+ordered(negative,'lease.session()!=session','!lease.alive()||!endpoint||epoch!=session','finish_native_party_sleep(lease,ticket,false)','native_party_sleep_blocked(lease)')
+assert 'observer_action_binding(' not in negative and 'native_guest_role_current(' not in negative
+# Native plan inverse keeps the exact old role even when its lease mark
+# died before the actual row retirement; never use current body/ACK.
+regcancel=a('managed_sleep_registry.inc'); regcancel=regcancel[regcancel.index('bool sleep_cancel_prepared('):regcancel.index('std::optional<std::uint64_t> sleep_request(')]
+ordered(regcancel,'!exact.role.alive()', 'role_life.mark().same(exact.role)', 'actual.epoch!=exact.epoch','actual.scene!=exact.scene','bootstrap::same(row->lease.offer(),lease.offer())','lease.alive()&&!row->lease.same_lifetime(lease)','cancel_sleep();return true;')
+assert 'body_native_exact(' not in regcancel and 'sleep_current(' not in regcancel
+assert 'vote.begin(9,at)' in r('tests/managed_sleep_state.cpp') and 'vote.finish(9,false)' in r('tests/managed_sleep_state.cpp')
 ordered(native,'bool time_begin(double value)', 'input_phase(true)', 'executing(', 'gate.authorize(', 'int clock_prepare(', 'Phase::authorized', 'sleep_prepare(lease,hours_,before,true)', 'prepared_=std::move(plan)', 'gate.prepare_clock(', 'return 1;', 'bool clock_applied(', 'gate.clock_matches(', 'sleep_commit(', 'gate.applied(', 'settled_step_=prepared_->step;prepared_.reset();return true;', 'bool time_end(', 'sleep_post_clock_current(', 'gate.end_clock(', 'void stock_ui_finished()', 'completed_flags()', 'callback2_seen_=true', 'void tick()', 'gate.ui_finished(', 'echo_idle()', 'sleep_finish(lease,ticket_,true)', 'gate.finish(')
 assert 'zone_->same_scope(*actual)' in native and 'package->base==zone->lease.offer().base' in native and 'proof->data->party.members!=std::vector<std::uint64_t>{1}' in native
 reg=a('managed_sleep_registry.inc')

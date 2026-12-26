@@ -4,17 +4,22 @@ bool Endpoint::enable_native_guest_dialogue_host(){
 }
 bool Endpoint::subscribe_native_guest_dialogue(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& owner){
     namespace nd=native_guest_dialogue;
-    const auto role=native_guest_role_view(verified,local,grant,owner);const auto ack=p_->dialogue_guest_ack(Clock::now());
+    const auto role=native_guest_role_view(verified,local,grant,owner);const auto now=Clock::now();const auto ack=p_->dialogue_guest_ack(now);
     if(!role||!ack||!nd::same_ack(*role,*ack)||!p_->remote)return false;
-    if(p_->native_guest_dialogue_subscribed)return true;
+    // Initial provider enablement may trail the native role admission.
+    // Retry only ordinal-zero read-only subscription, bounded and once per
+    // cadence, until an actual exact receipt (not merely a queued request).
+    if(p_->native_guest_dialogue_reply||p_->native_guest_dialogue_ordinal||p_->native_guest_dialogue_outstanding||
+       p_->native_guest_dialogue_subscribe_attempts>=4||
+       (p_->native_guest_dialogue_subscribed&&now-p_->native_guest_dialogue_subscribed_at<std::chrono::milliseconds(700)))return true;
     if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,nd::wire::encode({*ack,nd::Verb::subscribe,0,0,0})))return false;
-    p_->native_guest_dialogue_subscribed=true;return true;
+    p_->native_guest_dialogue_subscribed=true;p_->native_guest_dialogue_subscribed_at=now;++p_->native_guest_dialogue_subscribe_attempts;return true;
 }
 std::optional<native_guest_dialogue::Outcome> Endpoint::native_guest_dialogue_view(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& owner)const{
     namespace nr=native_guest_role;
-    const auto role=native_guest_role_view(verified,local,grant,owner);const auto& reply=p_->native_guest_dialogue_reply;
-    if(!role||!reply||!p_->native_guest_dialogue_subscribed||!p_->native_guest_role_ack||!nr::follows(reply->ack.scope,role->scope)||
-       reply->ack.solved.role!=role->solved.role||reply->ack.sequence>p_->native_guest_role_ack||
+    const auto role=native_guest_role_view(verified,local,grant,owner);const auto ack=p_->dialogue_guest_ack(Clock::now());const auto& reply=p_->native_guest_dialogue_reply;
+    if(!role||!ack||!native_guest_dialogue::same_ack(*role,*ack)||!reply||!p_->native_guest_dialogue_subscribed||!p_->native_guest_role_ack||!nr::follows(reply->ack.scope,role->scope)||
+       reply->ack.solved.role!=role->solved.role||reply->ack.solved.step>role->solved.step||reply->ack.sequence>p_->native_guest_role_ack||
        (native_guest_dialogue::has_offer(reply->value.status)&&!p_->native_guest_dialogue_outstanding&&
         Clock::now()-p_->native_guest_dialogue_received>=std::chrono::seconds(20)))return {};
     return reply->value;

@@ -115,7 +115,7 @@ int main(int argc,char** argv)try{
     // submit. Owner-thread fixture returns typed speech only, never a quest.
     CHECK(!guest.subscribe_native_guest_dialogue(o,wrong,grant,local)&&!legacy.subscribe_native_guest_dialogue(lo,member,grant,local));
     wait("OV7 subscribe", [&]{tick();return guest.subscribe_native_guest_dialogue(o,member,grant,local);});
-    wait("OV7 subscription receipt", [&]{tick();const auto r=guest.native_guest_dialogue_view(o,member,grant,local);return r&&r->status==nd::Status::idle;});
+    wait("OV7 subscription receipt", [&]{tick();(void)guest.subscribe_native_guest_dialogue(o,member,grant,local);const auto r=guest.native_guest_dialogue_view(o,member,grant,local);return r&&r->status==nd::Status::idle;});
     // Real reliable lanes with a first-armed shaped receipt. The fixture
     // supplies the exact owner outcome; it is not a retail inventory grant.
     CHECK(host.enable_native_guest_action_host(na::weapon_caps));

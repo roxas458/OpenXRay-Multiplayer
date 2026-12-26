@@ -560,6 +560,17 @@ std::optional<personal::Binding> current_prepared_guest_transport(const native_g
         return {};
     }catch(...){return {};}
 }
+bool cancel_native_sleep_vote(const observer_control::Lease& lease,std::uint64_t session,std::uint64_t ticket) noexcept{
+    try{
+        if(!session||!ticket||lease.session()!=session)return false;
+        // A replaced/destroyed Endpoint cannot retain this old ballot. Do
+        // not touch a successor, and never require fresh ACK/pose proof to
+        // cancel an already executing vote after an ordinary observation gap.
+        if(!lease.alive()||!endpoint||epoch!=session)return true;
+        if(!hosting)return false;
+        return endpoint->finish_native_party_sleep(lease,ticket,false)||!endpoint->native_party_sleep_blocked(lease);
+    }catch(...){return false;}
+}
 #endif
 companion::Authority companion_authority() noexcept {
     return is_host()&&shared_campaign()?companion::Authority{endpoint.get(),epoch,endpoint->ground_generation()}:companion::Authority{};

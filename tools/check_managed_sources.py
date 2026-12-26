@@ -149,6 +149,7 @@ CHECKS = (
     ("check_stock_member_predicates.py", "positional"),
     ("check_native_guest_dialogue_deferred.py", ""),
     ("check_native_guest_dialogue_ack_gap.py", ""),
+    ("check_native_dialogue_receipt_gap.py", ""),
     ("check_dialogue_inventory_serialization.py", ""),
     ("check_probe_reliable_priority.py", ""),
     ("check_native_combat_relevance.py", ""),

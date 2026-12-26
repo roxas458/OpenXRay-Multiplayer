@@ -1,4 +1,5 @@
 #include "managed_sleep_state.hpp"
+#include "oxrmp/native_party_sleep.hpp"
 #include <iostream>
 #include <thread>
 using namespace oxrmp;
@@ -11,6 +12,17 @@ int main(){
     bool idle=false;std::thread reader([&]{idle=!gate.busy()&&!gate.faulted();});reader.join();CHECK(idle);
     const sl::Scope source{91,77,5,2,3,lease.mark(),role.mark()};
     auto replaced=source;replaced.role=other.mark();
+    // Actual OV16 ballot consumed before the outer owner reborrow returns.
+    // If that reborrow refused, the original Lua button never starts:
+    // keep the local Gate in proposal, cancel exact executing ticket, and
+    // do NOT demand the absent stock callback2 cleanup.
+    native_party_sleep::Ballot vote;
+    const auto at=native_party_sleep::Clock::now();
+    CHECK(gate.propose(source,9,3,90)&&vote.request(9,3,at));
+    CHECK(vote.answer({9,3,native_party_sleep::Vote::consented},at)&&vote.begin(9,at));
+    CHECK(gate.phase()==sl::Phase::proposal&&vote.blocked());
+    gate.cancel();CHECK(!gate.busy()&&vote.finish(9,false)&&!vote.blocked());
+    CHECK(!vote.finish(9,true)&&vote.state().vote==native_party_sleep::Vote::cancelled);
     CHECK(gate.propose(source,10,3,100)&&gate.busy());
     CHECK(!gate.propose(source,11,3,101)&&!gate.begin(replaced,10,3,101)&&!gate.begin(source,11,3,101));
     gate.cancel();CHECK(!gate.busy()); // no accepted original button yet

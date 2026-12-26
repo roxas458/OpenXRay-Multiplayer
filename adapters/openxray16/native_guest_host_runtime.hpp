@@ -296,6 +296,15 @@ public:
         return owner_.frame([&](Registry& registry,const Borrow&){return inspect(registry,lease);})&&
             peers_.size()==1&&peers_.front().participant.lease.same_lifetime(lease)&&exact_live(lease,member);
     }
+    bool cancel_sleep_plan(const Lease& lease,const managed_sleep::Scope& scope)noexcept{
+        if(!scope.role.alive())return true;
+        // Hold the original Registry's borrow, but intentionally do NOT
+        // require exact_live, current ACK, sole-party or ground pose. None
+        // of those authorizes a new operation; this inverse merely clears
+        // a staged local plan of the still-matching old role.
+        if(!owner_.owner_thread()||owner_.idle())return false;
+        return owner_.frame([&](Registry& registry,const Borrow&){return registry.sleep_cancel_prepared(lease,scope);});
+    }
     template<class Verify>managed_scripted_emission::Result apply_scripted_emission(const managed_scripted_emission::Pulse& pulse,
         const Lease& lease,const native_guest_actor::Observation& pose,u64 step,bool sheltered,Verify&& source_current){
         namespace se=managed_scripted_emission;

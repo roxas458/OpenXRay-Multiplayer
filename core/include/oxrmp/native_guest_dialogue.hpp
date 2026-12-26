@@ -13,6 +13,13 @@ enum class Verb:std::uint8_t {subscribe=1,begin,choose,cancel};
 enum class Status:std::uint8_t {idle=1,offered,spoken,closed,committed,cancelled,denied,stale,recovery,pending}; // pending is LOCAL ONLY; never a wire outcome
 constexpr std::size_t max_options=8;
 inline bool same_ack(const nr::Frame& a,const nr::Frame& b){return nr::valid(a)&&nr::valid(b)&&a.sequence==b.sequence&&a.solved==b.solved&&native_guest_motion::exact_scope(a.scope,b.scope);}
+// A newer independently acknowledged grant can deliver an older exact
+// ordinal's terminal receipt. Scope/step/ACK floors never regress.
+inline bool receipt_ack_follows(const nr::Frame& request,const nr::Frame& reply){
+    return nr::valid(request)&&nr::valid(reply)&&request.op==nr::Op::acknowledge&&reply.op==nr::Op::acknowledge&&
+        nr::follows(request.scope,reply.scope)&&request.solved.role==reply.solved.role&&
+        request.sequence<=reply.sequence&&request.solved.step<=reply.solved.step;
+}
 struct Request{nr::Frame ack;Verb verb;std::uint32_t ordinal{};std::uint64_t token{};std::uint8_t row{};};
 inline bool valid(const Request& r){
     if(r.ack.op!=nr::Op::acknowledge||!nr::valid(r.ack))return false;

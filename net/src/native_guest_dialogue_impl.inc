@@ -20,6 +20,17 @@ std::optional<native_guest_role::Frame> dialogue_host_ack(ENetPeer* peer,const P
     if(now-r.acknowledged->at>=native_guest_view_ttl)return {};
     return frame;
 }
+// Only an actual issued copy on this still-live original socket may identify
+// an aged request for a definite no-effect stale receipt. It never grants
+// dialogue authority; exact current ACK is independently required below.
+bool dialogue_issued_request_known(ENetPeer* peer,const Probe& p,const native_guest_role::Frame& request,Clock::time_point now)const{
+    namespace nr=native_guest_role;namespace nd=native_guest_dialogue;
+    if(!dialogue_host_retained_ack(peer,p,now))return false;
+    const auto current=host_role_scope(peer,p,now);const auto& role=p.control->native_guest.role;
+    if(!current||!role.solved||!nr::follows(request.scope,*current)||request.solved.role!=role.solved->role||request.solved.step>role.solved->step)return false;
+    for(const auto& issued:role.issued)if(issued&&now>=issued->at&&nd::same_ack(issued->frame,request))return true;
+    return false;
+}
 std::optional<native_guest_role::Frame> dialogue_guest_ack(Clock::time_point now)const{
     namespace nr=native_guest_role;
     if(!guest_role_scope(now)||!native_guest_role_ack)return {};
@@ -115,8 +126,10 @@ void flush_native_guest_dialogue(ENetPeer* peer,Probe& p,Clock::time_point now){
     if(!ack)return;
     if(d.response&&probe_control_room(peer,nd::wire::limit)){
         if(d.sent==UINT32_MAX){d={};return;}
+        if(d.response->first&&(!d.receipt_request||d.receipt_request->ordinal!=d.response->first||
+            !nd::receipt_ack_follows(d.receipt_request->ack,*ack)))return;
         const nd::Reply reply{*ack,d.sent+1,d.response->first,d.response->second};
-        if(send_bytes(peer,nd::wire::encode(reply))){++d.sent;d.response.reset();}
+        if(send_bytes(peer,nd::wire::encode(reply))){++d.sent;d.response.reset();d.receipt_request.reset();}
     }
     // Speech is bounded and lower priority than either private receipt;
     // do not enqueue all eight lines ahead of upcoming authoritative work.
@@ -149,15 +162,31 @@ bool service_native_guest_dialogue(const ENetEvent& e,const std::uint8_t* d,std:
     if(server){
         const auto req=nd::wire::request(d,n);if(!req)return true;
         auto it=probes.find(e.peer);if(it==probes.end()||!it->second.control)return true;auto& p=it->second;
-        auto ack=dialogue_host_ack(e.peer,p,now);if(!ack||!nd::same_ack(*ack,req->ack))return true;
+        const auto retained=dialogue_host_retained_ack(e.peer,p,now);if(!retained)return true;
+        const bool exact_ack=nd::same_ack(*retained,req->ack);
+        if(!exact_ack&&!dialogue_issued_request_known(e.peer,p,req->ack,now))return true;
+        const auto ack=dialogue_host_ack(e.peer,p,now);
         auto& stage=p.control->native_guest.dialogue;
         if(req->verb==nd::Verb::subscribe){
-            if(!stage.subscribed){stage.subscribed=true;stage.response=std::make_pair(0u,stage.current);}
+            if(!ack||!exact_ack)return true;
+            if(!stage.subscribed)stage.subscribed=true;
+            // Only a read-only retry before ANY real ordinal may request
+            // another idle. Never overwrite an actual offer or receipt.
+            if(!stage.seen&&!stage.pending&&!stage.handling&&!stage.response&&stage.current.status==nd::Status::idle)
+                stage.response=std::make_pair(0u,stage.current);
             return true;
         }
-        if(!stage.subscribed||req->ordinal<=stage.seen)return true;
-        if(stage.pending||stage.handling||stage.response)return true; // one in-flight; never advance the retained original ordinal
-        stage.seen=req->ordinal;
+        if(!stage.subscribed||stage.seen==UINT32_MAX||req->ordinal!=stage.seen+1)return true;
+        if(stage.pending||stage.handling||(stage.response&&(stage.response->first||stage.response->second.status!=nd::Status::idle)))return true;
+        // A redundant idle queued by a retry may be superseded, but not a
+        // real ordinal or offer. Record the original request before any
+        // result; it remains scoped until the exact fresh-ACK reply queues.
+        if(stage.response)stage.response.reset();
+        stage.seen=req->ordinal;stage.receipt_request=*req;
+        if(!ack||!exact_ack){
+            const auto status=stage.current.status==nd::Status::recovery?nd::Status::recovery:nd::Status::stale;
+            stage.current={status,{},{},{},{},{}};stage.response=std::make_pair(req->ordinal,stage.current);return true;
+        }
         const auto inventory=sleep_blocks_host(p)?std::optional<nd::Status>(nd::Status::stale):dialogue_inventory_block_host(p);
         if(stage.current.status==nd::Status::recovery||inventory){
             // Return the exact rejected ordinal; never queue old input to
@@ -178,20 +207,25 @@ bool service_native_guest_dialogue(const ENetEvent& e,const std::uint8_t* d,std:
         stage.pending=*req;stage.request_at=now;return true;
     }
     if(e.peer!=remote||!native_guest_dialogue_subscribed)return true;
-    const auto current=guest_role_scope(now);const auto latest=native_guest_role_mirror.view();
-    if(!current||!latest||!native_guest_role_ack||now-native_guest_role_received>=native_guest_view_ttl)return true;
-    auto owned=[&](const nr::Frame& ack){return nr::follows(ack.scope,*current)&&ack.solved.role==latest->solved.role&&ack.sequence<=native_guest_role_ack;};
+    // A reliably delivered historical receipt must not vanish because a
+    // display source is briefly stale. Exact same retained owner only; the
+    // UI and every new input independently require a CURRENT acknowledged
+    // role. Optional speech events still use their original fresh scope.
     if(auto reply=nd::wire::reply(d,n)){
-        if(!owned(reply->ack)||(native_guest_dialogue_reply&&reply->sequence<=native_guest_dialogue_reply->sequence))return true;
+        if(!action_guest_retained(reply->ack)||(native_guest_dialogue_reply&&reply->sequence<=native_guest_dialogue_reply->sequence))return true;
         if(reply->request){
-            if(!native_guest_dialogue_outstanding||reply->request!=native_guest_dialogue_outstanding->ordinal)return true;
+            if(!native_guest_dialogue_outstanding||reply->request!=native_guest_dialogue_outstanding->ordinal||
+               !nd::receipt_ack_follows(native_guest_dialogue_outstanding->ack,reply->ack))return true;
             if(!native_guest_dialogue_before||!nd::follows_request(*native_guest_dialogue_outstanding,*native_guest_dialogue_before,reply->value))return false;
             native_guest_dialogue_outstanding.reset();native_guest_dialogue_before.reset();
-        }else if(reply->value.status!=nd::Status::idle)return false;
+        }else{
+            if(reply->value.status!=nd::Status::idle)return false;
+            if(native_guest_dialogue_outstanding)return true; // idle must not supersede pending real choice
+        }
         native_guest_dialogue_reply=std::move(reply);native_guest_dialogue_received=now;return true;
     }
     if(auto event=nd::wire::event(d,n)){
-        if(!owned(event->ack)||event->sequence<=native_guest_dialogue_event_seq)return true;
+        if(!action_guest_owns(event->ack,now)||event->sequence<=native_guest_dialogue_event_seq)return true;
         native_guest_dialogue_event_seq=event->sequence;
         if(native_guest_dialogue_guest_events.size()>=8)native_guest_dialogue_guest_events.pop_front();
         native_guest_dialogue_guest_events.push_back(std::move(*event));return true;

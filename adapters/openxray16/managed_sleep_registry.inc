@@ -45,9 +45,15 @@ std::optional<SleepPrepared> sleep_prepare(const Lease& lease,std::uint8_t hours
     if(!row||!sleep_effect_clear(*row)||!bag||!bag->wounds||!bag->metabolism||!bag->wounds->rows.empty()||bag->wounds->bleeding||
        bag->metabolism->radiation_bits||!row->participant->prepare_sleep(step,hours,before_game))return {};
     row=sleep_reborrow(h,lease,exact);
-    if(!row||!sleep_effect_clear(*row))return {};
-    if(!hold)row->participant->cancel_sleep();
-    return SleepPrepared{exact,step,*bag};
+    if(!row||!sleep_effect_clear(*row)){(void)sleep_cancel_prepared(lease,exact);return {};}
+    // The local non-mutating plan exists now. Do not lose it if constructing
+    // the complete private-state receipt throws or the post-check refused.
+    try{
+        SleepPrepared result{exact,step,*bag};
+        if(!hold)row->participant->cancel_sleep();
+        return result;
+    }catch(...){(void)sleep_cancel_prepared(lease,exact);return {};}
+
 }
 bool sleep_commit(const Lease& lease,const SleepPrepared& prepared,u64 before_game,u64 after_game){
     auto* row=sleep_row(lease);if(!row||!sleep_effect_clear(*row)||!row->actor||!sleep_scope(*row).same(prepared.scope))return false;
@@ -87,9 +93,23 @@ bool sleep_post_clock_current(const Lease& lease,const managed_sleep::Scope& exa
     }
     return false;
 }
-void sleep_cancel_prepared(const Lease& lease,const managed_sleep::Scope& exact)noexcept{
-    for(auto& row:rows_)if(row&&row->lease.same_lifetime(lease)&&row->managed&&row->participant&&sleep_scope(*row).same(exact))
-        row->participant->cancel_sleep();
+bool sleep_cancel_prepared(const Lease& lease,const managed_sleep::Scope& exact)noexcept{
+    if(thread_!=std::this_thread::get_id())return false;
+    // Retired local role destroys its read-only plan. A still-live old role
+    // can discard that plan by exact weak lifetime and world identity alone;
+    // no new body capture, solved-pose/ACK authority, stock mutation or mint.
+    if(!exact.role.alive())return true;
+    for(auto& row:rows_)if(row&&row->managed&&row->participant&&row->managed->role_life.mark().same(exact.role)){
+        const auto actual=sleep_scope(*row);
+        if(actual.epoch!=exact.epoch||actual.level!=exact.level||actual.scene!=exact.scene||actual.load!=exact.load||
+           actual.generation!=exact.generation||row->lease.session()!=lease.session()||row->lease.world()!=lease.world()||
+           !bootstrap::same(row->lease.offer(),lease.offer())||(lease.alive()&&!row->lease.same_lifetime(lease)))return false;
+        // A dead lease can coexist briefly with the old still-live native
+        // role during teardown. The exact weak ROLE identity and original
+        // value-only world/offer still name that read-only plan uniquely.
+        row->participant->cancel_sleep();return true;
+    }
+    return !exact.role.alive();
 }
 std::optional<std::uint64_t> sleep_request(const Lease& lease,std::uint8_t hours){return endpoint_.request_native_party_sleep(lease,hours);}
 std::optional<native_party_sleep::Vote> sleep_vote(const Lease& lease,std::uint64_t ticket)const{return endpoint_.native_party_sleep_vote(lease,ticket);}

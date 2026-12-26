@@ -11,7 +11,8 @@ assert 'native_guest_dialogue_deferred(' in end and 'complete_native_guest_dialo
 assert 'nd::same_request(d.deferred->request,request)' in end
 assert 'native_guest_dialogue_outstanding.reset()' not in end  # timeout never unlocks a second item mutation
 assert 'reply->request!=native_guest_dialogue_outstanding->ordinal' in impl and 'native_guest_dialogue_outstanding.reset()' in impl
-assert impl.index('stage.pending||stage.handling||stage.response')<impl.index('stage.seen=req->ordinal')
+# Only a duplicate disposable idle can be superseded, never an actual pending/deferred receipt.
+assert impl.index('stage.pending||stage.handling||(stage.response&&(stage.response->first||stage.response->second.status!=nd::Status::idle))')<impl.index('stage.seen=req->ordinal')
 assert 'finish_native_guest_dialogue' in impl and 'nd::follows_request(request,before,result)' in impl
 assert 'd.current==before' in impl and 'd.seen==request.ordinal' in impl
 assert 'request.verb==nd::Verb::choose' in impl and 'd.deferred.reset()' in impl

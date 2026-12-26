@@ -30,5 +30,9 @@ std::optional<std::vector<PreparedParticipant>> sync_prepared_guest_transport(co
 bool release_prepared_guest_transport(const native_guest_transport::Fence::Ticket&,const lifetime::Mark&) noexcept;
 std::optional<personal::Binding> current_prepared_guest_transport(const native_guest_transport::Fence::Ticket&,
     const lifetime::Mark&,const observer_control::Lease&) noexcept;
+// Negative-only resolution of the EXACT old sleep ticket. Unlike a new
+// gameplay permission this cannot require a current solved pose or ACK.
+// True means the old ballot is no longer active (or its Endpoint is gone).
+bool cancel_native_sleep_vote(const observer_control::Lease&,std::uint64_t session,std::uint64_t ticket) noexcept;
 #endif
 }

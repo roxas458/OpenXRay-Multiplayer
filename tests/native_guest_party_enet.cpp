@@ -427,10 +427,15 @@ int main(int argc,char** argv)try{
     wait("Raven stale request",[&]{pump();return b->ep.submit_native_guest_action(*b->offer,raven,b->grant,*b->local,na::Verb::use_medkit);});
     wait("Raven definitive stale receipt",[&]{pump();const auto value=action_view(*b);return value&&value->status==na::Status::stale;});
     CHECK(!host.handle_native_guest_action(*b->lease,consume)&&action_view(*b)->capabilities==na::box_caps);
-    CHECK(host.enable_native_guest_dialogue_host());
-    wait("both subscribe OV7",[&]{pump();const bool x=a->ep.subscribe_native_guest_dialogue(*a->offer,fox,a->grant,*a->local);
+    wait("OV7 subscription before host provider",[&]{pump();const bool x=a->ep.subscribe_native_guest_dialogue(*a->offer,fox,a->grant,*a->local);
         const bool y=b->ep.subscribe_native_guest_dialogue(*b->offer,raven,b->grant,*b->local);return x&&y;});
-    wait("both idle",[&]{pump();return a->ep.native_guest_dialogue_view(*a->offer,fox,a->grant,*a->local)&&b->ep.native_guest_dialogue_view(*b->offer,raven,b->grant,*b->local);});
+    const auto before_dialogue_enable=steady_clock::now()+milliseconds(450);
+    while(steady_clock::now()<before_dialogue_enable){pump();std::this_thread::sleep_for(milliseconds(2));}
+    CHECK(!a->ep.native_guest_dialogue_view(*a->offer,fox,a->grant,*a->local)&&!b->ep.native_guest_dialogue_view(*b->offer,raven,b->grant,*b->local));
+    CHECK(host.enable_native_guest_dialogue_host());
+    wait("OV7 same role subscription retry",[&]{pump();(void)a->ep.subscribe_native_guest_dialogue(*a->offer,fox,a->grant,*a->local);
+        (void)b->ep.subscribe_native_guest_dialogue(*b->offer,raven,b->grant,*b->local);
+        return a->ep.native_guest_dialogue_view(*a->offer,fox,a->grant,*a->local)&&b->ep.native_guest_dialogue_view(*b->offer,raven,b->grant,*b->local);});
     nd::Contact contact{41,npc.story,npc.id,npc.name};
     wait("fox begin",[&]{pump();return a->ep.submit_native_guest_dialogue(*a->offer,fox,a->grant,*a->local,nd::Verb::begin,0,0);});
     wait("fox offer",[&]{pump();return host.handle_native_guest_dialogue(*a->lease,[&](const nd::Accepted& intent){
