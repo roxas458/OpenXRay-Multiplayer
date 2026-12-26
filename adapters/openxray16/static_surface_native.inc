@@ -897,13 +897,21 @@ public:
                 // the bounded candidate/session retry, never reuse the token.
                 reset_attempt();return;
             }
-            // The one-use retry has been consumed. The existing surface
-            // queue verifies all native preconditions again, then creates
-            // only its restricted stock CLevel. Never retry a failed load.
+            // This exact Probe attempt is reserved, but the stock surface
+            // queue independently rechecks authority and committed manifest.
+            // Its clean false path precedes pending.emplace and KERNEL:start:
+            // the host may have saved/changed map during this last check.
+            // Burn the old Ticket, not the whole bounded rejoin opportunity.
+            // Once a queue was actually accepted (or threw), never retry an
+            // uncertain native load; the ordinary teardown owns that path.
             const bool queued=queue(std::move(ticket),*asset);
-            cancel();
-            if(queued)Msg("OXRMP: current host snapshot verified; reopening the guest frontend with a new pairing");
-            else Msg("OXRMP: automatic rejoin queue refused; use the cooperative menu");
+            if(!retry_.queue_result(queued)){fail();return;}
+            if(queued){
+                cancel();
+                Msg("OXRMP: current host snapshot verified; reopening the guest frontend with a new pairing");
+            }else{
+                reset_attempt();if(retry_.global_exhausted())fail();
+            }
             return;
         }
         if(now<check_at_)return;

@@ -56,6 +56,26 @@ int main(){
     const auto multi=p::encode(*fox,{2,two});CHECK(multi[at+p::row_bytes]==2&&p::decode(*fox,multi)->state==two);
     malformed=multi;const auto ext=at+p::row_bytes;malformed[ext+p::condition_header_bytes+p::condition_row_bytes]=1;CHECK(!p::decode(*fox,repair(malformed))); // duplicate exact row ID
     CHECK(!pending_inventory::legacy_state(precise)&&!p::retains_condition_knowledge(precise,old));
+    // V7 exact native owned novice-jacket wear: independent from the V6
+    // physiology image. Old profiles without this gear keep byte-identical
+    // formats, and no new known wear can be smuggled into V4/V5/V6.
+    auto jacket=precise;jacket.items.push_back({6,p::Kind::jacket,1,1000,0});
+    const auto pristine=p::encode(*fox,{2,jacket});CHECK(pristine[4]==4);
+    CHECK(p::exact_jacket_condition(jacket.items.back(),.9999f));
+    CHECK(jacket.items.back().condition==1000&&p::condition_value(jacket.items.back())==.9999f&&pending_inventory::managed_state(jacket));
+    CHECK(!managed_supply::jacket_recipe::item(jacket.items.back())&&managed_supply::jacket_recipe::owned_item(jacket.items.back()));
+    CHECK(!managed_supply::world_drop::project_jacket(jacket)&&!pending_inventory::legacy_state(jacket));
+    const auto v7=p::encode(*fox,{2,jacket});CHECK(v7[4]==7&&v7[7]==0&&p::decode(*fox,v7)->state==jacket&&p::encode(*fox,*p::decode(*fox,v7))==v7);
+    CHECK(!p::decode(*raven,v7));auto disguised=v7;disguised[4]=4;CHECK(!p::decode(*fox,repair(disguised)));
+    auto noncanonical=v4;noncanonical[4]=7;CHECK(!p::decode(*fox,repair(noncanonical)));
+    auto jacket_v6=jacket;jacket_v6.wounds=both_metabolism.wounds;jacket_v6.metabolism=both_metabolism.metabolism;jacket_v6.psy_health_bits=managed_metabolism::capture_psy(.421875f);
+    const auto full_v7=p::encode(*fox,{2,jacket_v6});CHECK(full_v7[4]==7&&full_v7[7]==7&&p::decode(*fox,full_v7)->state==jacket_v6);
+    for(auto invalid:{2u,4u,5u,6u,8u}){auto flags=full_v7;flags[7]=static_cast<std::uint8_t>(invalid);CHECK(!p::decode(*fox,repair(flags)));}
+    for(const auto* blob:{&v7,&full_v7})for(std::size_t n=0;n<blob->size();++n)CHECK(!p::decode(*fox,{blob->begin(),blob->begin()+n}));
+    auto damaged_missing=jacket;damaged_missing.items.back().condition_bits.reset();CHECK(!p::retains_condition_knowledge(jacket,damaged_missing));
+    auto bad_jacket=jacket;bad_jacket.items.back().condition_bits=0x80000000u;CHECK(!p::valid(bad_jacket));
+    bad_jacket=jacket;bad_jacket.items.back().condition=999;CHECK(!p::valid(bad_jacket));
+    bad_jacket=jacket;bad_jacket.outfit=6;CHECK(!pending_inventory::managed_state(bad_jacket)); // slot is deliberately NOT admitted by this wear prerequisite
     // Same exact owner-carried item: R/T/Y change rounds, reserve or hand,
     // never its condition and never grant a second item on re-enrollment.
     const auto r=rl::project(precise);CHECK(r&&r->after.items.front().condition_bits==precise.items.front().condition_bits&&r->after.items.front().rounds==8&&!rl::project(r->after));

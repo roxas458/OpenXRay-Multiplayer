@@ -22,7 +22,7 @@ inline unsigned managed_carry_units(const personal::State& state) noexcept{
     unsigned units=0;for(const auto& row:state.items)units+=managed_unit_count(row);return units;
 }
 // Actual managed StockRuck only: ordinary supplies, at most one native PM
-// one passive native ammo box and one passive pristine novice outfit. `hand` is the PM's stable personal row ID,
+// one passive native ammo box and one passive novice outfit (pristine or actual exact wear). `hand` is the PM's stable personal row ID,
 // never a stock network ID or a requested action. Native capture/restore
 // must independently prove the exact protected stock pistol slot and item.
 // This value predicate alone is not equip permission. The native provider
@@ -38,7 +38,7 @@ inline bool managed_state(const personal::State& state) {
         }else if(item.kind==personal::Kind::ammo9x18){
             if(++passive_ammo>1||item.count>64)return false;
         }else if(item.kind==personal::Kind::jacket){
-            if(++passive_jacket>1||!managed_supply::jacket_recipe::item(item))return false;
+            if(++passive_jacket>1||!managed_supply::jacket_recipe::owned_item(item))return false;
         }else if(item.kind==personal::Kind::echo){
             if(++passive_echo>1||!managed_supply::echo_recipe::item(item))return false;
             matching_detector=matching_detector||item.id==state.detector;

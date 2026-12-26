@@ -9,8 +9,8 @@
 using namespace oxrmp;
 namespace test {
 std::uint64_t clock_ms=1000;
-unsigned probes{},file_checks{},asset_checks{},queues{};
-bool bytes_ready=false,assets_ready=false,map_ready=true;
+unsigned probes{},file_checks{},asset_checks{},queues{},queue_attempts{};
+bool bytes_ready=false,assets_ready=false,map_ready=true,queue_ready=true;
 std::optional<bootstrap::Offer> current_offer;
 std::string queued_level;
 }
@@ -37,7 +37,7 @@ public:
     party_profile::World world()const{return {{11,12},{15,16}};}
     const bootstrap::Offer& offer()const{return live_;}
     bool authorize_rejoin(managed_rejoin::Retry& retry,const dropin_local::Manifest& expected,std::uint64_t now){
-        return retry.source()&&managed_rejoin::durable_returning(*retry.source(),expected)&&retry.complete(expected,live_,now);
+        return retry.source()&&managed_rejoin::durable_returning(*retry.source(),expected)&&retry.reserve_queue(expected,live_,now);
     }
 };
 }
@@ -92,6 +92,7 @@ public:
 namespace oxrmp::static_surface {
 bool queue(std::unique_ptr<Ticket> ticket,const world_asset::Match&){
     if(!ticket)return false;
+    ++test::queue_attempts;if(!test::queue_ready)return false; // no pending scene/event
     ++test::queues;test::queued_level=ticket->offer().target.adapter;return true;
 }
 /*NATIVE_RUNNER*/
@@ -182,5 +183,23 @@ int main(){
     test::clock_ms+=managed_rejoin::retry_ms;runner.tick();runner.tick();runner.tick();runner.tick();runner.tick();
     CHECK(test::queues==2&&test::queued_level==next.adapter);
     runner.tick();CHECK(test::queues==2);
+    // The final actual surface queue can cleanly refuse an otherwise
+    // verified Ticket because a new host save is being committed. No native
+    // scene was queued: keep the current bounded auto retry, discard the
+    // exact consumed Probe and wait for an independently verified successor.
+    const auto previously_queued=test::queues,attempted=test::queue_attempts;
+    test::queue_ready=false;runner.arm(*origin);
+    for(int n=0;n<6;++n)runner.tick();
+    CHECK(test::queue_attempts==attempted+1&&test::queues==previously_queued);
+    test::queue_ready=true;test::clock_ms+=managed_rejoin::retry_ms;
+    for(int n=0;n<6;++n)runner.tick(); // old exact Probe token still stale, even if queue wouldn't refuse now
+    CHECK(test::queue_attempts==attempted+1&&test::queues==previously_queued);
+    auto later_map=profile;later_map.adapter="openxray16:pripyat";const auto later=publish(later_map,73,1);
+    const auto later_group=store.load_checkpoint(later_map,*campaign,{later.base.level,later.base.receipt,later.base.byte_count});
+    CHECK(later_group.members.size()==1&&later_group.members.front().state==saved);
+    test::clock_ms+=managed_rejoin::retry_ms;
+    for(int n=0;n<6;++n)runner.tick();
+    CHECK(test::queue_attempts==attempted+2&&test::queues==previously_queued+1&&test::queued_level==later_map.adapter);
+    runner.tick();CHECK(test::queues==previously_queued+1);
     std::cout<<"NATIVE_MANAGED_REJOIN_RUNNER_OK actual coordinator: teardown, stale token, live same-base/cancel, fresh file+asset and same new map, no duplicate queue\n";
 }

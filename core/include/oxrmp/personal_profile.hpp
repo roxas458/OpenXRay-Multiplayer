@@ -38,7 +38,7 @@ struct Item {
     Kind kind{};
     std::uint16_t count{},condition{}; // 0..1000 (wear); stackables must be pristine
     std::uint8_t rounds{}; // loaded PM rounds, not included in loose ammunition count
-    // Actual PM stock wear may change by less than one displayed permille.
+    // Actual PM or novice jacket stock wear may change by less than one displayed permille.
     // Legacy V1..V3 values are quantized and never imply exact native bits.
     std::optional<std::uint32_t> condition_bits{};
 };
@@ -55,9 +55,9 @@ inline std::optional<std::uint16_t> condition_permille(std::uint32_t word) noexc
     return static_cast<std::uint16_t>(std::lround(managed_wound::value(word)*1000.f));
 }
 // Exact known value only; absent is not a native observation. Reject a word
-// inconsistent with the existing UI projection or on a non-PM item.
+// inconsistent with the existing UI projection or on unsupported gear.
 inline std::optional<float> condition_value(const Item& row) noexcept{
-    if(row.kind!=Kind::pm||row.count!=1||!row.condition_bits)return {};
+    if((row.kind!=Kind::pm&&row.kind!=Kind::jacket)||row.count!=1||!row.condition_bits)return {};
     const auto projected=condition_permille(*row.condition_bits);
     if(!projected||*projected!=row.condition)return {};
     return managed_wound::value(*row.condition_bits);
@@ -73,6 +73,14 @@ inline std::optional<float> condition_float(const Item& row) noexcept{
 // readback; not a durability or mutation permission by itself.
 inline bool exact_pm_condition(Item& row,float actual) noexcept{
     if(row.kind!=Kind::pm||row.count!=1)return false;
+    const auto word=condition_word(actual);if(!word)return false;
+    const auto projected=condition_permille(*word);if(!projected)return false;
+    row.condition=*projected;row.condition_bits=*word;return true;
+}
+// The only new exact-wear catalog row: one actual native novice jacket.
+// This helper does not grant, equip or repair the item.
+inline bool exact_jacket_condition(Item& row,float actual) noexcept{
+    if(row.kind!=Kind::jacket||row.count!=1||row.rounds)return false;
     const auto word=condition_word(actual);if(!word)return false;
     const auto projected=condition_permille(*word);if(!projected)return false;
     row.condition=*projected;row.condition_bits=*word;return true;
@@ -189,7 +197,15 @@ inline std::uint32_t check(const Bytes& b,std::size_t n){
 inline Bytes encode(const Binding& key,const Record& r){
     if(!r.revision||!valid(r.state)||key.manifest().empty()||key.manifest().size()>128)return {};
     const auto precise=static_cast<unsigned>(std::count_if(r.state.items.begin(),r.state.items.end(),[](const auto& i){return i.condition_bits.has_value();}));
-    Bytes b{'O','P','R','F',static_cast<std::uint8_t>(r.state.psy_health_bits?6:r.state.metabolism?5:precise?4:r.state.wounds?3:r.state.money?2:1),static_cast<std::uint8_t>(key.manifest().size()),static_cast<std::uint8_t>(r.state.items.size()),static_cast<std::uint8_t>((precise||r.state.metabolism)&&r.state.wounds?1:0)};
+    // V7 is required solely when exact novice-jacket wear exists. Its
+    // independent physiology flags preserve unknown fields as unknown; the
+    // actual same-bag pre-body witness need not invent V6 condition data.
+    // All previous V1-V6 bytes remain identical for all previously valid rows.
+    const bool jacket_wear=std::any_of(r.state.items.begin(),r.state.items.end(),[](const auto& i){return i.kind==Kind::jacket&&i.condition_bits.has_value();});
+    const auto version=static_cast<std::uint8_t>(jacket_wear?7:r.state.psy_health_bits?6:r.state.metabolism?5:precise?4:r.state.wounds?3:r.state.money?2:1);
+    const auto flags=static_cast<std::uint8_t>(jacket_wear?((r.state.wounds?1u:0u)|(r.state.metabolism?2u:0u)|(r.state.psy_health_bits?4u:0u)):
+        ((precise||r.state.metabolism)&&r.state.wounds?1u:0u));
+    Bytes b{'O','P','R','F',version,static_cast<std::uint8_t>(key.manifest().size()),static_cast<std::uint8_t>(r.state.items.size()),flags};
     for(const auto& id:{key.campaign(),key.player()})for(auto v:id)detail::put(b,v,8);
     b.insert(b.end(),key.manifest().begin(),key.manifest().end());
     detail::put(b,r.revision,4);
@@ -219,8 +235,11 @@ inline Bytes encode(const Binding& key,const Record& r){
 }
 inline std::optional<Record> decode(const Binding& key,const Bytes& b){
     if(b.size()<fixed_bytes||b.size()>max_bytes||b[0]!='O'||b[1]!='P'||b[2]!='R'||b[3]!='F'||
-       (b[4]!=1&&b[4]!=2&&b[4]!=3&&b[4]!=4&&b[4]!=5&&b[4]!=6)||!b[5]||b[5]>128||b[5]!=key.manifest().size()||b[6]>capacity||(b[4]<4&&b[7])||b[7]>1||(b[4]>=5&&b[7]!=1))return {};
-    const bool known=b[4]>=2,metabolism_known=b[4]>=5,psy_known=b[4]==6,precise=b[4]>=4,wound_known=b[4]==3||(precise&&b[7]);
+       (b[4]!=1&&b[4]!=2&&b[4]!=3&&b[4]!=4&&b[4]!=5&&b[4]!=6&&b[4]!=7)||!b[5]||b[5]>128||b[5]!=key.manifest().size()||b[6]>capacity||(b[4]<4&&b[7])||
+       (b[4]<7&&(b[7]>1||(b[4]>=5&&b[7]!=1)))||(b[4]==7&&(b[7]>7||((b[7]&2)&&!(b[7]&1))||((b[7]&4)&&!(b[7]&2)))))return {};
+    const bool jacket_version=b[4]==7;
+    const bool known=b[4]>=2,metabolism_known=jacket_version?bool(b[7]&2):b[4]>=5,
+        psy_known=b[4]==6||(jacket_version&&bool(b[7]&4)),precise=b[4]>=4,wound_known=b[4]==3||(precise&&bool(b[7]&1));
     std::size_t base_size=fixed_bytes+(known?currency_bytes:0)+b[5]+row_bytes*b[6];
     if(precise){
         if(b.size()<base_size+condition_header_bytes)return {};
@@ -256,15 +275,18 @@ inline std::optional<Record> decode(const Binding& key,const Bytes& b){
         Item entry;entry.id=u16();entry.kind=static_cast<Kind>(detail::get(b,pos,1));entry.count=u16();
         entry.condition=u16();entry.rounds=static_cast<std::uint8_t>(detail::get(b,pos,1));r.state.items.push_back(entry);
     }
+    bool jacket_wear=false;
     if(precise){
         const auto count=static_cast<unsigned>(detail::get(b,pos,1));std::uint16_t previous=0;
         for(unsigned n=0;n<count;++n){
             const auto id=u16();if(id<=previous)return {};
             const auto item=std::find_if(r.state.items.begin(),r.state.items.end(),[&](const Item& row){return row.id==id;});
-            if(item==r.state.items.end()||item->kind!=Kind::pm||item->condition_bits)return {};
+            if(item==r.state.items.end()||(item->kind!=Kind::pm&&(!jacket_version||item->kind!=Kind::jacket))||item->condition_bits)return {};
+            if(item->kind==Kind::jacket)jacket_wear=true;
             item->condition_bits=static_cast<std::uint32_t>(detail::get(b,pos,4));previous=id;
         }
     }
+    if(jacket_wear!=jacket_version)return {}; // canonical V7 only, never reinterpret older wear rows
     if(metabolism_known){
         Metabolism m;
         m.satiety_bits=static_cast<std::uint32_t>(detail::get(b,pos,4));m.radiation_bits=static_cast<std::uint32_t>(detail::get(b,pos,4));

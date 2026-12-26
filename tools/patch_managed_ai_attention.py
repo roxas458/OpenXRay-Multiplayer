@@ -99,7 +99,18 @@ public:
     // object pointer outlives the exact host-owned borrow.
     oxrmp::managed_ai_attention_native::ShotPermit m_oxrmp_managed_fire{};
 public:
-    void OXRMP_ManagedFire(const oxrmp::managed_ai_attention_native::ShotPermit& shot) noexcept {m_oxrmp_managed_fire=shot;}''')])
+    bool OXRMP_ManagedFire(const oxrmp::managed_ai_attention_native::ShotPermit& shot) noexcept
+    {
+        if(!shot.active()||shot.spent)return false;
+        // A duplicate stock CMD_START must not refresh/spend the same
+        // outstanding marker. Wait for the real idle state to retire it.
+        if(m_oxrmp_managed_fire.active())
+            return !m_oxrmp_managed_fire.spent&&m_oxrmp_managed_fire.same_source(shot)&&
+                u32(shot.issued-m_oxrmp_managed_fire.issued)<=250;
+        if(GetState()!=eIdle||GetNextState()!=eIdle)return false;
+        m_oxrmp_managed_fire=shot;
+        return true;
+    }''')])
     edit('WeaponMagazined.cpp',[
         (b'void CWeaponMagazined::net_Destroy() { inherited::net_Destroy(); }',b'void CWeaponMagazined::net_Destroy() { m_oxrmp_managed_fire={}; inherited::net_Destroy(); }'),
         (b'void CWeaponMagazined::switch2_Idle()\n{',b'''void CWeaponMagazined::switch2_Idle()
@@ -128,6 +139,11 @@ public:
                 {
                     m_oxrmp_managed_fire={};m_bFireSingleShot=false;StopShooting();SwitchState(eIdle);return;
                 }
+                // The exact authorized original trigger is consumed even
+                // if the subsequent real stock misfire condition declines.
+                // Keep its marker active until idle so another loop round
+                // cannot silently become an unrelated ordinary shot.
+                m_oxrmp_managed_fire.spent=true;
             }
             if (CheckForMisfire())
             {

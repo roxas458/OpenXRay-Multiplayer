@@ -663,9 +663,26 @@ int main(int argc,char** argv)try{
     wait("one deliberate guest consent",[&]{pump();return a->ep.answer_native_party_sleep(*a->offer,fox,a->grant,*a->local,*ticket,true);});
     wait("owner consumes consent exactly once",[&]{pump();return host.native_party_sleep_vote(*a->lease,*ticket)==sl::Vote::consented&&host.begin_native_party_sleep(*a->lease,*ticket);});
     CHECK(!host.begin_native_party_sleep(*a->lease,*ticket)&&host.native_party_sleep_blocked(*a->lease));
+    // An ordinary new local connection is not part of this already reserved
+    // sleep. Even its pre-CONNECT handshake must not invalidate the actual
+    // sole-role proof needed between the native clock and wake callbacks.
+    CHECK(duplicate.connect_dropin(rp,profile,"127.0.0.1",true,true,true,false,true));
+    const auto joining_during_sleep=steady_clock::now()+milliseconds(1500);
+    while(steady_clock::now()<joining_during_sleep){
+        pump();CHECK(host.native_party_sleep_vote(*a->lease,*ticket)==sl::Vote::executing&&
+            !duplicate.dropin_offer()&&host.native_party_sleep_blocked(*a->lease));
+        std::this_thread::sleep_for(milliseconds(2));
+    }
+    duplicate.close();
     CHECK(!host.finish_native_party_sleep(old_lease,*ticket,true)&&host.finish_native_party_sleep(*a->lease,*ticket,true)&&!host.finish_native_party_sleep(*a->lease,*ticket,true));
     wait("guest sees genuine owner terminal receipt",[&]{pump();const auto v=sleep_view();return v&&v->ticket==*ticket&&v->vote==sl::Vote::committed;});
     CHECK(!host.native_party_sleep_blocked(*a->lease));
+    // Ordinary late join is available again after the actual owner's terminal
+    // receipt. No new actor is admitted or declared Ready by this fixture.
+    CHECK(duplicate.connect_dropin(rp,profile,"127.0.0.1",true,true,true,false,true));
+    wait("ordinary late join resumes after sleep",[&]{pump();return bool(duplicate.dropin_offer());});
+    CHECK(!duplicate.is_ready());duplicate.close();
+    wait("sole original managed owner after late join",[&]{pump();return host.native_guest_only_party_member(*a->lease);});
     CHECK(!host.set_native_guest_combat_host(old_lease,true));
     CHECK(host.enable_native_guest_action_host(na::weapon_caps));
     auto combat_pump=[&]{pump();(void)host.set_native_guest_combat_host(*a->lease,true);(void)host.set_native_guest_treatment_host(*a->lease,true);};

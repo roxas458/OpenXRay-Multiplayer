@@ -21,7 +21,12 @@ struct ShotPermit {
     std::uint64_t epoch{},birth{},incarnation{};
     std::uint32_t issued{};
     std::uint16_t guest{},npc{},weapon{};
+    bool spent{};
     bool active()const noexcept{return epoch&&birth&&incarnation;}
+    bool same_source(const ShotPermit& b)const noexcept{
+        return active()&&b.active()&&epoch==b.epoch&&birth==b.birth&&incarnation==b.incarnation&&
+            guest==b.guest&&npc==b.npc&&weapon==b.weapon;
+    }
 };
 WeaponGoal weapon_goal(CAI_Stalker&,CInventoryItem*) noexcept;
 bool permit_trigger(CAI_Stalker&,CInventoryItem*) noexcept;

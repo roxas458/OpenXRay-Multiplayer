@@ -106,10 +106,25 @@ int main(){
     Retry retry;CHECK(retry.arm(*source,100)&&retry.live(101));
     CHECK(!retry.arm(*source,101)&&!retry.live(100+timeout_ms));retry.clear();CHECK(!retry.live(102));
     CHECK(retry.arm(*source,200)&&retry.attempt(next,200)&&!retry.attempt(next,201)&&retry.attempt(next,200+retry_ms));
-    CHECK(retry.complete(next,offer(next,123,2),201+retry_ms)&&!retry.complete(travel,offer(travel,124,1),202+retry_ms));
+    CHECK(retry.reserve_queue(next,offer(next,123,2),201+retry_ms)&&retry.queue_result(true)&&!retry.reserve_queue(travel,offer(travel,124,1),202+retry_ms));
     CHECK(!retry.live(202+retry_ms));
-    CHECK(retry.arm(*source,5000)&&retry.attempt(old,5000)&&!retry.complete(old,initial,5001));
-    CHECK(retry.complete(old,same_live,5001)&&!retry.complete(old,same_live,5002));
+    CHECK(retry.arm(*source,5000)&&retry.attempt(old,5000)&&!retry.reserve_queue(old,initial,5001));
+    CHECK(retry.reserve_queue(old,same_live,5001)&&retry.queue_result(true)&&!retry.reserve_queue(old,same_live,5002));
+    // A verified offer can disappear between Ticket::authorize and the
+    // real queue's final stock/manifest checks. The rejected attempt burns
+    // that exact Probe, not the entire automatic recovery opportunity.
+    Retry queue_retry;CHECK(queue_retry.arm(*source,10000)&&queue_retry.attempt(old,10000));
+    CHECK(queue_retry.reserve_queue(old,same_live,10001));
+    CHECK(!queue_retry.reserve_queue(old,same_live,10002)&&!queue_retry.attempt(old,10000+retry_ms));
+    CHECK(queue_retry.queue_result(false)&&queue_retry.live(10003)&&!queue_retry.queue_result(true));
+    CHECK(!queue_retry.reserve_queue(old,same_live,10004)); // same spent attempt
+    CHECK(queue_retry.attempt(old,10000+retry_ms));
+    CHECK(!queue_retry.reserve_queue(old,same_live,10001+retry_ms)); // old exact token cannot return
+    auto fresh_probe=same_live;++fresh_probe.token.peer;++fresh_probe.token.serial;
+    CHECK(queue_retry.reserve_queue(old,fresh_probe,10002+retry_ms)&&queue_retry.queue_result(false));
+    CHECK(queue_retry.attempt(travel,10000+2*retry_ms));
+    CHECK(queue_retry.reserve_queue(travel,offer(travel,124,1),10001+2*retry_ms)&&queue_retry.queue_result(true));
+    CHECK(!queue_retry.live(10001+2*retry_ms)&&!queue_retry.queue_result(true));
     // Exhausting an old baseline while the native host is loading cannot
     // prevent the later committed map from getting a fresh bounded Probe.
     Retry long_retry;CHECK(long_retry.arm(*source,10000));
@@ -117,8 +132,8 @@ int main(){
     CHECK(long_retry.candidate_exhausted()&&!long_retry.global_exhausted());
     const auto later=10000+120000;
     CHECK(!long_retry.attempt(old,later)&&long_retry.attempt(travel,later));
-    CHECK(!long_retry.attempt(old,later+retry_ms)&&!long_retry.complete(old,same_live,later));
-    CHECK(long_retry.complete(travel,offer(travel,124,1),later+1));
+    CHECK(!long_retry.attempt(old,later+retry_ms)&&!long_retry.reserve_queue(old,same_live,later));
+    CHECK(long_retry.reserve_queue(travel,offer(travel,124,1),later+1)&&long_retry.queue_result(true));
     Retry invalid;CHECK(invalid.arm(*source,10000)&&invalid.nominate(next));
     invalid.reject_candidate(next);CHECK(!invalid.attempt(next,later)&&invalid.nominate(travel));
     CHECK(!invalid.attempt(next,later)&&invalid.attempt(travel,later));

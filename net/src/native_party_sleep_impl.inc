@@ -10,6 +10,30 @@ bool sleep_only_socket(ENetPeer* peer)const{
     }
     return found;
 }
+// Reserve only the already-admitted, exact sole live native owner during
+// its existing host ticket. New ordinary joins must wait until the ticket
+// finishes/cancels, rather than invalidate the original native clock/wake
+// postconditions. This is not a relaxation of sleep_only_socket, admission
+// authority for the old owner, or a new barrier on the general game world.
+ENetPeer* sleep_admission_owner(Clock::time_point now)const{
+    namespace ns=native_party_sleep;
+    if(!server||!host||probes.size()!=1||!members.empty())return nullptr;
+    const auto& row=*probes.begin();
+    if(!row.first||row.first->state!=ENET_PEER_STATE_CONNECTED||!row.second.control||!row.second.control->lease.alive()||
+       !ns::active(row.second.control->native_guest.sleep.ballot.current(now))||!host_role_live(row.first,row.second,now))return nullptr;
+    return row.first;
+}
+void discard_sleep_handshakes(Clock::time_point now,ENetPeer* in_service=nullptr){
+    const auto owner=sleep_admission_owner(now);if(!owner)return;
+    // ENet can expose ACKNOWLEDGING_CONNECT / CONNECTION_PENDING before
+    // dispatching CONNECT. Reset only unadmitted slots, never an existing
+    // Probe or the current event (its normal service owns packet cleanup).
+    for(std::size_t n=0;n<host->peerCount;++n){
+        auto* peer=&host->peers[n];
+        if(peer!=owner&&peer!=in_service&&peer->state!=ENET_PEER_STATE_DISCONNECTED&&probes.find(peer)==probes.end())
+            enet_peer_disconnect_now(peer,0);
+    }
+}
 std::optional<native_guest_role::Frame> sleep_host_ack(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
     return sleep_only_socket(peer)?quest_marker_host_ack(peer,p,now):std::nullopt;
 }

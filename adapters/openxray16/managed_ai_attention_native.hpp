@@ -12,6 +12,13 @@
 #include "WeaponPM.h"
 #include "WeaponFORT.h"
 #include "WeaponHPSA.h"
+#include "WeaponWalther.h"
+#include "WeaponUSP45.h"
+#include "WeaponLR300.h"
+#include "WeaponVal.h"
+#include "WeaponVintorez.h"
+#include "xrMaterialSystem/GameMtlLib.h"
+#include <algorithm>
 #include "xrServerEntities/clsid_game.h"
 #include "xrServerEntities/xrServer_Objects_ALife_Items.h"
 #include "Include/xrRender/Kinematics.h"
@@ -171,28 +178,54 @@ std::uint64_t source_incarnation(CAI_Stalker& npc){
     const auto source=campaign_native::HostAgentSource::bind(*g_actor);
     return source?current_incarnation(npc,true,*source):0;
 }
-CWeaponMagazined* stock_pistol(CAI_Stalker& npc,CInventoryItem* item){
+CWeaponMagazined* stock_managed_weapon(CAI_Stalker& npc,CInventoryItem* item){
     if(!item||!allowed_world()||!idle(npc)||item!=npc.best_weapon()||item->m_pInventory!=&npc.inventory())return nullptr;
     auto* weapon=smart_cast<CWeaponMagazined*>(item);if(!weapon||weapon->H_Parent()!=&npc||!weapon->getReady()||weapon->getDestroy()||
        weapon->ID()==UINT16_MAX||Level().Objects.net_Find(weapon->ID())!=weapon)return nullptr;
     const auto cls=weapon->GetClassId();
-    // Closed native factory pistols, whose single-shot animation uses the
-    // exact stock CWeaponMagazined::state_Fire loop. No generic weapon,
-    // launcher, grenade mode, melee action or client-supplied selection.
+    // Exact direct native factory classes inheriting the same original
+    // CWeaponMagazined::state_Fire loop. No generic magazine class,
+    // launcher, grenade/special mode, or peer-supplied weapon selection.
     if(!((cls==CLSID_OBJECT_W_PM&&typeid(*weapon)==typeid(CWeaponPM))||
          (cls==CLSID_OBJECT_W_FORT&&typeid(*weapon)==typeid(CWeaponFORT))||
-         (cls==CLSID_OBJECT_W_HPSA&&typeid(*weapon)==typeid(CWeaponHPSA))))return nullptr;
+         (cls==CLSID_OBJECT_W_HPSA&&typeid(*weapon)==typeid(CWeaponHPSA))||
+         (cls==CLSID_OBJECT_W_WALTHER&&typeid(*weapon)==typeid(CWeaponWalther))||
+         (cls==CLSID_OBJECT_W_USP45&&typeid(*weapon)==typeid(CWeaponUSP45))||
+         (cls==CLSID_OBJECT_W_LR300&&typeid(*weapon)==typeid(CWeaponLR300))||
+         (cls==CLSID_OBJECT_W_VAL&&typeid(*weapon)==typeid(CWeaponVal))||
+         (cls==CLSID_OBJECT_W_VINTOREZ&&typeid(*weapon)==typeid(CWeaponVintorez)))||weapon->IsGrenadeLauncherAttached())return nullptr;
     const auto source=campaign_native::HostAgentSource::bind(*g_actor);
     if(!source||!source->owns(npc,true)||!source_incarnation(npc))return nullptr;
+    const auto* sender=source->host.ID_to_entity(npc.ID());
     const auto* stock=dynamic_cast<const CSE_ALifeItemWeaponMagazined*>(source->host.ID_to_entity(weapon->ID()));
-    if(!stock||stock->m_tClassID!=cls||stock->ID!=weapon->ID()||stock->ID_Parent!=npc.ID()||stock->owner!=&source->local||
+    if(!sender||sender->owner!=&source->local||!stock||typeid(*stock)!=typeid(CSE_ALifeItemWeaponMagazined)||
+       stock->m_tClassID!=cls||stock->ID!=weapon->ID()||stock->ID_Parent!=npc.ID()||stock->owner!=&source->local||
+       std::count(sender->children.begin(),sender->children.end(),stock->ID)!=1||
        !stock->s_name.c_str()||!weapon->cNameSect().c_str()||std::strcmp(stock->s_name.c_str(),weapon->cNameSect().c_str()))return nullptr;
     const auto* registered=source->sim.objects().object(stock->ID,true);
     if(stock->m_bALifeControl?(!stock->m_bOnline||registered!=stock):registered!=nullptr)return nullptr;
     return weapon;
 }
+// Only an actual loaded ordinary stock cartridge in this native gun can
+// authorize the real stock trigger. Special/explosive/beam/multi-projectile
+// cartridges have no equivalent private guest condition receiver here.
+bool ordinary_cartridge(const CWeaponMagazined& weapon){
+    const auto count=weapon.GetAmmoElapsed();
+    if(count<=0||count>weapon.GetAmmoMagSize()||weapon.m_magazine.size()!=std::size_t(count))return false;
+    const auto& round=weapon.m_magazine.back();const auto index=round.m_LocalAmmoType;
+    if(index>=weapon.m_ammoTypes.size()||!round.m_ammoSect.c_str()||!weapon.m_ammoTypes[index].c_str()||
+       std::strcmp(round.m_ammoSect.c_str(),weapon.m_ammoTypes[index].c_str())||
+       round.m_flags.test(CCartridge::cfExplosive)||round.m_flags.test(CCartridge::cfMagneticBeam)||
+       round.bullet_material_idx==UINT16_MAX||round.bullet_material_idx>=GMLib.CountMaterial()||!GMLib.GetMaterialByIdx(round.bullet_material_idx))return false;
+    return round.param_s.buckShot==1;
+}
 bool stock_ready(CAI_Stalker& npc,CWeaponMagazined& weapon){
-    return npc.inventory().ActiveItem()==static_cast<CInventoryItem*>(&weapon)&&weapon.ready_to_kill()&&weapon.GetAmmoElapsed()>0;
+    const auto& inv=npc.inventory();const auto slot=inv.GetActiveSlot();
+    return inv.GetOwner()==&npc&&slot!=NO_ACTIVE_SLOT&&slot<=inv.LastSlot()&&
+        inv.ActiveItem()==static_cast<CInventoryItem*>(&weapon)&&weapon.m_pInventory==&inv&&
+        weapon.CurrSlot()==slot&&weapon.CurrPlace()==eItemPlaceSlot&&
+        std::count(inv.m_all.begin(),inv.m_all.end(),static_cast<CInventoryItem*>(&weapon))==1&&
+        weapon.ready_to_kill()&&ordinary_cartridge(weapon);
 }
 std::optional<ShotPermit> actual_ray(CAI_Stalker& npc,CWeaponMagazined& weapon,const Fvector& origin,const Fvector& direction){
     if(!hint||!_valid(origin)||!_valid(direction)||!fsimilar(direction.square_magnitude(),1.f,EPS_L))return {};
@@ -293,7 +326,7 @@ WeaponGoal weapon_goal(CAI_Stalker& npc,CInventoryItem* item) noexcept {
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
         Fvector point{};if(!look(npc,point))return WeaponGoal::none;
-        auto* weapon=stock_pistol(npc,item);if(!weapon)return WeaponGoal::none;
+        auto* weapon=stock_managed_weapon(npc,item);if(!weapon)return WeaponGoal::none;
         if(fire_parameter_proof(npc,*weapon))return WeaponGoal::fire;
         return WeaponGoal::ready;
     }catch(...){return WeaponGoal::none;}
@@ -313,9 +346,9 @@ bool permit_trigger(CAI_Stalker& npc,CInventoryItem* item) noexcept {
         // next real UpdateCL runs this object handler synchronously.
         if(!owned_threat(npc))return false;
         Fvector point{};if(!look(npc,point))return false;
-        auto* weapon=stock_pistol(npc,item);if(!weapon)return false;
+        auto* weapon=stock_managed_weapon(npc,item);if(!weapon)return false;
         const auto proof=fire_parameter_proof(npc,*weapon);if(!proof)return false;
-        weapon->OXRMP_ManagedFire(*proof);return true;
+        return weapon->OXRMP_ManagedFire(*proof);
     }catch(...){return false;}
 #else
     (void)npc;(void)item;return true;
@@ -325,10 +358,10 @@ bool permit_stock_shot(CWeaponMagazined& weapon,const ShotPermit& permit,const F
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
         if(!permit.active())return true; // ordinary solo and host gunfire unchanged
-        if(u32(Device.dwTimeGlobal-permit.issued)>250||!hint||hint->epoch!=permit.epoch||hint->actor.birth!=permit.birth||hint->actor.id!=permit.guest)return false;
+        if(permit.spent||u32(Device.dwTimeGlobal-permit.issued)>250||!hint||hint->epoch!=permit.epoch||hint->actor.birth!=permit.birth||hint->actor.id!=permit.guest)return false;
         auto* npc=smart_cast<CAI_Stalker*>(weapon.H_Parent());
         if(!npc||npc->ID()!=permit.npc||weapon.ID()!=permit.weapon||!owned_threat(*npc))return false;
-        Fvector point{};if(!look(*npc,point)||stock_pistol(*npc,&weapon)!=&weapon||!stock_ready(*npc,weapon))return false;
+        Fvector point{};if(!look(*npc,point)||stock_managed_weapon(*npc,&weapon)!=&weapon||!stock_ready(*npc,weapon))return false;
         const auto live=actual_ray(*npc,weapon,origin,direction);
         return live&&live->epoch==permit.epoch&&live->birth==permit.birth&&live->incarnation==permit.incarnation&&live->guest==permit.guest&&live->npc==permit.npc&&live->weapon==permit.weapon;
     }catch(...){return false;}

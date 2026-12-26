@@ -144,14 +144,16 @@ class Retry final{
     std::optional<Origin> source_;
     std::optional<dropin_local::Manifest> newest_;
     std::uint64_t since_{},last_{};
-    unsigned candidate_attempts_{},total_attempts_{};
+    unsigned candidate_attempts_{},total_attempts_{},queue_attempt_{};
     bool rejected_=false;
+    bool queue_pending_=false;
+    std::optional<bootstrap::Token> last_queue_token_;
 public:
     bool arm(Origin one,std::uint64_t now){
         if(source_)return false;
-        source_=std::move(one);since_=now;last_=0;candidate_attempts_=total_attempts_=0;newest_.reset();rejected_=false;return true;
+        source_=std::move(one);since_=now;last_=0;candidate_attempts_=total_attempts_=queue_attempt_=0;newest_.reset();last_queue_token_.reset();rejected_=queue_pending_=false;return true;
     }
-    void clear()noexcept{source_.reset();newest_.reset();since_=last_=0;candidate_attempts_=total_attempts_=0;rejected_=false;}
+    void clear()noexcept{source_.reset();newest_.reset();last_queue_token_.reset();since_=last_=0;candidate_attempts_=total_attempts_=queue_attempt_=0;rejected_=queue_pending_=false;}
     const Origin* source()const noexcept{return source_?&*source_:nullptr;}
     bool live(std::uint64_t now)const noexcept{return source_&&now>=since_&&now-since_<timeout_ms;}
     bool global_exhausted()const noexcept{return total_attempts_>=max_total_attempts;}
@@ -160,7 +162,7 @@ public:
     // independently. Never revive an older candidate or same-generation
     // substituted receipt even if the transfer directory temporarily reverts.
     bool nominate(const dropin_local::Manifest& fresh){
-        if(!source_||!candidate(*source_,fresh,source_->member,source_->transfer,source_->port))return false;
+        if(!source_||queue_pending_||!candidate(*source_,fresh,source_->member,source_->transfer,source_->port))return false;
         if(newest_){
             if(dropin_local::same(*newest_,fresh))return true;
             if(!bootstrap::newer(fresh.base,newest_->base))return false;
@@ -176,10 +178,26 @@ public:
            (total_attempts_&&(now<last_||now-last_<retry_ms)))return false;
         ++candidate_attempts_;++total_attempts_;last_=now;return true;
     }
-    bool complete(const dropin_local::Manifest& candidate,const bootstrap::Offer& live_offer,std::uint64_t now){
-        if(!live(now)||!candidate_attempts_||rejected_||!newest_||!dropin_local::same(*newest_,candidate)||
+    bool reserve_queue(const dropin_local::Manifest& candidate,const bootstrap::Offer& live_offer,std::uint64_t now){
+        if(!live(now)||!candidate_attempts_||queue_pending_||queue_attempt_==total_attempts_||rejected_||!newest_||!dropin_local::same(*newest_,candidate)||
            !matches(*source_,candidate,live_offer))return false;
-        clear();return true; // one stock queue; no automatic second loader
+        // A prior refused prequeue check does not authorize recycling that
+        // Probe. A new endpoint in the same actual host session has a new
+        // monotonically issued peer AND offer serial, including after a
+        // replacement save. A different epoch still needs matches() proof.
+        if(last_queue_token_&&live_offer.token.session==last_queue_token_->session&&live_offer.token.epoch==last_queue_token_->epoch&&
+           (live_offer.token.peer<=last_queue_token_->peer||live_offer.token.serial<=last_queue_token_->serial))return false;
+        last_queue_token_=live_offer.token;queue_attempt_=total_attempts_;queue_pending_=true;return true;
+    }
+    bool queue_result(bool queued)noexcept{
+        if(!queue_pending_)return false;
+        queue_pending_=false;
+        // Only a genuinely accepted stock surface queue consumes retry.
+        // A clean false from queue() occurred BEFORE the pending frontend
+        // and native KERNEL:start. The spent attempt/token stays burned;
+        // another fresh Probe can prove a later committed host world.
+        if(queued)clear();
+        return true;
     }
 };
 }

@@ -242,8 +242,10 @@ void invalidate_probe(){if(probe_host){probe_host->fence();revoke_probes();}}
 bool service_probe(const ENetEvent& e){
     using namespace bootstrap;
     const auto now=Clock::now();
+    if(server)discard_sleep_handshakes(now,e.peer);
     if(e.type==ENET_EVENT_TYPE_CONNECT){
         if(server){
+            if(const auto owner=sleep_admission_owner(now);owner&&owner!=e.peer){drop_probe(e.peer);return true;}
             if(!probe_host||probes.size()>=max_guests||!next){drop_probe(e.peer);return true;}
             auto& peer=probes[e.peer];peer.id=next++;
             peer.native_guest_capable=e.data==native_guest_actor::capability;
@@ -379,6 +381,9 @@ bool service_probe(const ENetEvent& e){
 void flush_probes(Clock::time_point now){
     using namespace bootstrap;
     if(!probe_host)return;
+    // Also cover ENet's pre-CONNECT partial handshakes when poll returned
+    // no event. The native owner is observed only after this cleanup.
+    discard_sleep_handshakes(now);
     for(auto it=probes.begin();it!=probes.end();){
         auto curr=it++;auto* peer=curr->first;auto& m=curr->second;
         if(now-m.started>=std::chrono::milliseconds(pending_ms)){drop_probe(peer);continue;}

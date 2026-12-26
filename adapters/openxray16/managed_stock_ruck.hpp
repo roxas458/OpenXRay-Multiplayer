@@ -142,7 +142,7 @@ private:
         }else if(jacket){
             // No active outfit, body visual change or synthetic armor stats.
             const auto actual=jacket_exact(*u.local,e,u.logical);
-            if(!actual||!jacket_recipe::item(*actual))return false;
+            if(!actual||!jacket_recipe::owned_item(*actual))return false;
         }else if(echo){
             const auto actual=echo_exact(*u.local,e,u.logical);
             if(!actual||!echo_recipe::item(*actual))return false;
@@ -317,7 +317,7 @@ public:
         for(const auto& row:s.items){
             const bool pm=row.kind==personal::Kind::pm,ammo=row.kind==personal::Kind::ammo9x18,jacket=row.kind==personal::Kind::jacket,echo=row.kind==personal::Kind::echo;
             const auto* r=resident_inventory::recipe(row.kind);
-            if(pm?row.count!=1:ammo?!ammo_recipe::item(row):jacket?!jacket_recipe::item(row):echo?!echo_recipe::item(row):(!r||!resident_inventory::NativeSupply::config(row.kind)))return false;
+            if(pm?row.count!=1:ammo?!ammo_recipe::item(row):jacket?!jacket_recipe::owned_item(row):echo?!echo_recipe::item(row):(!r||!resident_inventory::NativeSupply::config(row.kind)))return false;
             for(unsigned k=0;k<pending_inventory::managed_unit_count(row);++k){
                 std::unique_ptr<LocalUnit> local;EntityOwner e;
                 if(pm){

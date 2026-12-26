@@ -43,3 +43,13 @@ assert "ballot.expire(time+seconds(90),false);CHECK(ballot.blocked())" in pure
 assert "!ballot.answer(answer.state,time+seconds(101))" in pure
 
 assert 'delayed.retain_answer' in pure and 'delayed.confirm_answer' in pure and 'seconds(40)' in pure
+
+# An active exact sleep reserves only the original already-admitted probe.
+# Reject unadmitted connecting slots before current role polling; restore
+# ordinary joins at terminal/expired/retired role, never weaken party count.
+ordered(impl,"sleep_admission_owner","probes.size()!=1","ballot.current(now)","host_role_live")
+ordered(impl,"discard_sleep_handshakes","sleep_admission_owner(now)","peer!=owner","probes.find(peer)==probes.end()","enet_peer_disconnect_now(peer,0)")
+dropin=read("net/src/dropin_impl.inc")
+ordered(dropin,"bool service_probe","discard_sleep_handshakes(now,e.peer)","ENET_EVENT_TYPE_CONNECT","sleep_admission_owner(now)","drop_probe(e.peer)","probes[e.peer]")
+ordered(dropin,"void flush_probes","discard_sleep_handshakes(now)","flush_native_party_sleep(peer,m,now)")
+assert 'joining_during_sleep' in fixture and 'ordinary late join resumes after sleep' in fixture

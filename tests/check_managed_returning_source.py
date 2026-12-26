@@ -12,11 +12,19 @@ ordered(match,'candidate(', 'token==old.socket','same_baseline(', 'token.session
         'token.serial>old.socket.serial','live.basis==old.basis','live.checksum==old.checksum')
 runner=read('adapters/openxray16/static_surface_native.inc')
 runner=runner[runner.index('class RejoinRunner final'):]
-ordered(runner,'loading||disconnect_requested','flow_.busy()','surface_current()', 'take_surface()', 'authorize_rejoin(', 'queue(')
+ordered(runner,'loading||disconnect_requested','flow_.busy()','surface_current()', 'take_surface()', 'authorize_rejoin(', 'queue(', 'retry_.queue_result(queued)', 'if(queued)', 'cancel()', 'else', 'reset_attempt()')
+queue=runner[runner.index('bool queue(std::unique_ptr<Ticket>'):runner.index('bool start(CLevel&')]
+# In the real stock admission function every false result precedes the
+# pending frontend and event. A later exception is NOT a retryable false.
+assert queue.rindex('return false;')<queue.index('pending.emplace(')<queue.index('Engine.Event.Defer(')
+retry=base[base.index('class Retry final'):]
+assert 'bool complete(' not in retry and 'bool queue_pending_' in retry and 'queue_attempt_==total_attempts_' in retry
+ordered(retry, 'bool reserve_queue(', 'matches(*source_,candidate,live_offer)', 'last_queue_token_', 'queue_attempt_=total_attempts_', 'queue_pending_=true', 'bool queue_result(', 'queue_pending_=false', 'if(queued)clear()')
+
 ordered(runner,'configured_binding(', 'managed_rejoin::candidate(', 'retry_.nominate(', 'returning_status(', 'retry_.attempt(', 'probe_.require_candidate(', 'flow_.start(')
 ticket=read('adapters/openxray16/static_surface_ticket.hpp')
 auth=ticket[ticket.index('bool authorize_rejoin('):ticket.index('bool authorize_initial_pairing(')]
-ordered(auth,'current()', 'local_binding()', 'candidate(', 'matches(', 'durable_returning(', 'required_rejoin_member_=', 'retry.complete(')
+ordered(auth,'current()', 'local_binding()', 'candidate(', 'matches(', 'durable_returning(', 'required_rejoin_member_=', 'retry.reserve_queue(')
 probe=read('core/include/oxrmp/dropin_bootstrap.hpp')
 assert 'void fence(){snapshot_.reset();slots_.clear();}' in probe
 ordered(probe,'Offer o{{session_,last_.epoch,peer,++serial_}', 'slots_.emplace(')

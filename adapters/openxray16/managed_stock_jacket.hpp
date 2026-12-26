@@ -91,10 +91,10 @@ inline std::optional<Config> config(){
     if(r.present(s,"artefact_count")){const auto x=r.natural(s,"artefact_count",0,5);if(!x)return {};c.artefacts=*x;}
     return c;
 }
-inline bool native_entity(const CSE_ALifeItem& base,const Config& c){
+inline bool native_entity(const CSE_ALifeItem& base,const Config& c,float wear=1.f){
     const auto* e=dynamic_cast<const CSE_ALifeItemCustomOutfit*>(&base);
     return e&&typeid(*e)==typeid(CSE_ALifeItemCustomOutfit)&&e->m_tClassID==CLSID_EQUIPMENT_STALKER&&e->s_name.c_str()&&
-        !std::strcmp(e->s_name.c_str(),jacket_recipe::section)&&e->m_fCondition==1.f&&e->m_fMass==c.weight&&e->m_dwCost==c.cost&&
+        !std::strcmp(e->s_name.c_str(),jacket_recipe::section)&&personal::condition_word(e->m_fCondition)==personal::condition_word(wear)&&personal::condition_word(wear)&&e->m_fMass==c.weight&&e->m_dwCost==c.cost&&
         e->m_ef_equipment_type==c.equipment&&e->get_visual()&&normalize_model(e->get_visual())==c.model&&e->m_upgrades.empty();
 }
 inline bool mesh_exists(const Config& c){
@@ -147,13 +147,15 @@ class LocalJacket final:public CStalkerOutfit,public LocalUnit {
     const CInifile* settings_{pSettings};const IGame_Persistent* persistent_{g_pGamePersistent};
     const std::thread::id thread_{std::this_thread::get_id()};
     jacket_native::Config config_;
+    personal::Item row_; // last actual/persisted exact native wear; no default upgrade
     IRender* renderer_{};IRenderVisual* model_{};
     bool owner_context()const noexcept{return settings_==pSettings&&persistent_==g_pGamePersistent&&thread_==std::this_thread::get_id()&&jacket_native::context();}
     u16 flags()const noexcept{return u16(FCanTake|FCanTrade|Fruck|FUsingCondition|(config_.ruck?FRuckDefault:0)|(config_.sprint?FAllowSprint:0));}
-    explicit LocalJacket(jacket_native::Config c):config_(std::move(c)){}
+    explicit LocalJacket(jacket_native::Config c,personal::Item row):config_(std::move(c)),row_(row){}
     bool resources_exact()const{
         const auto text=[](const shared_str& v){return std::string_view(v.c_str()?v.c_str():"");};
-        const auto now=jacket_native::config();if(!now||!(*now==config_)||!ordinary_flags()||GetCondition()!=1.f||
+        const auto wear=personal::condition_float(row_);const auto now=jacket_native::config();
+        if(!wear||!now||!(*now==config_)||!ordinary_flags()||personal::condition_word(GetCondition())!=personal::condition_word(*wear)||
            BaseSlot()!=OUTFIT_SLOT||CurrSlot()!=NO_ACTIVE_SLOT||m_fControlInertionFactor!=config_.inertion||Weight()!=config_.weight||Cost()!=config_.cost||ef_equipment_type()!=config_.equipment||
            m_fPowerLoss!=config_.power_loss||m_additional_weight!=config_.extra_weight||m_additional_weight2!=config_.extra_weight2||
            text(m_ActorVisual)!=std::string_view(config_.actor_visual)||text(GetFullIconName())!=std::string_view(config_.icon)||
@@ -162,14 +164,15 @@ class LocalJacket final:public CStalkerOutfit,public LocalUnit {
            !m_boneProtection.m_bones_koeff.empty()||m_fHealthRestoreSpeed!=config_.restore[0]||m_fRadiationRestoreSpeed!=config_.restore[1]||
            m_fSatietyRestoreSpeed!=config_.restore[2]||m_fPowerRestoreSpeed!=config_.restore[3]||m_fBleedingRestoreSpeed!=config_.restore[4])return false;
         for(u32 n=0;n<ALife::eHitTypeMax;++n){const auto type=static_cast<ALife::EHitType>(n);
-            if(GetDefHitTypeProtection(type)!=config_.protection[n]||GetHitImmunity(type)!=config_.immunity[n])return false;}
+            if(m_HitTypeProtection[type]!=config_.protection[n]||GetDefHitTypeProtection(type)!=config_.protection[n]*GetCondition()||GetHitImmunity(type)!=config_.immunity[n])return false;}
         return true;
     }
     bool prepare(){
         if(!owner_context()||model_||Visual()||H_Parent()||m_pInventory||getReady())return false;
         GetClassId()=CLSID_EQUIPMENT_STALKER;setID(UINT16_MAX);cName_set(jacket_recipe::section);cNameSect_set(jacket_recipe::section);
         CInventoryItemObject::_construct();m_section_id=jacket_recipe::section;m_ready_to_destroy=false;CInventoryItem::m_flags.assign(flags());m_can_trade=true;
-        m_weight=config_.weight;m_cost=config_.cost;SetCondition(1.f);m_ItemCurrPlace.base_slot_id=OUTFIT_SLOT;
+        const auto wear=personal::condition_float(row_);if(!wear)return false;
+        m_weight=config_.weight;m_cost=config_.cost;SetCondition(*wear);m_ItemCurrPlace.base_slot_id=OUTFIT_SLOT;
         m_fControlInertionFactor=config_.inertion;
         CHitImmunity::LoadImmunities(config_.immunities.c_str(),pSettings);
         OXRMP_LoadOutfitParameters(jacket_recipe::section); // actual pinned CCustomOutfit::Load body
@@ -192,27 +195,30 @@ public:
     bool ordinary_flags()const override{return CInventoryItem::m_flags.get()==flags();}
     void parent(IGameObject* p)override{Parent=p;}
     static std::unique_ptr<LocalUnit> create(const personal::Item& row){
-        if(!jacket_recipe::item(row)||!jacket_native::context())return {};
+        if(!jacket_recipe::owned_item(row)||!jacket_native::context())return {};
         auto c=jacket_native::config();if(!c)return {};
-        auto item=std::unique_ptr<LocalJacket>(new LocalJacket(std::move(*c)));
+        auto item=std::unique_ptr<LocalJacket>(new LocalJacket(std::move(*c),row));
         return item->prepare()?std::unique_ptr<LocalUnit>(std::move(item)):nullptr;
     }
     std::optional<personal::Item> exact(const CSE_ALifeItem& e,u16 logical){
-        if(!logical||!owner_context()||!resources_exact()||!model_||renderer_!=GEnv.Render||Visual()!=model_||!renderable.invisible||
-           cNameVisual()!=config_.model.c_str()||!jacket_native::model_intact(*model_)||!jacket_native::native_entity(e,config_)||ID()!=e.ID||
+        const auto wear=personal::condition_float(row_);
+        if(!wear||logical!=row_.id||!logical||!owner_context()||!resources_exact()||!model_||renderer_!=GEnv.Render||Visual()!=model_||!renderable.invisible||
+           cNameVisual()!=config_.model.c_str()||!jacket_native::model_intact(*model_)||!jacket_native::native_entity(e,config_,*wear)||ID()!=e.ID||
            getReady()||is_spawned()||processing_enabled()||GetCForm()||physics_shell()||spatial.node_ptr||m_ready_to_destroy||
            (m_pInventory?(!H_Parent()||CurrPlace()!=eItemPlaceRuck):H_Parent()||CurrPlace()!=eItemPlaceUndefined))return {};
-        return personal::Item{logical,personal::Kind::jacket,1,1000,0};
+        auto observed=row_;
+        if(row_.condition_bits&&!personal::exact_jacket_condition(observed,GetCondition()))return {};
+        return observed==row_?std::optional<personal::Item>(observed):std::nullopt;
     }
     bool public_drop_ready(const CSE_ALifeItem& e,u16 logical){
-        return exact(e,logical)&&model_&&jacket_native::world_model_ready(*model_);
+        return jacket_recipe::item(row_)&&exact(e,logical)&&model_&&jacket_native::world_model_ready(*model_);
     }
 };
 inline std::unique_ptr<LocalUnit> create_jacket_local(const personal::Item& row){return LocalJacket::create(row);}
 inline CSE_ALifeItem* create_jacket_entity(const personal::Item& row){
-    if(!jacket_recipe::item(row))return nullptr;const auto cfg=jacket_native::config();if(!cfg)return nullptr;
-    auto* e=xr_new<CSE_ALifeItemCustomOutfit>(jacket_recipe::section);if(!e)return nullptr;e->init();
-    if(!jacket_native::native_entity(*e,*cfg)){xr_delete(e);return nullptr;}return e;
+    if(!jacket_recipe::owned_item(row))return nullptr;const auto cfg=jacket_native::config();const auto wear=personal::condition_float(row);if(!cfg||!wear)return nullptr;
+    auto* e=xr_new<CSE_ALifeItemCustomOutfit>(jacket_recipe::section);if(!e)return nullptr;e->init();e->m_fCondition=*wear;
+    if(!jacket_native::native_entity(*e,*cfg,*wear)){xr_delete(e);return nullptr;}return e;
 }
 inline std::optional<personal::Item> jacket_exact(LocalUnit& local,const CSE_ALifeItem& e,u16 logical){
     auto* outfit=dynamic_cast<LocalJacket*>(&local);return outfit?outfit->exact(e,logical):std::nullopt;

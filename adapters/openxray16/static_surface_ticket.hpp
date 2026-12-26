@@ -84,7 +84,7 @@ public:
         if(!local||!managed_rejoin::candidate(*prior,expected,*local,transfer_,port_)||
            !managed_rejoin::matches(*prior,expected,offer_)||!managed_rejoin::durable_returning(*prior,expected))return false;
         required_rejoin_member_=*local;required_rejoin_manifest_=expected;
-        if(!retry.complete(expected,offer_,now)){required_rejoin_member_.reset();required_rejoin_manifest_.reset();return false;}
+        if(!retry.reserve_queue(expected,offer_,now)){required_rejoin_member_.reset();required_rejoin_manifest_.reset();return false;}
         return true;
     }
     // Called only by the explicit checked Join button, once the title has

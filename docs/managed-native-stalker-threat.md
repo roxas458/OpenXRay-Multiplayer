@@ -7,3 +7,47 @@ The supported first subset is an exact actual host-owned stock native `CWeaponPM
 The native `CWeaponMagazined::state_Fire` shot loop is the final authority: an actual weapon-local nonserialized permit stores the managed guest birth/epoch, current ordinary source incarnation, NPC/weapon IDs and issue time. Immediately **before** its stock shot counter, `OnShot`, sound, ammunition and `FireTrace`, reborrow the actual guest with current body proof and recheck the *same* original ray used by stock `FireTrace` below (current ray or original stored initial direction). Stale/disconnected/occluded/changed native targets or ownership cancel the real pending shot and transition the weapon through stock idle. An ordinary unmarked shot follows stock code. Actual accepted shots still use the original stock animation/ammo/projectile path and existing managed-projectile native collision/condition receipt; this module neither produces a synthetic projectile nor applies damage itself. Native fire mode, dispersion, hit probability and stock obstruction can still cause misses.
 
 The marker is retired after real idle, ownership attachment, native destruction or a rejected pending shot; a marker is not a network token. Ordinary stock enemy planning resumes unchanged when its idle action exits. This is a closed early native combat subset, not arbitrary NPC weapons, mutants' selected-enemy attacks, grenades, scripted AI, navigation pursuit, generalized enemy memory or proven retail gameplay. It requires the user's matched manual Windows build and in-game acceptance. Source verification only; no build/CI launched.
+
+## Additional exact native magazine-owner classes
+
+The original narrow NPC stock action now also accepts the exact direct
+native `CWeaponWalther`, `CWeaponUSP45`, `CWeaponLR300`, `CWeaponVal` and
+`CWeaponVintorez` classes when their actual native factory IDs and the
+exact original `CSE_ALifeItemWeaponMagazined` child agree. The pinned
+implementations all inherit the already checked stock magazine fire loop;
+no extra weapon simulation, generic class admission, or registered
+private enemy is introduced. Launcher-capable and other special weapon
+classes, script-factory aliases and unproven add-on modes remain outside
+this lane.
+
+Before physical stock trigger admission, the owner CSE must retain the
+same single actual child, the active native inventory slot must match
+the weapon's actual place and inventory, and its real nonempty loaded
+magazine must agree with the elapsed stock count and current installed
+cartridge section/material. Only the ordinary supported single-projectile
+native cartridge path is admitted; unsupported stock projectile flags
+are denied. All earlier exact guest body, stock perception/ray, real
+squad-member safety and CSE/current owner checks still apply.
+
+Each real stock managed trigger is now spent immediately before the
+original stock misfire/shot-loop mutation. A duplicate CMD_START cannot
+replace or refresh the outstanding marker; the same already-spent
+trigger cannot authorize another magazine-loop round. This preserves
+the existing one-stock-trigger scope even for the additional ordinary
+native magazine classes. The stock misfire still decides whether the
+one authorized trigger actually fires. Scope retirement follows the
+real idle/ownership/destruction path. Native ordinary unmarked NPC
+actions and the existing actual guest projectile/condition receipt
+remain unchanged.
+
+The read-only pinned source regression
+`tests/check_managed_native_npc_magazine.py` checks the real inherited
+factory/classes, active slot/CSE custody and stock loop ordering. For
+manual matched Windows/GOG acceptance, test actual ordinary direct
+native NPC weapons during the existing hostile idle observation,
+both unobstructed and blocked, while changing owner/active item or
+disconnecting the managed guest. Verify original ammo/shot animation
+and actual private-body effects only when the exact original native
+collision receiver confirms them. No claim is made for all original
+stock AI, all equipped weapons, arbitrary consecutive automatic action,
+or retail campaign validation.

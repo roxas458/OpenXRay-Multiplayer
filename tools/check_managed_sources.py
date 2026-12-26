@@ -113,6 +113,7 @@ CHECKS = (
     ("check_managed_projectile_damage.py", "positional"),
     ("check_managed_projectile_source.py", "positional"),
     ("check_managed_ai_attention_source.py", "flag"),
+    ("check_managed_native_npc_magazine.py", "positional"),
     ("check_managed_ai_shared_sight.py", "positional"),
     ("check_managed_melee_focus.py", "positional"),
     ("check_managed_melee_alias_source.py", "positional"),
