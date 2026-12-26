@@ -140,7 +140,7 @@ bool Endpoint::submit_native_guest_action(const bootstrap::Offer& verified,const
     const auto now=Clock::now();auto role=native_guest_role_view(verified,local,grant,owner);
     const auto view=native_guest_action_view(verified,local,grant,owner);
     if(!role||p_->native_guest_role_ack!=role->sequence||!view||view->status==na::Status::recovery||!p_->remote||!na::action_available(verb,*view)||!na::weapon_available(verb,*view)||!na::bandage_available(verb,*view)||!na::extended_available(verb,*view)||
-       p_->action_dialogue_blocks_guest()||p_->native_guest_action_outstanding||p_->native_guest_action_ordinal==UINT32_MAX||
+       p_->sleep_blocks_guest()||p_->action_dialogue_blocks_guest()||p_->native_guest_action_outstanding||p_->native_guest_action_ordinal==UINT32_MAX||
        (p_->native_guest_action_ordinal&&now-p_->native_guest_action_sent<std::chrono::milliseconds(150))||!probe_control_room(p_->remote))return false;
     role->op=nr::Op::acknowledge;const na::Request req{*role,verb,p_->native_guest_action_ordinal+1};
     if(!send_bytes(p_->remote,na::wire::encode(req)))return false;
@@ -165,7 +165,7 @@ bool Endpoint::handle_native_guest_action(const observer_control::Lease& lease,c
         if(na::jacket_drop_verb(a.pending->verb)&&!p_->action_jacket_drop_current(row.first,row.second,now)){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
         if(na::echo_verb(a.pending->verb)&&!p_->action_echo_current(row.first,row.second,now)){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
         if(na::echo_drop_verb(a.pending->verb)&&!p_->action_echo_drop_current(row.first,row.second,now)){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
-        if(!na::subscription(a.pending->verb)&&(a.recovery||p_->action_dialogue_blocks_host(row.second))){
+        if(!na::subscription(a.pending->verb)&&(a.recovery||p_->sleep_blocks_host(row.second)||p_->action_dialogue_blocks_host(row.second))){
             // No mutation or new owner callback after another lane has held
             // shared state, or an earlier effect has become unresolved.
             a.response=std::make_pair(a.pending->ordinal,na::Outcome{a.recovery?na::Status::recovery:na::Status::denied});a.pending.reset();return false;

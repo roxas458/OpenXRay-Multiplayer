@@ -289,6 +289,13 @@ public:
 #endif
     }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    template<class Visitor>bool with_sleep_party(const Lease& expected,Visitor&& inspect){
+        if(!owner_.owner_thread()||peers_.size()!=1||!peers_.front().participant.lease.same_lifetime(expected))return false;
+        const auto lease=peers_.front().participant.lease;const auto member=peers_.front().participant.member;
+        if(!exact_live(lease,member))return false;
+        return owner_.frame([&](Registry& registry,const Borrow&){return inspect(registry,lease);})&&
+            peers_.size()==1&&peers_.front().participant.lease.same_lifetime(lease)&&exact_live(lease,member);
+    }
     template<class Verify>managed_scripted_emission::Result apply_scripted_emission(const managed_scripted_emission::Pulse& pulse,
         const Lease& lease,const native_guest_actor::Observation& pose,u64 step,bool sheltered,Verify&& source_current){
         namespace se=managed_scripted_emission;

@@ -1,4 +1,6 @@
 #include "managed_scripted_emission.hpp"
+#include "original_surge_task_adapter.hpp"
+#include "original_surge_shelter_roster.hpp"
 using namespace oxrmp::managed_scripted_emission;
 #define CHECK(x) do{if(!(x))return __LINE__;}while(false)
 int main(){
@@ -33,5 +35,18 @@ int main(){
     c.invulnerable=0.f;c.god=true;shield=expected(c,1.f);CHECK(shield&&shield->after==c.hp);
     c.god=false;c.harmable=false;shield=expected(c,1.f);CHECK(shield&&shield->after==c.hp);
     CHECK(!expected(c,2.f));
+    namespace sr=oxrmp::original_surge_shelter;
+    const auto roster=sr::parse("17:1,23:0,65534:1");
+    CHECK(roster&&roster->count==3&&roster->contains(17)&&roster->contains(23)&&!roster->contains(24));
+    CHECK(roster->rows[0].unconditional&&!roster->rows[1].unconditional);
+    CHECK(!sr::parse("")&&!sr::parse("0:1")&&!sr::parse("65535:1")&&!sr::parse("017:1"));
+    CHECK(!sr::parse("17:1,17:0")&&!sr::parse("23:1,17:1")&&!sr::parse("17:2")&&!sr::parse("17:1,")&&!sr::parse("17:1, 23:0"));
+    CHECK(sr::classify(false,false)==sr::Guest::outside&&sr::classify(true,false)==sr::Guest::unconditional);
+    CHECK(sr::classify(false,true)==sr::Guest::conditional_unknown&&sr::classify(true,true)==sr::Guest::unconditional);
+    namespace adapter=oxrmp::original_surge_task;
+    CHECK(!adapter::adapt("surge_manager",adapter::source_sha1));
+    const std::string unknown(adapter::source_bytes,'x');
+    CHECK(!adapter::adapt(unknown,adapter::source_sha1)); // same length/digest argument is not enough
+    CHECK(adapter::fingerprint("hello")==UINT64_C(0xa430d84680aabd0b));
     return 0;
 }

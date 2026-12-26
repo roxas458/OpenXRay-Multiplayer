@@ -26,7 +26,7 @@ bool Endpoint::submit_native_guest_dialogue(const bootstrap::Offer& verified,con
     // A choice might already be undergoing a real native item handoff. A
     // timeout does not clear the original ordinal, offer or prior outcome.
     // Only its exact final receipt or a genuinely new role can unblock input.
-    if(!current||current->status==nd::Status::recovery||p_->dialogue_inventory_blocks_guest()||!ack||!p_->remote||verb==nd::Verb::subscribe||p_->native_guest_dialogue_outstanding||
+    if(!current||current->status==nd::Status::recovery||p_->dialogue_inventory_blocks_guest()||p_->sleep_blocks_guest()||!ack||!p_->remote||verb==nd::Verb::subscribe||p_->native_guest_dialogue_outstanding||
        p_->native_guest_dialogue_ordinal==UINT32_MAX||(p_->native_guest_dialogue_ordinal&&now-p_->native_guest_dialogue_sent<std::chrono::milliseconds(100)))return false;
     if(verb==nd::Verb::begin&&nd::has_offer(current->status))return false;
     if((verb==nd::Verb::choose||verb==nd::Verb::cancel)&&(!nd::has_offer(current->status)||token!=current->token||
@@ -58,7 +58,7 @@ bool Endpoint::handle_native_guest_dialogue(const observer_control::Lease& lease
         // dialogue_expire leaves the outstanding pending offer intact; check
         // it again in the owner frame before the callback can have effects.
         const auto& pending=*d.pending;
-        const auto inventory=p_->dialogue_inventory_block_host(row.second);
+        const auto inventory=p_->sleep_blocks_host(row.second)?std::optional<nd::Status>(nd::Status::stale):p_->dialogue_inventory_block_host(row.second);
         if(d.current.status==nd::Status::recovery||inventory){
             const auto status=d.current.status==nd::Status::recovery?nd::Status::recovery:*inventory;
             d.current={status,{},{},{},{},{}};d.response=std::make_pair(pending.ordinal,d.current);d.pending.reset();return false;

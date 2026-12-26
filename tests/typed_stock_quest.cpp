@@ -24,6 +24,27 @@ int main(){
         {"phrase","caption","pure_original_info","story_ready","0","later_topic"}};
     narrative.story_info=tq::StoryInfo{&story_index,&story_data,{"later_topic"}};
     CHECK(tq::valid(narrative)&&tq::compatible(narrative,before())&&tq::transition(narrative,before(),before()));
+    // Independent canonical sleep observation. The actual tutorial flag
+    // may remain forever; only the two transient flags close this gate.
+    namespace sleep_story=oxrmp::managed_sleep_story;
+    struct SleepRow{std::string info_id;std::uint64_t receive_time;};
+    std::vector<SleepRow> sleep_flags{{"tutorial_sleep",10}};
+    const auto tutorial=sleep_story::read(&sleep_flags,&sleep_flags);CHECK(tutorial&&tutorial->idle()&&tutorial->tutorial);
+    sleep_flags.push_back({"sleep_active",20});
+    auto active=sleep_story::read(&sleep_flags,&sleep_flags);CHECK(active&&active->active&&!active->sleeping&&!active->idle()&&active->tutorial);
+    sleep_flags.push_back({"actor_is_sleeping",21});
+    auto asleep=sleep_story::read(&sleep_flags,&sleep_flags);CHECK(asleep&&asleep->active&&asleep->sleeping&&!asleep->idle());
+    sleep_flags.back().receive_time=19;CHECK(!sleep_story::read(&sleep_flags,&sleep_flags));sleep_flags.back().receive_time=21;
+    auto wrong_owner=sleep_flags;CHECK(!sleep_story::read(&sleep_flags,&wrong_owner));
+    sleep_flags.push_back({"sleep_active",22});CHECK(!sleep_story::read(&sleep_flags,&sleep_flags));sleep_flags.pop_back();
+    sleep_flags.erase(sleep_flags.begin()+1);auto orphan=sleep_story::read(&sleep_flags,&sleep_flags);CHECK(orphan&&!orphan->active&&orphan->sleeping&&!orphan->idle());
+    sleep_flags.pop_back();CHECK(sleep_story::read(&sleep_flags,&sleep_flags)==tutorial);
+    sleep_flags.push_back({"bad id",25});CHECK(!sleep_story::read(&sleep_flags,&sleep_flags));sleep_flags.pop_back();
+    auto reserved_story=narrative;reserved_story.give_info="sleep_active";reserved_story.source_identity[3]="sleep_active";
+    CHECK(!tq::valid(reserved_story));reserved_story.give_info="actor_is_sleeping";reserved_story.source_identity[3]="actor_is_sleeping";CHECK(!tq::valid(reserved_story));
+    reserved_story.give_info="tutorial_sleep";reserved_story.source_identity[3]="tutorial_sleep";CHECK(!tq::valid(reserved_story));
+    auto tutorial_read=narrative;tutorial_read.have={"tutorial_sleep"};CHECK(tq::valid(tutorial_read)); // original predicate read is allowed
+
     auto fake_story=narrative;fake_story.task="fake_task";CHECK(!tq::valid(fake_story));
     fake_story=narrative;fake_story.reward=tq::MintReward{"unreviewed_double_reward",100};CHECK(!tq::valid(fake_story));
     fake_story=narrative;fake_story.story_info->unlocks={"unexpected_topic"};CHECK(!tq::valid(fake_story));
@@ -51,6 +72,8 @@ int main(){
     replacement.replacement=tq::StoryRemoval{"old_story",{&old_story_index,&old_story_data,{"old_topic"}}};
     auto replacement_after=narrative_after;replacement_after.erase("old_story");
     CHECK(tq::valid(replacement)&&tq::progress_before(replacement,narrative_before)&&tq::progress_delta(replacement,narrative_before,replacement_after));
+    auto sleep_replacement=replacement;sleep_replacement.replacement->flag="actor_is_sleeping";CHECK(!tq::valid(sleep_replacement));
+    auto sleep_removal=forget;sleep_removal.give_info="sleep_active";sleep_removal.source_identity[3]=sleep_removal.give_info;sleep_removal.have={sleep_removal.give_info};CHECK(!tq::valid(sleep_removal));
     CHECK(!tq::progress_delta(replacement,narrative_before,narrative_after)); // only first operation
     CHECK(!tq::progress_before(replacement,replacement_after)); // must not replay
     auto absent_old=narrative_before;absent_old.erase("old_story");CHECK(!tq::progress_before(replacement,absent_old));
@@ -68,6 +91,7 @@ int main(){
                            {"fourth_flag",{nullptr,&multi_fourth_data,{},&multi_catalogue,4}}};
     auto multi_after=narrative_after;for(const auto& add:multi.story_additions)multi_after.insert(add.flag);
     CHECK(tq::valid(multi)&&tq::progress_before(multi,narrative_before)&&tq::progress_delta(multi,narrative_before,multi_after));
+    auto sleep_multi=multi;sleep_multi.story_additions.front().flag="tutorial_sleep";CHECK(!tq::valid(sleep_multi));
     CHECK(!tq::progress_before(multi,multi_after)&&!tq::progress_delta(multi,narrative_before,narrative_after));
     auto multi_partial=multi_after;multi_partial.erase("third_flag");CHECK(!tq::progress_delta(multi,narrative_before,multi_partial));
     auto prior_gift=narrative_before;prior_gift.insert("third_flag");CHECK(!tq::progress_before(multi,prior_gift));
@@ -152,6 +176,7 @@ int main(){
     auto primary_only=outcome_before;primary_only.insert(outcome_finish.give_info);
     auto outcome_after=primary_only;outcome_after.insert("next_story");
     CHECK(tq::valid(outcome_finish)&&tq::transition(outcome_finish,granted(),done)&&tq::progress_before(outcome_finish,outcome_before));
+    auto sleep_outcome=outcome_finish;sleep_outcome.signals.complete="actor_is_sleeping";CHECK(!tq::valid(sleep_outcome));
     CHECK(tq::terminal_info_readback(outcome_finish,[&](const std::string& f){return bool(primary_only.count(f));},false));
     CHECK(!tq::terminal_info_readback(outcome_finish,[&](const std::string& f){return bool(primary_only.count(f));}));
     CHECK(tq::progress_delta(outcome_finish,outcome_before,outcome_after)&&!tq::progress_delta(outcome_finish,outcome_before,primary_only));
@@ -321,6 +346,15 @@ int main(){
     // with an unchanged empty journal; replay or unrelated registry edits
     // cannot produce a second accepted choice.
     const stock_quest::View absent_task_vector{ctx,{},{}};
+    // The persistent tutorial flag alone does not inhibit a normal
+    // unrelated canonical story receipt; it is still conserved exactly.
+    tq::Snapshot tutorial_visit{scope,tutorial_read,absent_task_vector,bags};
+    tq::Gate sleep_story_gate;const auto sleep_story_offer=sleep_story_gate.publish(tutorial_visit,now);CHECK(sleep_story_offer);
+    const auto sleep_story_receipt=sleep_story_gate.take(sleep_story_offer->token,tutorial_visit,now);CHECK(sleep_story_receipt);
+    const std::set<std::string> tutorial_before{"tutorial_sleep"};auto tutorial_after=tutorial_before;tutorial_after.insert(narrative.give_info);
+    CHECK(sleep_story_gate.prepare_progress(*sleep_story_receipt,tutorial_before));
+    CHECK(sleep_story_gate.confirm_progress(*sleep_story_receipt,scope,absent_task_vector,bags,tutorial_after));
+    CHECK(sleep_story_gate.finish(*sleep_story_receipt,scope,absent_task_vector,bags));
     tq::Snapshot narrative_visit{scope,narrative,absent_task_vector,bags};
     tq::Gate narrative_gate;auto story_offer=narrative_gate.publish(narrative_visit,now);CHECK(story_offer&&story_offer->kind==tq::Kind::story);
     auto story_receipt=narrative_gate.take(story_offer->token,narrative_visit,now);CHECK(story_receipt);

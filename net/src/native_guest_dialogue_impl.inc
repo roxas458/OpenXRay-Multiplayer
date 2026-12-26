@@ -158,7 +158,7 @@ bool service_native_guest_dialogue(const ENetEvent& e,const std::uint8_t* d,std:
         if(!stage.subscribed||req->ordinal<=stage.seen)return true;
         if(stage.pending||stage.handling||stage.response)return true; // one in-flight; never advance the retained original ordinal
         stage.seen=req->ordinal;
-        const auto inventory=dialogue_inventory_block_host(p);
+        const auto inventory=sleep_blocks_host(p)?std::optional<nd::Status>(nd::Status::stale):dialogue_inventory_block_host(p);
         if(stage.current.status==nd::Status::recovery||inventory){
             // Return the exact rejected ordinal; never queue old input to
             // replay after the other lane clears or erase deferred work.

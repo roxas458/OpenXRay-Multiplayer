@@ -2,6 +2,8 @@
 #include <cstdint>
 #include <cmath>
 #include "managed_scripted_emission.hpp"
+#include "original_surge_shelter_roster.hpp"
+#include "managed_zone_geometry.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "native_guest_host_runtime.hpp"
 #include "environment_native.hpp"
@@ -23,16 +25,24 @@ bool real_shape(const CSE_ALifeSpaceRestrictor& entity,CSpaceRestrictor& target)
         if(a.type!=b.type)return false;
         if(a.type==0){if(!same_vec(a.data.sphere.P,b.data.sphere.P)||!std::isfinite(a.data.sphere.R)||a.data.sphere.R<=0.f||a.data.sphere.R!=b.data.sphere.R)return false;}
         else if(a.type==1){const auto& x=a.data.box;const auto& y=b.data.box;
-            if(!same_vec(x.i,y.i)||!same_vec(x.j,y.j)||!same_vec(x.k,y.k)||!same_vec(x.c,y.c)||x.i.square_magnitude()<=EPS_L||x.j.square_magnitude()<=EPS_L||x.k.square_magnitude()<=EPS_L)return false;}
+            if(!same_vec(x.i,y.i)||!same_vec(x.j,y.j)||!same_vec(x.k,y.k)||!same_vec(x.c,y.c)||x.i.square_magnitude()<=EPS_L||x.j.square_magnitude()<=EPS_L||x.k.square_magnitude()<=EPS_L)return false;
+            const auto matrix=[](const Fmatrix& m){return managed_zone_geometry::Matrix{m._11,m._12,m._13,m._14,m._21,m._22,m._23,m._24,m._31,m._32,m._33,m._34,m._41,m._42,m._43,m._44};};
+            // Every roster candidate may be queried, including a conditionally
+            // unavailable shelter. Refuse malformed/reflective native box
+            // geometry before the stock inside() constructs its plane cache.
+            const auto local=managed_zone_geometry::box(matrix(x)),canonical=managed_zone_geometry::box(matrix(y));
+            if(!local||!canonical||!(*local==*canonical))return false;}
         else return false;
     }
     return true;
 }
 bool owned(CSpaceRestrictor& target){
-    if(typeid(target)!=typeid(CSpaceRestrictor)||target.ID()==UINT16_MAX||target.H_Parent()||!target.getReady()||target.getDestroy()||Level().Objects.net_Find(target.ID())!=&target)return false;
+    if(typeid(target)!=typeid(CSpaceRestrictor)||target.ID()==UINT16_MAX||target.H_Parent()||!target.getReady()||target.getDestroy()||
+       !target.Local()||!target.is_spawned()||Level().Objects.net_Find(target.ID())!=&target)return false;
     const auto host=campaign_native::HostAgentSource::bind(*g_actor);if(!host)return false;
     const auto* entity=dynamic_cast<const CSE_ALifeSpaceRestrictor*>(host->host.ID_to_entity(target.ID()));
-    return entity&&entity->ID_Phantom==UINT16_MAX&&entity->m_bALifeControl&&campaign_native::host_world_row(entity,&host->local,
+    return entity&&entity->ID_Phantom==UINT16_MAX&&entity->m_bALifeControl&&entity->m_tClassID==target.GetClassId()&&
+       (entity->m_story_id==INVALID_STORY_ID||host->sim.story_objects().object(entity->m_story_id,true)==entity)&&campaign_native::host_world_row(entity,&host->local,
        host->sim.objects().object(target.ID(),true),host->graph,target.ID(),target.cNameSect().c_str(),target.story_id(),Level().name().c_str())&&real_shape(*entity,target);
 }
 #endif
@@ -77,6 +87,97 @@ inline int party_restrictor_status(double id) noexcept{
     }catch(...){return -1;}
 #else
     (void)id;return -1;
+#endif
+}
+// Read-only compatibility hook for the exact privately fingerprinted local
+// AtmosFear task manager. Only its actual active host WFX and the actual
+// original cover roster can keep a party task marked as not yet sheltered.
+// This is not a damage/survival decision and does not change story actor UI,
+// wave/NPC effects, the original manager, or party campaign information.
+inline int original_surge_party_active()noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        if(!native::is_host()||!native::shared_campaign()||!native::session_ready()||
+           !g_pGameLevel||!Level().bReady||!Level().Server||!Level().game||!Level().IsServer()||!OnServer()||!IsGameTypeSingle()||!psNET_direct_connect||
+           !g_pGamePersistent||!g_actor||g_actor->ID()!=0||!g_actor->g_Alive()||g_actor->getDestroy()||
+           Level().Objects.net_Find(0)!=g_actor||Level().CurrentEntity()!=g_actor||Level().CurrentControlEntity()!=g_actor||
+           Device.Paused()||g_bRendering||runtime::campaign_actions_blocked()||native::ordinary_host_pending()||checkpoints::travel_active())return -1;
+        const auto& env=g_pGamePersistent->Environment();
+        if(!env.bWFX||!env.CurrentWeather||!env.Current[0]||!env.Current[1]||env.CurrentWeatherName.empty()||
+           !std::isfinite(env.wfx_time)||env.wfx_time<=0.f||env.wfx_time>86400.f)return -1;
+        const std::string_view effect(env.CurrentWeatherName.c_str());
+        return effect=="fx_blowout_day"||effect=="fx_blowout_night"?1:-1;
+    }catch(...){return -1;}
+#else
+    return -1;
+#endif
+}
+inline int original_surge_roster_status(const char* manifest,double nearest)noexcept{
+    namespace sr=original_surge_shelter;
+    constexpr int unavailable=static_cast<int>(sr::Guest::unavailable);
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        if(!manifest||!std::isfinite(nearest)||nearest<1||nearest>=UINT16_MAX||std::floor(nearest)!=nearest||original_surge_party_active()!=1)return unavailable;
+        std::size_t bytes=0;while(bytes<=sr::max_text&&manifest[bytes])++bytes;
+        if(bytes>sr::max_text)return unavailable;
+        const auto roster=sr::parse(std::string_view(manifest,bytes));const auto host_cover=static_cast<u16>(nearest);
+        if(!roster||!roster->contains(host_cover))return unavailable;
+        const auto* scene=g_pGameLevel;auto* story=g_actor;const auto* server=Level().Server;auto& env=g_pGamePersistent->Environment();
+        const auto epoch=native::connection_epoch(),level=native::campaign_level();const auto generation=native::ground_generation();
+        const auto scene_birth=private_route_native::scene_serial(scene),load=managed_scripted_emission::native_load_serial();
+        const auto* weather=env.CurrentWeather;const auto* first=env.Current[0];const auto* second=env.Current[1];const auto remaining=env.wfx_time;
+        const std::string effect(env.CurrentWeatherName.c_str());
+        if(!epoch||!level||!generation||!scene_birth||!load||!_valid(story->Position()))return unavailable;
+        Fsphere story_point;story_point.P=story->Position();story_point.R=EPS_L;
+        auto source_current=[&]{return original_surge_party_active()==1&&g_pGameLevel==scene&&g_actor==story&&Level().Server==server&&
+            same_vec(story->Position(),story_point.P)&&&g_pGamePersistent->Environment()==&env&&env.CurrentWeather==weather&&
+            env.Current[0]==first&&env.Current[1]==second&&env.wfx_time==remaining&&effect==env.CurrentWeatherName.c_str()&&native::connection_epoch()==epoch&&
+            native::campaign_level()==level&&native::ground_generation()==generation&&private_route_native::scene_serial(scene)==scene_birth&&
+            managed_scripted_emission::native_load_serial()==load;};
+        auto* host_target=smart_cast<CSpaceRestrictor*>(Level().Objects.net_Find(host_cover));
+        if(!source_current()||!host_target||!owned(*host_target)||!host_target->inside(story_point))return unavailable;
+        // One exact admitted guest visitor, not a series of unscoped query
+        // calls. A missing/stale/unsupported roster row means unknown, never
+        // infer exposure from only a prefix of the original cover list.
+        struct CoverSample{std::uintptr_t body{},cse{};u32 spawned{};bool inside{};};
+        std::array<CoverSample,sr::max_rows> cover_samples{};std::optional<Fsphere> observed_guest;
+        int result=unavailable;
+        const bool current=native_guest_host_runtime::visit_single_managed_party([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+            const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+            if(!source_current()||!lease.alive()||&guest==story||!guest.g_Alive()||guest.getDestroy()||guest.ID()!=pose.id||entity.ID!=pose.id||
+               !solved.step||!(pose.body==solved.body)||pose.pitch!=solved.pitch||guest.spatial.node_ptr)return;
+            const auto point=shelter_position(guest.Position().x,guest.Position().y,guest.Position().z);
+            if(!point||*point!=pose.body.position)return;
+            Fsphere guest_point;guest_point.P=guest.Position();guest_point.R=EPS_L;
+            bool inside_unconditional=false,inside_conditional=false;
+            for(std::size_t i=0;i<roster->count;++i){
+                const auto row=roster->rows[i];auto* exact=smart_cast<CSpaceRestrictor*>(Level().Objects.net_Find(row.id));
+                if(!source_current()||!exact||exact->ID()!=row.id||!owned(*exact))return;
+                const auto* cse=Level().Server->ID_to_entity(row.id);if(!cse)return;
+                const bool inside=exact->inside(guest_point);
+                if(Level().Objects.net_Find(row.id)!=exact||Level().Server->ID_to_entity(row.id)!=cse||!owned(*exact))return;
+                cover_samples[i]={reinterpret_cast<std::uintptr_t>(exact),reinterpret_cast<std::uintptr_t>(cse),exact->spawn_time(),inside};
+                if(inside){if(row.unconditional)inside_unconditional=true;else inside_conditional=true;}
+            }
+            if(source_current()&&same_vec(guest.Position(),guest_point.P)){
+                observed_guest=guest_point;result=static_cast<int>(sr::classify(inside_unconditional,inside_conditional));
+            }
+        });
+        if(!current||result<0||!observed_guest||!source_current()||Level().Objects.net_Find(host_cover)!=host_target||!owned(*host_target)||!host_target->inside(story_point))return unavailable;
+        // The visitor's final owner proof may have observed stock callbacks.
+        // Re-resolve every cover birth and its actual geometry result at the
+        // same exact solved point before reporting a complete roster result.
+        for(std::size_t i=0;i<roster->count;++i){
+            const auto row=roster->rows[i];const auto& observed=cover_samples[i];
+            if(!source_current())return unavailable;
+            auto* exact=smart_cast<CSpaceRestrictor*>(Level().Objects.net_Find(row.id));const auto* cse=Level().Server->ID_to_entity(row.id);
+            if(!exact||!cse||reinterpret_cast<std::uintptr_t>(exact)!=observed.body||reinterpret_cast<std::uintptr_t>(cse)!=observed.cse||
+               exact->spawn_time()!=observed.spawned||!owned(*exact)||exact->inside(*observed_guest)!=observed.inside)return unavailable;
+        }
+        return source_current()?result:unavailable;
+    }catch(...){return unavailable;}
+#else
+    (void)manifest;(void)nearest;return unavailable;
 #endif
 }
 // Opt-in local modding hook for an authored emission manager's single

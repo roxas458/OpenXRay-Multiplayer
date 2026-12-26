@@ -1,0 +1,45 @@
+#include "managed_sleep_state.hpp"
+#include <iostream>
+#include <thread>
+using namespace oxrmp;
+namespace sl=managed_sleep;
+#define CHECK(x) do{if(!(x)){std::cerr<<"managed sleep state line "<<__LINE__<<": " #x "\n";return 1;}}while(false)
+int main(){
+    sl::Gate gate; lifetime::Owner lease,role,other;
+    // Merely reading the independent save/travel latch must not bind its
+    // owner to the first foreign reader thread.
+    bool idle=false;std::thread reader([&]{idle=!gate.busy()&&!gate.faulted();});reader.join();CHECK(idle);
+    const sl::Scope source{91,77,5,2,3,lease.mark(),role.mark()};
+    auto replaced=source;replaced.role=other.mark();
+    CHECK(gate.propose(source,10,3,100)&&gate.busy());
+    CHECK(!gate.propose(source,11,3,101)&&!gate.begin(replaced,10,3,101)&&!gate.begin(source,11,3,101));
+    gate.cancel();CHECK(!gate.busy()); // no accepted original button yet
+    CHECK(gate.propose(source,12,3,200)&&gate.begin(source,12,3,201));
+    CHECK(!gate.begin(source,12,3,202)); // cannot trigger original camera twice
+    gate.cancel();CHECK(gate.phase()==sl::Phase::cancelled_ui&&!gate.faulted()); // no native clock mutation
+    CHECK(!gate.propose(source,13,3,203)&&!gate.cancelled_ui_finished(6,2));
+    CHECK(gate.cancelled_ui_finished(5,2)&&gate.phase()==sl::Phase::cancelled_echo);
+    CHECK(!gate.cancelled_echo_drained(5,3)&&gate.cancelled_echo_drained(5,2)&&!gate.busy());
+    CHECK(gate.propose(source,13,3,300)&&gate.begin(source,13,3,301)&&gate.authorize(source,13,3,302));
+    CHECK(!gate.prepare_clock(source,13,3,303,3600,3600000,10000)); // different stock jump
+    gate.cancel();CHECK(!gate.faulted()&&gate.cancelled_ui_finished(5,2)&&gate.cancelled_echo_drained(5,2));
+    CHECK(gate.propose(source,14,3,400)&&gate.begin(source,14,3,401)&&gate.authorize(source,14,3,402));
+    CHECK(gate.prepare_clock(source,14,3,403,10800,10800000,10000));
+    CHECK(!gate.prepare_clock(source,14,3,404,10800,10800000,10000)&&!gate.clock_matches(source,14,3,404,10800,10800000,10000,10000));
+    CHECK(!gate.clock_matches(source,14,3,404,10800,10800000,9999,10810000));
+    CHECK(!gate.clock_matches(source,14,3,404,10800,10800000,10000,10815001));
+    CHECK(gate.applied(source,14,3,404,10800,10800000,10000,10810000));
+    CHECK(!gate.applied(source,14,3,405,10800,10800000,10000,10810000));
+    CHECK(gate.end_clock(source,14,3,405)&&!gate.finish(source,14,3,406)); // stock callback2 not witnessed yet
+    CHECK(gate.ui_finished(source,14,3,406)&&gate.busy());
+    CHECK(gate.finish(source,14,3,407)&&!gate.busy()&&!gate.finish(source,14,3,408));
+    CHECK(gate.propose(source,15,1,500)&&gate.begin(source,15,1,501)&&gate.authorize(source,15,1,502));
+    CHECK(gate.prepare_clock(source,15,1,503,3600,3600000,10000));
+    role.retire();CHECK(!gate.clock_matches(source,15,1,504,3600,3600000,10000,3610000));
+    gate.cancel();CHECK(gate.faulted()&&gate.busy());
+    CHECK(!gate.propose(replaced,16,1,505));
+    std::thread real_loader([&]{gate.reset_loaded_world();});real_loader.join();CHECK(!gate.busy());
+    auto rejoined=replaced;++rejoined.load;
+    CHECK(gate.propose(rejoined,16,1,600)&&!gate.begin(rejoined,16,1,30600)&&gate.expired(30600));
+    gate.cancel();CHECK(!gate.busy()&&!gate.applied(source,15,1,601,3600,3600000,10000,3610000));
+}

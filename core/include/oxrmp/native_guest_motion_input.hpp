@@ -97,6 +97,8 @@ public:
         if(jump_at_&&now>=*jump_at_&&now-*jump_at_<companion_input::hold_ms)out.jump_at=jump_at_;
         jump_at_.reset();return out;
     }
+    // Pause native input without releasing this acknowledged role.
+    void discard_pending(){sample_.reset();before_ack_.reset();jump_at_.reset();held_=false;}
     void retire(){retired_=true;sample_.reset();before_ack_.reset();jump_at_.reset();}
 };
 // Only the actual host Endpoint can mint this after exact current local

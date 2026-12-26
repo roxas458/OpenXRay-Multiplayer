@@ -26,8 +26,19 @@ void talk_input_blur() noexcept;
 bool campaign_actions_blocked() noexcept;
 // Local host Lua query: -1 unavailable; 0 outside; 1 host+guest both inside.
 int party_restrictor_status(double id) noexcept;
+// Exact original AtmosFear task-roster compatibility; read-only.
+int original_surge_party_active() noexcept;
+int original_surge_roster_status(const char* manifest,double nearest) noexcept;
 // Local authored emission manager only; -2 recovery, -1 unavailable, 0 sheltered, 1 applied.
 int scripted_emission_health_pulse(double restrictor,double serial,double loss) noexcept;
+// Exact original bundled host sleep UI and its one actual stock clock jump.
+int sleep_request(double hours) noexcept; // 0 wait/refused, 1 Solo, 2 managed accepted
+bool sleep_time_begin(double hours) noexcept;
+int sleep_clock_prepare(const void*,const void*,std::uint32_t seconds,std::uint32_t ms,std::uint64_t before) noexcept;
+bool sleep_clock_applied(const void*,const void*,std::uint32_t seconds,std::uint32_t ms,std::uint64_t before,std::uint64_t after) noexcept;
+bool sleep_time_end(double hours) noexcept;
+void sleep_finish() noexcept;
+void sleep_cancel() noexcept;
 bool campaign_loot_passive_seal() noexcept;
 bool campaign_guest() noexcept;
 bool campaign_guest_use(CActor*);

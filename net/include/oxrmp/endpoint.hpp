@@ -20,6 +20,7 @@
 #include "oxrmp/native_npc_perception.hpp"
 #include "oxrmp/native_quest_markers.hpp"
 #include "oxrmp/native_player_names.hpp"
+#include "oxrmp/native_party_sleep.hpp"
 #include "oxrmp/native_ground_scene.hpp"
 #include "oxrmp/native_atmosphere.hpp"
 #include "oxrmp/native_combat.hpp"
@@ -180,6 +181,17 @@ public:
     // Strict local two-player observation only: the exact ACK'd native guest
     // is the only connected/pending remote socket. No membership or grants.
     bool native_guest_only_party_member(const observer_control::Lease&) const noexcept;
+    // Native stock host UI owner only; never invoked by ENet polling.
+    std::optional<std::uint64_t> request_native_party_sleep(const observer_control::Lease&,std::uint8_t hours);
+    std::optional<native_party_sleep::Vote> native_party_sleep_vote(const observer_control::Lease&,std::uint64_t ticket)const;
+    bool begin_native_party_sleep(const observer_control::Lease&,std::uint64_t ticket);
+    bool finish_native_party_sleep(const observer_control::Lease&,std::uint64_t ticket,bool committed);
+    bool native_party_sleep_blocked(const observer_control::Lease&)const;
+    bool subscribe_native_party_sleep(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
+    std::optional<native_party_sleep::State> native_party_sleep_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&)const;
+    bool answer_native_party_sleep(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&,std::uint64_t ticket,bool yes);
+    bool native_party_sleep_answered()const;
+
     bool request_native_guest_role(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
     std::optional<native_guest_role::Frame> native_guest_role_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&)const;
     bool acknowledge_native_guest_role(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);

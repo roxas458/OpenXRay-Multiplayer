@@ -50,8 +50,8 @@ assert "if(!closing_)keyboard(key,false)" in release and "journal_.visible()" no
 assert keys.index("journal_press(key)")<keys.index("SDL_SCANCODE_ESCAPE")<keys.index("keyboard(key,true)")
 focus=viewer[viewer.index("void journal_focus("):viewer.index("bool journal_press(")]
 assert all(x in focus for x in ("input_.focus(!shown)", "actions_.lose_focus()", "managed_input_.focus(control_&&!shown)", "managed_actions_.focus(control_&&!shown)", "dialogue_.blur()"))
-assert "if(managed_receipt&&!dialogue_.active()&&!journal_.visible())" in viewer
-assert "managed_input_.suspend(dialogue_.active()||journal_.visible())" in viewer
+assert "if(managed_receipt&&!dialogue_.active()&&!journal_.visible()&&!sleep_active())" in viewer
+assert "managed_input_.suspend(dialogue_.active()||journal_.visible()||sleep_active())" in viewer
 assert "if(journal_.visible())return phase;" in viewer
 assert "dialogue_.active()||journal_.visible()" in viewer
 assert "if(journal_.visible()){journal_.draw();UI().RenderFont();return;}" in viewer

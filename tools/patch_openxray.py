@@ -43,6 +43,7 @@ import patch_managed_ai_attention as managed_ai_attention
 import patch_managed_projectile as managed_projectile
 import patch_managed_mutant_condition as mutant_condition
 import patch_managed_zone as managed_zone
+import patch_managed_sleep_ui as managed_sleep_ui
 import patch_surge_source as surge_source
 import argparse
 import pathlib
@@ -456,6 +457,12 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
             if owners:owners[0][file]=updated
             else:coop_files[file]=updated
 
+    if args.native_guest_host_contact_fixture:
+        sleep_ui_files=managed_sleep_ui.edits(ENGINE)
+        if set(sleep_ui_files)&set().union(checkpoint_files,marker_files,talk_files,coop_files):
+            raise SystemExit("Unexpected managed native sleep UI writer")
+        coop_files.update(sleep_ui_files)
+
     # Local Lua APIs for independently authored cooperative mods; native
     # owner/frame proof is re-established for every actual effect.
     # Available in every overlay but returns unavailable outside exact managed host.
@@ -483,15 +490,45 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
         b'        const auto oxrmp_environment_seconds = value;',
         b'        float fValue = static_cast<float>(value);',
         b'        value *= 1000; // msec',
+        b'        const auto oxrmp_sleep_admission = oxrmp::runtime::sleep_clock_prepare(oxrmp_clock_scene,oxrmp_clock_server,oxrmp_environment_seconds,value,oxrmp_clock_before);',
+        b'        if (oxrmp_sleep_admission < 0) return;',
         b'        g_pGamePersistent->Environment().ChangeGameTime(fValue);',
         b'        tpGame->alife().time_manager().change_game_time(value);',
         b'        const auto oxrmp_clock_after = tpGame->alife().time_manager().game_time();',
-        b'        if (oxrmp::managed_clock_change::record_stock_change(oxrmp_clock_scene, oxrmp_clock_server, oxrmp_environment_seconds, value, oxrmp_clock_before, oxrmp_clock_after))',
-        b'            Msg("! OXRMP: stock script time jump requires the previous verified shared checkpoint (no shared sleep provider)");')),1)
+        b'        const bool oxrmp_sleep_verified = oxrmp_sleep_admission == 1 && oxrmp::runtime::sleep_clock_applied(oxrmp_clock_scene,oxrmp_clock_server,oxrmp_environment_seconds,value,oxrmp_clock_before,oxrmp_clock_after);',
+        b'        if (!oxrmp_sleep_verified && oxrmp::managed_clock_change::record_stock_change(oxrmp_clock_scene, oxrmp_clock_server, oxrmp_environment_seconds, value, oxrmp_clock_before, oxrmp_clock_after))',
+        b'            Msg("! OXRMP: stock script time jump requires the previous verified shared checkpoint (no exact shared sleep settlement)");')),1)
     lua_source=lua_source.replace(registration,
         b'        def("oxrmp_party_restrictor_status", +[](double id) -> int { return oxrmp::runtime::party_restrictor_status(id); }),'+nl+
-        b'        def("oxrmp_emission_health_pulse", +[](double shelter,double serial,double loss) -> int { return oxrmp::runtime::scripted_emission_health_pulse(shelter,serial,loss); }),'+nl+registration,1)
+        b'        def("oxrmp_surge_party_active", +[]() -> int { return oxrmp::runtime::original_surge_party_active(); }),'+nl+
+        b'        def("oxrmp_surge_roster_status", +[](const char* roster,double nearest) -> int { return oxrmp::runtime::original_surge_roster_status(roster,nearest); }),'+nl+
+        b'        def("oxrmp_emission_health_pulse", +[](double shelter,double serial,double loss) -> int { return oxrmp::runtime::scripted_emission_health_pulse(shelter,serial,loss); }),'+nl+
+        b'        def("oxrmp_sleep_request", +[](double hours) -> int { return oxrmp::runtime::sleep_request(hours); }),'+nl+
+        b'        def("oxrmp_sleep_time_begin", +[](double hours) -> bool { return oxrmp::runtime::sleep_time_begin(hours); }),'+nl+
+        b'        def("oxrmp_sleep_time_end", +[](double hours) -> bool { return oxrmp::runtime::sleep_time_end(hours); }),'+nl+
+        b'        def("oxrmp_sleep_finish", +[]() { oxrmp::runtime::sleep_finish(); }),'+nl+
+        b'        def("oxrmp_sleep_cancel", +[]() { oxrmp::runtime::sleep_cancel(); }),'+nl+registration,1)
     coop_files[level_script]=lua_source
+    # One exact privately supplied AtmosFear source adapter: transform only
+    # the already opened effective VFS script in its original native loader.
+    # The normal compiler, namespace, error and reader lifetimes are unchanged.
+    script_engine=ENGINE/"src/xrScriptEngine/script_engine.cpp"
+    if script_engine in set().union(checkpoint_files,marker_files,talk_files,coop_files):
+        raise SystemExit("Unexpected overlapping OXRMP original surge loader")
+    script_data=script_engine.read_bytes();sn=b"\r\n" if b"\r\n" in script_data else b"\n"
+    script_include=b'#include "script_engine.hpp"'
+    stock_read=sn.join((b'    if (!load_buffer(lua(), static_cast<LPCSTR>(l_tpFileReader->pointer()), l_tpFileReader->length(),',
+        b'        l_caLuaFileName, caNameSpaceName))'))
+    if script_data.count(script_include)!=1 or script_data.count(stock_read)!=1:
+        raise SystemExit("Unexpected pinned original script reader context")
+    script_data=script_data.replace(script_include,script_include+sn+b'#include "../../../../adapters/openxray16/original_surge_task_adapter_native.hpp"',1)
+    script_data=script_data.replace(stock_read,sn.join((
+        b'    const auto oxrmp_original_surge = oxrmp::original_surge_task::installed_source(caScriptName, caNameSpaceName,',
+        b'        static_cast<LPCSTR>(l_tpFileReader->pointer()), l_tpFileReader->length());',
+        b'    if (oxrmp_original_surge) Msg("OXRMP: exact mounted AtmosFear cooperative shelter task observation enabled");',
+        b'    if (!load_buffer(lua(), oxrmp_original_surge ? oxrmp_original_surge->data() : static_cast<LPCSTR>(l_tpFileReader->pointer()),',
+        b'        oxrmp_original_surge ? oxrmp_original_surge->size() : l_tpFileReader->length(), l_caLuaFileName, caNameSpaceName))')),1)
+    coop_files[script_engine]=script_data
     # Native owner-only reverse census of the real stock server's entity map.
     # No public enumeration/RPC API; preserve all fixture lifecycle overlays.
     census_server=ENGINE/"src/xrGame/xrServer.h"
@@ -558,15 +595,15 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
     if not (ROOT/"third_party/enet/CMakeLists.txt").exists(): raise SystemExit("Initialize ENet first")
     required=('runtime_api.hpp','runtime_impl.hpp','oxrmp_native_bridge.hpp','bridge.hpp','visual_proxy.hpp','actor_spatial.hpp','native_query_body.hpp','world_binding.hpp','native_inventory.hpp','campaign_native.hpp','host_agent_source.hpp','campaign_capture.hpp','campaign_view.hpp','player_collision.hpp','collision_math.hpp','held_visual.hpp','held_attachment.hpp','held_asset.hpp','dialogue_native.inc','dialogue_runtime.hpp','dialogue_transport.hpp','dialogue_transport.inc','dialogue_hud.hpp','dialogue_view.hpp')
     required+=('prepared_guest_actor.hpp','prepared_guest_actor.inc','prepared_guest_binding.hpp','native_guest_lifecycle.hpp','prepared_guest_game_seed.hpp','prepared_guest_game_context.hpp','prepared_guest_game_context.inc','prepared_guest_physics.inc')
-    required+=('native_guest_host_owner.hpp','native_guest_host_runtime.hpp','managed_clock_change_native.hpp','managed_zone_geometry.hpp','managed_zone_hooks.hpp')
+    required+=('native_guest_host_owner.hpp','native_guest_host_runtime.hpp','managed_clock_change_native.hpp','managed_sleep_state.hpp','managed_sleep_native.hpp','managed_sleep_registry.inc','managed_zone_geometry.hpp','managed_zone_hooks.hpp')
     if args.native_guest_host_participant_fixture: required+=('native_guest_motion.hpp','native_guest_motion_native.hpp','native_guest_motion_actor.inc','managed_stamina.hpp','managed_stamina_native.inc','native_guest_motion_world.inc','native_guest_motion_shape.inc','native_guest_body_shape.hpp')
     if args.native_guest_host_participant_fixture: required+=('native_host_participant.hpp','native_host_participant.inc')
     if args.native_guest_host_participant_fixture: required+=('native_guest_managed_frame.inc',)
     if args.native_guest_host_resources_fixture: required+=('native_host_resources.inc',)
-    if args.native_guest_host_body_fixture: required+=('native_host_body_world.inc','native_host_body_owner.inc','native_host_foot_path.hpp','managed_stock_ruck.hpp','managed_stock_local.hpp','managed_pm_recipe.hpp','managed_stock_cartridge.hpp','managed_stock_pm.hpp','managed_stock_ammo.hpp','managed_stock_jacket.hpp','managed_stock_echo.hpp','managed_pm_reload.hpp','managed_pm_hand.hpp','managed_ruck_layout.hpp','managed_ruck_registry.inc','managed_world_drop_registry.inc','managed_medkit.hpp','managed_medkit_native.hpp','managed_medkit_native.inc','managed_medkit_registry.inc','managed_consumable_native.hpp','managed_consumable_native.inc','managed_projectile.hpp','managed_projectile_native.inc','managed_projectile_registry.inc','managed_zone_damage.hpp','managed_zone_damage_native.hpp','managed_zone_damage_native.inc','managed_zone_registry.inc','managed_scripted_emission_native.inc','managed_wound_native.inc','managed_avatar_native.hpp','managed_weapon_visual_native.hpp',)
-    if args.native_guest_host_contact_fixture: required+=('native_host_primary_contact_world.inc','native_host_primary_contact_geom.inc','native_host_contact_classes.hpp','managed_projectile_stamp.hpp','managed_projectile_receipt.hpp','managed_mutant_impact.hpp','managed_mutant_species_native.hpp','managed_guest_flight.hpp','managed_guest_flight_target.inc','managed_guest_flight_contact.inc','managed_projectile_hooks.hpp','managed_projectile_native.hpp','managed_zone_hooks.hpp','managed_zone_native.hpp','managed_zone_stock_native.hpp','managed_shelter_native.hpp')
+    if args.native_guest_host_body_fixture: required+=('native_host_body_world.inc','native_host_body_owner.inc','native_host_foot_path.hpp','managed_stock_ruck.hpp','managed_stock_local.hpp','managed_pm_recipe.hpp','managed_stock_cartridge.hpp','managed_stock_pm.hpp','managed_stock_ammo.hpp','managed_stock_jacket.hpp','managed_stock_echo.hpp','managed_pm_reload.hpp','managed_pm_hand.hpp','managed_ruck_layout.hpp','managed_ruck_registry.inc','managed_world_drop_registry.inc','managed_medkit.hpp','managed_medkit_native.hpp','managed_medkit_native.inc','managed_medkit_registry.inc','managed_consumable_native.hpp','managed_consumable_native.inc','managed_projectile.hpp','managed_projectile_native.inc','managed_projectile_registry.inc','managed_zone_damage.hpp','managed_zone_damage_native.hpp','managed_zone_damage_native.inc','managed_zone_registry.inc','managed_scripted_emission_native.inc','managed_wound_native.inc','managed_sleep_condition.hpp','managed_sleep_condition_native.inc','managed_avatar_native.hpp','managed_weapon_visual_native.hpp',)
+    if args.native_guest_host_contact_fixture: required+=('native_host_primary_contact_world.inc','native_host_primary_contact_geom.inc','native_host_contact_classes.hpp','managed_projectile_stamp.hpp','managed_projectile_receipt.hpp','managed_mutant_impact.hpp','managed_mutant_species_native.hpp','managed_guest_flight.hpp','managed_guest_flight_target.inc','managed_guest_flight_contact.inc','managed_projectile_hooks.hpp','managed_projectile_native.hpp','managed_zone_hooks.hpp','managed_zone_native.hpp','managed_zone_stock_native.hpp','managed_shelter_native.hpp','managed_sleep_zone.hpp')
     if args.native_guest_host_contact_fixture: required+=('managed_guest_discharge_native.inc',)
-    required+=('managed_scripted_emission.hpp','managed_guest_attribution.hpp','surge_source_export_native.hpp','sleep_source_export_native.hpp')
+    required+=('managed_scripted_emission.hpp','managed_guest_attribution.hpp','surge_source_export_native.hpp','sleep_source_export_native.hpp','original_surge_task_adapter.hpp','original_surge_task_adapter_native.hpp','original_surge_shelter_roster.hpp')
     required+=('prepared_guest_game_binding.hpp','prepared_guest_game_owner.inc')
     required+=('prepared_guest_world_order.hpp','prepared_guest_world_native.inc','prepared_guest_world_owner.hpp')
     required+=('prepared_empty_inventory.inc','prepared_guest_body_config.hpp','prepared_guest_body_config_native.hpp','oxrmp_prepared_body_native.inc','prepared_guest_body_owner.inc','persistent_guest_frontend.hpp','persistent_guest_owner.inc')

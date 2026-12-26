@@ -141,7 +141,7 @@ XRPHYSICS_API bool oxrmp_take_host_static_impact(const CObjectSpace*,const CObje
         data=replace(data,line,line+'\n        if(ph_world)ph_world->NoteHostContact(this,'+param+');','tag exact dominant contact '+kind)
     out[path]=data
     path=game/'ActorCondition.h';data=source(path)
-    data=replace(data,'#include "EntityCondition.h"','#include "EntityCondition.h"\n#include "oxrmp/managed_wound.hpp"\n#include "oxrmp/managed_metabolism.hpp"\n#include <optional>','exact local wound snapshot type')
+    data=replace(data,'#include "EntityCondition.h"','#include "EntityCondition.h"\n#include "oxrmp/managed_wound.hpp"\n#include "oxrmp/managed_metabolism.hpp"\n#include "managed_sleep_condition.hpp"\n#include <optional>','exact local wound snapshot type')
     data=replace(data,'class CActorCondition : public CEntityCondition', 'namespace oxrmp::native_guest {class HostParticipant;class HostBodyColdFixture;}\nnamespace oxrmp::guest_motion {class HostController;}\nclass CActorCondition : public CEntityCondition', 'typed condition owner declaration')
     anchor='    bool OXRMP_MotionConditionLoaded(const CActor* owner) const noexcept;'
     out[path]=replace(data,anchor,anchor+"""
@@ -168,6 +168,8 @@ private:
     std::optional<oxrmp::managed_metabolism::SupplyEffect> OXRMP_PreviewMetabolismSupply(const CActor*,const SMedicineInfluenceValues&) const noexcept;
     bool OXRMP_CommitMetabolismSupply(CActor*,const SMedicineInfluenceValues&,const shared_str&,const oxrmp::managed_metabolism::SupplyEffect&) noexcept;
     bool OXRMP_TickWounds(CActor*,float,float bleeding_restore=0.f,float health_restore=0.f,bool metabolism=false) noexcept;
+    std::optional<oxrmp::managed_sleep_condition::Source> OXRMP_ReadSleepCondition(CActor*) noexcept;
+    bool OXRMP_CommitSleepCondition(CActor*,const oxrmp::managed_sleep_condition::Source&,u64,const oxrmp::managed_sleep_condition::Result&) noexcept;
     bool OXRMP_MedkitWoundReady(const CActor*,float heal,float boost,float health_restore) noexcept;
     bool OXRMP_CommitMedkitWounds(CActor*,float hp,float heal,float boost,float health_restore) noexcept;
 public:""",'only the exact native owner may apply its consumed solver damage')
@@ -177,6 +179,11 @@ public:""",'only the exact native owner may apply its consumed solver damage')
     # Share the actual commit/last-chance and clamp rules with UpdateCondition.
     # No generic SP tutorial/UI/wound/radiation callback for a managed actor.
     path=game/'EntityCondition.h';data=source(path)
+    # Detached CActor conditions intentionally never run stock reinit or
+    # scheduled UpdateConditionTime. Their three scratch values must begin
+    # at the same actual zero as those ordinary stock initialization paths.
+    for field in ('m_fDeltaCircumspection','m_fDeltaEntityMorale','m_fDeltaTime'):
+        data=replace(data,'    float '+field+';','    float '+field+'{};','initial condition scratch '+field)
     out[path]=replace(data,'    void UpdateHealth();',"""    void OXRMP_CommitHealthPowerDeltas();
     void OXRMP_ClampHealthPower();
     void UpdateHealth();""",'share exact local health and power commit with stock')

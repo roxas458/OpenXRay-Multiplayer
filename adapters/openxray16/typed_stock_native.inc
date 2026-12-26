@@ -1,6 +1,7 @@
 // Optional matched owner-frame source seam. Actual registered guest required;
 // no pending observer, script dispatch, invented task or personal payment.
 #include "typed_stock_native.hpp"
+#include "managed_sleep_story_native.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
 #include "managed_supply_hooks.hpp"
 #include "ground_loot_hooks.hpp"
@@ -220,7 +221,8 @@ std::optional<Supplies> member_supplies(CActor& a,const Scope& s,const Bag& stam
     return out;
 }
 bool callbacks_clear(CActor& story){
-    return !story.IsTalking()&&!gs::blocked_object(&story)&&story.OXRMP_NoBoundCallback(GameObject::eInventoryInfo)&&
+    const auto sleep=managed_sleep_story::flags();
+    return sleep&&sleep->idle()&&!story.IsTalking()&&!gs::blocked_object(&story)&&story.OXRMP_NoBoundCallback(GameObject::eInventoryInfo)&&
            story.OXRMP_NoBoundCallback(GameObject::eTaskStateChange)&&CurrentGameUI()&&!CurrentGameUI()->TopInputReceiver();
 }
 // Direct-local stock SP only. Server broadcast reaches the local receive
@@ -592,6 +594,7 @@ bool story_roots_unchanged(const Definition& d,const stock_quest::View& view,CAc
 std::optional<Definition> derive_info(const std::string& dialogue,const std::string& phrase,const std::string& info_id,const std::string& label,
     const std::string& raw,const std::string& caption,const std::vector<std::string>& have,const std::vector<std::string>& lacks,
     CActor& story,const stock_quest::View& view,CGameTask*& root,bool disable=false){
+    if(managed_sleep_story::reserved(info_id))return {};
     const auto catalogue=metadata::info_catalogue<CInfoPortion>(info_id);
     if(!catalogue||bool(story.HasInfo(info_id.c_str()))!=disable)return {};
     if(disable&&(!removal_callbacks_clear(story)||!stock_story_queue_idle(story)))return {};
@@ -697,6 +700,7 @@ std::optional<Definition> derive_info(const std::string& dialogue,const std::str
     d.signals=tx->signals;
     const auto& signal=selected_signal(d);
     if(!signal.empty()){
+        if(managed_sleep_story::reserved(signal))return {};
         // This is the original stock root's actual SetTaskState output,
         // never a peer-provided extra give or invented reward. One new pure
         // flag only; an already-held, task-bearing or scripted source is
@@ -1065,6 +1069,14 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
 #endif
 
     const auto& d=v->proof.definition;auto* story=v->story;
+    // Recheck the real stock transient flags in the claimed owner frame,
+    // before ANY stock story/reward mutation. A delivered native item
+    // cannot be silently discarded if sleep intervenes.
+    const auto sleep=managed_sleep_story::flags();
+    if(!sleep||!sleep->idle()){
+        if(d.item_payment){quarantine(receipt);return Status::requires_recovery;}
+        gate().deny_unstarted(receipt);return Status::stale;
+    }
     if(d.symbolic_effect&&!(current_story_source(d.give_info)==d.symbolic_effect)){
         // A physical handoff may already be irreversible. Do not silently
         // clear its receipt when the original symbolic source becomes stale.

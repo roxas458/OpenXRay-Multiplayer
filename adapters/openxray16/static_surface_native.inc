@@ -222,6 +222,10 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     managed_dialogue_panel::Panel dialogue_;
     ManagedViewInput managed_input_;
     ManagedActionPanel managed_actions_;
+    std::optional<native_party_sleep::State> sleep_state_;
+    Clock::time_point sleep_changed_{};
+    bool sleep_yes_held_=false,sleep_no_held_=false,sleep_answered_=false;
+    bool sleep_active()const{return sleep_state_&&native_party_sleep::active(sleep_state_->vote);}
     std::optional<std::uint16_t> managed_health_;
     managed_party_radar::Rows party_radar_;
     std::optional<managed_rejoin::Origin> rejoin_origin_;
@@ -278,15 +282,28 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
         const bool was=journal_.visible();
         if(!was&&key!=SDL_SCANCODE_J)return false;
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        if(!was&&persistent_mode_&&dialogue_.active())return true; // do not hide an exact offered choice
+        if(!was&&persistent_mode_&&(dialogue_.active()||sleep_active()))return true; // do not hide an exact offered choice
 #endif
         (void)journal_.key(key); // while visible all nonjournal gameplay keys are trapped
         if(was!=journal_.visible())journal_focus(journal_.visible());
         return true;
     }
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    bool sleep_key(int key,bool down){
+        if(!persistent_mode_||(key!=SDL_SCANCODE_F8&&key!=SDL_SCANCODE_F9))return false;
+        auto& held=key==SDL_SCANCODE_F8?sleep_yes_held_:sleep_no_held_;
+        const bool edge=down&&!held;held=down;
+        if(!edge||!control_||!sleep_state_||sleep_state_->vote!=native_party_sleep::Vote::pending||sleep_answered_||!source_.link)return true;
+        const auto owner=persistent_.dialogue_source();
+        if(owner&&persistent_.motion_receipt()&&source_.link->answer_native_party_sleep(grant_,*owner,sleep_state_->ticket,key==SDL_SCANCODE_F8))sleep_answered_=true;
+        return true;
+    }
+#endif
     void keyboard(int key,bool down){
         if(!control_)return;
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        if(sleep_key(key,down))return;
+        if(sleep_active()&&down)return;
         if(persistent_mode_&&key==SDL_SCANCODE_0){
             if(down&&(!persistent_.motion_receipt()||dialogue_.active()))managed_actions_.update({},false);
             managed_actions_.jacket_key(down);return;
@@ -366,6 +383,9 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
         const auto phase=current.phase;actions_.update(std::move(current),now);
         if(journal_.visible())return phase; // no gameplay or pairing requests behind the local page
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        if(sleep_active())return phase;
+#endif
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         // Initial checked Join and fresh rejoin both carry explicit local
         // pairing intent. Only the actual verified renderer/control receipt
         // in this owner frame may submit one automatic pairing attempt.
@@ -396,9 +416,24 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
         return phase;
     }
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    void native_party_sleep_frame(Clock::time_point now){
+        const auto owner=persistent_.dialogue_source();
+        if(!owner||!source_.link)return; // keep same retained gate during a short ACK gap
+        (void)source_.link->subscribe_native_party_sleep(grant_,*owner);
+        const auto next=source_.link->native_party_sleep_view(grant_,*owner);
+        if(!next)return;
+        const bool was=sleep_active();
+        if(!sleep_state_||!(*sleep_state_==*next)){sleep_state_=next;sleep_changed_=now;}
+        sleep_answered_=source_.link->native_party_sleep_answered();
+        if(sleep_active()){
+            if(journal_.visible()){(void)journal_.key(SDL_SCANCODE_J);journal_focus(false);}
+            managed_input_.suspend(true);managed_actions_.update({},false);dialogue_.blur();
+            if(!was)actions_.lose_focus();
+        }
+    }
     void managed_action_frame(){
         const auto owner=persistent_.dialogue_source();const auto installed=persistent_.motion_receipt();
-        if(!owner||!installed||!source_.link||dialogue_.active()||journal_.visible()){
+        if(!owner||!installed||!source_.link||dialogue_.active()||journal_.visible()||sleep_active()){
             managed_actions_.update({},false);return;
         }
         (void)source_.link->subscribe_managed_action(grant_,*owner);
@@ -423,7 +458,7 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
         // A genuine response to a dialogue begun just before J takes
         // precedence. Do not lose or send a queued choice behind the journal.
         if(journal_.visible()&&dialogue_.active()){(void)journal_.key(SDL_SCANCODE_J);journal_focus(false);}
-        if(!journal_.visible())if(const auto action=dialogue_.take())(void)source_.link->send_native_dialogue(grant_,*owner,action->verb,action->token,action->row);
+        if(!journal_.visible()&&!sleep_active())if(const auto action=dialogue_.take())(void)source_.link->send_native_dialogue(grant_,*owner,action->verb,action->token,action->row);
     }
 #endif
     bool environment_valid(){
@@ -495,7 +530,7 @@ public:
         prepared_.retire();
 #endif
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        dialogue_.clear();managed_input_.clear();managed_actions_.clear();persistent_.release_managed(source_);persistent_.retire();
+        sleep_state_.reset();sleep_answered_=false;sleep_yes_held_=sleep_no_held_=false;dialogue_.clear();managed_input_.clear();managed_actions_.clear();persistent_.release_managed(source_);persistent_.retire();
 #endif
         journal_.clear();actions_.clear();
         request_disconnect();
@@ -511,7 +546,11 @@ public:
 #endif
         IInputReceiver::IR_OnDeactivate();}
     void IR_OnKeyboardPress(int key)override{
-        if(closing_||journal_press(key))return;
+        if(closing_)return;
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        if(sleep_key(key,true))return;
+#endif
+        if(journal_press(key))return;
         if(key==SDL_SCANCODE_ESCAPE){
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
             if(persistent_mode_&&persistent_.managed()&&dialogue_.active()){dialogue_.key(9,true);return;}
@@ -526,14 +565,14 @@ public:
     void IR_OnKeyboardRelease(int key)override{if(!closing_)keyboard(key,false);}
     void IR_OnMouseMove(int x,int y)override{if(!control_||closing_||journal_.visible())return;
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        if(persistent_mode_&&persistent_.solved()){managed_input_.mouse(x,y);return;}
+        if(persistent_mode_&&persistent_.solved()){if(!sleep_active())managed_input_.mouse(x,y);return;}
 #endif
         input_.mouse(x,y);
     }
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
     void IR_OnMousePress(int key)override{
         if(persistent_mode_&&key==MOUSE_1){
-            if(closing_||journal_.visible()||!control_||!persistent_.motion_receipt()||dialogue_.active())managed_actions_.update({},false);
+            if(closing_||journal_.visible()||!control_||!persistent_.motion_receipt()||dialogue_.active()||sleep_active())managed_actions_.update({},false);
             managed_actions_.trigger(true);return;
         }
         if(!closing_&&!journal_.visible()&&persistent_mode_&&persistent_.solved()&&key==MOUSE_2)managed_input_.key(ManagedViewInput::precision,true);
@@ -601,6 +640,7 @@ public:
                 }catch(...){applied=false;}
                 if(!applied){close(authority_lost);return;}
                 if(!persistent_.managed_frame(source_,grant_)){close(true);return;}
+                native_party_sleep_frame(now);
                 dialogue_frame(now);
                 quest_marker_frame();
                 managed_action_frame();
@@ -630,9 +670,9 @@ public:
                 if(rejoin_origin_)managed_rejoin::explicit_history().remember(*rejoin_origin_);
             }catch(...){}
         }
-        if(managed_receipt&&!dialogue_.active()&&!journal_.visible()){
+        if(managed_receipt&&!dialogue_.active()&&!journal_.visible()&&!sleep_active()){
             if(!managed_input_.activate(*managed_receipt)){close();return;}
-        }else managed_input_.suspend(dialogue_.active()||journal_.visible());
+        }else managed_input_.suspend(dialogue_.active()||journal_.visible()||sleep_active());
 #endif
         if(control_&&now>=next_input_){
             next_input_=now+std::chrono::milliseconds(33);
@@ -708,6 +748,19 @@ public:
             if(persistent_mode_){
                 if(persistent_.managed()){
                     managed_dialogue_display::draw(dialogue_);managed_action_display::draw(managed_actions_,font,journal_bottom);
+                    if(sleep_state_&&sleep_state_->vote!=native_party_sleep::Vote::idle&&
+                       (sleep_active()||Clock::now()-sleep_changed_<std::chrono::seconds(5))){
+                        using Vote=native_party_sleep::Vote;
+                        const auto v=sleep_state_->vote;const auto ru=observer_action_display::russian();
+                        const auto message=v==Vote::pending?(sleep_answered_?journal_view::tr(ru,"Vote sent; waiting for host",u8"Голос отправлен; ждём хоста"):journal_view::tr(ru,"Host requests sleep: F8 accept / F9 decline",u8"Хост предлагает сон: F8 согласие / F9 отказ")):
+                            v==Vote::consented?journal_view::tr(ru,"Sleep accepted; host must confirm",u8"Сон согласован; требуется подтверждение хоста"):
+                            v==Vote::executing?journal_view::tr(ru,"Host is executing shared sleep",u8"Хост выполняет общий сон"):
+                            v==Vote::committed?journal_view::tr(ru,"Shared sleep confirmed by host",u8"Общий сон подтверждён хостом"):
+                            v==Vote::declined?journal_view::tr(ru,"Sleep declined",u8"Сон отклонён"):journal_view::tr(ru,"Sleep cancelled",u8"Сон отменён");
+                        const auto old=font->GetColor();font->SetColor(0xffe6d9ba);
+                        const auto bytes=journal_view::font_bytes(message,font->IsMultibyte(),ru);
+                        font->Out(20.f,100.f,"%s (%u h)",bytes.c_str(),unsigned(sleep_state_->hours));font->SetColor(old);
+                    }
                     if(!dialogue_.active())managed_party_radar::draw(font,party_radar_);
                     // Pure presentation from this owner frame's exact solved
                     // health, not the story actor, cached meter or local prediction.
@@ -750,7 +803,7 @@ public:
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         burst_particles_.clear();idle_particles_.clear(); // renderer-only particle visuals; no stock scheduler or game object
         atmosphere_.clear(); // native renderer descriptor refs after exact drain, before environment/renderer teardown
-        dialogue_.clear();managed_input_.clear();managed_actions_.clear();persistent_.release_managed(source_);persistent_.clear(); // exact actual actor/view/row/body/Game then solver
+        sleep_state_.reset();sleep_answered_=false;sleep_yes_held_=sleep_no_held_=false;dialogue_.clear();managed_input_.clear();managed_actions_.clear();persistent_.release_managed(source_);persistent_.clear(); // exact actual actor/view/row/body/Game then solver
 #endif
 #if defined(OXRMP_PREPARED_GUEST_ACTOR)
         prepared_.clear(); // owner's event teardown, never inside render callback

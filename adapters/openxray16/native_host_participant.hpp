@@ -7,6 +7,7 @@
 #include "managed_medkit.hpp"
 #include "oxrmp/managed_wound.hpp"
 #include "oxrmp/managed_metabolism.hpp"
+#include "managed_sleep_condition.hpp"
 namespace oxrmp::guest_motion {struct SolvedBody;}
 namespace oxrmp::managed_projectile {struct Impact;}
 namespace oxrmp::managed_zone_damage {struct Impact;}
@@ -97,6 +98,18 @@ class HostParticipant final {
     bool restore_metabolism(u64 step,const managed_metabolism::Snapshot&)noexcept;
     std::optional<managed_metabolism::SupplyEffect> preview_metabolism_supply(u64 step,const managed_consumable::Recipe&)const noexcept;
     bool apply_metabolism_supply(u64 step,const managed_consumable::Recipe&,const managed_metabolism::SupplyEffect&)noexcept;
+    // One staged private sleep receipt. No arbitrary clock, power or health
+    // write API: only Registry's exact original stock clock transaction calls.
+    struct SleepCondition {
+        lifetime::Mark body,role;
+        u64 step{},before{},consumed{};
+        u8 hours{};
+        managed_sleep_condition::Source source;
+    };
+    std::optional<SleepCondition> sleep_condition_;
+    bool prepare_sleep(u64 step,u8 hours,u64 before_game) noexcept;
+    bool commit_sleep(u64 step,u64 before_game,u64 after_game) noexcept;
+    void cancel_sleep() noexcept {sleep_condition_.reset();}
     bool metabolism_clock_bound_{}; // shared genuine wound/game clock, no independent time source
     bool wound_clock_current(u64 step)const noexcept;
     u64 wound_clock_step_{},wound_clock_game_{};

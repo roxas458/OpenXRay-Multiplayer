@@ -1,5 +1,6 @@
 #pragma once
 #include "stock_quest_witness.hpp"
+#include "managed_sleep_story.hpp"
 #include "managed_supply_debit.hpp"
 #include "oxrmp/local_lifetime.hpp"
 #include "oxrmp/personal_profile.hpp"
@@ -279,7 +280,7 @@ inline bool valid_task_signals(const TaskSignals& signals,const std::string& com
     return true;
 }
 inline bool valid(const Definition& d){
-    if(!id(d.dialogue)||!id(d.phrase)||!id(d.give_info)||d.have.size()+d.lacks.size()>32||d.source_identity.size()<5||d.source_identity.size()>37||!valid_dialogue_label(d.label,dialogue_label_max))return false;
+    if(!id(d.dialogue)||!id(d.phrase)||!id(d.give_info)||managed_sleep_story::reserved(d.give_info)||d.have.size()+d.lacks.size()>32||d.source_identity.size()<5||d.source_identity.size()>37||!valid_dialogue_label(d.label,dialogue_label_max))return false;
     const bool story=story_only(d.kind),disable=d.kind==Kind::story_disable,replace=d.kind==Kind::story_replace,sequence=d.kind==Kind::story_sequence;
     if(bool(d.replacement)!=replace||sequence!=!d.story_additions.empty()||d.story_additions.size()>=story_give_limit)return false;
     if(sequence){
@@ -287,17 +288,17 @@ inline bool valid(const Definition& d){
         std::set<std::string> flags{d.give_info};std::set<const void*> data{d.story_info->data},indices;
         if(d.story_info->indexed)indices.insert(d.story_info->indexed);
         for(const auto& addition:d.story_additions)
-            if(!id(addition.flag)||!valid(addition.source)||!flags.insert(addition.flag).second||
+            if(!id(addition.flag)||managed_sleep_story::reserved(addition.flag)||!valid(addition.source)||!flags.insert(addition.flag).second||
                !data.insert(addition.source.data).second||(addition.source.indexed&&!indices.insert(addition.source.indexed).second)||
                std::find(d.have.begin(),d.have.end(),addition.flag)!=d.have.end())return false;
     }
-    if(replace&&(!d.story_info||!id(d.replacement->flag)||d.replacement->flag==d.give_info||
+    if(replace&&(!d.story_info||!id(d.replacement->flag)||managed_sleep_story::reserved(d.replacement->flag)||d.replacement->flag==d.give_info||
         !valid(d.replacement->source)||(d.replacement->source.indexed&&d.replacement->source.indexed==d.story_info->indexed)||
         d.replacement->source.data==d.story_info->data||d.info_action))return false;
     if(d.symbolic_effect&&(story||d.kind==Kind::grant||!d.symbolic_effect->symbolic()||!valid(*d.symbolic_effect)))return false;
     const auto& signal=selected_signal(d);
     if(bool(d.outcome_source)!=!signal.empty()||
-       (d.outcome_source&&(!valid(*d.outcome_source)||d.item_payment||signal==d.give_info||
+       (d.outcome_source&&(!valid(*d.outcome_source)||managed_sleep_story::reserved(signal)||d.item_payment||signal==d.give_info||
         std::find(d.have.begin(),d.have.end(),signal)!=d.have.end())))return false;
     if(!valid_task_signals(d.signals,d.complete_info,d.completion,d.fail_info,d.failure)||
        d.signals.complete==d.give_info||d.signals.fail==d.give_info)return false;

@@ -232,7 +232,7 @@ bool service_native_guest_action(const ENetEvent& e,const std::uint8_t* d,std::s
         // fresh ACK; never silently lose the ordinal or execute it later.
         if(!ack||!exact_ack){a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::stale});return true;}
         if(a.recovery){a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::recovery});return true;}
-        if(action_dialogue_blocks_host(p)){a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::denied});return true;}
+        if(sleep_blocks_host(p)||action_dialogue_blocks_host(p)){a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::denied});return true;}
         if((!na::extended_provider_verb(req->verb)&&!(action_caps(e.peer,p,now)&na::capability(req->verb)))||
            (na::consume_verb(req->verb)&&!(action_consumption_mask(e.peer,p,now)&na::consume_bit(req->verb)))||
            (na::jacket_verb(req->verb)&&!action_jacket_current(e.peer,p,now))||

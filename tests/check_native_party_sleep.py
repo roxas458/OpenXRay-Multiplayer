@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""Verify native sleep consent is a separate, once-only host-owner route."""
+from pathlib import Path
+r=Path(__file__).resolve().parents[1]
+def read(p):return (r/p).read_text(encoding="utf-8")
+def ordered(s,*tokens):
+    at=0
+    for token in tokens:at=s.index(token,at)+len(token)
+corepath=r/"core/include/oxrmp/native_party_sleep.hpp"
+assert corepath.exists(), "missing actual bounded native sleep vote contract"
+core=corepath.read_text()
+ordered(core,"class Ballot","request(","answer(","begin(","finish(")
+assert "std::chrono::seconds(30)" in core and "hours<=24" in core
+impl=read("net/src/native_party_sleep_impl.inc")
+ordered(impl,"sleep_only_socket","host->peerCount","ENET_PEER_STATE_DISCONNECTED")
+ordered(impl,"service_native_party_sleep","sleep_host_ack","same_ack","Op::subscribe","ballot.answer")
+assert "action_guest_retained" in impl and "probe_control_room(peer" in impl
+ep=read("net/src/native_party_sleep_endpoint.inc")
+ordered(ep,"request_native_party_sleep","native_guest_only_party_member","sleep_mutation_clear","ballot.request")
+ordered(ep,"begin_native_party_sleep","native_guest_only_party_member","sleep_mutation_clear","ballot.begin")
+ordered(ep,"finish_native_party_sleep","same_lifetime(lease)","ballot.finish")
+assert "native_party_sleep_mirror={}" in read("net/src/native_guest_actor_state.inc")
+assert "flush_native_party_sleep(peer,m,now)" in read("net/src/dropin_impl.inc")
+assert "native_party_sleep::wire::prefix(d,n)" in read("net/src/native_guest_actor_impl.inc")
+for p in ("native_guest_action_endpoint.inc","native_guest_action_impl.inc","native_guest_dialogue_endpoint.inc","native_guest_dialogue_impl.inc"):
+    assert "sleep_blocks_" in read("net/src/"+p)
+viewer=read("adapters/openxray16/static_surface_native.inc")
+assert "SDL_SCANCODE_F8" in viewer and "SDL_SCANCODE_F9" in viewer and "native_party_sleep" in viewer
+assert "begin_native_party_sleep" not in viewer and "finish_native_party_sleep" not in viewer
+print("NATIVE_PARTY_SLEEP_SOURCE_OK exact host ticket and one explicit guest vote; only native owner may begin and finish")
+fixture=read("tests/native_guest_party_enet.cpp")
+for name in ("OV16 exact sleep subscription","one deliberate guest decline","owner consumes consent exactly once","guest sees genuine owner terminal receipt"):
+    assert name in fixture
+pure=read("tests/native_party_sleep.cpp")
+assert "ballot.expire(time+seconds(90),false);CHECK(ballot.blocked())" in pure
+assert "!ballot.answer(answer.state,time+seconds(101))" in pure

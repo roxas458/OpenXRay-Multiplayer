@@ -51,6 +51,7 @@
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
 #include "typed_stock_native.inc"
 #endif
+#include "managed_sleep_native.hpp"
 namespace oxrmp::runtime {
 namespace {
 bool local_bound=false, faulted=false;
@@ -101,10 +102,27 @@ bool campaign_actions_blocked() noexcept {
     return party_rollback::actions_blocked();
 }
 int party_restrictor_status(double id) noexcept { return managed_shelter_native::party_restrictor_status(id); }
+int original_surge_party_active() noexcept { return managed_shelter_native::original_surge_party_active(); }
+int original_surge_roster_status(const char* manifest,double nearest) noexcept { return managed_shelter_native::original_surge_roster_status(manifest,nearest); }
 int scripted_emission_health_pulse(double restrictor,double serial,double loss) noexcept { return managed_shelter_native::scripted_emission_health_pulse(restrictor,serial,loss); }
+int sleep_request(double hours) noexcept{return managed_sleep_native::request(hours);}
+bool sleep_time_begin(double hours) noexcept{return managed_sleep_native::time_begin(hours);}
+int sleep_clock_prepare(const void* scene,const void* server,std::uint32_t seconds,std::uint32_t ms,std::uint64_t before) noexcept{
+    return managed_sleep_native::clock_prepare(scene,server,seconds,ms,before);
+}
+bool sleep_clock_applied(const void* scene,const void* server,std::uint32_t seconds,std::uint32_t ms,std::uint64_t before,std::uint64_t after) noexcept{
+    return managed_sleep_native::clock_applied(scene,server,seconds,ms,before,after);
+}
+bool sleep_time_end(double hours) noexcept{return managed_sleep_native::time_end(hours);}
+void sleep_finish() noexcept{managed_sleep_native::finish();}
+void sleep_cancel() noexcept{managed_sleep_native::cancel();}
 bool host_recovery_key() noexcept { return party_rollback::host_recovery_key(); }
 bool campaign_loot_passive_seal() noexcept { return party_rollback::loot_snapshot_only(); }
-void campaign_destroyed(std::uint16_t id) noexcept { managed_zone_native::stock_destroyed(); managed_projectile_native::stock_destroyed(); campaign_native::destroyed(id); }
+void campaign_destroyed(std::uint16_t id) noexcept {
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    managed_sleep_zone::stock_destroyed(id);
+#endif
+    managed_zone_native::stock_destroyed(); managed_projectile_native::stock_destroyed(); campaign_native::destroyed(id); }
 bool host_name(CGameObject* object,CGameFont* font,std::string& display) { return host_field::name(object,font,display); }
 void pick_peer_target(float distance){peer_label::choose(distance);ground_target_native::choose(distance);}
 bool draw_peer_target(CGameFont* f,std::uint32_t color){return peer_label::draw(f,color)||ground_target_native::draw(f,color);}
@@ -187,6 +205,7 @@ void frame(CActor* actor,const char* level) {
             // Stock QuickLoad can take several seconds to respawn the local CActor.
             // Pump receipts/timeouts without inventing health/pose or stopping the transport.
             if(native::shared_campaign()){party_rollback::tick();native::talk_barrier(campaign_actions_blocked(),campaign_loot_passive_seal());}
+            managed_sleep_native::tick();
             align_dialogue_hud();
             if(!native::session_ready() || epoch!=native::connection_epoch()) clear_components();
         }
@@ -279,6 +298,7 @@ void frame(CActor* actor,const char* level) {
         resident::live().update(actor,campaign_actions_blocked()&&!campaign_loot_passive_seal(),campaign_actions_blocked()||Device.Paused(),diagnostic);
         resident::pending_residents().update(actor,campaign_actions_blocked(),Device.Paused(),diagnostic);
         native_guest_host_runtime::update();
+        managed_sleep_native::tick();
         managed_shelter_native::refresh_owner_frame();
         managed_zone_native::refresh_owner_frame();
         managed_ai_attention_native::refresh_owner_frame();

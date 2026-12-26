@@ -571,8 +571,37 @@ int main(int argc,char** argv)try{
     // Exact single-party optional op5 transport fixture. Native receiver
     // itself is tested separately; these owner callbacks only exercise the
     // ordinal/readback/withdrawal contract over actual local ENet.
+    CHECK(!host.request_native_party_sleep(*a->lease,8)); // another live socket still belongs to the party
     b->proof.reset();b->role.reset();b->ep.close();duplicate.close();
     wait("sole exact managed guest",[&]{pump();return host.native_guest_only_party_member(*a->lease);});
+    // Actual local ENet vote delivery, owner callbacks represented by the
+    // fixture only. No stock sleep / world clock change is performed here.
+    namespace sl=native_party_sleep;
+    auto sleep_view=[&]{return a->ep.native_party_sleep_view(*a->offer,fox,a->grant,*a->local);};
+    wait("OV16 exact sleep subscription",[&]{pump();(void)a->ep.subscribe_native_party_sleep(*a->offer,fox,a->grant,*a->local);
+        const auto v=sleep_view();return v&&v->vote==sl::Vote::idle;});
+    CHECK(!host.request_native_party_sleep(old_lease,8)&&!host.request_native_party_sleep(*a->lease,25));
+    std::optional<std::uint64_t> ticket;
+    wait("host-only sleep proposal",[&]{pump();ticket=host.request_native_party_sleep(*a->lease,8);return bool(ticket);});
+    CHECK(host.native_party_sleep_blocked(*a->lease)&&!host.begin_native_party_sleep(*a->lease,*ticket)&&!host.request_native_party_sleep(*a->lease,3));
+    wait("guest sees exact sleep hours",[&]{pump();const auto v=sleep_view();return v&&v->ticket==*ticket&&v->hours==8&&v->vote==sl::Vote::pending;});
+    CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::use_medkit));
+    CHECK(!a->ep.answer_native_party_sleep(*a->offer,fox,a->grant,*a->local,*ticket+1,true));
+    wait("one deliberate guest decline",[&]{pump();return a->ep.answer_native_party_sleep(*a->offer,fox,a->grant,*a->local,*ticket,false);});
+    CHECK(!a->ep.answer_native_party_sleep(*a->offer,fox,a->grant,*a->local,*ticket,true));
+    wait("host respects exact decline",[&]{pump();return host.native_party_sleep_vote(*a->lease,*ticket)==sl::Vote::declined;});
+    CHECK(!host.begin_native_party_sleep(*a->lease,*ticket)&&!host.native_party_sleep_blocked(*a->lease));
+    wait("guest sees decline, no effect",[&]{pump();const auto v=sleep_view();return v&&v->ticket==*ticket&&v->vote==sl::Vote::declined;});
+    const auto declined=*ticket;
+    wait("host creates distinct sleep request",[&]{pump();ticket=host.request_native_party_sleep(*a->lease,2);return bool(ticket);});
+    CHECK(*ticket>declined&&!host.begin_native_party_sleep(*a->lease,declined));
+    wait("guest sees second proposal",[&]{pump();const auto v=sleep_view();return v&&v->ticket==*ticket&&v->hours==2&&v->vote==sl::Vote::pending;});
+    wait("one deliberate guest consent",[&]{pump();return a->ep.answer_native_party_sleep(*a->offer,fox,a->grant,*a->local,*ticket,true);});
+    wait("owner consumes consent exactly once",[&]{pump();return host.native_party_sleep_vote(*a->lease,*ticket)==sl::Vote::consented&&host.begin_native_party_sleep(*a->lease,*ticket);});
+    CHECK(!host.begin_native_party_sleep(*a->lease,*ticket)&&host.native_party_sleep_blocked(*a->lease));
+    CHECK(!host.finish_native_party_sleep(old_lease,*ticket,true)&&host.finish_native_party_sleep(*a->lease,*ticket,true)&&!host.finish_native_party_sleep(*a->lease,*ticket,true));
+    wait("guest sees genuine owner terminal receipt",[&]{pump();const auto v=sleep_view();return v&&v->ticket==*ticket&&v->vote==sl::Vote::committed;});
+    CHECK(!host.native_party_sleep_blocked(*a->lease));
     CHECK(!host.set_native_guest_combat_host(old_lease,true));
     CHECK(host.enable_native_guest_action_host(na::weapon_caps));
     auto combat_pump=[&]{pump();(void)host.set_native_guest_combat_host(*a->lease,true);(void)host.set_native_guest_treatment_host(*a->lease,true);};

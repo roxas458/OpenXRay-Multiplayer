@@ -2,6 +2,7 @@
 #include "party_rollback_hooks.hpp"
 #include "managed_scripted_emission.hpp"
 #include "managed_clock_change_native.hpp"
+#include "managed_sleep_state.hpp"
 #include "personal_checkpoint_native.hpp"
 #include "pending_inventory_hooks.hpp"
 #include "managed_supply_hooks.hpp"
@@ -303,6 +304,7 @@ bool native_write_blocked() noexcept {
     // An actual script clock discontinuity with unsettled private native
     // condition state remains fenced even across transient transport loss.
     if(menu_session::wants_campaign()&&managed_clock_change::checkpoint_blocked())return true;
+    if(menu_session::wants_campaign()&&managed_sleep::busy())return true;
     if(managed_scripted_emission::ledger().busy())return true;
     if(native::is_host()&&native::shared_campaign()&&managed_guest_attribution::ledger().blocked())return true;
     if(pending_inventory::managed_world_drop_blocked())return true;
@@ -867,6 +869,7 @@ void managed_emission_native_history_loaded() noexcept{
     // a mere load request, reader rejection, save, scene fence or reconnect.
     managed_scripted_emission::native_load_completed();
     managed_clock_change::reset_stock_world();
+    managed_sleep::reset_stock_world();
 }
 void managed_emission_fault(std::uint64_t epoch,std::uint64_t level,std::uint32_t world) noexcept{
     using namespace impl;
@@ -1116,7 +1119,7 @@ void event_ended(std::uint64_t ticket) noexcept{
 void reset() noexcept{using namespace impl;personal_checkpoint_native::finish(false);owner_epoch=0;fence_local();if(observer_recovery.fenced())private_loaded.clear();observer_recovery.clear();observer_actor_until=0;try{if(uncertain_departure())lock();r=Runtime{};}catch(...){r.ticket=0;r.authorized=false;}}
 bool recovery_required() noexcept {
     using namespace impl;
-    return menu_session::wants_campaign() && (loaded_registry_bad || r.managed_frozen || managed_clock_change::checkpoint_blocked() || (native::is_host()&&native::shared_campaign()&&managed_guest_attribution::ledger().faulted()) || bool(manual.held) || observer_recovery.fenced() || (!session()&&uncertain_departure()));
+    return menu_session::wants_campaign() && (loaded_registry_bad || r.managed_frozen || managed_clock_change::checkpoint_blocked() || managed_sleep::faulted() || (native::is_host()&&native::shared_campaign()&&managed_guest_attribution::ledger().faulted()) || bool(manual.held) || observer_recovery.fenced() || (!session()&&uncertain_departure()));
 }
 bool blocks_travel() noexcept {
     using namespace impl;

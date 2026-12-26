@@ -30,6 +30,9 @@
 #include "managed_scripted_emission.hpp"
 #include "managed_clock_change_native.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+#include "managed_sleep_state.hpp"
+#include "private_route_hooks.hpp"
+#include "oxrmp/native_party_sleep.hpp"
 #include "managed_medkit_native.hpp"
 #include "managed_consumable_native.hpp"
 #include "managed_projectile_hooks.hpp"
@@ -717,6 +720,7 @@ public:
 #endif
     }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+#include "managed_sleep_registry.inc"
     // Only the synchronous local authored WFX+stock shelter proof supplies
     // this pulse. No client RPC or CMosquitoBald event is synthesized.
     template<class Verify>managed_scripted_emission::Result apply_scripted_emission(const managed_scripted_emission::Pulse& pulse,

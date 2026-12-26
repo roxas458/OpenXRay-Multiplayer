@@ -237,6 +237,19 @@ public:
         if(socket_->acknowledge_native_guest_role(offer_,*action_binding_,grant,owner))return NativeAckProgress::accepted;
         return grant_current(grant)&&binding_still_current()&&exact_current()?NativeAckProgress::pending:NativeAckProgress::lost;
     }
+    bool subscribe_native_party_sleep(std::uint64_t grant,const native_guest_role::LocalSource& owner){
+        if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_)||!grant_current(grant)||!binding_still_current())return false;
+        return socket_->subscribe_native_party_sleep(offer_,*action_binding_,grant,owner);
+    }
+    std::optional<native_party_sleep::State> native_party_sleep_view(std::uint64_t grant,const native_guest_role::LocalSource& owner){
+        if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_)||!grant_current(grant)||!binding_still_current())return {};
+        return socket_->native_party_sleep_view(offer_,*action_binding_,grant,owner);
+    }
+    bool native_party_sleep_answered()const{return socket_&&socket_->native_party_sleep_answered();}
+    bool answer_native_party_sleep(std::uint64_t grant,const native_guest_role::LocalSource& owner,std::uint64_t ticket,bool yes){
+        if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_)||!grant_current(grant)||!binding_still_current())return false;
+        return socket_->answer_native_party_sleep(offer_,*action_binding_,grant,owner,ticket,yes);
+    }
     bool subscribe_native_player_names(std::uint64_t grant,const native_guest_role::LocalSource& owner,const std::string& nickname){
         if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_)||!grant_current(grant)||!binding_still_current())return false;
         return socket_->subscribe_native_player_names(offer_,*action_binding_,grant,owner,nickname);

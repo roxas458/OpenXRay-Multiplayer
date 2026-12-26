@@ -160,6 +160,7 @@ std::optional<native_guest_motion::AcceptedWish> Endpoint::take_native_guest_mot
         if(r.retired){r.motion.retire();return {};}
         if(!r.acknowledged)return {};
         if(!current||!p_->host_role_live(x.first,x.second,now)){r.motion.retire();return {};}
+        if(p_->sleep_blocks_host(x.second)){r.motion.discard_pending();return {};}
         auto sample=r.motion.take(nm::millis(now));
         // Already screened against its actual acknowledged grant at receipt;
         // a newer ACK of this same role does not retroactively lose a fresh

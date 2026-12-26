@@ -1,0 +1,97 @@
+// Inside the matched contact Registry. All method calls come from the
+// owner-thread sleep coordinator, never directly from a peer request.
+private:
+Row* sleep_row(const Lease& lease){
+    bool visited=false;
+    if(!visit_single_managed_party(lease,[&](const CActor&,const CSE_ALifeCreatureActor&,const Lease& exact,
+        const Observation&,const guest_motion::SolvedBody& solved){visited=exact.same_lifetime(lease)&&solved.step&&solved.grounded&&solved.stance==guest_motion::Box::standing&&!solved.moving&&!solved.jumping;} )||!visited)return nullptr;
+    for(auto& row:rows_)if(row&&row->lease.same_lifetime(lease)&&row->managed&&row->participant)return &*row;
+    return nullptr;
+}
+managed_sleep::Scope sleep_scope(const Row& r)const noexcept{
+    return {scope_.session,scope_.level,private_route_native::scene_serial(scope_.scene),managed_scripted_emission::native_load_serial(),scope_.world,
+        r.lease.body_lifetime(),r.managed->role_life.mark()};
+}
+Row* sleep_reborrow(const Handle& h,const Lease& lease,const managed_sleep::Scope& exact)noexcept{
+    auto* row=find(h);
+    return gate_ready()&&row&&row->lease.same_lifetime(lease)&&row->actor&&row->managed&&row->participant&&
+        row->managed->solved&&sleep_scope(*row).same(exact)?row:nullptr;
+}
+bool sleep_effect_clear(const Row& r)const noexcept{
+    const auto& m=*r.managed;
+    return m.held&&m.started&&!m.closing&&m.ruck&&m.wound_bound&&m.wound_known&&m.metabolism_known&&!m.wound_capture_fault&&
+        !m.projectiles.pending()&&!m.melee.pending()&&!m.zones.pending()&&!m.medkit.active()&&!r.participant->wound_medicine_.active()&&
+        !m.medkit_request&&!m.drop_pending&&!m.jacket_pending&&!m.jacket_drop_pending&&!m.echo_pending&&!m.echo_drop_pending&&!m.box_pending&&!m.medkit_fault&&
+        !pending_inventory::managed_world_drop_blocked()&&!managed_clock_change::checkpoint_blocked()
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+        &&!typed_stock_quest::native::transaction_active()
+#endif
+        ;
+}
+public:
+struct SleepPrepared{managed_sleep::Scope scope;u64 step;personal::State bag;};
+std::optional<managed_sleep::Scope> sleep_current(const Lease& lease){
+    auto* row=sleep_row(lease);if(!row)return {};
+    const auto exact=sleep_scope(*row);return exact.valid()?std::optional<managed_sleep::Scope>(exact):std::nullopt;
+}
+std::optional<SleepPrepared> sleep_prepare(const Lease& lease,std::uint8_t hours,u64 before_game,bool hold){
+    auto* row=sleep_row(lease);if(!row||!sleep_effect_clear(*row)||!row->actor)return {};
+    const auto h=handle(*row);const auto exact=sleep_scope(*row);u64 step{};
+    if(!exact.valid()||!row->participant->body_native_exact(step))return {};
+    row=sleep_reborrow(h,lease,exact);
+    if(!row||!sleep_effect_clear(*row)||step!=row->managed->solved->step||!row->participant->wound_clock_current(step))return {};
+    const auto bag=managed_medkit_inventory(*row);
+    row=sleep_reborrow(h,lease,exact);
+    if(!row||!sleep_effect_clear(*row)||!bag||!bag->wounds||!bag->metabolism||!bag->wounds->rows.empty()||bag->wounds->bleeding||
+       bag->metabolism->radiation_bits||!row->participant->prepare_sleep(step,hours,before_game))return {};
+    row=sleep_reborrow(h,lease,exact);
+    if(!row||!sleep_effect_clear(*row))return {};
+    if(!hold)row->participant->cancel_sleep();
+    return SleepPrepared{exact,step,*bag};
+}
+bool sleep_commit(const Lease& lease,const SleepPrepared& prepared,u64 before_game,u64 after_game){
+    auto* row=sleep_row(lease);if(!row||!sleep_effect_clear(*row)||!row->actor||!sleep_scope(*row).same(prepared.scope))return false;
+    const auto h=handle(*row);u64 step{};
+    if(!row->participant->body_native_exact(step)||step!=prepared.step)return false;
+    row=sleep_reborrow(h,lease,prepared.scope);
+    if(!row||!sleep_effect_clear(*row)||!row->participant->commit_sleep(step,before_game,after_game))return false;
+    row=sleep_reborrow(h,lease,prepared.scope);
+    if(!row||!sleep_effect_clear(*row)||!row->participant->actor_)return false;
+    const auto hp=guest_motion::living_health(row->participant->actor_->GetfHealth());if(!hp||!row->participant->actor_->g_Alive())return false;
+    row->actor->set_health(*hp*.001f);
+    if(guest_motion::living_health(row->actor->get_health())!=hp)return false;
+    // Native condition provider changed only permitted health/metabolism;
+    // prove the complete real private ruck and unchanged durable equipment,
+    // money, hand slot, wounds and logical IDs. No mint/debit on sleeping.
+    const auto actual=managed_medkit_inventory(*row);
+    row=sleep_reborrow(h,lease,prepared.scope);
+    if(!row||!sleep_effect_clear(*row)||!actual||!actual->metabolism||actual->health!=*hp)return false;
+    auto expected=prepared.bag;expected.health=*hp;expected.metabolism=actual->metabolism;
+    return *actual==expected&&row->participant->wound_clock_current(step);
+}
+// The exact just-committed HP can differ from the previously published
+// SolvedBody. The immediately following Lua time_end runs before the next
+// native pose publication; reborrow its same actual body/role without
+// demanding an impossible already-updated solved HP. No new mutation here.
+bool sleep_post_clock_current(const Lease& lease,const managed_sleep::Scope& exact,u64 step){
+    if(!step||!endpoint_.native_guest_only_party_member(lease))return false;
+    for(auto& slot:rows_)if(slot&&slot->lease.same_lifetime(lease)&&slot->managed&&slot->participant&&sleep_scope(*slot).same(exact)){
+        const auto h=handle(*slot);const auto member=slot->member;
+        if(!verify(h,lease,member))return false;
+        auto* row=sleep_reborrow(h,lease,exact);if(!row||!sleep_effect_clear(*row))return false;
+        u64 actual{};if(!row->participant->body_native_exact(actual)||actual!=step)return false;
+        row=sleep_reborrow(h,lease,exact);
+        if(!row||!row->participant->actor_||!row->participant->wound_clock_current(step)||!endpoint_.native_guest_role_current(lease))return false;
+        const auto hp=guest_motion::living_health(row->participant->actor_->GetfHealth());
+        return hp&&row->participant->actor_->g_Alive()&&guest_motion::living_health(row->actor->get_health())==hp;
+    }
+    return false;
+}
+void sleep_cancel_prepared(const Lease& lease,const managed_sleep::Scope& exact)noexcept{
+    for(auto& row:rows_)if(row&&row->lease.same_lifetime(lease)&&row->managed&&row->participant&&sleep_scope(*row).same(exact))
+        row->participant->cancel_sleep();
+}
+std::optional<std::uint64_t> sleep_request(const Lease& lease,std::uint8_t hours){return endpoint_.request_native_party_sleep(lease,hours);}
+std::optional<native_party_sleep::Vote> sleep_vote(const Lease& lease,std::uint64_t ticket)const{return endpoint_.native_party_sleep_vote(lease,ticket);}
+bool sleep_begin(const Lease& lease,std::uint64_t ticket){return endpoint_.begin_native_party_sleep(lease,ticket);}
+bool sleep_finish(const Lease& lease,std::uint64_t ticket,bool committed){return endpoint_.finish_native_party_sleep(lease,ticket,committed);}

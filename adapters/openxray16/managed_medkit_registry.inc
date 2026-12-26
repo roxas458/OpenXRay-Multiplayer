@@ -10,7 +10,7 @@ static std::uint8_t medkit_count(const personal::State& state){
 }
 bool managed_action_context()const{
     return frame_active_&&managed_motion_&&gate_ready()&&g_pGameLevel&&&Level()==scope_.scene&&Level().game&&
-        !Device.Paused()&&!party_rollback::actions_blocked()
+        !Device.Paused()&&!managed_sleep::busy()&&!party_rollback::actions_blocked()
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
         &&!typed_stock_quest::native::transaction_active()
 #endif

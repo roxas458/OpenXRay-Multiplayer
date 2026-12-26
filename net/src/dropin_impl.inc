@@ -127,6 +127,11 @@ struct NativeGuestStage {
         std::string nickname;native_player_names::Rows last;
         Clock::time_point updated{},sent{};
     } player_names;
+    struct PartySleepStage{
+        std::optional<native_guest_role::Frame> request;
+        native_party_sleep::Ballot ballot;std::optional<native_party_sleep::State> sent;
+        std::uint32_t sequence{};
+    } sleep;
 };
 struct BoundObserverInput {
     observer_control::Lease lease;
@@ -166,6 +171,7 @@ struct Probe {
     Clock::time_point started=Clock::now(),last_response{};std::uint32_t query_mark{};
 };
 std::map<ENetPeer*,Probe> probes;
+std::uint64_t native_party_sleep_ticket{};
 std::optional<bootstrap::Offer> remote_offer;
     #include "entity_probe_impl.inc"
     #include "npc_scene_impl.inc"
@@ -377,6 +383,7 @@ void flush_probes(Clock::time_point now){
         // scene rows. They use the reserved ordered-control quota below.
         flush_native_guest_action(peer,m,now);
         flush_native_guest_dialogue(peer,m,now);
+        flush_native_party_sleep(peer,m,now);
         if(!m.requested||travel_frozen||ground_blocked||!sent_ready)continue;
         auto writable=[&]{return probe_scene_room(peer);};
         if(!writable())continue;

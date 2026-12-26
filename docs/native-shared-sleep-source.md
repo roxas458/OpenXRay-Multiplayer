@@ -1,0 +1,41 @@
+# Original sleep-zone and UI source gate
+
+The matched native contact overlay now patches only the sleep dialog
+already shipped by the pinned OpenXRay upstream resources. No user's
+retail script or retail asset is copied into the repository. The original
+CoP effect checked four named sleep areas; those names are used only as a
+closed local lookup. The live native `CSpaceRestrictor` and canonical
+online CSE/ALife registration must agree in the current level, including
+replacement name, exact factory/class, actual shape list, transform,
+native birth and local destruction revision. The reverse current-level
+census rejects an absent/duplicate canonical source. Both actual
+participants must be stationary, standing on the native ground and inside
+the **same one** unambiguous original shape via stock `inside(position,
+EPS_L)`. The current runtime supports one exact admitted guest; a
+pending/extra row is not silently left out. A peer position, distance
+guess, camera or arbitrary mod-supplied zone cannot authorize sleep.
+
+The source witness is read-only and can be reborrowed during the native
+sleep-only transaction fence; the sleep coordinator separately verifies
+all other recovery, custody, role, physiology, and consent conditions.
+The actual stock host dialog remains open while the native vote or
+preconditions are pending. A fresh explicit second button press is
+required for the same hours after the managed guest agrees. Only a
+confirmed actual native transaction starts the stock UI/camera sequence.
+Before the next original camera/clock callback, the host revalidates the
+captured hours and native authorization. A cancellation or failed
+pre-clock check runs the same original UI/audio/flag cleanup once without
+changing time. A failed clock settlement does not run later weather,
+surge or power effects and allows the already scheduled original cleanup
+callback to run once. A successful authorization leaves the existing
+stock time, weather, surge and power operations and cleanup in their
+original order; no synthetic guest sleep effects are performed by Lua.
+The native one-shot gate is consulted on each explicit button press,
+allowing a genuine stock world load to retire an old camera phase without
+its callback. Solo sleeps pass through the original stock callbacks and
+operations.
+
+Only source validation was performed; the complete matched runtime and
+original Windows/GOG sleep scene still require manual testing, including
+declined vote, different beds, cancellation before clock change,
+disconnect/rollback, exact time/weather effects and UI/audio restoration.
