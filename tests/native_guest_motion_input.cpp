@@ -64,5 +64,21 @@ int main(){
     CHECK(!crossing.confirm_ack(ack_newer,500)); // expired candidate cannot be revived
     nm::Buffer retired_pending;CHECK(retired_pending.stage_before_ack(f,grant,0,100));
     retired_pending.retire();CHECK(!retired_pending.confirm_ack(ack,110)&&!retired_pending.take(110));
+    // A real sleep boundary retires all movement using a pre-terminal
+    // grant, including a disposable packet already ahead of its ACK.
+    // Same live role resumes only on an independently received newer ACK.
+    nm::Buffer wake;
+    CHECK(wake.push(f,100));wake.suspend_through(grant.sequence);
+    CHECK(!wake.take(101));auto delayed=f;delayed.ordinal=2;
+    CHECK(!wake.push(delayed,120));
+    CHECK(wake.stage_before_ack(next,next_grant,grant.sequence,140));
+    wake.suspend_through(next_grant.sequence);CHECK(!wake.confirm_ack(ack_next,150)&&!wake.take(150));
+    CHECK(!wake.push(next,160)&&!wake.stage_before_ack(next,next_grant,grant.sequence,170));
+    wake.suspend_through(grant.sequence); // the boundary can never lower its high-water
+    CHECK(!wake.push(next,180));
+    CHECK(wake.stage_before_ack(stale,newer_grant,next_grant.sequence,200)&&!wake.take(201));
+    CHECK(wake.confirm_ack(ack_newer,250));got=wake.take(251);
+    CHECK(got&&got->frame.ordinal==stale.ordinal&&got->received_at==200&&got->jump_at==200);
+    CHECK(!wake.take(252)&&!wake.push(next,260));
     std::cout<<"typed exact OV4 input receipt, closed axes, bounded sample/edge lifetime and anti-replay\n";
 }

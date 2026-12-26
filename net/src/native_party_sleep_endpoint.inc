@@ -5,13 +5,14 @@ std::optional<std::uint64_t> Endpoint::request_native_party_sleep(const observer
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         const auto ack=p_->sleep_host_ack(row.first,row.second,now);auto& stage=row.second.control->native_guest.sleep;
         if(!ack||!stage.request||!ns::follows(*stage.request,*ack)||!p_->sleep_mutation_clear(row.second)||stage.sequence==UINT32_MAX)return {};
+        if(stage.ballot.blocked())p_->sleep_motion_fence(row.second);
         stage.ballot.expire(now,true);
         // Keep the terminal result until the original exact recipient has
         // been queued its historical receipt. No new ticket erases it.
         if(ns::terminal(stage.ballot.state().vote)&&(!stage.sent||!(*stage.sent==stage.ballot.state())))return {};
         const auto ticket=p_->native_party_sleep_ticket+1;
         if(!stage.ballot.request(ticket,hours,now))return {};
-        row.second.control->native_guest.role.motion.discard_pending();
+        p_->sleep_motion_fence(row.second);
         p_->native_party_sleep_ticket=ticket;return ticket;
     }
     return {};
@@ -31,13 +32,16 @@ bool Endpoint::begin_native_party_sleep(const observer_control::Lease& lease,std
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         const auto ack=p_->sleep_host_ack(row.first,row.second,now);auto& stage=row.second.control->native_guest.sleep;
         if(!ack||!stage.request||!native_party_sleep::follows(*stage.request,*ack)||!p_->sleep_mutation_clear(row.second))return false;
+        if(stage.ballot.blocked())p_->sleep_motion_fence(row.second);
         return stage.ballot.begin(ticket,now);
     }return false;
 }
 bool Endpoint::finish_native_party_sleep(const observer_control::Lease& lease,std::uint64_t ticket,bool committed){
     if(!ticket||!lease.alive())return false;
-    for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease))
-        return row.second.control->native_guest.sleep.ballot.finish(ticket,committed);
+    for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
+        if(!row.second.control->native_guest.sleep.ballot.finish(ticket,committed))return false;
+        p_->sleep_motion_fence(row.second);return true;
+    }
     return false;
 }
 bool Endpoint::native_party_sleep_blocked(const observer_control::Lease& lease)const{

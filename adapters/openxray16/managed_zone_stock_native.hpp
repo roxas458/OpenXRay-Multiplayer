@@ -16,9 +16,17 @@ namespace oxrmp::managed_zone_stock {
 // Closed original stock class pairs. A visual hairs anomaly is not a
 // CMosquitoBald, a generic visual/restrictor, a campfire or a moving zone.
 enum class Family {common,hairs,radiation};
+inline bool common_factory(CLASS_ID cls)noexcept{
+    // Exact pinned native factories. In particular ZS_MBALD and ZS_BFUZZ
+    // are registered real native client/server pairs, not guessed LTX names.
+    return cls==CLSID_Z_MBALD||cls==CLSID_Z_ACIDF||cls==CLSID_Z_DEAD||cls==xray::make_clsid("ZS_MBALD");
+}
+inline bool hairs_factory(CLASS_ID cls)noexcept{
+    return cls==CLSID_Z_BFUZZ||cls==CLSID_Z_RUSTYH||cls==xray::make_clsid("ZS_BFUZZ");
+}
 inline std::optional<Family> family(CCustomZone& zone){
-    if(typeid(zone)==typeid(CMosquitoBald))return Family::common;
-    if(typeid(zone)==typeid(CHairsZone)&&(zone.GetClassId()==CLSID_Z_BFUZZ||zone.GetClassId()==CLSID_Z_RUSTYH)&&
+    if(typeid(zone)==typeid(CMosquitoBald)&&common_factory(zone.GetClassId()))return Family::common;
+    if(typeid(zone)==typeid(CHairsZone)&&hairs_factory(zone.GetClassId())&&
        zone.Visual()&&zone.Visual()->dcast_PKinematicsAnimated())return Family::hairs;
     if(typeid(zone)==typeid(CRadioactiveZone)&&(zone.GetClassId()==CLSID_Z_RADIO||zone.GetClassId()==xray::make_clsid("ZS_RADIO"))&&
        zone.GetHitType()==ALife::eHitTypeRadiation)return Family::radiation;

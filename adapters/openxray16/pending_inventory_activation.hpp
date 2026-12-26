@@ -5,6 +5,7 @@
 #include <functional>
 #include <utility>
 
+namespace oxrmp::managed_supply {class Handoff;}
 namespace oxrmp::pending_inventory {
 using resident_inventory::same;
 enum class Approval {off,first,returning};
@@ -28,7 +29,8 @@ inline unsigned managed_carry_units(const personal::State& state) noexcept{
 // This value predicate alone is not equip permission. The native provider
 // must also prove the actual ammo box_size >= count, within 1..64.
 inline bool managed_state(const personal::State& state) {
-    if(!personal::valid(state)||!state.health||state.outfit||(state.detector&&state.hand)||!state.money)return false;
+    if(!personal::valid(state)||!state.health||state.outfit||(state.detector&&state.hand)||!state.money||
+       (state.survival&&state.survival->counter))return false; // no native Lua counter restore yet
     unsigned pm=0,passive_ammo=0,passive_jacket=0,passive_echo=0;
     bool matching_hand=!state.hand,matching_detector=!state.detector;
     for(const auto& item:state.items){
@@ -68,18 +70,29 @@ using Witness=std::function<bool()>;
 class FirstEnrollment final{
     personal::CheckpointKey key_;
     personal::CheckpointMember member_;
-    bool spent_{};
+    bool spent_{},confirmed_{};
     FirstEnrollment(personal::CheckpointKey key,personal::CheckpointMember member):key_(key),member_(std::move(member)){}
+    friend class oxrmp::managed_supply::Handoff;
+    // The successful original checkpoint arm can additionally authorize
+    // exactly one fresh native survival readback. A failed or unconsumed
+    // FirstEnrollment receipt is not evidence that an older unknown owner
+    // had no INFO_DATA, and a restored starter cannot recreate this proof.
+    bool take_survival_confirmation(personal::CheckpointKey key,const personal::CheckpointMember& member) noexcept{
+        return std::exchange(confirmed_,false)&&resident_inventory::same_checkpoint(key_,key)&&same(member_.key,member.key)&&
+            member_.expected_revision==member.expected_revision&&member_.state==member.state;
+    }
     friend std::optional<std::vector<personal::CheckpointMember>> prepare(const personal::Store&,const Profile&,
         personal::Guid,personal::CheckpointKey,const personal::Binding&,Approval,const Witness&,bool,std::optional<FirstEnrollment>*,personal::StarterKit,const Witness&);
 public:
     FirstEnrollment(const FirstEnrollment&)=delete;
     FirstEnrollment& operator=(const FirstEnrollment&)=delete;
-    FirstEnrollment(FirstEnrollment&& old) noexcept:key_(old.key_),member_(std::move(old.member_)),spent_(std::exchange(old.spent_,true)){}
+    FirstEnrollment(FirstEnrollment&& old) noexcept:key_(old.key_),member_(std::move(old.member_)),spent_(std::exchange(old.spent_,true)),
+        confirmed_(std::exchange(old.confirmed_,false)){}
     bool consume(personal::CheckpointKey key,const personal::CheckpointMember& member) noexcept{
         if(std::exchange(spent_,true))return false;
-        return resident_inventory::same_checkpoint(key_,key)&&same(member_.key,member.key)&&
+        confirmed_=resident_inventory::same_checkpoint(key_,key)&&same(member_.key,member.key)&&
             member_.expected_revision==member.expected_revision&&member_.state==member.state;
+        return confirmed_;
     }
 };
 // Checkpoint bytes and roster are supplied by the actual local host writer /

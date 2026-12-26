@@ -60,6 +60,14 @@ bool sleep_mutation_clear(const Probe& p)const{
 }
 bool sleep_blocks_guest()const{return native_party_sleep_mirror.blocked();}
 bool sleep_blocks_host(const Probe& p)const{return p.control&&p.control->native_guest.sleep.ballot.blocked();}
+// Snapshot the real highest issued role grant before leaving or progressing
+// the existing sleep boundary. This does not revoke the observer, extend
+// its lease/ACK, or affect OC neutral heartbeat/stock clock observations.
+void sleep_motion_fence(Probe& p){
+    if(!p.control)return;
+    auto& role=p.control->native_guest.role;
+    role.motion.suspend_through(role.sent?role.sent->sequence:0);
+}
 void flush_native_party_sleep(ENetPeer* peer,Probe& p,Clock::time_point now){
     namespace ns=native_party_sleep;
     if(!p.control)return;
@@ -68,6 +76,7 @@ void flush_native_party_sleep(ENetPeer* peer,Probe& p,Clock::time_point now){
     // Expire only an unstarted vote. A transient ACK gap retains its original
     // deadline; a new peer/socket/role makes the old vote ineligible. Actual
     // executing stock work remains fenced until the native owner resolves it.
+    if(stage.ballot.blocked())sleep_motion_fence(p);
     stage.ballot.expire(now,sleep_only_socket(peer)&&host_role_live(peer,p,now));
     // Settlement still uses a fresh independently admitted ACK and the
     // original sole-owner proof. Terminal withdrawal may nevertheless be
@@ -99,6 +108,7 @@ bool service_native_party_sleep(const ENetEvent& e,const std::uint8_t* d,std::si
         // gap. No provider or clock operation here; no guest resend needed.
         // Normal immediate ACKs can settle now, aged/future copies await the
         // independent actual ACK in flush without renewing the deadline.
+        if(stage.ballot.blocked())sleep_motion_fence(p);
         if(stage.ballot.retain_answer(*f,*issued,now)&&ack&&ns::follows(*stage.request,*ack))
             (void)stage.ballot.confirm_answer(*ack,now);
         return true;

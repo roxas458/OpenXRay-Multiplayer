@@ -1,4 +1,5 @@
 #include "host_only_recovery.hpp"
+#include "managed_supply_checkpoint.hpp"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -89,9 +90,35 @@ int main(){
         if(which==Case::wrong_owner)live.story=&other;
         const bool guest_death=which==Case::guest_death||which==Case::armed_guest_death;
         const bool ok=guest_death||which==Case::host_death||which==Case::armed_host_death;
+        managed_supply::Handoff custody;const managed_supply::Source source{profile,*campaign,key,group->front()};
+        lifetime::Owner fresh_owner,foreign_owner;
+        CHECK(custody.acquire(source,fresh_owner.mark())==recipe);
+        auto fresh_v8=recipe;fresh_v8.wounds=managed_wound::Snapshot{};
+        fresh_v8.metabolism=managed_metabolism::capture(.8f,0.f,.85f,.95f);CHECK(fresh_v8.metabolism);
+        fresh_v8.psy_health_bits=managed_metabolism::one;fresh_v8.survival=managed_survival::Snapshot{};
+        CHECK(pi::managed_state(fresh_v8));
+        CHECK(!custody.snapshot_live(source,fresh_owner.mark(),fresh_v8)&&!custody.retire(fresh_owner.mark(),fresh_v8));
+        // A genuine prepared but not yet confirmed first receipt is still
+        // not an actual fresh survival owner, and an arbitrary capture
+        // cannot turn the unknown durable starter into known-empty V8.
+        CHECK(!custody.expect_first_survival(fresh_owner.mark(),source,recipe,*first));
         CHECK(gate.confirm_first(live,hor::Life::alive,selected,*first)==ok);
+        CHECK(!custody.expect_first_survival(foreign_owner.mark(),source,recipe,*first));
+        CHECK(custody.expect_first_survival(fresh_owner.mark(),source,recipe,*first)==ok);
         CHECK(!gate.confirm_first(owner,hor::Life::alive,base,*first)); // one reservation
-        if(!ok){CHECK(!gate.await_first(owner,hor::Life::alive,candidate)&&!gate.arm(owner,hor::Life::alive,candidate));continue;}
+        if(!ok){CHECK(!custody.snapshot_live(source,fresh_owner.mark(),fresh_v8));CHECK(!gate.await_first(owner,hor::Life::alive,candidate)&&!gate.arm(owner,hor::Life::alive,candidate));continue;}
+        CHECK(!custody.expect_first_survival(fresh_owner.mark(),source,recipe,*first)); // one-use exact proof
+        auto forged_marker=fresh_v8;forged_marker.survival->marked=100;
+        CHECK(!custody.snapshot_live(source,fresh_owner.mark(),recipe)&&!custody.snapshot_live(source,fresh_owner.mark(),forged_marker));
+        // Controlled actual post-body native readback only: a known-empty
+        // expected snapshot is not the former standalone starter nor a
+        // positive survival flag. Retired same-history custody preserves it.
+        CHECK(custody.snapshot_live(source,fresh_owner.mark(),fresh_v8)&&custody.retire(fresh_owner.mark(),fresh_v8));
+        CHECK(custody.acquire(source,foreign_owner.mark())==fresh_v8&&!custody.retire(foreign_owner.mark(),recipe));
+        CHECK(custody.retire(foreign_owner.mark(),fresh_v8));
+        managed_supply::Handoff historical_load;lifetime::Owner historic;
+        CHECK(historical_load.acquire(source,historic.mark())==recipe&&!historical_load.retire(historic.mark(),fresh_v8));
+        CHECK(historical_load.retire(historic.mark(),recipe)); // genuine old-world rollback remains unknown
         // Real owner-local life window evidence after first group; no old
         // standalone profile, fake ready guest or additional host save.
         lifetime::Owner role,body,link;hor::ManagedLife life;

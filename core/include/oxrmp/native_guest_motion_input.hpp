@@ -54,12 +54,12 @@ struct Sample {Frame frame;std::uint64_t received_at{};std::optional<std::uint64
 // movement sample cannot renew a stale jump or recreate a rate-rejected edge.
 class Buffer final {
     std::optional<Scope> scope_;std::uint64_t role_{};
-    std::uint32_t seen_{};std::uint64_t seen_at_{},accepted_at_{};
+    std::uint32_t seen_{},suspended_through_{};std::uint64_t seen_at_{},accepted_at_{};
     std::optional<Sample> sample_,before_ack_;std::optional<std::uint64_t> jump_at_;
     bool held_{},accepted_{},retired_{};
 public:
     bool push(const Frame& f,std::uint64_t now){
-        if(retired_||!valid(f)||(scope_&&(!native_guest_role::same_owner(*scope_,f.scope)||role_!=f.solved.role))||
+        if(retired_||!valid(f)||f.ack_sequence<=suspended_through_||(scope_&&(!native_guest_role::same_owner(*scope_,f.scope)||role_!=f.solved.role))||
            f.ordinal<=seen_||(seen_&&now<seen_at_))return false;
         if(!scope_){scope_=f.scope;role_=f.solved.role;}
         seen_=f.ordinal;seen_at_=now;
@@ -75,7 +75,7 @@ public:
     // candidate. Staging changes no accepted ordinal, held state or jump;
     // only the independently received matching ACK can promote it.
     bool stage_before_ack(const Frame& f,const native_guest_role::Frame& issued,std::uint32_t ack_floor,std::uint64_t received){
-        if(retired_||issued.op!=native_guest_role::Op::grant||!exact_ack(f,issued)||f.ack_sequence<=ack_floor||
+        if(retired_||issued.op!=native_guest_role::Op::grant||!exact_ack(f,issued)||f.ack_sequence<=ack_floor||f.ack_sequence<=suspended_through_||
            (scope_&&(!native_guest_role::same_owner(*scope_,f.scope)||role_!=f.solved.role))||f.ordinal<=seen_||(seen_&&received<seen_at_)||
            (before_ack_&&(!native_guest_role::same_owner(before_ack_->frame.scope,f.scope)||before_ack_->frame.solved.role!=f.solved.role||
                f.ordinal<=before_ack_->frame.ordinal||f.ack_sequence<before_ack_->frame.ack_sequence||received<before_ack_->received_at)))return false;
@@ -97,7 +97,14 @@ public:
         if(jump_at_&&now>=*jump_at_&&now-*jump_at_<companion_input::hold_ms)out.jump_at=jump_at_;
         jump_at_.reset();return out;
     }
-    // Pause native input without releasing this acknowledged role.
+    // Pause native input without releasing this acknowledged role. A stock
+    // sleep boundary fences every actually issued pre-terminal grant, even
+    // a disposable intent still queued ahead of its ACK or delayed on LAN.
+    // Never lower the fence or re-time an old sample; a later independently
+    // admitted actual native role ACK is required to resume.
+    void suspend_through(std::uint32_t issued){
+        suspended_through_=(std::max)(suspended_through_,issued);discard_pending();
+    }
     void discard_pending(){sample_.reset();before_ack_.reset();jump_at_.reset();held_=false;}
     void retire(){retired_=true;sample_.reset();before_ack_.reset();jump_at_.reset();}
 };

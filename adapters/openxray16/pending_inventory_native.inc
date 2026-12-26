@@ -289,7 +289,8 @@ public:
         const auto a=current_anchor();if(!a||!(a->package.base==pending.base))return false;
         const auto source=managed_source(*a);
         if(!source||!(source->member.state==audited)||!custody_.snapshot_live(*source,owner,audited))return false;
-        return party_rollback::managed_first_enrolled(pending.base,pending.receipt);
+        if(!party_rollback::managed_first_enrolled(pending.base,pending.receipt))return false;
+        return custody_.expect_first_survival(owner,*source,audited,pending.receipt);
     }
     bool bind_view(lifetime::Mark owner,const guest_story::Scope& scope,ManagedView read){
         if(!custody_.owns(owner)||view_||!read||scope.role!=guest_story::Role::managed_host_participant||!guest_story::valid(scope))return false;

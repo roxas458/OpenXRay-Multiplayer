@@ -160,6 +160,10 @@ int main(){
     auto future_counter=flags;future_counter.survival->counter=3;
     CHECK(p::decode(*a,p::encode(*a,{5,future_counter}))->state==future_counter);
     CHECK(!p::retains_survival_knowledge(future_counter,flags)); // counter is independently known
+    CHECK(!pending_inventory::managed_state(future_counter)&&!pending_inventory::legacy_state(future_counter)); // codec readable, native restore unsupported
+    auto counter_zero=future_counter;counter_zero.survival->counter=0;
+    CHECK(p::valid(counter_zero)&&!pending_inventory::managed_state(counter_zero)); // known zero is not unknown
+    CHECK(!pending_inventory::exact_group({p::Status::restored,{{*a,5,future_counter}}},*a,true));
     auto jacket=survival;jacket.items.push_back({99,p::Kind::jacket,1,1000,0});CHECK(p::exact_jacket_condition(jacket.items.back(),.84375f));
     const auto jacket_v8=p::encode(*a,{5,jacket});
     CHECK(jacket_v8[4]==8&&p::decode(*a,jacket_v8)->state==jacket);
@@ -179,6 +183,14 @@ int main(){
     managed_supply::Handoff detached_info;const managed_supply::Source info_source{profile,campaign,independent,{*a,5,survival}};lifetime::Owner info_owner;
     CHECK(detached_info.acquire(info_source,info_owner.mark())==survival);
     CHECK(!detached_info.retire(info_owner.mark(),psyche)&&!detached_info.snapshot_live(info_source,info_owner.mark(),psyche));
+    CHECK(!detached_info.retire(info_owner.mark(),flags)&&!detached_info.snapshot_live(info_source,info_owner.mark(),flags));
     CHECK(detached_info.retire(info_owner.mark(),survival));
+    managed_supply::Handoff known_info;auto flag_source=info_source;flag_source.member.state=flags;lifetime::Owner flags_owner;
+    CHECK(known_info.acquire(flag_source,flags_owner.mark())==flags);
+    auto retimed=flags;++*retimed.survival->marked;
+    auto cleared=flags;cleared.survival->anabiotic.reset();
+    CHECK(!known_info.retire(flags_owner.mark(),retimed)&&!known_info.snapshot_live(flag_source,flags_owner.mark(),retimed));
+    CHECK(!known_info.retire(flags_owner.mark(),cleared)&&!known_info.retire(flags_owner.mark(),survival));
+    CHECK(known_info.retire(flags_owner.mark(),flags)&&known_info.snapshot(flag_source)->members[0].state==flags);
     std::cout<<"PERSONAL_WOUNDS_OK V1/V2 unknown, V3 exact ordered wound words, malformed semantic/checksum lengths, V5 metabolism/V6 psyche, mixed immutable groups, no known->unknown downgrade\n";
 }

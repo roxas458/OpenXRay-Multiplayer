@@ -650,6 +650,7 @@ int main(int argc,char** argv)try{
     CHECK(host.native_party_sleep_blocked(*a->lease)&&!host.begin_native_party_sleep(*a->lease,*ticket)&&!host.request_native_party_sleep(*a->lease,3));
     wait("guest sees exact sleep hours",[&]{pump();const auto v=sleep_view();return v&&v->ticket==*ticket&&v->hours==8&&v->vote==sl::Vote::pending;});
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::use_medkit));
+    CHECK(!a->ep.submit_native_guest_motion(*a->offer,fox,a->grant,*a->local,va)&&!host.take_native_guest_motion(*a->lease));
     CHECK(!a->ep.answer_native_party_sleep(*a->offer,fox,a->grant,*a->local,*ticket+1,true));
     wait("one deliberate guest decline",[&]{pump();return a->ep.answer_native_party_sleep(*a->offer,fox,a->grant,*a->local,*ticket,false);});
     CHECK(!a->ep.answer_native_party_sleep(*a->offer,fox,a->grant,*a->local,*ticket,true));
@@ -677,6 +678,8 @@ int main(int argc,char** argv)try{
     CHECK(!host.finish_native_party_sleep(old_lease,*ticket,true)&&host.finish_native_party_sleep(*a->lease,*ticket,true)&&!host.finish_native_party_sleep(*a->lease,*ticket,true));
     wait("guest sees genuine owner terminal receipt",[&]{pump();const auto v=sleep_view();return v&&v->ticket==*ticket&&v->vote==sl::Vote::committed;});
     CHECK(!host.native_party_sleep_blocked(*a->lease));
+    wait("actual motion resumes after fresh post-sleep ACK",[&]{pump();(void)a->ep.submit_native_guest_motion(*a->offer,fox,a->grant,*a->local,va);
+        const auto motion=host.take_native_guest_motion(*a->lease);return motion&&motion->sample().frame.wish==va;});
     // Ordinary late join is available again after the actual owner's terminal
     // receipt. No new actor is admitted or declared Ready by this fixture.
     CHECK(duplicate.connect_dropin(rp,profile,"127.0.0.1",true,true,true,false,true));

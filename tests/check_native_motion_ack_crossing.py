@@ -26,3 +26,18 @@ assert "game_sent_=socket_->request_native_guest_game" in ticket and "if(sent)so
 for field in ("native_guest_game_attempts","native_guest_role_attempts","native_solved_body_attempts","native_solved_path_attempts"):
     assert field+"=0;" in state
 print("NATIVE_MOTION_ACK_CROSSING_SOURCE_OK exact recent issued intent only, actual ACK promotion, unchanged original TTL/ordinal/edge, bounded same-owner subscribe retry and actual sent solved scope")
+
+# Sleep is a local motion arrival fence, not release or a new native role.
+# Late disposable input using an already-issued grant cannot reappear after
+# actual wake. New independently admitted ACK promotion retains arrival age.
+ordered(core,"suspended_through_", "f.ack_sequence<=suspended_through_", "stage_before_ack(", "f.ack_sequence<=suspended_through_", "void suspend_through(", "discard_pending()")
+assert 'p_->sleep_blocks_guest()' in host
+assert 'if(sleeping){sleep_motion_fence(p);return true;}' in role
+sleep=read("net/src/native_party_sleep_impl.inc")
+endpoint=read("net/src/native_party_sleep_endpoint.inc")
+ordered(sleep,"void sleep_motion_fence(","role.motion.suspend_through(role.sent?role.sent->sequence:0)","flush_native_party_sleep","if(stage.ballot.blocked())sleep_motion_fence(p)","ballot.expire")
+ordered(sleep,"sleep_answer_issued(e.peer,p,f->ack,now)","if(stage.ballot.blocked())sleep_motion_fence(p)","ballot.retain_answer")
+ordered(endpoint,"request_native_party_sleep","sleep_motion_fence(row.second)","ballot.expire","ballot.request","sleep_motion_fence(row.second)","begin_native_party_sleep","sleep_motion_fence(row.second)","ballot.begin","finish_native_party_sleep","ballot.finish","sleep_motion_fence(row.second)")
+fixture=read("tests/native_guest_motion_input.cpp")
+assert 'wake.suspend_through(next_grant.sequence)' in fixture and '!wake.confirm_ack(ack_next,150)' in fixture
+assert 'actual motion resumes after fresh post-sleep ACK' in read("tests/native_guest_party_enet.cpp")

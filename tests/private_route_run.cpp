@@ -46,6 +46,13 @@ int main(){
     exact.psy_health_bits=managed_metabolism::capture_psy(.42f);CHECK(exact.psy_health_bits);
     auto psychic=carried;psychic.members.front().state.psy_health_bits=managed_metabolism::capture_psy(.51f);
     CHECK(pr::canonical_capture(knowledge_route,psychic,known)&&!pr::canonical_capture(knowledge_route,carried,known));
+    exact.survival=managed_survival::Snapshot{12000u,12300u,{}};
+    auto info=psychic;info.members.front().state.survival=exact.survival;
+    CHECK(pr::canonical_capture(knowledge_route,info,known)&&!pr::canonical_capture(knowledge_route,psychic,known));
+    auto retimed_info=info;++*retimed_info.members.front().state.survival->marked;
+    CHECK(!pr::canonical_capture(knowledge_route,retimed_info,known));
+    auto cleared_info=info;cleared_info.members.front().state.survival->anabiotic.reset();
+    CHECK(!pr::canonical_capture(knowledge_route,cleared_info,known));
     bool still=true;const auto witness=[&](const rr::Source& got){return still&&rr::same_source(frozen,got);};
     const auto image=[&](unsigned tx){checkpoint_file::Header h{UINT32_MAX,7,128};const auto s=std::to_string(tx)+" exact native stock writer bytes";return party_disk::capture(h.data(),s.data(),s.size());};
     auto proof=[&](unsigned tx){
@@ -165,9 +172,12 @@ int main(){
     previous_managed.items[0].rounds=2;previous_managed.items[1].count=6;
     CHECK(p::exact_pm_condition(previous_managed.items[0],.9654f));
     previous_managed.items.push_back({6,p::Kind::jacket,1,1000,0});
+    CHECK(p::exact_jacket_condition(previous_managed.items.back(),.84375f));
     managed_wound::Row wound;wound.bone=4;wound.size_bits[2]=managed_wound::bits(.2731f);
     previous_managed.wounds=managed_wound::Snapshot{{wound},true};
     previous_managed.metabolism=managed_metabolism::capture(.68f,.018f,.84f,.92f);
+    previous_managed.psy_health_bits=managed_metabolism::capture_psy(.421875f);
+    previous_managed.survival=managed_survival::Snapshot{11000u,11200u,{}};
     CHECK(previous_managed.metabolism&&pending_inventory::managed_state(previous_managed));
     const p::CheckpointKey old_managed{old.level,12,510};
     CHECK(store.seal_checkpoint(from,campaign,old_managed,{{*c,initial.record->revision,previous_managed}}).status==p::Status::created);
@@ -256,7 +266,7 @@ int main(){
     CHECK(pending_inventory::exact_group(prior_managed,*c,true)&&prior_managed.members.front().state==previous_managed);
     CHECK(rollback.acquire(previous_custody,rollback_owner.mark())==previous_managed); // actual separate loaded-world owner
     CHECK(store.join(*c,p::Arrival::returning).record->state==initial.record->state); // no starter/profile rewriting
-    std::cout<<"PRIVATE_ROUTE_MANAGED_V5_OK whole exact retired private Echo, jacket, active PM and physiology through arrival and historical rollback\n";
+    std::cout<<"PRIVATE_ROUTE_MANAGED_V8_OK whole exact retired private Echo, worn jacket, active PM, physiology and survival flags through arrival and historical rollback\n";
     std::cout<<"PRIVATE_ROUTE_RUN_OK exact source freeze to stock proof seal, one loaded-route writer; failed/rollback route never reuses ticket\n";
     std::cout<<"PRIVATE_ROUTE_FOLLOW_EXPORT_OK exact arrival bytes, fresh owner, one capture/one exclusive writer and unchanged personal groups\n";
 }

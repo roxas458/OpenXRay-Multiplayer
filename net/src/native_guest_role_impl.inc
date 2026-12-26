@@ -52,15 +52,16 @@ bool service_native_guest_role(const ENetEvent& e,const std::uint8_t* d,std::siz
         const auto current=host_role_scope(e.peer,p,now);
         if(!current||!host_role_live(e.peer,p,now)||!nr::follows(f->scope,*current))return true;
         const bool sleeping=sleep_blocks_host(p);
+        if(sleeping){sleep_motion_fence(p);return true;}
         const auto received=native_guest_motion::millis(now);
         if(r.ack_sequence&&r.acknowledged&&now>=r.acknowledged->at&&now-r.acknowledged->at<native_guest_view_ttl&&
            native_guest_motion::exact_ack(*f,r.acknowledged->frame)){
-            (void)r.motion.push(*f,received);if(sleeping)r.motion.discard_pending();return true;
+            (void)r.motion.push(*f,received);return true;
         }
         // Channel 2 can overtake channel 0 during an ordinary grant rotation.
         // A real issued copy is only a bounded identity witness: no accepted
         // motion exists until the exact independently received ACK below.
-        if(sleeping||f->ack_sequence<=r.ack_sequence)return true;
+        if(f->ack_sequence<=r.ack_sequence)return true;
         for(const auto& issued:r.issued)if(issued&&now>=issued->at&&now-issued->at<native_guest_view_ttl&&
             native_guest_motion::exact_ack(*f,issued->frame)){
             (void)r.motion.stage_before_ack(*f,issued->frame,r.ack_sequence,received);break;

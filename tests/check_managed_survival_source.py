@@ -58,6 +58,19 @@ assert 'reset_survival_info()' in read('adapters/openxray16/native_host_body_own
 assert 'a.survival==b.survival' in read('adapters/openxray16/typed_stock_quest.hpp')
 assert 'next.survival=profile->state.survival' in read('core/include/oxrmp/personal_apply.hpp')
 assert 'unresolved_final_survival(' in read('adapters/openxray16/managed_shelter_native.hpp')
+# The V8 codec accepts a well-formed known future Lua counter, but the
+# actual native wrapper cannot restore it. Reject that group before any
+# native Join/restore, while keeping the bytes/unknown legacy intact.
+policy=read('adapters/openxray16/pending_inventory_activation.hpp')
+assert '(state.survival&&state.survival->counter)' in policy
+ordered(policy,'class FirstEnrollment final','friend class oxrmp::managed_supply::Handoff','take_survival_confirmation(', 'std::exchange(confirmed_,false)', 'bool consume(', 'confirmed_=resident_inventory::same_checkpoint(')
+handoff=read('adapters/openxray16/managed_supply_checkpoint.hpp')
+ordered(handoff,'survival_expected_','std::optional<personal::State> acquire(', 'survival_expected_=next.survival','expect_first_survival(', 'captured_', 'prebody==durable.member.state','receipt.take_survival_confirmation(', 'survival_expected_.emplace()', 'bool retire(', 'audited.survival!=survival_expected_', 'snapshot_live(', 'audited.survival!=survival_expected_')
+pending=read('adapters/openxray16/pending_inventory_native.inc')
+confirm=pending[pending.index('bool confirm_first('):pending.index('bool bind_view(')]
+ordered(confirm,'custody_.snapshot_live(', 'party_rollback::managed_first_enrolled(', 'custody_.expect_first_survival(')
+route=read('adapters/openxray16/personal_route_carry.hpp')
+assert 'y.state.survival&&x.state.survival!=y.state.survival' in route
 fixture=read('tests/personal_wounds.cpp')
 assert all(x in fixture for x in ('v8[4]==8&&v8[7]==7','!p::decode(*a,v6)->state.survival',
        '!p::retains_survival_knowledge(survival,psyche)','jacket_v8[4]==8','bad_v8[survival_at+1]=1',

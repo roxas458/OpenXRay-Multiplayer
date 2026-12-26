@@ -89,6 +89,11 @@ class Handoff {
     std::optional<personal::State> captured_;
     lifetime::Mark open_;
     std::optional<personal::Item> jacket_expected_,echo_expected_;
+    // This local native info owner currently has a restore-only provider.
+    // Neither gameplay, a role/socket replacement nor an arbitrary audited
+    // capture may alter a known flag/timestamp or promote an old unknown.
+    // A future real producer must settle a separate exact native receipt.
+    std::optional<managed_survival::Snapshot> survival_expected_;
     bool borrowed_=false;
 public:
     bool engaged()const noexcept{return bool(base_);}
@@ -103,9 +108,19 @@ public:
         jacket_expected_=jacket==next.items.end()?std::nullopt:std::optional<personal::Item>(*jacket);
         const auto echo=std::find_if(next.items.begin(),next.items.end(),[](const auto& row){return row.kind==personal::Kind::echo;});
         echo_expected_=echo==next.items.end()?std::nullopt:std::optional<personal::Item>(*echo);
+        survival_expected_=next.survival;
         base_=durable;open_=owner;borrowed_=true;return next;
     }
     bool owns(lifetime::Mark owner)const noexcept {return borrowed_&&open_.same(owner);}
+    // The immutable first group and actual pre-body ruck have just armed
+    // the initial native recovery. Record EXPECTED empty info only, not a
+    // capture or a granted flag. The subsequent original native wrapper
+    // bind/readback still has to observe that exact empty private vector.
+    bool expect_first_survival(lifetime::Mark owner,const Source& durable,const personal::State& prebody,pending_inventory::FirstEnrollment& receipt){
+        if(!owns(owner)||!base_||captured_||survival_expected_||!same(*base_,durable)||prebody.survival||
+           !(prebody==durable.member.state)||!receipt.take_survival_confirmation(durable.checkpoint,durable.member))return false;
+        survival_expected_.emplace();return true;
+    }
     // Called only after the actual exclusive native world journal committed
     // its source/CSE/Level receipt and same owner full-bag postcondition.
     // Track the exact resulting logical item (or confirmed absence) for the
@@ -161,7 +176,7 @@ public:
         echo_expected_.reset();return true;
     }
     bool retire(lifetime::Mark owner,const personal::State& audited){
-        if(!borrowed_||!open_.same(owner)||!base_||!pending_inventory::managed_state(audited)||
+        if(!borrowed_||!open_.same(owner)||!base_||!pending_inventory::managed_state(audited)||audited.survival!=survival_expected_||
            !personal::retains_wound_knowledge(base_->member.state,audited)||!personal::retains_condition_knowledge(base_->member.state,audited)||!personal::retains_metabolism_knowledge(base_->member.state,audited)||
            !closed_pm_continuity(captured_?*captured_:base_->member.state,audited,&jacket_expected_,&echo_expected_)||
            (captured_&&(!personal::retains_wound_knowledge(*captured_,audited)||!personal::retains_condition_knowledge(*captured_,audited)||!personal::retains_metabolism_knowledge(*captured_,audited))))return false;
@@ -170,7 +185,7 @@ public:
     std::optional<personal_checkpoint_native::Capture> snapshot_live(const Source& durable,lifetime::Mark owner,
             const personal::State& audited) const{
         using namespace personal_checkpoint_native;
-        if(!owns(owner)||!base_||!valid(durable)||!same(*base_,durable)||!pending_inventory::managed_state(audited)||
+        if(!owns(owner)||!base_||!valid(durable)||!same(*base_,durable)||!pending_inventory::managed_state(audited)||audited.survival!=survival_expected_||
            !personal::retains_wound_knowledge(base_->member.state,audited)||!personal::retains_condition_knowledge(base_->member.state,audited)||!personal::retains_metabolism_knowledge(base_->member.state,audited)||
            !closed_pm_continuity(captured_?*captured_:base_->member.state,audited,&jacket_expected_,&echo_expected_)||
            (captured_&&(!personal::retains_wound_knowledge(*captured_,audited)||!personal::retains_condition_knowledge(*captured_,audited)||!personal::retains_metabolism_knowledge(*captured_,audited))))return {};

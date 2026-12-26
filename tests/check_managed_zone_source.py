@@ -50,6 +50,21 @@ assert '!p.lease.same_lifetime(lease)' in source and 'p.step==solved.step' in so
 
 assert 'managed_zone_stock::power(*zone' in source and 'common.OXRMP_PrimaryHit' in closed and 'common.OXRMP_SecondaryHit' in closed
 assert 'typeid(zone)==typeid(CMosquitoBald)' in closed and 'typeid(entity)==typeid(CSE_ALifeAnomalousZone)' in closed and 'host_world_row' in source
+# CoP native alias registrations use these same concrete client/server
+# families. Do not equate any arbitrary server/script subclass with a real
+# native source or admit a mincer/moving/campfire family accidentally.
+factory=(pin/'src/xrServerEntities/object_factory_register.cpp').read_text(encoding='utf-8-sig')
+assert all(x in factory for x in ('ADD(CMosquitoBald, CSE_ALifeAnomalousZone, CLSID_Z_MBALD',
+    'ADD(CMosquitoBald, CSE_ALifeAnomalousZone, CLSID_Z_ACIDF',
+    'ADD(CMosquitoBald, CSE_ALifeAnomalousZone, CLSID_Z_DEAD',
+    'ADD(CMosquitoBald, CSE_ALifeAnomalousZone, make_clsid("ZS_MBALD")',
+    'ADD(CHairsZone, CSE_ALifeZoneVisual, make_clsid("ZS_BFUZZ")'))
+assert 'typeid(zone)==typeid(CMosquitoBald)&&common_factory(zone.GetClassId())' in closed
+assert 'typeid(zone)==typeid(CHairsZone)&&hairs_factory(zone.GetClassId())' in closed
+assert 'cls==CLSID_Z_MBALD||cls==CLSID_Z_ACIDF||cls==CLSID_Z_DEAD||cls==xray::make_clsid("ZS_MBALD")' in closed
+assert 'cls==CLSID_Z_BFUZZ||cls==CLSID_Z_RUSTYH||cls==xray::make_clsid("ZS_BFUZZ")' in closed
+assert 'entity.m_tClassID==zone.GetClassId()' in closed and 'typeid(entity)==typeid(CSE_ALifeZoneVisual)' in closed
+
 assert 'physics_world()->StepsNum()' in source and 'p.step==solved.step' in source and 'p.frame!=Device.dwFrame' in source
 assert 'm_ObjectInfoMap' not in source and 'feel_touch_new' not in source and 'GE_HIT' not in source
 assert 'checkpoint_clear()' in source and 'stock_destroyed()' in source
@@ -84,7 +99,7 @@ stock_hairs=(pin/'src/xrGame/HairsZone.cpp').read_text(encoding='utf-8-sig')
 stock_visual=(pin/'src/xrGame/ZoneVisual.cpp').read_text(encoding='utf-8-sig')
 factory=(pin/'src/xrServerEntities/object_factory_register.cpp').read_text(encoding='utf-8-sig')
 assert 'ADD(CHairsZone, CSE_ALifeZoneVisual, CLSID_Z_BFUZZ' in factory and 'ADD(CHairsZone, CSE_ALifeZoneVisual, CLSID_Z_RUSTYH' in factory
-assert 'typeid(zone)==typeid(CHairsZone)' in closed and 'CLSID_Z_BFUZZ||zone.GetClassId()==CLSID_Z_RUSTYH' in closed
+assert 'typeid(zone)==typeid(CHairsZone)' in closed and 'cls==CLSID_Z_BFUZZ||cls==CLSID_Z_RUSTYH||cls==xray::make_clsid("ZS_BFUZZ")' in closed
 assert 'typeid(entity)==typeid(CSE_ALifeZoneVisual)' in closed and 'zone.Visual()->dcast_PKinematicsAnimated()' in closed
 assert '*kind==Family::hairs)return !secondary&&zone.OXRMP_ManagedPrimaryPulse(frame,out)' in closed
 assert 'OXRMP_ManagedHairsContact' in hairs_header and 'OXRMP_HairsHit' in hairs_header

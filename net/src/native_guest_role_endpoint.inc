@@ -142,7 +142,7 @@ bool Endpoint::submit_native_guest_motion(const bootstrap::Offer& verified,const
     const native_guest_role::LocalSource& source,const native_guest_motion::Wish& wish){
     namespace nm=native_guest_motion;
     const auto now=Clock::now();const auto f=native_guest_role_view(verified,local,grant,source);
-    if(!f||!p_->remote||!p_->native_guest_role_ack||p_->native_guest_role_ack!=f->sequence||!nm::valid(wish)||
+    if(!f||!p_->remote||p_->sleep_blocks_guest()||!p_->native_guest_role_ack||p_->native_guest_role_ack!=f->sequence||!nm::valid(wish)||
        p_->native_guest_motion_seq==UINT32_MAX||(p_->native_guest_motion_seq&&(now<p_->native_guest_motion_sent||now-p_->native_guest_motion_sent<std::chrono::milliseconds(20)))||
        enet_list_size(&p_->remote->outgoingCommands)>=24)return false;
     const nm::Frame input{f->scope,f->sequence,f->solved,p_->native_guest_motion_seq+1,wish};
@@ -160,7 +160,7 @@ std::optional<native_guest_motion::AcceptedWish> Endpoint::take_native_guest_mot
         if(r.retired){r.motion.retire();return {};}
         if(!r.acknowledged)return {};
         if(!current||!p_->host_role_live(x.first,x.second,now)){r.motion.retire();return {};}
-        if(p_->sleep_blocks_host(x.second)){r.motion.discard_pending();return {};}
+        if(p_->sleep_blocks_host(x.second)){p_->sleep_motion_fence(x.second);return {};}
         auto sample=r.motion.take(nm::millis(now));
         // Already screened against its actual acknowledged grant at receipt;
         // a newer ACK of this same role does not retroactively lose a fresh
