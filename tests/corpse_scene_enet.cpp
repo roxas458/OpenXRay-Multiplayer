@@ -35,24 +35,49 @@ int main(){
     CHECK(settled.observe({moved,b},now+milliseconds(1010))==cp::Rows({moved,b}));
     CHECK(settled.observe({moved,moved},now+milliseconds(1020)).empty()&&settled.observe({moved},now+milliseconds(1120)).empty());
 
+    // Per-recipient source union is independent of native census order.
+    // Four low-ID distant bodies must not exhaust the nearby source budget.
+    cp::Rows crowded;
+    std::vector<cp::SourceCandidate> candidates;
+    for(std::uint64_t id=1;id<=12;++id){
+        const auto row=sample(id,{id<=6?20000+std::int32_t(id)*100:std::int32_t(id)*100,0,0});
+        crowded.push_back(row);candidates.push_back({id,row.root_cm});
+    }
+    const auto near_rows=cp::recipient_rows(crowded,{0,0,0});
+    const auto far_rows=cp::recipient_rows(crowded,{20000,0,0});
+    CHECK(near_rows.size()==cp::max_rows&&near_rows.front().id==7&&near_rows.back().id==10);
+    CHECK(far_rows.size()==cp::max_rows&&far_rows.front().id==1&&far_rows.back().id==4);
+    CHECK(cp::source_ids(candidates,{{0,0,0},{20000,0,0}}).size()==12);
+    cp::Settled source_settled;
+    CHECK(source_settled.observe(crowded,now).empty()&&source_settled.observe(crowded,now+milliseconds(100)).size()==12);
+
     const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest({{1,2},{3,4}},"corpse-scene"),wire_version};
     constexpr std::uint64_t epoch=UINT64_C(0x100000001);const auto level=campaign_level_id(profile.adapter);
-    Endpoint host,modern,old;std::uint16_t port=42870;while(port<42950&&!host.listen_dropin(port,profile,825))++port;
+    Endpoint host,modern,old,distant_peer;std::uint16_t port=42870;while(port<42950&&!host.listen_dropin(port,profile,825))++port;
     CHECK(port<42950&&host.ready()&&host.enable_observer_control_host());
     CHECK(!modern.connect_dropin(port,profile,"127.0.0.1",true,true,false,false,false,true));
     CHECK(!modern.connect_dropin(port,profile,"127.0.0.1",true,true,true,true,false,true));
-    CHECK(modern.connect_dropin(port,profile,"127.0.0.1",true,true,false,true,false,true)&&old.connect_dropin(port,profile,"127.0.0.1",true,true,false,true));
+    CHECK(modern.connect_dropin(port,profile,"127.0.0.1",true,true,false,true,false,true)&&old.connect_dropin(port,profile,"127.0.0.1",true,true,false,true)&&
+        distant_peer.connect_dropin(port,profile,"127.0.0.1",true,true,false,true,false,true));
     EnvironmentState sky;sky.level=level;sky.revision=1;sky.cycle="mist";sky.frame_key={77,78};CHECK(host.observe_environment(sky));
     AgentState npc;npc.id=2;npc.section=21;npc.level=level;npc.health=1000;npc.position=a.root_cm;
     AgentState corpse=npc;corpse.id=3;corpse.position=b.root_cm;corpse.health=0;corpse.life=AgentLife::dead;
-    CHECK(host.observe_agent(npc)&&host.observe_agent(corpse)&&host.publish_agent_scan(true,{{2,AgentLife::alive},{3,AgentLife::dead}})&&host.observe_journal({}));
+    cp::Rows distant;
+    agent_roster::List canonical{{2,AgentLife::alive},{3,AgentLife::dead}};
+    CHECK(host.observe_agent(npc)&&host.observe_agent(corpse));
+    for(std::uint64_t id=4;id<=7;++id){
+        auto row=sample(id,{20000+std::int32_t(id)*100,0,0});auto actual=corpse;
+        actual.id=id;actual.position=row.root_cm;
+        CHECK(host.observe_agent(actual));canonical.emplace_back(id,AgentLife::dead);distant.push_back(std::move(row));
+    }
+    CHECK(host.publish_agent_scan(true,canonical)&&host.observe_journal({}));
     CHECK(host.publish_dropin(profile,{41,42},{epoch,level,821,45000,1}));
     auto wait=[&](auto f,unsigned ms=4000){const auto end=steady_clock::now()+milliseconds(ms);
-        do{host.poll();modern.poll();old.poll();if(f())return true;std::this_thread::sleep_for(milliseconds(2));}while(steady_clock::now()<end);
+        do{host.poll();modern.poll();old.poll();distant_peer.poll();if(f())return true;std::this_thread::sleep_for(milliseconds(2));}while(steady_clock::now()<end);
         return false;
     };
-    CHECK(wait([&]{return modern.dropin_snapshot_complete()&&old.dropin_snapshot_complete();}));
-    const auto v=*modern.dropin_offer(),o=*old.dropin_offer();auto wrong=v;++wrong.token.serial;
+    CHECK(wait([&]{return modern.dropin_snapshot_complete()&&old.dropin_snapshot_complete()&&distant_peer.dropin_snapshot_complete();}));
+    const auto v=*modern.dropin_offer(),o=*old.dropin_offer(),f=*distant_peer.dropin_offer();auto wrong=v;++wrong.token.serial;
     cp::Page p{v.token,7,1,2,0,a};auto wire=cp::wire::encode(p);CHECK(!wire.empty());
     auto decoded=cp::wire::decode(wire.data(),wire.size());CHECK(decoded&&decoded->row&&*decoded->row==a);
     CHECK(!cp::wire::decode(wire.data(),wire.size()-1));
@@ -81,21 +106,29 @@ int main(){
     auto wrong_slot=last;wrong_slot.row->id=head_page.row->id+max_campaign_agents;
     CHECK(!lifetime.apply(v.token,7,wrong_slot,now+milliseconds(1270)));
     CHECK(lifetime.apply(v.token,7,last,now+milliseconds(1280))&&lifetime.fresh(now+milliseconds(1280)));
-    CHECK(modern.request_observer_control(v)&&old.request_observer_control(o));
-    CHECK(wait([&]{return host.observer_control_links().size==2;}));
+    CHECK(modern.request_observer_control(v)&&old.request_observer_control(o)&&distant_peer.request_observer_control(f));
+    CHECK(wait([&]{return host.observer_control_links().size==3;}));
     observer_control::Book<Body> book;int server,scene,story;const auto links=host.observer_control_links();
     const observer_control::Scope scope{&server,&scene,&story,epoch,links.world,level};
     const auto make=[](const auto&){return std::make_unique<Body>();};
-    CHECK(book.sync(scope,links,make)==2);
-    auto va=book.lease(v.token),vb=book.lease(o.token);CHECK(va&&vb&&host.arm_observer_control(*va)&&host.arm_observer_control(*vb));
-    auto feedback=[&]{(void)host.publish_observer_feedback(*va,{{0,0,80},0,1000},0);(void)host.publish_observer_feedback(*vb,{{100,0,80},0,1000},0);};
-    CHECK(wait([&]{feedback();return modern.observer_control_view(v)&&old.observer_control_view(o);}));
+    CHECK(book.sync(scope,links,make)==3);
+    auto va=book.lease(v.token),vb=book.lease(o.token),vc=book.lease(f.token);
+    CHECK(va&&vb&&vc&&host.arm_observer_control(*va)&&host.arm_observer_control(*vb)&&host.arm_observer_control(*vc));
+    auto feedback=[&]{
+        (void)host.publish_observer_feedback(*va,{{0,0,80},0,1000},0);
+        (void)host.publish_observer_feedback(*vb,{{100,0,80},0,1000},0);
+        (void)host.publish_observer_feedback(*vc,{{20000,0,80},0,1000},0);
+    };
+    CHECK(wait([&]{feedback();return modern.observer_control_view(v)&&old.observer_control_view(o)&&distant_peer.observer_control_view(f);}));
     CHECK(host.capture_corpse_scene()&&!modern.capture_corpse_scene()&&!modern.publish_corpse_scene({b}));
     CHECK(!host.publish_corpse_scene({a})&&!modern.corpse_scene_view(wrong)&&!old.corpse_scene_view(o));
     auto wrong_root=b;++wrong_root.root_cm[0];CHECK(!host.publish_corpse_scene({wrong_root}));
-    npc.life=AgentLife::dead;npc.health=0;CHECK(host.observe_agent(npc)&&host.publish_agent_scan(true,{{2,AgentLife::dead},{3,AgentLife::dead}}));
-    CHECK(host.publish_corpse_scene({b,a}));
-    CHECK(wait([&]{feedback();const auto f=modern.corpse_scene_view(v);return f&&f->rows==cp::Rows({a,b});}));
+    npc.life=AgentLife::dead;npc.health=0;canonical.front().second=AgentLife::dead;
+    CHECK(host.observe_agent(npc)&&host.publish_agent_scan(true,canonical));
+    auto actual=distant;actual.push_back(b);actual.push_back(a);
+    CHECK(host.publish_corpse_scene(actual)); // source > ordinary four-row wire cap
+    CHECK(wait([&]{feedback();const auto close=modern.corpse_scene_view(v),away=distant_peer.corpse_scene_view(f);
+        return close&&close->rows==cp::Rows({a,b})&&away&&away->rows==distant;}));
     const auto first=modern.corpse_scene_view(v);CHECK(first&&first->grant==modern.observer_control_view(v)->grant_serial);
     CHECK(old.active()&&old.has_observer_control(o)&&!old.corpse_scene_view(o)&&!modern.observer_pairing_ready(v)&&!modern.is_ready()&&!modern.id()&&host.sync_members().empty());
     // New private body on the same verified offer must not see the old grant's corpse.
@@ -103,8 +136,8 @@ int main(){
     CHECK(host.retire_observer_control(*va)&&wait([&]{return !modern.has_observer_control(v);})&&!modern.corpse_scene_view(v));
     observer_control::Links surviving{};surviving.world=links.world;
     for(std::size_t i=0;i<links.size;++i)if(!(links.members[i].offer.token==v.token))surviving.members[surviving.size++]=links.members[i];
-    CHECK(book.sync(scope,surviving,make)==1&&!va->alive());
-    CHECK(book.sync(scope,host.observer_control_links(),make)==2);
+    CHECK(book.sync(scope,surviving,make)==2&&!va->alive());
+    CHECK(book.sync(scope,host.observer_control_links(),make)==3);
     va=book.lease(v.token);CHECK(va&&host.arm_observer_control(*va));
     CHECK(wait([&]{feedback();const auto own=modern.observer_control_view(v);return own&&own->grant_serial!=old_grant;}));
     CHECK(!modern.corpse_scene_view(v)&&modern.dropin_offer()&&bootstrap::same(*modern.dropin_offer(),v));
@@ -119,7 +152,7 @@ int main(){
     CHECK(wait([&]{feedback();const auto f=modern.corpse_scene_view(v);return f&&f->rows==cp::Rows({b});}));
     CHECK(wait([&]{feedback();return !modern.corpse_scene_view(v);},1800));
     CHECK(!old.corpse_scene_view(o)&&old.active()&&!modern.observer_pairing_ready(v));
-    host.fence_dropin();CHECK(wait([&]{return !modern.dropin_offer()&&!old.dropin_offer();}));
-    CHECK(!modern.corpse_scene_view(v)&&host.sync_members().empty());
+    host.fence_dropin();CHECK(wait([&]{return !modern.dropin_offer()&&!old.dropin_offer()&&!distant_peer.dropin_offer();}));
+    CHECK(!modern.corpse_scene_view(v)&&!distant_peer.corpse_scene_view(f)&&host.sync_members().empty());
     std::cout<<"NPSD exact rig codec, settled lifetime, bounded atomic pages, grant replacement, pulse expiry, NPSA unaffected\n";
 }

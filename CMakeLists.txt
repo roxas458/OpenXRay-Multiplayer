@@ -142,6 +142,8 @@ if(OXRMP_TESTS)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_scene_authoritative_roster.py")
     add_test(NAME native_mutant_gait_source COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_mutant_gait.py")
+    add_test(NAME corpse_recipient_scene_source COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_corpse_recipient_scene.py")
     add_test(NAME managed_action_ack_gap_source COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_guest_action_gap.py")
     add_test(NAME managed_weapon_transport_source COMMAND "${Python3_EXECUTABLE}" -B

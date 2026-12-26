@@ -141,9 +141,17 @@ bool Endpoint::capture_corpse_scene()const{
     if(!p_->server||!p_->dropin||!p_->observer_host_enabled||!is_ready())return false;
     const auto now=Clock::now();
     for(const auto& it:p_->probes){const auto& to=it.second;
-        if((to.corpse_capable||p_->native_guest_visual_current(it.first,to,now))&&to.control&&p_->observer_lease_current(it.first,to,to.control->lease,now))return true;
+        if(p_->corpse_interest(it.first,to,now))return true;
     }
     return false;
+}
+std::vector<corpse_pose::Position> Endpoint::corpse_scene_interests()const{
+    std::vector<corpse_pose::Position> rows;
+    if(!p_->server||!p_->dropin||!p_->observer_host_enabled||!is_ready())return rows;
+    const auto now=Clock::now();
+    for(const auto& [peer,probe]:p_->probes)if(auto center=p_->corpse_interest(peer,probe,now))rows.push_back(*center);
+    if(rows.size()>bootstrap::max_guests)rows.clear();
+    return rows;
 }
 bool Endpoint::publish_corpse_scene(corpse_pose::Rows actual){
     if(!p_->server||!p_->dropin)return false;
@@ -155,7 +163,7 @@ bool Endpoint::publish_corpse_scene(corpse_pose::Rows actual){
         return false;
     };
     if(!capture_corpse_scene()||!p_->entity_base||!p_->ground_open()||p_->travel_frozen||
-       !agent_scan_verified()||p_->corpse_sequence==UINT32_MAX||actual.size()>corpse_pose::max_rows)return clear();
+       !agent_scan_verified()||p_->corpse_sequence==UINT32_MAX||actual.size()>corpse_pose::max_source_rows)return clear();
     std::sort(actual.begin(),actual.end(),[](const auto& a,const auto& b){return a.id<b.id;});
     for(std::size_t i=0;i<actual.size();++i){const auto& r=actual[i];
         if(!corpse_pose::valid(r)||(i&&actual[i-1].id==r.id))return clear();

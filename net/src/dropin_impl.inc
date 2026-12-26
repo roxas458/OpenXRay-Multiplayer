@@ -111,12 +111,20 @@ struct BoundObserverInput {
     Clock::time_point feedback_at{};
     ObserverActions actions{};
     NativeGuestStage native_guest{};
+    // Actual host owner observation from publish_observer_feedback only.
+    // Interest is read-only and has no bearing on any control/action grant.
+    std::optional<companion_input::BodyPose> observed_body;
+    Clock::time_point observed_body_at{};
 };
 struct Probe {
     bool control_capability=false,action_capability=false,native_guest_capable=false;
     bool visual_capable=false;std::uint32_t visual_sent{};std::uint64_t visual_grant{};
-    bool corpse_capable=false;std::uint64_t corpse_grant{};std::uint32_t corpse_sent{};
-    std::uint8_t corpse_index{};Clock::time_point corpse_started{};std::shared_ptr<const corpse_pose::Image> corpse_pending;
+    bool corpse_capable=false;std::uint64_t corpse_grant{};
+    std::uint32_t corpse_floor{},corpse_sent{},corpse_wire_sequence{},corpse_pending_source{},corpse_ranked_source{};
+    std::uint8_t corpse_index{};Clock::time_point corpse_started{};
+    std::shared_ptr<const corpse_pose::Image> corpse_pending,corpse_last;
+    std::optional<corpse_pose::Position> corpse_center;
+    corpse_pose::Rows corpse_ranked;
     bool companion_scene_capable=false;std::uint32_t companion_scene_seq{};
     std::uint64_t companion_scene_grant{};Clock::time_point companion_scene_sent_at{};observer_scene::Rows companion_scene_last;
     std::optional<bootstrap::Offer> control_offer;
@@ -185,7 +193,7 @@ void revoke_probes(){
         if(!x.offered)continue;
         revoke_observer(curr->first,x);
         if(!send_bytes(curr->first,bootstrap::wire::control(bootstrap::wire::Control::revoke,*x.offered))){drop_probe(curr->first);continue;}
-        x.visual_sent=0;x.visual_grant=0;x.corpse_pending.reset();x.corpse_sent=0;x.corpse_grant=0;x.corpse_index=0;x.companion_scene_last.clear();x.companion_scene_seq=0;x.companion_scene_sent_at={};x.companion_scene_grant=0;
+        x.visual_sent=0;x.visual_grant=0;x.corpse_pending.reset();x.corpse_last.reset();x.corpse_center.reset();x.corpse_ranked.clear();x.corpse_sent=x.corpse_floor=x.corpse_wire_sequence=x.corpse_pending_source=x.corpse_ranked_source=0;x.corpse_grant=0;x.corpse_index=0;x.companion_scene_last.clear();x.companion_scene_seq=0;x.companion_scene_sent_at={};x.companion_scene_grant=0;
         x.scene_page.reset();x.scene_last.reset();x.scene_sent=0;x.camera_sent=0;x.host_preview_sent=0;x.scene_offset=0;x.presentation={};
         x.observer_journal={};x.journal_sequence=x.journal_epoch=0;x.journal_pulse={};
         x.entity_subscribed=false;x.entity_sent=0;x.offered.reset();x.query_mark=0;x.last_response={};

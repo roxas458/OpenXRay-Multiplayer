@@ -66,7 +66,10 @@ inline bool native_source(const Owner& owner,const Candidate& c){
 inline std::optional<personal::CheckpointMember> local_checkpoint(const Candidate& c)noexcept{
     try{
         const auto& m=c.package;
-        const auto declared=dropin_local::discover(c.transfer);
+        if(!dropin_local::seeded(c.transfer))return {};
+        dropin_local::io::CacheUseLock lease(c.transfer,false); // entire exact stock-image/group reread
+        if(!lease)return {};
+        const auto declared=dropin_local::detail::discover_unlocked(c.transfer);
         if(!declared||!dropin_local::same(*declared,m)||!c.image||c.image->bytes.size()!=m.base.byte_count||
            !dropin_local::io::private_dir(c.transfer)||!dropin_local::io::private_dir(c.transfer.parent_path()))return {};
         const auto member=dropin_member::binding(c.transfer,m.target,m.campaign);

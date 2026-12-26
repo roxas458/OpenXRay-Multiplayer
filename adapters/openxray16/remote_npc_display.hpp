@@ -604,6 +604,8 @@ public:
     }
     std::optional<std::vector<const ISpatial*>> registered_rows(const Endpoint& peer,const bootstrap::Offer& verified)const{
         namespace sr=guest_actor::scene_rows;
+        static_assert(sr::max_rows>=sr::max_native_living+visual_overlay::max_rows+corpse_pose::max_rows+
+            1+observer_scene::max_others+ground_loot::max_drops,"complete bounded native spatial budget");
         const auto ticket=peer.dropin_offer();const auto link=peer.dropin_link_lifetime();
         if(!token_||!(*token_==verified.token)||!link_.same(link)||!ticket||!bootstrap::same(*ticket,verified)||!peer.dropin_snapshot_complete()||
            !g_pGameLevel||!Level().game||native_level_!=g_pGameLevel||native_persistent_!=g_pGamePersistent||native_renderer_!=GEnv.Render)return {};
@@ -668,7 +670,15 @@ public:
             const float dist=Device.vCameraPosition.distance_to_sqr(p);
             if(dist<=150.f*150.f&&bounds.contains(p))nearby.emplace_back(dist,&r);}
         std::sort(nearby.begin(),nearby.end(),[](const Near& a,const Near& b){return std::tie(a.first,a.second->id)<std::tie(b.first,b.second->id);});
-        if(nearby.size()>32)nearby.resize(32);
+        std::size_t living_limit=32; // preserve the old non-native observer budget
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        living_limit=guest_actor::scene_rows::max_legacy_living;
+        // The exact native prepared world admits all of these separately
+        // owned render-only rows, not independent stock NPC objects or AI.
+        if(Level().game&&guest_frontend::native_context(&Level()))
+            living_limit=guest_actor::scene_rows::max_native_living;
+#endif
+        if(nearby.size()>living_limit)nearby.resize(living_limit);
         std::set<std::uint64_t> seen;for(const auto& n:nearby)seen.insert(n.second->id);
         for(auto it=pool_.begin();it!=pool_.end();)if(!seen.count(it->first))it=pool_.erase(it);else ++it;
         for(const auto& n:nearby){

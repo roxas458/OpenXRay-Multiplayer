@@ -47,5 +47,56 @@ int main(){
 #ifndef _WIN32
     fs::create_directory_symlink(trusted,temp/"alias");CHECK(!discover(temp/"alias"));CHECK(!stage(temp/"alias",saves,*m,77));
 #endif
+    // Actual repeated publication cannot permanently exhaust our generated
+    // transfer cache. Keep current/old in-use/unknown data, no stock or
+    // personal files are a retention target.
+    const auto endurance=temp/"endurance";
+    const auto endurance_campaign=initialize(endurance);CHECK(endurance_campaign&&claim(endurance,*endurance_campaign));
+    const auto save_name=[&](std::uint32_t gen,std::uint64_t epoch=91){
+        auto b=base;b.epoch=epoch;b.generation=gen;
+        return describe(profile,world,*endurance_campaign,b);
+    };
+    for(std::uint32_t gen=1;gen<=max_exports;++gen){const auto current=save_name(gen);CHECK(current&&publish(endurance,*current,image));}
+    const auto first=save_name(1),previous=save_name(static_cast<std::uint32_t>(max_exports));
+    CHECK(first&&previous&&discover(endurance)&&same(*discover(endurance),*previous));
+    const auto pin=endurance/(first->slot+".scop"),pin_copy=temp/"pinned-export.scop";
+    CHECK(fs::exists(pin));
+    std::error_code pin_error;fs::create_hard_link(pin,pin_copy,pin_error);
+    // Exact corrupt and unknown generated names must never be treated as
+    // disposable, even though they count against the cache quota.
+    const auto corrupt=save_name(2);CHECK(corrupt);
+    {std::fstream f(endurance/(corrupt->slot+".scop"),std::ios::in|std::ios::out|std::ios::binary);f.seekp(-1,std::ios::end);f.put('X');}
+    const auto unknown=endurance/"oxrmp_cp_150_999_1_999.scop";
+    {std::ofstream f(unknown);f<<"unverified";}
+    // A prior generated pair with an exact historical manifest, but no
+    // explicit retirement receipt, may be recovered only within the SAME
+    // epoch and strictly earlier generation.
+    const auto legacy=save_name(3);CHECK(legacy&&fs::remove(endurance/(legacy->slot+".retired")));
+    // Model an interrupted already-sealed retirement, image removed first.
+    const auto interrupted=save_name(4);CHECK(interrupted&&fs::exists(endurance/(interrupted->slot+".retired")));
+    CHECK(fs::remove(endurance/(interrupted->slot+".scop")));
+    const auto next=save_name(25);CHECK(next);
+    {
+        io::CacheUseLock active_reader(endurance,false);CHECK(active_reader);
+        ExportError held_error{};
+        CHECK(!publish(endurance,*next,image,&held_error)&&held_error==ExportError::busy);
+        CHECK(fs::exists(endurance/(previous->slot+".scop"))&&fs::exists(endurance/(legacy->slot+".scop")));
+    }
+    CHECK(publish(endurance,*next,image));
+    CHECK(fs::exists(endurance/(previous->slot+".scop"))&&verify_export(endurance,*next));
+    // Check > two full cache capacities. No generated pair leaks quota;
+    // unknown/corrupt/hardlink pin remain untouched, no current overwrite.
+    for(std::uint32_t gen=26;gen<=80;++gen){const auto current=save_name(gen);CHECK(current&&publish(endurance,*current,image)&&discover(endurance)&&same(*discover(endurance),*current));}
+    auto usage=cache_usage(endurance,*save_name(80));CHECK(usage&&usage->images<=max_exports&&usage->labels<=max_exports);
+    CHECK(fs::exists(unknown)&&fs::exists(endurance/(corrupt->slot+".scop"))&&fs::exists(endurance/(corrupt->slot+".baseline")));
+    CHECK(!fs::exists(endurance/(legacy->slot+".scop"))&&!fs::exists(endurance/(legacy->slot+".baseline")));
+    CHECK(!fs::exists(endurance/(interrupted->slot+".baseline"))&&!fs::exists(endurance/(interrupted->slot+".retired")));
+    if(!pin_error)CHECK(fs::exists(pin)&&fs::equivalent(pin,pin_copy));
+    CHECK(fs::exists(saves/"quicksave.scop"));
+    // Prior-process or opaque entries lack same-epoch legacy retirement.
+    const auto other_epoch=save_name(81,1);CHECK(other_epoch&&publish(endurance,*other_epoch,image));
+    const auto no_legacy=save_name(80);CHECK(no_legacy&&fs::exists(endurance/(no_legacy->slot+".retired"))&&fs::remove(endurance/(no_legacy->slot+".retired")));
+    for(std::uint32_t gen=82;gen<=112;++gen){const auto current=save_name(gen,1);CHECK(current&&publish(endurance,*current,image));}
+    CHECK(fs::exists(endurance/(no_legacy->slot+".scop"))&&fs::exists(endurance/(no_legacy->slot+".baseline")));
     std::cout<<"local host package: exact current offer, consistent metadata, one-way quarantined bytes, no stock guest slot or overwrites\n";
 }

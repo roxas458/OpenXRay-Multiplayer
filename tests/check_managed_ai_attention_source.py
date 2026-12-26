@@ -157,6 +157,49 @@ assert 'case 0: danger_type = eWeak;' in guard
 
 
 
+# Common private sight now consumes the original engine's actual weather-
+# adjusted native visual parameters and the same angular falloff, with no
+# synthetic memory or vision-script evaluation on the private actor.
+stock_view=new.split('std::optional<policy::View> stock_view(')[1].split('std::optional<policy::Vec> direct_guest_view(')[0]
+for fact in ('npc.memory().visual().enabled()','npc.update_range_fov(range,fov,initial_range,initial_fov)',
+             'params.m_min_view_distance','params.m_max_view_distance'):
+    assert fact in stock_view, fact
+assert 'direct_guest_view(npc,guest,facts,24.)' in new
+assert 'direct_guest_view(monster,guest,facts,8.)' in new and 'direct_guest_view(monster,guest,facts,24.)' in new
+stock_custom=(game/'CustomMonster.cpp').read_text(encoding='utf-8-sig')
+weather=stock_custom.split('void CCustomMonster::update_range_fov(')[1].split('void CCustomMonster::eye_pp_s1()')[0]
+assert 'GamePersistent().Environment().CurrentEnv.fog_density' in weather and 'GamePersistent().Environment().CurrentEnv.far_plane' in weather
+stock_vision=(game/'visual_memory_manager.cpp').read_text(encoding='utf-8-sig')
+assert 'float distance = (1.f - alpha / fov) * (max_view_distance - min_view_distance) + min_view_distance;' in stock_vision
+policy=(root/'core/include/oxrmp/managed_ai_attention.hpp').read_text()
+assert 'allowed=(1.-angle/half_fov)*(v.range-*v.edge_range)+*v.edge_range;' in policy
+assert 'allowed=(std::min)(allowed,(std::min)(v.cap,24.));' in policy
+identity=new.split('std::uint64_t current_incarnation(')[1].split('CStalkerActionNoALife* idle_action(')[0]
+for fact in ('source.owns(obj,stalker)','source.birth(obj,stalker)','scan.agents.same_birth(obj.ID(),witness)','scan.local_scan_complete'):
+    assert fact in identity, fact
+visible=new.split('std::optional<policy::Vec> direct_guest_view(')[1].split('std::uint64_t current_incarnation(')[0]
+for fact in ('form->Owner()!=static_cast<const IGameObject*>(&guest)','rig->LL_GetBoneVisible(u16(hit.element))','form->_RayQuery','ObjectSpace.RayPick'):
+    assert fact in visible, fact
+# For all other actual direct stock native idle monsters, reuse their
+# original stationary look controller AFTER the ordinary FSM decides.
+notice=new.split('bool monster_notice(')[1].split('bool stock_melee_marker(')[0]
+for fact in ('monster.anim().m_tAction!=ACT_STAND_IDLE','monster.anim().has_override_animation()',
+             'monster.control().is_captured_pure()','monster.com_man().ta_is_active()','monster.com_man().is_jumping()',
+             'monster.m_controlled&&monster.m_controlled->is_under_control()','eStateRest_Idle||state==eStateRest_LookOpenPlace',
+             'current_incarnation(monster,false,*source)','source->owns(monster,false)','row->m_bALifeControl','row->m_bOnline',
+             'monster.EnemyMan.is_enemy(&guest)','managed_relation::monster_matches(guest,*seed)','guest.spatial.node_ptr',
+             'direct_guest_view(monster,guest,facts,24.)','idle_look()'):
+    assert fact in notice, fact
+for forbidden in ('ACT_ATTACK','set_target_point','record_managed_melee','set_action(','EnemyMan.add_enemy','EnemyMemory.add_enemy','script_enemy('):
+    assert forbidden not in notice, forbidden
+turn=b'if(oxrmp::managed_ai_attention_native::monster_notice(*this,oxrmp_guest_point))dir().face_target(oxrmp_guest_point);'
+assert mutant.count(turn)==1 and mutant.index(b'StateMan->update();')<mutant.index(turn)<mutant.index(b'TranslateActionToPathParams();')
+assert mutant.index(b'else if(m_oxrmp_managed_threat_path)')<mutant.index(turn)
+stock_look=(game/'ai/monsters/states/state_look_point_inline.h').read_text()
+stock_turn=(game/'ai/monsters/control_direction_base.cpp').read_text()
+assert 'dir().face_target(data.point, data.face_delay)' in stock_look
+assert 'void CControlDirectionBase::face_target(const Fvector& position' in stock_turn and 'm_heading.target = yaw;' in stock_turn
+
 species=(root/'adapters/openxray16/managed_relation_native.hpp').read_text()
 assert 'NO_MONSTER_COMMUNITY_INDEX' in species and 'MONSTER_COMMUNITY::OXRMP_IndexCount()' in species
 assert 'a.id_Team=seed->team;a.id_Squad=seed->squad;a.id_Group=seed->group;' in species
@@ -165,4 +208,4 @@ assert 'managed_relation::prepare_monster(*actor_,*e)' in (root/'adapters/openxr
 assert 'm_current_index = NO_MONSTER_COMMUNITY_INDEX' in (game/'monster_community.cpp').read_text()
 assert 'monster_community->set(pSettings->r_string(section, "species"))' in (game/'entity_alive.cpp').read_text()
 for name in ['patch_managed_ai_attention.py','patch_openxray.py']:ast.parse((root/'tools'/name).read_text())
-print('PINNED_MANAGED_AI_NATIVE_WEAPON_SOURCE_OK (actual idle sight/stock goal and exact marked single-shot guard, no retained target)')
+print('PINNED_MANAGED_AI_NATIVE_WEAPON_SOURCE_OK (actual stock weather-range sight, canonical native birth, idle creature look, stock goal and exact marked single-shot guard, no retained target)')

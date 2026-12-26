@@ -8,7 +8,10 @@
 #include <vector>
 
 namespace oxrmp::guest_actor::scene_rows {
-constexpr std::size_t max_rows=80; // NPCs + host/companions/death/corpse + bounded host ground drops
+constexpr std::size_t max_native_living=64,max_legacy_living=32;
+// 64 living + 16 death clips + 4 corpses + host + 6 other participants +
+// 12 native ground rows. All members still require exact actual spatial proof.
+constexpr std::size_t max_rows=max_native_living+16+4+1+6+12;
 // NPC alive/dying/corpse share one host-incarnation domain. Host and private
 // companion rendering are separately typed even if numeric IDs happen to match.
 enum class Kind{host,living,companion,dying,corpse,ground};

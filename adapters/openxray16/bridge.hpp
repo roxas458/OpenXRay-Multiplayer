@@ -92,6 +92,7 @@ void publish_native_managed_combat(const std::vector<native_combat::ManagedSampl
 bool capture_native_combat_shots() noexcept;
 bool record_native_combat_shot(std::uint32_t world,const native_combat::Row& actual);
 bool capture_corpse_scene() noexcept;
+std::vector<corpse_pose::Position> corpse_scene_interests();
 void publish_corpse_scene(corpse_pose::Rows);
 bool agent_scan_verified();
 bool observe_agent(const AgentState& state);

@@ -220,6 +220,15 @@ private:''')])
         // installed path must survive. Reset only the still-idle old path.
         const auto state=StateMan->get_state_type();
         if(!GetScriptControl()&&(!m_controlled||!m_controlled->is_under_control())&&(state==eStateRest_Idle||state==eStateRest_LookOpenPlace))path().prepare_builder();
+    }
+    else
+    {
+        // A directly visible hostile guest may be noticed even by a stock
+        // ordinary creature whose attack controller is not yet supported.
+        // Preserve the actual standing rest/look action, sound and path;
+        // use only its original point-based native direction command.
+        Fvector oxrmp_guest_point{};
+        if(oxrmp::managed_ai_attention_native::monster_notice(*this,oxrmp_guest_point))dir().face_target(oxrmp_guest_point);
     }''')])
     edit('ai/monsters/basemonster/base_monster.cpp',[
         (b'if (!m_attack_on_move_params.enabled)',b'if (!m_attack_on_move_params.enabled || m_oxrmp_melee.active())')])

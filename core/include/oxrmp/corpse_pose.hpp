@@ -5,6 +5,7 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <set>
 
 namespace oxrmp::corpse_pose {
 // Explicit, movement-only render observer with settled corpse projections.
@@ -12,6 +13,11 @@ namespace oxrmp::corpse_pose {
 // guest observation may opt into the same grant-bound corpse frames.
 constexpr std::uint32_t capability=0x4e505344; // NPSD
 constexpr std::size_t max_rows=4,max_bones=64;
+// Local source window: up to eight actual nearby candidates per current
+// observer, to permit independent settled results without expanding wire.
+constexpr std::size_t source_per_recipient=max_rows*2;
+constexpr std::size_t max_source_rows=source_per_recipient*bootstrap::max_guests;
+constexpr double relevance_cm=16000.; // 150m render radius + eye/interpolation margin
 using Q=std::array<std::int16_t,4>; // x,y,z,w, normalized canonical sign
 inline bool canonical_sign(const Q& q){
     for(auto i:{3u,0u,1u,2u})if(q[i])return q[i]>0;
@@ -60,6 +66,44 @@ inline bool valid(const Snapshot& s){
     for(auto p:s.root_cm)if(p < -100000000||p>100000000)return false;
     return std::all_of(s.pose.begin(),s.pose.end(),[](const Bone& b){return valid(b);});
 }
+using Position=std::array<std::int32_t,3>;
+struct SourceCandidate{std::uint64_t id{};Position root_cm{};};
+inline bool valid_position(const Position& p){
+    return std::all_of(p.begin(),p.end(),[](auto n){return n>=-100000000&&n<=100000000;});
+}
+inline double distance_cm2(const Position& a,const Position& b){
+    double squared=0.;for(unsigned i=0;i<3;++i){const auto d=double(a[i])-b[i];squared+=d*d;}return squared;
+}
+// Union the nearest source candidates per actual recipient, rather than
+// spending the whole native capture budget close to only the first member.
+// The caller holds the complete native census and exact local body centers.
+inline std::vector<std::uint64_t> source_ids(const std::vector<SourceCandidate>& candidates,const std::vector<Position>& interests){
+    if(candidates.size()>max_campaign_agents||interests.empty()||interests.size()>bootstrap::max_guests)return {};
+    std::set<std::uint64_t> known,result;
+    for(const auto& row:candidates)if(!row.id||!valid_position(row.root_cm)||!known.insert(row.id).second)return {};
+    for(const auto& center:interests){
+        if(!valid_position(center))return {};
+        std::vector<std::pair<double,std::uint64_t>> nearby;
+        for(const auto& row:candidates){const auto d=distance_cm2(center,row.root_cm);if(d<=relevance_cm*relevance_cm)nearby.emplace_back(d,row.id);}
+        std::sort(nearby.begin(),nearby.end());if(nearby.size()>source_per_recipient)nearby.resize(source_per_recipient);
+        for(const auto& row:nearby)result.insert(row.second);
+    }
+    if(result.size()>max_source_rows)return {};
+    return {result.begin(),result.end()};
+}
+// One immutable ordinary ON four-row image for this exact body only.
+// Other recipients can receive different subsets of the same host source.
+inline Rows recipient_rows(const Rows& source,const Position& center){
+    if(source.size()>max_source_rows||!valid_position(center))return {};
+    std::vector<std::pair<double,const Snapshot*>> nearby;
+    for(const auto& row:source){if(!valid(row))return {};const auto d=distance_cm2(center,row.root_cm);
+        if(d<=relevance_cm*relevance_cm)nearby.emplace_back(d,&row);}
+    std::sort(nearby.begin(),nearby.end(),[](const auto& a,const auto& b){return std::tie(a.first,a.second->id)<std::tie(b.first,b.second->id);});
+    if(nearby.size()>max_rows)nearby.resize(max_rows);
+    Rows rows;rows.reserve(nearby.size());for(const auto& row:nearby)rows.push_back(*row.second);
+    std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.id<b.id;});
+    return rows;
+}
 // No settled result is retained after a complete source scan omits it, a
 // pose changes/wakes up, or the host skips the timely observation window.
 using Clock=std::chrono::steady_clock;
@@ -69,7 +113,7 @@ class Settled {
 public:
     void clear(){candidates_.clear();}
     Rows observe(Rows actual,Clock::time_point now){
-        if(actual.size()>max_rows){clear();return {};}
+        if(actual.size()>max_source_rows){clear();return {};}
         std::sort(actual.begin(),actual.end(),[](const auto& a,const auto& b){return a.id<b.id;});
         for(std::size_t i=0;i<actual.size();++i)if(!valid(actual[i])||(i&&actual[i-1].id==actual[i].id)){clear();return {};}
         for(auto it=candidates_.begin();it!=candidates_.end();){

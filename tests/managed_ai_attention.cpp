@@ -20,5 +20,18 @@ int main(){
     CHECK(!observe(idle,view,center,.8,[](const Ray& r)->std::optional<double>{return r.distance+10;},open));
     auto broken=view;broken.forward={0,0,0};CHECK(!observe(idle,broken,center,.8,target,open));
     broken=view;broken.forward={0,0,std::numeric_limits<double>::quiet_NaN()};CHECK(!observe(idle,broken,center,.8,target,open));
+    // Actual stock weather range and edge-of-FOV falloff. The exact
+    // same physical center may be observable in clear forward view, but
+    // not in dense fog or at the same distance at the edge of vision.
+    const View stock{{0,0,0},{0,0,1},120,20,4,24};
+    CHECK(cone(stock,{0,0,16},.8));
+    CHECK(!cone(stock,{7,0,7},.8)); // 45 degrees: allowed range = 8m
+    CHECK(cone(stock,{4,0,4},.8));
+    auto fog=stock;fog.range=8;fog.edge_range=2;
+    CHECK(!cone(fog,{0,0,9},.8)&&cone(fog,{0,0,7},.8));
+    auto attack=stock;attack.cap=8;
+    CHECK(!cone(attack,{0,0,9},.8)&&cone(attack,{0,0,7},.8));
+    auto invalid=stock;invalid.edge_range=21;CHECK(!cone(invalid,{0,0,2},.8));
+    invalid.edge_range=std::numeric_limits<double>::quiet_NaN();CHECK(!cone(invalid,{0,0,2},.8));
     std::cout<<"managed stock attention requires current idle/hostile role, true eye cone, actual body intersection and unobstructed space\n";
 }

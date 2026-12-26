@@ -10,16 +10,22 @@ inline bool close_matrix(const Fmatrix& a,const Fmatrix& b,float translation,flo
     return native_rig::rigid(a)&&native_rig::rigid(b)&&a.c.distance_to_sqr(b.c)<=translation*translation&&
         a.i.distance_to_sqr(b.i)<=basis*basis&&a.j.distance_to_sqr(b.j)<=basis*basis&&a.k.distance_to_sqr(b.k)<=basis*basis;
 }
+// Cheap read-only source feasibility check for relevance ranking. Exact rig
+// and actual stock dynamic bone agreement are still required at capture.
+inline CPhysicsShell* sleeping_shell(CGameObject& object){
+    auto* actual=object.cast_entity_alive();auto* holder=object.cast_physics_shell_holder();
+    auto* shell=holder?holder->PPhysicsShell():nullptr;
+    if(!actual||actual->g_Alive()||object.getDestroy()||!object.getReady()||
+       !shell||object.physics_shell()!=static_cast<IPhysicsShell*>(shell)||!shell->isFullActive()||shell->isEnabled()||!object.Visual())return nullptr;
+    return shell;
+}
 // True host-owned stock corpse only. No CalculateBones on this visual (stock
 // physics callbacks may change activation), no simulator step or state write.
 // The already-rendered kinematic pose must agree with the sleeping body's
 // exact dynamic bone transforms from the stock const read-only getter.
 inline std::optional<Snapshot> observe(CGameObject& object,std::uint64_t incarnation,std::uint64_t model,
     const std::array<std::int32_t,3>& canonical_root){
-    auto* actual=object.cast_entity_alive();auto* holder=object.cast_physics_shell_holder();
-    auto* shell=holder?holder->PPhysicsShell():nullptr;
-    if(!incarnation||!model||!actual||actual->g_Alive()||object.getDestroy()||!object.getReady()||
-       !shell||object.physics_shell()!=static_cast<IPhysicsShell*>(shell)||!shell->isFullActive()||shell->isEnabled()||!object.Visual())return {};
+    auto* shell=sleeping_shell(object);if(!incarnation||!model||!shell)return {};
     auto* k=object.Visual()->dcast_PKinematics();if(!k)return {};
     const auto count=k->LL_BoneCount();const auto root=k->LL_GetBoneRoot();
     if(!count||count>max_bones||root>=count)return {};

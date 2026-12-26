@@ -28,6 +28,10 @@ bool permit_stock_shot(CWeaponMagazined&,const ShotPermit&,const Fvector&,const 
 struct MonsterThreat {Fvector foot{};std::uint32_t vertex{};bool retreat{},close{};MeleeKey melee;float distance{};MeleeSpecies species{MeleeSpecies::boar};};
 bool stock_melee_marker(CBaseMonster&,const MeleeIntent&,const SAAParam&) noexcept;
 bool monster_threat(CBaseMonster&,MonsterThreat&) noexcept;
+// Native rest/look action only, for other exact ordinary host monster
+// classes (or an unsupported attack decision). A numeric point is consumed
+// immediately by the original direction controller, never enemy memory.
+bool monster_notice(CBaseMonster&,Fvector&) noexcept;
 void refresh_owner_frame() noexcept;
 void clear() noexcept;
 }

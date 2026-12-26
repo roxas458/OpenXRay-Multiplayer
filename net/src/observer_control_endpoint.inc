@@ -51,6 +51,7 @@ bool Endpoint::publish_observer_feedback(const observer_control::Lease& lease,co
     const auto now=Clock::now();
     for(auto& x:p_->probes)if(x.second.control&&x.second.control->lease.same_lifetime(lease)){
         auto& r=*x.second.control;
+        r.observed_body=body;r.observed_body_at=now; // actual owner frame, not network cadence
         if(r.feedback_seq==UINT32_MAX||(r.feedback_seq&&now-r.feedback_at<std::chrono::milliseconds(50))||
            enet_list_size(&x.first->outgoingCommands)>=24)return false;
         auto permit=r.input.current(Impl::millis(now));if(!permit)return false;

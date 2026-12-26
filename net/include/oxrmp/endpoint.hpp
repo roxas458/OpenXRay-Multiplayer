@@ -92,6 +92,7 @@ public:
     bool publish_visual_overlay(std::vector<visual_overlay::Row>);
     std::shared_ptr<const visual_overlay::Frame> visual_overlay_view(const bootstrap::Offer& verified)const;
     bool capture_corpse_scene()const;
+    std::vector<corpse_pose::Position> corpse_scene_interests()const;
     bool publish_corpse_scene(corpse_pose::Rows actual);
     std::shared_ptr<const corpse_pose::Received> corpse_scene_view(const bootstrap::Offer& verified)const;
     bool publish_dropin(const Profile& native_target,party_profile::Guid campaign,const bootstrap::BaselineId& exact_native_image);

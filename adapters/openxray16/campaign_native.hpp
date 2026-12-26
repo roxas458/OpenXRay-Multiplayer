@@ -93,7 +93,8 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
     const bool animation_scan=host&&shared&&native::capture_visual_overlay();
     std::vector<visual_overlay::Row> observed_actions;
     const bool corpse_scan=host&&shared&&native::capture_corpse_scene();
-    corpse_pose::Rows observed_corpses;
+    struct CorpseCandidate{std::uint16_t local{};CGameObject* object{};std::uint64_t model{};corpse_pose::Position root{};};
+    std::map<std::uint64_t,CorpseCandidate> corpse_candidates;
     if(!corpse_scan)s.corpse_settled.clear();
 
 
@@ -140,8 +141,8 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
                     if(const auto row=visual_overlay::observe(*obj,{a.id,id,0,0,a.position,a.yaw},a.life==AgentLife::alive))
                         observed_actions.push_back(*row);
                 }
-                if(id&&corpse_scan&&a.life==AgentLife::dead&&observed_corpses.size()<corpse_pose::max_rows)
-                    if(auto row=corpse_pose::observe(*obj,a.id,id,a.position))observed_corpses.push_back(std::move(*row));
+                if(id&&corpse_scan&&a.life==AgentLife::dead&&corpse_pose::sleeping_shell(*obj))
+                    corpse_candidates.emplace(a.id,CorpseCandidate{obj->ID(),obj,id,a.position});
             }
         }
     };
@@ -203,7 +204,27 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
     }
     if(corpse_scan){
         if(!complete){s.corpse_settled.clear();native::publish_corpse_scene({});}
-        else native::publish_corpse_scene(s.corpse_settled.observe(std::move(observed_corpses),Clock::now()));
+        else{
+            // The complete bidirectional census proved the exact native
+            // identities above. Rank cheap eligible roots for EACH current
+            // actual recipient, then reborrow only that bounded union for
+            // the expensive exact sleeping skeletal/physics pose readback.
+            const auto interests=native::corpse_scene_interests();
+            std::vector<corpse_pose::SourceCandidate> candidates;candidates.reserve(corpse_candidates.size());
+            for(const auto& [id,c]:corpse_candidates)candidates.push_back({id,c.root});
+            corpse_pose::Rows observed_corpses;
+            for(const auto id:corpse_pose::source_ids(candidates,interests)){
+                const auto& candidate=corpse_candidates.at(id);
+                auto* obj=smart_cast<CGameObject*>(objects.net_Find(candidate.local));
+                const auto current=s.agents.slots.find(candidate.local);
+                if(!obj||obj!=candidate.object||!visible_model(*obj)||current==s.agents.slots.end()||
+                   current->second.id!=id||current->second.life!=AgentLife::dead||current->second.position!=candidate.root)continue;
+                const auto visual=obj->cNameVisual();const auto model=model_id(npc_scene::model(visual.c_str()?visual.c_str():""));
+                if(model!=candidate.model)continue;
+                if(auto row=corpse_pose::observe(*obj,id,model,candidate.root))observed_corpses.push_back(std::move(*row));
+            }
+            native::publish_corpse_scene(s.corpse_settled.observe(std::move(observed_corpses),Clock::now()));
+        }
     }
 
 }

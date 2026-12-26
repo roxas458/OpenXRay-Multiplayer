@@ -2,6 +2,9 @@
 #include "dropin_local_files.hpp"
 #include "party_rollback_file.hpp"
 #include "oxrmp/dropin_bootstrap.hpp"
+#include <algorithm>
+#include <array>
+#include <tuple>
 namespace oxrmp::dropin_local {
 using Guid=party_profile::Guid;
 struct Manifest {
@@ -86,35 +89,51 @@ inline bool seeded(const fs::path& dir)noexcept{
 inline bool claim(const fs::path& dir,Guid id)noexcept{
     try{return marker(dir)==id&&io::write(dir,"lineage.claim",format::id(id));}catch(...){return false;}
 }
-inline std::optional<Manifest> read(const fs::path& dir,const Profile& exact,const bootstrap::BaselineId& base)noexcept{
-    try{
-        if(!seeded(dir)||!bootstrap::valid_base(exact,base))return {};
-        auto bytes=io::read(dir/(name(base)+".baseline"),format::max_bytes);
-        auto m=bytes?format::decode(*bytes):std::nullopt;
-        if(!m||!(m->base==base)||m->target.adapter!=exact.adapter||m->target.manifest!=exact.manifest||marker(dir)!=m->campaign)return {};
-        return m;
-    }catch(...){return {};}
-}
-inline std::optional<Manifest> discover(const fs::path& dir)noexcept{
-    // Candidate installation metadata only. Never supplies authority, a current session, or permission to stage/load.
-    try{
-        if(!seeded(dir))return {};
-        auto b=io::read(dir/"candidate.bin",format::max_bytes);auto m=b?format::decode(*b):std::nullopt;
-        if(!m)return {};
-        auto committed=read(dir,m->target,m->base);if(!committed||!same(*m,*committed))return {};
-        return m;
-    }catch(...){return {};}
-}
 namespace detail {
-inline party_disk::Pinned load_image(const fs::path& dir,const Manifest& m){
-    auto declared=read(dir,m.target,m.base);if(!declared||!same(*declared,m))return {};
-    auto bytes=io::read(dir/(name(m.base)+".scop"),checkpoint_size::compressed_max+checkpoint_size::header_bytes,m.base.byte_count);
+inline bool single_cache_file(const fs::path& file){
+    return io::ordinary(file,false)&&fs::hard_link_count(file)==1;
+}
+inline std::optional<Manifest> read_unlocked(const fs::path& dir,const Profile& exact,const bootstrap::BaselineId& base){
+    if(!seeded(dir)||!bootstrap::valid_base(exact,base))return {};
+    const auto file=dir/(name(base)+".baseline");
+    if(!single_cache_file(file))return {};
+    auto bytes=io::read(file,format::max_bytes);
+    auto m=bytes?format::decode(*bytes):std::nullopt;
+    if(!m||!(m->base==base)||m->target.adapter!=exact.adapter||m->target.manifest!=exact.manifest||marker(dir)!=m->campaign)return {};
+    return m;
+}
+inline std::optional<Manifest> discover_unlocked(const fs::path& dir){
+    // Candidate installation metadata only. Never supplies authority, a current session, or permission to stage/load.
+    if(!seeded(dir)||!single_cache_file(dir/"candidate.bin"))return {};
+    auto b=io::read(dir/"candidate.bin",format::max_bytes);auto m=b?format::decode(*b):std::nullopt;
+    if(!m)return {};
+    auto committed=read_unlocked(dir,m->target,m->base);if(!committed||!same(*m,*committed))return {};
+    return m;
+}
+inline party_disk::Pinned load_image_unlocked(const fs::path& dir,const Manifest& m){
+    auto declared=read_unlocked(dir,m.target,m.base);if(!declared||!same(*declared,m))return {};
+    const auto file=dir/(name(m.base)+".scop");
+    if(!single_cache_file(file))return {};
+    auto bytes=io::read(file,checkpoint_size::compressed_max+checkpoint_size::header_bytes,m.base.byte_count);
     if(!bytes||!checkpoint_size::valid_image(bytes->size()))return {};
     checkpoint_file::Header h{};std::memcpy(h.data(),bytes->data(),sizeof(h));
     if(h[0]!=UINT32_MAX||h[1]!=7||!h[2]||h[2]>512u*1024u*1024u)return {};
     const auto fingerprint=checkpoint_file::fingerprint(bytes->data(),bytes->size());if(!fingerprint||fingerprint!=m.base.receipt)return {};
     auto image=std::make_shared<party_disk::Image>();image->receipt=fingerprint;image->bytes=std::move(*bytes);return image;
 }
+inline party_disk::Pinned load_image(const fs::path& dir,const Manifest& m){
+    if(!seeded(dir))return {};
+    io::CacheUseLock lease(dir,false);if(!lease)return {};
+    return load_image_unlocked(dir,m);
+}
+}
+inline std::optional<Manifest> read(const fs::path& dir,const Profile& exact,const bootstrap::BaselineId& base)noexcept{
+    try{if(!seeded(dir))return {};io::CacheUseLock lease(dir,false);if(!lease)return {};return detail::read_unlocked(dir,exact,base);}
+    catch(...){return {};}
+}
+inline std::optional<Manifest> discover(const fs::path& dir)noexcept{
+    try{if(!seeded(dir))return {};io::CacheUseLock lease(dir,false);if(!lease)return {};return detail::discover_unlocked(dir);}
+    catch(...){return {};}
 }
 inline bool verify_export(const fs::path& dir,const Manifest& m)noexcept{
     try{return bool(detail::load_image(dir,m));}catch(...){return false;}
@@ -141,22 +160,183 @@ inline bool owned_stem(const std::string& base){
 inline bool fits(std::uintmax_t used,unsigned images,unsigned labels,bool old_image,bool old_meta,
                  std::uint64_t image_bytes,std::uintmax_t free)noexcept{
     if(used>export_capacity||!checkpoint_size::valid_image(image_bytes)||images>max_exports||labels>max_exports)return false;
-    const auto need=(old_image?0:image_bytes)+(old_meta?0:format::max_bytes)+format::max_bytes;
+    const auto need=(old_image?0:image_bytes)+(old_meta?0:format::max_bytes)+format::max_bytes+(format::max_bytes+8);
     return images+(old_image?0:1)<=max_exports&&labels+(old_meta?0:1)<=max_exports&&
         need<=export_capacity-used&&free>=need+free_reserve;
 }
-inline bool room(const fs::path& dir,const Manifest& m){
-    std::uintmax_t used=0;unsigned images=0,labels=0,scanned=0;bool old_image=false,old_meta=false;
+// A disposable export is never a user stock save or personal checkpoint.
+// Treat only our generated transfer namespace as quota/cache candidates.
+struct CacheUsage {
+    std::uintmax_t bytes{},available{};
+    unsigned images{},labels{};
+    bool incoming_image{},incoming_label{};
+};
+inline std::optional<CacheUsage> cache_usage(const fs::path& dir,const Manifest& incoming){
+    CacheUsage u{};unsigned scanned=0;
     for(const auto& e:fs::directory_iterator(dir)){
-        if(++scanned>1024)return false;
+        if(++scanned>1024)return {};
         const auto ext=e.path().extension();
-        if(ext!=".scop"&&ext!=".baseline")continue;
+        if(ext!=".scop"&&ext!=".baseline"&&ext!=".retired")continue;
         const auto stem=e.path().stem().string();if(!owned_stem(stem))continue;
-        if(!io::ordinary(e.path(),false))return false;
-        const auto n=e.file_size();if(n>export_capacity-used)return false;
-        used+=n;if(ext==".scop"){++images;old_image|=stem==m.slot;}else{++labels;old_meta|=stem==m.slot;}
+        if(!io::ordinary(e.path(),false))return {};
+        const auto n=e.file_size();if(n>UINTMAX_MAX-u.bytes)return {};
+        u.bytes+=n;
+        if(ext==".scop"){++u.images;u.incoming_image|=stem==incoming.slot;}
+        if(ext==".baseline"){++u.labels;u.incoming_label|=stem==incoming.slot;}
     }
-    return fits(used,images,labels,old_image,old_meta,m.base.byte_count,fs::space(dir).available);
+    u.available=fs::space(dir).available;return u;
+}
+inline bool room_after(const CacheUsage& u,const Manifest& incoming)noexcept{
+    return fits(u.bytes,u.images,u.labels,u.incoming_image,u.incoming_label,incoming.base.byte_count,u.available);
+}
+inline bool room(const fs::path& dir,const Manifest& m){
+    const auto u=cache_usage(dir,m);return u&&room_after(*u,m);
+}
+namespace detail {
+inline constexpr std::size_t retirement_max=format::max_bytes+8;
+inline Bytes retirement_marker(const Manifest& m){
+    auto payload=format::encode(m);if(payload.empty())return {};
+    Bytes b{'O','X','C','R',1,0,0,0};b.insert(b.end(),payload.begin(),payload.end());return b;
+}
+inline std::optional<Manifest> retirement_marker(const fs::path& file){
+    if(!single_cache_file(file))return {};
+    auto bytes=io::read(file,retirement_max);if(!bytes||bytes->size()<=8)return {};
+    const auto m=format::decode(Bytes(bytes->begin()+8,bytes->end()));
+    return m&&retirement_marker(*m)==*bytes?m:std::nullopt;
+}
+inline bool same_cache_campaign(const Manifest& a,const Manifest& b){
+    return valid(a)&&valid(b)&&a.campaign==b.campaign&&a.world==b.world&&a.target.manifest==b.target.manifest&&
+        bootstrap::compatible_world(a.target,b.target);
+}
+// Old versions did not write retirement receipts. Accept only the exact
+// same-epoch strictly earlier generation, same campaign/world, full pair
+// with verified stock header, checksum and single-link regular files. Never
+// infer order from wall time, file names alone or process-restarted epochs.
+inline bool retired_legacy(const Manifest& old,const Manifest& current){
+    return same_cache_campaign(old,current)&&old.base.epoch==current.base.epoch&&
+        old.base.generation<current.base.generation&&old.slot!=current.slot;
+}
+inline bool verify_cache_image(const fs::path& file,const Manifest& m){
+    if(!single_cache_file(file)||!valid(m)||fs::file_size(file)!=m.base.byte_count)return false;
+    std::ifstream in(file,std::ios::binary);checkpoint_file::Header h{};
+    if(!in.read(reinterpret_cast<char*>(h.data()),sizeof(h))||h[0]!=UINT32_MAX||h[1]!=7||!h[2]||h[2]>512u*1024u*1024u)return false;
+    std::array<char,16384> buf{};
+    auto hash=checkpoint_file::fingerprint(h.data(),sizeof(h));
+    for(std::uint64_t left=m.base.byte_count-sizeof(h);left;){
+        const auto n=static_cast<std::size_t>((std::min)(left,std::uint64_t(buf.size())));
+        if(!in.read(buf.data(),static_cast<std::streamsize>(n)))return false;
+        hash=checkpoint_file::fingerprint(buf.data(),n,hash);left-=n;
+    }
+    return in.peek()==std::char_traits<char>::eof()&&!in.bad()&&hash==m.base.receipt&&
+        single_cache_file(file)&&fs::file_size(file)==m.base.byte_count;
+}
+struct Disposable {
+    Manifest manifest;
+    std::uintmax_t image_bytes{},label_bytes{},marker_bytes{};
+    bool legacy{};
+    std::uintmax_t bytes()const noexcept{return image_bytes+label_bytes+marker_bytes;}
+};
+inline std::optional<Disposable> inspect_disposable(const fs::path& dir,const std::string& stem,
+    const Manifest& current,const Manifest& incoming){
+    if(!owned_stem(stem)||stem==current.slot||stem==incoming.slot)return {};
+    const auto label=dir/(stem+".baseline"),image=dir/(stem+".scop"),retired=dir/(stem+".retired");
+    const bool has_label=fs::exists(fs::symlink_status(label)),has_image=fs::exists(fs::symlink_status(image)),has_marker=fs::exists(fs::symlink_status(retired));
+    std::optional<Manifest> m;
+    if(has_marker)m=retirement_marker(retired);
+    else if(has_label&&has_image&&single_cache_file(label)){
+        const auto bytes=io::read(label,format::max_bytes);m=bytes?format::decode(*bytes):std::nullopt;
+    }
+    if(!m||m->slot!=stem||!same_cache_campaign(*m,current)||!same_cache_campaign(*m,incoming)||
+       (!has_marker&&!retired_legacy(*m,current)))return {};
+    // Independently verify all surviving pieces. A durable retirement
+    // receipt permits retry after an interrupted earlier two-file cleanup;
+    // an unmarked incomplete legacy pair is never removed.
+    if(has_label){
+        const auto exact=read_unlocked(dir,m->target,m->base);if(!exact||!same(*exact,*m))return {};
+    }
+    if(has_image&&!verify_cache_image(image,*m))return {};
+    return Disposable{*m,has_image?fs::file_size(image):0,has_label?fs::file_size(label):0,
+        has_marker?fs::file_size(retired):0,!has_marker};
+}
+inline bool write_retirement(const fs::path& dir,const Manifest& m){
+    const auto file=dir/(m.slot+".retired");if(fs::exists(fs::symlink_status(file))){
+        const auto prior=retirement_marker(file);return prior&&same(*prior,m);
+    }
+    if(!io::write(dir,m.slot+".retired",retirement_marker(m)))return false;
+    const auto written=retirement_marker(file);return written&&same(*written,m);
+}
+inline bool remove_verified_cache(const fs::path& dir,const Disposable& planned,const Manifest& current,const Manifest& incoming){
+    const auto live=discover_unlocked(dir);
+    if(!live||!same(*live,current))return false;
+    const auto exact=inspect_disposable(dir,planned.manifest.slot,current,incoming);
+    if(!exact||!same(exact->manifest,planned.manifest)||exact->image_bytes!=planned.image_bytes||
+       exact->label_bytes!=planned.label_bytes||exact->marker_bytes!=planned.marker_bytes)return false;
+    // Seal a known obsolete pair before unlinking it, so a process exit
+    // cannot turn the remaining half into an unknown file we later guess at.
+    if(!write_retirement(dir,exact->manifest))return false;
+    const auto& m=exact->manifest;
+    if(m.slot==current.slot||m.slot==incoming.slot)return false;
+    const auto image=dir/(m.slot+".scop"),label=dir/(m.slot+".baseline"),receipt=dir/(m.slot+".retired");
+    if(exact->image_bytes&&!io::remove_cache_file(image,exact->image_bytes,m.base.receipt))return false;
+    if(exact->label_bytes){
+        const auto declared=read_unlocked(dir,m.target,m.base);const auto bytes=format::encode(m);
+        if(!declared||!same(*declared,m)||bytes.size()!=exact->label_bytes||
+           !io::remove_cache_file(label,bytes.size(),checkpoint_file::fingerprint(bytes.data(),bytes.size())))return false;
+    }
+    if(fs::exists(fs::symlink_status(image))||fs::exists(fs::symlink_status(label)))return false;
+    const auto confirmed=retirement_marker(receipt);const auto bytes=retirement_marker(m);
+    return confirmed&&same(*confirmed,m)&&io::remove_cache_file(receipt,bytes.size(),checkpoint_file::fingerprint(bytes.data(),bytes.size()));
+}
+inline bool reclaim_cache(const fs::path& dir,const Manifest& incoming,const io::PublishLock& publisher,bool& busy){
+    if(!publisher.owns(dir)||!seeded(dir))return false;
+    io::CacheUseLock reclaim(dir,true);if(!reclaim){busy=true;return false;}
+    const auto current=discover_unlocked(dir);
+    if(!current||!same_cache_campaign(*current,incoming)||
+       !verify_cache_image(dir/(current->slot+".scop"),*current))return false;
+    const auto usage=cache_usage(dir,incoming);if(!usage)return false;
+    if(room_after(*usage,incoming))return true;
+    std::vector<std::string> stems;
+    for(const auto& e:fs::directory_iterator(dir)){
+        const auto ext=e.path().extension();if(ext!=".baseline"&&ext!=".retired")continue;
+        const auto stem=e.path().stem().string();
+        if(owned_stem(stem)&&stem!=current->slot&&stem!=incoming.slot)stems.push_back(stem);
+    }
+    std::sort(stems.begin(),stems.end());stems.erase(std::unique(stems.begin(),stems.end()),stems.end());
+    std::vector<Disposable> possible;
+    for(const auto& stem:stems)if(auto v=inspect_disposable(dir,stem,*current,incoming))possible.push_back(std::move(*v));
+    // Deterministic bounded selection. Epoch ordering is NOT authorization;
+    // only the explicit verified receipt or retired_legacy predicate is.
+    std::sort(possible.begin(),possible.end(),[](const auto& a,const auto& b){
+        return std::tie(a.manifest.base.epoch,a.manifest.base.generation,a.manifest.base.receipt)<
+            std::tie(b.manifest.base.epoch,b.manifest.base.generation,b.manifest.base.receipt);
+    });
+    CacheUsage projected=*usage;std::size_t count=0;
+    for(;count<possible.size()&&!room_after(projected,incoming);++count){
+        const auto& v=possible[count];
+        if(v.bytes()>projected.bytes||(v.image_bytes>0&&projected.images==0)||(v.label_bytes>0&&projected.labels==0))return false;
+        projected.bytes-=v.bytes();
+        if(v.image_bytes)--projected.images;
+        if(v.label_bytes)--projected.labels;
+        projected.available=v.bytes()>UINTMAX_MAX-projected.available?UINTMAX_MAX:projected.available+v.bytes();
+    }
+    // First prove sufficient exact disposable space. Do not remove anything
+    // when an unknown file, in-use read or disk space shortage still blocks
+    // admission even if all known obsolete exports were gone.
+    if(!room_after(projected,incoming))return false;
+    for(std::size_t n=0;n<count;++n)if(!remove_verified_cache(dir,possible[n],*current,incoming))return false;
+    return room(dir,incoming);
+}
+inline void remember_retirement(const fs::path& dir,const Manifest& previous,const Manifest& current)noexcept{
+    try{
+        if(previous.slot==current.slot||!same_cache_campaign(previous,current))return;
+        const auto live=discover_unlocked(dir);if(!live||!same(*live,current))return;
+        const auto exact=read_unlocked(dir,previous.target,previous.base);
+        if(!exact||!same(*exact,previous)||!verify_cache_image(dir/(previous.slot+".scop"),previous))return;
+        // Only reached AFTER the verified new candidate is atomically written.
+        // Failure to record retirement leaves that old pair intact.
+        (void)write_retirement(dir,previous);
+    }catch(...){}
+}
 }
 inline bool publish(const fs::path& dir,const Manifest& m,const party_disk::Pinned& image,ExportError* why=nullptr)noexcept{
     if(why)*why=ExportError::invalid;
@@ -168,20 +348,24 @@ inline bool publish(const fs::path& dir,const Manifest& m,const party_disk::Pinn
             checkpoint_file::fingerprint(image->bytes.data(),image->bytes.size())!=m.base.receipt)return false;
         const io::PublishLock locked(dir);
         if(!locked){if(why)*why=ExportError::busy;return false;}
-        if(!room(dir,m)){if(why)*why=ExportError::quota;return false;}
         if(why)*why=ExportError::conflict;
+        const bool exists=fs::exists(fs::symlink_status(dir/"candidate.bin"));
+        const auto old=exists?detail::discover_unlocked(dir):std::nullopt;
+        if(exists&&(!old||old->campaign!=m.campaign))return false;
+        bool busy=false;
+        if(!room(dir,m)&&!detail::reclaim_cache(dir,m,locked,busy)){if(why)*why=busy?ExportError::busy:ExportError::quota;return false;}
         const auto* body=image->bytes.data()+sizeof(h);const auto n=image->bytes.size()-sizeof(h);
         const auto file=dir/(m.slot+".scop");
-        if(fs::exists(fs::symlink_status(file))){if(!io::ordinary(file,false)||!checkpoint_file::verify(file,h,body,n))return false;}
-        else if(!io::write(dir,m.slot+".scop",image->bytes)||!io::ordinary(file,false)||
+        if(fs::exists(fs::symlink_status(file))){if(!detail::single_cache_file(file)||!checkpoint_file::verify(file,h,body,n))return false;}
+        else if(!io::write(dir,m.slot+".scop",image->bytes)||!detail::single_cache_file(file)||
             !checkpoint_file::verify(file,h,body,n)){if(why)*why=ExportError::disk;return false;}
         const auto blob=format::encode(m);
         if(!io::write(dir,m.slot+".baseline",blob)){
-            const auto prior=read(dir,m.target,m.base);if(!prior||!same(*prior,m))return false;
+            const auto prior=detail::read_unlocked(dir,m.target,m.base);if(!prior||!same(*prior,m))return false;
         }
-        const bool exists=fs::exists(fs::symlink_status(dir/"candidate.bin"));
-        if(exists){auto old=discover(dir);if(!old||old->campaign!=m.campaign)return false;if(same(*old,m)){if(why)*why=ExportError::none;return true;}}
+        if(old&&same(*old,m)){if(why)*why=ExportError::none;return true;}
         const bool ok=io::write(dir,"candidate.bin",blob,exists);
+        if(ok&&old)detail::remember_retirement(dir,*old,m);
         if(why)*why=ok?ExportError::none:ExportError::disk;
         return ok;
     }catch(...){if(why)*why=ExportError::disk;return false;}

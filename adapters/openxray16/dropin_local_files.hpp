@@ -101,9 +101,10 @@ class PublishLock {
     int fd_=-1;
 #endif
     bool ok_=false;
+    fs::path directory_;
 public:
     PublishLock(const PublishLock&)=delete;PublishLock& operator=(const PublishLock&)=delete;
-    explicit PublishLock(const fs::path& dir){
+    explicit PublishLock(const fs::path& dir):directory_(dir){
         if(!private_dir(dir))return;
 #ifdef _WIN32
         const auto file=dir/"publish.lock";
@@ -125,7 +126,99 @@ public:
 #endif
     }
     explicit operator bool() const noexcept{return ok_;}
+    bool owns(const fs::path& dir)const noexcept{return ok_&&directory_==dir;}
 };
+// A separate OS-owned reader/reclaimer lock. Ordinary publication may
+// still proceed while a guest verifies an image; only destructive cache
+// retention requires exclusive ownership. A killed process releases it.
+// The caller must already have verified this is the seeded transfer folder.
+class CacheUseLock {
+#ifdef _WIN32
+    HANDLE fd_=INVALID_HANDLE_VALUE;
+    OVERLAPPED range_{};
+#elif defined(__linux__)
+    int fd_=-1;
+#endif
+    bool ok_=false;
+public:
+    CacheUseLock(const CacheUseLock&)=delete;CacheUseLock& operator=(const CacheUseLock&)=delete;
+    CacheUseLock(const fs::path& dir,bool exclusive){
+        if(!private_dir(dir))return;
+        const auto file=dir/"cache-use.lock";
+        if(fs::exists(fs::symlink_status(file))&&(!ordinary(file,false)||fs::hard_link_count(file)!=1))return;
+#ifdef _WIN32
+        fd_=CreateFileW(file.c_str(),GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,
+            nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+        if(fd_==INVALID_HANDLE_VALUE)return;
+        BY_HANDLE_FILE_INFORMATION info{};
+        if(!GetFileInformationByHandle(fd_,&info)||info.nNumberOfLinks!=1||info.nFileSizeHigh||info.nFileSizeLow||
+           (info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)))return;
+        ok_=LockFileEx(fd_,LOCKFILE_FAIL_IMMEDIATELY|(exclusive?LOCKFILE_EXCLUSIVE_LOCK:0),0,1,0,&range_)!=0;
+#elif defined(__linux__)
+        fd_=::open(file.c_str(),O_CREAT|O_RDWR|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK,0600);
+        if(fd_<0)return;
+        struct stat st{};
+        if(::fstat(fd_,&st)||!S_ISREG(st.st_mode)||st.st_nlink!=1||st.st_size||st.st_uid!=::geteuid())return;
+        ok_=::flock(fd_,(exclusive?LOCK_EX:LOCK_SH)|LOCK_NB)==0;
+#else
+        (void)exclusive;
+#endif
+    }
+    ~CacheUseLock(){
+#ifdef _WIN32
+        if(fd_!=INVALID_HANDLE_VALUE){if(ok_)UnlockFileEx(fd_,0,1,0,&range_);CloseHandle(fd_);}
+#elif defined(__linux__)
+        if(fd_>=0)::close(fd_);
+#endif
+    }
+    explicit operator bool()const noexcept{return ok_;}
+};
+// Remove only the exact, single-link, generated file whose bytes were
+// just independently verified. Windows deletes the opened object itself;
+// on POSIX the private-directory cooperating cache lock plus final inode
+// proof prevents stale pathname removal. Never follow a symlink.
+inline bool remove_cache_file(const fs::path& file,std::uintmax_t size,std::uint64_t receipt){
+    if(!size||!receipt||!ordinary(file,false)||fs::hard_link_count(file)!=1)return false;
+    std::array<char,16384> buf{};
+    std::uint64_t hash=14695981039346656037ull;
+#ifdef _WIN32
+    HANDLE fd=CreateFileW(file.c_str(),GENERIC_READ|DELETE,0,nullptr,OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+    if(fd==INVALID_HANDLE_VALUE)return false;
+    struct Close {HANDLE h;~Close(){CloseHandle(h);}} close{fd};
+    BY_HANDLE_FILE_INFORMATION info{};
+    if(!GetFileInformationByHandle(fd,&info)||info.nNumberOfLinks!=1||
+       (info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))||
+       ((std::uint64_t(info.nFileSizeHigh)<<32)|info.nFileSizeLow)!=size)return false;
+    for(auto left=size;left;){
+        const auto n=static_cast<DWORD>((std::min)(left,std::uintmax_t(buf.size())));DWORD got=0;
+        if(!ReadFile(fd,buf.data(),n,&got,nullptr)||got!=n)return false;
+        hash=checkpoint_file::fingerprint(buf.data(),got,hash);left-=got;
+    }
+    if(hash!=receipt)return false;
+    FILE_DISPOSITION_INFO dispose{};dispose.DeleteFile=TRUE;
+    return SetFileInformationByHandle(fd,FileDispositionInfo,&dispose,sizeof(dispose))!=0;
+#elif defined(__linux__)
+    const int fd=::open(file.c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+    if(fd<0)return false;
+    struct Close {int fd;~Close(){::close(fd);}} close{fd};
+    struct stat original{};
+    if(::fstat(fd,&original)||!S_ISREG(original.st_mode)||original.st_nlink!=1||original.st_uid!=::geteuid()||
+       original.st_size<0||std::uintmax_t(original.st_size)!=size||::flock(fd,LOCK_EX|LOCK_NB))return false;
+    for(auto left=size;left;){
+        const auto n=static_cast<std::size_t>((std::min)(left,std::uintmax_t(buf.size())));
+        const auto got=::read(fd,buf.data(),n);if(got<=0)return false;
+        hash=checkpoint_file::fingerprint(buf.data(),static_cast<std::size_t>(got),hash);left-=static_cast<std::size_t>(got);
+    }
+    struct stat now{},path{};
+    if(hash!=receipt||::fstat(fd,&now)||::lstat(file.c_str(),&path)||!S_ISREG(path.st_mode)||
+       original.st_dev!=now.st_dev||original.st_ino!=now.st_ino||now.st_dev!=path.st_dev||now.st_ino!=path.st_ino||
+       now.st_nlink!=1||path.st_nlink!=1||now.st_size!=original.st_size||path.st_size!=original.st_size)return false;
+    return ::unlink(file.c_str())==0;
+#else
+    return false;
+#endif
+}
 inline std::optional<Bytes> read(const fs::path& p,std::uintmax_t cap,std::uintmax_t exact=0){
     if(!ordinary(p,false))return {};
     const auto n=fs::file_size(p);

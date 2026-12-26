@@ -640,6 +640,7 @@ void publish_npc_host(std::optional<npc_scene::HostActor> shot){if(endpoint)endp
 bool capture_visual_overlay() noexcept{return endpoint&&endpoint->capture_visual_overlay();}
 void publish_visual_overlay(std::vector<visual_overlay::Row> rows){if(endpoint)endpoint->publish_visual_overlay(std::move(rows));}
 bool capture_corpse_scene() noexcept{return endpoint&&endpoint->capture_corpse_scene();}
+std::vector<corpse_pose::Position> corpse_scene_interests(){return endpoint&&hosting?endpoint->corpse_scene_interests():std::vector<corpse_pose::Position>{};}
 void publish_corpse_scene(corpse_pose::Rows rows){if(endpoint)endpoint->publish_corpse_scene(std::move(rows));}
 bool publish_agent_scan(bool complete,agent_roster::List rows){return endpoint&&endpoint->publish_agent_scan(complete,std::move(rows));}
 bool agent_scan_verified(){return endpoint&&endpoint->agent_scan_verified();}

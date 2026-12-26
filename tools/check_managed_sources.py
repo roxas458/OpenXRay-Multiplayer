@@ -112,6 +112,7 @@ CHECKS = (
     ("check_native_npc_scene_delivery.py", ""),
     ("check_scene_authoritative_roster.py", ""),
     ("check_native_mutant_gait.py", "positional"),
+    ("check_corpse_recipient_scene.py", ""),
     ("check_native_combat_continuity.py", ""),
     ("check_local_relay_source.py", ""),
     ("check_manual_shared_rejoin.py", "flag"),
@@ -120,6 +121,7 @@ CHECKS = (
     ("check_passive_pm_checkpoint.py", ""),
     ("check_cold_shared_rejoin.py", ""),
     ("check_canonical_registry_checkpoint.py", "positional"),
+    ("check_dropin_cache_retention.py", ""),
     ("journal_clear_fence.py", ""),
 )
 
