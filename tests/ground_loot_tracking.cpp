@@ -42,6 +42,14 @@ int main() {
     std::vector<NearCandidate> candidate{{1,{12000,0,0}},{42,{100,0,0}},{3,{50050,0,0}},{2,{40000,0,0}}};
     const auto ranked=nearest(candidate,{{0,0,0},{50000,0,0}},2,3000);
     check(ranked.size()==2&&ranked[0]==3&&ranked[1]==42);
+    // A dense cluster at actor0 cannot starve the other actual member.
+    std::vector<NearCandidate> dense{{90,{50200,0,0}},{91,{50300,0,0}}};
+    for(std::uint16_t n=1;n<40;++n)dense.push_back({n,{int(n),0,0}});
+    const auto fair=nearest_fair(dense,{{50000,0,0},{0,0,0},{0,0,0}},4,3000);
+    check(fair==std::vector<std::uint16_t>({1,90,2,91}));
+    const auto pinned=nearest_fair(dense,{{0,0,0},{50000,0,0}},3,3000,{1,90});
+    check(pinned==std::vector<std::uint16_t>({2,91,3}));
+    check(nearest_fair(dense,{{0,0,0}},0,3000).empty());
     Tracker<2> t;
     check(!t.note(0,8));
     check(t.enter({3,6,9}));
@@ -51,13 +59,14 @@ int main() {
     check(t.note(42,8));
     check(t.note(42,8));
     check(t.note(3,10));
-    check(!t.note(5,12)); // never evict a real drop to fit a third
+    check(t.size()==2&&!t.note(5,12)); // raw tracker never evicts on its own
     auto rows=t.collect([](const Binding& b){return b.section!=0;});
     check(rows.size()==2 && rows[0].local==42 && rows[1].local==3 &&
         rows[0].token<rows[1].token && rows[0].token!=42);
     const auto old=rows[0].token;
     check(t.binding(42)&&t.binding(42)->token==old&&!t.binding(2)&&t.by_token(old)&&t.by_token(old)->local==42&&!t.by_token(0));
-    t.gone(42); // actual owner pickup or destroyed object
+    t.gone(42); // retire only the old projection (also used on real pickup)
+    check(t.size()==1);
     check(t.note(42,8));
     rows=t.collect([](const Binding& b){return b.local==42;});
     check(rows.size()==1 && rows[0].token>old && rows[0].section==8);

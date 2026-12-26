@@ -72,6 +72,9 @@ public:
     void gone(std::uint16_t local) noexcept {
         for(auto& row:slots_) if(row.local==local) row={};
     }
+    std::size_t size()const noexcept{
+        std::size_t n=0;for(const auto& row:slots_)if(row.token)++n;return n;
+    }
     const Binding* binding(std::uint16_t local)const noexcept{
         for(const auto& b:slots_)if(b.token&&b.local==local)return &b;
         return nullptr;
@@ -149,6 +152,46 @@ inline std::vector<std::uint16_t> nearest(const std::vector<NearCandidate>& cand
     }
     std::sort(ranked.begin(),ranked.end());std::vector<std::uint16_t> rows;
     for(const auto& item:ranked){if(rows.size()==limit)break;if(std::find(rows.begin(),rows.end(),item.second)==rows.end())rows.push_back(item.second);}
+    return rows;
+}
+// A single union snapshot is shared by all peers. Give each genuine
+// interest center its nearest still-unselected item in turn, then continue
+// filling remaining slots. A dense cluster around actor0 cannot exhaust
+// everyone else's relevance allowance. Identical centers are one interest.
+inline std::vector<std::uint16_t> nearest_fair(const std::vector<NearCandidate>& candidates,
+    std::vector<std::array<std::int32_t,3>> centers,std::size_t limit,std::uint32_t radius,
+    const std::vector<std::uint16_t>& excluded={}){
+    if(!limit)return {};
+    std::sort(centers.begin(),centers.end());centers.erase(std::unique(centers.begin(),centers.end()),centers.end());
+    std::vector<std::vector<std::pair<double,std::uint16_t>>> ranked(centers.size());
+    const double bound=double(radius)*radius;
+    for(std::size_t n=0;n<centers.size();++n){
+        for(const auto& item:candidates){
+            if(item.local==UINT16_MAX||std::find(excluded.begin(),excluded.end(),item.local)!=excluded.end())continue;
+            double distance=0;for(unsigned i=0;i<3;++i){const double dx=double(item.cm[i])-centers[n][i];distance+=dx*dx;}
+            if(distance>bound)continue;
+            // Keep at most the small output budget per center. At most
+            // limit-1 unique rows can have been selected elsewhere, so the
+            // top limit unique candidates suffice without sorting the whole
+            // (potentially thousands of items) native level census.
+            auto& queue=ranked[n];const auto key=std::make_pair(distance,item.local);
+            const auto prior=std::find_if(queue.begin(),queue.end(),[&](const auto& row){return row.second==item.local;});
+            if(prior!=queue.end()){if(*prior<=key)continue;queue.erase(prior);}
+            const auto pos=std::lower_bound(queue.begin(),queue.end(),key);
+            if(queue.size()==limit&&pos==queue.end())continue;
+            queue.insert(pos,key);if(queue.size()>limit)queue.pop_back();
+        }
+    }
+    std::vector<std::size_t> at(centers.size());std::vector<std::uint16_t> rows;
+    while(rows.size()<limit){
+        bool progress=false;
+        for(std::size_t n=0;n<ranked.size()&&rows.size()<limit;++n){
+            auto& i=at[n];const auto& queue=ranked[n];
+            while(i<queue.size()&&std::find(rows.begin(),rows.end(),queue[i].second)!=rows.end())++i;
+            if(i<queue.size()){rows.push_back(queue[i++].second);progress=true;}
+        }
+        if(!progress)break;
+    }
     return rows;
 }
 template<class Map,class Keys> void prune(Map& entries,const Keys& desired) {

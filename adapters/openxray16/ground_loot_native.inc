@@ -34,6 +34,10 @@ struct State {
     ground_tracking::Tracker<ground_loot::max_drops> items;
     ground_tracking::ManagedWorld<ground_loot::max_drops> public_items;
     std::map<std::uint16_t,lifetime::Owner> stock_births;
+    // Brief publication priority for a real just-promoted public stock item.
+    // The observation mark is not the former inventory/transaction lifetime.
+    struct Recent {std::uint32_t token; lifetime::Mark placement; Clock::time_point until;};
+    std::map<std::uint16_t,Recent> recent;
     ground_tracking::StockEdges<8192> stock_edges;
     const void* level_instance{};const void* server_instance{};
     ground_render::Pool visuals;
@@ -42,7 +46,7 @@ struct State {
 State& state() {static State s;return s;}
 void scope(ground_tracking::Context c) {
     auto& s=state();
-    if(s.items.enter(c)) {s.public_items={};s.stock_births.clear();s.visuals.clear();s.next={};}
+    if(s.items.enter(c)) {s.public_items={};s.stock_births.clear();s.recent.clear();s.visuals.clear();s.next={};}
 }
 void stock_scope(){
     auto& s=state();const void* scene=g_pGameLevel;const void* server=scene?Level().Server:nullptr;
@@ -188,11 +192,44 @@ bool stock_admit(std::uint16_t id){
     if(born.second)s.stock_births.erase(born.first);
     return false;
 }
+// A 12-row presentation budget is NOT stock inventory custody. A real
+// exact promotion/pickup may retire an unrelated *passive projection* to
+// obtain one bounded public observation slot. Never destroy/reparent a stock
+// entity or evict an independently held non-stock witness here.
+bool recent_current(const State& s,u16 id,Clock::time_point now){
+    const auto at=s.recent.find(id);const auto* row=s.items.binding(id);const auto* life=s.public_items.get(id);
+    return at!=s.recent.end()&&now<at->second.until&&row&&life&&row->token==at->second.token&&life->birth.same(at->second.placement);
+}
+bool projection_room_possible(const State& s,u16 id){
+    return s.items.binding(id)||s.items.size()<ground_loot::max_drops||
+        std::any_of(s.stock_births.begin(),s.stock_births.end(),[&](const auto& entry){return entry.first!=id&&s.items.binding(entry.first);});
+}
+bool make_projection_room(u16 id){
+    auto& s=state();if(s.items.binding(id)||s.items.size()<ground_loot::max_drops)return true;
+    const auto now=Clock::now();std::optional<ground_tracking::Binding> victim;
+    for(const auto& entry:s.stock_births){
+        const auto* row=s.items.binding(entry.first);if(!row||row->local==id)continue;
+        // Prefer a passive item; if the full bound consists of recent drops,
+        // retire only the oldest prior projection. It still exists in ALife.
+        const bool priority=recent_current(s,row->local,now);
+        if(!victim||(!priority&&recent_current(s,victim->local,now))||
+           (priority==recent_current(s,victim->local,now)&&row->token<victim->token))victim=*row;
+    }
+    if(!victim)return false;
+    gone(victim->local);return s.items.size()<ground_loot::max_drops;
+}
+bool remember_promoted(u16 id){
+    auto& s=state();const auto* row=s.items.binding(id);const auto* life=s.public_items.get(id);
+    if(!row||!life||!life->birth.alive()||!s.stock_births.count(id))return false;
+    const auto now=Clock::now();
+    if(!recent_current(s,id,now))s.recent[id]={row->token,life->birth,now+std::chrono::seconds(3)};
+    return true;
+}
 bool ready_promoted(std::uint16_t id) noexcept {
     try{
         if(!id||id==UINT16_MAX||!native::is_host()||!sync_context())return false;
         const auto& s=state();return !s.items.binding(id)&&!s.public_items.get(id)&&!s.stock_edges.pending(id)&&!s.stock_births.count(id)&&
-            s.stock_births.size()<ground_loot::max_drops;
+            projection_room_possible(s,id);
     }catch(...){return false;}
 }
 // The antirad extension is an actual pristine CAntirad with the pinned
@@ -224,7 +261,7 @@ std::optional<std::uint32_t> confirm_promoted(std::uint16_t id,const void* regis
         }
         std::uint64_t section{};std::array<std::int32_t,3> at{};
         if(!actual(id,section,at)||section!=section_id(recipe->section)||obj->GetClassId()!=recipe->cls||!ground_loot::within_cm(origin,at,300)||
-           !stock_admit(id)||!actual_visual(id,section,at))return {};
+           !make_projection_room(id)||!stock_admit(id)||!actual_visual(id,section,at)||!remember_promoted(id))return {};
         const auto* row=state().items.binding(id);return row?std::optional<std::uint32_t>{row->token}:std::nullopt;
     }catch(...){return {};}
 }
@@ -283,7 +320,7 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
             if(selected)return {}; // ambiguous aim: never remove an arbitrary second item
             selected=obj;entity=e;position=at;
         }
-        if(!selected||!entity||!stock_admit(selected->ID())||!actual_visual(selected->ID(),section_id(recipe->section),position))return {};
+        if(!selected||!entity||!make_projection_room(selected->ID())||!stock_admit(selected->ID())||!actual_visual(selected->ID(),section_id(recipe->section),position))return {};
         const auto* birth=state().public_items.get(selected->ID());if(!birth||!birth->matches(selected,static_cast<const CSE_Abstract*>(entity)))return {};
         const pickup::Key source{g_pGameLevel,Level().Server,&sim.objects(),selected,static_cast<const CSE_Abstract*>(entity),selected->ID(),entity->m_tGraphID,bag,0,kind};
         const auto key=pickup::journal().begin(source,birth->birth,pickup::Clock::now());if(!key)return {};
@@ -628,7 +665,7 @@ bool checkpoint_clear() noexcept {
         return true;
     }catch(...){return false;}
 }
-void reset_stock_world() noexcept {auto& s=state();s.stock_edges.reset();s.items.enter({});s.public_items={};s.stock_births.clear();s.level_instance=nullptr;s.server_instance=nullptr;s.next={};}
+void reset_stock_world() noexcept {auto& s=state();s.stock_edges.reset();s.items.enter({});s.public_items={};s.stock_births.clear();s.recent.clear();s.level_instance=nullptr;s.server_instance=nullptr;s.next={};}
 void owner_drop(std::uint16_t id) noexcept {
     try {
         if(id==UINT16_MAX || !sync_context()) return;
@@ -640,7 +677,7 @@ void owner_drop(std::uint16_t id) noexcept {
     }catch(...){gone(id);}
 }
 void gone(std::uint16_t id) noexcept {
-    state().items.gone(id);state().public_items.gone(id);state().stock_births.erase(id);
+    state().items.gone(id);state().public_items.gone(id);state().stock_births.erase(id);state().recent.erase(id);
     // Owner-thread logical retirement only: render objects are withdrawn by the next snapshot.
 }
 void discover_stock(std::vector<std::array<std::int32_t,3>> centers){
@@ -662,7 +699,21 @@ void discover_stock(std::vector<std::array<std::int32_t,3>> centers){
         std::uint64_t section=0;if(actual(id,section,cm)&&public_server(*obj,false))candidates.push_back({id,cm});
     }
     std::size_t protected_count=0;s.items.collect([&](const auto& b){if(!s.stock_births.count(b.local))++protected_count;return true;});
-    const auto selected=ground_tracking::nearest(candidates,centers,ground_loot::max_drops-protected_count,radius);
+    if(protected_count>ground_loot::max_drops)return;
+    const auto limit=ground_loot::max_drops-protected_count;
+    const auto now=Clock::now();
+    std::vector<std::pair<std::uint32_t,u16>> pins;
+    for(auto at=s.recent.begin();at!=s.recent.end();){
+        const auto id=at->first;
+        if(!recent_current(s,id,now)||std::none_of(candidates.begin(),candidates.end(),[&](const auto& c){return c.local==id;}))at=s.recent.erase(at);
+        else{pins.emplace_back(at->second.token,id);++at;}
+    }
+    // Preserve new actual drops briefly across relevance rescans and both
+    // replaceable publications. Never synthesize one from a pending CSE.
+    std::sort(pins.rbegin(),pins.rend());std::vector<u16> selected;
+    for(const auto& pin:pins){if(selected.size()==limit)break;selected.push_back(pin.second);}
+    const auto ranked=ground_tracking::nearest_fair(candidates,centers,limit-selected.size(),radius,selected);
+    selected.insert(selected.end(),ranked.begin(),ranked.end());
     for(auto at=s.stock_births.begin();at!=s.stock_births.end();){const auto id=at++->first;if(std::find(selected.begin(),selected.end(),id)==selected.end())gone(id);}
     for(const auto id:selected)stock_admit(id);
 }
@@ -683,11 +734,11 @@ void update(const Fvector& observer) {
     std::map<std::uint16_t,std::array<std::int32_t,3>> positions;
     const auto rows=s.items.collect([&](const ground_tracking::Binding& b){
         std::uint64_t section=0;std::array<std::int32_t,3> p{};
-        if(!actual(b.local,section,p)||section!=b.section){s.public_items.gone(b.local);s.stock_births.erase(b.local);return false;}
+        if(!actual(b.local,section,p)||section!=b.section){s.public_items.gone(b.local);s.stock_births.erase(b.local);s.recent.erase(b.local);return false;}
         if(const auto* witness=s.public_items.get(b.local)){
             auto* obj=smart_cast<CGameObject*>(Level().Objects.net_Find(b.local));
             if(!obj||!witness->matches(obj,public_server(*obj))){
-                s.public_items.gone(b.local);s.stock_births.erase(b.local);return false;
+                s.public_items.gone(b.local);s.stock_births.erase(b.local);s.recent.erase(b.local);return false;
             }
         }
         positions.emplace(b.local,p);return true;

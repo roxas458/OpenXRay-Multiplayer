@@ -12,6 +12,27 @@ struct Pose {std::array<float,3> metres{};float yaw{},pitch{};};
 inline Pose pose(const Row& r){return {{r.cm[0]*.01f,r.cm[1]*.01f,r.cm[2]*.01f},r.yaw*radians_per_cdeg,0};}
 inline Pose pose(const Camera& c){return {{c.cm[0]*.01f,c.cm[1]*.01f,c.cm[2]*.01f},c.yaw*radians_per_cdeg,c.pitch*radians_per_cdeg};}
 inline Pose pose(const HostActor& h){return {{h.cm[0]*.01f,h.cm[1]*.01f,h.cm[2]*.01f},h.yaw*radians_per_cdeg,0};}
+// ON living images, native/legacy death clips and settled corpse poses carry
+// independent frame sequences, but the same canonical host incarnation IDs.
+// Their visual lifetimes must share one order even when packets arrive late.
+// Forgetting an absent/expired row would allow a dead/recycled NPC to reappear.
+enum class LifePhase : std::uint8_t { living=1,dying,corpse,retired };
+class LifeFence final {
+    struct Slot {std::uint64_t id{};LifePhase phase=LifePhase::living;};
+    std::array<Slot,max_campaign_agents> slots_{};
+public:
+    bool observe(std::uint64_t id,LifePhase phase)noexcept{
+        if(!id||phase<LifePhase::living||phase>LifePhase::retired)return false;
+        auto& slot=slots_[campaign_agent_slot(id)];
+        if(id<slot.id||(id==slot.id&&phase<slot.phase))return false;
+        slot={id,phase};return true;
+    }
+    bool permits(std::uint64_t id,LifePhase phase)const noexcept{
+        if(!id||phase<LifePhase::living||phase>LifePhase::retired)return false;
+        const auto& slot=slots_[campaign_agent_slot(id)];
+        return slot.id==id&&slot.phase==phase;
+    }
+};
 // Avoid projecting a first-person observer's own camera inside the host
 // body. A separate guest standing nearby still sees the teammate.
 inline bool host_body_visible(const Pose& foot,const std::array<float,3>& eye){

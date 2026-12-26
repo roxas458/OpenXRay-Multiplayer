@@ -1,0 +1,23 @@
+"""Read-only real ground custody remains independent from bounded presentation."""
+from pathlib import Path
+a=Path(__file__).resolve().parents[1]/'adapters/openxray16'
+def ordered(s,*tokens):
+    start=0
+    for token in tokens:start=s.index(token,start)+len(token)
+ground=(a/'ground_loot_native.inc').read_text()
+tracking=(a/'ground_loot_tracking.hpp').read_text()
+ordered(tracking,'std::size_t size()const noexcept','nearest_fair(','std::sort(centers.begin()','std::unique(centers.begin()','const double bound','excluded.begin()','queue.size()==limit','queue.insert(pos,key)','queue.size()>limit','while(rows.size()<limit)','for(std::size_t n=0;n<ranked.size()','std::find(rows.begin(),rows.end()','rows.push_back(queue[i++].second)')
+room=ground[ground.index('bool projection_room_possible('):ground.index('bool ready_promoted(')]
+ordered(room,'s.items.size()<ground_loot::max_drops','s.stock_births.begin()','entry.first!=id','bool make_projection_room','s.items.binding(entry.first)','recent_current(s,row->local,now)','row->token<victim->token','gone(victim->local)','bool remember_promoted','s.public_items.get(id)','life->birth.alive()','row->token,life->birth,now+std::chrono::seconds(3)')
+for forbidden in ['DestroyObject','ID_to_entity','entity_Destroy','FreeID','register_object','H_SetParent','GE_']:
+    assert forbidden not in room
+ready=ground[ground.index('bool ready_promoted('):ground.index('bool exact_antirad(')]
+assert 'projection_room_possible(s,id)' in ready and 's.stock_births.size()<' not in ready
+drop=ground[ground.index('std::optional<std::uint32_t> confirm_promoted('):ground.index('namespace pickup=')]
+ordered(drop,'actual_registry.object(id,true)','public_server(*obj)','actual(id,section,at)','make_projection_room(id)','stock_admit(id)','actual_visual(id,section,at)','remember_promoted(id)','row->token')
+pickup=ground[ground.index('std::optional<pickup::Key> begin_pickup('):ground.index('CSE_ALifeItem* box_item(')]
+ordered(pickup,'geom::visible','if(selected)return {};','make_projection_room(selected->ID())','stock_admit(selected->ID())','actual_visual','pickup::journal().begin','selected->DestroyObject()')
+scan=ground[ground.index('void discover_stock('):ground.index('void clear()')]
+ordered(scan,'protected_count','limit=ground_loot::max_drops-protected_count','s.recent.begin()','recent_current(s,id,now)','candidates.begin()','pins.emplace_back','std::sort(pins.rbegin()','nearest_fair(candidates,centers,limit-selected.size(),radius,selected)','gone(id)','stock_admit(id)')
+assert 'state().stock_births.erase(id);state().recent.erase(id)' in ground and 's.stock_births.clear();s.recent.clear()' in ground
+print('GROUND_PROJECTION_ADMISSION_SOURCE_OK dense scene visual budget never implies item stock loss; actual drops retain short exact priority; fair bounded relevance')

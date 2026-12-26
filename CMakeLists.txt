@@ -136,6 +136,8 @@ if(OXRMP_TESTS)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_flight_receipt_transport.py")
     add_test(NAME scene_motion_burst_source COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_scene_motion_burst.py")
+    add_test(NAME scene_life_fence_source COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_scene_life_fence.py")
     add_test(NAME managed_action_ack_gap_source COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_native_guest_action_gap.py")
     add_test(NAME managed_weapon_transport_source COMMAND "${Python3_EXECUTABLE}" -B

@@ -4,6 +4,7 @@
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
 #include "persistent_guest_frontend.hpp"
 #include "native_atmosphere_display.hpp"
+#include "guest_level_modifiers.hpp"
 #include "managed_dialogue_display.hpp"
 #include "managed_action_display.hpp"
 #include "managed_view_input.hpp"
@@ -212,6 +213,7 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     const bool persistent_mode_=native_persistent_requested();
     PersistentFrontend persistent_;
     environment_native::Atmosphere atmosphere_;
+    guest_level_modifiers::Owner level_modifiers_;
     managed_dialogue_panel::Panel dialogue_;
     ManagedViewInput managed_input_;
     ManagedActionPanel managed_actions_;
@@ -402,6 +404,9 @@ public:
         if(!verified(level_,source_)||!environment_valid()||
            source_.link->native_actor_capable()!=native_actor_requested()||
            (control_?!source_.link->control_capable():receive()!=Receipt::accepted))return false;
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        if(persistent_mode_&&!level_modifiers_.capture())Msg("OXRMP: local level environment modifiers unavailable; no stale map modifiers");
+#endif
         // Exact stock texture finalization, but no Game().Load/HUD.Load/actor,
         // PreCache (aiming an unowned story camera), or native network stage.
         GEnv.Render->DeferredLoad(FALSE);
@@ -585,6 +590,7 @@ public:
             try{
                 std::optional<native_atmosphere::Presentation> weather;
                 if(!source_.link->visit([&](const Endpoint& peer,const bootstrap::Offer& offer){weather=peer.native_atmosphere_view(offer);}))weather.reset();
+                guest_level_modifiers::Scope modifiers(g_pGamePersistent->Environment(),level_modifiers_);
                 atmosphere_.frame(g_pGamePersistent->Environment(),weather);
             }catch(...){close();return;}
         }else
@@ -647,7 +653,7 @@ public:
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
             if(persistent_mode_&&persistent_.active()){
                 scene_.draw_npc_name(font);
-                font->Out(20,75,"%s",atmosphere_.status().data());
+                font->Out(20,75,"%s%s",atmosphere_.status().data(),level_modifiers_.available()?"":" | LEVEL MODIFIERS UNAVAILABLE");
                 if(!atmosphere_.shelter().empty())font->Out(20,95,"%s",atmosphere_.shelter().c_str());
             }
 #endif

@@ -256,8 +256,10 @@ class Scene final {
     std::atomic<std::uint64_t> submitted_{0},submitted_host_{0},submitted_companions_{0},submitted_corpses_{0};
     struct CorpseEntry{std::optional<corpse_pose::Snapshot> pose;std::unique_ptr<CorpseMesh> mesh;};
     std::map<std::uint64_t,CorpseEntry> corpses_;
-    std::map<std::uint64_t,Entry> pool_,companions_,deaths_;std::map<std::uint64_t,Clock::time_point> recently_dead_;Entry host_;Models models_;std::optional<bootstrap::Token> token_;lifetime::Mark link_;
-    npc_scene::Track camera_track_;Clock::time_point suppress_npcs_until_{};bool camera_valid_=false;
+    std::map<std::uint64_t,Entry> pool_,companions_,deaths_;Entry host_;Models models_;std::optional<bootstrap::Token> token_;lifetime::Mark link_;
+    using LifePhase=npc_scene::LifePhase;
+    npc_scene::LifeFence npc_life_;
+    npc_scene::Track camera_track_;bool camera_valid_=false;
     const IGame_Level* native_level_{};const IGame_Persistent* native_persistent_{};const IRender* native_renderer_{};
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
     std::string aimed_name_;std::optional<native_npc_perception::Row> aimed_perception_;u32 aimed_frame_=u32(-1);
@@ -292,11 +294,12 @@ class Scene final {
     }
 #endif
     std::uint64_t last_reported_=0,last_host_reported_=0,last_companion_reported_=0,last_corpse_reported_=0,shot_seen_=0;
-    void clear_presentation(){pool_.clear();companions_.clear();deaths_.clear();corpses_.clear();recently_dead_.clear();suppress_npcs_until_={};host_={};
+    void clear_presentation(){pool_.clear();companions_.clear();deaths_.clear();corpses_.clear();host_={};
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         aimed_name_.clear();aimed_perception_.reset();aimed_frame_=u32(-1);ground_.clear();
 #endif
     }
+    void withdraw_view(){clear_presentation();camera_track_={};camera_valid_=false;}
     bool native_safe()const{
         if(!g_pGameLevel||!g_pGamePersistent||!GEnv.Render||GEnv.isDedicatedServer||!Level().pLevel||
            FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$")||Level().Server||Level().bReady||
@@ -313,13 +316,35 @@ class Scene final {
     }
     bool bind(const Endpoint& peer,const bootstrap::Offer& verified){
         const auto live=peer.dropin_link_lifetime();const auto ticket=peer.dropin_offer();
-        if(!native_safe()||!live.alive()||!ticket||!bootstrap::same(*ticket,verified)){clear();return false;}
-        if(!token_||!(*token_==verified.token)||!link_.same(live)||native_level_!=g_pGameLevel||native_persistent_!=g_pGamePersistent||native_renderer_!=GEnv.Render){
+        const bool same=token_&&*token_==verified.token&&link_.same(live)&&native_level_==g_pGameLevel&&
+            native_persistent_==g_pGamePersistent&&native_renderer_==GEnv.Render;
+        if(!native_safe()||!live.alive()||!ticket||!bootstrap::same(*ticket,verified)){
+            if(same)withdraw_view();else clear();return false;
+        }
+        if(!same){
             clear();token_=verified.token;link_=live;native_level_=g_pGameLevel;native_persistent_=g_pGamePersistent;native_renderer_=GEnv.Render;
         }
         return true;
     }
     static Fvector position(const npc_scene::Pose& p){Fvector v;v.set(p.metres[0],p.metres[1],p.metres[2]);return v;}
+    void observe_lifecycle(const npc_scene::View& rows,const native_combat::View& combat,
+                           const visual_overlay::Frame* actions,const std::shared_ptr<const corpse_pose::Received>& corpses){
+        // Consume only the endpoint's exact fresh, complete scene views. Do
+        // this for every row, even outside render distance or missing assets.
+        // Old living poses, a delayed death clip and a settled body from one
+        // incarnation cannot coexist with a newer birth in the same slot.
+        if(rows)for(const auto& row:rows->rows)npc_life_.observe(row.id,LifePhase::living);
+        if(combat)for(const auto& row:combat->rows)if(row.domain==native_combat::Domain::npc)
+            npc_life_.observe(row.id,row.stock.kind==visual_overlay::Kind::death?LifePhase::dying:LifePhase::living);
+        if(actions)for(const auto& row:actions->rows)if(row.id)
+            npc_life_.observe(row.id,row.kind==visual_overlay::Kind::death?LifePhase::dying:LifePhase::living);
+        if(corpses)for(const auto& row:corpses->rows)npc_life_.observe(row.id,LifePhase::corpse);
+        // Unregister all superseded instances BEFORE any model allocation.
+        const auto retire=[&](auto& pool,LifePhase phase){
+            for(auto it=pool.begin();it!=pool.end();)if(!npc_life_.permits(it->first,phase))it=pool.erase(it);else ++it;
+        };
+        retire(pool_,LifePhase::living);retire(deaths_,LifePhase::dying);retire(corpses_,LifePhase::corpse);
+    }
     void update_host(const Endpoint& peer,const bootstrap::Offer& verified,Clock::time_point now,unsigned& created,const visual_overlay::Frame* actions,const native_combat::View& combat,const native_combat::ShotRows& shots){
         const auto shot=peer.npc_host_view(verified);
         if(!shot){host_={};return;}
@@ -384,13 +409,12 @@ class Scene final {
         const auto n=submitted_companions_.load(std::memory_order_relaxed);
         if(n&&!last_companion_reported_){Msg("OXRMP: observer first other private companion main-pass visual submission");last_companion_reported_=n;}
     }
-    std::set<std::uint64_t> update_corpses(const Endpoint& peer,const bootstrap::Offer& verified,Clock::time_point now,unsigned& created){
-        const auto image=peer.corpse_scene_view(verified);
-        if(!image){corpses_.clear();return {};}
-        std::set<std::uint64_t> seen,claimed;
+    void update_corpses(const std::shared_ptr<const corpse_pose::Received>& image,unsigned& created){
+        if(!image){corpses_.clear();return;}
+        std::set<std::uint64_t> seen;
         const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
         for(const auto& row:image->rows){
-            claimed.insert(row.id);recently_dead_[row.id]=now;pool_.erase(row.id);deaths_.erase(row.id);
+            if(!npc_life_.permits(row.id,LifePhase::corpse))continue;
             Fmatrix root;if(!corpse_pose::native_rig::root_matrix(row,root)||
                 !bounds.contains(root.c)||Device.vCameraPosition.distance_to_sqr(root.c)>22500.f)continue;
             seen.insert(row.id);auto& entry=corpses_[row.id];
@@ -404,16 +428,12 @@ class Scene final {
         for(auto it=corpses_.begin();it!=corpses_.end();)if(!seen.count(it->first))it=corpses_.erase(it);else ++it;
         const auto n=submitted_corpses_.load(std::memory_order_relaxed);
         if(n&&!last_corpse_reported_){Msg("OXRMP: observer first settled native corpse main-pass visual submission");last_corpse_reported_=n;}
-        return claimed;
     }
-    void update_deaths(const visual_overlay::Frame* actions,Clock::time_point now,unsigned& created,const std::set<std::uint64_t>& corpses){
+    void update_deaths(const visual_overlay::Frame* actions,unsigned& created){
         std::set<std::uint64_t> seen;
         const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
         if(actions)for(const auto& row:actions->rows){
-            if(row.kind!=visual_overlay::Kind::death||corpses.count(row.id))continue;
-            // Do not re-show the old living ON roster during its independent
-            // freshness window. Canonical incarnation IDs are never reused.
-            recently_dead_[row.id]=now;pool_.erase(row.id);
+            if(row.kind!=visual_overlay::Kind::death||!npc_life_.permits(row.id,LifePhase::dying))continue;
             npc_scene::Pose pose{{row.cm[0]*.01f,row.cm[1]*.01f,row.cm[2]*.01f},row.yaw*npc_scene::radians_per_cdeg,0};
             const auto pos=position(pose);
             if(!bounds.contains(pos)||Device.vCameraPosition.distance_to_sqr(pos)>22500.f)continue;
@@ -429,18 +449,17 @@ class Scene final {
             if(e.mesh)e.mesh->place(pos,pose.yaw,false,Direction::forward,&row);
         }
         for(auto it=deaths_.begin();it!=deaths_.end();)if(!seen.count(it->first))it=deaths_.erase(it);else ++it;
-        for(auto it=recently_dead_.begin();it!=recently_dead_.end();)if(now-it->second>std::chrono::milliseconds(1700))it=recently_dead_.erase(it);else ++it;
-        if(recently_dead_.size()>max_campaign_agents){pool_.clear();deaths_.clear();recently_dead_.clear();suppress_npcs_until_=now+std::chrono::milliseconds(1700);}
+
     }
     bool present_camera_basis(const Fvector& at,const Fvector& direction,const Fvector& top,float fov){
-        if(!Device.dwWidth||!Device.dwHeight||!std::isfinite(fov)||fov<10.f||fov>160.f){clear();return false;}
+        if(!Device.dwWidth||!Device.dwHeight||!std::isfinite(fov)||fov<10.f||fov>160.f){withdraw_view();return false;}
         const auto finite=[](const Fvector& v){return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z);};
         Fvector right;right.crossproduct(top,direction);
         if(!finite(at)||!finite(direction)||!finite(top)||!finite(right)||
            std::abs(direction.square_magnitude()-1.f)>.002f||std::abs(top.square_magnitude()-1.f)>.002f||
-           std::abs(right.square_magnitude()-1.f)>.002f||std::abs(direction.dotproduct(top))>.002f){clear();return false;}
+           std::abs(right.square_magnitude()-1.f)>.002f||std::abs(direction.dotproduct(top))>.002f){withdraw_view();return false;}
         const float aspect=float(Device.dwHeight)/float(Device.dwWidth);
-        if(!std::isfinite(aspect)||aspect<.1f||aspect>10.f){clear();return false;}
+        if(!std::isfinite(aspect)||aspect<.1f||aspect>10.f){withdraw_view();return false;}
         Device.vCameraPosition=at;Device.vCameraDirection=direction;Device.vCameraTop=top;Device.vCameraRight=right;
         Device.fFOV=fov;Device.fASPECT=aspect;
         Device.mView.build_camera_dir(at,direction,top);
@@ -461,7 +480,7 @@ class Scene final {
 public:
     // clear BEFORE destroying the stage's SpatialSpace or unloading the renderer.
     void clear(){
-        clear_presentation();models_.clear();token_.reset();link_={};camera_track_={};camera_valid_=false;native_level_=nullptr;native_persistent_=nullptr;native_renderer_=nullptr;
+        clear_presentation();npc_life_={};models_.clear();token_.reset();link_={};camera_track_={};camera_valid_=false;native_level_=nullptr;native_persistent_=nullptr;native_renderer_=nullptr;
         last_reported_=0;last_host_reported_=0;last_companion_reported_=0;last_corpse_reported_=0;shot_seen_=0;submitted_.store(0,std::memory_order_relaxed);submitted_host_.store(0,std::memory_order_relaxed);submitted_companions_.store(0,std::memory_order_relaxed);submitted_corpses_.store(0,std::memory_order_relaxed);
     }
     // Main-thread frame stage only. Derive camera basis/matrices locally; no
@@ -469,14 +488,14 @@ public:
     bool apply_camera(const Endpoint& peer,const bootstrap::Offer& verified){
         if(!g_pGameLevel||Level().game||!bind(peer,verified))return false;
         const auto shot=peer.npc_camera_view(verified);
-        if(!shot||!Device.dwWidth||!Device.dwHeight){clear();return false;}
+        if(!shot||!Device.dwWidth||!Device.dwHeight){withdraw_view();return false;}
         const auto now=Clock::now();const auto p=npc_scene::pose(shot->pose);
         const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
-        if(!bounds.contains(position(p))){clear();return false;}
+        if(!bounds.contains(position(p))){withdraw_view();return false;}
         camera_track_.accept(shot->sequence,p,now,2.f);
         const auto q=camera_track_.sample(now);
         const auto at=position(q);
-        if(!bounds.contains(at)){clear();return false;}
+        if(!bounds.contains(at)){withdraw_view();return false;}
         return present_camera(q);
     }
     // The observer-only transport does NOT supply host story camera frames.
@@ -486,15 +505,15 @@ public:
         if(!g_pGameLevel||Level().game||!bind(peer,verified))return false;
         const auto shot=peer.observer_control_view(verified);
         if(!shot||!shot->sequence||!companion_input::valid(shot->body)||
-           shot->pitch<-8900||shot->pitch>8900){clear();return false;}
+           shot->pitch<-8900||shot->pitch>8900){withdraw_view();return false;}
         npc_scene::Pose actual{{shot->body.position[0]*.01f,shot->body.position[1]*.01f,
                                shot->body.position[2]*.01f},shot->body.yaw*npc_scene::radians_per_cdeg,
                                shot->pitch*npc_scene::radians_per_cdeg};
         const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
         auto foot=position(actual);actual.metres[1]+=1.55f;auto eye=position(actual);
-        if(!bounds.contains(foot)||!bounds.contains(eye)){clear();return false;}
+        if(!bounds.contains(foot)||!bounds.contains(eye)){withdraw_view();return false;}
         Fvector start=foot;start.y+=.1f;Fvector up;up.set(0,1,0);collide::rq_result hit{};
-        if(Level().ObjectSpace.RayPick(start,up,1.45f,collide::rqtStatic,hit,nullptr)){clear();return false;}
+        if(Level().ObjectSpace.RayPick(start,up,1.45f,collide::rqtStatic,hit,nullptr)){withdraw_view();return false;}
         return present_camera(actual);
     }
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
@@ -503,7 +522,7 @@ public:
     bool apply_prepared_camera(const Endpoint& peer,const bootstrap::Offer& verified,const guest_actor::view_contract::CameraFrame& frame){
         if(!g_pGameLevel||!Level().game||!bind(peer,verified))return false;
         const auto v=[](const auto& a){return Fvector().set(a[0],a[1],a[2]);};
-        const auto at=v(frame.position);if(!Level().ObjectSpace.GetBoundingVolume().contains(at)){clear();return false;}
+        const auto at=v(frame.position);if(!Level().ObjectSpace.GetBoundingVolume().contains(at)){withdraw_view();return false;}
         return present_camera_basis(at,v(frame.direction),v(frame.top),g_fov); // stock no-item first-eye local FOV
     }
     // Called after Scene::update, before admitting the next native body
@@ -548,10 +567,10 @@ public:
             return owned.add({kind,id,model,static_cast<const ISpatial*>(mesh)});
         };
         if(!add(sr::Kind::host,0,host_.model,host_.mesh.get()))return {};
-        for(const auto& [id,e]:pool_)if(!add(sr::Kind::living,id,e.model,e.mesh.get()))return {};
+        for(const auto& [id,e]:pool_)if(!npc_life_.permits(id,LifePhase::living)||!add(sr::Kind::living,id,e.model,e.mesh.get()))return {};
         for(const auto& [id,e]:companions_)if(!add(sr::Kind::companion,id,e.model,e.mesh.get()))return {};
-        for(const auto& [id,e]:deaths_)if(!add(sr::Kind::dying,id,e.model,e.mesh.get()))return {};
-        for(const auto& [id,e]:corpses_)if(!add(sr::Kind::corpse,id,e.pose?e.pose->model:0,e.mesh.get()))return {};
+        for(const auto& [id,e]:deaths_)if(!npc_life_.permits(id,LifePhase::dying)||!add(sr::Kind::dying,id,e.model,e.mesh.get()))return {};
+        for(const auto& [id,e]:corpses_)if(!npc_life_.permits(id,LifePhase::corpse)||!add(sr::Kind::corpse,id,e.pose?e.pose->model:0,e.mesh.get()))return {};
         if(!ground_.registered([&](std::uint32_t id,std::uint64_t model,auto* mesh){return add(sr::Kind::ground,id,model,mesh);}))return {};
         return owned.pointers();
     }
@@ -562,10 +581,17 @@ public:
         aimed_name_.clear();aimed_perception_.reset();aimed_frame_=u32(-1);
 #endif
         if(!bind(peer,verified))return;
-        if(!camera_valid_){clear_presentation();return;}
         const auto now=Clock::now();unsigned created=0;
         const auto actions=peer.visual_overlay_view(verified);
         const auto combat=peer.native_combat_view(verified);
+        const auto rows=peer.npc_scene_view(verified);
+        const auto corpses=peer.corpse_scene_view(verified);
+        // A current timed observation, including an explicit empty one,
+        // owns death presentation instead of the independent legacy cache.
+        const auto actual_deaths=native_combat::timed_deaths(combat);
+        const auto* death_rows=actual_deaths?&*actual_deaths:actions.get();
+        observe_lifecycle(rows,combat,death_rows,corpses);
+        if(!camera_valid_){clear_presentation();return;}
         native_combat::ShotRows shots;
         // Readback is independent of visuals. A new serial gets one chance
         // to match a current exact visible model; no later mesh recreation,
@@ -574,12 +600,8 @@ public:
         if(actions||combat){try{held::catalog().configure(pSettings,"actor");}catch(...){held::catalog()=held::Catalog{};}}
         update_host(peer,verified,now,created,actions.get(),combat,shots);
         update_companions(peer,verified,now,created,combat);
-        const auto corpses=update_corpses(peer,verified,now,created);
-        // The timed native stream owns its nearest actual death clips as
-        // well as living combat. An explicitly empty timed set prevents an
-        // expired old legacy action from resurrecting an already hidden clip.
-        const auto actual_deaths=native_combat::timed_deaths(combat);
-        update_deaths(actual_deaths?&*actual_deaths:actions.get(),now,created,corpses);
+        update_corpses(corpses,created);
+        update_deaths(death_rows,created);
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         // Independent renderer-only host dropped items, scoped to this exact
         // persistent owner. Never feed stock or old projected pickup logic.
@@ -588,11 +610,10 @@ public:
 #endif
         const auto main=submitted_host_.load(std::memory_order_relaxed);
         if(main&&!last_host_reported_){Msg("OXRMP: spectator first native host player main-pass visual submission");last_host_reported_=main;}
-        const auto rows=peer.npc_scene_view(verified);
-        if(!rows||now<suppress_npcs_until_){pool_.clear();return;}
+        if(!rows){pool_.clear();return;}
         using Near=std::pair<float,const npc_scene::Row*>;
         std::vector<Near> nearby;const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
-        for(const auto& r:rows->rows){if(recently_dead_.count(r.id))continue;const auto p=position(npc_scene::pose(r));
+        for(const auto& r:rows->rows){if(!npc_life_.permits(r.id,LifePhase::living))continue;const auto p=position(npc_scene::pose(r));
             const float dist=Device.vCameraPosition.distance_to_sqr(p);
             if(dist<=150.f*150.f&&bounds.contains(p))nearby.emplace_back(dist,&r);}
         std::sort(nearby.begin(),nearby.end(),[](const Near& a,const Near& b){return std::tie(a.first,a.second->id)<std::tie(b.first,b.second->id);});

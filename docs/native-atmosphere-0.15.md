@@ -29,7 +29,7 @@ clients.
   released only after the renderer drains. If the receipt/asset is missing,
   expired, or incompatible, its HUD explicitly identifies local-only sky.
   This projects native sky/rain/fog/light presentation and observed WFX, not
-  identical stochastic lightning/rain particles, local level modifier loading,
+  identical stochastic lightning/rain particles,
   simulated emissions, stock story scripts, radiation, shelter enforcement,
   or damage.
 * The optional host-zone census observes live `CCustomZone` against the
@@ -53,3 +53,5 @@ Verification targets: `native_atmosphere_codec`, `native_atmosphere_enet`,
 use local fixtures, not a loaded retail map. The actual host and Viewer source
 must also compile against the pinned full engine; real Windows/GOG scene
 rendering and campaign play are separate acceptance tests.
+
+The persistent Viewer also admits the installed map's original `level.env_mod` after exact bounded chunk validation (CoP 0x15/0x16), then uses the stock `CEnvModifier::load` and `CEnvironment::lerp` for local fog, color and distance modifiers. The owner swaps in the private rows for one actual native environment pass and restores the previous vector. Missing file is an exact empty local set; invalid/unavailable data keeps the old map out and is labeled unavailable. This is local installed map presentation, not cross-peer asset parity or synchronization of emissions, damage, particles or ambient sound scripts.

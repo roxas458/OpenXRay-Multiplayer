@@ -39,6 +39,33 @@ int main() {
     CHECK(paged.apply(token,start,t+seconds(5)));
     CHECK(paged.apply(token,{token,5,1,0,{born}},t+seconds(5)));
 
+    // Lifetime order, not transport arrival order, across independently
+    // refreshed living, dying/OV9, corpse and exact roster observations.
+    LifeFence life;
+    const auto recycled=old.id+max_campaign_agents;
+    CHECK(!life.observe(0,LifePhase::living)&&!life.permits(0,LifePhase::living));
+    CHECK(life.observe(old.id,LifePhase::living)&&life.permits(old.id,LifePhase::living));
+    // Visibility reentry of the same living NPC is valid.
+    CHECK(life.observe(old.id,LifePhase::living)&&life.permits(old.id,LifePhase::living));
+    CHECK(life.observe(old.id,LifePhase::dying)&&!life.permits(old.id,LifePhase::living));
+    CHECK(!life.observe(old.id,LifePhase::living)&&life.permits(old.id,LifePhase::dying));
+    CHECK(life.observe(old.id,LifePhase::corpse)&&!life.permits(old.id,LifePhase::dying));
+    // An expired/withdrawn corpse image does not allow an older death
+    // animation or alive heartbeat to come back, however much time passed.
+    CHECK(!life.observe(old.id,LifePhase::dying)&&!life.observe(old.id,LifePhase::living));
+    CHECK(life.permits(old.id,LifePhase::corpse));
+    CHECK(life.observe(recycled,LifePhase::living)&&!life.permits(old.id,LifePhase::corpse));
+    CHECK(!life.observe(old.id,LifePhase::corpse)&&!life.observe(old.id,LifePhase::dying));
+    CHECK(life.permits(recycled,LifePhase::living));
+    // A newer death can arrive first and retire an older still-live mesh.
+    CHECK(life.observe(2,LifePhase::living)&&life.observe(2+max_campaign_agents,LifePhase::corpse));
+    CHECK(!life.permits(2,LifePhase::living)&&!life.observe(2,LifePhase::living));
+    CHECK(life.observe(recycled,LifePhase::retired)&&!life.observe(recycled,LifePhase::corpse));
+    CHECK(!life.permits(recycled,LifePhase::living)&&life.permits(recycled,LifePhase::retired));
+    CHECK(life.observe(recycled+max_campaign_agents,LifePhase::living));
+    // Only a new native map/link owner resets the lifetime book.
+    life={};CHECK(life.observe(old.id,LifePhase::living));
+
     // Animation is relative to actual host facing, not a local input guess.
     const auto step=[&](float x,float z,float yaw,Direction direction){
         Track walk;npc_scene::Pose first{{0,0,0},yaw,0},second{{x,0,z},yaw,0};
