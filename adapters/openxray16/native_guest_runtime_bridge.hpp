@@ -1,6 +1,7 @@
 #pragma once
 #include "native_guest_transport_gate.hpp"
 #include "oxrmp/observer_action.hpp"
+#include "oxrmp/native_party_sleep.hpp"
 #include <vector>
 namespace oxrmp {class Endpoint;}
 namespace oxrmp::native {
@@ -34,5 +35,8 @@ std::optional<personal::Binding> current_prepared_guest_transport(const native_g
 // gameplay permission this cannot require a current solved pose or ACK.
 // True means the old ballot is no longer active (or its Endpoint is gone).
 bool cancel_native_sleep_vote(const observer_control::Lease&,std::uint64_t session,std::uint64_t ticket) noexcept;
+// Read-only exact existing ballot view for the original host sleep dialog.
+// A missing/old lease is not an implicit pending or affirmative vote.
+std::optional<native_party_sleep::Vote> observe_native_sleep_vote(const observer_control::Lease&,std::uint64_t session,std::uint64_t ticket) noexcept;
 #endif
 }

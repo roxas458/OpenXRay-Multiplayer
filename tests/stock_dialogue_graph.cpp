@@ -210,6 +210,25 @@ int main(){
     reward.effects={{"2",rewarded}};CHECK(sd::valid(reward));offer=pay.begin(reward,now);CHECK(offer);
     first=pay.choose(reward,offer->token,"0",now);CHECK(first&&first->next&&first->next->options.size()==2);
     done=pay.choose(reward,first->next->token,"2",now);CHECK(done&&done->quest&&done->quest->reward==rewarded.reward);
+    // Original member terminal phrase has two ordered XML flags then
+    // one exact reviewed native credit. An unmatched action or extra
+    // continuation cannot inherit the group proof.
+    auto credit_group_frame=reward;
+    credit_group_frame.graph.nodes[2].more_info={"second_flag"};
+    credit_group_frame.effects.at("2").completion.additional={"second_flag"};
+    credit_group_frame.effects.at("2").conjunction_source=tq::StoryInfo{&group_index,&group_data,{}};
+    credit_group_frame.effects.at("2").story_additions={multi_flag.story_additions.front()};
+    CHECK(sd::valid(credit_group_frame));offer=pay.begin(credit_group_frame,now);CHECK(offer);
+    first=pay.choose(credit_group_frame,offer->token,"0",now);CHECK(first&&first->next);
+    done=pay.choose(credit_group_frame,first->next->token,"2",now);CHECK(done&&done->quest&&done->quest->conjunction_source&&done->quest->reward==rewarded.reward);
+    auto wrong_group_credit=credit_group_frame;wrong_group_credit.graph.nodes[2].action="unknown_action";CHECK(!sd::valid(wrong_group_credit));
+    wrong_group_credit=credit_group_frame;wrong_group_credit.effects.at("2").reward.reset();CHECK(!sd::valid(wrong_group_credit));
+    wrong_group_credit=credit_group_frame;wrong_group_credit.graph.nodes[2].next={"4"};
+    wrong_group_credit.graph.nodes.push_back({"4","Thanks","Thanks",{}, {}, {}, "",{},false});wrong_group_credit.eligible.insert("4");
+    CHECK(!sd::valid(wrong_group_credit));
+    offer=pay.begin(credit_group_frame,now);CHECK(offer);first=pay.choose(credit_group_frame,offer->token,"0",now);CHECK(first&&first->next);
+    wrong_group_credit=credit_group_frame;++wrong_group_credit.effects.at("2").reward->amount;
+    CHECK(sd::valid(wrong_group_credit)&&!pay.choose(wrong_group_credit,first->next->token,"2",now)&&!pay.active());
     // Script-only original terminal completion, no XML give_info. Its
     // exact local callback may contain the same one subsequent credit.
     auto direct_paid=reward;direct_paid.graph.nodes[2].info.clear();

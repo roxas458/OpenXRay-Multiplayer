@@ -256,6 +256,7 @@ void CRadioactiveZone::Affect(SZoneObjectInfo* O)'''),
     case ALife::eHitTypeLightBurn:
     case ALife::eHitTypeChemicalBurn:
     case ALife::eHitTypeShock:
+    case ALife::eHitTypeTelepatic:
     case ALife::eHitTypeRadiation: break;
     default: return false;
     }
@@ -297,13 +298,15 @@ bool CCustomZone::OXRMP_ManagedPrimaryPulse(u32 frame, oxrmp::managed_zone_nativ
         m_iPreviousStateTime < 0 || m_iStateTime <= m_iPreviousStateTime ||
         m_dwBlowoutExplosionTime < u32(m_iPreviousStateTime) || m_dwBlowoutExplosionTime >= u32(m_iStateTime))
         return false;
-    // Only the original no-wound health/power stock condition types.
+    // Only the original no-wound stock condition types. Telepathic admission
+    // additionally requires the exact durable psychic-health owner.
     switch (m_eHitTypeBlowout)
     {
     case ALife::eHitTypeBurn:
     case ALife::eHitTypeLightBurn:
     case ALife::eHitTypeChemicalBurn:
     case ALife::eHitTypeShock:
+    case ALife::eHitTypeTelepatic:
     case ALife::eHitTypeRadiation: break;
     default: return false;
     }
@@ -368,6 +371,7 @@ bool CMosquitoBald::OXRMP_ManagedSecondaryPulse(u32 frame,oxrmp::managed_zone_na
     case ALife::eHitTypeLightBurn:
     case ALife::eHitTypeChemicalBurn:
     case ALife::eHitTypeShock:
+    case ALife::eHitTypeTelepatic:
     case ALife::eHitTypeRadiation: break;
     default: return false;
     }

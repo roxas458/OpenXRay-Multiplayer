@@ -11,6 +11,8 @@
 #endif
 
 namespace oxrmp::managed_sleep_native {
+// Button presentation only. No value returned here is a native sleep grant.
+enum class HostView {solo,request,waiting,confirm,declined,expired,cancelled,unavailable,running,recovery,changed};
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 namespace {
 using Registry=native_guest::Registry;
@@ -58,6 +60,18 @@ class Session final{
     // a Lease or calls a native body/ACK witness.
     std::optional<Cancellation> ballot_;
     bool cancelling_{};
+    struct Notice {HostView view;std::uint8_t hours;std::uint64_t epoch,scene,load,until;};
+    std::optional<Notice> notice_;
+    void note(HostView view,std::uint8_t h)noexcept{
+        const auto now=now_ms();
+        if(!h||!g_pGameLevel||now>UINT64_MAX-8000)return;
+        notice_=Notice{view,h,native::connection_epoch(),private_route_native::scene_serial(&Level()),managed_scripted_emission::native_load_serial(),now+8000};
+    }
+    std::optional<Vote> vote_view()const noexcept{
+        if(!ballot_||!ballot_->ticket||cancelling_||!scope_||!scope_->valid())return {};
+        return native::observe_native_sleep_vote(ballot_->lease,ballot_->scope.epoch,ballot_->ticket);
+    }
+
     bool reserve_cancel(const observer_control::Lease& lease,const Scope& scope){
         if(ballot_||!scope.valid()||lease.session()!=scope.epoch)return false;
         ballot_.emplace(Cancellation{lease,scope,0});return true;
@@ -106,6 +120,29 @@ class Session final{
             scope_->scene==private_route_native::scene_serial(&Level())&&scope_->load==managed_scripted_emission::native_load_serial();
     }
 public:
+    HostView status(double value)const noexcept{
+        const auto& gate=managed_sleep::gate();
+        if(!menu_session::wants_campaign()&&!native::shared_campaign()&&!gate.busy())return HostView::solo;
+        if(gate.faulted())return HostView::recovery;
+        const auto h=hours(value);if(!h||!native::is_host()||!native::shared_campaign()||!g_pGameLevel)return HostView::unavailable;
+        if(gate.phase()==Phase::proposal){
+            if(*h!=hours_)return HostView::changed;
+            if(gate.expired(now_ms()))return HostView::expired;
+            const auto vote=vote_view();if(!vote)return HostView::unavailable;
+            switch(*vote){
+            case Vote::pending:return HostView::waiting;
+            case Vote::consented:return HostView::confirm;
+            case Vote::declined:return HostView::declined;
+            case Vote::cancelled:return HostView::cancelled;
+            default:return HostView::unavailable;
+            }
+        }
+        if(gate.busy())return HostView::running;
+        if(cancelling_)return HostView::cancelled;
+        if(notice_&&notice_->hours==*h&&notice_->epoch==native::connection_epoch()&&
+           notice_->scene==private_route_native::scene_serial(&Level())&&notice_->load==managed_scripted_emission::native_load_serial()&&now_ms()<notice_->until)return notice_->view;
+        return HostView::request;
+    }
     void cancel()noexcept{
         try{
             auto& gate=managed_sleep::gate();
@@ -132,11 +169,12 @@ public:
         const auto requested=hours(value);if(!requested||gate.faulted())return 0;
         if(gate.busy()&&gate.phase()!=Phase::proposal)return 0; // original button cannot replay a running sleep
         if(gate.phase()==Phase::proposal&&*requested!=hours_){cancel();if(!retry_cancelled())return 0;}
-        if(gate.expired(now_ms())){cancel();return 0;}
-        if(!input_phase(false)||!managed_sleep_story::echo_idle())return 0;
+        if(gate.expired(now_ms())){note(HostView::expired,hours_);cancel();return 0;}
+        if(!input_phase(false)||!managed_sleep_story::echo_idle()){note(HostView::unavailable,*requested);return 0;}
         if(gate.phase()==Phase::idle){
-            if(party_rollback::native_write_blocked())return 0;
-            const auto zone=live_zone();if(!zone)return 0;
+            notice_.reset(); // deliberate new request, not an automatic retry
+            if(party_rollback::native_write_blocked()){note(HostView::unavailable,*requested);return 0;}
+            const auto zone=live_zone();if(!zone){note(HostView::unavailable,*requested);return 0;}
             std::optional<Scope> exact;std::optional<std::uint64_t> ticket;
             const bool sent=borrow(*zone,[&](Registry& r,const observer_control::Lease& lease){
                 const auto candidate=r.sleep_prepare(lease,*requested,Level().GetGameTime(),false);
@@ -146,7 +184,7 @@ public:
                 return ticket.has_value();
             });
             if(!sent||!exact||!ticket){
-                remember_cancelled();(void)retry_cancelled();return 0;
+                remember_cancelled();(void)retry_cancelled();note(HostView::unavailable,*requested);return 0;
             }
             zone_=*zone;scope_=*exact;ticket_=*ticket;hours_=*requested;
             if(!gate.propose(*scope_,ticket_,hours_,now_ms())){cancel();return 0;}
@@ -156,17 +194,18 @@ public:
         // Explicit SECOND click after consent. Transient missing ACK/zone
         // cannot count as consent and does not auto-trigger the original UI.
         const auto zone=current();if(!zone)return 0;
-        bool accepted=false,declined=false;
+        bool accepted=false;std::optional<Vote> terminal;
         const bool ok=borrow(*zone,[&](Registry& r,const observer_control::Lease& lease){
             if(!current_role(r,lease,*zone))return false;
             const auto vote=r.sleep_vote(lease,ticket_);
-            if(!vote||*vote==Vote::declined||*vote==Vote::cancelled){declined=true;return true;}
+            if(!vote)return false;
+            if(*vote==Vote::declined||*vote==Vote::cancelled){terminal=*vote;return true;}
             if(*vote!=Vote::consented)return true;
             const auto candidate=r.sleep_prepare(lease,hours_,Level().GetGameTime(),false);
             if(!candidate||!candidate->scope.same(*scope_)||!r.sleep_begin(lease,ticket_))return false;
             accepted=true;return true;
         });
-        if(declined){cancel();return 0;}
+        if(terminal){note(*terminal==Vote::declined?HostView::declined:HostView::cancelled,hours_);cancel();return 0;}
         if(!accepted)return 0;
         // Do not enter the original UI-start phase merely because the
         // network ballot consumed consent inside the Registry borrow. The
@@ -258,8 +297,15 @@ public:
                 gate.cancelled_echo_drained(private_route_native::scene_serial(&Level()),managed_scripted_emission::native_load_serial()))forget();
             return;
         }
-        if(!zone_||!scope_||!scope_->valid()||gate.expired(now_ms())||scope_->epoch!=native::connection_epoch()||
-           scope_->level!=native::campaign_level()||scope_->generation!=native::ground_generation()){cancel();return;}
+        if(gate.expired(now_ms())){note(HostView::expired,hours_);cancel();return;}
+        if(!zone_||!scope_||!scope_->valid()||scope_->epoch!=native::connection_epoch()||
+           scope_->level!=native::campaign_level()||scope_->generation!=native::ground_generation()){note(HostView::unavailable,hours_);cancel();return;}
+        if(gate.phase()==Phase::proposal){
+            const auto vote=vote_view();
+            if(vote&&(*vote==Vote::declined||*vote==Vote::cancelled)){
+                note(*vote==Vote::declined?HostView::declined:HostView::cancelled,hours_);cancel();return;
+            }
+        }
         if(!callback2_seen_)return;
         if(!completed_flags()||!wake_owner_current())return;
         if(gate.phase()==Phase::finishing){
@@ -281,6 +327,7 @@ public:
 };
 Session& session(){static Session instance;return instance;}
 }
+inline HostView status(double value)noexcept{return session().status(value);}
 inline int request(double value)noexcept{try{return session().request(value);}catch(...){session().cancel();return 0;}}
 inline bool time_begin(double value)noexcept{try{return session().time_begin(value);}catch(...){session().cancel();return false;}}
 inline int clock_prepare(const void* scene,const void* server,std::uint32_t seconds,std::uint32_t ms,std::uint64_t before)noexcept{
@@ -292,6 +339,7 @@ inline void finish()noexcept{try{session().stock_ui_finished();}catch(...){sessi
 inline void cancel()noexcept{session().cancel();}
 inline void tick()noexcept{try{session().tick();}catch(...){session().cancel();}}
 #else
+inline HostView status(double)noexcept{return !menu_session::wants_campaign()&&!native::shared_campaign()?HostView::solo:HostView::unavailable;}
 inline int request(double)noexcept{return !menu_session::wants_campaign()&&!native::shared_campaign()?1:0;}
 inline bool time_begin(double)noexcept{return false;}
 inline int clock_prepare(const void*,const void*,std::uint32_t,std::uint32_t,std::uint64_t)noexcept{return 0;}

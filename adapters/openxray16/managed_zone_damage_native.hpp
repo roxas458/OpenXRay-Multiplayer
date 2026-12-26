@@ -9,6 +9,7 @@ inline std::optional<Kind> from_stock(ALife::EHitType type)noexcept{
     case ALife::eHitTypeChemicalBurn:return Kind::chemical_burn;
     case ALife::eHitTypeShock:return Kind::shock;
     case ALife::eHitTypeRadiation:return Kind::radiation;
+    case ALife::eHitTypeTelepatic:return Kind::telepatic;
     default:return {};
     }
 }
@@ -19,6 +20,7 @@ inline std::optional<ALife::EHitType> stock_type(Kind kind)noexcept{
     case Kind::chemical_burn:return ALife::eHitTypeChemicalBurn;
     case Kind::shock:return ALife::eHitTypeShock;
     case Kind::radiation:return ALife::eHitTypeRadiation;
+    case Kind::telepatic:return ALife::eHitTypeTelepatic;
     }
     return {};
 }

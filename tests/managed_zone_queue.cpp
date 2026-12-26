@@ -18,7 +18,7 @@ int main(){
     assert(!q.pending()&&!q.push(one,40)&&q.push(third,41));
     q.clear();assert(!q.pending()&&!q.push(third,41));
     third.bone=1;assert(!valid(third));third.bone=0;third.order=0;assert(!valid(third));third.order=4;
-    third.type=static_cast<Kind>(6);assert(!valid(third));third.type=Kind::light_burn;
+    third.type=static_cast<Kind>(7);assert(!valid(third));third.type=Kind::light_burn;
     third.power=.01f;assert(!valid(third));third.secondary=true;assert(valid(third));
     third.power=.0005f;assert(valid(third));third.power=0.f;assert(!valid(third));
     third.power=-.001f;assert(!valid(third));third.power=std::numeric_limits<float>::quiet_NaN();assert(!valid(third));
@@ -44,6 +44,15 @@ int main(){
     field.type=Kind::burn;assert(!valid(field));field.type=Kind::radiation;field.direction={0,1,0};assert(!valid(field));
     const auto group=q.take(43,44);assert(group&&group->count==1&&group->hits[0].field&&group->hits[0].count==2);
 
+    // Telepathic is an actual distinct no-wound stock condition lane.
+    // It may be witnessed only as a true primary/secondary hit; never
+    // disguise a radiation-field packet as psychic damage. Native
+    // profile/owner admission is tested separately by the source oracle.
+    auto psyche=one;psyche.serial=7;psyche.step=44;psyche.order=7;psyche.type=Kind::telepatic;
+    assert(valid(psyche)&&q.push(psyche,44)&&!q.push(psyche,44));
+    auto fake_field=field;fake_field.type=Kind::telepatic;fake_field.direction={0,0,0};assert(!valid(fake_field));
+    auto psychic_batch=q.take(44,45);assert(psychic_batch&&psychic_batch->count==1&&psychic_batch->hits[0].type==Kind::telepatic);
+    psyche.power=.0005f;assert(!valid(psyche));psyche.secondary=true;assert(valid(psyche));
     // Value-only ordered shape witness; the actual native stock geometry
     // decides contact. No portable guessed collision or damage calculation.
     namespace geo=oxrmp::managed_zone_geometry;

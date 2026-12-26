@@ -55,6 +55,13 @@ struct Plan {
     std::optional<Supply> absent{}; // pure absence of a closed supported item
     std::optional<CommunityTest> community_test{}; // exact local first-speaker read
 };
+// Only data returned by review against the pinned direct native money
+// prototypes qualifies. Multiple original XML flag conditions may carry
+// one terminal credit, never a fee, item, extra info action or arbitrary Lua.
+inline bool pure_terminal_credit(const Plan& p)noexcept{
+    return p.money&&p.money<=20000u&&!p.to_contact&&!p.required&&!p.debit&&!p.credit&&
+        !p.minimum_money&&!p.info_test&&!p.info_give&&!p.absent&&!p.community_test;
+}
 namespace detail {
 struct Raw {
     std::array<unsigned char,8192> bytes{};std::size_t n{};

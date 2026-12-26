@@ -1,4 +1,4 @@
-"""Exact stock zone phase/contact and durable radiation; no psy/fake HP."""
+"""Exact stock zone phase/contact and durable radiation and psyche; no fake HP."""
 from pathlib import Path
 import sys
 root=Path(__file__).resolve().parents[1]
@@ -16,12 +16,12 @@ def ordered(source,*seams):
     for seam in seams: at=source.index(seam,at)+len(seam)
 for kind in ('eHitTypeBurn','eHitTypeLightBurn','eHitTypeChemicalBurn','eHitTypeShock'):
     assert kind in condition
-assert 'eHitTypeRadiation' in condition and 'eHitTypeTelepatic' not in condition
+assert 'eHitTypeRadiation' in condition and 'eHitTypeTelepatic' in condition
 stock_condition=(stock/'EntityCondition.cpp').read_text(encoding='utf-8-sig')
 rad_stock=stock_condition.split('case ALife::eHitTypeRadiation:')[1].split('case ALife::eHitTypeExplosion:')[0]
 ordered(rad_stock,'m_fBoostRadiationProtection','GetHitImmunity(pHDS->hit_type) - m_fBoostRadiationImmunity','m_fDeltaRadiation += hit_power','return NULL')
 for fact in ('durable_wounds&&durable_metabolism&&OXRMP_MetabolismClockReady(owner)',
-             'm_fBoostRadiationProtection==0.f&&m_fBoostRadiationImmunity==0.f','type!=ALife::eHitTypeRadiation&&!CanBeHarmed()',
+             'm_fBoostRadiationProtection==0.f&&m_fBoostRadiationImmunity==0.f','type!=ALife::eHitTypeRadiation&&type!=ALife::eHitTypeTelepatic&&!CanBeHarmed()',
              'actor_->conditions().GetHitImmunity(type)!=g_actor->conditions().GetHitImmunity(type)',
              'metabolism_clock_bound_||!damage_wound_owner()','const float one_delta=power*GetHitImmunity(type)',
              'm_fDeltaRadiation==delta&&m_fDeltaHealth==0.f&&m_fDeltaPower==0.f&&m_fDeltaPsyHealth==0.f',
@@ -132,3 +132,36 @@ assert 'while(p.affected+one<now)' in queue and 'p.count==3||next<=p.affected' i
 assert 'for(u8 i=0;i<count;++i)if(CEntityCondition::ConditionHit(&hit))no_wound=false;' in condition
 assert 'for(u8 i=0;i<count;++i)delta+=one_delta;' in condition
 print('PINNED_MANAGED_RADIO_FIELD_SOURCE_OK (actual radio zone contact clock, original phase Power and grouped native radiation hits)')
+
+# Actual native telepathic condition receipt: never interpreted as a field
+# pulse, synthetic health loss, emission script, or unsupported legacy state.
+psy_stock=stock_condition.split('case ALife::eHitTypeTelepatic:')[1].split('case ALife::eHitTypeLightBurn:')[0]
+ordered(psy_stock,'m_fBoostTelepaticProtection','GetHitImmunity(pHDS->hit_type) - m_fBoostTelepaticImmunity',
+    'ChangePsyHealth(-hit_power)','m_fHealthLost = hit_power * m_fHealthHitPart','m_fDeltaHealth -= CanBeHarmed() ? m_fHealthLost : 0',
+    'm_fDeltaPower -= hit_power * m_fPowerHitPart','bAddWound = false')
+assert 'm_fHitBoneScale' not in psy_stock
+assert active.count('case ALife::eHitTypeTelepatic:')==1
+assert overlay[overlay.index('bool CCustomZone::OXRMP_ManagedPrimaryPulse'):overlay.index('bool CCustomZone::feel_touch_contact')].count('case ALife::eHitTypeTelepatic:')==1
+assert mosquito[mosquito.index('bool CMosquitoBald::OXRMP_ManagedSecondaryPulse'):mosquito.index('bool CMosquitoBald::OXRMP_PrimaryHit')].count('case ALife::eHitTypeTelepatic:')==1
+ordered(provider,'managed_damage_owner(', 'prepare_zone_damage(','type==ALife::eHitTypeTelepatic&&(!r->managed->psy_known',
+    '!r->managed->metabolism_known||!r->managed->wound_known','!complete_supply_scene(*r)',
+    'managed_zone_native::stock_revision_current(expected.revision)','GetHitType()!=type','pulse.type!=static_cast<u16>(type)',
+    'cse->m_tHitType!=type','geometry(*zone,*cse)','zones.push(')
+assert 'const bool psyche=hit.type==managed_zone_damage::Kind::telepatic' in provider and '(!psyche||m.psy_known)' in provider
+assert 'case ALife::eHitTypeTelepatic:return Kind::telepatic' in condition
+assert 'case Kind::telepatic:return ALife::eHitTypeTelepatic' in condition
+assert 'type==ALife::eHitTypeTelepatic&&(!psy_clock_bound_||!capture_psy(step))' in condition
+ordered(condition,'if(type==ALife::eHitTypeTelepatic){','durable_wounds&&durable_metabolism&&durable_psy',
+    'OXRMP_MetabolismClockReady(owner)&&OXRMP_PsyClockReady(owner)','m_fBoostTelepaticProtection==0.f&&m_fBoostTelepaticImmunity==0.f')
+psy_native=condition[condition.index('if(type==ALife::eHitTypeTelepatic){',condition.index('bool CActorCondition::OXRMP_ApplyZoneDamage')):]
+ordered(psy_native,'OXRMP_CaptureMetabolism(owner)','OXRMP_CapturePsyHealth(owner)','OXRMP_CaptureWounds(owner)',
+    'effective=power*GetHitImmunity(type)','hp_delta=CanBeHarmed()','power_delta=-(effective*m_fPowerHitPart)',
+    'expected_psy_word=meta::capture_psy(expected_psy)','CEntityCondition::ConditionHit(&hit)==nullptr',
+    'm_fDeltaPsyHealth==-effective&&m_fDeltaHealth==hp_delta','m_fDeltaPower==power_delta&&m_fDeltaRadiation==0.f',
+    'if(!stock_delta)','return false;','OXRMP_CommitHealthPowerDeltas();','m_fPsyHealth+=m_fDeltaPsyHealth;m_fDeltaPsyHealth=0.f',
+    'meta::capture(m_fSatiety,GetRadiation(),GetPower(),GetMaxPower())','meta::capture_psy(GetPsyHealth())!=expected_psy_word',
+    'if(!owner->g_Alive())return true;','actual_wounds&&*actual_wounds==*wounds&&actual_psy==expected_psy_word')
+assert 'CActor::Hit(' not in condition and '->Die(' not in condition and 'ChangeHealth(' not in psy_native
+assert 'x.field)return x.type==Kind::radiation' in queue
+assert 'fake_field.type=Kind::telepatic' in (root/'tests/managed_zone_queue.cpp').read_text()
+print('PINNED_MANAGED_TELEPATHIC_ZONE_SOURCE_OK exact existing ordinary native pulse, no-wound stock psyche/HP/power deltas only for V6 actual owner; no Lua surge claim')

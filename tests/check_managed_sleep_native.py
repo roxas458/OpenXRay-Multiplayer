@@ -68,4 +68,28 @@ assert 'managed_sleep::busy()' not in rollback[rollback.index('bool blocks_trave
 assert '!managed_sleep::busy()' in a('managed_medkit_registry.inc')
 assert 'managed_sleep_native::tick();' in a('runtime_impl.hpp')
 assert 'managed_sleep_state COMMAND oxrmp_managed_sleep_state' in r('CMakeLists.txt')
+# Host status is the original stock button, not an extra dialog or a
+# capability. Confirm that the actual Lua class inherits GetText/SetText
+# and GetFont, and the actual registered CGameFont supports that API.
+ui=(engine/'src/xrUICore/ui_export_script.cpp').read_text(encoding='utf-8-sig')
+ordered(ui,'class_<CUIStatic, CUIWindow>', '.def("SetText",   &CUIStatic::SetText)', '.def("GetText", &CUIStatic::GetText)',
+        '.def("GetFont", &CUIStatic::GetFont)', 'class_<CUIButton, CUIStatic>', 'class_<CUI3tButton, CUIButton>')
+assert 'class_<CGameFont>("CGameFont")' in (engine/'src/xrGame/ui_export_script.cpp').read_text(encoding='utf-8-sig')
+assert 'virtual bool IsMultibyte() const override' in (engine/'src/xrEngine/GameFont.h').read_text(encoding='utf-8-sig')
+sys.path.insert(0,str(root/'tools'))
+from patch_managed_sleep_ui import edits
+script=next(iter(edits(engine).values())).decode().replace('\r\n','\n')
+widget=script[script.index('function sleep_dialog:OXRMP_UpdateSleepStatus()'):script.index('function sleep_dialog:OnTrackButton()')]
+ordered(widget,'level.oxrmp_sleep_status(self.time_track:GetIValue(), self.btn_sleep:GetFont())', 'self.btn_sleep:GetText()',
+        'self.btn_sleep:SetText(status)', 'self.btn_sleep:SetText(self.oxrmp_original_sleep_text)', 'function sleep_dialog:Update()', 'self:OXRMP_UpdateSleepStatus()')
+assert 'oxrmp_sleep_request(' not in widget and 'change_game_time(' not in widget
+view=native[native.index('HostView status(double value)const'):native.index('void cancel()noexcept')]
+ordered(view,'HostView::solo','gate.phase()==Phase::proposal','gate.expired(now_ms())','vote_view()', 'Vote::pending:return HostView::waiting',
+        'Vote::consented:return HostView::confirm','Vote::declined:return HostView::declined','Vote::cancelled:return HostView::cancelled')
+assert 'sleep_begin(' not in view and 'sleep_request(' not in view and 'gate.begin(' not in view
+observe=bridge[bridge.index('std::optional<native_party_sleep::Vote> observe_native_sleep_vote('):bridge.index('companion::Authority companion_authority')]
+assert 'endpoint->native_party_sleep_vote(lease,ticket)' in observe and 'begin_native_party_sleep(' not in observe and 'finish_native_party_sleep(' not in observe
+assert 'def("oxrmp_sleep_status"' in clock
+impl=a('runtime_impl.hpp');caption=impl[impl.index('const char* sleep_status('):impl.index('int sleep_request(')]
+ordered(caption,'managed_sleep_native::status(hours)','if(view==V::solo)return ""','V::waiting','V::confirm','V::declined','V::expired','actual_font&&actual_font->IsMultibyte()', 'converted.c_str()')
 print('MANAGED_NATIVE_SHARED_SLEEP_SOURCE_OK actual original sleep path, explicit two-click+vote gate, one exact native clock/condition settlement, verified UI cleanup + echo, prior checkpoint retained on uncertain mutation')

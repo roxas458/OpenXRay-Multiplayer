@@ -450,6 +450,9 @@ setmetatable(stock_fixture,{__index=function() error("must not run") end})
         CHECK(!review(vm,name,Role::root_action));
     const auto mint=review(vm,"stock_fixture.mint",Role::root_action);
     CHECK(mint&&mint->money==500&&!mint->money_transfer&&!mint->to_contact&&!mint->required&&!mint->debit&&!mint->credit);
+    CHECK(pure_terminal_credit(*mint)&&pure_terminal_credit(*reward));
+    CHECK(!pure_terminal_credit(*cost)&&!pure_terminal_credit(*combined)&&!pure_terminal_credit(*combined_mint)&&!pure_terminal_credit(*direct_mint));
+    CHECK(!pure_terminal_credit(*exchange)&&!pure_terminal_credit(*sell)&&!pure_terminal_credit(Plan{}));
     const auto literal_mint=review(vm,"stock_fixture.mint_literal_amount",Role::root_action);
     const auto small_mint=review(vm,"stock_fixture.mint_small",Role::root_action);
     const auto literal_transfer=review(vm,"stock_fixture.transfer_literal",Role::root_action);

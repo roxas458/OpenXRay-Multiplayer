@@ -13,6 +13,29 @@ def edits(engine):
 -- phase ignores duplicate stock camera callbacks; a new explicit button
 -- may start a new phase. Ordinary solo sleeps use the original path.
 local oxrmp_dream = nil''')
+    replace(b'''function sleep_dialog:Update()
+\tCUIScriptWnd.Update(self)''',b'''-- Reuse the original CUI3tButton text control; no new dialog or stock XML.
+function sleep_dialog:OXRMP_UpdateSleepStatus()
+\tlocal status = level.oxrmp_sleep_status(self.time_track:GetIValue(), self.btn_sleep:GetFont())
+\tif status and status ~= "" then
+\t\tif self.oxrmp_original_sleep_text == nil then
+\t\t\tself.oxrmp_original_sleep_text = self.btn_sleep:GetText() or ""
+\t\tend
+\t\tif self.oxrmp_visible_sleep_status ~= status then
+\t\t\tself.btn_sleep:SetText(status)
+\t\t\tself.oxrmp_visible_sleep_status = status
+\t\tend
+\telseif self.oxrmp_original_sleep_text ~= nil then
+\t\t-- Explicit Solo mode again: restore exactly the existing stock label.
+\t\tself.btn_sleep:SetText(self.oxrmp_original_sleep_text)
+\t\tself.oxrmp_original_sleep_text = nil
+\t\tself.oxrmp_visible_sleep_status = nil
+\tend
+end
+
+function sleep_dialog:Update()
+\tCUIScriptWnd.Update(self)
+\tself:OXRMP_UpdateSleepStatus()''')
     replace(b'''function sleep_dialog:OnButtonSleep()
 \tself:HideDialog()''',b'''function sleep_dialog:OnButtonSleep()
 \t-- Reconsult the native one-shot gate on explicit clicks: a verified
@@ -20,6 +43,7 @@ local oxrmp_dream = nil''')
 \tlocal hours = self.time_track:GetIValue()
 \tlocal decision = level.oxrmp_sleep_request(hours)
 \tif decision ~= 1 and decision ~= 2 then
+\t\tself:OXRMP_UpdateSleepStatus()
 \t\tprintf("OXRMP: shared sleep not ready; both players must be in the same sleep area and consent.")
 \t\treturn
 \tend
@@ -27,6 +51,7 @@ local oxrmp_dream = nil''')
 \t\toxrmp_dream = { hours = hours, phase = 1 }
 \telse
 \t\toxrmp_dream = nil
+\t\tself:OXRMP_UpdateSleepStatus()
 \tend
 \tself:HideDialog()''')
     replace(b'''function sleep_dialog:OnButtonCancel()

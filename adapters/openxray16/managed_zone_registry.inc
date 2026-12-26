@@ -5,6 +5,8 @@ Row* zone_owner(const CActor& target,const Observation& pose,u64 step,ALife::EHi
     auto* r=managed_damage_owner(target,pose,step);
     if(!r||!r->managed->zones.ready()||!r->participant->prepare_zone_damage(type))return nullptr;
     if(type==ALife::eHitTypeRadiation&&(!r->managed->metabolism_known||!r->managed->wound_known||!complete_supply_scene(*r)))return nullptr;
+    if(type==ALife::eHitTypeTelepatic&&(!r->managed->psy_known||!r->managed->metabolism_known||!r->managed->wound_known||
+       !complete_supply_scene(*r)))return nullptr;
     return r;
 }
 bool queue_managed_zone(const CActor& target,const Observation& pose,u64 step,u64 serial,const managed_zone_native::StockSource& expected,
@@ -90,8 +92,10 @@ bool consume_managed_damage(Row& r,u64 step,bool eligible){
         }
         else{if(zone==count_zones)return false;const auto& hit=zones->hits[zone++];
             const bool rad=hit.type==managed_zone_damage::Kind::radiation;
-            const bool custody=!rad||(m.metabolism_known&&m.wound_known&&(wound_custody_checked||complete_supply_scene(r)));
-            if(rad&&custody)wound_custody_checked=true;
+            const bool psyche=hit.type==managed_zone_damage::Kind::telepatic;
+            const bool custody=!(rad||psyche)||(m.metabolism_known&&m.wound_known&&(!psyche||m.psy_known)&&
+                (wound_custody_checked||complete_supply_scene(r)));
+            if((rad||psyche)&&custody)wound_custody_checked=true;
             if(hit.order<=last||!custody||!p.apply_zone_damage(hit)){
                 if(m.wound_known)m.wound_capture_fault=true;return false;
             }

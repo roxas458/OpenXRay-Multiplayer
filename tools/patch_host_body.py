@@ -155,8 +155,8 @@ private:
     bool OXRMP_CommitMedkitHealth(CActor*,float,bool durable_wounds=false) noexcept;
     bool OXRMP_ProjectileDamageReady(const CActor*,bool durable_wounds=false,bool melee=false) const noexcept;
     bool OXRMP_ApplyProjectileDamage(CActor*,u16,float,float,const Fvector&,bool durable_wounds,bool melee=false) noexcept;
-    bool OXRMP_ZoneDamageReady(const CActor*,ALife::EHitType,bool durable_wounds,bool durable_metabolism) const noexcept;
-    bool OXRMP_ApplyZoneDamage(CActor*,ALife::EHitType,u16,float,const Fvector&,bool durable_wounds,bool durable_metabolism,bool secondary,u8 count) noexcept;
+    bool OXRMP_ZoneDamageReady(const CActor*,ALife::EHitType,bool durable_wounds,bool durable_metabolism,bool durable_psy) const noexcept;
+    bool OXRMP_ApplyZoneDamage(CActor*,ALife::EHitType,u16,float,const Fvector&,bool durable_wounds,bool durable_metabolism,bool durable_psy,bool secondary,u8 count) noexcept;
     bool OXRMP_ScriptedEmissionReady(const CActor*,bool durable_wounds) noexcept;
     bool OXRMP_CommitScriptedEmission(CActor*,float,float&,float&,float&,bool durable_wounds) noexcept;
     bool OXRMP_WoundOwnerReady(const CActor*) const noexcept;

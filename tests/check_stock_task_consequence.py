@@ -37,7 +37,7 @@ model=read('adapters/openxray16/typed_stock_quest.hpp')
 assert 'info_receipt_required(' in model and 'd.outcome_source' in model
 assert 'after.size()!=before.size()+2' in model and 'before.count(selected_signal(d))' in model
 assert '!info_receipt_required(b.definition)||inflight_->progress_confirmed' in model
-assert '(b.definition.outcome_source&&!inflight_->progress_confirmed)' in model
+assert '((b.definition.outcome_source||b.definition.conjunction_source)&&!inflight_->progress_confirmed)' in model
 assert 'outcome_receipt' in read('tests/typed_stock_quest.cpp')
 assert 'typed_outcome_fixture' in read('tests/native_typed_stock_metadata.cpp')
 print('STOCK_TASK_CONSEQUENCE_SOURCE_OK actual stock terminal flags, exact XML/native lists, full ordered 2-record delta before payout, no duplicate or unknown effect')

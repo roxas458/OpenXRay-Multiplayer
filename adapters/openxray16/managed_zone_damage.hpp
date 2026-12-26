@@ -7,12 +7,13 @@
 namespace oxrmp::managed_zone_damage {
 // This type is local-only. It is not a wire event, requested hit type, or a
 // host-independent anomaly simulation. Only the original no-wound stock
-// condition hit domains are admitted; radiation needs durable metabolism.
-enum class Kind:std::uint8_t {burn=1,light_burn,chemical_burn,shock,radiation};
+// condition hit domains are admitted; radiation needs durable metabolism and
+// telepathic pulses need separately durable native psychic health.
+enum class Kind:std::uint8_t {burn=1,light_burn,chemical_burn,shock,radiation,telepatic};
 struct Impact {std::uint64_t serial{},step{},order{};Kind type{};std::uint16_t bone{};float power{};std::array<float,3> direction{};bool secondary{},field{};std::uint8_t count=1;};
 inline bool valid(const Impact& x)noexcept{
     const auto& d=x.direction;const auto norm=d[0]*d[0]+d[1]*d[1]+d[2]*d[2];
-    if(!x.serial||!x.step||!x.order||x.type<Kind::burn||x.type>Kind::radiation||
+    if(!x.serial||!x.step||!x.order||x.type<Kind::burn||x.type>Kind::telepatic||
        !std::isfinite(x.power)||x.power>1000.f||!std::isfinite(norm))return false;
     if(x.field)return x.type==Kind::radiation&&!x.secondary&&x.bone==UINT16_MAX&&x.count>=1&&x.count<=3&&x.power>0.f&&d[0]==0.f&&d[1]==0.f&&d[2]==0.f;
     return x.count==1&&x.bone==0&&x.power>(x.secondary?0.f:.01f)&&std::abs(norm-1.f)<=.01f;

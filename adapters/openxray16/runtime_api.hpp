@@ -32,6 +32,7 @@ int original_surge_roster_status(const char* manifest,double nearest) noexcept;
 // Local authored emission manager only; -2 recovery, -1 unavailable, 0 sheltered, 1 applied.
 int scripted_emission_health_pulse(double restrictor,double serial,double loss) noexcept;
 // Exact original bundled host sleep UI and its one actual stock clock jump.
+const char* sleep_status(double hours,CGameFont* actual_font) noexcept; // original button presentation; empty means untouched Solo
 int sleep_request(double hours) noexcept; // 0 wait/refused, 1 Solo, 2 managed accepted
 bool sleep_time_begin(double hours) noexcept;
 int sleep_clock_prepare(const void*,const void*,std::uint32_t seconds,std::uint32_t ms,std::uint64_t before) noexcept;

@@ -1,9 +1,14 @@
 #pragma once
 #include "managed_dialogue_panel.hpp"
 #include "observer_action_display.hpp"
+#include <chrono>
 namespace oxrmp::managed_dialogue_display {
+inline dialogue_input::Frame input_frame(){
+    return {Device.dwFrame,Device.dwWidth,Device.dwHeight,std::uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count())};
+}
 inline void draw(managed_dialogue_panel::Panel& panel){
-    panel.painted(0,0);
+    panel.painted(0,0,{});
     auto* font=UI().Font().pFontLetterica18Russian;
     if(!font||!panel.ready()||Device.dwWidth<320||Device.dwHeight<240)return;
     const bool ru=observer_action_display::russian(),multi=font->IsMultibyte();const auto old=font->GetColor();
@@ -31,7 +36,7 @@ inline void draw(managed_dialogue_panel::Panel& panel){
         std::size_t visible=0;for(std::size_t i=0;i<current.options.size()&&y+h<=bottom;++i){
             const auto prior=y;line(std::to_string(i+1)+". "+current.options[i],y,bottom,1);if(y==prior)break;++visible;
         }
-        panel.painted(current.token,visible);
+        panel.painted(current.token,visible,input_frame());
         line(journal_view::tr(ru,"Esc: end conversation",u8"Esc: завершить разговор"),y,bottom,1);
     }else{
         const auto status=panel.view()->status;

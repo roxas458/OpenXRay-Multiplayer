@@ -221,7 +221,7 @@ int main(){
     wrong_group=group_finish;wrong_group.fail_info="unrelated_cancel";wrong_group.story_additions.front().flag="unrelated_cancel";CHECK(!tq::valid(wrong_group));
     wrong_group=group_finish;wrong_group.kind=tq::Kind::progress;CHECK(!tq::valid(wrong_group));
     wrong_group=group_finish;wrong_group.siblings={{old_key,"group_other"}};CHECK(!tq::valid(wrong_group));
-    wrong_group=group_finish;wrong_group.reward=tq::MintReward{"unreviewed_money",100};CHECK(!tq::valid(wrong_group));
+    wrong_group=group_finish;wrong_group.reward=tq::MintReward{"unreviewed_fee",100,false,true};CHECK(!tq::valid(wrong_group));
     wrong_group=group_finish;wrong_group.conjunction_source->data=&group_other_data;CHECK(!tq::same_definition(group_finish,wrong_group));
     // Original stock failure is itself an AND, with priority over success.
     // A prior held cancellation flag is not an already-failed task.
@@ -712,6 +712,35 @@ int main(){
     CHECK(reward_gate.finish(*reward_receipt,rewarded.scope,done,*expected)&&!reward_gate.poisoned());
     CHECK(!reward_gate.claim_reward(*reward_receipt,rewarded.scope,done,rewarded.bags)&&!reward_gate.take(reward_offer->token,rewarded,now));
     // A newly active repeat instance gets only its own original reward.
+    // One finite native wallet credit for the complete original AND
+    // list. A true terminal journal alone is still not payment authority.
+    auto group_credit=rewarded;group_credit.definition=group_finish;group_credit.definition.reward=rewarded.definition.reward;
+    const auto group_paid=tq::projected_bags(group_credit.definition,group_credit.scope,group_credit.bags);
+    CHECK(tq::valid(group_credit)&&group_paid&&*group_paid==*expected);
+    auto fee_group=group_credit;fee_group.definition.reward->to_contact=true;CHECK(!tq::valid(fee_group));
+    auto another_branch=group_credit;another_branch.definition=group_progress;another_branch.definition.reward=group_credit.definition.reward;
+    CHECK(!tq::valid(another_branch));
+    tq::Gate group_credit_gate;auto group_credit_offer=group_credit_gate.publish(group_credit,now);CHECK(group_credit_offer);
+    auto group_credit_receipt=group_credit_gate.take(group_credit_offer->token,group_credit,now);CHECK(group_credit_receipt);
+    CHECK(!group_credit_gate.claim_reward(*group_credit_receipt,group_credit.scope,done,group_credit.bags));
+    CHECK(group_credit_gate.prepare_progress(*group_credit_receipt,group_before));
+    CHECK(!group_credit_gate.claim_reward(*group_credit_receipt,group_credit.scope,done,group_credit.bags));
+    CHECK(group_credit_gate.confirm_progress(*group_credit_receipt,group_credit.scope,done,group_credit.bags,group_after));
+    CHECK(group_credit_gate.claim_reward(*group_credit_receipt,group_credit.scope,done,group_credit.bags));
+    CHECK(!group_credit_gate.claim_reward(*group_credit_receipt,group_credit.scope,done,group_credit.bags));
+    CHECK(group_credit_gate.finish(*group_credit_receipt,group_credit.scope,done,*group_paid)&&!group_credit_gate.take(group_credit_offer->token,group_credit,now));
+    tq::Gate group_missing_credit;group_credit_offer=group_missing_credit.publish(group_credit,now);CHECK(group_credit_offer);
+    group_credit_receipt=group_missing_credit.take(group_credit_offer->token,group_credit,now);CHECK(group_credit_receipt&&group_missing_credit.prepare_progress(*group_credit_receipt,group_before));
+    CHECK(!group_missing_credit.confirm_progress(*group_credit_receipt,group_credit.scope,done,group_credit.bags,group_first)&&group_missing_credit.poisoned());
+    CHECK(!group_missing_credit.claim_reward(*group_credit_receipt,group_credit.scope,done,group_credit.bags));
+    // With an original stock terminal consequence, the second receipt
+    // includes that output too, never just the two dialogue conditions.
+    auto group_outcome_credit=group_credit;group_outcome_credit.definition=grouped_output;group_outcome_credit.definition.reward=group_credit.definition.reward;
+    tq::Gate group_output_pay;group_credit_offer=group_output_pay.publish(group_outcome_credit,now);CHECK(group_credit_offer);
+    group_credit_receipt=group_output_pay.take(group_credit_offer->token,group_outcome_credit,now);CHECK(group_credit_receipt&&group_output_pay.prepare_progress(*group_credit_receipt,group_before));
+    CHECK(!group_output_pay.claim_reward(*group_credit_receipt,group_outcome_credit.scope,done,group_outcome_credit.bags));
+    CHECK(group_output_pay.confirm_progress(*group_credit_receipt,group_outcome_credit.scope,done,group_outcome_credit.bags,grouped_output_after));
+    CHECK(group_output_pay.claim_reward(*group_credit_receipt,group_outcome_credit.scope,done,group_outcome_credit.bags)&&group_output_pay.finish(*group_credit_receipt,group_outcome_credit.scope,done,*group_paid));
     // A real terminal info consequence seals before its already-supported
     // original personal money credit, and neither can be repeated.
     auto outcome_reward=rewarded;outcome_reward.definition=outcome_finish;outcome_reward.definition.reward=rewarded.definition.reward;
@@ -769,6 +798,15 @@ int main(){
     CHECK(tq::valid(transfer));
     const auto paid=tq::projected_bags(transfer.definition,transfer.scope,transfer.bags);
     CHECK(paid&&paid->guest.money==700&&paid->counterparty->money==100&&paid->host==bags.host);
+    auto group_transfer=transfer;group_transfer.definition=group_finish;group_transfer.definition.reward=transfer.definition.reward;
+    CHECK(tq::valid(group_transfer)&&tq::projected_bags(group_transfer.definition,group_transfer.scope,group_transfer.bags)==paid);
+    tq::Gate group_transfer_gate;const auto group_transfer_offer=group_transfer_gate.publish(group_transfer,now);CHECK(group_transfer_offer);
+    const auto group_transfer_receipt=group_transfer_gate.take(group_transfer_offer->token,group_transfer,now);CHECK(group_transfer_receipt);
+    CHECK(!group_transfer_gate.claim_reward(*group_transfer_receipt,group_transfer.scope,done,group_transfer.bags));
+    CHECK(group_transfer_gate.prepare_progress(*group_transfer_receipt,group_before)&&group_transfer_gate.confirm_progress(*group_transfer_receipt,group_transfer.scope,done,group_transfer.bags,group_after));
+    CHECK(group_transfer_gate.claim_reward(*group_transfer_receipt,group_transfer.scope,done,group_transfer.bags));
+    CHECK(group_transfer_gate.finish(*group_transfer_receipt,group_transfer.scope,done,*paid)&&!group_transfer_gate.claim_reward(*group_transfer_receipt,group_transfer.scope,done,group_transfer.bags));
+    auto insufficient_group=group_transfer;insufficient_group.bags.counterparty->money=499;CHECK(!tq::valid(insufficient_group));
     auto active_transfer=transfer;active_transfer.bags.guest=equipped;
     const auto active_paid=tq::projected_bags(active_transfer.definition,active_transfer.scope,active_transfer.bags);
     CHECK(active_paid&&active_paid->guest.custody->hand==1&&active_paid->guest.custody->items==equipped.custody->items&&

@@ -70,7 +70,7 @@ inline std::optional<stock_dialogue::Graph> dialogue_graph_xml(const CUIXml& xml
         const auto* key=xml.ReadAttrib(n,"id",nullptr);const auto* text=xml.Read(n,"text",0,nullptr);const auto finalizer=xml.ReadInt(n,"is_final",0,0);
         auto h=sequence(xml,n,"has_info"),l=sequence(xml,n,"dont_has_info"),p=sequence(xml,n,"precondition"),give=sequence(xml,n,"give_info"),edges=sequence(xml,n,"next"),actions=sequence(xml,n,"action"),disable=sequence(xml,n,"disable_info");
         if(!key||!text||!*text||!h||!l||!p||!give||!edges||!actions||!disable||disable->size()>1||actions->size()>1||
-           p->size()>stock_dialogue::condition_limit||give->size()>story_give_limit||(give->size()>1&&(!disable->empty()||!actions->empty()))||(!disable->empty()&&(!actions->empty()||(!give->empty()&&give->front()==disable->front())))||(finalizer!=0&&finalizer!=1))return {};
+           p->size()>stock_dialogue::condition_limit||give->size()>story_give_limit||(give->size()>1&&(!disable->empty()||(!actions->empty()&&!edges->empty())))||(!disable->empty()&&(!actions->empty()||(!give->empty()&&give->front()==disable->front())))||(finalizer!=0&&finalizer!=1))return {};
         std::vector<std::string> more;if(give->size()>1)more.assign(give->begin()+1,give->end());
         out.nodes.push_back({key,text,"?",std::move(*h),std::move(*l),std::move(*p),give->empty()?"":give->front(),std::move(*edges),finalizer==1,actions->empty()?"":actions->front(),disable->empty()?"":disable->front(),std::move(more)});
     }

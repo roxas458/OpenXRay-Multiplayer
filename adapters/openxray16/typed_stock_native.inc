@@ -1000,14 +1000,19 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                 (!shape->info_give->disable||!shape->money)&&(!shape->money||(!shape->info_give->returned&&n.next.empty()));
             const bool pair=!n.info.empty()&&!n.disable.empty();
             const bool sequence=!n.more_info.empty();
+            // The pinned two-speaker helper applies XML TransferInfo before
+            // the action. Only a reviewed direct finite member credit may
+            // follow a complete native compound task; no item or fee.
+            const bool sequence_credit=sequence&&!n.action.empty()&&n.next.empty()&&roles->at(n.id)&&
+                shape&&stock_script_shape::pure_terminal_credit(*shape);
             const bool disable=!n.disable.empty()||(direct_info&&shape->info_give->disable);
             const auto& info=direct_info?shape->info_give->id:(disable&&!pair?n.disable:n.info);
             if(!info.empty()){
                 CGameTask* root=nullptr;
-                auto d=sequence?(n.action.empty()&&n.disable.empty()?derive_story_sequence(frame.graph.id,n.id,n.info,n.more_info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root):std::nullopt):
+                auto d=sequence?((n.action.empty()||sequence_credit)&&n.disable.empty()?derive_story_sequence(frame.graph.id,n.id,n.info,n.more_info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root):std::nullopt):
                     pair?(n.action.empty()?derive_story_pair(frame.graph.id,n.id,n.info,n.disable,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view):std::nullopt):
                     derive_info(frame.graph.id,n.id,info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root,disable);
-                if(!d)continue;
+                if(!d||(sequence_credit&&(!d->conjunction_source||d->kind!=Kind::finish)))continue;
                 if(direct_info){
                     d->info_action=InfoAction{n.action,shape->info_give->id,shape->info_give->returned,shape->info_give->disable};
                 }
@@ -1119,6 +1124,14 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     }
     if(d.reward){
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        if(d.conjunction_source){
+            const auto checked=GEnv.ScriptEngine?stock_script_shape::review(GEnv.ScriptEngine->lua(),d.reward->action,
+                stock_script_shape::Role::root_action):std::nullopt;
+            if(!checked||!stock_script_shape::pure_terminal_credit(*checked)||checked->money!=d.reward->amount||
+               checked->money_transfer!=d.reward->from_contact||d.reward->to_contact||!exclusive.clean()){
+                gate().deny_unstarted(receipt);return Status::stale;
+            }
+        }
         // Item delivery (if present) is already a real irreversible native
         // mutation. Failure now must retain the old shared checkpoint, not
         // pretend that the original choice simply did not start.
@@ -1431,6 +1444,16 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     }
     if(d.reward){
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        if(d.conjunction_source){
+            const auto checked=GEnv.ScriptEngine?stock_script_shape::review(GEnv.ScriptEngine->lua(),d.reward->action,
+                stock_script_shape::Role::root_action):std::nullopt;
+            if(!checked||!stock_script_shape::pure_terminal_credit(*checked)||checked->money!=d.reward->amount||
+               checked->money_transfer!=d.reward->from_contact||d.reward->to_contact||!exclusive.clean()){
+                // The original native root/flags already changed; never
+                // pay a rebound callback or abandon a partly committed job.
+                quarantine(receipt);return Status::requires_recovery;
+            }
+        }
         // No money until the actual canonical stock transition is complete,
         // other tasks and both bags are unchanged, and our owner receipt
         // has been consumed once for exactly the original reward.

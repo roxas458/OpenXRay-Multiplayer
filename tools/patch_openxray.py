@@ -475,7 +475,7 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
     registration=b'        def("get_target_obj", &g_get_target_obj),'
     if lua_source.count(include)!=1 or lua_source.count(registration)!=1:
         raise SystemExit("Unexpected stock level Lua registration")
-    lua_source=lua_source.replace(include,include+nl+b'#include "runtime_api.hpp"'+nl+b'#include "managed_clock_change_native.hpp"',1)
+    lua_source=lua_source.replace(include,include+nl+b'#include "runtime_api.hpp"'+nl+b'#include "managed_clock_change_native.hpp"'+nl+b'#include "xrEngine/GameFont.h"',1)
     stock_clock=nl.join((b'        u32 value = days * 86400 + hours * 3600 + mins * 60;',
         b'        float fValue = static_cast<float>(value);',
         b'        value *= 1000; // msec',
@@ -503,6 +503,7 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
         b'        def("oxrmp_surge_party_active", +[]() -> int { return oxrmp::runtime::original_surge_party_active(); }),'+nl+
         b'        def("oxrmp_surge_roster_status", +[](const char* roster,double nearest) -> int { return oxrmp::runtime::original_surge_roster_status(roster,nearest); }),'+nl+
         b'        def("oxrmp_emission_health_pulse", +[](double shelter,double serial,double loss) -> int { return oxrmp::runtime::scripted_emission_health_pulse(shelter,serial,loss); }),'+nl+
+        b'        def("oxrmp_sleep_status", +[](double hours,CGameFont* font) -> const char* { return oxrmp::runtime::sleep_status(hours,font); }),'+nl+
         b'        def("oxrmp_sleep_request", +[](double hours) -> int { return oxrmp::runtime::sleep_request(hours); }),'+nl+
         b'        def("oxrmp_sleep_time_begin", +[](double hours) -> bool { return oxrmp::runtime::sleep_time_begin(hours); }),'+nl+
         b'        def("oxrmp_sleep_time_end", +[](double hours) -> bool { return oxrmp::runtime::sleep_time_end(hours); }),'+nl+

@@ -346,9 +346,9 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
             managed_actions_.key(verb,down);return;
         }
         if(persistent_mode_&&persistent_.managed()){
-            if(key==SDL_SCANCODE_E){dialogue_.key(0,down);return;}
-            if(key>=SDL_SCANCODE_1&&key<=SDL_SCANCODE_8){dialogue_.key(static_cast<unsigned>(key-SDL_SCANCODE_1+1),down);return;}
-            if(key==SDL_SCANCODE_ESCAPE){dialogue_.key(9,down);return;}
+            if(key==SDL_SCANCODE_E){dialogue_.key(0,down,managed_dialogue_display::input_frame());return;}
+            if(key>=SDL_SCANCODE_1&&key<=SDL_SCANCODE_8){dialogue_.key(static_cast<unsigned>(key-SDL_SCANCODE_1+1),down,managed_dialogue_display::input_frame());return;}
+            if(key==SDL_SCANCODE_ESCAPE){dialogue_.key(9,down,managed_dialogue_display::input_frame());return;}
         }
         if(persistent_mode_&&persistent_.solved()){
             switch(key){
@@ -553,7 +553,7 @@ public:
         if(journal_press(key))return;
         if(key==SDL_SCANCODE_ESCAPE){
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-            if(persistent_mode_&&persistent_.managed()&&dialogue_.active()){dialogue_.key(9,true);return;}
+            if(persistent_mode_&&persistent_.managed()&&dialogue_.active()){dialogue_.key(9,true,managed_dialogue_display::input_frame());return;}
 #endif
             close();return;
         }

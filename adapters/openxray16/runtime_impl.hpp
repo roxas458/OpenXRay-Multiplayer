@@ -105,6 +105,33 @@ int party_restrictor_status(double id) noexcept { return managed_shelter_native:
 int original_surge_party_active() noexcept { return managed_shelter_native::original_surge_party_active(); }
 int original_surge_roster_status(const char* manifest,double nearest) noexcept { return managed_shelter_native::original_surge_roster_status(manifest,nearest); }
 int scripted_emission_health_pulse(double restrictor,double serial,double loss) noexcept { return managed_shelter_native::scripted_emission_health_pulse(restrictor,serial,loss); }
+const char* sleep_status(double hours,CGameFont* actual_font) noexcept{
+    try{
+        using V=managed_sleep_native::HostView;
+        const auto view=managed_sleep_native::status(hours);
+        if(view==V::solo)return ""; // preserve the actual stock button string
+        const bool ru=dialogue_hud::russian();
+        const char* text=nullptr;
+        switch(view){
+        case V::request:text=journal_view::tr(ru,"Request",u8"Запросить");break;
+        case V::waiting:text=journal_view::tr(ru,"Waiting...",u8"Ждём ответ");break;
+        case V::confirm:text=journal_view::tr(ru,"Click again",u8"Подтвердить");break;
+        case V::declined:text=journal_view::tr(ru,"Declined",u8"Отказано");break;
+        case V::expired:text=journal_view::tr(ru,"Expired",u8"Истекло");break;
+        case V::cancelled:text=journal_view::tr(ru,"Cancelled",u8"Отменено");break;
+        case V::running:text=journal_view::tr(ru,"Sleeping...",u8"Сон...");break;
+        case V::recovery:text=journal_view::tr(ru,"Recovery",u8"Нужен откат");break;
+        case V::changed:text=journal_view::tr(ru,"New request",u8"Новый запрос");break;
+        default:text=journal_view::tr(ru,"Unavailable",u8"Недоступно");break;
+        }
+        // Lua copies the returned string in this synchronous original widget
+        // call. Match the actual stock font's legacy/UTF encoding, and hold
+        // neither the font nor the button across any frame.
+        static thread_local std::string converted;
+        converted=journal_view::font_bytes(text,actual_font&&actual_font->IsMultibyte(),ru);
+        return converted.c_str();
+    }catch(...){return "Unavailable";}
+}
 int sleep_request(double hours) noexcept{return managed_sleep_native::request(hours);}
 bool sleep_time_begin(double hours) noexcept{return managed_sleep_native::time_begin(hours);}
 int sleep_clock_prepare(const void* scene,const void* server,std::uint32_t seconds,std::uint32_t ms,std::uint64_t before) noexcept{

@@ -571,6 +571,12 @@ bool cancel_native_sleep_vote(const observer_control::Lease& lease,std::uint64_t
         return endpoint->finish_native_party_sleep(lease,ticket,false)||!endpoint->native_party_sleep_blocked(lease);
     }catch(...){return false;}
 }
+std::optional<native_party_sleep::Vote> observe_native_sleep_vote(const observer_control::Lease& lease,std::uint64_t session,std::uint64_t ticket) noexcept{
+    try{
+        if(!session||!ticket||lease.session()!=session||!lease.alive()||!hosting||!endpoint||epoch!=session)return {};
+        return endpoint->native_party_sleep_vote(lease,ticket);
+    }catch(...){return {};}
+}
 #endif
 companion::Authority companion_authority() noexcept {
     return is_host()&&shared_campaign()?companion::Authority{endpoint.get(),epoch,endpoint->ground_generation()}:companion::Authority{};

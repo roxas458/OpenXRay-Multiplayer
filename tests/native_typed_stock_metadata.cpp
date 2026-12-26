@@ -143,8 +143,23 @@ int run(){
         CHECK(!m::dialogue_graph_xml(duplicate_give,duplicate_give.GetRoot(),"multi_give"));
         CUIXml mixed_give;CHECK(mixed_give.Set("<dialog id='multi_give'><phrase_list><phrase id='0'><text>Invalid</text><give_info>a</give_info><give_info>b</give_info><disable_info>c</disable_info></phrase></phrase_list></dialog>",false));
         CHECK(!m::dialogue_graph_xml(mixed_give,mixed_give.GetRoot(),"multi_give"));
-        CUIXml action_give;CHECK(action_give.Set("<dialog id='multi_give'><phrase_list><phrase id='0'><text>Invalid</text><give_info>a</give_info><give_info>b</give_info><action>unknown</action></phrase></phrase_list></dialog>",false));
-        CHECK(!m::dialogue_graph_xml(action_give,action_give.GetRoot(),"multi_give"));
+        // The exact terminal member phrase may contain one original
+        // action. Its loaded name is not execution permission; independent
+        // full bytecode and native wallet proof are still necessary.
+        CUIXml action_give;CHECK(action_give.Set("<dialog id='paid_group'><phrase_list><phrase id='0'><text>Credit</text><give_info>a</give_info><give_info>b</give_info><action>stock_fixture.pay</action></phrase></phrase_list></dialog>",false));
+        const auto paid_group=m::dialogue_graph_xml(action_give,action_give.GetRoot(),"paid_group");
+        CHECK(paid_group&&paid_group->nodes.front().action=="stock_fixture.pay"&&paid_group->nodes.front().more_info==std::vector<std::string>{"b"});
+        {
+            Builder builder;CHECK(builder.start_load_shared("paid_group"));builder.get_sd()->m_ScriptDialogHelper.Load(&action_give,action_give.GetRoot());builder.add(action_give);builder.finish_load_shared();
+            CPhraseDialog actual;actual.Load("paid_group");CHECK(m::loaded_graph(actual,*paid_group));
+            auto wrong=*paid_group;wrong.nodes.front().action="other";CHECK(!m::loaded_graph(actual,wrong));
+            wrong=*paid_group;wrong.nodes.front().more_info.clear();CHECK(!m::loaded_graph(actual,wrong));
+        }
+        CPhraseDialog::DeleteSharedData();
+        CUIXml continuing_action_give;CHECK(continuing_action_give.Set("<dialog id='paid_group'><phrase_list><phrase id='0'><text>Credit</text><give_info>a</give_info><give_info>b</give_info><action>stock_fixture.pay</action><next>1</next></phrase><phrase id='1'><text>Reply</text></phrase></phrase_list></dialog>",false));
+        CHECK(!m::dialogue_graph_xml(continuing_action_give,continuing_action_give.GetRoot(),"paid_group"));
+        CUIXml npc_action_give;CHECK(npc_action_give.Set("<dialog id='paid_group'><phrase_list><phrase id='0'><text>Ask</text><next>1</next></phrase><phrase id='1'><text>Reply</text><give_info>a</give_info><give_info>b</give_info><action>stock_fixture.pay</action></phrase></phrase_list></dialog>",false));
+        CHECK(!m::dialogue_graph_xml(npc_action_give,npc_action_give.GetRoot(),"paid_group"));
         // One exact loaded stock disable-info node. The pure source
         // may not omit the other flag, allow a second removal or a script.
         CUIXml disable_xml;CHECK(disable_xml.Set("<dialog id='disable_story'><phrase_list><phrase id='0'><text>Close topic</text><disable_info>old_story_flag</disable_info></phrase></phrase_list></dialog>",false));
