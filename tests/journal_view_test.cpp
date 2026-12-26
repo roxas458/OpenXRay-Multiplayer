@@ -81,6 +81,16 @@ int main() {
     // Managed guest/late join: original root-only objective text, every
     // recorded completed/failed row, and exact stage cursor are accessible.
     namespace oj=oxrmp::observer_journal_display;
+    CHECK(oj::map_guidance(0,0,0,0,1000).sector==0);
+    CHECK(oj::map_guidance(0,0,0,1000,0).sector==2);
+    CHECK(oj::map_guidance(0,0,9000,1000,0).sector==0);
+    CHECK(oj::map_guidance(0,0,18000,0,1000).sector==4);
+    CHECK(oj::map_guidance(0,0,-17999,0,-1000).sector==0);
+    CHECK(oj::map_guidance(0,0,0,-1000,1000).sector==7);
+    CHECK(oj::map_guidance(0,0,0,0,49).sector==8);
+    CHECK(std::abs(oj::map_guidance(-300,-400,0,0,0).metres-5.)<1e-8);
+    CHECK(oj::map_guidance(-100000000,-100000000,0,100000000,100000000).metres>2828427.);
+
     JournalBook canonical;canonical.epoch=3;canonical.revision=7;
     canonical.rows={{{71,10,0},0,QuestPhase::active,true,"Find the shelter","Enter the marked shelter"},
                     {{72,8,0},0,QuestPhase::completed,false,"Previous job","Delivered"},

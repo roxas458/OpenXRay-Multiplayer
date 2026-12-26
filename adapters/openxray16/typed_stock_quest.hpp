@@ -12,8 +12,8 @@
 namespace oxrmp::typed_stock_quest {
 // No wire IDs or script functions. A future host adapter fills this ONLY from
 // actual loaded static stock dialogue/info/task definitions, never a packet.
-enum class Kind{grant,finish,fail,progress,story,story_disable};
-inline constexpr bool story_only(Kind kind)noexcept{return kind==Kind::story||kind==Kind::story_disable;}
+enum class Kind{grant,finish,fail,progress,story,story_disable,story_replace};
+inline constexpr bool story_only(Kind kind)noexcept{return kind==Kind::story||kind==Kind::story_disable||kind==Kind::story_replace;}
 inline constexpr bool flag_only(Kind kind)noexcept{return kind==Kind::progress||story_only(kind);}
 // The stock CheckInfo predicate is an AND. Keep the loaded order of
 // additional conditions and the actual held subset, independently of the
@@ -121,6 +121,11 @@ struct StoryInfo{
     const void* indexed{};const void* data{};std::vector<std::string> unlocks;
     bool operator==(const StoryInfo& b)const{return indexed==b.indexed&&data==b.data&&unlocks==b.unlocks;}
 };
+// Exact secondary source of the original ordered XML give/disable pair.
+struct StoryRemoval{
+    std::string flag;StoryInfo source;
+    bool operator==(const StoryRemoval& b)const{return flag==b.flag&&source==b.source;}
+};
 struct Definition{
     Kind kind{};std::string dialogue,phrase,give_info,task,complete_info,label;
     std::vector<std::string> have,lacks;
@@ -140,6 +145,7 @@ struct Definition{
     std::optional<TaskMapGrant> map_grant{};
     CompletionWitness failure{}; // optional bounded failure AND; same stock CheckInfo semantics
     std::optional<StoryInfo> story_info{};
+    std::optional<StoryRemoval> replacement{};
 };
 inline bool id(std::string_view s){if(s.empty()||s.size()>128)return false;for(char c:s)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'||c==':'))return false;return true;}
 inline bool valid(const StoryInfo& info){
@@ -238,13 +244,17 @@ inline bool failure_overlaps(const std::string& failure,const CompletionWitness&
 }
 inline bool valid(const Definition& d){
     if(!id(d.dialogue)||!id(d.phrase)||!id(d.give_info)||d.have.size()+d.lacks.size()>32||d.source_identity.size()<5||d.source_identity.size()>37||!valid_dialogue_label(d.label,dialogue_label_max))return false;
-    const bool story=story_only(d.kind),disable=d.kind==Kind::story_disable;
+    const bool story=story_only(d.kind),disable=d.kind==Kind::story_disable,replace=d.kind==Kind::story_replace;
+    if(bool(d.replacement)!=replace)return false;
+    if(replace&&(!d.story_info||!id(d.replacement->flag)||d.replacement->flag==d.give_info||
+        !valid(d.replacement->source)||d.replacement->source.indexed==d.story_info->indexed||
+        d.replacement->source.data==d.story_info->data||d.info_action))return false;
     if(story){
         // No made-up task ID, root, completion predicate, or payout for
         // a real pure original narrative flag.
         if(!d.story_info||!valid(*d.story_info)||!d.task.empty()||d.root||!d.complete_info.empty()||!d.fail_info.empty()||
            !failure_valid("",d.completion)||!failure_valid("",d.failure)||d.icon||d.map||d.map_grant||d.reward||d.item_payment||
-           d.source_identity.size()<5+d.story_info->unlocks.size()||d.source_identity[2]!=(disable?"pure_original_info_disable":"pure_original_info")||
+           d.source_identity.size()<5+d.story_info->unlocks.size()||d.source_identity[2]!=(disable?"pure_original_info_disable":replace?"pure_original_info_replace":"pure_original_info")||
            d.source_identity[3]!=d.give_info||d.source_identity[4]!="0"||
            !std::equal(d.story_info->unlocks.begin(),d.story_info->unlocks.end(),d.source_identity.begin()+5))return false;
     }else if(d.story_info||!id(d.task)||!completion_valid(d.complete_info,d.completion)||!failure_valid(d.fail_info,d.failure)||
@@ -259,7 +269,7 @@ inline bool valid(const Definition& d){
     for(const auto& field:d.source_identity)if(field.size()>journal_description_max)return false;
     std::set<std::string> seen;
     for(const auto& row:d.have)if(!id(row)||(!disable&&row==d.give_info)||!seen.insert(row).second)return false;
-    for(const auto& row:d.lacks)if(!id(row)||(disable&&row==d.give_info)||!seen.insert(row).second)return false;
+    for(const auto& row:d.lacks)if(!id(row)||(disable&&row==d.give_info)||(replace&&row==d.replacement->flag)||!seen.insert(row).second)return false;
     if(d.siblings.size()>sibling_limit)return false;
     if(d.reward&&((d.kind!=Kind::finish&&!d.reward->to_contact)||(d.reward->from_contact&&d.reward->to_contact)||
                   !id(d.reward->action)||!d.reward->amount||d.reward->amount>20000u))return false;
@@ -275,6 +285,8 @@ inline bool valid(const Definition& d){
         if(!sibling.key.task||sibling.key.occurrence||(prior&&!(*prior<sibling.key))||!completion_valid(sibling.complete_info,sibling.completion)||
            !failure_valid(sibling.fail_info,sibling.failure)||
            completion_has(sibling.complete_info,sibling.completion,d.give_info)||failure_has(sibling.fail_info,sibling.failure,d.give_info)||
+           (replace&&(completion_has(sibling.complete_info,sibling.completion,d.replacement->flag)||
+                     failure_has(sibling.fail_info,sibling.failure,d.replacement->flag)))||
            completion_overlaps(sibling.complete_info,sibling.completion,d.complete_info,d.completion)||
            failure_overlaps(d.fail_info,d.failure,sibling.complete_info,sibling.completion)||
            failure_overlaps(sibling.fail_info,sibling.failure,sibling.complete_info,sibling.completion)||
@@ -291,12 +303,12 @@ inline bool valid(const Definition& d){
         failure_partial_missing(d.fail_info,d.failure,d.give_info);
     return d.kind==Kind::fail&&failure_last_missing(d.fail_info,d.failure,d.give_info);
 }
-inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment,a.info_action,a.fail_info,a.completion,a.icon,a.map,a.map_grant,a.failure,a.story_info)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment,b.info_action,b.fail_info,b.completion,b.icon,b.map,b.map_grant,b.failure,b.story_info);}
+inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment,a.info_action,a.fail_info,a.completion,a.icon,a.map,a.map_grant,a.failure,a.story_info,a.replacement)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment,b.info_action,b.fail_info,b.completion,b.icon,b.map,b.map_grant,b.failure,b.story_info,b.replacement);}
 // Verify actual canonical info readback after the sole original mutation.
 // A completion must satisfy the entire conjunction; every still-dormant
 // unrelated condition (and the failure flag) must be exactly unchanged.
 template<class Known>bool terminal_info_readback(const Definition& d,Known&& known){
-    if(!valid(d)||bool(known(d.give_info))==(d.kind==Kind::story_disable))return false;
+    if(!valid(d)||bool(known(d.give_info))==(d.kind==Kind::story_disable)||(d.replacement&&known(d.replacement->flag)))return false;
     auto matches=[&](const std::string& primary,const CompletionWitness& c,bool all,const std::string* added=nullptr){
         auto present=[&](const std::string& flag){return all||(added&&*added==flag)||std::find(c.held.begin(),c.held.end(),flag)!=c.held.end();};
         if(known(primary)!=present(primary))return false;
@@ -314,7 +326,9 @@ template<class Known>bool terminal_info_readback(const Definition& d,Known&& kno
 // delta, not the mere fact that the journal remains unchanged.
 inline bool progress_before(const Definition& d,const std::set<std::string>& known){
     const bool disable=d.kind==Kind::story_disable;
-    if(!flag_only(d.kind)||!valid(d)||known.size()>(disable?8192u:8191u)||bool(known.count(d.give_info))!=disable)return false;
+    // Replacement first appends a genuine stock row, then removes the old.
+    if(!flag_only(d.kind)||!valid(d)||known.size()>(disable?8192u:8191u)||bool(known.count(d.give_info))!=disable||
+       (d.replacement&&!known.count(d.replacement->flag)))return false;
     for(const auto& flag:d.have)if(!known.count(flag))return false;
     for(const auto& flag:d.lacks)if(known.count(flag))return false;
     const auto held=[&](const std::string& primary,const CompletionWitness& c){
@@ -329,7 +343,10 @@ inline bool progress_before(const Definition& d,const std::set<std::string>& kno
 }
 inline bool progress_delta(const Definition& d,const std::set<std::string>& before,const std::set<std::string>& after){
     if(!progress_before(d,before))return false;
-    if(d.kind==Kind::story_disable){
+    if(d.kind==Kind::story_replace){
+        if(before.size()!=after.size()||!after.count(d.give_info)||!before.count(d.replacement->flag)||after.count(d.replacement->flag))return false;
+        for(const auto& flag:before)if(flag!=d.replacement->flag&&!after.count(flag))return false;
+    }else if(d.kind==Kind::story_disable){
         if(after.size()+1!=before.size()||after.count(d.give_info)||
            !std::includes(before.begin(),before.end(),after.begin(),after.end()))return false;
     }else if(after.size()!=before.size()+1||!after.count(d.give_info)||

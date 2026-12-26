@@ -1,7 +1,24 @@
 ﻿#pragma once
 #include "journal_view.hpp"
+#include <cmath>
 namespace oxrmp::observer_journal_display {
 using Lines=std::vector<std::string>;
+// Straight-line indication to a real current host map point. It is not a
+// route, line-of-sight test, teleport target, or guarantee of safe arrival.
+struct MapGuidance {double metres{};unsigned sector{};};
+inline MapGuidance map_guidance(std::int32_t x,std::int32_t z,std::int16_t yaw,
+                               std::int32_t target_x,std::int32_t target_z){
+    constexpr double rad=3.14159265358979323846/18000.;
+    const double dx=double(target_x)-x,dz=double(target_z)-z;
+    const double distance=std::hypot(dx,dz)*.01;
+    if(distance<.5)return {distance,8};
+    // Native verified body yaw: zero is +Z, positive is +X.
+    const double angle=std::atan2(dx,dz)-double(yaw)*rad;
+    const double step=3.14159265358979323846/4.;
+    const auto sector=static_cast<int>(std::floor(angle/step+.5));
+    return {distance,static_cast<unsigned>((sector%8+8)%8)};
+}
+
 inline bool live(const JournalPtr& b){
     return b&&b->revision&&b->epoch&&(b->epoch&1u)&&!b->omitted;
 }

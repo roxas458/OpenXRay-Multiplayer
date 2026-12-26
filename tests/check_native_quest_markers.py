@@ -50,8 +50,15 @@ assert 'native_quest_marker_mirror.fresh(*ack,dropin_journal_view(verified)' in 
 view=read('adapters/openxray16/observer_journal_display.hpp')
 assert 'native_quest_markers::selected(markers_,book_,*chosen)' in view and 'if(next!=book_)markers_.reset()' in view
 assert 'Host map target' in view and 'X %.1f / Z %.1f' in view
+assert 'position_.reset()' in view and 'native_quest_markers::follows(markers_->ack,*role)' in view
+assert 'role->scope.actor_sequence>position->sequence' in view
+assert 'map_guidance(body.position[0],body.position[2],body.yaw,marker->x_cm,marker->z_cm)' in view
+assert 'm straight' in view
+math=read('adapters/openxray16/observer_journal_view.hpp')
+assert 'std::atan2(dx,dz)-double(yaw)*rad' in math and 'std::hypot(dx,dz)*.01' in math
+
 viewer=read('adapters/openxray16/static_surface_native.inc')
-assert 'if(!owner||!persistent_.motion_receipt()||!source_.link)' in viewer and 'quest_marker_frame();' in viewer
+assert 'if(!owner||!installed||!source_.link)' in viewer and 'quest_marker_frame();' in viewer
 fixture=read('tests/native_quest_markers.cpp')
 for phrase in ('mirror.apply(ack,later_grant,frame,book,1200)', '!mirror.fresh(later_grant,book,29,1201)', 'mirror.fresh(later_ack,book,29,2699)', '!mirror.apply(ack,later_grant,frame,book,1199)', '!mirror.fresh(later_ack,book,29,1301)'):
     assert phrase in fixture

@@ -504,6 +504,22 @@ private:
         for(auto& slot:rows_)if(slot&&&*slot==row){slot.reset();return true;}
         return false;
     }
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    // The genuine solved step may not have changed after an original host
+    // script changes the ALife clock (sleep is not inferred). The owned
+    // condition clock is consumed only on an actual new body step. Do not
+    // publish a shared save or retain a retiring bag with a disjoint clock.
+    // A small ordinary frame gap remains permitted as before; the stock
+    // condition provider owns the exact next advancement, not this query.
+    bool checkpoint_clock_clear(const Row& r,u64 step)const noexcept{
+        if(!r.managed||!r.participant)return false;
+        if(!r.managed->wound_known)return true;
+        const auto& p=*r.participant;auto* level=p.anchor();u64 actual{};
+        if(!level||!p.body_native_exact(actual)||actual!=step||!p.wound_clock_current(step))return false;
+        const u64 game=level->GetGameTime();
+        return game>=p.wound_clock_game_&&game-p.wound_clock_game_<=5000;
+    }
+#endif
     // This is a separate, non-retiring preflight reached before checkpoint
     // or route capture. A refusal is not a failed inverse: leave both native
     // marks and the previously armed durable image intact for recovery.
@@ -518,6 +534,7 @@ private:
             auto* r=find(h);u64 step{};
             if(!r||!r->managed||!r->participant||!r->participant->body_native_exact(step)||
                !sample_managed_life(r,lease,binding,step))return false;
+            if(!checkpoint_clock_clear(*r,step))return false; // no stale V5 bag after a same-solve native clock jump
             if(r->managed->projectiles.pending()||r->managed->melee.pending()||r->managed->zones.pending())return false; // no new write before genuine pending impact is observed
             if(r->managed->medkit.active()||r->participant->wound_medicine_.active()||r->managed->medkit_fault)return false; // active stock-rate restoration is not durable yet
             // The exact body clock was consumed by sample_managed_life.

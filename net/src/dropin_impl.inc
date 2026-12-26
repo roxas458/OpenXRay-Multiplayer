@@ -159,7 +159,7 @@ struct Probe {
     bool scene=false,camera=false,host_preview=false;std::uint32_t camera_sent=0,host_preview_sent=0;std::uint16_t scene_offset=0;std::uint32_t scene_sent=0;npc_scene::View scene_page,scene_last;
     Clock::time_point scene_started{};
     probe_scene_schedule::Rotation<probe_scene_schedule::count> presentation;
-    bool journal_capable=false;JournalStream observer_journal;
+    bool journal_capable=false;JournalStream observer_journal;oxrmp::observer_journal::Supersession journal_supersession;
     std::uint32_t journal_sequence{},journal_epoch{};Clock::time_point journal_pulse{};
     std::optional<Profile> requested;
     std::optional<bootstrap::Token> offered;
@@ -221,7 +221,7 @@ void revoke_probes(){
         if(!send_bytes(curr->first,bootstrap::wire::control(bootstrap::wire::Control::revoke,*x.offered))){drop_probe(curr->first);continue;}
         x.visual_sent=0;x.visual_grant=0;x.corpse_pending.reset();x.corpse_last.reset();x.corpse_center.reset();x.corpse_ranked.clear();x.corpse_sent=x.corpse_floor=x.corpse_wire_sequence=x.corpse_pending_source=x.corpse_ranked_source=0;x.corpse_grant=0;x.corpse_index=0;x.companion_scene_last.clear();x.companion_scene_seq=0;x.companion_scene_sent_at={};x.companion_scene_grant=0;
         x.scene_page.reset();x.scene_last.reset();x.scene_sent=0;x.camera_sent=0;x.host_preview_sent=0;x.scene_offset=0;x.presentation={};
-        x.observer_journal={};x.journal_sequence=x.journal_epoch=0;x.journal_pulse={};
+        x.observer_journal={};x.journal_supersession={};x.journal_sequence=x.journal_epoch=0;x.journal_pulse={};
         x.entity_subscribed=false;x.entity_sent=0;x.offered.reset();x.query_mark=0;x.last_response={};
     }
     enet_host_flush(host);

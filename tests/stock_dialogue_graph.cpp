@@ -67,7 +67,7 @@ int main(){
     done=s.choose(direct_narrative,first->next->token,"2",now);
     CHECK(done&&done->quest&&done->quest->kind==tq::Kind::story&&done->quest->info_action);
     // Exact original single XML disable_info or reviewed direct bound
-    // action. Neither may be an unreviewed info effect or mixed pair.
+    // action. Neither may silently omit another loaded info effect.
     auto removal=narrative_frame;removal.graph.nodes[4].info.clear();removal.graph.nodes[4].disable=flag.give_info;
     auto remove_flag=flag;remove_flag.kind=tq::Kind::story_disable;remove_flag.source_identity[2]="pure_original_info_disable";
     removal.effects={{"4",remove_flag}};
@@ -77,7 +77,18 @@ int main(){
     CHECK(done&&done->quest&&done->quest->kind==tq::Kind::story_disable&&done->quest->give_info==flag.give_info);
     auto no_proof=removal;no_proof.effects.clear();offer=s.begin(no_proof,now);CHECK(offer);
     first=s.choose(no_proof,offer->token,"0",now);CHECK(first&&first->next&&first->next->options.size()==1&&first->next->options.front().id=="3");s.clear();
-    auto mixed=removal;mixed.graph.nodes[4].info="other_grant";CHECK(!sd::valid(mixed));
+    auto mixed=removal;mixed.graph.nodes[4].info="other_grant";CHECK(!sd::valid(mixed)); // proof covers removal only
+    auto mixed_pair=narrative_frame;mixed_pair.graph.nodes[4].disable="old_story";
+    int previous_index=0,previous_data=0;
+    auto pair=flag;pair.kind=tq::Kind::story_replace;pair.source_identity[2]="pure_original_info_replace";
+    pair.replacement=tq::StoryRemoval{"old_story",{&previous_index,&previous_data,{"previous_topic"}}};
+    mixed_pair.effects={{"4",pair}};CHECK(sd::valid(mixed_pair));
+    offer=s.begin(mixed_pair,now);CHECK(offer);first=s.choose(mixed_pair,offer->token,"0",now);CHECK(first&&first->next);
+    done=s.choose(mixed_pair,first->next->token,"2",now);
+    CHECK(done&&done->quest&&done->quest->kind==tq::Kind::story_replace&&done->quest->replacement->flag=="old_story");
+    auto forged_pair=mixed_pair;forged_pair.graph.nodes[4].disable="another";CHECK(!sd::valid(forged_pair));
+    forged_pair=mixed_pair;forged_pair.graph.nodes[4].disable=flag.give_info;CHECK(!sd::valid(forged_pair));
+    forged_pair=mixed_pair;forged_pair.graph.nodes[4].action="unknown";CHECK(!sd::valid(forged_pair));
     auto direct_removal=direct_narrative;direct_removal.graph.nodes[2].action="forget_story";
     auto direct_remove=remove_flag;direct_remove.phrase="2";direct_remove.label="Yes";direct_remove.info_action=tq::InfoAction{"forget_story",flag.give_info,false,true};
     direct_removal.effects={{"2",direct_remove}};

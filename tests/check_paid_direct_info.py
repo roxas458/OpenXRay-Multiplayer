@@ -29,7 +29,7 @@ assert 'if(d.reward&&!n->next.empty())return false;' in graph
 
 native=text('adapters/openxray16/typed_stock_native.inc')
 inspect=native[native.index('std::optional<GraphInspection> inspect_graph('):native.index('void quarantine(')]
-ordered(inspect,'metadata::loaded_graph','stock_script_shape::review','const bool direct_info=','shape->info_give->id:(disable?n.disable:n.info)','derive_info(','d->info_action=InfoAction','(!direct_info||shape->money)','if(shape->money)','d->reward=MintReward','projected_bags')
+ordered(inspect,'metadata::loaded_graph','stock_script_shape::review','const bool direct_info=','shape->info_give->id:(disable&&!pair?n.disable:n.info)','derive_info(','d->info_action=InfoAction','(!direct_info||shape->money)','if(shape->money)','d->reward=MintReward','projected_bags')
 assert '(shape->info_give&&!direct_info)' in inspect and '(!shape->to_contact||shape->money_transfer)' in inspect
 assert '(!shape->money||(!shape->info_give->returned&&n.next.empty()))' in inspect
 assert 'n.info=' not in inspect

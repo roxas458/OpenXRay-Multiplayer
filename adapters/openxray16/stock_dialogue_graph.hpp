@@ -41,7 +41,7 @@ struct Node{
     std::vector<std::string> conditions;std::string info;
     std::vector<std::string> next;
     bool finalizer{};std::string action{}; // actual stock action: this path is never executed
-    std::string disable{}; // exactly one original XML disable_info; never mixed with give/action
+    std::string disable{}; // exactly one original XML disable_info; distinct pure give/disable pair or one removal
     bool operator==(const Node& n)const{return std::tie(id,text,label,have,lacks,conditions,info,next,finalizer,action,disable)==std::tie(n.id,n.text,n.label,n.have,n.lacks,n.conditions,n.info,n.next,n.finalizer,n.action,n.disable);}
 };
 struct Graph{
@@ -86,7 +86,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
         if(!tq::id(n.id)||!ids.insert(n.id).second||n.text.empty()||n.text.size()>journal_description_max||
            !valid_dialogue_label(n.label)||!flags(n.have,n.lacks)||!condition_names(n.conditions)||
            (!n.action.empty()&&!tq::id(n.action))||(!n.info.empty()&&!tq::id(n.info))||
-           (!n.disable.empty()&&(!tq::id(n.disable)||!n.info.empty()||!n.action.empty()))||
+           (!n.disable.empty()&&(!tq::id(n.disable)||n.disable==n.info||!n.action.empty()))||
            n.next.size()>8||(n.finalizer&&!n.next.empty()))return {};
         std::set<std::string> edges;for(const auto& k:n.next)if(!tq::id(k)||!edges.insert(k).second)return {};
     }
@@ -157,7 +157,10 @@ inline bool valid(const Frame& f){
             if(d.reward&&!n->next.empty())return false;
             continue;
         }
-        if(d.kind==tq::Kind::story_disable){
+        if(d.kind==tq::Kind::story_replace){
+            if(n->info.empty()||n->disable.empty()||d.give_info!=n->info||!d.replacement||
+               d.replacement->flag!=n->disable||!n->action.empty())return false;
+        }else if(d.kind==tq::Kind::story_disable){
             if(n->disable.empty()||d.give_info!=n->disable||!n->info.empty()||!n->action.empty())return false;
         }else if(n->info.empty()||d.give_info!=n->info||!n->disable.empty())return false;
         if(d.reward||d.item_payment){

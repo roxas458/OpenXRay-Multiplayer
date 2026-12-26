@@ -70,7 +70,7 @@ inline std::optional<stock_dialogue::Graph> dialogue_graph_xml(const CUIXml& xml
         const auto* key=xml.ReadAttrib(n,"id",nullptr);const auto* text=xml.Read(n,"text",0,nullptr);const auto finalizer=xml.ReadInt(n,"is_final",0,0);
         auto h=sequence(xml,n,"has_info"),l=sequence(xml,n,"dont_has_info"),p=sequence(xml,n,"precondition"),give=sequence(xml,n,"give_info"),edges=sequence(xml,n,"next"),actions=sequence(xml,n,"action"),disable=sequence(xml,n,"disable_info");
         if(!key||!text||!*text||!h||!l||!p||!give||!edges||!actions||!disable||disable->size()>1||actions->size()>1||
-           p->size()>stock_dialogue::condition_limit||give->size()>1||(!disable->empty()&&(!give->empty()||!actions->empty()))||(finalizer!=0&&finalizer!=1))return {};
+           p->size()>stock_dialogue::condition_limit||give->size()>1||(!disable->empty()&&(!actions->empty()||(!give->empty()&&give->front()==disable->front())))||(finalizer!=0&&finalizer!=1))return {};
         out.nodes.push_back({key,text,"?",std::move(*h),std::move(*l),std::move(*p),give->empty()?"":give->front(),std::move(*edges),finalizer==1,actions->empty()?"":actions->front(),disable->empty()?"":disable->front()});
     }
     return stock_dialogue::roles(out)?std::optional<stock_dialogue::Graph>(std::move(out)):std::nullopt;
@@ -129,6 +129,15 @@ template<class Rows> std::optional<InfoRows> campaign_info_rows(const Rows* cano
         known.emplace_back(row.info_id.c_str(),row.receive_time);
     }
     return known;
+}
+// The stock OnReceiveInfo appends a real INFO_DATA with game time. Preserve
+// all original ordered timestamps and accept only that one appended flag.
+inline bool exact_info_append(const InfoRows& before,const InfoRows& after,std::string_view flag,
+                              std::uint64_t earliest,std::uint64_t latest){
+    return id(flag)&&before.size()<8192&&after.size()==before.size()+1&&
+        std::none_of(before.begin(),before.end(),[&](const auto& row){return row.first==flag;})&&
+        std::equal(before.begin(),before.end(),after.begin())&&after.back().first==flag&&
+        after.back().second>=earliest&&after.back().second<=latest;
 }
 inline std::optional<InfoRows> remove_info_row(const InfoRows& before,std::string_view flag){
     if(!id(flag)||before.size()>8192)return {};

@@ -44,6 +44,22 @@ int main(){
     wrong_action.info_action->disable=true;CHECK(tq::valid(wrong_action));
     auto sibling_removal=forget;sibling_removal.siblings={{new_key,forget.give_info}};CHECK(!tq::valid(sibling_removal));
     sibling_removal=forget;sibling_removal.siblings={{new_key,"other_complete",forget.give_info}};CHECK(!tq::valid(sibling_removal));
+    // Distinct pure original give+disable is one exact ordered story change.
+    int old_story_index=0,old_story_data=0;
+    auto replacement=narrative;replacement.kind=tq::Kind::story_replace;
+    replacement.source_identity[2]="pure_original_info_replace";
+    replacement.replacement=tq::StoryRemoval{"old_story",{&old_story_index,&old_story_data,{"old_topic"}}};
+    auto replacement_after=narrative_after;replacement_after.erase("old_story");
+    CHECK(tq::valid(replacement)&&tq::progress_before(replacement,narrative_before)&&tq::progress_delta(replacement,narrative_before,replacement_after));
+    CHECK(!tq::progress_delta(replacement,narrative_before,narrative_after)); // only first operation
+    CHECK(!tq::progress_before(replacement,replacement_after)); // must not replay
+    auto absent_old=narrative_before;absent_old.erase("old_story");CHECK(!tq::progress_before(replacement,absent_old));
+    auto wrong_pair=replacement;wrong_pair.replacement->flag=replacement.give_info;CHECK(!tq::valid(wrong_pair));
+    wrong_pair=replacement;wrong_pair.lacks.push_back("old_story");CHECK(!tq::valid(wrong_pair));
+    wrong_pair=replacement;wrong_pair.replacement->source.indexed=replacement.story_info->indexed;CHECK(!tq::valid(wrong_pair));
+    wrong_pair=replacement;wrong_pair.siblings={{new_key,"other_complete","old_story"}};CHECK(!tq::valid(wrong_pair));
+    wrong_pair=replacement;wrong_pair.replacement->source.unlocks={"different_topic"};CHECK(!tq::same_definition(replacement,wrong_pair));
+    auto wrong_delta=replacement_after;wrong_delta.erase("world_ready");wrong_delta.insert("unexpected");CHECK(!tq::progress_delta(replacement,narrative_before,wrong_delta));
     CHECK(!tq::transition(narrative,before(),granted()));
     auto narrative_sibling=narrative;narrative_sibling.siblings={{new_key,"finish_info"}};
     CHECK(tq::compatible(narrative_sibling,granted())&&tq::transition(narrative_sibling,granted(),granted()));
@@ -267,6 +283,16 @@ int main(){
     CHECK(narrative_gate.prepare_progress(*regrant_receipt,narrative_before));
     CHECK(narrative_gate.confirm_progress(*regrant_receipt,scope,absent_task_vector,bags,narrative_after));
     CHECK(narrative_gate.finish(*regrant_receipt,scope,absent_task_vector,bags));
+    const tq::Snapshot replacement_visit{scope,replacement,absent_task_vector,bags};
+    const auto replacement_offer=narrative_gate.publish(replacement_visit,now);CHECK(replacement_offer&&replacement_offer->kind==tq::Kind::story_replace);
+    const auto replacement_receipt=narrative_gate.take(replacement_offer->token,replacement_visit,now);CHECK(replacement_receipt);
+    CHECK(narrative_gate.prepare_progress(*replacement_receipt,narrative_before));
+    CHECK(narrative_gate.confirm_progress(*replacement_receipt,scope,absent_task_vector,bags,replacement_after));
+    CHECK(!narrative_gate.claim_reward(*replacement_receipt,scope,absent_task_vector,bags));
+    CHECK(narrative_gate.finish(*replacement_receipt,scope,absent_task_vector,bags)&&!narrative_gate.take(replacement_offer->token,replacement_visit,now));
+    tq::Gate partial_pair;const auto pair_offer=partial_pair.publish(replacement_visit,now);CHECK(pair_offer);
+    const auto pair_receipt=partial_pair.take(pair_offer->token,replacement_visit,now);CHECK(pair_receipt&&partial_pair.prepare_progress(*pair_receipt,narrative_before));
+    CHECK(!partial_pair.confirm_progress(*pair_receipt,scope,absent_task_vector,bags,narrative_after)&&partial_pair.poisoned());
     tq::Snapshot step{scope,partial,granted(),bags};
     // An unchanged task journal alone is not a successful step.
     tq::Gate no_info;auto no_info_offer=no_info.publish(step,now);CHECK(no_info_offer);

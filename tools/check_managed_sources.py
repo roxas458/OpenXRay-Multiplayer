@@ -107,6 +107,7 @@ CHECKS = (
     ("check_party_lua_api.py", "positional"),
     ("check_scripted_emission.py", "positional"),
     ("check_surge_source_export.py", "positional"),
+    ("check_sleep_source_export.py", "positional"),
     ("check_managed_stamina.py", "positional"),
     ("check_managed_motion_gap.py", "positional"),
     ("check_native_motion_ack_crossing.py", ""),
@@ -121,6 +122,7 @@ CHECKS = (
     ("check_stock_task_progress.py", "positional"),
     ("check_stock_story_flag.py", "positional"),
     ("check_stock_story_disable.py", "positional"),
+    ("check_stock_story_pair.py", "positional"),
     ("check_stock_failure_conjunction.py", "positional"),
     ("check_stock_repeatable_task.py", "positional"),
     ("check_stock_member_predicates.py", "positional"),
@@ -157,6 +159,7 @@ CHECKS = (
     ("check_cold_shared_rejoin.py", ""),
     ("check_canonical_registry_checkpoint.py", "positional"),
     ("check_dropin_cache_retention.py", ""),
+    ("check_observer_journal_supersession.py", ""),
     ("journal_clear_fence.py", ""),
 )
 

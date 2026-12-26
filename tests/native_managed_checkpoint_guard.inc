@@ -68,7 +68,10 @@ struct Participant {
     lifetime::Owner body;
     u64 step=31,contact_step=0;
     unsigned strikes=0,wound_ticks=0;
-    u64 wound_step{};bool wound_tick_terminal=false,wound_tick_fault=false;
+    u64 wound_step{},wound_clock_game_{};bool wound_tick_terminal=false,wound_tick_fault=false;
+    struct NativeClock{u64 game=10000;u64 GetGameTime()const{return game;}} clock;
+    const NativeClock* anchor()const noexcept{return available?&clock:nullptr;}
+    bool wound_clock_current(u64 step)const noexcept{return wound_step==step;}
     struct { bool held=false; bool active() const noexcept { return held; } } wound_medicine_;
     bool available=true;
     bool body_native_exact(u64& out)const{out=step;return available;}
@@ -120,7 +123,7 @@ struct Registry {
         auto& p=*row.participant;
         if(!row.managed->wound_known)return true;
         if(!p.actor.g_Alive())return false; // actual stock wound provider refuses terminal condition
-        if(step!=p.wound_step){p.wound_step=step;++p.wound_ticks;if(p.wound_tick_terminal)p.actor.hp=0.f;}
+        if(step!=p.wound_step){p.wound_step=step;p.wound_clock_game_=p.clock.game;++p.wound_ticks;if(p.wound_tick_terminal)p.actor.hp=0.f;}
         return !p.wound_tick_fault;
     }
     bool checkpoint_wounds(Row& row,u64){return !row.managed->wound_capture_fault;}
@@ -186,6 +189,21 @@ int main(int argc,char** argv){
     typed_stock_quest::native::transaction=false;
     registry.verified=false;CHECK(party_rollback::native_write_blocked()&&!r.managed_frozen);
     registry.verified=true;CHECK(!party_rollback::native_write_blocked()); // establishes actual positive sample
+    if(row.managed->wound_known){
+        // Controlled stock clock double: the same body step can see a
+        // large original game-time change before its next condition tick.
+        // The extracted production checkpoint guard must refuse the new
+        // save/route without re-ticking or fabricating a terminal life edge.
+        auto& p=*row.participant;const auto prior_clock=p.clock.game;const auto ticks=p.wound_ticks;
+        p.clock.game+=3600000;
+        CHECK(party_rollback::native_write_blocked()&&p.wound_ticks==ticks&&!r.managed_frozen);
+        p.clock.game=prior_clock-1;
+        CHECK(party_rollback::native_write_blocked()&&p.wound_ticks==ticks&&!r.managed_frozen);
+        // Test double restores the prior observed value to exercise the
+        // other independent terminal cases below. This is not a game action.
+        p.clock.game=prior_clock+1;
+        CHECK(!party_rollback::native_write_blocked()&&p.wound_ticks==ticks);
+    }
     row.managed->projectiles.held=true;CHECK(party_rollback::native_write_blocked()&&!r.managed_frozen);
     row.managed->projectiles.held=false;
     row.managed->melee.held=true;CHECK(party_rollback::native_write_blocked()&&!r.managed_frozen);

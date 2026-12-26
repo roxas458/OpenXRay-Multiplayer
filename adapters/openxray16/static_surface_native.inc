@@ -396,10 +396,11 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     }
     void quest_marker_frame(){
         const auto owner=persistent_.dialogue_source();
-        if(!owner||!persistent_.motion_receipt()||!source_.link){journal_.update_markers({});return;}
+        const auto installed=persistent_.motion_receipt();
+        if(!owner||!installed||!source_.link){journal_.update_markers({});return;}
         (void)source_.link->subscribe_native_quest_markers(grant_,*owner);
         (void)source_.link->subscribe_native_player_names(grant_,*owner,identity_native::desired());
-        journal_.update_markers(source_.link->native_quest_marker_view(grant_,*owner));
+        journal_.update_markers(source_.link->native_quest_marker_view(grant_,*owner),installed->host,installed->role);
     }
     void dialogue_frame(Clock::time_point now){
         const auto owner=persistent_.dialogue_source();
@@ -682,8 +683,8 @@ public:
 #endif
             if(native_preparation_)font->Out(20,50,"%s",prepared_.text());
 #endif
-            journal_.draw();
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+            journal_.draw(persistent_mode_?140.f:54.f);
             if(persistent_mode_){
                 if(persistent_.managed()){
                     managed_dialogue_display::draw(dialogue_);managed_action_display::draw(managed_actions_,font);
@@ -699,6 +700,8 @@ public:
                 observer_action_display::draw(actions_,true);
             }
             else
+#else
+            journal_.draw();
 #endif
             observer_action_display::draw(actions_);
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)

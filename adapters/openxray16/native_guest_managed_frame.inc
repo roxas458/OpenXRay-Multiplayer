@@ -409,6 +409,14 @@ bool close_managed_participant(Row& r){
         u64 step{};
         if(!r.participant->body_native_exact(step)||!sample_managed_life(&r,r.lease,r.member,step))
             m.wound_capture_fault=true; // inverse must still run, cannot retain a partial/stale state
+        else if(!checkpoint_clock_clear(r,step)){
+            // A disconnect before the next genuine condition tick cannot
+            // retain the old V5 state against a newly advanced/rewound world
+            // clock. The old durable group survives; no synthetic sleep or
+            // death event, no delayed clock effect in a replacement body.
+            m.wound_capture_fault=true;
+            party_rollback::managed_condition_fault(r.lease.offer().base.epoch,r.lease.offer().base.level,scope_.world,r.member.campaign(),m.exact.world);
+        }
     }
     // At retirement the pending impact queues will lose their actual
     // body/role. If that preceding genuine solver step could not drain an

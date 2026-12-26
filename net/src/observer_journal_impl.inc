@@ -20,10 +20,14 @@ bool flush_observer_journal(ENetPeer* peer,Probe& p,Clock::time_point now){
     if(!current||current->omitted||current->epoch!=ground_generation||now-journal_observed>=probe_ttl||
        (p.journal_epoch&&p.journal_epoch!=current->epoch)){
         if(cursor.active||cursor.sent){Frame f;f.part=Part::withdraw;if(!send_observer_journal(peer,p,f))return false;cursor={};}
-        return true;
+        p.journal_supersession={};return true;
     }
     if(now<cursor.next)return true;
     cursor.next=now+std::chrono::milliseconds(25);
+    // Stop obsolete rows immediately when the actual canonical revision
+    // changes. A short stable replacement interval avoids repeated headers
+    // while host task callbacks settle. No extra wire op is needed.
+    if(!p.journal_supersession.ready(cursor.active,current,now))return true;
     if(!cursor.active&&cursor.sent==current){
         if(now-p.journal_pulse>=std::chrono::milliseconds(600)){
             Frame f;f.part=Part::pulse;f.epoch=current->epoch;f.revision=current->revision;
@@ -32,14 +36,17 @@ bool flush_observer_journal(ENetPeer* peer,Probe& p,Clock::time_point now){
         }
         return true;
     }
-    if(!cursor.active){
+    if(!cursor.active||cursor.active!=current){
+        // Use the last completely queued edition, not the abandoned
+        // partial generation, as the diff base. Ordered channel zero
+        // delivers earlier old rows before this strictly newer header.
         auto h=journal_plan(level(),cursor.sent,current);if(!valid_journal_header(h))return false;
         Frame f;f.part=Part::header;f.header=h;if(!send_observer_journal(peer,p,f))return false;
         cursor.active=current;cursor.header=h;cursor.pos=h.prefix;p.journal_epoch=current->epoch;
     }
     const auto end=cursor.header.count-cursor.header.suffix;
     // Allow room for the rest of the observer's camera and scene traffic.
-    // One active immutable edition, coalescing any newer host observations.
+    // Only the actual current immutable edition may spend bulk capacity.
     for(unsigned budget=0;budget<2&&cursor.pos<end&&probe_scene_room(peer);++budget){
         Frame f;f.part=Part::row;f.row={level(),cursor.active->revision,cursor.pos,cursor.active->rows[cursor.pos],cursor.active->epoch};
         if(!send_observer_journal(peer,p,f))return false;

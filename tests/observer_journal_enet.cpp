@@ -76,6 +76,21 @@ int main(int argc,char** argv){
     CHECK(wait([&]{return !early.dropin_journal_view(*first)&&!late.dropin_journal_view(*newer);}));
     CHECK(observer_journal_display::lines({},false).front().find("waiting")!=std::string::npos);
     current.omitted=0;CHECK(host.observe_journal(current));CHECK(wait([&]{return early.dropin_journal_view(*first)&&late.dropin_journal_view(*newer);}));
+    // Actual localhost fixture: a dense obsolete edition begins transfer.
+    // The following short true campaign revision must converge without
+    // sending all 1000 old rows first (at two per 25ms that exceeds wait).
+    const auto before_supersession=current;
+    auto obsolete=current;
+    auto tail=obsolete.rows.back();
+    for(unsigned n=54;n<1000;++n){tail.objective=std::uint16_t(n);tail.title="Old objective "+std::to_string(n);obsolete.rows.push_back(tail);}
+    current=obsolete;CHECK(host.observe_journal(current));
+    CHECK(wait([&]{return !early.dropin_journal_view(*first)&&!late.dropin_journal_view(*newer);}));
+    current=before_supersession;current.rows.back().title="New canonical objective";CHECK(host.observe_journal(current));
+    bool obsolete_visible=false;
+    CHECK(wait([&]{const auto e=early.dropin_journal_view(*first),l=late.dropin_journal_view(*newer);
+        if((e&&e->rows==obsolete.rows)||(l&&l->rows==obsolete.rows))obsolete_visible=true;
+        return e&&l&&e->rows==current.rows&&l->rows==current.rows;}));
+    CHECK(!obsolete_visible);
     const auto restored=early.dropin_journal_view(*first)->revision;
     refresh=false;const auto retained=host.journal();host.invalidate_journal_observation();
     CHECK(retained&&host.journal()==retained&&!host.campaign_quest_baseline(profile,host.ground_generation()));
@@ -103,5 +118,37 @@ int main(int argc,char** argv){
     CHECK(mirror.apply(*first,begin));pulse.sequence=7;CHECK(mirror.apply(*first,pulse));
     begin.sequence=8;begin.header.revision=1;CHECK(!mirror.apply(*first,begin));
     begin.header.revision=2;CHECK(mirror.apply(*first,begin));
+    // A dense old in-flight journal must not occupy the OJ cursor until
+    // its last stale row. New header reuses only the actual complete base.
+    auto base=std::make_shared<JournalBook>(book());base->epoch=3;base->revision=1;
+    auto dense=std::make_shared<JournalBook>(book(true));dense->epoch=3;dense->revision=2;
+    auto replacement=std::make_shared<JournalBook>(*dense);replacement->revision=3;replacement->rows.back().title="Latest objective";
+    auto latest=std::make_shared<JournalBook>(*replacement);latest->revision=4;latest->rows.back().title="Confirmed objective";
+    observer_journal::Supersession supersession;
+    const auto stamp=steady_clock::time_point{}+seconds(10);
+    CHECK(supersession.ready({},base,stamp)&&supersession.ready(base,base,stamp));
+    CHECK(!supersession.ready(dense,replacement,stamp)&&!supersession.ready(dense,replacement,stamp+milliseconds(99)));
+    CHECK(!supersession.ready(dense,latest,stamp+milliseconds(99)));
+    CHECK(!supersession.ready(dense,latest,stamp+milliseconds(100)));
+    CHECK(supersession.ready(dense,latest,stamp+milliseconds(199)));
+    supersession={};CHECK(!supersession.ready(dense,latest,stamp+milliseconds(100)));
+    CHECK(supersession.ready(dense,latest,stamp+milliseconds(200)));
+    CHECK(!supersession.ready(latest,dense,stamp+milliseconds(201))); // no lower edition
+    observer_journal::Mirror superseded;std::uint32_t serial=0;
+    auto header=[&](const JournalHeader& h){observer_journal::Frame f;f.token=first->token;f.sequence=++serial;f.part=observer_journal::Part::header;f.header=h;return f;};
+    auto piece=[&](const JournalPtr& b,unsigned index){observer_journal::Frame f;f.token=first->token;f.sequence=++serial;f.part=observer_journal::Part::row;f.row={level,b->revision,std::uint16_t(index),b->rows[index],b->epoch};return f;};
+    const auto h0=journal_plan(level,{},base);CHECK(superseded.apply(*first,header(h0)));
+    for(unsigned index=h0.prefix;index<h0.count-h0.suffix;++index)CHECK(superseded.apply(*first,piece(base,index)));
+    CHECK(superseded.view()&&superseded.view()->rows==base->rows);
+    const auto old_header=journal_plan(level,base,dense);
+    CHECK(superseded.apply(*first,header(old_header))&&!superseded.view());
+    CHECK(superseded.apply(*first,piece(dense,old_header.prefix))&&!superseded.view());
+    const auto current_header=journal_plan(level,base,latest);
+    CHECK(current_header.base==base->revision);
+    const auto next_header=header(current_header);CHECK(superseded.apply(*first,next_header)&&!superseded.view());
+    const auto stale_row=piece(dense,old_header.prefix+1);CHECK(!superseded.apply(*first,stale_row));--serial;
+    for(unsigned index=current_header.prefix;index<current_header.count-current_header.suffix;++index)
+        CHECK(superseded.apply(*first,piece(latest,index)));
+    CHECK(superseded.view()&&superseded.view()->rows==latest->rows&&superseded.view()->revision==latest->revision);
     std::cout<<"verified pending host journal: live chain, late join, omitted/expiry/rollback withdrawal, no gameplay membership\n";
 }

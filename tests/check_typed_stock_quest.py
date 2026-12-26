@@ -75,7 +75,7 @@ def main():
     assert 'd.kind==Kind::fail?QuestPhase::failed:QuestPhase::completed' in portable
     assert 'failure_has(sibling.fail_info,sibling.failure,d.give_info)' in portable
     assert 'completion_last_missing(d.complete_info,d.completion,d.give_info)' in portable
-    assert 'a.fail_info,a.completion,a.icon,a.map,a.map_grant,a.failure,a.story_info)==std::tie(' in portable and 'b.fail_info,b.completion,b.icon,b.map,b.map_grant,b.failure,b.story_info)' in portable
+    assert 'a.fail_info,a.completion,a.icon,a.map,a.map_grant,a.failure,a.story_info,a.replacement)==std::tie(' in portable and 'b.fail_info,b.completion,b.icon,b.map,b.map_grant,b.failure,b.story_info,b.replacement)' in portable
     assert 'c.held.size()==c.additional.size()' in portable
     assert 'completion_overlaps(sibling.complete_info,sibling.completion,d.complete_info,d.completion)' in portable
     old=native[native.index('Status commit('):native.index('bool conversation_active()')]
@@ -163,7 +163,7 @@ def main():
     assert 'if(role==Role::direct_info_action||actual->params<2)return {};' in classifier
     assert 'stock_script_shape::Role::direct_info_action:stock_script_shape::Role::root_action' in native
     graph=native[native.index('std::optional<GraphInspection> inspect_graph('):native.index('void quarantine(')]
-    ordered(graph,'metadata::loaded_graph','stock_script_shape::review','const bool direct_info=','shape->info_give->id:(disable?n.disable:n.info)','derive_info(','d->info_action=InfoAction{n.action,shape->info_give->id,shape->info_give->returned,shape->info_give->disable}')
+    ordered(graph,'metadata::loaded_graph','stock_script_shape::review','const bool direct_info=','shape->info_give->id:(disable&&!pair?n.disable:n.info)','derive_info(','d->info_action=InfoAction{n.action,shape->info_give->id,shape->info_give->returned,shape->info_give->disable}')
     assert 'n.info.empty()' in graph and 'n.info=' not in graph
     graph_contract=text('adapters/openxray16/stock_dialogue_graph.hpp')
     assert 'info_effect(*n)||n->action!=d.info_action->action||!parity->at(id)||!pure_closing_replies' in graph_contract

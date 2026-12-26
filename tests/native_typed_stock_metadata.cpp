@@ -112,7 +112,7 @@ int run(){
         }
         CPhraseDialog::DeleteSharedData();
         // One exact loaded stock disable-info node. The pure source
-        // may not combine a give, a second removal or a script.
+        // may not omit the other flag, allow a second removal or a script.
         CUIXml disable_xml;CHECK(disable_xml.Set("<dialog id='disable_story'><phrase_list><phrase id='0'><text>Close topic</text><disable_info>old_story_flag</disable_info></phrase></phrase_list></dialog>",false));
         const auto removed=m::dialogue_graph_xml(disable_xml,disable_xml.GetRoot(),"disable_story");
         CHECK(removed&&removed->nodes.size()==1&&removed->nodes.front().disable=="old_story_flag"&&removed->nodes.front().info.empty());
@@ -122,8 +122,22 @@ int run(){
             auto wrong=*removed;wrong.nodes.front().disable="other_flag";CHECK(!m::loaded_graph(actual,wrong));
         }
         CPhraseDialog::DeleteSharedData();
-        CUIXml combined_disable;CHECK(combined_disable.Set("<dialog id='disable_story'><phrase_list><phrase id='0'><text>Invalid</text><give_info>new_flag</give_info><disable_info>old_story_flag</disable_info></phrase></phrase_list></dialog>",false));
-        CHECK(!m::dialogue_graph_xml(combined_disable,combined_disable.GetRoot(),"disable_story"));
+        // The real stock loader keeps separate ordered lists. XML tag order
+        // does not change stock TransferInfo's give-then-disable semantics.
+        CUIXml combined_disable;CHECK(combined_disable.Set("<dialog id='replace_story'><phrase_list><phrase id='0'><text>Change topic</text><disable_info>old_story_flag</disable_info><give_info>new_flag</give_info></phrase></phrase_list></dialog>",false));
+        const auto paired=m::dialogue_graph_xml(combined_disable,combined_disable.GetRoot(),"replace_story");
+        CHECK(paired&&paired->nodes.front().info=="new_flag"&&paired->nodes.front().disable=="old_story_flag");
+        {
+            Builder builder;CHECK(builder.start_load_shared("replace_story"));builder.get_sd()->m_ScriptDialogHelper.Load(&combined_disable,combined_disable.GetRoot());builder.add(combined_disable);builder.finish_load_shared();
+            CPhraseDialog actual;actual.Load("replace_story");CHECK(m::loaded_graph(actual,*paired));
+            auto wrong=*paired;wrong.nodes.front().disable.clear();CHECK(!m::loaded_graph(actual,wrong));
+            wrong=*paired;wrong.nodes.front().info="unrelated";CHECK(!m::loaded_graph(actual,wrong));
+        }
+        CPhraseDialog::DeleteSharedData();
+        CUIXml self_pair;CHECK(self_pair.Set("<dialog id='replace_story'><phrase_list><phrase id='0'><text>Invalid</text><give_info>same</give_info><disable_info>same</disable_info></phrase></phrase_list></dialog>",false));
+        CHECK(!m::dialogue_graph_xml(self_pair,self_pair.GetRoot(),"replace_story"));
+        CUIXml action_pair;CHECK(action_pair.Set("<dialog id='replace_story'><phrase_list><phrase id='0'><text>Invalid</text><give_info>new_flag</give_info><disable_info>old_story_flag</disable_info><action>unknown</action></phrase></phrase_list></dialog>",false));
+        CHECK(!m::dialogue_graph_xml(action_pair,action_pair.GetRoot(),"replace_story"));
         CUIXml duplicate_disable;CHECK(duplicate_disable.Set("<dialog id='disable_story'><phrase_list><phrase id='0'><text>Invalid</text><disable_info>old_story_flag</disable_info><disable_info>other_flag</disable_info></phrase></phrase_list></dialog>",false));
         CHECK(!m::dialogue_graph_xml(duplicate_disable,duplicate_disable.GetRoot(),"disable_story"));
         CUIXml cyclic;CHECK(cyclic.Set("<dialog id='typed_graph'><phrase_list><phrase id='0'><text>Ask</text><next>1</next></phrase><phrase id='1'><text>No</text><next>0</next></phrase></phrase_list></dialog>",false));
@@ -143,6 +157,12 @@ int run(){
         const auto rows=m::campaign_info_rows(&removable,&removable);CHECK(rows&&rows->size()==3);
         const auto expected=m::remove_info_row(*rows,"removed");
         CHECK(expected&&expected->size()==2&&expected->front().first=="untouched"&&expected->front().second==31&&expected->back().second==53);
+        auto appended=*rows;appended.emplace_back("new_flag",62);
+        CHECK(m::exact_info_append(*rows,appended,"new_flag",61,63)&&!m::exact_info_append(*rows,appended,"new_flag",63,64));
+        auto pair_final=m::remove_info_row(appended,"removed");
+        CHECK(pair_final&&pair_final->size()==3&&pair_final->back().first=="new_flag"&&pair_final->back().second==62);
+        auto changed_timestamp=appended;changed_timestamp.front().second=30;CHECK(!m::exact_info_append(*rows,changed_timestamp,"new_flag",61,63));
+        auto reordered=appended;std::swap(reordered[0],reordered[1]);CHECK(!m::exact_info_append(*rows,reordered,"new_flag",61,63));
         CHECK(!m::remove_info_row(*rows,"absent")&&!m::campaign_info_rows(&removable,&other));
         removable.emplace_back("removed",99);CHECK(!m::campaign_info_rows(&removable,&removable));
         const auto flags=m::campaign_info_flags(&campaign,&campaign);

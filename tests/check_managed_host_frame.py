@@ -32,6 +32,14 @@ ordered(life,'auto confirmed=','r->actor->set_health(0.f)','party_rollback::mana
 ordered(active,'body_native_exact(current_step)','sample_managed_life(r,lease,binding,current_step)','managed_medkit_step(','controller.observe(')
 write=registry[registry.index('bool managed_checkpoint_clear()'):registry.index('bool close_managed(',registry.index('bool managed_checkpoint_clear()'))]
 ordered(write,'frame_active_','verify(h,lease,binding)','body_native_exact(step)','sample_managed_life(r,lease,binding,step)','projectiles.pending()','zones.pending()','medkit.active()','guest_motion::living_health(','r->actor->set_health(*hp*.001f)')
+# An equal solver step cannot prove that the *game* clock stayed put.
+# A native clock advance or rewind (e.g. original script time jump) after
+# that step must not become a new private bag checkpoint or a retired bag.
+clock_clear=registry[registry.index('bool checkpoint_clock_clear('):registry.index('bool managed_checkpoint_clear()')]
+ordered(clock_clear,'if(!r.managed||!r.participant)return false;','if(!r.managed->wound_known)return true;','p.anchor()','body_native_exact(actual)','actual!=step','wound_clock_current(step)','level->GetGameTime()','game>=p.wound_clock_game_','game-p.wound_clock_game_<=5000')
+ordered(write,'sample_managed_life(r,lease,binding,step)','checkpoint_clock_clear(*r,step)','checkpoint_wounds(*r,step)','r->actor->set_health')
+close_clock=frame[frame.index('bool close_managed_participant('):]
+ordered(close_clock,'sample_managed_life(&r,r.lease,r.member,step)','else if(!checkpoint_clock_clear(r,step))','m.wound_capture_fault=true','party_rollback::managed_condition_fault(','m.closing=true','retire_ruck(r)')
 rollback=(root/'adapters/openxray16/party_rollback_runtime.inc').read_text()
 writer_guard=rollback[rollback.index('bool native_write_blocked()'):rollback.index('bool native_custody_clear()')]
 ordered(writer_guard,'managed_world_drop_blocked()','transaction_active()','r.managed_frozen','checkpoints::travel_active()','native_guest_host_runtime::checkpoint_clear()')

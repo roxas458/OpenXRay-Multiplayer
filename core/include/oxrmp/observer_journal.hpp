@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/dropin_bootstrap_wire.hpp"
 #include "oxrmp/journal_wire.hpp"
+#include <chrono>
 
 namespace oxrmp::observer_journal {
 // NPS6: read-only scene + avatar + journal. NPS7: explicit controlled scene
@@ -12,6 +13,21 @@ struct Frame {
     bootstrap::Token token{};std::uint32_t sequence{};Part part{};
     JournalHeader header{};JournalPiece row{};
     std::uint32_t epoch{},revision{}; // only pulse
+};
+// A changed canonical quest book supersedes an obsolete partial cursor.
+// Do not spend the ordered queue on old rows while a new actual edition is
+// settling. Coalesce only for a short stable interval; the existing reliable
+// header can replace a pending edition against the last complete base.
+class Supersession{
+    using Clock=std::chrono::steady_clock;
+    JournalPtr candidate_;Clock::time_point since_{};
+public:
+    bool ready(const JournalPtr& active,const JournalPtr& current,Clock::time_point now){
+        if(!active||active==current){candidate_.reset();since_={};return bool(current);}
+        if(!current||current->epoch!=active->epoch||current->revision<=active->revision){candidate_.reset();since_={};return false;}
+        if(candidate_!=current){candidate_=current;since_=now;return false;}
+        return now>=since_&&now-since_>=std::chrono::milliseconds(100);
+    }
 };
 // Pending observer only. One complete edition becomes readable atomically.
 // A different offer cannot reuse a cursor, even for the same host/map/save.
