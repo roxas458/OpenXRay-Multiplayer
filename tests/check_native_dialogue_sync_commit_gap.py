@@ -15,7 +15,7 @@ assert "d.receipt_request&&nd::same_request(*d.receipt_request,request)" in choi
 assert "d.handling&&!d.pending&&!d.response" in choice
 flush=impl[impl.index("void flush_native_guest_dialogue("):impl.index("bool service_native_guest_dialogue(")]
 assert "if(!ack)return;" in flush and "nd::receipt_ack_follows(d.receipt_request->ack,*ack)" in flush
-assert flush.index("if(!ack)return;")<flush.index("send_bytes(peer,nd::wire::encode(reply))")
+assert flush.index("if(!ack)return;")<flush.index("send_bytes(peer,bytes)")
 admission=end[end.index("bool Endpoint::handle_native_guest_dialogue("):end.index("std::optional<native_guest_dialogue::Request> Endpoint::native_guest_dialogue_deferred(")]
 assert admission.index("p_->dialogue_host_ack")<admission.index("result=handle(intent)")<admission.index("p_->finish_native_guest_dialogue")
 fixture=read("tests/native_guest_party_enet.cpp")

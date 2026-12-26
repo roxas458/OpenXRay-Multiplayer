@@ -1,5 +1,6 @@
 #include "oxrmp/native_guest_dialogue.hpp"
 #include <iostream>
+#include <new>
 using namespace oxrmp;namespace nd=native_guest_dialogue;namespace nr=native_guest_role;
 #define CHECK(x) do{if(!(x)){std::cerr<<"OV7 line "<<__LINE__<<": " #x "\n";return 1;}}while(false)
 int main(){
@@ -40,6 +41,14 @@ int main(){
     auto later=req;++later.ordinal;CHECK(!nd::same_request(req,later));
     later=req;later.verb=nd::Verb::cancel;later.row=0;CHECK(!nd::defer_choice(later,before,local_pending));
 
+    const nd::Outcome original_final{nd::Status::committed,npc,0,{},"Three","Done"};
+    unsigned copies=0;
+    const auto blocked=nd::stage_completion_receipt(req.ordinal,original_final,[&](const nd::Outcome& source)->nd::Outcome{
+        if(++copies==2)throw std::bad_alloc();return source;
+    });
+    CHECK(!blocked&&copies==2&&original_final.status==nd::Status::committed&&original_final.selected=="Three");
+    const auto staged=nd::stage_completion_receipt(req.ordinal,original_final);
+    CHECK(staged&&staged->current==original_final&&staged->response&&staged->response->first==req.ordinal&&staged->response->second==original_final);
     nd::Event event{ack,7,3,npc,"Yes","Thank you",true};data=nd::wire::encode(event);
     const auto seen=nd::wire::event(data.data(),data.size());CHECK(seen&&seen->speaker==3&&seen->selected=="Yes"&&seen->committed);
     for(std::size_t n=0;n<data.size();++n)CHECK(!nd::wire::event(data.data(),n));

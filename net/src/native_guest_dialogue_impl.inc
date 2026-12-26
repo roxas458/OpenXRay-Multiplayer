@@ -76,6 +76,49 @@ bool deferred_dialogue_current(const NativeGuestStage::DialogueStage& d,const na
     return request.verb==nd::Verb::choose&&nd::has_offer(before.status)&&request.token==before.token&&request.row<before.options.size()&&
         dialogue_choice_current(d,request,before,ack);
 }
+// Presentation is optional. No speech string/deque allocation, not even
+// an individual recipient's failure, may invalidate the terminal receipt.
+void publish_completed_dialogue_speech(const observer_control::Lease& lease,const native_guest_role::Frame& ack,
+    const native_guest_dialogue::Outcome& result,Clock::time_point at,Clock::time_point now)noexcept{
+    namespace nd=native_guest_dialogue;
+    if(!nd::accepted(result.status)||native_guest_dialogue_host_seq==UINT32_MAX||now<at||now-at>=std::chrono::seconds(10))return;
+    try{
+        nd::Event event{ack,native_guest_dialogue_host_seq+1,lease.peer(),result.contact,result.selected,result.npc_reply,result.status==nd::Status::committed};
+        if(!nd::valid(event))return;
+        ++native_guest_dialogue_host_seq;
+        try{
+            native_guest_dialogue_host_events.push_back(event);
+            if(native_guest_dialogue_host_events.size()>8)native_guest_dialogue_host_events.pop_front();
+        }catch(...){}
+        for(auto& other:probes)try{
+            auto recipient=dialogue_host_ack(other.first,other.second,now);if(!recipient||recipient->scope.world!=ack.scope.world||
+                !other.second.control->native_guest.dialogue.subscribed||other.second.control->lease.offer().campaign!=lease.offer().campaign||
+                other.second.control->lease.offer().base.level!=lease.offer().base.level)continue;
+            auto& queue=other.second.control->native_guest.dialogue.events;
+            event.ack=*recipient;queue.emplace_back(at,event);
+            if(queue.size()>8)queue.pop_front();
+        }catch(...){}
+    }catch(...){}
+}
+bool stage_native_dialogue_completion(Probe& p,Clock::time_point now){
+    namespace nd=native_guest_dialogue;
+    if(!p.control)return false;
+    auto& d=p.control->native_guest.dialogue;
+    if(!d.completed||!d.handling||d.pending||d.response||!d.receipt_request||
+       !nd::same_request(d.completed->request,*d.receipt_request)||d.seen!=d.completed->request.ordinal)return false;
+    const auto at=d.completed->at;const auto ack=d.completed->ack;
+    auto prepared=nd::stage_completion_receipt(d.completed->request.ordinal,d.completed->value);
+    if(!prepared)return false; // original stays immutable; only pure staging retries
+    // Both allocations succeeded. Remaining terminal state changes are
+    // no-throw moves; do not retire a real original reservation earlier.
+    static_assert(noexcept(d.current=std::move(prepared->current)));
+    static_assert(noexcept(d.response=std::move(prepared->response)));
+    d.current=std::move(prepared->current);d.response=std::move(prepared->response);
+    d.expires=at+std::chrono::seconds(20);
+    d.handling=false;d.deferred.reset();d.completed.reset();
+    publish_completed_dialogue_speech(p.control->lease,ack,d.current,at,now);
+    return true;
+}
 bool finish_native_guest_dialogue(ENetPeer* peer,Probe& p,const observer_control::Lease& lease,const native_guest_dialogue::Request& request,
     const native_guest_dialogue::Outcome& before,native_guest_dialogue::Outcome result,bool deferred,Clock::time_point now){
     namespace nd=native_guest_dialogue;
@@ -88,6 +131,7 @@ bool finish_native_guest_dialogue(ENetPeer* peer,Probe& p,const observer_control
     if(!ack||!p.control||!p.control->lease.same_lifetime(lease))return false;
     auto& d=p.control->native_guest.dialogue;
     if(!dialogue_choice_current(d,request,before,*ack)||deferred!=bool(d.deferred))return false;
+    if(d.completed)return false; // transport already owns this immutable terminal result
     // Either completed native owner path may have already committed the
     // real original item/quest transaction before the periodic presentation
     // census changes. Original contact and choice remain historical facts.
@@ -101,23 +145,12 @@ bool finish_native_guest_dialogue(ENetPeer* peer,Probe& p,const observer_control
         // A provider claiming a commit with inconsistent exact proof may
         // already have changed native state; only recovery is truthful.
         result={deferred||historical_commit?nd::Status::recovery:nd::Status::denied,{},{},{},{},{}};
-    d.handling=false;d.deferred.reset();d.current=result;d.expires=now+std::chrono::seconds(20);
-    d.response=std::make_pair(request.ordinal,result);
-    if(nd::accepted(result.status)&&native_guest_dialogue_host_seq!=UINT32_MAX){
-        nd::Event event{*ack,++native_guest_dialogue_host_seq,lease.peer(),result.contact,result.selected,result.npc_reply,result.status==nd::Status::committed};
-        if(nd::valid(event)){
-            if(native_guest_dialogue_host_events.size()>=8)native_guest_dialogue_host_events.pop_front();
-            native_guest_dialogue_host_events.push_back(event);
-            for(auto& other:probes){
-                auto recipient=dialogue_host_ack(other.first,other.second,now);if(!recipient||recipient->scope.world!=ack->scope.world||
-                   !other.second.control->native_guest.dialogue.subscribed||other.second.control->lease.offer().campaign!=lease.offer().campaign||
-                   other.second.control->lease.offer().base.level!=lease.offer().base.level)continue;
-                auto& queue=other.second.control->native_guest.dialogue.events;
-                if(queue.size()>=8)queue.pop_front();
-                event.ack=*recipient;queue.emplace_back(now,event);
-            }
-        }
-    }
+    // A native callback has already returned. Capture its validated result
+    // by no-throw move, even if a later copy for delivery cannot allocate.
+    // Once this exact slot owns the result, the native provider may retire
+    // its local final; only the reliable transport staging retries.
+    d.completed.emplace(NativeGuestStage::DialogueStage::CompletedChoice{request,*ack,std::move(result),now});
+    (void)stage_native_dialogue_completion(p,now);
     return true;
 }
 void flush_native_guest_dialogue(ENetPeer* peer,Probe& p,Clock::time_point now){
@@ -127,6 +160,7 @@ void flush_native_guest_dialogue(ENetPeer* peer,Probe& p,Clock::time_point now){
     if(!d.subscribed)return;
     const auto retained=dialogue_host_retained_ack(peer,p,now);
     if(!retained||(d.deferred&&!deferred_dialogue_current(d,*retained))){d={};return;}
+    if(d.completed&&!stage_native_dialogue_completion(p,now))return;
     // Same exact live role, original issued ACK may be temporarily stale.
     // Preserve its one consumed ordinal, immutable offer and any native
     // deferred or queued final result. Unconsumed requests/visits keep their
@@ -138,15 +172,19 @@ void flush_native_guest_dialogue(ENetPeer* peer,Probe& p,Clock::time_point now){
         if(d.sent==UINT32_MAX){d={};return;}
         if(d.response->first&&(!d.receipt_request||d.receipt_request->ordinal!=d.response->first||
             !nd::receipt_ack_follows(d.receipt_request->ack,*ack)))return;
-        const nd::Reply reply{*ack,d.sent+1,d.response->first,d.response->second};
-        if(send_bytes(peer,nd::wire::encode(reply))){++d.sent;d.response.reset();d.receipt_request.reset();}
+        try{
+            const nd::Reply reply{*ack,d.sent+1,d.response->first,d.response->second};
+            const auto bytes=nd::wire::encode(reply);
+            if(!bytes.empty()&&send_bytes(peer,bytes)){++d.sent;d.response.reset();d.receipt_request.reset();}
+        }catch(...){} // same immutable receipt remains queued, no native retry
     }
     // Speech is bounded and lower priority than either private receipt;
     // do not enqueue all eight lines ahead of upcoming authoritative work.
     while(!d.events.empty()&&now-d.events.front().first>=std::chrono::seconds(10))d.events.pop_front();
     if(!d.response&&!d.events.empty()&&probe_pose_room(peer,nd::wire::limit)){
-        auto e=d.events.front().second;e.ack=*ack;
-        if(send_bytes(peer,nd::wire::encode(e)))d.events.pop_front();
+        try{auto e=d.events.front().second;e.ack=*ack;
+            const auto bytes=nd::wire::encode(e);if(!bytes.empty()&&send_bytes(peer,bytes))d.events.pop_front();
+        }catch(...){} // optional speech cannot affect receipt delivery
     }
 }
 // Typed dialogue and actual personal inventory are independently reliable

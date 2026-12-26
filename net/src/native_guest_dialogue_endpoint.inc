@@ -97,7 +97,7 @@ bool Endpoint::handle_native_guest_dialogue(const observer_control::Lease& lease
         auto& d=row.second.control->native_guest.dialogue;
         if(defer){
             if(!d.subscribed||!d.handling||d.pending||d.response||d.deferred||d.seen!=request->ordinal||!(d.current==before))return false;
-            d.deferred=Impl::NativeGuestStage::DialogueStage::DeferredChoice{*request,before};return true;
+            d.deferred.emplace(Impl::NativeGuestStage::DialogueStage::DeferredChoice{*request,std::move(before)});return true;
         }
         if(result.status==nd::Status::pending)result={nd::Status::recovery,{},{},{},{},{}};
         return p_->finish_native_guest_dialogue(row.first,row.second,lease,*request,before,std::move(result),false,now);
@@ -107,7 +107,7 @@ std::optional<native_guest_dialogue::Request> Endpoint::native_guest_dialogue_de
     if(!lease.alive())return {};
     for(const auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         const auto ack=p_->dialogue_host_ack(row.first,row.second,Clock::now());const auto& d=row.second.control->native_guest.dialogue;
-        if(ack&&p_->deferred_dialogue_current(d,*ack))return d.deferred->request;
+        if(ack&&!d.completed&&p_->deferred_dialogue_current(d,*ack))return d.deferred->request;
     }return {};
 }
 bool Endpoint::native_guest_dialogue_retained(const observer_control::Lease& lease,const native_guest_dialogue::Request& request)const{
@@ -115,7 +115,7 @@ bool Endpoint::native_guest_dialogue_retained(const observer_control::Lease& lea
     if(!lease.alive()||!nd::valid(request))return false;
     for(const auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         const auto ack=p_->dialogue_host_retained_ack(row.first,row.second,Clock::now());const auto& d=row.second.control->native_guest.dialogue;
-        return ack&&p_->deferred_dialogue_current(d,*ack)&&nd::same_request(d.deferred->request,request);
+        return ack&&!d.completed&&p_->deferred_dialogue_current(d,*ack)&&nd::same_request(d.deferred->request,request);
     }return false;
 }
 bool Endpoint::complete_native_guest_dialogue(const observer_control::Lease& lease,const native_guest_dialogue::Request& request,native_guest_dialogue::Outcome result){
@@ -123,7 +123,7 @@ bool Endpoint::complete_native_guest_dialogue(const observer_control::Lease& lea
     if(!lease.alive()||!nd::valid(request)||!nd::valid(result)||result.status==nd::Status::idle)return false;
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         const auto now=Clock::now();const auto ack=p_->dialogue_host_ack(row.first,row.second,now);auto& d=row.second.control->native_guest.dialogue;
-        if(!ack||!p_->deferred_dialogue_current(d,*ack)||!nd::same_request(d.deferred->request,request))return false;
+        if(!ack||d.completed||!p_->deferred_dialogue_current(d,*ack)||!nd::same_request(d.deferred->request,request))return false;
         // Copy the immutable request/offer before the helper retires the
         // retained slot. The native provider may retry this receipt, never
         // the transaction, while the exact ACK is temporarily unavailable.

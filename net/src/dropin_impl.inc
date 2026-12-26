@@ -73,6 +73,12 @@ struct NativeGuestStage {
         std::optional<native_guest_dialogue::Request> pending,receipt_request;
         struct DeferredChoice{native_guest_dialogue::Request request;native_guest_dialogue::Outcome before;};
         std::optional<DeferredChoice> deferred;
+        // Once native owner execution has completed, keep the exact returned
+        // result even if preparing its two owning copies cannot allocate.
+        struct CompletedChoice{native_guest_dialogue::Request request;native_guest_role::Frame ack;
+            native_guest_dialogue::Outcome value;Clock::time_point at;};
+        static_assert(std::is_nothrow_move_constructible_v<CompletedChoice>);
+        std::optional<CompletedChoice> completed;
         native_guest_dialogue::Outcome current{native_guest_dialogue::Status::idle,{},{},{},{},{}};
         std::optional<std::pair<std::uint32_t,native_guest_dialogue::Outcome>> response;
         std::deque<std::pair<Clock::time_point,native_guest_dialogue::Event>> events;

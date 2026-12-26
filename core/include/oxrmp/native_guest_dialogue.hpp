@@ -3,6 +3,7 @@
 #include "oxrmp/dialogue.hpp"
 #include "oxrmp/observer_control.hpp"
 #include <tuple>
+#include <type_traits>
 namespace oxrmp::native_guest_dialogue {
 // OV7 is not stock talk, normal OX Ready, or the pending observer E action.
 // A peer only requests its OWN current acknowledged role's nearby use or a
@@ -67,6 +68,26 @@ inline bool follows_request(const Request& r,const Outcome& current,const Outcom
 inline bool defer_choice(const Request& r,const Outcome& before,const Outcome& local){
     return valid(r)&&r.verb==Verb::choose&&valid(before)&&has_offer(before.status)&&r.token==before.token&&r.row<before.options.size()&&
         local.status==Status::pending&&empty(local.contact)&&!local.token&&local.options.empty()&&local.selected.empty()&&local.npc_reply.empty();
+}
+// Both copies of an already accepted exact native completion are prepared
+// before retiring the old handling/offer. The caller retains the original
+// immutable result on allocation failure, then retries only this copy step.
+struct StagedCompletion{
+    Outcome current;
+    std::optional<std::pair<std::uint32_t,Outcome>> response;
+};
+static_assert(std::is_nothrow_move_constructible_v<Outcome>&&std::is_nothrow_move_assignable_v<Outcome>);
+static_assert(std::is_nothrow_move_constructible_v<StagedCompletion>);
+static_assert(std::is_nothrow_move_assignable_v<std::optional<std::pair<std::uint32_t,Outcome>>>);
+template<class Copy>
+std::optional<StagedCompletion> stage_completion_receipt(std::uint32_t ordinal,const Outcome& value,Copy&& copy)noexcept{
+    try{
+        if(!ordinal||!valid(value)||value.status==Status::idle)return {};
+        return StagedCompletion{copy(value),std::optional<std::pair<std::uint32_t,Outcome>>{std::in_place,ordinal,copy(value)}};
+    }catch(...){return {};}
+}
+inline std::optional<StagedCompletion> stage_completion_receipt(std::uint32_t ordinal,const Outcome& value)noexcept{
+    return stage_completion_receipt(ordinal,value,[](const Outcome& source){return source;});
 }
 struct Reply{nr::Frame ack;std::uint32_t sequence{},request{};Outcome value;};
 inline bool valid(const Reply& r){return r.ack.op==nr::Op::acknowledge&&nr::valid(r.ack)&&r.sequence&&valid(r.value)&&
