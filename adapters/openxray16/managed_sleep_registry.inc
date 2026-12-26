@@ -21,7 +21,7 @@ bool sleep_effect_clear(const Row& r)const noexcept{
     const auto& m=*r.managed;
     return m.held&&m.started&&!m.closing&&m.ruck&&m.wound_bound&&m.wound_known&&m.metabolism_known&&!m.wound_capture_fault&&
         !m.projectiles.pending()&&!m.melee.pending()&&!m.zones.pending()&&!m.medkit.active()&&!r.participant->wound_medicine_.active()&&
-        !m.medkit_request&&!m.drop_pending&&!m.jacket_pending&&!m.jacket_drop_pending&&!m.echo_pending&&!m.echo_drop_pending&&!m.box_pending&&!m.medkit_fault&&
+        !m.medkit_request&&!m.drop_pending&&!m.jacket_pending&&!m.jacket_drop_pending&&!m.echo_pending&&!m.echo_drop_pending&&!m.medusa_pending&&!m.box_pending&&!m.medkit_fault&&
         !pending_inventory::managed_world_drop_blocked()&&!managed_clock_change::checkpoint_blocked()
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
         &&!typed_stock_quest::native::transaction_active()

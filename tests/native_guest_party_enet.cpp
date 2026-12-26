@@ -735,6 +735,24 @@ int main(int argc,char** argv)try{
     wait("old display press after withdrawal",[&]{pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::fire_pm);});
     wait("withdrawn capability definitive denial",[&]{pump();const auto value=action_view(*a);return value&&value->status==na::Status::denied&&!(value->capabilities&na::fire_pm_cap);});
     CHECK(discharges==2&&!host.handle_native_guest_action(*a->lease,consume));
+    // OP16 real transport, native provider represented by its owner fixture
+    // only: exact deferred world removal/private credit, no duplicate action.
+    CHECK(!host.set_native_guest_medusa_host(old_lease,true)&&!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::pickup_medusa));
+    bool medusa_provider=true;unsigned medusa_effects=0;
+    auto artefact_pump=[&]{pump();(void)host.set_native_guest_medusa_host(*a->lease,medusa_provider);};
+    wait("Medusa provider exact readback request",[&]{artefact_pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::refresh_weapon);});
+    na::Outcome medusa_state{na::Status::applied,2,true,0,1,true,{true,true,true,6,0}};medusa_state.extended={true,{}};
+    medusa_state.jacket_known=medusa_state.echo_known=medusa_state.medusa_known=true;
+    wait("actual Medusa provider bag fixture",[&]{artefact_pump();return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){CHECK(req.request().verb==na::Verb::refresh_weapon);return medusa_state;});});
+    wait("exact Medusa pickup capability",[&]{artefact_pump();const auto v=action_view(*a);return v&&v->medusa_known&&v->medusa_pickup_available&&!v->medusa_carried;});
+    wait("one explicit Medusa pickup",[&]{artefact_pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::pickup_medusa);});
+    wait("one actual owner Medusa custody callback",[&]{artefact_pump();return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){CHECK(req.request().verb==na::Verb::pickup_medusa&&req.lease().same_lifetime(*a->lease));++medusa_effects;return na::Outcome{na::Status::pending};});});
+    CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::pickup_medusa));
+    medusa_state.medusa_carried=true;CHECK(!host.complete_native_guest_action(*a->lease,medusa_state));
+    medusa_state.native_medusa_pickup=true;medusa_provider=false;CHECK(!host.complete_native_guest_action(old_lease,medusa_state));
+    wait("exact native Medusa final custody proof",[&]{artefact_pump();return host.complete_native_guest_action(*a->lease,medusa_state);});
+    wait("Medusa carried only after confirmed receipt",[&]{artefact_pump();const auto v=action_view(*a);return v&&v->medusa_carried&&v->native_medusa_pickup&&!v->medusa_pickup_available;});
+    CHECK(medusa_effects==1&&!host.complete_native_guest_action(*a->lease,medusa_state)&&!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::pickup_medusa));
     // A native callback reporting an inconsistent committed result might
     // have already changed state. It is not a no-effect denial and cannot
     // permit another dialogue or inventory mutation on this live role.

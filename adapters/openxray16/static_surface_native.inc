@@ -309,6 +309,12 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
             if(down&&(!persistent_.motion_receipt()||dialogue_.active()||sleep_active()))managed_actions_.update({},false);
             managed_actions_.echo_active_key(down);return;
         }
+        if(persistent_mode_&&key==SDL_SCANCODE_SEMICOLON){
+            // One distinct physical edge even through dialogue/sleep;
+            // a held key cannot become a pickup after those views close.
+            if(down&&(!persistent_.motion_receipt()||dialogue_.active()||sleep_active()))managed_actions_.update({},false);
+            managed_actions_.medusa_key(down);return;
+        }
         if(sleep_active()&&down)return;
         if(persistent_mode_&&key==SDL_SCANCODE_0){
             if(down&&(!persistent_.motion_receipt()||dialogue_.active()))managed_actions_.update({},false);

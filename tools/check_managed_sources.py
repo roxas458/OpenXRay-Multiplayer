@@ -112,6 +112,7 @@ CHECKS = (
     ("check_native_echo_transport.py", ""),
     ("check_native_echo_drop_transport.py", ""),
     ("check_native_echo_active_transport.py", ""),
+    ("check_native_medusa_transport.py", ""),
     ("check_native_echo_active_activation.py", ""),
     ("check_native_echo_drop_activation.py", ""),
     ("check_native_echo_activation.py", ""),

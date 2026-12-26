@@ -23,12 +23,13 @@ std::optional<personal::State> managed_medkit_inventory(Row& r){
 static native_guest_action::Outcome known_supply_outcome(native_guest_action::Status status,const personal::State& state,native_guest_action::Caps capabilities=0){
     const auto count=managed_supply::world_drop::actual_receipt(managed_supply::world_drop::Status::applied,state);
     const auto weapon=native_guest_action::weapon_state(state);
-    if(!count.inventory_known||!count.bandages_known||!count.antirads_known||!count.foods_known||!count.jacket_known||!count.echo_known||!weapon)return {native_guest_action::Status::recovery};
+    if(!count.inventory_known||!count.bandages_known||!count.antirads_known||!count.foods_known||!count.jacket_known||!count.echo_known||!count.medusa_known||!weapon)return {native_guest_action::Status::recovery};
     native_guest_action::Outcome outcome{status,count.medkits,true,capabilities,count.bandages,true,*weapon};
     outcome.extended={true,{count.antirads,count.foods[0],count.foods[1],count.foods[2]}};
     outcome.jacket_known=true;outcome.jacket_carried=count.jacket_carried; // actual native CStalkerOutfit/CSE row, never equipped
     outcome.echo_known=true;outcome.echo_carried=count.echo_carried;
     outcome.echo_active=state.detector!=0; // actual protected DETECTOR_SLOT/working state from StockRuck
+    outcome.medusa_known=true;outcome.medusa_carried=count.medusa_carried; // exact one passive original CElectricBall, no belt/effect
     if(state.metabolism){outcome.metabolism=state.metabolism;outcome.metabolic_health=state.health;}return outcome;
 }
 static std::uint8_t managed_extended_supply_mask(const guest_story::Scope& exact){
@@ -59,7 +60,7 @@ static native_guest_action::Caps managed_supply_caps(const guest_story::Scope& e
     if(pending_inventory::managed_pm_hand_provider_available(exact))caps|=na::equip_pm_cap|na::holster_pm_cap;
     // A real bound PM owner can re-read the same private bag when the
     // previous request was definitively refused, without repeating it.
-    if((caps&(na::reload_pm_cap|na::equip_pm_cap|na::holster_pm_cap))||managed_extended_supply_mask(exact)||pending_inventory::managed_world_jacket_available(exact)||pending_inventory::managed_world_echo_available(exact))caps|=na::refresh_weapon_cap;
+    if((caps&(na::reload_pm_cap|na::equip_pm_cap|na::holster_pm_cap))||managed_extended_supply_mask(exact)||pending_inventory::managed_world_jacket_available(exact)||pending_inventory::managed_world_echo_available(exact)||pending_inventory::managed_world_medusa_available(exact))caps|=na::refresh_weapon_cap;
     return caps;
 }
 // Stable exact bandage provider availability. Known clear wounds and an
@@ -146,6 +147,22 @@ bool managed_echo_ready(const Handle& h,const Lease& lease,const personal::Bindi
     if(!state||state->detector||managed_supply::world_drop::count_kind(*state,personal::Kind::echo)||pending_inventory::managed_carry_units(*state)>=personal::capacity)return false;
     r=find(h);return r&&r->managed&&r->managed->role_life.mark().same(owner)&&r->managed->ruck&&managed_drop_site(*r).has_value();
 }
+// Single actual visible original Medusa pickup. The installed native
+// recipe/provider must be ready for the same verified owner; the actual
+// begin rechecks eligible public source, aim and full native custody.
+bool managed_medusa_ready(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){
+    if(!managed_action_context()||pending_inventory::managed_world_drop_blocked()||!pending_inventory::managed_world_medusa_available(exact))return false;
+    auto* r=find(h);if(!r||!r->managed||!r->managed->story||!r->managed->ruck||!r->participant)return false;
+    const auto owner=r->managed->role_life.mark();
+    const auto admitted=guest_story::native::verified_managed_motion_scope(*r->managed->story,controller_witness(h,lease,binding));
+    if(!admitted||!guest_story::same_owner_scope(*admitted,exact)||!acknowledged_motion(h,lease,binding,*admitted))return false;
+    r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(owner)||!r->participant||!r->managed->ruck||
+       r->managed->medkit.active()||r->managed->medkit_fault||r->managed->drop_pending||r->participant->wound_medicine_.active())return false;
+    const auto state=managed_medkit_inventory(*r);
+    if(!state||!pending_inventory::managed_state(*state)||managed_supply::world_drop::count_kind(*state,personal::Kind::medusa)||
+       pending_inventory::managed_carry_units(*state)>=personal::capacity)return false;
+    r=find(h);return r&&r->managed&&r->managed->role_life.mark().same(owner)&&r->managed->ruck&&managed_drop_site(*r).has_value();
+}
 // Advertise [ only for this actual admitted owner, exact carried off
 // detector, a usable ordinary drop site and native stock-compatible model.
 // The accepted action additionally preflights stock loader asset lists;
@@ -225,7 +242,14 @@ static native_guest_action::Outcome world_drop_outcome(const managed_supply::wor
         if(result.antirads_known&&result.foods_known)value.extended={true,{result.antirads,result.foods[0],result.foods[1],result.foods[2]}};
         value.jacket_known=result.jacket_known;value.jacket_carried=result.jacket_carried;
         value.echo_known=result.echo_known;value.echo_carried=result.echo_carried;
-        if(result.moved_kind==personal::Kind::echo){
+        value.medusa_known=result.medusa_known;value.medusa_carried=result.medusa_carried;
+        if(result.moved_kind==personal::Kind::medusa){
+            // Exact successful public removal and one private passive
+            // native credit only. No ordinary box, belt, drop or effect.
+            if(result.status!=Status::applied||result.moved_box||result.moved_drop||result.moved_before!=0||
+               !result.inventory_known||!result.medusa_known||!result.medusa_carried)return {na::Status::recovery};
+            value.native_medusa_pickup=true;
+        }else if(result.moved_kind==personal::Kind::echo){
             // Separate actual 0->1 private pickup and 1->0 stock public
             // promotion. Neither is an active detector or box extraction.
             if(result.status!=Status::applied||result.moved_box||!result.echo_known)return {na::Status::recovery};
@@ -423,6 +447,7 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         (void)endpoint_.set_native_guest_echo_host(lease,r->managed->action_receipt->status!=na::Status::recovery&&managed_echo_ready(h,lease,binding,r->managed->exact));
         (void)endpoint_.set_native_guest_echo_drop_host(lease,r->managed->action_receipt->status!=na::Status::recovery&&managed_echo_drop_ready(h,lease,binding,r->managed->exact));
         (void)endpoint_.set_native_guest_echo_active_host(lease,r->managed->action_receipt->status!=na::Status::recovery&&managed_echo_active_ready(h,lease,binding,r->managed->exact));
+        (void)endpoint_.set_native_guest_medusa_host(lease,r->managed->action_receipt->status!=na::Status::recovery&&managed_medusa_ready(h,lease,binding,r->managed->exact));
         if(endpoint_.complete_native_guest_action(lease,*r->managed->action_receipt))r->managed->action_receipt.reset();
     }
     if(r->managed->drop_pending){
@@ -448,9 +473,11 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
                    (!outcome.bandages_known||complete.bandages==outcome.bandages)&&
                    (!outcome.extended.known||(complete.extended.known&&complete.extended.counts==outcome.extended.counts))&&
                    (!outcome.jacket_known||(complete.jacket_known&&complete.jacket_carried==outcome.jacket_carried))&&
-                   (!outcome.echo_known||(complete.echo_known&&complete.echo_carried==outcome.echo_carried))){
+                   (!outcome.echo_known||(complete.echo_known&&complete.echo_carried==outcome.echo_carried))&&
+                   (!outcome.medusa_known||(complete.medusa_known&&complete.medusa_carried==outcome.medusa_carried))){
                     complete.native_extended_code=outcome.native_extended_code;complete.native_extended_before=outcome.native_extended_before;
                     complete.native_jacket_pickup=outcome.native_jacket_pickup;complete.native_jacket_drop=outcome.native_jacket_drop;complete.native_echo_pickup=outcome.native_echo_pickup;complete.native_echo_drop=outcome.native_echo_drop;
+                    complete.native_medusa_pickup=outcome.native_medusa_pickup;
                     complete.native_box_code=outcome.native_box_code;complete.native_box_before=outcome.native_box_before;
                     const bool box_matches=!complete.native_box_code||
                         na::matches_verb(na::expanded_box_action(complete.native_box_code-1u),complete);
@@ -458,11 +485,12 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
                         (!complete.native_jacket_drop||na::matches_verb(na::Verb::drop_jacket,complete));
                     const bool echo_matches=(!complete.native_echo_pickup||na::matches_verb(na::Verb::pickup_echo,complete))&&
                         (!complete.native_echo_drop||na::matches_verb(na::Verb::drop_echo,complete));
-                    outcome=na::valid(complete)&&jacket_matches&&box_matches&&echo_matches?complete:incomplete();
+                    const bool medusa_matches=!complete.native_medusa_pickup||na::matches_verb(na::Verb::pickup_medusa,complete);
+                    outcome=na::valid(complete)&&jacket_matches&&box_matches&&echo_matches&&medusa_matches?complete:incomplete();
                 }else outcome=incomplete();
             }else outcome=incomplete();
             if(outcome.status==na::Status::applied&&(r->managed->jacket_pending!=outcome.native_jacket_pickup||r->managed->jacket_drop_pending!=outcome.native_jacket_drop||r->managed->echo_pending!=outcome.native_echo_pickup||r->managed->echo_drop_pending!=outcome.native_echo_drop||
-               r->managed->box_pending!=outcome.native_box_code))outcome={na::Status::recovery};
+               r->managed->medusa_pending!=outcome.native_medusa_pickup||r->managed->box_pending!=outcome.native_box_code))outcome={na::Status::recovery};
         }
         // The native provider is no longer pending. Re-stamp this exact role
         // before the historical receipt is queued; stale caps cannot strand
@@ -470,13 +498,14 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         if(outcome.status==na::Status::recovery)(void)pending_inventory::managed_world_postcondition_fault(*admitted,mark);
         (void)endpoint_.set_native_guest_extended_supply_host(lease,outcome.status==na::Status::recovery?std::uint8_t{}:managed_extended_supply_mask(*admitted));
         (void)endpoint_.set_native_guest_expanded_boxes_host(lease,outcome.status==na::Status::recovery?std::uint8_t{}:managed_expanded_box_mask(*admitted));
-        r->managed->drop_pending=false;r->managed->jacket_pending=false;r->managed->jacket_drop_pending=false;r->managed->echo_pending=false;r->managed->echo_drop_pending=false;r->managed->box_pending=0;
+        r->managed->drop_pending=false;r->managed->jacket_pending=false;r->managed->jacket_drop_pending=false;r->managed->echo_pending=false;r->managed->echo_drop_pending=false;r->managed->medusa_pending=false;r->managed->box_pending=0;
         (void)endpoint_.set_native_guest_consumption_host(lease,outcome.status==na::Status::recovery?std::uint8_t{}:managed_consumption_mask(h,lease,binding,*admitted));
         (void)endpoint_.set_native_guest_jacket_host(lease,outcome.status!=na::Status::recovery&&managed_jacket_ready(h,lease,binding,*admitted));
         (void)endpoint_.set_native_guest_jacket_drop_host(lease,outcome.status!=na::Status::recovery&&managed_jacket_drop_ready(h,lease,binding,*admitted));
         (void)endpoint_.set_native_guest_echo_host(lease,outcome.status!=na::Status::recovery&&managed_echo_ready(h,lease,binding,*admitted));
         (void)endpoint_.set_native_guest_echo_drop_host(lease,outcome.status!=na::Status::recovery&&managed_echo_drop_ready(h,lease,binding,*admitted));
-        (void)endpoint_.set_native_guest_echo_active_host(lease,outcome.status!=na::Status::recovery&&managed_echo_active_ready(h,lease,binding,*admitted));r->managed->action_receipt=outcome;
+        (void)endpoint_.set_native_guest_echo_active_host(lease,outcome.status!=na::Status::recovery&&managed_echo_active_ready(h,lease,binding,*admitted));
+        (void)endpoint_.set_native_guest_medusa_host(lease,outcome.status!=na::Status::recovery&&managed_medusa_ready(h,lease,binding,*admitted));r->managed->action_receipt=outcome;
         if(endpoint_.complete_native_guest_action(lease,outcome))r->managed->action_receipt.reset();
         return;
     }
@@ -495,6 +524,7 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
     (void)endpoint_.set_native_guest_echo_host(lease,managed_echo_ready(h,lease,binding,exact_scope));
     (void)endpoint_.set_native_guest_echo_drop_host(lease,managed_echo_drop_ready(h,lease,binding,exact_scope));
     (void)endpoint_.set_native_guest_echo_active_host(lease,managed_echo_active_ready(h,lease,binding,exact_scope));
+    (void)endpoint_.set_native_guest_medusa_host(lease,managed_medusa_ready(h,lease,binding,exact_scope));
     update_managed_combat_caps(h,lease,binding);
     const bool handled=endpoint_.handle_native_guest_action(lease,[&](const na::Accepted& accepted)->na::Outcome{
         auto* row=find(h);if(!row||!row->managed||!row->managed->story||!accepted.lease().same_lifetime(lease)||!accepted.live(managed_action_now()))return {na::Status::stale};
@@ -539,6 +569,21 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
             // Same actual CSE and ID have entered stock custody. Success
             // remains pending until actual online Level source + palette.
             row->managed->drop_pending=outcome.status==na::Status::pending;row->managed->jacket_drop_pending=row->managed->drop_pending;
+            if(outcome.status==na::Status::denied&&!pending_inventory::managed_world_drop_blocked()){
+                const auto actual=managed_medkit_inventory(*row);return actual?known_supply_outcome(na::Status::denied,*actual):na::Outcome{na::Status::denied};
+            }
+            if(outcome.status==na::Status::applied){
+                (void)pending_inventory::managed_world_postcondition_fault(*admitted,owner);return {na::Status::recovery};
+            }
+            return outcome;
+        }
+        if(verb==na::Verb::pickup_medusa){
+            if(!denied.medusa_known||denied.medusa_carried||!managed_medusa_ready(h,lease,binding,*admitted))return denied;
+            const auto outcome=world_drop_outcome(pending_inventory::begin_managed_world_pickup(*admitted,personal::Kind::medusa));
+            row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner))return {na::Status::recovery};
+            // Never succeed from the initial native request. Actual source
+            // removal and protected inventory credit complete asynchronously.
+            row->managed->drop_pending=outcome.status==na::Status::pending;row->managed->medusa_pending=row->managed->drop_pending;
             if(outcome.status==na::Status::denied&&!pending_inventory::managed_world_drop_blocked()){
                 const auto actual=managed_medkit_inventory(*row);return actual?known_supply_outcome(na::Status::denied,*actual):na::Outcome{na::Status::denied};
             }

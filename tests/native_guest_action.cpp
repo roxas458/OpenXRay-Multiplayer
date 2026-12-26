@@ -537,5 +537,40 @@ int main(){
     panel.echo_active_key(false);panel.echo_active_key(true);CHECK(panel.take()==na::Verb::activate_echo);
     panel.sent(na::Verb::activate_echo);panel.update(active_after,true);panel.echo_active_key(true);CHECK(!panel.take());
     panel.echo_active_key(false);panel.echo_active_key(true);CHECK(panel.take()==na::Verb::deactivate_echo);
+    // OP16 is one passive pristine original Medusa artefact custody receipt,
+    // separate from Echo/armor/drop/box and from any belt or effect action.
+    CHECK(na::medusa_candidate(0)==na::Verb::subscribe_medusa&&na::medusa_candidate(3)==na::Verb::subscribe_echo_active&&
+          na::medusa_candidate(na::medusa_last_attempt)==na::Verb::subscribe);
+    CHECK(na::medusa_upgrade_candidate(active_idle,2)==na::Verb::subscribe_medusa);
+    auto medusa_ready=active_ready;medusa_ready.medusa_known=true;medusa_ready.medusa_pickup_available=true;
+    CHECK(na::valid(medusa_ready)&&na::action_available(na::Verb::pickup_medusa,medusa_ready)&&!na::action_available(na::Verb::pickup_medusa,active_ready));
+    CHECK(!na::capability(na::Verb::pickup_medusa)&&na::world_verb(na::Verb::pickup_medusa));
+    auto medusa_idle=active_idle;medusa_idle.medusa=true;medusa_idle.value=medusa_ready;
+    CHECK(na::upgrades_extended_idle(active_idle,medusa_idle)&&!na::upgrades_extended_idle(medusa_idle,active_idle));
+    const na::Request medusa_request{ack,na::Verb::pickup_medusa,104};
+    const auto medusa_intent=na::wire::encode(medusa_request);CHECK(medusa_intent.size()==na::wire::header+5&&na::wire::request(medusa_intent.data(),medusa_intent.size())->verb==medusa_request.verb);
+    auto medusa_reply=medusa_idle;medusa_reply.ordinal=104;medusa_reply.value.status=na::Status::applied;
+    medusa_reply.value.medusa_carried=true;medusa_reply.value.medusa_pickup_available=false;medusa_reply.value.native_medusa_pickup=true;
+    const auto medusa_bytes=na::wire::encode(medusa_reply);CHECK(medusa_bytes.size()==echo_active_bytes.size()+1&&medusa_bytes[3]==16);
+    const auto medusa_decoded=na::wire::receipt(medusa_bytes.data(),medusa_bytes.size());
+    CHECK(medusa_decoded&&na::medusa_receipt_follows(medusa_request,*medusa_decoded,medusa_ready)&&!na::action_available(na::Verb::pickup_medusa,medusa_reply.value));
+    CHECK(na::extended_units(medusa_reply.value)==na::extended_units(medusa_ready)+1);
+    auto bad_medusa=medusa_reply;bad_medusa.medusa=false;CHECK(!na::valid(bad_medusa));
+    bad_medusa=medusa_reply;bad_medusa.value.medusa_known=false;CHECK(!na::valid(bad_medusa));
+    bad_medusa=medusa_reply;bad_medusa.value.medusa_carried=false;CHECK(!na::valid(bad_medusa));
+    bad_medusa=medusa_reply;bad_medusa.value.native_medusa_pickup=false;CHECK(!na::medusa_receipt_follows(medusa_request,bad_medusa,medusa_ready));
+    bad_medusa=medusa_reply;bad_medusa.value.native_echo_deactivate=true;CHECK(!na::valid(bad_medusa));
+    bad_medusa=medusa_reply;++bad_medusa.ack.scope.identity.birth;CHECK(!na::medusa_receipt_follows(medusa_request,bad_medusa,medusa_ready));
+    bad_medusa=medusa_reply;++bad_medusa.ordinal;CHECK(!na::medusa_receipt_follows(medusa_request,bad_medusa,medusa_ready));
+    auto malformed_medusa=medusa_bytes;malformed_medusa.back()|=16;CHECK(!na::wire::receipt(malformed_medusa.data(),malformed_medusa.size()));
+    auto full_medusa=bag_full;full_medusa.echo_known=true;full_medusa.medusa_known=full_medusa.medusa_carried=true;CHECK(!na::valid(full_medusa));
+    CHECK(na::wire::encode(active_receipt)==echo_active_bytes); // exact older OP15 bytes
+    panel.clear();panel.focus(true);panel.update(active_ready,true);panel.medusa_key(true);CHECK(!panel.take());
+    panel.update(medusa_ready,true);panel.medusa_key(true);CHECK(!panel.take()); // earlier held semicolon cannot replay
+    panel.medusa_key(false);panel.medusa_key(true);CHECK(panel.take()==na::Verb::pickup_medusa);
+    panel.medusa_key(false);panel.update({},false);panel.medusa_key(true);CHECK(!panel.take());
+    panel.update(medusa_ready,true);panel.medusa_key(true);CHECK(!panel.take());
+    panel.medusa_key(false);panel.medusa_key(true);CHECK(panel.take()==na::Verb::pickup_medusa);
+    panel.sent(na::Verb::pickup_medusa);panel.update(medusa_reply.value,true);panel.medusa_key(true);CHECK(!panel.take());
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

@@ -32,6 +32,8 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
         text=journal_view::tr(ru,"Echo activated (host native detector)",u8"Отклик активирован (нативный детектор хоста)");
     else if(verb==na::Verb::deactivate_echo&&view->status==na::Status::applied&&view->native_echo_deactivate)
         text=journal_view::tr(ru,"Echo put away (carried)",u8"Отклик убран в рюкзак");
+    else if(verb==na::Verb::pickup_medusa&&view->status==na::Status::applied&&view->native_medusa_pickup)
+        text=journal_view::tr(ru,"Jellyfish picked up (actual private custody)",u8"Медуза подобрана (личный рюкзак подтверждён)");
     else if(verb==na::Verb::drop_echo&&view->status==na::Status::applied&&view->native_echo_drop)
         text=journal_view::tr(ru,"Echo detector dropped (actual world confirmed)",u8"Отклик выброшен (мир подтверждён)");
     else if(verb==na::Verb::pickup_echo&&view->status==na::Status::applied&&view->native_echo_pickup)
@@ -125,6 +127,12 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
         if(na::echo_active_available(view->echo_active?na::Verb::deactivate_echo:na::Verb::activate_echo,*view))
             echo+=" | "+std::string(view->echo_active?journal_view::tr(ru,"Backslash: put away",u8"Обратная косая: убрать"):journal_view::tr(ru,"Backslash: activate",u8"Обратная косая: включить"));
         line(std::move(echo),top+11.f*spacing);
+    }
+    if(view->medusa_known){
+        std::string medusa=view->medusa_carried?journal_view::tr(ru,"Jellyfish: 1 (carried only)",u8"Медуза: 1 (только в рюкзаке)"):
+            journal_view::tr(ru,"Jellyfish: 0",u8"Медуза: 0");
+        if(na::medusa_available(na::Verb::pickup_medusa,*view))medusa+=" | "+std::string(journal_view::tr(ru,";: pick up visible nearby Jellyfish",u8";: подобрать видимую Медузу рядом"));
+        line(std::move(medusa),top+12.f*spacing);
     }
     font->SetColor(old);
 }
