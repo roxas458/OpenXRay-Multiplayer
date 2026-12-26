@@ -99,6 +99,25 @@ int main(){
     done=s.choose(multi_frame,first->next->token,"2",now);CHECK(done&&done->quest&&done->quest->story_additions==multi_flag.story_additions);
     auto wrong_sequence=multi_frame;std::reverse(wrong_sequence.graph.nodes[4].more_info.begin(),wrong_sequence.graph.nodes[4].more_info.end());CHECK(!sd::valid(wrong_sequence));
     wrong_sequence=multi_frame;wrong_sequence.effects={{"4",flag}};CHECK(!sd::valid(wrong_sequence));
+    // The same exact original multi-give list can address one existing
+    // native AND root, never silently settle two separate tasks.
+    auto compound_gives=multi_frame;
+    int group_root=0,group_index=0,group_data=0;
+    const JournalKey group_key{journal_capture::content(grant.task.c_str()),42,0};
+    compound_gives.journal.roots.emplace(group_key,&group_root);
+    compound_gives.journal.book.rows.push_back({group_key,0,QuestPhase::active,true,"Task","Objective"});
+    compound_gives.graph.nodes[4].info=grant.complete_info;compound_gives.graph.nodes[4].more_info={"second_flag"};
+    auto group_finish=grant;group_finish.kind=tq::Kind::finish;group_finish.give_info=grant.complete_info;group_finish.root=group_key;
+    group_finish.completion.additional={"second_flag"};
+    group_finish.conjunction_source=tq::StoryInfo{&group_index,&group_data,{}};
+    group_finish.story_additions={multi_flag.story_additions.front()};
+    compound_gives.effects={{"4",group_finish}};
+    CHECK(sd::valid(compound_gives));offer=s.begin(compound_gives,now);CHECK(offer);
+    first=s.choose(compound_gives,offer->token,"0",now);CHECK(first&&first->next);
+    done=s.choose(compound_gives,first->next->token,"2",now);
+    CHECK(done&&done->quest&&done->quest->kind==tq::Kind::finish&&done->quest->conjunction_source&&done->quest->root&&*done->quest->root==group_key);
+    auto unproved_group=compound_gives;unproved_group.effects.at("4").story_additions.clear();CHECK(!sd::valid(unproved_group));
+    unproved_group=compound_gives;unproved_group.graph.nodes[4].more_info={"unrelated"};CHECK(!sd::valid(unproved_group));
     auto direct_removal=direct_narrative;direct_removal.graph.nodes[2].action="forget_story";
     auto direct_remove=remove_flag;direct_remove.phrase="2";direct_remove.label="Yes";direct_remove.info_action=tq::InfoAction{"forget_story",flag.give_info,false,true};
     direct_removal.effects={{"2",direct_remove}};

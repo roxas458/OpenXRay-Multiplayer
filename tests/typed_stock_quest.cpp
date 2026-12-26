@@ -192,6 +192,37 @@ int main(){
     CHECK(!tq::progress_delta(outcome_fail,outcome_before,outcome_after));
     auto future_grant=grant;future_grant.signals=outcome_finish.signals;CHECK(tq::valid(future_grant)&&!tq::info_receipt_required(future_grant));
 
+    // Several original XML gives can jointly satisfy one native AND;
+    // no intermediate terminal or opposite predicate is permitted.
+    int group_index=0,group_data=0,group_other_data=0;
+    auto group_finish=finish;group_finish.completion.additional={"group_other"};
+    group_finish.conjunction_source=tq::StoryInfo{&group_index,&group_data,{}};
+    group_finish.story_additions={{"group_other",{nullptr,&group_other_data,{},&symbolic_catalogue,5}}};
+    const std::set<std::string> group_before{"world_ready","canonical_info","unrelated"};
+    auto group_first=group_before;group_first.insert(group_finish.give_info);
+    auto group_after=group_first;group_after.insert("group_other");
+    CHECK(tq::valid(group_finish)&&tq::group_result(group_finish)==tq::Kind::finish&&tq::transition(group_finish,granted(),done));
+    CHECK(tq::progress_before(group_finish,group_before)&&tq::progress_delta(group_finish,group_before,group_after));
+    CHECK(!tq::progress_delta(group_finish,group_before,group_first)&&!tq::progress_before(group_finish,group_after));
+    auto group_progress=group_finish;group_progress.kind=tq::Kind::progress;group_progress.completion.additional.push_back("not_yet");
+    CHECK(tq::valid(group_progress)&&tq::group_result(group_progress)==tq::Kind::progress&&tq::transition(group_progress,granted(),granted()));
+    CHECK(tq::terminal_info_readback(group_progress,[&](const std::string& f){return bool(group_after.count(f));})&&tq::progress_delta(group_progress,group_before,group_after));
+    CHECK(!tq::transition(group_progress,granted(),done));
+    auto grouped_fail=cancel;grouped_fail.failure.additional={"group_other"};
+    grouped_fail.conjunction_source=group_finish.conjunction_source;grouped_fail.story_additions=group_finish.story_additions;
+    auto grouped_fail_after=group_before;grouped_fail_after.insert(cancel.give_info);grouped_fail_after.insert("group_other");
+    CHECK(tq::valid(grouped_fail)&&tq::group_result(grouped_fail)==tq::Kind::fail&&tq::progress_delta(grouped_fail,group_before,grouped_fail_after));
+    CHECK(tq::transition(grouped_fail,granted(),cancelled)&&!tq::transition(grouped_fail,granted(),done));
+    auto grouped_output=group_finish;grouped_output.signals=outcome_finish.signals;grouped_output.outcome_source=outcome_finish.outcome_source;
+    auto grouped_output_after=group_after;grouped_output_after.insert("next_story");
+    CHECK(tq::valid(grouped_output)&&tq::progress_delta(grouped_output,group_before,grouped_output_after));
+    CHECK(!tq::progress_delta(grouped_output,group_before,group_after));
+    auto wrong_group=group_finish;wrong_group.completion.held={"group_other"};CHECK(!tq::valid(wrong_group));
+    wrong_group=group_finish;wrong_group.fail_info="unrelated_cancel";wrong_group.story_additions.front().flag="unrelated_cancel";CHECK(!tq::valid(wrong_group));
+    wrong_group=group_finish;wrong_group.kind=tq::Kind::progress;CHECK(!tq::valid(wrong_group));
+    wrong_group=group_finish;wrong_group.siblings={{old_key,"group_other"}};CHECK(!tq::valid(wrong_group));
+    wrong_group=group_finish;wrong_group.reward=tq::MintReward{"unreviewed_money",100};CHECK(!tq::valid(wrong_group));
+    wrong_group=group_finish;wrong_group.conjunction_source->data=&group_other_data;CHECK(!tq::same_definition(group_finish,wrong_group));
     // Original stock failure is itself an AND, with priority over success.
     // A prior held cancellation flag is not an already-failed task.
     auto cancel_all=cancel;cancel_all.failure.additional={"cancel_last"};
@@ -399,6 +430,29 @@ int main(){
     tq::Gate incomplete_multi;multi_offer=incomplete_multi.publish(multi_visit,now);CHECK(multi_offer);
     multi_receipt=incomplete_multi.take(multi_offer->token,multi_visit,now);CHECK(multi_receipt&&incomplete_multi.prepare_progress(*multi_receipt,narrative_before));
     CHECK(!incomplete_multi.confirm_progress(*multi_receipt,scope,absent_task_vector,bags,multi_partial)&&incomplete_multi.poisoned());
+    // The full multi-condition receipt is mandatory even for a terminal
+    // stock task with no extra output. A partial write poisons the gate.
+    const tq::Snapshot grouped_visit{scope,group_finish,granted(),bags};
+    tq::Gate compound_gate;auto compound_offer=compound_gate.publish(grouped_visit,now);CHECK(compound_offer);
+    auto compound_receipt=compound_gate.take(compound_offer->token,grouped_visit,now);CHECK(compound_receipt&&compound_gate.prepare_progress(*compound_receipt,group_before));
+    CHECK(compound_gate.confirm_progress(*compound_receipt,scope,done,bags,group_after));
+    CHECK(compound_gate.finish(*compound_receipt,scope,done,bags)&&!compound_gate.take(compound_offer->token,grouped_visit,now));
+    tq::Gate incomplete_group;compound_offer=incomplete_group.publish(grouped_visit,now);CHECK(compound_offer);
+    compound_receipt=incomplete_group.take(compound_offer->token,grouped_visit,now);CHECK(compound_receipt&&incomplete_group.prepare_progress(*compound_receipt,group_before));
+    CHECK(!incomplete_group.confirm_progress(*compound_receipt,scope,done,bags,group_first)&&incomplete_group.poisoned());
+    const tq::Snapshot grouped_output_visit{scope,grouped_output,granted(),bags};
+    tq::Gate output_group_gate;compound_offer=output_group_gate.publish(grouped_output_visit,now);CHECK(compound_offer);
+    compound_receipt=output_group_gate.take(compound_offer->token,grouped_output_visit,now);CHECK(compound_receipt&&output_group_gate.prepare_progress(*compound_receipt,group_before));
+    CHECK(output_group_gate.confirm_progress(*compound_receipt,scope,done,bags,grouped_output_after)&&output_group_gate.finish(*compound_receipt,scope,done,bags));
+    const tq::Snapshot grouped_failure_visit{scope,grouped_fail,granted(),bags};
+    tq::Gate grouped_failure_gate;compound_offer=grouped_failure_gate.publish(grouped_failure_visit,now);CHECK(compound_offer);
+    compound_receipt=grouped_failure_gate.take(compound_offer->token,grouped_failure_visit,now);CHECK(compound_receipt&&grouped_failure_gate.prepare_progress(*compound_receipt,group_before));
+    CHECK(grouped_failure_gate.confirm_progress(*compound_receipt,scope,cancelled,bags,grouped_fail_after));
+    CHECK(!grouped_failure_gate.claim_reward(*compound_receipt,scope,cancelled,bags)&&grouped_failure_gate.finish(*compound_receipt,scope,cancelled,bags));
+    const tq::Snapshot grouped_step{scope,group_progress,granted(),bags};
+    tq::Gate grouped_progress_gate;compound_offer=grouped_progress_gate.publish(grouped_step,now);CHECK(compound_offer);
+    compound_receipt=grouped_progress_gate.take(compound_offer->token,grouped_step,now);CHECK(compound_receipt&&grouped_progress_gate.prepare_progress(*compound_receipt,group_before));
+    CHECK(grouped_progress_gate.confirm_progress(*compound_receipt,scope,granted(),bags,group_after)&&grouped_progress_gate.finish(*compound_receipt,scope,granted(),bags));
     tq::Snapshot step{scope,partial,granted(),bags};
     // An unchanged task journal alone is not a successful step.
     tq::Gate no_info;auto no_info_offer=no_info.publish(step,now);CHECK(no_info_offer);

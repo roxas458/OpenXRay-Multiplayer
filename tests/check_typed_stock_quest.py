@@ -75,7 +75,7 @@ def main():
     assert 'd.kind==Kind::fail?QuestPhase::failed:QuestPhase::completed' in portable
     assert 'failure_has(sibling.fail_info,sibling.failure,d.give_info)' in portable
     assert 'completion_last_missing(d.complete_info,d.completion,d.give_info)' in portable
-    assert 'a.fail_info,a.completion,a.icon,a.map,a.map_grant,a.failure,a.story_info,a.replacement,a.symbolic_effect,a.signals,a.outcome_source,a.story_additions)==std::tie(' in portable and 'b.fail_info,b.completion,b.icon,b.map,b.map_grant,b.failure,b.story_info,b.replacement,b.symbolic_effect,b.signals,b.outcome_source,b.story_additions)' in portable
+    assert 'a.fail_info,a.completion,a.icon,a.map,a.map_grant,a.failure,a.story_info,a.replacement,a.symbolic_effect,a.signals,a.outcome_source,a.story_additions,a.conjunction_source)==std::tie(' in portable and 'b.fail_info,b.completion,b.icon,b.map,b.map_grant,b.failure,b.story_info,b.replacement,b.symbolic_effect,b.signals,b.outcome_source,b.story_additions,b.conjunction_source)' in portable
     assert 'c.held.size()==c.additional.size()' in portable
     assert 'completion_overlaps(sibling.complete_info,sibling.completion,d.complete_info,d.completion)' in portable
     old=native[native.index('Status commit('):native.index('bool conversation_active()')]

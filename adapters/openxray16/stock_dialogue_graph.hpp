@@ -160,7 +160,7 @@ inline bool valid(const Frame& f){
             if(d.reward&&!n->next.empty())return false;
             continue;
         }
-        if(d.kind==tq::Kind::story_sequence){
+        if(d.kind==tq::Kind::story_sequence||d.conjunction_source){
             if(n->info.empty()||d.give_info!=n->info||!n->disable.empty()||!n->action.empty()||
                d.story_additions.size()!=n->more_info.size())return false;
             for(std::size_t i=0;i<n->more_info.size();++i)if(d.story_additions[i].flag!=n->more_info[i])return false;

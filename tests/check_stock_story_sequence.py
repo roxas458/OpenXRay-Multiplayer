@@ -26,7 +26,7 @@ derive=native[native.index('std::optional<Definition> derive_story_sequence('):n
 ordered(derive,'derive_info(','Kind::story','for(const auto& flag:additional)','derive_info(','Kind::story','story_additions.push_back','Kind::story_sequence','compatible(')
 execute=native[native.index('Status execute('):native.index('bool journal_unchanged(')]
 ordered(execute,'before_sequence_info=canonical_info_rows(*story)','gate().prepare_progress','EffectWindow effect','story->OnReceiveInfo(flag.c_str())',
-        'metadata::exact_info_append(*expected,*actual','story_roots_unchanged(d,*intermediate,*story)','apply(d.give_info,*d.story_info)','apply(addition.flag,addition.source)','expected_sequence_info=','canonical_info_rows(*story)==expected_sequence_info','gate().confirm_progress','gate().finish')
+        'metadata::exact_info_append(*expected,*actual','story_roots_unchanged(d,*intermediate,*story)','apply(d.give_info,*primary_source)','apply(addition.flag,addition.source)','expected_sequence_info=','canonical_info_rows(*story)==expected_sequence_info','gate().confirm_progress','gate().finish')
 assert 'current_story_additions(d)' in execute and 'stock_story_queue_idle(*story)' in execute
 assert 'if(started)' in execute and 'quarantine(receipt)' in execute
 assert 'multi_receipt' in read('tests/typed_stock_quest.cpp')
