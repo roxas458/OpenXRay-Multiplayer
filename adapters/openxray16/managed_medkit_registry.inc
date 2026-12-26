@@ -372,7 +372,7 @@ bool managed_jacket_skin_preflight(const Handle& h,const Lease& lease,const pers
     try{
         ok=r->managed->ruck->visit_passive_jacket([&](const auto& e){return exact_supply(*r,e);},
             [&](const auto& e,const auto& t,const auto& b){return owned_supply(*r,e,t,b);},
-            [&](auto& jacket,const auto& child,u16 logical){return proved=r->participant->jacket_skin_preflight(jacket,child,logical,inverse_fault);})&&
+            [&](auto& jacket,const auto& child,u16 logical,const auto& slot){return proved=r->participant->jacket_skin_preflight(jacket,child,logical,slot,inverse_fault);})&&
             complete_supply_scene(*r)&&r->managed->role_life.mark().same(owner);
     }catch(...){}
     if(inverse_fault||(proved&&!ok))pending_inventory::managed_equipment_postcondition_fault(*admitted,owner);

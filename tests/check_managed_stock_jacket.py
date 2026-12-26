@@ -61,22 +61,28 @@ resources=read('adapters/openxray16/native_host_resources.inc')
 probe=resources[resources.index('bool HostParticipant::jacket_skin_preflight('):resources.index('bool HostParticipant::close_resources()')]
 ordered(probe,'resources_intact()','active_body_intact()','body_native_exact(step)','ItemFromSlot(OUTFIT_SLOT)','jacket.object().H_Parent()!=actor_',
         'getTeamSection(a.g_Team())','jacket.armor_skin(child,logical)','FS.exist','original_name=a.NameVisual','inverse_exact','a.GetCForm()==original_form',
-        'renderer->model_Create(name->c_str())','if(visual==original){visual=nullptr;return false;}','model_intact','LL_BoneCount()!=original_rig->LL_BoneCount()',
+        'auto unwear=','slot_change(false)','return_original_jacket_skin()','renderer->model_Create(name->c_str())','if(visual==original||visual==jacket.model_){visual=nullptr;return false;}','model_intact','LL_BoneCount()!=original_rig->LL_BoneCount()',
         'LL_BoneName_dbg(n)','GetParentID()!=original_rig','PreparedView::rig','jacket.audit_stock_armor(child,logical,*k)','PreparedView::idle',
+        'std::make_unique<Resources::RetainedJacketSkin>','retained->model=original;retained->form=original_form',
         'auto restore=','a.SetCForm(original_form);a.renderable.visual=original;a.NameVisual=original_name','reset_callback()','xr_delete(staged)','struct Restore',
         'borrowed=true;a.renderable.visual=visual;a.NameVisual=next_name','a.SetCallbacks()','xr_new<CCF_Skeleton>','a.SetCForm(staged)','staged->OXRMP_PrepareHostOwned(&a)',
-        'body_native_exact(current)&&current==step','inverse_fault=!inverse_exact();return proved&&!inverse_fault')
+        'body_native_exact(current)&&current==step','r.name.swap(retained->name);r.model=visual;r.form=staged',
+        'r.retained_jacket_skin=std::move(retained)','visual=nullptr;staged=nullptr;borrowed=false','resources_intact()&&slot_change(true)',
+        'a.GetOutfit()==static_cast<CCustomOutfit*>(&jacket)','jacket.worn_rig_==k','jacket.worn_entity_==&child','jacket.exact(child,logical)==before',
+        'body_native_exact(current)&&current==step','inverse_fault=!unwear();return wore&&!inverse_fault')
 assert 'ChangeVisual(' not in probe and 'ApplySkinModel(' not in probe and 'SetDefaultVisualOutfit(' not in probe
-ordered(ruck,'visit_passive_jacket','before->outfit||before->hand||before->detector','owned(*u.entity,*u.ticket,u.born.mark())','visit(*jacket,*entity,logical)',
-        'retained.ticket->same(ticket)','*after==*before')
+ordered(ruck,'visit_passive_jacket','before->outfit||before->hand||before->detector','owned(*u.entity,*u.ticket,u.born.mark())',
+        'const JacketSlotChange slot=','equip?entered:!entered||left','current.born.mark().same(birth)','current.ticket->same(ticket)',
+        'owned(*current.entity,*current.ticket,birth)','change_native_outfit(at,equip,*row,actual)','if(equip)entered=true;else left=true',
+        'visit(*jacket,*entity,logical,slot)','!entered||!left','retained.ticket->same(ticket)','*after==*before')
 reg=read('adapters/openxray16/managed_medkit_registry.inc')
 pre=reg[reg.index('bool managed_jacket_skin_preflight('):reg.index('bool managed_echo_active_ready(')]
 ordered(pre,'managed_action_context()','managed_world_drop_blocked()','projectiles.pending()','melee.pending()','zones.pending()',
-        'verified_managed_motion_scope','acknowledged_motion','complete_supply_scene','visit_passive_jacket','jacket_skin_preflight(jacket,child,logical,inverse_fault)',
+        'verified_managed_motion_scope','acknowledged_motion','complete_supply_scene','visit_passive_jacket','jacket_skin_preflight(jacket,child,logical,slot,inverse_fault)',
         'inverse_fault||(proved&&!ok)','managed_equipment_postcondition_fault')
 assert 'managed_jacket_skin_preflight(' not in reg[reg.index('void managed_action_frame('):]
 assert 'state.outfit||(state.detector&&state.hand)' in policy
-print('MANAGED_STOCK_JACKET_RIG_SOURCE_OK actual original armor table/getters and reversible same-body native skin/CForm preflight, no activation or game hit')
+print('MANAGED_STOCK_JACKET_RIG_SOURCE_OK actual original armor table/getters and retained same-body native skin/CForm plus same-child stock outfit slot inverse; no live activation or game hit')
 # The native body proof really is independent of the currently chosen visual
 # and CForm. It pins the same registered ODE owner and its actual geoms/index;
 # only the original full resource witness is recomputed after the inverse.
@@ -93,6 +99,24 @@ assert callbacks.count('.set_callback(')==4 and 'm_spine=' not in callbacks and 
 collidable=(a.engine/'src/xrEngine/ICollidable.h').read_text(encoding='utf-8-sig')
 assert 'void SetCForm(ICollisionForm* cform) override { CForm = cform; }' in collidable
 collide=(a.engine/'src/xrEngine/xr_collide_form.h').read_text(encoding='utf-8-sig');assert 'virtual ~ICollisionForm() = default;' in collide
+native_inventory=(stock/'InventoryOwner.cpp').read_text(encoding='utf-8-sig')
+assert 'return smart_cast<CCustomOutfit*>(inventory().ItemFromSlot(OUTFIT_SLOT));' in native_inventory
+inverse=resources[resources.index('bool HostParticipant::return_original_jacket_skin()'):resources.index('bool HostParticipant::jacket_skin_preflight(')]
+ordered(inverse,'retained_jacket_skin','a.GetOutfit()||!base_dormant()','a.GetDefaultVisualOutfit()!=old.default_name',
+        'const BoneCallback look[]','bone.callback_param()!=actor_','old.form->Owner()','a.SetCForm(old.form);a.renderable.visual=old.model;a.NameVisual=old.native_name',
+        'std::swap(r.form,old.form);std::swap(r.model,old.model);r.name.swap(old.name);old.returned=true',
+        'xr_delete(old.form)','candidate_callbacks(*k,*anim,true)','reset_callback()','LL_CloseCycle','model_Delete(old.model)',
+        'if(old.model)return false;','r.retained_jacket_skin.reset();return true;')
+assert 'if(r.retained_jacket_skin&&!resource_busy_)return false;' in resources
+refresh=resources[resources.index('bool HostParticipant::refresh_resources()'):resources.index('bool HostParticipant::return_original_jacket_skin()')]
+assert 'if(r.retained_jacket_skin)return false;' in refresh
+observe=body[body.index('HostParticipant::observe_body('):body.index('HostParticipant::private_weapon_accuracy(')]
+assert 'resource_busy_||resources_->retained_jacket_skin' in observe
+teardown=resources[resources.index('bool HostParticipant::close_resources()'):]
+ordered(teardown,'if(r.retained_jacket_skin&&!return_original_jacket_skin())return false;',
+        'a.SetCForm(nullptr);xr_delete(r.form)','model_Delete(a.renderable.visual)')
+retire=read('adapters/openxray16/managed_ruck_registry.inc')
+ordered(retire,'bool retire_ruck','bag.unlink','p->ruck_=nullptr')
 print('MANAGED_STOCK_JACKET_INVERSE_SOURCE_OK actual owner solver proof independent from staged rig/form, stock look callbacks only modify candidate bone rows, original pointer restored before native teardown')
 
 # Actually transform the pinned source in memory. The entire native armor

@@ -28,6 +28,14 @@ struct HostParticipant::Resources {
     bool previous_invisible{},complete{};
     std::array<u16,12> rig{};
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    // The existing actor skin and CForm remain independently owned while
+    // an exact native jacket slot borrows an alternate actual installed rig.
+    // Not a replacement of the physical owner, default skin or controller.
+    struct RetainedJacketSkin {
+        IRenderVisual* model{};CCF_Skeleton* form{};
+        std::string name;shared_str native_name,default_name;bool returned{};
+    };
+    std::unique_ptr<RetainedJacketSkin> retained_jacket_skin;
     managed_avatar::StockAnimation animation;
     managed_avatar::LandingTrack landing;
     std::optional<managed_avatar::LandingContact> landing_contact;
@@ -153,6 +161,9 @@ bool HostParticipant::resources_intact()const noexcept{
         bool physical=movement&&movement->host_resource_dormant(&a,a.Position());Fvector resource_foot=a.Position();
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
         if(active_body_bound_){physical=active_body_intact();resource_foot=r.foot;}
+        // A failed native outfit inverse is not a new gameplay rig. Only
+        // the synchronous owner transaction may hold this retained pair.
+        if(r.retained_jacket_skin&&!resource_busy_)return false;
 #endif
         if(!OXRMP_host_resource_world_exact(r.world,&level->ObjectSpace,&level->Objects)||
            !guest_actor::body_config::current_local(r.config)||!actual_host_foot(*level,resource_foot)||!actual_host_foot(*level,a.Position())||
@@ -183,6 +194,10 @@ std::optional<lifetime::Mark> HostParticipant::controller_resource_witness()cons
 bool HostParticipant::refresh_resources(){
     if(!resources_||!resources_->complete||resource_busy_||!base_dormant())return false;
     auto* level=anchor();auto& r=*resources_;auto& a=*actor_;
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    // Never advance native pose/position after a faulted outfit inverse.
+    if(r.retained_jacket_skin)return false;
+#endif
     if(!level||!OXRMP_host_resource_world_exact(r.world,&level->ObjectSpace,&level->Objects)||!a.character_physics_support()||
        !r.location||a.m_ai_location!=r.location||!r.form||a.GetCForm()!=r.form||!r.model||a.Visual()!=r.model||r.renderer!=GEnv.Render||
        !actual_host_foot(*level,a.Position()))return false;
@@ -201,13 +216,72 @@ bool HostParticipant::refresh_resources(){
     return guest_actor::PreparedView::finite_rig(*k)&&r.form->OXRMP_PrepareHostOwned(&a)&&resources_intact();
 }
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
-// Exact reversible skin/CForm resource preflight for the SAME existing
-// private native CActor and carried stock novice jacket. No network
-// capability uses this yet: until the full stock condition/wear transaction
-// is enabled, this preflight ALWAYS restores the old body, never wears it.
-bool HostParticipant::jacket_skin_preflight(managed_supply::LocalJacket& jacket,const CSE_ALifeItem& child,u16 logical,bool& inverse_fault){
+// Restore the independently retained original actual skin/form only after
+// the SAME native jacket slot has been removed. The alternate rig can
+// never die while its actual stock armor table borrows it.
+bool HostParticipant::return_original_jacket_skin()noexcept{
+    if(!resources_||!resources_->retained_jacket_skin)return true;
+    try{
+        auto& r=*resources_;auto& a=*actor_;auto& old=*r.retained_jacket_skin;
+        if(!resource_busy_||thread_!=std::this_thread::get_id()||r.renderer!=GEnv.Render||g_bRendering||
+           a.GetOutfit()||!base_dormant()||!r.model||!r.form||a.Visual()!=r.model||a.GetCForm()!=r.form||
+           !a.NameVisual.c_str()||r.name!=a.NameVisual.c_str()||a.GetDefaultVisualOutfit()!=old.default_name||
+           r.form->Owner()!=static_cast<IGameObject*>(&a)||!old.native_name.c_str())return false;
+        const auto candidate_callbacks=[&](IKinematics& k,IKinematicsAnimated& anim,bool allow_cleared){
+            if(k.GetUpdateCallback()||k.GetUpdateCallbackParam()||anim.GetUpdateTracksCalback()||anim.GetBlendDestroyCallback()||
+               !guest_actor::PreparedView::finite_rig(k))return false;
+            const BoneCallback look[]{CActor::Spin0Callback,CActor::Spin1Callback,CActor::ShoulderCallback,CActor::HeadCallback};
+            for(u16 n=0;n<k.LL_BoneCount();++n){
+                auto& bone=k.LL_GetBoneInstance(n);bool owned=false;
+                for(unsigned j=0;j<4;++j)if(n==r.rig[j]){
+                    if(!(allow_cleared&&!bone.callback()&&!bone.callback_param())&&
+                       (bone.callback()!=look[j]||bone.callback_param()!=actor_||bone.callback_overwrite()))return false;
+                    owned=true;break;}
+                if(!owned&&(bone.callback()||bone.callback_param()))return false;
+            }
+            return true;
+        };
+        if(!old.returned){
+            if(!old.model||!old.form||old.model==r.model||old.form==r.form||
+               old.form->Owner()!=static_cast<IGameObject*>(&a)||old.name!=old.native_name.c_str())return false;
+            auto* candidate=r.model;auto* k=candidate->dcast_PKinematics();auto* anim=candidate->dcast_PKinematicsAnimated();
+            auto* original_rig=old.model->dcast_PKinematics();
+            if(!k||!anim||!original_rig||k->LL_BoneCount()!=original_rig->LL_BoneCount()||
+               !guest_actor::PreparedView::finite_rig(*original_rig)||!candidate_callbacks(*k,*anim,false))return false;
+            // All validations precede release. Return both actor and Resources
+            // pointers before retiring the candidate. Keep the original animation
+            // palette/callbacks, name and default outfit unchanged throughout.
+            a.SetCForm(old.form);a.renderable.visual=old.model;a.NameVisual=old.native_name;
+            std::swap(r.form,old.form);std::swap(r.model,old.model);r.name.swap(old.name);old.returned=true;
+        }
+        // Keep ownership of the detached candidate in Resources until its
+        // actual deletion completes (also on an exceptional/partial cleanup).
+        // A later exact teardown can retry only its remaining resources.
+        if(a.NameVisual!=old.native_name||r.model==old.model||r.form==old.form||
+           a.GetCForm()!=r.form||a.Visual()!=r.model)return false;
+        if(old.form){if(old.form->Owner()!=static_cast<IGameObject*>(&a))return false;xr_delete(old.form);}
+        if(old.model){
+            auto* k=old.model->dcast_PKinematics();auto* anim=old.model->dcast_PKinematicsAnimated();
+            if(!k||!anim||!candidate_callbacks(*k,*anim,true))return false;
+            for(u16 n=0;n<k->LL_BoneCount();++n)k->LL_GetBoneInstance(n).reset_callback();
+            k->Callback(nullptr,nullptr);anim->SetUpdateTracksCalback(nullptr);anim->SetBlendDestroyCallback(nullptr);
+            for(u16 part=0;part<MAX_PARTS;++part)anim->LL_CloseCycle(part,0xff);
+            r.renderer->model_Delete(old.model);
+            if(old.model)return false;
+        }
+        r.retained_jacket_skin.reset();return true;
+    }catch(...){return false;}
+}
+// Actual synchronous native resource + slot transaction on the exact
+// existing protected body. This private scope can now enter the real stock
+// OUTFIT_SLOT using the retained candidate model/CForm, prove GetOutfit and
+// the same native owner, then take the jacket off and restore the old rig.
+// No live action invokes it. No hit, save, animation publication or stock
+// gameplay callback can run while the temporary outfit is equipped.
+bool HostParticipant::jacket_skin_preflight(managed_supply::LocalJacket& jacket,const CSE_ALifeItem& child,u16 logical,
+        const std::function<bool(bool)>& slot,bool& inverse_fault){
     inverse_fault=false;auto* level=anchor();u64 step{};
-    if(!level||!level->game||!IsGameTypeSingle()||!actor_||actor_==g_actor||!actor_->g_Alive()||resource_busy_||
+    if(!slot||!level||!level->game||!IsGameTypeSingle()||!actor_||actor_==g_actor||!actor_->g_Alive()||resource_busy_||
        !resources_intact()||!active_body_intact()||!body_native_exact(step)||!ruck_||Device.Paused()||Device.dwPrecacheFrame||g_bRendering||
        !actor_->inventory().m_belt.empty()||actor_->inventory().GetActiveSlot()!=NO_ACTIVE_SLOT||
        actor_->inventory().ItemFromSlot(OUTFIT_SLOT)||actor_->inventory().ItemFromSlot(HELMET_SLOT)||actor_->inventory().ItemFromSlot(DETECTOR_SLOT)||
@@ -217,19 +291,35 @@ bool HostParticipant::jacket_skin_preflight(managed_supply::LocalJacket& jacket,
     // SP stock ApplySkinModel chooses the actual installed actor_visual
     // (no multiplayer TeamSection override). An unknown/custom skin is not
     // a guessed actor0 or generic OnChangeVisual callback.
-    if(!original_rig||!corpse_pose::native_rig::signature(*original_rig)||Game().getTeamSection(a.g_Team()))return false;
+    if(r.retained_jacket_skin||!original_rig||!corpse_pose::native_rig::signature(*original_rig)||Game().getTeamSection(a.g_Team()))return false;
     const auto name=jacket.armor_skin(child,logical);if(!name||name->empty()||FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$"))return false;
     string_path filename;if(!FS.exist(filename,"$game_meshes$",(*name+".ogf").c_str()))return false;
     const shared_str original_name=a.NameVisual,original_default=a.GetDefaultVisualOutfit();bool borrowed=false;
+    const auto before=jacket.exact(child,logical);if(!before||a.GetOutfit())return false;
     const auto inverse_exact=[&]()noexcept{
-        try{u64 current{};return a.GetCForm()==original_form&&a.Visual()==original&&a.NameVisual==original_name&&
-            a.GetDefaultVisualOutfit()==original_default&&body_native_exact(current)&&current==step&&resources_intact()&&jacket.exact(child,logical).has_value();}
+        try{u64 current{};return !r.retained_jacket_skin&&!a.GetOutfit()&&a.GetCForm()==original_form&&a.Visual()==original&&
+            a.NameVisual==original_name&&a.GetDefaultVisualOutfit()==original_default&&
+            body_native_exact(current)&&current==step&&resources_intact()&&jacket.exact(child,logical)==before;}
         catch(...){return false;}
+    };
+    auto slot_change=[&](bool equip)noexcept{try{return slot(equip);}catch(...){return false;}};
+    resource_busy_=true;struct Busy{bool& flag;~Busy(){flag=false;}} busy{resource_busy_};
+    auto unwear=[&]()noexcept{
+        // Never dispose of the borrowed skin if its actual jacket still
+        // occupies the native slot. Failure retains both resources and
+        // requires recovery; normal native teardown unlinks the bag first.
+        if(r.retained_jacket_skin){
+            if(a.GetOutfit()){
+                if(a.GetOutfit()!=static_cast<CCustomOutfit*>(&jacket)||!slot_change(false))return false;
+            }
+            if(!return_original_jacket_skin())return false;
+        }
+        return inverse_exact();
     };
     try{
         auto* renderer=r.renderer;IRenderVisual* visual=renderer->model_Create(name->c_str());
         // Never delete an unexpectedly aliased existing body model.
-        if(visual==original){visual=nullptr;return false;}
+        if(visual==original||visual==jacket.model_){visual=nullptr;return false;}
         struct ModelGuard{IRender* owner;IRenderVisual*& ptr;~ModelGuard(){if(ptr)owner->model_Delete(ptr);}} model_guard{renderer,visual};
         auto* k=visual?visual->dcast_PKinematics():nullptr;auto* anim=visual?visual->dcast_PKinematicsAnimated():nullptr;
         if(!visual||renderer!=GEnv.Render||!k||!anim||!managed_supply::jacket_native::model_intact(*visual)||
@@ -245,12 +335,13 @@ bool HostParticipant::jacket_skin_preflight(managed_supply::LocalJacket& jacket,
         k->CalculateBones_Invalidate();k->CalculateBones(TRUE);
         if(!guest_actor::PreparedView::finite_rig(*k)||!resources_intact()||!jacket.exact(child,logical))return false;
         const shared_str next_name(name->c_str());
+        // All fallible retained-skin allocation precedes the pointer swap.
+        auto retained=std::make_unique<Resources::RetainedJacketSkin>();
+        retained->model=original;retained->form=original_form;retained->name=*name;
+        retained->native_name=original_name;retained->default_name=original_default;
         CCF_Skeleton* staged=nullptr;bool proved=false;
-        resource_busy_=true;struct Busy{bool& flag;~Busy(){flag=false;}} busy{resource_busy_};
         auto restore=[&]()noexcept{
-            // Return the previous exact object/form pointers BEFORE deleting
-            // candidate resources. Never retire the old original rig's look
-            // callbacks or touch its current animation palette.
+            // Early candidate failure, before committing Resources ownership.
             if(borrowed){
                 a.SetCForm(original_form);a.renderable.visual=original;a.NameVisual=original_name;
                 for(u16 n=0;n<k->LL_BoneCount();++n)k->LL_GetBoneInstance(n).reset_callback();
@@ -261,9 +352,6 @@ bool HostParticipant::jacket_skin_preflight(managed_supply::LocalJacket& jacket,
         };
         {
             struct Restore{decltype(restore)& fn;~Restore(){fn();}} scoped{restore};
-            // Same owner thread, physics idle, no generic OnChangeVisual,
-            // no publication, renderer or gameplay callback between these
-            // two pointer swaps. The original CForm/model remains alive.
             borrowed=true;a.renderable.visual=visual;a.NameVisual=next_name;
             a.SetCallbacks();k->CalculateBones_Invalidate();k->CalculateBones(TRUE);
             if(guest_actor::PreparedView::finite_rig(*k)){
@@ -271,11 +359,26 @@ bool HostParticipant::jacket_skin_preflight(managed_supply::LocalJacket& jacket,
                 u64 current{};proved=staged&&staged->OXRMP_PrepareHostOwned(&a)&&a.GetCForm()==staged&&a.Visual()==visual&&
                     body_native_exact(current)&&current==step&&a.GetDefaultVisualOutfit()==original_default;
             }
+            if(proved){
+                // Adopt the actual candidate into Resources; keep the exact
+                // original independently owned until the real slot inverse.
+                r.name.swap(retained->name);r.model=visual;r.form=staged;
+                r.retained_jacket_skin=std::move(retained);
+                visual=nullptr;staged=nullptr;borrowed=false;
+            }
         }
-        // Exact inverse plus unchanged original native identity, slot, stock
-        // body step and wear. This result cannot claim a new armor state.
-        inverse_fault=!inverse_exact();return proved&&!inverse_fault;
-    }catch(...){if(borrowed)inverse_fault=!inverse_exact();return false;}
+        if(!proved){inverse_fault=!inverse_exact();return false;}
+        bool wore=false;
+        if(resources_intact()&&slot_change(true)){
+            u64 current{};
+            // Genuine stock inventory accessor resolves the same item, and
+            // the actual native jacket verifies its retained stock bone table.
+            wore=a.GetOutfit()==static_cast<CCustomOutfit*>(&jacket)&&jacket.worn_rig_==k&&
+                jacket.worn_entity_==&child&&jacket.exact(child,logical)==before&&resources_intact()&&
+                body_native_exact(current)&&current==step;
+        }
+        inverse_fault=!unwear();return wore&&!inverse_fault;
+    }catch(...){inverse_fault=!unwear();return false;}
 }
 #endif
 bool HostParticipant::close_resources()noexcept{
@@ -291,6 +394,12 @@ bool HostParticipant::close_resources()noexcept{
         if(!movement||!body||(r.movement&&r.movement!=movement)||body->b_exist||body->get_body()||body->dSpace()||
             body->is_active()||body->GetSpatialData().node_ptr)return false;}
     resource_busy_=true;struct Busy{bool& active;~Busy(){active=false;}} busy{resource_busy_};
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    // If an impossible scoped inverse was faulted, the exact native bag
+    // teardown has already removed its outfit slot. Release the retained
+    // candidate before deleting the original resource pair.
+    if(r.retained_jacket_skin&&!return_original_jacket_skin())return false;
+#endif
     if(r.form){if(a.GetCForm()!=r.form||r.form->Owner()!=static_cast<IGameObject*>(&a))return false;a.SetCForm(nullptr);xr_delete(r.form);}
     if(r.model){
         if(r.renderer!=GEnv.Render||a.Visual()!=r.model||!a.NameVisual.c_str()||r.name!=a.NameVisual.c_str())return false;

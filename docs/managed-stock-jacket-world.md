@@ -91,8 +91,8 @@ preflight scope rejects pending damage, medicine, world custody or other
 transactions; uncertain resource inverses are faulted rather than silently
 accepted. Unsupported armor recipes and rigs are refused.
 
-This preflight does **not** enter `OUTFIT_SLOT` or apply a hit, is deliberately
-not dispatched through gameplay OV11, and is not a user-visible armor state.
+The initial rig-only probe did not enter `OUTFIT_SLOT` or apply a hit. It was
+not dispatched through gameplay OV11 and was not a user-visible armor state.
 The current native guest condition/damage lanes still assume no outfit and
 must be updated together to settle actual stock `HitOutfitEffect` and exact
 native/CSE wear, retain every durable condition field and handle all admitted
@@ -129,9 +129,17 @@ real admitted full-bag readback. An abandoned or uncertain receipt prevents
 checkpoint capture, but teardown can still release the genuine native item.
 
 **Not yet activated:** the public managed profile still rejects `State.outfit`,
-no action callback calls the slot or wear window, and no new network capability
-is advertised. A future complete owner-frame equip must retain/invert the
-actual body skin/CForm, coordinate every supported `ConditionHit` before/after
-receipt and physiology/stamina/carry effects, and restore an actual worn slot
-when loading an admitted group. The present code cannot mark a guest equipped
+no live action callback calls the slot or wear window, and no new network
+capability is advertised. The private exact owner visit now retains the original
+model/CForm in HostParticipant resources, installs the genuine candidate in the
+same physical actor, enters the stock outfit slot on that exact same native
+child, checks the original stock GetOutfit accessor and its loaded table, then
+removes that slot before restoring the original model and CForm. The full
+passive bag and owner/child receipts must match after the synchronous inverse.
+A failed inverse retains both resource pairs and refuses a live resource witness
+when the scope closes; native teardown unlinks the jacket before releasing either
+rig. This is a private transaction prerequisite, not persisted active armor.
+A future complete owner-frame equip must coordinate every supported
+`ConditionHit` before/after receipt and physiology/stamina/carry effects, and
+restore an actual worn slot when loading an admitted group. The present code cannot mark a guest equipped
 or pretend armor immunity.

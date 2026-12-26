@@ -867,7 +867,8 @@ public:
     // passive owned item. No unowned item, profile-only row, guessed model,
     // generic stock inventory event or public slot is exposed. Verify the
     // whole bag and the exact native child again after its synchronous inverse.
-    using JacketVisit=std::function<bool(LocalJacket&,const CSE_ALifeItem&,u16)>;
+    using JacketSlotChange=std::function<bool(bool)>;
+    using JacketVisit=std::function<bool(LocalJacket&,const CSE_ALifeItem&,u16,const JacketSlotChange&)>;
     bool visit_passive_jacket(const Exact& actual,const Own& owned,const JacketVisit& visit){
         if(!actual||!owned||!visit||pending_||world_drop::journal().blocked()||world_pickup::journal().blocked()||
            npc_handoff::journal().blocked()||reload::journal().blocked())return false;
@@ -878,7 +879,21 @@ public:
         if(!jacket||!u.ticket||!actual(*u.entity)||!owned(*u.entity,*u.ticket,u.born.mark()))return false;
         const auto logical=u.logical;const auto bag=identity_.mark(),birth=u.born.mark();const auto ticket=*u.ticket;
         const auto* entity=u.entity.get();const auto id=entity->ID;
-        if(!visit(*jacket,*entity,logical)||!bag.alive()||!birth.alive()||at>=units_.size()||pending_)return false;
+        const auto row=jacket_exact(*u.local,*entity,logical);if(!row)return false;
+        bool entered=false,left=false;
+        const JacketSlotChange slot=[&](bool equip){
+            // Only this one owner visit may move this exact native child.
+            // No second equip, and no "success" after an invalid owner/birth.
+            if((equip?entered:!entered||left)||!identity_.mark().same(bag)||!birth.alive()||at>=units_.size()||pending_)return false;
+            auto& current=units_[at];
+            if(current.entity.get()!=entity||current.entity->ID!=id||current.logical!=logical||!current.born.mark().same(birth)||
+               !current.ticket||!current.ticket->same(ticket)||dynamic_cast<LocalJacket*>(current.local.get())!=jacket||
+               !actual(*current.entity)||!owned(*current.entity,*current.ticket,birth))return false;
+            if(!change_native_outfit(at,equip,*row,actual))return false;
+            if(equip)entered=true;else left=true;
+            return true;
+        };
+        if(!visit(*jacket,*entity,logical,slot)||!entered||!left||!bag.alive()||!birth.alive()||at>=units_.size()||pending_)return false;
         const auto& retained=units_[at];
         if(!retained.entity||retained.entity.get()!=entity||retained.entity->ID!=id||retained.logical!=logical||!retained.born.mark().same(birth)||
            !retained.ticket||!retained.ticket->same(ticket)||dynamic_cast<const LocalJacket*>(retained.local.get())!=jacket||

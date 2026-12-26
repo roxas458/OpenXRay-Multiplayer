@@ -16,6 +16,7 @@ namespace oxrmp::managed_consumable {struct Recipe;}
 #endif
 #include <thread>
 #include <array>
+#include <functional>
 class CActor;
 class CSE_Abstract;
 class CSE_ALifeCreatureActor;
@@ -74,7 +75,8 @@ class HostParticipant final {
     struct ActiveSample {companion_input::BodyPose body;std::int16_t pitch;std::uint64_t step;double path_distance;std::optional<managed_avatar::Frame> rig;};
     std::optional<ActiveSample> active_sample_;
     bool activate_body(const lifetime::Mark& managed_role);
-    bool jacket_skin_preflight(managed_supply::LocalJacket&,const CSE_ALifeItem&,u16,bool& inverse_fault);
+    bool jacket_skin_preflight(managed_supply::LocalJacket&,const CSE_ALifeItem&,u16,const std::function<bool(bool)>& slot,bool& inverse_fault);
+    bool return_original_jacket_skin()noexcept;
     bool apply_static_impact(u64 after,u64 step,bool eligible);
     bool medkit_condition(bool continuation=false)const noexcept;
     bool apply_managed_medkit_health(float amount,bool continuation=false);
