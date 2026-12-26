@@ -29,7 +29,9 @@ assert 'wound->AddHit(mw::value(row.size_bits[type]),kind)' in native
 assert 'if(GodMode()){' in native and 'if(metabolism&&psActorFlags.test(AF_GODMODE_RT))' in native and 'SetConditionDeltaTime(seconds);UpdateSatiety();SetConditionDeltaTime(0.f);' in native
 tick=native[native.index('bool CActorCondition::OXRMP_TickWounds'):native.index('namespace oxrmp::native_guest')]
 assert tick.index('CEntityCondition::UpdateHealth();')<tick.index('CEntityCondition::UpdateWounds();')<tick.index('OXRMP_CommitHealthPowerDeltas();')
-assert 'if(step==wound_clock_step_)return true;' in native and 'step<wound_clock_step_' in native and 'game_time<wound_clock_game_' in native and 'elapsed>5000' in native
+assert 'if(step==wound_clock_step_)' in native and 'managed_clock_change::current_step(wound_clock_step_,wound_clock_game_,step,game_time)' in native
+assert 'step<wound_clock_step_' in native and 'game_time<wound_clock_game_' in native and 'elapsed>5000' in native
+assert native.index('if(step<wound_clock_step_||game_time<wound_clock_game_)return false;')<native.index('if(step==wound_clock_step_)')
 assert 'level->GetGameTime()' in native and 'body_native_exact(actual)' in native
 assert 'CEntityCondition::UpdateCondition(' not in native and 'CActor::Hit(' not in native and 'AddWound(' not in native
 registry=(root/'adapters/openxray16/native_guest_registry.hpp').read_text()

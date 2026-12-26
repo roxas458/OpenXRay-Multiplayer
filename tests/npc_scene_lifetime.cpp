@@ -1,4 +1,5 @@
 #include "oxrmp/scene_motion.hpp"
+#include "oxrmp/scene_render_schedule.hpp"
 #include <chrono>
 #include <cstdio>
 
@@ -127,5 +128,37 @@ int main() {
     CHECK(burst.accept(5,{{2,0,0},tau/4,0},t+milliseconds(154))&&burst.moving(t+milliseconds(155))); // yaw-only new target still settling displacement
     CHECK(burst.accept(6,{{10,0,0},0,0},t+milliseconds(156))&&!burst.moving(t+milliseconds(157))); // actual teleport snaps
     CHECK(burst.sample(t+milliseconds(157)).metres[0]==10.f);
+    // Actual renderer lanes all have high demand. Each gets the first two
+    // real allocation opportunities in turn, not starvation behind props.
+    RenderSchedule schedule;std::array<unsigned,render_lanes.size()> allocations{};
+    for(std::uint32_t frame=1;frame<=render_lanes.size();++frame){
+        const auto order=schedule.frame(frame);std::array<bool,render_lanes.size()> visited{};
+        CHECK(order.front()==render_lanes[frame-1]&&schedule.created()==0);
+        for(const auto lane:order){const auto index=std::size_t(lane);CHECK(!visited[index]);visited[index]=true;
+            while(schedule.created()<2){++schedule.created();++allocations[index];}}
+        CHECK(schedule.created()==2&&schedule.frame(frame)==order&&schedule.created()==2);
+    }
+    for(const auto count:allocations)CHECK(count==2);
+    schedule.reset();CHECK(schedule.frame(std::uint32_t(render_lanes.size())).front()==RenderLane::living&&schedule.created()==2);
+    CHECK(schedule.frame(std::uint32_t(render_lanes.size()+1)).front()==RenderLane::host&&schedule.created()==0);
+    // Unknown root/partial asset listing may not publish its prefix or
+    // permanently poison the same canonical model's bounded retries.
+    LocalModelCatalog catalog;unsigned scans=0;bool monsters_available=false,additional=false;
+    const auto actor_model=model_id("actors/fixture_npc"),mutant_model=model_id("monsters/fixture_mutant"),later_model=model_id("monsters/later");
+    const auto scan=[&](const char* root,const auto& offer){++scans;
+        if(std::string_view(root)=="actors\\")return offer("fixture_npc.OGF")&&offer("../not_a_model.ogf");
+        if(!monsters_available)return false;
+        return offer("fixture_mutant.ogf")&&(!additional||offer("later.ogf"));};
+    CHECK(catalog.get(actor_model,t,scan).empty()&&!catalog.built()&&scans==2);
+    monsters_available=true;CHECK(catalog.get(actor_model,t+seconds(1),scan).empty()&&scans==2);
+    CHECK(catalog.get(actor_model,t+seconds(2),scan)=="actors\\fixture_npc"&&catalog.built()&&scans==4);
+    CHECK(catalog.get(mutant_model,t+seconds(2),scan)=="monsters\\fixture_mutant"&&scans==4);
+    CHECK(catalog.get(later_model,t+seconds(3),scan).empty()&&scans==4);
+    additional=true;CHECK(catalog.get(later_model,t+seconds(12),scan)=="monsters\\later"&&scans==6);
+    catalog.clear();const auto overflow=[&](const char*,const auto& offer){
+        for(std::size_t i=0;i<=LocalModelCatalog::max_entries_per_root;++i)if(!offer("fixture_npc.ogf"))return false;
+        return true;};
+    CHECK(catalog.get(actor_model,t+seconds(20),overflow).empty()&&!catalog.built());
+    CHECK(catalog.get(actor_model,t+seconds(22),scan)=="actors\\fixture_npc"&&catalog.built());
     return 0;
 }

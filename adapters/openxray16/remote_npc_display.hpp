@@ -3,6 +3,7 @@
 // script, hitbox, AI, Level.Objects registration, control entity or stock spawn.
 #include "oxrmp/endpoint.hpp"
 #include "oxrmp/scene_motion.hpp"
+#include "oxrmp/scene_render_schedule.hpp"
 #include "visual_overlay_native.hpp"
 #include "native_creature_cycle.hpp"
 #include "corpse_rig_native.hpp"
@@ -36,29 +37,22 @@
 namespace oxrmp::remote_npc_display {
 using Clock=std::chrono::steady_clock;
 class Models final {
-    std::map<std::uint64_t,std::string> files_;
-    bool built_=false;
+    npc_scene::LocalModelCatalog catalog_;
 public:
-    void clear(){files_.clear();built_=false;}
+    void clear(){catalog_.clear();}
     std::string get(std::uint64_t id){
-        if(!built_){
-            if(!FS.path_exist("$game_meshes$")||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return {};
-            built_=true;
-            // File names come from this already-mounted map's local VFS, not the network.
-            for(const char* root:{"actors\\","monsters\\"}){
-                auto* files=FS.file_list_open("$game_meshes$",root,FS_ListFiles);if(!files)continue;
-                struct Close {decltype(files) p;~Close(){FS.file_list_close(p);}} close{files};
-                if(files->size()>8192){files_.clear();return {};}
-                for(const char* leaf:*files){
-                    if(!leaf)continue;
-                    std::string s(leaf);if(s.size()<5||s.substr(s.size()-4)!=".ogf")continue;
-                    auto name=npc_scene::model(std::string(root)+s);if(name.empty())continue;
-                    const auto h=model_id(name);auto it=files_.emplace(h,name);
-                    if(!it.second&&it.first->second!=name)it.first->second.clear();
-                }
-            }
-        }
-        const auto it=files_.find(id);return it==files_.end()?std::string{}:it->second;
+        // Do not hand out an older local index during a mount/rescan. A
+        // later successful complete current listing can retry the same ID.
+        if(!FS.path_exist("$game_meshes$")||FS.m_Flags.test(CLocatorAPI::flNeedRescan)){clear();return {};}
+        return catalog_.get(id,Clock::now(),[](const char* root,const auto& offer){
+            // File names come from this already-mounted map's local VFS,
+            // never from a network path. Both stock roots must be complete.
+            auto* files=FS.file_list_open("$game_meshes$",root,FS_ListFiles);if(!files)return false;
+            struct Close {decltype(files) p;~Close(){FS.file_list_close(p);}} close{files};
+            if(files->size()>npc_scene::LocalModelCatalog::max_entries_per_root)return false;
+            for(const char* leaf:*files)if(!leaf||!offer(leaf))return false;
+            return FS.path_exist("$game_meshes$")&&!FS.m_Flags.test(CLocatorAPI::flNeedRescan);
+        });
     }
 };
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
@@ -293,7 +287,7 @@ class Scene final {
     std::map<std::uint64_t,CorpseEntry> corpses_;
     std::map<std::uint64_t,Entry> pool_,companions_,deaths_;Entry host_;Models models_;std::optional<bootstrap::Token> token_;lifetime::Mark link_;
     using LifePhase=npc_scene::LifePhase;
-    npc_scene::LifeFence npc_life_;
+    npc_scene::LifeFence npc_life_;npc_scene::RenderSchedule render_schedule_;
     bool roster_required_=false;native_agent_roster::View roster_;u32 roster_frame_=u32(-1);
     npc_scene::Track camera_track_;bool camera_valid_=false;
     const IGame_Level* native_level_{};const IGame_Persistent* native_persistent_{};const IRender* native_renderer_{};
@@ -351,7 +345,7 @@ class Scene final {
     }
 #endif
     std::uint64_t last_reported_=0,last_host_reported_=0,last_companion_reported_=0,last_corpse_reported_=0,shot_seen_=0;
-    void clear_presentation(){pool_.clear();companions_.clear();deaths_.clear();corpses_.clear();host_={};roster_frame_=u32(-1);
+    void clear_presentation(){pool_.clear();companions_.clear();deaths_.clear();corpses_.clear();host_={};render_schedule_.reset();roster_frame_=u32(-1);
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         aimed_name_.clear();aimed_perception_.reset();aimed_item_section_=0;aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);ground_.clear();world_props_.clear();
 #endif
@@ -376,7 +370,12 @@ class Scene final {
         const bool same=token_&&*token_==verified.token&&link_.same(live)&&native_level_==g_pGameLevel&&
             native_persistent_==g_pGamePersistent&&native_renderer_==GEnv.Render;
         if(!native_safe()||!live.alive()||!ticket||!bootstrap::same(*ticket,verified)){
-            if(same)withdraw_view();else clear();return false;
+            if(same){
+                // The same scope may temporarily withdraw while the mounted
+                // VFS is changing. Its old resource index cannot survive it.
+                if(FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$"))models_.clear();
+                withdraw_view();
+            }else clear();return false;
         }
         if(!same){
             clear();token_=verified.token;link_=live;native_level_=g_pGameLevel;native_persistent_=g_pGamePersistent;native_renderer_=GEnv.Render;
@@ -523,6 +522,54 @@ class Scene final {
         }
         for(auto it=deaths_.begin();it!=deaths_.end();)if(!seen.count(it->first))it=deaths_.erase(it);else ++it;
 
+    }
+    void update_living(const npc_scene::View& rows,const visual_overlay::Frame* actions,const native_combat::View& combat,
+                       const native_combat::ShotRows& shots,const native_npc_perception::View& creature_cycles,
+                       std::uint16_t cycle_age_ms,Clock::time_point now,unsigned& created,bool native_scene_budget){
+        if(!rows){pool_.clear();return;}
+        using Near=std::pair<float,const npc_scene::Row*>;
+        std::vector<Near> nearby;const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
+        for(const auto& r:rows->rows){if(!current_life(r.id,LifePhase::living))continue;const auto p=position(npc_scene::pose(r));
+            const float dist=Device.vCameraPosition.distance_to_sqr(p);
+            if(dist<=150.f*150.f&&bounds.contains(p))nearby.emplace_back(dist,&r);}
+        std::sort(nearby.begin(),nearby.end(),[](const Near& a,const Near& b){return std::tie(a.first,a.second->id)<std::tie(b.first,b.second->id);});
+        std::size_t living_limit=32; // preserve the old non-native observer budget
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        living_limit=guest_actor::scene_rows::max_legacy_living;
+        // The exact native prepared world admits all of these separately
+        // owned render-only rows, not independent stock NPC objects or AI.
+        if(native_scene_budget)
+            living_limit=guest_actor::scene_rows::max_native_living;
+#else
+        (void)native_scene_budget;
+#endif
+        if(nearby.size()>living_limit)nearby.resize(living_limit);
+        std::set<std::uint64_t> seen;for(const auto& n:nearby)seen.insert(n.second->id);
+        for(auto it=pool_.begin();it!=pool_.end();)if(!seen.count(it->first))it=pool_.erase(it);else ++it;
+        for(const auto& n:nearby){
+            const auto& r=*n.second;auto& e=pool_[r.id];
+            if(e.model!=r.model){e=Entry{};e.model=r.model;}
+            // Track the actual current canonical pose even while its model
+            // is waiting for the local asset or shared creation opportunity.
+            e.pose.accept(rows->sequence,npc_scene::pose(r),now);
+            const auto p=e.pose.sample(now);const auto at=position(p);
+            if(!bounds.contains(at)||Device.vCameraPosition.distance_to_sqr(at)>22500.f){if(e.mesh)e.mesh->hide();continue;}
+            // A previously failed local model allocation is not a permanent
+            // acknowledgement of appearance. Retry only the same actual
+            // current model, with the shared two-creations-per-frame budget.
+            if(!e.mesh&&created<2&&now>=e.retry_at){
+                e.retry_at=now+std::chrono::seconds(2);const auto path=models_.get(r.model);
+                if(!path.empty()){string_path file;const auto asset=path+".ogf";
+                    if(FS.exist(file,"$game_meshes$",asset.c_str())){auto mesh=std::make_unique<Mesh>(path,submitted_);++created;if(mesh->skeletal())e.mesh=std::move(mesh);}}
+            }
+            if(!e.mesh)continue;
+            const visual_overlay::Row* overlay=nullptr;std::optional<visual_overlay::Row> exact;const native_combat::Row* actual=nullptr;
+            if(combat){actual=native_combat::match(combat,native_combat::Domain::npc,r.id,r.model);if(actual&&actual->stock.kind!=visual_overlay::Kind::death)exact=native_combat::overlay(*actual);if(exact)overlay=&*exact;}
+            else if(actions)for(const auto& x:actions->rows)if(x.id==r.id&&x.model==r.model&&x.kind!=visual_overlay::Kind::death){overlay=&x;break;}
+            const auto* observed_cycle=native_npc_perception::match(creature_cycles,r.id,r.model);
+            e.mesh->place(position(p),p.yaw,e.pose.moving(now),e.pose.direction(now),overlay,native_combat::matching_shot(actual,shots),
+                observed_cycle&&observed_cycle->cycle?&*observed_cycle->cycle:nullptr,creature_cycles?creature_cycles->sequence:0,cycle_age_ms);
+        }
     }
     bool present_camera_basis(const Fvector& at,const Fvector& direction,const Fvector& top,float fov){
         if(!Device.dwWidth||!Device.dwHeight||!std::isfinite(fov)||fov<10.f||fov>160.f){withdraw_view();return false;}
@@ -694,9 +741,11 @@ public:
         // inside the admission seam; do not lower living NPC capacity in
         // response to our own ground/prop insertions or retirements.
         const bool native_scene_budget=g_pGameLevel&&Level().game&&guest_frontend::native_context(&Level());
+#else
+        const bool native_scene_budget=false;
 #endif
         if(!bind(peer,verified))return;
-        const auto now=Clock::now();unsigned created=0;
+        const auto now=Clock::now();
         const auto actions=peer.visual_overlay_view(verified);
         const auto combat=peer.native_combat_view(verified);
         const auto rows=peer.npc_scene_view(verified);
@@ -716,70 +765,46 @@ public:
         // hidden body, or buffer delay can turn it into another firing edge.
         for(const auto& shot:peer.native_combat_shots_view(verified))if(shot.serial>shot_seen_){shot_seen_=shot.serial;shots.push_back(shot);}
         if(actions||combat){try{held::catalog().configure(pSettings,"actor");}catch(...){held::catalog()=held::Catalog{};}}
-        update_host(peer,verified,now,created,actions.get(),combat,shots);
-        update_companions(peer,verified,now,created,combat);
-        update_corpses(corpses,created);
-        update_deaths(death_rows,created);
+        // A fixed two-creation budget belongs to the whole owner frame.
+        // Every independent lane receives first opportunity in turn; even
+        // with no creation budget remaining, it still updates/withdraws its
+        // exact current meshes. Never skip life retirement for fairness.
+        const auto order=render_schedule_.frame(Device.dwFrame);auto& created=render_schedule_.created();
+        for(const auto lane:order)switch(lane){
+        case npc_scene::RenderLane::host:
+            update_host(peer,verified,now,created,actions.get(),combat,shots);break;
+        case npc_scene::RenderLane::companions:
+            update_companions(peer,verified,now,created,combat);break;
+        case npc_scene::RenderLane::corpse:
+            update_corpses(corpses,created);break;
+        case npc_scene::RenderLane::dying:
+            update_deaths(death_rows,created);break;
+        case npc_scene::RenderLane::ground:
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        // Independent renderer-only host dropped items, scoped to this exact
-        // persistent owner. Never feed stock or old projected pickup logic.
-        if(Level().game)ground_.update(peer.native_ground_scene_view(verified),Device.vCameraPosition,Level().ObjectSpace.GetBoundingVolume(),created);
-        else ground_.clear();
-        if(Level().game)world_props_.update(peer.native_world_props_view(verified),Device.vCameraPosition,Level().ObjectSpace.GetBoundingVolume(),created);
-        else world_props_.clear();
+            if(Level().game)ground_.update(peer.native_ground_scene_view(verified),Device.vCameraPosition,Level().ObjectSpace.GetBoundingVolume(),created);
+            else ground_.clear();
 #endif
+            break;
+        case npc_scene::RenderLane::props:
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+            if(Level().game)world_props_.update(peer.native_world_props_view(verified),Device.vCameraPosition,Level().ObjectSpace.GetBoundingVolume(),created);
+            else world_props_.clear();
+#endif
+            break;
+        case npc_scene::RenderLane::living:
+            update_living(rows,actions.get(),combat,shots,creature_cycles,cycle_age_ms,now,created,native_scene_budget);break;
+        }
         const auto main=submitted_host_.load(std::memory_order_relaxed);
         if(main&&!last_host_reported_){Msg("OXRMP: spectator first native host player main-pass visual submission");last_host_reported_=main;}
-        if(!rows){pool_.clear();
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-            choose_npc_name(peer,verified); // current ground scene is independent of NPC stream
-#endif
-            return;}
-        using Near=std::pair<float,const npc_scene::Row*>;
-        std::vector<Near> nearby;const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
-        for(const auto& r:rows->rows){if(!current_life(r.id,LifePhase::living))continue;const auto p=position(npc_scene::pose(r));
-            const float dist=Device.vCameraPosition.distance_to_sqr(p);
-            if(dist<=150.f*150.f&&bounds.contains(p))nearby.emplace_back(dist,&r);}
-        std::sort(nearby.begin(),nearby.end(),[](const Near& a,const Near& b){return std::tie(a.first,a.second->id)<std::tie(b.first,b.second->id);});
-        std::size_t living_limit=32; // preserve the old non-native observer budget
-#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        living_limit=guest_actor::scene_rows::max_legacy_living;
-        // The exact native prepared world admits all of these separately
-        // owned render-only rows, not independent stock NPC objects or AI.
-        if(native_scene_budget)
-            living_limit=guest_actor::scene_rows::max_native_living;
-#endif
-        if(nearby.size()>living_limit)nearby.resize(living_limit);
-        std::set<std::uint64_t> seen;for(const auto& n:nearby)seen.insert(n.second->id);
-        for(auto it=pool_.begin();it!=pool_.end();)if(!seen.count(it->first))it=pool_.erase(it);else ++it;
-        for(const auto& n:nearby){
-            const auto& r=*n.second;auto& e=pool_[r.id];
-            if(e.model!=r.model){e=Entry{};e.model=r.model;}
-            // A previously failed local model allocation is not a permanent
-            // acknowledgement of appearance. Retry only the same actual
-            // current model, with the shared two-creations-per-frame budget.
-            if(!e.mesh&&created<2&&now>=e.retry_at){
-                e.retry_at=now+std::chrono::seconds(2);const auto path=models_.get(r.model);
-                if(!path.empty()){string_path file;const auto asset=path+".ogf";
-                    if(FS.exist(file,"$game_meshes$",asset.c_str())){auto mesh=std::make_unique<Mesh>(path,submitted_);++created;if(mesh->skeletal())e.mesh=std::move(mesh);}}
-            }
-            if(!e.mesh)continue;
-            e.pose.accept(rows->sequence,npc_scene::pose(r),now);
-            const auto p=e.pose.sample(now);
-            const visual_overlay::Row* overlay=nullptr;std::optional<visual_overlay::Row> exact;const native_combat::Row* actual=nullptr;
-            if(combat){actual=native_combat::match(combat,native_combat::Domain::npc,r.id,r.model);if(actual&&actual->stock.kind!=visual_overlay::Kind::death)exact=native_combat::overlay(*actual);if(exact)overlay=&*exact;}
-            else if(actions)for(const auto& x:actions->rows)if(x.id==r.id&&x.model==r.model&&x.kind!=visual_overlay::Kind::death){overlay=&x;break;}
-            const auto* observed_cycle=native_npc_perception::match(creature_cycles,r.id,r.model);
-            e.mesh->place(position(p),p.yaw,e.pose.moving(now),e.pose.direction(now),overlay,native_combat::matching_shot(actual,shots),
-                observed_cycle&&observed_cycle->cycle?&*observed_cycle->cycle:nullptr,creature_cycles?creature_cycles->sequence:0,cycle_age_ms);
-        }
-#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        // Current independent player/NPC/item picks only after ALL owner
+        // lanes have retired and placed their exact current observations.
         choose_npc_name(peer,verified);
 #endif
         // Useful for two-copy local acceptance: distinguish actual native
         // main-pass callbacks from receipt of a host NPC roster. No pixel claim.
         const auto n=submitted_.load(std::memory_order_relaxed);
-        if(n&&last_reported_==0){
+        if(rows&&n&&last_reported_==0){
             Msg("OXRMP: spectator first native NPC main-pass visual submission");
             last_reported_=n;
         }

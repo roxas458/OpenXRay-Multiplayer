@@ -98,7 +98,7 @@ class HostParticipant final {
     std::optional<managed_metabolism::SupplyEffect> preview_metabolism_supply(u64 step,const managed_consumable::Recipe&)const noexcept;
     bool apply_metabolism_supply(u64 step,const managed_consumable::Recipe&,const managed_metabolism::SupplyEffect&)noexcept;
     bool metabolism_clock_bound_{}; // shared genuine wound/game clock, no independent time source
-    bool wound_clock_current(u64 step)const noexcept{return wound_clock_bound_&&wound_clock_step_==step;}
+    bool wound_clock_current(u64 step)const noexcept;
     u64 wound_clock_step_{},wound_clock_game_{};
     bool wound_clock_bound_{};
     u16 projectile_bones_{};

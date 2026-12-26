@@ -468,7 +468,26 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
     registration=b'        def("get_target_obj", &g_get_target_obj),'
     if lua_source.count(include)!=1 or lua_source.count(registration)!=1:
         raise SystemExit("Unexpected stock level Lua registration")
-    lua_source=lua_source.replace(include,include+nl+b'#include "runtime_api.hpp"',1)
+    lua_source=lua_source.replace(include,include+nl+b'#include "runtime_api.hpp"'+nl+b'#include "managed_clock_change_native.hpp"',1)
+    stock_clock=nl.join((b'        u32 value = days * 86400 + hours * 3600 + mins * 60;',
+        b'        float fValue = static_cast<float>(value);',
+        b'        value *= 1000; // msec',
+        b'        g_pGamePersistent->Environment().ChangeGameTime(fValue);',
+        b'        tpGame->alife().time_manager().change_game_time(value);'))
+    if lua_source.count(stock_clock)!=1:raise SystemExit("Unexpected stock Lua clock mutation")
+    lua_source=lua_source.replace(stock_clock,nl.join((
+        b'        const auto oxrmp_clock_scene = static_cast<const void*>(&Level());',
+        b'        const auto oxrmp_clock_server = static_cast<const void*>(Level().Server);',
+        b'        const auto oxrmp_clock_before = tpGame->alife().time_manager().game_time();',
+        b'        u32 value = days * 86400 + hours * 3600 + mins * 60;',
+        b'        const auto oxrmp_environment_seconds = value;',
+        b'        float fValue = static_cast<float>(value);',
+        b'        value *= 1000; // msec',
+        b'        g_pGamePersistent->Environment().ChangeGameTime(fValue);',
+        b'        tpGame->alife().time_manager().change_game_time(value);',
+        b'        const auto oxrmp_clock_after = tpGame->alife().time_manager().game_time();',
+        b'        if (oxrmp::managed_clock_change::record_stock_change(oxrmp_clock_scene, oxrmp_clock_server, oxrmp_environment_seconds, value, oxrmp_clock_before, oxrmp_clock_after))',
+        b'            Msg("! OXRMP: stock script time jump requires the previous verified shared checkpoint (no shared sleep provider)");')),1)
     lua_source=lua_source.replace(registration,
         b'        def("oxrmp_party_restrictor_status", +[](double id) -> int { return oxrmp::runtime::party_restrictor_status(id); }),'+nl+
         b'        def("oxrmp_emission_health_pulse", +[](double shelter,double serial,double loss) -> int { return oxrmp::runtime::scripted_emission_health_pulse(shelter,serial,loss); }),'+nl+registration,1)
@@ -539,7 +558,7 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
     if not (ROOT/"third_party/enet/CMakeLists.txt").exists(): raise SystemExit("Initialize ENet first")
     required=('runtime_api.hpp','runtime_impl.hpp','oxrmp_native_bridge.hpp','bridge.hpp','visual_proxy.hpp','actor_spatial.hpp','native_query_body.hpp','world_binding.hpp','native_inventory.hpp','campaign_native.hpp','host_agent_source.hpp','campaign_capture.hpp','campaign_view.hpp','player_collision.hpp','collision_math.hpp','held_visual.hpp','held_attachment.hpp','held_asset.hpp','dialogue_native.inc','dialogue_runtime.hpp','dialogue_transport.hpp','dialogue_transport.inc','dialogue_hud.hpp','dialogue_view.hpp')
     required+=('prepared_guest_actor.hpp','prepared_guest_actor.inc','prepared_guest_binding.hpp','native_guest_lifecycle.hpp','prepared_guest_game_seed.hpp','prepared_guest_game_context.hpp','prepared_guest_game_context.inc','prepared_guest_physics.inc')
-    required+=('native_guest_host_owner.hpp','native_guest_host_runtime.hpp')
+    required+=('native_guest_host_owner.hpp','native_guest_host_runtime.hpp','managed_clock_change_native.hpp')
     if args.native_guest_host_participant_fixture: required+=('native_guest_motion.hpp','native_guest_motion_native.hpp','native_guest_motion_actor.inc','managed_stamina.hpp','managed_stamina_native.inc','native_guest_motion_world.inc','native_guest_motion_shape.inc','native_guest_body_shape.hpp')
     if args.native_guest_host_participant_fixture: required+=('native_host_participant.hpp','native_host_participant.inc')
     if args.native_guest_host_participant_fixture: required+=('native_guest_managed_frame.inc',)

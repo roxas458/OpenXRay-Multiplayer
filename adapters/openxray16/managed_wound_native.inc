@@ -170,7 +170,19 @@ bool CActorCondition::OXRMP_TickWounds(CActor* owner,float seconds,float bleedin
     return std::isfinite(GetHealth())&&std::isfinite(GetPower())&&(!owner->g_Alive()||
         (OXRMP_CaptureWounds(owner).has_value()&&(!metabolism||OXRMP_CaptureMetabolism(owner).has_value())));
 }
+#include "managed_clock_change_native.hpp"
 namespace oxrmp::native_guest {
+bool HostParticipant::wound_clock_current(u64 step)const noexcept{
+    // Every caller has just proved the actual body/step (or exact native
+    // restore). Recheck the live clock owner without repeating anchor()'s
+    // stock virtual can_save() callback merely to read the clock.
+    if(managed_clock_change::checkpoint_blocked()||!wound_clock_bound_||step!=wound_clock_step_||
+       thread_!=std::this_thread::get_id()||!scope_.active()||!registry_.alive()||!row_.alive()||!client_.alive()||
+       !g_pGameLevel||g_bRendering)return false;
+    auto* level=dynamic_cast<CLevel*>(g_pGameLevel);
+    return level&&level==scope_.scene&&level->Server==scope_.server&&level->game&&
+        managed_clock_change::current_step(wound_clock_step_,wound_clock_game_,step,level->GetGameTime());
+}
 bool HostParticipant::damage_wound_owner()const noexcept{
     u64 step{};
     return ruck_&&body_native_exact(step)&&wound_clock_current(step)&&capture_wounds(step).has_value();
@@ -197,7 +209,7 @@ bool HostParticipant::restore_metabolism(u64 step,const managed_metabolism::Snap
 }
 bool HostParticipant::advance_wound_clock(u64 step)noexcept{
     auto* level=anchor();u64 actual{};
-    if(!level||!actor_||!body_native_exact(actual)||actual!=step)return false;
+    if(managed_clock_change::checkpoint_blocked()||!level||!actor_||!body_native_exact(actual)||actual!=step)return false;
     const auto snapshot=capture_wounds(step);if(!snapshot||(metabolism_clock_bound_&&!capture_metabolism(step)))return false;
     const u64 game_time=level->GetGameTime(); // exact pinned stock UpdateConditionTime source in SP
     if(!wound_clock_bound_){
@@ -208,8 +220,9 @@ bool HostParticipant::advance_wound_clock(u64 step)noexcept{
     }
     // Pre-writer and normal owner frame can reborrow one solved step. Do not
     // double age a wound or discard elapsed game time on an equal step.
-    if(step==wound_clock_step_)return true;
     if(step<wound_clock_step_||game_time<wound_clock_game_)return false;
+    if(step==wound_clock_step_)
+        return managed_clock_change::current_step(wound_clock_step_,wound_clock_game_,step,game_time);
     const auto elapsed=game_time-wound_clock_game_;
     const bool live=!snapshot->rows.empty()||snapshot->bleeding;
     if(elapsed&&(live||wound_medicine_.active()||metabolism_clock_bound_)){

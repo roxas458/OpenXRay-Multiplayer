@@ -40,7 +40,10 @@ assert 'guest_actor::scene_rows::max_native_living' in scene and 'guest_frontend
 # Capture exact native context before the owner mutates the old spatial set.
 # Looking it up after ground/prop insertions incorrectly drops the native
 # living NPC budget to legacy 32 during genuine scene changes.
-update=scene[scene.index('void update(const Endpoint& peer'):];ordered(update,'const bool native_scene_budget=','guest_frontend::native_context(&Level())','if(!bind(peer,verified))return','observe_lifecycle(','ground_.update(','world_props_.update(','if(native_scene_budget)','living_limit=guest_actor::scene_rows::max_native_living;')
+update=scene[scene.index('void update(const Endpoint& peer'):];living=scene.split('void update_living(')[1].split('bool present_camera_basis(')[0]
+ordered(update,'const bool native_scene_budget=','guest_frontend::native_context(&Level())','if(!bind(peer,verified))return','observe_lifecycle(','render_schedule_.frame(Device.dwFrame)','for(const auto lane:order)','update_living(rows,actions.get(),combat,shots,creature_cycles,cycle_age_ms,now,created,native_scene_budget)')
+assert 'ground_.update(' in update and 'world_props_.update(' in update
+ordered(living,'if(native_scene_budget)','living_limit=guest_actor::scene_rows::max_native_living;');assert 'native_context(' not in living
 assert 'static_assert(sr::max_rows>=' in scene and 'created>=2' in scene
 fixture=read('tests/corpse_scene_enet.cpp')
 assert 'recipient_rows(' in fixture and 'source_ids(' in fixture and 'distant_peer.corpse_scene_view' in fixture
@@ -57,7 +60,7 @@ companions=scene.split('void update_companions(')[1].split('void update_corpses(
 ordered(companions,'if(e.model!=row.model&&e.model)e={}','if(e.model!=row.model)e.model=row.model','!e.mesh&&created<2&&now>=e.retry_at','e.retry_at=now+std::chrono::seconds(2)','npc_scene::host_model(models_.get(row.model))')
 corpse=scene.split('void update_corpses(')[1].split('void update_deaths(')[0]
 ordered(corpse,'if(!entry.pose||!(*entry.pose==row))','entry.pose=row','if(entry.mesh||created>=2||now<entry.retry_at)continue','entry.retry_at=now+std::chrono::seconds(2)','models_.get(row.model)')
-dying=scene.split('void update_deaths(')[1].split('bool present_camera_basis(')[0]
+dying=scene.split('void update_deaths(')[1].split('void update_living(')[0]
 ordered(dying,'if(e.model!=row.model)','e.model=row.model','!e.mesh&&created<2&&now>=e.retry_at','e.retry_at=now+std::chrono::seconds(2)','mesh->supports(row)')
-ordered(update,'auto& e=pool_[r.id]','if(e.model!=r.model)','e.model=r.model','if(!e.mesh&&created<2&&now>=e.retry_at)','e.retry_at=now+std::chrono::seconds(2)','models_.get(r.model)')
+ordered(living,'auto& e=pool_[r.id]','if(e.model!=r.model)','e.model=r.model','if(!e.mesh&&created<2&&now>=e.retry_at)','e.retry_at=now+std::chrono::seconds(2)','models_.get(r.model)')
 print('NATIVE_NPC_ASSET_RETRY_SOURCE_OK actual scoped model and palette retries, limited per-frame budget')

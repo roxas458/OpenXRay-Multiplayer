@@ -11,7 +11,7 @@ using StoryWitness=guest_story::Book::Witness;
 // works during the exact retirement inverse (before actual body removal),
 // independent of Endpoint admission that has already been withdrawn.
 std::optional<std::optional<managed_wound::Snapshot>> profile_wounds(Row& r){
-    if(thread_!=std::this_thread::get_id()||!r.managed||!r.managed->wound_bound||r.managed->wound_capture_fault||!r.managed->ruck||
+    if(managed_clock_change::checkpoint_blocked()||thread_!=std::this_thread::get_id()||!r.managed||!r.managed->wound_bound||r.managed->wound_capture_fault||!r.managed->ruck||
        !r.managed->role_life.mark().alive()||!r.participant||r.participant->ruck_!=r.managed->ruck.get())return {};
     u64 step{};if(!r.participant->body_native_exact(step))return {};
     const auto actual=r.participant->capture_wounds(step);if(!actual)return {};
@@ -26,7 +26,7 @@ std::optional<std::optional<managed_wound::Snapshot>> profile_wounds(Row& r){
 // Unknown V1-V4 stays absent; no peer, HUD or source profile fills a
 // native hunger/radiation value that has not been witnessed.
 std::optional<std::optional<managed_metabolism::Snapshot>> profile_metabolism(Row& r){
-    if(thread_!=std::this_thread::get_id()||!r.managed||!r.managed->wound_bound||r.managed->wound_capture_fault||
+    if(managed_clock_change::checkpoint_blocked()||thread_!=std::this_thread::get_id()||!r.managed||!r.managed->wound_bound||r.managed->wound_capture_fault||
        !r.managed->ruck||!r.managed->role_life.mark().alive()||!r.participant||r.participant->ruck_!=r.managed->ruck.get())return {};
     u64 step{};if(!r.participant->body_native_exact(step))return {};
     const auto actual=r.participant->capture_metabolism(step);if(!actual)return {};
@@ -95,7 +95,7 @@ bool checkpoint_wounds(Row& r,u64 step){
     return actual&&actual->rows.empty()&&!actual->bleeding; // no durable bag, no wounded image
 }
 bool observe_wound_step(Row& r,u64 step){
-    if(!r.managed||!r.participant)return false;
+    if(managed_clock_change::checkpoint_blocked()||!r.managed||!r.participant)return false;
     if(!r.managed->ruck)return true; // no durable wound lane on movement-only fixture
     if(!r.managed->wound_bound||r.managed->wound_capture_fault||r.managed->metabolism_known!=r.participant->metabolism_clock_bound_)return false;
     if(r.managed->wound_known)return r.participant->advance_wound_clock(step);
@@ -174,6 +174,10 @@ bool begin_managed(const Handle& h,const Lease& lease,const personal::Binding& b
         guest_story::ManagedIdentity{guest_story::StoryOwnerKey{binding.campaign()},r->birth,request.grant,++managed_generation_,static_cast<IGameObject*>(actor)}};
     if(!guest_story::valid(scope))return false;
     r->managed=std::make_unique<ManagedState>(scope);const auto role=r->managed->role_life.mark();
+    // Watch only this exact native staged role, while all original world
+    // and owner checks still hold. This remains live across ACK loss and
+    // reentrant stock callbacks; weak lifetime expires on actual retirement.
+    if(!managed_clock_change::watch(scope_.scene,scope_.server,role))return false;
     // Private genuine candidate exclusion BEFORE creating the active native
     // body. The separate action witness is intentionally absent: bootstrap
     // static contacts do not establish safe actual dynamic gameplay authority.

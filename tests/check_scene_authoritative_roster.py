@@ -16,7 +16,9 @@ ordered(life,'npc_life_.visible','roster_required_','native_agent_roster::life')
 ordered(life,'roster_required_=roster_required_||supported','roster_=','roster_->complete','npc_life_.observe','AgentLife::retired','LifePhase::retired')
 ordered(life,'const auto retire','!current_life','retire(pool_', 'retire(deaths_', 'retire(corpses_')
 update=view[view.index('void update(const Endpoint& peer'):view.index('std::uint64_t main_pass_submissions')]
-ordered(update,'peer.native_agent_roster_supported(verified)','peer.native_agent_roster_view(verified)','observe_lifecycle(','update_host(','update_companions(','update_corpses(','update_deaths(','current_life(r.id,LifePhase::living)')
+ordered(update,'peer.native_agent_roster_supported(verified)','peer.native_agent_roster_view(verified)','observe_lifecycle(','render_schedule_.frame(Device.dwFrame)','for(const auto lane:order)','update_living(')
+for call in ('update_host(','update_companions(','update_corpses(','update_deaths('): assert call in update
+assert 'current_life(r.id,LifePhase::living)' in view[view.index('void update_living('):view.index('bool present_camera_basis(')]
 # Host, own actor and companion identity domains do not enter the NPC census.
 assert 'current_life' not in view[view.index('void update_host('):view.index('void update_corpses(')]
 for name,phase in (('update_corpses','corpse'),('update_deaths','dying')):

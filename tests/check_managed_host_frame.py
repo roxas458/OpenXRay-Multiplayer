@@ -43,6 +43,19 @@ ordered(close_clock,'sample_managed_life(&r,r.lease,r.member,step)','else if(!ch
 rollback=(root/'adapters/openxray16/party_rollback_runtime.inc').read_text()
 writer_guard=rollback[rollback.index('bool native_write_blocked()'):rollback.index('bool native_custody_clear()')]
 ordered(writer_guard,'managed_world_drop_blocked()','transaction_active()','r.managed_frozen','checkpoints::travel_active()','native_guest_host_runtime::checkpoint_clear()')
+# Original native clock changes can be observed while the guest's exact
+# condition state cannot be settled. The durable checkpoint must remain
+# fenced, even if its socket/owner disappeared before the next body solve.
+ordered(writer_guard,'menu_session::wants_campaign()&&managed_clock_change::checkpoint_blocked()','native_guest_host_runtime::checkpoint_clear()')
+host_context=rollback[rollback.index('host_save_baseline::Context host_context()'):rollback.index('void host_save_started()')]
+assert 'managed_clock_change::checkpoint_blocked()' in host_context
+recover=rollback[rollback.index('bool recovery_required() noexcept'):rollback.index('bool loot_snapshot_only()')]
+ordered(recover,'managed_clock_change::checkpoint_blocked()','bool blocks_travel()','recovery_required()','bool actions_blocked()','blocks_travel()')
+assert rollback.count('managed_clock_change::reset_stock_world()')==1
+world_done=rollback[rollback.index('void managed_emission_native_history_loaded()'):rollback.index('void managed_emission_fault(')]
+ordered(world_done,'managed_scripted_emission::native_load_completed()','managed_clock_change::reset_stock_world()')
+for first,last in (('void fence_local(', 'std::uint32_t baseline_sequence'),('bool recovery_image(', 'void loaded('),('void local_lineage_new_game()', 'void local_lineage_loaded('),('void reset() noexcept', 'bool recovery_required()')):
+    assert 'managed_clock_change::reset_stock_world()' not in rollback[rollback.index(first):rollback.index(last,rollback.index(first))], "clock fault lost before successful stock world replacement"
 route=(root/'adapters/openxray16/checkpoint_runtime.inc').read_text()
 ordered(route[route.index('bool gate_exit('):route.index('bool confirmed_route(')],'native_write_blocked()','private_route_native::prepare(','freeze(peers)','party_rollback::begin_travel()')
 assert 'owner_.frame([](Registry& registry,const Borrow&){return registry.checkpoint_clear();})' in runtime

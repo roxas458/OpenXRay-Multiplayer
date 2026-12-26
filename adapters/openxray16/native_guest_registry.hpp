@@ -26,6 +26,7 @@
 #include "managed_projectile.hpp"
 #include "managed_zone_damage.hpp"
 #include "managed_scripted_emission.hpp"
+#include "managed_clock_change_native.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "managed_medkit_native.hpp"
 #include "managed_consumable_native.hpp"

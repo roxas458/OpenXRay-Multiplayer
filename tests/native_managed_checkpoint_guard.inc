@@ -35,6 +35,8 @@ namespace campaign_world {
 }
 namespace checkpoints {bool travelling=false;bool travel_active(){return travelling;}}
 namespace typed_stock_quest::native {bool transaction=false;bool transaction_active(){return transaction;}}
+namespace oxrmp::menu_session {bool wanted=true;bool wants_campaign()noexcept{return wanted;}}
+namespace oxrmp::managed_clock_change {bool unsettled=false;bool checkpoint_blocked()noexcept{return unsettled;}}
 namespace oxrmp::pending_inventory {bool world_drop_pending=false;bool managed_world_drop_blocked()noexcept{return world_drop_pending;}}
 namespace native_guest_host_runtime {bool checkpoint_clear()noexcept;}
 namespace party_rollback {
@@ -181,6 +183,11 @@ int main(int argc,char** argv){
     party_rollback::managed_condition_fault(owner.epoch+1,owner.level,owner.world_epoch,*campaign,world);
     party_rollback::managed_condition_fault(owner.epoch,owner.level,owner.world_epoch,*campaign,{});
     CHECK(!r.managed_frozen&&!r.managed_schedule); // stale/foreign world cannot poison current game
+    managed_clock_change::unsettled=true;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);
+    // Same host lineage, temporary loss of the ordinary transport does not
+    // release an actual clock change whose native condition is unsettled.
+    native::host=false;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);native::host=true;
+    managed_clock_change::unsettled=false;
     loaded_registry_bad=true;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);
     loaded_registry_bad=false;
     pending_inventory::world_drop_pending=true;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);

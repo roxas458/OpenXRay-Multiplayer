@@ -45,7 +45,8 @@ assert 'scene>=b.scene&&load>=b.load&&(scene>b.scene||load>b.load)' in ledger
 assert 'p.world.transport_current(last_->world)' in ledger
 assert 'private_route_native::scene_serial(scene),se::native_load_serial()' in pulse
 assert 'private_route_native::scene_serial(scene)!=pulse.world.scene||se::native_load_serial()!=pulse.world.load' in pulse
-assert 'void managed_emission_native_history_loaded() noexcept{managed_scripted_emission::native_load_completed();}' in recovery
+history=recovery[recovery.index('void managed_emission_native_history_loaded() noexcept'):recovery.index('void managed_emission_fault(')]
+assert history.index('managed_scripted_emission::native_load_completed();')<history.index('managed_clock_change::reset_stock_world();')
 assert 'void loaded(const char* slot,const party_disk::Pinned& bytes,bool matched) noexcept {\n    using namespace impl;\n    managed_emission_native_history_loaded();' in recovery
 new_game=(pin/'src/xrGame/alife_update_manager.cpp').read_text(encoding='utf-8-sig')
 assert new_game.count('Msg("* New game is successfully created!");')==1
