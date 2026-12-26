@@ -12,19 +12,43 @@ class Panel final{
     dialogue_input::Frame painted_frame_{};
     struct Line{nd::Event event;std::uint64_t received{};};
     std::deque<Line> lines_;
+    std::optional<native_guest_role::LocalSource> owner_;
+    std::optional<native_guest_role::Frame> role_;
+    std::uint32_t last_event_{};
+    bool owner_live()const noexcept{return owner_&&owner_->alive()&&role_.has_value();}
 public:
-    bool ready()const noexcept{return bool(view_);}
-    bool active()const noexcept{return view_&&nd::has_offer(view_->status);}
+    bool ready()const noexcept{return owner_live()&&bool(view_);}
+    bool active()const noexcept{return ready()&&nd::has_offer(view_->status);}
+    bool has_speech()const noexcept{return owner_live()&&!lines_.empty();}
     const std::optional<nd::Outcome>& view()const noexcept{return view_;}
     const auto& lines()const noexcept{return lines_;}
     void blur()noexcept{down_={};input_.reset();painted_token_=0;painted_rows_=0;painted_frame_={};}
-    void clear()noexcept{view_.reset();blur();lines_.clear();}
-    void update(std::optional<nd::Outcome> next,std::vector<nd::Event> events,std::uint64_t now){
-        if(!next||!nd::valid(*next)){view_.reset();input_.reset();painted(0,0,{});lines_.clear();return;}
+    void clear()noexcept{view_.reset();blur();lines_.clear();owner_.reset();role_.reset();last_event_=0;}
+    void update(const native_guest_role::LocalSource& owner,const native_guest_role::Frame& role,
+                std::optional<nd::Outcome> next,std::vector<nd::Event> events,std::uint64_t now){
+        namespace nr=native_guest_role;
+        if(!owner.alive()){clear();return;}
+        if(!nr::valid(role)||role.op!=nr::Op::grant){clear();return;}
+        if(!owner_||!owner_->same(owner)||!role_||!nr::same_owner(role_->scope,role.scope)||role_->solved.role!=role.solved.role){
+            // Preserve physical press edges through a role replacement; only
+            // the actual old speech, option and pending input are withdrawn.
+            view_.reset();input_.reset();painted(0,0,{});lines_.clear();last_event_=0;
+            owner_=owner;role_=role;
+        }else if(!nr::follows(role_->scope,role.scope)||role.sequence<role_->sequence||role.solved.step<role_->solved.step){
+            clear();return;
+        }else role_=role;
+        while(!lines_.empty()&&(now<lines_.front().received||now-lines_.front().received>=9500))lines_.pop_front();
+        // An accepted event is presentation, not an offer. The exact current
+        // native owner can display it even while the reply/offer image is
+        // missing. It cannot grant an input or extend an old event lifetime.
+        for(auto& event:events)if(nd::valid(event)&&event.sequence>last_event_&&nr::follows(event.ack.scope,role.scope)&&
+            event.ack.solved.role==role.solved.role&&event.ack.solved.step<=role.solved.step){
+            last_event_=event.sequence;
+            if(lines_.size()>=3)lines_.pop_front();lines_.push_back({std::move(event),now});
+        }
+        if(!next||!nd::valid(*next)){view_.reset();input_.reset();painted(0,0,{});return;}
         if(!view_||!(*view_==*next)){input_.reset();painted_token_=0;painted_rows_=0;painted_frame_={};}
         view_=std::move(next);
-        while(!lines_.empty()&&(now<lines_.front().received||now-lines_.front().received>=9500))lines_.pop_front();
-        for(auto& event:events)if(nd::valid(event)){if(lines_.size()>=3)lines_.pop_front();lines_.push_back({std::move(event),now});}
     }
     void painted(std::uint64_t token,std::size_t rows,dialogue_input::Frame frame)noexcept{painted_token_=token;painted_rows_=rows;painted_frame_=frame;}
     void key(unsigned key,bool pressed,const dialogue_input::Frame& frame)noexcept{

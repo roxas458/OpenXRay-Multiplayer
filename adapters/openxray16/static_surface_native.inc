@@ -457,9 +457,10 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     }
     void dialogue_frame(Clock::time_point now){
         const auto owner=persistent_.dialogue_source();
-        if(!owner||!source_.link){dialogue_.clear();return;}
+        const auto installed=persistent_.motion_receipt();
+        if(!owner||!installed||!source_.link){dialogue_.clear();return;}
         (void)source_.link->subscribe_native_dialogue(grant_,*owner);
-        dialogue_.update(source_.link->native_dialogue_view(grant_,*owner),source_.link->native_dialogue_events(grant_,*owner),
+        dialogue_.update(*owner,installed->role,source_.link->native_dialogue_view(grant_,*owner),source_.link->native_dialogue_events(grant_,*owner),
             native_guest_motion::millis(now));
         // A genuine response to a dialogue begun just before J takes
         // precedence. Do not lose or send a queued choice behind the journal.

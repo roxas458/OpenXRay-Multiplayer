@@ -10,7 +10,7 @@ inline dialogue_input::Frame input_frame(){
 inline void draw(managed_dialogue_panel::Panel& panel){
     panel.painted(0,0,{});
     auto* font=UI().Font().pFontLetterica18Russian;
-    if(!font||!panel.ready()||Device.dwWidth<320||Device.dwHeight<240)return;
+    if(!font||(!panel.ready()&&!panel.has_speech())||Device.dwWidth<320||Device.dwHeight<240)return;
     const bool ru=observer_action_display::russian(),multi=font->IsMultibyte();const auto old=font->GetColor();
     const float w=std::min(550.f,float(Device.dwWidth)*.55f),x=float(Device.dwWidth)-w-20.f,h=std::max(14.f,font->CurrentHeight_()+3.f);
     auto width=[&](std::string_view t){const auto bytes=journal_view::font_bytes(t,multi,ru);return font->SizeOf_(bytes.c_str());};
@@ -25,9 +25,12 @@ inline void draw(managed_dialogue_panel::Panel& panel){
     // Verified accepted speech only, never local optimistic button text.
     for(auto it=panel.lines().rbegin();it!=panel.lines().rend();++it){
         const auto& e=it->event;
-        line("P"+std::to_string(e.speaker)+" > "+e.contact.npc+": "+e.selected,y,top);
+        const auto speaker=e.speaker==e.ack.scope.token.peer?
+            std::string(journal_view::tr(ru,"You",u8"Вы")):"P"+std::to_string(e.speaker);
+        line(speaker+" > "+e.contact.npc+": "+e.selected,y,top);
         if(!e.npc_reply.empty())line(e.contact.npc+": "+e.npc_reply,y,top);
     }
+    if(!panel.ready()){font->SetColor(old);return;} // speech-only frame never admits reply keys
     y=std::max(top,float(Device.dwHeight)*.45f);const auto bottom=float(Device.dwHeight)-12.f;
     if(panel.active()){
         const auto& current=*panel.view();font->SetColor(0xfff0dfab);

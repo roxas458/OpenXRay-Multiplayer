@@ -11,7 +11,12 @@ assert 'painted_frame_.fresh(frame,true)' in panel
 assert 'painted_frame_={}' in panel
 assert 'panel.painted(0,0,{})' in display and 'panel.painted(current.token,visible,input_frame())' in display
 assert viewer.count('managed_dialogue_display::input_frame()')>=4
-assert 'view_.reset();input_.reset();painted(0,0,{});lines_.clear();return;' in panel
+assert 'native_guest_role::LocalSource' in panel and 'owner_->same(owner)' in panel
+assert 'if(!owner.alive()){clear();return;}' in panel
+assert 'view_.reset();input_.reset();painted(0,0,{})' in panel
+assert 'event.sequence>last_event_' in panel
+assert 'panel.has_speech()' in display and 'if(!panel.ready())' in display
+assert 'dialogue_.update(*owner,' in viewer
 fixture=read('tests/managed_dialogue_panel.cpp')
 assert 'resized frame' in fixture and 'skipped frame' in fixture and 'retained physical press' in fixture
 print('MANAGED_DIALOGUE_PAINT_SOURCE_OK actual painted frame/viewport/time, no latent key replay after receipt gap')
