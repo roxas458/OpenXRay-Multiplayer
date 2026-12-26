@@ -59,6 +59,20 @@ int main(){
     CHECK(track.accept(rows[0],t)&&track.accept(moved_row,t+milliseconds(100)));
     const auto midpoint=track.sample(t+milliseconds(150));CHECK(midpoint&&midpoint->pose.root_cm[0]==50&&midpoint->pose.pose[0].mm[1]==50);
     CHECK(track.accept(moved_row,t+milliseconds(160))&&track.sample(t+milliseconds(200))==std::optional<wp::Row>(moved_row));
+    // Distinct moving samples arriving at 250ms cadence should blend over
+    // their observed interval, not freeze after a fixed 100ms interpolation.
+    wp::Track delayed;auto p1=rows[0];auto p2=p1;p2.pose.root_cm[0]=100;
+    auto p3=p2;p3.pose.root_cm[0]=200;
+    CHECK(delayed.accept(p1,t)&&delayed.accept(p2,t+milliseconds(250)));
+    CHECK(delayed.sample(t+milliseconds(375))->pose.root_cm[0]==50);
+    CHECK(delayed.accept(p2,t+milliseconds(400))); // unchanged heartbeat
+    CHECK(delayed.accept(p3,t+milliseconds(500)));
+    CHECK(delayed.sample(t+milliseconds(625))->pose.root_cm[0]==150);
+    CHECK(delayed.sample(t+milliseconds(750))==std::optional<wp::Row>(p3));
+    // Long idle gaps are not an estimate of current motion. Correction
+    // stays immediate rather than gliding through an old physical state.
+    auto p4=p3;p4.pose.root_cm[0]=250;
+    CHECK(delayed.accept(p4,t+seconds(3))&&delayed.sample(t+seconds(3))==std::optional<wp::Row>(p4));
     auto teleported=moved_row;teleported.pose.root_cm[0]=9000;CHECK(track.accept(teleported,t+milliseconds(300))&&track.sample(t+milliseconds(301))==std::optional<wp::Row>(teleported));
     CHECK(wp::model("physics\\door\\sample.ogf")=="physics\\door\\sample"&&wp::model("actors\\stalker").empty());
     CHECK(wp::model("dynamics\\artefacts\\af_sample.ogf")=="dynamics\\artefacts\\af_sample");

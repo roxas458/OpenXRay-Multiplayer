@@ -79,7 +79,7 @@ inline std::uint64_t signature(IKinematics& k){
 // mRenderTransform using the local verified bind matrices. Never install on
 // the actual host corpse or a stock gameplay object.
 class Override final{
-    IKinematics* owner_=nullptr;std::uint64_t mask_{};
+    IKinematics* owner_=nullptr;std::uint64_t mask_{},id_{},model_{},rig_{};
     std::array<Fmatrix,max_bones> bones_{};
     static void copy(CBoneInstance* b){if(b&&b->callback_param())b->mTransform=*static_cast<const Fmatrix*>(b->callback_param());}
 public:
@@ -92,7 +92,7 @@ public:
         for(u16 i=0;i<row.bones;++i)if(row.visible&(UINT64_C(1)<<i))if(!decode(row.pose[at++],bones_[i]))return false;
         const auto initial=k.LL_GetBonesVisible();
         if(!initial||(row.bones<64&&(initial>>row.bones)))return false;
-        owner_=&k;mask_=initial;
+        owner_=&k;mask_=initial;id_=row.id;model_=row.model;rig_=row.rig;
         k.Callback(nullptr,nullptr);
         if(auto* anim=k.dcast_PKinematicsAnimated()){anim->SetUpdateTracksCalback(nullptr);anim->SetBlendDestroyCallback(nullptr);}
         for(u16 i=0;i<row.bones;++i){
@@ -100,6 +100,24 @@ public:
             if(row.visible&(UINT64_C(1)<<i))bi.set_callback(bctCustom,copy,&bones_[i],TRUE);
         }
         k.LL_SetBonesVisible(row.visible);k.CalculateBones_Invalidate();return true;
+    }
+    // Per-frame update of an already owned detached render-only rig. The
+    // immutable model/rig identity was verified at bind; callback storage
+    // remains at the same address. Decode all transforms before changing
+    // any live palette, and refuse unexpected external callback changes.
+    bool refresh(IKinematics& k,const Snapshot& row){
+        if(owner_!=&k||!valid(row)||row.id!=id_||row.model!=model_||row.rig!=rig_||
+           k.LL_BoneCount()!=row.bones||k.LL_GetBoneRoot()!=row.root||k.LL_GetBonesVisible()!=row.visible)return false;
+        std::array<Fmatrix,max_bones> decoded{};std::size_t at=0;
+        for(u16 i=0;i<row.bones;++i){
+            auto& bi=k.LL_GetBoneInstance(i);
+            if(row.visible&(UINT64_C(1)<<i)){
+                if(bi.callback()!=copy||bi.callback_param()!=&bones_[i]||!bi.callback_overwrite()||bi.callback_type()!=bctCustom||
+                   !decode(row.pose[at++],decoded[i]))return false;
+            }else if(bi.callback()||bi.callback_param())return false;
+        }
+        for(u16 i=0;i<row.bones;++i)if(row.visible&(UINT64_C(1)<<i))bones_[i]=decoded[i];
+        k.CalculateBones_Invalidate();return true;
     }
     bool verify(const Snapshot& row)const{
         if(!owner_||owner_->LL_BoneCount()!=row.bones||owner_->LL_GetBonesVisible()!=row.visible)return false;
@@ -118,7 +136,7 @@ public:
         if(!owner_)return;
         const auto count=owner_->LL_BoneCount();
         for(u16 i=0;i<count&&i<max_bones;++i)owner_->LL_GetBoneInstance(i).reset_callback();
-        owner_->LL_SetBonesVisible(mask_);owner_->CalculateBones_Invalidate();owner_=nullptr;mask_=0;
+        owner_->LL_SetBonesVisible(mask_);owner_->CalculateBones_Invalidate();owner_=nullptr;mask_=id_=model_=rig_=0;
     }
 };
 }

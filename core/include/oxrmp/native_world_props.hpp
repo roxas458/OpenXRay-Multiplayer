@@ -94,21 +94,27 @@ inline Row blend_pose(const Row& from,const Row& target,double t){
     return valid(out)?out:target;
 }
 class Track final {
-    std::optional<Row> from_,target_;Clock::time_point started_{};
-    static constexpr auto duration=std::chrono::milliseconds(100);
+    std::optional<Row> from_,target_;Clock::time_point started_{},last_change_{};
+    static constexpr auto min_blend=std::chrono::milliseconds(75),max_blend=std::chrono::milliseconds(300),max_gap=std::chrono::milliseconds(650);
+    std::chrono::milliseconds blend_duration_{100};
 public:
     std::optional<Row> sample(Clock::time_point now)const{
         if(!target_)return {};
-        if(!from_||now<started_||now-started_>=duration)return target_;
-        const auto t=std::chrono::duration<double>(now-started_).count()/std::chrono::duration<double>(duration).count();
+        if(!from_||now<started_||now-started_>=blend_duration_)return target_;
+        const auto t=std::chrono::duration<double>(now-started_).count()/std::chrono::duration<double>(blend_duration_).count();
         return blend_pose(*from_,*target_,t);
     }
     bool accept(const Row& row,Clock::time_point now){
-        if(!valid(row))return false;
+        if(!valid(row)||(target_&&now<last_change_))return false;
         if(target_&&*target_==row)return true; // unchanged heartbeat never restarts a blend
         const auto prior=sample(now);
-        from_=prior&&same_layout(*prior,row)&&now>=started_&&corpse_pose::distance_cm2(prior->pose.root_cm,row.pose.root_cm)<=40000.?prior:std::nullopt;
-        target_=row;started_=now;return true;
+        // Observe actual distinct palette arrival cadence, not render calls
+        // or unchanged reliable heartbeats. Idle gaps/new rigs must snap.
+        const auto interval=target_?now-last_change_:Clock::duration::zero();
+        const bool recent=target_&&interval<=max_gap;
+        from_=recent&&prior&&same_layout(*prior,row)&&corpse_pose::distance_cm2(prior->pose.root_cm,row.pose.root_cm)<=40000.?prior:std::nullopt;
+        blend_duration_=from_?std::clamp(std::chrono::duration_cast<std::chrono::milliseconds>(interval),min_blend,max_blend):std::chrono::milliseconds(100);
+        target_=row;started_=last_change_=now;return true;
     }
 };
 inline bool contains_exact_source(const Rows& source,const Rows& pending){

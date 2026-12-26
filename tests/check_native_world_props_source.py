@@ -78,3 +78,21 @@ assert 'SwitchVisibility(' not in capture and 'GetAfRank(' not in capture and 'C
 assert 'CreateArtefactActivation(' not in capture and 'ActivateArtefact(' not in capture and 'setVisible(' not in capture
 assert 'contains_source_identity(source,image.rows)' in (root/'net/src/native_world_props_impl.inc').read_text()
 print('NATIVE_WORLD_ARTEFACT_SOURCE_OK original actual visibility, current public stock CSE/rig, hidden omission and compatible physical render lane')
+
+# Source-only check for the adaptive bounded distinct-palette interpolation.
+track=codec.split('class Track final')[1].split('inline bool contains_exact_source')[0]
+assert 'last_change_' in track and 'blend_duration_' in track and 'std::clamp(' in track, 'fixed-duration physical prop interpolation'
+assert 'if(target_&&*target_==row)return true' in track
+assert 'max_gap' in track and 'now-last_change_' in track
+print('NATIVE_WORLD_PROP_CADENCE_SOURCE_OK')
+
+# Stable callbacks are refreshed on the same detached rig only; do not
+# rebuild the rig fingerprint and reset each native bone on every frame.
+rig_override=(root/'adapters/openxray16/corpse_rig_native.hpp').read_text()
+assert 'bool refresh(IKinematics& k,const Snapshot& row)' in rig_override, 'missing stable per-palette rig refresh'
+refresh=rig_override.split('bool refresh(IKinematics& k,const Snapshot& row)')[1].split('bool verify(')[0]
+for fact in ('owner_!=&k','row.rig!=rig_','row.id!=id_','row.model!=model_','callback_param()!=&bones_[i]','callback()!=copy','CalculateBones_Invalidate()'):
+    assert fact in refresh,fact
+assert 'reset_callback(' not in refresh and 'signature(' not in refresh and 'LL_SetBonesVisible(' not in refresh
+assert 'pose_.refresh(*k,row)' in render and 'pose_.bind(*k,row)' in render
+print('NATIVE_WORLD_PROP_RIG_REFRESH_SOURCE_OK')

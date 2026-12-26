@@ -12,7 +12,7 @@ namespace oxrmp::native_world_props {
 // local renderer model driven by the exact installed host rig fingerprint.
 class Mesh final:public SpatialBase,public RenderableBase {
     corpse_pose::native_rig::Override pose_;
-    std::atomic<std::uint64_t>& submitted_;bool ready_=false;
+    std::atomic<std::uint64_t>& submitted_;bool ready_=false,bound_=false;
 public:
     Mesh(const std::string& path,std::atomic<std::uint64_t>& count):SpatialBase(g_pGamePersistent->SpatialSpace),submitted_(count){
         spatial.type|=STYPE_RENDERABLE;renderable.visual=GEnv.Render->model_Create(path.c_str());
@@ -26,7 +26,9 @@ public:
     bool place(const corpse_pose::Snapshot& row){
         ready_=false;
         auto* k=renderable.visual?renderable.visual->dcast_PKinematics():nullptr;
-        if(!k||!corpse_pose::native_rig::root_matrix(row,renderable.xform)||!pose_.bind(*k,row)){spatial_unregister();return false;}
+        if(!k||!corpse_pose::native_rig::root_matrix(row,renderable.xform)||
+           !(bound_?pose_.refresh(*k,row):pose_.bind(*k,row))){spatial_unregister();return false;}
+        bound_=true;
         // Only our detached local rig, no host simulation or stock animation.
         k->CalculateBones(TRUE);if(!pose_.verify(row)){spatial_unregister();return false;}
         const auto& vis=renderable.visual->getVisData();

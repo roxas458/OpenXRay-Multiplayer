@@ -26,8 +26,11 @@ container ownership or interaction command is created in the guest.
 An original animated door or physical container can therefore have the actual
 host-observed model-space bone transforms rather than a guessed open/closed
 state. The renderer interpolates between two verified palettes over a bounded
-100 ms interval; new identity, rig/visibility changes or large corrections snap,
-unchanged heartbeats do not restart a blend. Unsupported/non-skeletal visuals, models outside the installed prop
+75–300 ms interval based on distinct actual palette arrivals; new identity,
+rig/visibility changes, idle gaps or large corrections snap. Unchanged heartbeats
+do not restart a blend. A stable installed local rig refreshes its already-owned
+bone callback palette without rebuilding the rig fingerprint or resetting every
+callback on every interpolated render frame. Unsupported/non-skeletal visuals, models outside the installed prop
 catalog, invalid geometry, missing or expired observations are withheld. This
 is not proof of all original doors/containers, vehicles, script interactions,
 or real in-game correctness. Native host collision and all commands continue to

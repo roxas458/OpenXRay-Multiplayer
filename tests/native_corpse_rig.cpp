@@ -41,6 +41,14 @@ int run(){
         const auto& actual=guest.LL_GetTransform_R(i);
         if(expected.c.distance_to_sqr(actual.c)>1e-10f||expected.i.distance_to_sqr(actual.i)>1e-10f)return 5;
     }
+    // Repeated palettes on an independent prop visual must update the
+    // exact same installed callback storage rather than tearing down the rig.
+    auto moving=row;moving.pose[1].mm[1]+=50;
+    auto& leaf=guest.LL_GetBoneInstance(1);const auto callback=leaf.callback();const auto param=leaf.callback_param();
+    if(!display.refresh(guest,moving)||leaf.callback()!=callback||leaf.callback_param()!=param)return 18;
+    guest.compute();if(!display.verify(moving))return 19;
+    auto altered=moving;altered.rig++;if(display.refresh(guest,altered)||display.refresh(wrong,moving))return 20;
+    if(!display.verify(moving))return 21;
     display.clear();if(guest.LL_GetBoneInstance(0).callback()||guest.LL_GetBoneInstance(1).callback()||guest.LL_GetBonesVisible()!=3)return 6;
     Fmatrix reconstructed;if(!native_rig::root_matrix(row,reconstructed)||root.i.distance_to_sqr(reconstructed.i)>1e-6f||
        root.j.distance_to_sqr(reconstructed.j)>1e-6f||root.k.distance_to_sqr(reconstructed.k)>1e-6f||
