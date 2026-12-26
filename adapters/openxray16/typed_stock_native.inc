@@ -485,26 +485,29 @@ std::optional<Definition> derive_info(const std::string& dialogue,const std::str
         if(t->ObjectiveState(ROOT_TASK_OBJECTIVE)!=eTaskStateInProgress)continue;
         // A compiled script, timer or unreviewed condition could respond to
         // the info change. Every dormant root must have an exact held subset
-        // of its bounded native completion conjunction and no failure flag.
+        // of its bounded native completion and failure conjunctions.
         const auto info=metadata::dormant_info(*t,known);
         if(!info)return {};
         const JournalKey key{journal_capture::content(t->m_ID.c_str()),t->m_ReceiveTime,0};
         const auto actual=view.roots.find(key);if(actual==view.roots.end()||actual->second!=t)return {};
-        if(completion_has(info->complete_info,info->completion,info_id)||(!info->fail_info.empty()&&info->fail_info==info_id)){
+        const bool failing=failure_has(info->fail_info,info->failure,info_id);
+        if(completion_has(info->complete_info,info->completion,info_id)||failing){
             if(grant||root)return {}; // cannot cause a second task transition
-            kind=info->fail_info==info_id?Kind::fail:Kind::finish;
-            // The very last missing condition still completes the task.
-            // A preceding missing condition is a real native progress
-            // effect, not a terminal transition, and may affect ONLY this
-            // reviewed root. Already-held/unknown flags remain refused.
+            kind=failing?Kind::fail:Kind::finish;
+            // Stock CheckInfo applies the same AND to failure and to
+            // completion. Only the last missing flag is terminal; an
+            // earlier original flag is an active, unpaid progress step.
             if(kind==Kind::finish&&!completion_last_missing(info->complete_info,info->completion,info_id)){
                 if(!completion_partial_missing(info->complete_info,info->completion,info_id))return {};
+                kind=Kind::progress;
+            }else if(kind==Kind::fail&&!failure_last_missing(info->fail_info,info->failure,info_id)){
+                if(!failure_partial_missing(info->fail_info,info->failure,info_id))return {};
                 kind=Kind::progress;
             }
             root=t;root_key=key;task=t->m_ID.c_str();selected_flags=info;
         }else{
             if(siblings.size()>=sibling_limit)return {};
-            siblings.push_back({key,info->complete_info,info->fail_info,info->completion});
+            siblings.push_back({key,info->complete_info,info->fail_info,info->completion,info->failure});
         }
     }
     if(!grant&&!root)return {};
@@ -512,6 +515,7 @@ std::optional<Definition> derive_info(const std::string& dialogue,const std::str
     const auto tx=metadata::task_xml(CGameTaskManager::m_gameTaskXml,task);
     if(!tx||!unique<CInfoPortion>(tx->complete_info.c_str())||(!tx->fail_info.empty()&&!unique<CInfoPortion>(tx->fail_info.c_str())))return {};
     for(const auto& flag:tx->complete_additional)if(!unique<CInfoPortion>(flag.c_str()))return {};
+    for(const auto& flag:tx->fail_additional)if(!unique<CInfoPortion>(flag.c_str()))return {};
     std::optional<TaskMap> marker;std::optional<TaskMapGrant> map_grant;
     if(tx->map){
         if(grant){
@@ -526,15 +530,15 @@ std::optional<Definition> derive_info(const std::string& dialogue,const std::str
     }
     if(grant){
         if(CGameTaskManager::m_gameTaskXml.GetLocalRoot()&&CGameTaskManager::m_gameTaskXml.GetLocalRoot()!=CGameTaskManager::m_gameTaskXml.GetRoot())return {};
-        selected_flags=metadata::dormant_flags(metadata::TaskFlags{tx->complete_info,tx->fail_info,{tx->complete_additional,{}}},known);
+        selected_flags=metadata::dormant_flags(metadata::TaskFlags{tx->complete_info,tx->fail_info,{tx->complete_additional,{}},{tx->fail_additional,{}}},known);
     }else if(!marker&&!metadata::loaded_task(*root,*tx))return {};
     if(!selected_flags||selected_flags->complete_info!=tx->complete_info||selected_flags->fail_info!=tx->fail_info||
-       selected_flags->completion.additional!=tx->complete_additional)return {};
+       selected_flags->completion.additional!=tx->complete_additional||selected_flags->failure.additional!=tx->fail_additional)return {};
     auto unlocks=metadata::strings(portion.DialogNames());if(!unlocks)return {};
     std::vector<std::string> identity{raw,caption,tx->title,tx->text,std::to_string(tx->priority)};
     identity.insert(identity.end(),unlocks->begin(),unlocks->end());
     Definition d{kind,dialogue,phrase,info_id,task,tx->complete_info,label,have,lacks,root_key,std::move(identity),std::move(siblings)};
-    d.fail_info=tx->fail_info;d.completion=selected_flags->completion;d.icon=tx->icon;d.map=std::move(marker);d.map_grant=std::move(map_grant);
+    d.fail_info=tx->fail_info;d.completion=selected_flags->completion;d.failure=selected_flags->failure;d.icon=tx->icon;d.map=std::move(marker);d.map_grant=std::move(map_grant);
     // Historical rows of an already-active repeatable native task may
     // share its ID but not its receive key. Prove real registry pointers
     // and exact source IDs, not merely a display-hash equality. No static
@@ -945,7 +949,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         const auto terminal=d.kind==Kind::progress?eTaskStateInProgress:
             (d.kind==Kind::fail?eTaskStateFail:eTaskStateCompleted);
         if(!d.root||!v->root||!checked->roots.count(*d.root)||checked->roots.at(*d.root)!=v->root||!current_xml||
-           current_xml->complete_info!=d.complete_info||current_xml->fail_info!=d.fail_info||current_xml->complete_additional!=d.completion.additional||!(current_xml->icon==d.icon)||!metadata::loaded_task(*v->root,*current_xml,d.map)||
+           current_xml->complete_info!=d.complete_info||current_xml->fail_info!=d.fail_info||current_xml->complete_additional!=d.completion.additional||current_xml->fail_additional!=d.failure.additional||!(current_xml->icon==d.icon)||!metadata::loaded_task(*v->root,*current_xml,d.map)||
            v->root->Objective(ROOT_TASK_OBJECTIVE).UpdateState()!=terminal){quarantine(receipt);return Status::requires_recovery;}
         if(d.map){
             const auto exact=active_task_marker(v->root,*current_xml);
@@ -989,7 +993,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         return current&&current->proof==*d.map&&current->roster==*before_markers;
     };
     const bool settled=d.kind==Kind::finish||d.kind==Kind::fail;
-    if(!tx||!task||g_actor!=story||tx->complete_info!=d.complete_info||tx->fail_info!=d.fail_info||tx->complete_additional!=d.completion.additional||!(tx->icon==d.icon)||
+    if(!tx||!task||g_actor!=story||tx->complete_info!=d.complete_info||tx->fail_info!=d.fail_info||tx->complete_additional!=d.completion.additional||tx->fail_additional!=d.failure.additional||!(tx->icon==d.icon)||
        !map_source_matches(tx->map,d.map,d.map_grant)||!metadata::loaded_task(*task,*tx,actual_map,settled)||
        !terminal_info_readback(d,[&](const std::string& flag){return story->HasInfo(flag.c_str());})||
        (d.map&&(!before_markers||(d.kind==Kind::progress?!retained_progress_marker():!exact_task_marker_removed(*d.map,d.task,*before_markers))))||

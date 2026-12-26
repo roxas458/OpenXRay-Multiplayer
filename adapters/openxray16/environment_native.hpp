@@ -89,8 +89,11 @@ inline void update(){
         // Optional observation failure cannot break the actual host's game.
         try{if(party&&native::capture_native_atmosphere())if(const auto world=native::ground_generation()){
             std::optional<native_atmosphere::Zones> zones;
-            try{zones=observe_host_zones();}catch(...){} // unknown census, not an empty source
-            native::publish_native_atmosphere(world,{s,std::move(zones)});
+            native_atmosphere::IdleParticles particles;
+            try{zones=observe_host_zones(&particles);}catch(...){} // unknown census, not an empty source
+            std::optional<native_atmosphere::IdleParticles> idle;
+            if(zones&&native_atmosphere::valid_idle(particles,native_atmosphere::source_limit))idle=std::move(particles);
+            native::publish_native_atmosphere(world,{s,std::move(zones),std::move(idle)});
         }}catch(...){}
     }
 }

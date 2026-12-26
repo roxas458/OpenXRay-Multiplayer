@@ -15,20 +15,30 @@ constexpr std::uint64_t ttl_ms=1000;
 enum class Target:std::uint8_t {none,story,other,managed,unknown};
 enum class Engagement:std::uint8_t {none,story,other,self,unknown};
 // OV10 cycle extension: actual native base-channel stock animation on an
-// alive canonical mutant. A bounded local name hash identifies the installed
+// alive canonical mutant or exact authored stalker leg part. A local name hash identifies the installed
 // cycle; never a supplied file path, animation event or gameplay command.
 struct CreatureCycle {
-    std::uint64_t clip{};std::uint16_t at_ms{},total_ms{},speed_milli{};bool stop{};
-    bool operator==(const CreatureCycle& b)const{return std::tie(clip,at_ms,total_ms,speed_milli,stop)==std::tie(b.clip,b.at_ms,b.total_ms,b.speed_milli,b.stop);}
+    std::uint64_t clip{};std::uint16_t at_ms{},total_ms{},speed_milli{};bool stop{};std::uint8_t part{}; // 0=creature full body, 1..4=actual authored stalker leg partition
+    bool operator==(const CreatureCycle& b)const{return std::tie(clip,at_ms,total_ms,speed_milli,stop,part)==std::tie(b.clip,b.at_ms,b.total_ms,b.speed_milli,b.stop,b.part);}
 };
-inline bool valid(const CreatureCycle& c){return c.clip&&c.total_ms>=34&&c.total_ms<=60000&&c.at_ms<=c.total_ms&&c.speed_milli<=8000;}
+inline bool valid(const CreatureCycle& c){return c.clip&&c.total_ms>=34&&c.total_ms<=60000&&c.at_ms<=c.total_ms&&c.speed_milli<=8000&&c.part<=visual_overlay::part_limit;}
 inline std::uint64_t creature_clip(std::string_view local){const auto name=visual_overlay::clip_name(local);return name.empty()?0:model_id(name);}
-inline std::optional<CreatureCycle> capture_cycle(std::uint64_t clip,float at,float total,float speed,bool stop){
+inline std::optional<CreatureCycle> capture_cycle(std::uint64_t clip,float at,float total,float speed,bool stop,std::uint8_t part=0){
     if(!std::isfinite(at)||!std::isfinite(total)||!std::isfinite(speed)||at<0.f||total<.034f||total>60.f||at>total||speed<0.f||speed>8.f)return {};
-    CreatureCycle c{clip,std::uint16_t(std::lround(at*1000.f)),std::uint16_t(std::lround(total*1000.f)),std::uint16_t(std::lround(speed*1000.f)),stop};
+    CreatureCycle c{clip,std::uint16_t(std::lround(at*1000.f)),std::uint16_t(std::lround(total*1000.f)),std::uint16_t(std::lround(speed*1000.f)),stop,part};
     return valid(c)?std::optional<CreatureCycle>(c):std::nullopt;
 }
 constexpr std::uint16_t cycle_ttl_ms=500; // source age plus local residence; no renewed animation on stale traffic
+// Visual-only bounded correction from known source residence plus actual
+// observed native speed. The local rig supplies the pinned usable length
+// (timeTotal - SAMPLE_SPF - EPS); no guessed network transit or gameplay time.
+inline std::optional<float> advance_phase(const CreatureCycle& c,float usable,std::uint16_t known_age_ms){
+    if(!valid(c)||!std::isfinite(usable)||usable<=0.f||known_age_ms>=cycle_ttl_ms)return {};
+    const float speed=float(c.speed_milli)/1000.f,phase=float(c.at_ms)/1000.f;
+    if(phase>usable+.001f||(!c.stop&&speed*.066f>usable))return {};
+    const float advanced=(std::min)(usable,phase)+speed*float(known_age_ms)/1000.f;
+    return c.stop?(std::min)(usable,advanced):advanced>usable?std::fmod(advanced,usable):advanced;
+}
 // Host-only identity; never serialize a selected managed target's raw IDs.
 struct HostRow{std::uint64_t id{},model{};Target target{};bool visible{};std::optional<GameIdentity> managed;std::optional<CreatureCycle> cycle{};};
 inline bool valid(const HostRow& r){return r.id&&r.model&&r.target<=Target::unknown&&
@@ -59,21 +69,22 @@ struct Row{std::uint64_t id{},model{};Engagement engagement{};bool visible{};std
 inline bool valid(const Row& r){return r.id&&r.model&&r.engagement<=Engagement::unknown&&
     ((r.engagement!=Engagement::none&&r.engagement!=Engagement::unknown)||!r.visible)&&
     (!r.cycle||valid(*r.cycle))&&(r.engagement!=Engagement::unknown||r.cycle);}
-inline Row for_recipient(const HostRow& source,const GameIdentity& own,bool cycles=false){
+inline Row for_recipient(const HostRow& source,const GameIdentity& own,bool cycles=false,bool stalker=false){
     const auto target=source.target==Target::managed?(source.managed&&*source.managed==own?Engagement::self:Engagement::other):Engagement(source.target);
-    return {source.id,source.model,target,source.visible,cycles?source.cycle:std::nullopt};
+    return {source.id,source.model,target,source.visible,cycles&&(!source.cycle||!source.cycle->part||stalker)?source.cycle:std::nullopt};
 }
 using Rows=std::vector<Row>;
-enum class Op:std::uint8_t{subscribe=1,snapshot=2,subscribe_cycles=3,cycle_snapshot=4};
-inline bool subscription(Op op){return op==Op::subscribe||op==Op::subscribe_cycles;}
-inline bool snapshot(Op op){return op==Op::snapshot||op==Op::cycle_snapshot;}
+enum class Op:std::uint8_t{subscribe=1,snapshot=2,subscribe_cycles=3,cycle_snapshot=4,subscribe_stalker=5,stalker_snapshot=6};
+inline bool subscription(Op op){return op==Op::subscribe||op==Op::subscribe_cycles||op==Op::subscribe_stalker;}
+inline bool cycle_snapshot(Op op){return op==Op::cycle_snapshot||op==Op::stalker_snapshot;}
+inline bool snapshot(Op op){return op==Op::snapshot||op==Op::cycle_snapshot||op==Op::stalker_snapshot;}
 struct Frame {Op op;Scope scope;std::uint32_t sequence{};std::uint16_t source_age_ms{};Rows rows;};
 inline bool valid(const Frame& f){
     if(!native_npc_identity::valid(f.scope))return false;
     if(subscription(f.op))return !f.sequence&&!f.source_age_ms&&f.rows.empty();
     if(!snapshot(f.op)||!f.sequence||f.source_age_ms>=ttl_ms||f.rows.size()>max_rows)return false;
     std::bitset<max_campaign_agents> used;std::uint64_t last=0;
-    for(const auto& r:f.rows){if(!valid(r)||(r.cycle&&f.source_age_ms>=cycle_ttl_ms)||(f.op==Op::snapshot&&(r.cycle||r.engagement==Engagement::unknown))||r.id<=last||used.test(campaign_agent_slot(r.id)))return false;used.set(campaign_agent_slot(r.id));last=r.id;}
+    for(const auto& r:f.rows){if(!valid(r)||(r.cycle&&f.source_age_ms>=cycle_ttl_ms)||(r.cycle&&r.cycle->part&&f.op!=Op::stalker_snapshot)||(f.op==Op::snapshot&&(r.cycle||r.engagement==Engagement::unknown))||r.id<=last||used.test(campaign_agent_slot(r.id)))return false;used.set(campaign_agent_slot(r.id));last=r.id;}
     return true;
 }
 namespace wire {
@@ -87,20 +98,21 @@ inline Bytes encode(const Frame& f){
     c::put(b,s.identity.id,2);c::put(b,s.identity.native_client,4);c::put(b,s.identity.birth,8);for(auto x:s.identity.member)c::put(b,x,8);
     c::put(b,f.source_age_ms,2);c::put(b,f.rows.size(),1);
     for(const auto& r:f.rows){c::put(b,r.id,8);c::put(b,r.model,8);c::put(b,std::uint8_t(r.engagement),1);c::put(b,r.visible?1:0,1);
-        if(f.op==Op::cycle_snapshot){const auto cycle=r.cycle.value_or(CreatureCycle{});
-            c::put(b,cycle.clip,8);c::put(b,cycle.at_ms,2);c::put(b,cycle.total_ms,2);c::put(b,cycle.speed_milli,2);c::put(b,cycle.stop?1:0,1);}}
+        if(cycle_snapshot(f.op)){const auto cycle=r.cycle.value_or(CreatureCycle{});
+            c::put(b,cycle.clip,8);c::put(b,cycle.at_ms,2);c::put(b,cycle.total_ms,2);c::put(b,cycle.speed_milli,2);c::put(b,(cycle.stop?1u:0u)|(std::uint8_t(cycle.part)<<1),1);}}
     return b;
 }
 inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
-    if(!prefix(d,n)||n<header||n>limit||d[3]<1||d[3]>4)return {};
+    if(!prefix(d,n)||n<header||n>limit||d[3]<1||d[3]>6)return {};
     c::Reader r{d+4,n-4};Frame f{Op(d[3]),{r.token(),r.get(8),std::uint32_t(r.get(4)),std::uint32_t(r.get(4)),{}},std::uint32_t(r.get(4)),0,{}};
     auto& i=f.scope.identity;i.id=std::uint16_t(r.get(2));i.native_client=std::uint32_t(r.get(4));i.birth=r.get(8);for(auto& x:i.member)x=r.get(8);
-    f.source_age_ms=std::uint16_t(r.get(2));const auto count=r.get(1);if(count>max_rows||r.n!=count*(f.op==Op::cycle_snapshot?cycle_width:width))return {};
+    f.source_age_ms=std::uint16_t(r.get(2));const auto count=r.get(1);if(count>max_rows||r.n!=count*(cycle_snapshot(f.op)?cycle_width:width))return {};
     for(std::size_t j=0;j<count;++j){Row row{r.get(8),r.get(8),Engagement(r.get(1)),false};const auto seen=r.get(1);if(seen>1)return {};row.visible=seen!=0;
-        if(f.op==Op::cycle_snapshot){CreatureCycle cycle{r.get(8),std::uint16_t(r.get(2)),std::uint16_t(r.get(2)),std::uint16_t(r.get(2)),false};
-            const auto stop=r.get(1);if(stop>1)return {};cycle.stop=stop!=0;
+        if(cycle_snapshot(f.op)){CreatureCycle cycle{r.get(8),std::uint16_t(r.get(2)),std::uint16_t(r.get(2)),std::uint16_t(r.get(2)),false};
+            const auto flags=r.get(1);if((f.op==Op::cycle_snapshot&&flags>1)||flags>9)return {};
+            cycle.stop=(flags&1)!=0;cycle.part=std::uint8_t(flags>>1);
             if(cycle.clip){if(!valid(cycle))return {};row.cycle=cycle;}
-            else if(cycle.at_ms||cycle.total_ms||cycle.speed_milli||cycle.stop)return {};}
+            else if(cycle.at_ms||cycle.total_ms||cycle.speed_milli||cycle.stop||cycle.part)return {};}
         f.rows.push_back(row);}
     return !r.n&&valid(f)?std::optional<Frame>(std::move(f)):std::nullopt;
 }
@@ -112,20 +124,23 @@ inline const Row* match(const View& view,std::uint64_t id,std::uint64_t model){
     return i!=view->rows.end()&&i->id==id&&i->model==model?&*i:nullptr;
 }
 class Mirror final{
-    std::array<std::uint64_t,max_campaign_agents> highest_{};View view_;Clock::time_point received_{};std::uint32_t sequence_{};bool cycles_{};
+    std::array<std::uint64_t,max_campaign_agents> highest_{};View view_;Clock::time_point received_{};std::uint32_t sequence_{};bool cycles_{},stalker_{};
 public:
     std::uint32_t sequence()const noexcept{return sequence_;}
     bool apply(const native_guest_actor::View& own,const Frame& f,Clock::time_point now){
-        if(!valid(f)||!snapshot(f.op)||(cycles_&&f.op!=Op::cycle_snapshot)||f.sequence<=sequence_||!native_npc_identity::matches(own,f.scope)||
+        if(!valid(f)||!snapshot(f.op)||(cycles_&&!cycle_snapshot(f.op))||(stalker_&&f.op!=Op::stalker_snapshot)||f.sequence<=sequence_||!native_npc_identity::matches(own,f.scope)||
            (view_&&(!same_owner(view_->scope,f.scope)||f.scope.actor_sequence<view_->scope.actor_sequence||now<received_)))return false;
         auto next_highest=highest_;
         for(const auto& r:f.rows){auto& highest=next_highest[campaign_agent_slot(r.id)];if(r.id<highest)return false;highest=r.id;}
-        auto copy=std::make_shared<const Frame>(f);highest_=next_highest;sequence_=f.sequence;received_=now;cycles_=cycles_||f.op==Op::cycle_snapshot;view_=std::move(copy);return true;
+        auto copy=std::make_shared<const Frame>(f);highest_=next_highest;sequence_=f.sequence;received_=now;cycles_=cycles_||cycle_snapshot(f.op);stalker_=stalker_||f.op==Op::stalker_snapshot;view_=std::move(copy);return true;
     }
-    bool fresh_cycles(Clock::time_point now)const{
-        return cycles_&&view_&&view_->op==Op::cycle_snapshot&&now>=received_&&
-            now-received_+std::chrono::milliseconds(view_->source_age_ms)<std::chrono::milliseconds(cycle_ttl_ms);
+    std::optional<std::uint16_t> cycle_age(Clock::time_point now)const{
+        if(!cycles_||!view_||!cycle_snapshot(view_->op)||now<received_)return {};
+        const auto age=now-received_+std::chrono::milliseconds(view_->source_age_ms);
+        if(age>=std::chrono::milliseconds(cycle_ttl_ms))return {};
+        return std::uint16_t(std::chrono::duration_cast<std::chrono::milliseconds>(age).count());
     }
+    bool fresh_cycles(Clock::time_point now)const{return bool(cycle_age(now));}
     View fresh(Clock::time_point now)const{
         if(!view_||now<received_)return {};
         return now-received_+std::chrono::milliseconds(view_->source_age_ms)<std::chrono::milliseconds(ttl_ms)?view_:View{};

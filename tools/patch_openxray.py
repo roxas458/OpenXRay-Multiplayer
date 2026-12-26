@@ -2,7 +2,7 @@
 """Opt-in local source integration; never rewrite upstream history."""
 from patch_ground_loot import hooks as ground_loot_hooks, box_ui as ground_box_ui
 from patch_transfer_preview import transfer_preview_edits
-from patch_environment import environment_edits
+from patch_environment import environment_edits, idle_particle_edits
 from patch_host_identity import host_identity_edits
 from patch_registry_origin import registry_origin_edits
 from patch_save_world_witness import save_world_edits
@@ -486,6 +486,13 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
         line=b"\r\n" if b"\r\n" in data0 else b"\n";before=old.replace(b"\n",line);after=new.replace(b"\n",line)
         if data0.count(before)!=1:raise SystemExit("Unexpected native census source context: "+str(file))
         (owners[0] if owners else coop_files)[file]=data0.replace(before,after,1)
+    # The stock idle observation composes after the optional CustomZone
+    # native damage hooks, without replacing them or a second disk writer.
+    particle_files=idle_particle_edits(ENGINE,{**checkpoint_files,**marker_files,**talk_files,**coop_files})
+    for file,updated in particle_files.items():
+        owners=[m for m in (checkpoint_files,marker_files,talk_files,coop_files) if file in m]
+        if len(owners)>1:raise SystemExit("Ambiguous native idle particle source owner: "+str(file))
+        (owners[0] if owners else coop_files)[file]=updated
     cm=cmake.read_bytes()
     append=b"""
 # OXRMP experimental integration (local overlay)
@@ -539,7 +546,7 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
     required+=('prepared_guest_game_binding.hpp','prepared_guest_game_owner.inc')
     required+=('prepared_guest_world_order.hpp','prepared_guest_world_native.inc','prepared_guest_world_owner.hpp')
     required+=('prepared_empty_inventory.inc','prepared_guest_body_config.hpp','prepared_guest_body_config_native.hpp','oxrmp_prepared_body_native.inc','prepared_guest_body_owner.inc','persistent_guest_frontend.hpp','persistent_guest_owner.inc')
-    required+=('prepared_guest_pose.hpp','prepared_guest_sweep.hpp','prepared_guest_solved_pose.hpp','prepared_guest_solved_sweep.hpp','oxrmp_solved_body_refresh.inc','oxrmp_prepared_body_refresh.inc','persistent_guest_actor_native.inc','prepared_guest_view_contract.hpp','prepared_guest_view_native.hpp','prepared_guest_scene_rows.hpp','native_ground_display.hpp','native_atmosphere_display.hpp','guest_level_modifiers.hpp','native_zone_observation.hpp','native_combat_capture.hpp','native_npc_perception_capture.hpp','native_creature_cycle.hpp','managed_ai_attention_hooks.hpp','managed_ai_attention_native.hpp','managed_melee_species_native.hpp','managed_stalker_contact_native.hpp')
+    required+=('prepared_guest_pose.hpp','prepared_guest_sweep.hpp','prepared_guest_solved_pose.hpp','prepared_guest_solved_sweep.hpp','oxrmp_solved_body_refresh.inc','oxrmp_prepared_body_refresh.inc','persistent_guest_actor_native.inc','prepared_guest_view_contract.hpp','prepared_guest_view_native.hpp','prepared_guest_scene_rows.hpp','native_ground_display.hpp','native_atmosphere_display.hpp','native_idle_particles_display.hpp','guest_level_modifiers.hpp','native_zone_observation.hpp','native_combat_capture.hpp','native_npc_perception_capture.hpp','native_creature_cycle.hpp','managed_ai_attention_hooks.hpp','managed_ai_attention_native.hpp','managed_melee_species_native.hpp','managed_stalker_contact_native.hpp')
     required+=('native_guest_runtime_bridge.hpp','native_guest_transport_gate.hpp','native_guest_seed_gate.hpp','managed_avatar.hpp','stock_weapon_animation.hpp','stock_weapon_animation_native.hpp')
     required+=('prepared_guest_task_role.hpp','prepared_guest_task_role.inc','prepared_guest_hud_policy.hpp')
     required+=('guest_story_scope.hpp','guest_story_native.hpp','guest_story_native.inc','live_inventory_native.hpp','live_inventory_native.inc','live_inventory_events.hpp','live_inventory_capture.hpp','native_ruck_transfer.hpp','native_ruck_transfer_runtime.hpp','native_ruck_transfer_runtime.inc','personal_currency_ledger.hpp','personal_currency_native.hpp','personal_currency_native.inc','guest_story_adopt.hpp')

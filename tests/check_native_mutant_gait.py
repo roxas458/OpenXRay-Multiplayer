@@ -16,7 +16,7 @@ if len(sys.argv)>1:
     base=(stock/'control_animation_base.cpp').read_text()
     assert 'anim_it->target_name' in base and 'xr_itoa(index' in base and 'ID_Cycle_Safe' in base
 assert 'monster_model_(local.compare(0,9,"monsters\\\\")==0)' in view
-gait=view[view.index('if(!native_cycle&&!death&&(!gait_attempted_'):view.index('// Play only on observed state/clip change')]
+gait=view[view.index('if(!native_full&&!death&&(!gait_attempted_'):view.index('// Play only on observed state/clip change')]
 assert 'if(monster_model_)' in gait and 'stand_walk_fwd_0' in gait and 'stand_walk_0' in gait and 'stand_idle_0' in gait
 assert 'anim->ID_Cycle_Safe(cycle)' in gait and 'play_gait(' in gait
 assert '!monster_model_' in gait and 'gait_attempted_=true' in gait and 'if(started)animated_=true' in gait

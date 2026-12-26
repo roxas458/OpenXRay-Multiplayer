@@ -65,6 +65,26 @@ int main(){
     auto full_finish=finish;full_finish.fail_info=cancel.fail_info;CHECK(tq::valid(full_finish)&&tq::transition(full_finish,granted(),done));
     auto duplicate_fail=cancel;duplicate_fail.fail_info=duplicate_fail.complete_info;CHECK(!tq::valid(duplicate_fail));
     auto wrong_cancel=cancel;wrong_cancel.reward=tq::MintReward{"unreviewed_cancel_money",100,false,true};CHECK(!tq::valid(wrong_cancel));
+    // Original stock failure is itself an AND, with priority over success.
+    // A prior held cancellation flag is not an already-failed task.
+    auto cancel_all=cancel;cancel_all.failure.additional={"cancel_last"};
+    CHECK(!tq::valid(cancel_all)); // the first flag alone cannot fail the task
+    auto cancel_prior=cancel_all;cancel_prior.kind=tq::Kind::progress;
+    CHECK(tq::valid(cancel_prior)&&tq::transition(cancel_prior,granted(),granted()));
+    CHECK(!tq::transition(cancel_prior,granted(),cancelled));
+    cancel_all.give_info="cancel_last";cancel_all.failure.held={cancel.fail_info};
+    CHECK(tq::valid(cancel_all)&&tq::transition(cancel_all,granted(),cancelled));
+    CHECK(tq::terminal_info_readback(cancel_all,[&](const std::string& f){return f==cancel.fail_info||f=="cancel_last";}));
+    CHECK(!tq::terminal_info_readback(cancel_all,[](const std::string& f){return f=="cancel_last";}));
+    auto cancel_reverse=cancel_all;cancel_reverse.give_info=cancel.fail_info;cancel_reverse.failure.held={"cancel_last"};
+    CHECK(tq::valid(cancel_reverse)&&!tq::same_definition(cancel_all,cancel_reverse));
+    auto terminal_cancel=cancel_all;terminal_cancel.failure.held.push_back("cancel_last");CHECK(!tq::valid(terminal_cancel));
+    auto bad_cancel=cancel_all;bad_cancel.failure.additional={cancel.fail_info};CHECK(!tq::valid(bad_cancel));
+    bad_cancel=cancel_all;bad_cancel.failure.additional={cancel.complete_info};CHECK(!tq::valid(bad_cancel));
+    bad_cancel=cancel_all;bad_cancel.fail_info.clear();CHECK(!tq::valid(bad_cancel));
+    auto failure_with_grant=grant;failure_with_grant.fail_info=cancel.fail_info;failure_with_grant.failure=cancel_all.failure;
+    CHECK(tq::valid(failure_with_grant)&&tq::transition(failure_with_grant,before(),granted()));
+    CHECK(tq::terminal_info_readback(failure_with_grant,[&](const std::string& f){return f==grant.give_info||f==cancel.fail_info;}));
     // Stock CheckInfo is a conjunction. Only the exact final missing flag
     // is a terminal effect, and all prior held flags form the stale witness.
     auto compound_grant=grant;compound_grant.completion.additional={"other_needed"};
@@ -125,6 +145,14 @@ int main(){
     CHECK(tq::compatible(conjunction_sibling,concurrent_grant)&&tq::transition(conjunction_sibling,concurrent_grant,concurrent_cancelled));
     CHECK(tq::terminal_info_readback(conjunction_sibling,[](const std::string& f){return f=="abandoned_info"||f=="unrelated_flag";}));
     CHECK(!tq::terminal_info_readback(conjunction_sibling,[](const std::string& f){return f=="abandoned_info"||f=="unrelated_flag"||f=="another_unrelated_flag";}));
+    auto partial_failure_sibling=conjunction_sibling;
+    partial_failure_sibling.siblings.front().failure.additional={"unrelated_fail_last"};
+    partial_failure_sibling.siblings.front().failure.held={"unrelated_fail"};
+    CHECK(tq::valid(partial_failure_sibling)&&tq::transition(partial_failure_sibling,concurrent_grant,concurrent_cancelled));
+    CHECK(tq::terminal_info_readback(partial_failure_sibling,[](const std::string& f){return f=="abandoned_info"||f=="unrelated_flag"||f=="unrelated_fail";}));
+    CHECK(!tq::terminal_info_readback(partial_failure_sibling,[](const std::string& f){return f=="abandoned_info"||f=="unrelated_flag";}));
+    auto collision_fail=partial_failure_sibling;collision_fail.siblings.front().failure.additional={cancel.fail_info};
+    CHECK(!tq::valid(collision_fail));
 
     auto extra_overlap=conjunction_sibling;extra_overlap.siblings.front().completion.additional={cancel.fail_info};CHECK(!tq::valid(extra_overlap));
     auto target_overlap=conjunction_sibling;target_overlap.completion.additional={"another_unrelated_flag"};CHECK(!tq::valid(target_overlap));
@@ -207,6 +235,23 @@ int main(){
     auto all_flags=flags_after;all_flags.insert("finish_info");
     CHECK(tq::terminal_info_readback(compound_finish,[&](const std::string& f){return bool(all_flags.count(f));}));
     CHECK(real_progress.finish(*final_receipt,second_scope,done,second_bags));
+    // A separate active job may similarly accumulate original failure flags;
+    // no earlier failure step executes a reward or a recreated task.
+    tq::Snapshot cancel_prior_snapshot{scope,cancel_prior,granted(),bags};
+    tq::Gate cooperative_cancel;auto prior_cancel_offer=cooperative_cancel.publish(cancel_prior_snapshot,now);CHECK(prior_cancel_offer);
+    auto prior_cancel_receipt=cooperative_cancel.take(prior_cancel_offer->token,cancel_prior_snapshot,now);CHECK(prior_cancel_receipt);
+    CHECK(cooperative_cancel.prepare_progress(*prior_cancel_receipt,flags_before));
+    auto known_cancel=flags_before;known_cancel.insert(cancel.fail_info);
+    CHECK(cooperative_cancel.confirm_progress(*prior_cancel_receipt,scope,granted(),bags,known_cancel));
+    CHECK(cooperative_cancel.finish(*prior_cancel_receipt,scope,granted(),bags));
+    tq::Snapshot final_cancel_snapshot{second_scope,cancel_all,granted(),second_bags};
+    auto final_cancel_offer=cooperative_cancel.publish(final_cancel_snapshot,now);CHECK(final_cancel_offer&&final_cancel_offer->kind==tq::Kind::fail);
+    auto final_cancel_receipt=cooperative_cancel.take(final_cancel_offer->token,final_cancel_snapshot,now);CHECK(final_cancel_receipt);
+    known_cancel.insert("cancel_last");
+    CHECK(tq::terminal_info_readback(cancel_all,[&](const std::string& f){return bool(known_cancel.count(f));}));
+    CHECK(!cooperative_cancel.claim_reward(*final_cancel_receipt,second_scope,cancelled,second_bags));
+    CHECK(cooperative_cancel.finish(*final_cancel_receipt,second_scope,cancelled,second_bags));
+
 
     auto marked=s;marked.definition.icon=tq::TaskIcon{"quest_icon_lookup","ui/task_atlas",{8.f,16.f,32.f,48.f}};
     CHECK(tq::valid(marked)&&!tq::same_definition(marked.definition,s.definition));

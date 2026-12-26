@@ -58,9 +58,12 @@ bool walk_normal(const ISpatial_DB& space,const ISpatial_NODE* node,unsigned dep
         if(visual){
             // Never cast or dereference a caller-provided pointer; verify
             // only actual objects encountered in the stock native tree.
+            // Physical props/idle groups have separately verified stock
+            // mesh bounds up to 50m; only exact owner membership below
+            // admits any visual. The small item renderer keeps its 5m cap.
             auto* r=item->dcast_Renderable();
             if(!r||item->dcast_Light()||r->renderable_Invisible()||!r->GetRenderData().visual||
-               !finite_vector(sd.sphere.P)||!std::isfinite(sd.sphere.R)||sd.sphere.R<=0.f||sd.sphere.R>5.f)return false;
+               !finite_vector(sd.sphere.P)||!std::isfinite(sd.sphere.R)||sd.sphere.R<=0.f||sd.sphere.R>50.f)return false;
             const auto& m=r->GetRenderData().xform;
             if(!finite_vector(m.i)||!finite_vector(m.j)||!finite_vector(m.k)||!finite_vector(m.c))return false;
         }else if((type!=STYPE_LIGHTSOURCE&&type!=STYPE_LIGHTSOURCEHEMI)||!item->dcast_Light()||item->dcast_Renderable())return false;

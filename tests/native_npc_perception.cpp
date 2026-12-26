@@ -56,5 +56,19 @@ int main(){
     CHECK(!newer.apply(own,upgraded,now+milliseconds(400))); // duplicate cannot revive
     p::Frame legacy{p::Op::snapshot,scope,2,0,{host}};CHECK(!newer.apply(own,legacy,now+milliseconds(400)));
     upgraded.sequence=2;upgraded.rows.clear();CHECK(newer.apply(own,upgraded,now+milliseconds(400))&&newer.fresh_cycles(now+milliseconds(400))&&newer.fresh(now+milliseconds(400))->rows.empty());
-    std::cout<<"Native NPC perception scope, target privacy and actual source age/creature cycle OK\n";
+    const auto leg=p::capture_cycle(p::creature_clip("norm_walk_ls_0"),.9f,1.f,1.f,false,3);CHECK(leg&&leg->part==3);
+    p::HostRow stalker{3,model,p::Target::other,true,{},leg};
+    CHECK(!p::for_recipient(stalker,identity,true).cycle&&p::for_recipient(stalker,identity,true,true).cycle==leg);
+    auto legs=p::Frame{p::Op::stalker_snapshot,scope,3,200,{p::for_recipient(stalker,identity,true,true)}};
+    auto leg_bytes=p::wire::encode(legs);CHECK(leg_bytes.size()==extended.size());
+    auto decoded_legs=p::wire::decode(leg_bytes.data(),leg_bytes.size());CHECK(decoded_legs&&decoded_legs->rows==legs.rows);
+    auto reject_legacy=legs;reject_legacy.op=p::Op::cycle_snapshot;CHECK(!p::valid(reject_legacy));
+    leg_bytes[3]=std::uint8_t(p::Op::cycle_snapshot);CHECK(!p::wire::decode(leg_bytes.data(),leg_bytes.size()));
+    CHECK(newer.apply(own,legs,now+milliseconds(410)));
+    CHECK(newer.cycle_age(now+milliseconds(510))==300&&!newer.cycle_age(now+milliseconds(710)));
+    upgraded.sequence=4;CHECK(!newer.apply(own,upgraded,now+milliseconds(520))); // no extension downgrade
+    const auto corrected=p::advance_phase(*leg,.97f,200);CHECK(corrected&&std::abs(*corrected-.13f)<.001f);
+    auto stop=*leg;stop.stop=true;const auto terminal=p::advance_phase(stop,.97f,200);CHECK(terminal&&std::abs(*terminal-.97f)<.001f);
+    CHECK(!p::advance_phase(*leg,.97f,500)&&!p::advance_phase(*leg,.5f,0));
+    std::cout<<"Native NPC perception scope, target privacy, actual cycle/leg phase and age OK\n";
 }

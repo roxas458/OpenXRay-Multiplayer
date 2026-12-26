@@ -27,7 +27,7 @@ assert 'spatial_unregister()' in render and 'place_bounds(' in render and 'net_R
 assert 'e.track.accept(' in render and 'e.track.sample(' in render and 'same_layout(' in render
 scene=(root/'adapters/openxray16/remote_npc_display.hpp').read_text()
 assert 'world_props_.update(' in scene and 'world_props_.registered(' in scene and 'world_props_.clear()' in scene
-assert 'Kind::prop' in scene and 'max_rows==115' in (root/'adapters/openxray16/prepared_guest_scene_rows.hpp').read_text()
+assert 'Kind::prop' in scene and 'max_rows==123' in (root/'adapters/openxray16/prepared_guest_scene_rows.hpp').read_text()
 assert 'native_world_props_capture.hpp' in (root/'adapters/openxray16/campaign_native.hpp').read_text()
 print('NATIVE_WORLD_PROPS_SOURCE_OK actual stock physical pose, same-owner explicit visual-only stream, no guest stock object')
 

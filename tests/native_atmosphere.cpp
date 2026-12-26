@@ -45,6 +45,28 @@ int main()try{
     const auto latest_read=na::wire::decode(latest_bytes.data(),latest_bytes.size());CHECK(latest_read&&latest_read->contact&&latest_read->op==na::Op::latest_snapshot);
     na::Mirror latest_mirror;CHECK(latest_mirror.apply(own,*f));CHECK(latest_mirror.apply(own,*latest_read));
     CHECK(!latest_mirror.apply(own,*decoded_contact)); // older reliable observation cannot replace latest
+    // Explicit op8/9 idle-group extension; older snapshot byte layouts
+    // do not silently grow, and actual play births must be distinct.
+    const auto asset=na::idle_asset("anomaly\\idle_group");CHECK(asset&&na::idle_asset("Anomaly\\idle_group")!=asset&&!na::idle_asset("..\\bad"));
+    const na::IdleParticle visible_particle{10,asset,{100,200,300},{0,0,0,32767}},
+        far_particle{11,asset,{18000,200,300},{0,0,0,32767}};
+    const na::IdleParticles native_particles{visible_particle,far_particle};
+    const auto nearby_idle=na::near_idle(native_particles,own.body.position);
+    CHECK(nearby_idle&&*nearby_idle==na::IdleParticles{visible_particle});
+    CHECK(na::near_idle(native_particles,own.body.position,0)->empty()&&!na::near_idle({visible_particle,visible_particle},own.body.position));
+    auto fx=latest;fx.op=na::Op::idle_snapshot;fx.sequence=4;fx.sample->sky.revision=10;fx.source_age_ms=100;fx.sample->idle_particles=nearby_idle;
+    const auto fx_bytes=na::wire::encode(fx);CHECK(fx_bytes.size()==latest_bytes.size()+2+na::wire::idle_size);
+    const auto fx_read=na::wire::decode(fx_bytes.data(),fx_bytes.size());CHECK(fx_read&&fx_read->sample==fx.sample);
+    for(std::size_t n=0;n<fx_bytes.size();++n)CHECK(!na::wire::decode(fx_bytes.data(),n));
+    auto old_fx=fx;old_fx.op=na::Op::latest_snapshot;CHECK(na::wire::encode(old_fx).empty());old_fx.sample->idle_particles.reset();CHECK(na::wire::encode(old_fx).size()==latest_bytes.size());
+    const auto fx_opt=na::wire::encode({na::Op::subscribe_idle,scope,0,{}});CHECK(na::wire::decode(fx_opt.data(),fx_opt.size())->op==na::Op::subscribe_idle);
+    auto malformed=fx;malformed.sample->idle_particles->front().rotation={0,0,0,0};CHECK(na::wire::encode(malformed).empty());
+    malformed=fx;malformed.sample->idle_particles->push_back(visible_particle);CHECK(na::wire::encode(malformed).empty());
+    malformed=fx;malformed.sample->zones.reset();CHECK(na::wire::encode(malformed).empty());
+    na::Mirror fx_mirror;CHECK(fx_mirror.apply(own,*fx_read));
+    CHECK(na::presentation(fx_mirror.view(),899)->idle_current&&!na::presentation(fx_mirror.view(),900)->idle_current);
+    old_fx.sequence=5;old_fx.sample->sky.revision=11;CHECK(fx_mirror.apply(own,old_fx)&&!na::presentation(fx_mirror.view(),0)->idle_current);
+    CHECK(!fx_mirror.apply(own,*fx_read));
     auto ahead=latest;ahead.sequence=4;ahead.sample->sky.revision=10;ahead.scope.actor_sequence=own.sequence+1;
     CHECK(!latest_mirror.apply(own,ahead)); // UDP channel overtook actor identity, no stale renewal
     auto new_owner=own;++new_owner.sequence;CHECK(latest_mirror.apply(new_owner,ahead));

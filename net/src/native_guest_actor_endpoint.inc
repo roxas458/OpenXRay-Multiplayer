@@ -188,11 +188,21 @@ native_agent_roster::View Endpoint::native_agent_roster_view(const bootstrap::Of
 bool Endpoint::request_native_visual_scene(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant){
     namespace ns=native_ground_scene;
     const auto own=native_guest_actor_view(verified,local,grant);
-    if(!own||!p_->remote||!probe_control_room(p_->remote))return false;
+    if(!own||!p_->remote)return false;
     const ns::Scope scope{own->offer,own->grant,own->world,own->sequence,native_guest_actor::game_identity(*own)};
-    if(p_->native_visual_scene_request)return native_npc_identity::same_owner(*p_->native_visual_scene_request,scope);
-    if(!send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe,scope,0,{}})))return false;
-    p_->native_visual_scene_request=scope;return true;
+    const auto now=Clock::now();
+    if(p_->native_visual_scene_request){
+        if(!native_npc_identity::same_owner(*p_->native_visual_scene_request,scope))return false;
+        if(p_->native_ground_mirror.sequence()||p_->native_visual_scene_attempts>=5||
+           now-p_->native_visual_scene_requested_at<std::chrono::milliseconds(700))return true;
+    }
+    // New hosts support actual source age; older ones ignore the new
+    // subscription. Try only bounded read-only same-owner requests, with
+    // a legacy fallback, until one actual scene image or withdrawal arrives.
+    const auto op=p_->native_visual_scene_attempts<3?ns::Op::subscribe_timed:ns::Op::subscribe;
+    if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,ns::wire::encode({op,scope,0,{}})))return bool(p_->native_visual_scene_request);
+    if(!p_->native_visual_scene_request)p_->native_visual_scene_request=scope;
+    p_->native_visual_scene_requested_at=now;++p_->native_visual_scene_attempts;return true;
 }
 std::vector<std::array<std::int32_t,3>> Endpoint::native_ground_interests()const{
     std::vector<std::array<std::int32_t,3>> rows;
@@ -217,9 +227,9 @@ bool Endpoint::observe_native_ground_scene(const native_ground_scene::Rows& actu
     p_->native_ground_rows=actual;p_->native_ground_sampled=Clock::now();return true;
 }
 native_ground_scene::View Endpoint::native_ground_scene_view(const bootstrap::Offer& verified)const{
-    const auto now=Clock::now();const auto live=dropin_offer();const auto& own=p_->native_guest_actor_mirror.view();const auto& f=p_->native_ground_mirror.view();
+    const auto now=Clock::now();const auto live=dropin_offer();const auto& own=p_->native_guest_actor_mirror.view();const auto f=p_->native_ground_mirror.fresh(now);
     if(!live||!bootstrap::same(*live,verified)||!p_->native_guest_visual_current(now)||!own||!own->row||!f||
-       !native_npc_identity::same_owner(*p_->native_visual_scene_request,f->scope)||now-p_->native_ground_received>=Impl::native_ground_ttl)return {};
+       !native_npc_identity::same_owner(*p_->native_visual_scene_request,f->scope))return {};
     const native_guest_actor::View actor{*own->row,own->grant,own->sequence};
     return native_npc_identity::matches(actor,f->scope)?f:native_ground_scene::View{};
 }

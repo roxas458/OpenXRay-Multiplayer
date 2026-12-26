@@ -4,6 +4,7 @@
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
 #include "persistent_guest_frontend.hpp"
 #include "native_atmosphere_display.hpp"
+#include "native_idle_particles_display.hpp"
 #include "guest_level_modifiers.hpp"
 #include "managed_dialogue_display.hpp"
 #include "managed_action_display.hpp"
@@ -213,6 +214,7 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     const bool persistent_mode_=native_persistent_requested();
     PersistentFrontend persistent_;
     environment_native::Atmosphere atmosphere_;
+    environment_native::IdleParticles idle_particles_;
     guest_level_modifiers::Owner level_modifiers_;
     managed_dialogue_panel::Panel dialogue_;
     ManagedViewInput managed_input_;
@@ -495,7 +497,10 @@ public:
         }
         keyboard(key,true);
     }
-    void IR_OnKeyboardRelease(int key)override{if(!journal_.visible())keyboard(key,false);}
+    // A local journal blocks every gameplay press, but an observed release
+    // must clear the old physical latch even while that page has focus.
+    // keyboard(false) never queues a native action or changes selection.
+    void IR_OnKeyboardRelease(int key)override{if(!closing_)keyboard(key,false);}
     void IR_OnMouseMove(int x,int y)override{if(!control_||closing_||journal_.visible())return;
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         if(persistent_mode_&&persistent_.solved()){managed_input_.mouse(x,y);return;}
@@ -552,8 +557,16 @@ public:
                 try{
                     if(frame)source_.link->visit([&](const Endpoint& peer,const bootstrap::Offer& offer){
                         if(!scene_.apply_prepared_camera(peer,offer,*frame)||!persistent_.begin_scene_rows())return;
-                        scene_.update(peer,offer);const auto rows=scene_.registered_rows(peer,offer);
-                        applied=rows&&persistent_.publish_scene_rows(*rows);
+                        scene_.update(peer,offer);
+                        // Every detached renderer-only particle must be
+                        // made/retired inside this same exact scene seam.
+                        const auto weather=peer.native_atmosphere_view(offer);
+                        try{idle_particles_.frame(g_pGamePersistent->Environment(),weather);}catch(...){idle_particles_.clear();}
+                        auto rows=scene_.registered_rows(peer,offer);
+                        const auto particles=idle_particles_.registered_rows();
+                        if(!rows||!particles)return;
+                        rows->insert(rows->end(),particles->begin(),particles->end());
+                        applied=guest_actor::scene_rows::normalize(*rows)&&persistent_.publish_scene_rows(*rows);
                     });
                 }catch(...){applied=false;}
                 if(!applied){close();return;}
@@ -615,7 +628,9 @@ public:
             }catch(...){close();return;}
         }else
 #endif
-        g_pGamePersistent->Environment().OnFrame();
+        {
+            g_pGamePersistent->Environment().OnFrame();
+        }
         render_frame_=Device.dwFrame;
     }
     void OnRender()override{
@@ -693,6 +708,7 @@ public:
         if(renderer_acquired_&&!renderer_.finish_render())std::abort();
         scene_.clear();journal_.clear();actions_.clear(); // renderer + native spatial space still live
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        idle_particles_.clear(); // renderer-only particle visuals; no stock scheduler or game object
         atmosphere_.clear(); // native renderer descriptor refs after exact drain, before environment/renderer teardown
         dialogue_.clear();managed_input_.clear();managed_actions_.clear();persistent_.release_managed(source_);persistent_.clear(); // exact actual actor/view/row/body/Game then solver
 #endif

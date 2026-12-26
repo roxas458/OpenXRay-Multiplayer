@@ -4,12 +4,14 @@
 #include "PhysicObject.h"
 #include "InventoryBox.h"
 #include "Artefact.h"
+#include "managed_jacket_recipe.hpp"
+#include "ground_loot_hooks.hpp"
 #include "xrServerEntities/xrServer_Objects_ALife_Items.h"
 #include "oxrmp/native_world_props.hpp"
 namespace oxrmp::native_world_props {
-// SourceKind is owner-local. Artefacts reuse the existing physical visual
-// row on the wire, never a new detector/ownership/interaction command.
-enum class SourceKind {physical,container,artefact};
+// SourceKind is owner-local. Artefacts and exact loose jackets reuse the
+// existing physical visual row on the wire, never a new interaction command.
+enum class SourceKind {physical,container,artefact,jacket};
 inline Kind wire_kind(SourceKind kind)noexcept{return kind==SourceKind::container?Kind::container:Kind::physical;}
 // Value-only stock source identity. Never serialize a native ID or retain a
 // pointer for a later dereference. The net_Destroy hook retires recycled IDs.
@@ -33,7 +35,12 @@ inline bool artefact_class(CLASS_ID cls)noexcept{
     default:return false;
     }
 }
+inline bool jacket_section(CGameObject& obj){
+    const auto section=obj.cNameSect();return obj.GetClassId()==CLSID_EQUIPMENT_STALKER&&section.c_str()&&
+        !std::strcmp(section.c_str(),managed_supply::jacket_recipe::section);
+}
 inline std::optional<SourceKind> source_kind(CGameObject& obj){
+    if(jacket_section(obj))return SourceKind::jacket;
     if(obj.cast_artefact())return artefact_class(obj.GetClassId())?std::optional<SourceKind>{SourceKind::artefact}:std::nullopt;
     if(smart_cast<CInventoryBox*>(&obj))return SourceKind::container;
     if(smart_cast<CPhysicObject*>(&obj))return SourceKind::physical;
@@ -49,6 +56,10 @@ inline bool visual_current(CGameObject& obj,SourceKind kind){
     // CArtefact::IsHidden refers to HUD animation and is NOT its actual
     // unparented world visibility. No computation from detector rank/range,
     // no SwitchVisibility, no fake reveal or private guest target here.
+    if(kind==SourceKind::jacket){
+        auto* item=obj.cast_inventory_item();return jacket_section(obj)&&item&&&item->object()==&obj&&
+            !obj.H_Parent()&&!item->m_pInventory&&!obj.object_removed()&&obj.getReady()&&!obj.getDestroy()&&obj.getEnabled()&&obj.getVisible()&&obj.Visual();
+    }
     return obj.getVisible()&&obj.Visual()&&(kind!=SourceKind::artefact||world_artefact(obj));
 }
 inline std::optional<Birth> prove(const campaign_native::HostAgentSource& s,CGameObject& obj,SourceKind kind){
@@ -58,7 +69,12 @@ inline std::optional<Birth> prove(const campaign_native::HostAgentSource& s,CGam
        !campaign_native::host_world_row(cse,&s.local,s.sim.objects().object(id,true),s.graph,id,obj.cNameSect().c_str(),obj.story_id(),Level().name().c_str()))return {};
     if(cse->m_story_id!=INVALID_STORY_ID&&s.sim.story_objects().object(cse->m_story_id,true)!=cse)return {};
     const auto* artifact=kind==SourceKind::artefact?dynamic_cast<const CSE_ALifeItemArtefact*>(cse):nullptr;
-    if(kind==SourceKind::artefact?(!artifact||!world_artefact(obj)):
+    if(kind==SourceKind::jacket){
+        // Full existing stock pickup predicate, including exact CStalkerOutfit
+        // and CSE type, pristine weight/protection/condition and installed model.
+        // No public row while parented, private, stale, scripted or removed.
+        if(!visual_current(obj,kind)||!ground_native::visible_jacket(obj,*cse))return {};
+    }else if(kind==SourceKind::artefact?(!artifact||!world_artefact(obj)):
        (kind==SourceKind::physical?!dynamic_cast<const CSE_ALifeObjectPhysic*>(cse):!dynamic_cast<const CSE_ALifeInventoryBox*>(cse)))return {};
     const auto sect=obj.cNameSect();const auto* name=sect.c_str();if(!name||!*name)return {};
     const auto section=section_id(name);const auto visual=obj.cNameVisual();

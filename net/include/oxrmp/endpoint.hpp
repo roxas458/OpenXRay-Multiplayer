@@ -81,7 +81,7 @@ public:
     bool capture_native_npc_perception()const;
     bool observe_native_npc_perception(std::uint32_t world,const native_npc_perception::HostRows&);
     native_npc_perception::View native_npc_perception_view(const bootstrap::Offer&)const;
-    native_npc_perception::View native_npc_perception_cycle_view(const bootstrap::Offer&)const;
+    native_npc_perception::View native_npc_perception_cycle_view(const bootstrap::Offer&,std::uint16_t* known_age_ms=nullptr)const;
     bool subscribe_native_quest_markers(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
     native_quest_markers::View native_quest_markers_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&)const;
     bool observe_native_quest_markers(const JournalPtr&,const std::optional<native_quest_markers::Source>&);

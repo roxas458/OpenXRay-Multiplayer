@@ -20,6 +20,10 @@ bool Endpoint::request_native_atmosphere(const bootstrap::Offer& verified,const 
         if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe_latest,scope,0,{}})))return false;
         p_->native_atmosphere_latest_requested=true;
     }
+    if(!p_->native_atmosphere_idle_requested){
+        if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,ns::wire::encode({ns::Op::subscribe_idle,scope,0,{}})))return false;
+        p_->native_atmosphere_idle_requested=true;
+    }
     return true;
 }
 bool Endpoint::capture_native_atmosphere()const{

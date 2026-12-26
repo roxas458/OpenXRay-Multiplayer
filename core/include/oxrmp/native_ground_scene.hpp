@@ -64,32 +64,52 @@ public:
         target_=row;changed_=now;return true;
     }
 };
-enum class Op:std::uint8_t {subscribe=1,snapshot=2,withdraw=3};
-struct Frame {Op op;Scope scope;std::uint32_t sequence{};Rows rows;};
+// Optional timed observation: old OV5 op1/2/3 are byte-identical. An
+// unavailable source is not an authoritative empty census, and a cached
+// palette must not obtain a new TTL merely by entering the reliable queue.
+constexpr std::uint16_t source_ttl_ms=1400,ttl_ms=1500;
+enum class Op:std::uint8_t {subscribe=1,snapshot=2,withdraw=3,subscribe_timed=4,timed_snapshot=5,timed_incomplete=6};
+inline bool subscription(Op op){return op==Op::subscribe||op==Op::subscribe_timed;}
+inline bool timed(Op op){return op==Op::subscribe_timed||op==Op::timed_snapshot||op==Op::timed_incomplete;}
+struct Frame {Op op;Scope scope;std::uint32_t sequence{};Rows rows;std::uint16_t source_age_ms{};};
 inline bool valid(const Frame& f){
     if(!native_npc_identity::valid(f.scope))return false;
-    if(f.op==Op::subscribe)return !f.sequence&&f.rows.empty();
-    if(f.op==Op::withdraw)return f.sequence&&f.rows.empty();
-    return f.op==Op::snapshot&&f.sequence&&valid(f.rows);
+    if(subscription(f.op))return !f.sequence&&f.rows.empty()&&!f.source_age_ms;
+    if(f.op==Op::withdraw||f.op==Op::timed_incomplete)return f.sequence&&f.rows.empty()&&!f.source_age_ms;
+    return f.sequence&&valid(f.rows)&&((f.op==Op::snapshot&&!f.source_age_ms)||(f.op==Op::timed_snapshot&&f.source_age_ms<source_ttl_ms));
+}
+// Immediate disappearance of an actually rendered row is not ordinary pose
+// churn. A current complete census can retract it before the pose cadence.
+inline bool withdrew_visual(const Rows& previous,const Rows& current){
+    for(const auto& row:previous)if(row.visual){
+        const auto i=std::lower_bound(current.begin(),current.end(),row.token,[](const Row& x,std::uint32_t token){return x.token<token;});
+        if(i==current.end()||i->token!=row.token||i->section!=row.section||!i->visual||i->visual->model!=row.visual->model)return true;
+    }
+    return false;
+}
+using Clock=std::chrono::steady_clock;
+inline std::chrono::milliseconds heartbeat(std::uint16_t sent_age){
+    return std::chrono::milliseconds(std::clamp(int(ttl_ms)-int(sent_age)-250,150,600));
 }
 namespace wire {
 namespace c=bootstrap::wire::codec;
-constexpr std::size_t header=87,row_fixed=25,row_visual=16,limit=header+ground_loot::max_drops*(row_fixed+row_visual);
+constexpr std::size_t header=87,timed_header=header+2,row_fixed=25,row_visual=16,limit=timed_header+ground_loot::max_drops*(row_fixed+row_visual);
 inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=3&&d[0]=='O'&&d[1]=='V'&&d[2]==5;}
 inline Bytes encode(const Frame& f){
     if(!valid(f))return {};
     const auto& s=f.scope;Bytes b{'O','V',5,std::uint8_t(f.op)};c::put_token(b,s.token);c::put(b,s.grant,8);c::put(b,s.world,4);c::put(b,s.actor_sequence,4);c::put(b,f.sequence,4);
     c::put(b,s.identity.id,2);c::put(b,s.identity.native_client,4);c::put(b,s.identity.birth,8);for(auto x:s.identity.member)c::put(b,x,8);
-    c::put(b,f.rows.size(),1);
+    c::put(b,f.rows.size(),1);if(timed(f.op))c::put(b,f.source_age_ms,2);
     for(const auto& row:f.rows){c::put(b,row.token,4);c::put(b,row.section,8);for(auto x:row.cm)c::put(b,std::uint32_t(x),4);c::put(b,row.visual?1u:0u,1);
         if(row.visual){c::put(b,row.visual->model,8);for(auto x:row.visual->q)c::put(b,std::uint16_t(x),2);}}
     return b;
 }
 inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
-    if(!prefix(d,n)||n<header||n>limit||d[3]<1||d[3]>3)return {};
+    if(!prefix(d,n)||n<header||n>limit||d[3]<1||d[3]>6)return {};
     c::Reader r{d+4,n-4};Frame f{Op(d[3]),{r.token(),r.get(8),std::uint32_t(r.get(4)),std::uint32_t(r.get(4)),{}},std::uint32_t(r.get(4)),{}};
     auto& i=f.scope.identity;i.id=std::uint16_t(r.get(2));i.native_client=std::uint32_t(r.get(4));i.birth=r.get(8);for(auto& x:i.member)x=r.get(8);
     const auto count=r.get(1);if(count>ground_loot::max_drops)return {};
+    if(timed(f.op)){if(n<timed_header)return {};f.source_age_ms=std::uint16_t(r.get(2));}
     for(std::size_t n=0;n<count;++n){
         if(r.n<row_fixed)return {};
         Row x{std::uint32_t(r.get(4)),r.get(8),{}, {}};
@@ -103,22 +123,31 @@ inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
 }
 using View=std::shared_ptr<const Frame>;
 class Mirror final {
-    View view_;std::optional<Scope> scope_;std::uint32_t sequence_{},highest_{};bool retired_=false;
+    View view_;Rows last_complete_;std::optional<Scope> scope_;std::uint32_t sequence_{},highest_{};bool retired_=false,timed_=false;
+    Clock::time_point received_{};
 public:
-    bool apply(const native_guest_actor::View& own,const Frame& f){
-        if(retired_||!valid(f)||f.op==Op::subscribe||f.sequence<=sequence_||!native_npc_identity::matches(own,f.scope)||
-           (scope_&&(!native_npc_identity::same_owner(*scope_,f.scope)||f.scope.actor_sequence<scope_->actor_sequence)))return false;
+    bool apply(const native_guest_actor::View& own,const Frame& f,Clock::time_point now=Clock::now()){
+        if(retired_||!valid(f)||subscription(f.op)||f.sequence<=sequence_||!native_npc_identity::matches(own,f.scope)||
+           (scope_&&(!native_npc_identity::same_owner(*scope_,f.scope)||f.scope.actor_sequence<scope_->actor_sequence||now<received_))||
+           (timed_&&f.op==Op::snapshot))return false;
         for(const auto& r:f.rows){
-            const Row* prior=nullptr;if(view_){const auto it=std::lower_bound(view_->rows.begin(),view_->rows.end(),r.token,[](const Row& x,std::uint32_t t){return x.token<t;});if(it!=view_->rows.end()&&it->token==r.token)prior=&*it;}
-            if((prior&&prior->section!=r.section)||(!prior&&r.token<=highest_))return false;
+            // An unavailable image retains the last complete token census
+            // only as identity evidence, never as visible or fresh rows.
+            const auto prior=std::lower_bound(last_complete_.begin(),last_complete_.end(),r.token,[](const Row& x,std::uint32_t t){return x.token<t;});
+            const bool known=prior!=last_complete_.end()&&prior->token==r.token;
+            if((known&&prior->section!=r.section)||(!known&&r.token<=highest_))return false;
         }
         if(!f.rows.empty())highest_=(std::max)(highest_,f.rows.back().token);
-        scope_=f.scope;sequence_=f.sequence;
-        if(f.op==Op::withdraw){view_.reset();retired_=true;}
-        else view_=std::make_shared<const Frame>(f);
+        scope_=f.scope;sequence_=f.sequence;received_=now;timed_=timed_||timed(f.op);
+        if(f.op==Op::withdraw){view_.reset();last_complete_.clear();retired_=true;}
+        else if(f.op==Op::timed_incomplete)view_.reset(); // no token retirement or TTL renewal
+        else {last_complete_=f.rows;view_=std::make_shared<const Frame>(f);}
         return true;
     }
     std::uint32_t sequence()const noexcept{return sequence_;}
     const View& view()const noexcept{return view_;}
+    View fresh(Clock::time_point now)const{
+        return view_&&now>=received_&&now-received_+std::chrono::milliseconds(view_->source_age_ms)<std::chrono::milliseconds(ttl_ms)?view_:View{};
+    }
 };
 }

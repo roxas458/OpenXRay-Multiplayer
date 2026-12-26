@@ -39,12 +39,13 @@ bool flush_native_npc_perception(ENetPeer* peer,Probe& p,Clock::time_point now){
                 auto cycle=np::cycle_only(source);if(!cycle)continue;current=std::move(*cycle);
             }
             const bool cycles=stage.cycles&&age<np::cycle_ttl_ms;
-            if(current.target==np::Target::unknown&&!cycles)continue;
+            const auto projected=np::for_recipient(current,native_guest_actor::game_identity(*actor.identity),cycles,stage.stalker);
+            if(!np::valid(projected))continue; // a cycle-only stalker row has no legacy target projection
             const auto pose=std::lower_bound(npc_image->rows.begin(),npc_image->rows.end(),source.id,[](const auto& r,std::uint64_t id){return r.id<id;});
             const auto a=campaign.agent(source.id);
             if(pose==npc_image->rows.end()||pose->id!=source.id||pose->model!=source.model||!a||a->life!=AgentLife::alive||a->level!=entity_base->level)continue;
             double d=0.;for(unsigned axis=0;axis<3;++axis){const double dx=double(pose->cm[axis])-actor.identity->body.position[axis];d+=dx*dx;}
-            if(d<=16000.*16000.)ranked.emplace_back(d,np::for_recipient(current,native_guest_actor::game_identity(*actor.identity),cycles));
+            if(d<=16000.*16000.)ranked.emplace_back(d,projected);
         }
         std::sort(ranked.begin(),ranked.end(),[](const auto& a,const auto& b){return std::tie(a.first,a.second.id)<std::tie(b.first,b.second.id);});
         for(const auto& r:ranked){if(rows.size()==np::max_rows)break;rows.push_back(r.second);}
@@ -53,7 +54,7 @@ bool flush_native_npc_perception(ENetPeer* peer,Probe& p,Clock::time_point now){
     if(now-stage.sent<std::chrono::milliseconds(120)||(stage.sequence&&stage.last==rows&&now-stage.sent<std::chrono::milliseconds(300)))return true;
     const auto key=c.input.key();np::Scope scope{c.lease.offer().token,key.serial,key.epoch,actor.sequence,native_guest_actor::game_identity(*actor.identity)};
     if(scope.world!=ground_generation)return true;
-    const auto bytes=np::wire::encode({stage.cycles?np::Op::cycle_snapshot:np::Op::snapshot,scope,stage.sequence+1,age,rows});
+    const auto bytes=np::wire::encode({stage.stalker?np::Op::stalker_snapshot:stage.cycles?np::Op::cycle_snapshot:np::Op::snapshot,scope,stage.sequence+1,age,rows});
     if(bytes.empty()||!send_bytes(peer,bytes))return false;
     ++stage.sequence;stage.last=std::move(rows);stage.sent=now;return true;
 }
@@ -69,17 +70,18 @@ bool service_native_npc_perception(const ENetEvent& e,const std::uint8_t* d,std:
         if(native_npc_identity::matches({*a.identity,c.input.key().serial,a.sequence},f->scope)){
             auto& stage=a.perception;
             if(!stage.request)stage.request=f->scope;
-            if(np::same_owner(*stage.request,f->scope)&&f->op==np::Op::subscribe_cycles&&!stage.cycles){
+            if(np::same_owner(*stage.request,f->scope)&&
+               ((f->op==np::Op::subscribe_cycles&&!stage.cycles)||(f->op==np::Op::subscribe_stalker&&!stage.stalker))){
                 // A negotiated upgrade is monotone for this exact owner. It
                 // owns the same sequence, but refresh immediately once.
-                stage.cycles=true;stage.sent={};
+                stage.cycles=true;stage.stalker=stage.stalker||f->op==np::Op::subscribe_stalker;stage.sent={};
             }
         }
         return true;
     }
     if(e.peer!=remote||!native_npc_perception_guest_current(now))return true;
     if(!f)return false;
-    if(np::subscription(f->op)||(f->op==np::Op::cycle_snapshot&&!native_npc_perception_cycles_requested)||f->sequence<=native_npc_perception_mirror.sequence()||!np::same_owner(*native_npc_perception_request,f->scope))return true;
+    if(np::subscription(f->op)||(np::cycle_snapshot(f->op)&&!native_npc_perception_cycles_requested)||(f->op==np::Op::stalker_snapshot&&!native_npc_perception_stalker_requested)||f->sequence<=native_npc_perception_mirror.sequence()||!np::same_owner(*native_npc_perception_request,f->scope))return true;
     const auto& own=native_guest_actor_mirror.view();
     if(!native_npc_identity::matches({*own->row,own->grant,own->sequence},f->scope))return true;
     return native_npc_perception_mirror.apply({*own->row,own->grant,own->sequence},*f,now);

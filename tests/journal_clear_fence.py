@@ -45,6 +45,8 @@ assert "if(!live(next))next.reset()" in page and "model_.update(JournalBook{})" 
 assert "row->description" in page and "source_->" not in page
 assert all(x not in observer for x in ("GameTaskManager(", "SetTaskState(", "GiveGameTaskToActor("))
 keys=viewer[viewer.index("void IR_OnKeyboardPress(int key)override"):viewer.index("void IR_OnKeyboardRelease(int key)override")]
+release=viewer[viewer.index("void IR_OnKeyboardRelease(int key)override"):viewer.index("void IR_OnMouseMove(int x,int y)override")]
+assert "if(!closing_)keyboard(key,false)" in release and "journal_.visible()" not in release, "journal must accept release-only edges to clear held inventory actions without replay"
 assert keys.index("journal_press(key)")<keys.index("SDL_SCANCODE_ESCAPE")<keys.index("keyboard(key,true)")
 focus=viewer[viewer.index("void journal_focus("):viewer.index("bool journal_press(")]
 assert all(x in focus for x in ("input_.focus(!shown)", "actions_.lose_focus()", "managed_input_.focus(control_&&!shown)", "managed_actions_.focus(control_&&!shown)", "dialogue_.blur()"))

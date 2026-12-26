@@ -38,3 +38,29 @@ unsupported timing and incompatible assets retain conservative fallback.
 This change was source-checked against the pinned engine; native Windows
 compilation, renderer playback under latency and retail CoP assets still need
 the user's manual build and game test.
+
+## Native humanoid leg pair and known phase age
+
+A third explicit OV10 upgrade (operations 5/6) preserves all earlier wire
+layouts and adds an authored-part tag in the former stop-only byte. A modern
+host sends the tag only to an exact owner that requested this extension;
+previous peers continue operations 1/2 or 3/4 with unchanged row bytes.
+
+For a live canonical, visible stalker with its actual original visual, capture
+only `CStalkerAnimationManager::legs()` when its actual selected motion and
+blend still agree with the dominant current native authored leg partition.
+A script/global animation is not an ordinary legs observation. The source
+proves the exact current blend in the current rig before reading its phase.
+The guest resolves the same local clip and authored partition, plays it only
+on the detached native rig, and excludes that partition from fallback gait.
+Existing actual combat/action parts take precedence if they overlap; otherwise
+torso/held presentation is independent. This is actual native leg locomotion
+and stance animation, not proof of gesture/head aim/script/global/FX coverage.
+
+For both creature and leg cycles the fresh receipt now carries an observational
+known age to the renderer: host source age plus real local residence since
+receipt, still below 500 ms. A new exact cycle phase is corrected once using
+its actual native speed and pinned local usable duration, with stock-style loop
+or stop behavior. No guessed one-way transit or game-event prediction. Stock
+`LL_UpdateTracks` then advances the detached local blend normally, skipping
+its already corrected current Device frame to prevent double advancement.

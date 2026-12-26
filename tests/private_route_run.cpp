@@ -1,4 +1,5 @@
 #include "private_route_run.hpp"
+#include "managed_supply_checkpoint.hpp"
 #include <chrono>
 #include <iostream>
 using namespace oxrmp;
@@ -83,6 +84,7 @@ int main(){
     CHECK(off_owner&&good.phase()==rr::Run::Phase::prepared&&good.seal(exact,witness)&&good.phase()==rr::Run::Phase::sealed);
     CHECK(!good.pin_input(exact.slot.c_str())); // sealed but not actually departed
     CHECK(good.departed(true)&&good.phase()==rr::Run::Phase::departing&&good.expected_slot(exact.slot.c_str()));
+    CHECK(good.requires_reader(exact.slot.c_str())&&!good.completed_reader()&&!good.requires_reader("unrelated"));
     // Simulate ordinary FS no longer able to open the generated arrival
     // file after actual native seal. Only the fixture's temporary file is
     // removed, NOT the previous immutable group or standalone profiles.
@@ -92,6 +94,9 @@ int main(){
     CHECK(good.load_input(exact.slot.c_str(),held->bytes.data(),held->bytes.size()));
     const auto loaded=key(exact);
     CHECK(good.loaded({to,world,campaign,loaded,0,42,99},[](const auto&,const auto&){return true;}));
+    CHECK(good.completed_reader()&&!good.requires_reader(exact.slot.c_str())&&!good.pin_input(exact.slot.c_str()));
+    bool denied_foreign_read=false;std::thread unrelated_reader([&]{denied_foreign_read=good.requires_reader(exact.slot.c_str())&&!good.completed_reader();});unrelated_reader.join();
+    CHECK(denied_foreign_read);
     const pr::Owner fresh{to,world,campaign,92,1,0,0};
     const auto result=good.writer(fresh,loaded,[](const auto&,const auto&){return true;});
     CHECK(result&&pr::exact_members(result->members,live)&&!good.writer(fresh,loaded,[](const auto&,const auto&){return true;}));
@@ -143,6 +148,72 @@ int main(){
     // consumes its entry attempt; file restoration cannot make a later retry valid.
     CHECK(!refused->enter(refused->slot().c_str(),another,another_key)&&!refused->entered());
     CHECK(!refused->enter(refused->slot().c_str(),fresh,another_key));
+    // Current native managed single-member policy: preserved private
+    // novice jacket, exact PM wear/rounds, ordinary supplies, health/money,
+    // V3 wound and V5 physiological words through the whole source capture,
+    // stock arrival seal/reader, new writer and later deliberate rollback.
+    // These are durable contract values supplied by the fixture; actual
+    // protected CActor/stock factories are independently required in-game.
+    const auto c=p::bind_guest(from,campaign,{25,26});CHECK(c);
+    const auto initial=store.join(*c,p::Arrival::first,p::StarterKit::managed_armed);
+    CHECK(initial.status==p::Status::created&&initial.record);
+    auto previous_managed=initial.record->state;previous_managed.money=100;previous_managed.health=725;
+    previous_managed.items[0].rounds=2;previous_managed.items[1].count=6;
+    CHECK(p::exact_pm_condition(previous_managed.items[0],.9654f));
+    previous_managed.items.push_back({6,p::Kind::jacket,1,1000,0});
+    managed_wound::Row wound;wound.bone=4;wound.size_bits[2]=managed_wound::bits(.2731f);
+    previous_managed.wounds=managed_wound::Snapshot{{wound},true};
+    previous_managed.metabolism=managed_metabolism::capture(.68f,.018f,.84f,.92f);
+    CHECK(previous_managed.metabolism&&pending_inventory::managed_state(previous_managed));
+    const p::CheckpointKey old_managed{old.level,12,510};
+    CHECK(store.seal_checkpoint(from,campaign,old_managed,{{*c,initial.record->revision,previous_managed}}).status==p::Status::created);
+    auto origin_group=store.load_checkpoint(from,campaign,old_managed);
+    CHECK(pending_inventory::exact_group(origin_group,*c,true));
+    const managed_supply::Source previous_custody{from,campaign,old_managed,origin_group.members.front()};
+    managed_supply::Handoff custody; lifetime::Owner actual_owner;
+    CHECK(custody.acquire(previous_custody,actual_owner.mark())==previous_managed);
+    auto current=previous_managed;current.money=25;current.health=411;current.hand=1;
+    current.items[0].rounds=4;current.items[1].count=3;
+    CHECK(p::exact_pm_condition(current.items[0],.9639f));
+    current.wounds->rows[0].size_bits[2]=managed_wound::bits(.43127f);
+    current.metabolism=managed_metabolism::capture(.42f,.035f,.63f,.83f);
+    CHECK(current.metabolism&&pending_inventory::managed_state(current));
+    auto lost_jacket=current;lost_jacket.items.pop_back();
+    auto duplicate_jacket=current;duplicate_jacket.items.push_back({7,p::Kind::jacket,1,1000,0});
+    auto equipped_jacket=current;equipped_jacket.outfit=6;
+    CHECK(!custody.snapshot_live(previous_custody,actual_owner.mark(),lost_jacket));
+    CHECK(!custody.snapshot_live(previous_custody,actual_owner.mark(),duplicate_jacket));
+    CHECK(!custody.snapshot_live(previous_custody,actual_owner.mark(),equipped_jacket));
+    const auto exact_current=custody.snapshot_live(previous_custody,actual_owner.mark(),current);
+    CHECK(exact_current&&exact_current->members.size()==1&&exact_current->members.front().state==current);
+    const rr::Source frozen_managed{*exact_current,source,old_managed,profiles};
+    auto managed_witness=[&](const rr::Source& got){return rr::same_source(frozen_managed,got);};
+    rr::Run managed_route;CHECK(managed_route.prepare(frozen_managed,target,61,51,13,saves,managed_witness));
+    const auto managed_arrival=proof(13);const auto managed_key=key(managed_arrival);
+    CHECK(publish(managed_arrival)&&managed_route.seal(managed_arrival,managed_witness)&&managed_route.departed(true));
+    CHECK(managed_route.pin_input(managed_arrival.slot.c_str())==managed_arrival.image);
+    CHECK(managed_route.load_input(managed_arrival.slot.c_str(),managed_arrival.image->bytes.data(),managed_arrival.image->bytes.size()));
+    CHECK(managed_route.loaded({to,world,campaign,managed_key,0,42,99},[](const auto&,const auto&){return true;}));
+    CHECK(managed_route.completed_reader()&&!managed_route.requires_reader(managed_arrival.slot.c_str()));
+    auto managed_writer=managed_route.follow_writer(fresh,managed_key,904,[](const auto&,const auto&){return true;});
+    CHECK(managed_writer);const auto actual_capture=managed_writer->take(fresh,managed_key);
+    CHECK(actual_capture&&actual_capture->members.size()==1&&actual_capture->members.front().state==current);
+    CHECK(managed_writer->enter(managed_writer->slot().c_str(),fresh,managed_key));
+    const auto actual_writer_image=image(14);
+    const p::CheckpointKey new_managed{managed_key.level,actual_writer_image->receipt,actual_writer_image->bytes.size()};
+    CHECK(store.seal_checkpoint(to,campaign,new_managed,actual_capture->members).status==p::Status::created);
+    const auto restored=store.load_checkpoint(to,campaign,new_managed);
+    CHECK(pending_inventory::exact_group(restored,*c,true)&&restored.members.front().state==current);
+    managed_supply::Handoff returning,rollback; lifetime::Owner new_owner,rollback_owner;
+    const managed_supply::Source actual_source{to,campaign,new_managed,restored.members.front()};
+    CHECK(returning.acquire(actual_source,new_owner.mark())==current);
+    CHECK(returning.retire(new_owner.mark(),current));
+    CHECK(!returning.acquire(previous_custody,rollback_owner.mark())); // never reinterpret a live same-baseline rejoin as rollback
+    const auto prior_managed=store.load_checkpoint(from,campaign,old_managed);
+    CHECK(pending_inventory::exact_group(prior_managed,*c,true)&&prior_managed.members.front().state==previous_managed);
+    CHECK(rollback.acquire(previous_custody,rollback_owner.mark())==previous_managed); // actual separate loaded-world owner
+    CHECK(store.join(*c,p::Arrival::returning).record->state==initial.record->state); // no starter/profile rewriting
+    std::cout<<"PRIVATE_ROUTE_MANAGED_V5_OK whole exact private jacket, active PM and physiology through arrival and historical rollback\n";
     std::cout<<"PRIVATE_ROUTE_RUN_OK exact source freeze to stock proof seal, one loaded-route writer; failed/rollback route never reuses ticket\n";
     std::cout<<"PRIVATE_ROUTE_FOLLOW_EXPORT_OK exact arrival bytes, fresh owner, one capture/one exclusive writer and unchanged personal groups\n";
 }

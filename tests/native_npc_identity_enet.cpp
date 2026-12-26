@@ -115,10 +115,15 @@ int main()try{
     (*perception)[1].cycle=observed_cycle;
     (*perception)[1].target=np::Target::unknown;(*perception)[1].visible=false;
     wait("negotiated actual native creature cycle with unknown target",[&]{pump();auto v=guest.native_npc_perception_cycle_view(o);auto* b=np::match(v,14,mutant_model);
-        return v&&v->op==np::Op::cycle_snapshot&&b&&b->cycle==observed_cycle&&b->engagement==np::Engagement::unknown;});
+        return v&&v->op==np::Op::stalker_snapshot&&b&&b->cycle==observed_cycle&&b->engagement==np::Engagement::unknown;});
     (*perception)[1].cycle->at_ms=900;
     wait("same stock creature clip actual phase corrected",[&]{pump();auto v=guest.native_npc_perception_cycle_view(o);auto* b=np::match(v,14,mutant_model);return b&&b->cycle&&b->cycle->at_ms==900;});
-    (*perception)[1].cycle.reset();(*perception)[1].target=np::Target::other;
+    const auto leg_cycle=np::capture_cycle(np::creature_clip("norm_walk_ls_0"),.4f,1.3f,1.f,false,2);CHECK(leg_cycle);
+    (*perception)[0].cycle=leg_cycle;
+    wait("exact ordinary stalker authored leg cycle",[&]{pump();std::uint16_t age=0;auto v=guest.native_npc_perception_cycle_view(o,&age);auto* a=np::match(v,1,uniform);
+        return v&&v->op==np::Op::stalker_snapshot&&a&&a->cycle==leg_cycle&&age<np::cycle_ttl_ms;});
+    auto wrong_kind=*perception;wrong_kind[1].cycle=leg_cycle;CHECK(!host.observe_native_npc_perception(host.ground_generation(),wrong_kind));
+    (*perception)[0].cycle.reset();(*perception)[1].cycle.reset();(*perception)[1].target=np::Target::other;
     wait("actual native cycle withdrawn",[&]{pump();auto v=guest.native_npc_perception_cycle_view(o);auto* b=np::match(v,14,mutant_model);return b&&!b->cycle;});
     auto unknown=*perception;unknown[0].model=mutant_model;CHECK(!host.observe_native_npc_perception(host.ground_generation(),unknown));
     perception.reset();

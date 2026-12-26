@@ -8,6 +8,7 @@
 #include "oxrmp/handoff.hpp"
 #include "ground_loot_render.hpp"
 #include "corpse_rig_native.hpp"
+#include "native_world_props_capture.hpp"
 #include "xrServerEntities/xrServer_Objects_ALife_Items.h"
 #include "host_ground_source.hpp"
 #include "InventoryBox.h"
@@ -330,6 +331,21 @@ CSE_ALifeItem* ordinary_jacket_source(CGameObject& obj,CInventoryItem& supply,st
         !points[e->m_tGraphID].objects().objects().count(e->ID)?e:nullptr;
 }
 #endif
+bool visible_jacket(CGameObject& obj,const CSE_Abstract& expected) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        // Reuse the SAME strict native loose/pristine predicate as pickup.
+        // Exact type excludes a Luabind wrapper: can_save/match_configuration
+        // here are native field reads, not extra arbitrary script callbacks.
+        if(!native::is_host()||!native::shared_campaign()||!g_pGameLevel||!Level().Server||!g_ai_space||
+           !g_ai_space->get_alife()||!ai().alife().initialized()||state().stock_edges.pending(obj.ID()))return false;
+        auto* item=smart_cast<CInventoryItem*>(&obj);std::array<std::int32_t,3> at{};
+        return item&&static_cast<const CSE_Abstract*>(ordinary_jacket_source(obj,*item,at))==&expected;
+    }catch(...){return false;}
+#else
+    (void)obj;(void)expected;return false;
+#endif
+}
 std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,personal::Kind kind) noexcept{
     try{
         const bool jacket=kind==personal::Kind::jacket;const auto* recipe=resident_inventory::recipe(kind);
@@ -410,6 +426,7 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
         selected->DestroyObject();
         // Direct send may have deleted entity. Never dereference it here.
         if(!pickup::journal().server_returned(*key,pickup_server_absent(*key),pickup::Clock::now()))return {};
+        if(jacket)native_world_props::forget(key->id);
         gone(key->id);state().next={};return key;
     }catch(...){pickup::journal().fail();return {};}
 }
@@ -752,6 +769,10 @@ void retire_pending_promotion(const CGameObject& obj){
 void stock_parent_changing(CGameObject& obj,IGameObject* target,bool just_before_destroy) noexcept {
     try{
         if(!native::is_host()||!native::shared_campaign()||!g_pGameLevel)return;
+        // A stock jacket pickup/drop can preserve native IDs and spawn_time.
+        // Retire its OV13 placement before the real parent transition, even
+        // when there was no legacy ground token and no intervening scan.
+        if(native_world_props::jacket_section(obj))native_world_props::forget(obj.ID());
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
         if(auto k=pickup::journal().pending_box(g_pGameLevel,obj.ID())){
             auto* box=box_after_server(*k);
@@ -777,6 +798,7 @@ void stock_destroying(CGameObject& obj) noexcept {
         if(!native::is_host()||!native::shared_campaign()||!g_pGameLevel)return;
         pickup::journal().destroying(g_pGameLevel,obj.ID(),&obj);
         handoff_npc::journal().destroying(g_pGameLevel,obj.ID());
+        if(native_world_props::jacket_section(obj))native_world_props::forget(obj.ID());
         retire_pending_promotion(obj);stock_scope();auto* item=smart_cast<CInventoryItem*>(&obj);
         if(item&&(state().items.binding(obj.ID())||state().stock_edges.pending(obj.ID())||ordinary_metadata(obj,*item)))state().stock_edges.retire(obj.ID(),&obj);
     }catch(...){state().stock_edges.invalidate();gone(obj.ID());}

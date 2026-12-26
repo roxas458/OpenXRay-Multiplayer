@@ -4,12 +4,32 @@
 #include "native_creature_cycle.hpp"
 #include "native_guest_host_runtime.hpp"
 #include "ai/stalker/ai_stalker.h"
+#include "stalker_animation_manager.h"
 #include "ai/monsters/basemonster/base_monster.h"
 #include "memory_manager.h"
 #include "enemy_manager.h"
 #include "visual_memory_manager.h"
 
 namespace oxrmp::native_npc_perception_capture {
+// Stock CStalkerAnimationManager uses distinct actual legs/torso/head pairs.
+// A real script/global animation is not the ordinary legs pair; do not infer
+// its state from locomotion or an unrelated blended clip.
+inline std::optional<native_npc_perception::CreatureCycle> observe_stalker_legs(CAI_Stalker& stalker,IKinematicsAnimated& anim,IKinematics& bones){
+    const auto all=native_creature_cycle::full_parts(anim,bones);if(!all)return {};
+    auto& manager=stalker.animation();const auto& legs=manager.legs();
+    if(manager.global().animation().valid()||manager.script().animation().valid()||
+       !legs.actual()||!legs.animation().valid()||!legs.blend())return {};
+    const auto motion=legs.animation();
+    if(motion.slot>=anim.LL_MotionsSlotCount())return {};
+    const auto token=native_creature_cycle::observed_token(anim,motion);if(!token)return {};
+    const auto* def=anim.LL_GetMotionDef(motion);if(!def||def->bone_or_part>=MAX_PARTS)return {};
+    const auto part=def->bone_or_part;if(!(all&(1u<<part)))return {};
+    const auto* b=native_creature_cycle::dominant(anim,part);
+    // Compare the pair's raw identity only to a currently borrowed actual
+    // renderer blend. Never dereference a stale manager blend pointer.
+    if(!b||b!=legs.blend()||b->motionID!=motion)return {};
+    return native_npc_perception::capture_cycle(token,b->timeCurrent,b->timeTotal,b->speed,b->stop_at_end,std::uint8_t(part+1));
+}
 // This pass runs on the stock host's game-owner thread, after its complete
 // A-Life census. Enemy and visual memory managers are READ ONLY. Never store
 // their raw pointers beyond this pass or call methods on an unproven target.
@@ -69,6 +89,13 @@ inline void update(CActor& actor)noexcept{
                 if(npc_scene::model(mesh.c_str()?mesh.c_str():"").compare(0,9,"monsters\\")==0){
                     auto* anim=npc.object->Visual()->dcast_PKinematicsAnimated();auto* bones=npc.object->Visual()->dcast_PKinematics();
                     if(anim&&bones)cycle=native_creature_cycle::observe(*anim,*bones);
+                }
+            }
+            if(npc.incarnation->kind==AgentKind::stalker)if(auto* stalker=npc.object->cast_stalker()){
+                const auto mesh=npc.object->cNameVisual();
+                if(npc_scene::model(mesh.c_str()?mesh.c_str():"").compare(0,7,"actors\\")==0){
+                    auto* anim=npc.object->Visual()->dcast_PKinematicsAnimated();auto* bones=npc.object->Visual()->dcast_PKinematics();
+                    if(anim&&bones)cycle=observe_stalker_legs(*stalker,*anim,*bones);
                 }
             }
             if(!visual&&!cycle)continue;

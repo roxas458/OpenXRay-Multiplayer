@@ -36,3 +36,77 @@ def environment_edits(engine):
         ('#include "UIInventoryUtilities.h"','#include "UIInventoryUtilities.h"\n#include "environment_view.hpp"'),
         ("return GetTimeAsString(Level().GetGameTime(), timePrec, timeSeparator, full_mode);",
          "return GetTimeAsString(oxrmp::environment_view::display_clock(Level().GetGameTime()), timePrec, timeSeparator, full_mode);")])}
+
+def idle_particle_edits(engine,prior):
+    """Read back the actual stock particle play birth and applied parent; no new gameplay calls."""
+    root=engine/"src/xrGame"
+    def change(path,ops):
+        data=prior.get(path,path.read_bytes());nl=b"\r\n" if b"\r\n" in data else b"\n"
+        for before,after in ops:
+            old=before.encode().replace(b"\n",nl)
+            if data.count(old)!=1: raise ValueError(f"{path}: unknown idle particle witness {before!r}")
+            data=data.replace(old,after.encode().replace(b"\n",nl),1)
+        return data
+    ph=root/'ParticlesObject.h';pc=root/'ParticlesObject.cpp';zh=root/'CustomZone.h';zc=root/'CustomZone.cpp'
+    return {
+        ph:change(ph,[('    u32 dwLastTime;','''    u32 dwLastTime;
+    Fmatrix m_oxrmp_parent;
+    bool m_oxrmp_parent_exact=false;
+    u64 m_oxrmp_play_birth=0;'''),
+            ('    const shared_str Name();','''    const shared_str Name();
+    bool OXRMP_ObservedIdle(shared_str& asset,Fmatrix& parent,u64& birth);''')]),
+        pc:change(pc,[('#include "ParticlesObject.h"','#include "ParticlesObject.h"\n#include "xrCore/FMesh.hpp"\n#include <atomic>'),
+            ('    if (bHudMode)\n        V->SetHudMode(bHudMode);\n\n    V->Play();\n    dwLastTime = Device.dwTimeGlobal - 33ul;\n    mt_dt = 0;\n    PerformAllTheWork(0);\n    m_bStopping = false;','''    if (bHudMode)\n        V->SetHudMode(bHudMode);\n\n    V->Play();
+    dwLastTime = Device.dwTimeGlobal - 33ul;
+    mt_dt = 0;
+    PerformAllTheWork(0);
+    m_bStopping = false;
+    // Observe the actual completed stock play; never manufacture one from
+    // the zone phase, config name, or a peer timestamp.
+    static std::atomic<u64> births{0};
+    auto old=births.load(std::memory_order_relaxed);
+    while(old!=u64(-1)&&!births.compare_exchange_weak(old,old+1,std::memory_order_relaxed)){}
+    m_oxrmp_play_birth=old==u64(-1)?0:old+1;'''),
+            ('void CParticlesObject::play_at_pos(const Fvector& pos, BOOL xform)\n{','''void CParticlesObject::play_at_pos(const Fvector& pos, BOOL xform)
+{
+    m_oxrmp_parent_exact=false;m_oxrmp_play_birth=0;'''),
+            ('void CParticlesObject::SetXFORM(const Fmatrix& m)\n{','''void CParticlesObject::SetXFORM(const Fmatrix& m)
+{
+    m_oxrmp_parent_exact=false;'''),
+            ('    V->UpdateParent(m, vel, FALSE);\n    UpdateSpatial();','''    V->UpdateParent(m, vel, FALSE);
+    // Exact previously applied world-space parent. Nonzero inherited
+    // velocity is outside this stationary-group presentation subset.
+    m_oxrmp_parent=m;
+    m_oxrmp_parent_exact=vel.x==0.f&&vel.y==0.f&&vel.z==0.f;
+    UpdateSpatial();'''),
+            ('bool CParticlesObject::IsPlaying()\n{','''bool CParticlesObject::OXRMP_ObservedIdle(shared_str& asset,Fmatrix& parent,u64& birth)
+{
+    if(GEnv.isDedicatedServer||m_bDead||m_bStopping||mt_dt||m_bAutoRemove||!m_bLooped||
+       !m_oxrmp_parent_exact||!m_oxrmp_play_birth||!spatial.node_ptr||
+       !renderable.visual||renderable.visual->getType()!=MT_PARTICLE_GROUP||renderable.invisible||renderable.hud||!IsPlaying())return false;
+    // The guest uses the stock world-space FALSE parent mode. Do not
+    // project a resource whose independent render transform was altered.
+    const auto& m=renderable.xform;
+    if(m.i.x!=1.f||m.i.y!=0.f||m.i.z!=0.f||m.j.x!=0.f||m.j.y!=1.f||m.j.z!=0.f||
+       m.k.x!=0.f||m.k.y!=0.f||m.k.z!=1.f||m.c.x!=0.f||m.c.y!=0.f||m.c.z!=0.f)return false;
+    auto* visual=smart_cast<IParticleCustom*>(renderable.visual);
+    if(!visual||visual->GetHudMode())return false;
+    asset=Name();if(!asset.size())return false;
+    parent=m_oxrmp_parent;birth=m_oxrmp_play_birth;return true;
+}
+
+bool CParticlesObject::IsPlaying()
+{''')]),
+        zh:change(zh,[('    IC ALife::EHitType GetHitType() { return m_eHitTypeBlowout; }','''    IC ALife::EHitType GetHitType() { return m_eHitTypeBlowout; }
+    bool OXRMP_ObservedIdleParticle(shared_str& asset,Fmatrix& parent,u64& birth);''')]),
+        zc:change(zc,[('void CCustomZone::PlayIdleParticles(bool bIdleLight)\n{','''bool CCustomZone::OXRMP_ObservedIdleParticle(shared_str& asset,Fmatrix& parent,u64& birth)
+{
+    // Do not infer visibility from eZoneStateIdle, detector range or a
+    // configured effect. This is the actual stock idle resource only.
+    return IsEnabled()&&m_pIdleParticles&&m_sIdleParticles.size()&&
+        m_pIdleParticles->OXRMP_ObservedIdle(asset,parent,birth)&&asset==m_sIdleParticles;
+}
+
+void CCustomZone::PlayIdleParticles(bool bIdleLight)
+{''')])
+    }

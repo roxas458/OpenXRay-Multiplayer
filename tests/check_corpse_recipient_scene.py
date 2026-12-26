@@ -37,6 +37,10 @@ assert 'p.corpse_ranked_source!=corpse_image->sequence' in flush and '*p.corpse_
 assert 'actual.size()>corpse_pose::max_source_rows' in ep and 'campaign.agent(r.id)' in ep and 'agent->life!=AgentLife::dead' in ep
 assert 'max_native_living=64' in inventory and 'max_legacy_living=32' in inventory
 assert 'guest_actor::scene_rows::max_native_living' in scene and 'guest_frontend::native_context(&Level())' in scene
+# Capture exact native context before the owner mutates the old spatial set.
+# Looking it up after ground/prop insertions incorrectly drops the native
+# living NPC budget to legacy 32 during genuine scene changes.
+update=scene[scene.index('void update(const Endpoint& peer'):];ordered(update,'const bool native_scene_budget=','guest_frontend::native_context(&Level())','if(!bind(peer,verified))return','observe_lifecycle(','ground_.update(','world_props_.update(','if(native_scene_budget)','living_limit=guest_actor::scene_rows::max_native_living;')
 assert 'static_assert(sr::max_rows>=' in scene and 'created>=2' in scene
 fixture=read('tests/corpse_scene_enet.cpp')
 assert 'recipient_rows(' in fixture and 'source_ids(' in fixture and 'distant_peer.corpse_scene_view' in fixture

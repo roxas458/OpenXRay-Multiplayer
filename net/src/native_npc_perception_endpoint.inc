@@ -13,6 +13,10 @@ bool Endpoint::request_native_npc_perception(const bootstrap::Offer& verified,co
         if(!send_bytes(p_->remote,np::wire::encode({np::Op::subscribe_cycles,scope,0,0,{}})))return false;
         p_->native_npc_perception_cycles_requested=true;
     }
+    if(!p_->native_npc_perception_stalker_requested){
+        if(!send_bytes(p_->remote,np::wire::encode({np::Op::subscribe_stalker,scope,0,0,{}})))return false;
+        p_->native_npc_perception_stalker_requested=true;
+    }
     return true;
 }
 bool Endpoint::capture_native_npc_perception()const{
@@ -33,7 +37,7 @@ bool Endpoint::observe_native_npc_perception(std::uint32_t world,const native_np
         last=row.id;
         const auto a=p_->campaign.agent(row.id);
         const auto pose=std::lower_bound(p_->npc_image->rows.begin(),p_->npc_image->rows.end(),row.id,[](const auto& r,std::uint64_t id){return r.id<id;});
-        if(!a||a->life!=AgentLife::alive||a->level!=p_->entity_base->level||pose==p_->npc_image->rows.end()||pose->id!=row.id||pose->model!=row.model||(row.cycle&&a->kind!=AgentKind::mutant))return clear();
+        if(!a||a->life!=AgentLife::alive||a->level!=p_->entity_base->level||pose==p_->npc_image->rows.end()||pose->id!=row.id||pose->model!=row.model||(row.cycle&&a->kind!=(row.cycle->part?AgentKind::stalker:AgentKind::mutant)))return clear();
         if(!row.managed||p_->perception_target_current(*row.managed,now))admitted.push_back(row);
         else if(auto cycle=np::cycle_only(row))admitted.push_back(std::move(*cycle));
     }
@@ -45,7 +49,11 @@ native_npc_perception::View Endpoint::native_npc_perception_view(const bootstrap
     const auto f=p_->native_npc_perception_mirror.fresh(now);const auto& own=p_->native_guest_actor_mirror.view();
     return f&&native_npc_identity::matches({*own->row,own->grant,own->sequence},f->scope)?f:native_npc_perception::View{};
 }
-native_npc_perception::View Endpoint::native_npc_perception_cycle_view(const bootstrap::Offer& verified)const{
-    const auto now=Clock::now();if(!p_->native_npc_perception_cycles_requested||!p_->native_npc_perception_mirror.fresh_cycles(now))return {};
-    return native_npc_perception_view(verified);
+native_npc_perception::View Endpoint::native_npc_perception_cycle_view(const bootstrap::Offer& verified,std::uint16_t* known_age_ms)const{
+    if(known_age_ms)*known_age_ms=0;
+    const auto age=p_->native_npc_perception_mirror.cycle_age(Clock::now());
+    if(!p_->native_npc_perception_cycles_requested||!age)return {};
+    const auto view=native_npc_perception_view(verified);
+    if(view&&known_age_ms)*known_age_ms=*age;
+    return view;
 }

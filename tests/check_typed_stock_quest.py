@@ -58,13 +58,13 @@ def main():
     effects=patch[patch.index('bool OXRMP_TypedSideEffects()'):]
     assert '!m_failInfos.empty()' not in effects
     assert all(field in effects for field in ('m_infos_on_complete','m_infos_on_fail','m_fail_lua_functions','m_complete_lua_functions','m_lua_functions_on_fail','m_lua_functions_on_complete'))
-    assert 'fail->size()>1' in md and 'completion_has(complete->front(),conditions,fail->front())' in md
+    assert 'fail->size()>completion_limit' in md and 'failure_overlaps(first_fail,failure,complete->front(),conditions)' in md
     assert 'complete->size()>completion_limit' in md
     assert 'known(flags.complete_info)' in md and 'known(flags.fail_info)' in md
     assert 'for(const auto& flag:flags.completion.additional)if(known(flag))flags.completion.held.push_back(flag)' in md
-    assert 'flags->complete_info==x.complete_info&&flags->fail_info==x.fail_info&&flags->completion.additional==x.complete_additional' in md
+    assert 'flags->complete_info==x.complete_info&&flags->fail_info==x.fail_info&&flags->completion.additional==x.complete_additional&&flags->failure.additional==x.fail_additional' in md
     derive=native[native.index('std::optional<Definition> derive_info('):native.index('std::optional<Definition> derive(')]
-    ordered(derive,'metadata::dormant_info','info->fail_info==info_id','kind=info->fail_info==info_id?Kind::fail:Kind::finish','completion_last_missing(info->complete_info,info->completion,info_id)','siblings.push_back({key,info->complete_info,info->fail_info,info->completion})','metadata::loaded_task(*root,*tx)','d.fail_info=tx->fail_info')
+    ordered(derive,'metadata::dormant_info','failure_has(info->fail_info,info->failure,info_id)','kind=failing?Kind::fail:Kind::finish','completion_last_missing(info->complete_info,info->completion,info_id)','failure_last_missing(info->fail_info,info->failure,info_id)','siblings.push_back({key,info->complete_info,info->fail_info,info->completion,info->failure})','metadata::loaded_task(*root,*tx)','d.fail_info=tx->fail_info')
     assert 'kind==Kind::fail?eTaskStateFail:eTaskStateCompleted' in commit
     assert 'current_xml->fail_info!=d.fail_info' in commit and 'current_xml->complete_additional!=d.completion.additional' in commit and 'UpdateState()!=terminal' in commit
     ordered(commit,'story->TransferInfo','terminal_info_readback','UpdateState()!=terminal','SetTaskState(v->root,terminal,ROOT_TASK_OBJECTIVE)')
@@ -73,9 +73,9 @@ def main():
     portable=text('adapters/openxray16/typed_stock_quest.hpp')
     assert 'd.kind==Kind::fail&&(d.reward||d.item_payment)' in portable
     assert 'd.kind==Kind::fail?QuestPhase::failed:QuestPhase::completed' in portable
-    assert 'sibling.fail_info==d.give_info' in portable
+    assert 'failure_has(sibling.fail_info,sibling.failure,d.give_info)' in portable
     assert 'completion_last_missing(d.complete_info,d.completion,d.give_info)' in portable
-    assert 'a.fail_info,a.completion,a.icon,a.map,a.map_grant)==std::tie(' in portable and 'b.fail_info,b.completion,b.icon,b.map,b.map_grant)' in portable
+    assert 'a.fail_info,a.completion,a.icon,a.map,a.map_grant,a.failure)==std::tie(' in portable and 'b.fail_info,b.completion,b.icon,b.map,b.map_grant,b.failure)' in portable
     assert 'c.held.size()==c.additional.size()' in portable
     assert 'completion_overlaps(sibling.complete_info,sibling.completion,d.complete_info,d.completion)' in portable
     old=native[native.index('Status commit('):native.index('bool conversation_active()')]

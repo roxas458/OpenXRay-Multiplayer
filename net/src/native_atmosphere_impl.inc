@@ -38,7 +38,19 @@ bool flush_native_atmosphere(ENetPeer* peer,Probe& p,Clock::time_point now){
         contact=stage.contact->contact;contact->source_age_ms=std::uint16_t(std::chrono::duration_cast<std::chrono::milliseconds>(now-stage.contact->at).count());
     }
     const auto op=stage.latest_requested?ns::Op::latest_snapshot:stage.contact_requested?ns::Op::contact_snapshot:ns::Op::snapshot;
-    const auto bytes=ns::wire::encode({op,scope,stage.sequence+1,std::move(sample),std::uint16_t(age),contact});
+    auto bytes=ns::wire::encode({op,scope,stage.sequence+1,sample,std::uint16_t(age),contact});
+    if(stage.idle_requested&&stage.latest_requested&&peer->mtu>64&&!bytes.empty()&&bytes.size()<peer->mtu-64u){
+        // No fragmentation or new reliable backlog: rank once using the
+        // exact space left after the ordinary latest sky. The legacy latest
+        // packet itself clears the group view if even its header will not fit.
+        const auto room=std::size_t(peer->mtu-64u)-bytes.size();
+        if(source.idle_particles&&room>=2){
+            const auto cap=(std::min)(ns::idle_limit,(room-2)/ns::wire::idle_size);
+            sample.idle_particles=ns::near_idle(*source.idle_particles,actor.identity->body.position,cap);
+        }
+        auto extended=ns::wire::encode({ns::Op::idle_snapshot,scope,stage.sequence+1,std::move(sample),std::uint16_t(age),contact});
+        if(!extended.empty()&&extended.size()<=peer->mtu-64u)bytes=std::move(extended);
+    }
     if(stage.latest_requested){
         // Presentation only. ENet upgrades wrapped unreliable sequences or
         // fragments to reliable; never let a stale sky/contact fill that lane.
@@ -56,22 +68,24 @@ bool service_native_atmosphere(const ENetEvent& e,const std::uint8_t* d,std::siz
     if(!observer_loopback(e.peer)||(e.channelID!=0&&e.channelID!=2))return true;
     const auto f=ns::wire::decode(d,n);
     if(server){
-        if(e.channelID!=0||!f||(f->op!=ns::Op::subscribe&&f->op!=ns::Op::subscribe_contact&&f->op!=ns::Op::subscribe_latest)||!native_guest_actor_host_enabled)return true;
+        if(e.channelID!=0||!f||(f->op!=ns::Op::subscribe&&f->op!=ns::Op::subscribe_contact&&f->op!=ns::Op::subscribe_latest&&f->op!=ns::Op::subscribe_idle)||!native_guest_actor_host_enabled)return true;
         auto it=probes.find(e.peer);if(it==probes.end()||!it->second.native_guest_capable||!it->second.control)return true;
         auto& p=it->second;auto& c=*p.control;auto& a=c.native_guest;
         if(a.retired||!a.identity||!a.sequence||!observer_paired(e.peer,p,now)||!native_guest_source_current(c,now))return true;
         if(native_npc_identity::matches({*a.identity,c.input.key().serial,a.sequence},f->scope)){
             if(f->op==ns::Op::subscribe_contact){if(a.atmosphere.request&&ns::same_owner(*a.atmosphere.request,f->scope))a.atmosphere.contact_requested=true;}
             else if(f->op==ns::Op::subscribe_latest){if(a.atmosphere.request&&ns::same_owner(*a.atmosphere.request,f->scope)&&a.atmosphere.contact_requested)a.atmosphere.latest_requested=true;}
+            else if(f->op==ns::Op::subscribe_idle){if(a.atmosphere.request&&ns::same_owner(*a.atmosphere.request,f->scope)&&a.atmosphere.latest_requested)a.atmosphere.idle_requested=true;}
             else if(!a.atmosphere.request)a.atmosphere.request=f->scope;
         }
         return true;
     }
     if(e.peer!=remote||!native_atmosphere_current(now))return true;
     if(!f)return e.channelID==2;
-    const bool latest=f->op==ns::Op::latest_snapshot;
-    if(latest!=(e.channelID==2)||(latest&&!native_atmosphere_latest_requested)||(!latest&&native_atmosphere_latest_seen&&f->op!=ns::Op::withdraw))return true;
-    if(f->op==ns::Op::subscribe||f->op==ns::Op::subscribe_contact||f->op==ns::Op::subscribe_latest||(f->op==ns::Op::contact_snapshot&&!native_atmosphere_contact_requested)||!native_npc_identity::same_owner(*native_atmosphere_request,f->scope)||f->sequence<=native_atmosphere_mirror.sequence())return true;
+    const bool idle=f->op==ns::Op::idle_snapshot;
+    const bool latest=f->op==ns::Op::latest_snapshot||idle;
+    if(latest!=(e.channelID==2)||(idle&&!native_atmosphere_idle_requested)||(latest&&!native_atmosphere_latest_requested)||(!latest&&native_atmosphere_latest_seen&&f->op!=ns::Op::withdraw))return true;
+    if(f->op==ns::Op::subscribe||f->op==ns::Op::subscribe_contact||f->op==ns::Op::subscribe_latest||f->op==ns::Op::subscribe_idle||(f->op==ns::Op::contact_snapshot&&!native_atmosphere_contact_requested)||!native_npc_identity::same_owner(*native_atmosphere_request,f->scope)||f->sequence<=native_atmosphere_mirror.sequence())return true;
     const auto& own=native_guest_actor_mirror.view();
     if(!own||!own->row||!remote_offer||(f->sample&&f->sample->sky.level!=remote_offer->base.level))return true;
     // Channel 2 can overtake a new channel-zero actor observation. Drop

@@ -55,6 +55,14 @@ inline bool authored_full(IKinematicsAnimated& anim,MotionID motion,Mask all){
     const auto part=def->bone_or_part==BI_NONE?anim.LL_PartID("default"):def->bone_or_part;
     return part<MAX_PARTS&&all==Mask(1u<<part);
 }
+inline Mask target_parts(IKinematicsAnimated& anim,MotionID motion,Mask all,std::uint8_t part){
+    if(!part)return authored_full(anim,motion,all)?all:Mask{};
+    if(part>MAX_PARTS||!motion.valid())return 0;
+    const auto mask=Mask(1u<<(part-1));const auto* def=anim.LL_GetMotionDef(motion);
+    // Exact local authored leg partition, not a peer-defined bone mask or
+    // an animation name interpreted as a guessed humanoid body state.
+    return (all&mask)&&def&&def->bone_or_part==part-1?mask:Mask{};
+}
 inline const CBlend* dominant(IKinematicsAnimated& anim,u16 part){
     const auto count=anim.LL_PartBlendsCount(part);if(!count||count>32)return nullptr;
     const CBlend* best=nullptr;float next=0.f;
@@ -81,7 +89,7 @@ inline std::optional<np::CreatureCycle> observe(IKinematicsAnimated& anim,IKinem
 // Owned by a detached native renderer rig only. Never retain a CBlend pointer,
 // invoke host callbacks/animation signals, create a game object, or call AI.
 class Playback final {
-    std::uint64_t token_{};MotionID motion_;Mask parts_{};std::uint32_t corrected_{};bool active_{},retired_{};
+    std::uint64_t token_{};MotionID motion_;std::uint8_t part_{};Mask parts_{},resolved_parts_{};std::uint32_t corrected_{};bool active_{},retired_{};
     void retire(IKinematicsAnimated& anim){
         if(active_){retired_=true;for(u16 part=0;part<MAX_PARTS;++part)if(parts_&(1u<<part))anim.LL_CloseCycle(part,1);}
         active_=false;parts_=0;corrected_=0;
@@ -99,15 +107,17 @@ class Playback final {
     }
 public:
     bool active()const noexcept{return active_;}
+    Mask active_parts()const noexcept{return active_?parts_:Mask{};}
     bool take_retirement()noexcept{const bool out=retired_;retired_=false;return out;}
-    bool update(IKinematicsAnimated& anim,IKinematics& bones,const np::CreatureCycle* cycle,std::uint32_t sequence){
-        if(!cycle||!sequence||!np::valid(*cycle)){retire(anim);token_=0;motion_={};return false;}
-        if(token_!=cycle->clip){
-            retire(anim);token_=cycle->clip;motion_=resolve(anim,token_);
-            const auto parts=full_parts(anim,bones);
-            if(!authored_full(anim,motion_,parts)){motion_={};return false;}
+    bool update(IKinematicsAnimated& anim,IKinematics& bones,const np::CreatureCycle* cycle,std::uint32_t sequence,std::uint16_t known_age_ms,u32 frame,Mask forbidden=0){
+        if(!cycle||!sequence||!np::valid(*cycle)){retire(anim);token_=0;part_=0;motion_={};resolved_parts_=0;return false;}
+        if(token_!=cycle->clip||part_!=cycle->part){
+            retire(anim);token_=cycle->clip;part_=cycle->part;motion_=resolve(anim,token_);
+            resolved_parts_=target_parts(anim,motion_,full_parts(anim,bones),part_);
         }
         if(!motion_.valid())return false;
+        const auto parts=resolved_parts_;
+        if(!parts||(parts&forbidden)){retire(anim);return false;}
         // Exact local root duration and stopping mode are checked before
         // changing the renderer rig. These are native asset readbacks.
         const auto* root=anim.LL_GetRootMotion(motion_);auto* def=anim.LL_GetMotionDef(motion_);
@@ -118,10 +128,10 @@ public:
         // subtract the usable duration once. Refuse an incompatible extreme
         // speed/length or phase rather than index beyond this local motion.
         const float usable=(std::max)(0.f,length-(SAMPLE_SPF+EPS));
-        const float speed=float(cycle->speed_milli)/1000.f,phase=float(cycle->at_ms)/1000.f;
-        if(phase>usable+.001f||(!cycle->stop&&speed*.066f>usable)){retire(anim);return false;}
+        const auto phase=np::advance_phase(*cycle,usable,known_age_ms);
+        if(!phase){retire(anim);return false;}
+        const float speed=float(cycle->speed_milli)/1000.f;
         if(!active_){
-            const auto parts=full_parts(anim,bones);if(!authored_full(anim,motion_,parts))return false;
             parts_=parts;active_=true;
             for(u16 part=0;part<MAX_PARTS;++part)if(parts_&(1u<<part))
                 anim.PlayCycle(part,motion_,FALSE,nullptr,nullptr);
@@ -133,8 +143,12 @@ public:
             // The real host phase/speed corrects the exact installed local
             // clip once per fresh receipt. Subsequent render frames advance
             // this independent blend through ordinary stock UpdateTracks.
-            b->timeCurrent=(std::min)(usable,phase);
+            b->timeCurrent=*phase;
             b->speed=speed;
+            // Its correction already includes this frame's known local
+            // residence. Stock LL_UpdateTracks skips this renderer blend
+            // once for the current Device frame, then advances normally.
+            b->dwFrame=frame;
             corrected_=sequence;
         }
         return true;

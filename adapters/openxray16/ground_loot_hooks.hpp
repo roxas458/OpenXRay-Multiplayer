@@ -21,6 +21,10 @@ bool managed_gone(std::uint32_t token,const lifetime::Mark& independent_world_bi
 bool ready_promoted(std::uint16_t local) noexcept;
 std::optional<std::uint32_t> confirm_promoted(std::uint16_t local,const void* registry,const void* exact_cse,
     const lifetime::Mark& birth,const std::array<std::int32_t,3>& origin,personal::Kind kind=personal::Kind::medkit) noexcept;
+// Read-only existing ordinary loose jacket source proof for OV13. The caller
+// supplies the currently reborrowed host CSE, not a received identity. The
+// result does not reserve a pickup or publish into the legacy supply catalogue.
+bool visible_jacket(CGameObject&,const CSE_Abstract&) noexcept;
 // Actual stock local-owner removal, followed by exact client destruction.
 std::optional<managed_supply::world_pickup::Key> begin_pickup(CActor&,lifetime::Mark bag,personal::Kind kind=personal::Kind::medkit) noexcept;
 std::optional<managed_supply::world_pickup::Key> begin_box_pickup(CActor&,lifetime::Mark bag,personal::Kind kind) noexcept;

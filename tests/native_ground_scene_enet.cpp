@@ -64,7 +64,7 @@ int main()try{
     CHECK(!guest.native_ground_scene_view(o)&&!old.native_ground_scene_view(lo));
     CHECK(!guest.request_native_visual_scene(o,wrong,grant)&&!guest.request_native_visual_scene(o,member,grant+1));
     CHECK(guest.request_native_visual_scene(o,member,grant)&&guest.request_native_visual_scene(o,member,grant));
-    wait("actual host ground and v3 visual",[&]{pump();auto g=guest.native_ground_scene_view(o);auto v=guest.visual_overlay_view(o);return g&&g->rows==actual&&v&&v->rows.size()==1&&v->rows[0].addons_known&&v->rows[0].addons==5;});
+    wait("actual timed host ground and v3 visual",[&]{pump();guest.request_native_visual_scene(o,member,grant);auto g=guest.native_ground_scene_view(o);auto v=guest.visual_overlay_view(o);return g&&g->op==ground::Op::timed_snapshot&&g->source_age_ms<ground::source_ttl_ms&&g->rows==actual&&v&&v->rows.size()==1&&v->rows[0].addons_known&&v->rows[0].addons==5;});
     wait("old compatible v2",[&]{pump();auto v=old.visual_overlay_view(lo);return v&&v->rows.size()==1&&!v->rows[0].addons_known&&!v->rows[0].addons;});
     CHECK(host.native_ground_interests().size()==1&&!old.native_ground_scene_view(lo)&&!old.corpse_scene_view(lo)&&host.capture_corpse_scene());
     // Host source mismatch or forged position never becomes native ground data.
@@ -73,7 +73,7 @@ int main()try{
     gear.addons=0;wait("actual no scope/silencer/launcher",[&]{pump();auto v=guest.visual_overlay_view(o);return v&&v->rows.size()==1&&v->rows[0].addons_known&&!v->rows[0].addons;});
     // Transient source gap expires display, not a false pickup/retired token.
     observed=false;capture_ground=false;
-    wait("missing native source expires",[&]{pump();return !guest.native_ground_scene_view(o);});
+    wait("missing native source explicitly hides",[&]{pump();return !guest.native_ground_scene_view(o);});
     observed=true;capture_ground=true;
     wait("actual same token reappears after source recovers",[&]{pump();auto g=guest.native_ground_scene_view(o);return g&&g->rows==actual;});
     // Real completed tracker withdrawal replaces the complete image. The
@@ -92,7 +92,9 @@ int main()try{
     wait("late pair",[&]{pump();return guest.observer_pairing_ready(o);});CHECK(host.enable_native_guest_actor_host());lease=book.lease(o.token);CHECK(lease);grant=guest.observer_control_view(o)->grant_serial;
     native_guest::Registry fixture2;proof=fixture2.proof(*lease,member,2);wait("late own descriptor",[&]{pump();return bool(guest.native_guest_actor_view(o,member,grant));});
     CHECK(!guest.native_ground_scene_view(original)&&guest.request_native_visual_scene(o,member,grant));
-    wait("late exact ground custody census",[&]{pump();auto g=guest.native_ground_scene_view(o);return g&&g->rows==actual;});
+    wait("late exact ground custody census",[&]{pump();guest.request_native_visual_scene(o,member,grant);auto g=guest.native_ground_scene_view(o);return g&&g->op==ground::Op::timed_snapshot&&g->rows==actual;});
+    source.clear();actual.clear();
+    wait("actual complete empty differs from incomplete",[&]{pump();const auto g=guest.native_ground_scene_view(o);return g&&g->op==ground::Op::timed_snapshot&&g->rows.empty();});
     host.fence_dropin();proof.reset();wait("withdraw exact owner",[&]{pump();return !guest.dropin_offer()&&!guest.native_ground_scene_view(o);});
     CHECK(!guest.id()&&!guest.ready()&&!guest.is_ready()&&host.sync_members().empty());
     std::cout<<"NATIVE_GROUND_OV5_ENET_OK host exact ground metadata, actual v3 add-ons, old v2 unchanged, corpse, source gap, removal, late join, no stock pickup/Ready\n";return 0;

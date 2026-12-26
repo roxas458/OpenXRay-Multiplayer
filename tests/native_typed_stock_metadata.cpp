@@ -163,7 +163,10 @@ int run(){
     CHECK(!m::dormant_info(fail_task,[](const std::string& f){return f=="cancel_info";}));
     auto wrong_fail=*fail_xml;wrong_fail.fail_info="other_info";CHECK(!m::loaded_task(fail_task,wrong_fail));
     fail_task.AddFailInfo_script("second_flag");
-    CHECK(!m::loaded_task(fail_task,*fail_xml)&&!m::dormant_info(fail_task,[](const std::string&){return false;}));
+    // Modified loaded task is not the selected original XML. A separate
+    // sibling may still witness its actual dormant native AND accurately.
+    const auto modified_fail=m::dormant_info(fail_task,[](const std::string&){return false;});
+    CHECK(!m::loaded_task(fail_task,*fail_xml)&&modified_fail&&modified_fail->failure.additional==std::vector<std::string>{"second_flag"});
     CUIXml ambiguous;CHECK(ambiguous.Set("<game_tasks><game_task id='typed_fail_fixture'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>same_flag</infoportion_complete><infoportion_fail>same_flag</infoportion_fail></objective></game_task></game_tasks>",false)&&!m::task_xml(ambiguous,"typed_fail_fixture"));
     task_xml.ClearInternal();
     CHECK(task_xml.Set("<game_tasks><game_task id='typed_compound_fixture' prio='3'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>first_flag</infoportion_complete><infoportion_complete>last_flag</infoportion_complete><infoportion_fail>cancel_info</infoportion_fail></objective></game_task></game_tasks>",false));
@@ -176,6 +179,22 @@ int run(){
     CHECK(!m::dormant_info(combined,[](const std::string& f){return f=="cancel_info";}));
     auto wrong_compound=*compound;wrong_compound.complete_additional.clear();CHECK(!m::loaded_task(combined,wrong_compound));
     combined.AddCompleteInfo_script("first_flag");CHECK(!m::loaded_task(combined,*compound)&&!m::dormant_info(combined,[](const std::string&){return false;}));
+    task_xml.ClearInternal();
+    // Actual stock XML loader reads every failure node in order, not OR.
+    CHECK(task_xml.Set("<game_tasks><game_task id='typed_cancel_compound' prio='4'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>first_flag</infoportion_complete><infoportion_complete>last_flag</infoportion_complete><infoportion_fail>cancel_first</infoportion_fail><infoportion_fail>cancel_last</infoportion_fail></objective></game_task></game_tasks>",false));
+    const auto cancel_xml=m::task_xml(task_xml,"typed_cancel_compound");
+    CHECK(cancel_xml&&cancel_xml->fail_info=="cancel_first"&&cancel_xml->fail_additional==std::vector<std::string>{"cancel_last"});
+    CGameTask cancel_compound("typed_cancel_compound");CHECK(m::loaded_task(cancel_compound,*cancel_xml));
+    const auto partial_cancel=m::dormant_info(cancel_compound,[](const std::string& f){return f=="first_flag"||f=="cancel_first";});
+    CHECK(partial_cancel&&partial_cancel->completion.held==std::vector<std::string>{"first_flag"}&&partial_cancel->failure.held==std::vector<std::string>{"cancel_first"});
+    const auto other_cancel=m::dormant_info(cancel_compound,[](const std::string& f){return f=="cancel_last";});
+    CHECK(other_cancel&&other_cancel->failure.held==std::vector<std::string>{"cancel_last"});
+    CHECK(!m::dormant_info(cancel_compound,[](const std::string& f){return f=="cancel_first"||f=="cancel_last";}));
+    auto reordered_cancel=*cancel_xml;std::swap(reordered_cancel.fail_info,reordered_cancel.fail_additional.front());
+    CHECK(!m::loaded_task(cancel_compound,reordered_cancel));
+    cancel_compound.AddFailInfo_script("cancel_first");
+    CHECK(!m::loaded_task(cancel_compound,*cancel_xml)&&!m::dormant_info(cancel_compound,[](const std::string&){return false;}));
+    CUIXml colliding_cancel;CHECK(colliding_cancel.Set("<game_tasks><game_task id='typed_cancel_conflict'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>first_flag</infoportion_complete><infoportion_complete>last_flag</infoportion_complete><infoportion_fail>cancel_first</infoportion_fail><infoportion_fail>last_flag</infoportion_fail></objective></game_task></game_tasks>",false)&&!m::task_xml(colliding_cancel,"typed_cancel_conflict"));
     task_xml.ClearInternal();
     // Real stock CGameTask::Load presentation fields. Legacy explicit atlas
     // is read directly from stock XML, not an arbitrary renderer resource.

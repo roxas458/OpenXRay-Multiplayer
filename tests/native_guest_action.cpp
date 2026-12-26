@@ -381,6 +381,12 @@ int main(){
     panel.expanded_box_key(false);panel.expanded_box_key(true);CHECK(panel.take()==na::Verb::take_box_antirad);
     panel.cycle_extended(true);CHECK(panel.selected_extended()==2);panel.expanded_box_key(true);CHECK(!panel.take());
     panel.expanded_box_key(false);panel.expanded_box_key(true);CHECK(panel.take()==na::Verb::take_box_sausage);
+    // An actual Q release while the journal owns focus clears only the
+    // old physical edge. Reopening gameplay needs a new press, not two.
+    panel.focus(false);panel.expanded_box_key(false);CHECK(!panel.take());
+    panel.focus(true);panel.update(box_only,true);CHECK(!panel.take());
+    panel.expanded_box_key(true);CHECK(panel.take()==na::Verb::take_box_sausage);
+
     panel.extended_key(false,true);CHECK(!panel.take()); // L is not Q
     panel.focus(false);panel.focus(true);panel.update(box_only,true);panel.expanded_box_key(true);CHECK(!panel.take());
     panel.expanded_box_key(false);panel.expanded_box_key(true);CHECK(panel.take()==na::Verb::take_box_sausage);

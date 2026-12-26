@@ -108,7 +108,7 @@ void scene_teardown(const void* scene,bool retiring)noexcept{
 bool requires_arrival_pin(const char* slot)noexcept{
     // Do not turn a wrong-thread attempt into an ordinary disk fallback.
     return (expected_departure&&slot&&*expected_departure==slot)||
-        (run&&(!run->owner_thread()||run->expected_slot(slot)));
+        (run&&run->requires_reader(slot));
 }
 party_disk::Pinned loading_image(const char* slot)noexcept{
     if(!expected_departure||!slot||*expected_departure!=slot||!run||!run->owner_thread()||!run->expected_slot(slot)||
@@ -129,6 +129,11 @@ bool load_input(const char* slot,const void* bytes,std::size_t n,bool tagged)noe
     // an unrelated loader thread. Do not treat that mismatch as an ordinary
     // unrelated-slot load and thereby bypass the exact-byte route check.
     if(!run->owner_thread()){invalidate();return false;}
+    // This exact arrival already finished its stock reader and checked the
+    // durable group. Any subsequent actual native read (even of the SAME
+    // saved basename before our follow-up writer) is a new ordinary load,
+    // not a second request to consume the old one-shot route permit.
+    if(!expected_departure&&run->completed_reader()){abandon_arrival_input();return true;}
     const bool expected=run->expected_slot(slot);
     // An ordinary/different save or a rollback must discard the unconsumed
     // in-process route, and may establish its OWN exact loaded group instead.

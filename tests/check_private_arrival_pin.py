@@ -15,11 +15,12 @@ assert 'party_disk::Pinned pin_input(' in gate,'actual native arrival still reop
 ordered(gate,'party_disk::Pinned pin_input(', 'knows(t)', 'Phase::sealed','reader_pinned_','slot_name(*route_)','reader_pinned_=true','return image_')
 ordered(gate,'bool load_input(', 'phase_=Phase::failed','std::move(image_)','reader_pinned_','bytes!=image->bytes.data()','image_valid(image)','phase_=Phase::read','bool stock_loaded(', 'target_current(store)')
 run=text('private_route_run.hpp')
-ordered(run,'party_disk::Pinned pin_input(', 'Phase::departing','expected_slot(slot)','gate_->pin_input(*ticket_,slot)')
+assert 'bool requires_reader(const char* slot)' in run,'the consumed arrival reader remains required by a loaded Run'
+ordered(run,'bool requires_reader(const char* slot)','!owner()','phase_!=Phase::loaded','expected_slot(slot)','bool completed_reader()','allowed(Phase::loaded)','party_disk::Pinned pin_input(', 'Phase::departing','expected_slot(slot)','gate_->pin_input(*ticket_,slot)')
 native=text('private_route_native.inc')
-ordered(native,'std::optional<std::string> expected_departure','void departed(bool ok)','expected_departure=pr::slot_name(*run->description())','scenes.departed(actual_scene())','void invalidate()','void abandon_arrival_input()','expected_departure.reset();invalidate()','bool requires_arrival_pin(', '*expected_departure==slot','run->owner_thread()', 'run->expected_slot(slot)', 'party_disk::Pinned loading_image(', 'run->expected_slot(slot)','scenes.destination(actual_scene())','run->pin_input(slot)')
+ordered(native,'std::optional<std::string> expected_departure','void departed(bool ok)','expected_departure=pr::slot_name(*run->description())','scenes.departed(actual_scene())','void invalidate()','void abandon_arrival_input()','expected_departure.reset();invalidate()','bool requires_arrival_pin(', '*expected_departure==slot','run->requires_reader(slot)', 'party_disk::Pinned loading_image(', 'run->expected_slot(slot)','scenes.destination(actual_scene())','run->pin_input(slot)')
 assert 'expected_departure.reset()' not in native[native.index('void invalidate()'):native.index('void abandon_arrival_input()')]
-ordered(native,'bool load_input(', 'if(!run)', '*expected_departure==slot)return false','expected_departure.reset();return true','if(!expected){abandon_arrival_input();return true;}','!scenes.destination(actual_scene())','run->load_input(')
+ordered(native,'bool load_input(', 'if(!run)', '*expected_departure==slot)return false','expected_departure.reset();return true','if(!run->owner_thread())','if(!expected_departure&&run->completed_reader()){abandon_arrival_input();return true;}','if(!expected){abandon_arrival_input();return true;}','!scenes.destination(actual_scene())','run->load_input(')
 assert 'private_route_native::abandon_arrival_input()' in text('party_rollback_runtime.inc')
 patched=checkpoint_edits(engine)
 stock=patched[engine/'src/xrGame/alife_storage_manager.cpp'].decode()

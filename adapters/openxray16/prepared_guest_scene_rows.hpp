@@ -8,14 +8,15 @@
 #include <vector>
 
 namespace oxrmp::guest_actor::scene_rows {
-constexpr std::size_t max_native_living=64,max_legacy_living=32,max_world_props=12;
+constexpr std::size_t max_native_living=64,max_legacy_living=32,max_world_props=12,max_idle_particles=8;
 // 64 living + 16 death clips + 4 corpses + host + 6 other participants +
-// 12 native ground rows + 12 native world props. Exact spatial proof required.
-constexpr std::size_t max_rows=max_native_living+16+4+1+6+12+max_world_props;
-static_assert(max_rows==115,"exact combined scene budget");
+// 12 native ground rows + 12 native world props + 8 verified idle particle groups.
+// Exact spatial proof required.
+constexpr std::size_t max_rows=max_native_living+16+4+1+6+12+max_world_props+max_idle_particles;
+static_assert(max_rows==123,"exact combined scene budget");
 // NPC alive/dying/corpse share one host-incarnation domain. Host and private
 // companion rendering are separately typed even if numeric IDs happen to match.
-enum class Kind{host,living,companion,dying,corpse,ground,prop};
+enum class Kind{host,living,companion,dying,corpse,ground,prop,particle};
 inline bool npc(Kind k)noexcept{return k==Kind::living||k==Kind::dying||k==Kind::corpse;}
 template<class Ptr>struct Row{Kind kind;std::uint64_t id,model;Ptr native;};
 template<class Ptr>bool normalize(std::vector<Ptr>& rows){
@@ -44,7 +45,7 @@ template<class Ptr>class Inventory final{
 public:
     bool add(Row<Ptr> row){
         if(rows_.size()>=max_rows||!row.native||!row.model||
-           (row.kind!=Kind::host&&row.kind!=Kind::companion&&row.kind!=Kind::ground&&row.kind!=Kind::prop&&!npc(row.kind))||((row.kind==Kind::host)!=(row.id==0)))return false;
+           (row.kind!=Kind::host&&row.kind!=Kind::companion&&row.kind!=Kind::ground&&row.kind!=Kind::prop&&row.kind!=Kind::particle&&!npc(row.kind))||((row.kind==Kind::host)!=(row.id==0)))return false;
         for(const auto& r:rows_)if(r.native==row.native||
             (r.id==row.id&&(r.kind==row.kind||(npc(r.kind)&&npc(row.kind)))))return false;
         rows_.push_back(row);return true;

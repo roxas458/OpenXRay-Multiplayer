@@ -23,10 +23,39 @@ int main(){
     auto swapped=replacement;swapped.sequence=4;swapped.rows[0].section=section_id("bandage");CHECK(!m.apply(own,swapped));
     const ground_loot::List real{{1,dropped.section,dropped.cm},{2,withheld.section,withheld.cm}};
     CHECK(ng::matches_actual(frame.rows,real));auto wrong=real;wrong[0].position[0]++;CHECK(!ng::matches_actual(frame.rows,wrong));
+    // Existing OV5 op1/2/3 are byte-identical; timed frames append only
+    // their optional source age. Receiver expiry accounts for the oldest
+    // exact current host observation, not an arbitrary later arrival.
+    using namespace std::chrono;const auto receipt=ng::Clock::time_point{}+seconds(20);
+    CHECK(bytes.size()==ng::wire::header+2*ng::wire::row_fixed+ng::wire::row_visual&&bytes[3]==2);
+    const ng::Frame timed_sub{ng::Op::subscribe_timed,scope,0,{}};
+    CHECK(ng::wire::encode(timed_sub).size()==ng::wire::timed_header);
+    ng::Frame timed_frame{ng::Op::timed_snapshot,scope,1,frame.rows,1000};
+    const auto timed_bytes=ng::wire::encode(timed_frame);CHECK(timed_bytes.size()==bytes.size()+2&&timed_bytes[3]==5);
+    const auto timed_decode=ng::wire::decode(timed_bytes.data(),timed_bytes.size());CHECK(timed_decode&&timed_decode->source_age_ms==1000&&timed_decode->rows==frame.rows);
+    auto too_old=timed_frame;too_old.source_age_ms=ng::source_ttl_ms;CHECK(ng::wire::encode(too_old).empty());
+    ng::Mirror timed_mirror;CHECK(timed_mirror.apply(own,timed_frame,receipt)&&timed_mirror.fresh(receipt+milliseconds(499))&&!timed_mirror.fresh(receipt+milliseconds(500)));
+    // Same underlying sampled palette sent later cannot extend its original
+    // deadline: the source age has advanced by the elapsed owner time.
+    timed_frame.sequence=2;timed_frame.source_age_ms=1200;
+    CHECK(timed_mirror.apply(own,timed_frame,receipt+milliseconds(200))&&timed_mirror.fresh(receipt+milliseconds(499))&&!timed_mirror.fresh(receipt+milliseconds(500)));
+    ng::Frame incomplete{ng::Op::timed_incomplete,scope,3,{}};
+    CHECK(timed_mirror.apply(own,incomplete,receipt+milliseconds(300))&&!timed_mirror.fresh(receipt+milliseconds(301)));
+    auto rewind=timed_frame;rewind.sequence=4;CHECK(!timed_mirror.apply(own,rewind,receipt+milliseconds(299)));
+    CHECK(!timed_mirror.apply(own,timed_frame,receipt+milliseconds(310))); // old complete page cannot revive
+    timed_frame.sequence=4;timed_frame.source_age_ms=0;
+    CHECK(timed_mirror.apply(own,timed_frame,receipt+milliseconds(400))&&timed_mirror.fresh(receipt+milliseconds(401))->rows==frame.rows);
+    auto actual_empty=timed_frame;actual_empty.sequence=5;actual_empty.rows.clear();
+    CHECK(timed_mirror.apply(own,actual_empty,receipt+milliseconds(500))&&timed_mirror.fresh(receipt+milliseconds(501))->rows.empty());
+    incomplete.sequence=6;CHECK(timed_mirror.apply(own,incomplete,receipt+milliseconds(510)));
+    timed_frame.sequence=7;CHECK(!timed_mirror.apply(own,timed_frame,receipt+milliseconds(520))); // real complete omission retired both tokens
+    CHECK(ng::heartbeat(0)==milliseconds(600)&&ng::heartbeat(900)==milliseconds(350)&&ng::heartbeat(1100)==milliseconds(150));
+    auto moved_rows=frame.rows;++moved_rows[0].cm[0];CHECK(!ng::withdrew_visual(frame.rows,moved_rows));
+    moved_rows[0].visual.reset();CHECK(ng::withdrew_visual(frame.rows,moved_rows));
     // Genuine moving stock drops interpolate only while the same visible
     // token/section/model remains present. Picked-up/withheld source erases
     // the local track immediately, and later identity appearance snaps.
-    using namespace std::chrono;const auto t=ng::VisualTrack::Clock::time_point{}+seconds(10);
+    const auto t=ng::VisualTrack::Clock::time_point{}+seconds(10);
     ng::VisualTrack track;auto moved=dropped;moved.cm[1]=100;moved.visual->q={0,0,0,32767};
     CHECK(track.accept(dropped,t)&&track.accept(moved,t+milliseconds(200)));
     auto half=track.sample(t+milliseconds(300));CHECK(half&&half->cm[1]==150&&half->visual->q!=dropped.visual->q&&half->visual->q!=moved.visual->q);

@@ -39,13 +39,34 @@ clients.
   detector visibility, damage or interaction permission. Incomplete/unknown
   evidence is distinct from a complete empty selection; duplicate geometry
   identities are refused. Unsubscribed hosts do not scan zones for OV6.
-* No fabricated anomaly particles or HUD markers are created from phase or
-  radius. At the pinned engine, `CParticlesObject` registers the stock scheduler
-  and `model_CreateParticles` asserts on a missing local particle definition.
-  `ZoneState` alone does not establish that the real delayed particle event
-  played. A future renderer-only anomaly projection needs an actual host
-  particle witness and safe local installed-library lookup, then explicit
-  renderer lifetime ownership without a second A-Life simulation.
+* A new optional OV6 operation 8/9 carries up to eight nearest actual
+  stock **currently playing looped idle particle groups**, separately from
+  zone phase. The host witnesses the original completed `CParticlesObject::Play`
+  generation, actual applied world-space zero-velocity parent transform,
+  actual registered renderer group type/name, `IsPlaying`, and the matching
+  canonical stock `CCustomZone::m_pIdleParticles`/configured name. It does
+  not create an effect because a zone is nearby or has an idle state.
+  Finite, moving, stopping, unsupported or hidden-renderer sources are
+  refused. Resource names are never supplied by the peer. The stream sends
+  only opaque play birth, exact local-library fingerprint and bounded
+  transform; selects the nearest groups within the available unreliable
+  MTU after normal sky/contact, and expires particle observations at 1s
+  including host source age. Old OV6 bytes and peers remain unchanged.
+* The persistent Viewer resolves the fingerprint against the **installed
+  renderer particle group library** before native creation, rejecting
+  missing/ambiguous assets and the wrong actual visual type/name. It owns
+  a detached `IParticleCustom` renderer instance and its genuine native
+  visual bounds, advances only the local renderer frame, and stops/releases
+  it on withdrawal, expiry, owner's change or viewer teardown. No stock
+  `CParticlesObject`/`CPS_Instance` is created and there is no guest anomaly
+  scheduler, damage or gameplay object. This visualizes the same active
+  installed asset, not a byte-identical particle simulation or phase.
+  Unsupported standalone effects, transient awaking/blowout/accumulation
+  bursts, sound/light/physics, detection and artifact inventory remain
+  separate. Native guest Echo activation is not yet supported: the managed
+  gear state refuses detector slots, and the original `CCustomDetector`
+  requires the current stock view/entity and global player HUD; no fake
+  reveal is performed.
 
 Verification targets: `native_atmosphere_codec`, `native_atmosphere_enet`,
 `tests/native_atmosphere_owner.py`, existing `environment_tests`

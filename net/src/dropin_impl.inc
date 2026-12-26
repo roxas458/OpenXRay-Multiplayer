@@ -89,12 +89,13 @@ struct NativeGuestStage {
     struct VisualSceneStage {
         std::optional<native_npc_identity::Scope> request;
         std::optional<native_ground_scene::Rows> last;
-        std::uint32_t sequence{};Clock::time_point sent{};
+        std::uint32_t sequence{};Clock::time_point sent{},sent_source_at{};
+        std::uint16_t sent_source_age{};bool timed{},sent_incomplete{};
     } observed_scene;
     struct AtmosphereStage {
         std::optional<native_atmosphere::Scope> request;
         std::uint32_t sequence{},revision{};Clock::time_point sent{};
-        bool contact_requested{},latest_requested{};
+        bool contact_requested{},latest_requested{},idle_requested{};
         struct HostContact {ShelterGuide guide;native_atmosphere::Contact contact;std::uint64_t step{};Clock::time_point at{};};
         std::optional<HostContact> contact;
     } atmosphere;
@@ -112,7 +113,7 @@ struct NativeGuestStage {
     } combat;
     struct PerceptionStage {
         std::optional<native_npc_perception::Scope> request;
-        native_npc_perception::Rows last;bool cycles{};
+        native_npc_perception::Rows last;bool cycles{},stalker{};
         std::uint32_t sequence{};Clock::time_point sent{};
     } perception;
     struct QuestMarkerStage {

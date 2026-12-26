@@ -132,7 +132,7 @@ class Mesh final:public SpatialBase,public RenderableBase {
             anim.PlayCycle(motion,mixing);return true;
         }
         const auto authored=motion_parts(anim,bones,motion);if(!authored)return false;
-        const auto playable=observed_.gait_parts(authored);if(!playable)return false;
+        const auto playable=visual_overlay::PartMask(observed_.gait_parts(authored)&~creature_cycle_.active_parts());if(!playable)return false;
         play_parts(anim,motion,playable,mixing);return true;
     }
 
@@ -165,7 +165,7 @@ public:
         return anim&&bones&&motion_parts(*anim,*bones,visual_overlay::resolve_local_clip(*anim,r.clip,r.kind));
     }
     void place(const Fvector& position,float yaw,bool moving,Direction direction=Direction::forward,const visual_overlay::Row* overlay=nullptr,std::uint64_t actual_shot=0,
-        const native_npc_perception::CreatureCycle* cycle=nullptr,std::uint32_t cycle_sequence=0){
+        const native_npc_perception::CreatureCycle* cycle=nullptr,std::uint32_t cycle_sequence=0,std::uint16_t known_age_ms=0){
         if(!skeletal()){hide();return;}
         renderable.xform.identity();
         // Host sends atan2(forward.x,forward.z); form the basis explicitly so
@@ -203,11 +203,15 @@ public:
             // Exact host creature base cycle takes precedence over the old
             // translation-derived gait. On withdrawal restart fallback once.
             const bool previously_native=creature_cycle_.active();
-            const bool native_cycle=creature_cycle_.update(*anim,*bones,monster_model_&&!overlay?cycle:nullptr,cycle_sequence);
+            const bool exact_kind=cycle&&((monster_model_&&!cycle->part&&!overlay)||(!monster_model_&&cycle->part&&!death));
+            const bool native_cycle=creature_cycle_.update(*anim,*bones,exact_kind?cycle:nullptr,cycle_sequence,known_age_ms,Device.dwFrame,observed_.active_parts());
             const bool retired_native=creature_cycle_.take_retirement();
             if((previously_native||retired_native)&&!native_cycle)gait_attempted_=false;
             if(native_cycle)animated_=true;
-            if(!native_cycle&&!death&&(!gait_attempted_||moving!=moving_||direction!=moving_direction_||changed||held_changed)){
+            const bool native_full=native_cycle&&monster_model_;
+            // A real humanoid leg cycle owns only its authored part. Preserve
+            // exact held/action torso parts and the old disjoint gait fallback.
+            if(!native_full&&!death&&(!gait_attempted_||moving!=moving_||direction!=moving_direction_||changed||held_changed)){
                 bool started=false;
                 const auto try_cycles=[&](const auto& cycles){
                     for(auto* cycle:cycles){
@@ -646,13 +650,18 @@ public:
         // Update before render, never from a renderer worker.
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         aimed_name_.clear();aimed_perception_.reset();aimed_frame_=u32(-1);
+        // Sample exact owner context BEFORE making changes to its current
+        // registered scene. The old spatial set is intentionally stale
+        // inside the admission seam; do not lower living NPC capacity in
+        // response to our own ground/prop insertions or retirements.
+        const bool native_scene_budget=g_pGameLevel&&Level().game&&guest_frontend::native_context(&Level());
 #endif
         if(!bind(peer,verified))return;
         const auto now=Clock::now();unsigned created=0;
         const auto actions=peer.visual_overlay_view(verified);
         const auto combat=peer.native_combat_view(verified);
         const auto rows=peer.npc_scene_view(verified);
-        const auto creature_cycles=peer.native_npc_perception_cycle_view(verified);
+        std::uint16_t cycle_age_ms=0;const auto creature_cycles=peer.native_npc_perception_cycle_view(verified,&cycle_age_ms);
         const auto corpses=peer.corpse_scene_view(verified);
         // A current timed observation, including an explicit empty one,
         // owns death presentation instead of the independent legacy cache.
@@ -694,7 +703,7 @@ public:
         living_limit=guest_actor::scene_rows::max_legacy_living;
         // The exact native prepared world admits all of these separately
         // owned render-only rows, not independent stock NPC objects or AI.
-        if(Level().game&&guest_frontend::native_context(&Level()))
+        if(native_scene_budget)
             living_limit=guest_actor::scene_rows::max_native_living;
 #endif
         if(nearby.size()>living_limit)nearby.resize(living_limit);
@@ -719,7 +728,7 @@ public:
             else if(actions)for(const auto& x:actions->rows)if(x.id==r.id&&x.model==r.model&&x.kind!=visual_overlay::Kind::death){overlay=&x;break;}
             const auto* observed_cycle=native_npc_perception::match(creature_cycles,r.id,r.model);
             e.mesh->place(position(p),p.yaw,e.pose.moving(now),e.pose.direction(now),overlay,native_combat::matching_shot(actual,shots),
-                observed_cycle&&observed_cycle->cycle?&*observed_cycle->cycle:nullptr,creature_cycles?creature_cycles->sequence:0);
+                observed_cycle&&observed_cycle->cycle?&*observed_cycle->cycle:nullptr,creature_cycles?creature_cycles->sequence:0,cycle_age_ms);
         }
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         choose_npc_name(peer,verified);

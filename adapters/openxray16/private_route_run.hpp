@@ -176,6 +176,14 @@ public:
     bool expected_slot(const char* slot)const noexcept{
         try{return owner()&&slot&&route_&&std::string_view(slot)==route::slot_name(*route_);}catch(...){return false;}
     }
+    // Only the unconsumed exact private arrival is a required pinned
+    // reader. After the genuine native stock loaded+group receipt, this Run
+    // is waiting for its optional next writer, not for another input.
+    // A foreign loader thread still cannot borrow our ordinary fallback.
+    bool requires_reader(const char* slot)const noexcept{
+        return !owner()||(phase_!=Phase::loaded&&expected_slot(slot));
+    }
+    bool completed_reader()const noexcept{return allowed(Phase::loaded);}
     party_disk::Pinned pin_input(const char* slot)noexcept{
         try{
             if(!allowed(Phase::departing)||!expected_slot(slot))return {};

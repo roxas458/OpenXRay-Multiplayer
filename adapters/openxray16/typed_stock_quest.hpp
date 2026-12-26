@@ -23,8 +23,8 @@ struct CompletionWitness{
 constexpr std::size_t completion_limit=4;
 // Exact host-native dormant sibling. No task names, flags or rows from a peer.
 struct Sibling {
-    JournalKey key;std::string complete_info,fail_info{};CompletionWitness completion{};
-    bool operator==(const Sibling& b)const{return key==b.key&&complete_info==b.complete_info&&fail_info==b.fail_info&&completion==b.completion;}
+    JournalKey key;std::string complete_info,fail_info{};CompletionWitness completion{},failure{};
+    bool operator==(const Sibling& b)const{return key==b.key&&complete_info==b.complete_info&&fail_info==b.fail_info&&completion==b.completion&&failure==b.failure;}
 };
 constexpr std::size_t sibling_limit=64;
 // Exact original terminal member-spoken money effect. Mint for a completed
@@ -124,11 +124,12 @@ struct Definition{
     std::optional<MintReward> reward{};
     std::optional<ItemPayment> item_payment{};
     std::optional<InfoAction> info_action{};
-    std::string fail_info{}; // actual optional single stock failure predicate
+    std::string fail_info{}; // actual optional first flag of stock failure conjunction
     CompletionWitness completion{};
     std::optional<TaskIcon> icon{};
     std::optional<TaskMap> map{};
     std::optional<TaskMapGrant> map_grant{};
+    CompletionWitness failure{}; // optional bounded failure AND; same stock CheckInfo semantics
 };
 inline bool id(std::string_view s){if(s.empty()||s.size()>128)return false;for(char c:s)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'||c==':'))return false;return true;}
 inline bool valid(const TaskMapSource& source){
@@ -202,9 +203,27 @@ inline bool completion_overlaps(const std::string& a,const CompletionWitness& aw
     for(const auto& flag:aw.additional)if(completion_has(b,bw,flag))return true;
     return false;
 }
+// The stock failure list is also AND, but an empty list is FALSE
+// (CheckInfo starts res=false). An absent primary may not hide flags.
+inline bool failure_valid(const std::string& primary,const CompletionWitness& c){
+    return primary.empty()?(c.additional.empty()&&c.held.empty()):completion_valid(primary,c);
+}
+inline bool failure_has(const std::string& primary,const CompletionWitness& c,const std::string& flag){
+    return !primary.empty()&&completion_has(primary,c,flag);
+}
+inline bool failure_last_missing(const std::string& primary,const CompletionWitness& c,const std::string& flag){
+    return !primary.empty()&&completion_last_missing(primary,c,flag);
+}
+inline bool failure_partial_missing(const std::string& primary,const CompletionWitness& c,const std::string& flag){
+    return !primary.empty()&&completion_partial_missing(primary,c,flag);
+}
+inline bool failure_overlaps(const std::string& failure,const CompletionWitness& fw,const std::string& other,const CompletionWitness& ow){
+    return !failure.empty()&&!other.empty()&&completion_overlaps(failure,fw,other,ow);
+}
 inline bool valid(const Definition& d){
     if(!id(d.dialogue)||!id(d.phrase)||!id(d.give_info)||!id(d.task)||!id(d.complete_info)||d.have.size()+d.lacks.size()>32||d.source_identity.size()<5||d.source_identity.size()>37||!valid_dialogue_label(d.label,dialogue_label_max))return false;
-    if(!completion_valid(d.complete_info,d.completion)||(!d.fail_info.empty()&&(!id(d.fail_info)||completion_has(d.complete_info,d.completion,d.fail_info))))return false;
+    if(!completion_valid(d.complete_info,d.completion)||!failure_valid(d.fail_info,d.failure)||
+       failure_overlaps(d.fail_info,d.failure,d.complete_info,d.completion))return false;
     if(d.icon&&!valid(*d.icon))return false;
     // Already-created marker and one original new factory proof are
     // disjoint. Only the exact stock constructor can establish a grant.
@@ -229,22 +248,24 @@ inline bool valid(const Definition& d){
     const JournalKey* prior=nullptr;
     for(const auto& sibling:d.siblings){
         if(!sibling.key.task||sibling.key.occurrence||(prior&&!(*prior<sibling.key))||!completion_valid(sibling.complete_info,sibling.completion)||
-           completion_has(sibling.complete_info,sibling.completion,d.give_info)||
+           !failure_valid(sibling.fail_info,sibling.failure)||
+           completion_has(sibling.complete_info,sibling.completion,d.give_info)||failure_has(sibling.fail_info,sibling.failure,d.give_info)||
            completion_overlaps(sibling.complete_info,sibling.completion,d.complete_info,d.completion)||
-           (!d.fail_info.empty()&&completion_has(sibling.complete_info,sibling.completion,d.fail_info))||
-           (!sibling.fail_info.empty()&&(!id(sibling.fail_info)||completion_has(sibling.complete_info,sibling.completion,sibling.fail_info)||
-             sibling.fail_info==d.give_info||completion_has(d.complete_info,d.completion,sibling.fail_info)||
-             (!d.fail_info.empty()&&sibling.fail_info==d.fail_info)))||
+           failure_overlaps(d.fail_info,d.failure,sibling.complete_info,sibling.completion)||
+           failure_overlaps(sibling.fail_info,sibling.failure,sibling.complete_info,sibling.completion)||
+           failure_overlaps(sibling.fail_info,sibling.failure,d.complete_info,d.completion)||
+           failure_overlaps(sibling.fail_info,sibling.failure,d.fail_info,d.failure)||
            sibling.key.task==journal_capture::content(d.task.c_str()))return false;
         prior=&sibling.key;
     }
-    if(d.kind==Kind::grant)return !d.root&&!completion_has(d.complete_info,d.completion,d.give_info)&&d.give_info!=d.fail_info;
+    if(d.kind==Kind::grant)return !d.root&&!completion_has(d.complete_info,d.completion,d.give_info)&&!failure_has(d.fail_info,d.failure,d.give_info);
     if(!d.root||d.root->task!=journal_capture::content(d.task.c_str())||d.root->occurrence)return false;
     if(d.kind==Kind::finish)return completion_last_missing(d.complete_info,d.completion,d.give_info);
-    if(d.kind==Kind::progress)return completion_partial_missing(d.complete_info,d.completion,d.give_info);
-    return d.kind==Kind::fail&&!d.fail_info.empty()&&d.fail_info==d.give_info;
+    if(d.kind==Kind::progress)return completion_partial_missing(d.complete_info,d.completion,d.give_info)||
+        failure_partial_missing(d.fail_info,d.failure,d.give_info);
+    return d.kind==Kind::fail&&failure_last_missing(d.fail_info,d.failure,d.give_info);
 }
-inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment,a.info_action,a.fail_info,a.completion,a.icon,a.map,a.map_grant)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment,b.info_action,b.fail_info,b.completion,b.icon,b.map,b.map_grant);}
+inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment,a.info_action,a.fail_info,a.completion,a.icon,a.map,a.map_grant,a.failure)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment,b.info_action,b.fail_info,b.completion,b.icon,b.map,b.map_grant,b.failure);}
 // Verify actual canonical info readback after the sole original mutation.
 // A completion must satisfy the entire conjunction; every still-dormant
 // unrelated condition (and the failure flag) must be exactly unchanged.
@@ -257,9 +278,9 @@ template<class Known>bool terminal_info_readback(const Definition& d,Known&& kno
         return true;
     };
     if(!matches(d.complete_info,d.completion,d.kind==Kind::finish,d.kind==Kind::progress?&d.give_info:nullptr)||
-       (!d.fail_info.empty()&&known(d.fail_info)!=(d.kind==Kind::fail)))return false;
+       (!d.fail_info.empty()&&!matches(d.fail_info,d.failure,d.kind==Kind::fail,d.kind==Kind::progress?&d.give_info:nullptr)))return false;
     for(const auto& sibling:d.siblings)if(!matches(sibling.complete_info,sibling.completion,false)||
-       (!sibling.fail_info.empty()&&known(sibling.fail_info)))return false;
+       (!sibling.fail_info.empty()&&!matches(sibling.fail_info,sibling.failure,false)))return false;
     return true;
 }
 // A progress receipt has no new journal row or terminal state. Its real
@@ -274,9 +295,9 @@ inline bool progress_before(const Definition& d,const std::set<std::string>& kno
             (std::find(c.held.begin(),c.held.end(),flag)!=c.held.end());};
         return agrees(primary)&&std::all_of(c.additional.begin(),c.additional.end(),agrees);
     };
-    if(!held(d.complete_info,d.completion)||(!d.fail_info.empty()&&known.count(d.fail_info)))return false;
+    if(!held(d.complete_info,d.completion)||(!d.fail_info.empty()&&!held(d.fail_info,d.failure)))return false;
     for(const auto& sibling:d.siblings)if(!held(sibling.complete_info,sibling.completion)||
-        (!sibling.fail_info.empty()&&known.count(sibling.fail_info)))return false;
+        (!sibling.fail_info.empty()&&!held(sibling.fail_info,sibling.failure)))return false;
     return true;
 }
 inline bool progress_delta(const Definition& d,const std::set<std::string>& before,const std::set<std::string>& after){

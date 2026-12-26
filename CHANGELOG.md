@@ -1,6 +1,16 @@
 # Changelog
 
-## 0.15.0-dev — Authoritative Shared World & Drop-in Campaign foundation (feature branch)
+## 0.15.0-dev — native managed campaign (development checkpoint)
+
+- Source integration of an authoritative host-side managed native actor with independent personal custody, solved movement, restricted stock interactions, native condition effects, and coordinated same-location recovery. Guest rendering follows the actual host roster and supported stock model/animation observations rather than a second guest A-Life simulation.
+- Supported original multi-condition quest progress and turn-in of an exact active repeatable quest, without duplicating rewards or overwriting terminal history. The shared journal shows confirmed current native map objectives.
+- Native passive novice outfit pickup (`0`, carried only); selected ordinary antirad/food extraction from a supported stock box (`Q`), independent native ownership and action receipt proofs. Existing commands remain negotiated independently.
+- Real supported mutant cycle/phase/speed presentation, actual host physical palettes and visible artifacts, improved interpolation and large-object renderer bounds. No claim of complete NPC AI, anomaly particle synchronization, door/vehicle interaction or all-item transfer.
+- Exact accepted stock arrival image is pinned through native level replacement. Repair cannot silently substitute a new campaign. Same-location party rollback and late join remain gated on runtime acceptance.
+- Subsequent source integrations: exact active failure/cancellation conjunctions, repeat restore of the consumed arrival slot, live original novice outfit world palette, native stalker leg cycles with known-age correction, source-aged ground observations with retry/withdrawal and actual original stationary looped anomaly particle group visuals admitted through the same bounded exact native spatial membership. No guest detector slot or unrestricted scripted anomaly behavior is claimed.
+- **Verification checkpoint:** [b1f5413](https://github.com/roxas458/OpenXRay-Multiplayer/commit/b1f5413b17a97375ae31ff8ad23ed001976db19f), 129/129 source checks and full pinned source overlay composition. No new compilation, CI or actual GOG gameplay run. Windows builds are user-started only; Linux deferred. See the [current feature matrix](docs/native-guest-feature-matrix-ru.md).
+
+## 0.15.0-dev — Authoritative Shared World & Drop-in Campaign foundation (historical initial feature stage)
 
 - Typed drop-in offer and snapshot pieces are exercised through an explicit loopback-only read-only preflight. Experimental menu checks the live host and local immutable export; **native gameplay admission/loading remains disabled**.
 - Independent bounded durable guest profiles; starter state is enrolled once per campaign/guest identity, with compare-and-swap updates. No native actor inventory application yet.
