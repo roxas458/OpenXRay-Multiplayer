@@ -13,6 +13,12 @@ struct Snapshot {
     bool operator!=(const Snapshot& x)const noexcept{return !(*this==x);}
 };
 constexpr std::uint32_t one=0x3f800000u,min_power_max=0x3dcccccdu; // pinned stock SetMaxPower clamps 0.1..1
+// Independent exact native psyche word; deliberately NOT part of the four
+// V5 metabolism words (their existing OV11 action representation is fixed).
+inline bool valid_psy(std::uint32_t word)noexcept{return word<=one;}
+inline std::optional<std::uint32_t> capture_psy(float actual)noexcept{
+    const auto word=managed_wound::bits(actual);return valid_psy(word)?std::optional<std::uint32_t>{word}:std::nullopt;
+}
 inline bool valid(const Snapshot& m)noexcept{
     return m.satiety_bits<=one&&m.radiation_bits<=one&&m.max_power_bits>=min_power_max&&m.max_power_bits<=one&&
         m.power_bits<=m.max_power_bits; // canonical nonnegative binary32 ordering

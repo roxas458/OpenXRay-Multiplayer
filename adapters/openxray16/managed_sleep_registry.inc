@@ -93,6 +93,30 @@ bool sleep_post_clock_current(const Lease& lease,const managed_sleep::Scope& exa
     }
     return false;
 }
+// Original dream_callback2 already restored host UI/input. Do not demand
+// the same standing/restrictor pose while waiting for stock INFO echoes.
+// This final read requires a fresh genuine solved body AFTER the committed
+// clock, same exact lease/role/world, consumed condition clock and complete
+// private native bag. No new healing, voting or world operation admitted.
+bool sleep_wake_current(const Lease& lease,const managed_sleep::Scope& exact,u64 settled_step){
+    if(!settled_step||!exact.valid())return false;
+    u64 observed{};
+    if(!visit_single_managed_party(lease,[&](const CActor&,const CSE_ALifeCreatureActor&,const Lease& current,
+        const Observation&,const guest_motion::SolvedBody& solved){if(current.same_lifetime(lease)&&solved.step>settled_step)observed=solved.step;})||!observed)return false;
+    for(auto& slot:rows_)if(slot&&slot->lease.same_lifetime(lease)&&slot->managed&&slot->participant&&sleep_scope(*slot).same(exact)){
+        const auto h=handle(*slot);u64 step{};
+        if(!slot->participant->body_native_exact(step)||step!=observed)return false;
+        auto* row=sleep_reborrow(h,lease,exact);
+        if(!row||!row->managed->held||row->managed->closing||row->managed->wound_capture_fault||!row->managed->wound_known||
+           !row->managed->metabolism_known||!row->participant->actor_||!row->participant->wound_clock_current(step))return false;
+        const auto actual=managed_medkit_inventory(*row);
+        row=sleep_reborrow(h,lease,exact);
+        if(!row||!row->participant->actor_||!actual||!actual->wounds||!actual->metabolism||!row->participant->wound_clock_current(step))return false;
+        const auto hp=guest_motion::living_health(row->participant->actor_->GetfHealth());
+        return hp&&row->participant->actor_->g_Alive()&&actual->health==*hp&&guest_motion::living_health(row->actor->get_health())==hp;
+    }
+    return false;
+}
 bool sleep_cancel_prepared(const Lease& lease,const managed_sleep::Scope& exact)noexcept{
     if(thread_!=std::this_thread::get_id())return false;
     // Retired local role destroys its read-only plan. A still-live old role

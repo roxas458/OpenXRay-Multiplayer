@@ -9,19 +9,19 @@ source=(r/'adapters/openxray16/native_npc_perception_capture.hpp').read_text()
 play=(r/'adapters/openxray16/native_creature_cycle.hpp').read_text()
 mesh=(r/'adapters/openxray16/remote_npc_display.hpp').read_text()
 assert 'subscribe_stalker=5,stalker_snapshot=6' in codec
-assert 'r.cycle&&r.cycle->part&&f.op!=Op::stalker_snapshot' in codec and 'f.op==Op::cycle_snapshot&&flags>1' in codec
+assert 'r.cycle&&r.cycle->part&&!stalker_snapshot(f.op)' in codec and '!parts&&flags>1' in codec
 assert 'cycles&&(!source.cycle||!source.cycle->part||stalker)' in codec
-assert 'stalker_&&f.op!=Op::stalker_snapshot' in codec
+assert 'stalker_&&!stalker_snapshot(f.op)' in codec
 assert 'queue(np::Op::subscribe_stalker)' in endpoint and 'stage.stalker?np::Op::stalker_snapshot' in impl
 assert 'row.cycle->part?AgentKind::stalker:AgentKind::mutant' in endpoint
-capture=source[source.index('observe_stalker_legs'):source.index('// This pass runs')]
-for token in ('manager.legs()','manager.global().animation().valid()','manager.script().animation().valid()', 'legs.actual()', 'legs.animation().valid()', 'legs.blend()', 'observed_token(anim,motion)', 'def->bone_or_part', 'dominant(anim,part)', 'b!=legs.blend()','b->motionID!=motion','std::uint8_t(part+1)'):
+capture=source[source.index('observe_stalker_pair'):source.index('// This pass runs')]
+for token in ('manager.legs()','manager.global().animation().valid()','manager.script().animation().valid()', 'pair.actual()', 'pair.animation().valid()', 'pair.blend()', 'observed_token(anim,motion)', 'def->bone_or_part', 'dominant(anim,part)', 'b!=pair.blend()','b->motionID!=motion','std::uint8_t(part+1)'):
     assert token in capture,token
 for token in ('PlayCycle(', 'LL_CloseCycle(', '->timeCurrent=', '->speed='):
     assert token not in capture,token
-assert 'npc.incarnation->kind==AgentKind::stalker' in source and 'cycle=observe_stalker_legs(*stalker,*anim,*bones)' in source
+assert 'npc.incarnation->kind==AgentKind::stalker' in source and 'observe_stalker_parts(*stalker,*anim,*bones)' in source
 assert 'def->bone_or_part==part-1' in play and '(parts&forbidden)' in play
-assert 'observed_.gait_parts(authored)&~creature_cycle_.active_parts()' in mesh and 'observed_.active_parts());' in mesh
+assert 'observed_.gait_parts(authored)&~creature_cycle_.active_parts()' in mesh and 'observed_.active_parts(),exact_extra);' in mesh
 assert 'native_full=native_cycle&&monster_model_' in mesh and 'if(!native_full&&!death' in mesh
 assert '!monster_model_&&cycle->part&&!death' in mesh
 assert 'now-received_+std::chrono::milliseconds(view_->source_age_ms)' in codec

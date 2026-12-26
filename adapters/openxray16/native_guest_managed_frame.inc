@@ -39,6 +39,21 @@ std::optional<std::optional<managed_metabolism::Snapshot>> profile_metabolism(Ro
     // durable. Only V5 and true first enrollment know all four values.
     return std::optional<std::optional<managed_metabolism::Snapshot>>{std::in_place,std::nullopt};
 }
+// The private native psyche has independent durable V6 knowledge, but
+// shares the exact consumed wound/metabolism game clock. A restored V1-V5
+// actor is verified actually full and remains unknown, never auto-promoted.
+std::optional<std::optional<u32>> profile_psy(Row& r){
+    if(managed_clock_change::checkpoint_blocked()||thread_!=std::this_thread::get_id()||!r.managed||!r.managed->wound_bound||r.managed->wound_capture_fault||
+       !r.managed->ruck||!r.managed->role_life.mark().alive()||!r.participant||r.participant->ruck_!=r.managed->ruck.get())return {};
+    u64 step{};if(!r.participant->body_native_exact(step))return {};
+    const auto actual=r.participant->capture_psy(step);if(!actual)return {};
+    if(r.managed->psy_known){
+        if(!r.managed->metabolism_known||!r.participant->psy_clock_bound_||!r.participant->wound_clock_current(step))return {};
+        return std::optional<std::optional<u32>>{std::in_place,*actual};
+    }
+    if(r.participant->psy_clock_bound_||*actual!=managed_metabolism::one)return {};
+    return std::optional<std::optional<u32>>{std::in_place,std::nullopt};
+}
 bool bind_profile_wounds(Row& r,u64 step){
     auto& m=*r.managed;auto& p=*r.participant;
     if(!m.ruck)return !m.wound_seed&&!m.wound_fresh; // movement-only fixture remains outside durable wound ownership
@@ -70,6 +85,17 @@ bool bind_profile_wounds(Row& r,u64 step){
         expected.metabolism=restore;
     }
     m.metabolism_known=metabolism_known;
+    const auto actual_psy=p.capture_psy(step);
+    const bool psy_known=seed.psy_health_bits.has_value()||m.wound_fresh;
+    // Only an actual first-enrollment receipt supplies a newly known full
+    // native psyche. V1-V5 returning profiles remain explicitly unknown.
+    if(!actual_psy||*actual_psy!=managed_metabolism::one||(m.wound_fresh&&seed.psy_health_bits)||(!metabolism_known&&psy_known))return false;
+    if(psy_known){
+        const auto restore=seed.psy_health_bits?*seed.psy_health_bits:*actual_psy;
+        if(!p.restore_psy(step,restore)||!p.psy_clock_bound_)return false;
+        expected.psy_health_bits=restore;
+    }
+    m.psy_known=psy_known;
     const auto h=handle(r);const auto owner=m.role_life.mark();
     if(!m.ruck->bind_wound_capture([this,h,owner]()->std::optional<std::optional<managed_wound::Snapshot>>{
         auto* row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner))return {};
@@ -78,6 +104,10 @@ bool bind_profile_wounds(Row& r,u64 step){
     if(!m.ruck->bind_metabolism_capture([this,h,owner]()->std::optional<std::optional<managed_metabolism::Snapshot>>{
         auto* row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner))return {};
         return profile_metabolism(*row);
+    }))return false;
+    if(!m.ruck->bind_psy_capture([this,h,owner]()->std::optional<std::optional<u32>>{
+        auto* row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner))return {};
+        return profile_psy(*row);
     }))return false;
     // Only AFTER actual body creation + condition resource Load, restore and
     // full wound readback may the entire original personal state be proved.
@@ -88,21 +118,24 @@ bool bind_profile_wounds(Row& r,u64 step){
 bool checkpoint_wounds(Row& r,u64 step){
     if(!r.managed||!r.participant)return false;
     if(r.managed->ruck){
-        const auto actual=profile_wounds(r);const auto metabolism=profile_metabolism(r);if(!actual||!metabolism)return false;
-        return r.managed->wound_bound&&r.managed->wound_known==actual->has_value()&&r.managed->metabolism_known==metabolism->has_value();
+        const auto actual=profile_wounds(r);const auto metabolism=profile_metabolism(r);const auto psyche=profile_psy(r);
+        if(!actual||!metabolism||!psyche)return false;
+        return r.managed->wound_bound&&r.managed->wound_known==actual->has_value()&&r.managed->metabolism_known==metabolism->has_value()&&
+            r.managed->psy_known==psyche->has_value();
     }
-    const auto actual=r.participant->capture_wounds(step);
-    return actual&&actual->rows.empty()&&!actual->bleeding; // no durable bag, no wounded image
+    const auto actual=r.participant->capture_wounds(step);const auto psyche=r.participant->capture_psy(step);
+    return actual&&actual->rows.empty()&&!actual->bleeding&&psyche&&*psyche==managed_metabolism::one; // no durable bag, no wounded/psyche image
 }
 bool observe_wound_step(Row& r,u64 step){
     if(managed_clock_change::checkpoint_blocked()||!r.managed||!r.participant)return false;
     if(!r.managed->ruck)return true; // no durable wound lane on movement-only fixture
-    if(!r.managed->wound_bound||r.managed->wound_capture_fault||r.managed->metabolism_known!=r.participant->metabolism_clock_bound_)return false;
+    if(!r.managed->wound_bound||r.managed->wound_capture_fault||r.managed->metabolism_known!=r.participant->metabolism_clock_bound_||
+       r.managed->psy_known!=r.participant->psy_clock_bound_)return false;
     if(r.managed->wound_known)return r.participant->advance_wound_clock(step);
     // Unknown legacy remains unknown; inspect real native clear state but
     // neither start a hidden wound clock nor authorize a wound mutation.
-    const auto actual=r.participant->capture_wounds(step);
-    return actual&&actual->rows.empty()&&!actual->bleeding;
+    const auto actual=r.participant->capture_wounds(step);const auto actual_psy=r.participant->capture_psy(step);
+    return actual&&actual->rows.empty()&&!actual->bleeding&&actual_psy&&*actual_psy==managed_metabolism::one;
 }
 
 bool managed_owner_current(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){

@@ -11,15 +11,13 @@
 #include "visual_memory_manager.h"
 
 namespace oxrmp::native_npc_perception_capture {
-// Stock CStalkerAnimationManager uses distinct actual legs/torso/head pairs.
-// A real script/global animation is not the ordinary legs pair; do not infer
-// its state from locomotion or an unrelated blended clip.
-inline std::optional<native_npc_perception::CreatureCycle> observe_stalker_legs(CAI_Stalker& stalker,IKinematicsAnimated& anim,IKinematics& bones){
-    const auto all=native_creature_cycle::full_parts(anim,bones);if(!all)return {};
-    auto& manager=stalker.animation();const auto& legs=manager.legs();
-    if(manager.global().animation().valid()||manager.script().animation().valid()||
-       !legs.actual()||!legs.animation().valid()||!legs.blend())return {};
-    const auto motion=legs.animation();
+// Stock CStalkerAnimationManager owns distinct actual ordinary pairs.
+// Borrow the actual currently installed dominant base blend, never call a
+// manager update nor infer a torso/head cycle from aim, weapon or movement.
+inline std::optional<native_npc_perception::CreatureCycle> observe_stalker_pair(const CStalkerAnimationPair& pair,
+    IKinematicsAnimated& anim,visual_overlay::PartMask all){
+    if(!all||pair.global_animation()||!pair.actual()||!pair.animation().valid()||!pair.blend())return {};
+    const auto motion=pair.animation();
     if(motion.slot>=anim.LL_MotionsSlotCount())return {};
     const auto token=native_creature_cycle::observed_token(anim,motion);if(!token)return {};
     const auto* def=anim.LL_GetMotionDef(motion);if(!def||def->bone_or_part>=MAX_PARTS)return {};
@@ -27,8 +25,25 @@ inline std::optional<native_npc_perception::CreatureCycle> observe_stalker_legs(
     const auto* b=native_creature_cycle::dominant(anim,part);
     // Compare the pair's raw identity only to a currently borrowed actual
     // renderer blend. Never dereference a stale manager blend pointer.
-    if(!b||b!=legs.blend()||b->motionID!=motion)return {};
+    if(!b||b!=pair.blend()||b->motionID!=motion)return {};
     return native_npc_perception::capture_cycle(token,b->timeCurrent,b->timeTotal,b->speed,b->stop_at_end,std::uint8_t(part+1));
+}
+struct StalkerParts {std::optional<native_npc_perception::CreatureCycle> legs;native_npc_perception::ExtraCycles extra;};
+inline StalkerParts observe_stalker_parts(CAI_Stalker& stalker,IKinematicsAnimated& anim,IKinematics& bones){
+    namespace np=native_npc_perception;
+    const auto all=native_creature_cycle::full_parts(anim,bones);if(!all)return {};
+    auto& manager=stalker.animation();
+    // Script/global motion uses a separate native multi-part path. Do not
+    // label even a real concurrently scripted head as ordinary pair state.
+    if(manager.global().animation().valid()||manager.script().animation().valid())return {};
+    StalkerParts out;out.legs=observe_stalker_pair(manager.legs(),anim,all);
+    if(auto torso=observe_stalker_pair(manager.torso(),anim,all))out.extra.push_back(*torso);
+    if(auto head=observe_stalker_pair(manager.head(),anim,all))out.extra.push_back(*head);
+    std::sort(out.extra.begin(),out.extra.end(),[](const auto& a,const auto& b){return a.part<b.part;});
+    // A real native part collision or ambiguous model cannot authorize a
+    // second pair. Preserve the established exact leg projection only.
+    if(!np::valid_cycles(out.legs,out.extra))out.extra.clear();
+    return out;
 }
 // This pass runs on the stock host's game-owner thread, after its complete
 // A-Life census. Enemy and visual memory managers are READ ONLY. Never store
@@ -83,7 +98,7 @@ inline void update(CActor& actor)noexcept{
             }else if(auto* mutant=npc.object->cast_base_monster()){
                 enemy=mutant->EnemyMan.get_enemy();visual=&mutant->memory().visual();
             }else continue;
-            std::optional<np::CreatureCycle> cycle;
+            std::optional<np::CreatureCycle> cycle;np::ExtraCycles extra;
             if(npc.incarnation->kind==AgentKind::mutant&&npc.object->cast_base_monster()){
                 const auto mesh=npc.object->cNameVisual();
                 if(npc_scene::model(mesh.c_str()?mesh.c_str():"").compare(0,9,"monsters\\")==0){
@@ -95,17 +110,17 @@ inline void update(CActor& actor)noexcept{
                 const auto mesh=npc.object->cNameVisual();
                 if(npc_scene::model(mesh.c_str()?mesh.c_str():"").compare(0,7,"actors\\")==0){
                     auto* anim=npc.object->Visual()->dcast_PKinematicsAnimated();auto* bones=npc.object->Visual()->dcast_PKinematics();
-                    if(anim&&bones)cycle=observe_stalker_legs(*stalker,*anim,*bones);
+                    if(anim&&bones){auto actual=observe_stalker_parts(*stalker,*anim,*bones);cycle=std::move(actual.legs);extra=std::move(actual.extra);}
                 }
             }
-            if(!visual&&!cycle)continue;
+            if(!visual&&!np::has_cycles(cycle,extra))continue;
             auto row=visual?np::observe_target(npc.incarnation->id,npc.model,npc.living,enemy,known,
                 [&](const CEntityAlive* proven){return visual->visible_right_now(proven);}):std::nullopt;
-            if(row){row->cycle=cycle;rows.push_back(std::move(*row));}
-            else if(cycle){
+            if(row){row->cycle=cycle;row->extra=std::move(extra);rows.push_back(std::move(*row));}
+            else if(np::has_cycles(cycle,extra)){
                 // The selected enemy wasn't proven. Keep only the real
                 // native animation, never claim that the NPC has no target.
-                rows.push_back({npc.incarnation->id,npc.model,np::Target::unknown,false,{},cycle});
+                rows.push_back({npc.incarnation->id,npc.model,np::Target::unknown,false,{},cycle,std::move(extra)});
             }
         }
         std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.id<b.id;});

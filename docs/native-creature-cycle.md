@@ -64,3 +64,39 @@ its actual native speed and pinned local usable duration, with stock-style loop
 or stop behavior. No guessed one-way transit or game-event prediction. Stock
 `LL_UpdateTracks` then advances the detached local blend normally, skipping
 its already corrected current Device frame to prevent double advancement.
+
+## Concurrent ordinary stalker pairs (OV10 optional op7/8)
+
+The pinned native `CStalkerAnimationManager::update_impl` plays the ordinary
+head, torso and leg pairs independently and then synchronizes the real
+torso/legs when their stock clips request it. The host now captures each
+actual dominant current base-channel blend from that same stock pair and
+its exact installed authored partition, including the actual phase, speed,
+duration and stopping mode. No manager update, inferred aim/movement
+clip, retained blend pointer, callback, global/scripted motion replacement,
+or head-turn IK estimate is involved. Ambiguous overlapping parts are
+withheld. The existing actual leg (or full creature) cycle remains the
+primary for older clients.
+
+Explicit scoped OV10 op7 subscription/op8 image adds at most two
+independent ordered, non-overlapping ordinary parts. Op1--6 retain their
+original binary layout, own-role/sequence/source-age checks and ordinary
+projection. The negotiated image stays within 1,199 bytes and at most
+32 total rows: the host selects a nearest prefix of indivisible complete
+actual observations (up to 17 rows when all have three parts). An omitted
+or expired observation is unknown, not idle. Old hosts can ignore the
+optional subscription, and the same bounded retries stop on the higher
+actual accepted receipt; a stale lower format cannot downgrade it.
+
+The detached local rig now retains one independent callback-free playback
+per authored part, resolving every actual installed clip and duration.
+Withdraw old absent part owners before playing new ones. Phase correction
+uses only the genuine host sample age plus known local residence; ordinary
+native tracks advance each independent part afterward. Exact existing
+held/OV9 action partitions take precedence, and withdrawal of one pair
+releases only that part to the existing disjoint local fallback even while
+another exact pair stays active. No gameplay animation event, script
+callback, AI, head orientation prediction or stock body motion is created.
+Portable codec/live-ENet regression sources cover mixed-part receipts,
+legacy byte equality, expiry, overlap, budget and unsupported species;
+manual Windows/GOG and native playtest are still required.

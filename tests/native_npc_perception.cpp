@@ -97,6 +97,47 @@ int main(){
     // subscription, and empty accepted format still proves negotiation.
     retry={};negotiated={};
     CHECK(due(base,9000)&&due(cycles,9000)&&due(stalker_op,9000));
+    // New peers can receive concurrently observed actual torso/head/legs
+    // without changing any deployed op1--6 projection or phase bytes.
+    const auto torso=p::capture_cycle(p::creature_clip("norm_torso_0_aim_0"),.4f,1.1f,1.f,false,2);
+    const auto head=p::capture_cycle(p::creature_clip("head_talk_0"),.2f,.8f,1.f,false,1);
+    CHECK(torso&&head);
+    stalker.extra={*head,*torso};
+    CHECK(p::valid(stalker)&&p::for_recipient(stalker,identity,true,true).extra.empty());
+    const auto old_projection=p::for_recipient(stalker,identity,true,true);
+    auto old_leg_frame=legs;old_leg_frame.rows={old_projection};
+    CHECK(p::wire::encode(old_leg_frame)==p::wire::encode(legs));
+    const auto parts_row=p::for_recipient(stalker,identity,true,true,true);
+    CHECK(parts_row.cycle==leg&&parts_row.extra==stalker.extra);
+    p::Frame parts_frame{p::Op::parts_snapshot,scope,4,125,{parts_row}};
+    const auto parts_bytes=p::wire::encode(parts_frame);
+    CHECK(parts_bytes.size()==p::wire::header+p::wire::cycle_width+1+2*p::wire::part_width);
+    const auto roundtrip=p::wire::decode(parts_bytes.data(),parts_bytes.size());
+    CHECK(roundtrip&&roundtrip->rows==parts_frame.rows);
+    for(std::size_t n=0;n<parts_bytes.size();++n)CHECK(!p::wire::decode(parts_bytes.data(),n));
+    auto forged=parts_bytes;forged[p::wire::header+p::wire::cycle_width]=3;
+    CHECK(!p::wire::decode(forged.data(),forged.size()));
+    forged=parts_bytes;forged.back()=0;CHECK(!p::wire::decode(forged.data(),forged.size())); // extra full-creature part
+    auto bad_parts=parts_frame;bad_parts.rows[0].extra[1].part=head->part;CHECK(!p::valid(bad_parts));
+    bad_parts=parts_frame;bad_parts.rows[0].extra[1].part=leg->part;CHECK(!p::valid(bad_parts));
+    bad_parts=parts_frame;std::swap(bad_parts.rows[0].extra[0],bad_parts.rows[0].extra[1]);CHECK(!p::valid(bad_parts));
+    bad_parts=parts_frame;bad_parts.rows[0].cycle=cycle;CHECK(!p::valid(bad_parts));
+    bad_parts=parts_frame;bad_parts.op=p::Op::stalker_snapshot;CHECK(!p::valid(bad_parts));
+    bad_parts=parts_frame;bad_parts.source_age_ms=p::cycle_ttl_ms;CHECK(!p::valid(bad_parts));
+    auto head_only=stalker;head_only.cycle.reset();head_only.target=p::Target::unknown;head_only.visible=false;
+    CHECK(p::cycle_only(head_only)&&!p::valid(p::for_recipient(head_only,identity,true,true))&&
+          p::valid(p::for_recipient(head_only,identity,true,true,true)));
+    auto dense=parts_frame;dense.rows.clear();
+    for(std::uint64_t id=1;id<=17;++id){auto row=parts_row;row.id=id;dense.rows.push_back(row);}
+    CHECK(p::valid(dense)&&p::wire::encode(dense).size()<=p::wire::limit);
+    auto extra_npc=parts_row;extra_npc.id=18;dense.rows.push_back(extra_npc);CHECK(!p::valid(dense)&&p::wire::encode(dense).empty());
+    CHECK(newer.apply(own,parts_frame,now+milliseconds(600))&&newer.projection_rank()==4);
+    CHECK(newer.cycle_age(now+milliseconds(700))==225);
+    auto downgrade=legs;downgrade.sequence=5;CHECK(!newer.apply(own,downgrade,now+milliseconds(700)));
+    CHECK(due(p::Op::subscribe_parts,9000));retry.sent(p::Op::subscribe_parts,stamp+milliseconds(9000));
+    auto accepted_parts=parts_frame;accepted_parts.sequence=1;accepted_parts.rows.clear();
+    CHECK(negotiated.apply(own,accepted_parts,stamp+milliseconds(9000))&&negotiated.projection_rank()==4);
+    CHECK(!due(p::Op::subscribe_parts,10000)&&!due(stalker_op,10000));
     const auto corrected=p::advance_phase(*leg,.97f,200);CHECK(corrected&&std::abs(*corrected-.13f)<.001f);
     auto stop=*leg;stop.stop=true;const auto terminal=p::advance_phase(stop,.97f,200);CHECK(terminal&&std::abs(*terminal-.97f)<.001f);
     CHECK(!p::advance_phase(*leg,.97f,500)&&!p::advance_phase(*leg,.5f,0));

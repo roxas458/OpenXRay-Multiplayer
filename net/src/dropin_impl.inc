@@ -113,7 +113,7 @@ struct NativeGuestStage {
     } combat;
     struct PerceptionStage {
         std::optional<native_npc_perception::Scope> request;
-        native_npc_perception::Rows last;bool cycles{},stalker{};
+        native_npc_perception::Rows last;bool cycles{},stalker{},parts{};
         std::uint32_t sequence{};Clock::time_point sent{};
     } perception;
     struct QuestMarkerStage {

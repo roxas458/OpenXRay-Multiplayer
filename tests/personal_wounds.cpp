@@ -114,5 +114,37 @@ int main(){
     CHECK(!physiological_handoff.retire(physiology_owner.mark(),hurt)&&!physiological_handoff.snapshot_live(physiology_source,physiology_owner.mark(),hurt));
     auto later=metabolism;later.metabolism=meta::capture(.6f,0.f,.3f,.9f);
     CHECK(physiological_handoff.retire(physiology_owner.mark(),later)&&physiological_handoff.snapshot(physiology_source)->members[0].state==later);
-    std::cout<<"PERSONAL_WOUNDS_OK V1/V2 unknown, V3 exact ordered wound words, malformed semantic/checksum lengths, mixed immutable groups, no known->unknown downgrade\n";
+    // V6 stores the independent actual native psychic-health word. V5's
+    // four-word metabolism image and old unknown values remain byte-exact.
+    auto psyche=metabolism;psyche.psy_health_bits=meta::capture_psy(.53212345f);
+    CHECK(psyche.psy_health_bits&&p::valid(psyche)&&meta::capture_psy(0.f)==0u&&meta::capture_psy(1.f)==meta::one);
+    const auto v6=p::encode(*a,{4,psyche});CHECK(v6[4]==6&&v6[7]==1&&v6.size()==v5.size()+p::psy_health_bytes);
+    CHECK(p::decode(*a,v6)&&p::decode(*a,v6)->state==psyche&&p::encode(*a,*p::decode(*a,v6))==v6&&!p::decode(*b,v6));
+    personal_apply::Detached psychic_detached(t,{personal_apply::Issue::none,unknown});
+    CHECK(psychic_detached.apply(t,*a,v6)==personal_apply::Issue::none&&psychic_detached.state()==psyche);
+    CHECK(!p::decode(*a,v5)->state.psy_health_bits&&p::encode(*a,*p::decode(*a,v5))==v5);
+    CHECK(!p::retains_psy_knowledge(psyche,metabolism)&&!p::retains_metabolism_knowledge(psyche,metabolism));
+    CHECK(p::retains_psy_knowledge(metabolism,psyche)&&p::retains_metabolism_knowledge(metabolism,psyche));
+    const auto psyche_at=metabolic_at+p::metabolism_bytes;
+    for(auto invalid:{0x80000000u,0x3f800001u,0x7f800000u,0x7fc00000u,0xbf800000u}){
+        auto bad=psyche;bad.psy_health_bits=invalid;CHECK(!p::valid(bad)&&p::encode(*a,{4,bad}).empty());
+        auto corrupt=v6;for(unsigned n=0;n<4;++n)corrupt[psyche_at+n]=static_cast<std::uint8_t>(invalid>>(8*n));
+        CHECK(!p::decode(*a,repair(corrupt)));
+    }
+    auto bad_v6=v6;bad_v6[4]=5;CHECK(!p::decode(*a,repair(bad_v6)));
+    bad_v6=v6;bad_v6[7]=0;CHECK(!p::decode(*a,repair(bad_v6)));
+    auto incomplete=psyche;incomplete.metabolism.reset();CHECK(!p::valid(incomplete));
+    for(std::size_t n=0;n<v6.size();++n)CHECK(!p::decode(*a,{v6.begin(),v6.begin()+n}));
+    CHECK(store.update(*a,3,psyche).status==p::Status::updated&&store.join(*a,p::Arrival::returning).record->state==psyche);
+    CHECK(store.update(*a,4,metabolism).status==p::Status::conflict);
+    const p::CheckpointKey psychic{old.level,555,500};
+    CHECK(store.seal_checkpoint(profile,campaign,psychic,{{*a,4,metabolism},{*b,1,legacy}}).status==p::Status::conflict);
+    CHECK(store.seal_checkpoint(profile,campaign,psychic,{{*a,4,psyche},{*b,1,legacy}}).status==p::Status::created);
+    CHECK(store.load_checkpoint(profile,campaign,psychic).members[0].state==psyche&&store.load_checkpoint(profile,campaign,physiological).members[0].state==metabolism);
+    managed_supply::Handoff psychic_handoff;const managed_supply::Source psychic_source{profile,campaign,psychic,{*a,4,psyche}};lifetime::Owner psychic_owner;
+    CHECK(psychic_handoff.acquire(psychic_source,psychic_owner.mark())==psyche);
+    CHECK(!psychic_handoff.retire(psychic_owner.mark(),metabolism)&&!psychic_handoff.snapshot_live(psychic_source,psychic_owner.mark(),metabolism));
+    auto recovered=psyche;recovered.psy_health_bits=meta::one;
+    CHECK(psychic_handoff.retire(psychic_owner.mark(),recovered)&&psychic_handoff.snapshot(psychic_source)->members[0].state==recovered);
+    std::cout<<"PERSONAL_WOUNDS_OK V1/V2 unknown, V3 exact ordered wound words, malformed semantic/checksum lengths, V5 metabolism/V6 psyche, mixed immutable groups, no known->unknown downgrade\n";
 }

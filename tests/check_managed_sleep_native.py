@@ -47,6 +47,15 @@ ordered(regcancel,'!exact.role.alive()', 'role_life.mark().same(exact.role)', 'a
 assert 'body_native_exact(' not in regcancel and 'sleep_current(' not in regcancel
 assert 'vote.begin(9,at)' in r('tests/managed_sleep_state.cpp') and 'vote.finish(9,false)' in r('tests/managed_sleep_state.cpp')
 ordered(native,'bool time_begin(double value)', 'input_phase(true)', 'executing(', 'gate.authorize(', 'int clock_prepare(', 'Phase::authorized', 'sleep_prepare(lease,hours_,before,true)', 'prepared_=std::move(plan)', 'gate.prepare_clock(', 'return 1;', 'bool clock_applied(', 'gate.clock_matches(', 'sleep_commit(', 'gate.applied(', 'settled_step_=prepared_->step;prepared_.reset();return true;', 'bool time_end(', 'sleep_post_clock_current(', 'gate.end_clock(', 'void stock_ui_finished()', 'completed_flags()', 'callback2_seen_=true', 'void tick()', 'gate.ui_finished(', 'echo_idle()', 'sleep_finish(lease,ticket_,true)', 'gate.finish(')
+# Original callback2 has already enabled the host UI. A subsequent host
+# movement may leave the restrictor before the echo drain. Complete against
+# the actual new solved native body/clock in the same world, not a bed pose.
+wake=native[native.index('if(!callback2_seen_)return;'):native.index('Session& session()')]
+ordered(wake,'completed_flags()', 'wake_owner_current()', 'sleep_wake_current(', 'gate.ui_finished(', 'echo_idle()', 'sleep_wake_current(', 'sleep_finish(lease,ticket_,true)')
+assert 'current();' not in wake and 'live_zone(' not in wake
+regwake=a('managed_sleep_registry.inc');regwake=regwake[regwake.index('bool sleep_wake_current('):regwake.index('bool sleep_cancel_prepared(')]
+ordered(regwake,'visit_single_managed_party(', 'solved.step>settled_step', 'sleep_scope(*slot).same(exact)', 'body_native_exact(step)', 'sleep_reborrow(', 'wound_clock_current(step)', 'managed_medkit_inventory(', 'sleep_reborrow(', 'actual->health==*hp')
+assert 'solved.grounded' not in regwake and 'solved.moving' not in regwake and 'sleep_row(' not in regwake
 assert 'zone_->same_scope(*actual)' in native and 'package->base==zone->lease.offer().base' in native and 'proof->data->party.members!=std::vector<std::uint64_t>{1}' in native
 reg=a('managed_sleep_registry.inc')
 ordered(reg,'visit_single_managed_party(', 'solved.grounded', 'guest_motion::Box::standing', 'sleep_reborrow(', 'sleep_effect_clear(', 'sleep_prepare(', 'body_native_exact(step)', 'sleep_reborrow(', 'managed_medkit_inventory(', 'sleep_reborrow(', 'prepare_sleep(', 'sleep_reborrow(', 'cancel_sleep()', 'sleep_commit(', 'body_native_exact(step)', 'sleep_reborrow(', 'commit_sleep(', 'sleep_reborrow(', 'living_health(', 'set_health(', 'managed_medkit_inventory(', 'sleep_reborrow(', 'expected.health=*hp;expected.metabolism=actual->metabolism', '*actual==expected')

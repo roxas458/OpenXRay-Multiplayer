@@ -59,7 +59,7 @@ inline Mask target_parts(IKinematicsAnimated& anim,MotionID motion,Mask all,std:
     if(!part)return authored_full(anim,motion,all)?all:Mask{};
     if(part>MAX_PARTS||!motion.valid())return 0;
     const auto mask=Mask(1u<<(part-1));const auto* def=anim.LL_GetMotionDef(motion);
-    // Exact local authored leg partition, not a peer-defined bone mask or
+    // Exact local authored ordinary part, not a peer-defined bone mask or
     // an animation name interpreted as a guessed humanoid body state.
     return (all&mask)&&def&&def->bone_or_part==part-1?mask:Mask{};
 }
@@ -152,6 +152,40 @@ public:
             corrected_=sequence;
         }
         return true;
+    }
+};
+// Each ordinary authored part has its own real local blend and phase
+// correction. Never retire one part after playing another: the full creature
+// sentinel may own any single installed part, so withdraw obsolete owners
+// in a separate pass first. No additional gameplay or AI animation authority.
+class PlaybackSet final {
+    std::array<Playback,MAX_PARTS+1> lanes_{};
+public:
+    bool active()const noexcept{return active_parts()!=0;}
+    Mask active_parts()const noexcept{
+        Mask mask=0;for(const auto& lane:lanes_)mask=Mask(mask|lane.active_parts());return mask;
+    }
+    bool take_retirement()noexcept{
+        bool retired=false;for(auto& lane:lanes_)if(lane.take_retirement())retired=true;return retired;
+    }
+    bool update(IKinematicsAnimated& anim,IKinematics& bones,const np::CreatureCycle* cycle,std::uint32_t sequence,
+        std::uint16_t known_age_ms,u32 frame,Mask forbidden,const np::ExtraCycles* extra){
+        const auto primary=cycle?std::optional<np::CreatureCycle>(*cycle):std::nullopt;
+        const np::ExtraCycles empty;
+        const auto& others=extra?*extra:empty;
+        std::array<const np::CreatureCycle*,MAX_PARTS+1> requested{};
+        static_assert(MAX_PARTS==visual_overlay::part_limit,"local exact authored cycle part count");
+        if(np::valid_cycles(primary,others)){
+            if(cycle)requested[cycle->part]=cycle;
+            for(const auto& actual:others)requested[actual.part]=&actual;
+        }
+        // Withdraw absent/invalid old owners before any new blend. This
+        // also handles transition to/from the full-creature single part.
+        for(std::size_t n=0;n<lanes_.size();++n)if(!requested[n])
+            (void)lanes_[n].update(anim,bones,nullptr,sequence,known_age_ms,frame,forbidden);
+        for(std::size_t n=0;n<lanes_.size();++n)if(requested[n])
+            (void)lanes_[n].update(anim,bones,requested[n],sequence,known_age_ms,frame,forbidden);
+        return active();
     }
 };
 }

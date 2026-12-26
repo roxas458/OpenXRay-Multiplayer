@@ -80,7 +80,7 @@ class Mesh final:public SpatialBase,public RenderableBase {
     std::atomic<std::uint64_t>& submitted_;
     visual_overlay::RenderHandover observed_;
     held::Visual held_;
-    native_creature_cycle::Playback creature_cycle_;
+    native_creature_cycle::PlaybackSet creature_cycle_;
     MotionID local_action_;bool observed_started_=false;visual_overlay::GearKey previous_gear_{};std::uint64_t last_actual_shot_{};
     bool parts_checked_=false;std::optional<visual_overlay::PartMask> rig_parts_;
 
@@ -159,7 +159,8 @@ public:
         return anim&&bones&&motion_parts(*anim,*bones,visual_overlay::resolve_local_clip(*anim,r.clip,r.kind));
     }
     void place(const Fvector& position,float yaw,bool moving,Direction direction=Direction::forward,const visual_overlay::Row* overlay=nullptr,std::uint64_t actual_shot=0,
-        const native_npc_perception::CreatureCycle* cycle=nullptr,std::uint32_t cycle_sequence=0,std::uint16_t known_age_ms=0){
+        const native_npc_perception::CreatureCycle* cycle=nullptr,std::uint32_t cycle_sequence=0,std::uint16_t known_age_ms=0,
+        const native_npc_perception::ExtraCycles* extra=nullptr){
         if(!skeletal()){hide();return;}
         renderable.xform.identity();
         // Host sends atan2(forward.x,forward.z); form the basis explicitly so
@@ -198,12 +199,18 @@ public:
             // translation-derived gait. On withdrawal restart fallback once.
             const bool previously_native=creature_cycle_.active();
             const bool exact_kind=cycle&&((monster_model_&&!cycle->part&&!overlay)||(!monster_model_&&cycle->part&&!death));
-            const bool native_cycle=creature_cycle_.update(*anim,*bones,exact_kind?cycle:nullptr,cycle_sequence,known_age_ms,Device.dwFrame,observed_.active_parts());
+            // Only ordinary exact authored humanoid extra parts can
+            // coexist with the original live OV9 action/held partitions.
+            const auto* exact_extra=!monster_model_&&!death?extra:nullptr;
+            const bool native_cycle=creature_cycle_.update(*anim,*bones,exact_kind?cycle:nullptr,cycle_sequence,known_age_ms,
+                Device.dwFrame,observed_.active_parts(),exact_extra);
             const bool retired_native=creature_cycle_.take_retirement();
-            if((previously_native||retired_native)&&!native_cycle)gait_attempted_=false;
+            // A single withdrawn part needs its disjoint fallback even if
+            // another real part (for example legs) remains active.
+            if(retired_native||(previously_native&&!native_cycle))gait_attempted_=false;
             if(native_cycle)animated_=true;
             const bool native_full=native_cycle&&monster_model_;
-            // A real humanoid leg cycle owns only its authored part. Preserve
+            // Real humanoid pairs own only their respective authored parts. Preserve
             // exact held/action torso parts and the old disjoint gait fallback.
             if(!native_full&&!death&&(!gait_attempted_||moving!=moving_||direction!=moving_direction_||changed||held_changed)){
                 bool started=false;
@@ -229,7 +236,8 @@ public:
                 }
                 // Only a locally available stock humanoid aim/idle fallback.
                 // Never impose actor torso partitions on a mutant skeleton.
-                if(!monster_model_&&(overlay||changed||held_changed)&&(!animated_||changed||held_changed)&&(!local_action_.valid()||(!death&&!held_slot))){
+                if(!monster_model_&&(overlay||changed||held_changed||retired_native)&&
+                   (!animated_||changed||held_changed||retired_native)&&(!local_action_.valid()||(!death&&!held_slot))){
                     const auto name=held_slot?std::string("norm_torso_")+std::to_string(held_slot)+"_aim_1":"norm_torso_0_aim_0";
                     const auto idle=anim->ID_Cycle_Safe(name.c_str());started=play_gait(*anim,*bones,idle,TRUE)||started;
                 }
@@ -568,7 +576,8 @@ class Scene final {
             else if(actions)for(const auto& x:actions->rows)if(x.id==r.id&&x.model==r.model&&x.kind!=visual_overlay::Kind::death){overlay=&x;break;}
             const auto* observed_cycle=native_npc_perception::match(creature_cycles,r.id,r.model);
             e.mesh->place(position(p),p.yaw,e.pose.moving(now),e.pose.direction(now),overlay,native_combat::matching_shot(actual,shots),
-                observed_cycle&&observed_cycle->cycle?&*observed_cycle->cycle:nullptr,creature_cycles?creature_cycles->sequence:0,cycle_age_ms);
+                observed_cycle&&observed_cycle->cycle?&*observed_cycle->cycle:nullptr,creature_cycles?creature_cycles->sequence:0,cycle_age_ms,
+                observed_cycle?&observed_cycle->extra:nullptr);
         }
     }
     bool present_camera_basis(const Fvector& at,const Fvector& direction,const Fvector& top,float fov){

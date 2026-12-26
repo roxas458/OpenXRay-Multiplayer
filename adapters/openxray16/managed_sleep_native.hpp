@@ -97,6 +97,14 @@ class Session final{
     bool completed_flags()const{
         const auto flags=managed_sleep_story::flags();return flags&&!flags->active&&!flags->sleeping&&flags->tutorial;
     }
+    bool wake_owner_current()const noexcept{
+        // Unlike the pre-clock common restrictor proof, this is a final
+        // same-world owner check. Actual original callback2 has enabled
+        // input again; a harmless host step out of bed cannot undo sleep.
+        return zone_&&scope_&&scope_->valid()&&settled_step_&&g_pGameLevel&&stock_owner(&Level(),Level().Server)&&
+            scope_->epoch==native::connection_epoch()&&scope_->level==native::campaign_level()&&scope_->generation==native::ground_generation()&&
+            scope_->scene==private_route_native::scene_serial(&Level())&&scope_->load==managed_scripted_emission::native_load_serial();
+    }
 public:
     void cancel()noexcept{
         try{
@@ -253,14 +261,17 @@ public:
         if(!zone_||!scope_||!scope_->valid()||gate.expired(now_ms())||scope_->epoch!=native::connection_epoch()||
            scope_->level!=native::campaign_level()||scope_->generation!=native::ground_generation()){cancel();return;}
         if(!callback2_seen_)return;
-        if(!completed_flags())return;
-        const auto zone=current();if(!zone)return;
+        if(!completed_flags()||!wake_owner_current())return;
         if(gate.phase()==Phase::finishing){
-            if(!borrow(*zone,[&](Registry& r,const observer_control::Lease& lease){return executing(r,lease,*zone)&&gate.ui_finished(*scope_,ticket_,hours_,now_ms());}))return;
+            if(!borrow(*zone_,[&](Registry& r,const observer_control::Lease& lease){
+                return r.sleep_wake_current(lease,*scope_,settled_step_)&&r.sleep_vote(lease,ticket_)==std::optional<Vote>(Vote::executing)&&
+                    gate.ui_finished(*scope_,ticket_,hours_,now_ms());
+            }))return;
         }
         if(gate.phase()!=Phase::echo_wait||!managed_sleep_story::echo_idle())return;
-        const bool ok=borrow(*zone,[&](Registry& r,const observer_control::Lease& lease){
-            return executing(r,lease,*zone)&&r.sleep_finish(lease,ticket_,true);
+        const bool ok=borrow(*zone_,[&](Registry& r,const observer_control::Lease& lease){
+            return r.sleep_wake_current(lease,*scope_,settled_step_)&&r.sleep_vote(lease,ticket_)==std::optional<Vote>(Vote::executing)&&
+                r.sleep_finish(lease,ticket_,true);
         });
         if(!ok||!gate.finish(*scope_,ticket_,hours_,now_ms())){cancel();return;}
         // This is the only success path: the old exact ballot was already

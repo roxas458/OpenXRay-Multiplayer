@@ -157,7 +157,7 @@ private:
         // Pre-body inventory proof remains separate from the actual native
         // wound owner. Fresh provenance is the exact first-enrollment receipt.
         std::optional<personal::State> wound_seed;
-        bool wound_fresh{},wound_bound{},wound_known{},wound_capture_fault{},metabolism_known{};
+        bool wound_fresh{},wound_bound{},wound_known{},wound_capture_fault{},metabolism_known{},psy_known{};
         managed_medkit::Restore medkit;
         managed_projectile::Queue projectiles,melee;
         managed_zone_damage::Queue zones;

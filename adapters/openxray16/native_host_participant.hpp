@@ -96,6 +96,8 @@ class HostParticipant final {
     bool advance_wound_clock(u64 step)noexcept;
     std::optional<managed_metabolism::Snapshot> capture_metabolism(u64 step)const noexcept;
     bool restore_metabolism(u64 step,const managed_metabolism::Snapshot&)noexcept;
+    std::optional<u32> capture_psy(u64 step)const noexcept;
+    bool restore_psy(u64 step,u32 word)noexcept;
     std::optional<managed_metabolism::SupplyEffect> preview_metabolism_supply(u64 step,const managed_consumable::Recipe&)const noexcept;
     bool apply_metabolism_supply(u64 step,const managed_consumable::Recipe&,const managed_metabolism::SupplyEffect&)noexcept;
     // One staged private sleep receipt. No arbitrary clock, power or health
@@ -111,6 +113,7 @@ class HostParticipant final {
     bool commit_sleep(u64 step,u64 before_game,u64 after_game) noexcept;
     void cancel_sleep() noexcept {sleep_condition_.reset();}
     bool metabolism_clock_bound_{}; // shared genuine wound/game clock, no independent time source
+    bool psy_clock_bound_{}; // exact known V6 psyche uses the SAME consumed condition clock
     bool wound_clock_current(u64 step)const noexcept;
     u64 wound_clock_step_{},wound_clock_game_{};
     bool wound_clock_bound_{};

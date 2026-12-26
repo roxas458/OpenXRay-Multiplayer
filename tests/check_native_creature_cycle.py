@@ -11,7 +11,7 @@ renderer=(r/'adapters/openxray16/remote_npc_display.hpp').read_text()
 assert 'subscribe=1,snapshot=2,subscribe_cycles=3,cycle_snapshot=4' in codec
 assert 'width=18,cycle_width=width+15' in codec and 'static_assert(limit<1200' in codec
 assert 'f.op==Op::snapshot&&(r.cycle||r.engagement==Engagement::unknown)' in codec
-assert 'r.cycle&&f.source_age_ms>=cycle_ttl_ms' in codec
+assert 'has_cycles(r.cycle,r.extra)&&f.source_age_ms>=cycle_ttl_ms' in codec
 assert 'cycles_&&!cycle_snapshot(f.op)' in codec and 'fresh_cycles' in codec
 assert 'queue(np::Op::subscribe)' in endpoint and 'queue(np::Op::subscribe_cycles)' in endpoint
 assert 'same_owner(*stage.request,f->scope)' in impl and 'stage.cycles=true' in impl

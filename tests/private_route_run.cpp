@@ -43,6 +43,9 @@ int main(){
     auto lost_wounds=carried;lost_wounds.members.front().state.metabolism.reset();lost_wounds.members.front().state.wounds.reset();
     CHECK(!pr::canonical_capture(knowledge_route,lost_wounds,known));
     CHECK(pr::canonical_capture(knowledge_route,carried,{p::Status::restored,previous}));
+    exact.psy_health_bits=managed_metabolism::capture_psy(.42f);CHECK(exact.psy_health_bits);
+    auto psychic=carried;psychic.members.front().state.psy_health_bits=managed_metabolism::capture_psy(.51f);
+    CHECK(pr::canonical_capture(knowledge_route,psychic,known)&&!pr::canonical_capture(knowledge_route,carried,known));
     bool still=true;const auto witness=[&](const rr::Source& got){return still&&rr::same_source(frozen,got);};
     const auto image=[&](unsigned tx){checkpoint_file::Header h{UINT32_MAX,7,128};const auto s=std::to_string(tx)+" exact native stock writer bytes";return party_disk::capture(h.data(),s.data(),s.size());};
     auto proof=[&](unsigned tx){

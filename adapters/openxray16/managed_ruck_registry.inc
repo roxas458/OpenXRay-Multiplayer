@@ -72,7 +72,7 @@ bool install_ruck(Row& initial){
     r.managed->wound_fresh=pending_inventory::managed_first_pending(owner);
     // Actual native condition is loaded only during body activation. Compare
     // inventory/HP now; never claim an un-restored wound field matches.
-    auto inventory_source=*source;inventory_source.wounds.reset();inventory_source.metabolism.reset();
+    auto inventory_source=*source;inventory_source.wounds.reset();inventory_source.metabolism.reset();inventory_source.psy_health_bits.reset();
     auto bag=std::make_unique<managed_supply::StockRuck>(*p.actor_,*r.actor,*r.client,p.managed_balance());
     auto put=[&](auto& e,const auto& birth,auto& ticket){return assign_supply(r,e,birth,ticket);};
     auto remove=[&](auto& e,const auto& ticket){return remove_supply(r,e,ticket);};

@@ -165,9 +165,12 @@ private:
     bool OXRMP_MetabolismClockReady(const CActor*) const noexcept;
     std::optional<oxrmp::managed_metabolism::Snapshot> OXRMP_CaptureMetabolism(const CActor*) const noexcept;
     bool OXRMP_RestoreMetabolism(CActor*,const oxrmp::managed_metabolism::Snapshot&) noexcept;
+    std::optional<u32> OXRMP_CapturePsyHealth(const CActor*) const noexcept;
+    bool OXRMP_PsyClockReady(const CActor*) const noexcept;
+    bool OXRMP_RestorePsyHealth(CActor*,u32) noexcept;
     std::optional<oxrmp::managed_metabolism::SupplyEffect> OXRMP_PreviewMetabolismSupply(const CActor*,const SMedicineInfluenceValues&) const noexcept;
     bool OXRMP_CommitMetabolismSupply(CActor*,const SMedicineInfluenceValues&,const shared_str&,const oxrmp::managed_metabolism::SupplyEffect&) noexcept;
-    bool OXRMP_TickWounds(CActor*,float,float bleeding_restore=0.f,float health_restore=0.f,bool metabolism=false) noexcept;
+    bool OXRMP_TickWounds(CActor*,float,float bleeding_restore=0.f,float health_restore=0.f,bool metabolism=false,bool psyche=false) noexcept;
     std::optional<oxrmp::managed_sleep_condition::Source> OXRMP_ReadSleepCondition(CActor*) noexcept;
     bool OXRMP_CommitSleepCondition(CActor*,const oxrmp::managed_sleep_condition::Source&,u64,const oxrmp::managed_sleep_condition::Result&) noexcept;
     bool OXRMP_MedkitWoundReady(const CActor*,float heal,float boost,float health_restore) noexcept;
