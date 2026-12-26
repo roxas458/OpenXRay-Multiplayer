@@ -480,7 +480,11 @@ public:
         if(pending_->index>=units_.size())return false;
         return restore_withdrawal(Withdrawal(pending_->transaction.mark(),units_[pending_->index].born.mark()),actual);
     }
-    std::optional<personal::State> capture(const Exact& actual) const {
+private:
+    // Exact physical native bag readback shared by the public passive/slot
+    // profile and the strictly private worn-projectile settlement. No body
+    // physiology is synthesized and no active outfit is admitted here.
+    std::optional<personal::State> capture_inventory(const Exact& actual) const {
         if(pending_||!actual||!shape(se_))return {};
         // Use the identical quantizer as OV8: e.g. 0.0025f rounds to 3
         // permille in the solver's float arithmetic, not 2 as in double.
@@ -513,6 +517,22 @@ public:
             }else if(!s.items.empty()&&s.items.back().id==u.logical){
                 if(s.items.back().kind!=u.kind)return {};++s.items.back().count;
             }else s.items.push_back({u.logical,u.kind,1,1000,0});}
+        return s;
+    }
+    LocalJacket* exact_worn_jacket(const Exact& actual,const Own& owned){
+        if(!actual||!owned||pending_||!shape(se_))return nullptr;
+        const auto layout=stock_layout();if(!layout||!layout->outfit)return nullptr;
+        // Full private native child-ticket census, not just the selected item.
+        for(const auto& u:units_)if(!u.entity||!u.ticket||!actual(*u.entity)||!owned(*u.entity,*u.ticket,u.born.mark()))return nullptr;
+        auto& u=units_[*layout->outfit];auto* jacket=dynamic_cast<LocalJacket*>(u.local.get());
+        if(!jacket||!jacket->wear_capture_ready()||!jacket_exact(*u.local,*u.entity,u.logical)||
+           actor_.GetOutfit()!=static_cast<CCustomOutfit*>(jacket))return nullptr;
+        return jacket;
+    }
+public:
+    std::optional<personal::State> capture(const Exact& actual) const {
+        auto inventory=capture_inventory(actual);if(!inventory||inventory->outfit)return {};
+        auto& s=*inventory;
         if(wound_capture_){
             // Native Registry supplies this owner-bound read only after the
             // actual body and original wound snapshot have been proved.
@@ -543,7 +563,7 @@ public:
     }
 private:
     friend class oxrmp::native_guest::Registry;
-    // Future exact native condition owner must hold this proof across one
+    // The exact native projectile condition owner holds this proof across one
     // real stock ConditionHit call. Mark expiry never permits a duplicate
     // wear settlement: capture fails closed and teardown abandons it.
     struct ArmorWearProof {

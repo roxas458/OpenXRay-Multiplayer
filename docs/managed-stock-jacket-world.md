@@ -143,3 +143,37 @@ A future complete owner-frame equip must coordinate every supported
 `ConditionHit` before/after receipt and physiology/stamina/carry effects, and
 restore an actual worn slot when loading an admitted group. The present code cannot mark a guest equipped
 or pretend armor immunity.
+
+
+## Exact original FireWound receiver, still private
+
+The ordinary authoritative NPC firearm queue now has an actual worn-jacket
+condition transaction on the same independent host native owner. The scoped
+FireWound receiver first requires real full-bag child-ticket, body/clock, stock
+wear-table and Handoff-custody readback. The original stock armor preview gives
+the effective hit and wound flag **before** the actor's native immunity and
+bone scale. The receiver calls the original `CEntityCondition::ConditionHit`
+once with the original raw hit power, not a second reduced or synthetic damage
+value, and checks its actual accumulated native health/power deltas and
+CWound result against that preview. The actual original virtual jacket Hit,
+or stock no-Hit branch, is mirrored to the same existing local jacket and
+native CSE through the live one-shot wear scope.
+
+After a living result, that same physical native bag and actual wounds,
+metabolism, psyche and independent survival info are re-read; the already
+confirmed Handoff survival expectation must match both reads. The Handoff
+consumes the single still-live armor wear receipt only if no unrelated item,
+wallet, satiety, radiation, psyche or survival state changed. The actual HP
+mirror follows the actual native actor. A real terminal HP belongs to the
+existing native life/rollback path instead of writing a living personal save.
+Any uncertain postcondition faults the existing condition recovery fence,
+never issues a successful detached armor wear grant.
+
+This is wired into the local owner damage-queue receiver, but the live worn
+outfit admission, persisted active restore, normal gear UI and all other
+worn damage/clock lanes are still closed. In particular ordinary melee,
+static impacts, radiation/psy/zone/emission effects and periodic
+stamina/physiology must not silently skip damage while armored. Until these
+and the actual lasting skin/slot lifetime are integrated and verified, the
+public managed profile and normal bag capture explicitly refuse an active
+outfit. No Windows/game execution or native compilation was run.

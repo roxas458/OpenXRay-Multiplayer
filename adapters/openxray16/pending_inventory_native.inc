@@ -402,6 +402,17 @@ public:
             return {outcome.status,std::move(current)};
         }catch(...){return reload_fault();}
     }
+    bool jacket_damage_source(const guest_story::Scope& exact,lifetime::Mark owner,const personal::State& before){
+        // No peer-authorized gear setter or public profile admission. This
+        // private input must already equal the actual held custody row.
+        return !frozen_&&!failed_&&!capture_pending_&&!route_source_&&!world_busy()&&guest_story::live(exact)&&
+           exact.role==guest_story::Role::managed_host_participant&&view_scope_&&guest_story::same_owner_scope(*view_scope_,exact)&&
+           view_life_.same(owner)&&custody_.owns(owner)&&custody_.jacket_damage_source(owner,before);
+    }
+    bool settle_jacket_damage(const guest_story::Scope& exact,lifetime::Mark owner,const personal::State& before,
+            const personal::State& after,managed_supply::armor_wear::Receipt& receipt){
+        return jacket_damage_source(exact,owner,before)&&custody_.note_jacket_wear(owner,before,after,receipt);
+    }
     bool equipment_postcondition_fault(const guest_story::Scope& exact,lifetime::Mark owner){
         // A callback that lost its native row while checking the result
         // must never poison a replacement scene/participant. The original
@@ -946,6 +957,13 @@ bool managed_echo_active_available(const guest_story::Scope& exact,bool equip)no
 }
 HandOutcome managed_echo_active(const guest_story::Scope& exact,bool equip)noexcept{
     try{return runtime().activate_echo(exact,equip);}catch(...){rl::journal().fail();return {ph::Status::recovery,{}};}
+}
+bool managed_jacket_damage_source(const guest_story::Scope& exact,lifetime::Mark owner,const personal::State& before)noexcept{
+    try{return runtime().jacket_damage_source(exact,owner,before);}catch(...){return false;}
+}
+bool settle_managed_jacket_damage(const guest_story::Scope& exact,lifetime::Mark owner,const personal::State& before,
+        const personal::State& after,managed_supply::armor_wear::Receipt& receipt)noexcept{
+    try{return runtime().settle_jacket_damage(exact,owner,before,after,receipt);}catch(...){return false;}
 }
 bool managed_equipment_postcondition_fault(const guest_story::Scope& exact,lifetime::Mark owner)noexcept{
     try{return runtime().equipment_postcondition_fault(exact,owner);}catch(...){return false;}

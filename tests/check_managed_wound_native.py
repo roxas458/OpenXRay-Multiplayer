@@ -58,11 +58,11 @@ assert 'WoundCapture wound_capture_' in ruck and 's.wounds=*wound;' in ruck
 # Only already accepted actual stock FireWound or closed melee marker
 # may add a wound, with independently known current durable ownership.
 projectile=(root/'adapters/openxray16/managed_projectile_native.inc').read_text()
-assert 'const bool add_wound=durable_wounds&&wound_power*.5f>0.f;' in projectile
+assert 'const bool add_wound=durable_wounds&&(!armor||armor->adds_wound)&&wound_power*.5f>0.f;' in projectile
 assert 'hit.add_wound=add_wound;' in projectile and 'm_WoundVector.empty()' in projectile
 assert 'hit.durable_wounds!=wound_clock_bound_' in projectile
 assert 'managed_projectile::wound_follows(*before,*after,bone,' in projectile and 'const auto type=melee?ALife::eHitTypeWound:ALife::eHitTypeFireWound;' in projectile
-assert 'ruck_&&body_native_exact(step)&&wound_clock_current(step)&&capture_wounds(step).has_value()' in native
+assert 'ruck_&&body_native_exact(step)&&wound_clock_current(step)&&capture_wounds(step,armor).has_value()' in native
 assert 'ConditionHit(' not in frame
 assert 'wound_clock_bound_=false;wound_clock_step_=0;wound_clock_game_=0;' in (root/'adapters/openxray16/native_host_body_owner.inc').read_text()
 patch=(root/'tools/patch_host_body.py').read_text();assert 'OXRMP_CaptureWounds' in patch and 'OXRMP_RestoreWounds' in patch

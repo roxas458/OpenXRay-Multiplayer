@@ -142,7 +142,7 @@ XRPHYSICS_API bool oxrmp_take_host_static_impact(const CObjectSpace*,const CObje
     out[path]=data
     path=game/'ActorCondition.h';data=source(path)
     data=replace(data,'#include "EntityCondition.h"','#include "EntityCondition.h"\n#include "oxrmp/managed_wound.hpp"\n#include "oxrmp/managed_metabolism.hpp"\n#include "managed_sleep_condition.hpp"\n#include <optional>','exact local wound snapshot type')
-    data=replace(data,'class CActorCondition : public CEntityCondition', 'namespace oxrmp::native_guest {class HostParticipant;class HostBodyColdFixture;}\nnamespace oxrmp::guest_motion {class HostController;}\nclass CActorCondition : public CEntityCondition', 'typed condition owner declaration')
+    data=replace(data,'class CActorCondition : public CEntityCondition', 'namespace oxrmp::native_guest {class HostParticipant;class HostBodyColdFixture;}\nnamespace oxrmp::guest_motion {class HostController;}\nnamespace oxrmp::managed_projectile {struct ArmorImpact;}\nclass CCustomOutfit;\nclass CActorCondition : public CEntityCondition', 'typed condition owner declaration')
     anchor='    bool OXRMP_MotionConditionLoaded(const CActor* owner) const noexcept;'
     out[path]=replace(data,anchor,anchor+"""
 private:
@@ -153,20 +153,20 @@ private:
     bool OXRMP_ApplyStaticStrike(CActor*,float,const Fvector&,bool durable_wounds=false) noexcept;
     bool OXRMP_MedkitCondition(const CActor*,bool durable_wounds=false) noexcept;
     bool OXRMP_CommitMedkitHealth(CActor*,float,bool durable_wounds=false) noexcept;
-    bool OXRMP_ProjectileDamageReady(const CActor*,bool durable_wounds=false,bool melee=false) const noexcept;
-    bool OXRMP_ApplyProjectileDamage(CActor*,u16,float,float,const Fvector&,bool durable_wounds,bool melee=false) noexcept;
+    bool OXRMP_ProjectileDamageReady(const CActor*,bool durable_wounds=false,bool melee=false,const CCustomOutfit* armor=nullptr) const noexcept;
+    bool OXRMP_ApplyProjectileDamage(CActor*,u16,float,float,const Fvector&,bool durable_wounds,bool melee=false,const oxrmp::managed_projectile::ArmorImpact* armor=nullptr,bool* attempted=nullptr) noexcept;
     bool OXRMP_ZoneDamageReady(const CActor*,ALife::EHitType,bool durable_wounds,bool durable_metabolism,bool durable_psy) const noexcept;
     bool OXRMP_ApplyZoneDamage(CActor*,ALife::EHitType,u16,float,const Fvector&,bool durable_wounds,bool durable_metabolism,bool durable_psy,bool secondary,u8 count,bool scripted_telepatic=false,bool first_wave=false) noexcept;
     bool OXRMP_ScriptedEmissionReady(const CActor*,bool durable_wounds) noexcept;
     bool OXRMP_CommitScriptedEmission(CActor*,float,float&,float&,float&,bool durable_wounds) noexcept;
     bool OXRMP_CommitScriptedTelepatic(CActor*,float,float&,float&,float&,bool durable_wounds,bool durable_metabolism,bool durable_psy,bool first_wave) noexcept;
-    bool OXRMP_WoundOwnerReady(const CActor*) const noexcept;
-    std::optional<oxrmp::managed_wound::Snapshot> OXRMP_CaptureWounds(const CActor*) const noexcept;
+    bool OXRMP_WoundOwnerReady(const CActor*,const CCustomOutfit* armor=nullptr) const noexcept;
+    std::optional<oxrmp::managed_wound::Snapshot> OXRMP_CaptureWounds(const CActor*,const CCustomOutfit* armor=nullptr) const noexcept;
     bool OXRMP_RestoreWounds(CActor*,const oxrmp::managed_wound::Snapshot&) noexcept;
     bool OXRMP_MetabolismClockReady(const CActor*) const noexcept;
-    std::optional<oxrmp::managed_metabolism::Snapshot> OXRMP_CaptureMetabolism(const CActor*) const noexcept;
+    std::optional<oxrmp::managed_metabolism::Snapshot> OXRMP_CaptureMetabolism(const CActor*,const CCustomOutfit* armor=nullptr) const noexcept;
     bool OXRMP_RestoreMetabolism(CActor*,const oxrmp::managed_metabolism::Snapshot&) noexcept;
-    std::optional<u32> OXRMP_CapturePsyHealth(const CActor*) const noexcept;
+    std::optional<u32> OXRMP_CapturePsyHealth(const CActor*,const CCustomOutfit* armor=nullptr) const noexcept;
     bool OXRMP_PsyClockReady(const CActor*) const noexcept;
     bool OXRMP_RestorePsyHealth(CActor*,u32) noexcept;
     std::optional<oxrmp::managed_metabolism::SupplyEffect> OXRMP_PreviewMetabolismSupply(const CActor*,const SMedicineInfluenceValues&) const noexcept;

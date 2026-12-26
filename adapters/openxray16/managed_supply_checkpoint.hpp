@@ -135,15 +135,34 @@ public:
            (carried&&!jacket_recipe::item(*jacket)))return false;
         jacket_expected_=carried?std::optional<personal::Item>(*jacket):std::nullopt;return true;
     }
-    // Future live outfit path may update this exact jacket expectation only
-    // from a completed genuine native stock Hit receipt on the same child.
-    // Current managed_state deliberately rejects an active outfit, so this
-    // seam does not yet admit or publish any worn profile or wear grant.
-    bool note_jacket_wear(lifetime::Mark owner,const personal::State& audited,armor_wear::Receipt& receipt){
-        if(!owns(owner)||!receipt.valid()||!receipt.owner_.same(owner)||!jacket_expected_||!(receipt.before_==*jacket_expected_)||
-           !pending_inventory::managed_state(audited)||audited.outfit!=receipt.after_.id)return false;
+    // Actual private worn damage proof only, not profile admission. Preserve
+    // managed_state's strict active-outfit denial on restore/public capture.
+    // The projected copies check all the existing ordinary item bounds;
+    // personal::valid checks that the actual active ID is the same jacket.
+    static bool private_worn_readback(const personal::State& audited){
+        if(!audited.outfit||!audited.wounds||!audited.metabolism||!audited.psy_health_bits||!personal::valid(audited))return false;
+        auto projected=audited;projected.outfit=0;
+        return pending_inventory::managed_state(projected);
+    }
+    bool jacket_damage_source(lifetime::Mark owner,const personal::State& audited)const{
+        if(!owns(owner)||!jacket_expected_||!private_worn_readback(audited)||audited.outfit!=jacket_expected_->id||
+           audited.survival!=survival_expected_)return false;
         const auto jacket=std::find_if(audited.items.begin(),audited.items.end(),[](const auto& row){return row.kind==personal::Kind::jacket;});
-        if(jacket==audited.items.end()||!(*jacket==receipt.after_))return false;
+        return jacket!=audited.items.end()&&*jacket==*jacket_expected_;
+    }
+    bool note_jacket_wear(lifetime::Mark owner,const personal::State& before,const personal::State& audited,armor_wear::Receipt& receipt){
+        if(!jacket_damage_source(owner,before)||!receipt.valid()||!receipt.owner_.same(owner)||!(receipt.before_==*jacket_expected_)||
+           !private_worn_readback(audited)||before.outfit!=receipt.before_.id||audited.outfit!=receipt.after_.id)return false;
+        auto expected=before;
+        const auto jacket=std::find_if(expected.items.begin(),expected.items.end(),[](const auto& row){return row.kind==personal::Kind::jacket;});
+        if(jacket==expected.items.end()||!(*jacket==receipt.before_))return false;
+        *jacket=receipt.after_;
+        // Actual stock FireWound may change health, power and one exact
+        // wound. Registry has checked that full condition result; nothing
+        // else (including money, other gear, satiety, dose, psyche or
+        // survival state) may change within this one local transaction.
+        expected.health=audited.health;expected.wounds=audited.wounds;expected.metabolism->power_bits=audited.metabolism->power_bits;
+        if(!(expected==audited))return false;
         jacket_expected_=receipt.after_;receipt.consumed_=true;return true;
     }
     // Actual public source removal plus one exact detached native detector

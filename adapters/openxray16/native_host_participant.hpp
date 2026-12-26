@@ -10,7 +10,7 @@
 #include "oxrmp/managed_survival.hpp"
 #include "managed_sleep_condition.hpp"
 namespace oxrmp::guest_motion {struct SolvedBody;}
-namespace oxrmp::managed_projectile {struct Impact;}
+namespace oxrmp::managed_projectile {struct Impact;struct ArmorImpact;}
 namespace oxrmp::managed_zone_damage {struct Impact;}
 namespace oxrmp::managed_scripted_emission {struct Readback;}
 namespace oxrmp::managed_consumable {struct Recipe;}
@@ -19,6 +19,7 @@ namespace oxrmp::managed_consumable {struct Recipe;}
 #include <array>
 #include <functional>
 class CActor;
+class CCustomOutfit;
 class CSE_Abstract;
 class CSE_ALifeCreatureActor;
 class CSE_ALifeItem;
@@ -86,8 +87,8 @@ class HostParticipant final {
     managed_medkit::WoundRestore wound_medicine_;
     int damage_difficulty_=-1;
     bool prepare_damage_difficulty();
-    bool prepare_damage_bones();
-    bool prepare_projectile_damage();
+    bool prepare_damage_bones(const CCustomOutfit* armor=nullptr);
+    bool prepare_projectile_damage(const CCustomOutfit* armor=nullptr);
     bool prepare_melee_damage();
     bool prepare_zone_damage(ALife::EHitType);
     bool apply_zone_damage(const managed_zone_damage::Impact&);
@@ -95,15 +96,15 @@ class HostParticipant final {
     bool apply_scripted_emission(float,managed_scripted_emission::Readback&);
     bool scripted_telepatic_ready();
     bool apply_scripted_telepatic(float,managed_scripted_emission::Readback&,bool first_wave);
-    bool apply_projectile_damage(const managed_projectile::Impact&);
+    bool apply_projectile_damage(const managed_projectile::Impact&,const managed_projectile::ArmorImpact* armor=nullptr,bool* attempted=nullptr);
     // Actual clock-owned durable wound state, never an action permission.
-    bool damage_wound_owner()const noexcept;
-    std::optional<managed_wound::Snapshot> capture_wounds(u64 step)const noexcept;
+    bool damage_wound_owner(const CCustomOutfit* armor=nullptr)const noexcept;
+    std::optional<managed_wound::Snapshot> capture_wounds(u64 step,const CCustomOutfit* armor=nullptr)const noexcept;
     bool restore_wounds(u64 step,const managed_wound::Snapshot&)noexcept;
     bool advance_wound_clock(u64 step)noexcept;
-    std::optional<managed_metabolism::Snapshot> capture_metabolism(u64 step)const noexcept;
+    std::optional<managed_metabolism::Snapshot> capture_metabolism(u64 step,const CCustomOutfit* armor=nullptr)const noexcept;
     bool restore_metabolism(u64 step,const managed_metabolism::Snapshot&)noexcept;
-    std::optional<u32> capture_psy(u64 step)const noexcept;
+    std::optional<u32> capture_psy(u64 step,const CCustomOutfit* armor=nullptr)const noexcept;
     bool restore_psy(u64 step,u32 word)noexcept;
     std::optional<std::optional<managed_survival::Snapshot>> capture_survival_info(u64 step)const noexcept;
     bool bind_survival_info(u64 step,const std::optional<managed_survival::Snapshot>& saved,bool fresh)noexcept;

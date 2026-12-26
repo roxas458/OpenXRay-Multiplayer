@@ -189,7 +189,22 @@ ordered(receipt,'class Receipt final','friend class oxrmp::managed_supply::Stock
         'bool valid()const noexcept','transaction_.alive()','old&&next&&*next<=*old','called_?after_.condition_bits.has_value():after_==before_',
         'Receipt(const Receipt&)=delete','other.consumed_=true')
 handoff=read('adapters/openxray16/managed_supply_checkpoint.hpp')
-ordered(handoff,'note_jacket_wear','!owns(owner)','!receipt.valid()','!receipt.owner_.same(owner)','receipt.before_==*jacket_expected_',
-        '!pending_inventory::managed_state(audited)','audited.outfit!=receipt.after_.id','*jacket==receipt.after_','jacket_expected_=receipt.after_;receipt.consumed_=true')
-assert 'prepare_stock_armor_wear' not in reg and 'finish_stock_armor_wear' not in reg
-print('MANAGED_STOCK_JACKET_WEAR_RECEIPT_SOURCE_OK exact same-child stock virtual Hit mirror, single-use source/owner/condition receipt, preserves no-Hit branch, no active admission')
+ordered(handoff,'private_worn_readback','!audited.outfit','personal::valid(audited)','projected.outfit=0','pending_inventory::managed_state(projected)',
+        'jacket_damage_source','!owns(owner)','!private_worn_readback(audited)','audited.survival!=survival_expected_','*jacket==*jacket_expected_',
+        'note_jacket_wear','!jacket_damage_source(owner,before)','!receipt.valid()','!receipt.owner_.same(owner)','receipt.before_==*jacket_expected_',
+        '!private_worn_readback(audited)','audited.outfit!=receipt.after_.id','*jacket=receipt.after_',
+        'expected.health=audited.health','expected.wounds=audited.wounds','expected.metabolism->power_bits=audited.metabolism->power_bits',
+        'expected==audited','jacket_expected_=receipt.after_;receipt.consumed_=true')
+assert 'prepare_stock_armor_wear' not in reg and 'finish_stock_armor_wear' not in reg # no equipment/UI action
+projectile=read('adapters/openxray16/managed_projectile_registry.inc')
+ordered(projectile,'worn_projectile_readback','exact_worn_jacket(exact,owned)','bag.capture_inventory(exact)','p.capture_wounds(step,jacket)',
+        'p.capture_metabolism(step,jacket)','p.capture_psy(step,jacket)','profile_survival(r)','private_worn_readback(*state)',
+        'apply_worn_projectile','managed_jacket_damage_source(scope,owner,before->state)','prepare_stock_armor_wear',
+        'armor_wear_current','const managed_projectile::ArmorImpact','p.apply_projectile_damage(hit,&armor,&attempted)',
+        'if(!attempted)bag.cancel_stock_armor_wear','finish_stock_armor_wear','if(!p.actor_->g_Alive())','worn_projectile_readback(r,step)',
+        'settle_managed_jacket_damage(scope,owner,before->state,after->state,*receipt)')
+ordered(pending,'bool jacket_damage_source','!capture_pending_&&!route_source_&&!world_busy()',
+        'custody_.jacket_damage_source(owner,before)','bool settle_jacket_damage','custody_.note_jacket_wear(owner,before,after,receipt)')
+assert 'if(!inventory||inventory->outfit)return {};' in ruck
+assert 'state.outfit||(state.detector&&state.hand)' in policy
+print('MANAGED_STOCK_JACKET_WEAR_RECEIPT_SOURCE_OK exact same-child stock virtual Hit mirror, single-use source/owner/condition receipt, preserves no-Hit branch, exact worn native FireWound receipt wired into owner queue, no live active admission')

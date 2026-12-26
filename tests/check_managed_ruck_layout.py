@@ -23,7 +23,7 @@ for expression in ('source_ruck','target_ruck','ruck_at'):
     assert 'm_ruck.begin()+'+expression in ruck,expression
 for stale in ('m_ruck.begin()+n','m_ruck.begin()+at','m_ruck.begin()+ammo_at','m_ruck[ammo_at]','m_ruck[k]'):
     assert stale not in ruck,stale
-capture=ruck[ruck.index('std::optional<personal::State> capture('):ruck.index('// Plan from the actual original native bag.')];ordered(capture,'shape(se_)','stock_layout()','if(held.kind==personal::Kind::pm)s.hand=held.logical','s.detector=held.logical','pm_exact(');assert 'source_.hand' not in capture
+capture=ruck[ruck.index('std::optional<personal::State> capture_inventory('):ruck.index('// Plan from the actual original native bag.')];ordered(capture,'shape(se_)','stock_layout()','if(held.kind==personal::Kind::pm)s.hand=held.logical','s.detector=held.logical','pm_exact(');assert 'source_.hand' not in capture
 hand=ruck[ruck.index('hand::Outcome set_carried_pm_hand('):ruck.index('// Genuine PRIVATE owner-frame refill.')];ordered(hand,'capture(actual)','hand::project','owned(*it->entity','pm_exact','change_native_hand(at,equip','capture(actual)','*after==*projected','change_native_hand(at,!equip','restored=capture(actual)')
 unlink=ruck[ruck.index('bool unlink('):];ordered(unlink,'shape(se_)','exact(*u.entity)','stock_layout()','change_native_hand(at,false,*row,exact)','inv_.m_all.clear()','inv_.m_ruck.clear()','se_.children.clear()','u.local->parent(nullptr)')
 provider=source('managed_ruck_registry.inc');assert 'bag->link(put,remove,exact)' in provider

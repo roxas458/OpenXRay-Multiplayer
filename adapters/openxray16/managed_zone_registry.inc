@@ -84,7 +84,8 @@ bool consume_managed_damage(Row& r,u64 step,bool eligible){
             const bool custody=!hit.durable_wounds||wound_custody_checked||complete_supply_scene(r);
             if(hit.durable_wounds&&custody)wound_custody_checked=true; // no world/custody mutation in this owner-thread batch
             if(hit.order<=last||!custody||hit.durable_wounds!=m.wound_known||
-               (hit.durable_wounds&&!p.damage_wound_owner())||!p.apply_projectile_damage(hit)){
+               (p.actor_->GetOutfit()?(take_melee||!apply_worn_projectile(r,hit,step)):
+                   ((hit.durable_wounds&&!p.damage_wound_owner())||!p.apply_projectile_damage(hit)))){
                 if(m.wound_known)m.wound_capture_fault=true; // refuse retaining a partial native damage state
                 return false;
             }

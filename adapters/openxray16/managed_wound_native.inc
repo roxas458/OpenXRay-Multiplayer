@@ -8,10 +8,10 @@
 namespace {
 static_assert(ALife::eHitTypeMax==oxrmp::managed_wound::hit_types,"exact pinned stock wound domain");
 }
-bool CActorCondition::OXRMP_WoundOwnerReady(const CActor* owner)const noexcept{
+bool CActorCondition::OXRMP_WoundOwnerReady(const CActor* owner,const CCustomOutfit* armor)const noexcept{
     if(!owner||owner!=m_object||owner==g_actor||!owner->g_Alive()||!OXRMP_MotionConditionLoaded(owner)||
        owner->inventory().GetOwner()!=static_cast<const CInventoryOwner*>(owner)||!m_booster_influences.empty()||
-       !owner->inventory().m_belt.empty()||owner->inventory().ItemFromSlot(OUTFIT_SLOT)||owner->inventory().ItemFromSlot(HELMET_SLOT)||
+       !owner->inventory().m_belt.empty()||owner->GetOutfit()!=armor||(!armor&&owner->inventory().ItemFromSlot(OUTFIT_SLOT))||owner->inventory().ItemFromSlot(HELMET_SLOT)||
        m_fDeltaHealth!=0.f||m_fDeltaPower!=0.f||m_fDeltaRadiation!=0.f||m_fDeltaPsyHealth!=0.f||
        GetMaxHealth()!=1.f||!std::isfinite(GetHealth())||GetHealth()<=0.f||GetHealth()>1.f||!std::isfinite(GetPower())||
        !std::isfinite(GetMaxPower())||GetPower()<0.f||GetPower()>GetMaxPower()||GetMaxPower()>1.f||
@@ -22,10 +22,10 @@ bool CActorCondition::OXRMP_WoundOwnerReady(const CActor* owner)const noexcept{
     auto* rig=owner->Visual()?owner->Visual()->dcast_PKinematics():nullptr;
     return rig&&rig->LL_BoneCount()>0&&rig->LL_BoneCount()<=oxrmp::managed_wound::max_bones;
 }
-std::optional<oxrmp::managed_wound::Snapshot> CActorCondition::OXRMP_CaptureWounds(const CActor* owner)const noexcept{
+std::optional<oxrmp::managed_wound::Snapshot> CActorCondition::OXRMP_CaptureWounds(const CActor* owner,const CCustomOutfit* armor)const noexcept{
     namespace mw=oxrmp::managed_wound;
     try{
-        if(!OXRMP_WoundOwnerReady(owner)||m_WoundVector.size()>mw::max_rows)return {};
+        if(!OXRMP_WoundOwnerReady(owner,armor)||m_WoundVector.size()>mw::max_rows)return {};
         auto* rig=owner->Visual()->dcast_PKinematics();mw::Snapshot snapshot;snapshot.bleeding=m_bIsBleeding;
         snapshot.rows.reserve(m_WoundVector.size());
         // Preserve the actual stock vector order: BleedingSpeed sums TotalSize
@@ -101,8 +101,8 @@ bool CActorCondition::OXRMP_CommitMedkitWounds(CActor* owner,float hp,float heal
 }
 // Same actual native owner and loaded condition resource as the wound
 // lane. Read all four values without projecting from UI or a profile.
-std::optional<oxrmp::managed_metabolism::Snapshot> CActorCondition::OXRMP_CaptureMetabolism(const CActor* owner)const noexcept{
-    if(!OXRMP_WoundOwnerReady(owner)||m_fRadiationMax!=1.f||!std::isfinite(m_curr_medicine_influence.fTimeCurrent)||
+std::optional<oxrmp::managed_metabolism::Snapshot> CActorCondition::OXRMP_CaptureMetabolism(const CActor* owner,const CCustomOutfit* armor)const noexcept{
+    if(!OXRMP_WoundOwnerReady(owner,armor)||m_fRadiationMax!=1.f||!std::isfinite(m_curr_medicine_influence.fTimeCurrent)||
        m_curr_medicine_influence.fTimeCurrent>0.f)return {};
     return oxrmp::managed_metabolism::capture(m_fSatiety,GetRadiation(),GetPower(),GetMaxPower());
 }
@@ -134,8 +134,8 @@ bool CActorCondition::OXRMP_RestoreMetabolism(CActor* owner,const oxrmp::managed
 }
 // Psychic health is an independently durable stock condition value. It is
 // deliberately not a replacement for HP, radiation or a renderer effect.
-std::optional<u32> CActorCondition::OXRMP_CapturePsyHealth(const CActor* owner)const noexcept{
-    if(!OXRMP_WoundOwnerReady(owner)||m_fPsyHealthMax!=1.f||!std::isfinite(m_curr_medicine_influence.fTimeCurrent)||
+std::optional<u32> CActorCondition::OXRMP_CapturePsyHealth(const CActor* owner,const CCustomOutfit* armor)const noexcept{
+    if(!OXRMP_WoundOwnerReady(owner,armor)||m_fPsyHealthMax!=1.f||!std::isfinite(m_curr_medicine_influence.fTimeCurrent)||
        m_curr_medicine_influence.fTimeCurrent>0.f)return {};
     return oxrmp::managed_metabolism::capture_psy(GetPsyHealth());
 }
@@ -219,13 +219,13 @@ bool HostParticipant::wound_clock_current(u64 step)const noexcept{
     return level&&level==scope_.scene&&level->Server==scope_.server&&level->game&&
         managed_clock_change::current_step(wound_clock_step_,wound_clock_game_,step,level->GetGameTime());
 }
-bool HostParticipant::damage_wound_owner()const noexcept{
+bool HostParticipant::damage_wound_owner(const CCustomOutfit* armor)const noexcept{
     u64 step{};
-    return ruck_&&body_native_exact(step)&&wound_clock_current(step)&&capture_wounds(step).has_value();
+    return ruck_&&body_native_exact(step)&&wound_clock_current(step)&&capture_wounds(step,armor).has_value();
 }
-std::optional<managed_wound::Snapshot> HostParticipant::capture_wounds(u64 step)const noexcept{
+std::optional<managed_wound::Snapshot> HostParticipant::capture_wounds(u64 step,const CCustomOutfit* armor)const noexcept{
     u64 actual{};if(!body_native_exact(actual)||actual!=step||!actor_)return {};
-    return actor_->conditions().OXRMP_CaptureWounds(actor_);
+    return armor?actor_->conditions().OXRMP_CaptureWounds(actor_,armor):actor_->conditions().OXRMP_CaptureWounds(actor_);
 }
 bool HostParticipant::restore_wounds(u64 step,const managed_wound::Snapshot& snapshot)noexcept{
     auto* level=anchor();u64 actual{};
@@ -234,18 +234,18 @@ bool HostParticipant::restore_wounds(u64 step,const managed_wound::Snapshot& sna
     wound_clock_step_=step;wound_clock_game_=level->GetGameTime();wound_clock_bound_=true;
     return true;
 }
-std::optional<managed_metabolism::Snapshot> HostParticipant::capture_metabolism(u64 step)const noexcept{
+std::optional<managed_metabolism::Snapshot> HostParticipant::capture_metabolism(u64 step,const CCustomOutfit* armor)const noexcept{
     u64 actual{};if(!body_native_exact(actual)||actual!=step||!actor_)return {};
-    return actor_->conditions().OXRMP_CaptureMetabolism(actor_);
+    return armor?actor_->conditions().OXRMP_CaptureMetabolism(actor_,armor):actor_->conditions().OXRMP_CaptureMetabolism(actor_);
 }
 bool HostParticipant::restore_metabolism(u64 step,const managed_metabolism::Snapshot& snapshot)noexcept{
     u64 actual{};if(!actor_||!body_native_exact(actual)||actual!=step||!wound_clock_current(step)||metabolism_clock_bound_||
         !actor_->conditions().OXRMP_RestoreMetabolism(actor_,snapshot))return false;
     metabolism_clock_bound_=true;return true;
 }
-std::optional<u32> HostParticipant::capture_psy(u64 step)const noexcept{
+std::optional<u32> HostParticipant::capture_psy(u64 step,const CCustomOutfit* armor)const noexcept{
     u64 actual{};if(!actor_||!body_native_exact(actual)||actual!=step)return {};
-    return actor_->conditions().OXRMP_CapturePsyHealth(actor_);
+    return armor?actor_->conditions().OXRMP_CapturePsyHealth(actor_,armor):actor_->conditions().OXRMP_CapturePsyHealth(actor_);
 }
 bool HostParticipant::restore_psy(u64 step,u32 word)noexcept{
     u64 actual{};if(!actor_||!ruck_||!metabolism_clock_bound_||psy_clock_bound_||!body_native_exact(actual)||actual!=step||

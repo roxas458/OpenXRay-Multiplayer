@@ -8,6 +8,7 @@
 #include "oxrmp/observer_control.hpp"
 #include "guest_story_scope.hpp"
 class CGameObject;
+namespace oxrmp::managed_supply::armor_wear {class Receipt;}
 namespace oxrmp::pending_inventory {
 using ManagedView=std::function<std::optional<personal::State>(const guest_story::Scope*)>;
 bool bind_managed_view(lifetime::Mark,const guest_story::Scope&,ManagedView) noexcept;
@@ -32,6 +33,10 @@ using EchoReady=std::function<bool(const guest_story::Scope&,const personal::Sta
 bool bind_managed_echo_active(lifetime::Mark,HandApply,EchoReady) noexcept;
 bool managed_echo_active_available(const guest_story::Scope&,bool) noexcept;
 HandOutcome managed_echo_active(const guest_story::Scope&,bool) noexcept;
+// Actual one-shot owned stock ConditionHit receipt on a worn native child.
+bool managed_jacket_damage_source(const guest_story::Scope&,lifetime::Mark,const personal::State&) noexcept;
+bool settle_managed_jacket_damage(const guest_story::Scope&,lifetime::Mark,const personal::State& before,const personal::State& after,
+    managed_supply::armor_wear::Receipt&) noexcept;
 // Trusted managed owner dispatch only, after uncertain FINAL local stock
 // equipment readback. Never called for ACK/receipt loss or a stale request.
 bool managed_equipment_postcondition_fault(const guest_story::Scope&,lifetime::Mark) noexcept;

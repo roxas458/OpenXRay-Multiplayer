@@ -6,6 +6,7 @@
 #include <optional>
 #include <string_view>
 #include "oxrmp/managed_wound.hpp"
+class CCustomOutfit;
 namespace oxrmp::managed_projectile {
 // Preflight the exact local actor damage table before invoking the stock
 // CDamageManager data loader. It extracts raw comma-separated fields into
@@ -24,6 +25,10 @@ inline bool damage_columns_fit(std::string_view text,std::size_t stock_capacity)
 }
 // Values copied from one actual stock ObjectHit, at the exact managed body
 // step. This is purely local: no wire format, requested damage or actor pointer.
+// Host-local only: the exact owned native slot and stock armor preview.
+// This is constructed by Registry while it owns a live ArmorWearProof,
+// never by a packet or from a serialized condition percentage.
+struct ArmorImpact {const CCustomOutfit* outfit{};float effective{};bool adds_wound{};};
 struct Impact {std::uint64_t serial{},step{};std::uint16_t bone{},material{};float power{},ap{};std::array<float,3> direction{};std::uint64_t order{};bool durable_wounds{},melee{};};
 inline bool valid(const Impact& x)noexcept{
     const auto& d=x.direction;const float norm=d[0]*d[0]+d[1]*d[1]+d[2]*d[2];

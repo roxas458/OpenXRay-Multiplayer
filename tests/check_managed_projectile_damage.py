@@ -16,7 +16,7 @@ def ordered(source,*seams):
     at=0
     for seam in seams: at=source.index(seam,at)+len(seam)
 ordered(condition,'damage_recipe(', 'CDamageManager::reload(', 'CDamageManager::HitScale(', 'OXRMP_ApplyProjectileDamage(')
-ordered(condition,'CActorCondition::OXRMP_ApplyProjectileDamage(', 'OXRMP_ProjectileDamageReady(owner,durable_wounds)', 'CDamageManager::HitScale(', 'hit.add_wound=add_wound', 'CEntityCondition::ConditionHit(', 'OXRMP_CommitHealthPowerDeltas()', 'OXRMP_ClampHealthPower()')
+ordered(condition,'CActorCondition::OXRMP_ApplyProjectileDamage(', 'OXRMP_ProjectileDamageReady(owner,durable_wounds,melee,outfit)', 'CDamageManager::HitScale(', 'hit.add_wound=add_wound', 'CEntityCondition::ConditionHit(', 'OXRMP_CommitHealthPowerDeltas()', 'OXRMP_ClampHealthPower()')
 assert 'ALife::eHitTypeFireWound' in condition and 'm_fBoostFireWoundImmunity==0.f' in condition
 assert 'owner==m_object&&owner!=g_actor&&owner->g_Alive()' in condition
 assert 'GetHitImmunity(ALife::eHitTypeFireWound)' in condition and 'prepare_damage_difficulty(' in condition
@@ -36,7 +36,7 @@ assert 'if(!owner->g_Alive())return true;' in condition and 'if(!durable_wounds)
 assert 'actual->GetBoneNum()!=bone' in condition
 consume=(root/'adapters/openxray16/managed_zone_registry.inc').read_text()
 ordered(consume,'hit.durable_wounds!=m.wound_known','p.damage_wound_owner()','p.apply_projectile_damage(hit)','m.wound_capture_fault=true;')
-assert 'const bool add_wound=durable_wounds&&wound_power*.5f>0.f;' in condition
+assert 'const bool add_wound=durable_wounds&&(!armor||armor->adds_wound)&&wound_power*.5f>0.f;' in condition
 assert 'melee?ALife::eHitTypeWound:ALife::eHitTypeFireWound' in condition and 'melee&&(!durable_wounds||ap!=0.f||m_fBoostWoundImmunity!=0.f)' in condition
 assert 'hit.melee&&hit.bone!=k->LL_GetBoneRoot()' in condition and 'actual->TypeSize(type)' in condition
 assert 'm.melee.take(m.applied_step,step)' in consume and 'hit.melee!=take_melee' in consume and 'r->managed->melee.pending()' in registry
@@ -59,4 +59,28 @@ ordered(frame,'auto confirmed=','r->actor->set_health(0.f)','party_rollback::man
 assert 'projectiles.pending()' in registry[registry.index('bool managed_checkpoint_clear()'):registry.index('bool close_managed(bool boundary)')]
 for secret in ('->Hit(', '->Die(', 'SetfHealth(', 'g_actor->Set', 'u_EventSend(', 'GE_HIT', 'UpdateCondition('):
     assert all(secret not in '\n'.join(line.split('//',1)[0] for line in src.splitlines()) for src in (condition,provider))
-print('managed projectile stock HP, exact owner/ACK/native bone+sender, one-shot queue before life publication')
+# The scoped armor lane must execute original ConditionHit once on RAW
+# source power (not apply the previewed protection twice). The sealed owner
+# wear proof is consumed only after exact real stock armor/immunity/bone
+# result and actual full native bag readback, not before.
+assert 'hit_power = HitOutfitEffect(hit_power_org, pHDS->hit_type, pHDS->boneID, pHDS->armor_piercing, bAddWound)' in stock_entity
+assert 'new_hit_power = pOutfit->HitThroughArmor(hit_power, element, ap, add_wound, hit_type);' in stock_entity
+armor_condition=condition[condition.index('bool CActorCondition::OXRMP_ApplyProjectileDamage('):]
+ordered(armor_condition,'const auto* outfit=armor?armor->outfit:nullptr','OXRMP_ProjectileDamageReady(owner,durable_wounds,melee,outfit)',
+        'OXRMP_CaptureWounds(owner,outfit)','const float effective=(armor?armor->effective:power)*immunity',
+        'const float wound_power=effective*wound','const bool add_wound=durable_wounds&&(!armor||armor->adds_wound)',
+        'SHit hit(power,actual_direction,nullptr,bone','hit.add_wound=add_wound','if(attempted)*attempted=true',
+        'CEntityCondition::ConditionHit(&hit)','m_fHealthLost==expected_hp&&m_fDeltaHealth==-expected_hp',
+        'm_fDeltaPower==-expected_power','OXRMP_CommitHealthPowerDeltas()','if(!stock_armor_result',
+        'if(!owner->g_Alive())return true;','OXRMP_CaptureWounds(owner,outfit)','wound_follows(*before,*after')
+assert armor_condition.count('CEntityCondition::ConditionHit(&hit)')==1
+assert 'owner->GetOutfit()==armor&&(armor?(durable_wounds&&!melee):!owner->inventory().ItemFromSlot(OUTFIT_SLOT))' in condition
+ordered(consume,'hit.durable_wounds!=m.wound_known','p.actor_->GetOutfit()?(take_melee||!apply_worn_projectile(r,hit,step))','p.apply_projectile_damage(hit)')
+# The public condition clock/other damage receivers still use the default
+# no-armor guard. Nothing exposes a worn gameplay profile or equipment key.
+policy=(root/'adapters/openxray16/pending_inventory_activation.hpp').read_text()
+assert 'state.outfit||(state.detector&&state.hand)' in policy
+wound=(root/'adapters/openxray16/managed_wound_native.inc').read_text()
+assert 'owner->GetOutfit()!=armor||(!armor&&owner->inventory().ItemFromSlot(OUTFIT_SLOT))' in wound
+assert 'OXRMP_TickWounds(actor_,seconds,restore->bleeding,restore->hp,metabolism_clock_bound_,psy_clock_bound_)' in wound
+print('managed projectile stock HP, exact owner/ACK/native bone+sender, one-shot wear+full private bag receipt for worn FireWound, no live wearable admission')
