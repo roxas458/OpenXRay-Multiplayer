@@ -344,12 +344,12 @@ public:
 #endif
     }
     bool record_managed_zone(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,u64 serial,
-            const IGameObject& zone,ALife::EHitType type,u16 bone,float power,const Fvector& dir){
+            const IGameObject& zone,ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool secondary){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         if(!owner_.owner_thread()||!current())return false;
-        return owner_.frame([&](Registry& registry,const Borrow&){return registry.record_managed_zone(actor,pose,step,serial,zone,type,bone,power,dir);});
+        return owner_.frame([&](Registry& registry,const Borrow&){return registry.record_managed_zone(actor,pose,step,serial,zone,type,bone,power,dir,secondary);});
 #else
-        (void)actor;(void)pose;(void)step;(void)serial;(void)zone;(void)type;(void)bone;(void)power;(void)dir;return false;
+        (void)actor;(void)pose;(void)step;(void)serial;(void)zone;(void)type;(void)bone;(void)power;(void)dir;(void)secondary;return false;
 #endif
     }
     bool idle()const noexcept{return owner_.idle();}
@@ -408,8 +408,8 @@ inline bool managed_zone_ready(const CActor& actor,const native_guest_actor::Obs
     try{return runtime().managed_zone_ready(actor,pose,step);}catch(...){return false;}
 }
 inline bool record_managed_zone(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,u64 serial,
-        const IGameObject& zone,ALife::EHitType type,u16 bone,float power,const Fvector& dir)noexcept{
-    try{return runtime().record_managed_zone(actor,pose,step,serial,zone,type,bone,power,dir);}catch(...){return false;}
+        const IGameObject& zone,ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool secondary)noexcept{
+    try{return runtime().record_managed_zone(actor,pose,step,serial,zone,type,bone,power,dir,secondary);}catch(...){return false;}
 }
 inline bool probe_managed_stock_projectile(bool* target_ready=nullptr)noexcept{
     if(target_ready)*target_ready=false;

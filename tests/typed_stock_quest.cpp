@@ -184,6 +184,7 @@ int main(){
     const auto at_threshold=tq::verified_money_at_least(known,200,200);
     CHECK(at_threshold&&*at_threshold); // inclusive threshold, not strict greater
     const auto not_enough=tq::verified_money_at_least(known,200,201);
+    CHECK(!tq::verified_money_at_least(known,200,20001)); // bounded typed literal contract
     CHECK(not_enough&&!*not_enough); // known insufficient, not missing evidence
     auto empty_wallet=known;empty_wallet.money=0;empty_wallet.custody->money=0;
     const auto empty_answer=tq::verified_money_at_least(empty_wallet,0,100);CHECK(empty_answer&&!*empty_answer);
@@ -304,6 +305,25 @@ int main(){
     CHECK(!payment.claim_reward(*cost_receipt,purchase.scope,before(),purchase.bags)); // no canonical task
     auto cost=payment.claim_reward(*cost_receipt,purchase.scope,granted(),purchase.bags);CHECK(cost&&cost->to_contact&&!cost->from_contact);
     CHECK(payment.finish(*cost_receipt,purchase.scope,granted(),*paid_grant)&&!payment.claim_reward(*cost_receipt,purchase.scope,granted(),purchase.bags));
+    // Original action-only flag followed by a finite fee, including a
+    // non-legacy literal amount. The canonical grant and both exact native
+    // balances must settle once; no host money or payment before task grant.
+    auto script_purchase=purchase;script_purchase.definition.info_action=tq::InfoAction{purchase.definition.reward->action,purchase.definition.give_info,false};
+    script_purchase.definition.reward->amount=137;
+    const auto script_cost=tq::projected_bags(script_purchase.definition,script_purchase.scope,script_purchase.bags);
+    CHECK(tq::valid(script_purchase)&&script_cost&&script_cost->guest.money==63&&script_cost->counterparty->money==737);
+    auto bad_script_purchase=script_purchase;bad_script_purchase.bags.guest.money=136;bad_script_purchase.bags.guest.custody->money=136;CHECK(!tq::valid(bad_script_purchase));
+    bad_script_purchase=script_purchase;bad_script_purchase.bags.counterparty.reset();CHECK(!tq::valid(bad_script_purchase));
+    bad_script_purchase=script_purchase;bad_script_purchase.definition.reward->amount=20001;CHECK(!tq::valid(bad_script_purchase));
+    bad_script_purchase=script_purchase;bad_script_purchase.definition.info_action->returned=true;CHECK(!tq::valid(bad_script_purchase));
+    tq::Gate script_payment;auto script_cost_offer=script_payment.publish(script_purchase,now);CHECK(script_cost_offer);
+    auto script_cost_receipt=script_payment.take(script_cost_offer->token,script_purchase,now);CHECK(script_cost_receipt);
+    CHECK(!script_payment.claim_reward(*script_cost_receipt,script_purchase.scope,before(),script_purchase.bags));
+    const auto exact_script_cost=script_payment.claim_reward(*script_cost_receipt,script_purchase.scope,granted(),script_purchase.bags);
+    CHECK(exact_script_cost&&exact_script_cost->amount==137&&exact_script_cost->to_contact&&!exact_script_cost->from_contact);
+    CHECK(!script_payment.claim_reward(*script_cost_receipt,script_purchase.scope,granted(),script_purchase.bags));
+    CHECK(script_payment.finish(*script_cost_receipt,script_purchase.scope,granted(),*script_cost)&&!script_payment.poisoned());
+    script_purchase.journal=granted();CHECK(!script_payment.publish(script_purchase,now));
     auto purchase_finish=transfer;purchase_finish.definition.reward=purchase.definition.reward;
     const auto paid_finish=tq::projected_bags(purchase_finish.definition,purchase_finish.scope,purchase_finish.bags);CHECK(paid_finish&&paid_finish->guest.money==100);
     tq::Gate turn_in_cost;cost_offer=turn_in_cost.publish(purchase_finish,now);CHECK(cost_offer);

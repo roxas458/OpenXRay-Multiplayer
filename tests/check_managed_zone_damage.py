@@ -20,6 +20,9 @@ assert 'eHitTypeRadiation' not in condition and 'eHitTypeTelepatic' not in condi
 ordered(condition,'OXRMP_ZoneDamageReady(', 'OXRMP_ApplyZoneDamage(', 'CDamageManager::HitScale(', 'hit.add_wound=false', 'CEntityCondition::ConditionHit(', 'OXRMP_CommitHealthPowerDeltas()', 'OXRMP_ClampHealthPower()')
 ordered(provider,'managed_damage_owner(', 'prepare_zone_damage(', 'GetHitType()', 'OXRMP_ManagedBlowout(Device.dwFrame,pulse)', 'host_world_row(', 'zones.push(')
 assert 'eZoneStateBlowout' in provider and 'CMosquitoBald' in provider and 'm_owner_id!=u32(-1)' in provider
+assert 'OXRMP_ManagedSecondaryPulse(Device.dwFrame,pulse)' in provider and 'pulse.secondary!=secondary' in provider and 'pulse.state!=u8(zone->ZoneState())' in provider
+assert 'story_objects().object(cse->m_story_id,true)!=cse' in provider
+assert 'hit.secondary' in condition and 'power<=(secondary?0.f:.01f)' in condition and 'x.power>(x.secondary?0.f:.01f)' in queue
 assert 'order' in queue and 'serial<=last_' in queue
 ordered(frame,'consume_managed_damage(', 'apply_static_impact(', 'native_life.observe(', 'managed_medkit_step(', 'controller.observe(')
 assert 'advanced&&p.actor_->g_Alive()&&!p.apply_static_impact(' in frame # lethal old pulse cannot lose its terminal vote to later solver read
@@ -44,7 +47,7 @@ ordered(schedule,'m_zone_flags.set(eZoneIsActive, FALSE)','feel_touch_update(P, 
 assert schedule.count('managed_zone_native::active_contact(*this)')==1 and 'm_ObjectInfoMap.push_back' not in schedule
 mosquito=generated[stock/'MosquitoBald.cpp'].decode('utf-8-sig').replace('\r\n','\n')
 active=mosquito[mosquito.index('bool CMosquitoBald::OXRMP_ManagedActiveContact'):mosquito.index('bool CMosquitoBald::OXRMP_ManagedBlowout')]
-for guard in ('m_bBlowoutOnce','eUseSecondaryHit','eSpawnBlowoutArtefacts','eUseOnOffTime','eIgnoreSmall',
+for guard in ('m_bBlowoutOnce','m_zone_flags.test(eUseSecondaryHit) && (!std::isfinite(m_fSecondaryHitPower)','eSpawnBlowoutArtefacts','eUseOnOffTime','eIgnoreSmall',
               'm_dwBlowoutExplosionTime >= u32(m_StateTime[eZoneStateBlowout])','feel_touch_disable',
               'std::find(feel_touch.begin(), feel_touch.end(), &target)','row.object == &target','form->Owner() != this'):
     assert guard in active
@@ -60,4 +63,14 @@ assert 'record_managed_zone(' not in contact and 'SwitchZoneState(' not in conta
 ordinary=mosquito[mosquito.index('void CMosquitoBald::Affect('):mosquito.index('void CMosquitoBald::UpdateSecondaryHit()')]
 assert 'CreateHit(' in ordinary and 'OXRMP_PrimaryHit(' in ordinary
 assert 'managed_zone_native::pulse(*this)' in overlay and 'BornArtefact();' in overlay
+# Actual secondary scheduling is still native, not managed time or a loop
+# invented by the adapter. Predicate and exact frame originate in stock.
+assert 'm_zone_flags.test(eUseSecondaryHit) && m_eZoneState != eZoneStateIdle && m_eZoneState != eZoneStateDisabled' in original
+assert 'UpdateSecondaryHit();' in original
+secondary=mosquito[mosquito.index('void CMosquitoBald::UpdateSecondaryHit()'):]
+ordered(secondary,'if (m_dwAffectFrameNum == Device.dwFrame)','m_dwAffectFrameNum = Device.dwFrame','m_oxrmp_secondary_completed = false',
+    'if (Device.dwPrecacheFrame)','if (!pGameObject)','zone_ignore','OXRMP_SecondaryHit(*pGameObject','CreateHit(pGameObject->ID()',
+    'm_oxrmp_secondary_frame=Device.dwFrame','m_oxrmp_secondary_time=Device.dwTimeGlobal','m_oxrmp_secondary_completed=true','managed_zone_native::secondary_pulse(*this)')
+assert 'record_managed_zone(' not in secondary
+assert 'secondary?zone->OXRMP_SecondaryHit' in bridge and 'zone->GetHitType(),u16(0),power,direction,secondary' in bridge
 print('PINNED_MANAGED_ANOMALY_ACTIVATION_SOURCE_OK (actual stock touch census flag, existing state machine and primary explosion callback)')

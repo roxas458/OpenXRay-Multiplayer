@@ -282,7 +282,7 @@ bool CCharacterPhysicsSupport::OXRMP_ManagedFatalReady(const CEntityAlive* owner
     // Prove the existing actual rig; do not require a separate prebuilt corpse.
     auto* bones=m_EntityAlife.Visual()->dcast_PKinematics();
     auto* rig=m_EntityAlife.Visual()->dcast_PKinematicsAnimated();
-    return bones&&bones->LL_BoneCount()&&bones->LL_BoneRoot()<bones->LL_BoneCount()&&rig&&rig->ID_Cycle_Safe("death_init").valid();
+    return bones&&bones->LL_BoneCount()&&bones->LL_GetBoneRoot()<bones->LL_BoneCount()&&rig&&rig->ID_Cycle_Safe("death_init").valid();
 }
 bool CCharacterPhysicsSupport::OXRMP_ManagedFatalPrime(const CEntityAlive* owner,SHit& h) noexcept
 {

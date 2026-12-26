@@ -829,11 +829,11 @@ public:
 #endif
     }
     bool record_managed_zone(const CActor& target,const Observation& pose,u64 step,u64 serial,
-            const IGameObject& zone,ALife::EHitType type,u16 bone,float power,const Fvector& dir){
+            const IGameObject& zone,ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool secondary){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
-        return queue_managed_zone(target,pose,step,serial,zone,type,bone,power,dir);
+        return queue_managed_zone(target,pose,step,serial,zone,type,bone,power,dir,secondary);
 #else
-        (void)target;(void)pose;(void)step;(void)serial;(void)zone;(void)type;(void)bone;(void)power;(void)dir;return false;
+        (void)target;(void)pose;(void)step;(void)serial;(void)zone;(void)type;(void)bone;(void)power;(void)dir;(void)secondary;return false;
 #endif
     }
     // Only the typed quest reader may use this narrow contact path. The

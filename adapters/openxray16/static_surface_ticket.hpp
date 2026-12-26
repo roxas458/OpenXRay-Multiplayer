@@ -218,9 +218,21 @@ public:
            !(body->solved==solved.solved)||!native_guest_motion::exact_scope(body->scope,solved.scope)||!(*body->sample==*solved.sample))return false;
         return socket_->submit_native_guest_motion(offer_,*action_binding_,grant,owner,wish);
     }
-    bool acknowledge_native_role(std::uint64_t grant,const native_guest_role::LocalSource& owner){
-        if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_)||!grant_current(grant)||!binding_still_current())return false;
-        return socket_->acknowledge_native_guest_role(offer_,*action_binding_,grant,owner);
+    enum class NativeAckProgress {accepted,pending,lost};
+    NativeAckProgress acknowledge_native_role(std::uint64_t grant,const native_guest_role::LocalSource& owner,
+        const native_guest_role::Frame& installed){
+        if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_)||!grant_current(grant)||!binding_still_current()||
+           !native_guest_role::valid(installed)||installed.op!=native_guest_role::Op::grant)return NativeAckProgress::lost;
+        // No poll/implicit newer grant here: the actual installed body and
+        // Game were verified immediately before this attempt. If reliable
+        // queue pressure prevents one ACK, retain only the same fresh exact
+        // role for a neutral next frame. The host's original TTL is unchanged.
+        const auto exact_current=[&]{const auto actual=socket_->native_guest_role_view(offer_,*action_binding_,grant,owner);
+            return actual&&actual->sequence==installed.sequence&&actual->solved==installed.solved&&
+                native_guest_motion::exact_scope(actual->scope,installed.scope);};
+        if(!exact_current())return NativeAckProgress::lost;
+        if(socket_->acknowledge_native_guest_role(offer_,*action_binding_,grant,owner))return NativeAckProgress::accepted;
+        return grant_current(grant)&&binding_still_current()&&exact_current()?NativeAckProgress::pending:NativeAckProgress::lost;
     }
     bool subscribe_native_dialogue(std::uint64_t grant,const native_guest_role::LocalSource& owner){
         if(!native_managed_requested()||!owner.alive()||!owner.socket.same(link_)||!grant_current(grant)||!binding_still_current())return false;

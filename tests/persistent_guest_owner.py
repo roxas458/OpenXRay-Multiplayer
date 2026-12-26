@@ -50,12 +50,12 @@ struct Ticket{
     lifetime::Owner socket;
     ng::View host=base_host;ng::GameView view=base_game;
     bool available=false,requested=false;int reads{},withdraw_after=-1;
-    bool role_requested=false,role_available=false,role_ack=false,solved_available=false,solved_withdrawn=false;unsigned wishes{};std::uint64_t role_step=1;bool ahead=false;
+    bool role_requested=false,role_available=false,role_ack=false,solved_available=false,solved_withdrawn=false;unsigned wishes{};std::uint64_t role_step=1;std::uint32_t role_sequence=1;bool ahead=false,ack_pressure=false;
     bool request_native_role(std::uint64_t grant,const native_guest_role::LocalSource& owner){role_requested=owner.alive()&&owner.socket.same(socket.mark())&&grant==host.grant&&available;return role_requested;}
     std::optional<native_guest_role::Frame> native_role_view(std::uint64_t grant,const native_guest_role::LocalSource& owner){
         if(!role_requested||!role_available||!owner.alive()||grant!=host.grant)return {};
         auto s=native_guest_role::scope(host,view);if(!s)return {};if(ahead)++s->actor_sequence;
-        return native_guest_role::Frame{native_guest_role::Op::grant,*s,1,{77,role_step}};
+        return native_guest_role::Frame{native_guest_role::Op::grant,*s,role_sequence,{77,role_step}};
     }
     std::optional<native_solved_body::Frame> solved_body_view(std::uint64_t grant,const native_guest_role::LocalSource& owner,const personal::Binding&,const ng::View& actor,const ng::GameView& game)const{
         if(!role_requested||!solved_available||solved_withdrawn||!owner.alive()||grant!=actor.grant)return {};
@@ -71,7 +71,13 @@ struct Ticket{
             installed.solved.step>solved.solved.step||solved.scope.actor_sequence!=host.sequence||!native_guest_motion::valid(wish))return false;
         ++wishes;return true;
     }
-    bool acknowledge_native_role(std::uint64_t grant,const native_guest_role::LocalSource& owner){role_ack=role_requested&&role_available&&owner.alive()&&grant==host.grant;return role_ack;}
+    enum class NativeAckProgress{accepted,pending,lost};
+    NativeAckProgress acknowledge_native_role(std::uint64_t grant,const native_guest_role::LocalSource& owner,const native_guest_role::Frame& installed){
+        const auto actual=native_role_view(grant,owner);
+        if(!actual||actual->sequence!=installed.sequence||!(actual->solved==installed.solved)||!native_guest_motion::exact_scope(actual->scope,installed.scope))return NativeAckProgress::lost;
+        if(ack_pressure)return NativeAckProgress::pending;
+        role_ack=true;return NativeAckProgress::accepted;
+    }
     void release_native_role(){role_requested=false;role_ack=false;}
 
     bool native_actor_capable()const{return true;}
@@ -196,9 +202,19 @@ int main()try{
         CHECK(owner.managed_frame(p,16)&&!owner.managed()&&!p.link->role_ack);
         p.link->ahead=false;CHECK(owner.managed_frame(p,16)&&!owner.managed()&&!p.link->role_ack); // no native solved receipt
         p.link->solved_available=true;CHECK(owner.frame(p,16,PairingPhase::paired,now)&&owner.solved());
+        p.link->ack_pressure=true;
+        CHECK(owner.managed_frame(p,16)&&owner.context(&level)&&owner.camera()&&!owner.managed()&&!p.link->role_ack&&!owner.motion_receipt()&&!owner.dialogue_source()&&!owner.send_motion(p,16,{}));
+        p.link->ack_pressure=false;
         CHECK(owner.managed_frame(p,16)&&owner.managed()&&p.link->role_ack);
         CHECK(owner.motion_receipt()&&owner.send_motion(p,16,{{100,0,9000,3000},native_guest_motion::Pace::run,false,false,true})&&p.link->wishes==1);
         CHECK(!owner.send_motion(p,17,{})&&p.link->wishes==1);
+        // A newer real installed role under transient reliable queue pressure
+        // retains the exact scene, but cannot reuse the previous ACK for input.
+        ++p.link->role_sequence;++p.link->role_step;++p.link->host.sequence;++p.link->view.sequence;++p.link->view.actor_sequence;
+        CHECK(owner.frame(p,16,PairingPhase::paired,now+std::chrono::milliseconds(20)));
+        p.link->ack_pressure=true;
+        CHECK(owner.managed_frame(p,16)&&owner.context(&level)&&!owner.managed()&&!owner.motion_receipt()&&!owner.dialogue_source()&&!owner.send_motion(p,16,{})&&p.link->wishes==1);
+        p.link->ack_pressure=false;CHECK(owner.managed_frame(p,16)&&owner.managed()&&owner.motion_receipt()->role.sequence==p.link->role_sequence);
         const auto neutral=owner.neutral_observer_wish();CHECK(!neutral.forward&&!neutral.side&&neutral.yaw==9000&&neutral.pitch==3000);
         // New OV1 alone cannot move the retained actor after solved handoff.
         p.link->solved_available=false;++p.link->host.sequence;++p.link->view.sequence;++p.link->view.actor_sequence;

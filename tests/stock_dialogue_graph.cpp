@@ -147,6 +147,12 @@ int main(){
     CHECK(sd::valid(charged));offer=pay.begin(charged,now);CHECK(offer);first=pay.choose(charged,offer->token,"0",now);
     CHECK(first&&first->next);done=pay.choose(charged,first->next->token,"2",now);
     CHECK(done&&done->quest&&done->quest->kind==tq::Kind::grant&&done->quest->reward->to_contact);
+    auto direct_charge=charged;direct_charge.graph.nodes[2].info.clear();
+    direct_charge.effects["2"].info_action=tq::InfoAction{"buy_quest","accept_info",false};
+    CHECK(sd::valid(direct_charge));offer=pay.begin(direct_charge,now);CHECK(offer);first=pay.choose(direct_charge,offer->token,"0",now);
+    CHECK(first&&first->next);done=pay.choose(direct_charge,first->next->token,"2",now);
+    CHECK(done&&done->quest&&done->quest->info_action&&done->quest->kind==tq::Kind::grant&&done->quest->reward->to_contact);
+    auto no_receiver=direct_charge;no_receiver.bags.counterparty.reset();CHECK(!sd::valid(no_receiver));
     auto broke=charged;broke.bags.guest.money=99;broke.bags.guest.custody->money=99;CHECK(!sd::valid(broke));
     // Both wallet snapshots satisfy the inclusive original predicate, yet a
     // previously offered paid choice must not survive the custody change.

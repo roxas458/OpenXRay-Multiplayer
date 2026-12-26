@@ -17,7 +17,7 @@ assert 'info.info_give=InfoGive{id,false}' in recipe
 assert 'if(role==Role::direct_info_action||actual->params<2)return {};' in recipe
 
 model=text('adapters/openxray16/typed_stock_quest.hpp')
-assert 'd.info_action->returned||d.kind!=Kind::finish||d.reward->to_contact||d.reward->action!=d.info_action->action' in model
+assert 'd.info_action->returned||(!d.reward->to_contact&&d.kind!=Kind::finish)||d.reward->action!=d.info_action->action' in model
 assert 'd.info_action->info!=d.give_info' in model
 assert 'd.info_action&&(d.item_payment' in model
 assert 'projected_reward(*d.reward,s,*after)' in model
@@ -30,7 +30,7 @@ assert 'if(d.reward&&!n->next.empty())return false;' in graph
 native=text('adapters/openxray16/typed_stock_native.inc')
 inspect=native[native.index('std::optional<GraphInspection> inspect_graph('):native.index('void quarantine(')]
 ordered(inspect,'metadata::loaded_graph','stock_script_shape::review','const bool direct_info=','shape->info_give->id:n.info','derive_info(','d->info_action=InfoAction','(!direct_info||shape->money)','if(shape->money)','d->reward=MintReward','projected_bags')
-assert '(shape->info_give&&!direct_info)' in inspect and '!shape->to_contact' in inspect
+assert '(shape->info_give&&!direct_info)' in inspect and '(!shape->to_contact||shape->money_transfer)' in inspect
 assert '(!shape->money||(!shape->info_give->returned&&n.next.empty()))' in inspect
 assert 'n.info=' not in inspect
 execute=native[native.index('Status execute('):native.index('bool journal_unchanged(')]

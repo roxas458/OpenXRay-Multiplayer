@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/personal_profile.hpp"
 #include "oxrmp/local_lifetime.hpp"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -10,12 +11,13 @@
 #include <utility>
 #include <vector>
 
+namespace oxrmp::managed_projectile_native {class TargetReceiver;}
 namespace oxrmp::managed_guest_attribution {
 // This optional local stock-save annotation is a historical receipt, NOT a
 // network event, a stock killer ID, a target lookup, or a quest reward. The
 // enclosing verified ALife save contains the actual canonical world changes.
 inline constexpr std::uint32_t chunk_tag=0x4154584fu;
-inline constexpr std::size_t capacity=8192,header_size=60,row_size=100,checksum_size=8;
+inline constexpr std::size_t capacity=8192,header_size=60,row_size=100,death_row_size=row_size+13,checksum_size=8;
 using Bytes=std::vector<std::uint8_t>;
 struct Context {
     party_profile::World world;
@@ -39,19 +41,28 @@ inline bool operator==(const Target& a,const Target& b)noexcept{
     return a.epoch==b.epoch&&a.level==b.level&&a.scene==b.scene&&a.load==b.load&&a.incarnation==b.incarnation&&a.section==b.section&&
         a.generation==b.generation&&a.frame==b.frame&&a.spawn==b.spawn&&a.kind==b.kind&&a.destroy_revision==b.destroy_revision;
 }
+// Exact original native CEntity level-death stamp and matching canonical
+// CSE/ALife game-death stamp. Unknown legacy terminal rows stay unknown.
+struct NativeDeath {
+    std::uint64_t game_time{};
+    std::uint32_t level_time{};
+    bool valid()const noexcept{return game_time&&level_time;}
+};
+inline bool operator==(const NativeDeath& a,const NativeDeath& b)noexcept{return a.game_time==b.game_time&&a.level_time==b.level_time;}
 struct Receipt {
     std::uint64_t ordinal{};
     personal::Guid member{};
     Target target;
     float before{},after{};
     bool alive{};
+    std::optional<NativeDeath> death{};
 };
 inline bool valid(const Receipt& r)noexcept{
     return r.ordinal&&r.member!=personal::Guid{}&&r.target.valid()&&std::isfinite(r.before)&&r.before>0.f&&r.before<=1.f&&
-        std::isfinite(r.after)&&r.after>=-.01f&&r.after<=r.before&&!(r.after==0.f&&std::signbit(r.after))&&r.alive==(r.after>0.f);
+        std::isfinite(r.after)&&(r.death?(!r.alive&&r.after==-1.f&&r.death->valid()):r.after>=-.01f)&&r.after<=r.before&&!(r.after==0.f&&std::signbit(r.after))&&r.alive==(r.after>0.f);
 }
 inline bool operator==(const Receipt& a,const Receipt& b)noexcept{
-    return a.ordinal==b.ordinal&&a.member==b.member&&a.target==b.target&&a.before==b.before&&a.after==b.after&&a.alive==b.alive;
+    return a.ordinal==b.ordinal&&a.member==b.member&&a.target==b.target&&a.before==b.before&&a.after==b.after&&a.alive==b.alive&&a.death==b.death;
 }
 // Weak native lifetime marks are used only by the live synchronous owner.
 // serial is an actual one-shot local stock impact receipt, NOT a client
@@ -64,6 +75,21 @@ struct Source {
         !lease.same(role)&&!lease.same(child)&&!role.same(child)&&!transaction.same(lease)&&!transaction.same(role)&&!transaction.same(child);}
     bool same_owner(const Source& x)const noexcept{return lease.same(x.lease)&&role.same(x.role);}
     bool same(const Source& x)const noexcept{return valid()&&x.valid()&&same_owner(x)&&child.same(x.child)&&serial==x.serial&&transaction.same(x.transaction);}
+};
+// A transient typed verification receipt, never stored in the save or
+// network. Only TargetReceiver can seal the actual local+CSE/ALife readback.
+class NativeDeathWitness final {
+    friend class ::oxrmp::managed_projectile_native::TargetReceiver;
+    NativeDeath observation_;
+    Source source_;
+    Target target_;
+    NativeDeathWitness(NativeDeath observation,const Source& source,const Target& target)noexcept:
+        observation_(observation),source_(source),target_(target){}
+public:
+    bool matches(const Source& source,const Target& target)const noexcept{
+        return observation_.valid()&&source_.same(source)&&target_==target;
+    }
+    const NativeDeath& observation()const noexcept{return observation_;}
 };
 struct Snapshot {
     Context context;
@@ -90,25 +116,37 @@ inline Target target(Reader& r)noexcept{
 }
 inline Bytes encode(const Snapshot& s){
     if(!valid(s))return {};
-    Bytes b{'O','X','T','A',1,0,0,0};b.reserve(header_size+row_size*s.entries.size()+checksum_size);
+    const bool witnessed=std::any_of(s.entries.begin(),s.entries.end(),[](const Receipt& r){return r.death.has_value();});
+    Bytes b{'O','X','T','A',static_cast<std::uint8_t>(witnessed?2:1),0,0,0};b.reserve(header_size+(witnessed?death_row_size:row_size)*s.entries.size()+checksum_size);
     detail::put_guid(b,s.context.campaign);detail::put_guid(b,s.context.world.spawn);detail::put_guid(b,s.context.world.graph);detail::put(b,s.entries.size(),4);
     for(const auto& r:s.entries){detail::put(b,r.ordinal,8);detail::put_guid(b,r.member);detail::put_target(b,r.target);
-        detail::put(b,managed_wound::bits(r.before),4);detail::put(b,managed_wound::bits(r.after),4);detail::put(b,r.alive?1u:0u,1);}
+        detail::put(b,managed_wound::bits(r.before),4);detail::put(b,managed_wound::bits(r.after),4);detail::put(b,r.alive?1u:0u,1);
+        if(witnessed){const auto death=r.death.value_or(NativeDeath{});detail::put(b,r.death.has_value()?1u:0u,1);
+            detail::put(b,death.game_time,8);detail::put(b,death.level_time,4);}
+    }
     detail::put(b,detail::checksum(b.data(),b.size()),checksum_size);return b;
 }
 inline std::optional<Snapshot> decode(const void* ptr,std::size_t n)noexcept{
     try{
-        const auto* p=static_cast<const std::uint8_t*>(ptr);constexpr std::array<std::uint8_t,8> signature{'O','X','T','A',1,0,0,0};
-        if(!p||n<header_size+row_size+checksum_size||n>header_size+capacity*row_size+checksum_size||!std::equal(signature.begin(),signature.end(),p))return {};
+        const auto* p=static_cast<const std::uint8_t*>(ptr);constexpr std::array<std::uint8_t,4> magic{'O','X','T','A'};
+        if(!p||n<header_size+row_size+checksum_size||n>header_size+capacity*death_row_size+checksum_size||!std::equal(magic.begin(),magic.end(),p)||
+           (p[4]!=1&&p[4]!=2)||p[5]||p[6]||p[7])return {};
+        const bool witnessed=p[4]==2;bool any_witness=false;
         detail::Reader trailing{p+n-checksum_size,checksum_size};if(trailing.take(checksum_size)!=detail::checksum(p,n-checksum_size))return {};
-        detail::Reader r{p+signature.size(),n-signature.size()-checksum_size};Snapshot s{};
+        detail::Reader r{p+8,n-8-checksum_size};Snapshot s{};
         s.context.campaign=detail::guid(r);s.context.world.spawn=detail::guid(r);s.context.world.graph=detail::guid(r);
-        const auto count=r.take(4);if(!count||count>capacity||r.n!=row_size*count)return {};
+        const auto count=r.take(4);if(!count||count>capacity||r.n!=(witnessed?death_row_size:row_size)*count)return {};
         s.entries.reserve(static_cast<std::size_t>(count));
         for(std::size_t i=0;i<count;++i){Receipt entry{};entry.ordinal=r.take(8);entry.member=detail::guid(r);entry.target=detail::target(r);
             entry.before=managed_wound::value(static_cast<std::uint32_t>(r.take(4)));entry.after=managed_wound::value(static_cast<std::uint32_t>(r.take(4)));
-            const auto alive=r.take(1);if(alive>1)return {};entry.alive=alive!=0;s.entries.push_back(entry);}
-        return !r.n&&valid(s)?std::optional<Snapshot>(std::move(s)):std::nullopt;
+            const auto alive=r.take(1);if(alive>1)return {};entry.alive=alive!=0;
+            if(witnessed){const auto flag=r.take(1);const NativeDeath death{r.take(8),static_cast<std::uint32_t>(r.take(4))};
+                if(flag==1){entry.death=death;any_witness=true;}
+                else if(flag||death.game_time||death.level_time)return {};
+            }
+            s.entries.push_back(entry);
+        }
+        return !r.n&&(!witnessed||any_witness)&&valid(s)?std::optional<Snapshot>(std::move(s)):std::nullopt;
     }catch(...){return {};}
 }
 enum class Load { absent,present,broken };
@@ -219,12 +257,12 @@ public:
     // canonical target, then call this only after verified stock readback.
     // Death is representable as history only if native readback proves it;
     // no stock Die/GE_HIT operation or inference from a probe is reachable.
-    std::optional<Receipt> commit(Attempt& a,const Context& context,const Source& source,const Target& target,float actual_after,bool actual_alive)noexcept{
+    std::optional<Receipt> commit(Attempt& a,const Context& context,const Source& source,const Target& target,float actual_after,bool actual_alive,const std::optional<NativeDeath>& death={})noexcept{
         std::lock_guard<std::mutex> lock(mutex_);
         if(!owns(a)||!pending_->mutating)return {};
         if(!(pending_->context==context)||!pending_->source.same(source)||!(pending_->receipt.target==target))return {};
-        auto receipt=pending_->receipt;receipt.after=actual_after;receipt.alive=actual_alive;
-        if(!valid(receipt)||snapshot_.entries.size()>=snapshot_.entries.capacity())return {};
+        auto receipt=pending_->receipt;receipt.after=actual_after;receipt.alive=actual_alive;receipt.death=death;
+        if((!actual_alive&&!death)||!valid(receipt)||snapshot_.entries.size()>=snapshot_.entries.capacity())return {};
         snapshot_.context=context;snapshot_.entries.push_back(receipt);pending_.reset();a.token_=0;return receipt;
     }
     std::optional<Fault> fault(Attempt& a)noexcept{

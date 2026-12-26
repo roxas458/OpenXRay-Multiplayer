@@ -52,9 +52,26 @@ int main() {
     CHECK(walk.accept(1,{{0,0,0},0,0},t));
     CHECK(walk.accept(2,{{0,1,0},0,0},t+milliseconds(100)) && !walk.moving(t+milliseconds(101)));
     CHECK(walk.accept(3,{{0,1,1},0,0},t+milliseconds(200)));
-    CHECK(walk.accept(4,{{0,1,1},0,0},t+milliseconds(202)) && !walk.moving(t+milliseconds(203)));
+    // A genuine unchanged newer heartbeat in a receive burst must not
+    // cancel the in-progress actual segment or compress it into 60 ms.
+    const auto before=walk.sample(t+milliseconds(202));
+    CHECK(walk.accept(4,{{0,1,1},0,0},t+milliseconds(202)) && walk.moving(t+milliseconds(203)));
+    CHECK(walk.sample(t+milliseconds(202)).metres==before.metres);
+    CHECK(walk.moving(t+milliseconds(250))&&std::abs(walk.sample(t+milliseconds(250)).metres[2]-.5f)<.001f);
+    CHECK(!walk.moving(t+milliseconds(300))&&walk.sample(t+milliseconds(300)).metres[2]==1.f);
     CHECK(walk.accept(5,{{2,1,1},0,0},t+seconds(1)));
     CHECK(walk.sample(t+seconds(1)).metres[0]==2 && !walk.moving(t+seconds(1)));
     CHECK(!walk.accept(6,{{0,1,1},0,0},t));
+    Track burst;
+    CHECK(burst.accept(1,{{0,0,0},0,0},t));
+    CHECK(burst.accept(2,{{1,0,0},0,0},t+milliseconds(100)));
+    CHECK(burst.accept(3,{{1,0,0},0,0},t+milliseconds(102))); // duplicate target, newer sequence
+    CHECK(burst.sequence()==3&&burst.moving(t+milliseconds(150))&&std::abs(burst.sample(t+milliseconds(150)).metres[0]-.5f)<.001f);
+    CHECK(!burst.accept(4,{{2,0,0},0,0},t+milliseconds(101))); // receipt clock, not old blend clock
+    CHECK(burst.accept(4,{{2,0,0},0,0},t+milliseconds(103)));
+    CHECK(std::abs(burst.sample(t+milliseconds(153)).metres[0]-1.015f)<.001f); // retains 100 ms cadence, not 60 ms
+    CHECK(burst.accept(5,{{2,0,0},tau/4,0},t+milliseconds(154))&&burst.moving(t+milliseconds(155))); // yaw-only new target still settling displacement
+    CHECK(burst.accept(6,{{10,0,0},0,0},t+milliseconds(156))&&!burst.moving(t+milliseconds(157))); // actual teleport snaps
+    CHECK(burst.sample(t+milliseconds(157)).metres[0]==10.f);
     return 0;
 }

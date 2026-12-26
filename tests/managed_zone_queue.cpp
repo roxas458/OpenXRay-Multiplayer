@@ -18,5 +18,10 @@ int main(){
     q.clear();assert(!q.pending()&&!q.push(third,41));
     third.bone=1;assert(!valid(third));third.bone=0;third.order=0;assert(!valid(third));third.order=4;
     third.type=static_cast<Kind>(5);assert(!valid(third));third.type=Kind::light_burn;
-    third.power=.01f;assert(!valid(third));third.power=std::numeric_limits<float>::quiet_NaN();assert(!valid(third));
+    third.power=.01f;assert(!valid(third));third.secondary=true;assert(valid(third));
+    third.power=.0005f;assert(valid(third));third.power=0.f;assert(!valid(third));
+    third.power=-.001f;assert(!valid(third));third.power=std::numeric_limits<float>::quiet_NaN();assert(!valid(third));
+    third.power=.0005f;third.serial=4;assert(q.push(third,41)&&!q.push(third,41));
+    third.secondary=false;assert(!valid(third));const auto secondary_batch=q.take(41,42);
+    assert(secondary_batch&&secondary_batch->count==1&&secondary_batch->hits[0].secondary&&secondary_batch->hits[0].power==.0005f);
 }

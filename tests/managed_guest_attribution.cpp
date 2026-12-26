@@ -72,6 +72,37 @@ int main(){
     ga::Snapshot native_terminal{context,{{1,member->player(),target,.1f,0.f,false}}};auto terminal_bytes=ga::encode(native_terminal);
     const auto terminal=ga::decode(terminal_bytes.data(),terminal_bytes.size());
     CHECK(terminal&&terminal->entries.front()==native_terminal.entries.front());
+    CHECK(terminal_bytes[4]==1&&ga::encode(*terminal)==terminal_bytes&&!terminal->entries.front().death);
+    // A real canonical corpse readback is -1 with both original stock death
+    // clocks. V2 can mix legacy unknown and positively witnessed deaths.
+    ga::Snapshot witnessed{context,{*first,native_terminal.entries.front()}};
+    witnessed.entries.back().ordinal=2;
+    witnessed.entries.back().after=-1.f;
+    witnessed.entries.back().death=ga::NativeDeath{123456789,68012};
+    auto witness_bytes=ga::encode(witnessed);
+    CHECK(witness_bytes.size()==ga::header_size+2*ga::death_row_size+ga::checksum_size&&witness_bytes[4]==2);
+    auto observed=ga::decode(witness_bytes.data(),witness_bytes.size());
+    CHECK(observed&&observed->entries==witnessed.entries&&!observed->entries.front().death&&ga::encode(*observed)==witness_bytes);
+    auto invalid=witnessed;invalid.entries.back().death->level_time=0;CHECK(ga::encode(invalid).empty());
+    invalid=witnessed;invalid.entries.back().alive=true;CHECK(ga::encode(invalid).empty());
+    invalid=witnessed;invalid.entries.back().after=.1f;CHECK(ga::encode(invalid).empty());
+    auto corrupt=witness_bytes;
+    const auto refresh_checksum=[](ga::Bytes& b){const auto checksum=ga::detail::checksum(b.data(),b.size()-ga::checksum_size);for(unsigned n=0;n<8;++n)b[b.size()-ga::checksum_size+n]=static_cast<std::uint8_t>(checksum>>(8*n));};
+    corrupt[ga::header_size+ga::row_size+1]=1;refresh_checksum(corrupt); // unknown first row must have zero payload
+    CHECK(!ga::decode(corrupt.data(),corrupt.size()));
+    corrupt=witness_bytes;corrupt[ga::header_size+ga::death_row_size+ga::row_size]=0;refresh_checksum(corrupt); // no flag can hide real clocks
+    CHECK(!ga::decode(corrupt.data(),corrupt.size()));
+    lifetime::Owner death_lease,death_role,death_child,death_tx;
+    ga::Source death_source{death_lease.mark(),death_role.mark(),death_child.mark(),1,death_tx.mark()};
+    ga::Ledger death_ledger;
+    auto final_attempt=death_ledger.begin(context,*member,death_source,target,.4f);
+    CHECK(final_attempt&&death_ledger.enter_native_mutation(*final_attempt,*member,death_source,target,.4f));
+    CHECK(!death_ledger.commit(*final_attempt,context,death_source,target,0.f,false)); // no new legacy unknown death
+    CHECK(!death_ledger.commit(*final_attempt,context,death_source,target,-1.f,false)); // no naked terminal HP
+    const auto final_death=death_ledger.commit(*final_attempt,context,death_source,target,-1.f,false,witnessed.entries.back().death);
+    CHECK(final_death&&final_death->death==witnessed.entries.back().death);
+    const auto saved_death=death_ledger.writer(context);CHECK(saved_death&&saved_death->at(4)==2);
+    death_ledger.begin_native_load();CHECK(death_ledger.restore(ga::inspect_root(prior.data(),prior.size()),context)&&death_ledger.writer(context)==exact);
     ga::Snapshot full{context,{}};full.entries.reserve(ga::capacity);
     for(std::size_t i=0;i<ga::capacity;++i){auto row=*first;row.ordinal=i+1;full.entries.push_back(row);}
     ledger.begin_native_load();CHECK(ledger.restore({ga::Load::present,std::move(full)},context));

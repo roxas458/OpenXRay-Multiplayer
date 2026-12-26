@@ -537,7 +537,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                 shape=stock_script_shape::review(GEnv.ScriptEngine->lua(),n.action,n.info.empty()?
                     stock_script_shape::Role::direct_info_action:stock_script_shape::Role::root_action);
             const bool direct_info=shape&&shape->info_give&&!shape->required&&!shape->debit&&!shape->credit&&
-                (!shape->money_transfer||shape->money)&&!shape->to_contact&&!shape->minimum_money&&!shape->info_test&&!shape->absent&&!shape->community_test&&n.info.empty()&&
+                (!shape->money_transfer||shape->money)&&(!shape->to_contact||shape->money_transfer)&&!shape->minimum_money&&!shape->info_test&&!shape->absent&&!shape->community_test&&n.info.empty()&&
                 (!shape->money||(!shape->info_give->returned&&n.next.empty()));
             const auto& info=direct_info?shape->info_give->id:n.info;
             if(!info.empty()){

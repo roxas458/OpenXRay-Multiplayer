@@ -53,7 +53,8 @@ struct ItemPayment{
 // call, separately identified from an XML <give_info>. The reviewed local
 // literal must match the canonical transition; never inject it into the graph.
 // A terminal direct (not returned) call may precede just one actual credit
-// from the exact same original callback, proven by the existing reward gate.
+// or conserved NPC fee from the exact same original callback, proven by
+// the existing money gate.
 struct InfoAction{
     std::string action,info;bool returned{};
     bool operator==(const InfoAction& b)const{return std::tie(action,info,returned)==std::tie(b.action,b.info,b.returned);}
@@ -108,7 +109,7 @@ inline bool valid(const Definition& d){
     if(d.reward&&((d.kind!=Kind::finish&&!d.reward->to_contact)||(d.reward->from_contact&&d.reward->to_contact)||
                   !id(d.reward->action)||!d.reward->amount||d.reward->amount>20000u))return false;
     if(d.info_action&&(d.item_payment||!id(d.info_action->action)||d.info_action->info!=d.give_info||
-       (d.reward&&(d.info_action->returned||d.kind!=Kind::finish||d.reward->to_contact||d.reward->action!=d.info_action->action))))return false;
+       (d.reward&&(d.info_action->returned||(!d.reward->to_contact&&d.kind!=Kind::finish)||d.reward->action!=d.info_action->action))))return false;
     if(d.item_payment){const auto& p=*d.item_payment;
         if((d.reward&&(d.kind!=Kind::finish||d.reward->to_contact||d.reward->action!=p.action))||
            !id(p.action)||!p.npc_entity||!handoff_supply(p.plan.kind)||p.plan.count!=1||
@@ -215,7 +216,7 @@ inline std::optional<std::set<personal::Kind>> verified_supply_kinds(const Bag& 
 // displayed money value. Unknown custody, unknown finite status, or a stale
 // mismatch is not a negative answer and must never unlock a paid branch.
 inline std::optional<bool> verified_money_at_least(const Bag& bag,std::optional<std::uint32_t> wallet,std::uint32_t threshold){
-    if(!threshold||!wallet||!verified_supply_bag(bag)||*wallet!=bag.money)return {};
+    if(!threshold||threshold>20000u||!wallet||!verified_supply_bag(bag)||*wallet!=bag.money)return {};
     return *wallet>=threshold;
 }
 struct NpcBalance {

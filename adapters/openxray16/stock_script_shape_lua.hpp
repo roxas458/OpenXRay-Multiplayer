@@ -18,7 +18,9 @@
 namespace oxrmp::stock_script_shape {
 enum class Supply {medkit,bandage,antirad,bread,sausage,tin};
 inline constexpr std::array supplies{Supply::medkit,Supply::bandage,Supply::antirad,Supply::bread,Supply::sausage,Supply::tin};
-inline constexpr std::array money_amounts{100u,200u,300u,500u,700u,1000u,1500u,2000u,2500u,3000u,3500u,4000u,5000u,7500u,10000u,15000u,20000u};
+// Prior exact templates remain a conservative fallback if a numeric
+// constant pool (rather than an immediate integer) is present.
+inline constexpr std::array legacy_money_literals{100u,200u,300u,500u,700u,1000u,1500u,2000u,2500u,3000u,3500u,4000u,5000u,7500u,10000u,15000u,20000u};
 inline constexpr std::string_view section(Supply x)noexcept{
     switch(x){
     case Supply::medkit:return "medkit";case Supply::bandage:return "bandage";case Supply::antirad:return "antirad";
@@ -69,9 +71,25 @@ inline bool number(const Raw& raw,std::size_t& pos,std::uint32_t& out,std::size_
         if(!(b&128u))return !i||b!=0;
     }return false;
 }
+inline std::vector<std::uint32_t> money_literal_candidates(const Raw& raw,std::size_t p,std::size_t end,std::uint32_t count,bool big_endian){
+    // LuaJIT bytecode words are 32-bit; an AD instruction's D occupies
+    // bits 16..31 (KSHORT is a signed immediate). Extract every bounded
+    // *candidate*, not an instruction classification. Other operands can
+    // happen to look like amounts: no candidate is an effect until the
+    // COMPLETE locally regenerated prototype matches exactly below.
+    if(count>64||p>end||end>raw.n||end>raw.bytes.size()||count>(end-p)/4)return {};
+    std::vector<std::uint32_t> out;
+    for(std::uint32_t i=0;i<count;++i){
+        const auto* word=raw.bytes.data()+p+std::size_t(i)*4;
+        const auto candidate=big_endian?(std::uint32_t(word[0])<<8)|word[1]:std::uint32_t(word[2])|(std::uint32_t(word[3])<<8);
+        if(candidate&&candidate<=20000u&&std::find(out.begin(),out.end(),candidate)==out.end())out.push_back(candidate);
+    }
+    return out;
+}
 struct Code {
     std::vector<unsigned char> exact;unsigned params{};
     std::vector<std::string> string_constants; // only an exact all-string leaf constant stream
+    std::vector<std::uint32_t> money_literals; // host-local bounded candidates, never a peer amount
 };
 inline bool bounded_info_id(std::string_view s)noexcept{
     // Match stock symbolic flag characters; reserve room for the precise
@@ -123,6 +141,12 @@ inline std::optional<Code> normalized(const Raw& raw){
     result.exact.insert(result.exact.end(),raw.bytes.begin()+begin,raw.bytes.begin()+prefix);
     result.exact.insert(result.exact.end(),raw.bytes.begin()+p,raw.bytes.begin()+end-debug);
     result.string_constants=pure_strings(raw,p+std::size_t(bc)*4,end-debug,gc,num);
+    result.money_literals=money_literal_candidates(raw,p,end-debug,bc,(flags&1u)!=0);
+    // No generic numeric-constant decoder. Preserve previously supported
+    // closed templates for those prototypes with a numeric pool. New exact
+    // immediate integer candidates cover all bounded original short literals.
+    if(num)for(const auto amount:legacy_money_literals)
+        if(std::find(result.money_literals.begin(),result.money_literals.end(),amount)==result.money_literals.end())result.money_literals.push_back(amount);
     return result;
 }
 inline bool identifier(std::string_view s)noexcept{
@@ -223,7 +247,7 @@ inline std::optional<Plan> review(lua_State* vm,std::string_view callback,Role r
             // CScriptGameObject::Money, i.e. first speaker's native get_money.
             // Compare exact local dumped prototypes, never run the callback.
             // Both written forms mean the same inclusive unsigned threshold.
-            for(const auto n:money_amounts){
+            for(const auto n:actual->money_literals){
                 const auto v=std::to_string(n);
                 if(detail::matches(scratch.vm,*actual,"return a:money() >= "+v)||
                    detail::matches(scratch.vm,*actual,"return "+v+" <= a:money()")){
@@ -244,20 +268,22 @@ inline std::optional<Plan> review(lua_State* vm,std::string_view callback,Role r
                     Plan info{};info.info_give=InfoGive{id,returned};return info;
                 }
                 // The exact same action-only terminal callback may credit
-                // the member AFTER the one canonical flag. Native task
-                // completion, real wallet/counterparty, and one-shot receipt
-                // are independently required. Never add this shape to XML
-                // give_info, accept a reversed order, or run the callback.
+                // the member or pay the same NPC AFTER the one canonical
+                // flag. Native task state, real wallet/counterparty, and
+                // one-shot receipt are independently required. Never add
+                // this shape to XML give_info, reverse the order or run Lua.
                 if(role!=Role::direct_info_action)continue;
                 const bool transfer=actual->params>=2&&std::find(actual->string_constants.begin(),actual->string_constants.end(),"transfer_money")!=actual->string_constants.end();
                 const bool mint=std::find(actual->string_constants.begin(),actual->string_constants.end(),"give_money")!=actual->string_constants.end();
                 if(!transfer&&!mint)continue;
                 const auto info_then_reward=body+"; ";
-                for(const auto amount:money_amounts){
+                for(const auto amount:actual->money_literals){
                     const auto v=std::to_string(amount);
                     const bool transferred=transfer&&detail::matches(scratch.vm,*actual,info_then_reward+"b:transfer_money("+v+",a)");
-                    if(transferred||(mint&&detail::matches(scratch.vm,*actual,info_then_reward+"a:give_money("+v+")"))){
-                        Plan info{};info.info_give=InfoGive{id,false};info.money=amount;info.money_transfer=transferred;return info;
+                    const bool charged=!transferred&&transfer&&detail::matches(scratch.vm,*actual,info_then_reward+"a:transfer_money("+v+",b)");
+                    if(transferred||charged||(mint&&detail::matches(scratch.vm,*actual,info_then_reward+"a:give_money("+v+")"))){
+                        Plan info{};info.info_give=InfoGive{id,false};info.money=amount;
+                        info.money_transfer=transferred||charged;info.to_contact=charged;return info;
                     }
                 }
             }
@@ -270,9 +296,10 @@ inline std::optional<Plan> review(lua_State* vm,std::string_view callback,Role r
             if(detail::matches(scratch.vm,*actual,detail::transfer(k,"b","a")))return Plan{{},{},k,0,false};
             for(const auto reward:supplies)if(k!=reward&&detail::matches(scratch.vm,*actual,detail::transfer(k,"a","b")+"; "+detail::transfer(reward,"b","a")))return Plan{{},k,reward,0,false};
         }
-        // Recognize a bounded set of exact direct native reward patterns;
-        // the transaction provider MUST prove persistent currency separately.
-        for(const auto n:money_amounts){
+        // Recognize exact direct native money patterns with bounded integer
+        // literals from this prototype; not a hardcoded price list. The
+        // transaction provider MUST prove persistent currency separately.
+        for(const auto n:actual->money_literals){
             const auto v=std::to_string(n);
             if(detail::matches(scratch.vm,*actual,"b:transfer_money("+v+",a)"))return Plan{{},{},{},n,true};
             if(detail::matches(scratch.vm,*actual,"a:transfer_money("+v+",b)"))return Plan{{},{},{},n,true,true};
@@ -290,7 +317,7 @@ inline std::optional<Plan> review(lua_State* vm,std::string_view callback,Role r
             if(k!=Supply::medkit&&k!=Supply::bandage)continue;
             if(!mentions(section(k)))continue;
             const auto item_then_reward=detail::transfer(k,"a","b")+"; ";
-            for(const auto n:money_amounts){
+            for(const auto n:actual->money_literals){
                 const auto v=std::to_string(n);
                 if(mentions("transfer_money")&&detail::matches(scratch.vm,*actual,item_then_reward+"b:transfer_money("+v+",a)"))return Plan{{},k,{},n,true};
                 if(mentions("give_money")&&detail::matches(scratch.vm,*actual,item_then_reward+"a:give_money("+v+")"))return Plan{{},k,{},n,false};

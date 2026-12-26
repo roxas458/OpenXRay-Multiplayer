@@ -63,11 +63,12 @@ std::optional<Source> owned_shape(CCustomZone& zone){
     return Source{zone.ID(),addr(&zone),addr(entity),rev,{}, {x.i.x,x.i.y,x.i.z,x.j.x,x.j.y,x.j.z,x.k.x,x.k.y,x.k.z,x.c.x,x.c.y,x.c.z,
         s.P.x,s.P.y,s.P.z,s.R,bound.P.x,bound.P.y,bound.P.z,bound.R,radius}};
 }
-std::optional<Source> proof(CCustomZone& zone){
-    if(zone.ZoneState()!=CCustomZone::eZoneStateBlowout)return {};
+std::optional<Source> proof(CCustomZone& zone,bool secondary){
+    if(!secondary&&zone.ZoneState()!=CCustomZone::eZoneStateBlowout)return {};
     auto source=owned_shape(zone);if(!source)return {};
     auto* m=static_cast<CMosquitoBald*>(&zone);StockPulse phase;
-    if(!m->OXRMP_ManagedBlowout(Device.dwFrame,phase)||phase.type!=u16(zone.GetHitType()))return {};
+    const bool witnessed=secondary?m->OXRMP_ManagedSecondaryPulse(Device.dwFrame,phase):m->OXRMP_ManagedBlowout(Device.dwFrame,phase);
+    if(!witnessed||phase.secondary!=secondary||phase.state!=u8(zone.ZoneState())||phase.type!=u16(zone.GetHitType()))return {};
     const auto& c=phase.config;if(!std::isfinite(c[0])||c[0]<=0.f||c[0]>1000.f||!std::isfinite(c[1])||c[1]<0.f||
         !std::isfinite(c[2])||c[2]<=0.f||c[2]>1000.f||!std::isfinite(c[3])||c[3]<0.f)return {};
     source->phase=phase;return source;
@@ -85,7 +86,7 @@ bool deliver(const Pulse& p){
     if(!allowed()||p.frame!=Device.dwFrame||!same_frame(p)||serial==UINT64_MAX)return true;
     auto* zone=smart_cast<CMosquitoBald*>(Level().Objects.net_Find(p.source.id));
     if(!zone||addr(static_cast<CCustomZone*>(zone))!=p.source.object)return true;
-    const auto live=proof(*zone);if(!live||!p.source.same(*live))return true;
+    const auto live=proof(*zone,p.source.phase.secondary);if(!live||!p.source.same(*live))return true;
     bool inspected=false;
     const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
         const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
@@ -95,26 +96,32 @@ bool deliver(const Pulse& p){
            !guest.Visual()||!guest.GetCForm()||!same_frame(p))return;
         auto* current_zone=smart_cast<CMosquitoBald*>(Level().Objects.net_Find(p.source.id));
         if(!current_zone||addr(static_cast<CCustomZone*>(current_zone))!=p.source.object)return;
-        const auto verified=proof(*current_zone);if(!verified||!p.source.same(*verified))return;
+        const auto verified=proof(*current_zone,p.source.phase.secondary);if(!verified||!p.source.same(*verified))return;
         const auto radius=guest.Radius();if(!std::isfinite(radius)||radius<=0.f||(live->phase.ignore_small&&radius<SMALL_OBJECT_RADIUS))return;
-        // Exact original stock CCustomZone::feel_touch_contact uses actual
-        // CCF_Shape::Contact and Actor::feel_touch_on_contact (restrictor
-        // center sphere). It only reads geometry; no stock touch insertion.
-        if(!current_zone->feel_touch_contact(const_cast<CActor*>(&guest))||!native_guest_host_runtime::managed_zone_ready(guest,pose,solved.step))return;
+        // Both actual stock lanes obey the nearest sphere, deny list, actual
+        // CCF_Shape/Actor contact and absence of an ordinary enrolled row.
+        // No duplicate ordinary callbacks or private stock touch insertion.
+        if(!current_zone->OXRMP_ManagedTouch(const_cast<CActor&>(guest))||
+           !native_guest_host_runtime::managed_zone_ready(guest,pose,solved.step))return;
         zone=smart_cast<CMosquitoBald*>(Level().Objects.net_Find(p.source.id));
         if(!zone||addr(static_cast<CCustomZone*>(zone))!=p.source.object)return;
-        const auto ready_source=proof(*zone);if(!ready_source||!p.source.same(*ready_source))return;
+        const auto ready_source=proof(*zone,p.source.phase.secondary);if(!ready_source||!p.source.same(*ready_source))return;
         Fvector direction{};float power{},impulse{};
-        // Shared original CMosquitoBald::Affect computation; one real pulse,
-        // actual installed Power/attenuation/radius and stock native direction.
-        if(!zone->OXRMP_PrimaryHit(const_cast<CActor&>(guest),direction,power,impulse)||!std::isfinite(power)||power<=.01f||power>1000.f||
+        // Same original computation for that actual witnessed stock lane:
+        // primary Power or secondary configured power * RelativePower.
+        const bool secondary=p.source.phase.secondary;
+        const bool calculated=secondary?zone->OXRMP_SecondaryHit(const_cast<CActor&>(guest),direction,power,impulse):
+            zone->OXRMP_PrimaryHit(const_cast<CActor&>(guest),direction,power,impulse);
+        // Original primary threshold is .01. Actual secondary positive
+        // sub-threshold pulses are real damage, never a periodic guess.
+        if(!calculated||!std::isfinite(power)||power<=(secondary?0.f:.01f)||power>1000.f||
            !std::isfinite(impulse)||impulse<0.f||!_valid(direction)||!fsimilar(direction.square_magnitude(),1.f,EPS_L))return;
         zone=smart_cast<CMosquitoBald*>(Level().Objects.net_Find(p.source.id));
         if(!zone||addr(static_cast<CCustomZone*>(zone))!=p.source.object)return;
-        const auto still=proof(*zone);if(!still||!p.source.same(*still)||!same_frame(p))return;
+        const auto still=proof(*zone,p.source.phase.secondary);if(!still||!p.source.same(*still)||!same_frame(p))return;
         // No physics impulse, ordinary event, sound or particle. The native
         // condition owner applies the original supported HP/power portion.
-        (void)native_guest_host_runtime::record_managed_zone(guest,pose,solved.step,++serial,*zone,zone->GetHitType(),u16(0),power,direction);
+        (void)native_guest_host_runtime::record_managed_zone(guest,pose,solved.step,++serial,*zone,zone->GetHitType(),u16(0),power,direction,secondary);
     });
     return inspected||current;
 }
@@ -175,12 +182,12 @@ bool active_contact(CCustomZone& zone) noexcept{
     (void)zone;return false;
 #endif
 }
-void pulse(CCustomZone& zone) noexcept{
+static void capture_pulse(CCustomZone& zone,bool secondary) noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
         if(!hint_current())return;prune();
         const auto step=physics_world()->StepsNum();if(!step||step<hint->step||seen_count==capacity)return;
-        const auto source=proof(zone);if(!source)return;
+        const auto source=proof(zone,secondary);if(!source)return;
         for(std::size_t i=0;i<seen_count;++i)if(seen[i]==source->id)return;
         seen[seen_count++]=source->id;
         for(auto& slot:pending)if(!slot){
@@ -193,9 +200,11 @@ void pulse(CCustomZone& zone) noexcept{
         }
     }catch(...){}
 #else
-    (void)zone;
+    (void)zone;(void)secondary;
 #endif
 }
+void pulse(CCustomZone& zone) noexcept{capture_pulse(zone,false);}
+void secondary_pulse(CCustomZone& zone) noexcept{capture_pulse(zone,true);}
 void refresh_owner_frame() noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{

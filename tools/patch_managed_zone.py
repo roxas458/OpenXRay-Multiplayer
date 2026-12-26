@@ -1,4 +1,4 @@
-"""One stock primary anomaly pulse, no ordinary private Feel::Touch enrollment."""
+"""Exact original primary/secondary anomaly callbacks, no private Feel::Touch enrollment."""
 def edits(engine,prior):
     zone=engine/'src/xrGame/CustomZone.cpp'
     mosquito=engine/'src/xrGame/MosquitoBald.cpp'
@@ -41,6 +41,47 @@ def edits(engine,prior):
         PlayHitParticles(pGameObject);
     }
 }'''
+    secondary=b'''void CMosquitoBald::UpdateSecondaryHit()
+{
+    if (m_dwAffectFrameNum == Device.dwFrame)
+        return;
+
+    m_dwAffectFrameNum = Device.dwFrame;
+    if (Device.dwPrecacheFrame)
+        return;
+
+    for (auto it = m_ObjectInfoMap.begin(); m_ObjectInfoMap.end() != it; ++it)
+    {
+        if (!(*it).object->getDestroy())
+        {
+            CPhysicsShellHolder* pGameObject = smart_cast<CPhysicsShellHolder*>((&(*it))->object);
+            if (!pGameObject)
+                return;
+
+            if ((&(*it))->zone_ignore)
+                return;
+            Fvector P;
+            XFORM().transform_tiny(P, GetCForm()->getSphere().P);
+
+            Fvector hit_dir;
+            hit_dir.set(::Random.randF(-.5f, .5f), ::Random.randF(.0f, 1.f), ::Random.randF(-.5f, .5f));
+            hit_dir.normalize();
+
+            Fvector position_in_bone_space;
+
+            VERIFY(!pGameObject->getDestroy());
+
+            float dist = pGameObject->Position().distance_to(P) - pGameObject->Radius();
+            float power = m_fSecondaryHitPower * RelativePower(dist > 0.f ? dist : 0.f, Radius());
+            if (power < 0.0f)
+                return;
+
+            float impulse = m_fHitImpulseScale * power * pGameObject->GetMass();
+            position_in_bone_space.set(0.f, 0.f, 0.f);
+            CreateHit(pGameObject->ID(), ID(), hit_dir, power, 0, position_in_bone_space, impulse, m_eHitTypeBlowout);
+        }
+    }
+}'''
     return {
         header:patch(header,[(b'#include "CustomZone.h"',b'#include "CustomZone.h"\n#include "managed_zone_hooks.hpp"\nclass CPhysicsShellHolder;'),
             (b'    virtual void Affect(SZoneObjectInfo* O);',b'''    virtual void Affect(SZoneObjectInfo* O);
@@ -48,7 +89,15 @@ def edits(engine,prior):
     // exact condition receipt, never stock events, impulses, particles or map.
     bool OXRMP_PrimaryHit(CPhysicsShellHolder& target, Fvector& hit_dir, float& power, float& impulse);
     bool OXRMP_ManagedBlowout(u32 frame, oxrmp::managed_zone_native::StockPulse& pulse) const;
-    bool OXRMP_ManagedActiveContact(CActor& target);''')]),
+    bool OXRMP_ManagedActiveContact(CActor& target);
+    bool OXRMP_ManagedTouch(CActor& target);
+    bool OXRMP_SecondaryHit(CPhysicsShellHolder& target,Fvector& hit_dir,float& power,float& impulse);
+    bool OXRMP_ManagedSecondaryPulse(u32 frame,oxrmp::managed_zone_native::StockPulse& pulse) const;'''),(b'    bool m_bLastBlowoutUpdate;',b'''    bool m_bLastBlowoutUpdate;
+    // Local witness minted only after the actual stock secondary loop returns
+    // normally. It is not a timer, network state or serialized grant.
+    u32 m_oxrmp_secondary_frame{};
+    u32 m_oxrmp_secondary_time{};
+    bool m_oxrmp_secondary_completed{};''')]),
         zone:patch(zone,[(b'#include "CustomZone.h"',b'#include "CustomZone.h"\n#include "managed_zone_hooks.hpp"'),
             (b'''        if (eZoneStateIdle == m_eZoneState)
             CheckForAwaking();''',b'''        // Stock contact census starts fresh every schedule pass. The
@@ -76,12 +125,12 @@ void CCustomZone::UpdateBlowout()''',b'''        if (!(*it).object->getDestroy()
 void CCustomZone::UpdateBlowout()''')]),
         mosquito:patch(mosquito,[(b'#include "PhysicsShellHolder.h"',b'#include "PhysicsShellHolder.h"\n#include "Actor.h"\n#include <algorithm>\n#include <cmath>'),(affect,b'''bool CMosquitoBald::OXRMP_ManagedActiveContact(CActor& target)
 {
-    // Do not awaken the broader moving, scripted, one-shot, artefact-spawning
-    // or secondary-hit behavior with a protected target. Exact type/ALife and
-    // current solved owner are checked by the separate native bridge.
+    // Do not awaken moving, scripted, one-shot or artefact-spawning
+    // behavior. Exact type/ALife and current solved owner are checked by
+    // the separate native bridge.
     if (!IsEnabled() || m_owner_id != u32(-1) || Device.dwPrecacheFrame ||
-        m_bBlowoutOnce || (m_zone_flags.test(eUseSecondaryHit) || m_zone_flags.test(eSpawnBlowoutArtefacts) || m_zone_flags.test(eUseOnOffTime)) ||
-        !target.g_Alive() || target.getDestroy() || !target.getReady() || target.H_Parent())
+        m_bBlowoutOnce || m_zone_flags.test(eSpawnBlowoutArtefacts) ||
+        m_zone_flags.test(eUseOnOffTime))
         return false;
     // Only the installed primary recipe which the existing condition lane
     // can subsequently recognize (the real finite stock explosion interval).
@@ -92,6 +141,9 @@ void CCustomZone::UpdateBlowout()''')]),
         m_StateTime[eZoneStateAwaking] < 0 || m_StateTime[eZoneStateBlowout] <= 0 ||
         m_StateTime[eZoneStateAccumulate] < 0 || m_dwBlowoutExplosionTime >= u32(m_StateTime[eZoneStateBlowout]))
         return false;
+    if (m_zone_flags.test(eUseSecondaryHit) && (!std::isfinite(m_fSecondaryHitPower) ||
+        m_fSecondaryHitPower < 0.f || m_fSecondaryHitPower > 1000.f))
+        return false;
     switch (m_eHitTypeBlowout)
     {
     case ALife::eHitTypeBurn:
@@ -100,6 +152,14 @@ void CCustomZone::UpdateBlowout()''')]),
     case ALife::eHitTypeShock: break;
     default: return false;
     }
+    return OXRMP_ManagedTouch(target);
+}
+
+bool CMosquitoBald::OXRMP_ManagedTouch(CActor& target)
+{
+    if (!IsEnabled() || !target.g_Alive() || target.getDestroy() ||
+        !target.getReady() || target.H_Parent())
+        return false;
     const float radius = target.Radius();
     if (!std::isfinite(radius) || radius <= 0.f ||
         (m_zone_flags.test(eIgnoreSmall) && radius < SMALL_OBJECT_RADIUS))
@@ -126,6 +186,7 @@ void CCustomZone::UpdateBlowout()''')]),
 bool CMosquitoBald::OXRMP_ManagedBlowout(u32 frame, oxrmp::managed_zone_native::StockPulse& pulse) const
 {
     if (m_dwAffectFrameNum != frame || Device.dwFrame != frame || Device.dwPrecacheFrame ||
+        (m_oxrmp_secondary_completed && m_oxrmp_secondary_frame == frame && m_oxrmp_secondary_time == Device.dwTimeGlobal) ||
         m_eZoneState != eZoneStateBlowout || m_owner_id != u32(-1) ||
         m_iPreviousStateTime < 0 || m_iStateTime <= m_iPreviousStateTime ||
         m_dwBlowoutExplosionTime < u32(m_iPreviousStateTime) || m_dwBlowoutExplosionTime >= u32(m_iStateTime))
@@ -140,7 +201,31 @@ bool CMosquitoBald::OXRMP_ManagedBlowout(u32 frame, oxrmp::managed_zone_native::
     default: return false;
     }
     pulse = {u32(m_iPreviousStateTime), u32(m_iStateTime), m_dwBlowoutExplosionTime, u16(m_eHitTypeBlowout),
-        !!m_zone_flags.test(eIgnoreSmall), {m_fMaxPower, m_fAttenuation, m_fEffectiveRadius, m_fHitImpulseScale}};
+        !!m_zone_flags.test(eIgnoreSmall), {m_fMaxPower, m_fAttenuation, m_fEffectiveRadius, m_fHitImpulseScale}, false, u8(m_eZoneState)};
+    return true;
+}
+
+bool CMosquitoBald::OXRMP_ManagedSecondaryPulse(u32 frame,oxrmp::managed_zone_native::StockPulse& pulse) const
+{
+    // Only the real completed stock workload callback minted this witness.
+    // A prior primary pulse blocks secondary at the ORIGINAL shared gate.
+    if (!m_oxrmp_secondary_completed || m_oxrmp_secondary_frame != frame ||
+        m_oxrmp_secondary_time != Device.dwTimeGlobal || m_dwAffectFrameNum != frame ||
+        Device.dwFrame != frame || Device.dwPrecacheFrame || m_owner_id != u32(-1) ||
+        !m_zone_flags.test(eUseSecondaryHit) || m_iPreviousStateTime < 0 || m_iStateTime < m_iPreviousStateTime ||
+        (m_eZoneState != eZoneStateAwaking && m_eZoneState != eZoneStateBlowout && m_eZoneState != eZoneStateAccumulate))
+        return false;
+    switch (m_eHitTypeBlowout)
+    {
+    case ALife::eHitTypeBurn:
+    case ALife::eHitTypeLightBurn:
+    case ALife::eHitTypeChemicalBurn:
+    case ALife::eHitTypeShock: break;
+    default: return false;
+    }
+    pulse = {u32(m_iPreviousStateTime), u32(m_iStateTime), m_dwBlowoutExplosionTime, u16(m_eHitTypeBlowout),
+        !!m_zone_flags.test(eIgnoreSmall), {m_fSecondaryHitPower, m_fAttenuation, m_fEffectiveRadius, m_fHitImpulseScale},
+        true, u8(m_eZoneState)};
     return true;
 }
 
@@ -175,5 +260,61 @@ void CMosquitoBald::Affect(SZoneObjectInfo* O)
         CreateHit(pGameObject->ID(), ID(), hit_dir, power, 0, position_in_bone_space, impulse, m_eHitTypeBlowout);
         PlayHitParticles(pGameObject);
     }
+}'''),
+            (b'void CMosquitoBald::Load(LPCSTR section) { inherited::Load(section); }',
+             b'void CMosquitoBald::Load(LPCSTR section) { m_oxrmp_secondary_completed=false; inherited::Load(section); }'),
+            (secondary,b'''bool CMosquitoBald::OXRMP_SecondaryHit(CPhysicsShellHolder& target,Fvector& hit_dir,float& power,float& impulse)
+{
+    Fvector P;
+    XFORM().transform_tiny(P, GetCForm()->getSphere().P);
+    hit_dir.set(::Random.randF(-.5f, .5f), ::Random.randF(.0f, 1.f), ::Random.randF(-.5f, .5f));
+    hit_dir.normalize();
+    VERIFY(!target.getDestroy());
+    float dist = target.Position().distance_to(P) - target.Radius();
+    power = m_fSecondaryHitPower * RelativePower(dist > 0.f ? dist : 0.f, Radius());
+    if (power < 0.0f)
+        return false;
+    impulse = m_fHitImpulseScale * power * target.GetMass();
+    return true;
+}
+
+void CMosquitoBald::UpdateSecondaryHit()
+{
+    if (m_dwAffectFrameNum == Device.dwFrame)
+        return;
+
+    m_dwAffectFrameNum = Device.dwFrame;
+    m_oxrmp_secondary_completed = false;
+    if (Device.dwPrecacheFrame)
+        return;
+
+    for (auto it = m_ObjectInfoMap.begin(); m_ObjectInfoMap.end() != it; ++it)
+    {
+        if (!(*it).object->getDestroy())
+        {
+            CPhysicsShellHolder* pGameObject = smart_cast<CPhysicsShellHolder*>((&(*it))->object);
+            if (!pGameObject)
+                return;
+
+            if ((&(*it))->zone_ignore)
+                return;
+
+            Fvector hit_dir;
+            float power, impulse;
+            // Keep the original secondary calculation, normal object order,
+            // early return and ordinary stock event exactly as before.
+            if (!OXRMP_SecondaryHit(*pGameObject,hit_dir,power,impulse))
+                return;
+            Fvector position_in_bone_space;
+            position_in_bone_space.set(0.f, 0.f, 0.f);
+            CreateHit(pGameObject->ID(), ID(), hit_dir, power, 0, position_in_bone_space, impulse, m_eHitTypeBlowout);
+        }
+    }
+    // A real normal completion (possibly an empty ordinary census) and
+    // its original frame gate are the only source of a private secondary hit.
+    m_oxrmp_secondary_frame=Device.dwFrame;
+    m_oxrmp_secondary_time=Device.dwTimeGlobal;
+    m_oxrmp_secondary_completed=true;
+    oxrmp::managed_zone_native::secondary_pulse(*this);
 }''')])
     }

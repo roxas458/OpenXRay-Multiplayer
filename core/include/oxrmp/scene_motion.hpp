@@ -23,24 +23,45 @@ inline bool host_body_visible(const Pose& foot,const std::array<float,3>& eye){
 inline float distance_sq(const Pose& a,const Pose& b){
     float out=0;for(unsigned i=0;i<3;++i){const float d=a.metres[i]-b.metres[i];out+=d*d;}return out;
 }
+inline bool same_pose(const Pose& a,const Pose& b){return a.metres==b.metres&&a.yaw==b.yaw&&a.pitch==b.pitch;}
 // Interpolate actual sampled poses only, never extrapolate authoritative NPCs.
-// A large jump snaps; wraparound turns take the shortest arc. When there is no
-// new sample (paused actor), the visual animation settles to idle by itself.
+// A large jump snaps; wraparound turns take the shortest arc. Packet receipt
+// order and the original render segment have independent clocks: an unchanged
+// newer heartbeat cannot interrupt a still-moving visual segment.
 class Track {
-    Pose from_{},to_{};Clock::time_point at_{};
-    std::uint32_t sequence_{};float blend_=.1f,dx_{},dz_{};bool moving_{};
+    Pose from_{},to_{};Clock::time_point at_{},received_{};
+    std::uint32_t sequence_{};float blend_=.1f,cadence_=.1f,dx_{},dz_{};bool moving_{},cadence_known_{};
     float fraction(Clock::time_point now)const {
         return std::clamp(std::chrono::duration<float>(now-at_).count()/blend_,0.f,1.f);
     }
 public:
     bool accept(std::uint32_t seq,const Pose& next,Clock::time_point now,float max_jump=6.f){
-        if(!seq||seq<=sequence_||(sequence_&&now<at_))return false;
-        const bool continuous=sequence_&&now-at_<std::chrono::milliseconds(650)&&distance_sq(to_,next)<=max_jump*max_jump;
+        if(!seq||seq<=sequence_||(sequence_&&now<received_))return false;
+        const bool current=sequence_&&now-received_<std::chrono::milliseconds(650)&&distance_sq(to_,next)<=max_jump*max_jump;
+        if(current&&same_pose(to_,next)){
+            // Actual unchanged row: retain from/to, gait, original at/blend.
+            // Never fabricate a retransmission or extend network visibility.
+            received_=now;sequence_=seq;return true;
+        }
         const auto prev=sequence_?sample(now):next;
-        dx_=next.metres[0]-to_.metres[0];dz_=next.metres[2]-to_.metres[2];
-        from_=continuous?prev:next;moving_=continuous&&dx_*dx_+dz_*dz_>.0025f;
-        blend_=sequence_?std::clamp(std::chrono::duration<float>(now-at_).count(),.06f,.32f):.1f;
-        to_=next;at_=now;sequence_=seq;return true;
+        const bool continuous=current&&distance_sq(prev,next)<=max_jump*max_jump;
+        if(continuous){
+            // Arrival bursts and coalesced/lost images must not collapse a
+            // normally spaced visual trajectory into a tiny, fast segment.
+            // Only plausible spacing per newer observed sequence tunes it.
+            const auto spacing=std::chrono::duration<float>(now-received_).count()/float(seq-sequence_);
+            if(spacing>=.04f&&spacing<=.32f){
+                const auto bounded=std::clamp(spacing,.06f,.32f);
+                cadence_=cadence_known_?cadence_+.20f*(bounded-cadence_):bounded;cadence_known_=true;
+            }
+        }else{cadence_=.1f;cadence_known_=false;}
+        from_=continuous?prev:next;
+        // Gait belongs to this actual interpolated segment, not to the
+        // previous target's velocity or a newer idle hint. A turn at the
+        // same target can still be settling the prior real displacement.
+        dx_=next.metres[0]-from_.metres[0];dz_=next.metres[2]-from_.metres[2];
+        moving_=continuous&&dx_*dx_+dz_*dz_>.0025f;
+        blend_=cadence_;to_=next;at_=now;received_=now;sequence_=seq;return true;
     }
     Pose sample(Clock::time_point now)const {
         const auto t=fraction(now);Pose p{};

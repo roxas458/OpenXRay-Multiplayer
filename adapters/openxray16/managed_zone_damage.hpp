@@ -9,11 +9,11 @@ namespace oxrmp::managed_zone_damage {
 // host-independent anomaly simulation. Only four actual no-wound stock
 // condition hit domains have the narrow private HP/power provider.
 enum class Kind:std::uint8_t {burn=1,light_burn,chemical_burn,shock};
-struct Impact {std::uint64_t serial{},step{},order{};Kind type{};std::uint16_t bone{};float power{};std::array<float,3> direction{};};
+struct Impact {std::uint64_t serial{},step{},order{};Kind type{};std::uint16_t bone{};float power{};std::array<float,3> direction{};bool secondary{};};
 inline bool valid(const Impact& x)noexcept{
     const auto& d=x.direction;const auto norm=d[0]*d[0]+d[1]*d[1]+d[2]*d[2];
     return x.serial&&x.step&&x.order&&x.bone==0&&x.type>=Kind::burn&&x.type<=Kind::shock&&
-        std::isfinite(x.power)&&x.power>.01f&&x.power<=1000.f&&std::isfinite(norm)&&std::abs(norm-1.f)<=.01f;
+        std::isfinite(x.power)&&x.power>(x.secondary?0.f:.01f)&&x.power<=1000.f&&std::isfinite(norm)&&std::abs(norm-1.f)<=.01f;
 }
 constexpr std::size_t capacity=64;
 struct Batch {std::array<Impact,capacity> hits{};std::size_t count{};};

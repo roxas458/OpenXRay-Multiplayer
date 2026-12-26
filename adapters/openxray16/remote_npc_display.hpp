@@ -378,7 +378,7 @@ class Scene final {
             }
             std::optional<visual_overlay::Row> exact;
             if(const auto* observed=native_combat::match(combat,native_combat::Domain::companion,row.visual,row.model))exact=native_combat::overlay(*observed);
-            if(e.mesh)e.mesh->place(position(shown),shown.yaw,row.moving&&e.pose.moving(now),row.direction,exact?&*exact:nullptr);
+            if(e.mesh)e.mesh->place(position(shown),shown.yaw,e.pose.moving(now),e.pose.direction(now),exact?&*exact:nullptr);
         }
         for(auto it=companions_.begin();it!=companions_.end();)if(!seen.count(it->first))it=companions_.erase(it);else ++it;
         const auto n=submitted_companions_.load(std::memory_order_relaxed);

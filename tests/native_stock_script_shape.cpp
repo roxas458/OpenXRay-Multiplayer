@@ -5,6 +5,17 @@ using namespace oxrmp::stock_script_shape;
 #define CHECK(x) do{if(!(x)){std::cerr<<"stock script shape "<<__LINE__<<": " #x "\n";return 1;}}while(false)
 namespace { int hooks=0;void hook(lua_State*,lua_Debug*){++hooks;} }
 int main(){
+    // Dump-word candidate extraction is bounded and endian-correct, not
+    // a trusted KSHORT decoder or a substitute for exact template matching.
+    detail::Raw little{},big{};little.n=big.n=24;
+    const std::array<unsigned char,24> code{0,0,0x7b,0, 0,0,0x20,0x4e, 0,0,0x21,0x4e,
+                                          0,0,0xff,0xff, 0,0,0x7b,0, 0,0,0,0};
+    for(std::size_t i=0;i<code.size();++i){little.bytes[i]=code[i];big.bytes[(i/4)*4+3-i%4]=code[i];}
+    const std::vector<std::uint32_t> amounts{123u,20000u};
+    CHECK(detail::money_literal_candidates(little,0,little.n,6,false)==amounts);
+    CHECK(detail::money_literal_candidates(big,0,big.n,6,true)==amounts);
+    CHECK(detail::money_literal_candidates(little,0,little.n,7,false).empty());
+    CHECK(detail::money_literal_candidates(little,0,little.n+1,6,false).empty());
     auto* vm=luaL_newstate();CHECK(vm);
     // Original fixture, using the exact stock CScriptGameObject API names.
     const char* data=R"lua(
@@ -68,8 +79,20 @@ end
 stock_fixture.cash_upper=function(player,npc,dialog,phrase,next_phrase)
     return player:money() <= 700
 end
-stock_fixture.cash_unreviewed_amount=function(player,npc,dialog,phrase,next_phrase)
+stock_fixture.cash_literal_amount=function(player,npc,dialog,phrase,next_phrase)
     return player:money() >= 123
+end
+stock_fixture.cash_boundary_amount=function(player,npc)
+    return 20000 <= player:money()
+end
+stock_fixture.cash_too_large=function(player,npc)
+    return player:money() >= 20001
+end
+stock_fixture.cash_negative=function(player,npc)
+    return player:money() >= -1
+end
+stock_fixture.cash_fraction=function(player,npc)
+    return player:money() >= 123.5
 end
 stock_fixture.cash_impure=function(player,npc,dialog,phrase,next_phrase)
     player:give_money(100)
@@ -153,12 +176,20 @@ stock_fixture.info_reward_other=function(player,npc)
     npc:give_money(100)
 end
 stock_fixture.info_reward_fee=function(player,npc)
-    player:give_info_portion("zat_b30_job_done")
-    player:transfer_money(500,npc)
+    player:give_info_portion("zat_b30_job_received")
+    player:transfer_money(137,npc)
 end
-stock_fixture.info_reward_unknown_amount=function(player,npc)
+stock_fixture.info_fee_reversed=function(player,npc)
+    player:transfer_money(137,npc)
+    player:give_info_portion("zat_b30_job_received")
+end
+stock_fixture.info_reward_literal_amount=function(player,npc)
     player:give_info_portion("zat_b30_job_done")
     player:give_money(123)
+end
+stock_fixture.info_reward_too_large=function(player,npc)
+    player:give_info_portion("zat_b30_job_done")
+    player:give_money(20001)
 end
 stock_fixture.info_reward_dynamic=function(player,npc)
     player:give_info_portion("zat_b30_job_done")
@@ -187,6 +218,14 @@ end
 stock_fixture.handoff_mint=function(player,npc,dialog,phrase)
     player:transfer_item(player:object("bandage"),npc)
     player:give_money(700)
+end
+stock_fixture.handoff_literal=function(player,npc,dialog,phrase)
+    player:transfer_item(player:object("bandage"),npc)
+    npc:transfer_money(173,player)
+end
+stock_fixture.handoff_too_large=function(player,npc,dialog,phrase)
+    player:transfer_item(player:object("bandage"),npc)
+    npc:transfer_money(20001,player)
 end
 stock_fixture.reward_before_handoff=function(player,npc,dialog,phrase)
     npc:transfer_money(500,player)
@@ -235,8 +274,29 @@ end
 stock_fixture.mint_wrong_owner=function(player,npc,dialog,phrase)
     npc:give_money(500)
 end
-stock_fixture.mint_unreviewed_amount=function(player,npc,dialog,phrase)
+stock_fixture.mint_literal_amount=function(player,npc,dialog,phrase)
     player:give_money(123)
+end
+stock_fixture.mint_small=function(player,npc)
+    player:give_money(1)
+end
+stock_fixture.mint_too_large=function(player,npc)
+    player:give_money(20001)
+end
+stock_fixture.mint_negative=function(player,npc)
+    player:give_money(-1)
+end
+stock_fixture.mint_zero=function(player,npc)
+    player:give_money(0)
+end
+stock_fixture.mint_fraction=function(player,npc)
+    player:give_money(123.5)
+end
+stock_fixture.transfer_literal=function(player,npc)
+    npc:transfer_money(137,player)
+end
+stock_fixture.fee_literal=function(player,npc)
+    player:transfer_money(173,npc)
 end
 stock_fixture.mint_twice=function(player,npc,dialog,phrase)
     player:give_money(500)
@@ -295,8 +355,12 @@ setmetatable(stock_fixture,{__index=function() error("must not run") end})
         CHECK(cash&&cash->minimum_money==700&&!cash->required&&!cash->money&&!cash->money_transfer&&!cash->to_contact&&!cash->debit&&!cash->credit);
         CHECK(!review(vm,name,Role::root_action)); // a read cannot mint or pay
     }
+    const auto literal_cash=review(vm,"stock_fixture.cash_literal_amount",Role::dialogue_condition);
+    const auto boundary_cash=review(vm,"stock_fixture.cash_boundary_amount",Role::dialogue_condition);
+    CHECK(literal_cash&&literal_cash->minimum_money==123&&boundary_cash&&boundary_cash->minimum_money==20000);
+    CHECK(!review(vm,"stock_fixture.cash_literal_amount",Role::root_action));
     for(const auto* name:{"stock_fixture.cash_wrong_speaker","stock_fixture.cash_strict","stock_fixture.cash_upper",
-                          "stock_fixture.cash_unreviewed_amount","stock_fixture.cash_impure","stock_fixture.cash_dynamic"})
+                          "stock_fixture.cash_too_large","stock_fixture.cash_negative","stock_fixture.cash_fraction","stock_fixture.cash_impure","stock_fixture.cash_dynamic"})
         CHECK(!review(vm,name,Role::dialogue_condition));
     for(const auto* name:{"stock_fixture.has_story","stock_fixture.not_dont_has_story"}){
         const auto info=review(vm,name,Role::dialogue_condition);
@@ -329,8 +393,13 @@ setmetatable(stock_fixture,{__index=function() error("must not run") end})
           direct_reward->money==500&&direct_reward->money_transfer&&!direct_reward->to_contact&&!direct_reward->debit&&!direct_reward->credit);
     CHECK(!review(vm,"stock_fixture.info_npc_reward",Role::root_action)&&!review(vm,"stock_fixture.info_grant_money",Role::root_action));
     CHECK(!review(vm,"stock_fixture.info_npc_reward",Role::dialogue_condition)&&!review(vm,"stock_fixture.info_grant_money",Role::dialogue_condition));
+    const auto direct_fee=review(vm,"stock_fixture.info_reward_fee",Role::direct_info_action);
+    CHECK(direct_fee&&direct_fee->info_give&&direct_fee->info_give->id=="zat_b30_job_received"&&direct_fee->money==137&&direct_fee->money_transfer&&direct_fee->to_contact);
+    const auto direct_literal=review(vm,"stock_fixture.info_reward_literal_amount",Role::direct_info_action);
+    CHECK(direct_literal&&direct_literal->info_give&&direct_literal->money==123&&!direct_literal->money_transfer&&!direct_literal->to_contact);
+    CHECK(!review(vm,"stock_fixture.info_reward_fee",Role::root_action)&&!review(vm,"stock_fixture.info_reward_fee",Role::dialogue_condition));
     for(const auto* name:{"stock_fixture.info_reward_reversed","stock_fixture.info_reward_third","stock_fixture.info_reward_other",
-                          "stock_fixture.info_reward_fee","stock_fixture.info_reward_unknown_amount","stock_fixture.info_reward_dynamic","stock_fixture.info_reward_returned",
+                          "stock_fixture.info_fee_reversed","stock_fixture.info_reward_too_large","stock_fixture.info_reward_dynamic","stock_fixture.info_reward_returned",
                           "stock_fixture.info_double_grant","stock_fixture.info_dynamic_grant","stock_fixture.info_wrong_owner"})
         CHECK(!review(vm,name,Role::direct_info_action));
 
@@ -344,8 +413,10 @@ setmetatable(stock_fixture,{__index=function() error("must not run") end})
     CHECK(combined&&combined->debit==Supply::medkit&&!combined->credit&&combined->money==500&&combined->money_transfer&&!combined->to_contact);
     const auto combined_mint=review(vm,"stock_fixture.handoff_mint",Role::root_action);
     CHECK(combined_mint&&combined_mint->debit==Supply::bandage&&!combined_mint->credit&&combined_mint->money==700&&!combined_mint->money_transfer&&!combined_mint->to_contact);
+    const auto combined_literal=review(vm,"stock_fixture.handoff_literal",Role::root_action);
+    CHECK(combined_literal&&combined_literal->debit==Supply::bandage&&combined_literal->money==173&&combined_literal->money_transfer&&!combined_literal->to_contact);
     CHECK(!review(vm,"stock_fixture.handoff_reward",Role::dialogue_condition)&&!review(vm,"stock_fixture.handoff_mint",Role::direct_info_action));
-    for(const auto* name:{"stock_fixture.reward_before_handoff","stock_fixture.handoff_extra_effect","stock_fixture.handoff_unknown_item","stock_fixture.handoff_wrong_payment","stock_fixture.handoff_wrong_owner"})
+    for(const auto* name:{"stock_fixture.reward_before_handoff","stock_fixture.handoff_extra_effect","stock_fixture.handoff_unknown_item","stock_fixture.handoff_too_large","stock_fixture.handoff_wrong_payment","stock_fixture.handoff_wrong_owner"})
         CHECK(!review(vm,name,Role::root_action));
     const auto exchange=review(vm,"stock_fixture.exchange",Role::root_action);CHECK(exchange&&exchange->debit==Supply::medkit&&exchange->credit==Supply::antirad);
     const auto reward=review(vm,"stock_fixture.pay",Role::root_action);CHECK(reward&&reward->money==500&&reward->money_transfer&&!reward->to_contact);
@@ -355,7 +426,14 @@ setmetatable(stock_fixture,{__index=function() error("must not run") end})
         CHECK(!review(vm,name,Role::root_action));
     const auto mint=review(vm,"stock_fixture.mint",Role::root_action);
     CHECK(mint&&mint->money==500&&!mint->money_transfer&&!mint->to_contact&&!mint->required&&!mint->debit&&!mint->credit);
-    for(const auto* name:{"stock_fixture.mint_wrong_owner","stock_fixture.mint_unreviewed_amount","stock_fixture.mint_twice","stock_fixture.mint_dynamic"})
+    const auto literal_mint=review(vm,"stock_fixture.mint_literal_amount",Role::root_action);
+    const auto small_mint=review(vm,"stock_fixture.mint_small",Role::root_action);
+    const auto literal_transfer=review(vm,"stock_fixture.transfer_literal",Role::root_action);
+    const auto literal_fee=review(vm,"stock_fixture.fee_literal",Role::root_action);
+    CHECK(literal_mint&&literal_mint->money==123&&!literal_mint->money_transfer&&small_mint&&small_mint->money==1);
+    CHECK(literal_transfer&&literal_transfer->money==137&&literal_transfer->money_transfer&&!literal_transfer->to_contact);
+    CHECK(literal_fee&&literal_fee->money==173&&literal_fee->money_transfer&&literal_fee->to_contact);
+    for(const auto* name:{"stock_fixture.mint_wrong_owner","stock_fixture.mint_too_large","stock_fixture.mint_negative","stock_fixture.mint_zero","stock_fixture.mint_fraction","stock_fixture.mint_twice","stock_fixture.mint_dynamic"})
         CHECK(!review(vm,name,Role::root_action));
     for(const auto* name:{"stock_fixture.unknown","stock_fixture.side_effect","stock_fixture.upvalue","stock_fixture.reversed","stock_fixture.nested","stock_fixture.missing"})
         CHECK(!review(vm,name,Role::dialogue_condition));

@@ -33,6 +33,11 @@ for file,chunk in [('alife_time_manager.cpp','GAME_TIME_CHUNK_DATA'),('alife_spa
     assert f'file_stream.find_chunk({chunk})' in read(engine/'src/xrGame'/file)
 assert 'OXRMP' not in stock
 assert 'static Ledger value' in ledger and 'thread_local Ledger' not in ledger
+# Old V1 histories remain exact; only genuinely witnessed canonical native
+# corpses carry the V2 extension. No old unknown death is promoted.
+for token in ('struct NativeDeath {','std::optional<NativeDeath> death','death_row_size','r.after==-1.f','r.death.has_value()','entry.death=','death.game_time','death.level_time','NativeDeathWitness','friend class ::oxrmp::managed_projectile_native::TargetReceiver'):
+    assert token in ledger, token
+ordered(ledger,'std::optional<Receipt> commit(','receipt.after=actual_after','receipt.death=death','!actual_alive&&!death','valid(receipt)','push_back')
 assert 'if(context&&alive&&pending_inventory::managed_discharge_custody_current(source.transaction))' in rollback # no unverified stock death activation
 assert 'source.role' not in receipt and 'destroy_revision' in ledger and 'life_.mark().same(a.owner_)' in ledger
 assert 'retired_history_->lease.alive()&&retired_history_->role.alive()' in ledger

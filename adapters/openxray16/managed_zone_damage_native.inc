@@ -16,15 +16,15 @@ bool HostParticipant::apply_zone_damage(const managed_zone_damage::Impact& hit){
     float hp{},wound{};actor_->CDamageManager::HitScale(0,hp,wound,false);
     if(hp!=projectile_health_[0]||wound!=projectile_wound_[0])return false;
     if(GodMode())return true;
-    return actor_->conditions().OXRMP_ApplyZoneDamage(actor_,*type,hit.power,Fvector().set(hit.direction[0],hit.direction[1],hit.direction[2]),wound_clock_bound_);
+    return actor_->conditions().OXRMP_ApplyZoneDamage(actor_,*type,hit.power,Fvector().set(hit.direction[0],hit.direction[1],hit.direction[2]),wound_clock_bound_,hit.secondary);
 }
 }
 bool CActorCondition::OXRMP_ZoneDamageReady(const CActor* owner,bool durable_wounds)const noexcept{
     return OXRMP_ProjectileDamageReady(owner,durable_wounds)&&m_fBoostBurnImmunity==0.f&&m_fBoostShockImmunity==0.f&&
         m_fBoostChemicalBurnImmunity==0.f&&m_fBoostChemicalBurnProtection==0.f;
 }
-bool CActorCondition::OXRMP_ApplyZoneDamage(CActor* owner,ALife::EHitType type,float power,const Fvector& dir,bool durable_wounds) noexcept{
-    if(!OXRMP_ZoneDamageReady(owner,durable_wounds)||!oxrmp::managed_zone_damage::from_stock(type)||!std::isfinite(power)||power<=.01f||power>1000.f||!_valid(dir))return false;
+bool CActorCondition::OXRMP_ApplyZoneDamage(CActor* owner,ALife::EHitType type,float power,const Fvector& dir,bool durable_wounds,bool secondary) noexcept{
+    if(!OXRMP_ZoneDamageReady(owner,durable_wounds)||!oxrmp::managed_zone_damage::from_stock(type)||!std::isfinite(power)||power<=(secondary?0.f:.01f)||power>1000.f||!_valid(dir))return false;
     if(!CanBeHarmed())return true;
     auto* k=owner->Visual()?owner->Visual()->dcast_PKinematics():nullptr;if(!k||!k->LL_BoneCount())return false;
     float scale{},wound{};owner->CDamageManager::HitScale(0,scale,wound,false);

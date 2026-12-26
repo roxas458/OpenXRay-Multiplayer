@@ -109,7 +109,9 @@ public:
            role->solved.step>last_solved_->solved.step)return true;
         if(managed_role_&&(!native_guest_role::follows(managed_role_->scope,role->scope)||role->solved.role!=managed_role_->solved.role||
             role->solved.step<managed_role_->solved.step||role->sequence<managed_role_->sequence))return reject();
-        if(!p.link->acknowledge_native_role(grant,own))return reject();
+        const auto ack=p.link->acknowledge_native_role(grant,own,*role);
+        if(ack==Ticket::NativeAckProgress::lost)return reject();
+        if(ack==Ticket::NativeAckProgress::pending)return context(&level_); // managed_current_ stays false, no input/actions
         managed_role_=role;managed_current_=true;return context(&level_);
     }
     void release_managed(Pending& p)noexcept{try{if(managed_requested_&&p.link)p.link->release_native_role();}catch(...){/* weak owner retirement and socket close still fence the host */}}

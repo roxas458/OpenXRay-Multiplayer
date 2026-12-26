@@ -1,7 +1,7 @@
-# Managed companion: actual host common anomaly blowout
+# Managed companion: actual host common anomaly primary and secondary effects
 
-This matched native contact fixture connects a narrow **actual stock primary
-anomaly hit** to the existing native managed life/condition owner. It does not
+This matched native contact fixture connects actual stock primary and secondary
+anomaly hits to the existing native managed life/condition owner. It does not
 simulate a zone or request damage over the network.
 
 * The original `CCustomZone::AffectObjects` phase/frame gate and ordinary
@@ -14,6 +14,19 @@ simulate a zone or request damage over the network.
   four original no-wound HP/power hit types are supported: Burn, LightBurn,
   ChemicalBurn and Shock. The live original shape, transform, power,
   attenuation, radius, ignore-small configuration and phase are revalidated.
+* The original `CCustomZone::UpdateWorkload` may also call the concrete
+  `CMosquitoBald::UpdateSecondaryHit` in its enabled non-idle phase. The
+  protected companion now consumes only a locally witnessed **normal
+  completion of that original secondary loop**, after all ordinary objects.
+  Its original early returns, shared `m_dwAffectFrameNum` duplicate gate,
+  configured secondary power times `RelativePower`, native direction and
+  normal ordinary object event remain unchanged. The separate completed
+  secondary witness carries the real Device frame/time, actual phase/config
+  and exact source shape, and refuses a primary+secondary duplicate for the
+  same zone/frame. Positive secondary effects below the primary .01 threshold
+  are genuine stock hits, not locally timed damage. Zero power is no private
+  HP/power effect. The shared ordered native queue retains the secondary flag
+  and the exact stock condition owner applies its ordinary no-wound branch.
 * A prior live native lease permits a local owner-thread observation of this
   actual stock pulse. Some zone updates happen before the Level's managed
   actor root is reconciled to its actual physics step. The bounded pulse book
@@ -26,9 +39,10 @@ simulate a zone or request damage over the network.
   checkpoint fence also vetoes an undrained same-frame pulse.
 * At the exact native body, the original stock `CCustomZone::feel_touch_contact`
   performs CCF_Shape geometry contact plus actor restrictor-center sphere
-  contact. No broadphase enrollment, `feel_touch_new`, cached world actor
-  pointer, `SZoneObjectInfo` registration, generic stock event, or synthetic
-  overlap area is involved. Exact stock `ignore_small` is respected.
+  contact. Both stock lanes also check the actual nearest sphere, stock deny
+  list, ignore-small and absence of an ordinary enrolled row. No broadphase
+  enrollment, `feel_touch_new`, cached world actor pointer, `SZoneObjectInfo`
+  registration, generic stock event, or synthetic overlap area is involved.
 * `CMosquitoBald::Affect` and the managed path call the same extracted original
   primary hit calculation, including actual stock `Power`, native radius,
   random direction and original threshold. The ordinary affect branch still
@@ -45,7 +59,7 @@ simulate a zone or request damage over the network.
   touch census, after ordinary objects and before `CheckForAwaking`. The
   protected target is not inserted into `Feel::Touch` or `m_ObjectInfoMap`.
   It may contribute only `eZoneIsActive` after exact canonical CSE/ALife,
-  native role/step, installed primary recipe, the ordinary nearest sphere,
+  native role/step, installed finite primary/secondary recipe, the ordinary nearest sphere,
   ignore-small/deny list, original `CCF_Shape` and actor restrictor predicates.
   `CheckForAwaking`, `AwakingState`, `BlowoutState`, the actual stock
   `GE_ZONE_STATE_CHANGE` and accumulation remain the sole phase owner.
@@ -54,12 +68,13 @@ simulate a zone or request damage over the network.
   The subsequent real explosion follows the existing affect/condition route
   above; the activation does not cause a synthetic hit.
 
-Limited scope: the exact ordinary common primary zone only. Activation
-excludes one-shot, timed on/off, secondary-hit, artefact-spawning, moving and
+Limited scope: the exact ordinary common primary/secondary zone class only.
+Activation excludes one-shot, timed on/off, artefact-spawning, moving and
 subclass behaviors, and requires a finite installed awaking/blowout/accumulate
-recipe. The private companion does not participate in secondary/continuous
-hit casts, radiation/telepathy effects, gravi impulses, artefact scripts,
-campfire state or private local stock particles/audio. Host phase effects
+recipe and valid secondary configuration when used. The private companion
+does not participate in arbitrary zone hit casts, radiation/telepathy effects,
+gravi impulses, artefact scripts, campfire state or private local stock
+particles/audio. Host phase effects
 still run through the original stock state machine and existing environment
 observations; this is not a new guest anomaly renderer. Physics impulse is
 not applied through this HP/power-only condition path. Broad source-destruction
