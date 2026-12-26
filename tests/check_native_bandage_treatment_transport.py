@@ -15,5 +15,5 @@ assert 'set_native_guest_treatment_host' in end and 'action_treatment_current' i
 assert 'treatment_verb' in codec and 'bandage_treatment' in codec and 'world_verb' in codec
 assert 'SDL_SCANCODE_K' in view and 'Verb::use_bandage' in view and 'std::array<bool,14>' in panel
 assert 'K: treat wounds' in display and 'Bandage used' in display
-assert 'na::Verb::subscribe_combat:' in end and 'native_guest_action_discharge_highwater' in impl
+assert 'na::subscription_candidate(attempts)' in end and 'attempt==5?Verb::subscribe_combat:' in codec and 'native_guest_action_discharge_highwater' in impl
 print('NATIVE_BANDAGE_TREATMENT_TRANSPORT_SOURCE_OK separate exact owner K, actual pre/post count, old op2–5 and fire unchanged, no replay')

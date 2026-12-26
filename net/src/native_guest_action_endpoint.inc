@@ -37,18 +37,23 @@ bool Endpoint::subscribe_native_guest_action(const bootstrap::Offer& verified,co
     namespace na=native_guest_action;namespace nr=native_guest_role;
     const auto now=Clock::now();auto role=native_guest_role_view(verified,local,grant,owner);
     if(!role||!p_->remote||p_->native_guest_role_ack!=role->sequence)return false;
-    if((p_->native_guest_action_response&&p_->native_guest_action_response->value.status==na::Status::idle)||p_->native_guest_action_ordinal||p_->native_guest_action_outstanding)return true;
+    if(p_->native_guest_action_ordinal||p_->native_guest_action_outstanding)return true;
+    const auto& prior=p_->native_guest_action_response;
+    const bool idle=prior&&prior->value.status==na::Status::idle;
+    if(idle&&(prior->extended||p_->native_guest_action_upgrade_attempts>=3))return true;
     const auto last=p_->native_guest_action_subscribed_at;
-    if(last!=Clock::time_point{}&&now>=last&&now-last<std::chrono::milliseconds(500))return true;
+    if(last!=Clock::time_point{}&&now>=last&&now-last<std::chrono::milliseconds(idle?1000:500))return true;
     role->op=nr::Op::acknowledge;
-    // All nine are nonmutating ordinal-zero requests. Older hosts ignore
-    // unrecognized subscriptions, then receive their original vocabulary.
-    // Never use this fallback to retry an actual inventory operation.
+    // A preferred subscription can cross an ACK gap. Before the first
+    // action, retry the read-only extended vocabulary even after a legacy
+    // idle fallback, at most three times. No mutation is ever reissued.
     const auto attempts=p_->native_guest_action_subscribe_attempts;
-    const auto verb=!attempts?na::Verb::subscribe_extended:attempts==1?na::Verb::subscribe_flight:attempts==2?na::Verb::subscribe_treatment:attempts==3?na::Verb::subscribe_combat:attempts==4?na::Verb::subscribe_weapon:attempts==5?na::Verb::subscribe_boxes:attempts==6?na::Verb::subscribe_supplies:
-        attempts==7?na::Verb::subscribe_pickup:na::Verb::subscribe;
+    const auto verb=idle?na::Verb::subscribe_extended:na::subscription_candidate(attempts);
     if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,na::wire::encode(na::Request{*role,verb,0})))return false;
-    p_->native_guest_action_subscribed_at=now;if(attempts<8)++p_->native_guest_action_subscribe_attempts;return true;
+    p_->native_guest_action_subscribed_at=now;
+    if(idle)++p_->native_guest_action_upgrade_attempts;
+    else if(attempts<na::subscription_last_attempt)++p_->native_guest_action_subscribe_attempts;
+    return true;
 }
 std::optional<native_guest_action::Outcome> Endpoint::native_guest_action_view(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& owner)const{
     namespace na=native_guest_action;

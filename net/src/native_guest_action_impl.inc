@@ -156,7 +156,13 @@ bool service_native_guest_action(const ENetEvent& e,const std::uint8_t* d,std::s
             }
             return true;
         }
-        if(!a.subscribed||!a.initial||a.seen==UINT32_MAX||req->ordinal!=a.seen+1||a.pending||a.handling||a.response)return true;
+        if(!a.subscribed||!a.initial||a.seen==UINT32_MAX||req->ordinal!=a.seen+1||a.pending||a.handling||
+           (a.response&&!na::cached_idle_disposable(a.response->first,a.response->second)))return true;
+        // A retransmitted ordinal-zero subscription may have queued a
+        // redundant initial idle under pressure, AFTER the peer received its
+        // first idle. Never lose that peer's legitimate exact first action
+        // behind this disposable reply. All real ordinal receipts stay.
+        if(a.response)a.response.reset();
         // Consume this exact ordinal at admission, not after native mutation.
         a.seen=req->ordinal;a.receipt_request=*req;
         // Exact already acknowledged ordinal arrived just after its issued
@@ -173,7 +179,9 @@ bool service_native_guest_action(const ENetEvent& e,const std::uint8_t* d,std::s
     const auto reply=na::wire::receipt(d,n);if(!reply)return false;
     if(!action_guest_retained(reply->ack))return true;
     if(!reply->ordinal){
-        if(native_guest_action_ordinal||native_guest_action_outstanding||(native_guest_action_response&&native_guest_action_response->value.status==na::Status::idle))return true;
+        if(native_guest_action_ordinal||native_guest_action_outstanding)return true;
+        if(native_guest_action_response&&native_guest_action_response->value.status==na::Status::idle&&
+           !na::upgrades_extended_idle(*native_guest_action_response,*reply))return true;
     }else{
         if(!native_guest_action_outstanding||native_guest_action_outstanding->ordinal!=reply->ordinal)return true;
         if(!na::matches_verb(native_guest_action_outstanding->verb,reply->value))return false;

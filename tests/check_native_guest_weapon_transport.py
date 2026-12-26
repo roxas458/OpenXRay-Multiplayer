@@ -15,7 +15,7 @@ assert 'if(!a.seen&&req->verb==na::Verb::subscribe_weapon)' in impl and 'a.weapo
 assert 'if(!a.weapon_protocol)value.weapon={};' in impl and 'a.box_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol,a.extended_protocol)' in impl
 assert 'weapon_follows(native_guest_action_outstanding->verb' in impl and 'na::same_ack(*retained,req->ack)' in impl
 assert 'req->ordinal!=a.seen+1' in impl and 'p_->native_guest_action_outstanding||' in endpoint
-assert 'na::weapon_available(verb,*view)' in endpoint and 'na::Verb::subscribe_weapon:' in endpoint
+assert 'na::weapon_available(verb,*view)' in endpoint and 'na::subscription_candidate(attempts)' in endpoint and 'attempt==6?Verb::subscribe_weapon:' in codec
 assert 'weapon_available(verb,*view_)' in panel and 'std::array<bool,14>' in panel
 for key,verb in [('R','reload_pm'),('T','equip_pm'),('Y','holster_pm')]:
     assert f'SDL_SCANCODE_{key}' in viewer and f'Verb::{verb}' in viewer

@@ -238,6 +238,25 @@ int main(){
     const na::Request extra_sub{ack,na::Verb::subscribe_extended,0};CHECK(!na::wire::encode(extra_sub).empty());
     auto extra=flight_before;extra.capabilities=na::extended_caps;extra.extended={true,{1,2,0,1}};extra.extended_mask=15;
     CHECK(na::valid(extra));
+    // Bounded preferred retry before legacy fallback; a cached idle is
+    // disposable only before the first actual action, never any receipt.
+    CHECK(na::subscription_candidate(0)==na::Verb::subscribe_extended&&na::subscription_candidate(1)==na::Verb::subscribe_extended&&
+          na::subscription_candidate(2)==na::Verb::subscribe_extended&&na::subscription_candidate(3)==na::Verb::subscribe_flight&&
+          na::subscription_candidate(9)==na::Verb::subscribe_pickup&&na::subscription_candidate(10)==na::Verb::subscribe);
+    auto legacy_idle=extra;legacy_idle.status=na::Status::idle;legacy_idle.capabilities=na::flight_caps;legacy_idle.extended={};legacy_idle.extended_mask=0;
+    auto extended_idle=extra;extended_idle.status=na::Status::idle;
+    CHECK(na::cached_idle_disposable(0,extended_idle)&&!na::cached_idle_disposable(1,extended_idle)&&!na::cached_idle_disposable(0,na::Outcome{na::Status::stale}));
+    na::Receipt prior_idle{ack,0,legacy_idle,true,true,true,true,true};
+    na::Receipt upper_idle{ack,0,extended_idle,true,true,true,true,true,true};
+    CHECK(na::upgrades_extended_idle(prior_idle,upper_idle)&&!na::upgrades_extended_idle(upper_idle,prior_idle)&&!na::upgrades_extended_idle(upper_idle,upper_idle));
+    auto invalid_upgrade=upper_idle;--invalid_upgrade.ack.sequence;CHECK(!na::upgrades_extended_idle(prior_idle,invalid_upgrade));
+    invalid_upgrade=upper_idle;++invalid_upgrade.ack.scope.identity.birth;CHECK(!na::upgrades_extended_idle(prior_idle,invalid_upgrade));
+    auto filled=extended_idle;filled.medkits=0;filled.bandages=0;filled.extended.counts={63,0,0,0};filled.weapon={true,true,true,8,1};
+    CHECK(!na::valid(filled)); // 63 supplies plus PM and one actual box exceed 64 units
+    filled.extended.counts[0]=62;CHECK(na::valid(filled)&&!na::extended_available(na::Verb::pickup_antirad,filled)&&na::extended_available(na::Verb::drop_antirad,filled));
+    auto overflow_drop=filled;overflow_drop.status=na::Status::applied;overflow_drop.native_extended_code=na::extended_code(na::Verb::drop_antirad);
+    overflow_drop.native_extended_before=63;CHECK(!na::valid(overflow_drop)); // impossible pre-drop total
+    filled.extended.counts[0]=1;filled.weapon.reserve=65;CHECK(!na::valid(filled));
     for(unsigned index=0;index<4;++index)for(bool drop:{true,false}){
         const auto verb=na::extended_action(index,drop);
         CHECK(na::extended_verb(verb)&&na::world_verb(verb)&&na::extended_index(verb)==index&&na::extended_drop(verb)==drop&&na::extended_from_code(na::extended_code(verb))==verb);

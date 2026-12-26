@@ -14,9 +14,10 @@ assert 'subscribe_boxes' in codec and 'box_caps=supply_caps|take_box_medkit_cap|
 assert 'negotiated_caps(caps,a.pickup_protocol,a.supply_protocol,a.box_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol,a.extended_protocol)' in impl
 assert 'box_protocol{}' in (r/'net/src/dropin_impl.inc').read_text()
 assert 'supply_protocol{}' in (r/'net/src/dropin_impl.inc').read_text()
-assert 'a.pending->verb=na::Verb::subscribe' in impl and '?na::Verb::subscribe_boxes:' in endpoint and '?na::Verb::subscribe_supplies:' in endpoint
+assert 'a.pending->verb=na::Verb::subscribe' in impl and 'na::subscription_candidate(attempts)' in endpoint
+assert 'attempt==7?Verb::subscribe_boxes:attempt==8?Verb::subscribe_supplies:' in codec
 assert 'if(!a.seen&&req->verb==na::Verb::subscribe_boxes)' in impl
-assert '?na::Verb::subscribe_pickup:na::Verb::subscribe' in endpoint
+assert 'attempt==9?Verb::subscribe_pickup:Verb::subscribe' in codec
 assert 'if(!a.seen&&req->verb==na::Verb::subscribe_supplies)' in impl
 assert 'if(!a.supply_protocol){value.bandages=0;value.bandages_known=false;}' in impl
 assert 'a.supply_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol,a.extended_protocol}))' in impl

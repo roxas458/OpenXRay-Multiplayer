@@ -95,17 +95,24 @@ struct Outcome{Status status=Status::denied;std::uint8_t medkits{};bool inventor
     std::uint8_t extended_mask{}; // actual available provider kinds on current exact owner
     std::uint8_t native_extended_code{},native_extended_before{}; // actual same-kind pre-count and exact direction, zero code for other effects
 };
+// A known extended bag has all six ordinary supply counts. A known PM
+// and nonempty native ammo box consume one physical unit each (the reserve
+// itself counts cartridges, not individual carried objects).
+inline unsigned extended_units(const Outcome& o){
+    return unsigned(o.medkits)+o.bandages+o.extended.counts[0]+o.extended.counts[1]+o.extended.counts[2]+o.extended.counts[3]+
+        (o.weapon.known?(unsigned(o.weapon.present)+unsigned(o.weapon.reserve!=0)):0u);
+}
 inline bool valid(Outcome o){
     if(o.status<Status::idle||o.status>Status::recovery||o.medkits>personal::capacity||(!o.inventory_known&&o.medkits)||(o.capabilities&~extended_caps)||!valid(o.weapon)||(o.weapon.known&&!o.inventory_known)||
        (o.bandages_known?!o.inventory_known||unsigned(o.medkits)+o.bandages>personal::capacity:bool(o.bandages)))return false;
     if(!valid(o.extended)||o.extended_mask>15||(bool(o.capabilities&extended_direction_caps)!=bool(o.extended_mask))||
        (o.extended.known&&(!o.inventory_known||!o.bandages_known||
-        unsigned(o.medkits)+o.bandages+o.extended.counts[0]+o.extended.counts[1]+o.extended.counts[2]+o.extended.counts[3]>personal::capacity)))return false;
+        extended_units(o)>personal::capacity||(o.weapon.known&&o.weapon.reserve>64))))return false;
     if(o.native_extended_code){
         const auto verb=extended_from_code(o.native_extended_code);if(!extended_verb(verb)||o.status!=Status::applied||!o.extended.known||
            o.native_extended_before>personal::capacity||o.native_bandage_before||o.native_discharge)return false;
         const auto after=unsigned(o.extended.counts[extended_index(verb)]),before=unsigned(o.native_extended_before);
-        const auto total=unsigned(o.medkits)+o.bandages+o.extended.counts[0]+o.extended.counts[1]+o.extended.counts[2]+o.extended.counts[3];
+        const auto total=extended_units(o);
         if(extended_drop(verb)?(before!=after+1u||total+1u>personal::capacity):after!=before+1u)return false;
     }else if(o.native_extended_before)return false;
     if(o.native_bandage_before&&!(o.status==Status::applied&&o.inventory_known&&o.bandages_known&&o.weapon.known&&!o.native_discharge&&unsigned(o.bandages)+1u==o.native_bandage_before&&unsigned(o.medkits)+o.native_bandage_before<=personal::capacity))return false;
@@ -125,7 +132,7 @@ inline bool bandage_available(Verb v,const Outcome& o){
 }
 inline bool extended_available(Verb v,const Outcome& o){
     return !extended_verb(v)||(valid(o)&&o.extended.known&&(o.extended_mask&extended_bit(v))&&
-        (!extended_drop(v)||o.extended.counts[extended_index(v)]>0));
+        (extended_drop(v)?o.extended.counts[extended_index(v)]>0:extended_units(o)<personal::capacity));
 }
 inline bool matches_verb(Verb v,Outcome o){
     if(!valid(o)||(o.native_extended_code&&o.native_extended_code!=extended_code(v))||(o.native_discharge&&!combat_verb(v))||(o.native_discharge_flight&&v!=Verb::fire_pm_flight)||(o.native_bandage_before&&!bandage_treatment(v)))return false;
@@ -169,6 +176,26 @@ inline bool valid(const Receipt& r){
     return r.ack.op==nr::Op::acknowledge&&nr::valid(r.ack)&&valid(r.value)&&
         (r.ordinal?r.value.status!=Status::idle:r.value.status!=Status::applied)&&
         (r.value.status==Status::idle?bool(r.value.capabilities):true);
+}
+// A cached ordinal-zero idle is only a disposable read-only reply, not
+// an admitted gameplay action. A following exact first ordinal may replace
+// it when the client already received an earlier idle snapshot.
+inline bool cached_idle_disposable(std::uint32_t ordinal,const Outcome& value){
+    return !ordinal&&value.status==Status::idle;
+}
+constexpr unsigned subscription_last_attempt=10;
+constexpr Verb subscription_candidate(unsigned attempt){
+    // Try the preferred current vocabulary through a few actual ACK windows
+    // before older compatibility probes. A truly older host still sees its
+    // original ordinal-zero request unchanged.
+    return attempt<3?Verb::subscribe_extended:attempt==3?Verb::subscribe_flight:
+        attempt==4?Verb::subscribe_treatment:attempt==5?Verb::subscribe_combat:attempt==6?Verb::subscribe_weapon:
+        attempt==7?Verb::subscribe_boxes:attempt==8?Verb::subscribe_supplies:attempt==9?Verb::subscribe_pickup:Verb::subscribe;
+}
+inline bool upgrades_extended_idle(const Receipt& previous,const Receipt& next){
+    return valid(previous)&&valid(next)&&cached_idle_disposable(previous.ordinal,previous.value)&&cached_idle_disposable(next.ordinal,next.value)&&
+        !previous.extended&&next.extended&&nr::follows(previous.ack.scope,next.ack.scope)&&previous.ack.sequence<=next.ack.sequence&&
+        previous.ack.solved.role==next.ack.solved.role&&previous.ack.solved.step<=next.ack.solved.step;
 }
 inline bool same_ack(const nr::Frame& a,const nr::Frame& b){return a.op==nr::Op::acknowledge&&b.op==nr::Op::acknowledge&&
     nr::valid(a)&&nr::valid(b)&&a.sequence==b.sequence&&a.solved==b.solved&&native_guest_motion::exact_scope(a.scope,b.scope);}
