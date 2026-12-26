@@ -89,6 +89,13 @@ public:
         for(auto it=entries_.begin();it!=entries_.end();)if(!seen.count(it->first))it=entries_.erase(it);else ++it;
         if(!reported_&&submitted_.load(std::memory_order_relaxed)){reported_=true;Msg("OXRMP: first actual host ground model native main-pass submission");}
     }
+    // Current verified visual identity only, no stock pickup target or
+    // native object ID. Caller's exact mesh ray determines a HUD label.
+    template<class Row>bool registered_targets(Row&& row)const{
+        for(const auto& [id,e]:entries_)if(e.mesh&&e.mesh->spatial.node_ptr&&
+            !row(id,e.section,e.mesh.get()))return false;
+        return true;
+    }
     template<class Row>bool registered(Row&& row)const{
         for(const auto& [id,e]:entries_)if(e.mesh&&!row(id,e.model,e.mesh.get()))return false;
         return true;

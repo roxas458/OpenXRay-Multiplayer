@@ -298,24 +298,26 @@ class Scene final {
     npc_scene::Track camera_track_;bool camera_valid_=false;
     const IGame_Level* native_level_{};const IGame_Persistent* native_persistent_{};const IRender* native_renderer_{};
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-    std::string aimed_name_;std::optional<native_npc_perception::Row> aimed_perception_;u32 aimed_frame_=u32(-1);
+    std::string aimed_name_;std::optional<native_npc_perception::Row> aimed_perception_;std::uint64_t aimed_item_section_{};u32 aimed_frame_=u32(-1);
     native_ground_display::Pool ground_;
     native_world_props::Pool world_props_;
     void choose_npc_name(const Endpoint& peer,const bootstrap::Offer& verified){
-        aimed_name_.clear();aimed_perception_.reset();aimed_frame_=u32(-1);
+        aimed_name_.clear();aimed_perception_.reset();aimed_item_section_=0;aimed_frame_=u32(-1);
         if(!g_pGameLevel||!Level().game)return;
         const auto names=peer.native_npc_identity_view(verified);const auto poses=peer.npc_scene_view(verified);
-        if(!names||!poses)return;
         const auto eye=Device.vCameraPosition,direction=Device.vCameraDirection;
-        float closest=30.f;const native_npc_identity::Row* aimed=nullptr;
+        float closest=30.f;const native_npc_identity::Row* aimed=nullptr;std::uint64_t item_section{};
         // Every actual visible body can occlude the name. A nearer unknown,
         // unnamed companion, host or corpse must not label a distant NPC.
-        auto test=[&](auto* mesh,std::uint64_t id,std::uint64_t model){
+        auto test=[&](auto* mesh,std::uint64_t id,std::uint64_t model,std::uint64_t section=0){
             if(!mesh)return;
             const auto t=pick_render_mesh(*mesh,*mesh,eye,direction,closest);if(!t)return;
-            closest=*t;aimed=nullptr;
-            if(id&&std::any_of(poses->rows.begin(),poses->rows.end(),[&](const auto& r){return r.id==id&&r.model==model;}))
+            closest=*t;aimed=nullptr;item_section=0;
+            if(id&&names&&poses&&std::any_of(poses->rows.begin(),poses->rows.end(),[&](const auto& r){return r.id==id&&r.model==model;}))
                 aimed=native_npc_identity::match(names,id,model);
+            // Near actual host supply visual only. This label is not a
+            // claim of exclusive proximity, pristine custody or pickup permission.
+            if(section&&*t<=3.f&&ground_loot::allowed(section))item_section=section;
         };
         test(host_.mesh.get(),0,0);
         for(const auto& [id,e]:companions_)test(e.mesh.get(),0,0);
@@ -323,9 +325,11 @@ class Scene final {
         for(const auto& [id,e]:corpses_)test(e.mesh.get(),0,0);
         for(const auto& [id,e]:pool_)test(e.mesh.get(),id,e.model);
         (void)world_props_.registered([&](auto,auto,auto* mesh){test(mesh,0,0);return true;});
-        if(!aimed)return;
+        (void)ground_.registered_targets([&](auto,auto section,auto* mesh){test(mesh,0,0,section);return true;});
+        if(!aimed&&!item_section)return;
         collide::rq_result blocker{};
         if(Level().ObjectSpace.RayPick(eye,direction,closest+.01f,collide::rqtStatic,blocker,nullptr))return;
+        if(item_section){aimed_item_section_=item_section;aimed_frame_=Device.dwFrame;return;}
         if(const auto seen=peer.native_npc_perception_view(verified))if(const auto* row=native_npc_perception::match(seen,aimed->id,aimed->model))
             if(row->engagement!=native_npc_perception::Engagement::unknown)aimed_perception_=*row;
         if(aimed->name.empty()&&!aimed_perception_)return; // a nameless mutant may have a real AI target
@@ -335,7 +339,7 @@ class Scene final {
     std::uint64_t last_reported_=0,last_host_reported_=0,last_companion_reported_=0,last_corpse_reported_=0,shot_seen_=0;
     void clear_presentation(){pool_.clear();companions_.clear();deaths_.clear();corpses_.clear();host_={};roster_frame_=u32(-1);
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        aimed_name_.clear();aimed_perception_.reset();aimed_frame_=u32(-1);ground_.clear();world_props_.clear();
+        aimed_name_.clear();aimed_perception_.reset();aimed_item_section_=0;aimed_frame_=u32(-1);ground_.clear();world_props_.clear();
 #endif
     }
     void withdraw_view(){clear_presentation();camera_track_={};camera_valid_=false;}
@@ -583,10 +587,20 @@ public:
     // Stock yellow hover text on the current verified actual mesh only.
     // No invented faction/name, no second actor, no through-wall marker.
     void draw_npc_name(CGameFont* font)const{
-        if(!font||aimed_frame_!=Device.dwFrame||(aimed_name_.empty()&&!aimed_perception_)||Device.dwWidth<160||Device.dwHeight<120)return;
+        if(!font||aimed_frame_!=Device.dwFrame||(aimed_name_.empty()&&!aimed_perception_&&!aimed_item_section_)||Device.dwWidth<160||Device.dwHeight<120)return;
         auto lang=StringTable().GetCurrentLanguage();const std::string_view l(lang.c_str()?lang.c_str():"");
         const bool ru=l=="ru"||l=="rus"||l=="russian"||l=="Russian";
-        const auto text=dialogue_view::for_font(aimed_name_,font->IsMultibyte(),ru);if(text.empty()&&!aimed_perception_)return;
+        std::string name=aimed_name_;
+        if(aimed_item_section_){
+            const auto* section=ground_loot::local_section(aimed_item_section_);if(!section)return;
+            name=section;
+            if(pSettings&&pSettings->section_exist(section)&&pSettings->line_exist(section,"inv_name")){
+                const auto* key=pSettings->r_string(section,"inv_name");
+                if(key&&*key){const auto localized=StringTable().translate(key);const auto value=dialogue_view::label(localized.c_str(),ru,96);
+                    if(!value.empty()&&value!=key)name=value;}
+            }
+        }
+        const auto text=dialogue_view::for_font(name,font->IsMultibyte(),ru);if(text.empty()&&!aimed_perception_)return;
         const auto color=font->GetColor();const auto alignment=OXRMP_Alignment(*font);
         font->SetColor(0xfff0e484);font->SetAligment(CGameFont::alCenter);
         if(!text.empty())font->Out(float(Device.dwWidth)*.5f,float(Device.dwHeight)*.54f,"%s",text.c_str());
@@ -649,7 +663,7 @@ public:
     void update(const Endpoint& peer,const bootstrap::Offer& verified){
         // Update before render, never from a renderer worker.
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        aimed_name_.clear();aimed_perception_.reset();aimed_frame_=u32(-1);
+        aimed_name_.clear();aimed_perception_.reset();aimed_item_section_=0;aimed_frame_=u32(-1);
         // Sample exact owner context BEFORE making changes to its current
         // registered scene. The old spatial set is intentionally stale
         // inside the admission seam; do not lower living NPC capacity in
@@ -691,7 +705,11 @@ public:
 #endif
         const auto main=submitted_host_.load(std::memory_order_relaxed);
         if(main&&!last_host_reported_){Msg("OXRMP: spectator first native host player main-pass visual submission");last_host_reported_=main;}
-        if(!rows){pool_.clear();return;}
+        if(!rows){pool_.clear();
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+            choose_npc_name(peer,verified); // current ground scene is independent of NPC stream
+#endif
+            return;}
         using Near=std::pair<float,const npc_scene::Row*>;
         std::vector<Near> nearby;const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
         for(const auto& r:rows->rows){if(!current_life(r.id,LifePhase::living))continue;const auto p=position(npc_scene::pose(r));

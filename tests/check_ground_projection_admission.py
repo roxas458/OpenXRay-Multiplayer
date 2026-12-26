@@ -32,3 +32,16 @@ for fact in ('row.token','row.section','row.visual->model','corpse_pose::blend_r
 assert 'e.track.accept(row,now)' in display and 'e.track.sample(now)' in display
 assert 'if(!row.visual)continue;' in display and 'if(!seen.count(it->first))it=entries_.erase(it)' in display
 print('GROUND_VISUAL_CADENCE_SOURCE_OK')
+
+# The exact current host ground mesh is also a read-only hover label. A
+# nearer unlabeled body/prop/ground model must mask the old name; no
+# through-wall label and no local stock pickup authority is created.
+scene=(a/'remote_npc_display.hpp').read_text()
+choose=scene.split('void choose_npc_name(')[1].split('std::uint64_t last_reported_')[0]
+ordered(choose,'aimed_item_section_=0','pick_render_mesh','closest=*t;aimed=nullptr;item_section=0','ground_loot::allowed(section)','test(host_.mesh.get()','world_props_.registered','ground_.registered_targets','RayPick(eye,direction,closest+.01f,collide::rqtStatic','aimed_item_section_=item_section;aimed_frame_=Device.dwFrame')
+assert 'if(!names||!poses)return;' not in choose
+assert 'native_ground_scene_view' in scene and 'registered_targets' in display
+label=scene.split('void draw_npc_name(')[1].split('void draw_census_status(')[0]
+ordered(label,'aimed_frame_!=Device.dwFrame','aimed_item_section_','ground_loot::local_section','pSettings->line_exist(section,"inv_name")','StringTable().translate','dialogue_view::label','dialogue_view::for_font')
+assert 'SendHit(' not in choose and 'DestroyObject(' not in choose and 'send_native_guest_action' not in choose
+print('NATIVE_GROUND_HOVER_SOURCE_OK actual exact visible detached mesh label, occlusion, no mutation')
