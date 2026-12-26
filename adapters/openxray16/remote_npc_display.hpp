@@ -212,7 +212,8 @@ public:
         auto* bones=renderable.visual->dcast_PKinematics();
         unsigned held_slot=0;try{
             if(overlay&&overlay->held)held_slot=held_.select(overlay->held,bones,overlay->addons_known,overlay->addons,overlay->actual?overlay->actual->held_model:0,
-                overlay->actual&&overlay->actual->kind==visual_overlay::Kind::reload);
+                overlay->actual&&overlay->actual->kind==visual_overlay::Kind::reload,
+                overlay->actual&&overlay->actual->weapon_mount?&*overlay->actual->weapon_mount:nullptr);
             else held_.hide();
         }catch(...){held_.hide();}
         const auto key=visual_overlay::presentation_key(overlay,held_slot);

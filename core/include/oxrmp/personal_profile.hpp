@@ -33,7 +33,7 @@ inline std::optional<Binding> bind_guest(const Profile& profile,Guid campaign,Gu
 // Closed, versioned capacity-limited inventory. IDs are local to THIS profile;
 // they never identify ALife objects or authorize world/inventory transfers.
 // Ammo is counted in cartridges, consumables in complete units.
-enum class Kind:std::uint8_t { medkit=1,bandage,antirad,bread,sausage,tin,pm,ammo9x18,jacket,echo };
+enum class Kind:std::uint8_t { medkit=1,bandage,antirad,bread,sausage,tin,pm,ammo9x18,jacket,echo,medusa };
 struct Item {
     std::uint16_t id{};
     Kind kind{};
@@ -138,10 +138,11 @@ inline bool valid(const State& s){
     bool hand=!s.hand,outfit=!s.outfit,detector=!s.detector;
     unsigned previous=0,total=0;
     for(const auto& i:s.items){
-        if(i.id<=previous||i.kind<Kind::medkit||i.kind>Kind::echo||!i.count||i.count>1024||i.condition>1000)return false;
+        if(i.id<=previous||i.kind<Kind::medkit||i.kind>Kind::medusa||!i.count||i.count>1024||i.condition>1000)return false;
         previous=i.id;total+=i.count;if(total>4096)return false;
-        const bool single=i.kind==Kind::pm||i.kind==Kind::jacket||i.kind==Kind::echo;
+        const bool single=i.kind==Kind::pm||i.kind==Kind::jacket||i.kind==Kind::echo||i.kind==Kind::medusa;
         if((single&&i.count!=1)||(!single&&i.condition!=1000)||i.rounds>(i.kind==Kind::pm?8u:0u)||(i.condition_bits&&(!s.money||!condition_value(i))))return false;
+        if(i.kind==Kind::medusa&&(!s.money||i.condition!=1000||i.condition_bits))return false;
         if(i.id==s.hand)hand=i.kind==Kind::pm;
         if(i.id==s.outfit)outfit=i.kind==Kind::jacket;
         if(i.id==s.detector)detector=i.kind==Kind::echo;

@@ -6,6 +6,7 @@
 #include "Inventory.h"
 #include "Weapon.h"
 #include "stock_weapon_animation_native.hpp"
+#include "native_mount_pose.hpp"
 #include "Include/xrRender/RenderVisual.h"
 #include "Include/xrRender/KinematicsAnimated.h"
 #include <cmath>
@@ -100,6 +101,28 @@ inline std::optional<ReloadPhase> observe_reload_phase(const CGameObject& object
     if(usable<=0.f||best->timeCurrent>usable+.00001f)return {};
     return capture_reload_phase(best->timeCurrent,best->timeTotal,best->speed,std::uint8_t(part+1));
 }
+// This is an actual completed stock CWeapon::UpdateXForm mount from the
+// native owner/visual, not a reconstruction from an AI goal or item name.
+inline std::optional<WeaponMount> observe_weapon_mount(const CGameObject& object,const CWeapon& weapon){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    const auto* stalker=dynamic_cast<const CAI_Stalker*>(&object);
+    if(!stalker||typeid(*stalker)!=typeid(CAI_Stalker)||!stalker->g_Alive()||!stalker->getReady()||stalker->getDestroy())return {};
+    const auto& inv=stalker->inventory();const auto slot=inv.GetActiveSlot();
+    const auto* item=static_cast<const CInventoryItem*>(&weapon);
+    if(slot==NO_ACTIVE_SLOT||slot>inv.LastSlot()||inv.GetOwner()!=static_cast<const CInventoryOwner*>(stalker)||
+       inv.ItemFromSlot(slot)!=item||item->CurrPlace()!=eItemPlaceSlot||item->CurrSlot()!=slot||item->m_pInventory!=&inv||
+       std::count(inv.m_all.begin(),inv.m_all.end(),item)!=1||weapon.H_Parent()!=stalker)return {};
+    auto* rig=object.Visual()?object.Visual()->dcast_PKinematics():nullptr;if(!rig)return {};
+    u16 right{},support{};bool strapped{};Fmatrix offset;
+    if(!weapon.OXRMP_ObserveWeaponMount(object,right,support,strapped,offset)||right>=rig->LL_BoneCount()||
+       support>=rig->LL_BoneCount()||right==rig->LL_GetBoneRoot()||support==rig->LL_GetBoneRoot()||
+       !rig->LL_GetBoneVisible(right)||!rig->LL_GetBoneVisible(support))return {};
+    WeaponMount mount{corpse_pose::native_rig::signature(*rig),held::native_mount_offset_id(offset),std::uint8_t(right),std::uint8_t(support),strapped};
+    return valid(mount)?std::optional<WeaponMount>(mount):std::nullopt;
+#else
+    (void)object;(void)weapon;return {};
+#endif
+}
 inline std::uint64_t actual_held_model(const CWeapon& weapon){return stock_weapon_animation::actual_held_model(weapon);}
 inline std::optional<Row> observe(const CGameObject& object,Row row,bool living){
     const auto* actual=dynamic_cast<const CEntityAlive*>(&object);
@@ -151,6 +174,7 @@ inline std::optional<Row> observe(const CGameObject& object,Row row,bool living)
             row.actual=StockState{action,clip,mesh,health,zoom};
             if(!actor&&action==Kind::reload&&clip)if(auto* anim=object.Visual()->dcast_PKinematicsAnimated())
                 row.actual->reload_phase=observe_reload_phase(object,*weapon,*anim,clip);
+            if(!actor)row.actual->weapon_mount=observe_weapon_mount(object,*weapon);
         }
     }
     if(row.kind!=Kind::idle&&!row.clip)row.kind=Kind::idle; // legacy v2/v3 unchanged

@@ -2,6 +2,7 @@
 #include "resident_inventory.hpp"
 #include "managed_jacket_recipe.hpp"
 #include "managed_echo_recipe.hpp"
+#include "managed_medusa_recipe.hpp"
 #include <functional>
 #include <utility>
 
@@ -31,7 +32,7 @@ inline unsigned managed_carry_units(const personal::State& state) noexcept{
 inline bool managed_state(const personal::State& state) {
     if(!personal::valid(state)||!state.health||state.outfit||(state.detector&&state.hand)||!state.money||
        (state.survival&&state.survival->counter))return false; // no native Lua counter restore yet
-    unsigned pm=0,passive_ammo=0,passive_jacket=0,passive_echo=0;
+    unsigned pm=0,passive_ammo=0,passive_jacket=0,passive_echo=0,passive_medusa=0;
     bool matching_hand=!state.hand,matching_detector=!state.detector;
     for(const auto& item:state.items){
         if(item.kind==personal::Kind::pm){
@@ -44,6 +45,8 @@ inline bool managed_state(const personal::State& state) {
         }else if(item.kind==personal::Kind::echo){
             if(++passive_echo>1||!managed_supply::echo_recipe::item(item))return false;
             matching_detector=matching_detector||item.id==state.detector;
+        }else if(item.kind==personal::Kind::medusa){
+            if(++passive_medusa>1||!managed_supply::medusa_recipe::item(item))return false;
         }else if(std::find(resident_inventory::supplies.begin(),resident_inventory::supplies.end(),item.kind)==resident_inventory::supplies.end())return false;
     }
     return matching_hand&&matching_detector&&managed_carry_units(state)<=personal::capacity;
@@ -56,7 +59,7 @@ inline bool managed_state(const personal::State& state) {
 // unknown-money profiles and the one-medkit rule stay intact.
 inline bool legacy_state(const personal::State& state){
     if(!personal::valid(state)||state.wounds||state.metabolism||state.survival||personal::has_condition_knowledge(state)||medkit_count(state)>1)return false;
-    return !state.money||std::none_of(state.items.begin(),state.items.end(),[](const auto& row){return row.kind==personal::Kind::pm||row.kind==personal::Kind::ammo9x18||row.kind==personal::Kind::jacket||row.kind==personal::Kind::echo;});
+    return !state.money||std::none_of(state.items.begin(),state.items.end(),[](const auto& row){return row.kind==personal::Kind::pm||row.kind==personal::Kind::ammo9x18||row.kind==personal::Kind::jacket||row.kind==personal::Kind::echo||row.kind==personal::Kind::medusa;});
 }
 inline bool exact_group(const personal::CheckpointResult& result,const personal::Binding& member,bool managed=false){
     if(result.status!=personal::Status::restored||result.members.size()!=1)return false;

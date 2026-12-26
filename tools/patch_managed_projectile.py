@@ -14,6 +14,7 @@ def edits(engine, prior):
     fire=engine/'src/xrGame/WeaponFire.cpp'
     magazined=engine/'src/xrGame/WeaponMagazined.cpp'
     weapon_header=engine/'src/xrGame/Weapon.h'
+    weapon_visual=engine/'src/xrGame/Weapon.cpp'
     dispersion=engine/'src/xrGame/WeaponDispersion.cpp'
     shooting=engine/'src/xrGame/ShootingObject.cpp'
     # Reject actual private stock entry before any ordinary ammo, wear,
@@ -42,7 +43,19 @@ def edits(engine, prior):
     methods=(b'void CWeapon::OXRMP_StockTracePrepare(CCartridge& l_cartridge)\n{\n'+prepare.rstrip()+b'\n}\n\n'
              b'void CWeapon::OXRMP_StockTracePop()\n{\n'+pop+b'\n}\n\n')
     return {
-        weapon_header:patch(weapon_header,[(b'class CWeaponMagazined;',b'class CWeaponMagazined;\nnamespace oxrmp::managed_supply {class LocalPM;}'),
+        weapon_header:patch(weapon_header,[
+            (b'#include "CameraRecoil.h"',b'#include "CameraRecoil.h"\n#include <atomic>'),
+            (b'    typedef CHudItemObject inherited;',b'''    typedef CHudItemObject inherited;
+    // Actual completed stock render attachment only. Numeric frame/owner/
+    // chosen bones and an opaque rig identity; no gameplay authority.
+    std::atomic<u64> m_oxrmp_mount{0};
+    std::atomic<const void*> m_oxrmp_mount_visual{nullptr};
+public:
+    bool OXRMP_ObserveWeaponMount(const CGameObject&,u16&,u16&,bool&,Fmatrix&) const noexcept;
+private:
+    void OXRMP_ClearWeaponMount() noexcept {m_oxrmp_mount.store(0,std::memory_order_release);m_oxrmp_mount_visual.store(nullptr,std::memory_order_release);}
+'''),
+            (b'class CWeaponMagazined;',b'class CWeaponMagazined;\nnamespace oxrmp::managed_supply {class LocalPM;}'),
             (b'    virtual void FireTrace(const Fvector& P, const Fvector& D);',b'''    virtual void FireTrace(const Fvector& P, const Fvector& D);
 private:
     friend class oxrmp::managed_supply::LocalPM;
@@ -51,6 +64,47 @@ private:
     float OXRMP_StockConditionDispersionAt(float condition) const;
     float OXRMP_StockBaseDispersionAt(float cartridge_k,float condition);
 protected:''')]),
+        weapon_visual:patch(weapon_visual,[
+            (b'void CWeapon::UpdateXForm()\n{',b'''bool CWeapon::OXRMP_ObserveWeaponMount(const CGameObject& owner,u16& right,u16& support,bool& strapped,Fmatrix& offset) const noexcept
+{
+    const auto mark=m_oxrmp_mount.load(std::memory_order_acquire);
+    if(!mark||!Device.dwFrame||Device.dwFrame-u32(mark>>32)>1||u16(mark>>16)!=owner.ID()||
+       H_Parent()!=&owner||!owner.Visual()||m_oxrmp_mount_visual.load(std::memory_order_acquire)!=owner.Visual()||
+       !getReady()||getDestroy()||IsHidden()||IsHiding()||bool(mark&(u64(1)<<13))!=(GetState()==eReload))return false;
+    const auto r=u16(mark&63),s=u16((mark>>6)&63);
+    if(r==s||!(mark&(u64(1)<<14)))return false;
+    const bool back=bool(mark&(u64(1)<<12));
+    const Fmatrix actual=back?m_StrapOffset:m_Offset;
+    if(m_oxrmp_mount.load(std::memory_order_acquire)!=mark)return false;
+    right=r;support=s;strapped=back;offset=actual;return true;
+}
+void CWeapon::UpdateXForm()
+{'''),
+            (b'    dwXF_Frame = Device.dwFrame;',b'''    dwXF_Frame = Device.dwFrame;
+    m_oxrmp_mount.store(0,std::memory_order_release); // any early stock exit withdraws the old mount'''),
+            (b'    UpdatePosition(mRes);',b'''    UpdatePosition(mRes);
+    // Observe precisely the stock transform that just executed. No second
+    // g_WeaponBones/CalculateBones/UpdatePosition or planner mutation.
+    if(Device.dwFrame&&E->g_Alive()&&E->ID()!=u16(-1)&&boneR>=0&&boneR<64&&boneL>=0&&boneL<64&&boneR!=boneL&&
+       !fis_zero(D.square_magnitude())&&E->Visual()&&E->Visual()->dcast_PKinematics()==V)
+    {
+        const bool back=m_strapped_mode;
+        Fmatrix check;check.mul(mRes,back?m_StrapOffset:m_Offset);
+        const auto& actual=XFORM();
+        if(check.i.similar(actual.i,EPS_S)&&check.j.similar(actual.j,EPS_S)&&check.k.similar(actual.k,EPS_S)&&check.c.similar(actual.c,EPS_S))
+        {
+            const u64 mark=(u64(Device.dwFrame)<<32)|(u64(E->ID())<<16)|(u64(1)<<14)|
+                (u64(GetState()==eReload)<<13)|(u64(back)<<12)|(u64(boneL)<<6)|u64(boneR);
+            m_oxrmp_mount_visual.store(E->Visual(),std::memory_order_release);
+            m_oxrmp_mount.store(mark,std::memory_order_release);
+        }
+    }'''),
+            (b'void CWeapon::net_Destroy()\n{',b'void CWeapon::net_Destroy()\n{\n    OXRMP_ClearWeaponMount();'),
+            (b'void CWeapon::OnH_B_Independent(bool just_before_destroy)\n{',b'void CWeapon::OnH_B_Independent(bool just_before_destroy)\n{\n    OXRMP_ClearWeaponMount();'),
+            (b'    m_zoom_params.m_bIsZoomModeNow = false;\n    UpdateXForm();',b'    m_zoom_params.m_bIsZoomModeNow = false;\n    UpdateXForm();\n    OXRMP_ClearWeaponMount();'),
+            (b'void CWeapon::OnH_A_Chield()\n{',b'void CWeapon::OnH_A_Chield()\n{\n    OXRMP_ClearWeaponMount();'),
+            (b'void CWeapon::OnH_B_Chield()\n{',b'void CWeapon::OnH_B_Chield()\n{\n    OXRMP_ClearWeaponMount();'),
+            (b'void CWeapon::reload(LPCSTR section)\n{',b'void CWeapon::reload(LPCSTR section)\n{\n    OXRMP_ClearWeaponMount();')]),
         dispersion:patch(dispersion,[(b'    return (1.f + fireDispersionConditionFactor * (1.f - GetCondition()));',b'''    return OXRMP_StockConditionDispersionAt(GetCondition());
 }
 

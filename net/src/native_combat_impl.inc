@@ -95,7 +95,7 @@ bool flush_native_combat(ENetPeer* peer,Probe& p,Clock::time_point now){
     // before the events which may match it.
     if(stage.sequence==UINT32_MAX)return true;
     if(now-stage.considered<std::chrono::milliseconds(80))return flush_native_combat_shots(peer,p,scope,now);
-    if(!probe_scene_room(peer,stage.reload_phase?nc::wire::limit:nc::wire::legacy_limit))return true;
+    if(!probe_scene_room(peer,stage.weapon_mount?nc::wire::mount_limit:stage.reload_phase?nc::wire::phase_limit:nc::wire::legacy_limit))return true;
     stage.considered=now; // at most one full local relevance ranking per 80ms
     nc::Rows rows;
     if(now>=visual_sampled&&now-visual_sampled<std::chrono::milliseconds(nc::source_ttl_ms)&&agent_roster_host.complete&&agent_roster_host.epoch==ground_generation&&
@@ -121,12 +121,14 @@ bool flush_native_combat(ENetPeer* peer,Probe& p,Clock::time_point now){
     }
     // Use the actual host-owned recipient position, never a peer-provided
     // relevance center. The row set remains one bounded legacy OV9 frame.
-    rows=nc::recipient_rows(std::move(rows),actor.identity->body.position);
     // Older explicitly negotiated formats keep their exact bytes and
-    // heartbeat comparison; the new local phase is never silently sent.
+    // heartbeat comparison; new local observations are never silently sent.
     if(!stage.reload_phase)for(auto& row:rows)row.stock.reload_phase.reset();
+    if(!stage.weapon_mount)for(auto& row:rows)row.stock.weapon_mount.reset();
+    rows=stage.weapon_mount?nc::recipient_rows(std::move(rows),actor.identity->body.position,true):
+        nc::recipient_rows(std::move(rows),actor.identity->body.position);
     if(now-stage.sent<std::chrono::milliseconds(80)||(stage.last&&*stage.last==rows&&now-stage.sent<std::chrono::milliseconds(250)))return flush_native_combat_shots(peer,p,scope,now);
-    nc::Frame frame{stage.reload_phase?nc::Op::reload_phase_snapshot:stage.timed?nc::Op::timed_snapshot:nc::Op::snapshot,scope,stage.sequence+1,rows,{}};
+    nc::Frame frame{stage.weapon_mount?nc::Op::weapon_mount_snapshot:stage.reload_phase?nc::Op::reload_phase_snapshot:stage.timed?nc::Op::timed_snapshot:nc::Op::snapshot,scope,stage.sequence+1,rows,{}};
     if(stage.timed)for(const auto& row:rows){
         // The visual and the body must both have been actually sampled;
         // choose the older timestamp when the observation uses both sources.
@@ -174,6 +176,9 @@ bool service_native_combat(const ENetEvent& e,const std::uint8_t* d,std::size_t 
             if(f->op==nc::Op::subscribe_reload_phase&&nc::same_owner(*stage.request,f->scope)&&!stage.reload_phase){
                 stage.reload_phase=true;stage.timed=true;stage.last.reset();stage.last_scope.reset();
             }
+            if(f->op==nc::Op::subscribe_weapon_mount&&nc::same_owner(*stage.request,f->scope)&&!stage.weapon_mount){
+                stage.weapon_mount=true;stage.reload_phase=true;stage.timed=true;stage.last.reset();stage.last_scope.reset();
+            }
             if((f->op==nc::Op::subscribe_timed||f->op==nc::Op::subscribe_shots||latest)&&nc::same_owner(*stage.request,f->scope)&&!stage.timed){stage.timed=true;stage.last.reset();stage.last_scope.reset();}
             if((f->op==nc::Op::subscribe_shots||latest)&&nc::same_owner(*stage.request,f->scope)&&!stage.shots_requested){
                 stage.shots_requested=true;stage.shot_cursor=native_combat_shot_serial; // only actual future births
@@ -189,6 +194,8 @@ bool service_native_combat(const ENetEvent& e,const std::uint8_t* d,std::size_t 
     if(!f)return false;
     if(nc::subscription(f->op)||(f->op==nc::Op::timed_snapshot&&!native_combat_timed_requested)||
        (nc::reload_phase_snapshot(f->op)&&!native_combat_reload_phase_requested)||
+       (nc::weapon_mount_snapshot(f->op)&&!native_combat_weapon_mount_requested)||
+       (native_combat_mirror.mounted()&&!nc::weapon_mount_snapshot(f->op)&&f->op!=nc::Op::withdraw)||
        (native_combat_mirror.phased()&&f->op==nc::Op::timed_snapshot)||
        (native_combat_mirror.timed()&&f->op==nc::Op::snapshot)||!nc::same_owner(*native_combat_request,f->scope)||f->sequence<=native_combat_mirror.sequence())return true;
     const auto& own=native_guest_actor_mirror.view();if(!own||!own->row)return true;

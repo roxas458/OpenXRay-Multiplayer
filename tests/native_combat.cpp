@@ -160,6 +160,43 @@ int main()try{
     nc::SubscribeRetry phase_retry;CHECK(phase_retry.due(nc::Op::subscribe_reload_phase,1000));phase_retry.sent(nc::Op::subscribe_reload_phase,1000);
     CHECK(!phase_retry.due(nc::Op::subscribe_reload_phase,1699));phase_retry.observe(nc::Op::reload_phase_snapshot);
     CHECK(!phase_retry.due(nc::Op::subscribe_reload_phase,1700)&&!phase_retry.due(nc::Op::subscribe_timed,1700)&&phase_retry.due(nc::Op::subscribe_shots_latest,1700));
+    // Actual mount is an optional same-row native rig/offset fingerprint,
+    // not peer-selected transforms. Previous phase bytes remain deployed.
+    const vo::WeaponMount mounted{81,92,3,7,true};CHECK(vo::valid(mounted));
+    auto mount_frame=phase_frame;mount_frame.op=nc::Op::weapon_mount_snapshot;mount_frame.sequence=6;
+    mount_frame.rows[0].stock.weapon_mount=mounted;
+    const auto mount_bytes=nc::wire::encode(mount_frame);
+    CHECK(mount_bytes.size()==phase_bytes.size()+nc::wire::mount_mask_width+nc::wire::mount_width);
+    const auto decoded_mount=nc::wire::decode(mount_bytes.data(),mount_bytes.size());
+    CHECK(decoded_mount&&decoded_mount->rows==mount_frame.rows&&decoded_mount->source_age_ms==mount_frame.source_age_ms);
+    CHECK(!nc::wire::decode(mount_bytes.data(),mount_bytes.size()-1));
+    auto malformed_mount=mount_bytes;malformed_mount.back()=2;CHECK(!nc::wire::decode(malformed_mount.data(),malformed_mount.size()));
+    auto mount_wrong=mount_frame;mount_wrong.op=nc::Op::reload_phase_snapshot;CHECK(!nc::valid(mount_wrong)&&nc::wire::encode(mount_wrong).empty());
+    mount_wrong=mount_frame;mount_wrong.rows[0].stock.weapon_mount->support=mounted.right;CHECK(!nc::valid(mount_wrong));
+    mount_wrong=mount_frame;mount_wrong.rows[0].stock.weapon_mount->rig=0;CHECK(!nc::valid(mount_wrong));
+    mount_wrong=mount_frame;mount_wrong.rows[0].stock.weapon_mount->support=64;CHECK(!nc::valid(mount_wrong));
+    mount_wrong=mount_frame;mount_wrong.rows.back().stock.weapon_mount=mounted;CHECK(!nc::valid(mount_wrong));
+    auto mounted_view=nc::presentation(std::make_shared<const nc::Frame>(*decoded_mount),120);
+    const auto* exact_mount=nc::match(mounted_view,nc::Domain::npc,1,body);
+    CHECK(exact_mount&&exact_mount->stock.weapon_mount==mounted&&nc::renderer_overlay(mounted_view,exact_mount)->actual->weapon_mount==mounted);
+    CHECK(!nc::match(nc::presentation(std::make_shared<const nc::Frame>(*decoded_mount),480),nc::Domain::npc,1,body));
+    nc::Mirror mount_mirror;CHECK(mount_mirror.apply(own,phase_frame)&&mount_mirror.apply(own,mount_frame)&&mount_mirror.mounted());
+    auto no_mount=phase_frame;no_mount.sequence=7;CHECK(!mount_mirror.apply(own,no_mount)); // no projection downgrade
+    auto mount_withdrawn=mount_frame;mount_withdrawn.sequence=7;mount_withdrawn.rows[0].stock.weapon_mount.reset();
+    CHECK(mount_mirror.apply(own,mount_withdrawn)&&!nc::match(mount_mirror.view(),nc::Domain::npc,1,body)->stock.weapon_mount);
+    CHECK(mount_mirror.apply(own,{nc::Op::withdraw,scope,8,{}})&&mount_mirror.view()->op==nc::Op::weapon_mount_snapshot&&mount_mirror.view()->rows.empty());
+    auto mount_anchor=anchor_frame;mount_anchor.op=nc::Op::weapon_mount_snapshot;
+    CHECK(nc::anchored_shot(std::make_shared<const nc::Frame>(mount_anchor),anchored));
+    nc::SubscribeRetry mount_retry;CHECK(mount_retry.due(nc::Op::subscribe_weapon_mount,1000));mount_retry.sent(nc::Op::subscribe_weapon_mount,1000);
+    CHECK(!mount_retry.due(nc::Op::subscribe_weapon_mount,1699));mount_retry.observe(nc::Op::weapon_mount_snapshot);
+    CHECK(!mount_retry.due(nc::Op::subscribe_weapon_mount,1700)&&!mount_retry.due(nc::Op::subscribe_reload_phase,1700)&&mount_retry.due(nc::Op::subscribe_shots_latest,1700));
+    nc::Rows all_mounts;for(std::uint64_t id=1;id<=nc::max_rows;++id){auto row=reload;row.id=id;row.cm={std::int32_t(id*100),0,0};row.stock.weapon_mount=mounted;all_mounts.push_back(row);}
+    nc::Frame crowded_mount{nc::Op::weapon_mount_snapshot,scope,1,all_mounts,std::vector<std::uint16_t>(all_mounts.size(),1)};
+    CHECK(!nc::valid(crowded_mount)); // never fragment nor silently omit exact mount
+    auto bounded=nc::recipient_rows(all_mounts,{0,0,0},true);
+    CHECK(bounded.size()<all_mounts.size()&&bounded.size()>0&&bounded.front().id==1&&bounded.back().id==bounded.size());
+    crowded_mount.rows=bounded;crowded_mount.source_age_ms.assign(bounded.size(),1);
+    CHECK(nc::valid(crowded_mount)&&nc::wire::encode(crowded_mount).size()<=nc::wire::mount_limit);
     nc::Mirror timed_mirror;CHECK(timed_mirror.apply(own,frame)&&timed_mirror.apply(own,timed)&&timed_mirror.timed());
     auto downgrade=frame;downgrade.sequence=3;CHECK(!timed_mirror.apply(own,downgrade));
     auto renewed=timed;renewed.sequence=3;renewed.source_age_ms={0,0,0};CHECK(timed_mirror.apply(own,renewed)&&nc::presentation(timed_mirror.view(),150)->rows.size()==3);

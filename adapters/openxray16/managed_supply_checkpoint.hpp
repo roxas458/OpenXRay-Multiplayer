@@ -88,7 +88,7 @@ class Handoff {
     std::optional<Source> base_;
     std::optional<personal::State> captured_;
     lifetime::Mark open_;
-    std::optional<personal::Item> jacket_expected_,echo_expected_;
+    std::optional<personal::Item> jacket_expected_,echo_expected_,medusa_expected_;
     // This local native info owner currently has a restore-only provider.
     // Neither gameplay, a role/socket replacement nor an arbitrary audited
     // capture may alter a known flag/timestamp or promote an old unknown.
@@ -108,6 +108,8 @@ public:
         jacket_expected_=jacket==next.items.end()?std::nullopt:std::optional<personal::Item>(*jacket);
         const auto echo=std::find_if(next.items.begin(),next.items.end(),[](const auto& row){return row.kind==personal::Kind::echo;});
         echo_expected_=echo==next.items.end()?std::nullopt:std::optional<personal::Item>(*echo);
+        const auto medusa=std::find_if(next.items.begin(),next.items.end(),[](const auto& row){return row.kind==personal::Kind::medusa;});
+        medusa_expected_=medusa==next.items.end()?std::nullopt:std::optional<personal::Item>(*medusa);
         survival_expected_=next.survival;
         base_=durable;open_=owner;borrowed_=true;return next;
     }
@@ -197,8 +199,26 @@ public:
            world_drop::count_kind(audited,personal::Kind::echo))return false;
         echo_expected_.reset();return true;
     }
+    bool medusa_matches(const personal::State& audited)const{
+        const auto a=std::find_if(audited.items.begin(),audited.items.end(),[](const auto& row){return row.kind==personal::Kind::medusa;});
+        return bool(medusa_expected_)==(a!=audited.items.end())&&(!medusa_expected_||*a==*medusa_expected_);
+    }
+    bool medusa_pickup_source(lifetime::Mark owner,const personal::State& audited)const{
+        return owns(owner)&&!medusa_expected_&&pending_inventory::managed_state(audited)&&medusa_matches(audited);
+    }
+    // Receipt is emitted only after the actual source is removed and the
+    // newly owned real native CElectricBall/CSE plus complete bag readback.
+    // No passive capture or rebind may mint or erase the retained artifact.
+    bool note_medusa_pickup(lifetime::Mark owner,const personal::State& audited,const world_drop::Outcome& receipt){
+        if(!owns(owner)||medusa_expected_||receipt.status!=world_drop::Status::applied||receipt.moved_kind!=personal::Kind::medusa||
+           receipt.moved_drop||receipt.moved_box||receipt.moved_before||!receipt.medusa_known||!receipt.medusa_carried||
+           !receipt.inventory_known||!pending_inventory::managed_state(audited))return false;
+        const auto a=std::find_if(audited.items.begin(),audited.items.end(),[](const auto& row){return row.kind==personal::Kind::medusa;});
+        if(a==audited.items.end()||!medusa_recipe::item(*a))return false;
+        medusa_expected_=*a;return true;
+    }
     bool retire(lifetime::Mark owner,const personal::State& audited){
-        if(!borrowed_||!open_.same(owner)||!base_||!pending_inventory::managed_state(audited)||audited.survival!=survival_expected_||
+        if(!borrowed_||!open_.same(owner)||!base_||!pending_inventory::managed_state(audited)||audited.survival!=survival_expected_||!medusa_matches(audited)||
            !personal::retains_wound_knowledge(base_->member.state,audited)||!personal::retains_condition_knowledge(base_->member.state,audited)||!personal::retains_metabolism_knowledge(base_->member.state,audited)||
            !closed_pm_continuity(captured_?*captured_:base_->member.state,audited,&jacket_expected_,&echo_expected_)||
            (captured_&&(!personal::retains_wound_knowledge(*captured_,audited)||!personal::retains_condition_knowledge(*captured_,audited)||!personal::retains_metabolism_knowledge(*captured_,audited))))return false;
@@ -207,7 +227,7 @@ public:
     std::optional<personal_checkpoint_native::Capture> snapshot_live(const Source& durable,lifetime::Mark owner,
             const personal::State& audited) const{
         using namespace personal_checkpoint_native;
-        if(!owns(owner)||!base_||!valid(durable)||!same(*base_,durable)||!pending_inventory::managed_state(audited)||audited.survival!=survival_expected_||
+        if(!owns(owner)||!base_||!valid(durable)||!same(*base_,durable)||!pending_inventory::managed_state(audited)||audited.survival!=survival_expected_||!medusa_matches(audited)||
            !personal::retains_wound_knowledge(base_->member.state,audited)||!personal::retains_condition_knowledge(base_->member.state,audited)||!personal::retains_metabolism_knowledge(base_->member.state,audited)||
            !closed_pm_continuity(captured_?*captured_:base_->member.state,audited,&jacket_expected_,&echo_expected_)||
            (captured_&&(!personal::retains_wound_knowledge(*captured_,audited)||!personal::retains_condition_knowledge(*captured_,audited)||!personal::retains_metabolism_knowledge(*captured_,audited))))return {};

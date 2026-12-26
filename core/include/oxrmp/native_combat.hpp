@@ -25,10 +25,21 @@ struct Row {
         std::tie(x.domain,x.id,x.birth,x.role,x.step,x.model,x.held,x.stock,x.addons,x.cm,x.yaw);}
 };
 using Rows=std::vector<Row>;
+namespace wire {
+constexpr std::size_t header=87,width=84,legacy_limit=header+max_rows*(width+2);
+constexpr std::size_t phase_mask_width=2,phase_width=6,phase_limit=legacy_limit+phase_mask_width+max_rows*phase_width;
+constexpr std::size_t mount_mask_width=2,mount_width=19,mount_limit=1199,limit=mount_limit;
+static_assert(max_rows<=phase_mask_width*8&&max_rows<=mount_mask_width*8&&phase_limit<=limit&&limit<1200,
+    "All OV9 snapshot formats remain one bounded scene receipt");
+inline std::size_t mounted_row_size(const Row& r)noexcept{
+    return width+2+(r.stock.reload_phase?phase_width:0)+(r.stock.weapon_mount?mount_width:0);
+}
+}
 inline bool valid(const Row& r){
     if(r.domain>Domain::companion||!r.model||r.stock.kind>Kind::aim||r.stock.health>1000||r.addons>7||
        r.yaw<-18000||r.yaw>18000||!std::all_of(r.cm.begin(),r.cm.end(),[](auto n){return n>=-100000000&&n<=100000000;}))return false;
     if(r.stock.reload_phase&&(!visual_overlay::valid(*r.stock.reload_phase)||r.stock.kind!=Kind::reload||!r.stock.clip||r.domain!=Domain::npc))return false;
+    if(r.stock.weapon_mount&&(!visual_overlay::valid(*r.stock.weapon_mount)||r.domain!=Domain::npc||!r.held||r.stock.kind==Kind::death))return false;
     if((r.domain==Domain::host&&r.id)||(r.domain!=Domain::host&&!r.id))return false;
     if(r.domain==Domain::companion){if(!r.birth||!r.role||!r.step||r.stock.kind==Kind::death)return false;}
     else if(r.birth||r.role||r.step)return false;
@@ -44,12 +55,21 @@ inline bool valid(const Row& r){
 // The renderer admits bodies within 150m; a 10m margin covers the camera
 // eye and interpolation. Active nearby combat cannot be displaced by low-ID
 // distant actors. Keep the existing host/managed-peer priority within range.
-inline Rows recipient_rows(Rows rows,const std::array<std::int32_t,3>& own){
+inline Rows recipient_rows(Rows rows,const std::array<std::int32_t,3>& own,bool mounted=false){
     const auto distance=[&](const Row& row){double sq=0.;for(unsigned axis=0;axis<3;++axis){const auto d=double(row.cm[axis])-own[axis];sq+=d*d;}return sq;};
     rows.erase(std::remove_if(rows.begin(),rows.end(),[&](const Row& row){return distance(row)>16000.*16000.;}),rows.end());
     const auto rank=[&](const Row& row){return std::tuple(row.domain==Domain::npc,row.stock.kind==Kind::idle,distance(row),row.key());};
     std::sort(rows.begin(),rows.end(),[&](const Row& a,const Row& b){return rank(a)<rank(b);});
     if(rows.size()>max_rows)rows.resize(max_rows);
+    if(mounted){
+        // Keep the nearest ranked whole source prefix; never silently
+        // discard an observed back mount while keeping a fake hand row.
+        std::size_t bytes=wire::header+wire::phase_mask_width+wire::mount_mask_width,keep=0;
+        for(const auto& row:rows){const auto size=wire::mounted_row_size(row);
+            if(size>wire::mount_limit-bytes)break;bytes+=size;++keep;
+        }
+        rows.resize(keep);
+    }
     std::sort(rows.begin(),rows.end(),[](const Row& a,const Row& b){return a.key()<b.key();});
     return rows;
 }
@@ -73,19 +93,20 @@ inline std::optional<visual_overlay::Row> overlay(const Row& r){
     if(!r.stock.clip)out.kind=Kind::idle; // no inferred animation: real prop only
     return out; // local renderer only; legacy valid()/wire rejects Kind::aim
 }
-enum class Op:std::uint8_t {subscribe=1,snapshot=2,withdraw=3,subscribe_timed=4,timed_snapshot=5,subscribe_shots=6,shot_receipt=7,subscribe_shots_latest=8,latest_shot_receipt=9,subscribe_reload_phase=10,reload_phase_snapshot=11};
-inline bool subscription(Op op){return op==Op::subscribe||op==Op::subscribe_timed||op==Op::subscribe_shots||op==Op::subscribe_shots_latest||op==Op::subscribe_reload_phase;}
-inline bool reload_phase_snapshot(Op op){return op==Op::reload_phase_snapshot;}
+enum class Op:std::uint8_t {subscribe=1,snapshot=2,withdraw=3,subscribe_timed=4,timed_snapshot=5,subscribe_shots=6,shot_receipt=7,subscribe_shots_latest=8,latest_shot_receipt=9,subscribe_reload_phase=10,reload_phase_snapshot=11,subscribe_weapon_mount=12,weapon_mount_snapshot=13};
+inline bool subscription(Op op){return op==Op::subscribe||op==Op::subscribe_timed||op==Op::subscribe_shots||op==Op::subscribe_shots_latest||op==Op::subscribe_reload_phase||op==Op::subscribe_weapon_mount;}
+inline bool weapon_mount_snapshot(Op op){return op==Op::weapon_mount_snapshot;}
+inline bool reload_phase_snapshot(Op op){return op==Op::reload_phase_snapshot||weapon_mount_snapshot(op);}
 inline bool timed_snapshot(Op op){return op==Op::timed_snapshot||reload_phase_snapshot(op);}
-// Five independent read-only negotiation lanes. Sending a packet is not
+// Six independent read-only negotiation lanes. Sending a packet is not
 // an observed host capability. A current timed image subsumes legacy base;
 // an actual latest receipt subsumes the reliable fallback, but no snapshot
 // alone proves shot presentation was requested. Never retry a shot itself.
 class SubscribeRetry final{
     struct Attempt{unsigned count{};std::uint64_t at{};};
-    std::array<Attempt,5> attempts_{};unsigned seen_{};bool retired_{};
+    std::array<Attempt,6> attempts_{};unsigned seen_{};bool retired_{};
     static constexpr unsigned lane(Op op){
-        return op==Op::subscribe?0u:op==Op::subscribe_timed?1u:op==Op::subscribe_shots_latest?2u:op==Op::subscribe_shots?3u:op==Op::subscribe_reload_phase?4u:5u;
+        return op==Op::subscribe?0u:op==Op::subscribe_timed?1u:op==Op::subscribe_shots_latest?2u:op==Op::subscribe_shots?3u:op==Op::subscribe_reload_phase?4u:op==Op::subscribe_weapon_mount?5u:6u;
     }
 public:
     bool due(Op op,std::uint64_t now)const noexcept{
@@ -101,6 +122,7 @@ public:
             case Op::snapshot:seen_|=1u;break;
             case Op::timed_snapshot:seen_|=3u;break;
             case Op::reload_phase_snapshot:seen_|=19u;break;
+            case Op::weapon_mount_snapshot:seen_|=51u;break;
             case Op::shot_receipt:seen_|=8u;break;
             case Op::latest_shot_receipt:seen_|=12u;break;
             case Op::withdraw:retired_=true;break;
@@ -117,7 +139,11 @@ inline bool valid(const Frame& f){
     if(timed_snapshot(f.op)){
         if(f.source_age_ms.size()!=f.rows.size()||std::any_of(f.source_age_ms.begin(),f.source_age_ms.end(),[](auto n){return n>=source_ttl_ms;}))return false;
     }else if(!f.source_age_ms.empty())return false;
-    for(std::size_t i=0;i<f.rows.size();++i){const auto& r=f.rows[i];if(!valid(r)||(r.stock.reload_phase&&!reload_phase_snapshot(f.op))||(i&&!(f.rows[i-1].key()<r.key()))||(r.domain==Domain::companion&&r.id==f.scope.grant))return false;}
+    std::size_t mounted_bytes=wire::header+wire::phase_mask_width+wire::mount_mask_width;
+    for(std::size_t i=0;i<f.rows.size();++i){const auto& r=f.rows[i];if(!valid(r)||(r.stock.reload_phase&&!reload_phase_snapshot(f.op))||
+        (r.stock.weapon_mount&&!weapon_mount_snapshot(f.op))||(i&&!(f.rows[i-1].key()<r.key()))||(r.domain==Domain::companion&&r.id==f.scope.grant))return false;
+        if(weapon_mount_snapshot(f.op)){mounted_bytes+=wire::mounted_row_size(r);if(mounted_bytes>wire::mount_limit)return false;}
+    }
     return true;
 }
 // A separate actual stock projectile creation receipt. No impact, direction,
@@ -149,9 +175,6 @@ inline std::uint64_t matching_shot(const Row* row,const ShotRows& shots){
 }
 namespace wire {
 namespace c=bootstrap::wire::codec;
-constexpr std::size_t header=87,width=84,legacy_limit=header+max_rows*(width+2);
-constexpr std::size_t phase_mask_width=2,phase_width=6,limit=legacy_limit+phase_mask_width+max_rows*phase_width;
-static_assert(max_rows<=phase_mask_width*8&&limit<1200,"All OV9 snapshot formats remain one bounded scene receipt");
 inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=3&&d[0]=='O'&&d[1]=='V'&&d[2]==9;}
 inline Bytes encode(const Frame& f){
     if(!valid(f)||f.local_residence_ms)return {};
@@ -171,16 +194,24 @@ inline Bytes encode(const Frame& f){
             c::put(b,std::uint16_t(p.speed_milli|((p.part-1u)<<13)),2);
         }
     }
+    if(weapon_mount_snapshot(f.op)){
+        std::uint16_t present=0;
+        for(std::size_t i=0;i<f.rows.size();++i)if(f.rows[i].stock.weapon_mount)present|=std::uint16_t(1u<<i);
+        c::put(b,present,mount_mask_width);
+        for(const auto& row:f.rows)if(row.stock.weapon_mount){const auto& m=*row.stock.weapon_mount;
+            c::put(b,m.rig,8);c::put(b,m.offset,8);c::put(b,m.right,1);c::put(b,m.support,1);c::put(b,m.strapped?1:0,1);
+        }
+    }
     return b.size()<=limit?std::move(b):Bytes{};
 }
 inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
-    if(!prefix(d,n)||n<header||n>limit||d[3]<1||d[3]>11||d[3]==7||d[3]==9)return {};
+    if(!prefix(d,n)||n<header||n>limit||d[3]<1||d[3]>13||d[3]==7||d[3]==9)return {};
     c::Reader r{d+4,n-4};Frame f{Op(d[3]),{r.token(),r.get(8),std::uint32_t(r.get(4)),std::uint32_t(r.get(4)),{}},std::uint32_t(r.get(4)),{}};
     auto& i=f.scope.identity;i.id=std::uint16_t(r.get(2));i.native_client=std::uint32_t(r.get(4));i.birth=r.get(8);for(auto& x:i.member)x=r.get(8);
-    const bool timed=timed_snapshot(f.op),phased=reload_phase_snapshot(f.op);
+    const bool timed=timed_snapshot(f.op),phased=reload_phase_snapshot(f.op),mounted=weapon_mount_snapshot(f.op);
     const auto count=r.get(1);if(count>max_rows)return {};
     const auto base=count*(width+(timed?2:0));
-    if((!phased&&r.n!=base)||(phased&&r.n<base+phase_mask_width))return {};
+    if((!phased&&r.n!=base)||(phased&&r.n<base+phase_mask_width+(mounted?mount_mask_width:0)))return {};
     for(std::size_t n=0;n<count;++n){Row x;x.domain=Domain(r.get(1));x.id=r.get(8);x.birth=r.get(8);x.role=r.get(8);x.step=r.get(8);x.model=r.get(8);x.held=r.get(8);x.stock.held_model=r.get(8);x.stock.clip=r.get(8);
         for(auto& p:x.cm){const auto u=r.get(4);p=std::int32_t(u<=INT32_MAX?std::int64_t(u):std::int64_t(u)-4294967296LL);}const auto yaw=r.get(2);x.yaw=std::int16_t(yaw<=INT16_MAX?int(yaw):int(yaw)-65536);
         x.stock.health=std::uint16_t(r.get(2));x.stock.kind=Kind(r.get(1));x.addons=std::uint8_t(r.get(1));const auto zoom=r.get(1);if(zoom>1)return {};x.stock.zoom=zoom!=0;f.rows.push_back(x);}
@@ -196,6 +227,17 @@ inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
             p.speed_milli=std::uint16_t(packed&0x1fffu);p.part=std::uint8_t((packed>>13)+1u);
             if(!visual_overlay::valid(p))return {};
             f.rows[i].stock.reload_phase=p;
+        }
+    }
+    if(mounted){
+        if(r.n<mount_mask_width)return {};
+        const auto mask=r.get(mount_mask_width);if(mask>>count)return {};
+        for(std::size_t i=0;i<count;++i)if(mask&(1u<<i)){
+            if(r.n<mount_width)return {};
+            visual_overlay::WeaponMount m{r.get(8),r.get(8),std::uint8_t(r.get(1)),std::uint8_t(r.get(1)),false};
+            const auto back=r.get(1);if(back>1)return {};m.strapped=back!=0;
+            if(!visual_overlay::valid(m))return {};
+            f.rows[i].stock.weapon_mount=m;
         }
     }
     return !r.n&&valid(f)?std::optional<Frame>(std::move(f)):std::nullopt;
@@ -296,21 +338,21 @@ inline std::optional<visual_overlay::Frame> timed_deaths(const View& view){
 }
 class Mirror final {
     struct Subject{std::uint64_t birth{},role{},step{};};
-    View view_;std::optional<Scope> scope_;std::uint32_t sequence_{};bool retired_=false,timed_=false,phased_=false;
+    View view_;std::optional<Scope> scope_;std::uint32_t sequence_{};bool retired_=false,timed_=false,phased_=false,mounted_=false;
     std::map<std::uint64_t,Subject> subjects_; // bounded across transient withdrawals of rows
 public:
     bool apply(const native_guest_actor::View& own,const Frame& f){
-        if(retired_||!valid(f)||f.local_residence_ms||subscription(f.op)||(timed_&&f.op==Op::snapshot)||(phased_&&!reload_phase_snapshot(f.op)&&f.op!=Op::withdraw)||f.sequence<=sequence_||!native_npc_identity::matches(own,f.scope)||
+        if(retired_||!valid(f)||f.local_residence_ms||subscription(f.op)||(timed_&&f.op==Op::snapshot)||(phased_&&!reload_phase_snapshot(f.op)&&f.op!=Op::withdraw)||(mounted_&&!weapon_mount_snapshot(f.op)&&f.op!=Op::withdraw)||f.sequence<=sequence_||!native_npc_identity::matches(own,f.scope)||
            (scope_&&(!same_owner(*scope_,f.scope)||f.scope.actor_sequence<scope_->actor_sequence)))return false;
         auto next=subjects_;for(const auto& r:f.rows)if(r.domain==Domain::companion){const auto it=next.find(r.id);
             if(it!=next.end()&&(it->second.birth!=r.birth||it->second.role!=r.role||r.step<it->second.step))return false;
             if(it==next.end()&&next.size()>=256)return false;
             next[r.id]={r.birth,r.role,r.step};}
-        subjects_=std::move(next);scope_=f.scope;sequence_=f.sequence;timed_=timed_||timed_snapshot(f.op);phased_=phased_||reload_phase_snapshot(f.op);
+        subjects_=std::move(next);scope_=f.scope;sequence_=f.sequence;timed_=timed_||timed_snapshot(f.op);phased_=phased_||reload_phase_snapshot(f.op);mounted_=mounted_||weapon_mount_snapshot(f.op);
         if(f.op==Op::withdraw){
             // Explicit timed retirement also owns the empty presentation;
             // do not let an independent legacy cache recreate the clip.
-            if(timed_)view_=std::make_shared<const Frame>(Frame{phased_?Op::reload_phase_snapshot:Op::timed_snapshot,f.scope,f.sequence,{},{}});
+            if(timed_)view_=std::make_shared<const Frame>(Frame{mounted_?Op::weapon_mount_snapshot:phased_?Op::reload_phase_snapshot:Op::timed_snapshot,f.scope,f.sequence,{},{}});
             else view_.reset();
             retired_=true;
         }else view_=std::make_shared<const Frame>(f);
@@ -318,6 +360,7 @@ public:
     }
     bool timed()const noexcept{return timed_;}
     bool phased()const noexcept{return phased_;}
+    bool mounted()const noexcept{return mounted_;}
     std::uint32_t sequence()const noexcept{return sequence_;}
     const View& view()const noexcept{return view_;}
 };

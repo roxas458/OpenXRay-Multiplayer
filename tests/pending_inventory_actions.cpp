@@ -117,6 +117,29 @@ int main(){
         CHECK(jacket_custody.snapshot(jacket_source));
         // Actual provider readback contract for the separate passive Echo
         // pickup: one physical row, no stock active detector or box/drop.
+        // A revealed ordinary Medusa is one independently owned native unit.
+        // No starter grant, armor slot, belt action, drop or duplicate pickup.
+        const auto medusa=managed_supply::world_pickup::project(jacket,personal::Kind::medusa);
+        CHECK(medusa&&pi::managed_state(*medusa)&&!pi::legacy_state(*medusa)&&pi::managed_carry_units(*medusa)==pi::managed_carry_units(jacket)+1);
+        CHECK(!managed_supply::world_pickup::project(*medusa,personal::Kind::medusa)&&
+              !wd::promotion_supported(personal::Kind::medusa)&&!wd::box_supported(personal::Kind::medusa)&&!managed_supply::debit::supply(personal::Kind::medusa));
+        const auto medusa_row=std::find_if(medusa->items.begin(),medusa->items.end(),[](const auto& row){return row.kind==personal::Kind::medusa;});
+        CHECK(medusa_row!=medusa->items.end()&&managed_supply::medusa_recipe::item(*medusa_row));
+        auto damaged_medusa=*medusa;std::find_if(damaged_medusa.items.begin(),damaged_medusa.items.end(),[](const auto& row){return row.kind==personal::Kind::medusa;})->condition=999;
+        CHECK(!personal::valid(damaged_medusa)&&!pi::managed_state(damaged_medusa));
+        auto slotted=*medusa;slotted.hand=medusa_row->id;CHECK(!personal::valid(slotted));
+        const auto medusa_receipt=wd::movement_receipt(*medusa,personal::Kind::medusa,0,false);
+        CHECK(medusa_receipt.status==wd::Status::applied&&medusa_receipt.medusa_known&&medusa_receipt.medusa_carried&&medusa_receipt.moved_kind==personal::Kind::medusa);
+        CHECK(wd::movement_receipt(jacket,personal::Kind::medusa,1,true).status==wd::Status::recovery&&
+              wd::movement_receipt(*medusa,personal::Kind::medusa,0,false,true).status==wd::Status::recovery);
+        managed_supply::Handoff medusa_custody;CHECK(medusa_custody.acquire(jacket_source,born.mark()));
+        CHECK(medusa_custody.medusa_pickup_source(born.mark(),jacket)&&!medusa_custody.snapshot_live(jacket_source,born.mark(),*medusa));
+        CHECK(!medusa_custody.note_medusa_pickup(other.mark(),*medusa,medusa_receipt)&&medusa_custody.note_medusa_pickup(born.mark(),*medusa,medusa_receipt));
+        CHECK(!medusa_custody.note_medusa_pickup(born.mark(),*medusa,medusa_receipt)&&!medusa_custody.snapshot_live(jacket_source,born.mark(),jacket));
+        CHECK(medusa_custody.retire(born.mark(),*medusa)&&medusa_custody.acquire(jacket_source,other.mark())==medusa&&!medusa_custody.retire(other.mark(),jacket));
+        CHECK(medusa_custody.retire(other.mark(),*medusa));
+        const auto medusa_bytes=personal::encode(*managed,{state->front().expected_revision,*medusa});
+        const auto medusa_decoded=personal::decode(*managed,medusa_bytes);CHECK(medusa_decoded&&medusa_decoded->state==*medusa);
         const auto echo=managed_supply::world_pickup::project(jacket,personal::Kind::echo);
         CHECK(echo&&pi::managed_state(*echo)&&!pi::legacy_state(*echo)&&pi::managed_carry_units(*echo)==pi::managed_carry_units(jacket)+1);
         const auto echo_row=std::find_if(echo->items.begin(),echo->items.end(),[](const auto& row){return row.kind==personal::Kind::echo;});CHECK(echo_row!=echo->items.end());

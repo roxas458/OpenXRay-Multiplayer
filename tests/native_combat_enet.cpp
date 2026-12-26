@@ -85,16 +85,16 @@ int main(int argc,char** argv)try{
     CHECK(!guest.native_combat_view(o)&&!old.native_combat_view(lo));
     CHECK(!guest.request_native_combat(o,wrong,grant)&&!guest.request_native_combat(o,member,grant+1));
     CHECK(guest.request_native_combat(o,member,grant)&&guest.request_native_combat(o,member,grant));
-    wait("current stock observed world visual",[&]{pump();auto v=guest.native_combat_view(o);const auto* h=nc::match(v,nc::Domain::host,0,model);const auto* n=nc::match(v,nc::Domain::npc,npc.id,model);return v&&v->op==nc::Op::reload_phase_snapshot&&v->source_age_ms.size()==2&&v->rows.size()==2&&h&&n&&h->stock.kind==vo::Kind::aim&&n->stock.kind==vo::Kind::fire;});
+    wait("current stock observed world visual",[&]{pump();guest.request_native_combat(o,member,grant);auto v=guest.native_combat_view(o);const auto* h=nc::match(v,nc::Domain::host,0,model);const auto* n=nc::match(v,nc::Domain::npc,npc.id,model);return v&&v->op==nc::Op::weapon_mount_snapshot&&v->source_age_ms.size()==2&&v->rows.size()==2&&h&&n&&h->stock.kind==vo::Kind::aim&&n->stock.kind==vo::Kind::fire;});
     wait("old wire deliberately excludes new actual state",[&]{pump();auto v=old.visual_overlay_view(lo);return v&&v->rows.size()==2&&!v->rows[0].actual&&v->rows[0].kind==vo::Kind::idle;});
     CHECK(!old.native_combat_view(lo)&&!host.publish_native_managed_combat({sample_managed()})); // no admitted role, no local/remote visual authority
     // A real later reliable heartbeat from the unchanged, still valid native
     // sample must carry its original nonzero age, not manufacture a new clip.
     capture=false;
-    wait("same aged stock combat repair",[&]{pump();const auto v=guest.native_combat_view(o);return v&&v->op==nc::Op::reload_phase_snapshot&&v->rows.size()==2&&v->source_age_ms.size()==2&&
+    wait("same aged stock combat repair",[&]{pump();const auto v=guest.native_combat_view(o);return v&&v->op==nc::Op::weapon_mount_snapshot&&v->rows.size()==2&&v->source_age_ms.size()==2&&
         std::all_of(v->source_age_ms.begin(),v->source_age_ms.end(),[](auto age){return age>=150&&age<nc::source_ttl_ms;});});
     capture=true;
-    wait("new genuine stock capture",[&]{pump();const auto v=guest.native_combat_view(o);return v&&v->op==nc::Op::reload_phase_snapshot&&v->rows.size()==2&&v->source_age_ms.size()==2&&
+    wait("new genuine stock capture",[&]{pump();const auto v=guest.native_combat_view(o);return v&&v->op==nc::Op::weapon_mount_snapshot&&v->rows.size()==2&&v->source_age_ms.size()==2&&
         std::all_of(v->source_age_ms.begin(),v->source_age_ms.end(),[](auto age){return age<100;});});
     // The test-only source supplies simulated receipt observations, never a
     // stock input or projectile. The actual engine source is separately
@@ -159,6 +159,13 @@ int main(int argc,char** argv)try{
     wait("same observed reload phase",[&]{pump();guest.acknowledge_native_guest_role(o,member,grant,local);const auto v=guest.native_combat_view(o);
         const auto* row=nc::match(v,nc::Domain::npc,npc.id,model);const auto overlay=nc::renderer_overlay(v,row);
         return row&&row->stock.reload_phase==actual_npc.actual->reload_phase&&overlay&&overlay->reload_phase_age_ms&&overlay->reload_phase_sequence==v->sequence;});
+    actual_npc.actual->weapon_mount=vo::WeaponMount{81,92,3,7,true};
+    wait("same observed native back mount",[&]{pump();guest.acknowledge_native_guest_role(o,member,grant,local);const auto v=guest.native_combat_view(o);
+        const auto* row=nc::match(v,nc::Domain::npc,npc.id,model);const auto overlay=nc::renderer_overlay(v,row);
+        return row&&overlay&&overlay->actual->weapon_mount==actual_npc.actual->weapon_mount;});
+    actual_npc.actual->weapon_mount.reset();
+    wait("actual native mount withdrawn",[&]{pump();guest.acknowledge_native_guest_role(o,member,grant,local);const auto v=guest.native_combat_view(o);
+        const auto* row=nc::match(v,nc::Domain::npc,npc.id,model);return row&&!row->stock.weapon_mount;});
     actual_npc=before_reload;
     // Real state can be known without an active clip. Rendering never invents
     // an animation or a tactical/gameplay event from the state alone.
@@ -170,7 +177,7 @@ int main(int argc,char** argv)try{
     capture=true;wait("actual live world scan returns under same recipient",[&]{pump();const auto v=guest.native_combat_view(o);return v&&!v->rows.empty();});
     proof.reset();role.reset(); // OV1 source withdrawal, but the observer lease/offer itself still exists
     wait("timed ownership survives own actor withdrawal",[&]{pump();const auto v=guest.native_combat_view(o);return guest.dropin_offer()&&guest.observer_control_view(o)&&
-        !guest.native_guest_actor_view(o,member,grant)&&v&&v->op==nc::Op::reload_phase_snapshot&&v->rows.empty()&&guest.native_combat_shots_view(o).empty();});
+        !guest.native_guest_actor_view(o,member,grant)&&v&&v->op==nc::Op::weapon_mount_snapshot&&v->rows.empty()&&guest.native_combat_shots_view(o).empty();});
     CHECK(!old.native_combat_view(lo));
     host.fence_dropin();wait("exact recipient revoked",[&]{pump();return !guest.dropin_offer()&&!guest.native_combat_view(o)&&guest.native_combat_shots_view(o).empty();});
     CHECK(!guest.id()&&!guest.ready()&&!guest.is_ready()&&host.sync_members().empty());

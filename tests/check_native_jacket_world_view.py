@@ -43,7 +43,7 @@ parent=source.split("void stock_parent_changing")[1].split("void stock_destroyin
 ordered(parent,"if(native_world_props::jacket_section(obj)||native_world_props::echo_section(obj))native_world_props::forget(obj.ID());","pickup::journal().parent_changing","ordinary_metadata")
 ordered(source.split("void stock_destroying")[1],"native_world_props::forget(obj.ID())")
 pick=source.split("std::optional<pickup::Key> begin_pickup")[1].split("namespace {")[0]
-ordered(pick,"selected->DestroyObject()","server_returned(*key,pickup_server_absent(*key)","if(jacket||echo)native_world_props::forget(key->id);")
+ordered(pick,"selected->DestroyObject()","server_returned(*key,pickup_server_absent(*key)","if(jacket||echo||medusa)native_world_props::forget(key->id);")
 assert "native_world_props::forget(local);" in read("adapters/openxray16/campaign_native.hpp")
 # Old wire peers: only existing OV13 physical kind, exact model/rig, no new
 # section value in legacy six-item ground catalog, no collision or GO spawn.

@@ -6,6 +6,7 @@
 #include <array>
 #include <chrono>
 #include <map>
+#include <optional>
 #include <string>
 namespace oxrmp::held {
 // This index is exclusively an index over local game configs, never an asset path from a packet.
@@ -33,7 +34,7 @@ struct Catalog {
 // Stock CWeapon::UpdateXForm replaces the two-handed support bone with
 // its right auxiliary while the actual weapon is reloading.
 inline unsigned support_anchor(bool one_hand,bool stock_reload) noexcept{return one_hand||stock_reload?2u:1u;}
-struct Asset {std::string mesh; Fmatrix offset{}; unsigned slot=0; bool one_hand=false; std::array<int,3> addon_status{};};
+struct Asset {std::string mesh; Fmatrix offset{};std::optional<Fmatrix> strap_offset{}; unsigned slot=0; bool one_hand=false; std::array<int,3> addon_status{};};
 template<class Installed> inline bool resolve(const Catalog& c,std::uint64_t id,Asset& out,Installed installed) {
     const auto it=c.sections.find(id);
     if(!id || it==c.sections.end() || it->second.empty() || !c.settings) return false;
@@ -47,6 +48,16 @@ template<class Installed> inline bool resolve(const Catalog& c,std::uint64_t id,
     auto rot=ini.r_fvector3(local,"orientation");const auto pos=ini.r_fvector3(local,"position");
     if(!finite_vector(rot)||!finite_vector(pos)) return false;
     rot.mul(PI/180.f); out.offset.setHPB(rot.x,rot.y,rot.z); out.offset.translate_over(pos);
+    out.strap_offset.reset();
+    if(ini.line_exist(local,"strap_bone0")&&ini.line_exist(local,"strap_bone1")&&
+       ini.line_exist(local,"strap_position")&&ini.line_exist(local,"strap_orientation")){
+        const auto* first=ini.r_string(local,"strap_bone0");const auto* second=ini.r_string(local,"strap_bone1");
+        auto angles=ini.r_fvector3(local,"strap_orientation");const auto anchor=ini.r_fvector3(local,"strap_position");
+        if(first&&*first&&second&&*second&&finite_vector(angles)&&finite_vector(anchor)){
+            Fmatrix loaded;angles.mul(PI/180.f);loaded.setHPB(angles.x,angles.y,angles.z);loaded.translate_over(anchor);
+            if(finite_matrix(loaded))out.strap_offset=loaded;
+        }
+    }
     out.one_hand=ini.r_s32(local,"hand_dependence")==1;
     int slot=ini.line_exist(local,"animation_slot")?ini.r_s32(local,"animation_slot"):0;
     out.slot=(slot>0 && slot<=13)?static_cast<unsigned>(slot):0;

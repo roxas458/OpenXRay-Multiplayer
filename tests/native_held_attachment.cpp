@@ -3,6 +3,7 @@
 #include "Common/Common.hpp"
 #include "xrCore/xrCore.h"
 #include "loadout_projection.hpp"
+#include "native_mount_pose.hpp"
 #include <cstring>
 #include <cstdlib>
 #include "xrCore/FS.h"
@@ -52,6 +53,10 @@ hud = rifle_hud
 visual = dynamics\props\held_rifle.ogf
 position = 0,0,0.1
 orientation = 0,0,0
+strap_bone0 = spine
+strap_bone1 = shoulder
+strap_position = 0.1,0.2,0.3
+strap_orientation = 0,0,0
 hand_dependence = 2
 animation_slot = 3
 scope_status = 1
@@ -85,6 +90,15 @@ visual = ..\untrusted
     auto installed=[](const std::string& path){return path=="dynamics\\props\\held_rifle";};
     Asset asset;
     if(!resolve(cat,oxrmp::section_id("rifle"),asset,installed) || asset.one_hand || asset.slot!=3 || !asset.offset.c.similar(Fvector().set(0,0,.1f)))return 7;
+    if(!asset.strap_offset||!asset.strap_offset->c.similar(Fvector().set(.1f,.2f,.3f))||
+       !native_mount_offset_id(*asset.strap_offset)||native_mount_offset_id(*asset.strap_offset)==native_mount_offset_id(asset.offset))return 25;
+    // The pinned stock mount keeps the unnormalized lateral component;
+    // detached approximation is not substituted for this exact mount.
+    actor.identity();right.identity();other.identity();offset.identity();
+    right.j.set(0,.8f,.6f);other.c.set(0,0,1);
+    if(!attach_stock_frame(actor,right,other,offset,out)||std::abs(out.i.magnitude()-.8f)>.001f)return 26;
+    if(!attach_frame(actor,right,other,offset,out)||std::abs(out.i.magnitude()-1.f)>.001f)return 27;
+    actor.rotateY(PI_DIV_2);actor.c.set(13,2,-7);
     if(!resolve(cat,oxrmp::section_id("pistol"),asset,installed) || !asset.one_hand) return 8;
     if(support_anchor(false,false)!=1||support_anchor(false,true)!=2||
        support_anchor(true,false)!=2||support_anchor(true,true)!=2||support_anchor(false,false)!=1)return 24;

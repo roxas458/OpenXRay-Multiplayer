@@ -61,9 +61,17 @@ inline std::optional<float> advance_reload_phase(const ReloadPhase& p,float usab
     const float advanced=(std::min)(usable,at+float(p.speed_milli)*float(known_age)/1000000.f);
     return (std::max)(local,advanced);
 }
+// Actual native chosen body anchors and loaded attachment-offset
+// fingerprint. No path, transform, actor ID, gameplay attachment or item
+// mutation comes from a remote packet.
+struct WeaponMount {
+    std::uint64_t rig{},offset{};std::uint8_t right{},support{};bool strapped{};
+    bool operator==(const WeaponMount& b)const{return std::tie(rig,offset,right,support,strapped)==std::tie(b.rig,b.offset,b.right,b.support,b.strapped);}
+};
+inline bool valid(const WeaponMount& m){return m.rig&&m.offset&&m.right<64&&m.support<64&&m.right!=m.support;}
 struct StockState {
-    Kind kind=Kind::idle;std::uint64_t clip{},held_model{};std::uint16_t health{};bool zoom{};std::optional<ReloadPhase> reload_phase{};
-    bool operator==(const StockState& b)const{return std::tie(kind,clip,held_model,health,zoom,reload_phase)==std::tie(b.kind,b.clip,b.held_model,b.health,b.zoom,b.reload_phase);}
+    Kind kind=Kind::idle;std::uint64_t clip{},held_model{};std::uint16_t health{};bool zoom{};std::optional<ReloadPhase> reload_phase{};std::optional<WeaponMount> weapon_mount{};
+    bool operator==(const StockState& b)const{return std::tie(kind,clip,held_model,health,zoom,reload_phase,weapon_mount)==std::tie(b.kind,b.clip,b.held_model,b.health,b.zoom,b.reload_phase,b.weapon_mount);}
 };
 // id=0 is the host body, a positive id is an existing canonical campaign NPC.
 // No player/AI/native entity IDs, weapon state writes, sound or hit decisions.

@@ -82,6 +82,31 @@ carry precisely their original layout and reject the new local aim kind.
   Story-host and managed-companion phase correction is not claimed:
   their composite body/visual age and original action-instance source
   need separate validation. Windows paired visual testing is pending.
+* The optional OV9 op12/13 weapon-mount projection observes the actual
+  completed original `CWeapon::UpdateXForm` attachment of a living
+  canonical stock stalker. Stock itself chooses the hand/auxiliary/back
+  anchors and applies the loaded offset; the observation is recorded
+  only after the actual native `UpdatePosition` matrix readback, with
+  current owner/visual, actual reload classification and at most one
+  native frame of source lifetime. Parent changes, item reload or native
+  teardown withdraw it. No second stock attachment or mutating AI bone
+  selection is called. The wire contains the exact current local bind-rig
+  and loaded-offset fingerprints, two bounded native bone indices and
+  actual strap mode; the recipient independently verifies its installed
+  rig and matching local normal/strap offset before drawing the same
+  owned item. It uses original stock grip math for this exact mode.
+  A verified strapped item is drawn on the actual back anchors without
+  claiming an in-hand action. On withdrawal, the same gear with a prior
+  exact mount hides rather than reverting to a false in-hand mount.
+  A never-observed exact mount keeps the older, explicitly approximate
+  held-item display; an NPC not rendered/updated by native host may not
+  produce an exact source. Older op1–11 and ON remain byte-compatible.
+  Nearby source rows retain their complete optional mounts/phases within
+  the new 1199-byte packet; the lowest-ranked whole row is omitted rather
+  than truncating an actual mount. No gameplay, attachment, or inventory
+  command is added. Ordinary actual eReload also changes the local
+  two-handed support to the original stock right auxiliary; same-item
+  anchor changes do not recreate its mesh.
 * Managed observations additionally require the Registry's checked
   synchronous `visit_managed_solved` of the exact admitted native CActor,
   lease, actual OV1 identity, native solved body and step, plus actual stock

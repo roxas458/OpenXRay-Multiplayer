@@ -16,6 +16,7 @@
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "managed_stock_jacket.hpp"
 #include "managed_stock_echo.hpp"
+#include "managed_stock_medusa.hpp"
 #endif
 #include "medkit.h"
 #include "antirad.h"
@@ -355,6 +356,31 @@ CSE_ALifeItem* ordinary_echo_source(CGameObject& obj,CInventoryItem& supply,std:
     const auto& points=sim.graph().objects();return e->match_configuration()&&e->m_tGraphID<points.size()&&
         !points[e->m_tGraphID].objects().objects().count(e->ID)?e:nullptr;
 }
+// Only an already visible, ordinary native pristine Jellyfish can be
+// removed. Use the same exact Level/ALife/CSE source lifecycle as the
+// existing loose equipment transactions; no guessed detector row.
+CSE_ALifeItem* ordinary_medusa_source(CGameObject& obj,CInventoryItem& supply,std::array<std::int32_t,3>& at){
+    using namespace managed_supply;
+    if(typeid(obj)!=typeid(CElectricBall)||&supply.object()!=&obj||obj.H_Parent()||supply.m_pInventory||
+       !obj.Local()||!obj.is_spawned()||!obj.getReady()||obj.getDestroy()||obj.object_removed()||!obj.getEnabled()||!obj.getVisible()||!obj.Visual()||
+       obj.GetClassId()!=medusa_native::native_class||!obj.cNameSect().c_str()||std::strcmp(obj.cNameSect().c_str(),medusa_recipe::section)||
+       !obj.cName().c_str()||!handoff::generated_name(medusa_recipe::section,obj.cName().c_str(),obj.ID())||
+       obj.story_id()!=INVALID_STORY_ID||obj.GetScriptBinderObject()||obj.spawn_ini()||supply.IsQuestItem()||
+       supply.is_helper_item()||supply.has_any_upgrades()||supply.GetDropManual()||!supply.CanTake()||!supply.CanTrade()||
+       supply.GetCondition()!=1.f||!supply.Belt())return nullptr;
+    auto* a=obj.cast_artefact();const auto config=medusa_native::config();
+    if(!a||static_cast<CGameObject*>(a)!=&obj||!a->CanBeInvisible()||!a->OXRMP_DetectorRevealOwner()||
+       !config||!medusa_native::mesh_exists(*config)||!obj.cNameVisual().c_str()||
+       normalize_model(obj.cNameVisual().c_str())!=config->model||!medusa_native::numeric_exact(*a,*config))return nullptr;
+    auto* e=dynamic_cast<CSE_ALifeItem*>(public_server(obj));const auto& sim=ai().alife();
+    if(!e||!medusa_native::native_entity(*e,*config)||!e->m_bALifeControl||!e->m_bOnline||e->m_alife_simulator!=&sim||!e->can_save()||
+       e->m_story_id!=INVALID_STORY_ID||e->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||e->m_tSpawnID!=ALife::_SPAWN_ID(-1)||e->ID_Phantom!=UINT16_MAX||
+       e->RespawnTime||!e->children.empty()||e->m_ini_file||e->m_ini_string.size()||!e->client_data.empty()||e->ID_Parent!=UINT16_MAX||
+       sim.graph().level().object(obj.ID(),true)!=e||!Level().ObjectSpace.GetBoundingVolume().contains(obj.Position())||
+       !inventory_native::ground_position(obj,at))return nullptr;
+    const auto& points=sim.graph().objects();return e->match_configuration()&&e->m_tGraphID<points.size()&&
+        !points[e->m_tGraphID].objects().objects().count(e->ID)?e:nullptr;
+}
 #endif
 bool visible_jacket(CGameObject& obj,const CSE_Abstract& expected) noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
@@ -427,15 +453,15 @@ bool confirm_promoted_echo(std::uint16_t id,const void* registry,const void* exa
 }
 std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,personal::Kind kind) noexcept{
     try{
-        const bool jacket=kind==personal::Kind::jacket,echo=kind==personal::Kind::echo;const auto* recipe=resident_inventory::recipe(kind);
-        if(!pickup::supported(kind)||(!recipe&&!jacket&&!echo))return {};
+        const bool jacket=kind==personal::Kind::jacket,echo=kind==personal::Kind::echo,medusa=kind==personal::Kind::medusa;const auto* recipe=resident_inventory::recipe(kind);
+        if(!pickup::supported(kind)||(!recipe&&!jacket&&!echo&&!medusa))return {};
 #if !defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
-        if(jacket||echo)return {};
+        if(jacket||echo||medusa)return {};
 #endif
         if(!native::is_host()||!sync_context()||!bag.alive()||pickup::journal().blocked()||managed_supply::world_drop::journal().blocked()||
            &actor==g_actor||!actor.g_Alive()||!g_pGamePersistent||!g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized()||
            !psNET_direct_connect||!OnServer()||Level().IsDemoPlayStarted()||Level().IsDemoPlayFinished()||!Level().Server||!reconcile_stock()||
-           (!jacket&&!echo&&!resident_inventory::NativeSupply::config(kind)))return {};
+           (!jacket&&!echo&&!medusa&&!resident_inventory::NativeSupply::config(kind)))return {};
         auto* local=Level().Server->GetServerClient();if(!local||local->ID.value()!=1||!local->flags.bLocal||!local->flags.bConnected||
             Level().Server->ID_to_client(local->ID)!=local||!ai().alife().graph().actor()||ai().alife().graph().actor()->owner!=local)return {};
         // Current native stance + accepted first-eye orientation. Reuse the
@@ -463,6 +489,12 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
             }else if(echo){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
                 e=ordinary_echo_source(*obj,*kit,at);if(!e||state().stock_edges.pending(obj->ID()))continue;
+#else
+                continue;
+#endif
+            }else if(medusa){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+                e=ordinary_medusa_source(*obj,*kit,at);if(!e||state().stock_edges.pending(obj->ID()))continue;
 #else
                 continue;
 #endif
@@ -507,6 +539,14 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
 #else
             return {};
 #endif
+        }else if(medusa){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+            auto* item=smart_cast<CInventoryItem*>(selected);std::array<std::int32_t,3> checked{};
+            if(!item||ordinary_medusa_source(*selected,*item,checked)!=entity||checked!=position)return {};
+            private_placement.emplace();placement=private_placement->mark();
+#else
+            return {};
+#endif
         }else{
             if(!make_projection_room(selected->ID())||!stock_admit(selected->ID())||!actual_visual(selected->ID(),section_id(recipe->section),position))return {};
             const auto* birth=state().public_items.get(selected->ID());if(!birth||!birth->matches(selected,static_cast<const CSE_Abstract*>(entity)))return {};
@@ -519,7 +559,7 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
         selected->DestroyObject();
         // Direct send may have deleted entity. Never dereference it here.
         if(!pickup::journal().server_returned(*key,pickup_server_absent(*key),pickup::Clock::now()))return {};
-        if(jacket||echo)native_world_props::forget(key->id);
+        if(jacket||echo||medusa)native_world_props::forget(key->id);
         gone(key->id);state().next={};return key;
     }catch(...){pickup::journal().fail();return {};}
 }

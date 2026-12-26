@@ -188,6 +188,12 @@ bool CArtefact::OXRMP_DetectorRevealOwner() const noexcept
             std::isfinite(m_fTrailLightRange) && m_fTrailLightRange>0.f && m_fTrailLightRange<=100.f &&
             std::isfinite(m_TrailLightColor.r) && std::isfinite(m_TrailLightColor.g) && std::isfinite(m_TrailLightColor.b))));
 }""",'no detached/scripted artifact reveal or unsafe light recreation')
+    path=game/'Artefact.h';out[path]=replace(out[path],'    virtual void CreateArtefactActivation();',
+        '    virtual void CreateArtefactActivation();\n    void OXRMP_LoadPassiveArtefactParameters(LPCSTR section);','shared original numeric artifact loader')
+    path=game/'Artefact.cpp';out[path]=replace(out[path],
+        'void CArtefact::Load(LPCSTR section)\n{\n    inherited::Load(section);',
+        'void CArtefact::Load(LPCSTR section)\n{\n    inherited::Load(section);\n    OXRMP_LoadPassiveArtefactParameters(section);\n}\nvoid CArtefact::OXRMP_LoadPassiveArtefactParameters(LPCSTR section)\n{',
+        'ordinary original CArtefact parameters and private passive owner')
     path=game/'ShootingObject.h';out[path]=replace(source(path),'class CShootingObject : public IAnticheatDumpable\n{',
         'namespace oxrmp::managed_supply { class LocalPM; }\nclass CShootingObject : public IAnticheatDumpable\n{\n    friend class oxrmp::managed_supply::LocalPM;','private stock PM fire resource initialization only')
     path=engine/'xr_collide_form.h';data=replace(source(path),'class ENGINE_API CCF_Skeleton : public ICollisionForm',

@@ -8,7 +8,7 @@ bool Endpoint::request_native_combat(const bootstrap::Offer& verified,const pers
     // Retry only optional read-only subscriptions on this same exact native
     // owner. Base and timed are independent; send the disposable upgrade
     // before fallback on ordered control. No duplicate birth or replay.
-    for(const auto op:{nc::Op::subscribe,nc::Op::subscribe_timed,nc::Op::subscribe_shots_latest,nc::Op::subscribe_shots,nc::Op::subscribe_reload_phase}){
+    for(const auto op:{nc::Op::subscribe,nc::Op::subscribe_timed,nc::Op::subscribe_shots_latest,nc::Op::subscribe_shots,nc::Op::subscribe_reload_phase,nc::Op::subscribe_weapon_mount}){
         if(!p_->native_combat_retry.due(op,now))continue;
         if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,nc::wire::encode({op,scope,0,{}})))return bool(p_->native_combat_request);
         p_->native_combat_retry.sent(op,now);
@@ -17,6 +17,7 @@ bool Endpoint::request_native_combat(const bootstrap::Offer& verified,const pers
         if(op==nc::Op::subscribe_shots_latest)p_->native_combat_latest_shots_requested=true;
         if(op==nc::Op::subscribe_shots)p_->native_combat_shots_requested=true;
         if(op==nc::Op::subscribe_reload_phase)p_->native_combat_reload_phase_requested=true;
+        if(op==nc::Op::subscribe_weapon_mount)p_->native_combat_weapon_mount_requested=true;
     }
     return true;
 }

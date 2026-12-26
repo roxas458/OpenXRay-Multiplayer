@@ -11,18 +11,18 @@
 namespace oxrmp::managed_supply::world_drop {
 // Local owner-frame status. Pending is NOT a successful wire/world receipt.
 enum class Status{denied,pending,applied,recovery};
-struct Outcome{Status status=Status::denied;std::uint8_t medkits{};bool inventory_known{};std::uint8_t bandages{};bool bandages_known{};std::uint8_t antirads{};bool antirads_known{};std::array<std::uint8_t,3> foods{};bool foods_known{};personal::Kind moved_kind{};std::uint8_t moved_before{};bool moved_drop{};bool jacket_known{},jacket_carried{};bool moved_box{};bool echo_known{},echo_carried{};};
+struct Outcome{Status status=Status::denied;std::uint8_t medkits{};bool inventory_known{};std::uint8_t bandages{};bool bandages_known{};std::uint8_t antirads{};bool antirads_known{};std::array<std::uint8_t,3> foods{};bool foods_known{};personal::Kind moved_kind{};std::uint8_t moved_before{};bool moved_drop{};bool jacket_known{},jacket_carried{};bool moved_box{};bool echo_known{},echo_carried{};bool medusa_known{},medusa_carried{};};
 inline unsigned count_kind(const personal::State& s,personal::Kind k)noexcept{unsigned n=0;for(const auto& item:s.items)if(item.kind==k)n+=item.count;return n;}
 inline Outcome actual_receipt(Status status,const personal::State& s)noexcept{
     const auto kits=count_kind(s,personal::Kind::medkit),bandages=count_kind(s,personal::Kind::bandage);
     const auto antirads=count_kind(s,personal::Kind::antirad);
     const auto bread=count_kind(s,personal::Kind::bread),sausage=count_kind(s,personal::Kind::sausage),tin=count_kind(s,personal::Kind::tin);
-    const auto jacket=count_kind(s,personal::Kind::jacket),echo=count_kind(s,personal::Kind::echo);
-    if(jacket>1||echo>1||kits>personal::capacity||bandages>personal::capacity||antirads>personal::capacity||
+    const auto jacket=count_kind(s,personal::Kind::jacket),echo=count_kind(s,personal::Kind::echo),medusa=count_kind(s,personal::Kind::medusa);
+    if(jacket>1||echo>1||medusa>1||kits>personal::capacity||bandages>personal::capacity||antirads>personal::capacity||
        bread>personal::capacity||sausage>personal::capacity||tin>personal::capacity||
-       kits+bandages+antirads+bread+sausage+tin+jacket+echo>personal::capacity)return {Status::recovery};
+       kits+bandages+antirads+bread+sausage+tin+jacket+echo+medusa>personal::capacity)return {Status::recovery};
     return {status,static_cast<std::uint8_t>(kits),true,static_cast<std::uint8_t>(bandages),true,static_cast<std::uint8_t>(antirads),true,
-        {static_cast<std::uint8_t>(bread),static_cast<std::uint8_t>(sausage),static_cast<std::uint8_t>(tin)},true,{},0,false,true,jacket!=0,false,true,echo!=0};
+        {static_cast<std::uint8_t>(bread),static_cast<std::uint8_t>(sausage),static_cast<std::uint8_t>(tin)},true,{},0,false,true,jacket!=0,false,true,echo!=0,true,medusa!=0};
 }
 using Clock=std::chrono::steady_clock;
 struct Key{
@@ -62,10 +62,10 @@ inline bool box_supported(personal::Kind kind)noexcept{return supported(kind);}
 // full-bag postcondition. Old H/G/F/B/N/V/M retain their prior receipts.
 inline Outcome movement_receipt(const personal::State& after,personal::Kind kind,unsigned before,bool drop,bool box=false)noexcept{
     auto result=actual_receipt(Status::applied,after);
-    if(result.status!=Status::applied||!promotion_supported(kind)||before>personal::capacity||(box&&(drop||!box_supported(kind))))return {Status::recovery};
+    if(result.status!=Status::applied||(!promotion_supported(kind)&&!(kind==personal::Kind::medusa&&!drop&&!box))||before>personal::capacity||(box&&(drop||!box_supported(kind))))return {Status::recovery};
     const auto now=count_kind(after,kind);
     if(drop?before!=now+1u:now!=before+1u)return {Status::recovery};
-    if(kind==personal::Kind::antirad||food(kind)||kind==personal::Kind::jacket||kind==personal::Kind::echo){result.moved_kind=kind;result.moved_before=std::uint8_t(before);result.moved_drop=drop;result.moved_box=box;}
+    if(kind==personal::Kind::antirad||food(kind)||kind==personal::Kind::jacket||kind==personal::Kind::echo||kind==personal::Kind::medusa){result.moved_kind=kind;result.moved_before=std::uint8_t(before);result.moved_drop=drop;result.moved_box=box;}
     return result;
 }
 inline bool valid(const Key& k){return promotion_supported(k.kind)&&k.registry&&k.entity&&k.id&&k.id!=UINT16_MAX&&k.birth.alive()&&k.bag.alive()&&!k.birth.same(k.bag);}
@@ -136,7 +136,7 @@ namespace oxrmp::managed_supply::world_pickup {
 using world_drop::Clock;using world_drop::Status;
 // Passive novice outfit can be acquired only from a proved ordinary loose
 // stock object. Existing drop and original NPC/box policies are unchanged.
-inline bool supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::jacket||kind==personal::Kind::echo;}
+inline bool supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::jacket||kind==personal::Kind::echo||kind==personal::Kind::medusa;}
 // A box source is a real, ordinary registered stock parent; it is not a
 // network ID or a publicly dropped object. Keep both native identities.
 // The non-target children are part of the proof, not another bag. Their
@@ -183,7 +183,7 @@ inline std::optional<personal::State> project(const personal::State& before,pers
     const auto n=pending_inventory::managed_carry_units(before);
     if(n>=personal::capacity)return {};
     auto next=before;
-    for(auto& row:next.items)if(row.kind==kind){if(kind==personal::Kind::jacket||kind==personal::Kind::echo)return {}; ++row.count;return next;}
+    for(auto& row:next.items)if(row.kind==kind){if(kind==personal::Kind::jacket||kind==personal::Kind::echo||kind==personal::Kind::medusa)return {}; ++row.count;return next;}
     for(std::uint16_t id=1;id<=personal::capacity;++id){
         auto at=std::lower_bound(next.items.begin(),next.items.end(),id,[](const auto& row,auto value){return row.id<value;});
         if(at==next.items.end()||at->id!=id){next.items.insert(at,{id,kind,1,1000,0});return next;}

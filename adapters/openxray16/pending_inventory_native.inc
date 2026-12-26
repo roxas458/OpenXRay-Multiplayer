@@ -11,6 +11,7 @@
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "managed_stock_jacket.hpp"
 #include "managed_stock_echo.hpp"
+#include "managed_stock_medusa.hpp"
 #endif
 #include "dropin_member_binding.hpp"
 #include "personal_checkpoint_native.hpp"
@@ -481,6 +482,15 @@ public:
         (void)exact;return false;
 #endif
     }
+    bool medusa_available(const guest_story::Scope& exact)const{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        if(!pickup_available(exact))return false;
+        const auto actual=managed_supply::medusa_native::config();
+        return actual&&managed_supply::medusa_native::mesh_exists(*actual);
+#else
+        (void)exact;return false;
+#endif
+    }
     bool jacket_drop_available(const guest_story::Scope& exact)const{
         return drop_begin_&&drop_poll_&&jacket_available(exact);
     }
@@ -498,10 +508,11 @@ public:
 #endif
     }
     wd::Outcome begin_pickup(const guest_story::Scope& exact,personal::Kind kind,bool box=false){
-        if(!wp::supported(kind)||(kind==personal::Kind::jacket&&(box||!jacket_available(exact)))||(kind==personal::Kind::echo&&(box||!echo_available(exact)))||(box&&(!wd::box_supported(kind)||!box_available(exact)))||(kind==personal::Kind::bandage&&!bandage_available(exact))||(kind==personal::Kind::antirad&&!antirad_available(exact))||(wd::food(kind)&&!food_available(exact,kind))||!pickup_available(exact)||world_busy()||capture_pending_||route_source_||Device.Paused()||party_rollback::actions_blocked()||
+        if(!wp::supported(kind)||(kind==personal::Kind::jacket&&(box||!jacket_available(exact)))||(kind==personal::Kind::echo&&(box||!echo_available(exact)))||(kind==personal::Kind::medusa&&(box||!medusa_available(exact)))||(box&&(!wd::box_supported(kind)||!box_available(exact)))||(kind==personal::Kind::bandage&&!bandage_available(exact))||(kind==personal::Kind::antirad&&!antirad_available(exact))||(wd::food(kind)&&!food_available(exact,kind))||!pickup_available(exact)||world_busy()||capture_pending_||route_source_||Device.Paused()||party_rollback::actions_blocked()||
            typed_stock_quest::native::transaction_active())return {};
         const auto before=view(exact);if(!before||!wp::project(*before,kind)||
-           (kind==personal::Kind::echo&&!custody_.echo_pickup_source(view_life_,*before)))return {};
+           (kind==personal::Kind::echo&&!custody_.echo_pickup_source(view_life_,*before))||
+           (kind==personal::Kind::medusa&&!custody_.medusa_pickup_source(view_life_,*before)))return {};
         // Retain expected assets before stock callbacks. Health may change
         // during wait; all inventory and currency must still agree.
         auto expected=*before;const auto begin=pickup_begin_;const auto owner=view_life_;
@@ -527,6 +538,7 @@ public:
             if(receipt.status!=wd::Status::applied||!wp::journal().credited(key,wp::Clock::now()))return world_fault();
             if(key.kind==personal::Kind::jacket&&!custody_.note_jacket_world(owner,std::nullopt,*after,receipt))return world_fault();
             if(key.kind==personal::Kind::echo&&!custody_.note_echo_pickup(owner,*after,receipt))return world_fault();
+            if(key.kind==personal::Kind::medusa&&!custody_.note_medusa_pickup(owner,*after,receipt))return world_fault();
             pickup_.reset();pickup_before_.reset();return receipt;
         }catch(...){return world_fault();}
     }
@@ -731,7 +743,7 @@ public:
     bool retire(lifetime::Mark owner,const personal::State& audited){
         // An unconfirmed jacket debit/credit is not a valid new carried
         // identity on disconnect. Fence before any capture or retirement.
-        if((drop_&&(drop_->key.kind==personal::Kind::jacket||drop_->key.kind==personal::Kind::echo))||(pickup_&&(pickup_->kind==personal::Kind::jacket||pickup_->kind==personal::Kind::echo))){world_fault();return false;}
+        if((drop_&&(drop_->key.kind==personal::Kind::jacket||drop_->key.kind==personal::Kind::echo))||(pickup_&&(pickup_->kind==personal::Kind::jacket||pickup_->kind==personal::Kind::echo||pickup_->kind==personal::Kind::medusa))){world_fault();return false;}
         if(!custody_.retire(owner,audited))return false;
         if(drop_||world_busy())world_fault();
         clear_view();return true;
@@ -1021,6 +1033,9 @@ bool managed_world_jacket_available(const guest_story::Scope& exact)noexcept{
 }
 bool managed_world_echo_available(const guest_story::Scope& exact)noexcept{
     try{return runtime().echo_available(exact);}catch(...){return false;}
+}
+bool managed_world_medusa_available(const guest_story::Scope& exact)noexcept{
+    try{return runtime().medusa_available(exact);}catch(...){return false;}
 }
 bool managed_world_jacket_drop_available(const guest_story::Scope& exact)noexcept{
     try{return runtime().jacket_drop_available(exact);}catch(...){return false;}
