@@ -70,16 +70,19 @@ inline std::optional<stock_dialogue::Graph> dialogue_graph_xml(const CUIXml& xml
         const auto* key=xml.ReadAttrib(n,"id",nullptr);const auto* text=xml.Read(n,"text",0,nullptr);const auto finalizer=xml.ReadInt(n,"is_final",0,0);
         auto h=sequence(xml,n,"has_info"),l=sequence(xml,n,"dont_has_info"),p=sequence(xml,n,"precondition"),give=sequence(xml,n,"give_info"),edges=sequence(xml,n,"next"),actions=sequence(xml,n,"action"),disable=sequence(xml,n,"disable_info");
         if(!key||!text||!*text||!h||!l||!p||!give||!edges||!actions||!disable||disable->size()>1||actions->size()>1||
-           p->size()>stock_dialogue::condition_limit||give->size()>1||(!disable->empty()&&(!actions->empty()||(!give->empty()&&give->front()==disable->front())))||(finalizer!=0&&finalizer!=1))return {};
-        out.nodes.push_back({key,text,"?",std::move(*h),std::move(*l),std::move(*p),give->empty()?"":give->front(),std::move(*edges),finalizer==1,actions->empty()?"":actions->front(),disable->empty()?"":disable->front()});
+           p->size()>stock_dialogue::condition_limit||give->size()>story_give_limit||(give->size()>1&&(!disable->empty()||!actions->empty()))||(!disable->empty()&&(!actions->empty()||(!give->empty()&&give->front()==disable->front())))||(finalizer!=0&&finalizer!=1))return {};
+        std::vector<std::string> more;if(give->size()>1)more.assign(give->begin()+1,give->end());
+        out.nodes.push_back({key,text,"?",std::move(*h),std::move(*l),std::move(*p),give->empty()?"":give->front(),std::move(*edges),finalizer==1,actions->empty()?"":actions->front(),disable->empty()?"":disable->front(),std::move(more)});
     }
     return stock_dialogue::roles(out)?std::optional<stock_dialogue::Graph>(std::move(out)):std::nullopt;
 }
-inline bool helper_exact(const CDialogScriptHelper& helper,const std::vector<std::string>& have,const std::vector<std::string>& lacks,const std::vector<std::string>& pre,const std::string& info,const std::string& action={},const std::string& disable={}){
+inline bool helper_exact(const CDialogScriptHelper& helper,const std::vector<std::string>& have,const std::vector<std::string>& lacks,const std::vector<std::string>& pre,const std::string& info,const std::string& action={},const std::string& disable={},const std::vector<std::string>& more_info={}){
     if(typeid(helper)!=typeid(CDialogScriptHelper)||(helper.OXRMP_ContextFlags()&~63u))return false;
     const auto h=strings(helper.OXRMP_HasInfos()),l=strings(helper.OXRMP_LacksInfos()),p=strings(helper.Preconditions()),g=strings(helper.OXRMP_GiveInfos()),a=strings(helper.Actions()),d=strings(helper.OXRMP_DisableInfos());
+    auto expected_give=info.empty()?std::vector<std::string>{}:std::vector<std::string>{info};
+    expected_give.insert(expected_give.end(),more_info.begin(),more_info.end());
     return h&&l&&p&&g&&a&&d&&*a==(action.empty()?std::vector<std::string>{}:std::vector<std::string>{action})&&*h==have&&*l==lacks&&*p==pre&&
-           *g==(info.empty()?std::vector<std::string>{}:std::vector<std::string>{info})&&*d==(disable.empty()?std::vector<std::string>{}:std::vector<std::string>{disable});
+           *g==expected_give&&*d==(disable.empty()?std::vector<std::string>{}:std::vector<std::string>{disable});
 }
 inline bool loaded_graph(const CPhraseDialog& actual,const stock_dialogue::Graph& g){
     if(!stock_dialogue::roles(g)||typeid(actual)!=typeid(CPhraseDialog)||actual.GetDialogID()!=g.id.c_str())return false;
@@ -90,7 +93,7 @@ inline bool loaded_graph(const CPhraseDialog& actual,const stock_dialogue::Graph
         const auto* v=data->m_PhraseGraph.vertex(n.id.c_str());if(!v)return false;
         auto* p=v->data();if(!p||typeid(*p)!=typeid(CPhrase)||p->IsDummy()||p->OXRMP_HasDynamicText()||p->GetID()!=n.id.c_str()||
            !same_text(p->GetText(),n.text)||p->GoodwillLevel()!=-10000||p->IsFinalizer()!=n.finalizer||!p->GetScriptHelper()||
-           !helper_exact(*p->GetScriptHelper(),n.have,n.lacks,n.conditions,n.info,n.action,n.disable)||v->edges().size()!=n.next.size())return false;
+           !helper_exact(*p->GetScriptHelper(),n.have,n.lacks,n.conditions,n.info,n.action,n.disable,n.more_info)||v->edges().size()!=n.next.size())return false;
         std::set<std::string> actual_edges;for(const auto& e:v->edges()){const auto* id=e.vertex_id().c_str();if(!id||!actual_edges.insert(id).second)return false;}
         if(actual_edges!=std::set<std::string>(n.next.begin(),n.next.end()))return false;
     }

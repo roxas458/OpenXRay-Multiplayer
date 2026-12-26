@@ -42,7 +42,8 @@ struct Node{
     std::vector<std::string> next;
     bool finalizer{};std::string action{}; // actual stock action: this path is never executed
     std::string disable{}; // exactly one original XML disable_info; distinct pure give/disable pair or one removal
-    bool operator==(const Node& n)const{return std::tie(id,text,label,have,lacks,conditions,info,next,finalizer,action,disable)==std::tie(n.id,n.text,n.label,n.have,n.lacks,n.conditions,n.info,n.next,n.finalizer,n.action,n.disable);}
+    std::vector<std::string> more_info{}; // remaining original ordered pure give_info list
+    bool operator==(const Node& n)const{return std::tie(id,text,label,have,lacks,conditions,info,next,finalizer,action,disable,more_info)==std::tie(n.id,n.text,n.label,n.have,n.lacks,n.conditions,n.info,n.next,n.finalizer,n.action,n.disable,n.more_info);}
 };
 struct Graph{
     std::string id,caption;int priority{};
@@ -60,7 +61,7 @@ inline bool flags(const std::vector<std::string>& have,const std::vector<std::st
 // ordered actor successors and finalizer can be treated as flavor text.
 // Different eligibility flags are evaluated against the current host state;
 // no callback or information transfer may be hidden by choosing one branch.
-inline bool info_effect(const Node& n){return !n.info.empty()||!n.disable.empty();}
+inline bool info_effect(const Node& n){return !n.info.empty()||!n.disable.empty()||!n.more_info.empty();}
 inline bool equivalent_npc_reply(const Node& a,const Node& b){
     return a.action.empty()&&b.action.empty()&&!info_effect(a)&&!info_effect(b)&&
         a.conditions.empty()&&b.conditions.empty()&&a.next==b.next&&a.finalizer==b.finalizer;
@@ -88,6 +89,8 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
            (!n.action.empty()&&!tq::id(n.action))||(!n.info.empty()&&!tq::id(n.info))||
            (!n.disable.empty()&&(!tq::id(n.disable)||n.disable==n.info||!n.action.empty()))||
            n.next.size()>8||(n.finalizer&&!n.next.empty()))return {};
+        if(n.more_info.size()>=tq::story_give_limit||(!n.more_info.empty()&&(n.info.empty()||!n.action.empty()||!n.disable.empty())))return {};
+        std::set<std::string> gifts{n.info};for(const auto& flag:n.more_info)if(!tq::id(flag)||!gifts.insert(flag).second)return {};
         std::set<std::string> edges;for(const auto& k:n.next)if(!tq::id(k)||!edges.insert(k).second)return {};
     }
     const auto* root=g.get("0");if(!root||!root->conditions.empty()||(root->next.empty()&&(g.nodes.size()!=1||(!info_effect(*root)&&root->action.empty()))))return {};
@@ -157,6 +160,11 @@ inline bool valid(const Frame& f){
             if(d.reward&&!n->next.empty())return false;
             continue;
         }
+        if(d.kind==tq::Kind::story_sequence){
+            if(n->info.empty()||d.give_info!=n->info||!n->disable.empty()||!n->action.empty()||
+               d.story_additions.size()!=n->more_info.size())return false;
+            for(std::size_t i=0;i<n->more_info.size();++i)if(d.story_additions[i].flag!=n->more_info[i])return false;
+        }else if(!n->more_info.empty())return false;
         if(d.kind==tq::Kind::story_replace){
             if(n->info.empty()||n->disable.empty()||d.give_info!=n->info||!d.replacement||
                d.replacement->flag!=n->disable||!n->action.empty())return false;

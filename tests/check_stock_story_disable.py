@@ -40,7 +40,7 @@ assert 'OXRMP_ReadyEmpty()' in patch and 'ready.empty()' in patch and 'OXRMP_Sto
 assert 'OXRMP_DisableInfos() const noexcept { return m_DisableInfo; }' in patch
 metadata=read('adapters/openxray16/typed_stock_metadata.hpp')
 assert 'disable=sequence(xml,n,"disable_info")' in metadata and 'disable->size()>1' in metadata
-assert 'd=strings(helper.OXRMP_DisableInfos())' in metadata and 'n.info,n.action,n.disable)' in metadata
+assert 'd=strings(helper.OXRMP_DisableInfos())' in metadata and 'n.info,n.action,n.disable,n.more_info)' in metadata
 assert 'known.emplace_back(row.info_id.c_str(),row.receive_time)' in metadata
 graph=read('adapters/openxray16/stock_dialogue_graph.hpp')
 assert '!n.disable.empty()&&(!tq::id(n.disable)||n.disable==n.info||!n.action.empty())' in graph

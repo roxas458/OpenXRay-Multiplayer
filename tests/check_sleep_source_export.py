@@ -38,4 +38,14 @@ assert "candidates only, not a confirmed sleep routine" in native
 # routine. Do not equate the generic script clock advance with sleeping.
 stock = (ENGINE / "src/xrGame/Actor_Sleep.cpp").read_text().strip()
 assert stock == '#include "StdAfx.h"'
+# The pinned compatibility resources *do* ship the actual sleep UI.
+# Its original callback owns the time jump and side effects; no assertion
+# that the local diagnostic executes that callback or synchronizes sleep.
+sleep_ui = (ENGINE / "res/gamedata/scripts/ui_sleep_dialog.script").read_text()
+assert "function dream_callback()" in sleep_ui and "function dream_callback2()" in sleep_ui
+assert "level.change_game_time(0,hours,0)" in sleep_ui
+assert "db.actor.power = 1" in sleep_ui and "time_forwarded = true" in sleep_ui
+kit = (ROOT / "tools/stage-native-host-contact-local.ps1").read_text()
+assert "gamedata -ltx openxray_plus.ltx" in kit
+
 print("sleep diagnostic: cold local VFS fixed candidates, bounded and read back; no stock sleep execution asserted")

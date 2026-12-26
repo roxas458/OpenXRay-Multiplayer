@@ -89,6 +89,16 @@ int main(){
     auto forged_pair=mixed_pair;forged_pair.graph.nodes[4].disable="another";CHECK(!sd::valid(forged_pair));
     forged_pair=mixed_pair;forged_pair.graph.nodes[4].disable=flag.give_info;CHECK(!sd::valid(forged_pair));
     forged_pair=mixed_pair;forged_pair.graph.nodes[4].action="unknown";CHECK(!sd::valid(forged_pair));
+    // A genuine multi-give terminal phrase is not a single-flag receipt.
+    auto multi_frame=narrative_frame;multi_frame.graph.nodes[4].more_info={"second_flag","third_flag"};
+    auto multi_flag=flag;multi_flag.kind=tq::Kind::story_sequence;multi_flag.source_identity[2]="pure_original_info_sequence";
+    int multi_catalogue=0,second_data=0,third_index=0,third_data=0;
+    multi_flag.story_additions={{"second_flag",{nullptr,&second_data,{},&multi_catalogue,4}},{"third_flag",{&third_index,&third_data,{}}}};
+    multi_frame.effects={{"4",multi_flag}};CHECK(sd::valid(multi_frame));
+    offer=s.begin(multi_frame,now);CHECK(offer);first=s.choose(multi_frame,offer->token,"0",now);CHECK(first&&first->next);
+    done=s.choose(multi_frame,first->next->token,"2",now);CHECK(done&&done->quest&&done->quest->story_additions==multi_flag.story_additions);
+    auto wrong_sequence=multi_frame;std::reverse(wrong_sequence.graph.nodes[4].more_info.begin(),wrong_sequence.graph.nodes[4].more_info.end());CHECK(!sd::valid(wrong_sequence));
+    wrong_sequence=multi_frame;wrong_sequence.effects={{"4",flag}};CHECK(!sd::valid(wrong_sequence));
     auto direct_removal=direct_narrative;direct_removal.graph.nodes[2].action="forget_story";
     auto direct_remove=remove_flag;direct_remove.phrase="2";direct_remove.label="Yes";direct_remove.info_action=tq::InfoAction{"forget_story",flag.give_info,false,true};
     direct_removal.effects={{"2",direct_remove}};

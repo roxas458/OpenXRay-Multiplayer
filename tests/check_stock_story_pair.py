@@ -33,7 +33,7 @@ assert 'current_story_removal(d)==d.replacement' in execute
 schema=read('adapters/openxray16/typed_stock_metadata.hpp')
 assert 'exact_info_append' in schema and 'std::equal(before.begin(),before.end(),after.begin())' in schema
 assert 'after.back().second>=earliest&&after.back().second<=latest' in schema
-assert 'n.info,n.action,n.disable)' in schema
+assert 'n.info,n.action,n.disable,n.more_info)' in schema
 graph=read('adapters/openxray16/stock_dialogue_graph.hpp')
 assert 'd.kind==tq::Kind::story_replace' in graph and 'd.replacement->flag!=n->disable' in graph
 assert 'replacement_receipt' in read('tests/typed_stock_quest.cpp')

@@ -134,6 +134,7 @@ CHECKS = (
     ("check_stock_story_flag.py", "positional"),
     ("check_stock_story_disable.py", "positional"),
     ("check_stock_story_pair.py", "positional"),
+    ("check_stock_story_sequence.py", "positional"),
     ("check_stock_symbolic_info.py", "positional"),
     ("check_stock_task_consequence.py", "positional"),
     ("check_stock_failure_conjunction.py", "positional"),

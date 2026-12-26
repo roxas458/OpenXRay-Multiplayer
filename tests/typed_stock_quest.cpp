@@ -60,6 +60,23 @@ int main(){
     wrong_pair=replacement;wrong_pair.siblings={{new_key,"other_complete","old_story"}};CHECK(!tq::valid(wrong_pair));
     wrong_pair=replacement;wrong_pair.replacement->source.unlocks={"different_topic"};CHECK(!tq::same_definition(replacement,wrong_pair));
     auto wrong_delta=replacement_after;wrong_delta.erase("world_ready");wrong_delta.insert("unexpected");CHECK(!tq::progress_delta(replacement,narrative_before,wrong_delta));
+    // Complete ordered list of actual pure sources, including symbolic.
+    int multi_catalogue=0,multi_second_data=0,multi_third_index=0,multi_third_data=0,multi_fourth_data=0;
+    auto multi=narrative;multi.kind=tq::Kind::story_sequence;multi.source_identity[2]="pure_original_info_sequence";
+    multi.story_additions={{"second_flag",{nullptr,&multi_second_data,{},&multi_catalogue,4}},
+                           {"third_flag",{&multi_third_index,&multi_third_data,{"later_again"}}},
+                           {"fourth_flag",{nullptr,&multi_fourth_data,{},&multi_catalogue,4}}};
+    auto multi_after=narrative_after;for(const auto& add:multi.story_additions)multi_after.insert(add.flag);
+    CHECK(tq::valid(multi)&&tq::progress_before(multi,narrative_before)&&tq::progress_delta(multi,narrative_before,multi_after));
+    CHECK(!tq::progress_before(multi,multi_after)&&!tq::progress_delta(multi,narrative_before,narrative_after));
+    auto multi_partial=multi_after;multi_partial.erase("third_flag");CHECK(!tq::progress_delta(multi,narrative_before,multi_partial));
+    auto prior_gift=narrative_before;prior_gift.insert("third_flag");CHECK(!tq::progress_before(multi,prior_gift));
+    auto incorrect_multi=multi;incorrect_multi.story_additions.front().flag=multi.give_info;CHECK(!tq::valid(incorrect_multi));
+    incorrect_multi=multi;incorrect_multi.story_additions.front().source.data=multi.story_info->data;CHECK(!tq::valid(incorrect_multi));
+    incorrect_multi=multi;incorrect_multi.story_additions.push_back({"fifth_flag",{nullptr,&multi_catalogue,{},&multi_fourth_data,4}});CHECK(!tq::valid(incorrect_multi));
+    incorrect_multi=multi;incorrect_multi.siblings={{new_key,"third_flag"}};CHECK(!tq::valid(incorrect_multi));
+    incorrect_multi=multi;incorrect_multi.have.push_back("fourth_flag");CHECK(!tq::valid(incorrect_multi));
+    incorrect_multi=multi;std::reverse(incorrect_multi.story_additions.begin(),incorrect_multi.story_additions.end());CHECK(!tq::same_definition(multi,incorrect_multi));
     CHECK(!tq::transition(narrative,before(),granted()));
     auto narrative_sibling=narrative;narrative_sibling.siblings={{new_key,"finish_info"}};
     CHECK(tq::compatible(narrative_sibling,granted())&&tq::transition(narrative_sibling,granted(),granted()));
@@ -340,6 +357,14 @@ int main(){
     tq::Gate partial_pair;const auto pair_offer=partial_pair.publish(replacement_visit,now);CHECK(pair_offer);
     const auto pair_receipt=partial_pair.take(pair_offer->token,replacement_visit,now);CHECK(pair_receipt&&partial_pair.prepare_progress(*pair_receipt,narrative_before));
     CHECK(!partial_pair.confirm_progress(*pair_receipt,scope,absent_task_vector,bags,narrative_after)&&partial_pair.poisoned());
+    const tq::Snapshot multi_visit{scope,multi,absent_task_vector,bags};
+    tq::Gate multi_gate;auto multi_offer=multi_gate.publish(multi_visit,now);CHECK(multi_offer&&multi_offer->kind==tq::Kind::story_sequence);
+    auto multi_receipt=multi_gate.take(multi_offer->token,multi_visit,now);CHECK(multi_receipt&&multi_gate.prepare_progress(*multi_receipt,narrative_before));
+    CHECK(multi_gate.confirm_progress(*multi_receipt,scope,absent_task_vector,bags,multi_after));
+    CHECK(multi_gate.finish(*multi_receipt,scope,absent_task_vector,bags)&&!multi_gate.take(multi_offer->token,multi_visit,now));
+    tq::Gate incomplete_multi;multi_offer=incomplete_multi.publish(multi_visit,now);CHECK(multi_offer);
+    multi_receipt=incomplete_multi.take(multi_offer->token,multi_visit,now);CHECK(multi_receipt&&incomplete_multi.prepare_progress(*multi_receipt,narrative_before));
+    CHECK(!incomplete_multi.confirm_progress(*multi_receipt,scope,absent_task_vector,bags,multi_partial)&&incomplete_multi.poisoned());
     tq::Snapshot step{scope,partial,granted(),bags};
     // An unchanged task journal alone is not a successful step.
     tq::Gate no_info;auto no_info_offer=no_info.publish(step,now);CHECK(no_info_offer);

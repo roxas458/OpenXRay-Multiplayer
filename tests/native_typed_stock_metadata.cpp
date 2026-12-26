@@ -126,6 +126,25 @@ int run(){
             CPhraseDialog actual;actual.Load("direct_info");CHECK(m::loaded_graph(actual,*direct));
         }
         CPhraseDialog::DeleteSharedData();
+        // Stock XML builds the ordered give list exactly, including all
+        // four original authored fixture flags. Never omit/reorder one.
+        CUIXml multi_give;CHECK(multi_give.Set("<dialog id='multi_give'><phrase_list><phrase id='0'><text>Continue</text><give_info>first_flag</give_info><give_info>second_flag</give_info><give_info>third_flag</give_info><give_info>fourth_flag</give_info></phrase></phrase_list></dialog>",false));
+        const auto multi=m::dialogue_graph_xml(multi_give,multi_give.GetRoot(),"multi_give");
+        const std::vector<std::string> ordered_gives{"second_flag","third_flag","fourth_flag"};
+        CHECK(multi&&multi->nodes.size()==1&&multi->nodes.front().info=="first_flag"&&multi->nodes.front().more_info==ordered_gives);
+        {
+            Builder builder;CHECK(builder.start_load_shared("multi_give"));builder.get_sd()->m_ScriptDialogHelper.Load(&multi_give,multi_give.GetRoot());builder.add(multi_give);builder.finish_load_shared();
+            CPhraseDialog actual;actual.Load("multi_give");CHECK(m::loaded_graph(actual,*multi));
+            auto wrong=*multi;std::reverse(wrong.nodes.front().more_info.begin(),wrong.nodes.front().more_info.end());CHECK(!m::loaded_graph(actual,wrong));
+            wrong=*multi;wrong.nodes.front().more_info.pop_back();CHECK(!m::loaded_graph(actual,wrong));
+        }
+        CPhraseDialog::DeleteSharedData();
+        CUIXml duplicate_give;CHECK(duplicate_give.Set("<dialog id='multi_give'><phrase_list><phrase id='0'><text>Invalid</text><give_info>same</give_info><give_info>same</give_info></phrase></phrase_list></dialog>",false));
+        CHECK(!m::dialogue_graph_xml(duplicate_give,duplicate_give.GetRoot(),"multi_give"));
+        CUIXml mixed_give;CHECK(mixed_give.Set("<dialog id='multi_give'><phrase_list><phrase id='0'><text>Invalid</text><give_info>a</give_info><give_info>b</give_info><disable_info>c</disable_info></phrase></phrase_list></dialog>",false));
+        CHECK(!m::dialogue_graph_xml(mixed_give,mixed_give.GetRoot(),"multi_give"));
+        CUIXml action_give;CHECK(action_give.Set("<dialog id='multi_give'><phrase_list><phrase id='0'><text>Invalid</text><give_info>a</give_info><give_info>b</give_info><action>unknown</action></phrase></phrase_list></dialog>",false));
+        CHECK(!m::dialogue_graph_xml(action_give,action_give.GetRoot(),"multi_give"));
         // One exact loaded stock disable-info node. The pure source
         // may not omit the other flag, allow a second removal or a script.
         CUIXml disable_xml;CHECK(disable_xml.Set("<dialog id='disable_story'><phrase_list><phrase id='0'><text>Close topic</text><disable_info>old_story_flag</disable_info></phrase></phrase_list></dialog>",false));
