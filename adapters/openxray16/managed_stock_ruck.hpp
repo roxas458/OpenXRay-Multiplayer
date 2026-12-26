@@ -114,10 +114,10 @@ private:
         for(u16 slot=inv_.FirstSlot();slot<=inv_.LastSlot();++slot)if(inv_.ItemFromSlot(slot))return false;
         return true;
     }
-    bool unit_ok(const Unit& u,bool linked,bool in_escrow=false,bool held=false) const {
+    bool unit_ok(const Unit& u,bool linked,bool in_escrow=false,bool held=false,bool worn=false) const {
         if(!u.local||!u.entity||!u.born.mark().alive()||settings_!=pSettings)return false;
         const bool pm=u.kind==personal::Kind::pm,ammo=u.kind==personal::Kind::ammo9x18,jacket=u.kind==personal::Kind::jacket,echo=u.kind==personal::Kind::echo;
-        const auto* r=resident_inventory::recipe(u.kind);if((!pm&&!ammo&&!jacket&&!echo&&!r)||((pm||ammo)&&in_escrow)||(held&&((!pm&&!echo)||!linked||in_escrow)))return false;
+        const auto* r=resident_inventory::recipe(u.kind);if((!pm&&!ammo&&!jacket&&!echo&&!r)||((pm||ammo)&&in_escrow)||(held&&((!pm&&!echo)||!linked||in_escrow))||(worn&&(!jacket||!linked||in_escrow||held)))return false;
         constexpr u32 stripped=CSE_ALifeObject::flCanSave|CSE_ALifeObject::flInteractive|CSE_ALifeObject::flUsefulForAI|CSE_ALifeObject::flVisibleForAI;
         if(u.entity->m_flags.get()!=(u.world_flags&~stripped))return false;
         // Same complete real private object/CSE ownership proof for every
@@ -140,7 +140,8 @@ private:
             const auto actual=ammo_exact(*u.local,e,u.logical);
             if(!actual||actual->kind!=personal::Kind::ammo9x18||actual->id!=u.logical||!actual->count)return false;
         }else if(jacket){
-            // No active outfit, body visual change or synthetic armor stats.
+            // Native item/CSE and exact stock protection table if actually worn;
+            // live profile admission remains closed until all condition lanes are safe.
             const auto actual=jacket_exact(*u.local,e,u.logical);
             if(!actual||!jacket_recipe::owned_item(*actual))return false;
         }else if(echo){
@@ -155,14 +156,14 @@ private:
         if(!u.ticket||!e.ID||e.ID==UINT16_MAX||o.ID()!=e.ID||e.owner!=&client_)return false;
         if(in_escrow)return e.ID_Parent==UINT16_MAX&&!o.H_Parent()&&!i.m_pInventory&&i.CurrPlace()==eItemPlaceUndefined;
         return e.ID_Parent==se_.ID&&o.H_Parent()==&actor_&&i.m_pInventory==&inv_&&
-            (held?(i.CurrPlace()==eItemPlaceSlot&&i.CurrSlot()==(pm?INV_SLOT_2:DETECTOR_SLOT)&&inv_.GetActiveSlot()==(pm?INV_SLOT_2:NO_ACTIVE_SLOT)&&inv_.ItemFromSlot(i.CurrSlot())==&i):i.CurrPlace()==eItemPlaceRuck);
+            (held?(i.CurrPlace()==eItemPlaceSlot&&i.CurrSlot()==(pm?INV_SLOT_2:DETECTOR_SLOT)&&inv_.GetActiveSlot()==(pm?INV_SLOT_2:NO_ACTIVE_SLOT)&&inv_.ItemFromSlot(i.CurrSlot())==&i):
+             worn?(i.CurrPlace()==eItemPlaceSlot&&i.CurrSlot()==OUTFIT_SLOT&&inv_.ItemFromSlot(OUTFIT_SLOT)==&i):i.CurrPlace()==eItemPlaceRuck);
     }
-    // Derive the sole possible held unit from the REAL native inventory slot,
-    // not the serialized profile or a network-reported weapon. No other slot
-    // is admitted in this closed managed bag. Actual PM state is checked by
-    // unit_ok/pm_exact; this is only its native ordered roster index.
+    // Derive independently the real held/offhand unit and outfit from the
+    // native slots, not the serialized profile. No unknown slot or local
+    // pointer is admitted; native unit_ok verifies each actual provider.
     std::optional<RuckLayout> stock_layout()const{
-        RuckLayout layout{units_.size(),{},pending_?std::optional<std::size_t>(pending_->index):std::nullopt};
+        RuckLayout layout{units_.size(),{},pending_?std::optional<std::size_t>(pending_->index):std::nullopt,{}};
         const auto active=inv_.GetActiveSlot();
         if(inv_.LastSlot()>personal::capacity||inv_.GetNextActiveSlot()!=active||inv_.GetPrevActiveSlot()!=NO_ACTIVE_SLOT||
            (active!=NO_ACTIVE_SLOT&&active!=INV_SLOT_2))return {};
@@ -170,15 +171,16 @@ private:
         auto* echo=inv_.LastSlot()>=DETECTOR_SLOT?inv_.ItemFromSlot(DETECTOR_SLOT):nullptr;
         if((active!=NO_ACTIVE_SLOT&&!pm)||(pm&&echo))return {};
         auto* held=pm?pm:echo;const auto slot_id=pm?INV_SLOT_2:echo?DETECTOR_SLOT:NO_ACTIVE_SLOT;
+        const auto* outfit=inv_.LastSlot()>=OUTFIT_SLOT?inv_.ItemFromSlot(OUTFIT_SLOT):nullptr;
+        if(held&&outfit==held)return {};
         for(u16 slot=inv_.FirstSlot();slot<=inv_.LastSlot();++slot){
             const auto* item=inv_.ItemFromSlot(slot);
-            if(item&&(slot!=slot_id||item!=held))return {};
+            if(item&&((slot!=slot_id||item!=held)&&(slot!=OUTFIT_SLOT||item!=outfit)))return {};
         }
-        if(held){
-            for(std::size_t n=0;n<units_.size();++n){const auto& u=units_[n];
-                if(u.local&&&u.local->item()==held){if(layout.held||u.kind!=(pm?personal::Kind::pm:personal::Kind::echo))return {};layout.held=n;}}
-            if(!layout.held)return {};
-        }
+        for(std::size_t n=0;n<units_.size();++n){const auto& u=units_[n];
+            if(u.local&&&u.local->item()==held){if(layout.held||u.kind!=(pm?personal::Kind::pm:personal::Kind::echo))return {};layout.held=n;}
+            if(u.local&&&u.local->item()==outfit){if(layout.outfit||u.kind!=personal::Kind::jacket)return {};layout.outfit=n;}}
+        if((held&&!layout.held)||(outfit&&!layout.outfit))return {};
         return layout.valid()?std::optional<RuckLayout>(layout):std::nullopt;
     }
     bool change_native_hand(std::size_t at,bool equip,const personal::Item& expected,const Exact& actual){
@@ -192,11 +194,11 @@ private:
             (offset>inv_.m_ruck.size()||inv_.m_ruck.capacity()<layout->all_count()))return false;
         // Real private native slot change; LocalPM checks exact stock owner,
         // slot flags and active state, and supplies a precise same-unit inverse.
-        if(!pm->set_hand(inv_,*u.entity,expected,equip,offset))return false;
+        if(!pm->set_hand(inv_,*u.entity,expected,equip,layout->all_before(at),offset))return false;
         try{if(shape(se_)&&actual(*u.entity))return true;}catch(...){ }
         // If a later exact bag proof fails, return the actual same slot/item
         // to its previous state before allowing a refused operation.
-        try{if(!pm->set_hand(inv_,*u.entity,expected,!equip,offset)||!shape(se_))std::terminate();}
+        try{if(!pm->set_hand(inv_,*u.entity,expected,!equip,layout->all_before(at),offset)||!shape(se_))std::terminate();}
         catch(...){std::terminate();}
         return false;
     }
@@ -207,9 +209,25 @@ private:
            (equip?bool(layout->held):(layout->held!=std::optional<std::size_t>(at))))return false;
         const auto row=echo_exact(*u.local,*u.entity,u.logical);if(!row||!(*row==expected))return false;
         const auto offset=layout->ruck_before(at);
-        if(!echo->set_active(inv_,*u.entity,expected,equip,offset))return false;
+        if(!echo->set_active(inv_,*u.entity,expected,equip,layout->all_before(at),offset))return false;
         try{if(shape(se_)&&actual(*u.entity))return true;}catch(...){}
-        try{if(!echo->set_active(inv_,*u.entity,expected,!equip,offset)||!shape(se_))std::terminate();}
+        try{if(!echo->set_active(inv_,*u.entity,expected,!equip,layout->all_before(at),offset)||!shape(se_))std::terminate();}
+        catch(...){std::terminate();}
+        return false;
+    }
+    // Native slot primitive only; the verified skin transaction and complete
+    // condition/wear owner must still precede any live invocation. It does
+    // not permit an active outfit to enter managed_state or a public receipt.
+    bool change_native_outfit(std::size_t at,bool equip,const personal::Item& expected,const Exact& actual){
+        if(!actual||pending_||!shape(se_)||at>=units_.size())return false;
+        const auto layout=stock_layout();auto& u=units_[at];auto* jacket=dynamic_cast<LocalJacket*>(u.local.get());
+        if(!layout||!jacket||!u.ticket||u.kind!=personal::Kind::jacket||u.logical!=expected.id||!actual(*u.entity)||
+           (equip?bool(layout->outfit):(layout->outfit!=std::optional<std::size_t>(at))))return false;
+        const auto row=jacket_exact(*u.local,*u.entity,u.logical);if(!row||!(*row==expected))return false;
+        const auto all=layout->all_before(at),offset=layout->ruck_before(at);
+        if(!jacket->set_outfit_slot(inv_,*u.entity,expected,equip,all,offset))return false;
+        try{if(shape(se_)&&actual(*u.entity))return true;}catch(...){}
+        try{if(!jacket->set_outfit_slot(inv_,*u.entity,expected,!equip,all,offset)||!shape(se_))std::terminate();}
         catch(...){std::terminate();}
         return false;
     }
@@ -409,11 +427,11 @@ public:
            actor_.get_money()!=money_||inv_.GetOwner()!=static_cast<const CInventoryOwner*>(&actor_)||actor_.ID()!=se_.ID||
            inv_.m_all.size()!=layout->all_count()||inv_.m_ruck.size()!=layout->ruck_count()||row.children.size()!=layout->all_count()||!inv_.m_belt.empty()||!inv_.m_activ_last_items.empty())return false;
         for(std::size_t n=0;n<units_.size();++n){
-            const auto& u=units_[n];const bool outside=layout->escrow&&*layout->escrow==n,held=layout->held&&*layout->held==n;
-            if(!unit_ok(u,true,outside,held))return false;
+            const auto& u=units_[n];const bool outside=layout->escrow&&*layout->escrow==n,held=layout->held&&*layout->held==n,worn=layout->outfit&&*layout->outfit==n;
+            if(!unit_ok(u,true,outside,held,worn))return false;
             if(outside)continue;
             const auto k=layout->all_before(n),r=layout->ruck_before(n);
-            if(inv_.m_all[k]!=&u.local->item()||se_.children[k]!=u.entity->ID||(!held&&inv_.m_ruck[r]!=&u.local->item()))return false;
+            if(inv_.m_all[k]!=&u.local->item()||se_.children[k]!=u.entity->ID||(!held&&!worn&&inv_.m_ruck[r]!=&u.local->item()))return false;
         }
         return true;
     }
@@ -427,7 +445,7 @@ private:
         const auto found=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return u.logical==logical&&u.kind==kind;});
         if(found==units_.end()||!actual(*found->entity))return {};
         const auto n=std::size_t(found-units_.begin());auto& item=found->local->item();
-        const auto layout=stock_layout();if(!layout||layout->held==n)return {};const auto ruck_at=layout->ruck_before(n);
+        const auto layout=stock_layout();if(!layout||layout->held==n||layout->outfit==n)return {};const auto ruck_at=layout->ruck_before(n);
         pending_.emplace(Pending{n,{}}); // allocate the new one-shot generation before relinquishing custody
         inv_.m_all.erase(inv_.m_all.begin()+n);inv_.m_ruck.erase(inv_.m_ruck.begin()+ruck_at);se_.children.erase(se_.children.begin()+n);
         found->local->parent(nullptr);item.m_pInventory=nullptr;item.m_ItemCurrPlace.type=eItemPlaceUndefined;found->entity->ID_Parent=UINT16_MAX;
@@ -466,6 +484,7 @@ public:
         personal::State s;s.health=*alive;s.money=money_;
         if(layout->held){const auto& held=units_[*layout->held];
             if(held.kind==personal::Kind::pm)s.hand=held.logical;else if(held.kind==personal::Kind::echo)s.detector=held.logical;else return {};}
+        if(layout->outfit){const auto& outfit=units_[*layout->outfit];if(outfit.kind!=personal::Kind::jacket)return {};s.outfit=outfit.logical;}
         for(const auto& u:units_){if(!actual(*u.entity))return {};
             if(u.kind==personal::Kind::pm){
                 const auto row=pm_exact(*u.local,*u.entity,u.logical);
@@ -1095,6 +1114,9 @@ public:
             if(u.kind==personal::Kind::pm){const auto row=pm_exact(*u.local,*u.entity,u.logical);if(!row||!change_native_hand(at,false,*row,exact))return false;}
             else if(u.kind==personal::Kind::echo){const auto row=echo_exact(*u.local,*u.entity,u.logical);if(!row||!change_native_echo(at,false,*row,exact))return false;}
             else return false;}
+        if(layout->outfit){const auto at=*layout->outfit;auto& u=units_[at];
+            const auto row=jacket_exact(*u.local,*u.entity,u.logical);
+            if(!row||!change_native_outfit(at,false,*row,exact))return false;}
         inv_.m_all.clear();inv_.m_ruck.clear();se_.children.clear();
         for(auto& u:units_){auto& e=*u.entity;auto& i=u.local->item();u.local->parent(nullptr);
             i.m_pInventory=nullptr;i.m_ItemCurrPlace.type=eItemPlaceUndefined;e.owner=nullptr;e.ID_Parent=UINT16_MAX;

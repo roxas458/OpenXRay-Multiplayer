@@ -348,18 +348,22 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
         if(inv->GetActiveSlot()!=target||inv->GetNextActiveSlot()!=target)return false;
         if(equipped_&&(inv->LastSlot()<INV_SLOT_2||!inv->m_slots[INV_SLOT_2].CanBeActivated()||!inv->IsSlotsUseful()||
            inv->m_blocked_slots.size()!=inv->m_slots.size()||inv->IsSlotBlocked(INV_SLOT_2)))return false;
-        // A passive PM may coexist with the independently verified real
-        // offhand Echo slot. StockRuck proves that exact detector unit and
-        // owner; the active PM lane still admits no other slot.
+        // The independent outfit slot is locally checked here and receives
+        // its full exact native identity/table proof from StockRuck. PM and
+        // offhand Echo remain mutually exclusive.
         const CInventoryItem* detector=!equipped_&&inv->LastSlot()>=DETECTOR_SLOT?inv->ItemFromSlot(DETECTOR_SLOT):nullptr;
         if(detector&&(detector->object().GetClassId()!=CLSID_DETECTOR_SIMPLE||detector->m_pInventory!=inv||
            detector->object().H_Parent()!=actor||detector->CurrPlace()!=eItemPlaceSlot||detector->CurrSlot()!=DETECTOR_SLOT||
            std::count(inv->m_all.begin(),inv->m_all.end(),detector)!=1||std::count(inv->m_ruck.begin(),inv->m_ruck.end(),detector)))return false;
+        const CInventoryItem* outfit=inv->LastSlot()>=OUTFIT_SLOT?inv->ItemFromSlot(OUTFIT_SLOT):nullptr;
+        if(outfit&&(outfit->object().GetClassId()!=CLSID_EQUIPMENT_STALKER||outfit->m_pInventory!=inv||outfit->object().H_Parent()!=actor||
+           outfit->CurrPlace()!=eItemPlaceSlot||outfit->CurrSlot()!=OUTFIT_SLOT||std::count(inv->m_all.begin(),inv->m_all.end(),outfit)!=1||
+           std::count(inv->m_ruck.begin(),inv->m_ruck.end(),outfit)))return false;
         for(std::size_t n=0;n<inv->m_slots.size();++n)
-            if(inv->m_slots[n].m_pIItem!=(equipped_&&n==INV_SLOT_2?self:n==DETECTOR_SLOT?detector:nullptr))return false;
+            if(inv->m_slots[n].m_pIItem!=(equipped_&&n==INV_SLOT_2?self:n==DETECTOR_SLOT?detector:n==OUTFIT_SLOT?outfit:nullptr))return false;
         return this->CurrPlace()==(equipped_?eItemPlaceSlot:eItemPlaceRuck)&&this->CurrSlot()==target&&
             std::count(inv->m_ruck.begin(),inv->m_ruck.end(),self)==(equipped_?0:1)&&
-            inv->m_ruck.size()+(equipped_||detector?1u:0u)==inv->m_all.size();
+            inv->m_ruck.size()+(equipped_||detector?1u:0u)+(outfit?1u:0u)==inv->m_all.size();
     }
     struct Muzzle {Fmatrix weapon;Fvector position,direction;};
     // Read only the current native protected actor's already calculated
@@ -517,7 +521,7 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
     // Native Slot/Activate/OnItemSlot would enter the global HUD, scheduler
     // and callbacks. Change only the real private inventory members and
     // checked passive/idle native item fields, never a shooting state.
-    bool set_hand(CInventory& inv,CSE_ALifeItem& base,const personal::Item& expected,bool equip,std::size_t ruck_index){
+    bool set_hand(CInventory& inv,CSE_ALifeItem& base,const personal::Item& expected,bool equip,std::size_t all_index,std::size_t ruck_index){
         if(!(expected==row_)||this->m_pInventory!=&inv||!this->H_Parent()||this->ID()==UINT16_MAX||
            !base.owner||base.ID_Parent!=this->H_Parent()->ID())return false;
         auto* actor=dynamic_cast<CActor*>(this->H_Parent());
@@ -526,7 +530,7 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
         auto* entity=dynamic_cast<CSE_ALifeItemWeaponMagazined*>(&base);if(!entity)return false;
         if(equip==equipped_)return true;
         auto* self=static_cast<CInventoryItem*>(this);
-        if(ruck_index>=inv.m_all.size()||inv.m_all[ruck_index]!=self||inv.LastSlot()<INV_SLOT_2||
+        if(all_index>=inv.m_all.size()||inv.m_all[all_index]!=self||inv.LastSlot()<INV_SLOT_2||
            inv.m_slots.size()!=std::size_t(inv.LastSlot())+1u||inv.m_ruck.capacity()<inv.m_all.size())return false;
         // Holster is the exact inverse even when the actor is no longer alive.
         if(equip&&(!inv.IsSlotsUseful()||!inv.m_slots[INV_SLOT_2].CanBeActivated()||

@@ -151,10 +151,14 @@ class LocalEcho final:public CSimpleDetector,public LocalUnit {
            std::count(inv->m_ruck.begin(),inv->m_ruck.end(),self)!=(equipped_?0:1))return false;
         if(!equipped_)return CurrPlace()==eItemPlaceRuck&&CurrSlot()==NO_ACTIVE_SLOT;
         if(inv->LastSlot()<DETECTOR_SLOT||inv->GetActiveSlot()!=NO_ACTIVE_SLOT||inv->GetNextActiveSlot()!=NO_ACTIVE_SLOT||
-           inv->GetPrevActiveSlot()!=NO_ACTIVE_SLOT||inv->ItemFromSlot(DETECTOR_SLOT)!=self||
-           inv->m_ruck.size()+1u!=inv->m_all.size()||CurrPlace()!=eItemPlaceSlot||CurrSlot()!=DETECTOR_SLOT)return false;
+           inv->GetPrevActiveSlot()!=NO_ACTIVE_SLOT||inv->ItemFromSlot(DETECTOR_SLOT)!=self||CurrPlace()!=eItemPlaceSlot||CurrSlot()!=DETECTOR_SLOT)return false;
+        const CInventoryItem* outfit=inv->LastSlot()>=OUTFIT_SLOT?inv->ItemFromSlot(OUTFIT_SLOT):nullptr;
+        if(outfit&&(outfit->object().GetClassId()!=CLSID_EQUIPMENT_STALKER||outfit->m_pInventory!=inv||outfit->object().H_Parent()!=actor||
+           outfit->CurrPlace()!=eItemPlaceSlot||outfit->CurrSlot()!=OUTFIT_SLOT||std::count(inv->m_all.begin(),inv->m_all.end(),outfit)!=1||
+           std::count(inv->m_ruck.begin(),inv->m_ruck.end(),outfit)))return false;
+        if(inv->m_ruck.size()+1u+(outfit?1u:0u)!=inv->m_all.size())return false;
         for(u16 slot=inv->FirstSlot();slot<=inv->LastSlot();++slot)
-            if(inv->ItemFromSlot(slot)!=(slot==DETECTOR_SLOT?self:nullptr))return false;
+            if(inv->ItemFromSlot(slot)!=(slot==DETECTOR_SLOT?self:slot==OUTFIT_SLOT?outfit:nullptr))return false;
         return true;
     }
     bool activate_ready(){
@@ -171,12 +175,12 @@ class LocalEcho final:public CSimpleDetector,public LocalUnit {
         if(m_artefacts.OXRMP_DetachedConfigured())return true;
         m_artefacts.OXRMP_ClearDetachedMetadata();return false;
     }
-    bool set_active(CInventory& inv,CSE_ALifeItem& base,const personal::Item& row,bool equip,std::size_t offset){
+    bool set_active(CInventory& inv,CSE_ALifeItem& base,const personal::Item& row,bool equip,std::size_t all_index,std::size_t offset){
         if(!echo_recipe::item(row)||m_pInventory!=&inv||!base.owner||!H_Parent()||base.ID_Parent!=H_Parent()->ID()||
            !exact(base,row.id)||equip==equipped_)return false;
         auto* actor=dynamic_cast<CActor*>(H_Parent());auto* self=static_cast<CInventoryItem*>(this);
-        if(!actor||actor==g_actor||(equip&&!actor->g_Alive())||inv.LastSlot()<DETECTOR_SLOT||inv.m_slots.size()!=std::size_t(inv.LastSlot())+1u||offset>=inv.m_all.size()||
-           inv.m_all[offset]!=self||inv.m_ruck.capacity()<inv.m_all.size()||inv.GetActiveSlot()!=NO_ACTIVE_SLOT||
+        if(!actor||actor==g_actor||(equip&&!actor->g_Alive())||inv.LastSlot()<DETECTOR_SLOT||inv.m_slots.size()!=std::size_t(inv.LastSlot())+1u||all_index>=inv.m_all.size()||
+           inv.m_all[all_index]!=self||inv.m_ruck.capacity()<inv.m_all.size()||inv.GetActiveSlot()!=NO_ACTIVE_SLOT||
            inv.GetNextActiveSlot()!=NO_ACTIVE_SLOT||inv.GetPrevActiveSlot()!=NO_ACTIVE_SLOT)return false;
         if(equip&&(!inv.IsSlotsUseful()||inv.m_blocked_slots.size()!=inv.m_slots.size()||inv.IsSlotBlocked(DETECTOR_SLOT)||
            offset>=inv.m_ruck.size()||inv.m_ruck[offset]!=self||inv.m_slots[DETECTOR_SLOT].m_pIItem))return false;

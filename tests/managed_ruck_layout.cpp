@@ -9,7 +9,7 @@ int main(){
     // Every held/escrow location and every insertion/erase offset. A held
     // weapon is in all/CSE children, but never in ruck. Escrow is in neither.
     for(std::size_t n=0;n<=personal::capacity;++n)for(std::size_t held=0;held<=n;++held)for(std::size_t escrow=0;escrow<=n;++escrow){
-        Layout l{n,held==n?std::nullopt:std::optional<std::size_t>(held),escrow==n?std::nullopt:std::optional<std::size_t>(escrow)};
+        Layout l{n,held==n?std::nullopt:std::optional<std::size_t>(held),escrow==n?std::nullopt:std::optional<std::size_t>(escrow),{}};
         if(held==escrow&&held<n){CHECK(!l.valid());continue;}
         CHECK(l.valid());std::vector<std::size_t> all,ruck;
         for(std::size_t i=0;i<n;++i){if(i!=escrow)all.push_back(i);if(i!=held&&i!=escrow)ruck.push_back(i);}
@@ -22,7 +22,26 @@ int main(){
             if(i<n&&i!=escrow)CHECK(all[a]==i);
         }
     }
-    Layout wrong{1,1,{}};CHECK(!wrong.valid());Layout too_many{65,{},{}};CHECK(!too_many.valid());
+    // The independently worn outfit never consumes the primary held/offhand
+    // slot. All three native indices remain exact when a row is escrowed.
+    for(std::size_t n=0;n<12;++n)for(std::size_t held=0;held<=n;++held)for(std::size_t escrow=0;escrow<=n;++escrow)for(std::size_t outfit=0;outfit<=n;++outfit){
+        const auto opt=[&](std::size_t at){return at==n?std::nullopt:std::optional<std::size_t>(at);};
+        Layout l{n,opt(held),opt(escrow),opt(outfit)};
+        if((held==escrow&&held<n)||(outfit==held&&outfit<n)||(outfit==escrow&&outfit<n)){CHECK(!l.valid());continue;}
+        CHECK(l.valid());std::vector<std::size_t> all,ruck;
+        for(std::size_t i=0;i<n;++i){if(i!=escrow)all.push_back(i);if(i!=held&&i!=escrow&&i!=outfit)ruck.push_back(i);}
+        CHECK(l.all_count()==all.size()&&l.ruck_count()==ruck.size());
+        for(std::size_t i=0;i<=n;++i){
+            const auto a=std::size_t(std::lower_bound(all.begin(),all.end(),i)-all.begin());
+            const auto r=std::size_t(std::lower_bound(ruck.begin(),ruck.end(),i)-ruck.begin());
+            CHECK(l.all_before(i)==a&&l.ruck_before(i)==r);
+            if(i<n&&i!=held&&i!=escrow&&i!=outfit)CHECK(ruck[r]==i);
+            if(i<n&&i!=escrow)CHECK(all[a]==i);
+        }
+    }
+    Layout full{64,63,0,1};CHECK(full.valid()&&full.all_count()==63&&full.ruck_count()==61&&full.all_before(63)==62&&full.ruck_before(63)==61);
+    Layout bad_outfit{64,{},{},64};CHECK(!bad_outfit.valid());
+    Layout wrong{1,1,{},{}};CHECK(!wrong.valid());Layout too_many{65,{},{},{}};CHECK(!too_many.valid());
     auto old=personal::managed_starter();personal::Item pm{1,personal::Kind::pm,1,627,5};
     CHECK(personal::exact_pm_condition(pm,.62731f)&&pm.condition_bits);old.items.insert(old.items.begin(),pm);
     old.items.insert(old.items.begin()+1,{2,personal::Kind::ammo9x18,12,1000,0});old.money=123;

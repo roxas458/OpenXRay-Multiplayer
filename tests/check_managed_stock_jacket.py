@@ -15,7 +15,7 @@ ordered(base,'void CCustomOutfit::Load(LPCSTR section)','inherited::Load(section
 assert 'm_ef_equipment_type = pSettings->r_u32(caSection, "ef_equipment_type")' in (entities/'xrServer_Objects_ALife_Items.cpp').read_text(encoding='utf-8-sig')
 recipe=read('adapters/openxray16/managed_jacket_recipe.hpp');assert 'novice_outfit' in recipe and 'row.kind==personal::Kind::jacket&&row.count==1&&row.condition==1000&&!row.rounds&&!row.condition_bits' in recipe
 h=read('adapters/openxray16/managed_stock_jacket.hpp')
-ordered(h,'Config','protected_section','CLSID_EQUIPMENT_STALKER','"visual"','"actor_visual"','"immunities_sect"','OUTFIT_SLOT-1','"additional_inventory_weight"','"health_restore_speed"','burn_protection','burn_immunity','"hit_fraction_actor"','"bones_koeff_protection"','native_entity','CSE_ALifeItemCustomOutfit','personal::condition_word(e->m_fCondition)==personal::condition_word(wear)','e->m_ef_equipment_type==c.equipment','e->get_visual()','mesh_exists','model_intact','class LocalJacket final:public CStalkerOutfit,public LocalUnit','resources_exact','CurrSlot()!=NO_ACTIVE_SLOT','m_boneProtection.m_bones_koeff.empty()','GetDefHitTypeProtection','GetHitImmunity','CInventoryItemObject::_construct','CHitImmunity::LoadImmunities','OXRMP_LoadOutfitParameters','renderer->model_Create','renderable.visual=model_','renderable.invisible=true','~LocalJacket','model_Delete','exact(const CSE_ALifeItem& e','CurrPlace()!=eItemPlaceRuck','personal::exact_jacket_condition(observed,GetCondition())','create_jacket_entity','xr_new<CSE_ALifeItemCustomOutfit>','e->init()','jacket_exact')
+ordered(h,'Config','protected_section','CLSID_EQUIPMENT_STALKER','"visual"','"actor_visual"','"immunities_sect"','OUTFIT_SLOT-1','"additional_inventory_weight"','"health_restore_speed"','burn_protection','burn_immunity','"hit_fraction_actor"','"bones_koeff_protection"','native_entity','CSE_ALifeItemCustomOutfit','personal::condition_word(e->m_fCondition)==personal::condition_word(wear)','e->m_ef_equipment_type==c.equipment','e->get_visual()','mesh_exists','model_intact','class LocalJacket final:public CStalkerOutfit,public LocalUnit','resources_exact','CurrSlot()!=(worn_entity_?OUTFIT_SLOT:NO_ACTIVE_SLOT)','m_boneProtection.m_bones_koeff.empty()','GetDefHitTypeProtection','GetHitImmunity','CInventoryItemObject::_construct','CHitImmunity::LoadImmunities','OXRMP_LoadOutfitParameters','renderer->model_Create','renderable.visual=model_','renderable.invisible=true','~LocalJacket','model_Delete','exact(const CSE_ALifeItem& e','!slot_exact(e)','personal::exact_jacket_condition(observed,GetCondition())','create_jacket_entity','xr_new<CSE_ALifeItemCustomOutfit>','e->init()','jacket_exact')
 assert not any(x in h for x in ('ApplySkinModel(', 'ReloadBonesProtection(', 'OnMoveToSlot(', 'net_Spawn(', 'ChangeVisual('))
 patch=read('tools/patch_host_resources.py');assert 'LocalJacket' in patch and 'OXRMP_LoadOutfitParameters' in patch and 'CustomOutfit.cpp' in patch
 policy=read('adapters/openxray16/pending_inventory_activation.hpp');ordered(policy,'state.outfit||(state.detector&&state.hand)','passive_jacket=0','personal::Kind::jacket','++passive_jacket>1','jacket_recipe::owned_item(item)','legacy_state','row.kind==personal::Kind::jacket')
@@ -41,7 +41,7 @@ ordered(h,'personal::Item row_;','resources_exact()','personal::condition_float(
         'm_HitTypeProtection[type]!=config_.protection[n]','GetDefHitTypeProtection(type)!=config_.protection[n]*GetCondition()',
         'SetCondition(*wear)','exact(const CSE_ALifeItem& e','logical!=row_.id','jacket_native::native_entity(e,config_,*wear)',
         'row_.condition_bits&&!personal::exact_jacket_condition(observed,GetCondition())','observed==row_',
-        'public_drop_ready','jacket_recipe::item(row_)','create_jacket_entity','e->m_fCondition=*wear')
+        'public_drop_ready','!worn_entity_&&jacket_recipe::item(row_)','create_jacket_entity','e->m_fCondition=*wear')
 assert 'jacket_recipe::item(*at)' in pickup and 'before.outfit' in pickup
 fixture=read('tests/personal_pm_condition.cpp')
 assert all(x in fixture for x in ('v7[4]==7&&v7[7]==0','full_v7[4]==7&&full_v7[7]==7','disguised[4]=4','noncanonical[4]=7','!managed_supply::world_drop::project_jacket(jacket)','!pending_inventory::managed_state(bad_jacket)'))
@@ -121,3 +121,24 @@ ordered(h,'struct ArmorPreview','preview_stock_armor','personal::condition_word(
         'observed&&exact(e,logical)&&result')
 assert 'preview_stock_armor(' not in reg and 'preview_stock_armor(' not in probe
 print('MANAGED_STOCK_JACKET_ARMOR_PREVIEW_SOURCE_OK in-memory pinned stock switch parity, same original virtual Hit path, nonmutating exact preview wear; no actual guest hit admission')
+# Real independent native outfit-slot primitive and exact two-slot layout.
+# Neither this primitive nor a worn logical row is dispatched/admitted yet.
+ordered(h,'CSE_ALifeItem* worn_entity_','IKinematics* worn_rig_','worn_table_', 'slot_exact(const CSE_ALifeItem& e)',
+        'std::count(inv->m_all.begin()','std::count(inv->m_ruck.begin()', 'worn_entity_==&e','actor->Visual()->dcast_PKinematics()==worn_rig_',
+        'inv->ItemFromSlot(OUTFIT_SLOT)==self','CurrPlace()==eItemPlaceSlot&&CurrSlot()==OUTFIT_SLOT',
+        'set_outfit_slot(CInventory& inv','expected==row_','e.ID_Parent!=H_Parent()->ID()', 'inv.m_all[all_index]',
+        'inv.IsSlotBlocked(OUTFIT_SLOT)','audit_stock_armor(e,expected.id,*rig)','stock_bone_table(config_,*rig)',
+        'staged_expected=std::make_unique<SBoneProtections>', 'inv.m_ruck.erase','inv.m_ruck.insert','inv.m_slots[OUTFIT_SLOT].m_pIItem=on?self:nullptr',
+        'm_ItemCurrPlace.slot_id=on?OUTFIT_SLOT:NO_ACTIVE_SLOT','m_boneProtection.m_bones_koeff.swap','worn_table_.swap', 'worn_entity_=on?&e:nullptr',
+        'inv.CalcTotalWeight','change(equip)','if(exact(e,expected.id))return true','change(!equip)')
+slot=h[h.index('bool set_outfit_slot('):h.index('bool prepare(){',h.index('bool set_outfit_slot('))]
+assert 'ApplySkinModel(' not in slot and 'OnMoveToSlot(' not in slot and 'inv.SetActiveSlot(' not in slot and 'ReloadBonesProtection(' not in slot
+layout=read('adapters/openxray16/managed_ruck_layout.hpp')
+assert 'held,escrow,outfit' in layout and '(outfit&&*outfit<n?1u:0u)' in layout and '*outfit!=*escrow' in layout and '*outfit!=*held' in layout
+ordered(ruck,'stock_layout()const','ItemFromSlot(OUTFIT_SLOT)','layout.outfit=n','change_native_outfit(','layout->all_before(at)','layout->ruck_before(at)',
+        'jacket->set_outfit_slot','shape(se_)','jacket->set_outfit_slot(inv_,*u.entity,expected,!equip,all,offset)',
+        'unit_ok(u,true,outside,held,worn)','!held&&!worn&&inv_.m_ruck[r]','layout->held==n||layout->outfit==n','s.outfit=outfit.logical',
+        'bool unlink(','change_native_outfit(at,false,*row,exact)','inv_.m_all.clear()')
+assert 'state.outfit||(state.detector&&state.hand)' in policy
+assert 'change_native_outfit(' not in reg
+print('MANAGED_STOCK_JACKET_SLOT_SOURCE_OK real same-object stock OUTFIT_SLOT/table/inverse and independent held/offhand/escrow offsets, no live worn admission')
