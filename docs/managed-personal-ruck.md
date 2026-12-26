@@ -196,6 +196,20 @@ The later actual stock NPC client `OnEvent` is also guarded for that exact retai
 
 The separately negotiated supply capability adds **B** (drop a bandage) and **N** (pick up an aimed bandage). H/G/F remain medkit-only on old and new guests. No native item ID, dynamic section or amount is supplied by the peer. The exact current private and public recipe must agree, and the actual bandage asset must be installed before the new capability is offered. Both item counts are read from the same real custody and returned together only where the negotiated wire format supports the additional count. The one world-operation journal still fences overlapping item/quest actions, save and travel.
 
+The optional OV11 operation-8 receipt adds the other four ordinary pristine
+supplies (antirad, bread, sausage, canned food). **C** cycles the available
+installed recipes, **Z** drops the selected carried unit, and **L** picks up
+one uniquely aimed nearby ordinary unit. The selected recipe and count appear
+in the native guest overlay; **U** refreshes the personal inventory readback.
+Each fixed section has an explicit independent direction verb, with a live
+per-owner provider mask and actual native before/after count in the receipt.
+It uses the same stock ALife adoption / verified world removal journal, not
+a copy of the object or a guessed HUD count. Older operation-2–7 peers retain
+their old vocabulary. This does not activate radiation treatment, eating,
+arbitrary containers, weapons, story items, or unreviewed NPC transfers.
+These are source integrations pending the user's matched Windows validation.
+
+
 This extends native same-CSE A-Life world promotion and genuine stock server/client removal followed by a single private stock receipt, the same source-checked lifecycle as medkits, to the separately identified bandage. A failed operation does not turn a medkit into a bandage or synthesize missing stock objects. No arbitrary trade/container/weapon support is claimed; Windows playtest is still required.
 
 ### Bounded native ordinary container extraction

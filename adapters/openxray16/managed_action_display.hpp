@@ -2,6 +2,15 @@
 #include "managed_action_panel.hpp"
 #include "observer_action_display.hpp"
 namespace oxrmp::managed_action_display {
+inline std::string extended_label(bool ru,unsigned index){
+    switch(index){
+    case 0:return journal_view::tr(ru,"Antirad",u8"Антирад");
+    case 1:return journal_view::tr(ru,"Bread",u8"Хлеб");
+    case 2:return journal_view::tr(ru,"Sausage",u8"Колбаса");
+    case 3:return journal_view::tr(ru,"Canned food",u8"Консервы");
+    default:return {};
+    }
+}
 inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font){
     namespace na=native_guest_action;
     const auto& view=panel.view();if(!font||!view||Device.dwWidth<320||Device.dwHeight<240)return;
@@ -17,6 +26,9 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     else if(view->status==na::Status::waiting)text=journal_view::tr(ru,"Supply action: waiting for host",u8"Предмет: ожидание ответа хоста");
     else if(view->status==na::Status::recovery)text=journal_view::tr(ru,"Supply action unresolved; do not repeat",u8"Действие не подтверждено; не повторяйте");
     else if(view->status==na::Status::denied||view->status==na::Status::stale)text=journal_view::tr(ru,"Supply action refused",u8"Действие с предметом отклонено");
+    else if(verb&&na::extended_verb(*verb)&&view->status==na::Status::applied&&view->native_extended_code==na::extended_code(*verb))
+        text=extended_label(ru,na::extended_index(*verb))+" | "+(na::extended_drop(*verb)?
+            journal_view::tr(ru,"Dropped",u8"Выброшено"):journal_view::tr(ru,"Picked up",u8"Подобрано"));
     else if(view->status==na::Status::applied)text=panel.last()==na::Verb::drop_medkit?
         journal_view::tr(ru,"Medkit dropped",u8"Аптечка выброшена"):panel.last()==na::Verb::pickup_medkit?
         journal_view::tr(ru,"Medkit picked up",u8"Аптечка подобрана"):panel.last()==na::Verb::drop_bandage?
@@ -62,6 +74,15 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     if(view->capabilities&na::refresh_weapon_cap)line(journal_view::tr(ru,"U: refresh personal inventory",u8"U: обновить личный инвентарь"),115.f+6.f*spacing);
     if((view->capabilities&na::flight_pm_cap)&&na::weapon_available(na::Verb::fire_pm_flight,*view))line(journal_view::tr(ru,"LMB: experimental PM (flight; hit may be unconfirmed)",u8"ЛКМ: ПМ (эксперимент; попадание может быть не подтверждено)"),115.f+7.f*spacing);
     else if((view->capabilities&na::fire_pm_cap)&&na::weapon_available(na::Verb::fire_pm,*view))line(journal_view::tr(ru,"LMB: experimental PM (supported nonlethal boar hit only)",u8"ЛКМ: ПМ (эксперимент; только несмертельное попадание в кабана)"),115.f+7.f*spacing);
+    if(view->extended.known&&(view->capabilities&na::extended_direction_caps)&&view->extended_mask){
+        const auto selected=panel.selected_extended();const auto drop=na::extended_action(selected,true),pick=na::extended_action(selected,false);
+        if(selected<view->extended.counts.size()&&(view->extended_mask&na::extended_bit(drop))){
+            auto extra=extended_label(ru,selected)+": "+std::to_string(view->extended.counts[selected])+" | "+journal_view::tr(ru,"C: select supply",u8"C: выбрать предмет");
+            if((view->capabilities&na::drop_extended_cap)&&na::extended_available(drop,*view))extra+=" | "+journal_view::tr(ru,"Z: drop",u8"Z: выбросить");
+            if((view->capabilities&na::pickup_extended_cap)&&na::extended_available(pick,*view))extra+=" | "+journal_view::tr(ru,"L: pick up nearby",u8"L: подобрать рядом");
+            line(std::move(extra),115.f+8.f*spacing);
+        }
+    }
     font->SetColor(old);
 }
 }

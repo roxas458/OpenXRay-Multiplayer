@@ -21,7 +21,7 @@ assert 'SDL_SCANCODE_U' in viewer and 'Verb::refresh_weapon' in viewer
 assert 'native_guest_action_outstanding||' in end and 'weapon_follows' in impl
 assert 'action_dialogue_blocks_host' in impl and 'action_dialogue_blocks_guest' in end
 assert 'a.recovery=a.recovery||' in end and 'if(a.recovery)' in impl
-assert 'if(p_->action_dialogue_blocks_guest())value.capabilities=0' in end
+assert 'if(p_->action_dialogue_blocks_guest()){value.capabilities=0;value.extended_mask=0;}' in end
 assert 'last_.reset()' in (r/'adapters/openxray16/managed_action_panel.hpp').read_text()
 fixture=(r/'tests/native_guest_party_enet.cpp').read_text()
 assert 'synchronous PM outcome survives issued ACK gap' in fixture and 'definitive stale PM request' in fixture and 'read-only exact inventory refresh' in fixture

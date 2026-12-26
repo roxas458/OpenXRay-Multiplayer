@@ -231,5 +231,46 @@ int main(){
     panel.trigger(false);panel.trigger(true);CHECK(panel.take()==na::Verb::fire_pm_flight);
     panel.focus(false);panel.focus(true);panel.update(flight_before,true);panel.trigger(true);CHECK(!panel.take());
     panel.trigger(false);panel.trigger(true);CHECK(panel.take()==na::Verb::fire_pm_flight);
+    // Op8 keeps the same targetless five-byte intent; each fixed recipe
+    // and direction has its own verb. Old op7 cannot encode any new fields.
+    CHECK(na::negotiated_caps(na::extended_caps,true,true,true,true,true,true,true)==na::flight_caps);
+    CHECK(na::negotiated_caps(na::extended_caps,true,true,true,true,true,true,true,true)==na::extended_caps);
+    const na::Request extra_sub{ack,na::Verb::subscribe_extended,0};CHECK(!na::wire::encode(extra_sub).empty());
+    auto extra=flight_before;extra.capabilities=na::extended_caps;extra.extended={true,{1,2,0,1}};extra.extended_mask=15;
+    CHECK(na::valid(extra));
+    for(unsigned index=0;index<4;++index)for(bool drop:{true,false}){
+        const auto verb=na::extended_action(index,drop);
+        CHECK(na::extended_verb(verb)&&na::world_verb(verb)&&na::extended_index(verb)==index&&na::extended_drop(verb)==drop&&na::extended_from_code(na::extended_code(verb))==verb);
+        CHECK(na::capability(verb)==(drop?na::drop_extended_cap:na::pickup_extended_cap));
+        const na::Request request{ack,verb,94};const auto wire=na::wire::encode(request);
+        CHECK(wire.size()==na::wire::header+5&&na::wire::request(wire.data(),wire.size())->verb==verb);
+    }
+    const na::Request take_food{ack,na::Verb::pickup_sausage,95};CHECK(na::extended_available(take_food.verb,extra));
+    auto actual_extra=extra;actual_extra.status=na::Status::applied;actual_extra.extended.counts[2]=1;
+    actual_extra.native_extended_code=na::extended_code(take_food.verb);actual_extra.native_extended_before=0;
+    const na::Receipt extra_receipt{ack,95,actual_extra,true,true,true,true,true,true};
+    const auto extra_wire=na::wire::encode(extra_receipt);CHECK(extra_wire.size()==na::wire::receipt_size(true,true,true,true,true,true)&&extra_wire[3]==8);
+    const auto decoded_extra=na::wire::receipt(extra_wire.data(),extra_wire.size());CHECK(decoded_extra&&na::extended_receipt_follows(take_food,*decoded_extra,extra));
+    auto wrong_extra=extra_receipt;wrong_extra.extended=false;CHECK(na::wire::encode(wrong_extra).empty());
+    wrong_extra=extra_receipt;wrong_extra.value.native_extended_before=1;CHECK(!na::extended_receipt_follows(take_food,wrong_extra,extra));
+    wrong_extra=extra_receipt;wrong_extra.value.native_extended_code=na::extended_code(na::Verb::pickup_bread);CHECK(!na::extended_receipt_follows(take_food,wrong_extra,extra));
+    wrong_extra=extra_receipt;wrong_extra.value.native_extended_code=0;CHECK(!na::extended_receipt_follows(take_food,wrong_extra,extra));
+    wrong_extra=extra_receipt;++wrong_extra.ordinal;CHECK(!na::extended_receipt_follows(take_food,wrong_extra,extra));
+    auto invalid_extra=extra;invalid_extra.extended_mask=16;CHECK(!na::valid(invalid_extra));
+    invalid_extra=extra;invalid_extra.extended.known=false;CHECK(!na::valid(invalid_extra));
+    auto unavailable=extra;unavailable.extended_mask=1;CHECK(!na::extended_available(take_food.verb,unavailable));
+    CHECK(!na::extended_available(na::Verb::drop_sausage,extra)); // zero known actual count cannot drop
+    auto drop_food=extra;drop_food.status=na::Status::applied;drop_food.extended.counts[1]=1;drop_food.native_extended_code=na::extended_code(na::Verb::drop_bread);drop_food.native_extended_before=2;
+    CHECK(na::matches_verb(na::Verb::drop_bread,drop_food)&&!na::matches_verb(na::Verb::drop_antirad,drop_food)&&!na::matches_verb(na::Verb::drop_medkit,drop_food));
+    panel.clear();panel.focus(true);panel.update(flight_before,true);panel.extended_key(true,true);CHECK(!panel.take());
+    panel.update(extra,true);panel.extended_key(true,true);CHECK(!panel.take()); // old held key never replays after negotiation
+    panel.extended_key(true,false);panel.extended_key(true,true);CHECK(panel.take()==na::Verb::drop_antirad);
+    panel.cycle_extended(true);CHECK(panel.selected_extended()==1);
+    panel.cycle_extended(true);CHECK(panel.selected_extended()==1);
+    panel.extended_key(true,true);CHECK(!panel.take()); // selection change does not replay held Z
+    panel.extended_key(true,false);panel.extended_key(true,true);CHECK(panel.take()==na::Verb::drop_bread);
+    panel.extended_key(false,true);CHECK(panel.take()==na::Verb::pickup_bread); // distinct L physical edge
+    panel.focus(false);panel.focus(true);panel.update(extra,true);panel.extended_key(false,true);CHECK(!panel.take());
+    panel.extended_key(false,false);panel.extended_key(false,true);CHECK(panel.take()==na::Verb::pickup_bread);
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

@@ -38,6 +38,29 @@ for bad in ('CLSID_AI_TRADER','CLSID_AI_CROW','CLSID_AI_RAT','CLSID_AI_FLESH_GRO
     assert 'case '+bad+':' not in source
 assert 'typeid(row)==typeid(CSE_ALifeHumanStalker)' in source and 'typeid(row)==typeid(CSE_ALifePsyDogPhantom)' in source
 assert 'typeid(row)==typeid(CSE_ALifeMonsterBase)' in source and 'npc->m_tClassID!=obj.GetClassId()' in source
+# CoP's pinned factory exports actual Luabind native-derived server classes,
+# and the stock spawner itself recognizes these script factory IDs. Use those
+# aliases for read-only census only (not active gameplay/mutation).
+spawner=(e/'src/xrServerEntities/object_factory_spawner.h').read_text()
+alias_source=source.split('static std::optional<AgentKind> census_kind',1)[1].split('static bool stock_entity',1)[0]
+for alias in ('AI_STL_S','SM_BLOOD','SM_BOARW','SM_DOG_S','SM_FLESH','SM_P_DOG','SM_BURER',
+              'SM_CAT_S','SM_CHIMS','SM_CONTR','SM_IZLOM','SM_POLTR','SM_GIANT','SM_ZOMBI','SM_SNORK',
+              'SM_TUSHK','SM_DOG_P','SM_DOG_F'):
+    assert f'case make_clsid("{alias}"):' in spawner and f'case xray::make_clsid("{alias}"):' in alias_source,alias
+for excluded in ('SM_RAT  ','AI_TRD_S'):
+    assert f'case xray::make_clsid("{excluded}"):' not in alias_source
+assert 'dynamic_cast<const CSE_ALifeHumanStalker*>(&row)!=nullptr' in alias_source
+assert 'dynamic_cast<const CSE_ALifeMonsterBase*>(&row)!=nullptr' in alias_source
+assert 'dynamic_cast<const CSE_ALifePsyDogPhantom*>(&row)!=nullptr)==phantom' in alias_source
+assert 'return owns_checked(obj,stalker,false);' in source and '!owns_checked(obj,stalker,true)' in source
+assert 'read_only_census?census_entity(*npc,kind):stock_entity(*npc,kind)' in source
+assert 'const auto kind=census_kind(entity->m_tClassID);' in source and '!census_kind(row->m_tClassID)' in source
+script=(e/'src/xrServerEntities/xrServer_Objects_ALife_Monsters_script2.cpp').read_text()
+assert 'luabind_class_monster2(CSE_ALifeMonsterBase,' in script and 'luabind_class_monster2(CSE_ALifeHumanStalker,' in script
+macro=(e/'src/xrServerEntities/xrServer_script_macroses.h').read_text()
+assert 'DEFINE_LUABIND_CLASS_WRAPPER_2(a, CWrapperAbstractMonster<a>, b, c, d)' in macro
+assert 'object = m_server_creator(section);' in (e/'src/xrServerEntities/object_item_script.cpp').read_text()
+
 assert 'obj.Local()' in source and 'obj.is_spawned()' in source and 'obj.spawn_time()' in source
 assert 'bool(living->g_Alive())!=npc->g_Alive()' in source and 'npc->get_killer_id()!=UINT16_MAX' in source
 assert 'Level().IsServer()||!psNET_direct_connect||!IsGameTypeSingle()' in source

@@ -50,6 +50,7 @@ bool bind_managed_world_drop(lifetime::Mark,WorldBegin,WorldPoll) noexcept;
 // registry; pending MUST NOT be sent as applied or replayed as a new request.
 managed_supply::world_drop::Outcome begin_managed_world_drop(const guest_story::Scope&,personal::Kind kind=personal::Kind::medkit) noexcept;
 managed_supply::world_drop::Outcome poll_managed_world_drop(const guest_story::Scope&) noexcept;
+bool managed_world_postcondition_fault(const guest_story::Scope&,lifetime::Mark) noexcept;
 bool managed_world_drop_blocked() noexcept; // both pending world custody actions
 // Exact receiver-only query, never blanket release of shared writer fences.
 bool managed_discharge_custody_current(const lifetime::Mark& transaction) noexcept;

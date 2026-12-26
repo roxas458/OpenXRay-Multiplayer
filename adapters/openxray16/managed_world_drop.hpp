@@ -11,7 +11,7 @@
 namespace oxrmp::managed_supply::world_drop {
 // Local owner-frame status. Pending is NOT a successful wire/world receipt.
 enum class Status{denied,pending,applied,recovery};
-struct Outcome{Status status=Status::denied;std::uint8_t medkits{};bool inventory_known{};std::uint8_t bandages{};bool bandages_known{};std::uint8_t antirads{};bool antirads_known{};std::array<std::uint8_t,3> foods{};bool foods_known{};};
+struct Outcome{Status status=Status::denied;std::uint8_t medkits{};bool inventory_known{};std::uint8_t bandages{};bool bandages_known{};std::uint8_t antirads{};bool antirads_known{};std::array<std::uint8_t,3> foods{};bool foods_known{};personal::Kind moved_kind{};std::uint8_t moved_before{};bool moved_drop{};};
 inline unsigned count_kind(const personal::State& s,personal::Kind k)noexcept{unsigned n=0;for(const auto& item:s.items)if(item.kind==k)n+=item.count;return n;}
 inline Outcome actual_receipt(Status status,const personal::State& s)noexcept{
     const auto kits=count_kind(s,personal::Kind::medkit),bandages=count_kind(s,personal::Kind::bandage);
@@ -36,6 +36,16 @@ struct Key{
 inline bool reviewed_handoff(personal::Kind kind)noexcept{return kind==personal::Kind::medkit||kind==personal::Kind::bandage;}
 inline bool food(personal::Kind kind)noexcept{return kind==personal::Kind::bread||kind==personal::Kind::sausage||kind==personal::Kind::tin;}
 inline bool supported(personal::Kind kind)noexcept{return reviewed_handoff(kind)||kind==personal::Kind::antirad||food(kind);}
+// Exact actual before/after count alongside the transaction's native
+// full-bag postcondition. Old H/G/F/B/N/V/M retain their prior receipts.
+inline Outcome movement_receipt(const personal::State& after,personal::Kind kind,unsigned before,bool drop)noexcept{
+    auto result=actual_receipt(Status::applied,after);
+    if(result.status!=Status::applied||!supported(kind)||before>personal::capacity)return {Status::recovery};
+    const auto now=count_kind(after,kind);
+    if(drop?before!=now+1u:now!=before+1u)return {Status::recovery};
+    if(kind==personal::Kind::antirad||food(kind)){result.moved_kind=kind;result.moved_before=std::uint8_t(before);result.moved_drop=drop;}
+    return result;
+}
 inline bool valid(const Key& k){return supported(k.kind)&&k.registry&&k.entity&&k.id&&k.id!=UINT16_MAX&&k.birth.alive()&&k.bag.alive()&&!k.birth.same(k.bag);}
 inline bool cookie(const Key& a,const Key& b){return a.registry==b.registry&&a.entity==b.entity&&a.id==b.id;}
 inline bool same(const Key& a,const Key& b){return valid(a)&&valid(b)&&cookie(a,b)&&

@@ -312,9 +312,42 @@ int main(int argc,char** argv)try{
     unsigned refreshes=0;
     wait("one read-only actual PM snapshot",[&]{pump();return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
         CHECK(req.request().ordinal==pm_next&&req.request().verb==na::Verb::refresh_weapon);++refreshes;
-        return na::Outcome{na::Status::applied,3,true,0,3,true,{true,true,actual_hand,8,0}};});});
-    wait("verified PM state restored without replay",[&]{pump();const auto value=action_view(*a);return value&&value->status==na::Status::applied&&value->weapon.known&&value->weapon.hand==actual_hand&&value->weapon.rounds==8&&value->weapon.reserve==0;});
+        na::Outcome readback{na::Status::applied,3,true,0,3,true,{true,true,actual_hand,8,0}};
+        readback.extended={true,{1,2,0,1}};
+        CHECK(host.set_native_guest_extended_supply_host(*a->lease,11)); // test fixture: antirad/bread/tin, no sausage
+        return readback;});});
+    wait("verified PM state restored without replay",[&]{pump();(void)host.set_native_guest_extended_supply_host(*a->lease,11);const auto value=action_view(*a);return value&&value->status==na::Status::applied&&value->weapon.known&&value->weapon.hand==actual_hand&&value->weapon.rounds==8&&value->weapon.reserve==0;});
     CHECK(refreshes==1&&!host.handle_native_guest_action(*a->lease,consume));
+    // Actual transport fixture for separately negotiated op8, not a game
+    // asset/provider test. Only Fox has the stamped exact recipe mask; an
+    // absent native source or another owner cannot invoke its callback.
+    CHECK(!host.enable_native_guest_action_host(na::extended_caps));
+    CHECK(action_view(*a)->extended.known&&action_view(*a)->extended_mask==11&&!(action_view(*b)->capabilities&na::extended_direction_caps));
+    CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::pickup_sausage));
+    CHECK(!b->ep.submit_native_guest_action(*b->offer,raven,b->grant,*b->local,na::Verb::pickup_bread));
+    unsigned extended_effects=0;std::array<std::uint8_t,4> extra_counts{1,2,0,1};
+    auto extended_pump=[&]{pump();(void)host.set_native_guest_extended_supply_host(*a->lease,11);};
+    auto extended_round=[&](na::Verb verb){
+        ++pm_next;
+        wait("Fox separately negotiated ground supply",[&]{extended_pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,verb);});
+        wait("Fox one exact extended source callback",[&]{extended_pump();return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
+            CHECK(req.request().verb==verb&&req.request().ordinal==pm_next);++extended_effects;return na::Outcome{na::Status::pending};});});
+        CHECK(!host.handle_native_guest_action(*a->lease,consume)&&!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,verb));
+        const auto index=na::extended_index(verb);const auto before=extra_counts[index];
+        if(na::extended_drop(verb))--extra_counts[index];else ++extra_counts[index];
+        na::Outcome post{na::Status::applied,3,true,0,3,true,{true,true,actual_hand,8,0}};
+        post.extended={true,extra_counts};post.native_extended_code=na::extended_code(verb);post.native_extended_before=before;
+        CHECK(!host.complete_native_guest_action(*b->lease,post));
+        auto wrong=post;wrong.native_extended_code=0;wrong.native_extended_before=0;
+        CHECK(!host.complete_native_guest_action(*a->lease,wrong)); // counts alone never prove the selected action
+        wait("Fox exact pending supply completion",[&]{extended_pump();return host.complete_native_guest_action(*a->lease,post);});
+        wait("Fox exact op8 source readback",[&]{extended_pump();const auto value=action_view(*a);return value&&value->status==na::Status::applied&&
+            value->extended.known&&value->extended.counts==extra_counts&&value->native_extended_code==na::extended_code(verb);});
+        CHECK(!host.complete_native_guest_action(*a->lease,post)&&!host.handle_native_guest_action(*a->lease,consume)&&
+            !(action_view(*b)->capabilities&na::extended_direction_caps));
+    };
+    extended_round(na::Verb::drop_bread);extended_round(na::Verb::pickup_bread);CHECK(extended_effects==2&&extra_counts[1]==2);
+    CHECK(host.set_native_guest_extended_supply_host(*a->lease,0));
     CHECK(host.enable_native_guest_action_host(na::box_caps)); // original stale/supplies regression below
 
     // Expired unconsumed action is rejected by the host; no effect, no

@@ -7,11 +7,14 @@ namespace oxrmp::static_surface {
 class ManagedActionPanel final{
     using Verb=native_guest_action::Verb;using Outcome=native_guest_action::Outcome;
     std::array<bool,14> held_{};bool focused_{},armed_{},trigger_held_{};
+    // Three separate physical edges: C selects a recipe, Z drops it, L
+    // picks it up. Changing selection cannot replay an already held key.
+    std::array<bool,2> extended_held_{};bool cycle_held_{};unsigned selected_{};
     std::optional<Outcome> view_;std::optional<Verb> queued_,last_;
     bool allowed(Verb verb)const noexcept{return focused_&&armed_&&view_&&
-        (view_->capabilities&native_guest_action::capability(verb))&&native_guest_action::weapon_available(verb,*view_)&&native_guest_action::bandage_available(verb,*view_);}
+        (view_->capabilities&native_guest_action::capability(verb))&&native_guest_action::weapon_available(verb,*view_)&&native_guest_action::bandage_available(verb,*view_)&&native_guest_action::extended_available(verb,*view_);}
 public:
-    void clear()noexcept{held_.fill(false);trigger_held_=false;armed_=false;view_.reset();queued_.reset();last_.reset();}
+    void clear()noexcept{held_.fill(false);extended_held_.fill(false);cycle_held_=false;selected_=0;trigger_held_=false;armed_=false;view_.reset();queued_.reset();last_.reset();}
     void focus(bool active)noexcept{
         focused_=active;
         if(!active){held_.fill(false);armed_=false;view_.reset();queued_.reset();}
@@ -20,6 +23,8 @@ public:
     }
     void update(std::optional<Outcome> value,bool exact)noexcept{
         view_=exact?value:std::nullopt;armed_=exact&&bool(view_);
+        if(view_&&view_->extended_mask&&!(view_->extended_mask&native_guest_action::extended_bit(native_guest_action::extended_action(selected_,true))))
+            for(unsigned n=0;n<native_guest_action::extended_kinds.size();++n)if(view_->extended_mask&native_guest_action::extended_bit(native_guest_action::extended_action(n,true))){selected_=n;break;}
         if(queued_&&!allowed(*queued_))queued_.reset();
     }
     void key(Verb verb,bool down)noexcept{
@@ -32,6 +37,21 @@ public:
         held=true;
         if(allowed(verb)&&!queued_)queued_=verb;
     }
+    void cycle_extended(bool down)noexcept{
+        if(!down){cycle_held_=false;return;}if(cycle_held_)return;cycle_held_=true;
+        if(!focused_||!armed_||!view_||!view_->extended.known||!view_->extended_mask)return;
+        for(unsigned n=1;n<=native_guest_action::extended_kinds.size();++n){
+            const auto candidate=(selected_+n)%native_guest_action::extended_kinds.size();
+            if(view_->extended_mask&native_guest_action::extended_bit(native_guest_action::extended_action(unsigned(candidate),true))){selected_=unsigned(candidate);break;}
+        }
+    }
+    void extended_key(bool drop,bool down)noexcept{
+        auto& held=extended_held_[drop?0:1];
+        if(!down){held=false;return;}if(held)return;held=true;
+        const auto verb=native_guest_action::extended_action(selected_,drop);
+        if(allowed(verb)&&!queued_)queued_=verb;
+    }
+    unsigned selected_extended()const noexcept{return selected_;}
     // One physical mouse edge, not two independent verb buttons. A newer
     // capability arriving while LMB stays held cannot reinterpret the old
     // terminal request as a flight or create a second discharge.

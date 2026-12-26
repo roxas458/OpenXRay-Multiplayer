@@ -79,6 +79,12 @@ int main(){
     const auto food=p::project(*sausage,personal::Kind::tin);CHECK(food&&food->money==starter.money&&food->health==starter.health&&food->hand==starter.hand);
     const auto foods=managed_supply::world_drop::actual_receipt(p::Status::applied,*food);
     CHECK(foods.foods_known&&foods.foods[0]==2&&foods.foods[1]==1&&foods.foods[2]==1);
+    const auto pickup_receipt=managed_supply::world_drop::movement_receipt(*food,personal::Kind::tin,0,false);
+    CHECK(pickup_receipt.status==p::Status::applied&&pickup_receipt.moved_kind==personal::Kind::tin&&!pickup_receipt.moved_drop&&pickup_receipt.moved_before==0);
+    CHECK(managed_supply::world_drop::movement_receipt(*food,personal::Kind::tin,1,false).status==p::Status::recovery);
+    const auto drop_receipt=managed_supply::world_drop::movement_receipt(*bread,personal::Kind::bread,3,true);
+    CHECK(drop_receipt.status==p::Status::applied&&drop_receipt.moved_kind==personal::Kind::bread&&drop_receipt.moved_drop&&drop_receipt.moved_before==3);
+    CHECK(managed_supply::world_drop::movement_receipt(*bread,personal::Kind::bread,2,true).status==p::Status::recovery);
     CHECK(!p::project(starter,personal::Kind::pm));
     // A real passive PM is a separate exact durable unit. Ordinary supply
     // pickup/extraction cannot add a second gun or erase its rounds/wear.

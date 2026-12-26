@@ -203,6 +203,7 @@ public:
     // Experimental local native provider must renew this exact single-party role while genuinely ready.
     bool set_native_guest_combat_host(const observer_control::Lease&,bool ready,bool flight_ready=false);
     bool set_native_guest_treatment_host(const observer_control::Lease&,bool ready);
+    bool set_native_guest_extended_supply_host(const observer_control::Lease&,std::uint8_t actual_recipe_mask);
     bool subscribe_native_guest_action(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
     bool submit_native_guest_action(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&,native_guest_action::Verb);
     std::optional<native_guest_action::Outcome> native_guest_action_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&)const;

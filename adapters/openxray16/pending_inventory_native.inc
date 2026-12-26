@@ -143,7 +143,7 @@ class Runtime final {
     std::optional<PendingFirst> pending_first_;
     lifetime::Mark view_life_;std::optional<guest_story::Scope> view_scope_;
     ManagedView view_;ReloadApply reload_apply_;HandApply hand_apply_;DebitRead debit_read_;DebitApply debit_apply_;WorldBegin drop_begin_;WorldPoll drop_poll_;
-    std::optional<WorldPromotion> drop_;
+    std::optional<WorldPromotion> drop_;std::optional<std::uint8_t> drop_count_before_;
     PickupBegin pickup_begin_;PickupPoll pickup_poll_;
     std::optional<PickupKey> pickup_;std::optional<personal::State> pickup_before_;
     NpcBegin npc_begin_;NpcPoll npc_poll_;std::optional<NpcHandoffPending> npc_handoff_;
@@ -423,9 +423,16 @@ public:
             const auto poll=pickup_poll_;const auto status=poll(exact,key,*current);
             if(status==wd::Status::pending)return {wd::Status::pending};
             if(status!=wd::Status::applied||!custody_.owns(owner))return world_fault();
-            const auto after=view(exact);if(!after||!custody_.owns(owner)||!pickup_||!wp::same(*pickup_,key)||!(*after==*expected)||!wp::journal().credited(key,wp::Clock::now()))return world_fault();
-            pickup_.reset();pickup_before_.reset();return wd::actual_receipt(wd::Status::applied,*after);
+            const auto after=view(exact);if(!after||!custody_.owns(owner)||!pickup_||!wp::same(*pickup_,key)||!(*after==*expected))return world_fault();
+            const auto receipt=wd::movement_receipt(*after,key.kind,wd::count_kind(before,key.kind),false);
+            if(receipt.status!=wd::Status::applied||!wp::journal().credited(key,wp::Clock::now()))return world_fault();
+            pickup_.reset();pickup_before_.reset();return receipt;
         }catch(...){return world_fault();}
+    }
+    bool world_readback_fault(const guest_story::Scope& exact,lifetime::Mark owner){
+        if(!guest_story::live(exact)||!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||
+           !view_life_.same(owner)||!custody_.owns(owner)||!drop_begin_||!pickup_begin_)return false;
+        world_fault();return true;
     }
     bool bind_npc(lifetime::Mark owner,NpcBegin begin,NpcPoll poll){
         if(!custody_.owns(owner)||!view_life_.same(owner)||!view_||npc_begin_||npc_poll_||!begin||!poll)return false;
@@ -514,7 +521,8 @@ public:
         }
         if(!drop_begin_||!drop_poll_||!custody_.owns(view_life_)||frozen_||failed_||capture_pending_||route_source_||
            Device.Paused()||party_rollback::actions_blocked()||typed_stock_quest::native::transaction_active())return {};
-        const auto before=view(exact);if(!before||!wd::count_kind(*before,kind))return {};
+        const auto before=view(exact);const auto count=before?wd::count_kind(*before,kind):0u;
+        if(!before||!count||count>personal::capacity)return {};
         const auto begin=drop_begin_;const auto owner=view_life_;
         try{
             auto adopted=begin(exact,*before,kind);
@@ -522,7 +530,7 @@ public:
             // Move ownership of the exact native birth into the awaiting
             // operation. A-Life already owns the actual CSE; this receipt
             // must not delete or respawn it.
-            drop_.emplace(std::move(*adopted));
+            drop_.emplace(std::move(*adopted));drop_count_before_=std::uint8_t(count);
             if(drop_->key.kind!=kind||!wd::journal().owns_awaiting(drop_->key)||!custody_.owns(owner))return world_fault();
             const auto after=view(exact);if(!after||!(*after==drop_->after))return world_fault();
             return {wd::Status::pending};
@@ -532,6 +540,7 @@ public:
         if(!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact))return {};
         if(pickup_)return poll_pickup(exact);
         if(!drop_)return world_busy()?wd::Outcome{wd::Status::recovery}:wd::Outcome{};
+        if(!drop_count_before_)return world_fault();
         if(wd::journal().pending(drop_->key,wd::Clock::now())!=wd::Status::pending)return world_fault();
         if(!drop_poll_||!custody_.owns(view_life_)||!view_scope_||failed_||frozen_||
            !guest_story::same_owner_scope(*view_scope_,exact))return world_fault();
@@ -544,9 +553,10 @@ public:
             // A-Life. All personal inventory membership and money must still
             // equal the committed debit before returning public success.
             if(!after||after->items!=expected.items||after->money!=expected.money||after->hand!=expected.hand||
-               after->outfit!=expected.outfit||after->detector!=expected.detector||!wd::journal().visible(drop_->key,wd::Clock::now()))return world_fault();
-            const auto receipt=wd::actual_receipt(wd::Status::applied,*after);drop_.reset();
-            return receipt;
+               after->outfit!=expected.outfit||after->detector!=expected.detector)return world_fault();
+            const auto receipt=wd::movement_receipt(*after,drop_->key.kind,*drop_count_before_,true);
+            if(receipt.status!=wd::Status::applied||!wd::journal().visible(drop_->key,wd::Clock::now()))return world_fault();
+            drop_.reset();drop_count_before_.reset();return receipt;
         }catch(...){return world_fault();}
     }
     std::optional<DebitPlan> plan_debit(const guest_story::Scope& exact,const personal::State& expected,personal::Kind kind,u16 count) const{
@@ -762,7 +772,7 @@ public:
         anchor_.reset();route_anchor_.reset();route_source_.reset();route_thread_={};frozen_=false;capture_pending_=false;failed_=false;
         // The next actual native world must prove its loaded exact group;
         // no authorization or unsaved snapshot crosses a native teardown.
-        known_.reset();custody_={};managed_world_.reset();clear_view();drop_.reset();pickup_.reset();pickup_before_.reset();npc_handoff_.reset();wd::journal().reset_world();wp::journal().reset_world();nh::journal().reset_world();rl::journal().reset_world();
+        known_.reset();custody_={};managed_world_.reset();clear_view();drop_.reset();drop_count_before_.reset();pickup_.reset();pickup_before_.reset();npc_handoff_.reset();wd::journal().reset_world();wp::journal().reset_world();nh::journal().reset_world();rl::journal().reset_world();
     }
 };
 Runtime& runtime(){static Runtime instance;return instance;}
@@ -863,6 +873,9 @@ bool managed_npc_handoff_finish(const guest_story::Scope& exact,CGameObject& npc
     try{return runtime().finish_npc(exact,npc,receipt,committed,rewarded_wallet);}catch(...){wd::journal().fail();nh::journal().fail();return false;}
 }
 void managed_npc_handoff_abort()noexcept{runtime().abort_npc();}
+bool managed_world_postcondition_fault(const guest_story::Scope& exact,lifetime::Mark owner)noexcept{
+    try{return runtime().world_readback_fault(exact,owner);}catch(...){return false;}
+}
 bool managed_world_drop_blocked()noexcept{return world_busy();}
 bool managed_discharge_custody_current(const lifetime::Mark& transaction)noexcept{
     using namespace managed_supply;

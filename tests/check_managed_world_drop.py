@@ -50,7 +50,7 @@ assert "remove(" not in drop and "FreeID(" not in drop
 runtime = adapter("pending_inventory_native.inc")
 poll = runtime[runtime.index("wd::Outcome poll_drop("):runtime.index("std::optional<DebitPlan> plan_debit(")]
 ordered(poll, "same_owner_scope", "journal().pending", "poll(exact,drop_->key)", "stage!=wd::Status::applied",
-        "after=view(exact)", "journal().visible", "Status::applied")
+        "after=view(exact)", "movement_receipt(*after,drop_->key.kind,*drop_count_before_,true)", "receipt.status!=wd::Status::applied", "journal().visible", "return receipt")
 ground = adapter("ground_loot_native.inc")
 visible = ground[ground.index("std::optional<std::uint32_t> confirm_promoted("):ground.index("void stock_parent_changing(")]
 ordered(visible, "actual_registry.object(id,true)", "Level().Objects.net_Find(id)", "public_server(*obj)",

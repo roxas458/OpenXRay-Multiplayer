@@ -11,7 +11,7 @@ assert 'pickup_medkit' in codec and 'pickup_medkit_cap=4' in codec and 'full_cap
 assert 'all_caps=use_medkit_cap|drop_medkit_cap' in codec  # narrow existing provider opt-in unchanged
 assert 'subscribe_pickup' in codec and 'subscribe_supplies' in codec and 'supply_caps=full_caps|drop_bandage_cap|pickup_bandage_cap' in codec
 assert 'subscribe_boxes' in codec and 'box_caps=supply_caps|take_box_medkit_cap|take_box_bandage_cap' in codec
-assert 'negotiated_caps(caps,a.pickup_protocol,a.supply_protocol,a.box_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol)' in impl
+assert 'negotiated_caps(caps,a.pickup_protocol,a.supply_protocol,a.box_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol,a.extended_protocol)' in impl
 assert 'box_protocol{}' in (r/'net/src/dropin_impl.inc').read_text()
 assert 'supply_protocol{}' in (r/'net/src/dropin_impl.inc').read_text()
 assert 'a.pending->verb=na::Verb::subscribe' in impl and '?na::Verb::subscribe_boxes:' in endpoint and '?na::Verb::subscribe_supplies:' in endpoint
@@ -19,12 +19,12 @@ assert 'if(!a.seen&&req->verb==na::Verb::subscribe_boxes)' in impl
 assert '?na::Verb::subscribe_pickup:na::Verb::subscribe' in endpoint
 assert 'if(!a.seen&&req->verb==na::Verb::subscribe_supplies)' in impl
 assert 'if(!a.supply_protocol){value.bandages=0;value.bandages_known=false;}' in impl
-assert 'a.supply_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol}))' in impl
+assert 'a.supply_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol,a.extended_protocol}))' in impl
 request=codec[codec.index('struct Request{'):codec.index('inline bool valid(const Request&')]
 assert 'nr::Frame ack;Verb verb;std::uint32_t ordinal' in request
 assert not any(x in request for x in ('native_id','entity','position','amount','target'))
-assert 'n!=header+5' in codec and 'receipt_size(supplies,weapon,combat,treatment,flight)' in codec
-assert 'start(r.flight?7:r.treatment?6:r.combat?5:r.weapon?4:r.supplies?3:2,r.ack)' in codec and 'if(r.supplies)' in codec
+assert 'n!=header+5' in codec and 'receipt_size(supplies,weapon,combat,treatment,flight,extended)' in codec
+assert 'start(r.extended?8:r.flight?7:r.treatment?6:r.combat?5:r.weapon?4:r.supplies?3:2,r.ack)' in codec and 'if(r.supplies)' in codec
 assert '(!r.supplies' in codec and 'bandages_known' in codec
 assert 'bandage_verb(v)&&!o.bandages_known' in codec
 assert 'na::same_ack(*retained,req->ack)' in impl and 'req->ordinal!=a.seen+1' in impl and 'na::capability(req->verb)' in impl

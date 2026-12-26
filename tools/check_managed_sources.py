@@ -73,6 +73,7 @@ CHECKS = (
     ("check_native_guest_fire_contract.py", ""),
     ("check_native_bandage_treatment_transport.py", ""),
     ("check_native_flight_receipt_transport.py", ""),
+    ("check_native_extended_supply_transport.py", ""),
     ("check_managed_projectile_damage.py", "positional"),
     ("check_managed_projectile_source.py", "positional"),
     ("check_managed_ai_attention_source.py", "flag"),

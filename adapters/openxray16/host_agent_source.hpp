@@ -67,6 +67,31 @@ struct HostAgentSource {
         default:return {};
         }
     }
+    // The pinned engine's own spawner explicitly recognizes the stock
+    // script-factory aliases. Those server instances can be Luabind's
+    // native-derived CWrapperAbstractMonster rather than the direct C++
+    // factory type. A read-only census must not lose every script-registered
+    // NPC because typeid differs; a native mutation provider is stricter.
+    static std::optional<AgentKind> census_kind(CLASS_ID cls)noexcept{
+        if(const auto native=stock_kind(cls))return native;
+        switch(cls){
+        case xray::make_clsid("AI_STL_S"):return AgentKind::stalker;
+        case xray::make_clsid("SM_BLOOD"):case xray::make_clsid("SM_BOARW"):case xray::make_clsid("SM_DOG_S"):
+        case xray::make_clsid("SM_FLESH"):case xray::make_clsid("SM_P_DOG"):case xray::make_clsid("SM_BURER"):
+        case xray::make_clsid("SM_CAT_S"):case xray::make_clsid("SM_CHIMS"):case xray::make_clsid("SM_CONTR"):
+        case xray::make_clsid("SM_IZLOM"):case xray::make_clsid("SM_POLTR"):case xray::make_clsid("SM_GIANT"):
+        case xray::make_clsid("SM_ZOMBI"):case xray::make_clsid("SM_SNORK"):case xray::make_clsid("SM_TUSHK"):
+        case xray::make_clsid("SM_DOG_P"):case xray::make_clsid("SM_DOG_F"):return AgentKind::mutant;
+        default:return {};
+        }
+    }
+    static bool census_entity(const CSE_Abstract& row,AgentKind kind)noexcept{
+        if(census_kind(row.m_tClassID)!=kind)return false;
+        if(kind==AgentKind::stalker)return dynamic_cast<const CSE_ALifeHumanStalker*>(&row)!=nullptr;
+        const bool phantom=row.m_tClassID==CLSID_AI_DOG_PSY_PHANTOM||row.m_tClassID==xray::make_clsid("SM_DOG_F");
+        return dynamic_cast<const CSE_ALifeMonsterBase*>(&row)!=nullptr&&
+            (dynamic_cast<const CSE_ALifePsyDogPhantom*>(&row)!=nullptr)==phantom;
+    }
     static bool stock_entity(const CSE_Abstract& row,AgentKind kind)noexcept{
         if(stock_kind(row.m_tClassID)!=kind)return false;
         if(kind==AgentKind::stalker)return typeid(row)==typeid(CSE_ALifeHumanStalker);
@@ -79,20 +104,24 @@ struct HostAgentSource {
         return host_world_row(npc,local,registered,graph,id,section,story,current_level)&&
             (dynamic_cast<const CSE_ALifeHumanStalker*>(npc)!=nullptr)==stalker;
     }
-    bool owns(CGameObject& obj,bool stalker)const {
+    bool owns_checked(CGameObject& obj,bool stalker,bool read_only_census)const {
         const auto kind=stalker?AgentKind::stalker:AgentKind::mutant;
+        const auto factory=read_only_census?census_kind(obj.GetClassId()):stock_kind(obj.GetClassId());
         if(obj.ID()==UINT16_MAX||obj.H_Parent()||!obj.Local()||!obj.is_spawned()||
-           Level().Objects.net_Find(obj.ID())!=&obj||stock_kind(obj.GetClassId())!=kind||
+           Level().Objects.net_Find(obj.ID())!=&obj||factory!=kind||
            (obj.cast_stalker()!=nullptr)!=stalker||(!stalker&&!obj.cast_base_monster()))return false;
         const auto* npc=dynamic_cast<const CSE_ALifeMonsterAbstract*>(host.ID_to_entity(obj.ID()));
-        if(!npc||!stock_entity(*npc,kind)||npc->m_tClassID!=obj.GetClassId()||!matches(npc,&local,sim.objects().object(obj.ID(),true),graph,obj.ID(),obj.cNameSect().c_str(),obj.story_id(),stalker,Level().name().c_str()))return false;
+        if(!npc||!(read_only_census?census_entity(*npc,kind):stock_entity(*npc,kind))||npc->m_tClassID!=obj.GetClassId()||!matches(npc,&local,sim.objects().object(obj.ID(),true),graph,obj.ID(),obj.cNameSect().c_str(),obj.story_id(),stalker,Level().name().c_str()))return false;
         // A matching story field is not the canonical registered story NPC.
         // Only the actual host's unambiguous story registry may authorize a
         // named actor; a stale duplicate local row is not a second story.
         return npc->m_story_id==INVALID_STORY_ID||sim.story_objects().object(npc->m_story_id,true)==npc;
     }
+    // Existing gameplay mutation/condition/target providers retain the
+    // exact direct stock factory gate. Only observation uses the aliases.
+    bool owns(CGameObject& obj,bool stalker)const{return owns_checked(obj,stalker,false);}
     std::optional<campaign_view::NativeBirth> birth(CGameObject& obj,bool stalker)const{
-        if(!obj.getReady()||obj.getDestroy()||!owns(obj,stalker))return {};
+        if(!obj.getReady()||obj.getDestroy()||!owns_checked(obj,stalker,true))return {};
         const auto* npc=dynamic_cast<const CSE_ALifeMonsterAbstract*>(host.ID_to_entity(obj.ID()));
         const auto* living=obj.cast_entity_alive();
         // Native online health samples are authoritative at the actual local
@@ -116,13 +145,13 @@ struct HostAgentSource {
         std::map<std::uint16_t,campaign_view::NativeBirth> actual;
         for(const auto& [id,entity]:host.entities){
             if(!entity||entity->ID!=id)return false;
-            const auto kind=stock_kind(entity->m_tClassID);
+            const auto kind=census_kind(entity->m_tClassID);
             if(!kind)continue;
             // Stock respawn templates are server-only. Their live spawned
             // counterpart has a different actual row and a normal scene.
             if(entity->s_flags.test(M_SPAWN_OBJECT_PHANTOM))continue;
             auto* obj=smart_cast<CGameObject*>(Level().Objects.net_Find(id));
-            if(!stock_entity(*entity,*kind)||!obj||host.ID_to_entity(id)!=entity)return false;
+            if(!census_entity(*entity,*kind)||!obj||host.ID_to_entity(id)!=entity)return false;
             const auto witness=birth(*obj,*kind==AgentKind::stalker);
             if(!witness||!actual.emplace(id,*witness).second)return false;
         }
@@ -131,7 +160,7 @@ struct HostAgentSource {
         // canonical source, not a graph-node approximation or a group count.
         for(const auto& [id,row]:sim.objects().objects()){
             if(!row||row->ID!=id)return false;
-            if(!row->m_bOnline||!row->m_bALifeControl||!stock_kind(row->m_tClassID))continue;
+            if(!row->m_bOnline||!row->m_bALifeControl||!census_kind(row->m_tClassID))continue;
             if(row->s_flags.test(M_SPAWN_OBJECT_PHANTOM))return false;
             const auto it=host.entities.find(id);
             if(it==host.entities.end()||dynamic_cast<const CSE_ALifeDynamicObject*>(it->second)!=row||!actual.count(id))return false;
